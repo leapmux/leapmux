@@ -240,6 +240,9 @@ func TestInitialCommandKeepsZshTypesetState(t *testing.T) {
 		t.Skip("zsh is unavailable")
 	}
 	dir := t.TempDir()
+	// Ubuntu's system zshrc can stop at a completion security prompt.
+	// Give this test a startup environment that needs no user input.
+	require.NoError(t, os.WriteFile(filepath.Join(dir, ".zshenv"), []byte("unsetopt GLOBAL_RCS\n"), 0o600))
 	receipt := filepath.Join(dir, "zsh-state")
 	term, err := Start(t.Context(), Options{
 		ID: "zsh-state", Shell: shell, WorkingDir: dir, InitialCommandDir: dir,
