@@ -36,7 +36,7 @@ func findOnPath(pathEnv string) string {
 			continue
 		}
 		candidate := filepath.Join(dir, cliBinaryName)
-		if isRegularExecutableFor("darwin", candidate) {
+		if isRegularExecutable(candidate) {
 			return candidate
 		}
 	}

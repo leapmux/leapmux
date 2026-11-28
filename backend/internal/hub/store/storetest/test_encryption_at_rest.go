@@ -42,8 +42,9 @@ func useSwappedKeystore(t *testing.T, ctx context.Context, st store.TestableStor
 	swapped := st.TestHelper().WithKeystore(swappedKS)
 	require.NoError(t, store.SeedBuiltIns(ctx, swapped, now))
 	t.Cleanup(func() {
-		_ = st.TestHelper().TruncateAll(context.Background())
-		_ = store.SeedBuiltIns(context.Background(), st, time.Now().UTC())
+		cleanupCtx := context.Background()
+		require.NoError(t, st.TestHelper().TruncateAll(cleanupCtx))
+		require.NoError(t, store.SeedBuiltIns(cleanupCtx, st, time.Now().UTC()))
 	})
 	return swapped
 }
@@ -897,16 +898,30 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		st := s.NewStore(t)
 		u := SeedUser(t, st, "aadswapuser")
 		wsA := SeedWorkspace(t, st, u.ID, "Workspace Alpha")
-		wsB := SeedWorkspace(t, st, u.ID, "Workspace Beta")
+		const titleB = "Workspace Beta"
+		wsB := SeedWorkspace(t, st, u.ID, titleB)
 
-		require.NoError(t, st.TestHelper().CopyWorkspaceTitleCiphertext(ctx, wsA, wsB))
+		t.Run("rejects a title copied from another row", func(t *testing.T) {
+			// A later store can verify the keyring before clearing these rows.
+			t.Cleanup(func() {
+				rows, err := st.Workspaces().Rename(ctx, store.RenameWorkspaceParams{
+					ID: wsB, OwnerUserID: userid.MustNew(u.ID), Title: titleB,
+				})
+				require.NoError(t, err)
+				require.EqualValues(t, 1, rows)
+			})
+			require.NoError(t, st.TestHelper().CopyWorkspaceTitleCiphertext(ctx, wsA, wsB))
 
-		_, err := st.Workspaces().GetByID(ctx, wsB)
-		require.Error(t, err, "swapped ciphertext from workspace A must fail AAD verification on workspace B")
+			_, err := st.Workspaces().GetByID(ctx, wsB)
+			require.Error(t, err, "swapped ciphertext from workspace A must fail AAD verification on workspace B")
 
-		gotA, err := st.Workspaces().GetByID(ctx, wsA)
+			gotA, err := st.Workspaces().GetByID(ctx, wsA)
+			require.NoError(t, err)
+			assert.Equal(t, "Workspace Alpha", gotA.Title)
+		})
+		gotB, err := st.Workspaces().GetByID(ctx, wsB)
 		require.NoError(t, err)
-		assert.Equal(t, "Workspace Alpha", gotA.Title)
+		assert.Equal(t, titleB, gotB.Title)
 	})
 
 	t.Run("key maintenance inside caller transaction and borrowed WithKeystore close safety", func(t *testing.T) {

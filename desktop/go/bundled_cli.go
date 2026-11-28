@@ -90,7 +90,7 @@ func resolveBundledCli(exe string) string {
 //     (<repo>/desktop/go/bin/<sidecar> -> <repo>/leapmux).
 func resolveBundledCliFor(goos string, allowDevLayout bool, exe string) string {
 	for _, candidate := range bundledCliCandidatesFor(goos, allowDevLayout, exe) {
-		if isRegularExecutableFor(goos, candidate) {
+		if isRegularExecutable(candidate) {
 			return filepath.Clean(candidate)
 		}
 	}
@@ -112,14 +112,12 @@ func parentN(path string, n int) string {
 	return path
 }
 
-// isRegularExecutableFor reports whether path is a regular file, after
-// following symlinks, that goos can run: one with an exec bit set on Unix, or
-// any regular file on Windows, which has no exec bits. Directories named
-// leapmux and unreadable entries are rejected.
-func isRegularExecutableFor(goos, path string) bool {
+// isRegularExecutable follows symlinks and checks the file's mode on this OS.
+// Unix requires an executable bit. Windows accepts any regular file here.
+func isRegularExecutable(path string) bool {
 	info, err := os.Stat(path)
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	return goos == "windows" || info.Mode().Perm()&0o111 != 0
+	return runtime.GOOS == "windows" || info.Mode().Perm()&0o111 != 0
 }

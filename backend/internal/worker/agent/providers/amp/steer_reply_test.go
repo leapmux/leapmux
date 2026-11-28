@@ -402,6 +402,20 @@ func TestAmpForgetUnconsumedSteerPreservesUncertainSteer(t *testing.T) {
 	assert.True(t, h.agent.hasUncertainSteer("T-1"))
 }
 
+func feedAmpOutputWhileExportBlocked(t *testing.T, ctx context.Context, h *harness, proc *fakeProc, line string) {
+	t.Helper()
+	handled := make(chan struct{})
+	go func() {
+		defer close(handled)
+		h.feed(proc, line)
+	}()
+	select {
+	case <-handled:
+	case <-ctx.Done():
+		t.Fatal("Amp did not finish handling output while export was blocked")
+	}
+}
+
 func TestAmpEndTurnSkipsSynchronousExportAfterSteerEchoed(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, withResume("T-1"))
@@ -415,19 +429,15 @@ func TestAmpEndTurnSkipsSynchronousExportAfterSteerEchoed(t *testing.T) {
 	steer := steerReceiptFromLine(t, proc, 1, "T-1")
 
 	var checkingEndTurn atomic.Bool
-	var exportHeldOutputMu atomic.Bool
 	var postEchoExports atomic.Int32
 	exportStarted := make(chan struct{})
 	releaseExport := make(chan struct{})
+	release := sync.OnceFunc(func() { close(releaseExport) })
+	t.Cleanup(release)
 	var startOnce sync.Once
 	h.agent.exportFn = func(ctx context.Context, threadID string) ([]byte, error) {
 		if checkingEndTurn.Load() {
 			postEchoExports.Add(1)
-			if h.agent.outputMu.TryLock() {
-				h.agent.outputMu.Unlock()
-			} else {
-				exportHeldOutputMu.Store(true)
-			}
 			startOnce.Do(func() { close(exportStarted) })
 			select {
 			case <-releaseExport:
@@ -449,17 +459,17 @@ func TestAmpEndTurnSkipsSynchronousExportAfterSteerEchoed(t *testing.T) {
 	h.agent.waitSteerWork()
 	require.Len(t, h.sink.SteerResolutions(), 1)
 
-	checkingEndTurn.Store(true)
-	h.feed(proc, `{"type":"assistant","session_id":"T-1","message":{"content":[{"type":"text","text":"Done."}],"stop_reason":"end_turn"}}`)
-	assert.False(t, h.turnActive(), "end_turn with no pending steer must finish the turn synchronously while publishInputReply export is blocked")
 	ctx := testutil.DeadlineContext(t)
+	checkingEndTurn.Store(true)
+	feedAmpOutputWhileExportBlocked(t, ctx, h, proc, `{"type":"assistant","session_id":"T-1","message":{"content":[{"type":"text","text":"Done."}],"stop_reason":"end_turn"}}`)
+	assert.False(t, h.turnActive(), "end_turn with no pending steer must finish the turn synchronously while publishInputReply export is blocked")
 	select {
 	case <-exportStarted:
 	case <-ctx.Done():
 		t.Fatal("publishInputReply did not start its background export")
 	}
-	assert.False(t, h.turnActive())
-	close(releaseExport)
+	feedAmpOutputWhileExportBlocked(t, ctx, h, proc, `{"type":"test-probe"}`)
+	release()
 	select {
 	case turn := <-sink.ready:
 		assert.Equal(t, lead.InputID, turn.TurnID)
@@ -468,7 +478,6 @@ func TestAmpEndTurnSkipsSynchronousExportAfterSteerEchoed(t *testing.T) {
 	}
 	h.agent.replyWorkWG.Wait()
 	assert.Equal(t, int32(1), postEchoExports.Load(), "only publishInputReply should run an export after steer echo")
-	assert.False(t, exportHeldOutputMu.Load(), "end_turn with no pending steer must not run export while holding outputMu")
 }
 
 func TestAmpObserveSteeredInputRunsOffOutputMuAndCancelsOnInterrupt(t *testing.T) {
@@ -482,31 +491,30 @@ func TestAmpObserveSteeredInputRunsOffOutputMuAndCancelsOnInterrupt(t *testing.T
 
 	exportStarted := make(chan struct{})
 	exportCanceled := make(chan struct{})
-	var exportHeldOutputMu atomic.Bool
+	releaseExport := make(chan struct{})
+	t.Cleanup(func() { close(releaseExport) })
 	h.agent.exportFn = func(ctx context.Context, _ string) ([]byte, error) {
-		if h.agent.outputMu.TryLock() {
-			h.agent.outputMu.Unlock()
-		} else {
-			exportHeldOutputMu.Store(true)
-		}
 		close(exportStarted)
-		<-ctx.Done()
-		close(exportCanceled)
-		return nil, ctx.Err()
+		select {
+		case <-ctx.Done():
+			close(exportCanceled)
+			return nil, ctx.Err()
+		case <-releaseExport:
+			return nil, context.Canceled
+		}
 	}
 
 	// handleUserLine must return immediately while exportFn is blocked.
-	h.feed(proc, `{"type":"user","session_id":"T-1","message":{"content":[{"type":"text","text":"steer"}]}}`)
 	ctx := testutil.DeadlineContext(t)
+	feedAmpOutputWhileExportBlocked(t, ctx, h, proc, `{"type":"user","session_id":"T-1","message":{"content":[{"type":"text","text":"steer"}]}}`)
 	select {
 	case <-exportStarted:
 	case <-ctx.Done():
 		t.Fatal("async steer export did not start")
 	}
-	assert.False(t, exportHeldOutputMu.Load(), "observeSteeredInput must never hold outputMu during export")
 
 	// Subsequent stdout lines (including tool_use) must still process immediately while export is blocked.
-	h.feed(proc, assistantLine(`[`+toolUseBlock("TU-live", "shell_command", `{"command":"pwd"}`)+`]`, "tool_use"))
+	feedAmpOutputWhileExportBlocked(t, ctx, h, proc, assistantLine(`[`+toolUseBlock("TU-live", "shell_command", `{"command":"pwd"}`)+`]`, "tool_use"))
 	toolID, _ := h.agent.matchToolCall(ctx, "shell_command", []byte(`{"command":"pwd"}`))
 	assert.Equal(t, "TU-live", toolID)
 

@@ -134,15 +134,10 @@ func TestResolveBundledCli_ADirectoryNamedLikeTheCliIsNoCli(t *testing.T) {
 	assert.Empty(t, resolveBundledCliFor("darwin", false, exe))
 }
 
-func TestResolveBundledCli_AFileWithNoExecBitIsNoCli(t *testing.T) {
+func TestIsRegularExecutable_UsesHostPermissions(t *testing.T) {
 	t.Parallel()
-	if runtime.GOOS == "windows" {
-		t.Skip("Windows has no exec bits: any regular file can run")
-	}
-	dir := t.TempDir()
-	exe := writeProgram(t, dir, testSidecarName, "svc")
-	require.NoError(t, os.WriteFile(filepath.Join(dir, "leapmux"), []byte("cli"), 0o644))
-	assert.Empty(t, resolveBundledCliFor("darwin", false, exe))
+	path := writeExec(t, t.TempDir(), cliBinaryName, []byte("cli"), 0o644)
+	assert.Equal(t, runtime.GOOS == "windows", isRegularExecutable(path))
 }
 
 func TestResolveBundledCli_ShallowExeDoesNotCrash(t *testing.T) {
