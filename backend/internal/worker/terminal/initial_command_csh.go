@@ -60,6 +60,9 @@ if ( 1 ) setenv HOME "$LEAPMUX_INIT_CSH_STARTUP"
 // After this file restores home, tcsh reads history, .login, and the saved
 // directory stack from the original home. Its scheduled source runs before
 // the first prompt, even when the login file defines its own precmd.
+// tcsh rounds the scheduled time down to the minute and runs it only when
+// that time is in the past. Check the second after scheduling so the first
+// prompt cannot reach the scheduler while the two times are equal.
 const tcshStartup = restoreCshHome + `if ( -f "$home/.tcshrc" && -r "$home/.tcshrc" ) then
     if ( 1 ) source "$home/.tcshrc"
 else if ( -f "$home/.cshrc" && -r "$home/.cshrc" ) then
@@ -67,7 +70,7 @@ else if ( -f "$home/.cshrc" && -r "$home/.cshrc" ) then
 endif
 if ( 1 ) alias LEAPMUX_SCHEDULED_ALIAS 'if ( 1 ) source "$LEAPMUX_INIT_CSH_STARTUP/handoff.csh"'
 if ( 1 ) sched +0:00 LEAPMUX_SCHEDULED_ALIAS
-`
+` + "if ( \"`\\/bin/date +%S`\" == \"00\" ) \\/bin/sleep 1\n"
 
 // BSD csh has no scheduler. Keep the private home until its native history
 // load and login file, and point its default history file at the original one.
