@@ -12,9 +12,11 @@ import (
 	"github.com/creack/pty"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/sys/unix"
 	"golang.org/x/term"
 
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // An interrupt ends the hidden prompt with the cause of the context, and the
@@ -25,9 +27,7 @@ func TestPromptPassword_AnInterruptRestoresTheEcho(t *testing.T) {
 	ptmx, tty, err := pty.Open()
 	require.NoError(t, err)
 	t.Cleanup(func() {
-		// The read that the prompt started goes on after the interrupt, as
-		// it does in a process that is about to exit. A newline ends it, so
-		// the pty closes; a close under a pending read blocks.
+		// Release the pending read if an assertion fails before sending input.
 		_, _ = ptmx.Write([]byte("\n"))
 		_ = tty.Close()
 		_ = ptmx.Close()
@@ -38,14 +38,20 @@ func TestPromptPassword_AnInterruptRestoresTheEcho(t *testing.T) {
 
 	errOut := &syncBuffer{}
 	cause := errors.New("interrupted by the test")
-	ctx, cancel := context.WithCancelCause(context.Background())
+	deadline := testutil.DeadlineContext(t)
+	ctx, cancel := context.WithCancelCause(deadline)
+	defer cancel(nil)
 	type answer struct {
 		password string
 		err      error
 	}
 	done := make(chan answer, 1)
+	readDescriptors := make(chan int, 1)
 	go func() {
-		password, err := PromptPassword(ctx, "Password: ", tty, errOut)
+		password, err := promptPassword(ctx, "Password: ", tty, errOut, func(descriptor int) ([]byte, error) {
+			readDescriptors <- descriptor
+			return term.ReadPassword(descriptor)
+		})
 		done <- answer{password, err}
 	}()
 	// The read turns the echo off. Interrupt only after that, as a person
@@ -56,13 +62,31 @@ func TestPromptPassword_AnInterruptRestoresTheEcho(t *testing.T) {
 	}, 30*time.Second, time.Millisecond, "the prompt never turned the echo off")
 	cancel(cause)
 
-	a := <-done
-	require.ErrorIs(t, a.err, cause)
-	assert.Empty(t, a.password)
+	select {
+	case a := <-done:
+		require.ErrorIs(t, a.err, cause)
+		assert.Empty(t, a.password)
+	case <-deadline.Done():
+		t.Fatal("the password prompt did not return after cancellation")
+	}
 	assert.Contains(t, errOut.String(), "Password: ")
 	after, err := term.GetState(fd)
 	require.NoError(t, err)
 	assert.Equal(t, before, after, "the prompt must restore the terminal it found")
+
+	// Closing the caller's file must leave the descriptor reserved until
+	// the pending read and its final terminal restore finish.
+	readDescriptor := uintptr(<-readDescriptors)
+	require.NoError(t, tty.Close())
+	_, err = unix.FcntlInt(readDescriptor, unix.F_GETFD, 0)
+	require.NoError(t, err, "the interrupted reader still uses the terminal descriptor")
+
+	_, err = ptmx.Write([]byte("\n"))
+	require.NoError(t, err)
+	require.Eventually(t, func() bool {
+		_, err := unix.FcntlInt(readDescriptor, unix.F_GETFD, 0)
+		return errors.Is(err, unix.EBADF)
+	}, 30*time.Second, time.Millisecond, "the reader never released the terminal descriptor")
 }
 
 func TestPromptPassword_ReadsHiddenInputFromInjectedTerminal(t *testing.T) {

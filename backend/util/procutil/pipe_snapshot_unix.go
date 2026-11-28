@@ -9,26 +9,6 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// DuplicatePipeReader retains a private read end and closes the original.
-func DuplicatePipeReader(reader *os.File, closeOriginal func() error) (*os.File, error) {
-	conn, err := reader.SyscallConn()
-	if err != nil {
-		return nil, errors.Join(err, closeOriginal())
-	}
-	var descriptor int
-	var duplicateErr error
-	if err := conn.Control(func(handle uintptr) {
-		descriptor, duplicateErr = unix.FcntlInt(handle, unix.F_DUPFD_CLOEXEC, 0)
-	}); err != nil {
-		return nil, errors.Join(err, closeOriginal())
-	}
-	if duplicateErr != nil {
-		return nil, errors.Join(duplicateErr, closeOriginal())
-	}
-	closeErr := closeOriginal()
-	return os.NewFile(uintptr(descriptor), reader.Name()), closeErr
-}
-
 // PipeReadState reports how many bytes are queued and whether every writer
 // has closed. The caller must prevent other readers from taking the bytes.
 func PipeReadState(reader *os.File) (count int, atEOF bool, resultErr error) {

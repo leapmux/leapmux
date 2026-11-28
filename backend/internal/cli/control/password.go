@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"sync/atomic"
 
 	"golang.org/x/term"
 
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/util/procutil"
 )
 
 // isInteractive reports whether a person drives this process, by testing
@@ -38,6 +38,10 @@ func isInteractive() bool {
 // The terminal reads with its echo off until the read returns, and the read
 // cannot stop, so the prompt turns the echo back on itself first.
 func PromptPassword(ctx context.Context, prompt string, in *os.File, errOut io.Writer) (string, error) {
+	return promptPassword(ctx, prompt, in, errOut, term.ReadPassword)
+}
+
+func promptPassword(ctx context.Context, prompt string, in *os.File, errOut io.Writer, readPassword func(int) ([]byte, error)) (string, error) {
 	if ctx.Err() != nil {
 		return "", context.Cause(ctx)
 	}
@@ -50,9 +54,14 @@ func PromptPassword(ctx context.Context, prompt string, in *os.File, errOut io.W
 	if !promptsAllowedFor(in) {
 		return "", cli.Usagef("--password is required (%s)", noPromptReason())
 	}
-	fd := int(in.Fd())
+	terminal, err := procutil.DuplicateFile(in)
+	if err != nil {
+		return "", fmt.Errorf("open the password prompt input: %w", err)
+	}
+	fd := int(terminal.Fd())
 	state, err := term.GetState(fd)
 	if err != nil {
+		_ = terminal.Close()
 		return "", fmt.Errorf("read the terminal state: %w", err)
 	}
 
@@ -62,14 +71,20 @@ func PromptPassword(ctx context.Context, prompt string, in *os.File, errOut io.W
 		password []byte
 		err      error
 	}
-	var canceled atomic.Bool
 	done := make(chan answer, 1)
+	promptFinished := make(chan struct{})
+	defer close(promptFinished)
 	go func() {
-		if canceled.Load() {
+		defer func() {
+			// The prompt can restore the terminal while the reader finishes.
+			<-promptFinished
+			_ = terminal.Close()
+		}()
+		if ctx.Err() != nil {
 			return
 		}
-		pw, err := term.ReadPassword(fd)
-		if canceled.Load() {
+		pw, err := readPassword(fd)
+		if ctx.Err() != nil {
 			_ = term.Restore(fd, state)
 		}
 		done <- answer{pw, err}
@@ -82,7 +97,6 @@ func PromptPassword(ctx context.Context, prompt string, in *os.File, errOut io.W
 		}
 		return string(a.password), nil
 	case <-ctx.Done():
-		canceled.Store(true)
 		_ = term.Restore(fd, state)
 		_, _ = fmt.Fprintln(errOut)
 		return "", context.Cause(ctx)
