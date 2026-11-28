@@ -239,6 +239,7 @@ func TestKimiObservedEchoRecoversLateRefusalInSteerAndChildInput(t *testing.T) {
 	t.Run("SendChildInput recovers when WS already echoed the prompt before a late HTTP refusal", func(t *testing.T) {
 		t.Parallel()
 		rig, native := newKimiChildPromptRig(t)
+		const childAgentID, childTurnID = "agent-0", "child-own"
 		path := "POST " + kimiSessionPath(rig.sessionID(), "/prompts")
 		rig.fake.reply(path, fakeKapReply{
 			Code: 40001, Msg: "late refusal",
@@ -246,14 +247,19 @@ func TestKimiObservedEchoRecoversLateRefusalInSteerAndChildInput(t *testing.T) {
 				requests := rig.fake.requestsTo(path)
 				require.Len(t, requests, 1)
 				promptID := decodePrompt(t, requests[0]).PromptID
-				deliverKimiChildPromptTurn(t, native, kimiTestChildPromptTurn{id: "child-own", ordinal: 1, promptID: promptID, outcome: "completed"})
+				native.startPublicTurn(t, childAgentID, childTurnID, 1)
+				frame := fmt.Sprintf(`{"type":"item.ended","turn_id":%q,"item":%s}`,
+					childTurnID, kimiPublicPromptItem(t, promptID, "opener", promptID))
+				rig.agent.HandleOutput(kimiConversationTestFrame(t, rig.sessionID(), childAgentID, frame))
+				assert.True(t, kimiPromptObserved(rig.agent, promptID))
+				// Reply publication can retire the observed prompt after the turn ends.
+				native.endPublicTurn(t, childAgentID, childTurnID, 1, "completed")
 			},
 		})
 		result, err := rig.agent.SendChildInput("session_1/agent-0", agent.ChildInput{Content: "Child prompt."})
 		require.NoError(t, err)
 		promptID := decodePrompt(t, rig.fake.requestsTo(path)[0]).PromptID
 		assert.Equal(t, agent.NativeInputReceipt{SessionID: rig.sessionID(), InputID: promptID}, result.NativeReceipt)
-		assert.True(t, kimiPromptObserved(rig.agent, promptID))
 	})
 
 	t.Run("SteerInput retires a blocked prompt without calling steer", func(t *testing.T) {
