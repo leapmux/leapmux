@@ -4,7 +4,6 @@ package copilot
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -250,17 +249,8 @@ func TestNativeCopilotGoalClearReopensASessionTheStoreNeverRecorded(t *testing.T
 	assert.Equal(t, sessionID, a.currentNativeSessionID(), "the transcript keeps its session identity")
 
 	require.NoError(t, agenttest.SendInput(a, "Carry on.", nil))
-	file, err := os.Open(requestsPath)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, file.Close()) }()
-	decoder := json.NewDecoder(file)
 	var sessionCalls []string
-	for decoder.More() {
-		var request struct {
-			Method string         `json:"method"`
-			Params map[string]any `json:"params"`
-		}
-		require.NoError(t, decoder.Decode(&request))
+	for _, request := range readRecordedCopilotRequests(t, requestsPath) {
 		switch request.Method {
 		case "session.create", "session.resume":
 			sessionCalls = append(sessionCalls, request.Method)

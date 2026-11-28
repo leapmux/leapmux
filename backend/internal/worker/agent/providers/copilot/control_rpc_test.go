@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -48,8 +47,7 @@ func TestBypassApprovesPendingPermissionsAndKeepsOtherControls(t *testing.T) {
 		"Copilot's completion of the approved request withdraws the card of the instance that the approval answered")
 	request("permission", "later")
 	require.Eventually(t, a.backgroundWork.Idle, 30*time.Second, time.Millisecond)
-	data, err := os.ReadFile(requestsPath)
-	require.NoError(t, err)
+	data := readRecordedCopilotRequestLog(t, requestsPath)
 	require.Equal(t, 2, bytes.Count(data, []byte(`"method":"session.permissions.handlePendingPermissionRequest"`)))
 	require.NotContains(t, string(data), `"method":"session.ui.handlePendingUserInput"`)
 	require.NotContains(t, string(data), `"method":"session.ui.handlePendingExitPlanMode"`)
@@ -106,8 +104,7 @@ func TestFailedAutomaticApprovalDoesNotRepeatForAnotherPermission(t *testing.T) 
 	require.Eventually(t, a.backgroundWork.Idle, 30*time.Second, time.Millisecond)
 	request("later")
 	require.Eventually(t, a.backgroundWork.Idle, 30*time.Second, time.Millisecond)
-	data, err := os.ReadFile(requestsPath)
-	require.NoError(t, err)
+	data := readRecordedCopilotRequestLog(t, requestsPath)
 	count := 0
 	for _, line := range bytes.Split(data, []byte("\n")) {
 		if bytes.Contains(line, []byte(`"method":"session.permissions.handlePendingPermissionRequest"`)) && bytes.Contains(line, []byte(`"requestId":"first"`)) {
@@ -212,8 +209,7 @@ func TestNativeCopilotControlResponseDelivery(t *testing.T) {
 		require.NoError(t, a.SendRawInput(sink.Answer(identifier, response)))
 		require.ErrorContains(t, a.SendRawInput(sink.Answer(identifier, response)), "no longer pending")
 	}
-	raw, err := os.ReadFile(requestsPath)
-	require.NoError(t, err)
+	raw := readRecordedCopilotRequestLog(t, requestsPath)
 	for index, tc := range cases {
 		matched := false
 		for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte{'\n'}) {
@@ -270,8 +266,7 @@ func TestNativeCopilotRefusesAnAnswerToAReplacedRequest(t *testing.T) {
 	require.ErrorIs(t, a.SendRawInput(agent.RawInput{Data: answer, ControlInstanceID: replaced.InstanceID}), agent.ErrControlInstanceReplaced)
 	require.ErrorIs(t, a.SendRawInput(agent.RawInput{Data: answer}), agent.ErrControlInstanceUnstated)
 	nativeAnswers := func() int {
-		data, err := os.ReadFile(requestsPath)
-		require.NoError(t, err)
+		data := readRecordedCopilotRequestLog(t, requestsPath)
 		return bytes.Count(data, []byte(`"method":"session.permissions.handlePendingPermissionRequest"`))
 	}
 	require.Zero(t, nativeAnswers(), "no answer reaches the request that replaced the answered one")
@@ -369,8 +364,7 @@ func TestAutoModeSwitchAnswerCallsTheMethod(t *testing.T) {
 	require.True(t, claimed)
 	require.False(t, resolution.Withhold)
 	require.NoError(t, a.SendRawInput(sink.Answer(request.RequestID, resolution.Content)))
-	raw, err := os.ReadFile(requestsPath)
-	require.NoError(t, err)
+	raw := readRecordedCopilotRequestLog(t, requestsPath)
 	var calls []json.RawMessage
 	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte{'\n'}) {
 		var request struct {
@@ -421,8 +415,7 @@ func testSamplingDecision(t *testing.T, decision, action string) {
 	} else {
 		require.NoError(t, responseErr)
 	}
-	raw, err := os.ReadFile(requestsPath)
-	require.NoError(t, err)
+	raw := readRecordedCopilotRequestLog(t, requestsPath)
 	var methods []string
 	var result map[string]json.RawMessage
 	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte{'\n'}) {

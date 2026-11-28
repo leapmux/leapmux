@@ -287,7 +287,7 @@ func (svc *Service) handleGlobFiles(parentCtx context.Context, _ channel.Caller,
 		sendInvalidArgument(sender, fmt.Sprintf("invalid glob pattern: %v", err))
 		return
 	}
-	hasSlash := strings.Contains(filepath.ToSlash(pattern), "/")
+	hasSlash := strings.Contains(pattern, "/")
 
 	info, err := os.Stat(rootPath)
 	if err != nil {
@@ -478,7 +478,7 @@ func matchGlobSegment(tokens []globToken, seg string) bool {
 // compileGlobPattern compiles a slash-separated glob pattern supporting `*`,
 // `?`, character classes `[...]`, and `**` multi-segment wildcards.
 func compileGlobPattern(pattern string) (func(string) bool, error) {
-	p := filepath.ToSlash(strings.TrimSpace(pattern))
+	p := strings.TrimSpace(pattern)
 	if p == "" {
 		return nil, errors.New("empty pattern")
 	}

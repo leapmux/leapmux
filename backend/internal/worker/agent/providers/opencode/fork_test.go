@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -127,6 +128,9 @@ func TestOpenCodeRPCForkSession(t *testing.T) {
 	t.Run("openRootSession moves forked session on cross-directory fork and waits for settlement", func(t *testing.T) {
 		t.Parallel()
 		ctx := testutil.DeadlineContext(t)
+		root := t.TempDir()
+		sourceDir := filepath.Join(root, "source", "repo")
+		targetDir := filepath.Join(root, "target", "worktree")
 		clock := testutil.NewQuartzMock(t)
 		trap := clock.Trap().NewTimer(openCodeMovePollTag)
 		t.Cleanup(trap.Close)
@@ -137,10 +141,15 @@ func TestOpenCodeRPCForkSession(t *testing.T) {
 			activeCalls atomic.Int32
 			movedDir    atomic.Value
 		)
+		writeSession := func(w http.ResponseWriter, directory string) {
+			assert.NoError(t, json.NewEncoder(w).Encode(struct {
+				Data openCodeSessionInfo `json:"data"`
+			}{Data: openCodeSessionInfo{ID: "ses_new", Agent: "build", Location: openCodeLocation{Directory: directory}}}))
+		}
 		rpc := openCodeTestRPC(t, func(w http.ResponseWriter, r *http.Request) {
 			switch r.Method + " " + r.URL.Path {
 			case "POST /api/session/ses_orig/fork":
-				_, _ = w.Write([]byte(`{"data":{"id":"ses_new","agent":"build","location":{"directory":"/source/repo"}}}`))
+				writeSession(w, sourceDir)
 			case "POST /api/session/ses_new/move":
 				moveCalls.Add(1)
 				var body struct {
@@ -152,10 +161,10 @@ func TestOpenCodeRPCForkSession(t *testing.T) {
 			case "GET /api/session/ses_new":
 				// First poll still reports the pre-move directory; subsequent polls report the target.
 				if getCalls.Add(1) == 1 {
-					_, _ = w.Write([]byte(`{"data":{"id":"ses_new","agent":"build","location":{"directory":"/source/repo"}}}`))
+					writeSession(w, sourceDir)
 					return
 				}
-				_, _ = w.Write([]byte(`{"data":{"id":"ses_new","agent":"build","location":{"directory":"/target/worktree"}}}`))
+				writeSession(w, targetDir)
 			case "GET /api/session/active":
 				// First active check reports the move inbox execution still running; second reports idle.
 				if activeCalls.Add(1) == 1 {
@@ -180,8 +189,8 @@ func TestOpenCodeRPCForkSession(t *testing.T) {
 		done := make(chan openResult, 1)
 		go func() {
 			info, err := a.openRootSession(ctx, agent.Options{
-				WorkingDir:     "/target/worktree/",
-				Session:        agent.ForkSession("ses_orig", "/source/repo"),
+				WorkingDir:     targetDir + string(filepath.Separator),
+				Session:        agent.ForkSession("ses_orig", sourceDir),
 				StartupTimeout: 10 * time.Second,
 			})
 			done <- openResult{info, err}
@@ -200,12 +209,12 @@ func TestOpenCodeRPCForkSession(t *testing.T) {
 		case res := <-done:
 			require.NoError(t, res.err)
 			assert.Equal(t, "ses_new", res.info.ID)
-			assert.Equal(t, "/target/worktree", res.info.Location.Directory)
+			assert.Equal(t, targetDir, res.info.Location.Directory)
 		case <-ctx.Done():
 			t.Fatal("openRootSession did not finish after move settled")
 		}
 		assert.EqualValues(t, 1, moveCalls.Load())
-		assert.Equal(t, "/target/worktree", movedDir.Load())
+		assert.Equal(t, targetDir, movedDir.Load())
 		assert.EqualValues(t, 3, getCalls.Load())
 		assert.EqualValues(t, 2, activeCalls.Load())
 	})

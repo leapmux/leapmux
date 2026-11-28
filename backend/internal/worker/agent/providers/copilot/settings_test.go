@@ -3,8 +3,6 @@
 package copilot
 
 import (
-	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -65,13 +63,7 @@ func TestNativeCopilotEffortAutoSendsNoEffort(t *testing.T) {
 	assert.NotEqual(t, agent.EffortAuto, provider.SettingsSnapshot().SurfacedOptions[agent.OptionIDEffort],
 		"the snapshot reports the tier the runtime kept, never the sentinel")
 
-	file, err := os.Open(requestsPath)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, file.Close()) }()
-	decoder := json.NewDecoder(file)
-	for decoder.More() {
-		var request agenttest.RecordedRequest
-		require.NoError(t, decoder.Decode(&request))
+	for _, request := range readRecordedCopilotRequests(t, requestsPath) {
 		assert.NotEqual(t, "session.model.setReasoningEffort", request.Method,
 			"the sentinel starts no effort request")
 		if request.Method == "session.create" {
@@ -112,14 +104,8 @@ func TestNativeCopilotModelSwitchSetsTheKeptEffortOnTheNewModel(t *testing.T) {
 		assert.Equal(t, want, *settlement.Value, key)
 	}
 
-	file, err := os.Open(requestsPath)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, file.Close()) }()
-	decoder := json.NewDecoder(file)
 	var methods []string
-	for decoder.More() {
-		var request agenttest.RecordedRequest
-		require.NoError(t, decoder.Decode(&request))
+	for _, request := range readRecordedCopilotRequests(t, requestsPath) {
 		switch request.Method {
 		case "session.model.switchTo":
 			assert.Equal(t, "other-model", request.Params["modelId"])

@@ -48,7 +48,7 @@ func runLifecycleLogs(ctx context.Context, printer *cli.Printer, line lifecycleC
 			WithHint("start the instance first with \"leapmux daemon %s start\"", line.mode())
 	}
 	logPath := *status.Attempt.LogPath
-	f, err := os.Open(logPath)
+	f, err := openLifecycleLog(logPath)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
 			return cli.Newf(cli.CodeNotFound, "log file %s does not exist", logPath)
@@ -212,7 +212,7 @@ func (lf *logFollower) poll() error {
 			if rec, rerr := lifecycle.ReadRuntimeRecord(lf.paths.RuntimeRecord); rerr == nil && rec.AttemptID != "" {
 				nextPath := lf.paths.AttemptLogPath(rec.AttemptID)
 				if nextPath != "" && nextPath != lf.logPath {
-					if nf, oerr := os.Open(nextPath); oerr == nil {
+					if nf, oerr := openLifecycleLog(nextPath); oerr == nil {
 						return lf.switchFile(nf, nextPath, nil)
 					}
 				}
@@ -226,7 +226,7 @@ func (lf *logFollower) poll() error {
 	rotated := lf.openInfo != nil && !os.SameFile(lf.openInfo, curInfo)
 	truncated := curInfo.Size() < lf.offset
 	if rotated {
-		if nf, oerr := os.Open(lf.logPath); oerr == nil {
+		if nf, oerr := openLifecycleLog(lf.logPath); oerr == nil {
 			return lf.switchFile(nf, lf.logPath, curInfo)
 		}
 		return nil

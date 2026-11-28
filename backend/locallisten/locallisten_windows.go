@@ -188,6 +188,10 @@ func unixDialer(string) func(ctx context.Context) (net.Conn, error) {
 func npipeDialer(name string) func(ctx context.Context) (net.Conn, error) {
 	fullPath := fullPipePath(name)
 	return func(ctx context.Context) (net.Conn, error) {
-		return winio.DialPipeContext(ctx, fullPath)
+		conn, err := winio.DialPipeContext(ctx, fullPath)
+		if err != nil {
+			return nil, &net.OpError{Op: "dial", Net: string(SchemeNpipe), Err: err}
+		}
+		return conn, nil
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -326,7 +327,11 @@ func TestControlHandoffWarnsAndRunsOnWhenTheTargetCannotRun(t *testing.T) {
 			assert.False(t, handled, "this leapmux runs the command")
 			assert.Empty(t, h.calls)
 			assert.Contains(t, h.stderr.String(), "warning: ")
-			assert.Contains(t, h.stderr.String(), target)
+			wantPath := target
+			if !filepath.IsAbs(target) {
+				wantPath = strconv.Quote(target)
+			}
+			assert.Contains(t, h.stderr.String(), wantPath)
 			assert.Contains(t, h.stderr.String(), tc.reason)
 			assert.Contains(t, h.stderr.String(), "This leapmux runs the command, and its version can differ from the Worker's.")
 		})

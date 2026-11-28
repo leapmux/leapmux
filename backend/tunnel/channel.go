@@ -603,6 +603,15 @@ func OpenChannel(ctx context.Context, hubURL, workerID string, opts *OpenChannel
 	pingCtx, cancelPing := context.WithTimeout(ctx, sessionVerifyTimeout)
 	defer cancelPing()
 	if _, err := ch.CallRPC(pingCtx, leapmuxv1connect.WorkerSystemServicePingProcedure, nil); err != nil {
+		if errors.Is(err, net.ErrClosed) && pingCtx.Err() == nil {
+			// The WebSocket can close the connection before the reader
+			// returns the peer's close frame. The failed write started
+			// teardown. Join the reader before choosing the error to return.
+			<-ch.CloseDone()
+			if peerErr := ch.transportCloseErr(); websocket.CloseStatus(peerErr) != -1 {
+				err = peerErr
+			}
+		}
 		return nil, fmt.Errorf("verify channel session: %w", err)
 	}
 
@@ -1332,11 +1341,15 @@ func (ch *Channel) recvLoop() {
 	for {
 		chMsg, err := channelwire.ReadChannelMessage(ch.ctx, ch.ws)
 		if err != nil {
-			if ch.closed.Load() || ch.ctx.Err() != nil {
-				return
+			closing := ch.closed.Load() || ch.ctx.Err() != nil
+			// A failed write can cancel the channel while the reader is
+			// handling a close frame. Keep that frame's error.
+			if !closing || websocket.CloseStatus(err) != -1 {
+				ch.recordCloseErr(err)
 			}
-			ch.recordCloseErr(err)
-			slog.Error("tunnel channel recv error", "channel_id", ch.channelID, "error", err)
+			if !closing {
+				slog.Error("tunnel channel recv error", "channel_id", ch.channelID, "error", err)
+			}
 			return
 		}
 

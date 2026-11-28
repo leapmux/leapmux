@@ -497,7 +497,7 @@ func TestLogFollowerDeterministicWithQuartzClock(t *testing.T) {
 		done <-chan error,
 	) {
 		t.Helper()
-		f, err := os.Open(logPath)
+		f, err := openLifecycleLog(logPath)
 		require.NoError(t, err)
 		_, err = f.Seek(0, 2)
 		require.NoError(t, err)
@@ -607,6 +607,11 @@ func TestLogFollowerDeterministicWithQuartzClock(t *testing.T) {
 		ev2 := waitEvent(t, events)
 		assert.Equal(t, "after-rotate\n", ev2.text)
 
+		require.NoError(t, os.Rename(logPath, logPath+".2"))
+		require.NoError(t, os.WriteFile(logPath, []byte("second-rotation\n"), 0o600))
+		step()
+		assert.Equal(t, "second-rotation\n", waitEvent(t, events).text)
+
 		cancel()
 		require.NoError(t, <-done)
 	})
@@ -690,7 +695,7 @@ func TestLogFollowerDeterministicWithQuartzClock(t *testing.T) {
 		require.NoError(t, os.WriteFile(logPath, []byte("initial\n"), 0o600))
 
 		// Verify emit error stops follow immediately.
-		f, err := os.Open(logPath)
+		f, err := openLifecycleLog(logPath)
 		require.NoError(t, err)
 		_, err = f.Seek(0, 2)
 		require.NoError(t, err)
@@ -722,7 +727,10 @@ func TestLogFollowerDeterministicWithQuartzClock(t *testing.T) {
 		_, events, step, cancel2, done2 := startFollower(t, logPath, lifecycle.Paths{})
 		defer cancel2()
 
-		require.NoError(t, os.Remove(logPath))
+		// Windows can reserve a deleted name until the reader closes it.
+		// Rename the file to make the original path absent on every OS.
+		require.NoError(t, os.Rename(logPath, logPath+".old"))
+		require.NoFileExists(t, logPath)
 		step()
 		require.NoError(t, os.WriteFile(logPath, []byte("recreated\n"), 0o600))
 		step()

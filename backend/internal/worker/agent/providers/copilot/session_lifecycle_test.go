@@ -116,15 +116,9 @@ func TestNativeCopilotSessionLifecycle(t *testing.T) {
 	require.NotEqual(t, oldID, newID)
 	require.Equal(t, "plan", a.SettingsSnapshot().SurfacedOptions[copilotOptionSessionMode])
 	require.Equal(t, "assisted", a.SettingsSnapshot().SurfacedOptions[agent.OptionIDPermissionMode])
-	file, err := os.Open(requestsPath)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, file.Close()) }()
-	decoder := json.NewDecoder(file)
 	var sent []agenttest.RecordedRequest
 	var sessionModelReads, globalModelReads int
-	for decoder.More() {
-		var request agenttest.RecordedRequest
-		require.NoError(t, decoder.Decode(&request))
+	for _, request := range readRecordedCopilotRequests(t, requestsPath) {
 		if request.Method == "session.send" {
 			sent = append(sent, request)
 		}
@@ -171,14 +165,8 @@ func TestNativeCopilotSteerSendsImmediateMode(t *testing.T) {
 	require.True(t, state.Steerable, "an active Copilot turn must be published steerable")
 	require.NoError(t, agenttest.SteerInput(a, testCopilotSteerRequest("steered")))
 
-	file, err := os.Open(requestsPath)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, file.Close()) }()
-	decoder := json.NewDecoder(file)
 	var sends []agenttest.RecordedRequest
-	for decoder.More() {
-		var request agenttest.RecordedRequest
-		require.NoError(t, decoder.Decode(&request))
+	for _, request := range readRecordedCopilotRequests(t, requestsPath) {
 		if request.Method == "session.send" {
 			sends = append(sends, request)
 		}
@@ -190,20 +178,44 @@ func TestNativeCopilotSteerSendsImmediateMode(t *testing.T) {
 	require.Equal(t, "steered", sends[1].Params["prompt"])
 }
 
+// readRecordedCopilotRequestLog reads the complete lines from the fake runtime.
+// An append in progress may leave the last line incomplete during the read.
+func readRecordedCopilotRequestLog(t *testing.T, path string) []byte {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return data[:bytes.LastIndexByte(data, '\n')+1]
+}
+
 // readRecordedCopilotRequests returns the requests that the fake runtime logged, in order.
 func readRecordedCopilotRequests(t *testing.T, path string) []agenttest.RecordedRequest {
 	t.Helper()
-	file, err := os.Open(path)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, file.Close()) }()
-	decoder := json.NewDecoder(file)
 	var requests []agenttest.RecordedRequest
-	for decoder.More() {
+	for line := range bytes.Lines(readRecordedCopilotRequestLog(t, path)) {
 		var request agenttest.RecordedRequest
-		require.NoError(t, decoder.Decode(&request))
+		require.NoError(t, json.Unmarshal(line, &request))
 		requests = append(requests, request)
 	}
 	return requests
+}
+
+func TestReadRecordedCopilotRequestsWaitsForLineCompletion(t *testing.T) {
+	t.Parallel()
+	path := filepath.Join(t.TempDir(), "requests.jsonl")
+	file, err := os.Create(path)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, file.Close()) })
+	require.Empty(t, readRecordedCopilotRequests(t, path))
+	_, err = file.WriteString("{\"method\":\"session.resume\"}\n{\"method\":\"session.")
+	require.NoError(t, err)
+	require.Equal(t, []agenttest.RecordedRequest{{Method: "session.resume"}}, readRecordedCopilotRequests(t, path))
+	_, err = file.WriteString("create\"}")
+	require.NoError(t, err)
+	require.Equal(t, []agenttest.RecordedRequest{{Method: "session.resume"}}, readRecordedCopilotRequests(t, path))
+	_, err = file.WriteString("\n")
+	require.NoError(t, err)
+	require.Equal(t, []agenttest.RecordedRequest{{Method: "session.resume"}, {Method: "session.create"}},
+		readRecordedCopilotRequests(t, path))
 }
 
 // Copilot 1.0.87 refuses Assisted mode unless the session opens with the
@@ -417,17 +429,8 @@ func TestCopilotNativeSessionRequestsReasoningSummaryOnCreateAndResume(t *testin
 		require.NoError(t, err)
 	}
 
-	file, err := os.Open(requestsPath)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, file.Close()) }()
-	decoder := json.NewDecoder(file)
 	openCalls := 0
-	for decoder.More() {
-		var request struct {
-			Method string         `json:"method"`
-			Params map[string]any `json:"params"`
-		}
-		require.NoError(t, decoder.Decode(&request))
+	for _, request := range readRecordedCopilotRequests(t, requestsPath) {
 		if request.Method != "session.create" && request.Method != "session.resume" {
 			continue
 		}
@@ -459,20 +462,10 @@ func TestCopilotUsesNativeSessionProtocol(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(args), "--server --stdio")
 	require.NotContains(t, string(args), "--acp")
-	file, err := os.Open(requestsPath)
-	require.NoError(t, err)
-	defer func() { require.NoError(t, file.Close()) }()
-	decoder := json.NewDecoder(file)
 	var created map[string]any
 	var summaryOptions map[string]any
 	createdIndex, summaryIndex := -1, -1
-	requestIndex := 0
-	for decoder.More() {
-		var request struct {
-			Method string         `json:"method"`
-			Params map[string]any `json:"params"`
-		}
-		require.NoError(t, decoder.Decode(&request))
+	for requestIndex, request := range readRecordedCopilotRequests(t, requestsPath) {
 		if request.Method == "session.create" {
 			created = request.Params
 			createdIndex = requestIndex
@@ -481,7 +474,6 @@ func TestCopilotUsesNativeSessionProtocol(t *testing.T) {
 			summaryOptions = request.Params
 			summaryIndex = requestIndex
 		}
-		requestIndex++
 	}
 	require.NotNil(t, created)
 	require.NotNil(t, summaryOptions, "the runtime must surface reasoning summary events")

@@ -5,7 +5,6 @@ package copilot
 import (
 	"bytes"
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -37,8 +36,7 @@ func TestCopilotManualCompactionUsesNativeSessionRPC(t *testing.T) {
 	_, err = provider.(*Agent).SendRequest("probe.echo", json.RawMessage(`{}`), time.Second)
 	require.NoError(t, err)
 
-	raw, err := os.ReadFile(requestsPath)
-	require.NoError(t, err)
+	raw := readRecordedCopilotRequestLog(t, requestsPath)
 	var compactCount, sendCount int
 	for _, line := range bytes.Split(bytes.TrimSpace(raw), []byte{'\n'}) {
 		var request struct {

@@ -21,6 +21,11 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/acp/acptest"
 )
 
+// Use the fixture's home even when the test process has APPDATA or REASONIX_HOME.
+func reasonixSteerStoreQuery(homeDir string) agent.StoredSessionQuery {
+	return agent.StoredSessionQuery{HomeDir: homeDir, EnvEntries: []string{}}
+}
+
 func writeReasonixEventsJSONL(t *testing.T, homeDir, sessionID string, messages []map[string]any) {
 	t.Helper()
 	sessionsDir := filepath.Join(homeDir, ".reasonix", "sessions")
@@ -74,7 +79,7 @@ func TestReasonixSteerReceiptAndJournalReconciliation(t *testing.T) {
 	a.SetSessionIDForTest(sessionID)
 	a.SetSteerMethodForTest(reasonixSteerMethod)
 	a.SetPromptActiveForTest(true)
-	a.storeQuery = agent.StoredSessionQuery{HomeDir: homeDir}
+	a.storeQuery = reasonixSteerStoreQuery(homeDir)
 
 	receipt, err := a.SteerInput(agent.SteerRequest{
 		InputID: "queue-steer-1",
@@ -154,7 +159,7 @@ func TestReasonixUnappliedSteerRetiresAsUnproved(t *testing.T) {
 	a.SetSessionIDForTest(sessionID)
 	a.SetSteerMethodForTest(reasonixSteerMethod)
 	a.SetPromptActiveForTest(true)
-	a.storeQuery = agent.StoredSessionQuery{HomeDir: homeDir}
+	a.storeQuery = reasonixSteerStoreQuery(homeDir)
 
 	receipt, err := a.SteerInput(agent.SteerRequest{
 		InputID: "queue-steer-unapplied",
@@ -196,7 +201,7 @@ func TestReasonixSteerTracksWhenTranscriptDoesNotExistYet(t *testing.T) {
 	a.SetSessionIDForTest(sessionID)
 	a.SetSteerMethodForTest(reasonixSteerMethod)
 	a.SetPromptActiveForTest(true)
-	a.storeQuery = agent.StoredSessionQuery{HomeDir: homeDir}
+	a.storeQuery = reasonixSteerStoreQuery(homeDir)
 
 	receipt, err := a.SteerInput(agent.SteerRequest{
 		InputID: "queue-steer-first",
@@ -351,7 +356,7 @@ func TestReasonixV4FramedStoreSteerAndQueuedFollowupReconciliation(t *testing.T)
 	a.SetSessionIDForTest(sessionID)
 	a.SetSteerMethodForTest(reasonixSteerMethod)
 	a.SetPromptActiveForTest(true)
-	a.storeQuery = agent.StoredSessionQuery{HomeDir: homeDir}
+	a.storeQuery = reasonixSteerStoreQuery(homeDir)
 
 	steerReceipt, err := a.SteerInput(agent.SteerRequest{
 		InputID: "queue-v4-steer",
@@ -432,7 +437,7 @@ func TestReasonixSteerCapturesFinalTextFlushedAfterCaptureReplyReconciliation(t 
 	a.SetSessionIDForTest(sessionID)
 	a.SetSteerMethodForTest(reasonixSteerMethod)
 	a.SetPromptActiveForTest(true)
-	a.storeQuery = agent.StoredSessionQuery{HomeDir: homeDir}
+	a.storeQuery = reasonixSteerStoreQuery(homeDir)
 
 	_, err := a.SteerInput(agent.SteerRequest{
 		InputID: "queue-capture-order",
@@ -516,7 +521,7 @@ func TestReasonixLegacyReplaceAppendEventsJSONLSteerReconciliation(t *testing.T)
 	a.SetSessionIDForTest(sessionID)
 	a.SetSteerMethodForTest(reasonixSteerMethod)
 	a.SetPromptActiveForTest(true)
-	a.storeQuery = agent.StoredSessionQuery{HomeDir: homeDir}
+	a.storeQuery = reasonixSteerStoreQuery(homeDir)
 
 	_, err := a.SteerInput(agent.SteerRequest{
 		InputID: "queue-schema1",
@@ -611,7 +616,7 @@ func TestReasonixPrefixDivergenceRetiresUnprovedInsteadOfMisSlicing(t *testing.T
 	a.SetSessionIDForTest(sessionID)
 	a.SetSteerMethodForTest(reasonixSteerMethod)
 	a.SetPromptActiveForTest(true)
-	a.storeQuery = agent.StoredSessionQuery{HomeDir: homeDir}
+	a.storeQuery = reasonixSteerStoreQuery(homeDir)
 
 	receipt, err := a.SteerInput(agent.SteerRequest{InputID: "q-drift", Content: "Steer text."})
 	require.NoError(t, err)
@@ -663,7 +668,7 @@ func TestReasonixUnmatchedOrdinaryUserMessageStopsEarlierSteerAttribution(t *tes
 	a.SetSessionIDForTest(sessionID)
 	a.SetSteerMethodForTest(reasonixSteerMethod)
 	a.SetPromptActiveForTest(true)
-	a.storeQuery = agent.StoredSessionQuery{HomeDir: homeDir}
+	a.storeQuery = reasonixSteerStoreQuery(homeDir)
 
 	_, err := a.SteerInput(agent.SteerRequest{InputID: "q-barrier", Content: "Steer one."})
 	require.NoError(t, err)
@@ -743,7 +748,7 @@ func TestReasonixRetiredTurnSkipsQueuedReconciliation(t *testing.T) {
 	a.SetSessionIDForTest(sessionID)
 	a.SetSteerMethodForTest(reasonixSteerMethod)
 	a.SetPromptActiveForTest(true)
-	a.storeQuery = agent.StoredSessionQuery{HomeDir: homeDir}
+	a.storeQuery = reasonixSteerStoreQuery(homeDir)
 
 	_, err := a.SteerInput(agent.SteerRequest{InputID: "q-once", Content: "Steer once."})
 	require.NoError(t, err)
@@ -790,7 +795,7 @@ func TestReasonixCapturingTurnDoesNotAttributeNextTurnText(t *testing.T) {
 	a.SetSessionIDForTest(sessionID)
 	a.SetSteerMethodForTest(reasonixSteerMethod)
 	a.SetPromptActiveForTest(true)
-	a.storeQuery = agent.StoredSessionQuery{HomeDir: homeDir}
+	a.storeQuery = reasonixSteerStoreQuery(homeDir)
 
 	_, err := a.SteerInput(agent.SteerRequest{InputID: "q-turn1", Content: "Steer turn 1."})
 	require.NoError(t, err)
@@ -836,7 +841,7 @@ func TestReasonixInterruptedOrErroredTurnDoesNotPublishCompleted(t *testing.T) {
 			a.SetSessionIDForTest(sessionID)
 			a.SetSteerMethodForTest(reasonixSteerMethod)
 			a.SetPromptActiveForTest(true)
-			a.storeQuery = agent.StoredSessionQuery{HomeDir: homeDir}
+			a.storeQuery = reasonixSteerStoreQuery(homeDir)
 
 			receipt, err := a.SteerInput(agent.SteerRequest{InputID: "q-nc", Content: "Steer."})
 			require.NoError(t, err)
