@@ -30,6 +30,8 @@ type noBearer struct{}
 
 func (noBearer) GetBearer(context.Context, userid.UserID) (string, error) { return "", nil }
 
+func (noBearer) DropBearer(context.Context, userid.UserID, string) error { return nil }
+
 // soloTunnelFixture is a cross-worker Client on the local socket of a solo
 // instance, with the user and the Worker of that instance.
 type soloTunnelFixture struct {

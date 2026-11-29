@@ -37,6 +37,8 @@ func (s *stubDelegationProvider) GetBearer(_ context.Context, _ userid.UserID) (
 	return s.bearer, s.err
 }
 
+func (s *stubDelegationProvider) DropBearer(context.Context, userid.UserID, string) error { return nil }
+
 // testEndpoint is the hub address these tests point the pool at. Nothing here
 // dials it: every case stops before an open, or supplies its own server.
 func testEndpoint(t *testing.T) *hubtransport.Endpoint {
@@ -204,6 +206,10 @@ func (b *blockingDelegationProvider) GetBearer(ctx context.Context, _ userid.Use
 	return "", b.err
 }
 
+func (b *blockingDelegationProvider) DropBearer(context.Context, userid.UserID, string) error {
+	return nil
+}
+
 // TestChannelFor_SingleFlightsConcurrentOpens proves the pool dedups a burst of
 // concurrent first-contact calls to the same (worker, user) into a single
 // delegation mint + Noise handshake, instead of racing N of them and
@@ -271,10 +277,12 @@ var (
 )
 
 // fakeChannelService records that a cross-worker channel open reached the hub,
-// and refuses it with a message the caller can recognise.
+// and refuses it with a message the caller can recognise: NotFound, or code
+// when it is set.
 type fakeChannelService struct {
 	leapmuxv1connect.UnimplementedChannelServiceHandler
 	called chan string
+	code   connect.Code
 }
 
 func (f *fakeChannelService) GetWorkerHandshakeParams(
@@ -285,7 +293,43 @@ func (f *fakeChannelService) GetWorkerHandshakeParams(
 	case f.called <- req.GetWorkerId():
 	default:
 	}
+	if f.code != 0 {
+		return nil, connect.NewError(f.code, "token revoked")
+	}
 	return nil, connect.NewError(connect.CodeNotFound, "sibling worker is not registered")
+}
+
+// The Hub refuses a token that a change to its user's privileges fenced. The
+// open must drop that token and try once more with a new one, rather than send
+// the refused token until it expires; a Hub that refuses the new token too ends
+// the open with that refusal.
+func TestOpenChannel_MintsAgainAfterTheHubRefusesTheToken(t *testing.T) {
+	fake := &fakeChannelService{called: make(chan string, 4), code: connect.CodeUnauthenticated}
+	mux := http.NewServeMux()
+	server := connect.NewServer()
+	leapmuxv1connect.RegisterChannelServiceHandler(server, fake)
+	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(0))
+	var mu sync.Mutex
+	var authorizations []string
+	recording := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		authorizations = append(authorizations, r.Header.Get("Authorization"))
+		mu.Unlock()
+		mux.ServeHTTP(w, r)
+	})
+	socketURL := hubtransporttest.NewSocketServer(t, "crossworker-refused", recording)
+	provider := &rotatingDelegationProvider{bearers: []string{"fenced", "fresh"}}
+
+	c := New(context.Background(), testEndpointFor(t, socketURL), nil, provider)
+	t.Cleanup(c.Close)
+
+	_, err := c.CallInner(context.Background(), "worker-B", userid.MustNew("user-1"), &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure})
+
+	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), "error: %v", err)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"Bearer fenced", "Bearer fresh"}, authorizations)
+	assert.Equal(t, []string{"fenced", "fresh"}, provider.drops)
 }
 
 // TestOpenChannel_ReachesAHubOverASocket covers a hub addressed by `unix:` or

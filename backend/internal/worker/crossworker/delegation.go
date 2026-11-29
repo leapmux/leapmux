@@ -442,6 +442,25 @@ func (s *DelegationStore) mintOnce(ctx context.Context, userID userid.UserID) (c
 	}, nil
 }
 
+// DropBearer satisfies DelegationProvider. It forgets the cached token of
+// userID when that token is still bearer, and then revokes it at the hub, so
+// that no copy of a dropped token stays live there (see inflight). The next
+// GetBearer mints a new token. A drop of any other bearer does nothing: a
+// concurrent call may already have replaced the token. A renewal that runs for
+// the slot finds no entry when it ends, and so moves no expiry.
+func (s *DelegationStore) DropBearer(ctx context.Context, userID userid.UserID, bearer string) error {
+	key := delegationKey(userID)
+	s.mu.Lock()
+	c, cached := s.cached[key]
+	if !cached || c.bearer != bearer {
+		s.mu.Unlock()
+		return nil
+	}
+	delete(s.cached, key)
+	s.mu.Unlock()
+	return s.revokeTokenID(ctx, c.tokenID)
+}
+
 // reportTabRefused runs OnTabRefused, when it is set.
 func (s *DelegationStore) reportTabRefused() {
 	if s.OnTabRefused != nil {

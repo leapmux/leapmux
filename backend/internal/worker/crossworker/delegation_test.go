@@ -148,6 +148,35 @@ func TestDelegationStore_RenewReportsARefusedTab(t *testing.T) {
 	}
 }
 
+// The Hub refuses a token that a change to its user's privileges fenced. A
+// drop of that token forgets it and revokes it, so the next GetBearer mints a
+// new one and no copy of the old one stays live at the Hub. A drop of any
+// other token changes nothing: a concurrent call may already have replaced it.
+func TestDelegationStore_DropBearerForgetsAndRevokesOnlyThatToken(t *testing.T) {
+	hub := newFakeDelegationHub()
+	store, _ := newRenewalStore(t, hub, false)
+	store.Acquire(renewalUser)
+	ctx := testutil.DeadlineContext(t)
+	first, err := store.GetBearer(ctx, renewalUser)
+	require.NoError(t, err)
+
+	require.NoError(t, store.DropBearer(ctx, renewalUser, "lmx_tok_other"))
+	require.NoError(t, store.DropBearer(ctx, userid.MustNew("nobody"), first))
+	kept, err := store.GetBearer(ctx, renewalUser)
+	require.NoError(t, err)
+	assert.Equal(t, first, kept, "a drop of another token keeps the cached one")
+	assert.Equal(t, int32(1), hub.mints.Load())
+	assert.Zero(t, hub.revokes.Load())
+
+	require.NoError(t, store.DropBearer(ctx, renewalUser, first))
+
+	assert.Equal(t, int32(1), hub.revokes.Load(), "the dropped token must be revoked")
+	second, err := store.GetBearer(ctx, renewalUser)
+	require.NoError(t, err)
+	assert.NotEqual(t, first, second)
+	assert.Equal(t, int32(2), hub.mints.Load())
+}
+
 // TestDelegationStore_MintNonPropagationErrorDoesNotRetry confirms that
 // non-propagation 4xx responses (auth failure, bad workspace) abort
 // immediately rather than burning the retry budget.
