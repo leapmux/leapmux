@@ -32,6 +32,11 @@ const RECIPIENT_TITLE = 'Checklist runner'
 const HEADER = `[Message from agent "${SENDER_TITLE}" (Claude Code), not from your operator]`
 /** The words that the browser states above the row and on the queued input. */
 const SENDER_LABEL = `Message from ${SENDER_TITLE} (Claude Code)`
+/**
+ * The provider of the sender in the JSON of the CLI. The CLI states its own alias of the provider (`cliAlias` in
+ * contracts/providers.json), not the display name that the header and the browser state.
+ */
+const SENDER_PROVIDER_CLI_ALIAS = 'claude-code'
 const RECIPIENT_RULE = 'the recipient reads the message under the sender\'s name'
 const RECIPIENT_REPLY = 'The release checklist has three open items.'
 
@@ -94,7 +99,7 @@ claudeTest.describe('a message between agents', () => {
     expect(item).toMatchObject({
       kind: 'agent_message',
       text: message,
-      sender: { tab_id: sender, provider: 'Claude Code' },
+      sender: { tab_id: sender, provider: SENDER_PROVIDER_CLI_ALIAS },
     })
 
     // The recipient's queue states the sender, and offers no edit of the
@@ -150,7 +155,7 @@ claudeTest.describe('a message between agents', () => {
     expect(fromSender[0]).toMatchObject({
       source: 'user',
       content: { content: message },
-      sender: { tab_id: sender, provider: 'Claude Code' },
+      sender: { tab_id: sender, provider: SENDER_PROVIDER_CLI_ALIAS },
     })
   })
 })
