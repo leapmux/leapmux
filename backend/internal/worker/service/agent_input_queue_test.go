@@ -2740,7 +2740,9 @@ func TestAgentInputQueueBackgroundWorkRootHoldDrainAndSteer(t *testing.T) {
 	rootSink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 	var running agent.Agent
 	start := func(ctx context.Context, opts agent.Options, sink agent.ProviderServices) (agent.Agent, error) {
-		started, err := claudetest.StartEcho(ctx, opts, sink)
+		// A raw echo can arrive after the result this test sends and start a
+		// new inferred turn. The silent process still receives each input.
+		started, err := claudetest.StartSilent(ctx, opts, sink)
 		if err != nil {
 			return nil, err
 		}
@@ -2766,15 +2768,17 @@ func TestAgentInputQueueBackgroundWorkRootHoldDrainAndSteer(t *testing.T) {
 	}, enqWriter)
 	enqResp := decodeQueueResponse(t, enqWriter, &leapmuxv1.EnqueueAgentInputResponse{})
 	require.Len(t, enqResp.GetSnapshot().GetItems(), 1)
-	assert.Equal(t, "msg-1", enqResp.GetSnapshot().GetItems()[0].GetId())
-	assert.True(t, enqResp.GetSnapshot().GetItems()[0].GetCanSteer())
+	held := enqResp.GetSnapshot().GetItems()[0]
+	assert.Equal(t, "msg-1", held.GetId())
+	assert.Equal(t, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, held.GetState())
+	assert.True(t, held.GetCanSteer())
 
 	// Closing bg-1 must notify InputQueue and auto-drain msg-1.
 	require.NoError(t, rootSink.CloseBackgroundTask("bg-1", bgtask.StatusSucceeded))
 	require.Eventually(t, func() bool {
 		snap, snapErr := svc.InputQueue.Snapshot(ctx, "agent-1")
-		return snapErr == nil && len(snap.Items) == 0
-	}, inputQueueWait, 10*time.Millisecond)
+		return snapErr == nil && len(snap.Items) == 0 && snap.ActiveTurn
+	}, inputQueueWait, 10*time.Millisecond, "the first input must drain and open a turn")
 	// End the provider's real turn via its native result envelope so SendInput accepts the next turn.
 	running.HandleOutput([]byte(`{"type":"result","subtype":"success"}`))
 	require.Eventually(t, func() bool {
