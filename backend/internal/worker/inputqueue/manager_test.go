@@ -1419,6 +1419,23 @@ func busyRefusal() error {
 	return &DeliveryError{Err: errors.New("turn-1"), Outcome: DispatchBusy}
 }
 
+func requireBusyRequeue(t *testing.T, manager *Manager, enqueued Snapshot) Snapshot {
+	t.Helper()
+	require.Len(t, enqueued.Items, 1)
+	ctx := t.Context()
+	var snapshot Snapshot
+	// The item is queued before dispatch too. Use the revision from the same
+	// snapshot to distinguish the requeue from the initial enqueue.
+	require.Eventually(t, func() bool {
+		var err error
+		snapshot, err = manager.Snapshot(ctx, enqueued.AgentID)
+		return err == nil && snapshot.Revision > enqueued.Revision && len(snapshot.Items) == 1 &&
+			snapshot.Items[0].ID == enqueued.Items[0].ID &&
+			snapshot.Items[0].State == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED
+	}, eventuallyWait, 10*time.Millisecond, "the refused input must return to the queue in a newer revision")
+	return snapshot
+}
+
 func TestManagerBusyRefusalHoldsTheItemWithoutPausingTheQueue(t *testing.T) {
 	t.Parallel()
 
@@ -1429,17 +1446,13 @@ func TestManagerBusyRefusalHoldsTheItemWithoutPausingTheQueue(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &onceDispatcher{firstErr: busyRefusal()}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
-	_, err := manager.Enqueue(ctx, NewItem{ID: "one", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "one"})
+	enqueued, err := manager.Enqueue(ctx, NewItem{ID: "one", AgentID: "agent-1", Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "one"})
 	require.NoError(t, err)
 
-	require.Eventually(t, func() bool { return len(dispatcher.dispatches()) == 1 }, eventuallyWait, 10*time.Millisecond)
-	var snapshot Snapshot
-	require.Eventually(t, func() bool {
-		snapshot, err = manager.Snapshot(ctx, "agent-1")
-		return err == nil && len(snapshot.Items) == 1 &&
-			snapshot.Items[0].State == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED
-	}, eventuallyWait, 10*time.Millisecond)
+	snapshot := requireBusyRequeue(t, manager, enqueued)
+	assert.Equal(t, []string{"one"}, dispatcher.dispatches())
 	assert.False(t, snapshot.Paused, "a busy agent is not a stopped one")
 	assert.Empty(t, snapshot.Items[0].Error, "nothing failed, so the item carries no error")
 	assert.True(t, snapshot.ActiveTurn, "the turn the item collided with is what holds it")
@@ -1490,20 +1503,18 @@ func TestManagerBusyRefusalReleasesTheTurnIdentityItClaimed(t *testing.T) {
 	_, store := newStoreFixture(t)
 	dispatcher := &onceDispatcher{firstErr: busyRefusal()}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
-	_, err := manager.Enqueue(ctx, NewItem{
+	enqueued, err := manager.Enqueue(ctx, NewItem{
 		ID: "compact", AgentID: "agent-1", Text: "/compact",
 		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT,
 	})
 	require.NoError(t, err)
 
-	var snapshot Snapshot
-	require.Eventually(t, func() bool {
-		snapshot, err = manager.Snapshot(ctx, "agent-1")
-		return err == nil && len(dispatcher.dispatches()) == 1 && len(snapshot.Items) == 1 &&
-			snapshot.Items[0].State == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED
-	}, eventuallyWait, 10*time.Millisecond)
+	snapshot := requireBusyRequeue(t, manager, enqueued)
+	assert.Equal(t, []string{"compact"}, dispatcher.dispatches())
 	assert.True(t, snapshot.ActiveTurn, "the refusal proves a turn is in flight")
+	assert.Empty(t, store.ephemeralForTest(enqueued.AgentID).activeInputID, "the refusal releases the provisional input ID")
 	assert.False(t, snapshot.ActiveTurnSteerable,
 		"the refused item's kind does not describe the provider's own turn")
 
@@ -1517,6 +1528,7 @@ func TestManagerBusyRefusalReleasesTheTurnIdentityItClaimed(t *testing.T) {
 	require.NoError(t, err)
 	snapshot, err = manager.Snapshot(ctx, "agent-1")
 	require.NoError(t, err)
+	require.Len(t, snapshot.Items, 2)
 	assert.False(t, snapshot.Items[0].CanSteer,
 		"a turn the queue did not dispatch states no kind, so no steer is offered")
 }
@@ -1534,19 +1546,16 @@ func TestManagerBusyRefusalKeepsTheProviderTurnClassification(t *testing.T) {
 		ActiveTurnSteerable: true,
 	}}
 	manager := NewManager(store, dispatcher, &recordingObserver{})
+	t.Cleanup(manager.StopAndWait)
 	ctx := context.Background()
-	_, err := manager.Enqueue(ctx, NewItem{
+	enqueued, err := manager.Enqueue(ctx, NewItem{
 		ID: "reply", AgentID: "agent-1", Text: "steer this turn",
 		Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
 	})
 	require.NoError(t, err)
 
-	var snapshot Snapshot
-	require.Eventually(t, func() bool {
-		snapshot, err = manager.Snapshot(ctx, "agent-1")
-		return err == nil && len(dispatcher.dispatches()) == 1 && len(snapshot.Items) == 1 &&
-			snapshot.Items[0].State == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED
-	}, eventuallyWait, 10*time.Millisecond)
+	snapshot := requireBusyRequeue(t, manager, enqueued)
+	assert.Equal(t, []string{"reply"}, dispatcher.dispatches())
 	assert.True(t, snapshot.ActiveTurn)
 	assert.True(t, snapshot.ActiveTurnSteerable)
 	assert.True(t, snapshot.Items[0].CanSteer,
