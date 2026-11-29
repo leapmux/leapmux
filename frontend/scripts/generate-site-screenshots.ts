@@ -17,7 +17,7 @@
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
 import type { ChildProcess } from 'node:child_process'
 import type { MockModelRule } from '../tests/e2e/helpers/mockModelScript'
-import { execFile, execFileSync, spawn } from 'node:child_process'
+import { execFile, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
@@ -65,7 +65,9 @@ import { readEntry, writeEntry } from '../tests/e2e/helpers/storage'
 import { startSuiteServer } from '../tests/e2e/helpers/suiteServer'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { initGitRepo } from '../tests/e2e/helpers/worktree'
+import { fixtureGit } from './fixtureGit'
 import { SiteVideoRecorder } from './siteVideoRecorder'
+import { waitForSyntaxColors } from './syntaxColorWait'
 
 const execFileAsync = promisify(execFile)
 const require = createRequire(import.meta.url)
@@ -315,53 +317,25 @@ function writeFile(filePath: string, content: string): void {
   writeFileSync(filePath, content, 'utf8')
 }
 
-/**
- * The date of every fixture commit. With a fixed author, a fixed date, fixed content, and no
- * signature, each commit has the same hash in each run, and the terminal of several screenshots
- * prints those hashes.
- */
-const FIXTURE_COMMIT_DATE = '2026-01-15T09:00:00+00:00'
-
-function git(cwd: string, ...args: string[]): void {
-  execFileSync('git', args, {
-    cwd,
-    stdio: 'pipe',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Alex Rivera',
-      GIT_AUTHOR_EMAIL: 'alex@acme.dev',
-      GIT_AUTHOR_DATE: FIXTURE_COMMIT_DATE,
-      GIT_COMMITTER_NAME: 'Alex Rivera',
-      GIT_COMMITTER_EMAIL: 'alex@acme.dev',
-      GIT_COMMITTER_DATE: FIXTURE_COMMIT_DATE,
-      // The developer who runs the generator can sign every commit by default. A signature holds
-      // its own time, so a signed fixture commit has another hash in each run.
-      GIT_CONFIG_COUNT: '1',
-      GIT_CONFIG_KEY_0: 'commit.gpgsign',
-      GIT_CONFIG_VALUE_0: 'false',
-    },
-  })
-}
-
 function createFixtureRepos(runDir: string): FixtureRepos {
   const paymentsMain = join(runDir, 'repos', 'payments-api')
   mkdirSync(paymentsMain, { recursive: true })
   initGitRepo(paymentsMain)
-  git(paymentsMain, 'remote', 'add', 'origin', 'https://github.com/acme/payments-api.git')
+  fixtureGit(paymentsMain, 'remote', 'add', 'origin', 'https://github.com/acme/payments-api.git')
 
   writeFile(join(paymentsMain, 'go.mod'), 'module acme.dev/payments\n\ngo 1.24\n')
   writeFile(join(paymentsMain, 'README.md'), README_CONTENT)
-  git(paymentsMain, 'add', '.')
-  git(paymentsMain, 'commit', '-m', 'chore: scaffold payments-api module and docs')
+  fixtureGit(paymentsMain, 'add', '.')
+  fixtureGit(paymentsMain, 'commit', '-m', 'chore: scaffold payments-api module and docs')
 
   writeFile(join(paymentsMain, 'internal/retry/backoff.go'), BACKOFF_BEFORE)
-  git(paymentsMain, 'add', '.')
-  git(paymentsMain, 'commit', '-m', 'feat(retry): add exponential backoff helper')
+  fixtureGit(paymentsMain, 'add', '.')
+  fixtureGit(paymentsMain, 'commit', '-m', 'feat(retry): add exponential backoff helper')
 
   writeFile(join(paymentsMain, 'internal/handler/webhook.go'), WEBHOOK_INITIAL)
   writeFile(join(paymentsMain, 'internal/auth/token.go'), TOKEN_INITIAL)
-  git(paymentsMain, 'add', '.')
-  git(paymentsMain, 'commit', '-m', 'feat(webhook): add handler and token cache')
+  fixtureGit(paymentsMain, 'add', '.')
+  fixtureGit(paymentsMain, 'commit', '-m', 'feat(webhook): add handler and token cache')
 
   // Create linked worktrees whose leaf directory basename is `payments-api` so
   // the File Browser root node displays `payments-api` cleanly.
@@ -372,16 +346,16 @@ function createFixtureRepos(runDir: string): FixtureRepos {
   mkdirSync(dirname(wtWebhookSigs), { recursive: true })
   mkdirSync(dirname(wtTokenRace), { recursive: true })
 
-  git(paymentsMain, 'worktree', 'add', '-b', 'feat/retry-jitter', wtRetryJitter)
-  git(paymentsMain, 'worktree', 'add', '-b', 'feat/webhook-signatures', wtWebhookSigs)
-  git(paymentsMain, 'worktree', 'add', '-b', 'fix/token-refresh-race', wtTokenRace)
+  fixtureGit(paymentsMain, 'worktree', 'add', '-b', 'feat/retry-jitter', wtRetryJitter)
+  fixtureGit(paymentsMain, 'worktree', 'add', '-b', 'feat/webhook-signatures', wtWebhookSigs)
+  fixtureGit(paymentsMain, 'worktree', 'add', '-b', 'fix/token-refresh-race', wtTokenRace)
 
   // Seed realistic working-tree diffs so File Browser and sidebar diff badges
   // display authentic modified/untracked files. Stage one change on webhook.go
   // before writing the working-tree edit so the Split Diff toolbar exposes both
   // `vs Working` and `vs Staged` controls.
   writeFile(join(wtRetryJitter, 'internal/handler/webhook.go'), WEBHOOK_RETRY_STAGED)
-  git(wtRetryJitter, 'add', 'internal/handler/webhook.go')
+  fixtureGit(wtRetryJitter, 'add', 'internal/handler/webhook.go')
   writeFile(join(wtRetryJitter, 'internal/handler/webhook.go'), WEBHOOK_RETRY_MOD)
   writeFile(join(wtRetryJitter, 'internal/retry/backoff_test.go'), BACKOFF_TEST)
   writeFile(join(wtWebhookSigs, 'internal/handler/webhook.go'), WEBHOOK_HMAC_MOD)
@@ -391,12 +365,12 @@ function createFixtureRepos(runDir: string): FixtureRepos {
   const telemetryRepo = join(runDir, 'repos', 'telemetry-store')
   mkdirSync(telemetryRepo, { recursive: true })
   initGitRepo(telemetryRepo)
-  git(telemetryRepo, 'remote', 'add', 'origin', 'https://github.com/acme/telemetry-store.git')
+  fixtureGit(telemetryRepo, 'remote', 'add', 'origin', 'https://github.com/acme/telemetry-store.git')
   writeFile(join(telemetryRepo, 'go.mod'), 'module github.com/acme/telemetry-store\n\ngo 1.24\n')
   writeFile(join(telemetryRepo, 'store/wal.go'), 'package store\n\nconst JournalMode = "DELETE"\n')
-  git(telemetryRepo, 'add', '.')
-  git(telemetryRepo, 'commit', '-m', 'feat: initial telemetry store')
-  git(telemetryRepo, 'checkout', '-b', 'perf/sqlite-wal')
+  fixtureGit(telemetryRepo, 'add', '.')
+  fixtureGit(telemetryRepo, 'commit', '-m', 'feat: initial telemetry store')
+  fixtureGit(telemetryRepo, 'checkout', '-b', 'perf/sqlite-wal')
   writeFile(
     join(telemetryRepo, 'store/wal.go'),
     'package store\n\nconst (\n\tJournalMode     = "WAL"\n\tBusyTimeoutMS   = 5000\n\tSynchronousMode = "NORMAL"\n)\n',
@@ -521,45 +495,16 @@ function padClip(rect: ClipRect, padX: number, padY = padX): ClipRect {
   })
 }
 
-/**
- * Wait until the app has colored the code that it shows, and return whether it has. The app
- * draws a code view as plain text first and adds the syntax colors later, in several steps, so a
- * capture between two steps shows a view that is half colored.
- *
- * A colored line holds its text in elements with `data-shiki-token`. The app states nowhere that
- * its last step ended, so the function waits until the number of those elements stayed equal for
- * three polls. With `expectCode`, it also requires at least one such element: use it for a
- * capture whose subject is a code view that the app drew a moment before.
- */
-async function waitForSyntaxColors(page: Page, expectCode = false): Promise<boolean> {
-  const pollMs = 150
-  const quietPolls = 3
-  const deadline = Date.now() + 15_000
-  let lastCount = -1
-  let quiet = 0
-  while (Date.now() < deadline) {
-    const count = await page.locator('[data-shiki-token]').count()
-    quiet = count === lastCount
-      ? quiet + 1
-      : 0
-    lastCount = count
-    if (quiet >= quietPolls && (count > 0 || !expectCode))
-      return true
-    await page.waitForTimeout(pollMs)
-  }
-  return false
-}
-
 /** Wait for the syntax colors before a capture, and report a capture that cannot wait longer. */
 async function settleSyntaxColors(page: Page, capture: string): Promise<void> {
   if (!await waitForSyntaxColors(page))
-    console.warn(`  ${capture}: the syntax colors still changed after 15 s, so the capture can show plain code`)
+    console.warn(`  ${capture}: the syntax colors still changed after about 15 s, so the capture can show plain code`)
 }
 
 /** Wait for the syntax colors of a code view that the capture is about, and fail without them. */
 async function requireSyntaxColors(page: Page, capture: string): Promise<void> {
-  if (!await waitForSyntaxColors(page, true))
-    throw new Error(`${capture}: the code view has no settled syntax colors after 15 s`)
+  if (!await waitForSyntaxColors(page, { expectCode: true }))
+    throw new Error(`${capture}: the code view has no settled syntax colors after about 15 s`)
 }
 
 async function waitForTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
