@@ -120,6 +120,8 @@ module:
       files: ["! images/docs/**"]
     - source: static/images/docs
       target: assets/images/docs
+    - source: ../frontend/public/icons/leapmux-icon-square-apple-touch.png
+      target: static/apple-touch-icon.png
     - source: ../icons/agents
       target: static/icons/agents
     - source: ../icons/agents

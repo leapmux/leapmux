@@ -212,7 +212,7 @@ describe('the build steps that write the manifest', () => {
     expect(tasks['generate-site-release-manifest'].cmds).toEqual(['bun scripts/site-release-manifest.mjs'])
     // The task has no sources, so it runs each time: the releases are no file.
     expect(tasks['generate-site-release-manifest'].sources).toBeUndefined()
-    expect(tasks.site.deps).toEqual(['generate-site-release-manifest'])
+    expect(tasks.site.deps).toContain('generate-site-release-manifest')
     expect(tasks.site.sources).toContain('site/data/**/*')
     expect(parseCliArgs([]).outputPath).toBe(join(ROOT, 'site/data/release.json'))
   })

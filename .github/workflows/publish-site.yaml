@@ -21,6 +21,16 @@ on:
     paths:
       - "site/**"
       - "icons/agents/**"
+      - "icons/leapmux-icon*.svg"
+      - "frontend/scripts/generate-icons.mjs"
+      - "frontend/package.json"
+      - "frontend/bun.lock"
+      - "frontend/bunfig.toml"
+      - "frontend/.npmrc"
+      - "frontend/patches/**"
+      - "scripts/build-ico.mjs"
+      - "scripts/render-icon.mjs"
+      - "scripts/icon-corners.mjs"
       - "skills/**"
       - "frontend/tests/e2e/feature-matrix/**"
       - "contracts/providers.json"
@@ -137,6 +147,17 @@ jobs:
           key: ${{ steps.site-resources-key.outputs.key }}
           writer: 'true'
 
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: ${{ env.BUN_VERSION }}
+
+      - name: Install the locked frontend dependencies for icon generation
+        working-directory: frontend
+        run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Generate the LeapMux Apple touch icon
+        run: NODE_PATH=frontend/node_modules bun frontend/scripts/generate-icons.mjs icons/leapmux-icon.svg icons/leapmux-icon-square.svg frontend/public
+
       - name: Write the release manifest
         # site/data/release.json holds the files of the newest release of each channel. Hugo
         # renders the download links, the `brew` commands, and /releases/<channel>.txt from it.
@@ -152,6 +173,9 @@ jobs:
         # site/go.mod, so there is nothing extra to install.
         working-directory: site
         run: GOWORK=off go tool hugo --gc --minify
+
+      - name: Verify the published Apple touch icon
+        run: cmp frontend/public/icons/leapmux-icon-square-apple-touch.png site/public/apple-touch-icon.png
 
       - name: Save the site build outputs snapshot
         # Saved before the deploy step receives the Cloudflare token, so a
@@ -169,10 +193,6 @@ jobs:
         with:
           kind: site-resources
           key: ${{ steps.site-resources-key.outputs.key }}
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: ${{ env.BUN_VERSION }}
 
       - name: Install the locked site tools
         # site/bun.lock locks wrangler and pagefind, and the dependency-age job of CI
