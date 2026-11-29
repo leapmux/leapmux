@@ -1,6 +1,19 @@
 # Curated LeapMux release and development milestones (most recent first).
 # Rendered by /changelog/ (changelog-list shortcode) and / (changelog-strip shortcode).
 entries:
+  - date: "2026-11-30"
+    label: "2026-11-30"
+    title: "Tab Tunnels, Platform Downloads, and Homebrew"
+    summary: "Open tunnels from agent and terminal tabs, install LeapMux with Homebrew, and find the installer for your platform on the redesigned site."
+    highlights:
+      - "Run `leapmux tunnel forward` or `leapmux tunnel connect` from an agent or terminal tab. Reach a service on the current Worker or another Worker with the tab's existing credentials, and see or stop tab tunnels in the Workers section."
+      - "Tunnels stay open when their credentials renew. Tab tunnels close when their tab closes."
+      - "Install the CLI or desktop app with Homebrew. On macOS and Linux, the install script verifies the download's SHA-256 checksum before installing the CLI."
+      - "Find platform-specific installers, pages for every supported coding agent, and new workflow demos and comparison guides. LeapMux bookmarks added to the Apple Home Screen show the LeapMux icon."
+      - "The workspace layout stays steady when you switch tabs or send a message to an idle agent. A spinner shows when a control response is being applied."
+      - "Amp releases the input queue when a steered turn finishes, even if it cannot match the reply to an input. A delayed completion leaves newer turns active."
+      - "Improved tcsh startup at minute boundaries, terminal restoration after interrupted password prompts, and log rotation on Windows."
+
   - date: "2026-11-29"
     label: "2026-11-29"
     title: "CLI v2, Native Session Forking, Agent Skills & Docs Overhaul"
