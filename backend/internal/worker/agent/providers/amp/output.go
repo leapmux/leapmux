@@ -255,16 +255,15 @@ func (a *Agent) handleAssistantLine(proc *ampProcess, raw []byte) {
 			a.turn.untrackedFrames++
 		}
 	}
-	frameCount := 0
-	if reply != nil {
-		frameCount = len(reply.frames)
+	end := ampDeferredTurnEnd{
+		generation: a.turnGeneration, assistantMessages: a.turn.assistantMessages,
 	}
 	pendingSteer := a.pendingTrackedSteerLocked(line.SessionID)
 	a.mu.Unlock()
 	isEndTurn := line.Message.StopReason != nil && *line.Message.StopReason == stopReasonEndTurn
 	if isEndTurn && (pendingSteer || a.hasPendingSteerWork()) {
 		a.noteLiveAssistant(line.SessionID, reply, frame, false)
-		a.verifySteeredTurnEndAsync(proc, line.SessionID, reply, frameCount)
+		a.verifySteeredTurnEndAsync(proc, line.SessionID, end)
 		return
 	}
 	a.noteLiveAssistant(line.SessionID, reply, frame, isEndTurn)
@@ -303,7 +302,7 @@ func (a *Agent) ensureTurn() {
 		a.mu.Unlock()
 		return
 	}
-	a.turn = turnState{active: true, startedAt: now}
+	a.startTurnLocked(now)
 	a.mu.Unlock()
 	a.PublishTurnActive()
 }
@@ -392,18 +391,18 @@ func (a *Agent) handleResultLine(proc *ampProcess, raw []byte) {
 		slog.Warn("amp result line decode failed", "agent_id", a.agentID, "error", err)
 	}
 	ended := false
-	a.endTurnWithRecovery(false, true, func(turn turnState) (agent.MessageCompletion, []byte) {
+	a.endTurnWithRecovery(false, true, func(turn turnState) (agent.MessageCompletion, []byte, bool) {
 		ended = true
 		switch {
 		case turn.interruptRequested && !line.statesFailure():
-			return agent.MessageCompletionInterrupted, raw
+			return agent.MessageCompletionInterrupted, raw, true
 		case line.IsError:
 			if proc != nil {
 				proc.resumeAfterExit.Store(true)
 			}
-			return agent.MessageCompletionError, raw
+			return agent.MessageCompletionError, raw, true
 		default:
-			return agent.MessageCompletionComplete, raw
+			return agent.MessageCompletionComplete, raw, true
 		}
 	})
 	if !ended {
@@ -493,21 +492,21 @@ func (a *Agent) closeToolCall(block ampBlock, row []byte) {
 // resultLine is the `result` Amp printed, or nil for a turn that ended inside
 // the process, whose row the worker writes itself.
 func (a *Agent) finishTurn(completion agent.MessageCompletion, resultLine []byte) {
-	a.endTurn(false, func(turnState) (agent.MessageCompletion, []byte) { return completion, resultLine })
+	a.endTurn(false, func(turnState) (agent.MessageCompletion, []byte, bool) { return completion, resultLine, true })
 }
 
-// endTurn ends the running turn: when closeOnTeardown is true or the turn was
-// interrupted, it closes the tool calls the turn left open and resets spans and
-// progress; normal and non-exiting error turns preserve open tool spans.
+// endTurn ends the running turn when decide admits it under mu. It closes
+// open tool calls and resets spans and progress on teardown or interruption.
+// Normal and non-exiting error turns preserve open tool spans.
 //
-// The worker persists the row BEFORE the flag clears, because the clear is the
-// settle edge that spends the turn's tool count (see
-// agent.TranscriptServices.PersistTurnEnd).
-func (a *Agent) endTurn(closeOnTeardown bool, decide func(turn turnState) (agent.MessageCompletion, []byte)) {
+// The Worker persists the end row before it publishes the cleared turn state.
+// That publication spends the turn's tool count. See
+// agent.TranscriptServices.PersistTurnEnd.
+func (a *Agent) endTurn(closeOnTeardown bool, decide func(turn turnState) (agent.MessageCompletion, []byte, bool)) {
 	a.endTurnWithRecovery(closeOnTeardown, false, decide)
 }
 
-func (a *Agent) endTurnWithRecovery(closeOnTeardown, prepareRecovery bool, decide func(turn turnState) (agent.MessageCompletion, []byte)) {
+func (a *Agent) endTurnWithRecovery(closeOnTeardown, prepareRecovery bool, decide func(turn turnState) (agent.MessageCompletion, []byte, bool)) {
 	endedAt := a.now()
 	a.mu.Lock()
 	if !a.turn.active {
@@ -515,7 +514,11 @@ func (a *Agent) endTurnWithRecovery(closeOnTeardown, prepareRecovery bool, decid
 		return
 	}
 	turn := a.turn
-	completion, resultLine := decide(turn)
+	completion, resultLine, admitted := decide(turn)
+	if !admitted {
+		a.mu.Unlock()
+		return
+	}
 	a.turn = turnState{}
 	a.finishReplySteersLocked(turn.reply, completion)
 	if prepareRecovery && !a.discarding() && !a.stopped && a.hasRecoverableSteerLocked() {

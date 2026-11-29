@@ -234,7 +234,7 @@ func (a *Agent) observeSteeredInputWork(
 	}
 	startedTurn := false
 	if createdReply && len(echoes) > 0 && !a.turn.active {
-		a.turn = turnState{active: true, startedAt: a.now()}
+		a.startTurnLocked(a.now())
 		startedTurn = true
 	}
 	a.mu.Unlock()
@@ -288,29 +288,44 @@ func (a *Agent) observeSteeredInputWork(
 	a.mu.Unlock()
 }
 
+// ampDeferredTurnEnd identifies the turn and its last assistant frame. Its
+// reply can be installed by earlier steering work after this frame arrives.
+type ampDeferredTurnEnd struct {
+	generation        uint64
+	assistantMessages int
+}
+
+func (a *Agent) ownsDeferredTurnEndLocked(end ampDeferredTurnEnd) bool {
+	return !a.stopped && a.turn.active && a.turnGeneration == end.generation &&
+		a.turn.assistantMessages == end.assistantMessages
+}
+
 // verifySteeredTurnEndAsync checks off outputMu whether an end_turn message
 // truly ended a steered execution or whether a pending steer continues it.
-func (a *Agent) verifySteeredTurnEndAsync(proc *ampProcess, threadID string, reply *ampInputReply, frameCount int) {
+func (a *Agent) verifySteeredTurnEndAsync(proc *ampProcess, threadID string, end ampDeferredTurnEnd) {
 	a.enqueueSteerWork(func() {
 		a.mu.Lock()
-		if a.stopped || !a.turn.active || a.turn.reply != reply || (reply != nil && len(reply.frames) != frameCount) {
+		if !a.ownsDeferredTurnEndLocked(end) {
 			a.mu.Unlock()
 			return
 		}
-		pending := a.pendingTrackedSteerLocked(threadID)
+		reply := a.turn.reply
+		var proof *ampInputReply
+		if a.pendingTrackedSteerLocked(threadID) && reply != nil && !reply.unproved {
+			// The output reader can append frames while export runs.
+			proof = &ampInputReply{receipt: reply.receipt, frames: slices.Clone(reply.frames)}
+		}
 		a.mu.Unlock()
 
-		if pending && reply != nil {
+		var settled *ampReplyHistory
+		if proof != nil {
 			ctx, cancel := a.exportContextForProc(proc)
-			history, err := a.readReplyHistory(ctx, reply.receipt)
+			history, err := a.readReplyHistory(ctx, proof.receipt)
 			cancel()
-			if err == nil && !history.conflict && reply.matchesHistoryPrefixLen(history, frameCount) {
+			frameCount := len(proof.frames)
+			if err == nil && !history.conflict && proof.matchesHistoryPrefix(history) {
 				if history.ended && len(history.assistant) == frameCount {
-					a.mu.Lock()
-					if a.turn.reply == reply {
-						reply.settledHistory = &history
-					}
-					a.mu.Unlock()
+					settled = &history
 				} else {
 					for _, boundary := range history.steers {
 						if boundary.afterFrame >= frameCount {
@@ -326,15 +341,16 @@ func (a *Agent) verifySteeredTurnEndAsync(proc *ampProcess, threadID string, rep
 
 		a.outputMu.Lock()
 		defer a.outputMu.Unlock()
-		a.mu.Lock()
-		stillCurrent := !a.stopped && a.turn.active && a.turn.reply == reply && (reply == nil || len(reply.frames) == frameCount)
-		if stillCurrent {
+		a.endTurn(false, func(turnState) (agent.MessageCompletion, []byte, bool) {
+			if !a.ownsDeferredTurnEndLocked(end) {
+				return "", nil, false
+			}
+			if settled != nil && a.turn.reply == reply && !reply.unproved {
+				reply.settledHistory = settled
+			}
 			a.finishEchoedSteersLocked(threadID)
-		}
-		a.mu.Unlock()
-		if stillCurrent {
-			a.finishTurn(agent.MessageCompletionComplete, nil)
-		}
+			return agent.MessageCompletionComplete, nil, true
+		})
 	})
 }
 

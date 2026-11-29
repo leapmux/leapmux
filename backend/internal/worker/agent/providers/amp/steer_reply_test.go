@@ -1032,27 +1032,111 @@ func (s *blockingFailingSteerSink) CaptureSteerResolution(agent.SteerResolution)
 	}
 }
 
+func holdAmpSteerWork(t *testing.T, h *harness) func() {
+	t.Helper()
+	started := make(chan struct{})
+	released := make(chan struct{})
+	release := sync.OnceFunc(func() { close(released) })
+	t.Cleanup(release)
+	require.True(t, h.agent.enqueueSteerWork(func() {
+		close(started)
+		<-released
+	}))
+	testutil.Receive(t, started, "the steering worker to start")
+	return release
+}
+
+func TestAmpDeferredTurnEndPreservesNewerAssistantOutput(t *testing.T) {
+	t.Parallel()
+	for _, replaceTurn := range []bool{false, true} {
+		name := "a newer frame in the same turn"
+		if replaceTurn {
+			name = "a replacement turn with the same frame count"
+		}
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			h := newHarness(t, withResume("T-1"))
+			release := holdAmpSteerWork(t, h)
+			h.feed(nil, `{"type":"assistant","session_id":"T-1","message":{"content":[{"type":"text","text":"Earlier end."}],"stop_reason":"end_turn"}}`)
+			require.True(t, h.turnActive(), "the earlier end check is deferred")
+			if replaceTurn {
+				h.agent.finishTurn(agent.MessageCompletionComplete, nil)
+				require.False(t, h.turnActive())
+			}
+			h.feed(nil, `{"type":"assistant","session_id":"T-1","message":{"content":[{"type":"text","text":"Newer output."}],"stop_reason":"tool_use"}}`)
+			release()
+			h.agent.waitSteerWork()
+			require.True(t, h.turnActive(), "the stale end check must leave the current turn active")
+
+			h.feed(nil, `{"type":"assistant","session_id":"T-1","message":{"content":[{"type":"text","text":"Current end."}],"stop_reason":"end_turn"}}`)
+			h.agent.waitSteerWork()
+			assert.False(t, h.turnActive(), "the current end must still finish the turn")
+		})
+	}
+}
+
+func TestAmpDeferredTurnEndRechecksOwnershipAfterExport(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, withResume("T-1"))
+	lead, err := h.agent.SendInput("initial", nil)
+	require.NoError(t, err)
+	proc := h.nextProc()
+	_, err = h.agent.SteerInput(agent.SteerRequest{InputID: "q-1", AttemptID: "att-1", Content: "pending steer"})
+	require.NoError(t, err)
+
+	exportStarted := make(chan struct{})
+	exportRelease := make(chan struct{})
+	releaseExport := sync.OnceFunc(func() { close(exportRelease) })
+	t.Cleanup(releaseExport)
+	h.agent.exportFn = func(_ context.Context, threadID string) ([]byte, error) {
+		close(exportStarted)
+		<-exportRelease
+		return []byte(fmt.Sprintf(`{"id":%q,"messages":[
+			{"protocolMessageID":%q,"role":"user"},
+			{"protocolMessageID":"earlier-end","role":"assistant","content":[{"type":"text","text":"Earlier end."}],"state":{"type":"complete","stopReason":"end_turn"}}
+		]}`, threadID, lead.InputID)), nil
+	}
+
+	h.feed(proc, `{"type":"assistant","session_id":"T-1","message":{"content":[{"type":"text","text":"Earlier end."}],"stop_reason":"end_turn"}}`)
+	testutil.Receive(t, exportStarted, "turn-end export to start")
+	h.feed(proc, `{"type":"assistant","session_id":"T-1","message":{"content":[{"type":"text","text":"Newer output."}],"stop_reason":"tool_use"}}`)
+	releaseExport()
+	h.agent.waitSteerWork()
+
+	assert.True(t, h.turnActive(), "the earlier export must leave the newer output's turn active")
+	assert.Empty(t, h.sink.NativeReplyRetirements())
+	assert.Empty(t, h.sink.NativeReplyTurns())
+}
+
+func startAmpPostTurnSteer(t *testing.T, h *harness) (*fakeProc, agent.NativeInputReceipt) {
+	t.Helper()
+	proc := h.send("initial")
+	_, err := h.agent.SteerInput(agent.SteerRequest{InputID: "q-1", AttemptID: "att-1", Content: "post-turn steer"})
+	require.NoError(t, err)
+	steer := steerReceiptFromLine(t, proc, 1, "T-1")
+	h.agent.mu.Lock()
+	h.agent.turn.reply = nil
+	h.agent.mu.Unlock()
+	h.agent.finishTurn(agent.MessageCompletionComplete, nil)
+	require.False(t, h.turnActive())
+	return proc, steer
+}
+
 func TestAmpUntrackedFramesRaceOnPostTurnSteerEcho(t *testing.T) {
 	t.Parallel()
 
 	t.Run("assistant frame arriving during post-turn steer export marks reply unproved and retires UNPROVED", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t, withResume("T-1"))
-		proc := h.send("initial")
-		_, err := h.agent.SteerInput(agent.SteerRequest{InputID: "q-1", AttemptID: "att-1", Content: "post-turn steer"})
-		require.NoError(t, err)
-		steer := steerReceiptFromLine(t, proc, 1, "T-1")
-		h.agent.mu.Lock()
-		h.agent.turn.reply = nil
-		h.agent.mu.Unlock()
-		h.agent.finishTurn(agent.MessageCompletionComplete, nil)
-		require.False(t, h.turnActive())
+		proc, steer := startAmpPostTurnSteer(t, h)
 
 		exportStarted := make(chan struct{})
-		releaseExport := make(chan struct{})
+		exportRelease := make(chan struct{})
+		releaseExport := sync.OnceFunc(func() { close(exportRelease) })
+		t.Cleanup(releaseExport)
 		h.agent.exportFn = func(_ context.Context, threadID string) ([]byte, error) {
 			close(exportStarted)
-			<-releaseExport
+			<-exportRelease
 			return []byte(fmt.Sprintf(`{"id":%q,"messages":[
 				{"protocolMessageID":%q,"role":"user","meta":{"steer":true}},
 				{"protocolMessageID":"asst-0","role":"assistant","content":[{"type":"text","text":"Early frame."}],"state":{"type":"complete","stopReason":"tool_use"}},
@@ -1070,7 +1154,7 @@ func TestAmpUntrackedFramesRaceOnPostTurnSteerEcho(t *testing.T) {
 
 		// An assistant frame arrives before the export finishes and installs turn.reply.
 		h.feed(proc, `{"type":"assistant","session_id":"T-1","message":{"content":[{"type":"text","text":"Early frame."}],"stop_reason":"tool_use"}}`)
-		close(releaseExport)
+		releaseExport()
 		h.agent.waitSteerWork()
 
 		h.agent.mu.Lock()
@@ -1081,24 +1165,57 @@ func TestAmpUntrackedFramesRaceOnPostTurnSteerEcho(t *testing.T) {
 		assert.Equal(t, 1, untracked)
 		assert.True(t, reply.unproved, "untracked assistant frames before reply install must mark reply unproved")
 
+		releaseSteerWork := holdAmpSteerWork(t, h)
 		h.feed(proc, `{"type":"assistant","session_id":"T-1","message":{"content":[{"type":"text","text":"Final frame."}],"stop_reason":"end_turn"}}`)
+		require.True(t, h.turnActive(), "the turn-end check must wait behind pending steering work")
+		assert.Empty(t, h.sink.NativeReplyRetirements())
+		releaseSteerWork()
+		h.agent.waitSteerWork()
 		h.agent.replyWorkWG.Wait()
-		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, h.sink.NativeReplyRetirements()[steer])
+		assert.False(t, h.turnActive())
+		assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
+			steer: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+		}, h.sink.NativeReplyRetirements())
+		assert.Empty(t, h.sink.NativeReplyTurns())
+	})
+
+	t.Run("final frame arrives before steer export installs the reply", func(t *testing.T) {
+		t.Parallel()
+		h := newHarness(t, withResume("T-1"))
+		proc, steer := startAmpPostTurnSteer(t, h)
+		exportStarted := make(chan struct{})
+		exportRelease := make(chan struct{})
+		releaseExport := sync.OnceFunc(func() { close(exportRelease) })
+		t.Cleanup(releaseExport)
+		h.agent.exportFn = func(_ context.Context, threadID string) ([]byte, error) {
+			close(exportStarted)
+			<-exportRelease
+			return []byte(fmt.Sprintf(`{"id":%q,"messages":[
+				{"protocolMessageID":%q,"role":"user","meta":{"steer":true}},
+				{"protocolMessageID":"final","role":"assistant","content":[{"type":"text","text":"Final frame."}],"state":{"type":"complete","stopReason":"end_turn"}}
+			]}`, threadID, steer.InputID)), nil
+		}
+
+		h.feed(proc, `{"type":"user","session_id":"T-1","message":{"content":[{"type":"text","text":"post-turn steer"}]}}`)
+		testutil.Receive(t, exportStarted, "steer echo export to start")
+		h.feed(proc, `{"type":"assistant","session_id":"T-1","message":{"content":[{"type":"text","text":"Final frame."}],"stop_reason":"end_turn"}}`)
+		require.True(t, h.turnActive())
+		assert.Empty(t, h.sink.NativeReplyRetirements())
+		releaseExport()
+		h.agent.waitSteerWork()
+		h.agent.replyWorkWG.Wait()
+
+		assert.False(t, h.turnActive())
+		assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
+			steer: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+		}, h.sink.NativeReplyRetirements())
 		assert.Empty(t, h.sink.NativeReplyTurns())
 	})
 
 	t.Run("runReserved failure with untrackedFrames keeps turn active", func(t *testing.T) {
 		t.Parallel()
 		h := newHarness(t, withResume("T-1"))
-		proc := h.send("initial")
-		_, err := h.agent.SteerInput(agent.SteerRequest{InputID: "q-1", AttemptID: "att-1", Content: "post-turn steer"})
-		require.NoError(t, err)
-		steer := steerReceiptFromLine(t, proc, 1, "T-1")
-		h.agent.mu.Lock()
-		h.agent.turn.reply = nil
-		h.agent.mu.Unlock()
-		h.agent.finishTurn(agent.MessageCompletionComplete, nil)
-		require.False(t, h.turnActive())
+		proc, steer := startAmpPostTurnSteer(t, h)
 
 		entered := make(chan struct{})
 		release := make(chan struct{})

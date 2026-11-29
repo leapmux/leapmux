@@ -101,6 +101,7 @@ type Agent struct {
 	// permissionMode decides each permission request when it arrives.
 	permissionMode string
 	turn           turnState
+	turnGeneration uint64
 	stopped        bool
 	// tools holds the tool calls that started and did not end, by tool-use id.
 	tools       map[string]*openTool
@@ -428,7 +429,7 @@ func (a *Agent) awaitExit(proc *ampProcess) error {
 func (a *Agent) armTurn(requestID string) agent.NativeInputReceipt {
 	now := a.now()
 	a.mu.Lock()
-	a.turn = turnState{active: true, startedAt: now}
+	a.startTurnLocked(now)
 	var receipt agent.NativeInputReceipt
 	if requestID != "" && a.threadID != "" {
 		receipt = agent.NativeInputReceipt{SessionID: a.threadID, InputID: ampNativeInputID(requestID)}
@@ -438,6 +439,12 @@ func (a *Agent) armTurn(requestID string) agent.NativeInputReceipt {
 	a.sink.ReportProgress(agent.ResetModelProgress())
 	a.PublishTurnActive()
 	return receipt
+}
+
+// startTurnLocked gives each turn an identity before it accepts output.
+func (a *Agent) startTurnLocked(now time.Time) {
+	a.turnGeneration++
+	a.turn = turnState{active: true, startedAt: now}
 }
 
 // disarmTurn releases a turn whose line never reached Amp.
@@ -609,14 +616,14 @@ func (a *Agent) stop() {
 	}
 	a.outputMu.Lock()
 	if proc != nil && completion == agent.MessageCompletionError {
-		a.endTurn(true, func(turn turnState) (agent.MessageCompletion, []byte) {
+		a.endTurn(true, func(turn turnState) (agent.MessageCompletion, []byte, bool) {
 			if turn.interruptRequested {
-				return agent.MessageCompletionInterrupted, errorResultLine(threadID, interruptedMessage)
+				return agent.MessageCompletionInterrupted, errorResultLine(threadID, interruptedMessage), true
 			}
-			return agent.MessageCompletionError, errorResultLine(threadID, message)
+			return agent.MessageCompletionError, errorResultLine(threadID, message), true
 		})
 	} else {
-		a.endTurn(true, func(turnState) (agent.MessageCompletion, []byte) { return completion, nil })
+		a.endTurn(true, func(turnState) (agent.MessageCompletion, []byte, bool) { return completion, nil, true })
 	}
 	a.drainAndResetOpenTools(completion)
 	a.outputMu.Unlock()

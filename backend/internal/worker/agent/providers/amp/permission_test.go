@@ -501,8 +501,8 @@ func TestPermissionPendingHelperEndsWithTheTurn(t *testing.T) {
 		{
 			name: "teardown turn end",
 			end: func(h *harness, _ *fakeProc) {
-				h.agent.endTurn(true, func(turnState) (agent.MessageCompletion, []byte) {
-					return agent.MessageCompletionError, nil
+				h.agent.endTurn(true, func(turnState) (agent.MessageCompletion, []byte, bool) {
+					return agent.MessageCompletionError, nil, true
 				})
 			},
 			reason: errTurnEnded.Error(),

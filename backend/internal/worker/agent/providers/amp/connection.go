@@ -327,13 +327,13 @@ func (a *Agent) handleProcessExit(proc *ampProcess) {
 	message := exitMessage(proc, threadID, stderr)
 	ended, turnFailed := false, false
 	a.outputMu.Lock()
-	a.endTurn(true, func(turn turnState) (agent.MessageCompletion, []byte) {
+	a.endTurn(true, func(turn turnState) (agent.MessageCompletion, []byte, bool) {
 		ended = true
 		if turn.interruptRequested {
-			return agent.MessageCompletionInterrupted, errorResultLine(threadID, interruptedMessage)
+			return agent.MessageCompletionInterrupted, errorResultLine(threadID, interruptedMessage), true
 		}
 		turnFailed = true
-		return agent.MessageCompletionError, errorResultLine(threadID, message)
+		return agent.MessageCompletionError, errorResultLine(threadID, message), true
 	})
 	if !ended {
 		a.drainAndResetOpenTools(proc.ProcessExitCompletion())
