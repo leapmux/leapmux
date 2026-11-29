@@ -19,13 +19,6 @@ copyright: "© Event Loop, Inc. — Licensed under FSL-1.1-ALv2"
 # empty pages with their own OG card, JSON-LD, and sitemap entry -- SEO noise.
 disableKinds: ["taxonomy", "term"]
 
-# The site has no redirect page: the project is pre-release, so no old URL
-# keeps working. Hugo would otherwise write one for the first page of a
-# paginated list (/blog/page/1/), which scripts/verify-coding-agent-site.mjs
-# rejects like every other redirect page.
-pagination:
-  disableAliases: true
-
 # Derive each page's last-modified date from its Git history. Powers the
 # "Last updated on" line (params.displayUpdatedDate) and JSON-LD/OG dateModified.
 # CI must check out full history (fetch-depth: 0) for accurate per-file dates.
@@ -152,21 +145,18 @@ menu:
     - name: Compare
       pageRef: /compare
       weight: 3
-    - name: Blog
-      pageRef: /blog
-      weight: 4
     - name: Changelog
       pageRef: /changelog
-      weight: 5
+      weight: 4
     - name: Download
       pageRef: /download
-      weight: 6
+      weight: 5
     - name: Search
-      weight: 7
+      weight: 6
       params:
         type: search
     - name: GitHub
-      weight: 8
+      weight: 7
       url: "https://github.com/leapmux/leapmux"
       params:
         icon: github
@@ -174,7 +164,7 @@ menu:
     # No `label` param -> the partial hides the text and shows just the icon,
     # sized to the navbar icon height (matching the GitHub icon).
     - name: Theme
-      weight: 9
+      weight: 8
       params:
         type: theme-toggle
 
@@ -191,6 +181,7 @@ params:
   links:
     repository: "https://github.com/leapmux/leapmux"
     issues: "https://github.com/leapmux/leapmux/issues"
+    discussions: "https://github.com/leapmux/leapmux/discussions"
     releases: "https://github.com/leapmux/leapmux/releases"
   # Show "Last updated on <date>" (from Git) in the page footer, without the author.
   displayUpdatedDate: true

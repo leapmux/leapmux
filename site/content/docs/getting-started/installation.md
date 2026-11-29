@@ -36,7 +36,7 @@ The [Download page](/download/) links each installer of the newest release direc
 {{< tab name="macOS" selected=true >}}
 1. Download `LeapMuxDesktop_<version>_arm64.dmg`, open it, and drag **LeapMux Desktop** into **Applications**. With [Homebrew](https://brew.sh/), run this command in place of the download:
 
-   {{< install-command kind="homebrew-cask" >}}
+   {{< install-command kind="homebrew-desktop" >}}
 
 2. Launch **LeapMux Desktop**. The build is signed with a Developer ID and notarized.
 3. In Solo mode, grant **Full Disk Access** when prompted so LeapMux can browse your home directory. Distributed mode does not require Full Disk Access.
@@ -83,9 +83,9 @@ On macOS and Linux, the install script downloads the archive for your platform, 
 
 Set `LEAPMUX_INSTALL_DIR` to install into another directory. The script is a plain text file: open [`install.sh`](/install.sh) to read it before you run it.
 
-With [Homebrew](https://brew.sh/) on macOS or Linux, install the same binary as a formula:
+With [Homebrew](https://brew.sh/) on macOS or Linux, install the same binary:
 
-{{< install-command kind="homebrew-formula" >}}
+{{< install-command kind="homebrew-cli" >}}
 
 An upgrade replaces the binary and leaves a running LeapMux service on the old version. Run `leapmux down` and `leapmux up` to restart it.
 

@@ -45,7 +45,7 @@ export const MANIFEST_SCHEMA_VERSION = 1
  * Build the manifest from the releases of the GitHub REST API.
  *
  * `available` states whether the site may render release data. Every release
- * entry holds the names of its Homebrew cask and formula, so that a template
+ * entry holds the names of its two Homebrew casks, so that a template
  * never spells one.
  */
 export function buildManifest(githubReleases) {

@@ -1,11 +1,11 @@
 // Renders the Homebrew tap of LeapMux (https://github.com/leapmux/homebrew-tap)
 // from the releases of the repository.
 //
-// The tap holds one cask and one formula for each channel:
+// The tap holds two casks for each channel:
 //
-//   channel      cask (LeapMux Desktop)         formula (the leapmux binary)
+//   channel      LeapMux Desktop                the leapmux binary
 //   stable       leapmux-desktop                leapmux
-//   prerelease   leapmux-desktop-prerelease     leapmux-prerelease
+//   prerelease   leapmux-desktop@prerelease     leapmux@prerelease
 //
 // .github/workflows/update-homebrew-tap.yaml runs this script after each
 // successful release and each successful pre-release, and pushes the result.
@@ -13,12 +13,14 @@
 // .github/workflows/ci.yaml), so a file of the tap that nobody updated would
 // point at a deleted download.
 //
-// The channel suffix is `-prerelease` for the cask and for the formula.
-// `@prerelease` is no alternative for the formula: Homebrew derives the Ruby
-// class of a formula from its name, and it maps `@` only before a digit
-// (`leapmux@1` gives `LeapmuxAT1`, `leapmux@prerelease` gives the invalid
-// constant `Leapmux@prerelease`). One suffix for both keeps the names
-// predictable.
+// The `leapmux` binary is a cask and not a formula, for two reasons.
+// - Each release publishes the built binary, and a cask is the Homebrew
+//   package for a file that the project built. A cask runs on macOS and on
+//   Linux.
+// - `<token>@<channel>` is the Homebrew name for a channel, and only a cask
+//   can carry it. Homebrew derives the Ruby class of a formula from its name,
+//   and it maps `@` only before a digit: `leapmux@1` gives `LeapmuxAT1`, and
+//   `leapmux@prerelease` gives the invalid constant `Leapmux@prerelease`.
 //
 // Usage:
 //   node scripts/homebrew-tap.mjs render --releases <releases.json> --out <tap directory> [--message <file>]
@@ -41,25 +43,22 @@ export const HOMEBREW_TAP_REPOSITORY = 'leapmux/homebrew-tap'
 
 const HOMEPAGE = 'https://leapmux.dev/'
 const DESCRIPTION = 'Run a fleet of coding agents on machines you own'
-const CHANNEL_SUFFIX = { stable: '', prerelease: '-prerelease' }
+const CHANNEL_SUFFIX = { stable: '', prerelease: '@prerelease' }
 const GENERATED_NOTICE = [
   `# The release workflow of ${RELEASE_REPOSITORY} generates this file with`,
   '# scripts/homebrew-tap.mjs. Do not edit it: the next release overwrites it.',
 ]
 
-/** The cask and the formula of a channel, by name. */
+/**
+ * The casks of a channel, by name. The keys have the form of the release
+ * manifest of the site (scripts/site-release-manifest.mjs), which holds this
+ * object as it is.
+ */
 export function homebrewNames(channel) {
   if (!CHANNELS.includes(channel))
     throw new Error(`Unknown channel ${JSON.stringify(channel)}.`)
   const suffix = CHANNEL_SUFFIX[channel]
-  return { tap: HOMEBREW_TAP, cask: `leapmux-desktop${suffix}`, formula: `leapmux${suffix}` }
-}
-
-/** The Ruby class that Homebrew expects for a formula name. */
-export function formulaClassName(name) {
-  if (!/^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/.test(name))
-    throw new Error(`Formula name ${JSON.stringify(name)} cannot become a Ruby class.`)
-  return name.split('-').map(part => part[0].toUpperCase() + part.slice(1)).join('')
+  return { tap: HOMEBREW_TAP, desktop_cask: `leapmux-desktop${suffix}`, cli_cask: `leapmux${suffix}` }
 }
 
 /** A Ruby double-quoted string. A release value never needs an interpolation. */
@@ -80,10 +79,47 @@ function caskVersion(release) {
     : release.version
 }
 
-function formulaVersion(release) {
+/**
+ * The interpolation that gives each part of the cask version, by the release
+ * value that the part holds. A stable version has one part. A pre-release
+ * version has two: the version of the assets, and the build timestamp.
+ */
+function versionInterpolations(release) {
   return release.build
-    ? `${release.version}.${release.build.replace('-', '')}`
-    : release.version
+    ? new Map([
+        [release.version, '#{version.csv.first}'],
+        [release.build, '#{version.csv.second}'],
+      ])
+    : new Map([
+        [release.version, '#{version}'],
+      ])
+}
+
+/**
+ * A Ruby string that interpolates the cask version wherever `value` states a
+ * part of it, so that the cask states each version once. `brew audit` also
+ * requires it: the audit reads the source of a `url` stanza, and it reports a
+ * URL without an interpolation as unversioned.
+ *
+ * One pass replaces every part, so the text of one interpolation never takes
+ * part in a later replacement. A value that states no part is an error.
+ */
+function versionedRubyString(value, release) {
+  const interpolations = versionInterpolations(release)
+  for (const part of interpolations.keys()) {
+    if (!/^[\w.-]+$/.test(part))
+      throw new Error(`Cannot interpolate the version part ${JSON.stringify(part)}.`)
+  }
+  // The longest part first: the alternation then never takes a part that is the start of another.
+  const parts = [
+    ...interpolations.keys(),
+  ].toSorted((a, b) => b.length - a.length)
+  const pattern = new RegExp(parts.map(part => part.replace(/[.-]/g, '\\$&')).join('|'), 'g')
+  const literal = rubyString(value)
+  const versioned = literal.replace(pattern, part => interpolations.get(part))
+  if (versioned === literal)
+    throw new Error(`${JSON.stringify(value)} states no part of the version ${JSON.stringify(caskVersion(release))}.`)
+  return versioned
 }
 
 /** The other channel's name: both install the same files, so they conflict. */
@@ -91,85 +127,107 @@ function otherChannel(channel) {
   return CHANNELS.find(candidate => candidate !== channel)
 }
 
-/** Render the cask that installs LeapMux Desktop on macOS. */
-export function renderCask(release) {
-  const names = homebrewNames(release.channel)
-  const dmg = release.assets['desktop-macos-arm64-dmg']
-  return `${[
-    ...GENERATED_NOTICE,
-    `cask ${rubyString(names.cask)} do`,
-    `  version ${rubyString(caskVersion(release))}`,
-    `  sha256 ${rubyString(dmg.sha256)}`,
-    '',
-    `  url ${rubyString(dmg.url)},`,
-    `      verified: ${rubyString(`github.com/${RELEASE_REPOSITORY}/`)}`,
-    '  name "LeapMux Desktop"',
+/** The stanzas that state what a cask is, and that the workflow updates it. */
+function descriptionStanzas(name) {
+  return [
+    `  name ${rubyString(name)}`,
     `  desc ${rubyString(DESCRIPTION)}`,
     `  homepage ${rubyString(HOMEPAGE)}`,
     '',
     '  livecheck do',
     `    skip ${rubyString(`The release workflow of ${RELEASE_REPOSITORY} updates this cask.`)}`,
     '  end',
+  ]
+}
+
+/**
+ * The download of one asset: its checksum and its URL, at an indentation. The
+ * URL has no `verified:` parameter, because Homebrew 7 deprecates it and warns
+ * each user of a cask that states one.
+ */
+function downloadStanzas(release, role, indent) {
+  const asset = release.assets[role]
+  return [
+    `${indent}sha256 ${rubyString(asset.sha256)}`,
     '',
-    `  conflicts_with cask: ${rubyString(homebrewNames(otherChannel(release.channel)).cask)}`,
+    `${indent}url ${versionedRubyString(asset.url, release)}`,
+  ]
+}
+
+/** Render the cask that installs LeapMux Desktop on macOS. */
+export function renderDesktopCask(release) {
+  const names = homebrewNames(release.channel)
+  return `${[
+    ...GENERATED_NOTICE,
+    `cask ${rubyString(names.desktop_cask)} do`,
+    `  version ${rubyString(caskVersion(release))}`,
+    ...downloadStanzas(release, 'desktop-macos-arm64-dmg', '  '),
+    ...descriptionStanzas('LeapMux Desktop'),
+    '',
+    `  conflicts_with cask: ${rubyString(homebrewNames(otherChannel(release.channel)).desktop_cask)}`,
     '  depends_on arch: :arm64',
+    '  depends_on :macos',
     '',
     '  app "LeapMux Desktop.app"',
     'end',
   ].join('\n')}\n`
 }
 
-/** Render the formula that installs the `leapmux` binary on macOS and Linux. */
-export function renderFormula(release) {
+/**
+ * The directory that the archive of the `leapmux` binary extracts to: the name
+ * of the archive without its extension. Homebrew keeps that directory for a
+ * cask, so each `binary` stanza states it.
+ */
+function archiveDirectory(asset) {
+  const directory = asset.name.replace(/\.tar\.gz$/, '')
+  if (directory === asset.name)
+    throw new Error(`The asset ${JSON.stringify(asset.name)} is no .tar.gz archive.`)
+  return directory
+}
+
+/** Render the cask that installs the `leapmux` binary on macOS and Linux. */
+export function renderCliCask(release) {
   const names = homebrewNames(release.channel)
-  const source = role => [
-    `      url ${rubyString(release.assets[role].url)}`,
-    `      sha256 ${rubyString(release.assets[role].sha256)}`,
-  ]
+  // The download and the two commands of one platform: `leapmux`, and its short name `lmx`.
+  // `requirement` is a stanza between them, in the order that `brew style` accepts.
+  const platform = (role, indent, requirement = []) => {
+    const binary = versionedRubyString(`${archiveDirectory(release.assets[role])}/leapmux`, release)
+    return [
+      ...downloadStanzas(release, role, indent),
+      '',
+      ...requirement.flatMap(stanza => [`${indent}${stanza}`, '']),
+      `${indent}binary ${binary}`,
+      `${indent}binary ${binary}, target: "lmx"`,
+    ]
+  }
   return `${[
     ...GENERATED_NOTICE,
-    `class ${formulaClassName(names.formula)} < Formula`,
-    `  desc ${rubyString(DESCRIPTION)}`,
-    `  homepage ${rubyString(HOMEPAGE)}`,
-    `  version ${rubyString(formulaVersion(release))}`,
-    '  license "FSL-1.1-ALv2"',
+    `cask ${rubyString(names.cli_cask)} do`,
+    `  version ${rubyString(caskVersion(release))}`,
     '',
+    // Each release holds one macOS build, for Apple Silicon.
     '  on_macos do',
-    '    depends_on arch: :arm64',
-    '',
-    '    on_arm do',
-    ...source('cli-macos-arm64-tar'),
-    '    end',
+    ...platform('cli-macos-arm64-tar', '    ', ['depends_on arch: :arm64']),
     '  end',
-    '',
     '  on_linux do',
     '    on_arm do',
-    ...source('cli-linux-arm64-tar'),
+    ...platform('cli-linux-arm64-tar', '      '),
     '    end',
     '    on_intel do',
-    ...source('cli-linux-amd64-tar'),
+    ...platform('cli-linux-amd64-tar', '      '),
     '    end',
     '  end',
     '',
-    `  conflicts_with ${rubyString(homebrewNames(otherChannel(release.channel)).formula)}, because: "both install the \`leapmux\` binary"`,
+    ...descriptionStanzas('LeapMux'),
     '',
-    '  def install',
-    '    bin.install "leapmux"',
-    '    bin.install_symlink "leapmux" => "lmx"',
-    '  end',
+    `  conflicts_with cask: ${rubyString(homebrewNames(otherChannel(release.channel)).cli_cask)}`,
     '',
-    '  def caveats',
-    '    <<~EOS',
-    '      A LeapMux service that already runs keeps the version that started it.',
-    '      After an upgrade, restart it:',
-    '        leapmux down',
-    '        leapmux up',
-    '    EOS',
-    '  end',
-    '',
-    '  test do',
-    '    assert_match "leapmux", shell_output("#{bin}/leapmux --help")',
-    '  end',
+    '  caveats <<~EOS',
+    '    A LeapMux service that already runs keeps the version that started it.',
+    '    After an upgrade, restart it:',
+    '      leapmux down',
+    '      leapmux up',
+    '  EOS',
     'end',
   ].join('\n')}\n`
 }
@@ -178,7 +236,7 @@ export function renderFormula(release) {
 export function renderReadme() {
   const rows = CHANNELS.map((channel) => {
     const names = homebrewNames(channel)
-    return `| ${channel} | \`brew install --cask ${names.tap}/${names.cask}\` | \`brew install ${names.tap}/${names.formula}\` |`
+    return `| ${channel} | \`brew install --cask ${names.tap}/${names.desktop_cask}\` | \`brew install ${names.tap}/${names.cli_cask}\` |`
   })
   return `${[
     '# LeapMux Homebrew tap',
@@ -200,6 +258,23 @@ export function renderReadme() {
   ].join('\n')}\n`
 }
 
+/**
+ * The issue form configuration of the tap. `brew` prints the issue list of a
+ * tap beside each warning and each error of one of its casks, so the tap keeps
+ * its issues on. The casks are generated, so a new issue belongs to the
+ * repository that generates them: the form offers only that link.
+ */
+export function renderIssueConfig() {
+  return `${[
+    ...GENERATED_NOTICE,
+    'blank_issues_enabled: false',
+    'contact_links:',
+    '  - name: Report a problem',
+    `    url: https://github.com/${RELEASE_REPOSITORY}/issues`,
+    `    about: The release workflow of ${RELEASE_REPOSITORY} generates this tap. Report a problem there.`,
+  ].join('\n')}\n`
+}
+
 /** The newest release of each channel, in the order of CHANNELS. A list without a release is an error. */
 function channelReleases(githubReleases) {
   const releases = Object.values(newestReleases(githubReleases))
@@ -209,18 +284,20 @@ function channelReleases(githubReleases) {
 }
 
 /**
- * The files of the tap, as `{ path: content }`: the README, and the cask and
- * the formula of each channel that has a release. A channel without a release
- * contributes no file, so its files in the tap stay as they are.
+ * The files of the tap, as `{ path: content }`: the README, the issue form
+ * configuration, and the two casks of each channel that has a release. A
+ * channel without a release contributes no file, so its files in the tap stay
+ * as they are.
  */
 export function renderTapFiles(githubReleases) {
   const files = {
     'README.md': renderReadme(),
+    '.github/ISSUE_TEMPLATE/config.yml': renderIssueConfig(),
   }
   for (const release of channelReleases(githubReleases)) {
     const names = homebrewNames(release.channel)
-    files[`Casks/${names.cask}.rb`] = renderCask(release)
-    files[`Formula/${names.formula}.rb`] = renderFormula(release)
+    files[`Casks/${names.desktop_cask}.rb`] = renderDesktopCask(release)
+    files[`Casks/${names.cli_cask}.rb`] = renderCliCask(release)
   }
   return files
 }

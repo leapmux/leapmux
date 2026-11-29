@@ -1,0 +1,124 @@
+{{- /*
+  The colors of the default theme of the LeapMux app, as CSS variables.
+
+  This file is a Hugo template. layouts/_partials/head.html executes it and
+  puts the result into the main stylesheet, between the stylesheet of Hextra
+  and assets/css/custom.css. Its one source is contracts/theme-default.json,
+  which hugo.yaml mounts as data/theme_default.json: the same file gives the
+  app its default theme, so the site cannot show a color that the app does not
+  have. Never write one of these colors by hand in another stylesheet.
+
+  For each token of the contract, the file writes three variables. The token
+  `--muted-foreground` gives:
+
+    --lm-theme-light-muted-foreground   the light value, in every mode
+    --lm-theme-dark-muted-foreground    the dark value, in every mode
+    --lm-theme-muted-foreground         the value of the active mode
+
+  A token that already starts with `--lm-` loses that prefix first, so
+  `--lm-danger-subtle` gives `--lm-theme-danger-subtle`. A token that only one
+  mode has gives only the variable of that mode.
+
+  Every value is a hex color, because Mermaid reads some of these variables
+  and it does not parse `rgb(13 148 136)`. layouts/_partials/theme-color.html
+  converts each value, and the file leaves out a token that the partial
+  returns no color for: a color with an alpha part, or a value that refers to
+  another variable.
+
+  The file also sets the three inputs of the primary scale of Hextra, and it
+  pins step 600 of that scale to the primary color of the app. Hextra draws a
+  link and an active item with step 600, and it derives that step as
+  `hsl(hue saturation calc(lightness / 50 * 45))`. The lightness input is
+  therefore the lightness of the primary color divided by 0.9, so the steps
+  around 600 lie around the primary color. The pin keeps step 600 exact when
+  the conversion rounds, and when a later Hextra changes that formula.
+*/ -}}
+{{- $theme := hugo.Data.theme_default -}}
+{{- if not (and $theme $theme.light $theme.dark) -}}
+  {{- errorf "theme-tokens.css: data/theme_default.json (contracts/theme-default.json) has no light and dark palette" -}}
+{{- end -}}
+{{- $modes := slice "light" "dark" -}}
+
+{{- /* hex[mode][name] is the hex color of each plain color token. */ -}}
+{{- $hex := dict -}}
+{{- range $mode := $modes -}}
+  {{- $colors := dict -}}
+  {{- range $token, $_ := index $theme $mode -}}
+    {{- $name := $token | strings.TrimPrefix "--" | strings.TrimPrefix "lm-" -}}
+    {{- $color := partial "theme-color.html" (dict "mode" $mode "token" $token) -}}
+    {{- if $color -}}
+      {{- if isset $colors $name -}}
+        {{- errorf "theme-tokens.css: two tokens of the %s palette give the variable name %q" $mode $name -}}
+      {{- end -}}
+      {{- $colors = merge $colors (dict $name $color) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $hex = merge $hex (dict $mode $colors) -}}
+{{- end -}}
+
+{{- /* scale[mode] holds the three inputs of the primary scale of Hextra. */ -}}
+{{- $scale := dict -}}
+{{- range $mode := $modes -}}
+  {{- $primary := index (index $hex $mode) "primary" -}}
+  {{- if not $primary -}}
+    {{- errorf "theme-tokens.css: the %s palette has no plain --primary color" $mode -}}
+  {{- end -}}
+  {{- $r := div (float (int (printf "0x%s" (substr $primary 1 2)))) 255.0 -}}
+  {{- $g := div (float (int (printf "0x%s" (substr $primary 3 2)))) 255.0 -}}
+  {{- $b := div (float (int (printf "0x%s" (substr $primary 5 2)))) 255.0 -}}
+  {{- $max := math.Max $r $g $b -}}
+  {{- $min := math.Min $r $g $b -}}
+  {{- $range := sub $max $min -}}
+  {{- $lightness := div (add $max $min) 2.0 -}}
+  {{- if le $range 0.0 -}}
+    {{- errorf "theme-tokens.css: the %s primary color %s is a gray, which has no hue" $mode $primary -}}
+  {{- end -}}
+  {{- $saturation := div $range (sub 1.0 (math.Abs (sub (mul 2.0 $lightness) 1.0))) -}}
+  {{- $sector := 0.0 -}}
+  {{- if eq $max $r -}}
+    {{- $sector = div (sub $g $b) $range -}}
+    {{- if lt $sector 0.0 -}}{{- $sector = add $sector 6.0 -}}{{- end -}}
+  {{- else if eq $max $g -}}
+    {{- $sector = add (div (sub $b $r) $range) 2.0 -}}
+  {{- else -}}
+    {{- $sector = add (div (sub $r $g) $range) 4.0 -}}
+  {{- end -}}
+  {{- $scale = merge $scale (dict $mode (dict
+    "hue" (printf "%.2fdeg" (mul $sector 60.0))
+    "saturation" (printf "%.2f%%" (mul $saturation 100.0))
+    "lightness" (printf "%.2f%%" (div (mul $lightness 100.0) 0.9))
+    "primary" $primary
+  )) -}}
+{{- end -}}
+
+{{- $light := index $hex "light" -}}
+{{- $dark := index $hex "dark" -}}
+:root {
+{{- range $name, $color := $light }}
+  --lm-theme-light-{{ $name }}: {{ $color }};
+{{- end }}
+{{- range $name, $color := $dark }}
+  --lm-theme-dark-{{ $name }}: {{ $color }};
+{{- end }}
+{{- range $name, $color := $light }}
+  --lm-theme-{{ $name }}: var(--lm-theme-light-{{ $name }});
+{{- end }}
+{{- with index $scale "light" }}
+  --primary-hue: {{ .hue }};
+  --primary-saturation: {{ .saturation }};
+  --primary-lightness: {{ .lightness }};
+  --hx-color-primary-600: {{ .primary }};
+{{- end }}
+}
+
+.dark {
+{{- range $name, $color := $dark }}
+  --lm-theme-{{ $name }}: var(--lm-theme-dark-{{ $name }});
+{{- end }}
+{{- with index $scale "dark" }}
+  --primary-hue: {{ .hue }};
+  --primary-saturation: {{ .saturation }};
+  --primary-lightness: {{ .lightness }};
+  --hx-color-primary-600: {{ .primary }};
+{{- end }}
+}

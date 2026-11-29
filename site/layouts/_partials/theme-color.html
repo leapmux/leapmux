@@ -1,0 +1,31 @@
+{{- /*
+  Returns one color of the default theme of the LeapMux app as a lowercase hex
+  string, such as "#0d9488". The source is contracts/theme-default.json, which
+  hugo.yaml mounts as data/theme_default.json.
+
+  Returns "" for a token whose value is no plain color, such as a color with
+  an alpha part or a value that refers to another variable. A caller that
+  needs the color fails for "" itself.
+
+  Params (dict):
+    mode:  "light" or "dark"
+    token: the token of the contract, such as "--primary"
+*/ -}}
+{{- $palette := index hugo.Data.theme_default .mode -}}
+{{- if not $palette -}}
+  {{- errorf "theme-color.html: data/theme_default.json (contracts/theme-default.json) has no %q palette" .mode -}}
+{{- end -}}
+{{- $value := index $palette .token -}}
+{{- if not $value -}}
+  {{- errorf "theme-color.html: the %s palette of contracts/theme-default.json has no token %q" .mode .token -}}
+{{- end -}}
+{{- $color := "" -}}
+{{- with findRESubmatch `^rgb\((\d{1,3}) (\d{1,3}) (\d{1,3})\)$` $value -}}
+  {{- $parts := index . 0 -}}
+  {{- $color = printf "#%02x%02x%02x" (int (index $parts 1)) (int (index $parts 2)) (int (index $parts 3)) -}}
+{{- else -}}
+  {{- if findRE `^#[0-9a-fA-F]{6}$` $value -}}
+    {{- $color = lower $value -}}
+  {{- end -}}
+{{- end -}}
+{{- return $color -}}

@@ -192,7 +192,7 @@ jobs:
         run: gh release edit "v${{ inputs.version }}" --draft=false --repo "${GITHUB_REPOSITORY}"
 
   homebrew-tap:
-    # Move the stable cask and formula of the tap to the published release.
+    # Move the stable casks of the tap to the published release.
     needs: publish-release
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/update-homebrew-tap.yaml

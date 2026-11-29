@@ -1,10 +1,15 @@
 {{- /*
   LeapMux override of Hextra's _partials/head.html (vendored from
   github.com/imfing/hextra@v0.13.0). Re-sync this copy if the theme module is
-  bumped. The one LeapMux change is the <title>: page-title.html gives the home
-  page a title that states what LeapMux does, where the theme prints the bare
-  site name. Everything else that LeapMux adds to the head lives in
-  custom/head-end.html, which this file calls last.
+  bumped. LeapMux changes two things:
+  - The <title>: page-title.html gives the home page a title that states what
+    LeapMux does, where the theme prints the bare site name.
+  - The stylesheet: assets/css/theme-tokens.css, a template that writes the
+    colors of the app from contracts/theme-default.json, goes between the
+    stylesheet of the theme and assets/css/custom.css. It must follow the
+    theme, whose defaults it replaces, and custom.css reads its variables.
+  Everything else that LeapMux adds to the head lives in custom/head-end.html,
+  which this file calls last.
 */ -}}
 <head>
   <meta charset="utf-8" />
@@ -33,10 +38,12 @@
   {{- $mainCss := resources.Get "css/compiled/main.css" -}}
   {{- $customCss := resources.Get "css/custom.css" -}}
   {{- $variablesCss := resources.Get "css/variables.css" | resources.ExecuteAsTemplate "css/variables.css" . -}}
+  {{- /* LeapMux: the colors of the app. */ -}}
+  {{- $themeTokensCss := resources.Get "css/theme-tokens.css" | resources.ExecuteAsTemplate "css/theme-tokens.css" . -}}
 
   {{- /* Production build */ -}}
   {{- if hugo.IsProduction }}
-    {{- $styles := slice $variablesCss $mainCss $customCss | resources.Concat "css/compiled/main.css" | minify | fingerprint }}
+    {{- $styles := slice $variablesCss $mainCss $themeTokensCss $customCss | resources.Concat "css/compiled/main.css" | minify | fingerprint }}
     <link rel="preload" href="{{ $styles.RelPermalink }}" as="style" integrity="{{ $styles.Data.Integrity }}" />
     <link href="{{ $styles.RelPermalink }}" rel="stylesheet" integrity="{{ $styles.Data.Integrity }}" />
 
@@ -45,6 +52,7 @@
     {{- $devStyles := resources.Get "css/styles.css" | postCSS (dict "inlineImports" true) }}
     <link href="{{ $devStyles.RelPermalink }}" rel="stylesheet" />
     <link href="{{ $variablesCss.RelPermalink }}" rel="stylesheet" />
+    <link href="{{ $themeTokensCss.RelPermalink }}" rel="stylesheet" />
     <link href="{{ $customCss.RelPermalink }}" rel="stylesheet" />
 
   {{- /* User local development */ -}}
@@ -52,6 +60,7 @@
     {{- $styles := resources.Get "css/compiled/main.css" -}}
     <link href="{{ $styles.RelPermalink }}" rel="stylesheet" />
     <link href="{{ $variablesCss.RelPermalink }}" rel="stylesheet" />
+    <link href="{{ $themeTokensCss.RelPermalink }}" rel="stylesheet" />
     <link href="{{ $customCss.RelPermalink }}" rel="stylesheet" />
   {{- end }}
 

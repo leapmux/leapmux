@@ -182,7 +182,7 @@ run_modes:
         network port.
       # The command comes from the release manifest (the Homebrew cask of the
       # default channel). `fallback` shows when the build has no manifest.
-      command: "homebrew-cask"
+      command: "homebrew-desktop"
       fallback: "Download the installer for macOS, Linux, or Windows."
       link:
         label: "All downloads"
@@ -222,17 +222,18 @@ comparison:
   title: "Where LeapMux is stronger, and where it is weaker"
   note: >-
     The columns describe kinds of tools, as their own sites described them in November
-    2026. See the [detailed comparisons](/compare/) for tmux, Orca, and Conductor.
+    2026. See the [detailed comparisons](/compare/) for tmux, Orca, Herdr, cmux, T3 Code,
+    and Paseo.
   columns:
     - "LeapMux"
     - "A terminal multiplexer, such as tmux"
-    - "A desktop agent app, such as Orca or Conductor"
+    - "A desktop agent app, such as Orca, T3 Code, or Paseo"
   rows:
     - label: "Agent interface"
       cells:
         - "One chat interface for {agents} agents, with diffs, permission prompts, and a tested support matrix"
         - "The raw terminal of each agent"
-        - "A chat interface or a terminal, for a smaller tested set of agents"
+        - "A chat interface or a terminal, by product"
     - label: "Isolation"
       cells:
         - "A git worktree and a branch for each tab, with a warning before uncommitted work is deleted"
@@ -242,18 +243,18 @@ comparison:
       cells:
         - "Each machine dials out to your own relay, with end-to-end encryption and no open inbound port"
         - "SSH to each machine"
-        - "SSH, or the cloud of the vendor"
+        - "SSH, a tunnel, or a relay that the vendor hosts"
     - label: "Where you work"
       cells:
         - "A desktop app on macOS, Linux, and Windows, or any browser"
         - "Any terminal"
-        - "A desktop app, on macOS only for some of them"
+        - "A desktop app, and a web app for some of them"
     - label: "Phone"
       weaker: true
       cells:
         - "No native app. The interface works in a phone browser."
         - "An SSH client"
-        - "A native phone app, for several of them"
+        - "A native phone app"
     - label: "Maturity"
       weaker: true
       cells:
@@ -265,7 +266,7 @@ comparison:
       cells:
         - "Source-available (FSL-1.1-ALv2). Each release becomes Apache 2.0 after two years."
         - "Open source"
-        - "Open source for some, closed for others"
+        - "Open source"
 
 faq:
   eyebrow: "FAQ"
@@ -303,8 +304,9 @@ faq:
     - question: "What is the current status of LeapMux?"
       answer: >-
         LeapMux is pre-release software under active development. Expect breaking
-        changes to the CLI, the APIs, and the workflows. Report bugs and ideas in [GitHub
-        Issues](https://github.com/leapmux/leapmux/issues).
+        changes to the CLI, the APIs, and the workflows. Report a bug in [GitHub
+        Issues](https://github.com/leapmux/leapmux/issues). Ask a question or share an
+        idea in [GitHub Discussions](https://github.com/leapmux/leapmux/discussions).
     - question: "What license does LeapMux use?"
       answer: >-
         LeapMux is source-available under the Functional Source License, Version 1.1,

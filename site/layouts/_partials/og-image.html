@@ -102,15 +102,27 @@
   {{- $blockH := add (mul (len $lines) $titleSize) (mul (sub (len $lines) 1) $lineSpacing) -}}
   {{- $titleY := int (sub 315 (div $blockH 2)) -}}
 
+  {{- /*
+    The text colors are colors of the dark theme of the app, because the base
+    image is dark: the secondary text color for the name, the text color for
+    the title, and the primary color for the URL.
+  */ -}}
+  {{- $nameColor := partial "theme-color.html" (dict "mode" "dark" "token" "--secondary-foreground") -}}
+  {{- $titleColor := partial "theme-color.html" (dict "mode" "dark" "token" "--foreground") -}}
+  {{- $urlColor := partial "theme-color.html" (dict "mode" "dark" "token" "--primary") -}}
+  {{- if not (and $nameColor $titleColor $urlColor) -}}
+    {{- errorf "og-image.html: contracts/theme-default.json gives no plain color for a text color of the card" -}}
+  {{- end -}}
+
   {{- /* Compose the card. Left column at x=80; the picture on the right. */ -}}
   {{- $filters := slice
         (images.Overlay $picture $pictureX $pictureY)
         (images.Text "LeapMux" (dict
-          "x" 80 "y" 72 "size" 32 "color" "#d7d2cb" "font" $fontBold "linespacing" 4))
+          "x" 80 "y" 72 "size" 32 "color" $nameColor "font" $fontBold "linespacing" 4))
         (images.Text $wrapped (dict
-          "x" 80 "y" $titleY "size" $titleSize "color" "#fffefc" "font" $fontBold "linespacing" $lineSpacing))
+          "x" 80 "y" $titleY "size" $titleSize "color" $titleColor "font" $fontBold "linespacing" $lineSpacing))
         (images.Text $url (dict
-          "x" 80 "y" 556 "size" 26 "color" "#2dd4bf" "font" $fontReg "linespacing" 4)) -}}
+          "x" 80 "y" 556 "size" 26 "color" $urlColor "font" $fontReg "linespacing" 4)) -}}
 
   {{- $card := $base | images.Filter $filters -}}
   {{- $img = $card.Permalink -}}

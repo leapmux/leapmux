@@ -726,7 +726,7 @@ jobs:
               done
 
   homebrew-tap:
-    # Move the pre-release cask and formula of the tap to the new pre-release. The prune
+    # Move the pre-release casks of the tap to the new pre-release. The prune
     # step above deletes a pre-release after three newer ones, so a tap that nobody
     # updated would point at a deleted file.
     needs: prerelease

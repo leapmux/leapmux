@@ -286,8 +286,8 @@ describe('buildEncodeArgs', () => {
     durationSec: 9.5,
     loopCrossfadeSec: 1,
     zoompan: { z: '1', x: '0', y: '0' },
-    crf: 21,
-    preset: 'slow',
+    crf: 15,
+    preset: 'veryslow',
     outPath: '/out/clip-dark-2x.mp4',
   }
   const valueAfter = (args: string[], flag: string) => args[args.indexOf(flag) + 1]
@@ -305,8 +305,8 @@ describe('buildEncodeArgs', () => {
     ])
     expect(args.filter(arg => arg === '-i')).toHaveLength(2)
     expect(args).toContain('/work/frame_00000.png')
-    expect(valueAfter(args, '-crf')).toBe('21')
-    expect(valueAfter(args, '-preset')).toBe('slow')
+    expect(valueAfter(args, '-crf')).toBe('15')
+    expect(valueAfter(args, '-preset')).toBe('veryslow')
     expect(valueAfter(args, '-t')).toBe('1.000')
     expect(args[args.lastIndexOf('-t') + 1]).toBe('10.500')
     expect(valueAfter(args, '-filter_complex')).toContain('s=2560x1600')
@@ -322,7 +322,6 @@ describe('buildEncodeArgs', () => {
       zoompan,
       width: 1280,
       height: 800,
-      crf: 23,
       outPath: '/out/clip-dark.mp4',
     }), '-filter_complex')!
     // The camera states source pixels, so the expressions do not change with the output size.

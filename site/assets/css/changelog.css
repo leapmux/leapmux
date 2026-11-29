@@ -57,17 +57,14 @@
   transition: border-color 120ms ease;
 }
 
-.lm-changelog-card:hover {
-  border-color: var(--hx-color-primary-600);
-}
-
 .dark .lm-changelog-card {
   border-color: var(--hx-color-gray-800);
   background: var(--hx-color-gray-900);
 }
 
-.dark .lm-changelog-card:hover {
-  border-color: var(--hx-color-primary-500);
+/* After the dark rule above, which has the same specificity. */
+.lm-changelog-card:hover {
+  border-color: var(--lm-theme-primary);
 }
 
 .lm-changelog-date {
@@ -108,13 +105,9 @@
 }
 
 .lm-changelog-card-title a:hover {
-  color: var(--hx-color-primary-600);
+  color: var(--lm-primary-text);
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-
-.dark .lm-changelog-card-title a:hover {
-  color: var(--hx-color-primary-400);
 }
 
 .lm-changelog-card-summary {
@@ -195,15 +188,11 @@
 }
 
 .lm-changelog-highlights li::marker {
-  color: var(--hx-color-primary-600);
+  color: var(--lm-theme-primary);
 }
 
 .dark .lm-changelog-highlights {
   color: var(--hx-color-gray-300);
-}
-
-.dark .lm-changelog-highlights li::marker {
-  color: var(--hx-color-primary-400);
 }
 
 .lm-changelog-entry code,
@@ -212,12 +201,11 @@
   font-size: 0.85em;
   padding: 0.1em 0.35em;
   border-radius: var(--hx-radius-sm);
-  background: rgb(34 32 30 / 0.075);
+  background: var(--lm-code-wash);
   color: var(--hx-color-gray-900);
 }
 
 .dark .lm-changelog-entry code,
 .dark .lm-changelog-card code {
-  background: rgb(232 230 225 / 0.085);
   color: var(--hx-color-gray-100);
 }

@@ -1,8 +1,8 @@
 {{- /*
-  compare-table renders the concept mapping of data/compare.yaml: how the
-  concepts of another tool map to LeapMux. See _partials/compare-table.html.
+  compare-table renders one table of data/compare.yaml. See
+  _partials/compare-table.html.
 
-      {{< compare-table >}}               every tool
-      {{< compare-table tool="tmux" >}}   one tool
+      {{< compare-table tool="tmux" >}}   the concepts of one tool, mapped to LeapMux
+      {{< compare-table >}}               the summary of every tool
 */ -}}
 {{- partial "compare-table.html" (dict "tool" (.Get "tool")) | .Page.RenderString (dict "display" "block") -}}

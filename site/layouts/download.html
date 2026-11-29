@@ -46,7 +46,7 @@
           <h3>{{ $platform.title }} <span class="lm-platform-detected">Your platform</span></h3>
           {{- partial "download-files.html" (dict "release" $release "files" $platform.files "fallback" $releasesURL) }}
           {{- if $platform.homebrew_cask }}
-          {{- with partial "install-command.html" "homebrew-cask" }}
+          {{- with partial "install-command.html" "homebrew-desktop" }}
           {{- partial "copy-prompt.html" (dict "label" "Or with Homebrew" "text" . "button" "Copy") }}
           {{- end }}
           {{- end }}
@@ -62,7 +62,7 @@
       <div class="lm-binary-grid">
         <div class="lm-binary-commands">
           {{- partial "copy-prompt.html" (dict "label" "Install script (macOS and Linux)" "text" (partial "install-command.html" "install-script") "button" "Copy") }}
-          {{- with partial "install-command.html" "homebrew-formula" }}
+          {{- with partial "install-command.html" "homebrew-cli" }}
           {{- partial "copy-prompt.html" (dict "label" "Homebrew (macOS and Linux)" "text" . "button" "Copy") }}
           {{- end }}
           <p class="lm-platform-note">{{ $text.binary.script_note | .RenderString (dict "display" "inline") }}</p>

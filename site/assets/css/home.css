@@ -11,12 +11,14 @@
 .lm-home {
   --lm-home-width: 76rem;
   --lm-section-gap: clamp(4rem, 9vw, 7rem);
-  --lm-text-strong: var(--hx-color-gray-900);
+  /* The heading color, the surface, and the border are tokens of the app. The
+     app has no token for the two softer text colors, so they come from the
+     neutral scale of the site. */
+  --lm-text-strong: var(--lm-theme-foreground);
   --lm-text: var(--hx-color-gray-700);
   --lm-text-muted: var(--hx-color-gray-600);
-  --lm-surface: var(--hx-color-gray-50);
-  --lm-border: var(--hx-color-gray-200);
-  --lm-accent: var(--lm-primary-aa);
+  --lm-surface: var(--lm-theme-card);
+  --lm-border: var(--lm-theme-border);
   width: 100%;
   max-width: calc(var(--lm-home-width) + 3rem);
   margin-inline: auto;
@@ -26,16 +28,12 @@
 }
 
 .dark .lm-home {
-  --lm-text-strong: var(--hx-color-gray-100);
   --lm-text: var(--hx-color-gray-300);
   --lm-text-muted: var(--hx-color-gray-400);
-  --lm-surface: var(--hx-color-gray-900);
-  --lm-border: var(--hx-color-gray-800);
-  --lm-accent: var(--hx-color-primary-400);
 }
 
 .lm-home a:not([class]) {
-  color: var(--lm-accent);
+  color: var(--lm-primary-text);
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -95,7 +93,7 @@
 }
 
 .lm-point-list li::marker {
-  color: var(--lm-accent);
+  color: var(--lm-theme-primary);
 }
 
 .lm-point-list--columns {
@@ -111,11 +109,7 @@
   font-size: 0.875em;
   padding: 0.1em 0.35em;
   border-radius: var(--hx-radius-sm);
-  background: rgb(34 32 30 / 0.075);
-}
-
-.dark .lm-home :not(pre) > code {
-  background: rgb(232 230 225 / 0.075);
+  background: var(--lm-code-wash);
 }
 
 /*
@@ -169,19 +163,15 @@
 }
 
 .lm-hero-status:hover {
-  border-color: var(--lm-accent);
+  border-color: var(--lm-theme-primary);
 }
 
 .lm-hero-status-label {
   padding: 0.125rem 0.625rem;
   border-radius: 999px;
-  background: var(--lm-accent);
-  color: #fffefc;
+  background: var(--lm-theme-primary);
+  color: var(--lm-theme-primary-foreground);
   font-weight: 700;
-}
-
-.dark .lm-hero-status-label {
-  color: #1a1917;
 }
 
 .lm-hero-title {
@@ -278,7 +268,7 @@
 }
 
 .lm-hero-agent:hover {
-  border-color: var(--lm-accent);
+  border-color: var(--lm-theme-primary);
 }
 
 .lm-hero-agent img {
@@ -310,7 +300,7 @@
 .lm-hero-agents-more {
   font-size: 0.875rem;
   font-weight: 600;
-  color: var(--lm-accent);
+  color: var(--lm-primary-text);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -355,21 +345,20 @@
 }
 
 .lm-scene-tab:focus-visible {
-  outline: 2px solid var(--lm-accent);
+  outline: 2px solid var(--lm-theme-primary);
   outline-offset: 2px;
 }
 
 .lm-scene-tab[aria-selected="true"] {
   background: var(--hx-color-white);
   border-color: var(--lm-border);
-  color: var(--hx-color-primary-700);
+  color: var(--lm-primary-text);
   box-shadow: 0 1px 2px rgb(34 31 29 / 0.06);
 }
 
 .dark .lm-scene-tab[aria-selected="true"] {
   background: var(--hx-color-gray-800);
   border-color: var(--hx-color-gray-700);
-  color: var(--hx-color-primary-400);
   box-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
 }
 
@@ -471,7 +460,7 @@
   display: flex;
   justify-content: center;
   margin-bottom: 1rem;
-  border-bottom: 2px dashed var(--lm-accent);
+  border-bottom: 2px dashed var(--lm-theme-primary);
 }
 
 .lm-network-tunnel-label {
@@ -481,14 +470,10 @@
   margin-bottom: 0.5rem;
   padding: 0.125rem 0.75rem;
   border-radius: 999px;
-  background: var(--lm-accent);
-  color: #fffefc;
+  background: var(--lm-theme-primary);
+  color: var(--lm-theme-primary-foreground);
   font-size: 0.8125rem;
   font-weight: 700;
-}
-
-.dark .lm-network-tunnel-label {
-  color: #1a1917;
 }
 
 .lm-network-nodes {
@@ -527,7 +512,7 @@
   font-size: 0.8125rem;
   font-style: normal;
   font-weight: 600;
-  color: var(--lm-accent);
+  color: var(--lm-primary-text);
 }
 
 /* The relay is the one node that cannot read the traffic, so it looks hollow. */
@@ -555,7 +540,7 @@
 .lm-network-link::before {
   content: "\2195\FE0E";
   font-size: 1rem;
-  color: var(--lm-accent);
+  color: var(--lm-theme-primary);
 }
 
 .lm-network-link--outbound::before {
@@ -862,12 +847,7 @@
 /* The LeapMux column. */
 .lm-comparison-table th:nth-child(2),
 .lm-comparison-table td:nth-child(2) {
-  background: rgb(15 118 110 / 0.06);
-}
-
-.dark .lm-comparison-table th:nth-child(2),
-.dark .lm-comparison-table td:nth-child(2) {
-  background: rgb(45 212 191 / 0.07);
+  background: color-mix(in srgb, var(--lm-theme-primary) 7%, transparent);
 }
 
 .lm-comparison-badge {
@@ -957,7 +937,7 @@
   font-size: 1.125rem;
   font-weight: 500;
   line-height: 1;
-  color: var(--lm-accent);
+  color: var(--lm-theme-primary);
 }
 
 .lm-faq-item[open] > summary::after {
@@ -965,7 +945,7 @@
 }
 
 .lm-faq-item > summary:focus-visible {
-  outline: 2px solid var(--lm-accent);
+  outline: 2px solid var(--lm-theme-primary);
   outline-offset: -2px;
   border-radius: var(--hx-radius-md);
 }

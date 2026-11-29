@@ -3,9 +3,9 @@
   comes from _partials/install-command.html, so a page never spells a package
   name that changes with the release channel.
 
-      {{< install-command kind="homebrew-formula" >}}
+      {{< install-command kind="homebrew-cli" >}}
 
-  Kinds: homebrew-cask, homebrew-formula, install-script.
+  Kinds: homebrew-desktop, homebrew-cli, install-script.
 */ -}}
 {{- $kind := .Get "kind" -}}
 {{- if not $kind -}}

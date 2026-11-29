@@ -17,8 +17,8 @@
       <h3 class="lm-run-mode-title">{{ $item.title }}</h3>
       <p class="lm-run-mode-body">{{ $item.body | $page.RenderString (dict "display" "inline") }}</p>
       {{- $command := "" }}
-      {{- if eq $item.command "homebrew-cask" }}
-        {{- $command = partial "install-command.html" "homebrew-cask" }}
+      {{- if eq $item.command "homebrew-desktop" }}
+        {{- $command = partial "install-command.html" "homebrew-desktop" }}
       {{- else if eq $item.command "install-script" }}
         {{- $command = printf "%s\nleapmux up" (partial "install-command.html" "install-script") }}
       {{- else if eq $item.command "worker-register" }}

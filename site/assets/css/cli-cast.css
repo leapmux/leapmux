@@ -73,16 +73,12 @@
 .lm-cli-cast-badge {
   padding: 0.125rem 0.45rem;
   border-radius: 9999px;
-  background: rgb(222 235 225);
-  color: var(--lm-primary-aa-hover);
+  /* The accent surface of the app, with the text color that the app pairs with it. */
+  background: var(--lm-theme-accent);
+  color: var(--lm-theme-accent-foreground);
   font-size: 0.6875rem;
   font-weight: 600;
   white-space: nowrap;
-}
-
-.dark .lm-cli-cast-badge {
-  background: rgb(45 62 50);
-  color: rgb(45 212 191);
 }
 
 .lm-cli-cast-mount {

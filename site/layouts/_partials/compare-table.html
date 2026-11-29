@@ -1,44 +1,48 @@
 {{- /*
-  Returns the concept mapping of data/compare.yaml as a Markdown table.
+  Returns one table of data/compare.yaml as Markdown.
 
   The table is Markdown and not HTML, because two consumers need the same
   text: the compare-table shortcode renders it to HTML, and
   clean-markdown-body.html puts it into the Markdown export of a page.
 
   Params (dict):
-    tool: optional key of one tool. The table then compares that tool with
-          LeapMux. Without it, the table has one column for each tool.
+    tool: optional key of one tool. The table then maps the concepts of that
+          tool to the concepts of LeapMux. Without it, the table is the
+          summary: one row for each tool, with a link to its page under
+          /compare/, and one row for LeapMux.
 */ -}}
 {{- $data := hugo.Data.compare -}}
-{{- $tools := $data.tools -}}
+{{- /* agent-providers.html reads the matrix data and ignores its context, so any cache key works. */ -}}
+{{- $agents := len (partialCached "agent-providers.html" "providers") -}}
+{{- $lines := slice -}}
 {{- with .tool -}}
-  {{- $tools = where $data.tools "key" . -}}
+  {{- $tools := where $data.tools "key" . -}}
   {{- if not $tools -}}
     {{- errorf "compare-table.html: data/compare.yaml has no tool %q" . -}}
   {{- end -}}
-{{- end -}}
-{{- /* agent-providers.html reads the matrix data and ignores its context, so any cache key works. */ -}}
-{{- $agents := len (partialCached "agent-providers.html" "providers") -}}
-{{- $header := slice "Concept" -}}
-{{- $separator := slice "---" -}}
-{{- range $tools -}}
-  {{- $header = $header | append .name -}}
-  {{- $separator = $separator | append "---" -}}
-{{- end -}}
-{{- $lines := slice
-  (printf "| %s | LeapMux |" (delimit $header " | "))
-  (printf "| %s | --- |" (delimit $separator " | "))
--}}
-{{- range $row := $data.rows -}}
-  {{- $cells := slice $row.concept -}}
-  {{- range $tools -}}
-    {{- $cell := index $row .key -}}
+  {{- $tool := index $tools 0 -}}
+  {{- $lines = slice
+    (printf "| Concept | %s | LeapMux |" $tool.name)
+    "| --- | --- | --- |"
+  -}}
+  {{- range $row := $data.rows -}}
+    {{- $cell := index $row $tool.key -}}
     {{- if not $cell -}}
-      {{- errorf "compare-table.html: the row %q of data/compare.yaml has no cell for %q" $row.concept .key -}}
+      {{- errorf "compare-table.html: the row %q of data/compare.yaml has no cell for %q" $row.concept $tool.key -}}
     {{- end -}}
-    {{- $cells = $cells | append $cell -}}
+    {{- $lines = $lines | append (printf "| %s | %s | %s |" $row.concept $cell (replace $row.leapmux "{agents}" (string $agents))) -}}
   {{- end -}}
-  {{- $cells = $cells | append (replace $row.leapmux "{agents}" (string $agents)) -}}
-  {{- $lines = $lines | append (printf "| %s |" (delimit $cells " | ")) -}}
+{{- else -}}
+  {{- $lines = slice
+    "| Tool | What it is | License |"
+    "| --- | --- | --- |"
+  -}}
+  {{- range $tool := $data.tools -}}
+    {{- if not (and $tool.kind $tool.license) -}}
+      {{- errorf "compare-table.html: the tool %q of data/compare.yaml lacks `kind` or `license`" $tool.key -}}
+    {{- end -}}
+    {{- $lines = $lines | append (printf "| [%s](/compare/%s/) | %s | %s |" $tool.name $tool.key $tool.kind $tool.license) -}}
+  {{- end -}}
+  {{- $lines = $lines | append (printf "| **LeapMux** | %s | %s |" $data.leapmux.kind $data.leapmux.license) -}}
 {{- end -}}
 {{- return (delimit $lines "\n") -}}

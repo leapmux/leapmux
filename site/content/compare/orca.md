@@ -6,7 +6,7 @@ weight: 2
 
 Orca is an open-source desktop app that runs several coding agents side by side, each in its own git worktree. LeapMux does the same job with a different shape: the agents run on machines that you choose, and you reach them from a desktop app or a browser through a relay that you host.
 
-The statements about Orca on this page describe what its site and documentation said in November 2026.
+The statements about Orca on this page describe what its site and documentation said on November 29, 2026.
 
 ## The main difference
 
@@ -38,4 +38,4 @@ LeapMux is a server and a web interface first. Its relay forwards end-to-end enc
 
 Your worktrees are ordinary git worktrees, so LeapMux opens them as they are. Open **New agent...** and pick the directory of a worktree. When the agent CLI kept its conversation in its usual place, the dialog lists it under **Resume an existing session**.
 
-See [Migrating from tmux, Orca, or Conductor](/docs/recipes/migrating/) for each step in detail.
+See [Migrating to LeapMux](/docs/recipes/migrating/) for each step in detail.

@@ -1119,8 +1119,8 @@ export function verifyReleaseLinks(publicDir, manifest) {
             errors.push(`download/index.html: offers no link for ${role}`)
         }
         const text = normalizeText(document.body.textContent ?? '')
-        const { tap, cask, formula } = release.homebrew
-        for (const command of [`brew install --cask ${tap}/${cask}`, `brew install ${tap}/${formula}`]) {
+        const { tap, desktop_cask: desktopCask, cli_cask: cliCask } = release.homebrew
+        for (const command of [`brew install --cask ${tap}/${desktopCask}`, `brew install ${tap}/${cliCask}`]) {
           if (!text.includes(command))
             errors.push(`download/index.html: lacks the command ${JSON.stringify(command)}`)
         }
@@ -1186,6 +1186,122 @@ export function verifySecurityTxt(publicDir, now = new Date()) {
   return errors
 }
 
+/** A hex color as six lowercase digits, or null for a value that is no hex color. */
+function normalizeHexColor(value) {
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim())
+  if (!match)
+    return null
+  const digits = match[1].toLowerCase()
+  return `#${digits.length === 3
+    ? [...digits].map(digit => digit + digit).join('')
+    : digits}`
+}
+
+/**
+ * The plain colors of one palette of contracts/theme-default.json, as `{ name: hex }`. The name
+ * is the token without its `--` and without a leading `lm-`, as site/assets/css/theme-tokens.css
+ * writes it. A token with an alpha part, or one that refers to another variable, has no entry.
+ */
+export function themeColors(palette) {
+  const colors = {}
+  for (const [token, value] of Object.entries(palette)) {
+    const rgb = /^rgb\((\d{1,3}) (\d{1,3}) (\d{1,3})\)$/.exec(value)
+    const hex = rgb
+      ? `#${rgb.slice(1).map(part => Number(part).toString(16).padStart(2, '0')).join('')}`
+      : normalizeHexColor(value)
+    if (hex)
+      colors[token.replace(/^--/, '').replace(/^lm-/, '')] = hex
+  }
+  return colors
+}
+
+/** Every value that a stylesheet declares for one custom property, in the order of the file. */
+function declaredValues(css, property) {
+  const pattern = new RegExp(`(?:^|[{;\\s])${property.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*([^;}]+)`, 'g')
+  return Array.from(css.matchAll(pattern), match => match[1].trim())
+}
+
+/** The red, green, and blue parts of `hsl(hue saturation lightness)`, each from 0 to 255. */
+function hslToRgb(hue, saturation, lightness) {
+  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation
+  const sector = (((hue % 360) + 360) % 360) / 60
+  const second = chroma * (1 - Math.abs((sector % 2) - 1))
+  const [red, green, blue] = [
+    [chroma, second, 0],
+    [second, chroma, 0],
+    [0, chroma, second],
+    [0, second, chroma],
+    [second, 0, chroma],
+    [chroma, 0, second],
+  ][Math.min(5, Math.floor(sector))]
+  const offset = lightness - chroma / 2
+  return [red, green, blue].map(part => Math.round((part + offset) * 255))
+}
+
+/**
+ * The lightness of step 600 of the primary scale of Hextra, as a part of the lightness input.
+ * Hextra derives the step as `calc(calc(var(--primary-lightness) / 50) * 45)`.
+ */
+const HEXTRA_PRIMARY_600_LIGHTNESS = 45 / 50
+
+/**
+ * Check that the main stylesheet of the built site states the colors of the default theme of the
+ * app, which `theme` holds (contracts/theme-default.json). site/assets/css/theme-tokens.css writes
+ * them, and every other stylesheet of the site reads them, so one wrong value here recolors the
+ * whole site. The check covers:
+ * - each plain color of both palettes, as `--lm-theme-<mode>-<name>`
+ * - step 600 of the primary scale of Hextra, which must be the primary color of each mode
+ * - the three inputs of that scale, which must give the primary color at step 600
+ */
+export function verifyThemeColors(publicDir, theme) {
+  const cssDir = resolve(publicDir, 'css/compiled')
+  const names = existsSync(cssDir)
+    ? readdirSync(cssDir).filter(name => /^main\..*css$/.test(name))
+    : []
+  if (names.length !== 1)
+    return [`css/compiled: found ${names.length} main stylesheets, expected 1`]
+  const rel = `css/compiled/${names[0]}`
+  const css = readFileSync(resolve(cssDir, names[0]), 'utf8')
+  const errors = []
+
+  const primary = {}
+  for (const mode of ['light', 'dark']) {
+    const colors = themeColors(theme[mode])
+    primary[mode] = colors.primary
+    if (!primary[mode])
+      errors.push(`${rel}: the ${mode} palette of contracts/theme-default.json has no plain --primary color`)
+    for (const [name, expected] of Object.entries(colors)) {
+      const property = `--lm-theme-${mode}-${name}`
+      const actual = declaredValues(css, property).map(value => normalizeHexColor(value) ?? value)
+      if (actual.length !== 1 || actual[0] !== expected)
+        errors.push(`${rel}: ${property} is ${JSON.stringify(actual)}, expected [${JSON.stringify(expected)}] from contracts/theme-default.json`)
+    }
+  }
+  if (errors.length > 0)
+    return errors
+
+  // Hextra declares step 600 as a formula. The two hex values after it are the pins of the site.
+  const pins = declaredValues(css, '--hx-color-primary-600').map(normalizeHexColor).filter(Boolean)
+  const expectedPins = [primary.light, primary.dark]
+  if (JSON.stringify(pins) !== JSON.stringify(expectedPins))
+    errors.push(`${rel}: --hx-color-primary-600 is pinned to ${JSON.stringify(pins)}, expected ${JSON.stringify(expectedPins)}`)
+
+  // Each input has the two defaults of Hextra first, and then the light and the dark value of the site.
+  const inputs = ['hue', 'saturation', 'lightness'].map(input => declaredValues(css, `--primary-${input}`).slice(-2).map(Number.parseFloat))
+  for (const [index, mode] of ['light', 'dark'].entries()) {
+    const [hue, saturation, lightness] = inputs.map(values => values[index])
+    if (![hue, saturation, lightness].every(Number.isFinite)) {
+      errors.push(`${rel}: the ${mode} inputs of the primary scale are not numbers`)
+      continue
+    }
+    const expected = [1, 3, 5].map(start => Number.parseInt(primary[mode].slice(start, start + 2), 16))
+    const actual = hslToRgb(hue, saturation / 100, (lightness / 100) * HEXTRA_PRIMARY_600_LIGHTNESS)
+    if (actual.some((part, channel) => Math.abs(part - expected[channel]) > 1))
+      errors.push(`${rel}: the ${mode} primary scale gives rgb(${actual.join(' ')}) at step 600, expected ${primary[mode]}`)
+  }
+  return errors
+}
+
 /**
  * The sections of the site that publish a Markdown companion for each page. A section that the
  * build does not hold is skipped.
@@ -1194,7 +1310,6 @@ const MARKDOWN_SECTIONS = [
   'docs',
   'agents',
   'compare',
-  'blog',
   'privacy',
   'download',
   'changelog',
@@ -1473,6 +1588,7 @@ if (import.meta.main) {
   errors.push(...verifyAgentPages(publicDir, features, checklist))
   errors.push(...verifyReleaseLinks(publicDir, readReleaseManifest(ROOT)))
   errors.push(...verifySecurityTxt(publicDir))
+  errors.push(...verifyThemeColors(publicDir, JSON.parse(readFileSync(resolve(ROOT, 'contracts/theme-default.json'), 'utf8'))))
   errors.push(...verifyBuiltSiteArtifacts(publicDir, checklist))
   errors.push(...verifyReverseProxySamples(resolve(ROOT, 'site/content/docs/admin/reverse-proxy')))
   errors.push(...verifyInternalAnchors(publicDir))
@@ -1483,6 +1599,6 @@ if (import.meta.main) {
   }
   else {
     const dimensions = codingAgentMatrixDimensions(features, checklist)
-    console.log(`Verified ${dimensions.features} rendered features, ${dimensions.cells} matrix cells, ${checklist.providerGroups.flat().length} agent pages, release links, themed provider icons, Markdown endpoints, and Pagefind index.`)
+    console.log(`Verified ${dimensions.features} rendered features, ${dimensions.cells} matrix cells, ${checklist.providerGroups.flat().length} agent pages, release links, theme colors, themed provider icons, Markdown endpoints, and Pagefind index.`)
   }
 }

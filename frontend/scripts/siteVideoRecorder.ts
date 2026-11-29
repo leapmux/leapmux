@@ -58,8 +58,8 @@ export interface ZoomOptions {
 export type CutOptions = Pick<ZoomOptions, 'padding' | 'maxZoom' | 'minZoom'>
 
 /**
- * The files that one recording writes. The site serves the small clip by default, and the large
- * one to a screen that shows more pixels than the small clip holds.
+ * The files that one recording writes. The site serves the small clip to an element that shows
+ * at most as many pixels as that clip holds, and the large one to every other element.
  */
 export interface RecorderOutputs {
   /** The clip at the capture size: the viewport times the scale factor. */
@@ -82,11 +82,15 @@ export interface RecorderOptions {
   scaleFactor?: number
   /** Constant output framerate in frames per second (default: 30). */
   fps?: number
-  /** H.264 Constant Rate Factor of the clip at the capture size (default: 21). */
+  /**
+   * H.264 Constant Rate Factor of each clip (default: 15). The text of a pane loses sharpness
+   * while the camera moves at a factor of 21 or more.
+   */
   crf?: number
-  /** H.264 Constant Rate Factor of the clip at the viewport size (default: 23). */
-  smallCrf?: number
-  /** x264 preset (default: 'slow'). */
+  /**
+   * x264 preset (default: 'veryslow'). At an equal factor it writes a file that is a fifth
+   * smaller than the file of 'slow', and it costs some seconds for each clip.
+   */
   preset?: string
   /**
    * Duration in milliseconds of the smooth crossfade appended at the end of the
@@ -598,7 +602,6 @@ export class SiteVideoRecorder {
   private readonly scaleFactor: number
   private readonly fps: number
   private readonly crf: number
-  private readonly smallCrf: number
   private readonly preset: string
   private readonly loopCrossfadeMs: number
   private readonly expectedWidth: number
@@ -615,7 +618,7 @@ export class SiteVideoRecorder {
   private constructor(
     page: Page,
     cdp: CDPSession,
-    options: Required<Pick<RecorderOptions, 'workDir' | 'viewport' | 'scaleFactor' | 'fps' | 'crf' | 'smallCrf' | 'preset' | 'loopCrossfadeMs'>>,
+    options: Required<Pick<RecorderOptions, 'workDir' | 'viewport' | 'scaleFactor' | 'fps' | 'crf' | 'preset' | 'loopCrossfadeMs'>>,
     startPerfMs: number,
   ) {
     this.page = page
@@ -625,7 +628,6 @@ export class SiteVideoRecorder {
     this.scaleFactor = options.scaleFactor
     this.fps = options.fps
     this.crf = options.crf
-    this.smallCrf = options.smallCrf
     this.preset = options.preset
     this.loopCrossfadeMs = options.loopCrossfadeMs
     this.expectedWidth = Math.round(options.viewport.width * options.scaleFactor)
@@ -644,9 +646,8 @@ export class SiteVideoRecorder {
   static async start(page: Page, options: RecorderOptions): Promise<SiteVideoRecorder> {
     const scaleFactor = options.scaleFactor ?? 2
     const fps = options.fps ?? 30
-    const crf = options.crf ?? 21
-    const smallCrf = options.smallCrf ?? 23
-    const preset = options.preset ?? 'slow'
+    const crf = options.crf ?? 15
+    const preset = options.preset ?? 'veryslow'
     const loopCrossfadeMs = Math.max(0, options.loopCrossfadeMs ?? 1000)
     const showCursor = options.showCursor ?? true
 
@@ -669,7 +670,6 @@ export class SiteVideoRecorder {
         scaleFactor,
         fps,
         crf,
-        smallCrf,
         preset,
         loopCrossfadeMs,
       },
@@ -747,8 +747,9 @@ export class SiteVideoRecorder {
   }
 
   /**
-   * Cut the camera to a CSS-coordinate rectangle: the next frame shows the new view. Prefer a cut
-   * to a pan between two places of the page. During a pan the viewer sees neither place well.
+   * Cut the camera to a CSS-coordinate rectangle: the next frame shows the new view. A cut fits a
+   * move to a place that just appeared, such as a dialog. For a move between two places that the
+   * viewer must relate to each other, pan with `zoomToRect`.
    */
   cutToRect(target: Rect, options: CutOptions = {}): void {
     this.pushCameraCut(computeTargetCameraFrame(this.viewport, target, options))
@@ -848,6 +849,7 @@ export class SiteVideoRecorder {
       durationSec: totalMs / 1000,
       loopCrossfadeSec: this.loopCrossfadeMs / 1000,
       zoompan: buildZoompanExpressions(this.keyframes, this.viewport, this.scaleFactor, this.fps),
+      crf: this.crf,
       preset: this.preset,
     }
     const encodes: EncodeOptions[] = [
@@ -855,7 +857,6 @@ export class SiteVideoRecorder {
         ...shared,
         width: this.expectedWidth,
         height: this.expectedHeight,
-        crf: this.crf,
         outPath: outputs.video,
       },
     ]
@@ -864,7 +865,6 @@ export class SiteVideoRecorder {
         ...shared,
         width: this.viewport.width,
         height: this.viewport.height,
-        crf: this.smallCrf,
         outPath: outputs.smallVideo,
       })
     }

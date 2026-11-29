@@ -1,15 +1,36 @@
 ---
-title: "Migrating from tmux, Orca, or Conductor"
-description: "Map your existing tmux, Orca, or Conductor workflow to LeapMux workspaces, git worktrees, persistent terminals, remote Workers, and CLI control."
+title: "Migrating to LeapMux"
+description: "Map your existing tmux, Orca, Herdr, cmux, T3 Code, or Paseo workflow to LeapMux workspaces, git worktrees, persistent terminals, remote Workers, and CLI control."
 type: docs
 weight: 5
 ---
 
-If you already run multiple coding agents in `tmux`, Orca, or Conductor, the same workflows map directly to LeapMux. LeapMux focuses on self-hosted end-to-end encryption behind network address translation (NAT) with zero inbound ports, native desktop and browser access across Linux, Windows, and macOS, {{< agent-provider-count >}} providers with an end-to-end verified feature matrix, and a built-in control command-line interface (CLI) with Agent Skills.
+If you already run multiple coding agents in `tmux`, Orca, Herdr, cmux, T3 Code, or Paseo, the same workflows map directly to LeapMux. LeapMux focuses on self-hosted end-to-end encryption behind network address translation (NAT) with zero inbound ports, native desktop and browser access across Linux, Windows, and macOS, {{< agent-provider-count >}} providers with an end-to-end verified feature matrix, and a built-in control command-line interface (CLI) with Agent Skills.
 
 ## Concept mapping
 
-{{< compare-table >}}
+Pick the tool that you use now. Each table maps its concepts to the concepts of LeapMux.
+
+{{< tabs >}}
+{{< tab name="tmux" selected=true >}}
+{{< compare-table tool="tmux" >}}
+{{< /tab >}}
+{{< tab name="Orca" >}}
+{{< compare-table tool="orca" >}}
+{{< /tab >}}
+{{< tab name="Herdr" >}}
+{{< compare-table tool="herdr" >}}
+{{< /tab >}}
+{{< tab name="cmux" >}}
+{{< compare-table tool="cmux" >}}
+{{< /tab >}}
+{{< tab name="T3 Code" >}}
+{{< compare-table tool="t3-code" >}}
+{{< /tab >}}
+{{< tab name="Paseo" >}}
+{{< compare-table tool="paseo" >}}
+{{< /tab >}}
+{{< /tabs >}}
 
 See [Compare](/compare/) for a page about each of these tools, including where it is the better choice.
 

@@ -2381,23 +2381,22 @@ async function captureParallelWorktreesClip(
         await recorder.wait(550)
       }
 
-      // Cut to the worktree tree of the left sidebar, and switch between the tabs of the three
-      // worktrees. A pan from the diff to the sidebar would show neither of them well.
+      // Pan from the diff to the worktree tree of the left sidebar, and switch between the tabs
+      // of the three worktrees. The pan shows the viewer that both places belong to one window.
       const wsChildren = p.locator(`[data-testid="workspace-children-${wsMain}"]:visible`).first()
       const wsHeaderBox = await mainRow.boundingBox()
       const wsChildrenBox = await wsChildren.boundingBox()
       if (wsHeaderBox && wsChildrenBox) {
         const treeFocus = unionRects(wsHeaderBox, wsChildrenBox)
-        recorder.cutToRect(
+        await recorder.zoomToRect(
           {
             x: 0,
             y: Math.max(0, treeFocus.y - 16),
             width: Math.min(clipViewport.width, treeFocus.width + 260),
             height: treeFocus.height + 120,
           },
-          { padding: 32, maxZoom: 1.65 },
+          { padding: 32, maxZoom: 1.65, transitionMs: 650 },
         )
-        await recorder.wait(350)
       }
       for (const label of ['Token refresh', 'Webhook HMAC', 'Retry jitter']) {
         const leaf = wsChildren.locator('[data-testid="tab-tree-leaf"]:visible').filter({ hasText: label }).first()

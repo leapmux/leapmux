@@ -43,4 +43,4 @@ A LeapMux terminal tab is a full pseudo-terminal, so you can start `tmux` inside
 2. Resume a conversation that you started in `tmux`. Open **New agent...**, pick the same directory and agent, and select the conversation under **Resume an existing session**.
 3. Replace `tmux send-keys` scripts with `leapmux` commands such as `leapmux agent send --wait`.
 
-See [Migrating from tmux, Orca, or Conductor](/docs/recipes/migrating/) for each step in detail.
+See [Migrating to LeapMux](/docs/recipes/migrating/) for each step in detail.

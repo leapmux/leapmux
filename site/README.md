@@ -77,8 +77,7 @@ site/
 │   │       ├── _index.md   # section index (cards)
 │   │       └── *.md        # chapters, ordered by `weight`
 │   ├── agents/         # /agents/: one generated page for each coding agent
-│   ├── compare/        # /compare/: LeapMux and tmux, Orca, Conductor
-│   ├── blog/           # /blog/: engineering articles
+│   ├── compare/        # /compare/: LeapMux and six other tools
 │   ├── download/       # /download/: text below the generated download cards
 │   ├── changelog/      # /changelog/
 │   └── privacy.md      # /privacy/
@@ -116,9 +115,12 @@ plain words to use.
   (`frontend/tests/e2e/feature-matrix/checklist.json`) or the partial.
   `data/agent_commands.yaml` holds the command that a Worker looks for. The
   build fails when an agent of the matrix has no entry there.
-- **Comparison table.** `data/compare.yaml` holds the concept mapping. The
-  `compare-table` shortcode renders it on the comparison pages and in the
-  migration recipe.
+- **Comparison tables.** `data/compare.yaml` holds one summary line for each
+  tool and the mapping of its concepts. The `compare-table` shortcode renders
+  the summary on the index of `/compare/`, and the mapping of one tool on its
+  page and in the migration recipe. A statement about another product repeats
+  what its own site, documentation, and repository said on the date that the
+  file gives.
 - **Install commands.** `layouts/_partials/install-command.html` states each
   command once. Use the `install-command` shortcode in a page, and never write
   a Homebrew package name: it differs between a pre-release and a release.
@@ -146,10 +148,18 @@ A screenshot is one PNG master for each theme under `static/images/docs/`.
 two widths, and no master reaches the published site. Use the `screenshot`
 shortcode, or the `theme-screenshot.html` partial in a layout.
 
-A clip is one MP4 for each theme under `static/videos/docs/`, with a poster
-image pair `<clip>-poster` under `static/images/docs/`. No clip has the
+A clip is two MP4 files for each theme under `static/videos/docs/`:
+`<clip>-<theme>.mp4` at 1280x800 and `<clip>-<theme>-2x.mp4` at 2560x1600. Its
+poster image pair `<clip>-poster` is under `static/images/docs/`.
+`assets/js/lib/clip-source.mjs` gives an element the small file when the
+element shows at most as many device pixels as that file holds, and the large
+file otherwise, so the browser never enlarges a clip. No clip has the
 `autoplay` attribute: `assets/js/site-media.js` starts a clip when it scrolls
 into view, and it shows only the poster when the visitor prefers reduced motion.
+
+`task generate-site-screenshots` writes every screenshot, clip, and poster, and
+`scripts/site-media-files.test.mjs` fails for a media file that the generator
+does not write. Never add or edit one of these files by hand.
 
 ## Styles and scripts
 

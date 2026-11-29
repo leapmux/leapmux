@@ -15,8 +15,6 @@ columns:
         href: "/compare/"
       - label: "Changelog"
         href: "/changelog/"
-      - label: "Blog"
-        href: "/blog/"
   - title: "Documentation"
     links:
       - label: "Quick start"
@@ -33,6 +31,8 @@ columns:
     links:
       - label: "GitHub"
         param: "links.repository"
+      - label: "Discussions"
+        param: "links.discussions"
       - label: "Issues"
         param: "links.issues"
       - label: "Releases"

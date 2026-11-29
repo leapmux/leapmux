@@ -46,14 +46,10 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
 }
 
 .lm-download-hint a {
-  color: var(--lm-primary-aa);
+  color: var(--lm-primary-text);
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-
-.dark .lm-download-hint a {
-  color: var(--hx-color-primary-400);
 }
 
 /*
@@ -107,15 +103,10 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
 
 .lm-download-release a,
 .lm-download-page .lm-platform-note a {
-  color: var(--lm-primary-aa);
+  color: var(--lm-primary-text);
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-
-.dark .lm-download-release a,
-.dark .lm-download-page .lm-platform-note a {
-  color: var(--hx-color-primary-400);
 }
 
 .lm-download-channel {
@@ -123,15 +114,10 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
   margin-right: 0.5rem;
   padding: 0.0625rem 0.625rem;
   border-radius: 999px;
-  background: var(--lm-primary-aa);
-  color: #fffefc;
+  background: var(--lm-theme-primary);
+  color: var(--lm-theme-primary-foreground);
   font-size: 0.8125rem;
   font-weight: 700;
-}
-
-.dark .lm-download-channel {
-  background: var(--hx-color-primary-400);
-  color: #1a1917;
 }
 
 .lm-download-section {
@@ -204,29 +190,18 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
 .lm-platform-detected {
   display: none;
   padding: 0.0625rem 0.5rem;
-  border: 1px solid var(--lm-primary-aa);
+  border: 1px solid var(--lm-theme-primary);
   border-radius: 999px;
   font-size: 0.6875rem;
   font-weight: 700;
-  color: var(--lm-primary-aa);
-}
-
-.dark .lm-platform-detected {
-  border-color: var(--hx-color-primary-400);
-  color: var(--hx-color-primary-400);
+  color: var(--lm-primary-text);
 }
 
 html[data-lm-platform="macos"] .lm-platform-card[data-platform="macos"],
 html[data-lm-platform="windows"] .lm-platform-card[data-platform="windows"],
 html[data-lm-platform="linux"] .lm-platform-card[data-platform="linux"] {
   order: -1;
-  border-color: var(--lm-primary-aa);
-}
-
-html.dark[data-lm-platform="macos"] .lm-platform-card[data-platform="macos"],
-html.dark[data-lm-platform="windows"] .lm-platform-card[data-platform="windows"],
-html.dark[data-lm-platform="linux"] .lm-platform-card[data-platform="linux"] {
-  border-color: var(--hx-color-primary-400);
+  border-color: var(--lm-theme-primary);
 }
 
 html[data-lm-platform="macos"] [data-platform="macos"] .lm-platform-detected,
@@ -260,20 +235,16 @@ html[data-lm-platform="linux"] [data-platform="linux"] .lm-platform-detected {
   transition: border-color 120ms ease, color 120ms ease;
 }
 
-.lm-file-link:hover {
-  border-color: var(--lm-primary-aa);
-  color: var(--lm-primary-aa);
-}
-
 .dark .lm-file-link {
   border-color: var(--hx-color-gray-700);
   background: var(--hx-color-gray-950);
   color: var(--hx-color-gray-100);
 }
 
-.dark .lm-file-link:hover {
-  border-color: var(--hx-color-primary-400);
-  color: var(--hx-color-primary-400);
+/* After the dark rule above, which has the same specificity. */
+.lm-file-link:hover {
+  border-color: var(--lm-theme-primary);
+  color: var(--lm-primary-text);
 }
 
 .lm-file-size {
@@ -308,11 +279,7 @@ html[data-lm-platform="linux"] [data-platform="linux"] .lm-platform-detected {
   font-size: 0.875em;
   padding: 0.1em 0.35em;
   border-radius: var(--hx-radius-sm);
-  background: rgb(34 32 30 / 0.075);
-}
-
-.dark .lm-download-page :not(pre) > code {
-  background: rgb(232 230 225 / 0.075);
+  background: var(--lm-code-wash);
 }
 
 .lm-checksum-scroll {

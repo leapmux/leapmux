@@ -37,7 +37,7 @@
 }
 
 .content .lm-agent-card:hover {
-  border-color: var(--hx-color-primary-600);
+  border-color: var(--lm-theme-primary);
   background: var(--hx-color-gray-50);
 }
 
@@ -47,7 +47,7 @@
 }
 
 .dark .content .lm-agent-card:hover {
-  border-color: var(--hx-color-primary-500);
+  border-color: var(--lm-theme-primary);
   background: var(--hx-color-gray-900);
 }
 

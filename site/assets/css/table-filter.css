@@ -30,13 +30,6 @@
   color: var(--hx-color-gray-500);
 }
 
-.lm-table-filter-input:focus {
-  outline: 2px solid transparent;
-  outline-offset: 2px;
-  border-color: var(--lm-primary-aa);
-  box-shadow: 0 0 0 2px rgb(15 118 110 / 0.18);
-}
-
 .dark .lm-table-filter-input {
   border-color: var(--hx-color-gray-700);
   background: var(--hx-color-gray-900);
@@ -47,9 +40,12 @@
   color: var(--hx-color-gray-400);
 }
 
-.dark .lm-table-filter-input:focus {
-  border-color: var(--hx-color-primary-500);
-  box-shadow: 0 0 0 2px rgb(20 184 166 / 0.22);
+/* After the dark rule of the input above, which has the same specificity. */
+.lm-table-filter-input:focus {
+  outline: 2px solid transparent;
+  outline-offset: 2px;
+  border-color: var(--lm-theme-primary);
+  box-shadow: 0 0 0 2px color-mix(in srgb, var(--lm-theme-primary) 20%, transparent);
 }
 
 .lm-table-filter-clear {
@@ -66,13 +62,8 @@
   transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
 }
 
-.lm-table-filter-clear:hover {
-  border-color: var(--hx-color-primary-600);
-  color: var(--hx-color-primary-700);
-}
-
 .lm-table-filter-clear:focus-visible {
-  outline: 2px solid var(--hx-color-primary-600);
+  outline: 2px solid var(--lm-theme-primary);
   outline-offset: 2px;
 }
 
@@ -85,9 +76,10 @@
   color: var(--hx-color-gray-300);
 }
 
-.dark .lm-table-filter-clear:hover {
-  border-color: var(--hx-color-primary-500);
-  color: var(--hx-color-primary-400);
+/* After the dark rule above, which has the same specificity. */
+.lm-table-filter-clear:hover {
+  border-color: var(--lm-theme-primary);
+  color: var(--lm-primary-text);
 }
 
 .lm-table-filter-count {
@@ -122,20 +114,9 @@
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
-.lm-table-filter-pill:hover {
-  border-color: var(--hx-color-primary-600);
-  color: var(--hx-color-primary-700);
-}
-
 .lm-table-filter-pill:focus-visible {
-  outline: 2px solid var(--hx-color-primary-600);
+  outline: 2px solid var(--lm-theme-primary);
   outline-offset: 2px;
-}
-
-.lm-table-filter-pill[aria-pressed="true"] {
-  background: var(--lm-primary-aa);
-  border-color: var(--lm-primary-aa);
-  color: #fffefc;
 }
 
 .dark .lm-table-filter-pill {
@@ -144,15 +125,16 @@
   color: var(--hx-color-gray-300);
 }
 
-.dark .lm-table-filter-pill:hover {
-  border-color: var(--hx-color-primary-500);
-  color: var(--hx-color-primary-400);
+/* The two rules below follow the dark rule above, which has the same specificity. */
+.lm-table-filter-pill:hover {
+  border-color: var(--lm-theme-primary);
+  color: var(--lm-primary-text);
 }
 
-.dark .lm-table-filter-pill[aria-pressed="true"] {
-  background: var(--hx-color-primary-500);
-  border-color: var(--hx-color-primary-500);
-  color: #1a1917;
+.lm-table-filter-pill[aria-pressed="true"] {
+  background: var(--lm-theme-primary);
+  border-color: var(--lm-theme-primary);
+  color: var(--lm-theme-primary-foreground);
 }
 
 .lm-table-filter-empty {

@@ -7,67 +7,86 @@
   it applies: home.css, download.css, agents.css, matrix.css, changelog.css,
   cli-cast.css, and table-filter.css.
 
-  Goal: make the docs site match the app's look and feel. The app (frontend/)
-  uses @knadh/oat with project overrides in src/styles/global.css.ts:
-    - a warm "sand / charcoal" neutral palette (not Hextra's cool zinc), and
-    - a teal primary accent (#0d9488 light, #14b8a6 dark).
+  Goal: make the site match the look of the app. The app (frontend/) has a
+  warm "sand / charcoal" neutral palette, where Hextra has a cool zinc one, and
+  a teal primary color.
 
-  Hextra builds its Tailwind utilities from runtime CSS variables, so we recolor
-  by overriding those variables here (custom.css is concatenated after the
-  compiled stylesheet, so these win). The neutral scale is mode-independent --
-  Hextra picks light vs dark steps via `dark:` variants -- so it is defined once
-  in :root; only the primary hue/saturation/lightness differ per mode.
+  No color of the app is written here by hand. assets/css/theme-tokens.css
+  writes each one as a variable from contracts/theme-default.json, the file
+  that also gives the app its default theme:
+
+    --lm-theme-light-<token>   the light value, in every mode
+    --lm-theme-dark-<token>    the dark value, in every mode
+    --lm-theme-<token>         the value of the active mode
+
+  That file also sets the primary scale of Hextra (--primary-hue,
+  --primary-saturation, --primary-lightness, and step 600), so that a link and
+  an active item of the theme have the primary color of the app.
+
+  Hextra builds its Tailwind utilities from runtime CSS variables, so this file
+  recolors the theme through those variables. The neutral scale of Hextra does
+  not depend on the mode: Hextra picks a light step or a dark step through its
+  `dark:` variants. So this file defines the scale once, and it uses the
+  variables that state their mode.
 */
 
 :root {
-  /* ---- Primary: teal accent (light) -------------------------------------
-     Hextra derives --hx-color-primary-{50..900} as hsl() from these three.
-     Tuned so primary-600 (links, active items) lands near the app's #0d9488. */
-  --primary-hue: 174deg;
-  --primary-saturation: 76%;
-  --primary-lightness: 38%;
+  /* ---- The teal accent of the site's own components ----------------------
+     A fill, a border, an outline, an icon, and large text take the primary
+     color of the app itself: var(--lm-theme-primary), with
+     var(--lm-theme-primary-foreground) for a label on that fill. */
 
-  /* WCAG 2.1 AA (>= 4.5:1) teal accent for light-mode normal text and primary buttons
-     (#0f766e gives 5.47:1 against #fffefc and 5.05:1 against #f7f5f2). */
-  --lm-primary-aa: #0f766e;
-  --lm-primary-aa-hover: #115e59;
+  /* A fill under the pointer: the primary color, a little darker. */
+  --lm-primary-hover: color-mix(in oklab, var(--lm-theme-primary) 86%, #000);
+
+  /* Small teal text on the page. The primary color gives only 3.7:1 against
+     the light page, so small text takes a darker teal of the same hue, which
+     gives 5.47:1 against --lm-theme-light-background and 5.05:1 against
+     --lm-theme-light-card. WCAG 2.1 AA requires 4.5:1. The app has no token
+     for this color. */
+  --lm-primary-text: #0f766e;
+
+  /* The background of inline code and of a code block: a faint wash of the
+     --foreground of the app in the active mode, as the app tints its code. */
+  --lm-code-wash: color-mix(in srgb, var(--lm-theme-foreground) 7.5%, transparent);
 
   /* ---- Page background / pure surfaces -----------------------------------
-     `white` is the light page + card background; `dark` is the dark page
-     background. Warm both to the app's sand / charcoal. */
-  --hx-color-white: #fffefc; /* app --background (light) */
-  --hx-color-dark: #1a1917;  /* app --background (dark) */
+     `white` is the light page and card background, and `dark` is the dark
+     page background. */
+  --hx-color-white: var(--lm-theme-light-background);
+  --hx-color-dark: var(--lm-theme-dark-background);
 
-  /* ---- Warm neutral ramp (replaces Hextra's cool zinc) -------------------
-     Anchored to the app's tokens: card #f7f5f2, faint #f2f0ec, border #ddd9d3,
-     input #d5d1cb, faint-fg #a09d97, muted-fg #78756f, foreground #22201e,
-     dark surfaces #2a2826/#2e2b28. Used for text, borders, muted UI, the
-     sidebar, code surfaces, etc. */
-  --hx-color-gray-50: #f7f5f2;
-  --hx-color-gray-100: #f1efea;
+  /* ---- Warm neutral scale (replaces Hextra's cool zinc) ------------------
+     A step that has the role of a token of the app takes that token. The app
+     has no token between its muted text and its text, and none between its
+     dark page and its dark surfaces, so steps 200, 600, 700, and 800 are
+     values of the site that lie between their neighbors. The scale gives the
+     text, the borders, the muted UI, the sidebar, and the code surfaces. */
+  --hx-color-gray-50: var(--lm-theme-light-card);
+  --hx-color-gray-100: var(--lm-theme-light-faint);
   --hx-color-gray-200: #e6e2db;
-  --hx-color-gray-300: #d7d2cb;
-  --hx-color-gray-400: #aaa69e;
-  --hx-color-gray-500: #7c7872;
+  --hx-color-gray-300: var(--lm-theme-light-input);
+  --hx-color-gray-400: var(--lm-theme-light-faint-foreground);
+  --hx-color-gray-500: var(--lm-theme-light-muted-foreground);
   --hx-color-gray-600: #5f5b55;
   --hx-color-gray-700: #47433e;
   --hx-color-gray-800: #312e2a;
-  --hx-color-gray-900: #221f1d;
-  --hx-color-gray-950: #1a1917;
+  --hx-color-gray-900: var(--lm-theme-light-foreground);
+  --hx-color-gray-950: var(--lm-theme-dark-background);
 
-  /* Hextra also uses the `neutral` scale (mostly dark surfaces and borders).
-     Keep it identical to the warm gray ramp so surfaces stay consistent. */
-  --hx-color-neutral-50: #f7f5f2;
-  --hx-color-neutral-100: #f1efea;
-  --hx-color-neutral-200: #e6e2db;
-  --hx-color-neutral-300: #d7d2cb;
-  --hx-color-neutral-400: #aaa69e;
-  --hx-color-neutral-500: #7c7872;
-  --hx-color-neutral-600: #5f5b55;
-  --hx-color-neutral-700: #47433e;
-  --hx-color-neutral-800: #312e2a;
-  --hx-color-neutral-900: #221f1d;
-  --hx-color-neutral-950: #1a1917;
+  /* Hextra also uses the `neutral` scale, mostly for dark surfaces and
+     borders. It is the gray scale, so that the surfaces stay consistent. */
+  --hx-color-neutral-50: var(--hx-color-gray-50);
+  --hx-color-neutral-100: var(--hx-color-gray-100);
+  --hx-color-neutral-200: var(--hx-color-gray-200);
+  --hx-color-neutral-300: var(--hx-color-gray-300);
+  --hx-color-neutral-400: var(--hx-color-gray-400);
+  --hx-color-neutral-500: var(--hx-color-gray-500);
+  --hx-color-neutral-600: var(--hx-color-gray-600);
+  --hx-color-neutral-700: var(--hx-color-gray-700);
+  --hx-color-neutral-800: var(--hx-color-gray-800);
+  --hx-color-neutral-900: var(--hx-color-gray-900);
+  --hx-color-neutral-950: var(--hx-color-gray-950);
 
   /* Mono stack: the app uses Hack for code. The site serves the plain Hack
      webfont itself (not the 4 MB Hack Nerd Font, because the docs need no icon
@@ -77,11 +96,10 @@
 }
 
 .dark {
-  /* ---- Primary: teal accent (dark) --------------------------------------
-     Brighter teal on the dark charcoal, matching the app's #14b8a6. */
-  --primary-hue: 172deg;
-  --primary-saturation: 68%;
-  --primary-lightness: 52%;
+  /* A fill under the pointer: the primary color, a little lighter. */
+  --lm-primary-hover: color-mix(in oklab, var(--lm-theme-primary) 86%, #fff);
+  /* The primary color gives 7:1 against the dark page, so text takes it. */
+  --lm-primary-text: var(--lm-theme-primary);
 }
 
 /*
@@ -135,36 +153,28 @@
   looks different. Re-tint inline code, fenced blocks, and the filename label
   with the app's warm foreground wash. The fenced inner <code> stays transparent
   so the wash isn't doubled (mirrors the app's `pre code { background: transparent }`).
-  Values are the app's --foreground (rgb(34 32 30) light / rgb(232 230 225) dark).
+  --lm-code-wash above holds the wash.
 */
 .content code,
 .content .hextra-code-block pre,
 .content .hextra-code-block .hextra-code-filename {
-  background-color: rgb(34 32 30 / 0.075);
+  background-color: var(--lm-code-wash);
 }
 .content .hextra-code-block pre code {
   background-color: transparent;
-}
-.dark .content code,
-.dark .content .hextra-code-block pre,
-.dark .content .hextra-code-block .hextra-code-filename {
-  background-color: rgb(232 230 225 / 0.075);
 }
 
 /*
   Scrollbars: match the app's thin, warm scrollbars. Hextra only thins
   .hextra-scrollbar containers (with a cool gray) and leaves the page scrollbar
   at the browser default; the app makes every scrollbar thin and tints the thumb
-  with the muted-foreground color. Port that here (warm muted-foreground wash,
-  lighter in dark mode, like the app's --scrollbar-thumb).
+  with the muted-foreground color. Port that here: a wash of the
+  --muted-foreground of the app in the active mode, like the app's
+  --scrollbar-thumb.
 */
 :root {
-  --lm-scrollbar: rgb(120 117 111 / 0.4);
-  --lm-scrollbar-hover: rgb(120 117 111 / 0.6);
-}
-.dark {
-  --lm-scrollbar: rgb(138 134 128 / 0.4);
-  --lm-scrollbar-hover: rgb(138 134 128 / 0.6);
+  --lm-scrollbar: color-mix(in srgb, var(--lm-theme-muted-foreground) 40%, transparent);
+  --lm-scrollbar-hover: color-mix(in srgb, var(--lm-theme-muted-foreground) 60%, transparent);
 }
 *,
 .hextra-scrollbar,
@@ -359,10 +369,10 @@
   display: inline-flex;
   align-items: center;
   padding: 0.25rem 0.625rem;
-  border: 1px solid var(--hx-color-primary-600);
+  border: 1px solid var(--lm-theme-primary);
   border-radius: var(--hx-radius-sm);
   background: transparent;
-  color: var(--hx-color-primary-700);
+  color: var(--lm-primary-text);
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.25;
@@ -370,33 +380,16 @@
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
-.copy-prompt-btn:hover {
-  background: var(--lm-primary-aa);
-  border-color: var(--lm-primary-aa);
-  color: #fffefc;
+.copy-prompt-btn:hover,
+.copy-prompt-btn.is-copied {
+  background: var(--lm-theme-primary);
+  border-color: var(--lm-theme-primary);
+  color: var(--lm-theme-primary-foreground);
 }
 
 .copy-prompt-btn:focus-visible {
-  outline: 2px solid var(--lm-primary-aa);
+  outline: 2px solid var(--lm-theme-primary);
   outline-offset: 2px;
-}
-
-.copy-prompt-btn.is-copied {
-  background: var(--lm-primary-aa);
-  border-color: var(--lm-primary-aa);
-  color: #fffefc;
-}
-
-.dark .copy-prompt-btn {
-  border-color: var(--hx-color-primary-500);
-  color: var(--hx-color-primary-400);
-}
-
-.dark .copy-prompt-btn:hover,
-.dark .copy-prompt-btn.is-copied {
-  background: var(--hx-color-primary-500);
-  border-color: var(--hx-color-primary-500);
-  color: #1a1917;
 }
 
 .copy-prompt .copy-prompt-body,
@@ -503,26 +496,16 @@
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
+/* The primary button has the fill and the label color of a primary button of the app. */
 .lm-btn-primary {
-  background: var(--lm-primary-aa);
-  color: #fffefc !important;
-  border: 1px solid var(--lm-primary-aa);
+  background: var(--lm-theme-primary);
+  color: var(--lm-theme-primary-foreground) !important;
+  border: 1px solid var(--lm-theme-primary);
 }
 
 .lm-btn-primary:hover {
-  background: var(--lm-primary-aa-hover);
-  border-color: var(--lm-primary-aa-hover);
-}
-
-.dark .lm-btn-primary {
-  background: var(--hx-color-primary-500);
-  border-color: var(--hx-color-primary-500);
-  color: #1a1917 !important;
-}
-
-.dark .lm-btn-primary:hover {
-  background: var(--hx-color-primary-400);
-  border-color: var(--hx-color-primary-400);
+  background: var(--lm-primary-hover);
+  border-color: var(--lm-primary-hover);
 }
 
 .lm-btn-secondary {
@@ -531,20 +514,17 @@
   border: 1px solid var(--hx-color-gray-300);
 }
 
-.lm-btn-secondary:hover {
-  border-color: var(--hx-color-primary-600);
-  color: var(--hx-color-primary-700) !important;
-}
-
 .dark .lm-btn-secondary {
   color: var(--hx-color-gray-100) !important;
   border-color: var(--hx-color-gray-700);
 }
 
-.dark .lm-btn-secondary:hover {
-  border-color: var(--hx-color-primary-500);
-  color: var(--hx-color-primary-400) !important;
+/* After the dark rule above, which has the same specificity. */
+.lm-btn-secondary:hover {
+  border-color: var(--lm-theme-primary);
+  color: var(--lm-primary-text) !important;
 }
+
 
 /*
   A small label above a section heading, and a standalone text link under a
@@ -555,24 +535,16 @@
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--lm-primary-aa);
+  color: var(--lm-primary-text);
   margin-bottom: 0.375rem;
-}
-
-.dark .lm-eyebrow {
-  color: var(--hx-color-primary-400);
 }
 
 .lm-link {
   font-size: 0.9375rem;
   font-weight: 600;
-  color: var(--lm-primary-aa);
+  color: var(--lm-primary-text);
   text-decoration: underline;
   text-underline-offset: 3px;
-}
-
-.dark .lm-link {
-  color: var(--hx-color-primary-400);
 }
 
 /* The heading above the popular pages in the search dropdown. */
@@ -660,11 +632,7 @@
 }
 
 .lm-footer-column a:hover {
-  color: var(--lm-primary-aa);
+  color: var(--lm-primary-text);
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-
-.dark .lm-footer-column a:hover {
-  color: var(--hx-color-primary-400);
 }

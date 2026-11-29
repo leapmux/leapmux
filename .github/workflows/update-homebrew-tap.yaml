@@ -60,7 +60,7 @@ jobs:
         # The runner image has Ruby. The check stops a file that Homebrew cannot load
         # before it reaches the users of the tap.
         run: |
-          for file in tap/Casks/*.rb tap/Formula/*.rb; do
+          for file in tap/Casks/*.rb; do
             ruby -c "$file"
           done
 

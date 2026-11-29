@@ -6,7 +6,7 @@ import { afterEach, describe, expect, it } from 'bun:test'
 import { buildManifest, unavailableManifest } from './site-release-manifest.mjs'
 import { scratchDirectories, writeFiles } from './test-support.mjs'
 import { githubRelease } from './test-support/release-fixture.mjs'
-import { codingAgentMatrixDimensions, findDuplicateTopH1, findOrphanH2Headings, verifyAgentIndex, verifyAgentPage, verifyAgentPages, verifyBuiltSiteArtifacts, verifyCodingAgentProviderCount, verifyCodingAgentSite, verifyHomePage, verifyInternalAnchors, verifyReleaseLinks, verifyReverseProxySamples, verifySecurityTxt } from './verify-coding-agent-site.mjs'
+import { codingAgentMatrixDimensions, findDuplicateTopH1, findOrphanH2Headings, themeColors, verifyAgentIndex, verifyAgentPage, verifyAgentPages, verifyBuiltSiteArtifacts, verifyCodingAgentProviderCount, verifyCodingAgentSite, verifyHomePage, verifyInternalAnchors, verifyReleaseLinks, verifyReverseProxySamples, verifySecurityTxt, verifyThemeColors } from './verify-coding-agent-site.mjs'
 
 const require = createRequire(new URL('../frontend/package.json', import.meta.url))
 const { JSDOM } = require('jsdom')
@@ -1030,13 +1030,13 @@ describe('verifyReleaseLinks', () => {
     const publicDir = scratch.create('release-links')
     const release = manifest.channels[manifest.default_channel]
     const installer = release.assets['desktop-macos-arm64-dmg']
-    const { tap, cask, formula } = release.homebrew
+    const { tap, desktop_cask: desktopCask, cli_cask: cliCask } = release.homebrew
     writeFiles(publicDir, {
       'index.html': `<a class="lm-download-option" data-platform="default" href="/download/">Download LeapMux</a><a class="lm-download-option" data-platform="macos" href="${installer.url}" data-lm-download-file="${installer.name}">Download for Mac</a>`,
       'download/index.html': [
         ...Object.entries(release.assets).map(([role, asset]) => `<a class="lm-file-link" href="${asset.url}" data-asset-role="${role}">${asset.name}</a>`),
-        `<pre><code>brew install --cask ${tap}/${cask}</code></pre>`,
-        `<pre><code>brew install ${tap}/${formula}</code></pre>`,
+        `<pre><code>brew install --cask ${tap}/${desktopCask}</code></pre>`,
+        `<pre><code>brew install ${tap}/${cliCask}</code></pre>`,
       ].join('\n'),
       'docs/index.html': '<p>No download here.</p>',
       'releases/stable.txt': manifest.channels.stable
@@ -1088,7 +1088,7 @@ describe('verifyReleaseLinks', () => {
       .join('\n'))
     expect(verifyReleaseLinks(publicDir, prereleaseOnly)).toEqual([
       'download/index.html: offers no link for cli-windows-amd64-zip',
-      'download/index.html: lacks the command "brew install --cask leapmux/tap/leapmux-desktop-prerelease"',
+      'download/index.html: lacks the command "brew install --cask leapmux/tap/leapmux-desktop@prerelease"',
     ])
     rmSync(join(publicDir, 'download/index.html'))
     expect(verifyReleaseLinks(publicDir, prereleaseOnly)).toEqual(['download/index.html: missing built HTML page'])
@@ -1199,6 +1199,187 @@ describe('verifySecurityTxt', () => {
       ...fields(),
       'Expires: 2020-01-01T00:00:00Z',
     ]), NOW)).toEqual([])
+  })
+})
+
+describe('themeColors', () => {
+  it('gives each plain color as hex, under the name that the token stylesheet writes', () => {
+    expect(themeColors({
+      '--primary': 'rgb(13 148 136)',
+      '--primary-foreground': 'rgb(255 255 255)',
+      '--lm-danger-subtle': 'rgb(253 235 233)',
+      '--lm-opencode-inner': '#4B4646',
+      '--background': 'rgb(0 0 0)',
+    })).toEqual({
+      'primary': '#0d9488',
+      'primary-foreground': '#ffffff',
+      'danger-subtle': '#fdebe9',
+      'opencode-inner': '#4b4646',
+      'background': '#000000',
+    })
+  })
+
+  it('leaves out a value with an alpha part and a value that refers to another variable', () => {
+    expect(themeColors({
+      '--lm-bg-translucent': 'rgba(255, 254, 252, 0.5)',
+      '--scrollbar-thumb': 'rgb(from var(--muted-foreground) r g b / 0.35)',
+      '--scrollbar-track': 'transparent',
+      '--half': 'rgb(13 148 136 / 0.5)',
+    })).toEqual({})
+    expect(themeColors({})).toEqual({})
+  })
+})
+
+describe('verifyThemeColors', () => {
+  const scratch = scratchDirectories()
+  afterEach(scratch.cleanup)
+  const THEME = {
+    light: {
+      '--background': 'rgb(255 254 252)',
+      '--primary': 'rgb(13 148 136)',
+      '--scrollbar-thumb': 'rgb(from var(--muted-foreground) r g b / 0.35)',
+    },
+    dark: {
+      '--background': 'rgb(26 25 23)',
+      '--primary': 'rgb(20 184 166)',
+      '--lm-opencode-inner': '#4B4646',
+    },
+  }
+  // The stylesheet as the build writes it: the defaults of Hextra, then the tokens of the site.
+  const HEXTRA = ':root{--primary-hue:212deg;--primary-saturation:100%;--primary-lightness:50%}.dark{--primary-hue:204deg;--primary-saturation:100%;--primary-lightness:50%}'
+    + ':root{--hx-color-primary-600:hsl(var(--primary-hue) var(--primary-saturation) calc(calc(var(--primary-lightness) / 50) * 45))}'
+  const tokens = (overrides = {}) => {
+    const values = {
+      lightBackground: '#fffefc',
+      lightPrimary: '#0d9488',
+      darkBackground: '#1a1917',
+      darkPrimary: '#14b8a6',
+      darkOpencode: '#4b4646',
+      lightScale: '--primary-hue:174.67deg;--primary-saturation:83.85%;--primary-lightness:35.08%',
+      darkScale: '--primary-hue:173.41deg;--primary-saturation:80.39%;--primary-lightness:44.44%',
+      lightPin: '#0d9488',
+      darkPin: '#14b8a6',
+      ...overrides,
+    }
+    return `:root{--lm-theme-light-background:${values.lightBackground};--lm-theme-light-primary:${values.lightPrimary};`
+      + `--lm-theme-dark-background:${values.darkBackground};--lm-theme-dark-primary:${values.darkPrimary};--lm-theme-dark-opencode-inner:${values.darkOpencode};`
+      + `--lm-theme-background:var(--lm-theme-light-background);--lm-theme-primary:var(--lm-theme-light-primary);`
+      + `${values.lightScale};--hx-color-primary-600:${values.lightPin}}`
+      + `.dark{--lm-theme-background:var(--lm-theme-dark-background);--lm-theme-primary:var(--lm-theme-dark-primary);`
+      + `${values.darkScale};--hx-color-primary-600:${values.darkPin}}`
+  }
+  function withStylesheet(css, name = 'main.min.0123abcd.css') {
+    const publicDir = scratch.create('theme-colors')
+    writeFiles(publicDir, { [`css/compiled/${name}`]: css })
+    return publicDir
+  }
+  const verify = (overrides, theme = THEME) => verifyThemeColors(withStylesheet(HEXTRA + tokens(overrides)), theme)
+  const FILE = 'css/compiled/main.min.0123abcd.css'
+
+  it('accepts the stylesheet that states every plain color and a primary scale around the primary color', () => {
+    expect(verify()).toEqual([])
+  })
+
+  it('accepts a color that the minifier shortened, and a color in capitals', () => {
+    const theme = {
+      light: { ...THEME.light, '--background': 'rgb(255 255 255)' },
+      dark: THEME.dark,
+    }
+    expect(verify({ lightBackground: '#fff' }, theme)).toEqual([])
+    expect(verify({ lightBackground: '#FFFFFF' }, theme)).toEqual([])
+  })
+
+  it('accepts the development build, which keeps the plain name of the stylesheet', () => {
+    expect(verifyThemeColors(withStylesheet(HEXTRA + tokens(), 'main.css'), THEME)).toEqual([])
+  })
+
+  it('reports a color that differs from the contract', () => {
+    expect(verify({ lightPrimary: '#0f766e', lightPin: '#0f766e' })).toEqual([
+      `${FILE}: --lm-theme-light-primary is ["#0f766e"], expected ["#0d9488"] from contracts/theme-default.json`,
+    ])
+    expect(verify({ darkBackground: '#000000' })).toEqual([
+      `${FILE}: --lm-theme-dark-background is ["#000000"], expected ["#1a1917"] from contracts/theme-default.json`,
+    ])
+  })
+
+  it('reports a color that the stylesheet does not state, and one that it states twice', () => {
+    const css = HEXTRA + tokens()
+    expect(verifyThemeColors(withStylesheet(css.replace('--lm-theme-dark-opencode-inner:#4b4646;', '')), THEME)).toEqual([
+      `${FILE}: --lm-theme-dark-opencode-inner is [], expected ["#4b4646"] from contracts/theme-default.json`,
+    ])
+    expect(verifyThemeColors(withStylesheet(`${css}:root{--lm-theme-light-primary:#123456}`), THEME)).toEqual([
+      `${FILE}: --lm-theme-light-primary is ["#0d9488","#123456"], expected ["#0d9488"] from contracts/theme-default.json`,
+    ])
+  })
+
+  it('does not take the variable of the active mode for the variable of one mode', () => {
+    // `--lm-theme-primary` and `--lm-theme-light-primary-foreground` both hold the name of another variable.
+    const theme = {
+      light: { ...THEME.light, '--primary-foreground': 'rgb(255 255 255)' },
+      dark: THEME.dark,
+    }
+    expect(verify({}, theme)).toEqual([
+      `${FILE}: --lm-theme-light-primary-foreground is [], expected ["#ffffff"] from contracts/theme-default.json`,
+    ])
+  })
+
+  it('reports a step 600 that is not pinned to the primary color of each mode', () => {
+    expect(verify({ darkPin: '#2dd4bf' })).toEqual([
+      `${FILE}: --hx-color-primary-600 is pinned to ["#0d9488","#2dd4bf"], expected ["#0d9488","#14b8a6"]`,
+    ])
+    expect(verifyThemeColors(withStylesheet((HEXTRA + tokens()).replace(';--hx-color-primary-600:#14b8a6', '')), THEME)).toEqual([
+      `${FILE}: --hx-color-primary-600 is pinned to ["#0d9488"], expected ["#0d9488","#14b8a6"]`,
+    ])
+  })
+
+  it('reports scale inputs that do not give the primary color at step 600', () => {
+    // The values that the site stated by hand before it read the contract.
+    expect(verify({ lightScale: '--primary-hue:174deg;--primary-saturation:76%;--primary-lightness:38%' })).toEqual([
+      `${FILE}: the light primary scale gives rgb(21 153 140) at step 600, expected #0d9488`,
+    ])
+    expect(verify({ darkScale: '--primary-hue:172deg;--primary-saturation:68%;--primary-lightness:52%' })).toEqual([
+      `${FILE}: the dark primary scale gives rgb(38 200 179) at step 600, expected #14b8a6`,
+    ])
+  })
+
+  it('tolerates the rounding of the scale inputs by one unit of a channel', () => {
+    expect(verify({ lightScale: '--primary-hue:174.7deg;--primary-saturation:83.9%;--primary-lightness:35.1%' })).toEqual([])
+  })
+
+  it('reports scale inputs that are no numbers', () => {
+    expect(verify({ darkScale: '--primary-hue:var(--x);--primary-saturation:80.39%;--primary-lightness:44.44%' })).toEqual([
+      `${FILE}: the dark inputs of the primary scale are not numbers`,
+    ])
+  })
+
+  it('reports a palette without a plain primary color', () => {
+    const theme = {
+      light: { '--background': 'rgb(255 254 252)', '--primary': 'var(--other)' },
+      dark: THEME.dark,
+    }
+    expect(verify({}, theme)).toContain(`${FILE}: the light palette of contracts/theme-default.json has no plain --primary color`)
+  })
+
+  it('reports a build without exactly one main stylesheet', () => {
+    expect(verifyThemeColors(scratch.create('theme-colors-empty'), THEME)).toEqual([
+      'css/compiled: found 0 main stylesheets, expected 1',
+    ])
+    const publicDir = withStylesheet(HEXTRA + tokens())
+    writeFiles(publicDir, { 'css/compiled/main.min.ffff0000.css': HEXTRA + tokens() })
+    expect(verifyThemeColors(publicDir, THEME)).toEqual([
+      'css/compiled: found 2 main stylesheets, expected 1',
+    ])
+  })
+
+  it('accepts the real contract shape: every plain color of both palettes', () => {
+    const theme = JSON.parse(readFileSync(resolve(import.meta.dirname, '../contracts/theme-default.json'), 'utf8'))
+    const light = themeColors(theme.light)
+    const dark = themeColors(theme.dark)
+    // The contract must keep a plain primary color, or the site has no accent.
+    expect(light.primary).toMatch(/^#[0-9a-f]{6}$/)
+    expect(dark.primary).toMatch(/^#[0-9a-f]{6}$/)
+    expect(Object.keys(light).length).toBeGreaterThan(20)
+    expect(Object.keys(dark).length).toBeGreaterThan(20)
   })
 })
 
@@ -1563,13 +1744,13 @@ describe('verifyBuiltSiteArtifacts', () => {
     const dir = createMockPublicDir()
     try {
       mkdirSync(join(dir, 'agents/pi'), { recursive: true })
-      mkdirSync(join(dir, 'blog/page/1'), { recursive: true })
+      mkdirSync(join(dir, 'compare/page/1'), { recursive: true })
       writeFileSync(join(dir, 'agents/pi/index.md'), '# Pi in LeapMux\n\n{{< agent-cards >}}\n\n## What works\n\n## Next steps\n\nDone.\n')
-      writeFileSync(join(dir, 'blog/page/1/index.html'), '<meta http-equiv="refresh" content="0; url=https://leapmux.dev/blog/">')
+      writeFileSync(join(dir, 'compare/page/1/index.html'), '<meta http-equiv="refresh" content="0; url=https://leapmux.dev/compare/">')
       const errors = verifyBuiltSiteArtifacts(dir, checklist)
       expect(errors).toContain('agents/pi/index.md: contains unexpanded Hugo shortcode')
       expect(errors).toContain('agents/pi/index.md: orphan empty heading "## What works" at line 5')
-      expect(errors).toContain('blog/page/1/index.html: contains meta-refresh redirect (Hugo alias); the pre-release site must not keep old URLs working')
+      expect(errors).toContain('compare/page/1/index.html: contains meta-refresh redirect (Hugo alias); the pre-release site must not keep old URLs working')
     }
     finally {
       rmSync(dir, { recursive: true, force: true })

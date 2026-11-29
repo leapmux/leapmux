@@ -24,7 +24,7 @@ describe('buildManifest', () => {
       default_channel: 'prerelease',
     })
     expect(Object.keys(manifest.channels)).toEqual(['prerelease'])
-    expect(manifest.channels.prerelease.homebrew).toEqual({ tap: 'leapmux/tap', cask: 'leapmux-desktop-prerelease', formula: 'leapmux-prerelease' })
+    expect(manifest.channels.prerelease.homebrew).toEqual({ tap: 'leapmux/tap', desktop_cask: 'leapmux-desktop@prerelease', cli_cask: 'leapmux@prerelease' })
     expect(manifest.channels.prerelease.assets['cli-linux-amd64-tar'].url)
       .toBe('https://github.com/leapmux/leapmux/releases/download/prerelease-20261129-005600/leapmux_0.0.1-dev_linux_amd64.tar.gz')
   })
@@ -33,7 +33,7 @@ describe('buildManifest', () => {
     const manifest = buildManifest([PRERELEASE, STABLE])
     expect(manifest.default_channel).toBe('stable')
     expect(Object.keys(manifest.channels).toSorted()).toEqual(['prerelease', 'stable'])
-    expect(manifest.channels.stable.homebrew).toEqual({ tap: 'leapmux/tap', cask: 'leapmux-desktop', formula: 'leapmux' })
+    expect(manifest.channels.stable.homebrew).toEqual({ tap: 'leapmux/tap', desktop_cask: 'leapmux-desktop', cli_cask: 'leapmux' })
     expect(manifest.channels.stable.version).toBe('1.2.3')
   })
 
