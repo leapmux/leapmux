@@ -28,15 +28,29 @@ export async function startEchoServer(): Promise<EchoServer> {
     server.listen(0, '127.0.0.1', () => resolve())
   })
   const addr = server.address() as AddressInfo
+
+  let stopping: Promise<void> | undefined
+  async function closeServer(): Promise<void> {
+    const listenerClosed = new Promise<void>((resolve, reject) => {
+      server.close((error) => {
+        if (error)
+          reject(error)
+        else
+          resolve()
+      })
+    })
+    // Node can close the listener before the sockets emit `close`. Wait for
+    // those events too so the connection count is zero when stop resolves.
+    const socketsClosed = Array.from(open, socket => new Promise<void>((resolve) => {
+      socket.once('close', () => resolve())
+      socket.destroy()
+    }))
+    await Promise.all([listenerClosed, ...socketsClosed])
+  }
+
   return {
     port: addr.port,
-    // `server.close` waits for every connection to end, so a connection that a
-    // failed test left open would hold the stop for good.
-    stop: () => new Promise((resolve) => {
-      for (const socket of open)
-        socket.destroy()
-      server.close(() => resolve())
-    }),
+    stop: () => stopping ??= closeServer(),
     openConnections: () => open.size,
   }
 }

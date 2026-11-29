@@ -1,5 +1,7 @@
 import { execFileSync } from 'node:child_process'
-import { devNull } from 'node:os'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
 import process from 'node:process'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
 
@@ -35,29 +37,42 @@ export const FIXTURE_COMMIT_DATE = '2026-01-15T09:00:00+00:00'
  * every hash.
  */
 export function fixtureGit(cwd: string, ...args: string[]): void {
-  execFileSync('git', [
-    '-c',
-    'commit.gpgsign=false',
-    '-c',
-    `core.hooksPath=${devNull}`,
-    '-c',
-    `core.excludesFile=${devNull}`,
-    '-c',
-    `core.attributesFile=${devNull}`,
-    ...args,
-  ], {
-    cwd,
-    stdio: 'pipe',
-    env: deleteRepositoryGitEnv({
-      ...process.env,
-      GIT_CONFIG_GLOBAL: devNull,
-      GIT_CONFIG_NOSYSTEM: '1',
-      GIT_AUTHOR_NAME: FIXTURE_AUTHOR.name,
-      GIT_AUTHOR_EMAIL: FIXTURE_AUTHOR.email,
-      GIT_AUTHOR_DATE: FIXTURE_COMMIT_DATE,
-      GIT_COMMITTER_NAME: FIXTURE_AUTHOR.name,
-      GIT_COMMITTER_EMAIL: FIXTURE_AUTHOR.email,
-      GIT_COMMITTER_DATE: FIXTURE_COMMIT_DATE,
-    }),
-  })
+  // Git for Windows rejects the null-device path that Node supplies for
+  // these settings. Use ordinary paths on every platform.
+  const isolationDirectory = mkdtempSync(join(tmpdir(), 'leapmux-fixture-git-'))
+  try {
+    const emptyFile = join(isolationDirectory, 'empty')
+    const emptyHooks = join(isolationDirectory, 'hooks')
+    writeFileSync(emptyFile, '')
+    mkdirSync(emptyHooks)
+
+    execFileSync('git', [
+      '-c',
+      'commit.gpgsign=false',
+      '-c',
+      `core.hooksPath=${emptyHooks}`,
+      '-c',
+      `core.excludesFile=${emptyFile}`,
+      '-c',
+      `core.attributesFile=${emptyFile}`,
+      ...args,
+    ], {
+      cwd,
+      stdio: 'pipe',
+      env: deleteRepositoryGitEnv({
+        ...process.env,
+        GIT_CONFIG_GLOBAL: emptyFile,
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: FIXTURE_AUTHOR.name,
+        GIT_AUTHOR_EMAIL: FIXTURE_AUTHOR.email,
+        GIT_AUTHOR_DATE: FIXTURE_COMMIT_DATE,
+        GIT_COMMITTER_NAME: FIXTURE_AUTHOR.name,
+        GIT_COMMITTER_EMAIL: FIXTURE_AUTHOR.email,
+        GIT_COMMITTER_DATE: FIXTURE_COMMIT_DATE,
+      }),
+    })
+  }
+  finally {
+    rmSync(isolationDirectory, { recursive: true })
+  }
 }

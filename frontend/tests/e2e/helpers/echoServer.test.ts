@@ -90,16 +90,25 @@ describe('startEchoServer', () => {
     await vi.waitFor(() => expect(echo.openConnections()).toBe(0))
   })
 
-  // `server.close` alone waits for every connection to end.
-  it('stops while a connection is open', async () => {
-    const echo = await startEchoServer()
-    const { socket } = await openEchoConnection(echo.port, 'LEFT_OPEN')
-    const closed = new Promise<void>(resolve => socket.once('close', () => resolve()))
+  it('waits for every open connection to close when stopped', async () => {
+    const echo = await startedEchoServer()
+    const connections = await Promise.all([
+      openEchoConnection(echo.port, 'FIRST_OPEN'),
+      openEchoConnection(echo.port, 'SECOND_OPEN'),
+    ])
+    const clientsClosed = connections.map(({ socket }) => new Promise<void>(resolve => socket.once('close', () => resolve())))
 
-    await echo.stop()
+    expect(echo.openConnections()).toBe(2)
+    const stopAndCheck = async () => {
+      await echo.stop()
+      expect(echo.openConnections()).toBe(0)
+    }
+    await Promise.all([
+      stopAndCheck(),
+      stopAndCheck(),
+    ])
 
-    await closed
-    expect(echo.openConnections()).toBe(0)
+    await Promise.all(clientsClosed)
     expect(await connectionResult(echo.port)).toBe('ECONNREFUSED')
   })
 })

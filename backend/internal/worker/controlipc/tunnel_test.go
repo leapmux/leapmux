@@ -168,7 +168,11 @@ func startConnOn(t *testing.T, ctx context.Context, client leapmuxv1connect.Cont
 	t.Helper()
 	stream, err := client.DialTunnelConn(ctx)
 	require.NoError(t, err)
-	require.NoError(t, stream.Send(first))
+	// The server can refuse the stream before it reads a frame. A write that
+	// returns EOF leaves the server's status for the caller to read with Receive.
+	if err := stream.Send(first); !errors.Is(err, io.EOF) {
+		require.NoError(t, err)
+	}
 	return stream
 }
 
@@ -370,8 +374,18 @@ func TestOpenTunnelSession_WithoutAStore(t *testing.T) {
 		opts.TabTunnels = nil
 	})
 
-	requireConnectError(t, f.sessionError(t, "", "127.0.0.1", 8080), connect.CodeUnimplemented, "")
-	requireConnectError(t, f.dialError(t, "any-session"), connect.CodeUnimplemented, "")
+	const refusal = "tab tunnels not configured"
+	requireConnectError(t, f.sessionError(t, "", "127.0.0.1", 8080), connect.CodeUnimplemented, refusal)
+	requireConnectError(t, f.dialError(t, "any-session"), connect.CodeUnimplemented, refusal)
+
+	// A Worker without a store refuses the dial even if it receives only headers.
+	stream, err := f.client.DialTunnelConn(testutil.DeadlineContext(t))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = stream.Close() })
+	require.NoError(t, stream.SendHeaders())
+	_, err = stream.Receive()
+	requireConnectError(t, err, connect.CodeUnimplemented, refusal)
+
 	assert.Empty(t, f.sibling.Opens())
 	assert.Empty(t, f.local.Dials())
 }
