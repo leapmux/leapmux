@@ -28,27 +28,27 @@ import (
 // The error preserves its code and cause for callers that combine operation results.
 func TestCodedRPCError_PreservesCodeAndCause(t *testing.T) {
 	cause := errors.New("network unreachable")
-	e := &codedRPCError{Code: "channel_open_failed", Cause: cause}
+	e := &codedRPCError{Code: stageChannelOpenFailed, Cause: cause}
 
 	assert.Equal(t, cause.Error(), e.Error())
-	assert.Equal(t, "channel_open_failed", e.Code)
+	assert.Equal(t, stageChannelOpenFailed, e.Code)
 	assert.Same(t, cause, e.Unwrap())
 }
 
 // errors.As finds the coded error through an additional wrapper.
 func TestCodedRPCError_ErrorsAsUnwrapsThroughChain(t *testing.T) {
-	inner := &codedRPCError{Code: "rpc_failed", Cause: errors.New("boom")}
+	inner := &codedRPCError{Code: stageRPCFailed, Cause: errors.New("boom")}
 	wrapped := fmt.Errorf("context: %w", inner)
 
 	var found *codedRPCError
 	require.True(t, errors.As(wrapped, &found))
-	assert.Equal(t, "rpc_failed", found.Code)
+	assert.Equal(t, stageRPCFailed, found.Code)
 }
 
 // errors.Is finds the original cause through the coded error.
 func TestCodedRPCError_ErrorsIsThroughChain(t *testing.T) {
 	cause := errors.New("not found")
-	e := &codedRPCError{Code: "not_found", Cause: cause}
+	e := &codedRPCError{Code: stageRPCError, Cause: cause}
 
 	assert.True(t, errors.Is(e, cause), "errors.Is should descend into Cause")
 }
@@ -57,26 +57,49 @@ func TestCodedRPCError_ErrorsIsThroughChain(t *testing.T) {
 func TestCodedRPCError_NilCauseUsesCode(t *testing.T) {
 	cases := []struct {
 		name string
-		code string
+		code rpcStage
+		want string
 	}{
-		{name: "code only", code: "rpc_failed"},
-		{name: "zero value"},
+		{name: "code only", code: stageRPCFailed, want: "rpc_failed"},
+		{name: "zero value", code: 0, want: "rpcStage(0)"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			e := &codedRPCError{Code: tc.code}
 			var message string
 			require.NotPanics(t, func() { message = e.Error() })
-			assert.Equal(t, tc.code, message)
+			assert.Equal(t, tc.want, message)
 			assert.Nil(t, e.Unwrap())
 
 			wrapped := fmt.Errorf("context: %w", e)
-			assert.Equal(t, "context: "+tc.code, wrapped.Error())
+			assert.Equal(t, "context: "+tc.want, wrapped.Error())
 			var found *codedRPCError
 			require.True(t, errors.As(wrapped, &found))
 			assert.Same(t, e, found)
 		})
 	}
+}
+
+// Each stage keeps its word: an error with no cause prints it as its message,
+// and so does its error envelope.
+func TestRPCStage_String(t *testing.T) {
+	for _, tc := range []struct {
+		stage rpcStage
+		want  string
+	}{
+		{stageInvalidRequest, "invalid_request"},
+		{stageMarshalFailed, "marshal_failed"},
+		{stageUnmarshalFailed, "unmarshal_failed"},
+		{stageChannelOpenFailed, "channel_open_failed"},
+		{stageRPCError, "rpc_error"},
+		{stageRPCFailed, "rpc_failed"},
+		{stageRPCFailed + 1, "rpcStage(7)"},
+		{-1, "rpcStage(-1)"},
+	} {
+		assert.Equal(t, tc.want, tc.stage.String())
+	}
+	assert.Equal(t, "rpc_failed", cli.FromError(&codedRPCError{Code: stageRPCFailed}).Message,
+		"the envelope of an error with no cause states the word of its stage")
 }
 
 // codedRPCError reports each stage of an inner call with the code of the
@@ -89,18 +112,19 @@ func TestCodedRPCError_CLIError(t *testing.T) {
 		err  error
 		code cli.Code
 	}{
-		{"channel open failed", &codedRPCError{Code: "channel_open_failed", Cause: errors.New("worker unreachable")}, cli.CodeWorkerOffline},
-		{"channel open with no cause", &codedRPCError{Code: "channel_open_failed"}, cli.CodeWorkerOffline},
-		{"wrapped channel open", fmt.Errorf("context: %w", &codedRPCError{Code: "channel_open_failed"}), cli.CodeWorkerOffline},
-		{"channel open refused by the hub", &codedRPCError{Code: "channel_open_failed", Cause: connect.NewError(connect.CodePermissionDenied, "not yours")}, cli.CodePermissionDenied},
-		{"channel open to an unknown worker", &codedRPCError{Code: "channel_open_failed", Cause: connect.NewError(connect.CodeNotFound, "no worker")}, cli.CodeNotFound},
-		{"hub does not implement channel open", &codedRPCError{Code: "channel_open_failed", Cause: connect.NewError(connect.CodeUnimplemented, "no channel open method")}, cli.CodeVersionMismatch},
-		{"hub rejects channel arguments", &codedRPCError{Code: "channel_open_failed", Cause: connect.NewError(connect.CodeInvalidArgument, "invalid channel request")}, cli.CodeInvalidArgument},
-		{"worker refusal", &codedRPCError{Code: "rpc_error", Cause: connect.NewError(connect.CodeNotFound, "no such agent")}, cli.CodeNotFound},
-		{"failed call", &codedRPCError{Code: "rpc_failed", Cause: errors.New("channel closed")}, cli.CodeInternal},
-		{"marshal failure", &codedRPCError{Code: "marshal_failed", Cause: errors.New("bad")}, cli.CodeInternal},
-		{"usage", &codedRPCError{Code: "invalid_request", Cause: errors.New("worker_id is required")}, cli.CodeUsage},
-		{"code with no cause", &codedRPCError{Code: "rpc_failed"}, cli.CodeInternal},
+		{"channel open failed", &codedRPCError{Code: stageChannelOpenFailed, Cause: errors.New("worker unreachable")}, cli.CodeWorkerOffline},
+		{"channel open with no cause", &codedRPCError{Code: stageChannelOpenFailed}, cli.CodeWorkerOffline},
+		{"wrapped channel open", fmt.Errorf("context: %w", &codedRPCError{Code: stageChannelOpenFailed}), cli.CodeWorkerOffline},
+		{"channel open refused by the hub", &codedRPCError{Code: stageChannelOpenFailed, Cause: connect.NewError(connect.CodePermissionDenied, "not yours")}, cli.CodePermissionDenied},
+		{"channel open with a rejected credential", &codedRPCError{Code: stageChannelOpenFailed, Cause: control.BearerRenewalError(control.ErrCredentialRejected)}, cli.CodeNotLoggedIn},
+		{"channel open to an unknown worker", &codedRPCError{Code: stageChannelOpenFailed, Cause: connect.NewError(connect.CodeNotFound, "no worker")}, cli.CodeNotFound},
+		{"hub does not implement channel open", &codedRPCError{Code: stageChannelOpenFailed, Cause: connect.NewError(connect.CodeUnimplemented, "no channel open method")}, cli.CodeVersionMismatch},
+		{"hub rejects channel arguments", &codedRPCError{Code: stageChannelOpenFailed, Cause: connect.NewError(connect.CodeInvalidArgument, "invalid channel request")}, cli.CodeInvalidArgument},
+		{"worker refusal", &codedRPCError{Code: stageRPCError, Cause: connect.NewError(connect.CodeNotFound, "no such agent")}, cli.CodeNotFound},
+		{"failed call", &codedRPCError{Code: stageRPCFailed, Cause: errors.New("channel closed")}, cli.CodeInternal},
+		{"marshal failure", &codedRPCError{Code: stageMarshalFailed, Cause: errors.New("bad")}, cli.CodeInternal},
+		{"usage", &codedRPCError{Code: stageInvalidRequest, Cause: errors.New("worker_id is required")}, cli.CodeUsage},
+		{"code with no cause", &codedRPCError{Code: stageRPCFailed}, cli.CodeInternal},
 		{"uncoded error", errors.New("request failed"), cli.CodeInternal},
 	}
 	for _, tc := range cases {
@@ -111,7 +135,7 @@ func TestCodedRPCError_CLIError(t *testing.T) {
 			assert.NotEmpty(t, got.Message)
 		})
 	}
-	offline := cli.FromError(&codedRPCError{Code: "channel_open_failed", Cause: errors.New("x")})
+	offline := cli.FromError(&codedRPCError{Code: stageChannelOpenFailed, Cause: errors.New("x")})
 	assert.True(t, offline.Retryable(), "an offline worker can come back")
 	assert.NotEmpty(t, offline.Hints)
 }
@@ -127,18 +151,18 @@ func (e *staticHintErr) CLIHints() []string { return e.hints }
 
 func TestCodedRPCError_CLIError_NonConnectCausesAndNoDuplicateHints(t *testing.T) {
 	t.Run("context.Canceled is not misclassified as worker_offline", func(t *testing.T) {
-		got := cli.FromError(&codedRPCError{Code: "channel_open_failed", Cause: context.Canceled})
+		got := cli.FromError(&codedRPCError{Code: stageChannelOpenFailed, Cause: context.Canceled})
 		assert.Equal(t, cli.CodeInternal, got.Code)
 		assert.False(t, got.Retryable())
 	})
 
 	t.Run("context.DeadlineExceeded is unavailable not worker_offline", func(t *testing.T) {
-		got := cli.FromError(&codedRPCError{Code: "channel_open_failed", Cause: context.DeadlineExceeded})
+		got := cli.FromError(&codedRPCError{Code: stageChannelOpenFailed, Cause: context.DeadlineExceeded})
 		assert.Equal(t, cli.CodeUnavailable, got.Code)
 	})
 
 	t.Run("ErrNotLoggedIn is not misclassified as worker_offline", func(t *testing.T) {
-		got := cli.FromError(&codedRPCError{Code: "channel_open_failed", Cause: fmt.Errorf("load creds: %w", cli.ErrNotLoggedIn)})
+		got := cli.FromError(&codedRPCError{Code: stageChannelOpenFailed, Cause: fmt.Errorf("load creds: %w", cli.ErrNotLoggedIn)})
 		assert.Equal(t, cli.CodeNotLoggedIn, got.Code)
 		assert.False(t, got.Retryable())
 	})
@@ -148,7 +172,7 @@ func TestCodedRPCError_CLIError_NonConnectCausesAndNoDuplicateHints(t *testing.T
 			cause: connect.NewError(connect.CodePermissionDenied, "denied"),
 			hints: []string{"check workspace access"},
 		}
-		got := cli.FromError(&codedRPCError{Code: "channel_open_failed", Cause: cause})
+		got := cli.FromError(&codedRPCError{Code: stageChannelOpenFailed, Cause: cause})
 		assert.Equal(t, cli.CodePermissionDenied, got.Code)
 		assert.Equal(t, []string{"check workspace access"}, got.Hints)
 	})
@@ -230,7 +254,7 @@ func TestInBandError_ReturnsAnyOtherErrorUnchanged(t *testing.T) {
 // as the local-IPC path classifies the same refusal.
 func TestChannelRPCError_KeepsTheWorkersRefusal(t *testing.T) {
 	err := channelRPCError(fmt.Errorf("call: %w", &channelwire.RPCError{Code: int32(codes.NotFound), Message: "no such agent"}))
-	assert.Equal(t, "rpc_error", err.Code)
+	assert.Equal(t, stageRPCError, err.Code)
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 	assert.Equal(t, "not_found: no such agent", err.Cause.Error())
 }
@@ -240,7 +264,7 @@ func TestChannelRPCError_KeepsTheWorkersRefusal(t *testing.T) {
 // operator tells the two apart by the code in the message.
 func TestChannelRPCError_ReportsAResponseThatTheChannelRejected(t *testing.T) {
 	err := channelRPCError(&channelwire.RPCError{Code: int32(codes.ResourceExhausted), Message: "message too large"})
-	assert.Equal(t, "rpc_error", err.Code)
+	assert.Equal(t, stageRPCError, err.Code)
 	assert.Equal(t, connect.CodeResourceExhausted, connect.CodeOf(err))
 	assert.Equal(t, "resource_exhausted: message too large", err.Error())
 	assert.False(t, isWorkerUnreachable(err), "a rejected response came from a reachable worker")
@@ -250,7 +274,7 @@ func TestChannelRPCError_ReportsAResponseThatTheChannelRejected(t *testing.T) {
 func TestChannelRPCError_ReportsAFailedCall(t *testing.T) {
 	cause := errors.New("channel closed")
 	err := channelRPCError(cause)
-	assert.Equal(t, "rpc_failed", err.Code)
+	assert.Equal(t, stageRPCFailed, err.Code)
 	assert.ErrorIs(t, err, cause)
 }
 
@@ -307,7 +331,7 @@ func TestLocalIPCCall_KeepsTheCodeOfAnInBandRefusal(t *testing.T) {
 
 	var coded *codedRPCError
 	require.True(t, errors.As(err, &coded), "unexpected error type %T", err)
-	assert.Equal(t, "rpc_error", coded.Code)
+	assert.Equal(t, stageRPCError, coded.Code)
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err), "the in-band code must survive the router")
 	assert.Contains(t, err.Error(), "no such terminal")
 	assert.False(t, isWorkerUnreachable(err), "a refusal from a reachable worker must never allow the CRDT-only fallback")

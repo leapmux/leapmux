@@ -10,8 +10,9 @@
 // is open) so a late-joining client receives the full state before any live
 // events.
 
+import type { Message } from '@bufbuild/protobuf'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
-import type { NotificationDestination, QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import type { NotificationDestination, QuakePanelAction, TabTunnelInfo } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import type { TabStatusView } from '~/lib/tabStatus'
 import { channelManager } from '~/api/workerRpc'
@@ -26,17 +27,13 @@ const log = createLogger('workerPrivateEvents')
 /**
  * One tunnel session that a process of a tab holds open, as the Worker that
  * hosts the tab reports it. The Worker of the stream is that host.
+ *
+ * The fields of the proto `TabTunnelInfo`, which documents each one, without
+ * the message metadata. A scalar or enum field that the proto gains then fails
+ * to compile in the `tabTunnelsChanged` mapping below until the mapping copies
+ * it.
  */
-export interface WorkerTabTunnel {
-  sessionId: string
-  /** The tab whose process opened the session. Empty for a quake terminal. */
-  tabId: string
-  tabType: TabType
-  /** The Worker that dials. It can be the host itself. */
-  targetWorkerId: string
-  targetAddr: string
-  targetPort: number
-}
+export type WorkerTabTunnel = Omit<TabTunnelInfo, keyof Message>
 
 export interface WorkerNotification {
   id: string

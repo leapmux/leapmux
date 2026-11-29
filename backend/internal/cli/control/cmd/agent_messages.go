@@ -925,7 +925,7 @@ type workerWatchTransport struct {
 // second handshake.
 func (t *workerWatchTransport) Call(ctx context.Context, method string, req, resp proto.Message) error {
 	if t == nil {
-		return &codedRPCError{Code: "invalid_request", Cause: errors.New("watch transport is nil")}
+		return &codedRPCError{Code: stageInvalidRequest, Cause: errors.New("watch transport is nil")}
 	}
 	return t.caller.Call(ctx, method, req, resp)
 }

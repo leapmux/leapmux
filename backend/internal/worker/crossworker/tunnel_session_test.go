@@ -28,7 +28,7 @@ func TestOpenTunnelSession_RejectsEmptyTarget(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, session)
 	assert.Contains(t, err.Error(), "target_worker_id required")
-	assert.Zero(t, dp.calls, "a refused open must not mint a delegation token")
+	assert.Zero(t, dp.calls.Load(), "a refused open must not mint a delegation token")
 }
 
 func TestOpenTunnelSession_RequiresUserID(t *testing.T) {
@@ -40,7 +40,7 @@ func TestOpenTunnelSession_RequiresUserID(t *testing.T) {
 	require.Error(t, err)
 	assert.Nil(t, session)
 	assert.Contains(t, err.Error(), "user_id required")
-	assert.Zero(t, dp.calls)
+	assert.Zero(t, dp.calls.Load())
 }
 
 func TestOpenTunnelSession_PropagatesDelegationError(t *testing.T) {
@@ -61,7 +61,7 @@ func TestOpenTunnelSession_RefusesAClosedClient(t *testing.T) {
 	session, err := c.OpenTunnelSession(context.Background(), "worker-B", userid.MustNew("user-1"))
 	require.ErrorIs(t, err, context.Canceled)
 	assert.Nil(t, session)
-	assert.Zero(t, dp.calls)
+	assert.Zero(t, dp.calls.Load())
 }
 
 // pairedChannelService answers GetWorkerHandshakeParams only after two calls
@@ -100,7 +100,7 @@ func TestOpenTunnelSession_DoesNotShareAnOpen(t *testing.T) {
 	srv := hubtransporttest.NewServer(t, mux)
 	t.Cleanup(srv.Close)
 
-	c := New(context.Background(), testEndpointFor(t, srv.URL), nil, &fixedBearer{bearer: "delegation-bearer"})
+	c := New(context.Background(), testEndpointFor(t, srv.URL), nil, &stubDelegationProvider{bearer: "delegation-bearer"})
 	t.Cleanup(c.Close)
 
 	ctx := testutil.DeadlineContext(t)
@@ -118,14 +118,4 @@ func TestOpenTunnelSession_DoesNotShareAnOpen(t *testing.T) {
 			"each open must reach the hub by itself and return the hub's refusal")
 	}
 	assert.Equal(t, int32(2), fake.calls.Load())
-}
-
-// fixedBearer is a delegation provider for two goroutines. It keeps no call
-// count, which stubDelegationProvider writes without a lock.
-type fixedBearer struct {
-	bearer string
-}
-
-func (s *fixedBearer) GetBearer(context.Context, userid.UserID) (string, error) {
-	return s.bearer, nil
 }

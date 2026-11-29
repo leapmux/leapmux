@@ -1,10 +1,7 @@
 package service_test
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"io"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -44,8 +41,6 @@ type teardownEnv struct {
 	userID        string
 	workerID      string
 	workerAuthTok string
-	revokeURL     string
-	renewURL      string
 	// tabID is a tab that the worker hosts for the user, which a renewal must
 	// state.
 	tabID string
@@ -74,8 +69,8 @@ func setupTeardownEnv(t *testing.T) *teardownEnv {
 	delegationHandler := service.NewWorkerDelegationHandler(
 		st, tv, auth.NewCredentialLifecycleEffects(sc, channelSvc, cMgr))
 	// A refused renewal polls for its tab until this deadline.
-	delegationHandler.MintTabPropagationTimeout = 50 * time.Millisecond
-	delegationHandler.MintTabPropagationStep = 5 * time.Millisecond
+	delegationHandler.TabPropagationTimeout = 50 * time.Millisecond
+	delegationHandler.TabPropagationStep = 5 * time.Millisecond
 	delegationHandler.RegisterRoutes(mux)
 
 	srv := httptest.NewServer(mux)
@@ -97,24 +92,7 @@ func setupTeardownEnv(t *testing.T) *teardownEnv {
 		PublicKeys:    storetest.WorkerKeys(workerkeystest.SeededWorkerFill),
 	}))
 
-	// workspace_tab_owned has a foreign key to workspaces, so the workspace
-	// comes first.
-	workspaceID := id.Generate()
-	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
-		ID:          workspaceID,
-		OwnerUserID: userid.MustNew(userID),
-		Title:       "ws",
-	}))
-	tabID := id.Generate()
-	require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, store.UpsertTabParams{
-		UserID:      userid.MustNew(userID),
-		WorkspaceID: workspaceID,
-		WorkerID:    workerID,
-		TabType:     leapmuxv1.TabType_TAB_TYPE_AGENT,
-		TabID:       tabID,
-		Position:    "a",
-		TileID:      "tile-1",
-	}))
+	_, tabID := seedHostedTab(t, st, userID, workerID)
 
 	return &teardownEnv{
 		store:         st,
@@ -127,8 +105,6 @@ func setupTeardownEnv(t *testing.T) *teardownEnv {
 		userID:        userID,
 		workerID:      workerID,
 		workerAuthTok: workerAuthTok,
-		revokeURL:     srv.URL + "/worker/delegation-tokens/revoke",
-		renewURL:      srv.URL + "/worker/delegation-tokens/renew",
 		tabID:         tabID,
 	}
 }
@@ -181,14 +157,7 @@ func (e *teardownEnv) channelExpiry(t *testing.T, channelID string) time.Time {
 // auth token.
 func (e *teardownEnv) renew(t *testing.T, workerAuthTok, tokenID string) *http.Response {
 	t.Helper()
-	req, err := http.NewRequest(http.MethodPost, e.renewURL, nil)
-	require.NoError(t, err)
-	req.Header.Set("Authorization", "Bearer "+workerAuthTok)
-	req.Header.Set("Content-Type", "application/json")
-	req.Body = mustJSON(t, map[string]string{"token_id": tokenID, "issued_for_tab_id": e.tabID})
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
-	return resp
+	return postDelegationRoute(t, e.server.URL, "renew", workerAuthTok, map[string]string{"token_id": tokenID, "issued_for_tab_id": e.tabID})
 }
 
 // captureWorker registers a fake online worker that records every
@@ -230,14 +199,7 @@ func TestWorkerDelegationRevoke_TearsDownOpenChannels(t *testing.T) {
 	workerSent := env.captureWorker(t)
 
 	// Hit the revoke endpoint as the worker that minted the bearer.
-	req, err := http.NewRequest(http.MethodPost, env.revokeURL, nil)
-	require.NoError(t, err)
-	req.Header.Set("Authorization", "Bearer "+env.workerAuthTok)
-	req.Header.Set("Content-Type", "application/json")
-	req.Body = mustJSON(t, map[string]string{"token_id": tokenID})
-
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
+	resp := postDelegationRoute(t, env.server.URL, "revoke", env.workerAuthTok, map[string]string{"token_id": tokenID})
 	defer func() { _ = resp.Body.Close() }()
 	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 
@@ -326,13 +288,9 @@ func TestWorkerDelegationRevoke_LeavesOtherChannelsUntouched(t *testing.T) {
 
 	env.captureWorker(t)
 
-	req, _ := http.NewRequest(http.MethodPost, env.revokeURL, nil)
-	req.Header.Set("Authorization", "Bearer "+env.workerAuthTok)
-	req.Header.Set("Content-Type", "application/json")
-	req.Body = mustJSON(t, map[string]string{"token_id": revokedToken})
-	resp, err := http.DefaultClient.Do(req)
-	require.NoError(t, err)
+	resp := postDelegationRoute(t, env.server.URL, "revoke", env.workerAuthTok, map[string]string{"token_id": revokedToken})
 	_ = resp.Body.Close()
+	require.Equal(t, http.StatusNoContent, resp.StatusCode)
 
 	assert.False(t, env.channelMgr.Exists(revokedCh))
 	assert.True(t, env.channelMgr.Exists(otherBearerCh), "other bearer's channel must survive")
@@ -419,14 +377,4 @@ func TestChannelService_CloseChannelsByBearer_EmptyTokenIDIsNoop(t *testing.T) {
 	env.channelMgr.RegisterWithAuthInfo(chCookie, env.workerID, env.userID, channelmgr.AuthInfo{}, nil)
 	assert.Equal(t, 0, env.channelSvc.CloseChannelsByBearer(auth.NewBearerRef(auth.BearerKindAPI, "")))
 	assert.True(t, env.channelMgr.Exists(chCookie))
-}
-
-// mustJSON marshals body to a no-op-Close ReadCloser suitable for
-// http.Request.Body. Centralised so the revoke tests stay focused on
-// the assertions instead of plumbing.
-func mustJSON(t *testing.T, body any) io.ReadCloser {
-	t.Helper()
-	buf, err := json.Marshal(body)
-	require.NoError(t, err)
-	return io.NopCloser(bytes.NewReader(buf))
 }

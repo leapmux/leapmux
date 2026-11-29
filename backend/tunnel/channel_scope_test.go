@@ -38,7 +38,8 @@ func TestChannelScopeBindsInsideTheNoiseSession(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	hubURL, _, _, workerID, httpClient := solotest.Start(t)
+	instance := solotest.Start(t)
+	hubURL, workerID, httpClient := instance.HubURL, instance.WorkerID, instance.HTTPClient
 	ctx := context.Background()
 
 	// A credential granted file:read and NOTHING else, through the real
@@ -204,7 +205,8 @@ func TestChannelOpenReadsTheAnnouncedGrant(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	hubURL, _, _, workerID, httpClient := solotest.Start(t)
+	instance := solotest.Start(t)
+	hubURL, workerID, httpClient := instance.HubURL, instance.WorkerID, instance.HTTPClient
 	ctx := context.Background()
 
 	// The session from first-password setup is unscoped. It reaches every

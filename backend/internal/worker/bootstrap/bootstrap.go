@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"sync/atomic"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -129,7 +130,32 @@ type Wiring struct {
 	// WaitHandlers can join its handlers. Run holds no dispatcher of its own.
 	dispatcher *channel.Dispatcher
 	controlIPC *controlipc.Factory
+	// endControlIPCLifetime ends the lifetime of the tab sockets (see Wire).
+	// Shutdown calls it first.
+	endControlIPCLifetime context.CancelFunc
+	// reconcileNow is the relay from the delegation store to the orphan
+	// reconciler. Kept so a wiring test can prove that Wire binds it, as
+	// Resumer is.
+	reconcileNow *triggerRelay
 }
+
+// triggerRelay forwards Trigger to the orphan reconciler. Wire hands its
+// Trigger to the delegation store, which it builds before startBackgroundLoops
+// builds the reconciler, so the relay learns the reconciler's Trigger later. A
+// Trigger before then does nothing: the reconciler runs a pass as it starts.
+type triggerRelay struct {
+	target atomic.Pointer[func()]
+}
+
+// Trigger runs the bound function, when one is bound.
+func (r *triggerRelay) Trigger() {
+	if target := r.target.Load(); target != nil {
+		(*target)()
+	}
+}
+
+// bind sets the function that each later Trigger runs.
+func (r *triggerRelay) bind(target func()) { r.target.Store(&target) }
 
 // handlerDrainTimeout limits the join of all admitted handlers, including watches.
 const handlerDrainTimeout = 5 * time.Second
@@ -166,6 +192,11 @@ func (w *Wiring) WaitHandlers() {
 // terminal simply stops. FlushSends limits the teardown behind the drain, and
 // the shutdown deadline caps that limit.
 func (w *Wiring) Shutdown() {
+	// End the tab sockets' lifetime before anything stops, so a tunnel session
+	// of a tab states that this worker stops. The Hub can stop this worker for
+	// good while p.Ctx is still live, and the sockets close only after the
+	// service stopped.
+	w.endControlIPCLifetime()
 	// Close the dispatcher's admission before anything drains: a handler
 	// admitted after the drain started is one the WaitHandlers in worker.Run
 	// would miss, and its writes would race the database close.
@@ -305,7 +336,14 @@ func Wire(p Params) *Wiring {
 	agents.SetStartupConcurrency(p.AgentStartupConcurrency)
 
 	dispatcher := channel.NewDispatcher()
-	controlIPC := newControlIPCFactory(p, svc, dispatcher)
+	// The lifetime of the tab sockets ends with p.Ctx at a stop signal, and at
+	// the start of Shutdown at a stop for good. Either way it ends before
+	// Shutdown closes the sockets.
+	controlIPCLifetime, endControlIPCLifetime := context.WithCancel(p.Ctx)
+	// The delegation store reports a refused tab to the orphan reconciler,
+	// which startBackgroundLoops builds later.
+	reconcileNow := &triggerRelay{}
+	controlIPC := newControlIPCFactory(p, svc, dispatcher, controlIPCLifetime, reconcileNow.Trigger)
 	svc.ControlIPC = controlIPC
 
 	// Binds svc.Cleanup as the tracked-dispatch drain as well as
@@ -335,9 +373,17 @@ func Wire(p Params) *Wiring {
 	// the owner can run. startBackgroundLoops installs the handler
 	// (nudgeOnNewOwner over the service's ApplyWorkerIdentity), so the drift
 	// warning and the empty-owner refusal are shared by every worker.
-	resumer := startBackgroundLoops(p, svc)
+	resumer := startBackgroundLoops(p, svc, reconcileNow)
 
-	return &Wiring{Service: svc, Resumer: resumer, client: p.Client, dispatcher: dispatcher, controlIPC: controlIPC}
+	return &Wiring{
+		Service:               svc,
+		Resumer:               resumer,
+		client:                p.Client,
+		dispatcher:            dispatcher,
+		controlIPC:            controlIPC,
+		endControlIPCLifetime: endControlIPCLifetime,
+		reconcileNow:          reconcileNow,
+	}
 }
 
 // newControlIPCFactory builds the per-agent local-IPC factory backing the
@@ -347,7 +393,7 @@ func Wire(p Params) *Wiring {
 // failures there are non-fatal -- the worker still serves its own agents
 // over the existing E2EE channel, so a missing pin store degrades sibling
 // dispatch rather than the whole feature.
-func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Dispatcher) *controlipc.Factory {
+func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Dispatcher, lifetime context.Context, onTabRefused func()) *controlipc.Factory {
 	pins, pinErr := crossworker.NewPinStore(p.DataDir)
 	if pinErr != nil {
 		slog.Warn("cross-worker pin store unavailable; sibling-worker calls disabled", "error", pinErr)
@@ -362,6 +408,11 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 		// crossworker keeps no dependency on the worker DB -- the same shape
 		// TabSyncProvider below uses, and for the same reason.
 		delegation.LiveTab = liveTabForMint(db.New(p.DB))
+		// A tab row that the Hub purged while this worker was offline makes the
+		// Hub refuse every mint and renewal that states it, until the orphan
+		// reconciler closes the row. A refused tab runs the reconciler at once
+		// instead of at its next hourly pass.
+		delegation.OnTabRefused = onTabRefused
 		// Defense-in-depth: a periodic sweep drops cached delegation rows
 		// whose access token has expired AND whose refcount fell to zero
 		// through an abnormal Release path. The healthy lifecycle
@@ -391,19 +442,22 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 		hubURL = p.Client.Endpoint().URL()
 	}
 	factory := &controlipc.Factory{
-		WorkerID:     p.WorkerID,
-		Dispatcher:   dispatcher,
-		CrossWorker:  cwClient,
-		Sources:      svc,
-		HubBridge:    hubBridge,
-		HubStreams:   hubStreams,
-		Streams:      svc,
-		LocalTunnels: svc,
-		// The service builds the store in New, so it is never nil here.
+		WorkerID:      p.WorkerID,
+		Dispatcher:    dispatcher,
+		CrossWorker:   cwClient,
+		Sources:       svc,
+		HubBridge:     hubBridge,
+		HubStreams:    hubStreams,
+		Streams:       svc,
+		LocalTunnels:  svc,
 		TabTunnels:    svc.TabTunnels,
 		Delegation:    delegation,
 		OwnerUsername: svc.OwnerUsername,
 		HubURL:        hubURL,
+		// The tab sockets close only after the service stopped, so a tunnel
+		// session of a tab reads the end of this lifetime to state that this
+		// Worker stops.
+		Lifetime: lifetime,
 	}
 	if err := factory.PrepareSocketDirectory(p.DataDir); err != nil {
 		slog.Warn("control socket directory unavailable", "data_directory", p.DataDir, "error", err)
@@ -419,40 +473,50 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 }
 
 // liveTabForMint answers "a tab this worker currently hosts" for the delegation
-// mint, preferring an agent and falling back to a terminal.
+// mint and its renewal: an open agent or terminal tab, preferring a tab of a
+// workspace that is not archived, then an agent to a terminal.
 //
-// Any open tab will do: the hub validates "does this worker own that tab", which
-// holds for every tab it hosts, so the mint only needs ONE. Reading it live is what
-// removed the shadow set Acquire/Release used to maintain -- a second source of
-// truth for the same fact that could outlive the tab it named and 403 every
-// subsequent mint.
+// The hub validates "does this worker own that tab", so the mint needs ONE tab
+// that the hub still holds. Not every open row qualifies: the hub purges a
+// deleted workspace without telling this worker, and the orphan reconciler
+// closes the worker's rows only on its next pass. Until then such a row 403s
+// every mint and renewal that states it. A workspace that the user archived
+// and then deleted, as "Empty archive" does, leaves ARCHIVED rows behind on a
+// worker that missed the delete, so the picker states an archived tab only
+// when this worker hosts no other tab (see GetOpenTabIDForMint). The order
+// does not help with a workspace that was deleted without an archive while
+// this worker was offline; only the reconciler's pass closes such a row. A
+// refused tab therefore runs that pass at once (DelegationStore.OnTabRefused),
+// so the row closes after the reconciler's grace period, not at its next
+// hourly pass.
+//
+// Reading the tab live is what removed the shadow set Acquire/Release used to
+// maintain -- a second source of truth for the same fact that could outlive
+// the tab it named and 403 every subsequent mint.
+//
+// The query reads tab_locations, which lists ROOT agents only: the hub 403s a
+// child id ("tab not owned by calling worker"), and the mint backoff would
+// loop to a permanent failure. Quake terminals live strictly in memory, so
+// every open row in terminals is a real tab that the Hub tracks.
 //
 // A read error answers "none": the caller turns that into a mint failure the
 // backoff retries, which is the same shape a not-yet-propagated tab already takes.
 func liveTabForMint(queries *db.Queries) crossworker.LiveTabProvider {
 	return func() (string, bool) {
-		ctx := context.Background()
-		// A delegation mint targets a tab this worker owns, and worker-owned
-		// tabs are ROOT agents only (child agents are excluded from
-		// tab_locations via parent_agent_id IS NULL). List roots so a child id
-		// can never surface as ids[0] -- the hub 403s a child id ("tab not
-		// owned by calling worker") and the mint backoff would loop to a
-		// permanent failure.
-		if ids, err := queries.ListAllOpenRootAgentIDs(ctx); err == nil && len(ids) > 0 {
-			return ids[0], true
+		id, err := queries.GetOpenTabIDForMint(context.Background(), db.GetOpenTabIDForMintParams{
+			AgentTabType:    leapmuxv1.TabType_TAB_TYPE_AGENT,
+			TerminalTabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL,
+		})
+		if err != nil {
+			return "", false
 		}
-		// Quake terminals live strictly in memory, so every open row in
-		// terminals is a real tab that the Hub tracks.
-		if ids, err := queries.ListAllOpenTerminalIDs(ctx); err == nil && len(ids) > 0 {
-			return ids[0], true
-		}
-		return "", false
+		return id, true
 	}
 }
 
 // startBackgroundLoops starts every periodic task the worker owns. All of them
 // stop with p.Ctx, and Shutdown stops them earlier when it comes first.
-func startBackgroundLoops(p Params, svc *service.Service) *service.AgentResumer {
+func startBackgroundLoops(p Params, svc *service.Service, reconcileNow *triggerRelay) *service.AgentResumer {
 	queries := db.New(p.DB)
 
 	// Read one cancellable database snapshot. A failed read sends no completed
@@ -571,6 +635,9 @@ func startBackgroundLoops(p Params, svc *service.Service) *service.AgentResumer 
 	// `leapmux control tab close` -- and it only ran hourly, so the agent
 	// subprocess kept running (and burning tokens) until the next tick.
 	p.Client.OnReconcileNudge = reconciler.Trigger
+
+	// The delegation store reports a tab that the Hub refused (see Wire).
+	reconcileNow.bind(reconciler.Trigger)
 
 	return resumer
 }

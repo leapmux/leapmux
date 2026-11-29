@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
@@ -1419,23 +1420,13 @@ func signalingResponder(respond func(http.ResponseWriter, string)) (func(http.Re
 // reported.
 func awaitRefreshRequest(t *testing.T, seen <-chan struct{}) {
 	t.Helper()
-	select {
-	case <-seen:
-	case <-testutil.DeadlineContext(t).Done():
-		require.FailNow(t, "the loop sent no refresh request")
-	}
+	testutil.Receive(t, seen, "the loop to send a refresh request")
 }
 
 // awaitResult waits for KeepBearerFresh to return.
 func (r *keepFreshRun) awaitResult(t *testing.T) error {
 	t.Helper()
-	select {
-	case err := <-r.result:
-		return err
-	case <-testutil.DeadlineContext(t).Done():
-		require.FailNow(t, "KeepBearerFresh did not return")
-		return nil
-	}
+	return testutil.Receive(t, r.result, "KeepBearerFresh to return")
 }
 
 func TestKeepBearerFresh_RefreshesInsideTheWindow(t *testing.T) {
@@ -1720,4 +1711,42 @@ func TestEnsureFreshBearer_StartsNoRotationWhenTheProcessEnds(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "lmx_a_refresh_0", stored.RefreshToken, "the stored credential is unchanged")
 	assert.Equal(t, "lmx_a_access_0", c.currentBearer())
+}
+
+// The user-event subscription and the E2EE channel open renew the bearer
+// themselves (freshBearer), outside the auth interceptor. A credential that the
+// Hub rejected must still reach the caller as Unauthenticated, as it does on a
+// unary call: the command then reports not_logged_in with the login hint, and
+// not a Worker that cannot be reached.
+func TestFreshBearerOpens_ReportARejectedCredentialAsUnauthenticated(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		open func(c *HubClient) error
+	}{
+		{name: "an E2EE channel", open: func(c *HubClient) error {
+			_, err := c.OpenE2EEChannel(context.Background(), context.Background(), "worker-1")
+			return err
+		}},
+		{name: "a user-event subscription", open: func(c *HubClient) error {
+			_, err := c.OpenUserEvents(context.Background(), channelwire.UserEventsOptions{})
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rs := newRefreshServer(t, func(w http.ResponseWriter, _ string) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"token revoked"}`))
+			})
+			seedCredentials(t, rs.server.URL, time.Now().Add(refreshSkew/2))
+			c, err := NewClient(rs.server.URL)
+			require.NoError(t, err)
+
+			err = tc.open(c)
+
+			require.Error(t, err)
+			assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), "error: %v", err)
+			assert.ErrorIs(t, err, ErrCredentialRejected)
+		})
+	}
 }

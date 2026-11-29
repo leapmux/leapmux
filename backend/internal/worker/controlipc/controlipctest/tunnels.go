@@ -8,15 +8,14 @@ package controlipctest
 import (
 	"context"
 	"net"
-	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
 
-	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
 
 	"github.com/leapmux/leapmux/channelwire"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -122,11 +121,7 @@ func (p *PipeTarget) FailCloseWrite(err error) { p.conn.closeWriteErr.Store(&err
 // AwaitClosed waits until the connection was closed.
 func (p *PipeTarget) AwaitClosed(t *testing.T) {
 	t.Helper()
-	select {
-	case <-p.conn.closed:
-	case <-testutil.DeadlineContext(t).Done():
-		require.FailNow(t, "the tunnel connection was not closed")
-	}
+	testutil.Receive(t, p.conn.closed, "the tunnel connection to close")
 }
 
 // SiblingOpen is one call of SiblingTunnels.OpenTunnelSession.
@@ -159,9 +154,9 @@ func NewSiblingTunnels() *SiblingTunnels {
 	return &SiblingTunnels{sessions: make(chan *SiblingSession, 64)}
 }
 
-func (f *SiblingTunnels) OpenTunnelSession(ctx context.Context, targetWorkerID string, userID userid.UserID, targetAddr string, targetPort uint32) (service.TabTunnelSession, error) {
+func (f *SiblingTunnels) OpenTunnelSession(ctx context.Context, userID userid.UserID, target service.TabTunnelTarget) (service.TabTunnelSession, error) {
 	f.mu.Lock()
-	f.opens = append(f.opens, SiblingOpen{WorkerID: targetWorkerID, UserID: userID.String(), Addr: targetAddr, Port: targetPort})
+	f.opens = append(f.opens, SiblingOpen{WorkerID: target.WorkerID, UserID: userID.String(), Addr: target.Addr, Port: target.Port})
 	f.mu.Unlock()
 	if f.OnOpen != nil {
 		if err := f.OnOpen(ctx); err != nil {
@@ -192,13 +187,7 @@ func (f *SiblingTunnels) Opens() []SiblingOpen {
 // NextSession waits for the next session that the double opened.
 func (f *SiblingTunnels) NextSession(t *testing.T) *SiblingSession {
 	t.Helper()
-	select {
-	case session := <-f.sessions:
-		return session
-	case <-testutil.DeadlineContext(t).Done():
-		require.FailNow(t, "the sibling double opened no session")
-		return nil
-	}
+	return testutil.Receive(t, f.sessions, "the sibling double to open a session")
 }
 
 // SiblingSession is a service.TabTunnelSession of SiblingTunnels.
@@ -242,13 +231,7 @@ func (s *SiblingSession) Closes() int { return int(s.closes.Load()) }
 // session dialed.
 func (s *SiblingSession) NextTarget(t *testing.T) *PipeTarget {
 	t.Helper()
-	select {
-	case target := <-s.targets:
-		return target
-	case <-testutil.DeadlineContext(t).Done():
-		require.FailNow(t, "the session dialed no connection")
-		return nil
-	}
+	return testutil.Receive(t, s.targets, "the session to dial a connection")
 }
 
 // PendingTargets returns the number of connections that the session dialed and
@@ -258,11 +241,7 @@ func (s *SiblingSession) PendingTargets() int { return len(s.targets) }
 // AwaitClosed waits until Close ran.
 func (s *SiblingSession) AwaitClosed(t *testing.T) {
 	t.Helper()
-	select {
-	case <-s.closed:
-	case <-testutil.DeadlineContext(t).Done():
-		require.FailNow(t, "the session was not closed")
-	}
+	testutil.Receive(t, s.closed, "the session to close")
 }
 
 // LocalDial is one call of LocalTunnels.DialLocalTunnel.
@@ -283,14 +262,14 @@ type LocalTunnels struct {
 	dials []LocalDial
 }
 
-func (f *LocalTunnels) DialLocalTunnel(ctx context.Context, caller channel.Caller, targetAddr string, targetPort uint32) (*net.TCPConn, error) {
+func (f *LocalTunnels) DialLocalTunnel(ctx context.Context, caller channel.Caller, targetAddr string, targetPort uint32) (service.TabTunnelConn, error) {
 	f.mu.Lock()
 	f.dials = append(f.dials, LocalDial{Caller: caller, Addr: targetAddr, Port: targetPort})
 	f.mu.Unlock()
 	if f.Err != nil {
 		return nil, f.Err
 	}
-	addr := net.JoinHostPort(targetAddr, strconv.FormatUint(uint64(targetPort), 10))
+	addr := service.TunnelTargetAddress(targetAddr, targetPort)
 	conn, err := (&net.Dialer{}).DialContext(ctx, "tcp", addr)
 	if err != nil {
 		return nil, &channelwire.RPCError{Code: int32(codes.Internal), Message: "dial " + addr + ": " + err.Error()}
@@ -303,4 +282,35 @@ func (f *LocalTunnels) Dials() []LocalDial {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]LocalDial(nil), f.dials...)
+}
+
+// TabTunnelLists returns a channel that receives the session list of each
+// TabTunnelsChanged event of owner on bus. It returns after the bus holds the
+// subscriber, so no event of the test can pass before it.
+func TabTunnelLists(t *testing.T, bus *service.PrivateEventsBus, owner userid.UserID) <-chan []*leapmuxv1.TabTunnelInfo {
+	t.Helper()
+	lists := make(chan []*leapmuxv1.TabTunnelInfo, 256)
+	registered := make(chan struct{})
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = bus.SnapshotAndSubscribe(ctx, owner,
+			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+				close(registered)
+				return nil
+			},
+			func(evt *leapmuxv1.WorkerPrivateEvent) error {
+				if changed := evt.GetTabTunnelsChanged(); changed != nil {
+					lists <- changed.GetSessions()
+				}
+				return nil
+			})
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	testutil.Receive(t, registered, "the bus to register the subscriber of the tab tunnel lists")
+	return lists
 }

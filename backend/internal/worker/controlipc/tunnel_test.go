@@ -7,8 +7,6 @@ import (
 	"crypto/sha256"
 	"errors"
 	"io"
-	"net"
-	"strconv"
 	"sync"
 	"testing"
 	"time"
@@ -21,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
@@ -80,58 +79,15 @@ func newTunnelFixture(t *testing.T, configure ...func(router *controlipc.Router,
 	for _, change := range configure {
 		change(f.router, &opts)
 	}
-	f.lists = subscribeTabTunnelLists(t, bus)
-	_, f.client, f.server = listenTunnelTestServer(t, opts)
+	f.lists = controlipctest.TabTunnelLists(t, bus, tunnelUser)
+	f.client, f.server = listenTestServer(t, opts, (*hubtransport.Endpoint).StreamClient)
 	return f
-}
-
-// subscribeTabTunnelLists returns a channel that receives the session list of
-// each TabTunnelsChanged event of tunnelUser. It returns after the bus holds
-// the subscriber.
-func subscribeTabTunnelLists(t *testing.T, bus *service.PrivateEventsBus) <-chan []*leapmuxv1.TabTunnelInfo {
-	t.Helper()
-	lists := make(chan []*leapmuxv1.TabTunnelInfo, 256)
-	registered := make(chan struct{})
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = bus.SnapshotAndSubscribe(ctx, tunnelUser,
-			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
-				close(registered)
-				return nil
-			},
-			func(evt *leapmuxv1.WorkerPrivateEvent) error {
-				if changed := evt.GetTabTunnelsChanged(); changed != nil {
-					lists <- changed.GetSessions()
-				}
-				return nil
-			})
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-	awaitTunnelSignal(t, registered, "the bus subscriber")
-	return lists
-}
-
-// awaitTunnelSignal waits for ch, and fails the test with what at the deadline.
-func awaitTunnelSignal[T any](t *testing.T, ch <-chan T, what string) T {
-	t.Helper()
-	select {
-	case v := <-ch:
-		return v
-	case <-testutil.DeadlineContext(t).Done():
-		require.FailNow(t, "timed out waiting for "+what)
-		panic("unreachable")
-	}
 }
 
 // awaitEmptyList reads the session lists until one is empty.
 func (f *tunnelFixture) awaitEmptyList(t *testing.T) {
 	t.Helper()
-	for len(awaitTunnelSignal(t, f.lists, "a session list")) > 0 {
+	for len(testutil.Receive(t, f.lists, "a session list")) > 0 {
 	}
 }
 
@@ -272,15 +228,28 @@ func requireStreamEnd[M any](t *testing.T, receive func() (M, error)) {
 	require.ErrorIs(t, err, io.EOF, "the stream must end with no error, got message %v", msg)
 }
 
+// The reasons of the end of a session.
+const (
+	endTargetLost     = leapmuxv1.TunnelSessionEndReason_TUNNEL_SESSION_END_REASON_TARGET_LOST
+	endStopped        = leapmuxv1.TunnelSessionEndReason_TUNNEL_SESSION_END_REASON_STOPPED
+	endWorkerStopping = leapmuxv1.TunnelSessionEndReason_TUNNEL_SESSION_END_REASON_WORKER_STOPPING
+)
+
 // requireSessionEnded asserts the reason of a session's end.
-func requireSessionEnded(t *testing.T, ended *leapmuxv1.TunnelSessionEnded, stopped bool) {
+func requireSessionEnded(t *testing.T, ended *leapmuxv1.TunnelSessionEnded, want leapmuxv1.TunnelSessionEndReason) {
 	t.Helper()
 	require.NotNil(t, ended, "the Worker must state the end of the session")
-	if stopped {
-		assert.NotNil(t, ended.GetStopped(), "the reason must be stopped, got %v", ended)
-		return
-	}
-	assert.NotNil(t, ended.GetTargetLost(), "the reason must be target_lost, got %v", ended)
+	assert.Equal(t, want, ended.GetReason())
+}
+
+// withWorkerLifetime returns a configuration of newTunnelFixture that gives
+// the socket a lifetime, and the function that ends it, as a stop of the
+// Worker does.
+func withWorkerLifetime(t *testing.T) (func(*controlipc.Router, *controlipc.Options), context.CancelFunc) {
+	t.Helper()
+	lifetime, stopWorker := context.WithCancel(context.Background())
+	t.Cleanup(stopWorker)
+	return func(_ *controlipc.Router, opts *controlipc.Options) { opts.Lifetime = lifetime }, stopWorker
 }
 
 // readUntilSessionEnded reads a connection's stream, skips its data, and
@@ -326,15 +295,6 @@ func readData(t *testing.T, stream connStream, n int) []byte {
 		data.Write(msg.GetData())
 	}
 	return data.Bytes()
-}
-
-func splitTunnelHostPort(t *testing.T, addr string) (string, uint32) {
-	t.Helper()
-	host, portText, err := net.SplitHostPort(addr)
-	require.NoError(t, err)
-	port, err := strconv.ParseUint(portText, 10, 16)
-	require.NoError(t, err)
-	return host, uint32(port)
 }
 
 func TestOpenTunnelSession_SelectsThisWorker(t *testing.T) {
@@ -455,10 +415,10 @@ func TestOpenTunnelSession_RegistersTheSession(t *testing.T) {
 	assert.Equal(t, tunnelSiblingID, sessions[0].GetTargetWorkerId())
 	assert.Equal(t, "10.0.0.5", sessions[0].GetTargetAddr())
 	assert.Equal(t, uint32(5432), sessions[0].GetTargetPort())
-	require.Equal(t, []string{id}, sessionIDsOf(awaitTunnelSignal(t, f.lists, "the list with the session")))
+	require.Equal(t, []string{id}, sessionIDsOf(testutil.Receive(t, f.lists, "the list with the session")))
 
 	cancel()
-	assert.Empty(t, awaitTunnelSignal(t, f.lists, "the list after the stream ended"))
+	assert.Empty(t, testutil.Receive(t, f.lists, "the list after the stream ended"))
 	assert.Empty(t, f.store.Sessions(tunnelUser))
 }
 
@@ -478,7 +438,7 @@ func TestOpenTunnelSession_ReportsALostTarget(t *testing.T) {
 
 	msg, err := stream.Receive()
 	require.NoError(t, err)
-	requireSessionEnded(t, msg.GetEnded(), false)
+	requireSessionEnded(t, msg.GetEnded(), endTargetLost)
 	requireStreamEnd(t, stream.Receive)
 	assert.Positive(t, session.Closes(), "the handler closes the session that ended")
 	assert.Empty(t, f.store.Sessions(tunnelUser))
@@ -492,27 +452,92 @@ func TestOpenTunnelSession_ReportsAStop(t *testing.T) {
 
 	msg, err := stream.Receive()
 	require.NoError(t, err)
-	requireSessionEnded(t, msg.GetEnded(), true)
+	requireSessionEnded(t, msg.GetEnded(), endStopped)
 	requireStreamEnd(t, stream.Receive)
 	assert.Positive(t, session.Closes())
 	assert.Empty(t, f.store.Sessions(tunnelUser))
+}
+
+// A stop of the Worker ends its lifetime first, and the channels to the
+// sibling Workers close after that. The session must state that this Worker
+// stops, and never that the sibling, which can still be online, was lost.
+func TestOpenTunnelSession_ReportsAStoppingWorker(t *testing.T) {
+	withLifetime, stopWorker := withWorkerLifetime(t)
+	f := newTunnelFixture(t, withLifetime)
+	stream, _, session := f.openSiblingSession(t)
+
+	stopWorker()
+	session.Lose()
+
+	msg, err := stream.Receive()
+	require.NoError(t, err)
+	requireSessionEnded(t, msg.GetEnded(), endWorkerStopping)
+	requireStreamEnd(t, stream.Receive)
+	assert.Positive(t, session.Closes(), "the handler closes the session that ended")
+	assert.Empty(t, f.store.Sessions(tunnelUser))
+}
+
+// A session to this Worker holds no channel, so a stop of the Worker ends it
+// only through its handler. The socket closes later in the shutdown, and a
+// session that it ends states no reason.
+func TestOpenTunnelSession_EndsWhenTheWorkerStops(t *testing.T) {
+	withLifetime, stopWorker := withWorkerLifetime(t)
+	f := newTunnelFixture(t, withLifetime)
+	stream, id, _ := f.openSession(t, "", "127.0.0.1", 8080)
+	require.Equal(t, []string{id}, sessionIDsOf(testutil.Receive(t, f.lists, "the list with the session")))
+
+	stopWorker()
+
+	msg, err := stream.Receive()
+	require.NoError(t, err)
+	requireSessionEnded(t, msg.GetEnded(), endWorkerStopping)
+	requireStreamEnd(t, stream.Receive)
+	assert.Empty(t, testutil.Receive(t, f.lists, "the list after the session ended"))
+	assert.Empty(t, f.store.Sessions(tunnelUser))
+}
+
+// A session that opens after the Worker started to stop ends at once, with the
+// same reason.
+// A Worker that stops admits no new session: the session would open a path to
+// its target and publish two lists, only to end at once.
+func TestOpenTunnelSession_RefusesASessionWhileTheWorkerStops(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		workerID string
+	}{
+		{name: "this worker", workerID: ""},
+		{name: "a sibling worker", workerID: tunnelSiblingID},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withLifetime, stopWorker := withWorkerLifetime(t)
+			f := newTunnelFixture(t, withLifetime)
+			stopWorker()
+
+			err := f.sessionError(t, tc.workerID, "127.0.0.1", 8080)
+
+			requireConnectError(t, err, connect.CodeUnavailable, "the worker is stopping")
+			assert.Empty(t, f.sibling.Opens(), "a refused session must open no path to a sibling")
+			assert.Empty(t, f.store.Sessions(tunnelUser))
+			assert.Empty(t, f.lists, "a refused session must publish no list")
+		})
+	}
 }
 
 func TestOpenTunnelSession_ClosesTheSessionWhenTheStreamEnds(t *testing.T) {
 	f := newTunnelFixture(t)
 	_, id, cancel := f.openSession(t, tunnelSiblingID, "10.0.0.5", 5432)
 	session := f.sibling.NextSession(t)
-	require.Equal(t, []string{id}, sessionIDsOf(awaitTunnelSignal(t, f.lists, "the list with the session")))
+	require.Equal(t, []string{id}, sessionIDsOf(testutil.Receive(t, f.lists, "the list with the session")))
 
 	cancel()
 
 	session.AwaitClosed(t)
-	assert.Empty(t, awaitTunnelSignal(t, f.lists, "the list after the stream ended"))
+	assert.Empty(t, testutil.Receive(t, f.lists, "the list after the stream ended"))
 }
 
 func TestDialTunnelConn_RoundTrip(t *testing.T) {
 	f := newTunnelFixture(t)
-	host, port := splitTunnelHostPort(t, testutil.StartEchoServer(t))
+	host, port := testutil.ParseAddr(testutil.StartEchoServer(t))
 	_, id, _ := f.openSession(t, "", host, port)
 
 	stream, _ := f.dial(t, id)
@@ -624,7 +649,7 @@ func TestDialTunnelConn_StalledTargetsDoNotBlockAnotherConnection(t *testing.T) 
 		}()
 	}
 	for range stalled {
-		require.NoError(t, awaitTunnelSignal(t, writers, "a writer to a stalled target"))
+		require.NoError(t, testutil.Receive(t, writers, "a writer to a stalled target"))
 	}
 
 	echo, _ := f.dial(t, id)
@@ -732,11 +757,11 @@ func TestDialTunnelConn_RefusesTheSessionOfAnotherSocket(t *testing.T) {
 	f := newTunnelFixture(t)
 	_, id, session := f.openSiblingSession(t)
 
-	_, otherSocket, _ := listenTunnelTestServer(t, controlipc.Options{
+	otherSocket, _ := listenTestServer(t, controlipc.Options{
 		TokenInfo:  controlipc.TokenInfo{UserID: tunnelUser, WorkerID: tunnelWorkerID, TabID: "term-9", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 		Router:     f.router,
 		TabTunnels: f.store,
-	})
+	}, (*hubtransport.Endpoint).StreamClient)
 	stream, _ := startConn(t, otherSocket, openFrame(id))
 	_, err := stream.Receive()
 	requireConnectError(t, err, connect.CodeNotFound, "unknown tunnel session")
@@ -841,7 +866,7 @@ func TestDialTunnelConn_EndsWithItsSession(t *testing.T) {
 
 	session.Lose()
 
-	requireSessionEnded(t, readUntilSessionEnded(t, stream), false)
+	requireSessionEnded(t, readUntilSessionEnded(t, stream), endTargetLost)
 	requireStreamEnd(t, stream.Receive)
 	target.AwaitClosed(t)
 }
@@ -864,9 +889,44 @@ func TestDialTunnelConn_ReportsAStopOfItsSession(t *testing.T) {
 
 	require.True(t, f.store.Stop(tunnelUser, id))
 
-	requireSessionEnded(t, readUntilSessionEnded(t, stream), true)
+	requireSessionEnded(t, readUntilSessionEnded(t, stream), endStopped)
 	requireStreamEnd(t, stream.Receive)
-	awaitTunnelSignal(t, sending, "the client's sender to end")
+	testutil.Receive(t, sending, "the client's sender to end")
+	target.AwaitClosed(t)
+}
+
+// A session to this Worker ends at a stop of the Worker only because the
+// handler of the session closes it. That close must end each connection of the
+// session with the reason, and not leave it open until the socket closes.
+func TestDialTunnelConn_ReportsAStoppingWorker(t *testing.T) {
+	withLifetime, stopWorker := withWorkerLifetime(t)
+	f := newTunnelFixture(t, withLifetime)
+	host, port := testutil.ParseAddr(testutil.StartEchoServer(t))
+	_, id, _ := f.openSession(t, "", host, port)
+	stream, _ := f.dial(t, id)
+	require.NoError(t, stream.Send(dataFrame([]byte("ping"))))
+	assert.Equal(t, "ping", string(readData(t, stream, len("ping"))))
+
+	stopWorker()
+
+	requireSessionEnded(t, readUntilSessionEnded(t, stream), endWorkerStopping)
+	requireStreamEnd(t, stream.Receive)
+}
+
+// The channel to a sibling closes after the lifetime of the Worker ended, and
+// a connection of the session must then state that the Worker stops.
+func TestDialTunnelConn_ReportsAStoppingWorkerToASibling(t *testing.T) {
+	withLifetime, stopWorker := withWorkerLifetime(t)
+	f := newTunnelFixture(t, withLifetime)
+	_, id, session := f.openSiblingSession(t)
+	stream, _ := f.dial(t, id)
+	target := session.NextTarget(t)
+
+	stopWorker()
+	session.Lose()
+
+	requireSessionEnded(t, readUntilSessionEnded(t, stream), endWorkerStopping)
+	requireStreamEnd(t, stream.Receive)
 	target.AwaitClosed(t)
 }
 
@@ -883,7 +943,7 @@ func TestDialTunnelConn_EndsWithItsSessionAfterTargetEOF(t *testing.T) {
 	// the session must still reach the stream.
 	session.Lose()
 
-	requireSessionEnded(t, readUntilSessionEnded(t, stream), false)
+	requireSessionEnded(t, readUntilSessionEnded(t, stream), endTargetLost)
 	requireStreamEnd(t, stream.Receive)
 }
 
@@ -900,12 +960,12 @@ func TestDialTunnelConn_ReportsASessionThatEndsDuringTheDial(t *testing.T) {
 	_, id, session := f.openSiblingSession(t)
 
 	stream, _ := startConn(t, f.client, openFrame(id))
-	awaitTunnelSignal(t, dialing, "the dial")
+	testutil.Receive(t, dialing, "the dial")
 	session.Lose()
 
 	msg, err := stream.Receive()
 	require.NoError(t, err)
-	requireSessionEnded(t, msg.GetSessionEnded(), false)
+	requireSessionEnded(t, msg.GetSessionEnded(), endTargetLost)
 	requireStreamEnd(t, stream.Receive)
 }
 
@@ -923,7 +983,7 @@ func TestDialTunnelConn_EndsWhenTheSocketCloses(t *testing.T) {
 		}
 	}()
 	readData(t, stream, 16<<10)
-	require.Equal(t, []string{id}, sessionIDsOf(awaitTunnelSignal(t, f.lists, "the list with the session")))
+	require.Equal(t, []string{id}, sessionIDsOf(testutil.Receive(t, f.lists, "the list with the session")))
 
 	require.NoError(t, f.server.Close())
 

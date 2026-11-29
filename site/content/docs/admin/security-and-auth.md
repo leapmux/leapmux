@@ -156,7 +156,7 @@ Key security rules:
 
 ## Delegation tokens and Git safety
 
-- **Delegation tokens:** Workers mint short-lived delegation tokens ({{< duration access-token >}}, revoked when the tab closes) for coding agents and terminals. A delegation token carries the Worker owner's identity and is **limited by owner and machine, not by workspace or tab** — an agent in one workspace can reach all of its owner's tabs and Hub workspace inventory, but cannot elevate or run `leapmux admin` commands. Use separate user accounts for hard isolation between projects.
+- **Delegation tokens:** Workers mint delegation tokens for coding agents and terminals. A delegation token expires {{< duration access-token >}} after its mint or its last renewal. The Worker renews the token in place, with the same secret, for as long as an agent or terminal in one of its tabs uses it, and revokes the token when the last tab that uses it closes. A delegation token carries the Worker owner's identity and is **limited by owner and machine, not by workspace or tab** — an agent in one workspace can reach all of its owner's tabs and Hub workspace inventory, but cannot elevate or run `leapmux admin` commands. Use separate user accounts for hard isolation between projects.
 - **Git browsing safety:** when browsing repositories, the Worker disables `core.fsmonitor`, refuses discovered bare repositories (Git 2.38+), disables external diff/textconv helpers on diff probes, and runs `git status` only for open tabs or branch/worktree operations. Agents running inside tabs still invoke Git directly as authorized by the user.
 
 ## Bot protection: rate limits and ALTCHA

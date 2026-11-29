@@ -49,11 +49,9 @@ export const ConfirmDialog: Component<ConfirmDialogProps> = (props) => {
   // The action that the user pressed last. While the dialog is busy, that
   // action shows the spinner, so the user sees which request runs. A dialog
   // that is busy before any press shows it in the primary action.
+  // Each handler records its action before it calls the caller, so the caller
+  // can set `busy` in the same call.
   const [pressed, setPressed] = createSignal<DialogAction>('primary')
-  const press = (action: DialogAction, run: () => void) => {
-    setPressed(action)
-    run()
-  }
   const busySpinner = (action: DialogAction) => (
     <Show when={props.busy && pressed() === action}>
       <Spinner data-testid="confirm-dialog-spinner" />
@@ -65,8 +63,10 @@ export const ConfirmDialog: Component<ConfirmDialogProps> = (props) => {
   // type="button" instead, so Enter doesn't bypass it.
   const handleSubmit = (e: SubmitEvent) => {
     e.preventDefault()
-    if (!props.busy && !props.danger)
-      press('primary', () => props.onConfirm())
+    if (!props.busy && !props.danger) {
+      setPressed('primary')
+      props.onConfirm()
+    }
   }
 
   return (
@@ -94,9 +94,10 @@ export const ConfirmDialog: Component<ConfirmDialogProps> = (props) => {
             class="outline"
             disabled={props.busy}
             data-testid={props.cancelTestId}
-            onClick={() => press('cancel', () => {
+            onClick={() => {
+              setPressed('cancel')
               void props.onCancel()
-            })}
+            }}
           >
             {busySpinner('cancel')}
             {props.cancelLabel ?? 'Cancel'}
@@ -110,7 +111,10 @@ export const ConfirmDialog: Component<ConfirmDialogProps> = (props) => {
                     type="button"
                     disabled={props.busy}
                     data-testid={secondary().testId}
-                    onClick={() => press('secondary', () => secondary().onClick())}
+                    onClick={() => {
+                      setPressed('secondary')
+                      secondary().onClick()
+                    }}
                   >
                     {busySpinner('secondary')}
                     {secondary().label}
@@ -121,7 +125,10 @@ export const ConfirmDialog: Component<ConfirmDialogProps> = (props) => {
                   data-variant="danger"
                   disabled={props.busy}
                   data-testid={secondary().testId}
-                  onClick={() => press('secondary', () => secondary().onClick())}
+                  onClick={() => {
+                    setPressed('secondary')
+                    secondary().onClick()
+                  }}
                 >
                   {busySpinner('secondary')}
                   {secondary().label}
@@ -142,7 +149,10 @@ export const ConfirmDialog: Component<ConfirmDialogProps> = (props) => {
               data-variant="danger"
               disabled={props.busy}
               data-testid={props.confirmTestId}
-              onClick={() => press('primary', () => props.onConfirm())}
+              onClick={() => {
+                setPressed('primary')
+                props.onConfirm()
+              }}
             >
               {busySpinner('primary')}
               {props.confirmLabel ?? 'OK'}

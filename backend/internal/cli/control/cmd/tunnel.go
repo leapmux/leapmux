@@ -28,8 +28,9 @@ func newTunnelCommand() *cobra.Command {
 			Short:            "Listen on a local TCP port and forward connections to a target through a worker",
 			QuietUnsupported: true,
 			Long: `Listen on a local TCP address and forward every accepted connection to
-<target-host>:<target-port> on a Worker's network, through a Noise_NK
-end-to-end encrypted channel to that Worker.
+<target-host>:<target-port> on a Worker's network. Outside a LeapMux tab,
+each connection reaches that Worker through a Noise_NK end-to-end encrypted
+channel.
 
 The spec is [bind-addr:]<local-port>:<target-host>:<target-port>. When
 bind-addr is omitted, the listener binds 127.0.0.1. Pass local port 0 to let
@@ -37,13 +38,16 @@ the OS pick a free port. Press Ctrl-C to stop forwarding.
 
 Inside a LeapMux tab, the tab's Worker carries the tunnel, the listener
 opens on that Worker's machine, and bind-addr must be a loopback IP address.
-The Workers section of the UI lists the tunnel.`,
+For a tunnel to another Worker, the tab's Worker opens a dedicated end-to-end
+encrypted channel to that Worker. A tunnel to the tab's own Worker, the
+default, opens no channel: that Worker dials the target directly. The Workers
+section of the UI lists the tunnel.`,
 			Args: map[string]string{
-				"spec": `Port forward specification: "[bind:]<local-port>:<target-host>:<target-port>" (for example "5432:127.0.0.1:5432" or "0.0.0.0:8080:localhost:3000").`,
+				"spec": `Port forward specification: "[bind:]<local-port>:<target-host>:<target-port>" (for example "5432:127.0.0.1:5432", or "0.0.0.0:8080:localhost:3000" outside a LeapMux tab).`,
 			},
 			Examples: []cli.Example{
 				{Comment: "Forward local port 5432 to Postgres on a remote Worker.", Command: "leapmux tunnel forward 5432:127.0.0.1:5432 --worker name:db-box"},
-				{Comment: "Bind on all interfaces and forward to a dev server.", Command: "leapmux tunnel forward 0.0.0.0:8080:localhost:3000 --worker name:dev-box"},
+				{Comment: "Outside a LeapMux tab, bind on all interfaces and forward to a dev server.", Command: "leapmux tunnel forward 0.0.0.0:8080:localhost:3000 --worker name:dev-box"},
 			},
 			Flags: addWorkerFlag,
 			Run:   runTunnelForward,
@@ -53,12 +57,16 @@ The Workers section of the UI lists the tunnel.`,
 			Aliases:          []string{"nc"},
 			Short:            "Bridge stdin/stdout to <host>:<port> through a worker (for ssh ProxyCommand)",
 			QuietUnsupported: true,
-			Long: `Dial <host>:<port> from a Worker, through a Noise_NK end-to-end encrypted
-channel to that Worker, and bridge stdin and stdout directly to the TCP
-stream. Useful with "ssh -o ProxyCommand='leapmux tunnel connect %h:%p --worker <name>'".
+			Long: `Dial <host>:<port> from a Worker, and bridge stdin and stdout directly to
+the TCP stream. Useful with "ssh -o ProxyCommand='leapmux tunnel connect %h:%p --worker <name>'".
+Outside a LeapMux tab, the stream reaches that Worker through a Noise_NK
+end-to-end encrypted channel.
 
 Inside a LeapMux tab, the tab's Worker carries the tunnel, and the Workers
-section of the UI lists it.`,
+section of the UI lists it. For a tunnel to another Worker, the tab's Worker
+opens a dedicated end-to-end encrypted channel to that Worker. A tunnel to the
+tab's own Worker, the default, opens no channel: that Worker dials the target
+directly.`,
 			Args: map[string]string{
 				"target": `Target address in "<host>:<port>" form (for example "127.0.0.1:22" or "[::1]:8080").`,
 			},
@@ -191,9 +199,19 @@ func parsePort(raw string, allowZero bool) (uint16, error) {
 	return uint16(n), nil
 }
 
+// tunnelStream is one TCP stream of a tunnel session. CloseWrite closes the
+// write side only, so the target reads the end of the client's bytes and can
+// still answer. The type requires the method, so a stream that cannot
+// half-close does not compile as a tunnelStream. Without the half-close, a
+// target that waits for the end of the client's bytes never answers.
+type tunnelStream interface {
+	io.ReadWriteCloser
+	CloseWrite() error
+}
+
 // tunnelDialer opens one TCP stream to the target of a tunnel session.
 // Overridable in tests to exercise forward and connect without a live Hub.
-type tunnelDialer func(ctx context.Context) (io.ReadWriteCloser, error)
+type tunnelDialer func(ctx context.Context) (tunnelStream, error)
 
 // tunnelSessionEnd states why a tunnel session ended under its command.
 type tunnelSessionEnd int
@@ -206,6 +224,9 @@ const (
 	// tunnelEndSocketClosed: the tab's control socket closed, as it does when
 	// the tab closes.
 	tunnelEndSocketClosed
+	// tunnelEndWorkerStopping: the Worker of the tab is stopping. The target
+	// Worker can still be online.
+	tunnelEndWorkerStopping
 )
 
 // tunnelSession is the path of one tunnel command to its one target: an E2EE
@@ -214,7 +235,7 @@ const (
 type tunnelSession interface {
 	// Dial opens one TCP stream to the target of the session. ctx limits the
 	// dial only: the stream lives until its own Close.
-	Dial(ctx context.Context) (io.ReadWriteCloser, error)
+	Dial(ctx context.Context) (tunnelStream, error)
 	// Done ends when the session ended under the command.
 	Done() <-chan struct{}
 	// EndError gives the error that the command reports for the end of the
@@ -234,6 +255,8 @@ func tunnelSessionEndError(end tunnelSessionEnd, workerID string) error {
 		return cli.Newf(cli.CodeUnavailable, "the tunnel session was stopped from the LeapMux UI")
 	case tunnelEndSocketClosed:
 		return cli.Newf(cli.CodeUnavailable, "the control socket of this tab closed")
+	case tunnelEndWorkerStopping:
+		return cli.Newf(cli.CodeUnavailable, "the LeapMux worker of this tab is stopping")
 	default:
 		return cli.Newf(cli.CodeWorkerOffline, "the tunnel session to worker %s closed", cli.ShortID(workerID))
 	}
@@ -268,7 +291,7 @@ func openTunnelSession(s *session, host string, port uint16) (tunnelSession, str
 		// it, and a refresh moves that expiry. Nothing else refreshes the token
 		// while the channel is open.
 		keepFresh := func(ctx context.Context) error { return c.KeepBearerFresh(ctx, quartz.NewReal()) }
-		return newHubTunnelSession(ch, workerID, host, port, keepFresh), workerID, nil
+		return newHubTunnelSession(c, ch, workerID, host, port, keepFresh), workerID, nil
 	case *control.WorkerIPCClient:
 		// The preflight asks the Hub, and a tunnel to the tab's own Worker must
 		// not need the Hub: that Worker is the one that answers on the socket.
@@ -301,25 +324,30 @@ type hubTunnelSession struct {
 	stopKeepFresh context.CancelFunc
 
 	mu sync.Mutex
-	// credentialErr is the error that the keep-fresh function returned. The
-	// session ended with it.
+	// credentialErr is the error that the keep-fresh function returned, with
+	// the code and the hint that a unary call reports for it. The session ended
+	// with it.
 	credentialErr error
 }
 
 // newHubTunnelSession returns the session of ch for the target host:port, and
-// runs keepFresh on one goroutine until the session closes. When keepFresh
-// returns an error, the credential of the channel cannot be renewed any more:
-// the session stores the error and only then closes its channel, so EndError
-// gives that error as soon as Done ends.
-func newHubTunnelSession(ch *tunnel.Channel, workerID, host string, port uint16, keepFresh func(context.Context) error) *hubTunnelSession {
+// runs keepFresh on one goroutine until the session closes. hub is the client
+// that opened ch. When keepFresh returns an error, the credential of the
+// channel cannot be renewed any more: the session stores the error and only
+// then closes its channel, so EndError gives that error as soon as Done ends.
+func newHubTunnelSession(hub *control.HubClient, ch *tunnel.Channel, workerID, host string, port uint16, keepFresh func(context.Context) error) *hubTunnelSession {
 	// The context ends with the channel also, so the goroutine never outlives
 	// a channel that the Hub or the Worker closed.
 	ctx, cancel := context.WithCancel(ch.Context())
 	s := &hubTunnelSession{ch: ch, workerID: workerID, host: host, port: port, stopKeepFresh: cancel}
 	go func() {
 		if err := keepFresh(ctx); err != nil {
+			// A unary call reports the same failure through the interceptors of
+			// hub: the code comes from control.BearerRenewalError, and the login
+			// hint from the error decorator of hub.
+			credentialErr := withHubHintForPeer(hub, control.BearerRenewalError(err))
 			s.mu.Lock()
-			s.credentialErr = err
+			s.credentialErr = credentialErr
 			s.mu.Unlock()
 			ch.Close()
 		}
@@ -327,7 +355,7 @@ func newHubTunnelSession(ch *tunnel.Channel, workerID, host string, port uint16,
 	return s
 }
 
-func (s *hubTunnelSession) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
+func (s *hubTunnelSession) Dial(ctx context.Context) (tunnelStream, error) {
 	conn, err := tunnel.DialTunnelContext(ctx, s.ch, s.host, uint32(s.port))
 	if err != nil {
 		// A nil interface, never the typed nil *tunnel.Conn.
@@ -391,11 +419,9 @@ func runTunnelForward(inv *cli.Invocation) (any, error) {
 	// cleanly.
 	fwdCtx, cancelFwd := context.WithCancel(s.ctx)
 	defer cancelFwd()
-	sessionEnded := make(chan struct{})
 	go func() {
 		select {
 		case <-tun.Done():
-			close(sessionEnded)
 			cancelFwd()
 		case <-fwdCtx.Done():
 		}
@@ -404,12 +430,11 @@ func runTunnelForward(inv *cli.Invocation) (any, error) {
 	err = serveTunnelForward(fwdCtx, ln, targetAddr, tun.Dial, func(format string, args ...any) {
 		_ = inv.Printer.Notice(format, args...)
 	})
+	// serveTunnelForward returns nil only after fwdCtx ended. While s.ctx is
+	// live, only the end of the session cancels fwdCtx, so the session ended,
+	// and EndError is valid.
 	if err == nil && s.ctx.Err() == nil {
-		select {
-		case <-sessionEnded:
-			return nil, tun.EndError()
-		default:
-		}
+		return nil, tun.EndError()
 	}
 	return nil, err
 }
@@ -542,7 +567,7 @@ type closeWriter interface {
 
 // pipeBidirectional copies between the local connection a and the remote
 // stream b until both directions ended, or until ctx ends.
-func pipeBidirectional(ctx context.Context, a net.Conn, b io.ReadWriteCloser) {
+func pipeBidirectional(ctx context.Context, a net.Conn, b tunnelStream) {
 	done := make(chan struct{})
 	go func() {
 		select {
@@ -555,9 +580,7 @@ func pipeBidirectional(ctx context.Context, a net.Conn, b io.ReadWriteCloser) {
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		_, _ = io.Copy(b, a)
-		if cw, ok := b.(closeWriter); ok {
-			_ = cw.CloseWrite()
-		}
+		_ = b.CloseWrite()
 	})
 	wg.Go(func() {
 		_, _ = io.Copy(a, b)
@@ -569,7 +592,7 @@ func pipeBidirectional(ctx context.Context, a net.Conn, b io.ReadWriteCloser) {
 	close(done)
 }
 
-func bridgeStdioToConn(ctx context.Context, in io.Reader, out io.Writer, conn io.ReadWriteCloser) error {
+func bridgeStdioToConn(ctx context.Context, in io.Reader, out io.Writer, conn tunnelStream) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan struct{})
@@ -590,9 +613,7 @@ func bridgeStdioToConn(ctx context.Context, in io.Reader, out io.Writer, conn io
 	}()
 	go func() {
 		_, err := io.Copy(conn, in)
-		if cw, ok := conn.(closeWriter); ok {
-			_ = cw.CloseWrite()
-		}
+		_ = conn.CloseWrite()
 		inErrCh <- err
 	}()
 

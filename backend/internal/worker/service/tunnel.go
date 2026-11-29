@@ -16,7 +16,6 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
-	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/tunnelflow"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -622,10 +621,10 @@ func ValidateTunnelTarget(targetAddr string, targetPort uint32) error {
 	return nil
 }
 
-// tunnelTargetAddress joins a tunnel target into the host:port form that a
+// TunnelTargetAddress joins a tunnel target into the host:port form that a
 // dial takes and a log line states.
-func tunnelTargetAddress(targetAddr string, targetPort uint32) string {
-	return net.JoinHostPort(targetAddr, fmt.Sprintf("%d", targetPort))
+func TunnelTargetAddress(addr string, port uint32) string {
+	return net.JoinHostPort(addr, fmt.Sprintf("%d", port))
 }
 
 // dialTunnelTarget validates a tunnel target and dials it from this machine.
@@ -635,15 +634,23 @@ func tunnelTargetAddress(targetAddr string, targetPort uint32) string {
 // Every failure is a *channelwire.RPCError: InvalidArgument for a target that
 // ValidateTunnelTarget refuses, and Internal with `dial <addr>: <error>` for a
 // dial that failed.
+//
+// A dial that fails after ctx ended logs at Debug only. Its caller ended it,
+// as a Stop during the dial or a cancelled stream does, and treats the end as
+// ordinary. Every other failure logs at Error.
 func dialTunnelTarget(ctx context.Context, targetAddr string, targetPort uint32) (net.Conn, error) {
 	if err := ValidateTunnelTarget(targetAddr, targetPort); err != nil {
 		return nil, err
 	}
-	addr := tunnelTargetAddress(targetAddr, targetPort)
+	addr := TunnelTargetAddress(targetAddr, targetPort)
 	dialer := net.Dialer{Timeout: tunnelDialTimeout}
 	conn, err := dialer.DialContext(ctx, "tcp", addr)
 	if err != nil {
-		slog.Error("failed to dial tunnel target", "addr", addr, "error", err)
+		if ctx.Err() != nil {
+			slog.Debug("tunnel target dial ended with its context", "addr", addr, "error", err)
+		} else {
+			slog.Error("failed to dial tunnel target", "addr", addr, "error", err)
+		}
 		return nil, &channelwire.RPCError{Code: int32(codes.Internal), Message: fmt.Sprintf("dial %s: %v", addr, err)}
 	}
 	return conn, nil
@@ -669,36 +676,35 @@ var tunnelOpenScope = sync.OnceValue(func() leapmuxv1.Scope {
 
 // DialLocalTunnel dials a tunnel target from this worker for a caller that
 // reaches the worker without a channel: a process of a tab on this worker's
-// own tab socket. No dispatcher runs for such a caller, so the method applies
-// the two checks that the OpenTunnelConn handler gets from its registration, in
-// the same order: the scope, then the owner (see scopeGuard).
+// own tab socket. No dispatcher runs for such a caller, so the method calls
+// accessRefusal, the access check that the OpenTunnelConn handler gets from
+// its registration, with the scope that OpenTunnelConn declares and the
+// guardOwnerOnly gate of the tunnel family.
 //
 // Every refusal is a *channelwire.RPCError: PermissionDenied for a grant
 // without the scope and for a caller that is not the worker's owner, and the
-// errors of dialTunnelTarget for the target.
-func (s *Service) DialLocalTunnel(ctx context.Context, caller channel.Caller, targetAddr string, targetPort uint32) (*net.TCPConn, error) {
-	scope := tunnelOpenScope()
-	if !caller.Allows(scope) {
-		return nil, &channelwire.RPCError{Code: int32(codes.PermissionDenied), Message: authscope.NotGrantedDenial(scope)}
-	}
-	if !callerIsWorkerOwner(s, caller.UserID) {
-		return nil, &channelwire.RPCError{Code: int32(codes.PermissionDenied), Message: workerOwnerDenial}
+// errors of dialTunnelTarget for the target. It returns a TabTunnelConn, so a
+// refusal is a nil interface and a caller passes the result on unchanged.
+func (s *Service) DialLocalTunnel(ctx context.Context, caller channel.Caller, targetAddr string, targetPort uint32) (TabTunnelConn, error) {
+	if refusal := accessRefusal(s, caller, tunnelOpenScope(), guardOwnerOnly); refusal != nil {
+		return nil, refusal
 	}
 	conn, err := dialTunnelTarget(ctx, targetAddr, targetPort)
 	if err != nil {
 		return nil, err
 	}
-	tcpConn, ok := conn.(*net.TCPConn)
+	tunnelConn, ok := conn.(TabTunnelConn)
 	if !ok {
-		// A dial of "tcp" returns a *net.TCPConn. The test keeps a change of
-		// the dialer from handing the caller a nil connection.
+		// A dial of "tcp" returns a *net.TCPConn, which can close its write
+		// side. The check keeps a change of the dialer from handing the caller
+		// a nil connection.
 		_ = conn.Close()
 		return nil, &channelwire.RPCError{
 			Code:    int32(codes.Internal),
-			Message: fmt.Sprintf("dial %s: the connection is a %T, not a TCP connection", tunnelTargetAddress(targetAddr, targetPort), conn),
+			Message: fmt.Sprintf("dial %s: the connection is a %T, which cannot close its write side", TunnelTargetAddress(targetAddr, targetPort), conn),
 		}
 	}
-	return tcpConn, nil
+	return tunnelConn, nil
 }
 
 // openConn dials the target address and streams the conn back: an `opened`
@@ -731,7 +737,7 @@ func (m *tunnelManager) openConn(ctx context.Context, caller channel.Caller, r *
 	}
 
 	slog.Info("tunnel connection opened", "conn_id", connID,
-		"target", tunnelTargetAddress(r.GetTargetAddr(), r.GetTargetPort()), "user_id", caller.UserID)
+		"target", TunnelTargetAddress(r.GetTargetAddr(), r.GetTargetPort()), "user_id", caller.UserID)
 
 	if err := sendTunnelOpened(sender); err != nil {
 		// Close and evict tc unconditionally: the per-conn watcher may have

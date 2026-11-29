@@ -14,12 +14,15 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/tunnelflow"
 )
 
 // ipcTunnelFrameSize is the largest `data` frame that a stream of the tab path
-// sends. The Worker gives each stream of the tab socket a receive buffer of
-// 64 KiB, which holds one such frame and its envelope.
-const ipcTunnelFrameSize = 32 << 10
+// sends. It is tunnelflow.MaxChunkBytes, the one chunk size of the tunnel data
+// path, which the Worker also reads at. The Worker gives each stream of the
+// tab socket a receive buffer that holds one such frame and its envelope, and
+// a test of the tab socket checks that against this same constant.
+const ipcTunnelFrameSize = tunnelflow.MaxChunkBytes
 
 // ipcTunnelSession is the tunnelSession of a command inside a LeapMux tab. The
 // tab's Worker holds the session and carries each of its connections: this
@@ -98,6 +101,10 @@ func receiveTunnelSessionOpened(ctx context.Context, client leapmuxv1connect.Con
 		return stream, nil, err
 	}
 	opened := first.GetOpened()
+	if opened == nil {
+		_ = stream.Close()
+		return stream, nil, fmt.Errorf("the worker answered a tunnel session with %T before it opened the session", first.GetEvent())
+	}
 	if opened.GetSessionId() == "" {
 		_ = stream.Close()
 		return stream, nil, errors.New("the worker opened a tunnel session with no id")
@@ -105,16 +112,15 @@ func receiveTunnelSessionOpened(ctx context.Context, client leapmuxv1connect.Con
 	return stream, opened, nil
 }
 
-// ipcTunnelOpenError maps a failed open of a session. A refused target keeps
-// the Worker's code and message, as a refused dial does on the Hub path. Every
-// other failure is a channel that did not open, so an unreachable Worker reads
-// as worker_offline on both transports.
+// ipcTunnelOpenError maps a failed open of a session. A target that the Worker
+// refused keeps the Worker's code and message, as a refused dial does on the
+// Hub path. Every other failure is a channel that did not open, so an
+// unreachable Worker reads as worker_offline on both transports.
 func ipcTunnelOpenError(err error) error {
-	var connectErr *connect.Error
-	if errors.As(err, &connectErr) && connectErr.Code() == connect.CodeInvalidArgument {
-		return &channelwire.RPCError{Code: int32(connectErr.Code()), Message: connectErr.Message()}
+	if refusal, ok := workerRefusal(err); ok && refusal.Code == int32(connect.CodeInvalidArgument) {
+		return refusal
 	}
-	return &codedRPCError{Code: "channel_open_failed", Cause: err}
+	return &codedRPCError{Code: stageChannelOpenFailed, Cause: err}
 }
 
 // watch reads the session's stream until it ends, and then ends Done. The
@@ -136,10 +142,16 @@ func (s *ipcTunnelSession) watch() {
 }
 
 // tunnelSessionEndOf maps the reason that the Worker states for the end of a
-// session.
+// session. A reason that this CLI does not know reads as a lost target.
 func tunnelSessionEndOf(ended *leapmuxv1.TunnelSessionEnded) tunnelSessionEnd {
-	if ended.GetStopped() != nil {
+	switch ended.GetReason() {
+	case leapmuxv1.TunnelSessionEndReason_TUNNEL_SESSION_END_REASON_STOPPED:
 		return tunnelEndStopped
+	case leapmuxv1.TunnelSessionEndReason_TUNNEL_SESSION_END_REASON_WORKER_STOPPING:
+		return tunnelEndWorkerStopping
+	case leapmuxv1.TunnelSessionEndReason_TUNNEL_SESSION_END_REASON_TARGET_LOST,
+		leapmuxv1.TunnelSessionEndReason_TUNNEL_SESSION_END_REASON_UNSPECIFIED:
+		return tunnelEndTargetLost
 	}
 	return tunnelEndTargetLost
 }
@@ -160,7 +172,7 @@ func (s *ipcTunnelSession) Close() {
 // Dial opens one connection of the session and waits for its first message.
 // ctx limits only that wait: the stream lives on the life of the session,
 // because the caller cancels ctx as soon as Dial returns.
-func (s *ipcTunnelSession) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
+func (s *ipcTunnelSession) Dial(ctx context.Context) (tunnelStream, error) {
 	streamCtx, cancel := context.WithCancel(s.lifeCtx)
 	stream, err := s.client.DialTunnelConn(streamCtx)
 	if err != nil {
@@ -333,25 +345,36 @@ func (s *ipcTunnelStream) close() {
 // and Write alike:
 //
 //  1. The stream's own context ended: net.ErrClosed. The caller closed it.
-//  2. The Worker sent an error with a code other than Canceled: a
-//     *channelwire.RPCError with that code and message, as the Hub path gives.
-//  3. Any other failure: the tab's control socket closed. The Worker sends
-//     Canceled only for a request that its closing socket cancelled, and a
-//     socket that closes its connection first gives a transport failure.
+//  2. The Worker refused the stream: the refusal that workerRefusal returns,
+//     as the Hub path gives.
+//  3. Any other failure, Canceled included: the tab's control socket closed.
+//     A socket that closes its connection first gives a transport failure.
 func ipcTunnelStreamError(streamCtx context.Context, err error, workerID string) error {
 	if streamCtx.Err() != nil {
 		return net.ErrClosed
 	}
-	var connectErr *connect.Error
-	if errors.As(err, &connectErr) && connectErr.IsRemote() && connectErr.Code() != connect.CodeCanceled {
-		return &channelwire.RPCError{Code: int32(connectErr.Code()), Message: connectErr.Message()}
+	if refusal, ok := workerRefusal(err); ok {
+		return refusal
 	}
 	return tunnelSessionEndError(tunnelEndSocketClosed, workerID)
 }
 
-// isRemoteConnectCode reports whether err is an error that the peer sent with
+// workerRefusal returns err as a *channelwire.RPCError, with the code and the
+// message that the Worker sent, when the Worker sent err with a code other
+// than Canceled. The Worker sends Canceled only for a request that its closing
+// socket cancelled. ok is false for every other err, and so for a Connect
+// error that this side made, such as a response that does not decode.
+func workerRefusal(err error) (refusal *channelwire.RPCError, ok bool) {
+	var connectErr *connect.Error
+	if !errors.As(err, &connectErr) || !connectErr.IsRemote() || connectErr.Code() == connect.CodeCanceled {
+		return nil, false
+	}
+	return &channelwire.RPCError{Code: int32(connectErr.Code()), Message: connectErr.Message()}, true
+}
+
+// isRemoteConnectCode reports whether err is a refusal of the Worker with
 // code.
 func isRemoteConnectCode(err error, code connect.Code) bool {
-	var connectErr *connect.Error
-	return errors.As(err, &connectErr) && connectErr.IsRemote() && connectErr.Code() == code
+	refusal, ok := workerRefusal(err)
+	return ok && refusal.Code == int32(code)
 }

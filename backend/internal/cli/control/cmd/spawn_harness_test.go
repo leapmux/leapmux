@@ -494,11 +494,14 @@ func (spawnTabSources) DescribeCallSource(_ context.Context, tabID string) (*lea
 }
 
 // spawnedIPC is the tab socket that startSpawnIPC started, with the store of
-// its tunnel sessions and the bus that the store publishes on.
+// its tunnel sessions and the bus that the store publishes on. StopWorker ends
+// the lifetime of the socket, as a stop of the Worker does before the socket
+// closes.
 type spawnedIPC struct {
 	Server     *controlipc.Server
 	TabTunnels *service.TabTunnelStore
 	Events     *service.PrivateEventsBus
+	StopWorker context.CancelFunc
 }
 
 func startSpawnIPC(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatcher, configure ...func(*controlipc.Router)) spawnedIPC {
@@ -522,6 +525,8 @@ func startSpawnIPC(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatc
 	events := service.NewPrivateEventsBus()
 	t.Cleanup(events.Stop)
 	tabTunnels := service.NewTabTunnelStore(events)
+	lifetime, stopWorker := context.WithCancel(context.Background())
+	t.Cleanup(stopWorker)
 
 	sockURL := shortIPCSocket(t)
 	rawToken := controlipc.MintToken()
@@ -536,11 +541,12 @@ func startSpawnIPC(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatc
 		},
 		Router:     router,
 		TabTunnels: tabTunnels,
+		Lifetime:   lifetime,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = srv.Close() })
 
 	t.Setenv("LEAPMUX_CONTROL_SOCK", sockURL)
 	t.Setenv("LEAPMUX_CONTROL_TOKEN", rawToken)
-	return spawnedIPC{Server: srv, TabTunnels: tabTunnels, Events: events}
+	return spawnedIPC{Server: srv, TabTunnels: tabTunnels, Events: events, StopWorker: stopWorker}
 }

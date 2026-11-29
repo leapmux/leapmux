@@ -1,5 +1,4 @@
 /// <reference types="vitest/globals" />
-import type { TabTunnelView } from '~/stores/tabTunnel.store'
 import { createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -7,6 +6,7 @@ import { setCRDTBridge } from '~/lib/crdt'
 import { installTestBridge } from '~/test-support/crdtBridge'
 import { createCanonicalTabPublisher } from '~/test-support/tabPublication'
 import { createTestTabStores } from '~/test-support/tabStores'
+import { makeTabTunnel } from '~/test-support/tabTunnels'
 
 const closeTabTunnelSession = vi.hoisted(() => vi.fn<(workerId: string, req: { sessionId: string }) => Promise<object>>())
 vi.mock('~/api/workerRpc', () => ({
@@ -17,19 +17,6 @@ vi.mock('~/api/workerRpc', () => ({
 const { createTabTunnelActions } = await import('./tabTunnelActions')
 
 const WS = 'ws-active'
-
-function tunnel(overrides: Partial<TabTunnelView> = {}): TabTunnelView {
-  return {
-    sessionId: 's1',
-    hostWorkerId: 'w1',
-    tabId: 't1',
-    tabType: TabType.TERMINAL,
-    targetWorkerId: 'w2',
-    targetAddr: '127.0.0.1',
-    targetPort: 5432,
-    ...overrides,
-  }
-}
 
 /** Run `body` with the actions over a view that places the tab t1 on `tabWorkerId`. */
 function withActions(tabWorkerId: string, body: (ctx: {
@@ -60,34 +47,51 @@ afterEach(() => setCRDTBridge(null))
 describe('createTabTunnelActions', () => {
   it('labels a tunnel with the tab that its host worker hosts', async () => {
     await withActions('w1', ({ actions }) => {
-      expect(actions.label(tunnel())).toBe('Fix dataloader')
+      expect(actions.label(makeTabTunnel())).toBe('Fix dataloader')
     })
   })
 
   it('labels a tunnel without a tab as a quake terminal', async () => {
     await withActions('w1', ({ actions }) => {
-      expect(actions.label(tunnel({ tabId: '' }))).toBe('Quake terminal')
+      expect(actions.label(makeTabTunnel({ tabId: '' }))).toBe('Quake terminal')
     })
   })
 
-  it('labels a tunnel of an unknown tab as a tab', async () => {
+  it('labels a tunnel of an unknown tab by the type of the tab', async () => {
     await withActions('w1', ({ actions }) => {
-      expect(actions.label(tunnel({ tabId: 'unknown' }))).toBe('Tab')
+      expect(actions.label(makeTabTunnel({ tabId: 'unknown', tabType: TabType.TERMINAL }))).toBe('Terminal tab')
+      expect(actions.label(makeTabTunnel({ tabId: 'unknown', tabType: TabType.AGENT }))).toBe('Agent tab')
+    })
+  })
+
+  // Only an agent or a terminal runs a process that can open a session. The
+  // label of any other type does not invent a name for it.
+  it('labels a tunnel of an unknown tab of another type as a tab', async () => {
+    await withActions('w1', ({ actions }) => {
+      expect(actions.label(makeTabTunnel({ tabId: 'unknown', tabType: TabType.FILE }))).toBe('Tab')
     })
   })
 
   // A tab id is unique only within one worker's tabs of a kind, so a tab of
   // another worker with the same id is not the one that opened the session.
-  it('labels a tunnel as a tab when another worker hosts the tab', async () => {
+  it('labels a tunnel by the type of its tab when another worker hosts the tab', async () => {
     await withActions('w3', ({ actions }) => {
-      expect(actions.label(tunnel({ hostWorkerId: 'w1' }))).toBe('Tab')
+      expect(actions.label(makeTabTunnel({ hostWorkerId: 'w1' }))).toBe('Terminal tab')
+    })
+  })
+
+  // The session states the type of its tab, and a tab of another type with
+  // the same id is not the one that opened the session.
+  it('labels a tunnel by the type of its tab when the tab with its id has another type', async () => {
+    await withActions('w1', ({ actions }) => {
+      expect(actions.label(makeTabTunnel({ tabType: TabType.AGENT }))).toBe('Agent tab')
     })
   })
 
   // The row shows under the target worker. The host worker holds the session.
   it('stops a tunnel on its host worker', async () => {
     await withActions('w1', async ({ actions }) => {
-      await actions.stop(tunnel({ hostWorkerId: 'w1', targetWorkerId: 'w2', sessionId: 's9' }))
+      await actions.stop(makeTabTunnel({ hostWorkerId: 'w1', targetWorkerId: 'w2', sessionId: 's9' }))
 
       expect(closeTabTunnelSession).toHaveBeenCalledExactlyOnceWith('w1', { sessionId: 's9' })
     })
@@ -97,17 +101,17 @@ describe('createTabTunnelActions', () => {
     const failure = new Error('the worker is offline')
     closeTabTunnelSession.mockRejectedValue(failure)
     await withActions('w1', async ({ actions }) => {
-      await expect(actions.stop(tunnel())).rejects.toBe(failure)
+      await expect(actions.stop(makeTabTunnel())).rejects.toBe(failure)
     })
   })
 
   it('returns the sessions of the store for a target', async () => {
     await withActions('w1', ({ actions, stores }) => {
-      const { hostWorkerId, ...reported } = tunnel()
+      const { hostWorkerId, ...reported } = makeTabTunnel()
       stores.tunnels.apply(hostWorkerId, [reported])
 
       expect(actions.sessionsForTarget('w2')).toEqual([
-        tunnel(),
+        makeTabTunnel(),
       ])
       expect(actions.sessionsForTarget('w1')).toEqual([])
     })

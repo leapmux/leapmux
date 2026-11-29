@@ -41,22 +41,11 @@ export async function startEchoServer(): Promise<EchoServer> {
   }
 }
 
-/** Find a free local TCP port for `tunnel forward`. */
-export async function pickFreePort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => resolve())
-  })
-  const port = (server.address() as AddressInfo).port
-  await new Promise<void>(resolve => server.close(() => resolve()))
-  return port
-}
-
 /**
  * Connect to a loopback port, send `line`, and wait until what came back holds
  * `line`. The connection stays open: the caller ends or destroys `socket`. The
- * promise rejects when the connection fails before the echo arrives.
+ * promise rejects when the connection fails before the echo arrives, and when
+ * the peer closes the connection before the echo arrives.
  */
 export function openEchoConnection(port: number, line: string): Promise<{ socket: Socket, received: string }> {
   return new Promise((resolve, reject) => {
@@ -74,12 +63,26 @@ export function openEchoConnection(port: number, line: string): Promise<{ socket
     // connection that its peer resets therefore ends without an unhandled
     // `error` event.
     socket.on('error', reject)
+    // A tunnel half-closes its local connection when its remote stream ends,
+    // so a peer can end the connection cleanly before any echo. Without this
+    // reject, the promise would never settle. After the echo, `received` holds
+    // `line`, so a held connection that ends later rejects nothing. A failed
+    // connection emits `error` before `close`, so the error stays the reason.
+    const rejectBeforeEcho = () => {
+      if (!received.includes(line)) {
+        reject(new Error(`the peer closed the connection before the echo of ${JSON.stringify(line)} `
+          + `arrived on port ${port}; received ${JSON.stringify(received)}`))
+      }
+    }
+    socket.once('end', rejectBeforeEcho)
+    socket.once('close', rejectBeforeEcho)
   })
 }
 
 /**
  * Connect to a loopback port, send `line`, and return what came back once it
- * holds `line`. The promise rejects when the connection fails.
+ * holds `line`. The promise rejects when the connection fails, and when the
+ * peer closes the connection before the echo arrives.
  */
 export async function echoThroughPort(port: number, line: string): Promise<string> {
   const { socket, received } = await openEchoConnection(port, line)

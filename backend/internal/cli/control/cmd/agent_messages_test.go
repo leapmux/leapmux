@@ -621,6 +621,6 @@ func TestNewWorkerWatchTransport_WrapsChannelOpenFailure(t *testing.T) {
 	require.Error(t, err)
 	var coded *codedRPCError
 	require.ErrorAs(t, err, &coded)
-	assert.Equal(t, "channel_open_failed", coded.Code)
+	assert.Equal(t, stageChannelOpenFailed, coded.Code)
 	assert.Equal(t, cli.CodeWorkerOffline, cli.FromError(err).Code)
 }

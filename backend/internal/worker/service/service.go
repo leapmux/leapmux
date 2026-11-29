@@ -133,7 +133,7 @@ type Service struct {
 	// Do not add a plain, unsynchronised mutable field to this block. ----
 
 	// owner is the user who registered this worker -- the fact the owner
-	// gate (ownerOnlyRegistrar.gate) restricts every machine-scoped RPC family
+	// gate (guardOwnerOnly in accessRefusal) restricts every machine-scoped RPC family
 	// (file, git, sysinfo, tunnel) on -- and that user's username. The Hub
 	// delivers both on every Connect (leapmuxv1.WorkerIdentity); see
 	// ApplyWorkerIdentity.
@@ -1566,25 +1566,15 @@ func (svc *Service) saveTerminalExit(tid string, snapshot terminalExitSnapshot) 
 // the registrar, and so is every helper it registers through
 // (registerOwnerGuarded, the row guards in registrar.go, registerConnHandler).
 // The gate is a property of the type the family receives rather than a line
-// each author must remember. Both entry points (Register and RegisterMode) wrap
-// the handler -- restricting only one would leave a silent hole (git registers
-// both plain and tracked methods). Each registration also records
-// guardOwnerOnly on the shared registrar so TestEveryRegisteredMethodIsClassified
-// sees the method without replaying the family register functions.
+// each author must remember. Both entry points (Register and RegisterMode)
+// register under guardOwnerOnly -- restricting only one would leave a silent
+// hole (git registers both plain and tracked methods). register records that
+// gate on the shared registrar, so TestEveryRegisteredMethodIsClassified sees
+// the method without replaying the family register functions, and applies it
+// through accessRefusal (registrar.go), which refuses every caller but the
+// owner.
 type ownerOnlyRegistrar struct {
 	r registrar
-}
-
-// gate restricts a handler to the worker's owner. The dispatcher answers the
-// refusal in the reply shape the method declares.
-func (o ownerOnlyRegistrar) gate(handler channel.HandlerFunc) channel.HandlerFunc {
-	return func(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
-		if !callerIsWorkerOwner(o.r.svc, caller.UserID) {
-			sendPermissionDenied(sender, workerOwnerDenial)
-			return
-		}
-		handler(ctx, caller, req, sender)
-	}
 }
 
 // Register registers a plain owner-only handler.
@@ -1596,7 +1586,7 @@ func (o ownerOnlyRegistrar) Register(procedure string, handler channel.HandlerFu
 // a helper restricted to the owner can take the mode as a parameter instead of
 // existing twice. dispatchTracked makes Shutdown wait for the in-flight calls.
 func (o ownerOnlyRegistrar) RegisterMode(procedure string, mode dispatchMode, handler channel.HandlerFunc) {
-	o.r.register(procedure, guardOwnerOnly, mode, o.gate(handler))
+	o.r.register(procedure, guardOwnerOnly, mode, handler)
 }
 
 // workerOwner is the account that registered this worker, as the Hub last
@@ -1733,8 +1723,8 @@ func (svc *Service) OwnerUsername(user userid.UserID) string {
 }
 
 // callerIsWorkerOwner reports whether the caller is the registered owner of
-// this Worker. ownerOnlyRegistrar.gate refuses every other caller with
-// workerOwnerDenial.
+// this Worker. accessRefusal refuses every other caller of a guardOwnerOnly
+// method with workerOwnerDenial.
 //
 // It is the ONLY authorization axis the Worker has, and that is by construction
 // rather than by simplification: a Worker is registered by exactly one user

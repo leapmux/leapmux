@@ -9,7 +9,6 @@ import (
 	"io"
 	"net"
 	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -31,7 +30,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 	"github.com/leapmux/leapmux/internal/worker/controlipc/controlipctest"
-	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/tunnel"
 )
 
@@ -53,6 +51,13 @@ func (l *scriptedListener) Close() error {
 func (l *scriptedListener) Addr() net.Addr {
 	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 12345}
 }
+
+// pipeStream is a tunnelStream made of one end of a net.Pipe. A pipe has no
+// half-close, so CloseWrite does nothing: a test that uses it must not wait
+// for a half-close to reach the other end.
+type pipeStream struct{ net.Conn }
+
+func (pipeStream) CloseWrite() error { return nil }
 
 func TestServeTunnelForward_AcceptErrorCancelsActiveConnections(t *testing.T) {
 	localClient, localServer := net.Pipe()
@@ -79,8 +84,8 @@ func TestServeTunnelForward_AcceptErrorCancelsActiveConnections(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- serveTunnelForward(t.Context(), ln, "127.0.0.1:9000", func(context.Context) (io.ReadWriteCloser, error) {
-			return remoteClient, nil
+		done <- serveTunnelForward(t.Context(), ln, "127.0.0.1:9000", func(context.Context) (tunnelStream, error) {
+			return pipeStream{remoteClient}, nil
 		}, nil)
 	}()
 
@@ -133,7 +138,7 @@ func TestServeTunnelForward_ConcurrentDialFailuresSynchronizeNotice(t *testing.T
 	var dialing atomic.Int32
 	allDialing := make(chan struct{})
 	var closeAllDialing sync.Once
-	dial := func(dialCtx context.Context) (io.ReadWriteCloser, error) {
+	dial := func(dialCtx context.Context) (tunnelStream, error) {
 		if dialing.Add(1) == numConns {
 			closeAllDialing.Do(func() { close(allDialing) })
 		}
@@ -274,7 +279,7 @@ func startTabTunnels(t *testing.T, hub *recordingHub, configure ...func(*control
 		r.LocalTunnels = h.local
 		r.SiblingTunnels = h.sibling
 	}}, configure...)...)
-	h.lists = subscribeTabTunnelLists(t, h.ipc.Events)
+	h.lists = controlipctest.TabTunnelLists(t, h.ipc.Events, tabTunnelUser)
 	return h
 }
 
@@ -285,55 +290,12 @@ func useOwnWorker(t *testing.T) {
 	t.Setenv(controlenv.WorkerIDVariable, tabTunnelWorkerID)
 }
 
-// subscribeTabTunnelLists returns a channel that receives the session list of
-// each TabTunnelsChanged event of tabTunnelUser. It returns after the bus
-// holds the subscriber.
-func subscribeTabTunnelLists(t *testing.T, bus *service.PrivateEventsBus) <-chan []*leapmuxv1.TabTunnelInfo {
-	t.Helper()
-	lists := make(chan []*leapmuxv1.TabTunnelInfo, 256)
-	registered := make(chan struct{})
-	ctx, cancel := context.WithCancel(context.Background())
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		_ = bus.SnapshotAndSubscribe(ctx, tabTunnelUser,
-			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
-				close(registered)
-				return nil
-			},
-			func(evt *leapmuxv1.WorkerPrivateEvent) error {
-				if changed := evt.GetTabTunnelsChanged(); changed != nil {
-					lists <- changed.GetSessions()
-				}
-				return nil
-			})
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-done
-	})
-	awaitTunnelTest(t, registered, "the bus subscriber")
-	return lists
-}
-
-// awaitTunnelTest waits for ch, and fails the test with what at the deadline.
-func awaitTunnelTest[T any](t *testing.T, ch <-chan T, what string) T {
-	t.Helper()
-	select {
-	case v := <-ch:
-		return v
-	case <-testutil.DeadlineContext(t).Done():
-		require.FailNow(t, "timed out waiting for "+what)
-		panic("unreachable")
-	}
-}
-
 // awaitSession waits for the event that states one open session, and returns
 // its id.
 func (h *tabTunnels) awaitSession(t *testing.T) string {
 	t.Helper()
 	for {
-		if list := awaitTunnelTest(t, h.lists, "the list with the session"); len(list) == 1 {
+		if list := testutil.Receive(t, h.lists, "the list with the session"); len(list) == 1 {
 			return list[0].GetSessionId()
 		}
 	}
@@ -342,7 +304,7 @@ func (h *tabTunnels) awaitSession(t *testing.T) string {
 // awaitNoSession waits for the event that states no open session.
 func (h *tabTunnels) awaitNoSession(t *testing.T) {
 	t.Helper()
-	for len(awaitTunnelTest(t, h.lists, "the empty session list")) > 0 {
+	for len(testutil.Receive(t, h.lists, "the empty session list")) > 0 {
 	}
 }
 
@@ -398,34 +360,26 @@ func (b *watchedBuffer) awaitMatch(t *testing.T, pattern *regexp.Regexp) string 
 type runningControl struct {
 	// cancel ends the command as Ctrl-C does.
 	cancel context.CancelFunc
+	// stdout is complete only after code received the exit status.
+	stdout *bytes.Buffer
 	stderr *watchedBuffer
-	done   chan cliOutcome
+	code   <-chan int
 }
 
 // startControl runs `leapmux <args...> --json` with stdin as its input. The
 // run ends before the test does.
 func startControl(t *testing.T, stdin io.Reader, args ...string) *runningControl {
 	t.Helper()
-	ctx, cancel := context.WithCancel(context.Background())
-	r := &runningControl{cancel: cancel, stderr: newWatchedBuffer(), done: make(chan cliOutcome, 1)}
-	finished := make(chan struct{})
-	go func() {
-		defer close(finished)
-		var out bytes.Buffer
-		code := cli.Execute(ctx, leapmuxRoot(NewCommand()), append(args, "--json"), stdin, &out, r.stderr)
-		r.done <- cliOutcome{Stdout: out.String(), Stderr: r.stderr.String(), Code: code}
-	}()
-	t.Cleanup(func() {
-		cancel()
-		<-finished
-	})
+	r := &runningControl{stdout: &bytes.Buffer{}, stderr: newWatchedBuffer()}
+	r.cancel, r.code = executeLive(t, stdin, r.stdout, r.stderr, append(args, "--json")...)
 	return r
 }
 
 // wait returns the outcome of the command when it ended.
 func (r *runningControl) wait(t *testing.T) cliOutcome {
 	t.Helper()
-	return awaitTunnelTest(t, r.done, "the command to end")
+	code := testutil.Receive(t, r.code, "the command to end")
+	return cliOutcome{Stdout: r.stdout.String(), Stderr: r.stderr.String(), Code: code}
 }
 
 // forwardingAddress matches the notice of `tunnel forward` and captures the
@@ -452,11 +406,9 @@ func (endlessStdin) Read(p []byte) (int, error) {
 func echoHostPort(t *testing.T) (addr, host string, port uint32) {
 	t.Helper()
 	addr = testutil.StartEchoServer(t)
-	host, portText, err := net.SplitHostPort(addr)
-	require.NoError(t, err)
-	parsed, err := strconv.ParseUint(portText, 10, 16)
-	require.NoError(t, err)
-	return addr, host, uint32(parsed)
+	host, port = testutil.ParseAddr(addr)
+	require.NotZero(t, port, "ParseAddr gives port 0 for an address that it cannot parse: %s", addr)
+	return addr, host, port
 }
 
 // echoOnTarget makes a pipe target answer each byte, and close its write side
@@ -758,6 +710,37 @@ func TestTunnelConnect_InsideATabReportsAClosedSocket(t *testing.T) {
 	assert.Contains(t, f.Message, "the control socket of this tab closed")
 }
 
+// A stop of the tab's Worker ends a session to that Worker before the socket
+// closes, and the command reports the stop.
+func TestTunnelForward_InsideATabReportsAStoppingWorker(t *testing.T) {
+	h := startTabTunnels(t, &recordingHub{})
+	useOwnWorker(t)
+	run := startControl(t, strings.NewReader(""), "tunnel", "forward", "0:127.0.0.1:22")
+	run.stderr.awaitMatch(t, forwardingAddress)
+
+	h.ipc.StopWorker()
+
+	f := run.wait(t).requireFailure(t, cli.CodeUnavailable)
+	assert.Equal(t, "the LeapMux worker of this tab is stopping", f.Message)
+}
+
+// A stop of the tab's Worker also closes its channel to the sibling. The
+// sibling can still be online, so the command must report the stop, and never
+// an offline sibling.
+func TestTunnelConnect_InsideATabReportsAStoppingWorker(t *testing.T) {
+	siblingID := fullTestID("worker-B")
+	h := startTabTunnels(t, &recordingHub{workers: workerRows(siblingID)})
+	run := startControl(t, openStdin(t), "tunnel", "connect", "10.0.0.5:5432", "--worker", siblingID)
+	session := h.sibling.NextSession(t)
+	session.NextTarget(t)
+
+	h.ipc.StopWorker()
+	session.Lose()
+
+	f := run.wait(t).requireFailure(t, cli.CodeUnavailable)
+	assert.Equal(t, "the LeapMux worker of this tab is stopping", f.Message)
+}
+
 func TestTunnelConnect_InsideATabKeepsTheWorkersRefusal(t *testing.T) {
 	h := startTabTunnels(t, &recordingHub{})
 	useOwnWorker(t)
@@ -784,8 +767,50 @@ func TestTunnelForward_HubPathStopsWhenTheChannelCloses(t *testing.T) {
 	assert.Contains(t, f.Message, "the tunnel session to worker")
 }
 
-// openHarnessChannel opens an E2EE channel through a hubChannelHarness.
-func openHarnessChannel(t *testing.T, harness *hubChannelHarness, workerID string) *tunnel.Channel {
+// The Worker must receive the host and the port of the argument unchanged, and
+// a bracketed IPv6 literal without its brackets.
+func TestTunnelConnect_HubPathDialsTheTarget(t *testing.T) {
+	workerID := fullTestID("worker-A")
+	harness := startHubChannelHarness(t, &recordingHub{workers: workerRows(workerID)},
+		&systemInfoDispatcher{info: sampleWorkerSystemInfo()})
+
+	for _, target := range []string{"10.0.0.5:5432", "[fd00::5]:8080"} {
+		f := runControl(t, "tunnel", "connect", target, "--worker", workerID, "--hub", harness.url).Failure(t)
+		assert.Contains(t, f.Message, harnessTunnelRefusal, "the refusal of the Worker reaches the user for %s", target)
+	}
+
+	assert.Equal(t, []harnessTunnelDial{
+		{Addr: "10.0.0.5", Port: 5432},
+		{Addr: "fd00::5", Port: 8080},
+	}, harness.tunnelDials())
+}
+
+// Each accepted connection must reach the Worker as a dial of the target of the
+// spec, never of the local port.
+func TestTunnelForward_HubPathDialsTheTarget(t *testing.T) {
+	workerID := fullTestID("worker-A")
+	harness := startHubChannelHarness(t, &recordingHub{workers: workerRows(workerID)},
+		&systemInfoDispatcher{info: sampleWorkerSystemInfo()})
+	run := startControl(t, strings.NewReader(""), "tunnel", "forward", "0:db.internal:6543", "--worker", workerID, "--hub", harness.url)
+	listenAddr := run.stderr.awaitMatch(t, forwardingAddress)
+
+	conn, err := net.Dial("tcp", listenAddr)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = conn.Close() })
+
+	// The command prints the notice after the Worker refused the dial, and the
+	// harness records a dial before it refuses it.
+	notice := run.stderr.awaitMatch(t, regexp.MustCompile(`(tunnel dial db\.internal:6543 failed: .*)`))
+	assert.Contains(t, notice, harnessTunnelRefusal)
+	assert.Equal(t, []harnessTunnelDial{{Addr: "db.internal", Port: 6543}}, harness.tunnelDials())
+
+	run.cancel()
+	assert.Equal(t, cli.ExitOK, run.wait(t).Code, "a refused dial does not end the forward")
+}
+
+// openHarnessChannel opens an E2EE channel through a hubChannelHarness. It
+// returns the client that opened the channel also.
+func openHarnessChannel(t *testing.T, harness *hubChannelHarness, workerID string) (*control.HubClient, *tunnel.Channel) {
 	t.Helper()
 	client, err := control.NewClientForHub(harness.url)
 	require.NoError(t, err)
@@ -793,25 +818,25 @@ func openHarnessChannel(t *testing.T, harness *hubChannelHarness, workerID strin
 	ch, err := client.OpenE2EEChannel(ctx, context.Background(), workerID)
 	require.NoError(t, err)
 	t.Cleanup(ch.Close)
-	return ch
+	return client, ch
 }
 
 func TestHubTunnelSession_RunsItsKeepFreshFunction(t *testing.T) {
 	workerID := fullTestID("worker-A")
 	harness := startHubChannelHarness(t, &recordingHub{workers: workerRows(workerID)},
 		&systemInfoDispatcher{info: sampleWorkerSystemInfo()})
-	ch := openHarnessChannel(t, harness, workerID)
+	hub, ch := openHarnessChannel(t, harness, workerID)
 
 	var calls atomic.Int32
 	started, ended := make(chan struct{}), make(chan struct{})
-	session := newHubTunnelSession(ch, workerID, "127.0.0.1", 22, func(ctx context.Context) error {
+	session := newHubTunnelSession(hub, ch, workerID, "127.0.0.1", 22, func(ctx context.Context) error {
 		calls.Add(1)
 		close(started)
 		<-ctx.Done()
 		close(ended)
 		return nil
 	})
-	awaitTunnelTest(t, started, "the keep-fresh function")
+	testutil.Receive(t, started, "the keep-fresh function")
 	select {
 	case <-session.Done():
 		require.FailNow(t, "the session ended while its channel is open")
@@ -820,8 +845,8 @@ func TestHubTunnelSession_RunsItsKeepFreshFunction(t *testing.T) {
 
 	session.Close()
 
-	awaitTunnelTest(t, ended, "the end of the keep-fresh context")
-	awaitTunnelTest(t, session.Done(), "the session to end")
+	testutil.Receive(t, ended, "the end of the keep-fresh context")
+	testutil.Receive(t, session.Done(), "the session to end")
 	assert.Equal(t, int32(1), calls.Load())
 	assert.True(t, ch.Closed(), "Close closes the channel")
 }
@@ -834,25 +859,51 @@ func TestHubTunnelSession_EndsWithTheCredentialError(t *testing.T) {
 	workerID := fullTestID("worker-A")
 	harness := startHubChannelHarness(t, &recordingHub{workers: workerRows(workerID)},
 		&systemInfoDispatcher{info: sampleWorkerSystemInfo()})
-	ch := openHarnessChannel(t, harness, workerID)
+	hub, ch := openHarnessChannel(t, harness, workerID)
 
-	session := newHubTunnelSession(ch, workerID, "127.0.0.1", 22, func(context.Context) error {
+	session := newHubTunnelSession(hub, ch, workerID, "127.0.0.1", 22, func(context.Context) error {
 		return control.ErrCredentialsNotSaved
 	})
 	t.Cleanup(session.Close)
 
-	awaitTunnelTest(t, session.Done(), "the session to end")
+	testutil.Receive(t, session.Done(), "the session to end")
 	assert.True(t, ch.Closed())
 	assert.ErrorIs(t, session.EndError(), control.ErrCredentialsNotSaved)
+	failure := cli.FromError(session.EndError())
+	assert.Equal(t, cli.CodeInternal, failure.Code, "a unary call reports an unsaved rotation with the same code")
+	assert.Equal(t, control.ErrCredentialsNotSaved.Error(), failure.Message)
+	assert.NotContains(t, strings.Join(failure.Hints, "\n"), "auth login",
+		"the credential is live, so a new login repairs nothing")
+}
+
+// A credential that the Hub revoked must read as a signed-out state with the
+// login hint, as it does on a unary call, and never as an internal error.
+func TestHubTunnelSession_ReportsARejectedCredentialAsNotLoggedIn(t *testing.T) {
+	workerID := fullTestID("worker-A")
+	harness := startHubChannelHarness(t, &recordingHub{workers: workerRows(workerID)},
+		&systemInfoDispatcher{info: sampleWorkerSystemInfo()})
+	hub, ch := openHarnessChannel(t, harness, workerID)
+
+	session := newHubTunnelSession(hub, ch, workerID, "127.0.0.1", 22, func(context.Context) error {
+		return control.ErrCredentialRejected
+	})
+	t.Cleanup(session.Close)
+
+	testutil.Receive(t, session.Done(), "the session to end")
+	assert.ErrorIs(t, session.EndError(), control.ErrCredentialRejected)
+	failure := cli.FromError(session.EndError())
+	assert.Equal(t, cli.CodeNotLoggedIn, failure.Code)
+	assert.Equal(t, control.ErrCredentialRejected.Error(), failure.Message)
+	assert.Contains(t, failure.Hints, `run "leapmux auth login --hub `+harness.url+`" to sign in again`)
 }
 
 func TestHubTunnelSession_EndsWithTheLostTarget(t *testing.T) {
 	workerID := fullTestID("worker-A")
 	harness := startHubChannelHarness(t, &recordingHub{workers: workerRows(workerID)},
 		&systemInfoDispatcher{info: sampleWorkerSystemInfo()})
-	ch := openHarnessChannel(t, harness, workerID)
+	hub, ch := openHarnessChannel(t, harness, workerID)
 
-	session := newHubTunnelSession(ch, workerID, "127.0.0.1", 22, func(ctx context.Context) error {
+	session := newHubTunnelSession(hub, ch, workerID, "127.0.0.1", 22, func(ctx context.Context) error {
 		<-ctx.Done()
 		return nil
 	})
@@ -860,7 +911,7 @@ func TestHubTunnelSession_EndsWithTheLostTarget(t *testing.T) {
 
 	harness.closeChannelSockets()
 
-	awaitTunnelTest(t, session.Done(), "the session to end")
+	testutil.Receive(t, session.Done(), "the session to end")
 	failure := cli.FromError(session.EndError())
 	assert.Equal(t, cli.CodeWorkerOffline, failure.Code)
 	assert.Contains(t, failure.Message, "the tunnel session to worker "+cli.ShortID(workerID)+" closed")
@@ -875,6 +926,7 @@ func TestTunnelSessionEndError(t *testing.T) {
 		{tunnelEndTargetLost, cli.CodeWorkerOffline, "the tunnel session to worker " + cli.ShortID("worker-0123456789") + " closed"},
 		{tunnelEndStopped, cli.CodeUnavailable, "the tunnel session was stopped from the LeapMux UI"},
 		{tunnelEndSocketClosed, cli.CodeUnavailable, "the control socket of this tab closed"},
+		{tunnelEndWorkerStopping, cli.CodeUnavailable, "the LeapMux worker of this tab is stopping"},
 	} {
 		failure := cli.FromError(tunnelSessionEndError(tc.end, "worker-0123456789"))
 		assert.Equal(t, tc.code, failure.Code, tc.message)

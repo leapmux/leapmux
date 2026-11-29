@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -13,6 +14,7 @@ import (
 	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/coder/websocket"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/channelwire"
@@ -65,12 +67,27 @@ type hubChannelHarness struct {
 	relays   map[string]*websocket.Conn
 	workers  map[string]*channel.Manager
 	channels map[string]*channel.Manager
+	// dials holds the target of each tunnel connection that a client asked the
+	// worker for, in order.
+	dials []harnessTunnelDial
 }
+
+// harnessTunnelDial is the target of one OpenTunnelConn request.
+type harnessTunnelDial struct {
+	Addr string
+	Port uint32
+}
+
+// harnessTunnelRefusal is the message of the refusal with which the worker of
+// the harness answers each OpenTunnelConn request. That worker dials no
+// target.
+const harnessTunnelRefusal = "the worker of the harness dials no target"
 
 // startHubChannelHarness starts the hub and the worker, seeds the credential
 // that a command needs to reach them, and clears every LEAPMUX_CONTROL_* value
 // that would select the local-IPC transport. A test passes the returned url as
-// --hub. disp answers the worker calls of harnessWorkerProcedures.
+// --hub. disp answers the worker calls of harnessWorkerProcedures. The harness
+// answers each tunnel dial itself (see refuseTunnelDial).
 func startHubChannelHarness(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatcher) *hubChannelHarness {
 	t.Helper()
 	return startHubChannelHarnessWithMode(t, hub, disp, false)
@@ -97,6 +114,7 @@ func startHubChannelHarnessWithMode(t *testing.T, hub *recordingHub, disp contro
 		hub: hub, key: key, keys: keys, dispatcher: harnessDispatcher(disp), ctx: t.Context(),
 		relays: map[string]*websocket.Conn{}, workers: map[string]*channel.Manager{}, channels: map[string]*channel.Manager{},
 	}
+	h.dispatcher.Handle(leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure, channel.Registration{}, h.refuseTunnelDial)
 	t.Cleanup(h.closeWorkers)
 
 	connectServer := connect.NewServer()
@@ -161,6 +179,30 @@ func harnessDispatcher(disp controlipc.LocalDispatcher) *channel.Dispatcher {
 // Noise handshake.
 func (h *hubChannelHarness) channelOpens() int {
 	return int(h.opens.Load())
+}
+
+// refuseTunnelDial records the target of an OpenTunnelConn request, and
+// refuses the request as a worker does when it cannot reach the target. The
+// record comes first, so a client that received the refusal finds its target
+// in tunnelDials.
+func (h *hubChannelHarness) refuseTunnelDial(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+	var open leapmuxv1.OpenTunnelConnRequest
+	if err := proto.Unmarshal(req.GetPayload(), &open); err != nil {
+		_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+		return
+	}
+	h.mu.Lock()
+	h.dials = append(h.dials, harnessTunnelDial{Addr: open.GetTargetAddr(), Port: open.GetTargetPort()})
+	h.mu.Unlock()
+	_ = w.SendError(int32(codes.Unavailable), harnessTunnelRefusal)
+}
+
+// tunnelDials returns the target of each tunnel dial that the worker received,
+// in order.
+func (h *hubChannelHarness) tunnelDials() []harnessTunnelDial {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return slices.Clone(h.dials)
 }
 
 // sendToClient relays one frame from the worker to the client's socket.

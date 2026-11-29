@@ -8,8 +8,8 @@ import { TunnelKeyApprovalExpiredError, TunnelKeyPinMissingError } from '~/api/w
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Dialog } from '~/components/common/Dialog'
 import { Spinner } from '~/components/common/Spinner'
-import { useAuth } from '~/context/AuthContext'
 import { useTunnel } from '~/context/TunnelContext'
+import { createTrustScopeGuard } from '~/hooks/createTrustScopeGuard'
 import { useDialogSubmit } from '~/hooks/useDialogSubmit'
 import { formatErrorMessage } from '~/lib/errors'
 import { isLoopbackAddress, isValidPort, normalizeBindAddr } from '~/lib/ipAddress'
@@ -39,7 +39,6 @@ type FormTrust
     | { kind: 'approved', approval: TunnelKeyApproval }
 
 export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
-  const auth = useAuth()
   const tunnelStore = useTunnel()
   const target = untrack(() => props.target)
   const scope = target.scope
@@ -62,10 +61,10 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
   const [submissionError, setSubmissionError] = createSignal<string | null>(null)
   const [mismatch, setMismatch] = createSignal<TunnelKeyMismatch | null>(null)
   const [verifying, setVerifying] = createSignal(false)
-  let disposed = false
+  const scopeGuard = createTrustScopeGuard()
   const reviewLifetime = new AbortController()
 
-  const identityIsLive = () => !disposed && auth.workerTrustScope() === scope && !scope.signal.aborted
+  const identityIsLive = () => scopeGuard.isLive(scope)
   const { submitting, formHandler } = useDialogSubmit({
     onError: (err) => {
       if (!identityIsLive())
@@ -78,10 +77,7 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
     },
   })
 
-  onCleanup(() => {
-    disposed = true
-    reviewLifetime.abort()
-  })
+  onCleanup(() => reviewLifetime.abort())
   createEffect(() => {
     if (!identityIsLive())
       props.onClose()
@@ -170,7 +166,7 @@ export const AddTunnelDialog: Component<AddTunnelDialogProps> = (props) => {
   }
 
   const handleSubmit = formHandler(isDisabled, async () => {
-    if (!identityIsLive() || !tunnelStore)
+    if (!identityIsLive())
       return
     const currentTrust = trust()
     if (currentTrust.kind === 'needsReview' || currentTrust.kind === 'needsFirstContact')

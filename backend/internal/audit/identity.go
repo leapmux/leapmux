@@ -160,7 +160,7 @@ var identityComparisonSites = map[string]string{
 	// because an unpopulated RegisteredBy and an unnamed caller are the same
 	// empty string.
 	//
-	// One entry: the owner gate (ownerOnlyRegistrar.gate) delegates the
+	// One entry: the owner gate (accessRefusal) delegates the
 	// comparison here for unary and streaming methods alike, and differs between
 	// them only in how it encodes the refusal, so this is the single place that
 	// makes the decision.

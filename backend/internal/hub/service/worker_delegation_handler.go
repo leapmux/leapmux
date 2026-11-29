@@ -16,9 +16,10 @@ import (
 
 // WorkerDelegationHandler exposes /worker/delegation-tokens/{mint,renew,revoke}.
 // Workers authenticate with their existing auth_token (Bearer) and ask
-// the hub to mint a short-lived delegation token for the user. The token
-// records its minting Worker, which controls revocation authority and
-// delegation Worker scope. Spawned agents present the bearer when
+// the hub to mint a delegation token for the user. The token expires at most
+// auth.DelegationTokenTTL after its mint, and one auth.DelegationTokenTTL
+// after each renewal. The token records its minting Worker, which controls
+// revocation authority and delegation Worker scope. Spawned agents present the bearer when
 // calling into the hub or another worker through the cross-worker path.
 //
 // Revocation is routed through the required credential lifecycle effects so
@@ -26,42 +27,42 @@ import (
 // A renewal goes through the same effects, which move the expiry of each
 // channel that the token opened.
 //
-// MintTabPropagationTimeout / MintTabPropagationStep govern the bounded
-// backoff used when the (user_id, tab_id, worker_id) row hasn't yet
-// appeared in workspace_tab_owned. Worker spawn-time minting can race
-// the SubmitOps batch that adds the tab; we retry the lookup until the
-// deadline before returning 403 so legitimate requests aren't rejected
-// on cold races.
+// TabPropagationTimeout and TabPropagationStep set the backoff of the tab
+// check that a mint and a renewal run. The check waits while the
+// (user_id, tab_id, worker_id) row is not yet in workspace_tab_owned: a mint
+// at spawn time can race the SubmitOps batch that adds the tab. The check
+// retries the lookup until the deadline before it answers 403, so a cold race
+// does not refuse a legitimate request.
 type WorkerDelegationHandler struct {
-	store                     store.Store
-	validator                 *auth.TokenValidator
-	lifecycle                 *auth.CredentialLifecycleEffects
-	MintTabPropagationTimeout time.Duration
-	MintTabPropagationStep    time.Duration
+	store                 store.Store
+	validator             *auth.TokenValidator
+	lifecycle             *auth.CredentialLifecycleEffects
+	TabPropagationTimeout time.Duration
+	TabPropagationStep    time.Duration
 }
 
-// DefaultMintTabPropagationTimeout caps how long handleMint and handleRenew
+// DefaultTabPropagationTimeout caps how long handleMint and handleRenew
 // will wait for a freshly-added tab to become visible before giving up. Two
 // seconds is enough cushion for the tab's SubmitOps commit + replication
 // on every supported store backend, and short enough that a genuinely
 // missing tab still surfaces a 403 quickly.
-const DefaultMintTabPropagationTimeout = 2 * time.Second
+const DefaultTabPropagationTimeout = 2 * time.Second
 
-// DefaultMintTabPropagationStep is the polling interval between tab
+// DefaultTabPropagationStep is the polling interval between tab
 // lookups. Tight enough that the typical race resolves within a few
 // hops, wide enough that hot-loop polling doesn't pummel the store.
-const DefaultMintTabPropagationStep = 50 * time.Millisecond
+const DefaultTabPropagationStep = 50 * time.Millisecond
 
 func NewWorkerDelegationHandler(st store.Store, v *auth.TokenValidator, lifecycle *auth.CredentialLifecycleEffects) *WorkerDelegationHandler {
 	if lifecycle == nil {
 		panic("worker delegation handler requires credential lifecycle effects")
 	}
 	return &WorkerDelegationHandler{
-		store:                     st,
-		validator:                 v,
-		lifecycle:                 lifecycle,
-		MintTabPropagationTimeout: DefaultMintTabPropagationTimeout,
-		MintTabPropagationStep:    DefaultMintTabPropagationStep,
+		store:                 st,
+		validator:             v,
+		lifecycle:             lifecycle,
+		TabPropagationTimeout: DefaultTabPropagationTimeout,
+		TabPropagationStep:    DefaultTabPropagationStep,
 	}
 }
 
@@ -86,17 +87,9 @@ type mintResponse struct {
 }
 
 func (h *WorkerDelegationHandler) handleMint(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	worker, ok := h.authenticateWorker(w, r)
-	if !ok {
-		return
-	}
 	var req mintRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
+	worker, ok := h.authenticatedPost(w, r, &req)
+	if !ok {
 		return
 	}
 	if req.UserID == "" || req.IssuedForTabID == "" {
@@ -129,7 +122,7 @@ func (h *WorkerDelegationHandler) handleMint(w http.ResponseWriter, r *http.Requ
 	//
 	// Runs BEFORE the ownership poll below, and the order is load-bearing rather
 	// than tidy. The poll binds the CALLER-supplied user_id and waits up to
-	// DefaultMintTabPropagationTimeout, so a request naming a foreign user_id --
+	// DefaultTabPropagationTimeout, so a request that states a foreign user_id --
 	// which can never match -- used to pin a hub goroutine and a stream of point
 	// lookups for the full timeout before this O(1) comparison refused it.
 	// Anything holding a worker auth_token could repeat that cheaply. Both
@@ -202,35 +195,16 @@ type revokeRequest struct {
 }
 
 func (h *WorkerDelegationHandler) handleRevoke(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	worker, ok := h.authenticateWorker(w, r)
-	if !ok {
-		return
-	}
 	var req revokeRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
+	worker, ok := h.authenticatedPost(w, r, &req)
+	if !ok {
 		return
 	}
 	if req.TokenID == "" {
 		http.Error(w, "token_id is required", http.StatusBadRequest)
 		return
 	}
-	row, err := h.store.DelegationTokens().GetByID(r.Context(), req.TokenID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			http.Error(w, "token not found", http.StatusNotFound)
-		} else {
-			slog.Error("worker delegation: token lookup failed", "token_id", req.TokenID, "error", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-		}
-		return
-	}
-	if row.WorkerID != worker.ID {
-		http.Error(w, "token not minted by calling worker", http.StatusForbidden)
+	if _, ok := h.loadMintedToken(w, r, worker, req.TokenID); !ok {
 		return
 	}
 	if _, err := h.store.DelegationTokens().Revoke(r.Context(), req.TokenID); err != nil {
@@ -259,39 +233,24 @@ type renewResponse struct {
 // token opened, so a channel outlives the first lifetime of its token.
 //
 // The request cannot choose the expiry. Only the worker that minted a token
-// renews it, and only while it hosts a tab of the token's user. A revoked or an
-// expired token never becomes valid again: the store refuses it, and the
-// handler then leaves the lifecycle effects alone.
+// renews it, and only while it hosts a tab of the token's user. A token that
+// the bearer validator refuses never becomes valid again: the store refuses to
+// renew a revoked or an expired token, a token of a deleted user, and a token
+// that a privilege reduction left behind its user's auth generation. The
+// handler then answers 409 and leaves the lifecycle effects alone, and the
+// worker mints a new token.
 func (h *WorkerDelegationHandler) handleRenew(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
-	}
-	worker, ok := h.authenticateWorker(w, r)
-	if !ok {
-		return
-	}
 	var req renewRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		http.Error(w, "bad json", http.StatusBadRequest)
+	worker, ok := h.authenticatedPost(w, r, &req)
+	if !ok {
 		return
 	}
 	if req.TokenID == "" || req.IssuedForTabID == "" {
 		http.Error(w, "token_id, issued_for_tab_id are required", http.StatusBadRequest)
 		return
 	}
-	row, err := h.store.DelegationTokens().GetByID(r.Context(), req.TokenID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			http.Error(w, "token not found", http.StatusNotFound)
-		} else {
-			slog.Error("worker delegation: token lookup failed", "token_id", req.TokenID, "error", err)
-			http.Error(w, "internal error", http.StatusInternalServerError)
-		}
-		return
-	}
-	if row.WorkerID != worker.ID {
-		http.Error(w, "token not minted by calling worker", http.StatusForbidden)
+	row, ok := h.loadMintedToken(w, r, worker, req.TokenID)
+	if !ok {
 		return
 	}
 	// The tab check binds the user of the token's row, never a user that the
@@ -350,13 +309,13 @@ func (h *WorkerDelegationHandler) handleRenew(w http.ResponseWriter, r *http.Req
 // FOREIGN tenant's row -- and this is the check that decides whether the
 // calling worker may mint or renew a bearer for the tab.
 func (h *WorkerDelegationHandler) waitForTabOwnership(ctx context.Context, userID userid.UserID, tabID, workerID string) (bool, error) {
-	timeout := h.MintTabPropagationTimeout
+	timeout := h.TabPropagationTimeout
 	if timeout <= 0 {
-		timeout = DefaultMintTabPropagationTimeout
+		timeout = DefaultTabPropagationTimeout
 	}
-	step := h.MintTabPropagationStep
+	step := h.TabPropagationStep
 	if step <= 0 {
-		step = DefaultMintTabPropagationStep
+		step = DefaultTabPropagationStep
 	}
 	params := store.GetOwnedTabParams{UserID: userID, TabID: tabID}
 	deadline := time.Now().Add(timeout)
@@ -400,6 +359,50 @@ func (h *WorkerDelegationHandler) waitForTabOwnership(ctx context.Context, userI
 			sleep = maxSleep
 		}
 	}
+}
+
+// authenticatedPost runs the steps that every delegation route takes first:
+// it refuses a method other than POST, resolves the calling worker through
+// authenticateWorker, and decodes the JSON body into dst. It reports whether
+// the request passed all three. On failure it has already answered: 405 for
+// the method, the answer of authenticateWorker, or 400 for a body that is not
+// JSON.
+func (h *WorkerDelegationHandler) authenticatedPost(w http.ResponseWriter, r *http.Request, dst any) (*store.Worker, bool) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return nil, false
+	}
+	worker, ok := h.authenticateWorker(w, r)
+	if !ok {
+		return nil, false
+	}
+	if err := json.NewDecoder(r.Body).Decode(dst); err != nil {
+		http.Error(w, "bad json", http.StatusBadRequest)
+		return nil, false
+	}
+	return worker, true
+}
+
+// loadMintedToken reads the delegation token tokenID, and reports whether the
+// calling worker minted it. On failure it has already answered: 404 for an
+// unknown token, 500 for a store failure, or 403 for a token that another
+// worker minted.
+func (h *WorkerDelegationHandler) loadMintedToken(w http.ResponseWriter, r *http.Request, worker *store.Worker, tokenID string) (*store.DelegationToken, bool) {
+	row, err := h.store.DelegationTokens().GetByID(r.Context(), tokenID)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			http.Error(w, "token not found", http.StatusNotFound)
+		} else {
+			slog.Error("worker delegation: token lookup failed", "token_id", tokenID, "error", err)
+			http.Error(w, "internal error", http.StatusInternalServerError)
+		}
+		return nil, false
+	}
+	if row.WorkerID != worker.ID {
+		http.Error(w, "token not minted by calling worker", http.StatusForbidden)
+		return nil, false
+	}
+	return row, true
 }
 
 // authenticateWorker resolves the Bearer-encoded worker auth_token to a

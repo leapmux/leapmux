@@ -122,7 +122,7 @@ func withHubVersion(ctx context.Context, p control.Peer, err error) error {
 		return withHubHintForPeer(p, err)
 	}
 	var ipcError *codedRPCError
-	if ipc, ok := p.(*control.WorkerIPCClient); ok && errors.As(err, &ipcError) && ipcError.Code == "rpc_failed" {
+	if ipc, ok := p.(*control.WorkerIPCClient); ok && errors.As(err, &ipcError) && ipcError.Code == stageRPCFailed {
 		return (workerCall{ipc: ipc}).withVersion(ctx, "", err)
 	}
 	return withPeerVersion(ctx, err, "Hub", func(ctx context.Context) string {

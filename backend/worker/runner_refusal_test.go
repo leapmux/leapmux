@@ -299,7 +299,10 @@ func goroutinesRunning(frame string) bool {
 // returned, because Drained tells the launcher that a LIVE shutdown finished, and
 // Run already tore down the database that the shutdown reads. The delegation
 // janitor and the clock-jump detector read no database, so Run only cancels them,
-// and they end shortly after it returns.
+// and they end shortly after it returns. Run only cancels the delegation renewer
+// too, although the renewer reads the database through LiveTab: a read after the
+// teardown fails in liveTabForMint, which then answers that the Worker hosts no
+// tab, and renewSlot logs a failed renewal only while its context is live.
 //
 // Not parallel: it reads the stacks of every goroutine in the process, so a
 // parallel test's loops would read as this Run's.

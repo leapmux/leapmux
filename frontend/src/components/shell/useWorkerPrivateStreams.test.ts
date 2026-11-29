@@ -1038,6 +1038,37 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
   })
 
   it.each([
+    // a1 is an agent tab, so a terminal destination with its id is not a1.
+    ['a tab of another type', 'a1', TabType.TERMINAL],
+    // a2 lives on w2, so a w1 event cannot mean it.
+    ['a tab on another worker', 'a2', TabType.AGENT],
+  ])('opens nothing for a destination that states %s', async (_name, tabId, tabType) => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountTwoWorkers()
+        await flush()
+        s.streamOf('w1').onUserNotification({
+          id: 'notice',
+          title: 'Build ready',
+          body: '',
+          sourceTabId: '',
+          destination: create(NotificationDestinationSchema, {
+            target: {
+              case: 'tab',
+              value: { tabId, tabType },
+            },
+          }),
+        })
+        const content = showUserNotification.mock.calls[0]?.[0] as UserNotificationContent | undefined
+        expect(content?.destination?.label).toBe('Open tab')
+        content?.destination?.open()
+        expect(s.revealTab).not.toHaveBeenCalled()
+      }
+      finally { dispose() }
+    })
+  })
+
+  it.each([
     ['no source', ''],
     ['a source this client does not know', 'unknown'],
     // a2 lives on w2, so a w1 event cannot mean it: a FILE id is unique only

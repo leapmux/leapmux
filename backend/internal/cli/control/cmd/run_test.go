@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"io"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/require"
@@ -62,6 +64,40 @@ func runTree(t *testing.T, tree *cobra.Command, stdin string, args ...string) cl
 	var out, errOut bytes.Buffer
 	code := cli.Execute(context.Background(), leapmuxRoot(tree), args, strings.NewReader(stdin), &out, &errOut)
 	return cliOutcome{Stdout: out.String(), Stderr: errOut.String(), Code: code}
+}
+
+// liveStopLimit limits the wait of the cleanup of executeLive for its command
+// to stop.
+const liveStopLimit = 30 * time.Second
+
+// executeLive runs `leapmux <args...>` through cli.Execute on its own
+// goroutine, for a test that acts while the command runs. It returns a cancel
+// that stops the command as Ctrl-C does, and a channel that receives the exit
+// status when the command ends. The command writes stdout and stderr until
+// then.
+//
+// The cleanup cancels the command and waits for it to stop. A command that
+// does not stop within liveStopLimit fails the test, and does not hang the
+// package until its timeout.
+func executeLive(t *testing.T, stdin io.Reader, stdout, stderr io.Writer, args ...string) (context.CancelFunc, <-chan int) {
+	t.Helper()
+	root := NewCommand()
+	ctx, cancel := context.WithCancel(context.Background())
+	exit := make(chan int, 1)
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		exit <- cli.Execute(ctx, root, args, stdin, stdout, stderr)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		select {
+		case <-finished:
+		case <-time.After(liveStopLimit):
+			t.Errorf("the command %q did not stop within %s of its cancel", args, liveStopLimit)
+		}
+	})
+	return cancel, exit
 }
 
 // leapmuxRoot returns tree when it is already the "leapmux" root, and

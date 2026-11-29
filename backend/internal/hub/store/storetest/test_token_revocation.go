@@ -224,6 +224,60 @@ func (s *Suite) testTokenRevocation(t *testing.T) {
 		assert.True(t, expires.Equal(row.ExpiresAt), "a renewal of another id must leave this token alone: got %s, want %s", row.ExpiresAt, expires)
 	})
 
+	t.Run("renew refuses a delegation token behind its user's auth generation", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "user") // seeded email_verified = true
+		now := time.Now().UTC().Truncate(time.Second)
+		expires := now.Add(10 * time.Minute)
+		tokenID := seedDelegationTokenExpiringAt(t, st, user.ID, expires)
+
+		// An un-verify is a privilege reduction: it bumps users.auth_generation
+		// and revokes no delegation_tokens row, so only the generation tells that
+		// the token is dead.
+		require.NoError(t, st.Users().UpdateEmailVerified(ctx, store.UpdateUserEmailVerifiedParams{ID: user.ID, EmailVerified: false}))
+		fenced, err := st.Users().GetByID(ctx, user.ID)
+		require.NoError(t, err)
+		require.Greater(t, fenced.AuthGeneration, user.AuthGeneration, "the un-verify must fence the user")
+
+		n, err := st.DelegationTokens().Renew(ctx, store.RenewDelegationTokenParams{ID: tokenID, ExpiresAt: now.Add(time.Hour), Now: now})
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), n)
+
+		row, err := st.DelegationTokens().GetByID(ctx, tokenID)
+		require.NoError(t, err)
+		assert.True(t, expires.Equal(row.ExpiresAt), "a refused renewal must keep the expiry: got %s, want %s", row.ExpiresAt, expires)
+		assert.Nil(t, row.RevokedAt, "the fence revokes no row, so the generation alone must refuse the renewal")
+
+		// A token that the store creates after the fence copies the current
+		// generation and renews, which proves that the refusal above came from the
+		// generation and not from an unrelated mismatch.
+		current := seedDelegationTokenExpiringAt(t, st, user.ID, expires)
+		n, err = st.DelegationTokens().Renew(ctx, store.RenewDelegationTokenParams{ID: current, ExpiresAt: now.Add(time.Hour), Now: now})
+		require.NoError(t, err)
+		assert.Equal(t, int64(1), n)
+	})
+
+	t.Run("renew refuses a delegation token of a deleted user", func(t *testing.T) {
+		st := s.NewStore(t)
+		user := SeedUser(t, st, "user")
+		now := time.Now().UTC().Truncate(time.Second)
+		expires := now.Add(10 * time.Minute)
+		tokenID := seedDelegationTokenExpiringAt(t, st, user.ID, expires)
+
+		// A soft delete revokes no delegation_tokens row, and the validator
+		// refuses a bearer of a deleted user, so the renewal must refuse it too.
+		require.NoError(t, st.Users().Delete(ctx, user.ID))
+
+		n, err := st.DelegationTokens().Renew(ctx, store.RenewDelegationTokenParams{ID: tokenID, ExpiresAt: now.Add(time.Hour), Now: now})
+		require.NoError(t, err)
+		assert.Equal(t, int64(0), n)
+
+		row, err := st.DelegationTokens().GetByID(ctx, tokenID)
+		require.NoError(t, err)
+		assert.True(t, expires.Equal(row.ExpiresAt), "a refused renewal must keep the expiry: got %s, want %s", row.ExpiresAt, expires)
+		assert.Nil(t, row.RevokedAt, "the soft delete revokes no row, so the deleted user alone must refuse the renewal")
+	})
+
 	t.Run("idempotent re-revoke creates no extra event", func(t *testing.T) {
 		st := s.NewStore(t)
 		user := SeedUser(t, st, "user")

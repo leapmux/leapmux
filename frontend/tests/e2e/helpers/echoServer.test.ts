@@ -1,7 +1,9 @@
+import type { AddressInfo } from 'node:net'
 import type { EchoServer } from './echoServer'
 import { createServer } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { connectionResult, echoThroughPort, openEchoConnection, pickFreePort, startEchoServer } from './echoServer'
+import { connectionResult, echoThroughPort, openEchoConnection, startEchoServer } from './echoServer'
+import { findFreePort } from './server'
 
 // Each test stops what it started here, also when an assertion failed first.
 const cleanups: Array<() => Promise<void>> = []
@@ -15,6 +17,24 @@ async function startedEchoServer(): Promise<EchoServer> {
   const echo = await startEchoServer()
   cleanups.push(echo.stop)
   return echo
+}
+
+/**
+ * Start a loopback server that reads the first chunk of each connection and
+ * then ends the connection cleanly, without an echo. A tunnel whose remote
+ * stream ends before the echo looks like this to its local client.
+ */
+async function startedSilentServer(): Promise<number> {
+  const server = createServer((socket) => {
+    socket.on('error', () => socket.destroy())
+    socket.once('data', () => socket.end())
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => resolve())
+  })
+  cleanups.push(() => new Promise(resolve => server.close(() => resolve())))
+  return (server.address() as AddressInfo).port
 }
 
 describe('startEchoServer', () => {
@@ -113,38 +133,29 @@ describe('openEchoConnection', () => {
   })
 
   it('rejects when nothing listens on the port', async () => {
-    const port = await pickFreePort()
+    const port = await findFreePort('127.0.0.1')
 
     await expect(openEchoConnection(port, 'NOBODY')).rejects.toMatchObject({ code: 'ECONNREFUSED' })
   })
-})
 
-describe('pickFreePort', () => {
-  it('returns a port that a server can bind', async () => {
-    const port = await pickFreePort()
+  it('rejects when the peer ends the connection before the echo', async () => {
+    const port = await startedSilentServer()
 
-    expect(port).toBeGreaterThan(0)
-    const server = createServer()
-    cleanups.push(() => new Promise(resolve => server.close(() => resolve())))
-    await new Promise<void>((resolve, reject) => {
-      server.once('error', reject)
-      server.listen(port, '127.0.0.1', () => resolve())
-    })
-    expect(await connectionResult(port)).toBe('connected')
-  })
-
-  it('returns a port that nothing listens on', async () => {
-    const port = await pickFreePort()
-
-    expect(await connectionResult(port)).toBe('ECONNREFUSED')
+    await expect(openEchoConnection(port, 'NEVER_ECHOED')).rejects.toThrow(/closed the connection before the echo/)
   })
 })
 
 describe('echoThroughPort', () => {
   it('rejects when nothing listens on the port', async () => {
-    const port = await pickFreePort()
+    const port = await findFreePort('127.0.0.1')
 
     await expect(echoThroughPort(port, 'NOBODY')).rejects.toMatchObject({ code: 'ECONNREFUSED' })
+  })
+
+  it('rejects when the peer ends the connection before the echo', async () => {
+    const port = await startedSilentServer()
+
+    await expect(echoThroughPort(port, 'NEVER_ECHOED')).rejects.toThrow(/closed the connection before the echo/)
   })
 })
 
@@ -158,7 +169,7 @@ describe('connectionResult', () => {
   // Both tunnel specs prove the end of a tunnel with this value, so it must
   // differ from the result for a port that still listens.
   it('reports the code of a refused connection', async () => {
-    const port = await pickFreePort()
+    const port = await findFreePort('127.0.0.1')
 
     expect(await connectionResult(port)).toBe('ECONNREFUSED')
   })

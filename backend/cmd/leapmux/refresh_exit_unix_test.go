@@ -3,7 +3,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -18,6 +17,7 @@ import (
 
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/locallisten/locallistentest"
 )
@@ -81,7 +81,9 @@ func TestControlCommandSavesARotationBeforeAHangUpEndsIt(t *testing.T) {
 
 	cmd := exec.Command(os.Args[0], "workspace", "list", "--hub", hub.URL)
 	cmd.Env = append(os.Environ(), runMainEnv+"=1")
-	var stdout, stderr bytes.Buffer
+	// The copy goroutines of exec write these until Wait returns, and a
+	// timeout branch below reads them before that, so each needs a lock.
+	var stdout, stderr testutil.LogBuffer
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	require.NoError(t, cmd.Start())
 	exited := make(chan error, 1)

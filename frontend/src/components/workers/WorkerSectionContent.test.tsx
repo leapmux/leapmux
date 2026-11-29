@@ -1,6 +1,5 @@
 import type { TabTunnelActions } from './tabTunnelActions'
 import type { TunnelInfo } from '~/api/platformBridge'
-/// <reference types="vitest/globals" />
 import type { TunnelKeyApproval } from '~/api/workerRpc'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
@@ -17,13 +16,13 @@ import { actionSlot, actionSlotResting } from '~/components/tree/sidebarActions.
 import * as listStyles from '~/components/workspace/workspaceList.css'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createTunnelStore } from '~/stores/tunnel.store'
 import { clippedText } from '~/styles/shared.css'
 import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting } from '~/test-support/clipStub'
 import { classSelector } from '~/test-support/composedClass'
+import { makeTabTunnel } from '~/test-support/tabTunnels'
 import { testTunnelKeyApproval as approve } from '~/test-support/workerTrust'
 import { WorkerKeyPinMissingError } from './verifyWorkerKey'
 import { WorkerSectionContent } from './WorkerSectionContent'
@@ -99,17 +98,32 @@ const defaultWorkerInfo: WorkerInfo = {
   updatedAt: Date.now(),
 }
 
+/** The tab tunnel actions of a shell where no process in a tab holds a tunnel. */
+const NO_TAB_TUNNELS: TabTunnelActions = {
+  sessionsForTarget: () => [],
+  label: () => '',
+  stop: () => Promise.resolve(),
+}
+
 function renderSection(opts?: {
   workers?: Worker[]
   tunnels?: TunnelInfo[]
   store?: TunnelStore
   remove?: TunnelStore['remove']
   removeAllForWorker?: TunnelStore['removeAllForWorker']
-  /** The tab tunnel actions. The section mounts without their provider when absent. */
+  /** The tab tunnel actions. `NO_TAB_TUNNELS` when absent. */
   tabTunnels?: TabTunnelActions
-  /** Mount without the desktop tunnel provider, as the browser does. */
+  /**
+   * Mount the section as the shell does in the browser. The shell mounts the
+   * desktop tunnel provider there too, but no desktop bridge exists, and so
+   * nothing refreshes the store and it lists no tunnel.
+   */
   browser?: boolean
 }) {
+  if (opts?.browser && (opts.tunnels || opts.store || opts.remove || opts.removeAllForWorker))
+    throw new Error('renderSection: the browser has no desktop tunnels to set')
+  if (opts?.browser)
+    vi.mocked(isTunnelAvailable).mockReturnValue(false)
   const workers = opts?.workers ?? [
     makeWorker('w1'),
   ]
@@ -135,21 +149,19 @@ function renderSection(opts?: {
     Object.defineProperty(tunnelStore, 'removeAllForWorker', { value: opts.removeAllForWorker })
   }
 
-  const section = () => (
-    <WorkerSectionContent
-      workers={workers}
-      workerInfo={() => defaultWorkerInfo}
-      channelStatus={() => 'connected' as ChannelStatus}
-      onAddTunnel={onAddTunnel}
-      onDeregister={onDeregister}
-    />
-  )
-  const withTabTunnels = () => opts?.tabTunnels
-    ? <TabTunnelProvider actions={opts.tabTunnels}>{section()}</TabTunnelProvider>
-    : section()
-  const { container } = render(() => opts?.browser
-    ? withTabTunnels()
-    : <TunnelProvider store={tunnelStore}>{withTabTunnels()}</TunnelProvider>)
+  const { container } = render(() => (
+    <TunnelProvider store={tunnelStore}>
+      <TabTunnelProvider actions={opts?.tabTunnels ?? NO_TAB_TUNNELS}>
+        <WorkerSectionContent
+          workers={workers}
+          workerInfo={() => defaultWorkerInfo}
+          channelStatus={() => 'connected' as ChannelStatus}
+          onAddTunnel={onAddTunnel}
+          onDeregister={onDeregister}
+        />
+      </TabTunnelProvider>
+    </TunnelProvider>
+  ))
 
   return { onAddTunnel, onDeregister, container }
 }
@@ -249,6 +261,29 @@ describe('WorkerSectionContent', () => {
     expect(screen.getByText(/SOCKS5 127\.0\.0\.1:1080/)).toBeInTheDocument()
     const tunnelText = screen.getByText(/SOCKS5 127\.0\.0\.1:1080/).textContent
     expect(tunnelText).not.toContain('\u2192')
+  })
+
+  // The CLI prints an IPv6 address as `[::1]:3000`, and the row matches it.
+  it('brackets the IPv6 addresses of a tunnel', () => {
+    const tunnels: TunnelInfo[] = [
+      {
+        ...portForward(),
+        bindAddr: '::1',
+        targetAddr: 'fd00::5',
+      },
+      {
+        id: 't2',
+        workerId: 'w1',
+        type: 'socks5',
+        bindAddr: '::1',
+        bindPort: 1080,
+        targetAddr: '',
+        targetPort: 0,
+      },
+    ]
+    renderSection({ tunnels })
+    expect(screen.getByText('[::1]:3000 \u2192 [fd00::5]:8080')).toBeInTheDocument()
+    expect(screen.getByText('SOCKS5 [::1]:1080')).toBeInTheDocument()
   })
 
   it('renders worker name from workerInfo', () => {
@@ -383,15 +418,17 @@ describe('WorkerSectionContent', () => {
     const tunnelStore = createTunnelStore(authState.scope!)
     render(() => (
       <TunnelProvider store={tunnelStore}>
-        <WorkerSectionContent
-          workers={[
-            makeWorker('w1'),
-          ]}
-          workerInfo={() => null}
-          channelStatus={() => 'connected' as ChannelStatus}
-          onAddTunnel={vi.fn()}
-          onDeregister={vi.fn()}
-        />
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <WorkerSectionContent
+            workers={[
+              makeWorker('w1'),
+            ]}
+            workerInfo={() => null}
+            channelStatus={() => 'connected' as ChannelStatus}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+          />
+        </TabTunnelProvider>
       </TunnelProvider>
     ))
     expect(screen.getByText('\u2014')).toBeInTheDocument()
@@ -706,7 +743,7 @@ describe('WorkerSectionContent delete confirmation', () => {
     await store.refresh(authState.scope!())
     const { container } = renderSection({ store })
     container.querySelector<HTMLElement>(`.${actionSlot} button`)!.click()
-    fireEvent.click(screen.getByText('Delete all tunnels...'))
+    fireEvent.click(screen.getByText('Delete all desktop tunnels...'))
     const outgoingConfirm = screen.getByTestId('confirm-delete-all-tunnels')
     fireEvent.click(outgoingConfirm)
 
@@ -729,7 +766,7 @@ describe('WorkerSectionContent delete confirmation', () => {
       removeAllForWorker,
     })
     container.querySelector<HTMLElement>(`.${actionSlot} button`)!.click()
-    fireEvent.click(screen.getByText('Delete all tunnels...'))
+    fireEvent.click(screen.getByText('Delete all desktop tunnels...'))
     const confirm = screen.getByTestId('confirm-delete-all-tunnels')
     fireEvent.click(confirm)
     fireEvent.click(confirm)
@@ -737,6 +774,23 @@ describe('WorkerSectionContent delete confirmation', () => {
     expect(await screen.findByTestId('tunnel-delete-error')).toHaveTextContent('One tunnel could not be deleted')
     expect(confirm).toBeEnabled()
     expect(removeAllForWorker).toHaveBeenCalledExactlyOnceWith('w1', authState.scope!())
+  })
+
+  // The section lists tab tunnels under the same Worker, and the bulk action
+  // deletes none of them.
+  it('says that the bulk deletion reaches the desktop tunnels only', () => {
+    vi.mocked(isTunnelAvailable).mockReturnValue(true)
+    const { container } = renderSection({
+      tunnels: [
+        portForward(),
+      ],
+    })
+    container.querySelector<HTMLElement>(`.${actionSlot} button`)!.click()
+    fireEvent.click(screen.getByText('Delete all desktop tunnels...'))
+
+    expect(screen.getByText('Delete all desktop tunnels')).toBeInTheDocument()
+    expect(screen.getByText((_, element) => element?.tagName === 'P'
+      && element.textContent === 'Delete all desktop tunnels for Worker test-worker?')).toBeInTheDocument()
   })
 
   it('refuses a second confirm while the removal is in flight', async () => {
@@ -771,18 +825,6 @@ describe('WorkerSectionContent delete confirmation', () => {
 })
 
 describe('WorkerSectionContent tab tunnel rows', () => {
-  function tabTunnel(sessionId: string, targetWorkerId: string): TabTunnelView {
-    return {
-      sessionId,
-      hostWorkerId: 'w1',
-      tabId: 'term-1',
-      tabType: TabType.TERMINAL,
-      targetWorkerId,
-      targetAddr: '127.0.0.1',
-      targetPort: 5432,
-    }
-  }
-
   function actionsFor(tunnels: TabTunnelView[]): TabTunnelActions {
     return {
       sessionsForTarget: targetWorkerId => tunnels.filter(t => t.targetWorkerId === targetWorkerId),
@@ -806,7 +848,7 @@ describe('WorkerSectionContent tab tunnel rows', () => {
         makeWorker('w2'),
       ],
       tabTunnels: actionsFor([
-        tabTunnel('s1', 'w2'),
+        makeTabTunnel({ sessionId: 's1', targetWorkerId: 'w2' }),
       ]),
       browser: true,
     })
@@ -823,7 +865,7 @@ describe('WorkerSectionContent tab tunnel rows', () => {
         portForward(),
       ],
       tabTunnels: actionsFor([
-        tabTunnel('s1', 'w1'),
+        makeTabTunnel({ sessionId: 's1', targetWorkerId: 'w1' }),
       ]),
     })
 
@@ -844,7 +886,7 @@ describe('WorkerSectionContent tab tunnel rows', () => {
         makeWorker('w2'),
       ],
       tabTunnels: actionsFor([
-        tabTunnel('s1', 'w2'),
+        makeTabTunnel({ sessionId: 's1', targetWorkerId: 'w2' }),
       ]),
       browser: true,
     })
@@ -860,10 +902,18 @@ describe('WorkerSectionContent tab tunnel rows', () => {
     expect(expanded(1)).toBe(whenExpanded)
   })
 
-  it('renders no tab tunnel row without the provider', () => {
-    expect(() => renderSection({ browser: true })).not.toThrow()
+  it('renders no tab tunnel row when no session reaches the worker', () => {
+    renderSection({
+      workers: [
+        makeWorker('w1'),
+      ],
+      tabTunnels: actionsFor([
+        makeTabTunnel({ sessionId: 's1', targetWorkerId: 'w2' }),
+      ]),
+      browser: true,
+    })
 
-    expect(screen.queryByTestId('tab-tunnel-row')).not.toBeInTheDocument()
     expect(screen.getByTestId('worker-row')).toBeInTheDocument()
+    expect(screen.queryByTestId('tab-tunnel-row')).not.toBeInTheDocument()
   })
 })

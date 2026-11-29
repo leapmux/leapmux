@@ -37,7 +37,8 @@ func TestChannelOpenAndCallRPC(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	hubURL, _, _, workerID, httpClient := solotest.Start(t)
+	instance := solotest.Start(t)
+	hubURL, workerID, httpClient := instance.HubURL, instance.WorkerID, instance.HTTPClient
 	ctx := context.Background()
 
 	// Open an E2EE channel.
@@ -311,7 +312,8 @@ func TestChannelPinCommitRollbackOnTheSoloRelay(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
 	}
-	hubURL, _, _, workerID, httpClient := solotest.Start(t)
+	instance := solotest.Start(t)
+	hubURL, workerID, httpClient := instance.HubURL, instance.WorkerID, instance.HTTPClient
 	service := leapmuxv1connect.NewChannelServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, hubURL, connecthttp.WithReadMaxBytes(0))))
 
 	t.Run("failed verification records no pin", func(t *testing.T) {
@@ -464,7 +466,8 @@ func TestChannelLifetimeCanOutliveHandshakeContext(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	hubURL, _, _, workerID, httpClient := solotest.Start(t)
+	instance := solotest.Start(t)
+	hubURL, workerID, httpClient := instance.HubURL, instance.WorkerID, instance.HTTPClient
 	operationCtx, cancelOperation := context.WithCancel(channelOpenContext(t))
 	t.Cleanup(cancelOperation)
 	lifetimeCtx, cancelLifetime := context.WithCancel(context.Background())
@@ -501,7 +504,8 @@ func TestChannelTunnelEchoFlow(t *testing.T) {
 	echoAddr := testutil.StartEchoServer(t)
 	echoHost, echoPort := testutil.ParseAddr(echoAddr)
 
-	hubURL, _, _, workerID, httpClient := solotest.Start(t)
+	instance := solotest.Start(t)
+	hubURL, workerID, httpClient := instance.HubURL, instance.WorkerID, instance.HTTPClient
 	ctx := context.Background()
 
 	ch, err := tunnel.OpenChannel(channelOpenContext(t), hubURL, workerID, &tunnel.OpenChannelOptions{
@@ -594,7 +598,8 @@ func TestChannelSocks5EchoFlow(t *testing.T) {
 	echoAddr := testutil.StartEchoServer(t)
 	echoHost, echoPort := testutil.ParseAddr(echoAddr)
 
-	hubURL, _, _, workerID, httpClient := solotest.Start(t)
+	instance := solotest.Start(t)
+	hubURL, workerID, httpClient := instance.HubURL, instance.WorkerID, instance.HTTPClient
 	ctx := context.Background()
 
 	ch, err := tunnel.OpenChannel(channelOpenContext(t), hubURL, workerID, &tunnel.OpenChannelOptions{
@@ -816,7 +821,8 @@ func TestChannelMultipleRPCs(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	hubURL, _, _, workerID, httpClient := solotest.Start(t)
+	instance := solotest.Start(t)
+	hubURL, workerID, httpClient := instance.HubURL, instance.WorkerID, instance.HTTPClient
 	ctx := context.Background()
 
 	ch, err := tunnel.OpenChannel(channelOpenContext(t), hubURL, workerID, &tunnel.OpenChannelOptions{
@@ -844,7 +850,8 @@ func TestChannelConcurrentRPCs(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	hubURL, _, _, workerID, httpClient := solotest.Start(t)
+	instance := solotest.Start(t)
+	hubURL, workerID, httpClient := instance.HubURL, instance.WorkerID, instance.HTTPClient
 	ctx := context.Background()
 	ch, err := tunnel.OpenChannel(channelOpenContext(t), hubURL, workerID, &tunnel.OpenChannelOptions{
 		LifetimeContext:     ctx,
@@ -892,7 +899,8 @@ func TestChannelLargeRPCDoesNotStallTunnelTraffic(t *testing.T) {
 	echoAddr := testutil.StartEchoServer(t)
 	echoHost, echoPort := testutil.ParseAddr(echoAddr)
 
-	hubURL, _, _, workerID, httpClient := solotest.Start(t)
+	instance := solotest.Start(t)
+	hubURL, workerID, httpClient := instance.HubURL, instance.WorkerID, instance.HTTPClient
 	ctx := context.Background()
 
 	ch, err := tunnel.OpenChannel(channelOpenContext(t), hubURL, workerID, &tunnel.OpenChannelOptions{

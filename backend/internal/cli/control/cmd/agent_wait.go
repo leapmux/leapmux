@@ -395,7 +395,7 @@ func (p *workerQueuePool) readQueue(ctx context.Context, workerID, agentID strin
 		return resp.GetSnapshot(), nil
 	case *control.HubClient:
 		if workerID == "" {
-			return nil, &codedRPCError{Code: "invalid_request", Cause: errors.New("worker_id is required")}
+			return nil, &codedRPCError{Code: stageInvalidRequest, Cause: errors.New("worker_id is required")}
 		}
 		for attempt := range 2 {
 			ch, err := p.channelFor(ctx, c, workerID)
@@ -410,7 +410,7 @@ func (p *workerQueuePool) readQueue(ctx context.Context, workerID, agentID strin
 				return resp.GetSnapshot(), nil
 			}
 			var coded *codedRPCError
-			if attempt == 0 && ctx.Err() == nil && errors.As(err, &coded) && coded.Code == "rpc_failed" {
+			if attempt == 0 && ctx.Err() == nil && errors.As(err, &coded) && coded.Code == stageRPCFailed {
 				p.dropChannel(workerID, ch)
 				continue
 			}

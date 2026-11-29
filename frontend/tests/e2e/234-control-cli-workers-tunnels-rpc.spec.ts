@@ -8,27 +8,20 @@
  *   rpc.
  */
 
-import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { clearSmtpViaAPI, configureCaptureSmtpViaAPI, elevateSessionViaAPI, loginViaAPI, TEST_ADMIN_PASSWORD, waitForEmailEnabled } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, mintInteractiveOAuthCLI, runCLI, spawnCLILive, startControlEventStream } from './helpers/cli'
-import { connectionResult, echoThroughPort, openEchoConnection, pickFreePort, startEchoServer } from './helpers/echoServer'
+import { connectionResult, echoThroughPort, openEchoConnection, startEchoServer } from './helpers/echoServer'
+import { readTextIfPresent } from './helpers/fileText'
 import { startCaptureSmtpServer } from './helpers/mail'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { createTestDirectory } from './helpers/runDirectory'
-import { getGlobalState } from './helpers/server'
+import { findFreePort, getGlobalState } from './helpers/server'
 import { createServerOutput } from './helpers/serverOutput'
-
-/** The text of a file that a command in a terminal writes, or '' before it exists. */
-function fileText(path: string): string {
-  return existsSync(path)
-    ? readFileSync(path, 'utf8')
-    : ''
-}
 
 test.describe('control CLI workers, tunnels, events, and rpc', () => {
   test('inspects workers, pins, registration keys including email, and deregisters a secondary worker', async ({ leapmuxServer }) => {
@@ -197,7 +190,7 @@ test.describe('control CLI workers, tunnels, events, and rpc', () => {
       }
 
       // 2. `tunnel forward` TCP round-trip over Noise_NK E2EE.
-      const localPort = await pickFreePort()
+      const localPort = await findFreePort('127.0.0.1')
       const fwdProc = spawnCLILive(cli, [
         'tunnel',
         'forward',
@@ -286,11 +279,11 @@ test.describe('control CLI workers, tunnels, events, and rpc', () => {
         terminalId,
         `printf 'TAB_TUNNEL_STDIO\\n' | ${binaryPath} tunnel connect 127.0.0.1:${echo.port} > ${connectOut}`,
       ])
-      await expect.poll(() => fileText(connectOut)).toContain('TAB_TUNNEL_STDIO')
+      await expect.poll(() => readTextIfPresent(connectOut)).toContain('TAB_TUNNEL_STDIO')
 
       // 2. `tunnel forward` to another Worker, over a channel that the tab's
       //    Worker opens.
-      const localPort = await pickFreePort()
+      const localPort = await findFreePort('127.0.0.1')
       const forwardOut = join(outputDir, 'forward.out')
       const siblingMark = siblingOutput.mark()
       await runCLI(cli, [
@@ -299,7 +292,7 @@ test.describe('control CLI workers, tunnels, events, and rpc', () => {
         terminalId,
         `${binaryPath} tunnel forward ${localPort}:127.0.0.1:${echo.port} --worker ${sibling.workerId} > ${forwardOut} 2>&1`,
       ])
-      await expect.poll(() => fileText(forwardOut)).toContain(String(localPort))
+      await expect.poll(() => readTextIfPresent(forwardOut)).toContain(String(localPort))
       expect(await echoThroughPort(localPort, 'TAB_TUNNEL_FORWARD')).toContain('TAB_TUNNEL_FORWARD')
       await expect.poll(() => siblingOutput.since(siblingMark)).toContain('tunnel connection opened')
 
@@ -337,8 +330,8 @@ test.describe('control CLI workers, tunnels, events, and rpc', () => {
         secondTerminalId,
         `${binaryPath} tunnel forward 0.0.0.0:${localPort}:127.0.0.1:${echo.port} --json > ${bindOut} 2>&1`,
       ])
-      await expect.poll(() => fileText(bindOut)).toContain('loopback address only')
-      expect(fileText(bindOut)).toContain('usage')
+      await expect.poll(() => readTextIfPresent(bindOut)).toContain('loopback address only')
+      expect(readTextIfPresent(bindOut)).toContain('usage')
     }
     finally {
       await stopProcess(sibling.proc)

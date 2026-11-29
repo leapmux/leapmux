@@ -1,3 +1,4 @@
+import type { ComponentProps, Setter } from 'solid-js'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
@@ -341,6 +342,35 @@ describe('ConfirmDialog', () => {
   describe('busy spinner', () => {
     const spinnerIn = (testId: string) => within(screen.getByTestId(testId)).queryByTestId('confirm-dialog-spinner')
 
+    /**
+     * Render a dialog whose `busy` follows a signal that starts false. The
+     * props that `props` returns go on top of the defaults: the title, the
+     * test ids `dialog`, `primary` and `cancel`, and handlers that do nothing.
+     * `props` receives the setter of the signal, so that a handler can start
+     * a request. Returns the same setter.
+     */
+    function renderBusyDialog(
+      props: (setBusy: Setter<boolean>) => Partial<Omit<ComponentProps<typeof ConfirmDialog>, 'busy' | 'children'>>,
+    ): Setter<boolean> {
+      const [busy, setBusy] = createSignal(false)
+      const given = props(setBusy)
+      render(() => (
+        <ConfirmDialog
+          title="Test"
+          data-testid="dialog"
+          confirmTestId="primary"
+          cancelTestId="cancel"
+          onConfirm={() => {}}
+          onCancel={() => {}}
+          {...given}
+          busy={busy()}
+        >
+          <p>Message</p>
+        </ConfirmDialog>
+      ))
+      return setBusy
+    }
+
     it('shows no spinner while the dialog is not busy', () => {
       render(() => (
         <ConfirmDialog title="Test" confirmTestId="primary" onConfirm={() => {}} onCancel={() => {}}>
@@ -354,20 +384,10 @@ describe('ConfirmDialog', () => {
     })
 
     it('shows a spinner in the primary action while its request runs', () => {
-      const [busy, setBusy] = createSignal(false)
-      render(() => (
-        <ConfirmDialog
-          title="Test"
-          confirmLabel="Save"
-          confirmTestId="primary"
-          cancelTestId="cancel"
-          busy={busy()}
-          onConfirm={() => setBusy(true)}
-          onCancel={() => {}}
-        >
-          <p>Message</p>
-        </ConfirmDialog>
-      ))
+      const setBusy = renderBusyDialog(setBusy => ({
+        confirmLabel: 'Save',
+        onConfirm: () => setBusy(true),
+      }))
 
       fireEvent.click(screen.getByTestId('primary'))
 
@@ -381,20 +401,11 @@ describe('ConfirmDialog', () => {
     })
 
     it('shows a spinner in a danger primary action after the confirming click', () => {
-      const [busy, setBusy] = createSignal(false)
-      render(() => (
-        <ConfirmDialog
-          title="Test"
-          confirmLabel="Stop"
-          confirmTestId="primary"
-          danger
-          busy={busy()}
-          onConfirm={() => setBusy(true)}
-          onCancel={() => {}}
-        >
-          <p>Message</p>
-        </ConfirmDialog>
-      ))
+      renderBusyDialog(setBusy => ({
+        confirmLabel: 'Stop',
+        danger: true,
+        onConfirm: () => setBusy(true),
+      }))
 
       fireEvent.click(screen.getByTestId('primary'))
       // The first click only arms the button, so no request runs yet.
@@ -406,23 +417,13 @@ describe('ConfirmDialog', () => {
     })
 
     it('shows the spinner in the secondary action that the user pressed', () => {
-      const [busy, setBusy] = createSignal(false)
-      render(() => (
-        <ConfirmDialog
-          title="Test"
-          confirmTestId="primary"
-          busy={busy()}
-          onConfirm={() => {}}
-          onCancel={() => {}}
-          secondary={{
-            label: 'Close all',
-            testId: 'secondary',
-            onClick: () => setBusy(true),
-          }}
-        >
-          <p>Message</p>
-        </ConfirmDialog>
-      ))
+      renderBusyDialog(setBusy => ({
+        secondary: {
+          label: 'Close all',
+          testId: 'secondary',
+          onClick: () => setBusy(true),
+        },
+      }))
 
       fireEvent.click(screen.getByTestId('secondary'))
 
@@ -431,24 +432,14 @@ describe('ConfirmDialog', () => {
     })
 
     it('shows the spinner in a danger secondary action after the confirming click', () => {
-      const [busy, setBusy] = createSignal(false)
-      render(() => (
-        <ConfirmDialog
-          title="Test"
-          confirmTestId="primary"
-          busy={busy()}
-          onConfirm={() => {}}
-          onCancel={() => {}}
-          secondary={{
-            label: 'Close all',
-            testId: 'secondary',
-            onClick: () => setBusy(true),
-            danger: true,
-          }}
-        >
-          <p>Message</p>
-        </ConfirmDialog>
-      ))
+      renderBusyDialog(setBusy => ({
+        secondary: {
+          label: 'Close all',
+          testId: 'secondary',
+          onClick: () => setBusy(true),
+          danger: true,
+        },
+      }))
 
       fireEvent.click(screen.getByTestId('secondary'))
       fireEvent.click(screen.getByTestId('secondary'))
@@ -458,23 +449,14 @@ describe('ConfirmDialog', () => {
     })
 
     it('moves the spinner to the action that the user pressed last', () => {
-      const [busy, setBusy] = createSignal(false)
-      render(() => (
-        <ConfirmDialog
-          title="Test"
-          confirmTestId="primary"
-          busy={busy()}
-          onConfirm={() => setBusy(true)}
-          onCancel={() => {}}
-          secondary={{
-            label: 'Close all',
-            testId: 'secondary',
-            onClick: () => setBusy(true),
-          }}
-        >
-          <p>Message</p>
-        </ConfirmDialog>
-      ))
+      const setBusy = renderBusyDialog(setBusy => ({
+        onConfirm: () => setBusy(true),
+        secondary: {
+          label: 'Close all',
+          testId: 'secondary',
+          onClick: () => setBusy(true),
+        },
+      }))
 
       fireEvent.click(screen.getByTestId('secondary'))
       expect(spinnerIn('secondary')).toBeInTheDocument()
@@ -489,23 +471,14 @@ describe('ConfirmDialog', () => {
 
     // Enter submits the form, which is a press of the primary action as well.
     it('moves the spinner to the primary action that Enter submits', () => {
-      const [busy, setBusy] = createSignal(false)
-      render(() => (
-        <ConfirmDialog
-          title="Test"
-          confirmTestId="primary"
-          busy={busy()}
-          onConfirm={() => setBusy(true)}
-          onCancel={() => {}}
-          secondary={{
-            label: 'Close all',
-            testId: 'secondary',
-            onClick: () => setBusy(true),
-          }}
-        >
-          <p>Message</p>
-        </ConfirmDialog>
-      ))
+      const setBusy = renderBusyDialog(setBusy => ({
+        onConfirm: () => setBusy(true),
+        secondary: {
+          label: 'Close all',
+          testId: 'secondary',
+          onClick: () => setBusy(true),
+        },
+      }))
 
       fireEvent.click(screen.getByTestId('secondary'))
       setBusy(false)
@@ -519,21 +492,11 @@ describe('ConfirmDialog', () => {
     // prompt does for its decline. The spinner must then turn in Cancel, and
     // never in the primary action that the user did not press.
     it('shows the spinner in the cancel action when its request runs', () => {
-      const [busy, setBusy] = createSignal(false)
-      render(() => (
-        <ConfirmDialog
-          title="Test"
-          confirmTestId="primary"
-          cancelTestId="cancel"
-          busy={busy()}
-          onConfirm={() => {}}
-          onCancel={() => {
-            setBusy(true)
-          }}
-        >
-          <p>Message</p>
-        </ConfirmDialog>
-      ))
+      renderBusyDialog(setBusy => ({
+        onCancel: () => {
+          setBusy(true)
+        },
+      }))
 
       fireEvent.click(screen.getByTestId('cancel'))
 
@@ -547,23 +510,12 @@ describe('ConfirmDialog', () => {
     it('shows the spinner in the cancel action after a dismiss starts a request', () => {
       vi.useFakeTimers()
       try {
-        const [busy, setBusy] = createSignal(false)
-        render(() => (
-          <ConfirmDialog
-            title="Test"
-            data-testid="dialog"
-            confirmTestId="primary"
-            cancelTestId="cancel"
-            busy={busy()}
-            onConfirm={() => {}}
-            onCancel={() => {
-              setBusy(true)
-              return new Promise<boolean>(() => {})
-            }}
-          >
-            <p>Message</p>
-          </ConfirmDialog>
-        ))
+        renderBusyDialog(setBusy => ({
+          onCancel: () => {
+            setBusy(true)
+            return new Promise<boolean>(() => {})
+          },
+        }))
 
         fireEvent(screen.getByTestId('dialog'), new Event('cancel', { cancelable: true }))
         vi.advanceTimersByTime(motion.fast)

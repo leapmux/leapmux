@@ -23,12 +23,6 @@ import (
 	"github.com/leapmux/leapmux/solo"
 )
 
-// uniqueListenURL returns a local listen URL with a short path, for the local
-// socket of the solo instance.
-func uniqueListenURL(t *testing.T) string {
-	return locallistentest.UniqueListenURL(t, "leapmux-test")
-}
-
 // soloStopBudget is the ceiling on solo teardown.
 //
 // A healthy stop measures ~1.1s, and almost none of that is our work: it is
@@ -44,12 +38,28 @@ func uniqueListenURL(t *testing.T) string {
 // connection exists, so the same budget there would assert nothing.
 const soloStopBudget = 8 * time.Second
 
+// Instance holds the addresses, the IDs and the authenticated client of the
+// solo Hub and Worker that Start runs. A caller reads each field by its name,
+// so it cannot swap two of the IDs or URLs by position.
+type Instance struct {
+	// HubURL is the http:// base URL of the Hub's TCP listener.
+	HubURL string
+	// LocalListenURL is the URL of the Hub's local listener: unix:<path> on
+	// Unix, npipe:<name> on Windows.
+	LocalListenURL string
+	// UserID identifies the solo account that first-password setup created.
+	UserID string
+	// WorkerID identifies the solo Worker, which is online when Start returns.
+	WorkerID string
+	// HTTPClient carries the session cookie of the solo account, so a request
+	// through it authenticates as UserID.
+	HTTPClient *http.Client
+}
+
 // Start starts a solo Hub+Worker instance for integration testing.
-// Returns the hub addresses, account and worker IDs, and the authenticated
-// HTTP client that completed first-password setup.
 //
 // It calls t.Setenv, so a test that calls it cannot run in parallel.
-func Start(t *testing.T) (hubURL, localListenURL, userID, workerID string, httpClient *http.Client) {
+func Start(t *testing.T) Instance {
 	t.Helper()
 
 	// Use a short path under /tmp to stay within the 104-byte macOS Unix
@@ -71,7 +81,7 @@ func Start(t *testing.T) (hubURL, localListenURL, userID, workerID string, httpC
 	// and a short-path local socket (the deep default path would exceed
 	// macOS's 104-byte sun_path limit). The list is the bind set, so naming
 	// only one of them would drop the other.
-	t.Setenv("LEAPMUX_HUB_LISTEN", addr+","+uniqueListenURL(t))
+	t.Setenv("LEAPMUX_HUB_LISTEN", addr+","+locallistentest.UniqueListenURL(t, "leapmux-test"))
 
 	inst, err := solo.Start(ctx, solo.Config{
 		Listen:     addr,
@@ -94,8 +104,8 @@ func Start(t *testing.T) (hubURL, localListenURL, userID, workerID string, httpC
 		}
 	})
 
-	hubURL = "http://" + addr
-	localListenURL = inst.LocalListenURL()
+	hubURL := "http://" + addr
+	localListenURL := inst.LocalListenURL()
 
 	// Wait for Hub to be ready.
 	require.NoError(t, waitForHTTP(hubURL, 30*time.Second))
@@ -103,7 +113,10 @@ func Start(t *testing.T) (hubURL, localListenURL, userID, workerID string, httpC
 	jar, err := cookiejar.New(nil)
 	require.NoError(t, err)
 	apiClient := &http.Client{Timeout: 10 * time.Second, Jar: jar}
-	authClient := leapmuxv1connect.NewAuthServiceClient(connect.NewClient(connecthttp.NewTransport(apiClient, hubURL, connecthttp.WithReadMaxBytes(0))))
+	// One Connect client serves every service below, with the session cookie
+	// of the jar.
+	rpc := connect.NewClient(connecthttp.NewTransport(apiClient, hubURL, connecthttp.WithReadMaxBytes(0)))
+	authClient := leapmuxv1connect.NewAuthServiceClient(rpc)
 	ctx, info := connect.NewClientContext(ctx)
 	_, err = authClient.SetInitialSoloPassword(ctx, &leapmuxv1.SetInitialSoloPasswordRequest{Password: "correct-horse-battery-staple"})
 	require.NoError(t, err)
@@ -111,7 +124,7 @@ func Start(t *testing.T) (hubURL, localListenURL, userID, workerID string, httpC
 
 	meResp, err := authClient.GetCurrentUser(ctx, &leapmuxv1.GetCurrentUserRequest{})
 	require.NoError(t, err)
-	userID = meResp.GetSessionReport().GetUser().GetId()
+	userID := meResp.GetSessionReport().GetUser().GetId()
 	require.NotEmpty(t, userID)
 
 	// Get worker ID by listing workers (poll until online).
@@ -121,7 +134,7 @@ func Start(t *testing.T) (hubURL, localListenURL, userID, workerID string, httpC
 	// in tens of milliseconds, so a 500ms tick spent nearly all of its time
 	// asleep after the worker was already up -- twice, once here and once for
 	// the handshake params -- on every test that starts this fixture.
-	mgmtClient := leapmuxv1connect.NewWorkerManagementServiceClient(connect.NewClient(connecthttp.NewTransport(apiClient, hubURL, connecthttp.WithReadMaxBytes(0))))
+	mgmtClient := leapmuxv1connect.NewWorkerManagementServiceClient(rpc)
 	var wID string
 	require.Eventually(t, func() bool {
 		listResp, listErr := mgmtClient.ListWorkers(ctx, &leapmuxv1.ListWorkersRequest{})
@@ -139,12 +152,18 @@ func Start(t *testing.T) (hubURL, localListenURL, userID, workerID string, httpC
 
 	// The hub lists a worker online only after its hello, so an online
 	// worker's handshake parameters carry its key.
-	channelClient := leapmuxv1connect.NewChannelServiceClient(connect.NewClient(connecthttp.NewTransport(apiClient, hubURL, connecthttp.WithReadMaxBytes(0))))
+	channelClient := leapmuxv1connect.NewChannelServiceClient(rpc)
 	resp, keyErr := channelClient.GetWorkerHandshakeParams(ctx, &leapmuxv1.GetWorkerHandshakeParamsRequest{WorkerId: wID})
 	require.NoError(t, keyErr)
 	require.NotEmpty(t, resp.GetKeys().GetX25519(), "an online worker's handshake parameters carry its key")
 
-	return hubURL, localListenURL, userID, wID, &http.Client{Jar: jar}
+	return Instance{
+		HubURL:         hubURL,
+		LocalListenURL: localListenURL,
+		UserID:         userID,
+		WorkerID:       wID,
+		HTTPClient:     &http.Client{Jar: jar},
+	}
 }
 
 func waitForHTTP(url string, timeout time.Duration) error {

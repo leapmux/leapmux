@@ -76,6 +76,11 @@ type channelOpen struct {
 	done chan struct{}
 	ch   *tunnel.Channel
 	err  error
+	// joiners counts the callers that found this open in flight and waited on
+	// it instead of starting their own. Client.mu guards it. Only a test reads
+	// it: the test waits until every concurrent caller joined before it lets
+	// the open finish, so that no caller arrives after the open ended.
+	joiners int
 }
 
 // New returns a ready-to-use Client.
@@ -128,7 +133,9 @@ func (c *Client) channelFor(ctx context.Context, targetWorkerID string, userID u
 	// one caller's), so a caller cancelling only unblocks that caller -- the
 	// shared open, and every other waiter, keeps going.
 	open, inFlight := c.inflight[key]
-	if !inFlight {
+	if inFlight {
+		open.joiners++
+	} else {
 		open = &channelOpen{done: make(chan struct{})}
 		c.inflight[key] = open
 		go c.runChannelOpen(open, key, targetWorkerID, userID)

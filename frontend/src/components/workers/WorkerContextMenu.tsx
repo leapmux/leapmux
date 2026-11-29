@@ -82,7 +82,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
         </button>
         <Show when={props.hasTunnels}>
           <button role="menuitem" class={dangerMenuItem} onClick={() => props.onDeleteAllTunnels()}>
-            Delete all tunnels...
+            Delete all desktop tunnels...
           </button>
         </Show>
       </Show>

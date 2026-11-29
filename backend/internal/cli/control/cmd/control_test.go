@@ -130,7 +130,7 @@ func TestWorkerWatchTransport_Call(t *testing.T) {
 		require.Error(t, err)
 		var coded *codedRPCError
 		require.True(t, errors.As(err, &coded))
-		assert.Equal(t, "rpc_error", coded.Code)
+		assert.Equal(t, stageRPCError, coded.Code)
 		assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
 		assert.Equal(t, cli.CodeNotFound, cli.FromError(err).Code)
 		assert.Equal(t, 1, harness.channelOpens())

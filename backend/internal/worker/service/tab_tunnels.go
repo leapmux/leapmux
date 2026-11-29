@@ -98,6 +98,9 @@ type TabTunnelEntry struct {
 	stopped  atomic.Bool
 }
 
+// SessionID returns the id that the store assigned to the session.
+func (e *TabTunnelEntry) SessionID() string { return e.info.GetSessionId() }
+
 // Dial opens one connection to the target of the session.
 func (e *TabTunnelEntry) Dial(ctx context.Context) (TabTunnelConn, error) {
 	return e.session.Dial(ctx)
@@ -130,15 +133,15 @@ func NewTabTunnelStore(events *PrivateEventsBus) *TabTunnelStore {
 }
 
 // Open stores a session under a new id, publishes the owner's list, and returns
-// the id. The worker assigns the id, so a client cannot choose one.
+// its entry. The worker assigns the id, so a client cannot choose one.
 //
 // An unminted owner stores nothing and answers false. No subscriber could read
 // the session: the bus refuses to register or publish to such an owner.
-func (s *TabTunnelStore) Open(owner userid.UserID, source TabTunnelSource, target TabTunnelTarget, session TabTunnelSession) (sessionID string, ok bool) {
+func (s *TabTunnelStore) Open(owner userid.UserID, source TabTunnelSource, target TabTunnelTarget, session TabTunnelSession) (*TabTunnelEntry, bool) {
 	if owner.IsZero() {
-		return "", false
+		return nil, false
 	}
-	sessionID = id.Generate()
+	sessionID := id.Generate()
 	entry := &TabTunnelEntry{
 		info: &leapmuxv1.TabTunnelInfo{
 			SessionId:      sessionID,
@@ -160,7 +163,7 @@ func (s *TabTunnelStore) Open(owner userid.UserID, source TabTunnelSource, targe
 	}
 	tunnels.sessions[sessionID] = entry
 	s.publishLocked(owner)
-	return sessionID, true
+	return entry, true
 }
 
 // Lookup returns the session with sessionID that the socket socketID opened.
@@ -178,22 +181,20 @@ func (s *TabTunnelStore) Lookup(socketID, sessionID string) (*TabTunnelEntry, bo
 	return entry, true
 }
 
-// End removes a session, publishes the owner's list, and reports whether Stop
-// ended the session. The handler of the session's stream calls it when the
-// stream ends. A second call does nothing and reports false.
-func (s *TabTunnelStore) End(sessionID string) (stopped bool) {
+// End removes a session and publishes the owner's list. The handler of the
+// session's stream calls it when the stream ends. A second call does nothing.
+func (s *TabTunnelStore) End(sessionID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	tunnels, entry := s.findLocked(sessionID)
 	if entry == nil {
-		return false
+		return
 	}
 	delete(tunnels.sessions, sessionID)
 	if len(tunnels.sessions) == 0 {
 		delete(s.byOwner, tunnels.owner.String())
 	}
 	s.publishLocked(tunnels.owner)
-	return entry.Stopped()
 }
 
 // Stop marks one session of owner as stopped and closes it. It answers false

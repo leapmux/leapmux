@@ -1,7 +1,6 @@
 import type { Locator, Page } from '@playwright/test'
 import type { TunnelConfig, TunnelInfo, TunnelKeyMismatch } from '../../src/api/platformBridge'
 import type { StorageAccount } from '../../src/lib/browserStorage'
-import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { decodeProxyResponse } from '~/api/platformBridge'
@@ -12,9 +11,10 @@ import { keyFingerprintHex } from '../../src/lib/fingerprint'
 import { test } from './fixtures'
 import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
-import { connectionResult, echoThroughPort, pickFreePort, startEchoServer } from './helpers/echoServer'
+import { connectionResult, echoThroughPort, startEchoServer } from './helpers/echoServer'
+import { readTextIfPresent } from './helpers/fileText'
 import { createTestDirectory } from './helpers/runDirectory'
-import { getGlobalState } from './helpers/server'
+import { findFreePort, getGlobalState } from './helpers/server'
 import { readEntry, writeEntry } from './helpers/storage'
 import { expandSidebarSection, loginViaToken, openWorkspace, sidebarSectionHeader } from './helpers/ui'
 
@@ -373,7 +373,7 @@ test.describe('Tunnel UI', () => {
     await dialog.getByTestId('tunnel-create').click()
     await expect(dialog).not.toBeVisible()
     expect(await createArguments(page)).toEqual([original, original])
-    await expect(workersSection.getByText('::1:9443 → internal.example:8443', { exact: true })).toHaveCount(2)
+    await expect(workersSection.getByText('[::1]:9443 → internal.example:8443', { exact: true })).toHaveCount(2)
 
     const laterAnnouncedKey = 'cc'.repeat(original.expectedWorkerKeysHex.length / 2)
     const laterMismatch = {
@@ -419,9 +419,6 @@ test.describe('Tab tunnel UI', () => {
     const cli = await mintCLITokenForAdmin(leapmuxServer)
     const { binaryPath } = getGlobalState()
     const forwardOut = join(createTestDirectory('leapmux-tab-tunnel-ui-'), 'forward.out')
-    const forwardText = () => existsSync(forwardOut)
-      ? readFileSync(forwardOut, 'utf8')
-      : ''
     const echo = await startEchoServer()
     try {
       // 1. A terminal tab runs `tunnel forward`, and the Workers section lists
@@ -436,7 +433,7 @@ test.describe('Tab tunnel UI', () => {
         '--title',
         'Tunnel host',
       ]) as { id: string }
-      const localPort = await pickFreePort()
+      const localPort = await findFreePort('127.0.0.1')
       await runCLI(cli, [
         'terminal',
         'run',
@@ -464,7 +461,7 @@ test.describe('Tab tunnel UI', () => {
       await expect(workersSection.locator('[data-testid="tab-tunnel-row"]:visible')).toHaveCount(1)
 
       // 2. The tunnel carries bytes.
-      await expect.poll(forwardText).toContain(String(localPort))
+      await expect.poll(() => readTextIfPresent(forwardOut)).toContain(String(localPort))
       expect(await echoThroughPort(localPort, 'UI_TUNNEL')).toContain('UI_TUNNEL')
 
       // 3. Stop... ends the tunnel, and the command reports why.
@@ -477,7 +474,7 @@ test.describe('Tab tunnel UI', () => {
       await confirm.click()
 
       await expect(workersSection.locator('[data-testid="tab-tunnel-row"]:visible')).toHaveCount(0)
-      await expect.poll(forwardText).toContain('stopped from the LeapMux UI')
+      await expect.poll(() => readTextIfPresent(forwardOut)).toContain('stopped from the LeapMux UI')
       await expect.poll(() => connectionResult(localPort)).toBe('ECONNREFUSED')
     }
     finally {

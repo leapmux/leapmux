@@ -1,19 +1,12 @@
 import type { WorkerTabTunnel } from '~/lib/workerPrivateEvents'
 import { createMemo, createRoot } from 'solid-js'
 import { describe, expect, it } from 'vitest'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { makeWorkerTabTunnel } from '~/test-support/tabTunnels'
 import { createTabTunnelStore } from './tabTunnel.store'
 
-function session(sessionId: string, targetWorkerId: string, overrides: Partial<WorkerTabTunnel> = {}): WorkerTabTunnel {
-  return {
-    sessionId,
-    tabId: 'term-1',
-    tabType: TabType.TERMINAL,
-    targetWorkerId,
-    targetAddr: '127.0.0.1',
-    targetPort: 5432,
-    ...overrides,
-  }
+/** The session `sessionId`, which reaches the Worker `targetWorkerId`. */
+function session(sessionId: string, targetWorkerId: string): WorkerTabTunnel {
+  return makeWorkerTabTunnel({ sessionId, targetWorkerId })
 }
 
 describe('createTabTunnelStore', () => {

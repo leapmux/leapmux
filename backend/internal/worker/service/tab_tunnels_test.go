@@ -81,24 +81,14 @@ func tabTunnelLists(t *testing.T, bus *PrivateEventsBus, owner userid.UserID) <-
 		cancel()
 		<-done
 	})
-	select {
-	case <-registered:
-	case <-testutil.DeadlineContext(t).Done():
-		require.FailNow(t, "the subscriber never registered")
-	}
+	testutil.Receive(t, registered, "the subscriber to register")
 	return lists
 }
 
 // nextTabTunnelList waits for the next list that tabTunnelLists received.
 func nextTabTunnelList(t *testing.T, lists <-chan []*leapmuxv1.TabTunnelInfo) []*leapmuxv1.TabTunnelInfo {
 	t.Helper()
-	select {
-	case list := <-lists:
-		return list
-	case <-testutil.DeadlineContext(t).Done():
-		require.FailNow(t, "the store published no list")
-		return nil
-	}
+	return testutil.Receive(t, lists, "the store to publish a list")
 }
 
 // requireNoTabTunnelList fails the test when the store published a list that
@@ -128,24 +118,25 @@ func TestTabTunnelStore_OpenPublishesTheWholeList(t *testing.T) {
 	store := NewTabTunnelStore(bus)
 	lists := tabTunnelLists(t, bus, tabTunnelOwner)
 
-	first, ok := store.Open(tabTunnelOwner,
+	firstEntry, ok := store.Open(tabTunnelOwner,
 		TabTunnelSource{SocketID: "a", TabID: "agent-1", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
 		TabTunnelTarget{WorkerID: "worker-2", Addr: "10.0.0.5", Port: 5432},
 		newFakeTabTunnelSession())
 	require.True(t, ok)
+	first := firstEntry.SessionID()
 	require.NotEmpty(t, first)
 	require.Equal(t, []string{first}, sessionIDs(nextTabTunnelList(t, lists)))
 
-	second, ok := store.Open(tabTunnelOwner,
+	secondEntry, ok := store.Open(tabTunnelOwner,
 		TabTunnelSource{SocketID: "b", TabID: "term-1", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 		TabTunnelTarget{WorkerID: "worker-1", Addr: "127.0.0.1", Port: 8080},
 		newFakeTabTunnelSession())
 	require.True(t, ok)
+	second := secondEntry.SessionID()
 	require.NotEqual(t, first, second, "each session gets its own id")
 
 	list := nextTabTunnelList(t, lists)
 	require.Len(t, list, 2, "the event states the whole list, not the one change")
-	assert.IsIncreasing(t, sessionIDs(list), "the list is ordered by session id")
 	byID := map[string]*leapmuxv1.TabTunnelInfo{list[0].GetSessionId(): list[0], list[1].GetSessionId(): list[1]}
 	assert.Equal(t, "agent-1", byID[first].GetTabId())
 	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_AGENT, byID[first].GetTabType())
@@ -157,19 +148,34 @@ func TestTabTunnelStore_OpenPublishesTheWholeList(t *testing.T) {
 	assert.Equal(t, "worker-1", byID[second].GetTargetWorkerId())
 	assert.Equal(t, "127.0.0.1", byID[second].GetTargetAddr())
 	assert.Equal(t, uint32(8080), byID[second].GetTargetPort())
+
+	opened := []string{first, second}
+	for len(opened) < orderedSessionCount {
+		id, _ := openTabTunnel(t, store, tabTunnelOwner, "c")
+		opened = append(opened, id)
+		list = nextTabTunnelList(t, lists)
+	}
+	assert.ElementsMatch(t, opened, sessionIDs(list))
+	assert.IsIncreasing(t, sessionIDs(list), "the list is ordered by session id")
 }
+
+// orderedSessionCount is the number of sessions that a test opens before it
+// asserts the order of a list. The ids are random, so a list of this many
+// sessions is in order by chance once in 8! (40320) runs. With two sessions,
+// a store that does not sort would pass about half of the runs.
+const orderedSessionCount = 8
 
 // openTabTunnel opens a session of owner on socket, and returns its id and its
 // double.
 func openTabTunnel(t *testing.T, store *TabTunnelStore, owner userid.UserID, socket string) (string, *fakeTabTunnelSession) {
 	t.Helper()
 	session := newFakeTabTunnelSession()
-	id, ok := store.Open(owner,
+	entry, ok := store.Open(owner,
 		TabTunnelSource{SocketID: socket, TabID: "term-1", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 		TabTunnelTarget{WorkerID: "worker-1", Addr: "127.0.0.1", Port: 8080},
 		session)
 	require.True(t, ok)
-	return id, session
+	return entry.SessionID(), session
 }
 
 func TestTabTunnelStore_EndPublishesTheRest(t *testing.T) {
@@ -181,10 +187,10 @@ func TestTabTunnelStore_EndPublishesTheRest(t *testing.T) {
 	second, _ := openTabTunnel(t, store, tabTunnelOwner, "a")
 	lists := tabTunnelLists(t, bus, tabTunnelOwner)
 
-	assert.False(t, store.End(first))
+	store.End(first)
 	assert.Equal(t, []string{second}, sessionIDs(nextTabTunnelList(t, lists)))
 
-	assert.False(t, store.End(first), "a second End reports false")
+	store.End(first)
 	requireNoTabTunnelList(t, bus, tabTunnelOwner, lists)
 	assert.Equal(t, []string{second}, sessionIDs(store.Sessions(tabTunnelOwner)))
 }
@@ -229,7 +235,7 @@ func TestTabTunnelStore_StopClosesAndMarks(t *testing.T) {
 	assert.True(t, entry.Stopped())
 	assert.Equal(t, []string{id}, sessionIDs(store.Sessions(tabTunnelOwner)), "Stop does not remove the session; End does")
 
-	assert.True(t, store.End(id), "End reports that Stop ended the session")
+	store.End(id)
 	assert.True(t, entry.Stopped(), "Stopped stays valid after End removed the entry")
 	assert.Empty(t, store.Sessions(tabTunnelOwner))
 }
@@ -262,32 +268,43 @@ func TestTabTunnelStore_StopPublishesOnEveryCall(t *testing.T) {
 	require.False(t, store.Stop(tabTunnelOwner, "unknown"))
 	assert.Equal(t, []string{id}, sessionIDs(nextTabTunnelList(t, lists)))
 
-	require.False(t, store.End(id))
+	store.End(id)
 	require.Empty(t, nextTabTunnelList(t, lists))
 	require.False(t, store.Stop(tabTunnelOwner, id))
 	assert.Empty(t, nextTabTunnelList(t, lists), "a Stop with no session states an empty list")
 }
 
-func TestTabTunnelStore_EndWithoutStopReportsFalse(t *testing.T) {
+func TestTabTunnelStore_EndWithoutStopIsNotAStop(t *testing.T) {
 	t.Parallel()
 	store := NewTabTunnelStore(NewPrivateEventsBus())
 	id, session := openTabTunnel(t, store, tabTunnelOwner, "a")
+	entry, ok := store.Lookup("a", id)
+	require.True(t, ok)
 
-	assert.False(t, store.End(id))
+	store.End(id)
+
+	assert.False(t, entry.Stopped())
 	assert.Zero(t, session.closes.Load(), "End removes the session; its handler closes it")
-	assert.False(t, store.End("unknown"))
+	assert.Empty(t, store.Sessions(tabTunnelOwner))
+	store.End("unknown")
 }
 
 func TestTabTunnelStore_SnapshotStatesTheList(t *testing.T) {
 	t.Parallel()
 	store := NewTabTunnelStore(NewPrivateEventsBus())
-	first, _ := openTabTunnel(t, store, tabTunnelOwner, "a")
-	second, _ := openTabTunnel(t, store, tabTunnelOwner, "b")
+	// The sessions come from two sockets, so the list is the owner's and not
+	// one socket's.
+	sockets := []string{"a", "b"}
+	opened := make([]string, 0, orderedSessionCount)
+	for i := range orderedSessionCount {
+		id, _ := openTabTunnel(t, store, tabTunnelOwner, sockets[i%len(sockets)])
+		opened = append(opened, id)
+	}
 
 	events := store.snapshotFor(tabTunnelOwner)
 	require.Len(t, events, 1)
-	assert.ElementsMatch(t, []string{first, second}, sessionIDs(events[0].GetTabTunnelsChanged().GetSessions()))
-	assert.IsIncreasing(t, sessionIDs(events[0].GetTabTunnelsChanged().GetSessions()))
+	assert.ElementsMatch(t, opened, sessionIDs(events[0].GetTabTunnelsChanged().GetSessions()))
+	assert.IsIncreasing(t, sessionIDs(events[0].GetTabTunnelsChanged().GetSessions()), "the list is ordered by session id")
 
 	assert.Empty(t, store.snapshotFor(otherTabTunnelOwner), "an owner without a session gets no event")
 	assert.Empty(t, store.snapshotFor(userid.UserID{}), "an unminted owner owns nothing")
@@ -300,11 +317,11 @@ func TestTabTunnelStore_UnmintedOwnerStoresNothing(t *testing.T) {
 	store := NewTabTunnelStore(bus)
 	lists := tabTunnelLists(t, bus, tabTunnelOwner)
 
-	id, ok := store.Open(userid.UserID{},
+	entry, ok := store.Open(userid.UserID{},
 		TabTunnelSource{SocketID: "a"}, TabTunnelTarget{WorkerID: "worker-1", Addr: "127.0.0.1", Port: 80},
 		newFakeTabTunnelSession())
 	assert.False(t, ok)
-	assert.Empty(t, id)
+	assert.Nil(t, entry)
 	assert.Empty(t, store.Sessions(userid.UserID{}))
 
 	own, _ := openTabTunnel(t, store, tabTunnelOwner, "a")

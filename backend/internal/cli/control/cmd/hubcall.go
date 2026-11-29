@@ -56,7 +56,7 @@ func hubCallLocalIPC(ctx context.Context, c *control.WorkerIPCClient, procedure 
 		Payload: payload,
 	})
 	if err != nil {
-		return &codedRPCError{Code: "rpc_failed", Cause: err}
+		return &codedRPCError{Code: stageRPCFailed, Cause: err}
 	}
 	if err := channelwire.ErrorOf(resp.GetError()); err != nil {
 		// Keep the in-band code: cli.FromError reads connect.CodeOf, so

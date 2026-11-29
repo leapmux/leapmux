@@ -4,8 +4,8 @@ import type { TabTunnelView } from '~/stores/tabTunnel.store'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { deferred } from '~/test-support/async'
+import { makeTabTunnel } from '~/test-support/tabTunnels'
 import { TabTunnelRows } from './TabTunnelRows'
 
 const authState = vi.hoisted(() => ({
@@ -33,20 +33,8 @@ beforeEach(() => {
   authState.setUserId?.('user-1')
 })
 
-function tunnel(sessionId: string, targetPort: number): TabTunnelView {
-  return {
-    sessionId,
-    hostWorkerId: 'w1',
-    tabId: `tab-${sessionId}`,
-    tabType: TabType.TERMINAL,
-    targetWorkerId: 'w2',
-    targetAddr: '127.0.0.1',
-    targetPort,
-  }
-}
-
-const first = tunnel('s1', 5432)
-const second = tunnel('s2', 8080)
+const first = makeTabTunnel({ sessionId: 's1' })
+const second = makeTabTunnel({ sessionId: 's2', targetPort: 8080 })
 
 function renderRows(initial: TabTunnelView[], onStop = vi.fn<(tunnel: TabTunnelView) => Promise<void>>().mockResolvedValue(undefined)) {
   const [tunnels, setTunnels] = createSignal(initial)
@@ -82,6 +70,18 @@ describe('TabTunnelRows', () => {
     expect(rows).toHaveLength(2)
     expect(rows[0]).toHaveTextContent('Label of s1 → 127.0.0.1:5432')
     expect(rows[1]).toHaveTextContent('Label of s2 → 127.0.0.1:8080')
+  })
+
+  // The CLI prints the same address as `[::1]:8080`. Without the brackets, a
+  // reader cannot tell where the address ends and the port starts.
+  it('brackets an IPv6 target address', () => {
+    renderRows([
+      { ...first, targetAddr: '::1', targetPort: 8080 },
+    ])
+
+    expect(screen.getByTestId('tab-tunnel-row')).toHaveTextContent('Label of s1 → [::1]:8080')
+    chooseStop(0)
+    expect(screen.getByRole('dialog')).toHaveTextContent('Stop the tunnel Label of s1 → [::1]:8080?')
   })
 
   it('renders nothing without a session', () => {

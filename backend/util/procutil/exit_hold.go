@@ -132,7 +132,7 @@ func (h *exitHolds) seal() {
 }
 
 // processExitHolds is the holds of this process.
-var processExitHolds = newExitHolds(HangUpSignals(), signal.Notify, signal.Stop, raiseHangUp)
+var processExitHolds = newExitHolds(hangUpSignals(), signal.Notify, signal.Stop, raiseHangUp)
 
 // HoldExit marks the start of work that this process must finish before it
 // ends, such as a token rotation, and returns the function that marks its end.

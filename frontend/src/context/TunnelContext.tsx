@@ -15,6 +15,10 @@ export const TunnelProvider: ParentComponent<{ store: TunnelStore }> = (props) =
   )
 }
 
-export function useTunnel(): TunnelStore | undefined {
-  return useContext(TunnelContext)
+export function useTunnel(): TunnelStore {
+  const store = useContext(TunnelContext)
+  if (!store) {
+    throw new Error('useTunnel must be used within TunnelProvider')
+  }
+  return store
 }

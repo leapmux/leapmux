@@ -50,7 +50,7 @@ func TestShutdownSignalsIncludeHangUp(t *testing.T) {
 // HoldExit subscribes to exactly this list during a hold, so it must hold the
 // hang-up and nothing else: a hold never takes SIGINT or SIGTERM.
 func TestHangUpSignalsHoldOnlyHangUp(t *testing.T) {
-	assert.Equal(t, []os.Signal{syscall.SIGHUP}, HangUpSignals())
+	assert.Equal(t, []os.Signal{syscall.SIGHUP}, hangUpSignals())
 }
 
 // A trap with an empty handler sets SIG_IGN, and exec preserves it. signal.Notify

@@ -67,9 +67,12 @@ type Factory struct {
 	LocalTunnels LocalTunnelDialer
 	// TabTunnels is the store of the tunnel sessions that the processes of
 	// the tabs open. Every socket of the factory registers its sessions in
-	// it. nil turns the tunnel methods of the sockets off. Never assign a nil
-	// *service.TabTunnelStore: in this interface it is not nil.
-	TabTunnels TabTunnels
+	// it. nil turns the tunnel methods of the sockets off.
+	TabTunnels *service.TabTunnelStore
+	// Lifetime ends when the Worker starts to stop. Every socket of the factory
+	// takes it as Options.Lifetime, so a stop of the Worker ends each tunnel
+	// session of a tab with the reason `worker_stopping`. nil never ends.
+	Lifetime context.Context
 
 	// Delegation pins the per-user bearer slot for the lifetime of every
 	// spawn so the last referencing close hits the hub revoke endpoint
@@ -204,6 +207,7 @@ func (f *Factory) spawn(socketKind SocketKind, sc spawnCommon) ([]string, func()
 		OwnerUsername: f.OwnerUsername,
 		HubURL:        f.HubURL,
 		TabTunnels:    f.TabTunnels,
+		Lifetime:      f.Lifetime,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -367,26 +371,25 @@ func (a crossWorkerAdapter) StreamInner(ctx context.Context, targetWorkerID stri
 // siblingTunnelAdapter satisfies SiblingTunnelOpener.
 type siblingTunnelAdapter struct{ c *crossworker.Client }
 
-func (a siblingTunnelAdapter) OpenTunnelSession(ctx context.Context, targetWorkerID string, userID userid.UserID, targetAddr string, targetPort uint32) (service.TabTunnelSession, error) {
-	session, err := a.c.OpenTunnelSession(ctx, targetWorkerID, userID)
+func (a siblingTunnelAdapter) OpenTunnelSession(ctx context.Context, userID userid.UserID, target service.TabTunnelTarget) (service.TabTunnelSession, error) {
+	session, err := a.c.OpenTunnelSession(ctx, target.WorkerID, userID)
 	if err != nil {
 		// A nil interface, never the typed nil *crossworker.TunnelSession:
 		// the caller would read it as a session.
 		return nil, err
 	}
-	return siblingTunnelSession{session: session, addr: targetAddr, port: targetPort}, nil
+	return siblingTunnelSession{session: session, target: target}, nil
 }
 
 // siblingTunnelSession is the service.TabTunnelSession of a sibling Worker:
 // one dedicated channel, and the one target that its connections dial.
 type siblingTunnelSession struct {
 	session *crossworker.TunnelSession
-	addr    string
-	port    uint32
+	target  service.TabTunnelTarget
 }
 
 func (s siblingTunnelSession) Dial(ctx context.Context) (service.TabTunnelConn, error) {
-	conn, err := s.session.Dial(ctx, s.addr, s.port)
+	conn, err := s.session.Dial(ctx, s.target.Addr, s.target.Port)
 	if err != nil {
 		// A nil interface, never the typed nil *tunnel.Conn.
 		return nil, err

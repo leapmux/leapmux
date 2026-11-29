@@ -226,11 +226,11 @@ Aliases: `tun`.
 
 ### `leapmux tunnel forward`
 
-Listen on a local TCP address and forward every accepted connection to &lt;target-host&gt;:&lt;target-port&gt; on a Worker's network, through a Noise_NK end-to-end encrypted channel to that Worker.
+Listen on a local TCP address and forward every accepted connection to &lt;target-host&gt;:&lt;target-port&gt; on a Worker's network. Outside a LeapMux tab, each connection reaches that Worker through a Noise_NK end-to-end encrypted channel.
 
 The spec is [bind-addr:]&lt;local-port&gt;:&lt;target-host&gt;:&lt;target-port&gt;. When bind-addr is omitted, the listener binds 127.0.0.1. Pass local port 0 to let the OS pick a free port. Press Ctrl-C to stop forwarding.
 
-Inside a LeapMux tab, the tab's Worker carries the tunnel, the listener opens on that Worker's machine, and bind-addr must be a loopback IP address. The Workers section of the UI lists the tunnel.
+Inside a LeapMux tab, the tab's Worker carries the tunnel, the listener opens on that Worker's machine, and bind-addr must be a loopback IP address. For a tunnel to another Worker, the tab's Worker opens a dedicated end-to-end encrypted channel to that Worker. A tunnel to the tab's own Worker, the default, opens no channel: that Worker dials the target directly. The Workers section of the UI lists the tunnel.
 
 _Aliases: `fwd` · Does not support `-q` / `--quiet`._
 
@@ -240,7 +240,7 @@ leapmux tunnel forward <spec> [flags]
 
 | Argument | Description |
 |---|---|
-| `<spec>` | Port forward specification: "[bind:]&lt;local-port&gt;:&lt;target-host&gt;:&lt;target-port&gt;" (for example "5432:127.0.0.1:5432" or "0.0.0.0:8080:localhost:3000"). |
+| `<spec>` | Port forward specification: "[bind:]&lt;local-port&gt;:&lt;target-host&gt;:&lt;target-port&gt;" (for example "5432:127.0.0.1:5432", or "0.0.0.0:8080:localhost:3000" outside a LeapMux tab). |
 
 _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flags))._
 
@@ -248,15 +248,15 @@ _Common: `--worker` (see [common arguments and flags](#common-arguments-and-flag
 # Forward local port 5432 to Postgres on a remote Worker.
 leapmux tunnel forward 5432:127.0.0.1:5432 --worker name:db-box
 
-# Bind on all interfaces and forward to a dev server.
+# Outside a LeapMux tab, bind on all interfaces and forward to a dev server.
 leapmux tunnel forward 0.0.0.0:8080:localhost:3000 --worker name:dev-box
 ```
 
 ### `leapmux tunnel connect`
 
-Dial &lt;host&gt;:&lt;port&gt; from a Worker, through a Noise_NK end-to-end encrypted channel to that Worker, and bridge stdin and stdout directly to the TCP stream. Useful with "ssh -o ProxyCommand='leapmux tunnel connect %h:%p `--worker` &lt;name&gt;'".
+Dial &lt;host&gt;:&lt;port&gt; from a Worker, and bridge stdin and stdout directly to the TCP stream. Useful with "ssh -o ProxyCommand='leapmux tunnel connect %h:%p `--worker` &lt;name&gt;'". Outside a LeapMux tab, the stream reaches that Worker through a Noise_NK end-to-end encrypted channel.
 
-Inside a LeapMux tab, the tab's Worker carries the tunnel, and the Workers section of the UI lists it.
+Inside a LeapMux tab, the tab's Worker carries the tunnel, and the Workers section of the UI lists it. For a tunnel to another Worker, the tab's Worker opens a dedicated end-to-end encrypted channel to that Worker. A tunnel to the tab's own Worker, the default, opens no channel: that Worker dials the target directly.
 
 _Aliases: `nc` · Does not support `-q` / `--quiet`._
 

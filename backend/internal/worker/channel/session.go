@@ -298,7 +298,7 @@ func (m *Manager) HandleOpen(req *leapmuxv1.ChannelOpenRequest) *leapmuxv1.Chann
 	// has no legitimate path to do. Refuse rather than install a session with one.
 	//
 	// A session's UserID is the ONLY thing scoping every handler on this channel:
-	// the owner gate (ownerOnlyRegistrar.gate in internal/worker/service) matches it
+	// the owner gate (accessRefusal in internal/worker/service) matches it
 	// against the Worker's registrant, and the
 	// owner-scoped stores (worker_tab_payloads, worktree_tabs) bind it as half their
 	// key. An empty one would simply run as nobody -- denied by the owner gate

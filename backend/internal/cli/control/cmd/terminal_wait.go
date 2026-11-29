@@ -562,7 +562,7 @@ func waitForShellExit(s *session, t tabTarget, info *leapmuxv1.TerminalInfo, spe
 		openTransport: func(openCtx context.Context) (streamevents.Transport, func(), error) {
 			wt, err := newWorkerWatchTransport(openCtx, s.c, t.WorkerID)
 			if err != nil {
-				return nil, nil, &codedRPCError{Code: "channel_open_failed", Cause: err}
+				return nil, nil, &codedRPCError{Code: stageChannelOpenFailed, Cause: err}
 			}
 			activeTransport.Store(wt)
 			release := func() {

@@ -8,7 +8,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"runtime"
 	"sync"
 	"testing"
 
@@ -21,13 +20,13 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 	"github.com/leapmux/leapmux/internal/worker/controlipc/controlipctest"
 	"github.com/leapmux/leapmux/internal/worker/service"
-	"github.com/leapmux/leapmux/locallisten"
 )
 
 const ipcTunnelSibling = "worker-B"
@@ -43,13 +42,21 @@ func tabIPCClient(t *testing.T) *control.WorkerIPCClient {
 	return client
 }
 
+// openSiblingSession opens a session to the sibling Worker through client. The
+// session closes when the test ends.
+func openSiblingSession(t *testing.T, client *control.WorkerIPCClient) tunnelSession {
+	t.Helper()
+	session, err := openIPCTunnelSession(testutil.DeadlineContext(t), context.Background(), client, ipcTunnelSibling, "10.0.0.5", 5432)
+	require.NoError(t, err)
+	t.Cleanup(session.Close)
+	return session
+}
+
 // openTestIPCSession opens a session to the sibling Worker through the tab
 // socket, and returns it with the double of that session.
 func openTestIPCSession(t *testing.T, h *tabTunnels) (tunnelSession, *controlipctest.SiblingSession) {
 	t.Helper()
-	session, err := openIPCTunnelSession(testutil.DeadlineContext(t), context.Background(), tabIPCClient(t), ipcTunnelSibling, "10.0.0.5", 5432)
-	require.NoError(t, err)
-	t.Cleanup(session.Close)
+	session := openSiblingSession(t, tabIPCClient(t))
 	return session, h.sibling.NextSession(t)
 }
 
@@ -125,17 +132,19 @@ func TestOpenIPCTunnelSession_EndsWithItsOpenContext(t *testing.T) {
 	}
 	openCtx, cancelOpen := context.WithCancel(context.Background())
 	t.Cleanup(cancelOpen)
+	// tabIPCClient calls require, which must run on the test goroutine.
+	client := tabIPCClient(t)
 	result := make(chan error, 1)
 	go func() {
-		_, err := openIPCTunnelSession(openCtx, context.Background(), tabIPCClient(t), ipcTunnelSibling, "10.0.0.5", 5432)
+		_, err := openIPCTunnelSession(openCtx, context.Background(), client, ipcTunnelSibling, "10.0.0.5", 5432)
 		result <- err
 	}()
-	awaitTunnelTest(t, opening, "the open to reach the Worker")
+	testutil.Receive(t, opening, "the open to reach the Worker")
 
 	cancelOpen()
 
-	require.ErrorIs(t, awaitTunnelTest(t, result, "the open to return"), context.Canceled)
-	awaitTunnelTest(t, released, "the Worker to see the end of the open")
+	require.ErrorIs(t, testutil.Receive(t, result, "the open to return"), context.Canceled)
+	testutil.Receive(t, released, "the Worker to see the end of the open")
 	assert.Empty(t, h.ipc.TabTunnels.Sessions(tabTunnelUser))
 }
 
@@ -157,7 +166,7 @@ func TestIPCTunnelStream_SplitsALargeWrite(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Equal(t, len(payload), n)
-	assert.True(t, bytes.Equal(payload, awaitTunnelTest(t, received, "the target to read the write")),
+	assert.True(t, bytes.Equal(payload, testutil.Receive(t, received, "the target to read the write")),
 		"the frames must carry the bytes of the write in order")
 	// The Worker makes one Write for each data frame.
 	assert.Equal(t, []int{32 << 10, 32 << 10, 6 << 10}, target.Conn().WriteSizes())
@@ -173,7 +182,7 @@ func TestIPCTunnelStream_ReadReportsTheSessionEnd(t *testing.T) {
 
 	require.True(t, h.ipc.TabTunnels.Stop(tabTunnelUser, h.awaitSession(t)))
 
-	result := awaitTunnelTest(t, reading, "the Read to return")
+	result := testutil.Receive(t, reading, "the Read to return")
 	requireCLIFailure(t, result.err, cli.CodeUnavailable, "stopped from the LeapMux UI")
 	_, again := conn.Read(make([]byte, 1))
 	assert.Equal(t, result.err, again, "a result that ends the stream is final")
@@ -187,9 +196,9 @@ func TestIPCTunnelStream_ReadReportsAClosedSocket(t *testing.T) {
 
 	require.NoError(t, h.ipc.Server.Close())
 
-	result := awaitTunnelTest(t, reading, "the Read to return")
+	result := testutil.Receive(t, reading, "the Read to return")
 	requireCLIFailure(t, result.err, cli.CodeUnavailable, "the control socket of this tab closed")
-	awaitTunnelTest(t, session.Done(), "the session to end")
+	testutil.Receive(t, session.Done(), "the session to end")
 	requireCLIFailure(t, session.EndError(), cli.CodeUnavailable, "the control socket of this tab closed")
 }
 
@@ -250,11 +259,11 @@ func TestIPCTunnelSession_DialReportsASessionThatEndsDuringTheDial(t *testing.T)
 		_, err := session.Dial(testutil.DeadlineContext(t))
 		result <- err
 	}()
-	awaitTunnelTest(t, dialing, "the dial to reach the Worker")
+	testutil.Receive(t, dialing, "the dial to reach the Worker")
 
 	double.Lose()
 
-	requireCLIFailure(t, awaitTunnelTest(t, result, "the dial to return"), cli.CodeWorkerOffline, "the tunnel session to worker")
+	requireCLIFailure(t, testutil.Receive(t, result, "the dial to return"), cli.CodeWorkerOffline, "the tunnel session to worker")
 }
 
 // A dial that reaches the Worker after the session left its store gets
@@ -290,14 +299,14 @@ func TestIPCTunnelSession_DialEndsWithItsContext(t *testing.T) {
 		_, err := session.Dial(dialCtx)
 		result <- err
 	}()
-	awaitTunnelTest(t, dialing, "the dial to reach the Worker")
+	testutil.Receive(t, dialing, "the dial to reach the Worker")
 
 	cancelDial()
 
-	require.ErrorIs(t, awaitTunnelTest(t, result, "the dial to return"), context.Canceled)
+	require.ErrorIs(t, testutil.Receive(t, result, "the dial to return"), context.Canceled)
 	// The cancel alone does not reach the Worker on a bidirectional stream.
 	// The stream's close does.
-	awaitTunnelTest(t, released, "the Worker to see the end of the dial")
+	testutil.Receive(t, released, "the Worker to see the end of the dial")
 	select {
 	case <-session.Done():
 		require.FailNow(t, "a cancelled dial ended its session")
@@ -377,31 +386,13 @@ func (s *stubTabSocket) DialTunnelConn(ctx context.Context, stream leapmuxv1conn
 // client that a command inside the tab builds.
 func startStubTabSocket(t *testing.T, stub *stubTabSocket) *control.WorkerIPCClient {
 	t.Helper()
-	if runtime.GOOS == "windows" {
-		t.Skip("uses unix sockets; npipe variant exercised elsewhere")
-	}
 	clearRemoteEnv(t)
 
-	sockURL := shortIPCSocket(t)
-	ln, err := locallisten.Listen(sockURL)
-	require.NoError(t, err)
 	connectServer := connect.NewServer()
 	leapmuxv1connect.RegisterControlIPCServiceHandler(connectServer, stub)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, connectServer, connecthttp.WithReadMaxBytes(0))
-	protocols := &http.Protocols{}
-	protocols.SetHTTP1(true)
-	protocols.SetUnencryptedHTTP2(true)
-	srv := &http.Server{Handler: mux, Protocols: protocols}
-	served := make(chan struct{})
-	go func() {
-		defer close(served)
-		_ = srv.Serve(ln)
-	}()
-	t.Cleanup(func() {
-		_ = srv.Close()
-		<-served
-	})
+	sockURL := hubtransporttest.NewSocketServer(t, "stub-tab", mux)
 
 	t.Setenv("LEAPMUX_CONTROL_SOCK", sockURL)
 	t.Setenv("LEAPMUX_CONTROL_TOKEN", controlipc.MintToken())
@@ -426,16 +417,6 @@ func holdStubSession(ctx context.Context, stream leapmuxv1connect.ControlIPCServ
 	return ctx.Err()
 }
 
-// openStubSession opens a session on a stub whose session handler is
-// holdStubSession.
-func openStubSession(t *testing.T, client *control.WorkerIPCClient) tunnelSession {
-	t.Helper()
-	session, err := openIPCTunnelSession(testutil.DeadlineContext(t), context.Background(), client, ipcTunnelSibling, "10.0.0.5", 5432)
-	require.NoError(t, err)
-	t.Cleanup(session.Close)
-	return session
-}
-
 func TestOpenIPCTunnelSession_RefusesAClientWithoutAStreamClient(t *testing.T) {
 	session, err := openIPCTunnelSession(testutil.DeadlineContext(t), context.Background(),
 		&control.WorkerIPCClient{SocketURL: "unix:/tmp/tab.sock"}, ipcTunnelSibling, "10.0.0.5", 5432)
@@ -458,9 +439,14 @@ func TestOpenIPCTunnelSession_RefusesASessionThatDoesNotOpen(t *testing.T) {
 		{
 			name: "the first message is ended",
 			first: &leapmuxv1.OpenTunnelSessionResponse{Event: &leapmuxv1.OpenTunnelSessionResponse_Ended{
-				Ended: &leapmuxv1.TunnelSessionEnded{Reason: &leapmuxv1.TunnelSessionEnded_TargetLost{TargetLost: &leapmuxv1.TunnelSessionTargetLost{}}},
+				Ended: &leapmuxv1.TunnelSessionEnded{Reason: leapmuxv1.TunnelSessionEndReason_TUNNEL_SESSION_END_REASON_TARGET_LOST},
 			}},
-			want: "the worker opened a tunnel session with no id",
+			want: "the worker answered a tunnel session with *leapmuxv1.OpenTunnelSessionResponse_Ended before it opened the session",
+		},
+		{
+			name:  "the first message states no event",
+			first: &leapmuxv1.OpenTunnelSessionResponse{},
+			want:  "the worker answered a tunnel session with <nil> before it opened the session",
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -484,11 +470,47 @@ func TestOpenIPCTunnelSession_RefusesASessionThatDoesNotOpen(t *testing.T) {
 			require.Nil(t, session)
 			var coded *codedRPCError
 			require.ErrorAs(t, err, &coded)
-			assert.Equal(t, "channel_open_failed", coded.Code)
+			assert.Equal(t, stageChannelOpenFailed, coded.Code)
 			require.ErrorContains(t, coded.Cause, tc.want)
-			awaitTunnelTest(t, released, "the Worker to see the end of the refused session")
+			testutil.Receive(t, released, "the Worker to see the end of the refused session")
 		})
 	}
+}
+
+// The Worker states why it ended a session. A reason that this CLI does not
+// know, and the reason that the Worker never sends, read as a lost target.
+func TestTunnelSessionEndOf(t *testing.T) {
+	for _, tc := range []struct {
+		reason leapmuxv1.TunnelSessionEndReason
+		want   tunnelSessionEnd
+	}{
+		{reason: leapmuxv1.TunnelSessionEndReason_TUNNEL_SESSION_END_REASON_STOPPED, want: tunnelEndStopped},
+		{reason: leapmuxv1.TunnelSessionEndReason_TUNNEL_SESSION_END_REASON_TARGET_LOST, want: tunnelEndTargetLost},
+		{reason: leapmuxv1.TunnelSessionEndReason_TUNNEL_SESSION_END_REASON_WORKER_STOPPING, want: tunnelEndWorkerStopping},
+		{reason: leapmuxv1.TunnelSessionEndReason_TUNNEL_SESSION_END_REASON_UNSPECIFIED, want: tunnelEndTargetLost},
+		{reason: leapmuxv1.TunnelSessionEndReason(99), want: tunnelEndTargetLost},
+	} {
+		t.Run(tc.reason.String(), func(t *testing.T) {
+			assert.Equal(t, tc.want, tunnelSessionEndOf(&leapmuxv1.TunnelSessionEnded{Reason: tc.reason}))
+		})
+	}
+}
+
+// Only the Worker refuses a target. A Connect error that this side made, such
+// as a response that does not decode, is a session that did not open.
+func TestIPCTunnelOpenError_KeepsOnlyARefusalOfTheWorker(t *testing.T) {
+	refused := ipcTunnelOpenError(connect.NewError(connect.CodeInvalidArgument, "target_addr is required").WithRemote())
+	var rpcErr *channelwire.RPCError
+	require.ErrorAs(t, refused, &rpcErr)
+	assert.Equal(t, int32(connect.CodeInvalidArgument), rpcErr.Code)
+	assert.Equal(t, "target_addr is required", rpcErr.Message)
+
+	local := ipcTunnelOpenError(connect.NewError(connect.CodeInvalidArgument, "unmarshal message: bad"))
+	var localRefusal *channelwire.RPCError
+	assert.False(t, errors.As(local, &localRefusal), "a failure on this side is no refusal of the Worker")
+	var coded *codedRPCError
+	require.ErrorAs(t, local, &coded)
+	assert.Equal(t, stageChannelOpenFailed, coded.Code)
 }
 
 // The first message of a connection is `opened` or `session_ended`. After any
@@ -509,13 +531,13 @@ func TestIPCTunnelSession_DialRefusesAnUnexpectedFirstMessage(t *testing.T) {
 			return ctx.Err()
 		},
 	})
-	session := openStubSession(t, client)
+	session := openSiblingSession(t, client)
 
 	conn, err := session.Dial(testutil.DeadlineContext(t))
 
 	require.Nil(t, conn)
 	require.ErrorContains(t, err, "before it opened the connection")
-	awaitTunnelTest(t, released, "the Worker to see the end of the refused connection")
+	testutil.Receive(t, released, "the Worker to see the end of the refused connection")
 }
 
 // A connection that ends with no message and no error reads as a closed
@@ -528,7 +550,7 @@ func TestIPCTunnelSession_DialReportsAStreamThatEndsBeforeItOpens(t *testing.T) 
 			return err
 		},
 	})
-	session := openStubSession(t, client)
+	session := openSiblingSession(t, client)
 
 	conn, err := session.Dial(testutil.DeadlineContext(t))
 
@@ -557,7 +579,7 @@ func TestIPCTunnelSession_DialAfterNotFoundEndsWithItsContext(t *testing.T) {
 			return connect.NewError(connect.CodeNotFound, "unknown tunnel session")
 		},
 	})
-	session := openStubSession(t, client)
+	session := openSiblingSession(t, client)
 	dialCtx, cancelDial := context.WithCancel(testutil.DeadlineContext(t))
 	t.Cleanup(cancelDial)
 	result := make(chan error, 1)
@@ -565,11 +587,11 @@ func TestIPCTunnelSession_DialAfterNotFoundEndsWithItsContext(t *testing.T) {
 		_, err := session.Dial(dialCtx)
 		result <- err
 	}()
-	awaitTunnelTest(t, answered, "the Worker to answer the dial")
+	testutil.Receive(t, answered, "the Worker to answer the dial")
 
 	cancelDial()
 
-	require.ErrorIs(t, awaitTunnelTest(t, result, "the dial to return"), context.Canceled)
+	require.ErrorIs(t, testutil.Receive(t, result, "the dial to return"), context.Canceled)
 }
 
 func TestIPCTunnelSession_EndOfRemovedSession(t *testing.T) {
@@ -590,7 +612,7 @@ func TestIPCTunnelSession_EndOfRemovedSession(t *testing.T) {
 		result := make(chan error, 1)
 		go func() { result <- session.endOfRemovedSession(ctx) }()
 
-		require.ErrorIs(t, awaitTunnelTest(t, result, "the wait to end"), context.Canceled)
+		require.ErrorIs(t, testutil.Receive(t, result, "the wait to end"), context.Canceled)
 	})
 }
 
@@ -609,7 +631,7 @@ func TestIPCTunnelStream_ReadsACleanEndAsEOF(t *testing.T) {
 			return stream.Send(&leapmuxv1.DialTunnelConnResponse{Event: &leapmuxv1.DialTunnelConnResponse_Data{Data: []byte("last words")}})
 		},
 	})
-	session := openStubSession(t, client)
+	session := openSiblingSession(t, client)
 	conn, err := session.Dial(testutil.DeadlineContext(t))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })

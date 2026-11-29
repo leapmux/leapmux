@@ -25,7 +25,7 @@ import (
 // token via the hub's /worker/delegation-tokens/mint endpoint, and how to
 // renew one via /worker/delegation-tokens/renew.
 //
-// When the cached access token is within `MintGracePeriod` of its expiry, the
+// When the cached access token is within `RenewGracePeriod` of its expiry, the
 // store renews it in place: the hub moves the expiry and keeps the secret, so
 // the bearer stays the same and every channel that it opened stays open. The
 // store mints a new token only when the old one cannot be renewed any more,
@@ -46,10 +46,10 @@ import (
 // built HTTPClient answers that question, which is the same reason this commit
 // removed `bootstrap.Params.HubURL`.
 type DelegationStore struct {
-	WorkerAuthToken string
-	HTTPClient      *http.Client
-	MintGracePeriod time.Duration
-	WorkerID        string
+	WorkerAuthToken  string
+	HTTPClient       *http.Client
+	RenewGracePeriod time.Duration
+	WorkerID         string
 	// Clock is the store's source of time. A test replaces it with a mock.
 	Clock quartz.Clock
 
@@ -84,6 +84,13 @@ type DelegationStore struct {
 	// LiveTab supplies the tab that the mint request gives. Required for
 	// minting; see LiveTabProvider.
 	LiveTab LiveTabProvider
+	// OnTabRefused, when set, runs each time the hub refuses the tab that a
+	// mint or a renewal states (see isTabRefusal). The worker runs its orphan
+	// reconciler then. A local tab row that the hub no longer holds is the one
+	// cause of that refusal that a retry cannot outwait, and the reconciler
+	// closes such a row, so a later attempt states another tab. It runs on the
+	// caller's goroutine and must not block. Set it before the store is used.
+	OnTabRefused func()
 }
 
 // LiveTabProvider answers "which tab does this worker currently host?" for the
@@ -102,8 +109,9 @@ type DelegationStore struct {
 type LiveTabProvider func() (tabID string, ok bool)
 
 // slotFlight is the one mint or renewal in progress for a slot. A GetBearer
-// that arrives later waits on it and sends no second request. done is closed
-// once err is final and the cache holds the result.
+// that arrives later waits on it and sends no second request. The leader
+// writes err and abandoned before it closes done, and the cache holds the
+// result of the flight by then. A joiner reads the fields after done.
 type slotFlight struct {
 	done chan struct{}
 	// err is the error of a mint that failed. It stays nil after a mint that
@@ -111,20 +119,27 @@ type slotFlight struct {
 	// returned: the result of such a flight is in the cache, and a joiner reads
 	// it there.
 	err error
+	// abandoned says that the context of the leader ended the mint. err then
+	// belongs to the leader alone, so a joiner with a live context starts a
+	// flight of its own.
+	abandoned bool
 }
 
 // DelegationRenewInterval is the period of RunRenewer. It is shorter than the
-// default MintGracePeriod, so at least one tick falls inside the grace period
+// default RenewGracePeriod, so at least one tick falls inside the grace period
 // of each token.
 const DelegationRenewInterval = time.Minute
 
-// delegationRenewTickerTag identifies the ticker of RunRenewer for a test that
-// drives a mock clock.
-const delegationRenewTickerTag = "crossworker.delegation.renew"
+// delegationRenewTickerTag and delegationJanitorTickerTag identify the tickers
+// of RunRenewer and RunJanitor for a test that drives a mock clock.
+const (
+	delegationRenewTickerTag   = "crossworker.delegation.renew"
+	delegationJanitorTickerTag = "crossworker.delegation.janitor"
+)
 
 // errDelegationNotRenewable reports that the hub refused to renew a token and
-// will refuse it again: the token is unknown, revoked or expired, another
-// worker minted it, or this worker hosts no tab of its user.
+// will refuse it again: the token is unknown, revoked or expired, or another
+// worker minted it.
 var errDelegationNotRenewable = errors.New("crossworker: the hub cannot renew this delegation token")
 
 type cachedDelegation struct {
@@ -133,14 +148,22 @@ type cachedDelegation struct {
 	expiresAt time.Time
 }
 
+// renewableAt reports whether c is inside the grace period at now and has not
+// expired. The recorded instant itself counts as expired, as it does at the
+// hub.
+func (c cachedDelegation) renewableAt(now time.Time, grace time.Duration) bool {
+	left := c.expiresAt.Sub(now)
+	return left <= grace && left > 0
+}
+
 // NewDelegationStore returns a ready-to-use store. Mint, renew and revoke are
 // short request/response POSTs, so they take the unary lane and its timeout: a
 // hub that accepts a connection and never answers must not hold a spawn open.
 func NewDelegationStore(endpoint *hubtransport.Endpoint, workerAuthToken, workerID string) *DelegationStore {
 	return &DelegationStore{
 		WorkerAuthToken:  workerAuthToken,
-		HTTPClient:       endpoint.UnaryClient(mintTimeout),
-		MintGracePeriod:  5 * time.Minute,
+		HTTPClient:       endpoint.UnaryClient(hubRequestTimeout),
+		RenewGracePeriod: 5 * time.Minute,
 		WorkerID:         workerID,
 		Clock:            quartz.NewReal(),
 		MintMaxAttempts:  6,
@@ -152,10 +175,10 @@ func NewDelegationStore(endpoint *hubtransport.Endpoint, workerAuthToken, worker
 	}
 }
 
-// mintTimeout limits one mint, renew or revoke POST. It is shorter than
+// hubRequestTimeout limits one mint, renew or revoke POST. It is shorter than
 // hubtransport.DefaultUnaryTimeout because a mint and a revoke sit in the path
 // of an agent spawn, which a person waits on.
-const mintTimeout = 10 * time.Second
+const hubRequestTimeout = 10 * time.Second
 
 // delegationKey is the cache/refcount/tab key for one user's delegation slot.
 // Every map in this store is keyed by it, so the three maps cannot drift
@@ -170,7 +193,7 @@ func delegationKey(userID userid.UserID) string {
 
 // GetBearer satisfies DelegationProvider.
 //
-// It returns the cached bearer while more than MintGracePeriod remains. Inside
+// It returns the cached bearer while more than RenewGracePeriod remains. Inside
 // the grace period it renews the token first, and the result of the renewal
 // decides the next step:
 //
@@ -183,16 +206,29 @@ func delegationKey(userID userid.UserID) string {
 //     renewals.
 //
 // Without a cached token, and after the expiry of one, GetBearer mints.
+//
+// A call that arrives during a renewal or a mint of the slot waits for it and
+// takes its result, also the cached bearer after a renewal that failed for a
+// moment. Such a call starts a flight of its own only after a Release removed
+// the entry, after the expiry of the token, or when the context of the leader
+// ended the mint.
 func (s *DelegationStore) GetBearer(ctx context.Context, userID userid.UserID) (string, error) {
 	if userID.IsZero() {
 		return "", errors.New("crossworker: user_id required")
 	}
 	key := delegationKey(userID)
+	// flightTried says that this call waited for a flight of the slot, and that
+	// the flight left its result in the cache. That flight tried the renewal
+	// that this call would try, so this call takes a token that the flight left
+	// inside the grace period too. A second renewal would only wait for the same
+	// hub again, and every later joiner would wait for both.
+	flightTried := false
 	for {
 		s.mu.Lock()
 		now := s.Clock.Now()
 		c, cached := s.cached[key]
-		if cached && c.expiresAt.Sub(now) > s.MintGracePeriod {
+		renewable := cached && c.renewableAt(now, s.RenewGracePeriod)
+		if (cached && c.expiresAt.Sub(now) > s.RenewGracePeriod) || (renewable && flightTried) {
 			s.mu.Unlock()
 			return c.bearer, nil
 		}
@@ -200,30 +236,40 @@ func (s *DelegationStore) GetBearer(ctx context.Context, userID userid.UserID) (
 		if !joined {
 			fl = s.beginFlightLocked(key)
 			s.mu.Unlock()
-			// The recorded instant itself counts as expired, as it does at the hub.
-			return s.leadFlight(ctx, userID, key, fl, c, cached && now.Before(c.expiresAt))
+			return s.leadFlight(ctx, userID, key, fl, c, renewable)
 		}
 		s.mu.Unlock()
 		// Join the flight of this slot instead of starting a second request.
 		select {
 		case <-fl.done:
-			if fl.err != nil {
-				return "", fl.err
-			}
-			// The flight renewed a token or minted one, and its result is in the
-			// cache. Read the cache again from the start: after a renewal that
-			// failed for a moment, this call starts one renewal of its own, and
-			// after a Release that removed the entry, it mints.
 		case <-ctx.Done():
 			// Leaving is safe: the leader owns the flight's cleanup, so abandoning
 			// it here cannot strand the slot for the next caller.
 			return "", ctx.Err()
 		}
+		switch {
+		case fl.abandoned:
+			// The context of the leader ended its mint, so the flight has no result
+			// for this call. With a live context, this call starts a flight of its
+			// own.
+			if err := ctx.Err(); err != nil {
+				return "", err
+			}
+			flightTried = false
+		case fl.err != nil:
+			return "", fl.err
+		default:
+			// The flight renewed a token, minted one, or kept a token whose renewal
+			// failed for a moment, and its result is in the cache. Read the cache
+			// again from the start: after a Release that removed the entry, or after
+			// the expiry of the token, this call mints.
+			flightTried = true
+		}
 	}
 }
 
 // beginFlightLocked takes the inflight entry of a slot that has none. The
-// caller holds s.mu, and must call endFlight with the result.
+// caller holds s.mu, and must end the flight with endFlight or failFlight.
 func (s *DelegationStore) beginFlightLocked(key string) *slotFlight {
 	fl := &slotFlight{done: make(chan struct{})}
 	s.inflight[key] = fl
@@ -231,19 +277,32 @@ func (s *DelegationStore) beginFlightLocked(key string) *slotFlight {
 }
 
 // endFlight writes the result of a flight into the cache with apply, removes
-// the flight, and wakes its joiners. mintErr is the error of a failed mint, or
-// nil. apply runs under s.mu, and can be nil.
-func (s *DelegationStore) endFlight(key string, fl *slotFlight, mintErr error, apply func()) {
+// the flight, and wakes its joiners. apply runs under s.mu, and can be nil.
+func (s *DelegationStore) endFlight(key string, fl *slotFlight, apply func()) {
 	s.mu.Lock()
 	if apply != nil {
 		apply()
 	}
-	fl.err = mintErr
 	delete(s.inflight, key)
 	s.mu.Unlock()
 	// Closed after the map writes, so a joiner that wakes immediately observes a
 	// cache that already holds the result rather than racing back into a miss.
+	// The close also publishes the fields that failFlight wrote.
 	close(fl.done)
+}
+
+// failFlight ends a flight whose mint failed with err. ctx is the context of
+// the leader. When ctx ended, err belongs to the leader alone, so failFlight
+// marks the flight abandoned, and a joiner with a live context starts a
+// flight of its own. Otherwise the mint failed for every caller, and each
+// joiner returns err. A context error is not enough to tell the two apart: a
+// hub that does not answer before the timeout of the request also fails the
+// mint with context.DeadlineExceeded, and a joiner that minted again would
+// wait for the same hub again.
+func (s *DelegationStore) failFlight(ctx context.Context, key string, fl *slotFlight, err error) {
+	fl.err = err
+	fl.abandoned = ctx.Err() != nil
+	s.endFlight(key, fl, nil)
 }
 
 // leadFlight does the work of the flight that GetBearer started for a slot,
@@ -255,23 +314,21 @@ func (s *DelegationStore) leadFlight(ctx context.Context, userID userid.UserID, 
 	if renewable {
 		expiresAt, err := s.renewOnce(ctx, c.tokenID)
 		if err == nil {
-			s.endFlight(key, fl, nil, func() { s.moveExpiryLocked(key, c.tokenID, expiresAt) })
+			s.endFlight(key, fl, func() { s.moveExpiryLocked(key, c.tokenID, expiresAt) })
 			return c.bearer, nil
 		}
 		if !errors.Is(err, errDelegationNotRenewable) {
-			s.endFlight(key, fl, nil, nil)
+			s.endFlight(key, fl, nil)
 			return c.bearer, nil
 		}
 	}
 	minted, err := s.mint(ctx, userID)
 	if err != nil {
-		s.endFlight(key, fl, err, nil)
+		s.failFlight(ctx, key, fl, err)
 		return "", err
 	}
-	s.endFlight(key, fl, nil, func() {
-		s.cached[key] = cachedDelegation{bearer: minted.Access, tokenID: minted.TokenID, expiresAt: minted.ExpiresAt}
-	})
-	return minted.Access, nil
+	s.endFlight(key, fl, func() { s.cached[key] = minted })
+	return minted.bearer, nil
 }
 
 // moveExpiryLocked writes the result of a renewal back: it moves the expiry of
@@ -288,9 +345,11 @@ func (s *DelegationStore) moveExpiryLocked(key, tokenID string, expiresAt time.T
 	s.cached[key] = c
 }
 
-// tabPropagationError is returned by mintOnce when the hub responds 403
-// with the "tab not owned by calling worker" message. It signals that
-// the tab-creation → mint race may resolve on a brief retry.
+// tabPropagationError is returned by mintOnce and renewOnce when the hub
+// refuses the tab that the request states (see isTabRefusal). It signals that
+// the tab-creation → mint race may resolve on a brief retry. The hub refuses
+// the tab, not the token, so a renewal that gets this error leaves the token
+// as valid as it was.
 type tabPropagationError struct {
 	body string
 }
@@ -299,18 +358,14 @@ func (e *tabPropagationError) Error() string {
 	return "crossworker: tab not yet visible to hub: " + e.body
 }
 
-// mintedToken is the success carrier for one delegation-token mint
-// (single attempt or the eventual success out of the backoff loop).
-// Consolidating the three components into one struct keeps the
-// backoff carrier and the mint return shape aligned and means
-// callers stop juggling a four-value tuple at every hop.
-type mintedToken struct {
-	Access    string
-	TokenID   string
-	ExpiresAt time.Time
+// isTabRefusal reports whether an answer of the hub refuses the tab that a
+// mint or a renewal states: a 403 with the message "tab not owned by calling
+// worker". The hub refuses a token with a 403 too, with another message.
+func isTabRefusal(status int, body string) bool {
+	return status == http.StatusForbidden && strings.Contains(body, "tab not owned by calling worker")
 }
 
-func (s *DelegationStore) mint(ctx context.Context, userID userid.UserID) (mintedToken, error) {
+func (s *DelegationStore) mint(ctx context.Context, userID userid.UserID) (cachedDelegation, error) {
 	maxAttempts := s.MintMaxAttempts
 	if maxAttempts < 1 {
 		maxAttempts = 1
@@ -330,10 +385,9 @@ func (s *DelegationStore) mint(ctx context.Context, userID userid.UserID) (minte
 	b.RandomizationFactor = 0.2
 	b.Reset()
 
-	// MaxTries is our sole budget — disable the 15-minute default
-	// elapsed-time cap so MaxAttempts is the only retry governor and
-	// callers' --retry-attempts configurations behave predictably.
-	return backoff.Retry(ctx, func() (mintedToken, error) {
+	// MaxTries is the only budget: the 15-minute default cap on the elapsed
+	// time is off, so MintMaxAttempts alone limits the retries.
+	return backoff.Retry(ctx, func() (cachedDelegation, error) {
 		minted, mErr := s.mintOnce(ctx, userID)
 		if mErr == nil {
 			return minted, nil
@@ -342,45 +396,33 @@ func (s *DelegationStore) mint(ctx context.Context, userID userid.UserID) (minte
 		// every other error (auth, unknown tab) is permanent.
 		var propErr *tabPropagationError
 		if !errors.As(mErr, &propErr) {
-			return mintedToken{}, backoff.Permanent(mErr)
+			return cachedDelegation{}, backoff.Permanent(mErr)
 		}
-		return mintedToken{}, mErr
+		return cachedDelegation{}, mErr
 	}, backoff.WithBackOff(b), backoff.WithMaxTries(uint(maxAttempts)), backoff.WithMaxElapsedTime(0))
 }
 
-func (s *DelegationStore) mintOnce(ctx context.Context, userID userid.UserID) (mintedToken, error) {
-	if s.LiveTab == nil {
-		return mintedToken{}, errors.New("delegation mint: no LiveTabProvider wired")
+func (s *DelegationStore) mintOnce(ctx context.Context, userID userid.UserID) (cachedDelegation, error) {
+	tabID, err := s.liveTabID("mint")
+	if err != nil {
+		return cachedDelegation{}, err
 	}
-	tabID, ok := s.LiveTab()
-	if !ok || tabID == "" {
-		return mintedToken{}, fmt.Errorf("delegation mint: this worker hosts no open tab for user=%s", userID.String())
-	}
-	body, _ := json.Marshal(map[string]any{
+	resp, err := s.postHub(ctx, "/worker/delegation-tokens/mint", map[string]string{
 		"user_id":           userID.String(),
 		"issued_for_tab_id": tabID,
 	})
-	url := locallisten.JoinPath(s.requestBaseURL, "/worker/delegation-tokens/mint")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
 	if err != nil {
-		return mintedToken{}, err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.WorkerAuthToken)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.HTTPClient.Do(req)
-	if err != nil {
-		return mintedToken{}, err
+		return cachedDelegation{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		buf := new(bytes.Buffer)
-		_, _ = buf.ReadFrom(resp.Body)
-		bodyStr := strings.TrimSpace(buf.String())
+		body := readTrimmedBody(resp)
 		// Detect the propagation race so the caller can retry.
-		if resp.StatusCode == http.StatusForbidden && strings.Contains(bodyStr, "tab not owned by calling worker") {
-			return mintedToken{}, &tabPropagationError{body: bodyStr}
+		if isTabRefusal(resp.StatusCode, body) {
+			s.reportTabRefused()
+			return cachedDelegation{}, &tabPropagationError{body: body}
 		}
-		return mintedToken{}, fmt.Errorf("mint failed (%d): %s", resp.StatusCode, bodyStr)
+		return cachedDelegation{}, fmt.Errorf("mint failed (%d): %s", resp.StatusCode, body)
 	}
 	var out struct {
 		AccessToken string `json:"access_token"`
@@ -388,16 +430,60 @@ func (s *DelegationStore) mintOnce(ctx context.Context, userID userid.UserID) (m
 		ExpiresIn   int64  `json:"expires_in"`
 	}
 	if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-		return mintedToken{}, err
+		return cachedDelegation{}, err
 	}
 	if out.AccessToken == "" {
-		return mintedToken{}, errors.New("mint returned empty access_token")
+		return cachedDelegation{}, errors.New("mint returned empty access_token")
 	}
-	return mintedToken{
-		Access:    out.AccessToken,
-		TokenID:   out.TokenID,
-		ExpiresAt: s.Clock.Now().Add(time.Duration(out.ExpiresIn) * time.Second),
+	return cachedDelegation{
+		bearer:    out.AccessToken,
+		tokenID:   out.TokenID,
+		expiresAt: s.Clock.Now().Add(time.Duration(out.ExpiresIn) * time.Second),
 	}, nil
+}
+
+// reportTabRefused runs OnTabRefused, when it is set.
+func (s *DelegationStore) reportTabRefused() {
+	if s.OnTabRefused != nil {
+		s.OnTabRefused()
+	}
+}
+
+// liveTabID returns the tab that a mint or a renewal states, from LiveTab. op
+// is "mint" or "renew", for the error text.
+func (s *DelegationStore) liveTabID(op string) (string, error) {
+	if s.LiveTab == nil {
+		return "", fmt.Errorf("delegation %s: no LiveTabProvider wired", op)
+	}
+	tabID, ok := s.LiveTab()
+	if !ok || tabID == "" {
+		return "", fmt.Errorf("delegation %s: this worker hosts no open tab", op)
+	}
+	return tabID, nil
+}
+
+// postHub posts payload as JSON to path on the hub, with the credential of the
+// worker. The caller closes the body of the response.
+func (s *DelegationStore) postHub(ctx context.Context, path string, payload any) (*http.Response, error) {
+	body, err := json.Marshal(payload)
+	if err != nil {
+		return nil, err
+	}
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, locallisten.JoinPath(s.requestBaseURL, path), bytes.NewReader(body))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Authorization", "Bearer "+s.WorkerAuthToken)
+	req.Header.Set("Content-Type", "application/json")
+	return s.HTTPClient.Do(req)
+}
+
+// readTrimmedBody reads the body of an answer that refused a request, for the
+// error text and for isTabRefusal.
+func readTrimmedBody(resp *http.Response) string {
+	buf := new(bytes.Buffer)
+	_, _ = buf.ReadFrom(resp.Body)
+	return strings.TrimSpace(buf.String())
 }
 
 // Acquire records that one more spawn (agent / opted-in terminal)
@@ -496,8 +582,8 @@ func (s *DelegationStore) RunJanitor(ctx context.Context, interval time.Duration
 	if interval <= 0 {
 		return
 	}
-	ticker := time.NewTicker(interval)
-	defer ticker.Stop()
+	ticker := s.Clock.NewTicker(interval, delegationJanitorTickerTag)
+	defer ticker.Stop(delegationJanitorTickerTag)
 	for {
 		select {
 		case <-ctx.Done():
@@ -514,15 +600,7 @@ func (s *DelegationStore) revokeTokenID(ctx context.Context, tokenID string) err
 	if tokenID == "" {
 		return nil
 	}
-	body, _ := json.Marshal(map[string]string{"token_id": tokenID})
-	url := locallisten.JoinPath(s.requestBaseURL, "/worker/delegation-tokens/revoke")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+s.WorkerAuthToken)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.HTTPClient.Do(req)
+	resp, err := s.postHub(ctx, "/worker/delegation-tokens/revoke", map[string]string{"token_id": tokenID})
 	if err != nil {
 		return err
 	}
@@ -536,42 +614,36 @@ func (s *DelegationStore) revokeTokenID(ctx context.Context, tokenID string) err
 // renewOnce asks the hub to move the expiry of one token forward, and returns
 // the new expiry. The hub keeps the secret, so the bearer stays the same.
 //
-// A status of 403, 404 or 409 gives errDelegationNotRenewable: the hub refuses
-// this token again on the next call. Every other failure can pass, and leaves
-// the token as valid as it was.
+// A 404, a 409, and a 403 that refuses the token give errDelegationNotRenewable:
+// the hub refuses this token again on the next call. A 403 that refuses the
+// tab of the request (isTabRefusal) gives a tabPropagationError instead,
+// because it says nothing about the token: a mint must pass the same check of
+// its tab. That error and every other failure can pass, and leave the token as
+// valid as it was.
 func (s *DelegationStore) renewOnce(ctx context.Context, tokenID string) (time.Time, error) {
-	if s.LiveTab == nil {
-		return time.Time{}, errors.New("delegation renew: no LiveTabProvider wired")
-	}
-	tabID, ok := s.LiveTab()
-	if !ok || tabID == "" {
-		return time.Time{}, errors.New("delegation renew: this worker hosts no open tab")
-	}
-	body, _ := json.Marshal(map[string]string{
-		"token_id":          tokenID,
-		"issued_for_tab_id": tabID,
-	})
-	url := locallisten.JoinPath(s.requestBaseURL, "/worker/delegation-tokens/renew")
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, bytes.NewReader(body))
+	tabID, err := s.liveTabID("renew")
 	if err != nil {
 		return time.Time{}, err
 	}
-	req.Header.Set("Authorization", "Bearer "+s.WorkerAuthToken)
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := s.HTTPClient.Do(req)
+	resp, err := s.postHub(ctx, "/worker/delegation-tokens/renew", map[string]string{
+		"token_id":          tokenID,
+		"issued_for_tab_id": tabID,
+	})
 	if err != nil {
 		return time.Time{}, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
-		buf := new(bytes.Buffer)
-		_, _ = buf.ReadFrom(resp.Body)
-		bodyStr := strings.TrimSpace(buf.String())
+		body := readTrimmedBody(resp)
+		if isTabRefusal(resp.StatusCode, body) {
+			s.reportTabRefused()
+			return time.Time{}, &tabPropagationError{body: body}
+		}
 		switch resp.StatusCode {
 		case http.StatusForbidden, http.StatusNotFound, http.StatusConflict:
-			return time.Time{}, fmt.Errorf("%w (%d): %s", errDelegationNotRenewable, resp.StatusCode, bodyStr)
+			return time.Time{}, fmt.Errorf("%w (%d): %s", errDelegationNotRenewable, resp.StatusCode, body)
 		default:
-			return time.Time{}, fmt.Errorf("renew failed (%d): %s", resp.StatusCode, bodyStr)
+			return time.Time{}, fmt.Errorf("renew failed (%d): %s", resp.StatusCode, body)
 		}
 	}
 	var out struct {
@@ -634,8 +706,7 @@ func (s *DelegationStore) renewSlot(ctx context.Context, key string) {
 	s.mu.Lock()
 	now := s.Clock.Now()
 	c, cached := s.cached[key]
-	due := cached && s.refcount[key] > 0 &&
-		c.expiresAt.Sub(now) <= s.MintGracePeriod && now.Before(c.expiresAt)
+	due := cached && s.refcount[key] > 0 && c.renewableAt(now, s.RenewGracePeriod)
 	if _, busy := s.inflight[key]; !due || busy {
 		s.mu.Unlock()
 		return
@@ -645,11 +716,11 @@ func (s *DelegationStore) renewSlot(ctx context.Context, key string) {
 
 	expiresAt, err := s.renewOnce(ctx, c.tokenID)
 	if err != nil {
-		s.endFlight(key, fl, nil, nil)
+		s.endFlight(key, fl, nil)
 		if ctx.Err() == nil {
 			slog.Warn("delegation token renewal failed; the next tick tries again", "token_id", c.tokenID, "error", err)
 		}
 		return
 	}
-	s.endFlight(key, fl, nil, func() { s.moveExpiryLocked(key, c.tokenID, expiresAt) })
+	s.endFlight(key, fl, func() { s.moveExpiryLocked(key, c.tokenID, expiresAt) })
 }

@@ -1,5 +1,6 @@
 import type { WorkerTabTunnel } from '~/lib/workerPrivateEvents'
 import { createStore, produce, reconcile, unwrap } from 'solid-js/store'
+import { cmpStr } from '~/lib/crdt'
 
 /**
  * One tunnel session that a process of a tab holds open, and the Worker that
@@ -38,7 +39,7 @@ interface TabTunnelStoreState {
 export function createTabTunnelStore() {
   const [state, setState] = createStore<TabTunnelStoreState>({ byHost: {} })
 
-  const dropHost = (hostWorkerId: string) => {
+  const forgetWorker = (hostWorkerId: string) => {
     if (unwrap(state).byHost[hostWorkerId] === undefined)
       return
     setState(produce((s) => {
@@ -50,7 +51,7 @@ export function createTabTunnelStore() {
     /** Replace the whole list of one host Worker. An empty list drops it. */
     apply(hostWorkerId: string, sessions: readonly WorkerTabTunnel[]) {
       if (sessions.length === 0) {
-        dropHost(hostWorkerId)
+        forgetWorker(hostWorkerId)
         return
       }
       const next = sessions.map(session => ({ ...session, hostWorkerId }))
@@ -61,9 +62,7 @@ export function createTabTunnelStore() {
     },
 
     /** Drop the list that one host Worker reported. */
-    forgetWorker(hostWorkerId: string) {
-      dropHost(hostWorkerId)
-    },
+    forgetWorker,
 
     /**
      * The sessions of every host Worker that reach `targetWorkerId`, ordered by
@@ -77,11 +76,7 @@ export function createTabTunnelStore() {
             sessions.push(session)
         }
       }
-      return sessions.sort((a, b) => a.sessionId < b.sessionId
-        ? -1
-        : a.sessionId > b.sessionId
-          ? 1
-          : 0)
+      return sessions.sort((a, b) => cmpStr(a.sessionId, b.sessionId))
     },
   }
 }

@@ -20,6 +20,10 @@ export const TabTunnelProvider: ParentComponent<{ actions: TabTunnelActions }> =
   )
 }
 
-export function useTabTunnels(): TabTunnelActions | undefined {
-  return useContext(TabTunnelContext)
+export function useTabTunnels(): TabTunnelActions {
+  const actions = useContext(TabTunnelContext)
+  if (!actions) {
+    throw new Error('useTabTunnels must be used within TabTunnelProvider')
+  }
+  return actions
 }

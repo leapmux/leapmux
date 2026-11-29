@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/reflect/protoreflect"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
@@ -142,6 +143,89 @@ func TestPrivateEventVisiblePassesRevocations(t *testing.T) {
 		TabPayloadRevoked: &leapmuxv1.TabPayloadRevoked{TabId: "i1"},
 	}}
 	assert.True(t, privateEventVisible(fileOnly, revoked))
+}
+
+// privateEventVisible fails closed on a kind without a case, so a kind that the
+// event oneof gains reaches no caller until it gets a rule. The test reads the
+// kinds from the descriptor of the oneof and needs a fixture for each, which a
+// caller with every scope must see. A new kind therefore fails here until it
+// has a fixture and a case.
+func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
+	t.Parallel()
+
+	agentTab := &leapmuxv1.TabIdent{TabId: "a1", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}
+	fixtures := map[protoreflect.Name]*leapmuxv1.WorkerPrivateEvent{
+		"tab_renamed": {Event: &leapmuxv1.WorkerPrivateEvent_TabRenamed{
+			TabRenamed: &leapmuxv1.TabRenamed{TabId: "a1", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, Title: "title"},
+		}},
+		"tab_payload_registered": {Event: &leapmuxv1.WorkerPrivateEvent_TabPayloadRegistered{
+			TabPayloadRegistered: &leapmuxv1.TabPayloadRegistered{TabId: "i1", Payload: imagePayloadFor("agent-a", 42, 0, "screenshot")},
+		}},
+		"tab_payload_revoked": {Event: &leapmuxv1.WorkerPrivateEvent_TabPayloadRevoked{
+			TabPayloadRevoked: &leapmuxv1.TabPayloadRevoked{TabId: "i1"},
+		}},
+		"quake_panel_command": {Event: &leapmuxv1.WorkerPrivateEvent_QuakePanelCommand{
+			QuakePanelCommand: &leapmuxv1.QuakePanelCommand{
+				WorkingDir: testutil.NativeAbsPath("/repo"),
+				Action:     leapmuxv1.QuakePanelAction_QUAKE_PANEL_ACTION_TOGGLE,
+			},
+		}},
+		"user_notification": {Event: &leapmuxv1.WorkerPrivateEvent_UserNotification{
+			UserNotification: &leapmuxv1.UserNotification{
+				Id: "n1", Title: "done",
+				Destination: &leapmuxv1.NotificationDestination{Target: &leapmuxv1.NotificationDestination_Tab{Tab: agentTab}},
+			},
+		}},
+		"tab_reveal_command": {Event: &leapmuxv1.WorkerPrivateEvent_TabRevealCommand{
+			TabRevealCommand: &leapmuxv1.TabRevealCommand{TabId: "t1", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+		}},
+		"tab_status_changed": {Event: &leapmuxv1.WorkerPrivateEvent_TabStatusChanged{
+			TabStatusChanged: &leapmuxv1.TabStatusChanged{TabId: "a1", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
+		}},
+		"user_notification_cleared": {Event: &leapmuxv1.WorkerPrivateEvent_UserNotificationCleared{
+			UserNotificationCleared: &leapmuxv1.UserNotificationCleared{
+				Id:          "n1",
+				Destination: &leapmuxv1.NotificationDestination{Target: &leapmuxv1.NotificationDestination_WorkspaceId{WorkspaceId: "ws-1"}},
+			},
+		}},
+		"tab_tunnels_changed": {Event: &leapmuxv1.WorkerPrivateEvent_TabTunnelsChanged{
+			TabTunnelsChanged: &leapmuxv1.TabTunnelsChanged{Sessions: []*leapmuxv1.TabTunnelInfo{
+				{SessionId: "s1", TabId: "a1", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TargetAddr: "10.0.0.5", TargetPort: 5432},
+			}},
+		}},
+	}
+	owner := userid.MustNew("u1")
+	callers := map[string]channel.Caller{
+		"every grantable scope": channel.NewCaller(owner, authscope.EveryGrantableScope()),
+		"the unscoped grant":    channel.LocalAgentCaller(owner),
+	}
+
+	kinds := (&leapmuxv1.WorkerPrivateEvent{}).ProtoReflect().Descriptor().Oneofs().ByName("event")
+	require.NotNil(t, kinds, "WorkerPrivateEvent must keep its event oneof")
+	for i := range kinds.Fields().Len() {
+		kind := kinds.Fields().Get(i)
+		t.Run(string(kind.Name()), func(t *testing.T) {
+			evt, ok := fixtures[kind.Name()]
+			require.Truef(t, ok, "the %s kind has no fixture: give it a case in privateEventVisible and a fixture here", kind.Name())
+			set := evt.ProtoReflect().WhichOneof(kinds)
+			require.NotNil(t, set, "the fixture of %s states no kind", kind.Name())
+			require.Equal(t, kind.Name(), set.Name(), "the fixture of %s states another kind", kind.Name())
+			for name, caller := range callers {
+				assert.Truef(t, privateEventVisible(caller, evt), "a caller with %s must see the %s kind", name, kind.Name())
+			}
+		})
+	}
+	for name := range fixtures {
+		assert.NotNilf(t, kinds.Fields().ByName(name), "the fixture %s is not a kind of the event oneof", name)
+	}
+}
+
+// An event that states no kind comes from a bug, and no caller sees it.
+func TestPrivateEventVisibleRefusesAnEventWithoutAKind(t *testing.T) {
+	t.Parallel()
+
+	everyScope := channel.LocalAgentCaller(userid.MustNew("u1"))
+	assert.False(t, privateEventVisible(everyScope, &leapmuxv1.WorkerPrivateEvent{}))
 }
 
 // filePayloadFor builds a FILE payload from a POSIX-style path literal.

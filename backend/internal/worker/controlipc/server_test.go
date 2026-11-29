@@ -28,25 +28,27 @@ import (
 
 // startTestServer spins up a per-agent IPC server on a local-IPC
 // transport (unix socket on POSIX, named pipe on Windows) and returns
-// a ConnectRPC client dialled over it. The test owns the caller's raw
-// token via opts.Token and `clientToken` so it can prove auth header
-// round-trips correctly.
-func startTestServer(t *testing.T, info controlipc.TokenInfo, router *controlipc.Router) (string, leapmuxv1connect.ControlIPCServiceClient) {
+// a ConnectRPC client dialled over it, which sends the server's token.
+func startTestServer(t *testing.T, info controlipc.TokenInfo, router *controlipc.Router) leapmuxv1connect.ControlIPCServiceClient {
 	t.Helper()
-	return listenTestServer(t, controlipc.Options{TokenInfo: info, Router: router})
+	client, _ := listenTestServer(t, controlipc.Options{TokenInfo: info, Router: router}, unaryTestClient)
+	return client
 }
 
 // startTestServerWithOwnerUsername is startTestServer with a Whoami username
 // lookup.
 func startTestServerWithOwnerUsername(t *testing.T, info controlipc.TokenInfo, router *controlipc.Router, ownerUsername func(userid.UserID) string) leapmuxv1connect.ControlIPCServiceClient {
 	t.Helper()
-	_, client := listenTestServer(t, controlipc.Options{TokenInfo: info, Router: router, OwnerUsername: ownerUsername})
+	client, _ := listenTestServer(t, controlipc.Options{TokenInfo: info, Router: router, OwnerUsername: ownerUsername}, unaryTestClient)
 	return client
 }
 
 // listenTestServer starts a server from opts with a fresh socket and token, and
-// returns the token and a client that sends it.
-func listenTestServer(t *testing.T, opts controlipc.Options) (string, leapmuxv1connect.ControlIPCServiceClient) {
+// returns the server and a client that sends the token. selectHTTPClient
+// selects the HTTP client of the socket's endpoint: unaryTestClient for a unary
+// call, or (*hubtransport.Endpoint).StreamClient for a tunnel test, whose stream
+// stays open, as the CLI's stream client has no timeout.
+func listenTestServer(t *testing.T, opts controlipc.Options, selectHTTPClient func(*hubtransport.Endpoint) *http.Client) (leapmuxv1connect.ControlIPCServiceClient, *controlipc.Server) {
 	t.Helper()
 	sockURL := locallistentest.UniqueListenURL(t, "leapmux-controlipc-test")
 	rawToken := controlipc.MintToken()
@@ -55,32 +57,26 @@ func listenTestServer(t *testing.T, opts controlipc.Options) (string, leapmuxv1c
 	srv, err := controlipc.Listen(opts)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = srv.Close() })
-
-	httpClient, baseURL := ipcClient(t, sockURL)
-	httpClient.Transport = &injectAuthHeader{token: rawToken, base: httpClient.Transport}
-	return rawToken, leapmuxv1connect.NewControlIPCServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, baseURL, connecthttp.WithReadMaxBytes(0), connecthttp.WithGRPC())))
+	return ipcServiceClient(t, sockURL, rawToken, selectHTTPClient), srv
 }
 
-// listenTunnelTestServer is listenTestServer for a tunnel test. Its client has
-// no timeout, as the CLI's stream client has none: a tunnel stream stays open.
-// It also returns the server, so a test can close the socket.
-func listenTunnelTestServer(t *testing.T, opts controlipc.Options) (string, leapmuxv1connect.ControlIPCServiceClient, *controlipc.Server) {
+// ipcServiceClient returns a client of the socket at sockURL that sends token,
+// as the CLI inside a tab does. selectHTTPClient selects the HTTP client of the
+// socket's endpoint, as it does for listenTestServer.
+func ipcServiceClient(t *testing.T, sockURL, token string, selectHTTPClient func(*hubtransport.Endpoint) *http.Client) leapmuxv1connect.ControlIPCServiceClient {
 	t.Helper()
-	sockURL := locallistentest.UniqueListenURL(t, "leapmux-controlipc-test")
-	rawToken := controlipc.MintToken()
-	opts.SocketURL = sockURL
-	opts.Token = rawToken
-	srv, err := controlipc.Listen(opts)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = srv.Close() })
-
 	endpoint, err := hubtransport.New(sockURL)
 	require.NoError(t, err)
 	t.Cleanup(endpoint.CloseIdleConnections)
-	httpClient := endpoint.StreamClient()
-	httpClient.Transport = &injectAuthHeader{token: rawToken, base: httpClient.Transport}
-	client := leapmuxv1connect.NewControlIPCServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, endpoint.BaseURL(), connecthttp.WithReadMaxBytes(0), connecthttp.WithGRPC())))
-	return rawToken, client, srv
+	httpClient := selectHTTPClient(endpoint)
+	httpClient.Transport = &injectAuthHeader{token: token, base: httpClient.Transport}
+	return leapmuxv1connect.NewControlIPCServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, endpoint.BaseURL(), connecthttp.WithReadMaxBytes(0), connecthttp.WithGRPC())))
+}
+
+// unaryTestClient is the client that a test of a unary call uses: the
+// endpoint's unary client, with a timeout of 5 seconds.
+func unaryTestClient(endpoint *hubtransport.Endpoint) *http.Client {
+	return endpoint.UnaryClient(5 * time.Second)
 }
 
 // injectAuthHeader is a small RoundTripper wrapper that adds the
@@ -125,7 +121,7 @@ func ipcClient(t *testing.T, sockURL string) (*http.Client, string) {
 	endpoint, err := hubtransport.New(sockURL)
 	require.NoError(t, err)
 	t.Cleanup(endpoint.CloseIdleConnections)
-	return endpoint.UnaryClient(5 * time.Second), endpoint.BaseURL()
+	return unaryTestClient(endpoint), endpoint.BaseURL()
 }
 
 func TestServer_Whoami_HappyPath(t *testing.T) {
@@ -135,7 +131,7 @@ func TestServer_Whoami_HappyPath(t *testing.T) {
 	info := controlipc.TokenInfo{
 		UserID: userid.MustNew("u-1"), WorkerID: "worker-A", TabID: "agent-1", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT,
 	}
-	_, client := startTestServer(t, info, router)
+	client := startTestServer(t, info, router)
 
 	resp, err := client.Whoami(context.Background(), &leapmuxv1.WhoamiRequest{})
 	require.NoError(t, err)
@@ -212,12 +208,7 @@ func TestServer_Whoami_RejectsWrongToken(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = srv.Close() })
 
-	httpClient, baseURL := ipcClient(t, sockURL)
-	httpClient.Transport = &injectAuthHeader{
-		token: "wrong-token-not-the-real-one",
-		base:  httpClient.Transport,
-	}
-	client := leapmuxv1connect.NewControlIPCServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, baseURL, connecthttp.WithReadMaxBytes(0), connecthttp.WithGRPC())))
+	client := ipcServiceClient(t, sockURL, "wrong-token-not-the-real-one", unaryTestClient)
 	_, err = client.Whoami(context.Background(), &leapmuxv1.WhoamiRequest{})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "401")
@@ -233,7 +224,7 @@ func TestServer_CallInner_RoutesThroughRouter(t *testing.T) {
 	info := controlipc.TokenInfo{
 		UserID: userid.MustNew("u-1"), WorkerID: "worker-A",
 	}
-	_, client := startTestServer(t, info, router)
+	client := startTestServer(t, info, router)
 
 	resp, err := client.CallInner(context.Background(), &leapmuxv1.CallInnerRequest{
 		Method:         "worker." + leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure,
@@ -254,7 +245,7 @@ func TestServer_CallInner_AllowsFilesystemOnSpawningWorker(t *testing.T) {
 		LocalDispatcher: disp,
 	}
 	info := controlipc.TokenInfo{UserID: userid.MustNew("u-1"), WorkerID: "worker-A"}
-	_, client := startTestServer(t, info, router)
+	client := startTestServer(t, info, router)
 
 	resp, err := client.CallInner(context.Background(), &leapmuxv1.CallInnerRequest{
 		Method:         "worker." + leapmuxv1connect.WorkerFileServiceReadFileProcedure,
@@ -275,7 +266,7 @@ func TestServer_StreamInner_DeliversFramesAndCancels(t *testing.T) {
 		LocalDispatcher: disp,
 	}
 	info := controlipc.TokenInfo{UserID: userid.MustNew("u-1"), WorkerID: "worker-A"}
-	_, client := startTestServer(t, info, router)
+	client := startTestServer(t, info, router)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
@@ -322,13 +313,7 @@ func TestServer_CloseCancelsActiveStream(t *testing.T) {
 		<-ctx.Done()
 		close(exited)
 	})
-	socketURL, token := locallistentest.UniqueListenURL(t, "leapmux-controlipc-test"), controlipc.MintToken()
-	srv, err := controlipc.Listen(controlipc.Options{SocketURL: socketURL, Token: token, TokenInfo: controlipc.TokenInfo{UserID: router.UserID, WorkerID: router.WorkerID}, Router: router})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = srv.Close() })
-	httpClient, baseURL := ipcClient(t, socketURL)
-	httpClient.Transport = &injectAuthHeader{token: token, base: httpClient.Transport}
-	client := leapmuxv1connect.NewControlIPCServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, baseURL, connecthttp.WithReadMaxBytes(0), connecthttp.WithGRPC())))
+	client, srv := listenTestServer(t, controlipc.Options{TokenInfo: controlipc.TokenInfo{UserID: router.UserID, WorkerID: router.WorkerID}, Router: router}, unaryTestClient)
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	t.Cleanup(cancel)
 	stream, err := client.StreamInner(ctx, &leapmuxv1.StreamInnerRequest{Method: "worker." + leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure, ClientRequestId: "closing"})
@@ -358,14 +343,8 @@ func TestServer_HandlerCanCloseItsOwnServer(t *testing.T) {
 	closed := make(chan error, 1)
 	router := &controlipc.Router{WorkerID: "worker-A", UserID: userid.MustNew("u-1")}
 	router.LocalDispatcher = closeTestDispatcher(func(_ context.Context, _ channel.ResponseWriter) { closed <- (<-server).Close() })
-	socketURL, token := locallistentest.UniqueListenURL(t, "leapmux-controlipc-test"), controlipc.MintToken()
-	srv, err := controlipc.Listen(controlipc.Options{SocketURL: socketURL, Token: token, TokenInfo: controlipc.TokenInfo{UserID: router.UserID, WorkerID: router.WorkerID}, Router: router})
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = srv.Close() })
+	client, srv := listenTestServer(t, controlipc.Options{TokenInfo: controlipc.TokenInfo{UserID: router.UserID, WorkerID: router.WorkerID}, Router: router}, unaryTestClient)
 	server <- srv
-	httpClient, baseURL := ipcClient(t, socketURL)
-	httpClient.Transport = &injectAuthHeader{token: token, base: httpClient.Transport}
-	client := leapmuxv1connect.NewControlIPCServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, baseURL, connecthttp.WithReadMaxBytes(0), connecthttp.WithGRPC())))
 	ctx := testutil.DeadlineContext(t)
 	_, _ = client.CallInner(ctx, &leapmuxv1.CallInnerRequest{Method: "worker." + leapmuxv1connect.WorkerWatchServiceWatchEventsProcedure})
 	select {
@@ -387,7 +366,7 @@ func TestServer_UpdateStreamCancelRetiresTheStream(t *testing.T) {
 		LocalDispatcher: &slowStreamDispatcher{stop: stop, emitted: &atomic.Int32{}},
 	}
 	info := controlipc.TokenInfo{UserID: userid.MustNew("u-1"), WorkerID: "worker-A"}
-	_, client := startTestServer(t, info, router)
+	client := startTestServer(t, info, router)
 
 	ctx := testutil.DeadlineContext(t)
 	stream, err := client.StreamInner(ctx, &leapmuxv1.StreamInnerRequest{
@@ -433,9 +412,7 @@ func TestServer_TokenRevokedAfterClose(t *testing.T) {
 	require.NoError(t, err)
 
 	// Prove the server is up.
-	httpClient, baseURL := ipcClient(t, sockURL)
-	httpClient.Transport = &injectAuthHeader{token: rawToken, base: httpClient.Transport}
-	client := leapmuxv1connect.NewControlIPCServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, baseURL, connecthttp.WithReadMaxBytes(0), connecthttp.WithGRPC())))
+	client := ipcServiceClient(t, sockURL, rawToken, unaryTestClient)
 	_, err = client.Whoami(context.Background(), &leapmuxv1.WhoamiRequest{})
 	require.NoError(t, err)
 
@@ -444,10 +421,9 @@ func TestServer_TokenRevokedAfterClose(t *testing.T) {
 	// subsequent dial via the same URL must fail.
 	require.NoError(t, srv.Close())
 
-	closed, closedBaseURL := ipcClient(t, sockURL)
-	closed.Timeout = 500 * time.Millisecond
-	closed.Transport = &injectAuthHeader{token: rawToken, base: closed.Transport}
-	closedClient := leapmuxv1connect.NewControlIPCServiceClient(connect.NewClient(connecthttp.NewTransport(closed, closedBaseURL, connecthttp.WithReadMaxBytes(0), connecthttp.WithGRPC())))
+	closedClient := ipcServiceClient(t, sockURL, rawToken, func(endpoint *hubtransport.Endpoint) *http.Client {
+		return endpoint.UnaryClient(500 * time.Millisecond)
+	})
 	_, err = closedClient.Whoami(context.Background(), &leapmuxv1.WhoamiRequest{})
 	assert.Error(t, err, "post-close dial must fail")
 }
@@ -492,7 +468,7 @@ func TestServer_StreamInner_ReleasesLocalStreamAfterCancellation(t *testing.T) {
 		LocalDispatcher: serverStreamIdentityDispatcher{dispatched: dispatched}, Streams: releases,
 	}
 	info := controlipc.TokenInfo{UserID: userid.MustNew("u-1"), WorkerID: "worker-A"}
-	_, client := startTestServer(t, info, router)
+	client := startTestServer(t, info, router)
 	deadline := testutil.DeadlineContext(t)
 	ctx, cancel := context.WithCancel(deadline)
 	t.Cleanup(cancel)

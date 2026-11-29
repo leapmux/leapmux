@@ -7,7 +7,6 @@ import (
 	"io"
 	"net"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"testing"
 
@@ -46,8 +45,8 @@ func startSoloTunnelFixture(t *testing.T) soloTunnelFixture {
 	if testing.Short() {
 		t.Skip("skipping integration test in short mode")
 	}
-	_, localListenURL, userID, workerID, _ := solotest.Start(t)
-	endpoint, err := hubtransport.New(localListenURL)
+	instance := solotest.Start(t)
+	endpoint, err := hubtransport.New(instance.LocalListenURL)
 	require.NoError(t, err)
 	t.Cleanup(endpoint.CloseIdleConnections)
 	pins, err := tofupins.Open(tofupins.Options{
@@ -58,7 +57,7 @@ func startSoloTunnelFixture(t *testing.T) soloTunnelFixture {
 	require.NoError(t, err)
 	client := crossworker.New(context.Background(), endpoint, pins, noBearer{})
 	t.Cleanup(client.Close)
-	return soloTunnelFixture{client: client, user: userid.MustNew(userID), workerID: workerID}
+	return soloTunnelFixture{client: client, user: userid.MustNew(instance.UserID), workerID: instance.WorkerID}
 }
 
 // openSession opens a tunnel session to the solo Worker and closes it with the
@@ -74,20 +73,11 @@ func (f soloTunnelFixture) openSession(t *testing.T) *crossworker.TunnelSession 
 // dialEcho dials a new echo server through session.
 func dialEcho(t *testing.T, session *crossworker.TunnelSession) *tunnel.Conn {
 	t.Helper()
-	host, port := splitHostPort(t, testutil.StartEchoServer(t))
+	host, port := testutil.ParseAddr(testutil.StartEchoServer(t))
 	conn, err := session.Dial(testutil.DeadlineContext(t), host, port)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = conn.Close() })
 	return conn
-}
-
-func splitHostPort(t *testing.T, addr string) (string, uint32) {
-	t.Helper()
-	host, portText, err := net.SplitHostPort(addr)
-	require.NoError(t, err)
-	port, err := strconv.ParseUint(portText, 10, 16)
-	require.NoError(t, err)
-	return host, uint32(port)
 }
 
 // requireEcho writes payload to conn and reads the same bytes back.
@@ -103,16 +93,6 @@ func requireEcho(t *testing.T, conn io.ReadWriter, payload []byte) {
 	require.NoError(t, err)
 	require.NoError(t, <-writeErr)
 	assert.True(t, bytes.Equal(payload, got), "the echo must return the bytes that the test wrote")
-}
-
-// requireDone waits until done ends.
-func requireDone(t *testing.T, done <-chan struct{}, what string) {
-	t.Helper()
-	select {
-	case <-done:
-	case <-testutil.DeadlineContext(t).Done():
-		require.FailNow(t, what+" did not end")
-	}
 }
 
 func TestTunnelSession_DialCarriesBytes(t *testing.T) {
@@ -135,7 +115,7 @@ func TestTunnelSession_TwoSessionsUseTwoChannels(t *testing.T) {
 	// Closing the first session closes its own channel only. On one shared
 	// channel, the connection of the second session would end with it.
 	first.Close()
-	requireDone(t, first.Done(), "the first session")
+	testutil.Receive(t, first.Done(), "the first session to end")
 	select {
 	case <-second.Done():
 		require.FailNow(t, "closing the first session ended the second one")
@@ -151,7 +131,7 @@ func TestTunnelSession_CloseEndsDoneAndItsConnections(t *testing.T) {
 	requireEcho(t, conn, []byte("open"))
 
 	session.Close()
-	requireDone(t, session.Done(), "the session")
+	testutil.Receive(t, session.Done(), "the session to end")
 	_, err := conn.Read(make([]byte, 1))
 	require.Error(t, err, "a connection must not outlive the channel of its session")
 
@@ -166,7 +146,7 @@ func TestTunnelSession_DoneEndsWhenTheClientCloses(t *testing.T) {
 	session := fixture.openSession(t)
 
 	fixture.client.Close()
-	requireDone(t, session.Done(), "the session")
+	testutil.Receive(t, session.Done(), "the session to end")
 }
 
 func TestTunnelSession_DialReportsARefusedTarget(t *testing.T) {
@@ -175,7 +155,7 @@ func TestTunnelSession_DialReportsARefusedTarget(t *testing.T) {
 	// A port that listened a moment ago and is closed now refuses a connection.
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	require.NoError(t, err)
-	host, port := splitHostPort(t, ln.Addr().String())
+	host, port := testutil.ParseAddr(ln.Addr().String())
 	require.NoError(t, ln.Close())
 
 	conn, err := session.Dial(testutil.DeadlineContext(t), host, port)

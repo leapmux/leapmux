@@ -150,6 +150,29 @@ SELECT working_dir FROM terminals WHERE id = ?;
 SELECT tab_type, tab_id, working_dir, workspace_archived FROM tab_locations
 WHERE working_dir IN (sqlc.slice('working_dirs'));
 
+-- GetOpenTabIDForMint returns the tab that a delegation mint or renewal states
+-- as its issued_for_tab_id: an agent or a terminal tab, never a FILE or IMAGE
+-- tab. It answers sql.ErrNoRows when this Worker hosts neither.
+--
+-- It reads tab_locations, which lists open tabs and root agents only. The Hub
+-- refuses a child agent id, because a child agent is not a tab.
+--
+-- The tabs of a workspace that is not archived come first: the Hub purges a
+-- deleted workspace without telling this Worker, and the orphan reconciler
+-- closes its rows only on its next pass, so an archived tab can be one that
+-- the Hub no longer knows. Inside each group an agent comes before a terminal.
+-- is_agent states that order, so the order does not depend on the ordinals of
+-- TabType. The comparison sits in a subquery because sqlc does not replace a
+-- sqlc.arg in an ORDER BY clause and sends it to SQLite unchanged.
+-- name: GetOpenTabIDForMint :one
+SELECT tab_id FROM (
+  SELECT tab_id, workspace_archived, tab_type = sqlc.arg(agent_tab_type) AS is_agent
+  FROM tab_locations
+  WHERE tab_type IN (sqlc.arg(agent_tab_type), sqlc.arg(terminal_tab_type))
+)
+ORDER BY workspace_archived, is_agent DESC
+LIMIT 1;
+
 -- name: CreateTerminal :exec
 -- Inserts a new terminal record; fails on primary-key conflict.
 -- A terminal keeps its shell for its entire lifetime.

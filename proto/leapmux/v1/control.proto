@@ -140,17 +140,21 @@ message TunnelSessionOpened {
 }
 
 message TunnelSessionEnded {
-  oneof reason {
-    TunnelSessionTargetLost target_lost = 1; // The channel to the target worker closed.
-    TunnelSessionStopped stopped = 2;        // The user stopped the session.
-  }
+  TunnelSessionEndReason reason = 1;
 }
 
-// TunnelSessionTargetLost selects TunnelSessionEnded.target_lost. It carries no value.
-message TunnelSessionTargetLost {}
-
-// TunnelSessionStopped selects TunnelSessionEnded.stopped. It carries no value.
-message TunnelSessionStopped {}
+// TunnelSessionEndReason states why the worker ended a tunnel session.
+enum TunnelSessionEndReason {
+  // Never sent. A reader treats it as a lost target.
+  TUNNEL_SESSION_END_REASON_UNSPECIFIED = 0;
+  // The channel to the target worker closed.
+  TUNNEL_SESSION_END_REASON_TARGET_LOST = 1;
+  // The user stopped the session.
+  TUNNEL_SESSION_END_REASON_STOPPED = 2;
+  // The worker that hosts the tab is stopping. It ends every session of its
+  // tabs, and the target worker can still be online.
+  TUNNEL_SESSION_END_REASON_WORKER_STOPPING = 3;
+}
 
 message DialTunnelConnRequest {
   oneof frame {

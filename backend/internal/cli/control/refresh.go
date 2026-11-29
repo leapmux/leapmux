@@ -220,6 +220,17 @@ func bearerErrorCode(err error) connect.Code {
 	}
 }
 
+// BearerRenewalError returns a failed renewal of the credential as a Connect
+// error with the code of bearerErrorCode, and keeps err as its cause. A unary
+// call and a holder of an open channel both report the failure through it, so
+// both report it with the same code. It returns nil for a nil err.
+func BearerRenewalError(err error) error {
+	if err == nil {
+		return nil
+	}
+	return connect.NewError(bearerErrorCode(err), err.Error()).WithCause(err)
+}
+
 // freshBearer renews the credential and returns the token to present.
 //
 // The two paths that hand a bearer to a transport of their own -- the

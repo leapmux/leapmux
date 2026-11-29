@@ -1,6 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { readFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
 import { expect } from '@playwright/test'
+import { readTextIfPresent } from '../helpers/fileText'
 import { CREDENTIAL_STORE_SHIM_LOG, MODEL_KEY } from '../helpers/mockAgentEnvironment'
 import { exerciseCredentialIsolation } from '../helpers/nativeCredentialIsolation'
 import { junieAnswerToolCall } from '../helpers/providerToolCalls'
@@ -18,9 +19,7 @@ junieTest.describe('native credential isolation', () => {
     if (!shimDir)
       throw new Error('the Junie test needs a private credential stub')
     const logPath = join(shimDir, CREDENTIAL_STORE_SHIM_LOG)
-    const count = () => existsSync(logPath)
-      ? readFileSync(logPath, 'utf8').split('\n').filter(Boolean).length
-      : 0
+    const count = () => readTextIfPresent(logPath).split('\n').filter(Boolean).length
     const before = count()
 
     const workingDir = newProviderWorkingDir(JUNIE_AGENT, 'junie-credential-stub-')

@@ -20,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/locallisten"
 )
 
@@ -57,7 +58,12 @@ type Options struct {
 	HubURL string
 	// TabTunnels is the store of the tunnel sessions. With nil,
 	// OpenTunnelSession and DialTunnelConn answer Unimplemented.
-	TabTunnels TabTunnels
+	TabTunnels *service.TabTunnelStore
+	// Lifetime ends when the Worker starts to stop. Each tunnel session of the
+	// socket then ends with the reason `worker_stopping`. A session whose
+	// channel to a sibling Worker closes after the end of Lifetime states the
+	// same reason. nil never ends.
+	Lifetime context.Context
 }
 
 // Listen starts a per-agent local-IPC server. Callers should call
@@ -74,6 +80,10 @@ func Listen(opts Options) (*Server, error) {
 	if err != nil {
 		return nil, fmt.Errorf("listen %s: %w", opts.SocketURL, err)
 	}
+	lifetime := opts.Lifetime
+	if lifetime == nil {
+		lifetime = context.Background()
+	}
 	mux := http.NewServeMux()
 	svc := &handler{
 		tokens:        tokens,
@@ -81,6 +91,7 @@ func Listen(opts Options) (*Server, error) {
 		ownerUsername: opts.OwnerUsername,
 		hubURL:        opts.HubURL,
 		tabTunnels:    opts.TabTunnels,
+		lifetime:      lifetime,
 		// New for each Listen, so a relaunch of a spawn on the same socket URL
 		// cannot reach a session of the listener that it replaced.
 		socketID: id.Generate(),
@@ -264,8 +275,11 @@ type handler struct {
 	hubURL        string
 	// tabTunnels is the store of the tunnel sessions, and socketID is the id
 	// under which this socket's sessions are stored. See tunnel.go.
-	tabTunnels TabTunnels
+	tabTunnels *service.TabTunnelStore
 	socketID   string
+	// lifetime ends when the Worker starts to stop (see Options.Lifetime). It
+	// is never nil.
+	lifetime context.Context
 }
 
 func (h *handler) Whoami(ctx context.Context, req *leapmuxv1.WhoamiRequest) (*leapmuxv1.WhoamiResponse, error) {

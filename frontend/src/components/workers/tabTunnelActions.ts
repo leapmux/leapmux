@@ -1,7 +1,7 @@
 import type { TabTunnelStore, TabTunnelView } from '~/stores/tabTunnel.store'
 import type { TabView } from '~/stores/tabView'
 import { workerPrivate } from '~/api/workerRpc'
-import { placedTabOnWorker } from '~/components/shell/useWorkerPrivateStreams'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { tabDisplayLabel } from '~/stores/tab.helpers'
 
 /**
@@ -20,8 +20,18 @@ export interface TabTunnelActions {
 
 /** The label of a session that a quake terminal opened: it has no tab. */
 const QUAKE_TERMINAL_LABEL = 'Quake terminal'
-/** The label of a session whose tab this client does not know. */
-const UNKNOWN_TAB_LABEL = 'Tab'
+
+/** The label of a session whose tab this client does not know: the type of the tab. */
+function unknownTabLabel(tabType: TabType): string {
+  switch (tabType) {
+    case TabType.AGENT:
+      return 'Agent tab'
+    case TabType.TERMINAL:
+      return 'Terminal tab'
+    default:
+      return 'Tab'
+  }
+}
 
 export function createTabTunnelActions(deps: { store: TabTunnelStore, view: TabView }): TabTunnelActions {
   return {
@@ -30,12 +40,13 @@ export function createTabTunnelActions(deps: { store: TabTunnelStore, view: TabV
     label(tunnel) {
       if (!tunnel.tabId)
         return QUAKE_TERMINAL_LABEL
-      // The tab that the HOST worker hosts. A tab of another worker with the
-      // same id is not the one that opened the session.
-      const tab = placedTabOnWorker(deps.view, tunnel.hostWorkerId, tunnel.tabId)
-      return tab
+      // The tab of the session's type that the HOST worker hosts. A tab of
+      // another type, or of another worker, with the same id is not the one
+      // that opened the session.
+      const tab = deps.view.getById(tunnel.tabType, tunnel.tabId)
+      return tab?.workerId === tunnel.hostWorkerId
         ? tabDisplayLabel(tab)
-        : UNKNOWN_TAB_LABEL
+        : unknownTabLabel(tunnel.tabType)
     },
 
     async stop(tunnel) {

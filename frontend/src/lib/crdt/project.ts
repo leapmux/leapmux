@@ -1021,7 +1021,9 @@ function ownershipHolds(state: UserCrdtState, workspaceId: string, chainAlive: b
 }
 
 /**
- * Stable ascending string compare, by code point. Used to sort by
+ * Stable ascending string compare, by UTF-16 code unit, which is the order of
+ * JavaScript's `<` on strings. For the ASCII ids it sorts, that order is the
+ * code point order too. Used to sort by
  * id/tabId/windowId — and by `tabView`, whose visible order must agree with
  * this one. Deliberately not `localeCompare`: Intl collation reorders both
  * LexoRank positions (under lt/lv) and mixed-case nanoid ids (under every

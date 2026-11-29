@@ -3,7 +3,6 @@ package controlipc
 import (
 	"context"
 	"errors"
-	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,18 +43,20 @@ type CallSources interface {
 }
 
 // SiblingTunnelOpener opens a tunnel session to one target on a sibling Worker,
-// on a channel that the session owns. The caller must Close the session. It is
-// a separate interface from CrossWorkerClient, so an implementation of that
-// interface needs no tunnel method.
+// on a channel that the session owns. target.WorkerID identifies the sibling,
+// and each connection of the session dials target.Addr and target.Port. The
+// caller must Close the session. It is a separate interface from
+// CrossWorkerClient, so an implementation of that interface needs no tunnel
+// method.
 type SiblingTunnelOpener interface {
-	OpenTunnelSession(ctx context.Context, targetWorkerID string, userID userid.UserID, targetAddr string, targetPort uint32) (service.TabTunnelSession, error)
+	OpenTunnelSession(ctx context.Context, userID userid.UserID, target service.TabTunnelTarget) (service.TabTunnelSession, error)
 }
 
 // LocalTunnelDialer dials a tunnel target from this Worker's own network, after
 // the checks that the Worker's tunnel handlers apply (see
 // service.Service.DialLocalTunnel).
 type LocalTunnelDialer interface {
-	DialLocalTunnel(ctx context.Context, caller channel.Caller, targetAddr string, targetPort uint32) (*net.TCPConn, error)
+	DialLocalTunnel(ctx context.Context, caller channel.Caller, targetAddr string, targetPort uint32) (service.TabTunnelConn, error)
 }
 
 // HubClient sends hub requests for the spawning user with a delegation token.
@@ -123,12 +124,20 @@ type streamCancelEntry struct {
 	inbox  channel.StreamInbox
 }
 
+// selectsThisWorker reports whether targetWorkerID selects this Worker as the
+// destination of a route: an empty id and this Worker's own id select this
+// Worker, and any other id selects a sibling Worker. CallInner, StreamInner
+// and OpenTunnelSession each select their destination with it.
+func (r *Router) selectsThisWorker(targetWorkerID string) bool {
+	return targetWorkerID == "" || targetWorkerID == r.WorkerID
+}
+
 // CallInner executes a unary inner-RPC.
 func (r *Router) CallInner(ctx context.Context, info TokenInfo, method string, payload []byte, targetWorkerID string) (*leapmuxv1.InnerRpcResponse, error) {
 	switch ns := namespaceOf(method); ns {
 	case namespaceWorker:
 		bare := stripNamespace(method)
-		if targetWorkerID == "" || targetWorkerID == r.WorkerID {
+		if r.selectsThisWorker(targetWorkerID) {
 			return r.dispatchLocal(ctx, info, bare, payload), nil
 		}
 		if r.CrossWorker == nil {
@@ -280,7 +289,7 @@ func (r *Router) streamInner(ctx context.Context, info TokenInfo, method string,
 	switch ns := namespaceOf(method); ns {
 	case namespaceWorker:
 		bare := stripNamespace(method)
-		if targetWorkerID == "" || targetWorkerID == r.WorkerID {
+		if r.selectsThisWorker(targetWorkerID) {
 			return r.streamLocal(streamCtx, info, bare, payload, entry, onMsg)
 		}
 		if r.CrossWorker == nil {
@@ -326,9 +335,9 @@ func (r *Router) streamInner(ctx context.Context, info TokenInfo, method string,
 // target, and returns the session with the resolved target, whose WorkerID is
 // never empty. The caller must Close the session.
 //
-// It selects the Worker that dials as CallInner selects its destination: an
-// empty id or this Worker's id selects this Worker, and any other id selects
-// the sibling. The rule "an empty id selects this Worker" lives here only.
+// It selects the Worker that dials as every route of the Router selects its
+// Worker, with selectsThisWorker: an empty id or this Worker's id selects this
+// Worker, and any other id selects the sibling.
 //
 // A session to this Worker holds no channel: each of its connections is a TCP
 // connection that this Worker dials directly, under the caller of the token. A
@@ -336,13 +345,13 @@ func (r *Router) streamInner(ctx context.Context, info TokenInfo, method string,
 //
 // A target that no dial can use fails with the *channelwire.RPCError of
 // service.ValidateTunnelTarget, before any Worker is asked. A failure to open
-// the sibling session keeps the Connect code of the hub or of the channel open
-// (see relayError).
+// the sibling session returns the error of SiblingTunnels unchanged. The
+// caller maps each error to the error of its stream (see tunnelConnectError).
 func (r *Router) OpenTunnelSession(ctx context.Context, info TokenInfo, target service.TabTunnelTarget) (service.TabTunnelSession, service.TabTunnelTarget, error) {
 	if err := service.ValidateTunnelTarget(target.Addr, target.Port); err != nil {
 		return nil, service.TabTunnelTarget{}, err
 	}
-	if target.WorkerID == "" || target.WorkerID == r.WorkerID {
+	if r.selectsThisWorker(target.WorkerID) {
 		if r.LocalTunnels == nil {
 			return nil, service.TabTunnelTarget{}, connect.Errorf(connect.CodeUnimplemented, "local tunnel dialer not configured")
 		}
@@ -352,9 +361,9 @@ func (r *Router) OpenTunnelSession(ctx context.Context, info TokenInfo, target s
 	if r.SiblingTunnels == nil {
 		return nil, service.TabTunnelTarget{}, connect.Errorf(connect.CodeUnimplemented, "cross-worker client not configured")
 	}
-	session, err := r.SiblingTunnels.OpenTunnelSession(ctx, target.WorkerID, r.UserID, target.Addr, target.Port)
+	session, err := r.SiblingTunnels.OpenTunnelSession(ctx, r.UserID, target)
 	if err != nil {
-		return nil, service.TabTunnelTarget{}, relayError(err)
+		return nil, service.TabTunnelTarget{}, err
 	}
 	return session, target, nil
 }
@@ -382,13 +391,7 @@ func newLocalTunnelSession(dialer LocalTunnelDialer, caller channel.Caller, targ
 func (s *localTunnelSession) Dial(ctx context.Context) (service.TabTunnelConn, error) {
 	dialCtx, cancel := ctxutil.WithLinkedCancel(ctx, s.ctx)
 	defer cancel()
-	conn, err := s.dialer.DialLocalTunnel(dialCtx, s.caller, s.target.Addr, s.target.Port)
-	if err != nil {
-		// Never return conn here. A nil *net.TCPConn in the interface value
-		// is not a nil interface, and the caller would use it.
-		return nil, err
-	}
-	return conn, nil
+	return s.dialer.DialLocalTunnel(dialCtx, s.caller, s.target.Addr, s.target.Port)
 }
 
 func (s *localTunnelSession) Done() <-chan struct{} { return s.ctx.Done() }

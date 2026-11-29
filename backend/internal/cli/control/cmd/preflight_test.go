@@ -359,7 +359,7 @@ func TestIsWorkerUnreachable_ExistenceAuthClass(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			err := &codedRPCError{
-				Code:  "channel_open_failed",
+				Code:  stageChannelOpenFailed,
 				Cause: connect.NewError(tc.code, "worker gone"),
 			}
 			assert.Equal(t, tc.want, isWorkerUnreachable(err))
@@ -375,7 +375,7 @@ func TestIsWorkerUnreachable_ExistenceAuthClass(t *testing.T) {
 // wouldn't, but defensively) shouldn't tombstone a live agent.
 func TestIsWorkerUnreachable_OnlyChannelOpenFailures(t *testing.T) {
 	other := &codedRPCError{
-		Code:  "unmarshal_failed",
+		Code:  stageUnmarshalFailed,
 		Cause: connect.NewError(connect.CodeNotFound, "bytes"),
 	}
 	assert.False(t, isWorkerUnreachable(other),
@@ -418,7 +418,7 @@ func TestIsWorkerUnreachable_MatchesLocalIPCShape(t *testing.T) {
 		t.Run(code.String(), func(t *testing.T) {
 			// Exactly what localIPCCallInnerBest builds for a relayed failure.
 			err := &codedRPCError{
-				Code:  "channel_open_failed",
+				Code:  stageChannelOpenFailed,
 				Cause: connect.NewError(code, "relayed from the hub"),
 			}
 			assert.True(t, isWorkerUnreachable(err),
@@ -429,7 +429,7 @@ func TestIsWorkerUnreachable_MatchesLocalIPCShape(t *testing.T) {
 	// A genuine transport failure is NOT unreachable: it must surface rather
 	// than silently tombstone a tab whose worker may be perfectly alive.
 	transient := &codedRPCError{
-		Code:  "rpc_failed",
+		Code:  stageRPCFailed,
 		Cause: connect.NewError(connect.CodeInternal, "boom"),
 	}
 	assert.False(t, isWorkerUnreachable(transient))

@@ -6,7 +6,7 @@ import (
 	"syscall"
 )
 
-// HangUpSignals lists the signals of a hang-up that a process may subscribe
+// hangUpSignals lists the signals of a hang-up that a process may subscribe
 // to: SIGHUP, or nothing when the process inherited SIGHUP as ignored.
 //
 // signal.Notify would override an inherited SIG_IGN, so the signal.Ignored
@@ -14,7 +14,7 @@ import (
 // the hang-up of its terminal. This function is the one place that holds the
 // rule, for ShutdownSignals and for HoldExit. syscall.SIGHUP compiles on
 // Windows, where no signal delivery reaches it.
-func HangUpSignals() []os.Signal {
+func hangUpSignals() []os.Signal {
 	if signal.Ignored(syscall.SIGHUP) {
 		return nil
 	}
@@ -23,7 +23,7 @@ func HangUpSignals() []os.Signal {
 
 // ShutdownSignals lists the signals whose arrival starts the orderly
 // shutdown: SIGINT and SIGTERM always, and SIGHUP unless the process
-// inherited it as ignored (see HangUpSignals).
+// inherited it as ignored (see hangUpSignals).
 //
 // SIGHUP is in the list so that closing the terminal which runs the command
 // -- or the loss of its controlling process -- drains the Hub, the Worker and
@@ -35,5 +35,5 @@ func HangUpSignals() []os.Signal {
 // force-terminating a process that is releasing the lease. kill -9 is the
 // only force exit.
 func ShutdownSignals() []os.Signal {
-	return append([]os.Signal{syscall.SIGINT, syscall.SIGTERM}, HangUpSignals()...)
+	return append([]os.Signal{syscall.SIGINT, syscall.SIGTERM}, hangUpSignals()...)
 }
