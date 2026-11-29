@@ -589,6 +589,12 @@ type DelegationTokenStore interface {
 	ListAll(ctx context.Context, p ListAllDelegationTokensParams) (Page[DelegationTokenWithOwner], error)
 	ListActiveByUser(ctx context.Context, userID userid.UserID, now time.Time) ([]DelegationToken, error)
 	Touch(ctx context.Context, id string) error
+	// Renew moves expires_at of a token that is neither revoked nor expired
+	// at p.Now, and keeps its secret. It returns the number of rows that it
+	// changed: 1, or 0 for an unknown, a revoked or an expired token. The
+	// comparison is expires_at > p.Now, because auth.IsExpired treats the
+	// recorded instant itself as expired.
+	Renew(ctx context.Context, p RenewDelegationTokenParams) (int64, error)
 	Revoke(ctx context.Context, id string) (int64, error)
 	// RevokeByUser bulk-revokes every non-revoked delegation token for
 	// the given user (already-expired but not-yet-revoked rows are

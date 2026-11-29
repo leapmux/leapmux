@@ -47,6 +47,12 @@ func TestShutdownSignalsIncludeHangUp(t *testing.T) {
 	assert.Len(t, signals, 3)
 }
 
+// HoldExit subscribes to exactly this list during a hold, so it must hold the
+// hang-up and nothing else: a hold never takes SIGINT or SIGTERM.
+func TestHangUpSignalsHoldOnlyHangUp(t *testing.T) {
+	assert.Equal(t, []os.Signal{syscall.SIGHUP}, HangUpSignals())
+}
+
 // A trap with an empty handler sets SIG_IGN, and exec preserves it. signal.Notify
 // would override that deliberate ignore, so ShutdownSignals must omit SIGHUP:
 // a nohup'd command must survive the hang-up of its terminal.

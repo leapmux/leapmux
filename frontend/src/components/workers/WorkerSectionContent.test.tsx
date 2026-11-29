@@ -1,9 +1,11 @@
+import type { TabTunnelActions } from './tabTunnelActions'
 import type { TunnelInfo } from '~/api/platformBridge'
 /// <reference types="vitest/globals" />
 import type { TunnelKeyApproval } from '~/api/workerRpc'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
+import type { TabTunnelView } from '~/stores/tabTunnel.store'
 import type { TunnelStore } from '~/stores/tunnel.store'
 import type { ChannelStatus } from '~/stores/workerChannelStatus.store'
 import { create } from '@bufbuild/protobuf'
@@ -13,7 +15,9 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isTunnelAvailable, platformBridge } from '~/api/platformBridge'
 import { actionSlot, actionSlotResting } from '~/components/tree/sidebarActions.css'
 import * as listStyles from '~/components/workspace/workspaceList.css'
+import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
+import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createTunnelStore } from '~/stores/tunnel.store'
 import { clippedText } from '~/styles/shared.css'
@@ -101,6 +105,10 @@ function renderSection(opts?: {
   store?: TunnelStore
   remove?: TunnelStore['remove']
   removeAllForWorker?: TunnelStore['removeAllForWorker']
+  /** The tab tunnel actions. The section mounts without their provider when absent. */
+  tabTunnels?: TabTunnelActions
+  /** Mount without the desktop tunnel provider, as the browser does. */
+  browser?: boolean
 }) {
   const workers = opts?.workers ?? [
     makeWorker('w1'),
@@ -127,17 +135,21 @@ function renderSection(opts?: {
     Object.defineProperty(tunnelStore, 'removeAllForWorker', { value: opts.removeAllForWorker })
   }
 
-  const { container } = render(() => (
-    <TunnelProvider store={tunnelStore}>
-      <WorkerSectionContent
-        workers={workers}
-        workerInfo={() => defaultWorkerInfo}
-        channelStatus={() => 'connected' as ChannelStatus}
-        onAddTunnel={onAddTunnel}
-        onDeregister={onDeregister}
-      />
-    </TunnelProvider>
-  ))
+  const section = () => (
+    <WorkerSectionContent
+      workers={workers}
+      workerInfo={() => defaultWorkerInfo}
+      channelStatus={() => 'connected' as ChannelStatus}
+      onAddTunnel={onAddTunnel}
+      onDeregister={onDeregister}
+    />
+  )
+  const withTabTunnels = () => opts?.tabTunnels
+    ? <TabTunnelProvider actions={opts.tabTunnels}>{section()}</TabTunnelProvider>
+    : section()
+  const { container } = render(() => opts?.browser
+    ? withTabTunnels()
+    : <TunnelProvider store={tunnelStore}>{withTabTunnels()}</TunnelProvider>)
 
   return { onAddTunnel, onDeregister, container }
 }
@@ -755,5 +767,103 @@ describe('WorkerSectionContent delete confirmation', () => {
     await vi.waitFor(() => {
       expect(screen.queryByText('Delete tunnel')).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('WorkerSectionContent tab tunnel rows', () => {
+  function tabTunnel(sessionId: string, targetWorkerId: string): TabTunnelView {
+    return {
+      sessionId,
+      hostWorkerId: 'w1',
+      tabId: 'term-1',
+      tabType: TabType.TERMINAL,
+      targetWorkerId,
+      targetAddr: '127.0.0.1',
+      targetPort: 5432,
+    }
+  }
+
+  function actionsFor(tunnels: TabTunnelView[]): TabTunnelActions {
+    return {
+      sessionsForTarget: targetWorkerId => tunnels.filter(t => t.targetWorkerId === targetWorkerId),
+      label: () => 'Fix dataloader',
+      stop: vi.fn().mockResolvedValue(undefined),
+    }
+  }
+
+  /** The children wrapper of the worker row at `index`. */
+  function childrenOf(container: HTMLElement, index: number): HTMLElement {
+    return container.querySelectorAll<HTMLElement>('[data-testid="worker-row"]')[index]!.nextElementSibling as HTMLElement
+  }
+
+  // The view answers "what holds a path into this machine's network", so a
+  // tunnel shows under the Worker that it reaches, not under the Worker that
+  // hosts the tab. The browser has no desktop tunnel, and still shows the row.
+  it('lists a tab tunnel under the worker that it reaches', () => {
+    const { container } = renderSection({
+      workers: [
+        makeWorker('w1'),
+        makeWorker('w2'),
+      ],
+      tabTunnels: actionsFor([
+        tabTunnel('s1', 'w2'),
+      ]),
+      browser: true,
+    })
+
+    expect(screen.getAllByTestId('tab-tunnel-row')).toHaveLength(1)
+    expect(childrenOf(container, 0).querySelector('[data-testid="tab-tunnel-row"]')).toBeNull()
+    const row = childrenOf(container, 1).querySelector('[data-testid="tab-tunnel-row"]')
+    expect(row).toHaveTextContent('Fix dataloader \u2192 127.0.0.1:5432')
+  })
+
+  it('lists desktop tunnels before tab tunnels', () => {
+    const { container } = renderSection({
+      tunnels: [
+        portForward(),
+      ],
+      tabTunnels: actionsFor([
+        tabTunnel('s1', 'w1'),
+      ]),
+    })
+
+    // The wrapper holds one inner element, and the rows are its children.
+    const rows = [
+      ...childrenOf(container, 0).firstElementChild!.children,
+    ] as HTMLElement[]
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toHaveTextContent('127.0.0.1:3000 \u2192 10.0.0.1:8080')
+    expect(rows[0]).not.toHaveAttribute('data-testid', 'tab-tunnel-row')
+    expect(rows[1]).toHaveAttribute('data-testid', 'tab-tunnel-row')
+  })
+
+  it('hides the tab tunnels of a collapsed worker', () => {
+    const { container } = renderSection({
+      workers: [
+        makeWorker('w1'),
+        makeWorker('w2'),
+      ],
+      tabTunnels: actionsFor([
+        tabTunnel('s1', 'w2'),
+      ]),
+      browser: true,
+    })
+    const expanded = (index: number) => childrenOf(container, index).className
+    const whenExpanded = expanded(1)
+
+    fireEvent.click(container.querySelectorAll<HTMLElement>('[data-testid="worker-row"]')[1]!)
+
+    expect(expanded(1)).not.toBe(whenExpanded)
+    expect(expanded(0)).toBe(whenExpanded)
+    // A second click expands the worker again.
+    fireEvent.click(container.querySelectorAll<HTMLElement>('[data-testid="worker-row"]')[1]!)
+    expect(expanded(1)).toBe(whenExpanded)
+  })
+
+  it('renders no tab tunnel row without the provider', () => {
+    expect(() => renderSection({ browser: true })).not.toThrow()
+
+    expect(screen.queryByTestId('tab-tunnel-row')).not.toBeInTheDocument()
+    expect(screen.getByTestId('worker-row')).toBeInTheDocument()
   })
 })

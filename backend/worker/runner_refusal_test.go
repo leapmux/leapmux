@@ -330,7 +330,7 @@ func TestRunEndsWhatItStartedWhenTheHubRefusesItsKeys(t *testing.T) {
 	require.Equal(t, int32(1), hubService.connects.Load(), "a key refusal is not retried")
 	require.NoError(t, ctx.Err(), "Run returned on the refusal, not on its context")
 
-	for _, frame := range []string{periodicLoopFrame, "RunJanitor", "clockjump.StartLoop"} {
+	for _, frame := range []string{periodicLoopFrame, "RunJanitor", "RunRenewer", "clockjump.StartLoop"} {
 		require.Eventually(t, func() bool { return !goroutinesRunning(frame) },
 			30*time.Second, 10*time.Millisecond, "%s outlived Run", frame)
 	}

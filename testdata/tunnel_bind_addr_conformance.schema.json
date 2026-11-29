@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "tunnel_bind_addr_conformance.schema.json",
   "title": "tunnel bind-address validation corpus",
-  "description": "Shared by desktop/go/tunnel_test.go and frontend/src/lib/ipAddress.test.ts. The sidecar's validateTunnelBindAddr is the enforcement point; the browser mirror exists so the Add-Tunnel dialog can explain a refusal at the field.",
+  "description": "Shared by TestRequireLoopbackBindAddr in backend/tunnel/bind_test.go and frontend/src/lib/ipAddress.test.ts. tunnel.RequireLoopbackBindAddr in backend/tunnel/bind.go is the enforcement point, and the desktop sidecar and the CLI both call it; the browser mirror exists so the Add-Tunnel dialog can explain a refusal at the field.",
   "type": "object",
   "additionalProperties": false,
   "required": ["_readme", "cases"],

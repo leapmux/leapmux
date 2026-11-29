@@ -45,6 +45,10 @@ type teardownEnv struct {
 	workerID      string
 	workerAuthTok string
 	revokeURL     string
+	renewURL      string
+	// tabID is a tab that the worker hosts for the user, which a renewal must
+	// state.
+	tabID string
 }
 
 func setupTeardownEnv(t *testing.T) *teardownEnv {
@@ -65,8 +69,13 @@ func setupTeardownEnv(t *testing.T) *teardownEnv {
 
 	channelSvc := service.NewChannelService(st, wMgr, cMgr, pendingReqs, sc)
 
+	// The channel manager is the rescheduler, as in the hub's own wiring. A
+	// renewal moves the expiry of a channel only through it.
 	delegationHandler := service.NewWorkerDelegationHandler(
-		st, tv, auth.NewCredentialLifecycleEffects(sc, channelSvc, nil))
+		st, tv, auth.NewCredentialLifecycleEffects(sc, channelSvc, cMgr))
+	// A refused renewal polls for its tab until this deadline.
+	delegationHandler.MintTabPropagationTimeout = 50 * time.Millisecond
+	delegationHandler.MintTabPropagationStep = 5 * time.Millisecond
 	delegationHandler.RegisterRoutes(mux)
 
 	srv := httptest.NewServer(mux)
@@ -88,6 +97,25 @@ func setupTeardownEnv(t *testing.T) *teardownEnv {
 		PublicKeys:    storetest.WorkerKeys(workerkeystest.SeededWorkerFill),
 	}))
 
+	// workspace_tab_owned has a foreign key to workspaces, so the workspace
+	// comes first.
+	workspaceID := id.Generate()
+	require.NoError(t, st.Workspaces().Create(ctx, store.CreateWorkspaceParams{
+		ID:          workspaceID,
+		OwnerUserID: userid.MustNew(userID),
+		Title:       "ws",
+	}))
+	tabID := id.Generate()
+	require.NoError(t, st.WorkspaceTabIndex().UpsertOwned(ctx, store.UpsertTabParams{
+		UserID:      userid.MustNew(userID),
+		WorkspaceID: workspaceID,
+		WorkerID:    workerID,
+		TabType:     leapmuxv1.TabType_TAB_TYPE_AGENT,
+		TabID:       tabID,
+		Position:    "a",
+		TileID:      "tile-1",
+	}))
+
 	return &teardownEnv{
 		store:         st,
 		validator:     tv,
@@ -100,10 +128,17 @@ func setupTeardownEnv(t *testing.T) *teardownEnv {
 		workerID:      workerID,
 		workerAuthTok: workerAuthTok,
 		revokeURL:     srv.URL + "/worker/delegation-tokens/revoke",
+		renewURL:      srv.URL + "/worker/delegation-tokens/renew",
+		tabID:         tabID,
 	}
 }
 
 func (e *teardownEnv) seedDelegationRow(t *testing.T) (tokenID string) {
+	t.Helper()
+	return e.seedDelegationRowExpiringAt(t, time.Now().Add(time.Hour))
+}
+
+func (e *teardownEnv) seedDelegationRowExpiringAt(t *testing.T, expiresAt time.Time) (tokenID string) {
 	t.Helper()
 	tokenID = id.Generate()
 	secret := auth.MintAccessSecret()
@@ -113,9 +148,47 @@ func (e *teardownEnv) seedDelegationRow(t *testing.T) (tokenID string) {
 		UserID:        userid.MustNew(e.userID),
 		WorkerID:      e.workerID,
 		SecretHash:    e.validator.HashSecret(secret),
-		ExpiresAt:     time.Now().Add(time.Hour),
+		ExpiresAt:     expiresAt,
 	}))
 	return tokenID
+}
+
+// registerExpiringChannel registers a channel that a delegation bearer opened
+// and schedules its expiry, as OpenChannel does after a handshake.
+func (e *teardownEnv) registerExpiringChannel(t *testing.T, tokenID string, expiresAt time.Time) (channelID string) {
+	t.Helper()
+	channelID = id.Generate()
+	deadline := auth.DeadlineAt(expiresAt)
+	e.channelMgr.RegisterWithAuthInfo(channelID, e.workerID, e.userID, channelmgr.AuthInfo{
+		Credential:          auth.DelegationCredential(tokenID, "worker-mint"),
+		CredentialExpiresAt: deadline,
+	}, nil)
+	require.True(t, e.channelMgr.ScheduleExpiry(channelID, deadline, func(channelmgr.ClosedChannel) {}))
+	return channelID
+}
+
+// channelExpiry reads the expiry that the channel manager holds for a channel.
+func (e *teardownEnv) channelExpiry(t *testing.T, channelID string) time.Time {
+	t.Helper()
+	info, ok := e.channelMgr.GetChannelInfo(channelID)
+	require.True(t, ok, "channel %s must exist", channelID)
+	at, finite := info.AuthInfo.CredentialExpiresAt.At()
+	require.True(t, finite, "channel %s must carry a finite expiry", channelID)
+	return at
+}
+
+// renew posts a renewal of tokenID for the env's tab, with the given worker
+// auth token.
+func (e *teardownEnv) renew(t *testing.T, workerAuthTok, tokenID string) *http.Response {
+	t.Helper()
+	req, err := http.NewRequest(http.MethodPost, e.renewURL, nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+workerAuthTok)
+	req.Header.Set("Content-Type", "application/json")
+	req.Body = mustJSON(t, map[string]string{"token_id": tokenID, "issued_for_tab_id": e.tabID})
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	return resp
 }
 
 // captureWorker registers a fake online worker that records every
@@ -180,6 +253,53 @@ func TestWorkerDelegationRevoke_TearsDownOpenChannels(t *testing.T) {
 	case <-time.After(time.Second):
 		require.Fail(t, "expected ChannelClose notification on the worker channel")
 	}
+}
+
+// A renewal of a delegation token must move the expiry of each channel that the
+// token opened. Without that, the hub closes the channel at the first expiry
+// of the token, although the token itself stays valid.
+func TestWorkerDelegationRenew_ExtendsOpenChannels(t *testing.T) {
+	t.Parallel()
+
+	env := setupTeardownEnv(t)
+	firstExpiry := time.Now().Add(10 * time.Minute)
+	tokenID := env.seedDelegationRowExpiringAt(t, firstExpiry)
+	channelID := env.registerExpiringChannel(t, tokenID, firstExpiry)
+
+	resp := env.renew(t, env.workerAuthTok, tokenID)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+
+	require.True(t, env.channelMgr.Exists(channelID), "a renewal must keep the channel open")
+	assert.WithinDuration(t, time.Now().Add(auth.DelegationTokenTTL), env.channelExpiry(t, channelID), time.Minute,
+		"the channel must carry the renewed expiry, not the one of its handshake")
+}
+
+// A renewal that the hub refuses must leave the channels of the token as they
+// are.
+func TestWorkerDelegationRenew_ARefusedRenewalExtendsNothing(t *testing.T) {
+	t.Parallel()
+
+	env := setupTeardownEnv(t)
+	firstExpiry := time.Now().Add(10 * time.Minute)
+	tokenID := env.seedDelegationRowExpiringAt(t, firstExpiry)
+	channelID := env.registerExpiringChannel(t, tokenID, firstExpiry)
+
+	otherAuthTok := id.Generate()
+	require.NoError(t, env.store.Workers().Create(context.Background(), store.CreateWorkerParams{
+		ID:            id.Generate(),
+		AuthTokenHash: hubtestutil.TestSecretHasher().Hash(otherAuthTok),
+		RegisteredBy:  userid.MustNew(env.userID),
+		PublicKeys:    storetest.WorkerKeys(workerkeystest.SeededWorkerFill),
+	}))
+
+	resp := env.renew(t, otherAuthTok, tokenID)
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusForbidden, resp.StatusCode)
+
+	require.True(t, env.channelMgr.Exists(channelID))
+	assert.True(t, firstExpiry.Equal(env.channelExpiry(t, channelID)),
+		"a refused renewal must keep the expiry of the channel")
 }
 
 // TestWorkerDelegationRevoke_LeavesOtherChannelsUntouched verifies the

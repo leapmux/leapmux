@@ -83,6 +83,16 @@ UPDATE delegation_tokens
 SET last_used_at = NOW(3)
 WHERE id = ?;
 
+-- name: RenewDelegationToken :execresult
+-- Moves the expiry of a live token and keeps its secret. The liveness test
+-- binds the hub's clock (see the clock rule above), and it is expires_at > now
+-- because the recorded instant itself counts as expired.
+UPDATE delegation_tokens
+SET expires_at = sqlc.arg(expires_at)
+WHERE id = sqlc.arg(id)
+  AND revoked_at IS NULL
+  AND expires_at > sqlc.arg(now);
+
 -- name: GetLiveDelegationTokenForUpdate :one
 SELECT id, user_id FROM delegation_tokens
 WHERE id = ? AND revoked_at IS NULL

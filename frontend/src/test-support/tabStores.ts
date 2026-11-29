@@ -3,6 +3,7 @@ import type { QuakeTerminalStore } from '~/stores/quakeTerminal.store'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabStatusStore } from '~/stores/tabStatus.store'
+import type { TabTunnelStore } from '~/stores/tabTunnel.store'
 import type { DetachedTerminal, TabView } from '~/stores/tabView'
 import { createMemo } from 'solid-js'
 import { useFocusInvariant } from '~/components/shell/useFocusInvariant'
@@ -13,6 +14,7 @@ import { createQuakeTerminalStore } from '~/stores/quakeTerminal.store'
 import { createTabMetadataStore } from '~/stores/tabMetadata.store'
 import { createTabSelectionStore } from '~/stores/tabSelection.store'
 import { createTabStatusStore } from '~/stores/tabStatus.store'
+import { createTabTunnelStore } from '~/stores/tabTunnel.store'
 import { createTabView } from '~/stores/tabView'
 
 /**
@@ -30,6 +32,7 @@ export interface TestTabStores {
   view: TabView
   metadata: TabMetadataStore
   statuses: TabStatusStore
+  tunnels: TabTunnelStore
   selection: TabSelectionStore
   layoutStore: ReturnType<typeof createLayoutStore>
   floatingWindowStore: ReturnType<typeof createFloatingWindowStore>
@@ -101,6 +104,7 @@ export function createTestTabStores(
     view,
     metadata,
     statuses,
+    tunnels: createTabTunnelStore(),
     selection,
     layoutStore,
     floatingWindowStore,

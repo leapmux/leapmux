@@ -95,9 +95,7 @@ func TestTunnelSpecParsingAndBridging(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- serveTunnelForward(ctx, ln, "remote.local", 9000, func(_ context.Context, h string, p uint16) (net.Conn, error) {
-			assert.Equal(t, "remote.local", h)
-			assert.Equal(t, uint16(9000), p)
+		done <- serveTunnelForward(ctx, ln, "remote.local:9000", func(context.Context) (io.ReadWriteCloser, error) {
 			a, b := net.Pipe()
 			go func() {
 				defer func() { _ = b.Close() }()

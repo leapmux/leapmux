@@ -16,6 +16,8 @@ import (
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/authscope"
+	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/tunnelflow"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"google.golang.org/grpc/codes"
@@ -608,6 +610,97 @@ func registerTunnelHandlers(d ownerOnlyRegistrar) *tunnelManager {
 	return tunnels
 }
 
+// ValidateTunnelTarget refuses a tunnel target that no dial can use. The
+// refusal is a *channelwire.RPCError with InvalidArgument.
+func ValidateTunnelTarget(targetAddr string, targetPort uint32) error {
+	if targetAddr == "" {
+		return &channelwire.RPCError{Code: int32(codes.InvalidArgument), Message: "target_addr is required"}
+	}
+	if targetPort == 0 || targetPort > 65535 {
+		return &channelwire.RPCError{Code: int32(codes.InvalidArgument), Message: "target_port must be 1-65535"}
+	}
+	return nil
+}
+
+// tunnelTargetAddress joins a tunnel target into the host:port form that a
+// dial takes and a log line states.
+func tunnelTargetAddress(targetAddr string, targetPort uint32) string {
+	return net.JoinHostPort(targetAddr, fmt.Sprintf("%d", targetPort))
+}
+
+// dialTunnelTarget validates a tunnel target and dials it from this machine.
+// It is the one function that dials a tunnel target, for the OpenTunnelConn
+// handler and for DialLocalTunnel.
+//
+// Every failure is a *channelwire.RPCError: InvalidArgument for a target that
+// ValidateTunnelTarget refuses, and Internal with `dial <addr>: <error>` for a
+// dial that failed.
+func dialTunnelTarget(ctx context.Context, targetAddr string, targetPort uint32) (net.Conn, error) {
+	if err := ValidateTunnelTarget(targetAddr, targetPort); err != nil {
+		return nil, err
+	}
+	addr := tunnelTargetAddress(targetAddr, targetPort)
+	dialer := net.Dialer{Timeout: tunnelDialTimeout}
+	conn, err := dialer.DialContext(ctx, "tcp", addr)
+	if err != nil {
+		slog.Error("failed to dial tunnel target", "addr", addr, "error", err)
+		return nil, &channelwire.RPCError{Code: int32(codes.Internal), Message: fmt.Sprintf("dial %s: %v", addr, err)}
+	}
+	return conn, nil
+}
+
+// sendTunnelDialError answers a failure of dialTunnelTarget with the code and
+// the message that it carries.
+func sendTunnelDialError(sender channel.ResponseWriter, err error) {
+	var rpcErr *channelwire.RPCError
+	if errors.As(err, &rpcErr) {
+		_ = sender.SendError(rpcErr.Code, rpcErr.Message)
+		return
+	}
+	sendInternalError(sender, err.Error())
+}
+
+// tunnelOpenScope is the scope that the OpenTunnelConn method declares.
+// DialLocalTunnel reads it from the declaration and never states the scope
+// itself, so the tab path and the RPC path cannot require two different scopes.
+var tunnelOpenScope = sync.OnceValue(func() leapmuxv1.Scope {
+	return registrar{lookup: rpcaccess.Lookup}.declared(leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure).scope
+})
+
+// DialLocalTunnel dials a tunnel target from this worker for a caller that
+// reaches the worker without a channel: a process of a tab on this worker's
+// own tab socket. No dispatcher runs for such a caller, so the method applies
+// the two checks that the OpenTunnelConn handler gets from its registration, in
+// the same order: the scope, then the owner (see scopeGuard).
+//
+// Every refusal is a *channelwire.RPCError: PermissionDenied for a grant
+// without the scope and for a caller that is not the worker's owner, and the
+// errors of dialTunnelTarget for the target.
+func (s *Service) DialLocalTunnel(ctx context.Context, caller channel.Caller, targetAddr string, targetPort uint32) (*net.TCPConn, error) {
+	scope := tunnelOpenScope()
+	if !caller.Allows(scope) {
+		return nil, &channelwire.RPCError{Code: int32(codes.PermissionDenied), Message: authscope.NotGrantedDenial(scope)}
+	}
+	if !callerIsWorkerOwner(s, caller.UserID) {
+		return nil, &channelwire.RPCError{Code: int32(codes.PermissionDenied), Message: workerOwnerDenial}
+	}
+	conn, err := dialTunnelTarget(ctx, targetAddr, targetPort)
+	if err != nil {
+		return nil, err
+	}
+	tcpConn, ok := conn.(*net.TCPConn)
+	if !ok {
+		// A dial of "tcp" returns a *net.TCPConn. The test keeps a change of
+		// the dialer from handing the caller a nil connection.
+		_ = conn.Close()
+		return nil, &channelwire.RPCError{
+			Code:    int32(codes.Internal),
+			Message: fmt.Sprintf("dial %s: the connection is a %T, not a TCP connection", tunnelTargetAddress(targetAddr, targetPort), conn),
+		}
+	}
+	return tcpConn, nil
+}
+
 // openConn dials the target address and streams the conn back: an `opened`
 // event first, then the target's data. OpenTunnelConn is server-streaming, so
 // the dispatcher sends every refusal and dial failure as a stream error frame.
@@ -624,24 +717,9 @@ func (m *tunnelManager) openConn(ctx context.Context, caller channel.Caller, r *
 		dialCancel()
 	}()
 
-	targetAddr := r.GetTargetAddr()
-	targetPort := r.GetTargetPort()
-	if targetAddr == "" {
-		sendInvalidArgument(sender, "target_addr is required")
-		return
-	}
-	if targetPort == 0 || targetPort > 65535 {
-		sendInvalidArgument(sender, "target_port must be 1-65535")
-		return
-	}
-
-	addr := net.JoinHostPort(targetAddr, fmt.Sprintf("%d", targetPort))
-
-	dialer := net.Dialer{Timeout: tunnelDialTimeout}
-	conn, err := dialer.DialContext(dialCtx, "tcp", addr)
+	conn, err := dialTunnelTarget(dialCtx, r.GetTargetAddr(), r.GetTargetPort())
 	if err != nil {
-		slog.Error("failed to dial tunnel target", "addr", addr, "error", err)
-		sendInternalError(sender, fmt.Sprintf("dial %s: %v", addr, err))
+		sendTunnelDialError(sender, err)
 		return
 	}
 
@@ -652,7 +730,8 @@ func (m *tunnelManager) openConn(ctx context.Context, caller channel.Caller, r *
 		return
 	}
 
-	slog.Info("tunnel connection opened", "conn_id", connID, "target", addr, "user_id", caller.UserID)
+	slog.Info("tunnel connection opened", "conn_id", connID,
+		"target", tunnelTargetAddress(r.GetTargetAddr(), r.GetTargetPort()), "user_id", caller.UserID)
 
 	if err := sendTunnelOpened(sender); err != nil {
 		// Close and evict tc unconditionally: the per-conn watcher may have

@@ -19,11 +19,13 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
+	"github.com/leapmux/leapmux/internal/worker/controlipc/controlipctest"
 	"github.com/leapmux/leapmux/internal/worker/service"
 	"github.com/leapmux/leapmux/lifecycle"
 )
@@ -631,9 +633,15 @@ func TestFactory_SpawnRefusesEmptyUserID(t *testing.T) {
 }
 
 func TestFactory_NilBackendsReturnUnimplemented(t *testing.T) {
+	bus := service.NewPrivateEventsBus()
+	t.Cleanup(bus.Stop)
+	tabTunnels := service.NewTabTunnelStore(bus)
 	f := &controlipc.Factory{
 		SocketDir: socketDirectory(t),
 		WorkerID:  "worker-A",
+		// The store is what lets a tunnel call reach the Router's two nil
+		// checks. Without it, the handler refuses the call first.
+		TabTunnels: tabTunnels,
 	}
 	t.Cleanup(func() { _ = f.Close() })
 
@@ -671,4 +679,67 @@ func TestFactory_NilBackendsReturnUnimplemented(t *testing.T) {
 	})
 	require.Error(t, err)
 	assert.Equal(t, connect.CodeUnimplemented, connect.CodeOf(err))
+
+	// Nil CrossWorker leaves the Router without a sibling tunnel opener, and
+	// nil LocalTunnels leaves it without a local dialer. Each answers Connect
+	// CodeUnimplemented, and neither panics on a typed nil.
+	for _, targetWorkerID := range []string{"worker-B", ""} {
+		stream, err := client.OpenTunnelSession(t.Context(), &leapmuxv1.OpenTunnelSessionRequest{
+			TargetWorkerId: targetWorkerID, TargetAddr: "127.0.0.1", TargetPort: 8080,
+		})
+		if err == nil {
+			_, err = stream.Receive()
+		}
+		require.Error(t, err)
+		assert.Equal(t, connect.CodeUnimplemented, connect.CodeOf(err), "target worker %q", targetWorkerID)
+	}
+	assert.Empty(t, tabTunnels.Sessions(userid.MustNew("user-1")))
+}
+
+// The Factory gives its store to each socket that it spawns, so a session that
+// a process of a tab opens is visible to the Worker's service.
+func TestFactory_SpawnedSocketRegistersTunnelSessions(t *testing.T) {
+	bus := service.NewPrivateEventsBus()
+	t.Cleanup(bus.Stop)
+	tabTunnels := service.NewTabTunnelStore(bus)
+	local := &controlipctest.LocalTunnels{}
+	f := &controlipc.Factory{
+		SocketDir:    socketDirectory(t),
+		WorkerID:     "worker-A",
+		LocalTunnels: local,
+		TabTunnels:   tabTunnels,
+	}
+	t.Cleanup(func() { _ = f.Close() })
+	user := userid.MustNew("user-1")
+	envs, cleanup, err := f.TerminalSpawning(service.TerminalSpawnInfo{
+		UserID:   user,
+		WorkerID: "worker-A",
+		TabID:    "term-1",
+	})
+	require.NoError(t, err)
+	t.Cleanup(cleanup)
+
+	endpoint, err := hubtransport.New(envValue(t, envs, "LEAPMUX_CONTROL_SOCK"))
+	require.NoError(t, err)
+	t.Cleanup(endpoint.CloseIdleConnections)
+	httpClient := endpoint.StreamClient()
+	httpClient.Transport = &authHeaderInjector{token: envValue(t, envs, "LEAPMUX_CONTROL_TOKEN"), base: httpClient.Transport}
+	client := leapmuxv1connect.NewControlIPCServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, endpoint.BaseURL(), connecthttp.WithReadMaxBytes(0), connecthttp.WithGRPC())))
+
+	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+	t.Cleanup(cancel)
+	stream, err := client.OpenTunnelSession(ctx, &leapmuxv1.OpenTunnelSessionRequest{TargetAddr: "127.0.0.1", TargetPort: 8080})
+	require.NoError(t, err)
+	opened, err := stream.Receive()
+	require.NoError(t, err)
+	require.NotEmpty(t, opened.GetOpened().GetSessionId())
+
+	sessions := tabTunnels.Sessions(user)
+	require.Len(t, sessions, 1)
+	assert.Equal(t, opened.GetOpened().GetSessionId(), sessions[0].GetSessionId())
+	assert.Equal(t, "term-1", sessions[0].GetTabId())
+	assert.Equal(t, leapmuxv1.TabType_TAB_TYPE_TERMINAL, sessions[0].GetTabType())
+	assert.Equal(t, "worker-A", sessions[0].GetTargetWorkerId(), "an empty target selects this Worker")
+	assert.Equal(t, "127.0.0.1", sessions[0].GetTargetAddr())
+	assert.Equal(t, uint32(8080), sessions[0].GetTargetPort())
 }

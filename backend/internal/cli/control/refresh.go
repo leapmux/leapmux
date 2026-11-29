@@ -11,10 +11,12 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"github.com/coder/quartz"
 	"golang.org/x/sync/singleflight"
 
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/loopbackauth"
+	"github.com/leapmux/leapmux/util/procutil"
 )
 
 // The CLI's access token lives for an hour and its refresh token for months,
@@ -66,6 +68,14 @@ var ErrCredentialRejected = errors.New("this hub credential is no longer valid")
 // never swallows it. One command fails with the reason, and the operator can repair
 // the disk before the next login is lost.
 var ErrCredentialsNotSaved = errors.New("the hub rotated this credential and it could not be written to disk; the stored file is stale and a later command may revoke the credential")
+
+// holdExit marks a rotation as work that the process must finish before it
+// ends. A test replaces it.
+var holdExit = procutil.HoldExit
+
+// errProcessEnding reports a rotation that did not start, because the process
+// is ending and could not save its result.
+var errProcessEnding = errors.New("the hub credential was not renewed, because this process is ending")
 
 // refreshFlight collapses concurrent refreshes of the SAME credential file.
 //
@@ -135,6 +145,43 @@ func (c *HubClient) EnsureFreshBearer(ctx context.Context) error {
 		return nil
 	default:
 		return err
+	}
+}
+
+// keepBearerFreshTickerTag identifies the ticker of KeepBearerFresh for a test
+// that drives a mock clock.
+const keepBearerFreshTickerTag = "control.keep-bearer-fresh"
+
+// KeepBearerFresh renews the client's credential on a timer until ctx ends. It
+// is for a caller that holds something open on the bearer, such as an E2EE
+// channel: the hub closes a channel at the expiry of the credential that
+// opened it, and a refresh moves that expiry. EnsureFreshBearer alone renews
+// only when a call starts.
+//
+// It ticks every refreshSkew / 2 on clock and calls EnsureFreshBearer on each
+// tick. The tick is shorter than refreshSkew, so one tick falls inside the
+// window in which EnsureFreshBearer renews. A client without a refreshable
+// credential makes no request.
+//
+// It returns nil when ctx ends. It returns the error when EnsureFreshBearer
+// fails with ErrCredentialRejected or with ErrCredentialsNotSaved. After the
+// first, no credential is left to renew. After the second, the credential file
+// holds a refresh secret that the hub rotated away: a further refresh would
+// present it, and the hub would then revoke the credential. It continues after
+// any other failure, because the next tick can succeed. It prints nothing.
+func (c *HubClient) KeepBearerFresh(ctx context.Context, clock quartz.Clock) error {
+	ticker := clock.NewTicker(refreshSkew/2, keepBearerFreshTickerTag)
+	defer ticker.Stop(keepBearerFreshTickerTag)
+	for {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ticker.C:
+			err := c.EnsureFreshBearer(ctx)
+			if errors.Is(err, ErrCredentialRejected) || errors.Is(err, ErrCredentialsNotSaved) {
+				return err
+			}
+		}
 	}
 }
 
@@ -245,6 +292,18 @@ func (c *HubClient) doRefresh(ctx context.Context, presented *CredentialFile) (*
 	if current.RefreshToken != presented.RefreshToken {
 		return current, nil
 	}
+
+	// The process must not end between the hub's answer and the write of the
+	// credential file. The detachment below covers a cancelled context. The
+	// hold covers the three ends that no context reports: a SIGHUP, a SIGPIPE
+	// on a closed standard output, and the return of the command while another
+	// goroutine refreshes. It lasts from before the request until the file is
+	// written, or until a rejected credential is deleted.
+	release, ok := holdExit()
+	if !ok {
+		return nil, errProcessEnding
+	}
+	defer release()
 
 	// DETACHED from the caller's cancellation, and this is the same rule the
 	// hub's own handleRefresh states for the same exchange. A refresh

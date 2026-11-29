@@ -55,6 +55,9 @@ type Options struct {
 	OwnerUsername func(userid.UserID) string
 	// HubURL is the Hub URL this Worker connects to; reported by Whoami when set.
 	HubURL string
+	// TabTunnels is the store of the tunnel sessions. With nil,
+	// OpenTunnelSession and DialTunnelConn answer Unimplemented.
+	TabTunnels TabTunnels
 }
 
 // Listen starts a per-agent local-IPC server. Callers should call
@@ -72,7 +75,16 @@ func Listen(opts Options) (*Server, error) {
 		return nil, fmt.Errorf("listen %s: %w", opts.SocketURL, err)
 	}
 	mux := http.NewServeMux()
-	svc := &handler{tokens: tokens, router: opts.Router, ownerUsername: opts.OwnerUsername, hubURL: opts.HubURL}
+	svc := &handler{
+		tokens:        tokens,
+		router:        opts.Router,
+		ownerUsername: opts.OwnerUsername,
+		hubURL:        opts.HubURL,
+		tabTunnels:    opts.TabTunnels,
+		// New for each Listen, so a relaunch of a spawn on the same socket URL
+		// cannot reach a session of the listener that it replaced.
+		socketID: id.Generate(),
+	}
 	connectServer := connect.NewServer()
 	leapmuxv1connect.RegisterControlIPCServiceHandler(connectServer, svc)
 	connectMux := http.NewServeMux()
@@ -89,6 +101,13 @@ func Listen(opts Options) (*Server, error) {
 		Handler:     mux,
 		Protocols:   protocols,
 		BaseContext: func(net.Listener) context.Context { return baseCtx },
+		// See http2ConnReceiveBuffer. The configuration applies to every RPC
+		// of the socket.
+		HTTP2: &http.HTTP2Config{
+			MaxConcurrentStreams:          http2MaxConcurrentStreams,
+			MaxReceiveBufferPerStream:     http2StreamReceiveBuffer,
+			MaxReceiveBufferPerConnection: http2ConnReceiveBuffer,
+		},
 	}
 	s := &Server{
 		url:      opts.SocketURL,
@@ -243,6 +262,10 @@ type handler struct {
 	router        *Router
 	ownerUsername func(userid.UserID) string
 	hubURL        string
+	// tabTunnels is the store of the tunnel sessions, and socketID is the id
+	// under which this socket's sessions are stored. See tunnel.go.
+	tabTunnels TabTunnels
+	socketID   string
 }
 
 func (h *handler) Whoami(ctx context.Context, req *leapmuxv1.WhoamiRequest) (*leapmuxv1.WhoamiResponse, error) {

@@ -1,6 +1,8 @@
 import type { Locator, Page } from '@playwright/test'
 import type { TunnelConfig, TunnelInfo, TunnelKeyMismatch } from '../../src/api/platformBridge'
 import type { StorageAccount } from '../../src/lib/browserStorage'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { decodeProxyResponse } from '~/api/platformBridge'
 import { TAURI_EVENT_TUNNELS_CHANGED } from '../../src/generated/contracts/desktop'
@@ -8,7 +10,11 @@ import { MLKEM_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE, X25519_PUBLIC_KEY_SIZE }
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../../src/lib/browserStorage'
 import { keyFingerprintHex } from '../../src/lib/fingerprint'
 import { test } from './fixtures'
+import { mintCLITokenForAdmin, runCLI } from './helpers/cli'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
+import { connectionResult, echoThroughPort, pickFreePort, startEchoServer } from './helpers/echoServer'
+import { createTestDirectory } from './helpers/runDirectory'
+import { getGlobalState } from './helpers/server'
 import { readEntry, writeEntry } from './helpers/storage'
 import { expandSidebarSection, loginViaToken, openWorkspace, sidebarSectionHeader } from './helpers/ui'
 
@@ -397,5 +403,72 @@ test.describe('Tunnel UI', () => {
     await dialog.getByTestId('tunnel-cancel').click()
     await expect(dialog).not.toBeVisible()
     await expect(workersSection.getByText(/127\.0\.0\.1:\d+\s*\u2192/)).not.toBeVisible()
+  })
+})
+
+// A process in a tab opens a tunnel through the tab's control socket. The
+// browser lists it with no desktop capability, so this block installs no
+// bridge mock.
+test.describe('Tab tunnel UI', () => {
+  test.beforeEach(async ({ page, workspace, leapmuxServer }) => {
+    await loginViaToken(page, leapmuxServer.adminToken)
+    await openWorkspace(page, workspace.workspaceId)
+  })
+
+  test('lists a tab tunnel under its worker and stops it', async ({ page, workspace, leapmuxServer }) => {
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const { binaryPath } = getGlobalState()
+    const forwardOut = join(createTestDirectory('leapmux-tab-tunnel-ui-'), 'forward.out')
+    const forwardText = () => existsSync(forwardOut)
+      ? readFileSync(forwardOut, 'utf8')
+      : ''
+    const echo = await startEchoServer()
+    try {
+      // 1. A terminal tab runs `tunnel forward`, and the Workers section lists
+      //    the tunnel under the Worker that it reaches.
+      const terminal = await runCLI(cli, [
+        'terminal',
+        'open',
+        '--workspace',
+        workspace.workspaceId,
+        '--worker',
+        leapmuxServer.workerId,
+        '--title',
+        'Tunnel host',
+      ]) as { id: string }
+      const localPort = await pickFreePort()
+      await runCLI(cli, [
+        'terminal',
+        'run',
+        terminal.id,
+        `${binaryPath} tunnel forward ${localPort}:127.0.0.1:${echo.port} > ${forwardOut} 2>&1`,
+      ])
+      const workersSection = sidebarSectionHeader(page, 'workers')
+      await expandSidebarSection(workersSection)
+      const row = workersSection.locator('[data-testid="tab-tunnel-row"]:visible').first()
+      await expect(row).toContainText('Tunnel host')
+      await expect(row).toContainText(`127.0.0.1:${echo.port}`)
+      await expect(workersSection.locator('[data-testid="tab-tunnel-row"]:visible')).toHaveCount(1)
+
+      // 2. The tunnel carries bytes.
+      await expect.poll(forwardText).toContain(String(localPort))
+      expect(await echoThroughPort(localPort, 'UI_TUNNEL')).toContain('UI_TUNNEL')
+
+      // 3. Stop... ends the tunnel, and the command reports why.
+      await row.locator('[aria-expanded]').first().click()
+      await page.getByRole('menuitem', { name: 'Stop...' }).click()
+      const confirm = page.getByTestId('confirm-stop-tab-tunnel')
+      await expect(confirm).toHaveAccessibleName('Stop')
+      await confirm.click()
+      await expect(confirm).toHaveAccessibleName('Confirm?')
+      await confirm.click()
+
+      await expect(workersSection.locator('[data-testid="tab-tunnel-row"]:visible')).toHaveCount(0)
+      await expect.poll(forwardText).toContain('stopped from the LeapMux UI')
+      await expect.poll(() => connectionResult(localPort)).toBe('ECONNREFUSED')
+    }
+    finally {
+      await echo.stop()
+    }
   })
 })

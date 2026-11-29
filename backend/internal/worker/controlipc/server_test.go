@@ -61,6 +61,28 @@ func listenTestServer(t *testing.T, opts controlipc.Options) (string, leapmuxv1c
 	return rawToken, leapmuxv1connect.NewControlIPCServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, baseURL, connecthttp.WithReadMaxBytes(0), connecthttp.WithGRPC())))
 }
 
+// listenTunnelTestServer is listenTestServer for a tunnel test. Its client has
+// no timeout, as the CLI's stream client has none: a tunnel stream stays open.
+// It also returns the server, so a test can close the socket.
+func listenTunnelTestServer(t *testing.T, opts controlipc.Options) (string, leapmuxv1connect.ControlIPCServiceClient, *controlipc.Server) {
+	t.Helper()
+	sockURL := locallistentest.UniqueListenURL(t, "leapmux-controlipc-test")
+	rawToken := controlipc.MintToken()
+	opts.SocketURL = sockURL
+	opts.Token = rawToken
+	srv, err := controlipc.Listen(opts)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	endpoint, err := hubtransport.New(sockURL)
+	require.NoError(t, err)
+	t.Cleanup(endpoint.CloseIdleConnections)
+	httpClient := endpoint.StreamClient()
+	httpClient.Transport = &injectAuthHeader{token: rawToken, base: httpClient.Transport}
+	client := leapmuxv1connect.NewControlIPCServiceClient(connect.NewClient(connecthttp.NewTransport(httpClient, endpoint.BaseURL(), connecthttp.WithReadMaxBytes(0), connecthttp.WithGRPC())))
+	return rawToken, client, srv
+}
+
 // injectAuthHeader is a small RoundTripper wrapper that adds the
 // per-agent X-LeapMux-Token header to every request, mirroring what
 // the CLI's transport does in production.

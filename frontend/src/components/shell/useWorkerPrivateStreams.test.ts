@@ -2,7 +2,7 @@
 import type { TabPayloadView } from '~/lib/tabPayload'
 import type { TabStatusView } from '~/lib/tabStatus'
 import type { UserNotificationContent } from '~/lib/userNotification'
-import type { WorkerNotification } from '~/lib/workerPrivateEvents'
+import type { WorkerNotification, WorkerTabTunnel } from '~/lib/workerPrivateEvents'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { createRoot } from 'solid-js'
@@ -27,6 +27,7 @@ interface OpenedStream {
   onUserNotification: (evt: WorkerNotification) => void
   onTabRevealCommand: (evt: { tabId: string }) => void
   onTabStatusChanged: (evt: { tabId: string, status: TabStatusView | undefined }) => void
+  onTabTunnelsChanged: (sessions: WorkerTabTunnel[]) => void
   onSubscribed: () => void
   closed: boolean
 }
@@ -55,6 +56,7 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onUserNotification: o.onUserNotification as OpenedStream['onUserNotification'],
     onTabRevealCommand: o.onTabRevealCommand as OpenedStream['onTabRevealCommand'],
     onTabStatusChanged: o.onTabStatusChanged as OpenedStream['onTabStatusChanged'],
+    onTabTunnelsChanged: o.onTabTunnelsChanged as OpenedStream['onTabTunnelsChanged'],
     onSubscribed: o.onSubscribed as OpenedStream['onSubscribed'],
     closed: false,
   }
@@ -113,6 +115,7 @@ describe('useWorkerPrivateStreams', () => {
         metadata: stores.metadata,
         quakeStore,
         tabStatuses: stores.statuses,
+        tabTunnels: stores.tunnels,
         revealTab,
         revealWorkspace: () => {},
       }),
@@ -601,6 +604,7 @@ describe('useWorkerPrivateStreams retired tabs', () => {
           metadata: stores.metadata,
           quakeStore: createTestQuakeStore(stores.view),
           tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
           revealTab: () => {},
           revealWorkspace: () => {},
         })
@@ -645,6 +649,7 @@ describe('useWorkerPrivateStreams cleared Worker register', () => {
           metadata: stores.metadata,
           quakeStore: createTestQuakeStore(stores.view),
           tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
           revealTab: () => {},
           revealWorkspace: () => {},
         })
@@ -688,6 +693,7 @@ describe('useWorkerPrivateStreams creation ownership', () => {
           metadata: stores.metadata,
           quakeStore: createTestQuakeStore(stores.view),
           tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
           revealTab: () => {},
           revealWorkspace: () => {},
         })
@@ -720,6 +726,7 @@ describe('useWorkerPrivateStreams creation ownership', () => {
         metadata: stores.metadata,
         quakeStore: createTestQuakeStore(stores.view),
         tabStatuses: stores.statuses,
+        tabTunnels: stores.tunnels,
         revealTab: () => {},
         revealWorkspace: () => {},
       })
@@ -752,6 +759,7 @@ describe('useWorkerPrivateStreams creation ownership', () => {
           metadata: stores.metadata,
           quakeStore: createTestQuakeStore(stores.view),
           tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
           revealTab: () => {},
           revealWorkspace: () => {},
         })
@@ -782,6 +790,7 @@ describe('useWorkerPrivateStreams account generation', () => {
           metadata: stores.metadata,
           quakeStore: createTestQuakeStore(stores.view),
           tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
           revealTab: () => {},
           revealWorkspace: () => {},
         })
@@ -828,6 +837,7 @@ describe('useWorkerPrivateStreams account generation', () => {
           metadata: stores.metadata,
           quakeStore: createTestQuakeStore(stores.view),
           tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
           revealTab,
           revealWorkspace: () => {},
         })
@@ -872,6 +882,65 @@ describe('useWorkerPrivateStreams account generation', () => {
       }
     })
   })
+
+  // A list of the account that the user left states that account's tunnels.
+  it('ignores a tab tunnel list after the account changed', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        createCanonicalTabPublisher(harness).publish(TabType.AGENT, 'a1', { workerId: 'w1' })
+        useWorkerPrivateStreams({
+          acceptsEarlyMetadata: () => false,
+          state: () => getCRDTBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore: createTestQuakeStore(stores.view),
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+        const original = firstOpened()
+
+        const replacement = installTestBridge({ userId: 'account-b', workspaceId: WS })
+        createCanonicalTabPublisher(replacement).publish(TabType.AGENT, 'a1', { workerId: 'w1' })
+        setStorageAccountForTests('account-b')
+        await flush()
+        expect(original.closed).toBe(true)
+
+        original.onTabTunnelsChanged([
+          {
+            sessionId: 's1',
+            tabId: 'a1',
+            tabType: TabType.AGENT,
+            targetWorkerId: 'w1',
+            targetAddr: '10.0.0.5',
+            targetPort: 5432,
+          },
+        ])
+        expect(stores.tunnels.sessionsForTarget('w1')).toEqual([])
+
+        // The stream of the new account still applies its own list.
+        opened.at(-1)!.onTabTunnelsChanged([
+          {
+            sessionId: 's2',
+            tabId: 'a1',
+            tabType: TabType.AGENT,
+            targetWorkerId: 'w1',
+            targetAddr: '10.0.0.5',
+            targetPort: 5432,
+          },
+        ])
+        expect(stores.tunnels.sessionsForTarget('w1').map(t => t.sessionId)).toEqual(['s2'])
+      }
+      finally {
+        dispose()
+        setStorageAccountForTests(TEST_USER_ID)
+      }
+    })
+  })
 })
 
 describe('useWorkerPrivateStreams commands and statuses', () => {
@@ -893,6 +962,7 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
       metadata: stores.metadata,
       quakeStore: createTestQuakeStore(stores.view),
       tabStatuses: stores.statuses,
+      tabTunnels: stores.tunnels,
       revealTab,
       revealWorkspace: () => {},
     })
@@ -1160,6 +1230,81 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
         expect(w2.closed).toBe(true)
         expect(s.stores.statuses.get('a2')).toBeUndefined()
         expect(s.stores.statuses.get('a1')).toEqual(running)
+      }
+      finally { dispose() }
+    })
+  })
+
+  const tunnelToW2: WorkerTabTunnel = {
+    sessionId: 's1',
+    tabId: 'a1',
+    tabType: TabType.AGENT,
+    targetWorkerId: 'w2',
+    targetAddr: '10.0.0.5',
+    targetPort: 5432,
+  }
+
+  // The event does not state its host. The Worker of the stream is the host.
+  it('applies a tab tunnel list to its host worker', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountTwoWorkers()
+        await flush()
+        s.streamOf('w1').onTabTunnelsChanged([tunnelToW2])
+
+        expect(s.stores.tunnels.sessionsForTarget('w2')).toEqual([
+          { ...tunnelToW2, hostWorkerId: 'w1' },
+        ])
+        expect(s.stores.tunnels.sessionsForTarget('w1')).toEqual([])
+      }
+      finally { dispose() }
+    })
+  })
+
+  // The bootstrap of the new stream replays the list only when it is not
+  // empty, so a session that ended while no stream ran must not survive the
+  // reconnect.
+  it('drops a worker\'s tab tunnels when its stream opens again', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountTwoWorkers()
+        await flush()
+        s.streamOf('w1').onTabTunnelsChanged([tunnelToW2])
+        s.streamOf('w2').onTabTunnelsChanged([
+          { ...tunnelToW2, sessionId: 's2', tabId: 'a2' },
+        ])
+
+        s.streamOf('w1').onSubscribed()
+        expect(s.stores.tunnels.sessionsForTarget('w2').map(t => t.hostWorkerId)).toEqual(['w2'])
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('drops a worker\'s tab tunnels when its stream closes', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const s = mountTwoWorkers()
+        await flush()
+        const w2 = s.streamOf('w2')
+        w2.onTabTunnelsChanged([
+          {
+            ...tunnelToW2,
+            sessionId: 's2',
+            tabId: 'a2',
+            targetWorkerId: 'w1',
+          },
+        ])
+        s.streamOf('w1').onTabTunnelsChanged([tunnelToW2])
+
+        // a2 was the last tab on w2, so its stream closes.
+        s.publisher.deliver([
+          tombstoneTab(s.publisher.context, TabType.AGENT, 'a2'),
+        ])
+        await flush()
+        expect(w2.closed).toBe(true)
+        expect(s.stores.tunnels.sessionsForTarget('w1')).toEqual([])
+        expect(s.stores.tunnels.sessionsForTarget('w2').map(t => t.hostWorkerId)).toEqual(['w1'])
       }
       finally { dispose() }
     })

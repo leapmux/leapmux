@@ -1,12 +1,14 @@
 // Per-worker subscriber for the worker's E2EE-only
 // `WatchWorkerPrivateEvents` stream. Each decoded event -- a tab fact
 // (`TabRenamed`, `TabPayloadRegistered`, `TabPayloadRevoked`,
-// `TabStatusChanged`) or a command to the frontends (`QuakePanelCommand`,
-// `UserNotification`, `TabRevealCommand`) -- is surfaced to the caller;
-// reconnect happens transparently. The worker emits a one-shot bootstrap reply
-// at subscribe time (one `TabPayloadRegistered` per `worker_tab_payloads` row
-// the caller owns, and one `TabStatusChanged` per tab whose status is set) so a
-// late-joining client receives the full state before any live events.
+// `TabStatusChanged`, `TabTunnelsChanged`) or a command to the frontends
+// (`QuakePanelCommand`, `UserNotification`, `TabRevealCommand`) -- is surfaced
+// to the caller; reconnect happens transparently. The worker emits a one-shot
+// bootstrap reply at subscribe time (one `TabPayloadRegistered` per
+// `worker_tab_payloads` row the caller owns, one `TabStatusChanged` per tab
+// whose status is set, and one `TabTunnelsChanged` when a tab tunnel session
+// is open) so a late-joining client receives the full state before any live
+// events.
 
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import type { NotificationDestination, QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -20,6 +22,21 @@ import { tabPayloadView } from '~/lib/tabPayload'
 import { tabStatusView } from '~/lib/tabStatus'
 
 const log = createLogger('workerPrivateEvents')
+
+/**
+ * One tunnel session that a process of a tab holds open, as the Worker that
+ * hosts the tab reports it. The Worker of the stream is that host.
+ */
+export interface WorkerTabTunnel {
+  sessionId: string
+  /** The tab whose process opened the session. Empty for a quake terminal. */
+  tabId: string
+  tabType: TabType
+  /** The Worker that dials. It can be the host itself. */
+  targetWorkerId: string
+  targetAddr: string
+  targetPort: number
+}
 
 export interface WorkerNotification {
   id: string
@@ -87,10 +104,17 @@ interface OpenStreamOpts {
    */
   onTabStatusChanged?: (evt: { tabId: string, status: TabStatusView | undefined }) => void
   /**
+   * The tunnel sessions that the processes of this worker's tabs hold open.
+   * Each event states the whole list, never one change. Fires during the
+   * bootstrap replay when the list is not empty, and for each live change.
+   */
+  onTabTunnelsChanged?: (sessions: WorkerTabTunnel[]) => void
+  /**
    * A new stream opened, before any of its events. The worker's bootstrap then
-   * replays every status that is set, so a caller that keeps statuses drops
-   * this worker's old ones here: a status cleared while no stream ran would
-   * otherwise stay on screen.
+   * replays every status that is set and the tab tunnel list when it is not
+   * empty, so a caller that keeps either one drops this worker's old state
+   * here: a status cleared, or a tunnel session ended, while no stream ran
+   * would otherwise stay on screen.
    */
   onSubscribed?: () => void
 }
@@ -211,6 +235,17 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts): () => void {
                     tabId: r.tabId,
                     status: tabStatusView(r.status),
                   })
+                  break
+                }
+                case 'tabTunnelsChanged': {
+                  opts.onTabTunnelsChanged?.(evt.event.value.sessions.map(session => ({
+                    sessionId: session.sessionId,
+                    tabId: session.tabId,
+                    tabType: session.tabType,
+                    targetWorkerId: session.targetWorkerId,
+                    targetAddr: session.targetAddr,
+                    targetPort: session.targetPort,
+                  })))
                   break
                 }
               }

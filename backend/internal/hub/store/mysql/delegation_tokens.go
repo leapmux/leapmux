@@ -197,6 +197,14 @@ func (s *delegationTokenStore) Touch(ctx context.Context, id string) error {
 	return s.conn.queryError(s.conn.q.TouchDelegationToken(ctx, id))
 }
 
+func (s *delegationTokenStore) Renew(ctx context.Context, p store.RenewDelegationTokenParams) (int64, error) {
+	return s.conn.rowsAffected(s.conn.q.RenewDelegationToken(ctx, gendb.RenewDelegationTokenParams{
+		ExpiresAt: sqltime.NewMySQLTime(p.ExpiresAt),
+		ID:        p.ID,
+		Now:       sqltime.NewMySQLTime(p.Now),
+	}))
+}
+
 func (s *delegationTokenStore) Revoke(ctx context.Context, id string) (int64, error) {
 	return store.RunCredentialMutation(ctx, s.conn.withTransaction, func(ctx context.Context, conn *mysqlConn) (*store.CredentialEvent, error) {
 		row, err := conn.q.GetLiveDelegationTokenForUpdate(ctx, id)

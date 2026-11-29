@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -10,10 +11,12 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/coder/quartz"
 	"github.com/spf13/cobra"
 
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/leapmux/leapmux/tunnel"
 )
 
@@ -24,13 +27,17 @@ func newTunnelCommand() *cobra.Command {
 			Aliases:          []string{"fwd"},
 			Short:            "Listen on a local TCP port and forward connections to a target through a worker",
 			QuietUnsupported: true,
-			Long: `Open a Noise_NK end-to-end encrypted channel to a Worker, listen on a local TCP
-address, and forward every accepted connection to <target-host>:<target-port>
-on that Worker's network.
+			Long: `Listen on a local TCP address and forward every accepted connection to
+<target-host>:<target-port> on a Worker's network, through a Noise_NK
+end-to-end encrypted channel to that Worker.
 
 The spec is [bind-addr:]<local-port>:<target-host>:<target-port>. When
 bind-addr is omitted, the listener binds 127.0.0.1. Pass local port 0 to let
-the OS pick a free port. Press Ctrl-C to stop forwarding.`,
+the OS pick a free port. Press Ctrl-C to stop forwarding.
+
+Inside a LeapMux tab, the tab's Worker carries the tunnel, the listener
+opens on that Worker's machine, and bind-addr must be a loopback IP address.
+The Workers section of the UI lists the tunnel.`,
 			Args: map[string]string{
 				"spec": `Port forward specification: "[bind:]<local-port>:<target-host>:<target-port>" (for example "5432:127.0.0.1:5432" or "0.0.0.0:8080:localhost:3000").`,
 			},
@@ -46,9 +53,12 @@ the OS pick a free port. Press Ctrl-C to stop forwarding.`,
 			Aliases:          []string{"nc"},
 			Short:            "Bridge stdin/stdout to <host>:<port> through a worker (for ssh ProxyCommand)",
 			QuietUnsupported: true,
-			Long: `Open a Noise_NK end-to-end encrypted channel to a Worker, dial
-<host>:<port> from that Worker, and bridge stdin and stdout directly to the
-TCP stream. Useful with "ssh -o ProxyCommand='leapmux tunnel connect %h:%p --worker <name>'".`,
+			Long: `Dial <host>:<port> from a Worker, through a Noise_NK end-to-end encrypted
+channel to that Worker, and bridge stdin and stdout directly to the TCP
+stream. Useful with "ssh -o ProxyCommand='leapmux tunnel connect %h:%p --worker <name>'".
+
+Inside a LeapMux tab, the tab's Worker carries the tunnel, and the Workers
+section of the UI lists it.`,
 			Args: map[string]string{
 				"target": `Target address in "<host>:<port>" form (for example "127.0.0.1:22" or "[::1]:8080").`,
 			},
@@ -181,32 +191,169 @@ func parsePort(raw string, allowZero bool) (uint16, error) {
 	return uint16(n), nil
 }
 
-// tunnelDialer opens one E2EE TCP stream to (host, port) on the target Worker.
+// tunnelDialer opens one TCP stream to the target of a tunnel session.
 // Overridable in tests to exercise forward and connect without a live Hub.
-type tunnelDialer func(ctx context.Context, host string, port uint16) (net.Conn, error)
+type tunnelDialer func(ctx context.Context) (io.ReadWriteCloser, error)
 
-func openTunnelChannel(s *session) (*tunnel.Channel, string, error) {
-	hub, ok := s.c.(*control.HubClient)
-	if !ok {
-		return nil, "", cli.Usagef("tunnel commands require a direct Hub connection and cannot run over a tab's local IPC socket").
-			WithHint("run from a shell outside LeapMux, or pass --hub <url>")
+// tunnelSessionEnd states why a tunnel session ended under its command.
+type tunnelSessionEnd int
+
+const (
+	// tunnelEndTargetLost: the path to the target Worker closed.
+	tunnelEndTargetLost tunnelSessionEnd = iota + 1
+	// tunnelEndStopped: the user stopped the session in the LeapMux UI.
+	tunnelEndStopped
+	// tunnelEndSocketClosed: the tab's control socket closed, as it does when
+	// the tab closes.
+	tunnelEndSocketClosed
+)
+
+// tunnelSession is the path of one tunnel command to its one target: an E2EE
+// channel that the CLI opens through the Hub, or a session that the tab's
+// Worker holds for a command inside a LeapMux tab.
+type tunnelSession interface {
+	// Dial opens one TCP stream to the target of the session. ctx limits the
+	// dial only: the stream lives until its own Close.
+	Dial(ctx context.Context) (io.ReadWriteCloser, error)
+	// Done ends when the session ended under the command.
+	Done() <-chan struct{}
+	// EndError gives the error that the command reports for the end of the
+	// session. It is valid after Done ended.
+	EndError() error
+	// Close ends the session and every stream of it.
+	Close()
+}
+
+// tunnelSessionEndError maps the end of a session to the error that the
+// command reports. Each tunnelSession uses it for EndError. A stream of the tab
+// path returns it from Dial and Read when its session ended under it, so that
+// error states the reason and its reader needs nothing from the session.
+func tunnelSessionEndError(end tunnelSessionEnd, workerID string) error {
+	switch end {
+	case tunnelEndStopped:
+		return cli.Newf(cli.CodeUnavailable, "the tunnel session was stopped from the LeapMux UI")
+	case tunnelEndSocketClosed:
+		return cli.Newf(cli.CodeUnavailable, "the control socket of this tab closed")
+	default:
+		return cli.Newf(cli.CodeWorkerOffline, "the tunnel session to worker %s closed", cli.ShortID(workerID))
 	}
+}
+
+// openTunnelSession resolves the Worker of the command and opens a tunnel
+// session to host:port on it. The caller must Close the session.
+//
+// A client of the Hub opens an E2EE channel. A client of a tab's control socket
+// asks the tab's Worker for a session, and the Worker carries the tunnel.
+func openTunnelSession(s *session, host string, port uint16) (tunnelSession, string, error) {
 	timed := s.timed()
 	defer timed.Close()
 	workerID, err := timed.workerScope()
 	if err != nil {
 		return nil, "", err
 	}
-	if err := maybePreflightWorker(timed.ctx, timed.c, workerID); err != nil {
-		return nil, "", err
+	switch c := s.c.(type) {
+	case *control.HubClient:
+		if err := maybePreflightWorker(timed.ctx, timed.c, workerID); err != nil {
+			return nil, "", err
+		}
+		// The limit of the open starts after the preflight, which has its own
+		// limit, so a slow preflight takes no time from the open.
+		openCtx, cancelOpen := rpcDeadline(s.ctx)
+		defer cancelOpen()
+		ch, err := openHubE2EEChannel(openCtx, s.ctx, c, workerID)
+		if err != nil {
+			return nil, "", err
+		}
+		// The Hub closes a channel at the expiry of the credential that opened
+		// it, and a refresh moves that expiry. Nothing else refreshes the token
+		// while the channel is open.
+		keepFresh := func(ctx context.Context) error { return c.KeepBearerFresh(ctx, quartz.NewReal()) }
+		return newHubTunnelSession(ch, workerID, host, port, keepFresh), workerID, nil
+	case *control.WorkerIPCClient:
+		// The preflight asks the Hub, and a tunnel to the tab's own Worker must
+		// not need the Hub: that Worker is the one that answers on the socket.
+		if workerID != strings.TrimSpace(os.Getenv(controlenv.WorkerIDVariable)) {
+			if err := maybePreflightWorker(timed.ctx, timed.c, workerID); err != nil {
+				return nil, "", err
+			}
+		}
+		openCtx, cancelOpen := rpcDeadline(s.ctx)
+		defer cancelOpen()
+		tun, err := openIPCTunnelSession(openCtx, s.ctx, c, workerID, host, port)
+		if err != nil {
+			return nil, "", err
+		}
+		return tun, workerID, nil
+	default:
+		return nil, "", fmt.Errorf("unsupported control peer %T", s.c)
 	}
-	openCtx, cancelOpen := rpcDeadline(s.ctx)
-	defer cancelOpen()
-	ch, err := openHubE2EEChannel(openCtx, s.ctx, hub, workerID)
+}
+
+// hubTunnelSession is the tunnelSession of a command that reaches the Worker
+// through the Hub: one E2EE channel, and a loop that keeps the credential of
+// that channel fresh.
+type hubTunnelSession struct {
+	ch       *tunnel.Channel
+	workerID string
+	host     string
+	port     uint16
+	// stopKeepFresh ends the context of the keep-fresh function.
+	stopKeepFresh context.CancelFunc
+
+	mu sync.Mutex
+	// credentialErr is the error that the keep-fresh function returned. The
+	// session ended with it.
+	credentialErr error
+}
+
+// newHubTunnelSession returns the session of ch for the target host:port, and
+// runs keepFresh on one goroutine until the session closes. When keepFresh
+// returns an error, the credential of the channel cannot be renewed any more:
+// the session stores the error and only then closes its channel, so EndError
+// gives that error as soon as Done ends.
+func newHubTunnelSession(ch *tunnel.Channel, workerID, host string, port uint16, keepFresh func(context.Context) error) *hubTunnelSession {
+	// The context ends with the channel also, so the goroutine never outlives
+	// a channel that the Hub or the Worker closed.
+	ctx, cancel := context.WithCancel(ch.Context())
+	s := &hubTunnelSession{ch: ch, workerID: workerID, host: host, port: port, stopKeepFresh: cancel}
+	go func() {
+		if err := keepFresh(ctx); err != nil {
+			s.mu.Lock()
+			s.credentialErr = err
+			s.mu.Unlock()
+			ch.Close()
+		}
+	}()
+	return s
+}
+
+func (s *hubTunnelSession) Dial(ctx context.Context) (io.ReadWriteCloser, error) {
+	conn, err := tunnel.DialTunnelContext(ctx, s.ch, s.host, uint32(s.port))
 	if err != nil {
-		return nil, "", err
+		// A nil interface, never the typed nil *tunnel.Conn.
+		return nil, err
 	}
-	return ch, workerID, nil
+	return conn, nil
+}
+
+func (s *hubTunnelSession) Done() <-chan struct{} { return s.ch.Context().Done() }
+
+func (s *hubTunnelSession) EndError() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.credentialErr != nil {
+		return s.credentialErr
+	}
+	return tunnelSessionEndError(tunnelEndTargetLost, s.workerID)
+}
+
+// Close closes the channel and ends the context of the keep-fresh function. It
+// does not wait for a refresh in flight. A refresh rotates the token, so it
+// must still save the rotated credential: the process waits for that at its
+// exit (see procutil.HoldExit).
+func (s *hubTunnelSession) Close() {
+	s.stopKeepFresh()
+	s.ch.Close()
 }
 
 func runTunnelForward(inv *cli.Invocation) (any, error) {
@@ -219,11 +366,14 @@ func runTunnelForward(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	ch, workerID, err := openTunnelChannel(s)
+	if err := requireTabBindAddr(s.c, spec.BindAddr); err != nil {
+		return nil, err
+	}
+	tun, workerID, err := openTunnelSession(s, spec.TargetHost, spec.TargetPort)
 	if err != nil {
 		return nil, err
 	}
-	defer ch.Close()
+	defer tun.Close()
 
 	listenAddr := net.JoinHostPort(spec.BindAddr, strconv.Itoa(int(spec.LocalPort)))
 	ln, err := net.Listen("tcp", listenAddr)
@@ -236,41 +386,62 @@ func runTunnelForward(inv *cli.Invocation) (any, error) {
 	_ = inv.Printer.Notice("Forwarding %s -> %s via worker %s (Ctrl-C to stop)",
 		ln.Addr().String(), targetAddr, cli.ShortID(workerID))
 
-	// Tie forwarding lifetime to both the CLI signal context AND the underlying
-	// E2EE channel so channel death stops accepting local connections cleanly.
+	// Tie forwarding lifetime to both the CLI signal context AND the tunnel
+	// session, so the end of the session stops accepting local connections
+	// cleanly.
 	fwdCtx, cancelFwd := context.WithCancel(s.ctx)
 	defer cancelFwd()
-	channelDied := make(chan struct{})
+	sessionEnded := make(chan struct{})
 	go func() {
 		select {
-		case <-ch.Context().Done():
-			close(channelDied)
+		case <-tun.Done():
+			close(sessionEnded)
 			cancelFwd()
 		case <-fwdCtx.Done():
 		}
 	}()
 
-	dial := func(ctx context.Context, host string, port uint16) (net.Conn, error) {
-		return tunnel.DialTunnelContext(ctx, ch, host, uint32(port))
-	}
-	err = serveTunnelForward(fwdCtx, ln, spec.TargetHost, spec.TargetPort, dial, func(format string, args ...any) {
+	err = serveTunnelForward(fwdCtx, ln, targetAddr, tun.Dial, func(format string, args ...any) {
 		_ = inv.Printer.Notice(format, args...)
 	})
 	if err == nil && s.ctx.Err() == nil {
 		select {
-		case <-channelDied:
-			return nil, cli.Newf(cli.CodeWorkerOffline, "the E2EE channel to worker %s closed", cli.ShortID(workerID))
+		case <-sessionEnded:
+			return nil, tun.EndError()
 		default:
 		}
 	}
 	return nil, err
 }
 
+// requireTabBindAddr refuses a bind address of `tunnel forward` that is not a
+// loopback IP address, for a command inside a LeapMux tab. Every other client
+// keeps every bind address.
+//
+// Inside a tab the listener opens on the tab's Worker machine, and it accepts
+// every client that reaches it. An agent that binds "0.0.0.0" there exposes
+// the target to the network of that machine without the user seeing it. The
+// rule protects against that accident. It is not a security boundary: a
+// process in the tab can open its own listener and pipe it into
+// `tunnel connect`.
+func requireTabBindAddr(peer control.Peer, bindAddr string) error {
+	if _, insideTab := peer.(*control.WorkerIPCClient); !insideTab {
+		return nil
+	}
+	if err := tunnel.RequireLoopbackBindAddr(bindAddr); err != nil {
+		return cli.Usagef("inside a LeapMux tab, tunnel forward listens on a loopback address only: %v", err).
+			WithHint("bind 127.0.0.1 or [::1]; the listener accepts every client that reaches it")
+	}
+	return nil
+}
+
+// serveTunnelForward accepts connections on ln and forwards each one to the
+// target through dial. target is the address of the target, and only the
+// notice of a failed dial states it.
 func serveTunnelForward(
 	ctx context.Context,
 	ln net.Listener,
-	targetHost string,
-	targetPort uint16,
+	target string,
 	dial tunnelDialer,
 	notice func(string, ...any),
 ) error {
@@ -297,12 +468,12 @@ func serveTunnelForward(
 		wg.Go(func() {
 			defer func() { _ = localConn.Close() }()
 			dialCtx, dialCancel := rpcDeadline(ctx)
-			remoteConn, err := dial(dialCtx, targetHost, targetPort)
+			remoteConn, err := dial(dialCtx)
 			dialCancel()
 			if err != nil {
 				if notice != nil && ctx.Err() == nil {
 					noticeMu.Lock()
-					notice("tunnel dial %s failed: %v", net.JoinHostPort(targetHost, strconv.Itoa(int(targetPort))), err)
+					notice("tunnel dial %s failed: %v", target, err)
 					noticeMu.Unlock()
 				}
 				return
@@ -323,17 +494,17 @@ func runTunnelConnect(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	ch, _, err := openTunnelChannel(s)
+	tun, _, err := openTunnelSession(s, host, port)
 	if err != nil {
 		return nil, err
 	}
-	defer ch.Close()
+	defer tun.Close()
 
 	dialCtx, dialCancel := rpcDeadline(s.ctx)
-	conn, err := tunnel.DialTunnelContext(dialCtx, ch, host, uint32(port))
+	conn, err := tun.Dial(dialCtx)
 	dialCancel()
 	if err != nil {
-		return nil, err
+		return nil, tunnelConnectFailure(tun, err)
 	}
 	defer func() { _ = conn.Close() }()
 
@@ -342,14 +513,36 @@ func runTunnelConnect(inv *cli.Invocation) (any, error) {
 		in = os.Stdin
 	}
 	out := inv.Command.OutOrStdout()
-	return nil, bridgeStdioToConn(s.ctx, in, out, conn)
+	if err := bridgeStdioToConn(s.ctx, in, out, conn); err != nil {
+		return nil, tunnelConnectFailure(tun, err)
+	}
+	return nil, nil
+}
+
+// tunnelConnectFailure returns the error that `tunnel connect` reports for a
+// failed dial or a failed bridge. When the session has already ended, its
+// EndError states why. Otherwise the failure itself is the result.
+//
+// It never waits for Done. On the tab path the failure of a stream is already
+// the error of the session's end, so the command reports the reason in both
+// cases. On the Hub path a tunnel connection does not state why its channel
+// closed, so the command reports the session's end only when Done has ended.
+func tunnelConnectFailure(tun tunnelSession, failure error) error {
+	select {
+	case <-tun.Done():
+		return tun.EndError()
+	default:
+		return failure
+	}
 }
 
 type closeWriter interface {
 	CloseWrite() error
 }
 
-func pipeBidirectional(ctx context.Context, a, b net.Conn) {
+// pipeBidirectional copies between the local connection a and the remote
+// stream b until both directions ended, or until ctx ends.
+func pipeBidirectional(ctx context.Context, a net.Conn, b io.ReadWriteCloser) {
 	done := make(chan struct{})
 	go func() {
 		select {
@@ -376,7 +569,7 @@ func pipeBidirectional(ctx context.Context, a, b net.Conn) {
 	close(done)
 }
 
-func bridgeStdioToConn(ctx context.Context, in io.Reader, out io.Writer, conn net.Conn) error {
+func bridgeStdioToConn(ctx context.Context, in io.Reader, out io.Writer, conn io.ReadWriteCloser) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	done := make(chan struct{})

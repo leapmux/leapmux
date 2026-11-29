@@ -61,6 +61,15 @@ type Factory struct {
 	// hat. The router uses it to retire the event subscriptions a local-IPC
 	// dispatch leaves behind.
 	Streams LocalStreams
+	// LocalTunnels is the worker service.Service wearing its DialLocalTunnel
+	// hat. The router dials a tunnel target of this Worker through it. nil
+	// answers Unimplemented for a tunnel to this Worker.
+	LocalTunnels LocalTunnelDialer
+	// TabTunnels is the store of the tunnel sessions that the processes of
+	// the tabs open. Every socket of the factory registers its sessions in
+	// it. nil turns the tunnel methods of the sockets off. Never assign a nil
+	// *service.TabTunnelStore: in this interface it is not nil.
+	TabTunnels TabTunnels
 
 	// Delegation pins the per-user bearer slot for the lifetime of every
 	// spawn so the last referencing close hits the hub revoke endpoint
@@ -194,6 +203,7 @@ func (f *Factory) spawn(socketKind SocketKind, sc spawnCommon) ([]string, func()
 		Router:        router,
 		OwnerUsername: f.OwnerUsername,
 		HubURL:        f.HubURL,
+		TabTunnels:    f.TabTunnels,
 	})
 	if err != nil {
 		return nil, nil, err
@@ -313,17 +323,22 @@ func (f *Factory) HoldDelegation(userID userid.UserID) func() {
 // newRouter builds a router scoped to userID.
 func (f *Factory) newRouter(userID userid.UserID) *Router {
 	r := &Router{
-		WorkerID:   f.WorkerID,
-		UserID:     userID,
-		Sources:    f.Sources,
-		HubStreams: f.HubStreams,
-		Streams:    f.Streams,
+		WorkerID:     f.WorkerID,
+		UserID:       userID,
+		Sources:      f.Sources,
+		HubStreams:   f.HubStreams,
+		Streams:      f.Streams,
+		LocalTunnels: f.LocalTunnels,
 	}
 	if f.Dispatcher != nil {
 		r.LocalDispatcher = dispatcherAdapter{f.Dispatcher}
 	}
+	// A nil *crossworker.Client in an interface value is not a nil interface,
+	// so both sibling fields stay nil without a client. Sibling tunnels are
+	// then off, as sibling calls are, and a tunnel to this Worker still works.
 	if f.CrossWorker != nil {
 		r.CrossWorker = crossWorkerAdapter{f.CrossWorker}
+		r.SiblingTunnels = siblingTunnelAdapter{f.CrossWorker}
 	}
 	if f.HubBridge != nil {
 		r.Hub = hubBridgeAdapter{f.HubBridge}
@@ -348,6 +363,40 @@ func (a crossWorkerAdapter) CallInner(ctx context.Context, targetWorkerID string
 func (a crossWorkerAdapter) StreamInner(ctx context.Context, targetWorkerID string, userID userid.UserID, req *leapmuxv1.InnerRpcRequest, onMsg func(*leapmuxv1.InnerStreamMessage) error, bindCtrl func(channel.StreamController)) error {
 	return a.c.StreamInner(ctx, targetWorkerID, userID, req, onMsg, bindCtrl)
 }
+
+// siblingTunnelAdapter satisfies SiblingTunnelOpener.
+type siblingTunnelAdapter struct{ c *crossworker.Client }
+
+func (a siblingTunnelAdapter) OpenTunnelSession(ctx context.Context, targetWorkerID string, userID userid.UserID, targetAddr string, targetPort uint32) (service.TabTunnelSession, error) {
+	session, err := a.c.OpenTunnelSession(ctx, targetWorkerID, userID)
+	if err != nil {
+		// A nil interface, never the typed nil *crossworker.TunnelSession:
+		// the caller would read it as a session.
+		return nil, err
+	}
+	return siblingTunnelSession{session: session, addr: targetAddr, port: targetPort}, nil
+}
+
+// siblingTunnelSession is the service.TabTunnelSession of a sibling Worker:
+// one dedicated channel, and the one target that its connections dial.
+type siblingTunnelSession struct {
+	session *crossworker.TunnelSession
+	addr    string
+	port    uint32
+}
+
+func (s siblingTunnelSession) Dial(ctx context.Context) (service.TabTunnelConn, error) {
+	conn, err := s.session.Dial(ctx, s.addr, s.port)
+	if err != nil {
+		// A nil interface, never the typed nil *tunnel.Conn.
+		return nil, err
+	}
+	return conn, nil
+}
+
+func (s siblingTunnelSession) Done() <-chan struct{} { return s.session.Done() }
+
+func (s siblingTunnelSession) Close() { s.session.Close() }
 
 // hubBridgeAdapter satisfies HubClient. The user id is forwarded verbatim --
 // it is the whole scope the hub validates on /worker/delegation-tokens/mint.

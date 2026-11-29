@@ -163,7 +163,8 @@ export function isValidPort(value: string): boolean {
 /**
  * Whether an address is loopback — the only place a tunnel may listen.
  *
- * Mirrors the sidecar's validateTunnelBindAddr (`net.ParseIP(v).IsLoopback()`).
+ * Mirrors tunnel.RequireLoopbackBindAddr in backend/tunnel/bind.go
+ * (`net.ParseIP(v).IsLoopback()`), which the sidecar calls.
  * Neither tunnel listener authenticates, so binding anywhere else would expose an
  * open gateway into the worker's network; the sidecar is the enforcement point and
  * this is the message.

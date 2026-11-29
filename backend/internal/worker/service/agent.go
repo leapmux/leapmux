@@ -4792,6 +4792,12 @@ func callerReadsTabView(caller channel.Caller, tabType leapmuxv1.TabType) bool {
 // workspace:read governs all three. A reveal and a status also identify one
 // tab, so the scope of its kind governs them too (see callerReadsTabView).
 //
+// A list of tab tunnel sessions states the target of each tunnel, so the
+// tunnel scope governs it. It also states tabs of both kinds that open a
+// tunnel, an agent and a terminal, so the caller must read the view of both.
+// The bus sends one list to every subscriber of an owner, so the Worker hides
+// the whole list from a caller that cannot read all of it.
+//
 // A payload this binary cannot parse fails closed. It cannot state its kind,
 // so it cannot state which scope governs it.
 func privateEventVisible(caller channel.Caller, evt *leapmuxv1.WorkerPrivateEvent) bool {
@@ -4804,6 +4810,10 @@ func privateEventVisible(caller channel.Caller, evt *leapmuxv1.WorkerPrivateEven
 		return callerReadsTabView(caller, event.TabRevealCommand.GetTabType())
 	case *leapmuxv1.WorkerPrivateEvent_TabStatusChanged:
 		return callerReadsTabView(caller, event.TabStatusChanged.GetTabType())
+	case *leapmuxv1.WorkerPrivateEvent_TabTunnelsChanged:
+		return caller.Allows(leapmuxv1.Scope_SCOPE_TUNNEL_OPEN) &&
+			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_AGENT) &&
+			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
 	}
 	if renamed := evt.GetTabRenamed(); renamed != nil {
 		return callerReadsTabType(caller, renamed.GetTabType())

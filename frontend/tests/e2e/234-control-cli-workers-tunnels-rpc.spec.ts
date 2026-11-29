@@ -8,47 +8,26 @@
  *   rpc.
  */
 
-import type { AddressInfo } from 'node:net'
-import { createConnection, createServer } from 'node:net'
+import { existsSync, readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { clearSmtpViaAPI, configureCaptureSmtpViaAPI, elevateSessionViaAPI, loginViaAPI, TEST_ADMIN_PASSWORD, waitForEmailEnabled } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, mintInteractiveOAuthCLI, runCLI, spawnCLILive, startControlEventStream } from './helpers/cli'
+import { connectionResult, echoThroughPort, pickFreePort, startEchoServer } from './helpers/echoServer'
 import { startCaptureSmtpServer } from './helpers/mail'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
 import { createTestDirectory } from './helpers/runDirectory'
+import { getGlobalState } from './helpers/server'
 import { createServerOutput } from './helpers/serverOutput'
 
-/** Start a loopback TCP echo server and return its bound port and stop function. */
-async function startEchoServer(): Promise<{ port: number, stop: () => Promise<void> }> {
-  const server = createServer((socket) => {
-    socket.on('data', (chunk) => {
-      socket.write(chunk)
-    })
-  })
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => resolve())
-  })
-  const addr = server.address() as AddressInfo
-  return {
-    port: addr.port,
-    stop: () => new Promise(resolve => server.close(() => resolve())),
-  }
-}
-
-/** Find a free local TCP port for `tunnel forward`. */
-async function pickFreePort(): Promise<number> {
-  const server = createServer()
-  await new Promise<void>((resolve, reject) => {
-    server.once('error', reject)
-    server.listen(0, '127.0.0.1', () => resolve())
-  })
-  const port = (server.address() as AddressInfo).port
-  await new Promise<void>(resolve => server.close(() => resolve()))
-  return port
+/** The text of a file that a command in a terminal writes, or '' before it exists. */
+function fileText(path: string): string {
+  return existsSync(path)
+    ? readFileSync(path, 'utf8')
+    : ''
 }
 
 test.describe('control CLI workers, tunnels, events, and rpc', () => {
@@ -228,21 +207,7 @@ test.describe('control CLI workers, tunnels, events, and rpc', () => {
       ], { json: true })
       try {
         await expect.poll(() => fwdProc.stdout() + fwdProc.stderr()).toContain(String(localPort))
-        const echoed = await new Promise<string>((resolve, reject) => {
-          const sock = createConnection({ host: '127.0.0.1', port: localPort }, () => {
-            sock.write('TUNNEL_FORWARD_PING\n')
-          })
-          let buf = ''
-          sock.on('data', (chunk) => {
-            buf += chunk.toString('utf8')
-            if (buf.includes('TUNNEL_FORWARD_PING')) {
-              sock.end()
-              resolve(buf)
-            }
-          })
-          sock.once('error', reject)
-        })
-        expect(echoed).toContain('TUNNEL_FORWARD_PING')
+        expect(await echoThroughPort(localPort, 'TUNNEL_FORWARD_PING')).toContain('TUNNEL_FORWARD_PING')
       }
       finally {
         await fwdProc.stop()
@@ -282,6 +247,90 @@ test.describe('control CLI workers, tunnels, events, and rpc', () => {
     finally {
       stream.child.kill('SIGINT')
       await stream.finished
+    }
+  })
+
+  // Inside a tab the CLI talks to the tab's control socket, and the tab's
+  // Worker carries the tunnel. No command here passes --hub.
+  test('opens tunnels from inside a terminal tab through the tab socket', async ({ authenticatedWorkspace, leapmuxServer }) => {
+    const cli = await mintCLITokenForAdmin(leapmuxServer)
+    const { binaryPath } = getGlobalState()
+    const outputDir = createTestDirectory('leapmux-tab-tunnel-')
+    const echo = await startEchoServer()
+    const openTerminal = async () => (await runCLI(cli, [
+      'terminal',
+      'open',
+      '--workspace',
+      authenticatedWorkspace.workspaceId,
+      '--worker',
+      leapmuxServer.workerId,
+    ]) as { id: string }).id
+    const siblingOutput = createServerOutput()
+    const sibling = await spawnRegisteredWorker({
+      hubUrl: leapmuxServer.hubUrl,
+      adminToken: leapmuxServer.adminToken,
+    }, {
+      name: 'tab-tunnel-target',
+      dataDir: createTestDirectory('leapmux-tab-tunnel-worker-'),
+      env: leapmuxServer.agentEnv,
+      output: siblingOutput,
+    })
+    try {
+      // 1. `tunnel connect` to the tab's own Worker, which dials the target
+      //    itself.
+      const terminalId = await openTerminal()
+      const connectOut = join(outputDir, 'connect.out')
+      await runCLI(cli, [
+        'terminal',
+        'run',
+        terminalId,
+        `printf 'TAB_TUNNEL_STDIO\\n' | ${binaryPath} tunnel connect 127.0.0.1:${echo.port} > ${connectOut}`,
+      ])
+      await expect.poll(() => fileText(connectOut)).toContain('TAB_TUNNEL_STDIO')
+
+      // 2. `tunnel forward` to another Worker, over a channel that the tab's
+      //    Worker opens.
+      const localPort = await pickFreePort()
+      const forwardOut = join(outputDir, 'forward.out')
+      const siblingMark = siblingOutput.mark()
+      await runCLI(cli, [
+        'terminal',
+        'run',
+        terminalId,
+        `${binaryPath} tunnel forward ${localPort}:127.0.0.1:${echo.port} --worker ${sibling.workerId} > ${forwardOut} 2>&1`,
+      ])
+      await expect.poll(() => fileText(forwardOut)).toContain(String(localPort))
+      expect(await echoThroughPort(localPort, 'TAB_TUNNEL_FORWARD')).toContain('TAB_TUNNEL_FORWARD')
+      await expect.poll(() => siblingOutput.since(siblingMark)).toContain('tunnel connection opened')
+
+      // 3. The tunnel ends with its tab: nothing listens on the port any more.
+      //    The Worker ends every process of a terminal that closes, a detached
+      //    one included, so the command cannot outlive the tab and report the
+      //    closed socket here. The CLI's own tests cover that report, against
+      //    a real tab socket that closes under a running command.
+      await runCLI(cli, [
+        'tab',
+        'close',
+        terminalId,
+        '--allow-busy',
+      ])
+      await expect.poll(() => connectionResult(localPort)).toBe('ECONNREFUSED')
+
+      // 4. Inside a tab, the listener must bind a loopback address.
+      const secondTerminalId = await openTerminal()
+      const bindOut = join(outputDir, 'bind.out')
+      await runCLI(cli, [
+        'terminal',
+        'run',
+        secondTerminalId,
+        `${binaryPath} tunnel forward 0.0.0.0:${localPort}:127.0.0.1:${echo.port} --json > ${bindOut} 2>&1`,
+      ])
+      await expect.poll(() => fileText(bindOut)).toContain('loopback address only')
+      expect(fileText(bindOut)).toContain('usage')
+    }
+    finally {
+      await stopProcess(sibling.proc)
+      await echo.stop()
     }
   })
 })

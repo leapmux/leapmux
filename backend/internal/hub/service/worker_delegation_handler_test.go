@@ -163,9 +163,26 @@ func setupDelegation(t *testing.T) *delegationEnv {
 
 func mintRequest(t *testing.T, env *delegationEnv, workerAuthToken string, body any) *http.Response {
 	t.Helper()
+	return postDelegationRoute(t, env, "mint", workerAuthToken, body)
+}
+
+func revokeRequest(t *testing.T, env *delegationEnv, workerAuthToken string, body any) *http.Response {
+	t.Helper()
+	return postDelegationRoute(t, env, "revoke", workerAuthToken, body)
+}
+
+func renewRequest(t *testing.T, env *delegationEnv, workerAuthToken string, body any) *http.Response {
+	t.Helper()
+	return postDelegationRoute(t, env, "renew", workerAuthToken, body)
+}
+
+// postDelegationRoute posts body as JSON to one route of the delegation
+// handler. An empty workerAuthToken sends no Authorization header.
+func postDelegationRoute(t *testing.T, env *delegationEnv, route, workerAuthToken string, body any) *http.Response {
+	t.Helper()
 	buf, err := json.Marshal(body)
 	require.NoError(t, err)
-	req, err := http.NewRequest(http.MethodPost, env.server.URL+"/worker/delegation-tokens/mint", bytes.NewReader(buf))
+	req, err := http.NewRequest(http.MethodPost, env.server.URL+"/worker/delegation-tokens/"+route, bytes.NewReader(buf))
 	require.NoError(t, err)
 	if workerAuthToken != "" {
 		req.Header.Set("Authorization", "Bearer "+workerAuthToken)
@@ -176,19 +193,57 @@ func mintRequest(t *testing.T, env *delegationEnv, workerAuthToken string, body 
 	return resp
 }
 
-func revokeRequest(t *testing.T, env *delegationEnv, workerAuthToken string, body any) *http.Response {
+// mintDelegationToken mints a token for the tab of env through the mint route,
+// with the given lifetime, and returns its id and its bearer.
+func mintDelegationToken(t *testing.T, env *delegationEnv, ttl time.Duration) (tokenID, access string) {
 	t.Helper()
-	buf, err := json.Marshal(body)
-	require.NoError(t, err)
-	req, err := http.NewRequest(http.MethodPost, env.server.URL+"/worker/delegation-tokens/revoke", bytes.NewReader(buf))
-	require.NoError(t, err)
-	if workerAuthToken != "" {
-		req.Header.Set("Authorization", "Bearer "+workerAuthToken)
+	resp := mintRequest(t, env, env.workerAuthToken, map[string]any{
+		"user_id":           env.userID,
+		"issued_for_tab_id": env.tabID,
+		"ttl_seconds":       int64(ttl / time.Second),
+	})
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var body struct {
+		TokenID     string `json:"token_id"`
+		AccessToken string `json:"access_token"`
 	}
-	req.Header.Set("Content-Type", "application/json")
-	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	require.NotEmpty(t, body.TokenID)
+	require.NotEmpty(t, body.AccessToken)
+	return body.TokenID, body.AccessToken
+}
+
+// delegationTokenExpiry reads the expiry that the store holds for a token.
+func delegationTokenExpiry(t *testing.T, env *delegationEnv, tokenID string) time.Time {
+	t.Helper()
+	row, err := env.store.DelegationTokens().GetByID(context.Background(), tokenID)
 	require.NoError(t, err)
-	return resp
+	return row.ExpiresAt
+}
+
+// seedSecondWorker registers another worker of the same user, which hosts no
+// tab, and returns its auth token.
+func seedSecondWorker(t *testing.T, env *delegationEnv) (workerAuthToken string) {
+	t.Helper()
+	workerAuthToken = id.Generate()
+	require.NoError(t, env.store.Workers().Create(context.Background(), store.CreateWorkerParams{
+		ID:            id.Generate(),
+		AuthTokenHash: hubtestutil.TestSecretHasher().Hash(workerAuthToken),
+		RegisteredBy:  userid.MustNew(env.userID),
+		PublicKeys:    storetest.WorkerKeys(workerkeystest.SeededWorkerFill),
+	}))
+	return workerAuthToken
+}
+
+// assertStatusAndBody asserts the status of resp and that its body holds want.
+func assertStatusAndBody(t *testing.T, resp *http.Response, status int, want string) {
+	t.Helper()
+	defer func() { _ = resp.Body.Close() }()
+	body, err := io.ReadAll(resp.Body)
+	require.NoError(t, err)
+	assert.Equal(t, status, resp.StatusCode, "body: %s", body)
+	assert.Contains(t, string(body), want)
 }
 
 // testMintPropagationTimeout shrinks the tab-creation propagation window so the
@@ -564,6 +619,197 @@ func TestWorkerDelegation_Revoke_UnknownTokenIs404(t *testing.T) {
 	resp := revokeRequest(t, env, env.workerAuthToken, map[string]any{"token_id": "never-existed"})
 	defer func() { _ = resp.Body.Close() }()
 	assert.Equal(t, http.StatusNotFound, resp.StatusCode)
+}
+
+func TestWorkerDelegation_Renew_HappyPath(t *testing.T) {
+	t.Parallel()
+
+	env := setupDelegation(t)
+	tokenID, access := mintDelegationToken(t, env, time.Minute)
+	before := delegationTokenExpiry(t, env, tokenID)
+
+	resp := renewRequest(t, env, env.workerAuthToken, map[string]any{
+		"token_id":          tokenID,
+		"issued_for_tab_id": env.tabID,
+	})
+	defer func() { _ = resp.Body.Close() }()
+	require.Equal(t, http.StatusOK, resp.StatusCode)
+	var body map[string]any
+	require.NoError(t, json.NewDecoder(resp.Body).Decode(&body))
+	assert.Equal(t, map[string]any{"expires_in": float64(auth.DelegationTokenTTL / time.Second)}, body,
+		"the response states the full lifetime and nothing else")
+	assert.EqualValues(t, 3600, body["expires_in"])
+
+	after := delegationTokenExpiry(t, env, tokenID)
+	assert.True(t, after.After(before), "the renewal must move the expiry: %s is not after %s", after, before)
+	assert.WithinDuration(t, time.Now().Add(auth.DelegationTokenTTL), after, time.Minute,
+		"the new expiry is the full lifetime after the hub's clock, whatever lifetime the mint asked for")
+
+	// The renewal keeps the secret, so the bearer of the mint still validates.
+	info, err := env.validator.ValidateBearer(context.Background(), access)
+	require.NoError(t, err)
+	assert.Equal(t, env.userID, info.ID.String())
+	assert.Empty(t, env.closer.snapshotRefs(), "a renewal closes no channel")
+}
+
+func TestWorkerDelegation_Renew_RejectsUnauthenticatedCall(t *testing.T) {
+	t.Parallel()
+
+	env := setupDelegation(t)
+	tokenID, _ := mintDelegationToken(t, env, time.Minute)
+	before := delegationTokenExpiry(t, env, tokenID)
+
+	resp := renewRequest(t, env, "", map[string]any{"token_id": tokenID, "issued_for_tab_id": env.tabID})
+	defer func() { _ = resp.Body.Close() }()
+	assert.Equal(t, http.StatusUnauthorized, resp.StatusCode)
+	assert.True(t, before.Equal(delegationTokenExpiry(t, env, tokenID)), "a refused renewal must keep the expiry")
+}
+
+func TestWorkerDelegation_Renew_RejectsCrossWorkerRenewal(t *testing.T) {
+	t.Parallel()
+
+	env := setupDelegation(t)
+	tokenID, _ := mintDelegationToken(t, env, time.Minute)
+	before := delegationTokenExpiry(t, env, tokenID)
+
+	// The second worker belongs to the same user, so only the minting worker
+	// separates it from the token.
+	resp := renewRequest(t, env, seedSecondWorker(t, env), map[string]any{
+		"token_id":          tokenID,
+		"issued_for_tab_id": env.tabID,
+	})
+	assertStatusAndBody(t, resp, http.StatusForbidden, "token not minted by calling worker")
+	assert.True(t, before.Equal(delegationTokenExpiry(t, env, tokenID)), "a refused renewal must keep the expiry")
+}
+
+func TestWorkerDelegation_Renew_UnknownTokenIs404(t *testing.T) {
+	t.Parallel()
+
+	env := setupDelegation(t)
+	resp := renewRequest(t, env, env.workerAuthToken, map[string]any{
+		"token_id":          "never-existed",
+		"issued_for_tab_id": env.tabID,
+	})
+	assertStatusAndBody(t, resp, http.StatusNotFound, "token not found")
+}
+
+func TestWorkerDelegation_Renew_RejectsARevokedToken(t *testing.T) {
+	t.Parallel()
+
+	env := setupDelegation(t)
+	tokenID, access := mintDelegationToken(t, env, time.Minute)
+	revoked := revokeRequest(t, env, env.workerAuthToken, map[string]any{"token_id": tokenID})
+	require.Equal(t, http.StatusNoContent, revoked.StatusCode)
+	require.NoError(t, revoked.Body.Close())
+	before := delegationTokenExpiry(t, env, tokenID)
+
+	resp := renewRequest(t, env, env.workerAuthToken, map[string]any{
+		"token_id":          tokenID,
+		"issued_for_tab_id": env.tabID,
+	})
+	assertStatusAndBody(t, resp, http.StatusConflict, "token is revoked or expired")
+
+	// A revoked token never becomes valid again.
+	_, err := env.validator.ValidateBearer(context.Background(), access)
+	require.Error(t, err)
+	assert.True(t, before.Equal(delegationTokenExpiry(t, env, tokenID)), "a refused renewal must keep the expiry")
+}
+
+func TestWorkerDelegation_Renew_RejectsAnExpiredToken(t *testing.T) {
+	t.Parallel()
+
+	env := setupDelegation(t)
+	// The mint route refuses a lifetime in the past, so the row comes from the
+	// store directly.
+	tokenID := id.Generate()
+	expired := time.Now().Add(-time.Minute).UTC().Truncate(time.Second)
+	require.NoError(t, env.store.DelegationTokens().Create(context.Background(), store.CreateDelegationTokenParams{
+		GrantedScopes: "workspace:read",
+		ID:            tokenID,
+		UserID:        userid.MustNew(env.userID),
+		WorkerID:      env.workerID,
+		SecretHash:    env.validator.HashSecret(auth.MintAccessSecret()),
+		ExpiresAt:     expired,
+	}))
+
+	resp := renewRequest(t, env, env.workerAuthToken, map[string]any{
+		"token_id":          tokenID,
+		"issued_for_tab_id": env.tabID,
+	})
+	assertStatusAndBody(t, resp, http.StatusConflict, "token is revoked or expired")
+	assert.True(t, expired.Equal(delegationTokenExpiry(t, env, tokenID)), "an expired token must stay expired")
+}
+
+func TestWorkerDelegation_Renew_RejectsATabThatTheWorkerDoesNotHost(t *testing.T) {
+	t.Parallel()
+
+	env := setupDelegation(t)
+	tokenID, _ := mintDelegationToken(t, env, time.Minute)
+	before := delegationTokenExpiry(t, env, tokenID)
+
+	resp := renewRequest(t, env, env.workerAuthToken, map[string]any{
+		"token_id":          tokenID,
+		"issued_for_tab_id": id.Generate(),
+	})
+	assertStatusAndBody(t, resp, http.StatusForbidden, "tab not owned by calling worker")
+	assert.True(t, before.Equal(delegationTokenExpiry(t, env, tokenID)), "a refused renewal must keep the expiry")
+}
+
+func TestWorkerDelegation_Renew_RejectsMissingFields(t *testing.T) {
+	t.Parallel()
+
+	env := setupDelegation(t)
+	tokenID, _ := mintDelegationToken(t, env, time.Minute)
+	before := delegationTokenExpiry(t, env, tokenID)
+
+	for name, body := range map[string]map[string]any{
+		"an empty token_id":          {"token_id": "", "issued_for_tab_id": env.tabID},
+		"an empty issued_for_tab_id": {"token_id": tokenID, "issued_for_tab_id": ""},
+	} {
+		resp := renewRequest(t, env, env.workerAuthToken, body)
+		assertStatusAndBody(t, resp, http.StatusBadRequest, "token_id, issued_for_tab_id are required")
+		assert.True(t, before.Equal(delegationTokenExpiry(t, env, tokenID)), "%s must keep the expiry", name)
+	}
+}
+
+func TestWorkerDelegation_Renew_GetMethodRejected(t *testing.T) {
+	t.Parallel()
+
+	env := setupDelegation(t)
+	req, err := http.NewRequest(http.MethodGet, env.server.URL+"/worker/delegation-tokens/renew", nil)
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+env.workerAuthToken)
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	defer func() { _ = resp.Body.Close() }()
+	assert.Equal(t, http.StatusMethodNotAllowed, resp.StatusCode)
+}
+
+func TestWorkerDelegation_Renew_RejectsMalformedJSON(t *testing.T) {
+	t.Parallel()
+
+	env := setupDelegation(t)
+	req, err := http.NewRequest(http.MethodPost, env.server.URL+"/worker/delegation-tokens/renew",
+		strings.NewReader("{not json"))
+	require.NoError(t, err)
+	req.Header.Set("Authorization", "Bearer "+env.workerAuthToken)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	require.NoError(t, err)
+	assertStatusAndBody(t, resp, http.StatusBadRequest, "bad json")
+}
+
+// Renew resolves the worker as the two other routes do, so a store fault there
+// is the hub's failure too.
+func TestWorkerDelegation_Renew_AnswersInternalOnAStoreFault(t *testing.T) {
+	t.Parallel()
+
+	env := setupDelegationOverAFaultingWorkerStore(t)
+	resp := renewRequest(t, env, env.workerAuthToken, map[string]any{
+		"token_id":          "t-1",
+		"issued_for_tab_id": env.tabID,
+	})
+	assertInternalErrorWithoutCause(t, resp)
 }
 
 func TestWorkerDelegation_Mint_GetMethodRejected(t *testing.T) {

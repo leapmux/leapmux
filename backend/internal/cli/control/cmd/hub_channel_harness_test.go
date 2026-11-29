@@ -206,6 +206,22 @@ func (h *hubChannelHarness) closeWorkers() {
 	}
 }
 
+// closeChannelSockets closes the socket of each channel that a client opened,
+// as the hub does for a worker that went offline. The client's channel then
+// ends. closeWorkers does not do that: it closes the worker's sessions and
+// leaves each socket open.
+func (h *hubChannelHarness) closeChannelSockets() {
+	h.mu.Lock()
+	relays := make([]*websocket.Conn, 0, len(h.relays))
+	for _, ws := range h.relays {
+		relays = append(relays, ws)
+	}
+	h.mu.Unlock()
+	for _, ws := range relays {
+		_ = ws.CloseNow()
+	}
+}
+
 // relayFrames serves /ws/channel. It hands every frame of one socket to the
 // worker, and it closes the worker's session when the socket ends.
 func (h *hubChannelHarness) relayFrames(w http.ResponseWriter, r *http.Request) {

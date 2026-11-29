@@ -178,6 +178,10 @@ type Service struct {
 	// Always non-nil after New.
 	TabStatuses *TabStatusStore
 
+	// TabTunnels holds the tunnel sessions that the processes of this worker's
+	// tabs hold open, in memory. Always non-nil after New.
+	TabTunnels *TabTunnelStore
+
 	// Cleanup tracks in-flight close handlers so Shutdown() can wait for
 	// them to finish before DB/data-dir teardown. Close handlers must
 	// Add() at entry and defer Done() so the wait in Shutdown observes
@@ -711,6 +715,7 @@ func New(cfg Config) *Service {
 	}
 	svc.TabPayloads = NewTabPayloadStore(svc.Queries, svc.PrivateEvents, &svc.worktreeLifecycle)
 	svc.TabStatuses = NewTabStatusStore(svc.PrivateEvents)
+	svc.TabTunnels = NewTabTunnelStore(svc.PrivateEvents)
 	queueAdapter := &agentInputQueueAdapter{svc: svc}
 	svc.creations = newTabCreationCoordinator(svc)
 	queueStore := inputqueue.NewStore(cfg.DB, cfg.Clock)

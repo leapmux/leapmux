@@ -3,12 +3,10 @@ package main
 import (
 	"context"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"net"
-	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -1223,95 +1221,6 @@ func TestServeSocks5DoesNotFailTunnelOnClose(t *testing.T) {
 		close(releaseCancel)
 		<-closed
 	})
-}
-
-// bindAddrConformanceFixture is the shared cross-language fixture described in
-// testdata/tunnel_bind_addr_conformance.json -- read that file's _readme first.
-//
-// The frontend hand-mirrors net.ParseIP + IsLoopback (frontend/src/lib/ipAddress.ts)
-// so the Add-Tunnel dialog can say WHY an address is refused. This side of the
-// fixture pins the mirror's ground truth: change what the sidecar accepts without
-// changing ipAddress.ts, and the TS suite reading the same file goes red (and vice
-// versa). Fields mirror the JSON exactly; `Why` is documentation, not asserted on.
-type bindAddrConformanceFixture struct {
-	Cases []struct {
-		Input      string `json:"input"`
-		Normalized string `json:"normalized"`
-		Loopback   bool   `json:"loopback"`
-		Why        string `json:"why"`
-	} `json:"cases"`
-}
-
-// loadBindAddrConformance reads the fixture shared with the frontend suite.
-//
-// go test runs with CWD = the package dir (desktop/go), so the repo-level testdata/
-// dir -- the one home reachable from both desktop/go and frontend/src/lib -- is two
-// levels up. A file the go tool ignores by name ("testdata") but both languages can
-// read is exactly the point.
-func loadBindAddrConformance(t *testing.T) bindAddrConformanceFixture {
-	t.Helper()
-	const path = "../../testdata/tunnel_bind_addr_conformance.json"
-	raw, err := os.ReadFile(path)
-	require.NoError(t, err, "the conformance fixture is shared with frontend/src/lib/ipAddress.test.ts")
-
-	var fixture bindAddrConformanceFixture
-	require.NoError(t, json.Unmarshal(raw, &fixture))
-	// A fixture that silently loads zero cases would make this test pass while
-	// asserting nothing -- the one failure mode a shared fixture must not have.
-	require.NotEmpty(t, fixture.Cases, "fixture %s loaded no cases", path)
-	return fixture
-}
-
-// A tunnel must not be bindable beyond loopback.
-//
-// Both tunnel types forward into the worker's private network and NEITHER listener
-// authenticates (the SOCKS5 server is constructed with no auth methods). BindAddr
-// is frontend-supplied and was only defaulted, never validated, so "0.0.0.0" --
-// from hostile webview content, or a user who just typed it -- turned the machine
-// into an open, unauthenticated SOCKS5 gateway any LAN host could pivot through.
-//
-// The cases come from the fixture shared with frontend/src/lib/ipAddress.test.ts.
-// This side asserts the sidecar half of the contract: the sidecar accepts the value
-// the dialog would SUBMIT (`normalized`) iff the dialog predicted acceptance
-// (`loopback`). The dialog's own half -- that it normalizes and predicts that way --
-// is asserted by the TS suite against the same file.
-func TestValidateTunnelBindAddr(t *testing.T) {
-	fixture := loadBindAddrConformance(t)
-
-	seen := make(map[string]bool, len(fixture.Cases))
-	for _, c := range fixture.Cases {
-		require.False(t, seen[c.Input], "duplicate fixture input %q", c.Input)
-		seen[c.Input] = true
-
-		t.Run(fmt.Sprintf("%s=>%q", accepts(c.Loopback), c.Normalized), func(t *testing.T) {
-			err := validateTunnelBindAddr(c.Normalized)
-			if c.Loopback {
-				assert.NoError(t, err,
-					"fixture says the dialog submits %q for input %q and expects it accepted (%s)",
-					c.Normalized, c.Input, c.Why)
-				return
-			}
-			assert.Error(t, err,
-				"fixture says %q (from input %q) must be refused (%s); an unauthenticated listener must not be reachable off-machine",
-				c.Normalized, c.Input, c.Why)
-		})
-	}
-}
-
-// accepts names a fixture verdict for a subtest name.
-func accepts(loopback bool) string {
-	if loopback {
-		return "allows"
-	}
-	return "refuses"
-}
-
-// The error must say WHICH rule refused, since the dialog mirrors both separately.
-func TestValidateTunnelBindAddr_ErrorMessages(t *testing.T) {
-	assert.ErrorContains(t, validateTunnelBindAddr("localhost"), "must be an IP address",
-		"a hostname is not parseable, and the message should say so rather than blame loopback")
-	assert.ErrorContains(t, validateTunnelBindAddr("0.0.0.0"), "loopback",
-		"a valid non-loopback IP must be refused for being off-machine")
 }
 
 // The validation must be enforced by CreateTunnel, not merely available.

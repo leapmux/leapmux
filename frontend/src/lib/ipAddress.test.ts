@@ -187,7 +187,7 @@ describe('isLoopbackAddress', () => {
 })
 
 // The TS half of the shared conformance fixture. Its Go twin is
-// TestValidateTunnelBindAddr in desktop/go/tunnel_test.go; both read the same file, so a
+// TestRequireLoopbackBindAddr in backend/tunnel/bind_test.go; both read the same file, so a
 // rule change on either side that is not mirrored turns THIS suite (or that one) red --
 // which is the entire reason the fixture exists. Add cases to the fixture, not here.
 describe('tunnel bind-address conformance fixture', () => {

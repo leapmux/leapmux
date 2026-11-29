@@ -8,6 +8,7 @@ import (
 	"io"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -18,8 +19,10 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/tunnelflow"
 	"github.com/leapmux/leapmux/internal/util/testutil"
@@ -125,6 +128,8 @@ func TestOpenTunnelConn_DialFailure(t *testing.T) {
 	}, w)
 
 	requireStreamRefusal(t, w, codes.Internal)
+	assert.True(t, strings.HasPrefix(streamRefusalMessage(t, w), "dial 127.0.0.1:1: "),
+		"the refusal must state the target that the dial did not reach: %q", streamRefusalMessage(t, w))
 }
 
 func TestOpenTunnelConn_InvalidTargetAddr(t *testing.T) {
@@ -136,6 +141,7 @@ func TestOpenTunnelConn_InvalidTargetAddr(t *testing.T) {
 	}, w)
 
 	requireStreamRefusal(t, w, codes.InvalidArgument)
+	assert.Equal(t, "target_addr is required", streamRefusalMessage(t, w))
 }
 
 func TestOpenTunnelConn_InvalidTargetPort(t *testing.T) {
@@ -148,6 +154,7 @@ func TestOpenTunnelConn_InvalidTargetPort(t *testing.T) {
 			TargetPort: port,
 		}, w)
 		requireStreamRefusal(t, w, codes.InvalidArgument)
+		assert.Equal(t, "target_port must be 1-65535", streamRefusalMessage(t, w))
 	}
 }
 
@@ -1486,6 +1493,15 @@ func requireStreamRefusal(t *testing.T, w *testResponseWriter, code codes.Code) 
 	assert.Equal(t, int32(code), frames[0].GetError().GetCode())
 }
 
+// streamRefusalMessage returns the message of the refusal that
+// requireStreamRefusal asserted.
+func streamRefusalMessage(t *testing.T, w *testResponseWriter) string {
+	t.Helper()
+	frames := w.streamsSnapshot()
+	require.Len(t, frames, 1)
+	return frames[0].GetError().GetMessage()
+}
+
 // requireTunnelOpened asserts that an OpenTunnelConn dispatch reached its
 // target: no unary reply at all, and an `opened` event as the first stream
 // frame.
@@ -2299,4 +2315,227 @@ func TestTunnelContextWatcherPublishesItsStopBeforeClosing(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestValidateTunnelTarget(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		addr    string
+		port    uint32
+		message string
+	}{
+		{name: "an empty address", addr: "", port: 80, message: "target_addr is required"},
+		{name: "port 0", addr: "127.0.0.1", port: 0, message: "target_port must be 1-65535"},
+		{name: "port 65536", addr: "127.0.0.1", port: 65536, message: "target_port must be 1-65535"},
+		{name: "the lowest port", addr: "127.0.0.1", port: 1},
+		{name: "the highest port", addr: "127.0.0.1", port: 65535},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			err := ValidateTunnelTarget(tc.addr, tc.port)
+			if tc.message == "" {
+				require.NoError(t, err)
+				return
+			}
+			requireRPCError(t, err, codes.InvalidArgument, tc.message)
+		})
+	}
+}
+
+// requireRPCError asserts that err is a *channelwire.RPCError with code and
+// message.
+func requireRPCError(t *testing.T, err error, code codes.Code, message string) {
+	t.Helper()
+	var rpcErr *channelwire.RPCError
+	require.ErrorAs(t, err, &rpcErr)
+	assert.Equal(t, int32(code), rpcErr.Code)
+	assert.Equal(t, message, rpcErr.Message)
+}
+
+// tunnelTargetListener listens on a loopback port and gives each connection
+// that it accepts on accepted.
+type tunnelTargetListener struct {
+	ln       net.Listener
+	accepted chan net.Conn
+}
+
+func listenForTunnelTarget(t *testing.T) *tunnelTargetListener {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	l := &tunnelTargetListener{ln: ln, accepted: make(chan net.Conn, 4)}
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			l.accepted <- conn
+		}
+	}()
+	t.Cleanup(func() {
+		_ = ln.Close()
+		for {
+			select {
+			case conn := <-l.accepted:
+				_ = conn.Close()
+			default:
+				return
+			}
+		}
+	})
+	return l
+}
+
+func (l *tunnelTargetListener) port() uint32 {
+	return uint32(l.ln.Addr().(*net.TCPAddr).Port)
+}
+
+// nextAccepted waits for the next connection that the listener accepted.
+func (l *tunnelTargetListener) nextAccepted(t *testing.T) net.Conn {
+	t.Helper()
+	select {
+	case conn := <-l.accepted:
+		t.Cleanup(func() { _ = conn.Close() })
+		return conn
+	case <-testutil.DeadlineContext(t).Done():
+		require.FailNow(t, "the listener accepted no connection")
+		return nil
+	}
+}
+
+// requireNothingDialed proves that nothing connected to the listener before
+// this call. It connects once itself, and the first connection that the
+// listener accepted must be that one: a listener accepts in the order of the
+// connections, so an earlier one would come first.
+func (l *tunnelTargetListener) requireNothingDialed(t *testing.T) {
+	t.Helper()
+	probe, err := net.Dial("tcp", l.ln.Addr().String())
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = probe.Close() })
+	first := l.nextAccepted(t)
+	assert.Equal(t, probe.LocalAddr().String(), first.RemoteAddr().String(),
+		"a refused dial must not reach the target")
+}
+
+// tunnelOwner is the caller on the tab socket of the worker that
+// setupTestService registers to "user-1".
+func tunnelOwner() channel.Caller {
+	return channel.LocalAgentCaller(userid.MustNew("user-1"))
+}
+
+func TestDialLocalTunnel_OwnerReachesTheTarget(t *testing.T) {
+	svc, _, _ := tunnelTestSetup(t)
+	target := listenForTunnelTarget(t)
+
+	conn, err := svc.DialLocalTunnel(context.Background(), tunnelOwner(), "127.0.0.1", target.port())
+	require.NoError(t, err)
+	require.NotNil(t, conn)
+	t.Cleanup(func() { _ = conn.Close() })
+	remote := target.nextAccepted(t)
+
+	// The bytes reach the target and return.
+	_, err = conn.Write([]byte("ping"))
+	require.NoError(t, err)
+	got := make([]byte, 4)
+	_, err = io.ReadFull(remote, got)
+	require.NoError(t, err)
+	assert.Equal(t, "ping", string(got))
+	_, err = remote.Write([]byte("pong"))
+	require.NoError(t, err)
+	_, err = io.ReadFull(conn, got)
+	require.NoError(t, err)
+	assert.Equal(t, "pong", string(got))
+
+	// The caller gets the TCP connection itself, so it can close one direction.
+	require.NoError(t, conn.CloseWrite())
+	_, err = remote.Read(got)
+	assert.ErrorIs(t, err, io.EOF)
+}
+
+func TestDialLocalTunnel_RefusesANonOwner(t *testing.T) {
+	svc, _, _ := tunnelTestSetup(t)
+	target := listenForTunnelTarget(t)
+
+	conn, err := svc.DialLocalTunnel(context.Background(),
+		channel.LocalAgentCaller(userid.MustNew("user-2")), "127.0.0.1", target.port())
+	require.Nil(t, conn)
+	requireRPCError(t, err, codes.PermissionDenied, workerOwnerDenial)
+	target.requireNothingDialed(t)
+}
+
+func TestDialLocalTunnel_RefusesAGrantWithoutTheScope(t *testing.T) {
+	svc, _, _ := tunnelTestSetup(t)
+	target := listenForTunnelTarget(t)
+
+	// The caller is the owner, so only the grant refuses it.
+	caller := channel.NewCaller(userid.MustNew("user-1"), authscope.MustNew(leapmuxv1.Scope_SCOPE_FILE_READ))
+	conn, err := svc.DialLocalTunnel(context.Background(), caller, "127.0.0.1", target.port())
+	require.Nil(t, conn)
+	requireRPCError(t, err, codes.PermissionDenied, authscope.NotGrantedDenial(leapmuxv1.Scope_SCOPE_TUNNEL_OPEN))
+	target.requireNothingDialed(t)
+}
+
+// The scope check comes before the owner check, as scopeGuard documents: an
+// app is refused for its own grant, and does not learn whether the caller is
+// the worker's owner.
+func TestDialLocalTunnel_ChecksTheScopeBeforeTheOwner(t *testing.T) {
+	svc, _, _ := tunnelTestSetup(t)
+
+	caller := channel.NewCaller(userid.MustNew("user-2"), authscope.MustNew(leapmuxv1.Scope_SCOPE_FILE_READ))
+	_, err := svc.DialLocalTunnel(context.Background(), caller, "127.0.0.1", 80)
+	requireRPCError(t, err, codes.PermissionDenied, authscope.NotGrantedDenial(leapmuxv1.Scope_SCOPE_TUNNEL_OPEN))
+}
+
+func TestDialLocalTunnel_RefusesAnInvalidTarget(t *testing.T) {
+	svc, _, _ := tunnelTestSetup(t)
+	target := listenForTunnelTarget(t)
+
+	conn, err := svc.DialLocalTunnel(context.Background(), tunnelOwner(), "", target.port())
+	require.Nil(t, conn)
+	requireRPCError(t, err, codes.InvalidArgument, "target_addr is required")
+
+	conn, err = svc.DialLocalTunnel(context.Background(), tunnelOwner(), "127.0.0.1", 0)
+	require.Nil(t, conn)
+	requireRPCError(t, err, codes.InvalidArgument, "target_port must be 1-65535")
+	target.requireNothingDialed(t)
+}
+
+func TestDialLocalTunnel_ReportsAFailedDial(t *testing.T) {
+	svc, _, _ := tunnelTestSetup(t)
+	// A port that listened a moment ago and is closed now refuses a connection.
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	port := uint32(ln.Addr().(*net.TCPAddr).Port)
+	require.NoError(t, ln.Close())
+
+	conn, err := svc.DialLocalTunnel(context.Background(), tunnelOwner(), "127.0.0.1", port)
+	require.Nil(t, conn)
+	var rpcErr *channelwire.RPCError
+	require.ErrorAs(t, err, &rpcErr)
+	assert.Equal(t, int32(codes.Internal), rpcErr.Code)
+	assert.True(t, strings.HasPrefix(rpcErr.Message, fmt.Sprintf("dial 127.0.0.1:%d: ", port)),
+		"the failure must state the target: %q", rpcErr.Message)
+}
+
+func TestDialLocalTunnel_EndsWithItsContext(t *testing.T) {
+	svc, _, _ := tunnelTestSetup(t)
+	target := listenForTunnelTarget(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	conn, err := svc.DialLocalTunnel(ctx, tunnelOwner(), "127.0.0.1", target.port())
+	require.Nil(t, conn)
+	var rpcErr *channelwire.RPCError
+	require.ErrorAs(t, err, &rpcErr)
+	assert.Equal(t, int32(codes.Internal), rpcErr.Code)
+	assert.Contains(t, rpcErr.Message, "operation was canceled", "the failure must state that the dial was cancelled")
+	target.requireNothingDialed(t)
+}
+
+// The scope of DialLocalTunnel comes from the declaration of OpenTunnelConn.
+// A change of that declaration must change both paths together.
+func TestTunnelOpenScopeIsTheDeclaredScope(t *testing.T) {
+	declared, ok := rpcaccess.Lookup(leapmuxv1connect.WorkerTunnelServiceOpenTunnelConnProcedure)
+	require.True(t, ok)
+	assert.Equal(t, declared.Access.GetScope(), tunnelOpenScope())
 }

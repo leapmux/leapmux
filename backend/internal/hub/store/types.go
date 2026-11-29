@@ -2054,6 +2054,16 @@ type CreateDelegationTokenParams struct {
 	ExpiresAt     time.Time
 }
 
+// RenewDelegationTokenParams moves the expiry of one delegation token.
+type RenewDelegationTokenParams struct {
+	ID string
+	// ExpiresAt is the new expiry.
+	ExpiresAt time.Time
+	// Now is the hub's clock. A token whose expiry is not after it stays
+	// expired.
+	Now time.Time
+}
+
 type CreateOAuthAuthorizationCodeParams struct {
 	CodeHash         []byte
 	UserID           userid.UserID

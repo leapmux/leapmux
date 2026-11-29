@@ -18,6 +18,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/hub/oauthapp"
+	"github.com/leapmux/leapmux/solo/solotest"
 	"github.com/leapmux/leapmux/tunnel"
 )
 
@@ -37,7 +38,7 @@ func TestChannelScopeBindsInsideTheNoiseSession(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	hubURL, _, _, workerID, httpClient := startTestSolo(t)
+	hubURL, _, _, workerID, httpClient := solotest.Start(t)
 	ctx := context.Background()
 
 	// A credential granted file:read and NOTHING else, through the real
@@ -203,7 +204,7 @@ func TestChannelOpenReadsTheAnnouncedGrant(t *testing.T) {
 		t.Skip("skipping integration test in short mode")
 	}
 
-	hubURL, _, _, workerID, httpClient := startTestSolo(t)
+	hubURL, _, _, workerID, httpClient := solotest.Start(t)
 	ctx := context.Background()
 
 	// The session from first-password setup is unscoped. It reaches every

@@ -397,6 +397,109 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     stop()
   })
 
+  it('forwards a tab tunnel list', async () => {
+    const onTabTunnelsChanged = vi.fn()
+    const stop = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onTabRenamed: () => {},
+      onTabTunnelsChanged,
+    })
+    await tick(0)
+
+    streams[0]!.emitMessage(event({
+      case: 'tabTunnelsChanged',
+      value: {
+        sessions: [
+          {
+            sessionId: 's1',
+            tabId: 'a1',
+            tabType: TabType.AGENT,
+            targetWorkerId: 'w2',
+            targetAddr: '10.0.0.5',
+            targetPort: 5432,
+          },
+          {
+            sessionId: 's2',
+            tabId: '',
+            tabType: TabType.TERMINAL,
+            targetWorkerId: 'w',
+            targetAddr: 'localhost',
+            targetPort: 8080,
+          },
+        ],
+      },
+    }))
+
+    expect(onTabTunnelsChanged).toHaveBeenCalledExactlyOnceWith([
+      {
+        sessionId: 's1',
+        tabId: 'a1',
+        tabType: TabType.AGENT,
+        targetWorkerId: 'w2',
+        targetAddr: '10.0.0.5',
+        targetPort: 5432,
+      },
+      {
+        sessionId: 's2',
+        tabId: '',
+        tabType: TabType.TERMINAL,
+        targetWorkerId: 'w',
+        targetAddr: 'localhost',
+        targetPort: 8080,
+      },
+    ])
+    stop()
+  })
+
+  it('forwards an empty tab tunnel list', async () => {
+    const onTabTunnelsChanged = vi.fn()
+    const stop = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onTabRenamed: () => {},
+      onTabTunnelsChanged,
+    })
+    await tick(0)
+
+    streams[0]!.emitMessage(event({ case: 'tabTunnelsChanged', value: {} }))
+
+    // The last session ended: the caller must learn that, and drop its rows.
+    expect(onTabTunnelsChanged).toHaveBeenCalledExactlyOnceWith([])
+    stop()
+  })
+
+  it('ignores a tab tunnel list without a callback', async () => {
+    const onTabRevealCommand = vi.fn()
+    const stop = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onTabRenamed: () => {},
+      onTabRevealCommand,
+    })
+    await tick(0)
+
+    expect(() => streams[0]!.emitMessage(event({
+      case: 'tabTunnelsChanged',
+      value: {
+        sessions: [
+          {
+            sessionId: 's1',
+            targetWorkerId: 'w2',
+            targetAddr: '10.0.0.5',
+            targetPort: 5432,
+          },
+        ],
+      },
+    }))).not.toThrow()
+
+    // The stream stays open: the next event arrives on the same stream.
+    streams[0]!.emitMessage(event({
+      case: 'tabRevealCommand',
+      value: { tabId: 'a1' },
+    }))
+    expect(onTabRevealCommand).toHaveBeenCalledOnce()
+    expect(stream).toHaveBeenCalledOnce()
+    stop()
+  })
+
   // The bootstrap of each new stream replays every status that is set, so the
   // caller resets before the first frame of EACH stream, reconnects included.
   it('reports each new stream before its first event', async () => {

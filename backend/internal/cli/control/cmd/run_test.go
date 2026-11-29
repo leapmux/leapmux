@@ -59,14 +59,20 @@ func runControlIn(t *testing.T, stdin string, args ...string) cliOutcome {
 // "leapmux" root.
 func runTree(t *testing.T, tree *cobra.Command, stdin string, args ...string) cliOutcome {
 	t.Helper()
-	root := tree
-	if tree.Name() != "leapmux" {
-		root = cli.Group("leapmux", "the binary under test")
-		root.AddCommand(tree)
-	}
 	var out, errOut bytes.Buffer
-	code := cli.Execute(context.Background(), root, args, strings.NewReader(stdin), &out, &errOut)
+	code := cli.Execute(context.Background(), leapmuxRoot(tree), args, strings.NewReader(stdin), &out, &errOut)
 	return cliOutcome{Stdout: out.String(), Stderr: errOut.String(), Code: code}
+}
+
+// leapmuxRoot returns tree when it is already the "leapmux" root, and
+// otherwise a "leapmux" root that holds it.
+func leapmuxRoot(tree *cobra.Command) *cobra.Command {
+	if tree.Name() == "leapmux" {
+		return tree
+	}
+	root := cli.Group("leapmux", "the binary under test")
+	root.AddCommand(tree)
+	return root
 }
 
 // lines returns the envelope lines that the run printed on stdout.

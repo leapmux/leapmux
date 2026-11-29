@@ -368,6 +368,10 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 		// (Acquire -> GetBearer -> Release) already keeps the cache
 		// limited; this catches orphans.
 		go delegation.RunJanitor(p.Ctx, time.Hour)
+		// A channel that a delegation token opened lives no longer than the
+		// token. The renewer moves the expiry of each token that a live spawn
+		// refers to, so a tunnel of a tab stays open while the tab does.
+		go delegation.RunRenewer(p.Ctx, crossworker.DelegationRenewInterval)
 		cwClient = crossworker.New(p.Ctx, p.Client.Endpoint(), pins, delegation)
 	}
 
@@ -387,13 +391,16 @@ func newControlIPCFactory(p Params, svc *service.Service, dispatcher *channel.Di
 		hubURL = p.Client.Endpoint().URL()
 	}
 	factory := &controlipc.Factory{
-		WorkerID:      p.WorkerID,
-		Dispatcher:    dispatcher,
-		CrossWorker:   cwClient,
-		Sources:       svc,
-		HubBridge:     hubBridge,
-		HubStreams:    hubStreams,
-		Streams:       svc,
+		WorkerID:     p.WorkerID,
+		Dispatcher:   dispatcher,
+		CrossWorker:  cwClient,
+		Sources:      svc,
+		HubBridge:    hubBridge,
+		HubStreams:   hubStreams,
+		Streams:      svc,
+		LocalTunnels: svc,
+		// The service builds the store in New, so it is never nil here.
+		TabTunnels:    svc.TabTunnels,
 		Delegation:    delegation,
 		OwnerUsername: svc.OwnerUsername,
 		HubURL:        hubURL,

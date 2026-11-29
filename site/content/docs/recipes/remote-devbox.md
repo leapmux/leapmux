@@ -89,7 +89,7 @@ leapmux tunnel forward 8888:127.0.0.1:8888 --worker name:gpu-box
 ```
 
 {{< callout type="warning" >}}
-`leapmux tunnel forward` listens on the machine that runs it, so run it in a **shell on your laptop**. A tab's shell runs on the tab's Worker, so a tab on `gpu-box` opens the port on the devbox. Inside any LeapMux tab, the command also fails with a `usage` error (exit `2`), because the tab's local inter-process communication (IPC) socket cannot carry a tunnel. To open a tunnel from a tab, pass `--hub <url>` (see [CLI Guide](/docs/using/cli-guide/#worker-connections-key-pins-and-tunnels)).
+`leapmux tunnel forward` listens on the machine that runs it, so run it in a **shell on your laptop**. A tab's shell runs on the tab's Worker, so a tab on `gpu-box` opens the port on the devbox.
 {{< /callout >}}
 
 In **LeapMux Desktop**, you can also create port-forward or SOCKS5 tunnels from the Worker's right-click menu in the sidebar.

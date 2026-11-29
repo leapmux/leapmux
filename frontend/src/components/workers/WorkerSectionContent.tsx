@@ -18,9 +18,11 @@ import * as shared from '~/components/tree/sharedTree.css'
 import { actionSlot, actionSlotResting, sidebarActions } from '~/components/tree/sidebarActions.css'
 import * as listStyles from '~/components/workspace/workspaceList.css'
 import { useAuth } from '~/context/AuthContext'
+import { useTabTunnels } from '~/context/TabTunnelContext'
 import { useTunnel } from '~/context/TunnelContext'
 import { formatErrorMessage } from '~/lib/errors'
 import { errorText } from '~/styles/shared.css'
+import { TabTunnelRows } from './TabTunnelRows'
 import { TunnelContextMenu } from './TunnelContextMenu'
 import { verifyWorkerKey, WorkerKeyPinMissingError } from './verifyWorkerKey'
 import { WorkerContextMenu } from './WorkerContextMenu'
@@ -54,7 +56,11 @@ interface TunnelReview {
 
 export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props) => {
   const auth = useAuth()
+  // The desktop tunnels, which exist in the desktop app only.
   const tunnel = useTunnel()
+  // The tunnels that processes in tabs opened, in the browser and the desktop
+  // app alike.
+  const tabTunnels = useTabTunnels()
   const [collapsedIds, setCollapsedIds] = createSignal<Set<string>>(new Set())
   const [deleteTarget, setDeleteTarget] = createSignal<DeleteTarget | null>(null)
   const [deleteError, setDeleteError] = createSignal<string | null>(null)
@@ -280,12 +286,12 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     </div>
                   </div>
                 </div>
-                <Show when={tunnel}>
-                  <div class={`${shared.childrenWrapper} ${isExpanded(worker.id)
-                    ? shared.childrenWrapperExpanded
-                    : ''}`}
-                  >
-                    <div class={shared.childrenInner}>
+                <div class={`${shared.childrenWrapper} ${isExpanded(worker.id)
+                  ? shared.childrenWrapperExpanded
+                  : ''}`}
+                >
+                  <div class={shared.childrenInner}>
+                    <Show when={tunnel}>
                       <For each={workerTunnels()}>
                         {(t) => {
                           const label = tunnelLabel(t)
@@ -300,7 +306,8 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                                 <div class={sidebarActions}>
                                   <TunnelContextMenu
                                     contextMenuFor={tunnelRowEl}
-                                    onDelete={() => openDelete({ kind: 'one', tunnel: t })}
+                                    label="Delete..."
+                                    onSelect={() => openDelete({ kind: 'one', tunnel: t })}
                                   />
                                 </div>
                               </div>
@@ -359,9 +366,20 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                           )
                         }}
                       </For>
-                    </div>
+                    </Show>
+                    {/* A tab tunnel shows under the Worker that it reaches,
+                        after the desktop tunnels of that Worker. */}
+                    <Show when={tabTunnels}>
+                      {actions => (
+                        <TabTunnelRows
+                          tunnels={actions().sessionsForTarget(worker.id)}
+                          label={actions().label}
+                          onStop={actions().stop}
+                        />
+                      )}
+                    </Show>
                   </div>
-                </Show>
+                </div>
               </>
             )
           }}

@@ -13,12 +13,15 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 )
 
@@ -137,31 +140,43 @@ func TestDelegationStore_GetBearerCachesPerUser(t *testing.T) {
 }
 
 // TestDelegationStore_GetBearerRemintsNearExpiry exercises the grace
-// window: when the cached bearer is within MintGracePeriod of expiry,
-// the next call must mint a fresh pair rather than return the
-// soon-to-be-expired one.
+// window against a hub that cannot renew: when the cached bearer is within
+// MintGracePeriod of expiry and the hub refuses its renewal, the next call
+// must mint a fresh token rather than return the soon-to-be-expired one.
 func TestDelegationStore_GetBearerRemintsNearExpiry(t *testing.T) {
-	var calls atomic.Int32
+	var mints, others atomic.Int32
 	srv := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		calls.Add(1)
+		if r.URL.Path != "/worker/delegation-tokens/mint" {
+			others.Add(1)
+			http.NotFound(w, r)
+			return
+		}
+		n := mints.Add(1)
 		w.Header().Set("Content-Type", "application/json")
-		// Issue a token that expires almost immediately so the next
-		// GetBearer call sees it as past the grace cliff.
-		_, _ = w.Write([]byte(`{"access_token":"lmx_tok_secret","token_id":"tok","expires_in":1}`))
+		// The token lives one second, inside the grace period of five, so it is
+		// due for a renewal from its mint.
+		_, _ = fmt.Fprintf(w, `{"access_token":"lmx_tok_%d","token_id":"tok-%d","expires_in":1}`, n, n)
 	}))
 	t.Cleanup(srv.Close)
 
 	store := NewDelegationStore(testEndpointFor(t, srv.URL), "worker-auth", "worker-1")
 	store.LiveTab = staticLiveTab("tab-1")
 	store.MintGracePeriod = 5 * time.Second
+	// The mock clock stands still, so the token cannot expire between the two
+	// calls. An expired token is minted again with no renewal attempt, which is
+	// another path.
+	store.Clock = testutil.NewQuartzMock(t)
 	store.Acquire(userid.MustNew("u-1"))
 	ctx := context.Background()
 
-	_, err := store.GetBearer(ctx, userid.MustNew("u-1"))
+	first, err := store.GetBearer(ctx, userid.MustNew("u-1"))
 	require.NoError(t, err)
-	_, err = store.GetBearer(ctx, userid.MustNew("u-1"))
+	second, err := store.GetBearer(ctx, userid.MustNew("u-1"))
 	require.NoError(t, err)
-	assert.Equal(t, int32(2), calls.Load(), "expiry within grace window must trigger remint")
+	assert.Equal(t, int32(1), others.Load(), "the second call must try one renewal, which this hub refuses")
+	assert.Equal(t, int32(2), mints.Load(), "a refused renewal within the grace window must trigger a remint")
+	assert.Equal(t, "lmx_tok_1", first)
+	assert.Equal(t, "lmx_tok_2", second, "the second call must return the token of the second mint")
 }
 
 // TestDelegationStore_GetBearerRequiresIDs guards the contract that
@@ -663,4 +678,536 @@ func TestDelegationStore_MintWithoutAnyLiveTabFailsLoudly(t *testing.T) {
 	_, err := store.GetBearer(context.Background(), user)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "hosts no open tab")
+}
+
+// fakeDelegationHub serves the mint, renew and revoke routes of the hub, and
+// counts each call. Each mint returns a different token. A test sets onMint or
+// onRenew to hold a call, or to choose its status.
+type fakeDelegationHub struct {
+	mints, renews, revokes atomic.Int32
+	// mintLifetime and renewLifetime are the expires_in of each answer.
+	mintLifetime, renewLifetime time.Duration
+	// onMint and onRenew run before the answer and return its status. Nil
+	// answers 200. n counts the calls of the route from 1.
+	onMint  func(n int32) int
+	onRenew func(n int32) int
+
+	mu sync.Mutex
+	// renewedTokenIDs and renewTabIDs hold the body fields of each renew call.
+	renewedTokenIDs, renewTabIDs []string
+}
+
+func newFakeDelegationHub() *fakeDelegationHub {
+	return &fakeDelegationHub{mintLifetime: 10 * time.Minute, renewLifetime: time.Hour}
+}
+
+func (h *fakeDelegationHub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	switch r.URL.Path {
+	case "/worker/delegation-tokens/mint":
+		n := h.mints.Add(1)
+		if status := h.status(h.onMint, n); status != http.StatusOK {
+			http.Error(w, "mint refused", status)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"access_token":"lmx_tok_%d","token_id":"tok-%d","expires_in":%d}`,
+			n, n, int64(h.mintLifetime/time.Second))
+	case "/worker/delegation-tokens/renew":
+		n := h.renews.Add(1)
+		var body struct {
+			TokenID        string `json:"token_id"`
+			IssuedForTabID string `json:"issued_for_tab_id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		h.mu.Lock()
+		h.renewedTokenIDs = append(h.renewedTokenIDs, body.TokenID)
+		h.renewTabIDs = append(h.renewTabIDs, body.IssuedForTabID)
+		h.mu.Unlock()
+		if status := h.status(h.onRenew, n); status != http.StatusOK {
+			http.Error(w, "renew refused", status)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = fmt.Fprintf(w, `{"expires_in":%d}`, int64(h.renewLifetime/time.Second))
+	case "/worker/delegation-tokens/revoke":
+		h.revokes.Add(1)
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+func (h *fakeDelegationHub) status(hook func(int32) int, n int32) int {
+	if hook == nil {
+		return http.StatusOK
+	}
+	return hook(n)
+}
+
+func (h *fakeDelegationHub) renewCalls() (tokenIDs, tabIDs []string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return append([]string(nil), h.renewedTokenIDs...), append([]string(nil), h.renewTabIDs...)
+}
+
+// handlerTransport answers a request with a handler in the caller's goroutine,
+// with no socket. A test inside a synctest bubble needs that: a goroutine that
+// waits on the network never counts as blocked there.
+type handlerTransport struct{ handler http.Handler }
+
+func (t handlerTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	t.handler.ServeHTTP(rec, req)
+	return rec.Result(), nil
+}
+
+// renewalUser is the one user of the renewal tests.
+var renewalUser = userid.MustNew("u-1")
+
+// newRenewalStore builds a store on hub with a mock clock and a live tab. With
+// inProcess, the store reaches hub through handlerTransport, for a test inside
+// a synctest bubble. Otherwise it reaches hub through a real server.
+func newRenewalStore(t *testing.T, hub *fakeDelegationHub, inProcess bool) (*DelegationStore, *quartz.Mock) {
+	t.Helper()
+	var store *DelegationStore
+	if inProcess {
+		store = NewDelegationStore(testEndpointFor(t, "http://hub.invalid"), "worker-auth", "worker-1")
+		store.HTTPClient = &http.Client{Transport: handlerTransport{handler: hub}}
+	} else {
+		srv := hubtransporttest.NewServer(t, hub)
+		t.Cleanup(srv.Close)
+		store = NewDelegationStore(testEndpointFor(t, srv.URL), "worker-auth", "worker-1")
+	}
+	clock := testutil.NewQuartzMock(t)
+	store.Clock = clock
+	store.LiveTab = staticLiveTab("tab-1")
+	return store, clock
+}
+
+// cachedDelegationOf reads the cache entry of the renewal user.
+func cachedDelegationOf(store *DelegationStore) (cachedDelegation, bool) {
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	c, ok := store.cached[delegationKey(renewalUser)]
+	return c, ok
+}
+
+// awaitSignal waits for ch, and fails the test with what when the deadline of
+// ctx comes first.
+func awaitSignal[T any](t *testing.T, ctx context.Context, ch <-chan T, what string) T {
+	t.Helper()
+	select {
+	case v := <-ch:
+		return v
+	case <-ctx.Done():
+		require.FailNow(t, "timed out waiting for "+what)
+		panic("unreachable")
+	}
+}
+
+type bearerResult struct {
+	bearer string
+	err    error
+}
+
+// getBearerAsync calls GetBearer for the renewal user on a new goroutine.
+func getBearerAsync(store *DelegationStore) <-chan bearerResult {
+	done := make(chan bearerResult, 1)
+	go func() {
+		bearer, err := store.GetBearer(context.Background(), renewalUser)
+		done <- bearerResult{bearer: bearer, err: err}
+	}()
+	return done
+}
+
+func TestDelegationStore_GetBearerRenewsNearExpiry(t *testing.T) {
+	hub := newFakeDelegationHub()
+	store, clock := newRenewalStore(t, hub, false)
+	store.Acquire(renewalUser)
+	ctx := context.Background()
+
+	first, err := store.GetBearer(ctx, renewalUser)
+	require.NoError(t, err)
+	// The token lives ten minutes, and the grace period is five.
+	clock.Advance(6 * time.Minute)
+
+	second, err := store.GetBearer(ctx, renewalUser)
+	require.NoError(t, err)
+	assert.Equal(t, first, second, "a renewal keeps the bearer")
+	assert.Equal(t, int32(1), hub.renews.Load())
+	assert.Equal(t, int32(1), hub.mints.Load(), "a renewal must not mint")
+	tokenIDs, tabIDs := hub.renewCalls()
+	assert.Equal(t, []string{"tok-1"}, tokenIDs)
+	assert.Equal(t, []string{"tab-1"}, tabIDs, "the renewal states a live tab, as the mint does")
+
+	c, ok := cachedDelegationOf(store)
+	require.True(t, ok)
+	assert.Equal(t, clock.Now().Add(hub.renewLifetime), c.expiresAt, "the renewal moves the cached expiry")
+
+	// The renewed token is fresh again, so the next call reaches no hub route.
+	third, err := store.GetBearer(ctx, renewalUser)
+	require.NoError(t, err)
+	assert.Equal(t, first, third)
+	assert.Equal(t, int32(1), hub.renews.Load())
+}
+
+func TestDelegationStore_GetBearerMintsWhenTheRenewalIsRefused(t *testing.T) {
+	for _, status := range []int{http.StatusForbidden, http.StatusNotFound, http.StatusConflict} {
+		t.Run(http.StatusText(status), func(t *testing.T) {
+			hub := newFakeDelegationHub()
+			hub.onRenew = func(int32) int { return status }
+			store, clock := newRenewalStore(t, hub, false)
+			store.Acquire(renewalUser)
+			ctx := context.Background()
+
+			first, err := store.GetBearer(ctx, renewalUser)
+			require.NoError(t, err)
+			clock.Advance(6 * time.Minute)
+
+			second, err := store.GetBearer(ctx, renewalUser)
+			require.NoError(t, err)
+			assert.Equal(t, int32(1), hub.renews.Load())
+			assert.Equal(t, int32(2), hub.mints.Load(), "a token that the hub cannot renew is replaced")
+			assert.Equal(t, "lmx_tok_1", first)
+			assert.Equal(t, "lmx_tok_2", second)
+
+			c, ok := cachedDelegationOf(store)
+			require.True(t, ok)
+			assert.Equal(t, "tok-2", c.tokenID)
+		})
+	}
+}
+
+func TestDelegationStore_GetBearerKeepsItsTokenAfterATransientRenewalFailure(t *testing.T) {
+	hub := newFakeDelegationHub()
+	hub.onRenew = func(int32) int { return http.StatusInternalServerError }
+	store, clock := newRenewalStore(t, hub, false)
+	store.Acquire(renewalUser)
+	ctx := context.Background()
+
+	first, err := store.GetBearer(ctx, renewalUser)
+	require.NoError(t, err)
+	before, ok := cachedDelegationOf(store)
+	require.True(t, ok)
+	clock.Advance(6 * time.Minute)
+
+	second, err := store.GetBearer(ctx, renewalUser)
+	require.NoError(t, err, "a renewal that fails for a moment must not fail the call: the token is still valid")
+	assert.Equal(t, first, second)
+	assert.Equal(t, int32(1), hub.renews.Load())
+	assert.Equal(t, int32(1), hub.mints.Load(),
+		"a mint here would replace the token, and its channels would get no more renewals")
+
+	after, ok := cachedDelegationOf(store)
+	require.True(t, ok)
+	assert.Equal(t, before, after, "a failed renewal changes nothing in the cache")
+}
+
+func TestDelegationStore_GetBearerMintsAfterTheExpiry(t *testing.T) {
+	for name, age := range map[string]time.Duration{
+		// The recorded instant itself counts as expired, as it does at the hub.
+		"at the instant of the expiry": 10 * time.Minute,
+		"after the expiry":             10*time.Minute + time.Second,
+	} {
+		t.Run(name, func(t *testing.T) {
+			hub := newFakeDelegationHub()
+			store, clock := newRenewalStore(t, hub, false)
+			store.Acquire(renewalUser)
+			ctx := context.Background()
+
+			_, err := store.GetBearer(ctx, renewalUser)
+			require.NoError(t, err)
+			clock.Advance(age)
+
+			second, err := store.GetBearer(ctx, renewalUser)
+			require.NoError(t, err)
+			assert.Zero(t, hub.renews.Load(), "an expired token cannot be renewed, so the store must not ask")
+			assert.Equal(t, int32(2), hub.mints.Load())
+			assert.Equal(t, "lmx_tok_2", second)
+		})
+	}
+}
+
+// Release removes the cache entry under the lock and revokes the token after
+// it. A renewal that returns in between must not put the entry back: the
+// store would then hand out a revoked bearer for an hour.
+func TestDelegationStore_ReleaseDuringARenewalLeavesNoToken(t *testing.T) {
+	hub := newFakeDelegationHub()
+	arrived, release := make(chan struct{}), make(chan struct{})
+	hub.onRenew = func(int32) int {
+		close(arrived)
+		<-release
+		return http.StatusOK
+	}
+	store, clock := newRenewalStore(t, hub, false)
+	store.Acquire(renewalUser)
+	ctx := testutil.DeadlineContext(t)
+
+	_, err := store.GetBearer(ctx, renewalUser)
+	require.NoError(t, err)
+	clock.Advance(6 * time.Minute)
+
+	renewing := getBearerAsync(store)
+	awaitSignal(t, ctx, arrived, "the renew call")
+	require.NoError(t, store.Release(ctx, renewalUser))
+	assert.Equal(t, int32(1), hub.revokes.Load())
+	close(release)
+	require.NoError(t, awaitSignal(t, ctx, renewing, "the renewing GetBearer").err)
+
+	_, ok := cachedDelegationOf(store)
+	assert.False(t, ok, "the renewal must not put back the entry that Release removed")
+	assert.Equal(t, int32(1), hub.revokes.Load())
+
+	// The slot is empty, so the next spawn mints a new token.
+	store.Acquire(renewalUser)
+	next, err := store.GetBearer(ctx, renewalUser)
+	require.NoError(t, err)
+	assert.Equal(t, "lmx_tok_2", next)
+	assert.Equal(t, int32(2), hub.mints.Load())
+}
+
+func TestDelegationStore_ARenewalDoesNotOverwriteANewerToken(t *testing.T) {
+	hub := newFakeDelegationHub()
+	arrived, release := make(chan struct{}), make(chan struct{})
+	hub.onRenew = func(int32) int {
+		close(arrived)
+		<-release
+		return http.StatusOK
+	}
+	store, clock := newRenewalStore(t, hub, false)
+	store.Acquire(renewalUser)
+	ctx := testutil.DeadlineContext(t)
+
+	_, err := store.GetBearer(ctx, renewalUser)
+	require.NoError(t, err)
+	clock.Advance(6 * time.Minute)
+
+	renewing := getBearerAsync(store)
+	awaitSignal(t, ctx, arrived, "the renew call")
+	newer := cachedDelegation{bearer: "lmx_newer", tokenID: "tok-newer", expiresAt: clock.Now().Add(42 * time.Minute)}
+	store.mu.Lock()
+	store.cached[delegationKey(renewalUser)] = newer
+	store.mu.Unlock()
+	close(release)
+	require.NoError(t, awaitSignal(t, ctx, renewing, "the renewing GetBearer").err)
+
+	c, ok := cachedDelegationOf(store)
+	require.True(t, ok)
+	assert.Equal(t, newer, c, "the renewal of the older token must leave the newer one and its expiry alone")
+}
+
+// runRenewerInBubble starts RunRenewer inside a synctest bubble, and returns
+// when its ticker exists. advance moves the mock clock by one tick and returns
+// after the renewer handled that tick.
+func runRenewerInBubble(t *testing.T, store *DelegationStore, clock *quartz.Mock) (advance func()) {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		store.RunRenewer(ctx, DelegationRenewInterval)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		<-stopped
+	})
+	synctest.Wait()
+	return func() {
+		clock.Advance(DelegationRenewInterval).MustWait(context.Background())
+		synctest.Wait()
+	}
+}
+
+func TestDelegationStore_RunRenewerRenewsAReferencedToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := newFakeDelegationHub()
+		store, clock := newRenewalStore(t, hub, true)
+		store.Acquire(renewalUser)
+		bearer, err := store.GetBearer(context.Background(), renewalUser)
+		require.NoError(t, err)
+		minted, _ := cachedDelegationOf(store)
+		advance := runRenewerInBubble(t, store, clock)
+
+		// The token lives ten minutes. Four ticks leave six, which is more
+		// than the grace period of five.
+		for range 4 {
+			advance()
+		}
+		require.Zero(t, hub.renews.Load(), "a token outside the grace period is not due")
+
+		// The fifth tick leaves exactly the grace period, which is due.
+		advance()
+		require.Equal(t, int32(1), hub.renews.Load())
+		c, ok := cachedDelegationOf(store)
+		require.True(t, ok)
+		assert.Equal(t, clock.Now().Add(hub.renewLifetime), c.expiresAt, "the renewal moves the cached expiry")
+		assert.NotEqual(t, minted.expiresAt, c.expiresAt)
+		assert.Equal(t, bearer, c.bearer, "the renewal keeps the bearer")
+		assert.Zero(t, hub.revokes.Load())
+		assert.Equal(t, int32(1), hub.mints.Load())
+
+		// The renewed token is fresh again.
+		advance()
+		assert.Equal(t, int32(1), hub.renews.Load())
+	})
+}
+
+func TestDelegationStore_RunRenewerSkipsAnUnreferencedToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := newFakeDelegationHub()
+		store, clock := newRenewalStore(t, hub, true)
+		// No Acquire: no live spawn refers to the token.
+		_, err := store.GetBearer(context.Background(), renewalUser)
+		require.NoError(t, err)
+		advance := runRenewerInBubble(t, store, clock)
+
+		for range 6 {
+			advance()
+		}
+		assert.Zero(t, hub.renews.Load(), "a token without a live spawn must expire by itself")
+	})
+}
+
+func TestDelegationStore_RunRenewerSkipsAFreshToken(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := newFakeDelegationHub()
+		store, clock := newRenewalStore(t, hub, true)
+		store.Acquire(renewalUser)
+		_, err := store.GetBearer(context.Background(), renewalUser)
+		require.NoError(t, err)
+		advance := runRenewerInBubble(t, store, clock)
+
+		advance()
+		assert.Zero(t, hub.renews.Load())
+	})
+}
+
+func TestDelegationStore_RunRenewerTriesAgainAfterAFailure(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := newFakeDelegationHub()
+		hub.onRenew = func(n int32) int {
+			if n == 1 {
+				return http.StatusInternalServerError
+			}
+			return http.StatusOK
+		}
+		store, clock := newRenewalStore(t, hub, true)
+		store.Acquire(renewalUser)
+		_, err := store.GetBearer(context.Background(), renewalUser)
+		require.NoError(t, err)
+		minted, _ := cachedDelegationOf(store)
+		advance := runRenewerInBubble(t, store, clock)
+
+		for range 5 {
+			advance()
+		}
+		require.Equal(t, int32(1), hub.renews.Load())
+		c, _ := cachedDelegationOf(store)
+		require.Equal(t, minted, c, "a failed renewal changes nothing")
+
+		advance()
+		require.Equal(t, int32(2), hub.renews.Load(), "the next tick tries again")
+		c, _ = cachedDelegationOf(store)
+		assert.Equal(t, clock.Now().Add(hub.renewLifetime), c.expiresAt)
+		assert.Equal(t, int32(1), hub.mints.Load(), "the renewer never mints")
+	})
+}
+
+func TestDelegationStore_RunRenewerStopsWithItsContext(t *testing.T) {
+	store, _ := newRenewalStore(t, newFakeDelegationHub(), false)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		store.RunRenewer(ctx, DelegationRenewInterval)
+	}()
+	cancel()
+	awaitSignal(t, testutil.DeadlineContext(t), stopped, "RunRenewer to return")
+}
+
+// joinARenewal brings one GetBearer into a held renewal and a second one into
+// the wait for it, inside a synctest bubble. It returns after both are blocked.
+// The test then lets the hub answer through release.
+func joinARenewal(t *testing.T, hub *fakeDelegationHub, renewStatus int) (store *DelegationStore, first string, leader, joiner <-chan bearerResult, release chan struct{}) {
+	t.Helper()
+	arrived := make(chan struct{})
+	release = make(chan struct{})
+	hub.onRenew = func(int32) int {
+		close(arrived)
+		<-release
+		return renewStatus
+	}
+	store, clock := newRenewalStore(t, hub, true)
+	store.Acquire(renewalUser)
+	first, err := store.GetBearer(context.Background(), renewalUser)
+	require.NoError(t, err)
+	clock.Advance(6 * time.Minute)
+
+	leader = getBearerAsync(store)
+	<-arrived
+	joiner = getBearerAsync(store)
+	// The leader waits in the hub's handler, and the joiner waits for the
+	// leader's flight. Wait returns only when both are blocked there.
+	synctest.Wait()
+	return store, first, leader, joiner, release
+}
+
+func TestDelegationStore_AJoinerOfARenewalGetsTheSameBearer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := newFakeDelegationHub()
+		_, first, leader, joiner, release := joinARenewal(t, hub, http.StatusOK)
+		close(release)
+
+		for _, result := range []bearerResult{<-leader, <-joiner} {
+			require.NoError(t, result.err)
+			assert.Equal(t, first, result.bearer)
+		}
+		assert.Equal(t, int32(1), hub.renews.Load(), "the joiner must not send a second renewal")
+		assert.Equal(t, int32(1), hub.mints.Load())
+	})
+}
+
+// A flight that renews has no minted token to hand to its joiner. A joiner
+// that took its bearer from such a flight returned an empty bearer.
+func TestDelegationStore_AJoinerOfARefusedRenewalGetsTheNewBearer(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := newFakeDelegationHub()
+		_, _, leader, joiner, release := joinARenewal(t, hub, http.StatusConflict)
+		close(release)
+
+		for _, result := range []bearerResult{<-leader, <-joiner} {
+			require.NoError(t, result.err)
+			assert.Equal(t, "lmx_tok_2", result.bearer, "both calls return the bearer of the second mint")
+		}
+		assert.Equal(t, int32(1), hub.renews.Load())
+		assert.Equal(t, int32(2), hub.mints.Load(), "one flight covers the renewal and the mint that follows it")
+	})
+}
+
+func TestDelegationStore_AJoinerOfAFailedMintGetsItsError(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		hub := newFakeDelegationHub()
+		arrived, release := make(chan struct{}), make(chan struct{})
+		hub.onMint = func(int32) int {
+			close(arrived)
+			<-release
+			// The mint does not try a 401 again.
+			return http.StatusUnauthorized
+		}
+		store, _ := newRenewalStore(t, hub, true)
+		store.Acquire(renewalUser)
+
+		leader := getBearerAsync(store)
+		<-arrived
+		joiner := getBearerAsync(store)
+		synctest.Wait()
+		close(release)
+
+		leaderResult, joinerResult := <-leader, <-joiner
+		require.Error(t, leaderResult.err)
+		assert.Contains(t, leaderResult.err.Error(), "mint failed (401)")
+		assert.Equal(t, leaderResult.err, joinerResult.err, "the joiner returns the error of the flight's mint")
+		assert.Empty(t, joinerResult.bearer)
+		assert.Equal(t, int32(1), hub.mints.Load(), "the joiner must not send a second mint")
+	})
 }

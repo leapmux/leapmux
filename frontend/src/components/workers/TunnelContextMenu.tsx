@@ -5,9 +5,15 @@ import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger
 import { dangerMenuItem } from '~/styles/shared.css'
 
 interface TunnelContextMenuProps extends ContextMenuTargetProps {
-  onDelete: () => void
+  /** The text of the menu's one item, such as "Delete..." or "Stop...". */
+  label: string
+  onSelect: () => void
 }
 
+/**
+ * The menu of one tunnel row. It holds one item, in the danger style: the
+ * action that ends the tunnel of that row.
+ */
 export const TunnelContextMenu: Component<TunnelContextMenuProps> = (props) => {
   return (
     <DropdownMenu
@@ -16,8 +22,8 @@ export const TunnelContextMenu: Component<TunnelContextMenuProps> = (props) => {
         ? { contextMenuFor: props.contextMenuFor }
         : {})}
     >
-      <button role="menuitem" class={dangerMenuItem} onClick={() => props.onDelete()}>
-        Delete...
+      <button role="menuitem" class={dangerMenuItem} onClick={() => props.onSelect()}>
+        {props.label}
       </button>
     </DropdownMenu>
   )

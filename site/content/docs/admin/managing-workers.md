@@ -232,6 +232,10 @@ Security invariants for desktop tunnels:
 - **Sign-out teardown:** In remote-Hub mode, signing out immediately terminates all active desktop tunnels.
 - **Shared key pin:** Desktop tunnels share the account's browser Worker key pin and stop before dialing if the Worker's key changes (see [Cryptography & Key Architecture — Tunnel key trust](/docs/admin/cryptography/#tunnel-key-trust)).
 
+## Tunnels from a tab
+
+A process in an agent or terminal tab can open a tunnel with `leapmux tunnel forward` or `leapmux tunnel connect`. The tab's Worker carries it over a dedicated end-to-end encrypted channel to the Worker that it reaches. The **Workers** section lists each such tunnel under that Worker, with the tab that opened it and its target. Right-click the row and choose **Stop...** to end the tunnel. A tunnel from a tab also ends when its command ends or its tab closes.
+
 ## See also
 
 - [Running LeapMux](/docs/admin/running-leapmux/) — run modes, bundled Workers, and Docker containers.
