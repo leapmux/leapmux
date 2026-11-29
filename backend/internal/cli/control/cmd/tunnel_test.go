@@ -17,6 +17,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
 type scriptedListener struct {
@@ -212,5 +213,32 @@ func TestOpenTunnelChannel_PreflightAndErrorClassification(t *testing.T) {
 		f := runControl(t, "tunnel", "connect", "127.0.0.1:22", "--worker", "worker-A").
 			requireFailure(t, cli.CodeUsage)
 		assert.Contains(t, f.Message, "direct Hub connection")
+		assert.Contains(t, strings.Join(f.Hints, "\n"), "--hub",
+			"the hint states the flag that reaches the Hub from inside a tab")
 	})
+
+	// The docs tell a user inside a tab to pass --hub. Each command reaches the
+	// Hub's channel service, which refuses the open, so the failure proves that
+	// the command left the tab's socket.
+	for _, args := range [][]string{
+		{"tunnel", "connect", "127.0.0.1:22"},
+		{"tunnel", "forward", "0:127.0.0.1:22"},
+	} {
+		t.Run("explicit --hub inside a tab reaches the Hub for "+args[1], func(t *testing.T) {
+			workerID := fullTestID("worker-off")
+			disp := &systemInfoDispatcher{info: sampleWorkerSystemInfo()}
+			harness := startHubChannelHarness(t, &recordingHub{
+				workers:           workerRows(workerID),
+				refuseChannelOpen: connect.NewError(connect.CodeUnavailable, "worker is offline"),
+			}, disp)
+			// The harness clears the variables of a tab. Set them again, so
+			// that the command runs as it does inside a tab.
+			t.Setenv(controlenv.SocketVariable, workerIPCSock)
+			t.Setenv(controlenv.TokenVariable, "tab-secret")
+
+			f := runControl(t, append(args, "--worker", workerID, "--hub", harness.url)...).
+				requireFailure(t, cli.CodeWorkerOffline)
+			assert.Contains(t, f.Message, "worker is offline")
+		})
+	}
 }

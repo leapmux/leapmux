@@ -180,7 +180,9 @@ ssh -o ProxyCommand="leapmux tunnel connect %h:%p --worker name:build-box" user@
 ```
 
 {{< callout type="warning" >}}
-`leapmux tunnel` commands require a direct Hub connection and **must run outside a LeapMux tab** — running them inside an agent or terminal tab's local IPC socket fails with `usage`.
+`leapmux tunnel` commands require a **direct Hub connection**. Inside an agent or terminal tab, the CLI connects to the tab's local IPC socket, which cannot carry a tunnel, so the command fails with `usage` (exit `2`). To open a tunnel from a tab, pass `--hub <url>`: the CLI then connects to the Hub directly. A remote Hub requires the credentials that `leapmux auth login --hub <url>` stores on that machine.
+
+`leapmux tunnel forward` listens on the machine that runs it. For a tab, that machine is the tab's Worker.
 {{< /callout >}}
 
 ## Direct unary RPC (`leapmux rpc`)

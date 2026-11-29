@@ -199,6 +199,12 @@ leapmux workspace export self --output team-dev.yaml
 leapmux workspace apply team-dev.yaml --title "Feature Sprint"
 ```
 
+`leapmux tunnel` needs a direct Hub connection. Inside a tab it fails with
+`usage` (exit 2), because the tab's socket cannot carry a tunnel. Pass
+`--hub <url>` to connect to the Hub directly. A remote Hub requires the
+credentials that `leapmux auth login --hub <url>` stores on this machine.
+`tunnel forward` listens on the machine that runs it.
+
 Watch workspace or account events with checkpoints, snapshots, and capped timeouts:
 
 ```sh
