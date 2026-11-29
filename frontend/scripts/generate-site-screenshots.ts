@@ -2278,8 +2278,10 @@ async function captureAgentFleetClip(
         await sendToTile(p, tiles.nth(index), agent.earlier.prompt)
         await waitForTileAnswer(tiles.nth(index), agent.earlier.marker)
       }
-      // Frame 0 has the focus on the first agent, where the clip types first.
+      // Frame 0 has the focus on the first agent and on its composer, where the clip types first,
+      // so the first prompt needs no click.
       await activeTab(tiles.first()).click()
+      await composer(p).click()
 
       await waitForTheme(p, theme)
       await resetLeftSidebarScroll(p)
@@ -2293,28 +2295,20 @@ async function captureAgentFleetClip(
       })
       await recorder.wait(700)
 
-      // A pane that lost its place at the end of its conversation shows the "Scroll to bottom"
-      // button, and none of the output that follows. Put each such pane back. The click goes to
-      // the element and not through the pointer, so the demo pointer does not move.
-      const followOutput = async () => {
-        for (const button of await p.getByRole('button', { name: 'Scroll to bottom' }).all())
-          await button.evaluate(element => (element as HTMLElement).click()).catch(() => {})
-      }
-
       // Type one prompt for each agent: a click on the tab of the agent, then the prompt in the
-      // composer. Each agent starts while the next prompt is typed, so all three work at the
-      // same time.
+      // composer. The first agent has the focus from frame 0 on. Each agent starts while the next
+      // prompt is typed, so all three work at the same time.
       for (const [index, agent] of FLEET_AGENTS.entries()) {
-        await recorder.clickLocator(activeTab(tiles.nth(index)))
-        await recorder.clickLocator(composer(p))
+        if (index > 0) {
+          await recorder.clickLocator(activeTab(tiles.nth(index)))
+          await recorder.clickLocator(composer(p))
+        }
         await p.keyboard.type(agent.prompt, { delay: 16 })
         await recorder.wait(220)
         await p.keyboard.press(`${MOD_KEY}+Enter`)
         await recorder.wait(320)
-        await followOutput()
       }
       await waitFor('every agent of the fleet answered and is idle', async () => {
-        await followOutput()
         for (const [index, agent] of FLEET_AGENTS.entries()) {
           const tile = tiles.nth(index)
           const content = await tile.textContent()
@@ -2324,6 +2318,10 @@ async function captureAgentFleetClip(
         return true
       }, 60_000, 200)
       await recorder.wait(1400)
+      // Each pane follows its own output. A pane that left the bottom of its conversation shows
+      // the "Scroll to bottom" button and hides the end of its answer, which is a defect of the app.
+      if (await p.getByRole('button', { name: 'Scroll to bottom' }).count() > 0)
+        throw new Error('A pane of the agent-fleet clip left the bottom of its conversation while its agent answered.')
 
       await recorder.finish(clipOutputs('agent-fleet', theme))
       console.log(`  wrote agent-fleet-${theme}.mp4`)

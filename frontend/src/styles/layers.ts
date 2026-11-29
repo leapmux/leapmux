@@ -24,6 +24,11 @@ export interface AppLayers {
    * replace Oat's own menu-item rule.
    */
   menuItem: string
+  /**
+   * Holds the `[aria-busy="true"]` rule in `~/styles/global.css.ts`, which
+   * removes the spinner that Oat draws before every busy element.
+   */
+  busy: string
 }
 
 /**
@@ -64,5 +69,6 @@ export function declareAppLayers(): AppLayers {
   return {
     reset: globalLayer('leapmuxReset'),
     menuItem: globalLayer('leapmuxMenuItem'),
+    busy: globalLayer('leapmuxBusy'),
   }
 }

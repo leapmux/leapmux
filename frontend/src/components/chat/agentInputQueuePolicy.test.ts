@@ -1,4 +1,5 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { QueuedInputArrival } from '~/stores/agentInputQueue.store'
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import {
@@ -7,7 +8,7 @@ import {
   QueuedAgentInputSchema,
   QueueHeadDispatch,
 } from '~/generated/proto/leapmux/v1/agent_pb'
-import { isDeliveryFailedState, isLockedInputState, movableSegmentIds, queueHeadAction, queueHeadIndex, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
+import { IMMEDIATE_INPUT_REVEAL_DELAY_MS, isDeliveryFailedState, isLockedInputState, movableSegmentIds, queueHeadAction, queueHeadIndex, queueRowRevealTime, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
 
 describe('queueHeadIndex', () => {
   it('skips awaiting-echo rows', () => {
@@ -79,6 +80,66 @@ describe('queueHeadAction', () => {
     expect(queueHeadAction(QueueHeadDispatch.STEER, [
       item('pending', { state: AgentInputState.AWAITING_ECHO, canSteer: true }),
     ])).toBeUndefined()
+  })
+})
+
+describe('queueRowRevealTime', () => {
+  /** The arrival of an input that the agent could take at once, unless the overrides state otherwise. */
+  const arrival = (overrides: Partial<QueuedInputArrival> = {}): QueuedInputArrival => ({
+    at: 1000,
+    turnActive: false,
+    queuePaused: false,
+    states: [AgentInputState.QUEUED],
+    ...overrides,
+  })
+  const queued = create(QueuedAgentInputSchema, { id: 'a', state: AgentInputState.QUEUED })
+
+  it('holds back the row of an input that an idle agent can take at once, for the delay', () => {
+    expect(queueRowRevealTime(queued, arrival())).toBe(1000 + IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+    // The usual path of such an input: it turns DISPATCHING on its way out of the queue.
+    expect(queueRowRevealTime(queued, arrival({
+      states: [AgentInputState.QUEUED, AgentInputState.DISPATCHING],
+    })))
+      .toBe(1000 + IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+  })
+
+  it('shows a row at once when no arrival is known', () => {
+    expect(queueRowRevealTime(queued, undefined)).toBeUndefined()
+  })
+
+  it('shows at once the row of an input that waits for the turn of the agent', () => {
+    expect(queueRowRevealTime(queued, arrival({ turnActive: true }))).toBeUndefined()
+  })
+
+  it('shows at once the row of an input that waits for a paused queue', () => {
+    expect(queueRowRevealTime(queued, arrival({ queuePaused: true }))).toBeUndefined()
+  })
+
+  it('shows at once the row of an input that waits for its schedule', () => {
+    const scheduled = create(QueuedAgentInputSchema, { id: 'a', state: AgentInputState.QUEUED, scheduledAt: '2026-12-01T09:00:00Z' })
+    expect(queueRowRevealTime(scheduled, arrival())).toBeUndefined()
+  })
+
+  it('shows the row of an input that failed, also after a retry queued it again', () => {
+    for (const failed of [AgentInputState.FAILED, AgentInputState.DELIVERY_UNCERTAIN]) {
+      expect(queueRowRevealTime(queued, arrival({
+        states: [AgentInputState.QUEUED, failed],
+      }))).toBeUndefined()
+      expect(queueRowRevealTime(queued, arrival({
+        states: [
+          AgentInputState.QUEUED,
+          AgentInputState.DISPATCHING,
+          failed,
+          AgentInputState.QUEUED,
+        ],
+      })))
+        .toBeUndefined()
+    }
+  })
+
+  it('counts the delay from the arrival, whatever the time of the arrival', () => {
+    expect(queueRowRevealTime(queued, arrival({ at: 0 }))).toBe(IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+    expect(queueRowRevealTime(queued, arrival({ at: 123.5 }))).toBe(123.5 + IMMEDIATE_INPUT_REVEAL_DELAY_MS)
   })
 })
 

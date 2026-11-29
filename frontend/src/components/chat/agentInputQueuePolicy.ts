@@ -1,4 +1,5 @@
 import type { QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { QueuedInputArrival } from '~/stores/agentInputQueue.store'
 import { AgentInputState, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 
 /**
@@ -28,6 +29,41 @@ export function dragIdOf(item: QueuedAgentInput): string {
 /** Lock inputs that the provider can already read. */
 export function isLockedInputState(state: AgentInputState): boolean {
   return state === AgentInputState.DISPATCHING || state === AgentInputState.AWAITING_ECHO
+}
+
+/**
+ * How long the queue panel holds back the row of an input that the agent could
+ * take at once, in milliseconds.
+ *
+ * A message to an idle agent passes through the queue: the Worker stores it as
+ * QUEUED, marks it DISPATCHING, and removes it when the provider accepts the
+ * turn. With Codex, the row read "Queued" for about 12 ms, and then
+ * "Dispatching" for one or two frames of a recording. A row for that interval
+ * opened the queue panel and closed it again, and the panel shares its height
+ * with the tiles, so every tile of the workspace moved down and back. The Send
+ * button already shows the send meanwhile. A delivery
+ * that takes longer than this delay shows its row, because a slow or stuck
+ * delivery is then worth a look.
+ */
+export const IMMEDIATE_INPUT_REVEAL_DELAY_MS = 500
+
+/**
+ * The time from which the queue panel shows the row of `item`, on the clock of
+ * `arrival`, or `undefined` when the panel shows the row at once.
+ *
+ * The panel holds back a row only when the snapshot that brought the input stated
+ * an agent that could take it at once: no active turn and no pause. It shows at
+ * once a row that waits for a turn, for a resumed queue, or for its schedule, and
+ * a row that failed at any time, because each of those asks for a look. A row
+ * that a reader saw never hides again: every fact that this reads stays as it is,
+ * or turns toward showing.
+ */
+export function queueRowRevealTime(item: QueuedAgentInput, arrival: QueuedInputArrival | undefined): number | undefined {
+  if (!arrival || arrival.turnActive || arrival.queuePaused || item.scheduledAt !== '')
+    return undefined
+  if (arrival.states.some(isDeliveryFailedState))
+    return undefined
+  return arrival.at + IMMEDIATE_INPUT_REVEAL_DELAY_MS
 }
 
 /** Whether an input's delivery failed or may have failed, which waits for an explicit retry. */

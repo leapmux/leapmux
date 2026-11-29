@@ -1,6 +1,6 @@
 import { create } from '@bufbuild/protobuf'
-import { describe, expect, it } from 'vitest'
-import { AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, QueuedAgentInputSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createAgentInputQueueStore } from './agentInputQueue.store'
 
 describe('agent input queue store', () => {
@@ -149,5 +149,168 @@ describe('agent input queue store maturity', () => {
       items: preDeadlineItems(),
     }))).toBe(false)
     expect(store.get('a1')?.items.map(row => row.id)).toEqual(['now', 'future'])
+  })
+})
+
+describe('createAgentInputQueueStore arrival', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ['performance'],
+    })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** A snapshot of `revision` with one input for each `[id, state]`, and the stated turn and pause. */
+  const snapshot = (
+    revision: bigint,
+    items: ReadonlyArray<readonly [string, AgentInputState]>,
+    agent: { activeTurn?: boolean, pauseReason?: AgentInputQueuePauseReason } = {},
+  ) => create(AgentInputQueueSnapshotSchema, {
+    revision,
+    activeTurn: agent.activeTurn ?? false,
+    pauseReason: agent.pauseReason ?? AgentInputQueuePauseReason.UNSPECIFIED,
+    items: items.map(([id, state]) => create(QueuedAgentInputSchema, { id, state })),
+  })
+
+  it('records the time, the turn, the pause, and the state of an input that the first snapshot of an agent brings', () => {
+    // An agent whose queue never held an input has no snapshot, so its first one can be a live send.
+    const store = createAgentInputQueueStore()
+    vi.advanceTimersByTime(1000)
+    store.apply('a1', snapshot(1n, [
+      ['m1', AgentInputState.QUEUED],
+    ]))
+    expect(store.arrival('a1', 'm1')).toEqual({
+      at: performance.now(),
+      turnActive: false,
+      queuePaused: false,
+      states: [AgentInputState.QUEUED],
+    })
+  })
+
+  it('records what the snapshot that brings an input states about the agent', () => {
+    const store = createAgentInputQueueStore()
+    store.apply('a1', snapshot(1n, [
+      ['m1', AgentInputState.QUEUED],
+    ], { activeTurn: true }))
+    store.apply('a1', snapshot(2n, [
+      ['m1', AgentInputState.QUEUED],
+      ['m2', AgentInputState.QUEUED],
+    ], { pauseReason: AgentInputQueuePauseReason.MANUAL }))
+    expect(store.arrival('a1', 'm1')).toMatchObject({ turnActive: true, queuePaused: false })
+    expect(store.arrival('a1', 'm2')).toMatchObject({ turnActive: false, queuePaused: true })
+  })
+
+  it('keeps the arrival through later snapshots, and adds each new state once', () => {
+    const store = createAgentInputQueueStore()
+    store.apply('a1', snapshot(1n, [
+      ['m1', AgentInputState.QUEUED],
+    ]))
+    const at = store.arrival('a1', 'm1')!.at
+    vi.advanceTimersByTime(30)
+    // The snapshot of the dispatch states an active turn: the arrival keeps what the first snapshot stated.
+    store.apply('a1', snapshot(2n, [
+      ['m1', AgentInputState.DISPATCHING],
+    ], { activeTurn: true }))
+    store.apply('a1', snapshot(3n, [
+      ['m1', AgentInputState.FAILED],
+    ]))
+    store.apply('a1', snapshot(4n, [
+      ['m1', AgentInputState.QUEUED],
+    ]))
+    expect(store.arrival('a1', 'm1')).toEqual({
+      at,
+      turnActive: false,
+      queuePaused: false,
+      states: [AgentInputState.QUEUED, AgentInputState.DISPATCHING, AgentInputState.FAILED],
+    })
+  })
+
+  it('records an input that a later snapshot adds beside a known one', () => {
+    const store = createAgentInputQueueStore()
+    store.apply('a1', snapshot(1n, [
+      ['m1', AgentInputState.QUEUED],
+    ], { activeTurn: true }))
+    vi.advanceTimersByTime(200)
+    store.apply('a1', snapshot(2n, [
+      ['m1', AgentInputState.QUEUED],
+      ['m2', AgentInputState.QUEUED],
+    ], { activeTurn: true }))
+    expect(store.arrival('a1', 'm2')?.at).toBe(performance.now())
+    expect(store.arrival('a1', 'm1')!.at).toBe(performance.now() - 200)
+  })
+
+  it('drops the arrival of an input that left the queue, so a later input with its id is new', () => {
+    const store = createAgentInputQueueStore()
+    store.apply('a1', snapshot(1n, [
+      ['m1', AgentInputState.DISPATCHING],
+    ]))
+    store.apply('a1', snapshot(2n, []))
+    expect(store.arrival('a1', 'm1')).toBeUndefined()
+    vi.advanceTimersByTime(50)
+    store.apply('a1', snapshot(3n, [
+      ['m1', AgentInputState.QUEUED],
+    ]))
+    expect(store.arrival('a1', 'm1')).toMatchObject({
+      at: performance.now(),
+      states: [AgentInputState.QUEUED],
+    })
+  })
+
+  it('records nothing for a snapshot that it refuses', () => {
+    const store = createAgentInputQueueStore()
+    store.apply('a1', snapshot(5n, []))
+    expect(store.apply('a1', snapshot(4n, [
+      ['m1', AgentInputState.QUEUED],
+    ]))).toBe(false)
+    expect(store.arrival('a1', 'm1')).toBeUndefined()
+    const closed = createAgentInputQueueStore(() => false)
+    expect(closed.apply('a1', snapshot(1n, [
+      ['m1', AgentInputState.QUEUED],
+    ]))).toBe(false)
+    expect(closed.arrival('a1', 'm1')).toBeUndefined()
+  })
+
+  it('keeps the arrival when the same revision arrives again', () => {
+    const store = createAgentInputQueueStore()
+    store.apply('a1', snapshot(1n, [
+      ['m1', AgentInputState.QUEUED],
+    ]))
+    const first = store.arrival('a1', 'm1')
+    vi.advanceTimersByTime(100)
+    store.apply('a1', snapshot(1n, [
+      ['m1', AgentInputState.QUEUED],
+    ]))
+    expect(store.arrival('a1', 'm1')).toBe(first)
+  })
+
+  it('keeps the arrivals of each agent apart, and forgets them with the agent', () => {
+    const store = createAgentInputQueueStore()
+    store.apply('a1', snapshot(1n, [
+      ['m1', AgentInputState.QUEUED],
+    ]))
+    store.apply('a2', snapshot(1n, [
+      ['m1', AgentInputState.QUEUED],
+    ], { activeTurn: true }))
+    expect(store.arrival('a1', 'm1')?.turnActive).toBe(false)
+    expect(store.arrival('a2', 'm1')?.turnActive).toBe(true)
+    store.clearAgent('a1')
+    expect(store.arrival('a1', 'm1')).toBeUndefined()
+    expect(store.arrival('a2', 'm1')).toBeDefined()
+  })
+
+  it('records the arrival before the snapshot reaches a reader', () => {
+    const store = createAgentInputQueueStore()
+    const seen: unknown[] = []
+    store.onApply(agentId => seen.push(store.arrival(agentId, 'm1')))
+    store.apply('a1', snapshot(1n, [
+      ['m1', AgentInputState.QUEUED],
+    ]))
+    expect(seen).toEqual([
+      expect.objectContaining({
+        states: [AgentInputState.QUEUED],
+      }),
+    ])
   })
 })

@@ -3,6 +3,7 @@ import type { LucideIcon } from 'lucide-solid'
 import type { Accessor, Component } from 'solid-js'
 import type { TabTitleLookup } from './agentMessageSender'
 import type { AgentInputQueueSnapshot, QueuedAgentInput, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { QueuedInputArrival } from '~/stores/agentInputQueue.store'
 import { closestCenter, DragDropProvider, SortableProvider } from '@thisbeyond/solid-dnd'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
@@ -15,7 +16,7 @@ import Trash from 'lucide-solid/icons/trash'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
 import UserPen from 'lucide-solid/icons/user-pen'
 import Zap from 'lucide-solid/icons/zap'
-import { createMemo, createSignal, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { AgentProviderIcon } from '~/components/common/AgentProviderIcon'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { DragHandle } from '~/components/common/DragHandle'
@@ -28,7 +29,7 @@ import { attachDragActivators } from '~/lib/dragActivators'
 import { createGuardedSortableRow } from '~/lib/dragRow'
 import { createKeyedRows, KeyedFor } from '~/lib/keyedRows'
 import * as styles from './AgentInputQueue.css'
-import { dragIdOf, isDeliveryFailedState, isLockedInputState, movableSegmentIds, queueHeadAction, queueHeadIndex, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
+import { dragIdOf, isDeliveryFailedState, isLockedInputState, movableSegmentIds, queueHeadAction, queueHeadIndex, queueRowRevealTime, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
 import { agentMessageSenderLabel } from './agentMessageSender'
 import { capitalize } from './rendererUtils'
 
@@ -47,6 +48,12 @@ export interface AgentInputQueueProps {
    * agent states its sender by the title of the sender's tab.
    */
   tabTitle?: TabTitleLookup
+  /**
+   * The facts of an input's arrival in the queue (see `arrival` of the queue
+   * store). The panel holds back the row of an input that the agent could take at
+   * once (see queueRowRevealTime). Without it, the panel shows every row at once.
+   */
+  arrivalOf?: (inputId: string) => QueuedInputArrival | undefined
   onEdit: (item: QueuedAgentInput, takeover: boolean) => void
   onCancelEdit: (item: QueuedAgentInput) => void
   onDelete: (item: QueuedAgentInput) => void
@@ -188,7 +195,41 @@ const LabelledRowAction: Component<{
 )
 
 export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
-  const items = () => props.snapshot?.items ?? []
+  const allItems = () => props.snapshot?.items ?? []
+  const revealTimeOf = (item: QueuedAgentInput) => queueRowRevealTime(item, props.arrivalOf?.(item.id))
+  // Each tick reads the clock again: a held-back row reaches its time with no new snapshot.
+  const [revealTick, setRevealTick] = createSignal(0)
+  /**
+   * The rows of the panel: every input of the queue, less the row of an input that
+   * did not reach its reveal time yet (see queueRowRevealTime). Every other reader
+   * of the rows reads this list too, so the panel opens, numbers, and moves only
+   * the rows that it shows. A held-back row leaves out no action: it arrived while
+   * the agent had no turn and no pause, so the Worker offers no Steer or Preempt
+   * for it, and no other immediate row waited in its reorder segment.
+   */
+  const items = createMemo(() => {
+    revealTick()
+    const now = performance.now()
+    return allItems().filter((item) => {
+      const revealAt = revealTimeOf(item)
+      return revealAt === undefined || now >= revealAt
+    })
+  })
+  // Read the rows again when the next held-back row reaches its time.
+  createEffect(() => {
+    revealTick()
+    const now = performance.now()
+    let next = Number.POSITIVE_INFINITY
+    for (const item of allItems()) {
+      const revealAt = revealTimeOf(item)
+      if (revealAt !== undefined && revealAt > now)
+        next = Math.min(next, revealAt)
+    }
+    if (next === Number.POSITIVE_INFINITY)
+      return
+    const timer = setTimeout(() => setRevealTick(tick => tick + 1), next - now)
+    onCleanup(() => clearTimeout(timer))
+  })
   /**
    * Stable string keys, and a live lookup from a key to its item.
    *

@@ -1,8 +1,9 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { QueuedInputArrival } from '~/stores/agentInputQueue.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentInputKind,
   AgentInputProcessRecoverySchema,
@@ -16,6 +17,7 @@ import {
 import { flush } from '~/test-support/async'
 import { pointerEvent } from '~/test-support/pointer'
 import { AgentInputQueue } from './AgentInputQueue'
+import { IMMEDIATE_INPUT_REVEAL_DELAY_MS } from './agentInputQueuePolicy'
 
 /**
  * A row with the segment that the Worker sends for a queue of one immediate
@@ -940,5 +942,211 @@ describe('AgentInputQueue a message from another agent', () => {
     })
     await fireEvent.click(within(screen.getByTestId('queued-input-agent')).getByRole('button', { name: 'Steer' }))
     expect(handlers.onSteer).toHaveBeenCalledWith(expect.objectContaining({ id: 'agent' }))
+  })
+})
+
+describe('AgentInputQueue held-back rows', () => {
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'performance'],
+    })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /** The arrival of an input that the agent could take at once, now, unless the overrides state otherwise. */
+  const arrivalNow = (overrides: Partial<QueuedInputArrival> = {}): QueuedInputArrival => ({
+    at: performance.now(),
+    turnActive: false,
+    queuePaused: false,
+    states: [AgentInputState.QUEUED],
+    ...overrides,
+  })
+
+  /** Render a queue whose arrivals the test sets. `push` delivers a snapshot, as an `inputQueueChanged` event does. */
+  function renderWithArrivals(items: ReturnType<typeof item>[], arrivals: Map<string, QueuedInputArrival>) {
+    const [snapshot, setSnapshot] = createSignal(snapshotOf(items))
+    const rendered = render(() => (
+      <AgentInputQueue
+        snapshot={snapshot()}
+        clientId="client-a"
+        queueHeadDispatch={QueueHeadDispatch.NONE}
+        arrivalOf={inputId => arrivals.get(inputId)}
+        onEdit={vi.fn()}
+        onCancelEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+        onRetry={vi.fn()}
+        onSteer={vi.fn()}
+        onPreempt={vi.fn()}
+      />
+    ))
+    return {
+      push: (next: ReturnType<typeof item>[]) => setSnapshot(snapshotOf(next)),
+      unmount: rendered.unmount,
+    }
+  }
+
+  it('opens no panel for the row of an input that the agent can take at once, until the delay ends', () => {
+    renderWithArrivals([
+      item('sent'),
+    ], new Map([
+      [
+        'sent',
+        arrivalNow(),
+      ],
+    ]))
+    expect(screen.queryByTestId('agent-input-queue')).toBeNull()
+
+    vi.advanceTimersByTime(IMMEDIATE_INPUT_REVEAL_DELAY_MS - 1)
+    expect(screen.queryByTestId('agent-input-queue')).toBeNull()
+
+    vi.advanceTimersByTime(1)
+    expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
+  })
+
+  it('keeps hiding the row while it turns DISPATCHING, and never shows it when it leaves before the delay', () => {
+    const arrivals = new Map([
+      [
+        'sent',
+        arrivalNow(),
+      ],
+    ])
+    const queue = renderWithArrivals([
+      item('sent'),
+    ], arrivals)
+    vi.advanceTimersByTime(20)
+    arrivals.set('sent', {
+      ...arrivals.get('sent')!,
+      states: [AgentInputState.QUEUED, AgentInputState.DISPATCHING],
+    })
+    queue.push([
+      item('sent', { state: AgentInputState.DISPATCHING }),
+    ])
+    expect(screen.queryByTestId('agent-input-queue')).toBeNull()
+
+    vi.advanceTimersByTime(30)
+    arrivals.delete('sent')
+    queue.push([])
+    vi.advanceTimersByTime(IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+    expect(screen.queryByTestId('agent-input-queue')).toBeNull()
+  })
+
+  it('shows a slow delivery when the delay ends, in the state that it reached', () => {
+    const arrivals = new Map([
+      [
+        'slow',
+        arrivalNow(),
+      ],
+    ])
+    const queue = renderWithArrivals([
+      item('slow'),
+    ], arrivals)
+    vi.advanceTimersByTime(40)
+    arrivals.set('slow', {
+      ...arrivals.get('slow')!,
+      states: [AgentInputState.QUEUED, AgentInputState.DISPATCHING],
+    })
+    queue.push([
+      item('slow', { state: AgentInputState.DISPATCHING }),
+    ])
+
+    vi.advanceTimersByTime(IMMEDIATE_INPUT_REVEAL_DELAY_MS - 40)
+    expect(within(screen.getByTestId('queued-input-slow')).getByText(/Dispatching/)).toBeInTheDocument()
+  })
+
+  it('shows at once a row that waits, beside a new row that it holds back', () => {
+    renderWithArrivals([
+      item('waiting'),
+      item('sent'),
+    ], new Map([
+      [
+        'waiting',
+        arrivalNow({ turnActive: true }),
+      ],
+      [
+        'sent',
+        arrivalNow(),
+      ],
+    ]))
+    expect(screen.getByTestId('queued-input-waiting')).toBeInTheDocument()
+    expect(screen.queryByTestId('queued-input-sent')).toBeNull()
+
+    vi.advanceTimersByTime(IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+    expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
+  })
+
+  it('shows at once a row that has no known arrival', () => {
+    renderWithArrivals([
+      item('known'),
+    ], new Map())
+    expect(screen.getByTestId('queued-input-known')).toBeInTheDocument()
+  })
+
+  it('shows a held-back row at once when it fails, and keeps it after a retry', () => {
+    const arrivals = new Map([
+      [
+        'sent',
+        arrivalNow(),
+      ],
+    ])
+    const queue = renderWithArrivals([
+      item('sent'),
+    ], arrivals)
+    vi.advanceTimersByTime(30)
+    arrivals.set('sent', {
+      ...arrivals.get('sent')!,
+      states: [AgentInputState.QUEUED, AgentInputState.FAILED],
+    })
+    queue.push([
+      item('sent', { state: AgentInputState.FAILED }),
+    ])
+    expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
+
+    // A retry queues the input again. The arrival keeps the failure that a reader saw.
+    queue.push([
+      item('sent'),
+    ])
+    expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
+  })
+
+  it('reveals two held-back rows each at its own time', () => {
+    const arrivals = new Map([
+      [
+        'first',
+        arrivalNow(),
+      ],
+    ])
+    const queue = renderWithArrivals([
+      item('first'),
+    ], arrivals)
+    vi.advanceTimersByTime(200)
+    arrivals.set('second', arrivalNow())
+    queue.push([
+      item('first'),
+      item('second'),
+    ])
+
+    vi.advanceTimersByTime(IMMEDIATE_INPUT_REVEAL_DELAY_MS - 200)
+    expect(screen.getByTestId('queued-input-first')).toBeInTheDocument()
+    expect(screen.queryByTestId('queued-input-second')).toBeNull()
+
+    vi.advanceTimersByTime(200)
+    expect(screen.getByTestId('queued-input-second')).toBeInTheDocument()
+  })
+
+  it('leaves no timer behind when it unmounts with a row held back', () => {
+    const queue = renderWithArrivals([
+      item('sent'),
+    ], new Map([
+      [
+        'sent',
+        arrivalNow(),
+      ],
+    ]))
+    expect(vi.getTimerCount()).toBe(1)
+    queue.unmount()
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
