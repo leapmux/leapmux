@@ -201,10 +201,9 @@ jobs:
     secrets: inherit
 
   publish-site:
-    # Publish the site again, so that its download links and /releases/stable.txt state the
-    # published release. The job does not wait for the tap: the site states the name of a
-    # Homebrew package, and that name holds no version.
-    needs: publish-release
+    # Publish the download links and stable release index once the release
+    # is public and the Homebrew tap offers it.
+    needs: [publish-release, homebrew-tap]
     if: github.ref == 'refs/heads/main'
     uses: ./.github/workflows/publish-site.yaml
     permissions:

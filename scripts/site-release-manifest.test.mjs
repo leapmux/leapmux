@@ -256,10 +256,10 @@ describe('the build steps that write the manifest', () => {
   it.each([
     ['ci.yaml', 'prerelease', 'github.event_name == \'push\' && github.ref == \'refs/heads/main\''],
     ['release.yaml', 'publish-release', 'github.ref == \'refs/heads/main\''],
-  ])('publishes the site from %s after the job %s published a release', (file, publisher, condition) => {
+  ])('publishes the site from %s after %s and the Homebrew tap update succeed', (file, publisher, condition) => {
     const jobs = readYaml(`.github/workflows/${file}`).jobs
     expect(jobs['publish-site']).toEqual({
-      needs: publisher,
+      needs: [publisher, 'homebrew-tap'],
       if: condition,
       uses: './.github/workflows/publish-site.yaml',
       permissions: { contents: 'read' },
