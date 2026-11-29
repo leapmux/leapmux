@@ -121,6 +121,9 @@ describe('fixtureGit', () => {
 
   it('fails for a git command that fails, so the generator stops', () => {
     const directory = newRepository()
-    expect(() => fixtureGit(directory, 'checkout', 'no-such-branch')).toThrow()
+    // Node states the failed command line in the error, in every locale, so the assertion also
+    // sees that the command ran with signing turned off.
+    expect(() => fixtureGit(directory, 'checkout', 'no-such-branch'))
+      .toThrow(/Command failed: git -c commit\.gpgsign=false checkout no-such-branch/)
   })
 })
