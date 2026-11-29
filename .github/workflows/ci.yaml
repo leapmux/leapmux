@@ -781,4 +781,3 @@ jobs:
                 echo "Deleting old pre-release: $tag"
                 gh release delete "$tag" --yes --cleanup-tag
               done
-
