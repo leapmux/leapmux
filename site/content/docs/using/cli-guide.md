@@ -180,7 +180,11 @@ ssh -o ProxyCommand="leapmux tunnel connect %h:%p --worker name:build-box" user@
 ```
 
 {{< callout type="warning" >}}
-`leapmux tunnel forward` listens on the machine that runs it. Inside an agent or terminal tab, that machine is the tab's Worker, the tab's Worker carries the tunnel, and the bind address must be a loopback IP address. A tunnel from a tab ends when its tab closes. The **Workers** section of the sidebar lists it under the Worker that it reaches, where **Stop...** ends it.
+`leapmux tunnel forward` listens on the machine that runs it. Inside an agent or terminal tab, that machine is the tab's Worker.
+
+By default, the CLI opens tunnels through the tab's control socket. The tab's Worker carries those tunnels, and `tunnel forward` must bind to a loopback IP address. Each tunnel ends when its tab closes. The **Workers** section of the sidebar lists it under the Worker that it reaches, where **Stop...** ends it.
+
+Pass `--hub <url>` to open a tunnel through a direct Hub connection. For a remote Hub, the CLI uses the credentials that `leapmux auth login --hub <url>` stores on the machine running the command.
 {{< /callout >}}
 
 ## Direct unary RPC (`leapmux rpc`)
