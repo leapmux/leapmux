@@ -1,6 +1,7 @@
+import type { EchoServer } from './echoServer'
 import { createServer } from 'node:net'
-import { afterEach, describe, expect, it } from 'vitest'
-import { connectionResult, echoThroughPort, pickFreePort, startEchoServer } from './echoServer'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { connectionResult, echoThroughPort, openEchoConnection, pickFreePort, startEchoServer } from './echoServer'
 
 // Each test stops what it started here, also when an assertion failed first.
 const cleanups: Array<() => Promise<void>> = []
@@ -10,7 +11,7 @@ afterEach(async () => {
     await cleanup()
 })
 
-async function startedEchoServer(): Promise<{ port: number, stop: () => Promise<void> }> {
+async function startedEchoServer(): Promise<EchoServer> {
   const echo = await startEchoServer()
   cleanups.push(echo.stop)
   return echo
@@ -43,6 +44,78 @@ describe('startEchoServer', () => {
     await echo.stop()
 
     expect(await connectionResult(echo.port)).toBe('ECONNREFUSED')
+  })
+
+  it('counts a connection while it is open', async () => {
+    const echo = await startedEchoServer()
+    expect(echo.openConnections()).toBe(0)
+
+    const { socket } = await openEchoConnection(echo.port, 'COUNTED')
+    cleanups.push(async () => {
+      socket.destroy()
+    })
+    expect(echo.openConnections()).toBe(1)
+
+    socket.end()
+    await vi.waitFor(() => expect(echo.openConnections()).toBe(0))
+  })
+
+  it('forgets a connection that its client resets', async () => {
+    const echo = await startedEchoServer()
+    const { socket } = await openEchoConnection(echo.port, 'RESET')
+    expect(echo.openConnections()).toBe(1)
+
+    socket.resetAndDestroy()
+
+    await vi.waitFor(() => expect(echo.openConnections()).toBe(0))
+  })
+
+  // `server.close` alone waits for every connection to end.
+  it('stops while a connection is open', async () => {
+    const echo = await startEchoServer()
+    const { socket } = await openEchoConnection(echo.port, 'LEFT_OPEN')
+    const closed = new Promise<void>(resolve => socket.once('close', () => resolve()))
+
+    await echo.stop()
+
+    await closed
+    expect(echo.openConnections()).toBe(0)
+    expect(await connectionResult(echo.port)).toBe('ECONNREFUSED')
+  })
+})
+
+describe('openEchoConnection', () => {
+  it('keeps the connection open after the echo', async () => {
+    const echo = await startedEchoServer()
+
+    const { socket, received } = await openEchoConnection(echo.port, 'HELD_OPEN')
+    cleanups.push(async () => {
+      socket.destroy()
+    })
+
+    expect(received).toContain('HELD_OPEN')
+    expect(echo.openConnections()).toBe(1)
+    // A connection that the helper half-closed still counts as open for a
+    // moment, and then ends without any act of the caller. A second line that
+    // comes back proves that both directions are open.
+    expect(socket.writable).toBe(true)
+    const secondEcho = new Promise<void>((resolve) => {
+      let echoed = ''
+      socket.on('data', (chunk) => {
+        echoed += chunk.toString('utf8')
+        if (echoed.includes('SECOND_LINE'))
+          resolve()
+      })
+    })
+    socket.write('SECOND_LINE\n')
+    await secondEcho
+    expect(echo.openConnections()).toBe(1)
+  })
+
+  it('rejects when nothing listens on the port', async () => {
+    const port = await pickFreePort()
+
+    await expect(openEchoConnection(port, 'NOBODY')).rejects.toMatchObject({ code: 'ECONNREFUSED' })
   })
 })
 

@@ -1,5 +1,5 @@
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentStartupPromptSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { motion } from '~/styles/tokens'
@@ -103,6 +103,44 @@ describe('AgentStartupPromptDialog', () => {
     fireEvent.submit(proceedBtn.closest('form')!)
     expect(onRespond).toHaveBeenCalledTimes(1)
 
+    pending.resolve()
+    await flush()
+  })
+
+  // The decline is a request to the Worker too. While it runs, the spinner
+  // must turn in the button that the user pressed, and never in Proceed.
+  it('shows the spinner in the cancel button while the decline runs', async () => {
+    const pending = deferred<void>()
+    render(() => (
+      <AgentStartupPromptDialog
+        prompt={samplePrompt({ confirmLabel: 'Allow Keychain', cancelLabel: 'Stop' })}
+        onRespond={() => pending.promise}
+      />
+    ))
+    const spinnerIn = (testId: string) => within(screen.getByTestId(testId)).queryByTestId('confirm-dialog-spinner')
+
+    fireEvent.click(screen.getByTestId('agent-startup-prompt-cancel'))
+
+    expect(spinnerIn('agent-startup-prompt-cancel')).toBeInTheDocument()
+    expect(spinnerIn('agent-startup-prompt-proceed')).not.toBeInTheDocument()
+    pending.resolve()
+    await flush()
+  })
+
+  it('shows the spinner in the proceed button while the answer runs', async () => {
+    const pending = deferred<void>()
+    render(() => (
+      <AgentStartupPromptDialog
+        prompt={samplePrompt()}
+        onRespond={() => pending.promise}
+      />
+    ))
+    const spinnerIn = (testId: string) => within(screen.getByTestId(testId)).queryByTestId('confirm-dialog-spinner')
+
+    fireEvent.click(screen.getByTestId('agent-startup-prompt-proceed'))
+
+    expect(spinnerIn('agent-startup-prompt-proceed')).toBeInTheDocument()
+    expect(spinnerIn('agent-startup-prompt-cancel')).not.toBeInTheDocument()
     pending.resolve()
     await flush()
   })

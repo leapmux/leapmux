@@ -15,7 +15,7 @@ import { test } from './fixtures'
 import { clearSmtpViaAPI, configureCaptureSmtpViaAPI, elevateSessionViaAPI, loginViaAPI, TEST_ADMIN_PASSWORD, waitForEmailEnabled } from './helpers/api'
 import { withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, mintInteractiveOAuthCLI, runCLI, spawnCLILive, startControlEventStream } from './helpers/cli'
-import { connectionResult, echoThroughPort, pickFreePort, startEchoServer } from './helpers/echoServer'
+import { connectionResult, echoThroughPort, openEchoConnection, pickFreePort, startEchoServer } from './helpers/echoServer'
 import { startCaptureSmtpServer } from './helpers/mail'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
 import { stopProcess } from './helpers/process'
@@ -303,18 +303,30 @@ test.describe('control CLI workers, tunnels, events, and rpc', () => {
       expect(await echoThroughPort(localPort, 'TAB_TUNNEL_FORWARD')).toContain('TAB_TUNNEL_FORWARD')
       await expect.poll(() => siblingOutput.since(siblingMark)).toContain('tunnel connection opened')
 
-      // 3. The tunnel ends with its tab: nothing listens on the port any more.
+      // 3. The tunnel ends with its tab. One connection stays open through
+      //    the tunnel while the tab closes. The echo server must then see
+      //    that connection end, which proves that both Workers released the
+      //    path to the target. A refused port alone proves only that the
+      //    command's process ended.
       //    The Worker ends every process of a terminal that closes, a detached
       //    one included, so the command cannot outlive the tab and report the
       //    closed socket here. The CLI's own tests cover that report, against
       //    a real tab socket that closes under a running command.
-      await runCLI(cli, [
-        'tab',
-        'close',
-        terminalId,
-        '--allow-busy',
-      ])
-      await expect.poll(() => connectionResult(localPort)).toBe('ECONNREFUSED')
+      const held = await openEchoConnection(localPort, 'TAB_TUNNEL_HELD')
+      try {
+        await expect.poll(() => echo.openConnections()).toBe(1)
+        await runCLI(cli, [
+          'tab',
+          'close',
+          terminalId,
+          '--allow-busy',
+        ])
+        await expect.poll(() => echo.openConnections()).toBe(0)
+        await expect.poll(() => connectionResult(localPort)).toBe('ECONNREFUSED')
+      }
+      finally {
+        held.socket.destroy()
+      }
 
       // 4. Inside a tab, the listener must bind a loopback address.
       const secondTerminalId = await openTerminal()

@@ -1,7 +1,7 @@
 /// <reference types="vitest/globals" />
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { TabTunnelView } from '~/stores/tabTunnel.store'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -200,6 +200,36 @@ describe('TabTunnelRows', () => {
 
     expect(screen.queryByText('Stop tunnel')).not.toBeInTheDocument()
     expect(onStop).not.toHaveBeenCalled()
+  })
+
+  // The view of the Stop dialog: the Stop button shows a spinner while the
+  // request runs.
+  it('shows a spinner in the stop button while the stop runs', async () => {
+    const pending = deferred<void>()
+    const onStop = vi.fn<(tunnel: TabTunnelView) => Promise<void>>().mockReturnValue(pending.promise)
+    renderRows([first], onStop)
+    const spinner = () => within(screen.getByTestId('confirm-stop-tab-tunnel')).queryByTestId('confirm-dialog-spinner')
+
+    chooseStop(0)
+    expect(spinner()).not.toBeInTheDocument()
+    confirmStop()
+
+    await vi.waitFor(() => expect(spinner()).toBeInTheDocument())
+    expect(screen.getByTestId('confirm-stop-tab-tunnel')).toBeDisabled()
+    pending.resolve()
+    await vi.waitFor(() => expect(screen.queryByText('Stop tunnel')).not.toBeInTheDocument())
+  })
+
+  it('removes the spinner when the stop fails', async () => {
+    const onStop = vi.fn<(tunnel: TabTunnelView) => Promise<void>>().mockRejectedValue(new Error('the worker is offline'))
+    renderRows([first], onStop)
+
+    chooseStop(0)
+    confirmStop()
+
+    await vi.waitFor(() => expect(screen.getByTestId('tab-tunnel-stop-error')).toBeInTheDocument())
+    expect(screen.queryByTestId('confirm-dialog-spinner')).not.toBeInTheDocument()
+    expect(screen.getByTestId('confirm-stop-tab-tunnel')).toBeEnabled()
   })
 
   it('calls its stop function once while a stop runs', async () => {

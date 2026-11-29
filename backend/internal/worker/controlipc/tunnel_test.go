@@ -135,15 +135,18 @@ func (f *tunnelFixture) awaitEmptyList(t *testing.T) {
 	}
 }
 
-// sessionStreamLimit limits the life of a session stream of a test. It is
-// longer than the deadline of every other wait, so a test that stalls fails at
-// the wait that stalled, and not at a session that ended under it.
-const sessionStreamLimit = 30 * time.Second
+// heldStreamLimit limits the life of a stream that a test holds open through
+// its other waits: each session stream, and the stalled connection streams of
+// the flow-control test. It is longer than the deadline of every other wait,
+// so a test that stalls fails at the wait that stalled, and not at a stream
+// that ended under it. A shorter limit lets a held stream end first, which
+// hides the stall that the test exists to find.
+const heldStreamLimit = 30 * time.Second
 
 // startSession opens a session stream. The caller reads its first message.
 func (f *tunnelFixture) startSession(t *testing.T, workerID, addr string, port uint32) (sessionStream, context.CancelFunc, error) {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(context.Background(), sessionStreamLimit)
+	ctx, cancel := context.WithTimeout(context.Background(), heldStreamLimit)
 	t.Cleanup(cancel)
 	stream, err := f.client.OpenTunnelSession(ctx, &leapmuxv1.OpenTunnelSessionRequest{
 		TargetWorkerId: workerID, TargetAddr: addr, TargetPort: port,
@@ -201,20 +204,42 @@ func startConn(t *testing.T, client leapmuxv1connect.ControlIPCServiceClient, fi
 	t.Helper()
 	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
 	t.Cleanup(cancel)
+	return startConnOn(t, ctx, client, first), cancel
+}
+
+// startConnOn is startConn for a stream that lives on ctx.
+func startConnOn(t *testing.T, ctx context.Context, client leapmuxv1connect.ControlIPCServiceClient, first *leapmuxv1.DialTunnelConnRequest) connStream {
+	t.Helper()
 	stream, err := client.DialTunnelConn(ctx)
 	require.NoError(t, err)
 	require.NoError(t, stream.Send(first))
-	return stream, cancel
+	return stream
+}
+
+// requireConnOpened reads the first message of a connection's stream, which
+// must be `opened`.
+func requireConnOpened(t *testing.T, stream connStream) {
+	t.Helper()
+	msg, err := stream.Receive()
+	require.NoError(t, err)
+	require.NotNil(t, msg.GetOpened(), "the first message of a connection is opened, got %v", msg)
 }
 
 // dial opens a connection of sessionID and reads `opened`.
 func (f *tunnelFixture) dial(t *testing.T, sessionID string) (connStream, context.CancelFunc) {
 	t.Helper()
 	stream, cancel := startConn(t, f.client, openFrame(sessionID))
-	msg, err := stream.Receive()
-	require.NoError(t, err)
-	require.NotNil(t, msg.GetOpened(), "the first message of a connection is opened, got %v", msg)
+	requireConnOpened(t, stream)
 	return stream, cancel
+}
+
+// dialOn is dial for a stream that lives on ctx. A test uses it for a stream
+// that must outlive the deadline of its other waits.
+func (f *tunnelFixture) dialOn(t *testing.T, ctx context.Context, sessionID string) connStream {
+	t.Helper()
+	stream := startConnOn(t, ctx, f.client, openFrame(sessionID))
+	requireConnOpened(t, stream)
+	return stream
 }
 
 // dialError opens a connection that the Worker must refuse, and returns the
@@ -569,11 +594,19 @@ func TestDialTunnelConn_StalledTargetsDoNotBlockAnotherConnection(t *testing.T) 
 	f := newTunnelFixture(t)
 	_, id, session := f.openSiblingSession(t)
 
+	// The stalled streams live on a context that outlives every wait of this
+	// test. A stream that ends returns its share of the connection's window.
+	// On the deadline of an ordinary dial, the first stalled streams would end
+	// just before the wait for the writers does, and the writers would then
+	// finish with Go's default windows too: the test could not fail.
+	stalledCtx, cancelStalled := context.WithTimeout(context.Background(), heldStreamLimit)
+	t.Cleanup(cancelStalled)
+
 	const stalled = 40
 	frame := make([]byte, 32<<10)
 	streams := make([]connStream, 0, stalled)
 	for range stalled {
-		stream, _ := f.dial(t, id)
+		stream := f.dialOn(t, stalledCtx, id)
 		// The target of this connection never reads. A pipe has no buffer, so
 		// the Worker blocks in the Write of the first frame, and the stream
 		// then holds the second one.

@@ -1,5 +1,7 @@
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { fireEvent, render, screen, within } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
+import { motion } from '~/styles/tokens'
 import { ConfirmDialog } from './ConfirmDialog'
 
 // jsdom does not implement the native dialog methods.
@@ -330,6 +332,272 @@ describe('ConfirmDialog', () => {
       ))
       const footer = screen.getByTestId('solo-dialog').querySelector('footer')!
       expect(footer.querySelectorAll('button')).toHaveLength(2)
+    })
+  })
+
+  // A caller sets `busy` while the request of an action runs. The action that
+  // the user pressed then shows a spinner, so a button that is only greyed
+  // out does not look like a dialog that stopped responding.
+  describe('busy spinner', () => {
+    const spinnerIn = (testId: string) => within(screen.getByTestId(testId)).queryByTestId('confirm-dialog-spinner')
+
+    it('shows no spinner while the dialog is not busy', () => {
+      render(() => (
+        <ConfirmDialog title="Test" confirmTestId="primary" onConfirm={() => {}} onCancel={() => {}}>
+          <p>Message</p>
+        </ConfirmDialog>
+      ))
+
+      fireEvent.click(screen.getByTestId('primary'))
+
+      expect(screen.queryByTestId('confirm-dialog-spinner')).not.toBeInTheDocument()
+    })
+
+    it('shows a spinner in the primary action while its request runs', () => {
+      const [busy, setBusy] = createSignal(false)
+      render(() => (
+        <ConfirmDialog
+          title="Test"
+          confirmLabel="Save"
+          confirmTestId="primary"
+          cancelTestId="cancel"
+          busy={busy()}
+          onConfirm={() => setBusy(true)}
+          onCancel={() => {}}
+        >
+          <p>Message</p>
+        </ConfirmDialog>
+      ))
+
+      fireEvent.click(screen.getByTestId('primary'))
+
+      expect(spinnerIn('primary')).toBeInTheDocument()
+      expect(spinnerIn('cancel')).not.toBeInTheDocument()
+      // The label stays, so the button keeps its name while the request runs.
+      expect(screen.getByTestId('primary')).toHaveTextContent('Save')
+
+      setBusy(false)
+      expect(screen.queryByTestId('confirm-dialog-spinner')).not.toBeInTheDocument()
+    })
+
+    it('shows a spinner in a danger primary action after the confirming click', () => {
+      const [busy, setBusy] = createSignal(false)
+      render(() => (
+        <ConfirmDialog
+          title="Test"
+          confirmLabel="Stop"
+          confirmTestId="primary"
+          danger
+          busy={busy()}
+          onConfirm={() => setBusy(true)}
+          onCancel={() => {}}
+        >
+          <p>Message</p>
+        </ConfirmDialog>
+      ))
+
+      fireEvent.click(screen.getByTestId('primary'))
+      // The first click only arms the button, so no request runs yet.
+      expect(screen.queryByTestId('confirm-dialog-spinner')).not.toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('primary'))
+
+      expect(spinnerIn('primary')).toBeInTheDocument()
+      expect(screen.getByRole('button', { name: 'Stop' })).toBeDisabled()
+    })
+
+    it('shows the spinner in the secondary action that the user pressed', () => {
+      const [busy, setBusy] = createSignal(false)
+      render(() => (
+        <ConfirmDialog
+          title="Test"
+          confirmTestId="primary"
+          busy={busy()}
+          onConfirm={() => {}}
+          onCancel={() => {}}
+          secondary={{
+            label: 'Close all',
+            testId: 'secondary',
+            onClick: () => setBusy(true),
+          }}
+        >
+          <p>Message</p>
+        </ConfirmDialog>
+      ))
+
+      fireEvent.click(screen.getByTestId('secondary'))
+
+      expect(spinnerIn('secondary')).toBeInTheDocument()
+      expect(spinnerIn('primary')).not.toBeInTheDocument()
+    })
+
+    it('shows the spinner in a danger secondary action after the confirming click', () => {
+      const [busy, setBusy] = createSignal(false)
+      render(() => (
+        <ConfirmDialog
+          title="Test"
+          confirmTestId="primary"
+          busy={busy()}
+          onConfirm={() => {}}
+          onCancel={() => {}}
+          secondary={{
+            label: 'Close all',
+            testId: 'secondary',
+            onClick: () => setBusy(true),
+            danger: true,
+          }}
+        >
+          <p>Message</p>
+        </ConfirmDialog>
+      ))
+
+      fireEvent.click(screen.getByTestId('secondary'))
+      fireEvent.click(screen.getByTestId('secondary'))
+
+      expect(spinnerIn('secondary')).toBeInTheDocument()
+      expect(spinnerIn('primary')).not.toBeInTheDocument()
+    })
+
+    it('moves the spinner to the action that the user pressed last', () => {
+      const [busy, setBusy] = createSignal(false)
+      render(() => (
+        <ConfirmDialog
+          title="Test"
+          confirmTestId="primary"
+          busy={busy()}
+          onConfirm={() => setBusy(true)}
+          onCancel={() => {}}
+          secondary={{
+            label: 'Close all',
+            testId: 'secondary',
+            onClick: () => setBusy(true),
+          }}
+        >
+          <p>Message</p>
+        </ConfirmDialog>
+      ))
+
+      fireEvent.click(screen.getByTestId('secondary'))
+      expect(spinnerIn('secondary')).toBeInTheDocument()
+      // The request of the secondary action failed, and the user then takes
+      // the primary one.
+      setBusy(false)
+      fireEvent.click(screen.getByTestId('primary'))
+
+      expect(spinnerIn('primary')).toBeInTheDocument()
+      expect(spinnerIn('secondary')).not.toBeInTheDocument()
+    })
+
+    // Enter submits the form, which is a press of the primary action as well.
+    it('moves the spinner to the primary action that Enter submits', () => {
+      const [busy, setBusy] = createSignal(false)
+      render(() => (
+        <ConfirmDialog
+          title="Test"
+          confirmTestId="primary"
+          busy={busy()}
+          onConfirm={() => setBusy(true)}
+          onCancel={() => {}}
+          secondary={{
+            label: 'Close all',
+            testId: 'secondary',
+            onClick: () => setBusy(true),
+          }}
+        >
+          <p>Message</p>
+        </ConfirmDialog>
+      ))
+
+      fireEvent.click(screen.getByTestId('secondary'))
+      setBusy(false)
+      fireEvent.submit(screen.getByTestId('primary').closest('form')!)
+
+      expect(spinnerIn('primary')).toBeInTheDocument()
+      expect(spinnerIn('secondary')).not.toBeInTheDocument()
+    })
+
+    // A caller's onCancel can start a request too, as the agent startup
+    // prompt does for its decline. The spinner must then turn in Cancel, and
+    // never in the primary action that the user did not press.
+    it('shows the spinner in the cancel action when its request runs', () => {
+      const [busy, setBusy] = createSignal(false)
+      render(() => (
+        <ConfirmDialog
+          title="Test"
+          confirmTestId="primary"
+          cancelTestId="cancel"
+          busy={busy()}
+          onConfirm={() => {}}
+          onCancel={() => {
+            setBusy(true)
+          }}
+        >
+          <p>Message</p>
+        </ConfirmDialog>
+      ))
+
+      fireEvent.click(screen.getByTestId('cancel'))
+
+      expect(spinnerIn('cancel')).toBeInTheDocument()
+      expect(spinnerIn('primary')).not.toBeInTheDocument()
+      expect(screen.getByTestId('cancel')).toHaveTextContent('Cancel')
+    })
+
+    // Escape, the close button and a backdrop click reach onCancel through
+    // the dialog's own close path. They count as a press of Cancel.
+    it('shows the spinner in the cancel action after a dismiss starts a request', () => {
+      vi.useFakeTimers()
+      try {
+        const [busy, setBusy] = createSignal(false)
+        render(() => (
+          <ConfirmDialog
+            title="Test"
+            data-testid="dialog"
+            confirmTestId="primary"
+            cancelTestId="cancel"
+            busy={busy()}
+            onConfirm={() => {}}
+            onCancel={() => {
+              setBusy(true)
+              return new Promise<boolean>(() => {})
+            }}
+          >
+            <p>Message</p>
+          </ConfirmDialog>
+        ))
+
+        fireEvent(screen.getByTestId('dialog'), new Event('cancel', { cancelable: true }))
+        vi.advanceTimersByTime(motion.fast)
+
+        expect(spinnerIn('cancel')).toBeInTheDocument()
+        expect(spinnerIn('primary')).not.toBeInTheDocument()
+      }
+      finally {
+        vi.useRealTimers()
+      }
+    })
+
+    // No press precedes the busy state here, as in a dialog that a caller
+    // opens while its request already runs.
+    it('shows the spinner in the primary action of a dialog that opens busy', () => {
+      render(() => (
+        <ConfirmDialog
+          title="Test"
+          confirmTestId="primary"
+          busy
+          onConfirm={() => {}}
+          onCancel={() => {}}
+          secondary={{
+            label: 'Close all',
+            testId: 'secondary',
+            onClick: () => {},
+          }}
+        >
+          <p>Message</p>
+        </ConfirmDialog>
+      ))
+
+      expect(spinnerIn('primary')).toBeInTheDocument()
+      expect(spinnerIn('secondary')).not.toBeInTheDocument()
     })
   })
 })

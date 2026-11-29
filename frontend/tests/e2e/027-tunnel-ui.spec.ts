@@ -445,9 +445,22 @@ test.describe('Tab tunnel UI', () => {
       ])
       const workersSection = sidebarSectionHeader(page, 'workers')
       await expandSidebarSection(workersSection)
-      const row = workersSection.locator('[data-testid="tab-tunnel-row"]:visible').first()
+      // The rows of one Worker are in the element that follows its own row.
+      // The tunnel reaches the suite's Worker, so its row must be there, and
+      // under no other Worker of the section.
+      const suiteWorkerRow = workersSection
+        .locator('[data-testid="worker-row"]:visible')
+        .filter({
+          has: page.getByTestId('worker-name').filter({ hasText: 'Local' }),
+        })
+        .first()
+      const tunnelsOfSuiteWorker = suiteWorkerRow
+        .locator('xpath=following-sibling::*[1]')
+        .locator('[data-testid="tab-tunnel-row"]:visible')
+      const row = tunnelsOfSuiteWorker.first()
       await expect(row).toContainText('Tunnel host')
       await expect(row).toContainText(`127.0.0.1:${echo.port}`)
+      await expect(tunnelsOfSuiteWorker).toHaveCount(1)
       await expect(workersSection.locator('[data-testid="tab-tunnel-row"]:visible')).toHaveCount(1)
 
       // 2. The tunnel carries bytes.

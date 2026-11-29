@@ -579,19 +579,36 @@ func TestTunnelForward_InsideATab(t *testing.T) {
 	h.awaitNoSession(t)
 }
 
+// The command must refuse the bind address before it opens a session. The
+// target is a sibling Worker, because only that double records an open: a
+// session to the tab's own Worker calls no double until its first dial, so a
+// refusal that came after the open would leave no trace there.
 func TestTunnelForward_InsideATabRefusesANonLoopbackBind(t *testing.T) {
-	h := startTabTunnels(t, &recordingHub{})
-	useOwnWorker(t)
+	siblingID := fullTestID("worker-B")
+	h := startTabTunnels(t, &recordingHub{workers: workerRows(siblingID)})
 
 	for _, bind := range []string{"0.0.0.0", "192.168.1.5", "localhost"} {
-		f := runControl(t, "tunnel", "forward", bind+":0:127.0.0.1:22").requireFailure(t, cli.CodeUsage)
+		f := runControl(t, "tunnel", "forward", bind+":0:127.0.0.1:22", "--worker", siblingID).requireFailure(t, cli.CodeUsage)
 		assert.Contains(t, f.Message, "loopback address only", "bind %s", bind)
 		assert.Contains(t, strings.Join(f.Hints, "\n"), "127.0.0.1", "bind %s", bind)
 	}
 
-	assert.Empty(t, h.local.Dials(), "a refused bind address must open no session")
-	assert.Empty(t, h.sibling.Opens())
+	assert.Empty(t, h.sibling.Opens(), "a refused bind address must open no session")
+	assert.Empty(t, h.local.Dials())
 	assert.Empty(t, h.ipc.TabTunnels.Sessions(tabTunnelUser))
+}
+
+// The rule holds for the tab's own Worker too, which is the target of a
+// command with no --worker flag. No double records the open of a session to
+// that Worker, so this test checks the refusal alone.
+func TestTunnelForward_InsideATabRefusesANonLoopbackBindToItsOwnWorker(t *testing.T) {
+	startTabTunnels(t, &recordingHub{})
+	useOwnWorker(t)
+
+	f := runControl(t, "tunnel", "forward", "0.0.0.0:0:127.0.0.1:22").requireFailure(t, cli.CodeUsage)
+
+	assert.Contains(t, f.Message, "loopback address only")
+	assert.Contains(t, strings.Join(f.Hints, "\n"), "127.0.0.1")
 }
 
 func TestRequireTabBindAddr(t *testing.T) {
