@@ -75,6 +75,14 @@ const controlCLIVariable = controlenv.CLIVariable
 // and an interactive bash or ksh reports the failure. So the step tries the
 // assignment in a subshell first, and leaves a readonly PATH alone.
 //
+// The redirection to /dev/null applies to a group around the subshell, so the
+// shell applies it before it forks. The child applies a redirection of the
+// subshell alone, after the fork, so the redirection misses what the child
+// prints before it. bash 3.2, which is /bin/sh and /bin/bash on macOS, keeps
+// job control on in an interactive shell without a terminal, and it prints
+// "child setpgid (...): Operation not permitted" there now and then (see
+// TestWrapControlCLIStepDiscardsWhatItsForkPrints).
+//
 // Every temporary variable goes before the program starts, so a profile that
 // runs `set -a` exports none of them.
 //
@@ -89,7 +97,7 @@ set:/*)
 	case "$__lm_cli_dir" in
 	*:*) ;;
 	*)
-		if (PATH="$PATH") 2>/dev/null; then
+		if { (PATH="$PATH"); } 2>/dev/null; then
 			__lm_cli_path=":$PATH:"
 			while ` + prefix + `:; do
 				case "$__lm_cli_path" in

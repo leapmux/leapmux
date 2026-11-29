@@ -4,11 +4,16 @@ package launch
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -387,6 +392,84 @@ func TestWrapLeavesAReadonlyPathAlone(t *testing.T) {
 			assert.Equal(t, without.stderr, with.stderr)
 		})
 	}
+}
+
+// An interactive shell with job control on puts each child that it forks into
+// a process group of its own, and the child calls setpgid for itself too. bash
+// 3.2, which is /bin/sh and /bin/bash on macOS, keeps job control on without a
+// terminal, and that call of the child fails there now and then with EPERM.
+// bash then prints "child setpgid (...): Operation not permitted" before the
+// child applies the redirections of its command, so a redirection of the
+// subshell alone does not discard it. The step forks one subshell to test
+// whether PATH is readonly, and the step must print nothing, whatever that
+// fork prints.
+//
+// One fork rarely meets the race, so each shell runs the step many times, and
+// many shells run at once. A probe that redirects the subshell alone prints
+// the error in about one shell of ten. A shell that turns job control off
+// without a terminal, as bash 5.3, dash and zsh do, puts no child into a group
+// of its own, so the test skips it.
+func TestWrapControlCLIStepDiscardsWhatItsForkPrints(t *testing.T) {
+	t.Parallel()
+	const shells, stepsPerShell = 100, 50
+	for _, name := range []string{"sh", "bash", "ash", "dash", "ksh", "zsh"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			shell := requireProfileShell(t, name, name)
+			fixture := newControlCLIFixture(t)
+			home := t.TempDir()
+			env := append(homeEnv(home), "PATH=/usr/bin:/bin")
+			ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+			defer cancel()
+
+			mode, _, err := runLoginShell(ctx, shell, "case $- in *m*) printf on;; *) printf off;; esac", home, env)
+			require.NoError(t, err)
+			if mode != "on" {
+				t.Skipf("%s turns job control off without a terminal, so it puts no child into a group of its own", shell)
+			}
+
+			script := fmt.Sprintf("__lm_test_step=0\nwhile [ \"$__lm_test_step\" -lt %d ]; do\n%s__lm_test_step=$((__lm_test_step + 1))\ndone\n",
+				stepsPerShell, posixReprependControlCLI(posixBuiltinPrefix(name)))
+			// Without the variable, the step forks nothing.
+			_, baseline, err := runLoginShell(ctx, shell, script, home, env)
+			require.NoError(t, err)
+
+			withCLI := append(slices.Clone(env), controlenv.CLIVariable+"="+fixture.cli)
+			stderrs := make([]string, shells)
+			errs := make([]error, shells)
+			slots := make(chan struct{}, runtime.NumCPU())
+			var wg sync.WaitGroup
+			for index := range shells {
+				wg.Go(func() {
+					slots <- struct{}{}
+					defer func() { <-slots }()
+					_, stderrs[index], errs[index] = runLoginShell(ctx, shell, script, home, withCLI)
+				})
+			}
+			wg.Wait()
+
+			require.NoError(t, errors.Join(errs...))
+			for index, stderr := range stderrs {
+				assert.Equal(t, baseline, stderr, "shell %d of %d", index+1, shells)
+			}
+		})
+	}
+}
+
+// runLoginShell runs script in a login shell, as Wrap starts one, and returns
+// what the shell prints on stdout and on stderr. It reports a failure as an
+// error, so a goroutine can call it.
+func runLoginShell(ctx context.Context, shell, script, dir string, env []string) (string, string, error) {
+	cmd, err := newShellCommand(ctx, shell, true, script, dir, env)
+	if err != nil {
+		return "", "", err
+	}
+	var stdout, stderr strings.Builder
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		return stdout.String(), stderr.String(), fmt.Errorf("%s exited: %w: stderr %q", shell, err, stderr.String())
+	}
+	return stdout.String(), stderr.String(), nil
 }
 
 // xonsh reads rc.xsh also for `-c` without the login flags, where sh reads no
