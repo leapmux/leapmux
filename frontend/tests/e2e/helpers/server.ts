@@ -78,10 +78,15 @@ export function getGlobalState(): E2EGlobalState {
 // Server utilities
 // ──────────────────────────────────────────────
 
-export function findFreePort(): Promise<number> {
+/**
+ * Find a TCP port that is free on `host`, or on every interface when `host` is
+ * absent. A listener that binds 127.0.0.1 passes '127.0.0.1'. A server that
+ * binds every interface passes nothing.
+ */
+export function findFreePort(host?: string): Promise<number> {
   return new Promise((resolve, reject) => {
     const server = createServer()
-    server.listen(0, () => {
+    server.listen({ port: 0, host }, () => {
       const { port } = server.address() as AddressInfo
       server.close(() => resolve(port))
     })

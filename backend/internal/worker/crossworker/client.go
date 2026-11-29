@@ -3,7 +3,6 @@ package crossworker
 import (
 	"context"
 	"errors"
-	"fmt"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -36,6 +35,10 @@ const channelOpenTimeout = tunnel.DefaultChannelOpenTimeout
 // and caches the result.
 type DelegationProvider interface {
 	GetBearer(ctx context.Context, userID userid.UserID) (string, error)
+	// DropBearer forgets and revokes the cached token of userID when that
+	// token is still bearer, so the next GetBearer mints a new one. The Client
+	// calls it when the Hub refused bearer.
+	DropBearer(ctx context.Context, userID userid.UserID, bearer string) error
 }
 
 // Client maintains a pool of E2EE channels keyed by (target_worker, user) so
@@ -76,6 +79,11 @@ type channelOpen struct {
 	done chan struct{}
 	ch   *tunnel.Channel
 	err  error
+	// joiners counts the callers that found this open in flight and waited on
+	// it instead of starting their own. Client.mu guards it. Only a test reads
+	// it: the test waits until every concurrent caller joined before it lets
+	// the open finish, so that no caller arrives after the open ended.
+	joiners int
 }
 
 // New returns a ready-to-use Client.
@@ -128,7 +136,9 @@ func (c *Client) channelFor(ctx context.Context, targetWorkerID string, userID u
 	// one caller's), so a caller cancelling only unblocks that caller -- the
 	// shared open, and every other waiter, keeps going.
 	open, inFlight := c.inflight[key]
-	if !inFlight {
+	if inFlight {
+		open.joiners++
+	} else {
 		open = &channelOpen{done: make(chan struct{})}
 		c.inflight[key] = open
 		go c.runChannelOpen(open, key, targetWorkerID, userID)
@@ -218,7 +228,9 @@ func (c *Client) runChannelOpen(open *channelOpen, key clientKey, targetWorkerID
 }
 
 // openChannel mints a delegation token and opens a fresh E2EE channel, bounded
-// by channelOpenTimeout so a stalled hub cannot wedge the shared open.
+// by channelOpenTimeout so a stalled hub cannot wedge the shared open. A token
+// that the Hub refuses is dropped, and the open runs once more with a new one
+// (see WithBearer).
 //
 // parent decides what else can abort it: the pooled path passes the
 // Client's lifetime, because that open is shared and no single waiter may
@@ -228,10 +240,14 @@ func (c *Client) openChannel(parent context.Context, targetWorkerID string, user
 	openCtx, cancel := context.WithTimeout(parent, channelOpenTimeout)
 	defer cancel()
 
-	bearer, err := c.Delegation.GetBearer(openCtx, userID)
-	if err != nil {
-		return nil, fmt.Errorf("delegation token: %w", err)
-	}
+	return WithBearer(openCtx, c.Delegation, userID, func(bearer string) (*tunnel.Channel, error) {
+		return c.openChannelWith(openCtx, targetWorkerID, userID, bearer)
+	})
+}
+
+// openChannelWith opens a fresh E2EE channel to targetWorkerID that
+// authenticates with bearer.
+func (c *Client) openChannelWith(openCtx context.Context, targetWorkerID string, userID userid.UserID, bearer string) (*tunnel.Channel, error) {
 	var pinStore tunnel.KeyPinStore
 	if c.Pins != nil {
 		pinStore = c.Pins

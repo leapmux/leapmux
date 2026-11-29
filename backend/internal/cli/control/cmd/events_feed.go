@@ -133,7 +133,7 @@ func (p *sharedWorkerChannels) acquire(ctx context.Context, workerID string) (*t
 				p.mu.Unlock()
 				return nil, nil, ctx.Err()
 			}
-			wrapped := &codedRPCError{Code: "channel_open_failed", Cause: err}
+			wrapped := &codedRPCError{Code: stageChannelOpenFailed, Cause: err}
 			entry.openErr = wrapped
 			close(entry.opening)
 			entry.opening = nil

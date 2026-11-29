@@ -19,6 +19,11 @@
 //
 //   - UnaryClient and StreamClient carry request/response calls and Connect
 //     server streams. Both work over HTTP/1.1, so both accept the fallback.
+//   - StreamClient also carries a Connect bidirectional stream, such as
+//     DialTunnelConn on a worker's control-IPC socket, but only while the
+//     endpoint speaks HTTP/2. Connect refuses a bidirectional stream over
+//     HTTP/1.x, so after the fallback such a stream fails. A worker's
+//     control-IPC socket speaks h2c, so a bidirectional stream works there.
 //   - WebSocketClient carries an upgrade. A WebSocket cannot ride HTTP/2:
 //     coder/websocket needs http.Hijacker, which the HTTP/2 ResponseWriter
 //     does not implement. This lane is HTTP/1.1 always.

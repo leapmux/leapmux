@@ -276,7 +276,7 @@ func (p *persistentWorkerChannel) call(ctx context.Context, method string, in, o
 
 func isChannelTransportError(err error) bool {
 	var coded *codedRPCError
-	return errors.As(err, &coded) && coded.Code == "rpc_failed"
+	return errors.As(err, &coded) && coded.Code == stageRPCFailed
 }
 
 // channelReplyReader reads the queue and the transcript of agentID over a

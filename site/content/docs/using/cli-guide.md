@@ -168,8 +168,8 @@ The Worker prepends its linked `leapmux`/`lmx` directory onto `PATH`, and newer 
 Each Worker dials out to your Hub over WebSocket and establishes end-to-end encrypted channels; the CLI and browser verify each Worker's identity using trust-on-first-use (TOFU) key pinning.
 
 - **Managing CLI key pins:** Use `leapmux worker pins list`, `get <worker>`, and `remove <worker>` (stored alongside your Hub credentials). A key mismatch aborts the connection immediately; verify the presented fingerprint against the Worker's startup log over an independent channel before removing a pin.
-- **Desktop app tunnels:** In **LeapMux Desktop**, right-click any online Worker you own in the left sidebar and choose **Add tunnel...** (or **Delete all tunnels...**) to open a loopback **port-forward** (maps a local loopback port to a target host/port reachable from the Worker) or a local **SOCKS5** proxy (default `127.0.0.1:1080`, dialing destinations through the Worker). Desktop tunnels share the browser's trusted Worker key pin and stop immediately if the key changes.
-- **CLI tunnels:** Forward TCP ports or pipe stdio directly over a Worker's encrypted channel from outside LeapMux:
+- **Desktop app tunnels:** In **LeapMux Desktop**, right-click any online Worker you own in the left sidebar and choose **Add tunnel...** (or **Delete all desktop tunnels...**) to open a loopback **port-forward** (maps a local loopback port to a target host/port reachable from the Worker) or a local **SOCKS5** proxy (default `127.0.0.1:1080`, dialing destinations through the Worker). Desktop tunnels share the browser's trusted Worker key pin and stop immediately if the key changes.
+- **CLI tunnels:** Forward TCP ports or pipe stdio directly over a Worker's encrypted channel:
 
 ```bash
 # Forward local port 5432 to Postgres on a remote Worker
@@ -180,7 +180,7 @@ ssh -o ProxyCommand="leapmux tunnel connect %h:%p --worker name:build-box" user@
 ```
 
 {{< callout type="warning" >}}
-`leapmux tunnel` commands require a direct Hub connection and **must run outside a LeapMux tab** — running them inside an agent or terminal tab's local IPC socket fails with `usage`.
+`leapmux tunnel forward` listens on the machine that runs it. Inside an agent or terminal tab, that machine is the tab's Worker, the tab's Worker carries the tunnel, and the bind address must be a loopback IP address. A tunnel from a tab ends when its tab closes. The **Workers** section of the sidebar lists it under the Worker that it reaches, where **Stop...** ends it.
 {{< /callout >}}
 
 ## Direct unary RPC (`leapmux rpc`)

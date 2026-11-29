@@ -8,8 +8,10 @@ import (
 	"github.com/stretchr/testify/require"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
@@ -245,6 +247,95 @@ func TestGuardedTrackedHelpersTrackInFlightDispatches(t *testing.T) {
 
 			close(release)
 			<-waitReturned
+		})
+	}
+}
+
+// TestAccessRefusal pins the one access check that every registered handler and
+// Service.DialLocalTunnel share: the scope under every gate, then the owner
+// under guardOwnerOnly only.
+func TestAccessRefusal(t *testing.T) {
+	t.Parallel()
+
+	svc := &Service{}
+	svc.SetRegisteredBy(userid.MustNew("user-1"))
+	const scope = leapmuxv1.Scope_SCOPE_FILE_READ
+	// The other grant holds a grantable scope, so a refusal shows that the check
+	// asks for this scope and not for any scope at all.
+	granted := authscope.MustNew(scope)
+	otherGrant := authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ)
+	scopeDenial := &channelwire.RPCError{Code: codePermissionDenied, Message: authscope.NotGrantedDenial(scope)}
+	ownerDenial := &channelwire.RPCError{Code: codePermissionDenied, Message: workerOwnerDenial}
+
+	for _, tc := range []struct {
+		name   string
+		user   string
+		grant  authscope.ScopeSet
+		gate   methodGate
+		expect *channelwire.RPCError
+	}{
+		{"admits the owner with the scope under guardOwnerOnly", "user-1", granted, guardOwnerOnly, nil},
+		{"refuses the owner without the scope under guardOwnerOnly", "user-1", otherGrant, guardOwnerOnly, scopeDenial},
+		{"refuses the owner without the scope under gateNone", "user-1", otherGrant, gateNone, scopeDenial},
+		{"refuses a non-owner without the scope under gateNone", "user-2", otherGrant, gateNone, scopeDenial},
+		{"refuses a non-owner with the scope under guardOwnerOnly", "user-2", granted, guardOwnerOnly, ownerDenial},
+		{"admits a non-owner with the scope under gateNone", "user-2", granted, gateNone, nil},
+		{"states the scope before the owner for a non-owner without the scope", "user-2", otherGrant, guardOwnerOnly, scopeDenial},
+		{"refuses an empty grant before it checks the owner", "user-2", authscope.ScopeSet{}, guardOwnerOnly, scopeDenial},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			caller := channel.NewCaller(userid.MustNew(tc.user), tc.grant)
+			assert.Equal(t, tc.expect, accessRefusal(svc, caller, scope, tc.gate))
+		})
+	}
+}
+
+// TestWithAccessCheck pins the wrapper that register applies: a refused call
+// answers the refusal of accessRefusal and never reaches the handler, and an
+// admitted call reaches the handler and answers nothing itself.
+func TestWithAccessCheck(t *testing.T) {
+	t.Parallel()
+
+	svc := &Service{}
+	svc.SetRegisteredBy(userid.MustNew("user-1"))
+	const scope = leapmuxv1.Scope_SCOPE_FILE_READ
+
+	for _, tc := range []struct {
+		name    string
+		caller  channel.Caller
+		refusal *testError
+	}{
+		{"admits the owner with the scope", channel.NewCaller(userid.MustNew("user-1"), authscope.MustNew(scope)), nil},
+		{
+			"answers the scope refusal for a grant without the scope",
+			channel.NewCaller(userid.MustNew("user-1"), authscope.MustNew(leapmuxv1.Scope_SCOPE_WORKER_READ)),
+			&testError{code: codePermissionDenied, message: authscope.NotGrantedDenial(scope)},
+		},
+		{
+			"answers the owner refusal for a non-owner",
+			channel.NewCaller(userid.MustNew("user-2"), authscope.MustNew(scope)),
+			&testError{code: codePermissionDenied, message: workerOwnerDenial},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			reached := false
+			handler := withAccessCheck(svc, scope, guardOwnerOnly,
+				func(context.Context, channel.Caller, *leapmuxv1.InnerRpcRequest, channel.ResponseWriter) {
+					reached = true
+				})
+			w := newTestWriter()
+			handler(context.Background(), tc.caller, &leapmuxv1.InnerRpcRequest{}, w)
+			if tc.refusal == nil {
+				assert.True(t, reached, "an admitted call must reach the handler")
+				assert.Empty(t, w.errors, "the check answers nothing for an admitted call")
+				return
+			}
+			assert.False(t, reached, "a refused call must never reach the handler")
+			require.Len(t, w.errors, 1, "the refusal is reported to the caller once")
+			assert.Equal(t, tc.refusal.code, w.errors[0].code)
+			assert.Equal(t, tc.refusal.message, w.errors[0].message)
 		})
 	}
 }

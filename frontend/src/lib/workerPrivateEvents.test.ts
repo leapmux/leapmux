@@ -4,6 +4,7 @@ import { create } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TabStatusTone, WorkerPrivateEventSchema, WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
+import { captureLoggerOutput } from '~/test-support/loggerCapture'
 import { STREAM_HEALTHY_AFTER_MS } from './retry'
 
 // Mock the E2EE channel transport so we can drive connect / message / error
@@ -395,6 +396,120 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
       ],
     ])
     stop()
+  })
+
+  it('forwards a tab tunnel list', async () => {
+    const onTabTunnelsChanged = vi.fn()
+    const stop = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onTabRenamed: () => {},
+      onTabTunnelsChanged,
+    })
+    await tick(0)
+
+    streams[0]!.emitMessage(event({
+      case: 'tabTunnelsChanged',
+      value: {
+        sessions: [
+          {
+            sessionId: 's1',
+            tabId: 'a1',
+            tabType: TabType.AGENT,
+            targetWorkerId: 'w2',
+            targetAddr: '10.0.0.5',
+            targetPort: 5432,
+          },
+          {
+            sessionId: 's2',
+            tabId: '',
+            tabType: TabType.TERMINAL,
+            targetWorkerId: 'w',
+            targetAddr: 'localhost',
+            targetPort: 8080,
+          },
+        ],
+      },
+    }))
+
+    expect(onTabTunnelsChanged).toHaveBeenCalledExactlyOnceWith([
+      {
+        sessionId: 's1',
+        tabId: 'a1',
+        tabType: TabType.AGENT,
+        targetWorkerId: 'w2',
+        targetAddr: '10.0.0.5',
+        targetPort: 5432,
+      },
+      {
+        sessionId: 's2',
+        tabId: '',
+        tabType: TabType.TERMINAL,
+        targetWorkerId: 'w',
+        targetAddr: 'localhost',
+        targetPort: 8080,
+      },
+    ])
+    stop()
+  })
+
+  it('forwards an empty tab tunnel list', async () => {
+    const onTabTunnelsChanged = vi.fn()
+    const stop = openWorkerPrivateEventStream({
+      workerId: 'w',
+      onTabRenamed: () => {},
+      onTabTunnelsChanged,
+    })
+    await tick(0)
+
+    streams[0]!.emitMessage(event({ case: 'tabTunnelsChanged', value: {} }))
+
+    // The last session ended: the caller must learn that, and drop its rows.
+    expect(onTabTunnelsChanged).toHaveBeenCalledExactlyOnceWith([])
+    stop()
+  })
+
+  it('ignores a tab tunnel list without a callback', async () => {
+    const capture = captureLoggerOutput()
+    try {
+      const onTabRevealCommand = vi.fn()
+      const stop = openWorkerPrivateEventStream({
+        workerId: 'w',
+        onTabRenamed: () => {},
+        onTabRevealCommand,
+      })
+      await tick(0)
+
+      expect(() => streams[0]!.emitMessage(event({
+        case: 'tabTunnelsChanged',
+        value: {
+          sessions: [
+            {
+              sessionId: 's1',
+              targetWorkerId: 'w2',
+              targetAddr: '10.0.0.5',
+              targetPort: 5432,
+            },
+          ],
+        },
+      }))).not.toThrow()
+
+      // The stream catches a throw from a callback and only logs a warning, so
+      // a call of the absent callback would not surface as a throw. No warning
+      // is the proof that nothing was called.
+      expect(capture.messages('warn', 'workerPrivateEvents')).toEqual([])
+
+      // The stream stays open: the next event arrives on the same stream.
+      streams[0]!.emitMessage(event({
+        case: 'tabRevealCommand',
+        value: { tabId: 'a1' },
+      }))
+      expect(onTabRevealCommand).toHaveBeenCalledOnce()
+      expect(stream).toHaveBeenCalledOnce()
+      stop()
+    }
+    finally {
+      capture.restore()
+    }
   })
 
   // The bootstrap of each new stream replays every status that is set, so the

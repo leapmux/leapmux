@@ -3,11 +3,13 @@ package service
 import (
 	"context"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/authscope"
 	"github.com/leapmux/leapmux/internal/rpcaccess"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -18,7 +20,8 @@ import (
 // gate fails TestEveryRegisteredMethodIsClassified; a duplicate
 // registration panics in registrar.register. The gate is a property of
 // WHERE the handler is registered rather than a line each author must
-// remember.
+// remember. register passes the recorded gate to accessRefusal, which enforces
+// it, so the gate that a test reads is the gate that a call meets.
 //
 // There are only two values, and that is the point. A Worker serves exactly
 // one user and stores no workspace id, so there is no sub-owner axis left to
@@ -39,11 +42,12 @@ const (
 // registration cannot state a scope or a reply shape that disagrees with the
 // declaration.
 //
-// The scope check is NOT a wrap inside the owner gate, and the distinction is
-// load-bearing. `gateNone` exists (Ping), so a check that lived inside the
-// owner gate would be skippable by choosing registerUnguarded -- which is
-// precisely how a method ends up unenforced by accident. register() applies the
-// scope to every registration, including an unguarded one.
+// The scope check does NOT depend on the gate, and the distinction is
+// load-bearing. `gateNone` exists (Ping), so a scope check that only the owner
+// gate applied would be skippable by choosing registerUnguarded -- which is
+// precisely how a method ends up unenforced by accident. accessRefusal checks
+// the scope under every gate, and register() applies accessRefusal to every
+// registration, including an unguarded one.
 //
 // A method the proto does not declare, declares on a non-WORKER service, or
 // declares without a grantable scope PANICS at registration, matching the
@@ -117,7 +121,7 @@ func (r registrar) declared(procedure string) declaration {
 	return declaration{scope: req.Scope, streaming: m.ServerStreaming}
 }
 
-// register records a method's gate, applies its scope check, and wires it into
+// register records a method's gate, applies its access check, and wires it into
 // the dispatcher with the reply shape the proto declares.
 func (r registrar) register(procedure string, gate methodGate, mode dispatchMode, handler channel.HandlerFunc) {
 	// The dispatcher panics on a duplicate too; checking here first keeps the
@@ -131,32 +135,70 @@ func (r registrar) register(procedure string, gate methodGate, mode dispatchMode
 	r.d.Handle(procedure, channel.Registration{
 		Tracked:   mode == dispatchTracked,
 		Streaming: decl.streaming,
-	}, scopeGuard(decl.scope, handler))
+	}, withAccessCheck(r.svc, decl.scope, gate, handler))
 }
 
-// scopeGuard wraps a handler with its scope check.
+// accessRefusal is the access check of a worker method that requires scope and
+// registers under gate. It returns the refusal for caller, or nil when the
+// method admits caller.
 //
-// It runs BEFORE the owner gate, and the order is the same rule the Hub's
-// interceptor follows: an app is refused for its own grant rather than told
-// whether the caller happens to be the worker's registrant.
-func scopeGuard(scope leapmuxv1.Scope, handler channel.HandlerFunc) channel.HandlerFunc {
+// It is the one access check of this package. register applies it to every
+// registered handler through withAccessCheck, and a caller that reaches the
+// worker without a channel calls it directly (Service.DialLocalTunnel), so a
+// check added here reaches both paths.
+//
+// It checks the scope BEFORE the owner, and the order is the same rule the
+// Hub's interceptor follows: an app is refused for its own grant rather than
+// told whether the caller happens to be the worker's registrant.
+func accessRefusal(svc *Service, caller channel.Caller, scope leapmuxv1.Scope, gate methodGate) *channelwire.RPCError {
+	if refusal := scopeRefusal(caller, scope); refusal != nil {
+		return refusal
+	}
+	switch gate {
+	case guardOwnerOnly:
+		if !callerIsWorkerOwner(svc, caller.UserID) {
+			return &channelwire.RPCError{Code: int32(codes.PermissionDenied), Message: workerOwnerDenial}
+		}
+	case gateNone:
+		// Ping: a liveness probe that does no work, so any caller with the
+		// scope may call it.
+	}
+	return nil
+}
+
+// withAccessCheck wraps a handler with accessRefusal. A refused call never
+// reaches the handler, and the dispatcher answers the refusal in the reply
+// shape the method declares.
+func withAccessCheck(svc *Service, scope leapmuxv1.Scope, gate methodGate, handler channel.HandlerFunc) channel.HandlerFunc {
 	return func(ctx context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
-		if refuseUngranted(sender, caller, scope) {
+		if refusal := accessRefusal(svc, caller, scope, gate); refusal != nil {
+			_ = sender.SendError(refusal.Code, refusal.Message)
 			return
 		}
 		handler(ctx, caller, req, sender)
 	}
 }
 
-// refuseUngranted answers PermissionDenied unless the caller's grant holds
-// scope, and reports whether it answered. The denial states the scope in the
-// words authscope.NotGrantedDenial gives, so the method-level check and a
-// handler's own check (requireCloseScopes) read the same.
-func refuseUngranted(sender channel.ResponseWriter, caller channel.Caller, scope leapmuxv1.Scope) bool {
+// scopeRefusal returns the PermissionDenied refusal for a caller whose grant
+// does not hold scope, or nil when the grant holds it. The message states the
+// scope in the words authscope.NotGrantedDenial gives.
+func scopeRefusal(caller channel.Caller, scope leapmuxv1.Scope) *channelwire.RPCError {
 	if caller.Allows(scope) {
+		return nil
+	}
+	return &channelwire.RPCError{Code: int32(codes.PermissionDenied), Message: authscope.NotGrantedDenial(scope)}
+}
+
+// refuseUngranted answers PermissionDenied unless the caller's grant holds
+// scope, and reports whether it answered. It answers with scopeRefusal, so the
+// method-level check and a handler's own check (requireCloseScopes) read the
+// same.
+func refuseUngranted(sender channel.ResponseWriter, caller channel.Caller, scope leapmuxv1.Scope) bool {
+	refusal := scopeRefusal(caller, scope)
+	if refusal == nil {
 		return false
 	}
-	sendPermissionDenied(sender, authscope.NotGrantedDenial(scope))
+	_ = sender.SendError(refusal.Code, refusal.Message)
 	return true
 }
 

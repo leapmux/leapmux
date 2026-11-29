@@ -1,9 +1,10 @@
+import type { TabTunnelActions } from './tabTunnelActions'
 import type { TunnelInfo } from '~/api/platformBridge'
-/// <reference types="vitest/globals" />
 import type { TunnelKeyApproval } from '~/api/workerRpc'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
+import type { TabTunnelView } from '~/stores/tabTunnel.store'
 import type { TunnelStore } from '~/stores/tunnel.store'
 import type { ChannelStatus } from '~/stores/workerChannelStatus.store'
 import { create } from '@bufbuild/protobuf'
@@ -13,6 +14,7 @@ import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isTunnelAvailable, platformBridge } from '~/api/platformBridge'
 import { actionSlot, actionSlotResting } from '~/components/tree/sidebarActions.css'
 import * as listStyles from '~/components/workspace/workspaceList.css'
+import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createTunnelStore } from '~/stores/tunnel.store'
@@ -20,6 +22,7 @@ import { clippedText } from '~/styles/shared.css'
 import { deferred, settle } from '~/test-support/async'
 import { hoverForTooltip, stubClipped, stubFitting } from '~/test-support/clipStub'
 import { classSelector } from '~/test-support/composedClass'
+import { makeTabTunnel } from '~/test-support/tabTunnels'
 import { testTunnelKeyApproval as approve } from '~/test-support/workerTrust'
 import { WorkerKeyPinMissingError } from './verifyWorkerKey'
 import { WorkerSectionContent } from './WorkerSectionContent'
@@ -95,13 +98,32 @@ const defaultWorkerInfo: WorkerInfo = {
   updatedAt: Date.now(),
 }
 
+/** The tab tunnel actions of a shell where no process in a tab holds a tunnel. */
+const NO_TAB_TUNNELS: TabTunnelActions = {
+  sessionsForTarget: () => [],
+  label: () => '',
+  stop: () => Promise.resolve(),
+}
+
 function renderSection(opts?: {
   workers?: Worker[]
   tunnels?: TunnelInfo[]
   store?: TunnelStore
   remove?: TunnelStore['remove']
   removeAllForWorker?: TunnelStore['removeAllForWorker']
+  /** The tab tunnel actions. `NO_TAB_TUNNELS` when absent. */
+  tabTunnels?: TabTunnelActions
+  /**
+   * Mount the section as the shell does in the browser. The shell mounts the
+   * desktop tunnel provider there too, but no desktop bridge exists, and so
+   * nothing refreshes the store and it lists no tunnel.
+   */
+  browser?: boolean
 }) {
+  if (opts?.browser && (opts.tunnels || opts.store || opts.remove || opts.removeAllForWorker))
+    throw new Error('renderSection: the browser has no desktop tunnels to set')
+  if (opts?.browser)
+    vi.mocked(isTunnelAvailable).mockReturnValue(false)
   const workers = opts?.workers ?? [
     makeWorker('w1'),
   ]
@@ -129,13 +151,15 @@ function renderSection(opts?: {
 
   const { container } = render(() => (
     <TunnelProvider store={tunnelStore}>
-      <WorkerSectionContent
-        workers={workers}
-        workerInfo={() => defaultWorkerInfo}
-        channelStatus={() => 'connected' as ChannelStatus}
-        onAddTunnel={onAddTunnel}
-        onDeregister={onDeregister}
-      />
+      <TabTunnelProvider actions={opts?.tabTunnels ?? NO_TAB_TUNNELS}>
+        <WorkerSectionContent
+          workers={workers}
+          workerInfo={() => defaultWorkerInfo}
+          channelStatus={() => 'connected' as ChannelStatus}
+          onAddTunnel={onAddTunnel}
+          onDeregister={onDeregister}
+        />
+      </TabTunnelProvider>
     </TunnelProvider>
   ))
 
@@ -237,6 +261,29 @@ describe('WorkerSectionContent', () => {
     expect(screen.getByText(/SOCKS5 127\.0\.0\.1:1080/)).toBeInTheDocument()
     const tunnelText = screen.getByText(/SOCKS5 127\.0\.0\.1:1080/).textContent
     expect(tunnelText).not.toContain('\u2192')
+  })
+
+  // The CLI prints an IPv6 address as `[::1]:3000`, and the row matches it.
+  it('brackets the IPv6 addresses of a tunnel', () => {
+    const tunnels: TunnelInfo[] = [
+      {
+        ...portForward(),
+        bindAddr: '::1',
+        targetAddr: 'fd00::5',
+      },
+      {
+        id: 't2',
+        workerId: 'w1',
+        type: 'socks5',
+        bindAddr: '::1',
+        bindPort: 1080,
+        targetAddr: '',
+        targetPort: 0,
+      },
+    ]
+    renderSection({ tunnels })
+    expect(screen.getByText('[::1]:3000 \u2192 [fd00::5]:8080')).toBeInTheDocument()
+    expect(screen.getByText('SOCKS5 [::1]:1080')).toBeInTheDocument()
   })
 
   it('renders worker name from workerInfo', () => {
@@ -371,15 +418,17 @@ describe('WorkerSectionContent', () => {
     const tunnelStore = createTunnelStore(authState.scope!)
     render(() => (
       <TunnelProvider store={tunnelStore}>
-        <WorkerSectionContent
-          workers={[
-            makeWorker('w1'),
-          ]}
-          workerInfo={() => null}
-          channelStatus={() => 'connected' as ChannelStatus}
-          onAddTunnel={vi.fn()}
-          onDeregister={vi.fn()}
-        />
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <WorkerSectionContent
+            workers={[
+              makeWorker('w1'),
+            ]}
+            workerInfo={() => null}
+            channelStatus={() => 'connected' as ChannelStatus}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+          />
+        </TabTunnelProvider>
       </TunnelProvider>
     ))
     expect(screen.getByText('\u2014')).toBeInTheDocument()
@@ -694,7 +743,7 @@ describe('WorkerSectionContent delete confirmation', () => {
     await store.refresh(authState.scope!())
     const { container } = renderSection({ store })
     container.querySelector<HTMLElement>(`.${actionSlot} button`)!.click()
-    fireEvent.click(screen.getByText('Delete all tunnels...'))
+    fireEvent.click(screen.getByText('Delete all desktop tunnels...'))
     const outgoingConfirm = screen.getByTestId('confirm-delete-all-tunnels')
     fireEvent.click(outgoingConfirm)
 
@@ -717,7 +766,7 @@ describe('WorkerSectionContent delete confirmation', () => {
       removeAllForWorker,
     })
     container.querySelector<HTMLElement>(`.${actionSlot} button`)!.click()
-    fireEvent.click(screen.getByText('Delete all tunnels...'))
+    fireEvent.click(screen.getByText('Delete all desktop tunnels...'))
     const confirm = screen.getByTestId('confirm-delete-all-tunnels')
     fireEvent.click(confirm)
     fireEvent.click(confirm)
@@ -725,6 +774,23 @@ describe('WorkerSectionContent delete confirmation', () => {
     expect(await screen.findByTestId('tunnel-delete-error')).toHaveTextContent('One tunnel could not be deleted')
     expect(confirm).toBeEnabled()
     expect(removeAllForWorker).toHaveBeenCalledExactlyOnceWith('w1', authState.scope!())
+  })
+
+  // The section lists tab tunnels under the same Worker, and the bulk action
+  // deletes none of them.
+  it('says that the bulk deletion reaches the desktop tunnels only', () => {
+    vi.mocked(isTunnelAvailable).mockReturnValue(true)
+    const { container } = renderSection({
+      tunnels: [
+        portForward(),
+      ],
+    })
+    container.querySelector<HTMLElement>(`.${actionSlot} button`)!.click()
+    fireEvent.click(screen.getByText('Delete all desktop tunnels...'))
+
+    expect(screen.getByText('Delete all desktop tunnels')).toBeInTheDocument()
+    expect(screen.getByText((_, element) => element?.tagName === 'P'
+      && element.textContent === 'Delete all desktop tunnels for Worker test-worker?')).toBeInTheDocument()
   })
 
   it('refuses a second confirm while the removal is in flight', async () => {
@@ -755,5 +821,99 @@ describe('WorkerSectionContent delete confirmation', () => {
     await vi.waitFor(() => {
       expect(screen.queryByText('Delete tunnel')).not.toBeInTheDocument()
     })
+  })
+})
+
+describe('WorkerSectionContent tab tunnel rows', () => {
+  function actionsFor(tunnels: TabTunnelView[]): TabTunnelActions {
+    return {
+      sessionsForTarget: targetWorkerId => tunnels.filter(t => t.targetWorkerId === targetWorkerId),
+      label: () => 'Fix dataloader',
+      stop: vi.fn().mockResolvedValue(undefined),
+    }
+  }
+
+  /** The children wrapper of the worker row at `index`. */
+  function childrenOf(container: HTMLElement, index: number): HTMLElement {
+    return container.querySelectorAll<HTMLElement>('[data-testid="worker-row"]')[index]!.nextElementSibling as HTMLElement
+  }
+
+  // The view answers "what holds a path into this machine's network", so a
+  // tunnel shows under the Worker that it reaches, not under the Worker that
+  // hosts the tab. The browser has no desktop tunnel, and still shows the row.
+  it('lists a tab tunnel under the worker that it reaches', () => {
+    const { container } = renderSection({
+      workers: [
+        makeWorker('w1'),
+        makeWorker('w2'),
+      ],
+      tabTunnels: actionsFor([
+        makeTabTunnel({ sessionId: 's1', targetWorkerId: 'w2' }),
+      ]),
+      browser: true,
+    })
+
+    expect(screen.getAllByTestId('tab-tunnel-row')).toHaveLength(1)
+    expect(childrenOf(container, 0).querySelector('[data-testid="tab-tunnel-row"]')).toBeNull()
+    const row = childrenOf(container, 1).querySelector('[data-testid="tab-tunnel-row"]')
+    expect(row).toHaveTextContent('Fix dataloader \u2192 127.0.0.1:5432')
+  })
+
+  it('lists desktop tunnels before tab tunnels', () => {
+    const { container } = renderSection({
+      tunnels: [
+        portForward(),
+      ],
+      tabTunnels: actionsFor([
+        makeTabTunnel({ sessionId: 's1', targetWorkerId: 'w1' }),
+      ]),
+    })
+
+    // The wrapper holds one inner element, and the rows are its children.
+    const rows = [
+      ...childrenOf(container, 0).firstElementChild!.children,
+    ] as HTMLElement[]
+    expect(rows).toHaveLength(2)
+    expect(rows[0]).toHaveTextContent('127.0.0.1:3000 \u2192 10.0.0.1:8080')
+    expect(rows[0]).not.toHaveAttribute('data-testid', 'tab-tunnel-row')
+    expect(rows[1]).toHaveAttribute('data-testid', 'tab-tunnel-row')
+  })
+
+  it('hides the tab tunnels of a collapsed worker', () => {
+    const { container } = renderSection({
+      workers: [
+        makeWorker('w1'),
+        makeWorker('w2'),
+      ],
+      tabTunnels: actionsFor([
+        makeTabTunnel({ sessionId: 's1', targetWorkerId: 'w2' }),
+      ]),
+      browser: true,
+    })
+    const expanded = (index: number) => childrenOf(container, index).className
+    const whenExpanded = expanded(1)
+
+    fireEvent.click(container.querySelectorAll<HTMLElement>('[data-testid="worker-row"]')[1]!)
+
+    expect(expanded(1)).not.toBe(whenExpanded)
+    expect(expanded(0)).toBe(whenExpanded)
+    // A second click expands the worker again.
+    fireEvent.click(container.querySelectorAll<HTMLElement>('[data-testid="worker-row"]')[1]!)
+    expect(expanded(1)).toBe(whenExpanded)
+  })
+
+  it('renders no tab tunnel row when no session reaches the worker', () => {
+    renderSection({
+      workers: [
+        makeWorker('w1'),
+      ],
+      tabTunnels: actionsFor([
+        makeTabTunnel({ sessionId: 's1', targetWorkerId: 'w2' }),
+      ]),
+      browser: true,
+    })
+
+    expect(screen.getByTestId('worker-row')).toBeInTheDocument()
+    expect(screen.queryByTestId('tab-tunnel-row')).not.toBeInTheDocument()
   })
 })

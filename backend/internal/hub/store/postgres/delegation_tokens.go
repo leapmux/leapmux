@@ -191,6 +191,15 @@ func (s *delegationTokenStore) Touch(ctx context.Context, id string) error {
 	return mapErr(s.conn.q.TouchDelegationToken(ctx, id))
 }
 
+func (s *delegationTokenStore) Renew(ctx context.Context, p store.RenewDelegationTokenParams) (int64, error) {
+	n, err := s.conn.q.RenewDelegationToken(ctx, gendb.RenewDelegationTokenParams{
+		ExpiresAt: pgtime.New(p.ExpiresAt),
+		ID:        p.ID,
+		Now:       pgtime.New(p.Now),
+	})
+	return n, mapErr(err)
+}
+
 func (s *delegationTokenStore) Revoke(ctx context.Context, id string) (int64, error) {
 	return store.RunCredentialMutation(ctx, s.conn.withTransaction, func(ctx context.Context, conn *pgConn) (*store.CredentialEvent, error) {
 		row, err := conn.q.RevokeDelegationToken(ctx, id)

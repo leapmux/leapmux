@@ -91,6 +91,14 @@ service WorkerPrivateService {
   rpc ListTabStatuses(ListTabStatusesRequest) returns (ListTabStatusesResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKSPACE_READ };
   }
+
+  // CloseTabTunnelSession ends one tunnel session that a process of a tab on
+  // this worker opened (see ControlIPCService.OpenTunnelSession). An unknown
+  // id succeeds: the session already ended. Every call emits
+  // TabTunnelsChanged, so a frontend that missed the last event agrees again.
+  rpc CloseTabTunnelSession(CloseTabTunnelSessionRequest) returns (CloseTabTunnelSessionResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_TUNNEL_OPEN };
+  }
 }
 
 // WatchWorkerPrivateEventsRequest is deliberately empty: the worker the
@@ -108,6 +116,7 @@ message WorkerPrivateEvent {
     TabRevealCommand     tab_reveal_command     = 6;
     TabStatusChanged     tab_status_changed     = 7;
     UserNotificationCleared user_notification_cleared = 8;
+    TabTunnelsChanged    tab_tunnels_changed    = 9;
   }
 }
 
@@ -378,4 +387,33 @@ message TabStatusChanged {
   TabType tab_type = 2;
   // Unset when no status entries remain.
   TabStatus status = 3;
+}
+
+message CloseTabTunnelSessionRequest {
+  string session_id = 1;
+}
+
+message CloseTabTunnelSessionResponse {}
+
+// TabTunnelsChanged states every tunnel session that the processes of the
+// caller's tabs on this worker hold open. It states the whole list, never one
+// change, so a later event repairs one that a slow subscriber missed. The
+// bootstrap sends it once when the list is not empty.
+message TabTunnelsChanged {
+  repeated TabTunnelInfo sessions = 1;
+}
+
+// TabTunnelInfo is the facts of one tunnel session of ControlIPCService. The
+// worker states each field itself: the tab from the token of the socket, and
+// the target from the request that it enforces.
+message TabTunnelInfo {
+  string session_id = 1;
+  // The tab whose process opened the session. Empty for a quake terminal,
+  // which has no tab.
+  string tab_id = 2;
+  TabType tab_type = 3;
+  // The worker that dials. It can be the worker that reports the session.
+  string target_worker_id = 4;
+  string target_addr = 5;
+  uint32 target_port = 6;
 }

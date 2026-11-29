@@ -7,12 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/http/httptest"
 	"sync/atomic"
 	"testing"
 
-	"github.com/leapmux/leapmux/internal/hub/auth"
-	"github.com/leapmux/leapmux/internal/hub/service"
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -62,12 +59,7 @@ func TestWorkerDelegation_Revoke_ClassifiesLookupFailuresWithoutMutation(t *test
 			require.NotEmpty(t, body.TokenID)
 			require.NoError(t, mint.Body.Close())
 			tokens := &revokeLookupFault{DelegationTokenStore: env.store.DelegationTokens(), lookupErr: tc.fault}
-			handler := service.NewWorkerDelegationHandler(revokeLookupFaultStore{Store: env.store, tokens: tokens}, env.validator, auth.NewCredentialLifecycleEffects(env.cache, nil, nil))
-			mux := http.NewServeMux()
-			handler.RegisterRoutes(mux)
-			server := httptest.NewServer(mux)
-			t.Cleanup(server.Close)
-			env.server = server
+			serveDelegationRoutesOver(t, env, revokeLookupFaultStore{Store: env.store, tokens: tokens})
 			response := revokeRequest(t, env, env.workerAuthToken, map[string]any{"token_id": body.TokenID})
 			defer func() { _ = response.Body.Close() }()
 			assert.Equal(t, tc.status, response.StatusCode)

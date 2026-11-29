@@ -4792,36 +4792,53 @@ func callerReadsTabView(caller channel.Caller, tabType leapmuxv1.TabType) bool {
 // workspace:read governs all three. A reveal and a status also identify one
 // tab, so the scope of its kind governs them too (see callerReadsTabView).
 //
+// A list of tab tunnel sessions states the target of each tunnel, so the
+// tunnel scope governs it. It also states tabs of both kinds that open a
+// tunnel, an agent and a terminal, so the caller must read the view of both.
+// The bus sends one list to every subscriber of an owner, so the Worker hides
+// the whole list from a caller that cannot read all of it.
+//
+// A revocation carries a bare tab id and no payload, so every caller sees it.
+//
+// The switch has one case for each kind of the event oneof. A kind without a
+// case fails closed, and so does an event that states no kind: no caller sees
+// it until it gets a rule here. TestPrivateEventVisibleCoversEveryEventKind
+// fails for a kind without a case.
+//
 // A payload this binary cannot parse fails closed. It cannot state its kind,
 // so it cannot state which scope governs it.
 func privateEventVisible(caller channel.Caller, evt *leapmuxv1.WorkerPrivateEvent) bool {
 	switch event := evt.GetEvent().(type) {
-	case *leapmuxv1.WorkerPrivateEvent_UserNotification:
-		return notificationDestinationVisible(caller, event.UserNotification.GetDestination())
-	case *leapmuxv1.WorkerPrivateEvent_UserNotificationCleared:
-		return notificationDestinationVisible(caller, event.UserNotificationCleared.GetDestination())
-	case *leapmuxv1.WorkerPrivateEvent_TabRevealCommand:
-		return callerReadsTabView(caller, event.TabRevealCommand.GetTabType())
-	case *leapmuxv1.WorkerPrivateEvent_TabStatusChanged:
-		return callerReadsTabView(caller, event.TabStatusChanged.GetTabType())
-	}
-	if renamed := evt.GetTabRenamed(); renamed != nil {
-		return callerReadsTabType(caller, renamed.GetTabType())
-	}
-	if registered := evt.GetTabPayloadRegistered(); registered != nil {
-		tabType, err := tabPayloadType(registered.GetPayload())
+	case *leapmuxv1.WorkerPrivateEvent_TabRenamed:
+		return callerReadsTabType(caller, event.TabRenamed.GetTabType())
+	case *leapmuxv1.WorkerPrivateEvent_TabPayloadRegistered:
+		tabType, err := tabPayloadType(event.TabPayloadRegistered.GetPayload())
 		if err != nil {
 			return false
 		}
 		return callerReadsTabType(caller, tabType)
-	}
-	if evt.GetQuakePanelCommand() != nil {
+	case *leapmuxv1.WorkerPrivateEvent_TabPayloadRevoked:
+		return true
+	case *leapmuxv1.WorkerPrivateEvent_QuakePanelCommand:
 		// TERMINAL alone, because that is all the event now spans: it gives a
 		// working DIRECTORY, and acting on it shows a shell. It used to give an
 		// AGENT id and so needed agent:read as well; a directory is already
 		// terminal data -- every TerminalInfo a terminal:read caller receives
 		// carries one.
 		return callerReadsTabType(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
+	case *leapmuxv1.WorkerPrivateEvent_UserNotification:
+		return notificationDestinationVisible(caller, event.UserNotification.GetDestination())
+	case *leapmuxv1.WorkerPrivateEvent_TabRevealCommand:
+		return callerReadsTabView(caller, event.TabRevealCommand.GetTabType())
+	case *leapmuxv1.WorkerPrivateEvent_TabStatusChanged:
+		return callerReadsTabView(caller, event.TabStatusChanged.GetTabType())
+	case *leapmuxv1.WorkerPrivateEvent_UserNotificationCleared:
+		return notificationDestinationVisible(caller, event.UserNotificationCleared.GetDestination())
+	case *leapmuxv1.WorkerPrivateEvent_TabTunnelsChanged:
+		return caller.Allows(leapmuxv1.Scope_SCOPE_TUNNEL_OPEN) &&
+			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_AGENT) &&
+			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
+	default:
+		return false
 	}
-	return true
 }

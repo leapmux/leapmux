@@ -335,6 +335,8 @@ var handMountedRoutes = map[string]struct {
 		"a worker auth_token, which the scope model does not describe"},
 	"/worker/delegation-tokens/revoke": {routeNoLeapMuxBearer, 0,
 		"a worker auth_token; see the mint beside it"},
+	"/worker/delegation-tokens/renew": {routeNoLeapMuxBearer, 0,
+		"a worker auth_token; see the mint beside it"},
 
 	// --- The one application route under a Go subtree.
 	//

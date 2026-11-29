@@ -114,7 +114,7 @@ func (a *authInterceptor) openAttempt(ctx context.Context, info *connect.CallInf
 	// before the prompt would fail as unauthenticated, and report that
 	// to a user who just finished verifying.
 	if err := a.client.EnsureFreshBearer(ctx); err != nil {
-		return nil, connect.NewError(bearerErrorCode(err), err.Error()).WithCause(err)
+		return nil, BearerRenewalError(err)
 	}
 	// A failed attempt left its own response metadata behind. The
 	// transport overwrites only the keys the next response carries, so
@@ -200,7 +200,7 @@ func (s *unaryReplayStream) Receive(res any) error {
 		s.repairs = slices.Delete(s.repairs, i, i+1)
 		if repairErr := repair(s.ctx); repairErr != nil {
 			if errors.Is(repairErr, ErrCredentialsNotSaved) {
-				return connect.NewError(bearerErrorCode(repairErr), repairErr.Error()).WithCause(repairErr)
+				return BearerRenewalError(repairErr)
 			}
 			// An anonymous client, a worker-IPC client, or a credential without
 			// a refresh token has nothing to renew: return the hub's own

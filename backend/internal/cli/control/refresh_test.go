@@ -14,16 +14,20 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // The CLI's access token lives for an hour and its refresh token for
@@ -1368,6 +1372,381 @@ func TestUnaryReplayStream_ClearsAPartialResponseBeforeResending(t *testing.T) {
 			assert.Equal(t, 1, retry.sent)
 			require.NoError(t, stream.Close())
 			assert.Equal(t, 1, retry.closed)
+		})
+	}
+}
+
+// keepFreshRun is one KeepBearerFresh loop on a mock clock.
+type keepFreshRun struct {
+	clock  *quartz.Mock
+	cancel context.CancelFunc
+	// result receives what KeepBearerFresh returned.
+	result chan error
+}
+
+// startKeepBearerFresh runs KeepBearerFresh for c on a mock clock, and returns
+// after its ticker exists.
+func startKeepBearerFresh(t *testing.T, c *HubClient) *keepFreshRun {
+	t.Helper()
+	clock := testutil.NewQuartzMock(t)
+	created := clock.Trap().NewTicker(keepBearerFreshTickerTag)
+	defer created.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	run := &keepFreshRun{clock: clock, cancel: cancel, result: make(chan error, 1)}
+	go func() { run.result <- c.KeepBearerFresh(ctx, clock) }()
+	t.Cleanup(cancel)
+	wait := testutil.DeadlineContext(t)
+	created.MustWait(wait).MustRelease(wait)
+	return run
+}
+
+// tick moves the mock clock by one period of the loop.
+func (r *keepFreshRun) tick(t *testing.T) {
+	t.Helper()
+	r.clock.Advance(refreshSkew / 2).MustWait(testutil.DeadlineContext(t))
+}
+
+// signalingResponder answers as respond does, and reports each request on the
+// returned channel before it answers.
+func signalingResponder(respond func(http.ResponseWriter, string)) (func(http.ResponseWriter, string), <-chan struct{}) {
+	seen := make(chan struct{}, 16)
+	return func(w http.ResponseWriter, presented string) {
+		seen <- struct{}{}
+		respond(w, presented)
+	}, seen
+}
+
+// awaitRefreshRequest waits for the next request that a signalingResponder
+// reported.
+func awaitRefreshRequest(t *testing.T, seen <-chan struct{}) {
+	t.Helper()
+	testutil.Receive(t, seen, "the loop to send a refresh request")
+}
+
+// awaitResult waits for KeepBearerFresh to return.
+func (r *keepFreshRun) awaitResult(t *testing.T) error {
+	t.Helper()
+	return testutil.Receive(t, r.result, "KeepBearerFresh to return")
+}
+
+func TestKeepBearerFresh_RefreshesInsideTheWindow(t *testing.T) {
+	var counter atomic.Int64
+	respond, seen := signalingResponder(rotatingResponder(&counter))
+	rs := newRefreshServer(t, respond)
+	seedCredentials(t, rs.server.URL, time.Now().Add(refreshSkew/2))
+	c, err := NewClient(rs.server.URL)
+	require.NoError(t, err)
+
+	run := startKeepBearerFresh(t, c)
+	run.tick(t)
+	awaitRefreshRequest(t, seen)
+
+	require.Eventually(t, func() bool { return c.currentBearer() == "lmx_a_access_1" },
+		30*time.Second, time.Millisecond, "the client must present the rotated bearer")
+	assert.Equal(t, []string{"lmx_a_refresh_0"}, rs.calls())
+	stored, err := LoadCredentials(rs.server.URL)
+	require.NoError(t, err)
+	assert.Equal(t, "lmx_a_refresh_1", stored.RefreshToken, "the loop saves the rotated pair")
+}
+
+// Inside a synctest bubble, Wait returns only after the loop handled its tick
+// and waits for the next one. That proves a tick that sends no request. The
+// server stays outside the bubble, because a goroutine that waits on a socket
+// never counts as blocked there.
+func TestKeepBearerFresh_DoesNothingWhileTheTokenIsFresh(t *testing.T) {
+	var counter atomic.Int64
+	rs := newRefreshServer(t, rotatingResponder(&counter))
+	synctest.Test(t, func(t *testing.T) {
+		seedCredentials(t, rs.server.URL, time.Now().Add(time.Hour))
+		c, err := NewClient(rs.server.URL)
+		require.NoError(t, err)
+
+		clock := testutil.NewQuartzMock(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		result := make(chan error, 1)
+		go func() { result <- c.KeepBearerFresh(ctx, clock) }()
+		synctest.Wait()
+
+		for range 3 {
+			clock.Advance(refreshSkew / 2).MustWait(context.Background())
+			synctest.Wait()
+		}
+		assert.Empty(t, rs.calls(), "a token far from its expiry must cost no request")
+		assert.Equal(t, "lmx_a_access_0", c.currentBearer())
+
+		cancel()
+		require.NoError(t, <-result)
+	})
+}
+
+func TestKeepBearerFresh_StopsWithItsContext(t *testing.T) {
+	var counter atomic.Int64
+	rs := newRefreshServer(t, rotatingResponder(&counter))
+	seedCredentials(t, rs.server.URL, time.Now().Add(time.Hour))
+	c, err := NewClient(rs.server.URL)
+	require.NoError(t, err)
+
+	run := startKeepBearerFresh(t, c)
+	run.cancel()
+	assert.NoError(t, run.awaitResult(t), "the end of the context is not a failure")
+	assert.Empty(t, rs.calls())
+}
+
+func TestKeepBearerFresh_StopsAfterARejectedCredential(t *testing.T) {
+	rs := newRefreshServer(t, func(w http.ResponseWriter, _ string) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"token revoked"}`))
+	})
+	seedCredentials(t, rs.server.URL, time.Now().Add(refreshSkew/2))
+	c, err := NewClient(rs.server.URL)
+	require.NoError(t, err)
+
+	run := startKeepBearerFresh(t, c)
+	run.tick(t)
+	require.ErrorIs(t, run.awaitResult(t), ErrCredentialRejected)
+	assert.Len(t, rs.calls(), 1, "the loop must stop at the rejection and not ask again")
+}
+
+// After a rotation that could not be saved, the file holds a refresh secret
+// that the hub rotated away. A loop that continued would present it on a later
+// tick, and the hub would revoke the credential.
+func TestKeepBearerFresh_StopsAfterAnUnsavedRotation(t *testing.T) {
+	var counter atomic.Int64
+	rs := newRefreshServer(t, rotatingResponder(&counter))
+	seedCredentials(t, rs.server.URL, time.Now().Add(refreshSkew/2))
+	c, err := NewClient(rs.server.URL)
+	require.NoError(t, err)
+	blockCredentialSaves(t, rs.server.URL)
+
+	run := startKeepBearerFresh(t, c)
+	run.tick(t)
+	require.ErrorIs(t, run.awaitResult(t), ErrCredentialsNotSaved)
+	assert.Len(t, rs.calls(), 1, "the loop must stop and never present the stale refresh secret")
+	assert.Equal(t, "lmx_a_access_1", c.currentBearer(), "the client keeps the pair that the hub committed to")
+}
+
+// The token is already past its expiry, so EnsureFreshBearer returns the
+// failure of the first refresh and does not hide it. A loop that stopped at
+// that failure would send no second request, and this test would end at its
+// deadline.
+func TestKeepBearerFresh_ContinuesAfterATransientFailure(t *testing.T) {
+	var counter atomic.Int64
+	rotate := rotatingResponder(&counter)
+	var requests atomic.Int64
+	respond, seen := signalingResponder(func(w http.ResponseWriter, presented string) {
+		if requests.Add(1) == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		rotate(w, presented)
+	})
+	rs := newRefreshServer(t, respond)
+	seedCredentials(t, rs.server.URL, time.Now().Add(-time.Minute))
+	c, err := NewClient(rs.server.URL)
+	require.NoError(t, err)
+
+	run := startKeepBearerFresh(t, c)
+	run.tick(t)
+	awaitRefreshRequest(t, seen)
+	run.tick(t)
+	awaitRefreshRequest(t, seen)
+
+	require.Eventually(t, func() bool { return c.currentBearer() == "lmx_a_access_1" },
+		30*time.Second, time.Millisecond, "the second tick must rotate the token")
+	assert.Equal(t, []string{"lmx_a_refresh_0", "lmx_a_refresh_0"}, rs.calls(),
+		"both attempts present the same secret, because the first one rotated nothing")
+}
+
+func TestKeepBearerFresh_SkipsAClientWithoutARefreshToken(t *testing.T) {
+	var counter atomic.Int64
+	rs := newRefreshServer(t, rotatingResponder(&counter))
+	synctest.Test(t, func(t *testing.T) {
+		t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
+		// The access token is inside the renewal window, so only the missing
+		// refresh token keeps the loop from a request.
+		require.NoError(t, SaveCredentials(rs.server.URL, CredentialFile{
+			HubURL:      rs.server.URL,
+			AccessToken: "lmx_a_access_0",
+			ExpiresAt:   time.Now().Add(refreshSkew / 2),
+		}))
+		c, err := NewClient(rs.server.URL)
+		require.NoError(t, err)
+		require.Equal(t, "lmx_a_access_0", c.currentBearer())
+
+		clock := testutil.NewQuartzMock(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		result := make(chan error, 1)
+		go func() { result <- c.KeepBearerFresh(ctx, clock) }()
+		synctest.Wait()
+
+		for range 3 {
+			clock.Advance(refreshSkew / 2).MustWait(context.Background())
+			synctest.Wait()
+		}
+		assert.Empty(t, rs.calls(), "a credential that cannot be renewed must cost no request")
+
+		cancel()
+		require.NoError(t, <-result)
+	})
+}
+
+// replaceHoldExit replaces holdExit for one test. No test of this file runs in
+// parallel, because each one sets an environment variable.
+func replaceHoldExit(t *testing.T, hold func() (release func(), ok bool)) {
+	t.Helper()
+	original := holdExit
+	holdExit = hold
+	t.Cleanup(func() { holdExit = original })
+}
+
+// A rotation retires the old refresh secret at the hub. The process must not
+// end before the file holds the new one, so the hold starts before the request
+// and ends only after the write.
+func TestEnsureFreshBearer_HoldsTheExitUntilTheCredentialIsSaved(t *testing.T) {
+	var (
+		mu     sync.Mutex
+		events []string
+	)
+	record := func(event string) {
+		mu.Lock()
+		defer mu.Unlock()
+		events = append(events, event)
+	}
+	var counter atomic.Int64
+	rotate := rotatingResponder(&counter)
+	rs := newRefreshServer(t, func(w http.ResponseWriter, presented string) {
+		record("request")
+		rotate(w, presented)
+	})
+	seedCredentials(t, rs.server.URL, time.Now().Add(refreshSkew/2))
+	c, err := NewClient(rs.server.URL)
+	require.NoError(t, err)
+	var storedAtRelease string
+	replaceHoldExit(t, func() (func(), bool) {
+		record("hold")
+		return func() {
+			record("release")
+			if stored, loadErr := LoadCredentials(rs.server.URL); loadErr == nil {
+				storedAtRelease = stored.RefreshToken
+			}
+		}, true
+	})
+
+	require.NoError(t, c.EnsureFreshBearer(context.Background()))
+
+	assert.Equal(t, []string{"hold", "request", "release"}, events)
+	assert.Equal(t, "lmx_a_refresh_1", storedAtRelease,
+		"the file must hold the rotated secret before the hold ends")
+}
+
+func TestEnsureFreshBearer_ReleasesTheHoldAfterAFailedRequest(t *testing.T) {
+	rs := newRefreshServer(t, func(w http.ResponseWriter, _ string) {
+		w.WriteHeader(http.StatusInternalServerError)
+	})
+	seedCredentials(t, rs.server.URL, time.Now().Add(refreshSkew/2))
+	c, err := NewClient(rs.server.URL)
+	require.NoError(t, err)
+	var holds, releases atomic.Int32
+	replaceHoldExit(t, func() (func(), bool) {
+		holds.Add(1)
+		return func() { releases.Add(1) }, true
+	})
+
+	require.NoError(t, c.EnsureFreshBearer(context.Background()),
+		"a brief failure on a live token is not fatal")
+
+	assert.Len(t, rs.calls(), 1)
+	assert.Equal(t, int32(1), holds.Load())
+	assert.Equal(t, int32(1), releases.Load(), "a failed request must not hold the exit for good")
+}
+
+func TestEnsureFreshBearer_HoldsTheExitWhileItDeletesARejectedCredential(t *testing.T) {
+	rs := newRefreshServer(t, func(w http.ResponseWriter, _ string) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"token revoked"}`))
+	})
+	seedCredentials(t, rs.server.URL, time.Now().Add(refreshSkew/2))
+	c, err := NewClient(rs.server.URL)
+	require.NoError(t, err)
+	var releases atomic.Int32
+	var loadAtRelease error
+	replaceHoldExit(t, func() (func(), bool) {
+		return func() {
+			releases.Add(1)
+			_, loadAtRelease = LoadCredentials(rs.server.URL)
+		}, true
+	})
+
+	require.ErrorIs(t, c.EnsureFreshBearer(context.Background()), ErrCredentialRejected)
+
+	assert.Equal(t, int32(1), releases.Load())
+	assert.ErrorIs(t, loadAtRelease, ErrNotLoggedIn,
+		"the rejected credential must be gone before the hold ends")
+}
+
+// After main sealed the exit, the process cannot finish a rotation. Starting
+// one would retire the stored secret at the hub with nobody left to save the
+// new one.
+func TestEnsureFreshBearer_StartsNoRotationWhenTheProcessEnds(t *testing.T) {
+	var counter atomic.Int64
+	rs := newRefreshServer(t, rotatingResponder(&counter))
+	// The token is past its expiry, so EnsureFreshBearer returns the failure
+	// and does not hide it.
+	seedCredentials(t, rs.server.URL, time.Now().Add(-time.Minute))
+	c, err := NewClient(rs.server.URL)
+	require.NoError(t, err)
+	released := false
+	replaceHoldExit(t, func() (func(), bool) {
+		return func() { released = true }, false
+	})
+
+	err = c.EnsureFreshBearer(context.Background())
+
+	require.ErrorIs(t, err, errProcessEnding)
+	assert.Empty(t, rs.calls(), "a process that is ending must send no refresh request")
+	assert.False(t, released, "a refused hold has nothing to release")
+	stored, err := LoadCredentials(rs.server.URL)
+	require.NoError(t, err)
+	assert.Equal(t, "lmx_a_refresh_0", stored.RefreshToken, "the stored credential is unchanged")
+	assert.Equal(t, "lmx_a_access_0", c.currentBearer())
+}
+
+// The user-event subscription and the E2EE channel open renew the bearer
+// themselves (freshBearer), outside the auth interceptor. A credential that the
+// Hub rejected must still reach the caller as Unauthenticated, as it does on a
+// unary call: the command then reports not_logged_in with the login hint, and
+// not a Worker that cannot be reached.
+func TestFreshBearerOpens_ReportARejectedCredentialAsUnauthenticated(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		open func(c *HubClient) error
+	}{
+		{name: "an E2EE channel", open: func(c *HubClient) error {
+			_, err := c.OpenE2EEChannel(context.Background(), context.Background(), "worker-1")
+			return err
+		}},
+		{name: "a user-event subscription", open: func(c *HubClient) error {
+			_, err := c.OpenUserEvents(context.Background(), channelwire.UserEventsOptions{})
+			return err
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rs := newRefreshServer(t, func(w http.ResponseWriter, _ string) {
+				w.Header().Set("Content-Type", "application/json")
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = w.Write([]byte(`{"error":"invalid_grant","error_description":"token revoked"}`))
+			})
+			seedCredentials(t, rs.server.URL, time.Now().Add(refreshSkew/2))
+			c, err := NewClient(rs.server.URL)
+			require.NoError(t, err)
+
+			err = tc.open(c)
+
+			require.Error(t, err)
+			assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), "error: %v", err)
+			assert.ErrorIs(t, err, ErrCredentialRejected)
 		})
 	}
 }

@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -33,6 +34,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
+	"github.com/leapmux/leapmux/internal/worker/crossworker"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
@@ -463,6 +465,67 @@ func TestWiring_ShutdownFlushesTheOutboundQueue(t *testing.T) {
 	w.Shutdown()
 }
 
+// The Hub can stop this worker for good while the run context of the worker is
+// still live. The tab sockets' lifetime must still end before Shutdown closes
+// the sockets, so a tunnel session of a tab states that the worker stops
+// rather than that its socket closed.
+func TestWiring_ShutdownEndsTheLifetimeOfTheTabSockets(t *testing.T) {
+	w, _ := wireForTest(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM)
+	factory := w.Service.ControlIPC.(*controlipc.Factory)
+	require.NoError(t, factory.Lifetime.Err(), "the tab sockets live while the worker runs")
+
+	w.Shutdown()
+
+	assert.ErrorIs(t, factory.Lifetime.Err(), context.Canceled,
+		"Shutdown must end the lifetime of the tab sockets while the run context is still live")
+}
+
+func TestTriggerRelay_ForwardsOnlyOnceBound(t *testing.T) {
+	var relay triggerRelay
+	relay.Trigger() // Nothing is bound yet, so nothing runs.
+
+	var calls atomic.Int32
+	relay.bind(func() { calls.Add(1) })
+	relay.Trigger()
+	relay.Trigger()
+
+	assert.Equal(t, int32(2), calls.Load())
+}
+
+func TestTriggerRelay_BindsWhileItIsTriggered(t *testing.T) {
+	var relay triggerRelay
+	var calls atomic.Int32
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 100 {
+				relay.Trigger()
+			}
+		}()
+	}
+	relay.bind(func() { calls.Add(1) })
+	wg.Wait()
+
+	before := calls.Load()
+	relay.Trigger()
+	assert.Equal(t, before+1, calls.Load(), "every Trigger after the bind runs the bound function")
+}
+
+// A local tab row that the Hub no longer holds makes the Hub refuse every mint
+// and renewal that states it, until the orphan reconciler closes the row. The
+// delegation store must reach the reconciler, which Wire builds after it.
+func TestWire_RunsTheReconcilerOnARefusedTab(t *testing.T) {
+	w, _ := wireForTest(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM)
+	factory := w.Service.ControlIPC.(*controlipc.Factory)
+	store, ok := factory.Delegation.(*crossworker.DelegationStore)
+	require.True(t, ok, "the factory's delegation is the store, got %T", factory.Delegation)
+
+	require.NotNil(t, store.OnTabRefused, "the store must report a refused tab")
+	assert.NotNil(t, w.reconcileNow.target.Load(), "Wire must bind the relay to the reconciler")
+}
+
 func TestWire_PropagatesMaxMessageSize(t *testing.T) {
 	const configured = 2 << 20
 	var workerKey *noiseutil.CompositeKeypair
@@ -519,6 +582,166 @@ func TestLiveTabForMint_SkipsChildAgents(t *testing.T) {
 	id, ok := provider()
 	require.True(t, ok)
 	assert.Equal(t, "root-1", id, "mint must target a root agent, never a child")
+}
+
+// openMintTestAgent creates an open root agent tab.
+func openMintTestAgent(t *testing.T, queries *db.Queries, id string) {
+	t.Helper()
+	require.NoError(t, queries.CreateAgent(t.Context(), db.CreateAgentParams{
+		ID:            id,
+		WorkingDir:    "/tmp",
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+	}))
+}
+
+// archiveMintTestAgent marks the workspace of an open agent tab archived.
+func archiveMintTestAgent(t *testing.T, queries *db.Queries, id string) {
+	t.Helper()
+	changed, err := queries.SetAgentWorkspaceArchived(t.Context(), db.SetAgentWorkspaceArchivedParams{ID: id, WorkspaceArchived: true})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, changed, "the agent %s must be open to be archived", id)
+}
+
+// openMintTestTerminal creates an open terminal tab.
+func openMintTestTerminal(t *testing.T, queries *db.Queries, id string) {
+	t.Helper()
+	require.NoError(t, queries.CreateTerminal(t.Context(), db.CreateTerminalParams{
+		ID:         id,
+		WorkingDir: "/tmp",
+		Screen:     []byte{},
+	}))
+}
+
+// archiveMintTestTerminal marks the workspace of an open terminal tab archived.
+func archiveMintTestTerminal(t *testing.T, queries *db.Queries, id string) {
+	t.Helper()
+	changed, err := queries.SetTerminalWorkspaceArchived(t.Context(), db.SetTerminalWorkspaceArchivedParams{ID: id, WorkspaceArchived: true})
+	require.NoError(t, err)
+	require.EqualValues(t, 1, changed, "the terminal %s must be open to be archived", id)
+}
+
+// The Hub purges a deleted workspace without telling this Worker, so an
+// archived tab can be one that the Hub no longer knows, and a mint that states
+// it fails until the orphan reconciler closes the row. The picker prefers a
+// tab of a workspace that is not archived.
+func TestLiveTabForMint_PrefersAnActiveAgent(t *testing.T) {
+	queries := setupTestDB(t)
+	// The archived agent sorts first by id, so a picker that ignores the
+	// archive state returns it.
+	openMintTestAgent(t, queries, "agent-a-archived")
+	archiveMintTestAgent(t, queries, "agent-a-archived")
+	openMintTestAgent(t, queries, "agent-b-active")
+
+	id, ok := liveTabForMint(queries)()
+	require.True(t, ok)
+	assert.Equal(t, "agent-b-active", id)
+}
+
+func TestLiveTabForMint_PrefersAnActiveTerminal(t *testing.T) {
+	queries := setupTestDB(t)
+	openMintTestTerminal(t, queries, "term-a-archived")
+	archiveMintTestTerminal(t, queries, "term-a-archived")
+	openMintTestTerminal(t, queries, "term-b-active")
+
+	id, ok := liveTabForMint(queries)()
+	require.True(t, ok)
+	assert.Equal(t, "term-b-active", id)
+}
+
+// The archive state decides before the tab type: an active terminal is a
+// better mint target than an agent that the Hub can have purged.
+func TestLiveTabForMint_PrefersAnActiveTerminalOverAnArchivedAgent(t *testing.T) {
+	queries := setupTestDB(t)
+	openMintTestAgent(t, queries, "agent-archived")
+	archiveMintTestAgent(t, queries, "agent-archived")
+	openMintTestTerminal(t, queries, "term-active")
+
+	id, ok := liveTabForMint(queries)()
+	require.True(t, ok)
+	assert.Equal(t, "term-active", id)
+}
+
+// Between two active tabs, the picker keeps the order it always had: an agent
+// before a terminal.
+func TestLiveTabForMint_PrefersAnAgentToATerminal(t *testing.T) {
+	queries := setupTestDB(t)
+	openMintTestTerminal(t, queries, "a-term-active")
+	openMintTestAgent(t, queries, "b-agent-active")
+
+	id, ok := liveTabForMint(queries)()
+	require.True(t, ok)
+	assert.Equal(t, "b-agent-active", id)
+}
+
+// An archived tab can still be one that the Hub knows, so a Worker whose every
+// tab is archived still states one rather than none.
+func TestLiveTabForMint_FallsBackToAnArchivedTab(t *testing.T) {
+	queries := setupTestDB(t)
+	openMintTestAgent(t, queries, "agent-archived")
+	archiveMintTestAgent(t, queries, "agent-archived")
+
+	id, ok := liveTabForMint(queries)()
+	require.True(t, ok)
+	assert.Equal(t, "agent-archived", id)
+}
+
+// A closed tab stays in its table for the cleanup retention window, and the
+// Hub refuses a mint that states it.
+func TestLiveTabForMint_SkipsAClosedTab(t *testing.T) {
+	queries := setupTestDB(t)
+	openMintTestAgent(t, queries, "agent-closed")
+	_, err := queries.CloseAgent(t.Context(), "agent-closed")
+	require.NoError(t, err)
+	openMintTestTerminal(t, queries, "term-a-closed")
+	_, err = queries.CloseTerminal(t.Context(), "term-a-closed")
+	require.NoError(t, err)
+	// The open terminal is archived, so a picker that read the closed rows
+	// would prefer them to it.
+	openMintTestTerminal(t, queries, "term-b-open")
+	archiveMintTestTerminal(t, queries, "term-b-open")
+
+	id, ok := liveTabForMint(queries)()
+	require.True(t, ok)
+	assert.Equal(t, "term-b-open", id)
+}
+
+// The picker states an agent or a terminal tab only. A FILE or IMAGE tab is
+// never a mint target, even when it is the only active tab.
+func TestLiveTabForMint_SkipsAPayloadTab(t *testing.T) {
+	queries := setupTestDB(t)
+	require.NoError(t, queries.InsertWorkerTabPayload(t.Context(), db.InsertWorkerTabPayloadParams{
+		UserID:     "user-1",
+		TabID:      "a-file-active",
+		TabType:    int64(leapmuxv1.TabType_TAB_TYPE_FILE),
+		Payload:    []byte{},
+		WorkingDir: "/tmp",
+	}))
+	openMintTestAgent(t, queries, "b-agent-archived")
+	archiveMintTestAgent(t, queries, "b-agent-archived")
+
+	id, ok := liveTabForMint(queries)()
+	require.True(t, ok)
+	assert.Equal(t, "b-agent-archived", id)
+}
+
+func TestLiveTabForMint_StatesNoTabForAWorkerWithoutTabs(t *testing.T) {
+	queries := setupTestDB(t)
+
+	id, ok := liveTabForMint(queries)()
+	assert.False(t, ok)
+	assert.Empty(t, id)
+}
+
+// A read error answers "none", which the mint turns into a failure that its
+// backoff retries.
+func TestLiveTabForMint_StatesNoTabWhenTheReadFails(t *testing.T) {
+	queries, sqlDB := setupTestDBWithHandle(t)
+	openMintTestAgent(t, queries, "agent-active")
+	require.NoError(t, sqlDB.Close())
+
+	id, ok := liveTabForMint(queries)()
+	assert.False(t, ok)
+	assert.Empty(t, id)
 }
 
 // TestWire_AppliesTheConfiguredStartupConcurrency pins the hop from the loaded

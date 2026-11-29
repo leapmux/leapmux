@@ -210,14 +210,14 @@ func TestDecoratePeerError_OmitsLocalSocketURLAndCoversWorkerDirectHub(t *testin
 func TestWithHubHint_PreservesWrappersAndAvoidsDuplicateHints(t *testing.T) {
 	t.Run("default path returns codedRPCError unchanged", func(t *testing.T) {
 		orig := &codedRPCError{
-			Code:  "rpc_error",
+			Code:  stageRPCError,
 			Cause: connect.NewError(connect.CodeNotFound, "no such tab"),
 		}
 		got := withHubHintForPeer(nil, orig)
 		assert.Same(t, orig, got)
 		var coded *codedRPCError
 		require.ErrorAs(t, got, &coded)
-		assert.Equal(t, "rpc_error", coded.Code)
+		assert.Equal(t, stageRPCError, coded.Code)
 	})
 
 	t.Run("default path does not duplicate HintProvider hints", func(t *testing.T) {
@@ -235,7 +235,7 @@ func TestWithHubHint_PreservesWrappersAndAvoidsDuplicateHints(t *testing.T) {
 	t.Run("auth refusal attaches hub hint without duplicating inner HintProvider hints", func(t *testing.T) {
 		inner := &stubHintedErr{
 			err: &codedRPCError{
-				Code:  "rpc_error",
+				Code:  stageRPCError,
 				Cause: connect.NewError(connect.CodeUnauthenticated, "expired"),
 			},
 			hints: []string{"refresh session token"},
@@ -265,7 +265,7 @@ func TestWithHubHint_PreservesWrappersAndAvoidsDuplicateHints(t *testing.T) {
 	t.Run("withPeerVersion preserves wrappers and avoids duplicating hints", func(t *testing.T) {
 		inner := &stubHintedErr{
 			err: &codedRPCError{
-				Code:  "rpc_error",
+				Code:  stageRPCError,
 				Cause: connect.NewError(connect.CodeUnimplemented, "missing worker method"),
 			},
 			hints: []string{"inner worker hint"},

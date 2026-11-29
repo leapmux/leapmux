@@ -221,7 +221,7 @@ Administrators manage all Workers and registration keys on a running Hub with `l
 
 ## Tunnels (desktop app)
 
-In **LeapMux Desktop**, right-click any online Worker you own in the sidebar and choose **Add tunnel...** (or **Delete all tunnels...**) to reach TCP services through that Worker's encrypted channel:
+In **LeapMux Desktop**, right-click any online Worker you own in the sidebar and choose **Add tunnel...** (or **Delete all desktop tunnels...**) to reach TCP services through that Worker's encrypted channel:
 
 - **Port forward:** maps a local loopback port to a target address and port reachable from the Worker (`targetAddr` defaults to `127.0.0.1`; `bindPort` defaults to `targetPort`; valid ports are `1`–`65535`).
 - **SOCKS5 proxy:** exposes a local SOCKS5 listener (default `127.0.0.1:1080`) that dials destinations from the Worker's network.
@@ -231,6 +231,15 @@ Security invariants for desktop tunnels:
 - **Loopback bind only:** The bind address must be a loopback address (`127.0.0.1` or `::1`) because the local tunnel listener is unauthenticated. Non-loopback bind addresses such as `0.0.0.0` are rejected.
 - **Sign-out teardown:** In remote-Hub mode, signing out immediately terminates all active desktop tunnels.
 - **Shared key pin:** Desktop tunnels share the account's browser Worker key pin and stop before dialing if the Worker's key changes (see [Cryptography & Key Architecture — Tunnel key trust](/docs/admin/cryptography/#tunnel-key-trust)).
+
+## Tunnels from a tab
+
+A process in an agent or terminal tab can open a tunnel with `leapmux tunnel forward` or `leapmux tunnel connect`. The tab's Worker carries the tunnel:
+
+- **To another Worker:** The tab's Worker opens a dedicated end-to-end encrypted channel to that Worker, which dials the target.
+- **To the tab's own Worker:** The tab's Worker dials the target directly and opens no channel. A command without `--worker` reaches this Worker.
+
+The **Workers** section lists each such tunnel under the Worker that it reaches, with the tab that opened it and its target. Right-click the row and choose **Stop...** to end the tunnel. A tunnel from a tab also ends when its command ends or its tab closes.
 
 ## See also
 

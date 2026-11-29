@@ -74,21 +74,25 @@ func (s *HubEventStreamer) watchUser(ctx context.Context, userID userid.UserID, 
 	if err := proto.Unmarshal(payload, &req); err != nil {
 		return fmt.Errorf("decode WatchUserRequest: %w", err)
 	}
-	bearer, err := s.Delegation.GetBearer(ctx, userID)
-	if err != nil {
-		return fmt.Errorf("delegation bearer: %w", err)
-	}
-
-	ws, err := channelwire.OpenUserEventsWS(ctx, s.HTTPClient, s.ConnectURL, bearer, channelwire.UserEventsOptions{
-		WorkspaceIDs:      req.GetWorkspaceIds(),
-		Topics:            req.GetTopics(),
-		LayoutWorkspaceID: req.GetLayoutWorkspaceId(),
-		LayoutAfterCursor: req.GetLayoutAfterCursor(),
+	// The upgrade presents the token. A token that the hub refuses is dropped,
+	// and the upgrade runs once more with a new one (see crossworker.WithBearer),
+	// which reads the refusal as the Connect code that the mapping gives.
+	ws, err := crossworker.WithBearer(ctx, s.Delegation, userID, func(bearer string) (*websocket.Conn, error) {
+		ws, err := channelwire.OpenUserEventsWS(ctx, s.HTTPClient, s.ConnectURL, bearer, channelwire.UserEventsOptions{
+			WorkspaceIDs:      req.GetWorkspaceIds(),
+			Topics:            req.GetTopics(),
+			LayoutWorkspaceID: req.GetLayoutWorkspaceId(),
+			LayoutAfterCursor: req.GetLayoutAfterCursor(),
+		})
+		if err != nil {
+			if mapped, ok := channelwire.ConnectErrorFromWebSocket(err); ok {
+				return nil, mapped
+			}
+			return nil, err
+		}
+		return ws, nil
 	})
 	if err != nil {
-		if mapped, ok := channelwire.ConnectErrorFromWebSocket(err); ok {
-			return mapped
-		}
 		return err
 	}
 	defer func() { _ = ws.Close(websocket.StatusNormalClosure, "") }()

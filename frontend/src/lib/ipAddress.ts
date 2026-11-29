@@ -1,5 +1,6 @@
 /**
- * IP address parsing that mirrors Go's net.ParseIP.
+ * IP address parsing that mirrors Go's net.ParseIP, and the host and port
+ * rules of the tunnel surfaces.
  *
  * The tunnel sidecar validates bind addresses with `net.ParseIP(v).IsLoopback()`, and
  * the frontend must agree with it in BOTH directions -- accepting what it accepts and
@@ -161,9 +162,24 @@ export function isValidPort(value: string): boolean {
 }
 
 /**
+ * Joins a host and a port into one address, as Go's net.JoinHostPort does, so
+ * that a tunnel row shows an address in the form that the CLI prints. A host
+ * that contains ':' (an IPv6 literal) takes brackets: `[::1]:8080`, never the
+ * ambiguous `::1:8080`. A host that has its brackets already keeps them and
+ * takes no second pair.
+ */
+export function formatHostPort(host: string, port: number): string {
+  const bracketed = host.startsWith('[') && host.endsWith(']')
+  return host.includes(':') && !bracketed
+    ? `[${host}]:${port}`
+    : `${host}:${port}`
+}
+
+/**
  * Whether an address is loopback — the only place a tunnel may listen.
  *
- * Mirrors the sidecar's validateTunnelBindAddr (`net.ParseIP(v).IsLoopback()`).
+ * Mirrors tunnel.RequireLoopbackBindAddr in backend/tunnel/bind.go
+ * (`net.ParseIP(v).IsLoopback()`), which the sidecar calls.
  * Neither tunnel listener authenticates, so binding anywhere else would expose an
  * open gateway into the worker's network; the sidecar is the enforcement point and
  * this is the message.

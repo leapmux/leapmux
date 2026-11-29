@@ -1,0 +1,176 @@
+import type { AddressInfo } from 'node:net'
+import type { EchoServer } from './echoServer'
+import { createServer } from 'node:net'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { connectionResult, echoThroughPort, openEchoConnection, startEchoServer } from './echoServer'
+import { findFreePort } from './server'
+
+// Each test stops what it started here, also when an assertion failed first.
+const cleanups: Array<() => Promise<void>> = []
+
+afterEach(async () => {
+  for (const cleanup of cleanups.splice(0))
+    await cleanup()
+})
+
+async function startedEchoServer(): Promise<EchoServer> {
+  const echo = await startEchoServer()
+  cleanups.push(echo.stop)
+  return echo
+}
+
+/**
+ * Start a loopback server that reads the first chunk of each connection and
+ * then ends the connection cleanly, without an echo. A tunnel whose remote
+ * stream ends before the echo looks like this to its local client.
+ */
+async function startedSilentServer(): Promise<number> {
+  const server = createServer((socket) => {
+    socket.on('error', () => socket.destroy())
+    socket.once('data', () => socket.end())
+  })
+  await new Promise<void>((resolve, reject) => {
+    server.once('error', reject)
+    server.listen(0, '127.0.0.1', () => resolve())
+  })
+  cleanups.push(() => new Promise(resolve => server.close(() => resolve())))
+  return (server.address() as AddressInfo).port
+}
+
+describe('startEchoServer', () => {
+  it('echoes what a client sends', async () => {
+    const echo = await startedEchoServer()
+
+    expect(await echoThroughPort(echo.port, 'ECHO_HELPER')).toContain('ECHO_HELPER')
+  })
+
+  it('serves two clients at once', async () => {
+    const echo = await startedEchoServer()
+
+    const answers = await Promise.all([
+      echoThroughPort(echo.port, 'FIRST_CLIENT'),
+      echoThroughPort(echo.port, 'SECOND_CLIENT'),
+    ])
+
+    // Each client reads its own line, and never the line of the other one.
+    expect(answers[0]).toContain('FIRST_CLIENT')
+    expect(answers[0]).not.toContain('SECOND_CLIENT')
+    expect(answers[1]).toContain('SECOND_CLIENT')
+    expect(answers[1]).not.toContain('FIRST_CLIENT')
+  })
+
+  it('refuses a connection after its stop', async () => {
+    const echo = await startEchoServer()
+    await echo.stop()
+
+    expect(await connectionResult(echo.port)).toBe('ECONNREFUSED')
+  })
+
+  it('counts a connection while it is open', async () => {
+    const echo = await startedEchoServer()
+    expect(echo.openConnections()).toBe(0)
+
+    const { socket } = await openEchoConnection(echo.port, 'COUNTED')
+    cleanups.push(async () => {
+      socket.destroy()
+    })
+    expect(echo.openConnections()).toBe(1)
+
+    socket.end()
+    await vi.waitFor(() => expect(echo.openConnections()).toBe(0))
+  })
+
+  it('forgets a connection that its client resets', async () => {
+    const echo = await startedEchoServer()
+    const { socket } = await openEchoConnection(echo.port, 'RESET')
+    expect(echo.openConnections()).toBe(1)
+
+    socket.resetAndDestroy()
+
+    await vi.waitFor(() => expect(echo.openConnections()).toBe(0))
+  })
+
+  // `server.close` alone waits for every connection to end.
+  it('stops while a connection is open', async () => {
+    const echo = await startEchoServer()
+    const { socket } = await openEchoConnection(echo.port, 'LEFT_OPEN')
+    const closed = new Promise<void>(resolve => socket.once('close', () => resolve()))
+
+    await echo.stop()
+
+    await closed
+    expect(echo.openConnections()).toBe(0)
+    expect(await connectionResult(echo.port)).toBe('ECONNREFUSED')
+  })
+})
+
+describe('openEchoConnection', () => {
+  it('keeps the connection open after the echo', async () => {
+    const echo = await startedEchoServer()
+
+    const { socket, received } = await openEchoConnection(echo.port, 'HELD_OPEN')
+    cleanups.push(async () => {
+      socket.destroy()
+    })
+
+    expect(received).toContain('HELD_OPEN')
+    expect(echo.openConnections()).toBe(1)
+    // A connection that the helper half-closed still counts as open for a
+    // moment, and then ends without any act of the caller. A second line that
+    // comes back proves that both directions are open.
+    expect(socket.writable).toBe(true)
+    const secondEcho = new Promise<void>((resolve) => {
+      let echoed = ''
+      socket.on('data', (chunk) => {
+        echoed += chunk.toString('utf8')
+        if (echoed.includes('SECOND_LINE'))
+          resolve()
+      })
+    })
+    socket.write('SECOND_LINE\n')
+    await secondEcho
+    expect(echo.openConnections()).toBe(1)
+  })
+
+  it('rejects when nothing listens on the port', async () => {
+    const port = await findFreePort('127.0.0.1')
+
+    await expect(openEchoConnection(port, 'NOBODY')).rejects.toMatchObject({ code: 'ECONNREFUSED' })
+  })
+
+  it('rejects when the peer ends the connection before the echo', async () => {
+    const port = await startedSilentServer()
+
+    await expect(openEchoConnection(port, 'NEVER_ECHOED')).rejects.toThrow(/closed the connection before the echo/)
+  })
+})
+
+describe('echoThroughPort', () => {
+  it('rejects when nothing listens on the port', async () => {
+    const port = await findFreePort('127.0.0.1')
+
+    await expect(echoThroughPort(port, 'NOBODY')).rejects.toMatchObject({ code: 'ECONNREFUSED' })
+  })
+
+  it('rejects when the peer ends the connection before the echo', async () => {
+    const port = await startedSilentServer()
+
+    await expect(echoThroughPort(port, 'NEVER_ECHOED')).rejects.toThrow(/closed the connection before the echo/)
+  })
+})
+
+describe('connectionResult', () => {
+  it('reports a listening port as connected', async () => {
+    const echo = await startedEchoServer()
+
+    expect(await connectionResult(echo.port)).toBe('connected')
+  })
+
+  // Both tunnel specs prove the end of a tunnel with this value, so it must
+  // differ from the result for a port that still listens.
+  it('reports the code of a refused connection', async () => {
+    const port = await findFreePort('127.0.0.1')
+
+    expect(await connectionResult(port)).toBe('ECONNREFUSED')
+  })
+})

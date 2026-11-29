@@ -98,6 +98,26 @@ UPDATE delegation_tokens
 SET last_used_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
 WHERE id = ?;
 
+-- name: RenewDelegationToken :execresult
+-- Moves the expiry of a live token and keeps its secret. A live token passes
+-- each liveness test that the bearer validator applies to the row:
+--   - It is not revoked.
+--   - It is not expired. The test binds the hub's clock (see the clock rule
+--     above), and it is expires_at > now because the recorded instant itself
+--     counts as expired.
+--   - Its user is not deleted, and the token is not behind the user's
+--     auth_generation. A privilege reduction bumps that generation and revokes
+--     no row, so without this test a fenced token would renew.
+UPDATE delegation_tokens
+SET expires_at = sqlc.arg(expires_at)
+WHERE delegation_tokens.id = sqlc.arg(id)
+  AND delegation_tokens.revoked_at IS NULL
+  AND delegation_tokens.expires_at > sqlc.arg(now)
+  AND delegation_tokens.auth_generation >= (
+      SELECT u.auth_generation FROM users u
+      WHERE u.id = delegation_tokens.user_id AND u.deleted_at IS NULL
+  );
+
 -- name: RevokeDelegationToken :one
 UPDATE delegation_tokens
 SET revoked_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')

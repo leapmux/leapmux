@@ -655,7 +655,7 @@ func TestWorkerQueuePool_ReusesChannelReconnectsOnDropAndClosesCleanly(t *testin
 	_, err = pool.readQueue(ctx, "", id)
 	var coded *codedRPCError
 	require.ErrorAs(t, err, &coded)
-	assert.Equal(t, "invalid_request", coded.Code)
+	assert.Equal(t, stageInvalidRequest, coded.Code)
 	assert.Zero(t, harness.channelOpens())
 
 	// Repeated probes against the same worker share one E2EE channel.

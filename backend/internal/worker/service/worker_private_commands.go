@@ -21,6 +21,24 @@ func registerWorkerPrivateCommandHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceRevealTabProcedure, dispatchPlain, svc.handleRevealTab)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceSetTabStatusProcedure, dispatchPlain, svc.handleSetTabStatus)
 	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceListTabStatusesProcedure, dispatchPlain, svc.handleListTabStatuses)
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerPrivateServiceCloseTabTunnelSessionProcedure, dispatchPlain, svc.handleCloseTabTunnelSession)
+}
+
+// handleCloseTabTunnelSession ends one tunnel session that a process of the
+// caller's tabs on this Worker opened. The command that holds the session then
+// ends with the reason that the user stopped it.
+//
+// An unknown id answers success: the session already ended, which is what the
+// caller asked for. TabTunnelStore.Stop publishes the caller's list on every
+// call, so a frontend that still shows the session agrees again.
+func (svc *Service) handleCloseTabTunnelSession(_ context.Context, caller channel.Caller, r *leapmuxv1.CloseTabTunnelSessionRequest, sender channel.ResponseWriter) {
+	sessionID := r.GetSessionId()
+	if sessionID == "" {
+		sendInvalidArgument(sender, "session_id is required")
+		return
+	}
+	svc.TabTunnels.Stop(caller.UserID, sessionID)
+	sendProtoResponse(sender, &leapmuxv1.CloseTabTunnelSessionResponse{})
 }
 
 // handleRevealTab asks every frontend that the caller has open to show one tab
@@ -202,11 +220,12 @@ func sendHostedTabError(sender channel.ResponseWriter, tabID string, err error) 
 // privateEventsSnapshot returns the events that the bootstrap of
 // WatchWorkerPrivateEvents sends before any live event: one
 // TabPayloadRegistered for each payload row of owner, then one
-// TabStatusChanged for each of owner's tabs whose status is set.
+// TabStatusChanged for each of owner's tabs whose status is set, then one
+// TabTunnelsChanged when owner has an open tab tunnel session.
 //
-// A failed payload read still sends the statuses. They live in memory, and a
-// busy database must not hide them; the payloads arrive again on the next
-// subscription, as before.
+// A failed payload read still sends the statuses and the tunnel sessions. They
+// live in memory, and a busy database must not hide them; the payloads arrive
+// again on the next subscription, as before.
 func (svc *Service) privateEventsSnapshot(ctx context.Context, owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 	payloads, err := svc.TabPayloads.SnapshotForOwner(ctx, owner)
 	if err != nil {
@@ -216,5 +235,6 @@ func (svc *Service) privateEventsSnapshot(ctx context.Context, owner userid.User
 		}
 		payloads = nil
 	}
-	return append(payloads, svc.TabStatuses.snapshotFor(owner)...)
+	events := append(payloads, svc.TabStatuses.snapshotFor(owner)...)
+	return append(events, svc.TabTunnels.snapshotFor(owner)...)
 }

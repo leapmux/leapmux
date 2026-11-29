@@ -103,7 +103,7 @@ func TestEnsureRequestID_TrimsWhitespaceAndGeneratesDefault(t *testing.T) {
 func TestWithRequestIDHint(t *testing.T) {
 	conflict := connect.NewError(connect.CodeFailedPrecondition, "queued agent input conflicts with existing data")
 
-	wrapped := withRequestIDHint(&codedRPCError{Code: "rpc_error", Cause: conflict}, "nightly-1")
+	wrapped := withRequestIDHint(&codedRPCError{Code: stageRPCError, Cause: conflict}, "nightly-1")
 	var eager *cli.Error
 	assert.False(t, errors.As(wrapped, &eager), "withRequestIDHint must not eagerly convert to *cli.Error")
 
@@ -119,7 +119,7 @@ func TestWithRequestIDHint(t *testing.T) {
 	assert.Equal(t, 1, countStrings(eHinted.Hints, "inner transport hint"))
 	require.Len(t, eHinted.Hints, 2)
 
-	plain := &codedRPCError{Code: "rpc_error", Cause: conflict}
+	plain := &codedRPCError{Code: stageRPCError, Cause: conflict}
 	assert.Same(t, plain, withRequestIDHint(plain, ""), "without a request id the error stays as it is")
 
 	notFound := cli.Newf(cli.CodeNotFound, "no agent")

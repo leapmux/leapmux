@@ -4,6 +4,7 @@ package leapmux.v1;
 import "leapmux/v1/access.proto";
 import "leapmux/v1/channel.proto";
 import "leapmux/v1/common.proto";
+import "leapmux/v1/tunnel.proto";
 
 // ControlIPCService is the local Unix-socket / npipe surface a worker
 // exposes to processes it spawned (agents, opt-in terminals). The CLI
@@ -40,6 +41,22 @@ service ControlIPCService {
   // stream, or retires it, the cleartext-IPC counterpart of
   // InnerStreamRequest.
   rpc UpdateStream(UpdateStreamRequest) returns (UpdateStreamResponse);
+  // OpenTunnelSession opens a tunnel session to one target on one worker.
+  // The stream carries `opened` first, then stays open. The session lives
+  // while the stream does: the worker closes the session, and every
+  // connection of it, when the stream ends. When the worker ends the session
+  // itself, it sends `ended` as the last message. A stream that ends without
+  // `ended` ended at the transport: the socket closed.
+  rpc OpenTunnelSession(OpenTunnelSessionRequest) returns (stream OpenTunnelSessionResponse);
+  // DialTunnelConn carries one TCP connection of a tunnel session. The first
+  // client frame is `open`, and every later one is `data`. The worker answers
+  // `opened` first, then the target's bytes, and `eof` when the target closes
+  // its write side. The client half-closes its send side to close the write
+  // side of the target. A refusal or a failure ends the stream with a
+  // ConnectRPC error that keeps the code and the message of the worker that
+  // dialed. When the session ends under the connection, the worker sends
+  // `session_ended` as the last message and ends the stream with no error.
+  rpc DialTunnelConn(stream DialTunnelConnRequest) returns (stream DialTunnelConnResponse);
 }
 
 message CallInnerRequest {
@@ -100,3 +117,63 @@ message UpdateStreamRequest {
 }
 
 message UpdateStreamResponse {}
+
+message OpenTunnelSessionRequest {
+  // The worker whose network the connections of the session dial from. Empty
+  // or this worker's id selects this worker.
+  string target_worker_id = 1;
+  string target_addr = 2; // Hostname or IP, resolved at the worker that dials.
+  uint32 target_port = 3; // 1-65535
+}
+
+message OpenTunnelSessionResponse {
+  oneof event {
+    TunnelSessionOpened opened = 1; // The first message.
+    TunnelSessionEnded ended = 2;   // The last message, when the worker ends the session.
+  }
+}
+
+message TunnelSessionOpened {
+  // The worker assigns the id. A DialTunnelConn stream on the same socket
+  // states it to use the session.
+  string session_id = 1;
+}
+
+message TunnelSessionEnded {
+  TunnelSessionEndReason reason = 1;
+}
+
+// TunnelSessionEndReason states why the worker ended a tunnel session.
+enum TunnelSessionEndReason {
+  // Never sent. A reader treats it as a lost target.
+  TUNNEL_SESSION_END_REASON_UNSPECIFIED = 0;
+  // The channel to the target worker closed.
+  TUNNEL_SESSION_END_REASON_TARGET_LOST = 1;
+  // The user stopped the session.
+  TUNNEL_SESSION_END_REASON_STOPPED = 2;
+  // The worker that hosts the tab is stopping. It ends every session of its
+  // tabs, and the target worker can still be online.
+  TUNNEL_SESSION_END_REASON_WORKER_STOPPING = 3;
+}
+
+message DialTunnelConnRequest {
+  oneof frame {
+    DialTunnelConnOpen open = 1; // The first frame, and only the first.
+    bytes data = 2;              // Bytes for the target.
+  }
+}
+
+message DialTunnelConnOpen {
+  string session_id = 1;
+}
+
+message DialTunnelConnResponse {
+  oneof event {
+    TunnelConnOpened opened = 1; // The first message: the worker connected to the target.
+    bytes data = 2;              // Bytes the target sent.
+    TunnelConnEof eof = 3;       // The target closed its write side.
+    // The last message, when the session ended under this connection. It can
+    // take the place of `opened`.
+    TunnelSessionEnded session_ended = 4;
+  }
+}

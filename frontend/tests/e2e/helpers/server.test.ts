@@ -1,4 +1,6 @@
+import type { Server } from 'node:net'
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { createServer } from 'node:net'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import ts from 'typescript'
@@ -6,7 +8,8 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { createProcessStub } from '~/test-support/childProcess'
 import { collectE2EFiles } from '~/test-support/e2eFiles'
 import { frontendRoot, posixRelative } from '~/test-support/sourceTree'
-import { hubSpawnEnv, hubUrlFromStateJson, mockAgentEnv, resolvedHubListenAddresses, resolvedHubTCPFromStateJson, waitForHubStart, waitForServer } from './server'
+import { connectionResult } from './echoServer'
+import { findFreePort, hubSpawnEnv, hubUrlFromStateJson, mockAgentEnv, resolvedHubListenAddresses, resolvedHubTCPFromStateJson, waitForHubStart, waitForServer } from './server'
 
 describe('hubUrlFromStateJson', () => {
   it('takes the assigned port from the primary TCP entry', () => {
@@ -419,5 +422,53 @@ describe('waitForHubStart', () => {
     stub.emitter.emit('exit', 1, null)
     await expect(started).rejects.toThrow('exited before startup completed')
     expect(request.mock.calls[0]?.[1]?.signal?.aborted).toBe(true)
+  })
+})
+
+/** Listen on `port` of `host`, or of every interface when `host` is absent. */
+function listenOn(port: number, host?: string): Promise<Server> {
+  const server = createServer()
+  return new Promise((resolve, reject) => {
+    server.once('error', reject)
+    server.listen({ port, host }, () => resolve(server))
+  })
+}
+
+function closeServer(server: Server): Promise<void> {
+  return new Promise(resolve => server.close(() => resolve()))
+}
+
+describe('findFreePort', () => {
+  it('returns a loopback port that a server can bind', async () => {
+    const port = await findFreePort('127.0.0.1')
+
+    expect(port).toBeGreaterThan(0)
+    const server = await listenOn(port, '127.0.0.1')
+    try {
+      expect(await connectionResult(port)).toBe('connected')
+    }
+    finally {
+      await closeServer(server)
+    }
+  })
+
+  it('returns a loopback port that nothing listens on', async () => {
+    const port = await findFreePort('127.0.0.1')
+
+    expect(await connectionResult(port)).toBe('ECONNREFUSED')
+  })
+
+  // The network-access spec gives the hub a second address on every interface.
+  it('returns a port that a server can bind on every interface without a host', async () => {
+    const port = await findFreePort()
+
+    expect(port).toBeGreaterThan(0)
+    const server = await listenOn(port)
+    try {
+      expect(await connectionResult(port)).toBe('connected')
+    }
+    finally {
+      await closeServer(server)
+    }
   })
 })

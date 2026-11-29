@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import type { AddTunnelTarget } from './AddTunnelDialog'
-import type { TunnelInfo } from '~/api/platformBridge'
+import type { TunnelConfig, TunnelInfo } from '~/api/platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
@@ -18,10 +18,15 @@ import * as shared from '~/components/tree/sharedTree.css'
 import { actionSlot, actionSlotResting, sidebarActions } from '~/components/tree/sidebarActions.css'
 import * as listStyles from '~/components/workspace/workspaceList.css'
 import { useAuth } from '~/context/AuthContext'
+import { useTabTunnels } from '~/context/TabTunnelContext'
 import { useTunnel } from '~/context/TunnelContext'
+import { createTrustScopedConfirm } from '~/hooks/createTrustScopedConfirm'
+import { createTrustScopeGuard } from '~/hooks/createTrustScopeGuard'
 import { formatErrorMessage } from '~/lib/errors'
+import { formatHostPort } from '~/lib/ipAddress'
 import { errorText } from '~/styles/shared.css'
-import { TunnelContextMenu } from './TunnelContextMenu'
+import { TabTunnelRows } from './TabTunnelRows'
+import { TunnelRow } from './TunnelRow'
 import { verifyWorkerKey, WorkerKeyPinMissingError } from './verifyWorkerKey'
 import { WorkerContextMenu } from './WorkerContextMenu'
 import * as styles from './workerSection.css'
@@ -46,55 +51,61 @@ const statusLabel: Record<ChannelStatus, string> = {
 }
 
 type DeleteSelection = { kind: 'one', tunnel: TunnelInfo } | { kind: 'all', workerId: string }
-type DeleteTarget = DeleteSelection & { scope: WorkerTrustScope }
 interface TunnelReview {
   id: string
   scope: WorkerTrustScope
 }
 
+/**
+ * The config of the tunnel that replaces a stopped one: the same Worker, the
+ * same kind, and the same addresses. The explicit pick keeps the row's `id`
+ * and `keyMismatch` out of the create.
+ */
+function replacementConfig(worker: Worker, stopped: TunnelInfo): TunnelConfig {
+  const { type, targetAddr, targetPort, bindAddr, bindPort } = stopped
+  return {
+    workerId: worker.id,
+    type,
+    targetAddr,
+    targetPort,
+    bindAddr,
+    bindPort,
+  }
+}
+
 export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props) => {
   const auth = useAuth()
+  // The desktop tunnels. The shell mounts this store in the browser too, where
+  // it lists no tunnel.
   const tunnel = useTunnel()
+  // The tunnels that processes in tabs opened, in the browser and the desktop
+  // app alike.
+  const tabTunnels = useTabTunnels()
   const [collapsedIds, setCollapsedIds] = createSignal<Set<string>>(new Set())
-  const [deleteTarget, setDeleteTarget] = createSignal<DeleteTarget | null>(null)
-  const [deleteError, setDeleteError] = createSignal<string | null>(null)
-  const [deleting, setDeleting] = createSignal(false)
+  const deletion = createTrustScopedConfirm<DeleteSelection>({
+    run: async (target) => {
+      if (target.kind === 'one')
+        await tunnel.remove(target.tunnel.id, target.scope)
+      else
+        await tunnel.removeAllForWorker(target.workerId, target.scope)
+    },
+    errorFallback: 'Could not delete the desktop tunnels. Try again.',
+  })
   const [review, setReview] = createSignal<TunnelReview | null>(null)
   const [verifyError, setVerifyError] = createSignal<(TunnelReview & { message: string }) | null>(null)
+  const scopeGuard = createTrustScopeGuard()
+  const identityIsLive = scopeGuard.isLive
   let reviewLifetime: AbortController | undefined
-  let disposed = false
-  onCleanup(() => {
-    disposed = true
-    reviewLifetime?.abort()
-  })
+  onCleanup(() => reviewLifetime?.abort())
 
-  function identityIsLive(scope: WorkerTrustScope): boolean {
-    return !disposed && auth.workerTrustScope() === scope && !scope.signal.aborted
-  }
-
-  function closeDelete(target: DeleteTarget): void {
-    if (deleteTarget() !== target)
-      return
-    setDeleteTarget(null)
-    setDeleteError(null)
-    setDeleting(false)
-  }
-
-  function openDelete(selection: DeleteSelection): void {
-    const scope = auth.workerTrustScope()
-    if (!scope.userId || !identityIsLive(scope) || deleting())
-      return
-    setDeleteError(null)
-    setDeleteTarget({ ...selection, scope })
+  /** Whether the list still holds the desktop tunnel `id`, stopped by a key mismatch. */
+  function isStillMismatched(id: string): boolean {
+    return tunnel.tunnels().some(row => row.id === id && row.keyMismatch)
   }
 
   createEffect(() => {
-    const target = deleteTarget()
-    if (target && !identityIsLive(target.scope))
-      closeDelete(target)
     const activeReview = review()
-    if (activeReview && (!identityIsLive(activeReview.scope)
-      || !tunnel?.tunnels().some(row => row.id === activeReview.id && row.keyMismatch))) {
+    if (activeReview && (!identityIsLive(activeReview.scope) || !isStillMismatched(activeReview.id))) {
       reviewLifetime?.abort()
       setReview(null)
     }
@@ -119,33 +130,10 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   }
 
   function tunnelLabel(t: TunnelInfo): string {
+    const bind = formatHostPort(t.bindAddr, t.bindPort)
     return t.type === 'socks5'
-      ? `SOCKS5 ${t.bindAddr}:${t.bindPort}`
-      : `${t.bindAddr}:${t.bindPort} \u2192 ${t.targetAddr}:${t.targetPort}`
-  }
-
-  async function confirmDelete(target: DeleteTarget): Promise<void> {
-    if (deleteTarget() !== target || !identityIsLive(target.scope) || deleting() || !tunnel)
-      return
-    const isCurrent = () => identityIsLive(target.scope) && deleteTarget() === target
-    setDeleting(true)
-    setDeleteError(null)
-    try {
-      if (target.kind === 'one')
-        await tunnel.remove(target.tunnel.id, target.scope)
-      else
-        await tunnel.removeAllForWorker(target.workerId, target.scope)
-      if (isCurrent())
-        closeDelete(target)
-    }
-    catch (err) {
-      if (isCurrent())
-        setDeleteError(formatErrorMessage(err, 'Could not delete the desktop tunnels. Try again.'))
-    }
-    finally {
-      if (isCurrent())
-        setDeleting(false)
-    }
+      ? `SOCKS5 ${bind}`
+      : `${bind} \u2192 ${formatHostPort(t.targetAddr, t.targetPort)}`
   }
 
   async function verify(worker: Worker, stopped: TunnelInfo): Promise<void> {
@@ -160,50 +148,30 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
     setVerifyError(null)
     try {
       const approval = await verifyWorkerKey(worker.id, scope, lifetime.signal)
-      if (!identityIsLive(scope)
-        || !tunnel?.tunnels().some(row => row.id === stopped.id && row.keyMismatch)) {
+      if (!identityIsLive(scope) || !isStillMismatched(stopped.id))
         return
-      }
-      const { type, targetAddr, targetPort, bindAddr, bindPort } = stopped
       props.onAddTunnel({
         worker,
         scope,
         replacement: {
-          config: {
-            workerId: worker.id,
-            type,
-            targetAddr,
-            targetPort,
-            bindAddr,
-            bindPort,
-          },
+          config: replacementConfig(worker, stopped),
           approval,
         },
       })
     }
     catch (err) {
-      if (err instanceof WorkerKeyPinMissingError && identityIsLive(scope)
-        && tunnel?.tunnels().some(row => row.id === stopped.id && row.keyMismatch)) {
-        const { type, targetAddr, targetPort, bindAddr, bindPort } = stopped
+      if (err instanceof WorkerKeyPinMissingError && identityIsLive(scope) && isStillMismatched(stopped.id)) {
         props.onAddTunnel({
           worker,
           scope,
           replacement: {
-            config: {
-              workerId: worker.id,
-              type,
-              targetAddr,
-              targetPort,
-              bindAddr,
-              bindPort,
-            },
+            config: replacementConfig(worker, stopped),
             firstContactRequired: true,
           },
         })
         return
       }
-      if (identityIsLive(scope)
-        && tunnel?.tunnels().some(row => row.id === stopped.id && row.keyMismatch)) {
+      if (identityIsLive(scope) && isStillMismatched(stopped.id)) {
         setVerifyError({
           ...verification,
           message: formatErrorMessage(err, 'Could not verify the Worker key.'),
@@ -213,7 +181,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
     finally {
       if (reviewLifetime === lifetime)
         reviewLifetime = undefined
-      if (!disposed && review() === verification)
+      if (!scopeGuard.disposed() && review() === verification)
         setReview(null)
     }
   }
@@ -226,7 +194,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
       >
         <For each={props.workers}>
           {(worker) => {
-            const workerTunnels = () => tunnel?.tunnelsForWorker(worker.id) ?? []
+            const workerTunnels = () => tunnel.tunnelsForWorker(worker.id)
             const workerName = createMemo(() => props.workerInfo(worker.id)?.name ?? '\u2014')
             const status = () => props.channelStatus(worker.id)
             // The row element, for its right-click / long-press menu.
@@ -274,121 +242,118 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                           if (scope.userId && identityIsLive(scope))
                             props.onAddTunnel({ worker, scope })
                         }}
-                        onDeleteAllTunnels={() => openDelete({ kind: 'all', workerId: worker.id })}
+                        onDeleteAllTunnels={() => deletion.open({ kind: 'all', workerId: worker.id })}
                         onDeregister={() => props.onDeregister(worker)}
                       />
                     </div>
                   </div>
                 </div>
-                <Show when={tunnel}>
-                  <div class={`${shared.childrenWrapper} ${isExpanded(worker.id)
-                    ? shared.childrenWrapperExpanded
-                    : ''}`}
-                  >
-                    <div class={shared.childrenInner}>
-                      <For each={workerTunnels()}>
-                        {(t) => {
-                          const label = tunnelLabel(t)
-                          const [tunnelRowEl, setTunnelRowEl] = createContextMenuAnchor()
-                          return (
-                            <>
-                              <div ref={setTunnelRowEl} class={`${shared.node} ${styles.tunnelItem}`}>
-                                {t.type === 'socks5'
-                                  ? <ChevronsLeftRightEllipsis size={14} class={styles.tunnelIcon} />
-                                  : <ArrowBigRightDash size={14} class={styles.tunnelIcon} />}
-                                <ClippedText text={label} class={listStyles.itemTitle} />
-                                <div class={sidebarActions}>
-                                  <TunnelContextMenu
-                                    contextMenuFor={tunnelRowEl}
-                                    onDelete={() => openDelete({ kind: 'one', tunnel: t })}
-                                  />
+                <div class={`${shared.childrenWrapper} ${isExpanded(worker.id)
+                  ? shared.childrenWrapperExpanded
+                  : ''}`}
+                >
+                  <div class={shared.childrenInner}>
+                    <For each={workerTunnels()}>
+                      {t => (
+                        <>
+                          <TunnelRow
+                            icon={t.type === 'socks5'
+                              ? <ChevronsLeftRightEllipsis size={14} class={styles.tunnelIcon} />
+                              : <ArrowBigRightDash size={14} class={styles.tunnelIcon} />}
+                            label={tunnelLabel(t)}
+                            menuLabel="Delete..."
+                            onSelect={() => deletion.open({ kind: 'one', tunnel: t })}
+                          />
+                          {/* A stopped row keeps its place in the list so the
+                              mismatch that stopped it stays recoverable: the
+                              reason, both fingerprints, and the two ways out. */}
+                          <Show when={t.keyMismatch}>
+                            {mismatch => (
+                              <div class={styles.tunnelStopped} data-testid="tunnel-stopped">
+                                <div class={styles.tunnelStoppedReason} data-testid="tunnel-stopped-reason">
+                                  Stopped. The Hub reported a different Worker key.
+                                </div>
+                                <div class={styles.tunnelFingerprints}>
+                                  <div>
+                                    <strong>Expected</strong>
+                                    {' '}
+                                    <code data-testid="tunnel-expected-fingerprint">{mismatch().expectedFingerprint}</code>
+                                  </div>
+                                  <div>
+                                    <strong>Presented</strong>
+                                    {' '}
+                                    <code data-testid="tunnel-presented-fingerprint">{mismatch().presentedFingerprint}</code>
+                                  </div>
+                                </div>
+                                <Show when={verifyError()?.id === t.id && verifyError()?.message}>
+                                  {message => (
+                                    <div class={errorText} role="alert" data-testid="tunnel-verify-error">{message()}</div>
+                                  )}
+                                </Show>
+                                <div>Compare the presented fingerprint with the one the Worker logs when it starts.</div>
+                                <div class={styles.tunnelStoppedActions}>
+                                  <button
+                                    type="button"
+                                    class="outline"
+                                    disabled={review() !== null}
+                                    onClick={() => void verify(worker, t)}
+                                    data-testid="tunnel-verify-key"
+                                  >
+                                    <Show when={review()?.id === t.id}><Spinner /></Show>
+                                    Verify Worker key
+                                  </button>
+                                  <button
+                                    type="button"
+                                    class="outline"
+                                    data-variant="danger"
+                                    onClick={() => deletion.open({ kind: 'one', tunnel: t })}
+                                    data-testid="tunnel-remove"
+                                  >
+                                    Remove
+                                  </button>
                                 </div>
                               </div>
-                              {/* A stopped row keeps its place in the list so the
-                                  mismatch that stopped it stays recoverable: the
-                                  reason, both fingerprints, and the two ways out. */}
-                              <Show when={t.keyMismatch}>
-                                {mismatch => (
-                                  <div class={styles.tunnelStopped} data-testid="tunnel-stopped">
-                                    <div class={styles.tunnelStoppedReason} data-testid="tunnel-stopped-reason">
-                                      Stopped. The Hub reported a different Worker key.
-                                    </div>
-                                    <div class={styles.tunnelFingerprints}>
-                                      <div>
-                                        <strong>Expected</strong>
-                                        {' '}
-                                        <code data-testid="tunnel-expected-fingerprint">{mismatch().expectedFingerprint}</code>
-                                      </div>
-                                      <div>
-                                        <strong>Presented</strong>
-                                        {' '}
-                                        <code data-testid="tunnel-presented-fingerprint">{mismatch().presentedFingerprint}</code>
-                                      </div>
-                                    </div>
-                                    <Show when={verifyError()?.id === t.id && verifyError()?.message}>
-                                      {message => (
-                                        <div class={errorText} role="alert" data-testid="tunnel-verify-error">{message()}</div>
-                                      )}
-                                    </Show>
-                                    <div>Compare the presented fingerprint with the one the Worker logs when it starts.</div>
-                                    <div class={styles.tunnelStoppedActions}>
-                                      <button
-                                        type="button"
-                                        class="outline"
-                                        disabled={review() !== null}
-                                        onClick={() => void verify(worker, t)}
-                                        data-testid="tunnel-verify-key"
-                                      >
-                                        <Show when={review()?.id === t.id}><Spinner /></Show>
-                                        Verify Worker key
-                                      </button>
-                                      <button
-                                        type="button"
-                                        class="outline"
-                                        data-variant="danger"
-                                        onClick={() => openDelete({ kind: 'one', tunnel: t })}
-                                        data-testid="tunnel-remove"
-                                      >
-                                        Remove
-                                      </button>
-                                    </div>
-                                  </div>
-                                )}
-                              </Show>
-                            </>
-                          )
-                        }}
-                      </For>
-                    </div>
+                            )}
+                          </Show>
+                        </>
+                      )}
+                    </For>
+                    {/* A tab tunnel shows under the Worker that it reaches,
+                        after the desktop tunnels of that Worker. */}
+                    <TabTunnelRows
+                      tunnels={tabTunnels.sessionsForTarget(worker.id)}
+                      label={tabTunnels.label}
+                      onStop={tabTunnels.stop}
+                    />
                   </div>
-                </Show>
+                </div>
               </>
             )
           }}
         </For>
       </Show>
 
-      <Show when={deleteTarget()} keyed>
+      <Show when={deletion.target()} keyed>
         {target => (
           <ConfirmDialog
             title={target.kind === 'one'
               ? 'Delete tunnel'
-              : 'Delete all tunnels'}
+              : 'Delete all desktop tunnels'}
             danger
-            busy={deleting()}
+            busy={deletion.busy()}
             confirmLabel={target.kind === 'one'
               ? 'Delete'
               : 'Delete all'}
             confirmTestId={target.kind === 'one'
               ? 'confirm-delete-tunnel'
               : 'confirm-delete-all-tunnels'}
-            onConfirm={() => void confirmDelete(target)}
-            onCancel={() => closeDelete(target)}
+            onConfirm={() => void deletion.confirm(target)}
+            onCancel={() => deletion.close(target)}
           >
             <p>
               {target.kind === 'one'
                 ? 'Delete tunnel '
-                : 'Delete all tunnels for Worker '}
+                : 'Delete all desktop tunnels for Worker '}
               <strong>
                 {target.kind === 'one'
                   ? tunnelLabel(target.tunnel)
@@ -396,8 +361,8 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               </strong>
               ?
             </p>
-            <Show when={deleteError()}>
-              <p class={errorText} role="alert" data-testid="tunnel-delete-error">{deleteError()}</p>
+            <Show when={deletion.error()}>
+              <p class={errorText} role="alert" data-testid="tunnel-delete-error">{deletion.error()}</p>
             </Show>
           </ConfirmDialog>
         )}

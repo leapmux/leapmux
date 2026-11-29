@@ -597,7 +597,7 @@ func (c *HubClient) OpenUserEvents(ctx context.Context, opts channelwire.UserEve
 	// second without the first.
 	bearer, err := c.freshBearer(ctx)
 	if err != nil {
-		return nil, c.decorateError(ctx, err)
+		return nil, c.decorateError(ctx, BearerRenewalError(err))
 	}
 	dialCtx, dialCancel := context.WithCancel(ctx)
 	ws, err := channelwire.OpenUserEventsWS(dialCtx, c.WSClient, c.connectURL, bearer, opts)
@@ -625,7 +625,7 @@ func (c *HubClient) OpenE2EEChannel(operationCtx, lifetimeCtx context.Context, w
 	// upgrade carries the bearer exactly once.
 	bearer, err := c.freshBearer(operationCtx)
 	if err != nil {
-		return nil, c.decorateError(operationCtx, err)
+		return nil, c.decorateError(operationCtx, BearerRenewalError(err))
 	}
 	ch, err := tunnel.OpenChannel(operationCtx, c.connectURL, workerID, &tunnel.OpenChannelOptions{
 		HTTPClient:          c.HTTPClient,

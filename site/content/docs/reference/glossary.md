@@ -51,7 +51,7 @@ The Hub page displayed when an app requests access. It shows the app's name, war
 
 ### Delegation token
 
-A short-lived credential a Worker mints for an agent or terminal running inside one of its tabs so that process can call `leapmux` without a login. It acts as the Worker owner, reaches only that owner's Workers, cannot elevate, and is revoked when the tab closes. See [Security & Authentication](/docs/admin/security-and-auth/).
+A credential a Worker mints for an agent or terminal running inside one of its tabs so that process can call `leapmux` without a login. It acts as the Worker owner, reaches only that owner's Workers, and cannot elevate. It expires {{< duration access-token >}} after its mint or its last renewal. The Worker renews it in place, with the same secret, for as long as a process in one of its tabs uses it, and revokes it when the last tab that uses it closes. See [Security & Authentication](/docs/admin/security-and-auth/).
 
 ### Distributed mode
 

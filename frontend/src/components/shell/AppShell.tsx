@@ -32,8 +32,10 @@ import { TunnelResetRecovery } from '~/components/common/TunnelResetRecovery'
 import { CliPathDialog } from '~/components/desktop/CliPathDialog'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
+import { createTabTunnelActions } from '~/components/workers/tabTunnelActions'
 import { useAuth } from '~/context/AuthContext'
 import { usePreferences } from '~/context/PreferencesContext'
+import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
 import { useWorkspace } from '~/context/WorkspaceContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -81,6 +83,7 @@ import { agentTabToInfo, isSubagentTab, isTabReadyForGitStatus, mruSteerableAgen
 import { createTabMetadataStore, useMetadataSweep } from '~/stores/tabMetadata.store'
 import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelection.store'
 import { createTabStatusStore } from '~/stores/tabStatus.store'
+import { createTabTunnelStore } from '~/stores/tabTunnel.store'
 import { createTabView } from '~/stores/tabView'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
@@ -193,6 +196,7 @@ export const AppShell: Component = () => {
   // private-event stream. Its own store, keyed by tab id, because a status can
   // arrive before its tab does; `tabView` joins it in.
   const tabStatuses = createTabStatusStore()
+  const tabTunnels = createTabTunnelStore()
   // The workers whose watch stream this client lost. `useWorkspaceConnection`
   // writes it, and each surface that shows a terminal status reads it.
   const workerOnline = createWorkerOnlineStore()
@@ -256,6 +260,9 @@ export const AppShell: Component = () => {
     isWorkspaceMutatable: isWorkspaceMutatableById,
   })
   tabViewRef = tabView
+  // What the Workers section lists and stops: the tunnels that processes in
+  // tabs opened. A stable object, so the provider below takes it as it is.
+  const tabTunnelActions = createTabTunnelActions({ store: tabTunnels, view: tabView })
   // Which tab is selected, per workspace and per tile. Client-local and
   // deliberately unsynced; survives a workspace switch in memory and a reload
   // via useTabPersistence.
@@ -443,6 +450,7 @@ export const AppShell: Component = () => {
     metadata: tabMetadata,
     quakeStore,
     tabStatuses,
+    tabTunnels,
     // A hoisted function declaration: the tab operations it calls exist only
     // further down, and a reveal arrives from an event, after they do.
     revealTab,
@@ -2014,8 +2022,9 @@ export const AppShell: Component = () => {
   return (
     <AvailableProvidersContext.Provider value={agentOps.providerStore}>
       <TunnelProvider store={workerSection.tunnelStore}>
-        <TunnelResetRecovery />
-        {/*
+        <TabTunnelProvider actions={tabTunnelActions}>
+          <TunnelResetRecovery />
+          {/*
         Rendered unconditionally. There used to be a "workspace not found" case
         here, for a URL identifying a workspace the user does not own. No URL identifies
         one any more: the active id is either this user's own click on their own
@@ -2028,74 +2037,75 @@ export const AppShell: Component = () => {
         underneath (visibility:hidden) so list/CRDT work continues; it becomes
         visible the moment the fade starts.
       */}
-        <div class={styles.bootShellHost}>
-          <div
-            class={styles.bootShellContent}
-            data-ready={shellChromeVisible()
-              ? ''
-              : undefined}
-            aria-hidden={shellChromeVisible()
-              ? undefined
-              : true}
-          >
-            <WorkspaceShellLayer />
-          </div>
+          <div class={styles.bootShellHost}>
+            <div
+              class={styles.bootShellContent}
+              data-ready={shellChromeVisible()
+                ? ''
+                : undefined}
+              aria-hidden={shellChromeVisible()
+                ? undefined
+                : true}
+            >
+              <WorkspaceShellLayer />
+            </div>
 
-          {/*
+            {/*
           Dialogs sit outside the visibility-hidden shell chrome so a CLI path
           prompt (or any other dialog) that opens during the boot hold stays
           visible and usable on top of the splash.
         */}
-          <tileRenderer.CloseDialogs />
-          <tileRenderer.RecoveryDialog />
-          <tileRenderer.StartupPromptDialog />
+            <tileRenderer.CloseDialogs />
+            <tileRenderer.RecoveryDialog />
+            <tileRenderer.StartupPromptDialog />
 
-          <Show when={cliPathInfo()}>
-            {info => (
-              <CliPathDialog
-                status={info()}
-                onClose={() => setCliPathInfo(null)}
-              />
-            )}
-          </Show>
+            <Show when={cliPathInfo()}>
+              {info => (
+                <CliPathDialog
+                  status={info()}
+                  onClose={() => setCliPathInfo(null)}
+                />
+              )}
+            </Show>
 
-          <AppShellDialogs
-            creation={creation}
-            dialogs={dialogs}
-            // The dialog states a refusal in its own slot, in the provider's words, so this
-            // path lets the rejection through rather than reporting it here.
-            onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
-            busyProbe={busyProbe}
-            loadSections={loadSections}
-            onBranchChanged={(repo, newBranch) => handleBranchChanged(
-              { repoGitStore },
-              repo,
-              newBranch,
-            )}
-            activeWorkspace={activeWorkspace}
-            isWorkspaceMutatable={isWorkspaceMutatableById}
-            getCurrentTabContext={getCurrentTabContext}
-            tabOps={tabOps}
-            layoutStore={layoutStore}
-            sectionStore={sectionStore}
-            loadWorkspaces={loadWorkspaces}
-            repoGitStore={repoGitStore}
-          />
+            <AppShellDialogs
+              creation={creation}
+              dialogs={dialogs}
+              // The dialog states a refusal in its own slot, in the provider's words, so this
+              // path lets the rejection through rather than reporting it here.
+              onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
+              busyProbe={busyProbe}
+              loadSections={loadSections}
+              onBranchChanged={(repo, newBranch) => handleBranchChanged(
+                { repoGitStore },
+                repo,
+                newBranch,
+              )}
+              activeWorkspace={activeWorkspace}
+              isWorkspaceMutatable={isWorkspaceMutatableById}
+              getCurrentTabContext={getCurrentTabContext}
+              tabOps={tabOps}
+              layoutStore={layoutStore}
+              sectionStore={sectionStore}
+              loadWorkspaces={loadWorkspaces}
+              repoGitStore={repoGitStore}
+            />
 
-          <workerSection.Dialogs />
+            <workerSection.Dialogs />
 
-          <Show when={bootSplashMounted()}>
-            <div
-              class={styles.bootSplashOverlay}
-              data-exiting={shellReady()
-                ? ''
-                : undefined}
-              aria-hidden={shellReady() || undefined}
-            >
-              <BootSplash />
-            </div>
-          </Show>
-        </div>
+            <Show when={bootSplashMounted()}>
+              <div
+                class={styles.bootSplashOverlay}
+                data-exiting={shellReady()
+                  ? ''
+                  : undefined}
+                aria-hidden={shellReady() || undefined}
+              >
+                <BootSplash />
+              </div>
+            </Show>
+          </div>
+        </TabTunnelProvider>
       </TunnelProvider>
     </AvailableProvidersContext.Provider>
   )

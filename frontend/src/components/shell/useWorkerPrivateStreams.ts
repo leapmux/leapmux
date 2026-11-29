@@ -5,6 +5,7 @@ import type { QuakeTerminalStore } from '~/stores/quakeTerminal.store'
 import type { Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabStatusStore } from '~/stores/tabStatus.store'
+import type { TabTunnelStore } from '~/stores/tabTunnel.store'
 import type { TabView } from '~/stores/tabView'
 import { createEffect, createMemo, onCleanup } from 'solid-js'
 import { dismissNotificationToast } from '~/components/common/Toast'
@@ -51,9 +52,11 @@ import { tabPayloadMetadata } from '~/stores/tabMetadata.store'
  *
  * The stream also carries what the Control CLI asks of every open window: a
  * notification (`leapmux control notify`), a reveal (`tab reveal`), and the
- * status of a tab (`tab status`). The statuses are the one part with state: a
- * stream's close drops its Worker's statuses, and a new stream drops them
- * again before its bootstrap replays the ones that are still set.
+ * status of a tab (`tab status`). It carries the tunnel sessions that the
+ * processes of the Worker's tabs hold open too. The statuses and the tunnel
+ * sessions are the two parts with state: a stream's close drops both for its
+ * Worker, and a new stream drops them again before its bootstrap replays what
+ * is still set.
  */
 export interface UseWorkerPrivateStreamsOpts {
   acceptsEarlyMetadata: (tabId: string, type: TabType, workerId: string) => boolean
@@ -62,6 +65,7 @@ export interface UseWorkerPrivateStreamsOpts {
   metadata: TabMetadataStore
   quakeStore: QuakeTerminalStore
   tabStatuses: TabStatusStore
+  tabTunnels: TabTunnelStore
   /**
    * Show one tab: switch to its workspace, and activate its tile and the tab,
    * as a click on the tab in the sidebar does.
@@ -74,11 +78,11 @@ export interface UseWorkerPrivateStreamsOpts {
  * The placed tab `tabId` that `workerId` hosts, or undefined when this client
  * does not know it.
  *
- * The events give a tab id alone, with no type, so this scans the joined tabs
- * rather than asking `getById` once per type. It runs once per notification
- * or reveal, which a person or a script sends by hand. A tab on ANOTHER worker
- * with the same id is not the one the event means: a FILE tab id is unique only
- * within a user.
+ * A notification's source and a reveal give a tab id alone, with no type, so
+ * this scans the joined tabs rather than asking `getById` once per type. It
+ * runs once per notification or reveal, which a person or a script sends by
+ * hand. A tab on ANOTHER worker with the same id is not the one the event
+ * means: a FILE tab id is unique only within a user.
  */
 function placedTabOnWorker(view: TabView, workerId: string, tabId: string): Tab | undefined {
   return view.all().find(tab => tab.id === tabId && tab.workerId === workerId)
@@ -89,6 +93,13 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
 
   let streamOwner: string | null = null
   let streamGeneration = -1
+
+  // Drop the two parts with state that one worker's stream reported: the tab
+  // statuses and the tab tunnel sessions.
+  const forgetWorkerState = (workerId: string) => {
+    opts.tabStatuses.forgetWorker(workerId)
+    opts.tabTunnels.forgetWorker(workerId)
+  }
 
   // Tear down on owner-component dispose (HMR, route teardown). Without
   // this the WebSocket streams outlive the AppShell that created them.
@@ -180,9 +191,11 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
       const notificationAction = (destination: NotificationDestination | undefined): NotificationToastContent['destination'] => {
         const target = destination?.target
         if (target?.case === 'tab') {
+          // The destination states the type of its tab, so a tab of another
+          // type with the same id is not the destination.
           const findTab = () => {
-            const tab = placedTabOnWorker(opts.view, workerId, target.value.tabId)
-            return tab?.type === target.value.tabType
+            const tab = opts.view.getById(target.value.tabType, target.value.tabId)
+            return tab?.workerId === workerId
               ? tab
               : undefined
           }
@@ -217,7 +230,13 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
         workerId,
         onSubscribed: () => {
           if (isCurrent())
-            opts.tabStatuses.forgetWorker(workerId)
+            forgetWorkerState(workerId)
+        },
+        onTabTunnelsChanged: (sessions) => {
+          // The stream's Worker is the host of each session. The event does
+          // not state it.
+          if (isCurrent())
+            opts.tabTunnels.apply(workerId, sessions)
         },
         onTabStatusChanged: (evt) => {
           // A clear applies to any tab: dropping a status is never wrong.
@@ -333,10 +352,10 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
       privateStreamCleanups.set(workerId, () => {
         active = false
         close()
-        // Nothing reports this worker's statuses any more, so none of them
-        // can stay on screen. An account switch closes every stream, which
-        // drops every status through here.
-        opts.tabStatuses.forgetWorker(workerId)
+        // Nothing reports this worker's statuses or tunnel sessions any more,
+        // so none of them can stay on screen. An account switch closes every
+        // stream, which drops all of them through here.
+        forgetWorkerState(workerId)
       })
     }
   })

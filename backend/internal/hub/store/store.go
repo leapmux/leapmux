@@ -589,6 +589,18 @@ type DelegationTokenStore interface {
 	ListAll(ctx context.Context, p ListAllDelegationTokensParams) (Page[DelegationTokenWithOwner], error)
 	ListActiveByUser(ctx context.Context, userID userid.UserID, now time.Time) ([]DelegationToken, error)
 	Touch(ctx context.Context, id string) error
+	// Renew moves expires_at of a live token and keeps its secret. A token is
+	// live when it passes each liveness test that the bearer validator applies
+	// to its row:
+	//   - It is not revoked.
+	//   - It is not expired at p.Now. The comparison is expires_at > p.Now,
+	//     because auth.IsExpired treats the recorded instant itself as expired.
+	//   - Its user is not deleted.
+	//   - It is not behind the auth_generation of its user. A privilege
+	//     reduction bumps that generation and revokes no row.
+	// It returns the number of rows that it changed: 1, or 0 for an unknown
+	// token or a token that is not live.
+	Renew(ctx context.Context, p RenewDelegationTokenParams) (int64, error)
 	Revoke(ctx context.Context, id string) (int64, error)
 	// RevokeByUser bulk-revokes every non-revoked delegation token for
 	// the given user (already-expired but not-yet-revoked rows are

@@ -278,7 +278,7 @@ func TestWorkerFeed_DropsTheLateItemsOfAnEndedSession(t *testing.T) {
 func TestWorkerFeed_EndsWhenTheWorkerRefusesForGood(t *testing.T) {
 	h := startFeedHarness(t, watchInterest{agents: []string{"a-1"}}, nil)
 	h.mu.Lock()
-	h.openErrs = []error{&codedRPCError{Code: "channel_open_failed", Cause: connect.NewError(connect.CodePermissionDenied, "no access to the worker")}}
+	h.openErrs = []error{&codedRPCError{Code: stageChannelOpenFailed, Cause: connect.NewError(connect.CodePermissionDenied, "no access to the worker")}}
 	h.mu.Unlock()
 	refused := h.next()
 	assert.Equal(t, feedRefused, refused.kind)
@@ -293,7 +293,7 @@ func TestWorkerFeed_WakeUpEndsTheBackoff(t *testing.T) {
 		reconnect = trapNewTimer(t, clock, feedReconnectTimerTag)
 	})
 	h.mu.Lock()
-	h.openErrs = []error{&codedRPCError{Code: "channel_open_failed", Cause: errors.New("the worker is offline")}}
+	h.openErrs = []error{&codedRPCError{Code: stageChannelOpenFailed, Cause: errors.New("the worker is offline")}}
 	h.mu.Unlock()
 	down := h.next()
 	assert.Equal(t, feedDown, down.kind)
@@ -357,14 +357,14 @@ func TestRefusedForGood(t *testing.T) {
 		{nil, false},
 		{errors.New("connection reset"), false},
 		{connect.NewError(connect.CodeUnavailable, "down"), false},
-		{&codedRPCError{Code: "channel_open_failed", Cause: errors.New("offline")}, false},
+		{&codedRPCError{Code: stageChannelOpenFailed, Cause: errors.New("offline")}, false},
 		{errWatchEnded, false},
 		{errNoWatchAck, false},
 		{connect.NewError(connect.CodePermissionDenied, "no"), true},
 		{connect.NewError(connect.CodeUnauthenticated, "expired"), true},
 		{connect.NewError(connect.CodeUnimplemented, "old worker"), true},
 		{connect.NewError(connect.CodeNotFound, "no worker"), true},
-		{&codedRPCError{Code: "channel_open_failed", Cause: connect.NewError(connect.CodePermissionDenied, "no")}, true},
+		{&codedRPCError{Code: stageChannelOpenFailed, Cause: connect.NewError(connect.CodePermissionDenied, "no")}, true},
 	} {
 		assert.Equal(t, tc.good, refusedForGood(tc.err), "%v", tc.err)
 	}
@@ -700,7 +700,7 @@ func TestSharedWorkerChannels_AcquireAndRelease(t *testing.T) {
 				assert.Nil(t, got.release)
 				var coded *codedRPCError
 				require.ErrorAs(t, got.err, &coded)
-				assert.Equal(t, "channel_open_failed", coded.Code)
+				assert.Equal(t, stageChannelOpenFailed, coded.Code)
 				assert.ErrorIs(t, got.err, cause)
 			}
 		})

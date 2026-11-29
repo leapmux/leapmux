@@ -3,6 +3,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { readTextIfPresent } from '../helpers/fileText'
 import { exerciseAllowThenFeedbackRejection } from '../helpers/nativePermission'
 import { bashToolCall } from '../helpers/providerToolCalls'
 import { answerControl, assistantBubbles, controlActions, expectNoControlBanner, messageBubbles, openWorkspace, sendMessage, waitForAgentIdle, waitForControlBanner } from '../helpers/ui'
@@ -12,13 +13,6 @@ import { kiroTest } from '../kiro-fixtures'
 import { KIRO_AGENT, nativeContext } from './scenarios'
 
 const PROVIDER = AgentProvider.KIRO
-
-/** The text of a file, or '' for a file that does not exist. */
-function readIfPresent(path: string): string {
-  return existsSync(path)
-    ? readFileSync(path, 'utf8')
-    : ''
-}
 
 /**
  * The permission rules that Kiro keeps for each workspace, under its own HOME, by
@@ -30,7 +24,7 @@ function workspaceRuleFiles(home: string): Record<string, string> {
     return {}
   return Object.fromEntries(readdirSync(roots).map(hash => [
     hash,
-    readIfPresent(join(roots, hash, 'permissions.yaml')),
+    readTextIfPresent(join(roots, hash, 'permissions.yaml')),
   ]))
 }
 
@@ -62,7 +56,7 @@ kiroTest.describe('Kiro control requests', () => {
     const home = leapmuxServer.agentEnv.HOME!
     const userRuleFile = join(home, '.kiro', 'settings', 'permissions.yaml')
     const workspaceRulesBefore = workspaceRuleFiles(home)
-    const userRulesBefore = readIfPresent(userRuleFile)
+    const userRulesBefore = readTextIfPresent(userRuleFile)
 
     const start = await modelScript.queue(
       {
@@ -99,6 +93,6 @@ kiroTest.describe('Kiro control requests', () => {
     const changed = Object.entries(workspaceRuleFiles(home)).filter(([hash, rules]) => rules !== (workspaceRulesBefore[hash] ?? ''))
     expect(changed, 'Kiro keeps the rule for the workspace').toHaveLength(1)
     expect(changed[0]?.[1]).toContain('allow')
-    expect(readIfPresent(userRuleFile), 'Kiro keeps no rule for the user').toBe(userRulesBefore)
+    expect(readTextIfPresent(userRuleFile), 'Kiro keeps no rule for the user').toBe(userRulesBefore)
   })
 })

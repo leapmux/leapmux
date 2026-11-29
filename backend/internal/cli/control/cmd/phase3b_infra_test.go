@@ -95,15 +95,13 @@ func TestTunnelSpecParsingAndBridging(t *testing.T) {
 
 	done := make(chan error, 1)
 	go func() {
-		done <- serveTunnelForward(ctx, ln, "remote.local", 9000, func(_ context.Context, h string, p uint16) (net.Conn, error) {
-			assert.Equal(t, "remote.local", h)
-			assert.Equal(t, uint16(9000), p)
+		done <- serveTunnelForward(ctx, ln, "remote.local:9000", func(context.Context) (tunnelStream, error) {
 			a, b := net.Pipe()
 			go func() {
 				defer func() { _ = b.Close() }()
 				_, _ = io.Copy(b, b)
 			}()
-			return a, nil
+			return pipeStream{a}, nil
 		}, nil)
 	}()
 
@@ -138,7 +136,7 @@ func TestTunnelSpecParsingAndBridging(t *testing.T) {
 		<-c2Done
 	})
 	var out bytes.Buffer
-	require.NoError(t, bridgeStdioToConn(t.Context(), bytes.NewBufferString("hello"), &out, c1))
+	require.NoError(t, bridgeStdioToConn(t.Context(), bytes.NewBufferString("hello"), &out, pipeStream{c1}))
 	<-c2Done
 	assert.Equal(t, "reply:hello", out.String())
 }

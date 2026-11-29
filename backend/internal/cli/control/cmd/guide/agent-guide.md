@@ -199,6 +199,11 @@ leapmux workspace export self --output team-dev.yaml
 leapmux workspace apply team-dev.yaml --title "Feature Sprint"
 ```
 
+Inside a tab, the tab's Worker carries a `leapmux tunnel`. `tunnel forward`
+listens on this machine, and its bind address must be a loopback IP address.
+The tunnel ends when the command ends or the tab closes. The user sees it in
+the Workers section and can stop it there.
+
 Watch workspace or account events with checkpoints, snapshots, and capped timeouts:
 
 ```sh

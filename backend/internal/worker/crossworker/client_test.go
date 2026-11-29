@@ -5,8 +5,8 @@ import (
 	"errors"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 
 	"github.com/stretchr/testify/assert"
@@ -24,17 +25,19 @@ import (
 // without spinning up a real hub mint endpoint. The real
 // DelegationStore covers the HTTP path under delegation_test.go;
 // here we want to exercise the Client's argument-validation +
-// pooling without that machinery.
+// pooling without that machinery. It is safe for concurrent use.
 type stubDelegationProvider struct {
 	bearer string
 	err    error
-	calls  int
+	calls  atomic.Int32
 }
 
 func (s *stubDelegationProvider) GetBearer(_ context.Context, _ userid.UserID) (string, error) {
-	s.calls++
+	s.calls.Add(1)
 	return s.bearer, s.err
 }
+
+func (s *stubDelegationProvider) DropBearer(context.Context, userid.UserID, string) error { return nil }
 
 // testEndpoint is the hub address these tests point the pool at. Nothing here
 // dials it: every case stops before an open, or supplies its own server.
@@ -71,11 +74,7 @@ func TestNew_BindsPoolToExplicitLifetime(t *testing.T) {
 	lifetime, cancel := context.WithCancel(context.Background())
 	c := New(lifetime, testEndpoint(t), nil, &stubDelegationProvider{})
 	cancel()
-	select {
-	case <-c.ctx.Done():
-	case <-time.After(time.Second):
-		t.Fatal("cross-worker pool did not stop with its lifetime context")
-	}
+	testutil.Receive(t, c.ctx.Done(), "the cross-worker pool to stop with its lifetime context")
 	_, err := c.channelFor(context.Background(), "worker-2", userid.MustNew("user-1"))
 	assert.ErrorIs(t, err, context.Canceled)
 }
@@ -114,7 +113,7 @@ func TestChannelFor_PropagatesDelegationError(t *testing.T) {
 	// Single attempt — channelFor must not retry on delegation failure
 	// (retries belong inside the DelegationStore where they can be
 	// scoped to the propagation race; everything else is fatal).
-	assert.Equal(t, 1, dp.calls)
+	assert.Equal(t, int32(1), dp.calls.Load())
 
 	// Pool must remain empty after a failed open. Otherwise a later
 	// Close would try to close a nil tunnel.Channel.
@@ -207,9 +206,13 @@ func (b *blockingDelegationProvider) GetBearer(ctx context.Context, _ userid.Use
 	return "", b.err
 }
 
+func (b *blockingDelegationProvider) DropBearer(context.Context, userid.UserID, string) error {
+	return nil
+}
+
 // TestChannelFor_SingleFlightsConcurrentOpens proves the pool dedups a burst of
-// concurrent first-contact calls to the same (worker, user, workspace) into a
-// single delegation mint + Noise handshake, instead of racing N of them and
+// concurrent first-contact calls to the same (worker, user) into a single
+// delegation mint + Noise handshake, instead of racing N of them and
 // discarding all but one.
 func TestChannelFor_SingleFlightsConcurrentOpens(t *testing.T) {
 	dp := &blockingDelegationProvider{
@@ -233,14 +236,18 @@ func TestChannelFor_SingleFlightsConcurrentOpens(t *testing.T) {
 		}(i)
 	}
 
-	// Wait for the shared open to begin, then give the followers time to attach
-	// to it before releasing the mint.
-	select {
-	case <-dp.started:
-	case <-time.After(2 * time.Second):
-		t.Fatal("no channelFor started the shared open")
-	}
-	time.Sleep(100 * time.Millisecond)
+	// Wait for the shared open to begin, then wait until every other caller
+	// joined it before releasing the mint. A caller that arrived after the
+	// failed open cleared its in-flight entry would start a second open and
+	// mint a second token.
+	testutil.Receive(t, dp.started, "a channelFor call to start the shared open")
+	key := clientKey{WorkerID: "worker-B", UserID: "user-1"}
+	testutil.RequireEventually(t, func() bool {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		open, inFlight := c.inflight[key]
+		return inFlight && open.joiners == callers-1
+	}, "every caller after the first must join the shared open")
 	close(dp.release)
 	wg.Wait()
 
@@ -256,7 +263,7 @@ func TestChannelFor_SingleFlightsConcurrentOpens(t *testing.T) {
 
 	// The in-flight marker and the pool must be empty after a failed shared open.
 	c.mu.Lock()
-	_, stillInflight := c.inflight[clientKey{WorkerID: "worker-B", UserID: "user-1"}]
+	_, stillInflight := c.inflight[key]
 	poolLen := len(c.channels)
 	c.mu.Unlock()
 	assert.False(t, stillInflight, "in-flight marker must clear once the open resolves")
@@ -270,10 +277,12 @@ var (
 )
 
 // fakeChannelService records that a cross-worker channel open reached the hub,
-// and refuses it with a message the caller can recognise.
+// and refuses it with a message the caller can recognise: NotFound, or code
+// when it is set.
 type fakeChannelService struct {
 	leapmuxv1connect.UnimplementedChannelServiceHandler
 	called chan string
+	code   connect.Code
 }
 
 func (f *fakeChannelService) GetWorkerHandshakeParams(
@@ -284,7 +293,43 @@ func (f *fakeChannelService) GetWorkerHandshakeParams(
 	case f.called <- req.GetWorkerId():
 	default:
 	}
+	if f.code != 0 {
+		return nil, connect.NewError(f.code, "token revoked")
+	}
 	return nil, connect.NewError(connect.CodeNotFound, "sibling worker is not registered")
+}
+
+// The Hub refuses a token that a change to its user's privileges fenced. The
+// open must drop that token and try once more with a new one, rather than send
+// the refused token until it expires; a Hub that refuses the new token too ends
+// the open with that refusal.
+func TestOpenChannel_MintsAgainAfterTheHubRefusesTheToken(t *testing.T) {
+	fake := &fakeChannelService{called: make(chan string, 4), code: connect.CodeUnauthenticated}
+	mux := http.NewServeMux()
+	server := connect.NewServer()
+	leapmuxv1connect.RegisterChannelServiceHandler(server, fake)
+	connecthttp.Mount(mux, server, connecthttp.WithReadMaxBytes(0))
+	var mu sync.Mutex
+	var authorizations []string
+	recording := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		authorizations = append(authorizations, r.Header.Get("Authorization"))
+		mu.Unlock()
+		mux.ServeHTTP(w, r)
+	})
+	socketURL := hubtransporttest.NewSocketServer(t, "crossworker-refused", recording)
+	provider := &rotatingDelegationProvider{bearers: []string{"fenced", "fresh"}}
+
+	c := New(context.Background(), testEndpointFor(t, socketURL), nil, provider)
+	t.Cleanup(c.Close)
+
+	_, err := c.CallInner(context.Background(), "worker-B", userid.MustNew("user-1"), &leapmuxv1.InnerRpcRequest{Method: leapmuxv1connect.WorkerAgentServiceOpenAgentProcedure})
+
+	assert.Equal(t, connect.CodeUnauthenticated, connect.CodeOf(err), "error: %v", err)
+	mu.Lock()
+	defer mu.Unlock()
+	assert.Equal(t, []string{"Bearer fenced", "Bearer fresh"}, authorizations)
+	assert.Equal(t, []string{"fenced", "fresh"}, provider.drops)
 }
 
 // TestOpenChannel_ReachesAHubOverASocket covers a hub addressed by `unix:` or

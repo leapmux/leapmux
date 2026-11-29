@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -24,6 +25,7 @@ import (
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/hubrpc"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
 )
@@ -49,6 +51,37 @@ func (s stubDelegation) GetBearer(context.Context, userid.UserID) (string, error
 	return testBearer, nil
 }
 
+func (stubDelegation) DropBearer(context.Context, userid.UserID, string) error { return nil }
+
+// rotatingDelegation hands out "fenced" until a caller drops it, and "fresh"
+// after that. It records each drop.
+type rotatingDelegation struct {
+	mu      sync.Mutex
+	dropped []string
+}
+
+func (d *rotatingDelegation) GetBearer(context.Context, userid.UserID) (string, error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if len(d.dropped) > 0 {
+		return "fresh", nil
+	}
+	return "fenced", nil
+}
+
+func (d *rotatingDelegation) DropBearer(_ context.Context, _ userid.UserID, bearer string) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	d.dropped = append(d.dropped, bearer)
+	return nil
+}
+
+func (d *rotatingDelegation) drops() []string {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return append([]string(nil), d.dropped...)
+}
+
 // fakeWorkspaceService answers ListTabs and records the credential and the
 // HTTP version it saw.
 //
@@ -61,11 +94,17 @@ type fakeWorkspaceService struct {
 	leapmuxv1connect.UnimplementedWorkspaceServiceHandler
 	gotAuth  string
 	gotProto string
+	// refused is a credential that ListTabs refuses as the hub refuses a
+	// revoked token. Empty refuses none.
+	refused string
 }
 
 func (f *fakeWorkspaceService) ListTabs(ctx context.Context, req *leapmuxv1.ListTabsRequest) (*leapmuxv1.ListTabsResponse, error) {
 	info, _ := connect.CallInfoForServerContext(ctx)
 	f.gotAuth = info.RequestHeader().Get("Authorization")
+	if f.refused != "" && f.gotAuth == f.refused {
+		return nil, connect.NewError(connect.CodeUnauthenticated, "unauthenticated: token revoked")
+	}
 	if proto, ok := requestProtoFrom(ctx); ok {
 		f.gotProto = proto
 	}
@@ -97,6 +136,9 @@ type userEventsHandler struct {
 	gotAuth  chan string
 	gotProto chan string
 	gotQuery chan url.Values
+	// refused is a credential that the upgrade refuses with 401, as the hub
+	// refuses a revoked token. Empty refuses none.
+	refused string
 }
 
 func newUserEventsHandler() *userEventsHandler {
@@ -119,6 +161,10 @@ func (h *userEventsHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	select {
 	case h.gotQuery <- r.URL.Query():
 	default:
+	}
+	if h.refused != "" && r.Header.Get("Authorization") == h.refused {
+		http.Error(w, "unauthenticated: token revoked", http.StatusUnauthorized)
+		return
 	}
 	conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{
 		Subprotocols: []string{contracts.WSSubprotocolUserEventsRelay},
@@ -183,6 +229,50 @@ func TestHubUnaryBridge_ReachesAPlaintextHub(t *testing.T) {
 	// hub that speaks it, the unary call must arrive over HTTP/2 and not fall
 	// back. Peer().Protocol answers "connect" for both hubs and cannot say this.
 	assert.Equal(t, "HTTP/2.0", workspaces.gotProto, "a hub that speaks h2c must be reached over h2c")
+}
+
+// The hub refuses a token that a change to its user's privileges fenced. The
+// bridge must drop that token and send the call once more with a new one.
+func TestHubUnaryBridge_MintsAgainAfterTheHubRefusesTheToken(t *testing.T) {
+	hubURL, workspaces, _ := startHub(t, hubtransporttest.NewServer)
+	workspaces.refused = "Bearer fenced"
+	delegation := &rotatingDelegation{}
+	bridge := controlipc.NewHubUnaryBridge(mustEndpoint(t, hubURL), delegation)
+
+	payload, err := proto.Marshal(&leapmuxv1.ListTabsRequest{})
+	require.NoError(t, err)
+	out, err := bridge.CallHub(context.Background(), userid.MustNew("u-1"), leapmuxv1connect.WorkspaceServiceListTabsProcedure, payload)
+
+	require.NoError(t, err)
+	var resp leapmuxv1.ListTabsResponse
+	require.NoError(t, proto.Unmarshal(out, &resp))
+	assert.Len(t, resp.GetTabs(), 1)
+	assert.Equal(t, "Bearer fresh", workspaces.gotAuth)
+	assert.Equal(t, []string{"fenced"}, delegation.drops())
+}
+
+// The user event stream of a tab presents the token at its upgrade, and must
+// recover from a refused token as a unary call does.
+func TestHubEventStreamer_MintsAgainAfterTheHubRefusesTheToken(t *testing.T) {
+	hubURL, _, events := startHub(t, hubtransporttest.NewServer)
+	events.refused = "Bearer fenced"
+	events.gotAuth = make(chan string, 2)
+	delegation := &rotatingDelegation{}
+	streamer := controlipc.NewHubEventStreamer(mustEndpoint(t, hubURL), delegation)
+	payload, err := proto.Marshal(&leapmuxv1.WatchUserRequest{})
+	require.NoError(t, err)
+
+	frames := 0
+	err = streamer.StreamHub(testutil.DeadlineContext(t), userid.MustNew("u-1"), hubrpc.WatchUserStream, payload, func([]byte) error {
+		frames++
+		return nil
+	})
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, frames)
+	assert.Equal(t, "Bearer fenced", <-events.gotAuth)
+	assert.Equal(t, "Bearer fresh", <-events.gotAuth)
+	assert.Equal(t, []string{"fenced"}, delegation.drops())
 }
 
 // TestHubUnaryBridge_ReachesAnHTTP11OnlyHub covers the same call against a

@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/service"
+	"github.com/leapmux/leapmux/util/ctxutil"
 )
 
 // LocalDispatcher exposes the dispatcher operation that accepts a local inter-process communication (IPC) response writer.
@@ -39,6 +40,23 @@ type CrossWorkerClient interface {
 // which holds no row for the tab (see service.Service.DescribeCallSource).
 type CallSources interface {
 	DescribeCallSource(ctx context.Context, tabID string) (*leapmuxv1.CallSource, error)
+}
+
+// SiblingTunnelOpener opens a tunnel session to one target on a sibling Worker,
+// on a channel that the session owns. target.WorkerID identifies the sibling,
+// and each connection of the session dials target.Addr and target.Port. The
+// caller must Close the session. It is a separate interface from
+// CrossWorkerClient, so an implementation of that interface needs no tunnel
+// method.
+type SiblingTunnelOpener interface {
+	OpenTunnelSession(ctx context.Context, userID userid.UserID, target service.TabTunnelTarget) (service.TabTunnelSession, error)
+}
+
+// LocalTunnelDialer dials a tunnel target from this Worker's own network, after
+// the checks that the Worker's tunnel handlers apply (see
+// service.Service.DialLocalTunnel).
+type LocalTunnelDialer interface {
+	DialLocalTunnel(ctx context.Context, caller channel.Caller, targetAddr string, targetPort uint32) (service.TabTunnelConn, error)
 }
 
 // HubClient sends hub requests for the spawning user with a delegation token.
@@ -87,6 +105,11 @@ type Router struct {
 	Hub        HubClient
 	HubStreams HubStreamer
 	Streams    LocalStreams
+	// SiblingTunnels opens a tunnel session to a sibling Worker, and
+	// LocalTunnels dials a tunnel target from this Worker. A nil one answers
+	// Unimplemented for its destination, and leaves the other one working.
+	SiblingTunnels SiblingTunnelOpener
+	LocalTunnels   LocalTunnelDialer
 	// StreamCancellers maps the IPC stream's client_request_id to a
 	// streamCancelEntry. StreamInner stores the entry when its stream starts
 	// and removes it in a defer when the call returns, on every path, a
@@ -101,12 +124,20 @@ type streamCancelEntry struct {
 	inbox  channel.StreamInbox
 }
 
+// selectsThisWorker reports whether targetWorkerID selects this Worker as the
+// destination of a route: an empty id and this Worker's own id select this
+// Worker, and any other id selects a sibling Worker. CallInner, StreamInner
+// and OpenTunnelSession each select their destination with it.
+func (r *Router) selectsThisWorker(targetWorkerID string) bool {
+	return targetWorkerID == "" || targetWorkerID == r.WorkerID
+}
+
 // CallInner executes a unary inner-RPC.
 func (r *Router) CallInner(ctx context.Context, info TokenInfo, method string, payload []byte, targetWorkerID string) (*leapmuxv1.InnerRpcResponse, error) {
 	switch ns := namespaceOf(method); ns {
 	case namespaceWorker:
 		bare := stripNamespace(method)
-		if targetWorkerID == "" || targetWorkerID == r.WorkerID {
+		if r.selectsThisWorker(targetWorkerID) {
 			return r.dispatchLocal(ctx, info, bare, payload), nil
 		}
 		if r.CrossWorker == nil {
@@ -258,7 +289,7 @@ func (r *Router) streamInner(ctx context.Context, info TokenInfo, method string,
 	switch ns := namespaceOf(method); ns {
 	case namespaceWorker:
 		bare := stripNamespace(method)
-		if targetWorkerID == "" || targetWorkerID == r.WorkerID {
+		if r.selectsThisWorker(targetWorkerID) {
 			return r.streamLocal(streamCtx, info, bare, payload, entry, onMsg)
 		}
 		if r.CrossWorker == nil {
@@ -299,6 +330,75 @@ func (r *Router) streamInner(ctx context.Context, info TokenInfo, method string,
 		return connect.Errorf(connect.CodeInvalidArgument, "unknown method namespace: %s", method)
 	}
 }
+
+// OpenTunnelSession opens a tunnel session of the token's process to one
+// target, and returns the session with the resolved target, whose WorkerID is
+// never empty. The caller must Close the session.
+//
+// It selects the Worker that dials as every route of the Router selects its
+// Worker, with selectsThisWorker: an empty id or this Worker's id selects this
+// Worker, and any other id selects the sibling.
+//
+// A session to this Worker holds no channel: each of its connections is a TCP
+// connection that this Worker dials directly, under the caller of the token. A
+// session to a sibling holds one dedicated channel.
+//
+// A target that no dial can use fails with the *channelwire.RPCError of
+// service.ValidateTunnelTarget, before any Worker is asked. A failure to open
+// the sibling session returns the error of SiblingTunnels unchanged. The
+// caller maps each error to the error of its stream (see tunnelConnectError).
+func (r *Router) OpenTunnelSession(ctx context.Context, info TokenInfo, target service.TabTunnelTarget) (service.TabTunnelSession, service.TabTunnelTarget, error) {
+	if err := service.ValidateTunnelTarget(target.Addr, target.Port); err != nil {
+		return nil, service.TabTunnelTarget{}, err
+	}
+	if r.selectsThisWorker(target.WorkerID) {
+		if r.LocalTunnels == nil {
+			return nil, service.TabTunnelTarget{}, connect.Errorf(connect.CodeUnimplemented, "local tunnel dialer not configured")
+		}
+		target.WorkerID = r.WorkerID
+		return newLocalTunnelSession(r.LocalTunnels, r.caller(info), target), target, nil
+	}
+	if r.SiblingTunnels == nil {
+		return nil, service.TabTunnelTarget{}, connect.Errorf(connect.CodeUnimplemented, "cross-worker client not configured")
+	}
+	session, err := r.SiblingTunnels.OpenTunnelSession(ctx, r.UserID, target)
+	if err != nil {
+		return nil, service.TabTunnelTarget{}, err
+	}
+	return session, target, nil
+}
+
+// localTunnelSession is the service.TabTunnelSession of this Worker. It dials
+// each connection with LocalTunnels and holds no channel, so only Close ends
+// it.
+type localTunnelSession struct {
+	dialer LocalTunnelDialer
+	caller channel.Caller
+	target service.TabTunnelTarget
+	// ctx ends on Close. Its Done is the Done of the session.
+	ctx    context.Context
+	cancel context.CancelFunc
+}
+
+func newLocalTunnelSession(dialer LocalTunnelDialer, caller channel.Caller, target service.TabTunnelTarget) *localTunnelSession {
+	ctx, cancel := context.WithCancel(context.Background())
+	return &localTunnelSession{dialer: dialer, caller: caller, target: target, ctx: ctx, cancel: cancel}
+}
+
+// Dial dials the target of the session. The dial ends with ctx and with the
+// session, so a session that closed dials nothing, as a session to a sibling
+// dials nothing on a closed channel.
+func (s *localTunnelSession) Dial(ctx context.Context) (service.TabTunnelConn, error) {
+	dialCtx, cancel := ctxutil.WithLinkedCancel(ctx, s.ctx)
+	defer cancel()
+	return s.dialer.DialLocalTunnel(dialCtx, s.caller, s.target.Addr, s.target.Port)
+}
+
+func (s *localTunnelSession) Done() <-chan struct{} { return s.ctx.Done() }
+
+// Close ends the session. It is idempotent and safe from any goroutine. The
+// handler of each connection closes its own connection when Done ends.
+func (s *localTunnelSession) Close() { s.cancel() }
 
 func (r *Router) streamLocal(ctx context.Context, info TokenInfo, method string, payload []byte, entry *streamCancelEntry, onMsg func(*leapmuxv1.InnerStreamMessage) error) error {
 	if r.LocalDispatcher == nil {

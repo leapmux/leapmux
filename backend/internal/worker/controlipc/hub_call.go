@@ -81,15 +81,17 @@ func (b *HubUnaryBridge) CallHub(ctx context.Context, userID userid.UserID, proc
 	if err := proto.Unmarshal(payload, in); err != nil {
 		return nil, fmt.Errorf("controlipc: decode %s request: %w", procedure, err)
 	}
-	bearer, err := b.Delegation.GetBearer(ctx, userID)
+	// A token that the hub refuses is dropped, and the call runs once more
+	// with a new one (see crossworker.WithBearer).
+	_, err = crossworker.WithBearer(ctx, b.Delegation, userID, func(bearer string) (struct{}, error) {
+		client := connect.NewClient(
+			connecthttp.NewTransport(b.HTTPClient, b.ConnectURL, connecthttp.WithReadMaxBytes(0)),
+			bearerInterceptor(bearer),
+		)
+		proto.Reset(out)
+		return struct{}{}, desc.Invoke(ctx, client, in, out)
+	})
 	if err != nil {
-		return nil, fmt.Errorf("delegation bearer: %w", err)
-	}
-	client := connect.NewClient(
-		connecthttp.NewTransport(b.HTTPClient, b.ConnectURL, connecthttp.WithReadMaxBytes(0)),
-		bearerInterceptor(bearer),
-	)
-	if err := desc.Invoke(ctx, client, in, out); err != nil {
 		return nil, err
 	}
 	return proto.Marshal(out)

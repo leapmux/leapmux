@@ -388,6 +388,9 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceListTabStatusesProcedure, leapmuxv1connect.WorkerPrivateServiceListTabStatusesProcedure, func() proto.Message {
 			return &leapmuxv1.ListTabStatusesRequest{TabId: "agent-1"}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceCloseTabTunnelSessionProcedure, leapmuxv1connect.WorkerPrivateServiceCloseTabTunnelSessionProcedure, func() proto.Message {
+			return &leapmuxv1.CloseTabTunnelSessionRequest{SessionId: "session-1"}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, leapmuxv1connect.WorkerPrivateServiceRegisterTabPayloadProcedure, func() proto.Message {
 			return &leapmuxv1.RegisterTabPayloadRequest{Creation: &leapmuxv1.TabCreation{TabId: "tab-1"}, Payload: fileTabPayload("/tmp/x", "")}
 		}},
@@ -775,7 +778,7 @@ func TestCleanupWorkspace_EmptyTabListClosesNothing(t *testing.T) {
 //
 // Methods are enumerated from the guardOwnerOnly bucket of registerAllWithGuards
 // rather than by replaying the four family register functions. An empty payload
-// suffices: ownerOnlyRegistrar.gate runs callerIsWorkerOwner BEFORE the handler
+// suffices: accessRefusal runs callerIsWorkerOwner BEFORE the handler
 // unmarshals anything, so a non-owner is refused without a valid request ever
 // being built -- which is itself the property worth pinning (an ungated handler
 // would get as far as parsing attacker-supplied bytes).
@@ -1141,7 +1144,7 @@ func TestRegisteredByConcurrentSetAndGate(t *testing.T) {
 	}()
 
 	// Handlers left over from a previous connection, still gating.
-	gate := newRegistrar(channel.NewDispatcher(), svc).ownerOnly().gate(
+	gate := withAccessCheck(svc, leapmuxv1.Scope_SCOPE_FILE_READ, guardOwnerOnly,
 		func(context.Context, channel.Caller, *leapmuxv1.InnerRpcRequest, channel.ResponseWriter) {})
 	for range 4 {
 		wg.Add(1)
@@ -1180,7 +1183,7 @@ func TestOwnerGateRefusesEmptyIdentities(t *testing.T) {
 			svc := &Service{}
 			svc.SetRegisteredBy(useridFromTest(tc.registeredBy))
 			reached := false
-			gate := newRegistrar(channel.NewDispatcher(), svc).ownerOnly().gate(
+			gate := withAccessCheck(svc, leapmuxv1.Scope_SCOPE_FILE_READ, guardOwnerOnly,
 				func(context.Context, channel.Caller, *leapmuxv1.InnerRpcRequest, channel.ResponseWriter) {
 					reached = true
 				})

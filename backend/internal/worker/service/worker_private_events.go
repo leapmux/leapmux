@@ -11,7 +11,8 @@ import (
 
 // PrivateEventsBus is the worker-local pub/sub for the E2EE-only events of
 // WorkerPrivateEvent: the tab facts (TabRenamed, TabPayloadRegistered,
-// TabPayloadRevoked, TabStatusChanged) and the commands to the frontends
+// TabPayloadRevoked, TabStatusChanged, TabTunnelsChanged) and the commands to
+// the frontends
 // (QuakePanelCommand, UserNotification, TabRevealCommand). It mirrors the
 // hub-side WorkspaceEventBus shape but lives on the worker so titles and
 // paths never leave E2EE.
@@ -206,6 +207,25 @@ func tabStatusChangedEvent(tabType leapmuxv1.TabType, tabID string, status *leap
 	}
 }
 
+// PublishTabTunnelsChanged broadcasts the whole list of owner's tab tunnel
+// sessions to owner's subscribers. An empty list reports that none is open.
+//
+// TabTunnelStore is the only publisher, and it publishes under its own lock,
+// so the lists leave in the order the store changed.
+func (b *PrivateEventsBus) PublishTabTunnelsChanged(owner userid.UserID, sessions []*leapmuxv1.TabTunnelInfo) {
+	b.publish(owner, tabTunnelsChangedEvent(sessions))
+}
+
+// tabTunnelsChangedEvent builds the TabTunnelsChanged event of one owner's
+// list, for the live publish and for the bootstrap replay alike.
+func tabTunnelsChangedEvent(sessions []*leapmuxv1.TabTunnelInfo) *leapmuxv1.WorkerPrivateEvent {
+	return &leapmuxv1.WorkerPrivateEvent{
+		Event: &leapmuxv1.WorkerPrivateEvent_TabTunnelsChanged{
+			TabTunnelsChanged: &leapmuxv1.TabTunnelsChanged{Sessions: sessions},
+		},
+	}
+}
+
 // SnapshotAndSubscribe registers the subscriber under the bus mutex, takes the
 // snapshot after releasing it, then streams that snapshot before any live event.
 // This is the bootstrap-replay pattern the CRDT plan requires for
@@ -221,8 +241,9 @@ func tabStatusChangedEvent(tabType leapmuxv1.TabType, tabID string, status *leap
 //
 // Quake commands, notification events and tab reveals belong to the live
 // stream. Replaying them would change the client view on every reconnect.
-// TabStatusChanged describes current state, which is why the
-// production snapshotFn replays each status that is set.
+// TabStatusChanged and TabTunnelsChanged describe current state, which is why
+// the production snapshotFn replays each status that is set, and the list of
+// the open tab tunnel sessions.
 //
 // snapshotFn receives the owner and returns the events that should be
 // sent before the live stream. It runs with the bus mutex RELEASED -- the

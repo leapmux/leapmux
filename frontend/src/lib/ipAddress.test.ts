@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { isLoopbackAddress, normalizeBindAddr } from './ipAddress'
+import { formatHostPort, isLoopbackAddress, normalizeBindAddr } from './ipAddress'
 
 /**
  * A case from the cross-language conformance fixture. See that file's `_readme` for the
@@ -53,6 +53,41 @@ describe('normalizeBindAddr', () => {
   it('returns empty for an empty or whitespace-only value', () => {
     expect(normalizeBindAddr('')).toBe('')
     expect(normalizeBindAddr('   ')).toBe('')
+  })
+})
+
+// The CLI prints an address through Go's net.JoinHostPort, and a tunnel row
+// must show the same form.
+describe('formatHostPort', () => {
+  it('joins an IPv4 address and a port', () => {
+    expect(formatHostPort('127.0.0.1', 8080)).toBe('127.0.0.1:8080')
+  })
+
+  it('brackets an IPv6 address', () => {
+    expect(formatHostPort('::1', 8080)).toBe('[::1]:8080')
+    expect(formatHostPort('fe80::1', 22)).toBe('[fe80::1]:22')
+    expect(formatHostPort('::ffff:127.0.0.1', 443)).toBe('[::ffff:127.0.0.1]:443')
+  })
+
+  it('brackets an IPv6 address with a zone, as Go does', () => {
+    expect(formatHostPort('fe80::1%en0', 22)).toBe('[fe80::1%en0]:22')
+  })
+
+  it('adds no second pair to a bracketed IPv6 address', () => {
+    expect(formatHostPort('[::1]', 8080)).toBe('[::1]:8080')
+  })
+
+  it('leaves a hostname alone', () => {
+    expect(formatHostPort('localhost', 3000)).toBe('localhost:3000')
+    expect(formatHostPort('db.internal.example', 5432)).toBe('db.internal.example:5432')
+  })
+
+  it('joins an empty host to its port, as Go does', () => {
+    expect(formatHostPort('', 80)).toBe(':80')
+  })
+
+  it('brackets a host that has one bracket only', () => {
+    expect(formatHostPort('[::1', 80)).toBe('[[::1]:80')
   })
 })
 
@@ -187,7 +222,7 @@ describe('isLoopbackAddress', () => {
 })
 
 // The TS half of the shared conformance fixture. Its Go twin is
-// TestValidateTunnelBindAddr in desktop/go/tunnel_test.go; both read the same file, so a
+// TestRequireLoopbackBindAddr in backend/tunnel/bind_test.go; both read the same file, so a
 // rule change on either side that is not mirrored turns THIS suite (or that one) red --
 // which is the entire reason the fixture exists. Add cases to the fixture, not here.
 describe('tunnel bind-address conformance fixture', () => {

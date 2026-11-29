@@ -101,7 +101,7 @@ func (cfg *TunnelConfig) validateAndNormalize() error {
 	if cfg.BindAddr == "" {
 		cfg.BindAddr = defaultTunnelBindAddr
 	}
-	if err := validateTunnelBindAddr(cfg.BindAddr); err != nil {
+	if err := tunnelpkg.RequireLoopbackBindAddr(cfg.BindAddr); err != nil {
 		return err
 	}
 	if cfg.BindPort == 0 {
@@ -479,31 +479,6 @@ func (m *TunnelManager) checkAdmissionLocked(operationCtx, lifetimeCtx context.C
 // defaultTunnelBindAddr is where a tunnel listens when the caller names no
 // address: loopback, reachable only from this machine.
 const defaultTunnelBindAddr = "127.0.0.1"
-
-// validateTunnelBindAddr refuses to bind a tunnel anywhere but loopback.
-//
-// Both tunnel types forward INTO the worker's network, and neither listener
-// authenticates -- the SOCKS5 server is built with no auth methods, so go-socks5
-// accepts anyone. Their whole security rests on being reachable only from this
-// machine. BindAddr is frontend-supplied (the sibling fields are all validated;
-// this one was only defaulted), so a value of "0.0.0.0" -- from hostile content in
-// the webview, or a user who simply typed it -- turned the laptop into an open,
-// unauthenticated gateway that any host on the LAN could pivot through into the
-// worker's private network.
-//
-// Exposing a tunnel beyond loopback is not inherently wrong, but it is a
-// deliberate act that needs authentication attached; until the listener has any,
-// refuse rather than let it happen silently.
-func validateTunnelBindAddr(bindAddr string) error {
-	ip := net.ParseIP(bindAddr)
-	if ip == nil {
-		return fmt.Errorf("bindAddr must be an IP address, got %q", bindAddr)
-	}
-	if !ip.IsLoopback() {
-		return fmt.Errorf("bindAddr must be a loopback address (the tunnel listener is unauthenticated), got %q", bindAddr)
-	}
-	return nil
-}
 
 // DeleteTunnel stops and removes a tunnel.
 //

@@ -124,7 +124,7 @@ func TestResolveProvider_EmptyEmptyWorkerReturnsTypedError(t *testing.T) {
 // authorization failures stay distinct in scripts.
 func TestResolveProvider_EmptyPropagatesCodedRPCError(t *testing.T) {
 	list := func(context.Context, string, proto.Message, proto.Message) error {
-		return &codedRPCError{Code: "channel_open_failed", Cause: errors.New("noise handshake failed")}
+		return &codedRPCError{Code: stageChannelOpenFailed, Cause: errors.New("noise handshake failed")}
 	}
 	_, err := resolveProvider(context.Background(), "", list)
 	env := failureOf(t, err)

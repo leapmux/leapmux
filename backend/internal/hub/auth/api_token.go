@@ -97,8 +97,10 @@ func AccessWindowFor(createdAt, now time.Time) time.Duration {
 	return min(AccessTokenTTL, RefreshWindowFor(createdAt, now))
 }
 
-// DelegationTokenTTL is the lifetime of a worker-minted delegation
-// token. Short by design: agents that outlive the TTL refresh.
+// DelegationTokenTTL is the window of one renewal of a worker-minted
+// delegation token, and the longest lifetime that a mint grants. Each
+// renewal moves the expiry to one DelegationTokenTTL after the hub's clock and
+// keeps the secret, so a token lives for as long as its Worker renews it.
 const DelegationTokenTTL = 1 * time.Hour
 
 // RefreshReuseGrace is how long a previously-rotated refresh token is

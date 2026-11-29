@@ -10,6 +10,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/logging"
 	"github.com/leapmux/leapmux/internal/servicelaunch"
+	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/leapmux/leapmux/util/version"
 	"github.com/leapmux/leapmux/worker"
 )
@@ -69,7 +70,12 @@ func main() {
 		os.Exit(code)
 	}
 	logging.Setup()
-	os.Exit(cli.Execute(context.Background(), getRoot(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr))
+	code := cli.Execute(context.Background(), getRoot(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr)
+	// A command can return while one of its goroutines still rotates the
+	// CLI's token, as a tunnel command's refresh loop does. Wait for it, so
+	// the exit does not cut the rotation off before it saved the credential.
+	procutil.SealExit()
+	os.Exit(code)
 }
 
 // reportEntryFailure prints the failure of an entry point that runs before

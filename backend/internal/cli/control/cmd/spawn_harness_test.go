@@ -24,6 +24,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	"github.com/leapmux/leapmux/internal/worker/controlipc"
+	"github.com/leapmux/leapmux/internal/worker/service"
 )
 
 // Shared scaffolding for the "run this command from inside a
@@ -492,7 +493,18 @@ func (spawnTabSources) DescribeCallSource(_ context.Context, tabID string) (*lea
 	}}, nil
 }
 
-func startSpawnIPC(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatcher, configure ...func(*controlipc.Router)) {
+// spawnedIPC is the tab socket that startSpawnIPC started, with the store of
+// its tunnel sessions and the bus that the store publishes on. StopWorker ends
+// the lifetime of the socket, as a stop of the Worker does before the socket
+// closes.
+type spawnedIPC struct {
+	Server     *controlipc.Server
+	TabTunnels *service.TabTunnelStore
+	Events     *service.PrivateEventsBus
+	StopWorker context.CancelFunc
+}
+
+func startSpawnIPC(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatcher, configure ...func(*controlipc.Router)) spawnedIPC {
 	t.Helper()
 	if runtime.GOOS == "windows" {
 		t.Skip("uses unix sockets; npipe variant exercised elsewhere")
@@ -510,6 +522,12 @@ func startSpawnIPC(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatc
 		apply(router)
 	}
 
+	events := service.NewPrivateEventsBus()
+	t.Cleanup(events.Stop)
+	tabTunnels := service.NewTabTunnelStore(events)
+	lifetime, stopWorker := context.WithCancel(context.Background())
+	t.Cleanup(stopWorker)
+
 	sockURL := shortIPCSocket(t)
 	rawToken := controlipc.MintToken()
 	srv, err := controlipc.Listen(controlipc.Options{
@@ -521,11 +539,14 @@ func startSpawnIPC(t *testing.T, hub *recordingHub, disp controlipc.LocalDispatc
 			TabID:    "agent-1",
 			TabType:  leapmuxv1.TabType_TAB_TYPE_AGENT,
 		},
-		Router: router,
+		Router:     router,
+		TabTunnels: tabTunnels,
+		Lifetime:   lifetime,
 	})
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = srv.Close() })
 
 	t.Setenv("LEAPMUX_CONTROL_SOCK", sockURL)
 	t.Setenv("LEAPMUX_CONTROL_TOKEN", rawToken)
+	return spawnedIPC{Server: srv, TabTunnels: tabTunnels, Events: events, StopWorker: stopWorker}
 }

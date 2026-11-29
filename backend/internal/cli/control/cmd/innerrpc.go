@@ -27,20 +27,64 @@ func callInnerRPC(ctx context.Context, c control.Peer, workerID, method string, 
 	// Validate serialization once before a malformed request can start a Noise_NK handshake.
 	payload, err := proto.Marshal(in)
 	if err != nil {
-		return &codedRPCError{Code: "marshal_failed", Cause: err}
+		return &codedRPCError{Code: stageMarshalFailed, Cause: err}
 	}
 	return withWorkerChannel(ctx, c, workerID, func(w workerCall) error {
 		return w.callPayloadWithVersion(ctx, method, payload, out)
 	})
 }
 
+// rpcStage states which stage of an inner call failed. It is a closed set, so
+// a producer cannot misspell a stage and lose its classification.
+type rpcStage int
+
+const (
+	// stageInvalidRequest: the call lacks what it needs, such as a worker id
+	// or a transport.
+	stageInvalidRequest rpcStage = iota + 1
+	// stageMarshalFailed: the request did not encode.
+	stageMarshalFailed
+	// stageUnmarshalFailed: the response did not decode.
+	stageUnmarshalFailed
+	// stageChannelOpenFailed: the call could not reach the worker. The
+	// channel or the stream to the worker did not open, or the tab's control
+	// socket answered with a code that states so (see classifyConnectCode).
+	stageChannelOpenFailed
+	// stageRPCError: the worker or the hub refused the call in-band, with its
+	// own code.
+	stageRPCError
+	// stageRPCFailed: the call failed with no in-band refusal, such as on a
+	// channel that closed.
+	stageRPCFailed
+)
+
+// String returns the word of the stage. An error with no cause returns the
+// word as its message, and the error envelope of such an error states it.
+func (s rpcStage) String() string {
+	switch s {
+	case stageInvalidRequest:
+		return "invalid_request"
+	case stageMarshalFailed:
+		return "marshal_failed"
+	case stageUnmarshalFailed:
+		return "unmarshal_failed"
+	case stageChannelOpenFailed:
+		return "channel_open_failed"
+	case stageRPCError:
+		return "rpc_error"
+	case stageRPCFailed:
+		return "rpc_failed"
+	}
+	return fmt.Sprintf("rpcStage(%d)", int(s))
+}
+
 // codedRPCError records which stage of an inner call failed: the channel
 // open, the marshaling, or the call itself. isWorkerUnreachable reads the
 // stage to decide whether `tab close` may fall back to a CRDT-only close,
 // and CLIError maps the stage to the code of the error envelope.
-// Error returns the code when the cause is nil.
+// Error returns the word of the stage when the cause is nil.
 type codedRPCError struct {
-	Code  string
+	Code  rpcStage
 	Cause error
 }
 
@@ -51,7 +95,7 @@ type codedRPCError struct {
 // any HintProvider hints once without duplication.
 func (e *codedRPCError) CLIError() *cli.Error {
 	switch e.Code {
-	case "channel_open_failed":
+	case stageChannelOpenFailed:
 		if e.Cause != nil {
 			if errors.Is(e.Cause, context.Canceled) ||
 				errors.Is(e.Cause, context.DeadlineExceeded) ||
@@ -78,20 +122,23 @@ func (e *codedRPCError) CLIError() *cli.Error {
 		}
 		return cli.Wrap(cli.CodeWorkerOffline, e, "the worker cannot be reached").
 			WithHint(`run "leapmux worker list" to see which workers are online`)
-	case "invalid_request":
+	case stageInvalidRequest:
 		return cli.Wrap(cli.CodeUsage, e, "")
-	case "marshal_failed", "unmarshal_failed":
+	case stageMarshalFailed, stageUnmarshalFailed:
 		return cli.Wrap(cli.CodeInternal, e, "")
+	case stageRPCError, stageRPCFailed:
+		// The code after the switch handles these: an internal error when
+		// there is no cause, and otherwise the classification of the cause.
 	}
 	if e.Cause == nil {
-		return cli.Newf(cli.CodeInternal, "%s", e.Code)
+		return cli.Newf(cli.CodeInternal, "%s", e.Code.String())
 	}
 	return nil
 }
 
 func (e *codedRPCError) Error() string {
 	if e.Cause == nil {
-		return e.Code
+		return e.Code.String()
 	}
 	return e.Cause.Error()
 }
@@ -123,7 +170,7 @@ func (w workerCall) Call(ctx context.Context, method string, in, out proto.Messa
 	}
 	payload, err := proto.Marshal(in)
 	if err != nil {
-		return &codedRPCError{Code: "marshal_failed", Cause: err}
+		return &codedRPCError{Code: stageMarshalFailed, Cause: err}
 	}
 	return w.callPayloadWithVersion(ctx, method, payload, out)
 }
@@ -144,7 +191,7 @@ func (w workerCall) withVersion(ctx context.Context, method string, err error) e
 		peer += " " + w.workerID
 	}
 	var ipcError *codedRPCError
-	if w.ipc != nil && errors.As(err, &ipcError) && ipcError.Code == "rpc_failed" {
+	if w.ipc != nil && errors.As(err, &ipcError) && ipcError.Code == stageRPCFailed {
 		// An IPC refusal before dispatch came from the local socket.
 		peer = "Worker IPC"
 		w.workerID = ""
@@ -173,7 +220,7 @@ func (w workerCall) callPayload(ctx context.Context, method string, payload []by
 		return localIPCCallInnerBest(ctx, w.ipc, w.workerID, method, payload, out)
 	}
 	if w.ch == nil {
-		return &codedRPCError{Code: "invalid_request", Cause: errors.New("worker_id is required")}
+		return &codedRPCError{Code: stageInvalidRequest, Cause: errors.New("worker_id is required")}
 	}
 	resp, err := w.ch.CallRPC(ctx, method, payload)
 	if err != nil {
@@ -181,7 +228,7 @@ func (w workerCall) callPayload(ctx context.Context, method string, payload []by
 	}
 	if out != nil && len(resp.GetPayload()) > 0 {
 		if err := proto.Unmarshal(resp.GetPayload(), out); err != nil {
-			return &codedRPCError{Code: "unmarshal_failed", Cause: err}
+			return &codedRPCError{Code: stageUnmarshalFailed, Cause: err}
 		}
 	}
 	return nil
@@ -202,9 +249,9 @@ func (w workerCall) callPayload(ctx context.Context, method string, payload []by
 // handler only, and CallRPC registers none.
 func channelRPCError(err error) *codedRPCError {
 	if errors.As(err, new(*channelwire.RPCError)) {
-		return &codedRPCError{Code: "rpc_error", Cause: inBandError(err)}
+		return &codedRPCError{Code: stageRPCError, Cause: inBandError(err)}
 	}
-	return &codedRPCError{Code: "rpc_failed", Cause: err}
+	return &codedRPCError{Code: stageRPCFailed, Cause: err}
 }
 
 // openHubE2EEChannel opens a Noise_NK E2EE channel to workerID over hub,
@@ -212,11 +259,11 @@ func channelRPCError(err error) *codedRPCError {
 // workers), and CLI/Hub version mismatches uniformly.
 func openHubE2EEChannel(openCtx, lifeCtx context.Context, hub *control.HubClient, workerID string) (*tunnel.Channel, error) {
 	if workerID == "" {
-		return nil, &codedRPCError{Code: "invalid_request", Cause: errors.New("worker_id is required")}
+		return nil, &codedRPCError{Code: stageInvalidRequest, Cause: errors.New("worker_id is required")}
 	}
 	ch, err := hub.OpenE2EEChannel(openCtx, lifeCtx, workerID)
 	if err != nil {
-		return nil, withHubVersion(openCtx, hub, &codedRPCError{Code: "channel_open_failed", Cause: err})
+		return nil, withHubVersion(openCtx, hub, &codedRPCError{Code: stageChannelOpenFailed, Cause: err})
 	}
 	return ch, nil
 }
@@ -277,7 +324,7 @@ func withWorkerChannelMode(ctx context.Context, p control.Peer, workerID string,
 func localIPCCallInnerBest(ctx context.Context, c *control.WorkerIPCClient, workerID, method string, payload []byte, out proto.Message) error {
 	ipc, err := c.ControlIPCService()
 	if err != nil {
-		return &codedRPCError{Code: "invalid_request", Cause: err}
+		return &codedRPCError{Code: stageInvalidRequest, Cause: err}
 	}
 	resp, err := ipc.CallInner(ctx, &leapmuxv1.CallInnerRequest{
 		Method:         "worker." + method,
@@ -289,20 +336,20 @@ func localIPCCallInnerBest(ctx context.Context, c *control.WorkerIPCClient, work
 		// Match the hub transport's channel_open_failed code so isWorkerUnreachable permits the CRDT-only fallback on both transports.
 		// controlipc.relayError must preserve the original code. Replacing it with CodeInternal prevents this fallback.
 		if classifyConnectCode(err) {
-			return &codedRPCError{Code: "channel_open_failed", Cause: err}
+			return &codedRPCError{Code: stageChannelOpenFailed, Cause: err}
 		}
-		return &codedRPCError{Code: "rpc_failed", Cause: err}
+		return &codedRPCError{Code: stageRPCFailed, Cause: err}
 	}
 	if err := channelwire.ErrorOf(resp.GetError()); err != nil {
 		// The worker answers a refusal in-band, with its code: the local
 		// worker through dispatchLocal, and a sibling worker through
 		// Router.CallInner, which keeps the sibling's in-band error. Report
 		// the error with that code so callers can classify it.
-		return &codedRPCError{Code: "rpc_error", Cause: inBandError(err)}
+		return &codedRPCError{Code: stageRPCError, Cause: inBandError(err)}
 	}
 	if out != nil && len(resp.GetPayload()) > 0 {
 		if err := proto.Unmarshal(resp.GetPayload(), out); err != nil {
-			return &codedRPCError{Code: "unmarshal_failed", Cause: err}
+			return &codedRPCError{Code: stageUnmarshalFailed, Cause: err}
 		}
 	}
 	return nil

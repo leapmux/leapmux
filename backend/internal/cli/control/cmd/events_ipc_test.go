@@ -7,7 +7,6 @@ import (
 	"strings"
 	"sync"
 	"testing"
-	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
@@ -295,29 +294,15 @@ type liveRun struct {
 	out    *lineSink
 	errOut *lineSink
 	cancel context.CancelFunc
-	code   chan int
+	code   <-chan int
 }
 
 // runControlLive starts `leapmux control <args...>` through cli.Execute, the
 // path that the binary takes. Cancelling the run stops it as Ctrl-C does.
 func runControlLive(t *testing.T, args ...string) *liveRun {
 	t.Helper()
-	root := NewCommand()
-	ctx, cancel := context.WithCancel(context.Background())
-	run := &liveRun{out: newLineSink(), errOut: newLineSink(), cancel: cancel, code: make(chan int, 1)}
-	finished := make(chan struct{})
-	go func() {
-		run.code <- cli.Execute(ctx, root, args, strings.NewReader(""), run.out, run.errOut)
-		close(finished)
-	}()
-	t.Cleanup(func() {
-		cancel()
-		select {
-		case <-finished:
-		case <-time.After(30 * time.Second):
-			t.Error("the command did not stop")
-		}
-	})
+	run := &liveRun{out: newLineSink(), errOut: newLineSink()}
+	run.cancel, run.code = executeLive(t, strings.NewReader(""), run.out, run.errOut, args...)
 	return run
 }
 
