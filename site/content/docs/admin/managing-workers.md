@@ -50,7 +50,7 @@ sequenceDiagram
 
 ## Register a Worker
 
-{{< video-clip src="remote-workers-tunnels" poster="register-worker-dialog" alt="Animated walkthrough of inspecting the online gpu-devbox Worker menu and opening the Register worker dialog with POSIX and PowerShell registration commands" caption="Inspect connected remote Workers in the sidebar and mint copy-ready POSIX or PowerShell registration commands in one dialog." width="1280" height="800" >}}
+{{< video-clip src="remote-workers-tunnels" alt="Animated walkthrough of inspecting the online gpu-devbox Worker menu and opening the Register worker dialog with POSIX and PowerShell registration commands" caption="Inspect connected remote Workers in the sidebar and mint copy-ready POSIX or PowerShell registration commands in one dialog." width="1280" height="800" >}}
 
 {{% steps %}}
 

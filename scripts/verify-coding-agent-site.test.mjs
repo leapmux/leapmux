@@ -1,9 +1,12 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
-import { describe, expect, it } from 'bun:test'
-import { codingAgentMatrixDimensions, findDuplicateTopH1, findOrphanH2Headings, verifyBuiltSiteArtifacts, verifyCodingAgentProviderCount, verifyCodingAgentSite, verifyCodingAgentTicker, verifyInternalAnchors, verifyReverseProxySamples } from './verify-coding-agent-site.mjs'
+import { afterEach, describe, expect, it } from 'bun:test'
+import { buildManifest, unavailableManifest } from './site-release-manifest.mjs'
+import { scratchDirectories, writeFiles } from './test-support.mjs'
+import { githubRelease } from './test-support/release-fixture.mjs'
+import { codingAgentMatrixDimensions, findDuplicateTopH1, findOrphanH2Headings, verifyAgentIndex, verifyAgentPage, verifyAgentPages, verifyBuiltSiteArtifacts, verifyCodingAgentProviderCount, verifyCodingAgentSite, verifyHomePage, verifyInternalAnchors, verifyReleaseLinks, verifyReverseProxySamples, verifySecurityTxt } from './verify-coding-agent-site.mjs'
 
 const require = createRequire(new URL('../frontend/package.json', import.meta.url))
 const { JSDOM } = require('jsdom')
@@ -550,67 +553,652 @@ describe('verifyCodingAgentProviderCount', () => {
   })
 })
 
-describe('verifyCodingAgentTicker', () => {
-  const tickerHtml = `
-    <div class="agent-ticker" role="region" aria-label="Supported coding agents" style="--agent-ticker-count: 1;">
-      <div class="agent-ticker-viewport">
-        <div class="agent-ticker-track">
-          <ul class="agent-ticker-list" role="list">
-            <li class="agent-ticker-item">
-              <a class="agent-ticker-link" href="https://pi.dev/" title="Pi">
-                <img src="/icons/agents/pi.svg" width="24" height="24" alt="Pi">
-              </a>
-            </li>
-          </ul>
-          <ul class="agent-ticker-list" role="list" aria-hidden="true">
-            <li class="agent-ticker-item">
-              <a class="agent-ticker-link" href="https://pi.dev/" tabindex="-1" title="Pi">
-                <img src="/icons/agents/pi.svg" width="24" height="24" alt="">
-              </a>
-            </li>
-          </ul>
-        </div>
-      </div>
-    </div>
-  `
+// The pages that the templates generate from the matrix: the landing page, the index of the
+// agents, and the page of each agent. Three providers in two roster parts, and two published
+// features whose order in the features list differs from the order of their groups.
+const SITE_AMP_DETAIL = 'The stream protocol of Amp has no question tool, as its protocol reference states.'
+const siteFeatures = {
+  groups: [
+    { id: 'conversation', label: 'Conversation' },
+    { id: 'tools', label: 'Tools' },
+  ],
+  features: [
+    {
+      id: 'mcp-input-request',
+      label: 'MCP input request',
+      description: 'Collects requested fields.',
+      showInMatrix: true,
+      group: 'tools',
+    },
+    {
+      id: 'agent-questions',
+      label: 'Agent questions',
+      description: 'Asks the user.',
+      showInMatrix: true,
+      group: 'conversation',
+    },
+    {
+      id: 'basic-chat',
+      label: 'Basic chat',
+      description: 'Receives a prompt and returns an answer.',
+      showInMatrix: false,
+    },
+  ],
+}
+const siteChecklist = {
+  supportStates: SUPPORT_STATES,
+  providerGroups: [
+    [
+      {
+        id: 'pi',
+        label: 'Pi',
+        url: 'https://pi.dev/',
+        icon: '/icons/agents/pi.svg',
+        userNote: 'Provider note with a [link](https://pi.dev/packages).',
+        detailNote: PROVIDER_DETAIL,
+      },
+      {
+        id: 'amp',
+        label: 'Amp',
+        url: 'https://ampcode.com/',
+        icon: '/icons/agents/amp.svg',
+        userNote: '',
+        detailNote: '',
+      },
+    ],
+    [
+      {
+        id: 'kilo',
+        label: 'Kilo',
+        url: 'https://kilo.ai/',
+        icon: '/icons/agents/kilo.svg',
+        userNote: '',
+        detailNote: '',
+      },
+    ],
+  ],
+  cells: {
+    'mcp-input-request': {
+      pi: { support: 'agent-limit', userNote: 'Cell-specific **value**. See [the issue](https://pi.dev/issues/1).', detailNote: CELL_DETAIL },
+      amp: { support: 'supported', userNote: '', detailNote: '' },
+      kilo: { support: 'leapmux-limit', userNote: 'Planned.', detailNote: 'The Kilo integration lacks the form renderer for this request.' },
+    },
+    'agent-questions': {
+      pi: { support: 'supported', userNote: '', detailNote: '' },
+      amp: { support: 'agent-limit', userNote: 'Amp asks no question.', detailNote: SITE_AMP_DETAIL },
+      kilo: { support: 'supported', userNote: '', detailNote: '' },
+    },
+    'basic-chat': {
+      pi: { support: 'supported', userNote: '', detailNote: '' },
+      amp: { support: 'supported', userNote: '', detailNote: '' },
+      kilo: { support: 'supported', userNote: '', detailNote: '' },
+    },
+  },
+}
+const LEGEND_ENTRIES = '<li><span aria-hidden="true">✅</span> Supported</li><li><span aria-hidden="true">🚫</span> The agent does not offer it</li><li><span aria-hidden="true">🚧</span> LeapMux does not support it yet</li>'
+const AMP_ICONS = alt => `<img class="lm-theme-light" src="/icons/agents/amp.svg" alt="${alt}"><img class="lm-theme-dark" src="/icons/agents/dark/amp.svg" alt="${alt}">`
 
-  it('accepts a dynamic ticker matching every source provider', () => {
-    expect(verifyCodingAgentTicker(tickerHtml, checklist)).toEqual([])
+const homeHtml = `
+<h1>Run a fleet of coding agents on machines you own.</h1>
+<p>Claude Code, Codex, and <span data-agent-provider-more-count>1</span> more agents work side by side.</p>
+<div class="lm-hero-agents">
+  <ul class="lm-hero-agent-list" role="list">
+    <li><a class="lm-hero-agent" href="/agents/pi/"><img src="/icons/agents/pi.svg" alt=""><span>Pi</span></a></li>
+    <li><a class="lm-hero-agent" href="/agents/amp/">${AMP_ICONS('')}<span>Amp</span></a></li>
+  </ul>
+  <a class="lm-hero-agents-more" href="/agents/">+<span data-agent-provider-rest-count>1</span> more agents</a>
+</div>
+<h2><span data-agent-provider-count>3</span> agents, and every cell of the matrix is tested</h2>
+<p>A matrix of <span data-agent-matrix-cell-count>6</span> cells.</p>
+<figure class="lm-matrix-excerpt">
+  <table><thead><tr><th scope="col">Feature</th>
+    <th scope="col" data-provider="pi"><a class="provider-link" href="/agents/pi/"><img src="/icons/agents/pi.svg" alt="Pi"></a></th>
+    <th scope="col" data-provider="amp"><a class="provider-link" href="/agents/amp/">${AMP_ICONS('Amp')}</a></th>
+  </tr></thead>
+  <tbody>
+    <tr data-feature="mcp-input-request"><th scope="row">MCP input request</th><td><span role="img" aria-label="The agent does not offer it">🚫</span></td><td><span role="img" aria-label="Supported">✅</span></td></tr>
+    <tr data-feature="agent-questions"><th scope="row">Agent questions</th><td><span role="img" aria-label="Supported">✅</span></td><td><span role="img" aria-label="The agent does not offer it">🚫</span></td></tr>
+  </tbody></table>
+  <ul class="lm-matrix-excerpt-legend" role="list">${LEGEND_ENTRIES}</ul>
+</figure>
+`
+
+describe('verifyHomePage', () => {
+  const verify = page => verifyHomePage(page, siteFeatures, siteChecklist)
+
+  it('accepts the counts, the agent logos, and the matrix excerpt that the matrix gives', () => {
+    expect(verify(homeHtml)).toEqual([])
   })
 
-  it('rejects a page without a ticker', () => {
-    expect(verifyCodingAgentTicker('<h1>Hello</h1>', checklist))
-      .toContain('the page contains no coding-agent ticker')
+  it('rejects each count that differs from the matrix', () => {
+    expect(verify(homeHtml.replace('data-agent-provider-count>3<', 'data-agent-provider-count>31<')))
+      .toEqual(['provider count 1 is "31", expected 3'])
+    expect(verify(homeHtml.replace('data-agent-provider-more-count>1<', 'data-agent-provider-more-count>3<')))
+      .toEqual(['count of the other providers 1 is "3", expected 1'])
+    expect(verify(homeHtml.replace('data-agent-matrix-cell-count>6<', 'data-agent-matrix-cell-count>9<')))
+      .toEqual(['matrix cell count 1 is "9", expected 6'])
+    // The hidden feature does not count: three providers and two published features give six cells.
+    expect(verify(homeHtml.replace('data-agent-matrix-cell-count>6<', 'data-agent-matrix-cell-count>9<'))).not.toEqual([])
   })
 
-  it('rejects a ticker with a mismatched count CSS variable', () => {
-    expect(verifyCodingAgentTicker(tickerHtml.replace('--agent-ticker-count: 1;', '--agent-ticker-count: 99;'), checklist))
-      .toContain('ticker count property is "99", expected "1"')
+  it('rejects a page without the provider count', () => {
+    expect(verify(homeHtml.replace('<span data-agent-provider-count>3</span>', '3')))
+      .toEqual(['the page contains no generated provider count'])
   })
 
-  it('rejects a ticker with a missing or mismatched provider', () => {
-    expect(verifyCodingAgentTicker(tickerHtml.replace('src="/icons/agents/pi.svg" width="24" height="24" alt="Pi"', 'src="/icons/agents/other.svg" width="24" height="24" alt="Pi"'), checklist))
-      .toContain('ticker provider 1 differs from pi')
-    expect(verifyCodingAgentTicker(tickerHtml.replace('href="https://pi.dev/" title="Pi"', 'href="https://example.com/" title="Pi"'), checklist))
-      .toContain('ticker provider 1 has the wrong URL')
+  it('writes a large cell count with a thousands separator', () => {
+    const providers = Array.from({ length: 40 }, (_, index) => ({
+      id: `agent-${index}`,
+      label: `Agent ${index}`,
+      url: 'https://example.com/',
+      icon: `/icons/agents/agent-${index}.svg`,
+      userNote: '',
+      detailNote: '',
+    }))
+    const large = {
+      supportStates: SUPPORT_STATES,
+      providerGroups: [providers],
+      cells: Object.fromEntries(siteFeatures.features.map(feature => [
+        feature.id,
+        Object.fromEntries(providers.map(provider => [
+          provider.id,
+          { support: 'supported', userNote: '', detailNote: '' },
+        ])),
+      ])),
+    }
+    const manyFeatures = structuredClone(siteFeatures)
+    for (let index = 0; index < 28; index++) {
+      manyFeatures.features.push({
+        id: `feature-${index}`,
+        label: `Feature ${index}`,
+        description: `Does thing ${index}.`,
+        showInMatrix: true,
+        group: 'tools',
+      })
+      large.cells[`feature-${index}`] = large.cells['agent-questions']
+    }
+    // 40 providers and 30 published features give 1,200 cells.
+    const cellError = count => verifyHomePage(`<span data-agent-matrix-cell-count>${count}</span>`, manyFeatures, large).filter(error => error.startsWith('matrix cell count'))
+    expect(cellError('1,200')).toEqual([])
+    expect(cellError('1200')).toEqual(['matrix cell count 1 is "1200", expected 1,200'])
   })
 
-  it('accepts a dynamic ticker with light/dark icon pairs', () => {
-    const themedHtml = tickerHtml
-      .replace('<img src="/icons/agents/pi.svg" width="24" height="24" alt="Pi">', '<img class="agent-ticker-icon-light" src="/icons/agents/pi.svg" width="24" height="24" alt="Pi"><img class="agent-ticker-icon-dark" src="/icons/agents/dark/pi.svg" width="24" height="24" alt="Pi">')
-      .replace('<img src="/icons/agents/pi.svg" width="24" height="24" alt="">', '<img class="agent-ticker-icon-light" src="/icons/agents/pi.svg" width="24" height="24" alt=""><img class="agent-ticker-icon-dark" src="/icons/agents/dark/pi.svg" width="24" height="24" alt="">')
-    expect(verifyCodingAgentTicker(themedHtml, checklist)).toEqual([])
-    expect(verifyCodingAgentTicker(themedHtml.replace('/icons/agents/dark/pi.svg', '/icons/agents/dark/wrong.svg'), checklist))
-      .toContain('ticker provider 1 has a mismatched dark icon')
+  it('rejects an agent logo that leads to the site of another product', () => {
+    expect(verify(homeHtml.replace('<a class="lm-hero-agent" href="/agents/pi/">', '<a class="lm-hero-agent" href="https://pi.dev/">')))
+      .toEqual(['hero agent 1 must link to /agents/pi/'])
   })
 
-  it('rejects an accessible or focusable duplicate loop track', () => {
-    expect(verifyCodingAgentTicker(tickerHtml.replace('aria-hidden="true"', ''), checklist))
-      .toContain('duplicate ticker track must be hidden from assistive technology')
-    expect(verifyCodingAgentTicker(tickerHtml.replace('tabindex="-1"', ''), checklist))
-      .toContain('duplicate ticker provider 1 must not be keyboard focusable')
-    expect(verifyCodingAgentTicker(tickerHtml.replace('alt=""', 'alt="Pi"'), checklist))
-      .toContain('duplicate ticker provider 1 must have an empty alt')
+  it('rejects agent logos that are not the first providers of the matrix, in its order', () => {
+    const swapped = homeHtml
+      .replace('<li><a class="lm-hero-agent" href="/agents/pi/"><img src="/icons/agents/pi.svg" alt=""><span>Pi</span></a></li>', '<li><a class="lm-hero-agent" href="/agents/kilo/"><img src="/icons/agents/kilo.svg" alt=""><span>Kilo</span></a></li>')
+    expect(verify(swapped)).toEqual([
+      'hero agent 1 must link to /agents/kilo/'.replace('kilo', 'pi'),
+      'hero agent 1 differs from pi',
+    ])
+    expect(verify(homeHtml.replace('<span>Pi</span>', '<span>Pie</span>'))).toEqual(['hero agent 1 differs from pi'])
+    expect(verify(homeHtml.replace('/icons/agents/dark/amp.svg" alt=""', '/icons/agents/dark/pi.svg" alt=""'))).toEqual(['hero agent 2 has a mismatched dark icon'])
+  })
+
+  it('rejects a hero without a logo, and a hero with more logos than providers', () => {
+    expect(verify(homeHtml.replace(/<ul class="lm-hero-agent-list"[\s\S]*?<\/ul>/, ''))).toContain('the hero shows no agent logo')
+    const extra = '<li><a class="lm-hero-agent" href="/agents/x/"><img src="/icons/agents/x.svg" alt=""><span>X</span></a></li>'
+    const tooMany = homeHtml
+      .replace('</ul>\n  <a class="lm-hero-agents-more"', `<li><a class="lm-hero-agent" href="/agents/kilo/"><img src="/icons/agents/kilo.svg" alt=""><span>Kilo</span></a></li>${extra}</ul>\n  <a class="lm-hero-agents-more"`)
+    expect(verify(tooMany)).toContain('the hero shows 4 agent logos, but the matrix has 3 providers')
+  })
+
+  it('checks the count of the agents that the logos leave out', () => {
+    const more = '<a class="lm-hero-agents-more" href="/agents/">+<span data-agent-provider-rest-count>1</span> more agents</a>'
+    expect(verify(homeHtml.replace('data-agent-provider-rest-count>1<', 'data-agent-provider-rest-count>23<')))
+      .toEqual(['the hero must state once that 1 more agents exist'])
+    expect(verify(homeHtml.replace(more, ''))).toEqual(['the hero must state once that 1 more agents exist'])
+    expect(verify(homeHtml.replace(more, `${more}${more}`))).toEqual(['the hero must state once that 1 more agents exist'])
+    expect(verify(homeHtml.replace('<a class="lm-hero-agents-more" href="/agents/">', '<a class="lm-hero-agents-more" href="/docs/">')))
+      .toEqual(['the count of the other agents must link to /agents/'])
+  })
+
+  it('accepts no count of other agents when the logos show every agent, and rejects a count of zero', () => {
+    const kilo = '<li><a class="lm-hero-agent" href="/agents/kilo/"><img src="/icons/agents/kilo.svg" alt=""><span>Kilo</span></a></li>'
+    const more = '<a class="lm-hero-agents-more" href="/agents/">+<span data-agent-provider-rest-count>1</span> more agents</a>'
+    const all = homeHtml.replace('</ul>\n  <a class="lm-hero-agents-more"', `${kilo}</ul>\n  <a class="lm-hero-agents-more"`)
+    expect(verify(all.replace(more, ''))).toEqual([])
+    expect(verify(all.replace('data-agent-provider-rest-count>1<', 'data-agent-provider-rest-count>0<')))
+      .toEqual(['the hero must not count more agents, because its logos show every agent'])
+  })
+
+  it('rejects a page without the matrix excerpt', () => {
+    expect(verify(homeHtml.replace(/<figure class="lm-matrix-excerpt">[\s\S]*<\/figure>/, ''))).toEqual(['the page contains no matrix excerpt'])
+  })
+
+  it('rejects excerpt columns that are not the first providers of the matrix', () => {
+    expect(verify(homeHtml.replace('data-provider="pi"', 'data-provider="kilo"'))).toContain('matrix excerpt column 1 must be the provider pi')
+    expect(verify(homeHtml.replace('<th scope="col" data-provider="pi"><a class="provider-link" href="/agents/pi/">', '<th scope="col" data-provider="pi"><a class="provider-link" href="https://pi.dev/">')))
+      .toEqual(['matrix excerpt column 1 must link to /agents/pi/'])
+    expect(verify(homeHtml.replace('<img src="/icons/agents/pi.svg" alt="Pi">', '<img src="/icons/agents/pi.svg" alt="">')))
+      .toEqual(['matrix excerpt column 1 has the wrong logo'])
+    expect(verify(homeHtml.replace(/<th scope="col" data-provider[\s\S]*?<\/tr><\/thead>/, '</tr></thead>'))).toContain('the matrix excerpt has no provider column')
+  })
+
+  it('rejects an excerpt row that the matrix does not publish, and an excerpt without a row', () => {
+    expect(verify(homeHtml.replace('data-feature="agent-questions"', 'data-feature="basic-chat"')))
+      .toEqual(['the matrix excerpt shows basic-chat, which the matrix does not publish'])
+    expect(verify(homeHtml.replace('data-feature="agent-questions"', 'data-feature="no-such-feature"')))
+      .toEqual(['the matrix excerpt shows no-such-feature, which the matrix does not publish'])
+    expect(verify(homeHtml.replace(/<tbody>[\s\S]*<\/tbody>/, '<tbody></tbody>'))).toEqual(['the matrix excerpt has no feature row'])
+  })
+
+  it('rejects an excerpt cell that differs from its source cell', () => {
+    const wrongState = homeHtml.replace('<tr data-feature="agent-questions"><th scope="row">Agent questions</th><td><span role="img" aria-label="Supported">✅</span></td>', '<tr data-feature="agent-questions"><th scope="row">Agent questions</th><td><span role="img" aria-label="The agent does not offer it">🚫</span></td>')
+    expect(verify(wrongState)).toEqual(['the matrix excerpt has wrong support for pi/agent-questions'])
+    const wrongLabel = homeHtml.replace('<th scope="row">Agent questions</th>', '<th scope="row">Questions</th>')
+    expect(verify(wrongLabel)).toEqual(['matrix excerpt row agent-questions has a wrong row header'])
+    const missingCell = homeHtml.replace('<td><span role="img" aria-label="Supported">✅</span></td><td><span role="img" aria-label="The agent does not offer it">🚫</span></td></tr>', '<td><span role="img" aria-label="Supported">✅</span></td></tr>')
+    expect(verify(missingCell)).toEqual([
+      'matrix excerpt row agent-questions has 1 cells, expected 2',
+      'the matrix excerpt has wrong support for amp/agent-questions',
+    ])
+  })
+
+  it('checks the legend of the excerpt', () => {
+    expect(verify(homeHtml.replace('<li><span aria-hidden="true">🚧</span> LeapMux does not support it yet</li></ul>\n</figure>', '</ul>\n</figure>')))
+      .toEqual(['matrix excerpt: expected 3 legend entries, found 2'])
+    expect(verify(homeHtml.replace('<ul class="lm-matrix-excerpt-legend" role="list">', '<ul class="lm-matrix-excerpt-legend">')))
+      .toEqual(['matrix excerpt: the support legend must have the list role'])
+  })
+
+  it('finds a detail note in the excerpt', () => {
+    expect(verify(homeHtml.replace('</figure>', `<p>${CELL_DETAIL}</p></figure>`)))
+      .toEqual(['detail note of pi/mcp-input-request appears on the website'])
+  })
+})
+
+const agentIndexHtml = `
+<p>LeapMux runs <span data-agent-provider-count>3</span> coding agents.</p>
+<ul class="lm-agent-cards" role="list">
+  <li><a class="lm-agent-card" href="/agents/pi/" data-agent="pi"><span class="lm-agent-card-icon"><img src="/icons/agents/pi.svg" alt=""></span><span class="lm-agent-card-name">Pi</span><span class="lm-agent-card-count">1 of 2 features</span></a></li>
+  <li><a class="lm-agent-card" href="/agents/amp/" data-agent="amp"><span class="lm-agent-card-icon">${AMP_ICONS('')}</span><span class="lm-agent-card-name">Amp</span><span class="lm-agent-card-count">1 of 2 features</span></a></li>
+  <li><a class="lm-agent-card" href="/agents/kilo/" data-agent="kilo"><span class="lm-agent-card-icon"><img src="/icons/agents/kilo.svg" alt=""></span><span class="lm-agent-card-name">Kilo</span><span class="lm-agent-card-count">1 of 2 features</span></a></li>
+</ul>
+`
+
+describe('verifyAgentIndex', () => {
+  const verify = page => verifyAgentIndex(page, siteFeatures, siteChecklist)
+
+  it('accepts one card for each provider, with the number of features that work', () => {
+    expect(verify(agentIndexHtml)).toEqual([])
+  })
+
+  it('counts only the published features that the agent supports', () => {
+    // Pi supports the hidden feature also, and it still counts one of two.
+    expect(verify(agentIndexHtml.replace('data-agent="pi"><span class="lm-agent-card-icon"><img src="/icons/agents/pi.svg" alt=""></span><span class="lm-agent-card-name">Pi</span><span class="lm-agent-card-count">1 of 2 features', 'data-agent="pi"><span class="lm-agent-card-icon"><img src="/icons/agents/pi.svg" alt=""></span><span class="lm-agent-card-name">Pi</span><span class="lm-agent-card-count">2 of 3 features')))
+      .toEqual(['agent card 1 must read "1 of 2 features"'])
+    const none = structuredClone(siteChecklist)
+    none.cells['mcp-input-request'].amp.support = 'leapmux-limit'
+    expect(verifyAgentIndex(agentIndexHtml, siteFeatures, none)).toEqual(['agent card 2 must read "0 of 2 features"'])
+  })
+
+  it('rejects a missing card, a card out of order, and a card that leads elsewhere', () => {
+    expect(verify(agentIndexHtml.replace(/<li><a class="lm-agent-card" href="\/agents\/kilo\/"[\s\S]*?<\/li>/, '')))
+      .toEqual(['expected 3 agent cards, found 2'])
+    expect(verify(agentIndexHtml.replace('href="/agents/pi/" data-agent="pi"', 'href="https://pi.dev/" data-agent="pi"')))
+      .toEqual(['agent card 1 must be pi and link to /agents/pi/'])
+    expect(verify(agentIndexHtml.replace('<span class="lm-agent-card-name">Pi</span>', '<span class="lm-agent-card-name">Kilo</span>')))
+      .toEqual(['agent card 1 differs from pi'])
+    expect(verify(agentIndexHtml.replace('<img src="/icons/agents/kilo.svg" alt="">', '<img src="/icons/agents/pi.svg" alt="">')))
+      .toEqual(['agent card 3 differs from kilo'])
+  })
+
+  it('rejects a page without cards, and a page with a wrong provider count', () => {
+    expect(verify('<p><span data-agent-provider-count>3</span></p>')).toEqual(['expected 3 agent cards, found 0'])
+    expect(verify(agentIndexHtml.replace('data-agent-provider-count>3<', 'data-agent-provider-count>2<')))
+      .toEqual(['provider count 1 is "2", expected 3'])
+  })
+})
+
+/** The page of one agent, as layouts/agents/page.html and _partials/agent-page-body.html render it. */
+const featureLink = (id, label) => `<a href="/docs/reference/supported-agents/#feature-${id}">${label}</a>`
+const piPageHtml = `
+<main id="content" class="lm-agent-page">
+  <header class="lm-agent-header"><h1>Pi in LeapMux</h1></header>
+  <div class="content">
+    <p>LeapMux runs the Pi command-line program on a machine that you own.</p>
+    <ul><li><strong>Tested features that work:</strong> 1 of 2</li></ul>
+    <h3>Conversation</h3>
+    <table><thead><tr><th>Feature</th><th>Support</th><th>Note</th></tr></thead>
+      <tbody><tr><td>${featureLink('agent-questions', 'Agent questions')}</td><td>✅ Supported</td><td></td></tr></tbody></table>
+    <h3>Tools</h3>
+    <table><thead><tr><th>Feature</th><th>Support</th><th>Note</th></tr></thead>
+      <tbody><tr><td>${featureLink('mcp-input-request', 'MCP input request')}</td><td>🚫 The agent does not offer it</td><td>Cell-specific <strong>value</strong>. See <a href="https://pi.dev/issues/1">the issue</a>.</td></tr></tbody></table>
+    <h2>Notes about Pi<span id="notes-about-pi"></span><a href="#notes-about-pi" class="subheading-anchor" aria-label="Permalink for this section"></a></h2>
+    <p>Provider note with a <a href="https://pi.dev/packages">link</a>.</p>
+    <h2>Next steps</h2>
+  </div>
+</main>
+`
+const ampPageHtml = `
+<main id="content" class="lm-agent-page">
+  <header class="lm-agent-header"><h1>Amp in LeapMux</h1></header>
+  <div class="content">
+    <ul><li><strong>Tested features that work:</strong> 1 of 2</li></ul>
+    <table><tbody><tr><td>${featureLink('agent-questions', 'Agent questions')}</td><td>🚫 The agent does not offer it</td><td>Amp asks no question.</td></tr></tbody></table>
+    <table><tbody><tr><td>${featureLink('mcp-input-request', 'MCP input request')}</td><td>✅ Supported</td><td></td></tr></tbody></table>
+    <h2>Next steps</h2>
+  </div>
+</main>
+`
+
+describe('verifyAgentPage', () => {
+  const [pi, amp] = siteChecklist.providerGroups[0]
+  const verifyPi = page => verifyAgentPage(page, pi, siteFeatures, siteChecklist)
+  const verifyAmp = page => verifyAgentPage(page, amp, siteFeatures, siteChecklist)
+
+  it('accepts the rows, the notes, and the count of an agent, with and without a provider note', () => {
+    expect(verifyPi(piPageHtml)).toEqual([])
+    expect(verifyAmp(ampPageHtml)).toEqual([])
+  })
+
+  it('rejects a page of another layout', () => {
+    expect(verifyPi('<main><h1>Pi in LeapMux</h1></main>')).toEqual(['the page has no agent content'])
+  })
+
+  it('rejects a wrong title and a wrong count of features that work', () => {
+    expect(verifyPi(piPageHtml.replace('<h1>Pi in LeapMux</h1>', '<h1>Pi</h1>'))).toEqual(['the title must read "Pi in LeapMux"'])
+    expect(verifyPi(piPageHtml.replace('1 of 2</li>', '2 of 2</li>'))).toEqual(['the page must state "Tested features that work: 1 of 2"'])
+    // The hidden feature is no row, and it does not count.
+    expect(verifyPi(piPageHtml.replace('1 of 2</li>', '2 of 3</li>'))).toEqual(['the page must state "Tested features that work: 1 of 2"'])
+  })
+
+  it('rejects rows that do not follow the order of the feature groups', () => {
+    // The features list states the tools feature first, and the groups state the conversation group first.
+    const listOrder = ampPageHtml
+      .replace(`<tr><td>${featureLink('agent-questions', 'Agent questions')}</td><td>🚫 The agent does not offer it</td><td>Amp asks no question.</td></tr>`, '@@first@@')
+      .replace(`<tr><td>${featureLink('mcp-input-request', 'MCP input request')}</td><td>✅ Supported</td><td></td></tr>`, `<tr><td>${featureLink('agent-questions', 'Agent questions')}</td><td>🚫 The agent does not offer it</td><td>Amp asks no question.</td></tr>`)
+      .replace('@@first@@', `<tr><td>${featureLink('mcp-input-request', 'MCP input request')}</td><td>✅ Supported</td><td></td></tr>`)
+    expect(verifyAmp(listOrder)).toEqual([
+      'feature row 1 must be agent-questions',
+      'wrong support for agent-questions',
+      'the note of agent-questions differs from source',
+      'feature row 2 must be mcp-input-request',
+      'wrong support for mcp-input-request',
+      'the note of mcp-input-request differs from source',
+    ])
+  })
+
+  it('rejects a missing row and a row that links no definition', () => {
+    expect(verifyAmp(ampPageHtml.replace(/<table><tbody><tr><td><a href="\/docs\/reference\/supported-agents\/#feature-mcp-input-request">[\s\S]*?<\/table>/, '')))
+      .toEqual(['expected 2 feature rows, found 1'])
+    expect(verifyAmp(ampPageHtml.replace(featureLink('mcp-input-request', 'MCP input request'), 'MCP input request')))
+      .toEqual(['feature row 2 must be mcp-input-request'])
+  })
+
+  it('rejects a support state that differs from the source cell', () => {
+    expect(verifyAmp(ampPageHtml.replace('<td>✅ Supported</td>', '<td>🚧 LeapMux does not support it yet</td>'))).toEqual(['wrong support for mcp-input-request'])
+    expect(verifyAmp(ampPageHtml.replace('<td>✅ Supported</td>', '<td>✅</td>'))).toEqual(['wrong support for mcp-input-request'])
+  })
+
+  it('rejects a note that differs from the user note, a changed link, and a note on a cell that has none', () => {
+    expect(verifyAmp(ampPageHtml.replace('Amp asks no question.', 'Amp asks questions.'))).toEqual(['the note of agent-questions differs from source'])
+    expect(verifyAmp(ampPageHtml.replace('<td>Amp asks no question.</td>', '<td></td>'))).toEqual(['the note of agent-questions differs from source'])
+    expect(verifyAmp(ampPageHtml.replace('<td>✅ Supported</td><td></td>', '<td>✅ Supported</td><td>Works well.</td>'))).toEqual(['the note of mcp-input-request differs from source'])
+    expect(verifyPi(piPageHtml.replace('https://pi.dev/issues/1', 'https://pi.dev/issues/2'))).toEqual(['the note of mcp-input-request differs from source'])
+  })
+
+  it('rejects a missing or changed provider note, and a provider note that the provider does not have', () => {
+    expect(verifyPi(piPageHtml.replace('<p>Provider note with a <a href="https://pi.dev/packages">link</a>.</p>', '<p>Another note.</p>')))
+      .toEqual(['the provider note differs from source'])
+    expect(verifyPi(piPageHtml.replace(/<h2>Notes about Pi[\s\S]*?<\/p>/, ''))).toEqual(['the provider note differs from source'])
+    expect(verifyAmp(ampPageHtml.replace('<h2>Next steps</h2>', '<h2>Notes about Amp</h2><p>A note.</p><h2>Next steps</h2>')))
+      .toEqual(['the page shows a provider note, but the provider has no user note'])
+  })
+
+  it('finds a detail note on the page, also the note of another agent', () => {
+    expect(verifyPi(piPageHtml.replace('<h2>Next steps</h2>', `<p>${CELL_DETAIL}</p><h2>Next steps</h2>`)))
+      .toEqual(['detail note of pi/mcp-input-request appears on the website'])
+    expect(verifyPi(piPageHtml.replace('<h2>Next steps</h2>', `<p>${SITE_AMP_DETAIL}</p><h2>Next steps</h2>`)))
+      .toEqual(['detail note of amp/agent-questions appears on the website'])
+    expect(verifyPi(piPageHtml.replace('<h2>Next steps</h2>', `<p>${PROVIDER_DETAIL}</p><h2>Next steps</h2>`)))
+      .toEqual(['detail note of provider pi appears on the website'])
+  })
+})
+
+describe('verifyAgentPages', () => {
+  const scratch = scratchDirectories()
+  afterEach(scratch.cleanup)
+  const kiloPageHtml = ampPageHtml
+    .replace('Amp in LeapMux', 'Kilo in LeapMux')
+    .replace('<td>🚫 The agent does not offer it</td><td>Amp asks no question.</td>', '<td>✅ Supported</td><td></td>')
+    .replace(`${featureLink('mcp-input-request', 'MCP input request')}</td><td>✅ Supported</td><td></td>`, `${featureLink('mcp-input-request', 'MCP input request')}</td><td>🚧 LeapMux does not support it yet</td><td>Planned.</td>`)
+
+  function builtAgentPages() {
+    const publicDir = scratch.create('agent-pages')
+    writeFiles(publicDir, {
+      'agents/index.html': agentIndexHtml,
+      'agents/pi/index.html': piPageHtml,
+      'agents/pi/index.md': '# Pi in LeapMux\n',
+      'agents/amp/index.html': ampPageHtml,
+      'agents/amp/index.md': '# Amp in LeapMux\n',
+      'agents/kilo/index.html': kiloPageHtml,
+      'agents/kilo/index.md': '# Kilo in LeapMux\n',
+    })
+    return publicDir
+  }
+
+  it('accepts the index, and the page and the Markdown export of each provider', () => {
+    expect(verifyAgentPages(builtAgentPages(), siteFeatures, siteChecklist)).toEqual([])
+  })
+
+  it('rejects a build without the index', () => {
+    expect(verifyAgentPages(scratch.create('agent-pages'), siteFeatures, siteChecklist)).toEqual(['agents/index.html: missing built HTML page'])
+  })
+
+  it('reports a missing page, a missing Markdown export, and an error of one page with its path', () => {
+    const publicDir = builtAgentPages()
+    rmSync(join(publicDir, 'agents/kilo/index.html'))
+    rmSync(join(publicDir, 'agents/amp/index.md'))
+    writeFileSync(join(publicDir, 'agents/pi/index.html'), piPageHtml.replace('1 of 2</li>', '2 of 2</li>'))
+    writeFileSync(join(publicDir, 'agents/index.html'), agentIndexHtml.replace('data-agent-provider-count>3<', 'data-agent-provider-count>4<'))
+    expect(verifyAgentPages(publicDir, siteFeatures, siteChecklist)).toEqual([
+      'agents/index.html: provider count 1 is "4", expected 3',
+      'agents/pi/index.html: the page must state "Tested features that work: 1 of 2"',
+      'agents/amp/index.md: missing generated Markdown companion',
+      'agents/kilo/index.html: missing built HTML page',
+    ])
+  })
+})
+
+describe('verifyReleaseLinks', () => {
+  const scratch = scratchDirectories()
+  afterEach(scratch.cleanup)
+  const PRERELEASE = githubRelease({ tag: 'prerelease-20261129-005600', version: '0.0.1-dev' })
+  const STABLE = githubRelease({ tag: 'v1.2.3', version: '1.2.3' })
+  const prereleaseOnly = buildManifest([PRERELEASE])
+  const noRelease = '# LeapMux release index.\n# channel: stable\n# status: none\n'
+
+  /** The release index of one channel, as layouts/_partials/release-index.txt renders it. */
+  function releaseIndex(release) {
+    return [
+      '# LeapMux release index.',
+      `# channel: ${release.channel}`,
+      '# status: released',
+      ...Object.entries(release.assets).map(([role, asset]) => `${role} ${asset.sha256} ${asset.size} ${asset.url}`),
+      '',
+    ].join('\n')
+  }
+
+  /** The pages that offer a download, for the default channel of a manifest. */
+  function builtSite(manifest) {
+    const publicDir = scratch.create('release-links')
+    const release = manifest.channels[manifest.default_channel]
+    const installer = release.assets['desktop-macos-arm64-dmg']
+    const { tap, cask, formula } = release.homebrew
+    writeFiles(publicDir, {
+      'index.html': `<a class="lm-download-option" data-platform="default" href="/download/">Download LeapMux</a><a class="lm-download-option" data-platform="macos" href="${installer.url}" data-lm-download-file="${installer.name}">Download for Mac</a>`,
+      'download/index.html': [
+        ...Object.entries(release.assets).map(([role, asset]) => `<a class="lm-file-link" href="${asset.url}" data-asset-role="${role}">${asset.name}</a>`),
+        `<pre><code>brew install --cask ${tap}/${cask}</code></pre>`,
+        `<pre><code>brew install ${tap}/${formula}</code></pre>`,
+      ].join('\n'),
+      'docs/index.html': '<p>No download here.</p>',
+      'releases/stable.txt': manifest.channels.stable
+        ? releaseIndex(manifest.channels.stable)
+        : noRelease,
+      'releases/prerelease.txt': manifest.channels.prerelease
+        ? releaseIndex(manifest.channels.prerelease)
+        : noRelease.replace('stable', 'prerelease'),
+    })
+    return publicDir
+  }
+
+  it('accepts the links, the commands, and the indexes of a build with one pre-release', () => {
+    expect(verifyReleaseLinks(builtSite(prereleaseOnly), prereleaseOnly)).toEqual([])
+  })
+
+  it('accepts a build with both channels, where the pages offer the stable release', () => {
+    const both = buildManifest([PRERELEASE, STABLE])
+    expect(both.default_channel).toBe('stable')
+    expect(verifyReleaseLinks(builtSite(both), both)).toEqual([])
+  })
+
+  it('rejects a page that still offers the files of an older release', () => {
+    // CI keeps only the newest three pre-releases, so a link to an older one stops working.
+    const older = buildManifest([
+      githubRelease({ tag: 'prerelease-20261101-000000', version: '0.0.1-dev' }),
+    ])
+    const errors = verifyReleaseLinks(builtSite(older), prereleaseOnly)
+    expect(errors).toContain('index.html: the link of LeapMuxDesktop_0.0.1-dev_arm64.dmg differs from the release manifest')
+    expect(errors).toContain('download/index.html: the link of cli-linux-amd64-tar differs from the release manifest')
+    expect(errors).toContain('releases/prerelease.txt: differs from the release manifest')
+  })
+
+  it('rejects a link to a file that the manifest does not hold', () => {
+    const publicDir = builtSite(prereleaseOnly)
+    writeFileSync(join(publicDir, 'index.html'), '<a href="https://example.com/x.dmg" data-lm-download-file="LeapMuxDesktop_9.9.9_arm64.dmg">Download</a><a href="https://example.com/y" data-asset-role="desktop-macos-x64-dmg">Intel</a>')
+    expect(verifyReleaseLinks(publicDir, prereleaseOnly)).toEqual([
+      'index.html: offers LeapMuxDesktop_9.9.9_arm64.dmg, which the release manifest does not hold',
+      'index.html: offers desktop-macos-x64-dmg, which the release manifest does not hold',
+    ])
+  })
+
+  it('rejects a download page that lacks a file or a Homebrew command', () => {
+    const publicDir = builtSite(prereleaseOnly)
+    const page = readFileSync(join(publicDir, 'download/index.html'), 'utf8')
+    writeFileSync(join(publicDir, 'download/index.html'), page
+      .split('\n')
+      .filter(line => !line.includes('data-asset-role="cli-windows-amd64-zip"') && !line.includes('--cask'))
+      .join('\n'))
+    expect(verifyReleaseLinks(publicDir, prereleaseOnly)).toEqual([
+      'download/index.html: offers no link for cli-windows-amd64-zip',
+      'download/index.html: lacks the command "brew install --cask leapmux/tap/leapmux-desktop-prerelease"',
+    ])
+    rmSync(join(publicDir, 'download/index.html'))
+    expect(verifyReleaseLinks(publicDir, prereleaseOnly)).toEqual(['download/index.html: missing built HTML page'])
+  })
+
+  it('rejects a release index that is absent, incomplete, or filled for a channel without a release', () => {
+    const publicDir = builtSite(prereleaseOnly)
+    const index = readFileSync(join(publicDir, 'releases/prerelease.txt'), 'utf8')
+    writeFileSync(join(publicDir, 'releases/prerelease.txt'), index.split('\n').filter(line => !line.startsWith('cli-macos-arm64-tar ')).join('\n'))
+    writeFileSync(join(publicDir, 'releases/stable.txt'), index)
+    expect(verifyReleaseLinks(publicDir, prereleaseOnly)).toEqual([
+      'releases/stable.txt: must state "status: none" and hold no file, because the manifest has no stable release',
+      'releases/prerelease.txt: differs from the release manifest',
+    ])
+    rmSync(join(publicDir, 'releases/prerelease.txt'))
+    writeFileSync(join(publicDir, 'releases/stable.txt'), '# channel: stable\n')
+    expect(verifyReleaseLinks(publicDir, prereleaseOnly)).toEqual([
+      'releases/stable.txt: must state "status: none" and hold no file, because the manifest has no stable release',
+      'releases/prerelease.txt: missing release index',
+    ])
+  })
+
+  it('accepts the lines of an index in any order', () => {
+    const publicDir = builtSite(prereleaseOnly)
+    const lines = readFileSync(join(publicDir, 'releases/prerelease.txt'), 'utf8').split('\n')
+    writeFileSync(join(publicDir, 'releases/prerelease.txt'), lines.toReversed().join('\n'))
+    expect(verifyReleaseLinks(publicDir, prereleaseOnly)).toEqual([])
+  })
+
+  it.each([
+    ['no manifest', null],
+    [
+      'a manifest that states no release',
+      unavailableManifest('offline'),
+    ],
+  ])('requires a build with %s to offer no direct link and no file in an index', (_name, manifest) => {
+    const publicDir = scratch.create('release-links')
+    writeFiles(publicDir, {
+      'index.html': '<a class="lm-download-option" data-platform="default" href="/download/">Download LeapMux</a>',
+      'download/index.html': '<a class="lm-file-link" href="https://github.com/leapmux/leapmux/releases">Apple Silicon (.dmg)</a>',
+      'releases/stable.txt': noRelease,
+      'releases/prerelease.txt': noRelease.replace('stable', 'prerelease'),
+    })
+    expect(verifyReleaseLinks(publicDir, manifest)).toEqual([])
+    // The pages of a build that had release data must not survive into a build that has none.
+    const stale = builtSite(prereleaseOnly)
+    const errors = verifyReleaseLinks(stale, manifest)
+    expect(errors).toContain('index.html: offers LeapMuxDesktop_0.0.1-dev_arm64.dmg, which the release manifest does not hold')
+    expect(errors).toContain('download/index.html: offers cli-linux-amd64-tar, which the release manifest does not hold')
+    expect(errors).toContain('releases/prerelease.txt: must state "status: none" and hold no file, because the manifest has no prerelease release')
+  })
+})
+
+describe('verifySecurityTxt', () => {
+  const scratch = scratchDirectories()
+  afterEach(scratch.cleanup)
+  const NOW = new Date('2026-11-29T05:00:00Z')
+
+  function withSecurityTxt(lines) {
+    const publicDir = scratch.create('security-txt')
+    writeFiles(publicDir, { '.well-known/security.txt': `${lines.join('\n')}\n` })
+    return publicDir
+  }
+  const fields = (overrides = {}) => Object.entries({
+    Contact: 'https://github.com/leapmux/leapmux/security/advisories/new',
+    Expires: '2027-05-29T05:00:00Z',
+    Canonical: 'https://leapmux.dev/.well-known/security.txt',
+    ...overrides,
+  }).filter(([, value]) => value !== undefined).map(([name, value]) => `${name}: ${value}`)
+
+  it('accepts a contact, the canonical URL, and an expiry date within one year', () => {
+    expect(verifySecurityTxt(withSecurityTxt(fields()), NOW)).toEqual([])
+    expect(verifySecurityTxt(withSecurityTxt(fields({ Contact: 'mailto:security@example.com' })), NOW)).toEqual([])
+    expect(verifySecurityTxt(withSecurityTxt([
+      '# A comment.',
+      ...fields(),
+      'Preferred-Languages: en',
+    ]), NOW)).toEqual([])
+  })
+
+  it('rejects a build without the file', () => {
+    expect(verifySecurityTxt(scratch.create('security-txt'), NOW)).toEqual(['.well-known/security.txt: missing security contact file'])
+  })
+
+  it('rejects a missing or an insecure contact, and a wrong canonical URL', () => {
+    expect(verifySecurityTxt(withSecurityTxt(fields({ Contact: undefined })), NOW))
+      .toEqual(['.well-known/security.txt: Contact must be an https:// or a mailto: address'])
+    expect(verifySecurityTxt(withSecurityTxt(fields({ Contact: 'http://example.com/report' })), NOW))
+      .toEqual(['.well-known/security.txt: Contact must be an https:// or a mailto: address'])
+    expect(verifySecurityTxt(withSecurityTxt(fields({ Canonical: 'https://leapmux.dev/security.txt' })), NOW))
+      .toEqual(['.well-known/security.txt: Canonical must be the URL of this file'])
+  })
+
+  it('rejects an expiry date that is absent, malformed, past, or more than one year ahead', () => {
+    const expires = value => verifySecurityTxt(withSecurityTxt(fields({ Expires: value })), NOW)
+    expect(expires(undefined)).toEqual(['.well-known/security.txt: Expires must be a date'])
+    expect(expires('next year')).toEqual(['.well-known/security.txt: Expires must be a date'])
+    expect(expires('2026-11-28T05:00:00Z')).toEqual(['.well-known/security.txt: Expires lies in the past'])
+    // The moment of the check itself is not ahead of it.
+    expect(expires('2026-11-29T05:00:00Z')).toEqual(['.well-known/security.txt: Expires lies in the past'])
+    expect(expires('2026-11-29T05:00:01Z')).toEqual([])
+    expect(expires('2027-11-30T05:00:00Z')).toEqual([])
+    expect(expires('2027-11-30T05:00:01Z')).toEqual(['.well-known/security.txt: Expires lies more than one year ahead'])
+  })
+
+  it('reads the first value of a field that occurs twice', () => {
+    expect(verifySecurityTxt(withSecurityTxt([
+      ...fields(),
+      'Expires: 2020-01-01T00:00:00Z',
+    ]), NOW)).toEqual([])
   })
 })
 
@@ -793,7 +1381,7 @@ describe('verifyBuiltSiteArtifacts', () => {
       '> Passing the top-level directory creates an orphan database.',
     ].join('\n'))
     writeFileSync(join(dir, 'download/index.md'), '# Download LeapMux\n\nClean markdown.\n')
-    writeFileSync(join(dir, 'changelog/index.md'), '# Changelog\n\n## 2026-11-01 — Release\n')
+    writeFileSync(join(dir, 'changelog/index.md'), '# Changelog\n\n## 2026-11-01 — Release\n\n- A highlight.\n')
     writeFileSync(join(dir, 'docs/admin/starting-and-stopping/index.md'), [
       '# Starting and Stopping',
       '',
@@ -819,7 +1407,7 @@ describe('verifyBuiltSiteArtifacts', () => {
     writeFileSync(join(dir, 'index.html'), [
       '<meta property="og:image:alt" content="LeapMux">',
       '<meta property="og:locale" content="en_US">',
-      '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css" integrity="sha384-test" crossorigin="anonymous">',
+      '<link rel="stylesheet" href="/css/compiled/main.css">',
       '<style>.lm-cli-cast-mount .ap-player.asciinema-player-theme-leapmux{--term-color-foreground:rgb(34 32 30);--term-color-15:#b8bdbe;}</style>',
       '<video muted loop playsinline preload="none"></video>',
     ].join('\n'))
@@ -930,8 +1518,9 @@ describe('verifyBuiltSiteArtifacts', () => {
       expect(errors).toContain('index.html: contains <video autoplay> attribute; video playback must be gated by JS')
       expect(errors).toContain('index.html: missing generated asciinema-player terminal theme from contracts/theme-default.json')
       expect(errors).toContain('index.html: external CDN asset https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css lacks sha384 integrity')
+      expect(errors).toContain('index.html: loads the stylesheet https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css from another host, which blocks the first paint')
       expect(errors).toContain('docs/admin/index.html: JSON-LD @type is "TechArticle", expected "CollectionPage"')
-      expect(errors).toContain('docs/admin/security/index.html: contains meta-refresh redirect (Hugo alias); pre-release docs must not keep old URLs working')
+      expect(errors).toContain('docs/admin/security/index.html: contains meta-refresh redirect (Hugo alias); the pre-release site must not keep old URLs working')
       expect(errors).toContain('docs/getting-started/concepts/index.html: external CDN asset https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js lacks sha384 integrity')
       expect(errors).toContain('_headers: must define disjoint /*.txt and /*.md rules')
       expect(errors).toContain('_headers: contains overlapping /skills/* or /agent-guide.md rule that duplicates Content-Type on Cloudflare')
@@ -947,12 +1536,12 @@ describe('verifyBuiltSiteArtifacts', () => {
     try {
       mkdirSync(join(dir, 'docs/reference/glossary'), { recursive: true })
       writeFileSync(join(dir, 'download/index.md'), '# Download LeapMux\n\n# Download LeapMux\n')
-      writeFileSync(join(dir, 'download/index.html'), '<p id="lm-download-desc">macOS (`.dmg`)</p>')
+      writeFileSync(join(dir, 'download/index.html'), '<p class="lm-download-intro">Run it.</p><p class="lm-platform-note">macOS (`.dmg`)</p>')
       writeFileSync(join(dir, 'docs/admin/reverse-proxy/index.html'), '<td><code>!Path(\\</code>/metrics`)</td>')
       writeFileSync(join(dir, 'docs/reference/glossary/index.html'), '<p><code>Ctrl+\\`` (or </code>Ctrl)</p>')
       const errors = verifyBuiltSiteArtifacts(dir, checklist)
       expect(errors).toContain('download/index.md: duplicates top-level H1 "Download LeapMux" at line 3')
-      expect(errors).toContain('download/index.html: #lm-download-desc contains unrendered Markdown backticks')
+      expect(errors).toContain('download/index.html: a text of the page contains unrendered Markdown backticks')
       expect(errors).toContain('docs/admin/reverse-proxy/index.html: broken backslash-escaped backtick code span in Traefik row')
       expect(errors).toContain('docs/reference/glossary/index.html: broken backslash-escaped backtick code span in Quake-mode terminal')
     }
@@ -961,11 +1550,43 @@ describe('verifyBuiltSiteArtifacts', () => {
     }
   })
 
-  it('uses CSS subgrid instead of display: contents on the hero h1', () => {
-    const customCss = readFileSync(resolve(import.meta.dirname, '../site/assets/css/custom.css'), 'utf8')
-    expect(customCss).not.toMatch(/\.hero-headline-with-ticker\s+h1\s*\{[^}]*display\s*:\s*contents\b/)
-    expect(customCss).toMatch(/\.hero-headline-with-ticker\s+h1\s*\{[^}]*grid-template-columns\s*:\s*subgrid\b[^}]+grid-template-rows\s*:\s*subgrid\b/)
-    expect(customCss).not.toContain('--term-color-')
+  it('keeps the terminal colors out of every stylesheet, because contracts/theme-default.json supplies them', () => {
+    const cssDir = resolve(import.meta.dirname, '../site/assets/css')
+    const stylesheets = readdirSync(cssDir).filter(name => name.endsWith('.css'))
+    expect(stylesheets).toContain('custom.css')
+    expect(stylesheets).toContain('cli-cast.css')
+    for (const name of stylesheets)
+      expect(readFileSync(join(cssDir, name), 'utf8'), name).not.toContain('--term-color-')
+  })
+
+  it('checks the Markdown companions of every section, and finds a redirect page outside the docs', () => {
+    const dir = createMockPublicDir()
+    try {
+      mkdirSync(join(dir, 'agents/pi'), { recursive: true })
+      mkdirSync(join(dir, 'blog/page/1'), { recursive: true })
+      writeFileSync(join(dir, 'agents/pi/index.md'), '# Pi in LeapMux\n\n{{< agent-cards >}}\n\n## What works\n\n## Next steps\n\nDone.\n')
+      writeFileSync(join(dir, 'blog/page/1/index.html'), '<meta http-equiv="refresh" content="0; url=https://leapmux.dev/blog/">')
+      const errors = verifyBuiltSiteArtifacts(dir, checklist)
+      expect(errors).toContain('agents/pi/index.md: contains unexpanded Hugo shortcode')
+      expect(errors).toContain('agents/pi/index.md: orphan empty heading "## What works" at line 5')
+      expect(errors).toContain('blog/page/1/index.html: contains meta-refresh redirect (Hugo alias); the pre-release site must not keep old URLs working')
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('requires the headers file to serve the installer as plain text', () => {
+    const dir = createMockPublicDir()
+    try {
+      writeFileSync(join(dir, 'install.sh'), '#!/bin/sh\n')
+      expect(verifyBuiltSiteArtifacts(dir, checklist)).toEqual(['_headers: must serve /install.sh as text/plain'])
+      writeFileSync(join(dir, '_headers'), '/*.txt\n  Content-Type: text/plain; charset=utf-8\n\n/*.md\n  Content-Type: text/markdown; charset=utf-8\n\n/install.sh\n  Content-Type: text/plain; charset=utf-8\n')
+      expect(verifyBuiltSiteArtifacts(dir, checklist)).toEqual([])
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
   })
 
   it('rejects weak SRI hashes, missing crossorigin, malformed JSON-LD, missing nginx vars in llms-full.txt, and missing asciinema vendor assets', () => {

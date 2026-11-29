@@ -1,0 +1,44 @@
+{{- /*
+  Returns the concept mapping of data/compare.yaml as a Markdown table.
+
+  The table is Markdown and not HTML, because two consumers need the same
+  text: the compare-table shortcode renders it to HTML, and
+  clean-markdown-body.html puts it into the Markdown export of a page.
+
+  Params (dict):
+    tool: optional key of one tool. The table then compares that tool with
+          LeapMux. Without it, the table has one column for each tool.
+*/ -}}
+{{- $data := hugo.Data.compare -}}
+{{- $tools := $data.tools -}}
+{{- with .tool -}}
+  {{- $tools = where $data.tools "key" . -}}
+  {{- if not $tools -}}
+    {{- errorf "compare-table.html: data/compare.yaml has no tool %q" . -}}
+  {{- end -}}
+{{- end -}}
+{{- /* agent-providers.html reads the matrix data and ignores its context, so any cache key works. */ -}}
+{{- $agents := len (partialCached "agent-providers.html" "providers") -}}
+{{- $header := slice "Concept" -}}
+{{- $separator := slice "---" -}}
+{{- range $tools -}}
+  {{- $header = $header | append .name -}}
+  {{- $separator = $separator | append "---" -}}
+{{- end -}}
+{{- $lines := slice
+  (printf "| %s | LeapMux |" (delimit $header " | "))
+  (printf "| %s | --- |" (delimit $separator " | "))
+-}}
+{{- range $row := $data.rows -}}
+  {{- $cells := slice $row.concept -}}
+  {{- range $tools -}}
+    {{- $cell := index $row .key -}}
+    {{- if not $cell -}}
+      {{- errorf "compare-table.html: the row %q of data/compare.yaml has no cell for %q" $row.concept .key -}}
+    {{- end -}}
+    {{- $cells = $cells | append $cell -}}
+  {{- end -}}
+  {{- $cells = $cells | append (replace $row.leapmux "{agents}" (string $agents)) -}}
+  {{- $lines = $lines | append (printf "| %s |" (delimit $cells " | ")) -}}
+{{- end -}}
+{{- return (delimit $lines "\n") -}}

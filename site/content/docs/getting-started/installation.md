@@ -23,7 +23,7 @@ For a topology decision tree and mode comparison, see [Concepts & Topologies](/d
 
 {{< screenshot src="launcher-view" alt="LeapMux Desktop launcher showing Solo and Distributed connection mode cards and a Connect button" caption="Choose Solo for a single-machine local workspace or Distributed to connect to a remote LeapMux Hub." width="920" height="640" >}}
 
-Download the installer from the [Releases page](https://github.com/leapmux/leapmux/releases). Where `<version>` is the release version:
+The [Download page](/download/) links each installer of the newest release directly, with its size and its SHA-256 checksum. The [Releases page](https://github.com/leapmux/leapmux/releases) holds the same files. Where `<version>` is the release version:
 
 | Platform | Artifact | Bundled CLI |
 | --- | --- | --- |
@@ -34,7 +34,10 @@ Download the installer from the [Releases page](https://github.com/leapmux/leapm
 
 {{< tabs >}}
 {{< tab name="macOS" selected=true >}}
-1. Download `LeapMuxDesktop_<version>_arm64.dmg`, open it, and drag **LeapMux Desktop** into **Applications**.
+1. Download `LeapMuxDesktop_<version>_arm64.dmg`, open it, and drag **LeapMux Desktop** into **Applications**. With [Homebrew](https://brew.sh/), run this command in place of the download:
+
+   {{< install-command kind="homebrew-cask" >}}
+
 2. Launch **LeapMux Desktop**. The build is signed with a Developer ID and notarized.
 3. In Solo mode, grant **Full Disk Access** when prompted so LeapMux can browse your home directory. Distributed mode does not require Full Disk Access.
 {{< /tab >}}
@@ -60,17 +63,33 @@ Download the installer from the [Releases page](https://github.com/leapmux/leapm
 {{< /tab >}}
 {{< /tabs >}}
 
-The desktop app does not auto-update. To upgrade, download the newer installer and install it over the existing version.
+The desktop app does not auto-update. To upgrade, download the newer installer and install it over the existing version. An installation from Homebrew upgrades with `brew upgrade`.
 
 ## Standalone binary
 
-Each release publishes a **LeapMux Server** archive on the [Releases page](https://github.com/leapmux/leapmux/releases). One binary serves every run mode (`solo`, `hub`, `worker`, `dev`) and every control command.
+Each release publishes a **LeapMux Server** archive. The [Download page](/download/) links each one directly, and the [Releases page](https://github.com/leapmux/leapmux/releases) holds the same files. One binary serves every run mode (`solo`, `hub`, `worker`, `dev`) and every control command.
 
 | Platform | Artifact | Notes |
 | --- | --- | --- |
 | macOS (`arm64`) | `leapmux_<version>_darwin_arm64.tar.gz` | Signed and notarized; includes `lmx` symlink |
 | Linux (`amd64`, `arm64`) | `leapmux_<version>_linux_amd64.tar.gz`, `leapmux_<version>_linux_arm64.tar.gz` | Includes `lmx` symlink |
 | Windows (`amd64`) | `leapmux_<version>_windows_amd64.zip` | Contains `leapmux.exe` only (no `lmx` symlink) |
+
+### Install script and Homebrew
+
+On macOS and Linux, the install script downloads the archive for your platform, verifies its SHA-256 checksum, and installs `leapmux` and its short name `lmx` into `~/.local/bin`:
+
+{{< install-command kind="install-script" >}}
+
+Set `LEAPMUX_INSTALL_DIR` to install into another directory. The script is a plain text file: open [`install.sh`](/install.sh) to read it before you run it.
+
+With [Homebrew](https://brew.sh/) on macOS or Linux, install the same binary as a formula:
+
+{{< install-command kind="homebrew-formula" >}}
+
+An upgrade replaces the binary and leaves a running LeapMux service on the old version. Run `leapmux down` and `leapmux up` to restart it.
+
+### Manual install from an archive
 
 Place `leapmux` on your `PATH` so you can invoke it from any directory and use the [CLI Guide](/docs/using/cli-guide/). Use `leapmux up` and `leapmux down` to start or stop solo mode as a background service:
 

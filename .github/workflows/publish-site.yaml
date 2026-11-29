@@ -5,6 +5,12 @@ name: Publish site
 # The Worker uses Static Assets, not Pages. The wrangler deploy command reads
 # site/wrangler.jsonc. That file specifies the Worker and its public assets directory.
 
+# The site links the files of the newest release directly. ci.yaml therefore calls this
+# workflow after each pre-release, and release.yaml calls it after each release: a
+# pre-release leaves GitHub after three newer ones, and a site that nobody published
+# again would then link to deleted files. A caller passes `secrets: inherit`, because a
+# secret of an environment does not reach a `workflow_call` target without it.
+
 # The cloudflare-publish environment supplies these secrets:
 # - CLOUDFLARE_API_TOKEN with the Workers Scripts: Edit permission.
 # - CLOUDFLARE_ACCOUNT_ID for the Cloudflare account.
@@ -17,17 +23,18 @@ on:
       - "icons/agents/**"
       - "skills/**"
       - "frontend/tests/e2e/feature-matrix/**"
+      - "contracts/providers.json"
       - "contracts/theme-default.json"
       - "scripts/generate-config-reference.mjs"
+      - "scripts/site-release-manifest.mjs"
+      - "scripts/release-assets.mjs"
+      - "scripts/homebrew-tap.mjs"
+      - "scripts/github-json.mjs"
       - "versions.env"
       - ".github/actions/load-versions/action.yaml"
       - ".github/workflows/publish-site.yaml"
+  workflow_call:
   workflow_dispatch:
-
-# One deploy at a time; let an in-flight deploy finish rather than cancelling it.
-concurrency:
-  group: publish-site
-  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -36,6 +43,12 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     environment: cloudflare-publish
+    # One deploy at a time; let an in-flight deploy finish rather than cancelling it.
+    # The group belongs to the job and not to the workflow: a workflow-level group of a
+    # called workflow would apply to the whole run of its caller.
+    concurrency:
+      group: publish-site
+      cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -97,6 +110,15 @@ jobs:
           kind: site-go
           key: ${{ steps.site-key.outputs.key }}
           writer: 'true'
+
+      - name: Write the release manifest
+        # site/data/release.json holds the files of the newest release of each channel. Hugo
+        # renders the download links, the `brew` commands, and /releases/<channel>.txt from it.
+        # --require fails the job when the read fails: a site that is published without the
+        # manifest links to the release list only.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/site-release-manifest.mjs --require
 
       - name: Build site
         # GOWORK=off isolates the site module from the root go.work (which lists

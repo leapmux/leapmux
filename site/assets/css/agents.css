@@ -1,0 +1,150 @@
+/*
+  The agent pages: the cards of the agent-cards shortcode (/agents/), and the
+  header of the page of one agent (layouts/agents/page.html).
+  layouts/_partials/custom/head-end.html loads this file on those pages.
+*/
+
+/* One card for each agent: the logo, the name, and the number of features. */
+.content .lm-agent-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(13.5rem, 1fr));
+  gap: 0.75rem;
+  margin: 1.5rem 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.content .lm-agent-cards > li {
+  margin: 0;
+}
+
+.content .lm-agent-card {
+  display: grid;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  grid-template-areas:
+    "icon name"
+    "icon count";
+  align-items: center;
+  column-gap: 0.875rem;
+  height: 100%;
+  padding: 0.75rem 1rem;
+  border: 1px solid var(--hx-color-gray-200);
+  border-radius: var(--hx-radius-lg);
+  background: var(--hx-color-white);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color 120ms ease, background-color 120ms ease;
+}
+
+.content .lm-agent-card:hover {
+  border-color: var(--hx-color-primary-600);
+  background: var(--hx-color-gray-50);
+}
+
+.dark .content .lm-agent-card {
+  border-color: var(--hx-color-gray-800);
+  background: transparent;
+}
+
+.dark .content .lm-agent-card:hover {
+  border-color: var(--hx-color-primary-500);
+  background: var(--hx-color-gray-900);
+}
+
+.lm-agent-card-icon {
+  grid-area: icon;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+/* The theme gives every image of the content a margin and a block display. */
+.content .lm-agent-card-icon img {
+  width: 2rem;
+  height: 2rem;
+  margin: 0;
+}
+
+.lm-agent-card-name {
+  grid-area: name;
+  overflow: hidden;
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.35;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--hx-color-gray-900);
+}
+
+.dark .lm-agent-card-name {
+  color: var(--hx-color-gray-100);
+}
+
+.lm-agent-card-count {
+  grid-area: count;
+  font-size: 0.8125rem;
+  line-height: 1.35;
+  color: var(--hx-color-gray-600);
+}
+
+.dark .lm-agent-card-count {
+  color: var(--hx-color-gray-400);
+}
+
+/* The header of the page of one agent. */
+.lm-agent-header {
+  margin: 1.25rem 0 2.5rem;
+}
+
+.lm-agent-heading {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.lm-agent-logo {
+  display: flex;
+  flex: none;
+}
+
+.lm-agent-logo img {
+  width: 3rem;
+  height: 3rem;
+}
+
+.lm-agent-heading h1 {
+  margin: 0;
+  font-size: clamp(1.75rem, 4vw, 2.25rem);
+  font-weight: 700;
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  color: var(--hx-color-gray-900);
+}
+
+.dark .lm-agent-heading h1 {
+  color: var(--hx-color-gray-100);
+}
+
+/*
+  The feature tables of an agent page have three columns, and the note is the
+  long one. Each table fills the width of the text, so that a table with no
+  note has the same width as the others. The first two columns keep the width
+  of their text on a wide screen.
+*/
+.lm-agent-page .content table {
+  display: table;
+  width: 100%;
+}
+
+.lm-agent-page .content table th:nth-child(3),
+.lm-agent-page .content table td:nth-child(3) {
+  width: 100%;
+}
+
+@media (min-width: 40rem) {
+  .lm-agent-page .content table th:nth-child(-n + 2),
+  .lm-agent-page .content table td:nth-child(-n + 2) {
+    white-space: nowrap;
+  }
+}

@@ -1,0 +1,41 @@
+{{- /*
+  A comparison with two kinds of tools. A row with `weaker: true` in
+  data/home.yaml is a point where LeapMux is behind, and the page marks it, so
+  that a reader sees those rows as plainly as the others.
+*/ -}}
+{{- $section := .home.comparison -}}
+{{- $fill := dict "counts" .counts "page" .page "markdown" true -}}
+<section class="lm-section lm-comparison" aria-labelledby="lm-comparison-heading">
+  <header class="lm-section-header">
+    <p class="lm-eyebrow">{{ $section.eyebrow }}</p>
+    <h2 id="lm-comparison-heading" class="lm-section-title">{{ $section.title }}</h2>
+    <p class="lm-section-body">{{ $section.note | .page.RenderString (dict "display" "inline") }}</p>
+  </header>
+  <div class="lm-comparison-scroll">
+    <table class="lm-comparison-table">
+      <thead>
+        <tr>
+          <th scope="col"><span class="hx:sr-only">Aspect</span></th>
+          {{- range $section.columns }}
+          <th scope="col">{{ . }}</th>
+          {{- end }}
+        </tr>
+      </thead>
+      <tbody>
+        {{- range $row := $section.rows }}
+        <tr{{ if $row.weaker }} class="lm-comparison-weaker"{{ end }}>
+          <th scope="row">
+            {{ $row.label }}
+            {{- if $row.weaker }}
+            <span class="lm-comparison-badge">LeapMux is behind</span>
+            {{- end }}
+          </th>
+          {{- range $row.cells }}
+          <td>{{ partial "home/text.html" (merge $fill (dict "text" .)) }}</td>
+          {{- end }}
+        </tr>
+        {{- end }}
+      </tbody>
+    </table>
+  </div>
+</section>

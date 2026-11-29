@@ -1,7 +1,7 @@
 import type { CDPSession, Locator, Page } from '@playwright/test'
 import { Buffer } from 'node:buffer'
 import { execFile } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -54,6 +54,25 @@ export interface ZoomOptions {
   waitForTransition?: boolean
 }
 
+/** The camera options of a cut. A cut has no duration, so it has no transition option. */
+export type CutOptions = Pick<ZoomOptions, 'padding' | 'maxZoom' | 'minZoom'>
+
+/**
+ * The files that one recording writes. The site serves the small clip by default, and the large
+ * one to a screen that shows more pixels than the small clip holds.
+ */
+export interface RecorderOutputs {
+  /** The clip at the capture size: the viewport times the scale factor. */
+  video: string
+  /** The clip at the size of the CSS viewport. */
+  smallVideo?: string
+  /**
+   * Frame 0 as a PNG at the capture size. The page shows it before the clip plays, and the clip
+   * starts and ends with the same frame, so the change from the poster to the clip is invisible.
+   */
+  poster?: string
+}
+
 export interface RecorderOptions {
   /** Temporary directory for captured lossless PNG frames and concat manifest. */
   workDir: string
@@ -63,8 +82,10 @@ export interface RecorderOptions {
   scaleFactor?: number
   /** Constant output framerate in frames per second (default: 30). */
   fps?: number
-  /** H.264 Constant Rate Factor for visually lossless encoding (default: 17). */
+  /** H.264 Constant Rate Factor of the clip at the capture size (default: 21). */
   crf?: number
+  /** H.264 Constant Rate Factor of the clip at the viewport size (default: 23). */
+  smallCrf?: number
   /** x264 preset (default: 'slow'). */
   preset?: string
   /**
@@ -86,6 +107,23 @@ export interface ZoompanExpressions {
   z: string
   x: string
   y: string
+}
+
+export interface EncodeOptions {
+  /** The concat manifest of the captured frames. */
+  manifestPath: string
+  /** Frame 0, which the loop crossfade returns to. */
+  firstFramePath: string
+  fps: number
+  /** The size of the output in pixels. */
+  width: number
+  height: number
+  durationSec: number
+  loopCrossfadeSec: number
+  zoompan: ZoompanExpressions
+  crf: number
+  preset: string
+  outPath: string
 }
 
 export interface VideoFilterGraphOptions {
@@ -149,6 +187,22 @@ export function computeTargetCameraFrame(
     width,
     height,
   }
+}
+
+/**
+ * The two keyframes of a cut that starts at `startMs` or later: the old view on one output frame,
+ * and the new view on the next one. Both keyframes lie on the frame grid of `fps`, because a move
+ * between two arbitrary times can cover two frames, and the viewer then sees one blended frame.
+ * A move of zero duration is no cut either: its keyframes land on one frame, the later one
+ * replaces the hold before it, and the camera drifts from the earlier keyframe on.
+ */
+export function cutKeyframes(startMs: number, fps: number, from: CameraFrame, to: CameraFrame): [CameraKeyframe, CameraKeyframe] {
+  const frameIndex = Math.max(0, Math.ceil((startMs * fps) / 1000 - EPSILON))
+  // Multiply before the division, so that a whole frame time stays a whole number of milliseconds.
+  return [
+    { tMs: (frameIndex * 1000) / fps, frame: from },
+    { tMs: ((frameIndex + 1) * 1000) / fps, frame: to },
+  ]
 }
 
 function smoothstep(u: number): number {
@@ -360,6 +414,63 @@ export function buildVideoFilterGraph(options: VideoFilterGraphOptions): {
   }
 }
 
+/**
+ * Build the ffmpeg arguments that encode the captured frames into one MP4 of `width` x `height`.
+ * The camera expressions state source pixels, so one recording gives an output of any size: the
+ * zoompan filter scales each camera crop to the output size.
+ */
+export function buildEncodeArgs(options: EncodeOptions): string[] {
+  const { filterComplex, outputMap, totalOutputSec } = buildVideoFilterGraph(options)
+  const args = [
+    '-y',
+    '-f',
+    'concat',
+    '-safe',
+    '0',
+    '-i',
+    options.manifestPath,
+  ]
+  if (options.loopCrossfadeSec > 0) {
+    args.push(
+      '-loop',
+      '1',
+      '-t',
+      options.loopCrossfadeSec.toFixed(3),
+      '-framerate',
+      String(options.fps),
+      '-i',
+      options.firstFramePath,
+    )
+  }
+  args.push(
+    '-filter_complex',
+    filterComplex,
+    '-map',
+    outputMap,
+    '-t',
+    totalOutputSec.toFixed(3),
+    '-c:v',
+    'libx264',
+    '-preset',
+    options.preset,
+    '-crf',
+    String(options.crf),
+    '-pix_fmt',
+    'yuv420p',
+    '-colorspace',
+    'bt709',
+    '-color_primaries',
+    'bt709',
+    '-color_trc',
+    'bt709',
+    '-movflags',
+    '+faststart',
+    '-an',
+    options.outPath,
+  )
+  return args
+}
+
 async function installDemoCursor(page: Page): Promise<void> {
   await page.evaluate(() => {
     const existing = document.getElementById('__lm_demo_cursor_root')
@@ -487,6 +598,7 @@ export class SiteVideoRecorder {
   private readonly scaleFactor: number
   private readonly fps: number
   private readonly crf: number
+  private readonly smallCrf: number
   private readonly preset: string
   private readonly loopCrossfadeMs: number
   private readonly expectedWidth: number
@@ -503,7 +615,7 @@ export class SiteVideoRecorder {
   private constructor(
     page: Page,
     cdp: CDPSession,
-    options: Required<Pick<RecorderOptions, 'workDir' | 'viewport' | 'scaleFactor' | 'fps' | 'crf' | 'preset' | 'loopCrossfadeMs'>>,
+    options: Required<Pick<RecorderOptions, 'workDir' | 'viewport' | 'scaleFactor' | 'fps' | 'crf' | 'smallCrf' | 'preset' | 'loopCrossfadeMs'>>,
     startPerfMs: number,
   ) {
     this.page = page
@@ -513,6 +625,7 @@ export class SiteVideoRecorder {
     this.scaleFactor = options.scaleFactor
     this.fps = options.fps
     this.crf = options.crf
+    this.smallCrf = options.smallCrf
     this.preset = options.preset
     this.loopCrossfadeMs = options.loopCrossfadeMs
     this.expectedWidth = Math.round(options.viewport.width * options.scaleFactor)
@@ -531,7 +644,8 @@ export class SiteVideoRecorder {
   static async start(page: Page, options: RecorderOptions): Promise<SiteVideoRecorder> {
     const scaleFactor = options.scaleFactor ?? 2
     const fps = options.fps ?? 30
-    const crf = options.crf ?? 17
+    const crf = options.crf ?? 21
+    const smallCrf = options.smallCrf ?? 23
     const preset = options.preset ?? 'slow'
     const loopCrossfadeMs = Math.max(0, options.loopCrossfadeMs ?? 1000)
     const showCursor = options.showCursor ?? true
@@ -555,6 +669,7 @@ export class SiteVideoRecorder {
         scaleFactor,
         fps,
         crf,
+        smallCrf,
         preset,
         loopCrossfadeMs,
       },
@@ -631,6 +746,26 @@ export class SiteVideoRecorder {
       await this.wait(transitionMs)
   }
 
+  /**
+   * Cut the camera to a CSS-coordinate rectangle: the next frame shows the new view. Prefer a cut
+   * to a pan between two places of the page. During a pan the viewer sees neither place well.
+   */
+  cutToRect(target: Rect, options: CutOptions = {}): void {
+    this.pushCameraCut(computeTargetCameraFrame(this.viewport, target, options))
+  }
+
+  /** Cut the camera to a visible Playwright locator. */
+  async cutToLocator(locator: Locator, options: CutOptions = {}): Promise<void> {
+    const box = await locator.boundingBox()
+    if (box && box.width > 0 && box.height > 0)
+      this.cutToRect(box, options)
+  }
+
+  /** Cut the camera back to the full viewport. */
+  cutOut(): void {
+    this.pushCameraCut(fullCameraFrame(this.viewport))
+  }
+
   /** Move the pointer smoothly from its previous position to `(x, y)`. */
   async movePointer(x: number, y: number, steps = 12, durationMs = 200): Promise<void> {
     const startX = this.pointerX
@@ -683,10 +818,10 @@ export class SiteVideoRecorder {
   }
 
   /**
-   * Stop recording, write the concat manifest, apply smooth pan/zoom in RGB
-   * (`gbrp`), and encode the final BT.709 H.264 MP4.
+   * Stop recording, write the concat manifest, apply the camera moves in RGB (`gbrp`), and encode
+   * the BT.709 H.264 MP4 of each requested size. Also write frame 0 as the poster, when requested.
    */
-  async finish(outMp4Path: string): Promise<void> {
+  async finish(outputs: RecorderOutputs): Promise<void> {
     if (this.stopped)
       throw new Error('SiteVideoRecorder.finish() was already called')
 
@@ -705,77 +840,43 @@ export class SiteVideoRecorder {
     const manifestPath = join(this.workDir, 'concat.txt')
     writeFileSync(manifestPath, buildConcatManifest(this.frames, totalMs), 'utf8')
 
-    const zoompan = buildZoompanExpressions(
-      this.keyframes,
-      this.viewport,
-      this.scaleFactor,
-      this.fps,
-    )
-
-    const outWidth = this.expectedWidth
-    const outHeight = this.expectedHeight
-    const durationSec = totalMs / 1000
-    const loopCrossfadeSec = this.loopCrossfadeMs / 1000
-    const { filterComplex, outputMap, totalOutputSec } = buildVideoFilterGraph({
-      fps: this.fps,
-      width: outWidth,
-      height: outHeight,
-      durationSec,
-      loopCrossfadeSec,
-      zoompan,
-    })
-
-    const ffmpegArgs: string[] = [
-      '-y',
-      '-f',
-      'concat',
-      '-safe',
-      '0',
-      '-i',
+    const firstFramePath = this.frames[0]!.path
+    const shared = {
       manifestPath,
-    ]
-    if (loopCrossfadeSec > 0) {
-      const firstFramePath = this.frames[0]!.path
-      ffmpegArgs.push(
-        '-loop',
-        '1',
-        '-t',
-        loopCrossfadeSec.toFixed(3),
-        '-framerate',
-        String(this.fps),
-        '-i',
-        firstFramePath,
-      )
+      firstFramePath,
+      fps: this.fps,
+      durationSec: totalMs / 1000,
+      loopCrossfadeSec: this.loopCrossfadeMs / 1000,
+      zoompan: buildZoompanExpressions(this.keyframes, this.viewport, this.scaleFactor, this.fps),
+      preset: this.preset,
     }
-    ffmpegArgs.push(
-      '-filter_complex',
-      filterComplex,
-      '-map',
-      outputMap,
-      '-t',
-      totalOutputSec.toFixed(3),
-      '-c:v',
-      'libx264',
-      '-preset',
-      this.preset,
-      '-crf',
-      String(this.crf),
-      '-pix_fmt',
-      'yuv420p',
-      '-colorspace',
-      'bt709',
-      '-color_primaries',
-      'bt709',
-      '-color_trc',
-      'bt709',
-      '-movflags',
-      '+faststart',
-      '-an',
-      outMp4Path,
-    )
-
-    mkdirSync(dirname(outMp4Path), { recursive: true })
-    await execFileAsync('ffmpeg', ffmpegArgs)
+    const encodes: EncodeOptions[] = [
+      {
+        ...shared,
+        width: this.expectedWidth,
+        height: this.expectedHeight,
+        crf: this.crf,
+        outPath: outputs.video,
+      },
+    ]
+    if (outputs.smallVideo) {
+      encodes.push({
+        ...shared,
+        width: this.viewport.width,
+        height: this.viewport.height,
+        crf: this.smallCrf,
+        outPath: outputs.smallVideo,
+      })
+    }
+    // One encode at a time: each one already uses every core.
+    for (const encode of encodes) {
+      mkdirSync(dirname(encode.outPath), { recursive: true })
+      await execFileAsync('ffmpeg', buildEncodeArgs(encode))
+    }
+    if (outputs.poster) {
+      mkdirSync(dirname(outputs.poster), { recursive: true })
+      copyFileSync(firstFramePath, outputs.poster)
+    }
   }
 
   private pushCameraTransition(nextFrame: CameraFrame, transitionMs: number): void {
@@ -787,6 +888,13 @@ export class SiteVideoRecorder {
       : t0
     this.keyframes.push({ tMs: startMs, frame: this.currentCamera })
     this.keyframes.push({ tMs: startMs + transitionMs, frame: nextFrame })
+    this.currentCamera = nextFrame
+  }
+
+  private pushCameraCut(nextFrame: CameraFrame): void {
+    // A cut cannot start before the last keyframe, which can lie ahead of the clock during a pan.
+    const startMs = Math.max(this.nowMs(), this.keyframes[this.keyframes.length - 1]?.tMs ?? 0)
+    this.keyframes.push(...cutKeyframes(startMs, this.fps, this.currentCamera, nextFrame))
     this.currentCamera = nextFrame
   }
 

@@ -765,6 +765,8 @@ export interface OpenAgentOptions {
   forkSource?: { sourceAgentId: string }
   /** Explicit tab ID for the new agent. Omit it to generate a random UUID. */
   tabId?: string
+  /** The tile that receives the tab. Omit it for the first tile of the workspace. */
+  tileId?: string
   /** Initial values for any provider option group. A model here fails: give it as `model`. */
   optionValues?: Record<string, string>
   /** The git setup that the Worker applies before the agent starts. Absent uses the directory as it is. */
@@ -791,6 +793,8 @@ function assertOpenAgentOptions(options: OpenAgentOptions): void {
     throw new Error('openAgentViaAPI: forkSource.sourceAgentId must be nonempty when a fork is requested.')
   if (options.tabId !== undefined && options.tabId.trim() === '')
     throw new Error('openAgentViaAPI: tabId must be nonempty when specified.')
+  if (options.tileId !== undefined && options.tileId.trim() === '')
+    throw new Error('openAgentViaAPI: tileId must be nonempty when specified.')
   if (options.model !== undefined && options.model.trim() === '')
     throw new Error('openAgentViaAPI: a model needs a model ID. Omit `model` for the Worker default.')
   if (options.optionValues && Object.hasOwn(options.optionValues, OPTION_ID_MODEL))
@@ -848,7 +852,9 @@ export async function openAgentViaAPI(
         tabId: options.tabId ?? randomUUID(),
         placement: {
           workspaceId,
-          destination: { case: 'firstLeaf', value: {} },
+          destination: options.tileId === undefined
+            ? { case: 'firstLeaf', value: {} }
+            : { case: 'tileId', value: options.tileId },
           insertion: TabInsertion.LAST,
         },
       },

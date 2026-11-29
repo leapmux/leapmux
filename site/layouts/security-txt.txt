@@ -1,0 +1,18 @@
+{{- /*
+  /.well-known/security.txt (RFC 9116).
+
+  The file must state when it expires, and a reader must not trust it after
+  that date. Each build of the site moves the date half a year forward, so the
+  file stays valid for as long as the site is published at least twice a year.
+  params.security.contact in hugo.yaml holds the place to report a
+  vulnerability.
+*/ -}}
+{{- $contact := site.Params.security.contact -}}
+{{- if not $contact -}}
+  {{- errorf "security-txt.txt: params.security.contact is missing in hugo.yaml" -}}
+{{- end -}}
+Contact: {{ $contact }}
+Expires: {{ (now.AddDate 0 6 0).UTC.Format "2006-01-02T15:04:05Z" }}
+Preferred-Languages: en
+Canonical: {{ ".well-known/security.txt" | absURL }}
+Policy: {{ site.Params.security.policy }}

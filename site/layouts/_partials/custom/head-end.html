@@ -1,6 +1,12 @@
 {{- /*
   Site head-end customizations (injected at the end of <head> by Hextra).
-  This <style> is unlayered, so it wins over Hextra's @layer'd Tailwind utilities.
+  A <style> or a stylesheet here is unlayered, so it wins over Hextra's
+  @layer'd Tailwind utilities.
+
+  This partial loads what one page needs beyond the shared stylesheet
+  (assets/css/custom.css, which the theme concatenates into its own file):
+  the stylesheets of the page and of its widgets, the platform detection, and
+  the widget scripts.
 */ -}}
 
 {{- /* Advertise llms.txt and per-page Markdown alternates for coding agents and LLM crawlers. */ -}}
@@ -9,18 +15,70 @@
 <link rel="alternate" type="text/markdown" href="{{ .Permalink }}" title="{{ $.Title }} (Markdown)">
 {{- end }}
 
-{{- /* App code font: plain Hack (not the Nerd Font) from CDN; wired into
-       --hx-font-mono in assets/css/custom.css. */ -}}
-<link rel="preconnect" href="https://cdn.jsdelivr.net" crossorigin>
-<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css" integrity="sha384-FRSMcY2SDM+291M5kaR6Bg07BDALOmo3pAUMcFUdEZn93VwK+vqAfHQkzRwXpBTL" crossorigin="anonymous">
+{{- /*
+  What this page shows. The home page and the download page render their
+  widgets through partials, so .HasShortcode cannot see them there.
+*/ -}}
+{{- $isHome := .IsHome -}}
+{{- $isDownload := eq .Layout "download" -}}
+{{- /* The page of one agent (layouts/agents/page.html). */ -}}
+{{- $isAgent := and .IsPage (eq .Section "agents") -}}
+{{- $hasCliCast := or $isHome (.HasShortcode "cli-cast") -}}
+{{- $hasClips := or $isHome (.HasShortcode "video-clip") -}}
+{{- $hasChangelog := or $isHome (.HasShortcode "changelog-list") (.HasShortcode "changelog-strip") -}}
+{{- $hasMatrix := or (.HasShortcode "matrix") (.HasShortcode "agent-logos") -}}
+{{- $offersDownload := or $isHome $isDownload $isAgent -}}
 
-{{- /* Load interactive shortcode scripts once in <head> (HTML-only, never leaking into RSS/Markdown). */ -}}
+{{- /*
+  The stylesheets of this page, as one file. Each concern has its own source
+  file under assets/css/, and a page loads only the concerns that it shows.
+*/ -}}
+{{- $pageStyles := slice
+  (dict "asset" "css/home.css" "needed" $isHome)
+  (dict "asset" "css/download.css" "needed" $offersDownload)
+  (dict "asset" "css/agents.css" "needed" (or $isAgent (.HasShortcode "agent-cards")))
+  (dict "asset" "css/matrix.css" "needed" $hasMatrix)
+  (dict "asset" "css/changelog.css" "needed" $hasChangelog)
+  (dict "asset" "css/cli-cast.css" "needed" $hasCliCast)
+  (dict "asset" "css/table-filter.css" "needed" (.HasShortcode "table-filter"))
+-}}
+{{- $styles := slice -}}
+{{- $styleNames := slice -}}
+{{- range $pageStyles -}}
+  {{- if .needed -}}
+    {{- $css := resources.Get .asset -}}
+    {{- if not $css -}}
+      {{- errorf "head-end.html: missing resource %q" .asset -}}
+    {{- end -}}
+    {{- $styles = $styles | append $css -}}
+    {{- $styleNames = $styleNames | append (path.BaseName .asset) -}}
+  {{- end -}}
+{{- end -}}
+{{- if $styles -}}
+  {{- $bundle := $styles | resources.Concat (printf "css/page/%s.css" (delimit $styleNames "-")) -}}
+  {{- if hugo.IsProduction -}}{{- $bundle = $bundle | minify | fingerprint -}}{{- end -}}
+<link rel="stylesheet" href="{{ $bundle.RelPermalink }}"{{ with $bundle.Data.Integrity }} integrity="{{ . }}"{{ end }}>
+{{- end -}}
+
+{{- /*
+  Write the platform of the visitor to <html data-lm-platform>, before the
+  first paint, so that the stylesheet shows the download link of that platform
+  with no flash of the general link. The script is inline because a deferred
+  script runs after the first paint.
+*/ -}}
+{{- if $offersDownload -}}
+  {{- $platform := resources.Get "js/platform-attribute.js" | js.Build (dict "format" "iife" "minify" true "targetPath" "js/platform-attribute.js") -}}
+<script>{{ $platform.Content | safeJS }}</script>
+{{- end -}}
+
+{{- /* Load each widget script once in <head> (HTML only, so none reaches RSS or Markdown). */ -}}
+{{- /* A script with `bundle` imports a module under assets/js/lib/, so js.Build resolves it. */ -}}
 {{- $widgetScripts := slice
-  (dict "asset" "js/site-media.js" "needed" (or (.HasShortcode "video-clip") (.HasShortcode "hero-showcase")))
-  (dict "asset" "js/cli-cast.js" "needed" (.HasShortcode "cli-cast"))
-  (dict "asset" "js/agent-ticker.js" "needed" (.HasShortcode "agent-ticker"))
+  (dict "asset" "js/site-media.js" "needed" $hasClips "bundle" true)
+  (dict "asset" "js/cli-cast.js" "needed" $hasCliCast)
+  (dict "asset" "js/download.js" "needed" $offersDownload)
   (dict "asset" "js/table-filter.js" "needed" (.HasShortcode "table-filter"))
-  (dict "asset" "js/copy-prompt.js" "needed" (.HasShortcode "copy-prompt"))
+  (dict "asset" "js/copy-prompt.js" "needed" (or $isHome (.HasShortcode "copy-prompt")))
 -}}
 {{- range $widgetScripts -}}
   {{- if .needed -}}
@@ -28,13 +86,16 @@
     {{- if not $js -}}
       {{- errorf "head-end.html: missing resource %q" .asset -}}
     {{- end -}}
+    {{- if .bundle -}}
+      {{- $js = $js | js.Build (dict "format" "iife" "targetPath" .asset) -}}
+    {{- end -}}
     {{- if hugo.IsProduction -}}{{- $js = $js | minify | fingerprint -}}{{- end -}}
 <script defer src="{{ $js.RelPermalink }}"{{ with $js.Data.Integrity }} integrity="{{ . }}"{{ end }}></script>
   {{- end -}}
 {{- end -}}
 
-{{- /* Emit the Default (Dimidium) asciinema-player terminal theme from contracts/theme-default.json only on cli-cast pages. */ -}}
-{{- if .HasShortcode "cli-cast" -}}
+{{- /* Emit the Default (Dimidium) asciinema-player terminal theme from contracts/theme-default.json only on pages with a CLI replay. */ -}}
+{{- if $hasCliCast -}}
   {{- $theme := hugo.Data.theme_default -}}
   {{- if not (and $theme $theme.light $theme.dark $theme.terminal $theme.terminal.light $theme.terminal.dark) -}}
     {{- errorf "head-end.html: missing data/theme_default.json terminal theme contract" -}}

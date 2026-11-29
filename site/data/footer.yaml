@@ -1,0 +1,47 @@
+# The link columns of the site footer (layouts/_partials/custom/footer.html).
+#
+# An `href` that starts with "/" is a page of this site. A `param` is a key
+# under `params` in hugo.yaml that holds an external URL, written as a path
+# such as "links.repository", so that each project URL has one home.
+tagline: "Run a fleet of coding agents on machines you own."
+columns:
+  - title: "Product"
+    links:
+      - label: "Download"
+        href: "/download/"
+      - label: "Supported agents"
+        href: "/agents/"
+      - label: "Compare"
+        href: "/compare/"
+      - label: "Changelog"
+        href: "/changelog/"
+      - label: "Blog"
+        href: "/blog/"
+  - title: "Documentation"
+    links:
+      - label: "Quick start"
+        href: "/docs/getting-started/quick-start/"
+      - label: "Concepts & topologies"
+        href: "/docs/getting-started/concepts/"
+      - label: "CLI guide"
+        href: "/docs/using/cli-guide/"
+      - label: "Security & authentication"
+        href: "/docs/admin/security-and-auth/"
+      - label: "Agent feature matrix"
+        href: "/docs/reference/supported-agents/"
+  - title: "Community"
+    links:
+      - label: "GitHub"
+        param: "links.repository"
+      - label: "Issues"
+        param: "links.issues"
+      - label: "Releases"
+        param: "links.releases"
+  - title: "Legal"
+    links:
+      - label: "License"
+        href: "/docs/reference/legal/"
+      - label: "Privacy"
+        href: "/privacy/"
+      - label: "Report a vulnerability"
+        param: "security.policy"

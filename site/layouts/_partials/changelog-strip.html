@@ -1,0 +1,52 @@
+{{- /*
+  The newest milestones of data/changelog.yaml as a compact row of cards. The
+  changelog-strip shortcode and the landing page render it.
+
+  Params (dict):
+    page:  Page context (for RenderString on summaries)
+    count: how many milestones to show (default 3)
+    id:    a string that makes the heading ID unique on the page
+*/ -}}
+{{- $count := int (.count | default 3) -}}
+{{- if lt $count 1 -}}
+  {{- $count = 3 -}}
+{{- end -}}
+{{- $page := .page -}}
+{{- $data := index hugo.Data "changelog" -}}
+{{- $entries := slice -}}
+{{- if and $data $data.entries -}}
+  {{- $entries = first $count $data.entries -}}
+{{- end -}}
+{{- if gt (len $entries) 0 -}}
+{{- $headingID := printf "lm-changelog-strip-heading-%v" (.id | default 0) -}}
+{{- $changelogURL := "changelog/" | relURL -}}
+{{- $seenDates := dict -}}
+<section class="lm-changelog-strip" aria-labelledby="{{ $headingID }}">
+  <div class="lm-changelog-strip-header">
+    <div>
+      <div class="lm-eyebrow">Recent Milestones</div>
+      <h2 id="{{ $headingID }}" class="lm-changelog-strip-title">Latest updates</h2>
+    </div>
+    <div class="lm-changelog-strip-links">
+      <a class="lm-link" href="{{ $changelogURL }}">View full changelog &rarr;</a>
+      <a class="lm-link" href="https://github.com/leapmux/leapmux/releases">GitHub Releases</a>
+    </div>
+  </div>
+  <div class="lm-changelog-strip-grid">
+    {{- range $entries -}}
+    {{- $seen := add (index $seenDates .date | default 0) 1 -}}
+    {{- $seenDates = merge $seenDates (dict .date $seen) -}}
+    {{- $anchor := cond (eq $seen 1) (printf "release-%s" .date) (printf "release-%s-%d" .date $seen) -}}
+    <article class="lm-changelog-card">
+      <time class="lm-changelog-date" datetime="{{ .date }}">{{ .label | default .date }}</time>
+      <h3 class="lm-changelog-card-title">
+        <a href="{{ $changelogURL }}#{{ $anchor }}">{{ .title }}</a>
+      </h3>
+      {{- with .summary -}}
+      <p class="lm-changelog-card-summary">{{ . | $page.RenderString (dict "display" "inline") }}</p>
+      {{- end -}}
+    </article>
+    {{- end -}}
+  </div>
+</section>
+{{- end -}}

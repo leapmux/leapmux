@@ -1,0 +1,35 @@
+{{- /*
+  The link columns of the footer, from data/footer.yaml. Hextra's footer
+  partial (vendored as _partials/footer.html) calls this partial above the
+  copyright row, on every page.
+*/ -}}
+{{- $footer := hugo.Data.footer -}}
+<div class="lm-footer">
+  <div class="lm-footer-brand">
+    <a class="lm-footer-logo" href="{{ site.Home.RelPermalink }}">
+      <img src="{{ "images/logo.svg" | relURL }}" width="28" height="28" alt="">
+      <span>{{ site.Title }}</span>
+    </a>
+    <p>{{ $footer.tagline }}</p>
+  </div>
+  {{- range $column := $footer.columns }}
+  <nav class="lm-footer-column" aria-label="{{ $column.title }}">
+    <h2 class="lm-footer-title">{{ $column.title }}</h2>
+    {{- /* list-style none makes Safari drop the implicit list role, so the role is explicit. */ -}}
+    <ul role="list">
+      {{- range $link := $column.links }}
+      {{- $href := "" }}
+      {{- with $link.href }}
+        {{- $href = strings.TrimPrefix "/" . | relURL }}
+      {{- else }}
+        {{- $href = index site.Params (split $link.param ".") }}
+        {{- if not $href }}
+          {{- errorf "custom/footer.html: data/footer.yaml refers to params.%s, which hugo.yaml does not set" $link.param }}
+        {{- end }}
+      {{- end }}
+      <li><a href="{{ $href }}">{{ $link.label }}</a></li>
+      {{- end }}
+    </ul>
+  </nav>
+  {{- end }}
+</div>

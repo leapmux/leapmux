@@ -1,0 +1,7 @@
+{{- /*
+  agent-commands renders a table of every agent and the command that a Worker
+  looks for. See _partials/agent-commands-table.html.
+
+      {{< agent-commands >}}
+*/ -}}
+{{- partial "agent-commands-table.html" . | .Page.RenderString (dict "display" "block") -}}

@@ -1,0 +1,17 @@
+{{- /*
+  A bordered card that holds a text to copy, with a copy button
+  (assets/js/copy-prompt.js). The copy-prompt shortcode and the landing page
+  render it.
+
+  Params (dict):
+    label:  the title of the card
+    text:   the text to copy
+    button: the label of the button (default "Copy prompt")
+*/ -}}
+<div class="copy-prompt not-prose">
+  <div class="copy-prompt-header">
+    <span class="copy-prompt-label">{{ .label }}</span>
+    <button type="button" class="copy-prompt-btn" data-copied-label="Copied">{{ .button | default "Copy prompt" }}</button>
+  </div>
+  <pre class="copy-prompt-body"><code>{{ .text }}</code></pre>
+</div>

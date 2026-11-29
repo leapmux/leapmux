@@ -1,0 +1,32 @@
+{{- /*
+  A list of download links for some asset roles, each with its size.
+
+  Params (dict):
+    release:  the result of release.html (a release, or false)
+    files:    a list of dicts with `role` and `label`
+    fallback: the URL that every link gets in a build without release data
+*/ -}}
+{{- $release := .release -}}
+{{- $fallback := .fallback -}}
+{{- /* list-style none makes Safari drop the implicit list role, so the role is explicit. */ -}}
+<ul class="lm-file-list" role="list">
+  {{- range $file := .files }}
+  <li>
+    {{- if $release }}
+      {{- $asset := index $release.assets $file.role }}
+      {{- if not $asset }}
+        {{- errorf "download-files.html: data/download.yaml lists the role %q, which data/release.json does not hold" $file.role }}
+      {{- end }}
+    <a class="lm-file-link" href="{{ $asset.url }}" data-asset-role="{{ $file.role }}">
+      <span class="lm-file-label">{{ $file.label }}</span>
+      <span class="lm-file-size">{{ lang.FormatNumber 0 (div $asset.size 1048576.0) }} MB</span>
+    </a>
+    {{- else }}
+    <a class="lm-file-link" href="{{ $fallback }}">
+      <span class="lm-file-label">{{ $file.label }}</span>
+      <span class="lm-file-size">GitHub</span>
+    </a>
+    {{- end }}
+  </li>
+  {{- end }}
+</ul>

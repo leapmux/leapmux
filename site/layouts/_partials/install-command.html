@@ -1,0 +1,31 @@
+{{- /*
+  Returns one install command as plain text, or "" when this build cannot
+  state it. The landing page, the download page, and the install-command
+  shortcode call this partial, so each command has one home.
+
+  A Homebrew command holds the package name of the default release channel
+  (data/release.json), because a pre-release and a release have different
+  packages. A build without release data therefore has no Homebrew command.
+
+  Params: the kind of the command
+    "homebrew-cask"     LeapMux Desktop, on macOS
+    "homebrew-formula"  the leapmux binary, on macOS and Linux
+    "install-script"    the leapmux binary, through static/install.sh
+*/ -}}
+{{- $kind := . -}}
+{{- $command := "" -}}
+{{- $release := partial "release.html" . -}}
+{{- if eq $kind "homebrew-cask" -}}
+  {{- with $release -}}
+    {{- $command = printf "brew install --cask %s/%s" .homebrew.tap .homebrew.cask -}}
+  {{- end -}}
+{{- else if eq $kind "homebrew-formula" -}}
+  {{- with $release -}}
+    {{- $command = printf "brew install %s/%s" .homebrew.tap .homebrew.formula -}}
+  {{- end -}}
+{{- else if eq $kind "install-script" -}}
+  {{- $command = printf "curl -fsSL %s | sh" ("install.sh" | absURL) -}}
+{{- else -}}
+  {{- errorf "install-command.html: unknown kind %q" $kind -}}
+{{- end -}}
+{{- return $command -}}

@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { join, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { markdownBlockTexts, markdownLinks, markdownText } from './matrix-markdown.mjs'
+import { CHANNELS } from './release-assets.mjs'
 import { readCodingAgentMatrix } from './validate-coding-agent-matrix.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -46,18 +47,22 @@ export function codingAgentMatrixDimensions(features, checklist) {
   return { features: featureCount, cells: featureCount * checklist.providerGroups.flat().length }
 }
 
+/** Check every element that carries one generated count against the number that the matrix gives. */
+function generatedCountErrors(document, attribute, name, expected) {
+  return Array.from(document.querySelectorAll(`[${attribute}]`)).flatMap((element, index) => {
+    const actual = element.textContent.trim()
+    return actual === expected
+      ? []
+      : [`${name} ${index + 1} is ${JSON.stringify(actual)}, expected ${expected}`]
+  })
+}
+
 /** Check each published count against the complete source roster. */
 function providerCountErrors(document, checklist) {
   const expected = String(checklist.providerGroups.flat().length)
-  const counts = Array.from(document.querySelectorAll('[data-agent-provider-count]'))
-  const errors = []
-  if (counts.length === 0)
-    errors.push('the page contains no generated provider count')
-  for (const [index, element] of counts.entries()) {
-    const actual = element.textContent.trim()
-    if (actual !== expected)
-      errors.push(`provider count ${index + 1} is ${JSON.stringify(actual)}, expected ${expected}`)
-  }
+  const errors = generatedCountErrors(document, 'data-agent-provider-count', 'provider count', expected)
+  if (!document.querySelector('[data-agent-provider-count]'))
+    errors.unshift('the page contains no generated provider count')
   return errors
 }
 
@@ -72,62 +77,173 @@ export function verifyCodingAgentProviderCount(html, checklist) {
   }
 }
 
-/** Check that the landing page ticker renders every provider dynamically in both seamless-loop tracks. */
-export function verifyCodingAgentTicker(html, checklist) {
+/** The published features in the order of the feature groups, which is the row order of an agent page. */
+function featuresByGroup(features) {
+  const published = features.features.filter(feature => feature.showInMatrix === true)
+  return (features.groups ?? []).flatMap(group => published.filter(feature => feature.group === group.id))
+}
+
+/** The number of published features that work with one provider. */
+function supportedFeatureCount(features, checklist, providerId) {
+  return features.features
+    .filter(feature => feature.showInMatrix === true && checklist.cells[feature.id][providerId].support === 'supported')
+    .length
+}
+
+/** Check that a rendered cell shows the state of its source cell, and the symbol of no other state. */
+function showsSupportState(rendered, support, states) {
+  const state = states.find(candidate => candidate.id === support)
+  const image = rendered?.querySelector('[role="img"]')
+  const otherSymbol = states.some(other => other !== state && rendered?.textContent?.includes(other.symbol))
+  return Boolean(state) && image?.getAttribute('aria-label') === state.label && image.textContent?.trim() === state.symbol && !otherSymbol
+}
+
+/** The hero names this many agents in its sentence, so the count beside them excludes that many. */
+const AGENTS_THAT_THE_HERO_STATES_BY_NAME = 2
+
+/**
+ * Check the agent logos of the hero: the first providers of the matrix, in its order. Each logo
+ * leads to the page of its agent on this site. A logo beside the headline that leads to the site
+ * of another product sends a new visitor away before the first scroll.
+ */
+function heroAgentErrors(document, providers) {
+  const links = Array.from(document.querySelectorAll('.lm-hero-agent-list a.lm-hero-agent'))
+  if (links.length === 0)
+    return ['the hero shows no agent logo']
+  const errors = []
+  if (links.length > providers.length)
+    errors.push(`the hero shows ${links.length} agent logos, but the matrix has ${providers.length} providers`)
+  for (const [index, link] of links.entries()) {
+    const provider = providers[index]
+    if (!provider)
+      continue
+    const label = `hero agent ${index + 1}`
+    if (link.getAttribute('href') !== `/agents/${provider.id}/`)
+      errors.push(`${label} must link to /agents/${provider.id}/`)
+    if (link.querySelector('img:not(.lm-theme-dark)')?.getAttribute('src') !== provider.icon || !sameText(link.textContent ?? '', provider.label))
+      errors.push(`${label} differs from ${provider.id}`)
+    const darkIcon = link.querySelector('img.lm-theme-dark')
+    if (darkIcon && darkIcon.getAttribute('src') !== `/icons/agents/dark/${provider.id}.svg`)
+      errors.push(`${label} has a mismatched dark icon`)
+  }
+  // The hero states how many agents its logos leave out, unless the logos show every agent.
+  const rest = Array.from(document.querySelectorAll('[data-agent-provider-rest-count]'))
+  const expectedRest = Math.max(providers.length - links.length, 0)
+  if (expectedRest === 0) {
+    if (rest.length > 0)
+      errors.push('the hero must not count more agents, because its logos show every agent')
+  }
+  else if (rest.length !== 1 || rest[0].textContent.trim() !== String(expectedRest)) {
+    errors.push(`the hero must state once that ${expectedRest} more agents exist`)
+  }
+  else if (rest[0].closest('a')?.getAttribute('href') !== '/agents/') {
+    errors.push('the count of the other agents must link to /agents/')
+  }
+  return errors
+}
+
+/**
+ * Check the matrix excerpt of the landing page: its columns are the first providers of the matrix,
+ * its rows are published features, and each cell shows the state of its source cell.
+ */
+function matrixExcerptErrors(document, features, checklist) {
+  const excerpt = document.querySelector('.lm-matrix-excerpt')
+  if (!excerpt)
+    return ['the page contains no matrix excerpt']
+  const providers = checklist.providerGroups.flat()
+  const states = checklist.supportStates
+  const published = new Map(features.features.filter(feature => feature.showInMatrix === true).map(feature => [feature.id, feature]))
+  const errors = legendErrors(excerpt, states, '.lm-matrix-excerpt-legend').map(error => `matrix excerpt: ${error}`)
+
+  const headers = Array.from(excerpt.querySelectorAll('thead th[data-provider]'))
+  if (headers.length === 0)
+    errors.push('the matrix excerpt has no provider column')
+  for (const [index, header] of headers.entries()) {
+    const provider = providers[index]
+    const label = `matrix excerpt column ${index + 1}`
+    if (!provider || header.getAttribute('data-provider') !== provider.id) {
+      errors.push(`${label} must be the provider ${provider?.id ?? 'of no source row'}`)
+      continue
+    }
+    const image = header.querySelector('img:not(.lm-theme-dark)')
+    if (image?.getAttribute('alt') !== provider.label || image?.getAttribute('src') !== provider.icon)
+      errors.push(`${label} has the wrong logo`)
+    if (image?.closest('a')?.getAttribute('href') !== `/agents/${provider.id}/`)
+      errors.push(`${label} must link to /agents/${provider.id}/`)
+  }
+
+  const rows = Array.from(excerpt.querySelectorAll('tbody tr[data-feature]'))
+  if (rows.length === 0)
+    errors.push('the matrix excerpt has no feature row')
+  for (const row of rows) {
+    const featureId = row.getAttribute('data-feature')
+    const feature = published.get(featureId)
+    if (!feature) {
+      errors.push(`the matrix excerpt shows ${featureId}, which the matrix does not publish`)
+      continue
+    }
+    const cells = Array.from(row.children)
+    if (cells[0]?.tagName !== 'TH' || cells[0].getAttribute('scope') !== 'row' || !sameText(cells[0].textContent ?? '', feature.label))
+      errors.push(`matrix excerpt row ${featureId} has a wrong row header`)
+    if (cells.length - 1 !== headers.length)
+      errors.push(`matrix excerpt row ${featureId} has ${cells.length - 1} cells, expected ${headers.length}`)
+    for (const [index, header] of headers.entries()) {
+      const providerId = header.getAttribute('data-provider')
+      const cell = checklist.cells[featureId][providerId]
+      // A column of an unknown provider has its own error above.
+      if (cell && !showsSupportState(cells[index + 1], cell.support, states))
+        errors.push(`the matrix excerpt has wrong support for ${providerId}/${featureId}`)
+    }
+  }
+  return errors
+}
+
+/** Check the landing page against the matrix: every count, the agent logos of the hero, and the matrix excerpt. */
+export function verifyHomePage(html, features, checklist) {
   const dom = new JSDOM(html)
   try {
-    const document = dom.window.document
+    const { document } = dom.window
     const providers = checklist.providerGroups.flat()
-    const ticker = document.querySelector('.agent-ticker')
-    if (!ticker)
-      return ['the page contains no coding-agent ticker']
-    const errors = []
-    const countVar = ticker.style.getPropertyValue('--agent-ticker-count').trim()
-    if (countVar !== String(providers.length))
-      errors.push(`ticker count property is ${JSON.stringify(countVar)}, expected ${JSON.stringify(String(providers.length))}`)
-    const lists = Array.from(ticker.querySelectorAll('.agent-ticker-list'))
-    if (lists.length !== 2) {
-      errors.push(`ticker has ${lists.length} tracks, expected 2`)
-      return errors
-    }
-    const [primary, duplicate] = lists
-    if (primary.getAttribute('role') !== 'list')
-      errors.push('primary ticker track must have the list role')
-    if (primary.getAttribute('aria-hidden') === 'true')
-      errors.push('primary ticker track must not be hidden from assistive technology')
-    if (duplicate.getAttribute('aria-hidden') !== 'true')
-      errors.push('duplicate ticker track must be hidden from assistive technology')
+    const { cells } = codingAgentMatrixDimensions(features, checklist)
+    return [
+      ...providerCountErrors(document, checklist),
+      ...generatedCountErrors(document, 'data-agent-provider-more-count', 'count of the other providers', String(providers.length - AGENTS_THAT_THE_HERO_STATES_BY_NAME)),
+      ...generatedCountErrors(document, 'data-agent-matrix-cell-count', 'matrix cell count', cells.toLocaleString('en-US')),
+      ...heroAgentErrors(document, providers),
+      ...matrixExcerptErrors(document, features, checklist),
+      ...detailLeakErrors(document, detailNoteIndex(features, checklist), '.lm-matrix-excerpt'),
+    ]
+  }
+  finally {
+    dom.window.close()
+  }
+}
 
-    const primaryLinks = Array.from(primary.querySelectorAll('.agent-ticker-link'))
-    if (primaryLinks.length !== providers.length)
-      errors.push(`primary ticker track has ${primaryLinks.length} providers, expected ${providers.length}`)
+/** Check the index of the agent pages (/agents/): one card for each provider, with the number of features that work. */
+export function verifyAgentIndex(html, features, checklist) {
+  const dom = new JSDOM(html)
+  try {
+    const { document } = dom.window
+    const providers = checklist.providerGroups.flat()
+    const total = codingAgentMatrixDimensions(features, checklist).features
+    const errors = providerCountErrors(document, checklist)
+    const cards = Array.from(document.querySelectorAll('.lm-agent-cards .lm-agent-card'))
+    if (cards.length !== providers.length)
+      errors.push(`expected ${providers.length} agent cards, found ${cards.length}`)
     for (const [index, provider] of providers.entries()) {
-      const link = primaryLinks[index]
-      const lightImage = link?.querySelector('img.agent-ticker-icon-light') ?? link?.querySelector('img')
-      const darkImage = link?.querySelector('img.agent-ticker-icon-dark')
-      if (link?.getAttribute('href') !== provider.url)
-        errors.push(`ticker provider ${index + 1} has the wrong URL`)
-      if (lightImage?.getAttribute('src') !== provider.icon || lightImage?.getAttribute('alt') !== provider.label)
-        errors.push(`ticker provider ${index + 1} differs from ${provider.id}`)
-      if (darkImage && (darkImage.getAttribute('src') !== `/icons/agents/dark/${provider.id}.svg` || darkImage.getAttribute('alt') !== provider.label))
-        errors.push(`ticker provider ${index + 1} has a mismatched dark icon`)
-    }
-
-    const duplicateLinks = Array.from(duplicate.querySelectorAll('.agent-ticker-link'))
-    if (duplicateLinks.length !== providers.length)
-      errors.push(`duplicate ticker track has ${duplicateLinks.length} providers, expected ${providers.length}`)
-    for (const [index, provider] of providers.entries()) {
-      const link = duplicateLinks[index]
-      const lightImage = link?.querySelector('img.agent-ticker-icon-light') ?? link?.querySelector('img')
-      const darkImage = link?.querySelector('img.agent-ticker-icon-dark')
-      if (link?.getAttribute('tabindex') !== '-1')
-        errors.push(`duplicate ticker provider ${index + 1} must not be keyboard focusable`)
-      if (lightImage?.getAttribute('src') !== provider.icon)
-        errors.push(`duplicate ticker provider ${index + 1} has the wrong icon`)
-      if (lightImage?.getAttribute('alt') !== '')
-        errors.push(`duplicate ticker provider ${index + 1} must have an empty alt`)
-      if (darkImage && (darkImage.getAttribute('src') !== `/icons/agents/dark/${provider.id}.svg` || darkImage.getAttribute('alt') !== ''))
-        errors.push(`duplicate ticker provider ${index + 1} has an invalid dark icon`)
+      const card = cards[index]
+      if (!card)
+        continue
+      const label = `agent card ${index + 1}`
+      if (card.getAttribute('data-agent') !== provider.id || card.getAttribute('href') !== `/agents/${provider.id}/`)
+        errors.push(`${label} must be ${provider.id} and link to /agents/${provider.id}/`)
+      if (!sameText(card.querySelector('.lm-agent-card-name')?.textContent ?? '', provider.label)
+        || card.querySelector('img:not(.lm-theme-dark)')?.getAttribute('src') !== provider.icon) {
+        errors.push(`${label} differs from ${provider.id}`)
+      }
+      const expected = `${supportedFeatureCount(features, checklist, provider.id)} of ${total} features`
+      if (!sameText(card.querySelector('.lm-agent-card-count')?.textContent ?? '', expected))
+        errors.push(`${label} must read ${JSON.stringify(expected)}`)
     }
     return errors
   }
@@ -136,9 +252,88 @@ export function verifyCodingAgentTicker(html, checklist) {
   }
 }
 
+/**
+ * Check the page of one agent (/agents/<id>/) against the matrix: the number of features that
+ * work, one row for each published feature with its state and its user note, the provider note,
+ * and no detail note. `detailNotes` is the result of `detailNoteIndex`, which a caller that checks
+ * many pages builds once.
+ */
+export function verifyAgentPage(html, provider, features, checklist, detailNotes = detailNoteIndex(features, checklist)) {
+  const dom = new JSDOM(html)
+  try {
+    const { document } = dom.window
+    const content = document.querySelector('.lm-agent-page .content')
+    if (!content)
+      return ['the page has no agent content']
+    const states = checklist.supportStates
+    const rows = featuresByGroup(features)
+    const errors = []
+    if (!sameText(document.querySelector('.lm-agent-page h1')?.textContent ?? '', `${provider.label} in LeapMux`))
+      errors.push(`the title must read ${JSON.stringify(`${provider.label} in LeapMux`)}`)
+    const summary = `Tested features that work: ${supportedFeatureCount(features, checklist, provider.id)} of ${rows.length}`
+    if (!normalizeText(content.textContent ?? '').includes(summary))
+      errors.push(`the page must state ${JSON.stringify(summary)}`)
+
+    const rendered = Array.from(content.querySelectorAll('table tbody tr'))
+    if (rendered.length !== rows.length)
+      errors.push(`expected ${rows.length} feature rows, found ${rendered.length}`)
+    for (const [index, feature] of rows.entries()) {
+      const cells = Array.from(rendered[index]?.children ?? [])
+      if (cells.length === 0)
+        continue
+      const cell = checklist.cells[feature.id][provider.id]
+      const state = states.find(candidate => candidate.id === cell.support)
+      if (cells[0].querySelector('a')?.getAttribute('href') !== `/docs/reference/supported-agents/#feature-${feature.id}` || !sameText(cells[0].textContent ?? '', feature.label))
+        errors.push(`feature row ${index + 1} must be ${feature.id}`)
+      if (!state || !sameText(cells[1]?.textContent ?? '', `${state.symbol} ${state.label}`))
+        errors.push(`wrong support for ${feature.id}`)
+      const note = cell.userNote?.trim() ?? ''
+      const noteIsRight = note
+        ? noteMatches(cells[2], note)
+        : normalizeText(cells[2]?.textContent ?? '') === ''
+      if (!noteIsRight)
+        errors.push(`the note of ${feature.id} differs from source`)
+    }
+
+    const providerNote = provider.userNote?.trim() ?? ''
+    const noteHeading = Array.from(content.querySelectorAll('h2')).find(heading => sameText(heading.textContent ?? '', `Notes about ${provider.label}`))
+    if (providerNote && !noteMatches(noteHeading?.nextElementSibling, providerNote))
+      errors.push('the provider note differs from source')
+    if (!providerNote && noteHeading)
+      errors.push('the page shows a provider note, but the provider has no user note')
+
+    errors.push(...detailLeakErrors(document, detailNotes, '.lm-agent-page .content'))
+    return errors
+  }
+  finally {
+    dom.window.close()
+  }
+}
+
+/** Check the built agent pages: the index, and the HTML page and the Markdown export of each provider. */
+export function verifyAgentPages(publicDir, features, checklist) {
+  const indexPath = resolve(publicDir, 'agents/index.html')
+  if (!existsSync(indexPath))
+    return ['agents/index.html: missing built HTML page']
+  const errors = verifyAgentIndex(readFileSync(indexPath, 'utf8'), features, checklist).map(error => `agents/index.html: ${error}`)
+  const detailNotes = detailNoteIndex(features, checklist)
+  for (const provider of checklist.providerGroups.flat()) {
+    const rel = `agents/${provider.id}/index.html`
+    const htmlPath = resolve(publicDir, rel)
+    if (!existsSync(htmlPath)) {
+      errors.push(`${rel}: missing built HTML page`)
+      continue
+    }
+    errors.push(...verifyAgentPage(readFileSync(htmlPath, 'utf8'), provider, features, checklist, detailNotes).map(error => `${rel}: ${error}`))
+    if (!existsSync(resolve(publicDir, `agents/${provider.id}/index.md`)))
+      errors.push(`agents/${provider.id}/index.md: missing generated Markdown companion`)
+  }
+  return errors
+}
+
 /** Check the legend: one entry for each support state, with its symbol hidden from screen readers. */
-function legendErrors(document, states) {
-  const legend = document.querySelector('.feature-matrix-legend')
+function legendErrors(root, states, selector = '.feature-matrix-legend') {
+  const legend = root.querySelector(selector)
   if (!legend)
     return ['the page contains no support legend']
   const entries = Array.from(legend.children)
@@ -202,20 +397,11 @@ function wholeDetailNotes(detail) {
 }
 
 /**
- * Check that no detail note reaches the page. The website shows the user note only.
- *
- * - A whole note counts anywhere on the page.
- * - A paragraph or a sentence of 40 characters or more counts inside the matrix elements, so a
- *   copy that misses its last sentence is found. The docs page around the matrix is hand-written
- *   prose, and it can repeat a sentence of a detail note by design.
- * - Text that a published note or a feature definition also holds does not count, because the page
- *   shows that text on purpose.
- *
- * The check reads each text with and without a space between inline elements, so markup cannot hide a leak.
+ * The detail notes of the matrix, prepared once for the leak check of every page: the whole notes
+ * and the pieces of each note that no published text holds. Text that a published note or a
+ * feature definition also holds does not count, because the page shows that text on purpose.
  */
-function detailLeakErrors(document, features, checklist) {
-  const pageTexts = textVariants([document.body])
-  const matrixTexts = textVariants(Array.from(document.querySelectorAll(MATRIX_ELEMENTS)))
+function detailNoteIndex(features, checklist) {
   const providers = checklist.providerGroups.flat()
   const userNotes = [
     ...providers.map(provider => provider.userNote),
@@ -225,22 +411,42 @@ function detailLeakErrors(document, features, checklist) {
     ...userNotes.map(note => normalizeText(markdownText(note))),
     ...features.features.map(feature => normalizeText(feature.description)),
   ]
-  const appearsIn = (texts, pieces) => Array.from(pieces).some(piece =>
-    !publishedTexts.some(published => published.includes(piece)) && texts.some(text => text.includes(piece)))
-  const leaks = detail => typeof detail === 'string'
-    && (appearsIn(pageTexts, wholeDetailNotes(detail)) || appearsIn(matrixTexts, detailPieces(detail)))
-  const errors = []
-  for (const provider of providers) {
-    if (leaks(provider.detailNote))
-      errors.push(`detail note of provider ${provider.id} appears on the website`)
-  }
-  for (const feature of features.features) {
-    for (const [providerId, cell] of Object.entries(checklist.cells[feature.id])) {
-      if (leaks(cell.detailNote))
-        errors.push(`detail note of ${providerId}/${feature.id} appears on the website`)
-    }
-  }
-  return errors
+  const unpublished = texts => Array.from(texts).filter(text => !publishedTexts.some(published => published.includes(text)))
+  const entry = (owner, detail) => typeof detail === 'string'
+    ? [
+        {
+          owner,
+          wholeNotes: unpublished(wholeDetailNotes(detail)),
+          pieces: unpublished(detailPieces(detail)),
+        },
+      ]
+    : []
+  return [
+    ...providers.flatMap(provider => entry(`provider ${provider.id}`, provider.detailNote)),
+    ...features.features.flatMap(feature =>
+      Object.entries(checklist.cells[feature.id]).flatMap(([providerId, cell]) => entry(`${providerId}/${feature.id}`, cell.detailNote))),
+  ]
+}
+
+/**
+ * Check that no detail note reaches the page. The website shows the user note only.
+ *
+ * - A whole note counts anywhere on the page.
+ * - A paragraph or a sentence of 40 characters or more counts inside the elements that
+ *   `generatedSelector` matches, so a copy that misses its last sentence is found. Those elements
+ *   hold text that a template generates from the matrix. The prose around them is hand-written,
+ *   and it can repeat a sentence of a detail note by design.
+ *
+ * The check reads each text with and without a space between inline elements, so markup cannot hide a leak.
+ * `detailNotes` is the result of `detailNoteIndex`.
+ */
+function detailLeakErrors(document, detailNotes, generatedSelector) {
+  const pageTexts = textVariants([document.body])
+  const generatedTexts = textVariants(Array.from(document.querySelectorAll(generatedSelector)))
+  const appearsIn = (texts, pieces) => pieces.some(piece => texts.some(text => text.includes(piece)))
+  return detailNotes
+    .filter(note => appearsIn(pageTexts, note.wholeNotes) || appearsIn(generatedTexts, note.pieces))
+    .map(note => `detail note of ${note.owner} appears on the website`)
 }
 
 /**
@@ -364,9 +570,7 @@ export function verifyCodingAgentSite(html, features, checklist) {
         const cell = checklist.cells[feature.id][provider.id]
         const rendered = cells[providerIndex + 1]
         const state = states.find(candidate => candidate.id === cell.support)
-        const image = rendered?.querySelector('[role="img"]')
-        const otherSymbol = states.some(other => other !== state && rendered?.textContent?.includes(other.symbol))
-        if (!state || image?.getAttribute('aria-label') !== state.label || image.textContent?.trim() !== state.symbol || otherSymbol)
+        if (!showsSupportState(rendered, cell.support, states))
           errors.push(`table ${groupIndex + 1} has wrong support for ${provider.id}/${feature.id}`)
         const noteLink = rendered?.querySelector(`a[href="#note-${provider.id}-${feature.id}"]`)
         if (cell.userNote?.trim()) {
@@ -425,7 +629,7 @@ export function verifyCodingAgentSite(html, features, checklist) {
     if (!noteMatches(note, provider.userNote, true))
       errors.push(`provider note for ${provider.id} differs from source`)
   }
-  errors.push(...detailLeakErrors(document, features, checklist))
+  errors.push(...detailLeakErrors(document, detailNoteIndex(features, checklist), MATRIX_ELEMENTS))
   for (const link of document.querySelectorAll('.feature-matrix a[href^="#note-"]')) {
     const target = link.getAttribute('href')?.slice(1)
     if (!target || !document.getElementById(target))
@@ -799,6 +1003,22 @@ function externalCdnIntegrityErrors(html, file) {
   return errors
 }
 
+/**
+ * Find each stylesheet that a page loads from another host. Such a stylesheet blocks the first
+ * paint until that host answers, so the landing page must load none.
+ */
+function thirdPartyStylesheetErrors(html, file) {
+  const dom = new JSDOM(html)
+  try {
+    return Array.from(dom.window.document.querySelectorAll('link[rel~="stylesheet"]'), link => link.getAttribute('href') ?? '')
+      .filter(href => /^(?:https?:)?\/\//i.test(href))
+      .map(href => `${file}: loads the stylesheet ${href} from another host, which blocks the first paint`)
+  }
+  finally {
+    dom.window.close()
+  }
+}
+
 function readJsonLdType(html) {
   const dom = new JSDOM(html)
   try {
@@ -824,22 +1044,183 @@ function readJsonLdType(html) {
   }
 }
 
+/** The asset lines of a release index (/releases/<channel>.txt), sorted, so two indexes compare by content. */
+function releaseIndexLines(assets) {
+  return Object.entries(assets)
+    .map(([role, asset]) => `${role} ${asset.sha256} ${asset.size} ${asset.url}`)
+    .sort()
+}
+
+/**
+ * Check the download links of the built site against the release manifest that the build read
+ * (site/data/release.json, or null when the build had none):
+ *
+ * - Each direct download link leads to the file of the default channel that it states.
+ * - The download page links every file of that channel, and states both Homebrew commands.
+ * - /releases/<channel>.txt, which static/install.sh reads, holds the files of its channel.
+ *
+ * A build without release data must offer no direct link, and its indexes must state that the
+ * channel has no release.
+ */
+export function verifyReleaseLinks(publicDir, manifest) {
+  const errors = []
+  const channels = manifest?.available
+    ? manifest.channels
+    : {}
+  const release = manifest?.available
+    ? channels[manifest.default_channel]
+    : undefined
+  const assetsByName = new Map(Object.values(release?.assets ?? {}).map(asset => [asset.name, asset]))
+
+  for (const file of walkFilesByExtension(publicDir, '.html')) {
+    const html = readFileSync(file, 'utf8')
+    if (!html.includes('data-lm-download-file') && !html.includes('data-asset-role'))
+      continue
+    const rel = relative(publicDir, file).replace(/\\/g, '/')
+    const dom = new JSDOM(html)
+    try {
+      const links = [
+        ...Array.from(dom.window.document.querySelectorAll('a[data-lm-download-file]'), link => [
+          link,
+          link.getAttribute('data-lm-download-file'),
+          assetsByName,
+        ]),
+        ...Array.from(dom.window.document.querySelectorAll('a[data-asset-role]'), link => [
+          link,
+          link.getAttribute('data-asset-role'),
+          new Map(Object.entries(release?.assets ?? {})),
+        ]),
+      ]
+      for (const [link, key, assets] of links) {
+        const asset = assets.get(key)
+        if (!asset)
+          errors.push(`${rel}: offers ${key}, which the release manifest does not hold`)
+        else if (link.getAttribute('href') !== asset.url)
+          errors.push(`${rel}: the link of ${key} differs from the release manifest`)
+      }
+    }
+    finally {
+      dom.window.close()
+    }
+  }
+
+  if (release) {
+    const downloadPath = resolve(publicDir, 'download/index.html')
+    if (!existsSync(downloadPath)) {
+      errors.push('download/index.html: missing built HTML page')
+    }
+    else {
+      const dom = new JSDOM(readFileSync(downloadPath, 'utf8'))
+      try {
+        const { document } = dom.window
+        const offered = new Set(Array.from(document.querySelectorAll('a[data-asset-role]'), link => link.getAttribute('data-asset-role')))
+        for (const role of Object.keys(release.assets)) {
+          if (!offered.has(role))
+            errors.push(`download/index.html: offers no link for ${role}`)
+        }
+        const text = normalizeText(document.body.textContent ?? '')
+        const { tap, cask, formula } = release.homebrew
+        for (const command of [`brew install --cask ${tap}/${cask}`, `brew install ${tap}/${formula}`]) {
+          if (!text.includes(command))
+            errors.push(`download/index.html: lacks the command ${JSON.stringify(command)}`)
+        }
+      }
+      finally {
+        dom.window.close()
+      }
+    }
+  }
+
+  for (const channel of CHANNELS) {
+    const rel = `releases/${channel}.txt`
+    const indexPath = resolve(publicDir, rel)
+    if (!existsSync(indexPath)) {
+      errors.push(`${rel}: missing release index`)
+      continue
+    }
+    const text = readFileSync(indexPath, 'utf8')
+    const lines = text.split('\n').map(line => line.trim()).filter(line => line && !line.startsWith('#')).sort()
+    const expected = channels[channel]
+    if (!expected) {
+      if (lines.length > 0 || !/^# status: none$/m.test(text))
+        errors.push(`${rel}: must state "status: none" and hold no file, because the manifest has no ${channel} release`)
+    }
+    else if (JSON.stringify(lines) !== JSON.stringify(releaseIndexLines(expected.assets))) {
+      errors.push(`${rel}: differs from the release manifest`)
+    }
+  }
+  return errors
+}
+
+/** RFC 9116 recommends an expiry date of less than one year ahead. */
+const SECURITY_TXT_MAX_VALIDITY_MS = 366 * 24 * 60 * 60 * 1000
+
+/**
+ * Check /.well-known/security.txt (RFC 9116): a contact, the canonical URL, and an expiry date
+ * that lies ahead of `now` by at most one year. A reader must not trust the file after that date.
+ */
+export function verifySecurityTxt(publicDir, now = new Date()) {
+  const rel = '.well-known/security.txt'
+  const path = resolve(publicDir, rel)
+  if (!existsSync(path))
+    return [`${rel}: missing security contact file`]
+  const fields = new Map()
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
+    const match = line.match(/^([A-Z][\w-]*):\s*(\S.*)$/i)
+    if (match && !fields.has(match[1].toLowerCase()))
+      fields.set(match[1].toLowerCase(), match[2].trim())
+  }
+  const errors = []
+  if (!/^(?:https:\/\/|mailto:)\S+$/.test(fields.get('contact') ?? ''))
+    errors.push(`${rel}: Contact must be an https:// or a mailto: address`)
+  if (!(fields.get('canonical') ?? '').endsWith('/.well-known/security.txt'))
+    errors.push(`${rel}: Canonical must be the URL of this file`)
+  const expires = new Date(fields.get('expires') ?? '')
+  const validFor = expires.getTime() - now.getTime()
+  if (Number.isNaN(validFor))
+    errors.push(`${rel}: Expires must be a date`)
+  else if (validFor <= 0)
+    errors.push(`${rel}: Expires lies in the past`)
+  else if (validFor > SECURITY_TXT_MAX_VALIDITY_MS)
+    errors.push(`${rel}: Expires lies more than one year ahead`)
+  return errors
+}
+
+/**
+ * The sections of the site that publish a Markdown companion for each page. A section that the
+ * build does not hold is skipped.
+ */
+const MARKDOWN_SECTIONS = [
+  'docs',
+  'agents',
+  'compare',
+  'blog',
+  'privacy',
+  'download',
+  'changelog',
+]
+
+/** The text elements of the download page that render Markdown from data/download.yaml. */
+const DOWNLOAD_MARKDOWN_TEXT = '.lm-download-intro, .lm-download-body, .lm-platform-note'
+
 /** Verify built Markdown companions, llms.txt, llms-full.txt, config-reference.json, OG metadata, and Pagefind output. */
 export function verifyBuiltSiteArtifacts(publicDir, checklist) {
   const errors = []
-  const docsDir = resolve(publicDir, 'docs')
-  const mdFiles = walkFilesByExtension(docsDir, '.md')
-  if (mdFiles.length === 0)
+  if (walkFilesByExtension(resolve(publicDir, 'docs'), '.md').length === 0)
     errors.push('no generated Markdown companions found under site/public/docs/')
+  const mdFiles = MARKDOWN_SECTIONS
+    .map(section => resolve(publicDir, section))
+    .filter(directory => existsSync(directory))
+    .flatMap(directory => walkFilesByExtension(directory, '.md'))
 
   const metaTagPattern = /<meta\s[^>]*>/gi
   const metaRefreshAttrPattern = /\shttp-equiv=["']?refresh["']?(?=[\s/>])/i
-  for (const htmlFile of walkFilesByExtension(docsDir, '.html')) {
+  for (const htmlFile of walkFilesByExtension(publicDir, '.html')) {
     const rel = relative(publicDir, htmlFile).replace(/\\/g, '/')
     const html = readFileSync(htmlFile, 'utf8')
     const metaTags = html.match(metaTagPattern) ?? []
     if (metaTags.some(tag => metaRefreshAttrPattern.test(tag)))
-      errors.push(`${rel}: contains meta-refresh redirect (Hugo alias); pre-release docs must not keep old URLs working`)
+      errors.push(`${rel}: contains meta-refresh redirect (Hugo alias); the pre-release site must not keep old URLs working`)
   }
 
   for (const file of mdFiles) {
@@ -898,9 +1279,8 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
   if (existsSync(downloadHtmlPath)) {
     const downloadDom = new JSDOM(readFileSync(downloadHtmlPath, 'utf8'))
     try {
-      const descText = downloadDom.window.document.getElementById('lm-download-desc')?.textContent ?? ''
-      if (descText.includes('`'))
-        errors.push('download/index.html: #lm-download-desc contains unrendered Markdown backticks')
+      if (Array.from(downloadDom.window.document.querySelectorAll(DOWNLOAD_MARKDOWN_TEXT)).some(element => element.textContent.includes('`')))
+        errors.push('download/index.html: a text of the page contains unrendered Markdown backticks')
     }
     finally {
       downloadDom.window.close()
@@ -1008,7 +1388,7 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
     errors.push('index.html: contains <video autoplay> attribute; video playback must be gated by JS')
   if (!homeHTML.includes('asciinema-player-theme-leapmux') || !homeHTML.includes('--term-color-15:'))
     errors.push('index.html: missing generated asciinema-player terminal theme from contracts/theme-default.json')
-  errors.push(...externalCdnIntegrityErrors(homeHTML, 'index.html'))
+  errors.push(...externalCdnIntegrityErrors(homeHTML, 'index.html'), ...thirdPartyStylesheetErrors(homeHTML, 'index.html'))
 
   const adminSectionPath = resolve(publicDir, 'docs/admin/index.html')
   if (existsSync(adminSectionPath)) {
@@ -1030,6 +1410,9 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
       errors.push('_headers: contains overlapping /skills/* or /agent-guide.md rule that duplicates Content-Type on Cloudflare')
     if (/^\s*Vary:\s*Accept\b/im.test(headers))
       errors.push('_headers: must not emit Vary: Accept for static assets without content negotiation')
+    // A browser must show the installer as text, so that a reader can inspect it before running it.
+    if (existsSync(resolve(publicDir, 'install.sh')) && !/^\/install\.sh\n\s+Content-Type:\s*text\/plain\b/m.test(headers))
+      errors.push('_headers: must serve /install.sh as text/plain')
   }
 
   for (const { file, expected } of EXPECTED_ARTICLE_SECTIONS) {
@@ -1059,6 +1442,14 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
   return errors
 }
 
+/** Read the release manifest that the build read, or null when the build had none. */
+function readReleaseManifest(root) {
+  const manifestPath = resolve(root, 'site/data/release.json')
+  return existsSync(manifestPath)
+    ? JSON.parse(readFileSync(manifestPath, 'utf8'))
+    : null
+}
+
 if (import.meta.main) {
   const { features, checklist } = readCodingAgentMatrix()
   const publicDir = resolve(ROOT, 'site/public')
@@ -1066,18 +1457,22 @@ if (import.meta.main) {
   const errors = verifyCodingAgentSite(html, features, checklist)
   errors.push(...providerIconThemeErrors(html, publicDir))
   const providerCountPages = [
-    'getting-started/introduction',
-    'using/coding-agents',
-    'recipes/migrating',
-    'reference/faq',
-    'reference/glossary',
+    'docs/getting-started/introduction',
+    'docs/using/coding-agents',
+    'docs/recipes/migrating',
+    'docs/reference/faq',
+    'docs/reference/glossary',
+    'compare',
   ]
   for (const page of providerCountPages) {
-    const pageHTML = readFileSync(resolve(publicDir, `docs/${page}/index.html`), 'utf8')
+    const pageHTML = readFileSync(resolve(publicDir, `${page}/index.html`), 'utf8')
     errors.push(...verifyCodingAgentProviderCount(pageHTML, checklist).map(error => `${page}: ${error}`))
   }
   const homeHTML = readFileSync(resolve(publicDir, 'index.html'), 'utf8')
-  errors.push(...verifyCodingAgentTicker(homeHTML, checklist).map(error => `home: ${error}`))
+  errors.push(...verifyHomePage(homeHTML, features, checklist).map(error => `home: ${error}`))
+  errors.push(...verifyAgentPages(publicDir, features, checklist))
+  errors.push(...verifyReleaseLinks(publicDir, readReleaseManifest(ROOT)))
+  errors.push(...verifySecurityTxt(publicDir))
   errors.push(...verifyBuiltSiteArtifacts(publicDir, checklist))
   errors.push(...verifyReverseProxySamples(resolve(ROOT, 'site/content/docs/admin/reverse-proxy')))
   errors.push(...verifyInternalAnchors(publicDir))
@@ -1088,6 +1483,6 @@ if (import.meta.main) {
   }
   else {
     const dimensions = codingAgentMatrixDimensions(features, checklist)
-    console.log(`Verified ${dimensions.features} rendered features, ${dimensions.cells} matrix cells, themed provider icons, Markdown endpoints, and Pagefind index.`)
+    console.log(`Verified ${dimensions.features} rendered features, ${dimensions.cells} matrix cells, ${checklist.providerGroups.flat().length} agent pages, release links, themed provider icons, Markdown endpoints, and Pagefind index.`)
   }
 }

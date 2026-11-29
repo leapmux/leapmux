@@ -35,7 +35,7 @@ What data is stored, where it lives, and what is end-to-end encrypted are descri
 
 ### This documentation website
 
-The pages you are reading (hosted at leapmux.dev) use Cloudflare's Real User Monitoring (RUM) to collect anonymous, aggregate performance and usage metrics — for example page-load timing and which pages are visited. RUM does not set tracking cookies or identify you individually, and visitors in the EU are excluded from measurement. This applies only to the website; the LeapMux software you run yourself emits no analytics, as described above.
+The website at leapmux.dev measures page loads and page visits in aggregate, and it sets no cookie. [Privacy](/privacy/) states what the website collects. This applies only to the website; the LeapMux software you run yourself emits no analytics, as described above.
 
 {{< callout type="info" >}}
 If [Event Loop, Inc.](https://eventloop.io/) offers a hosted version of LeapMux, that service's privacy policy is provided separately and governs data you submit to it. This page describes the self-hosted LeapMux software, distributed under the Functional Source License (FSL-1.1-ALv2, a source-available license that converts to Apache 2.0 two years after each release).

@@ -10,6 +10,12 @@
   processed image, so calling this from both opengraph.html and
   twitter_cards.html is cheap.
 
+  The card of the home page shows the product in place of the icon: the
+  headline of data/home.yaml on the left, and the screenshot that
+  `seo.card_screenshot` gives on the right. The screenshot continues past the
+  right edge of the card, so that its left part stays large enough to read as
+  an application.
+
   Single top-level return -- Hugo returning partials reject nested returns.
 */ -}}
 {{- $img := "" -}}
@@ -39,10 +45,23 @@
   {{- $url := "leapmux.dev" -}}
   {{- $titleSize := 68 -}}
   {{- $maxChars := 18 -}}
+  {{- /* The picture on the right, and its position. The icon is the default. */ -}}
+  {{- $picture := $icon -}}
+  {{- $pictureX := 860 -}}
+  {{- $pictureY := 195 -}}
   {{- if .IsHome -}}
-    {{- $title = "A workspace for a fleet of coding agents" -}}
-    {{- $titleSize = 60 -}}
-    {{- $maxChars = 23 -}}
+    {{- $home := hugo.Data.home -}}
+    {{- $title = $home.hero.headline -}}
+    {{- $titleSize = 46 -}}
+    {{- $maxChars = 17 -}}
+    {{- $screenshotPath := printf "images/docs/%s-dark.png" $home.seo.card_screenshot -}}
+    {{- $screenshot := resources.Get $screenshotPath -}}
+    {{- if not $screenshot -}}
+      {{- errorf "og-image.html: data/home.yaml gives the card screenshot %q, and static/%s does not exist" $home.seo.card_screenshot $screenshotPath -}}
+    {{- end -}}
+    {{- $picture = $screenshot.Resize "760x" -}}
+    {{- $pictureX = 580 -}}
+    {{- $pictureY = int (div (sub 630 $picture.Height) 2) -}}
   {{- else if hasPrefix .RelPermalink "/docs/" -}}
     {{- $seg := index (split (strings.TrimPrefix "/docs/" .RelPermalink) "/") 0 -}}
     {{- $url = "leapmux.dev/docs" -}}
@@ -83,9 +102,9 @@
   {{- $blockH := add (mul (len $lines) $titleSize) (mul (sub (len $lines) 1) $lineSpacing) -}}
   {{- $titleY := int (sub 315 (div $blockH 2)) -}}
 
-  {{- /* Compose the card. Left column at x=80; app icon centered on the right. */ -}}
+  {{- /* Compose the card. Left column at x=80; the picture on the right. */ -}}
   {{- $filters := slice
-        (images.Overlay $icon 860 195)
+        (images.Overlay $picture $pictureX $pictureY)
         (images.Text "LeapMux" (dict
           "x" 80 "y" 72 "size" 32 "color" "#d7d2cb" "font" $fontBold "linespacing" 4))
         (images.Text $wrapped (dict

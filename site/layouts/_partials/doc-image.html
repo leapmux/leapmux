@@ -1,0 +1,66 @@
+{{- /*
+  Renders one master PNG of static/images/docs/ as an <img> with WebP sources:
+  the master width for a 2x display, and half of it for a 1x display.
+
+  hugo.yaml mounts static/images/docs/ as assets and keeps it out of the static
+  files, so Hugo publishes only the derived files that a page uses. A master
+  PNG never reaches a visitor.
+
+  AVIF is no alternative here. Hugo 0.170 encodes it, but at the sharpness
+  that small UI text needs, its file is as large as the WebP file: 105.6 KB
+  against 105.8 KB for the hero at 1440 px. Its lower quality settings smear
+  the text.
+
+  Params (dict):
+    name:   file name without the extension, such as "hero-workspace-dark"
+    alt:    alternative text ("" for a decorative image)
+    class:  class of the <img>
+    width:  layout width in CSS pixels (default: half of the master width,
+            because every master is a 2x capture)
+    height: layout height in CSS pixels (default: half of the master height)
+    sizes:  the `sizes` attribute (default: the layout width, capped at the
+            viewport width)
+    eager:  bool. Mark the image as an eager variant; the caller's script
+            raises the priority of the variant of the active theme.
+    deferred: bool. Write the sources as data-lm-poster and
+            data-lm-poster-set, so that the browser fetches nothing until
+            assets/js/site-media.js moves them into place. A lazy image is not
+            enough for an image in a hidden panel: the panel is inside the
+            viewport, so the browser fetches a lazy image there at once.
+            The attribute names hold no "src" on purpose. Go's html/template
+            escapes every attribute whose name contains "src" as one URL, which
+            turns the spaces of a source set into "%20".
+    variant: "light" or "dark", written as data-lm-eager-variant when eager
+    pos:    caller Position string for errorf
+*/ -}}
+{{- $path := printf "images/docs/%s.png" .name -}}
+{{- $master := resources.Get $path -}}
+{{- if not $master -}}
+  {{- errorf "doc-image: missing master static/%s (%s)" $path (.pos | default "unknown position") -}}
+{{- end -}}
+{{- $fullWidth := $master.Width -}}
+{{- $halfWidth := div $fullWidth 2 -}}
+{{- $width := .width | default $halfWidth -}}
+{{- $height := .height | default (div $master.Height 2) -}}
+{{- $sizes := .sizes | default (printf "min(100vw, %vpx)" $width) -}}
+{{- /* The 2x file tolerates a lower quality, because its pixels are half as large on screen. */ -}}
+{{- $full := $master.Process (printf "resize %dx webp q78" $fullWidth) -}}
+{{- $half := $master.Process (printf "resize %dx webp q82" $halfWidth) -}}
+{{- $srcset := printf "%s %dw, %s %dw" $half.RelPermalink $halfWidth $full.RelPermalink $fullWidth -}}
+<img
+  {{- with .class }} class="{{ . }}"{{ end }}
+  {{- if .deferred }}
+  data-lm-poster="{{ $half.RelPermalink }}"
+  data-lm-poster-set="{{ $srcset }}"
+  {{- else }}
+  src="{{ $half.RelPermalink }}"
+  srcset="{{ $srcset }}"
+  {{- end }}
+  sizes="{{ $sizes }}"
+  alt="{{ .alt }}"
+  width="{{ $width }}"
+  height="{{ $height }}"
+  loading="lazy"
+  decoding="async"
+  {{- if .eager }} data-lm-eager-variant="{{ .variant }}"{{ end -}}
+>

@@ -1,0 +1,47 @@
+{{- /*
+  The ways to run LeapMux, each with one command. `command` in data/home.yaml
+  selects the command of an item, so that the page never spells a package name
+  or an install URL that the release data or the site already holds.
+*/ -}}
+{{- $section := .home.run_modes -}}
+{{- $page := .page -}}
+<section class="lm-section lm-run-modes" aria-labelledby="lm-run-modes-heading">
+  <header class="lm-section-header">
+    <p class="lm-eyebrow">{{ $section.eyebrow }}</p>
+    <h2 id="lm-run-modes-heading" class="lm-section-title">{{ $section.title }}</h2>
+    <p class="lm-section-body">{{ $section.note | $page.RenderString (dict "display" "inline") }}</p>
+  </header>
+  <div class="lm-run-mode-grid">
+    {{- range $item := $section.items }}
+    <article class="lm-run-mode" id="lm-run-mode-{{ $item.key }}">
+      <h3 class="lm-run-mode-title">{{ $item.title }}</h3>
+      <p class="lm-run-mode-body">{{ $item.body | $page.RenderString (dict "display" "inline") }}</p>
+      {{- $command := "" }}
+      {{- if eq $item.command "homebrew-cask" }}
+        {{- $command = partial "install-command.html" "homebrew-cask" }}
+      {{- else if eq $item.command "install-script" }}
+        {{- $command = printf "%s\nleapmux up" (partial "install-command.html" "install-script") }}
+      {{- else if eq $item.command "worker-register" }}
+        {{- $command = "leapmux daemon worker register \\\n  --hub https://hub.example.com \\\n  --registration-key <key>" }}
+      {{- else }}
+        {{- errorf "home/run-modes.html: unknown command %q in data/home.yaml" $item.command }}
+      {{- end }}
+      {{- if $command }}
+        {{- partial "copy-prompt.html" (dict "label" "Terminal" "text" $command "button" "Copy") }}
+      {{- else }}
+      <p class="lm-run-mode-fallback">{{ $item.fallback }}</p>
+      {{- end }}
+      {{- with $item.link }}
+      <a class="lm-link" href="{{ .href | relURL }}">{{ .label }} &rarr;</a>
+      {{- end }}
+    </article>
+    {{- end }}
+  </div>
+  {{- with .home.prompt }}
+  <div class="lm-agent-prompt">
+    <h3 class="lm-agent-prompt-title">{{ .title }}</h3>
+    <p class="lm-agent-prompt-body">{{ .body }}</p>
+    {{- partial "copy-prompt.html" (dict "label" .label "text" .text) }}
+  </div>
+  {{- end }}
+</section>

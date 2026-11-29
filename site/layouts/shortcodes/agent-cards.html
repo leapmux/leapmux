@@ -1,0 +1,23 @@
+{{- /*
+  agent-cards renders one card for each agent of the feature matrix: the logo,
+  the name, and how many of the tested features work. A card links to the page
+  of the agent (/agents/<id>/).
+
+      {{< agent-cards >}}
+
+  The Markdown export drops this shortcode, because section.markdown.md lists
+  the same pages.
+*/ -}}
+{{- /* list-style none makes Safari drop the implicit list role, so the role is explicit. */ -}}
+<ul class="lm-agent-cards" role="list">
+  {{- range $provider := partialCached "agent-providers.html" "providers" }}
+  {{- $summary := partialCached "agent-summary.html" $provider $provider.id }}
+  <li>
+    <a class="lm-agent-card" href="{{ printf "agents/%s/" $provider.id | relURL }}" data-agent="{{ $provider.id }}">
+      <span class="lm-agent-card-icon">{{ partial "provider-icon.html" (dict "provider" $provider "size" 32 "alt" "") }}</span>
+      <span class="lm-agent-card-name">{{ $provider.label }}</span>
+      <span class="lm-agent-card-count">{{ $summary.supported }} of {{ $summary.total }} features</span>
+    </a>
+  </li>
+  {{- end }}
+</ul>

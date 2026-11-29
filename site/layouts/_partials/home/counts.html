@@ -1,0 +1,18 @@
+{{- /*
+  Returns the numbers that the landing page states, counted from the feature
+  matrix, so that the page cannot state a number that the matrix does not have.
+
+    agents       every provider of the matrix
+    more_agents  the providers without the two that the hero states by name
+    cells        the published cells: published features times providers
+*/ -}}
+{{- $model := partialCached "feature-matrix-model.html" . -}}
+{{- $agents := 0 -}}
+{{- range $model.providerGroups -}}
+  {{- $agents = add $agents (len .) -}}
+{{- end -}}
+{{- return (dict
+  "agents" $agents
+  "more_agents" (sub $agents 2)
+  "cells" (mul $agents (len $model.features))
+) -}}

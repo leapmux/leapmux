@@ -5,8 +5,13 @@
 # UTF-8 so browsers and LLM clients never decode UTF-8 punctuation as Latin-1.
 # Each wildcard rule is disjoint by extension so Cloudflare never appends
 # duplicate Content-Type values or overrides YAML files under /skills/.
+# The installer is plain text also, so that a browser shows it to a reader who
+# wants to inspect the script before running it.
 /*.txt
   Content-Type: text/plain; charset=utf-8
 
 /*.md
   Content-Type: text/markdown; charset=utf-8
+
+/install.sh
+  Content-Type: text/plain; charset=utf-8

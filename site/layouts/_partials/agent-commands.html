@@ -1,0 +1,26 @@
+{{- /*
+  Returns data/agent_commands.yaml: a map from the provider ID of the feature
+  matrix to the command that a Worker looks for, as Markdown.
+
+  The build fails when an agent of the matrix has no entry, or when an entry
+  belongs to no agent, so a new agent cannot reach the site without its command.
+
+  The partial ignores its context. Call it through partialCached with any key.
+*/ -}}
+{{- $commands := hugo.Data.agent_commands -}}
+{{- if not $commands -}}
+  {{- errorf "agent-commands.html: data/agent_commands.yaml is absent or empty" -}}
+{{- end -}}
+{{- $known := dict -}}
+{{- range partialCached "agent-providers.html" "providers" -}}
+  {{- $known = merge $known (dict .id true) -}}
+  {{- if not (index $commands .id) -}}
+    {{- errorf "agent-commands.html: data/agent_commands.yaml has no command for the agent %q" .id -}}
+  {{- end -}}
+{{- end -}}
+{{- range $id, $command := $commands -}}
+  {{- if not (index $known $id) -}}
+    {{- errorf "agent-commands.html: data/agent_commands.yaml has the entry %q, which is no agent of the feature matrix" $id -}}
+  {{- end -}}
+{{- end -}}
+{{- return $commands -}}

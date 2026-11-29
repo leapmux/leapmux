@@ -1911,8 +1911,19 @@ tasks:
 
   # --- Documentation site ---
 
+  generate-site-release-manifest:
+    desc: Write the release manifest of the site (site/data/release.json) from the newest GitHub releases
+    # The manifest depends on the releases of the repository and on no file, so this task always runs.
+    # The script writes the same bytes while the releases stay the same, so the `site` task stays up to date.
+    # A read that fails writes a manifest without release data, and the site then links to the release list.
+    # The script reads GITHUB_TOKEN or GH_TOKEN, and makes an anonymous read without one.
+    cmds:
+      - bun scripts/site-release-manifest.mjs
+
   site:
     desc: Generate the static documentation web site (Hugo + Hextra)
+    # The manifest is a source of this task (site/data/**/*), so a new release makes the site out of date.
+    deps: [generate-site-release-manifest]
     sources:
       - versions.env
       - scripts/task-state.mjs
@@ -1939,6 +1950,7 @@ tasks:
       - scripts/generate-config-reference.mjs
       - scripts/verify-coding-agent-site.mjs
       - scripts/matrix-markdown.mjs
+      - scripts/release-assets.mjs
     vars:
       GO_CONTEXT:
         sh: *go_context_command

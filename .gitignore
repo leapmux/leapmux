@@ -102,3 +102,5 @@ coverage/
 # Python bytecode from the standalone protocol reproducers
 __pycache__/
 *.pyc
+# The release manifest that scripts/site-release-manifest.mjs writes before each site build.
+/site/data/release.json

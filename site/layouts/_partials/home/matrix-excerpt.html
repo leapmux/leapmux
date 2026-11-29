@@ -1,0 +1,58 @@
+{{- /*
+  An excerpt of the agent feature matrix: the first agents of the matrix as
+  columns, and the features that data/home.yaml lists as rows.
+
+  The excerpt reads the same model as the full matrix (matrix shortcode), and
+  scripts/verify-coding-agent-site.mjs compares each cell with the matrix data.
+  Like the full matrix, it never shows a detail note.
+
+  Params: the context of the home partials, plus
+    features: the matrix IDs of the features to show, in order
+*/ -}}
+{{- $model := partialCached "feature-matrix-model.html" .page -}}
+{{- $providers := first .home.hero.featured_agents (partialCached "agent-providers.html" .page) -}}
+{{- $featureByID := dict -}}
+{{- range $model.features -}}
+  {{- $featureByID = merge $featureByID (dict .id .) -}}
+{{- end -}}
+<figure class="lm-matrix-excerpt">
+  <div class="lm-matrix-excerpt-scroll">
+    <table aria-label="An excerpt of the coding agent feature matrix">
+      <thead>
+        <tr>
+          <th scope="col">Feature</th>
+          {{- range $provider := $providers }}
+          <th scope="col" data-provider="{{ $provider.id }}">
+            <a class="provider-link" href="{{ printf "agents/%s/" $provider.id | relURL }}">
+              {{- partial "provider-icon.html" (dict "provider" $provider "size" 24 "alt" $provider.label) -}}
+              <span class="provider-hover-label" aria-hidden="true">{{ $provider.label }}</span>
+            </a>
+          </th>
+          {{- end }}
+        </tr>
+      </thead>
+      <tbody>
+        {{- range $featureID := .features }}
+        {{- $feature := index $featureByID $featureID }}
+        {{- if not $feature }}
+          {{- errorf "home/matrix-excerpt.html: data/home.yaml lists the feature %q, which the matrix does not publish" $featureID }}
+        {{- end }}
+        {{- $row := index $model.cells $feature.id }}
+        <tr data-feature="{{ $feature.id }}">
+          <th scope="row">{{ $feature.label }}</th>
+          {{- range $provider := $providers }}
+          {{- $state := index $model.stateByID (index $row $provider.id).support }}
+          <td><span role="img" aria-label="{{ $state.label }}">{{ $state.symbol }}</span></td>
+          {{- end }}
+        </tr>
+        {{- end }}
+      </tbody>
+    </table>
+  </div>
+  {{- /* list-style none makes Safari drop the implicit list role, so the role is explicit. */ -}}
+  <ul class="lm-matrix-excerpt-legend" role="list" aria-label="Legend">
+    {{- range $state := $model.states }}
+    <li><span aria-hidden="true">{{ $state.symbol }}</span> {{ $state.label }}</li>
+    {{- end }}
+  </ul>
+</figure>

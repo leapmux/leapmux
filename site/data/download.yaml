@@ -1,0 +1,67 @@
+# The content of the download page (layouts/download.html).
+#
+# A `role` is an asset role of scripts/release-assets.mjs. The layout looks up
+# the file name, the URL, the size, and the checksum of each role in
+# data/release.json, so this file never spells a file name or a version.
+# A `body` and a `note` are Markdown.
+
+intro: >-
+  Run LeapMux Desktop on your own machine. Install the `leapmux` binary for a headless
+  server, for a remote machine that runs agents, or for a browser-only setup.
+
+desktop:
+  title: "LeapMux Desktop"
+  body: >-
+    The desktop app runs everything on one machine with no account, and it can connect to
+    a relay server later.
+  platforms:
+    - key: "macos"
+      title: "macOS"
+      files:
+        - role: "desktop-macos-arm64-dmg"
+          label: "Apple Silicon (.dmg)"
+      # Show the Homebrew cask of the default channel as the alternative.
+      homebrew_cask: true
+      note: >-
+        Signed and notarized. When you open your first Solo workspace, the app offers to
+        link the `leapmux` CLI into `/usr/local/bin`.
+    - key: "windows"
+      title: "Windows"
+      files:
+        - role: "desktop-windows-x64-msi"
+          label: "x64 (.msi)"
+      note: >-
+        A per-user installer. It installs `cli\leapmux.exe` and adds it to your user
+        `PATH`.
+    - key: "linux"
+      title: "Linux"
+      files:
+        - role: "desktop-linux-amd64-deb"
+          label: "Debian and Ubuntu, amd64 (.deb)"
+        - role: "desktop-linux-arm64-deb"
+          label: "Debian and Ubuntu, arm64 (.deb)"
+        - role: "desktop-linux-amd64-appimage"
+          label: "AppImage, x86_64"
+        - role: "desktop-linux-arm64-appimage"
+          label: "AppImage, aarch64"
+      note: >-
+        The `.deb` package installs `/usr/bin/leapmux`. The `.AppImage` holds no CLI:
+        install the `leapmux` binary beside it when you use the CLI or Agent Skills.
+
+binary:
+  title: "The leapmux binary"
+  body: >-
+    One binary runs every mode and every command. Run `leapmux up` to start solo mode as
+    a background service, and open `http://127.0.0.1:4327` in a browser.
+  script_note: >-
+    The install script works on macOS and Linux. It verifies the SHA-256 checksum of the
+    download, and installs `leapmux` and its short name `lmx` into `~/.local/bin`.
+  files:
+    - role: "cli-macos-arm64-tar"
+      label: "macOS, Apple Silicon (.tar.gz)"
+    - role: "cli-linux-amd64-tar"
+      label: "Linux, amd64 (.tar.gz)"
+    - role: "cli-linux-arm64-tar"
+      label: "Linux, arm64 (.tar.gz)"
+    - role: "cli-windows-amd64-zip"
+      label: "Windows, amd64 (.zip)"

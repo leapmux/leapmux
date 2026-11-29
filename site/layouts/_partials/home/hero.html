@@ -1,0 +1,55 @@
+{{- /*
+  The hero of the landing page: what LeapMux is, the download action, one line
+  of proof, and the logos of the first agents of the matrix.
+*/ -}}
+{{- $hero := .home.hero -}}
+{{- $fill := dict "counts" .counts "page" .page -}}
+{{- $release := partial "release.html" .page -}}
+{{- $providers := partialCached "agent-providers.html" .page -}}
+{{- $featured := first $hero.featured_agents $providers -}}
+<section class="lm-hero" aria-labelledby="lm-hero-heading">
+  {{- /* The label states the channel of the release that the page offers: a pre-release has no version of its own. */ -}}
+  <a class="lm-hero-status" href="{{ "changelog/" | relURL }}">
+    {{- with $release }}
+    {{- $stable := eq .channel "stable" }}
+    <span class="lm-hero-status-label">{{ cond $stable (printf "Version %s" .version) "Pre-release" }}</span>
+    <span class="lm-hero-status-detail">{{ cond $stable "Released on" "Build of" }} <time datetime="{{ .published_at }}">{{ (time.AsTime .published_at).Format "January 2, 2006" }}</time></span>
+    {{- else }}
+    <span class="lm-hero-status-label">Pre-release</span>
+    <span class="lm-hero-status-detail">See the changelog</span>
+    {{- end }}
+  </a>
+  <h1 id="lm-hero-heading" class="lm-hero-title">{{ partial "home/text.html" (merge $fill (dict "text" $hero.headline)) }}</h1>
+  <p class="lm-hero-subtitle">{{ partial "home/text.html" (merge $fill (dict "text" $hero.subtitle)) }}</p>
+  {{ partial "download-actions.html" (dict "secondary" $hero.secondary "class" "lm-hero-download") }}
+  <ul class="lm-hero-meta" role="list">
+    {{- range $hero.meta }}
+    <li>{{ . }}</li>
+    {{- end }}
+  </ul>
+  {{- with $hero.proof }}
+  <p class="lm-hero-proof">
+    Built by <a href="{{ .href }}">{{ .name }}</a>, the creator of
+    {{- range $index, $project := .projects -}}
+      {{- if $index }} and{{ end }} <a href="{{ $project.href }}">{{ $project.name }}</a>
+    {{- end -}}
+    .
+  </p>
+  {{- end }}
+  <div class="lm-hero-agents">
+    {{- /* list-style none makes Safari drop the implicit list role, so the role is explicit. */ -}}
+    <ul class="lm-hero-agent-list" role="list" aria-label="Supported coding agents">
+      {{- range $provider := $featured }}
+      <li>
+        <a class="lm-hero-agent" href="{{ printf "agents/%s/" $provider.id | relURL }}">
+          {{- partial "provider-icon.html" (dict "provider" $provider "size" 28 "alt" "" "lazy" false) -}}
+          <span>{{ $provider.label }}</span>
+        </a>
+      </li>
+      {{- end }}
+    </ul>
+    {{- with sub (len $providers) (len $featured) }}
+    <a class="lm-hero-agents-more" href="{{ "agents/" | relURL }}">+<span data-agent-provider-rest-count>{{ . }}</span> more agents</a>
+    {{- end }}
+  </div>
+</section>

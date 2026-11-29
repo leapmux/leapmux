@@ -1,19 +1,42 @@
 {{- /*
-  Shared dual-theme video partial (light/dark MP4 + poster pair controlled by
-  assets/js/site-media.js). Never sets HTML autoplay or eager preload on hidden
-  variants; site-media.js hydrates src/poster and plays only the active-theme
-  visible clip when in viewport and prefers-reduced-motion is unset.
+  Shared dual-theme video partial: one looping MP4 clip for each theme, each
+  over its poster image. assets/js/site-media.js controls every clip.
+
+  The poster is an ordinary responsive image (doc-image.html), not the
+  `poster` attribute of the <video>, for two reasons. An image takes part in
+  the largest contentful paint with the right size for the display, and a
+  `poster` attribute accepts one URL only. The <video> lies over its poster
+  and stays transparent until it plays, so the first paint shows the poster.
+
+  The markup never sets `autoplay` and never preloads a clip. site-media.js
+  adds the source and starts the clip of the active theme only when the clip
+  is on screen and the visitor did not ask for reduced motion.
+
+  The site generator (frontend/scripts/generate-site-screenshots.ts) writes
+  five files for each clip and theme, and this partial needs all of them:
+
+    static/videos/docs/<src>-<theme>.mp4       the clip at 1280x800
+    static/videos/docs/<src>-<theme>-2x.mp4    the clip at 2560x1600
+    static/images/docs/<src>-poster-<theme>.png  the first frame of the clip
+
+  site-media.js loads the large clip only when the element shows more device
+  pixels than the small clip holds. The poster is the first frame, so the
+  change from the poster to the playing clip is invisible.
 
   Params (dict):
     page:    Page context
-    src:     base filename without -light.mp4 / -dark.mp4
-    poster:  optional base filename without -light.png / -dark.png (defaults to src)
+    src:     base filename of the clip, without the theme and the extension
     alt:     optional accessible label (defaults to caption)
     caption: optional Markdown caption
     width:   optional positive integer string (default "1280")
     height:  optional positive integer string (default "800")
+    sizes:   optional `sizes` attribute of the poster images
     class:   extra figure class (e.g. "lm-video-clip")
-    role:    "clip" (standalone) or "hero" (inside hero-showcase panel)
+    role:    "clip" (standalone) or "scene" (a panel of the home page scenes)
+    eager:   bool (default false). Load the poster of the active theme at
+             once with a high priority.
+    deferred: bool (default false). Fetch no poster until site-media.js asks
+             for it. A scene that the page does not show yet sets it.
     pos:     caller Position string for errorf
 */ -}}
 {{- $src := .src -}}
@@ -21,15 +44,15 @@
 {{- if not $src -}}
   {{- errorf "theme-video: missing required 'src' parameter (%s)" $pos -}}
 {{- end -}}
-{{- $poster := .poster | default $src -}}
-{{- range slice
-  (printf "static/videos/docs/%s-light.mp4" $src)
-  (printf "static/videos/docs/%s-dark.mp4" $src)
-  (printf "static/images/docs/%s-light.png" $poster)
-  (printf "static/images/docs/%s-dark.png" $poster)
--}}
-  {{- if not (fileExists .) -}}
-    {{- errorf "theme-video: missing asset %s (%s)" . $pos -}}
+{{- $poster := printf "%s-poster" $src -}}
+{{- range $variant := slice "light" "dark" -}}
+  {{- range slice
+    (printf "static/videos/docs/%s-%s.mp4" $src $variant)
+    (printf "static/videos/docs/%s-%s-2x.mp4" $src $variant)
+  -}}
+    {{- if not (fileExists .) -}}
+      {{- errorf "theme-video: missing asset %s (%s)" . $pos -}}
+    {{- end -}}
   {{- end -}}
 {{- end -}}
 {{- $caption := .caption | default "" -}}
@@ -41,32 +64,47 @@
 {{- end -}}
 {{- $role := .role | default "clip" -}}
 {{- $extraClass := .class | default "" -}}
-{{- $lightVideo := printf "videos/docs/%s-light.mp4" $src | relURL -}}
-{{- $darkVideo := printf "videos/docs/%s-dark.mp4" $src | relURL -}}
-{{- $lightPoster := printf "images/docs/%s-light.png" $poster | relURL -}}
-{{- $darkPoster := printf "images/docs/%s-dark.png" $poster | relURL -}}
+{{- $eager := eq .eager true -}}
+{{- $sizes := .sizes | default "" -}}
 <figure class="doc-screenshot{{ with $extraClass }} {{ . }}{{ end }}" style="{{ printf "--lm-clip-w: %s; --lm-clip-h: %s;" $width $height | safeCSS }}">
   <div class="doc-screenshot-frame">
-    {{- range slice
-      (dict "variant" "light" "cls" "doc-screenshot-light" "video" $lightVideo "poster" $lightPoster)
-      (dict "variant" "dark" "cls" "doc-screenshot-dark" "video" $darkVideo "poster" $darkPoster)
-    -}}
-    <video
-      class="{{ .cls }} lm-managed-video"
-      data-theme-variant="{{ .variant }}"
-      data-video-role="{{ $role }}"
-      data-video-src="{{ .video }}"
-      data-poster-src="{{ .poster }}"
-      loop
-      muted
-      playsinline
-      preload="none"
-      width="{{ $width }}"
-      height="{{ $height }}"
-      {{- with $alt }} aria-label="{{ . }}"{{ end }}
-    ></video>
+    {{- range $variant := slice "light" "dark" -}}
+    <div class="lm-clip doc-screenshot-{{ $variant }}">
+      {{- $image := dict
+        "name" (printf "%s-%s" $poster $variant)
+        "alt" ""
+        "class" "lm-clip-poster"
+        "width" (int $width)
+        "height" (int $height)
+        "eager" $eager
+        "deferred" (eq $.deferred true)
+        "variant" $variant
+        "pos" $pos
+      -}}
+      {{- with $sizes -}}
+        {{- $image = merge $image (dict "sizes" .) -}}
+      {{- end -}}
+      {{- partial "doc-image.html" $image -}}
+      <video
+        class="lm-managed-video"
+        data-theme-variant="{{ $variant }}"
+        data-video-role="{{ $role }}"
+        data-video-src="{{ printf "videos/docs/%s-%s.mp4" $src $variant | relURL }}"
+        data-video-src-2x="{{ printf "videos/docs/%s-%s-2x.mp4" $src $variant | relURL }}"
+        loop
+        muted
+        playsinline
+        preload="none"
+        width="{{ $width }}"
+        height="{{ $height }}"
+        {{- with $alt }} aria-label="{{ . }}"{{ end }}
+      ></video>
+    </div>
     {{- end -}}
   </div>
+  {{- if $eager -}}
+    {{- partial "eager-theme-image.html" . -}}
+  {{- end -}}
   {{- with $caption }}
   <figcaption class="doc-screenshot-caption">{{ . | $.page.RenderString (dict "display" "inline") }}</figcaption>
   {{- end }}

@@ -84,7 +84,7 @@ Immediate items always deliver ahead of scheduled items, and scheduled items del
 
 {{< screenshot src="schedule-send-popover" alt="LeapMux schedule send popover showing a local date and time picker with Clear schedule, Cancel, and Schedule buttons" caption="Click the calendar button beside Send to schedule a queued message for a specific local date and time." width="448" height="240" >}}
 
-{{< video-clip src="input-queue-steering" poster="input-queue" alt="Animated walkthrough of pausing and resuming the agent input queue, opening Schedule send, and queueing a follow-up prompt while a turn runs" caption="Pause and resume the input queue, inspect Schedule send, and queue follow-up prompts without interrupting an active turn." width="1280" height="800" >}}
+{{< video-clip src="input-queue-steering" alt="Animated walkthrough of pausing and resuming the agent input queue, opening Schedule send, and queueing a follow-up prompt while a turn runs" caption="Pause and resume the input queue, inspect Schedule send, and queue follow-up prompts without interrupting an active turn." width="1280" height="800" >}}
 
 ### Queue controls
 

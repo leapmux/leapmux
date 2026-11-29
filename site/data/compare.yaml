@@ -1,0 +1,57 @@
+# How the concepts of other tools map to LeapMux.
+#
+# layouts/_partials/compare-table.html renders this file as a Markdown table,
+# for the migration recipe (every tool) and for each page under /compare/ (one
+# tool). A cell is Markdown. {agents} becomes the number of supported agents.
+#
+# A cell about another product states what its own site and documentation
+# said when `checked` below was last updated. Update that date with the cells.
+checked: "November 2026"
+tools:
+  - key: "tmux"
+    name: "`tmux`"
+  - key: "orca"
+    name: "Orca"
+  - key: "conductor"
+    name: "Conductor"
+rows:
+  - concept: "Project / task grouping"
+    tmux: "Session"
+    orca: "Workspace / repo group"
+    conductor: "Workspace"
+    leapmux: "**Workspace** (left sidebar, grouped under **In progress** and **Archived**)"
+  - concept: "Split panes & windows"
+    tmux: "Windows + split panes"
+    orca: "Agent panes / tabs"
+    conductor: "Workspace panes"
+    leapmux: "**Tiling layout** (splits, grids, and floating windows, synced across devices)"
+  - concept: "Branch isolation"
+    tmux: "Manual `git worktree add`"
+    orca: "Built-in worktrees"
+    conductor: "Built-in worktrees"
+    leapmux: "**Git options → Create new worktree** per agent or terminal tab, with dirty-worktree protection on close"
+  - concept: "Shell beside an agent"
+    tmux: "Adjacent `tmux` pane"
+    orca: "Integrated terminal"
+    conductor: "Integrated terminal"
+    leapmux: "**Terminal tab** tiled beside your agent, plus a per-directory **Quake terminal**"
+  - concept: "Remote execution"
+    tmux: "Secure Shell (SSH) + remote `tmux`"
+    orca: "SSH, remote, and cloud runtimes"
+    conductor: "Cloud Firecracker microVMs"
+    leapmux: "**Self-hosted outbound Worker** (`leapmux daemon worker`) — zero inbound ports, end-to-end encrypted"
+  - concept: "Platforms"
+    tmux: "Any Unix terminal"
+    orca: "Desktop"
+    conductor: "macOS desktop + cloud"
+    leapmux: "Native desktop app + web browser on **Linux, Windows, and macOS**"
+  - concept: "Scripting & automation"
+    tmux: "`tmux send-keys` + `capture-pane`"
+    orca: "`orca` CLI and Bots"
+    conductor: "HTTP / MCP API"
+    leapmux: "**Built-in `leapmux` CLI** (`agent send --wait`, `terminal wait --change`, `events --checkpoint`) + **Agent Skills**"
+  - concept: "Agent diversity"
+    tmux: "Any CLI typed into a pane"
+    orca: "27 agents"
+    conductor: "Focused provider set"
+    leapmux: "{agents} agent CLIs with unified chat and diffs; check the [Supported Agents matrix](/docs/reference/supported-agents/) for per-provider support of permission banners, model switching, and plan approval"

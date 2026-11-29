@@ -1,0 +1,18 @@
+{{- /*
+  Returns the title of a page for the <title> element and for the social
+  preview: head.html, opengraph.html, and twitter_cards.html call it.
+
+  The home page takes its title from data/home.yaml, so that a search result or
+  a shared link states what LeapMux does. Every other page is
+  "<Title> – LeapMux". A title that already holds the site name stays as it
+  is: "Claude Code in LeapMux", not "Claude Code in LeapMux – LeapMux".
+*/ -}}
+{{- $title := .Site.Title -}}
+{{- if .IsHome -}}
+  {{- $title = hugo.Data.home.seo.title -}}
+{{- else if strings.Contains .Title .Site.Title -}}
+  {{- $title = .Title -}}
+{{- else if .Title -}}
+  {{- $title = printf "%s – %s" .Title .Site.Title -}}
+{{- end -}}
+{{- return $title -}}

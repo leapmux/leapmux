@@ -1,0 +1,16 @@
+{{- /*
+  Returns one install command (see install-command.html) as a Markdown code
+  block. When this build cannot state the command, it returns a sentence that
+  points at the download page.
+
+  The block is Markdown and not HTML, because two consumers need the same
+  text: the install-command shortcode renders it to HTML, and
+  clean-markdown-body.html puts it into the Markdown export of a page.
+
+  Params: the kind of the command.
+*/ -}}
+{{- $block := "The [download page](/download/) states this command for the newest release." -}}
+{{- with partial "install-command.html" . -}}
+  {{- $block = printf "```bash\n%s\n```" . -}}
+{{- end -}}
+{{- return $block -}}

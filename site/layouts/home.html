@@ -1,0 +1,27 @@
+{{- /*
+  The landing page (https://leapmux.dev/).
+
+  data/home.yaml holds every word of the page, and one partial under
+  _partials/home/ renders each section. This layout only sets their order.
+  assets/css/home.css styles them, and _partials/custom/head-end.html loads
+  that file on this page only.
+*/ -}}
+{{ define "main" }}
+  {{- $home := hugo.Data.home -}}
+  {{- $counts := partialCached "home/counts.html" . -}}
+  {{- $context := dict "page" . "home" $home "counts" $counts -}}
+  {{- /* The sidebar partial renders nothing on a wide screen. On a narrow one it is the menu that the navbar button opens. */ -}}
+  {{ partial "sidebar.html" (dict "context" . "disableSidebar" true) }}
+  <main id="content" class="lm-home">
+    {{ partial "home/hero.html" $context }}
+    {{ partial "home/scenes.html" $context }}
+    {{ partial "home/differences.html" $context }}
+    {{ partial "home/phone.html" $context }}
+    {{ partial "home/cli.html" $context }}
+    {{ partial "home/run-modes.html" $context }}
+    {{ partial "home/comparison.html" $context }}
+    {{ partial "home/changelog.html" $context }}
+    {{ partial "home/faq.html" $context }}
+    {{ partial "home/closing.html" $context }}
+  </main>
+{{ end }}

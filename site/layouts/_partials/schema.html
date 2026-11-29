@@ -1,10 +1,15 @@
 {{- /*
   JSON-LD structured data (overrides whatever the theme resolves `partial
-  "schema.html"` to). Home gets WebSite + Organization; regular pages get a
-  TechArticle and section pages get a CollectionPage, each paired with a
-  BreadcrumbList built from its ancestor chain. Keywords come from
-  keywords.html. jsonify escapes <,>,& to \uXXXX, so the output is safe to
-  embed in <script> (safeJS just stops html/template re-escaping it).
+  "schema.html"` to). Home gets WebSite + Organization + SoftwareApplication +
+  FAQPage; regular pages get a TechArticle and section pages get a
+  CollectionPage, each paired with a BreadcrumbList built from its ancestor
+  chain. Keywords come from keywords.html. jsonify escapes <,>,& to \uXXXX, so
+  the output is safe to embed in <script> (safeJS just stops html/template
+  re-escaping it).
+
+  The FAQPage comes from the `faq` list of data/home.yaml, which
+  _partials/home/faq.html also renders, so the structured data and the visible
+  answers cannot differ.
 */ -}}
 {{- $iso8601 := "2006-01-02T15:04:05-07:00" -}}
 {{- $desc := partial "utils/page-description.html" . -}}
@@ -25,8 +30,40 @@
         "description" $desc
         "inLanguage" site.Language.Locale
         "publisher" $org -}}
-  {{- $orgHome := merge $org (dict "sameAs" (slice "https://github.com/leapmux/leapmux")) -}}
-  {{- $graph = slice $website $orgHome -}}
+  {{- $orgHome := merge $org (dict "sameAs" (slice site.Params.links.repository)) -}}
+
+  {{- /* The application. The download costs nothing, which the offer states. */ -}}
+  {{- $app := dict
+        "@type" "SoftwareApplication"
+        "name" .Site.Title
+        "description" $desc
+        "url" .Site.Home.Permalink
+        "applicationCategory" "DeveloperApplication"
+        "operatingSystem" "macOS, Linux, Windows"
+        "downloadUrl" (absURL "download/")
+        "image" (partial "og-image.html" .)
+        "license" (absURL "docs/reference/legal/")
+        "offers" (dict "@type" "Offer" "price" "0" "priceCurrency" "USD")
+        "author" $org
+        "publisher" $org -}}
+  {{- with partial "release.html" . -}}
+    {{- $app = merge $app (dict "softwareVersion" .version "dateModified" .published_at) -}}
+  {{- end -}}
+
+  {{- /* The questions of the landing page, as plain text with every count filled. */ -}}
+  {{- $fill := dict "counts" (partialCached "home/counts.html" .) "page" . -}}
+  {{- $questions := slice -}}
+  {{- range hugo.Data.home.faq.items -}}
+    {{- $question := partial "home/text.html" (merge $fill (dict "text" .question)) | plainify | htmlUnescape -}}
+    {{- $answer := partial "home/text.html" (merge $fill (dict "text" .answer "markdown" true "display" "block")) | plainify | htmlUnescape | strings.TrimSpace -}}
+    {{- $questions = $questions | append (dict
+          "@type" "Question"
+          "name" $question
+          "acceptedAnswer" (dict "@type" "Answer" "text" $answer)) -}}
+  {{- end -}}
+  {{- $faq := dict "@type" "FAQPage" "mainEntity" $questions -}}
+
+  {{- $graph = slice $website $orgHome $app $faq -}}
 {{- else -}}
   {{- $section := partial "section-label.html" . | default "Documentation" -}}
   {{- $pageType := cond .IsSection "CollectionPage" "TechArticle" -}}

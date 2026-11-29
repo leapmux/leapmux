@@ -16,6 +16,7 @@
 
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
 import type { ChildProcess } from 'node:child_process'
+import type { MockModelRule } from '../tests/e2e/helpers/mockModelScript'
 import { execFile, execFileSync, spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
@@ -31,6 +32,7 @@ import { TabFileViewMode, TabInsertion } from '../src/generated/proto/leapmux/v1
 import { WorkerTerminalService } from '../src/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerPrivateService } from '../src/generated/proto/leapmux/v1/worker_private_pb'
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../src/lib/browserStorage'
+import { escapeRegExp } from '../src/lib/regexp'
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
 import {
   closeTestChannels,
@@ -45,8 +47,8 @@ import {
 } from '../tests/e2e/helpers/api'
 import { finishCleanup } from '../tests/e2e/helpers/cleanup'
 import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
-import { extendMockModelScenario } from '../tests/e2e/helpers/mockModelScenario'
-import { AMBIENT_SCENARIO_ID } from '../tests/e2e/helpers/mockModelScript'
+import { extendMockModelScenario, readScenarioStatus } from '../tests/e2e/helpers/mockModelScenario'
+import { AMBIENT_SCENARIO_ID, describeScenarioStatus, lastUserText } from '../tests/e2e/helpers/mockModelScript'
 import { authorizeURL, LOOPBACK_REDIRECT_URI, registerAppViaAPI } from '../tests/e2e/helpers/oauthApps'
 import { stopProcess } from '../tests/e2e/helpers/process'
 import { trackProcess } from '../tests/e2e/helpers/processRegistry'
@@ -832,18 +834,24 @@ async function captureFloatingViews(
   await snap(page, 'floating-window', theme, floatClip, recorded)
 }
 
-async function captureQuakeTerminalViews(
-  page: Page,
-  recorded: Record<string, ClipRect>,
-): Promise<void> {
-  await waitForTheme(page, 'light')
-  // Focus Tile 0 so the Quake terminal binds to wtRetryJitter.
-  await page.locator('[data-testid="tile"]').nth(0).click({
-    position: { x: 24, y: 12 },
-  })
-  await page.keyboard.press('Control+Backquote')
+/**
+ * Open the Quake terminal of the focused tile, and give it the prompt and the output of the demo.
+ *
+ * A new shell shows the prompt of the developer who runs the generator, with the user name and
+ * the host name of that machine. Every picture that shows the Quake terminal therefore calls this
+ * function first. The shell keeps its state, so a later open shows the same prompt.
+ */
+async function openQuakeTerminalForDemo(page: Page): Promise<Locator> {
   const quakePanel = page.locator('[data-testid="quake-panel"][data-quake-open="true"]').first()
-  await quakePanel.waitFor({ state: 'visible', timeout: 15_000 })
+  // The shortcut does nothing until the page knows the Worker and the directory of the focused
+  // tab, which a page that just loaded learns a moment later. It is a toggle, so press it again
+  // only while the panel is closed.
+  await waitFor('quake panel open', async () => {
+    if (await quakePanel.isVisible().catch(() => false))
+      return true
+    await page.keyboard.press('Control+Backquote')
+    return quakePanel.waitFor({ state: 'visible', timeout: 2_500 }).then(() => true, () => false)
+  }, 30_000, 250)
   await quakePanel.locator('.xterm').waitFor({ state: 'visible', timeout: 20_000 })
   await waitFor('quake terminal startup overlay gone', async () => {
     return (await quakePanel.locator('[data-testid="terminal-startup-overlay"]').count()) === 0
@@ -866,6 +874,28 @@ async function captureQuakeTerminalViews(
     const txt = await quakePanel.locator('.xterm-rows').textContent().catch(() => '')
     return Boolean(txt && txt.includes('backoff.go') && txt.includes('webhook.go'))
   }, 20_000, 300)
+  return quakePanel
+}
+
+async function closeQuakeTerminal(page: Page): Promise<void> {
+  await page.keyboard.press('Control+Backquote')
+  await waitFor('quake panel closed', async () => {
+    const open = await page.locator('[data-testid="quake-panel"]').first().getAttribute('data-quake-open').catch(() => 'false')
+    return open !== 'true'
+  }, 10_000)
+  await page.waitForTimeout(300)
+}
+
+async function captureQuakeTerminalViews(
+  page: Page,
+  recorded: Record<string, ClipRect>,
+): Promise<void> {
+  await waitForTheme(page, 'light')
+  // Focus Tile 0 so the Quake terminal binds to wtRetryJitter.
+  await page.locator('[data-testid="tile"]').nth(0).click({
+    position: { x: 24, y: 12 },
+  })
+  await openQuakeTerminalForDemo(page)
 
   const centerClip = await centerCanvasClip(page)
   await page.waitForTimeout(300)
@@ -874,12 +904,7 @@ async function captureQuakeTerminalViews(
   await snap(page, 'quake-terminal', 'dark', centerClip, recorded)
   await waitForTheme(page, 'light')
 
-  await page.keyboard.press('Control+Backquote')
-  await waitFor('quake panel closed', async () => {
-    const open = await page.locator('[data-testid="quake-panel"]').first().getAttribute('data-quake-open').catch(() => 'false')
-    return open !== 'true'
-  }, 10_000)
-  await page.waitForTimeout(300)
+  await closeQuakeTerminal(page)
 }
 
 async function captureMarkdownViewerViews(
@@ -1823,6 +1848,293 @@ async function captureSecurityAndLauncherViews(
   }
 }
 
+/**
+ * The status text of a busy agent, for every screenshot and every clip.
+ *
+ * The app picks a playful verb at random from a large set, such as "Printing from MapQuest".
+ * A first-time visitor of the site cannot know that such a text means "busy", and a random text
+ * makes two generator runs differ. The style replaces the verb in the pictures only. The verb is
+ * part of the bundle (`import.meta.glob` in src/components/chat/spinnerVerbs.ts), so no request
+ * exists that a route can answer with another set.
+ */
+const PLAIN_BUSY_TEXT = 'Working'
+const PLAIN_BUSY_TEXT_STYLE = `
+  [data-testid="thinking-verb"] > * { display: none !important; }
+  [data-testid="thinking-verb"]::after { content: "${PLAIN_BUSY_TEXT}"; }
+`
+
+/** Show the plain busy text on every page of a browser context, from the first paint on. */
+async function usePlainBusyText(context: BrowserContext): Promise<void> {
+  await context.addInitScript((css) => {
+    const install = () => {
+      const style = document.createElement('style')
+      style.textContent = css
+      document.head.appendChild(style)
+    }
+    if (document.head)
+      install()
+    else
+      document.addEventListener('DOMContentLoaded', install, { once: true })
+  }, PLAIN_BUSY_TEXT_STYLE)
+}
+
+/**
+ * The files of one clip in one theme: the clip at two sizes, and its first frame as the poster.
+ * site/layouts/_partials/theme-video.html expects exactly these names.
+ */
+function clipOutputs(name: string, theme: 'light' | 'dark'): { video: string, smallVideo: string, poster: string } {
+  return {
+    video: join(VIDEOS_OUT_DIR, `${name}-${theme}-2x.mp4`),
+    smallVideo: join(VIDEOS_OUT_DIR, `${name}-${theme}.mp4`),
+    poster: join(OUT_DIR, `${name}-poster-${theme}.png`),
+  }
+}
+
+/**
+ * The composer. The app has one composer, and it belongs to the agent tab that has the focus, so
+ * a prompt for another agent needs a click on the tab of that agent first.
+ */
+function composer(page: Page): Locator {
+  return page.locator('[data-testid="composer-editor"]:visible .ProseMirror[contenteditable="true"]').first()
+}
+
+/** The tab that a tile shows. A click on it gives the focus to its agent. */
+function activeTab(tile: Locator): Locator {
+  return tile.locator('[data-testid="tab"][aria-selected="true"]:visible').first()
+}
+
+/** Send a prompt to the agent that one tile shows, with no visible typing. */
+async function sendToTile(page: Page, tile: Locator, text: string): Promise<void> {
+  await activeTab(tile).click()
+  await typeComposerAndSend(page, text)
+}
+
+/**
+ * Wait until a tile shows a text and its agent no longer works. The busy indicator of a pane
+ * stays for some seconds after the pane states that the turn ended, so the text alone does not
+ * prove that the pane is at rest.
+ */
+async function waitForTileAnswer(tile: Locator, text: string, timeoutMs = 60_000): Promise<void> {
+  await waitFor(`tile shows ${JSON.stringify(text)} and its agent is idle`, async () => {
+    const content = await tile.textContent()
+    if (!content || !content.includes(text))
+      return false
+    // `:visible` skips the hidden copy of a row that the chat view keeps for its measurement.
+    return (await tile.locator('[data-testid="thinking-indicator"]:visible').count()) === 0
+  }, timeoutMs)
+}
+
+/**
+ * Register a file tab in one tile. A tile that a split created is empty, and a clip must not
+ * leave an empty tile on screen.
+ */
+async function openFileTabInTile(
+  channel: Awaited<ReturnType<typeof getTestChannel>>,
+  workerId: string,
+  workspaceId: string,
+  tileId: string,
+  workingDir: string,
+  filePath: string,
+): Promise<void> {
+  await waitFor(`file tab ${filePath} registered`, async () => {
+    await channel.callWorker(
+      workerId,
+      WorkerPrivateService.method.registerTabPayload,
+      {
+        payload: {
+          workingDir,
+          kind: {
+            case: 'file',
+            value: { filePath },
+          },
+        },
+        creation: {
+          tabId: randomUUID(),
+          placement: {
+            workspaceId,
+            destination: { case: 'tileId', value: tileId },
+            insertion: TabInsertion.LAST,
+          },
+        },
+      },
+    )
+    return true
+  }, 10_000, 200)
+}
+
+/** The ID of a tile, which a placement by tile needs. */
+async function requireTileId(tile: Locator, description: string): Promise<string> {
+  const tileId = await tile.getAttribute('data-tile-id')
+  if (!tileId)
+    throw new Error(`${description} has no data-tile-id attribute`)
+  return tileId
+}
+
+/**
+ * The agents of the fleet clip. Each one works in its own worktree. `earlier` is a turn that ends
+ * before the recording starts, so that frame 0 shows three conversations and no empty pane. The
+ * mock model answers each prompt through a rule of the same name (see `fleetRules`).
+ */
+const FLEET_AGENTS = [
+  {
+    key: 'claude',
+    provider: AgentProvider.CLAUDE_CODE,
+    title: 'Retry jitter',
+    worktree: 'wtRetryJitter',
+    earlier: {
+      prompt: 'Which tests cover CalculateBackoff?',
+      answer: [
+        '`internal/retry/backoff_test.go` holds three tests:',
+        '',
+        '- `TestCalculateBackoffRespectsCap` checks the cap of `30s`.',
+        '- `TestCalculateBackoffZeroAttempt` checks attempt zero.',
+        '- `TestCalculateBackoffSpreadsAttempts` checks that the delays differ.',
+      ].join('\n'),
+      marker: 'checks that the delays differ',
+    },
+    prompt: 'Add a test for a negative attempt.',
+    marker: 'the same as attempt zero',
+  },
+  {
+    key: 'codex',
+    provider: AgentProvider.CODEX,
+    title: 'Webhook HMAC',
+    worktree: 'wtWebhookSigs',
+    earlier: {
+      prompt: 'How does the handler verify a webhook?',
+      answer: '`VerifySignature` in `internal/handler/webhook.go` computes an HMAC-SHA256 of the payload and compares it with the header in constant time.',
+      marker: 'in constant time',
+    },
+    prompt: 'What happens when the signature header is empty?',
+    marker: 'answer 401 on a mismatch',
+  },
+  {
+    key: 'antigravity',
+    provider: AgentProvider.ANTIGRAVITY_CLI,
+    title: 'Token refresh',
+    worktree: 'wtTokenRace',
+    earlier: {
+      prompt: 'What protects the token cache?',
+      answer: 'A `sync.RWMutex` in `internal/auth/token.go`. `Valid` takes the read lock before it reads `value` and `expiresAt`.',
+      marker: 'takes the read lock',
+    },
+    prompt: 'Is Valid safe to call while a refresh runs?',
+    marker: 'that owns that lock',
+  },
+] as const
+
+/** The tool call of the fleet clip. The follow-up rule finds this ID in the request body. */
+const FLEET_READ_CALL_ID = 'call_fleet_read_tests'
+
+/**
+ * The mock model rules of the fleet clip. Each rule has the normal priority: a high-priority rule
+ * that matches a prompt also takes the title request of that prompt. A rule has no `once`, because
+ * the clip runs once for each theme.
+ */
+function fleetRules(repos: FixtureRepos): MockModelRule[] {
+  const [claude, codex, antigravity] = FLEET_AGENTS
+  const earlier = FLEET_AGENTS.map(agent => ({
+    name: `fleet-${agent.key}-earlier`,
+    when: {
+      user: escapeRegExp(agent.earlier.prompt),
+    },
+    respond: { text: agent.earlier.answer },
+  }))
+  return [
+    ...earlier,
+    // The second request of the Claude Code turn: it holds the tool call of the first answer.
+    // This rule precedes the rule of the prompt, which the second request can match also.
+    {
+      name: 'fleet-claude-result',
+      when: {
+        userHistory: escapeRegExp(claude.prompt),
+        body: FLEET_READ_CALL_ID,
+      },
+      respond: {
+        text: [
+          'The three tests check attempts from zero up. This test covers a negative attempt:',
+          '',
+          '```go',
+          'func TestCalculateBackoffNegativeAttempt(t *testing.T) {',
+          '\tif got := CalculateBackoff(-3); got != baseBackoff {',
+          '\t\tt.Fatalf("CalculateBackoff(-3) = %v, want %v", got, baseBackoff)',
+          '\t}',
+          '}',
+          '```',
+          '',
+          'It passes against the current code: a negative attempt returns `baseBackoff`, the same as attempt zero.',
+        ].join('\n'),
+        delayMs: 3200,
+      },
+    },
+    {
+      name: 'fleet-claude',
+      when: {
+        user: escapeRegExp(claude.prompt),
+      },
+      respond: {
+        text: 'I will read the existing tests first, so that the new test follows their form.',
+        toolCalls: [
+          readToolCall(AgentProvider.CLAUDE_CODE, FLEET_READ_CALL_ID, join(repos.wtRetryJitter, 'internal/retry/backoff_test.go')),
+        ],
+        delayMs: 1800,
+      },
+    },
+    {
+      name: 'fleet-codex',
+      when: {
+        user: escapeRegExp(codex.prompt),
+      },
+      respond: {
+        reasoning: 'Read VerifySignature and its caller before the answer.',
+        text: [
+          '`VerifySignature` returns `false`. It builds `sha256=<hex digest>` from the payload and compares that text with the header through `hmac.Equal`, which reports `false` when the lengths differ.',
+          '',
+          '`HandleWebhook` does not call `VerifySignature` yet: it answers `202 Accepted` for every request. The next step is to read the signature header there, and to answer 401 on a mismatch.',
+        ].join('\n'),
+        delayMs: 1200,
+        stream: { chunkChars: 9, delayMs: 110 },
+      },
+    },
+    {
+      name: 'fleet-antigravity',
+      when: {
+        user: escapeRegExp(antigravity.prompt),
+      },
+      respond: {
+        text: [
+          'Yes, on this branch. `Valid` holds the read lock while it reads both fields, so it never sees a new `value` with an old `expiresAt`.',
+          '',
+          'One gap remains. The code that stores a new token must take the write lock with `c.mu.Lock()`, and this package has no such function yet. I recommend a `Store(value string, expiresAt time.Time)` method that owns that lock.',
+        ].join('\n'),
+        delayMs: 900,
+        stream: { chunkChars: 9, delayMs: 120 },
+      },
+    },
+  ]
+}
+
+/**
+ * Print which answer each model request received. A run that stops because an agent got no
+ * answer, or the answer of another agent, shows its cause here: every agent shares one ordered
+ * queue, so one request that no rule matches takes the next queued answer.
+ */
+async function printModelRequests(mockModelUrl: string): Promise<void> {
+  const status = await readScenarioStatus(mockModelUrl, AMBIENT_SCENARIO_ID)
+  console.error(`Model requests of the run (${describeScenarioStatus(status)}):`)
+  const shorten = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, 110)
+  for (const request of status.requests) {
+    const answer = request.rule !== undefined
+      ? `rule ${request.rule}`
+      : request.stepIndex !== undefined
+        ? `step ${request.stepIndex}`
+        : 'no answer'
+    console.error(`  ${request.protocol} -> ${answer}: ${shorten(lastUserText(request.protocol, request.body))}`)
+  }
+  for (const request of status.unexpectedRequests)
+    console.error(`  ${request.protocol} -> NOT ANSWERED (${request.reason}): ${shorten(lastUserText(request.protocol, request.body))}`)
+}
+
 async function hasFfmpeg(): Promise<boolean> {
   try {
     await execFileAsync('ffmpeg', ['-version'])
@@ -1847,6 +2159,7 @@ async function openVideoPage(
     deviceScaleFactor: 2,
     colorScheme: theme,
   })
+  await usePlainBusyText(ctx)
   await ctx.addCookies([
     {
       name: adminCookie.name,
@@ -1882,6 +2195,130 @@ async function installRegisterWorkerRoutes(page: Page): Promise<void> {
   })
 }
 
+/**
+ * The clip of the landing page: three agents of three providers work at the same time, each in
+ * its own worktree. The clip starts with a typed prompt and ends when every agent has answered.
+ * The camera never moves, so the viewer always sees all three agents.
+ */
+async function captureAgentFleetClip(
+  videoBrowser: Browser,
+  server: { hubUrl: string, adminToken: string, workerId: string },
+  repos: FixtureRepos,
+  runDir: string,
+): Promise<void> {
+  if (!await hasFfmpeg())
+    return
+  const { hubUrl, adminToken, workerId } = server
+  const clipViewport = { width: 1280, height: 800 }
+  const reason = 'documentation agent fleet clip'
+  const [first, ...others] = FLEET_AGENTS
+
+  for (const theme of ['light', 'dark'] as const) {
+    // A new workspace for each theme, so that both recordings start from the same transcripts.
+    const wsFleet = await createWorkspaceViaAPI(hubUrl, adminToken, 'Checkout hardening')
+    const workDir = join(runDir, `clip-fleet-${theme}`)
+    const { ctx, page: p } = await openVideoPage(videoBrowser, hubUrl, adminToken, theme, clipViewport)
+    try {
+      await openAgentViaAPI(server, wsFleet, deliberateWorkingDir(repos[first.worktree], reason), {
+        ...agentOpenOptions(first.provider, {
+          optionValues: { permissionMode: 'default' },
+        }),
+        title: first.title,
+      })
+
+      await p.goto('/', { waitUntil: 'domcontentloaded' })
+      const wsRow = p.locator(`[data-testid="workspace-item-${wsFleet}"]:visible`).first()
+      await wsRow.waitFor({ state: 'visible', timeout: 25_000 })
+      if (await wsRow.getAttribute('data-active') !== 'true')
+        await wsRow.getByTestId('workspace-title').click()
+      const tiles = p.locator('[data-testid="tile"]')
+      await tiles.first().waitFor({ state: 'visible', timeout: 20_000 })
+
+      // Collapse the right Files sidebar, so that three chat panes have room at 1280x800.
+      const filesTab = p.locator('[data-testid="files-filter-changed"]:visible').first()
+      if (await filesTab.isVisible().catch(() => false)) {
+        await p.keyboard.press(`${MOD_KEY}+Shift+BracketRight`)
+        await filesTab.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+      }
+
+      // One agent on the left, and two on the right. Each split leaves an empty tile, which
+      // takes the next agent.
+      const splits = ['split-vertical', 'split-horizontal'] as const
+      for (const [index, agent] of others.entries()) {
+        const saved = waitForLayoutSaved(p)
+        await tiles.nth(index).locator(`[data-testid="${splits[index]}"]:visible`).first().click()
+        await waitFor(`${index + 2} tiles visible`, async () => (await tiles.count()) === index + 2, 10_000)
+        await saved
+        await openAgentViaAPI(server, wsFleet, deliberateWorkingDir(repos[agent.worktree], reason), {
+          ...agentOpenOptions(agent.provider),
+          title: agent.title,
+          tileId: await requireTileId(tiles.nth(index + 1), `fleet tile ${index + 1}`),
+        })
+      }
+      await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, wsFleet, FLEET_AGENTS.length, 45_000)
+
+      // An earlier turn in each pane, so that frame 0 shows three conversations.
+      for (const [index, agent] of FLEET_AGENTS.entries()) {
+        await sendToTile(p, tiles.nth(index), agent.earlier.prompt)
+        await waitForTileAnswer(tiles.nth(index), agent.earlier.marker)
+      }
+      // Frame 0 has the focus on the first agent, where the clip types first.
+      await activeTab(tiles.first()).click()
+
+      await waitForTheme(p, theme)
+      await resetLeftSidebarScroll(p)
+      await p.waitForTimeout(450)
+
+      const recorder = await SiteVideoRecorder.start(p, {
+        workDir,
+        viewport: clipViewport,
+        scaleFactor: 2,
+      })
+      await recorder.wait(700)
+
+      // A pane that lost its place at the end of its conversation shows the "Scroll to bottom"
+      // button, and none of the output that follows. Put each such pane back. The click goes to
+      // the element and not through the pointer, so the demo pointer does not move.
+      const followOutput = async () => {
+        for (const button of await p.getByRole('button', { name: 'Scroll to bottom' }).all())
+          await button.evaluate(element => (element as HTMLElement).click()).catch(() => {})
+      }
+
+      // Type one prompt for each agent: a click on the tab of the agent, then the prompt in the
+      // composer. Each agent starts while the next prompt is typed, so all three work at the
+      // same time.
+      for (const [index, agent] of FLEET_AGENTS.entries()) {
+        await recorder.clickLocator(activeTab(tiles.nth(index)))
+        await recorder.clickLocator(composer(p))
+        await p.keyboard.type(agent.prompt, { delay: 16 })
+        await recorder.wait(220)
+        await p.keyboard.press(`${MOD_KEY}+Enter`)
+        await recorder.wait(320)
+        await followOutput()
+      }
+      await waitFor('every agent of the fleet answered and is idle', async () => {
+        await followOutput()
+        for (const [index, agent] of FLEET_AGENTS.entries()) {
+          const tile = tiles.nth(index)
+          const content = await tile.textContent()
+          if (!content || !content.includes(agent.marker) || (await tile.locator('[data-testid="thinking-indicator"]:visible').count()) > 0)
+            return false
+        }
+        return true
+      }, 60_000, 200)
+      await recorder.wait(1400)
+
+      await recorder.finish(clipOutputs('agent-fleet', theme))
+      console.log(`  wrote agent-fleet-${theme}.mp4`)
+      await p.close()
+    }
+    finally {
+      await ctx.close()
+      await deleteWorkspaceViaAPI(hubUrl, adminToken, wsFleet)
+    }
+  }
+}
+
 async function captureParallelWorktreesClip(
   videoBrowser: Browser,
   hubUrl: string,
@@ -1904,6 +2341,11 @@ async function captureParallelWorktreesClip(
       if (await mainRow.getAttribute('data-active') !== 'true')
         await mainRow.getByTestId('workspace-title').click()
       await p.locator('[data-testid="tile"]').nth(1).waitFor({ state: 'visible', timeout: 20_000 })
+      // The clip ends with the Quake terminal. Give its shell the prompt of the demo first. The
+      // shortcut opens the Quake terminal of the tab that has the focus, so a tab needs it.
+      await activeTab(p.locator('[data-testid="tile"]').nth(0)).click()
+      await openQuakeTerminalForDemo(p)
+      await closeQuakeTerminal(p)
       await waitForTheme(p, theme)
       await resetLeftSidebarScroll(p)
       await p.waitForTimeout(300)
@@ -1939,22 +2381,23 @@ async function captureParallelWorktreesClip(
         await recorder.wait(550)
       }
 
-      // Pan smoothly across at the same zoom level to the left sidebar worktree
-      // tree and switch between isolated worktree tabs.
+      // Cut to the worktree tree of the left sidebar, and switch between the tabs of the three
+      // worktrees. A pan from the diff to the sidebar would show neither of them well.
       const wsChildren = p.locator(`[data-testid="workspace-children-${wsMain}"]:visible`).first()
       const wsHeaderBox = await mainRow.boundingBox()
       const wsChildrenBox = await wsChildren.boundingBox()
       if (wsHeaderBox && wsChildrenBox) {
         const treeFocus = unionRects(wsHeaderBox, wsChildrenBox)
-        await recorder.zoomToRect(
+        recorder.cutToRect(
           {
             x: 0,
             y: Math.max(0, treeFocus.y - 16),
             width: Math.min(clipViewport.width, treeFocus.width + 260),
             height: treeFocus.height + 120,
           },
-          { padding: 32, maxZoom: 1.65, transitionMs: 650 },
+          { padding: 32, maxZoom: 1.65 },
         )
+        await recorder.wait(350)
       }
       for (const label of ['Token refresh', 'Webhook HMAC', 'Retry jitter']) {
         const leaf = wsChildren.locator('[data-testid="tab-tree-leaf"]:visible').filter({ hasText: label }).first()
@@ -1972,8 +2415,7 @@ async function captureParallelWorktreesClip(
       await p.keyboard.press('Control+Backquote')
       await recorder.wait(650)
 
-      const outPath = join(VIDEOS_OUT_DIR, `parallel-worktrees-${theme}.mp4`)
-      await recorder.finish(outPath)
+      await recorder.finish(clipOutputs('parallel-worktrees', theme))
       console.log(`  wrote parallel-worktrees-${theme}.mp4`)
       await p.close()
     }
@@ -1988,13 +2430,22 @@ async function captureTilingFloatingClip(
   hubUrl: string,
   adminToken: string,
   workerId: string,
-  wtRetryJitter: string,
+  repos: FixtureRepos,
   runDir: string,
 ): Promise<void> {
   if (!await hasFfmpeg())
     return
   const clipViewport = { width: 1280, height: 800 }
   const server = { hubUrl, adminToken, workerId }
+  const { wtRetryJitter } = repos
+  const channel = await getTestChannel(hubUrl, adminToken)
+  // The files that fill the tiles of the clip, one for each tile that a split or the grid adds.
+  const tileFiles = [
+    repos.backoffPath,
+    repos.readmePath,
+    repos.webhookPath,
+    join(wtRetryJitter, 'internal/retry/backoff_test.go'),
+  ]
 
   for (const theme of ['light', 'dark'] as const) {
     // Create a clean single-tile, single-tab workspace per theme so both light
@@ -2072,23 +2523,27 @@ async function captureTilingFloatingClip(
       await recorder.clickLocator(splitVerticalBtn)
       await waitFor('2 side-by-side tiles visible', async () => (await p.locator('[data-testid="tile"]').count()) === 2, 10_000)
       await splitSaved
+      // A split leaves the new tile empty. Put a file into it, as a user would next.
+      const rightTile = p.locator('[data-testid="tile"]').nth(1)
+      await openFileTabInTile(channel, workerId, wsTiling, await requireTileId(rightTile, 'right tile'), wtRetryJitter, tileFiles[0]!)
+      await rightTile.locator('[data-testid="tab"]:visible').first().waitFor({ state: 'visible', timeout: 15_000 })
       await recorder.wait(350)
 
-      // Step 2: Stay zoomed in, pan smoothly to the right tile's Make grid button,
-      // pick 2x2, and click to create the real 2x2 grid before zooming out.
-      const rightTile = p.locator('[data-testid="tile"]').nth(1)
+      // Step 2: Cut to the Make grid button of the right tile, pick 2x2, and click to create the
+      // real 2x2 grid before zooming out.
       const makeGridBtn = rightTile.locator('[data-testid="make-grid"]:visible').first()
       await makeGridBtn.waitFor({ state: 'visible', timeout: 10_000 })
       const gridBtnBox = await requireBox(makeGridBtn, 'right tile make-grid button')
-      await recorder.zoomToRect(
+      recorder.cutToRect(
         {
           x: Math.max(0, gridBtnBox.x - 220),
           y: Math.max(0, gridBtnBox.y - 20),
           width: 300,
           height: 280,
         },
-        { padding: 40, maxZoom: 1.75, transitionMs: 320 },
+        { padding: 40, maxZoom: 1.75 },
       )
+      await recorder.wait(250)
       await recorder.clickLocator(makeGridBtn)
       const gridPopover = p.locator('[data-testid="grid-size-popover"]:visible').first()
       await gridPopover.waitFor({ state: 'visible', timeout: 8_000 })
@@ -2105,9 +2560,27 @@ async function captureTilingFloatingClip(
       await gridPopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
       await waitFor('left tile plus 2x2 right grid (5 tiles total)', async () => (await p.locator('[data-testid="tile"]').count()) === 5, 10_000)
       await gridSaved
-      await recorder.wait(300)
+      // The grid adds three empty tiles. Put a file into each of them, all at the same time, so
+      // that the tiles are empty for a moment only.
+      const gridTiles = p.locator('[data-testid="tile"]')
+      const emptyTiles: Locator[] = []
+      for (let index = 0; index < await gridTiles.count(); index++) {
+        if (await gridTiles.nth(index).locator('[data-testid="tab"]').count() === 0)
+          emptyTiles.push(gridTiles.nth(index))
+      }
+      const emptyTileIds = await Promise.all(emptyTiles.map((tile, index) => requireTileId(tile, `empty grid tile ${index}`)))
+      await Promise.all(emptyTileIds.map((tileId, index) =>
+        openFileTabInTile(channel, workerId, wsTiling, tileId, wtRetryJitter, tileFiles[(index + 1) % tileFiles.length]!)))
+      await waitFor('every tile of the grid shows a tab', async () => {
+        for (const tileId of emptyTileIds) {
+          if (!await p.locator(`[data-testid="tile"][data-tile-id="${tileId}"] [data-testid="tab"]:visible`).first().isVisible().catch(() => false))
+            return false
+        }
+        return true
+      }, 15_000, 100)
+      await recorder.wait(200)
       await recorder.zoomOut({ transitionMs: 480 })
-      await recorder.wait(900)
+      await recorder.wait(1100)
 
       // Step 3: Zoom to the left agent tile's Pop out button and pop the agent tab out.
       const agentTile = p.locator('[data-testid="tile"]').filter({
@@ -2226,8 +2699,7 @@ async function captureTilingFloatingClip(
       }, 10_000)
       await recorder.wait(950)
 
-      const outPath = join(VIDEOS_OUT_DIR, `tiling-floating-layout-${theme}.mp4`)
-      await recorder.finish(outPath)
+      await recorder.finish(clipOutputs('tiling-floating-layout', theme))
       console.log(`  wrote tiling-floating-layout-${theme}.mp4`)
       await p.close()
     }
@@ -2236,6 +2708,39 @@ async function captureTilingFloatingClip(
       await deleteWorkspaceViaAPI(hubUrl, adminToken, wsTiling)
     }
   }
+}
+
+/**
+ * State in the Worker menu that the second Worker runs on Linux. The story of the clip is a
+ * remote devbox, and the Worker of the generator runs on the machine of the developer, which can
+ * be a Mac.
+ *
+ * The page reads the platform of a Worker through the encrypted channel, which a route cannot
+ * answer. A stored copy of that answer is no alternative: the page then opens no channel to the
+ * Worker, and the status dot of its row turns red. This function therefore replaces the platform
+ * text itself, in the menu that states the name of that Worker.
+ */
+async function presentWorkerAsLinuxHost(page: Page, workerName: string): Promise<void> {
+  await page.addInitScript((name) => {
+    const platformText = /^[a-z0-9]+ \((?:arm64|amd64)\)$/
+    const rewrite = () => {
+      // The app renders a menu as a <menu> element, which has no menu role of its own.
+      for (const menu of document.querySelectorAll('menu')) {
+        if (!menu.textContent?.includes(name))
+          continue
+        const walker = document.createTreeWalker(menu, NodeFilter.SHOW_TEXT)
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (platformText.test(node.nodeValue ?? '') && node.nodeValue !== 'linux (amd64)')
+            node.nodeValue = 'linux (amd64)'
+        }
+      }
+    }
+    const observe = () => new MutationObserver(rewrite).observe(document.body, { childList: true, subtree: true, characterData: true })
+    if (document.body)
+      observe()
+    else
+      document.addEventListener('DOMContentLoaded', observe, { once: true })
+  }, workerName)
 }
 
 async function captureRemoteWorkersClip(
@@ -2253,6 +2758,7 @@ async function captureRemoteWorkersClip(
     const { ctx, page: p } = await openVideoPage(videoBrowser, hubUrl, adminToken, theme, clipViewport)
     try {
       await installRegisterWorkerRoutes(p)
+      await presentWorkerAsLinuxHost(p, 'gpu-devbox')
       await p.goto('/', { waitUntil: 'domcontentloaded' })
       const mainRow = p.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first()
       await mainRow.waitFor({ state: 'visible', timeout: 25_000 })
@@ -2285,28 +2791,30 @@ async function captureRemoteWorkersClip(
       await recorder.hoverLocator(gpuRow)
       await recorder.clickLocator(gpuRow.locator('[aria-expanded]').first())
       await p.getByRole('menuitem', { name: 'Deregister...', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
-      await recorder.wait(1000)
+      // Long enough to read the four facts of the Worker at the top of the menu.
+      await recorder.wait(1600)
       await p.keyboard.press('Escape')
       await recorder.wait(400)
 
-      // Open the Register worker dialog and zoom in tightly on the title,
-      // POSIX/PowerShell toggle, and registration commands (cropping the bottom
-      // button row so the commands are large and legible).
+      // Open the Register worker dialog and cut to its title, its POSIX/PowerShell toggle, and
+      // its registration commands (cropping the bottom button row so the commands are large and
+      // legible). The dialog opens in the center, far from the sidebar, so a pan would cross the
+      // whole page.
       await recorder.clickLocator(p.locator('[data-testid="sidebar-register-worker"]:visible').first())
       const regDialog = p.getByRole('dialog', { name: 'Register worker' })
       await regDialog.waitFor({ state: 'visible', timeout: 10_000 })
       await regDialog.getByTestId('registration-command').waitFor({ state: 'visible', timeout: 10_000 })
       const regDialogBox = await requireBox(regDialog, 'register worker dialog')
-      await recorder.zoomToRect(
+      recorder.cutToRect(
         {
           x: regDialogBox.x + 12,
           y: regDialogBox.y + 8,
           width: regDialogBox.width - 24,
           height: Math.round(regDialogBox.height * 0.68),
         },
-        { padding: 20, maxZoom: 1.65, transitionMs: 480 },
+        { padding: 20, maxZoom: 1.65 },
       )
-      await recorder.wait(900)
+      await recorder.wait(1100)
 
       const psTab = regDialog.getByRole('radio', { name: 'PowerShell' })
       if (await psTab.isVisible().catch(() => false)) {
@@ -2324,8 +2832,7 @@ async function captureRemoteWorkersClip(
       await recorder.zoomOut({ transitionMs: 450 })
       await recorder.wait(550)
 
-      const outPath = join(VIDEOS_OUT_DIR, `remote-workers-tunnels-${theme}.mp4`)
-      await recorder.finish(outPath)
+      await recorder.finish(clipOutputs('remote-workers-tunnels', theme))
       console.log(`  wrote remote-workers-tunnels-${theme}.mp4`)
       await p.close()
     }
@@ -2398,6 +2905,14 @@ async function captureInputQueueClip(
       const scheduleTrigger = p.locator('[data-testid="schedule-send-trigger"]:visible').first()
       if (await scheduleTrigger.isVisible().catch(() => false)) {
         await recorder.clickLocator(scheduleTrigger)
+        // The popover opens above the composer and reaches outside the zoomed view. Widen the
+        // view to hold the queue, the composer, and the whole popover.
+        const schedulePopover = p.locator('[data-testid="schedule-send-popover"]:visible').first()
+        const popoverBox = await schedulePopover.waitFor({ state: 'visible', timeout: 10_000 }).then(() => schedulePopover.boundingBox(), () => null)
+        const queueNow = await queueRoot.boundingBox()
+        const editorNow = await editor.boundingBox()
+        if (popoverBox && queueNow && editorNow)
+          await recorder.zoomToRect(unionRects(unionRects(queueNow, editorNow), popoverBox), { padding: 40, maxZoom: 1.55, transitionMs: 300 })
         await recorder.wait(1050)
         await p.keyboard.press('Escape')
         await recorder.wait(500)
@@ -2413,8 +2928,7 @@ async function captureInputQueueClip(
       await recorder.zoomOut({ transitionMs: 450 })
       await recorder.wait(550)
 
-      const outPath = join(VIDEOS_OUT_DIR, `input-queue-steering-${theme}.mp4`)
-      await recorder.finish(outPath)
+      await recorder.finish(clipOutputs('input-queue-steering', theme))
       console.log(`  wrote input-queue-steering-${theme}.mp4`)
 
       // Remove the item added during the light recording so the dark recording
@@ -2449,6 +2963,7 @@ async function main(): Promise<void> {
   let secondWorker: ChildProcess | undefined
   let suiteStop: (() => Promise<void>) | undefined
   let hubUrlForCleanup: string | undefined
+  let mockModelUrl: string | undefined
   const recordedClips: Record<string, ClipRect> = {}
 
   try {
@@ -2464,6 +2979,7 @@ async function main(): Promise<void> {
     suiteStop = suite.stop
     const { state } = suite
     hubUrlForCleanup = state.hubUrl
+    mockModelUrl = state.mockModelUrl
 
     console.log('Registering second online Worker (gpu-devbox) ...')
     const gpuWorker = await startSecondWorker(runDir, state.hubUrl, state.adminToken, state.agentEnv)
@@ -2473,6 +2989,16 @@ async function main(): Promise<void> {
     // realistic, deterministic tool calls and responses.
     await extendMockModelScenario(state.mockModelUrl, AMBIENT_SCENARIO_ID, {
       rules: [
+        ...fleetRules(repos),
+        {
+          // Codex consolidates its memories after a turn, in requests of its own. The shared
+          // housekeeping rule matches another wording of that request. Without this rule each
+          // request takes one queued answer of the Claude Code turn below.
+          name: 'codex-memory-summary',
+          priority: 'high',
+          when: { protocol: 'openai-responses', user: 'Consolidate the supplied rollout summaries' },
+          respond: { text: 'No memories to consolidate.' },
+        },
         {
           name: 'antigravity-title',
           priority: 'high',
@@ -2650,11 +3176,11 @@ async function main(): Promise<void> {
       }),
       title: 'Retry jitter',
     })
-    await openAgentViaAPI(server, wsMain, deliberateWorkingDir(repos.wtTokenRace, wdReason), {
+    const antigravityId = await openAgentViaAPI(server, wsMain, deliberateWorkingDir(repos.wtTokenRace, wdReason), {
       ...agentOpenOptions(AgentProvider.ANTIGRAVITY_CLI),
       title: 'Token refresh',
     })
-    await openAgentViaAPI(server, wsMain, deliberateWorkingDir(repos.wtWebhookSigs, wdReason), {
+    const codexId = await openAgentViaAPI(server, wsMain, deliberateWorkingDir(repos.wtWebhookSigs, wdReason), {
       ...agentOpenOptions(AgentProvider.CODEX),
       title: 'Webhook HMAC',
     })
@@ -2680,6 +3206,7 @@ async function main(): Promise<void> {
         deviceScaleFactor: 2,
         colorScheme: 'light',
       })
+      await usePlainBusyText(context)
       const [cookieName, ...cookieRest] = state.adminToken.split('=')
       if (!cookieName)
         throw new Error(`Invalid session cookie: ${state.adminToken}`)
@@ -2732,6 +3259,19 @@ async function main(): Promise<void> {
       if (!await mainChildren.isVisible().catch(() => false)) {
         await mainRow.locator(`[data-testid="workspace-chevron-${wsMain}"]`).click()
         await mainChildren.waitFor({ state: 'visible', timeout: 10_000 })
+      }
+
+      // Give the two other agents of the workspace a conversation. A clip that switches to one of
+      // their tabs then shows that conversation, and not the empty state of a new agent.
+      const firstTile = page.locator('[data-testid="tile"]').first()
+      for (const [tabId, key] of [
+        [antigravityId, 'antigravity'],
+        [codexId, 'codex'],
+      ] as const) {
+        const { earlier } = FLEET_AGENTS.find(agent => agent.key === key)!
+        await page.locator(`[data-testid="tab"][data-tab-id="${tabId}"]:visible`).first().click()
+        await typeComposerAndSend(page, earlier.prompt)
+        await waitForTileAnswer(firstTile, earlier.marker)
       }
 
       // Select the Claude Code tab explicitly.
@@ -2943,7 +3483,7 @@ async function main(): Promise<void> {
 
       if (process.env.DOCS_NEW_CLIPS_ONLY === '1') {
         console.log('DOCS_NEW_CLIPS_ONLY=1: capturing tiling/floating and remote-worker clips (light & dark) ...')
-        await captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos.wtRetryJitter, runDir)
+        await captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos, runDir)
         await captureRemoteWorkersClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
         await context.close()
         return
@@ -2957,12 +3497,14 @@ async function main(): Promise<void> {
         const want = (name: string) => filter.length === 0 || filter.includes(name)
         const label = filter.length > 0
           ? filter.join(', ')
-          : 'all 4'
+          : 'all 5'
         console.log(`DOCS_CLIPS_ONLY=1: capturing workflow clips (${label}, light & dark) at 2x Retina ...`)
+        if (want('fleet'))
+          await captureAgentFleetClip(videoBrowser, server, repos, runDir)
         if (want('parallel'))
           await captureParallelWorktreesClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
         if (want('tiling'))
-          await captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos.wtRetryJitter, runDir)
+          await captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos, runDir)
         if (want('workers'))
           await captureRemoteWorkersClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
         if (want('queue')) {
@@ -3025,10 +3567,12 @@ async function main(): Promise<void> {
         recordedClips,
       )
 
+      console.log('Capturing agent fleet clips (light & dark) ...')
+      await captureAgentFleetClip(videoBrowser, server, repos, runDir)
       console.log('Capturing parallel worktrees workflow clips (light & dark) ...')
       await captureParallelWorktreesClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
       console.log('Capturing tiling/floating and remote-worker workflow clips (light & dark) ...')
-      await captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos.wtRetryJitter, runDir)
+      await captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos, runDir)
       await captureRemoteWorkersClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
 
       console.log('Capturing light mode dialogs, menus, popovers & Preferences ...')
@@ -3066,6 +3610,11 @@ async function main(): Promise<void> {
       await videoBrowser.close()
       await browser.close()
     }
+  }
+  catch (error) {
+    if (mockModelUrl)
+      await printModelRequests(mockModelUrl).catch(reason => console.error(`Could not read the model requests: ${reason}`))
+    throw error
   }
   finally {
     await finishCleanup([

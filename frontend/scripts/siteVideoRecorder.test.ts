@@ -1,9 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildConcatManifest,
+  buildEncodeArgs,
   buildVideoFilterGraph,
   buildZoompanExpressions,
   computeTargetCameraFrame,
+  cutKeyframes,
   evaluateCameraAt,
   fullCameraFrame,
 } from './siteVideoRecorder'
@@ -206,5 +208,133 @@ describe('buildVideoFilterGraph', () => {
     expect(graph.totalOutputSec).toBeCloseTo(8, 5)
     expect(graph.filterComplex).not.toContain('xfade')
     expect(graph.filterComplex).toContain('scale=out_color_matrix=bt709:flags=lanczos,format=yuv420p[v]')
+  })
+})
+
+describe('cutKeyframes', () => {
+  const full = fullCameraFrame(VIEWPORT)
+  // A target away from every edge of the viewport, so that the camera moves on both axes.
+  const zoomed = computeTargetCameraFrame(VIEWPORT, {
+    x: 700,
+    y: 400,
+    width: 300,
+    height: 200,
+  })
+
+  it('puts the old view on one frame of the grid and the new view on the next one', () => {
+    const [from, to] = cutKeyframes(1000, 30, full, zoomed)
+    expect(from).toEqual({ tMs: 1000, frame: full })
+    expect(to.frame).toBe(zoomed)
+    expect(to.tMs).toBeCloseTo(1000 + 1000 / 30, 6)
+    expect(cutKeyframes(0, 30, full, zoomed)[0].tMs).toBe(0)
+    // A start before the recording belongs to frame 0.
+    expect(cutKeyframes(-5, 30, full, zoomed).map(keyframe => keyframe.tMs)).toEqual([0, 1000 / 30])
+    expect(cutKeyframes(500, 60, full, zoomed).map(keyframe => keyframe.tMs)).toEqual([500, 500 + 1000 / 60])
+  })
+
+  it('never starts before the requested time', () => {
+    for (const startMs of [1, 1001, 1016, 1033, 1033.34, 9999]) {
+      const [from] = cutKeyframes(startMs, 30, full, zoomed)
+      expect(from.tMs, String(startMs)).toBeGreaterThanOrEqual(startMs - 0.001)
+      expect(from.tMs - startMs, String(startMs)).toBeLessThan(1000 / 30)
+    }
+  })
+
+  it('moves the camera between two neighboring output frames, wherever the cut starts', () => {
+    // A start on a frame, between two frames, and just before the next frame. A move of one
+    // frame duration from an arbitrary time covers two frames in the last case.
+    for (const startMs of [
+      0,
+      1000,
+      1010,
+      1016,
+      1016.9,
+      1033,
+      9999,
+    ]) {
+      const cut = cutKeyframes(startMs, 30, full, zoomed)
+      const { x, y } = buildZoompanExpressions([
+        { tMs: 0, frame: full },
+        ...cut,
+      ], VIEWPORT, 2, 30)
+      const frame = Math.round((cut[0].tMs * 30) / 1000)
+      for (const expression of [x, y]) {
+        // The expression holds the old view up to `frame`, and the new view from the next one.
+        expect(expression, String(startMs)).toContain(`if(lt(on,${frame + 1}),`)
+        expect(expression, String(startMs)).toContain(`((on-${frame})/1)`)
+      }
+    }
+  })
+
+  it('differs from a move of zero duration, which drifts from the earlier keyframe on', () => {
+    const zeroDuration = buildZoompanExpressions([
+      { tMs: 0, frame: full },
+      { tMs: 1000, frame: full },
+      { tMs: 1000, frame: zoomed },
+    ], VIEWPORT, 2, 30)
+    expect(zeroDuration.x).toContain('((on-0)/30)')
+  })
+})
+
+describe('buildEncodeArgs', () => {
+  const options = {
+    manifestPath: '/work/concat.txt',
+    firstFramePath: '/work/frame_00000.png',
+    fps: 30,
+    width: 2560,
+    height: 1600,
+    durationSec: 9.5,
+    loopCrossfadeSec: 1,
+    zoompan: { z: '1', x: '0', y: '0' },
+    crf: 21,
+    preset: 'slow',
+    outPath: '/out/clip-dark-2x.mp4',
+  }
+  const valueAfter = (args: string[], flag: string) => args[args.indexOf(flag) + 1]
+
+  it('encodes the frames at the stated size and quality, with the first frame as the loop target', () => {
+    const args = buildEncodeArgs(options)
+    expect(args.slice(0, 7)).toEqual([
+      '-y',
+      '-f',
+      'concat',
+      '-safe',
+      '0',
+      '-i',
+      '/work/concat.txt',
+    ])
+    expect(args.filter(arg => arg === '-i')).toHaveLength(2)
+    expect(args).toContain('/work/frame_00000.png')
+    expect(valueAfter(args, '-crf')).toBe('21')
+    expect(valueAfter(args, '-preset')).toBe('slow')
+    expect(valueAfter(args, '-t')).toBe('1.000')
+    expect(args[args.lastIndexOf('-t') + 1]).toBe('10.500')
+    expect(valueAfter(args, '-filter_complex')).toContain('s=2560x1600')
+    expect(args.at(-1)).toBe('/out/clip-dark-2x.mp4')
+    expect(args).toContain('-an')
+  })
+
+  it('gives the small clip from the same camera expressions, with only the output size changed', () => {
+    const zoompan = { z: '(2560/if(lt(on,30),2560,1280))', x: 'if(lt(on,30),0,640)', y: '0' }
+    const large = valueAfter(buildEncodeArgs({ ...options, zoompan }), '-filter_complex')!
+    const small = valueAfter(buildEncodeArgs({
+      ...options,
+      zoompan,
+      width: 1280,
+      height: 800,
+      crf: 23,
+      outPath: '/out/clip-dark.mp4',
+    }), '-filter_complex')!
+    // The camera states source pixels, so the expressions do not change with the output size.
+    expect(small).toBe(large.replaceAll('2560x1600', '1280x800').replaceAll('scale=2560:1600', 'scale=1280:800'))
+    expect(small).toContain(`zoompan=z='${zoompan.z}':x='${zoompan.x}':y='0':d=1:fps=30:s=1280x800`)
+  })
+
+  it('reads no second input when the clip has no loop crossfade', () => {
+    const args = buildEncodeArgs({ ...options, loopCrossfadeSec: 0 })
+    expect(args.filter(arg => arg === '-i')).toHaveLength(1)
+    expect(args).not.toContain('/work/frame_00000.png')
+    expect(args).not.toContain('-loop')
+    expect(valueAfter(args, '-t')).toBe('9.500')
   })
 })

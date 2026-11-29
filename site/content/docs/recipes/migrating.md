@@ -9,16 +9,9 @@ If you already run multiple coding agents in `tmux`, Orca, or Conductor, the sam
 
 ## Concept mapping
 
-| Concept | `tmux` | Orca | Conductor | LeapMux |
-| --- | --- | --- | --- | --- |
-| Project / task grouping | Session | Workspace / repo group | Workspace | **Workspace** (left sidebar, grouped under **In progress** and **Archived**) |
-| Split panes & windows | Windows + split panes | Agent panes / tabs | Workspace panes | **Tiling layout** (splits, grids, and floating windows, synced across devices) |
-| Branch isolation | Manual `git worktree add` | Built-in worktrees | Built-in worktrees | **Git options → Create new worktree** per agent or terminal tab, with dirty-worktree protection on close |
-| Shell beside an agent | Adjacent `tmux` pane | Integrated terminal | Integrated terminal | **Terminal tab** tiled beside your agent, plus a per-directory **Quake terminal** |
-| Remote execution | Secure Shell (SSH) + remote `tmux` | SSH, remote, and cloud runtimes | Cloud Firecracker microVMs | **Self-hosted outbound Worker** (`leapmux daemon worker`) — zero inbound ports, end-to-end encrypted |
-| Platforms | Any Unix terminal | Desktop | macOS desktop + cloud | Native desktop app + web browser on **Linux, Windows, and macOS** |
-| Scripting & automation | `tmux send-keys` + `capture-pane` | `orca` CLI and Bots | HTTP / MCP API | **Built-in `leapmux` CLI** (`agent send --wait`, `terminal wait --change`, `events --checkpoint`) + **Agent Skills** |
-| Agent diversity | Any CLI typed into a pane | 27 agents | Focused provider set | {{< agent-provider-count >}} agent CLIs with unified chat and diffs; check the [Supported Agents matrix](/docs/reference/supported-agents/) for per-provider support of permission banners, model switching, and plan approval |
+{{< compare-table >}}
+
+See [Compare](/compare/) for a page about each of these tools, including where it is the better choice.
 
 ## Three quick adjustments
 

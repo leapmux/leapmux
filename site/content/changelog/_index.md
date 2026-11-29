@@ -11,7 +11,7 @@ layout: hextra-home
   </p>
 </div>
 
-<div class="lm-hero-actions hx:mb-8">
+<div class="lm-actions hx:mb-8">
   <a class="lm-btn-primary" href="https://github.com/leapmux/leapmux/releases">View GitHub Releases</a>
   <a class="lm-btn-secondary" href="/download/">Download LeapMux</a>
   <a class="lm-btn-secondary" href="/docs/">Read the Docs</a>

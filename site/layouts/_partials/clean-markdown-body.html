@@ -71,6 +71,24 @@
       {{- $body = replace $body . $clMd -}}
     {{- end -}}
   {{- end -}}
+  {{- /* Expand compare-table into the Markdown table that the shortcode renders. */ -}}
+  {{- if strings.Contains $body "compare-table" -}}
+    {{- range findRESubmatch `\{\{[<%]\s*compare-table(?:\s+tool="([^"]+)")?\s*[>%]\}\}` $body -}}
+      {{- $body = replace $body (index . 0) (partial "compare-table.html" (dict "tool" (index . 1))) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- /* Expand install-command into the Markdown block that the shortcode renders. */ -}}
+  {{- if strings.Contains $body "install-command" -}}
+    {{- range findRESubmatch `\{\{[<%]\s*install-command\s+kind="([^"]+)"\s*[>%]\}\}` $body -}}
+      {{- $body = replace $body (index . 0) (partial "install-command-block.html" (index . 1)) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- /* Expand agent-commands into the Markdown table that the shortcode renders. */ -}}
+  {{- if strings.Contains $body "agent-commands" -}}
+    {{- range findRE `\{\{[<%]\s*agent-commands\s*[>%]\}\}` $body -}}
+      {{- $body = replace $body . (partial "agent-commands-table.html" .) -}}
+    {{- end -}}
+  {{- end -}}
   {{- /* Render the coding-agent feature matrix using the shared cached view model. */ -}}
   {{- if strings.Contains $body "matrix" -}}
     {{- $matrixTags := findRE `\{\{[<%]\s*matrix\s*[>%]\}\}` $body -}}
@@ -193,7 +211,7 @@
     {{- if $.IsSection -}}
       {{- $body = replaceRE (printf `(?s)(?:(?:^|\n)#{2,6}[ \t]+[^\n]+\n+)?%s\s*cards(?:\s+%s)?\s*%s.*?%s\s*/cards\s*%s` $d.open $d.attr $d.close $d.open $d.close) "\n" $body -}}
     {{- end -}}
-    {{- $body = replaceRE (printf `%s\s*/?(?:cards|steps|tabs|tab|details|agent-ticker|screenshot|video-clip|cli-cast|table-filter|changelog-strip|hero-showcase)(?:\s+%s)?\s*%s` $d.open $d.attr $d.close) "" $body -}}
+    {{- $body = replaceRE (printf `%s\s*/?(?:cards|steps|tabs|tab|details|screenshot|video-clip|cli-cast|table-filter|changelog-strip|agent-cards)(?:\s+%s)?\s*%s` $d.open $d.attr $d.close) "" $body -}}
     {{- $body = replaceRE (printf `%s\s*card(?:\s+%s\s|\s+)title="([^"]+)"%s\s+link="([^"]+)"%s%s` $d.open $d.attr $d.attr $d.attr $d.close) "- [$1]($2)" $body -}}
     {{- $body = replaceRE (printf `%s\s*card(?:\s+%s\s|\s+)link="([^"]+)"%s\s+title="([^"]+)"%s%s` $d.open $d.attr $d.attr $d.attr $d.close) "- [$2]($1)" $body -}}
   {{- end -}}

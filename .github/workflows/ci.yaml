@@ -171,6 +171,11 @@ jobs:
 
       - name: Build and validate the documentation site
         if: matrix.arch == 'amd64'
+        # The site task reads the newest releases for its download links. The token makes
+        # that read reliable: an anonymous read from a shared runner address meets the rate
+        # limit, and the site then builds without release data.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: task site
 
       - name: Test (full)
@@ -719,3 +724,25 @@ jobs:
                 echo "Deleting old pre-release: $tag"
                 gh release delete "$tag" --yes --cleanup-tag
               done
+
+  homebrew-tap:
+    # Move the pre-release cask and formula of the tap to the new pre-release. The prune
+    # step above deletes a pre-release after three newer ones, so a tap that nobody
+    # updated would point at a deleted file.
+    needs: prerelease
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/update-homebrew-tap.yaml
+    permissions:
+      contents: read
+    secrets: inherit
+
+  publish-site:
+    # Publish the site again, so that its download links and /releases/prerelease.txt
+    # state the new pre-release. The job does not wait for the tap: the site states the
+    # name of a Homebrew package, and that name holds no version.
+    needs: prerelease
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/publish-site.yaml
+    permissions:
+      contents: read
+    secrets: inherit

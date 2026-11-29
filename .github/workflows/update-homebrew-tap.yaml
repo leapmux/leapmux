@@ -1,0 +1,78 @@
+name: Update Homebrew tap
+
+# This workflow renders the Homebrew tap of LeapMux (the leapmux/homebrew-tap repository)
+# from the releases of this repository, and pushes the result. ci.yaml calls it after each
+# pre-release, and release.yaml calls it after each release.
+#
+# The job renders the newest release of each channel, and not the release of its caller. A
+# run that starts late, or that somebody runs again, therefore writes the same files as the
+# newest run, and it cannot move the tap back to an older release.
+#
+# The homebrew-tap environment supplies HOMEBREW_TAP_DEPLOY_KEY: the private half of a deploy
+# key of leapmux/homebrew-tap that has write access. The key can push to that repository
+# only. A caller passes `secrets: inherit`, because a secret of an environment does not
+# reach a `workflow_call` target without it.
+on:
+  workflow_call:
+  # A manual run repairs the tap after a failed update, with no new release.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    runs-on: ubuntu-24.04
+    environment: homebrew-tap
+    # One push at a time. A second run waits, and then renders the same newest releases.
+    concurrency:
+      group: update-homebrew-tap
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Load tool versions
+        uses: ./.github/actions/load-versions
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: Read the releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > "${RUNNER_TEMP}/releases.json"
+
+      - name: Check out the tap
+        # This checkout keeps its credential: the push below is the purpose of the job.
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: leapmux/homebrew-tap
+          ssh-key: ${{ secrets.HOMEBREW_TAP_DEPLOY_KEY }}
+          path: tap
+
+      - name: Render the tap
+        run: node scripts/homebrew-tap.mjs render --releases "${RUNNER_TEMP}/releases.json" --out tap --message "${RUNNER_TEMP}/tap-commit-message.txt"
+
+      - name: Check the Ruby syntax
+        # The runner image has Ruby. The check stops a file that Homebrew cannot load
+        # before it reaches the users of the tap.
+        run: |
+          for file in tap/Casks/*.rb tap/Formula/*.rb; do
+            ruby -c "$file"
+          done
+
+      - name: Commit and push
+        working-directory: tap
+        run: |
+          git add --all
+          if git diff --cached --quiet; then
+            echo "The tap already states the newest releases."
+            exit 0
+          fi
+          git -c user.name="github-actions[bot]" \
+            -c user.email="github-actions[bot]@users.noreply.github.com" \
+            commit --file "${RUNNER_TEMP}/tap-commit-message.txt"
+          git push

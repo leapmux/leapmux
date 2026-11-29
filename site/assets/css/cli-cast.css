@@ -1,0 +1,112 @@
+/*
+  Interactive CLI asciicast replay (cli-cast shortcode) using LeapMux's Default
+  (Dimidium) light and dark terminal palettes from contracts/theme-default.json
+  and frontend/src/styles/themes/default.ts.
+*/
+.lm-cli-cast-figure {
+  margin-block: 0;
+}
+
+.lm-cli-cast-frame {
+  overflow: hidden;
+  border: 1px solid var(--hx-color-gray-300);
+  border-radius: var(--hx-radius-lg);
+  background: var(--hx-color-white);
+  box-shadow: 0 12px 32px rgb(34 32 30 / 0.08), 0 2px 6px rgb(34 32 30 / 0.04);
+}
+
+.dark .lm-cli-cast-frame {
+  border-color: var(--hx-color-gray-700);
+  background: var(--hx-color-dark);
+  box-shadow: 0 14px 36px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
+}
+
+.lm-cli-cast-chrome {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.55rem 0.875rem;
+  border-bottom: 1px solid var(--hx-color-gray-300);
+  background: var(--hx-color-gray-50);
+  color: var(--hx-color-gray-600);
+  font-family: var(--hx-font-mono);
+  font-size: 0.75rem;
+  line-height: 1.2;
+}
+
+.dark .lm-cli-cast-chrome {
+  border-bottom-color: var(--hx-color-gray-700);
+  background: var(--hx-color-gray-800);
+  color: var(--hx-color-gray-400);
+}
+
+.lm-cli-cast-dots {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+}
+
+.lm-cli-cast-dot {
+  width: 0.625rem;
+  height: 0.625rem;
+  border-radius: 9999px;
+  background: var(--hx-color-gray-300);
+}
+
+.dark .lm-cli-cast-dot {
+  background: var(--hx-color-gray-700);
+}
+
+.lm-cli-cast-title {
+  font-weight: 600;
+  color: var(--hx-color-gray-900);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dark .lm-cli-cast-title {
+  color: var(--hx-color-gray-100);
+}
+
+.lm-cli-cast-badge {
+  padding: 0.125rem 0.45rem;
+  border-radius: 9999px;
+  background: rgb(222 235 225);
+  color: var(--lm-primary-aa-hover);
+  font-size: 0.6875rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.dark .lm-cli-cast-badge {
+  background: rgb(45 62 50);
+  color: rgb(45 212 191);
+}
+
+.lm-cli-cast-mount {
+  width: 100%;
+}
+
+.lm-cli-cast-mount .ap-wrapper,
+.lm-cli-cast-mount .ap-player {
+  display: block;
+  width: 100%;
+  border-radius: 0;
+}
+
+.lm-cli-cast-noscript {
+  margin: 0;
+  padding: 1rem;
+  overflow-x: auto;
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  color: var(--hx-color-gray-900);
+  background: var(--hx-color-white);
+}
+
+.dark .lm-cli-cast-noscript {
+  color: var(--hx-color-gray-100);
+  background: var(--hx-color-dark);
+}

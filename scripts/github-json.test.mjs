@@ -30,6 +30,23 @@ describe('readGithubJsonResponse', () => {
     ])
       await expect(readGithubJsonResponse(path, { token: 'fixture', request })).rejects.toThrow('API path')
     await expect(readGithubJsonResponse('/repos/leapmux/leapmux', { token: '', request })).rejects.toThrow('token')
+    await expect(readGithubJsonResponse('/repos/leapmux/leapmux', { request })).rejects.toThrow('A GitHub token is required.')
+  })
+  it('sends no Authorization header for an anonymous read, and refuses a token beside it', async () => {
+    const result = await readGithubJsonResponse('/repos/leapmux/leapmux/releases', {
+      anonymous: true,
+      request: async (url, options) => {
+        expect(url).toBe('https://api.github.com/repos/leapmux/leapmux/releases')
+        expect(options.headers).toEqual({ 'Accept': 'application/vnd.github+json', 'X-GitHub-Api-Version': '2022-11-28' })
+        return Response.json([])
+      },
+    })
+    expect(result.data).toEqual([])
+    const request = () => {
+      throw new Error('Unexpected request.')
+    }
+    for (const token of ['fixture', ''])
+      await expect(readGithubJsonResponse('/fixture', { anonymous: true, token, request })).rejects.toThrow('An anonymous GitHub read takes no token.')
   })
   it('preserves HTTP context, malformed JSON, and transport failures', async () => {
     await expect(readGithubJsonResponse('/fixture', {

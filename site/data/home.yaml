@@ -1,0 +1,330 @@
+# The content of the landing page (https://leapmux.dev/).
+#
+# layouts/home.html and the partials under layouts/_partials/home/ render this
+# file, and layouts/_partials/schema.html builds the FAQPage structured data
+# from the same `faq` list, so the visible answers and the structured data
+# cannot differ.
+#
+# Rules for the text in this file:
+# - Plain words only. The landing page comes before the Concepts page, so it
+#   never says Hub, Worker, or Frontend. Say "relay server", "the machine that
+#   runs your agents", and "your browser" or "the desktop app".
+# - A `body`, an `answer`, a `note`, and each comparison cell are Markdown.
+#   Every other string is plain text.
+# - Never write the number of supported agents. The templates count the
+#   providers of the feature matrix and fill these placeholders:
+#   {agents} is the full count, and {more_agents} is the count without the two
+#   agents that the sentence already states by name.
+
+seo:
+  # The <title> of the home page, and the title of its social preview.
+  title: "LeapMux — Run a fleet of coding agents on machines you own"
+  # The screenshot on the social preview card (layouts/_partials/og-image.html):
+  # an image pair under static/images/docs/. The card uses the dark one.
+  card_screenshot: "hero-workspace"
+
+hero:
+  headline: "Run a fleet of coding agents on machines you own."
+  # Two short sentences. {more_agents} excludes Claude Code and Codex.
+  subtitle: >-
+    Claude Code, Codex, and {more_agents} more agents work side by side, each in its own
+    git worktree. You drive them from the desktop app or any browser, and the traffic
+    between you and your agents is end-to-end encrypted.
+  secondary:
+    label: "5-minute quick start"
+    href: "/docs/getting-started/quick-start/"
+  meta:
+    - "macOS, Linux, Windows, and any browser"
+    - "Bring your own agent subscriptions"
+    - "Source-available under FSL-1.1-ALv2"
+  proof:
+    # Rendered as: Built by <name>, the creator of <project> and <project>.
+    name: "Trustin Lee"
+    href: "https://github.com/trustin"
+    projects:
+      - name: "Netty"
+        href: "https://netty.io/"
+      - name: "Armeria"
+        href: "https://armeria.dev/"
+  # How many agent logos the hero shows before the "+N more" link. The logos
+  # are the first providers of the feature matrix, in its order.
+  featured_agents: 8
+
+# The clips under the hero. The first scene plays when the page opens, and the
+# selector switches between them. `clip` is the base name of the files that the
+# site generator writes for one clip: the clip at two sizes under
+# static/videos/docs/, and its first frame as the poster under
+# static/images/docs/ (see layouts/_partials/theme-video.html).
+scenes:
+  - key: "fleet"
+    label: "Three agents at work"
+    clip: "agent-fleet"
+    alt: "Claude Code, Codex, and Antigravity each receive a prompt and work at the same time, each in its own tile and its own git worktree"
+    caption: "Three prompts, three agents, three worktrees. Claude Code, Codex, and Antigravity work at the same time."
+  - key: "worktrees"
+    label: "Diffs, worktrees, terminal"
+    clip: "parallel-worktrees"
+    alt: "A diff switches between the split view and the unified view, the sidebar switches between the agents of three worktrees, and a terminal slides down over the workspace"
+    caption: "Review a diff beside the agent, switch between the agents of each worktree, and pull down a terminal."
+  - key: "layout"
+    label: "Tiles and floating windows"
+    clip: "tiling-floating-layout"
+    alt: "A tile splits in two, one half becomes a grid of four tiles, and an agent tab moves into a floating window and back"
+    caption: "Split a tile, build a grid, and move a tab into a floating window."
+  - key: "remote"
+    label: "Remote machines"
+    clip: "remote-workers-tunnels"
+    alt: "The menu of a remote Linux machine shows its version and platform, and a dialog shows the command that registers another machine"
+    caption: "Each machine that runs agents appears in the sidebar. One command registers the next one."
+
+differences:
+  eyebrow: "Why LeapMux"
+  title: "Built for agents that run on your own machines"
+  items:
+    - key: "relay"
+      title: "Your machines, any browser, and a relay that cannot read your traffic"
+      body: >-
+        Agents run where your code lives: your laptop, a devbox behind NAT, or a GPU
+        server. Each machine dials out to your relay server, so it needs no open inbound
+        port. A hybrid post-quantum handshake encrypts everything between your screen and
+        that machine, and the relay forwards ciphertext only.
+      points:
+        - "The relay cannot read chats, terminal output, files, or diffs"
+        - "Remote machines open no inbound port"
+        - "You host the relay yourself, or run everything on one machine"
+      link:
+        label: "What the relay can and cannot see"
+        href: "/docs/admin/security-and-auth/#what-the-hub-can-and-cannot-see"
+      picture: "network"
+    - key: "matrix"
+      title: "{agents} agents, and every cell of the matrix is tested"
+      body: >-
+        LeapMux speaks the native protocol of each agent. Chats, diffs, permission
+        prompts, and model switches therefore look the same for every agent. An automated
+        test suite produces the support matrix, so each cell states behavior that a test
+        observed.
+      points:
+        - "One chat interface for {agents} agents"
+        - "A matrix of {cells} cells, each backed by an end-to-end test"
+        - "Each gap states whether the agent or LeapMux causes it"
+      link:
+        label: "Compare all {agents} agents"
+        href: "/docs/reference/supported-agents/"
+      picture: "matrix"
+      # The features that the excerpt on the landing page shows, by matrix ID.
+      features:
+        - "image-attachments"
+        - "steer-mid-turn"
+        - "permission-prompts"
+        - "plan-mode"
+        - "model"
+        - "session-fork"
+    - key: "queue"
+      title: "Steer an agent without waiting for it"
+      body: >-
+        Send the next prompt while the agent still works. Each prompt waits in a queue
+        that you can reorder, pause, or schedule for later. When the agent goes the wrong
+        way, steer the running turn with a new instruction.
+      points:
+        - "Queue, reorder, and edit follow-up prompts"
+        - "Pause the queue, or schedule a prompt for a later time"
+        - "Steer or interrupt the running turn"
+      link:
+        label: "How the input queue works"
+        href: "/docs/using/coding-agents/"
+      picture: "queue"
+
+phone:
+  title: "Answer your agents from your phone"
+  body: >-
+    LeapMux has a single-column layout for narrow screens. When your phone can reach your
+    LeapMux address, open it in the phone browser to read a diff, answer a permission
+    prompt, or send the next instruction. No phone app is necessary.
+  link:
+    label: "How the narrow layout works"
+    href: "/docs/using/tabs-and-layout/"
+  screenshot: "mobile-layout"
+  alt: "LeapMux in a phone browser: an agent chat with an inline diff, a tool result, and the message composer"
+
+cli:
+  eyebrow: "Automation"
+  title: "Script the whole workspace"
+  body: >-
+    Every action of the interface is also a `leapmux` command. An agent, a shell script,
+    or a CI job can open agents in new worktrees, send prompts, wait for a result without
+    polling, and read a reply as JSON.
+  points:
+    - "Wait for one agent or for the first of several, with `--wait` and `--any`"
+    - "Require a JSON schema for the reply of an agent"
+    - "Resume an event stream from a checkpoint"
+    - "Six built-in Agent Skills teach your agents these commands"
+  link:
+    label: "Read the CLI guide"
+    href: "/docs/using/cli-guide/"
+  cast: "cli-fleet-demo"
+  cast_title: "zsh — payments-api"
+  cast_poster: "npt:0:20"
+  cast_caption: >-
+    A recorded session: open Claude Code and Codex in two new worktrees, send each a task,
+    wait for the first result, and read its reply.
+
+run_modes:
+  eyebrow: "Get started"
+  title: "Three ways to run it"
+  note: >-
+    All three use the same application and the same encryption. You can start on one
+    machine and add remote machines later.
+  items:
+    - key: "desktop"
+      title: "On one machine"
+      body: >-
+        Install the desktop app and choose **Solo**. It needs no account, and it opens no
+        network port.
+      # The command comes from the release manifest (the Homebrew cask of the
+      # default channel). `fallback` shows when the build has no manifest.
+      command: "homebrew-cask"
+      fallback: "Download the installer for macOS, Linux, or Windows."
+      link:
+        label: "All downloads"
+        href: "/download/"
+    - key: "daemon"
+      title: "As a background service"
+      body: >-
+        Install the `leapmux` binary and run `leapmux up`. Open `http://127.0.0.1:4327`
+        in any browser. Your agents keep running after you close the window.
+      command: "install-script"
+      link:
+        label: "Quick start"
+        href: "/docs/getting-started/quick-start/"
+    - key: "distributed"
+      title: "Across several machines"
+      body: >-
+        Run the relay server once, and register each devbox with one command. Every
+        machine dials out, so firewalls and NAT stay closed.
+      command: "worker-register"
+      link:
+        label: "Connect a remote devbox"
+        href: "/docs/recipes/remote-devbox/"
+
+prompt:
+  title: "Or let your coding agent set it up"
+  body: >-
+    Paste this prompt into Claude Code, Codex, Cursor, or another coding agent. The agent
+    reads the guide, picks a setup for your machine, installs LeapMux, and starts your
+    first parallel session.
+  label: "Ask your coding agent to set up LeapMux"
+  text: >-
+    Read https://leapmux.dev/agent-guide.md and help me choose the right LeapMux setup
+    mode for my machine, install it, and start my first parallel coding-agent session.
+
+comparison:
+  eyebrow: "An honest comparison"
+  title: "Where LeapMux is stronger, and where it is weaker"
+  note: >-
+    The columns describe kinds of tools, as their own sites described them in November
+    2026. See the [detailed comparisons](/compare/) for tmux, Orca, and Conductor.
+  columns:
+    - "LeapMux"
+    - "A terminal multiplexer, such as tmux"
+    - "A desktop agent app, such as Orca or Conductor"
+  rows:
+    - label: "Agent interface"
+      cells:
+        - "One chat interface for {agents} agents, with diffs, permission prompts, and a tested support matrix"
+        - "The raw terminal of each agent"
+        - "A chat interface or a terminal, for a smaller tested set of agents"
+    - label: "Isolation"
+      cells:
+        - "A git worktree and a branch for each tab, with a warning before uncommitted work is deleted"
+        - "You run `git worktree add` yourself"
+        - "A git worktree for each task"
+    - label: "Remote machines"
+      cells:
+        - "Each machine dials out to your own relay, with end-to-end encryption and no open inbound port"
+        - "SSH to each machine"
+        - "SSH, or the cloud of the vendor"
+    - label: "Where you work"
+      cells:
+        - "A desktop app on macOS, Linux, and Windows, or any browser"
+        - "Any terminal"
+        - "A desktop app, on macOS only for some of them"
+    - label: "Phone"
+      weaker: true
+      cells:
+        - "No native app. The interface works in a phone browser."
+        - "An SSH client"
+        - "A native phone app, for several of them"
+    - label: "Maturity"
+      weaker: true
+      cells:
+        - "Pre-release. Expect breaking changes."
+        - "Stable for many years"
+        - "Released products with large user communities"
+    - label: "License"
+      weaker: true
+      cells:
+        - "Source-available (FSL-1.1-ALv2). Each release becomes Apache 2.0 after two years."
+        - "Open source"
+        - "Open source for some, closed for others"
+
+faq:
+  eyebrow: "FAQ"
+  title: "Common questions"
+  items:
+    - question: "Do I need separate API keys or a LeapMux subscription?"
+      answer: >-
+        No. LeapMux drives the coding-agent CLIs that you already installed and signed in
+        to. Bring your existing subscriptions or API keys for any of the {agents}
+        supported agents. LeapMux itself has no subscription.
+    - question: "Can the relay server read my code, chats, or terminal output?"
+      answer: >-
+        No. Your app and the machine that runs your agents set up an end-to-end encrypted
+        channel with a hybrid post-quantum handshake. The relay server forwards ciphertext
+        only. It still sees metadata such as workspace titles and the timing and size of
+        messages. See [what the relay can and cannot
+        see](/docs/admin/security-and-auth/#what-the-hub-can-and-cannot-see).
+    - question: "Do my remote machines need open inbound ports?"
+      answer: >-
+        No. Each machine that runs agents dials out to the relay server over HTTPS and
+        WebSockets. A devbox behind a home router, a corporate firewall, or NAT therefore
+        needs no open inbound port. See [Connect a Remote Devbox Behind
+        NAT](/docs/recipes/remote-devbox/).
+    - question: "Does LeapMux work on a phone?"
+      answer: >-
+        Yes, in the phone browser. LeapMux has a single-column layout for narrow screens,
+        and it has no native phone app. Your phone must be able to reach your LeapMux
+        address.
+    - question: "Do I need a server, or can I run everything on one machine?"
+      answer: >-
+        One machine is enough. The desktop app runs everything locally with no account,
+        and `leapmux up` does the same as a background service for a browser. Add a relay
+        server only when you want remote machines or several users. See [Concepts &
+        Topologies](/docs/getting-started/concepts/).
+    - question: "What is the current status of LeapMux?"
+      answer: >-
+        LeapMux is pre-release software under active development. Expect breaking
+        changes to the CLI, the APIs, and the workflows. Report bugs and ideas in [GitHub
+        Issues](https://github.com/leapmux/leapmux/issues).
+    - question: "What license does LeapMux use?"
+      answer: >-
+        LeapMux is source-available under the Functional Source License, Version 1.1,
+        Apache 2.0 Future License (FSL-1.1-ALv2). Each release converts to Apache 2.0 two
+        years after its date. See [Legal](/docs/reference/legal/).
+    - question: "Who builds LeapMux?"
+      answer: >-
+        Trustin Lee builds LeapMux. He is the founder of [Netty](https://netty.io/),
+        [Armeria](https://armeria.dev/), and [Central
+        Dogma](https://line.github.io/centraldogma/), and he built core infrastructure and
+        developer tools at LINE, Databricks, Twitter, Apple, Red Hat, and Naver. He works
+        as a Member of Technical Staff at [depthfirst](https://depthfirst.com/) and
+        develops LeapMux in his free time. Find him on
+        [GitHub](https://github.com/trustin) and
+        [LinkedIn](https://linkedin.com/in/trustin).
+
+closing:
+  title: "Run your first three agents in five minutes"
+  body: >-
+    Download LeapMux, open a repository, and start three agents in three worktrees.
+  secondary:
+    label: "5-minute quick start"
+    href: "/docs/getting-started/quick-start/"

@@ -1,0 +1,37 @@
+{{- /*
+  The download action of a page: one primary link for each desktop platform,
+  an optional secondary link, and a hint that shows after a direct download.
+
+  The block renders every platform link, and assets/css/download.css shows one
+  of them: the link of the platform that assets/js/platform-attribute.js wrote
+  to <html data-lm-platform>, or the general link to the download page. A
+  phone, an unknown platform, and a browser without scripts get the general
+  link. macOS and Windows get a direct link to the installer, because each has
+  one installer. Linux has four, so its link opens the download page.
+
+  Params (dict):
+    secondary: optional dict with `label` and `href`
+    class:     optional extra class of the block
+*/ -}}
+{{- $release := partial "release.html" . -}}
+{{- $downloadPage := "download/" | relURL -}}
+<div class="lm-download{{ with .class }} {{ . }}{{ end }}" data-lm-download>
+  <div class="lm-actions">
+    <a class="lm-btn-primary lm-download-option" data-platform="default" href="{{ $downloadPage }}">Download LeapMux</a>
+    {{- with $release }}
+      {{- with index .assets "desktop-macos-arm64-dmg" }}
+    <a class="lm-btn-primary lm-download-option" data-platform="macos" href="{{ .url }}" data-lm-download-file="{{ .name }}">Download for Mac (Apple Silicon)</a>
+      {{- end }}
+      {{- with index .assets "desktop-windows-x64-msi" }}
+    <a class="lm-btn-primary lm-download-option" data-platform="windows" href="{{ .url }}" data-lm-download-file="{{ .name }}">Download for Windows</a>
+      {{- end }}
+    <a class="lm-btn-primary lm-download-option" data-platform="linux" href="{{ $downloadPage }}#linux">Download for Linux</a>
+    {{- end }}
+    {{- with .secondary }}
+    <a class="lm-btn-secondary" href="{{ .href | relURL }}">{{ .label }}</a>
+    {{- end }}
+  </div>
+  <p class="lm-download-hint" data-lm-download-hint hidden>
+    The download of <code data-lm-download-hint-file></code> started. Next, follow the <a href="{{ "docs/getting-started/quick-start/" | relURL }}">5-minute quick start</a>.
+  </p>
+</div>

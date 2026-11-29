@@ -1,0 +1,27 @@
+{{- /*
+  LeapMux in a phone browser: the screenshot of the narrow layout in a phone
+  frame. LeapMux has no phone app, and the text says so.
+*/ -}}
+{{- $section := .home.phone -}}
+<section class="lm-section lm-phone" aria-labelledby="lm-phone-heading">
+  <div class="lm-phone-copy">
+    <h2 id="lm-phone-heading" class="lm-section-title">{{ $section.title }}</h2>
+    <p class="lm-section-body">{{ $section.body | .page.RenderString (dict "display" "inline") }}</p>
+    {{- with $section.link }}
+    <a class="lm-link" href="{{ .href | relURL }}">{{ .label }} &rarr;</a>
+    {{- end }}
+  </div>
+  <div class="lm-phone-device">
+    <div class="lm-phone-frame">
+      {{- range $variant := slice "light" "dark" }}
+        {{- partial "doc-image.html" (dict
+          "name" (printf "%s-%s" $section.screenshot $variant)
+          "alt" $section.alt
+          "class" (printf "doc-screenshot-%s" $variant)
+          "sizes" "280px"
+          "pos" "data/home.yaml: phone"
+        ) }}
+      {{- end }}
+    </div>
+  </div>
+</section>

@@ -71,7 +71,7 @@ Because each agent runs in its own linked worktree and branch, their edits never
 3. Answer permission prompts or clarifying questions inline in the control banner above the composer. Click **Interrupt** to stop a turn early.
 4. Watch changed files appear in the right-hand **Files** sidebar and click any file to inspect its inline diff.
 
-{{< video-clip src="parallel-worktrees" poster="hero-workspace" alt="Animated walkthrough of switching between parallel coding agents in isolated git worktrees, toggling Split diff view, and opening the Quake terminal" caption="Switch between isolated worktree branches, toggle split diffs, and toggle the Quake terminal across your workspace." width="1280" height="800" >}}
+{{< video-clip src="parallel-worktrees" alt="Animated walkthrough of switching between parallel coding agents in isolated git worktrees, toggling Split diff view, and opening the Quake terminal" caption="Switch between isolated worktree branches, toggle split diffs, and toggle the Quake terminal across your workspace." width="1280" height="800" >}}
 
 {{% /steps %}}
 
