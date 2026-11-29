@@ -5,7 +5,7 @@ import { join } from 'node:path'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { currentNativeAgent, managedNativeContext, nativeAgentById } from '../helpers/nativeScenario'
 import { readNativeSidebarSnapshot } from '../helpers/nativeSidebarSnapshot'
-import { resolveNativeStartupLaunch } from '../helpers/nativeStartupWrapper'
+import { resolveProviderStartupLaunch } from '../helpers/nativeStartupWrapper'
 import { exerciseShellToolExecution } from '../helpers/nativeToolExecution'
 import { readToolCall, spawnSubagentToolCall } from '../helpers/providerToolCalls'
 import { gitRepositoryWorkingDir } from '../helpers/providerWorkingDir'
@@ -28,8 +28,7 @@ export async function nativeContext(fixtures: NativeContextFixtures): Promise<Ma
 }
 
 export function nativeLaunch(context: ManagedNativeScenarioContext) {
-  return resolveNativeStartupLaunch(context.leapmuxServer.agentEnv, {
-    binaryName: 'dsh',
+  return resolveProviderStartupLaunch(context.leapmuxServer.agentEnv, context.provider, {
     holdWhen: ['--profile', 'web'],
   })
 }

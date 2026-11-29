@@ -16,6 +16,8 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/sessionstore"
 	"github.com/leapmux/leapmux/util/procutil"
@@ -59,11 +61,11 @@ const (
 	zcodePersonalProviderConfigEnv = "ZCODE_PERSONAL_PROVIDER_CONFIG_FILE"
 )
 
-// zcodeBinaryCandidates is the PATH name probed in step 2 above. It is the resolver's own
-// constant: ZCode registers resolveZCodeLaunch as its locator, so no registry entry lists
-// a bare name for it, and the availability scan and the launch both go through the
-// resolver.
-var zcodeBinaryCandidates = []string{"zcode"}
+// zcodeBinaryCandidates are the PATH names probed in step 2 above, from
+// contracts/providers.json. ZCode registers resolveZCodeLaunch as its locator, so its
+// locator lists no bare name, and the availability scan and the launch both go through
+// the resolver.
+var zcodeBinaryCandidates = contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE]
 
 // zcodeNodeSQLiteProbeScript is run by a candidate interpreter. `require` is used rather
 // than `import`, because the interpreter is handed a CommonJS script (`zcode.cjs`) and must

@@ -1,9 +1,12 @@
 {
-  "_readme": "This contract supplies AgentProvider display names and CLI aliases. The generator checks every non-UNSPECIFIED proto value and emits Go and TypeScript tables. Runtime goal state and supported actions determine whether LeapMux shows a goal card.",
+  "_readme": "This contract supplies AgentProvider display names, CLI aliases, and the executable names that a Worker probes to find each agent, the preferred one first. A Worker starts the first name that the login shell finds. Codex's second name is the full Rust host triple that `cargo install` gives the program on Windows. The generator checks every non-UNSPECIFIED proto value and emits Go and TypeScript tables. The Worker's locators, the site's agent pages, and the E2E scenarios read the executables from here. Runtime goal state and supported actions determine whether LeapMux shows a goal card.",
   "providers": {
     "AGENT_PROVIDER_CLAUDE_CODE": {
       "displayName": "Claude Code",
       "cliAlias": "claude-code",
+      "executables": [
+        "claude"
+      ],
       "parseAliases": [
         "claude"
       ]
@@ -11,16 +14,26 @@
     "AGENT_PROVIDER_CODEX": {
       "displayName": "Codex",
       "cliAlias": "codex",
+      "executables": [
+        "codex",
+        "codex-x86_64-pc-windows-msvc"
+      ],
       "parseAliases": []
     },
     "AGENT_PROVIDER_CURSOR": {
       "displayName": "Cursor",
       "cliAlias": "cursor",
+      "executables": [
+        "cursor-agent"
+      ],
       "parseAliases": []
     },
     "AGENT_PROVIDER_GITHUB_COPILOT": {
       "displayName": "GitHub Copilot",
       "cliAlias": "copilot",
+      "executables": [
+        "copilot"
+      ],
       "parseAliases": [
         "Copilot"
       ]
@@ -28,31 +41,49 @@
     "AGENT_PROVIDER_KILO": {
       "displayName": "Kilo",
       "cliAlias": "kilo",
+      "executables": [
+        "kilo"
+      ],
       "parseAliases": []
     },
     "AGENT_PROVIDER_OPENCODE": {
       "displayName": "OpenCode",
       "cliAlias": "opencode",
+      "executables": [
+        "opencode"
+      ],
       "parseAliases": []
     },
     "AGENT_PROVIDER_GOOSE": {
       "displayName": "Goose",
       "cliAlias": "goose",
+      "executables": [
+        "goose"
+      ],
       "parseAliases": []
     },
     "AGENT_PROVIDER_PI": {
       "displayName": "Pi",
       "cliAlias": "pi",
+      "executables": [
+        "pi"
+      ],
       "parseAliases": []
     },
     "AGENT_PROVIDER_REASONIX": {
       "displayName": "Reasonix",
       "cliAlias": "reasonix",
+      "executables": [
+        "reasonix"
+      ],
       "parseAliases": []
     },
     "AGENT_PROVIDER_ZCODE": {
       "displayName": "ZCode",
       "cliAlias": "zcode",
+      "executables": [
+        "zcode"
+      ],
       "parseAliases": [
         "glm"
       ]
@@ -60,11 +91,17 @@
     "AGENT_PROVIDER_CODEWHALE": {
       "displayName": "Codewhale",
       "cliAlias": "codewhale",
+      "executables": [
+        "codewhale"
+      ],
       "parseAliases": []
     },
     "AGENT_PROVIDER_KIMI_CODE": {
       "displayName": "Kimi Code",
       "cliAlias": "kimi-code",
+      "executables": [
+        "kimi"
+      ],
       "parseAliases": [
         "kimi"
       ]
@@ -72,6 +109,9 @@
     "AGENT_PROVIDER_MIMO_CODE": {
       "displayName": "MiMo Code",
       "cliAlias": "mimo-code",
+      "executables": [
+        "mimo"
+      ],
       "parseAliases": [
         "mimo"
       ]
@@ -79,6 +119,9 @@
     "AGENT_PROVIDER_QWEN_CODE": {
       "displayName": "Qwen Code",
       "cliAlias": "qwen-code",
+      "executables": [
+        "qwen"
+      ],
       "parseAliases": [
         "qwen"
       ]
@@ -86,6 +129,9 @@
     "AGENT_PROVIDER_OH_MY_PI": {
       "displayName": "Oh My Pi",
       "cliAlias": "oh-my-pi",
+      "executables": [
+        "omp"
+      ],
       "parseAliases": [
         "omp"
       ]
@@ -93,6 +139,9 @@
     "AGENT_PROVIDER_GROK_BUILD": {
       "displayName": "Grok Build",
       "cliAlias": "grok-build",
+      "executables": [
+        "grok"
+      ],
       "parseAliases": [
         "grok"
       ]
@@ -100,6 +149,9 @@
     "AGENT_PROVIDER_KIRO": {
       "displayName": "Kiro",
       "cliAlias": "kiro",
+      "executables": [
+        "kiro-cli-chat"
+      ],
       "parseAliases": [
         "kiro-cli"
       ]
@@ -107,6 +159,9 @@
     "AGENT_PROVIDER_AMP": {
       "displayName": "Amp",
       "cliAlias": "amp",
+      "executables": [
+        "amp"
+      ],
       "parseAliases": [
         "Amp Code",
         "amp-code"
@@ -115,6 +170,9 @@
     "AGENT_PROVIDER_CLINE": {
       "displayName": "Cline",
       "cliAlias": "cline",
+      "executables": [
+        "cline"
+      ],
       "parseAliases": [
         "Cline CLI",
         "cline-cli"
@@ -123,6 +181,10 @@
     "AGENT_PROVIDER_CODEBUDDY": {
       "displayName": "CodeBuddy Code",
       "cliAlias": "codebuddy",
+      "executables": [
+        "codebuddy",
+        "cbc"
+      ],
       "parseAliases": [
         "cbc"
       ]
@@ -130,6 +192,9 @@
     "AGENT_PROVIDER_JUNIE": {
       "displayName": "Junie",
       "cliAlias": "junie",
+      "executables": [
+        "junie"
+      ],
       "parseAliases": [
         "jetbrains-junie"
       ]
@@ -137,6 +202,9 @@
     "AGENT_PROVIDER_LETTA": {
       "displayName": "Letta Code",
       "cliAlias": "letta",
+      "executables": [
+        "letta"
+      ],
       "parseAliases": [
         "letta-code"
       ]
@@ -144,11 +212,17 @@
     "AGENT_PROVIDER_DIRAC": {
       "displayName": "Dirac",
       "cliAlias": "dirac",
+      "executables": [
+        "dirac"
+      ],
       "parseAliases": []
     },
     "AGENT_PROVIDER_QODER": {
       "displayName": "Qoder CLI",
       "cliAlias": "qoder",
+      "executables": [
+        "qodercli"
+      ],
       "parseAliases": [
         "qodercli"
       ]
@@ -156,6 +230,9 @@
     "AGENT_PROVIDER_DROID": {
       "displayName": "Factory Droid",
       "cliAlias": "droid",
+      "executables": [
+        "droid"
+      ],
       "parseAliases": [
         "factory",
         "factory-droid"
@@ -164,6 +241,9 @@
     "AGENT_PROVIDER_FAST_AGENT": {
       "displayName": "Fast Agent",
       "cliAlias": "fast-agent",
+      "executables": [
+        "fast-agent"
+      ],
       "parseAliases": [
         "fast-agent-mcp",
         "fast-agent-acp"
@@ -172,6 +252,11 @@
     "AGENT_PROVIDER_COMMAND_CODE": {
       "displayName": "Command Code",
       "cliAlias": "command-code",
+      "executables": [
+        "command-code",
+        "commandcode",
+        "cmdc"
+      ],
       "parseAliases": [
         "commandcode",
         "cmdc"
@@ -180,6 +265,9 @@
     "AGENT_PROVIDER_DEEPSEEK_HARNESS": {
       "displayName": "DeepSeek Harness",
       "cliAlias": "deepseek-harness",
+      "executables": [
+        "dsh"
+      ],
       "parseAliases": [
         "dsh"
       ]
@@ -187,6 +275,9 @@
     "AGENT_PROVIDER_GEMINI_CLI": {
       "displayName": "Gemini CLI",
       "cliAlias": "gemini-cli",
+      "executables": [
+        "gemini"
+      ],
       "parseAliases": [
         "gemini"
       ]
@@ -194,6 +285,9 @@
     "AGENT_PROVIDER_MUSE_CODE": {
       "displayName": "Muse Code",
       "cliAlias": "muse-code",
+      "executables": [
+        "muse"
+      ],
       "parseAliases": [
         "muse"
       ]
@@ -201,6 +295,9 @@
     "AGENT_PROVIDER_ANTIGRAVITY_CLI": {
       "displayName": "Antigravity CLI",
       "cliAlias": "antigravity-cli",
+      "executables": [
+        "agy"
+      ],
       "parseAliases": [
         "agy",
         "antigravity"

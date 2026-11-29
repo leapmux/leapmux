@@ -19,6 +19,10 @@ The site is a set of static files. It has no account, no sign-in, no form, and n
 
 Cloudflare serves the site. Like every web host, it processes the technical data of each request, such as the IP address and the browser version, to deliver the page and to protect the service.
 
+### Diagrams
+
+A documentation page with a diagram loads the Mermaid library from jsDelivr, a public content delivery network, to draw the diagram in your browser. jsDelivr then processes the technical data of that request, such as the IP address and the browser version. The [privacy policy of jsDelivr](https://www.jsdelivr.com/terms/privacy-policy) covers those requests.
+
 ### Usage measurement
 
 The site uses Real User Monitoring (RUM) of Cloudflare to collect anonymous, aggregate numbers: how fast a page loads, and which pages visitors open. RUM sets no tracking cookie and does not identify a visitor. Cloudflare excludes visitors in the European Union from the measurement.

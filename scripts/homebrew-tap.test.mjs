@@ -1,6 +1,7 @@
 import { execFileSync, spawnSync } from 'node:child_process'
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import process from 'node:process'
 import { afterEach, describe, expect, it } from 'bun:test'
 import {
   HOMEBREW_TAP,
@@ -11,6 +12,7 @@ import {
   renderDesktopCask,
   renderIssueConfig,
   renderReadme,
+  renderTap,
   renderTapFiles,
   tapCommitMessage,
 } from './homebrew-tap.mjs'
@@ -19,6 +21,7 @@ import { scratchDirectories } from './test-support.mjs'
 import { fixtureDigest, githubRelease } from './test-support/release-fixture.mjs'
 
 const SCRIPT = resolve(import.meta.dirname, 'homebrew-tap.mjs')
+const HAS_RUBY = spawnSync('ruby', ['--version']).status === 0
 const PRERELEASE = githubRelease({ tag: 'prerelease-20261129-005600', version: '0.0.1-dev' })
 const STABLE = githubRelease({ tag: 'v1.2.3', version: '1.2.3' })
 const sha = name => fixtureDigest(name).slice('sha256:'.length)
@@ -28,6 +31,11 @@ const GENERATED_NOTICE = [
 ]
 
 const scratch = scratchDirectories()
+
+/** A GitHub Actions expression, as a workflow spells it. */
+function expression(body) {
+  return `\${{ ${body} }}`
+}
 afterEach(scratch.cleanup)
 
 describe('homebrewNames', () => {
@@ -36,7 +44,7 @@ describe('homebrewNames', () => {
     expect(homebrewNames('prerelease')).toEqual({ tap: 'leapmux/tap', desktop_cask: 'leapmux-desktop@prerelease', cli_cask: 'leapmux@prerelease' })
   })
 
-  it('names a tap that Homebrew resolves to the repository', () => {
+  it('gives the tap a name that Homebrew resolves to the repository', () => {
     // `brew tap <owner>/<name>` clones github.com/<owner>/homebrew-<name>.
     const [owner, name] = HOMEBREW_TAP.split('/')
     expect(HOMEBREW_TAP_REPOSITORY).toBe(`${owner}/homebrew-${name}`)
@@ -323,12 +331,10 @@ describe('renderTapFiles', () => {
     expect(() => renderTapFiles([STABLE, broken])).toThrow('lacks the assets: desktop-macos-arm64-dmg')
   })
 
-  it('renders Ruby that parses', () => {
-    // `brew style` is no part of this test: its first run installs gems from
-    // the network into the Homebrew of the machine. The ledger of the change
-    // that added the tap records a `brew style` and a `brew audit` run.
-    if (spawnSync('ruby', ['--version']).status !== 0)
-      return
+  // A machine without Ruby reports this test as skipped, not as passed. CI runs it on Linux, whose
+  // image has Ruby, and the workflow that publishes the tap runs `ruby -c` again. `brew style` is no
+  // part of this test: its first run installs gems from the network into the Homebrew of the machine.
+  it.skipIf(!HAS_RUBY)('renders Ruby that parses', () => {
     const directory = scratch.create('homebrew-tap')
     for (const [path, content] of Object.entries(renderTapFiles([PRERELEASE, STABLE]))) {
       if (!path.endsWith('.rb'))
@@ -353,67 +359,88 @@ describe('tapCommitMessage', () => {
 })
 
 describe('parseCliArgs', () => {
-  it('reads the release list and the output directory in either order', () => {
+  it('reads the output directory and the optional file for the commit message', () => {
+    expect(parseCliArgs(['render', '--out', '/tmp/tap'])).toEqual({ out: '/tmp/tap' })
     expect(parseCliArgs([
       'render',
-      '--releases',
-      '/tmp/r.json',
-      '--out',
-      '/tmp/tap',
-    ])).toEqual({ releases: '/tmp/r.json', out: '/tmp/tap' })
-    expect(parseCliArgs([
-      'render',
-      '--out',
-      '/tmp/tap',
-      '--releases',
-      '/tmp/r.json',
-    ])).toEqual({ releases: '/tmp/r.json', out: '/tmp/tap' })
-  })
-
-  it('reads the optional file for the commit message', () => {
-    expect(parseCliArgs([
-      'render',
-      '--releases',
-      '/tmp/r.json',
-      '--out',
-      '/tmp/tap',
       '--message',
       '/tmp/message.txt',
-    ])).toEqual({ releases: '/tmp/r.json', out: '/tmp/tap', message: '/tmp/message.txt' })
+      '--out',
+      '/tmp/tap',
+    ])).toEqual({ out: '/tmp/tap', message: '/tmp/message.txt' })
   })
 
   it('rejects a missing command, an unknown flag, a missing value, and a missing flag', () => {
     expect(() => parseCliArgs([])).toThrow('usage:')
     expect(() => parseCliArgs(['publish'])).toThrow('usage:')
-    expect(() => parseCliArgs(['render', '--tag', 'v1'])).toThrow('unknown or incomplete argument: --tag')
-    expect(() => parseCliArgs(['render', '--release', 'r.json'])).toThrow('unknown or incomplete argument: --release')
-    expect(() => parseCliArgs(['render', '--releases'])).toThrow('unknown or incomplete argument: --releases')
-    expect(() => parseCliArgs(['render', '--releases', 'r.json'])).toThrow('both --releases and --out are required')
-    expect(() => parseCliArgs(['render', '--out', 'tap'])).toThrow('both --releases and --out are required')
+    expect(() => parseCliArgs(['render', 'extra', '--out', 'tap'])).toThrow('usage:')
+    expect(() => parseCliArgs(['render', '--tag', 'v1'])).toThrow('Unknown option \'--tag\'')
+    // The script reads the release list itself, so it refuses the flag of the file that the workflow once wrote.
+    expect(() => parseCliArgs([
+      'render',
+      '--releases',
+      'r.json',
+      '--out',
+      'tap',
+    ])).toThrow('Unknown option \'--releases\'')
+    expect(() => parseCliArgs(['render', '--out'])).toThrow('Option \'--out <value>\' argument missing')
+    expect(() => parseCliArgs(['render', '--message', 'm.txt'])).toThrow('--out is required')
+  })
+
+  it('refuses a flag in the place of a value, so the next flag is not taken as a path', () => {
+    expect(() => parseCliArgs([
+      'render',
+      '--out',
+      '--message',
+      'm.txt',
+    ])).toThrow(/Option '--out(?: <value>)?' argument is ambiguous/)
   })
 })
 
-describe('the render command', () => {
-  function render(releases, extraArgs = []) {
-    const directory = scratch.create('homebrew-tap-cli')
-    const releasesFile = join(directory, 'releases.json')
-    writeFileSync(releasesFile, JSON.stringify(releases))
-    const out = join(directory, 'tap')
-    const result = spawnSync('bun', [
-      SCRIPT,
-      'render',
-      '--releases',
-      releasesFile,
-      '--out',
-      out,
-      ...extraArgs.map(arg => arg.replace('{dir}', directory)),
-    ], { encoding: 'utf8' })
-    return { directory, out, result }
+describe('renderTap', () => {
+  /** A GitHub API that answers the release list read with `releases`, and records each request. */
+  function githubApi(releases) {
+    const requests = []
+    const request = async (url, init) => {
+      requests.push({ url, authorization: init.headers.Authorization })
+      return new Response(JSON.stringify(releases), { status: 200 })
+    }
+    return { request, requests }
+  }
+  const quiet = {
+    log: () => {},
   }
 
-  it('writes the tap files of a release list into the output directory, and the commit message into its file', () => {
-    const { directory, out, result } = render([PRERELEASE], ['--message', '{dir}/message.txt'])
-    expect(result.status).toBe(0)
+  /** Render `releases` into a new directory, with the commit message in the same directory. */
+  function render(releases, options = {}) {
+    const directory = scratch.create('homebrew-tap-render')
+    const out = join(directory, 'tap')
+    const api = githubApi(releases)
+    const rendering = renderTap({
+      out,
+      message: join(directory, 'message.txt'),
+      token: 'gh-token',
+      request: api.request,
+      log: quiet,
+      ...options,
+    })
+    return { directory, out, api, rendering }
+  }
+
+  it('reads the release list with the token, writes the tap files, and writes the commit message into its file', async () => {
+    const directory = scratch.create('homebrew-tap-render')
+    const out = join(directory, 'tap')
+    const api = githubApi([PRERELEASE])
+    await renderTap({
+      out,
+      message: join(directory, 'message.txt'),
+      token: 'gh-token',
+      request: api.request,
+      log: quiet,
+    })
+    expect(api.requests).toEqual([
+      { url: 'https://api.github.com/repos/leapmux/leapmux/releases?per_page=100', authorization: 'Bearer gh-token' },
+    ])
     expect(readFileSync(join(out, 'Casks/leapmux-desktop@prerelease.rb'), 'utf8')).toBe(renderDesktopCask(describeRelease(PRERELEASE)))
     expect(readFileSync(join(out, 'Casks/leapmux@prerelease.rb'), 'utf8')).toBe(renderCliCask(describeRelease(PRERELEASE)))
     expect(readFileSync(join(out, 'README.md'), 'utf8')).toBe(renderReadme())
@@ -421,28 +448,26 @@ describe('the render command', () => {
     expect(existsSync(join(out, 'Casks/leapmux-desktop.rb'))).toBe(false)
   })
 
-  it('keeps a file of the tap that the release list does not render', () => {
-    const { directory, out } = render([STABLE])
-    const releasesFile = join(directory, 'releases.json')
-    writeFileSync(releasesFile, JSON.stringify([PRERELEASE]))
-    execFileSync('bun', [
-      SCRIPT,
-      'render',
-      '--releases',
-      releasesFile,
-      '--out',
+  it('keeps a file of the tap that the release list does not render', async () => {
+    const { out, rendering } = render([STABLE])
+    await rendering
+    await renderTap({
       out,
-    ], { encoding: 'utf8' })
+      token: 'gh-token',
+      request: githubApi([PRERELEASE]).request,
+      log: quiet,
+    })
     expect(readFileSync(join(out, 'Casks/leapmux-desktop.rb'), 'utf8')).toBe(renderDesktopCask(describeRelease(STABLE)))
     expect(readFileSync(join(out, 'Casks/leapmux-desktop@prerelease.rb'), 'utf8')).toBe(renderDesktopCask(describeRelease(PRERELEASE)))
   })
 
-  it('fails and writes nothing for an incomplete release, for an empty list, and for a file that holds no list', () => {
-    for (const [releases, message] of [
+  it('fails and writes nothing for an incomplete release, an empty list, a response that holds no list, and no token', async () => {
+    for (const [releases, options, message] of [
       [
         [
           { ...PRERELEASE, assets: [] },
         ],
+        {},
         'lacks the assets',
       ],
       [
@@ -450,17 +475,40 @@ describe('the render command', () => {
           STABLE,
           { ...PRERELEASE, assets: [] },
         ],
+        {},
         'lacks the assets',
       ],
-      [[], 'has no release in any channel'],
-      [PRERELEASE, 'does not hold a release list'],
+      [[], {}, 'has no release in any channel'],
+      [PRERELEASE, {}, 'The release list is not an array.'],
+      [
+        [PRERELEASE],
+        { token: undefined },
+        'A GitHub token is required.',
+      ],
     ]) {
-      const { directory, out, result } = render(releases, ['--message', '{dir}/message.txt'])
-      expect(result.status, message).not.toBe(0)
-      expect(result.stderr, message).toContain(message)
+      const { directory, out, api, rendering } = render(releases, options)
+      await expect(rendering, message).rejects.toThrow(message)
       expect(existsSync(out), message).toBe(false)
       expect(existsSync(join(directory, 'message.txt')), message).toBe(false)
+      if (options.token === undefined && 'token' in options)
+        expect(api.requests, 'a read without a token never reaches GitHub').toEqual([])
     }
+  })
+})
+
+describe('the render command', () => {
+  it('fails before any read when the environment holds no token', () => {
+    const directory = scratch.create('homebrew-tap-cli')
+    const { GH_TOKEN: _gh, GITHUB_TOKEN: _github, ...environment } = process.env
+    const result = spawnSync('bun', [
+      SCRIPT,
+      'render',
+      '--out',
+      join(directory, 'tap'),
+    ], { encoding: 'utf8', env: environment })
+    expect(result.status).not.toBe(0)
+    expect(result.stderr).toContain('A GitHub token is required.')
+    expect(existsSync(join(directory, 'tap'))).toBe(false)
   })
 })
 
@@ -475,10 +523,13 @@ describe('the workflow that updates the tap', () => {
     const tap = step('Check out the tap')
     expect(tap.with.repository).toBe(HOMEBREW_TAP_REPOSITORY)
     expect(tap.with.path).toBe('tap')
-    expect(step('Read the releases').run).toContain('releases?per_page=100')
-    const render = step('Render the tap').run
-    expect(render).toContain('scripts/homebrew-tap.mjs render --releases ')
-    expect(render).toContain(' --out tap ')
+    // The script reads the releases itself, with the token of the job, through the reader of the site manifest.
+    expect(step('Read the releases')).toBeUndefined()
+    const render = step('Render the tap')
+    expect(render.env).toEqual({
+      GH_TOKEN: expression('github.token'),
+    })
+    expect(render.run).toContain('scripts/homebrew-tap.mjs render --out tap ')
     // The job never passes one tag, so a run that starts late cannot move the tap back.
     expect(JSON.stringify(workflow)).not.toContain('releases/tags/')
     expect(workflow.on.workflow_call?.inputs).toBeUndefined()
@@ -489,7 +540,8 @@ describe('the workflow that updates the tap', () => {
     expect(workflow.permissions).toEqual({ contents: 'read' })
     const checkouts = job.steps.filter(candidate => candidate.uses?.startsWith('actions/checkout@'))
     expect(checkouts).toHaveLength(2)
-    expect(checkouts[0].with).toEqual({ 'persist-credentials': false })
+    // The newest main branch, whichever run calls the workflow, so that a late caller renders with the newest script.
+    expect(checkouts[0].with).toEqual({ 'ref': 'refs/heads/main', 'persist-credentials': false })
     expect(checkouts[1]).toBe(step('Check out the tap'))
     const uses = JSON.stringify(workflow).match(/secrets\.[A-Z_]+/g)
     expect(uses).toEqual(['secrets.HOMEBREW_TAP_DEPLOY_KEY'])
@@ -500,11 +552,30 @@ describe('the workflow that updates the tap', () => {
     expect(names.indexOf('Check the Ruby syntax')).toBeGreaterThan(names.indexOf('Render the tap'))
     expect(names.indexOf('Commit and push')).toBeGreaterThan(names.indexOf('Check the Ruby syntax'))
     expect(step('Check the Ruby syntax').run).toContain('for file in tap/Casks/*.rb; do')
-    expect(job.concurrency).toEqual({ 'group': 'update-homebrew-tap', 'cancel-in-progress': false })
+    expect(job.concurrency).toEqual({ 'group': 'update-homebrew-tap', 'cancel-in-progress': false, 'queue': 'max' })
     const push = step('Commit and push')
     expect(push['working-directory']).toBe('tap')
     // An update that changes nothing must not fail the release that called it.
     expect(push.run).toContain('git diff --cached --quiet')
+  })
+
+  // A cancelled run cancels its tap and its site too. A prune before them could delete the
+  // pre-release that the published tap and site still offer.
+  it('prunes the old pre-releases only after the tap and the site moved to the new one', () => {
+    const jobs = readYaml('.github/workflows/ci.yaml').jobs
+    const prune = jobs['prune-prereleases']
+    expect(prune.needs).toEqual(['homebrew-tap', 'publish-site'])
+    expect(prune.if).toBe(jobs.prerelease.if)
+    expect(prune.permissions).toEqual({ contents: 'write' })
+    const [step] = prune.steps
+    expect(prune.steps).toHaveLength(1)
+    expect(step.run).toContain('gh release delete')
+    // The job checks out nothing, so `gh` reads the repository from GH_REPO.
+    expect(step.env).toEqual({
+      GH_TOKEN: expression('secrets.GITHUB_TOKEN'),
+      GH_REPO: expression('github.repository'),
+    })
+    expect(JSON.stringify(jobs.prerelease)).not.toContain('gh release delete')
   })
 
   it.each([

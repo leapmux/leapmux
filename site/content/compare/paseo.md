@@ -6,7 +6,7 @@ weight: 6
 
 Paseo is an open-source development environment for coding agents. A daemon runs on the machine that holds your code, and a desktop app, a web app, phone apps, and a CLI connect to it. Of the tools on these pages, Paseo is the closest to LeapMux: both keep the agents on machines that you choose, and both offer a relay that carries end-to-end encrypted traffic.
 
-The statements about Paseo on this page describe what its site, its documentation, and its repositories said on November 29, 2026.
+The statements about Paseo on this page describe what its site, its documentation, and its repositories said on {{< compare-checked >}}.
 
 ## The main difference
 

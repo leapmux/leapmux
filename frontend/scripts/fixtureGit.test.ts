@@ -1,5 +1,5 @@
-import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync, spawnSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
@@ -89,7 +89,7 @@ describe('fixtureGit', () => {
     expect(git(first, 'rev-parse', 'HEAD')).toBe(git(second, 'rev-parse', 'HEAD'))
   })
 
-  it('needs its own setting, because the global configuration of the test signs a plain commit', () => {
+  it('fails a plain commit, because the global configuration of the test signs every commit', () => {
     // Without this check, the tests above would also pass on a machine that signs nothing.
     const directory = newRepository()
     writeFileSync(join(directory, 'README.md'), '# payments-api\n')
@@ -119,11 +119,71 @@ describe('fixtureGit', () => {
     expect(git(directory, 'cat-file', '-p', 'HEAD')).toContain('encoding ISO-8859-1')
   })
 
+  it('gives the same hash although a global hook rewrites the message of each commit', () => {
+    // A hook that appends a random trailer, as a Gerrit Change-Id hook does.
+    const hooks = scratchDirectory('fixture-git-hooks-')
+    writeFileSync(join(hooks, 'commit-msg'), '#!/bin/sh\necho "Change-Id: I$(od -An -N8 -tx1 /dev/urandom | tr -d \' \\n\')" >> "$1"\n', { mode: 0o755 })
+    const config = join(scratchDirectory('fixture-git-home-'), 'gitconfig')
+    writeFileSync(config, `[core]\n\thooksPath = ${hooks}\n`)
+    vi.stubEnv('GIT_CONFIG_GLOBAL', config)
+    expect(commitScaffold(newRepository())).toBe(commitScaffold(newRepository()))
+  })
+
+  /** Whether this git runs a hook that the configuration states (`hook.<name>.command`, git 2.54 and later). */
+  const runsConfiguredHooks = (() => {
+    const result = spawnSync('git', [
+      '-c',
+      'hook.probe.command=true',
+      '-c',
+      'hook.probe.event=commit-msg',
+      'hook',
+      'list',
+      'commit-msg',
+    ], { encoding: 'utf8' })
+    return result.status === 0 && result.stdout.includes('probe')
+  })()
+
+  it.skipIf(!runsConfiguredHooks)('gives the same hash although the global configuration states a hook that rewrites the message', () => {
+    // A hook of the configuration, which core.hooksPath does not turn off.
+    const script = join(scratchDirectory('fixture-git-hooks-'), 'change-id')
+    writeFileSync(script, '#!/bin/sh\necho "Change-Id: I$(od -An -N8 -tx1 /dev/urandom | tr -d \' \\n\')" >> "$1"\n', { mode: 0o755 })
+    const config = join(scratchDirectory('fixture-git-home-'), 'gitconfig')
+    writeFileSync(config, `[hook "change-id"]\n\tcommand = ${script}\n\tevent = commit-msg\n`)
+    vi.stubEnv('GIT_CONFIG_GLOBAL', config)
+    expect(commitScaffold(newRepository())).toBe(commitScaffold(newRepository()))
+  })
+
+  it('commits a file that the default ignore file of the developer lists', () => {
+    // Git reads $XDG_CONFIG_HOME/git/ignore with no configuration at all.
+    const xdg = scratchDirectory('fixture-git-xdg-')
+    mkdirSync(join(xdg, 'git'))
+    writeFileSync(join(xdg, 'git', 'ignore'), 'README.md\n')
+    vi.stubEnv('XDG_CONFIG_HOME', xdg)
+    const directory = newRepository()
+    commitScaffold(directory)
+    expect(git(directory, 'ls-files')).toBe('README.md')
+  })
+
+  it('commits in its own directory although the environment points git at another repository', () => {
+    // Git exports these variables to a hook, so a generator that a hook starts inherits them.
+    const outer = newRepository()
+    const inner = newRepository()
+    writeFileSync(join(inner, 'README.md'), '# payments-api\n')
+    vi.stubEnv('GIT_DIR', join(outer, '.git'))
+    vi.stubEnv('GIT_WORK_TREE', outer)
+    vi.stubEnv('GIT_INDEX_FILE', join(outer, '.git', 'index'))
+    fixtureGit(inner, 'add', '.')
+    fixtureGit(inner, 'commit', '--quiet', '-m', 'chore: scaffold payments-api module and docs')
+    vi.unstubAllEnvs()
+    expect(git(inner, 'log', '--format=%s')).toBe('chore: scaffold payments-api module and docs')
+    expect(() => git(outer, 'rev-parse', '--verify', '--quiet', 'HEAD'), 'the outer repository has no commit').toThrow(/Command failed: git rev-parse --verify --quiet HEAD/)
+  })
+
   it('fails for a git command that fails, so the generator stops', () => {
     const directory = newRepository()
     // Node states the failed command line in the error, in every locale, so the assertion also
     // sees that the command ran with signing turned off.
     expect(() => fixtureGit(directory, 'checkout', 'no-such-branch'))
-      .toThrow(/Command failed: git -c commit\.gpgsign=false checkout no-such-branch/)
+      .toThrow(/Command failed: git -c commit\.gpgsign=false -c core\.hooksPath=\S+ -c core\.excludesFile=\S+ -c core\.attributesFile=\S+ checkout no-such-branch/)
   })
 })

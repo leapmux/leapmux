@@ -20,7 +20,8 @@
 {{- if gt (len $entries) 0 -}}
 {{- $headingID := printf "lm-changelog-strip-heading-%v" (.id | default 0) -}}
 {{- $changelogURL := "changelog/" | relURL -}}
-{{- $seenDates := dict -}}
+{{- /* The strip shows the first milestones of the file, so their anchors are the first ones too. */ -}}
+{{- $anchors := partialCached "changelog-anchors.html" "anchors" -}}
 <section class="lm-changelog-strip" aria-labelledby="{{ $headingID }}">
   <div class="lm-changelog-strip-header">
     <div>
@@ -29,14 +30,12 @@
     </div>
     <div class="lm-changelog-strip-links">
       <a class="lm-link" href="{{ $changelogURL }}">View full changelog &rarr;</a>
-      <a class="lm-link" href="https://github.com/leapmux/leapmux/releases">GitHub Releases</a>
+      <a class="lm-link" href="{{ site.Params.links.releases }}">GitHub Releases</a>
     </div>
   </div>
   <div class="lm-changelog-strip-grid">
-    {{- range $entries -}}
-    {{- $seen := add (index $seenDates .date | default 0) 1 -}}
-    {{- $seenDates = merge $seenDates (dict .date $seen) -}}
-    {{- $anchor := cond (eq $seen 1) (printf "release-%s" .date) (printf "release-%s-%d" .date $seen) -}}
+    {{- range $index, $entry := $entries -}}
+    {{- $anchor := index $anchors $index -}}
     <article class="lm-changelog-card">
       <time class="lm-changelog-date" datetime="{{ .date }}">{{ .label | default .date }}</time>
       <h3 class="lm-changelog-card-title">

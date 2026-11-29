@@ -55,7 +55,7 @@ leapmux skill uninstall leapmux-council
 
 {{< tab name="Preferences (Auto-Sync)" >}}
 
-{{< screenshot src="preferences-agent-skills" alt="LeapMux Preferences Chat and Composer Agent skills panel showing Worker selector, auto-sync switch, target directories, and curated LeapMux skills" caption="Manage Agent Skills per connected Worker and target directory under Preferences → Chat & Composer → Agent skills." width="1280" height="856" >}}
+{{< screenshot src="preferences-agent-skills" alt="LeapMux Preferences Chat and Composer Agent skills panel showing Worker selector, auto-sync switch, target directories, and curated LeapMux skills" caption="Manage Agent Skills per connected Worker and target directory under Preferences → Chat & Composer → Agent skills." >}}
 
 Open **Preferences → Chat & Composer → Agent skills**:
 

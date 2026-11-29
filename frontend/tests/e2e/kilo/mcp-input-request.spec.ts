@@ -9,5 +9,5 @@ kiloTest('returns the actual native MCP elicitation refusal without opening a fo
     leapmuxServer,
     workspaceId: authenticatedEmptyWorkspace.workspaceId,
   })
-  await exerciseOpencodeMcpInputLimit(context, { binaryName: 'kilo', configurationVariable: 'KILO_CONFIG_CONTENT' })
+  await exerciseOpencodeMcpInputLimit(context, { configurationVariable: 'KILO_CONFIG_CONTENT' })
 })

@@ -39,9 +39,12 @@ outputFormats:
     isPlainText: true
     notAlternative: false
   # /releases/stable.txt and /releases/prerelease.txt: the newest release of a
-  # channel as one line for each asset. static/install.sh reads them, because a
-  # shell script cannot parse JSON without another tool. layouts/release-*.txt
-  # render them from data/release.json.
+  # channel as one line for each asset. /releases/default.txt holds the index of
+  # the channel that the site offers by default (default_channel), so that
+  # static/install.sh reads one file and never states that rule itself. The
+  # installer reads these files, because a shell script cannot parse JSON
+  # without another tool. layouts/release-*.txt render them from
+  # data/release.json.
   #
   # The template of a plain-text output of the home page cannot have a name
   # with the `home.` prefix. Hugo then uses that template for every plain-text
@@ -56,6 +59,12 @@ outputFormats:
     mediaType: text/plain
     path: releases
     baseName: prerelease
+    isPlainText: true
+    notAlternative: true
+  release-default:
+    mediaType: text/plain
+    path: releases
+    baseName: default
     isPlainText: true
     notAlternative: true
   # /.well-known/security.txt (RFC 9116). A template renders it, because the
@@ -78,7 +87,7 @@ outputFormats:
     notAlternative: true
 
 outputs:
-  home: [HTML, RSS, llms, llms-small, llms-full, release-stable, release-prerelease, security-txt]
+  home: [HTML, RSS, llms, llms-small, llms-full, release-stable, release-prerelease, release-default, security-txt]
   section: [HTML, RSS, markdown]
   page: [HTML, markdown]
 

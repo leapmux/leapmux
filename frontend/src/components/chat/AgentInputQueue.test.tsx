@@ -1,5 +1,4 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { QueuedInputArrival } from '~/stores/agentInputQueue.store'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -7,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   AgentInputKind,
   AgentInputProcessRecoverySchema,
+  AgentInputQueuePauseReason,
   AgentInputQueueSnapshotSchema,
   AgentInputState,
   AgentMessageSenderSchema,
@@ -14,6 +14,7 @@ import {
   QueuedAgentInputSchema,
   QueueHeadDispatch,
 } from '~/generated/proto/leapmux/v1/agent_pb'
+import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { flush } from '~/test-support/async'
 import { pointerEvent } from '~/test-support/pointer'
 import { AgentInputQueue } from './AgentInputQueue'
@@ -955,24 +956,18 @@ describe('AgentInputQueue held-back rows', () => {
     vi.useRealTimers()
   })
 
-  /** The arrival of an input that the agent could take at once, now, unless the overrides state otherwise. */
-  const arrivalNow = (overrides: Partial<QueuedInputArrival> = {}): QueuedInputArrival => ({
-    at: performance.now(),
-    turnActive: false,
-    queuePaused: false,
-    states: [AgentInputState.QUEUED],
-    ...overrides,
-  })
+  /** The reveal time of a row that the queue store holds back from now for `delayMs`. */
+  const revealIn = (delayMs = IMMEDIATE_INPUT_REVEAL_DELAY_MS) => performance.now() + delayMs
 
-  /** Render a queue whose arrivals the test sets. `push` delivers a snapshot, as an `inputQueueChanged` event does. */
-  function renderWithArrivals(items: ReturnType<typeof item>[], arrivals: Map<string, QueuedInputArrival>) {
+  /** Render a queue whose reveal times the test sets. `push` delivers a snapshot, as an `inputQueueChanged` event does. */
+  function renderWithRevealTimes(items: ReturnType<typeof item>[], revealTimes: Map<string, number>) {
     const [snapshot, setSnapshot] = createSignal(snapshotOf(items))
     const rendered = render(() => (
       <AgentInputQueue
         snapshot={snapshot()}
         clientId="client-a"
         queueHeadDispatch={QueueHeadDispatch.NONE}
-        arrivalOf={inputId => arrivals.get(inputId)}
+        revealTimeOf={inputId => revealTimes.get(inputId)}
         onEdit={vi.fn()}
         onCancelEdit={vi.fn()}
         onDelete={vi.fn()}
@@ -988,13 +983,13 @@ describe('AgentInputQueue held-back rows', () => {
     }
   }
 
-  it('opens no panel for the row of an input that the agent can take at once, until the delay ends', () => {
-    renderWithArrivals([
+  it('opens no panel for a held-back row until its reveal time', () => {
+    renderWithRevealTimes([
       item('sent'),
     ], new Map([
       [
         'sent',
-        arrivalNow(),
+        revealIn(),
       ],
     ]))
     expect(screen.queryByTestId('agent-input-queue')).toBeNull()
@@ -1006,48 +1001,37 @@ describe('AgentInputQueue held-back rows', () => {
     expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
   })
 
-  it('keeps hiding the row while it turns DISPATCHING, and never shows it when it leaves before the delay', () => {
-    const arrivals = new Map([
+  it('never shows a held-back row that leaves the queue before its reveal time', () => {
+    const queue = renderWithRevealTimes([
+      item('sent'),
+    ], new Map([
       [
         'sent',
-        arrivalNow(),
+        revealIn(),
       ],
-    ])
-    const queue = renderWithArrivals([
-      item('sent'),
-    ], arrivals)
+    ]))
     vi.advanceTimersByTime(20)
-    arrivals.set('sent', {
-      ...arrivals.get('sent')!,
-      states: [AgentInputState.QUEUED, AgentInputState.DISPATCHING],
-    })
     queue.push([
       item('sent', { state: AgentInputState.DISPATCHING }),
     ])
     expect(screen.queryByTestId('agent-input-queue')).toBeNull()
 
     vi.advanceTimersByTime(30)
-    arrivals.delete('sent')
     queue.push([])
     vi.advanceTimersByTime(IMMEDIATE_INPUT_REVEAL_DELAY_MS)
     expect(screen.queryByTestId('agent-input-queue')).toBeNull()
   })
 
-  it('shows a slow delivery when the delay ends, in the state that it reached', () => {
-    const arrivals = new Map([
+  it('shows a slow delivery at its reveal time, in the state that it reached', () => {
+    const queue = renderWithRevealTimes([
+      item('slow'),
+    ], new Map([
       [
         'slow',
-        arrivalNow(),
+        revealIn(),
       ],
-    ])
-    const queue = renderWithArrivals([
-      item('slow'),
-    ], arrivals)
+    ]))
     vi.advanceTimersByTime(40)
-    arrivals.set('slow', {
-      ...arrivals.get('slow')!,
-      states: [AgentInputState.QUEUED, AgentInputState.DISPATCHING],
-    })
     queue.push([
       item('slow', { state: AgentInputState.DISPATCHING }),
     ])
@@ -1056,18 +1040,14 @@ describe('AgentInputQueue held-back rows', () => {
     expect(within(screen.getByTestId('queued-input-slow')).getByText(/Dispatching/)).toBeInTheDocument()
   })
 
-  it('shows at once a row that waits, beside a new row that it holds back', () => {
-    renderWithArrivals([
+  it('shows at once a row with no reveal time, beside a row that it holds back', () => {
+    renderWithRevealTimes([
       item('waiting'),
-      item('sent'),
+      item('sent', { reorderSegment: 2 }),
     ], new Map([
       [
-        'waiting',
-        arrivalNow({ turnActive: true }),
-      ],
-      [
         'sent',
-        arrivalNow(),
+        revealIn(),
       ],
     ]))
     expect(screen.getByTestId('queued-input-waiting')).toBeInTheDocument()
@@ -1077,55 +1057,21 @@ describe('AgentInputQueue held-back rows', () => {
     expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
   })
 
-  it('shows at once a row that has no known arrival', () => {
-    renderWithArrivals([
-      item('known'),
-    ], new Map())
-    expect(screen.getByTestId('queued-input-known')).toBeInTheDocument()
-  })
-
-  it('shows a held-back row at once when it fails, and keeps it after a retry', () => {
-    const arrivals = new Map([
-      [
-        'sent',
-        arrivalNow(),
-      ],
-    ])
-    const queue = renderWithArrivals([
-      item('sent'),
-    ], arrivals)
-    vi.advanceTimersByTime(30)
-    arrivals.set('sent', {
-      ...arrivals.get('sent')!,
-      states: [AgentInputState.QUEUED, AgentInputState.FAILED],
-    })
-    queue.push([
-      item('sent', { state: AgentInputState.FAILED }),
-    ])
-    expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
-
-    // A retry queues the input again. The arrival keeps the failure that a reader saw.
-    queue.push([
-      item('sent'),
-    ])
-    expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
-  })
-
   it('reveals two held-back rows each at its own time', () => {
-    const arrivals = new Map([
+    const revealTimes = new Map([
       [
         'first',
-        arrivalNow(),
+        revealIn(),
       ],
     ])
-    const queue = renderWithArrivals([
+    const queue = renderWithRevealTimes([
       item('first'),
-    ], arrivals)
+    ], revealTimes)
     vi.advanceTimersByTime(200)
-    arrivals.set('second', arrivalNow())
+    revealTimes.set('second', revealIn())
     queue.push([
       item('first'),
-      item('second'),
+      item('second', { reorderSegment: 2 }),
     ])
 
     vi.advanceTimersByTime(IMMEDIATE_INPUT_REVEAL_DELAY_MS - 200)
@@ -1137,16 +1083,266 @@ describe('AgentInputQueue held-back rows', () => {
   })
 
   it('leaves no timer behind when it unmounts with a row held back', () => {
-    const queue = renderWithArrivals([
+    const queue = renderWithRevealTimes([
       item('sent'),
     ], new Map([
       [
         'sent',
-        arrivalNow(),
+        revealIn(),
       ],
     ]))
     expect(vi.getTimerCount()).toBe(1)
     queue.unmount()
     expect(vi.getTimerCount()).toBe(0)
+  })
+})
+
+describe('AgentInputQueue with the queue store', () => {
+  const AGENT = 'agent-1'
+  const FUTURE = '2099-01-01T00:00:00Z'
+
+  beforeEach(() => {
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout', 'performance'],
+    })
+  })
+  afterEach(() => {
+    vi.useRealTimers()
+  })
+
+  /**
+   * Render the panel of one agent from a real queue store. `apply` delivers the next snapshot, as the
+   * Worker does: the watch of the agent replays the queue first, and every change sends a new snapshot.
+   */
+  function renderFromStore(queueHeadDispatch = QueueHeadDispatch.NONE) {
+    const store = createAgentInputQueueStore()
+    const handlers = {
+      onRecover: vi.fn(),
+    }
+    let revision = 0n
+    render(() => (
+      <AgentInputQueue
+        {...(store.get(AGENT) !== undefined
+          ? {
+              snapshot: store.get(AGENT)!,
+            }
+          : {})}
+        clientId="client-a"
+        queueHeadDispatch={queueHeadDispatch}
+        revealTimeOf={inputId => store.revealTime(AGENT, inputId)}
+        onEdit={vi.fn()}
+        onCancelEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+        onRetry={vi.fn()}
+        onSteer={vi.fn()}
+        onPreempt={vi.fn()}
+        {...handlers}
+      />
+    ))
+    return {
+      ...handlers,
+      apply: (items: ReturnType<typeof item>[], fields: MessageInitShape<typeof AgentInputQueueSnapshotSchema> = {}) => {
+        revision += 1n
+        store.apply(AGENT, create(AgentInputQueueSnapshotSchema, { ...fields, revision, items }))
+      },
+    }
+  }
+
+  it('shows at once the rows of the first snapshot, which replays a queue that waited before the page loaded', () => {
+    const queue = renderFromStore()
+    queue.apply([
+      item('waited'),
+    ])
+    expect(screen.getByTestId('queued-input-waited')).toBeInTheDocument()
+  })
+
+  it('holds back the row of a message that an idle agent takes at once', () => {
+    const queue = renderFromStore()
+    queue.apply([])
+    queue.apply([
+      item('sent', { dispatchesNow: true }),
+    ])
+    expect(screen.queryByTestId('agent-input-queue')).toBeNull()
+    vi.advanceTimersByTime(IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+    expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
+  })
+
+  // The Worker steers the answer into the turn that asked the question by itself. Its row would show
+  // and leave the queue again within milliseconds, and a Steer from the row would race the Worker.
+  it('holds back a question answer that the Worker steers into the running turn, and offers no Steer on it', () => {
+    const queue = renderFromStore(QueueHeadDispatch.STEER)
+    const turn = { activeTurn: true, activeTurnSteerable: true }
+    queue.apply([], turn)
+    queue.apply([
+      item('answer', { kind: AgentInputKind.QUESTION_ANSWER, canSteer: true, dispatchesNow: true }),
+    ], turn)
+    expect(screen.queryByTestId('agent-input-queue')).toBeNull()
+    vi.advanceTimersByTime(IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+    expect(within(screen.getByTestId('queued-input-answer')).queryByRole('button', { name: 'Steer' })).toBeNull()
+  })
+
+  it('shows at once a row that the Worker offers to steer, as it does for an agent that runs background work', () => {
+    const queue = renderFromStore(QueueHeadDispatch.STEER)
+    queue.apply([])
+    queue.apply([
+      item('sent', { canSteer: true }),
+    ])
+    expect(within(screen.getByTestId('queued-input-sent')).getByRole('button', { name: 'Steer' })).toBeInTheDocument()
+  })
+
+  it('shows at once a row that the Worker offers to preempt', () => {
+    const queue = renderFromStore(QueueHeadDispatch.PREEMPT)
+    queue.apply([])
+    queue.apply([
+      item('sent', { canPreempt: true }),
+    ])
+    expect(within(screen.getByTestId('queued-input-sent')).getByRole('button', { name: 'Preempt' })).toBeInTheDocument()
+  })
+
+  it('shows at once a second input that arrives in the reorder segment of a waiting one, and the waiting one too', () => {
+    const queue = renderFromStore()
+    queue.apply([])
+    queue.apply([
+      item('first', { dispatchesNow: true }),
+    ])
+    queue.apply([
+      item('first', { dispatchesNow: true }),
+      item('second'),
+    ])
+    expect(screen.getByTestId('queued-input-first')).toBeInTheDocument()
+    expect(screen.getByTestId('queued-input-second')).toBeInTheDocument()
+    expect(within(screen.getByTestId('queued-input-first')).getByRole('button', { name: 'Move Down' })).toBeEnabled()
+  })
+
+  it('shows a held-back row at once when a turn starts while the row still waits', () => {
+    const queue = renderFromStore()
+    queue.apply([])
+    queue.apply([
+      item('sent', { dispatchesNow: true }),
+    ])
+    queue.apply([
+      item('sent'),
+    ], { activeTurn: true })
+    expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
+  })
+
+  it('keeps hiding the row when its own dispatch starts the turn', () => {
+    const queue = renderFromStore()
+    queue.apply([])
+    queue.apply([
+      item('sent', { dispatchesNow: true }),
+    ])
+    queue.apply([
+      item('sent', { state: AgentInputState.DISPATCHING }),
+    ], { activeTurn: true })
+    expect(screen.queryByTestId('agent-input-queue')).toBeNull()
+    queue.apply([], { activeTurn: true })
+    vi.advanceTimersByTime(IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+    expect(screen.queryByTestId('agent-input-queue')).toBeNull()
+  })
+
+  it('shows a held-back row at once when the queue pauses', () => {
+    const queue = renderFromStore()
+    queue.apply([])
+    queue.apply([
+      item('sent', { dispatchesNow: true }),
+    ])
+    queue.apply([
+      item('sent'),
+    ], { pauseReason: AgentInputQueuePauseReason.MANUAL })
+    expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
+  })
+
+  it('shows at once a row that waits for a login recovery, and offers the recovery on that row', () => {
+    const recovery = create(AgentInputProcessRecoverySchema, {
+      outputGeneration: 1n,
+      agentSessionId: 'session-1',
+      agentProvider: AgentProvider.CODEX,
+      processInstanceId: 'process-1',
+    })
+    const queue = renderFromStore()
+    queue.apply([
+      item('later', { scheduledAt: FUTURE, reorderSegment: 2 }),
+    ], { processRecovery: recovery })
+    queue.apply([
+      item('sent'),
+      item('later', { scheduledAt: FUTURE, reorderSegment: 2 }),
+    ], { processRecovery: recovery })
+    expect(within(screen.getByTestId('queued-input-sent')).getByRole('button', { name: 'Recover login' })).toBeInTheDocument()
+    expect(within(screen.getByTestId('queued-input-later')).queryByRole('button', { name: 'Recover login' })).toBeNull()
+  })
+
+  it('keeps showing a scheduled row whose schedule an edit clears', () => {
+    const queue = renderFromStore()
+    queue.apply([])
+    queue.apply([
+      item('later', { scheduledAt: FUTURE }),
+    ])
+    expect(screen.getByTestId('queued-input-later')).toBeInTheDocument()
+    queue.apply([
+      item('later', { dispatchesNow: true }),
+    ])
+    expect(screen.getByTestId('queued-input-later')).toBeInTheDocument()
+  })
+
+  it('shows a held-back row at once when it fails, and keeps it after a retry', () => {
+    const queue = renderFromStore()
+    queue.apply([])
+    queue.apply([
+      item('sent', { dispatchesNow: true }),
+    ])
+    queue.apply([
+      item('sent', { state: AgentInputState.FAILED }),
+    ])
+    expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
+    queue.apply([
+      item('sent', { dispatchesNow: true }),
+    ])
+    expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
+  })
+})
+
+describe('AgentInputQueue reveal clock', () => {
+  afterEach(() => {
+    vi.useRealTimers()
+    vi.restoreAllMocks()
+  })
+
+  it('reveals a held-back row whose reveal time passes between two reads of the clock', () => {
+    // The clock advances by one millisecond at each read, as a busy page does between two
+    // computations that read it. Only the timers are fake, so the clock stays this mock.
+    vi.useFakeTimers({
+      toFake: ['setTimeout', 'clearTimeout'],
+    })
+    let now = 1000
+    vi.spyOn(performance, 'now').mockImplementation(() => now++)
+    const store = createAgentInputQueueStore()
+    store.apply('agent-1', create(AgentInputQueueSnapshotSchema, { revision: 1n }))
+    store.apply('agent-1', create(AgentInputQueueSnapshotSchema, {
+      revision: 2n,
+      items: [
+        item('sent', { dispatchesNow: true }),
+      ],
+    }))
+    // The next read of the clock lands one millisecond before the reveal time.
+    now = store.revealTime('agent-1', 'sent')! - 1
+    render(() => (
+      <AgentInputQueue
+        snapshot={store.get('agent-1')!}
+        clientId="client-a"
+        queueHeadDispatch={QueueHeadDispatch.NONE}
+        revealTimeOf={inputId => store.revealTime('agent-1', inputId)}
+        onEdit={vi.fn()}
+        onCancelEdit={vi.fn()}
+        onDelete={vi.fn()}
+        onMove={vi.fn()}
+        onRetry={vi.fn()}
+        onSteer={vi.fn()}
+        onPreempt={vi.fn()}
+      />
+    ))
+    vi.advanceTimersByTime(10)
+    expect(screen.getByTestId('queued-input-sent')).toBeInTheDocument()
   })
 })

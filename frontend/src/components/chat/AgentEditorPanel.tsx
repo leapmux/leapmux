@@ -7,7 +7,6 @@ import type { BeginQueueEdit } from './queueEditSession'
 import type { WorkingTreeInfo } from '~/components/common/WorkingTree'
 import type { BranchMenuActions } from '~/components/workspace/branchActions'
 import type { AgentInfo, AgentInputProcessRecovery, AgentInputQueueSnapshot, QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { QueuedInputArrival } from '~/stores/agentInputQueue.store'
 import type { AgentSessionInfo } from '~/stores/agentSession.store'
 import type { PromptSuggestion } from '~/stores/chatPromptSuggestion'
 import type { TurnRetryOffer } from '~/stores/chatTurnRetryOffer'
@@ -96,8 +95,8 @@ export interface AgentEditorPanelProps {
    */
   onRetryPendingSend?: (content: string, attachments: FileAttachment[], scheduledAt: string) => Promise<boolean>
   inputQueue?: AgentInputQueueSnapshot
-  /** The facts of an input's arrival in the queue (see AgentInputQueueProps.arrivalOf). */
-  inputQueueArrival?: (inputId: string) => QueuedInputArrival | undefined
+  /** When the queue panel shows the row of an input (see AgentInputQueueProps.revealTimeOf). */
+  inputQueueRevealTime?: (inputId: string) => number | undefined
   queueClientId?: string
   /**
    * The title of a tab that the browser holds, by its id. A queued message from
@@ -919,8 +918,8 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
           {...(props.inputQueue !== undefined
             ? { snapshot: props.inputQueue }
             : {})}
-          {...(props.inputQueueArrival !== undefined
-            ? { arrivalOf: props.inputQueueArrival }
+          {...(props.inputQueueRevealTime !== undefined
+            ? { revealTimeOf: props.inputQueueRevealTime }
             : {})}
           {...(() => {
             const activeEditInputId = queueEdit.activeEditingInput()?.id

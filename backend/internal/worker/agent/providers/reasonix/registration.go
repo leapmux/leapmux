@@ -19,7 +19,7 @@ var reasonixAvailableModels = []*agent.ModelInfo{
 }
 
 // reasonixLocator finds the Reasonix CLI on the user's PATH.
-var reasonixLocator = launch.Binaries("reasonix")
+var reasonixLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_REASONIX]...)
 
 // Registration states everything the worker knows about Reasonix before
 // any of its agents runs.

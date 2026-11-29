@@ -60,14 +60,14 @@ export interface ZoomOptions {
  */
 export interface RecorderOutputs {
   /** The clip at the capture size: the viewport times the scale factor. */
-  video: string
+  largeVideo: string
   /** The clip at the size of the CSS viewport. */
-  smallVideo?: string
+  smallVideo: string
   /**
    * Frame 0 as a PNG at the capture size. The page shows it before the clip plays, and the clip
    * starts and ends with the same frame, so the change from the poster to the clip is invisible.
    */
-  poster?: string
+  poster: string
 }
 
 export interface RecorderOptions {
@@ -780,7 +780,7 @@ export class SiteVideoRecorder {
 
   /**
    * Stop recording, write the concat manifest, apply the camera moves in RGB (`gbrp`), and encode
-   * the BT.709 H.264 MP4 of each requested size. Also write frame 0 as the poster, when requested.
+   * the BT.709 H.264 MP4 at both sizes. Also write frame 0 as the poster.
    */
   async finish(outputs: RecorderOutputs): Promise<void> {
     if (this.stopped)
@@ -817,26 +817,28 @@ export class SiteVideoRecorder {
         ...shared,
         width: this.expectedWidth,
         height: this.expectedHeight,
-        outPath: outputs.video,
+        outPath: outputs.largeVideo,
       },
-    ]
-    if (outputs.smallVideo) {
-      encodes.push({
+      {
         ...shared,
         width: this.viewport.width,
         height: this.viewport.height,
         outPath: outputs.smallVideo,
-      })
-    }
-    // One encode at a time: each one already uses every core.
-    for (const encode of encodes) {
+      },
+    ]
+    // Both encodes at once. Each one decodes every frame and runs its zoompan filter on one
+    // thread, so the two overlap well: on a 10-core machine, the two encodes of one clip took
+    // 14.5 s at once and 18.7 s one after the other. allSettled lets a failed encode's partner
+    // finish, so no ffmpeg process still writes after this method throws.
+    for (const encode of encodes)
       mkdirSync(dirname(encode.outPath), { recursive: true })
-      await execFileAsync('ffmpeg', buildEncodeArgs(encode))
-    }
-    if (outputs.poster) {
-      mkdirSync(dirname(outputs.poster), { recursive: true })
-      copyFileSync(firstFramePath, outputs.poster)
-    }
+    const results = await Promise.allSettled(encodes.map(encode => execFileAsync('ffmpeg', buildEncodeArgs(encode))))
+    const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+    if (failed)
+      throw failed.reason
+
+    mkdirSync(dirname(outputs.poster), { recursive: true })
+    copyFileSync(firstFramePath, outputs.poster)
   }
 
   private pushCameraTransition(nextFrame: CameraFrame, transitionMs: number): void {

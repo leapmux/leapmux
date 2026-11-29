@@ -12,8 +12,8 @@
   adds the source and starts the clip of the active theme only when the clip
   is on screen and the visitor did not ask for reduced motion.
 
-  The site generator (frontend/scripts/generate-site-screenshots.ts) writes
-  five files for each clip and theme, and this partial needs all of them:
+  The site generator (frontend/scripts/generate-site-media.ts) writes
+  three files for each clip and theme, and this partial needs all of them:
 
     static/videos/docs/<src>-<theme>.mp4       the clip at 1280x800
     static/videos/docs/<src>-<theme>-2x.mp4    the clip at 2560x1600
@@ -23,13 +23,15 @@
   pixels than the small clip holds. The poster is the first frame, so the
   change from the poster to the playing clip is invisible.
 
+  The poster is a 2x capture, as every master of doc-image.html is. So the
+  layout size of the clip is half the size of its poster, and no caller states
+  it. The partial refuses a light and a dark poster of different sizes.
+
   Params (dict):
     page:    Page context
     src:     base filename of the clip, without the theme and the extension
     alt:     optional accessible label (defaults to caption)
     caption: optional Markdown caption
-    width:   optional positive integer string (default "1280")
-    height:  optional positive integer string (default "800")
     sizes:   optional `sizes` attribute of the poster images
     class:   extra figure class (e.g. "lm-video-clip")
     role:    "clip" (standalone) or "scene" (a panel of the home page scenes)
@@ -57,16 +59,21 @@
 {{- end -}}
 {{- $caption := .caption | default "" -}}
 {{- $alt := .alt | default $caption -}}
-{{- $width := printf "%v" (.width | default "1280") -}}
-{{- $height := printf "%v" (.height | default "800") -}}
-{{- if or (not (findRE `^[1-9][0-9]*$` $width)) (not (findRE `^[1-9][0-9]*$` $height)) -}}
-  {{- errorf "theme-video: width/height must be positive integers, got %q x %q (%s)" $width $height $pos -}}
+{{- $posterLight := resources.Get (printf "images/docs/%s-light.png" $poster) -}}
+{{- $posterDark := resources.Get (printf "images/docs/%s-dark.png" $poster) -}}
+{{- if or (not $posterLight) (not $posterDark) -}}
+  {{- errorf "theme-video: missing poster static/images/docs/%s-light.png or %s-dark.png (%s)" $poster $poster $pos -}}
 {{- end -}}
+{{- if or (ne $posterLight.Width $posterDark.Width) (ne $posterLight.Height $posterDark.Height) -}}
+  {{- errorf "theme-video: the light and the dark poster of %s differ in size (%s)" $src $pos -}}
+{{- end -}}
+{{- $width := div $posterLight.Width 2 -}}
+{{- $height := div $posterLight.Height 2 -}}
 {{- $role := .role | default "clip" -}}
 {{- $extraClass := .class | default "" -}}
 {{- $eager := eq .eager true -}}
 {{- $sizes := .sizes | default "" -}}
-<figure class="doc-screenshot{{ with $extraClass }} {{ . }}{{ end }}" style="{{ printf "--lm-clip-w: %s; --lm-clip-h: %s;" $width $height | safeCSS }}">
+<figure class="doc-screenshot{{ with $extraClass }} {{ . }}{{ end }}" style="{{ printf "--lm-clip-w: %d; --lm-clip-h: %d;" $width $height | safeCSS }}">
   <div class="doc-screenshot-frame">
     {{- range $variant := slice "light" "dark" -}}
     <div class="lm-clip doc-screenshot-{{ $variant }}">
@@ -74,8 +81,6 @@
         "name" (printf "%s-%s" $poster $variant)
         "alt" ""
         "class" "lm-clip-poster"
-        "width" (int $width)
-        "height" (int $height)
         "eager" $eager
         "deferred" (eq $.deferred true)
         "variant" $variant

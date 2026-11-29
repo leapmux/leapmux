@@ -15,7 +15,7 @@ The file viewer is strictly read-only. You can inspect, quote, mention, and down
 
 ## The Files section
 
-{{< screenshot src="file-browser-diff" alt="LeapMux file browser with Changed git filter and inline syntax-highlighted unified diff viewer" caption="The right-hand Files sidebar filters modified files and opens unified or split diffs beside your agents." width="722" height="504" >}}
+{{< screenshot src="file-browser-diff" alt="LeapMux file browser with Changed git filter and inline syntax-highlighted unified diff viewer" caption="The right-hand Files sidebar filters modified files and opens unified or split diffs beside your agents." >}}
 
 The **Files** panel always tracks the **active tab**, updating automatically when you switch tabs, Workers, or directories. While a new tab is still creating a worktree, the panel displays `Starting…` until the directory exists.
 
@@ -34,7 +34,7 @@ Hidden-file visibility and sort order persist per Worker and working directory. 
 
 ### File and folder context menu
 
-{{< screenshot src="file-context-menu" alt="LeapMux file context menu in the Files sidebar showing file size, modification time, Mention in chat, Copy path, Copy relative path, and Download" caption="Open a file or folder's context menu to inspect metadata, @-mention it in chat, copy its path, or save it." width="297" height="363" >}}
+{{< screenshot src="file-context-menu" alt="LeapMux file context menu in the Files sidebar showing file size, modification time, Mention in chat, Copy path, Copy relative path, and Download" caption="Open a file or folder's context menu to inspect metadata, @-mention it in chat, copy its path, or save it." >}}
 
 Open the **`⋯`** menu on any row (or in the file viewer header) for quick actions:
 
@@ -75,7 +75,7 @@ Clicking a file opens it as a tab in the focused tile (or activates the existing
 | **Images** (`.png`, `.jpg`, `.jpeg`, `.gif`, `.bmp`, `.webp`, `.svg`, `.ico`, `.avif`) | Zoomable viewer (25%–500%, fit to view, actual size, continuous Ctrl+wheel zoom, checkerboard behind transparency) up to **5.25 MiB** (`5,505,024` bytes). SVGs also offer **Rendered / Side-by-side / Source**. |
 | **Binary or oversize** | Fallback card with **Download** / **Save** actions and an optional **Show anyway** 16-byte offset/hex/ASCII inspector (hidden for empty files). |
 
-{{< screenshot src="file-viewer-markdown" alt="LeapMux file viewer displaying README.md in side-by-side mode with rendered Markdown beside syntax-highlighted source and the Rendered, Side-by-side, and Source toggle" caption="Markdown and SVG files offer a top-right toggle between Rendered, Side-by-side, and Source views." width="714" height="491" >}}
+{{< screenshot src="file-viewer-markdown" alt="LeapMux file viewer displaying README.md in side-by-side mode with rendered Markdown beside syntax-highlighted source and the Rendered, Side-by-side, and Source toggle" caption="Markdown and SVG files offer a top-right toggle between Rendered, Side-by-side, and Source views." >}}
 
 ### Quoting selections into chat
 
@@ -83,7 +83,7 @@ Highlight any lines in a text or source view to reveal a floating toolbar with *
 
 ## Inline diffs
 
-{{< screenshot src="file-browser-split-diff" alt="LeapMux file viewer in Split diff mode displaying the HEAD, Working, Unified, Split, vs Working, and vs Staged toolbar beside the Files sidebar" caption="Switch between HEAD, Working, Unified, and Split diffs, or toggle vs Working and vs Staged when a file has both staged and unstaged edits." width="714" height="491" >}}
+{{< screenshot src="file-browser-split-diff" alt="LeapMux file viewer in Split diff mode displaying the HEAD, Working, Unified, Split, vs Working, and vs Staged toolbar beside the Files sidebar" caption="Switch between HEAD, Working, Unified, and Split diffs, or toggle vs Working and vs Staged when a file has both staged and unstaged edits." >}}
 
 When a file has git changes, the viewer toolbar offers four views: **HEAD**, **Working**, **Unified**, and **Split** (and auto-scrolls to the first change).
 

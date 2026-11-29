@@ -1,0 +1,49 @@
+// Verifies the built site in site/public against its sources. `task site` runs it after the build. Each concern
+// lives in its own module beside this one (see site/README.md, "Verification"), and this entry runs them all and
+// prints each error.
+
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import process from 'node:process'
+import { ROOT } from './built-site.mjs'
+import { readCodingAgentMatrix } from './validate-coding-agent-matrix.mjs'
+import { codingAgentMatrixDimensions, detailNoteIndex, PROVIDER_COUNT_PAGES, verifyAgentPages, verifyCodingAgentProviderCount, verifyCodingAgentSite, verifyHomePage } from './verify-site-matrix.mjs'
+import { posterPreloadErrors, verifyBuiltSiteArtifacts, verifyInternalAnchors, verifyReverseProxySamples } from './verify-site-pages.mjs'
+import { readReleaseManifest, verifyReleaseLinks } from './verify-site-releases.mjs'
+import { verifySecurityTxt } from './verify-site-security.mjs'
+import { providerIconThemeErrors, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
+
+if (import.meta.main) {
+  const { features, checklist } = readCodingAgentMatrix()
+  const publicDir = resolve(ROOT, 'site/public')
+  const html = readFileSync(resolve(publicDir, 'docs/reference/supported-agents/index.html'), 'utf8')
+  // The leak check of three page kinds reads one index: building it scans every detail note against every published text.
+  const detailNotes = detailNoteIndex(features, checklist)
+  const errors = verifyCodingAgentSite(html, features, checklist, detailNotes)
+  errors.push(...providerIconThemeErrors(html, publicDir))
+  for (const page of PROVIDER_COUNT_PAGES) {
+    const pageHTML = readFileSync(resolve(publicDir, `${page}/index.html`), 'utf8')
+    errors.push(...verifyCodingAgentProviderCount(pageHTML, checklist).map(error => `${page}: ${error}`))
+  }
+  const homeHTML = readFileSync(resolve(publicDir, 'index.html'), 'utf8')
+  errors.push(...verifyHomePage(homeHTML, features, checklist, detailNotes).map(error => `home: ${error}`))
+  errors.push(...posterPreloadErrors(homeHTML).map(error => `home: ${error}`))
+  errors.push(...verifyAgentPages(publicDir, features, checklist, detailNotes))
+  errors.push(...verifyReleaseLinks(publicDir, readReleaseManifest(ROOT)))
+  errors.push(...verifySecurityTxt(publicDir))
+  const theme = JSON.parse(readFileSync(resolve(ROOT, 'contracts/theme-default.json'), 'utf8'))
+  errors.push(...verifyThemeColors(publicDir, theme))
+  errors.push(...verifySiteGrays(publicDir, theme))
+  errors.push(...verifyBuiltSiteArtifacts(publicDir, checklist))
+  errors.push(...verifyReverseProxySamples(resolve(ROOT, 'site/content/docs/admin/reverse-proxy')))
+  errors.push(...verifyInternalAnchors(publicDir))
+  for (const error of errors)
+    console.error(error)
+  if (errors.length) {
+    process.exitCode = 1
+  }
+  else {
+    const dimensions = codingAgentMatrixDimensions(features, checklist)
+    console.log(`Verified ${dimensions.features} rendered features, ${dimensions.cells} matrix cells, ${checklist.providerGroups.flat().length} agent pages, release links, theme colors, themed provider icons, Markdown endpoints, and Pagefind index.`)
+  }
+}

@@ -10,7 +10,7 @@
       <img src="{{ "images/logo.svg" | relURL }}" width="28" height="28" alt="">
       <span>{{ site.Title }}</span>
     </a>
-    <p>{{ $footer.tagline }}</p>
+    <p>{{ partialCached "site-tagline.html" "tagline" }}</p>
   </div>
   {{- range $column := $footer.columns }}
   <nav class="lm-footer-column" aria-label="{{ $column.title }}">

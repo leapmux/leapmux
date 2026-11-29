@@ -6,11 +6,8 @@
 {{- $section := .home.comparison -}}
 {{- $fill := dict "counts" .counts "page" .page "markdown" true -}}
 <section class="lm-section lm-comparison" aria-labelledby="lm-comparison-heading">
-  <header class="lm-section-header">
-    <p class="lm-eyebrow">{{ $section.eyebrow }}</p>
-    <h2 id="lm-comparison-heading" class="lm-section-title">{{ $section.title }}</h2>
-    <p class="lm-section-body">{{ $section.note | .page.RenderString (dict "display" "inline") }}</p>
-  </header>
+  {{- $month := (time.AsTime hugo.Data.compare.checked).Format "January 2006" }}
+  {{- partial "home/section-header.html" (dict "page" .page "section" $section "id" "lm-comparison-heading" "note" (replace $section.note "{compare_month}" $month)) }}
   <div class="lm-comparison-scroll">
     <table class="lm-comparison-table">
       <thead>

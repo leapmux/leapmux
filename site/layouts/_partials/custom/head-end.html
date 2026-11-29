@@ -26,8 +26,11 @@
 {{- $hasCliCast := or $isHome (.HasShortcode "cli-cast") -}}
 {{- $hasClips := or $isHome (.HasShortcode "video-clip") -}}
 {{- $hasChangelog := or $isHome (.HasShortcode "changelog-list") (.HasShortcode "changelog-strip") -}}
-{{- $hasMatrix := or (.HasShortcode "matrix") (.HasShortcode "agent-logos") -}}
+{{- /* The home page shows an excerpt of the matrix (home/matrix-excerpt.html), with the same provider labels. */ -}}
+{{- $hasMatrix := or $isHome (.HasShortcode "matrix") (.HasShortcode "agent-logos") -}}
 {{- $offersDownload := or $isHome $isDownload $isAgent -}}
+{{- /* The home page and the download page show their copy cards through partials/copy-prompt.html. */ -}}
+{{- $hasCopyPrompt := or $isHome $isDownload (.HasShortcode "copy-prompt") -}}
 
 {{- /*
   The stylesheets of this page, as one file. Each concern has its own source
@@ -61,6 +64,44 @@
 {{- end -}}
 
 {{- /*
+  Preload the poster of the first scene of the home page, on a viewport where
+  that poster is the largest element of the first view. Both theme variants of
+  the poster are lazy in the markup, and the inline script that raises the
+  priority of the active one runs only after the stylesheets load. A preload
+  starts the fetch before them.
+
+  A throttled cold load (Lighthouse's presets, applied through Chromium, with
+  the median of 7 runs) measured it on 2026-11-30:
+  - At 1440x900, the poster is the LCP element, and the preload moves LCP
+    from 592 ms to 432 ms.
+  - At 412x823, the hero text is the LCP element. A preload for every width
+    moved LCP from 2076 ms to 2364 ms, because the poster took the bandwidth
+    of the stylesheets and the fonts.
+  The poster becomes the LCP element at a width of 1280 px, where the scene
+  stage reaches its full width (home/scene-poster-sizes.html), so the preload
+  applies from that width, and the phone keeps its LCP (2104 ms against
+  2100 ms).
+
+  The preload of each variant matches the color scheme of the system. The
+  default theme of the site follows that scheme, so the preload matches the
+  theme of most visitors. A visitor who chose the other theme fetches one
+  extra poster. The preload has no href, so a browser that reads no
+  imagesrcset fetches nothing. doc-image-sources.html and
+  home/scene-poster-sizes.html give the same files and sizes as the poster,
+  so the browser takes the preloaded file for it.
+*/ -}}
+{{- if $isHome -}}
+  {{- with $scene := index hugo.Data.home.scenes 0 -}}
+    {{- $sizes := partialCached "home/scene-poster-sizes.html" "sizes" -}}
+    {{- range $variant := slice "light" "dark" -}}
+      {{- $sources := partial "doc-image-sources.html" (dict "name" (printf "%s-poster-%s" $scene.clip $variant) "pos" "custom/head-end.html") }}
+{{- /* Go's html/template escapes an attribute whose name holds "src" as one URL, which turns the spaces of a source set into "%20". */}}
+<link rel="preload" as="image" {{ printf "imagesrcset=%q" $sources.srcset | safeHTMLAttr }} imagesizes="{{ $sizes }}" fetchpriority="high" media="(prefers-color-scheme: {{ $variant }}) and (min-width: 1280px)">
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+
+{{- /*
   Write the platform of the visitor to <html data-lm-platform>, before the
   first paint, so that the stylesheet shows the download link of that platform
   with no flash of the general link. The script is inline because a deferred
@@ -78,7 +119,7 @@
   (dict "asset" "js/cli-cast.js" "needed" $hasCliCast)
   (dict "asset" "js/download.js" "needed" $offersDownload)
   (dict "asset" "js/table-filter.js" "needed" (.HasShortcode "table-filter"))
-  (dict "asset" "js/copy-prompt.js" "needed" (or $isHome (.HasShortcode "copy-prompt")))
+  (dict "asset" "js/copy-prompt.js" "needed" $hasCopyPrompt)
 -}}
 {{- range $widgetScripts -}}
   {{- if .needed -}}

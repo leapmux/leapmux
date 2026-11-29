@@ -9,8 +9,9 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
 
-// copilotBinaryName is the CLI this provider launches.
-const copilotBinaryName = "copilot"
+// copilotBinaryName is the CLI this provider launches: the preferred name of
+// contracts/providers.json.
+var copilotBinaryName = contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT][0]
 
 const copilotOptionSessionMode = contracts.CopilotOptionSessionMode
 
@@ -64,7 +65,7 @@ func copilotFleetGroup(current string) *leapmuxv1.AvailableOptionGroup {
 }
 
 // copilotLocator finds the Copilot CLI on the user's PATH.
-var copilotLocator = launch.Binaries(copilotBinaryName)
+var copilotLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT]...)
 
 // Registration states everything the worker knows about GitHub Copilot
 // before any of its agents runs.

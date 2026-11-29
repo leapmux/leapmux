@@ -86,7 +86,7 @@ var codexStaticOptionGroups = []*leapmuxv1.AvailableOptionGroup{
 // codexLocator finds the Codex CLI on the user's PATH, the preferred name first.
 // contracts/codex-protocol.json lists the names and states why each one exists.
 // The E2E suite reads the same list to decide whether the worker can start Codex.
-var codexLocator = launch.Binaries(contracts.CodexExecutableKeys...)
+var codexLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX]...)
 
 // Registration states everything the worker knows about Codex before any of
 // its agents runs.

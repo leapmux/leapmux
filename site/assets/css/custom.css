@@ -53,20 +53,22 @@
   --hx-color-dark: var(--lm-theme-dark-background);
 
   /* ---- Warm neutral scale (replaces Hextra's cool zinc) ------------------
-     A step that has the role of a token of the app takes that token. The app
-     has no token between its muted text and its text, and none between its
-     dark page and its dark surfaces, so steps 200, 600, 700, and 800 are
-     values of the site that lie between their neighbors. The scale gives the
-     text, the borders, the muted UI, the sidebar, and the code surfaces. */
+     A step that has the role of a token of the app takes that token. Steps
+     200, 600, 700, and 800 have no token of the app: theme-tokens.css mixes
+     each one from two light tokens, as --lm-site-gray-<step>. Hextra uses
+     each of them in both modes: step 200 for a light border and for dark
+     text, and steps 600 to 800 for light text and for dark surfaces and
+     borders. The scale gives the text, the borders, the muted UI, the
+     sidebar, and the code surfaces. */
   --hx-color-gray-50: var(--lm-theme-light-card);
   --hx-color-gray-100: var(--lm-theme-light-faint);
-  --hx-color-gray-200: #e6e2db;
+  --hx-color-gray-200: var(--lm-site-gray-200);
   --hx-color-gray-300: var(--lm-theme-light-input);
   --hx-color-gray-400: var(--lm-theme-light-faint-foreground);
   --hx-color-gray-500: var(--lm-theme-light-muted-foreground);
-  --hx-color-gray-600: #5f5b55;
-  --hx-color-gray-700: #47433e;
-  --hx-color-gray-800: #312e2a;
+  --hx-color-gray-600: var(--lm-site-gray-600);
+  --hx-color-gray-700: var(--lm-site-gray-700);
+  --hx-color-gray-800: var(--lm-site-gray-800);
   --hx-color-gray-900: var(--lm-theme-light-foreground);
   --hx-color-gray-950: var(--lm-theme-dark-background);
 
@@ -101,6 +103,13 @@
   and scripts/license-overrides/extra/hack/ records the license. A browser
   fetches a face only when the page shows text in it, and font-display: swap
   keeps that fetch from blocking the first paint.
+
+  Each face has two files from that package: the official subset, about a
+  quarter of the size, with the Latin letters and the common punctuation, and
+  the full face. A browser tries the face declared last first, so it fetches
+  the full face only for a character outside the range of the subset, such as
+  the block characters of a terminal replay. Each range lists what the subset
+  file holds, so no character of a range falls back to another family.
 */
 @font-face {
   font-family: "Hack";
@@ -111,10 +120,26 @@
 }
 @font-face {
   font-family: "Hack";
+  src: url("/fonts/hack/hack-regular-subset.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-017E, U+0192, U+0E3F, U+2010-2016, U+2018-201E, U+2020-2021, U+2023-2027, U+2030-2034, U+2039-203A, U+203C-203F, U+2044-2049, U+204B, U+20A0-20B5, U+20B7-20B9;
+}
+@font-face {
+  font-family: "Hack";
   src: url("/fonts/hack/hack-bold.woff2") format("woff2");
   font-weight: 700;
   font-style: normal;
   font-display: swap;
+}
+@font-face {
+  font-family: "Hack";
+  src: url("/fonts/hack/hack-bold-subset.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-017E, U+0192, U+0E3F, U+2010-2016, U+2018-201E, U+2020-2021, U+2023-2027, U+2030-2034, U+2039-203A, U+203C-203F, U+2044-2049, U+204B, U+20A0-20B5, U+20B7-20B9;
 }
 @font-face {
   font-family: "Hack";
@@ -125,10 +150,26 @@
 }
 @font-face {
   font-family: "Hack";
+  src: url("/fonts/hack/hack-italic-subset.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-017E, U+0192, U+0E3F, U+2010-2016, U+2018-201E, U+2020-2021, U+2023-2027, U+2030-2034, U+2039-203A, U+203C-203F, U+2045-2049, U+204B, U+20A0-20AC, U+20B0-20B5, U+20B7-20B9;
+}
+@font-face {
+  font-family: "Hack";
   src: url("/fonts/hack/hack-bolditalic.woff2") format("woff2");
   font-weight: 700;
   font-style: italic;
   font-display: swap;
+}
+@font-face {
+  font-family: "Hack";
+  src: url("/fonts/hack/hack-bolditalic-subset.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-017E, U+0192, U+0E3F, U+2010-2016, U+2018-201E, U+2020-2021, U+2023-2027, U+2030-2034, U+2039-203A, U+203C-203F, U+2045-2049, U+204B, U+20A0-20B5, U+20B7-20B9;
 }
 
 /* Hextra sets `body { background: var(--hx-color-white) }` and applies the dark
@@ -245,8 +286,8 @@
   border-radius: var(--hx-radius-md);
   background: var(--hx-color-gray-50);
   box-shadow:
-    0 2px 10px rgb(34 31 29 / 0.06),
-    0 1px 2px rgb(34 31 29 / 0.04);
+    0 2px 10px color-mix(in srgb, var(--lm-theme-light-foreground) 6%, transparent),
+    0 1px 2px color-mix(in srgb, var(--lm-theme-light-foreground) 4%, transparent);
 }
 
 /*

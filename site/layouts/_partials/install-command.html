@@ -11,6 +11,8 @@
     "homebrew-desktop"  LeapMux Desktop, on macOS
     "homebrew-cli"      the leapmux binary, on macOS and Linux
     "install-script"    the leapmux binary, through static/install.sh
+    "worker-register"   register this machine as a Worker of a Hub, with the
+                        Hub address and the registration key as placeholders
 */ -}}
 {{- $kind := . -}}
 {{- $command := "" -}}
@@ -25,6 +27,8 @@
   {{- end -}}
 {{- else if eq $kind "install-script" -}}
   {{- $command = printf "curl -fsSL %s | sh" ("install.sh" | absURL) -}}
+{{- else if eq $kind "worker-register" -}}
+  {{- $command = "leapmux daemon worker register \\\n  --hub https://hub.example.com \\\n  --registration-key <key>" -}}
 {{- else -}}
   {{- errorf "install-command.html: unknown kind %q" $kind -}}
 {{- end -}}

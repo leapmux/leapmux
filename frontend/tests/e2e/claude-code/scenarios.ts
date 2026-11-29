@@ -4,7 +4,7 @@ import type { ProviderAgent } from '../helpers/workspace'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { exerciseConversationContext } from '../helpers/nativeConversation'
 import { managedNativeContext } from '../helpers/nativeScenario'
-import { resolveNativeStartupLaunch } from '../helpers/nativeStartupWrapper'
+import { resolveProviderStartupLaunch } from '../helpers/nativeStartupWrapper'
 
 /** How a Claude Code agent opens. */
 export const CLAUDE_AGENT: ProviderAgent = { provider: AgentProvider.CLAUDE_CODE, prefix: 'claude-e2e' }
@@ -16,8 +16,7 @@ export async function nativeContext(fixtures: NativeContextFixtures): Promise<Ma
 
 /** Select the actual isolated executable and hold only its native runtime invocation. */
 export function nativeLaunch(context: ManagedNativeScenarioContext): NativeStartupLaunch {
-  return resolveNativeStartupLaunch(context.leapmuxServer.agentEnv, {
-    binaryName: 'claude',
+  return resolveProviderStartupLaunch(context.leapmuxServer.agentEnv, context.provider, {
     holdWhen: ['--input-format', 'stream-json'],
   })
 }

@@ -934,3 +934,38 @@ it('states no reason while unsaved composer text answers the question', () => {
   expect(submit).toBeEnabled()
   expect(submit).not.toHaveAttribute('aria-describedby')
 })
+
+describe('ControlRequestActions', () => {
+  /** Render the decision footer of `request` with `state`, as the composer does. */
+  function renderActions(request: ControlRequest, state = createControlAnswerState()) {
+    render(() => (
+      <ControlRequestActions request={request} answerState={state} agentProvider={AgentProvider.CLAUDE_CODE} onDecide={vi.fn()} hasEditorContent={false} onTriggerSend={vi.fn()} />
+    ))
+    return state
+  }
+
+  it('shows a spinner while a decision waits for the Worker, and removes it with the answer', () => {
+    const state = renderActions(testControlRequest({ agentId: 'a1', requestId: 'perm-1' }))
+    expect(screen.queryByTestId('control-response-pending')).toBeNull()
+    state.setResponsePending(true)
+    expect(screen.getByTestId('control-response-pending')).toBeInTheDocument()
+    expect(screen.getByTestId('control-actions')).toBeDisabled()
+    state.setResponsePending(false)
+    expect(screen.queryByTestId('control-response-pending')).toBeNull()
+  })
+
+  it('shows no spinner while the saved answers load', () => {
+    const state = createControlAnswerState()
+    state.setReady(false)
+    renderActions(testControlRequest({ agentId: 'a1', requestId: 'perm-1' }), state)
+    expect(screen.getByTestId('control-actions')).toBeDisabled()
+    expect(screen.queryByTestId('control-response-pending')).toBeNull()
+  })
+
+  // The question surface draws its own spinner in its Submit button.
+  it('shows no second spinner for a question', () => {
+    const state = renderActions(askRequest(questionsFor()))
+    state.setResponsePending(true)
+    expect(screen.queryByTestId('control-response-pending')).toBeNull()
+  })
+})

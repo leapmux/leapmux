@@ -59,12 +59,11 @@ describe('buildManifest determinism', () => {
 })
 
 describe('unavailableManifest', () => {
-  it('states that no release is known, with the reason', () => {
-    expect(unavailableManifest('offline')).toEqual({
+  it('states that no release is known', () => {
+    expect(unavailableManifest()).toEqual({
       schema_version: MANIFEST_SCHEMA_VERSION,
       available: false,
       repository: 'leapmux/leapmux',
-      reason: 'offline',
     })
   })
 })
@@ -113,8 +112,15 @@ describe('parseCliArgs', () => {
 
   it('reads --require and --output, and rejects an unknown or incomplete argument', () => {
     expect(parseCliArgs(['--require', '--output', '/tmp/x.json'])).toEqual({ require: true, outputPath: '/tmp/x.json' })
-    expect(() => parseCliArgs(['--verbose'])).toThrow('unknown argument: --verbose')
-    expect(() => parseCliArgs(['--output'])).toThrow('unknown argument: --output')
+    expect(parseCliArgs(['--output=/tmp/x.json'])).toEqual({ require: false, outputPath: '/tmp/x.json' })
+    expect(() => parseCliArgs(['--verbose'])).toThrow('Unknown option \'--verbose\'')
+    expect(() => parseCliArgs(['--output'])).toThrow('Option \'--output <value>\' argument missing')
+    expect(() => parseCliArgs(['--output='])).toThrow('--output needs a path')
+    expect(() => parseCliArgs(['extra'])).toThrow('Unexpected argument \'extra\'')
+  })
+
+  it('refuses a flag in the place of the path of --output, and does not drop that flag', () => {
+    expect(() => parseCliArgs(['--output', '--require'])).toThrow(/Option '--output(?: <value>)?' argument is ambiguous/)
   })
 })
 
@@ -145,10 +151,30 @@ describe('writeManifest', () => {
         throw new Error('getaddrinfo ENOTFOUND api.github.com')
       },
     })
-    expect(manifest).toEqual(unavailableManifest('getaddrinfo ENOTFOUND api.github.com'))
+    expect(manifest).toEqual(unavailableManifest())
     expect(JSON.parse(readFileSync(outputPath, 'utf8'))).toEqual(manifest)
     expect(warnings).toHaveLength(1)
     expect(warnings[0]).toContain('No release data: getaddrinfo ENOTFOUND api.github.com')
+  })
+
+  it('writes the same bytes for every failed read, so a build without release data changes no source of the site', async () => {
+    const directory = scratch.create('release-manifest')
+    const texts = []
+    for (const failure of ['getaddrinfo ENOTFOUND api.github.com', 'Release list read failed: 403 rate limit exceeded']) {
+      const outputPath = join(directory, `${texts.length}.json`)
+      await writeManifest({
+        require: false,
+        outputPath,
+        log: {
+          warn: () => {},
+        },
+        request: async () => {
+          throw new Error(failure)
+        },
+      })
+      texts.push(readFileSync(outputPath, 'utf8'))
+    }
+    expect(texts[1]).toBe(texts[0])
   })
 
   it('fails and writes no file when the read fails and the build requires release data', async () => {
@@ -217,7 +243,14 @@ describe('the build steps that write the manifest', () => {
     const workflow = readYaml('.github/workflows/publish-site.yaml')
     expect(workflow.on.workflow_call).toBeDefined()
     expect(workflow.concurrency).toBeUndefined()
-    expect(workflow.jobs.publish.concurrency).toEqual({ 'group': 'publish-site', 'cancel-in-progress': false })
+    // `queue: max` keeps every waiting run: without it, a third run cancels the one that waits.
+    expect(workflow.jobs.publish.concurrency).toEqual({ 'group': 'publish-site', 'cancel-in-progress': false, 'queue': 'max' })
+  })
+
+  it('builds the newest main branch, whichever run calls it', () => {
+    // A caller that started before other merges would otherwise deploy its own older commit.
+    const checkout = readYaml('.github/workflows/publish-site.yaml').jobs.publish.steps.find(step => String(step.uses).startsWith('actions/checkout@'))
+    expect(checkout.with.ref).toBe('refs/heads/main')
   })
 
   it.each([

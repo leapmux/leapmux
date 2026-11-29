@@ -11,7 +11,8 @@
 import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
-import { AgentInputQueuePauseReason } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { PROVIDER_CLI_ALIAS } from '../../../src/generated/contracts/providers'
+import { AgentInputQueuePauseReason, AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { codexTest } from '../codex-fixtures'
 import { withCleanup } from '../helpers/cleanup'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
@@ -235,15 +236,17 @@ codexTest.describe('control CLI Codex turn retry, review approval, goals, and re
         })
 
         // 1. `agent recoveries` lists the paused agent on this worker.
+        // The CLI takes and prints its own alias of the provider (`cliAlias` in contracts/providers.json).
+        const codexAlias = PROVIDER_CLI_ALIAS[AgentProvider.CODEX]
         const recoveries = await runCLI(cli, [
           'agent',
           'recoveries',
           '--provider',
-          'codex',
+          codexAlias,
           '--worker',
           workerId,
         ]) as { targets: Array<{ agent_id: string, provider: string }> }
-        expect(recoveries.targets.some(t => t.agent_id === agent.id && t.provider === 'codex')).toBe(true)
+        expect(recoveries.targets.some(t => t.agent_id === agent.id && t.provider === codexAlias)).toBe(true)
 
         // 2. `agent recover` approves recovery and completes the queued prompt.
         const recoveredStep = await modelScript.queue(nativeTextStep(context, 'Recovered via CLI!'))

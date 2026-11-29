@@ -2414,6 +2414,159 @@ func TestStoreSnapshotRefusesToSteerDuringAPlannedRestart(t *testing.T) {
 	assert.ErrorIs(t, err, ErrPlannedRestart)
 }
 
+// DispatchesNow states what the automatic drain does with the head of this snapshot.
+// The browser hides the row of a new input while it holds, so a value that the drain
+// contradicts either hides a row that waits, or shows a row that leaves the queue
+// within milliseconds and moves every tile of the workspace twice.
+func TestStoreSnapshotDispatchesNowAgreesWithTheDrain(t *testing.T) {
+	t.Parallel()
+
+	userMessage := leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE
+	questionAnswer := leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_QUESTION_ANSWER
+	for _, tc := range []struct {
+		name string
+		// head is the item under test. A second plain message queues behind it, at
+		// behindAt when it is set: an immediate item sorts before a future one.
+		head     NewItem
+		behindAt *time.Time
+		// seed puts the queue into the state under test after both items queued.
+		seed func(t *testing.T, database *sql.DB, store *Store)
+		want bool
+	}{
+		{
+			name: "an idle head",
+			head: NewItem{Kind: userMessage, Text: "next"},
+			seed: func(*testing.T, *sql.DB, *Store) {},
+			want: true,
+		},
+		{
+			name: "a plain head behind a running turn",
+			head: NewItem{Kind: userMessage, Text: "next"},
+			seed: func(t *testing.T, _ *sql.DB, store *Store) {
+				_, _, err := store.TurnStarted(t.Context(), "agent-1", true)
+				require.NoError(t, err)
+			},
+			want: false,
+		},
+		{
+			name: "a paused queue",
+			head: NewItem{Kind: userMessage, Text: "next"},
+			seed: func(t *testing.T, _ *sql.DB, store *Store) {
+				_, err := store.SetPaused(t.Context(), "agent-1", true, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_MANUAL)
+				require.NoError(t, err)
+			},
+			want: false,
+		},
+		{
+			name: "a head under an edit owner",
+			head: NewItem{Kind: userMessage, Text: "next"},
+			seed: func(t *testing.T, _ *sql.DB, store *Store) {
+				_, _, _, err := store.BeginEdit(t.Context(), "agent-1", "head", "other-tab", false)
+				require.NoError(t, err)
+			},
+			want: false,
+		},
+		{
+			name:     "a head scheduled in the future",
+			head:     NewItem{Kind: userMessage, Text: "later", ScheduledAt: new(priorityBaseTime().Add(time.Hour))},
+			behindAt: new(priorityBaseTime().Add(2 * time.Hour)),
+			seed:     func(*testing.T, *sql.DB, *Store) {},
+			want:     false,
+		},
+		{
+			// The Worker offers Steer and Preempt on this head, and it still waits.
+			name: "an idle head behind active background work",
+			head: NewItem{Kind: userMessage, Text: "next"},
+			seed: func(t *testing.T, database *sql.DB, _ *Store) {
+				insertBackgroundTaskRow(t, database, "agent-1", "task-1", 1,
+					leapmuxv1.BackgroundTaskKind_BACKGROUND_TASK_KIND_SHELL, bgtask.RoleTaskOutcome, "", "", bgtask.StatusRunning)
+			},
+			want: false,
+		},
+		{
+			// The drain steers the answer into the turn that asked the question.
+			name: "a question answer in a steerable turn",
+			head: NewItem{Kind: questionAnswer, Text: "Use full jitter."},
+			seed: func(t *testing.T, _ *sql.DB, store *Store) {
+				_, _, err := store.TurnStarted(t.Context(), "agent-1", true)
+				require.NoError(t, err)
+			},
+			want: true,
+		},
+		{
+			name: "a question answer in a turn that refuses steering",
+			head: NewItem{Kind: questionAnswer, Text: "Use full jitter."},
+			seed: func(t *testing.T, _ *sql.DB, store *Store) {
+				_, _, err := store.TurnStarted(t.Context(), "agent-1", false)
+				require.NoError(t, err)
+			},
+			want: false,
+		},
+		{
+			// A process recovery pauses the queue, and the drain still steers an answer.
+			name: "a question answer in a steerable turn during a process recovery",
+			head: NewItem{Kind: questionAnswer, Text: "Use full jitter."},
+			seed: func(t *testing.T, _ *sql.DB, store *Store) {
+				_, _, err := store.TurnStarted(t.Context(), "agent-1", true)
+				require.NoError(t, err)
+				_, err = store.SetPaused(t.Context(), "agent-1", true, leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY)
+				require.NoError(t, err)
+			},
+			want: true,
+		},
+		{
+			// The drain admits a recorded context replacement through the turn that asked for it.
+			name: "a plan execution with a recorded approval during a turn",
+			head: NewItem{Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION, Text: "Execute the plan.", PrepareContext: true},
+			seed: func(t *testing.T, database *sql.DB, store *Store) {
+				_, _, err := store.TurnStarted(t.Context(), "agent-1", false)
+				require.NoError(t, err)
+				require.NoError(t, dbtest.StoreControlResponse(t.Context(), database, gendb.ControlResponseAnswer{
+					AgentID: "agent-1", RequestID: "approval", ClaimToken: "claim",
+					State:   leapmuxv1.ControlDeliveryState_CONTROL_DELIVERY_STATE_COMPLETED,
+					InputID: "head", PlanApprovalSettings: []byte(`{}`),
+				}))
+			},
+			want: true,
+		},
+		{
+			name: "a plan execution whose approval is not recorded",
+			head: NewItem{Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION, Text: "Execute the plan.", PrepareContext: true},
+			seed: func(t *testing.T, _ *sql.DB, store *Store) {
+				_, _, err := store.TurnStarted(t.Context(), "agent-1", false)
+				require.NoError(t, err)
+			},
+			want: false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			_, database, store := newPriorityFixture(t)
+			head := tc.head
+			head.ID, head.AgentID = "head", "agent-1"
+			_, err := store.Enqueue(t.Context(), head)
+			require.NoError(t, err)
+			_, err = store.Enqueue(t.Context(), NewItem{ID: "behind", AgentID: "agent-1", Kind: userMessage, Text: "behind", ScheduledAt: tc.behindAt})
+			require.NoError(t, err)
+			tc.seed(t, database, store)
+
+			snapshot, err := store.Snapshot(t.Context(), "agent-1")
+			require.NoError(t, err)
+			require.Len(t, snapshot.Items, 2)
+			require.Equal(t, "head", snapshot.Items[0].ID)
+			assert.Equal(t, tc.want, snapshot.Items[0].DispatchesNow)
+			assert.False(t, snapshot.Items[1].DispatchesNow, "only the head can dispatch now")
+
+			prepared, _, err := store.PrepareDispatch(t.Context(), "agent-1", false)
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, prepared != nil, "the drain must do what the snapshot states")
+			if prepared != nil {
+				assert.Equal(t, "head", prepared.Item.ID)
+			}
+		})
+	}
+}
+
 func TestStoreUncertainSteersSelectOnlyTheOldestAndKeepAttachments(t *testing.T) {
 	t.Parallel()
 	database, store := newStoreFixture(t)

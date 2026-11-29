@@ -647,7 +647,7 @@ func queueSnapshotProto(snapshot inputqueue.Snapshot) *leapmuxv1.AgentInputQueue
 			Attachments: attachments, Order: item.Position, State: item.State,
 			Error: item.Error, EditOwnerClientId: item.EditOwner, Version: item.Version,
 			CanSteer: item.CanSteer, CanPreempt: item.CanPreempt, EditRefusal: item.EditRefusal,
-			ScheduledAt: queueScheduleProto(item.ScheduledAt), ReorderSegment: item.ReorderSegment,
+			DispatchesNow: item.DispatchesNow, ScheduledAt: queueScheduleProto(item.ScheduledAt), ReorderSegment: item.ReorderSegment,
 			CreatedAt: item.CreatedAt, UpdatedAt: item.UpdatedAt,
 		}
 	}

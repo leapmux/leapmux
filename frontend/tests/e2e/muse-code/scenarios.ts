@@ -7,7 +7,7 @@ import { AgentProvider, MessageSource } from '../../../src/generated/proto/leapm
 import { pickObject, pickString } from '../../../src/lib/jsonPick'
 import { nativeMessageBody, readNativeMessageSnapshot } from '../helpers/nativeMessages'
 import { managedNativeContext } from '../helpers/nativeScenario'
-import { resolveNativeStartupLaunch } from '../helpers/nativeStartupWrapper'
+import { resolveProviderStartupLaunch } from '../helpers/nativeStartupWrapper'
 import { gitRepositoryWorkingDir } from '../helpers/providerWorkingDir'
 
 /** Muse reads configuration inside its own git repository. */
@@ -67,8 +67,7 @@ export function museToolRowId(snapshot: NativeMessageSnapshot, query: NativeTool
 }
 
 export function nativeLaunch(context: ManagedNativeScenarioContext) {
-  return resolveNativeStartupLaunch(context.leapmuxServer.agentEnv, {
-    binaryName: 'muse',
+  return resolveProviderStartupLaunch(context.leapmuxServer.agentEnv, context.provider, {
     holdWhen: ['serve'],
   })
 }

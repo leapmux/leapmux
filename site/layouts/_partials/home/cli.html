@@ -4,11 +4,7 @@
 */ -}}
 {{- $section := .home.cli -}}
 <section class="lm-section lm-cli" aria-labelledby="lm-cli-heading">
-  <header class="lm-section-header">
-    <p class="lm-eyebrow">{{ $section.eyebrow }}</p>
-    <h2 id="lm-cli-heading" class="lm-section-title">{{ $section.title }}</h2>
-    <p class="lm-section-body">{{ $section.body | .page.RenderString (dict "display" "inline") }}</p>
-  </header>
+  {{- partial "home/section-header.html" (dict "page" .page "section" $section "id" "lm-cli-heading" "note" $section.body) }}
   <div class="lm-cli-cast">
     {{- partial "cli-cast.html" (dict
       "page" .page

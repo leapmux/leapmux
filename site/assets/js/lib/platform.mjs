@@ -1,6 +1,6 @@
 // The platform of a visitor, for the download buttons of the site.
 //
-// scripts/site-platform.test.mjs tests this module with real user agent
+// platform.test.mjs beside it tests this module with real user agent
 // strings. assets/js/platform-attribute.js is its one consumer in the browser.
 
 /** Every value that detectPlatform returns. */

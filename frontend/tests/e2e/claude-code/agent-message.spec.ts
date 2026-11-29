@@ -13,6 +13,7 @@
 
 import type { AgentServer } from '../helpers/api'
 import { expect } from '@playwright/test'
+import { PROVIDER_CLI_ALIAS } from '../../../src/generated/contracts/providers'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { escapeRegExp } from '../../../src/lib/regexp'
 import { agentOpenOptions } from '../agentSettings'
@@ -36,7 +37,7 @@ const SENDER_LABEL = `Message from ${SENDER_TITLE} (Claude Code)`
  * The provider of the sender in the JSON of the CLI. The CLI states its own alias of the provider (`cliAlias` in
  * contracts/providers.json), not the display name that the header and the browser state.
  */
-const SENDER_PROVIDER_CLI_ALIAS = 'claude-code'
+const SENDER_PROVIDER_CLI_ALIAS = PROVIDER_CLI_ALIAS[AgentProvider.CLAUDE_CODE]
 const RECIPIENT_RULE = 'the recipient reads the message under the sender\'s name'
 const RECIPIENT_REPLY = 'The release checklist has three open items.'
 

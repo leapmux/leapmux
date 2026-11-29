@@ -6,7 +6,7 @@ weight: 5
 
 T3 Code is an open-source interface for coding agents. A T3 Code server runs on the machine that holds your code, and a desktop app, a web app, and phone apps show the same threads. LeapMux has the same shape, with two differences: you host the relay yourself, and the relay cannot read your traffic.
 
-The statements about T3 Code on this page describe what its site, its documentation, and its repository said on November 29, 2026.
+The statements about T3 Code on this page describe what its site, its documentation, and its repository said on {{< compare-checked >}}.
 
 ## The main difference
 

@@ -6,7 +6,7 @@
 {{- $fill := dict "counts" .counts "page" .page -}}
 {{- $release := partial "release.html" .page -}}
 {{- $providers := partialCached "agent-providers.html" .page -}}
-{{- $featured := first $hero.featured_agents $providers -}}
+{{- $featured := .featured -}}
 <section class="lm-hero" aria-labelledby="lm-hero-heading">
   {{- /* The label states the channel of the release that the page offers: a pre-release has no version of its own. */ -}}
   <a class="lm-hero-status" href="{{ "changelog/" | relURL }}">
@@ -19,9 +19,9 @@
     <span class="lm-hero-status-detail">See the changelog</span>
     {{- end }}
   </a>
-  <h1 id="lm-hero-heading" class="lm-hero-title">{{ partial "home/text.html" (merge $fill (dict "text" $hero.headline)) }}</h1>
+  <h1 id="lm-hero-heading" class="lm-hero-title">{{ partialCached "site-tagline.html" "tagline" }}</h1>
   <p class="lm-hero-subtitle">{{ partial "home/text.html" (merge $fill (dict "text" $hero.subtitle)) }}</p>
-  {{ partial "download-actions.html" (dict "secondary" $hero.secondary "class" "lm-hero-download") }}
+  {{ partial "download-actions.html" (dict "class" "lm-hero-download") }}
   <ul class="lm-hero-meta" role="list">
     {{- range $hero.meta }}
     <li>{{ . }}</li>

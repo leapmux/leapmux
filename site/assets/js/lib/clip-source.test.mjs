@@ -2,7 +2,7 @@
 // (site/assets/js/lib/clip-source.mjs).
 
 import { describe, expect, it } from 'bun:test'
-import { chooseClipSource } from '../site/assets/js/lib/clip-source.mjs'
+import { chooseClipSource } from './clip-source.mjs'
 
 const SMALL = '/videos/docs/agent-fleet-dark.mp4'
 const LARGE = '/videos/docs/agent-fleet-dark-2x.mp4'

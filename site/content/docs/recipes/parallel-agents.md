@@ -46,7 +46,7 @@ If you installed `leapmux-delegate`, open one coordinator agent in your reposito
 Wait without polling, inspect each diff, verify tests pass, and summarize what is ready to merge.
 ```
 
-{{< screenshot src="coding-agent-chat" alt="LeapMux coding agent chat streaming inline Edit diffs and permission prompts across Claude Code, Antigravity, and Codex tabs" caption="Each parallel agent streams tool calls, inline diffs, and permission prompts in its own tab and worktree." width="992" height="900" >}}
+{{< screenshot src="coding-agent-chat" alt="LeapMux coding agent chat streaming inline Edit diffs and permission prompts across Claude Code, Antigravity, and Codex tabs" caption="Each parallel agent streams tool calls, inline diffs, and permission prompts in its own tab and worktree." >}}
 
 ## Run the same workflow from the CLI
 
@@ -96,7 +96,7 @@ leapmux agent approve "$A1"
 
 Never merge based on an agent's summary alone. Review each worktree's changes in the right-hand **Files** sidebar or from the command line:
 
-{{< screenshot src="file-browser-diff" alt="LeapMux file browser with Changed git filter and inline syntax-highlighted unified diff viewer" caption="Inspect each worktree's changed files and inline diffs in the Files sidebar before merging." width="722" height="504" >}}
+{{< screenshot src="file-browser-diff" alt="LeapMux file browser with Changed git filter and inline syntax-highlighted unified diff viewer" caption="Inspect each worktree's changed files and inline diffs in the Files sidebar before merging." >}}
 
 ```sh
 leapmux worktree list

@@ -1,6 +1,7 @@
 package kilo
 
 import (
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -24,7 +25,7 @@ func fallbackKiloPrimaryAgents() []*leapmuxv1.AvailableOption {
 var kiloStaticOptionGroups = append(acp.StaticSecondaryGroup(acp.ModeChannelPrimaryAgent, fallbackKiloPrimaryAgents()), opencode.AutoApproveGroup, kiloSwarmGroup)
 
 // kiloLocator finds the Kilo CLI on the user's PATH.
-var kiloLocator = launch.Binaries("kilo")
+var kiloLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_KILO]...)
 
 // Registration states everything the worker knows about Kilo before any of
 // its agents runs. Kilo shares OpenCode's registration shape.

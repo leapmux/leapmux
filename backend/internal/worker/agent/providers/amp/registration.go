@@ -10,7 +10,7 @@ import (
 )
 
 // ampLocator finds the Amp CLI on the user's PATH.
-var ampLocator = launch.Binaries("amp")
+var ampLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_AMP]...)
 
 // AgentModeLabel is the label of Amp's agent-mode axis. Amp calls the setting a
 // mode (`--mode`), and each mode chooses the model and the reasoning effort.

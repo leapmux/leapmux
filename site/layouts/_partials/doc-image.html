@@ -15,9 +15,6 @@
     name:   file name without the extension, such as "hero-workspace-dark"
     alt:    alternative text ("" for a decorative image)
     class:  class of the <img>
-    width:  layout width in CSS pixels (default: half of the master width,
-            because every master is a 2x capture)
-    height: layout height in CSS pixels (default: half of the master height)
     sizes:  the `sizes` attribute (default: the layout width, capped at the
             viewport width)
     eager:  bool. Mark the image as an eager variant; the caller's script
@@ -33,27 +30,19 @@
     variant: "light" or "dark", written as data-lm-eager-variant when eager
     pos:    caller Position string for errorf
 */ -}}
-{{- $path := printf "images/docs/%s.png" .name -}}
-{{- $master := resources.Get $path -}}
-{{- if not $master -}}
-  {{- errorf "doc-image: missing master static/%s (%s)" $path (.pos | default "unknown position") -}}
-{{- end -}}
-{{- $fullWidth := $master.Width -}}
-{{- $halfWidth := div $fullWidth 2 -}}
-{{- $width := .width | default $halfWidth -}}
-{{- $height := .height | default (div $master.Height 2) -}}
+{{- $sources := partial "doc-image-sources.html" (dict "name" .name "pos" .pos) -}}
+{{- /* Every master is a 2x capture, so the layout size is half the size of the master. */ -}}
+{{- $width := $sources.width -}}
+{{- $height := $sources.height -}}
 {{- $sizes := .sizes | default (printf "min(100vw, %vpx)" $width) -}}
-{{- /* The 2x file tolerates a lower quality, because its pixels are half as large on screen. */ -}}
-{{- $full := $master.Process (printf "resize %dx webp q78" $fullWidth) -}}
-{{- $half := $master.Process (printf "resize %dx webp q82" $halfWidth) -}}
-{{- $srcset := printf "%s %dw, %s %dw" $half.RelPermalink $halfWidth $full.RelPermalink $fullWidth -}}
+{{- $srcset := $sources.srcset -}}
 <img
   {{- with .class }} class="{{ . }}"{{ end }}
   {{- if .deferred }}
-  data-lm-poster="{{ $half.RelPermalink }}"
+  data-lm-poster="{{ $sources.src }}"
   data-lm-poster-set="{{ $srcset }}"
   {{- else }}
-  src="{{ $half.RelPermalink }}"
+  src="{{ $sources.src }}"
   srcset="{{ $srcset }}"
   {{- end }}
   sizes="{{ $sizes }}"

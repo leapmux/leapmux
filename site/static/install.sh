@@ -15,8 +15,10 @@
 #   LEAPMUX_RELEASES_URL   Where the release index lives.
 #                          Default: https://leapmux.dev/releases
 #
-# The release index is one text file for each channel, <channel>.txt. A line
-# that starts with "#" is a comment. Every other line describes one file:
+# The release index is one text file for each channel, <channel>.txt, and
+# default.txt, the index of the channel that the site offers by default. A line
+# that starts with "#" is a comment, and "# channel: <channel>" states the
+# channel of the file. Every other line describes one file:
 #
 #   <role> <sha256> <size in bytes> <url>
 #
@@ -49,22 +51,34 @@ detect_role() {
   case "$arch" in
     arm64 | aarch64) arch=arm64 ;;
     x86_64 | amd64) arch=amd64 ;;
-    *) fail "LeapMux has no build for the processor type \"$arch\". See https://leapmux.dev/download/" ;;
+    *) fail "LeapMux has no build for the processor type \"$arch\". See $download_page" ;;
   esac
   case "$os" in
     Darwin)
-      [ "$arch" = arm64 ] || fail "LeapMux for macOS needs a Mac with Apple Silicon. See https://leapmux.dev/download/"
+      # A shell that Rosetta translates reports x86_64 on Apple Silicon, so
+      # ask the hardware. An Intel Mac knows no hw.optional.arm64.
+      if [ "$arch" = amd64 ] && [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then
+        arch=arm64
+      fi
+      [ "$arch" = arm64 ] || fail "LeapMux for macOS needs a Mac with Apple Silicon. See $download_page"
       say "cli-macos-arm64-tar"
       ;;
     Linux) say "cli-linux-$arch-tar" ;;
-    *) fail "This script installs LeapMux on macOS and Linux only. For \"$os\", see https://leapmux.dev/download/" ;;
+    *) fail "This script installs LeapMux on macOS and Linux only. For \"$os\", see $download_page" ;;
   esac
 }
 
 # fetch <url> <file>: download a URL to a file. Fail on an HTTP error.
+#
+# curl keeps an HTTPS URL on HTTPS through every redirect. GNU and BusyBox
+# wget have no such option for one download, so with wget only the checksum in
+# the index guards the archive.
 fetch() {
   if have curl; then
-    curl -fsSL --retry 3 -o "$2" "$1"
+    case "$1" in
+      https://*) curl -fsSL --retry 3 --proto '=https' --proto-redir '=https' -o "$2" "$1" ;;
+      *) curl -fsSL --retry 3 -o "$2" "$1" ;;
+    esac
   elif have wget; then
     wget -q -O "$2" "$1"
   else
@@ -88,7 +102,13 @@ index_line() {
   grep -v '^#' "$1" | grep "^$2 " | head -n 1 || true
 }
 
+# index_channel <index file>: print the channel that the index states.
+index_channel() {
+  sed -n 's/^# channel: //p' "$1" | head -n 1
+}
+
 main() {
+  download_page=https://leapmux.dev/download/
   releases_url=${LEAPMUX_RELEASES_URL:-https://leapmux.dev/releases}
   install_dir=${LEAPMUX_INSTALL_DIR:-$HOME/.local/bin}
   channel=${LEAPMUX_CHANNEL:-}
@@ -106,27 +126,29 @@ main() {
   trap 'exit 130' INT
   trap 'exit 143' TERM
 
-  # With no channel chosen, take the stable release, and else the pre-release.
-  line=
-  for candidate in ${channel:-stable prerelease}; do
-    fetch "$releases_url/$candidate.txt" "$work/index.txt" \
-      || fail "Cannot read the release index at $releases_url/$candidate.txt"
-    line=$(index_line "$work/index.txt" "$role")
-    if [ -n "$line" ]; then
-      channel=$candidate
-      break
-    fi
-  done
+  # With no channel chosen, the site's default index decides: the stable
+  # release when one exists, and else the newest pre-release.
+  index=${channel:-default}
+  fetch "$releases_url/$index.txt" "$work/index.txt" \
+    || fail "Cannot read the release index at $releases_url/$index.txt"
+  line=$(index_line "$work/index.txt" "$role")
   if [ -z "$line" ]; then
     # $channel is still the choice of the user here, or empty without one.
     if [ -n "$channel" ]; then
-      fail "The channel \"$channel\" holds no LeapMux build for this machine ($role). See https://leapmux.dev/download/"
+      fail "The channel \"$channel\" holds no LeapMux build for this machine ($role). See $download_page"
     fi
-    fail "The release index holds no LeapMux build for this machine ($role). See https://leapmux.dev/download/"
+    fail "The release index holds no LeapMux build for this machine ($role). See $download_page"
   fi
+  channel=$(index_channel "$work/index.txt")
+  channel=${channel:-$index}
 
+  # Split the line into its four fields. With pathname expansion off, a field
+  # such as a URL with "?" stays as it is, whatever the files of the working
+  # directory.
+  set -f
   # shellcheck disable=SC2086 # Split the line into its four fields.
   set -- $line
+  set +f
   [ "$#" -eq 4 ] || fail "The release index has a malformed line for $role."
   expected=$2
   url=$4
@@ -159,16 +181,20 @@ main() {
   ln -sf leapmux "$install_dir/lmx"
 
   say "Installed $install_dir/leapmux and $install_dir/lmx"
+  # The shell that ran this script finds `leapmux` only when the install
+  # directory is on its PATH, so the start command states the path otherwise.
+  start=leapmux
   case ":$PATH:" in
     *":$install_dir:"*) ;;
     *)
+      start=$install_dir/leapmux
       say ""
       say "$install_dir is not on your PATH. Add this line to the startup file of your shell:"
       say "  export PATH=\"$install_dir:\$PATH\""
       ;;
   esac
   say ""
-  say "Start LeapMux with:  leapmux up"
+  say "Start LeapMux with:  $start up"
   say "Then open http://127.0.0.1:4327 in your browser."
   say "Quick start: https://leapmux.dev/docs/getting-started/quick-start/"
 }

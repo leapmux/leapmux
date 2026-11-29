@@ -9,9 +9,9 @@
 //
 // .github/workflows/update-homebrew-tap.yaml runs this script after each
 // successful release and each successful pre-release, and pushes the result.
-// A pre-release leaves GitHub after three newer ones (see the prune step of
-// .github/workflows/ci.yaml), so a file of the tap that nobody updated would
-// point at a deleted download.
+// A pre-release leaves GitHub after three newer ones (see the job
+// prune-prereleases of .github/workflows/ci.yaml), so a file of the tap that
+// nobody updated would point at a deleted download.
 //
 // The `leapmux` binary is a cask and not a formula, for two reasons.
 // - Each release publishes the built binary, and a cask is the Homebrew
@@ -23,19 +23,21 @@
 //   `leapmux@prerelease` gives the invalid constant `Leapmux@prerelease`.
 //
 // Usage:
-//   node scripts/homebrew-tap.mjs render --releases <releases.json> --out <tap directory> [--message <file>]
+//   GH_TOKEN=<token> node scripts/homebrew-tap.mjs render --out <tap directory> [--message <file>]
 //
-// `releases.json` is the release list of the GitHub REST API, as
-// `gh api 'repos/leapmux/leapmux/releases?per_page=100'` prints it. The script
-// renders the newest release of each channel, and not one given release. A
-// workflow run that starts late, or that somebody runs again, therefore writes
-// the same files as the newest run, and it cannot move the tap back to an
-// older release. `--message` gives a file that receives the commit message.
+// The script reads the release list through readReleases of
+// scripts/release-assets.mjs, the reader of the site manifest also. It reads
+// GH_TOKEN or GITHUB_TOKEN, and fails without one. It renders the newest
+// release of each channel, and not one given release. A workflow run that
+// starts late, or that somebody runs again, therefore writes the same files as
+// the newest run, and it cannot move the tap back to an older release.
+// `--message` gives a file that receives the commit message.
 
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
-import { CHANNELS, newestReleases, RELEASE_REPOSITORY } from './release-assets.mjs'
+import { parseArgs } from 'node:util'
+import { CHANNELS, newestReleases, readReleases, RELEASE_REPOSITORY } from './release-assets.mjs'
 
 /** The tap as `brew` spells it, and the repository that holds it. */
 export const HOMEBREW_TAP = 'leapmux/tap'
@@ -277,10 +279,7 @@ export function renderIssueConfig() {
 
 /** The newest release of each channel, in the order of CHANNELS. A list without a release is an error. */
 function channelReleases(githubReleases) {
-  const releases = Object.values(newestReleases(githubReleases))
-  if (releases.length === 0)
-    throw new Error(`The repository ${RELEASE_REPOSITORY} has no release in any channel.`)
-  return releases
+  return Object.values(newestReleases(githubReleases))
 }
 
 /**
@@ -307,42 +306,56 @@ export function tapCommitMessage(githubReleases) {
   return `Update to ${channelReleases(githubReleases).map(release => release.tag).join(' and ')}`
 }
 
-const USAGE = 'usage: homebrew-tap.mjs render --releases <releases.json> --out <tap directory> [--message <file>]'
-const CLI_FLAGS = ['--releases', '--out', '--message']
+const USAGE = 'usage: homebrew-tap.mjs render --out <tap directory> [--message <file>]'
 
-/** Parse the arguments of the `render` command. */
+/**
+ * Parse the arguments of the `render` command. A strict parse refuses an unknown flag, and a flag
+ * in the place of a value, such as `--out --message`.
+ */
 export function parseCliArgs(args) {
-  const [command, ...rest] = args
-  if (command !== 'render')
+  const { values, positionals } = parseArgs({
+    args,
+    options: {
+      out: { type: 'string' },
+      message: { type: 'string' },
+    },
+    allowPositionals: true,
+    strict: true,
+  })
+  if (positionals.length !== 1 || positionals[0] !== 'render')
     throw new Error(USAGE)
-  const options = {}
-  for (let index = 0; index < rest.length; index += 2) {
-    const flag = rest[index]
-    const value = rest[index + 1]
-    if (!CLI_FLAGS.includes(flag) || value === undefined)
-      throw new Error(`unknown or incomplete argument: ${flag}`)
-    options[flag.slice(2)] = resolve(value)
+  if (!values.out)
+    throw new Error('--out is required')
+  return Object.fromEntries(Object.entries(values).map(([name, value]) => [
+    name,
+    resolve(value),
+  ]))
+}
+
+/**
+ * Read the releases, write the tap files into `out`, and write the commit message into the file
+ * `message` when it is set. The function renders every file before the first write, so a failure
+ * leaves the tap as it was.
+ *
+ * `token` must be a GitHub token: the tap is a published artifact, and an anonymous read can hit
+ * the rate limit of a shared runner address.
+ */
+export async function renderTap({ out, message, token, request = fetch, log = console }) {
+  const githubReleases = await readReleases({ token, request })
+  const files = renderTapFiles(githubReleases)
+  const commitMessage = tapCommitMessage(githubReleases)
+  for (const [path, content] of Object.entries(files)) {
+    const target = join(out, path)
+    mkdirSync(dirname(target), { recursive: true })
+    writeFileSync(target, content)
+    log.log(`Wrote ${target}`)
   }
-  if (!options.releases || !options.out)
-    throw new Error('both --releases and --out are required')
-  return options
+  if (message)
+    writeFileSync(message, `${commitMessage}\n`)
+  log.log(commitMessage)
 }
 
 if (import.meta.main) {
   const options = parseCliArgs(process.argv.slice(2))
-  const githubReleases = JSON.parse(readFileSync(options.releases, 'utf8'))
-  if (!Array.isArray(githubReleases))
-    throw new TypeError(`${options.releases} does not hold a release list.`)
-  // Render everything before the first write, so that a failure leaves the tap as it was.
-  const files = renderTapFiles(githubReleases)
-  const message = tapCommitMessage(githubReleases)
-  for (const [path, content] of Object.entries(files)) {
-    const target = join(options.out, path)
-    mkdirSync(dirname(target), { recursive: true })
-    writeFileSync(target, content)
-    console.log(`Wrote ${target}`)
-  }
-  if (options.message)
-    writeFileSync(options.message, `${message}\n`)
-  console.log(message)
+  await renderTap({ ...options, token: process.env.GH_TOKEN || process.env.GITHUB_TOKEN || undefined })
 }

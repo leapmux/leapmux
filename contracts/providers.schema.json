@@ -32,6 +32,7 @@
       "required": [
         "displayName",
         "cliAlias",
+        "executables",
         "parseAliases"
       ],
       "properties": {
@@ -42,6 +43,16 @@
         "cliAlias": {
           "type": "string",
           "pattern": "^[a-z][a-z0-9-]*$"
+        },
+        "executables": {
+          "description": "The bare names that a Worker probes on the search path, the preferred one first. The pattern is providerCommandName of the Go launcher, which refuses any other name.",
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "pattern": "^[A-Za-z0-9_][A-Za-z0-9_.-]*$"
+          },
+          "uniqueItems": true
         },
         "parseAliases": {
           "type": "array",

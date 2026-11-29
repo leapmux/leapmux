@@ -2,7 +2,7 @@
 // (site/assets/js/lib/platform.mjs) with user agent strings of real browsers.
 
 import { describe, expect, it } from 'bun:test'
-import { detectPlatform, navigatorHints, PLATFORMS } from '../site/assets/js/lib/platform.mjs'
+import { detectPlatform, navigatorHints, PLATFORMS } from './platform.mjs'
 
 const UA = {
   macChrome: 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36',

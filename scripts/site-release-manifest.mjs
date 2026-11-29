@@ -7,7 +7,7 @@
 // - /releases/<channel>.txt, the index that site/static/install.sh reads
 //
 // The manifest lists the newest release of each channel. A pre-release leaves
-// GitHub after three newer ones (see the prune step of
+// GitHub after three newer ones (see the job prune-prereleases of
 // .github/workflows/ci.yaml), so a manifest ages. The release workflows
 // therefore publish the site again after each release and each pre-release.
 //
@@ -22,22 +22,19 @@
 // without one. With --require, a read that fails ends the script with an
 // error: the workflow that publishes the site passes it, because a published
 // site with no manifest falls back to links to the release list. Without it,
-// the script writes a manifest that states why no release is known, so that a
+// the script writes a manifest that states that no release is known, so that a
 // developer without a network connection still builds the site.
 
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 import process from 'node:process'
-import { readGithubJsonResponse } from './github-json.mjs'
+import { parseArgs } from 'node:util'
+import { ANONYMOUS } from './github-json.mjs'
 import { homebrewNames } from './homebrew-tap.mjs'
-import { defaultChannel, newestReleases, RELEASE_REPOSITORY } from './release-assets.mjs'
+import { defaultChannel, newestReleases, readReleases, RELEASE_REPOSITORY } from './release-assets.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
 const DEFAULT_OUTPUT_PATH = resolve(ROOT, 'site/data/release.json')
-// The newest release of each channel is among the newest releases of the
-// repository: every push to main adds a pre-release, and the workflow keeps
-// three of them beside the stable releases.
-const RELEASES_PATH = `/repos/${RELEASE_REPOSITORY}/releases?per_page=100`
 
 export const MANIFEST_SCHEMA_VERSION = 1
 
@@ -57,52 +54,55 @@ export function buildManifest(githubReleases) {
       homebrew: homebrewNames(channel),
     },
   ]))
-  const fallback = defaultChannel(channels)
-  if (!fallback)
-    throw new Error(`The repository ${RELEASE_REPOSITORY} has no release in any channel.`)
   return {
     schema_version: MANIFEST_SCHEMA_VERSION,
     available: true,
     repository: RELEASE_REPOSITORY,
-    default_channel: fallback,
+    default_channel: defaultChannel(channels),
     channels,
   }
 }
 
-/** The manifest of a build that could not read the releases. */
-export function unavailableManifest(reason) {
+/**
+ * The manifest of a build that could not read the releases. It holds no cause:
+ * the warning of the build states that, and every failed read then writes the
+ * same file, so a build without release data changes no source of the site.
+ */
+export function unavailableManifest() {
   return {
     schema_version: MANIFEST_SCHEMA_VERSION,
     available: false,
     repository: RELEASE_REPOSITORY,
-    reason,
   }
 }
 
 /** Read the releases and build the manifest. */
 export async function readManifest({ token, request = fetch } = {}) {
-  const credentials = token
-    ? { token }
-    : { anonymous: true }
-  const { data } = await readGithubJsonResponse(RELEASES_PATH, { ...credentials, request, description: 'Release list read' })
-  if (!Array.isArray(data))
-    throw new TypeError('The release list is not an array.')
-  return buildManifest(data)
+  // `||` also reads an empty token as no token.
+  return buildManifest(await readReleases({ token: token || ANONYMOUS, request }))
 }
 
-/** Parse the command line. */
+/**
+ * Parse the command line. A strict parse refuses an unknown flag, and a flag in the place of a
+ * value, such as `--output --require`.
+ */
 export function parseCliArgs(args) {
-  const options = { require: false, outputPath: DEFAULT_OUTPUT_PATH }
-  for (let index = 0; index < args.length; index++) {
-    const arg = args[index]
-    if (arg === '--require')
-      options.require = true
-    else if (arg === '--output' && args[index + 1])
-      options.outputPath = resolve(args[++index])
-    else
-      throw new Error(`unknown argument: ${arg}`)
+  const { values } = parseArgs({
+    args,
+    options: {
+      require: { type: 'boolean', default: false },
+      output: { type: 'string' },
+    },
+    strict: true,
+  })
+  if (values.output === '')
+    throw new Error('--output needs a path.')
+  return {
+    require: values.require,
+    outputPath: values.output === undefined
+      ? DEFAULT_OUTPUT_PATH
+      : resolve(values.output),
   }
-  return options
 }
 
 /**
@@ -118,7 +118,7 @@ export async function writeManifest({ require, outputPath, token, request, log =
     if (require)
       throw error
     log.warn(`No release data: ${error.message}. The site links to the release list of GitHub.`)
-    manifest = unavailableManifest(error.message)
+    manifest = unavailableManifest()
   }
   mkdirSync(dirname(outputPath), { recursive: true })
   writeFileSync(outputPath, `${JSON.stringify(manifest, null, 2)}\n`)

@@ -104099,7 +104099,7 @@ SOFTWARE.
 Source: <https://github.com/source-foundry/Hack>
 
 The Hack typeface (`site/static/fonts/hack/hack-*.woff2`) is the code font
-of the documentation site, which serves the four font files to its readers.
+of the documentation site, which serves each face and its official subset to its readers.
 It is not embedded in, served by, or distributed with the LeapMux application.
 
 ```

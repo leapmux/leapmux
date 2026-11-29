@@ -3,13 +3,17 @@
   through the root .dark class, with no script. doc-image.html derives the
   published files and fails the build when a master is missing.
 
+  Every master is a 2x capture, so the layout size of each image is half the
+  size of its master, and no caller states it. The generator crops an element,
+  and the crop of one element can differ by a few pixels between the themes.
+  So each image takes the size of its own master, and the frame takes the size
+  of the light master.
+
   Params (dict):
     page:    Page context (for RenderString on caption)
     src:     base filename without -light.png / -dark.png
     alt:     img alt text (falls back to caption)
     caption: optional Markdown caption
-    width:   optional positive integer string, the layout width in CSS pixels
-    height:  optional positive integer string, the layout height in CSS pixels
     sizes:   optional `sizes` attribute for the images
     eager:   bool (default false). The image of the active theme then loads
              at once with a high priority, and the other one stays lazy.
@@ -22,39 +26,27 @@
 {{- end -}}
 {{- $caption := .caption | default "" -}}
 {{- $alt := .alt | default $caption -}}
-{{- $width := printf "%v" (.width | default "") -}}
-{{- $height := printf "%v" (.height | default "") -}}
-{{- if and (ne $width "") (not (findRE `^[1-9][0-9]*$` $width)) -}}
-  {{- errorf "theme-screenshot: width must be a positive integer, got %q (%s)" $width $pos -}}
+{{- $light := resources.Get (printf "images/docs/%s-light.png" $src) -}}
+{{- if not $light -}}
+  {{- errorf "theme-screenshot: missing master static/images/docs/%s-light.png (%s)" $src $pos -}}
 {{- end -}}
-{{- if and (ne $height "") (not (findRE `^[1-9][0-9]*$` $height)) -}}
-  {{- errorf "theme-screenshot: height must be a positive integer, got %q (%s)" $height $pos -}}
-{{- end -}}
-{{- $sized := and (ne $width "") (ne $height "") -}}
+{{- $width := div $light.Width 2 -}}
+{{- $height := div $light.Height 2 -}}
 {{- $eager := eq .eager true -}}
-{{- $sizes := .sizes | default "" -}}
-{{- /* A sized screenshot never shows wider than 85% of its natural width (see custom.css). */ -}}
-{{- if and (not $sizes) $sized -}}
-  {{- $sizes = printf "min(100vw, %dpx)" (int (math.Round (mul (int $width) 0.85))) -}}
-{{- end -}}
-<figure class="doc-screenshot{{ if $sized }} doc-screenshot--sized{{ end }}"{{ if $sized }} style="{{ printf "--doc-screenshot-w: %s; --doc-screenshot-h: %s;" $width $height | safeCSS }}"{{ end }}>
+{{- /* A screenshot never shows wider than 85% of its natural width (see custom.css). */ -}}
+{{- $sizes := .sizes | default (printf "min(100vw, %dpx)" (int (math.Round (mul $width 0.85)))) -}}
+<figure class="doc-screenshot doc-screenshot--sized" style="{{ printf "--doc-screenshot-w: %d; --doc-screenshot-h: %d;" $width $height | safeCSS }}">
   <div class="doc-screenshot-frame">
     {{- range $variant := slice "light" "dark" -}}
-      {{- $image := dict
+      {{- partial "doc-image.html" (dict
         "name" (printf "%s-%s" $src $variant)
         "alt" $alt
         "class" (printf "doc-screenshot-%s" $variant)
+        "sizes" $sizes
         "eager" $eager
         "variant" $variant
         "pos" $pos
-      -}}
-      {{- if $sized -}}
-        {{- $image = merge $image (dict "width" (int $width) "height" (int $height)) -}}
-      {{- end -}}
-      {{- with $sizes -}}
-        {{- $image = merge $image (dict "sizes" .) -}}
-      {{- end -}}
-      {{- partial "doc-image.html" $image -}}
+      ) -}}
     {{- end -}}
   </div>
   {{- if $eager -}}

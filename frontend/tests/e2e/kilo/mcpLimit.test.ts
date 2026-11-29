@@ -38,7 +38,7 @@ vi.mock('../helpers/nativeStartupWorker', async importOriginal => ({
 // The launch names an executable that no test machine needs.
 vi.mock('../helpers/nativeStartupWrapper', async importOriginal => ({
   ...await importOriginal<typeof import('../helpers/nativeStartupWrapper')>(),
-  resolveNativeStartupLaunch: () => ({
+  resolveProviderStartupLaunch: () => ({
     binaryName: 'opencode',
     executable: '/private/opencode',
     holdWhen: ['acp'],
@@ -145,7 +145,7 @@ describe('exerciseOpencodeMcpInputLimit', () => {
         agentEnv: { OPENCODE_CONFIG_CONTENT: '{"provider":{}}' },
       },
     }
-    await expect(exerciseOpencodeMcpInputLimit(context, { binaryName: 'opencode', configurationVariable: 'OPENCODE_CONFIG_CONTENT' })).rejects.toBe(opened)
+    await expect(exerciseOpencodeMcpInputLimit(context, { configurationVariable: 'OPENCODE_CONFIG_CONTENT' })).rejects.toBe(opened)
     expect(workingDir).toHaveBeenCalledExactlyOnceWith('opencode-family-mcp-limit-')
     const directory = workingDir.mock.results[0]?.value
     if (typeof directory !== 'string')

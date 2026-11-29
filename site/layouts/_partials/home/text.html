@@ -1,7 +1,7 @@
 {{- /*
   Returns one text of data/home.yaml as HTML, with its count placeholders
   filled. Each count sits in an element with a data attribute, so that
-  scripts/verify-coding-agent-site.mjs can compare it with the matrix.
+  scripts/verify-site-matrix.mjs can compare it with the matrix.
 
   Params (dict):
     text:     the text
@@ -17,6 +17,13 @@
   {{- $out = .text | htmlEscape -}}
 {{- end -}}
 {{- $out = replace $out "{agents}" (printf `<span data-agent-provider-count>%d</span>` .counts.agents) -}}
+{{- if strings.Contains $out "{named_agents}" -}}
+  {{- $names := slice -}}
+  {{- range .counts.named_agents -}}
+    {{- $names = $names | append (printf `<span data-agent-named="%s">%s</span>` .id (htmlEscape .label)) -}}
+  {{- end -}}
+  {{- $out = replace $out "{named_agents}" (delimit $names ", ") -}}
+{{- end -}}
 {{- $out = replace $out "{more_agents}" (printf `<span data-agent-provider-more-count>%d</span>` .counts.more_agents) -}}
 {{- $out = replace $out "{cells}" (printf `<span data-agent-matrix-cell-count>%s</span>` (lang.FormatNumber 0 .counts.cells)) -}}
 {{- return ($out | safeHTML) -}}

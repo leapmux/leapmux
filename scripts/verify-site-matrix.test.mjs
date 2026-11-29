@@ -1,58 +1,10 @@
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
-import { tmpdir } from 'node:os'
+import { readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
-import { buildManifest, unavailableManifest } from './site-release-manifest.mjs'
 import { scratchDirectories, writeFiles } from './test-support.mjs'
-import { githubRelease } from './test-support/release-fixture.mjs'
-import { codingAgentMatrixDimensions, findDuplicateTopH1, findOrphanH2Headings, themeColors, verifyAgentIndex, verifyAgentPage, verifyAgentPages, verifyBuiltSiteArtifacts, verifyCodingAgentProviderCount, verifyCodingAgentSite, verifyHomePage, verifyInternalAnchors, verifyReleaseLinks, verifyReverseProxySamples, verifySecurityTxt, verifyThemeColors } from './verify-coding-agent-site.mjs'
+import { CELL_DETAIL, checklist, PROVIDER_DETAIL, SUPPORT_STATES } from './test-support/site-fixtures.mjs'
+import { codingAgentMatrixDimensions, PROVIDER_COUNT_PAGES, verifyAgentIndex, verifyAgentPage, verifyAgentPages, verifyCodingAgentProviderCount, verifyCodingAgentSite, verifyHomePage } from './verify-site-matrix.mjs'
 
-const require = createRequire(new URL('../frontend/package.json', import.meta.url))
-const { JSDOM } = require('jsdom')
-
-const SUPPORT_STATES = [
-  { id: 'supported', symbol: '✅', label: 'Supported' },
-  { id: 'agent-limit', symbol: '🚫', label: 'The agent does not offer it' },
-  { id: 'leapmux-limit', symbol: '🚧', label: 'LeapMux does not support it yet' },
-]
-const CELL_DETAIL = 'Maintainer evidence that the website must never show.'
-const PROVIDER_DETAIL = 'Provider evidence that stays with the maintainers.'
-
-const features = {
-  groups: [
-    { id: 'tools', label: 'Tools' },
-  ],
-  features: [
-    {
-      id: 'mcp-input-request',
-      label: 'MCP input request',
-      description: 'Collects requested fields.',
-      showInMatrix: true,
-      group: 'tools',
-    },
-  ],
-}
-const checklist = {
-  supportStates: SUPPORT_STATES,
-  providerGroups: [
-    [
-      {
-        id: 'pi',
-        label: 'Pi',
-        url: 'https://pi.dev/',
-        icon: '/icons/agents/pi.svg',
-        userNote: 'Provider note.',
-        detailNote: PROVIDER_DETAIL,
-      },
-    ],
-  ],
-  cells: {
-    'mcp-input-request': {
-      pi: { support: 'agent-limit', userNote: 'Cell-specific **value**. See [the issue](https://pi.dev/issues/1).', detailNote: CELL_DETAIL },
-    },
-  },
-}
 const html = `
 <p>LeapMux supports <span data-agent-provider-count>1</span> providers.</p>
 <div class="provider-logos"><a href="https://pi.dev/">
@@ -75,6 +27,21 @@ const html = `
   <div id="note-pi-mcp-input-request"><strong><span aria-hidden="true">🚫</span> Pi — MCP input request:</strong><p>Cell-specific <strong>value</strong>. See <a href="https://pi.dev/issues/1">the issue</a>.</p></div>
 </section>
 `
+
+const features = {
+  groups: [
+    { id: 'tools', label: 'Tools' },
+  ],
+  features: [
+    {
+      id: 'mcp-input-request',
+      label: 'MCP input request',
+      description: 'Collects requested fields.',
+      showInMatrix: true,
+      group: 'tools',
+    },
+  ],
+}
 
 const SECOND_GROUP_BODY = `<tbody><tr class="feature-group-header"><th scope="rowgroup">Conversation</th>
     <td class="feature-group-logo" aria-hidden="true"><span class="provider-link"><img src="/icons/agents/pi.svg" alt=""><span class="provider-hover-label">Pi</span></span></td></tr>
@@ -525,6 +492,24 @@ describe('verifyCodingAgentSite feature groups', () => {
   })
 })
 
+describe('PROVIDER_COUNT_PAGES', () => {
+  it('lists every page whose source uses the agent-provider-count shortcode', () => {
+    const contentDir = resolve(import.meta.dirname, '../site/content')
+    const pages = []
+    const walk = (directory) => {
+      for (const entry of readdirSync(directory, { withFileTypes: true })) {
+        const path = join(directory, entry.name)
+        if (entry.isDirectory())
+          walk(path)
+        else if (entry.name.endsWith('.md') && readFileSync(path, 'utf8').includes('agent-provider-count'))
+          pages.push(path.slice(contentDir.length + 1).replace(/\\/g, '/').replace(/(?:\/_index)?\.md$/, ''))
+      }
+    }
+    walk(contentDir)
+    expect(pages.sort()).toEqual([...PROVIDER_COUNT_PAGES].sort())
+  })
+})
+
 describe('verifyCodingAgentProviderCount', () => {
   it('accepts a count without a feature table', () => {
     expect(verifyCodingAgentProviderCount('<span data-agent-provider-count>1</span>', checklist)).toEqual([])
@@ -557,6 +542,7 @@ describe('verifyCodingAgentProviderCount', () => {
 // agents, and the page of each agent. Three providers in two roster parts, and two published
 // features whose order in the features list differs from the order of their groups.
 const SITE_AMP_DETAIL = 'The stream protocol of Amp has no question tool, as its protocol reference states.'
+
 const siteFeatures = {
   groups: [
     { id: 'conversation', label: 'Conversation' },
@@ -585,6 +571,7 @@ const siteFeatures = {
     },
   ],
 }
+
 const siteChecklist = {
   supportStates: SUPPORT_STATES,
   providerGroups: [
@@ -635,12 +622,14 @@ const siteChecklist = {
     },
   },
 }
+
 const LEGEND_ENTRIES = '<li><span aria-hidden="true">✅</span> Supported</li><li><span aria-hidden="true">🚫</span> The agent does not offer it</li><li><span aria-hidden="true">🚧</span> LeapMux does not support it yet</li>'
+
 const AMP_ICONS = alt => `<img class="lm-theme-light" src="/icons/agents/amp.svg" alt="${alt}"><img class="lm-theme-dark" src="/icons/agents/dark/amp.svg" alt="${alt}">`
 
 const homeHtml = `
 <h1>Run a fleet of coding agents on machines you own.</h1>
-<p>Claude Code, Codex, and <span data-agent-provider-more-count>1</span> more agents work side by side.</p>
+<p><span data-agent-named="pi">Pi</span>, <span data-agent-named="amp">Amp</span>, and <span data-agent-provider-more-count>1</span> more agents work side by side.</p>
 <div class="lm-hero-agents">
   <ul class="lm-hero-agent-list" role="list">
     <li><a class="lm-hero-agent" href="/agents/pi/"><img src="/icons/agents/pi.svg" alt=""><span>Pi</span></a></li>
@@ -679,6 +668,23 @@ describe('verifyHomePage', () => {
       .toEqual(['matrix cell count 1 is "9", expected 6'])
     // The hidden feature does not count: three providers and two published features give six cells.
     expect(verify(homeHtml.replace('data-agent-matrix-cell-count>6<', 'data-agent-matrix-cell-count>9<'))).not.toEqual([])
+  })
+
+  // The count of the other agents follows the names that the hero states, so a third name
+  // changes the count that the page must state.
+  it('counts the other agents without the agents that the hero names', () => {
+    const threeNamed = homeHtml.replace('<span data-agent-named="amp">Amp</span>, and', '<span data-agent-named="amp">Amp</span>, <span data-agent-named="kilo">Kilo</span>, and')
+    expect(verify(threeNamed)).toEqual(['count of the other providers 1 is "1", expected 0'])
+    expect(verify(threeNamed.replace('data-agent-provider-more-count>1<', 'data-agent-provider-more-count>0<'))).toEqual([])
+  })
+
+  it('rejects a named agent that is no provider, that has another label, or that the hero names twice', () => {
+    expect(verify(homeHtml.replace('data-agent-named="amp">Amp<', 'data-agent-named="cursor">Cursor<')))
+      .toEqual(['the hero names the agent "cursor", which is no provider of the matrix'])
+    expect(verify(homeHtml.replace('data-agent-named="amp">Amp<', 'data-agent-named="amp">Amp Code<')))
+      .toEqual(['the hero names the agent "amp" as "Amp Code", not "Amp"'])
+    expect(verify(homeHtml.replace('data-agent-named="amp">Amp<', 'data-agent-named="pi">Pi<')))
+      .toEqual(['the hero names the agent "pi" twice', 'count of the other providers 1 is "1", expected 2'])
   })
 
   it('rejects a page without the provider count', () => {
@@ -857,6 +863,7 @@ describe('verifyAgentIndex', () => {
 
 /** The page of one agent, as layouts/agents/page.html and _partials/agent-page-body.html render it. */
 const featureLink = (id, label) => `<a href="/docs/reference/supported-agents/#feature-${id}">${label}</a>`
+
 const piPageHtml = `
 <main id="content" class="lm-agent-page">
   <header class="lm-agent-header"><h1>Pi in LeapMux</h1></header>
@@ -875,6 +882,7 @@ const piPageHtml = `
   </div>
 </main>
 `
+
 const ampPageHtml = `
 <main id="content" class="lm-agent-page">
   <header class="lm-agent-header"><h1>Amp in LeapMux</h1></header>
@@ -1003,966 +1011,5 @@ describe('verifyAgentPages', () => {
       'agents/amp/index.md: missing generated Markdown companion',
       'agents/kilo/index.html: missing built HTML page',
     ])
-  })
-})
-
-describe('verifyReleaseLinks', () => {
-  const scratch = scratchDirectories()
-  afterEach(scratch.cleanup)
-  const PRERELEASE = githubRelease({ tag: 'prerelease-20261129-005600', version: '0.0.1-dev' })
-  const STABLE = githubRelease({ tag: 'v1.2.3', version: '1.2.3' })
-  const prereleaseOnly = buildManifest([PRERELEASE])
-  const noRelease = '# LeapMux release index.\n# channel: stable\n# status: none\n'
-
-  /** The release index of one channel, as layouts/_partials/release-index.txt renders it. */
-  function releaseIndex(release) {
-    return [
-      '# LeapMux release index.',
-      `# channel: ${release.channel}`,
-      '# status: released',
-      ...Object.entries(release.assets).map(([role, asset]) => `${role} ${asset.sha256} ${asset.size} ${asset.url}`),
-      '',
-    ].join('\n')
-  }
-
-  /** The pages that offer a download, for the default channel of a manifest. */
-  function builtSite(manifest) {
-    const publicDir = scratch.create('release-links')
-    const release = manifest.channels[manifest.default_channel]
-    const installer = release.assets['desktop-macos-arm64-dmg']
-    const { tap, desktop_cask: desktopCask, cli_cask: cliCask } = release.homebrew
-    writeFiles(publicDir, {
-      'index.html': `<a class="lm-download-option" data-platform="default" href="/download/">Download LeapMux</a><a class="lm-download-option" data-platform="macos" href="${installer.url}" data-lm-download-file="${installer.name}">Download for Mac</a>`,
-      'download/index.html': [
-        ...Object.entries(release.assets).map(([role, asset]) => `<a class="lm-file-link" href="${asset.url}" data-asset-role="${role}">${asset.name}</a>`),
-        `<pre><code>brew install --cask ${tap}/${desktopCask}</code></pre>`,
-        `<pre><code>brew install ${tap}/${cliCask}</code></pre>`,
-      ].join('\n'),
-      'docs/index.html': '<p>No download here.</p>',
-      'releases/stable.txt': manifest.channels.stable
-        ? releaseIndex(manifest.channels.stable)
-        : noRelease,
-      'releases/prerelease.txt': manifest.channels.prerelease
-        ? releaseIndex(manifest.channels.prerelease)
-        : noRelease.replace('stable', 'prerelease'),
-    })
-    return publicDir
-  }
-
-  it('accepts the links, the commands, and the indexes of a build with one pre-release', () => {
-    expect(verifyReleaseLinks(builtSite(prereleaseOnly), prereleaseOnly)).toEqual([])
-  })
-
-  it('accepts a build with both channels, where the pages offer the stable release', () => {
-    const both = buildManifest([PRERELEASE, STABLE])
-    expect(both.default_channel).toBe('stable')
-    expect(verifyReleaseLinks(builtSite(both), both)).toEqual([])
-  })
-
-  it('rejects a page that still offers the files of an older release', () => {
-    // CI keeps only the newest three pre-releases, so a link to an older one stops working.
-    const older = buildManifest([
-      githubRelease({ tag: 'prerelease-20261101-000000', version: '0.0.1-dev' }),
-    ])
-    const errors = verifyReleaseLinks(builtSite(older), prereleaseOnly)
-    expect(errors).toContain('index.html: the link of LeapMuxDesktop_0.0.1-dev_arm64.dmg differs from the release manifest')
-    expect(errors).toContain('download/index.html: the link of cli-linux-amd64-tar differs from the release manifest')
-    expect(errors).toContain('releases/prerelease.txt: differs from the release manifest')
-  })
-
-  it('rejects a link to a file that the manifest does not hold', () => {
-    const publicDir = builtSite(prereleaseOnly)
-    writeFileSync(join(publicDir, 'index.html'), '<a href="https://example.com/x.dmg" data-lm-download-file="LeapMuxDesktop_9.9.9_arm64.dmg">Download</a><a href="https://example.com/y" data-asset-role="desktop-macos-x64-dmg">Intel</a>')
-    expect(verifyReleaseLinks(publicDir, prereleaseOnly)).toEqual([
-      'index.html: offers LeapMuxDesktop_9.9.9_arm64.dmg, which the release manifest does not hold',
-      'index.html: offers desktop-macos-x64-dmg, which the release manifest does not hold',
-    ])
-  })
-
-  it('rejects a download page that lacks a file or a Homebrew command', () => {
-    const publicDir = builtSite(prereleaseOnly)
-    const page = readFileSync(join(publicDir, 'download/index.html'), 'utf8')
-    writeFileSync(join(publicDir, 'download/index.html'), page
-      .split('\n')
-      .filter(line => !line.includes('data-asset-role="cli-windows-amd64-zip"') && !line.includes('--cask'))
-      .join('\n'))
-    expect(verifyReleaseLinks(publicDir, prereleaseOnly)).toEqual([
-      'download/index.html: offers no link for cli-windows-amd64-zip',
-      'download/index.html: lacks the command "brew install --cask leapmux/tap/leapmux-desktop@prerelease"',
-    ])
-    rmSync(join(publicDir, 'download/index.html'))
-    expect(verifyReleaseLinks(publicDir, prereleaseOnly)).toEqual(['download/index.html: missing built HTML page'])
-  })
-
-  it('rejects a release index that is absent, incomplete, or filled for a channel without a release', () => {
-    const publicDir = builtSite(prereleaseOnly)
-    const index = readFileSync(join(publicDir, 'releases/prerelease.txt'), 'utf8')
-    writeFileSync(join(publicDir, 'releases/prerelease.txt'), index.split('\n').filter(line => !line.startsWith('cli-macos-arm64-tar ')).join('\n'))
-    writeFileSync(join(publicDir, 'releases/stable.txt'), index)
-    expect(verifyReleaseLinks(publicDir, prereleaseOnly)).toEqual([
-      'releases/stable.txt: must state "status: none" and hold no file, because the manifest has no stable release',
-      'releases/prerelease.txt: differs from the release manifest',
-    ])
-    rmSync(join(publicDir, 'releases/prerelease.txt'))
-    writeFileSync(join(publicDir, 'releases/stable.txt'), '# channel: stable\n')
-    expect(verifyReleaseLinks(publicDir, prereleaseOnly)).toEqual([
-      'releases/stable.txt: must state "status: none" and hold no file, because the manifest has no stable release',
-      'releases/prerelease.txt: missing release index',
-    ])
-  })
-
-  it('accepts the lines of an index in any order', () => {
-    const publicDir = builtSite(prereleaseOnly)
-    const lines = readFileSync(join(publicDir, 'releases/prerelease.txt'), 'utf8').split('\n')
-    writeFileSync(join(publicDir, 'releases/prerelease.txt'), lines.toReversed().join('\n'))
-    expect(verifyReleaseLinks(publicDir, prereleaseOnly)).toEqual([])
-  })
-
-  it.each([
-    ['no manifest', null],
-    [
-      'a manifest that states no release',
-      unavailableManifest('offline'),
-    ],
-  ])('requires a build with %s to offer no direct link and no file in an index', (_name, manifest) => {
-    const publicDir = scratch.create('release-links')
-    writeFiles(publicDir, {
-      'index.html': '<a class="lm-download-option" data-platform="default" href="/download/">Download LeapMux</a>',
-      'download/index.html': '<a class="lm-file-link" href="https://github.com/leapmux/leapmux/releases">Apple Silicon (.dmg)</a>',
-      'releases/stable.txt': noRelease,
-      'releases/prerelease.txt': noRelease.replace('stable', 'prerelease'),
-    })
-    expect(verifyReleaseLinks(publicDir, manifest)).toEqual([])
-    // The pages of a build that had release data must not survive into a build that has none.
-    const stale = builtSite(prereleaseOnly)
-    const errors = verifyReleaseLinks(stale, manifest)
-    expect(errors).toContain('index.html: offers LeapMuxDesktop_0.0.1-dev_arm64.dmg, which the release manifest does not hold')
-    expect(errors).toContain('download/index.html: offers cli-linux-amd64-tar, which the release manifest does not hold')
-    expect(errors).toContain('releases/prerelease.txt: must state "status: none" and hold no file, because the manifest has no prerelease release')
-  })
-})
-
-describe('verifySecurityTxt', () => {
-  const scratch = scratchDirectories()
-  afterEach(scratch.cleanup)
-  const NOW = new Date('2026-11-29T05:00:00Z')
-
-  function withSecurityTxt(lines) {
-    const publicDir = scratch.create('security-txt')
-    writeFiles(publicDir, { '.well-known/security.txt': `${lines.join('\n')}\n` })
-    return publicDir
-  }
-  const fields = (overrides = {}) => Object.entries({
-    Contact: 'https://github.com/leapmux/leapmux/security/advisories/new',
-    Expires: '2027-05-29T05:00:00Z',
-    Canonical: 'https://leapmux.dev/.well-known/security.txt',
-    ...overrides,
-  }).filter(([, value]) => value !== undefined).map(([name, value]) => `${name}: ${value}`)
-
-  it('accepts a contact, the canonical URL, and an expiry date within one year', () => {
-    expect(verifySecurityTxt(withSecurityTxt(fields()), NOW)).toEqual([])
-    expect(verifySecurityTxt(withSecurityTxt(fields({ Contact: 'mailto:security@example.com' })), NOW)).toEqual([])
-    expect(verifySecurityTxt(withSecurityTxt([
-      '# A comment.',
-      ...fields(),
-      'Preferred-Languages: en',
-    ]), NOW)).toEqual([])
-  })
-
-  it('rejects a build without the file', () => {
-    expect(verifySecurityTxt(scratch.create('security-txt'), NOW)).toEqual(['.well-known/security.txt: missing security contact file'])
-  })
-
-  it('rejects a missing or an insecure contact, and a wrong canonical URL', () => {
-    expect(verifySecurityTxt(withSecurityTxt(fields({ Contact: undefined })), NOW))
-      .toEqual(['.well-known/security.txt: Contact must be an https:// or a mailto: address'])
-    expect(verifySecurityTxt(withSecurityTxt(fields({ Contact: 'http://example.com/report' })), NOW))
-      .toEqual(['.well-known/security.txt: Contact must be an https:// or a mailto: address'])
-    expect(verifySecurityTxt(withSecurityTxt(fields({ Canonical: 'https://leapmux.dev/security.txt' })), NOW))
-      .toEqual(['.well-known/security.txt: Canonical must be the URL of this file'])
-  })
-
-  it('rejects an expiry date that is absent, malformed, past, or more than one year ahead', () => {
-    const expires = value => verifySecurityTxt(withSecurityTxt(fields({ Expires: value })), NOW)
-    expect(expires(undefined)).toEqual(['.well-known/security.txt: Expires must be a date'])
-    expect(expires('next year')).toEqual(['.well-known/security.txt: Expires must be a date'])
-    expect(expires('2026-11-28T05:00:00Z')).toEqual(['.well-known/security.txt: Expires lies in the past'])
-    // The moment of the check itself is not ahead of it.
-    expect(expires('2026-11-29T05:00:00Z')).toEqual(['.well-known/security.txt: Expires lies in the past'])
-    expect(expires('2026-11-29T05:00:01Z')).toEqual([])
-    expect(expires('2027-11-30T05:00:00Z')).toEqual([])
-    expect(expires('2027-11-30T05:00:01Z')).toEqual(['.well-known/security.txt: Expires lies more than one year ahead'])
-  })
-
-  it('reads the first value of a field that occurs twice', () => {
-    expect(verifySecurityTxt(withSecurityTxt([
-      ...fields(),
-      'Expires: 2020-01-01T00:00:00Z',
-    ]), NOW)).toEqual([])
-  })
-})
-
-describe('themeColors', () => {
-  it('gives each plain color as hex, under the name that the token stylesheet writes', () => {
-    expect(themeColors({
-      '--primary': 'rgb(13 148 136)',
-      '--primary-foreground': 'rgb(255 255 255)',
-      '--lm-danger-subtle': 'rgb(253 235 233)',
-      '--lm-opencode-inner': '#4B4646',
-      '--background': 'rgb(0 0 0)',
-    })).toEqual({
-      'primary': '#0d9488',
-      'primary-foreground': '#ffffff',
-      'danger-subtle': '#fdebe9',
-      'opencode-inner': '#4b4646',
-      'background': '#000000',
-    })
-  })
-
-  it('leaves out a value with an alpha part and a value that refers to another variable', () => {
-    expect(themeColors({
-      '--lm-bg-translucent': 'rgba(255, 254, 252, 0.5)',
-      '--scrollbar-thumb': 'rgb(from var(--muted-foreground) r g b / 0.35)',
-      '--scrollbar-track': 'transparent',
-      '--half': 'rgb(13 148 136 / 0.5)',
-    })).toEqual({})
-    expect(themeColors({})).toEqual({})
-  })
-})
-
-describe('verifyThemeColors', () => {
-  const scratch = scratchDirectories()
-  afterEach(scratch.cleanup)
-  const THEME = {
-    light: {
-      '--background': 'rgb(255 254 252)',
-      '--primary': 'rgb(13 148 136)',
-      '--scrollbar-thumb': 'rgb(from var(--muted-foreground) r g b / 0.35)',
-    },
-    dark: {
-      '--background': 'rgb(26 25 23)',
-      '--primary': 'rgb(20 184 166)',
-      '--lm-opencode-inner': '#4B4646',
-    },
-  }
-  // The stylesheet as the build writes it: the defaults of Hextra, then the tokens of the site.
-  const HEXTRA = ':root{--primary-hue:212deg;--primary-saturation:100%;--primary-lightness:50%}.dark{--primary-hue:204deg;--primary-saturation:100%;--primary-lightness:50%}'
-    + ':root{--hx-color-primary-600:hsl(var(--primary-hue) var(--primary-saturation) calc(calc(var(--primary-lightness) / 50) * 45))}'
-  const tokens = (overrides = {}) => {
-    const values = {
-      lightBackground: '#fffefc',
-      lightPrimary: '#0d9488',
-      darkBackground: '#1a1917',
-      darkPrimary: '#14b8a6',
-      darkOpencode: '#4b4646',
-      lightScale: '--primary-hue:174.67deg;--primary-saturation:83.85%;--primary-lightness:35.08%',
-      darkScale: '--primary-hue:173.41deg;--primary-saturation:80.39%;--primary-lightness:44.44%',
-      lightPin: '#0d9488',
-      darkPin: '#14b8a6',
-      ...overrides,
-    }
-    return `:root{--lm-theme-light-background:${values.lightBackground};--lm-theme-light-primary:${values.lightPrimary};`
-      + `--lm-theme-dark-background:${values.darkBackground};--lm-theme-dark-primary:${values.darkPrimary};--lm-theme-dark-opencode-inner:${values.darkOpencode};`
-      + `--lm-theme-background:var(--lm-theme-light-background);--lm-theme-primary:var(--lm-theme-light-primary);`
-      + `${values.lightScale};--hx-color-primary-600:${values.lightPin}}`
-      + `.dark{--lm-theme-background:var(--lm-theme-dark-background);--lm-theme-primary:var(--lm-theme-dark-primary);`
-      + `${values.darkScale};--hx-color-primary-600:${values.darkPin}}`
-  }
-  function withStylesheet(css, name = 'main.min.0123abcd.css') {
-    const publicDir = scratch.create('theme-colors')
-    writeFiles(publicDir, { [`css/compiled/${name}`]: css })
-    return publicDir
-  }
-  const verify = (overrides, theme = THEME) => verifyThemeColors(withStylesheet(HEXTRA + tokens(overrides)), theme)
-  const FILE = 'css/compiled/main.min.0123abcd.css'
-
-  it('accepts the stylesheet that states every plain color and a primary scale around the primary color', () => {
-    expect(verify()).toEqual([])
-  })
-
-  it('accepts a color that the minifier shortened, and a color in capitals', () => {
-    const theme = {
-      light: { ...THEME.light, '--background': 'rgb(255 255 255)' },
-      dark: THEME.dark,
-    }
-    expect(verify({ lightBackground: '#fff' }, theme)).toEqual([])
-    expect(verify({ lightBackground: '#FFFFFF' }, theme)).toEqual([])
-  })
-
-  it('accepts the development build, which keeps the plain name of the stylesheet', () => {
-    expect(verifyThemeColors(withStylesheet(HEXTRA + tokens(), 'main.css'), THEME)).toEqual([])
-  })
-
-  it('reports a color that differs from the contract', () => {
-    expect(verify({ lightPrimary: '#0f766e', lightPin: '#0f766e' })).toEqual([
-      `${FILE}: --lm-theme-light-primary is ["#0f766e"], expected ["#0d9488"] from contracts/theme-default.json`,
-    ])
-    expect(verify({ darkBackground: '#000000' })).toEqual([
-      `${FILE}: --lm-theme-dark-background is ["#000000"], expected ["#1a1917"] from contracts/theme-default.json`,
-    ])
-  })
-
-  it('reports a color that the stylesheet does not state, and one that it states twice', () => {
-    const css = HEXTRA + tokens()
-    expect(verifyThemeColors(withStylesheet(css.replace('--lm-theme-dark-opencode-inner:#4b4646;', '')), THEME)).toEqual([
-      `${FILE}: --lm-theme-dark-opencode-inner is [], expected ["#4b4646"] from contracts/theme-default.json`,
-    ])
-    expect(verifyThemeColors(withStylesheet(`${css}:root{--lm-theme-light-primary:#123456}`), THEME)).toEqual([
-      `${FILE}: --lm-theme-light-primary is ["#0d9488","#123456"], expected ["#0d9488"] from contracts/theme-default.json`,
-    ])
-  })
-
-  it('does not take the variable of the active mode for the variable of one mode', () => {
-    // `--lm-theme-primary` and `--lm-theme-light-primary-foreground` both hold the name of another variable.
-    const theme = {
-      light: { ...THEME.light, '--primary-foreground': 'rgb(255 255 255)' },
-      dark: THEME.dark,
-    }
-    expect(verify({}, theme)).toEqual([
-      `${FILE}: --lm-theme-light-primary-foreground is [], expected ["#ffffff"] from contracts/theme-default.json`,
-    ])
-  })
-
-  it('reports a step 600 that is not pinned to the primary color of each mode', () => {
-    expect(verify({ darkPin: '#2dd4bf' })).toEqual([
-      `${FILE}: --hx-color-primary-600 is pinned to ["#0d9488","#2dd4bf"], expected ["#0d9488","#14b8a6"]`,
-    ])
-    expect(verifyThemeColors(withStylesheet((HEXTRA + tokens()).replace(';--hx-color-primary-600:#14b8a6', '')), THEME)).toEqual([
-      `${FILE}: --hx-color-primary-600 is pinned to ["#0d9488"], expected ["#0d9488","#14b8a6"]`,
-    ])
-  })
-
-  it('reports scale inputs that do not give the primary color at step 600', () => {
-    // The values that the site stated by hand before it read the contract.
-    expect(verify({ lightScale: '--primary-hue:174deg;--primary-saturation:76%;--primary-lightness:38%' })).toEqual([
-      `${FILE}: the light primary scale gives rgb(21 153 140) at step 600, expected #0d9488`,
-    ])
-    expect(verify({ darkScale: '--primary-hue:172deg;--primary-saturation:68%;--primary-lightness:52%' })).toEqual([
-      `${FILE}: the dark primary scale gives rgb(38 200 179) at step 600, expected #14b8a6`,
-    ])
-  })
-
-  it('tolerates the rounding of the scale inputs by one unit of a channel', () => {
-    expect(verify({ lightScale: '--primary-hue:174.7deg;--primary-saturation:83.9%;--primary-lightness:35.1%' })).toEqual([])
-  })
-
-  it('reports scale inputs that are no numbers', () => {
-    expect(verify({ darkScale: '--primary-hue:var(--x);--primary-saturation:80.39%;--primary-lightness:44.44%' })).toEqual([
-      `${FILE}: the dark inputs of the primary scale are not numbers`,
-    ])
-  })
-
-  it('reports a palette without a plain primary color', () => {
-    const theme = {
-      light: { '--background': 'rgb(255 254 252)', '--primary': 'var(--other)' },
-      dark: THEME.dark,
-    }
-    expect(verify({}, theme)).toContain(`${FILE}: the light palette of contracts/theme-default.json has no plain --primary color`)
-  })
-
-  it('reports a build without exactly one main stylesheet', () => {
-    expect(verifyThemeColors(scratch.create('theme-colors-empty'), THEME)).toEqual([
-      'css/compiled: found 0 main stylesheets, expected 1',
-    ])
-    const publicDir = withStylesheet(HEXTRA + tokens())
-    writeFiles(publicDir, { 'css/compiled/main.min.ffff0000.css': HEXTRA + tokens() })
-    expect(verifyThemeColors(publicDir, THEME)).toEqual([
-      'css/compiled: found 2 main stylesheets, expected 1',
-    ])
-  })
-
-  it('accepts the real contract shape: every plain color of both palettes', () => {
-    const theme = JSON.parse(readFileSync(resolve(import.meta.dirname, '../contracts/theme-default.json'), 'utf8'))
-    const light = themeColors(theme.light)
-    const dark = themeColors(theme.dark)
-    // The contract must keep a plain primary color, or the site has no accent.
-    expect(light.primary).toMatch(/^#[0-9a-f]{6}$/)
-    expect(dark.primary).toMatch(/^#[0-9a-f]{6}$/)
-    expect(Object.keys(light).length).toBeGreaterThan(20)
-    expect(Object.keys(dark).length).toBeGreaterThan(20)
-  })
-})
-
-describe('findOrphanH2Headings', () => {
-  it('flags an H2 heading followed directly by another H2 heading or EOF', () => {
-    const md = [
-      '# Title',
-      '',
-      '## Empty section',
-      '',
-      '## Populated section',
-      '',
-      'Some text.',
-      '',
-      '## Trailing empty',
-    ].join('\n')
-
-    expect(findOrphanH2Headings(md)).toEqual([
-      { line: 3, heading: '## Empty section' },
-      { line: 9, heading: '## Trailing empty' },
-    ])
-  })
-
-  it('allows an H2 heading followed by an H3 subsection and ignores headings inside fenced code blocks', () => {
-    const md = [
-      '## Run your first parallel session',
-      '',
-      '### Launch LeapMux in solo mode',
-      '',
-      '```bash',
-      '## comment line one',
-      '## comment line two',
-      '```',
-    ].join('\n')
-
-    expect(findOrphanH2Headings(md)).toEqual([])
-  })
-})
-
-describe('verifyBuiltSiteArtifacts', () => {
-  function createMockConfigReference() {
-    const metrics = Array.from({ length: 21 }, (_, index) => ({
-      name: `leapmux_metric_${index + 1}`,
-      type: 'Counter',
-      labels: [],
-      meaning: `Metric ${index + 1}.`,
-      group: 'HTTP and RPC metrics',
-    }))
-    return {
-      schema_version: 1,
-      source: '/docs/admin/configuration-reference/',
-      sections: [
-        {
-          id: 'hub-configuration',
-          title: 'Hub configuration',
-          groups: [
-            {
-              id: 'server-options',
-              title: 'Server options',
-              columns: ['config_key'],
-              entries: [
-                { config_key: 'listen' },
-              ],
-            },
-          ],
-        },
-        {
-          id: 'worker-configuration',
-          title: 'Worker configuration',
-          groups: [
-            {
-              id: 'worker-options',
-              title: 'Worker options',
-              columns: ['config_key'],
-              entries: [
-                { config_key: 'name' },
-              ],
-            },
-          ],
-        },
-        {
-          id: 'storage-backends',
-          title: 'Storage backends',
-          groups: [
-            {
-              id: 'sqlite-default',
-              title: 'SQLite (default)',
-              columns: ['config_key'],
-              entries: [
-                { config_key: 'storage.sqlite.path' },
-              ],
-            },
-          ],
-        },
-        {
-          id: 'prometheus-metrics',
-          title: 'Prometheus metrics',
-          groups: [
-            {
-              id: 'http-and-rpc-metrics',
-              title: 'HTTP and RPC metrics',
-              columns: ['metric'],
-              entries: [
-                { metric: 'leapmux_metric_1' },
-              ],
-            },
-          ],
-        },
-      ],
-      metrics,
-    }
-  }
-
-  function createMockPublicDir() {
-    const dir = mkdtempSync(join(tmpdir(), 'leapmux-site-artifacts-'))
-    const dirs = [
-      'docs/getting-started/quick-start',
-      'docs/getting-started/concepts',
-      'docs/admin/configuration',
-      'docs/admin/encryption-and-data',
-      'docs/admin/recover',
-      'docs/admin/reverse-proxy',
-      'docs/admin/starting-and-stopping',
-      'docs/recipes/parallel-agents',
-      'docs/reference/faq',
-      'docs/reference/supported-agents',
-      'docs/reference/commands',
-      'download',
-      'changelog',
-      'pagefind',
-      'vendor/asciinema-player',
-    ]
-    for (const relDir of dirs)
-      mkdirSync(join(dir, relDir), { recursive: true })
-
-    writeFileSync(join(dir, 'docs/getting-started/quick-start/index.md'), [
-      '# Quick Start',
-      '',
-      '## Run your first parallel session',
-      '',
-      '### Launch LeapMux in solo mode',
-      '### Create a workspace and start your first agent',
-      '### Open a second agent and a shell terminal side by side',
-      '### Send prompts, tune settings, and inspect diffs',
-      '',
-      'Done.',
-    ].join('\n'))
-    writeFileSync(join(dir, 'docs/admin/encryption-and-data/index.md'), [
-      '# Encryption & Data',
-      '',
-      '### Generate a new active key version',
-      '### Restart the Hub',
-      '### Re-encrypt existing persistent rows',
-      '### Remove the retired key version (optional)',
-      '### Stop the Hub and affected Workers',
-      '### Restore the database and matching `encryption.key`',
-      '### Start the Hub and verify Workers',
-    ].join('\n'))
-    writeFileSync(join(dir, 'docs/admin/reverse-proxy/index.md'), [
-      '# Reverse Proxy',
-      '',
-      '### Bind the Hub to loopback',
-      '### Set the public URL, secure cookies, and trusted proxies',
-      '### Register Workers against the external HTTPS URL',
-      '### Verify HTTPS, HTTP/2, and `/metrics` protection',
-      '### Register and start a Worker through the proxy',
-      '',
-      '```nginx',
-      'proxy_set_header Upgrade $http_upgrade;',
-      'proxy_set_header Host $host;',
-      'return 301 https://$host$request_uri;',
-      'proxy_set_header X-Forwarded-Proto $scheme;',
-      '```',
-    ].join('\n'))
-    writeFileSync(join(dir, 'docs/admin/recover/index.md'), [
-      '# Recovery',
-      '',
-      '> **Warning:** First paragraph.',
-      '>',
-      '> Passing the top-level directory creates an orphan database.',
-    ].join('\n'))
-    writeFileSync(join(dir, 'download/index.md'), '# Download LeapMux\n\nClean markdown.\n')
-    writeFileSync(join(dir, 'changelog/index.md'), '# Changelog\n\n## 2026-11-01 — Release\n\n- A highlight.\n')
-    writeFileSync(join(dir, 'docs/admin/starting-and-stopping/index.md'), [
-      '# Starting and Stopping',
-      '',
-      '### Stop and disable the old service',
-      '### Move or restore the directory',
-      '### Start the instance at the new path',
-    ].join('\n'))
-    writeFileSync(join(dir, 'docs/reference/faq/index.md'), '# FAQ\n\nSupported: Pi\n')
-    writeFileSync(join(dir, 'docs/reference/supported-agents/index.md'), '# Supported Agents\n\n### Coding agent feature matrix\n')
-    writeFileSync(join(dir, 'docs/reference/commands/index.md'), '# Commands\n\nUse <workspace>.\n')
-    writeFileSync(join(dir, 'llms.txt'), '# LeapMux\n- [Command Reference](https://leapmux.dev/docs/reference/commands/index.md)\n- [Changelog (Overview)](https://leapmux.dev/changelog/index.md)\n')
-    writeFileSync(join(dir, 'llms-small.txt'), '# LeapMux (Core Index)\n- [Concepts & Topologies](https://leapmux.dev/docs/getting-started/concepts/index.md)\n')
-    writeFileSync(join(dir, 'llms-full.txt'), [
-      '# LeapMux — Full Documentation Guides',
-      '# Quick Start',
-      '# Configuration Guide',
-      '# Configuration Reference',
-      '# Security & Authentication',
-      '# Troubleshooting',
-      'proxy_set_header Upgrade $http_upgrade;',
-    ].join('\n\n'))
-    writeFileSync(join(dir, 'config-reference.json'), JSON.stringify(createMockConfigReference()))
-    writeFileSync(join(dir, 'index.html'), [
-      '<meta property="og:image:alt" content="LeapMux">',
-      '<meta property="og:locale" content="en_US">',
-      '<link rel="stylesheet" href="/css/compiled/main.css">',
-      '<style>.lm-cli-cast-mount .ap-player.asciinema-player-theme-leapmux{--term-color-foreground:rgb(34 32 30);--term-color-15:#b8bdbe;}</style>',
-      '<video muted loop playsinline preload="none"></video>',
-    ].join('\n'))
-    writeFileSync(join(dir, 'docs/admin/index.html'), '<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"CollectionPage"},{"@type":"BreadcrumbList"}]}</script>')
-    writeFileSync(join(dir, 'docs/getting-started/concepts/index.html'), '<script src="https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js" integrity="sha384-test" crossorigin="anonymous"></script>')
-    writeFileSync(join(dir, '_headers'), '/*.txt\n  Content-Type: text/plain; charset=utf-8\n\n/*.md\n  Content-Type: text/markdown; charset=utf-8\n')
-    writeFileSync(join(dir, 'docs/admin/configuration/index.html'), '<meta property="article:section" content="Administration">')
-    writeFileSync(join(dir, 'docs/recipes/parallel-agents/index.html'), '<meta property="article:section" content="Workflow Recipes">')
-    writeFileSync(join(dir, 'pagefind/pagefind.js'), '// pagefind')
-    writeFileSync(join(dir, 'vendor/asciinema-player/asciinema-player.min.js'), '// asciinema')
-    writeFileSync(join(dir, 'vendor/asciinema-player/asciinema-player.css'), '/* asciinema */')
-    return dir
-  }
-
-  it('accepts clean Markdown companions, llms.txt, llms-full.txt, config-reference.json, OG metadata, and pruned Pagefind output', () => {
-    const dir = createMockPublicDir()
-    try {
-      expect(verifyBuiltSiteArtifacts(dir, checklist)).toEqual([])
-    }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('rejects unexpanded shortcodes, leaked comments, escaped entities, duplicate OG alt, and FlexSearch JSON', () => {
-    const dir = createMockPublicDir()
-    try {
-      writeFileSync(join(dir, 'docs/reference/commands/index.md'), '<!-- The command tree generates -->\n{{< card >}} &lt;id&gt;\n')
-      writeFileSync(join(dir, 'index.html'), '<meta property="og:image:alt" content="LeapMux — LeapMux">')
-      writeFileSync(join(dir, 'en.search-data.json'), '{}')
-      const errors = verifyBuiltSiteArtifacts(dir, checklist)
-      expect(errors).toContain('docs/reference/commands/index.md: contains unexpanded Hugo shortcode')
-      expect(errors).toContain('docs/reference/commands/index.md: leaks internal generated-file HTML comment')
-      expect(errors).toContain('docs/reference/commands/index.md: contains unescaped HTML angle-bracket entities')
-      expect(errors).toContain('index.html: og:image:alt duplicates site title')
-      expect(errors).toContain('site/public/en.search-data.json: monolithic FlexSearch JSON should not be emitted when Pagefind is enabled')
-    }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('rejects erased step headings and orphan empty H2 headings', () => {
-    const dir = createMockPublicDir()
-    try {
-      writeFileSync(join(dir, 'docs/getting-started/quick-start/index.md'), '# Quick Start\n\n## Run your first parallel session\n\n## Where to go next\n\nDone.\n')
-      const errors = verifyBuiltSiteArtifacts(dir, checklist)
-      expect(errors).toContain('docs/getting-started/quick-start/index.md: orphan empty heading "## Run your first parallel session" at line 3')
-      expect(errors).toContain('docs/getting-started/quick-start/index.md: missing expected step heading "### Launch LeapMux in solo mode"')
-    }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('rejects invalid llms-full.txt, malformed config-reference.json, unpruned Pagefind UI assets, and wrong article:section metadata', () => {
-    const dir = createMockPublicDir()
-    try {
-      writeFileSync(join(dir, 'llms-full.txt'), '# Quick Start\n{{% steps %}}\n')
-      writeFileSync(join(dir, 'config-reference.json'), JSON.stringify({ schema_version: 1, sections: [], metrics: [] }))
-      writeFileSync(join(dir, 'pagefind/pagefind-ui.js'), '// unused stock UI')
-      writeFileSync(join(dir, 'docs/admin/configuration/index.html'), '<meta property="article:section" content="Documentation">')
-      writeFileSync(join(dir, 'docs/recipes/parallel-agents/index.html'), '<meta property="article:section" content="Documentation">')
-      const errors = verifyBuiltSiteArtifacts(dir, checklist)
-      expect(errors).toContain('llms-full.txt: contains unexpanded Hugo shortcode')
-      expect(errors).toContain('llms-full.txt: missing core guide heading "# Troubleshooting"')
-      expect(errors).toContain('config-reference.json: missing populated section "hub-configuration"')
-      expect(errors).toContain('config-reference.json: found 0 unique leapmux_ metrics (0 total), expected 21')
-      expect(errors).toContain('site/public/pagefind/pagefind-ui.js: unused Pagefind stock UI asset should be pruned')
-      expect(errors).toContain('docs/admin/configuration/index.html: article:section is "Documentation", expected "Administration"')
-      expect(errors).toContain('docs/recipes/parallel-agents/index.html: article:section is "Documentation", expected "Workflow Recipes"')
-    }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('rejects mangled nginx variables, broken callouts, raw HTML in Markdown, escaped entities in llms.txt, overlapping _headers, missing SRI, autoplay video, and wrong section JSON-LD', () => {
-    const dir = createMockPublicDir()
-    try {
-      writeFileSync(join(dir, 'docs/admin/reverse-proxy/index.md'), '# Reverse Proxy\n\n### Bind the Hub to loopback\n### Set the public URL, secure cookies, and trusted proxies\n### Register Workers against the external HTTPS URL\n### Verify HTTPS, HTTP/2, and `/metrics` protection\n### Register and start a Worker through the proxy\n\nproxy_set_header Upgrade ;\n')
-      writeFileSync(join(dir, 'docs/admin/recover/index.md'), '# Recovery\n\n> **Warning:** First paragraph.\n\nPassing the top-level directory.\n')
-      writeFileSync(join(dir, 'download/index.md'), '# Download\n<div class="hero"><script>alert(1)</script></div>\n')
-      writeFileSync(join(dir, 'llms.txt'), '# LeapMux\n- [Concepts &amp; Topologies](https://leapmux.dev/docs/reference/commands/index.md)\n')
-      writeFileSync(join(dir, 'llms-small.txt'), '# Core\n- [It&#39;s escaped](https://leapmux.dev/)\n')
-      writeFileSync(join(dir, 'llms-full.txt'), '# Quick Start\n# Control Command Reference\n')
-      writeFileSync(join(dir, 'index.html'), [
-        '<meta property="og:image:alt" content="LeapMux">',
-        '<meta property="og:locale" content="en">',
-        '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css">',
-        '<video autoplay muted loop playsinline></video>',
-      ].join('\n'))
-      writeFileSync(join(dir, 'docs/admin/index.html'), '<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"TechArticle"},{"@type":"BreadcrumbList"}]}</script>')
-      mkdirSync(join(dir, 'docs/admin/security'), { recursive: true })
-      writeFileSync(join(dir, 'docs/admin/security/index.html'), '<meta http-equiv="refresh" content="0; url=https://leapmux.dev/docs/admin/security-and-auth/">')
-      writeFileSync(join(dir, 'docs/getting-started/concepts/index.html'), '<script src="https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js"></script>')
-      writeFileSync(join(dir, '_headers'), '/*.md\n  Content-Type: text/markdown\n  Vary: Accept\n\n/skills/*\n  Content-Type: text/markdown\n')
-      const errors = verifyBuiltSiteArtifacts(dir, checklist)
-      expect(errors).toContain('docs/admin/reverse-proxy/index.md: missing nginx variable $http_upgrade')
-      expect(errors).toContain('docs/admin/recover/index.md: multi-paragraph callout lost blockquote prefix on continuation paragraph')
-      expect(errors).toContain('download/index.md: leaks raw <script> tag')
-      expect(errors).toContain('download/index.md: leaks raw <div> tag')
-      expect(errors).toContain('llms.txt: missing /changelog/index.md entry')
-      expect(errors).toContain('llms.txt: contains HTML-escaped entities')
-      expect(errors).toContain('llms-small.txt: contains HTML-escaped entities')
-      expect(errors).toContain('llms-full.txt: must exclude Control Command Reference (llms_full: false)')
-      expect(errors).toContain('index.html: og:locale is "en", expected "en_US"')
-      expect(errors).toContain('index.html: contains <video autoplay> attribute; video playback must be gated by JS')
-      expect(errors).toContain('index.html: missing generated asciinema-player terminal theme from contracts/theme-default.json')
-      expect(errors).toContain('index.html: external CDN asset https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css lacks sha384 integrity')
-      expect(errors).toContain('index.html: loads the stylesheet https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css from another host, which blocks the first paint')
-      expect(errors).toContain('docs/admin/index.html: JSON-LD @type is "TechArticle", expected "CollectionPage"')
-      expect(errors).toContain('docs/admin/security/index.html: contains meta-refresh redirect (Hugo alias); the pre-release site must not keep old URLs working')
-      expect(errors).toContain('docs/getting-started/concepts/index.html: external CDN asset https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js lacks sha384 integrity')
-      expect(errors).toContain('_headers: must define disjoint /*.txt and /*.md rules')
-      expect(errors).toContain('_headers: contains overlapping /skills/* or /agent-guide.md rule that duplicates Content-Type on Cloudflare')
-      expect(errors).toContain('_headers: must not emit Vary: Accept for static assets without content negotiation')
-    }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('rejects duplicate H1 in download/index.md and broken backticks in download, reverse-proxy, and glossary HTML', () => {
-    const dir = createMockPublicDir()
-    try {
-      mkdirSync(join(dir, 'docs/reference/glossary'), { recursive: true })
-      writeFileSync(join(dir, 'download/index.md'), '# Download LeapMux\n\n# Download LeapMux\n')
-      writeFileSync(join(dir, 'download/index.html'), '<p class="lm-download-intro">Run it.</p><p class="lm-platform-note">macOS (`.dmg`)</p>')
-      writeFileSync(join(dir, 'docs/admin/reverse-proxy/index.html'), '<td><code>!Path(\\</code>/metrics`)</td>')
-      writeFileSync(join(dir, 'docs/reference/glossary/index.html'), '<p><code>Ctrl+\\`` (or </code>Ctrl)</p>')
-      const errors = verifyBuiltSiteArtifacts(dir, checklist)
-      expect(errors).toContain('download/index.md: duplicates top-level H1 "Download LeapMux" at line 3')
-      expect(errors).toContain('download/index.html: a text of the page contains unrendered Markdown backticks')
-      expect(errors).toContain('docs/admin/reverse-proxy/index.html: broken backslash-escaped backtick code span in Traefik row')
-      expect(errors).toContain('docs/reference/glossary/index.html: broken backslash-escaped backtick code span in Quake-mode terminal')
-    }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('keeps the terminal colors out of every stylesheet, because contracts/theme-default.json supplies them', () => {
-    const cssDir = resolve(import.meta.dirname, '../site/assets/css')
-    const stylesheets = readdirSync(cssDir).filter(name => name.endsWith('.css'))
-    expect(stylesheets).toContain('custom.css')
-    expect(stylesheets).toContain('cli-cast.css')
-    for (const name of stylesheets)
-      expect(readFileSync(join(cssDir, name), 'utf8'), name).not.toContain('--term-color-')
-  })
-
-  it('checks the Markdown companions of every section, and finds a redirect page outside the docs', () => {
-    const dir = createMockPublicDir()
-    try {
-      mkdirSync(join(dir, 'agents/pi'), { recursive: true })
-      mkdirSync(join(dir, 'compare/page/1'), { recursive: true })
-      writeFileSync(join(dir, 'agents/pi/index.md'), '# Pi in LeapMux\n\n{{< agent-cards >}}\n\n## What works\n\n## Next steps\n\nDone.\n')
-      writeFileSync(join(dir, 'compare/page/1/index.html'), '<meta http-equiv="refresh" content="0; url=https://leapmux.dev/compare/">')
-      const errors = verifyBuiltSiteArtifacts(dir, checklist)
-      expect(errors).toContain('agents/pi/index.md: contains unexpanded Hugo shortcode')
-      expect(errors).toContain('agents/pi/index.md: orphan empty heading "## What works" at line 5')
-      expect(errors).toContain('compare/page/1/index.html: contains meta-refresh redirect (Hugo alias); the pre-release site must not keep old URLs working')
-    }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('requires the headers file to serve the installer as plain text', () => {
-    const dir = createMockPublicDir()
-    try {
-      writeFileSync(join(dir, 'install.sh'), '#!/bin/sh\n')
-      expect(verifyBuiltSiteArtifacts(dir, checklist)).toEqual(['_headers: must serve /install.sh as text/plain'])
-      writeFileSync(join(dir, '_headers'), '/*.txt\n  Content-Type: text/plain; charset=utf-8\n\n/*.md\n  Content-Type: text/markdown; charset=utf-8\n\n/install.sh\n  Content-Type: text/plain; charset=utf-8\n')
-      expect(verifyBuiltSiteArtifacts(dir, checklist)).toEqual([])
-    }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('rejects weak SRI hashes, missing crossorigin, malformed JSON-LD, missing nginx vars in llms-full.txt, and missing asciinema vendor assets', () => {
-    const dir = createMockPublicDir()
-    try {
-      writeFileSync(join(dir, 'index.html'), [
-        '<meta property="og:image:alt" content="LeapMux">',
-        '<meta property="og:locale" content="en_US">',
-        '<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css" integrity="sha256-weak">',
-        '<style>.lm-cli-cast-mount .ap-player.asciinema-player-theme-leapmux{--term-color-15:#b8bdbe;}</style>',
-      ].join('\n'))
-      writeFileSync(join(dir, 'docs/admin/index.html'), '<script type="application/ld+json">{broken json</script>')
-      writeFileSync(join(dir, 'llms-full.txt'), '# Quick Start\n# Configuration Guide\n# Configuration Reference\n# Security & Authentication\n# Troubleshooting\n')
-      rmSync(join(dir, 'vendor/asciinema-player/asciinema-player.min.js'))
-      const errors = verifyBuiltSiteArtifacts(dir, checklist)
-      expect(errors).toContain('index.html: external CDN asset https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css lacks sha384 integrity')
-      expect(errors).toContain('index.html: external CDN asset https://cdn.jsdelivr.net/npm/hack-font@3.3.0/build/web/hack.css lacks crossorigin="anonymous"')
-      expect(errors).toContain('docs/admin/index.html: JSON-LD @type is null, expected "CollectionPage"')
-      expect(errors).toContain('llms-full.txt: missing nginx variable $http_upgrade')
-      expect(errors).toContain('site/public/vendor/asciinema-player/asciinema-player.min.js: missing locked asciinema-player bundle asset')
-    }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-})
-
-describe('table-filter.js behavior', () => {
-  const tableFilterSource = readFileSync(resolve(import.meta.dirname, '../site/assets/js/table-filter.js'), 'utf8')
-
-  function mountTableFilter(bodyHtml, url = 'https://leapmux.dev/docs/test/') {
-    const dom = new JSDOM(`<!doctype html><html><body>${bodyHtml}</body></html>`, {
-      url,
-      runScripts: 'dangerously',
-    })
-    dom.window.history.replaceState({ kept: 42 }, '', url)
-    dom.window.eval(tableFilterSource)
-    return dom
-  }
-
-  function widgetMarkup(attrs = '') {
-    return `<div class="lm-table-filter" data-table-filter ${attrs}>
-      <div class="lm-table-filter-bar">
-        <input class="lm-table-filter-input" type="search">
-        <button class="lm-table-filter-clear" type="button" hidden>Clear</button>
-        <span class="lm-table-filter-count"></span>
-      </div>
-      <div class="lm-table-filter-pills"></div>
-      <div class="lm-table-filter-empty" hidden>No matches</div>
-    </div>`
-  }
-
-  it('filters rows, toggles category pills, preserves sibling prose wrappers, and keeps history.state on reset', () => {
-    const dom = mountTableFilter(`
-      <main class="content">
-        ${widgetMarkup()}
-        <h2>Hub</h2>
-        <div class="prose-and-table">
-          <p class="keep-prose">Important note beside table.</p>
-          <table><tbody>
-            <tr><td>listen</td><td>127.0.0.1:4327</td></tr>
-            <tr><td>storage</td><td>sqlite</td></tr>
-          </tbody></table>
-        </div>
-        <h2>Worker</h2>
-        <div class="table-only">
-          <table><tbody>
-            <tr><td>hub_url</td><td>https://hub.example</td></tr>
-          </tbody></table>
-        </div>
-      </main>
-    `)
-    try {
-      const { document, Event, window } = dom.window
-      const input = document.querySelector('.lm-table-filter-input')
-      const clearBtn = document.querySelector('.lm-table-filter-clear')
-      const countEl = document.querySelector('.lm-table-filter-count')
-      const emptyEl = document.querySelector('.lm-table-filter-empty')
-      const pills = Array.from(document.querySelectorAll('.lm-table-filter-pill'))
-
-      expect(countEl.textContent).toBe('Showing 3 of 3 entries')
-      expect(pills.map(p => p.textContent)).toEqual(['All', 'Hub', 'Worker'])
-
-      // Filter to a row in Worker: Hub's wrapper with sibling prose must not be hidden.
-      input.value = 'hub_url'
-      input.dispatchEvent(new Event('input'))
-      expect(countEl.textContent).toBe('Showing 1 of 3 entries')
-      expect(emptyEl.hidden).toBe(true)
-      expect(document.querySelector('.prose-and-table').hidden).toBe(false)
-
-      // Zero matches shows the empty state.
-      input.value = 'nonexistent-key'
-      input.dispatchEvent(new Event('input'))
-      expect(countEl.textContent).toBe('Showing 0 of 3 entries')
-      expect(emptyEl.hidden).toBe(false)
-
-      // Clear resets rows immediately and preserves history.state.
-      clearBtn.click()
-      expect(countEl.textContent).toBe('Showing 3 of 3 entries')
-      expect(window.history.state).toEqual({ kept: 42 })
-
-      // Clicking a category pill filters to that section and toggles aria-pressed.
-      pills[1].click()
-      expect(pills[1].getAttribute('aria-pressed')).toBe('true')
-      expect(countEl.textContent).toBe('Showing 2 of 3 entries')
-    }
-    finally {
-      dom.window.close()
-    }
-  })
-
-  it('hides widgets with an invalid scope selector without breaking sibling widgets and isolates URL params', () => {
-    const dom = mountTableFilter(`
-      <main class="content">
-        ${widgetMarkup('data-table-filter-scope="[invalid"')}
-        ${widgetMarkup('id="w2"')}
-        <table><tbody><tr><td>alpha</td></tr><tr><td>beta</td></tr></tbody></table>
-      </main>
-    `, 'https://leapmux.dev/docs/test/?q2=alpha')
-    try {
-      const { document } = dom.window
-      const [badWidget, goodWidget] = document.querySelectorAll('[data-table-filter]')
-      expect(badWidget.hidden).toBe(true)
-      expect(goodWidget.hidden).toBe(false)
-      expect(goodWidget.querySelector('.lm-table-filter-input').value).toBe('alpha')
-      expect(goodWidget.querySelector('.lm-table-filter-count').textContent).toBe('Showing 1 of 2 entries')
-    }
-    finally {
-      dom.window.close()
-    }
-  })
-})
-
-describe('docs content regression guards', () => {
-  it('detects duplicate top-level H1 headings outside code fences', () => {
-    expect(findDuplicateTopH1('# Download LeapMux\n\n# Download LeapMux\n')).toEqual([
-      { line: 3, heading: 'Download LeapMux' },
-    ])
-    expect(findDuplicateTopH1('# Title\n\n```md\n# Title\n```\n\n~~~md\n# Title\n~~~\n')).toEqual([])
-  })
-
-  it('verifies shipped reverse-proxy sample configs strip Forwarded and decode HAProxy /metrics', () => {
-    const dir = resolve(import.meta.dirname, '../site/content/docs/admin/reverse-proxy')
-    expect(verifyReverseProxySamples(dir)).toEqual([])
-  })
-
-  it('rejects reverse-proxy configs that omit Forwarded stripping, append X-Forwarded-For, or skip HAProxy url_dec', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'leapmux-proxy-test-'))
-    try {
-      writeFileSync(join(dir, 'nginx.conf'), 'proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;\n')
-      writeFileSync(join(dir, 'haproxy.cfg'), 'option forwardfor\nhttp-request deny deny_status 404 if { path /metrics }\n')
-      writeFileSync(join(dir, 'apache.conf'), 'RequestHeader set X-Forwarded-Proto "https"\n')
-      writeFileSync(join(dir, 'Caddyfile'), 'reverse_proxy 127.0.0.1:4327\n')
-      writeFileSync(join(dir, 'traefik-dynamic.yml'), 'http:\n  routers:\n    leapmux:\n      service: leapmux\n')
-      const errors = verifyReverseProxySamples(dir)
-      expect(errors).toContain('reverse-proxy/nginx.conf: must strip client-supplied Forwarded header')
-      expect(errors).toContain('reverse-proxy/nginx.conf: must set X-Forwarded-For from $remote_addr instead of $proxy_add_x_forwarded_for')
-      expect(errors).toContain('reverse-proxy/haproxy.cfg: must strip client-supplied Forwarded header')
-      expect(errors).toContain('reverse-proxy/haproxy.cfg: must set X-Forwarded-For from %[src] instead of appending with option forwardfor')
-      expect(errors).toContain('reverse-proxy/haproxy.cfg: must decode percent-encoded paths (path,url_dec /metrics) before denying /metrics')
-      expect(errors).toContain('reverse-proxy/apache.conf: must unset client-supplied Forwarded header')
-      expect(errors).toContain('reverse-proxy/apache.conf: must unset client-supplied X-Forwarded-For header')
-      expect(errors).toContain('reverse-proxy/Caddyfile: must strip client-supplied Forwarded header with header_up -Forwarded')
-      expect(errors).toContain('reverse-proxy/traefik-dynamic.yml: must attach a strip-forwarded middleware clearing Forwarded')
-    }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
-  })
-
-  it('rejects broken internal #anchor links and accepts valid ones', () => {
-    const dir = mkdtempSync(join(tmpdir(), 'leapmux-anchors-test-'))
-    try {
-      mkdirSync(join(dir, 'docs/a'), { recursive: true })
-      mkdirSync(join(dir, 'docs/b'), { recursive: true })
-      writeFileSync(
-        join(dir, 'docs/a/index.html'),
-        [
-          '<h2 id=ok-anchor>OK</h2>',
-          '<a href="/docs/b/#good">ok</a>',
-          '<a href="/docs/b/#missing">bad</a>',
-          '<a href="/docs/gone/#sec">missing page</a>',
-          '<a href="#ok-anchor">self</a>',
-          '<a href="#">empty fragment</a>',
-          '<a href="https://example.com/#external">external</a>',
-        ].join(''),
-      )
-      writeFileSync(join(dir, 'docs/b/index.html'), '<h2 id="good">Good</h2>')
-      expect(verifyInternalAnchors(dir)).toEqual([
-        '/docs/a/: broken internal anchor link "/docs/b/#missing" (missing #missing on /docs/b/)',
-        '/docs/a/: broken internal anchor link "/docs/gone/#sec" (target page /docs/gone/ not found)',
-      ])
-    }
-    finally {
-      rmSync(dir, { recursive: true, force: true })
-    }
   })
 })

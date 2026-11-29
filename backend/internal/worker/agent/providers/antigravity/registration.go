@@ -9,7 +9,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
 
-var antigravityLocator = launch.Binaries("agy")
+var antigravityLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI]...)
 
 func Registration() agent.Registration {
 	return agent.Registration{

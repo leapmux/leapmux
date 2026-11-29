@@ -1,5 +1,5 @@
 /**
- * The wait of the site media generator (generate-site-screenshots.ts) for the syntax colors of the
+ * The wait of the site media generator (generate-site-media.ts) for the syntax colors of the
  * code that a page shows. The app draws a code view as plain text first and adds the syntax
  * colors later, in several steps, so a capture between two steps shows a view that is half
  * colored.

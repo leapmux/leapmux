@@ -21,7 +21,7 @@ For a topology decision tree and mode comparison, see [Concepts & Topologies](/d
 
 **LeapMux Desktop** bundles the Frontend and an embedded local service. On first launch, choose **Solo** (a local Hub and Worker over inter-process communication (IPC)) or **Distributed** (connect to a remote Hub by URL).
 
-{{< screenshot src="launcher-view" alt="LeapMux Desktop launcher showing Solo and Distributed connection mode cards and a Connect button" caption="Choose Solo for a single-machine local workspace or Distributed to connect to a remote LeapMux Hub." width="920" height="640" >}}
+{{< screenshot src="launcher-view" alt="LeapMux Desktop launcher showing Solo and Distributed connection mode cards and a Connect button" caption="Choose Solo for a single-machine local workspace or Distributed to connect to a remote LeapMux Hub." >}}
 
 The [Download page](/download/) links each installer of the newest release directly, with its size and its SHA-256 checksum. The [Releases page](https://github.com/leapmux/leapmux/releases) holds the same files. Where `<version>` is the release version:
 

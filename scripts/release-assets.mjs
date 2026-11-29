@@ -1,8 +1,8 @@
-// The release assets of LeapMux: which files one release holds, and how a
-// GitHub release maps to a channel.
+// The release assets of LeapMux: which files one release holds, how a GitHub
+// release maps to a channel, and the one read of the release list.
 //
 // Three consumers read this module, so that none of them spells an asset name
-// by itself:
+// or reads the releases by itself:
 // - scripts/site-release-manifest.mjs writes the manifest that the site
 //   renders its download links, its `brew` lines, and the index of the
 //   installer (site/static/install.sh) from.
@@ -10,7 +10,14 @@
 // - scripts/release-assets.test.mjs checks the patterns below against the
 //   names that the release workflows write.
 
+import { readGithubJsonResponse } from './github-json.mjs'
+
 export const RELEASE_REPOSITORY = 'leapmux/leapmux'
+
+// The newest release of each channel is among the newest releases of the
+// repository: every push to main adds a pre-release, and the workflow keeps
+// three of them beside the stable releases.
+const RELEASES_PATH = `/repos/${RELEASE_REPOSITORY}/releases?per_page=100`
 
 /** A stable release has the tag `v<version>`. A pre-release has the tag `prerelease-<UTC timestamp>`. */
 export const CHANNELS = ['stable', 'prerelease']
@@ -125,9 +132,10 @@ export function describeRelease(release) {
 
 /**
  * The newest release of each channel among `releases`, as described releases.
- * A channel without a release is absent from the result. The channels come in
- * the order of CHANNELS, whatever the order of `releases`, so that the same
- * releases always give the same result.
+ * A channel without a release is absent from the result, and a list with no
+ * release of any channel throws: neither the site nor the tap has anything to
+ * offer then. The channels come in the order of CHANNELS, whatever the order
+ * of `releases`, so that the same releases always give the same result.
  */
 export function newestReleases(releases) {
   const newest = {}
@@ -139,10 +147,24 @@ export function newestReleases(releases) {
     if (!current || Date.parse(release.published_at) > Date.parse(current.published_at))
       newest[channel] = release
   }
+  if (Object.keys(newest).length === 0)
+    throw new Error(`The repository ${RELEASE_REPOSITORY} has no release in any channel.`)
   return Object.fromEntries(CHANNELS.filter(channel => newest[channel]).map(channel => [
     channel,
     describeRelease(newest[channel]),
   ]))
+}
+
+/**
+ * Read the release list of the repository through the GitHub REST API. `token`
+ * is a GitHub token, or ANONYMOUS of github-json.mjs for a read that may run
+ * without a credential.
+ */
+export async function readReleases({ token, request = fetch }) {
+  const { data } = await readGithubJsonResponse(RELEASES_PATH, { token, request, description: 'Release list read' })
+  if (!Array.isArray(data))
+    throw new TypeError('The release list is not an array.')
+  return data
 }
 
 /** The channel that a visitor gets by default: stable when a stable release exists. */

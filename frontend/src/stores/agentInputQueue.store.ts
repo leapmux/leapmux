@@ -1,27 +1,53 @@
-import type { AgentInputQueueSnapshot, AgentInputState } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentInputQueueSnapshot } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createStore, produce } from 'solid-js/store'
-import { AgentInputQueuePauseReason } from '~/generated/proto/leapmux/v1/agent_pb'
+import { IMMEDIATE_INPUT_REVEAL_DELAY_MS, mayHoldBackQueueRow } from '~/components/chat/agentInputQueuePolicy'
+
+/** The time from which the queue panel shows each row that it holds back, by input id, on the clock of `performance.now()`. */
+type HeldBackRows = Record<string, number>
 
 interface AgentInputQueueState {
   byAgent: Record<string, AgentInputQueueSnapshot>
+  /**
+   * The rows that the queue panel holds back, by agent. `apply` writes them in the same update as
+   * the snapshot, so a reader never sees the rows of one snapshot beside another snapshot.
+   */
+  heldBackByAgent: Record<string, HeldBackRows>
 }
 
 /**
- * The facts of an input's arrival in its agent's queue: when a snapshot first held
- * it, what that snapshot stated about the agent, and every state in which a
- * snapshot held the input since. The queue panel reads them to hold back the row
- * of an input that the agent could take at once (see `queueRowRevealTime` in
- * `~/components/chat/agentInputQueuePolicy`).
+ * The rows of `snapshot` that the queue panel holds back, after `previous` held back `held`, or
+ * `undefined` for none.
+ *
+ * - The first snapshot of an agent holds back nothing. The watch of an agent replays its queue
+ *   first, so each row of that snapshot waited before the page loaded.
+ * - The row of an input that `previous` did not hold stays hidden until
+ *   IMMEDIATE_INPUT_REVEAL_DELAY_MS after `now`, while the queue lets it (see mayHoldBackQueueRow).
+ * - A held-back row shows for good when a snapshot no longer lets it stay hidden, and when its time
+ *   comes. A row that a reader saw therefore never hides again.
  */
-export interface QueuedInputArrival {
-  /** The time of the arrival, on the clock of `performance.now()`. */
-  at: number
-  /** Whether the snapshot that brought the input stated an active turn. */
-  turnActive: boolean
-  /** Whether the snapshot that brought the input stated a paused queue. */
-  queuePaused: boolean
-  /** Each state in which a snapshot held the input, in the order of first sight. */
-  states: readonly AgentInputState[]
+function nextHeldBackRows(
+  previous: AgentInputQueueSnapshot | undefined,
+  held: HeldBackRows | undefined,
+  snapshot: AgentInputQueueSnapshot,
+  now: number,
+): HeldBackRows | undefined {
+  if (!previous)
+    return undefined
+  const previousIds = new Set(previous.items.map(item => item.id))
+  const next: HeldBackRows = {}
+  let holdsAny = false
+  for (const item of snapshot.items) {
+    const revealAt = previousIds.has(item.id)
+      ? held?.[item.id]
+      : now + IMMEDIATE_INPUT_REVEAL_DELAY_MS
+    if (revealAt !== undefined && revealAt > now && mayHoldBackQueueRow(item, snapshot)) {
+      next[item.id] = revealAt
+      holdsAny = true
+    }
+  }
+  return holdsAny
+    ? next
+    : undefined
 }
 
 /**
@@ -29,50 +55,8 @@ export interface QueuedInputArrival {
  * that arrives after a local or remote tab close removed its queue entry.
  */
 export function createAgentInputQueueStore(isLiveAgent: (agentId: string) => boolean = () => true) {
-  const [state, setState] = createStore<AgentInputQueueState>({ byAgent: {} })
+  const [state, setState] = createStore<AgentInputQueueState>({ byAgent: {}, heldBackByAgent: {} })
   const applyListeners = new Set<(agentId: string, snapshot: AgentInputQueueSnapshot) => void>()
-  // Not reactive: `apply` writes it together with the snapshot, so every reader that
-  // tracks the snapshot reads an arrival that belongs to it.
-  const arrivalsByAgent = new Map<string, Map<string, QueuedInputArrival>>()
-
-  /**
-   * Record the inputs that `snapshot` adds to the queue of `agentId`, add each new
-   * state of a recorded input, and drop the records of the inputs that left the
-   * queue.
-   *
-   * The first snapshot of an agent records each of its inputs as new too. An agent
-   * whose queue never held an input has no snapshot here, so its first snapshot is
-   * often the one that the first message brings.
-   */
-  const recordArrivals = (agentId: string, previous: AgentInputQueueSnapshot | undefined, snapshot: AgentInputQueueSnapshot): void => {
-    const known = arrivalsByAgent.get(agentId)
-    const previousIds = new Set(previous?.items.map(item => item.id) ?? [])
-    const next = new Map<string, QueuedInputArrival>()
-    const at = performance.now()
-    for (const item of snapshot.items) {
-      const recorded = known?.get(item.id)
-      if (recorded) {
-        next.set(item.id, recorded.states.includes(item.state)
-          ? recorded
-          : {
-              ...recorded,
-              states: [...recorded.states, item.state],
-            })
-      }
-      else if (!previousIds.has(item.id)) {
-        next.set(item.id, {
-          at,
-          turnActive: snapshot.activeTurn,
-          queuePaused: snapshot.pauseReason !== AgentInputQueuePauseReason.UNSPECIFIED,
-          states: [item.state],
-        })
-      }
-    }
-    if (next.size > 0)
-      arrivalsByAgent.set(agentId, next)
-    else
-      arrivalsByAgent.delete(agentId)
-  }
 
   return {
     state,
@@ -96,12 +80,15 @@ export function createAgentInputQueueStore(isLiveAgent: (agentId: string) => boo
       const current = state.byAgent[agentId]
       if (current && current.revision > snapshot.revision)
         return false
-      // Before the snapshot: an effect that the write below runs reads the arrivals.
-      recordArrivals(agentId, current, snapshot)
-      // Solid merges object values passed to a path setter. Replace the node
+      const held = nextHeldBackRows(current, state.heldBackByAgent[agentId], snapshot, performance.now())
+      // Solid merges object values passed to a path setter. Replace the nodes
       // through a producer so omitted optional fields clear earlier values.
-      setState('byAgent', produce((queues) => {
-        queues[agentId] = snapshot
+      setState(produce((draft) => {
+        draft.byAgent[agentId] = snapshot
+        if (held)
+          draft.heldBackByAgent[agentId] = held
+        else
+          delete draft.heldBackByAgent[agentId]
       }))
       for (const listener of applyListeners)
         listener(agentId, snapshot)
@@ -113,17 +100,17 @@ export function createAgentInputQueueStore(isLiveAgent: (agentId: string) => boo
     },
 
     /**
-     * The facts of the arrival of the input `inputId` in the queue of `agentId`.
-     * Undefined for an input that the queue no longer holds.
+     * The time from which the queue panel shows the row of the input `inputId` of `agentId`, on the
+     * clock of `performance.now()`, or `undefined` when the panel shows the row at once.
      */
-    arrival(agentId: string, inputId: string): QueuedInputArrival | undefined {
-      return arrivalsByAgent.get(agentId)?.get(inputId)
+    revealTime(agentId: string, inputId: string): number | undefined {
+      return state.heldBackByAgent[agentId]?.[inputId]
     },
 
     clearAgent(agentId: string) {
-      arrivalsByAgent.delete(agentId)
-      setState('byAgent', produce((queues) => {
-        delete queues[agentId]
+      setState(produce((draft) => {
+        delete draft.byAgent[agentId]
+        delete draft.heldBackByAgent[agentId]
       }))
     },
   }

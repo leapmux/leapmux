@@ -6,7 +6,11 @@
 > {{ . }}
 {{ end }}
 Canonical URL: {{ .Permalink }}
-{{ if $body }}
+{{- /* A page whose layout renders data beside its content states the partial that writes that data as Markdown. */}}
+{{ with .Params.markdown_partial }}
+{{ partial . $ }}
+{{ end }}
+{{- if $body }}
 {{ $body }}
 {{ end }}
 {{- if $pages }}

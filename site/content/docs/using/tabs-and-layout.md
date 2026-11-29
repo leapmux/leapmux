@@ -7,7 +7,7 @@ weight: 4
 
 The center of every workspace is a tiling canvas. Divide it into **tiles** (rectangular panes), fill each tile with **tabs**, arrange tiles into splits or grids, or pop any tab out into a draggable **floating window**. Your tiling tree, tabs, and floating window geometry sync live across all of your devices (while active focus and window stacking order stay local). See [Workspaces](/docs/using/workspaces/#live-sync-across-devices) for sync details.
 
-{{< screenshot src="tabs-tiling-layout" alt="LeapMux tiled workspace showing a coding agent chat pane, inline file diff viewer, and integrated terminal side by side" caption="Tiled split panes keep a coding agent chat, an inline diff viewer, and a shell terminal visible together." width="948" height="900" >}}
+{{< screenshot src="tabs-tiling-layout" alt="LeapMux tiled workspace showing a coding agent chat pane, inline file diff viewer, and integrated terminal side by side" caption="Tiled split panes keep a coding agent chat, an inline diff viewer, and a shell terminal visible together." >}}
 
 ## Tabs
 
@@ -31,7 +31,7 @@ In any active (non-archived) workspace, open tabs from the tile's tab bar or key
 - **More options (`+`)** — opens a menu listing all available providers (**New agent...**, `⇧⌘N` / `Ctrl+Shift+N`), all detected shells (**New terminal...**, `⇧⌘T` / `Ctrl+Shift+T`, with the Worker's default marked **(default)**), and **Advanced** toggles (**Expand agent thoughts** and **Show hidden messages**).
 - **Empty tab-bar space** — double-click empty space in the tab bar to open the **New agent** dialog.
 
-{{< screenshot src="tab-bar-more-menu" alt="LeapMux tab bar More options menu showing agent provider icons, New agent, New terminal, detected shells with default marker, and Advanced toggles" caption="The tab bar's + menu launches detected coding agents and shells directly or opens the full New agent and New terminal dialogs." width="480" height="712" >}}
+{{< screenshot src="tab-bar-more-menu" alt="LeapMux tab bar More options menu showing agent provider icons, New agent, New terminal, detected shells with default marker, and Advanced toggles" caption="The tab bar's + menu launches detected coding agents and shells directly or opens the full New agent and New terminal dialogs." >}}
 
 On narrow tiles, the tab bar collapses its controls into a single **`+`** button or a **`…`** overflow menu that also holds the tile's split, grid, and close actions.
 
@@ -56,7 +56,7 @@ Closing a tab can prompt for confirmation in two situations (only one dialog eve
 - **Worktree or dirty branch (`Close last tab`):** Closing the last tab tied to a linked worktree, or the last non-worktree tab on a branch with uncommitted or unpushed work, opens the **Close last tab** dialog so you can push, delete the worktree, or close while leaving files on disk. See [Worktrees & Branches](/docs/using/worktrees-and-branches/#dirty-worktree-protection-when-closing-tabs).
 - **Busy agent or terminal (`Close tab`):** Closing a running agent turn or a terminal with an active foreground process — when not already covered by the **Close last tab** dialog — opens the **Close tab** confirmation dialog. Click **`Close anyway`** twice to confirm and stop the running process; pressing `Enter` alone does not bypass the two-click guard.
 
-{{< screenshot src="busy-tab-close-dialog" alt="LeapMux Close tab confirmation dialog warning that the Retry jitter agent is still working and offering Cancel and Close anyway buttons" caption="Closing a tab with a running agent turn or foreground terminal command prompts for confirmation before stopping it." width="608" height="294" >}}
+{{< screenshot src="busy-tab-close-dialog" alt="LeapMux Close tab confirmation dialog warning that the Retry jitter agent is still working and offering Cancel and Close anyway buttons" caption="Closing a tab with a running agent turn or foreground terminal command prompts for confirmation before stopping it." >}}
 
 If the tab's Worker is offline, LeapMux skips confirmation dialogs and closes the tab immediately; the Worker stops the underlying process the next time it connects.
 
@@ -72,7 +72,7 @@ Moving the active tab promotes another tab in the source tile. Dragging the last
 
 ## Tiling: splits and grids
 
-{{< video-clip src="tiling-floating-layout" alt="Animated walkthrough of splitting a single tile side by side, turning the right tile into a 2 by 2 grid, popping the agent tab out into a translucent floating window, and dragging it back into the grid" caption="Split a single tile side by side, turn the right tile into a 2×2 grid, pop the agent tab out into a draggable translucent floating window, and drag it right back into the grid." width="1280" height="800" >}}
+{{< video-clip src="tiling-floating-layout" alt="Animated walkthrough of splitting a single tile side by side, turning the right tile into a 2 by 2 grid, popping the agent tab out into a translucent floating window, and dragging it back into the grid" caption="Split a single tile side by side, turn the right tile into a 2×2 grid, pop the agent tab out into a draggable translucent floating window, and drag it right back into the grid." >}}
 
 Divide any tile into a two-pane **split** or an **R × C grid**. Splits and grids can nest up to a depth of **3** in the main layout (split and grid buttons disappear once a pane reaches depth 3; floating windows have no depth limit).
 
@@ -92,7 +92,7 @@ The direction matches the divider line: **Split vertically** draws a vertical di
 
 ### Making a grid
 
-{{< screenshot src="tile-grid-popover" alt="LeapMux Make grid popover showing an interactive 3 by 4 cell hover picker and manual row and column inputs" caption="Choose grid dimensions with the hover picker or enter custom row and column counts up to 20 × 20." width="382" height="322" >}}
+{{< screenshot src="tile-grid-popover" alt="LeapMux Make grid popover showing an interactive 3 by 4 cell hover picker and manual row and column inputs" caption="Choose grid dimensions with the hover picker or enter custom row and column counts up to 20 × 20." >}}
 
 Click **Make grid** to pick dimensions up to **20 × 20** using either the interactive 6 × 9 hover picker (also navigable with arrow keys and `Enter`) or the manual **Rows** and **Columns** inputs. Existing tabs move into the top-left cell while the remaining cells start empty. From the narrowest overflow menu, the grid action creates a fixed **2 × 2** grid directly.
 
@@ -106,7 +106,7 @@ Drag any divider between panes to resize them; panes cannot shrink below **5%** 
 
 ## Floating windows
 
-{{< screenshot src="floating-window" alt="LeapMux workspace with a semi-transparent floating terminal window hovering over tiled agent, diff viewer, and terminal panes" caption="Floating windows hover above the tiling canvas with adjustable transparency when you scroll on the title bar." width="1172" height="900" >}}
+{{< screenshot src="floating-window" alt="LeapMux workspace with a semi-transparent floating terminal window hovering over tiled agent, diff viewer, and terminal panes" caption="Floating windows hover above the tiling canvas with adjustable transparency when you scroll on the title bar." >}}
 
 Press `⇧⌘O` / `Ctrl+Shift+O` or click the pop-out button to lift the active tab out of the main layout into a movable, resizable overlay (and press `⇧⌘O` / `Ctrl+Shift+O` again while focused inside it to dock it back).
 
@@ -123,7 +123,7 @@ An empty focused tile shows quick buttons for **Open a new agent tab...** (`⌘N
 
 On **desktop**, LeapMux renders three columns: the left Workspaces sidebar (`⇧⌘[` / `Ctrl+Shift+[`), the center tiling canvas, and the right Files sidebar (`⇧⌘]` / `Ctrl+Shift+]`). Drag either sidebar border to resize it. When you shrink the browser window, LeapMux auto-collapses open sidebars if they would occupy more than half the viewport and restores auto-collapsed sidebars when space returns.
 
-{{< screenshot src="mobile-layout" alt="LeapMux mobile single-column layout showing an agent chat with inline diff, tool output, composer, and top-bar drawer buttons" caption="On narrow viewports, LeapMux switches to a single-column layout with slide-out Workspaces and Files drawers." width="390" height="844" >}}
+{{< screenshot src="mobile-layout" alt="LeapMux mobile single-column layout showing an agent chat with inline diff, tool output, composer, and top-bar drawer buttons" caption="On narrow viewports, LeapMux switches to a single-column layout with slide-out Workspaces and Files drawers." >}}
 
 On **mobile** and narrow viewports, LeapMux switches to a single-column shell displaying one tile at a time. Splits, grids, and floating windows are desktop-only; top-bar buttons and edge swipes open the Workspaces and Files sidebars as off-canvas drawers.
 

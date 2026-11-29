@@ -4,15 +4,21 @@
 
       {{< video-clip src="parallel-worktrees" alt="..." caption="..." >}}
 
-  The poster of a clip is its first frame (see _partials/theme-video.html).
+  The poster of a clip is its first frame, and the size of the clip is half the
+  size of its poster (see _partials/theme-video.html). The shortcode refuses a
+  `width` or a `height`, because a stated size goes stale when the generator
+  records the clip again.
 */ -}}
+{{- range slice "width" "height" -}}
+  {{- if $.Get . -}}
+    {{- errorf "video-clip: remove the %q parameter; the size comes from the poster image (%s)" . $.Position -}}
+  {{- end -}}
+{{- end -}}
 {{- partial "theme-video.html" (dict
   "page" .Page
   "src" (.Get "src")
   "alt" (.Get "alt")
   "caption" (.Get "caption")
-  "width" (.Get "width")
-  "height" (.Get "height")
   "class" "lm-video-clip"
   "role" "clip"
   "pos" .Position

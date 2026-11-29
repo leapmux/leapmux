@@ -123,7 +123,7 @@ LeapMux pins each Worker's static public key on first connection (trust-on-first
 
 ### Browser shows "Worker public key changed"
 
-{{< screenshot src="worker-key-mismatch" alt="LeapMux Worker public key changed dialog showing the Worker ID, Expected and Actual four-word fingerprints, and Reject and Accept buttons" caption="Reject the connection and verify the Actual fingerprint against the Worker's startup log before clicking Accept." width="608" height="518" >}}
+{{< screenshot src="worker-key-mismatch" alt="LeapMux Worker public key changed dialog showing the Worker ID, Expected and Actual four-word fingerprints, and Reject and Accept buttons" caption="Reject the connection and verify the Actual fingerprint against the Worker's startup log before clicking Accept." >}}
 
 **Symptom**
 A dialog titled **"Worker public key changed"** displays **Expected** and **Actual** 4-word fingerprints and blocks opening tabs on that Worker.

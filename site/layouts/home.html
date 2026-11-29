@@ -1,15 +1,20 @@
 {{- /*
   The landing page (https://leapmux.dev/).
 
-  data/home.yaml holds every word of the page, and one partial under
-  _partials/home/ renders each section. This layout only sets their order.
+  data/home.yaml holds the text of the page, and one partial under
+  _partials/home/ renders each section. A partial still spells some words of
+  its own, such as a button label or an accessible name that no data file
+  holds. This layout sets the order of the sections, and the values that two
+  sections share.
   assets/css/home.css styles them, and _partials/custom/head-end.html loads
   that file on this page only.
 */ -}}
 {{ define "main" }}
   {{- $home := hugo.Data.home -}}
   {{- $counts := partialCached "home/counts.html" . -}}
-  {{- $context := dict "page" . "home" $home "counts" $counts -}}
+  {{- /* The agents of the hero logos and of the columns of the matrix excerpt: one list, so both show the same agents. */ -}}
+  {{- $featured := first $home.hero.featured_agents (partialCached "agent-providers.html" .) -}}
+  {{- $context := dict "page" . "home" $home "counts" $counts "featured" $featured -}}
   {{- /* The sidebar partial renders nothing on a wide screen. On a narrow one it is the menu that the navbar button opens. */ -}}
   {{ partial "sidebar.html" (dict "context" . "disableSidebar" true) }}
   <main id="content" class="lm-home">

@@ -4,6 +4,14 @@
 # the file name, the URL, the size, and the checksum of each role in
 # data/release.json, so this file never spells a file name or a version.
 # A `body` and a `note` are Markdown.
+#
+# Each desktop platform states:
+# - `button`: the main download button that every page with a download action
+#   shows to a visitor on the platform (layouts/_partials/download-actions.html).
+#   With a `role`, the button downloads that file. Without one, it opens the
+#   card of the platform on the download page.
+# - `alternative` (optional): another way to install, as a `command` of
+#   layouts/_partials/install-command.html, under its `label`.
 
 intro: >-
   Run LeapMux Desktop on your own machine. Install the `leapmux` binary for a headless
@@ -17,16 +25,23 @@ desktop:
   platforms:
     - key: "macos"
       title: "macOS"
+      button:
+        label: "Download for Mac (Apple Silicon)"
+        role: "desktop-macos-arm64-dmg"
       files:
         - role: "desktop-macos-arm64-dmg"
           label: "Apple Silicon (.dmg)"
-      # Show the Homebrew cask of the default channel as the alternative.
-      homebrew_cask: true
+      alternative:
+        label: "Or with Homebrew"
+        command: "homebrew-desktop"
       note: >-
         Signed and notarized. When you open your first Solo workspace, the app offers to
         link the `leapmux` CLI into `/usr/local/bin`.
     - key: "windows"
       title: "Windows"
+      button:
+        label: "Download for Windows"
+        role: "desktop-windows-x64-msi"
       files:
         - role: "desktop-windows-x64-msi"
           label: "x64 (.msi)"
@@ -35,6 +50,9 @@ desktop:
         `PATH`.
     - key: "linux"
       title: "Linux"
+      # Linux has four installers, so its button opens the card of the platform.
+      button:
+        label: "Download for Linux"
       files:
         - role: "desktop-linux-amd64-deb"
           label: "Debian and Ubuntu, amd64 (.deb)"

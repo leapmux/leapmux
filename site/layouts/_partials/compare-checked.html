@@ -1,0 +1,8 @@
+{{- /*
+  The day on which the statements of the comparison pages were checked
+  (`checked` of data/compare.yaml), as "November 29, 2026". The
+  compare-checked shortcode and the Markdown export
+  (layouts/_partials/clean-markdown-body.html) both write it through this
+  partial, so the page and its export state the same text.
+*/ -}}
+{{- (time.AsTime hugo.Data.compare.checked).Format "January 2, 2006" -}}

@@ -1,5 +1,4 @@
-import type { QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { QueuedInputArrival } from '~/stores/agentInputQueue.store'
+import type { AgentInputQueueSnapshot, QueuedAgentInput } from '~/generated/proto/leapmux/v1/agent_pb'
 import { AgentInputState, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 
 /**
@@ -48,22 +47,28 @@ export function isLockedInputState(state: AgentInputState): boolean {
 export const IMMEDIATE_INPUT_REVEAL_DELAY_MS = 500
 
 /**
- * The time from which the queue panel shows the row of `item`, on the clock of
- * `arrival`, or `undefined` when the panel shows the row at once.
+ * Whether the queue panel may keep the row of `item` hidden, in the queue that
+ * `snapshot` states.
  *
- * The panel holds back a row only when the snapshot that brought the input stated
- * an agent that could take it at once: no active turn and no pause. It shows at
- * once a row that waits for a turn, for a resumed queue, or for its schedule, and
- * a row that failed at any time, because each of those asks for a look. A row
- * that a reader saw never hides again: every fact that this reads stays as it is,
- * or turns toward showing.
+ * The panel holds back the row of a new input only while the input is on its
+ * way to the provider:
+ *
+ * - The Worker states `dispatchesNow` on the head that its automatic drain
+ *   delivers now. The drain's own guard decides that, so a pause, a schedule, a
+ *   turn or background work that the input waits for, and an agent that is still
+ *   starting each leave the flag unset, and the row shows at once.
+ * - A DISPATCHING or AWAITING_ECHO input is already with the provider.
+ *
+ * A row shows at once also when another input shares its reorder segment,
+ * because a move can involve both, so no move of a visible row crosses a hidden
+ * one. A hidden head offers no head action (see {@link queueHeadAction}), so the
+ * panel and the keyboard chord stay on one answer. The Worker states every one
+ * of these facts, so the browser derives none of them.
  */
-export function queueRowRevealTime(item: QueuedAgentInput, arrival: QueuedInputArrival | undefined): number | undefined {
-  if (!arrival || arrival.turnActive || arrival.queuePaused || item.scheduledAt !== '')
-    return undefined
-  if (arrival.states.some(isDeliveryFailedState))
-    return undefined
-  return arrival.at + IMMEDIATE_INPUT_REVEAL_DELAY_MS
+export function mayHoldBackQueueRow(item: QueuedAgentInput, snapshot: AgentInputQueueSnapshot): boolean {
+  if (!item.dispatchesNow && !isLockedInputState(item.state))
+    return false
+  return !snapshot.items.some(other => other.id !== item.id && shareReorderSegment(item, other))
 }
 
 /** Whether an input's delivery failed or may have failed, which waits for an explicit retry. */
@@ -95,13 +100,18 @@ export interface QueueHeadAction {
  * defines it. `canSteer` and `canPreempt` come from the Worker, which sets them
  * on the head alone with the same expression that its guards apply, so the
  * browser never re-derives the precondition.
+ *
+ * A head that the Worker delivers now offers no action. The Worker steers a
+ * question answer into the turn that asked for it by itself, and such a head
+ * carries `canSteer` also: a Steer from the chord would race the Worker's own
+ * steer, on a row that the panel may hold back.
  */
 export function queueHeadAction(
   dispatch: QueueHeadDispatch | undefined,
   items: readonly QueuedAgentInput[],
 ): QueueHeadAction | undefined {
   const head = items[queueHeadIndex(items)]
-  if (!head)
+  if (!head || head.dispatchesNow)
     return undefined
   if (dispatch === QueueHeadDispatch.STEER && head.canSteer)
     return { action: 'steer', head }

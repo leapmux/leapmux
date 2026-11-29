@@ -1,0 +1,46 @@
+{{- /*
+  Returns the Markdown of what layouts/download.html renders from
+  data/download.yaml and data/release.json: the release, the desktop
+  installers, the install commands, the files of the leapmux binary, and the
+  checksums. The Markdown export of /download/ puts it before the content of
+  the page (the `markdown_partial` of content/download/_index.md), because a
+  coding agent reads that export, as llms.txt tells it to.
+
+  Params: the page.
+*/ -}}
+{{- $text := hugo.Data.download -}}
+{{- $release := partial "release.html" . -}}
+{{- $releasesURL := site.Params.links.releases -}}
+{{- $lines := slice -}}
+{{- with $release -}}
+  {{- $lines = $lines | append (printf "%s %s, built on %s. [Release notes](%s)" (cond (eq .channel "stable") "Release" "Pre-release") .version ((time.AsTime .published_at).Format "January 2, 2006") .page_url) "" -}}
+{{- else -}}
+  {{- $lines = $lines | append (printf "This build of the site has no release data. Get every file from the [release list on GitHub](%s)." $releasesURL) "" -}}
+{{- end -}}
+
+{{- $lines = $lines | append (printf "## %s" $text.desktop.title) "" $text.desktop.body "" -}}
+{{- range $platform := $text.desktop.platforms -}}
+  {{- $lines = $lines | append (printf "### %s" $platform.title) "" (partial "download-markdown-files.html" (dict "release" $release "files" $platform.files "fallback" $releasesURL)) "" -}}
+  {{- with $platform.alternative -}}
+    {{- $label := .label -}}
+    {{- with partial "install-command.html" .command -}}
+      {{- $lines = $lines | append (printf "%s:" $label) "" "```bash" . "```" "" -}}
+    {{- end -}}
+  {{- end -}}
+  {{- $lines = $lines | append $platform.note "" -}}
+{{- end -}}
+
+{{- $lines = $lines | append (printf "## %s" $text.binary.title) "" $text.binary.body "" -}}
+{{- $lines = $lines | append "Install script (macOS and Linux):" "" "```bash" (partial "install-command.html" "install-script") "```" "" -}}
+{{- with partial "install-command.html" "homebrew-cli" -}}
+  {{- $lines = $lines | append "Homebrew (macOS and Linux):" "" "```bash" . "```" "" -}}
+{{- end -}}
+{{- $lines = $lines | append $text.binary.script_note "" (partial "download-markdown-files.html" (dict "release" $release "files" $text.binary.files "fallback" $releasesURL)) "" -}}
+
+{{- with $release -}}
+  {{- $lines = $lines | append "## Checksums" "" (printf "The SHA-256 checksum of each file of %s, as GitHub reports it." .tag) "" "| File | SHA-256 |" "| --- | --- |" -}}
+  {{- range .assets -}}
+    {{- $lines = $lines | append (printf "| %s | `%s` |" .name .sha256) -}}
+  {{- end -}}
+{{- end -}}
+{{- return delimit $lines "\n" -}}

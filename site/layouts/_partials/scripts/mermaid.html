@@ -4,8 +4,9 @@
   Loads a pinned Mermaid release with SRI (honoring site.Params.mermaid.{base,js}
   when configured for self-hosting), derives its themeVariables from the
   --hx-color-* and --lm-theme-* variables of the stylesheet (each resolves to a
-  hex color of the app, see assets/css/theme-tokens.css; the value beside a
-  variable is only the fallback), serializes theme-toggle resets through
+  hex color: a color of the app from assets/css/theme-tokens.css, or one of the
+  gray steps 200, 600, 700, and 800 that the same file mixes from two colors of
+  the app; the value beside a variable is only the fallback), serializes theme-toggle resets through
   the render queue, and unobserves rendered diagrams until the theme changes.
 */ -}}
 {{- $mermaidSrc := "https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js" -}}

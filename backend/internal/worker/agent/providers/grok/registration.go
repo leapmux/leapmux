@@ -18,7 +18,7 @@ var grokStaticOptionGroups = append(
 )
 
 // grokLocator finds the Grok CLI on the user's PATH.
-var grokLocator = launch.Binaries("grok")
+var grokLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD]...)
 
 // Registration states everything the worker knows about Grok Build before any
 // of its agents runs.

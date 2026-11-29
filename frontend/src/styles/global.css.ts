@@ -524,7 +524,7 @@ globalStyle('ot-dropdown hr', {
 // bundler emits first: it still beats Oat's `base` button fill, and still loses
 // to every unlayered class by construction. Scoping the selector instead would
 // NOT work -- it raises specificity and would beat those classes outright.
-const { menuItem, busy } = declareAppLayers()
+const { oatOverride } = declareAppLayers()
 
 // Prefix match, not an enumeration: it covers `menuitem`, `menuitemcheckbox`,
 // and `menuitemradio`, and no other ARIA role begins with "menuitem". A list
@@ -532,7 +532,7 @@ const { menuItem, busy } = declareAppLayers()
 // first time an item takes the accurate checkbox or radio role.
 globalStyle('[role^="menuitem"]', {
   '@layer': {
-    [menuItem]: {
+    [oatOverride]: {
       display: 'flex',
       width: '100%',
       justifyContent: 'start',
@@ -563,7 +563,7 @@ globalStyle('[role^="menuitem"]', {
 // that says "this will activate" on a control that will not.
 globalStyle('[role^="menuitem"]:is(:hover, :focus):not(:disabled, [aria-disabled="true"])', {
   '@layer': {
-    [menuItem]: {
+    [oatOverride]: {
       background: 'var(--accent)',
     },
   },
@@ -579,12 +579,12 @@ globalStyle('[role^="menuitem"]:is(:hover, :focus):not(:disabled, [aria-disabled
 // beside those buttons too. A component that wants a spinner renders `Spinner`
 // from `~/components/common/Spinner`.
 //
-// In a layer for the reason that the menu-item rules above are in one: it beats
-// Oat's `components`, and it loses to every unlayered class, so a component can
-// still give a busy element a `::before` of its own.
+// In the layer of the menu-item rules above, for the same reason: it beats Oat's
+// `components`, and it loses to every unlayered class, so a component can still
+// give a busy element a `::before` of its own.
 globalStyle('[aria-busy="true"]::before', {
   '@layer': {
-    [busy]: {
+    [oatOverride]: {
       content: 'none',
     },
   },

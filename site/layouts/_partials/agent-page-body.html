@@ -27,7 +27,7 @@
   (printf "## Set up %s" $label)
   ""
   (printf "1. Install %s on the machine that will run your agents, and confirm that it works in a terminal there. The [%s site](%s) has the steps." $label $label $provider.url)
-  "2. [Install LeapMux](/download/). The desktop app and `leapmux solo start` run your agents on the same machine. To run them on another machine, [add that machine as a Worker](/docs/recipes/remote-devbox/)."
+  "2. [Install LeapMux](/download/). The desktop app and `leapmux up` run your agents on the same machine. To run them on another machine, [add that machine as a Worker](/docs/recipes/remote-devbox/)."
   (printf "3. Open the **New agent** dialog with `⇧⌘N` or `Ctrl+Shift+N`, and select **%s** as the **Agent Provider**." $label)
   ""
   (printf "LeapMux offers %s on a machine when it finds this command there: %s." $label $summary.command)

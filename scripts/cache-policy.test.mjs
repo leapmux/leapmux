@@ -40,7 +40,7 @@ describe('cache snapshot core', () => {
     })
     it('defines one policy for every supported kind', () => {
       const kinds = cacheKinds()
-      expect(kinds).toHaveLength(14)
+      expect(kinds).toHaveLength(15)
       for (const kind of kinds) {
         const policy = cachePolicy(kind)
         expect(policy.kind).toBe(kind)
@@ -61,6 +61,7 @@ describe('cache snapshot core', () => {
         'renovate-re2',
         'site-go',
         'site-go-modules',
+        'site-resources',
         'spinners',
         'tauri-tools',
       ])
@@ -212,6 +213,10 @@ describe('cache snapshot core', () => {
           { hash, week: '2027-W01' },
         ],
         [
+          'site-resources',
+          { hash, week: '2027-W01' },
+        ],
+        [
           'apt-packages',
           { hash, week: '2027-W01' },
         ],
@@ -298,6 +303,7 @@ describe('cache snapshot core', () => {
       expect(restoreKeys('native-go', { hash }, linux)).toBe(`go-build-${CACHE_SNAPSHOT_VERSION}-Linux-X64-ubuntu24-go1.27.1-`)
       expect(restoreKeys('docker-go', { hash }, linux)).toBe(`docker-go-build-${CACHE_SNAPSHOT_VERSION}-amd64-go1.27.1-`)
       expect(restoreKeys('site-go', { hash }, linux)).toBe(`site-go-${CACHE_SNAPSHOT_VERSION}-Linux-go1.27.1-`)
+      expect(restoreKeys('site-resources', { hash }, linux)).toBe(`site-resources-${CACHE_SNAPSHOT_VERSION}-Linux-`)
       expect(restoreKeys('native-rust', { hash }, linux)).toBe(`rust-build-${CACHE_SNAPSHOT_VERSION}-Linux-X64-ubuntu24-rust1.99.0-`)
     })
 
@@ -357,6 +363,18 @@ describe('cache snapshot core', () => {
   })
 
   describe('activeRootsFor', () => {
+    // Hugo writes each processed image under the resourceDir of the site, inside the workspace.
+    it('resolves the processed site images inside the workspace', () => {
+      const roots = activeRootsFor('site-resources', linux, '/work/leapmux')
+      expect(roots.map(root => [root.name, root.active, root.clearOnWriterMiss])).toEqual([
+        [
+          'resources',
+          join('/work/leapmux', 'site', 'resources', '_gen'),
+          true,
+        ],
+      ])
+    })
+
     it('resolves the native Go roots from the environment', () => {
       const roots = activeRootsFor('native-go', { ...linux, GOCACHE: '/home/fixture/.cache/go-build', GOLANGCI_LINT_CACHE: '/home/fixture/.cache/golangci-lint' }, '/work/leapmux')
       expect(roots.map(root => root.name)).toEqual(['gocache', 'lint-cache'])

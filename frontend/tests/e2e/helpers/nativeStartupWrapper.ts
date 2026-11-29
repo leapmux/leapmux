@@ -6,6 +6,8 @@ import { createServer } from 'node:net'
 import { isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
 import { StringDecoder } from 'node:string_decoder'
+import { PROVIDER_EXECUTABLES } from '../../../src/generated/contracts/providers'
+import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { isObject } from '../../../src/lib/jsonPick'
 import { requireBinary } from './binaryOnPath'
 import { cleanupOnFailure } from './cleanup'
@@ -70,6 +72,21 @@ export function resolveNativeStartupLaunch(
     throw new Error(`The startup wrapper takes ${JSON.stringify(launch.binaryName)}, so it must be the first name that the Worker probes, not ${JSON.stringify(executableNames[0])}.`)
   const executable = requireBinary(executableNames, `The isolated ${executableNames.join(' or ')} executable is absent from the PATH that the Worker receives`, hubSpawnEnv(environment))
   return { ...launch, executable }
+}
+
+/**
+ * {@link resolveNativeStartupLaunch} for the agent of `provider`. The names come from contracts/providers.json, the
+ * list that the Worker's locator probes, so a scenario never spells an executable that the Worker does not start.
+ */
+export function resolveProviderStartupLaunch(
+  environment: Record<string, string | undefined> | undefined,
+  provider: AgentProvider,
+  launch: Omit<NativeStartupLaunch, 'executable' | 'binaryName'> = {},
+): NativeStartupLaunch {
+  if (provider === AgentProvider.UNSPECIFIED)
+    throw new Error('A native startup launch needs the provider of its agent.')
+  const names = PROVIDER_EXECUTABLES[provider]
+  return resolveNativeStartupLaunch(environment, { ...launch, binaryName: names[0] }, names)
 }
 
 export interface NativeStartupEntry {

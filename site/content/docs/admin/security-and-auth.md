@@ -54,7 +54,7 @@ Each Worker generates a persistent composite static keypair at registration, and
 - **First contact:** after the channel opens and answers an encrypted liveness ping, the client records the Worker's public key. Compare its 4-word fingerprint out of band with `key_fingerprint` in the Worker's startup log when possible.
 - **Mismatch:** browsers halt and display **Worker public key changed** (with **Expected** and **Actual** 4-word fingerprints); non-browser clients (`leapmux` CLI and cross-worker channels) abort immediately. Desktop tunnels reuse the account's browser pin and stop before dialing on mismatch.
 
-{{< screenshot src="worker-key-mismatch" alt="LeapMux Worker public key changed dialog showing the Worker ID, Expected and Actual four-word fingerprints, and Reject and Accept buttons" caption="Clients compare the Expected pinned fingerprint against the Actual presented fingerprint before allowing a channel to open." width="608" height="518" >}}
+{{< screenshot src="worker-key-mismatch" alt="LeapMux Worker public key changed dialog showing the Worker ID, Expected and Actual four-word fingerprints, and Reject and Accept buttons" caption="Clients compare the Expected pinned fingerprint against the Actual presented fingerprint before allowing a channel to open." >}}
 
 A Worker never changes keys on the same Worker ID — always reject an unexpected mismatch and verify out of band. For pin stores, fingerprint verification, and tunnel key trust, see [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning) and [Cryptography & Key Architecture](/docs/admin/cryptography/#pinning-verification-and-audit).
 
@@ -107,7 +107,7 @@ Sensitive account changes, app authorizations, and Hub administration require a 
 
 In the browser, elevated sessions show their remaining deadline and an **End now** button at the top of **Account** and **Administration** panels.
 
-{{< screenshot src="preferences-admin" alt="LeapMux Preferences Administration Network access panel showing verified session banner and Trusted reverse proxies settings" caption="An elevated administrator session displays its verification deadline and End now button at the top of Administration panels." width="1280" height="856" >}}
+{{< screenshot src="preferences-admin" alt="LeapMux Preferences Administration Network access panel showing verified session banner and Trusted reverse proxies settings" caption="An elevated administrator session displays its verification deadline and End now button at the top of Administration panels." >}}
 
 ### Actions requiring elevation
 

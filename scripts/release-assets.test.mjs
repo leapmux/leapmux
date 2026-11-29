@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { describe, expect, it } from 'bun:test'
-import { ASSET_ROLES, defaultChannel, describeRelease, newestReleases, releaseChannel } from './release-assets.mjs'
+import { ANONYMOUS } from './github-json.mjs'
+import { ASSET_ROLES, defaultChannel, describeRelease, newestReleases, readReleases, releaseChannel } from './release-assets.mjs'
 import { fixtureDigest, githubRelease, releaseAssetNames } from './test-support/release-fixture.mjs'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -207,14 +208,57 @@ describe('newestReleases', () => {
     expect(Object.keys(newestReleases([prerelease]))).toEqual(['prerelease'])
   })
 
-  it('returns no channel for no release, and fails when the newest release is incomplete', () => {
-    expect(newestReleases([])).toEqual({})
+  it('fails for a list with no release of any channel, and when the newest release is incomplete', () => {
+    expect(() => newestReleases([])).toThrow('The repository leapmux/leapmux has no release in any channel.')
+    expect(() => newestReleases([
+      {
+        ...githubRelease(PRERELEASE),
+        draft: true,
+      },
+    ])).toThrow('has no release in any channel')
     const broken = githubRelease(PRERELEASE)
     broken.assets.pop()
     const older = githubRelease({ tag: 'prerelease-20261125-053952', version: '0.0.1-dev', publishedAt: '2026-11-25T05:40:12Z' })
     // The older release is complete, but a visitor must never get an older
     // build without a notice, so the incomplete newest one is an error.
     expect(() => newestReleases([broken, older])).toThrow('lacks the assets')
+  })
+})
+
+describe('readReleases', () => {
+  /** A GitHub API that answers with `body` and records each request. */
+  function githubApi(body, status = 200) {
+    const requests = []
+    const request = async (url, init) => {
+      requests.push({ url, authorization: init.headers.Authorization })
+      return new Response(JSON.stringify(body), { status })
+    }
+    return { request, requests }
+  }
+
+  it('reads the newest page of the release list, with the token when it has one', async () => {
+    const releases = [
+      githubRelease({ tag: 'v1.2.3' }),
+    ]
+    const api = githubApi(releases)
+    expect(await readReleases({ token: 'gh-token', request: api.request })).toEqual(releases)
+    const anonymous = githubApi(releases)
+    await readReleases({ token: ANONYMOUS, request: anonymous.request })
+    expect([
+      ...api.requests,
+      ...anonymous.requests,
+    ]).toEqual([
+      { url: 'https://api.github.com/repos/leapmux/leapmux/releases?per_page=100', authorization: 'Bearer gh-token' },
+      { url: 'https://api.github.com/repos/leapmux/leapmux/releases?per_page=100', authorization: undefined },
+    ])
+  })
+
+  it('fails for a response that holds no list, a failed read, and no token', async () => {
+    await expect(readReleases({ token: 'gh-token', request: githubApi({ message: 'Not Found' }).request })).rejects.toThrow('The release list is not an array.')
+    await expect(readReleases({ token: 'gh-token', request: githubApi([], 503).request })).rejects.toThrow('Release list read failed: 503')
+    const api = githubApi([])
+    await expect(readReleases({ token: undefined, request: api.request })).rejects.toThrow('A GitHub token is required.')
+    expect(api.requests).toEqual([])
   })
 })
 

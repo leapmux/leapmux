@@ -1,16 +1,17 @@
 {{- /*
-  An excerpt of the agent feature matrix: the first agents of the matrix as
-  columns, and the features that data/home.yaml lists as rows.
+  An excerpt of the agent feature matrix: the featured agents of the hero as
+  columns (home.html picks them), and the features that data/home.yaml lists
+  as rows.
 
   The excerpt reads the same model as the full matrix (matrix shortcode), and
-  scripts/verify-coding-agent-site.mjs compares each cell with the matrix data.
+  scripts/verify-site-matrix.mjs compares each cell with the matrix data.
   Like the full matrix, it never shows a detail note.
 
   Params: the context of the home partials, plus
     features: the matrix IDs of the features to show, in order
 */ -}}
 {{- $model := partialCached "feature-matrix-model.html" .page -}}
-{{- $providers := first .home.hero.featured_agents (partialCached "agent-providers.html" .page) -}}
+{{- $providers := .featured -}}
 {{- $featureByID := dict -}}
 {{- range $model.features -}}
   {{- $featureByID = merge $featureByID (dict .id .) -}}

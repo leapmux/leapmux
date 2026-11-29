@@ -6,7 +6,7 @@ weight: 3
 
 Herdr is a set of open-source programs for coding agents that run in terminals. The Herdr app is a native desktop app, and Herdr TUI is the terminal multiplexer that came first. LeapMux does a similar job with a different shape: it speaks the protocol of each agent, and you reach your machines through a relay that you host.
 
-The statements about Herdr on this page describe what its site, its documentation, and its repositories said on November 29, 2026.
+The statements about Herdr on this page describe what its site, its documentation, and its repositories said on {{< compare-checked >}}.
 
 ## The main difference
 

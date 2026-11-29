@@ -34,7 +34,7 @@
         <a href="{{ $releasesURL }}">release list on GitHub</a>.
       </p>
       {{- end }}
-      {{ partial "download-actions.html" (dict "secondary" (dict "label" "5-minute quick start" "href" "/docs/getting-started/quick-start/")) }}
+      {{ partial "download-actions.html" dict }}
     </header>
 
     <section class="lm-download-section" aria-labelledby="lm-download-desktop">
@@ -45,9 +45,10 @@
         <article class="lm-platform-card" id="{{ $platform.key }}" data-platform="{{ $platform.key }}">
           <h3>{{ $platform.title }} <span class="lm-platform-detected">Your platform</span></h3>
           {{- partial "download-files.html" (dict "release" $release "files" $platform.files "fallback" $releasesURL) }}
-          {{- if $platform.homebrew_cask }}
-          {{- with partial "install-command.html" "homebrew-desktop" }}
-          {{- partial "copy-prompt.html" (dict "label" "Or with Homebrew" "text" . "button" "Copy") }}
+          {{- with $platform.alternative }}
+          {{- $label := .label }}
+          {{- with partial "install-command.html" .command }}
+          {{- partial "copy-prompt.html" (dict "label" $label "text" . "button" "Copy") }}
           {{- end }}
           {{- end }}
           <p class="lm-platform-note">{{ $platform.note | $page.RenderString (dict "display" "inline") }}</p>

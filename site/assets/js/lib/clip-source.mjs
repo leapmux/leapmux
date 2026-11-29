@@ -1,6 +1,6 @@
 // The choice between the two sizes of a clip (see _partials/theme-video.html).
 //
-// scripts/site-clip-source.test.mjs tests this module. assets/js/site-media.js
+// clip-source.test.mjs beside it tests this module. assets/js/site-media.js
 // is its one consumer in the browser.
 
 /**

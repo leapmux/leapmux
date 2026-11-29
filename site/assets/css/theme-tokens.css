@@ -16,14 +16,21 @@
     --lm-theme-muted-foreground         the value of the active mode
 
   A token that already starts with `--lm-` loses that prefix first, so
-  `--lm-danger-subtle` gives `--lm-theme-danger-subtle`. A token that only one
-  mode has gives only the variable of that mode.
+  `--lm-danger-subtle` gives `--lm-theme-danger-subtle`. The variable of the
+  active mode takes the light value in `:root` and the dark value in `.dark`,
+  so a token that only the light palette has keeps its light value in dark
+  mode, and a token that only the dark palette has gives that variable in
+  dark mode only.
 
   Every value is a hex color, because Mermaid reads some of these variables
   and it does not parse `rgb(13 148 136)`. layouts/_partials/theme-color.html
   converts each value, and the file leaves out a token that the partial
   returns no color for: a color with an alpha part, or a value that refers to
   another variable.
+
+  The file also mixes four steps of the gray scale of the site that the app
+  has no token for (see `gray` below), as --lm-site-gray-<step>, and
+  assets/css/custom.css sets those steps of the scale to them.
 
   The file also sets the three inputs of the primary scale of Hextra, and it
   pins step 600 of that scale to the primary color of the app. Hextra draws a
@@ -93,6 +100,34 @@
 
 {{- $light := index $hex "light" -}}
 {{- $dark := index $hex "dark" -}}
+
+{{- /*
+  gray[step] is a mix of two light tokens of the contract, as hex, because
+  Mermaid reads these steps and parses no color-mix(). The ratio is the share
+  of the second token. scripts/verify-site-theme.mjs checks that each
+  step lies between its two tokens.
+*/ -}}
+{{- $grayMixes := dict
+  "200" (slice "faint" "input" 0.44)
+  "600" (slice "muted-foreground" "foreground" 0.30)
+  "700" (slice "muted-foreground" "foreground" 0.58)
+  "800" (slice "muted-foreground" "foreground" 0.84)
+-}}
+{{- $gray := dict -}}
+{{- range $step, $mix := $grayMixes -}}
+  {{- $from := index $light (index $mix 0) -}}
+  {{- $to := index $light (index $mix 1) -}}
+  {{- if not (and $from $to) -}}
+    {{- errorf "theme-tokens.css: the light palette has no plain --%s or --%s color for gray step %s" (index $mix 0) (index $mix 1) $step -}}
+  {{- end -}}
+  {{- $channels := slice -}}
+  {{- range $start := slice 1 3 5 -}}
+    {{- $a := float (int (printf "0x%s" (substr $from $start 2))) -}}
+    {{- $b := float (int (printf "0x%s" (substr $to $start 2))) -}}
+    {{- $channels = $channels | append (int (math.Round (add $a (mul (sub $b $a) (index $mix 2))))) -}}
+  {{- end -}}
+  {{- $gray = merge $gray (dict $step (printf "#%02x%02x%02x" (index $channels 0) (index $channels 1) (index $channels 2))) -}}
+{{- end -}}
 :root {
 {{- range $name, $color := $light }}
   --lm-theme-light-{{ $name }}: {{ $color }};
@@ -102,6 +137,9 @@
 {{- end }}
 {{- range $name, $color := $light }}
   --lm-theme-{{ $name }}: var(--lm-theme-light-{{ $name }});
+{{- end }}
+{{- range $step, $color := $gray }}
+  --lm-site-gray-{{ $step }}: {{ $color }};
 {{- end }}
 {{- with index $scale "light" }}
   --primary-hue: {{ .hue }};

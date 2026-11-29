@@ -12,7 +12,7 @@
           /compare/, and one row for LeapMux.
 */ -}}
 {{- $data := hugo.Data.compare -}}
-{{- /* agent-providers.html reads the matrix data and ignores its context, so any cache key works. */ -}}
+{{- /* agent-providers.html reads the matrix data and ignores its context, so any context gives the same list, and partialCached keeps one copy for its name. */ -}}
 {{- $agents := len (partialCached "agent-providers.html" "providers") -}}
 {{- $lines := slice -}}
 {{- with .tool -}}

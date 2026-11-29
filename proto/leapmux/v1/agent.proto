@@ -664,6 +664,14 @@ message QueuedAgentInput {
   // state that passes, such as a dispatch or another client's edit, is not
   // stated here.
   string edit_refusal = 17;
+  // True when the Worker delivers this item now with no further action: the
+  // automatic drain runs, and its dispatch guard admits the item. Only the head
+  // can carry it. The Worker computes it from the same guard that the drain
+  // applies, for the reason can_steer exists. A client hides the row of a new
+  // input while this holds, because the row would leave the queue again within
+  // milliseconds. A value holds for its snapshot only: a later refusal shows in
+  // a later snapshot.
+  bool dispatches_now = 18;
 }
 
 // One agent's input queue. The carrier identifies the agent: the request of an

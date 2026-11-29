@@ -163,7 +163,7 @@ In `solo` mode, **Preferences → Administration → Network access** lets you a
 
 The **Additional addresses** editor is solo-only. The **Trusted reverse proxies** section below it appears in `solo`, `hub`, and `dev` modes.
 
-{{< screenshot src="preferences-admin" alt="LeapMux Preferences Administration Network access panel showing verified session banner and Trusted reverse proxies settings" caption="Administrators configure trusted reverse proxies and live Hub settings under Preferences → Administration." width="1280" height="856" >}}
+{{< screenshot src="preferences-admin" alt="LeapMux Preferences Administration Network access panel showing verified session banner and Trusted reverse proxies settings" caption="Administrators configure trusted reverse proxies and live Hub settings under Preferences → Administration." >}}
 
 ### Trusted reverse proxies
 

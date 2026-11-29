@@ -69,11 +69,7 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
   font-weight: 700;
   line-height: 1.1;
   letter-spacing: -0.025em;
-  color: var(--hx-color-gray-900);
-}
-
-.dark .lm-download-header h1 {
-  color: var(--hx-color-gray-100);
+  color: var(--lm-theme-foreground);
 }
 
 .lm-download-intro,
@@ -130,11 +126,7 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
   font-weight: 700;
   line-height: 1.2;
   letter-spacing: -0.015em;
-  color: var(--hx-color-gray-900);
-}
-
-.dark .lm-download-section h2 {
-  color: var(--hx-color-gray-100);
+  color: var(--lm-theme-foreground);
 }
 
 .lm-platform-grid,
@@ -160,15 +152,9 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
 .lm-binary-files {
   min-width: 0;
   padding: 1.5rem;
-  border: 1px solid var(--hx-color-gray-200);
+  border: 1px solid var(--lm-theme-border);
   border-radius: 0.75rem;
-  background: var(--hx-color-gray-50);
-}
-
-.dark .lm-platform-card,
-.dark .lm-binary-files {
-  border-color: var(--hx-color-gray-800);
-  background: var(--hx-color-gray-900);
+  background: var(--lm-theme-card);
 }
 
 .lm-platform-card h3 {
@@ -179,11 +165,7 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
   margin: 0 0 1rem;
   font-size: 1.1875rem;
   font-weight: 700;
-  color: var(--hx-color-gray-900);
-}
-
-.dark .lm-platform-card h3 {
-  color: var(--hx-color-gray-100);
+  color: var(--lm-theme-foreground);
 }
 
 /* The card of the visitor's platform comes first and carries a badge. */
@@ -225,23 +207,16 @@ html[data-lm-platform="linux"] [data-platform="linux"] .lm-platform-detected {
   justify-content: space-between;
   gap: 1rem;
   padding: 0.625rem 0.875rem;
-  border: 1px solid var(--hx-color-gray-300);
+  border: 1px solid var(--lm-theme-input);
   border-radius: var(--hx-radius-md);
-  background: var(--hx-color-white);
+  background: var(--lm-theme-background);
   font-size: 0.9375rem;
   font-weight: 600;
-  color: var(--hx-color-gray-900);
+  color: var(--lm-theme-foreground);
   text-decoration: none;
   transition: border-color 120ms ease, color 120ms ease;
 }
 
-.dark .lm-file-link {
-  border-color: var(--hx-color-gray-700);
-  background: var(--hx-color-gray-950);
-  color: var(--hx-color-gray-100);
-}
-
-/* After the dark rule above, which has the same specificity. */
 .lm-file-link:hover {
   border-color: var(--lm-theme-primary);
   color: var(--lm-theme-primary);
@@ -285,12 +260,8 @@ html[data-lm-platform="linux"] [data-platform="linux"] .lm-platform-detected {
 .lm-checksum-scroll {
   margin-top: 1.25rem;
   overflow-x: auto;
-  border: 1px solid var(--hx-color-gray-200);
+  border: 1px solid var(--lm-theme-border);
   border-radius: 0.75rem;
-}
-
-.dark .lm-checksum-scroll {
-  border-color: var(--hx-color-gray-800);
 }
 
 .lm-checksum-table {
@@ -302,14 +273,9 @@ html[data-lm-platform="linux"] [data-platform="linux"] .lm-platform-detected {
 .lm-checksum-table th,
 .lm-checksum-table td {
   padding: 0.5rem 0.875rem;
-  border-bottom: 1px solid var(--hx-color-gray-200);
+  border-bottom: 1px solid var(--lm-theme-border);
   text-align: left;
   white-space: nowrap;
-}
-
-.dark .lm-checksum-table th,
-.dark .lm-checksum-table td {
-  border-bottom-color: var(--hx-color-gray-800);
 }
 
 .lm-checksum-table tbody tr:last-child th,

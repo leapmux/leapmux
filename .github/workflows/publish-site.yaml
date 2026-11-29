@@ -43,15 +43,21 @@ jobs:
   publish:
     runs-on: ubuntu-24.04
     environment: cloudflare-publish
-    # One deploy at a time; let an in-flight deploy finish rather than cancelling it.
-    # The group belongs to the job and not to the workflow: a workflow-level group of a
-    # called workflow would apply to the whole run of its caller.
+    # One deploy at a time. A run of this group never cancels another one, and `queue: max`
+    # keeps every waiting run: without it, a third run cancels the one that waits. The group
+    # belongs to the job and not to the workflow: a workflow-level group of a called workflow
+    # would apply to the whole run of its caller. A cancelled caller still cancels this job,
+    # because a called workflow runs inside the run of its caller.
     concurrency:
       group: publish-site
       cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The newest main branch, whichever run calls this workflow. A release run starts
+          # before other merges, and its own commit would deploy an older site.
+          ref: refs/heads/main
           # Full history so Hugo's enableGitInfo derives accurate per-file
           # last-modified dates. A shallow clone dates every page with the
           # latest commit.
@@ -99,6 +105,16 @@ jobs:
           key="$(node scripts/cache-snapshot.mjs key --kind site-go --hash "$CACHE_HASH" --week "$CACHE_WEEK")"
           echo "key=$key" >> "$GITHUB_OUTPUT"
 
+      - name: Compute the site resources key
+        # The Hugo version decides how Hugo processes an image, so the key follows site/go.sum.
+        # A changed image needs no new key: Hugo names each processed file by its source.
+        id: site-resources-key
+        env:
+          CACHE_HASH: ${{ hashFiles('site/go.mod', 'site/go.sum') }}
+        run: |
+          key="$(node scripts/cache-snapshot.mjs key --kind site-resources --hash "$CACHE_HASH" --week "$CACHE_WEEK")"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+
       - name: Restore the site build outputs
         # This workflow runs only on main, so every job is a writer and
         # passes no fallback: a missed exact key builds the site from an
@@ -109,6 +125,16 @@ jobs:
         with:
           kind: site-go
           key: ${{ steps.site-key.outputs.key }}
+          writer: 'true'
+
+      - name: Restore the processed site images
+        # Encoding every WebP image and social card takes about 20 seconds, and a restored
+        # snapshot takes less than one. This job is the one writer, so it passes no fallback.
+        id: site-resources-restore
+        uses: ./.github/actions/build-output-cache
+        with:
+          kind: site-resources
+          key: ${{ steps.site-resources-key.outputs.key }}
           writer: 'true'
 
       - name: Write the release manifest
@@ -135,6 +161,14 @@ jobs:
         with:
           kind: site-go
           key: ${{ steps.site-key.outputs.key }}
+
+      - name: Save the processed site images snapshot
+        # Saved before the deploy step receives the Cloudflare token, as above.
+        if: steps.site-resources-restore.outputs.save-required == 'true'
+        uses: ./.github/actions/save-cache-snapshot
+        with:
+          kind: site-resources
+          key: ${{ steps.site-resources-key.outputs.key }}
 
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:

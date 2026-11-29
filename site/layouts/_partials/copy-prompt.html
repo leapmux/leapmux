@@ -3,15 +3,22 @@
   (assets/js/copy-prompt.js). The copy-prompt shortcode and the landing page
   render it.
 
+  A screen reader lists the buttons of a page by name, so the name of the
+  button is its own text followed by the label of the card ("Copy Install
+  script"). The name follows the text, so a screen reader also hears "Copied".
+
   Params (dict):
     label:  the title of the card
     text:   the text to copy
     button: the label of the button (default "Copy prompt")
+    for:    the ID of an element that tells this card from the other cards of
+            the page, such as the heading above it (default: the label)
 */ -}}
+{{- $id := printf "lm-copy-%s" (substr (md5 (printf "%s\n%s" .label .text)) 0 10) -}}
 <div class="copy-prompt not-prose">
   <div class="copy-prompt-header">
-    <span class="copy-prompt-label">{{ .label }}</span>
-    <button type="button" class="copy-prompt-btn" data-copied-label="Copied">{{ .button | default "Copy prompt" }}</button>
+    <span class="copy-prompt-label" id="{{ $id }}-label">{{ .label }}</span>
+    <button type="button" class="copy-prompt-btn" id="{{ $id }}-button" aria-labelledby="{{ $id }}-button {{ .for | default (printf "%s-label" $id) }}" data-copied-label="Copied">{{ .button | default "Copy prompt" }}</button>
   </div>
   <pre class="copy-prompt-body"><code>{{ .text }}</code></pre>
 </div>

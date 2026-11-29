@@ -123,9 +123,9 @@
 .lm-home .doc-screenshot-frame {
   border-radius: 0.75rem;
   box-shadow:
-    0 30px 60px -20px rgb(34 31 29 / 0.25),
-    0 12px 24px -12px rgb(34 31 29 / 0.14),
-    0 0 0 1px rgb(34 31 29 / 0.03);
+    0 30px 60px -20px color-mix(in srgb, var(--lm-theme-light-foreground) 25%, transparent),
+    0 12px 24px -12px color-mix(in srgb, var(--lm-theme-light-foreground) 14%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--lm-theme-light-foreground) 3%, transparent);
 }
 
 .dark .lm-home .doc-screenshot-frame {
@@ -353,7 +353,7 @@
   background: var(--hx-color-white);
   border-color: var(--lm-border);
   color: var(--lm-theme-primary);
-  box-shadow: 0 1px 2px rgb(34 31 29 / 0.06);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--lm-theme-light-foreground) 6%, transparent);
 }
 
 .dark .lm-scene-tab[aria-selected="true"] {
@@ -617,8 +617,8 @@
   color: var(--lm-text-strong);
 }
 
+/* matrix.css positions the provider label of each logo, as in the full matrix. */
 .lm-matrix-excerpt .provider-link {
-  position: relative;
   display: inline-flex;
 }
 
@@ -626,33 +626,6 @@
   width: 1.5rem;
   height: 1.5rem;
   object-fit: contain;
-}
-
-.lm-matrix-excerpt .provider-hover-label {
-  position: absolute;
-  z-index: 5;
-  top: calc(100% + 0.25rem);
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 0.25rem 0.5rem;
-  border-radius: 0.25rem;
-  background: var(--hx-color-gray-900);
-  color: white;
-  font-size: 0.75rem;
-  line-height: 1.25;
-  white-space: nowrap;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.lm-matrix-excerpt .provider-link:hover .provider-hover-label,
-.lm-matrix-excerpt .provider-link:focus-visible .provider-hover-label {
-  visibility: visible;
-}
-
-.dark .lm-matrix-excerpt .provider-hover-label {
-  background: var(--hx-color-gray-100);
-  color: var(--hx-color-gray-900);
 }
 
 .lm-matrix-excerpt-legend {
@@ -706,7 +679,7 @@
   border: 1px solid var(--hx-color-gray-300);
   border-radius: 2.25rem;
   background: var(--hx-color-gray-900);
-  box-shadow: 0 30px 60px -24px rgb(34 31 29 / 0.45);
+  box-shadow: 0 30px 60px -24px color-mix(in srgb, var(--lm-theme-light-foreground) 45%, transparent);
 }
 
 .dark .lm-phone-frame {

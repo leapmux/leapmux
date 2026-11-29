@@ -1,6 +1,8 @@
+import type { MessageInitShape } from '@bufbuild/protobuf'
 import { create } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, QueuedAgentInputSchema } from '~/generated/proto/leapmux/v1/agent_pb'
+import { IMMEDIATE_INPUT_REVEAL_DELAY_MS } from '~/components/chat/agentInputQueuePolicy'
+import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, QueuedAgentInputSchema } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createAgentInputQueueStore } from './agentInputQueue.store'
 
 describe('agent input queue store', () => {
@@ -152,7 +154,7 @@ describe('agent input queue store maturity', () => {
   })
 })
 
-describe('createAgentInputQueueStore arrival', () => {
+describe('createAgentInputQueueStore revealTime', () => {
   beforeEach(() => {
     vi.useFakeTimers({
       toFake: ['performance'],
@@ -162,155 +164,186 @@ describe('createAgentInputQueueStore arrival', () => {
     vi.useRealTimers()
   })
 
-  /** A snapshot of `revision` with one input for each `[id, state]`, and the stated turn and pause. */
+  /**
+   * A snapshot of `revision` whose inputs are QUEUED in reorder segment 1, unless an input states otherwise. An
+   * input that an idle agent takes at once states `dispatchesNow`, as the Worker sets it.
+   */
   const snapshot = (
     revision: bigint,
-    items: ReadonlyArray<readonly [string, AgentInputState]>,
-    agent: { activeTurn?: boolean, pauseReason?: AgentInputQueuePauseReason } = {},
+    items: ReadonlyArray<MessageInitShape<typeof QueuedAgentInputSchema>>,
+    fields: MessageInitShape<typeof AgentInputQueueSnapshotSchema> = {},
   ) => create(AgentInputQueueSnapshotSchema, {
+    ...fields,
     revision,
-    activeTurn: agent.activeTurn ?? false,
-    pauseReason: agent.pauseReason ?? AgentInputQueuePauseReason.UNSPECIFIED,
-    items: items.map(([id, state]) => create(QueuedAgentInputSchema, { id, state })),
+    items: items.map(fields => create(QueuedAgentInputSchema, { state: AgentInputState.QUEUED, reorderSegment: 1, ...fields })),
   })
 
-  it('records the time, the turn, the pause, and the state of an input that the first snapshot of an agent brings', () => {
-    // An agent whose queue never held an input has no snapshot, so its first one can be a live send.
+  /** A store whose agent `a1` already received the snapshot that its watch replays first: an empty queue. */
+  const replayedStore = () => {
     const store = createAgentInputQueueStore()
+    store.apply('a1', snapshot(1n, []))
+    return store
+  }
+
+  it('holds back nothing in the first snapshot of an agent, which replays a queue that waited before', () => {
+    const store = createAgentInputQueueStore()
+    store.apply('a1', snapshot(1n, [
+      { id: 'm1', dispatchesNow: true },
+    ]))
+    expect(store.revealTime('a1', 'm1')).toBeUndefined()
+  })
+
+  it('holds back a new input of an idle queue until the delay after its arrival', () => {
+    const store = replayedStore()
     vi.advanceTimersByTime(1000)
-    store.apply('a1', snapshot(1n, [
-      ['m1', AgentInputState.QUEUED],
-    ]))
-    expect(store.arrival('a1', 'm1')).toEqual({
-      at: performance.now(),
-      turnActive: false,
-      queuePaused: false,
-      states: [AgentInputState.QUEUED],
-    })
-  })
-
-  it('records what the snapshot that brings an input states about the agent', () => {
-    const store = createAgentInputQueueStore()
-    store.apply('a1', snapshot(1n, [
-      ['m1', AgentInputState.QUEUED],
-    ], { activeTurn: true }))
     store.apply('a1', snapshot(2n, [
-      ['m1', AgentInputState.QUEUED],
-      ['m2', AgentInputState.QUEUED],
-    ], { pauseReason: AgentInputQueuePauseReason.MANUAL }))
-    expect(store.arrival('a1', 'm1')).toMatchObject({ turnActive: true, queuePaused: false })
-    expect(store.arrival('a1', 'm2')).toMatchObject({ turnActive: false, queuePaused: true })
+      { id: 'm1', dispatchesNow: true },
+    ]))
+    expect(store.revealTime('a1', 'm1')).toBe(performance.now() + IMMEDIATE_INPUT_REVEAL_DELAY_MS)
   })
 
-  it('keeps the arrival through later snapshots, and adds each new state once', () => {
-    const store = createAgentInputQueueStore()
-    store.apply('a1', snapshot(1n, [
-      ['m1', AgentInputState.QUEUED],
+  it('keeps the reveal time while the dispatch of the input runs the turn', () => {
+    const store = replayedStore()
+    store.apply('a1', snapshot(2n, [
+      { id: 'm1', dispatchesNow: true },
     ]))
-    const at = store.arrival('a1', 'm1')!.at
+    const revealAt = store.revealTime('a1', 'm1')
     vi.advanceTimersByTime(30)
-    // The snapshot of the dispatch states an active turn: the arrival keeps what the first snapshot stated.
-    store.apply('a1', snapshot(2n, [
-      ['m1', AgentInputState.DISPATCHING],
-    ], { activeTurn: true }))
     store.apply('a1', snapshot(3n, [
-      ['m1', AgentInputState.FAILED],
+      { id: 'm1', state: AgentInputState.DISPATCHING, reorderSegment: 0 },
+    ], { activeTurn: true }))
+    expect(store.revealTime('a1', 'm1')).toBe(revealAt)
+  })
+
+  it('shows the row for good when a snapshot no longer lets it stay hidden', () => {
+    const store = replayedStore()
+    store.apply('a1', snapshot(2n, [
+      { id: 'm1', dispatchesNow: true },
     ]))
+    store.apply('a1', snapshot(3n, [
+      { id: 'm1', state: AgentInputState.FAILED },
+    ]))
+    expect(store.revealTime('a1', 'm1')).toBeUndefined()
+    // A retry queues the input again, and the row that a reader saw stays.
     store.apply('a1', snapshot(4n, [
-      ['m1', AgentInputState.QUEUED],
+      { id: 'm1', dispatchesNow: true },
     ]))
-    expect(store.arrival('a1', 'm1')).toEqual({
-      at,
-      turnActive: false,
-      queuePaused: false,
-      states: [AgentInputState.QUEUED, AgentInputState.DISPATCHING, AgentInputState.FAILED],
-    })
+    expect(store.revealTime('a1', 'm1')).toBeUndefined()
   })
 
-  it('records an input that a later snapshot adds beside a known one', () => {
-    const store = createAgentInputQueueStore()
-    store.apply('a1', snapshot(1n, [
-      ['m1', AgentInputState.QUEUED],
-    ], { activeTurn: true }))
-    vi.advanceTimersByTime(200)
+  it('drops a reveal time that has passed', () => {
+    const store = replayedStore()
     store.apply('a1', snapshot(2n, [
-      ['m1', AgentInputState.QUEUED],
-      ['m2', AgentInputState.QUEUED],
+      { id: 'm1', state: AgentInputState.DISPATCHING, reorderSegment: 0 },
     ], { activeTurn: true }))
-    expect(store.arrival('a1', 'm2')?.at).toBe(performance.now())
-    expect(store.arrival('a1', 'm1')!.at).toBe(performance.now() - 200)
+    vi.advanceTimersByTime(IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+    store.apply('a1', snapshot(3n, [
+      { id: 'm1', state: AgentInputState.DISPATCHING, reorderSegment: 0 },
+    ], { activeTurn: true }))
+    expect(store.revealTime('a1', 'm1')).toBeUndefined()
   })
 
-  it('drops the arrival of an input that left the queue, so a later input with its id is new', () => {
+  it('holds back nothing for an input whose row already showed', () => {
     const store = createAgentInputQueueStore()
     store.apply('a1', snapshot(1n, [
-      ['m1', AgentInputState.DISPATCHING],
+      { id: 'm1', dispatchesNow: true },
     ]))
-    store.apply('a1', snapshot(2n, []))
-    expect(store.arrival('a1', 'm1')).toBeUndefined()
-    vi.advanceTimersByTime(50)
-    store.apply('a1', snapshot(3n, [
-      ['m1', AgentInputState.QUEUED],
+    store.apply('a1', snapshot(2n, [
+      { id: 'm1', dispatchesNow: true },
     ]))
-    expect(store.arrival('a1', 'm1')).toMatchObject({
-      at: performance.now(),
-      states: [AgentInputState.QUEUED],
-    })
+    expect(store.revealTime('a1', 'm1')).toBeUndefined()
   })
 
-  it('records nothing for a snapshot that it refuses', () => {
+  it('holds back a new input of a queue that runs a turn only while its own dispatch runs it', () => {
+    const store = createAgentInputQueueStore()
+    store.apply('a1', snapshot(1n, [], { activeTurn: true }))
+    store.apply('a1', snapshot(2n, [
+      { id: 'm1' },
+    ], { activeTurn: true }))
+    expect(store.revealTime('a1', 'm1'), 'an input that waits behind the turn').toBeUndefined()
+  })
+
+  // The Worker steers the answer into the turn that asked the question. Its row would show and
+  // leave the queue again within milliseconds.
+  it('holds back a question answer that the Worker steers into the running turn', () => {
+    const store = createAgentInputQueueStore()
+    store.apply('a1', snapshot(1n, [], { activeTurn: true, activeTurnSteerable: true }))
+    store.apply('a1', snapshot(2n, [
+      {
+        id: 'answer',
+        kind: AgentInputKind.QUESTION_ANSWER,
+        canSteer: true,
+        dispatchesNow: true,
+      },
+    ], { activeTurn: true, activeTurnSteerable: true }))
+    expect(store.revealTime('a1', 'answer')).toBe(performance.now() + IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+  })
+
+  it('forgets an input that left the queue, so a later input with its id is new', () => {
+    const store = replayedStore()
+    store.apply('a1', snapshot(2n, [
+      { id: 'm1', dispatchesNow: true },
+    ]))
+    store.apply('a1', snapshot(3n, []))
+    expect(store.revealTime('a1', 'm1')).toBeUndefined()
+    vi.advanceTimersByTime(50)
+    store.apply('a1', snapshot(4n, [
+      { id: 'm1', dispatchesNow: true },
+    ]))
+    expect(store.revealTime('a1', 'm1')).toBe(performance.now() + IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+  })
+
+  it('holds back nothing for a snapshot that it refuses', () => {
     const store = createAgentInputQueueStore()
     store.apply('a1', snapshot(5n, []))
     expect(store.apply('a1', snapshot(4n, [
-      ['m1', AgentInputState.QUEUED],
+      { id: 'm1', dispatchesNow: true },
     ]))).toBe(false)
-    expect(store.arrival('a1', 'm1')).toBeUndefined()
+    expect(store.revealTime('a1', 'm1')).toBeUndefined()
     const closed = createAgentInputQueueStore(() => false)
-    expect(closed.apply('a1', snapshot(1n, [
-      ['m1', AgentInputState.QUEUED],
+    expect(closed.apply('a1', snapshot(1n, []))).toBe(false)
+    expect(closed.apply('a1', snapshot(2n, [
+      { id: 'm1', dispatchesNow: true },
     ]))).toBe(false)
-    expect(closed.arrival('a1', 'm1')).toBeUndefined()
+    expect(closed.revealTime('a1', 'm1')).toBeUndefined()
   })
 
-  it('keeps the arrival when the same revision arrives again', () => {
-    const store = createAgentInputQueueStore()
-    store.apply('a1', snapshot(1n, [
-      ['m1', AgentInputState.QUEUED],
+  it('keeps the reveal time when the same revision arrives again', () => {
+    const store = replayedStore()
+    store.apply('a1', snapshot(2n, [
+      { id: 'm1', dispatchesNow: true },
     ]))
-    const first = store.arrival('a1', 'm1')
+    const revealAt = store.revealTime('a1', 'm1')
     vi.advanceTimersByTime(100)
-    store.apply('a1', snapshot(1n, [
-      ['m1', AgentInputState.QUEUED],
+    store.apply('a1', snapshot(2n, [
+      { id: 'm1', dispatchesNow: true },
     ]))
-    expect(store.arrival('a1', 'm1')).toBe(first)
+    expect(store.revealTime('a1', 'm1')).toBe(revealAt)
   })
 
-  it('keeps the arrivals of each agent apart, and forgets them with the agent', () => {
-    const store = createAgentInputQueueStore()
-    store.apply('a1', snapshot(1n, [
-      ['m1', AgentInputState.QUEUED],
+  it('keeps the rows of each agent apart, and forgets them with the agent', () => {
+    const store = replayedStore()
+    store.apply('a2', snapshot(1n, []))
+    store.apply('a1', snapshot(2n, [
+      { id: 'm1', dispatchesNow: true },
     ]))
-    store.apply('a2', snapshot(1n, [
-      ['m1', AgentInputState.QUEUED],
+    store.apply('a2', snapshot(2n, [
+      { id: 'm1' },
     ], { activeTurn: true }))
-    expect(store.arrival('a1', 'm1')?.turnActive).toBe(false)
-    expect(store.arrival('a2', 'm1')?.turnActive).toBe(true)
+    expect(store.revealTime('a1', 'm1')).toBeDefined()
+    expect(store.revealTime('a2', 'm1')).toBeUndefined()
     store.clearAgent('a1')
-    expect(store.arrival('a1', 'm1')).toBeUndefined()
-    expect(store.arrival('a2', 'm1')).toBeDefined()
+    expect(store.revealTime('a1', 'm1')).toBeUndefined()
+    expect('a1' in store.state.heldBackByAgent).toBe(false)
   })
 
-  it('records the arrival before the snapshot reaches a reader', () => {
-    const store = createAgentInputQueueStore()
-    const seen: unknown[] = []
-    store.onApply(agentId => seen.push(store.arrival(agentId, 'm1')))
-    store.apply('a1', snapshot(1n, [
-      ['m1', AgentInputState.QUEUED],
+  it('writes the reveal time before the snapshot reaches a listener', () => {
+    const store = replayedStore()
+    const seen: Array<number | undefined> = []
+    store.onApply(agentId => seen.push(store.revealTime(agentId, 'm1')))
+    store.apply('a1', snapshot(2n, [
+      { id: 'm1', dispatchesNow: true },
     ]))
-    expect(seen).toEqual([
-      expect.objectContaining({
-        states: [AgentInputState.QUEUED],
-      }),
-    ])
+    expect(seen).toEqual([performance.now() + IMMEDIATE_INPUT_REVEAL_DELAY_MS])
   })
 })

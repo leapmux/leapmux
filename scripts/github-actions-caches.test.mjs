@@ -614,6 +614,23 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     expect(buildSave.if).toBe('steps.site-go-restore.outputs.save-required == \'true\'')
     expect(index('Build site')).toBeGreaterThan(index('Restore the site build outputs'))
     expect(index('Save the site build outputs snapshot')).toBeGreaterThan(index('Build site'))
+    // The publish job is the one writer of the processed site images: it passes no fallback,
+    // and it saves before the deploy step receives the Cloudflare token.
+    const resourcesKey = steps.find(step => step.id === 'site-resources-key')
+    expect(resourcesKey.env.CACHE_HASH).toBe(expression('hashFiles(\'site/go.mod\', \'site/go.sum\')'))
+    expect(resourcesKey.run).toContain('key --kind site-resources')
+    const resourcesRestore = steps.find(step => step.id === 'site-resources-restore')
+    expect(resourcesRestore.with).toEqual({
+      kind: 'site-resources',
+      key: expression('steps.site-resources-key.outputs.key'),
+      writer: 'true',
+    })
+    const resourcesSave = steps.find(step => step.name === 'Save the processed site images snapshot')
+    expect(resourcesSave.with).toEqual({ kind: 'site-resources', key: resourcesRestore.with.key })
+    expect(resourcesSave.if).toBe('steps.site-resources-restore.outputs.save-required == \'true\'')
+    expect(index('Build site')).toBeGreaterThan(index('Restore the processed site images'))
+    expect(index('Save the processed site images snapshot')).toBeGreaterThan(index('Build site'))
+    expect(index('Save the processed site images snapshot')).toBeLessThan(steps.indexOf(deploy))
     expect(deploy.env).toEqual({
       CLOUDFLARE_API_TOKEN: expression('secrets.CLOUDFLARE_API_TOKEN'),
       CLOUDFLARE_ACCOUNT_ID: expression('secrets.CLOUDFLARE_ACCOUNT_ID'),
@@ -621,6 +638,26 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     })
     // site/bun.lock pins the whole tree, and the release-age check reads it.
     expect(JSON.parse(raw('site/package.json')).devDependencies.wrangler).toMatch(/^\d+\.\d+\.\d+$/)
+  })
+
+  // CI reads the snapshot that the site publish job writes, and never saves one, so the
+  // publish job stays the one writer of the kind.
+  it('restores the processed site images as a reader before CI builds the site', () => {
+    const steps = yaml('.github/workflows/ci.yaml').jobs.linux.steps
+    const at = name => steps.findIndex(step => step.name === name)
+    const key = steps.find(step => step.id === 'site-resources-key')
+    expect(key.run).toContain('key --kind site-resources')
+    expect(key.run).toContain('restore-keys --kind site-resources')
+    const restore = steps[at('Restore the processed site images')]
+    expect(restore.uses).toBe('./.github/actions/build-output-cache')
+    expect(restore.with).toEqual({
+      'kind': 'site-resources',
+      'key': expression('steps.site-resources-key.outputs.key'),
+      'restore-keys': expression('steps.site-resources-key.outputs.restore-keys'),
+      'writer': 'false',
+    })
+    expect(at('Restore the processed site images')).toBeLessThan(at('Build and validate the documentation site'))
+    expect(JSON.stringify(steps.filter(step => step.uses === './.github/actions/save-cache-snapshot'))).not.toContain('site-resources')
   })
 
   it('builds the macOS disk image tools with the node-gyp that the frontend lockfile pins', () => {

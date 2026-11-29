@@ -1,14 +1,17 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
-import type { QueuedInputArrival } from '~/stores/agentInputQueue.store'
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
 import {
   AgentInputKind,
+  AgentInputProcessRecoverySchema,
+  AgentInputQueuePauseReason,
+  AgentInputQueueSnapshotSchema,
   AgentInputState,
+  AgentProvider,
   QueuedAgentInputSchema,
   QueueHeadDispatch,
 } from '~/generated/proto/leapmux/v1/agent_pb'
-import { IMMEDIATE_INPUT_REVEAL_DELAY_MS, isDeliveryFailedState, isLockedInputState, movableSegmentIds, queueHeadAction, queueHeadIndex, queueRowRevealTime, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
+import { isDeliveryFailedState, isLockedInputState, mayHoldBackQueueRow, movableSegmentIds, queueHeadAction, queueHeadIndex, resolveQueueDrop, resolveQueueMove, shareReorderSegment } from './agentInputQueuePolicy'
 
 describe('queueHeadIndex', () => {
   it('skips awaiting-echo rows', () => {
@@ -75,6 +78,18 @@ describe('queueHeadAction', () => {
     ])).toBeUndefined()
   })
 
+  // The Worker steers such a head by itself, so a Steer from the chord would race it.
+  it('offers nothing on a head that the Worker delivers now', () => {
+    const answer = item('answer', {
+      kind: AgentInputKind.QUESTION_ANSWER,
+      canSteer: true,
+      canPreempt: true,
+      dispatchesNow: true,
+    })
+    expect(queueHeadAction(QueueHeadDispatch.STEER, [answer])).toBeUndefined()
+    expect(queueHeadAction(QueueHeadDispatch.PREEMPT, [answer])).toBeUndefined()
+  })
+
   it('offers nothing for an empty queue or one whose every input awaits its echo', () => {
     expect(queueHeadAction(QueueHeadDispatch.STEER, [])).toBeUndefined()
     expect(queueHeadAction(QueueHeadDispatch.STEER, [
@@ -83,63 +98,81 @@ describe('queueHeadAction', () => {
   })
 })
 
-describe('queueRowRevealTime', () => {
-  /** The arrival of an input that the agent could take at once, unless the overrides state otherwise. */
-  const arrival = (overrides: Partial<QueuedInputArrival> = {}): QueuedInputArrival => ({
-    at: 1000,
-    turnActive: false,
-    queuePaused: false,
-    states: [AgentInputState.QUEUED],
-    ...overrides,
+describe('mayHoldBackQueueRow', () => {
+  const recovery = create(AgentInputProcessRecoverySchema, {
+    outputGeneration: 1n,
+    agentSessionId: 'session-1',
+    agentProvider: AgentProvider.CODEX,
+    processInstanceId: 'process-1',
   })
-  const queued = create(QueuedAgentInputSchema, { id: 'a', state: AgentInputState.QUEUED })
+  /** The queue that holds `items`, idle and unpaused unless the fields state otherwise. */
+  const queueOf = (items: ReturnType<typeof item>[], fields: MessageInitShape<typeof AgentInputQueueSnapshotSchema> = {}) =>
+    create(AgentInputQueueSnapshotSchema, { ...fields, items })
 
-  it('holds back the row of an input that an idle agent can take at once, for the delay', () => {
-    expect(queueRowRevealTime(queued, arrival())).toBe(1000 + IMMEDIATE_INPUT_REVEAL_DELAY_MS)
-    // The usual path of such an input: it turns DISPATCHING on its way out of the queue.
-    expect(queueRowRevealTime(queued, arrival({
-      states: [AgentInputState.QUEUED, AgentInputState.DISPATCHING],
-    })))
-      .toBe(1000 + IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+  it('lets the row of an input that the Worker delivers now stay hidden', () => {
+    const sent = item('sent', { dispatchesNow: true })
+    expect(mayHoldBackQueueRow(sent, queueOf([sent]))).toBe(true)
   })
 
-  it('shows a row at once when no arrival is known', () => {
-    expect(queueRowRevealTime(queued, undefined)).toBeUndefined()
+  it('lets the row stay hidden while its own dispatch runs the turn', () => {
+    const dispatching = locked('sent', AgentInputState.DISPATCHING)
+    expect(mayHoldBackQueueRow(dispatching, queueOf([dispatching], { activeTurn: true }))).toBe(true)
+    const awaitingEcho = locked('sent', AgentInputState.AWAITING_ECHO)
+    expect(mayHoldBackQueueRow(awaitingEcho, queueOf([awaitingEcho], { activeTurn: true }))).toBe(true)
   })
 
-  it('shows at once the row of an input that waits for the turn of the agent', () => {
-    expect(queueRowRevealTime(queued, arrival({ turnActive: true }))).toBeUndefined()
+  // The Worker steers a question answer into the turn that asked the question, so the row
+  // would show and leave the queue again within milliseconds.
+  it('lets the row of a question answer that the Worker steers into the running turn stay hidden', () => {
+    const answer = item('answer', { kind: AgentInputKind.QUESTION_ANSWER, canSteer: true, dispatchesNow: true })
+    expect(mayHoldBackQueueRow(answer, queueOf([answer], { activeTurn: true, activeTurnSteerable: true }))).toBe(true)
   })
 
-  it('shows at once the row of an input that waits for a paused queue', () => {
-    expect(queueRowRevealTime(queued, arrival({ queuePaused: true }))).toBeUndefined()
+  it('lets the row of an answer that the Worker delivers through a process recovery stay hidden', () => {
+    const answer = item('answer', { kind: AgentInputKind.QUESTION_ANSWER, canSteer: true, dispatchesNow: true })
+    const queue = queueOf([answer], { activeTurn: true, pauseReason: AgentInputQueuePauseReason.PROCESS_RECOVERY, processRecovery: recovery })
+    expect(mayHoldBackQueueRow(answer, queue)).toBe(true)
   })
 
-  it('shows at once the row of an input that waits for its schedule', () => {
-    const scheduled = create(QueuedAgentInputSchema, { id: 'a', state: AgentInputState.QUEUED, scheduledAt: '2026-12-01T09:00:00Z' })
-    expect(queueRowRevealTime(scheduled, arrival())).toBeUndefined()
+  // Each of these queues holds its input back, and the Worker states that by leaving
+  // dispatchesNow unset. The browser reads the flag and derives none of these facts.
+  it('shows the row of a queued input that the Worker does not deliver now', () => {
+    const waiting = item('waiting')
+    expect(mayHoldBackQueueRow(waiting, queueOf([waiting])), 'no dispatch stated').toBe(false)
+    expect(mayHoldBackQueueRow(waiting, queueOf([waiting], { activeTurn: true })), 'behind a running turn').toBe(false)
+    for (const pauseReason of [
+      AgentInputQueuePauseReason.MANUAL,
+      AgentInputQueuePauseReason.INTERRUPTED,
+      AgentInputQueuePauseReason.AGENT_STOPPED,
+      AgentInputQueuePauseReason.DELIVERY_FAILED,
+    ])
+      expect(mayHoldBackQueueRow(waiting, queueOf([waiting], { pauseReason })), String(pauseReason)).toBe(false)
+    const later = item('later', { scheduledAt: '2026-12-01T09:00:00Z' })
+    expect(mayHoldBackQueueRow(later, queueOf([later])), 'a schedule').toBe(false)
+    // The Worker offers Steer and Preempt on the head of an idle agent whose background work holds it.
+    const held = item('held', { canSteer: true, canPreempt: true })
+    expect(mayHoldBackQueueRow(held, queueOf([held])), 'behind background work').toBe(false)
   })
 
-  it('shows the row of an input that failed, also after a retry queued it again', () => {
-    for (const failed of [AgentInputState.FAILED, AgentInputState.DELIVERY_UNCERTAIN]) {
-      expect(queueRowRevealTime(queued, arrival({
-        states: [AgentInputState.QUEUED, failed],
-      }))).toBeUndefined()
-      expect(queueRowRevealTime(queued, arrival({
-        states: [
-          AgentInputState.QUEUED,
-          AgentInputState.DISPATCHING,
-          failed,
-          AgentInputState.QUEUED,
-        ],
-      })))
-        .toBeUndefined()
+  it('shows the row of an input whose delivery failed or may have failed', () => {
+    for (const state of [AgentInputState.FAILED, AgentInputState.DELIVERY_UNCERTAIN]) {
+      const failed = item('failed', { state })
+      expect(mayHoldBackQueueRow(failed, queueOf([failed])), String(state)).toBe(false)
     }
   })
 
-  it('counts the delay from the arrival, whatever the time of the arrival', () => {
-    expect(queueRowRevealTime(queued, arrival({ at: 0 }))).toBe(IMMEDIATE_INPUT_REVEAL_DELAY_MS)
-    expect(queueRowRevealTime(queued, arrival({ at: 123.5 }))).toBe(123.5 + IMMEDIATE_INPUT_REVEAL_DELAY_MS)
+  it('shows the row of an input that shares its reorder segment with another input', () => {
+    const first = item('first', { dispatchesNow: true })
+    const second = item('second')
+    expect(mayHoldBackQueueRow(first, queueOf([first, second]))).toBe(false)
+    expect(mayHoldBackQueueRow(second, queueOf([first, second]))).toBe(false)
+  })
+
+  it('lets the row stay hidden beside an input of another segment or a locked one', () => {
+    const sent = item('sent', { dispatchesNow: true })
+    const later = item('later', { scheduledAt: '2026-12-01T09:00:00Z', reorderSegment: 2 })
+    const echoing = locked('echoing', AgentInputState.AWAITING_ECHO)
+    expect(mayHoldBackQueueRow(sent, queueOf([echoing, sent, later]))).toBe(true)
   })
 })
 

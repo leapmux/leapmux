@@ -10,6 +10,7 @@ import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync,
 import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { afterEach, describe, expect, it } from 'bun:test'
+import { ASSET_ROLES } from './release-assets.mjs'
 import { scratchDirectories } from './test-support.mjs'
 
 const INSTALLER = resolve(import.meta.dirname, '../site/static/install.sh')
@@ -48,10 +49,14 @@ function buildArchive(directory, content = '#!/bin/sh\necho "leapmux fixture"\n'
 
 /**
  * Serve release indexes and one archive. `indexes` maps a channel to the roles
- * that it lists. `sha256` overrides the checksum of the index, and
- * `missingArchive` makes the download answer 404.
+ * that it lists, and an empty list stands for a channel with no release. The
+ * server derives default.txt as the site does: the stable index while a stable
+ * release exists, else the pre-release index, and `# channel: none` while
+ * neither exists. With no index at all, default.txt answers 404 too.
+ * `sha256` overrides the checksum of the index, and
+ * `missingArchive` makes the download answer 404, and `downloadQuery` follows the path of the download in the index.
  */
-function serve({ archive, indexes, sha256, missingArchive = false }) {
+function serve({ archive, indexes, sha256, missingArchive = false, downloadQuery = '' }) {
   const checksum = sha256 ?? createHash('sha256').update(archive).digest('hex')
   const requests = []
   const server = Bun.serve({
@@ -60,11 +65,16 @@ function serve({ archive, indexes, sha256, missingArchive = false }) {
     fetch(request) {
       const url = new URL(request.url)
       requests.push(url.pathname)
-      const channel = /^\/releases\/(\w+)\.txt$/.exec(url.pathname)?.[1]
+      const requested = /^\/releases\/(\w+)\.txt$/.exec(url.pathname)?.[1]
+      const channel = requested === 'default'
+        ? ['stable', 'prerelease'].find(candidate => indexes[candidate]?.length > 0)
+        : requested
+      if (requested === 'default' && !channel && Object.keys(indexes).length > 0)
+        return new Response('# channel: none\n# status: none\n')
       if (channel && indexes[channel]) {
         const lines = [
           `# channel: ${channel}`,
-          ...indexes[channel].map(role => `${role} ${checksum} ${archive.length} http://127.0.0.1:${server.port}/download/leapmux.tar.gz`),
+          ...indexes[channel].map(role => `${role} ${checksum} ${archive.length} http://127.0.0.1:${server.port}/download/leapmux.tar.gz${downloadQuery}`),
         ]
         return new Response(`${lines.join('\n')}\n`)
       }
@@ -77,19 +87,28 @@ function serve({ archive, indexes, sha256, missingArchive = false }) {
   return { url: `http://127.0.0.1:${server.port}/releases`, requests }
 }
 
-/** Put a `uname` on the PATH that reports the given system and processor. */
-function fakeUname(directory, system, machine) {
+/**
+ * Put a `uname` on the PATH that reports the given system and processor, and a `sysctl` that states whether the
+ * processor is Apple Silicon, as `sysctl -n hw.optional.arm64` does on macOS. An Intel Mac knows no such name, so
+ * its `sysctl` fails. A shell that Rosetta translates reports `x86_64` on Apple Silicon.
+ */
+function fakeUname(directory, system, machine, { appleSilicon = machine === 'arm64' } = {}) {
   const bin = join(directory, 'bin')
   mkdirSync(bin, { recursive: true })
   writeFileSync(join(bin, 'uname'), `#!/bin/sh\ncase "$1" in\n  -s) echo "${system}" ;;\n  -m) echo "${machine}" ;;\n  *) echo "${system}" ;;\nesac\n`)
   chmodSync(join(bin, 'uname'), 0o755)
+  writeFileSync(join(bin, 'sysctl'), appleSilicon
+    ? '#!/bin/sh\n[ "$1 $2" = "-n hw.optional.arm64" ] || exit 1\necho 1\n'
+    : '#!/bin/sh\nexit 1\n')
+  chmodSync(join(bin, 'sysctl'), 0o755)
   return bin
 }
 
 /** Run the installer, and resolve with its exit status and its output. */
-function runInstaller({ releasesUrl, installDir, pathPrefix, env = {} }) {
+function runInstaller({ releasesUrl, installDir, pathPrefix, env = {}, cwd }) {
   return new Promise((resolveRun, reject) => {
     const child = spawn('sh', [INSTALLER], {
+      cwd,
       env: {
         PATH: `${pathPrefix}:${process.env.PATH}`,
         HOME: process.env.HOME ?? '',
@@ -108,17 +127,24 @@ function runInstaller({ releasesUrl, installDir, pathPrefix, env = {} }) {
   })
 }
 
-const ALL_ROLES = ['cli-macos-arm64-tar', 'cli-linux-amd64-tar', 'cli-linux-arm64-tar']
+/**
+ * Each role of a release that the installer can install: the archive of the binary for macOS and Linux. The index
+ * that the installer reads spells the roles of release-assets.mjs, so a renamed role fails the first test below.
+ */
+const ALL_ROLES = ASSET_ROLES.map(({ role }) => role).filter(role => /^cli-(?:macos|linux)-.+-tar$/.test(role))
 
 describe.skipIf(!posix)('install.sh', () => {
-  it('installs leapmux and the lmx link for each supported machine, from the stable channel first', async () => {
-    for (const [system, machine, role] of [
+  it('installs leapmux and the lmx link for each supported machine, from the default index of the site', async () => {
+    const machines = [
       ['Darwin', 'arm64', 'cli-macos-arm64-tar'],
       ['Linux', 'x86_64', 'cli-linux-amd64-tar'],
       ['Linux', 'amd64', 'cli-linux-amd64-tar'],
       ['Linux', 'aarch64', 'cli-linux-arm64-tar'],
       ['Linux', 'arm64', 'cli-linux-arm64-tar'],
-    ]) {
+    ]
+    // The installer must reach every archive of a release, and only those.
+    expect(new Set(machines.map(([, , role]) => role))).toEqual(new Set(ALL_ROLES))
+    for (const [system, machine, role] of machines) {
       const directory = scratch.create('install-script')
       // Only the role of this machine is listed, so a wrong role installs nothing.
       const { url, requests } = serve({
@@ -141,14 +167,14 @@ describe.skipIf(!posix)('install.sh', () => {
       expect(readlinkSync(join(installDir, 'lmx'))).toBe('leapmux')
       expect(execFileSync(join(installDir, 'lmx'), { encoding: 'utf8' })).toBe('leapmux fixture\n')
       expect(readdirSync(installDir).toSorted()).toEqual(['leapmux', 'lmx'])
-      expect(requests).toEqual(['/releases/stable.txt', '/download/leapmux.tar.gz'])
+      expect(requests).toEqual(['/releases/default.txt', '/download/leapmux.tar.gz'])
       expect(result.stdout).toContain('Downloading LeapMux (stable)')
       expect(result.stdout).toContain(`Installed ${installDir}/leapmux and ${installDir}/lmx`)
       expect(result.stdout).toContain('leapmux up')
     }
   })
 
-  it('falls back to the pre-release channel while the stable channel has no release', async () => {
+  it('installs the pre-release that the default index states while no stable release exists', async () => {
     const directory = scratch.create('install-script')
     const { url, requests } = serve({
       archive: buildArchive(directory),
@@ -161,7 +187,7 @@ describe.skipIf(!posix)('install.sh', () => {
       pathPrefix: fakeUname(directory, 'Linux', 'x86_64'),
     })
     expect(result.status).toBe(0)
-    expect(requests).toEqual(['/releases/stable.txt', '/releases/prerelease.txt', '/download/leapmux.tar.gz'])
+    expect(requests).toEqual(['/releases/default.txt', '/download/leapmux.tar.gz'])
     expect(result.stdout).toContain('Downloading LeapMux (prerelease)')
   })
 
@@ -218,6 +244,74 @@ describe.skipIf(!posix)('install.sh', () => {
     expect(result.stderr).toContain('The checksum of the download is wrong.')
     expect(result.stderr).toContain('Nothing was installed.')
     expect(existsSync(installDir)).toBe(false)
+  })
+
+  it('installs the Apple Silicon build from a shell that Rosetta translates', async () => {
+    const directory = scratch.create('install-script')
+    const { url } = serve({
+      archive: buildArchive(directory),
+      indexes: {
+        stable: ['cli-macos-arm64-tar'],
+      },
+    })
+    const installDir = join(directory, 'home', 'bin')
+    const result = await runInstaller({
+      releasesUrl: url,
+      installDir,
+      pathPrefix: fakeUname(directory, 'Darwin', 'x86_64', { appleSilicon: true }),
+    })
+    expect(result.stderr).toBe('')
+    expect(result.status).toBe(0)
+    expect(readFileSync(join(installDir, 'leapmux'), 'utf8')).toContain('leapmux fixture')
+  })
+
+  it('keeps a glob character of an index line as it is, whatever the files of the working directory', async () => {
+    const directory = scratch.create('install-script')
+    const { url } = serve({
+      archive: buildArchive(directory),
+      indexes: {
+        stable: ['cli-linux-amd64-tar'],
+      },
+      downloadQuery: '?x=1',
+    })
+    // A path that the URL of the index matches as a shell pattern: `?` matches the `Z`.
+    const port = new URL(url).port
+    const workingDir = join(directory, 'cwd')
+    mkdirSync(join(workingDir, 'http:', `127.0.0.1:${port}`, 'download'), { recursive: true })
+    writeFileSync(join(workingDir, 'http:', `127.0.0.1:${port}`, 'download', 'leapmux.tar.gzZx=1'), '')
+    const installDir = join(directory, 'home', 'bin')
+    const result = await runInstaller({
+      releasesUrl: url,
+      installDir,
+      pathPrefix: fakeUname(directory, 'Linux', 'x86_64'),
+      cwd: workingDir,
+    })
+    expect(result.stderr).toBe('')
+    expect(result.status).toBe(0)
+    expect(result.stdout).toContain(`/download/leapmux.tar.gz?x=1`)
+  })
+
+  it('keeps an HTTPS download on HTTPS through every redirect of curl', async () => {
+    const directory = scratch.create('install-script')
+    const bin = fakeUname(directory, 'Linux', 'x86_64')
+    // A curl that records its arguments and then fails, as an unreachable host does.
+    const argsFile = join(directory, 'curl-args')
+    writeFileSync(join(bin, 'curl'), `#!/bin/sh\nprintf '%s\\n' "$@" > '${argsFile}'\nexit 7\n`)
+    chmodSync(join(bin, 'curl'), 0o755)
+    const result = await runInstaller({
+      releasesUrl: 'https://releases.invalid/releases',
+      installDir: join(directory, 'bin-out'),
+      pathPrefix: bin,
+    })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('Cannot read the release index at https://releases.invalid/releases/default.txt')
+    const args = readFileSync(argsFile, 'utf8').split('\n')
+    expect(args.slice(args.indexOf('--proto'), args.indexOf('--proto') + 4)).toEqual([
+      '--proto',
+      '=https',
+      '--proto-redir',
+      '=https',
+    ])
   })
 
   it('fails with a clear message for a machine without a build', async () => {
@@ -285,7 +379,7 @@ describe.skipIf(!posix)('install.sh', () => {
     })
     const first = await runInstaller({ releasesUrl: noIndex.url, installDir, pathPrefix })
     expect(first.status).toBe(1)
-    expect(first.stderr).toContain(`Cannot read the release index at ${noIndex.url}/stable.txt`)
+    expect(first.stderr).toContain(`Cannot read the release index at ${noIndex.url}/default.txt`)
     const noArchive = serve({
       archive: buildArchive(directory),
       indexes: { stable: ALL_ROLES },
@@ -315,9 +409,12 @@ describe.skipIf(!posix)('install.sh', () => {
     const uname = fakeUname(directory, 'Linux', 'x86_64')
     const off = await runInstaller({ releasesUrl: url, installDir, pathPrefix: uname })
     expect(off.stdout).toContain(`${installDir} is not on your PATH.`)
+    // The shell that ran the installer cannot find `leapmux` yet, so the start command states its path.
+    expect(off.stdout).toContain(`Start LeapMux with:  ${installDir}/leapmux up`)
     const on = await runInstaller({ releasesUrl: url, installDir, pathPrefix: `${uname}:${installDir}` })
     expect(on.status).toBe(0)
     expect(on.stdout).not.toContain('is not on your PATH')
+    expect(on.stdout).toContain('Start LeapMux with:  leapmux up')
   })
 
   it('ends with the call of main, so that a download that stops early runs nothing', () => {

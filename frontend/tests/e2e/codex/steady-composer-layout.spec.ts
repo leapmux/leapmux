@@ -2,6 +2,7 @@ import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { codexTest } from '../codex-fixtures'
 import { expectAtBottom, markedParagraphs, sendLongTurn } from '../helpers/chatScrollStability'
+import { domSamplesDuring } from '../helpers/domSamples'
 import { requireOwnProviderAgent } from '../helpers/nativeAgentOpen'
 import { selectedAgentTabId } from '../helpers/nativeScenario'
 import { sendScriptedTurn } from '../helpers/scriptedTurn'
@@ -21,62 +22,45 @@ import { openProviderAgent } from '../helpers/workspace'
  * - A message to an idle agent opened the input queue with a row, "Queued" and then "Dispatching", until the provider
  *   accepted the turn. Codex takes long enough for that row to show.
  *
- * A browser can apply and undo either change inside one frame, so a sample of each frame can miss it. The recorder of
- * this spec measures the panel after each change of the page instead: a MutationObserver runs after each change and
- * before the next frame, and its read of the height lays out the page as the change left it.
+ * A browser can apply and undo either change inside one frame, so a sample of each frame can miss it. The sampler of
+ * `domSamplesDuring` measures the panel after each change of the page instead: its MutationObserver runs after each
+ * change and before the next frame, and its read of the height lays out the page as the change left it.
  *
  * The shrink and the growth of the tiles around the second change also left the chat of the agent above the bottom
  * while the message arrived. The last test sends a message that shrinks the composer as it arrives, a change of the
  * height that the app makes on purpose, and the chat stays at the bottom through it.
  */
 
-/** The key of the recorder on `window`. */
-const RECORDER_KEY = '__steadyComposerRecorder'
-
-/** What the recorder saw. */
-interface ComposerRecord {
-  /** The height of the composer panel after each change of the page, in order, without repeats. */
-  heights: number[]
-  /** Whether a row of the input queue entered the page. */
+/** What the sampler sees of the composer panel at one moment. */
+interface ComposerSample {
+  /** The height of the composer panel, rounded to 0.1 px, or `null` while the page holds no panel. */
+  height: number | null
+  /** Whether a row of the input queue is on the page. */
   queueShown: boolean
 }
 
-/** Start the recorder. It records until `stopRecorder`. */
-async function startRecorder(page: Page): Promise<void> {
-  await page.evaluate((key) => {
-    const record = { heights: [] as number[], queueShown: false }
-    const measure = () => {
-      const panel = document.querySelector('[data-testid="agent-editor-panel"]')
-      if (panel) {
-        const height = Math.round(panel.getBoundingClientRect().height * 10) / 10
-        if (record.heights.at(-1) !== height)
-          record.heights.push(height)
-      }
-      if (document.querySelector('[data-testid="agent-input-queue"]'))
-        record.queueShown = true
-    }
-    measure()
-    const observer = new MutationObserver(measure)
-    observer.observe(document.body, {
-      subtree: true,
-      childList: true,
-      attributes: true,
-      characterData: true,
-    })
-    ;(window as unknown as Record<string, unknown>)[key] = { record, observer }
-  }, RECORDER_KEY)
+/**
+ * Sample the composer panel. This runs in the page as source text (see `domSamplesDuring`), so it uses nothing from
+ * the module scope.
+ */
+function sampleComposer(): ComposerSample {
+  const panel = document.querySelector('[data-testid="agent-editor-panel"]')
+  return {
+    height: panel
+      ? Math.round(panel.getBoundingClientRect().height * 10) / 10
+      : null,
+    queueShown: document.querySelector('[data-testid="agent-input-queue"]') !== null,
+  }
 }
 
-/** Stop the recorder and return what it saw. */
-async function stopRecorder(page: Page): Promise<ComposerRecord> {
-  return page.evaluate((key) => {
-    const state = (window as unknown as Record<string, { record: ComposerRecord, observer: MutationObserver }>)[key]
-    if (!state)
-      throw new Error('The composer recorder never started.')
-    state.observer.disconnect()
-    delete (window as unknown as Record<string, unknown>)[key]
-    return state.record
-  }, RECORDER_KEY)
+/** The heights of the composer panel in `samples`, in order, without repeats and without the moments with no panel. */
+function distinctHeights(samples: readonly ComposerSample[]): number[] {
+  const heights: number[] = []
+  for (const { height } of samples) {
+    if (height !== null && heights.at(-1) !== height)
+      heights.push(height)
+  }
+  return heights
 }
 
 /** Click the agent tab of `agentId`, and wait until it is selected and its composer finished loading its draft. */
@@ -98,12 +82,12 @@ codexTest.describe('the composer panel', () => {
     await expect(tabById(page, second), 'the tab of the second agent shows').toHaveCount(1)
     await focusAgentTab(page, first)
 
-    await startRecorder(page)
-    await focusAgentTab(page, second)
-    await focusAgentTab(page, first)
-    const record = await stopRecorder(page)
+    const samples = await domSamplesDuring(page, sampleComposer, async () => {
+      await focusAgentTab(page, second)
+      await focusAgentTab(page, first)
+    })
 
-    expect(record.heights, 'the composer panel keeps one height through both focus changes').toHaveLength(1)
+    expect(distinctHeights(samples), 'the composer panel keeps one height through both focus changes').toHaveLength(1)
   })
 
   codexTest('opens no queue row for a message that an idle agent takes at once', async ({ native }) => {
@@ -111,12 +95,12 @@ codexTest.describe('the composer panel', () => {
 
     // The composer itself grows while the prompt is typed, because the scenario marker of the prompt wraps to more
     // lines, and it shrinks after the send. Only the queue row is a change that the send must not make.
-    await startRecorder(page)
-    await sendScriptedTurn(page, modelScript, { prompt: 'Reply with STEADYCOMPOSER.', answer: 'STEADYCOMPOSER', entry: 'type' })
-    await waitForAgentIdle(page)
-    const record = await stopRecorder(page)
+    const samples = await domSamplesDuring(page, sampleComposer, async () => {
+      await sendScriptedTurn(page, modelScript, { prompt: 'Reply with STEADYCOMPOSER.', answer: 'STEADYCOMPOSER', entry: 'type' })
+      await waitForAgentIdle(page)
+    })
 
-    expect(record.queueShown, 'the input queue shows no row for a message that the agent takes at once').toBe(false)
+    expect(samples.some(sample => sample.queueShown), 'the input queue shows no row for a message that the agent takes at once').toBe(false)
   })
 })
 

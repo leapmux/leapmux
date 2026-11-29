@@ -39,7 +39,9 @@ import { chooseClipSource } from './lib/clip-source.mjs';
     });
   }
 
-  // Each clip has two sizes (see lib/clip-source.mjs for the choice).
+  // Each clip has two sizes (see lib/clip-source.mjs for the choice). The
+  // `width` of the <video> is half the width of its 2x poster, which is the
+  // width of the small clip (see _partials/theme-video.html).
   function videoSource(video) {
     return chooseClipSource({
       small: video.dataset.videoSrc,
@@ -63,9 +65,9 @@ import { chooseClipSource } from './lib/clip-source.mjs';
     }
   }
 
-  // Under reduced motion no clip starts by itself. The visitor then needs the
-  // native controls, so the clip must show: it takes the poster image as its
-  // own poster and covers that image.
+  // Under reduced motion no clip starts by itself, and a browser can refuse to
+  // start one. The visitor then needs the native controls, so the clip must
+  // show: it takes the poster image as its own poster and covers that image.
   function showControls(video) {
     const poster = video.parentElement && video.parentElement.querySelector('.lm-clip-poster');
     if (poster && !video.getAttribute('poster')) {
@@ -103,7 +105,12 @@ import { chooseClipSource } from './lib/clip-source.mjs';
           // Ignore seek errors before metadata is ready.
         }
       }
-      video.play().catch(() => {});
+      video.play().catch((error) => {
+        // Safari with "Never Auto-Play", Firefox with "Block Audio and Video",
+        // and iOS in Low Power Mode refuse to start a clip by itself. A pause
+        // that interrupts the start rejects with AbortError and needs nothing.
+        if (error && error.name === 'NotAllowedError') showControls(video);
+      });
       return;
     }
 
@@ -243,10 +250,15 @@ import { chooseClipSource } from './lib/clip-source.mjs';
     syncAll();
 
     // Fetch the posters of the other scenes once the page finished loading,
-    // so that a later switch shows its poster at once.
-    const hydrateRest = () => sceneRoots.forEach(hydratePosters);
-    if (document.readyState === 'complete') hydrateRest();
-    else window.addEventListener('load', hydrateRest, { once: true });
+    // so that a later switch shows its poster at once. A visitor who asks the
+    // browser to save data fetches a poster only when its scene opens
+    // (activate above): the other posters weigh about 0.45 MB at 2x.
+    const savesData = Boolean(navigator.connection && navigator.connection.saveData);
+    if (!savesData) {
+      const hydrateRest = () => sceneRoots.forEach(hydratePosters);
+      if (document.readyState === 'complete') hydrateRest();
+      else window.addEventListener('load', hydrateRest, { once: true });
+    }
   }
 
   if (document.readyState === 'loading') {

@@ -38,9 +38,7 @@
         "src" $scene.clip
         "alt" $scene.alt
         "caption" $scene.caption
-        "width" "1280"
-        "height" "800"
-        "sizes" "(min-width: 1280px) 1216px, calc(100vw - 3rem)"
+        "sizes" (partialCached "home/scene-poster-sizes.html" "sizes")
         "role" "scene"
         "eager" $active
         "deferred" (not $active)

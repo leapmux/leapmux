@@ -12,7 +12,7 @@
   border: 1px solid var(--hx-color-gray-300);
   border-radius: var(--hx-radius-lg);
   background: var(--hx-color-white);
-  box-shadow: 0 12px 32px rgb(34 32 30 / 0.08), 0 2px 6px rgb(34 32 30 / 0.04);
+  box-shadow: 0 12px 32px color-mix(in srgb, var(--lm-theme-light-foreground) 8%, transparent), 0 2px 6px color-mix(in srgb, var(--lm-theme-light-foreground) 4%, transparent);
 }
 
 .dark .lm-cli-cast-frame {

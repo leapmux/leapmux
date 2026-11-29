@@ -24,13 +24,19 @@ jobs:
   update:
     runs-on: ubuntu-24.04
     environment: homebrew-tap
-    # One push at a time. A second run waits, and then renders the same newest releases.
+    # One push at a time. Every waiting run waits (`queue: max`), and then renders the same
+    # newest releases. A cancelled caller still cancels this job, because a called workflow
+    # runs inside the run of its caller.
     concurrency:
       group: update-homebrew-tap
       cancel-in-progress: false
+      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          # The newest main branch, whichever run calls this workflow, so that a late caller
+          # renders with the newest script.
+          ref: refs/heads/main
           persist-credentials: false
 
       - name: Load tool versions
@@ -39,11 +45,6 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
-
-      - name: Read the releases
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: gh api "repos/${GITHUB_REPOSITORY}/releases?per_page=100" > "${RUNNER_TEMP}/releases.json"
 
       - name: Check out the tap
         # This checkout keeps its credential: the push below is the purpose of the job.
@@ -54,7 +55,10 @@ jobs:
           path: tap
 
       - name: Render the tap
-        run: node scripts/homebrew-tap.mjs render --releases "${RUNNER_TEMP}/releases.json" --out tap --message "${RUNNER_TEMP}/tap-commit-message.txt"
+        # The script reads the releases itself, through the reader of the site manifest.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/homebrew-tap.mjs render --out tap --message "${RUNNER_TEMP}/tap-commit-message.txt"
 
       - name: Check the Ruby syntax
         # The runner image has Ruby. The check stops a file that Homebrew cannot load

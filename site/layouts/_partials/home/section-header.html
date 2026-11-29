@@ -1,0 +1,18 @@
+{{- /*
+  The header of a section of the home page: an eyebrow, the title, and an
+  optional note.
+
+  Params (dict):
+    page:    Page context, for RenderString
+    section: the section of data/home.yaml, with `eyebrow` and `title`
+    id:      the id of the title, which the `aria-labelledby` of the section
+             states
+    note:    optional Markdown under the title, rendered inline
+*/ -}}
+<header class="lm-section-header">
+  <p class="lm-eyebrow">{{ .section.eyebrow }}</p>
+  <h2 id="{{ .id }}" class="lm-section-title">{{ .section.title }}</h2>
+  {{- with .note }}
+  <p class="lm-section-body">{{ . | $.page.RenderString (dict "display" "inline") }}</p>
+  {{- end }}
+</header>

@@ -17,7 +17,7 @@ import (
 // the user's own, and a SIGTERM stops the launcher alone: its child and the
 // engine below it keep running. Every Kiro install puts `kiro-cli-chat` in
 // `~/.local/bin` beside the launcher, because the launcher runs it from there.
-const kiroBinary = "kiro-cli-chat"
+var kiroBinary = contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_KIRO][0]
 
 // kiroStaticOptionGroups holds Kiro's static mode group and the policy group.
 // The registration and the start both read this one value, so the static
@@ -28,7 +28,7 @@ var kiroStaticOptionGroups = append(
 )
 
 // kiroLocator finds the Kiro CLI on the user's PATH.
-var kiroLocator = launch.Binaries(kiroBinary)
+var kiroLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_KIRO]...)
 
 // Registration states everything the worker knows about Kiro before any of its
 // agents runs.

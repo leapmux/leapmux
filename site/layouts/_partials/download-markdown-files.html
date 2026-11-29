@@ -1,0 +1,24 @@
+{{- /*
+  Returns a Markdown list of download links for some asset roles, each with its
+  size: the Markdown form of download-files.html.
+
+  Params (dict):
+    release:  the result of release.html (a release, or false)
+    files:    a list of dicts with `role` and `label`
+    fallback: the URL that every link gets in a build without release data
+*/ -}}
+{{- $release := .release -}}
+{{- $fallback := .fallback -}}
+{{- $lines := slice -}}
+{{- range $file := .files -}}
+  {{- if $release -}}
+    {{- $asset := index $release.assets $file.role -}}
+    {{- if not $asset -}}
+      {{- errorf "download-markdown-files.html: data/download.yaml lists the role %q, which data/release.json does not hold" $file.role -}}
+    {{- end -}}
+    {{- $lines = $lines | append (printf "- [%s](%s) (%s MB)" $file.label $asset.url (lang.FormatNumber 0 (div $asset.size 1048576.0))) -}}
+  {{- else -}}
+    {{- $lines = $lines | append (printf "- [%s](%s)" $file.label $fallback) -}}
+  {{- end -}}
+{{- end -}}
+{{- return delimit $lines "\n" -}}

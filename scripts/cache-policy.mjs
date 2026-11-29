@@ -123,6 +123,8 @@ const activeRoots = {
   goBuildCache: env => optionalEnv(env, 'GOCACHE'),
   goLintCache: env => optionalEnv(env, 'GOLANGCI_LINT_CACHE'),
   rustTarget: (env, workspace) => join(workspaceRoot(env, workspace), 'desktop', 'rust', 'target'),
+  // Hugo writes each processed image there: the default resourceDir, which site/hugo.yaml keeps.
+  siteResources: (env, workspace) => join(workspaceRoot(env, workspace), 'site', 'resources', '_gen'),
   dockerGoBuild: env => join(requireEnv(env, 'RUNNER_TEMP'), 'docker-go-build'),
   aptArchives: env => optionalEnv(env, 'LEAPMUX_APT_ARCHIVE_DIR') ?? '/var/cache/apt/archives',
   homebrewDownloads: env => join(requireEnv(env, 'HOMEBREW_CACHE'), 'downloads'),
@@ -158,6 +160,7 @@ const prefixBuilders = {
   'native-rust': env => `rust-build-${CACHE_SNAPSHOT_VERSION}-${requireEnv(env, 'RUNNER_OS')}-${requireEnv(env, 'RUNNER_ARCH')}-${requireEnv(env, 'CACHE_IMAGE')}-rust${requireEnv(env, 'RUST_VERSION')}-`,
   'docker-go': env => `docker-go-build-${CACHE_SNAPSHOT_VERSION}-${dockerArch(env)}-go${requireEnv(env, 'GOLANG_VERSION')}-`,
   'site-go': env => `site-go-${CACHE_SNAPSHOT_VERSION}-${requireEnv(env, 'RUNNER_OS')}-go${requireEnv(env, 'GOLANG_VERSION')}-`,
+  'site-resources': osPrefix('site-resources'),
   'apt-packages': osArchPrefix('apt'),
   'homebrew-downloads': osArchPrefix('homebrew-downloads'),
   'tauri-tools': osArchPrefix('tauri'),
@@ -388,6 +391,30 @@ const CACHE_POLICIES = {
         mode: 'replace',
         clearOnWriterMiss: true,
         active: activeRoots.goBuildCache,
+      },
+    ],
+  },
+  'site-resources': {
+    kind: 'site-resources',
+    category: 'compiled',
+    description: 'The images that Hugo processed in the current site build: the WebP files of the documentation and the social cards.',
+    population: POPULATION_ACTIVATE_THEN_PRODUCE,
+    trim: TRIM_NONE,
+    writerScope: WRITER_SCOPE_MAIN,
+    writers: 'The site publish job on main, after its build succeeds.',
+    keyedByWeek: true,
+    hashSegment: 'required',
+    // Hugo names each processed file by its source and its options, and the `--gc` of the build
+    // deletes each file that no page uses, so an older snapshot is a safe start for a reader.
+    fallback: 'prefix',
+    roots: [
+      {
+        name: 'resources',
+        type: 'tree',
+        required: true,
+        mode: 'replace',
+        clearOnWriterMiss: true,
+        active: activeRoots.siteResources,
       },
     ],
   },

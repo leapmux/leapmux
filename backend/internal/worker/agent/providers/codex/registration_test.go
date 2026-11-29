@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -18,13 +19,14 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// The registration probes the names that contracts/codex-protocol.json lists, in
-// the contract's order. The E2E suite decides whether the worker can start Codex
+// The registration probes the names that contracts/providers.json lists for Codex,
+// in the contract's order. The E2E suite decides whether the worker can start Codex
 // from the same list, so a name that only one side knows makes the suite run specs
 // against a CLI that the worker never starts, or skip specs that it can run.
 func TestRegistrationLocatesEachContractExecutableInOrder(t *testing.T) {
-	require.Len(t, contracts.CodexExecutableKeys, 2, "this test states one case for each contract name")
-	preferred, hostTriple := contracts.CodexExecutableKeys[0], contracts.CodexExecutableKeys[1]
+	names := contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX]
+	require.Len(t, names, 2, "this test states one case for each contract name")
+	preferred, hostTriple := names[0], names[1]
 
 	for _, tc := range []struct {
 		name    string

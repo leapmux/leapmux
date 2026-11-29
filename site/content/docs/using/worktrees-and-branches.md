@@ -23,7 +23,7 @@ Worktrees are optional: you can still choose **Use current state** to work direc
 
 ## The Repository → Branch sidebar tree
 
-{{< screenshot src="sidebar-branch-tree" alt="LeapMux sidebar grouping parallel branches and linked git worktrees under one workspace" caption="Parallel feature branches and linked git worktrees appear as separate groups under their repository in the workspace sidebar." width="302" height="432" >}}
+{{< screenshot src="sidebar-branch-tree" alt="LeapMux sidebar grouping parallel branches and linked git worktrees under one workspace" caption="Parallel feature branches and linked git worktrees appear as separate groups under their repository in the workspace sidebar." >}}
 
 Tabs inside a workspace are grouped into a two-level tree:
 
@@ -34,7 +34,7 @@ Tabs are grouped by branch name, Worker, and repository path together, so two cl
 
 ### The branch context menu
 
-{{< screenshot src="branch-context-menu" alt="LeapMux branch context menu in the left sidebar showing Switch to branch, Create new branch, Create new worktree, Delete worktree, quick-launch Agents and Terminals, and repository copy actions" caption="A branch group's context menu manages branch and worktree actions and launches new agents or terminals directly in that checkout." width="619" height="823" >}}
+{{< screenshot src="branch-context-menu" alt="LeapMux branch context menu in the left sidebar showing Switch to branch, Create new branch, Create new worktree, Delete worktree, quick-launch Agents and Terminals, and repository copy actions" caption="A branch group's context menu manages branch and worktree actions and launches new agents or terminals directly in that checkout." >}}
 
 Open a branch group's **`⋯`** menu (or right-click it, or click the branch chip in the agent composer status bar) to act on that checkout:
 
@@ -50,7 +50,7 @@ All branch actions run on the Worker hosting that repository and are disabled wh
 
 ## Choosing a branch or worktree when opening a tab
 
-{{< screenshot src="new-agent-dialog" alt="LeapMux New agent dialog with Create new worktree selected under Git options, showing Branch Name and Base Branch fields" caption="Select Create new worktree in Git options to launch an agent or terminal in an isolated linked worktree." width="996" height="792" >}}
+{{< screenshot src="new-agent-dialog" alt="LeapMux New agent dialog with Create new worktree selected under Git options, showing Branch Name and Base Branch fields" caption="Select Create new worktree in Git options to launch an agent or terminal in an isolated linked worktree." >}}
 
 Whenever you open a workspace, agent, or terminal in a git repository, the **Git options** panel offers five modes:
 
@@ -84,7 +84,7 @@ If that directory already exists on disk, creation is refused. **Create new work
 
 ## Changing the branch on a tab
 
-{{< screenshot src="change-branch-dialog" alt="LeapMux Change branch dialog with Create new worktree selected, showing uncommitted changes warning, Branch Name, Base Branch, Worktree path preview, and Open as Agent or Terminal toggle" caption="The Change branch dialog switches branches in place or opens a new agent or terminal tab in a fresh linked worktree." width="608" height="837" >}}
+{{< screenshot src="change-branch-dialog" alt="LeapMux Change branch dialog with Create new worktree selected, showing uncommitted changes warning, Branch Name, Base Branch, Worktree path preview, and Open as Agent or Terminal toggle" caption="The Change branch dialog switches branches in place or opens a new agent or terminal tab in a fresh linked worktree." >}}
 
 Choose **Switch to branch...**, **Create new branch...**, or **Create new worktree...** from a branch's **`⋯`** menu (or the composer branch chip) to open **Change branch**.
 
@@ -116,7 +116,7 @@ Pushes time out after 60 seconds. Use **Commit and Push** as a quick checkpoint 
 
 ## Deleting a branch or worktree
 
-{{< screenshot src="delete-branch-dialog" alt="LeapMux Delete worktree dialog showing branch name, checkout directory, uncommitted diff counts, affected tabs, and Cancel, Commit and Push, and Delete worktree buttons" caption="The Delete worktree dialog summarizes uncommitted changes, unpushed commits, and affected tabs before removal." width="608" height="468" >}}
+{{< screenshot src="delete-branch-dialog" alt="LeapMux Delete worktree dialog showing branch name, checkout directory, uncommitted diff counts, affected tabs, and Cancel, Commit and Push, and Delete worktree buttons" caption="The Delete worktree dialog summarizes uncommitted changes, unpushed commits, and affected tabs before removal." >}}
 
 Open a branch group's **`⋯`** menu and choose **Delete worktree...** or **Delete branch...**.
 
@@ -136,7 +136,7 @@ Branch deletion runs `git branch -D`. Unmerged, unpushed commits on that branch 
 
 ## Dirty-worktree protection when closing tabs
 
-{{< screenshot src="close-last-tab-dialog" alt="LeapMux Close last tab dialog showing dirty worktree branch status, diff stats, and Cancel, Commit and Push, Delete worktree, and Close anyway buttons" caption="Closing the last tab tied to a worktree or dirty branch opens the Close last tab dialog so you can push, remove the worktree, or keep files on disk." width="608" height="514" >}}
+{{< screenshot src="close-last-tab-dialog" alt="LeapMux Close last tab dialog showing dirty worktree branch status, diff stats, and Cancel, Commit and Push, Delete worktree, and Close anyway buttons" caption="Closing the last tab tied to a worktree or dirty branch opens the Close last tab dialog so you can push, remove the worktree, or keep files on disk." >}}
 
 Whenever you close the **last tab** pointing at a linked worktree — or the last non-worktree tab on a branch with uncommitted changes, unpushed commits, or no remote branch — LeapMux opens the **Close last tab** dialog.
 

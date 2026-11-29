@@ -11,28 +11,38 @@
 #   runs your agents", and "your browser" or "the desktop app".
 # - A `body`, an `answer`, a `note`, and each comparison cell are Markdown.
 #   Every other string is plain text.
-# - Never write the number of supported agents. The templates count the
-#   providers of the feature matrix and fill these placeholders:
-#   {agents} is the full count, and {more_agents} is the count without the two
-#   agents that the sentence already states by name.
+# - Never write the number of supported agents, or the name of an agent that
+#   the hero states. The templates count the providers of the feature matrix
+#   and fill these placeholders:
+#   - {agents} is the full count.
+#   - {named_agents} states the agents of `hero.named_agents` by their names in
+#     the matrix, separated by commas.
+#   - {more_agents} is the count without the agents of `hero.named_agents`.
 
 seo:
-  # The <title> of the home page, and the title of its social preview.
-  title: "LeapMux — Run a fleet of coding agents on machines you own"
+  # The <title> of the home page and the title of its social preview are
+  # "LeapMux — " and `hero.headline` without its final period
+  # (layouts/_partials/page-title.html).
   # The screenshot on the social preview card (layouts/_partials/og-image.html):
   # an image pair under static/images/docs/. The card uses the dark one.
   card_screenshot: "hero-workspace"
 
 hero:
+  # The footer of every page and the <title> of this page state this sentence
+  # too (layouts/_partials/site-tagline.html), so it holds no placeholder.
   headline: "Run a fleet of coding agents on machines you own."
-  # Two short sentences. {more_agents} excludes Claude Code and Codex.
+  # The agents that the subtitle states by name, by their IDs in the feature
+  # matrix. {more_agents} counts the others.
+  named_agents:
+    - "claude-code"
+    - "codex"
+  # Two short sentences.
   subtitle: >-
-    Claude Code, Codex, and {more_agents} more agents work side by side, each in its own
+    {named_agents}, and {more_agents} more agents work side by side, each in its own
     git worktree. You drive them from the desktop app or any browser, and the traffic
     between you and your agents is end-to-end encrypted.
-  secondary:
-    label: "5-minute quick start"
-    href: "/docs/getting-started/quick-start/"
+  # The download buttons and the quick-start link come from
+  # layouts/_partials/download-actions.html, as on every page that offers them.
   meta:
     - "macOS, Linux, Windows, and any browser"
     - "Bring your own agent subscriptions"
@@ -47,7 +57,8 @@ hero:
       - name: "Armeria"
         href: "https://armeria.dev/"
   # How many agent logos the hero shows before the "+N more" link. The logos
-  # are the first providers of the feature matrix, in its order.
+  # are the first providers of the feature matrix, in its order. The matrix
+  # excerpt of the `matrix` item below shows the same agents as its columns.
   featured_agents: 8
 
 # The clips under the hero. The first scene plays when the page opens, and the
@@ -64,7 +75,7 @@ scenes:
   - key: "worktrees"
     label: "Diffs, worktrees, terminal"
     clip: "parallel-worktrees"
-    alt: "A diff switches between the split view and the unified view, the sidebar switches between the agents of three worktrees, and a terminal slides down over the workspace"
+    alt: "A diff switches between the split view and the unified view, the sidebar switches between the agents of three worktrees, where one ran a shell command, one wrote a plan, and one edited a file, and a terminal slides down over the workspace"
     caption: "Review a diff beside the agent, switch between the agents of each worktree, and pull down a terminal."
   - key: "layout"
     label: "Tiles and floating windows"
@@ -132,7 +143,10 @@ differences:
       link:
         label: "How the input queue works"
         href: "/docs/using/coding-agents/"
-      picture: "queue"
+      # A clip, as a scene states it: the base name under static/videos/docs/ and its label.
+      picture: "clip"
+      clip: "input-queue-steering"
+      alt: "Follow-up prompts wait in the input queue of a running agent, and one of them moves up the queue and takes an edit"
 
 phone:
   title: "Answer your agents from your phone"
@@ -180,8 +194,9 @@ run_modes:
       body: >-
         Install the desktop app and choose **Solo**. It needs no account, and it opens no
         network port.
-      # The command comes from the release manifest (the Homebrew cask of the
-      # default channel). `fallback` shows when the build has no manifest.
+      # `command` is a kind of layouts/_partials/install-command.html, the one home
+      # of each command. This one comes from the release manifest (the Homebrew cask
+      # of the default channel), and `fallback` shows when the build has no manifest.
       command: "homebrew-desktop"
       fallback: "Download the installer for macOS, Linux, or Windows."
       link:
@@ -221,8 +236,8 @@ comparison:
   eyebrow: "An honest comparison"
   title: "Where LeapMux is stronger, and where it is weaker"
   note: >-
-    The columns describe kinds of tools, as their own sites described them in November
-    2026. See the [detailed comparisons](/compare/) for tmux, Orca, Herdr, cmux, T3 Code,
+    The columns describe kinds of tools, as their own sites described them in
+    {compare_month}. See the [detailed comparisons](/compare/) for tmux, Orca, Herdr, cmux, T3 Code,
     and Paseo.
   columns:
     - "LeapMux"
@@ -327,6 +342,3 @@ closing:
   title: "Run your first three agents in five minutes"
   body: >-
     Download LeapMux, open a repository, and start three agents in three worktrees.
-  secondary:
-    label: "5-minute quick start"
-    href: "/docs/getting-started/quick-start/"

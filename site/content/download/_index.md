@@ -2,6 +2,8 @@
 title: "Download LeapMux"
 description: "Download LeapMux Desktop for macOS, Windows, or Linux, or install the leapmux binary with Homebrew, the install script, an archive, or Docker."
 layout: download
+# The Markdown export states what the layout renders from data/download.yaml.
+markdown_partial: download-markdown.html
 ---
 
 ## Install from an archive

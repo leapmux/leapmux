@@ -88,14 +88,17 @@ func TestBundledSkills_CommandsAndFlagsExistInTree(t *testing.T) {
 	}
 }
 
-// TestAgentGuides_CommandsAndFlagsExistInTree validates both the bundled CLI
-// agent guide and the website's static agent guide against the live Cobra tree.
+// TestAgentGuides_CommandsAndFlagsExistInTree validates the bundled CLI agent
+// guide, the website's static agent guide, and the steps of each agent page of
+// the website against the live Cobra tree. The agent page is a Hugo template,
+// and its Markdown is the text of the page.
 func TestAgentGuides_CommandsAndFlagsExistInTree(t *testing.T) {
 	root := newRootCommand(testCLIRunners(t))
 	repoRoot := filepath.Join("..", "..", "..")
 	for _, rel := range []string{
 		filepath.Join("backend", "internal", "cli", "control", "cmd", "guide", "agent-guide.md"),
 		filepath.Join("site", "static", "agent-guide.md"),
+		filepath.Join("site", "layouts", "_partials", "agent-page-body.html"),
 	} {
 		raw, err := os.ReadFile(filepath.Join(repoRoot, rel))
 		require.NoError(t, err, "read %s", rel)

@@ -1,6 +1,6 @@
 // Every screenshot, clip, and poster of the site comes from the site media
-// generator (frontend/scripts/generate-site-screenshots.ts), which
-// `task generate-site-screenshots` runs. A media file that somebody made by
+// generator (frontend/scripts/generate-site-media.ts and its site*.ts modules),
+// which `task generate-site-media` runs. A media file that somebody made by
 // hand shows a user interface that no later run reproduces, so it goes stale
 // with the next change of the app, and nobody notices.
 //
@@ -8,11 +8,16 @@
 // generator starts a Hub, a Worker, and a browser, so the test cannot run it.
 
 import { readdirSync, readFileSync } from 'node:fs'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'bun:test'
 
 const ROOT = resolve(import.meta.dirname, '..')
-const GENERATOR = readFileSync(resolve(ROOT, 'frontend/scripts/generate-site-screenshots.ts'), 'utf8')
+const SCRIPTS_DIR = resolve(ROOT, 'frontend/scripts')
+// The entry and every module that it splits its captures into. A test file holds no capture.
+const GENERATOR_FILES = readdirSync(SCRIPTS_DIR)
+  .filter(name => name === 'generate-site-media.ts' || (/^site[A-Z]\w*\.ts$/.test(name) && !name.endsWith('.test.ts')))
+  .toSorted()
+const GENERATOR = GENERATOR_FILES.map(name => readFileSync(join(SCRIPTS_DIR, name), 'utf8')).join('\n')
 const IMAGES_DIR = resolve(ROOT, 'site/static/images/docs')
 const VIDEOS_DIR = resolve(ROOT, 'site/static/videos/docs')
 const THEMES = ['light', 'dark']

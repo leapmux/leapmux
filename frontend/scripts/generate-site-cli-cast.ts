@@ -12,7 +12,7 @@
  *   task generate-site-cli-cast
  */
 
-import { execFile, execFileSync } from 'node:child_process'
+import { execFile } from 'node:child_process'
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
@@ -32,6 +32,8 @@ import { AMBIENT_SCENARIO_ID } from '../tests/e2e/helpers/mockModelScript'
 import { startSuiteServer } from '../tests/e2e/helpers/suiteServer'
 import { initGitRepo } from '../tests/e2e/helpers/worktree'
 import { AsciicastWriter, colorizeJsonAnsi, sanitizeCastText } from './cliCastWriter'
+import { fixtureGit } from './fixtureGit'
+import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
 
 const execFileAsync = promisify(execFile)
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
@@ -44,28 +46,14 @@ const BINARY_PATH = resolve(
 )
 const OUT_PATH = resolve(ROOT, 'site/static/casts/cli-fleet-demo.cast')
 
-function git(cwd: string, ...args: string[]): void {
-  execFileSync('git', args, {
-    cwd,
-    stdio: 'pipe',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Alex Rivera',
-      GIT_AUTHOR_EMAIL: 'alex@acme.dev',
-      GIT_COMMITTER_NAME: 'Alex Rivera',
-      GIT_COMMITTER_EMAIL: 'alex@acme.dev',
-    },
-  })
-}
-
 function createPaymentsRepo(runDir: string): string {
   const repoDir = join(runDir, 'repos', 'payments-api')
   mkdirSync(repoDir, { recursive: true })
   initGitRepo(repoDir)
   writeFileSync(join(repoDir, 'go.mod'), 'module acme.dev/payments\n\ngo 1.24\n', 'utf8')
   writeFileSync(join(repoDir, 'README.md'), '# payments-api\n\nCheckout and webhook service.\n', 'utf8')
-  git(repoDir, 'add', '.')
-  git(repoDir, 'commit', '-m', 'chore: initial payments-api repo')
+  fixtureGit(repoDir, 'add', '.')
+  fixtureGit(repoDir, 'commit', '-m', 'chore: initial payments-api repo')
   return repoDir
 }
 
@@ -161,6 +149,8 @@ async function runRealCLI(
 }
 
 async function main(): Promise<void> {
+  // initGitRepo of the E2E helpers runs git with this environment (see gitRepositoryEnv.ts).
+  deleteRepositoryGitEnv(process.env)
   const runDir = mkdtempSync(join(realpathSync('/tmp'), 'lm-cast-'))
   let suiteStop: (() => Promise<void>) | undefined
   let hubUrlForCleanup: string | undefined

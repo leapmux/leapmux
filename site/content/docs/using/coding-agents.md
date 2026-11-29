@@ -19,7 +19,7 @@ Every provider supports live chat and streamed tool calls. LeapMux disables buil
 
 ## Opening an agent
 
-{{< screenshot src="new-agent-dialog" alt="LeapMux New agent dialog showing Worker, Agent Provider, Title, Working Directory, Resume session, and Create new worktree git options" caption="The New agent dialog picks a Worker, provider, working directory, optional session to resume, provider startup options, and git mode." width="996" height="792" >}}
+{{< screenshot src="new-agent-dialog" alt="LeapMux New agent dialog showing Worker, Agent Provider, Title, Working Directory, Resume session, and Create new worktree git options" caption="The New agent dialog picks a Worker, provider, working directory, optional session to resume, provider startup options, and git mode." >}}
 
 Press `⌘N` / `Ctrl+N` (or click a provider button in the tab bar) to quick-open an agent in the active tab's Worker and directory using your most recent provider. Press `⇧⌘N` / `Ctrl+Shift+N` (or double-click empty space in the tab bar) to open the full **New agent** dialog.
 
@@ -53,7 +53,7 @@ Session forking is currently available through the CLI (`leapmux agent fork`). S
 
 ## Chatting with an agent
 
-{{< screenshot src="coding-agent-chat" alt="LeapMux coding agent pane with Claude Code, Antigravity, and Codex tabs, an inline diff edit card, a permission prompt banner, and composer chips" caption="An active coding agent pane displaying inline edit diffs, a permission prompt banner, and composer setting chips." width="992" height="900" >}}
+{{< screenshot src="coding-agent-chat" alt="LeapMux coding agent pane with Claude Code, Antigravity, and Codex tabs, an inline diff edit card, a permission prompt banner, and composer chips" caption="An active coding agent pane displaying inline edit diffs, a permission prompt banner, and composer setting chips." >}}
 
 The composer below the transcript is a single-box Markdown editor. It starts one line tall and expands automatically for multi-line messages. Standard Markdown shortcuts format as you type (`**bold**`, `` `code` ``, `# heading`, `- list`, code fences, and links; click any link to edit its URL).
 
@@ -63,7 +63,7 @@ The composer below the transcript is a single-box Markdown editor. It starts one
 
 ## Input queue, scheduling, and steering
 
-{{< screenshot src="input-queue" alt="LeapMux agent input queue stacked above the composer while a turn runs, showing immediate queued rows with reorder, edit, delete, and Steer buttons, a scheduled row with local timestamp, and Pause Queue" caption="Messages sent during a turn stack in the Worker-backed input queue with Steer or Preempt, reorder, edit, schedule, and Pause Queue controls." width="948" height="363" >}}
+{{< screenshot src="input-queue" alt="LeapMux agent input queue stacked above the composer while a turn runs, showing immediate queued rows with reorder, edit, delete, and Steer buttons, a scheduled row with local timestamp, and Pause Queue" caption="Messages sent during a turn stack in the Worker-backed input queue with Steer or Preempt, reorder, edit, schedule, and Pause Queue controls." >}}
 
 Every input you submit — messages, attachments, `/clear`, plan approvals, and prompt answers — enters a durable **input queue** stored on the Worker. The queue survives page refreshes, Worker restarts, and multi-device switching.
 
@@ -82,9 +82,9 @@ flowchart LR
 
 Immediate items always deliver ahead of scheduled items, and scheduled items deliver in timestamp order. Click the calendar button beside **Send** to hold a message until a chosen local date and time; once that time arrives, the row promotes to the immediate group automatically. Providers such as Claude Code and Codex also schedule visible **Auto-retry (usage limit)** and **Auto-retry (server error)** rows in the same queue, which you can pause or cancel like your own messages.
 
-{{< screenshot src="schedule-send-popover" alt="LeapMux schedule send popover showing a local date and time picker with Clear schedule, Cancel, and Schedule buttons" caption="Click the calendar button beside Send to schedule a queued message for a specific local date and time." width="448" height="240" >}}
+{{< screenshot src="schedule-send-popover" alt="LeapMux schedule send popover showing a local date and time picker with Clear schedule, Cancel, and Schedule buttons" caption="Click the calendar button beside Send to schedule a queued message for a specific local date and time." >}}
 
-{{< video-clip src="input-queue-steering" alt="Animated walkthrough of pausing and resuming the agent input queue, opening Schedule send, and queueing a follow-up prompt while a turn runs" caption="Pause and resume the input queue, inspect Schedule send, and queue follow-up prompts without interrupting an active turn." width="1280" height="800" >}}
+{{< video-clip src="input-queue-steering" alt="Animated walkthrough of pausing and resuming the agent input queue, opening Schedule send, queueing a follow-up prompt while a turn runs, moving it up the queue, and editing it" caption="Pause and resume the input queue, inspect Schedule send, and queue, reorder, and edit follow-up prompts without interrupting an active turn." >}}
 
 ### Queue controls
 
@@ -114,7 +114,7 @@ When a tool returns an image (such as a browser screenshot or image file read), 
 
 ### Goals & To-dos sidebar
 
-{{< screenshot src="agent-goals-subagents" alt="LeapMux Goals and To-dos right sidebar section displaying the Session Goal card and completed, in-progress, and pending checklist items" caption="The Goals & To-dos sidebar tracks the session goal and live agent checklist items in the right sidebar." width="388" height="240" >}}
+{{< screenshot src="agent-goals-subagents" alt="LeapMux Goals and To-dos right sidebar section displaying the Session Goal card and completed, in-progress, and pending checklist items" caption="The Goals & To-dos sidebar tracks the session goal and live agent checklist items in the right sidebar." >}}
 
 When an agent reports a to-do list or a session goal, the **Goals & To-dos** sidebar section appears (also accessible from the to-do count chip on the thinking indicator):
 
@@ -134,13 +134,13 @@ When an agent needs approval to run a command, edit a file, execute a plan, or a
 - **Questions:** Single-select prompts use radio buttons (typed text replaces the selection); multi-select prompts use checkboxes (typed text joins the checked options). Multi-question prompts show **Question N of M** and submit together. MCP input requests render as structured forms or native questions.
 - **Plan approvals:** Review the proposed plan and choose **Approve**, **Reject** (staying in plan mode with your feedback), or **Clear Context** (start implementation in a fresh session, where supported).
 
-{{< screenshot src="question-prompt-banner" alt="LeapMux agent question control banner displaying radio-button choices above a custom answer composer input" caption="Structured agent questions display selectable choices above a custom-answer input box." width="948" height="494" >}}
+{{< screenshot src="question-prompt-banner" alt="LeapMux agent question control banner displaying radio-button choices above a custom answer composer input" caption="Structured agent questions display selectable choices above a custom-answer input box." >}}
 
 LeapMux deduplicates prompts across reconnects and discards stale answers if the agent replaces a prompt before you submit. Answered prompts remain in the transcript with a consistent summary of your decision and any feedback you sent.
 
 ## Changing settings mid-session
 
-{{< screenshot src="composer-plus-menu" alt="LeapMux composer plus menu open above the status bar chips, showing Attach file, Model, Effort, Permission Mode, git branch, Agent info, Smart and Bypass permissions, and Enter-key send toggles" caption="Use the status bar chips or the composer [+] menu to switch model, effort, permission mode, branch, or Enter-key behavior mid-session." width="960" height="646" >}}
+{{< screenshot src="composer-plus-menu" alt="LeapMux composer plus menu open above the status bar chips, showing Attach file, Model, Effort, Permission Mode, git branch, Agent info, Smart and Bypass permissions, and Enter-key send toggles" caption="Use the status bar chips or the composer [+] menu to switch model, effort, permission mode, branch, or Enter-key behavior mid-session." >}}
 
 The status bar beneath the composer displays chips for the current git branch, model, reasoning effort, and mode. Click any chip — or open the **[+]** menu — to change settings, inspect context usage and rate limits under **Agent info**, or toggle **Show status bar**. Pickers with more than seven options switch to a searchable list automatically.
 

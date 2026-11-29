@@ -1233,7 +1233,8 @@ tasks:
 
   test-scripts:
     desc: Test repository scripts
-    # Bun tests repository and desktop build scripts outside the frontend Vitest project.
+    # Bun tests repository and desktop build scripts outside the frontend Vitest project, and the
+    # tests of the site's scripts and stylesheets, which sit beside their modules under site/assets/.
     # Always run these tests. They read inputs beyond their own scripts, including tool versions and license metadata.
     # They also read Tauri configuration. A partial source list could skip a required test.
     # Allow 30 seconds per test for subprocess startup and file operations on CI runners.
@@ -1241,7 +1242,7 @@ tasks:
       - task: install-renovate
       - task: build-dependency-imports
       - task: build-test-tar-reader
-      - node scripts/run-bun-tests.mjs scripts --timeout 30000 {{.CLI_ARGS | default "./scripts/ ./desktop/rust/scripts/"}}
+      - node scripts/run-bun-tests.mjs scripts --timeout 30000 {{.CLI_ARGS | default "./scripts/ ./desktop/rust/scripts/ ./site/assets/"}}
 
   test-frontend:
     desc: Run frontend tests
@@ -1464,6 +1465,7 @@ tasks:
       - frontend/bun.lock
       - scripts/**/*.mjs
       - desktop/rust/scripts/*.mjs
+      - site/assets/**/*.test.mjs
       - eslint.config.mjs
       - .github/renovate-config.cjs
       - frontend/eslint.config.ts
@@ -1475,7 +1477,7 @@ tasks:
     status: *artifact_status
     cmds:
       - *forget_artifacts
-      - ./frontend/node_modules/.bin/eslint --cache --cache-strategy content --cache-location frontend/node_modules/.cache/eslint/scripts scripts/ desktop/rust/scripts/ .github/renovate-config.cjs {{.CLI_ARGS}}
+      - ./frontend/node_modules/.bin/eslint --cache --cache-strategy content --cache-location frontend/node_modules/.cache/eslint/scripts scripts/ desktop/rust/scripts/ site/assets/ .github/renovate-config.cjs {{.CLI_ARGS}}
       - *record_artifacts
 
   lint-versions:
@@ -1948,7 +1950,8 @@ tasks:
       - scripts/validate-json.mjs
       - scripts/validate-coding-agent-matrix.mjs
       - scripts/generate-config-reference.mjs
-      - scripts/verify-coding-agent-site.mjs
+      - scripts/verify-site*.mjs
+      - scripts/built-site.mjs
       - scripts/matrix-markdown.mjs
       - scripts/release-assets.mjs
     vars:
@@ -1975,16 +1978,16 @@ tasks:
       - rm -f site/public/pagefind/pagefind-ui.js site/public/pagefind/pagefind-ui.css site/public/pagefind/pagefind-component-ui.js site/public/pagefind/pagefind-component-ui.css site/public/pagefind/pagefind-modular-ui.js site/public/pagefind/pagefind-modular-ui.css site/public/pagefind/pagefind-highlight.js
       - mkdir -p site/public/vendor/asciinema-player
       - cp site/node_modules/asciinema-player/dist/bundle/asciinema-player.min.js site/node_modules/asciinema-player/dist/bundle/asciinema-player.css site/public/vendor/asciinema-player/
-      - bun scripts/verify-coding-agent-site.mjs
+      - bun scripts/verify-site.mjs
       - *record_artifacts
 
-  generate-site-screenshots:
+  generate-site-media:
     desc: Regenerate deterministic light and dark documentation screenshots and clips from the real frontend (deliberate; committed under site/static/)
     deps: [build-backend, install-frontend-deps]
     cmds:
       # Run explicitly when the UI or screenshot fixtures change. Do not attach
       # to `task site`, so CI and Cloudflare deploys stay fast and Chromium-free.
-      - bun frontend/scripts/generate-site-screenshots.ts
+      - bun frontend/scripts/generate-site-media.ts
 
   generate-site-cli-cast:
     desc: Regenerate the deterministic CLI asciicast v2 replay from real leapmux commands (committed under site/static/casts/)

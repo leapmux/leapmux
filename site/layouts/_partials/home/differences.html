@@ -6,10 +6,7 @@
 {{- $fill := dict "counts" .counts "page" .page -}}
 {{- $context := . -}}
 <section class="lm-section lm-differences" aria-labelledby="lm-differences-heading">
-  <header class="lm-section-header">
-    <p class="lm-eyebrow">{{ $section.eyebrow }}</p>
-    <h2 id="lm-differences-heading" class="lm-section-title">{{ $section.title }}</h2>
-  </header>
+  {{- partial "home/section-header.html" (dict "page" .page "section" $section "id" "lm-differences-heading") }}
   {{- range $index, $item := $section.items }}
   <article class="lm-difference{{ if modBool $index 2 | not }} lm-difference--reverse{{ end }}" id="lm-difference-{{ $item.key }}">
     <div class="lm-difference-copy">
@@ -29,13 +26,11 @@
         {{- partial "home/network-diagram.html" $context }}
       {{- else if eq $item.picture "matrix" }}
         {{- partial "home/matrix-excerpt.html" (merge $context (dict "features" $item.features)) }}
-      {{- else if eq $item.picture "queue" }}
+      {{- else if eq $item.picture "clip" }}
         {{- partial "theme-video.html" (dict
           "page" $context.page
-          "src" "input-queue-steering"
-          "alt" "Follow-up prompts wait in the input queue of a running agent"
-          "width" "1280"
-          "height" "800"
+          "src" $item.clip
+          "alt" $item.alt
           "sizes" "(min-width: 960px) 640px, calc(100vw - 3rem)"
           "class" "lm-video-clip"
           "role" "clip"

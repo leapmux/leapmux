@@ -6,7 +6,7 @@ weight: 2
 
 Orca is an open-source desktop app that runs several coding agents side by side, each in its own git worktree. LeapMux does the same job with a different shape: the agents run on machines that you choose, and you reach them from a desktop app or a browser through a relay that you host.
 
-The statements about Orca on this page describe what its site and documentation said on November 29, 2026.
+The statements about Orca on this page describe what its site and documentation said on {{< compare-checked >}}.
 
 ## The main difference
 

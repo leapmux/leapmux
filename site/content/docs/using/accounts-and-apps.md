@@ -21,7 +21,7 @@ In **solo mode**, profile name, email, and OAuth provider actions are disabled; 
 
 ## Signing up and signing in
 
-{{< screenshot src="login-page" alt="LeapMux sign-in screen showing Username input, Password and Passkey method selector, Password field, and Sign in button" caption="Sign in with a password, a passkey, or an administrator-configured OAuth/OIDC provider." width="622" height="478" >}}
+{{< screenshot src="login-page" alt="LeapMux sign-in screen showing Username input, Password and Passkey method selector, Password field, and Sign in button" caption="Sign in with a password, a passkey, or an administrator-configured OAuth/OIDC provider." >}}
 
 - **Sign in (`/login`):** Enter your username and choose **Password** or **Passkey**, or click a configured identity provider button (GitHub, Google, Apple, or OIDC). In **LeapMux Desktop** remote-Hub mode, clicking **Sign in with your browser** completes sign-in in your system browser.
 - **Sign up (`/signup`):** Available when your Hub administrator enables open sign-up (off by default). Choose **Password** or **Passkey** sign-up, or sign up with an external OAuth/OIDC provider (which takes you to **Complete Sign Up** to pick a username). Unknown usernames and wrong passwords return the same generic error to prevent username probing.
@@ -52,7 +52,7 @@ Completing recovery clears existing passkeys and revokes all other sessions and 
 
 ## Managing your account
 
-{{< screenshot src="preferences-account" alt="LeapMux Preferences Account panel showing verified session banner, Profile username and display name fields, and Email settings" caption="Update your profile, email, password, passkeys, and linked sign-in providers under Preferences → Account." width="1280" height="856" >}}
+{{< screenshot src="preferences-account" alt="LeapMux Preferences Account panel showing verified session banner, Profile username and display name fields, and Email settings" caption="Update your profile, email, password, passkeys, and linked sign-in providers under Preferences → Account." >}}
 
 Open **Preferences → Account** (`⌘,` / `Ctrl+,`):
 
@@ -72,7 +72,7 @@ External tools — including `leapmux auth login`, LeapMux Desktop, CI scripts, 
 
 ### Authorizing an app
 
-{{< screenshot src="oauth-consent" alt="LeapMux OAuth consent screen for an unverified app showing the warning banner, app name, callback address, checked granted scopes, dimmed ungranted scopes, and Deny and Allow buttons" caption="The Hub consent screen highlights unverified apps and lists each granted scope in plain language beside dimmed ungranted scopes." width="760" height="708" >}}
+{{< screenshot src="oauth-consent" alt="LeapMux OAuth consent screen for an unverified app showing the warning banner, app name, callback address, checked granted scopes, dimmed ungranted scopes, and Deny and Allow buttons" caption="The Hub consent screen highlights unverified apps and lists each granted scope in plain language beside dimmed ungranted scopes." >}}
 
 When an app requests access, your Hub shows a consent screen (requiring a verified session). Before clicking **Allow**, check:
 
@@ -83,7 +83,7 @@ When an app requests access, your Hub shows a consent screen (requiring a verifi
 
 ### Inspecting and revoking apps
 
-{{< screenshot src="preferences-apps" alt="LeapMux Preferences Apps panel showing Connected apps and App registrations with verified badges, permission scope chips, and management actions" caption="Review active Connected apps by machine, revoke individual installations, or manage private App registrations in Preferences → Apps." width="1280" height="856" >}}
+{{< screenshot src="preferences-apps" alt="LeapMux Preferences Apps panel showing Connected apps and App registrations with verified badges, permission scope chips, and management actions" caption="Review active Connected apps by machine, revoke individual installations, or manage private App registrations in Preferences → Apps." >}}
 
 Open **Preferences → Apps → Connected apps** (or run `leapmux auth credentials`) to see every authorized app grouped by app name and machine label, with its granted scope chips, last-used time, and expiration date:
 

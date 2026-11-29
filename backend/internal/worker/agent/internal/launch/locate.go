@@ -278,6 +278,12 @@ func Custom(fn ResolverFunc) Locator {
 	return Locator{resolver: fn}
 }
 
+// Candidates returns a copy of the bare names that the locator probes, the
+// preferred one first, or nil for a locator with a resolver of its own.
+func (l Locator) Candidates() []string {
+	return slices.Clone(l.binaries)
+}
+
 // Valid reports whether the locator states exactly one way to find the program.
 func (l Locator) Valid() bool {
 	return (len(l.binaries) == 0 && l.resolver != nil) || (l.resolver == nil && validCandidates(l.binaries))

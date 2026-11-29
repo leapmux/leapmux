@@ -51,7 +51,7 @@ var claudeStaticOptionGroups = []*leapmuxv1.AvailableOptionGroup{{
 }}
 
 // claudeLocator finds the Claude Code CLI on the user's PATH.
-var claudeLocator = launch.Binaries("claude")
+var claudeLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE]...)
 
 // Registration states everything the worker knows about Claude Code before
 // any of its agents runs.

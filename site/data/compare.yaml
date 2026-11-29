@@ -11,8 +11,9 @@
 # A statement about another product repeats what its own site, its
 # documentation, and its public repository said on the day of `checked`.
 # Update that date with the cells, and never write a statement here that no
-# such source makes. Each page under /compare/ gives the same date in words.
-checked: "November 29, 2026"
+# such source makes. The compare-checked shortcode writes the date on each page
+# under /compare/, and `{compare_month}` writes its month on the landing page.
+checked: "2026-11-29"
 tools:
   - key: "tmux"
     name: "`tmux`"
@@ -87,8 +88,8 @@ rows:
     orca: "Desktop"
     herdr: "Desktop app and terminal app on macOS, Linux, and Windows; iOS and Android apps"
     cmux: "macOS app; iOS app in beta"
-    t3-code: "Desktop app on macOS, Linux, and Windows; web app; iOS and Android apps"
-    paseo: "Desktop app on macOS, Linux, and Windows; web app; iOS and Android apps"
+    t3-code: "Desktop app (macOS, Linux, Windows), web app, and iOS and Android apps"
+    paseo: "Desktop app (macOS, Linux, Windows), web app, and iOS and Android apps"
     leapmux: "Native desktop app + web browser on **Linux, Windows, and macOS**"
   - concept: "Scripting & automation"
     tmux: "`tmux send-keys` + `capture-pane`"

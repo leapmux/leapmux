@@ -18,7 +18,7 @@ LeapMux is one of several tools that run coding agents in parallel. Each page be
 
 {{< compare-table >}}
 
-The statements about the other tools repeat what their own sites, documentation, and repositories said on November 29, 2026. A product changes, so check its site before you decide.
+The statements about the other tools repeat what their own sites, documentation, and repositories said on {{< compare-checked >}}. A product changes, so check its site before you decide.
 
 ## Next steps
 

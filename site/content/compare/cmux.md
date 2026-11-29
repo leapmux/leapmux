@@ -6,7 +6,7 @@ weight: 4
 
 cmux is a native macOS terminal for coding agents. It is built on the terminal engine of Ghostty, and it adds vertical tabs, notifications, split panes, and an embedded browser. LeapMux does a similar job with a different shape: it is a server and a web interface first, and it runs on macOS, Linux, and Windows.
 
-The statements about cmux on this page describe what its site, its documentation, and its repository said on November 29, 2026.
+The statements about cmux on this page describe what its site, its documentation, and its repository said on {{< compare-checked >}}.
 
 ## The main difference
 
