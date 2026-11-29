@@ -111,7 +111,7 @@ Built-in Markdown editor keys stay fixed: `Tab` and `Shift+Tab` indent or outden
 
 ## Customizing shortcuts
 
-{{< screenshot src="preferences-keyboard-shortcuts" alt="LeapMux Preferences Keyboard Shortcuts panel listing commands, active key bindings, and Default or Custom sources" caption="Remap any workspace command in Preferences → Keyboard Shortcuts with conflict checking and account sync." width="1280" height="856" >}}
+{{< screenshot src="preferences-keyboard-shortcuts" alt="LeapMux Preferences Keyboard Shortcuts panel listing commands, active key bindings, and Default or Custom sources" caption="Remap any workspace command in Preferences → Keyboard Shortcuts with conflict checking and account sync." >}}
 
 Open **Preferences → Keyboard Shortcuts** (`⌘,` / `Ctrl+,`) to remap any workspace command:
 

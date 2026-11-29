@@ -38,6 +38,43 @@ outputFormats:
     baseName: index
     isPlainText: true
     notAlternative: false
+  # /releases/stable.txt and /releases/prerelease.txt: the newest release of a
+  # channel as one line for each asset. /releases/default.txt holds the index of
+  # the channel that the site offers by default (default_channel), so that
+  # static/install.sh reads one file and never states that rule itself. The
+  # installer reads these files, because a shell script cannot parse JSON
+  # without another tool. layouts/release-*.txt render them from
+  # data/release.json.
+  #
+  # The template of a plain-text output of the home page cannot have a name
+  # with the `home.` prefix. Hugo then uses that template for every plain-text
+  # output of the home page, and llms.txt holds a release index.
+  release-stable:
+    mediaType: text/plain
+    path: releases
+    baseName: stable
+    isPlainText: true
+    notAlternative: true
+  release-prerelease:
+    mediaType: text/plain
+    path: releases
+    baseName: prerelease
+    isPlainText: true
+    notAlternative: true
+  release-default:
+    mediaType: text/plain
+    path: releases
+    baseName: default
+    isPlainText: true
+    notAlternative: true
+  # /.well-known/security.txt (RFC 9116). A template renders it, because the
+  # file must state an expiry date, and each build moves that date forward.
+  security-txt:
+    mediaType: text/plain
+    path: .well-known
+    baseName: security
+    isPlainText: true
+    notAlternative: true
   llms-small:
     mediaType: text/plain
     baseName: llms-small
@@ -50,7 +87,7 @@ outputFormats:
     notAlternative: true
 
 outputs:
-  home: [HTML, RSS, llms, llms-small, llms-full]
+  home: [HTML, RSS, llms, llms-small, llms-full, release-stable, release-prerelease, release-default, security-txt]
   section: [HTML, RSS, markdown]
   page: [HTML, markdown]
 
@@ -75,8 +112,14 @@ module:
       target: i18n
     - source: layouts
       target: layouts
+    # The master screenshots are assets, not static files: layouts/_partials/
+    # doc-image.html derives the published WebP files from them, so no master
+    # PNG reaches the site.
     - source: static
       target: static
+      files: ["! images/docs/**"]
+    - source: static/images/docs
+      target: assets/images/docs
     - source: ../icons/agents
       target: static/icons/agents
     - source: ../icons/agents
@@ -87,6 +130,9 @@ module:
       target: data/feature_matrix
     - source: ../contracts/theme-default.json
       target: data/theme_default.json
+    # The name that the `leapmux` CLI gives each agent, for the agent pages.
+    - source: ../contracts/providers.json
+      target: data/provider_contract.json
 
 markup:
   goldmark:
@@ -99,21 +145,27 @@ markup:
 
 menu:
   main:
-    - name: Documentation
+    - name: Docs
       pageRef: /docs
       weight: 1
-    - name: Downloads
-      pageRef: /download
+    - name: Agents
+      pageRef: /agents
       weight: 2
+    - name: Compare
+      pageRef: /compare
+      weight: 3
     - name: Changelog
       pageRef: /changelog
-      weight: 3
-    - name: Search
       weight: 4
+    - name: Download
+      pageRef: /download
+      weight: 5
+    - name: Search
+      weight: 6
       params:
         type: search
     - name: GitHub
-      weight: 5
+      weight: 7
       url: "https://github.com/leapmux/leapmux"
       params:
         icon: github
@@ -121,14 +173,25 @@ menu:
     # No `label` param -> the partial hides the text and shows just the icon,
     # sized to the navbar icon height (matching the GitHub icon).
     - name: Theme
-      weight: 6
+      weight: 8
       params:
         type: theme-toggle
 
 params:
   # Site-wide description: the home page meta/OG description and the llms.txt
   # header. Individual pages override this with their own front-matter description.
-  description: "A workspace for a fleet of coding agents. Run Claude Code, Codex, and more side by side, each in its own git worktree and branch, with end-to-end-encrypted traffic to your agents."
+  description: "Run a fleet of coding agents on machines you own. Claude Code, Codex, and more work side by side in separate git worktrees, with end-to-end encrypted traffic."
+  # Where to report a vulnerability. layouts/security-txt.txt writes both
+  # values to /.well-known/security.txt, and the footer links the policy.
+  security:
+    contact: "https://github.com/leapmux/leapmux/security/advisories/new"
+    policy: "https://github.com/leapmux/leapmux/security/policy"
+  # The project links of the footer and of the pages that point at the project.
+  links:
+    repository: "https://github.com/leapmux/leapmux"
+    issues: "https://github.com/leapmux/leapmux/issues"
+    discussions: "https://github.com/leapmux/leapmux/discussions"
+    releases: "https://github.com/leapmux/leapmux/releases"
   # Show "Last updated on <date>" (from Git) in the page footer, without the author.
   displayUpdatedDate: true
   displayUpdatedAuthor: false

@@ -48,7 +48,7 @@ func agentDirSpec() agentdir.Spec {
 
 // codebuddyLocator finds the CodeBuddy Code CLI on the user's PATH.
 // `cbc` is the short alias and resolves to the same executable.
-var codebuddyLocator = launch.Binaries("codebuddy", "cbc")
+var codebuddyLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEBUDDY]...)
 
 // codebuddyPermissionModes are the modes LeapMux offers: the four modes
 // get_available_modes advertises, plus Auto. The native permission controls

@@ -1,5 +1,5 @@
 {
-  "_readme": "One source for provider support, evidence, and E2E test status. support states whether the cell is supported, or whether the agent or LeapMux sets the limit. userNote is the short note that the website shows. detailNote is the evidence for the maintainers, and the website never shows it. verified records the native support audit. testStatus records browser proof. The matrix validator that task validate-json runs requires one unique passing provider-feature spec for every cell.",
+  "_readme": "One source for provider support, evidence, and E2E test status. support states whether the cell is supported, or whether the agent or LeapMux sets the limit. userNote is the short note that the website shows. detailNote is the evidence for the maintainers, and the website never shows it. verified records the native support audit. testStatus records browser proof. The matrix validator that task validate-json runs requires one unique passing provider-feature spec for every cell. providerGroups gives the order of the agents on the website and in the README of the repository: the most popular agent comes first, by the developer surveys and the download counts of November 2026, and Claude Code, Codex and Antigravity CLI hold the first three places by decision. Each group is one table of the matrix on the website.",
   "supportStates": [
     {
       "id": "supported",
@@ -36,12 +36,12 @@
         "id": "codex"
       },
       {
-        "userNote": "",
-        "detailNote": "",
-        "url": "https://cursor.com/cli",
-        "label": "Cursor",
-        "icon": "/icons/agents/cursor.svg",
-        "id": "cursor"
+        "id": "antigravity-cli",
+        "label": "Antigravity CLI",
+        "url": "https://antigravity.google/",
+        "icon": "/icons/agents/antigravity-cli.svg",
+        "userNote": "Tested with agy 1.5.0. Antigravity uses an undocumented language-server protocol. While an agent runs, its local language-server port accepts requests without authentication, so another local process can read the conversation, send prompts, and approve permissions.",
+        "detailNote": "The provider drives the LanguageServerService API hosted by `agy acp`, because ACP supplies no wake-turn or subagent approvals and `agy --hub` ignores the strict permission config. The LS protocol is undocumented and can change with an automatic agy update. In `agy acp` mode the loopback port has no request authentication; this is upstream behavior that LeapMux cannot change."
       },
       {
         "userNote": "",
@@ -54,10 +54,10 @@
       {
         "userNote": "",
         "detailNote": "",
-        "url": "https://kilo.ai/cli",
-        "label": "Kilo",
-        "icon": "/icons/agents/kilo.svg",
-        "id": "kilo"
+        "url": "https://cursor.com/cli",
+        "label": "Cursor",
+        "icon": "/icons/agents/cursor.svg",
+        "id": "cursor"
       },
       {
         "userNote": "",
@@ -68,14 +68,6 @@
         "id": "opencode"
       },
       {
-        "userNote": "",
-        "detailNote": "",
-        "url": "https://block.github.io/goose/",
-        "label": "Goose",
-        "icon": "/icons/agents/goose.svg",
-        "id": "goose"
-      },
-      {
         "userNote": "Pi provides plan mode, session goals, to-do lists, agent questions and subagent tabs through extensions. The extensions come from the [Pi package catalog](https://pi.dev/packages): `pi-plan-mode`, `pi-goal-x`, `rpiv-todo`, `rpiv-ask-user-question` and `pi-subagents`. **Shift+Tab** does not toggle plan mode. Type the `/plan` command of the extension. Pi has native MCP support.",
         "detailNote": "Pi extensions provide these features:\n - Plan mode and plan approval: [pi-plan-mode](https://pi.dev/packages/@narumitw/pi-plan-mode)\n - Session goal: [pi-goal-x](https://pi.dev/packages/pi-goal-x)\n - To-do list: [rpiv-todo](https://pi.dev/packages/@juicesharp/rpiv-todo)\n - Agent questions: [rpiv-ask-user-question](https://pi.dev/packages/@juicesharp/rpiv-ask-user-question)\n - Subagent tabs: [pi-subagents](https://pi.dev/packages/@tintinweb/pi-subagents)\n\n Pi's plan mode is a setting of the extension, not a setting of the provider, so **Shift+Tab** does not toggle it. Type the extension's `/plan` command to start planning.\n\nCorrection: Pi 1.0.0 (installed 2026-10-03) includes native MCP tools and resources, and its package ships an MCP guide. Pi needs no MCP extension. The dropped sentence was written for Pi 0.99.",
         "url": "https://pi.dev/",
@@ -84,46 +76,62 @@
         "id": "pi"
       },
       {
-        "userNote": "",
-        "detailNote": "",
-        "url": "https://github.com/esengine/DeepSeek-Reasonix",
-        "label": "Reasonix",
-        "icon": "/icons/agents/reasonix.svg",
-        "id": "reasonix"
-      },
-      {
-        "userNote": "",
-        "detailNote": "",
-        "url": "https://zcode.z.ai/",
-        "label": "ZCode",
-        "icon": "/icons/agents/zcode.svg",
-        "id": "zcode"
+        "id": "gemini-cli",
+        "label": "Gemini CLI",
+        "url": "https://geminicli.com/",
+        "icon": "/icons/agents/gemini-cli.svg",
+        "userNote": "LeapMux tested Gemini CLI 0.62.0 over ACP. Gemini CLI links a subagent to its root session only, not to its direct parent. It offers no way to send input to a subagent or to cancel one.",
+        "detailNote": "LeapMux uses installed Gemini CLI 0.62.0 ACP with exact native JSONL recovery. Native child UUIDs belong to the proven root session. Gemini supplies no direct nesting link or child input/cancel route."
       }
     ],
     [
       {
-        "userNote": "",
-        "detailNote": "",
-        "url": "https://codewhale.net/en/product",
-        "label": "Codewhale",
-        "icon": "/icons/agents/codewhale.svg",
-        "id": "codewhale"
+        "id": "deepseek-harness",
+        "label": "DeepSeek Harness",
+        "url": "https://github.com/deepseek-ai/deepseek-harness",
+        "icon": "/icons/agents/deepseek-harness.svg",
+        "userNote": "LeapMux drives DeepSeek Harness through its Web Remote interface. LeapMux checked release 0.2.0-rc.2.",
+        "detailNote": "LeapMux uses the native Web Remote transport for controls and session streams."
       },
       {
         "userNote": "",
         "detailNote": "",
-        "url": "https://moonshotai.github.io/kimi-code/en/",
-        "label": "Kimi Code",
-        "icon": "/icons/agents/kimi-code.svg",
-        "id": "kimi-code"
+        "url": "https://cline.bot/cli",
+        "label": "Cline",
+        "icon": "/icons/agents/cline.svg",
+        "id": "cline"
       },
       {
         "userNote": "",
         "detailNote": "",
-        "url": "https://mimo.xiaomi.com/coder",
-        "label": "MiMo Code",
-        "icon": "/icons/agents/mimo-code.svg",
-        "id": "mimo-code"
+        "url": "https://kilo.ai/cli",
+        "label": "Kilo",
+        "icon": "/icons/agents/kilo.svg",
+        "id": "kilo"
+      },
+      {
+        "userNote": "",
+        "detailNote": "",
+        "url": "https://www.jetbrains.com/junie/",
+        "label": "Junie",
+        "icon": "/icons/agents/junie.svg",
+        "id": "junie"
+      },
+      {
+        "userNote": "",
+        "detailNote": "",
+        "url": "https://block.github.io/goose/",
+        "label": "Goose",
+        "icon": "/icons/agents/goose.svg",
+        "id": "goose"
+      },
+      {
+        "userNote": "",
+        "detailNote": "",
+        "url": "https://kiro.dev/cli/",
+        "label": "Kiro",
+        "icon": "/icons/agents/kiro.svg",
+        "id": "kiro"
       },
       {
         "userNote": "",
@@ -140,6 +148,16 @@
         "label": "Oh My Pi",
         "icon": "/icons/agents/oh-my-pi.svg",
         "id": "oh-my-pi"
+      }
+    ],
+    [
+      {
+        "userNote": "",
+        "detailNote": "",
+        "url": "https://ampcode.com/",
+        "label": "Amp",
+        "icon": "/icons/agents/amp.svg",
+        "id": "amp"
       },
       {
         "userNote": "",
@@ -152,60 +170,26 @@
       {
         "userNote": "",
         "detailNote": "",
-        "url": "https://kiro.dev/cli/",
-        "label": "Kiro",
-        "icon": "/icons/agents/kiro.svg",
-        "id": "kiro"
+        "url": "https://docs.factory.ai/",
+        "label": "Factory Droid",
+        "icon": "/icons/agents/droid.svg",
+        "id": "factory-droid"
       },
       {
         "userNote": "",
         "detailNote": "",
-        "url": "https://ampcode.com/",
-        "label": "Amp",
-        "icon": "/icons/agents/amp.svg",
-        "id": "amp"
+        "url": "https://moonshotai.github.io/kimi-code/en/",
+        "label": "Kimi Code",
+        "icon": "/icons/agents/kimi-code.svg",
+        "id": "kimi-code"
       },
       {
-        "userNote": "",
-        "detailNote": "",
-        "url": "https://cline.bot/cli",
-        "label": "Cline",
-        "icon": "/icons/agents/cline.svg",
-        "id": "cline"
-      },
-      {
-        "userNote": "",
-        "detailNote": "",
-        "url": "https://codebuddy.ai",
-        "label": "CodeBuddy Code",
-        "icon": "/icons/agents/codebuddy.svg",
-        "id": "codebuddy-code"
-      }
-    ],
-    [
-      {
-        "userNote": "",
-        "detailNote": "",
-        "url": "https://www.jetbrains.com/junie/",
-        "label": "Junie",
-        "icon": "/icons/agents/junie.svg",
-        "id": "junie"
-      },
-      {
-        "userNote": "",
-        "detailNote": "",
-        "url": "https://docs.letta.com/letta-code",
-        "label": "Letta Code",
-        "icon": "/icons/agents/letta.svg",
-        "id": "letta-code"
-      },
-      {
-        "userNote": "",
-        "detailNote": "",
-        "url": "https://dirac.run",
-        "label": "Dirac",
-        "icon": "/icons/agents/dirac.svg",
-        "id": "dirac"
+        "userNote": "LeapMux drives Muse Code 1.4.13 over the Muse Session Protocol (MSP). Workflow folds create grouped rows. A matching native subagent supplies its own session, transcript, and controls. The four approval modes include the bypass preset (allowAll); no assisted preset exists.",
+        "detailNote": "LeapMux uses the native MSP stdio host (muse serve). The private settings declare a config model catalog (context limits included) so the native model switch and the /compact summarizer both resolve under a local endpoint; a live MCP server in the shared settings would block the asynchronous compaction path, so the MCP spec registers its server per agent.",
+        "url": "https://dev.meta.ai/lp/muse-code",
+        "label": "Muse Code",
+        "icon": "/icons/agents/muse-code.svg",
+        "id": "muse-code"
       },
       {
         "userNote": "",
@@ -218,18 +202,44 @@
       {
         "userNote": "",
         "detailNote": "",
-        "url": "https://docs.factory.ai/",
-        "label": "Factory Droid",
-        "icon": "/icons/agents/droid.svg",
-        "id": "factory-droid"
+        "url": "https://codebuddy.ai",
+        "label": "CodeBuddy Code",
+        "icon": "/icons/agents/codebuddy.svg",
+        "id": "codebuddy-code"
       },
       {
         "userNote": "",
         "detailNote": "",
-        "url": "https://fast-agent.ai",
-        "label": "Fast Agent",
-        "icon": "/icons/agents/fast-agent.svg",
-        "id": "fast-agent"
+        "url": "https://codewhale.net/en/product",
+        "label": "Codewhale",
+        "icon": "/icons/agents/codewhale.svg",
+        "id": "codewhale"
+      }
+    ],
+    [
+      {
+        "userNote": "",
+        "detailNote": "",
+        "url": "https://github.com/esengine/DeepSeek-Reasonix",
+        "label": "Reasonix",
+        "icon": "/icons/agents/reasonix.svg",
+        "id": "reasonix"
+      },
+      {
+        "userNote": "",
+        "detailNote": "",
+        "url": "https://mimo.xiaomi.com/coder",
+        "label": "MiMo Code",
+        "icon": "/icons/agents/mimo-code.svg",
+        "id": "mimo-code"
+      },
+      {
+        "userNote": "",
+        "detailNote": "",
+        "url": "https://zcode.z.ai/",
+        "label": "ZCode",
+        "icon": "/icons/agents/zcode.svg",
+        "id": "zcode"
       },
       {
         "id": "command-code",
@@ -240,38 +250,28 @@
         "detailNote": "LeapMux uses the installed native JSON-RPC transport and the official mod bridge."
       },
       {
-        "id": "deepseek-harness",
-        "label": "DeepSeek Harness",
-        "url": "https://github.com/deepseek-ai/deepseek-harness",
-        "icon": "/icons/agents/deepseek-harness.svg",
-        "userNote": "LeapMux drives DeepSeek Harness through its Web Remote interface. LeapMux checked release 0.2.0-rc.2.",
-        "detailNote": "LeapMux uses the native Web Remote transport for controls and session streams."
+        "userNote": "",
+        "detailNote": "",
+        "url": "https://docs.letta.com/letta-code",
+        "label": "Letta Code",
+        "icon": "/icons/agents/letta.svg",
+        "id": "letta-code"
       },
       {
-        "id": "gemini-cli",
-        "label": "Gemini CLI",
-        "url": "https://geminicli.com/",
-        "icon": "/icons/agents/gemini-cli.svg",
-        "userNote": "LeapMux tested Gemini CLI 0.62.0 over ACP. Gemini CLI links a subagent to its root session only, not to its direct parent. It offers no way to send input to a subagent or to cancel one.",
-        "detailNote": "LeapMux uses installed Gemini CLI 0.62.0 ACP with exact native JSONL recovery. Native child UUIDs belong to the proven root session. Gemini supplies no direct nesting link or child input/cancel route."
+        "userNote": "",
+        "detailNote": "",
+        "url": "https://fast-agent.ai",
+        "label": "Fast Agent",
+        "icon": "/icons/agents/fast-agent.svg",
+        "id": "fast-agent"
       },
       {
-        "userNote": "LeapMux drives Muse Code 1.4.13 over the Muse Session Protocol (MSP). Workflow folds create grouped rows. A matching native subagent supplies its own session, transcript, and controls. The four approval modes include the bypass preset (allowAll); no assisted preset exists.",
-        "detailNote": "LeapMux uses the native MSP stdio host (muse serve). The private settings declare a config model catalog (context limits included) so the native model switch and the /compact summarizer both resolve under a local endpoint; a live MCP server in the shared settings would block the asynchronous compaction path, so the MCP spec registers its server per agent.",
-        "url": "https://muse.meta.ai/",
-        "label": "Muse Code",
-        "icon": "/icons/agents/muse-code.svg",
-        "id": "muse-code"
-      }
-    ],
-    [
-      {
-        "id": "antigravity-cli",
-        "label": "Antigravity CLI",
-        "url": "https://antigravity.google/",
-        "icon": "/icons/agents/antigravity-cli.svg",
-        "userNote": "Tested with agy 1.5.0. Antigravity uses an undocumented language-server protocol. While an agent runs, its local language-server port accepts requests without authentication, so another local process can read the conversation, send prompts, and approve permissions.",
-        "detailNote": "The provider drives the LanguageServerService API hosted by `agy acp`, because ACP supplies no wake-turn or subagent approvals and `agy --hub` ignores the strict permission config. The LS protocol is undocumented and can change with an automatic agy update. In `agy acp` mode the loopback port has no request authentication; this is upstream behavior that LeapMux cannot change."
+        "userNote": "",
+        "detailNote": "",
+        "url": "https://dirac.run",
+        "label": "Dirac",
+        "icon": "/icons/agents/dirac.svg",
+        "id": "dirac"
       }
     ]
   ],
@@ -1138,6 +1138,24 @@
         "verified": true,
         "testStatus": "passed"
       },
+      "antigravity-cli": {
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "",
+        "spec": "frontend/tests/e2e/antigravity-cli/audio-attachments.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "github-copilot": {
+        "support": "agent-limit",
+        "userNote": "Audio file attachments are not supported by this agent.",
+        "detailNote": "Copilot 1.0.87 drops the valid-WAV blob before Chat Completions and Responses requests, including a model explicitly declaring audio and WAV support. .tmp/audio-native-probe/copilot-audit-1.log and its three receipt.json artifacts show completed native calls without original audio bytes. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/github-copilot/audio-attachments.spec.ts",
+        "audit": "unsupported",
+        "verified": true,
+        "testStatus": "passed"
+      },
       "cursor": {
         "support": "agent-limit",
         "userNote": "Audio file attachments are not supported by this agent.",
@@ -1147,11 +1165,47 @@
         "verified": true,
         "testStatus": "passed"
       },
-      "github-copilot": {
+      "opencode": {
+        "support": "agent-limit",
+        "userNote": "OpenCode 2.3 does not forward audio attachments to the model.",
+        "detailNote": "OpenCode 2.3.0 accepts file attachments over its native HTTP API, but attachmentContent in packages/core/src/session/runner/to-llm-message.ts discards audio before model input. This also affects Google models whose catalog advertises audio input. Source commit ba77ff90d34efc0bc792169698c760dd892ad1e2 and captured Google requests in e2e-MdzBlx confirm the limitation. LeapMux refuses audio uploads and rejects queued recordings before native prompt encoding. All four WAV/FLAC cases in e2e-zRuv5Z passed: with and without prompts, upload feedback, queue refusal, reload, exact retained bytes, and zero model requests.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/opencode/audio-attachments.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "pi": {
         "support": "agent-limit",
         "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "Copilot 1.0.87 drops the valid-WAV blob before Chat Completions and Responses requests, including a model explicitly declaring audio and WAV support. .tmp/audio-native-probe/copilot-audit-1.log and its three receipt.json artifacts show completed native calls without original audio bytes. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/github-copilot/audio-attachments.spec.ts",
+        "detailNote": "Pi native RPC ignores audio and generic attachment fields and forwards no audio bytes; user content permits text and images. pi-6wxxro in .tmp/audio-native-probe/pi-audit-1.log completes with zero unexpected requests. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/pi/audio-attachments.spec.ts",
+        "audit": "unsupported",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "gemini-cli": {
+        "support": "supported",
+        "userNote": "Audio files can be attached with or without a text prompt. WAV and FLAC are verified.",
+        "detailNote": "Gemini CLI 0.65.0 advertises audio and forwards embedded WAV and FLAC resources as Google inline media with exact original bytes. Native audit-zeZZxP uses absent source filenames, so filesystem lookup cannot hide discarded blobs; each format makes one model request and zero unexpected requests (.tmp/audio-native-probe/gemini-media-1.log). The complete audio spec proves WAV/FLAC with prompts and attachment-only, filename persistence after reload, and the original single-WAV-declaration assertion. It passed zero retries in e2e-YzFi9y. MP4 video has a separate other-binary proof.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/gemini-cli/audio-attachments.spec.ts",
+        "audit": "source-verified",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "deepseek-harness": {
+        "support": "agent-limit",
+        "userNote": "Audio file attachments are not supported by this agent.",
+        "detailNote": "DeepSeek Harness native Web session rejects audio/input_audio prompt parts with gateway/input-invalid after valid private authentication and session creation, before any model call. dsh-VhHbvM in .tmp/audio-native-probe/dsh-audit-1.log is the valid-session proof. Native prompt/SDK model content has no audio input variant; generic binary upload/read is a separate feature. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/deepseek-harness/audio-attachments.spec.ts",
+        "audit": "unsupported",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "cline": {
+        "support": "agent-limit",
+        "userNote": "Audio file attachments are not supported by this agent.",
+        "detailNote": "Cline ignores its native hub userAudio field. userFiles with a valid WAV reports Cannot read binary file into context and carries no audio bytes in the completed model request. Source sdk/packages/core/src/runtime/host/local/user-files.ts rejects NUL bytes. cline-audio-1792970585016 in .tmp/audio-native-probe/cline-audit-1.log has two requests and zero unexpected requests. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/cline/audio-attachments.spec.ts",
         "audit": "unsupported",
         "verified": true,
         "testStatus": "passed"
@@ -1165,12 +1219,12 @@
         "verified": true,
         "testStatus": "passed"
       },
-      "opencode": {
+      "junie": {
         "support": "agent-limit",
-        "userNote": "OpenCode 2.3 does not forward audio attachments to the model.",
-        "detailNote": "OpenCode 2.3.0 accepts file attachments over its native HTTP API, but attachmentContent in packages/core/src/session/runner/to-llm-message.ts discards audio before model input. This also affects Google models whose catalog advertises audio input. Source commit ba77ff90d34efc0bc792169698c760dd892ad1e2 and captured Google requests in e2e-MdzBlx confirm the limitation. LeapMux refuses audio uploads and rejects queued recordings before native prompt encoding. All four WAV/FLAC cases in e2e-zRuv5Z passed: with and without prompts, upload feedback, queue refusal, reload, exact retained bytes, and zero model requests.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/opencode/audio-attachments.spec.ts",
-        "audit": "refusal-covered",
+        "userNote": "Audio file attachments are not supported by this agent.",
+        "detailNote": "Junie 3419.7 advertises audio=false; all three native ACP audio forms send no typed audio in audit-8D7OZV, zero unexpected requests. Native probes and browser proof use only the private E2E mock. Browser refusal passes in e2e-BOOBjz.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/junie/audio-attachments.spec.ts",
+        "audit": "unsupported",
         "verified": true,
         "testStatus": "passed"
       },
@@ -1183,57 +1237,12 @@
         "verified": true,
         "testStatus": "passed"
       },
-      "pi": {
+      "kiro": {
         "support": "agent-limit",
         "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "Pi native RPC ignores audio and generic attachment fields and forwards no audio bytes; user content permits text and images. pi-6wxxro in .tmp/audio-native-probe/pi-audit-1.log completes with zero unexpected requests. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/pi/audio-attachments.spec.ts",
+        "detailNote": "Kiro 2.24.0 exposes no audio input route through its installed v3 ACP bridge. Audio, blob-resource and file-link forms send no typed audio through the mocked AWS service in audit-8D7OZV, zero unexpected requests. Office/PDF support is separate. Probes and browser tests use only the private mock. Browser refusal passes in e2e-BOOBjz.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/kiro/audio-attachments.spec.ts",
         "audit": "unsupported",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "reasonix": {
-        "support": "agent-limit",
-        "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "Re-evaluated on 2026-10-29 against Reasonix v2.53.1, revision 74805c102cf483aed637f30c9316928d3048c18c. Source: internal/frontend/acp/prompt_attachments.go. The native promptText converter accepts images and embedded blob resources, but does not advertise audio and ignores audio blocks. LeapMux refuses audio before dispatch and retains it for retry.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.\n\nBrowser acceptance: all 1 case(s) in the complete spec passed with zero retries in e2e-OFqqN3. The complete Reasonix run passed 87 cases in all 54 files.",
-        "spec": "frontend/tests/e2e/reasonix/audio-attachments.spec.ts",
-        "audit": "unsupported",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "zcode": {
-        "support": "agent-limit",
-        "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "ZCode accepts audio and generic-file WAV envelopes but strips both before the actual current-user Chat request, even when the private model declares supportsAudio=true. zcode-PbCD0M in .tmp/audio-native-probe/zcode-audit-2.log shows one completed plain-text model request per form and zero unexpected requests. The valid native turn-completed event was observed. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/zcode/audio-attachments.spec.ts",
-        "audit": "unsupported",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "codewhale": {
-        "support": "agent-limit",
-        "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "Codewhale 0.10.1 ignores extra HTTP audio/attachment fields. Supplying a WAV in its images array fails image magic-format validation. Native codewhale-1QNdYu in .tmp/audio-native-probe/codewhale-audit-2.log has zero unexpected requests and no typed audio. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/codewhale/audio-attachments.spec.ts",
-        "audit": "unsupported",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "kimi-code": {
-        "support": "agent-limit",
-        "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "Kimi Code 2.3.1 REST rejects audio and audio_url with native code 40001. A WAV file attachment becomes a path notice. An actual ReadMediaFile call refuses it because that tool supports image/video, not WAV. kimi-dzaL7A in .tmp/audio-native-probe/kimi-audit-4.log records two scripted file turns with zero unexpected requests. Core audio_url types do not establish an exposed CLI route. Browser refusal passes in e2e-BOOBjz.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/kimi-code/audio-attachments.spec.ts",
-        "audit": "unsupported",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "mimo-code": {
-        "support": "supported",
-        "userNote": "Use WAV, MP3, M4A, Ogg or FLAC with a model that accepts audio.",
-        "detailNote": "MiMo Code 0.1.15 sends audio as native file parts with their MIME type and data URL, then forwards original bytes as Chat input_audio. The live /config/providers capabilities.input.audio controls root, steering and child writes for the exact serialized model. Unsupported models retain the recording before HTTP writes. Ten shared MIME types cover the native formats. Native WAV mimo-AqnnVG, valid FLAC mimo-xwe4Nw and global alias mimo-alias-hDcj87 establish the route and capability behavior. Complete 86-case directory e2e-y2ym8R passed zero retries; 735 provider race tests and 354 affected frontend tests plus 10 configuration tests passed. Both audio cases also passed after shared-proof changes in e2e-RMGJzS and e2e-YzFi9y.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/mimo-code/audio-attachments.spec.ts",
-        "audit": "source-verified",
         "verified": true,
         "testStatus": "passed"
       },
@@ -1255,24 +1264,6 @@
         "verified": true,
         "testStatus": "passed"
       },
-      "grok-build": {
-        "support": "agent-limit",
-        "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "Grok Build 1.0.70 rejects direct ACP Audio with -32602. Resource and file-link forms produce text context without typed audio, matching prompt_parser.rs. Native audit-8D7OZV has zero unexpected requests. All probes use the private E2E mock; no live Grok model request was made. Browser refusal passes in e2e-BOOBjz.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/grok-build/audio-attachments.spec.ts",
-        "audit": "unsupported",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "kiro": {
-        "support": "agent-limit",
-        "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "Kiro 2.24.0 exposes no audio input route through its installed v3 ACP bridge. Audio, blob-resource and file-link forms send no typed audio through the mocked AWS service in audit-8D7OZV, zero unexpected requests. Office/PDF support is separate. Probes and browser tests use only the private mock. Browser refusal passes in e2e-BOOBjz.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/kiro/audio-attachments.spec.ts",
-        "audit": "unsupported",
-        "verified": true,
-        "testStatus": "passed"
-      },
       "amp": {
         "support": "agent-limit",
         "userNote": "Audio file attachments are not supported by this agent.",
@@ -1282,56 +1273,11 @@
         "verified": true,
         "testStatus": "passed"
       },
-      "cline": {
+      "grok-build": {
         "support": "agent-limit",
         "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "Cline ignores its native hub userAudio field. userFiles with a valid WAV reports Cannot read binary file into context and carries no audio bytes in the completed model request. Source sdk/packages/core/src/runtime/host/local/user-files.ts rejects NUL bytes. cline-audio-1792970585016 in .tmp/audio-native-probe/cline-audit-1.log has two requests and zero unexpected requests. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/cline/audio-attachments.spec.ts",
-        "audit": "unsupported",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "codebuddy-code": {
-        "support": "supported",
-        "userNote": "Audio files are verified through the native OpenAI-compatible model route, with or without a text prompt.",
-        "detailNote": "CodeBuddy Code 2.175.0 accepts native document/base64 audio and forwards Chat file.file_data with the audio MIME type and original bytes. Prompted and attachment-only WAV probes in .tmp/codebuddy-audio-probe/run-KXA467/ prove typed byte delivery. The browser composer exposes a distinct audio capability instead of relying on arbitrary binary acceptance. All 87 CodeBuddy directory cases passed with zero retries in e2e-tdEIBG, including both audio variants and reload persistence.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/codebuddy-code/audio-attachments.spec.ts",
-        "audit": "source-verified",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "junie": {
-        "support": "agent-limit",
-        "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "Junie 3419.7 advertises audio=false; all three native ACP audio forms send no typed audio in audit-8D7OZV, zero unexpected requests. Native probes and browser proof use only the private E2E mock. Browser refusal passes in e2e-BOOBjz.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/junie/audio-attachments.spec.ts",
-        "audit": "unsupported",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "letta-code": {
-        "support": "agent-limit",
-        "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "Letta Code 0.34.23 App Server accepts audio/file envelopes but omits both recordings from actual completed model turns. letta-lR905P in .tmp/audio-native-probe/letta-audit-4.log has one request per form and zero unexpected requests. The driver observed input_accepted and actual completion; earlier uncorrelated driver timeouts are not evidence. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/letta-code/audio-attachments.spec.ts",
-        "audit": "unsupported",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "dirac": {
-        "support": "agent-limit",
-        "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "Dirac 0.5.23 turns embedded blob resources into UTF-8 file text and drops the other audio forms. Textified binary does not deliver audio. All three forms carry no typed audio in audit-l1x00T, zero unexpected requests, with an actual valid respond tool answer (.tmp/audio-native-probe/acp-audit-2.log). The earlier invalid plain-answer run is excluded. Browser refusal passes in e2e-BOOBjz.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/dirac/audio-attachments.spec.ts",
-        "audit": "unsupported",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "qoder-cli": {
-        "support": "agent-limit",
-        "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "Qoder initialized native stream drops audio and document/audio-wav blocks from the completed current-user model request. stream-aHFbCW in .tmp/audio-native-probe/letta-qoder-3.log records one completed request per form and zero unexpected requests. The earlier uninitialized stream is excluded. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/qoder-cli/audio-attachments.spec.ts",
+        "detailNote": "Grok Build 1.0.70 rejects direct ACP Audio with -32602. Resource and file-link forms produce text context without typed audio, matching prompt_parser.rs. Native audit-8D7OZV has zero unexpected requests. All probes use the private E2E mock; no live Grok model request was made. Browser refusal passes in e2e-BOOBjz.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/grok-build/audio-attachments.spec.ts",
         "audit": "unsupported",
         "verified": true,
         "testStatus": "passed"
@@ -1345,39 +1291,12 @@
         "verified": true,
         "testStatus": "passed"
       },
-      "fast-agent": {
-        "support": "supported",
-        "userNote": "Use WAV, MP3, AAC, Ogg, FLAC or WebM with a Google model. Native Commands still requires Bypass Permissions.",
-        "detailNote": "Fast Agent 0.10.47 forwards embedded audio resources through Google as original inline media. Direct ACP Audio disappears, and its OpenAI resource route produces a placeholder. LeapMux queries the running agent with the local /model command, which makes no model request, before sending audio. It validates a unique Google provider/model report and successful end_turn, caps internal text at 32 KiB and suppresses only that query output. Every other update retains the existing native command archive extraction. Native runtime /model switch is covered, so launch-model guesses are insufficient. Native WAV run-DVnSls, FLAC run-yED58g, status run-vOnehb and switch run-hKJQme are in .tmp/audio-native-probe/. Seven shared MIME types are allowed. All 84 directory cases passed zero retries in e2e-t459du; three complete audio cases passed in e2e-ZupDOv and after shared changes in e2e-RMGJzS/e2e-YzFi9y. Native Commands remains independent and requires explicit Bypass.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/fast-agent/audio-attachments.spec.ts",
-        "audit": "source-verified",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "command-code": {
+      "kimi-code": {
         "support": "agent-limit",
         "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "Command Code turn/start rejects audio and file variants with native -32602; its validator accepts text/base64 image. rpc-oCk2z9 in .tmp/audio-native-probe/rpc-audit-1.log has zero model requests. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/command-code/audio-attachments.spec.ts",
+        "detailNote": "Kimi Code 2.3.1 REST rejects audio and audio_url with native code 40001. A WAV file attachment becomes a path notice. An actual ReadMediaFile call refuses it because that tool supports image/video, not WAV. kimi-dzaL7A in .tmp/audio-native-probe/kimi-audit-4.log records two scripted file turns with zero unexpected requests. Core audio_url types do not establish an exposed CLI route. Browser refusal passes in e2e-BOOBjz.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/kimi-code/audio-attachments.spec.ts",
         "audit": "unsupported",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "deepseek-harness": {
-        "support": "agent-limit",
-        "userNote": "Audio file attachments are not supported by this agent.",
-        "detailNote": "DeepSeek Harness native Web session rejects audio/input_audio prompt parts with gateway/input-invalid after valid private authentication and session creation, before any model call. dsh-VhHbvM in .tmp/audio-native-probe/dsh-audit-1.log is the valid-session proof. Native prompt/SDK model content has no audio input variant; generic binary upload/read is a separate feature. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/deepseek-harness/audio-attachments.spec.ts",
-        "audit": "unsupported",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "gemini-cli": {
-        "support": "supported",
-        "userNote": "Audio files can be attached with or without a text prompt. WAV and FLAC are verified.",
-        "detailNote": "Gemini CLI 0.65.0 advertises audio and forwards embedded WAV and FLAC resources as Google inline media with exact original bytes. Native audit-zeZZxP uses absent source filenames, so filesystem lookup cannot hide discarded blobs; each format makes one model request and zero unexpected requests (.tmp/audio-native-probe/gemini-media-1.log). The complete audio spec proves WAV/FLAC with prompts and attachment-only, filename persistence after reload, and the original single-WAV-declaration assertion. It passed zero retries in e2e-YzFi9y. MP4 video has a separate other-binary proof.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
-        "spec": "frontend/tests/e2e/gemini-cli/audio-attachments.spec.ts",
-        "audit": "source-verified",
         "verified": true,
         "testStatus": "passed"
       },
@@ -1390,12 +1309,93 @@
         "verified": true,
         "testStatus": "passed"
       },
-      "antigravity-cli": {
+      "qoder-cli": {
+        "support": "agent-limit",
+        "userNote": "Audio file attachments are not supported by this agent.",
+        "detailNote": "Qoder initialized native stream drops audio and document/audio-wav blocks from the completed current-user model request. stream-aHFbCW in .tmp/audio-native-probe/letta-qoder-3.log records one completed request per form and zero unexpected requests. The earlier uninitialized stream is excluded. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/qoder-cli/audio-attachments.spec.ts",
+        "audit": "unsupported",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "codebuddy-code": {
         "support": "supported",
-        "userNote": "",
-        "detailNote": "",
-        "spec": "frontend/tests/e2e/antigravity-cli/audio-attachments.spec.ts",
-        "audit": "covered",
+        "userNote": "Audio files are verified through the native OpenAI-compatible model route, with or without a text prompt.",
+        "detailNote": "CodeBuddy Code 2.175.0 accepts native document/base64 audio and forwards Chat file.file_data with the audio MIME type and original bytes. Prompted and attachment-only WAV probes in .tmp/codebuddy-audio-probe/run-KXA467/ prove typed byte delivery. The browser composer exposes a distinct audio capability instead of relying on arbitrary binary acceptance. All 87 CodeBuddy directory cases passed with zero retries in e2e-tdEIBG, including both audio variants and reload persistence.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/codebuddy-code/audio-attachments.spec.ts",
+        "audit": "source-verified",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "codewhale": {
+        "support": "agent-limit",
+        "userNote": "Audio file attachments are not supported by this agent.",
+        "detailNote": "Codewhale 0.10.1 ignores extra HTTP audio/attachment fields. Supplying a WAV in its images array fails image magic-format validation. Native codewhale-1QNdYu in .tmp/audio-native-probe/codewhale-audit-2.log has zero unexpected requests and no typed audio. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/codewhale/audio-attachments.spec.ts",
+        "audit": "unsupported",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "reasonix": {
+        "support": "agent-limit",
+        "userNote": "Audio file attachments are not supported by this agent.",
+        "detailNote": "Re-evaluated on 2026-10-29 against Reasonix v2.53.1, revision 74805c102cf483aed637f30c9316928d3048c18c. Source: internal/frontend/acp/prompt_attachments.go. The native promptText converter accepts images and embedded blob resources, but does not advertise audio and ignores audio blocks. LeapMux refuses audio before dispatch and retains it for retry.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.\n\nBrowser acceptance: all 1 case(s) in the complete spec passed with zero retries in e2e-OFqqN3. The complete Reasonix run passed 87 cases in all 54 files.",
+        "spec": "frontend/tests/e2e/reasonix/audio-attachments.spec.ts",
+        "audit": "unsupported",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "mimo-code": {
+        "support": "supported",
+        "userNote": "Use WAV, MP3, M4A, Ogg or FLAC with a model that accepts audio.",
+        "detailNote": "MiMo Code 0.1.15 sends audio as native file parts with their MIME type and data URL, then forwards original bytes as Chat input_audio. The live /config/providers capabilities.input.audio controls root, steering and child writes for the exact serialized model. Unsupported models retain the recording before HTTP writes. Ten shared MIME types cover the native formats. Native WAV mimo-AqnnVG, valid FLAC mimo-xwe4Nw and global alias mimo-alias-hDcj87 establish the route and capability behavior. Complete 86-case directory e2e-y2ym8R passed zero retries; 735 provider race tests and 354 affected frontend tests plus 10 configuration tests passed. Both audio cases also passed after shared-proof changes in e2e-RMGJzS and e2e-YzFi9y.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/mimo-code/audio-attachments.spec.ts",
+        "audit": "source-verified",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "zcode": {
+        "support": "agent-limit",
+        "userNote": "Audio file attachments are not supported by this agent.",
+        "detailNote": "ZCode accepts audio and generic-file WAV envelopes but strips both before the actual current-user Chat request, even when the private model declares supportsAudio=true. zcode-PbCD0M in .tmp/audio-native-probe/zcode-audit-2.log shows one completed plain-text model request per form and zero unexpected requests. The valid native turn-completed event was observed. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/zcode/audio-attachments.spec.ts",
+        "audit": "unsupported",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "command-code": {
+        "support": "agent-limit",
+        "userNote": "Audio file attachments are not supported by this agent.",
+        "detailNote": "Command Code turn/start rejects audio and file variants with native -32602; its validator accepts text/base64 image. rpc-oCk2z9 in .tmp/audio-native-probe/rpc-audit-1.log has zero model requests. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/command-code/audio-attachments.spec.ts",
+        "audit": "unsupported",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "letta-code": {
+        "support": "agent-limit",
+        "userNote": "Audio file attachments are not supported by this agent.",
+        "detailNote": "Letta Code 0.34.23 App Server accepts audio/file envelopes but omits both recordings from actual completed model turns. letta-lR905P in .tmp/audio-native-probe/letta-audit-4.log has one request per form and zero unexpected requests. The driver observed input_accepted and actual completion; earlier uncorrelated driver timeouts are not evidence. Browser refusal passes in e2e-wi2L9n.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/letta-code/audio-attachments.spec.ts",
+        "audit": "unsupported",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "fast-agent": {
+        "support": "supported",
+        "userNote": "Use WAV, MP3, AAC, Ogg, FLAC or WebM with a Google model. Native Commands still requires Bypass Permissions.",
+        "detailNote": "Fast Agent 0.10.47 forwards embedded audio resources through Google as original inline media. Direct ACP Audio disappears, and its OpenAI resource route produces a placeholder. LeapMux queries the running agent with the local /model command, which makes no model request, before sending audio. It validates a unique Google provider/model report and successful end_turn, caps internal text at 32 KiB and suppresses only that query output. Every other update retains the existing native command archive extraction. Native runtime /model switch is covered, so launch-model guesses are insufficient. Native WAV run-DVnSls, FLAC run-yED58g, status run-vOnehb and switch run-hKJQme are in .tmp/audio-native-probe/. Seven shared MIME types are allowed. All 84 directory cases passed zero retries in e2e-t459du; three complete audio cases passed in e2e-ZupDOv and after shared changes in e2e-RMGJzS/e2e-YzFi9y. Native Commands remains independent and requires explicit Bypass.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/fast-agent/audio-attachments.spec.ts",
+        "audit": "source-verified",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "dirac": {
+        "support": "agent-limit",
+        "userNote": "Audio file attachments are not supported by this agent.",
+        "detailNote": "Dirac 0.5.23 turns embedded blob resources into UTF-8 file text and drops the other audio forms. Textified binary does not deliver audio. All three forms carry no typed audio in audit-l1x00T, zero unexpected requests, with an actual valid respond tool answer (.tmp/audio-native-probe/acp-audit-2.log). The earlier invalid plain-answer run is excluded. Browser refusal passes in e2e-BOOBjz.\n\nTrack the native route and its LeapMux integration: https://github.com/leapmux/leapmux/issues/498.",
+        "spec": "frontend/tests/e2e/dirac/audio-attachments.spec.ts",
+        "audit": "unsupported",
         "verified": true,
         "testStatus": "passed"
       }
@@ -3667,11 +3667,11 @@
         "verified": true,
         "testStatus": "passed"
       },
-      "cursor": {
-        "support": "agent-limit",
-        "userNote": "Cursor 2026.11.11 does not offer session forking over its Agent Client Protocol (ACP) interface or command-line interface (CLI) flags.",
-        "detailNote": "Verified against cursor-agent 2026.11.11-b912975 on 2026-11-28. Live ACP initialize advertises sessionCapabilities: {\"list\": {}} with no fork capability, and session/fork returns -32601 Method not found. Bundle inspection confirms no unstable_forkSession or vendor fork extension method exists, and cursor-agent --help / acp --help expose no fork flag.",
-        "spec": "frontend/tests/e2e/cursor/session-fork.spec.ts",
+      "antigravity-cli": {
+        "support": "leapmux-limit",
+        "userNote": "Antigravity CLI supports native conversation forking through its language server `ForkConversation` RPC, and LeapMux does not call it yet.",
+        "detailNote": "Verified against agy 1.5.14 on 2026-11-28. The installed binary registers `/exa.language_server_pb.LanguageServerService/ForkConversation` on the Connect HTTP RPC service that LeapMux drives, accepting `source_cascade_id`, `fork_at_step_index`, and `target_fork_workspace` and returning `new_cascade_id` and `forked_at_step_index`. LeapMux currently calls `StartCascade` only.",
+        "spec": "frontend/tests/e2e/antigravity-cli/session-fork.spec.ts",
         "audit": "refusal-covered",
         "verified": true,
         "testStatus": "passed"
@@ -3685,6 +3685,60 @@
         "verified": true,
         "testStatus": "passed"
       },
+      "cursor": {
+        "support": "agent-limit",
+        "userNote": "Cursor 2026.11.11 does not offer session forking over its Agent Client Protocol (ACP) interface or command-line interface (CLI) flags.",
+        "detailNote": "Verified against cursor-agent 2026.11.11-b912975 on 2026-11-28. Live ACP initialize advertises sessionCapabilities: {\"list\": {}} with no fork capability, and session/fork returns -32601 Method not found. Bundle inspection confirms no unstable_forkSession or vendor fork extension method exists, and cursor-agent --help / acp --help expose no fork flag.",
+        "spec": "frontend/tests/e2e/cursor/session-fork.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "opencode": {
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "",
+        "spec": "frontend/tests/e2e/opencode/session-fork.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "pi": {
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "",
+        "spec": "frontend/tests/e2e/pi/session-fork.spec.ts",
+        "audit": "covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "gemini-cli": {
+        "support": "agent-limit",
+        "userNote": "Gemini CLI 0.70.0 does not offer session forking over its ACP protocol or CLI flags.",
+        "detailNote": "Verified against @google/gemini-cli 0.70.0 on 2026-11-28. Live `gemini --acp` initialize omits `sessionCapabilities` entirely (advertising only `loadSession: true`), and `session/fork` returns `-32601 Method not found`. Bundle inspection confirms no `unstable_forkSession` or vendor fork method exists, and `gemini --help` exposes no `--fork` or `--fork-session` flag.",
+        "spec": "frontend/tests/e2e/gemini-cli/session-fork.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "deepseek-harness": {
+        "support": "leapmux-limit",
+        "userNote": "DeepSeek Harness exposes native session forking through `session/fork` on its Web Remote API, and LeapMux does not call it yet.",
+        "detailNote": "Verified against @deepseek-ai/dsh 0.2.2-rc.5 on 2026-11-28. The Web Remote API (`dsh --profile web`, `POST /api/<method>`) registers `session/fork` accepting `{sessionId, atSeq?, allowMigration?}` and returning `{sessionId}`, backed by `buildForkSeed` with `forkLineage.origin = \"fork\"`. LeapMux currently invokes `session/create` only.",
+        "spec": "frontend/tests/e2e/deepseek-harness/session-fork.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "cline": {
+        "support": "agent-limit",
+        "userNote": "Cline 3.0.75 has no native session-fork command in its hub WebSocket protocol or CLI.",
+        "detailNote": "Verified against @cline/cli-darwin-arm64 3.0.75 on 2026-11-28. Neither `cline --help` nor `cline history --help` exposes a fork command or flag, and the hub WebSocket v1 command dispatcher implements no `session.fork` handler (the string appears only in the `hub_draining` denylist). ACP mode also lacks `unstable_forkSession`.",
+        "spec": "frontend/tests/e2e/cline/session-fork.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
       "kilo": {
         "support": "supported",
         "userNote": "",
@@ -3694,11 +3748,11 @@
         "verified": true,
         "testStatus": "passed"
       },
-      "opencode": {
+      "junie": {
         "support": "supported",
         "userNote": "",
         "detailNote": "",
-        "spec": "frontend/tests/e2e/opencode/session-fork.spec.ts",
+        "spec": "frontend/tests/e2e/junie/session-fork.spec.ts",
         "audit": "covered",
         "verified": true,
         "testStatus": "passed"
@@ -3712,57 +3766,12 @@
         "verified": true,
         "testStatus": "passed"
       },
-      "pi": {
+      "kiro": {
         "support": "supported",
         "userNote": "",
         "detailNote": "",
-        "spec": "frontend/tests/e2e/pi/session-fork.spec.ts",
+        "spec": "frontend/tests/e2e/kiro/session-fork.spec.ts",
         "audit": "covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "reasonix": {
-        "support": "agent-limit",
-        "userNote": "Reasonix v2.61.0 exposes session forking only in its interactive UI and provides no fork method over ACP or CLI flags.",
-        "detailNote": "Verified against reasonix v2.61.0 on 2026-11-28. Live `reasonix acp` initialize advertises `sessionCapabilities` without `fork`, `session/fork` returns `-32601 method not found`, and none of the `_reasonix.io/session/*` extension methods forks a session. Binary inspection shows `/fork` and `ForkSessionTail` exist only for interactive TUI branching with no ACP RPC or CLI fork flag.",
-        "spec": "frontend/tests/e2e/reasonix/session-fork.spec.ts",
-        "audit": "refusal-covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "zcode": {
-        "support": "leapmux-limit",
-        "userNote": "ZCode supports forking sessions through its app-server protocol, and LeapMux does not wire it yet.",
-        "detailNote": "Verified against ZCode 3.18.2 (build 3.18.2.10443) on 2026-11-28. The bundled `app-server --stdio` server registers `session/fork` accepting `{sessionId, target?, expectedRevision?}` (defaulting to the latest checkpoint) and returning `{forkedSessionId, parentSessionId?, targetMessageId?, targetCheckpointId?, response, snapshot}`. LeapMux does not invoke ZCode `session/fork` yet.",
-        "spec": "frontend/tests/e2e/zcode/session-fork.spec.ts",
-        "audit": "refusal-covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "codewhale": {
-        "support": "leapmux-limit",
-        "userNote": "Codewhale supports forking threads through its HTTP runtime API, and LeapMux does not wire it yet.",
-        "detailNote": "Verified against codewhale 0.10.3 (bc58781ba10c) on 2026-11-28. Live probes against `codewhale app-server --http` confirm both `POST /v1/threads/{id}/fork` (returns structured 404 Thread not found) and `POST /v1/threads/{id}/fork-at-turn` (returns 422 missing field turn_id) are active, emitting `thread.forked` SSE events. LeapMux does not wire `/v1/threads/{id}/fork` yet.",
-        "spec": "frontend/tests/e2e/codewhale/session-fork.spec.ts",
-        "audit": "refusal-covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "kimi-code": {
-        "support": "leapmux-limit",
-        "userNote": "Kimi Code supports forking sessions through its local server API, and LeapMux does not wire it yet.",
-        "detailNote": "Verified against @moonshot-ai/kimi-code 2.7.3 on 2026-11-28. The `kimi web` server (`kap-server`) registers `POST /api/v1/sessions/{session_id}:fork` accepting `{title?, metadata?, turn_index?}` on the baseline gate, alongside `kimi fork` on the CLI and ACP `session/fork`. LeapMux does not invoke the `:fork` endpoint yet.",
-        "spec": "frontend/tests/e2e/kimi-code/session-fork.spec.ts",
-        "audit": "refusal-covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "mimo-code": {
-        "support": "leapmux-limit",
-        "userNote": "MiMo Code supports forking sessions through its local HTTP server, and LeapMux does not wire it yet.",
-        "detailNote": "Verified against mimo-code 0.1.17 on 2026-11-28. Live probes against `mimo serve` confirm `POST /session/{sessionID}/fork` (`operationId: session.fork`) is active (returning structured `404 NotFoundError` for an unknown session ID rather than an unmounted route error). LeapMux does not wire `/session/{sessionID}/fork` for MiMo Code yet.",
-        "spec": "frontend/tests/e2e/mimo-code/session-fork.spec.ts",
-        "audit": "refusal-covered",
         "verified": true,
         "testStatus": "passed"
       },
@@ -3784,24 +3793,6 @@
         "verified": true,
         "testStatus": "passed"
       },
-      "grok-build": {
-        "support": "leapmux-limit",
-        "userNote": "Grok Build 1.0.92 supports session forking through a custom ACP request and CLI flags, and LeapMux does not wire it yet.",
-        "detailNote": "Verified against grok 1.0.92 (b06756fd6256) on 2026-11-28. Live `grok agent --no-leader stdio` rejects standard `session/fork` with `-32601` but actively handles the unadvertised vendor extension `_x.ai/session/fork` (`{sourceSessionId, sourceCwd, newCwd}` -> `newSessionId`, verified live returning `-32602` on missing params and `-32603 not_found` on a nonexistent source), and the CLI also offers `--fork-session`. LeapMux does not wire `_x.ai/session/fork` yet.",
-        "spec": "frontend/tests/e2e/grok-build/session-fork.spec.ts",
-        "audit": "refusal-covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "kiro": {
-        "support": "supported",
-        "userNote": "",
-        "detailNote": "",
-        "spec": "frontend/tests/e2e/kiro/session-fork.spec.ts",
-        "audit": "covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
       "amp": {
         "support": "agent-limit",
         "userNote": "Amp deprecated thread forking and removed handoff, so its CLI and stream protocol have no way to fork a thread.",
@@ -3811,56 +3802,11 @@
         "verified": true,
         "testStatus": "passed"
       },
-      "cline": {
-        "support": "agent-limit",
-        "userNote": "Cline 3.0.75 has no native session-fork command in its hub WebSocket protocol or CLI.",
-        "detailNote": "Verified against @cline/cli-darwin-arm64 3.0.75 on 2026-11-28. Neither `cline --help` nor `cline history --help` exposes a fork command or flag, and the hub WebSocket v1 command dispatcher implements no `session.fork` handler (the string appears only in the `hub_draining` denylist). ACP mode also lacks `unstable_forkSession`.",
-        "spec": "frontend/tests/e2e/cline/session-fork.spec.ts",
-        "audit": "refusal-covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "codebuddy-code": {
+      "grok-build": {
         "support": "leapmux-limit",
-        "userNote": "CodeBuddy Code supports forking a resumed session with `--fork-session`, and LeapMux does not pass it yet.",
-        "detailNote": "Verified against @tencent-ai/codebuddy-code 2.185.0 on 2026-11-28. The headless stream-json path that LeapMux launches (`codebuddy -p --input-format stream-json --output-format stream-json`) implements `--resume <sourceId> --fork-session` (with optional `--session-id <newId>` and `--resume-session-at <messageId>`), cloning history and recording `meta.forkedFrom`. LeapMux currently passes only `--session-id` or `--resume`.",
-        "spec": "frontend/tests/e2e/codebuddy-code/session-fork.spec.ts",
-        "audit": "refusal-covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "junie": {
-        "support": "supported",
-        "userNote": "",
-        "detailNote": "",
-        "spec": "frontend/tests/e2e/junie/session-fork.spec.ts",
-        "audit": "covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "letta-code": {
-        "support": "leapmux-limit",
-        "userNote": "Letta Code supports forking conversations through its App Server protocol (`conversation_fork`), and LeapMux does not send it yet.",
-        "detailNote": "Verified against @letta-ai/letta-code 0.34.54 on 2026-11-28. The App Server WebSocket `protocol_v2` (`letta server --listen`) defines and dispatches `ConversationForkCommand` (`type: \"conversation_fork\"`, `conversation_id`, optional `body: {agent_id, hidden, message_id}`) returning `conversation_fork_response` for both Cloud and local backends. LeapMux currently sends `runtime_start` only.",
-        "spec": "frontend/tests/e2e/letta-code/session-fork.spec.ts",
-        "audit": "refusal-covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "dirac": {
-        "support": "supported",
-        "userNote": "",
-        "detailNote": "",
-        "spec": "frontend/tests/e2e/dirac/session-fork.spec.ts",
-        "audit": "covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "qoder-cli": {
-        "support": "leapmux-limit",
-        "userNote": "Qoder CLI supports forking a resumed session with `--fork-session` during session open, and LeapMux does not pass it yet.",
-        "detailNote": "Verified against @qoder-ai/qodercli 1.1.96 on 2026-11-28. On the SDK daemon path (`qodercli --sdk`, protocol v2 `multi_session_v2`), `daemon.open_session` parses `worker_args` and supports `--resume <sourceId> --fork-session` (with optional `--session-id <targetUUID>` and `--resume-session-at`), classifying the open as `fork` and copying the transcript and plan artifacts. LeapMux currently sends only `--session-id` or `--resume`.",
-        "spec": "frontend/tests/e2e/qoder-cli/session-fork.spec.ts",
+        "userNote": "Grok Build 1.0.92 supports session forking through a custom ACP request and CLI flags, and LeapMux does not wire it yet.",
+        "detailNote": "Verified against grok 1.0.92 (b06756fd6256) on 2026-11-28. Live `grok agent --no-leader stdio` rejects standard `session/fork` with `-32601` but actively handles the unadvertised vendor extension `_x.ai/session/fork` (`{sourceSessionId, sourceCwd, newCwd}` -> `newSessionId`, verified live returning `-32602` on missing params and `-32603 not_found` on a nonexistent source), and the CLI also offers `--fork-session`. LeapMux does not wire `_x.ai/session/fork` yet.",
+        "spec": "frontend/tests/e2e/grok-build/session-fork.spec.ts",
         "audit": "refusal-covered",
         "verified": true,
         "testStatus": "passed"
@@ -3874,38 +3820,11 @@
         "verified": true,
         "testStatus": "passed"
       },
-      "fast-agent": {
+      "kimi-code": {
         "support": "leapmux-limit",
-        "userNote": "Fast Agent 0.10.65 does not implement ACP session forking, but its CLI provides a native session fork command that LeapMux does not wire yet.",
-        "detailNote": "Verified against fast-agent-mcp 0.10.65 on 2026-11-28. Live `fast-agent acp` advertises `sessionCapabilities: {\"list\": {}, \"resume\": {}}` and explicitly raises `-32601 Method not found` for `session/fork`. However, the native CLI command `fast-agent session fork <session_id>` atomically clones a persisted session on disk into a new session ID that ACP `session/load` or `session/resume` can open. LeapMux does not invoke `fast-agent session fork` yet.",
-        "spec": "frontend/tests/e2e/fast-agent/session-fork.spec.ts",
-        "audit": "refusal-covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "command-code": {
-        "support": "leapmux-limit",
-        "userNote": "Command Code 1.93.2 supports session forking via launch flags in RPC mode, and LeapMux does not wire it yet.",
-        "detailNote": "Verified against command-code 1.93.2 on 2026-11-28. `--help` documents `--fork-session` with `--resume`/`--continue`, and `--experimental --rpc` forwards `--fork-session` into `rpcMode` -> `resolvePrintSession` -> `forkResolvedPrintSession`, copying the resumed session files to a new session ID before starting the JSON-RPC dispatcher. LeapMux passes `--resume` only for resume and does not wire `--fork-session` yet.",
-        "spec": "frontend/tests/e2e/command-code/session-fork.spec.ts",
-        "audit": "refusal-covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "deepseek-harness": {
-        "support": "leapmux-limit",
-        "userNote": "DeepSeek Harness exposes native session forking through `session/fork` on its Web Remote API, and LeapMux does not call it yet.",
-        "detailNote": "Verified against @deepseek-ai/dsh 0.2.2-rc.5 on 2026-11-28. The Web Remote API (`dsh --profile web`, `POST /api/<method>`) registers `session/fork` accepting `{sessionId, atSeq?, allowMigration?}` and returning `{sessionId}`, backed by `buildForkSeed` with `forkLineage.origin = \"fork\"`. LeapMux currently invokes `session/create` only.",
-        "spec": "frontend/tests/e2e/deepseek-harness/session-fork.spec.ts",
-        "audit": "refusal-covered",
-        "verified": true,
-        "testStatus": "passed"
-      },
-      "gemini-cli": {
-        "support": "agent-limit",
-        "userNote": "Gemini CLI 0.70.0 does not offer session forking over its ACP protocol or CLI flags.",
-        "detailNote": "Verified against @google/gemini-cli 0.70.0 on 2026-11-28. Live `gemini --acp` initialize omits `sessionCapabilities` entirely (advertising only `loadSession: true`), and `session/fork` returns `-32601 Method not found`. Bundle inspection confirms no `unstable_forkSession` or vendor fork method exists, and `gemini --help` exposes no `--fork` or `--fork-session` flag.",
-        "spec": "frontend/tests/e2e/gemini-cli/session-fork.spec.ts",
+        "userNote": "Kimi Code supports forking sessions through its local server API, and LeapMux does not wire it yet.",
+        "detailNote": "Verified against @moonshot-ai/kimi-code 2.7.3 on 2026-11-28. The `kimi web` server (`kap-server`) registers `POST /api/v1/sessions/{session_id}:fork` accepting `{title?, metadata?, turn_index?}` on the baseline gate, alongside `kimi fork` on the CLI and ACP `session/fork`. LeapMux does not invoke the `:fork` endpoint yet.",
+        "spec": "frontend/tests/e2e/kimi-code/session-fork.spec.ts",
         "audit": "refusal-covered",
         "verified": true,
         "testStatus": "passed"
@@ -3919,12 +3838,93 @@
         "verified": true,
         "testStatus": "passed"
       },
-      "antigravity-cli": {
+      "qoder-cli": {
         "support": "leapmux-limit",
-        "userNote": "Antigravity CLI supports native conversation forking through its language server `ForkConversation` RPC, and LeapMux does not call it yet.",
-        "detailNote": "Verified against agy 1.5.14 on 2026-11-28. The installed binary registers `/exa.language_server_pb.LanguageServerService/ForkConversation` on the Connect HTTP RPC service that LeapMux drives, accepting `source_cascade_id`, `fork_at_step_index`, and `target_fork_workspace` and returning `new_cascade_id` and `forked_at_step_index`. LeapMux currently calls `StartCascade` only.",
-        "spec": "frontend/tests/e2e/antigravity-cli/session-fork.spec.ts",
+        "userNote": "Qoder CLI supports forking a resumed session with `--fork-session` during session open, and LeapMux does not pass it yet.",
+        "detailNote": "Verified against @qoder-ai/qodercli 1.1.96 on 2026-11-28. On the SDK daemon path (`qodercli --sdk`, protocol v2 `multi_session_v2`), `daemon.open_session` parses `worker_args` and supports `--resume <sourceId> --fork-session` (with optional `--session-id <targetUUID>` and `--resume-session-at`), classifying the open as `fork` and copying the transcript and plan artifacts. LeapMux currently sends only `--session-id` or `--resume`.",
+        "spec": "frontend/tests/e2e/qoder-cli/session-fork.spec.ts",
         "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "codebuddy-code": {
+        "support": "leapmux-limit",
+        "userNote": "CodeBuddy Code supports forking a resumed session with `--fork-session`, and LeapMux does not pass it yet.",
+        "detailNote": "Verified against @tencent-ai/codebuddy-code 2.185.0 on 2026-11-28. The headless stream-json path that LeapMux launches (`codebuddy -p --input-format stream-json --output-format stream-json`) implements `--resume <sourceId> --fork-session` (with optional `--session-id <newId>` and `--resume-session-at <messageId>`), cloning history and recording `meta.forkedFrom`. LeapMux currently passes only `--session-id` or `--resume`.",
+        "spec": "frontend/tests/e2e/codebuddy-code/session-fork.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "codewhale": {
+        "support": "leapmux-limit",
+        "userNote": "Codewhale supports forking threads through its HTTP runtime API, and LeapMux does not wire it yet.",
+        "detailNote": "Verified against codewhale 0.10.3 (bc58781ba10c) on 2026-11-28. Live probes against `codewhale app-server --http` confirm both `POST /v1/threads/{id}/fork` (returns structured 404 Thread not found) and `POST /v1/threads/{id}/fork-at-turn` (returns 422 missing field turn_id) are active, emitting `thread.forked` SSE events. LeapMux does not wire `/v1/threads/{id}/fork` yet.",
+        "spec": "frontend/tests/e2e/codewhale/session-fork.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "reasonix": {
+        "support": "agent-limit",
+        "userNote": "Reasonix v2.61.0 exposes session forking only in its interactive UI and provides no fork method over ACP or CLI flags.",
+        "detailNote": "Verified against reasonix v2.61.0 on 2026-11-28. Live `reasonix acp` initialize advertises `sessionCapabilities` without `fork`, `session/fork` returns `-32601 method not found`, and none of the `_reasonix.io/session/*` extension methods forks a session. Binary inspection shows `/fork` and `ForkSessionTail` exist only for interactive TUI branching with no ACP RPC or CLI fork flag.",
+        "spec": "frontend/tests/e2e/reasonix/session-fork.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "mimo-code": {
+        "support": "leapmux-limit",
+        "userNote": "MiMo Code supports forking sessions through its local HTTP server, and LeapMux does not wire it yet.",
+        "detailNote": "Verified against mimo-code 0.1.17 on 2026-11-28. Live probes against `mimo serve` confirm `POST /session/{sessionID}/fork` (`operationId: session.fork`) is active (returning structured `404 NotFoundError` for an unknown session ID rather than an unmounted route error). LeapMux does not wire `/session/{sessionID}/fork` for MiMo Code yet.",
+        "spec": "frontend/tests/e2e/mimo-code/session-fork.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "zcode": {
+        "support": "leapmux-limit",
+        "userNote": "ZCode supports forking sessions through its app-server protocol, and LeapMux does not wire it yet.",
+        "detailNote": "Verified against ZCode 3.18.2 (build 3.18.2.10443) on 2026-11-28. The bundled `app-server --stdio` server registers `session/fork` accepting `{sessionId, target?, expectedRevision?}` (defaulting to the latest checkpoint) and returning `{forkedSessionId, parentSessionId?, targetMessageId?, targetCheckpointId?, response, snapshot}`. LeapMux does not invoke ZCode `session/fork` yet.",
+        "spec": "frontend/tests/e2e/zcode/session-fork.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "command-code": {
+        "support": "leapmux-limit",
+        "userNote": "Command Code 1.93.2 supports session forking via launch flags in RPC mode, and LeapMux does not wire it yet.",
+        "detailNote": "Verified against command-code 1.93.2 on 2026-11-28. `--help` documents `--fork-session` with `--resume`/`--continue`, and `--experimental --rpc` forwards `--fork-session` into `rpcMode` -> `resolvePrintSession` -> `forkResolvedPrintSession`, copying the resumed session files to a new session ID before starting the JSON-RPC dispatcher. LeapMux passes `--resume` only for resume and does not wire `--fork-session` yet.",
+        "spec": "frontend/tests/e2e/command-code/session-fork.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "letta-code": {
+        "support": "leapmux-limit",
+        "userNote": "Letta Code supports forking conversations through its App Server protocol (`conversation_fork`), and LeapMux does not send it yet.",
+        "detailNote": "Verified against @letta-ai/letta-code 0.34.54 on 2026-11-28. The App Server WebSocket `protocol_v2` (`letta server --listen`) defines and dispatches `ConversationForkCommand` (`type: \"conversation_fork\"`, `conversation_id`, optional `body: {agent_id, hidden, message_id}`) returning `conversation_fork_response` for both Cloud and local backends. LeapMux currently sends `runtime_start` only.",
+        "spec": "frontend/tests/e2e/letta-code/session-fork.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "fast-agent": {
+        "support": "leapmux-limit",
+        "userNote": "Fast Agent 0.10.65 does not implement ACP session forking, but its CLI provides a native session fork command that LeapMux does not wire yet.",
+        "detailNote": "Verified against fast-agent-mcp 0.10.65 on 2026-11-28. Live `fast-agent acp` advertises `sessionCapabilities: {\"list\": {}, \"resume\": {}}` and explicitly raises `-32601 Method not found` for `session/fork`. However, the native CLI command `fast-agent session fork <session_id>` atomically clones a persisted session on disk into a new session ID that ACP `session/load` or `session/resume` can open. LeapMux does not invoke `fast-agent session fork` yet.",
+        "spec": "frontend/tests/e2e/fast-agent/session-fork.spec.ts",
+        "audit": "refusal-covered",
+        "verified": true,
+        "testStatus": "passed"
+      },
+      "dirac": {
+        "support": "supported",
+        "userNote": "",
+        "detailNote": "",
+        "spec": "frontend/tests/e2e/dirac/session-fork.spec.ts",
+        "audit": "covered",
         "verified": true,
         "testStatus": "passed"
       }

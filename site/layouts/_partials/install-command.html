@@ -1,0 +1,35 @@
+{{- /*
+  Returns one install command as plain text, or "" when this build cannot
+  state it. The landing page, the download page, and the install-command
+  shortcode call this partial, so each command has one home.
+
+  A Homebrew command holds the cask name of the default release channel
+  (data/release.json), because a pre-release and a release have different
+  casks. A build without release data therefore has no Homebrew command.
+
+  Params: the kind of the command
+    "homebrew-desktop"  LeapMux Desktop, on macOS
+    "homebrew-cli"      the leapmux binary, on macOS and Linux
+    "install-script"    the leapmux binary, through static/install.sh
+    "worker-register"   register this machine as a Worker of a Hub, with the
+                        Hub address and the registration key as placeholders
+*/ -}}
+{{- $kind := . -}}
+{{- $command := "" -}}
+{{- $release := partial "release.html" . -}}
+{{- if eq $kind "homebrew-desktop" -}}
+  {{- with $release -}}
+    {{- $command = printf "brew install --cask %s/%s" .homebrew.tap .homebrew.desktop_cask -}}
+  {{- end -}}
+{{- else if eq $kind "homebrew-cli" -}}
+  {{- with $release -}}
+    {{- $command = printf "brew install %s/%s" .homebrew.tap .homebrew.cli_cask -}}
+  {{- end -}}
+{{- else if eq $kind "install-script" -}}
+  {{- $command = printf "curl -fsSL %s | sh" ("install.sh" | absURL) -}}
+{{- else if eq $kind "worker-register" -}}
+  {{- $command = "leapmux daemon worker register \\\n  --hub https://hub.example.com \\\n  --registration-key <key>" -}}
+{{- else -}}
+  {{- errorf "install-command.html: unknown kind %q" $kind -}}
+{{- end -}}
+{{- return $command -}}

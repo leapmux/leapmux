@@ -50,9 +50,9 @@ The LeapMux window has four areas: the **titlebar** at the top, the **left sideb
 4. Under **Git options**, select **Create new worktree** and enter a branch name (for example `feat/refactor-parser`).
 5. Click **Create**. LeapMux creates the workspace, creates the linked git worktree, and automatically opens its first agent inside it.
 
-{{< screenshot src="workspace-section-menu" alt="LeapMux In progress section header actions menu showing New workspace, New workspace in recent repositories, Filter workspaces, Sort by, and New section" caption="Click the ⋯ menu on In progress to create a new workspace or jump straight into a recent repository." width="1006" height="588" >}}
+{{< screenshot src="workspace-section-menu" alt="LeapMux In progress section header actions menu showing New workspace, New workspace in recent repositories, Filter workspaces, Sort by, and New section" caption="Click the ⋯ menu on In progress to create a new workspace or jump straight into a recent repository." >}}
 
-{{< screenshot src="new-workspace-dialog" alt="LeapMux New workspace dialog showing Worker, Agent Provider, Title, Working Directory tree, Resume session, and Git options" caption="Configure your Worker, provider, directory, and linked git worktree in the New workspace dialog." width="996" height="792" >}}
+{{< screenshot src="new-workspace-dialog" alt="LeapMux New workspace dialog showing Worker, Agent Provider, Title, Working Directory tree, Resume session, and Git options" caption="Configure your Worker, provider, directory, and linked git worktree in the New workspace dialog." >}}
 
 ### Open a second agent and a shell terminal side by side
 
@@ -60,7 +60,7 @@ The LeapMux window has four areas: the **titlebar** at the top, the **left sideb
 2. Drag the second tab to the right edge of the center pane (or use the tile split menu) so both agents sit side by side.
 3. Click **`+`** on the tab bar again, choose **New terminal...**, select either agent's worktree directory, and click **Create**. Split the terminal below your agents to run tests or check `git status`.
 
-{{< screenshot src="tab-bar-more-menu" alt="LeapMux tab bar More options menu showing agent provider icons, New agent, New terminal, detected shells with default marker, and Advanced toggles" caption="Use the tab bar + menu to launch another coding agent or shell terminal alongside your active tabs." width="480" height="712" >}}
+{{< screenshot src="tab-bar-more-menu" alt="LeapMux tab bar More options menu showing agent provider icons, New agent, New terminal, detected shells with default marker, and Advanced toggles" caption="Use the tab bar + menu to launch another coding agent or shell terminal alongside your active tabs." >}}
 
 Because each agent runs in its own linked worktree and branch, their edits never collide. See [Worktrees & Branches](/docs/using/worktrees-and-branches/) for every git mode.
 
@@ -71,7 +71,7 @@ Because each agent runs in its own linked worktree and branch, their edits never
 3. Answer permission prompts or clarifying questions inline in the control banner above the composer. Click **Interrupt** to stop a turn early.
 4. Watch changed files appear in the right-hand **Files** sidebar and click any file to inspect its inline diff.
 
-{{< video-clip src="parallel-worktrees" poster="hero-workspace" alt="Animated walkthrough of switching between parallel coding agents in isolated git worktrees, toggling Split diff view, and opening the Quake terminal" caption="Switch between isolated worktree branches, toggle split diffs, and toggle the Quake terminal across your workspace." width="1280" height="800" >}}
+{{< video-clip src="parallel-worktrees" alt="Animated walkthrough of toggling Split diff view, switching between parallel coding agents in isolated git worktrees that ran a shell command, wrote a plan, and edited a file, and opening the Quake terminal" caption="Switch between isolated worktree branches, toggle split diffs, and toggle the Quake terminal across your workspace." >}}
 
 {{% /steps %}}
 

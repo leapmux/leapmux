@@ -1,6 +1,19 @@
-/** Read GitHub JSON with one authentication, API-version, and timeout policy. */
+/**
+ * The `token` of a read without a credential. A caller that reads public data
+ * and may run without a credential, such as a local build of the site, passes
+ * it. GitHub then limits the caller to 60 requests an hour for each address.
+ */
+export const ANONYMOUS = Symbol('anonymous GitHub read')
+
+/**
+ * Read GitHub JSON with one authentication, API-version, and timeout policy.
+ *
+ * `token` is a GitHub token, or ANONYMOUS. Every caller that does not pass
+ * ANONYMOUS must pass a token, so that a missing secret fails here and not as
+ * a rate limit somewhere later.
+ */
 export async function readGithubJsonResponse(path, { token, request = fetch, description = 'GitHub read' }) {
-  if (typeof token !== 'string' || token === '')
+  if (token !== ANONYMOUS && (typeof token !== 'string' || token === ''))
     throw new Error('A GitHub token is required.')
   if (typeof path !== 'string' || !path.startsWith('/') || path.startsWith('//'))
     throw new Error('A GitHub API path must start with one slash.')
@@ -8,7 +21,9 @@ export async function readGithubJsonResponse(path, { token, request = fetch, des
     method: 'GET',
     signal: AbortSignal.timeout(30000),
     headers: {
-      'Authorization': `Bearer ${token}`,
+      ...(token === ANONYMOUS
+        ? {}
+        : { Authorization: `Bearer ${token}` }),
       'Accept': 'application/vnd.github+json',
       'X-GitHub-Api-Version': '2022-11-28',
     },

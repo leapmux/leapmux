@@ -1,0 +1,27 @@
+{{- /*
+  The command line of LeapMux: a replay of a recorded session at full width,
+  because a terminal of 100 columns is illegible in half a page.
+*/ -}}
+{{- $section := .home.cli -}}
+<section class="lm-section lm-cli" aria-labelledby="lm-cli-heading">
+  {{- partial "home/section-header.html" (dict "page" .page "section" $section "id" "lm-cli-heading" "note" $section.body) }}
+  <div class="lm-cli-cast">
+    {{- partial "cli-cast.html" (dict
+      "page" .page
+      "src" $section.cast
+      "id" "home"
+      "title" $section.cast_title
+      "poster" $section.cast_poster
+      "caption" $section.cast_caption
+      "pos" "data/home.yaml: cli"
+    ) }}
+  </div>
+  <ul class="lm-point-list lm-point-list--columns">
+    {{- range $section.points }}
+    <li>{{ . | $.page.RenderString (dict "display" "inline") }}</li>
+    {{- end }}
+  </ul>
+  {{- with $section.link }}
+  <p class="lm-section-footer"><a class="lm-link" href="{{ .href | relURL }}">{{ .label }} &rarr;</a></p>
+  {{- end }}
+</section>

@@ -9,7 +9,7 @@ All personal and device preferences live in the searchable **Preferences** dialo
 
 ## Navigating and scope tiers
 
-{{< screenshot src="preferences-dialog" alt="LeapMux Preferences dialog showing category navigation, search box, Appearance theme and diff controls, and Account default scope chips" caption="The Preferences dialog organizes every user and device setting with live search and Account vs. This device scope chips." width="1280" height="856" >}}
+{{< screenshot src="preferences-dialog" alt="LeapMux Preferences dialog showing category navigation, search box, Appearance theme and diff controls, and Account default scope chips" caption="The Preferences dialog organizes every user and device setting with live search and Account vs. This device scope chips." >}}
 
 Press `/` anywhere in the dialog to focus **Search settings** and filter every category at once (`Esc` clears the search before closing the dialog).
 
@@ -31,7 +31,7 @@ This device override (if set)  →  Account default  →  Built-in default
 - **Account** — manages your username and display name (**Profile**), **Email**, **Password**, **Passkeys**, and **Linked accounts** (OAuth/OIDC). Solo mode hides every row except **Password**. Email, password, passkeys, and unlinking providers require a verified session.
 - **Apps** — displays **Connected apps** (authorized CLIs and integrations, with one-click **Revoke** or **Disconnect**) and **App registrations** (private OAuth apps you register for your own scripts and tools).
 
-{{< screenshot src="preferences-apps" alt="LeapMux Preferences Apps panel showing Connected apps and App registrations with verified badges, permission scope chips, and management actions" caption="Manage Connected apps and private App registrations under Preferences → Apps." width="1280" height="856" >}}
+{{< screenshot src="preferences-apps" alt="LeapMux Preferences Apps panel showing Connected apps and App registrations with verified badges, permission scope chips, and management actions" caption="Manage Connected apps and private App registrations under Preferences → Apps." >}}
 
 See [Accounts & Connected Apps](/docs/using/accounts-and-apps/) for the full walkthrough of both categories.
 
@@ -99,7 +99,7 @@ Device-local settings for external editors, downloads, and the directory picker:
 
 ## Keyboard Shortcuts and Advanced
 
-{{< screenshot src="preferences-keyboard-shortcuts" alt="LeapMux Preferences Keyboard Shortcuts table showing commands, bindings, and Default or Custom source badges" caption="Remap workspace keybindings under Preferences → Keyboard Shortcuts." width="1280" height="856" >}}
+{{< screenshot src="preferences-keyboard-shortcuts" alt="LeapMux Preferences Keyboard Shortcuts table showing commands, bindings, and Default or Custom source badges" caption="Remap workspace keybindings under Preferences → Keyboard Shortcuts." >}}
 
 - **Keyboard Shortcuts** — account-synced keybinding editor supporting single shortcuts and two-step chords with conflict detection (up to 200 custom bindings). See [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/).
 - **Advanced:**

@@ -20,10 +20,12 @@ export interface AppLayers {
    */
   reset: string
   /**
-   * Holds the `[role^="menuitem"]` rules in `~/styles/global.css.ts`, which
-   * replace Oat's own menu-item rule.
+   * Holds each rule in `~/styles/global.css.ts` that replaces or cancels one Oat
+   * component rule: the `[role^="menuitem"]` rules, which replace Oat's own
+   * menu-item rule, and the `[aria-busy="true"]` rule, which removes the spinner
+   * that Oat draws before every busy element.
    */
-  menuItem: string
+  oatOverride: string
 }
 
 /**
@@ -48,8 +50,9 @@ export interface AppLayers {
  *
  * The app's layers come last, after Oat's five. A rule in one of them beats
  * Oat's `base` paint, and loses to every unlayered class by construction. The
- * reset comes before the menu-item layer: it removes paint, and a rule that
- * paints on purpose belongs on top of it. No element carries both today.
+ * reset comes before the override layer: it removes all paint from a control, and
+ * a rule that replaces or cancels one Oat rule belongs on top of it. No element
+ * carries both today.
  *
  * Import this from a `.css.ts` file ONLY. It calls the vanilla-extract API in
  * the CALLER's file scope, which exists only while the compiler evaluates a
@@ -63,6 +66,6 @@ export function declareAppLayers(): AppLayers {
   // evaluates its properties from top to bottom.
   return {
     reset: globalLayer('leapmuxReset'),
-    menuItem: globalLayer('leapmuxMenuItem'),
+    oatOverride: globalLayer('leapmuxOatOverride'),
   }
 }

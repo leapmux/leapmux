@@ -58,6 +58,7 @@ import {
   emitGoListen,
   emitGoPagination,
   emitGoProviderProtocol,
+  emitGoProviders,
   emitGoRetry,
   emitGoSessionInfo,
   emitGoTerminal,
@@ -690,6 +691,10 @@ describe('emitters', () => {
     // and admin remote procedure calls use the Go table. Do not emit an unused
     // TypeScript parse table.
     expect(ts).not.toContain('PROVIDER_PARSE_ALIASES')
+    // The CLI prints this alias, and the E2E specs compare its output with the table.
+    expect(ts).toContain('export const PROVIDER_CLI_ALIAS: Readonly<Record<Exclude<AgentProvider, AgentProvider.UNSPECIFIED>, string>> = {')
+    expect(ts).toContain('[AgentProvider.CLAUDE_CODE]: "claude-code",')
+    expect(ts).toContain('[AgentProvider.CODEX]: "codex",')
   })
 
   it('is deterministic across runs', () => {
@@ -2819,11 +2824,69 @@ describe('checkProviders', () => {
   it('accepts coverage of every non-UNSPECIFIED enum value', () => {
     const p = {
       providers: {
-        AGENT_PROVIDER_CLAUDE_CODE: { displayName: 'Claude Code', cliAlias: 'claude-code', parseAliases: [] },
-        AGENT_PROVIDER_CODEX: { displayName: 'Codex', cliAlias: 'codex', parseAliases: [] },
+        AGENT_PROVIDER_CLAUDE_CODE: {
+          displayName: 'Claude Code',
+          cliAlias: 'claude-code',
+          executables: ['claude'],
+          parseAliases: [],
+        },
+        AGENT_PROVIDER_CODEX: {
+          displayName: 'Codex',
+          cliAlias: 'codex',
+          executables: ['codex', 'codex-x86_64-pc-windows-msvc'],
+          parseAliases: [],
+        },
       },
     }
     expect(() => checkProviders(p, ENUM)).not.toThrow()
+  })
+
+  // The Worker could never find an agent whose provider states no executable.
+  it('rejects a provider without an executable', () => {
+    const p = {
+      providers: {
+        AGENT_PROVIDER_CLAUDE_CODE: {
+          displayName: 'Claude Code',
+          cliAlias: 'claude-code',
+          executables: [],
+          parseAliases: [],
+        },
+        AGENT_PROVIDER_CODEX: {
+          displayName: 'Codex',
+          cliAlias: 'codex',
+          executables: ['codex'],
+          parseAliases: [],
+        },
+      },
+    }
+    expectContractError(() => checkProviders(p, ENUM), 'AGENT_PROVIDER_CLAUDE_CODE states no executable')
+  })
+
+  // Two providers that probe one name would each find the program of the other.
+  it('rejects an executable that two providers probe', () => {
+    const p = {
+      providers: {
+        AGENT_PROVIDER_CLAUDE_CODE: {
+          displayName: 'Claude Code',
+          cliAlias: 'claude-code',
+          executables: ['agent'],
+          parseAliases: [],
+        },
+        AGENT_PROVIDER_CODEX: {
+          displayName: 'Codex',
+          cliAlias: 'codex',
+          executables: ['codex', 'agent'],
+          parseAliases: [],
+        },
+      },
+    }
+    expectContractError(() => checkProviders(p, ENUM), 'executable "agent" is probed by both AGENT_PROVIDER_CLAUDE_CODE and AGENT_PROVIDER_CODEX')
+  })
+
+  it('emits the executables of each provider for Go and TypeScript, in the order of the contract', () => {
+    const agentEnum = enumValues(DESCRIPTOR, 'leapmux/v1/agent.proto', 'AgentProvider')
+    expect(emitGoProviders(PROVIDERS, agentEnum)).toContain('leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX:            {"codex", "codex-x86_64-pc-windows-msvc"},')
+    expect(emitTsProviders(PROVIDERS, agentEnum)).toContain('[AgentProvider.COMMAND_CODE]: ["command-code", "commandcode", "cmdc"],')
   })
 
   it('rejects a proto enum value with no entry', () => {

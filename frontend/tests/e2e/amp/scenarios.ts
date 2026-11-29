@@ -6,7 +6,7 @@ import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { ampToolUseID } from '../helpers/ampSurface'
 import { resolveMockModelUsage } from '../helpers/mockModelScript'
 import { managedNativeContext, nativeAgentById } from '../helpers/nativeScenario'
-import { resolveNativeStartupLaunch } from '../helpers/nativeStartupWrapper'
+import { resolveProviderStartupLaunch } from '../helpers/nativeStartupWrapper'
 import { exerciseShellToolExecution } from '../helpers/nativeToolExecution'
 import { ampToolResultReader } from './toolResult'
 
@@ -39,8 +39,7 @@ export function ampContextUsageTokens(usage: MockModelUsage): number {
 
 /** Select the actual isolated executable and hold only its native runtime invocation. */
 export function nativeLaunch(context: ManagedNativeScenarioContext): NativeStartupLaunch {
-  return resolveNativeStartupLaunch(context.leapmuxServer.agentEnv, {
-    binaryName: 'amp',
+  return resolveProviderStartupLaunch(context.leapmuxServer.agentEnv, context.provider, {
     holdWhen: ['--execute'],
     lazy: true,
   })

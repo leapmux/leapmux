@@ -9,7 +9,9 @@ import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { createNativeStartupWrapper, resolveNativeStartupLaunch } from './nativeStartupWrapper'
+import { PROVIDER_EXECUTABLES } from '../../../src/generated/contracts/providers'
+import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { createNativeStartupWrapper, resolveNativeStartupLaunch, resolveProviderStartupLaunch } from './nativeStartupWrapper'
 import { stopProcess } from './process'
 
 const scratchRoot = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../.tmp')
@@ -222,6 +224,32 @@ describe('resolveNativeStartupLaunch', () => {
     'native\0',
   ])('rejects the executable name %j, which is not one file-name component', (binaryName) => {
     expect(() => resolveNativeStartupLaunch({ PATH: directory }, { binaryName })).toThrow('one file-name component')
+  })
+
+  // The names come from contracts/providers.json, the list that the Worker's locator probes.
+  describe('resolveProviderStartupLaunch', () => {
+    it('gives the wrapper the preferred name of the provider, and finds a later name of the contract', () => {
+      const [preferred, hostTriple] = PROVIDER_EXECUTABLES[AgentProvider.CODEX]
+      const executable = nativeExecutable(directory, hostTriple!)
+      expect(resolveProviderStartupLaunch({ PATH: directory }, AgentProvider.CODEX, {
+        holdWhen: ['app-server'],
+      }))
+        .toEqual({
+          binaryName: preferred,
+          executable,
+          holdWhen: ['app-server'],
+        })
+    })
+
+    it('states every name of the provider when the PATH holds none', () => {
+      vi.stubEnv('PATH', directory)
+      expect(() => resolveProviderStartupLaunch({ PATH: directory }, AgentProvider.COMMAND_CODE))
+        .toThrow(`The isolated ${PROVIDER_EXECUTABLES[AgentProvider.COMMAND_CODE].join(' or ')} executable is absent`)
+    })
+
+    it('refuses a launch with no provider', () => {
+      expect(() => resolveProviderStartupLaunch({ PATH: directory }, AgentProvider.UNSPECIFIED)).toThrow('needs the provider of its agent')
+    })
   })
 })
 

@@ -1,17 +1,15 @@
 package pi
 
 import (
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
 
-// piBinaryCandidates lists the executable names to probe for Pi.
-var piBinaryCandidates = []string{"pi"}
-
 // piLocator finds the Pi CLI on the user's PATH, the preferred name first.
-var piLocator = launch.Binaries(piBinaryCandidates...)
+var piLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_PI]...)
 
 // Registration states everything the worker knows about Pi before any of its
 // agents runs.

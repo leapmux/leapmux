@@ -1,0 +1,69 @@
+{{- /*
+  An interactive asciinema-player replay of a real leapmux CLI recording (a
+  .cast file under static/casts/), in LeapMux's Default (Dimidium) light and
+  dark terminal palettes. assets/js/cli-cast.js loads the player when the
+  replay comes on screen. The cli-cast shortcode and the landing page render it.
+
+  Params (dict):
+    page:     Page context (for RenderString on caption)
+    src:      base filename without .cast
+    id:       a string that makes the element ID unique on the page
+    title:    the title of the terminal window (default "zsh")
+    cols:     optional terminal columns
+    rows:     optional terminal rows
+    poster:   optional asciinema poster, such as "npt:0:18"
+    caption:  optional Markdown caption
+    noscript: optional transcript for a browser without scripts
+    pos:      caller Position string for errorf
+*/ -}}
+{{- $src := .src -}}
+{{- $pos := .pos | default "" -}}
+{{- if not $src -}}
+  {{- errorf "cli-cast: missing required 'src' parameter (%s)" $pos -}}
+{{- end -}}
+{{- $castStatic := printf "static/casts/%s.cast" $src -}}
+{{- if not (fileExists $castStatic) -}}
+  {{- errorf "cli-cast: missing asset %s (%s)" $castStatic $pos -}}
+{{- end -}}
+{{- $title := .title | default "zsh" -}}
+{{- $caption := .caption | default "" -}}
+{{- $noscript := .noscript | default "" -}}
+{{- $castURL := printf "casts/%s.cast" $src | relURL -}}
+{{- $playerCSS := "vendor/asciinema-player/asciinema-player.css" | relURL -}}
+{{- $playerJS := "vendor/asciinema-player/asciinema-player.min.js" | relURL -}}
+{{- $id := printf "lm-cli-cast-%s-%v" ($src | urlize) (.id | default 0) -}}
+<figure class="doc-screenshot lm-cli-cast-figure">
+  <div class="lm-cli-cast-frame">
+    <div class="lm-cli-cast-chrome" aria-hidden="true">
+      <span class="lm-cli-cast-dots">
+        <span class="lm-cli-cast-dot"></span>
+        <span class="lm-cli-cast-dot"></span>
+        <span class="lm-cli-cast-dot"></span>
+      </span>
+      <span class="lm-cli-cast-title">{{ $title }}</span>
+      <span class="lm-cli-cast-badge">live CLI capture</span>
+    </div>
+    <div
+      id="{{ $id }}"
+      class="lm-cli-cast-mount"
+      data-cast-src="{{ $castURL }}"
+      data-player-css="{{ $playerCSS }}"
+      data-player-js="{{ $playerJS }}"
+      {{- with .cols }} data-cast-cols="{{ . }}"{{ end }}
+      {{- with .rows }} data-cast-rows="{{ . }}"{{ end }}
+      {{- with .poster }} data-cast-poster="{{ . }}"{{ end }}
+      role="region"
+      aria-label="{{ $caption | default "Recorded LeapMux CLI session replay" }}"
+    ></div>
+    <noscript>
+      {{- if $noscript }}
+      <pre class="lm-cli-cast-noscript"><code>{{ $noscript }}</code></pre>
+      {{- else if $caption }}
+      <p class="lm-cli-cast-noscript">{{ $caption }}</p>
+      {{- end }}
+    </noscript>
+  </div>
+  {{- with $caption }}
+  <figcaption class="doc-screenshot-caption">{{ . | $.page.RenderString (dict "display" "inline") }}</figcaption>
+  {{- end }}
+</figure>

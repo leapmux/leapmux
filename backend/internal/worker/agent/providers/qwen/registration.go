@@ -49,7 +49,7 @@ func qwenOutputStyleGroup(current string, styles []string) *leapmuxv1.AvailableO
 }
 
 // qwenLocator finds the Qwen Code CLI on the user's PATH.
-var qwenLocator = launch.Binaries("qwen")
+var qwenLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_QWEN_CODE]...)
 
 // Registration states everything the worker knows about Qwen Code before any
 // of its agents runs.

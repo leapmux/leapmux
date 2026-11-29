@@ -1,0 +1,7 @@
+{
+  "name": "Hack",
+  "version": "3.3.0",
+  "license": "MIT AND Bitstream-Vera",
+  "url": "https://github.com/source-foundry/Hack",
+  "description": "The Hack typeface (`site/static/fonts/hack/hack-*.woff2`) is the code font\nof the documentation site, which serves each face and its official subset to its readers.\nIt is not embedded in, served by, or distributed with the LeapMux application."
+}

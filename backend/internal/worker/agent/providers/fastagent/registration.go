@@ -12,7 +12,7 @@ import (
 // dedicated `fast-agent-acp` console script serves the same surface but takes
 // the subcommand's flags directly, so the launch stays on the one binary whose
 // argument shape this package states.
-var fastagentLocator = launch.Binaries("fast-agent")
+var fastagentLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_FAST_AGENT]...)
 
 const bypassRestartNote = "Changing this setting restarts the agent and stops any active turn."
 

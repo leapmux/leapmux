@@ -1,0 +1,6 @@
+{{- /* The index of the channel that the site offers by default (see release.html). */ -}}
+{{- $channel := "" -}}
+{{- with hugo.Data.release -}}
+  {{- $channel = .default_channel | default "" -}}
+{{- end -}}
+{{- partial "release-index.txt" (dict "channel" $channel) -}}

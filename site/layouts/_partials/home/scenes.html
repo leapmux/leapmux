@@ -1,0 +1,50 @@
+{{- /*
+  The clips under the hero, with a selector. The first scene starts when the
+  page opens, and the selector switches between the scenes of data/home.yaml.
+
+  assets/js/site-media.js runs the selector and plays the clip of the active
+  scene (see _partials/theme-video.html). The poster of the first scene is the
+  largest element of the first viewport, so it loads with a high priority.
+*/ -}}
+{{- $scenes := .home.scenes -}}
+{{- $page := .page -}}
+<section class="lm-scenes" aria-label="LeapMux at work">
+  <div class="lm-scene-tabs" role="tablist" aria-label="Scenes">
+    {{- range $index, $scene := $scenes }}
+    {{- $active := eq $index 0 }}
+    <button
+      type="button"
+      class="lm-scene-tab"
+      id="lm-scene-tab-{{ $scene.key }}"
+      role="tab"
+      aria-selected="{{ cond $active "true" "false" }}"
+      aria-controls="lm-scene-panel-{{ $scene.key }}"
+      tabindex="{{ cond $active "0" "-1" }}"
+    >{{ $scene.label }}</button>
+    {{- end }}
+  </div>
+  <div class="lm-scene-stage">
+    {{- range $index, $scene := $scenes }}
+    {{- $active := eq $index 0 }}
+    <div
+      class="lm-scene-panel{{ if $active }} is-active{{ end }}"
+      id="lm-scene-panel-{{ $scene.key }}"
+      role="tabpanel"
+      aria-labelledby="lm-scene-tab-{{ $scene.key }}"
+      {{- if not $active }} aria-hidden="true" inert{{ end }}
+    >
+      {{- partial "theme-video.html" (dict
+        "page" $page
+        "src" $scene.clip
+        "alt" $scene.alt
+        "caption" $scene.caption
+        "sizes" (partialCached "home/scene-poster-sizes.html" "sizes")
+        "role" "scene"
+        "eager" $active
+        "deferred" (not $active)
+        "pos" "data/home.yaml: scenes"
+      ) -}}
+    </div>
+    {{- end }}
+  </div>
+</section>

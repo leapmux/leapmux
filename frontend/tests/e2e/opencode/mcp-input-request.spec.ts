@@ -9,5 +9,5 @@ opencodeTest('answers a native MCP form and restores its draft after reload', as
     leapmuxServer,
     workspaceId: authenticatedEmptyWorkspace.workspaceId,
   })
-  await exerciseOpenCodeMcpInput(context, { binaryName: 'opencode', configurationVariable: 'OPENCODE_CONFIG_CONTENT' })
+  await exerciseOpenCodeMcpInput(context, { configurationVariable: 'OPENCODE_CONFIG_CONTENT' })
 })

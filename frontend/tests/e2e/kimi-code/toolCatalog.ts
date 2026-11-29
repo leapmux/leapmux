@@ -7,6 +7,7 @@ import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, rea
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path'
 import process from 'node:process'
 import { expect } from '@playwright/test'
+import { PROVIDER_EXECUTABLES } from '../../../src/generated/contracts/providers'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { isObject } from '../../../src/lib/jsonPick'
 import { afterLineIndent } from '../../../src/lib/regexp'
@@ -169,7 +170,7 @@ function kimiNpmRuntime(executable: string, environment: NodeJS.ProcessEnv) {
 
 /** Pass the real native process bytes through unchanged and capture its actual private ready line. */
 export function createKimiCatalogCapture(directory: string, launch: NativeStartupLaunch, environment: NodeJS.ProcessEnv = {}): KimiCatalogCapture {
-  if (launch.binaryName !== 'kimi' || !launch.executable)
+  if (launch.binaryName !== PROVIDER_EXECUTABLES[AgentProvider.KIMI_CODE][0] || !launch.executable)
     throw new Error('The Kimi catalog capture requires the actual Kimi executable.')
   mkdirSync(directory, { recursive: true })
   const executable = realpathSync(launch.executable)

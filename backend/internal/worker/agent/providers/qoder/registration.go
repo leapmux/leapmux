@@ -12,7 +12,7 @@ import (
 )
 
 // qoderLocator finds the Qoder CLI on the user's PATH.
-var qoderLocator = launch.Binaries("qodercli")
+var qoderLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_QODER]...)
 
 func agentDirSpec() agentdir.Spec { return agentdir.Spec{Prefix: "qoder"} }
 

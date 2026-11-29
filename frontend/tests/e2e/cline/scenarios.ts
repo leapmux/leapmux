@@ -3,7 +3,7 @@ import type { NativeStartupLaunch } from '../helpers/nativeStartupWrapper'
 import type { ProviderAgent } from '../helpers/workspace'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { managedNativeContext } from '../helpers/nativeScenario'
-import { resolveNativeStartupLaunch } from '../helpers/nativeStartupWrapper'
+import { resolveProviderStartupLaunch } from '../helpers/nativeStartupWrapper'
 import { exerciseShellToolExecution } from '../helpers/nativeToolExecution'
 import { gitRepositoryWorkingDir } from '../helpers/providerWorkingDir'
 
@@ -28,8 +28,7 @@ export async function nativeContext(fixtures: NativeContextFixtures): Promise<Ma
 
 /** Select the actual isolated executable and hold only its native runtime invocation. */
 export function nativeLaunch(context: ManagedNativeScenarioContext): NativeStartupLaunch {
-  return resolveNativeStartupLaunch(context.leapmuxServer.agentEnv, {
-    binaryName: 'cline',
+  return resolveProviderStartupLaunch(context.leapmuxServer.agentEnv, context.provider, {
     holdWhen: ['--no-connectors'],
     lazy: false,
   })

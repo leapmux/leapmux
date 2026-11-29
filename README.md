@@ -30,35 +30,35 @@ Use LeapMux in a browser or as a native desktop app.
 <p>
   <a href="https://claude.com/product/claude-code"><img src="icons/agents/claude-code.svg" width="64" height="64" alt="Claude Code" title="Claude Code"></a>&nbsp;
   <a href="https://openai.com/codex/"><img src="icons/agents/codex.svg" width="64" height="64" alt="Codex" title="Codex"></a>&nbsp;
-  <a href="https://cursor.com/cli"><img src="icons/agents/cursor.svg" width="64" height="64" alt="Cursor" title="Cursor"></a>&nbsp;
+  <a href="https://antigravity.google/"><img src="icons/agents/antigravity-cli.svg" width="64" height="64" alt="Antigravity CLI" title="Antigravity CLI"></a>&nbsp;
   <a href="https://github.com/features/copilot/cli"><img src="icons/agents/github-copilot.svg" width="64" height="64" alt="GitHub Copilot" title="GitHub Copilot"></a>&nbsp;
+  <a href="https://cursor.com/cli"><img src="icons/agents/cursor.svg" width="64" height="64" alt="Cursor" title="Cursor"></a>&nbsp;
   <a href="https://opencode.ai/"><img src="icons/agents/opencode.svg" width="64" height="64" alt="OpenCode" title="OpenCode"></a>&nbsp;
   <a href="https://pi.dev/"><img src="icons/agents/pi.svg" width="64" height="64" alt="Pi" title="Pi"></a>&nbsp;
+  <a href="https://geminicli.com/"><img src="icons/agents/gemini-cli.svg" width="64" height="64" alt="Gemini CLI" title="Gemini CLI"></a>&nbsp;
+  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="icons/agents/deepseek-harness.svg" width="64" height="64" alt="DeepSeek Harness" title="DeepSeek Harness"></a>&nbsp;
+  <a href="https://cline.bot/cli"><img src="icons/agents/cline.svg" width="64" height="64" alt="Cline" title="Cline"></a>&nbsp;
   <a href="https://kilo.ai/cli"><img src="icons/agents/kilo.svg" width="64" height="64" alt="Kilo" title="Kilo"></a>&nbsp;
+  <a href="https://www.jetbrains.com/junie/"><img src="icons/agents/junie.svg" width="64" height="64" alt="Junie" title="Junie"></a>&nbsp;
   <a href="https://block.github.io/goose/"><img src="icons/agents/goose.svg" width="64" height="64" alt="Goose" title="Goose"></a>&nbsp;
-  <a href="https://github.com/esengine/DeepSeek-Reasonix"><img src="icons/agents/reasonix.svg" width="64" height="64" alt="Reasonix" title="Reasonix"></a>&nbsp;
-  <a href="https://zcode.z.ai/"><img src="icons/agents/zcode.svg" width="64" height="64" alt="ZCode" title="ZCode"></a>&nbsp;
-  <a href="https://codewhale.net/en/product"><img src="icons/agents/codewhale.svg" width="64" height="64" alt="Codewhale" title="Codewhale"></a>&nbsp;
-  <a href="https://moonshotai.github.io/kimi-code/en/"><img src="icons/agents/kimi-code.svg" width="64" height="64" alt="Kimi Code" title="Kimi Code"></a>&nbsp;
-  <a href="https://mimo.xiaomi.com/coder"><img src="icons/agents/mimo-code.svg" width="64" height="64" alt="MiMo Code" title="MiMo Code"></a>&nbsp;
+  <a href="https://kiro.dev/cli/"><img src="icons/agents/kiro.svg" width="64" height="64" alt="Kiro" title="Kiro"></a>&nbsp;
   <a href="https://qwenlm.github.io/qwen-code-docs/en/users/overview"><img src="icons/agents/qwen-code.svg" width="64" height="64" alt="Qwen Code" title="Qwen Code"></a>&nbsp;
   <a href="https://omp.sh"><img src="icons/agents/oh-my-pi.svg" width="64" height="64" alt="Oh My Pi" title="Oh My Pi"></a>&nbsp;
-  <a href="https://x.ai/cli"><img src="icons/agents/grok-build.svg" width="64" height="64" alt="Grok Build" title="Grok Build"></a>&nbsp;
-  <a href="https://kiro.dev/cli/"><img src="icons/agents/kiro.svg" width="64" height="64" alt="Kiro" title="Kiro"></a>&nbsp;
   <a href="https://ampcode.com/"><img src="icons/agents/amp.svg" width="64" height="64" alt="Amp" title="Amp"></a>&nbsp;
-  <a href="https://cline.bot/cli"><img src="icons/agents/cline.svg" width="64" height="64" alt="Cline" title="Cline"></a>&nbsp;
-  <a href="https://codebuddy.ai"><img src="icons/agents/codebuddy.svg" width="64" height="64" alt="CodeBuddy Code" title="CodeBuddy Code"></a>&nbsp;
-  <a href="https://www.jetbrains.com/junie/"><img src="icons/agents/junie.svg" width="64" height="64" alt="Junie" title="Junie"></a>&nbsp;
-  <a href="https://docs.letta.com/letta-code"><img src="icons/agents/letta.svg" width="64" height="64" alt="Letta Code" title="Letta Code"></a>&nbsp;
-  <a href="https://dirac.run"><img src="icons/agents/dirac.svg" width="64" height="64" alt="Dirac" title="Dirac"></a>&nbsp;
-  <a href="https://qoder.com"><img src="icons/agents/qoder.svg" width="64" height="64" alt="Qoder CLI" title="Qoder CLI"></a>&nbsp;
+  <a href="https://x.ai/cli"><img src="icons/agents/grok-build.svg" width="64" height="64" alt="Grok Build" title="Grok Build"></a>&nbsp;
   <a href="https://docs.factory.ai/"><img src="icons/agents/droid.svg" width="64" height="64" alt="Factory Droid" title="Factory Droid"></a>&nbsp;
-  <a href="https://fast-agent.ai"><img src="icons/agents/fast-agent.svg" width="64" height="64" alt="Fast Agent" title="Fast Agent"></a>&nbsp;
+  <a href="https://moonshotai.github.io/kimi-code/en/"><img src="icons/agents/kimi-code.svg" width="64" height="64" alt="Kimi Code" title="Kimi Code"></a>&nbsp;
+  <a href="https://dev.meta.ai/lp/muse-code"><img src="icons/agents/muse-code.svg" width="64" height="64" alt="Muse Code" title="Muse Code"></a>&nbsp;
+  <a href="https://qoder.com"><img src="icons/agents/qoder.svg" width="64" height="64" alt="Qoder CLI" title="Qoder CLI"></a>&nbsp;
+  <a href="https://codebuddy.ai"><img src="icons/agents/codebuddy.svg" width="64" height="64" alt="CodeBuddy Code" title="CodeBuddy Code"></a>&nbsp;
+  <a href="https://codewhale.net/en/product"><img src="icons/agents/codewhale.svg" width="64" height="64" alt="Codewhale" title="Codewhale"></a>&nbsp;
+  <a href="https://github.com/esengine/DeepSeek-Reasonix"><img src="icons/agents/reasonix.svg" width="64" height="64" alt="Reasonix" title="Reasonix"></a>&nbsp;
+  <a href="https://mimo.xiaomi.com/coder"><img src="icons/agents/mimo-code.svg" width="64" height="64" alt="MiMo Code" title="MiMo Code"></a>&nbsp;
+  <a href="https://zcode.z.ai/"><img src="icons/agents/zcode.svg" width="64" height="64" alt="ZCode" title="ZCode"></a>&nbsp;
   <a href="https://commandcode.ai/"><img src="icons/agents/command-code.svg" width="64" height="64" alt="Command Code" title="Command Code"></a>&nbsp;
-  <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="icons/agents/deepseek-harness.svg" width="64" height="64" alt="DeepSeek Harness" title="DeepSeek Harness"></a>&nbsp;
-  <a href="https://geminicli.com/"><img src="icons/agents/gemini-cli.svg" width="64" height="64" alt="Gemini CLI" title="Gemini CLI"></a>&nbsp;
-  <a href="https://muse.meta.ai/"><img src="icons/agents/muse-code.svg" width="64" height="64" alt="Muse Code" title="Muse Code"></a>&nbsp;
-  <a href="https://antigravity.google/"><img src="icons/agents/antigravity-cli.svg" width="64" height="64" alt="Antigravity CLI" title="Antigravity CLI"></a>
+  <a href="https://docs.letta.com/letta-code"><img src="icons/agents/letta.svg" width="64" height="64" alt="Letta Code" title="Letta Code"></a>&nbsp;
+  <a href="https://fast-agent.ai"><img src="icons/agents/fast-agent.svg" width="64" height="64" alt="Fast Agent" title="Fast Agent"></a>&nbsp;
+  <a href="https://dirac.run"><img src="icons/agents/dirac.svg" width="64" height="64" alt="Dirac" title="Dirac"></a>
 </p>
 
 > **📖 Want to use LeapMux?**

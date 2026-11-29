@@ -1,0 +1,34 @@
+{{- /*
+  Returns the published files of one master PNG of static/images/docs/, as
+  doc-image.html writes them: the master width for a 2x display, and half of it
+  for a 1x display. A preload of the image reads the same partial, so both
+  state the same URLs, and the browser takes the preloaded file for the image.
+
+  Params (dict):
+    name: file name without the extension, such as "hero-workspace-dark"
+    pos:  caller Position string for errorf
+
+  Returns (dict):
+    master:    the master resource
+    src:       the URL of the 1x file
+    srcset:    the source set of both files
+    width:     half the width of the master
+    height:    half the height of the master
+*/ -}}
+{{- $path := printf "images/docs/%s.png" .name -}}
+{{- $master := resources.Get $path -}}
+{{- if not $master -}}
+  {{- errorf "doc-image: missing master static/%s (%s)" $path (.pos | default "unknown position") -}}
+{{- end -}}
+{{- $fullWidth := $master.Width -}}
+{{- $halfWidth := div $fullWidth 2 -}}
+{{- /* The 2x file tolerates a lower quality, because its pixels are half as large on screen. */ -}}
+{{- $full := $master.Process (printf "resize %dx webp q78" $fullWidth) -}}
+{{- $half := $master.Process (printf "resize %dx webp q82" $halfWidth) -}}
+{{- return dict
+  "master" $master
+  "src" $half.RelPermalink
+  "srcset" (printf "%s %dw, %s %dw" $half.RelPermalink $halfWidth $full.RelPermalink $fullWidth)
+  "width" $halfWidth
+  "height" (div $master.Height 2)
+-}}

@@ -524,7 +524,7 @@ globalStyle('ot-dropdown hr', {
 // bundler emits first: it still beats Oat's `base` button fill, and still loses
 // to every unlayered class by construction. Scoping the selector instead would
 // NOT work -- it raises specificity and would beat those classes outright.
-const { menuItem } = declareAppLayers()
+const { oatOverride } = declareAppLayers()
 
 // Prefix match, not an enumeration: it covers `menuitem`, `menuitemcheckbox`,
 // and `menuitemradio`, and no other ARIA role begins with "menuitem". A list
@@ -532,7 +532,7 @@ const { menuItem } = declareAppLayers()
 // first time an item takes the accurate checkbox or radio role.
 globalStyle('[role^="menuitem"]', {
   '@layer': {
-    [menuItem]: {
+    [oatOverride]: {
       display: 'flex',
       width: '100%',
       justifyContent: 'start',
@@ -563,8 +563,29 @@ globalStyle('[role^="menuitem"]', {
 // that says "this will activate" on a control that will not.
 globalStyle('[role^="menuitem"]:is(:hover, :focus):not(:disabled, [aria-disabled="true"])', {
   '@layer': {
-    [menuItem]: {
+    [oatOverride]: {
       background: 'var(--accent)',
+    },
+  },
+})
+
+// `aria-busy` tells assistive technology that an element is updating, and it
+// should draw nothing. Oat draws a spinner before every element that is busy: an
+// inline-block of 1.5rem in its `components` layer. In the composer that spinner took a line of its
+// own while the editor loaded the draft of a newly focused tab, so the composer
+// grew, and every tile above it moved, until the draft arrived. The buttons of a
+// control request sit in a fieldset that is busy while its answers load, and a
+// `display: contents` element still draws its `::before`, so the spinner showed
+// beside those buttons too. A component that wants a spinner renders `Spinner`
+// from `~/components/common/Spinner`.
+//
+// In the layer of the menu-item rules above, for the same reason: it beats Oat's
+// `components`, and it loses to every unlayered class, so a component can still
+// give a busy element a `::before` of its own.
+globalStyle('[aria-busy="true"]::before', {
+  '@layer': {
+    [oatOverride]: {
+      content: 'none',
     },
   },
 })

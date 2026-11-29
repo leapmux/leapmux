@@ -11,7 +11,7 @@ For tiling and tab management, see [Tabs & Layout](/docs/using/tabs-and-layout/)
 
 ## How LeapMux terminals work
 
-{{< screenshot src="terminal-pane" alt="LeapMux integrated PTY terminal running git status and go test with colored output" caption="Integrated PTY terminals run full interactive shells on the Worker alongside your agents." width="496" height="450" >}}
+{{< screenshot src="terminal-pane" alt="LeapMux integrated PTY terminal running git status and go test with colored output" caption="Integrated PTY terminals run full interactive shells on the Worker alongside your agents." >}}
 
 When you open a terminal, the Worker spawns your chosen shell inside a real pseudo-terminal (PTY) on the Worker machine — right beside your code and repositories — and streams it to an xterm.js view supporting 256-color output, mouse events, and full-screen terminal user interfaces (TUIs) like `vim`, `htop`, and `tmux`.
 
@@ -29,7 +29,7 @@ New terminals receive a generated title (`Terminal <Name>`) that updates automat
 - **Specific shell (`+` tab-bar menu):** Under **Terminals**, pick any shell installed on the current Worker (the default is marked **(default)**) to open it immediately, or choose **New terminal...**.
 - **Full dialog (`⇧⌘T` / `Ctrl+Shift+T`):** Opens **New terminal** to choose every option explicitly.
 
-{{< screenshot src="new-terminal-dialog" alt="LeapMux New terminal dialog showing Worker, Shell with default marker, Title, Working Directory tree, and Git options" caption="The New terminal dialog selects a Worker, shell binary, working directory, title, and optional git branch or worktree." width="996" height="792" >}}
+{{< screenshot src="new-terminal-dialog" alt="LeapMux New terminal dialog showing Worker, Shell with default marker, Title, Working Directory tree, and Git options" caption="The New terminal dialog selects a Worker, shell binary, working directory, title, and optional git branch or worktree." >}}
 
 | Field | What it does |
 | --- | --- |
@@ -62,7 +62,7 @@ The Worker launches each shell with its interactive login flags (`-i -l` for mos
 
 ## Quake-mode terminal
 
-{{< screenshot src="quake-terminal" alt="LeapMux translucent Quake-mode terminal sliding down from the top over tiled agent and diff panes running git diff --stat" caption="Press ⌃` / Ctrl+` from any tab to slide down a translucent Quake-mode terminal bound to that tab's working directory." width="948" height="900" >}}
+{{< screenshot src="quake-terminal" alt="LeapMux translucent Quake-mode terminal sliding down from the top over tiled agent and diff panes running git diff --stat" caption="Press ⌃` / Ctrl+` from any tab to slide down a translucent Quake-mode terminal bound to that tab's working directory." >}}
 
 A **Quake-mode terminal** slides over the center canvas without changing your tile layout. It is keyed to the active tab's **(Worker, working directory)** pair, so any agent, terminal, file, or image tab in that directory shares the same persistent shell.
 

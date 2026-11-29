@@ -5,7 +5,7 @@ import type { ProviderAgent } from '../helpers/workspace'
 import { randomUUID } from 'node:crypto'
 import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { managedNativeContext, nativeTextStep } from '../helpers/nativeScenario'
-import { resolveNativeStartupLaunch } from '../helpers/nativeStartupWrapper'
+import { resolveProviderStartupLaunch } from '../helpers/nativeStartupWrapper'
 import { JUNIE_ANSWER_TOOL, junieAnswerToolCall, junieSubagentSubmitToolCall, spawnSubagentToolCall } from '../helpers/providerToolCalls'
 import { HELD_NATIVE_CHILD_DESCRIPTION, openRunningNativeChild } from '../helpers/runningChildProof'
 import { uniqueMarker } from '../helpers/shellArguments'
@@ -35,8 +35,7 @@ export async function nativeContext(fixtures: NativeContextFixtures): Promise<Ma
 
 /** Select the actual isolated executable and hold only its native runtime invocation. */
 export function nativeLaunch(context: ManagedNativeScenarioContext): NativeStartupLaunch {
-  return resolveNativeStartupLaunch(context.leapmuxServer.agentEnv, {
-    binaryName: 'junie',
+  return resolveProviderStartupLaunch(context.leapmuxServer.agentEnv, context.provider, {
     holdWhen: ['--acp=true'],
   })
 }

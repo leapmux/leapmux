@@ -1,11 +1,12 @@
 import { Buffer } from 'node:buffer'
 import { expect } from '@playwright/test'
+import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { codebuddyTest } from '../codebuddy-fixtures'
 import { exerciseNativeCodeExecution, nativeCodeExecutionSchema } from '../helpers/nativeCodeExecution'
 import { nativeMessageBody, readNativeMessageSnapshot } from '../helpers/nativeMessages'
 import { currentNativeAgent, nativeModelToolNames } from '../helpers/nativeScenario'
 import { withNativeStartupWorker } from '../helpers/nativeStartupWorker'
-import { resolveNativeStartupLaunch } from '../helpers/nativeStartupWrapper'
+import { resolveProviderStartupLaunch } from '../helpers/nativeStartupWrapper'
 import { codebuddyReplToolCall } from '../helpers/providerToolCalls'
 import { openWorkspace } from '../helpers/ui'
 import { openProviderAgent } from '../helpers/workspace'
@@ -19,8 +20,7 @@ codebuddyTest('runs native code and retains computed output and script errors af
     leapmuxServer,
     workspaceId: authenticatedEmptyWorkspace.workspaceId,
   })
-  const launch = resolveNativeStartupLaunch(leapmuxServer.agentEnv, {
-    binaryName: 'codebuddy',
+  const launch = resolveProviderStartupLaunch(leapmuxServer.agentEnv, AgentProvider.CODEBUDDY, {
     args: ['--agent', 'ptc'],
   })
   // The native PTC mode selects REPL as its sole direct tool.

@@ -3,6 +3,9 @@ package kimi
 import (
 	"fmt"
 	"regexp"
+
+	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
 const (
@@ -35,7 +38,7 @@ const (
 
 // kimiBinaryName is the program the provider launches. The provider requires
 // the native web server command, which the legacy Python kimi-cli does not offer.
-const kimiBinaryName = "kimi"
+var kimiBinaryName = contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE][0]
 
 const (
 	kimiInteractionPending = "pending"

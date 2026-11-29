@@ -1,0 +1,251 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { afterEach, describe, expect, it } from 'bun:test'
+import { scratchDirectories, writeFiles } from './test-support.mjs'
+import { themeColors, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
+
+describe('themeColors', () => {
+  it('gives each plain color as hex, under the name that the token stylesheet writes', () => {
+    expect(themeColors({
+      '--primary': 'rgb(13 148 136)',
+      '--primary-foreground': 'rgb(255 255 255)',
+      '--lm-danger-subtle': 'rgb(253 235 233)',
+      '--lm-opencode-inner': '#4B4646',
+      '--background': 'rgb(0 0 0)',
+    })).toEqual({
+      'primary': '#0d9488',
+      'primary-foreground': '#ffffff',
+      'danger-subtle': '#fdebe9',
+      'opencode-inner': '#4b4646',
+      'background': '#000000',
+    })
+  })
+
+  it('reads a short hex color as layouts/_partials/theme-color.html reads it', () => {
+    expect(themeColors({ '--lm-short': '#AbC' })).toEqual({ short: '#aabbcc' })
+  })
+
+  it('leaves out a value with an alpha part and a value that refers to another variable', () => {
+    expect(themeColors({
+      '--lm-bg-translucent': 'rgba(255, 254, 252, 0.5)',
+      '--scrollbar-thumb': 'rgb(from var(--muted-foreground) r g b / 0.35)',
+      '--scrollbar-track': 'transparent',
+      '--half': 'rgb(13 148 136 / 0.5)',
+    })).toEqual({})
+    expect(themeColors({})).toEqual({})
+  })
+})
+
+describe('verifySiteGrays', () => {
+  const scratch = scratchDirectories()
+  afterEach(scratch.cleanup)
+  const THEME = {
+    light: {
+      '--faint': 'rgb(241 239 234)',
+      '--input': 'rgb(215 210 203)',
+      '--muted-foreground': 'rgb(120 117 111)',
+      '--foreground': 'rgb(34 32 30)',
+    },
+    dark: {},
+  }
+  /** The stylesheet as the build writes it: the gray steps of Hextra, then the mixes and the steps of the site. */
+  const stylesheet = (grays = {
+    200: '#e5e2dd',
+    600: '#5e5c57',
+    700: '#464440',
+    800: '#302e2b',
+  }) => {
+    const steps = Object.keys(grays)
+    return `:root{${steps.map(step => `--hx-color-gray-${step}:#777`).join(';')}}`
+      + `:root{${Object.entries(grays).map(([step, color]) => `--lm-site-gray-${step}:${color}`).join(';')}}`
+      + `:root{${steps.map(step => `--hx-color-gray-${step}:var(--lm-site-gray-${step})`).join(';')}}`
+  }
+  const verify = (css, theme = THEME) => {
+    const publicDir = scratch.create('site-grays')
+    writeFiles(publicDir, { 'css/compiled/main.min.0123abcd.css': css })
+    return verifySiteGrays(publicDir, theme)
+  }
+  const FILE = 'css/compiled/main.min.0123abcd.css'
+
+  it('accepts each step that lies between its two tokens and that the scale uses', () => {
+    expect(verify(stylesheet())).toEqual([])
+  })
+
+  // A palette change moves both tokens, and a step that kept its old value falls outside them.
+  it('reports a step outside its two tokens', () => {
+    expect(verify(stylesheet({
+      200: '#c8c4bd',
+      600: '#5e5c57',
+      700: '#464440',
+      800: '#302e2b',
+    })))
+      .toEqual([`${FILE}: --lm-site-gray-200 is #c8c4bd, outside --faint #f1efea and --input #d7d2cb`])
+  })
+
+  it('reports a step that is missing, that is no hex color, or that the scale does not use', () => {
+    expect(verify(stylesheet().replace('--lm-site-gray-700:#464440', ''))).toContain(`${FILE}: --lm-site-gray-700 is [], expected one hex color`)
+    expect(verify(stylesheet().replace('--lm-site-gray-800:#302e2b', '--lm-site-gray-800:color-mix(in srgb,red,blue)')))
+      .toEqual([`${FILE}: --lm-site-gray-800 is ["color-mix(in srgb,red,blue)"], expected one hex color`])
+    expect(verify(stylesheet().replace('--hx-color-gray-600:var(--lm-site-gray-600)', '--hx-color-gray-600:#5f5b55')))
+      .toEqual([`${FILE}: --hx-color-gray-600 does not use --lm-site-gray-600`])
+  })
+
+  it('reports a contract without a token that a step mixes', () => {
+    const { '--input': _input, ...light } = THEME.light
+    expect(verify(stylesheet(), { light, dark: {} }))
+      .toEqual([`${FILE}: the light palette of contracts/theme-default.json has no plain --faint or --input, which --lm-site-gray-200 mixes`])
+  })
+})
+
+describe('verifyThemeColors', () => {
+  const scratch = scratchDirectories()
+  afterEach(scratch.cleanup)
+  const THEME = {
+    light: {
+      '--background': 'rgb(255 254 252)',
+      '--primary': 'rgb(13 148 136)',
+      '--scrollbar-thumb': 'rgb(from var(--muted-foreground) r g b / 0.35)',
+    },
+    dark: {
+      '--background': 'rgb(26 25 23)',
+      '--primary': 'rgb(20 184 166)',
+      '--lm-opencode-inner': '#4B4646',
+    },
+  }
+  // The stylesheet as the build writes it: the defaults of Hextra, then the tokens of the site.
+  const HEXTRA = ':root{--primary-hue:212deg;--primary-saturation:100%;--primary-lightness:50%}.dark{--primary-hue:204deg;--primary-saturation:100%;--primary-lightness:50%}'
+    + ':root{--hx-color-primary-600:hsl(var(--primary-hue) var(--primary-saturation) calc(calc(var(--primary-lightness) / 50) * 45))}'
+  const tokens = (overrides = {}) => {
+    const values = {
+      lightBackground: '#fffefc',
+      lightPrimary: '#0d9488',
+      darkBackground: '#1a1917',
+      darkPrimary: '#14b8a6',
+      darkOpencode: '#4b4646',
+      lightScale: '--primary-hue:174.67deg;--primary-saturation:83.85%;--primary-lightness:35.08%',
+      darkScale: '--primary-hue:173.41deg;--primary-saturation:80.39%;--primary-lightness:44.44%',
+      lightPin: '#0d9488',
+      darkPin: '#14b8a6',
+      ...overrides,
+    }
+    return `:root{--lm-theme-light-background:${values.lightBackground};--lm-theme-light-primary:${values.lightPrimary};`
+      + `--lm-theme-dark-background:${values.darkBackground};--lm-theme-dark-primary:${values.darkPrimary};--lm-theme-dark-opencode-inner:${values.darkOpencode};`
+      + `--lm-theme-background:var(--lm-theme-light-background);--lm-theme-primary:var(--lm-theme-light-primary);`
+      + `${values.lightScale};--hx-color-primary-600:${values.lightPin}}`
+      + `.dark{--lm-theme-background:var(--lm-theme-dark-background);--lm-theme-primary:var(--lm-theme-dark-primary);`
+      + `${values.darkScale};--hx-color-primary-600:${values.darkPin}}`
+  }
+  function withStylesheet(css, name = 'main.min.0123abcd.css') {
+    const publicDir = scratch.create('theme-colors')
+    writeFiles(publicDir, { [`css/compiled/${name}`]: css })
+    return publicDir
+  }
+  const verify = (overrides, theme = THEME) => verifyThemeColors(withStylesheet(HEXTRA + tokens(overrides)), theme)
+  const FILE = 'css/compiled/main.min.0123abcd.css'
+
+  it('accepts the stylesheet that states every plain color and a primary scale around the primary color', () => {
+    expect(verify()).toEqual([])
+  })
+
+  it('accepts a color that the minifier shortened, and a color in capitals', () => {
+    const theme = {
+      light: { ...THEME.light, '--background': 'rgb(255 255 255)' },
+      dark: THEME.dark,
+    }
+    expect(verify({ lightBackground: '#fff' }, theme)).toEqual([])
+    expect(verify({ lightBackground: '#FFFFFF' }, theme)).toEqual([])
+  })
+
+  it('accepts the development build, which keeps the plain name of the stylesheet', () => {
+    expect(verifyThemeColors(withStylesheet(HEXTRA + tokens(), 'main.css'), THEME)).toEqual([])
+  })
+
+  it('reports a color that differs from the contract', () => {
+    expect(verify({ lightPrimary: '#0f766e', lightPin: '#0f766e' })).toEqual([
+      `${FILE}: --lm-theme-light-primary is ["#0f766e"], expected ["#0d9488"] from contracts/theme-default.json`,
+    ])
+    expect(verify({ darkBackground: '#000000' })).toEqual([
+      `${FILE}: --lm-theme-dark-background is ["#000000"], expected ["#1a1917"] from contracts/theme-default.json`,
+    ])
+  })
+
+  it('reports a color that the stylesheet does not state, and one that it states twice', () => {
+    const css = HEXTRA + tokens()
+    expect(verifyThemeColors(withStylesheet(css.replace('--lm-theme-dark-opencode-inner:#4b4646;', '')), THEME)).toEqual([
+      `${FILE}: --lm-theme-dark-opencode-inner is [], expected ["#4b4646"] from contracts/theme-default.json`,
+    ])
+    expect(verifyThemeColors(withStylesheet(`${css}:root{--lm-theme-light-primary:#123456}`), THEME)).toEqual([
+      `${FILE}: --lm-theme-light-primary is ["#0d9488","#123456"], expected ["#0d9488"] from contracts/theme-default.json`,
+    ])
+  })
+
+  it('does not take the variable of the active mode for the variable of one mode', () => {
+    // `--lm-theme-primary` and `--lm-theme-light-primary-foreground` both hold the name of another variable.
+    const theme = {
+      light: { ...THEME.light, '--primary-foreground': 'rgb(255 255 255)' },
+      dark: THEME.dark,
+    }
+    expect(verify({}, theme)).toEqual([
+      `${FILE}: --lm-theme-light-primary-foreground is [], expected ["#ffffff"] from contracts/theme-default.json`,
+    ])
+  })
+
+  it('reports a step 600 that is not pinned to the primary color of each mode', () => {
+    expect(verify({ darkPin: '#2dd4bf' })).toEqual([
+      `${FILE}: --hx-color-primary-600 is pinned to ["#0d9488","#2dd4bf"], expected ["#0d9488","#14b8a6"]`,
+    ])
+    expect(verifyThemeColors(withStylesheet((HEXTRA + tokens()).replace(';--hx-color-primary-600:#14b8a6', '')), THEME)).toEqual([
+      `${FILE}: --hx-color-primary-600 is pinned to ["#0d9488"], expected ["#0d9488","#14b8a6"]`,
+    ])
+  })
+
+  it('reports scale inputs that do not give the primary color at step 600', () => {
+    // The values that the site stated by hand before it read the contract.
+    expect(verify({ lightScale: '--primary-hue:174deg;--primary-saturation:76%;--primary-lightness:38%' })).toEqual([
+      `${FILE}: the light primary scale gives rgb(21 153 140) at step 600, expected #0d9488`,
+    ])
+    expect(verify({ darkScale: '--primary-hue:172deg;--primary-saturation:68%;--primary-lightness:52%' })).toEqual([
+      `${FILE}: the dark primary scale gives rgb(38 200 179) at step 600, expected #14b8a6`,
+    ])
+  })
+
+  it('tolerates the rounding of the scale inputs by one unit of a channel', () => {
+    expect(verify({ lightScale: '--primary-hue:174.7deg;--primary-saturation:83.9%;--primary-lightness:35.1%' })).toEqual([])
+  })
+
+  it('reports scale inputs that are no numbers', () => {
+    expect(verify({ darkScale: '--primary-hue:var(--x);--primary-saturation:80.39%;--primary-lightness:44.44%' })).toEqual([
+      `${FILE}: the dark inputs of the primary scale are not numbers`,
+    ])
+  })
+
+  it('reports a palette without a plain primary color', () => {
+    const theme = {
+      light: { '--background': 'rgb(255 254 252)', '--primary': 'var(--other)' },
+      dark: THEME.dark,
+    }
+    expect(verify({}, theme)).toContain(`${FILE}: the light palette of contracts/theme-default.json has no plain --primary color`)
+  })
+
+  it('reports a build without exactly one main stylesheet', () => {
+    expect(verifyThemeColors(scratch.create('theme-colors-empty'), THEME)).toEqual([
+      'css/compiled: found 0 main stylesheets, expected 1',
+    ])
+    const publicDir = withStylesheet(HEXTRA + tokens())
+    writeFiles(publicDir, { 'css/compiled/main.min.ffff0000.css': HEXTRA + tokens() })
+    expect(verifyThemeColors(publicDir, THEME)).toEqual([
+      'css/compiled: found 2 main stylesheets, expected 1',
+    ])
+  })
+
+  it('accepts the real contract shape: every plain color of both palettes', () => {
+    const theme = JSON.parse(readFileSync(resolve(import.meta.dirname, '../contracts/theme-default.json'), 'utf8'))
+    const light = themeColors(theme.light)
+    const dark = themeColors(theme.dark)
+    // The contract must keep a plain primary color, or the site has no accent.
+    expect(light.primary).toMatch(/^#[0-9a-f]{6}$/)
+    expect(dark.primary).toMatch(/^#[0-9a-f]{6}$/)
+    expect(Object.keys(light).length).toBeGreaterThan(20)
+    expect(Object.keys(dark).length).toBeGreaterThan(20)
+  })
+})

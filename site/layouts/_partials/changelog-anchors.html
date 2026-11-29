@@ -1,0 +1,19 @@
+{{- /*
+  Returns the anchor of each milestone of data/changelog.yaml, in the order of
+  the file: `release-<date>`, and `release-<date>-<n>` for the n-th milestone
+  of one date. The changelog list gives each milestone its anchor, and the
+  changelog strip links to it, so the two read one rule.
+
+  The partial ignores its context, so partialCached keeps one copy for its
+  name, whatever the context of the call.
+*/ -}}
+{{- $anchors := slice -}}
+{{- $seenDates := dict -}}
+{{- with index hugo.Data "changelog" -}}
+  {{- range .entries -}}
+    {{- $seen := add (index $seenDates .date | default 0) 1 -}}
+    {{- $seenDates = merge $seenDates (dict .date $seen) -}}
+    {{- $anchors = $anchors | append (cond (eq $seen 1) (printf "release-%s" .date) (printf "release-%s-%d" .date $seen)) -}}
+  {{- end -}}
+{{- end -}}
+{{- return $anchors -}}

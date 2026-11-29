@@ -1,0 +1,564 @@
+/**
+ * The page helpers of the site media generator (generate-site-media.ts): the shared constants, the
+ * waits, the clip geometry, the composer and terminal actions, and the routes that the pages of the
+ * generator install.
+ */
+
+import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { BrowserContext, Locator, Page } from '@playwright/test'
+import type { TabPresentationSchema } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
+import type { getTestChannel } from '../tests/e2e/helpers/api'
+import { execFile } from 'node:child_process'
+import { randomUUID } from 'node:crypto'
+import { dirname, join, resolve } from 'node:path'
+import process from 'node:process'
+import { fileURLToPath } from 'node:url'
+import { promisify } from 'node:util'
+import { TabInsertion } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
+import { WorkerPrivateService } from '../src/generated/proto/leapmux/v1/worker_private_pb'
+import { composerEditor } from '../tests/e2e/helpers/ui'
+import { waitForSyntaxColors } from './syntaxColorWait'
+
+export const execFileAsync = promisify(execFile)
+const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
+export const ROOT = resolve(SCRIPT_DIR, '../..')
+export const OUT_DIR = resolve(ROOT, 'site/static/images/docs')
+export const VIDEOS_OUT_DIR = resolve(ROOT, 'site/static/videos/docs')
+
+export const VIEWPORT = { width: 1440, height: 900 }
+/**
+ * The CSS viewport of every clip. The recorder captures it at a scale factor of 2, and the site
+ * gives an element the small clip only when the element shows at most this many pixels
+ * (site/assets/js/lib/clip-source.mjs).
+ */
+export const CLIP_VIEWPORT = { width: 1280, height: 800 } as const
+export const MOD_KEY = process.platform === 'darwin'
+  ? 'Meta'
+  : 'Control'
+
+export interface ClipRect {
+  x: number
+  y: number
+  width: number
+  height: number
+}
+
+export async function waitFor<T>(
+  description: string,
+  check: () => Promise<T | null | undefined | false>,
+  timeoutMs = 30_000,
+  intervalMs = 150,
+): Promise<T> {
+  const deadline = Date.now() + timeoutMs
+  let lastError: unknown
+  while (Date.now() < deadline) {
+    try {
+      const value = await check()
+      if (value)
+        return value
+    }
+    catch (error) {
+      lastError = error
+    }
+    await new Promise(resolveDelay => setTimeout(resolveDelay, intervalMs))
+  }
+  const suffix = lastError instanceof Error
+    ? ` (${lastError.message})`
+    : ''
+  throw new Error(`Timed out waiting for ${description}${suffix}`)
+}
+
+export function clampClip(rect: ClipRect, viewport = VIEWPORT): ClipRect {
+  const x = Math.max(0, Math.round(rect.x))
+  const y = Math.max(0, Math.round(rect.y))
+  const right = Math.min(viewport.width, Math.round(rect.x + rect.width))
+  const bottom = Math.min(viewport.height, Math.round(rect.y + rect.height))
+  return {
+    x,
+    y,
+    width: Math.max(1, right - x),
+    height: Math.max(1, bottom - y),
+  }
+}
+
+export async function requireBox(locator: Locator, label: string): Promise<ClipRect> {
+  const box = await locator.boundingBox()
+  if (!box || box.width <= 0 || box.height <= 0)
+    throw new Error(`Could not measure bounding box for ${label}`)
+  return box
+}
+
+export function unionRects(a: ClipRect, b: ClipRect): ClipRect {
+  const x = Math.min(a.x, b.x)
+  const y = Math.min(a.y, b.y)
+  const right = Math.max(a.x + a.width, b.x + b.width)
+  const bottom = Math.max(a.y + a.height, b.y + b.height)
+  return {
+    x,
+    y,
+    width: right - x,
+    height: bottom - y,
+  }
+}
+
+export function padClip(rect: ClipRect, padX: number, padY = padX): ClipRect {
+  return clampClip({
+    x: rect.x - padX,
+    y: rect.y - padY,
+    width: rect.width + padX * 2,
+    height: rect.height + padY * 2,
+  })
+}
+
+/** Wait for the syntax colors before a capture, and report a capture that cannot wait longer. */
+export async function settleSyntaxColors(page: Page, capture: string): Promise<void> {
+  if (!await waitForSyntaxColors(page))
+    console.warn(`  ${capture}: the syntax colors still changed after about 15 s, so the capture can show plain code`)
+}
+
+/** Wait for the syntax colors of a code view that the capture is about, and fail without them. */
+export async function requireSyntaxColors(page: Page, capture: string): Promise<void> {
+  if (!await waitForSyntaxColors(page, { expectCode: true }))
+    throw new Error(`${capture}: the code view has no settled syntax colors after about 15 s`)
+}
+
+export async function waitForTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
+  await page.emulateMedia({ colorScheme: theme })
+  await waitFor(`html[data-theme="${theme}"]`, async () => {
+    return (await page.locator('html').getAttribute('data-theme')) === theme
+  }, 10_000)
+  await page.waitForTimeout(450)
+  await page.evaluate(() => document.fonts.ready)
+}
+
+export async function snap(
+  page: Page,
+  name: string,
+  theme: 'light' | 'dark',
+  clip: ClipRect,
+  recorded: Record<string, ClipRect>,
+): Promise<void> {
+  const outPath = join(OUT_DIR, `${name}-${theme}.png`)
+  await settleSyntaxColors(page, `${name}-${theme}`)
+  await page.screenshot({ path: outPath, clip, animations: 'disabled' })
+  if (theme === 'light')
+    recorded[name] = clip
+  console.log(`  wrote ${name}-${theme}.png (${clip.width}x${clip.height} @2x)`)
+}
+
+export async function typeComposerAndSend(page: Page, text: string): Promise<void> {
+  const editor = composer(page)
+  await editor.waitFor({ state: 'visible', timeout: 20_000 })
+  await editor.locator(':scope > :first-child').click()
+  await page.keyboard.insertText(text)
+  await page.keyboard.press(`${MOD_KEY}+Enter`)
+  await waitFor('composer cleared after send', async () => {
+    const remaining = await editor.textContent().catch(() => '')
+    return (remaining ?? '').trim() === ''
+  }, 15_000)
+}
+
+export async function waitForControlAllowButton(page: Page, timeoutMs = 30_000): Promise<Locator> {
+  const banner = page.locator('[data-testid="control-banner"]:visible').first()
+  await banner.waitFor({ state: 'visible', timeout: timeoutMs })
+  const allowBtn = page.getByTestId('control-allow-btn').filter({ visible: true }).first()
+  await allowBtn.waitFor({ state: 'visible', timeout: timeoutMs })
+  return allowBtn
+}
+
+export async function getActiveTerminalText(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const win = window as unknown as { __getActiveTerminalText?: () => string }
+    if (typeof win.__getActiveTerminalText === 'function')
+      return win.__getActiveTerminalText()
+    return document.querySelector('[data-terminal-id][data-active="true"] .xterm-rows')?.textContent ?? ''
+  })
+}
+
+export async function sendTerminalLine(page: Page, container: Locator, command: string): Promise<void> {
+  const activePane = container.locator('[data-terminal-id][data-active="true"]').first()
+  const target = (await activePane.count()) > 0
+    ? activePane
+    : container
+  const xterm = target.locator('.xterm').first()
+  await xterm.click({
+    position: { x: 40, y: 40 },
+  })
+  const textarea = target.locator('.xterm-helper-textarea').first()
+  await textarea.focus()
+  await page.keyboard.type(command, { delay: 10 })
+  await page.keyboard.press('Enter')
+}
+
+export async function waitForLayoutSaved(page: Page): Promise<void> {
+  await page.evaluate(() => new Promise<void>((resolveSaved) => {
+    const timer = setTimeout(() => {
+      window.removeEventListener('leapmux:layout-saved', onSaved)
+      resolveSaved()
+    }, 3000)
+    function onSaved() {
+      clearTimeout(timer)
+      window.removeEventListener('leapmux:layout-saved', onSaved)
+      resolveSaved()
+    }
+    window.addEventListener('leapmux:layout-saved', onSaved)
+  }))
+}
+
+export async function centerCanvasClip(page: Page): Promise<ClipRect> {
+  const resizeHandles = page.locator('[data-testid="resize-handle"]')
+  const leftHandle = await requireBox(resizeHandles.nth(0), 'left resize handle')
+  const rightHandle = await requireBox(resizeHandles.nth(1), 'right resize handle')
+  return clampClip({
+    x: leftHandle.x - 24,
+    y: 0,
+    width: (rightHandle.x + rightHandle.width + 24) - (leftHandle.x - 24),
+    height: VIEWPORT.height,
+  })
+}
+
+export async function dragPointer(
+  page: Page,
+  fromX: number,
+  fromY: number,
+  toX: number,
+  toY: number,
+): Promise<void> {
+  await page.mouse.move(fromX, fromY)
+  await page.mouse.down()
+  await page.mouse.move(toX, toY, { steps: 10 })
+  await page.mouse.up()
+}
+
+export function futureLocalDateTime(): string {
+  const target = new Date(Date.now() + 24 * 60 * 60 * 1000)
+  const pad = (n: number) => String(n).padStart(2, '0')
+  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T09:00`
+}
+
+/**
+ * Replace the title that a dialog suggests. The app picks that title at random from the names of
+ * contracts/tab-names.json, so a screenshot of the dialog would differ in each run.
+ */
+export async function fillSuggestedTitle(dialog: Locator, title: string): Promise<void> {
+  const input = dialog.getByTestId('title-input')
+  await input.waitFor({ state: 'visible', timeout: 10_000 })
+  await input.fill(title)
+}
+
+export async function resetLeftSidebarScroll(page: Page): Promise<void> {
+  await page.evaluate(() => {
+    for (const el of document.querySelectorAll('*')) {
+      if (el.scrollLeft > 0)
+        el.scrollLeft = 0
+    }
+  })
+}
+
+/**
+ * Open the Quake terminal of the focused tile, and give it the prompt and the output of the demo.
+ *
+ * A new shell shows the prompt of the developer who runs the generator, with the user name and
+ * the host name of that machine. Every picture that shows the Quake terminal therefore calls this
+ * function first. The shell keeps its state, so a later open shows the same prompt.
+ */
+export async function openQuakeTerminalForDemo(page: Page): Promise<Locator> {
+  const quakePanel = page.locator('[data-testid="quake-panel"][data-quake-open="true"]').first()
+  // The shortcut does nothing until the page knows the Worker and the directory of the focused
+  // tab, which a page that just loaded learns a moment later. It is a toggle, so press it again
+  // only while the panel is closed.
+  await waitFor('quake panel open', async () => {
+    if (await quakePanel.isVisible().catch(() => false))
+      return true
+    await page.keyboard.press('Control+Backquote')
+    return quakePanel.waitFor({ state: 'visible', timeout: 2_500 }).then(() => true, () => false)
+  }, 30_000, 250)
+  await quakePanel.locator('.xterm').waitFor({ state: 'visible', timeout: 20_000 })
+  await waitFor('quake terminal startup overlay gone', async () => {
+    return (await quakePanel.locator('[data-testid="terminal-startup-overlay"]').count()) === 0
+  }, 20_000)
+
+  await waitFor('quake shell ready', async () => {
+    await sendTerminalLine(page, quakePanel, 'echo LM_QUAKE_READY')
+    const txt = await quakePanel.locator('.xterm-rows').textContent().catch(() => '')
+    return Boolean(txt && txt.includes('LM_QUAKE_READY'))
+  }, 20_000, 400)
+
+  const quakeScript = [
+    `export PS1=$'\\e[36mpayments-api\\e[0m \\e[35m(quake)\\e[0m \\e[32m❯\\e[0m '`,
+    'clear',
+    `printf '\\e[36mpayments-api\\e[0m \\e[35m(quake)\\e[0m \\e[32m❯\\e[0m git diff --stat\\n'`,
+    'git diff --stat',
+  ].join(' && ')
+  await sendTerminalLine(page, quakePanel, quakeScript)
+  await waitFor('git diff --stat rendered in quake panel', async () => {
+    const txt = await quakePanel.locator('.xterm-rows').textContent().catch(() => '')
+    return Boolean(txt && txt.includes('backoff.go') && txt.includes('webhook.go'))
+  }, 20_000, 300)
+  return quakePanel
+}
+
+export async function closeQuakeTerminal(page: Page): Promise<void> {
+  await page.keyboard.press('Control+Backquote')
+  await waitFor('quake panel closed', async () => {
+    const open = await page.locator('[data-testid="quake-panel"]').first().getAttribute('data-quake-open').catch(() => 'false')
+    return open !== 'true'
+  }, 10_000)
+  await page.waitForTimeout(300)
+}
+
+export async function prepareActiveInputQueue(page: Page): Promise<Locator> {
+  await waitForTheme(page, 'light')
+
+  // Close Tile 2 (zsh) and Tile 1 (backoff.go) so the agent pane returns to
+  // full 992px center width for clean, unwrapped input-queue and question cards.
+  while ((await page.locator('[data-testid="tile"]').count()) > 1) {
+    const lastTile = page.locator('[data-testid="tile"]').last()
+    const tabClose = lastTile.locator('[data-testid="tab-close"]').first()
+    if (await tabClose.isVisible().catch(() => false)) {
+      await tabClose.click()
+      await page.waitForTimeout(250)
+    }
+    const tileClose = lastTile.locator('[data-testid="close-tile"]').first()
+    if (await tileClose.isVisible().catch(() => false)) {
+      await tileClose.click()
+      const closeAll = page.getByRole('button', { name: 'Close all tabs', exact: true })
+      if (await closeAll.waitFor({ state: 'visible', timeout: 1_500 }).then(() => true, () => false))
+        await closeAll.click()
+    }
+    await page.waitForTimeout(250)
+  }
+
+  // Ensure the primary Claude Code tab is focused after collapsing split tiles.
+  const claudeTabAfterCollapse = page.locator('[data-testid="tab"]').filter({ hasText: 'Retry jitter' }).first()
+  await claudeTabAfterCollapse.click()
+
+  // Trigger a held active turn so the agent stays genuinely working while we
+  // stack immediate + scheduled items in the input queue.
+  await typeComposerAndSend(
+    page,
+    'Run the retry stress benchmark across 16 goroutines and report any allocations.',
+  )
+  await waitFor('agent working indicator visible', async () => {
+    const pauseBtn = page.locator('[data-testid="queue-pause-button"]:visible').first()
+    return pauseBtn.isVisible().catch(() => false)
+  }, 15_000)
+
+  // Queue two immediate follow-up messages while the turn is running.
+  await typeComposerAndSend(
+    page,
+    'Use a deterministic PRNG seed in the unit tests so CI never flakes.',
+  )
+  await typeComposerAndSend(
+    page,
+    'Document the full-jitter backoff formula and maxBackoff cap in README.md.',
+  )
+
+  const queueRoot = page.locator('[data-testid="agent-input-queue"]:visible').first()
+  await queueRoot.waitFor({ state: 'visible', timeout: 15_000 })
+  await waitFor('two immediate items queued with Steer action', async () => {
+    const text = await queueRoot.textContent()
+    return Boolean(text && text.includes('PRNG seed') && text.includes('README.md') && text.includes('Steer'))
+  }, 15_000)
+  return claudeTabAfterCollapse
+}
+
+export function parseSessionCookie(token: string): { name: string, value: string } {
+  const [name, ...rest] = token.split('=')
+  if (!name)
+    throw new Error(`Invalid session cookie: ${token}`)
+  return {
+    name,
+    value: rest.join('='),
+  }
+}
+
+/**
+ * The status text of a busy agent, for every screenshot and every clip.
+ *
+ * The app picks a playful verb at random from a large set, such as "Printing from MapQuest".
+ * A first-time visitor of the site cannot know that such a text means "busy", and a random text
+ * makes two generator runs differ. The style replaces the verb in the pictures only. The verb is
+ * part of the bundle (`import.meta.glob` in src/components/chat/spinnerVerbs.ts), so no request
+ * exists that a route can answer with another set.
+ */
+const PLAIN_BUSY_TEXT = 'Working'
+const PLAIN_BUSY_TEXT_STYLE = `
+  [data-testid="thinking-verb"] > * { display: none !important; }
+  [data-testid="thinking-verb"]::after { content: "${PLAIN_BUSY_TEXT}"; }
+`
+
+/** Show the plain busy text on every page of a browser context, from the first paint on. */
+export async function usePlainBusyText(context: BrowserContext): Promise<void> {
+  await context.addInitScript((css) => {
+    const install = () => {
+      const style = document.createElement('style')
+      style.textContent = css
+      document.head.appendChild(style)
+    }
+    if (document.head)
+      install()
+    else
+      document.addEventListener('DOMContentLoaded', install, { once: true })
+  }, PLAIN_BUSY_TEXT_STYLE)
+}
+
+/**
+ * The composer. The app has one composer, and it belongs to the agent tab that has the focus, so
+ * a prompt for another agent needs a click on the tab of that agent first.
+ */
+export function composer(page: Page): Locator {
+  return composerEditor(page).and(page.locator('[contenteditable="true"]')).first()
+}
+
+/** The tab that a tile shows. A click on it gives the focus to its agent. */
+export function activeTab(tile: Locator): Locator {
+  return tile.locator('[data-testid="tab"][aria-selected="true"]:visible').first()
+}
+
+/** Send a prompt to the agent that one tile shows, with no visible typing. */
+export async function sendToTile(page: Page, tile: Locator, text: string): Promise<void> {
+  await activeTab(tile).click()
+  await typeComposerAndSend(page, text)
+}
+
+/**
+ * Whether a tile shows a text and its agent no longer works. The busy indicator of a pane stays
+ * for some seconds after the pane states that the turn ended, so the text alone does not prove
+ * that the pane is at rest.
+ */
+export async function tileAnswered(tile: Locator, text: string): Promise<boolean> {
+  const content = await tile.textContent()
+  if (!content || !content.includes(text))
+    return false
+  // `:visible` skips the hidden copy of a row that the chat view keeps for its measurement.
+  return (await tile.locator('[data-testid="thinking-indicator"]:visible').count()) === 0
+}
+
+/** Wait until a tile shows a text and its agent no longer works (see `tileAnswered`). */
+export async function waitForTileAnswer(tile: Locator, text: string, timeoutMs = 60_000): Promise<void> {
+  await waitFor(`tile shows ${JSON.stringify(text)} and its agent is idle`, () => tileAnswered(tile, text), timeoutMs)
+}
+
+/**
+ * Register a file tab in one tile, shown as `presentation` states. A tile that a split created is
+ * empty, and a clip must not leave an empty tile on screen.
+ *
+ * Every attempt sends the same tab ID. The Worker creates a tab once for each ID, so an attempt
+ * that repeats a registration whose reply was lost adds no second tab.
+ */
+export async function openFileTabInTile(
+  channel: Awaited<ReturnType<typeof getTestChannel>>,
+  workerId: string,
+  workspaceId: string,
+  tileId: string,
+  workingDir: string,
+  filePath: string,
+  presentation?: MessageInitShape<typeof TabPresentationSchema>,
+): Promise<void> {
+  const tabId = randomUUID()
+  await waitFor(`file tab ${filePath} registered`, async () => {
+    await channel.callWorker(
+      workerId,
+      WorkerPrivateService.method.registerTabPayload,
+      {
+        payload: {
+          workingDir,
+          kind: {
+            case: 'file',
+            value: { filePath },
+          },
+        },
+        creation: {
+          tabId,
+          placement: {
+            workspaceId,
+            destination: { case: 'tileId', value: tileId },
+            insertion: TabInsertion.LAST,
+          },
+          ...(presentation !== undefined
+            ? { presentation }
+            : {}),
+        },
+      },
+    )
+    return true
+  }, 10_000, 200)
+}
+
+/** The ID of a tile, which a placement by tile needs. */
+export async function requireTileId(tile: Locator, description: string): Promise<string> {
+  const tileId = await tile.getAttribute('data-tile-id')
+  if (!tileId)
+    throw new Error(`${description} has no data-tile-id attribute`)
+  return tileId
+}
+
+/**
+ * Send `prompt` to the agent of the active tab, and wait until `tile` shows `marker` and the agent
+ * is idle. The agent may ask to run a command first, and the helper allows each such request.
+ */
+export async function runTabTurn(page: Page, tile: Locator, prompt: string, marker: string): Promise<void> {
+  await typeComposerAndSend(page, prompt)
+  const allow = page.getByTestId('control-allow-btn').filter({ visible: true }).first()
+  await waitFor(`tile shows ${JSON.stringify(marker)} and its agent is idle`, async () => {
+    if (await allow.isVisible().catch(() => false))
+      await allow.click().catch(() => {})
+    return tileAnswered(tile, marker)
+  }, 90_000, 250)
+}
+
+export async function installRegisterWorkerRoutes(page: Page): Promise<void> {
+  await page.route('**/leapmux.v1.SystemService/GetSystemInfo', async (route) => {
+    const response = await route.fetch()
+    const body = await response.json() as Record<string, unknown>
+    body.workerHubUrl = 'https://hub.example.com'
+    await route.fulfill({ response, json: body })
+  })
+  await page.route('**/leapmux.v1.WorkerManagementService/CreateRegistrationKey', async (route) => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        registrationKey: 'lmx_reg_example_7f8a2c9e4b1d',
+        expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
+      }),
+    })
+  })
+  await page.route('**/leapmux.v1.WorkerManagementService/RevokeRegistrationKey', async (route) => {
+    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
+  })
+}
+
+/**
+ * State in the Worker menu that the second Worker runs on Linux. The story of the clip is a
+ * remote devbox, and the Worker of the generator runs on the machine of the developer, which can
+ * be a Mac.
+ *
+ * The page reads the platform of a Worker through the encrypted channel, which a route cannot
+ * answer. A stored copy of that answer is no alternative: the page then opens no channel to the
+ * Worker, and the status dot of its row turns red. This function therefore replaces the platform
+ * text itself, in the menu that states the name of that Worker.
+ */
+export async function presentWorkerAsLinuxHost(page: Page, workerName: string): Promise<void> {
+  await page.addInitScript((name) => {
+    const platformText = /^[a-z0-9]+ \((?:arm64|amd64)\)$/
+    const rewrite = () => {
+      // The app renders a menu as a <menu> element, which has no menu role of its own.
+      for (const menu of document.querySelectorAll('menu')) {
+        if (!menu.textContent?.includes(name))
+          continue
+        const walker = document.createTreeWalker(menu, NodeFilter.SHOW_TEXT)
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (platformText.test(node.nodeValue ?? '') && node.nodeValue !== 'linux (amd64)')
+            node.nodeValue = 'linux (amd64)'
+        }
+      }
+    }
+    const observe = () => new MutationObserver(rewrite).observe(document.body, { childList: true, subtree: true, characterData: true })
+    if (document.body)
+      observe()
+    else
+      document.addEventListener('DOMContentLoaded', observe, { once: true })
+  }, workerName)
+}

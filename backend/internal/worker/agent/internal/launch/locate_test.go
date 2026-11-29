@@ -199,6 +199,23 @@ func TestLaunchLocatorBinariesCopiesTheNames(t *testing.T) {
 	assert.Equal(t, []string{"first", "second"}, second.candidates)
 }
 
+// TestLaunchLocatorCandidates pins that Candidates returns the probed names in
+// their order, as a copy that a caller cannot use to change the locator, and
+// nil for a locator that finds its program through a resolver.
+func TestLaunchLocatorCandidates(t *testing.T) {
+	t.Parallel()
+
+	l := Binaries("preferred", "fallback")
+	got := l.Candidates()
+	require.Equal(t, []string{"preferred", "fallback"}, got)
+	got[0] = "changed"
+	assert.Equal(t, []string{"preferred", "fallback"}, l.Candidates(), "a caller must not change what the locator probes")
+
+	resolver := func(context.Context, string, bool) (Spec, Resolution) { return Spec{}, Found }
+	assert.Nil(t, Custom(resolver).Candidates(), "a resolver states no bare names")
+	assert.Nil(t, Locator{}.Candidates(), "a zero locator states no bare names")
+}
+
 // A resolver's three states reach the availability answer unchanged.
 func TestScanAvailabilityForwardsTheResolverAnswer(t *testing.T) {
 	t.Parallel()

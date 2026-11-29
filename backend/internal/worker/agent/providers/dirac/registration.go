@@ -22,7 +22,7 @@ func fallbackDiracModes() []*leapmuxv1.AvailableOption {
 var diracStaticOptionGroups = acp.StaticSecondaryGroup(acp.ModeChannelPermissionMode, fallbackDiracModes())
 
 // diracLocator finds the Dirac CLI on the user's PATH.
-var diracLocator = launch.Binaries("dirac")
+var diracLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC]...)
 
 // Registration states everything the worker knows about Dirac before any of
 // its agents runs. Dirac discovers its live modes and config options at

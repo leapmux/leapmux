@@ -1,0 +1,33 @@
+{{- /*
+  Renders /releases/<channel>.txt: the newest release of one channel as plain
+  text, one line for each asset. static/install.sh reads this file, because a
+  shell script cannot parse the JSON manifest without another tool.
+  /releases/default.txt is the index of the default channel, and its `channel`
+  comment states that channel, or `none` while no release is known.
+
+  Format: lines that start with "#" are comments. `status: none` in a comment
+  states that the channel has no release, and the file then holds no asset
+  line. Every other line has four fields, with one space between them:
+
+      <role> <sha256> <size in bytes> <url>
+
+  The roles are those of scripts/release-assets.mjs.
+
+  Params (dict):
+    channel: "stable" or "prerelease", or "" for a default with no release
+*/ -}}
+{{- $channel := .channel -}}
+{{- $release := partial "channel-release.html" $channel -}}
+# LeapMux release index. See https://leapmux.dev/download/
+# channel: {{ $channel | default "none" }}
+{{ with $release -}}
+# status: released
+# tag: {{ .tag }}
+# version: {{ .version }}
+# published: {{ .published_at }}
+{{ range $role, $asset := .assets -}}
+{{ $role }} {{ $asset.sha256 }} {{ printf "%d" (int $asset.size) }} {{ $asset.url }}
+{{ end -}}
+{{- else -}}
+# status: none
+{{ end -}}

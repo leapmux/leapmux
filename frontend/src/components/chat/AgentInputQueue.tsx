@@ -15,7 +15,7 @@ import Trash from 'lucide-solid/icons/trash'
 import TriangleExclamationPoint from 'lucide-solid/icons/triangle-exclamation-point'
 import UserPen from 'lucide-solid/icons/user-pen'
 import Zap from 'lucide-solid/icons/zap'
-import { createMemo, createSignal, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { AgentProviderIcon } from '~/components/common/AgentProviderIcon'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { DragHandle } from '~/components/common/DragHandle'
@@ -47,6 +47,12 @@ export interface AgentInputQueueProps {
    * agent states its sender by the title of the sender's tab.
    */
   tabTitle?: TabTitleLookup
+  /**
+   * The time from which the panel shows the row of an input, on the clock of
+   * `performance.now()`, or `undefined` to show the row at once (see `revealTime`
+   * of the queue store). Without it, the panel shows every row at once.
+   */
+  revealTimeOf?: (inputId: string) => number | undefined
   onEdit: (item: QueuedAgentInput, takeover: boolean) => void
   onCancelEdit: (item: QueuedAgentInput) => void
   onDelete: (item: QueuedAgentInput) => void
@@ -188,7 +194,44 @@ const LabelledRowAction: Component<{
 )
 
 export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
-  const items = () => props.snapshot?.items ?? []
+  const allItems = () => props.snapshot?.items ?? []
+  // Each tick reads the clock again: a held-back row reaches its time with no new snapshot.
+  const [revealTick, setRevealTick] = createSignal(0)
+  /**
+   * The rows that the panel shows, and the next time at which a held-back row
+   * shows, from ONE read of the clock. A second read could fall after a reveal
+   * time that the first read had not reached, and then no timer would remain to
+   * show that row.
+   */
+  const reveal = createMemo(() => {
+    revealTick()
+    const now = performance.now()
+    const visible: QueuedAgentInput[] = []
+    let nextRevealAt = Number.POSITIVE_INFINITY
+    for (const item of allItems()) {
+      const revealAt = props.revealTimeOf?.(item.id)
+      if (revealAt === undefined || now >= revealAt)
+        visible.push(item)
+      else
+        nextRevealAt = Math.min(nextRevealAt, revealAt)
+    }
+    return { visible, nextRevealAt, now }
+  })
+  /**
+   * The rows of the panel: every input of the queue, less the row of an input that
+   * the queue store holds back (see mayHoldBackQueueRow). The panel opens on, numbers,
+   * and moves these rows. A held-back row offers no head action and shares no
+   * reorder segment, so no move of a visible row crosses it.
+   */
+  const items = createMemo(() => reveal().visible)
+  // Read the rows again when the next held-back row reaches its time.
+  createEffect(() => {
+    const { nextRevealAt, now } = reveal()
+    if (nextRevealAt === Number.POSITIVE_INFINITY)
+      return
+    const timer = setTimeout(() => setRevealTick(tick => tick + 1), nextRevealAt - now)
+    onCleanup(() => clearTimeout(timer))
+  })
   /**
    * Stable string keys, and a live lookup from a key to its item.
    *
@@ -261,10 +304,12 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
   // segment holds another row, so a lone immediate row ahead of a future item
   // no longer lifts only to snap back.
   const movableIds = createMemo(() => movableSegmentIds(items()))
-  const headIndex = createMemo(() => queueHeadIndex(items()))
+  // The head and its action come from the whole queue, as the keyboard chord
+  // reads them, so a visible row never stands in for a held-back head.
+  const headId = createMemo(() => allItems()[queueHeadIndex(allItems())]?.id)
   // The action the head row offers. The keyboard chord reads the same rule, so
   // it cannot fire an action that the row hides.
-  const headAction = createMemo(() => queueHeadAction(props.queueHeadDispatch, items()))
+  const headAction = createMemo(() => queueHeadAction(props.queueHeadDispatch, allItems()))
 
   /**
    * Whether this key's row can be dragged, resolved through the LIVE queue.
@@ -320,7 +365,7 @@ export const AgentInputQueue: Component<AgentInputQueueProps> = (props) => {
 
   const renderRow = (item: Accessor<QueuedAgentInput>, key: string, dnd: ReturnType<typeof setupRowDnd>) => {
     const index = () => indexByKey().get(key) ?? -1
-    const isHead = () => index() === headIndex()
+    const isHead = () => item().id === headId()
     const isLocked = () => isLockedInputState(item().state)
     const editedByMe = () => item().editOwnerClientId === props.clientId
     const editedByOther = () => !!item().editOwnerClientId && !editedByMe()

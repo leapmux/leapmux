@@ -13,7 +13,7 @@ import { writeMcpFormServer } from '../helpers/mcpFormServer'
 import { assertMcpServerName } from '../helpers/mcpProbeServer'
 import { newNativeWorkingDir } from '../helpers/nativeAgentOpen'
 import { withNativeStartupWorker } from '../helpers/nativeStartupWorker'
-import { resolveNativeStartupLaunch } from '../helpers/nativeStartupWrapper'
+import { resolveProviderStartupLaunch } from '../helpers/nativeStartupWrapper'
 import { openWorkspace } from '../helpers/ui'
 import { expectUnsupportedMcpInput } from '../helpers/unsupportedMcpInput'
 
@@ -43,13 +43,12 @@ export function opencodeMcpServerConfiguration(original: string, server: McpProb
 /** Run the actual OpenCode-family MCP refusal through a private Worker profile. */
 export async function exerciseOpencodeMcpInputLimit(
   context: ManagedNativeScenarioContext,
-  options: { binaryName: string, configurationVariable: string },
+  options: { configurationVariable: string },
 ): Promise<void> {
   const original = context.leapmuxServer.agentEnv?.[options.configurationVariable]
   if (!original)
     throw new Error('The native MCP limit requires its isolated inline configuration.')
-  const launch = resolveNativeStartupLaunch(context.leapmuxServer.agentEnv, {
-    binaryName: options.binaryName,
+  const launch = resolveProviderStartupLaunch(context.leapmuxServer.agentEnv, context.provider, {
     holdWhen: ['acp'],
   })
   // The agent works in the directory of its form server, which follows the rule of the provider of the context.

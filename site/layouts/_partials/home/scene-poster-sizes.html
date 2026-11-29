@@ -1,0 +1,9 @@
+{{- /*
+  Returns the `sizes` of the poster of a scene: the width of the scene stage at
+  each viewport width (assets/css/home.css). The posters and the preload of the
+  first poster (custom/head-end.html) state it, so the browser takes the
+  preloaded file for the poster.
+
+  The partial ignores its context.
+*/ -}}
+{{- return "(min-width: 1280px) 1216px, calc(100vw - 3rem)" -}}

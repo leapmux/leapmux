@@ -160,6 +160,9 @@ function fixture(platform = hostPlatform) {
     // The build also writes Nitro's server bundle inside node_modules, which install-frontend-deps must not claim.
     'build-frontend': ['frontend/.output/public/index.html', 'frontend/.output/public/app.js', 'frontend/node_modules/.nitro/vite/services/ssr/index.js'],
     'site': ['site/public/index.html'],
+    // The manifest of the newest releases. The production script reads GitHub, and the fixture
+    // writes the release that FIXTURE_RELEASE states, so that a test can publish a new one.
+    'generate-site-release-manifest': ['site/data/release.json'],
   }
   // These are producer outputs, independent of the Taskfile's expected-output patterns.
   // Desktop packaging creates only the selected platform's artifacts.
@@ -210,10 +213,11 @@ import { dirname, resolve } from 'node:path'
 const outputs = ${JSON.stringify(outputs)}
 const task = process.argv[2]
 appendFileSync('executed', task + '\\n')
+const release = task === 'generate-site-release-manifest' ? (process.env.FIXTURE_RELEASE ?? '') : ''
 for (const path of outputs[task] ?? []) {
   const output = resolve(path)
   mkdirSync(dirname(output), { recursive: true })
-  writeFileSync(output, 'generated-' + task)
+  writeFileSync(output, 'generated-' + task + release)
 }
 `)
   // Keep the helper at the same relative location as the production task.
@@ -635,21 +639,27 @@ describe('task build cache', () => {
     expect(run(dir, 'build-frontend')).toEqual([])
   })
 
+  // The site task reads the newest releases before each build. That task has no sources, so it
+  // runs each time, and the site itself stays up to date while the releases stay the same.
+  const MANIFEST = 'generate-site-release-manifest'
+  const FIRST_SITE_BUILD = [
+    MANIFEST,
+    'install-frontend-deps',
+    'validate-json',
+    'install-site-deps',
+    'site',
+  ]
+
   it('rebuilds the site after its Hugo environment changes', () => {
     const dir = fixture()
     const before = process.env.HUGO_BASEURL
     try {
       process.env.HUGO_BASEURL = 'https://first.example/'
-      expect(run(dir, 'site')).toEqual([
-        'install-frontend-deps',
-        'validate-json',
-        'install-site-deps',
-        'site',
-      ])
-      expect(run(dir, 'site')).toEqual([])
+      expect(run(dir, 'site')).toEqual(FIRST_SITE_BUILD)
+      expect(run(dir, 'site')).toEqual([MANIFEST])
       process.env.HUGO_BASEURL = 'https://second.example/'
-      expect(run(dir, 'site')).toEqual(['site'])
-      expect(run(dir, 'site')).toEqual([])
+      expect(run(dir, 'site')).toEqual([MANIFEST, 'site'])
+      expect(run(dir, 'site')).toEqual([MANIFEST])
     }
     finally {
       if (before === undefined)
@@ -661,30 +671,42 @@ describe('task build cache', () => {
 
   it('rebuilds the site and validates a changed provider matrix', () => {
     const dir = fixture()
-    expect(run(dir, 'site')).toEqual([
-      'install-frontend-deps',
-      'validate-json',
-      'install-site-deps',
-      'site',
-    ])
-    expect(run(dir, 'site')).toEqual([])
+    expect(run(dir, 'site')).toEqual(FIRST_SITE_BUILD)
+    expect(run(dir, 'site')).toEqual([MANIFEST])
     write(dir, 'frontend/tests/e2e/feature-matrix/checklist.json', '{"changed":true}')
-    expect(run(dir, 'site')).toEqual(['validate-json', 'site'])
-    expect(run(dir, 'site')).toEqual([])
+    expect(run(dir, 'site')).toEqual([MANIFEST, 'validate-json', 'site'])
+    expect(run(dir, 'site')).toEqual([MANIFEST])
   })
 
   it('rebuilds the site when the provider roster contract changes', () => {
     const dir = fixture()
-    expect(run(dir, 'site')).toEqual([
-      'install-frontend-deps',
-      'validate-json',
-      'install-site-deps',
-      'site',
-    ])
-    expect(run(dir, 'site')).toEqual([])
+    expect(run(dir, 'site')).toEqual(FIRST_SITE_BUILD)
+    expect(run(dir, 'site')).toEqual([MANIFEST])
     write(dir, 'contracts/providers.json', '{"changed":true}')
-    expect(run(dir, 'site')).toEqual(['validate-json', 'site'])
-    expect(run(dir, 'site')).toEqual([])
+    expect(run(dir, 'site')).toEqual([MANIFEST, 'validate-json', 'site'])
+    expect(run(dir, 'site')).toEqual([MANIFEST])
+  })
+
+  it('rebuilds the site when a new release changes the manifest, and not while the releases stay the same', () => {
+    const dir = fixture()
+    const before = process.env.FIXTURE_RELEASE
+    try {
+      process.env.FIXTURE_RELEASE = 'prerelease-20261129-005600'
+      expect(run(dir, 'site')).toEqual(FIRST_SITE_BUILD)
+      // The manifest task writes the same bytes again, so the site keeps its build.
+      expect(run(dir, 'site')).toEqual([MANIFEST])
+      expect(run(dir, 'site')).toEqual([MANIFEST])
+      process.env.FIXTURE_RELEASE = 'prerelease-20261130-091500'
+      // The download links of the built site would now lead to an older release.
+      expect(run(dir, 'site')).toEqual([MANIFEST, 'site'])
+      expect(run(dir, 'site')).toEqual([MANIFEST])
+    }
+    finally {
+      if (before === undefined)
+        delete process.env.FIXTURE_RELEASE
+      else
+        process.env.FIXTURE_RELEASE = before
+    }
   })
 
   it('detects content changes with an unchanged timestamp and source additions and deletions', () => {

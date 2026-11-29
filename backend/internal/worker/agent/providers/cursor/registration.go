@@ -40,7 +40,7 @@ var bypassPermissionsGroup = agent.SelectGroup(contracts.CursorOptionBypassPermi
 var cursorStaticOptionGroups = append(acp.StaticSecondaryGroup(acp.ModeChannelPermissionMode, fallbackCursorCLIModes()), bypassPermissionsGroup)
 
 // cursorLocator finds the Cursor CLI on the user's PATH.
-var cursorLocator = launch.Binaries("cursor-agent")
+var cursorLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_CURSOR]...)
 
 // Registration states everything the worker knows about Cursor before any
 // of its agents runs.

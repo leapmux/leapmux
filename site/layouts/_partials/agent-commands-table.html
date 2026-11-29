@@ -1,0 +1,16 @@
+{{- /*
+  Returns a Markdown table: each agent of the feature matrix, and the command
+  that a Worker looks for (agent-commands.html).
+
+  The table is Markdown and not HTML, because two consumers need the same
+  text: the agent-commands shortcode renders it to HTML, and
+  clean-markdown-body.html puts it into the Markdown export of a page.
+
+  The partial ignores its context.
+*/ -}}
+{{- $commands := partialCached "agent-commands.html" "commands" -}}
+{{- $lines := slice "| Agent | Command that the Worker looks for |" "| --- | --- |" -}}
+{{- range partialCached "agent-providers.html" "providers" -}}
+  {{- $lines = $lines | append (printf "| [%s](/agents/%s/) | %s |" .label .id (index $commands .id)) -}}
+{{- end -}}
+{{- return (delimit $lines "\n") -}}

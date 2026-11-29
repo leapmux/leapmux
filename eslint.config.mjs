@@ -22,14 +22,15 @@ export default antfu({
     indent: 2,
     quotes: 'single',
   },
-  // Only the scripts outside frontend/. frontend/ has its own config with the
+  // Only the scripts outside frontend/, and the tests of the site that sit beside
+  // their modules under site/assets/. frontend/ has its own config with the
   // Solid and Playwright rules these files have no use for, and it already
   // covers frontend/scripts/. The intermediate directories need a negation each,
   // because `**/*` ignores `desktop/` itself and ESLint cannot re-include a path
   // below an ignored directory.
-  ignores: ['**/*', '!scripts/**', '!.github', '!.github/renovate-config.cjs', '!desktop', '!desktop/rust', '!desktop/rust/scripts/**'],
+  ignores: ['**/*', '!scripts/**', '!.github', '!.github/renovate-config.cjs', '!desktop', '!desktop/rust', '!desktop/rust/scripts/**', '!site', '!site/assets', '!site/assets/css', '!site/assets/js', '!site/assets/js/lib', '!site/assets/**/*.test.mjs'],
 }, {
-  files: ['.github/renovate-config.cjs', 'scripts/**/*.mjs', 'desktop/rust/scripts/**/*.mjs'],
+  files: ['.github/renovate-config.cjs', 'scripts/**/*.mjs', 'desktop/rust/scripts/**/*.mjs', 'site/assets/**/*.test.mjs'],
   rules: {
     // These run under `bun scripts/...`, so stdout/stderr IS the interface.
     'no-console': 'off',

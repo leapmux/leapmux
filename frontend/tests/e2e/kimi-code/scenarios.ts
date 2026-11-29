@@ -10,7 +10,7 @@ import { newNativeWorkingDir, openNativeAgent } from '../helpers/nativeAgentOpen
 import { sendNativeAnswer } from '../helpers/nativeConversation'
 import { exerciseModelRetry } from '../helpers/nativeModelRetry'
 import { currentNativeAgent, managedNativeContext } from '../helpers/nativeScenario'
-import { resolveNativeStartupLaunch } from '../helpers/nativeStartupWrapper'
+import { resolveProviderStartupLaunch } from '../helpers/nativeStartupWrapper'
 import { exerciseShellToolExecution } from '../helpers/nativeToolExecution'
 import { messageContents, sendMessage, waitForAgentIdle } from '../helpers/ui'
 import { kimiModelContextText } from './modelContextText'
@@ -32,8 +32,7 @@ export async function nativeContext(fixtures: NativeContextFixtures): Promise<Ma
 
 /** Select the actual isolated executable and hold only its native runtime invocation. */
 export function nativeLaunch(context: ManagedNativeScenarioContext): NativeStartupLaunch {
-  return resolveNativeStartupLaunch(context.leapmuxServer.agentEnv, {
-    binaryName: 'kimi',
+  return resolveProviderStartupLaunch(context.leapmuxServer.agentEnv, context.provider, {
     holdWhen: ['web'],
     lazy: false,
   })

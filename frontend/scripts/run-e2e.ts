@@ -18,6 +18,7 @@ import { discoveryRunArgs, parseE2EOptions, serialRunArgs, shardRunArgs, shardSe
 import { assertMergedTestCoverage, assertReportIsCurrent, collectShardBlobs, LAST_RUN_REPORT_FILE, mergedJsonDestination, readDiscoveredTestCoverage, readFailedReportFiles, reportedFileDurations, shardReporterEnvironment } from './e2eReports'
 import { DURATION_HISTORY_FILE, formatShardPlan, mergeDurationHistory, planShards, readDurationHistory, testListContent, writeDurationHistory } from './e2eShardPlan'
 import { writeFileAtomically } from './e2eStateFiles'
+import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
 import { resolveTaskBin } from './resolve-task-bin'
 
 const require = createRequire(import.meta.url)
@@ -56,26 +57,17 @@ function privateRunEnvironment(env: NodeJS.ProcessEnv, runDir: string, runRoot: 
   const nonce = crypto.randomUUID()
   // Global setup verifies this nonce before it starts any fixture.
   writeFileSync(noncePath, nonce)
-  const result: NodeJS.ProcessEnv = {
+  // No private directory of the run may inherit a Git repository from above the run root, through a variable or
+  // through a parent directory.
+  return deleteRepositoryGitEnv({
     ...env,
     E2E_STATE_PATH: undefined,
     LEAPMUX_E2E_OUTPUT_FILE_DIR: undefined,
     LEAPMUX_E2E_NONCE_PATH: noncePath,
     LEAPMUX_E2E_NONCE: nonce,
     [RUN_ROOT_ENV]: runRoot,
-    // No private directory of the run may inherit a Git repository from above the run root.
     GIT_CEILING_DIRECTORIES: [runDir, env.GIT_CEILING_DIRECTORIES].filter(Boolean).join(delimiter),
-  }
-  for (const key of [
-    'GIT_DIR',
-    'GIT_WORK_TREE',
-    'GIT_COMMON_DIR',
-    'GIT_INDEX_FILE',
-    'GIT_OBJECT_DIRECTORY',
-    'GIT_ALTERNATE_OBJECT_DIRECTORIES',
-  ])
-    delete result[key]
-  return result
+  })
 }
 
 /** Keep each failure group, and remove each repeated copy of one underlying error. */

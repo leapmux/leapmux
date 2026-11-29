@@ -17,7 +17,7 @@ For how workspaces relate to Hubs, Workers, tiles, and tabs, see [Concepts & Top
 
 ## Creating a workspace
 
-{{< screenshot src="new-workspace-dialog" alt="LeapMux New workspace dialog showing Worker, Agent Provider, Title, Working Directory tree, Resume session, and Git options" caption="The New workspace dialog selects the Worker, coding-agent provider, working directory, optional session to resume, and git mode." width="996" height="792" >}}
+{{< screenshot src="new-workspace-dialog" alt="LeapMux New workspace dialog showing Worker, Agent Provider, Title, Working Directory tree, Resume session, and Git options" caption="The New workspace dialog selects the Worker, coding-agent provider, working directory, optional session to resume, and git mode." >}}
 
 Open the **New workspace** dialog in one of three ways:
 
@@ -38,7 +38,7 @@ Click **Create** to launch the first agent and switch into the new workspace. If
 
 ## Organizing workspaces in the sidebar
 
-{{< screenshot src="sidebar-workspaces" alt="LeapMux left sidebar showing workspaces, git worktree branch groups, Claude Code, Codex, and Antigravity tabs, Archived section, and connected Workers" caption="The left sidebar groups workspaces into collapsible sections and organizes each workspace's tabs by repository and git branch." width="446" height="900" >}}
+{{< screenshot src="sidebar-workspaces" alt="LeapMux left sidebar showing workspaces, git worktree branch groups, Claude Code, Codex, and Antigravity tabs, Archived section, and connected Workers" caption="The left sidebar groups workspaces into collapsible sections and organizes each workspace's tabs by repository and git branch." >}}
 
 The left sidebar organizes workspaces into collapsible **sections**. Two default sections always exist:
 
@@ -49,7 +49,7 @@ Click any section header to collapse or expand it. Collapse state persists acros
 
 ### Section header actions menu (`⋯`)
 
-{{< screenshot src="workspace-section-menu" alt="LeapMux In progress section header actions menu showing New workspace, New workspace in recent repositories, Filter workspaces, Sort by, Collapse all, Expand all, Reveal active workspace, and New section" caption="Click the ⋯ actions button on any workspace section header to create, filter, sort, collapse, or organize workspaces." width="1006" height="588" >}}
+{{< screenshot src="workspace-section-menu" alt="LeapMux In progress section header actions menu showing New workspace, New workspace in recent repositories, Filter workspaces, Sort by, Collapse all, Expand all, Reveal active workspace, and New section" caption="Click the ⋯ actions button on any workspace section header to create, filter, sort, collapse, or organize workspaces." >}}
 
 Every workspace section header — including **Archived** — has a **`⋯`** actions menu:
 
@@ -80,7 +80,7 @@ Clicking a tab inside an inactive workspace switches to that workspace and activ
 
 ## Renaming, moving, archiving, and deleting
 
-{{< screenshot src="workspace-context-menu" alt="LeapMux workspace context menu in the left sidebar showing repository paths and Rename, Archive, and Delete actions" caption="Open a workspace's context menu to rename, move between sections, archive, or delete it." width="1036" height="503" >}}
+{{< screenshot src="workspace-context-menu" alt="LeapMux workspace context menu in the left sidebar showing repository paths and Rename, Archive, and Delete actions" caption="Open a workspace's context menu to rename, move between sections, archive, or delete it." >}}
 
 Open a workspace row's **`⋯`** context menu (or right-click the row) to manage it:
 

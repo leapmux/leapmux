@@ -10,10 +10,10 @@ import (
 // mimoBinaryName is the CLI this provider launches. The Homebrew and npm
 // installations both put a Node script under this name, which runs the real
 // binary as a child. See Agent.Stop for what that means at shutdown.
-const mimoBinaryName = "mimo"
+var mimoBinaryName = contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE][0]
 
 // mimoLocator finds MiMo Code on the user's PATH.
-var mimoLocator = launch.Binaries(mimoBinaryName)
+var mimoLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_MIMO_CODE]...)
 
 // ModeLabel labels the mode axis, which holds MiMo's primary agents.
 const ModeLabel = "Mode"

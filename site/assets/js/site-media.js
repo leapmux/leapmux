@@ -1,4 +1,13 @@
-// Unified theme-aware, viewport-aware, reduced-motion-aware video & hero-showcase controller.
+// Controls every managed video clip of the site: the scenes of the home page
+// and the standalone clips of the video-clip shortcode. A clip plays only when
+// it belongs to the active theme, is on screen, and the visitor did not ask
+// for reduced motion. No markup sets `autoplay`, so this script is the one
+// place that starts a clip.
+//
+// layouts/_partials/custom/head-end.html bundles this script with js.Build,
+// which resolves the import below.
+import { chooseClipSource } from './lib/clip-source.mjs';
+
 (function () {
   if (window.__lmSiteMediaWired) return;
   window.__lmSiteMediaWired = true;
@@ -7,6 +16,8 @@
   const pauseTimers = new WeakMap();
   const inViewport = new WeakMap();
   const FADE_FALLBACK_MS = 380;
+  const SCENES = '.lm-scenes';
+  const SCENE_PANEL = '.lm-scene-panel';
 
   function isDarkTheme() {
     return document.documentElement.classList.contains('dark');
@@ -16,18 +27,54 @@
     return Boolean(mq && mq.matches);
   }
 
+  // A scene that the page does not show yet holds its poster sources in data
+  // attributes (see _partials/doc-image.html), so that the first view fetches
+  // the poster of the first scene only.
+  function hydratePosters(root) {
+    root.querySelectorAll('img[data-lm-poster-set]').forEach((img) => {
+      img.srcset = img.dataset.lmPosterSet;
+      img.src = img.dataset.lmPoster;
+      delete img.dataset.lmPosterSet;
+      delete img.dataset.lmPoster;
+    });
+  }
+
+  // Each clip has two sizes (see lib/clip-source.mjs for the choice). The
+  // `width` of the <video> is half the width of its 2x poster, which is the
+  // width of the small clip (see _partials/theme-video.html).
+  function videoSource(video) {
+    return chooseClipSource({
+      small: video.dataset.videoSrc,
+      large: video.dataset.videoSrc2x,
+      smallWidth: video.getAttribute('width'),
+      cssWidth: video.clientWidth,
+      devicePixelRatio: window.devicePixelRatio,
+    });
+  }
+
   function hydrateVideo(video) {
-    if (!video.getAttribute('poster') && video.dataset.posterSrc) {
-      video.setAttribute('poster', video.dataset.posterSrc);
-    }
     if (!video.dataset.srcLoaded && video.dataset.videoSrc) {
       video.dataset.srcLoaded = 'true';
+      // The clip covers its poster image once it shows its own frames.
+      video.addEventListener('playing', () => video.classList.add('is-visible'));
       const source = document.createElement('source');
-      source.src = video.dataset.videoSrc;
+      source.src = videoSource(video);
       source.type = 'video/mp4';
       video.appendChild(source);
       video.load();
     }
+  }
+
+  // Under reduced motion no clip starts by itself, and a browser can refuse to
+  // start one. The visitor then needs the native controls, so the clip must
+  // show: it takes the poster image as its own poster and covers that image.
+  function showControls(video) {
+    const poster = video.parentElement && video.parentElement.querySelector('.lm-clip-poster');
+    if (poster && !video.getAttribute('poster')) {
+      video.setAttribute('poster', poster.currentSrc || poster.src);
+    }
+    video.controls = true;
+    video.classList.add('is-visible');
   }
 
   function clearPauseTimer(video) {
@@ -43,30 +90,34 @@
     const reduced = isReducedMotion();
     clearPauseTimer(video);
 
-    // Expose native controls under reduced motion so users can manually play clips.
-    video.controls = reduced;
-
     if (visible && matchesTheme) {
       hydrateVideo(video);
-      if (!reduced) {
-        if (restart && video.readyState >= 1) {
-          try {
-            video.currentTime = 0;
-          } catch {
-            // Ignore seek errors before metadata is ready.
-          }
-        }
-        video.play().catch(() => {});
-      } else {
+      if (reduced) {
+        showControls(video);
         video.pause();
+        return;
       }
+      video.controls = false;
+      if (restart && video.readyState >= 1) {
+        try {
+          video.currentTime = 0;
+        } catch {
+          // Ignore seek errors before metadata is ready.
+        }
+      }
+      video.play().catch((error) => {
+        // Safari with "Never Auto-Play", Firefox with "Block Audio and Video",
+        // and iOS in Low Power Mode refuse to start a clip by itself. A pause
+        // that interrupts the start rejects with AbortError and needs nothing.
+        if (error && error.name === 'NotAllowedError') showControls(video);
+      });
       return;
     }
 
     if (!video.paused) {
-      const panel = video.closest('.lm-hero-panel');
+      const panel = video.closest(SCENE_PANEL);
       if (panel && !reduced && matchesTheme) {
-        // Keep outgoing hero tab video moving during its CSS opacity crossfade.
+        // Keep the clip of the outgoing scene moving during its CSS opacity crossfade.
         const finishPause = () => {
           clearPauseTimer(video);
           panel.removeEventListener('transitionend', onEnd);
@@ -86,14 +137,14 @@
   }
 
   function initAll() {
-    const showcases = Array.from(document.querySelectorAll('.lm-hero-showcase'));
+    const sceneRoots = Array.from(document.querySelectorAll(SCENES));
     const standaloneClips = Array.from(
       document.querySelectorAll('video.lm-managed-video[data-video-role="clip"]')
     );
 
-    const syncShowcase = (root, restartActive) => {
+    const syncScenes = (root, restartActive) => {
       const rootVisible = inViewport.get(root) !== false;
-      root.querySelectorAll('.lm-hero-panel').forEach((panel) => {
+      root.querySelectorAll(SCENE_PANEL).forEach((panel) => {
         const panelActive = panel.classList.contains('is-active');
         panel.querySelectorAll('video.lm-managed-video').forEach((video) => {
           syncVideo(video, rootVisible && panelActive, restartActive && panelActive);
@@ -102,14 +153,14 @@
     };
 
     const syncAll = () => {
-      showcases.forEach((root) => syncShowcase(root, false));
+      sceneRoots.forEach((root) => syncScenes(root, false));
       standaloneClips.forEach((video) => {
         const figure = video.closest('figure') || video;
         syncVideo(video, inViewport.get(figure) === true, false);
       });
     };
 
-    showcases.forEach((root) => {
+    sceneRoots.forEach((root) => {
       if (root.dataset.wired === 'true') return;
       root.dataset.wired = 'true';
       inViewport.set(root, true);
@@ -128,6 +179,7 @@
           const active = panel.id === targetId;
           panel.classList.toggle('is-active', active);
           if (active) {
+            hydratePosters(panel);
             panel.removeAttribute('aria-hidden');
             panel.removeAttribute('inert');
           } else {
@@ -136,7 +188,7 @@
           }
         });
         if (focusTab) nextTab.focus();
-        syncShowcase(root, true);
+        syncScenes(root, true);
       };
 
       tabs.forEach((tab, index) => {
@@ -159,8 +211,8 @@
         (entries) => {
           entries.forEach((entry) => {
             inViewport.set(entry.target, entry.isIntersecting);
-            if (entry.target.classList.contains('lm-hero-showcase')) {
-              syncShowcase(entry.target, false);
+            if (entry.target.matches(SCENES)) {
+              syncScenes(entry.target, false);
             } else {
               entry.target.querySelectorAll('video.lm-managed-video[data-video-role="clip"]').forEach((video) => {
                 syncVideo(video, entry.isIntersecting, false);
@@ -170,7 +222,7 @@
         },
         { rootMargin: '150px 0px', threshold: 0.05 }
       );
-      showcases.forEach((root) => observer.observe(root));
+      sceneRoots.forEach((root) => observer.observe(root));
       const clipFigures = new Set(standaloneClips.map((v) => v.closest('figure') || v));
       clipFigures.forEach((fig) => observer.observe(fig));
     } else {
@@ -196,6 +248,17 @@
     }
 
     syncAll();
+
+    // Fetch the posters of the other scenes once the page finished loading,
+    // so that a later switch shows its poster at once. A visitor who asks the
+    // browser to save data fetches a poster only when its scene opens
+    // (activate above): the other posters weigh about 0.45 MB at 2x.
+    const savesData = Boolean(navigator.connection && navigator.connection.saveData);
+    if (!savesData) {
+      const hydrateRest = () => sceneRoots.forEach(hydratePosters);
+      if (document.readyState === 'complete') hydrateRest();
+      else window.addEventListener('load', hydrateRest, { once: true });
+    }
   }
 
   if (document.readyState === 'loading') {

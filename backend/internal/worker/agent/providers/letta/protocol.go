@@ -10,6 +10,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
 // Letta Code's App Server WebSocket vocabulary (protocol_v2) that only the
@@ -28,7 +29,7 @@ const (
 )
 
 // lettaBinaryName is the program the provider launches.
-const lettaBinaryName = "letta"
+var lettaBinaryName = contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_LETTA][0]
 
 // lettaExecuteCommand addresses a native slash command instead of the model.
 const lettaExecuteCommand = "execute_command"

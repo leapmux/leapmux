@@ -1574,6 +1574,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
         <AgentEditorPanel
           suppressAutoFocus={isTabEditing}
           agentId={agentId()}
+          inputQueueRevealTime={inputId => agentInputQueueStore.revealTime(agentId(), inputId)}
           actionStateStore={opts.agentComposerActionStates}
           {...editorOptionalProps()}
           queueClientId={opts.clientId()}

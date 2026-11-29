@@ -31,7 +31,7 @@ leapmux admin app register "Deployment bot" \
   --visibility hub-wide
 ```
 
-{{< screenshot src="preferences-apps" alt="LeapMux Preferences Apps panel showing Connected apps and App registrations with verified badges, permission scope chips, and management actions" caption="Manage authorized apps and app registrations with live permission ceilings in Preferences → Apps and Preferences → Administration → Hub-wide Apps." width="1280" height="856" >}}
+{{< screenshot src="preferences-apps" alt="LeapMux Preferences Apps panel showing Connected apps and App registrations with verified badges, permission scope chips, and management actions" caption="Manage authorized apps and app registrations with live permission ceilings in Preferences → Apps and Preferences → Administration → Hub-wide Apps." >}}
 
 The response returns `client_id` and, for a confidential client, `client_secret` **once**. The Hub stores only a peppered digest of `client_secret` and cannot display it again.
 
@@ -74,7 +74,7 @@ Account authenticators remain outside every app grant: adding a passkey, changin
 
 ## Verifying an app
 
-{{< screenshot src="oauth-consent" alt="LeapMux OAuth consent screen for an unverified app showing the warning banner, app name, callback address, checked granted scopes, dimmed ungranted scopes, and Deny and Allow buttons" caption="Unverified registrations display an Authorize an unverified app warning and show granted scopes beside dimmed ungranted scopes." width="760" height="708" >}}
+{{< screenshot src="oauth-consent" alt="LeapMux OAuth consent screen for an unverified app showing the warning banner, app name, callback address, checked granted scopes, dimmed ungranted scopes, and Deny and Allow buttons" caption="Unverified registrations display an Authorize an unverified app warning and show granted scopes beside dimmed ungranted scopes." >}}
 
 New registrations start **unverified**, displaying *Authorize an unverified app?* on consent screens with the app's self-chosen label attributed in body text rather than the heading. Once you have reviewed an app, vouch for it:
 

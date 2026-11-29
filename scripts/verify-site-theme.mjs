@@ -1,0 +1,227 @@
+// The checks of the colors of the built site against the theme contract (contracts/theme-default.json).
+
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { withDocument } from './built-site.mjs'
+
+/** Check that the built CSS shows one provider icon per slot in both themes. */
+export function providerIconThemeErrors(html, publicDir) {
+  return withDocument(html, (document, window) => {
+    const stylesheets = document.querySelectorAll('link[rel~="stylesheet"][href^="/"]:not([href^="//"])')
+    if (stylesheets.length === 0)
+      return ['the supported-agents page has no local stylesheet']
+    for (const link of stylesheets) {
+      const style = document.createElement('style')
+      style.textContent = readFileSync(join(publicDir, link.getAttribute('href')), 'utf8')
+      link.replaceWith(style)
+    }
+
+    const iconSlots = [
+      ['logo grid', '.provider-logos > .provider-link'],
+      ['matrix header', '.feature-matrix thead .provider-link'],
+      ['feature group header', '.feature-group-logo .provider-link'],
+    ]
+    const errors = new Set()
+    for (const theme of ['light', 'dark']) {
+      document.documentElement.classList.toggle('dark', theme === 'dark')
+      for (const [label, selector] of iconSlots) {
+        const slots = document.querySelectorAll(selector)
+        if (slots.length === 0)
+          errors.add(`the ${label} contains no provider icons`)
+        for (const slot of slots) {
+          const lightIcon = slot.querySelector('img:not(.lm-theme-dark)')
+          const darkIcon = slot.querySelector('img.lm-theme-dark')
+          const expected = theme === 'dark'
+            ? darkIcon ?? lightIcon
+            : lightIcon
+          const visible = Array.from(slot.querySelectorAll('img')).filter(icon => window.getComputedStyle(icon).display !== 'none')
+          if (visible.length !== 1 || visible[0] !== expected) {
+            const provider = slot.querySelector('.provider-hover-label')?.textContent ?? slot.outerHTML
+            errors.add(`${label} icon for ${provider} must show only its ${theme} theme variant`)
+          }
+        }
+      }
+    }
+    return [...errors]
+  })
+}
+
+/** A hex color as six lowercase digits, or null for a value that is no hex color. */
+function normalizeHexColor(value) {
+  const match = /^#([0-9a-f]{3}|[0-9a-f]{6})$/i.exec(value.trim())
+  if (!match)
+    return null
+  const digits = match[1].toLowerCase()
+  return `#${digits.length === 3
+    ? [...digits].map(digit => digit + digit).join('')
+    : digits}`
+}
+
+/**
+ * The plain colors of one palette of contracts/theme-default.json, as `{ name: hex }`. The name
+ * is the token without its `--` and without a leading `lm-`, as site/assets/css/theme-tokens.css
+ * writes it. A token with an alpha part, or one that refers to another variable, has no entry.
+ */
+export function themeColors(palette) {
+  const colors = {}
+  for (const [token, value] of Object.entries(palette)) {
+    const rgb = /^rgb\((\d{1,3}) (\d{1,3}) (\d{1,3})\)$/.exec(value)
+    const hex = rgb
+      ? `#${rgb.slice(1).map(part => Number(part).toString(16).padStart(2, '0')).join('')}`
+      : normalizeHexColor(value)
+    if (hex)
+      colors[token.replace(/^--/, '').replace(/^lm-/, '')] = hex
+  }
+  return colors
+}
+
+/** The main stylesheet of the build, as `{ rel, css }`, or `{ error }` when the build holds not exactly one. */
+function mainStylesheet(publicDir) {
+  const cssDir = resolve(publicDir, 'css/compiled')
+  const names = existsSync(cssDir)
+    ? readdirSync(cssDir).filter(name => /^main\..*css$/.test(name))
+    : []
+  if (names.length !== 1)
+    return { error: `css/compiled: found ${names.length} main stylesheets, expected 1` }
+  return {
+    rel: `css/compiled/${names[0]}`,
+    css: readFileSync(resolve(cssDir, names[0]), 'utf8'),
+  }
+}
+
+/**
+ * The steps of the gray scale of the site that the app has no token for, and the two light tokens of the contract
+ * that site/assets/css/theme-tokens.css mixes each one from. The check reads no ratio: a step must lie between its
+ * two tokens, channel by channel.
+ */
+const SITE_GRAY_STEPS = {
+  200: ['faint', 'input'],
+  600: ['muted-foreground', 'foreground'],
+  700: ['muted-foreground', 'foreground'],
+  800: ['muted-foreground', 'foreground'],
+}
+
+/** The red, green, and blue parts of a `#rrggbb` color. */
+function hexChannels(hex) {
+  return [1, 3, 5].map(start => Number.parseInt(hex.slice(start, start + 2), 16))
+}
+
+/**
+ * Check the gray steps that the site mixes from the contract (SITE_GRAY_STEPS): each `--lm-site-gray-<step>` is one
+ * hex color, which Mermaid can read, between its two tokens of `theme`, and `--hx-color-gray-<step>` uses it.
+ */
+export function verifySiteGrays(publicDir, theme) {
+  const stylesheet = mainStylesheet(publicDir)
+  if (stylesheet.error)
+    return [stylesheet.error]
+  const { rel, css } = stylesheet
+  const light = themeColors(theme.light)
+  const errors = []
+  for (const [step, [from, to]] of Object.entries(SITE_GRAY_STEPS)) {
+    const property = `--lm-site-gray-${step}`
+    if (!light[from] || !light[to]) {
+      errors.push(`${rel}: the light palette of contracts/theme-default.json has no plain --${from} or --${to}, which ${property} mixes`)
+      continue
+    }
+    const values = declaredValues(css, property)
+    const value = values.length === 1
+      ? normalizeHexColor(values[0])
+      : null
+    if (!value) {
+      errors.push(`${rel}: ${property} is ${JSON.stringify(values)}, expected one hex color`)
+      continue
+    }
+    const [low, high] = [
+      hexChannels(light[from]),
+      hexChannels(light[to]),
+    ]
+    if (hexChannels(value).some((channel, index) => channel < Math.min(low[index], high[index]) || channel > Math.max(low[index], high[index])))
+      errors.push(`${rel}: ${property} is ${value}, outside --${from} ${light[from]} and --${to} ${light[to]}`)
+    if (!declaredValues(css, `--hx-color-gray-${step}`).includes(`var(${property})`))
+      errors.push(`${rel}: --hx-color-gray-${step} does not use ${property}`)
+  }
+  return errors
+}
+
+/** Every value that a stylesheet declares for one custom property, in the order of the file. */
+function declaredValues(css, property) {
+  const pattern = new RegExp(`(?:^|[{;\\s])${property.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*:\\s*([^;}]+)`, 'g')
+  return Array.from(css.matchAll(pattern), match => match[1].trim())
+}
+
+/** The red, green, and blue parts of `hsl(hue saturation lightness)`, each from 0 to 255. */
+function hslToRgb(hue, saturation, lightness) {
+  const chroma = (1 - Math.abs(2 * lightness - 1)) * saturation
+  const sector = (((hue % 360) + 360) % 360) / 60
+  const second = chroma * (1 - Math.abs((sector % 2) - 1))
+  const [red, green, blue] = [
+    [chroma, second, 0],
+    [second, chroma, 0],
+    [0, chroma, second],
+    [0, second, chroma],
+    [second, 0, chroma],
+    [chroma, 0, second],
+  ][Math.min(5, Math.floor(sector))]
+  const offset = lightness - chroma / 2
+  return [red, green, blue].map(part => Math.round((part + offset) * 255))
+}
+
+/**
+ * The lightness of step 600 of the primary scale of Hextra, as a part of the lightness input.
+ * Hextra derives the step as `calc(calc(var(--primary-lightness) / 50) * 45)`.
+ */
+const HEXTRA_PRIMARY_600_LIGHTNESS = 45 / 50
+
+/**
+ * Check that the main stylesheet of the built site states the colors of the default theme of the
+ * app, which `theme` holds (contracts/theme-default.json). site/assets/css/theme-tokens.css writes
+ * them, and every other stylesheet of the site reads them, so one wrong value here recolors the
+ * whole site. The check covers:
+ * - each plain color of both palettes, as `--lm-theme-<mode>-<name>`
+ * - step 600 of the primary scale of Hextra, which must be the primary color of each mode
+ * - the three inputs of that scale, which must give the primary color at step 600
+ */
+export function verifyThemeColors(publicDir, theme) {
+  const stylesheet = mainStylesheet(publicDir)
+  if (stylesheet.error)
+    return [stylesheet.error]
+  const { rel, css } = stylesheet
+  const errors = []
+
+  const primary = {}
+  for (const mode of ['light', 'dark']) {
+    const colors = themeColors(theme[mode])
+    primary[mode] = colors.primary
+    if (!primary[mode])
+      errors.push(`${rel}: the ${mode} palette of contracts/theme-default.json has no plain --primary color`)
+    for (const [name, expected] of Object.entries(colors)) {
+      const property = `--lm-theme-${mode}-${name}`
+      const actual = declaredValues(css, property).map(value => normalizeHexColor(value) ?? value)
+      if (actual.length !== 1 || actual[0] !== expected)
+        errors.push(`${rel}: ${property} is ${JSON.stringify(actual)}, expected [${JSON.stringify(expected)}] from contracts/theme-default.json`)
+    }
+  }
+  if (errors.length > 0)
+    return errors
+
+  // Hextra declares step 600 as a formula. The two hex values after it are the pins of the site.
+  const pins = declaredValues(css, '--hx-color-primary-600').map(normalizeHexColor).filter(Boolean)
+  const expectedPins = [primary.light, primary.dark]
+  if (JSON.stringify(pins) !== JSON.stringify(expectedPins))
+    errors.push(`${rel}: --hx-color-primary-600 is pinned to ${JSON.stringify(pins)}, expected ${JSON.stringify(expectedPins)}`)
+
+  // Each input has the two defaults of Hextra first, and then the light and the dark value of the site.
+  const inputs = ['hue', 'saturation', 'lightness'].map(input => declaredValues(css, `--primary-${input}`).slice(-2).map(Number.parseFloat))
+  for (const [index, mode] of ['light', 'dark'].entries()) {
+    const [hue, saturation, lightness] = inputs.map(values => values[index])
+    if (![hue, saturation, lightness].every(Number.isFinite)) {
+      errors.push(`${rel}: the ${mode} inputs of the primary scale are not numbers`)
+      continue
+    }
+    const expected = [1, 3, 5].map(start => Number.parseInt(primary[mode].slice(start, start + 2), 16))
+    const actual = hslToRgb(hue, saturation / 100, (lightness / 100) * HEXTRA_PRIMARY_600_LIGHTNESS)
+    if (actual.some((part, channel) => Math.abs(part - expected[channel]) > 1))
+      errors.push(`${rel}: the ${mode} primary scale gives rgb(${actual.join(' ')}) at step 600, expected ${primary[mode]}`)
+  }
+  return errors
+}

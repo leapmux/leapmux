@@ -9,7 +9,7 @@ import (
 
 // droidLocator finds the `droid` program on the user's PATH. The npm package is
 // a shim over a platform binary, so the launcher must resolve `droid` itself.
-var droidLocator = launch.Binaries(droidBinaryName)
+var droidLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_DROID]...)
 
 // PermissionModeLabel is the label of LeapMux's permission-mode axis for
 // Droid. The worker maps this choice onto the native session API's autonomy

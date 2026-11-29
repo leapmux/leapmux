@@ -7,6 +7,7 @@ import { homedir } from 'node:os'
 import { join } from 'node:path'
 import process from 'node:process'
 import { expect } from '@playwright/test'
+import { PROVIDER_EXECUTABLES } from '../../../src/generated/contracts/providers'
 import { ZCODE_EVENT, ZCODE_METHOD } from '../../../src/generated/contracts/zcode-protocol'
 import { AgentProvider, MessageCompletion } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { isObject } from '../../../src/lib/jsonPick'
@@ -44,11 +45,13 @@ async function withRecoveryWorker(server: ServerInfo, marker: string, use: (work
   const shell = createTestDirectory('zcode-recovery-shell-')
   const evidencePath = join(directory, 'evidence.jsonl')
   const environment = hubSpawnEnv(server.agentEnv)
-  const launcher = findBinary('zcode', environment)
+  // The name of the ZCode launcher that the Worker probes on its PATH (contracts/providers.json).
+  const binaryName = PROVIDER_EXECUTABLES[AgentProvider.ZCODE][0]
+  const launcher = findBinary(binaryName, environment)
   let workerEnvironment: NodeJS.ProcessEnv
   if (launcher && !process.env.LEAPMUX_ZCODE_SCRIPT) {
     writeZcodeRecoveryRelay(directory, {
-      launch: { binaryName: 'zcode', executable: launcher },
+      launch: { binaryName, executable: launcher },
       marker,
       evidencePath,
       mode,

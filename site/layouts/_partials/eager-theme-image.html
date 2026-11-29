@@ -1,0 +1,8 @@
+{{- /*
+  Raises the priority of the eager image of the active theme, inside the
+  element that precedes this script. A dual-theme figure holds one image for
+  each theme, and only one of them shows. Both stay lazy in the markup, so the
+  hidden one costs no request. This script runs while the parser is still at
+  the figure, before the browser decides what to fetch.
+*/ -}}
+<script>(function(){var f=document.currentScript&&document.currentScript.previousElementSibling;if(!f)return;var v=document.documentElement.classList.contains('dark')?'dark':'light';var img=f.querySelector('img[data-lm-eager-variant="'+v+'"]');if(img){img.loading='eager';img.fetchPriority='high';}})();</script>

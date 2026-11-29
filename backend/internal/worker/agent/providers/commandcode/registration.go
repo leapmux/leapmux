@@ -7,7 +7,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
 
-var commandcodeLocator = launch.Binaries("command-code", "commandcode", "cmdc")
+var commandcodeLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE]...)
 
 var permissionModeGroup = &leapmuxv1.AvailableOptionGroup{
 	Id: agent.OptionIDPermissionMode, Label: "Permissions", DefaultValue: contracts.CommandCodePermissionModeDefault,

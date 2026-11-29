@@ -1,0 +1,49 @@
+{{- /*
+  Returns a map from the provider ID of the feature matrix to the commands that
+  a Worker looks for, as Markdown: "`a`", "`a` or `b`", or "`a`, `b`, or `c`".
+
+  The commands are `executables` of contracts/providers.json, the list that the
+  locator of each provider probes, in its order. data/agent_command_notes.yaml
+  adds the words that follow the commands of a few agents. The contract has no
+  matrix ID, so the partial pairs the two by the display name, which
+  scripts/validate-coding-agent-matrix.mjs keeps equal.
+
+  The build fails when an agent of the matrix has no entry in the contract, or
+  when a note belongs to no agent.
+
+  The partial ignores its context, so partialCached keeps one copy for its
+  name, whatever the context of the call.
+*/ -}}
+{{- $notes := hugo.Data.agent_command_notes | default dict -}}
+{{- $commands := dict -}}
+{{- range $provider := partialCached "agent-providers.html" "providers" -}}
+  {{- $names := slice -}}
+  {{- range hugo.Data.provider_contract.providers -}}
+    {{- if eq .displayName $provider.label -}}
+      {{- $names = .executables -}}
+    {{- end -}}
+  {{- end -}}
+  {{- if not $names -}}
+    {{- errorf "agent-commands.html: contracts/providers.json states no executables for the agent %q" $provider.label -}}
+  {{- end -}}
+  {{- $quoted := slice -}}
+  {{- range $names -}}
+    {{- $quoted = $quoted | append (printf "`%s`" .) -}}
+  {{- end -}}
+  {{- $text := index $quoted 0 -}}
+  {{- if eq (len $quoted) 2 -}}
+    {{- $text = delimit $quoted " or " -}}
+  {{- else if gt (len $quoted) 2 -}}
+    {{- $text = printf "%s, or %s" (delimit (first (sub (len $quoted) 1) $quoted) ", ") (index $quoted (sub (len $quoted) 1)) -}}
+  {{- end -}}
+  {{- with index $notes $provider.id -}}
+    {{- $text = printf "%s %s" $text . -}}
+  {{- end -}}
+  {{- $commands = merge $commands (dict $provider.id $text) -}}
+{{- end -}}
+{{- range $id, $note := $notes -}}
+  {{- if not (index $commands $id) -}}
+    {{- errorf "agent-commands.html: data/agent_command_notes.yaml has the entry %q, which is no agent of the feature matrix" $id -}}
+  {{- end -}}
+{{- end -}}
+{{- return $commands -}}

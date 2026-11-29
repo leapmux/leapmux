@@ -1,0 +1,14 @@
+{{- /*
+  install-command renders one install command as a code block. The command
+  comes from _partials/install-command.html, so a page never spells a package
+  name that changes with the release channel.
+
+      {{< install-command kind="homebrew-cli" >}}
+
+  Kinds: homebrew-desktop, homebrew-cli, install-script.
+*/ -}}
+{{- $kind := .Get "kind" -}}
+{{- if not $kind -}}
+  {{- errorf "install-command shortcode: %s gives no kind" .Position -}}
+{{- end -}}
+{{- partial "install-command-block.html" $kind | .Page.RenderString (dict "display" "block") -}}

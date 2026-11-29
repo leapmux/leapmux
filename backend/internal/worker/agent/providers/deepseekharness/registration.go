@@ -10,7 +10,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
 )
 
-var nativeLocator = launch.Binaries("dsh")
+var nativeLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS]...)
 
 var nativeModes = []agent.OptionDef{
 	{Id: contracts.DeepseekHarnessModeAct, Name: "Act", Description: "Run the native agent outside plan mode.", Default: true},

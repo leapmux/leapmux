@@ -33,6 +33,10 @@
       {{- end -}}
     {{- end -}}
   {{- end -}}
+  {{- /* Resolve the check date of the comparison pages from data/compare.yaml. */ -}}
+  {{- if strings.Contains $body "compare-checked" -}}
+    {{- $body = replace $body "{{< compare-checked >}}" (partial "compare-checked.html" .) -}}
+  {{- end -}}
   {{- /* Resolve config-file shortcodes from page bundle resources (escape $ to $$ for replaceRE). */ -}}
   {{- if strings.Contains $body "config-file" -}}
     {{- range .Resources -}}
@@ -69,6 +73,30 @@
     {{- $clMd := delimit $clLines "\n" -}}
     {{- range findRE `\{\{[<%]\s*changelog-list\s*[>%]\}\}` $body -}}
       {{- $body = replace $body . $clMd -}}
+    {{- end -}}
+  {{- end -}}
+  {{- /* Expand compare-table into the Markdown table that the shortcode renders. */ -}}
+  {{- if strings.Contains $body "compare-table" -}}
+    {{- range findRESubmatch `\{\{[<%]\s*compare-table(?:\s+tool="([^"]+)")?\s*[>%]\}\}` $body -}}
+      {{- $body = replace $body (index . 0) (partial "compare-table.html" (dict "tool" (index . 1))) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- /*
+    Expand install-command into the Markdown block that the shortcode renders.
+    Each line of the block takes the indentation of the shortcode, so a block in
+    a list item stays in that item.
+  */ -}}
+  {{- if strings.Contains $body "install-command" -}}
+    {{- range findRESubmatch `(?m)^([ \t]*)\{\{[<%]\s*install-command\s+kind="([^"]+)"\s*[>%]\}\}` $body -}}
+      {{- $indent := index . 1 -}}
+      {{- $block := partial "install-command-block.html" (index . 2) -}}
+      {{- $body = replace $body (index . 0) (printf "%s%s" $indent (replace $block "\n" (printf "\n%s" $indent))) -}}
+    {{- end -}}
+  {{- end -}}
+  {{- /* Expand agent-commands into the Markdown table that the shortcode renders. */ -}}
+  {{- if strings.Contains $body "agent-commands" -}}
+    {{- range findRE `\{\{[<%]\s*agent-commands\s*[>%]\}\}` $body -}}
+      {{- $body = replace $body . (partial "agent-commands-table.html" .) -}}
     {{- end -}}
   {{- end -}}
   {{- /* Render the coding-agent feature matrix using the shared cached view model. */ -}}
@@ -193,14 +221,18 @@
     {{- if $.IsSection -}}
       {{- $body = replaceRE (printf `(?s)(?:(?:^|\n)#{2,6}[ \t]+[^\n]+\n+)?%s\s*cards(?:\s+%s)?\s*%s.*?%s\s*/cards\s*%s` $d.open $d.attr $d.close $d.open $d.close) "\n" $body -}}
     {{- end -}}
-    {{- $body = replaceRE (printf `%s\s*/?(?:cards|steps|tabs|tab|details|agent-ticker|screenshot|video-clip|cli-cast|table-filter|changelog-strip|hero-showcase)(?:\s+%s)?\s*%s` $d.open $d.attr $d.close) "" $body -}}
+    {{- $body = replaceRE (printf `%s\s*/?(?:cards|steps|tabs|tab|details|screenshot|video-clip|cli-cast|table-filter|changelog-strip|agent-cards)(?:\s+%s)?\s*%s` $d.open $d.attr $d.close) "" $body -}}
     {{- $body = replaceRE (printf `%s\s*card(?:\s+%s\s|\s+)title="([^"]+)"%s\s+link="([^"]+)"%s%s` $d.open $d.attr $d.attr $d.attr $d.close) "- [$1]($2)" $body -}}
     {{- $body = replaceRE (printf `%s\s*card(?:\s+%s\s|\s+)link="([^"]+)"%s\s+title="([^"]+)"%s%s` $d.open $d.attr $d.attr $d.attr $d.close) "- [$2]($1)" $body -}}
   {{- end -}}
 {{- end -}}
-{{- /* Protect fenced code blocks before stripping comments/raw HTML and unescaping entities. */ -}}
+{{- /*
+  Protect fenced code blocks before stripping comments/raw HTML and unescaping
+  entities. A fence may be indented, as in a list item, and the cleanup below
+  would otherwise move its lines out of that item.
+*/ -}}
 {{- $fences := slice -}}
-{{- range $idx, $fence := findRE "(?m)^```[^\\n]*\\n[\\s\\S]*?^```[ \\t]*$" $body -}}
+{{- range $idx, $fence := findRE "(?m)^[ \\t]*```[^\\n]*\\n[\\s\\S]*?^[ \\t]*```[ \\t]*$" $body -}}
   {{- $tok := printf "@@LM_CODE_FENCE_%d@@" $idx -}}
   {{- $fences = $fences | append (dict "tok" $tok "code" $fence) -}}
   {{- $body = replace $body $fence $tok -}}

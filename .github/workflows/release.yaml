@@ -190,3 +190,23 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release edit "v${{ inputs.version }}" --draft=false --repo "${GITHUB_REPOSITORY}"
+
+  homebrew-tap:
+    # Move the stable casks of the tap to the published release.
+    needs: publish-release
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/update-homebrew-tap.yaml
+    permissions:
+      contents: read
+    secrets: inherit
+
+  publish-site:
+    # Publish the site again, so that its download links and /releases/stable.txt state the
+    # published release. The job does not wait for the tap: the site states the name of a
+    # Homebrew package, and that name holds no version.
+    needs: publish-release
+    if: github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/publish-site.yaml
+    permissions:
+      contents: read
+    secrets: inherit

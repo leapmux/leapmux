@@ -29,7 +29,7 @@ From the repository root:
 
 ```bash
 task site                      # builds and verifies the site into site/public/
-task generate-site-screenshots # regenerates light/dark docs PNGs and MP4 clips
+task generate-site-media       # regenerates light/dark docs PNGs and MP4 clips
 task generate-site-cli-cast    # regenerates the live CLI asciicast v2 replay
 ```
 
@@ -39,12 +39,12 @@ task generate-site-cli-cast    # regenerates the live CLI asciicast v2 replay
 generates `site/public/config-reference.json`, builds and prunes the Pagefind
 search index, copies the locked `asciinema-player` bundle into
 `site/public/vendor/asciinema-player/`, and runs
-`scripts/verify-coding-agent-site.mjs`. The first run compiles Hugo from source
+`scripts/verify-site.mjs`. The first run compiles Hugo from source
 (cached afterward) and downloads the Hextra module, so it needs network access.
 
-`task generate-site-screenshots` builds the embedded frontend binary, boots an
+`task generate-site-media` builds the embedded frontend binary, boots an
 isolated LeapMux Hub and Worker with deterministic Git worktrees and the local
-mock model server via `frontend/scripts/generate-site-screenshots.ts`, and
+mock model server via `frontend/scripts/generate-site-media.ts`, and
 writes updated light and dark Retina PNGs under `site/static/images/docs/` and
 MP4 clips under `site/static/videos/docs/`. `task generate-site-cli-cast` runs
 real `leapmux` CLI commands against the isolated stack and writes
@@ -68,15 +68,23 @@ automatically.
 ```
 site/
 ├── go.mod              # Hugo (as a go tool) + Hextra (as a Hugo module)
-├── hugo.yaml           # Site configuration (baseURL, menu, theme params)
+├── hugo.yaml           # Site configuration (baseURL, menu, output formats, theme params)
 ├── content/
-│   ├── _index.md       # Home page (https://leapmux.dev/)
-│   └── docs/           # User manual (https://leapmux.dev/docs/)
-│       ├── _index.md   # Manual landing page
-│       └── <section>/  # getting-started / recipes / using / admin / reference
-│           ├── _index.md   # section index (cards)
-│           └── *.md        # chapters, ordered by `weight`
-└── static/             # Logo, favicon, agent-guide.md, and docs screenshots
+│   ├── _index.md       # Home page: front matter only (see "The home page")
+│   ├── docs/           # User manual (https://leapmux.dev/docs/)
+│   │   ├── _index.md   # Manual landing page
+│   │   └── <section>/  # getting-started / recipes / using / admin / reference
+│   │       ├── _index.md   # section index (cards)
+│   │       └── *.md        # chapters, ordered by `weight`
+│   ├── agents/         # /agents/: one generated page for each coding agent
+│   ├── compare/        # /compare/: LeapMux and six other tools
+│   ├── download/       # /download/: text below the generated download cards
+│   ├── changelog/      # /changelog/
+│   └── privacy.md      # /privacy/
+├── data/               # The text and the facts that the layouts render
+├── layouts/            # The home, download, and agent layouts, partials, shortcodes
+├── assets/             # Stylesheets and scripts, one file for each concern
+└── static/             # Logo, fonts, install.sh, agent-guide.md, screenshots, clips
 ```
 
 To add or edit a chapter, drop a Markdown file in the right `content/docs/<section>/`
@@ -86,3 +94,107 @@ and a mention in the introduction's "How this manual is organized" list.
 Internal links use absolute paths, e.g. `[Configuration](/docs/admin/configuration/)`.
 If you move or rename a page, update every inbound link (the project is
 pre-release: old URLs are not kept working).
+
+## The home page
+
+`content/_index.md` holds only the title and the description. Every word of the
+page is in [`data/home.yaml`](data/home.yaml), `layouts/home.html` sets the
+order of the sections, and one partial under `layouts/_partials/home/` renders
+each section. The FAQ of the page and its `FAQPage` structured data come from
+the same list of that file.
+
+The landing page comes before the Concepts page of the manual, so its text
+never says Hub, Worker, or Frontend. `data/home.yaml` states the rule and the
+plain words to use.
+
+## Generated pages
+
+- **Agent pages.** `content/agents/_content.gotmpl` adds one page for each
+  provider of the feature matrix, and `layouts/_partials/agent-page-body.html`
+  writes its Markdown body. To change a page, change the matrix
+  (`frontend/tests/e2e/feature-matrix/checklist.json`) or the partial.
+  The commands that a Worker looks for are `executables` in
+  `contracts/providers.json`, the list that the locator of each provider
+  probes. `data/agent_command_notes.yaml` adds a few words after the commands
+  of some agents. The build fails when an agent of the matrix has no entry in
+  the contract.
+- **Comparison tables.** `data/compare.yaml` holds one summary line for each
+  tool and the mapping of its concepts. The `compare-table` shortcode renders
+  the summary on the index of `/compare/`, and the mapping of one tool on its
+  page and in the migration recipe. A statement about another product repeats
+  what its own site, documentation, and repository said on the date that the
+  file gives.
+- **Install commands.** `layouts/_partials/install-command.html` states each
+  command once. Use the `install-command` shortcode in a page, and never write
+  a Homebrew package name: it differs between a pre-release and a release.
+
+## Release data
+
+The download buttons, the download page, the `brew` commands, and
+`/releases/<channel>.txt` (the index that `static/install.sh` reads) come from
+`data/release.json`. `scripts/site-release-manifest.mjs` writes that file from
+the newest GitHub releases before each build: `task site` runs it, and the
+workflow that publishes the site runs it with `--require`. Git ignores the file.
+
+A build without a network connection still succeeds. The script then writes a
+manifest without release data, and every download link leads to the download
+page or to the release list on GitHub.
+
+The site links the files of a pre-release directly, and CI deletes a
+pre-release after three newer ones. The CI workflow and the release workflow
+therefore publish the site again after each pre-release and each release.
+
+## Images and clips
+
+A screenshot is one PNG master for each theme under `static/images/docs/`.
+`layouts/_partials/doc-image.html` derives the published WebP files from it at
+two widths, and no master reaches the published site. Use the `screenshot`
+shortcode, or the `theme-screenshot.html` partial in a layout.
+
+Every master is a 2x capture, so a screenshot or a clip shows at half the size
+of its master or its poster. No page states that size: the `screenshot` and
+`video-clip` shortcodes refuse a `width` or a `height`, because a stated size
+goes stale when the generator captures the image again.
+
+A clip is two MP4 files for each theme under `static/videos/docs/`:
+`<clip>-<theme>.mp4` at 1280x800 and `<clip>-<theme>-2x.mp4` at 2560x1600. Its
+poster image pair `<clip>-poster` is under `static/images/docs/`.
+`assets/js/lib/clip-source.mjs` gives an element the small file when the
+element shows at most as many device pixels as that file holds, and the large
+file otherwise, so the browser never enlarges a clip. No clip has the
+`autoplay` attribute: `assets/js/site-media.js` starts a clip when it scrolls
+into view. When the visitor prefers reduced motion, or the browser refuses to
+start a clip by itself, it starts nothing and shows the clip with its playback
+controls over the poster.
+
+`task generate-site-media` writes every screenshot, clip, and poster, and
+`scripts/site-media-files.test.mjs` fails for a media file that the generator
+does not write. Never add or edit one of these files by hand.
+
+Two runs give the same layout, and not the same pixels: the app shows values
+that differ in each run, such as times. A run therefore changes many files.
+Commit the whole set of that run.
+
+## Styles and scripts
+
+`assets/css/custom.css` holds the theme and the components that every page can
+use. The styles of one page or of one widget live in their own file beside it.
+`layouts/_partials/custom/head-end.html` bundles the files that a page needs,
+and it loads each widget script only where the page shows the widget.
+
+## Verification
+
+`task site` ends with `scripts/verify-site.mjs`. The script reads the built
+pages and compares them with their sources: each matrix cell, each agent page,
+each count on the landing page, each download link against
+`data/release.json`, the Markdown export of each page, and the internal
+anchors. Each concern has its own module beside it, with its own test:
+
+- `verify-site-matrix.mjs`: the feature matrix, the home page, and the agent
+  pages
+- `verify-site-pages.mjs`: every built page and Markdown companion
+- `verify-site-releases.mjs`: the download links and the release indexes
+- `verify-site-theme.mjs`: the colors against the theme contract
+- `verify-site-security.mjs`: security.txt, the CDN integrity, and the
+  immutable assets
+- `built-site.mjs`: the helpers that every module reads

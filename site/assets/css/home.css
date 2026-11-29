@@ -1,0 +1,957 @@
+/*
+  The landing page (layouts/home.html and the partials under
+  layouts/_partials/home/). layouts/_partials/custom/head-end.html loads this
+  file on the home page only.
+
+  The page has its own type scale and its own width. A docs page reads as a
+  manual, with 24 px section headings in a narrow column. The landing page must
+  read as a product page, so its headings are larger and its media is wider.
+*/
+
+.lm-home {
+  --lm-home-width: 76rem;
+  --lm-section-gap: clamp(4rem, 9vw, 7rem);
+  /* The heading color, the surface, and the border are tokens of the app. The
+     app has no token for the two softer text colors, so they come from the
+     neutral scale of the site. */
+  --lm-text-strong: var(--lm-theme-foreground);
+  --lm-text: var(--hx-color-gray-700);
+  --lm-text-muted: var(--hx-color-gray-600);
+  --lm-surface: var(--lm-theme-card);
+  --lm-border: var(--lm-theme-border);
+  width: 100%;
+  max-width: calc(var(--lm-home-width) + 3rem);
+  margin-inline: auto;
+  padding-block: clamp(2rem, 4.5vw, 3.5rem) 2rem;
+  padding-inline: max(env(safe-area-inset-left), 1.5rem) max(env(safe-area-inset-right), 1.5rem);
+  color: var(--lm-text);
+}
+
+.dark .lm-home {
+  --lm-text: var(--hx-color-gray-300);
+  --lm-text-muted: var(--hx-color-gray-400);
+}
+
+.lm-home a:not([class]) {
+  color: var(--lm-theme-primary);
+  font-weight: 500;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+/*
+  Sections.
+*/
+.lm-section {
+  margin-block: var(--lm-section-gap);
+}
+
+.lm-section-header {
+  max-width: 46rem;
+  margin: 0 auto 2.5rem;
+  text-align: center;
+}
+
+.lm-section-title {
+  margin: 0;
+  font-size: clamp(1.75rem, 3.4vw, 2.75rem);
+  font-weight: 700;
+  line-height: 1.12;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+  color: var(--lm-text-strong);
+}
+
+.lm-section-body {
+  margin: 1rem 0 0;
+  font-size: 1.0625rem;
+  line-height: 1.65;
+  text-wrap: pretty;
+  color: var(--lm-text-muted);
+}
+
+.lm-section-footer {
+  margin: 1.5rem 0 0;
+  text-align: center;
+}
+
+.lm-home .lm-eyebrow {
+  margin: 0 0 0.75rem;
+}
+
+/* A list of short points, with a teal marker. */
+.lm-point-list {
+  list-style: disc;
+  margin: 1rem 0 1.25rem;
+  padding-left: 1.25rem;
+  font-size: 0.96875rem;
+  line-height: 1.65;
+}
+
+.lm-point-list li {
+  margin-block: 0.25rem;
+}
+
+.lm-point-list li::marker {
+  color: var(--lm-theme-primary);
+}
+
+.lm-point-list--columns {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(16rem, 1fr));
+  gap: 0.25rem 2.5rem;
+  max-width: 60rem;
+  margin: 2rem auto 0;
+}
+
+.lm-home :not(pre) > code {
+  font-family: var(--hx-font-mono);
+  font-size: 0.875em;
+  padding: 0.1em 0.35em;
+  border-radius: var(--hx-radius-sm);
+  background: var(--lm-code-wash);
+}
+
+/*
+  Media of the landing page: a larger radius and a deeper shadow than a docs
+  screenshot, so that a clip stands off the page like a window.
+*/
+.lm-home .doc-screenshot {
+  margin-block: 0;
+}
+
+.lm-home .doc-screenshot-frame {
+  border-radius: 0.75rem;
+  box-shadow:
+    0 30px 60px -20px color-mix(in srgb, var(--lm-theme-light-foreground) 25%, transparent),
+    0 12px 24px -12px color-mix(in srgb, var(--lm-theme-light-foreground) 14%, transparent),
+    0 0 0 1px color-mix(in srgb, var(--lm-theme-light-foreground) 3%, transparent);
+}
+
+.dark .lm-home .doc-screenshot-frame {
+  border-color: var(--hx-color-gray-700);
+  box-shadow:
+    0 30px 70px -20px rgb(0 0 0 / 0.7),
+    0 12px 28px -12px rgb(0 0 0 / 0.5);
+}
+
+/*
+  Hero.
+*/
+.lm-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.lm-hero-status {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.625rem;
+  max-width: 100%;
+  margin-bottom: 1.25rem;
+  padding: 0.25rem 0.875rem 0.25rem 0.25rem;
+  border: 1px solid var(--lm-border);
+  border-radius: 999px;
+  background: var(--lm-surface);
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: var(--lm-text-muted);
+  text-decoration: none;
+  transition: border-color 120ms ease;
+}
+
+.lm-hero-status:hover {
+  border-color: var(--lm-theme-primary);
+}
+
+.lm-hero-status-label {
+  padding: 0.125rem 0.625rem;
+  border-radius: 999px;
+  background: var(--lm-theme-primary);
+  color: var(--lm-theme-primary-foreground);
+  font-weight: 700;
+}
+
+.lm-hero-title {
+  max-width: 18ch;
+  margin: 0;
+  font-size: clamp(2.5rem, 6.2vw, 4.5rem);
+  font-weight: 700;
+  line-height: 1.04;
+  letter-spacing: -0.03em;
+  text-wrap: balance;
+  color: var(--lm-text-strong);
+}
+
+.lm-hero-subtitle {
+  max-width: 42rem;
+  margin: 1.5rem 0 0;
+  font-size: clamp(1.0625rem, 1.5vw, 1.25rem);
+  line-height: 1.6;
+  text-wrap: pretty;
+  color: var(--lm-text-muted);
+}
+
+.lm-hero-download {
+  margin-top: 1.75rem;
+  --lm-actions-justify: center;
+}
+
+.lm-hero-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.25rem 1.25rem;
+  list-style: none;
+  margin: 1.25rem 0 0;
+  padding: 0;
+  font-size: 0.875rem;
+  color: var(--lm-text-muted);
+}
+
+/* The separators need one row. On a narrow screen the items stack with none. */
+@media (min-width: 900px) {
+  .lm-hero-meta li + li::before {
+    content: "\00b7";
+    margin-right: 1.25rem;
+    color: var(--hx-color-gray-400);
+  }
+}
+
+@media (max-width: 899.98px) {
+  .lm-hero-meta {
+    flex-direction: column;
+    align-items: center;
+  }
+}
+
+.lm-hero-proof {
+  margin: 0.875rem 0 0;
+  font-size: 0.9375rem;
+  color: var(--lm-text);
+}
+
+.lm-hero-agents {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem 1rem;
+  margin-top: 1.5rem;
+}
+
+.lm-hero-agent-list {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lm-hero-agent {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+  padding: 0.375rem 0.75rem 0.375rem 0.5rem;
+  border: 1px solid var(--lm-border);
+  border-radius: 999px;
+  background: var(--lm-surface);
+  font-size: 0.875rem;
+  font-weight: 500;
+  color: var(--lm-text-strong);
+  text-decoration: none;
+  transition: border-color 120ms ease;
+}
+
+.lm-hero-agent:hover {
+  border-color: var(--lm-theme-primary);
+}
+
+.lm-hero-agent img {
+  width: 1.25rem;
+  height: 1.25rem;
+  object-fit: contain;
+}
+
+/*
+  On a narrow screen the chips show the logo only, so that they take one row
+  and the first clip stays close to the hero. The name stays in the markup for
+  a screen reader.
+*/
+@media (max-width: 639.98px) {
+  .lm-hero-agent {
+    padding: 0.5rem;
+  }
+
+  .lm-hero-agent span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+}
+
+.lm-hero-agents-more {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--lm-theme-primary);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+/*
+  Scenes: the clips under the hero, with their selector.
+*/
+.lm-scenes {
+  margin-top: clamp(2rem, 4vw, 3rem);
+}
+
+.lm-scene-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0.375rem;
+  width: fit-content;
+  max-width: 100%;
+  margin: 0 auto 1.25rem;
+  padding: 0.25rem;
+  border: 1px solid var(--lm-border);
+  border-radius: 999px;
+  background: var(--lm-surface);
+}
+
+.lm-scene-tab {
+  appearance: none;
+  padding: 0.4375rem 1rem;
+  border: 1px solid transparent;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--lm-text-muted);
+  font-size: 0.875rem;
+  font-weight: 600;
+  line-height: 1.3;
+  cursor: pointer;
+  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+}
+
+.lm-scene-tab:hover {
+  color: var(--lm-text-strong);
+}
+
+.lm-scene-tab:focus-visible {
+  outline: 2px solid var(--lm-theme-primary);
+  outline-offset: 2px;
+}
+
+.lm-scene-tab[aria-selected="true"] {
+  background: var(--hx-color-white);
+  border-color: var(--lm-border);
+  color: var(--lm-theme-primary);
+  box-shadow: 0 1px 2px color-mix(in srgb, var(--lm-theme-light-foreground) 6%, transparent);
+}
+
+.dark .lm-scene-tab[aria-selected="true"] {
+  background: var(--hx-color-gray-800);
+  border-color: var(--hx-color-gray-700);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
+}
+
+/* Every panel shares one grid cell, so the stage keeps the height of a clip. */
+.lm-scene-stage {
+  display: grid;
+}
+
+.lm-scene-stage > .lm-scene-panel {
+  grid-area: 1 / 1;
+  min-width: 0;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 320ms ease, visibility 0s linear 320ms;
+}
+
+.lm-scene-stage > .lm-scene-panel.is-active {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  z-index: 1;
+  transition: opacity 320ms ease, visibility 0s linear 0s;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lm-scene-stage > .lm-scene-panel,
+  .lm-scene-stage > .lm-scene-panel.is-active {
+    transition: none;
+  }
+}
+
+.lm-scene-panel .doc-screenshot-caption {
+  margin-top: 1.25rem;
+  font-size: 0.9375rem;
+}
+
+/*
+  Differences: text beside one picture, on alternating sides.
+*/
+.lm-difference {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2rem;
+  align-items: center;
+  margin-top: clamp(3rem, 6vw, 5rem);
+}
+
+.lm-difference-copy,
+.lm-difference-picture {
+  min-width: 0;
+}
+
+@media (min-width: 960px) {
+  .lm-difference {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 6fr);
+    gap: 4rem;
+  }
+
+  .lm-difference--reverse .lm-difference-copy {
+    order: 2;
+  }
+
+  .lm-difference--reverse .lm-difference-picture {
+    order: 1;
+  }
+}
+
+.lm-difference-title {
+  margin: 0;
+  font-size: clamp(1.375rem, 2.2vw, 1.75rem);
+  font-weight: 700;
+  line-height: 1.2;
+  letter-spacing: -0.015em;
+  text-wrap: balance;
+  color: var(--lm-text-strong);
+}
+
+.lm-difference-body {
+  margin: 1rem 0 0;
+  font-size: 1.03125rem;
+  line-height: 1.7;
+  text-wrap: pretty;
+}
+
+/*
+  The network diagram: three nodes in a row under one band that spans them.
+  On a narrow screen the nodes stack, and the band becomes a bar on the left.
+*/
+.lm-network {
+  margin: 0;
+  padding: 1.5rem;
+  border: 1px solid var(--lm-border);
+  border-radius: 0.75rem;
+  background: var(--lm-surface);
+}
+
+.lm-network-tunnel {
+  display: flex;
+  justify-content: center;
+  margin-bottom: 1rem;
+  border-bottom: 2px dashed var(--lm-theme-primary);
+}
+
+.lm-network-tunnel-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.375rem;
+  margin-bottom: 0.5rem;
+  padding: 0.125rem 0.75rem;
+  border-radius: 999px;
+  background: var(--lm-theme-primary);
+  color: var(--lm-theme-primary-foreground);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+
+.lm-network-nodes {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 0.5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.lm-network-node {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  padding: 0.875rem 1rem;
+  border: 1px solid var(--hx-color-gray-300);
+  border-radius: var(--hx-radius-md);
+  background: var(--hx-color-white);
+  font-size: 0.875rem;
+  line-height: 1.45;
+}
+
+.dark .lm-network-node {
+  border-color: var(--hx-color-gray-700);
+  background: var(--hx-color-gray-800);
+}
+
+.lm-network-node strong {
+  font-size: 0.96875rem;
+  color: var(--lm-text-strong);
+}
+
+.lm-network-node em {
+  margin-top: 0.25rem;
+  font-size: 0.8125rem;
+  font-style: normal;
+  font-weight: 600;
+  color: var(--lm-theme-primary);
+}
+
+/* The relay is the one node that cannot read the traffic, so it looks hollow. */
+.lm-network-node--relay {
+  border-style: dashed;
+  background: transparent;
+}
+
+.dark .lm-network-node--relay {
+  background: transparent;
+}
+
+.lm-network-link {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.375rem;
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--lm-text-muted);
+}
+
+/* An arrow in both directions, or one that points from the machine to the relay. */
+/* U+FE0E asks for the text glyph. Without it a phone draws an emoji arrow. */
+.lm-network-link::before {
+  content: "\2195\FE0E";
+  font-size: 1rem;
+  color: var(--lm-theme-primary);
+}
+
+.lm-network-link--outbound::before {
+  content: "\2191\FE0E";
+}
+
+@media (min-width: 640px) {
+  .lm-network-nodes {
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: stretch;
+  }
+
+  .lm-network-link {
+    flex-direction: column;
+    min-width: 4.5rem;
+  }
+
+  .lm-network-link::before {
+    content: "\2194\FE0E";
+  }
+
+  .lm-network-link--outbound::before {
+    content: "\2190\FE0E";
+  }
+}
+
+.lm-network .doc-screenshot-caption {
+  margin-top: 1rem;
+}
+
+/*
+  The excerpt of the agent matrix.
+*/
+.lm-matrix-excerpt {
+  margin: 0;
+  border: 1px solid var(--lm-border);
+  border-radius: 0.75rem;
+  background: var(--lm-surface);
+  overflow: hidden;
+}
+
+.lm-matrix-excerpt-scroll {
+  overflow-x: auto;
+}
+
+.lm-matrix-excerpt table {
+  width: 100%;
+  min-width: 32rem;
+  border-collapse: collapse;
+  font-size: 0.875rem;
+}
+
+.lm-matrix-excerpt th,
+.lm-matrix-excerpt td {
+  padding: 0.625rem 0.5rem;
+  border-bottom: 1px solid var(--lm-border);
+  text-align: center;
+}
+
+.lm-matrix-excerpt thead th {
+  background: var(--hx-color-gray-100);
+  font-weight: 600;
+  color: var(--lm-text-strong);
+}
+
+.dark .lm-matrix-excerpt thead th {
+  background: var(--hx-color-gray-800);
+}
+
+.lm-matrix-excerpt th:first-child {
+  padding-left: 1rem;
+  text-align: left;
+  font-weight: 500;
+  color: var(--lm-text-strong);
+}
+
+/* matrix.css positions the provider label of each logo, as in the full matrix. */
+.lm-matrix-excerpt .provider-link {
+  display: inline-flex;
+}
+
+.lm-matrix-excerpt .provider-link img {
+  width: 1.5rem;
+  height: 1.5rem;
+  object-fit: contain;
+}
+
+.lm-matrix-excerpt-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.25rem 1.25rem;
+  list-style: none;
+  margin: 0;
+  padding: 0.75rem 1rem;
+  font-size: 0.8125rem;
+  color: var(--lm-text-muted);
+}
+
+/*
+  The phone section: text beside a phone frame.
+*/
+.lm-phone {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2.5rem;
+  align-items: center;
+  padding: clamp(1.5rem, 4vw, 3rem);
+  border: 1px solid var(--lm-border);
+  border-radius: 1rem;
+  background: var(--lm-surface);
+}
+
+@media (min-width: 800px) {
+  .lm-phone {
+    grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
+  }
+}
+
+.lm-phone .lm-section-title {
+  font-size: clamp(1.5rem, 2.6vw, 2.125rem);
+}
+
+.lm-phone .lm-link {
+  display: inline-block;
+  margin-top: 1.25rem;
+}
+
+.lm-phone-device {
+  display: flex;
+  justify-content: center;
+}
+
+.lm-phone-frame {
+  width: min(100%, 17.5rem);
+  padding: 0.5rem;
+  border: 1px solid var(--hx-color-gray-300);
+  border-radius: 2.25rem;
+  background: var(--hx-color-gray-900);
+  box-shadow: 0 30px 60px -24px color-mix(in srgb, var(--lm-theme-light-foreground) 45%, transparent);
+}
+
+.dark .lm-phone-frame {
+  border-color: var(--hx-color-gray-600);
+  background: #000;
+}
+
+.lm-phone-frame img {
+  width: 100%;
+  height: auto;
+  border-radius: 1.75rem;
+}
+
+/*
+  The CLI section: the replay at full width.
+*/
+.lm-cli-cast {
+  max-width: 62rem;
+  margin-inline: auto;
+}
+
+/*
+  Run modes: one card for each way to run LeapMux.
+*/
+.lm-run-mode-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.25rem;
+}
+
+@media (min-width: 900px) {
+  .lm-run-mode-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.lm-run-mode {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  padding: 1.5rem;
+  border: 1px solid var(--lm-border);
+  border-radius: 0.75rem;
+  background: var(--lm-surface);
+}
+
+.lm-run-mode-title {
+  margin: 0;
+  font-size: 1.1875rem;
+  font-weight: 700;
+  line-height: 1.3;
+  color: var(--lm-text-strong);
+}
+
+.lm-run-mode-body {
+  flex: 1;
+  margin: 0.625rem 0 0;
+  font-size: 0.9375rem;
+  line-height: 1.65;
+}
+
+.lm-run-mode .copy-prompt {
+  margin-block: 1.25rem 1rem;
+  background: var(--hx-color-white);
+}
+
+.dark .lm-run-mode .copy-prompt {
+  background: var(--hx-color-gray-950);
+}
+
+.lm-run-mode-fallback {
+  margin: 1.25rem 0 1rem;
+  font-size: 0.9375rem;
+  color: var(--lm-text-muted);
+}
+
+.lm-agent-prompt {
+  max-width: 52rem;
+  margin: 3rem auto 0;
+}
+
+.lm-agent-prompt-title {
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 700;
+  color: var(--lm-text-strong);
+}
+
+.lm-agent-prompt-body {
+  margin: 0.5rem 0 0;
+  line-height: 1.65;
+  color: var(--lm-text-muted);
+}
+
+/*
+  The comparison table.
+*/
+.lm-comparison-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--lm-border);
+  border-radius: 0.75rem;
+}
+
+.lm-comparison-table {
+  width: 100%;
+  min-width: 44rem;
+  border-collapse: collapse;
+  font-size: 0.9375rem;
+  line-height: 1.55;
+}
+
+.lm-comparison-table th,
+.lm-comparison-table td {
+  padding: 0.875rem 1rem;
+  border-bottom: 1px solid var(--lm-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.lm-comparison-table tbody tr:last-child th,
+.lm-comparison-table tbody tr:last-child td {
+  border-bottom: 0;
+}
+
+.lm-comparison-table thead th {
+  background: var(--lm-surface);
+  font-size: 0.875rem;
+  font-weight: 700;
+  color: var(--lm-text-strong);
+}
+
+.lm-comparison-table tbody th {
+  width: 11rem;
+  font-weight: 600;
+  color: var(--lm-text-strong);
+}
+
+/* The LeapMux column. */
+.lm-comparison-table th:nth-child(2),
+.lm-comparison-table td:nth-child(2) {
+  background: color-mix(in srgb, var(--lm-theme-primary) 7%, transparent);
+}
+
+.lm-comparison-badge {
+  display: block;
+  width: fit-content;
+  margin-top: 0.375rem;
+  padding: 0.0625rem 0.5rem;
+  border: 1px solid var(--hx-color-gray-400);
+  border-radius: 999px;
+  font-size: 0.6875rem;
+  font-weight: 600;
+  color: var(--lm-text-muted);
+  white-space: nowrap;
+}
+
+/*
+  The changelog strip takes the section spacing of this page.
+*/
+.lm-home-changelog .lm-changelog-strip {
+  margin-block: 0;
+}
+
+/*
+  FAQ: the heading on the left, the questions on the right.
+*/
+.lm-faq {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1.5rem;
+}
+
+@media (min-width: 900px) {
+  .lm-faq {
+    grid-template-columns: minmax(0, 17rem) minmax(0, 1fr);
+    gap: 4rem;
+  }
+
+  .lm-faq-header {
+    position: sticky;
+    top: calc(var(--hextra-navbar-height, 4rem) + 2rem);
+    align-self: start;
+  }
+}
+
+.lm-faq-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.625rem;
+}
+
+.lm-faq-item {
+  border: 1px solid var(--lm-border);
+  border-radius: var(--hx-radius-md);
+  background: var(--lm-surface);
+  transition: border-color 120ms ease;
+}
+
+.lm-faq-item[open] {
+  border-color: var(--hx-color-gray-300);
+}
+
+.dark .lm-faq-item[open] {
+  border-color: var(--hx-color-gray-700);
+}
+
+.lm-faq-item > summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 1rem 1.25rem;
+  font-size: 1rem;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--lm-text-strong);
+  cursor: pointer;
+  list-style: none;
+}
+
+.lm-faq-item > summary::-webkit-details-marker {
+  display: none;
+}
+
+.lm-faq-item > summary::after {
+  content: "+";
+  flex-shrink: 0;
+  font-size: 1.125rem;
+  font-weight: 500;
+  line-height: 1;
+  color: var(--lm-theme-primary);
+}
+
+.lm-faq-item[open] > summary::after {
+  content: "\2212";
+}
+
+.lm-faq-item > summary:focus-visible {
+  outline: 2px solid var(--lm-theme-primary);
+  outline-offset: -2px;
+  border-radius: var(--hx-radius-md);
+}
+
+.lm-faq-answer {
+  padding: 0 1.25rem 1.125rem;
+  font-size: 0.96875rem;
+  line-height: 1.7;
+}
+
+.lm-faq-answer p {
+  margin: 0;
+}
+
+.lm-faq-answer p + p {
+  margin-top: 0.75rem;
+}
+
+/*
+  The closing call to action.
+*/
+.lm-closing {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: clamp(2.5rem, 6vw, 4.5rem) 1.5rem;
+  border: 1px solid var(--lm-border);
+  border-radius: 1rem;
+  background: var(--lm-surface);
+  text-align: center;
+}
+
+.lm-closing-download {
+  margin-top: 2rem;
+  --lm-actions-justify: center;
+}

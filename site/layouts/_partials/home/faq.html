@@ -1,0 +1,20 @@
+{{- /*
+  The questions of data/home.yaml. _partials/schema.html builds the FAQPage
+  structured data from the same list.
+*/ -}}
+{{- $section := .home.faq -}}
+{{- $fill := dict "counts" .counts "page" .page -}}
+<section class="lm-section lm-faq" aria-labelledby="lm-faq-heading">
+  <header class="lm-faq-header">
+    <p class="lm-eyebrow">{{ $section.eyebrow }}</p>
+    <h2 id="lm-faq-heading" class="lm-section-title">{{ $section.title }}</h2>
+  </header>
+  <div class="lm-faq-list">
+    {{- range $section.items }}
+    <details class="lm-faq-item">
+      <summary>{{ partial "home/text.html" (merge $fill (dict "text" .question)) }}</summary>
+      <div class="lm-faq-answer">{{ partial "home/text.html" (merge $fill (dict "text" .answer "markdown" true "display" "block")) }}</div>
+    </details>
+    {{- end }}
+  </div>
+</section>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   buildConcatManifest,
+  buildEncodeArgs,
   buildVideoFilterGraph,
   buildZoompanExpressions,
   computeTargetCameraFrame,
@@ -206,5 +207,67 @@ describe('buildVideoFilterGraph', () => {
     expect(graph.totalOutputSec).toBeCloseTo(8, 5)
     expect(graph.filterComplex).not.toContain('xfade')
     expect(graph.filterComplex).toContain('scale=out_color_matrix=bt709:flags=lanczos,format=yuv420p[v]')
+  })
+})
+
+describe('buildEncodeArgs', () => {
+  const options = {
+    manifestPath: '/work/concat.txt',
+    firstFramePath: '/work/frame_00000.png',
+    fps: 30,
+    width: 2560,
+    height: 1600,
+    durationSec: 9.5,
+    loopCrossfadeSec: 1,
+    zoompan: { z: '1', x: '0', y: '0' },
+    crf: 15,
+    preset: 'veryslow',
+    outPath: '/out/clip-dark-2x.mp4',
+  }
+  const valueAfter = (args: string[], flag: string) => args[args.indexOf(flag) + 1]
+
+  it('encodes the frames at the stated size and quality, with the first frame as the loop target', () => {
+    const args = buildEncodeArgs(options)
+    expect(args.slice(0, 7)).toEqual([
+      '-y',
+      '-f',
+      'concat',
+      '-safe',
+      '0',
+      '-i',
+      '/work/concat.txt',
+    ])
+    expect(args.filter(arg => arg === '-i')).toHaveLength(2)
+    expect(args).toContain('/work/frame_00000.png')
+    expect(valueAfter(args, '-crf')).toBe('15')
+    expect(valueAfter(args, '-preset')).toBe('veryslow')
+    expect(valueAfter(args, '-t')).toBe('1.000')
+    expect(args[args.lastIndexOf('-t') + 1]).toBe('10.500')
+    expect(valueAfter(args, '-filter_complex')).toContain('s=2560x1600')
+    expect(args.at(-1)).toBe('/out/clip-dark-2x.mp4')
+    expect(args).toContain('-an')
+  })
+
+  it('gives the small clip from the same camera expressions, with only the output size changed', () => {
+    const zoompan = { z: '(2560/if(lt(on,30),2560,1280))', x: 'if(lt(on,30),0,640)', y: '0' }
+    const large = valueAfter(buildEncodeArgs({ ...options, zoompan }), '-filter_complex')!
+    const small = valueAfter(buildEncodeArgs({
+      ...options,
+      zoompan,
+      width: 1280,
+      height: 800,
+      outPath: '/out/clip-dark.mp4',
+    }), '-filter_complex')!
+    // The camera states source pixels, so the expressions do not change with the output size.
+    expect(small).toBe(large.replaceAll('2560x1600', '1280x800').replaceAll('scale=2560:1600', 'scale=1280:800'))
+    expect(small).toContain(`zoompan=z='${zoompan.z}':x='${zoompan.x}':y='0':d=1:fps=30:s=1280x800`)
+  })
+
+  it('reads no second input when the clip has no loop crossfade', () => {
+    const args = buildEncodeArgs({ ...options, loopCrossfadeSec: 0 })
+    expect(args.filter(arg => arg === '-i')).toHaveLength(1)
+    expect(args).not.toContain('/work/frame_00000.png')
+    expect(args).not.toContain('-loop')
+    expect(valueAfter(args, '-t')).toBe('9.500')
   })
 })

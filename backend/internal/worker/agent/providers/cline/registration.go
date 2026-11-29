@@ -1,6 +1,7 @@
 package cline
 
 import (
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -8,7 +9,7 @@ import (
 )
 
 // clineLocator finds the `cline` program on the user's PATH.
-var clineLocator = launch.Binaries("cline")
+var clineLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE]...)
 
 const (
 	OptionThinking = "thinking"

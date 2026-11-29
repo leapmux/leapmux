@@ -1,0 +1,18 @@
+{{- /*
+  Returns the one sentence that states what LeapMux does: `hero.headline` of
+  data/home.yaml. The hero shows it, the footer of every page shows it, and
+  page-title.html builds the <title> of the home page from it.
+
+  The footer and the title print the sentence as it is, so the build fails
+  when it holds a placeholder that only the hero fills.
+
+  The partial ignores its context.
+*/ -}}
+{{- $headline := hugo.Data.home.hero.headline -}}
+{{- if not $headline -}}
+  {{- errorf "site-tagline.html: data/home.yaml has no hero.headline" -}}
+{{- end -}}
+{{- if strings.Contains $headline "{" -}}
+  {{- errorf "site-tagline.html: hero.headline of data/home.yaml holds a placeholder, which the footer and the title cannot fill: %q" $headline -}}
+{{- end -}}
+{{- return $headline -}}

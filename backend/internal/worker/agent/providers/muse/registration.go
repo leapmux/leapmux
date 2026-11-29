@@ -41,7 +41,7 @@ func Registration() agent.Registration {
 	for _, group := range groups[1:] {
 		defaults[group.Id] = group.DefaultValue
 	}
-	return agent.Registration{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, Plugin: museProvider{}, Start: Start, Locator: launch.Binaries("muse"),
+	return agent.Registration{Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, Plugin: museProvider{}, Start: Start, Locator: launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE]...),
 		DefaultModels: []*agent.ModelInfo{agent.AccountDefaultModelEntry("Use the model that Muse selects")}, OptionGroups: groups, AdditionalOptionIDs: []string{agent.OptionIDEffort}, ManagesEffort: true, FixedPermissionModes: true,
 		PermissionDefaults: agent.PermissionDefaults{NewSession: defaults, Fallback: contracts.MuseApprovalModeOnRequest}, EnvModelKey: "LEAPMUX_MUSE_DEFAULT_MODEL", EnvEffortKey: "LEAPMUX_MUSE_DEFAULT_EFFORT"}
 }

@@ -1,0 +1,39 @@
+{{- /*
+  The ways to run LeapMux, each with one command. `command` in data/home.yaml
+  is a kind of _partials/install-command.html, the one home of each command, so
+  that the page never spells a package name or an install URL that the release
+  data or the site already holds.
+*/ -}}
+{{- $section := .home.run_modes -}}
+{{- $page := .page -}}
+<section class="lm-section lm-run-modes" aria-labelledby="lm-run-modes-heading">
+  {{- partial "home/section-header.html" (dict "page" $page "section" $section "id" "lm-run-modes-heading" "note" $section.note) }}
+  <div class="lm-run-mode-grid">
+    {{- range $item := $section.items }}
+    <article class="lm-run-mode" id="lm-run-mode-{{ $item.key }}">
+      <h3 class="lm-run-mode-title" id="lm-run-mode-{{ $item.key }}-title">{{ $item.title }}</h3>
+      <p class="lm-run-mode-body">{{ $item.body | $page.RenderString (dict "display" "inline") }}</p>
+      {{- /* The install script card holds the install command alone: the shell that runs it cannot
+             find `leapmux` until the install directory is on its PATH, and the installer prints the
+             start command that works there. */ -}}
+      {{- $command := partial "install-command.html" $item.command }}
+      {{- if $command }}
+        {{- /* Every card shows the label "Terminal", so its heading tells it apart. */ -}}
+        {{- partial "copy-prompt.html" (dict "label" "Terminal" "text" $command "button" "Copy" "for" (printf "lm-run-mode-%s-title" $item.key)) }}
+      {{- else }}
+      <p class="lm-run-mode-fallback">{{ $item.fallback }}</p>
+      {{- end }}
+      {{- with $item.link }}
+      <a class="lm-link" href="{{ .href | relURL }}">{{ .label }} &rarr;</a>
+      {{- end }}
+    </article>
+    {{- end }}
+  </div>
+  {{- with .home.prompt }}
+  <div class="lm-agent-prompt">
+    <h3 class="lm-agent-prompt-title">{{ .title }}</h3>
+    <p class="lm-agent-prompt-body">{{ .body }}</p>
+    {{- partial "copy-prompt.html" (dict "label" .label "text" .text) }}
+  </div>
+  {{- end }}
+</section>

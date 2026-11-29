@@ -1,6 +1,7 @@
 package opencode
 
 import (
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
@@ -56,7 +57,7 @@ func FamilyRegistration(spec FamilyRegistrationSpec) agent.Registration {
 var opencodeStaticOptionGroups = append(acp.StaticSecondaryGroup(acp.ModeChannelPrimaryAgent, fallbackOpenCodePrimaryAgents()), AutoApproveGroup)
 
 // opencodeLocator finds the OpenCode CLI on the user's PATH.
-var opencodeLocator = launch.Binaries("opencode")
+var opencodeLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE]...)
 
 // Registration states everything the worker knows about OpenCode before
 // any of its agents runs.

@@ -1,0 +1,45 @@
+{{- /*
+  What LeapMux does that a visitor should remember: a few statements, each with
+  one picture. `picture` in data/home.yaml selects the picture of an item.
+*/ -}}
+{{- $section := .home.differences -}}
+{{- $fill := dict "counts" .counts "page" .page -}}
+{{- $context := . -}}
+<section class="lm-section lm-differences" aria-labelledby="lm-differences-heading">
+  {{- partial "home/section-header.html" (dict "page" .page "section" $section "id" "lm-differences-heading") }}
+  {{- range $index, $item := $section.items }}
+  <article class="lm-difference{{ if modBool $index 2 | not }} lm-difference--reverse{{ end }}" id="lm-difference-{{ $item.key }}">
+    <div class="lm-difference-copy">
+      <h3 class="lm-difference-title">{{ partial "home/text.html" (merge $fill (dict "text" $item.title)) }}</h3>
+      <p class="lm-difference-body">{{ partial "home/text.html" (merge $fill (dict "text" $item.body "markdown" true)) }}</p>
+      <ul class="lm-point-list">
+        {{- range $item.points }}
+        <li>{{ partial "home/text.html" (merge $fill (dict "text" . "markdown" true)) }}</li>
+        {{- end }}
+      </ul>
+      {{- with $item.link }}
+      <a class="lm-link" href="{{ .href | relURL }}">{{ partial "home/text.html" (merge $fill (dict "text" .label)) }} &rarr;</a>
+      {{- end }}
+    </div>
+    <div class="lm-difference-picture">
+      {{- if eq $item.picture "network" }}
+        {{- partial "home/network-diagram.html" $context }}
+      {{- else if eq $item.picture "matrix" }}
+        {{- partial "home/matrix-excerpt.html" (merge $context (dict "features" $item.features)) }}
+      {{- else if eq $item.picture "clip" }}
+        {{- partial "theme-video.html" (dict
+          "page" $context.page
+          "src" $item.clip
+          "alt" $item.alt
+          "sizes" "(min-width: 960px) 640px, calc(100vw - 3rem)"
+          "class" "lm-video-clip"
+          "role" "clip"
+          "pos" "data/home.yaml: differences"
+        ) }}
+      {{- else }}
+        {{- errorf "home/differences.html: unknown picture %q in data/home.yaml" $item.picture }}
+      {{- end }}
+    </div>
+  </article>
+  {{- end }}
+</section>

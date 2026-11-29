@@ -121,6 +121,7 @@ export const CLAIMS = [
   runnerClaim('publish-site.yaml', 'UBUNTU_RUNNER', 'ubuntu'),
   runnerClaim('release.yaml', 'UBUNTU_RUNNER', 'ubuntu'),
   runnerClaim('renovate.yaml', 'UBUNTU_RUNNER', 'ubuntu'),
+  runnerClaim('update-homebrew-tap.yaml', 'UBUNTU_RUNNER', 'ubuntu'),
 ]
 
 // ---------------------------------------------------------------------------

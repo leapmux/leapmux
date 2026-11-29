@@ -12,7 +12,7 @@ import { assertMcpServerName } from '../helpers/mcpProbeServer'
 import { readMcpServerReceipt } from '../helpers/mcpServerReceipt'
 import { newNativeWorkingDir } from '../helpers/nativeAgentOpen'
 import { withNativeStartupWorker } from '../helpers/nativeStartupWorker'
-import { resolveNativeStartupLaunch } from '../helpers/nativeStartupWrapper'
+import { resolveProviderStartupLaunch } from '../helpers/nativeStartupWrapper'
 import { applyPermissionPreset, openWorkspace } from '../helpers/ui'
 import { nativeContext } from './scenarios'
 
@@ -48,13 +48,12 @@ export function opencodeMcpServerConfiguration(original: string, server: McpProb
 /** Answer the native MCP form through a private Worker profile and verify its receipt. */
 export async function exerciseOpenCodeMcpInput(
   context: ManagedNativeScenarioContext,
-  options: { binaryName: string, configurationVariable: string },
+  options: { configurationVariable: string },
 ): Promise<void> {
   const original = context.leapmuxServer.agentEnv?.[options.configurationVariable]
   if (!original)
     throw new Error('The native MCP form requires its isolated inline configuration.')
-  const launch = resolveNativeStartupLaunch(context.leapmuxServer.agentEnv, {
-    binaryName: options.binaryName,
+  const launch = resolveProviderStartupLaunch(context.leapmuxServer.agentEnv, context.provider, {
     holdWhen: ['serve'],
   })
   // The agent works in the directory of its form server, which follows the rule of the provider of the context.

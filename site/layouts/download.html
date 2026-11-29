@@ -1,0 +1,100 @@
+{{- /*
+  The download page (/download/).
+
+  data/download.yaml holds the text, and data/release.json (written by
+  scripts/site-release-manifest.mjs before a build) holds the files of the
+  newest release: names, direct URLs, sizes, and checksums. A build without
+  release data still succeeds, and the page then links to the release list of
+  GitHub.
+
+  assets/js/platform-attribute.js writes the platform of the visitor to
+  <html data-lm-platform>, and assets/css/download.css moves the card of that
+  platform first.
+*/ -}}
+{{ define "main" }}
+  {{- $text := hugo.Data.download -}}
+  {{- $release := partial "release.html" . -}}
+  {{- $releasesURL := site.Params.links.releases -}}
+  {{- $page := . -}}
+  {{ partial "sidebar.html" (dict "context" . "disableSidebar" true) }}
+  <main id="content" class="lm-download-page">
+    <header class="lm-download-header">
+      <h1>{{ .Title }}</h1>
+      <p class="lm-download-intro">{{ $text.intro | .RenderString (dict "display" "inline") }}</p>
+      {{- with $release }}
+      <p class="lm-download-release" id="lm-download-release">
+        <span class="lm-download-channel">{{ cond (eq .channel "stable") "Release" "Pre-release" }}</span>
+        Version <strong>{{ .version }}</strong>, built on
+        <time datetime="{{ .published_at }}">{{ (time.AsTime .published_at).Format "January 2, 2006" }}</time>.
+        <a href="{{ .page_url }}">Release notes</a>
+      </p>
+      {{- else }}
+      <p class="lm-download-release">
+        This build of the site has no release data. Get every file from the
+        <a href="{{ $releasesURL }}">release list on GitHub</a>.
+      </p>
+      {{- end }}
+      {{ partial "download-actions.html" dict }}
+    </header>
+
+    <section class="lm-download-section" aria-labelledby="lm-download-desktop">
+      <h2 id="lm-download-desktop">{{ $text.desktop.title }}</h2>
+      <p class="lm-download-body">{{ $text.desktop.body | .RenderString (dict "display" "inline") }}</p>
+      <div class="lm-platform-grid">
+        {{- range $platform := $text.desktop.platforms }}
+        <article class="lm-platform-card" id="{{ $platform.key }}" data-platform="{{ $platform.key }}">
+          <h3>{{ $platform.title }} <span class="lm-platform-detected">Your platform</span></h3>
+          {{- partial "download-files.html" (dict "release" $release "files" $platform.files "fallback" $releasesURL) }}
+          {{- with $platform.alternative }}
+          {{- $label := .label }}
+          {{- with partial "install-command.html" .command }}
+          {{- partial "copy-prompt.html" (dict "label" $label "text" . "button" "Copy") }}
+          {{- end }}
+          {{- end }}
+          <p class="lm-platform-note">{{ $platform.note | $page.RenderString (dict "display" "inline") }}</p>
+        </article>
+        {{- end }}
+      </div>
+    </section>
+
+    <section class="lm-download-section" aria-labelledby="lm-download-binary">
+      <h2 id="lm-download-binary">{{ $text.binary.title }}</h2>
+      <p class="lm-download-body">{{ $text.binary.body | .RenderString (dict "display" "inline") }}</p>
+      <div class="lm-binary-grid">
+        <div class="lm-binary-commands">
+          {{- partial "copy-prompt.html" (dict "label" "Install script (macOS and Linux)" "text" (partial "install-command.html" "install-script") "button" "Copy") }}
+          {{- with partial "install-command.html" "homebrew-cli" }}
+          {{- partial "copy-prompt.html" (dict "label" "Homebrew (macOS and Linux)" "text" . "button" "Copy") }}
+          {{- end }}
+          <p class="lm-platform-note">{{ $text.binary.script_note | .RenderString (dict "display" "inline") }}</p>
+        </div>
+        <div class="lm-binary-files">
+          {{- partial "download-files.html" (dict "release" $release "files" $text.binary.files "fallback" $releasesURL) }}
+        </div>
+      </div>
+    </section>
+
+    {{- with $release }}
+    <section class="lm-download-section" aria-labelledby="lm-download-checksums">
+      <h2 id="lm-download-checksums">Checksums</h2>
+      <p class="lm-download-body">The SHA-256 checksum of each file of {{ .tag }}, as GitHub reports it.</p>
+      <div class="lm-checksum-scroll">
+        <table class="lm-checksum-table">
+          <thead>
+            <tr><th scope="col">File</th><th scope="col">SHA-256</th></tr>
+          </thead>
+          <tbody>
+            {{- range .assets }}
+            <tr><th scope="row">{{ .name }}</th><td><code>{{ .sha256 }}</code></td></tr>
+            {{- end }}
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {{- end }}
+
+    <div class="content lm-download-content">
+      {{ .Content }}
+    </div>
+  </main>
+{{ end }}

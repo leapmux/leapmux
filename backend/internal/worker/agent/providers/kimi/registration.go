@@ -8,7 +8,7 @@ import (
 )
 
 // kimiLocator finds the `kimi` program on the user's PATH.
-var kimiLocator = launch.Binaries(kimiBinaryName)
+var kimiLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_KIMI_CODE]...)
 
 // Registration states everything the worker knows about Kimi Code before any of
 // its agents runs.

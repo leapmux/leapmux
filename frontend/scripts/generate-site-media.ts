@@ -1,5 +1,5 @@
 /**
- * Deterministic documentation screenshot generator for https://leapmux.dev.
+ * Deterministic documentation screenshot and clip generator for https://leapmux.dev.
  *
  * Boots a real isolated LeapMux Hub + Worker + embedded SolidJS frontend
  * (`./leapmux`), registers a second online Worker (`gpu-devbox`), builds a
@@ -11,38 +11,27 @@
  * and captures Retina (2x) light & dark PNGs into `site/static/images/docs/`.
  *
  * Run explicitly by developers when the UI or fixtures change:
- *   task generate-site-screenshots
+ *   task generate-site-media
  */
 
-import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
+import type { Browser, BrowserContext, Page } from '@playwright/test'
 import type { ChildProcess } from 'node:child_process'
-import { execFile, execFileSync, spawn } from 'node:child_process'
+import type { ClipKey } from './siteClipSelection'
+import type { ClipRect } from './sitePageHelpers'
+import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import process from 'node:process'
-import { fileURLToPath } from 'node:url'
-import { promisify } from 'node:util'
 import { AgentProvider } from '../src/generated/proto/leapmux/v1/agent_pb'
 import { AppClientType, AppVisibility } from '../src/generated/proto/leapmux/v1/app_pb'
 import { Scope } from '../src/generated/proto/leapmux/v1/scope_pb'
 import { TabFileViewMode, TabInsertion } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
 import { WorkerTerminalService } from '../src/generated/proto/leapmux/v1/terminal_pb'
-import { WorkerPrivateService } from '../src/generated/proto/leapmux/v1/worker_private_pb'
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../src/lib/browserStorage'
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
-import {
-  closeTestChannels,
-  createWorkspaceViaAPI,
-  deleteWorkspaceViaAPI,
-  elevatedAdminSessionViaAPI,
-  getTestChannel,
-  listWorkersViaAPI,
-  mintRegistrationKeyViaAPI,
-  openAgentViaAPI,
-  waitForNewOnlineWorkerViaAPI,
-} from '../tests/e2e/helpers/api'
+import { closeTestChannels, createWorkspaceViaAPI, elevatedAdminSessionViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI, openAgentViaAPI, waitForNewOnlineWorkerViaAPI } from '../tests/e2e/helpers/api'
 import { finishCleanup } from '../tests/e2e/helpers/cleanup'
 import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
 import { extendMockModelScenario } from '../tests/e2e/helpers/mockModelScenario'
@@ -50,378 +39,26 @@ import { AMBIENT_SCENARIO_ID } from '../tests/e2e/helpers/mockModelScript'
 import { authorizeURL, LOOPBACK_REDIRECT_URI, registerAppViaAPI } from '../tests/e2e/helpers/oauthApps'
 import { stopProcess } from '../tests/e2e/helpers/process'
 import { trackProcess } from '../tests/e2e/helpers/processRegistry'
-import {
-  askUserQuestionToolCall,
-  bashToolCall,
-  editToolCall,
-  readToolCall,
-  updateTodosToolCall,
-} from '../tests/e2e/helpers/providerToolCalls'
+import { askUserQuestionToolCall, bashToolCall, editToolCall, readToolCall, updateTodosToolCall } from '../tests/e2e/helpers/providerToolCalls'
 import { deliberateWorkingDir } from '../tests/e2e/helpers/providerWorkingDir'
 import { hubSpawnEnv } from '../tests/e2e/helpers/server'
 import { readEntry, writeEntry } from '../tests/e2e/helpers/storage'
 import { startSuiteServer } from '../tests/e2e/helpers/suiteServer'
+import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
-import { initGitRepo } from '../tests/e2e/helpers/worktree'
-import { SiteVideoRecorder } from './siteVideoRecorder'
+import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
+import { captureAgentFleetClip, captureInputQueueClip, captureParallelWorktreesClip, captureRemoteWorkersClip, captureTilingFloatingClip } from './siteClips'
+import { selectedClipKeys } from './siteClipSelection'
+import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
+import { fleetRules, printModelRequests, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
+import { centerCanvasClip, clampClip, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, installRegisterWorkerRoutes, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, sendTerminalLine, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme } from './sitePageHelpers'
 
-const execFileAsync = promisify(execFile)
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright-core') as typeof import('@playwright/test')
 
-const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
-const ROOT = resolve(SCRIPT_DIR, '../..')
 const BINARY_PATH = resolve(ROOT, process.platform === 'win32'
   ? 'leapmux.exe'
   : 'leapmux')
-const OUT_DIR = resolve(ROOT, 'site/static/images/docs')
-const VIDEOS_OUT_DIR = resolve(ROOT, 'site/static/videos/docs')
-
-const VIEWPORT = { width: 1440, height: 900 }
-const MOD_KEY = process.platform === 'darwin'
-  ? 'Meta'
-  : 'Control'
-
-interface ClipRect {
-  x: number
-  y: number
-  width: number
-  height: number
-}
-
-interface FixtureRepos {
-  paymentsMain: string
-  wtRetryJitter: string
-  wtWebhookSigs: string
-  wtTokenRace: string
-  telemetryRepo: string
-  backoffPath: string
-  webhookPath: string
-  readmePath: string
-}
-
-const README_CONTENT = `# payments-api
-
-Checkout retry backoff and signed webhook delivery service.
-
-## Retry policy
-
-Outgoing webhook deliveries use **full-jitter exponential backoff** capped at \`30s\` so retrying clients never synchronize after a downstream outage:
-
-\`\`\`go
-ceiling := min(baseBackoff<<min(attempt, 10), maxBackoff)
-delay := rand.N(ceiling + 1)
-\`\`\`
-
-## Packages
-
-- \`internal/retry\` — jittered backoff calculator and cap enforcement
-- \`internal/handler\` — webhook receiver and HMAC-SHA256 verification
-- \`internal/auth\` — thread-safe token cache with \`sync.RWMutex\`
-`
-
-const BACKOFF_BEFORE = `package retry
-
-import "time"
-
-const (
-\tbaseBackoff = 150 * time.Millisecond
-\tmaxBackoff  = 30 * time.Second
-)
-
-// CalculateBackoff returns the delay before retrying an HTTP call.
-func CalculateBackoff(attempt int) time.Duration {
-\tif attempt <= 0 {
-\t\treturn baseBackoff
-\t}
-\tdelay := baseBackoff << min(attempt, 10)
-\tif delay > maxBackoff {
-\t\tdelay = maxBackoff
-\t}
-\treturn delay
-}
-`
-
-const BACKOFF_OLD_SNIPPET = `import "time"
-
-const (
-\tbaseBackoff = 150 * time.Millisecond
-\tmaxBackoff  = 30 * time.Second
-)
-
-// CalculateBackoff returns the delay before retrying an HTTP call.
-func CalculateBackoff(attempt int) time.Duration {
-\tif attempt <= 0 {
-\t\treturn baseBackoff
-\t}
-\tdelay := baseBackoff << min(attempt, 10)
-\tif delay > maxBackoff {
-\t\tdelay = maxBackoff
-\t}
-\treturn delay
-}`
-
-const BACKOFF_NEW_SNIPPET = `import (
-\t"math/rand/v2"
-\t"time"
-)
-
-const (
-\tbaseBackoff = 150 * time.Millisecond
-\tmaxBackoff  = 30 * time.Second
-)
-
-// CalculateBackoff returns a full-jitter delay before retrying an HTTP call.
-func CalculateBackoff(attempt int) time.Duration {
-\tif attempt <= 0 {
-\t\treturn baseBackoff
-\t}
-\tceiling := min(baseBackoff<<min(attempt, 10), maxBackoff)
-\treturn rand.N(ceiling + 1)
-}`
-
-const BACKOFF_TEST = `package retry
-
-import (
-\t"testing"
-\t"time"
-)
-
-func TestCalculateBackoffRespectsCap(t *testing.T) {
-\tfor attempt := 0; attempt < 20; attempt++ {
-\t\td := CalculateBackoff(attempt)
-\t\tif d < 0 || d > maxBackoff {
-\t\t\tt.Fatalf("attempt %d: backoff %v outside [0, %v]", attempt, d, maxBackoff)
-\t\t}
-\t}
-}
-
-func TestCalculateBackoffZeroAttempt(t *testing.T) {
-\tif got := CalculateBackoff(0); got != baseBackoff {
-\t\tt.Fatalf("attempt 0: got %v, want %v", got, baseBackoff)
-\t}
-}
-
-func TestCalculateBackoffSpreadsAttempts(t *testing.T) {
-\tseen := make(map[time.Duration]struct{})
-\tfor range 32 {
-\t\tseen[CalculateBackoff(4)] = struct{}{}
-\t}
-\tif len(seen) < 2 {
-\t\tt.Fatalf("expected jittered samples, got %d distinct values", len(seen))
-\t}
-}
-`
-
-const WEBHOOK_INITIAL = `package handler
-
-import "net/http"
-
-func HandleWebhook(w http.ResponseWriter, r *http.Request) {
-\tw.WriteHeader(http.StatusAccepted)
-}
-`
-
-const WEBHOOK_RETRY_STAGED = `package handler
-
-import (
-\t"net/http"
-\t"strconv"
-)
-
-func HandleWebhook(w http.ResponseWriter, r *http.Request) {
-\tif attempt, err := strconv.Atoi(r.Header.Get("X-Retry-Attempt")); err == nil && attempt > 0 {
-\t\tw.Header().Set("X-Backoff-Policy", "exponential")
-\t}
-\tw.WriteHeader(http.StatusAccepted)
-}
-`
-
-const WEBHOOK_RETRY_MOD = `package handler
-
-import (
-\t"net/http"
-\t"strconv"
-)
-
-func HandleWebhook(w http.ResponseWriter, r *http.Request) {
-\tif attempt, err := strconv.Atoi(r.Header.Get("X-Retry-Attempt")); err == nil && attempt > 0 {
-\t\tw.Header().Set("X-Backoff-Policy", "full-jitter")
-\t\tw.Header().Set("X-Backoff-Cap", "30s")
-\t}
-\tw.WriteHeader(http.StatusAccepted)
-}
-`
-
-const WEBHOOK_HMAC_MOD = `package handler
-
-import (
-\t"crypto/hmac"
-\t"crypto/sha256"
-\t"encoding/hex"
-\t"net/http"
-)
-
-func VerifySignature(secret, payload []byte, header string) bool {
-\tmac := hmac.New(sha256.New, secret)
-\tmac.Write(payload)
-\texpected := "sha256=" + hex.EncodeToString(mac.Sum(nil))
-\treturn hmac.Equal([]byte(expected), []byte(header))
-}
-
-func HandleWebhook(w http.ResponseWriter, r *http.Request) {
-\tw.WriteHeader(http.StatusAccepted)
-}
-`
-
-const TOKEN_INITIAL = `package auth
-
-import "time"
-
-type TokenCache struct {
-\tvalue     string
-\texpiresAt time.Time
-}
-
-func (c *TokenCache) Valid(now time.Time) bool {
-\treturn c.value != "" && now.Before(c.expiresAt)
-}
-`
-
-const TOKEN_RACE_MOD = `package auth
-
-import (
-\t"sync"
-\t"time"
-)
-
-type TokenCache struct {
-\tmu        sync.RWMutex
-\tvalue     string
-\texpiresAt time.Time
-}
-
-func (c *TokenCache) Valid(now time.Time) bool {
-\tc.mu.RLock()
-\tdefer c.mu.RUnlock()
-\treturn c.value != "" && now.Before(c.expiresAt)
-}
-`
-
-function writeFile(filePath: string, content: string): void {
-  mkdirSync(dirname(filePath), { recursive: true })
-  writeFileSync(filePath, content, 'utf8')
-}
-
-function git(cwd: string, ...args: string[]): void {
-  execFileSync('git', args, {
-    cwd,
-    stdio: 'pipe',
-    env: {
-      ...process.env,
-      GIT_AUTHOR_NAME: 'Alex Rivera',
-      GIT_AUTHOR_EMAIL: 'alex@acme.dev',
-      GIT_COMMITTER_NAME: 'Alex Rivera',
-      GIT_COMMITTER_EMAIL: 'alex@acme.dev',
-    },
-  })
-}
-
-function createFixtureRepos(runDir: string): FixtureRepos {
-  const paymentsMain = join(runDir, 'repos', 'payments-api')
-  mkdirSync(paymentsMain, { recursive: true })
-  initGitRepo(paymentsMain)
-  git(paymentsMain, 'remote', 'add', 'origin', 'https://github.com/acme/payments-api.git')
-
-  writeFile(join(paymentsMain, 'go.mod'), 'module acme.dev/payments\n\ngo 1.24\n')
-  writeFile(join(paymentsMain, 'README.md'), README_CONTENT)
-  git(paymentsMain, 'add', '.')
-  git(paymentsMain, 'commit', '-m', 'chore: scaffold payments-api module and docs')
-
-  writeFile(join(paymentsMain, 'internal/retry/backoff.go'), BACKOFF_BEFORE)
-  git(paymentsMain, 'add', '.')
-  git(paymentsMain, 'commit', '-m', 'feat(retry): add exponential backoff helper')
-
-  writeFile(join(paymentsMain, 'internal/handler/webhook.go'), WEBHOOK_INITIAL)
-  writeFile(join(paymentsMain, 'internal/auth/token.go'), TOKEN_INITIAL)
-  git(paymentsMain, 'add', '.')
-  git(paymentsMain, 'commit', '-m', 'feat(webhook): add handler and token cache')
-
-  // Create linked worktrees whose leaf directory basename is `payments-api` so
-  // the File Browser root node displays `payments-api` cleanly.
-  const wtRetryJitter = join(runDir, 'wt', 'retry-jitter', 'payments-api')
-  const wtWebhookSigs = join(runDir, 'wt', 'webhook-signatures', 'payments-api')
-  const wtTokenRace = join(runDir, 'wt', 'token-refresh-race', 'payments-api')
-  mkdirSync(dirname(wtRetryJitter), { recursive: true })
-  mkdirSync(dirname(wtWebhookSigs), { recursive: true })
-  mkdirSync(dirname(wtTokenRace), { recursive: true })
-
-  git(paymentsMain, 'worktree', 'add', '-b', 'feat/retry-jitter', wtRetryJitter)
-  git(paymentsMain, 'worktree', 'add', '-b', 'feat/webhook-signatures', wtWebhookSigs)
-  git(paymentsMain, 'worktree', 'add', '-b', 'fix/token-refresh-race', wtTokenRace)
-
-  // Seed realistic working-tree diffs so File Browser and sidebar diff badges
-  // display authentic modified/untracked files. Stage one change on webhook.go
-  // before writing the working-tree edit so the Split Diff toolbar exposes both
-  // `vs Working` and `vs Staged` controls.
-  writeFile(join(wtRetryJitter, 'internal/handler/webhook.go'), WEBHOOK_RETRY_STAGED)
-  git(wtRetryJitter, 'add', 'internal/handler/webhook.go')
-  writeFile(join(wtRetryJitter, 'internal/handler/webhook.go'), WEBHOOK_RETRY_MOD)
-  writeFile(join(wtRetryJitter, 'internal/retry/backoff_test.go'), BACKOFF_TEST)
-  writeFile(join(wtWebhookSigs, 'internal/handler/webhook.go'), WEBHOOK_HMAC_MOD)
-  writeFile(join(wtTokenRace, 'internal/auth/token.go'), TOKEN_RACE_MOD)
-
-  // Secondary repository for a collapsed workspace in the sidebar.
-  const telemetryRepo = join(runDir, 'repos', 'telemetry-store')
-  mkdirSync(telemetryRepo, { recursive: true })
-  initGitRepo(telemetryRepo)
-  git(telemetryRepo, 'remote', 'add', 'origin', 'https://github.com/acme/telemetry-store.git')
-  writeFile(join(telemetryRepo, 'go.mod'), 'module github.com/acme/telemetry-store\n\ngo 1.24\n')
-  writeFile(join(telemetryRepo, 'store/wal.go'), 'package store\n\nconst JournalMode = "DELETE"\n')
-  git(telemetryRepo, 'add', '.')
-  git(telemetryRepo, 'commit', '-m', 'feat: initial telemetry store')
-  git(telemetryRepo, 'checkout', '-b', 'perf/sqlite-wal')
-  writeFile(
-    join(telemetryRepo, 'store/wal.go'),
-    'package store\n\nconst (\n\tJournalMode     = "WAL"\n\tBusyTimeoutMS   = 5000\n\tSynchronousMode = "NORMAL"\n)\n',
-  )
-
-  return {
-    paymentsMain,
-    wtRetryJitter,
-    wtWebhookSigs,
-    wtTokenRace,
-    telemetryRepo,
-    backoffPath: join(wtRetryJitter, 'internal/retry/backoff.go'),
-    webhookPath: join(wtRetryJitter, 'internal/handler/webhook.go'),
-    readmePath: join(wtRetryJitter, 'README.md'),
-  }
-}
-
-async function waitFor<T>(
-  description: string,
-  check: () => Promise<T | null | undefined | false>,
-  timeoutMs = 30_000,
-  intervalMs = 150,
-): Promise<T> {
-  const deadline = Date.now() + timeoutMs
-  let lastError: unknown
-  while (Date.now() < deadline) {
-    try {
-      const value = await check()
-      if (value)
-        return value
-    }
-    catch (error) {
-      lastError = error
-    }
-    await new Promise(resolveDelay => setTimeout(resolveDelay, intervalMs))
-  }
-  const suffix = lastError instanceof Error
-    ? ` (${lastError.message})`
-    : ''
-  throw new Error(`Timed out waiting for ${description}${suffix}`)
-}
 
 async function startSecondWorker(
   runDir: string,
@@ -461,170 +98,6 @@ async function startSecondWorker(
 
   const workerId = await waitForNewOnlineWorkerViaAPI(hubUrl, adminToken, before, 30_000)
   return { proc, workerId }
-}
-
-function clampClip(rect: ClipRect, viewport = VIEWPORT): ClipRect {
-  const x = Math.max(0, Math.round(rect.x))
-  const y = Math.max(0, Math.round(rect.y))
-  const right = Math.min(viewport.width, Math.round(rect.x + rect.width))
-  const bottom = Math.min(viewport.height, Math.round(rect.y + rect.height))
-  return {
-    x,
-    y,
-    width: Math.max(1, right - x),
-    height: Math.max(1, bottom - y),
-  }
-}
-
-async function requireBox(locator: Locator, label: string): Promise<ClipRect> {
-  const box = await locator.boundingBox()
-  if (!box || box.width <= 0 || box.height <= 0)
-    throw new Error(`Could not measure bounding box for ${label}`)
-  return box
-}
-
-function unionRects(a: ClipRect, b: ClipRect): ClipRect {
-  const x = Math.min(a.x, b.x)
-  const y = Math.min(a.y, b.y)
-  const right = Math.max(a.x + a.width, b.x + b.width)
-  const bottom = Math.max(a.y + a.height, b.y + b.height)
-  return {
-    x,
-    y,
-    width: right - x,
-    height: bottom - y,
-  }
-}
-
-function padClip(rect: ClipRect, padX: number, padY = padX): ClipRect {
-  return clampClip({
-    x: rect.x - padX,
-    y: rect.y - padY,
-    width: rect.width + padX * 2,
-    height: rect.height + padY * 2,
-  })
-}
-
-async function waitForTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
-  await page.emulateMedia({ colorScheme: theme })
-  await waitFor(`html[data-theme="${theme}"]`, async () => {
-    return (await page.locator('html').getAttribute('data-theme')) === theme
-  }, 10_000)
-  await page.waitForTimeout(450)
-  await page.evaluate(() => document.fonts.ready)
-}
-
-async function snap(
-  page: Page,
-  name: string,
-  theme: 'light' | 'dark',
-  clip: ClipRect,
-  recorded: Record<string, ClipRect>,
-): Promise<void> {
-  const outPath = join(OUT_DIR, `${name}-${theme}.png`)
-  await page.screenshot({ path: outPath, clip, animations: 'disabled' })
-  if (theme === 'light')
-    recorded[name] = clip
-  console.log(`  wrote ${name}-${theme}.png (${clip.width}x${clip.height} @2x)`)
-}
-
-async function typeComposerAndSend(page: Page, text: string): Promise<void> {
-  const editor = page.locator('[data-testid="composer-editor"]:visible .ProseMirror[contenteditable="true"]').first()
-  await editor.waitFor({ state: 'visible', timeout: 20_000 })
-  await editor.locator(':scope > :first-child').click()
-  await page.keyboard.insertText(text)
-  await page.keyboard.press(`${MOD_KEY}+Enter`)
-  await waitFor('composer cleared after send', async () => {
-    const remaining = await editor.textContent().catch(() => '')
-    return (remaining ?? '').trim() === ''
-  }, 15_000)
-}
-
-async function waitForControlAllowButton(page: Page, timeoutMs = 30_000): Promise<Locator> {
-  const banner = page.locator('[data-testid="control-banner"]:visible').first()
-  await banner.waitFor({ state: 'visible', timeout: timeoutMs })
-  const allowBtn = page.getByTestId('control-allow-btn').filter({ visible: true }).first()
-  await allowBtn.waitFor({ state: 'visible', timeout: timeoutMs })
-  return allowBtn
-}
-
-async function getActiveTerminalText(page: Page): Promise<string> {
-  return page.evaluate(() => {
-    const win = window as unknown as { __getActiveTerminalText?: () => string }
-    if (typeof win.__getActiveTerminalText === 'function')
-      return win.__getActiveTerminalText()
-    return document.querySelector('[data-terminal-id][data-active="true"] .xterm-rows')?.textContent ?? ''
-  })
-}
-
-async function sendTerminalLine(page: Page, container: Locator, command: string): Promise<void> {
-  const activePane = container.locator('[data-terminal-id][data-active="true"]').first()
-  const target = (await activePane.count()) > 0
-    ? activePane
-    : container
-  const xterm = target.locator('.xterm').first()
-  await xterm.click({
-    position: { x: 40, y: 40 },
-  })
-  const textarea = target.locator('.xterm-helper-textarea').first()
-  await textarea.focus()
-  await page.keyboard.type(command, { delay: 10 })
-  await page.keyboard.press('Enter')
-}
-
-async function waitForLayoutSaved(page: Page): Promise<void> {
-  await page.evaluate(() => new Promise<void>((resolveSaved) => {
-    const timer = setTimeout(() => {
-      window.removeEventListener('leapmux:layout-saved', onSaved)
-      resolveSaved()
-    }, 3000)
-    function onSaved() {
-      clearTimeout(timer)
-      window.removeEventListener('leapmux:layout-saved', onSaved)
-      resolveSaved()
-    }
-    window.addEventListener('leapmux:layout-saved', onSaved)
-  }))
-}
-
-async function centerCanvasClip(page: Page): Promise<ClipRect> {
-  const resizeHandles = page.locator('[data-testid="resize-handle"]')
-  const leftHandle = await requireBox(resizeHandles.nth(0), 'left resize handle')
-  const rightHandle = await requireBox(resizeHandles.nth(1), 'right resize handle')
-  return clampClip({
-    x: leftHandle.x - 24,
-    y: 0,
-    width: (rightHandle.x + rightHandle.width + 24) - (leftHandle.x - 24),
-    height: VIEWPORT.height,
-  })
-}
-
-async function dragPointer(
-  page: Page,
-  fromX: number,
-  fromY: number,
-  toX: number,
-  toY: number,
-): Promise<void> {
-  await page.mouse.move(fromX, fromY)
-  await page.mouse.down()
-  await page.mouse.move(toX, toY, { steps: 10 })
-  await page.mouse.up()
-}
-
-function futureLocalDateTime(): string {
-  const target = new Date(Date.now() + 24 * 60 * 60 * 1000)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T09:00`
-}
-
-async function resetLeftSidebarScroll(page: Page): Promise<void> {
-  await page.evaluate(() => {
-    for (const el of document.querySelectorAll('*')) {
-      if (el.scrollLeft > 0)
-        el.scrollLeft = 0
-    }
-  })
 }
 
 async function captureCleanWorkspaceViews(
@@ -841,31 +314,7 @@ async function captureQuakeTerminalViews(
   await page.locator('[data-testid="tile"]').nth(0).click({
     position: { x: 24, y: 12 },
   })
-  await page.keyboard.press('Control+Backquote')
-  const quakePanel = page.locator('[data-testid="quake-panel"][data-quake-open="true"]').first()
-  await quakePanel.waitFor({ state: 'visible', timeout: 15_000 })
-  await quakePanel.locator('.xterm').waitFor({ state: 'visible', timeout: 20_000 })
-  await waitFor('quake terminal startup overlay gone', async () => {
-    return (await quakePanel.locator('[data-testid="terminal-startup-overlay"]').count()) === 0
-  }, 20_000)
-
-  await waitFor('quake shell ready', async () => {
-    await sendTerminalLine(page, quakePanel, 'echo LM_QUAKE_READY')
-    const txt = await quakePanel.locator('.xterm-rows').textContent().catch(() => '')
-    return Boolean(txt && txt.includes('LM_QUAKE_READY'))
-  }, 20_000, 400)
-
-  const quakeScript = [
-    `export PS1=$'\\e[36mpayments-api\\e[0m \\e[35m(quake)\\e[0m \\e[32m❯\\e[0m '`,
-    'clear',
-    `printf '\\e[36mpayments-api\\e[0m \\e[35m(quake)\\e[0m \\e[32m❯\\e[0m git diff --stat\\n'`,
-    'git diff --stat',
-  ].join(' && ')
-  await sendTerminalLine(page, quakePanel, quakeScript)
-  await waitFor('git diff --stat rendered in quake panel', async () => {
-    const txt = await quakePanel.locator('.xterm-rows').textContent().catch(() => '')
-    return Boolean(txt && txt.includes('backoff.go') && txt.includes('webhook.go'))
-  }, 20_000, 300)
+  await openQuakeTerminalForDemo(page)
 
   const centerClip = await centerCanvasClip(page)
   await page.waitForTimeout(300)
@@ -874,12 +323,7 @@ async function captureQuakeTerminalViews(
   await snap(page, 'quake-terminal', 'dark', centerClip, recorded)
   await waitForTheme(page, 'light')
 
-  await page.keyboard.press('Control+Backquote')
-  await waitFor('quake panel closed', async () => {
-    const open = await page.locator('[data-testid="quake-panel"]').first().getAttribute('data-quake-open').catch(() => 'false')
-    return open !== 'true'
-  }, 10_000)
-  await page.waitForTimeout(300)
+  await closeQuakeTerminal(page)
 }
 
 async function captureMarkdownViewerViews(
@@ -892,37 +336,10 @@ async function captureMarkdownViewerViews(
   recorded: Record<string, ClipRect>,
 ): Promise<void> {
   const tile1 = page.locator('[data-testid="tile"]').nth(1)
-  const currentTile1Id = await tile1.getAttribute('data-tile-id')
-  if (!currentTile1Id)
-    throw new Error('Tile 1 has no data-tile-id attribute for Markdown viewer')
-
-  await waitFor('README.md tab registered in Tile 1', async () => {
-    await channel.callWorker(
-      workerId,
-      WorkerPrivateService.method.registerTabPayload,
-      {
-        payload: {
-          workingDir: wtRetryJitter,
-          kind: {
-            case: 'file',
-            value: { filePath: readmePath },
-          },
-        },
-        creation: {
-          tabId: randomUUID(),
-          placement: {
-            workspaceId: wsMain,
-            destination: { case: 'tileId', value: currentTile1Id },
-            insertion: TabInsertion.LAST,
-          },
-          presentation: {
-            fileViewMode: TabFileViewMode.WORKING,
-          },
-        },
-      },
-    )
-    return true
-  }, 10_000, 200)
+  const currentTile1Id = await requireTileId(tile1, 'Tile 1 for the Markdown viewer')
+  await openFileTabInTile(channel, workerId, wsMain, currentTile1Id, wtRetryJitter, readmePath, {
+    fileViewMode: TabFileViewMode.WORKING,
+  })
 
   const readmeTab = tile1.locator('[data-testid="tab"]').filter({ hasText: 'README.md' }).first()
   await readmeTab.waitFor({ state: 'visible', timeout: 15_000 })
@@ -964,38 +381,11 @@ async function captureSplitDiffViews(
   recorded: Record<string, ClipRect>,
 ): Promise<void> {
   const tile1 = page.locator('[data-testid="tile"]').nth(1)
-  const currentTile1Id = await tile1.getAttribute('data-tile-id')
-  if (!currentTile1Id)
-    throw new Error('Tile 1 has no data-tile-id attribute for Split diff viewer')
-
-  await waitFor('webhook.go tab registered in Tile 1', async () => {
-    await channel.callWorker(
-      workerId,
-      WorkerPrivateService.method.registerTabPayload,
-      {
-        payload: {
-          workingDir: wtRetryJitter,
-          kind: {
-            case: 'file',
-            value: { filePath: webhookPath },
-          },
-        },
-        creation: {
-          tabId: randomUUID(),
-          placement: {
-            workspaceId: wsMain,
-            destination: { case: 'tileId', value: currentTile1Id },
-            insertion: TabInsertion.LAST,
-          },
-          presentation: {
-            fileViewMode: TabFileViewMode.SPLIT_DIFF,
-            fileDiffBase: 'head-vs-working',
-          },
-        },
-      },
-    )
-    return true
-  }, 10_000, 200)
+  const currentTile1Id = await requireTileId(tile1, 'Tile 1 for the Split diff viewer')
+  await openFileTabInTile(channel, workerId, wsMain, currentTile1Id, wtRetryJitter, webhookPath, {
+    fileViewMode: TabFileViewMode.SPLIT_DIFF,
+    fileDiffBase: 'head-vs-working',
+  })
 
   const webhookTab = tile1.locator('[data-testid="tab"]').filter({ hasText: 'webhook.go' }).first()
   await webhookTab.waitFor({ state: 'visible', timeout: 15_000 })
@@ -1212,6 +602,7 @@ async function captureDialogsAndMenus(
   await page.getByRole('menuitem', { name: /New agent\.\.\./ }).first().click()
   const newAgentDialog = page.locator('dialog[open]').first()
   await newAgentDialog.waitFor({ state: 'visible', timeout: 10_000 })
+  await fillSuggestedTitle(newAgentDialog, 'Agent Lucy')
   const createWtRadio = newAgentDialog.getByLabel('Create new worktree')
   await createWtRadio.waitFor({ state: 'visible', timeout: 10_000 })
   await createWtRadio.click()
@@ -1234,6 +625,7 @@ async function captureDialogsAndMenus(
   await page.getByRole('menuitem', { name: /New terminal\.\.\./ }).first().click()
   const newTermDialog = page.locator('dialog[open]').first()
   await newTermDialog.waitFor({ state: 'visible', timeout: 10_000 })
+  await fillSuggestedTitle(newTermDialog, 'Terminal Tim')
   await page.waitForTimeout(450)
   await newTermDialog.evaluate((dialog) => {
     for (const el of dialog.querySelectorAll('*')) {
@@ -1251,6 +643,7 @@ async function captureDialogsAndMenus(
   await page.getByRole('menuitem', { name: 'Create new worktree...' }).first().click()
   const changeBranchDialog = page.locator('dialog[open]').first()
   await changeBranchDialog.waitFor({ state: 'visible', timeout: 10_000 })
+  await fillSuggestedTitle(changeBranchDialog, 'Agent Gabe')
   const cbInput = changeBranchDialog.getByPlaceholder('feature-branch')
   if (await cbInput.waitFor({ state: 'visible', timeout: 5_000 }).then(() => true, () => false))
     await cbInput.fill('feat/retry-metrics')
@@ -1339,62 +732,6 @@ async function captureDialogsAndMenus(
   await prefsDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
 }
 
-async function prepareActiveInputQueue(page: Page): Promise<Locator> {
-  await waitForTheme(page, 'light')
-
-  // Close Tile 2 (zsh) and Tile 1 (backoff.go) so the agent pane returns to
-  // full 992px center width for clean, unwrapped input-queue and question cards.
-  while ((await page.locator('[data-testid="tile"]').count()) > 1) {
-    const lastTile = page.locator('[data-testid="tile"]').last()
-    const tabClose = lastTile.locator('[data-testid="tab-close"]').first()
-    if (await tabClose.isVisible().catch(() => false)) {
-      await tabClose.click()
-      await page.waitForTimeout(250)
-    }
-    const tileClose = lastTile.locator('[data-testid="close-tile"]').first()
-    if (await tileClose.isVisible().catch(() => false)) {
-      await tileClose.click()
-      const closeAll = page.getByRole('button', { name: 'Close all tabs', exact: true })
-      if (await closeAll.waitFor({ state: 'visible', timeout: 1_500 }).then(() => true, () => false))
-        await closeAll.click()
-    }
-    await page.waitForTimeout(250)
-  }
-
-  // Ensure the primary Claude Code tab is focused after collapsing split tiles.
-  const claudeTabAfterCollapse = page.locator('[data-testid="tab"]').filter({ hasText: 'Retry jitter' }).first()
-  await claudeTabAfterCollapse.click()
-
-  // Trigger a held active turn so the agent stays genuinely working while we
-  // stack immediate + scheduled items in the input queue.
-  await typeComposerAndSend(
-    page,
-    'Run the retry stress benchmark across 16 goroutines and report any allocations.',
-  )
-  await waitFor('agent working indicator visible', async () => {
-    const pauseBtn = page.locator('[data-testid="queue-pause-button"]:visible').first()
-    return pauseBtn.isVisible().catch(() => false)
-  }, 15_000)
-
-  // Queue two immediate follow-up messages while the turn is running.
-  await typeComposerAndSend(
-    page,
-    'Use a deterministic PRNG seed in the unit tests so CI never flakes.',
-  )
-  await typeComposerAndSend(
-    page,
-    'Document the full-jitter backoff formula and maxBackoff cap in README.md.',
-  )
-
-  const queueRoot = page.locator('[data-testid="agent-input-queue"]:visible').first()
-  await queueRoot.waitFor({ state: 'visible', timeout: 15_000 })
-  await waitFor('two immediate items queued with Steer action', async () => {
-    const text = await queueRoot.textContent()
-    return Boolean(text && text.includes('PRNG seed') && text.includes('README.md') && text.includes('Steer'))
-  }, 15_000)
-  return claudeTabAfterCollapse
-}
-
 async function captureInputQueueAndQuestionViews(
   page: Page,
   server: { hubUrl: string, adminToken: string, workerId: string },
@@ -1471,7 +808,7 @@ async function captureInputQueueAndQuestionViews(
       title: 'Release checklist',
     },
   )
-  const goalsTab = page.locator(`[data-testid="tab"][data-tab-id="${goalsAgentId}"]:visible`).first()
+  const goalsTab = page.locator(`[data-testid="tab"]${tabIdSelector(goalsAgentId)}:visible`).first()
   await goalsTab.waitFor({ state: 'visible', timeout: 20_000 })
 
   // Capture BusyTabCloseDialog while the Retry jitter agent turn is still running.
@@ -1492,7 +829,7 @@ async function captureInputQueueAndQuestionViews(
   // Capture Goals & To-dos sidebar with a live session goal and structured to-do list.
   await goalsTab.click()
   await waitFor('goals agent composer ready', async () => {
-    return page.locator('[data-testid="composer-editor"]:visible .ProseMirror[contenteditable="true"]').first().isVisible().catch(() => false)
+    return composer(page).isVisible().catch(() => false)
   }, 20_000)
 
   await typeComposerAndSend(
@@ -1553,11 +890,11 @@ async function captureInputQueueAndQuestionViews(
       title: 'Jitter policy',
     },
   )
-  const questionTab = page.locator(`[data-testid="tab"][data-tab-id="${questionAgentId}"]:visible`).first()
+  const questionTab = page.locator(`[data-testid="tab"]${tabIdSelector(questionAgentId)}:visible`).first()
   await questionTab.waitFor({ state: 'visible', timeout: 20_000 })
   await questionTab.click()
   await waitFor('question agent composer ready', async () => {
-    return page.locator('[data-testid="composer-editor"]:visible .ProseMirror[contenteditable="true"]').first().isVisible().catch(() => false)
+    return composer(page).isVisible().catch(() => false)
   }, 20_000)
 
   await typeComposerAndSend(
@@ -1603,10 +940,12 @@ async function captureMobileAndLoginViews(
     await mobilePage.goto('/', { waitUntil: 'domcontentloaded' })
     await mobilePage.locator('[data-testid="composer-editor"]:visible').first().waitFor({ state: 'visible', timeout: 25_000 })
     // Ensure Retry jitter tab is shown if multiple tabs exist.
-    const mobileTab = mobilePage.locator(`[data-testid="tab"][data-tab-id="${claudeId}"]:visible`).first()
+    const mobileTab = mobilePage.locator(`[data-testid="tab"]${tabIdSelector(claudeId)}:visible`).first()
     if (await mobileTab.isVisible().catch(() => false))
       await mobileTab.click()
     await waitForTheme(mobilePage, 'light')
+    // The page loaded a moment ago, and the app has not colored the Edit diff of the chat yet.
+    await requireSyntaxColors(mobilePage, 'mobile-layout')
     await snap(mobilePage, 'mobile-layout', 'light', { x: 0, y: 0, ...mobileViewport }, recorded)
     await waitForTheme(mobilePage, 'dark')
     await snap(mobilePage, 'mobile-layout', 'dark', { x: 0, y: 0, ...mobileViewport }, recorded)
@@ -1645,16 +984,6 @@ async function captureMobileAndLoginViews(
     await anonContext.close()
   }
   void wsMain
-}
-
-function parseSessionCookie(token: string): { name: string, value: string } {
-  const [name, ...rest] = token.split('=')
-  if (!name)
-    throw new Error(`Invalid session cookie: ${token}`)
-  return {
-    name,
-    value: rest.join('='),
-  }
 }
 
 async function captureSecurityAndLauncherViews(
@@ -1823,623 +1152,15 @@ async function captureSecurityAndLauncherViews(
   }
 }
 
-async function hasFfmpeg(): Promise<boolean> {
-  try {
-    await execFileAsync('ffmpeg', ['-version'])
-    return true
-  }
-  catch {
-    return false
-  }
-}
-
-async function openVideoPage(
-  videoBrowser: Browser,
-  hubUrl: string,
-  adminToken: string,
-  theme: 'light' | 'dark',
-  clipViewport: { width: number, height: number },
-): Promise<{ ctx: BrowserContext, page: Page }> {
-  const adminCookie = parseSessionCookie(adminToken)
-  const ctx = await videoBrowser.newContext({
-    baseURL: hubUrl,
-    viewport: clipViewport,
-    deviceScaleFactor: 2,
-    colorScheme: theme,
-  })
-  await ctx.addCookies([
-    {
-      name: adminCookie.name,
-      value: adminCookie.value,
-      domain: E2E_BROWSER_HOST,
-      path: '/',
-      httpOnly: true,
-    },
-  ])
-  const page = await ctx.newPage()
-  return { ctx, page }
-}
-
-async function installRegisterWorkerRoutes(page: Page): Promise<void> {
-  await page.route('**/leapmux.v1.SystemService/GetSystemInfo', async (route) => {
-    const response = await route.fetch()
-    const body = await response.json() as Record<string, unknown>
-    body.workerHubUrl = 'https://hub.example.com'
-    await route.fulfill({ response, json: body })
-  })
-  await page.route('**/leapmux.v1.WorkerManagementService/CreateRegistrationKey', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        registrationKey: 'lmx_reg_example_7f8a2c9e4b1d',
-        expiresAt: new Date(Date.now() + 5 * 60 * 1000).toISOString(),
-      }),
-    })
-  })
-  await page.route('**/leapmux.v1.WorkerManagementService/RevokeRegistrationKey', async (route) => {
-    await route.fulfill({ status: 200, contentType: 'application/json', body: '{}' })
-  })
-}
-
-async function captureParallelWorktreesClip(
-  videoBrowser: Browser,
-  hubUrl: string,
-  adminToken: string,
-  wsMain: string,
-  runDir: string,
-): Promise<void> {
-  if (!await hasFfmpeg()) {
-    console.log('Skipping workflow clips (ffmpeg not found on PATH).')
-    return
-  }
-  const clipViewport = { width: 1280, height: 800 }
-  for (const theme of ['light', 'dark'] as const) {
-    const workDir = join(runDir, `clip-parallel-${theme}`)
-    const { ctx, page: p } = await openVideoPage(videoBrowser, hubUrl, adminToken, theme, clipViewport)
-    try {
-      await p.goto('/', { waitUntil: 'domcontentloaded' })
-      const mainRow = p.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first()
-      await mainRow.waitFor({ state: 'visible', timeout: 25_000 })
-      if (await mainRow.getAttribute('data-active') !== 'true')
-        await mainRow.getByTestId('workspace-title').click()
-      await p.locator('[data-testid="tile"]').nth(1).waitFor({ state: 'visible', timeout: 20_000 })
-      await waitForTheme(p, theme)
-      await resetLeftSidebarScroll(p)
-      await p.waitForTimeout(300)
-
-      // Start recording only after the workspace, tiles, and theme have settled
-      // so frame 0 has no loading screen.
-      const recorder = await SiteVideoRecorder.start(p, {
-        workDir,
-        viewport: clipViewport,
-        scaleFactor: 2,
-      })
-      await recorder.wait(650)
-
-      // Zoom onto Tile 1's diff viewer and toggle Split -> Unified diff mode.
-      const tile1 = p.locator('[data-testid="tile"]').nth(1)
-      const diffToolbar = tile1.locator('[data-testid="diff-mode-toolbar"]:visible').first()
-      if (await diffToolbar.isVisible().catch(() => false)) {
-        const tile1Box = await tile1.boundingBox()
-        if (tile1Box) {
-          await recorder.zoomToRect(
-            {
-              x: tile1Box.x,
-              y: tile1Box.y,
-              width: tile1Box.width,
-              height: Math.min(tile1Box.height, 420),
-            },
-            { padding: 36, maxZoom: 1.65, transitionMs: 450 },
-          )
-        }
-        await recorder.clickLocator(diffToolbar.getByText('Split', { exact: true }))
-        await recorder.wait(950)
-        await recorder.clickLocator(diffToolbar.getByText('Unified', { exact: true }))
-        await recorder.wait(550)
-      }
-
-      // Pan smoothly across at the same zoom level to the left sidebar worktree
-      // tree and switch between isolated worktree tabs.
-      const wsChildren = p.locator(`[data-testid="workspace-children-${wsMain}"]:visible`).first()
-      const wsHeaderBox = await mainRow.boundingBox()
-      const wsChildrenBox = await wsChildren.boundingBox()
-      if (wsHeaderBox && wsChildrenBox) {
-        const treeFocus = unionRects(wsHeaderBox, wsChildrenBox)
-        await recorder.zoomToRect(
-          {
-            x: 0,
-            y: Math.max(0, treeFocus.y - 16),
-            width: Math.min(clipViewport.width, treeFocus.width + 260),
-            height: treeFocus.height + 120,
-          },
-          { padding: 32, maxZoom: 1.65, transitionMs: 650 },
-        )
-      }
-      for (const label of ['Token refresh', 'Webhook HMAC', 'Retry jitter']) {
-        const leaf = wsChildren.locator('[data-testid="tab-tree-leaf"]:visible').filter({ hasText: label }).first()
-        if (await leaf.isVisible().catch(() => false)) {
-          await recorder.clickLocator(leaf)
-          await recorder.wait(750)
-        }
-      }
-      await recorder.zoomOut({ transitionMs: 450 })
-      await recorder.wait(300)
-
-      // Reveal the Quake terminal across the full workspace, then dismiss it.
-      await p.keyboard.press('Control+Backquote')
-      await recorder.wait(1100)
-      await p.keyboard.press('Control+Backquote')
-      await recorder.wait(650)
-
-      const outPath = join(VIDEOS_OUT_DIR, `parallel-worktrees-${theme}.mp4`)
-      await recorder.finish(outPath)
-      console.log(`  wrote parallel-worktrees-${theme}.mp4`)
-      await p.close()
-    }
-    finally {
-      await ctx.close()
-    }
-  }
-}
-
-async function captureTilingFloatingClip(
-  videoBrowser: Browser,
-  hubUrl: string,
-  adminToken: string,
-  workerId: string,
-  wtRetryJitter: string,
-  runDir: string,
-): Promise<void> {
-  if (!await hasFfmpeg())
-    return
-  const clipViewport = { width: 1280, height: 800 }
-  const server = { hubUrl, adminToken, workerId }
-
-  for (const theme of ['light', 'dark'] as const) {
-    // Create a clean single-tile, single-tab workspace per theme so both light
-    // and dark recordings start from an identical minimal layout.
-    const wsTiling = await createWorkspaceViaAPI(hubUrl, adminToken, 'Tiling & floating')
-    const agentTabId = await openAgentViaAPI(
-      server,
-      wsTiling,
-      deliberateWorkingDir(wtRetryJitter, 'documentation tiling and floating clip'),
-      {
-        ...agentOpenOptions(AgentProvider.CLAUDE_CODE, {
-          optionValues: { permissionMode: 'default' },
-        }),
-        title: 'Retry jitter',
-      },
-    )
-    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, wsTiling, 1, 30_000)
-
-    const workDir = join(runDir, `clip-tiling-${theme}`)
-    const { ctx, page: p } = await openVideoPage(videoBrowser, hubUrl, adminToken, theme, clipViewport)
-    try {
-      await p.goto('/', { waitUntil: 'domcontentloaded' })
-      const wsRow = p.locator(`[data-testid="workspace-item-${wsTiling}"]:visible`).first()
-      await wsRow.waitFor({ state: 'visible', timeout: 25_000 })
-      if (await wsRow.getAttribute('data-active') !== 'true')
-        await wsRow.getByTestId('workspace-title').click()
-      await p.locator(`[data-testid="tab"][data-tab-id="${agentTabId}"]:visible`).first().waitFor({ state: 'visible', timeout: 20_000 })
-
-      // Populate one quick turn so the single agent tab shows a real conversation.
-      await typeComposerAndSend(p, 'Summarize the retry backoff jitter update')
-      await waitFor('tiling demo summary rendered and turn settled', async () => {
-        const text = await p.locator('[data-testid="tile"]').first().textContent()
-        if (!text || !text.includes('full-jitter exponential backoff'))
-          return false
-        const interruptVisible = await p.getByRole('button', { name: 'Interrupt' }).first().isVisible().catch(() => false)
-        return !interruptVisible
-      }, 25_000)
-
-      // Collapse the right Files sidebar if visible so the 2-column split and
-      // 2x2 grid have generous width at 1280x800.
-      const filesTab = p.locator('[data-testid="files-filter-changed"]:visible').first()
-      if (await filesTab.isVisible().catch(() => false)) {
-        await p.keyboard.press(`${MOD_KEY}+Shift+BracketRight`)
-        await filesTab.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-      }
-
-      await waitForTheme(p, theme)
-      await resetLeftSidebarScroll(p)
-      await p.waitForTimeout(450)
-
-      // Start recording AFTER setup finishes -> frame 0 is a clean single tile
-      // holding a single settled agent tab (zero loading screen).
-      const recorder = await SiteVideoRecorder.start(p, {
-        workDir,
-        viewport: clipViewport,
-        scaleFactor: 2,
-      })
-      await recorder.wait(750)
-
-      // Step 1: Zoom to the tile header controls and split into two side-by-side tiles.
-      const tile0 = p.locator('[data-testid="tile"]').nth(0)
-      const splitVerticalBtn = tile0.locator('[data-testid="split-vertical"]:visible').first()
-      await splitVerticalBtn.waitFor({ state: 'visible', timeout: 10_000 })
-      const splitBtnBox = await requireBox(splitVerticalBtn, 'split-vertical button')
-      await recorder.zoomToRect(
-        {
-          x: Math.max(0, splitBtnBox.x - 180),
-          y: Math.max(0, splitBtnBox.y - 20),
-          width: 300,
-          height: 240,
-        },
-        { padding: 40, maxZoom: 1.75, transitionMs: 450 },
-      )
-      const splitSaved = waitForLayoutSaved(p)
-      await recorder.clickLocator(splitVerticalBtn)
-      await waitFor('2 side-by-side tiles visible', async () => (await p.locator('[data-testid="tile"]').count()) === 2, 10_000)
-      await splitSaved
-      await recorder.wait(350)
-
-      // Step 2: Stay zoomed in, pan smoothly to the right tile's Make grid button,
-      // pick 2x2, and click to create the real 2x2 grid before zooming out.
-      const rightTile = p.locator('[data-testid="tile"]').nth(1)
-      const makeGridBtn = rightTile.locator('[data-testid="make-grid"]:visible').first()
-      await makeGridBtn.waitFor({ state: 'visible', timeout: 10_000 })
-      const gridBtnBox = await requireBox(makeGridBtn, 'right tile make-grid button')
-      await recorder.zoomToRect(
-        {
-          x: Math.max(0, gridBtnBox.x - 220),
-          y: Math.max(0, gridBtnBox.y - 20),
-          width: 300,
-          height: 280,
-        },
-        { padding: 40, maxZoom: 1.75, transitionMs: 320 },
-      )
-      await recorder.clickLocator(makeGridBtn)
-      const gridPopover = p.locator('[data-testid="grid-size-popover"]:visible').first()
-      await gridPopover.waitFor({ state: 'visible', timeout: 8_000 })
-      await recorder.hoverLocator(gridPopover.locator('[data-testid="grid-size-cell-0-0"]'), 150)
-      await recorder.wait(160)
-      await recorder.hoverLocator(gridPopover.locator('[data-testid="grid-size-cell-0-1"]'), 150)
-      await recorder.wait(160)
-      const cell2x2 = gridPopover.locator('[data-testid="grid-size-cell-1-1"]')
-      await recorder.hoverLocator(cell2x2, 170)
-      await recorder.wait(450)
-
-      const gridSaved = waitForLayoutSaved(p)
-      await recorder.clickLocator(cell2x2, 100)
-      await gridPopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-      await waitFor('left tile plus 2x2 right grid (5 tiles total)', async () => (await p.locator('[data-testid="tile"]').count()) === 5, 10_000)
-      await gridSaved
-      await recorder.wait(300)
-      await recorder.zoomOut({ transitionMs: 480 })
-      await recorder.wait(900)
-
-      // Step 3: Zoom to the left agent tile's Pop out button and pop the agent tab out.
-      const agentTile = p.locator('[data-testid="tile"]').filter({
-        has: p.locator(`[data-testid="tab"][data-tab-id="${agentTabId}"]`),
-      }).first()
-      const popOutBtn = agentTile.locator('[data-testid="pop-out-button"]:visible').first()
-      await popOutBtn.waitFor({ state: 'visible', timeout: 10_000 })
-      const popBtnBox = await requireBox(popOutBtn, 'agent tile pop-out button')
-      await recorder.zoomToRect(
-        {
-          x: Math.max(0, popBtnBox.x - 160),
-          y: Math.max(0, popBtnBox.y - 24),
-          width: 280,
-          height: 180,
-        },
-        { padding: 48, maxZoom: 1.7, transitionMs: 450 },
-      )
-      const popSaved = waitForLayoutSaved(p)
-      await recorder.clickLocator(popOutBtn)
-      const floatWin = p.locator('[data-testid="floating-window"]').first()
-      await floatWin.waitFor({ state: 'visible', timeout: 10_000 })
-      await popSaved
-      await recorder.wait(250)
-      await recorder.zoomOut({ transitionMs: 450 })
-      await recorder.wait(350)
-
-      // Drag the floating agent window slightly toward the left-center so the
-      // right column of the 2x2 grid stays clearly visible, then lower its
-      // opacity via titlebar wheel scroll.
-      const titleBar = floatWin.locator('[data-testid="floating-window-titlebar"]').first()
-      const titleBox = await requireBox(titleBar, 'floating agent titlebar')
-      const moveSaved = waitForLayoutSaved(p)
-      await recorder.drag(
-        titleBox.x + titleBox.width / 2,
-        titleBox.y + titleBox.height / 2,
-        Math.max(360, titleBox.x + titleBox.width / 2 - 40),
-        Math.min(clipViewport.height - 200, titleBox.y + titleBox.height / 2 + 55),
-        380,
-      )
-      await moveSaved
-      await recorder.wait(250)
-
-      const movedTitleBox = await requireBox(titleBar, 'moved floating agent titlebar')
-      await recorder.movePointer(movedTitleBox.x + movedTitleBox.width / 2, movedTitleBox.y + movedTitleBox.height / 2, 8, 140)
-      const opacitySaved = waitForLayoutSaved(p)
-      for (let i = 0; i < 3; i++) {
-        await p.mouse.wheel(0, 120)
-        await recorder.wait(140)
-      }
-      await opacitySaved
-      await recorder.wait(850)
-
-      // Step 4: Drag the agent tab out of the floating window into the top-right
-      // cell of the 2x2 grid so it docks cleanly into the main area and the
-      // empty floating window closes automatically.
-      const floatingTab = floatWin.locator(`[data-testid="tab"][data-tab-id="${agentTabId}"]:visible`).first()
-      await floatingTab.waitFor({ state: 'visible', timeout: 10_000 })
-      const floatingTabBox = await requireBox(floatingTab, 'floating agent tab')
-
-      // Pick the rightmost top-row main tile (outside the floating window) as the
-      // drop destination so the tab lands visibly inside the 2x2 grid.
-      const mainTiles = p.locator('[data-testid="tile"]')
-      const tileCount = await mainTiles.count()
-      let targetTabBarBox: ClipRect | null = null
-      let bestScore = Number.NEGATIVE_INFINITY
-      for (let i = 0; i < tileCount; i++) {
-        const candidate = mainTiles.nth(i)
-        const inFloat = await candidate.evaluate(el => Boolean(el.closest('[data-testid="floating-window"]'))).catch(() => true)
-        if (inFloat)
-          continue
-        const bar = candidate.locator('[data-testid="tab-bar"]:visible').first()
-        const barBox = await bar.boundingBox().catch(() => null)
-        if (!barBox || barBox.width <= 0 || barBox.height <= 0)
-          continue
-        // Favor the top-right grid cell (high X, low Y).
-        const score = barBox.x - barBox.y * 2
-        if (score > bestScore) {
-          bestScore = score
-          targetTabBarBox = barBox
-        }
-      }
-      if (!targetTabBarBox)
-        throw new Error('Could not locate a 2x2 grid tile tab-bar drop target')
-
-      const dragStartX = floatingTabBox.x + floatingTabBox.width / 2
-      const dragStartY = floatingTabBox.y + floatingTabBox.height / 2
-      const dropX = targetTabBarBox.x + Math.min(80, targetTabBarBox.width / 2)
-      const dropY = targetTabBarBox.y + targetTabBarBox.height / 2
-
-      const dockSaved = waitForLayoutSaved(p)
-      await recorder.movePointer(dragStartX, dragStartY, 10, 180)
-      await recorder.wait(80)
-      await p.mouse.down()
-      // Move past GuardedPointerSensor's 10px activation distance first, then glide
-      // smoothly to the top-right grid tile's tab bar.
-      await recorder.movePointer(dragStartX + 18, dragStartY - 8, 6, 120)
-      await recorder.movePointer(dropX, dropY, 20, 480)
-      await recorder.wait(220)
-      await p.mouse.up()
-      await dockSaved
-
-      // Confirm the empty floating window closed automatically; close it as a
-      // defensive fallback if it remains open.
-      const closedAutomatically = await floatWin.waitFor({ state: 'hidden', timeout: 5_000 }).then(() => true, () => false)
-      if (!closedAutomatically) {
-        const closeFloatBtn = floatWin.locator('[data-testid="floating-window-close"]:visible').first()
-        if (await closeFloatBtn.isVisible().catch(() => false)) {
-          await recorder.clickLocator(closeFloatBtn)
-          await floatWin.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-        }
-      }
-      await waitFor('agent tab docked inside main 2x2 grid', async () => {
-        const docked = p.locator(`[data-testid="tab"][data-tab-id="${agentTabId}"]:visible`).first()
-        const inFloat = await docked.evaluate(el => Boolean(el.closest('[data-testid="floating-window"]'))).catch(() => true)
-        return !inFloat
-      }, 10_000)
-      await recorder.wait(950)
-
-      const outPath = join(VIDEOS_OUT_DIR, `tiling-floating-layout-${theme}.mp4`)
-      await recorder.finish(outPath)
-      console.log(`  wrote tiling-floating-layout-${theme}.mp4`)
-      await p.close()
-    }
-    finally {
-      await ctx.close()
-      await deleteWorkspaceViaAPI(hubUrl, adminToken, wsTiling)
-    }
-  }
-}
-
-async function captureRemoteWorkersClip(
-  videoBrowser: Browser,
-  hubUrl: string,
-  adminToken: string,
-  wsMain: string,
-  runDir: string,
-): Promise<void> {
-  if (!await hasFfmpeg())
-    return
-  const clipViewport = { width: 1280, height: 800 }
-  for (const theme of ['light', 'dark'] as const) {
-    const workDir = join(runDir, `clip-workers-${theme}`)
-    const { ctx, page: p } = await openVideoPage(videoBrowser, hubUrl, adminToken, theme, clipViewport)
-    try {
-      await installRegisterWorkerRoutes(p)
-      await p.goto('/', { waitUntil: 'domcontentloaded' })
-      const mainRow = p.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first()
-      await mainRow.waitFor({ state: 'visible', timeout: 25_000 })
-      if (await mainRow.getAttribute('data-active') !== 'true')
-        await mainRow.getByTestId('workspace-title').click()
-      const gpuRow = p.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'gpu-devbox' }).first()
-      await gpuRow.waitFor({ state: 'visible', timeout: 20_000 })
-      await waitForTheme(p, theme)
-      await resetLeftSidebarScroll(p)
-      await p.waitForTimeout(300)
-
-      const recorder = await SiteVideoRecorder.start(p, {
-        workDir,
-        viewport: clipViewport,
-        scaleFactor: 2,
-      })
-      await recorder.wait(600)
-
-      // Zoom onto the Workers sidebar and open the gpu-devbox context menu.
-      const gpuBox = await requireBox(gpuRow, 'gpu-devbox row')
-      await recorder.zoomToRect(
-        {
-          x: 0,
-          y: Math.max(0, gpuBox.y - 90),
-          width: Math.max(360, gpuBox.width + 140),
-          height: 300,
-        },
-        { padding: 36, maxZoom: 1.75, transitionMs: 450 },
-      )
-      await recorder.hoverLocator(gpuRow)
-      await recorder.clickLocator(gpuRow.locator('[aria-expanded]').first())
-      await p.getByRole('menuitem', { name: 'Deregister...', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
-      await recorder.wait(1000)
-      await p.keyboard.press('Escape')
-      await recorder.wait(400)
-
-      // Open the Register worker dialog and zoom in tightly on the title,
-      // POSIX/PowerShell toggle, and registration commands (cropping the bottom
-      // button row so the commands are large and legible).
-      await recorder.clickLocator(p.locator('[data-testid="sidebar-register-worker"]:visible').first())
-      const regDialog = p.getByRole('dialog', { name: 'Register worker' })
-      await regDialog.waitFor({ state: 'visible', timeout: 10_000 })
-      await regDialog.getByTestId('registration-command').waitFor({ state: 'visible', timeout: 10_000 })
-      const regDialogBox = await requireBox(regDialog, 'register worker dialog')
-      await recorder.zoomToRect(
-        {
-          x: regDialogBox.x + 12,
-          y: regDialogBox.y + 8,
-          width: regDialogBox.width - 24,
-          height: Math.round(regDialogBox.height * 0.68),
-        },
-        { padding: 20, maxZoom: 1.65, transitionMs: 480 },
-      )
-      await recorder.wait(900)
-
-      const psTab = regDialog.getByRole('radio', { name: 'PowerShell' })
-      if (await psTab.isVisible().catch(() => false)) {
-        await recorder.clickLocator(psTab)
-        await recorder.wait(950)
-      }
-      const posixTab = regDialog.getByRole('radio', { name: 'POSIX' })
-      if (await posixTab.isVisible().catch(() => false)) {
-        await recorder.clickLocator(posixTab)
-        await recorder.wait(650)
-      }
-
-      await recorder.clickLocator(regDialog.getByRole('button', { name: 'Close', exact: true }))
-      await regDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-      await recorder.zoomOut({ transitionMs: 450 })
-      await recorder.wait(550)
-
-      const outPath = join(VIDEOS_OUT_DIR, `remote-workers-tunnels-${theme}.mp4`)
-      await recorder.finish(outPath)
-      console.log(`  wrote remote-workers-tunnels-${theme}.mp4`)
-      await p.close()
-    }
-    finally {
-      await ctx.close()
-    }
-  }
-}
-
-async function captureInputQueueClip(
-  videoBrowser: Browser,
-  hubUrl: string,
-  adminToken: string,
-  wsMain: string,
-  claudeId: string,
-  runDir: string,
-): Promise<void> {
-  if (!await hasFfmpeg())
-    return
-  const clipViewport = { width: 1280, height: 800 }
-  for (const theme of ['light', 'dark'] as const) {
-    const workDir = join(runDir, `clip-queue-${theme}`)
-    const { ctx, page: p } = await openVideoPage(videoBrowser, hubUrl, adminToken, theme, clipViewport)
-    try {
-      await p.goto('/', { waitUntil: 'domcontentloaded' })
-      const mainRow = p.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first()
-      await mainRow.waitFor({ state: 'visible', timeout: 25_000 })
-      if (await mainRow.getAttribute('data-active') !== 'true')
-        await mainRow.getByTestId('workspace-title').click()
-      const tab = p.locator(`[data-testid="tab"][data-tab-id="${claudeId}"]:visible`).first()
-      await tab.waitFor({ state: 'visible', timeout: 25_000 })
-      await tab.click()
-      const queueRoot = p.locator('[data-testid="agent-input-queue"]:visible').first()
-      await queueRoot.waitFor({ state: 'visible', timeout: 15_000 })
-      await waitForTheme(p, theme)
-      await resetLeftSidebarScroll(p)
-      await p.waitForTimeout(300)
-
-      const recorder = await SiteVideoRecorder.start(p, {
-        workDir,
-        viewport: clipViewport,
-        scaleFactor: 2,
-      })
-      await recorder.wait(600)
-
-      // Smoothly zoom onto the input queue and composer area at the bottom of the agent pane.
-      const editor = p.locator('[data-testid="composer-editor"]:visible .ProseMirror[contenteditable="true"]').first()
-      const queueBox = await queueRoot.boundingBox()
-      const editorBox = await editor.boundingBox()
-      if (queueBox && editorBox) {
-        const focusRect = unionRects(queueBox, editorBox)
-        await recorder.zoomToRect(
-          {
-            x: focusRect.x,
-            y: Math.max(0, focusRect.y - 60),
-            width: focusRect.width,
-            height: focusRect.height + 80,
-          },
-          { padding: 48, maxZoom: 1.55, transitionMs: 450 },
-        )
-      }
-
-      const pauseBtn = p.locator('[data-testid="queue-pause-button"]:visible').first()
-      if (await pauseBtn.isVisible().catch(() => false)) {
-        await recorder.clickLocator(pauseBtn)
-        await recorder.wait(850)
-        await recorder.clickLocator(pauseBtn)
-        await recorder.wait(650)
-      }
-      const scheduleTrigger = p.locator('[data-testid="schedule-send-trigger"]:visible').first()
-      if (await scheduleTrigger.isVisible().catch(() => false)) {
-        await recorder.clickLocator(scheduleTrigger)
-        await recorder.wait(1050)
-        await p.keyboard.press('Escape')
-        await recorder.wait(500)
-      }
-      if (await editor.isVisible().catch(() => false)) {
-        await recorder.clickLocator(editor)
-        await p.keyboard.type('Verify zero allocations under -race before merging.', { delay: 22 })
-        await recorder.wait(550)
-        await p.keyboard.press(`${MOD_KEY}+Enter`)
-        await recorder.wait(900)
-      }
-
-      await recorder.zoomOut({ transitionMs: 450 })
-      await recorder.wait(550)
-
-      const outPath = join(VIDEOS_OUT_DIR, `input-queue-steering-${theme}.mp4`)
-      await recorder.finish(outPath)
-      console.log(`  wrote input-queue-steering-${theme}.mp4`)
-
-      // Remove the item added during the light recording so the dark recording
-      // starts from the exact same 3-item queue state.
-      if (theme === 'light') {
-        const addedRow = queueRoot.locator('> *').filter({ hasText: 'Verify zero allocations under -race' }).first()
-        const deleteBtn = addedRow.getByRole('button', { name: 'Delete' }).first()
-        if (await deleteBtn.isVisible().catch(() => false)) {
-          await deleteBtn.click()
-          const confirmBtn = addedRow.getByRole('button', { name: 'Confirm delete?' }).first()
-          if (await confirmBtn.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true, () => false)) {
-            await confirmBtn.click()
-            await addedRow.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-          }
-        }
-      }
-      await p.close()
-    }
-    finally {
-      await ctx.close()
-    }
-  }
-}
-
 async function main(): Promise<void> {
+  // initGitRepo of the E2E helpers runs git with this environment, and so does each process that
+  // the suite starts. A generator that a git hook starts would otherwise build its fixtures in the
+  // repository of that hook.
+  deleteRepositoryGitEnv(process.env)
+  // A clips-only run checks its clip keys before it starts any process (see selectedClipKeys).
+  const clipsOnly = process.env.DOCS_CLIPS_ONLY === '1'
+    ? selectedClipKeys(process.env.DOCS_CLIPS_FILTER)
+    : undefined
   mkdirSync(OUT_DIR, { recursive: true })
   // Native agent CLIs read instruction files from ancestor directories and
   // macOS caps Unix domain socket paths at 104 bytes, so keep the ephemeral
@@ -2449,6 +1170,7 @@ async function main(): Promise<void> {
   let secondWorker: ChildProcess | undefined
   let suiteStop: (() => Promise<void>) | undefined
   let hubUrlForCleanup: string | undefined
+  let mockModelUrl: string | undefined
   const recordedClips: Record<string, ClipRect> = {}
 
   try {
@@ -2464,6 +1186,7 @@ async function main(): Promise<void> {
     suiteStop = suite.stop
     const { state } = suite
     hubUrlForCleanup = state.hubUrl
+    mockModelUrl = state.mockModelUrl
 
     console.log('Registering second online Worker (gpu-devbox) ...')
     const gpuWorker = await startSecondWorker(runDir, state.hubUrl, state.adminToken, state.agentEnv)
@@ -2473,6 +1196,17 @@ async function main(): Promise<void> {
     // realistic, deterministic tool calls and responses.
     await extendMockModelScenario(state.mockModelUrl, AMBIENT_SCENARIO_ID, {
       rules: [
+        ...fleetRules(repos),
+        ...workspaceTabRules(),
+        {
+          // Codex consolidates its memories after a turn, in requests of its own. The shared
+          // housekeeping rule matches another wording of that request. Without this rule each
+          // request takes one queued answer of the Claude Code turn below.
+          name: 'codex-memory-summary',
+          priority: 'high',
+          when: { protocol: 'openai-responses', user: 'Consolidate the supplied rollout summaries' },
+          respond: { text: 'No memories to consolidate.' },
+        },
         {
           name: 'antigravity-title',
           priority: 'high',
@@ -2650,11 +1384,11 @@ async function main(): Promise<void> {
       }),
       title: 'Retry jitter',
     })
-    await openAgentViaAPI(server, wsMain, deliberateWorkingDir(repos.wtTokenRace, wdReason), {
+    const antigravityId = await openAgentViaAPI(server, wsMain, deliberateWorkingDir(repos.wtTokenRace, wdReason), {
       ...agentOpenOptions(AgentProvider.ANTIGRAVITY_CLI),
       title: 'Token refresh',
     })
-    await openAgentViaAPI(server, wsMain, deliberateWorkingDir(repos.wtWebhookSigs, wdReason), {
+    const codexId = await openAgentViaAPI(server, wsMain, deliberateWorkingDir(repos.wtWebhookSigs, wdReason), {
       ...agentOpenOptions(AgentProvider.CODEX),
       title: 'Webhook HMAC',
     })
@@ -2680,6 +1414,7 @@ async function main(): Promise<void> {
         deviceScaleFactor: 2,
         colorScheme: 'light',
       })
+      await usePlainBusyText(context)
       const [cookieName, ...cookieRest] = state.adminToken.split('=')
       if (!cookieName)
         throw new Error(`Invalid session cookie: ${state.adminToken}`)
@@ -2698,6 +1433,8 @@ async function main(): Promise<void> {
       // consumer of workerHubUrl) and supply a deterministic registration key
       // when that dialog opens during screenshot capture.
       await installRegisterWorkerRoutes(page)
+      // The Worker menu screenshot and the remote Workers clip tell one story: a Linux devbox.
+      await presentWorkerAsLinuxHost(page, 'gpu-devbox')
 
       await page.goto('/', { waitUntil: 'domcontentloaded' })
       const mainRow = page.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first()
@@ -2734,8 +1471,20 @@ async function main(): Promise<void> {
         await mainChildren.waitFor({ state: 'visible', timeout: 10_000 })
       }
 
+      // Give the two other agents of the workspace a turn of their own kind (see WORKSPACE_TAB_TURNS).
+      // A clip that switches to one of their tabs then shows that work, and not the empty state of a
+      // new agent. Each turn runs while its tab is active, so no tab gets an unread mark.
+      const firstTile = page.locator('[data-testid="tile"]').first()
+      for (const [tabId, turn] of [
+        [antigravityId, WORKSPACE_TAB_TURNS.antigravity],
+        [codexId, WORKSPACE_TAB_TURNS.codex],
+      ] as const) {
+        await page.locator(`[data-testid="tab"]${tabIdSelector(tabId)}:visible`).first().click()
+        await runTabTurn(page, firstTile, turn.prompt, turn.marker)
+      }
+
       // Select the Claude Code tab explicitly.
-      const claudeTab = page.locator(`[data-testid="tab"][data-tab-id="${claudeId}"]:visible`).first()
+      const claudeTab = page.locator(`[data-testid="tab"]${tabIdSelector(claudeId)}:visible`).first()
       await claudeTab.click()
 
       console.log('Driving live Claude Code turn (Read -> Edit diff -> Bash permission prompt) ...')
@@ -2758,10 +1507,12 @@ async function main(): Promise<void> {
         return Boolean(text && text.includes('go test'))
       }, 45_000)
 
-      if (process.env.DOCS_CLIPS_ONLY !== '1' && process.env.DOCS_NEW_CLIPS_ONLY !== '1') {
+      if (!clipsOnly) {
         console.log('Capturing coding-agent-chat screenshots (light & dark) ...')
         const chatClip = await centerCanvasClip(page)
         await waitForTheme(page, 'light')
+        // The Edit diff arrived a moment ago, and the app has not colored it yet.
+        await requireSyntaxColors(page, 'coding-agent-chat')
         await snap(page, 'coding-agent-chat', 'light', chatClip, recordedClips)
         await waitForTheme(page, 'dark')
         await snap(page, 'coding-agent-chat', 'dark', chatClip, recordedClips)
@@ -2783,39 +1534,13 @@ async function main(): Promise<void> {
       await split1Saved
 
       const tile1 = page.locator('[data-testid="tile"]').nth(1)
-      const tile1Id = await tile1.getAttribute('data-tile-id')
-      if (!tile1Id)
-        throw new Error('Tile 1 has no data-tile-id attribute')
+      const tile1Id = await requireTileId(tile1, 'Tile 1')
 
       const channel = await getTestChannel(state.hubUrl, state.adminToken)
-      await waitFor('backoff.go tab registered in Tile 1', async () => {
-        await channel.callWorker(
-          state.workerId,
-          WorkerPrivateService.method.registerTabPayload,
-          {
-            payload: {
-              workingDir: repos.wtRetryJitter,
-              kind: {
-                case: 'file',
-                value: { filePath: repos.backoffPath },
-              },
-            },
-            creation: {
-              tabId: randomUUID(),
-              placement: {
-                workspaceId: wsMain,
-                destination: { case: 'tileId', value: tile1Id },
-                insertion: TabInsertion.LAST,
-              },
-              presentation: {
-                fileViewMode: TabFileViewMode.UNIFIED_DIFF,
-                fileDiffBase: 'head-vs-working',
-              },
-            },
-          },
-        )
-        return true
-      }, 10_000, 200)
+      await openFileTabInTile(channel, state.workerId, wsMain, tile1Id, repos.wtRetryJitter, repos.backoffPath, {
+        fileViewMode: TabFileViewMode.UNIFIED_DIFF,
+        fileDiffBase: 'head-vs-working',
+      })
       const diffToolbar = tile1.locator('[data-testid="diff-mode-toolbar"]:visible').first()
       await diffToolbar.waitFor({ state: 'visible', timeout: 20_000 })
       await diffToolbar.getByText('Unified', { exact: true }).click()
@@ -2830,9 +1555,7 @@ async function main(): Promise<void> {
       await split2Saved
 
       const tile2 = page.locator('[data-testid="tile"]').nth(2)
-      const tile2Id = await tile2.getAttribute('data-tile-id')
-      if (!tile2Id)
-        throw new Error('Tile 2 has no data-tile-id attribute')
+      const tile2Id = await requireTileId(tile2, 'Tile 2')
 
       await waitFor('PTY terminal opened in Tile 2', async () => {
         await channel.callWorker(
@@ -2941,49 +1664,36 @@ async function main(): Promise<void> {
       await resetLeftSidebarScroll(page)
       await page.waitForTimeout(250)
 
-      if (process.env.DOCS_NEW_CLIPS_ONLY === '1') {
-        console.log('DOCS_NEW_CLIPS_ONLY=1: capturing tiling/floating and remote-worker clips (light & dark) ...')
-        await captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos.wtRetryJitter, runDir)
-        await captureRemoteWorkersClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
-        await context.close()
-        return
-      }
-
-      if (process.env.DOCS_CLIPS_ONLY === '1') {
-        const filter = (process.env.DOCS_CLIPS_FILTER ?? '')
-          .split(',')
-          .map(s => s.trim().toLowerCase())
-          .filter(Boolean)
-        const want = (name: string) => filter.length === 0 || filter.includes(name)
-        const label = filter.length > 0
-          ? filter.join(', ')
-          : 'all 4'
-        console.log(`DOCS_CLIPS_ONLY=1: capturing workflow clips (${label}, light & dark) at 2x Retina ...`)
-        if (want('parallel'))
-          await captureParallelWorktreesClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
-        if (want('tiling'))
-          await captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos.wtRetryJitter, runDir)
-        if (want('workers'))
-          await captureRemoteWorkersClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
-        if (want('queue')) {
-          await prepareActiveInputQueue(page)
-          const scheduleTrigger = page.locator('[data-testid="schedule-send-trigger"]:visible').first()
-          await scheduleTrigger.click()
-          const schedulePopover = page.locator('[data-testid="schedule-send-popover"]:visible').first()
-          await schedulePopover.waitFor({ state: 'visible', timeout: 10_000 })
-          await schedulePopover.locator('[data-testid="schedule-send-field"]').fill(futureLocalDateTime())
-          await schedulePopover.locator('[data-testid="schedule-send-apply"]').click()
-          await schedulePopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-          await typeComposerAndSend(
-            page,
-            'Run the full integration test suite before opening the pull request.',
-          )
-          await waitFor('scheduled item visible in input queue', async () => {
-            const text = await page.locator('[data-testid="agent-input-queue"]:visible').first().textContent()
-            return Boolean(text && text.includes('Scheduled for'))
-          }, 15_000)
-          await captureInputQueueClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, claudeId, runDir)
+      if (clipsOnly) {
+        // The queue clip needs the queue that the input-queue screenshots leave in a full run.
+        const recorders: Record<ClipKey, () => Promise<void>> = {
+          fleet: () => captureAgentFleetClip(videoBrowser, server, repos, runDir),
+          parallel: () => captureParallelWorktreesClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir),
+          tiling: () => captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos, runDir),
+          workers: () => captureRemoteWorkersClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir),
+          queue: async () => {
+            await prepareActiveInputQueue(page)
+            const scheduleTrigger = page.locator('[data-testid="schedule-send-trigger"]:visible').first()
+            await scheduleTrigger.click()
+            const schedulePopover = page.locator('[data-testid="schedule-send-popover"]:visible').first()
+            await schedulePopover.waitFor({ state: 'visible', timeout: 10_000 })
+            await schedulePopover.locator('[data-testid="schedule-send-field"]').fill(futureLocalDateTime())
+            await schedulePopover.locator('[data-testid="schedule-send-apply"]').click()
+            await schedulePopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+            await typeComposerAndSend(
+              page,
+              'Run the full integration test suite before opening the pull request.',
+            )
+            await waitFor('scheduled item visible in input queue', async () => {
+              const text = await page.locator('[data-testid="agent-input-queue"]:visible').first().textContent()
+              return Boolean(text && text.includes('Scheduled for'))
+            }, 15_000)
+            await captureInputQueueClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, claudeId, runDir)
+          },
         }
+        console.log(`DOCS_CLIPS_ONLY=1: capturing the ${clipsOnly.join(', ')} clips (light & dark) at 2x Retina ...`)
+        for (const key of clipsOnly)
+          await recorders[key]()
         await context.close()
         return
       }
@@ -3025,10 +1735,12 @@ async function main(): Promise<void> {
         recordedClips,
       )
 
+      console.log('Capturing agent fleet clips (light & dark) ...')
+      await captureAgentFleetClip(videoBrowser, server, repos, runDir)
       console.log('Capturing parallel worktrees workflow clips (light & dark) ...')
       await captureParallelWorktreesClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
       console.log('Capturing tiling/floating and remote-worker workflow clips (light & dark) ...')
-      await captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos.wtRetryJitter, runDir)
+      await captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos, runDir)
       await captureRemoteWorkersClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
 
       console.log('Capturing light mode dialogs, menus, popovers & Preferences ...')
@@ -3066,6 +1778,11 @@ async function main(): Promise<void> {
       await videoBrowser.close()
       await browser.close()
     }
+  }
+  catch (error) {
+    if (mockModelUrl)
+      await printModelRequests(mockModelUrl).catch(reason => console.error(`Could not read the model requests: ${reason}`))
+    throw error
   }
   finally {
     await finishCleanup([

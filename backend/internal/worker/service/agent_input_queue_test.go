@@ -1559,6 +1559,23 @@ func TestQueueSnapshotProtoCapsAnUntruncatedItem(t *testing.T) {
 	assert.LessOrEqual(t, len(snapshot.GetItems()[0].GetText()), inputqueue.SnapshotTextPreviewBytes+len("…"))
 }
 
+// The Worker-computed head flags reach the wire unchanged, each on its own item.
+func TestQueueSnapshotProtoCarriesTheHeadFlags(t *testing.T) {
+	t.Parallel()
+
+	item := func(id string) inputqueue.SnapshotItem {
+		return inputqueue.SnapshotItem{ItemMetadata: inputqueue.ItemMetadata{OrderingMetadata: inputqueue.OrderingMetadata{ID: id, AgentID: "agent-1"}}}
+	}
+	head := item("head")
+	head.DispatchesNow = true
+	head.CanSteer = true
+	snapshot := queueSnapshotProto(inputqueue.Snapshot{AgentID: "agent-1", Items: []inputqueue.SnapshotItem{head, item("behind")}})
+	require.Len(t, snapshot.GetItems(), 2)
+	assert.True(t, snapshot.GetItems()[0].GetDispatchesNow())
+	assert.True(t, snapshot.GetItems()[0].GetCanSteer())
+	assert.False(t, snapshot.GetItems()[1].GetDispatchesNow())
+}
+
 // A process that exits between the readiness test and the write never received
 // the input. The manager resolves the provider before it writes, so
 // ErrAgentNotFound always means "not delivered" -- the item returns to the

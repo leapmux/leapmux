@@ -4,6 +4,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
 // Factory Droid's stream-jsonrpc vocabulary that only the worker reads.
@@ -15,7 +18,7 @@ import (
 // reads any of them.
 
 // droidBinaryName is the program the provider launches.
-const droidBinaryName = "droid"
+var droidBinaryName = contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_DROID][0]
 
 // factoryApiVersion is stamped on every stream-jsonrpc message the worker
 // sends. The CLI rejects a message without it with -32700.

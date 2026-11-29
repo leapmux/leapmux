@@ -5,8 +5,30 @@
 # UTF-8 so browsers and LLM clients never decode UTF-8 punctuation as Latin-1.
 # Each wildcard rule is disjoint by extension so Cloudflare never appends
 # duplicate Content-Type values or overrides YAML files under /skills/.
+# The installer is plain text also, so that a browser shows it to a reader who
+# wants to inspect the script before running it.
 /*.txt
   Content-Type: text/plain; charset=utf-8
 
 /*.md
   Content-Type: text/markdown; charset=utf-8
+
+/install.sh
+  Content-Type: text/plain; charset=utf-8
+
+# A file whose name holds a hash of its content never changes, so a browser
+# keeps it for a year and never asks again. In a production build every file
+# under /css/, /js/, and /images/docs/ has such a name, and
+# scripts/verify-site-security.mjs fails a file that has none. The fonts
+# have stable names, so a browser keeps them for a week.
+/css/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/js/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/images/docs/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/fonts/*
+  Cache-Control: public, max-age=604800

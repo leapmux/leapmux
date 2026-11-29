@@ -1,24 +1,38 @@
 ---
-title: "Migrating from tmux, Orca, or Conductor"
-description: "Map your existing tmux, Orca, or Conductor workflow to LeapMux workspaces, git worktrees, persistent terminals, remote Workers, and CLI control."
+title: "Migrating to LeapMux"
+description: "Map your existing tmux, Orca, Herdr, cmux, T3 Code, or Paseo workflow to LeapMux workspaces, git worktrees, persistent terminals, remote Workers, and CLI control."
 type: docs
 weight: 5
 ---
 
-If you already run multiple coding agents in `tmux`, Orca, or Conductor, the same workflows map directly to LeapMux. LeapMux focuses on self-hosted end-to-end encryption behind network address translation (NAT) with zero inbound ports, native desktop and browser access across Linux, Windows, and macOS, {{< agent-provider-count >}} providers with an end-to-end verified feature matrix, and a built-in control command-line interface (CLI) with Agent Skills.
+If you already run multiple coding agents in `tmux`, Orca, Herdr, cmux, T3 Code, or Paseo, the same workflows map directly to LeapMux. LeapMux focuses on self-hosted end-to-end encryption behind network address translation (NAT) with zero inbound ports, native desktop and browser access across Linux, Windows, and macOS, {{< agent-provider-count >}} providers with an end-to-end verified feature matrix, and a built-in control command-line interface (CLI) with Agent Skills.
 
 ## Concept mapping
 
-| Concept | `tmux` | Orca | Conductor | LeapMux |
-| --- | --- | --- | --- | --- |
-| Project / task grouping | Session | Workspace / repo group | Workspace | **Workspace** (left sidebar, grouped under **In progress** and **Archived**) |
-| Split panes & windows | Windows + split panes | Agent panes / tabs | Workspace panes | **Tiling layout** (splits, grids, and floating windows, synced across devices) |
-| Branch isolation | Manual `git worktree add` | Built-in worktrees | Built-in worktrees | **Git options → Create new worktree** per agent or terminal tab, with dirty-worktree protection on close |
-| Shell beside an agent | Adjacent `tmux` pane | Integrated terminal | Integrated terminal | **Terminal tab** tiled beside your agent, plus a per-directory **Quake terminal** |
-| Remote execution | Secure Shell (SSH) + remote `tmux` | SSH, remote, and cloud runtimes | Cloud Firecracker microVMs | **Self-hosted outbound Worker** (`leapmux daemon worker`) — zero inbound ports, end-to-end encrypted |
-| Platforms | Any Unix terminal | Desktop | macOS desktop + cloud | Native desktop app + web browser on **Linux, Windows, and macOS** |
-| Scripting & automation | `tmux send-keys` + `capture-pane` | `orca` CLI and Bots | HTTP / MCP API | **Built-in `leapmux` CLI** (`agent send --wait`, `terminal wait --change`, `events --checkpoint`) + **Agent Skills** |
-| Agent diversity | Any CLI typed into a pane | 27 agents | Focused provider set | {{< agent-provider-count >}} agent CLIs with unified chat and diffs; check the [Supported Agents matrix](/docs/reference/supported-agents/) for per-provider support of permission banners, model switching, and plan approval |
+Pick the tool that you use now. Each table maps its concepts to the concepts of LeapMux.
+
+{{< tabs >}}
+{{< tab name="tmux" selected=true >}}
+{{< compare-table tool="tmux" >}}
+{{< /tab >}}
+{{< tab name="Orca" >}}
+{{< compare-table tool="orca" >}}
+{{< /tab >}}
+{{< tab name="Herdr" >}}
+{{< compare-table tool="herdr" >}}
+{{< /tab >}}
+{{< tab name="cmux" >}}
+{{< compare-table tool="cmux" >}}
+{{< /tab >}}
+{{< tab name="T3 Code" >}}
+{{< compare-table tool="t3-code" >}}
+{{< /tab >}}
+{{< tab name="Paseo" >}}
+{{< compare-table tool="paseo" >}}
+{{< /tab >}}
+{{< /tabs >}}
+
+See [Compare](/compare/) for a page about each of these tools, including where it is the better choice.
 
 ## Three quick adjustments
 

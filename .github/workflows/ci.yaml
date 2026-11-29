@@ -169,8 +169,35 @@ jobs:
         if: matrix.arch == 'amd64'
         run: task lint
 
+      - name: Compute the site resources key
+        id: site-resources-key
+        if: matrix.arch == 'amd64'
+        env:
+          CACHE_HASH: ${{ hashFiles('site/go.mod', 'site/go.sum') }}
+        run: |
+          key="$(node scripts/cache-snapshot.mjs key --kind site-resources --hash "$CACHE_HASH" --week "$CACHE_WEEK")"
+          restore_keys="$(node scripts/cache-snapshot.mjs restore-keys --kind site-resources --hash "$CACHE_HASH")"
+          echo "key=$key" >> "$GITHUB_OUTPUT"
+          echo "restore-keys=$restore_keys" >> "$GITHUB_OUTPUT"
+
+      - name: Restore the processed site images
+        # The site publish job writes this snapshot, and this job only reads it, with the
+        # older snapshots as a fallback: Hugo encodes only the images that it misses.
+        if: matrix.arch == 'amd64'
+        uses: ./.github/actions/build-output-cache
+        with:
+          kind: site-resources
+          key: ${{ steps.site-resources-key.outputs.key }}
+          restore-keys: ${{ steps.site-resources-key.outputs.restore-keys }}
+          writer: 'false'
+
       - name: Build and validate the documentation site
         if: matrix.arch == 'amd64'
+        # The site task reads the newest releases for its download links. The token makes
+        # that read reliable: an anonymous read from a shared runner address meets the rate
+        # limit, and the site then builds without release data.
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: task site
 
       - name: Test (full)
@@ -630,7 +657,7 @@ jobs:
           RELEASE_URL="${REPO_URL}/releases/download/${TAG}"
 
           # Find the most recent auto-generated pre-release tag to limit
-          # the changelog. Use the same filter as the prune step, so stable
+          # the changelog. Use the same filter as the job prune-prereleases, so stable
           # `vX.Y.Z` releases are ignored.
           PREV_TAG=$(gh release list --limit 100 \
             --json tagName,isPrerelease,createdAt \
@@ -702,9 +729,44 @@ jobs:
             artifacts/*.dmg \
             artifacts/*.msi
 
+  homebrew-tap:
+    # Move the pre-release casks of the tap to the new pre-release. The job
+    # prune-prereleases deletes a pre-release after three newer ones, so a tap that
+    # nobody updated would point at a deleted file.
+    needs: prerelease
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/update-homebrew-tap.yaml
+    permissions:
+      contents: read
+    secrets: inherit
+
+  publish-site:
+    # Publish the site again, so that its download links and /releases/prerelease.txt
+    # state the new pre-release. The job does not wait for the tap: the site states the
+    # name of a Homebrew package, and that name holds no version.
+    needs: prerelease
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    uses: ./.github/workflows/publish-site.yaml
+    permissions:
+      contents: read
+    secrets: inherit
+
+  prune-prereleases:
+    # Delete the old pre-releases only after the tap and the site moved to the new one.
+    # This workflow cancels a run on main when a newer push arrives, and that also
+    # cancels the tap and the site of the run. A prune that ran before them could then
+    # delete the pre-release that the published tap and site still offer. A run whose
+    # tap or site fails prunes nothing, and the next run prunes for it.
+    needs: [homebrew-tap, publish-site]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
       - name: Prune old pre-releases (keep latest 3)
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: |
           # Filter to auto-generated prereleases (isPrerelease=true AND tag
           # starts with `prerelease-`), so manual releases from the

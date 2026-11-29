@@ -287,6 +287,10 @@ type SnapshotItem struct {
 	// item (see editRefusal), or "" when the item allows an edit. It states a
 	// rule of the item, never a state that passes, such as a dispatch.
 	EditRefusal string
+	// DispatchesNow reports that the Manager schedules the automatic drain for
+	// this snapshot and that the drain's guard admits this item (see
+	// dispatchGate.automaticModes). Only the head can carry it.
+	DispatchesNow bool
 }
 
 // editRefusal returns the error that refuses every edit of an item of kind,

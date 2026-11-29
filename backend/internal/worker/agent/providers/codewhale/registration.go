@@ -23,7 +23,7 @@ func Registration() agent.Registration {
 		Provider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE,
 		Plugin:   codewhaleProvider{},
 		Start:    Start,
-		Locator:  launch.Binaries("codewhale"),
+		Locator:  launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE]...),
 		// The catalog belongs to the provider the user configured Codewhale for,
 		// so no static entry could be right for everyone. A running agent reads
 		// it from the runtime.

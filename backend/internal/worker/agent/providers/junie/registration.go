@@ -23,7 +23,7 @@ func fallbackJunieModes() []*leapmuxv1.AvailableOption {
 var junieStaticOptionGroups = acp.StaticSecondaryGroup(acp.ModeChannelPermissionMode, fallbackJunieModes())
 
 // junieLocator finds the Junie CLI on the user's PATH.
-var junieLocator = launch.Binaries("junie")
+var junieLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_JUNIE]...)
 
 // Registration states what the worker knows about Junie before an agent starts.
 // Junie reports these catalogs on the session:

@@ -30,7 +30,7 @@ func fallbackGooseCLIModes() []*leapmuxv1.AvailableOption {
 var gooseStaticOptionGroups = acp.StaticSecondaryGroup(acp.ModeChannelPermissionMode, fallbackGooseCLIModes())
 
 // gooseLocator finds the Goose CLI on the user's PATH.
-var gooseLocator = launch.Binaries("goose")
+var gooseLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_GOOSE]...)
 
 // Registration states everything the worker knows about Goose before any of
 // its agents runs: a permission-mode ACP provider whose reasoning axis is a

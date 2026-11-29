@@ -1,0 +1,21 @@
+{{- /*
+  Returns the newest release of one channel, or false when this build has no
+  release data or the channel has no release. release.html and
+  release-index.txt read data/release.json through this partial only.
+
+  scripts/site-release-manifest.mjs writes data/release.json before a build.
+  A manifest that states `available: false` holds no channel.
+
+  Context: the channel, "stable" or "prerelease". An empty string returns
+  false.
+*/ -}}
+{{- $channel := . -}}
+{{- $release := false -}}
+{{- with hugo.Data.release -}}
+  {{- if .available -}}
+    {{- with index .channels $channel -}}
+      {{- $release = . -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- return $release -}}

@@ -1469,6 +1469,17 @@ func (g dispatchGate) admits(allowPaused, requireActive bool) dispatchRefusal {
 	return dispatchAdmitted
 }
 
+// automaticModes returns the dispensations of the automatic drain for this head,
+// in the order that admits takes them. The drain steers a question answer into a
+// running turn that accepts steering (requireActive), and it does that through a
+// pause for a process recovery only (allowPaused). Every other head takes the
+// ordinary drain path.
+func (g dispatchGate) automaticModes() (allowPaused, requireActive bool) {
+	requireActive = g.ActiveTurn && g.TurnSteerable && automaticSteeringKind(g.Head.Kind)
+	allowPaused = requireActive && g.PauseReason == leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY
+	return allowPaused, requireActive
+}
+
 // canPreempt reports whether preemption applies to this gate: the queue is
 // blocked by an active turn or active background work, clearing both would
 // admit the head, and the ordinary drain would not already admit it.
@@ -1667,14 +1678,15 @@ func (s *Store) prepare(ctx context.Context, agentID, expectedInputID string, mo
 	if mode == dispatchSteering && !gate.ActiveTurn && gate.ActiveBackgroundWork {
 		mode = dispatchBypassSteer
 	}
-	// Automatic question delivery uses the current transaction's pause and turn state.
-	requireActive := mode == dispatchSteering || mode == dispatchAutomatic && gate.ActiveTurn && gate.TurnSteerable &&
-		automaticSteeringKind(item.Kind)
-	var allowPaused bool
+	// Automatic question delivery uses the current transaction's pause and turn
+	// state. The snapshot states DispatchesNow from the same dispensations.
+	var allowPaused, requireActive bool
 	switch mode {
 	case dispatchAutomatic:
-		allowPaused = requireActive && gate.PauseReason == leapmuxv1.AgentInputQueuePauseReason_AGENT_INPUT_QUEUE_PAUSE_REASON_PROCESS_RECOVERY
-	case dispatchRetry, dispatchSteering, dispatchBypassSteer:
+		allowPaused, requireActive = gate.automaticModes()
+	case dispatchSteering:
+		allowPaused, requireActive = true, true
+	case dispatchRetry, dispatchBypassSteer:
 		allowPaused = true
 	case dispatchBypassPreempt:
 		allowPaused = false
@@ -3518,6 +3530,13 @@ func snapshotTxWithState(ctx context.Context, tx db.DBTX, agentID string, now ti
 	// the drain dispatches every kind once the turn is over (or immediately when only
 	// background work holds it).
 	snapshot.Items[head].CanPreempt = gate.canPreempt()
+	// The head dispatches now when the Manager schedules the drain for this
+	// snapshot and the drain's own guard admits it. canDrainAutomatically reads
+	// CanSteer, so this line follows the one that sets it. A provider that refuses
+	// the steer of an admitted question answer requeues it, and the next
+	// snapshot states that.
+	snapshot.Items[head].DispatchesNow = gate.admits(gate.automaticModes()) == dispatchAdmitted &&
+		canDrainAutomatically(snapshot)
 	return snapshot, nil
 }
 

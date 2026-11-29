@@ -1,0 +1,71 @@
+{{- /*
+  Returns the Markdown body of the page of one agent (/agents/<id>/).
+
+  content/agents/_content.gotmpl stores this text as the content of the page,
+  so the HTML page and the Markdown export (/agents/<id>/index.md) show the
+  same text, and the body needs no shortcode.
+
+  Like the full matrix, the body shows the user note of a cell and never its
+  detail note, which is evidence for the maintainers.
+
+  Params: the dict that agent-summary.html returns.
+*/ -}}
+{{- $summary := . -}}
+{{- $provider := $summary.provider -}}
+{{- $label := $provider.label -}}
+{{- $model := partialCached "feature-matrix-model.html" "model" -}}
+{{- $agents := len (partialCached "agent-providers.html" "providers") -}}
+
+{{- $lines := slice
+  (printf "LeapMux runs the %s command-line program on a machine that you own, and shows its conversation and its tool calls in a browser or in the desktop app. Several %s sessions can work at the same time, each in its own git worktree, beside the other %d coding agents that LeapMux supports." $label $label (sub $agents 1))
+  ""
+  (printf "- **Tested features that work:** %d of %d" $summary.supported $summary.total)
+  (printf "- **Command that LeapMux looks for:** %s" $summary.command)
+  (printf "- **Name in the `leapmux` CLI:** `%s`" $summary.cli_alias)
+  (printf "- **Site of the agent:** [%s](%s)" $label $provider.url)
+  ""
+  (printf "## Set up %s" $label)
+  ""
+  (printf "1. Install %s on the machine that will run your agents, and confirm that it works in a terminal there. The [%s site](%s) has the steps." $label $label $provider.url)
+  "2. [Install LeapMux](/download/). The desktop app and `leapmux up` run your agents on the same machine. To run them on another machine, [add that machine as a Worker](/docs/recipes/remote-devbox/)."
+  (printf "3. Open the **New agent** dialog with `⇧⌘N` or `Ctrl+Shift+N`, and select **%s** as the **Agent Provider**." $label)
+  ""
+  (printf "LeapMux offers %s on a machine when it finds this command there: %s." $label $summary.command)
+  ""
+  "In a terminal tab of LeapMux, this command opens a new agent tab:"
+  ""
+  "```sh"
+  (printf "leapmux agent open --provider %s" $summary.cli_alias)
+  "```"
+  ""
+  (printf "## What works with %s" $label)
+  ""
+  (printf "LeapMux tests each feature below with %s in an automated end-to-end test. The [feature matrix](/docs/reference/supported-agents/) shows the same rows for all %d agents." $label $agents)
+  ""
+-}}
+{{- range $state := $model.states -}}
+  {{- $lines = $lines | append (printf "- %s %s: %d" $state.symbol $state.label (index $summary.counts $state.id)) -}}
+{{- end -}}
+{{- range $gf := $model.groupedFeatures -}}
+  {{- $lines = $lines | append "" (printf "### %s" $gf.group.label) "" "| Feature | Support | Note |" "| --- | --- | --- |" -}}
+  {{- range $feature := $gf.features -}}
+    {{- $cell := index (index $model.cells $feature.id) $provider.id -}}
+    {{- $state := index $model.stateByID $cell.support -}}
+    {{- /* A table row is one line, and a pipe ends a cell. */ -}}
+    {{- $note := replace (replaceRE `\s*\r?\n+\s*` " " (strings.TrimSpace $cell.userNote)) "|" `\|` -}}
+    {{- $lines = $lines | append (printf "| [%s](/docs/reference/supported-agents/#feature-%s) | %s %s | %s |" (replace $feature.label "|" `\|`) $feature.id $state.symbol $state.label $note) -}}
+  {{- end -}}
+{{- end -}}
+{{- with strings.TrimSpace $provider.userNote -}}
+  {{- $lines = $lines | append "" (printf "## Notes about %s" $label) "" . -}}
+{{- end -}}
+{{- $lines = $lines | append
+  ""
+  "## Next steps"
+  ""
+  "- [Quick Start](/docs/getting-started/quick-start/) — run two agents side by side in five minutes."
+  "- [Coding Agents](/docs/using/coding-agents/) — open an agent, queue input, steer a turn, and answer permission prompts."
+  "- [Worktrees & Branches](/docs/using/worktrees-and-branches/) — give each agent its own branch and directory."
+  (printf "- [All agents](/agents/) — the other %d coding agents." (sub $agents 1))
+-}}
+{{- return (delimit $lines "\n") -}}

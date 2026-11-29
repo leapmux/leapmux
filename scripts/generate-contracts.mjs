@@ -1348,6 +1348,17 @@ export function checkProviders(p, agentEnumValues) {
     mustBe(owner === undefined, 'providers.json', `alias ${JSON.stringify(alias)} is claimed by both ${owner} and ${name}`)
     seen.set(alias, name)
   }
+  // The schema states the shape. Two providers that probe one name would each find
+  // the other's program, so the generator also refuses a name that two providers share.
+  const probedBy = new Map()
+  for (const [name, m] of Object.entries(p.providers)) {
+    mustBe(Array.isArray(m.executables) && m.executables.length > 0, 'providers.json', `${name} states no executable -- the Worker could never find the agent`)
+    for (const executable of m.executables) {
+      const owner = probedBy.get(executable)
+      mustBe(owner === undefined, 'providers.json', `executable ${JSON.stringify(executable)} is probed by both ${owner} and ${name}`)
+      probedBy.set(executable, name)
+    }
+  }
   return {}
 }
 
@@ -1371,6 +1382,10 @@ export function emitGoProviders(p, agentEnumValues) {
       key: `${jsonString(alias)}:`,
       value: goEnum(name),
     })))
+  const executables = goMapBlock(entries.map(([name, m]) => ({
+    key: `${goEnum(name)}:`,
+    value: `{${m.executables.map(jsonString).join(', ')}}`,
+  })))
   const all = ordered.map(n => `\t${goEnum(n)},`).join('\n')
   return `${GO_HEADER('providers.json')}package contracts
 
@@ -1391,6 +1406,13 @@ var ProviderCLIAlias = map[leapmuxv1.AgentProvider]string{
 ${aliases}
 }
 
+// ProviderExecutables is enum -> the bare names that a Worker probes on the
+// search path to find the agent, the preferred one first. Each provider's
+// locator reads its list here, and so do the site and the E2E scenarios.
+var ProviderExecutables = map[leapmuxv1.AgentProvider][]string{
+${executables}
+}
+
 // ProviderParseAliases maps every accepted input form (display name, CLI
 // alias, extra aliases) back to the enum.
 var ProviderParseAliases = map[string]leapmuxv1.AgentProvider{
@@ -1408,6 +1430,12 @@ export function emitTsProviders(p, agentEnumValues) {
   const display = Object.entries(p.providers)
     .map(([name, m]) => `  [${AgentProviderKey(name)}]: ${jsonString(m.displayName)},`)
     .join('\n')
+  const aliases = Object.entries(p.providers)
+    .map(([name, m]) => `  [${AgentProviderKey(name)}]: ${jsonString(m.cliAlias)},`)
+    .join('\n')
+  const executables = Object.entries(p.providers)
+    .map(([name, m]) => `  [${AgentProviderKey(name)}]: [${m.executables.map(jsonString).join(', ')}],`)
+    .join('\n')
   // Proto order, matching the Go twin's AllProviders, so the pre-probe
   // fallback list the browser renders cannot drift from the CLI's list.
   const all = agentEnumValues
@@ -1424,6 +1452,23 @@ import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 /** enum -> user-facing label (the agentProviderLabel source). UNSPECIFIED is absent: callers fall back. */
 export const PROVIDER_DISPLAY_NAME: Readonly<Partial<Record<AgentProvider, string>>> = {
 ${display}
+}
+
+/**
+ * enum -> the alias that the CLI prints for the provider, such as the sender of an
+ * agent message. The E2E suite compares the CLI's output with it. The generator checks that
+ * every provider but UNSPECIFIED has an entry, so the type states every one of them.
+ */
+export const PROVIDER_CLI_ALIAS: Readonly<Record<Exclude<AgentProvider, AgentProvider.UNSPECIFIED>, string>> = {
+${aliases}
+}
+
+/**
+ * enum -> the bare names that a Worker probes on the search path to find the agent, the
+ * preferred one first. The E2E scenarios start each agent by the preferred name.
+ */
+export const PROVIDER_EXECUTABLES: Readonly<Record<Exclude<AgentProvider, AgentProvider.UNSPECIFIED>, readonly [string, ...string[]]>> = {
+${executables}
 }
 
 /** Every non-UNSPECIFIED provider in proto order (the Go twin is contracts.AllProviders). */
@@ -4256,19 +4301,6 @@ export const PROVIDER_PROTOCOLS = [
         tsTable: 'AUTO_REVIEW_ACTION',
         tsType: 'CodexAutoReviewAction',
         doc: '`action.type` values of an auto-review notification',
-      },
-      // `goSlice`, because the ORDER crosses the boundary: the worker starts the first
-      // name that the shell finds, and the E2E suite must ask about the same names in
-      // the same order, or it runs the specs against a CLI that the worker never starts.
-      {
-        key: 'executables',
-        goTable: 'Executable',
-        tsTable: 'EXECUTABLE',
-        tsType: 'CodexExecutable',
-        goSlice: true,
-        readers: ['go'],
-        readersWhy: 'the browser starts no process; the E2E suite under frontend/tests, which this check does not scan, reads the names to skip the Codex specs when the worker can start none of them',
-        doc: 'executable names the worker probes on the search path, in preference order',
       },
     ],
   },

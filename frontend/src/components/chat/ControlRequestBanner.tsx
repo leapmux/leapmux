@@ -8,6 +8,7 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import Square from 'lucide-solid/icons/square'
 import { Match, onCleanup, Show, Switch } from 'solid-js'
 import { IconButton } from '~/components/common/IconButton'
+import { Spinner } from '~/components/common/Spinner'
 import { ControlResponseState } from '~/generated/proto/leapmux/v1/agent_pb'
 import { useCopyButton } from '~/hooks/useCopyButton'
 import { uint8ArrayToBase64 } from '~/lib/base64'
@@ -232,6 +233,16 @@ export const ControlRequestActions: Component<BannerActionsProps> = (props) => {
             onCleanup(() => element.removeEventListener('click', blockUntilReady, true))
           }}
         >
+          {/*
+            A decision waits for the round trip to the Worker, and the disabled buttons
+            alone do not say why nothing happens. global.css.ts removes Oat's spinner of
+            every busy element, so the footer draws its own here. The question surface
+            draws one in its Submit button, so it gets no second one. The spinner sits
+            before the footer row, whose buttons keep their right edge, so no button moves.
+          */}
+          <Show when={props.answerState.responsePending() && !surfaceOf(props.controlSurface, 'question')}>
+            <Spinner data-testid="control-response-pending" />
+          </Show>
           {/*
             No decision for a request nobody can read -- not even the recovery action,
             which offers to SAVE a response that was never composed. Allow would grant

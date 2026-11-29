@@ -95,6 +95,8 @@ export interface AgentEditorPanelProps {
    */
   onRetryPendingSend?: (content: string, attachments: FileAttachment[], scheduledAt: string) => Promise<boolean>
   inputQueue?: AgentInputQueueSnapshot
+  /** When the queue panel shows the row of an input (see AgentInputQueueProps.revealTimeOf). */
+  inputQueueRevealTime?: (inputId: string) => number | undefined
   queueClientId?: string
   /**
    * The title of a tab that the browser holds, by its id. A queued message from
@@ -915,6 +917,9 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
             : {})}
           {...(props.inputQueue !== undefined
             ? { snapshot: props.inputQueue }
+            : {})}
+          {...(props.inputQueueRevealTime !== undefined
+            ? { revealTimeOf: props.inputQueueRevealTime }
             : {})}
           {...(() => {
             const activeEditInputId = queueEdit.activeEditingInput()?.id

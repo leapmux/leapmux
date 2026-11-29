@@ -2,8 +2,11 @@
   LeapMux override of Hextra's scripts/mermaid.html.
 
   Loads a pinned Mermaid release with SRI (honoring site.Params.mermaid.{base,js}
-  when configured for self-hosting), derives neutral themeVariables from
-  custom.css's --hx-color-* hex tokens, serializes theme-toggle resets through
+  when configured for self-hosting), derives its themeVariables from the
+  --hx-color-* and --lm-theme-* variables of the stylesheet (each resolves to a
+  hex color: a color of the app from assets/css/theme-tokens.css, or one of the
+  gray steps 200, 600, 700, and 800 that the same file mixes from two colors of
+  the app; the value beside a variable is only the fallback), serializes theme-toggle resets through
   the render queue, and unobserves rendered diagrams until the theme changes.
 */ -}}
 {{- $mermaidSrc := "https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js" -}}
@@ -46,11 +49,11 @@
       const p = isDark
         ? {
             bg: token("--hx-color-dark", "#1a1917"),
-            surface: "#2a2826",
+            surface: token("--lm-theme-dark-card", "#2a2826"),
             secondary: token("--hx-color-gray-900", "#221f1d"),
             labelBg: token("--hx-color-gray-800", "#312e2a"),
             text: token("--hx-color-gray-100", "#f1efea"),
-            accent: "#14b8a6",
+            accent: token("--lm-theme-dark-primary", "#14b8a6"),
             border: token("--hx-color-gray-700", "#47433e"),
             line: token("--hx-color-gray-400", "#aaa69e"),
             actorLine: token("--hx-color-gray-600", "#5f5b55"),
@@ -62,7 +65,7 @@
             secondary: token("--hx-color-gray-50", "#f7f5f2"),
             labelBg: token("--hx-color-gray-100", "#f1efea"),
             text: token("--hx-color-gray-900", "#221f1d"),
-            accent: "#0d9488",
+            accent: token("--lm-theme-light-primary", "#0d9488"),
             border: token("--hx-color-gray-200", "#d7d2cb"),
             line: token("--hx-color-gray-600", "#5f5b55"),
             actorLine: token("--hx-color-gray-400", "#aaa69e"),

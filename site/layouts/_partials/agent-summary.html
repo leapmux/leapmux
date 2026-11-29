@@ -1,0 +1,55 @@
+{{- /*
+  Returns the facts of one agent that the agent pages show, from the feature
+  matrix and contracts/providers.json (through agent-commands.html).
+
+  Params: a provider of the feature matrix (id, label, icon, url, userNote).
+
+  Returns (dict):
+    provider:  the provider
+    command:   the command that a Worker looks for, as Markdown
+    cli_alias: the name of the agent in the `leapmux` CLI (--provider)
+    total:     the number of published features
+    counts:    a map from the ID of a support state to its number of features
+    supported: the number of features that work
+
+  Call it through partialCached with the provider ID as the key.
+*/ -}}
+{{- $provider := . -}}
+{{- $model := partialCached "feature-matrix-model.html" "model" -}}
+{{- $commands := partialCached "agent-commands.html" "commands" -}}
+
+{{- /* The contract has no matrix ID. scripts/validate-coding-agent-matrix.mjs checks that the two share the display name. */ -}}
+{{- $alias := "" -}}
+{{- range hugo.Data.provider_contract.providers -}}
+  {{- if eq .displayName $provider.label -}}
+    {{- $alias = .cliAlias -}}
+  {{- end -}}
+{{- end -}}
+{{- if not $alias -}}
+  {{- errorf "agent-summary.html: contracts/providers.json has no provider with the display name %q" $provider.label -}}
+{{- end -}}
+
+{{- $counts := dict -}}
+{{- range $model.states -}}
+  {{- $counts = merge $counts (dict .id 0) -}}
+{{- end -}}
+{{- range $feature := $model.features -}}
+  {{- $support := (index (index $model.cells $feature.id) $provider.id).support -}}
+  {{- if not (isset $counts $support) -}}
+    {{- errorf "agent-summary.html: the cell %s/%s has the unknown support state %q" $provider.id $feature.id $support -}}
+  {{- end -}}
+  {{- $counts = merge $counts (dict $support (add (index $counts $support) 1)) -}}
+{{- end -}}
+
+{{- if not (isset $counts "supported") -}}
+  {{- errorf "agent-summary.html: the feature matrix has no support state with the ID %q" "supported" -}}
+{{- end -}}
+
+{{- return (dict
+  "provider" $provider
+  "command" (index $commands $provider.id)
+  "cli_alias" $alias
+  "total" (len $model.features)
+  "counts" $counts
+  "supported" (index $counts "supported")
+) -}}

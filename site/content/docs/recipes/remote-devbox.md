@@ -32,7 +32,7 @@ leapmux auth login --hub https://hub.example.com
 
 ### Mint a registration key on the Hub
 
-{{< screenshot src="register-worker-dialog" alt="LeapMux Register worker dialog showing POSIX and PowerShell commands to register and start a remote Worker" caption="Click + in the Workers sidebar section to mint a single-use registration key and copy the register and start commands." width="656" height="748" >}}
+{{< screenshot src="register-worker-dialog" alt="LeapMux Register worker dialog showing POSIX and PowerShell commands to register and start a remote Worker" caption="Click + in the Workers sidebar section to mint a single-use registration key and copy the register and start commands." >}}
 
 Registration keys are single-use and valid for five minutes. Mint one in either of two ways:
 

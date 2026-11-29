@@ -9,7 +9,7 @@ import (
 )
 
 // ompLocator finds the omp CLI on the user's PATH.
-var ompLocator = launch.Binaries("omp")
+var ompLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI]...)
 
 // ThinkingLevelLabel is the label of omp's effort axis. omp calls it a thinking
 // level (`--thinking`, `set_thinking_level`), so the settings popover uses that

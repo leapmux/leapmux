@@ -1,80 +1,175 @@
 /*
-  LeapMux theme port for Hextra.
+  LeapMux theme port for Hextra, and the components that every page can use.
 
-  Goal: make the docs site match the app's look and feel. The app (frontend/)
-  uses @knadh/oat with project overrides in src/styles/global.css.ts:
-    - a warm "sand / charcoal" neutral palette (not Hextra's cool zinc), and
-    - a teal primary accent (#0d9488 light, #14b8a6 dark).
+  Hextra concatenates this file after its compiled stylesheet on every page.
+  The styles of one page or of one widget live in their own file beside this
+  one, and layouts/_partials/custom/head-end.html loads each of them only where
+  it applies: home.css, download.css, agents.css, matrix.css, changelog.css,
+  cli-cast.css, and table-filter.css.
 
-  Hextra builds its Tailwind utilities from runtime CSS variables, so we recolor
-  by overriding those variables here (custom.css is concatenated after the
-  compiled stylesheet, so these win). The neutral scale is mode-independent --
-  Hextra picks light vs dark steps via `dark:` variants -- so it is defined once
-  in :root; only the primary hue/saturation/lightness differ per mode.
+  Goal: make the site match the look of the app. The app (frontend/) has a
+  warm "sand / charcoal" neutral palette, where Hextra has a cool zinc one, and
+  a teal primary color.
+
+  No color of the app is written here by hand. assets/css/theme-tokens.css
+  writes each one as a variable from contracts/theme-default.json, the file
+  that also gives the app its default theme:
+
+    --lm-theme-light-<token>   the light value, in every mode
+    --lm-theme-dark-<token>    the dark value, in every mode
+    --lm-theme-<token>         the value of the active mode
+
+  That file also sets the primary scale of Hextra (--primary-hue,
+  --primary-saturation, --primary-lightness, and step 600), so that a link and
+  an active item of the theme have the primary color of the app.
+
+  Hextra builds its Tailwind utilities from runtime CSS variables, so this file
+  recolors the theme through those variables. The neutral scale of Hextra does
+  not depend on the mode: Hextra picks a light step or a dark step through its
+  `dark:` variants. So this file defines the scale once, and it uses the
+  variables that state their mode.
 */
 
 :root {
-  /* ---- Primary: teal accent (light) -------------------------------------
-     Hextra derives --hx-color-primary-{50..900} as hsl() from these three.
-     Tuned so primary-600 (links, active items) lands near the app's #0d9488. */
-  --primary-hue: 174deg;
-  --primary-saturation: 76%;
-  --primary-lightness: 38%;
+  /* ---- The teal accent of the site's own components ----------------------
+     Every teal element takes the primary color of the app itself:
+     var(--lm-theme-primary) for a fill, a border, an outline, an icon, and
+     text, with var(--lm-theme-primary-foreground) for a label on that fill.
+     In light mode that color gives 3.7:1 against the page, as it does for a
+     link in the app. This is below the 4.5:1 that WCAG 2.1 AA requires of
+     small text, and the owner of the site chose one teal over that ratio. */
 
-  /* WCAG 2.1 AA (>= 4.5:1) teal accent for light-mode normal text and primary buttons
-     (#0f766e gives 5.47:1 against #fffefc and 5.05:1 against #f7f5f2). */
-  --lm-primary-aa: #0f766e;
-  --lm-primary-aa-hover: #115e59;
+  /* A fill under the pointer: the primary color, a little darker. */
+  --lm-primary-hover: color-mix(in oklab, var(--lm-theme-primary) 86%, #000);
+
+  /* The background of inline code and of a code block: a faint wash of the
+     --foreground of the app in the active mode, as the app tints its code. */
+  --lm-code-wash: color-mix(in srgb, var(--lm-theme-foreground) 7.5%, transparent);
 
   /* ---- Page background / pure surfaces -----------------------------------
-     `white` is the light page + card background; `dark` is the dark page
-     background. Warm both to the app's sand / charcoal. */
-  --hx-color-white: #fffefc; /* app --background (light) */
-  --hx-color-dark: #1a1917;  /* app --background (dark) */
+     `white` is the light page and card background, and `dark` is the dark
+     page background. */
+  --hx-color-white: var(--lm-theme-light-background);
+  --hx-color-dark: var(--lm-theme-dark-background);
 
-  /* ---- Warm neutral ramp (replaces Hextra's cool zinc) -------------------
-     Anchored to the app's tokens: card #f7f5f2, faint #f2f0ec, border #ddd9d3,
-     input #d5d1cb, faint-fg #a09d97, muted-fg #78756f, foreground #22201e,
-     dark surfaces #2a2826/#2e2b28. Used for text, borders, muted UI, the
-     sidebar, code surfaces, etc. */
-  --hx-color-gray-50: #f7f5f2;
-  --hx-color-gray-100: #f1efea;
-  --hx-color-gray-200: #e6e2db;
-  --hx-color-gray-300: #d7d2cb;
-  --hx-color-gray-400: #aaa69e;
-  --hx-color-gray-500: #7c7872;
-  --hx-color-gray-600: #5f5b55;
-  --hx-color-gray-700: #47433e;
-  --hx-color-gray-800: #312e2a;
-  --hx-color-gray-900: #221f1d;
-  --hx-color-gray-950: #1a1917;
+  /* ---- Warm neutral scale (replaces Hextra's cool zinc) ------------------
+     A step that has the role of a token of the app takes that token. Steps
+     200, 600, 700, and 800 have no token of the app: theme-tokens.css mixes
+     each one from two light tokens, as --lm-site-gray-<step>. Hextra uses
+     each of them in both modes: step 200 for a light border and for dark
+     text, and steps 600 to 800 for light text and for dark surfaces and
+     borders. The scale gives the text, the borders, the muted UI, the
+     sidebar, and the code surfaces. */
+  --hx-color-gray-50: var(--lm-theme-light-card);
+  --hx-color-gray-100: var(--lm-theme-light-faint);
+  --hx-color-gray-200: var(--lm-site-gray-200);
+  --hx-color-gray-300: var(--lm-theme-light-input);
+  --hx-color-gray-400: var(--lm-theme-light-faint-foreground);
+  --hx-color-gray-500: var(--lm-theme-light-muted-foreground);
+  --hx-color-gray-600: var(--lm-site-gray-600);
+  --hx-color-gray-700: var(--lm-site-gray-700);
+  --hx-color-gray-800: var(--lm-site-gray-800);
+  --hx-color-gray-900: var(--lm-theme-light-foreground);
+  --hx-color-gray-950: var(--lm-theme-dark-background);
 
-  /* Hextra also uses the `neutral` scale (mostly dark surfaces and borders).
-     Keep it identical to the warm gray ramp so surfaces stay consistent. */
-  --hx-color-neutral-50: #f7f5f2;
-  --hx-color-neutral-100: #f1efea;
-  --hx-color-neutral-200: #e6e2db;
-  --hx-color-neutral-300: #d7d2cb;
-  --hx-color-neutral-400: #aaa69e;
-  --hx-color-neutral-500: #7c7872;
-  --hx-color-neutral-600: #5f5b55;
-  --hx-color-neutral-700: #47433e;
-  --hx-color-neutral-800: #312e2a;
-  --hx-color-neutral-900: #221f1d;
-  --hx-color-neutral-950: #1a1917;
+  /* Hextra also uses the `neutral` scale, mostly for dark surfaces and
+     borders. It is the gray scale, so that the surfaces stay consistent. */
+  --hx-color-neutral-50: var(--hx-color-gray-50);
+  --hx-color-neutral-100: var(--hx-color-gray-100);
+  --hx-color-neutral-200: var(--hx-color-gray-200);
+  --hx-color-neutral-300: var(--hx-color-gray-300);
+  --hx-color-neutral-400: var(--hx-color-gray-400);
+  --hx-color-neutral-500: var(--hx-color-gray-500);
+  --hx-color-neutral-600: var(--hx-color-gray-600);
+  --hx-color-neutral-700: var(--hx-color-gray-700);
+  --hx-color-neutral-800: var(--hx-color-gray-800);
+  --hx-color-neutral-900: var(--hx-color-gray-900);
+  --hx-color-neutral-950: var(--hx-color-gray-950);
 
-  /* Mono stack: the app uses Hack for code. The plain Hack webfont (not the
-     4 MB Hack Nerd Font -- its icon glyphs aren't needed in docs) is loaded
-     from a CDN in the <head>; fall back to the system mono if it fails. */
+  /* Mono stack: the app uses Hack for code. The site serves the plain Hack
+     webfont itself (not the 4 MB Hack Nerd Font, because the docs need no icon
+     glyphs). See the @font-face rules below. The system mono font shows until
+     a face arrives, and stays when a face fails to load. */
   --hx-font-mono: "Hack", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
 }
 
 .dark {
-  /* ---- Primary: teal accent (dark) --------------------------------------
-     Brighter teal on the dark charcoal, matching the app's #14b8a6. */
-  --primary-hue: 172deg;
-  --primary-saturation: 68%;
-  --primary-lightness: 52%;
+  /* A fill under the pointer: the primary color, a little lighter. */
+  --lm-primary-hover: color-mix(in oklab, var(--lm-theme-primary) 86%, #fff);
+}
+
+/*
+  Hack, the code font. The four faces come from the hack-font 3.3.0 package,
+  and scripts/license-overrides/extra/hack/ records the license. A browser
+  fetches a face only when the page shows text in it, and font-display: swap
+  keeps that fetch from blocking the first paint.
+
+  Each face has two files from that package: the official subset, about a
+  quarter of the size, with the Latin letters and the common punctuation, and
+  the full face. A browser tries the face declared last first, so it fetches
+  the full face only for a character outside the range of the subset, such as
+  the block characters of a terminal replay. Each range lists what the subset
+  file holds, so no character of a range falls back to another family.
+*/
+@font-face {
+  font-family: "Hack";
+  src: url("/fonts/hack/hack-regular.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Hack";
+  src: url("/fonts/hack/hack-regular-subset.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-017E, U+0192, U+0E3F, U+2010-2016, U+2018-201E, U+2020-2021, U+2023-2027, U+2030-2034, U+2039-203A, U+203C-203F, U+2044-2049, U+204B, U+20A0-20B5, U+20B7-20B9;
+}
+@font-face {
+  font-family: "Hack";
+  src: url("/fonts/hack/hack-bold.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Hack";
+  src: url("/fonts/hack/hack-bold-subset.woff2") format("woff2");
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-017E, U+0192, U+0E3F, U+2010-2016, U+2018-201E, U+2020-2021, U+2023-2027, U+2030-2034, U+2039-203A, U+203C-203F, U+2044-2049, U+204B, U+20A0-20B5, U+20B7-20B9;
+}
+@font-face {
+  font-family: "Hack";
+  src: url("/fonts/hack/hack-italic.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Hack";
+  src: url("/fonts/hack/hack-italic-subset.woff2") format("woff2");
+  font-weight: 400;
+  font-style: italic;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-017E, U+0192, U+0E3F, U+2010-2016, U+2018-201E, U+2020-2021, U+2023-2027, U+2030-2034, U+2039-203A, U+203C-203F, U+2045-2049, U+204B, U+20A0-20AC, U+20B0-20B5, U+20B7-20B9;
+}
+@font-face {
+  font-family: "Hack";
+  src: url("/fonts/hack/hack-bolditalic.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Hack";
+  src: url("/fonts/hack/hack-bolditalic-subset.woff2") format("woff2");
+  font-weight: 700;
+  font-style: italic;
+  font-display: swap;
+  unicode-range: U+0020-007E, U+00A0-017E, U+0192, U+0E3F, U+2010-2016, U+2018-201E, U+2020-2021, U+2023-2027, U+2030-2034, U+2039-203A, U+203C-203F, U+2045-2049, U+204B, U+20A0-20B5, U+20B7-20B9;
 }
 
 /* Hextra sets `body { background: var(--hx-color-white) }` and applies the dark
@@ -93,36 +188,28 @@
   looks different. Re-tint inline code, fenced blocks, and the filename label
   with the app's warm foreground wash. The fenced inner <code> stays transparent
   so the wash isn't doubled (mirrors the app's `pre code { background: transparent }`).
-  Values are the app's --foreground (rgb(34 32 30) light / rgb(232 230 225) dark).
+  --lm-code-wash above holds the wash.
 */
 .content code,
 .content .hextra-code-block pre,
 .content .hextra-code-block .hextra-code-filename {
-  background-color: rgb(34 32 30 / 0.075);
+  background-color: var(--lm-code-wash);
 }
 .content .hextra-code-block pre code {
   background-color: transparent;
-}
-.dark .content code,
-.dark .content .hextra-code-block pre,
-.dark .content .hextra-code-block .hextra-code-filename {
-  background-color: rgb(232 230 225 / 0.075);
 }
 
 /*
   Scrollbars: match the app's thin, warm scrollbars. Hextra only thins
   .hextra-scrollbar containers (with a cool gray) and leaves the page scrollbar
   at the browser default; the app makes every scrollbar thin and tints the thumb
-  with the muted-foreground color. Port that here (warm muted-foreground wash,
-  lighter in dark mode, like the app's --scrollbar-thumb).
+  with the muted-foreground color. Port that here: a wash of the
+  --muted-foreground of the app in the active mode, like the app's
+  --scrollbar-thumb.
 */
 :root {
-  --lm-scrollbar: rgb(120 117 111 / 0.4);
-  --lm-scrollbar-hover: rgb(120 117 111 / 0.6);
-}
-.dark {
-  --lm-scrollbar: rgb(138 134 128 / 0.4);
-  --lm-scrollbar-hover: rgb(138 134 128 / 0.6);
+  --lm-scrollbar: color-mix(in srgb, var(--lm-theme-muted-foreground) 40%, transparent);
+  --lm-scrollbar-hover: color-mix(in srgb, var(--lm-theme-muted-foreground) 60%, transparent);
 }
 *,
 .hextra-scrollbar,
@@ -186,183 +273,6 @@
 }
 
 /*
-  Provider logo grid (the Supported Agents page). Hextra's prose CSS puts each
-  image on its own line, so the container owns the layout: a wrapping grid of
-  fixed 64px cells, left-aligned.
-*/
-.provider-logos {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, 64px);
-  gap: 12px;
-  justify-content: start;
-  margin-block: 1rem;
-}
-
-.provider-logos img {
-  display: block;
-  width: 64px;
-  height: 64px;
-  object-fit: contain;
-  margin: 0;
-}
-
-.provider-link {
-  position: relative;
-}
-
-.provider-hover-label {
-  position: absolute;
-  z-index: 5;
-  top: calc(100% + 0.25rem);
-  left: 50%;
-  transform: translateX(-50%);
-  padding: 0.25rem 0.5rem;
-  border-radius: 0.25rem;
-  background: var(--hx-color-gray-900);
-  color: white;
-  font-size: 0.75rem;
-  line-height: 1.25;
-  white-space: nowrap;
-  visibility: hidden;
-  pointer-events: none;
-}
-
-.provider-link:hover .provider-hover-label,
-.provider-link:focus-visible .provider-hover-label {
-  visibility: visible;
-}
-
-.dark .provider-hover-label {
-  background: var(--hx-color-gray-100);
-  color: var(--hx-color-gray-900);
-}
-
-/* Keep each provider logo beside its note link in the table header. */
-.content th img {
-  display: inline-block;
-  width: 24px;
-  height: 24px;
-  object-fit: contain;
-  vertical-align: middle;
-}
-
-/* The legend explains the symbol of each support state above the matrix. */
-.feature-matrix-legend {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.25rem 1.5rem;
-  list-style: none;
-  margin-block: 1rem;
-  padding-inline-start: 0;
-}
-
-.feature-matrix-legend li {
-  margin: 0;
-}
-
-/* Group provider columns in tables that can scroll on a narrow screen. */
-.feature-matrix {
-  overflow-x: auto;
-  --matrix-feature-col: 180px;
-  --matrix-provider-col: 49px;
-}
-
-.feature-matrix table {
-  table-layout: fixed;
-  /* Definite width keeps table-layout: fixed identical across partial-width tables. */
-  width: calc(var(--matrix-feature-col) + var(--matrix-provider-cols, 10) * var(--matrix-provider-col) + 2px);
-  /* The outer container scrolls. This table keeps one border for each cell. */
-  display: table;
-  overflow: visible;
-  border-collapse: separate;
-  border-spacing: 0;
-  border: 1px solid var(--hx-color-gray-300);
-}
-
-.dark .feature-matrix table {
-  border-color: var(--hx-color-gray-700);
-}
-
-.feature-matrix table th:first-child {
-  width: var(--matrix-feature-col);
-}
-
-.feature-matrix table th:not(:first-child) {
-  width: var(--matrix-provider-col);
-}
-
-/* Keep an underline off the compact note markers beside each symbol. */
-.feature-matrix table a {
-  text-decoration: none;
-}
-
-.feature-matrix table th,
-.feature-matrix table td {
-  white-space: nowrap;
-  border-left: 0;
-  border-top: 0;
-}
-
-/* Let feature labels wrap inside their narrow column. */
-.feature-matrix table tbody th:first-child {
-  white-space: normal;
-  font-weight: normal;
-  text-align: left;
-}
-
-.feature-matrix table tbody th:first-child a {
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
-}
-
-/*
- * A group header names a feature group. Each group header after the first repeats the
- * provider logos as decoration, so a reader far down the table still sees each column.
- */
-.feature-matrix table tbody tr.feature-group-header th,
-.feature-matrix table tbody tr.feature-group-header td {
-  background: var(--hx-color-gray-100);
-  font-weight: 600;
-}
-
-.dark .feature-matrix table tbody tr.feature-group-header th,
-.dark .feature-matrix table tbody tr.feature-group-header td {
-  background: var(--hx-color-gray-800);
-}
-
-.feature-group-logo {
-  text-align: center;
-}
-
-.feature-group-logo img {
-  display: inline-block;
-  width: 20px;
-  height: 20px;
-  object-fit: contain;
-  vertical-align: middle;
-  margin: 0;
-}
-
-.feature-matrix-definitions dt {
-  font-weight: 600;
-  margin-block-start: 0.75rem;
-  scroll-margin-top: 4rem;
-}
-
-.feature-matrix-definitions dd {
-  margin-inline-start: 0;
-}
-
-.feature-matrix-notes li,
-.feature-matrix-notes div[id^="note-"] {
-  scroll-margin-top: 4rem;
-}
-
-.feature-matrix-notes div[id^="note-"] {
-  margin-block: 0.75rem;
-}
-
-/*
   Documentation screenshots (screenshot shortcode).
   Light and dark variants swap via the root .dark class with zero JavaScript.
 */
@@ -376,8 +286,8 @@
   border-radius: var(--hx-radius-md);
   background: var(--hx-color-gray-50);
   box-shadow:
-    0 2px 10px rgb(34 31 29 / 0.06),
-    0 1px 2px rgb(34 31 29 / 0.04);
+    0 2px 10px color-mix(in srgb, var(--lm-theme-light-foreground) 6%, transparent),
+    0 1px 2px color-mix(in srgb, var(--lm-theme-light-foreground) 4%, transparent);
 }
 
 /*
@@ -494,10 +404,10 @@
   display: inline-flex;
   align-items: center;
   padding: 0.25rem 0.625rem;
-  border: 1px solid var(--hx-color-primary-600);
+  border: 1px solid var(--lm-theme-primary);
   border-radius: var(--hx-radius-sm);
   background: transparent;
-  color: var(--hx-color-primary-700);
+  color: var(--lm-theme-primary);
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.25;
@@ -505,33 +415,16 @@
   transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
 }
 
-.copy-prompt-btn:hover {
-  background: var(--lm-primary-aa);
-  border-color: var(--lm-primary-aa);
-  color: #fffefc;
+.copy-prompt-btn:hover,
+.copy-prompt-btn.is-copied {
+  background: var(--lm-theme-primary);
+  border-color: var(--lm-theme-primary);
+  color: var(--lm-theme-primary-foreground);
 }
 
 .copy-prompt-btn:focus-visible {
-  outline: 2px solid var(--lm-primary-aa);
+  outline: 2px solid var(--lm-theme-primary);
   outline-offset: 2px;
-}
-
-.copy-prompt-btn.is-copied {
-  background: var(--lm-primary-aa);
-  border-color: var(--lm-primary-aa);
-  color: #fffefc;
-}
-
-.dark .copy-prompt-btn {
-  border-color: var(--hx-color-primary-500);
-  color: var(--hx-color-primary-400);
-}
-
-.dark .copy-prompt-btn:hover,
-.dark .copy-prompt-btn.is-copied {
-  background: var(--hx-color-primary-500);
-  border-color: var(--hx-color-primary-500);
-  color: #1a1917;
 }
 
 .copy-prompt .copy-prompt-body,
@@ -570,310 +463,17 @@
 }
 
 /*
-  Landing page hero headline with fluid coding-agent icon ticker.
-  Keeps the ticker beside "of coding agents" on sm+ viewports, expanding to
-  fill the remaining horizontal width inside the page margins without placing
-  links inside <h1>. Drops to a full-width single row on narrow phones with
-  zero horizontal page overflow.
+  Video clip (theme-video partial). The poster image gives the clip its size.
+  The <video> lies over the poster and stays transparent until
+  assets/js/site-media.js marks it visible, so the poster shows first.
 */
-.hero-headline-with-ticker {
-  max-width: 100%;
-  padding-block: 0.5rem;
-}
-
-.hero-headline-with-ticker h1 {
-  padding-block: 0;
-  line-height: 1.12;
-}
-
-.hero-headline-with-ticker .agent-ticker {
-  display: flex;
-  width: 100%;
-  margin-top: 0.75rem;
-}
-
-@media (min-width: 640px) {
-  @supports (grid-template-columns: subgrid) {
-    .hero-headline-with-ticker {
-      display: grid;
-      grid-template-columns: max-content minmax(0, 1fr);
-      grid-template-rows: auto auto;
-      align-items: center;
-      column-gap: 0.75rem;
-    }
-
-    .hero-headline-with-ticker h1 {
-      display: grid;
-      grid-column: 1 / -1;
-      grid-row: 1 / 3;
-      grid-template-columns: subgrid;
-      grid-template-rows: subgrid;
-      align-items: center;
-      align-self: stretch;
-      background-image: none;
-    }
-
-    .hero-headline-line {
-      justify-self: start;
-      line-height: 1.12;
-      padding-bottom: 0.06em;
-      background-image: linear-gradient(to right, var(--hx-color-gray-900), var(--hx-color-gray-600));
-      -webkit-background-clip: text;
-      background-clip: text;
-      color: transparent;
-    }
-
-    .dark .hero-headline-line {
-      background-image: linear-gradient(to right, var(--hx-color-gray-100), var(--hx-color-gray-400));
-    }
-
-    .hero-headline-line--top {
-      grid-column: 1 / -1;
-      grid-row: 1;
-    }
-
-    .hero-headline-line--bottom {
-      grid-column: 1;
-      grid-row: 2;
-      white-space: nowrap;
-    }
-
-    .hero-headline-with-ticker .agent-ticker {
-      grid-column: 2;
-      grid-row: 2;
-      display: flex;
-      width: 100%;
-      min-width: 0;
-      margin-top: 0;
-      align-self: center;
-      z-index: 1;
-    }
-  }
-}
-
-/*
-  Dynamic coding-agent icon ticker (agent-ticker shortcode).
-  Fills the available container width in a single non-wrapping row so it shows
-  as many provider icons as the page width allows while respecting container
-  margins and padding. Fades and softly blurs both edges, and scales animation
-  duration to --agent-ticker-count so scroll speed stays constant as supported
-  providers are added.
-*/
-.agent-ticker {
-  --agent-ticker-item-size: 34px;
-  --agent-ticker-gap: 8px;
-  --agent-ticker-icon-size: 20px;
-  --agent-ticker-edge: 26px;
+.lm-clip {
   position: relative;
-  display: flex;
-  align-items: center;
-  width: 100%;
-  max-width: 100%;
-  min-width: 0;
-  height: calc(var(--agent-ticker-item-size) + 4px);
-  overflow: hidden;
-  overflow: clip;
-  isolation: isolate;
 }
 
-@media (min-width: 768px) {
-  .agent-ticker {
-    --agent-ticker-item-size: 40px;
-    --agent-ticker-gap: 10px;
-    --agent-ticker-icon-size: 24px;
-    --agent-ticker-edge: 32px;
-  }
-}
-
-.agent-ticker-viewport {
-  width: 100%;
-  height: 100%;
-  display: flex;
-  align-items: center;
-  overflow: hidden;
-  overflow: clip;
-  -webkit-mask-image: linear-gradient(
-    to right,
-    transparent 0%,
-    #000 var(--agent-ticker-edge),
-    #000 calc(100% - var(--agent-ticker-edge)),
-    transparent 100%
-  );
-  mask-image: linear-gradient(
-    to right,
-    transparent 0%,
-    #000 var(--agent-ticker-edge),
-    #000 calc(100% - var(--agent-ticker-edge)),
-    transparent 100%
-  );
-}
-
-.agent-ticker-track {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  width: max-content;
-  flex-shrink: 0;
-  will-change: transform;
-  animation: agent-ticker-scroll calc(var(--agent-ticker-count, 31) * 1.4s) linear infinite;
-}
-
-.agent-ticker:hover .agent-ticker-track,
-.agent-ticker[data-offscreen="true"] .agent-ticker-track {
-  animation-play-state: paused;
-}
-
-/* When keyboard focus enters the ticker, switch to horizontal scroll so focused
-   links scroll into view instead of remaining clipped off-screen (WCAG 2.4.7). */
-.agent-ticker:focus-within .agent-ticker-viewport {
-  overflow-x: auto;
-  overflow-y: hidden;
-  scrollbar-width: none;
-}
-
-.agent-ticker:focus-within .agent-ticker-viewport::-webkit-scrollbar {
-  display: none;
-}
-
-.agent-ticker:focus-within .agent-ticker-track {
-  animation: none;
-  will-change: auto;
-}
-
-.agent-ticker:focus-within .agent-ticker-list[aria-hidden="true"] {
-  display: none;
-}
-
-.agent-ticker-list {
-  display: flex;
-  flex-wrap: nowrap;
-  align-items: center;
-  gap: var(--agent-ticker-gap);
-  /* Trailing padding matches the gap so the seam between the two copies stays uniform. */
-  padding: 0 var(--agent-ticker-gap) 0 0;
-  margin: 0;
-  list-style: none;
-  flex-shrink: 0;
-}
-
-.agent-ticker-item {
-  flex: 0 0 auto;
-  margin: 0;
-  padding: 0;
-}
-
-.agent-ticker-link {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--agent-ticker-item-size);
-  height: var(--agent-ticker-item-size);
-  border-radius: var(--hx-radius-md);
-  border: 1px solid var(--hx-color-gray-200);
-  background: var(--hx-color-gray-50);
-  box-shadow: 0 1px 2px rgb(34 31 29 / 0.05);
-  transition: border-color 120ms ease;
-}
-
-.agent-ticker-link:hover {
-  border-color: var(--hx-color-primary-600);
-}
-
-.agent-ticker-link:focus-visible {
-  outline: 2px solid var(--hx-color-primary-600);
-  outline-offset: -2px;
-}
-
-.dark .agent-ticker-link {
-  /* Match the app's dark --card (#2a2826) and --border (#3d3a36) surface. */
-  border-color: #3d3a36;
-  background: #2a2826;
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
-}
-
-.dark .agent-ticker-link:hover {
-  border-color: var(--hx-color-primary-500);
-}
-
-.agent-ticker-link img {
-  width: var(--agent-ticker-icon-size);
-  height: var(--agent-ticker-icon-size);
-  object-fit: contain;
-  margin: 0;
-}
-
-@keyframes agent-ticker-scroll {
-  from {
-    transform: translate3d(0, 0, 0);
-  }
-  to {
-    transform: translate3d(-50%, 0, 0);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .agent-ticker {
-    --agent-ticker-mask-left: 0px;
-    --agent-ticker-mask-right: var(--agent-ticker-edge);
-  }
-
-  .agent-ticker[data-scrolled-left="true"] {
-    --agent-ticker-mask-left: var(--agent-ticker-edge);
-  }
-
-  .agent-ticker[data-scrolled-end="true"] {
-    --agent-ticker-mask-right: 0px;
-  }
-
-  .agent-ticker-viewport {
-    overflow-x: auto;
-    overflow-y: hidden;
-    overscroll-behavior-x: contain;
-    scrollbar-width: none;
-    scroll-snap-type: x proximity;
-    -webkit-mask-image: linear-gradient(
-      to right,
-      transparent 0%,
-      #000 var(--agent-ticker-mask-left),
-      #000 calc(100% - var(--agent-ticker-mask-right)),
-      transparent 100%
-    );
-    mask-image: linear-gradient(
-      to right,
-      transparent 0%,
-      #000 var(--agent-ticker-mask-left),
-      #000 calc(100% - var(--agent-ticker-mask-right)),
-      transparent 100%
-    );
-  }
-
-  .agent-ticker-viewport::-webkit-scrollbar {
-    display: none;
-  }
-
-  .agent-ticker-track {
-    animation: none;
-    will-change: auto;
-  }
-
-  .agent-ticker-list {
-    padding-right: 0;
-  }
-
-  .agent-ticker-list[aria-hidden="true"] {
-    display: none;
-  }
-
-  .agent-ticker-item {
-    scroll-snap-align: start;
-  }
-}
-
-/*
-  Video clip container (video-clip and hero-showcase shortcodes).
-*/
-.lm-video-clip video,
-.lm-hero-panel video {
+.lm-clip .lm-clip-poster,
+.content .lm-clip .lm-clip-poster {
+  display: block;
   width: 100%;
   height: auto;
   aspect-ratio: var(--lm-clip-w, 16) / var(--lm-clip-h, 10);
@@ -882,15 +482,39 @@
   border-radius: 0;
 }
 
+.lm-clip video,
+.content .lm-clip video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  margin: 0;
+  border-radius: 0;
+  opacity: 0;
+  transition: opacity 160ms ease;
+}
+
+.lm-clip video.is-visible {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .lm-clip video {
+    transition: none;
+  }
+}
+
 /*
-  Landing page & /download/ components.
+  A row of buttons, and the buttons of the landing, download, and changelog
+  pages.
 */
-.lm-hero-actions {
+.lm-actions {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
+  justify-content: var(--lm-actions-justify, flex-start);
   gap: 0.75rem;
-  margin-bottom: 1rem;
 }
 
 .lm-btn-primary,
@@ -907,26 +531,16 @@
   transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
 }
 
+/* The primary button has the fill and the label color of a primary button of the app. */
 .lm-btn-primary {
-  background: var(--lm-primary-aa);
-  color: #fffefc !important;
-  border: 1px solid var(--lm-primary-aa);
+  background: var(--lm-theme-primary);
+  color: var(--lm-theme-primary-foreground) !important;
+  border: 1px solid var(--lm-theme-primary);
 }
 
 .lm-btn-primary:hover {
-  background: var(--lm-primary-aa-hover);
-  border-color: var(--lm-primary-aa-hover);
-}
-
-.dark .lm-btn-primary {
-  background: var(--hx-color-primary-500);
-  border-color: var(--hx-color-primary-500);
-  color: #1a1917 !important;
-}
-
-.dark .lm-btn-primary:hover {
-  background: var(--hx-color-primary-400);
-  border-color: var(--hx-color-primary-400);
+  background: var(--lm-primary-hover);
+  border-color: var(--lm-primary-hover);
 }
 
 .lm-btn-secondary {
@@ -935,318 +549,40 @@
   border: 1px solid var(--hx-color-gray-300);
 }
 
-.lm-btn-secondary:hover {
-  border-color: var(--hx-color-primary-600);
-  color: var(--hx-color-primary-700) !important;
-}
-
 .dark .lm-btn-secondary {
   color: var(--hx-color-gray-100) !important;
   border-color: var(--hx-color-gray-700);
 }
 
-.dark .lm-btn-secondary:hover {
-  border-color: var(--hx-color-primary-500);
-  color: var(--hx-color-primary-400) !important;
+/* After the dark rule above, which has the same specificity. */
+.lm-btn-secondary:hover {
+  border-color: var(--lm-theme-primary);
+  color: var(--lm-theme-primary) !important;
 }
 
-.lm-hero-meta {
-  font-size: 0.875rem;
-  color: var(--hx-color-gray-600);
-  margin-bottom: 1.5rem;
-}
 
-.dark .lm-hero-meta {
-  color: var(--hx-color-gray-400);
-}
-
-.lm-hero-meta a,
-.lm-home-faq-item a {
-  color: var(--lm-primary-aa);
-  font-weight: 500;
-  text-decoration: underline;
-  text-underline-offset: 2px;
-}
-
-.dark .lm-hero-meta a,
-.dark .lm-home-faq-item a {
-  color: var(--hx-color-primary-400);
-}
-
-.lm-proof-strip {
-  display: grid;
-  grid-template-columns: 1fr;
-  gap: 0.875rem;
-  margin-block: 2.5rem;
-}
-
-@media (min-width: 560px) {
-  .lm-proof-strip {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (min-width: 960px) {
-  .lm-proof-strip {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
-  }
-}
-
-.lm-proof-item {
-  padding: 1rem 1.125rem;
-  border: 1px solid var(--hx-color-gray-200);
-  border-radius: var(--hx-radius-md);
-  background: var(--hx-color-gray-50);
-}
-
-.dark .lm-proof-item {
-  border-color: var(--hx-color-gray-800);
-  background: var(--hx-color-gray-900);
-}
-
-.lm-proof-value {
-  font-size: 1.125rem;
-  font-weight: 700;
-  color: var(--hx-color-gray-900);
-  margin-bottom: 0.25rem;
-}
-
-.dark .lm-proof-value {
-  color: var(--hx-color-gray-100);
-}
-
-.lm-proof-label {
-  font-size: 0.875rem;
-  line-height: 1.45;
-  color: var(--hx-color-gray-600);
-}
-
-.dark .lm-proof-label {
-  color: var(--hx-color-gray-400);
-}
-
-.lm-showcase {
-  display: flex;
-  flex-direction: column;
-  gap: 3rem;
-  margin-block: 3rem;
-}
-
-.lm-showcase-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1.75rem;
-  align-items: start;
-}
-
-.lm-showcase-copy,
-.lm-showcase-media {
-  min-width: 0;
-  max-width: 100%;
-}
-
-.lm-showcase-media .doc-screenshot {
-  margin-block: 0;
-}
-
-.lm-showcase-media pre,
-.lm-showcase-media .highlight,
-.lm-showcase-media .hextra-code-block {
-  max-width: 100%;
-  overflow-x: auto;
-  border-radius: var(--hx-radius-md);
-}
-
-.lm-showcase-media .highlight pre {
-  margin: 0;
-  padding: 1rem 1.25rem;
-  border: 1px solid var(--hx-color-gray-200);
-  background: var(--hx-color-gray-50) !important;
-  font-size: 0.84rem;
-  line-height: 1.6;
-}
-
-.dark .lm-showcase-media .highlight pre {
-  border-color: var(--hx-color-gray-800);
-  background: var(--hx-color-gray-900) !important;
-}
-
-@media (min-width: 900px) {
-  .lm-showcase-row {
-    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
-    gap: 2.5rem;
-  }
-
-  .lm-showcase-row--reverse .lm-showcase-copy {
-    order: 2;
-  }
-
-  .lm-showcase-row--reverse .lm-showcase-media {
-    order: 1;
-  }
-}
-
-.lm-showcase-eyebrow,
-.lm-download-hero-eyebrow {
+/*
+  A small label above a section heading, and a standalone text link under a
+  section.
+*/
+.lm-eyebrow {
   font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--lm-primary-aa);
+  color: var(--lm-theme-primary);
   margin-bottom: 0.375rem;
 }
 
-.dark .lm-showcase-eyebrow,
-.dark .lm-download-hero-eyebrow {
-  color: var(--hx-color-primary-400);
-}
-
-.lm-showcase-title {
-  font-size: 1.5rem;
-  font-weight: 700;
-  line-height: 1.25;
-  color: var(--hx-color-gray-900);
-  margin: 0 0 0.75rem;
-}
-
-.dark .lm-showcase-title {
-  color: var(--hx-color-gray-100);
-}
-
-.lm-showcase-text {
-  font-size: 0.96875rem;
-  line-height: 1.65;
-  color: var(--hx-color-gray-600);
-  margin: 0 0 0.875rem;
-}
-
-.dark .lm-showcase-text {
-  color: var(--hx-color-gray-300);
-}
-
-.lm-showcase-list {
-  list-style: disc;
-  margin: 0 0 1rem;
-  padding-left: 1.25rem;
-  font-size: 0.9375rem;
-  line-height: 1.65;
-  color: var(--hx-color-gray-700);
-}
-
-.lm-showcase-list li::marker {
-  color: var(--hx-color-primary-600);
-}
-
-.dark .lm-showcase-list {
-  color: var(--hx-color-gray-300);
-}
-
-.dark .lm-showcase-list li::marker {
-  color: var(--hx-color-primary-400);
-}
-
-.lm-showcase-link {
+.lm-link {
   font-size: 0.9375rem;
   font-weight: 600;
-  color: var(--lm-primary-aa);
+  color: var(--lm-theme-primary);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
 
-.dark .lm-showcase-link {
-  color: var(--hx-color-primary-400);
-}
-
-.lm-closing-cta,
-.lm-download-hero {
-  margin-block: 2.5rem;
-  padding: 1.75rem 2rem;
-  border: 1px solid var(--hx-color-gray-200);
-  border-radius: var(--hx-radius-md);
-  background: var(--hx-color-gray-50);
-}
-
-.lm-closing-cta h2 {
-  margin: 0 0 0.5rem;
-  font-size: 1.5rem;
-  font-weight: 700;
-  line-height: 1.25;
-  color: var(--hx-color-gray-900);
-}
-
-.dark .lm-closing-cta h2 {
-  color: var(--hx-color-gray-100);
-}
-
-.lm-closing-cta p {
-  margin: 0 0 0.875rem;
-  color: var(--hx-color-gray-600);
-  line-height: 1.6;
-}
-
-.dark .lm-closing-cta p {
-  color: var(--hx-color-gray-300);
-}
-
-.dark .lm-closing-cta,
-.dark .lm-download-hero {
-  border-color: var(--hx-color-gray-800);
-  background: var(--hx-color-gray-900);
-}
-
-.lm-download-hero-title {
-  font-size: 1.5rem;
-  font-weight: 700;
-  margin: 0 0 0.5rem;
-}
-
-.lm-download-hero-desc {
-  margin: 0 0 1.25rem;
-  color: var(--hx-color-gray-600);
-  line-height: 1.6;
-}
-
-.lm-download-hero-desc code {
-  font-family: var(--hx-font-mono);
-  font-size: 0.875em;
-  padding: 0.1em 0.35em;
-  border-radius: var(--hx-radius-sm);
-  background: var(--hx-color-gray-200);
-  color: var(--hx-color-gray-900);
-}
-
-.dark .lm-download-hero-desc {
-  color: var(--hx-color-gray-300);
-}
-
-.dark .lm-download-hero-desc code {
-  background: var(--hx-color-gray-800);
-  color: var(--hx-color-gray-100);
-}
-
-.lm-download-hero-actions {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.75rem;
-}
-
-.lm-download-content {
-  max-width: 100%;
-  min-width: 0;
-}
-
-.lm-table-scroll {
-  width: 100%;
-  max-width: 100%;
-  overflow-x: auto;
-  margin-block: 1rem 1.5rem;
-}
-
-.lm-table-scroll table {
-  width: 100%;
-  margin: 0;
-}
-
+/* The heading above the popular pages in the search dropdown. */
 .lm-search-popular-heading {
   padding: 0.5rem 0.75rem 0.25rem;
   font-size: 0.75rem;
@@ -1261,769 +597,77 @@
 }
 
 /*
-  Interactive 4-tab hero showcase (hero-showcase shortcode).
+  The link columns of the footer (layouts/_partials/custom/footer.html).
 */
-.lm-hero-showcase {
-  margin-block: 0 2rem;
-}
-
-.lm-hero-tabs {
-  display: inline-flex;
-  flex-wrap: wrap;
-  gap: 0.375rem;
-  max-width: 100%;
-  padding: 0.25rem;
-  margin-bottom: 0.875rem;
-  border: 1px solid var(--hx-color-gray-200);
-  border-radius: var(--hx-radius-md);
-  background: var(--hx-color-gray-50);
-}
-
-.dark .lm-hero-tabs {
-  border-color: var(--hx-color-gray-800);
-  background: var(--hx-color-gray-900);
-}
-
-.lm-hero-tab {
-  appearance: none;
-  padding: 0.4375rem 0.875rem;
-  border: 1px solid transparent;
-  border-radius: calc(var(--hx-radius-md) - 2px);
-  background: transparent;
-  color: var(--hx-color-gray-600);
+.lm-footer {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2rem 1.5rem;
+  padding-top: 3rem;
   font-size: 0.875rem;
-  font-weight: 600;
-  line-height: 1.3;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  line-height: 1.5;
 }
 
-.lm-hero-tab:hover {
-  color: var(--hx-color-gray-900);
-  background: var(--hx-color-gray-100);
+.lm-footer-brand {
+  grid-column: 1 / -1;
 }
 
-.lm-hero-tab:focus-visible {
-  outline: 2px solid var(--hx-color-primary-600);
-  outline-offset: 2px;
-}
+@media (min-width: 900px) {
+  .lm-footer {
+    grid-template-columns: minmax(0, 1.6fr) repeat(4, minmax(0, 1fr));
+  }
 
-.lm-hero-tab[aria-selected="true"] {
-  background: var(--hx-color-white);
-  border-color: var(--hx-color-gray-200);
-  color: var(--hx-color-primary-700);
-  box-shadow: 0 1px 2px rgb(34 31 29 / 0.06);
-}
-
-.dark .lm-hero-tab {
-  color: var(--hx-color-gray-400);
-}
-
-.dark .lm-hero-tab:hover {
-  color: var(--hx-color-gray-100);
-  background: var(--hx-color-gray-800);
-}
-
-.dark .lm-hero-tab:focus-visible {
-  outline-color: var(--hx-color-primary-500);
-}
-
-.dark .lm-hero-tab[aria-selected="true"] {
-  background: var(--hx-color-gray-800);
-  border-color: var(--hx-color-gray-700);
-  color: var(--hx-color-primary-400);
-  box-shadow: 0 1px 2px rgb(0 0 0 / 0.35);
-}
-
-.lm-hero-stage {
-  display: grid;
-}
-
-.lm-hero-stage > .lm-hero-panel {
-  grid-area: 1 / 1;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition: opacity 320ms ease, visibility 0s linear 320ms;
-}
-
-.lm-hero-stage > .lm-hero-panel.is-active {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  z-index: 1;
-  transition: opacity 320ms ease, visibility 0s linear 0s;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .lm-hero-stage > .lm-hero-panel,
-  .lm-hero-stage > .lm-hero-panel.is-active {
-    transition: none;
+  .lm-footer-brand {
+    grid-column: auto;
   }
 }
 
-.lm-hero-panel .doc-screenshot {
-  margin-block: 0;
-}
-
-/*
-  Interactive CLI asciicast replay (cli-cast shortcode) using LeapMux's Default
-  (Dimidium) light and dark terminal palettes from contracts/theme-default.json
-  and frontend/src/styles/themes/default.ts.
-*/
-.lm-cli-cast-figure {
-  margin-block: 0;
-}
-
-.lm-cli-cast-frame {
-  overflow: hidden;
-  border: 1px solid var(--hx-color-gray-300);
-  border-radius: var(--hx-radius-lg);
-  background: var(--hx-color-white);
-  box-shadow: 0 12px 32px rgb(34 32 30 / 0.08), 0 2px 6px rgb(34 32 30 / 0.04);
-}
-
-.dark .lm-cli-cast-frame {
-  border-color: var(--hx-color-gray-700);
-  background: var(--hx-color-dark);
-  box-shadow: 0 14px 36px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
-}
-
-.lm-cli-cast-chrome {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 0.75rem;
-  padding: 0.55rem 0.875rem;
-  border-bottom: 1px solid var(--hx-color-gray-300);
-  background: var(--hx-color-gray-50);
-  color: var(--hx-color-gray-600);
-  font-family: var(--hx-font-mono);
-  font-size: 0.75rem;
-  line-height: 1.2;
-}
-
-.dark .lm-cli-cast-chrome {
-  border-bottom-color: var(--hx-color-gray-700);
-  background: var(--hx-color-gray-800);
-  color: var(--hx-color-gray-400);
-}
-
-.lm-cli-cast-dots {
+.lm-footer-logo {
   display: inline-flex;
   align-items: center;
-  gap: 0.375rem;
-}
-
-.lm-cli-cast-dot {
-  width: 0.625rem;
-  height: 0.625rem;
-  border-radius: 9999px;
-  background: var(--hx-color-gray-300);
-}
-
-.dark .lm-cli-cast-dot {
-  background: var(--hx-color-gray-700);
-}
-
-.lm-cli-cast-title {
-  font-weight: 600;
-  color: var(--hx-color-gray-900);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.dark .lm-cli-cast-title {
-  color: var(--hx-color-gray-100);
-}
-
-.lm-cli-cast-badge {
-  padding: 0.125rem 0.45rem;
-  border-radius: 9999px;
-  background: rgb(222 235 225);
-  color: var(--lm-primary-aa-hover);
-  font-size: 0.6875rem;
-  font-weight: 600;
-  white-space: nowrap;
-}
-
-.dark .lm-cli-cast-badge {
-  background: rgb(45 62 50);
-  color: rgb(45 212 191);
-}
-
-.lm-cli-cast-mount {
-  width: 100%;
-}
-
-.lm-cli-cast-mount .ap-wrapper,
-.lm-cli-cast-mount .ap-player {
-  display: block;
-  width: 100%;
-  border-radius: 0;
-}
-
-.lm-cli-cast-noscript {
-  margin: 0;
-  padding: 1rem;
-  overflow-x: auto;
-  font-size: 0.8125rem;
-  line-height: 1.5;
-  color: var(--hx-color-gray-900);
-  background: var(--hx-color-white);
-}
-
-.dark .lm-cli-cast-noscript {
-  color: var(--hx-color-gray-100);
-  background: var(--hx-color-dark);
-}
-
-/*
-  Landing page changelog velocity strip (changelog-strip shortcode)
-  and full changelog page (changelog-list shortcode).
-*/
-.lm-changelog-strip {
-  margin-block: 3rem 2.5rem;
-}
-
-.lm-changelog-strip-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 0.75rem 1.5rem;
-  margin-bottom: 1.25rem;
-}
-
-.lm-changelog-strip-title {
-  margin: 0;
-  font-size: 1.5rem;
+  gap: 0.5rem;
+  font-size: 1rem;
   font-weight: 700;
-  line-height: 1.25;
   color: var(--hx-color-gray-900);
+  text-decoration: none;
 }
 
-.dark .lm-changelog-strip-title {
+.dark .lm-footer-logo {
   color: var(--hx-color-gray-100);
 }
 
-.lm-changelog-strip-links {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 1.25rem;
+.lm-footer-brand p {
+  max-width: 18rem;
+  margin: 0.75rem 0 0;
 }
 
-.lm-changelog-strip-grid {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr);
-  gap: 1rem;
+.lm-footer-title {
+  margin: 0 0 0.75rem;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  color: var(--hx-color-gray-900);
 }
 
-@media (min-width: 800px) {
-  .lm-changelog-strip-grid {
-    grid-template-columns: repeat(3, minmax(0, 1fr));
-  }
+.dark .lm-footer-title {
+  color: var(--hx-color-gray-100);
 }
 
-.lm-changelog-card {
+.lm-footer-column ul {
   display: flex;
   flex-direction: column;
   gap: 0.5rem;
-  padding: 1.125rem 1.25rem;
-  border: 1px solid var(--hx-color-gray-200);
-  border-radius: var(--hx-radius-md);
-  background: var(--hx-color-gray-50);
-  transition: border-color 120ms ease;
-}
-
-.lm-changelog-card:hover {
-  border-color: var(--hx-color-primary-600);
-}
-
-.dark .lm-changelog-card {
-  border-color: var(--hx-color-gray-800);
-  background: var(--hx-color-gray-900);
-}
-
-.dark .lm-changelog-card:hover {
-  border-color: var(--hx-color-primary-500);
-}
-
-.lm-changelog-date {
-  display: inline-flex;
-  align-self: flex-start;
-  padding: 0.125rem 0.5rem;
-  border: 1px solid var(--hx-color-gray-200);
-  border-radius: var(--hx-radius-sm);
-  background: var(--hx-color-gray-100);
-  color: var(--hx-color-gray-600);
-  font-family: var(--hx-font-mono);
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1.4;
-}
-
-.dark .lm-changelog-date {
-  border-color: var(--hx-color-gray-700);
-  background: var(--hx-color-gray-800);
-  color: var(--hx-color-gray-300);
-}
-
-.lm-changelog-card-title {
+  list-style: none;
   margin: 0;
-  font-size: 1rem;
-  font-weight: 700;
-  line-height: 1.35;
-  color: var(--hx-color-gray-900);
+  padding: 0;
 }
 
-.dark .lm-changelog-card-title {
-  color: var(--hx-color-gray-100);
-}
-
-.lm-changelog-card-title a {
+.lm-footer-column a {
   color: inherit;
   text-decoration: none;
 }
 
-.lm-changelog-card-title a:hover {
-  color: var(--hx-color-primary-600);
+.lm-footer-column a:hover {
+  color: var(--lm-theme-primary);
   text-decoration: underline;
   text-underline-offset: 2px;
-}
-
-.dark .lm-changelog-card-title a:hover {
-  color: var(--hx-color-primary-400);
-}
-
-.lm-changelog-card-summary {
-  margin: 0;
-  font-size: 0.875rem;
-  line-height: 1.55;
-  color: var(--hx-color-gray-600);
-}
-
-.dark .lm-changelog-card-summary {
-  color: var(--hx-color-gray-400);
-}
-
-.lm-changelog-list {
-  display: flex;
-  flex-direction: column;
-  gap: 1.25rem;
-  list-style: none;
-  margin: 0 0 2.5rem;
-  padding: 0;
-}
-
-.lm-changelog-entry {
-  padding: 1.375rem 1.5rem;
-  border: 1px solid var(--hx-color-gray-200);
-  border-radius: var(--hx-radius-md);
-  background: var(--hx-color-gray-50);
-  scroll-margin-top: 5rem;
-}
-
-.dark .lm-changelog-entry {
-  border-color: var(--hx-color-gray-800);
-  background: var(--hx-color-gray-900);
-}
-
-.lm-changelog-entry-header {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.5rem 0.875rem;
-  margin-bottom: 0.625rem;
-}
-
-.lm-changelog-title {
-  margin: 0;
-  font-size: 1.25rem;
-  font-weight: 700;
-  line-height: 1.3;
-  color: var(--hx-color-gray-900);
-}
-
-.dark .lm-changelog-title {
-  color: var(--hx-color-gray-100);
-}
-
-.lm-changelog-summary {
-  margin: 0 0 0.75rem;
-  font-size: 0.9375rem;
-  line-height: 1.6;
-  color: var(--hx-color-gray-600);
-}
-
-.dark .lm-changelog-summary {
-  color: var(--hx-color-gray-300);
-}
-
-.lm-changelog-highlights {
-  list-style: disc;
-  margin: 0;
-  padding-left: 1.25rem;
-  font-size: 0.9375rem;
-  line-height: 1.65;
-  color: var(--hx-color-gray-700);
-}
-
-.lm-changelog-highlights li + li {
-  margin-top: 0.25rem;
-}
-
-.lm-changelog-highlights li::marker {
-  color: var(--hx-color-primary-600);
-}
-
-.dark .lm-changelog-highlights {
-  color: var(--hx-color-gray-300);
-}
-
-.dark .lm-changelog-highlights li::marker {
-  color: var(--hx-color-primary-400);
-}
-
-.lm-changelog-entry code,
-.lm-changelog-card code {
-  font-family: var(--hx-font-mono);
-  font-size: 0.85em;
-  padding: 0.1em 0.35em;
-  border-radius: var(--hx-radius-sm);
-  background: rgb(34 32 30 / 0.075);
-  color: var(--hx-color-gray-900);
-}
-
-.dark .lm-changelog-entry code,
-.dark .lm-changelog-card code {
-  background: rgb(232 230 225 / 0.085);
-  color: var(--hx-color-gray-100);
-}
-
-/*
-  Landing page compact FAQ (native <details>/<summary>).
-*/
-.lm-home-faq {
-  margin-block: 2.5rem;
-}
-
-.lm-home-faq-header {
-  margin-bottom: 1.125rem;
-}
-
-.lm-home-faq-title {
-  margin: 0;
-  font-size: 1.5rem;
-  font-weight: 700;
-  line-height: 1.25;
-  color: var(--hx-color-gray-900);
-}
-
-.dark .lm-home-faq-title {
-  color: var(--hx-color-gray-100);
-}
-
-.lm-home-faq-list {
-  display: flex;
-  flex-direction: column;
-  gap: 0.625rem;
-}
-
-.lm-home-faq-item {
-  border: 1px solid var(--hx-color-gray-200);
-  border-radius: var(--hx-radius-md);
-  background: var(--hx-color-gray-50);
-  transition: border-color 120ms ease;
-}
-
-.lm-home-faq-item[open] {
-  border-color: var(--hx-color-gray-300);
-}
-
-.dark .lm-home-faq-item {
-  border-color: var(--hx-color-gray-800);
-  background: var(--hx-color-gray-900);
-}
-
-.dark .lm-home-faq-item[open] {
-  border-color: var(--hx-color-gray-700);
-}
-
-.lm-home-faq-item > summary {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 1rem;
-  padding: 0.875rem 1.125rem;
-  font-size: 0.96875rem;
-  font-weight: 600;
-  line-height: 1.4;
-  color: var(--hx-color-gray-900);
-  cursor: pointer;
-  list-style: none;
-}
-
-.lm-home-faq-item > summary::-webkit-details-marker {
-  display: none;
-}
-
-.lm-home-faq-item > summary::after {
-  content: "+";
-  flex-shrink: 0;
-  font-size: 1.125rem;
-  font-weight: 500;
-  line-height: 1;
-  color: var(--hx-color-primary-600);
-}
-
-.lm-home-faq-item[open] > summary::after {
-  content: "\2212";
-}
-
-.lm-home-faq-item > summary:focus-visible {
-  outline: 2px solid var(--hx-color-primary-600);
-  outline-offset: -2px;
-  border-radius: var(--hx-radius-md);
-}
-
-.dark .lm-home-faq-item > summary {
-  color: var(--hx-color-gray-100);
-}
-
-.dark .lm-home-faq-item > summary::after {
-  color: var(--hx-color-primary-400);
-}
-
-.dark .lm-home-faq-item > summary:focus-visible {
-  outline-color: var(--hx-color-primary-500);
-}
-
-.lm-home-faq-item > p {
-  margin: 0;
-  padding: 0 1.125rem 1rem;
-  font-size: 0.9375rem;
-  line-height: 1.65;
-  color: var(--hx-color-gray-600);
-}
-
-.dark .lm-home-faq-item > p {
-  color: var(--hx-color-gray-300);
-}
-
-.lm-home-faq-item > p:has(+ .lm-home-faq-social) {
-  padding-bottom: 0.625rem;
-}
-
-.lm-home-faq-social {
-  display: flex;
-  align-items: center;
-  gap: 0.625rem;
-  padding: 0 1.125rem 1rem;
-}
-
-.lm-home-faq-item .lm-social-icon-link {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 2rem;
-  height: 2rem;
-  border-radius: var(--hx-radius-sm, 0.375rem);
-  color: var(--hx-color-gray-600);
-  text-decoration: none;
-  transition: color 120ms ease, background-color 120ms ease;
-}
-
-.lm-home-faq-item .lm-social-icon-link:hover {
-  color: var(--hx-color-gray-900);
-  background: var(--hx-color-gray-200);
-}
-
-.dark .lm-home-faq-item .lm-social-icon-link {
-  color: var(--hx-color-gray-300);
-}
-
-.dark .lm-home-faq-item .lm-social-icon-link:hover {
-  color: var(--hx-color-gray-100);
-  background: var(--hx-color-gray-800);
-}
-
-/*
-  Interactive table filter (table-filter shortcode).
-*/
-.lm-table-filter {
-  margin-block: 1rem 1.5rem;
-}
-
-.lm-table-filter-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.625rem;
-  margin-bottom: 0.75rem;
-}
-
-.lm-table-filter-input {
-  flex: 1 1 14rem;
-  min-width: 0;
-  padding: 0.4375rem 0.75rem;
-  border: 1px solid var(--hx-color-gray-300);
-  border-radius: var(--hx-radius-sm);
-  background: var(--hx-color-white);
-  color: var(--hx-color-gray-900);
-  font-size: 0.875rem;
-  line-height: 1.4;
-  transition: border-color 120ms ease;
-}
-
-.lm-table-filter-input::placeholder {
-  color: var(--hx-color-gray-500);
-}
-
-.lm-table-filter-input:focus {
-  outline: 2px solid transparent;
-  outline-offset: 2px;
-  border-color: var(--lm-primary-aa);
-  box-shadow: 0 0 0 2px rgb(15 118 110 / 0.18);
-}
-
-.dark .lm-table-filter-input {
-  border-color: var(--hx-color-gray-700);
-  background: var(--hx-color-gray-900);
-  color: var(--hx-color-gray-100);
-}
-
-.dark .lm-table-filter-input::placeholder {
-  color: var(--hx-color-gray-400);
-}
-
-.dark .lm-table-filter-input:focus {
-  border-color: var(--hx-color-primary-500);
-  box-shadow: 0 0 0 2px rgb(20 184 166 / 0.22);
-}
-
-.lm-table-filter-clear {
-  appearance: none;
-  padding: 0.4375rem 0.75rem;
-  border: 1px solid var(--hx-color-gray-300);
-  border-radius: var(--hx-radius-sm);
-  background: transparent;
-  color: var(--hx-color-gray-700);
-  font-size: 0.8125rem;
-  font-weight: 600;
-  line-height: 1.3;
-  cursor: pointer;
-  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
-}
-
-.lm-table-filter-clear:hover {
-  border-color: var(--hx-color-primary-600);
-  color: var(--hx-color-primary-700);
-}
-
-.lm-table-filter-clear:focus-visible {
-  outline: 2px solid var(--hx-color-primary-600);
-  outline-offset: 2px;
-}
-
-.lm-table-filter-clear[hidden] {
-  display: none;
-}
-
-.dark .lm-table-filter-clear {
-  border-color: var(--hx-color-gray-700);
-  color: var(--hx-color-gray-300);
-}
-
-.dark .lm-table-filter-clear:hover {
-  border-color: var(--hx-color-primary-500);
-  color: var(--hx-color-primary-400);
-}
-
-.lm-table-filter-count {
-  margin-left: auto;
-  font-size: 0.8125rem;
-  color: var(--hx-color-gray-600);
-  white-space: nowrap;
-}
-
-.dark .lm-table-filter-count {
-  color: var(--hx-color-gray-400);
-}
-
-.lm-table-filter-pills {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 0.375rem;
-  margin-bottom: 0.75rem;
-}
-
-.lm-table-filter-pill {
-  appearance: none;
-  padding: 0.25rem 0.625rem;
-  border: 1px solid var(--hx-color-gray-300);
-  border-radius: var(--hx-radius-md);
-  background: var(--hx-color-gray-50);
-  color: var(--hx-color-gray-700);
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1.35;
-  cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
-}
-
-.lm-table-filter-pill:hover {
-  border-color: var(--hx-color-primary-600);
-  color: var(--hx-color-primary-700);
-}
-
-.lm-table-filter-pill:focus-visible {
-  outline: 2px solid var(--hx-color-primary-600);
-  outline-offset: 2px;
-}
-
-.lm-table-filter-pill[aria-pressed="true"] {
-  background: var(--lm-primary-aa);
-  border-color: var(--lm-primary-aa);
-  color: #fffefc;
-}
-
-.dark .lm-table-filter-pill {
-  border-color: var(--hx-color-gray-700);
-  background: var(--hx-color-gray-900);
-  color: var(--hx-color-gray-300);
-}
-
-.dark .lm-table-filter-pill:hover {
-  border-color: var(--hx-color-primary-500);
-  color: var(--hx-color-primary-400);
-}
-
-.dark .lm-table-filter-pill[aria-pressed="true"] {
-  background: var(--hx-color-primary-500);
-  border-color: var(--hx-color-primary-500);
-  color: #1a1917;
-}
-
-.lm-table-filter-empty {
-  padding: 1rem 1.25rem;
-  margin-top: 0.75rem;
-  border: 1px dashed var(--hx-color-gray-300);
-  border-radius: var(--hx-radius-md);
-  background: var(--hx-color-gray-50);
-  color: var(--hx-color-gray-600);
-  font-size: 0.875rem;
-  text-align: center;
-}
-
-.lm-table-filter-empty[hidden] {
-  display: none;
-}
-
-.dark .lm-table-filter-empty {
-  border-color: var(--hx-color-gray-700);
-  background: var(--hx-color-gray-900);
-  color: var(--hx-color-gray-400);
 }

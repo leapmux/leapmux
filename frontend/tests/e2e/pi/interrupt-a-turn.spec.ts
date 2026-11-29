@@ -10,7 +10,7 @@ import { getTestChannel, openAgentViaAPI } from '../helpers/api'
 import { exerciseControlInterrupt } from '../helpers/controlInterrupt'
 import { exerciseInterruptedPartialAnswer, exerciseInterruptTurn } from '../helpers/nativeLifecycle'
 import { nativeStartupShellEnvironment } from '../helpers/nativeStartupWorker'
-import { resolveNativeStartupLaunch } from '../helpers/nativeStartupWrapper'
+import { resolveProviderStartupLaunch } from '../helpers/nativeStartupWrapper'
 import { withNativeWorker } from '../helpers/nativeWorker'
 import { piEditorProbeToolCall } from '../helpers/providerToolCalls'
 import { newProviderWorkingDir } from '../helpers/providerWorkingDir'
@@ -48,7 +48,7 @@ async function withStopRelayWorker(
 ): Promise<void> {
   const wrapper = createTestDirectory('pi-stop-relay-')
   const shell = createTestDirectory('pi-stop-relay-shell-')
-  const launch = resolveNativeStartupLaunch(server.agentEnv, { binaryName: 'pi' })
+  const launch = resolveProviderStartupLaunch(server.agentEnv, AgentProvider.PI)
   createPiStopRelay(wrapper, { ...options, executable: launch.executable, args: launch.args ?? [] })
   const environment = nativeStartupShellEnvironment(shell, wrapper, hubSpawnEnv(server.agentEnv))
   await withNativeWorker(server, {

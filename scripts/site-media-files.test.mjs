@@ -1,0 +1,80 @@
+// Every screenshot, clip, and poster of the site comes from the site media
+// generator (frontend/scripts/generate-site-media.ts and its site*.ts modules),
+// which `task generate-site-media` runs. A media file that somebody made by
+// hand shows a user interface that no later run reproduces, so it goes stale
+// with the next change of the app, and nobody notices.
+//
+// The test reads the names that the generator writes from its source: the
+// generator starts a Hub, a Worker, and a browser, so the test cannot run it.
+
+import { readdirSync, readFileSync } from 'node:fs'
+import { join, resolve } from 'node:path'
+import { describe, expect, it } from 'bun:test'
+
+const ROOT = resolve(import.meta.dirname, '..')
+const SCRIPTS_DIR = resolve(ROOT, 'frontend/scripts')
+// The entry and every module that it splits its captures into. A test file holds no capture.
+const GENERATOR_FILES = readdirSync(SCRIPTS_DIR)
+  .filter(name => name === 'generate-site-media.ts' || (/^site[A-Z]\w*\.ts$/.test(name) && !name.endsWith('.test.ts')))
+  .toSorted()
+const GENERATOR = GENERATOR_FILES.map(name => readFileSync(join(SCRIPTS_DIR, name), 'utf8')).join('\n')
+const IMAGES_DIR = resolve(ROOT, 'site/static/images/docs')
+const VIDEOS_DIR = resolve(ROOT, 'site/static/videos/docs')
+const THEMES = ['light', 'dark']
+
+/** The first capture group of each match, without duplicates, in order. */
+function captures(pattern) {
+  return [
+    ...new Set([
+      ...GENERATOR.matchAll(pattern),
+    ].map(match => match[1])),
+  ].toSorted()
+}
+
+// `snap(page, '<name>', theme, ...)` writes one screenshot, and
+// `clipOutputs('<name>', theme)` gives the three files of one clip.
+const SCREENSHOT_NAMES = captures(/\bsnap\(\s*\w+,\s*'([^']+)'/g)
+const CLIP_NAMES = captures(/\bclipOutputs\(\s*'([^']+)'/g)
+
+const expectedImages = [
+  ...SCREENSHOT_NAMES.flatMap(name => THEMES.map(theme => `${name}-${theme}.png`)),
+  ...CLIP_NAMES.flatMap(name => THEMES.map(theme => `${name}-poster-${theme}.png`)),
+].toSorted()
+const expectedVideos = CLIP_NAMES.flatMap(name => THEMES.flatMap(theme => [
+  `${name}-${theme}.mp4`,
+  `${name}-${theme}-2x.mp4`,
+])).toSorted()
+
+describe('the media files of the site', () => {
+  it('finds the names that the generator writes', () => {
+    // A generator that changes how it states a name must change the patterns above also.
+    // Otherwise both lists are empty, and the two comparisons below report every file.
+    expect(SCREENSHOT_NAMES.length).toBeGreaterThan(30)
+    expect(CLIP_NAMES.length).toBeGreaterThan(3)
+    for (const name of [
+      ...SCREENSHOT_NAMES,
+      ...CLIP_NAMES,
+    ])
+      expect(name, name).toMatch(/^[a-z0-9]+(?:-[a-z0-9]+)*$/)
+  })
+
+  it('gives every screenshot call and every clip call a name that the test can read', () => {
+    // A name in a variable escapes the patterns, and its files then look hand-made.
+    expect(GENERATOR.match(/\bsnap\(/g).length - 1).toBe(GENERATOR.match(/\bsnap\(\s*\w+,\s*'[^']+'/g).length)
+    expect(GENERATOR.match(/\bclipOutputs\(/g).length - 1).toBe(GENERATOR.match(/\bclipOutputs\(\s*'[^']+'/g).length)
+  })
+
+  it('keeps a screenshot name apart from a clip name', () => {
+    // Both write into one directory, and `<clip>-poster` must not meet a screenshot of that name.
+    expect(SCREENSHOT_NAMES.filter(name => CLIP_NAMES.includes(name))).toEqual([])
+    expect(SCREENSHOT_NAMES.filter(name => CLIP_NAMES.some(clip => name === `${clip}-poster`))).toEqual([])
+  })
+
+  it('holds exactly the screenshots and the posters that the generator writes', () => {
+    expect(readdirSync(IMAGES_DIR).toSorted()).toEqual(expectedImages)
+  })
+
+  it('holds exactly the clips that the generator writes, each at both sizes', () => {
+    expect(readdirSync(VIDEOS_DIR).toSorted()).toEqual(expectedVideos)
+  })
+})

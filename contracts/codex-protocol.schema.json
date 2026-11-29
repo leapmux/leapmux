@@ -22,7 +22,6 @@
     "rawTools",
     "rawFields",
     "rawNamespaces",
-    "executables",
     "execOutput",
     "audioMimeTypes"
   ],
@@ -185,9 +184,6 @@
       "$ref": "#/$defs/table"
     },
     "rawNamespaces": {
-      "$ref": "#/$defs/table"
-    },
-    "executables": {
       "$ref": "#/$defs/table"
     },
     "execOutput": {

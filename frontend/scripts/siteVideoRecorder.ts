@@ -1,7 +1,7 @@
 import type { CDPSession, Locator, Page } from '@playwright/test'
 import { Buffer } from 'node:buffer'
 import { execFile } from 'node:child_process'
-import { mkdirSync, writeFileSync } from 'node:fs'
+import { copyFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { writeFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { promisify } from 'node:util'
@@ -54,6 +54,22 @@ export interface ZoomOptions {
   waitForTransition?: boolean
 }
 
+/**
+ * The files that one recording writes. The site serves the small clip to an element that shows
+ * at most as many pixels as that clip holds, and the large one to every other element.
+ */
+export interface RecorderOutputs {
+  /** The clip at the capture size: the viewport times the scale factor. */
+  largeVideo: string
+  /** The clip at the size of the CSS viewport. */
+  smallVideo: string
+  /**
+   * Frame 0 as a PNG at the capture size. The page shows it before the clip plays, and the clip
+   * starts and ends with the same frame, so the change from the poster to the clip is invisible.
+   */
+  poster: string
+}
+
 export interface RecorderOptions {
   /** Temporary directory for captured lossless PNG frames and concat manifest. */
   workDir: string
@@ -63,9 +79,15 @@ export interface RecorderOptions {
   scaleFactor?: number
   /** Constant output framerate in frames per second (default: 30). */
   fps?: number
-  /** H.264 Constant Rate Factor for visually lossless encoding (default: 17). */
+  /**
+   * H.264 Constant Rate Factor of each clip (default: 15). The text of a pane loses sharpness
+   * while the camera moves at a factor of 21 or more.
+   */
   crf?: number
-  /** x264 preset (default: 'slow'). */
+  /**
+   * x264 preset (default: 'veryslow'). At an equal factor it writes a file that is a fifth
+   * smaller than the file of 'slow', and it costs some seconds for each clip.
+   */
   preset?: string
   /**
    * Duration in milliseconds of the smooth crossfade appended at the end of the
@@ -86,6 +108,23 @@ export interface ZoompanExpressions {
   z: string
   x: string
   y: string
+}
+
+export interface EncodeOptions {
+  /** The concat manifest of the captured frames. */
+  manifestPath: string
+  /** Frame 0, which the loop crossfade returns to. */
+  firstFramePath: string
+  fps: number
+  /** The size of the output in pixels. */
+  width: number
+  height: number
+  durationSec: number
+  loopCrossfadeSec: number
+  zoompan: ZoompanExpressions
+  crf: number
+  preset: string
+  outPath: string
 }
 
 export interface VideoFilterGraphOptions {
@@ -360,6 +399,63 @@ export function buildVideoFilterGraph(options: VideoFilterGraphOptions): {
   }
 }
 
+/**
+ * Build the ffmpeg arguments that encode the captured frames into one MP4 of `width` x `height`.
+ * The camera expressions state source pixels, so one recording gives an output of any size: the
+ * zoompan filter scales each camera crop to the output size.
+ */
+export function buildEncodeArgs(options: EncodeOptions): string[] {
+  const { filterComplex, outputMap, totalOutputSec } = buildVideoFilterGraph(options)
+  const args = [
+    '-y',
+    '-f',
+    'concat',
+    '-safe',
+    '0',
+    '-i',
+    options.manifestPath,
+  ]
+  if (options.loopCrossfadeSec > 0) {
+    args.push(
+      '-loop',
+      '1',
+      '-t',
+      options.loopCrossfadeSec.toFixed(3),
+      '-framerate',
+      String(options.fps),
+      '-i',
+      options.firstFramePath,
+    )
+  }
+  args.push(
+    '-filter_complex',
+    filterComplex,
+    '-map',
+    outputMap,
+    '-t',
+    totalOutputSec.toFixed(3),
+    '-c:v',
+    'libx264',
+    '-preset',
+    options.preset,
+    '-crf',
+    String(options.crf),
+    '-pix_fmt',
+    'yuv420p',
+    '-colorspace',
+    'bt709',
+    '-color_primaries',
+    'bt709',
+    '-color_trc',
+    'bt709',
+    '-movflags',
+    '+faststart',
+    '-an',
+    options.outPath,
+  )
+  return args
+}
+
 async function installDemoCursor(page: Page): Promise<void> {
   await page.evaluate(() => {
     const existing = document.getElementById('__lm_demo_cursor_root')
@@ -531,8 +627,8 @@ export class SiteVideoRecorder {
   static async start(page: Page, options: RecorderOptions): Promise<SiteVideoRecorder> {
     const scaleFactor = options.scaleFactor ?? 2
     const fps = options.fps ?? 30
-    const crf = options.crf ?? 17
-    const preset = options.preset ?? 'slow'
+    const crf = options.crf ?? 15
+    const preset = options.preset ?? 'veryslow'
     const loopCrossfadeMs = Math.max(0, options.loopCrossfadeMs ?? 1000)
     const showCursor = options.showCursor ?? true
 
@@ -683,10 +779,10 @@ export class SiteVideoRecorder {
   }
 
   /**
-   * Stop recording, write the concat manifest, apply smooth pan/zoom in RGB
-   * (`gbrp`), and encode the final BT.709 H.264 MP4.
+   * Stop recording, write the concat manifest, apply the camera moves in RGB (`gbrp`), and encode
+   * the BT.709 H.264 MP4 at both sizes. Also write frame 0 as the poster.
    */
-  async finish(outMp4Path: string): Promise<void> {
+  async finish(outputs: RecorderOutputs): Promise<void> {
     if (this.stopped)
       throw new Error('SiteVideoRecorder.finish() was already called')
 
@@ -705,77 +801,44 @@ export class SiteVideoRecorder {
     const manifestPath = join(this.workDir, 'concat.txt')
     writeFileSync(manifestPath, buildConcatManifest(this.frames, totalMs), 'utf8')
 
-    const zoompan = buildZoompanExpressions(
-      this.keyframes,
-      this.viewport,
-      this.scaleFactor,
-      this.fps,
-    )
-
-    const outWidth = this.expectedWidth
-    const outHeight = this.expectedHeight
-    const durationSec = totalMs / 1000
-    const loopCrossfadeSec = this.loopCrossfadeMs / 1000
-    const { filterComplex, outputMap, totalOutputSec } = buildVideoFilterGraph({
-      fps: this.fps,
-      width: outWidth,
-      height: outHeight,
-      durationSec,
-      loopCrossfadeSec,
-      zoompan,
-    })
-
-    const ffmpegArgs: string[] = [
-      '-y',
-      '-f',
-      'concat',
-      '-safe',
-      '0',
-      '-i',
+    const firstFramePath = this.frames[0]!.path
+    const shared = {
       manifestPath,
-    ]
-    if (loopCrossfadeSec > 0) {
-      const firstFramePath = this.frames[0]!.path
-      ffmpegArgs.push(
-        '-loop',
-        '1',
-        '-t',
-        loopCrossfadeSec.toFixed(3),
-        '-framerate',
-        String(this.fps),
-        '-i',
-        firstFramePath,
-      )
+      firstFramePath,
+      fps: this.fps,
+      durationSec: totalMs / 1000,
+      loopCrossfadeSec: this.loopCrossfadeMs / 1000,
+      zoompan: buildZoompanExpressions(this.keyframes, this.viewport, this.scaleFactor, this.fps),
+      crf: this.crf,
+      preset: this.preset,
     }
-    ffmpegArgs.push(
-      '-filter_complex',
-      filterComplex,
-      '-map',
-      outputMap,
-      '-t',
-      totalOutputSec.toFixed(3),
-      '-c:v',
-      'libx264',
-      '-preset',
-      this.preset,
-      '-crf',
-      String(this.crf),
-      '-pix_fmt',
-      'yuv420p',
-      '-colorspace',
-      'bt709',
-      '-color_primaries',
-      'bt709',
-      '-color_trc',
-      'bt709',
-      '-movflags',
-      '+faststart',
-      '-an',
-      outMp4Path,
-    )
+    const encodes: EncodeOptions[] = [
+      {
+        ...shared,
+        width: this.expectedWidth,
+        height: this.expectedHeight,
+        outPath: outputs.largeVideo,
+      },
+      {
+        ...shared,
+        width: this.viewport.width,
+        height: this.viewport.height,
+        outPath: outputs.smallVideo,
+      },
+    ]
+    // Both encodes at once. Each one decodes every frame and runs its zoompan filter on one
+    // thread, so the two overlap well: on a 10-core machine, the two encodes of one clip took
+    // 14.5 s at once and 18.7 s one after the other. allSettled lets a failed encode's partner
+    // finish, so no ffmpeg process still writes after this method throws.
+    for (const encode of encodes)
+      mkdirSync(dirname(encode.outPath), { recursive: true })
+    const results = await Promise.allSettled(encodes.map(encode => execFileAsync('ffmpeg', buildEncodeArgs(encode))))
+    const failed = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+    if (failed)
+      throw failed.reason
 
-    mkdirSync(dirname(outMp4Path), { recursive: true })
-    await execFileAsync('ffmpeg', ffmpegArgs)
+    mkdirSync(dirname(outputs.poster), { recursive: true })
+    copyFileSync(firstFramePath, outputs.poster)
   }
 
   private pushCameraTransition(nextFrame: CameraFrame, transitionMs: number): void {

@@ -50,13 +50,13 @@ sequenceDiagram
 
 ## Register a Worker
 
-{{< video-clip src="remote-workers-tunnels" poster="register-worker-dialog" alt="Animated walkthrough of inspecting the online gpu-devbox Worker menu and opening the Register worker dialog with POSIX and PowerShell registration commands" caption="Inspect connected remote Workers in the sidebar and mint copy-ready POSIX or PowerShell registration commands in one dialog." width="1280" height="800" >}}
+{{< video-clip src="remote-workers-tunnels" alt="Animated walkthrough of inspecting the online gpu-devbox Worker menu and opening the Register worker dialog with POSIX and PowerShell registration commands" caption="Inspect connected remote Workers in the sidebar and mint copy-ready POSIX or PowerShell registration commands in one dialog." >}}
 
 {{% steps %}}
 
 ### Mint a registration key
 
-{{< screenshot src="register-worker-dialog" alt="LeapMux Register worker dialog showing POSIX and PowerShell shell switcher, registration and start commands, and copy buttons" caption="The Register worker dialog mints a single-use registration key and provides copy-ready POSIX or PowerShell commands." width="656" height="748" >}}
+{{< screenshot src="register-worker-dialog" alt="LeapMux Register worker dialog showing POSIX and PowerShell shell switcher, registration and start commands, and copy buttons" caption="The Register worker dialog mints a single-use registration key and provides copy-ready POSIX or PowerShell commands." >}}
 
 1. In the Hub UI sidebar, click **+** on the **Workers** header (or run `leapmux worker key create`).
 2. Select **POSIX** (macOS/Linux) or **PowerShell** (Windows) and copy the registration and start commands.
@@ -146,7 +146,7 @@ During a graceful Hub shutdown, the Hub sends a suggested reconnect delay that t
 
 Deregistering tells the Hub to forget the Worker and terminate every active workspace tab and terminal running on it.
 
-{{< screenshot src="worker-context-menu" alt="LeapMux Workers sidebar context menu for gpu-devbox displaying Name, Version, Built at, OS, and the Deregister action" caption="Open a Worker's context menu in the left sidebar to inspect its version, build time, and OS, or to deregister it (LeapMux Desktop also exposes tunnel controls here)." width="557" height="250" >}}
+{{< screenshot src="worker-context-menu" alt="LeapMux Workers sidebar context menu for gpu-devbox displaying Name, Version, Built at, OS, and the Deregister action" caption="Open a Worker's context menu in the left sidebar to inspect its version, build time, and OS, or to deregister it (LeapMux Desktop also exposes tunnel controls here)." >}}
 
 - **From the Hub UI:** open the Worker's context menu and select **Deregister...**.
 - **As an administrator over RPC:**
@@ -200,7 +200,7 @@ Three independent pin stores exist (desktop app tunnels reuse the browser's per-
 A Worker never changes its keys while keeping the same Worker ID. Treat every key mismatch as a security incident: reject it and confirm the 4-word `Actual` fingerprint out of band against `key_fingerprint` in the Worker's startup log before accepting or removing a pin.
 {{< /callout >}}
 
-{{< screenshot src="worker-key-mismatch" alt="LeapMux Worker public key changed dialog showing the Worker ID, Expected and Actual four-word fingerprints, and Reject and Accept buttons" caption="If a Hub presents a different public key for a pinned Worker ID, the browser halts the handshake and compares Expected and Actual four-word fingerprints." width="608" height="518" >}}
+{{< screenshot src="worker-key-mismatch" alt="LeapMux Worker public key changed dialog showing the Worker ID, Expected and Actual four-word fingerprints, and Reject and Accept buttons" caption="If a Hub presents a different public key for a pinned Worker ID, the browser halts the handshake and compares Expected and Actual four-word fingerprints." >}}
 
 Non-browser clients (`leapmux` CLI and cross-worker channels) abort immediately on mismatch and print the exact local pin-removal command; pin commands operate locally without requiring a running Worker. See [CLI Guide](/docs/using/cli-guide/#worker-connections-key-pins-and-tunnels).
 

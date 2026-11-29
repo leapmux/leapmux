@@ -1,0 +1,12 @@
+# Words that the site adds after the commands that a Worker looks for. The
+# commands themselves come from `executables` in contracts/providers.json, the
+# list that the locator of each provider probes, so the site cannot drift from
+# the Worker.
+#
+# The key is the provider ID of the feature matrix
+# (frontend/tests/e2e/feature-matrix/checklist.json), and the value is Markdown
+# that follows the last command, after one space.
+# layouts/_partials/agent-commands.html fails the build when a key belongs to
+# no agent.
+codex: "(the name that `cargo install` gives it on Windows)"
+zcode: "on `PATH`, or its desktop application"

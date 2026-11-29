@@ -194,6 +194,23 @@ describe('openAgentViaAPI', () => {
       expect(decoded.sessionSource.value.sourceAgentId).toBe('source-agent-9')
   })
 
+  it('places the tab in the first tile by default, and in the stated tile when one is given', async () => {
+    const stopped = stopWorkerRequest()
+    await expect(openAgentViaAPI(server(), 'workspace', '/project')).rejects.toBe(stopped)
+    await expect(openAgentViaAPI(server(), 'workspace', '/project', { tileId: 'tile-right' })).rejects.toBe(stopped)
+    const placements = callWorker.mock.calls.map((call) => {
+      const requestInit = call[2] as Parameters<typeof create<typeof OpenAgentRequestSchema>>[1]
+      return create(OpenAgentRequestSchema, requestInit).creation?.placement
+    })
+    expect(placements[0]?.workspaceId).toBe('workspace')
+    expect(placements[0]?.destination).toEqual({
+      case: 'firstLeaf',
+      value: expect.anything(),
+    })
+    expect(placements[1]?.workspaceId).toBe('workspace')
+    expect(placements[1]?.destination).toEqual({ case: 'tileId', value: 'tile-right' })
+  })
+
   it('sends the stated git setup unchanged', async () => {
     const stopped = stopWorkerRequest()
     const gitSetup = {
@@ -278,6 +295,20 @@ describe('openAgentViaAPI', () => {
         tabId: '  \t ',
       },
       message: 'tabId must be nonempty',
+    },
+    {
+      label: 'an empty tileId',
+      options: {
+        tileId: '',
+      },
+      message: 'tileId must be nonempty',
+    },
+    {
+      label: 'a blank tileId',
+      options: {
+        tileId: ' \n ',
+      },
+      message: 'tileId must be nonempty',
     },
     {
       label: 'a model given as an option value',

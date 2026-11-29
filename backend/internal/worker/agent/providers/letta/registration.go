@@ -8,7 +8,7 @@ import (
 )
 
 // lettaLocator finds the `letta` program on the user's PATH.
-var lettaLocator = launch.Binaries(lettaBinaryName)
+var lettaLocator = launch.Binaries(contracts.ProviderExecutables[leapmuxv1.AgentProvider_AGENT_PROVIDER_LETTA]...)
 
 // PermissionModeLabel is the label of LeapMux's permission-mode axis for Letta
 // Code. The mode maps onto `runtime_start.mode`.
