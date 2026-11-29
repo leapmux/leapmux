@@ -79,7 +79,7 @@
 /* After the dark rule above, which has the same specificity. */
 .lm-table-filter-clear:hover {
   border-color: var(--lm-theme-primary);
-  color: var(--lm-primary-text);
+  color: var(--lm-theme-primary);
 }
 
 .lm-table-filter-count {
@@ -128,7 +128,7 @@
 /* The two rules below follow the dark rule above, which has the same specificity. */
 .lm-table-filter-pill:hover {
   border-color: var(--lm-theme-primary);
-  color: var(--lm-primary-text);
+  color: var(--lm-theme-primary);
 }
 
 .lm-table-filter-pill[aria-pressed="true"] {

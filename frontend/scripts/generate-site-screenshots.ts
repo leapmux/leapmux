@@ -315,6 +315,13 @@ function writeFile(filePath: string, content: string): void {
   writeFileSync(filePath, content, 'utf8')
 }
 
+/**
+ * The date of every fixture commit. With a fixed author, a fixed date, fixed content, and no
+ * signature, each commit has the same hash in each run, and the terminal of several screenshots
+ * prints those hashes.
+ */
+const FIXTURE_COMMIT_DATE = '2026-01-15T09:00:00+00:00'
+
 function git(cwd: string, ...args: string[]): void {
   execFileSync('git', args, {
     cwd,
@@ -323,8 +330,15 @@ function git(cwd: string, ...args: string[]): void {
       ...process.env,
       GIT_AUTHOR_NAME: 'Alex Rivera',
       GIT_AUTHOR_EMAIL: 'alex@acme.dev',
+      GIT_AUTHOR_DATE: FIXTURE_COMMIT_DATE,
       GIT_COMMITTER_NAME: 'Alex Rivera',
       GIT_COMMITTER_EMAIL: 'alex@acme.dev',
+      GIT_COMMITTER_DATE: FIXTURE_COMMIT_DATE,
+      // The developer who runs the generator can sign every commit by default. A signature holds
+      // its own time, so a signed fixture commit has another hash in each run.
+      GIT_CONFIG_COUNT: '1',
+      GIT_CONFIG_KEY_0: 'commit.gpgsign',
+      GIT_CONFIG_VALUE_0: 'false',
     },
   })
 }
@@ -507,6 +521,47 @@ function padClip(rect: ClipRect, padX: number, padY = padX): ClipRect {
   })
 }
 
+/**
+ * Wait until the app has colored the code that it shows, and return whether it has. The app
+ * draws a code view as plain text first and adds the syntax colors later, in several steps, so a
+ * capture between two steps shows a view that is half colored.
+ *
+ * A colored line holds its text in elements with `data-shiki-token`. The app states nowhere that
+ * its last step ended, so the function waits until the number of those elements stayed equal for
+ * three polls. With `expectCode`, it also requires at least one such element: use it for a
+ * capture whose subject is a code view that the app drew a moment before.
+ */
+async function waitForSyntaxColors(page: Page, expectCode = false): Promise<boolean> {
+  const pollMs = 150
+  const quietPolls = 3
+  const deadline = Date.now() + 15_000
+  let lastCount = -1
+  let quiet = 0
+  while (Date.now() < deadline) {
+    const count = await page.locator('[data-shiki-token]').count()
+    quiet = count === lastCount
+      ? quiet + 1
+      : 0
+    lastCount = count
+    if (quiet >= quietPolls && (count > 0 || !expectCode))
+      return true
+    await page.waitForTimeout(pollMs)
+  }
+  return false
+}
+
+/** Wait for the syntax colors before a capture, and report a capture that cannot wait longer. */
+async function settleSyntaxColors(page: Page, capture: string): Promise<void> {
+  if (!await waitForSyntaxColors(page))
+    console.warn(`  ${capture}: the syntax colors still changed after 15 s, so the capture can show plain code`)
+}
+
+/** Wait for the syntax colors of a code view that the capture is about, and fail without them. */
+async function requireSyntaxColors(page: Page, capture: string): Promise<void> {
+  if (!await waitForSyntaxColors(page, true))
+    throw new Error(`${capture}: the code view has no settled syntax colors after 15 s`)
+}
+
 async function waitForTheme(page: Page, theme: 'light' | 'dark'): Promise<void> {
   await page.emulateMedia({ colorScheme: theme })
   await waitFor(`html[data-theme="${theme}"]`, async () => {
@@ -524,6 +579,7 @@ async function snap(
   recorded: Record<string, ClipRect>,
 ): Promise<void> {
   const outPath = join(OUT_DIR, `${name}-${theme}.png`)
+  await settleSyntaxColors(page, `${name}-${theme}`)
   await page.screenshot({ path: outPath, clip, animations: 'disabled' })
   if (theme === 'light')
     recorded[name] = clip
@@ -618,6 +674,16 @@ function futureLocalDateTime(): string {
   const target = new Date(Date.now() + 24 * 60 * 60 * 1000)
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${target.getFullYear()}-${pad(target.getMonth() + 1)}-${pad(target.getDate())}T09:00`
+}
+
+/**
+ * Replace the title that a dialog suggests. The app picks that title at random from the names of
+ * contracts/tab-names.json, so a screenshot of the dialog would differ in each run.
+ */
+async function fillSuggestedTitle(dialog: Locator, title: string): Promise<void> {
+  const input = dialog.getByTestId('title-input')
+  await input.waitFor({ state: 'visible', timeout: 10_000 })
+  await input.fill(title)
 }
 
 async function resetLeftSidebarScroll(page: Page): Promise<void> {
@@ -1237,6 +1303,7 @@ async function captureDialogsAndMenus(
   await page.getByRole('menuitem', { name: /New agent\.\.\./ }).first().click()
   const newAgentDialog = page.locator('dialog[open]').first()
   await newAgentDialog.waitFor({ state: 'visible', timeout: 10_000 })
+  await fillSuggestedTitle(newAgentDialog, 'Agent Lucy')
   const createWtRadio = newAgentDialog.getByLabel('Create new worktree')
   await createWtRadio.waitFor({ state: 'visible', timeout: 10_000 })
   await createWtRadio.click()
@@ -1259,6 +1326,7 @@ async function captureDialogsAndMenus(
   await page.getByRole('menuitem', { name: /New terminal\.\.\./ }).first().click()
   const newTermDialog = page.locator('dialog[open]').first()
   await newTermDialog.waitFor({ state: 'visible', timeout: 10_000 })
+  await fillSuggestedTitle(newTermDialog, 'Terminal Tim')
   await page.waitForTimeout(450)
   await newTermDialog.evaluate((dialog) => {
     for (const el of dialog.querySelectorAll('*')) {
@@ -1276,6 +1344,7 @@ async function captureDialogsAndMenus(
   await page.getByRole('menuitem', { name: 'Create new worktree...' }).first().click()
   const changeBranchDialog = page.locator('dialog[open]').first()
   await changeBranchDialog.waitFor({ state: 'visible', timeout: 10_000 })
+  await fillSuggestedTitle(changeBranchDialog, 'Agent Gabe')
   const cbInput = changeBranchDialog.getByPlaceholder('feature-branch')
   if (await cbInput.waitFor({ state: 'visible', timeout: 5_000 }).then(() => true, () => false))
     await cbInput.fill('feat/retry-metrics')
@@ -1632,6 +1701,8 @@ async function captureMobileAndLoginViews(
     if (await mobileTab.isVisible().catch(() => false))
       await mobileTab.click()
     await waitForTheme(mobilePage, 'light')
+    // The page loaded a moment ago, and the app has not colored the Edit diff of the chat yet.
+    await requireSyntaxColors(mobilePage, 'mobile-layout')
     await snap(mobilePage, 'mobile-layout', 'light', { x: 0, y: 0, ...mobileViewport }, recorded)
     await waitForTheme(mobilePage, 'dark')
     await snap(mobilePage, 'mobile-layout', 'dark', { x: 0, y: 0, ...mobileViewport }, recorded)
@@ -2269,6 +2340,7 @@ async function captureAgentFleetClip(
       await resetLeftSidebarScroll(p)
       await p.waitForTimeout(450)
 
+      await settleSyntaxColors(p, `agent-fleet clip (${theme})`)
       const recorder = await SiteVideoRecorder.start(p, {
         workDir,
         viewport: clipViewport,
@@ -2352,6 +2424,7 @@ async function captureParallelWorktreesClip(
 
       // Start recording only after the workspace, tiles, and theme have settled
       // so frame 0 has no loading screen.
+      await settleSyntaxColors(p, `parallel-worktrees clip (${theme})`)
       const recorder = await SiteVideoRecorder.start(p, {
         workDir,
         viewport: clipViewport,
@@ -2497,6 +2570,7 @@ async function captureTilingFloatingClip(
 
       // Start recording AFTER setup finishes -> frame 0 is a clean single tile
       // holding a single settled agent tab (zero loading screen).
+      await settleSyntaxColors(p, `tiling-floating-layout clip (${theme})`)
       const recorder = await SiteVideoRecorder.start(p, {
         workDir,
         viewport: clipViewport,
@@ -2528,21 +2602,20 @@ async function captureTilingFloatingClip(
       await rightTile.locator('[data-testid="tab"]:visible').first().waitFor({ state: 'visible', timeout: 15_000 })
       await recorder.wait(350)
 
-      // Step 2: Cut to the Make grid button of the right tile, pick 2x2, and click to create the
-      // real 2x2 grid before zooming out.
+      // Step 2: Stay zoomed in, pan to the Make grid button of the right tile, pick 2x2, and
+      // click to create the real 2x2 grid before zooming out.
       const makeGridBtn = rightTile.locator('[data-testid="make-grid"]:visible').first()
       await makeGridBtn.waitFor({ state: 'visible', timeout: 10_000 })
       const gridBtnBox = await requireBox(makeGridBtn, 'right tile make-grid button')
-      recorder.cutToRect(
+      await recorder.zoomToRect(
         {
           x: Math.max(0, gridBtnBox.x - 220),
           y: Math.max(0, gridBtnBox.y - 20),
           width: 300,
           height: 280,
         },
-        { padding: 40, maxZoom: 1.75 },
+        { padding: 40, maxZoom: 1.75, transitionMs: 320 },
       )
-      await recorder.wait(250)
       await recorder.clickLocator(makeGridBtn)
       const gridPopover = p.locator('[data-testid="grid-size-popover"]:visible').first()
       await gridPopover.waitFor({ state: 'visible', timeout: 8_000 })
@@ -2769,6 +2842,7 @@ async function captureRemoteWorkersClip(
       await resetLeftSidebarScroll(p)
       await p.waitForTimeout(300)
 
+      await settleSyntaxColors(p, `remote-workers-tunnels clip (${theme})`)
       const recorder = await SiteVideoRecorder.start(p, {
         workDir,
         viewport: clipViewport,
@@ -2795,25 +2869,24 @@ async function captureRemoteWorkersClip(
       await p.keyboard.press('Escape')
       await recorder.wait(400)
 
-      // Open the Register worker dialog and cut to its title, its POSIX/PowerShell toggle, and
+      // Open the Register worker dialog and pan to its title, its POSIX/PowerShell toggle, and
       // its registration commands (cropping the bottom button row so the commands are large and
-      // legible). The dialog opens in the center, far from the sidebar, so a pan would cross the
-      // whole page.
+      // legible).
       await recorder.clickLocator(p.locator('[data-testid="sidebar-register-worker"]:visible').first())
       const regDialog = p.getByRole('dialog', { name: 'Register worker' })
       await regDialog.waitFor({ state: 'visible', timeout: 10_000 })
       await regDialog.getByTestId('registration-command').waitFor({ state: 'visible', timeout: 10_000 })
       const regDialogBox = await requireBox(regDialog, 'register worker dialog')
-      recorder.cutToRect(
+      await recorder.zoomToRect(
         {
           x: regDialogBox.x + 12,
           y: regDialogBox.y + 8,
           width: regDialogBox.width - 24,
           height: Math.round(regDialogBox.height * 0.68),
         },
-        { padding: 20, maxZoom: 1.65 },
+        { padding: 20, maxZoom: 1.65, transitionMs: 480 },
       )
-      await recorder.wait(1100)
+      await recorder.wait(900)
 
       const psTab = regDialog.getByRole('radio', { name: 'PowerShell' })
       if (await psTab.isVisible().catch(() => false)) {
@@ -2870,6 +2943,7 @@ async function captureInputQueueClip(
       await resetLeftSidebarScroll(p)
       await p.waitForTimeout(300)
 
+      await settleSyntaxColors(p, `input-queue-steering clip (${theme})`)
       const recorder = await SiteVideoRecorder.start(p, {
         workDir,
         viewport: clipViewport,
@@ -3224,6 +3298,8 @@ async function main(): Promise<void> {
       // consumer of workerHubUrl) and supply a deterministic registration key
       // when that dialog opens during screenshot capture.
       await installRegisterWorkerRoutes(page)
+      // The Worker menu screenshot and the remote Workers clip tell one story: a Linux devbox.
+      await presentWorkerAsLinuxHost(page, 'gpu-devbox')
 
       await page.goto('/', { waitUntil: 'domcontentloaded' })
       const mainRow = page.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first()
@@ -3301,6 +3377,8 @@ async function main(): Promise<void> {
         console.log('Capturing coding-agent-chat screenshots (light & dark) ...')
         const chatClip = await centerCanvasClip(page)
         await waitForTheme(page, 'light')
+        // The Edit diff arrived a moment ago, and the app has not colored it yet.
+        await requireSyntaxColors(page, 'coding-agent-chat')
         await snap(page, 'coding-agent-chat', 'light', chatClip, recordedClips)
         await waitForTheme(page, 'dark')
         await snap(page, 'coding-agent-chat', 'dark', chatClip, recordedClips)

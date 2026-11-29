@@ -161,6 +161,10 @@ into view, and it shows only the poster when the visitor prefers reduced motion.
 `scripts/site-media-files.test.mjs` fails for a media file that the generator
 does not write. Never add or edit one of these files by hand.
 
+Two runs give the same layout, and not the same pixels: the app shows values
+that differ in each run, such as times. A run therefore changes many files.
+Commit the whole set of that run.
+
 ## Styles and scripts
 
 `assets/css/custom.css` holds the theme and the components that every page can

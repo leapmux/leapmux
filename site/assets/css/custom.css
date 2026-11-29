@@ -32,19 +32,15 @@
 
 :root {
   /* ---- The teal accent of the site's own components ----------------------
-     A fill, a border, an outline, an icon, and large text take the primary
-     color of the app itself: var(--lm-theme-primary), with
-     var(--lm-theme-primary-foreground) for a label on that fill. */
+     Every teal element takes the primary color of the app itself:
+     var(--lm-theme-primary) for a fill, a border, an outline, an icon, and
+     text, with var(--lm-theme-primary-foreground) for a label on that fill.
+     In light mode that color gives 3.7:1 against the page, as it does for a
+     link in the app. This is below the 4.5:1 that WCAG 2.1 AA requires of
+     small text, and the owner of the site chose one teal over that ratio. */
 
   /* A fill under the pointer: the primary color, a little darker. */
   --lm-primary-hover: color-mix(in oklab, var(--lm-theme-primary) 86%, #000);
-
-  /* Small teal text on the page. The primary color gives only 3.7:1 against
-     the light page, so small text takes a darker teal of the same hue, which
-     gives 5.47:1 against --lm-theme-light-background and 5.05:1 against
-     --lm-theme-light-card. WCAG 2.1 AA requires 4.5:1. The app has no token
-     for this color. */
-  --lm-primary-text: #0f766e;
 
   /* The background of inline code and of a code block: a faint wash of the
      --foreground of the app in the active mode, as the app tints its code. */
@@ -98,8 +94,6 @@
 .dark {
   /* A fill under the pointer: the primary color, a little lighter. */
   --lm-primary-hover: color-mix(in oklab, var(--lm-theme-primary) 86%, #fff);
-  /* The primary color gives 7:1 against the dark page, so text takes it. */
-  --lm-primary-text: var(--lm-theme-primary);
 }
 
 /*
@@ -372,7 +366,7 @@
   border: 1px solid var(--lm-theme-primary);
   border-radius: var(--hx-radius-sm);
   background: transparent;
-  color: var(--lm-primary-text);
+  color: var(--lm-theme-primary);
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.25;
@@ -522,7 +516,7 @@
 /* After the dark rule above, which has the same specificity. */
 .lm-btn-secondary:hover {
   border-color: var(--lm-theme-primary);
-  color: var(--lm-primary-text) !important;
+  color: var(--lm-theme-primary) !important;
 }
 
 
@@ -535,14 +529,14 @@
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--lm-primary-text);
+  color: var(--lm-theme-primary);
   margin-bottom: 0.375rem;
 }
 
 .lm-link {
   font-size: 0.9375rem;
   font-weight: 600;
-  color: var(--lm-primary-text);
+  color: var(--lm-theme-primary);
   text-decoration: underline;
   text-underline-offset: 3px;
 }
@@ -632,7 +626,7 @@
 }
 
 .lm-footer-column a:hover {
-  color: var(--lm-primary-text);
+  color: var(--lm-theme-primary);
   text-decoration: underline;
   text-underline-offset: 2px;
 }

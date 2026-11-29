@@ -54,9 +54,6 @@ export interface ZoomOptions {
   waitForTransition?: boolean
 }
 
-/** The camera options of a cut. A cut has no duration, so it has no transition option. */
-export type CutOptions = Pick<ZoomOptions, 'padding' | 'maxZoom' | 'minZoom'>
-
 /**
  * The files that one recording writes. The site serves the small clip to an element that shows
  * at most as many pixels as that clip holds, and the large one to every other element.
@@ -191,22 +188,6 @@ export function computeTargetCameraFrame(
     width,
     height,
   }
-}
-
-/**
- * The two keyframes of a cut that starts at `startMs` or later: the old view on one output frame,
- * and the new view on the next one. Both keyframes lie on the frame grid of `fps`, because a move
- * between two arbitrary times can cover two frames, and the viewer then sees one blended frame.
- * A move of zero duration is no cut either: its keyframes land on one frame, the later one
- * replaces the hold before it, and the camera drifts from the earlier keyframe on.
- */
-export function cutKeyframes(startMs: number, fps: number, from: CameraFrame, to: CameraFrame): [CameraKeyframe, CameraKeyframe] {
-  const frameIndex = Math.max(0, Math.ceil((startMs * fps) / 1000 - EPSILON))
-  // Multiply before the division, so that a whole frame time stays a whole number of milliseconds.
-  return [
-    { tMs: (frameIndex * 1000) / fps, frame: from },
-    { tMs: ((frameIndex + 1) * 1000) / fps, frame: to },
-  ]
 }
 
 function smoothstep(u: number): number {
@@ -746,27 +727,6 @@ export class SiteVideoRecorder {
       await this.wait(transitionMs)
   }
 
-  /**
-   * Cut the camera to a CSS-coordinate rectangle: the next frame shows the new view. A cut fits a
-   * move to a place that just appeared, such as a dialog. For a move between two places that the
-   * viewer must relate to each other, pan with `zoomToRect`.
-   */
-  cutToRect(target: Rect, options: CutOptions = {}): void {
-    this.pushCameraCut(computeTargetCameraFrame(this.viewport, target, options))
-  }
-
-  /** Cut the camera to a visible Playwright locator. */
-  async cutToLocator(locator: Locator, options: CutOptions = {}): Promise<void> {
-    const box = await locator.boundingBox()
-    if (box && box.width > 0 && box.height > 0)
-      this.cutToRect(box, options)
-  }
-
-  /** Cut the camera back to the full viewport. */
-  cutOut(): void {
-    this.pushCameraCut(fullCameraFrame(this.viewport))
-  }
-
   /** Move the pointer smoothly from its previous position to `(x, y)`. */
   async movePointer(x: number, y: number, steps = 12, durationMs = 200): Promise<void> {
     const startX = this.pointerX
@@ -888,13 +848,6 @@ export class SiteVideoRecorder {
       : t0
     this.keyframes.push({ tMs: startMs, frame: this.currentCamera })
     this.keyframes.push({ tMs: startMs + transitionMs, frame: nextFrame })
-    this.currentCamera = nextFrame
-  }
-
-  private pushCameraCut(nextFrame: CameraFrame): void {
-    // A cut cannot start before the last keyframe, which can lie ahead of the clock during a pan.
-    const startMs = Math.max(this.nowMs(), this.keyframes[this.keyframes.length - 1]?.tMs ?? 0)
-    this.keyframes.push(...cutKeyframes(startMs, this.fps, this.currentCamera, nextFrame))
     this.currentCamera = nextFrame
   }
 

@@ -105,7 +105,7 @@
 }
 
 .lm-changelog-card-title a:hover {
-  color: var(--lm-primary-text);
+  color: var(--lm-theme-primary);
   text-decoration: underline;
   text-underline-offset: 2px;
 }

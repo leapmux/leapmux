@@ -46,7 +46,7 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
 }
 
 .lm-download-hint a {
-  color: var(--lm-primary-text);
+  color: var(--lm-theme-primary);
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -103,7 +103,7 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
 
 .lm-download-release a,
 .lm-download-page .lm-platform-note a {
-  color: var(--lm-primary-text);
+  color: var(--lm-theme-primary);
   font-weight: 500;
   text-decoration: underline;
   text-underline-offset: 2px;
@@ -194,7 +194,7 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
   border-radius: 999px;
   font-size: 0.6875rem;
   font-weight: 700;
-  color: var(--lm-primary-text);
+  color: var(--lm-theme-primary);
 }
 
 html[data-lm-platform="macos"] .lm-platform-card[data-platform="macos"],
@@ -244,7 +244,7 @@ html[data-lm-platform="linux"] [data-platform="linux"] .lm-platform-detected {
 /* After the dark rule above, which has the same specificity. */
 .lm-file-link:hover {
   border-color: var(--lm-theme-primary);
-  color: var(--lm-primary-text);
+  color: var(--lm-theme-primary);
 }
 
 .lm-file-size {
