@@ -61,15 +61,19 @@ func TestContextCommands_ShowUseClear(t *testing.T) {
 	runControl(t, "context", "use").requireFailure(t, cli.CodeUsage)
 }
 
-func TestValidateAgentSlug(t *testing.T) {
-	assert.NoError(t, validateAgentSlug("reviewer"))
-	assert.NoError(t, validateAgentSlug("test-runner_1"))
-	assert.NoError(t, validateAgentSlug("a"))
-
-	for _, bad := range []string{"", "Reviewer", "1agent", "has space", "self", "parent", "children", "a12345678901234567890123456789012"} {
-		err := validateAgentSlug(bad)
-		require.Error(t, err, bad)
-		assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code, bad)
+func TestAgentCommandsRejectRemovedNameFlag(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "agent open", args: []string{"agent", "open", "--name", "reviewer"}},
+		{name: "agent fork", args: []string{"agent", "fork", fullTestID("ag-1"), "--name", "reviewer"}},
+		{name: "agent rename", args: []string{"agent", "rename", fullTestID("ag-1"), "--name", "reviewer"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := runControl(t, tc.args...).requireFailure(t, cli.CodeUsage)
+			assert.Contains(t, f.Message, "unknown flag: --name")
+		})
 	}
 }
 

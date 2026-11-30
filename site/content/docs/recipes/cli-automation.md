@@ -12,7 +12,7 @@ Polling `sleep 5` loops wastes tokens, races output, and misses state transition
 Use `leapmux agent send --wait` to send a prompt, wait for the turn to settle, and print the agent's reply. Add `--output-schema` to enforce a JSON contract and `--request-id` so retrying after a network drop never sends a duplicate prompt:
 
 ```sh
-RESULT=$(leapmux agent send name:ci-triage \
+RESULT=$(leapmux agent send title:ci-triage \
   --file .leapmux/tmp/triage-prompt.md \
   --request-id "ci-run-${BUILD_ID}" \
   --wait \
@@ -83,7 +83,7 @@ Passing `--checkpoint` saves the stream cursor to disk after each printed event 
 ## Prompt an agent to build a script for you
 
 {{< copy-prompt label="Ask your coding agent to write a CLI automation script" >}}
-Write a bash script using the leapmux CLI (verify flags with `leapmux commands <prefix> --json`, such as `leapmux commands agent --json` and `leapmux commands terminal --json`) that opens a terminal on Worker `name:build-box`, runs `task test`, waits for completion with `terminal run --wait`, closes the temporary terminal, and sends any failing output to agent `name:debugger` using `agent send --wait --request-id`.
+Write a bash script using the leapmux CLI (verify flags with `leapmux commands <prefix> --json`, such as `leapmux commands agent --json` and `leapmux commands terminal --json`) that opens a terminal on Worker `name:build-box`, runs `task test`, waits for completion with `terminal run --wait`, closes the temporary terminal, and sends any failing output to agent `title:debugger` using `agent send --wait --request-id`.
 {{< /copy-prompt >}}
 
 ## Next steps

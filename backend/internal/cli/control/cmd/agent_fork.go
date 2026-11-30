@@ -45,7 +45,7 @@ the clone on another Worker with --worker.
 
 Pass --worktree <branch> to fork the agent directly into a fresh git worktree,
 or override individual settings (--model, --effort, --permission-mode, --option,
---dir, --title, --name).`,
+--dir, --title).`,
 		Next: []string{
 			`leapmux agent send <id> "Try an alternative approach" --wait`,
 			`leapmux agent wait <id>`,
@@ -53,7 +53,7 @@ or override individual settings (--model, --effort, --permission-mode, --option,
 		Examples: []cli.Example{
 			{Command: "leapmux agent fork 87a19d5f"},
 			{Command: `leapmux agent fork 87a19d5f "Try an alternative implementation" --worktree alt-approach --base main`},
-			{Command: `leapmux agent fork self --fresh --model opus --name reviewer`},
+			{Command: `leapmux agent fork self --fresh --model opus --title reviewer`},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("model", "", "override model id")
@@ -61,8 +61,7 @@ or override individual settings (--model, --effort, --permission-mode, --option,
 			fs.String("permission-mode", "", "override permission mode")
 			fs.StringArray("option", nil, "override provider option as key=value; repeat for more than one")
 			fs.String("title", "", `tab title (default: "<source title> (fork)")`)
-			fs.String("name", "", "unique short agent slug (lowercase letters, digits, hyphens, underscores)")
-			for _, name := range []string{"model", "effort", "permission-mode", "option", "title", "name"} {
+			for _, name := range []string{"model", "effort", "permission-mode", "option", "title"} {
 				cli.SetFlagGroup(fs, name, "Agent")
 			}
 			fs.Bool("fresh", false, "clone settings into a fresh empty session without copying conversation history")
@@ -137,23 +136,21 @@ func runAgentFork(inv *cli.Invocation) (any, error) {
 		return nil, cli.Usagef("cannot fork native conversation history across Workers (pass --fresh to clone settings on another Worker)")
 	}
 
-	g, gctx := errgroup.WithContext(timed.ctx)
-	if flags.slug != "" {
-		excludeID := requestScopedID(flags.requestID, requestScopeAgentFork, p.WorkerID)
+	if p.WorkerID == srcTarget.WorkerID {
+		if err := maybePreflightWorker(timed.ctx, s.c, srcTarget.WorkerID); err != nil {
+			return nil, err
+		}
+	} else {
+		g, gctx := errgroup.WithContext(timed.ctx)
 		g.Go(func() error {
-			return timed.ensureUniqueAgentSlugContext(gctx, flags.slug, excludeID)
+			return maybePreflightWorker(gctx, s.c, srcTarget.WorkerID)
 		})
-	}
-	g.Go(func() error {
-		return maybePreflightWorker(gctx, s.c, srcTarget.WorkerID)
-	})
-	if p.WorkerID != srcTarget.WorkerID {
 		g.Go(func() error {
 			return maybePreflightWorker(gctx, s.c, p.WorkerID)
 		})
-	}
-	if err := g.Wait(); err != nil {
-		return nil, err
+		if err := g.Wait(); err != nil {
+			return nil, err
+		}
 	}
 
 	resolveLaunchInputs := func(info *leapmuxv1.AgentInfo) (string, map[string]string, string, error) {

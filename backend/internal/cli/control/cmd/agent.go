@@ -98,8 +98,7 @@ request id and other arguments fails with conflict.`,
 				fs.String("permission-mode", "", "permission mode")
 				fs.StringArray("option", nil, `provider option as key=value; repeat it for more than one; "agent get --options" lists them`)
 				fs.String("title", "", "tab title (default: the worker picks one)")
-				fs.String("name", "", "unique short agent slug (lowercase letters, digits, hyphens, underscores)")
-				for _, name := range []string{"provider", "model", "effort", "permission-mode", "option", "title", "name"} {
+				for _, name := range []string{"provider", "model", "effort", "permission-mode", "option", "title"} {
 					cli.SetFlagGroup(fs, name, "Agent")
 				}
 				fs.StringP("message", "m", "", `queue a first message with the agent creation ("-" reads stdin)`)

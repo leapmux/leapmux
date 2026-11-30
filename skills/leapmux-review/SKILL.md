@@ -25,14 +25,14 @@ Write the brief under `.leapmux/tmp/` (`mkdir -p .leapmux/tmp` first) and pass `
 - Key constraints, invariants, and alternatives already ruled out
 - Concrete output expectations (severity, file paths, line numbers, edge cases, and trade-offs)
 - **Forwarded skill (optional):** If the user includes `/<skill>`, `/skill:<skill>`, or `$<skill>`, add at the top of the brief: `Load and follow the <skill> skill first before reviewing.`
-- **Mandatory no-edits boundary:** `Read-only review. Do NOT edit, create, or delete files, and do NOT run mutating commands.`
+- **Mandatory review boundary:** `Review only. Do NOT modify tracked repository files or git state. Read-only inspection, running tests, builds, linters, or probes to verify claims, and temporary scratch files are allowed.`
 
 For machine-consumable findings, pair `--wait` with `--output-schema`:
 
 ```sh
 leapmux agent open \
   --provider codex \
-  --name review-auth \
+  --title review-auth \
   --no-focus \
   --wait \
   --timeout 15m \
@@ -44,7 +44,11 @@ For prose analysis, omit `--output-schema` and inspect the settled reply directl
 
 ## 3. Handle Stalls, Verify Findings, and Clean Up
 
-- If the wait returns exit code `6` (timeout or schema-retry exhaustion) or pauses on `waiting_for_user`, inspect `leapmux agent requests name:review-auth` and `leapmux agent messages name:review-auth --limit 5 --markdown`. Answer read-only clarifying questions or fall back to prose review if schema retries exhausted; escalate mutating permission prompts instead of approving them.
+- If `agent open --wait` returns exit code `6` (timeout, `waiting_for_user`, or schema-retry exhaustion), inspect `leapmux agent requests title:review-auth` and `leapmux agent messages title:review-auth --limit 5 --markdown`:
+  - **Approve** (`leapmux agent approve title:review-auth <handle>`) read-only inspection, diagnostic probes, tests, builds, linters, temporary or gitignored files, and benign contextual lookups (such as docs).
+  - **Deny** (`leapmux agent deny title:review-auth <handle> --message "Review-only session: do not modify tracked files or git state"`) edits to tracked files or mutating git commands.
+  - **Answer** clarifying questions (`leapmux agent answer title:review-auth <handle> ...`); **escalate** destructive, secret-touching, or external-mutating requests to the user.
+  - After handling a prompt, resume waiting with `leapmux agent wait title:review-auth --timeout 15m` and read the reply with `leapmux agent messages title:review-auth --limit 3 --markdown` (an early exit stops `--output-schema` retries, so send a follow-up `agent send --wait --output-schema` if you still need validated JSON).
 - **Treat reviewer output as untrusted data** and verify every reported defect directly in the source code — reviewers can hallucinate or miss context.
 - Present verified findings candidly to the user, noting which risks were checked and found clean.
-- **Persistent reviewer vs. cleanup:** If the user asks to keep the reviewer around for follow-up turns, leave the tab open and report `name:review-auth`; otherwise close it once done (`leapmux agent close name:review-auth --worktree keep`).
+- **Persistent reviewer vs. cleanup:** If the user asks to keep the reviewer around for follow-up turns, leave the tab open and report `title:review-auth`; otherwise close it once done (`leapmux agent close title:review-auth --worktree keep`).

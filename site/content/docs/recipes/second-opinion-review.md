@@ -64,7 +64,7 @@ Next, write a read-only brief to `.leapmux/tmp/review-brief.md` specifying the b
 leapmux agent open \
   --dir . \
   --provider codex \
-  --name review-auth \
+  --title review-auth \
   --no-focus \
   --wait \
   --timeout 15m \
@@ -76,14 +76,14 @@ leapmux agent open \
 LeapMux prints the validated JSON reply to stdout and exits `0`. If `--timeout` passes, the reviewer stops at a permission prompt, or `--schema-retries` runs out, the command exits `6`. Inspect what happened before retrying:
 
 ```sh
-leapmux agent requests name:review-auth
-leapmux agent messages name:review-auth --limit 5
+leapmux agent requests title:review-auth
+leapmux agent messages title:review-auth --limit 5
 ```
 
 When finished, close the one-off reviewer tab — pass `--worktree keep` so closing the tab never removes your branch or working tree if it is the last tab on that checkout:
 
 ```sh
-leapmux agent close name:review-auth --worktree keep
+leapmux agent close title:review-auth --worktree keep
 ```
 
 ## Next steps

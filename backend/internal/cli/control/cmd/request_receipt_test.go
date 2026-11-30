@@ -271,7 +271,7 @@ func TestRetryCommandBuilders_IncludeAllSchemaWorkspaceAndTerminalWaitFlags(t *t
 	t.Run("agent open and fork include output-schema, schema-retries, workspace, fresh, and prompt", func(t *testing.T) {
 		openInv := captureTestInvocation(t, "open [prompt]", func(fs *pflag.FlagSet) {
 			for _, name := range []string{
-				"provider", "model", "effort", "permission-mode", "title", "name",
+				"provider", "model", "effort", "permission-mode", "title",
 				"message", "file", "resume", "dir", "worktree", "use-worktree",
 				"checkout", "new-branch", "base", "workspace", "tile", "worker",
 				"before", "after",
@@ -296,7 +296,7 @@ func TestRetryCommandBuilders_IncludeAllSchemaWorkspaceAndTerminalWaitFlags(t *t
 
 		forkInv := captureTestInvocation(t, "fork <agent> [prompt]", func(fs *pflag.FlagSet) {
 			for _, name := range []string{
-				"model", "effort", "permission-mode", "title", "name",
+				"model", "effort", "permission-mode", "title",
 				"message", "file", "dir", "worktree", "use-worktree",
 				"checkout", "new-branch", "base", "workspace", "tile", "worker",
 				"before", "after",

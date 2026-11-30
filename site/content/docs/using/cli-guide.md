@@ -60,8 +60,8 @@ Commands accept targets (`<agent>`, `<terminal>`, `<tab>`, `<workspace>`, `<work
 | --- | --- | --- |
 | Full ID or unique prefix (4+ chars) | `87a1` | Exact ID match (checked first) or single matching prefix. |
 | `id:<id>` | `id:87a1`, `id:self` | Exact ID (any length) or unique ID prefix (4+ chars), never matching titles or names. |
-| `title:<title>` / `name:<name>` | `"title:Release"`, `name:build-box` | Exact tab/workspace title, Worker name, or agent `--name` slug. |
-| Bare title, slug, or Worker name | `reviewer` | Case-insensitive match across titles, slugs, and Worker names. |
+| `title:<title>` / `name:<name>` | `"title:Release"`, `name:build-box` | Exact tab or workspace title, or exact Worker name. |
+| Bare title or Worker name | `reviewer` | Case-insensitive match across tab/workspace titles and Worker names. |
 | `self` | `self` | The calling tab, tile, workspace, or Worker inside a managed tab. |
 | `parent` / `children` | `parent`, `children` | Inside an agent tab: the spawning parent agent (`parent`) or all direct child agents (`children`) — both provider subagents and agents opened or forked by this tab (`spawned_by_agent_id`) — on `agent wait`, `agent requests`, `agent interrupt`, and `agent close`. |
 
