@@ -248,6 +248,53 @@ describe('useChatVirtualizer geometry', () => {
     })
   })
 
+  it('reserves READ_DIVIDER_GAP_PX (32) above a row with dividerAbove for plain, span-line, and adjacent band rows', () => {
+    createRoot((dispose) => {
+      // Plain row with dividerAbove
+      const plain = makeItems([
+        { seq: 1 },
+        { seq: 2 },
+      ])
+      plain[1] = { ...plain[1]!, dividerAbove: true }
+      const v1 = setup(plain).virt
+      expect(v1.gapAboveOf('m2')).toBe(32)
+      expect(v1.offsetOfIndex(1)).toBe(132)
+
+      // Span-line row with dividerAbove
+      const span = makeItems([
+        { seq: 1 },
+        { seq: 2, span: true },
+      ])
+      span[1] = { ...span[1]!, dividerAbove: true }
+      const v2 = setup(span).virt
+      expect(v2.gapAboveOf('m2')).toBe(32)
+      expect(v2.offsetOfIndex(1)).toBe(132)
+
+      // Adjacent bands with dividerAbove on the lower band
+      const bands = makeItems([
+        { seq: 1, kind: 'assistant_text' },
+        { seq: 2, kind: 'assistant_thinking' },
+      ])
+      bands[1] = { ...bands[1]!, dividerAbove: true }
+      const v3 = setup(bands).virt
+      expect(v3.gapAboveOf('m2')).toBe(32)
+      expect(v3.offsetOfIndex(1)).toBe(132)
+
+      // Index-0 row with dividerAbove
+      const firstRow = makeItems([
+        { seq: 1 },
+        { seq: 2 },
+      ])
+      firstRow[0] = { ...firstRow[0]!, dividerAbove: true }
+      const v4 = setup(firstRow).virt
+      expect(v4.gapAboveOf('m1')).toBe(32)
+      expect(v4.offsetOfIndex(0)).toBe(32)
+      expect(v4.offsetOfIndex(1)).toBe(152)
+
+      dispose()
+    })
+  })
+
   describe('adjacent band rows', () => {
     // A band paints a full-bleed strip with a line on its top and bottom edge. Two
     // adjacent bands overlap by one border width so the pair shows ONE line.

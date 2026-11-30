@@ -186,7 +186,7 @@ export interface FileMeta {
  * An IMAGE tab: one image an agent returned inside one chat message.
  *
  * Deliberately a REFERENCE and not the bytes. The pixels already live in the
- * chat store (or one `GetAgentMessage` away), and copying a screenshot into tab
+ * chat store (or one `GetAgentMessages` lookup away), and copying a screenshot into tab
  * state would put it in a layer that is swept, mirrored and persisted for
  * reasons that have nothing to do with images. The three fields travel to the
  * worker over E2EE for the same reason `filePath` does: message seqs are

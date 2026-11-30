@@ -118,7 +118,7 @@ func (claudeProvider) Classify(raw json.RawMessage) agent.NotificationClassifica
 		return agent.NotificationClassification{}
 	case contracts.ClaudeSystemSubtypeStatus:
 		if providerkit.StringField(raw, "compact_result") == contracts.ClaudeCompactResultFailed {
-			return agent.CompactionBoundaryNotification()
+			return agent.IncompleteCompactionBoundaryNotification()
 		}
 		return agent.NotificationClassification{}
 	case contracts.ClaudeSystemSubtypeApiRetry:
@@ -144,8 +144,8 @@ func (claudeProvider) IsInterrupt(content string) bool {
 
 // Claude re-emits AskUserQuestion / ExitPlanMode answers as a user-envelope
 // tool_result in its own transcript, so the rail marks that ingested row directly
-// (claudeUserEnvelopeMarkType) and no synthetic display row is persisted for them. The single
-// home for this set, shared by the mark classifier and the synthetic-row skip.
+// (claudeUserEnvelopeLandmarkKind) and no synthetic display row is persisted for them. The single
+// home for this set, shared by the landmark classifier and the synthetic-row skip.
 func (claudeProvider) IsSelfDisplayingControlTool(name string) bool {
 	return name == ToolNameAskUserQuestion || name == ToolNameExitPlanMode
 }

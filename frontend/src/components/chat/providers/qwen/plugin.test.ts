@@ -1,7 +1,8 @@
 import type { ParsedMessageContent } from '~/lib/messageParser'
 import { describe, expect, it, vi } from 'vitest'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { providerToolCall } from '~/test-support/toolCallFixture'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { failedResult } from '../../model/toolCall'
 import { acpTextContent, describeACPProviderBasics } from '../acp/testUtils'
 import { providerFor } from '../registry'
@@ -64,21 +65,21 @@ describe('qwen provider', () => {
         params: { sessionId: 's', reason: 'end_turn', source: 'goal' },
       }
       expect(plugin.transcript.classify(input(parent, null, AgentProvider.QWEN_CODE))).toEqual({ kind: 'result_divider' })
-      expect(plugin.transcript.extractDivider(parent)).toEqual({ label: 'Turn ended' })
+      expect(drawTurnEnd(plugin.transcript.extractDivider, parent, MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
     })
 
     it('draws an interrupted turn', () => {
-      expect(plugin.transcript.extractDivider({
+      expect(drawTurnEnd(plugin.transcript.extractDivider, {
         method: '_qwencode/end_turn',
         params: { reason: 'cancelled' },
-      })).toEqual({ label: 'Turn interrupted' })
+      }, MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
     })
 
     it('qualifies a turn that ended for another reason', () => {
-      expect(plugin.transcript.extractDivider({
+      expect(drawTurnEnd(plugin.transcript.extractDivider, {
         method: '_qwencode/end_turn',
         params: { reason: 'max_tokens' },
-      })).toEqual({ label: 'Turn ended (max_tokens)' })
+      }, MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended (max_tokens)' })
     })
 
     // The empty reason is a turn end too, not the absence of one.
@@ -89,7 +90,7 @@ describe('qwen provider', () => {
         params: { sessionId: 's' },
       }
       expect(plugin.transcript.classify(input(parent, null, AgentProvider.QWEN_CODE))).toEqual({ kind: 'result_divider' })
-      expect(plugin.transcript.extractDivider(parent)).toEqual({ label: 'Turn ended' })
+      expect(drawTurnEnd(plugin.transcript.extractDivider, parent, MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
     })
   })
 })

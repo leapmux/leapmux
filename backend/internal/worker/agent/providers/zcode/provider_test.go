@@ -34,9 +34,9 @@ func TestZCodeClassifiesConsolidatableNotifications(t *testing.T) {
 		{"a started compaction", `{"operationId":"c1","status":"started","trigger":"auto"}`, agent.NotificationClassification{}},
 		{"a retrying compaction", `{"operationId":"c1","status":"retrying","trigger":"auto","attempt":2,"maxAttempts":5}`, agent.NotificationClassification{}},
 		{"a completed compaction", `{"operationId":"c1","status":"completed","trigger":"auto"}`, agent.CompactionBoundaryNotification()},
-		{"a skipped compaction", `{"operationId":"c1","status":"skipped","trigger":"auto"}`, agent.CompactionBoundaryNotification()},
-		{"a failed compaction", `{"operationId":"c1","status":"failed","trigger":"auto"}`, agent.CompactionBoundaryNotification()},
-		{"an interrupted compaction", `{"operationId":"c1","status":"interrupted","trigger":"auto"}`, agent.CompactionBoundaryNotification()},
+		{"a skipped compaction", `{"operationId":"c1","status":"skipped","trigger":"auto"}`, agent.IncompleteCompactionBoundaryNotification()},
+		{"a failed compaction", `{"operationId":"c1","status":"failed","trigger":"auto"}`, agent.IncompleteCompactionBoundaryNotification()},
+		{"an interrupted compaction", `{"operationId":"c1","status":"interrupted","trigger":"auto"}`, agent.IncompleteCompactionBoundaryNotification()},
 		{"a scheduled retry", `{"type":"model_retry_scheduled","requestId":"q1","_meta":{"zcode":{"apiRetry":{"kind":"api_retry","attempt":2}}}}`, agent.APIRetryNotification()},
 		{"a discarded steer input", `{"pendingInputIds":["p1"],"reason":"user_removed","targetTurnId":"turn_1"}`, agent.ProviderScopedNotification("zcode:steer")},
 	} {

@@ -802,7 +802,7 @@ func (a *Agent) handleTurnCompleted(params json.RawMessage) {
 	a.clearInterruptCallsForThread(notif.ThreadID)
 
 	// Persist as a result divider.
-	content := agent.MessageContent{Original: params}
+	content := agent.MessageContent{Original: params, Completion: completion}
 	if notif.ThreadID != "" && turnID != "" {
 		if outcome := codexNativeReplyOutcome(turnStatus); outcome != leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNSPECIFIED {
 			content.AgentSessionID, content.NativeTurnID, content.InputTurnOutcome = notif.ThreadID, turnID, outcome
@@ -882,7 +882,7 @@ func (a *Agent) handleChildTurnCompleted(threadID string, params json.RawMessage
 			Report:   agent.SubagentReport{Label: label, Text: report},
 		})
 	}
-	if err := route.childSink.PersistTurnEnd(agent.MessageContent{Original: params}, agent.SpanInfo{}); err != nil {
+	if err := route.childSink.PersistTurnEnd(agent.MessageContent{Original: params, Completion: completion}, agent.SpanInfo{}); err != nil {
 		slog.Warn("codex persist child turn/completed", "agent_id", a.AgentID(), "thread", threadID, "error", err)
 	}
 	if completion == agent.MessageCompletionInterrupted {

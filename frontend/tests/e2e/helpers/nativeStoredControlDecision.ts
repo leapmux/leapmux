@@ -5,7 +5,7 @@ import type { ManagedNativeScenarioContext } from './nativeScenario'
 import { isDeepStrictEqual } from 'node:util'
 import { expect } from '@playwright/test'
 import { parsePersistedControlResponse } from '../../../src/components/chat/persistedControlResponse'
-import { MarkType, MessageSource } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { LandmarkKind, MessageSource } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { parseMessageContent } from '../../../src/lib/messageParser'
 import { isStoredMessageSeq, readNativeMessageSnapshot } from './nativeMessages'
 
@@ -75,7 +75,7 @@ export function readNativeStoredControlDecision(snapshot: NativeMessageSnapshot,
     const saved = parsePersistedControlResponse(parseMessageContent(message))
     if (!saved || saved.requestId !== requestId)
       continue
-    if (message.source !== MessageSource.USER || message.markType !== MarkType.CONTROL_RESPONSE)
+    if (message.source !== MessageSource.USER || message.landmarkKind !== LandmarkKind.CONTROL_RESPONSE)
       throw new Error(`The row for native request ${requestId} is not a saved control response.`)
     if (message.agentSessionId !== snapshot.agentSessionId || message.depth !== 0 || message.parentSpanId !== '')
       throw new Error(`The saved decision for native request ${requestId} is outside the root scope of native session ${snapshot.agentSessionId}.`)

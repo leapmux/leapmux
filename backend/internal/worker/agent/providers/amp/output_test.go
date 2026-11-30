@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
@@ -1021,4 +1022,56 @@ func TestAmpHandleUserLineEmptyContentAndUnknownBlock(t *testing.T) {
 		assert.Zero(t, exportCalls.Load())
 		assert.Empty(t, h.sink.SteerResolutions())
 	})
+}
+
+func TestAmpLineStatesError(t *testing.T) {
+	t.Parallel()
+	assert.True(t, ampLine{IsError: true}.statesError())
+	assert.True(t, ampLine{Subtype: contracts.AmpResultSubtypeErrorDuringExecution, IsError: false}.statesError())
+	assert.False(t, ampLine{Subtype: contracts.AmpResultSubtypeSuccess, IsError: false}.statesError())
+
+	cancelByFlag := ampLine{IsError: true, Error: interruptedMessage}
+	cancelBySubtype := ampLine{Subtype: contracts.AmpResultSubtypeErrorDuringExecution, IsError: false, Error: interruptedMessage}
+	assert.True(t, cancelByFlag.statesCancel())
+	assert.False(t, cancelByFlag.statesFailure())
+	assert.True(t, cancelBySubtype.statesCancel())
+	assert.False(t, cancelBySubtype.statesFailure())
+}
+
+func TestResultLineWithTheErrorSubtypeAndNoTurnWritesTheAgentError(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t, withResume("T-1"))
+	h.feed(nil, `{"type":"result","subtype":"error_during_execution","is_error":false,"error":"model execution failed","session_id":"T-1"}`)
+	assert.Empty(t, h.turnEnds(), "no turn is running so no turn-end message is written")
+	notifications := h.sink.Notifications()
+	require.Len(t, notifications, 1)
+	assert.Equal(t, contracts.NotificationTypeAgentError, notifications[0][contracts.NotificationFieldType])
+	assert.Equal(t, "model execution failed", notifications[0][contracts.NotificationFieldError])
+}
+
+func TestErrorSubtypeResultFailsTheTurnLikeAnError(t *testing.T) {
+	t.Parallel()
+	runCase := func(t *testing.T, resultLine string) (*agenttest.ControlSink, agent.NativeInputReceipt) {
+		t.Helper()
+		h := newHarness(t, withResume("T-1"))
+		lead, err := h.agent.SendInput("first", nil)
+		require.NoError(t, err)
+		fp := h.nextProc()
+		require.NoError(t, agenttest.SteerInput(h.agent, agent.SteerRequest{InputID: "steer-1", AttemptID: "att-1", Content: "steer text"}))
+		h.feed(fp, resultLine)
+		h.agent.waitSteerWork()
+		return h.sink, lead
+	}
+
+	byFlag, leadFlag := runCase(t, `{"type":"result","subtype":"error_during_execution","is_error":true,"error":"boom","session_id":"T-1"}`)
+	bySubtype, leadSubtype := runCase(t, `{"type":"result","subtype":"error_during_execution","is_error":false,"error":"boom","session_id":"T-1"}`)
+
+	require.Len(t, byFlag.Messages(), 1)
+	require.Len(t, bySubtype.Messages(), 1)
+	assert.Equal(t, byFlag.Messages()[0].TurnEnd, bySubtype.Messages()[0].TurnEnd)
+	assert.Equal(t, byFlag.Messages()[0].Completion, bySubtype.Messages()[0].Completion)
+	assert.Equal(t, agent.MessageCompletionError, bySubtype.Messages()[0].Completion)
+	assert.Equal(t, byFlag.NativeReplyRetirements()[leadFlag], bySubtype.NativeReplyRetirements()[leadSubtype])
+	assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED, bySubtype.NativeReplyRetirements()[leadSubtype])
+	assert.Equal(t, byFlag.SteerResolutions(), bySubtype.SteerResolutions())
 }

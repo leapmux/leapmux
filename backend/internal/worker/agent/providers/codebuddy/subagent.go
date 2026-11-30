@@ -735,10 +735,15 @@ func (a *Agent) routeChildFrame(frameType string, raw []byte) bool {
 	}
 	var err error
 	if frameType == "result" {
+		var result resultMessage
+		_ = json.Unmarshal(raw, &result)
 		a.mu.Lock()
 		a.closeModelStreamLocked(childID)
 		a.mu.Unlock()
-		err = a.sink.PersistChildTurnEnd(childID, agent.MessageContent{Original: raw}, agent.SpanInfo{})
+		err = a.sink.PersistChildTurnEnd(childID, agent.MessageContent{
+			Original:   raw,
+			Completion: result.turnEndCompletion(result.statesAbortedTurn()),
+		}, agent.SpanInfo{})
 	} else {
 		if frameType == "assistant" {
 			a.completeModelStream(childID, raw)

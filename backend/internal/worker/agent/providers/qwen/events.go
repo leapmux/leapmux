@@ -58,6 +58,23 @@ const (
 	qwenAuthenticateUpdateMethod = "authenticate/update"
 )
 
+// qwenTurnEndCompletion reports interrupted completion for a cancelled Qwen end-turn frame.
+func qwenTurnEndCompletion(frame json.RawMessage) agent.MessageCompletion {
+	var envelope struct {
+		Method string `json:"method"`
+		Params struct {
+			Reason string `json:"reason"`
+		} `json:"params"`
+	}
+	if json.Unmarshal(frame, &envelope) != nil {
+		return ""
+	}
+	if envelope.Method == contracts.QwenMethodEndTurn && envelope.Params.Reason == contracts.ACPStopReasonCancelled {
+		return agent.MessageCompletionInterrupted
+	}
+	return ""
+}
+
 // handleExtraMethod routes every Qwen method that the ACP base does not know.
 // It answers true for a line that it handled.
 func (a *Agent) handleExtraMethod(line *providerkit.ParsedLine) bool {

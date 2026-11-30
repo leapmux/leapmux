@@ -27,7 +27,7 @@ func row(seq int64, id string, source leapmuxv1.MessageSource) *leapmuxv1.AgentC
 
 func userMessageRow(seq int64, id string) *leapmuxv1.AgentChatMessage {
 	r := row(seq, id, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER)
-	r.MarkType = leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE
+	r.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE
 	return r
 }
 
@@ -178,23 +178,26 @@ func TestRepliesAfter(t *testing.T) {
 	subagent := replyRow(3, "the subagent's answer")
 	subagent.ParentSpanId = "span-task"
 	answer := row(4, "answer", leapmuxv1.MessageSource_MESSAGE_SOURCE_USER)
-	answer.MarkType = leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE
-	noText := row(5, "tool-call", leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT)
-	nestedUser := userMessageRow(7, "nested")
+	answer.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE
+	turnEnd := row(5, "turn-end", leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT)
+	turnEnd.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END
+	noText := row(6, "tool-call", leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT)
+	nestedUser := userMessageRow(8, "nested")
 	nestedUser.ParentSpanId = "span-task"
 	rows := []*leapmuxv1.AgentChatMessage{
 		replyRow(2, "Looking."),
 		subagent,
 		answer,
+		turnEnd,
 		noText,
-		replyRow(6, "Done."),
+		replyRow(7, "Done."),
 		nestedUser,
-		replyRow(8, "Really done."),
-		userMessageRow(9, "in-2"),
-		replyRow(10, "Another message's reply."),
+		replyRow(9, "Really done."),
+		userMessageRow(10, "in-2"),
+		replyRow(11, "Another message's reply."),
 	}
 	assert.Equal(t, []string{"Looking.", "Done.", "Really done."}, repliesAfter(rows, true),
-		"a subagent's row is skipped, and the answer to a prompt does not end the turn")
+		"a subagent's row is skipped, and neither a control answer nor a turn-end row ends the turn")
 	assert.Equal(t, []string{"Really done."}, repliesAfter(rows, false))
 
 	none := repliesAfter([]*leapmuxv1.AgentChatMessage{noText}, false)

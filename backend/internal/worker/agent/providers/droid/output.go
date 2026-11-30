@@ -971,7 +971,7 @@ func (a *Agent) onAgentTurnCompleted(payload []byte, target droidOutputTarget) {
 	if completion == agent.MessageCompletionInterrupted || target.childSessionID != "" {
 		a.closeOpenTools(target, completion, false)
 	}
-	a.persistTurnEnd(payload, target)
+	a.persistTurnEnd(payload, target, completion)
 	if target.childSessionID != "" {
 		a.closeChildSession(target.childSessionID, status)
 	} else {
@@ -1026,11 +1026,11 @@ func (a *Agent) persistRemainingGeneration(target droidOutputTarget, completion 
 }
 
 // persistTurnEnd records one native outcome without deciding child lifecycle.
-func (a *Agent) persistTurnEnd(payload []byte, target droidOutputTarget) {
+func (a *Agent) persistTurnEnd(payload []byte, target droidOutputTarget, completion agent.MessageCompletion) {
 	uses := target.state.turnToolUse
 	target.state.turnToolUse = 0
 
-	content := agent.WithToolUseCount(agent.MessageContent{Original: payload}, uses)
+	content := agent.WithToolUseCount(agent.MessageContent{Original: payload, Completion: completion}, uses)
 	a.enqueueOutput(target, content, agent.SpanInfo{}, droidOutputTurnEnd)
 }
 
@@ -1043,7 +1043,9 @@ func (a *Agent) onError(payload []byte, target droidOutputTarget) {
 	}
 	a.persistRemainingGeneration(target, agent.MessageCompletionError)
 	a.flushPendingToolCalls(target)
-	a.persistNotification(payload, target)
+	a.enqueueOutput(target, agent.MessageContent{
+		Original: payload,
+	}, agent.SpanInfo{}, droidOutputNotification)
 	if target.childSessionID != "" {
 		a.closeChildSession(target.childSessionID, bgtask.StatusFailed)
 		return

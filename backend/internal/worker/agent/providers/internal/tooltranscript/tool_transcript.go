@@ -384,6 +384,10 @@ func (writer toolTranscriptWriter) PersistTurnEnd(content agent.MessageContent, 
 	return writer.persistTurnEnd(content, span)
 }
 
+func (writer toolTranscriptWriter) PersistTurnEndUnpublished(content agent.MessageContent, span agent.SpanInfo) error {
+	return writer.persistTurnEndUnpublished(content, span)
+}
+
 func (writer toolTranscriptWriter) RetractMessagesByIdempotencyKey(captured agent.MessageContent, keys []string) error {
 	return writer.direct.RetractMessagesByIdempotencyKey(captured, keys)
 }
@@ -901,6 +905,21 @@ func (s *Transcript) PersistTurnEnd(content agent.MessageContent, span agent.Spa
 		return errTranscriptRetired
 	}
 	return s.orderedWriter.PersistTurnEnd(content, span)
+}
+
+func (s *Transcript) PersistTurnEndUnpublished(content agent.MessageContent, span agent.SpanInfo) error {
+	if agent.IsTranscriptWriteExecuting(content) && !s.acceptsExecutingWrite(content) {
+		return errTranscriptRetired
+	}
+	return s.orderedWriter.PersistTurnEndUnpublished(content, span)
+}
+
+func (s *Transcript) persistTurnEndUnpublished(content agent.MessageContent, span agent.SpanInfo) error {
+	if content.WriteReceipt == nil {
+		content.WriteReceipt = agent.NewTranscriptWriteReceipt()
+	}
+	content = s.CaptureMessage(content, span)
+	return s.direct.PersistTurnEndUnpublished(content, span)
 }
 
 func (s *Transcript) persistTurnEnd(content agent.MessageContent, span agent.SpanInfo) error {

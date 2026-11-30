@@ -411,7 +411,7 @@ type AcceptedTranscript struct {
 	SupplementalContent            []byte
 	SupplementalContentCompression leapmuxv1.ContentCompression
 	AgentProvider                  leapmuxv1.AgentProvider
-	MarkType                       leapmuxv1.MarkType
+	LandmarkKind                   leapmuxv1.LandmarkKind
 	// SpanLines carries the passthrough span column that Accept wrote into the
 	// messages row. The live broadcast must repeat it, or the same bubble
 	// renders without its bars now and with them after a reload.

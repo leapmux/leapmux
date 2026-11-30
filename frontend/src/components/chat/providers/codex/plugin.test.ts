@@ -2,9 +2,10 @@ import type { ParsedMessageContent } from '~/lib/messageParser'
 import { describe, expect, it } from 'vitest'
 import { CODEX_PERMISSION_PRESETS } from '~/generated/contracts/codex-permission-presets'
 import { CODEX_OPTION, CODEX_OPTION_DEFAULT } from '~/generated/contracts/codex-protocol'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { renderDivider } from '~/test-support/messageRenderProbes'
 import { providerQuotableText, providerToolCall } from '~/test-support/toolCallFixture'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { providerFor } from '../registry'
 import { input } from '../testUtils'
 import { nativeExecSuccessRequest, nativeExecSuccessResult } from './extractors/execute.fixtures'
@@ -104,45 +105,50 @@ describe('codex result divider', () => {
   // status word never reaches the label on its own. Codex said "Turn completed" where
   // the Agent Client Protocol providers said "Turn ended".
   it('maps a completed turn to the shared turn-end label', () => {
-    expect(plugin?.transcript.extractDivider!({
+    expect(drawTurnEnd(plugin.transcript.extractDivider, {
       turn: { id: 'turn-1', status: 'completed' },
-    }))
+    }, MessageCompletion.COMPLETE))
       .toEqual({ label: 'Turn ended' })
   })
 
   it('maps the statuses that mean the reader stopped the turn', () => {
-    for (const status of ['interrupted', 'cancelled', 'aborted']) {
-      expect(plugin?.transcript.extractDivider!({
+    for (const status of [
+      'interrupted',
+      'cancelled',
+      'canceled',
+      'aborted',
+    ]) {
+      expect(drawTurnEnd(plugin.transcript.extractDivider, {
         turn: { id: 'turn-1', status },
-      }), status)
+      }, MessageCompletion.INTERRUPTED), status)
         .toEqual({ label: 'Turn interrupted' })
     }
   })
 
-  // A word this build does not know still reads as a turn end, with the word itself
-  // kept so nothing the runtime reported is lost.
+  // A word this build does not know still reads as a failed turn with the word kept
+  // so nothing the runtime reported is lost.
   it('qualifies the turn end with a status this build does not know', () => {
-    expect(plugin?.transcript.extractDivider!({
+    expect(drawTurnEnd(plugin.transcript.extractDivider, {
       turn: { id: 'turn-1', status: 'compacted' },
-    }))
-      .toEqual({ label: 'Turn ended (compacted)' })
+    }, MessageCompletion.ERROR))
+      .toEqual({ label: 'Turn failed (compacted)', isError: true })
   })
 
   it('maps a failed turn to a danger divider with the error inline', () => {
-    expect(plugin?.transcript.extractDivider!({
+    expect(drawTurnEnd(plugin.transcript.extractDivider, {
       turn: {
         status: 'failed',
         error: { message: 'Boom', additionalDetails: 'timeout' },
       },
-    }))
+    }, MessageCompletion.ERROR))
       .toEqual({ label: 'Turn failed — Boom', isError: true, detail: 'timeout' })
   })
 
   // A failure the runtime reports with no error object at all still reads as one.
   it('marks a failed turn that carries no error object', () => {
-    expect(plugin?.transcript.extractDivider!({
+    expect(drawTurnEnd(plugin.transcript.extractDivider, {
       turn: { status: 'failed' },
-    }))
+    }, MessageCompletion.ERROR))
       .toEqual({ label: 'Turn failed', isError: true })
   })
 
@@ -150,17 +156,17 @@ describe('codex result divider', () => {
     // An explicit empty-string message is a present string, so pickString's
     // missing-key fallback does not apply -- guard with `|| 'Unknown error'` so
     // the divider never renders a label-less red row.
-    expect(plugin?.transcript.extractDivider!({
+    expect(drawTurnEnd(plugin.transcript.extractDivider, {
       turn: {
         status: 'failed',
         error: { message: '' },
       },
-    }))
+    }, MessageCompletion.ERROR))
       .toEqual({ label: 'Turn failed — Unknown error', isError: true })
   })
 
   it('returns null when the turn carries no status', () => {
-    expect(plugin?.transcript.extractDivider!({ turn: {} })).toBeNull()
+    expect(plugin.transcript.extractDivider({ turn: {} }, 'ended')).toBeNull()
   })
 
   it('renders a failed turn as a danger divider through the shared renderer end-to-end', () => {
@@ -174,6 +180,7 @@ describe('codex result divider', () => {
         },
       },
       AgentProvider.CODEX,
+      MessageCompletion.ERROR,
     )
     expect(text).toBe('Turn failed — Boomtimeout')
     expect(isError).toBe(true)

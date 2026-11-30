@@ -1,19 +1,18 @@
 import type { LiveCompaction } from './chatCompaction'
-import type { ChatRailData } from './chatMessageMarks'
+import type { ChatTimelineData } from './chatLandmarks'
 import type { PromptSuggestion } from './chatPromptSuggestion'
 import type { ToolProgressEntry, ToolProgressUpdate } from './chatToolProgress'
 import type { TurnRetryOffer } from './chatTurnRetryOffer'
 import type { LandingRefillPages, SavedViewportScroll, ViewportHistoryIntent } from './chatTypes'
 import type { WatchEventsHandle } from '~/api/workerRpc'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { MessageSpanIdentity, ToolSpanSide } from '~/lib/messageSpan'
+import type { MessageRevision, MessageSpanIdentity, ToolSpanSide } from '~/lib/messageSpan'
 import { toBinary } from '@bufbuild/protobuf'
 import { batch, untrack } from 'solid-js'
 import { createStore, produce, unwrap } from 'solid-js/store'
-import { forgetMarkPreview } from '~/components/chat/chatMarkPreview'
 import { invalidateMessageClassificationCache } from '~/components/chat/messageClassifier'
 import { MESSAGE_PAGE_LIMIT } from '~/generated/contracts/chat-history'
-import { AgentChatMessageSchema, MarkType, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentChatMessageSchema, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { lowerBoundBySeq } from '~/lib/binarySearch'
 import { invalidateMessageParseCache } from '~/lib/messageParser'
 import { createBackgroundTaskStore } from './chatBackgroundTaskStore'
@@ -21,9 +20,9 @@ import { createLiveCompactionStore } from './chatCompaction'
 import { createContentVersionStore } from './chatContentVersions'
 import { createGoalStore } from './chatGoalStore'
 import { createHistoryFetchRunner, createHistoryPaginator, landingPageLimit } from './chatHistoryPaginator'
+import { createLandmarksStore, landmarkOfMessage, resolveRailRange } from './chatLandmarks'
+import { createLandmarkSeeder } from './chatLandmarkSeeder'
 import { createLiveTailTracker } from './chatLiveTail'
-import { createMessageMarksStore, resolveRailRange } from './chatMessageMarks'
-import { createMessageMarkSeeder } from './chatMessageMarkSeeder'
 import { applyFreshMessage, firstMessageSeq, insertMessageBySeq, isReapablePhantom, lastMessageSeq, mergeWindow, preferNewerSupplement } from './chatMessageOrder'
 import { OrderedChatPage } from './chatOrderedPage'
 import { createPerAgentStore } from './chatPerAgentStore'
@@ -125,7 +124,19 @@ export interface ChatStoreState {
   messageVersion: Record<string, number>
 }
 
-export function createChatStore() {
+/** Invalidation hook for an external landmark-label cache owned by the shell. */
+export interface ChatStoreLandmarkLabelInvalidator {
+  invalidate: (agentId: string, seqs: Iterable<bigint>) => void
+  invalidateAbove: (agentId: string, ceilingSeq: bigint) => void
+  forget: (agentId: string) => void
+}
+
+export interface ChatStoreOptions {
+  landmarkLabels?: ChatStoreLandmarkLabelInvalidator
+}
+
+export function createChatStore(opts?: ChatStoreOptions) {
+  const landmarkLabels = opts?.landmarkLabels
   const [state, setState] = createStore<ChatStoreState>({
     messagesByAgent: {},
     loading: false,
@@ -219,15 +230,15 @@ export function createChatStore() {
   // Track the highest observed server sequence, including messages outside the loaded window.
   // createLiveTailTracker owns its increase, reconciliation, and removal rules.
   const liveTail = createLiveTailTracker()
-  // Retain scroll-rail marks for notable messages and the complete history range.
-  // ListMessageMarks supplies the initial values. Live additions and removals update them.
-  // Record a mark even when its message stays outside the loaded window.
-  const messageMarks = createMessageMarksStore()
-  // createMessageMarkSeeder reconciles ListMessageMarks responses with live mark changes.
+  // Retain timeline landmarks for notable messages and the complete history range.
+  // ListLandmarks supplies the initial values. Live additions and removals update them.
+  // Record a landmark even when its message stays outside the loaded window.
+  const landmarks = createLandmarksStore()
+  // createLandmarkSeeder reconciles ListLandmarks responses with live landmark changes.
   // It checks epochs and controls immediate and delayed retries, each with a maximum count.
-  // loadMessageMarks delegates to its load method. forgetAgent calls its forget method.
-  // The separate messageMarks store owns the mark data.
-  const markSeeder = createMessageMarkSeeder({ marks: messageMarks })
+  // loadLandmarks delegates to its load method. forgetAgent calls its forget method.
+  // The separate landmarks store owns the landmark data.
+  const landmarkSeeder = createLandmarkSeeder({ landmarks })
 
   /**
    * createSpanIndex links each tool span's request and result through their span identity.
@@ -284,6 +295,18 @@ export function createChatStore() {
     forgetContentVersions(prev.filter(m => !keptIds.has(m.id)).map(m => m.id))
   }
 
+  function syncLandmarksForMessages(agentId: string, messages: readonly AgentChatMessage[]): void {
+    for (const message of messages) {
+      if (message.previousSeq !== 0n)
+        landmarks.remove(agentId, message.previousSeq)
+      const landmark = landmarkOfMessage(message)
+      if (landmark !== undefined)
+        landmarks.note(agentId, landmark)
+      else if (message.seq > 0n)
+        landmarks.clear(agentId, message.seq)
+    }
+  }
+
   function commitRetraction(
     agentId: string,
     seqs: ReadonlySet<bigint>,
@@ -337,9 +360,14 @@ export function createChatStore() {
         spanIdx.reindex(agentId, next)
         setState('messagesByAgent', agentId, next)
       }
-      messageMarks.removeSequences(agentId, seqs)
+      landmarks.removeSequences(agentId, seqs)
+      landmarkLabels?.invalidate(agentId, seqs)
       notifyWindowObservers(agentId, { kind: 'retraction', includes })
       contentVersions.forget(removedIds)
+      if (revisions.length > 0) {
+        syncLandmarksForMessages(agentId, revisions)
+        landmarkLabels?.invalidate(agentId, revisions.map(message => message.seq))
+      }
       for (const message of revisions) {
         notifyMessageObservers(agentId, message)
         liveTail.bump(agentId, message.seq)
@@ -419,12 +447,11 @@ export function createChatStore() {
     liveTail.forget(agentId)
     visibleViewports.delete(agentId)
     viewportReaders.delete(agentId)
-    messageMarks.forget(agentId)
-    markSeeder.forget(agentId)
-    // The hover-preview cache survives scroll-rail remounts because it belongs to the module.
-    // Remove the agent's entry explicitly so it cannot survive a close and reopen of that agent.
-    // See chatMarkPreview.forgetMarkPreview.
-    forgetMarkPreview(agentId)
+    landmarks.forget(agentId)
+    landmarkSeeder.forget(agentId)
+    // Drop any cached landmark labels owned by the shell for this agent so stale
+    // entries cannot survive a close and reopen of the same agent ID.
+    landmarkLabels?.forget(agentId)
     todos.remove(agentId)
     backgroundTasks.remove(agentId)
     goal.remove(agentId)
@@ -479,6 +506,9 @@ export function createChatStore() {
       const seqs = new Set((state.messagesByAgent[agentId] ?? []).filter(includes).map(message => message.seq))
       // The observer can hold additional rows that already left the window.
       const needsAnchor = commitRetraction(agentId, seqs, includes, handle)
+      // Also drop any out-of-window phantom landmarks recorded while scrolled up in history.
+      landmarks.removeMatching(agentId, landmark => includes(landmark))
+      landmarkLabels?.invalidateAbove(agentId, latestSeq)
       if (seqs.size > 0)
         setState('hasMoreNewer', agentId, (lastMessageSeq(state.messagesByAgent[agentId] ?? []) ?? 0n) < latestSeq)
       if ((lastMessageSeq(state.messagesByAgent[agentId] ?? []) ?? 0n) >= liveTail.get(agentId)) {
@@ -625,6 +655,7 @@ export function createChatStore() {
         reindexSpans(agentId)
         reclaimDroppedRows(prevWindow, next)
       }
+      syncLandmarksForMessages(agentId, fetched)
       for (const message of fetched)
         notifyMessageObservers(agentId, message)
       if (side === 'newer') {
@@ -655,6 +686,7 @@ export function createChatStore() {
       // Rebuild the span index before the update wakes reactive computations.
       spanIdx.reindex(agentId, finalMessages)
       setState('messagesByAgent', agentId, finalMessages)
+      syncLandmarksForMessages(agentId, finalMessages)
       for (const message of finalMessages)
         notifyMessageObservers(agentId, message)
       setState('hasMoreOlder', agentId, hasMore)
@@ -866,14 +898,29 @@ export function createChatStore() {
         // jumpToLatestMessages still needs that recorded tail.
         liveTail.bump(agentId, message.seq)
 
-        // Record the scroll-rail mark before the window can refuse the message.
-        // The worker supplies markType in the protobuf message.
-        // A previousSeq move removes the old mark before recording the new one.
-        // Otherwise, the old sequence could retain a mark for a moved row.
-        if (message.previousSeq !== 0n)
-          messageMarks.remove(agentId, message.previousSeq)
-        if (message.markType !== MarkType.UNSPECIFIED)
-          messageMarks.noteMark(agentId, message.seq, message.markType)
+        // Record the transcript landmark before the window can refuse the message.
+        // A previousSeq move removes the old landmark before recording the new one.
+        // An update to a sequence at or below recordedLiveTail with no landmark clears
+        // any stored landmark at that sequence.
+        if (message.previousSeq !== 0n) {
+          landmarks.remove(agentId, message.previousSeq)
+          landmarkLabels?.invalidate(agentId, [message.previousSeq, message.seq])
+        }
+        const landmark = landmarkOfMessage(message)
+        if (landmark !== undefined) {
+          landmarks.note(agentId, landmark)
+        }
+        else if (
+          message.seq > 0n
+          && (
+            message.seq <= recordedLiveTail
+            || message.seq <= landmarks.get(agentId).seedMaxSeq
+            || landmarks.hasActiveAttempt(agentId)
+          )
+        ) {
+          landmarks.clear(agentId, message.seq)
+          landmarkLabels?.invalidate(agentId, [message.seq])
+        }
 
         // Look for a loaded row with this ID before processing the message.
         // A LEAPMUX notification can update or move its existing row during consolidation.
@@ -902,8 +949,11 @@ export function createChatStore() {
           ? this.applyExistingMessage(agentId, messages, existingIdx, message, recordedLiveTail)
           : this.insertFreshMessage(agentId, messages, message)
 
-        if (changed)
+        if (changed) {
+          if (existingIdx !== -1)
+            landmarkLabels?.invalidate(agentId, [message.seq])
           bumpMessageVersion(agentId)
+        }
         return inWindow
       })
     },
@@ -1191,7 +1241,7 @@ export function createChatStore() {
     hasPendingLatestAnchor,
     reconcileAuthoritativeTail,
     liveTail,
-    messageMarks,
+    landmarks,
     todos,
     backgroundTasks,
     goal,
@@ -1230,39 +1280,56 @@ export function createChatStore() {
       })
     },
     /**
-     * Return reactive scroll-rail data for this agent:
-     * - The marked sequences.
+     * Return reactive timeline data for this agent:
+     * - The transcript landmarks.
      * - The complete history range for the current window.
      * resolveRailRange owns the pure range rule. This selector supplies its reactive inputs.
      * Read it inside a memo or JSX to track every supplied input.
      */
-    getRailData(agentId: string): ChatRailData {
-      const marks = messageMarks.get(agentId)
+    getTimelineData(agentId: string): ChatTimelineData {
+      const data = landmarks.get(agentId)
       const messages = loadedRows(agentId)
       const windowFirstSeq = firstMessageSeq(messages)
       const windowLastSeq = lastMessageSeq(messages)
       const { minSeq, maxSeq } = resolveRailRange({
-        seededMinSeq: marks.minSeq,
-        seedMaxSeq: marks.seedMaxSeq,
+        seededMinSeq: data.minSeq,
+        seedMaxSeq: data.seedMaxSeq,
         liveMaxSeq: liveTail.get(agentId),
         windowFirstSeq,
         windowLastSeq,
         hasOlderMessages: state.hasMoreOlder[agentId] ?? false,
       })
       return {
-        loaded: marks.loaded,
+        loaded: data.loaded,
         minSeq,
         maxSeq,
-        marks: marks.marks,
+        landmarks: data.landmarks,
       }
     },
     /**
-     * Load the agent's scroll-rail marks through createMessageMarkSeeder.
+     * Load the agent's transcript landmarks through createLandmarkSeeder.
      * watchSignal ties that request to the current WatchEvents subscription.
-     * markSeeder.load owns cancellation and retry rules.
-     * The connection hook and store tests use this canonical loadMessageMarks entry.
+     * landmarkSeeder.load owns cancellation and retry rules.
      */
-    loadMessageMarks: markSeeder.load,
+    loadLandmarks: landmarkSeeder.load,
+    /**
+     * Return the loaded message at seq and up to `count` loaded messages before it,
+     * newest last. Returns undefined when `seq` is not loaded, or when fewer than
+     * `count` messages precede it in the window while older messages remain.
+     */
+    getLoadedMessagesEndingAt(agentId: string, seq: bigint, count: number): AgentChatMessage[] | undefined {
+      return untrack(() => {
+        const messages = loadedRows(agentId)
+        const idx = lowerBoundBySeq(messages, seq)
+        if (messages[idx]?.seq !== seq)
+          return undefined
+        const neededBefore = Math.max(0, count)
+        if (idx < neededBefore && (state.hasMoreOlder[agentId] ?? false))
+          return undefined
+        const start = Math.max(0, idx - neededBefore)
+        return messages.slice(start, idx + 1)
+      })
+    },
     /**
      * Return the loaded message at seq, or undefined when it stays outside the window.
      * The scroll-rail hover preview can extract it without a fetch.
@@ -1279,6 +1346,20 @@ export function createChatStore() {
         return hit?.seq === seq
           ? hit
           : undefined
+      })
+    },
+    /** Lightweight revision read for a loaded message without running provider rendering resolution. */
+    getLoadedMessageRevision(agentId: string, seq: bigint): MessageRevision | undefined {
+      return untrack(() => {
+        const hit = this.getLoadedMessageBySeq(agentId, seq)
+        if (hit === undefined)
+          return undefined
+        return {
+          id: hit.id,
+          seq: hit.seq,
+          contentVersion: contentVersions.get(hit.id),
+          supplementalRevision: hit.supplementalRevision,
+        }
       })
     },
     /**

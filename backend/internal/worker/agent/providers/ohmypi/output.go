@@ -261,6 +261,16 @@ func (env agentEndEnvelope) completion() agent.MessageCompletion {
 	return agent.MessageCompletionInterrupted
 }
 
+func (env agentEndEnvelope) turnEndCompletion(interruptRequested bool) agent.MessageCompletion {
+	if interruptRequested || env.statesAborted() {
+		return agent.MessageCompletionInterrupted
+	}
+	if env.completion() == agent.MessageCompletionError {
+		return agent.MessageCompletionError
+	}
+	return agent.MessageCompletionComplete
+}
+
 func (env agentEndEnvelope) statesAborted() bool {
 	for i := len(env.Messages) - 1; i >= 0; i-- {
 		if env.Messages[i].Role != contracts.OhMyPiRoleAssistant {
@@ -410,9 +420,7 @@ func (a *Agent) handleAgentEnd(raw []byte) {
 	}
 
 	content := agentEndContent(raw, a.currentUsageSnapshot(), providerkit.TurnDurationMillis(turn.startedAt, endedAt))
-	if turn.interruptRequested {
-		content.Completion = agent.MessageCompletionInterrupted
-	}
+	content.Completion = env.turnEndCompletion(turn.interruptRequested)
 	if err := a.sink.PersistTurnEnd(agent.WithToolUseCount(content, toolUses), agent.SpanInfo{}); err != nil {
 		slog.Error("omp persist agent_end", "agent_id", a.AgentID(), "error", err)
 	}

@@ -527,8 +527,8 @@ func TestAgent_ParallelToolResultMarksLaterSelfDisplayingControlResponse(t *test
 	msgs := sink.Messages()
 	toolResult := msgs[len(msgs)-1]
 	assert.Equal(t, "toolu_A", toolResult.SpanID, "span metadata still anchors the row on the first result")
-	assert.Equal(t, leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE, toolResult.MarkType,
-		"a later self-displaying control result in the same user envelope must still draw a rail dot")
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE, toolResult.LandmarkKind,
+		"a later self-displaying control result in the same user envelope must still carry the control-response landmark")
 }
 
 // TestHelperProcessEarlyExit is a test helper that writes an error to stderr

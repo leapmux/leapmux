@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -15,9 +16,11 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
+	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/leapmux/leapmux/internal/worker/inputqueue"
 )
 
 type storedNotificationEntry struct {
@@ -605,4 +608,129 @@ func TestZCodeBackgroundOutcomesRetainIndependentCompletionsAfterConsolidation(t
 		assert.EqualValues(t, outcome.completion, record.Payload.Completion)
 	}
 	assert.EqualValues(t, leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_UNSPECIFIED, workerdb.StorageEnumValue(rows[0].Completion))
+}
+
+func TestNotificationThreadEndsAtAQueuedUserMessage(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, sink := setupRootSink(t, "notif-thread-user-boundary")
+	sink.UpdateSessionID("session-1")
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{
+		ID: "notif-thread-user-boundary", AgentSessionID: "session-1",
+	}))
+
+	sink.PersistLeapMuxNotification(map[string]interface{}{
+		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
+		contracts.NotificationFieldError: "first failure",
+	})
+
+	store := inputqueue.NewStore(svc.Output.db, nil)
+	_, err := store.Enqueue(ctx, inputqueue.NewItem{
+		AgentID: "notif-thread-user-boundary",
+		ID:      "queued-user-1",
+		Text:    "try again",
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+	})
+	require.NoError(t, err)
+	prepared, _, err := store.PrepareDispatch(ctx, "notif-thread-user-boundary", false)
+	require.NoError(t, err)
+	require.NotNil(t, prepared)
+	userRow, _, err := store.Accept(ctx, *prepared, inputqueue.DispatchResult{StartsTurn: true})
+	require.NoError(t, err)
+
+	sink.PersistLeapMuxNotification(map[string]interface{}{
+		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
+		contracts.NotificationFieldError: "second failure",
+	})
+
+	rows, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: "notif-thread-user-boundary"})
+	require.NoError(t, err)
+	require.Len(t, rows, 3, "a queued user message must end the notification thread before it")
+	assert.Less(t, rows[0].Seq, userRow.Seq, "first agent error must keep its sequence below the user row")
+	assert.Equal(t, userRow.Seq, rows[1].Seq)
+	assert.Greater(t, rows[2].Seq, userRow.Seq)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, workerdb.StorageEnumValue(rows[0].LandmarkKind))
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, workerdb.StorageEnumValue(rows[2].LandmarkKind))
+}
+
+func TestNotificationThreadJoinsWithNoRowBetween(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, sink := setupRootSink(t, "notif-thread-no-row-between")
+	sink.UpdateSessionID("session-1")
+
+	sink.PersistLeapMuxNotification(map[string]interface{}{
+		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
+		contracts.NotificationFieldError: "first failure",
+	})
+	sink.PersistLeapMuxNotification(map[string]interface{}{
+		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
+		contracts.NotificationFieldError: "second failure",
+	})
+
+	rows, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: "notif-thread-no-row-between"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1, "adjacent agent errors with no row between them form one row")
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, workerdb.StorageEnumValue(rows[0].LandmarkKind))
+}
+
+func TestNotificationThreadColdCacheEndsAtQueuedUserMessageBeforeLateTranscriptOnlyRow(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, sink := setupRootSink(t, "notif-thread-cold-cache-boundary")
+	sink.UpdateSessionID("session-1")
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{
+		ID: "notif-thread-cold-cache-boundary", AgentSessionID: "session-1",
+	}))
+
+	sink.PersistLeapMuxNotification(map[string]interface{}{
+		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
+		contracts.NotificationFieldError: "first failure",
+	})
+
+	store := inputqueue.NewStore(svc.Output.db, nil)
+	_, err := store.Enqueue(ctx, inputqueue.NewItem{
+		AgentID: "notif-thread-cold-cache-boundary",
+		ID:      "queued-user-1",
+		Text:    "try again",
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+	})
+	require.NoError(t, err)
+	prepared, _, err := store.PrepareDispatch(ctx, "notif-thread-cold-cache-boundary", false)
+	require.NoError(t, err)
+	require.NotNil(t, prepared)
+	userRow, _, err := store.Accept(ctx, *prepared, inputqueue.DispatchResult{StartsTurn: true})
+	require.NoError(t, err)
+
+	// A late transcript-only row from a retired session arrives after the queued user message.
+	_, err = svc.Queries.CreateMessage(ctx, db.CreateMessageParams{
+		ID:                             "late-retired-row",
+		AgentID:                        "notif-thread-cold-cache-boundary",
+		AgentSessionID:                 "retired-session",
+		Source:                         leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+		Content:                        []byte(`{"type":"assistant","text":"late"}`),
+		ContentCompression:             leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		SupplementalContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		TranscriptOnly:                 true,
+		CreatedAt:                      sqltime.NewSQLiteTime(time.Now()),
+	})
+	require.NoError(t, err)
+
+	// Simulate a cold cache (Worker restart): fresh root sink with no cached lastNotifThread.
+	svc.Output.lastNotifThread.Delete("notif-thread-cold-cache-boundary")
+	freshSink := newTestRootOutputSink(t, svc.Output, "notif-thread-cold-cache-boundary", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	freshSink.UpdateSessionID("session-1")
+
+	freshSink.PersistLeapMuxNotification(map[string]interface{}{
+		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
+		contracts.NotificationFieldError: "second failure",
+	})
+
+	rows, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: "notif-thread-cold-cache-boundary"})
+	require.NoError(t, err)
+	require.Len(t, rows, 4, "cold-cache notification must not merge across a queued user message behind a late transcript-only row")
+	assert.Less(t, rows[0].Seq, userRow.Seq, "first notification must keep its sequence below the user row")
+	assert.Equal(t, userRow.Seq, rows[1].Seq)
+	assert.True(t, rows[2].TranscriptOnly)
+	assert.Greater(t, rows[3].Seq, userRow.Seq)
 }

@@ -103,9 +103,7 @@ export const container = style({
     },
     /**
      * A finger cannot press a 16px strip. The rail's column is the only part of the rail
-     * that a track click or a thumb drag can land on, so it takes the finger size directly
-     * -- the dots carry their own hit circle of the same diameter (DOT_COARSE_HIT_PX in
-     * ~/components/chat/ChatScrollRail.css.ts, derived from the same constant).
+     * that a track press or a thumb drag can land on, so it takes the finger size directly.
      *
      * Declared as a floor rather than a fixed width, so a wide desktop-class gutter on a
      * touch screen still gives the rail the whole gutter and no more.

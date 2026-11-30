@@ -62,6 +62,6 @@ export async function copySettingsNotification(bubble: Locator, change: Settings
   const copied = await captureClipboardText(page, () => bubble.locator('..').getByTestId('message-copy-json').click())
   expectSettingsNotificationEnvelope(copied, change, requireThread)
   const sends = await sentRpcMethods(page)
-  for (const method of [WorkerAgentService.method.listAgentMessages, WorkerAgentService.method.getAgentMessage, WorkerAgentService.method.getAgentSpanMessages])
+  for (const method of [WorkerAgentService.method.listAgentMessages, WorkerAgentService.method.getAgentMessages, WorkerAgentService.method.getAgentSpanMessages])
     expect(sends).not.toContain(procedureOf(method))
 }

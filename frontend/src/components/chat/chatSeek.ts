@@ -22,14 +22,21 @@ import { ROW_ALIGN_OFFSET_PX } from './chatLayoutShift'
 // view moves once, when the row and the rows of its view are measured.
 // ---------------------------------------------------------------------------
 
+export type SeekLanding = 'nearest' | 'at-or-after'
+
 export interface ChatSeek {
   /**
-   * Seek to a message seq (a scroll-rail dot click, track click, or thumb release):
-   * an in-window aligned landing, or a fetch-around-seq window swap then land. Resolves
-   * to whether the seek actually moved the scroll position (so the rail's drag-release
-   * hold knows whether to await the landing's metrics settle or clear the thumb now).
+   * Seek to a message seq: an in-window aligned landing, or a fetch-around-seq window swap
+   * then land. `alignOffsetPx` defaults to {@link ROW_ALIGN_OFFSET_PX}. Resolves to whether
+   * the seek actually moved the scroll position (so the rail's drag-release hold knows
+   * whether to await the landing's metrics settle or clear the thumb now).
    */
-  jumpToSeq: (seq: bigint) => Promise<boolean>
+  jumpToSeq: (seq: bigint, alignOffsetPx?: number, landing?: SeekLanding) => Promise<boolean>
+  /**
+   * Seek to a saved row anchor with its offset inside the row (and align offset 0).
+   * Fetches the page around `anchor.seq` when the row is outside the loaded window.
+   */
+  jumpToAnchor: (anchor: { seq: bigint, offsetWithinRow: number }) => Promise<boolean>
   /**
    * A placement for in-window rail thumb-drag live-scroll, at the content coordinate
    * `top`. A `top` at the content top (0) places the view at the top of the scroller,
@@ -90,47 +97,41 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
    * settle or to clear immediately, so it never sticks when the landing scrolls nowhere.
    * The promise settles on every path, because that of requestPlace does.
    */
-  const landOnSeq = (seq: bigint): Promise<boolean> => {
+  const resolveLoadedRowId = (seq: bigint, landing: SeekLanding): string | undefined => {
+    if (landing === 'at-or-after' && ctx.loadedRows.firstAtOrAfterId)
+      return ctx.loadedRows.firstAtOrAfterId(seq) ?? ctx.loadedRows.nearestId(seq)
+    return ctx.loadedRows.nearestId(seq)
+  }
+
+  const landOn = (seq: bigint, offsetWithinRow: number, alignOffsetPx: number, landing: SeekLanding): Promise<boolean> => {
     if (!ctx.getVisibleEl())
       return Promise.resolve(false)
-    const id = ctx.loadedRows.nearestId(seq)
+    const id = resolveLoadedRowId(seq, landing)
     if (!id)
       return Promise.resolve(false)
     ctx.cancelScrollAnimation()
-    // Resolve the row's top via the anchor resolver (offsetWithinRow 0 is the row top),
-    // after the rebase of the placement, so the resolved position holds under the shift
-    // that the write lands in. scrollTopNearAnchor resolves the row itself first, and the
-    // nearest survivor by seq when the id is not in the current offset map.
-    const anchor: ScrollAnchor = { id, offsetWithinRow: 0, seq }
+    // Resolve the row's top via the anchor resolver after the rebase of the placement, so
+    // the resolved position holds under the shift that the write lands in.
+    // scrollTopNearAnchor resolves the row itself first, and the nearest survivor by seq
+    // when the id is not in the current offset map.
+    const anchor: ScrollAnchor = { id, offsetWithinRow, seq }
     let moved = false
     return ctx.requestPlace({ kind: 'row', anchor }, () => {
       moved = ctx.placeAt(() => {
         const resolved = ctx.virt.scrollTopNearAnchor(anchor)
         return resolved == null
           ? null
-          : resolved - ROW_ALIGN_OFFSET_PX
+          : resolved - alignOffsetPx
       }) === true
     }).then(shown => shown && moved)
   }
 
   /**
-   * Seek to a message `seq` (a scroll-rail dot click, track click, or thumb release).
-   * In-window: land on the row. Out-of-window: fetch a page centered on the seq
-   * (onJumpToSeq), then land once the window has swapped. The fetch is the pending history
-   * jump of the hook: a later jump aborts it, and so does each input by which the reader
-   * takes control.
-   *
-   * Each branch runs its synchronous part in one batch, so the hook sees only the place
-   * that the command leaves, and not each step toward it (see requestPlace).
-   *
-   * Resolves to whether the seek actually MOVED the scroll position (landOnSeq's result;
-   * false when the container is detached, the tab is hidden, the fetch fails, the seek was
-   * abandoned, or another history fetch replaced its page). The rail's
-   * drag-release hold awaits this to decide whether to wait for the landing's metrics settle
-   * or clear the held thumb immediately -- so the thumb neither flashes back mid-fetch nor
-   * sticks when the landing scrolls nowhere.
+   * Shared seek implementation for `jumpToSeq` and `jumpToAnchor`.
+   * In-window: land on the row. Out-of-window: fetch a page centered on `seq`
+   * (`onJumpToSeq`), then land once the window has swapped.
    */
-  const jumpToSeq = (seq: bigint): Promise<boolean> => {
+  const seekTo = (seq: bigint, offsetWithinRow: number, alignOffsetPx: number, landing: SeekLanding): Promise<boolean> => {
     const el = ctx.getEl()
     if (!el)
       return Promise.resolve(false)
@@ -147,7 +148,7 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
         // seek.
         ctx.abandonHistoryJump()
         ctx.retakeScrollControl()
-        return landOnSeq(seq)
+        return landOn(seq, offsetWithinRow, alignOffsetPx, landing)
       })
     }
     // Out-of-window: swap the window to a page centered on the seq, then land. The
@@ -183,16 +184,17 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
           return false
         if (ctx.getVisibleEl()) {
           // Visible: the store already swapped the window, so the loaded rows hold the
-          // page of the seek. The landing waits for the measure of its rows (see landOnSeq).
-          return landOnSeq(seq)
+          // page of the seek. The landing waits for the measure of its rows (see landOn).
+          return landOn(seq, offsetWithinRow, alignOffsetPx, landing)
         }
         // Hidden mid-jump (tab switched away): hand the target to the SavedViewportScroll
         // restore path so the seek lands when the tab returns, instead of snapping to tail.
-        // The row is the one that a visible landing takes.
-        const id = ctx.loadedRows.nearestId(seq)
+        // SavedViewportScroll has no field for an align offset, so restore lands by
+        // offsetWithinRow alone.
+        const id = resolveLoadedRowId(seq, landing)
         if (id) {
           extras.onSaveViewportScroll?.({
-            anchor: { id, offsetWithinRow: 0, seq },
+            anchor: { id, offsetWithinRow, seq },
             atBottom: false,
             hasMoreNewer: ctx.hasNewerMessages(),
           })
@@ -207,6 +209,12 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
       }))
   }
 
+  const jumpToSeq = (seq: bigint, alignOffsetPx = ROW_ALIGN_OFFSET_PX, landing: SeekLanding = 'nearest'): Promise<boolean> =>
+    seekTo(seq, 0, alignOffsetPx, landing)
+
+  const jumpToAnchor = (anchor: { seq: bigint, offsetWithinRow: number }): Promise<boolean> =>
+    seekTo(anchor.seq, anchor.offsetWithinRow, 0, 'nearest')
+
   const previewScrollTo = (top: number) => {
     if (!ctx.getEl())
       return
@@ -219,5 +227,5 @@ export function createChatSeek(ctx: ScrollContext, extras: ChatSeekExtras): Chat
     ctx.placeAt(() => ctx.virt.placementScrollTopOf(top))
   }
 
-  return { jumpToSeq, previewScrollTo }
+  return { jumpToSeq, jumpToAnchor, previewScrollTo }
 }

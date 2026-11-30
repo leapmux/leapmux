@@ -97,7 +97,7 @@ func newControlTestAgent(t *testing.T) (*Agent, *agenttest.ControlSink, *fakeSer
 // newSinkTestAgent is newTestAgent with a recording sink.
 func newSinkTestAgent(t *testing.T) (*Agent, *agenttest.Sink, *fakeServer) {
 	t.Helper()
-	sink := &agenttest.Sink{}
+	sink := &agenttest.Sink{Plugin: Registration().Plugin}
 	a, server := newTestAgent(t, agent.NewProviderServices(sink))
 	return a, sink, server
 }

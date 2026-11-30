@@ -563,7 +563,7 @@ func (a *Agent) endNativeTurn(raw []byte, aborted bool) {
 	// The runtime states no count, so the Worker states its own, zero included. The
 	// browser rings the completion sound for a turn that states no count, and an
 	// explicit zero keeps a turn without tools quiet.
-	content := agent.MessageContent{Original: raw, AgentSessionID: a.currentNativeSessionID()}
+	content := agent.MessageContent{Original: raw, AgentSessionID: a.currentNativeSessionID(), Completion: completion}
 	uses := a.turnToolUses
 	a.turnToolUses = 0
 	if err := a.sink.PersistTurnEnd(agent.WithToolUseCount(content, uses), agent.SpanInfo{}); err != nil {
@@ -1053,6 +1053,14 @@ func (a *Agent) persistNativeFrameTo(sink agent.ProviderServices, raw []byte, sp
 		event := header.Params.Event
 		if event.Type == contracts.CopilotEventAssistantMessage && event.ID != "" {
 			content.IdempotencyKey = copilotReplyMessageKey(event.ID)
+		}
+		switch event.Type {
+		case contracts.CopilotEventSessionCompactionComplete:
+			if data, ok := copilotEventOfType(raw, contracts.CopilotEventSessionCompactionComplete); ok && copilotCompactionSucceeded(data) {
+				content.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_COMPACTION
+			}
+		case contracts.CopilotEventSessionError:
+			content.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR
 		}
 	}
 	if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span); err != nil {

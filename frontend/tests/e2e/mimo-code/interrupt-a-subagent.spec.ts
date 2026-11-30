@@ -4,6 +4,7 @@ import { mimoResultDivider } from '../../../src/components/chat/providers/mimo/e
 import { mimoToolPart } from '../../../src/components/chat/providers/mimo/extractors/toolCommon'
 import { MIMO_TOOL_STATUS } from '../../../src/generated/contracts/mimo-protocol'
 import { pickString } from '../../../src/lib/jsonPick'
+import { drawTurnEnd } from '../../../src/test-support/turnEndDivider'
 import { withCleanup } from '../helpers/cleanup'
 import { nativeMessageBody, readNativeMessageSnapshot } from '../helpers/nativeMessages'
 import { currentNativeAgent, nativeAgentById } from '../helpers/nativeScenario'
@@ -112,7 +113,7 @@ mimoTest('cancels the exact native child while its parent completes normally aft
       expect(answer).toBeDefined()
       expect(answer && parseAssembledMessage(nativeMessageBody(answer))?.completion).toBe('complete')
       const dividers = root.messages.flatMap((message) => {
-        const divider = mimoResultDivider(nativeMessageBody(message), message.completion)
+        const divider = drawTurnEnd(mimoResultDivider, nativeMessageBody(message), message.completion)
         return divider
           ? [divider]
           : []

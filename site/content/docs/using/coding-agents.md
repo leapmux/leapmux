@@ -155,6 +155,18 @@ Most setting changes apply live; when a change requires a different CLI launch f
 **Bypass permissions** stays enabled until you turn it off. Use it only in directories and tasks you trust.
 {{< /callout >}}
 
+## Navigating a long transcript
+
+Each agent tab displays a scroll rail along the right edge of the transcript. The Worker indexes transcript landmarks across the entire session history — including older rows not yet loaded into the browser — so the rail, outline, and jump controls cover the full conversation from the start.
+
+- **Two-lane scroll rail:** Marks sit in two lanes along the rail, with an ambient density band between them. The inner lane (reader lane) marks your prompts and your answers to control prompts. The outer lane (attention lane) marks finished turns waiting for you, interrupted turns, failed turns, and agent errors. The density band between the lanes shades continued turns, subagent reports, compactions, and failed rows. A shaded thumb shows your current viewport position.
+- **Landmark lens:** Hover over the rail or press and hold on the rail track to open the lens. The lens previews the landmarks near the pointer with short labels and timestamps. Release the pointer to jump to the highlighted target. To cancel a jump, drag back to the thumb onto **Stay here** and release. Drag away from the rail for fine steps: the lens lists every landmark and moves more slowly so you can pick between closely packed marks.
+- **Dragging the thumb:** Press and drag the viewport thumb directly to scroll smoothly through the transcript at any position, independent of landmark marks.
+- **Transcript outline:** Click the episode header above the transcript (or press `⌥⌘O` / `Ctrl+Alt+O`) to open the **Outline**. It opens as a panel in a wide chat pane and as a bottom sheet in a narrow pane. Filter landmarks with **All**, **Needs you**, **Errors**, or **Reports**, type in **Filter prompts** to filter episodes by prompt text, and click an episode or entry to jump to it.
+- **Episode header:** Once the conversation has a landmark, a header above the transcript shows the owning prompt, turn progress (`turn N of M`), and timestamp for the visible rows. Click the header to open or close the outline.
+- **Step commands and Back:** Step between prompts, attention landmarks, or errors from the keyboard, and press **Back** (or `⌥⌘B` / `Ctrl+Alt+B`) after any landmark jump to return to where you were reading. On touch devices, compact floating step buttons appear beside the rail while active. See [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/#chat--input-queue) for all navigation bindings.
+- **Read position ("New since"):** The Worker records how far you have read in each agent tab. When you return to a tab after 10 minutes or more away and new messages have arrived, LeapMux shows a **New since** pill, marks your last read position on the rail, and inserts a read divider in the transcript. Click the pill to jump to the first new row, or click its dismiss button to clear it. Archived workspaces do not show a read marker.
+
 ## Driving agents from the CLI
 
 Every workflow in this chapter — opening agents, sending messages with `--wait` or `--output-schema`, inspecting and reordering the input queue, answering approval prompts, and switching models — has a scriptable CLI counterpart in `leapmux agent`. See [CLI Guide](/docs/using/cli-guide/) for authentication, targets, and automation patterns, and [Control Command Reference — Agents](/docs/reference/commands/agents/) for every command and flag.

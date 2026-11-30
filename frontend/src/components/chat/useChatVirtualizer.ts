@@ -12,6 +12,7 @@ import { clamp } from '~/lib/clamp'
 import { monotonicNow } from '~/lib/monotonicNow'
 import { TOP_EDGE_SLACK_PX } from './chatLayoutShift'
 import { BAND_BORDER_PX, messageBandKind } from './chatRowGeometry'
+import { READ_DIVIDER_GAP_PX } from './chatRowItem'
 import { anchorAtOffset, resolveAnchorScrollTop, resolveNearestAnchorScrollTop } from './chatScrollAnchor'
 import { warnSlowScrollPhase } from './chatScrollGeometry'
 import { createLayoutShift } from './createLayoutShift'
@@ -419,6 +420,8 @@ export function useChatVirtualizer(opts: UseChatVirtualizerOptions): UseChatVirt
     const next = list[i + 1]
     if (next === undefined)
       return 0
+    if (next.dividerAbove)
+      return READ_DIVIDER_GAP_PX
     // A row that continues the row above it holds its own top space (see
     // ChatRowItem.continuesPrevious).
     if (next.continuesPrevious)
@@ -464,6 +467,8 @@ export function useChatVirtualizer(opts: UseChatVirtualizerOptions): UseChatVirt
     const { list, indexById, n } = rowIndex()
     const offsets = new Float64Array(n + 1)
     const heights = new Float64Array(n)
+    if (n > 0 && list[0]?.dividerAbove)
+      offsets[0] = READ_DIVIDER_GAP_PX
     for (let i = 0; i < n; i++) {
       const item = list[i]
       if (item === undefined)
@@ -499,7 +504,7 @@ export function useChatVirtualizer(opts: UseChatVirtualizerOptions): UseChatVirt
 
   const offsetOfIndex = (index: number): number => {
     const g = geom()
-    if (index <= 0)
+    if (index < 0)
       return 0
     if (index >= g.n)
       return g.offsets[g.n] ?? 0
@@ -526,10 +531,13 @@ export function useChatVirtualizer(opts: UseChatVirtualizerOptions): UseChatVirt
   const heightOfId = (id: string): number => heightOfIndex(indexOfId(id))
 
   const gapAboveOf = (id: string): number => {
-    const i = indexOfId(id)
-    return i > 0
-      ? gapAfter(geom().list, i - 1)
-      : 0
+    const g = geom()
+    const i = g.indexById.get(id) ?? -1
+    if (i < 0)
+      return 0
+    if (i === 0)
+      return g.list[0]?.dividerAbove ? READ_DIVIDER_GAP_PX : 0
+    return gapAfter(g.list, i - 1)
   }
 
   // The current item of row `id`, or `undefined` for a row that left the list. It reads

@@ -16,33 +16,53 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
-func TestCreateMessageRow_RejectsUnknownMarkType(t *testing.T) {
+func TestPersistMessage_IgnoresAnUnknownOrDerivedLandmarkKind(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	svc, _, _ := setupTestService(t)
+	svc, _, w := setupTestService(t)
+	sink := setupAgentWithWatcher(t, svc, w, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
 
-	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
-		ID:            "agent-1",
-		WorkingDir:    t.TempDir(),
-		Options:       marshalOptions(map[string]string{agent.OptionIDModel: "opus"}),
-		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
-	}))
-
-	_, err := createMessageRow(ctx, svc.Queries, db.CreateMessageParams{ContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
-		ID:        "msg-bad-mark",
-		AgentID:   "agent-1",
-		Source:    leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
-		Content:   []byte(`{"type":"result"}`),
-		MarkType:  workerdb.OptionalStorageEnum(leapmuxv1.MarkType(999)),
-		CreatedAt: sqltime.NewSQLiteTime(time.Now()),
-	})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "mark_type")
+	for _, invalid := range []leapmuxv1.LandmarkKind{
+		leapmuxv1.LandmarkKind_LANDMARK_KIND_FAILED_ROW,
+		leapmuxv1.LandmarkKind(999),
+	} {
+		require.NoError(t, sink.PersistMessage(
+			leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+			agent.MessageContent{
+				Original:     []byte(`{"type":"assistant"}`),
+				LandmarkKind: invalid,
+			},
+			agent.SpanInfo{},
+		))
+	}
+	require.NoError(t, sink.PersistMessage(
+		leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+		agent.MessageContent{
+			Original:     []byte(`{"type":"error"}`),
+			LandmarkKind: leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR,
+		},
+		agent.SpanInfo{},
+	))
 
 	msgs, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: "agent-1", Seq: 0})
 	require.NoError(t, err)
-	assert.Empty(t, msgs, "a message with an unknown mark_type must not be persisted")
+	require.Len(t, msgs, 3)
+	assert.Nil(t, msgs[0].LandmarkKind, "derived FAILED_ROW must be stored as NULL")
+	assert.Nil(t, msgs[1].LandmarkKind, "unknown landmark kind must be stored as NULL")
+	require.NotNil(t, msgs[2].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, *msgs[2].LandmarkKind)
+
+	broadcastByID := make(map[string]leapmuxv1.LandmarkKind)
+	for _, s := range w.streamsSnapshot() {
+		ev := decodeWatchAgentEvent(t, s)
+		if msg := ev.GetAgentMessage(); msg != nil {
+			broadcastByID[msg.GetId()] = msg.GetLandmarkKind()
+		}
+	}
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED, broadcastByID[msgs[0].ID])
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED, broadcastByID[msgs[1].ID])
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, broadcastByID[msgs[2].ID])
 }
 
 // createAgentRecord enforces the same real-provider invariant at the point agent

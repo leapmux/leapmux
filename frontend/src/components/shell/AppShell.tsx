@@ -26,6 +26,7 @@ import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerFile } from '~/api/workerRpc'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { pluginFor } from '~/components/chat/providers/registry'
+import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { BootSplash } from '~/components/common/BootSplash'
 import { showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import { TunnelResetRecovery } from '~/components/common/TunnelResetRecovery'
@@ -267,7 +268,8 @@ export const AppShell: Component = () => {
   // deliberately unsynced; survives a workspace switch in memory and a reload
   // via useTabPersistence.
   const selection = createTabSelectionStore(tabView, tabMetadata)
-  const chatStore = createChatStore()
+  const landmarkLabels = createLandmarkLabelCache()
+  const chatStore = createChatStore({ landmarkLabels })
   const agentInputQueueStore = createAgentInputQueueStore(agentId => tabView.getAgentTab(agentId) !== undefined)
   const controlStore = createControlStore()
   const agentSessionStore = createAgentSessionStore()
@@ -1653,6 +1655,7 @@ export const AppShell: Component = () => {
     },
     taskScope,
     confirmLink,
+    landmarkLabels,
     ops: { agentOps, termOps },
     clientId: ownClientId,
     workspace: {
@@ -1749,6 +1752,9 @@ export const AppShell: Component = () => {
     // walk. `scrollFocusedTabPage` falls back to the focused tile's tab for a
     // chat transcript, which has no terminal of its own.
     scrollFocusedTabPage: tileRenderer.scrollFocusedTabPage,
+    stepFocusedChat: tileRenderer.stepFocusedChat,
+    toggleFocusedChatOutline: tileRenderer.toggleFocusedChatOutline,
+    backFocusedChat: tileRenderer.backFocusedChat,
     writeToFocusedTerminal,
     getCurrentTabContext,
     customKeybindings: preferences.customKeybindings,

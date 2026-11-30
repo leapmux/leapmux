@@ -23,7 +23,7 @@ import { COPILOT_MODE, COPILOT_OPTION, COPILOT_PERMISSION_MODE } from '~/generat
 import { MESSAGE_METADATA_FIELD, MESSAGE_SUPPLEMENT_FIELD, TOOL_OUTCOME } from '~/generated/contracts/worker-vocab'
 import { ZCODE_TOOL } from '~/generated/contracts/zcode-protocol'
 import { ControlDecisionSchema, ControlPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { AgentProvider, AvailableOptionGroupSchema, ContentCompression, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, AvailableOptionGroupSchema, ContentCompression, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ReadFileResponseSchema } from '~/generated/proto/leapmux/v1/file_pb'
 import { KEY_BROWSER_PREFS, localStorageSet } from '~/lib/browserStorage'
 import { _resetLocalMarkdownImageCacheForTest } from '~/lib/localMarkdownImages'
@@ -589,6 +589,7 @@ describe('result_divider dispatch', () => {
     const msg = makeMsg({
       source: MessageSource.AGENT,
       agentProvider: AgentProvider.CLAUDE_CODE,
+      completion: MessageCompletion.ERROR,
       content: rawContent({
         type: 'result',
         is_error: true,
@@ -1009,7 +1010,7 @@ describe('messageBubble rawJson', () => {
   it('copies consolidated content and received metadata without a history request', async () => {
     const history = [
       vi.spyOn(workerAgent, 'listAgentMessages').mockRejectedValue(new Error('Copy must not request message history.')),
-      vi.spyOn(workerAgent, 'getAgentMessage').mockRejectedValue(new Error('Copy must not request a stored message.')),
+      vi.spyOn(workerAgent, 'getAgentMessages').mockRejectedValue(new Error('Copy must not request a stored message.')),
       vi.spyOn(workerAgent, 'getAgentSpanMessages').mockRejectedValue(new Error('Copy must not request a stored span.')),
     ]
     const contentText = '{"type":"notification_thread","old_seqs":[5,8],"messages":[{"type":"settings_changed","changes":{"model":{"old":"A","new":"B"}}},{"type":"interrupted"}]}'

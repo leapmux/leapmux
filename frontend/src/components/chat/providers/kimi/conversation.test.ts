@@ -106,7 +106,7 @@ describe('conversation subscription failures', () => {
     expect(kimiNotificationEntry(failure)).toEqual([
       { kind: 'text', text: 'Conversation history could not be loaded: Native conversation storage unavailable (code 0)' },
     ])
-    expect(kimiResultDivider(failure)).toBeNull()
+    expect(kimiResultDivider(failure, 'ended')).toBeNull()
   })
 
   it('refuses a failure packet attached to a retry record', () => {
@@ -190,7 +190,7 @@ describe('classifyKimiMessage', () => {
     }
     const resolved = resolveMessageForRendering(parsed(record), AgentProvider.KIMI_CODE)
     expect(classifyKimiMessage({ ...resolved, agentProvider: AgentProvider.KIMI_CODE })).toStrictEqual({ kind: 'hidden' })
-    expect(kimiResultDivider(record)).toBeNull()
+    expect(kimiResultDivider(record, 'ended')).toBeNull()
   })
 
   it('reads a native hook result only with its explicit blocked turn context', () => {
@@ -236,7 +236,7 @@ describe('classifyKimiMessage', () => {
     }
     const resolved = resolveMessageForRendering(parsed(record), AgentProvider.KIMI_CODE)
     expect(classifyKimiMessage({ ...resolved, agentProvider: AgentProvider.KIMI_CODE })).toStrictEqual({ kind: 'hidden' })
-    expect(kimiResultDivider(record)).toBeNull()
+    expect(kimiResultDivider(record, 'ended')).toBeNull()
   })
 
   it('reads a native child prompt while removing only its leading git context', () => {

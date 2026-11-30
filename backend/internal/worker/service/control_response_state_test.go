@@ -40,7 +40,7 @@ func TestControlResponseReportsDeliveryState(t *testing.T) {
 			sends := 0
 			svc.sendControlResponseFn = func(string, agent.RawInput) error { sends++; return scenario.deliveryError }
 			if scenario.recordingError {
-				_, err := svc.DB.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_control_recording BEFORE INSERT ON messages WHEN NEW.mark_type=%d BEGIN SELECT RAISE(ABORT, 'response storage unavailable'); END`, leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE))
+				_, err := svc.DB.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_control_recording BEFORE INSERT ON messages WHEN NEW.landmark_kind=%d BEGIN SELECT RAISE(ABORT, 'response storage unavailable'); END`, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE))
 				require.NoError(t, err)
 			}
 			row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
@@ -248,7 +248,7 @@ func TestControlResponseBroadcastsDeliveryProgress(t *testing.T) {
 	payload := []byte(`{"id":1,"method":"item/commandExecution/requestApproval"}`)
 	require.NoError(t, sink.PublishControlRequest(agent.ControlRequest{RequestID: "jsonrpc:1", Payload: payload}))
 	first := watcher.snapshot()[0]
-	_, err := svc.DB.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_control_broadcast BEFORE INSERT ON messages WHEN NEW.mark_type=%d BEGIN SELECT RAISE(ABORT, 'response storage unavailable'); END`, leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE))
+	_, err := svc.DB.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_control_broadcast BEFORE INSERT ON messages WHEN NEW.landmark_kind=%d BEGIN SELECT RAISE(ABORT, 'response storage unavailable'); END`, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE))
 	require.NoError(t, err)
 	svc.sendControlResponseFn = func(string, agent.RawInput) error {
 		events := watcher.snapshot()
@@ -278,7 +278,7 @@ func TestControlResponseReplayRecoversADeletedRequest(t *testing.T) {
 			})
 			row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
 			require.NoError(t, err)
-			_, err = svc.DB.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_control_replay BEFORE INSERT ON messages WHEN NEW.mark_type=%d BEGIN SELECT RAISE(ABORT, 'response storage unavailable'); END`, leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE))
+			_, err = svc.DB.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_control_replay BEFORE INSERT ON messages WHEN NEW.landmark_kind=%d BEGIN SELECT RAISE(ABORT, 'response storage unavailable'); END`, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE))
 			require.NoError(t, err)
 			sends := 0
 			svc.sendControlResponseFn = func(string, agent.RawInput) error { sends++; return nil }

@@ -48,9 +48,11 @@ func (zcodeProvider) Classify(raw json.RawMessage) agent.NotificationClassificat
 		case zcodeSessionUpdateCompaction:
 			status, _ := providerkit.RawString(payload.Status)
 			switch status {
-			case contracts.ZCodeCompactionStatusCompleted, contracts.ZCodeCompactionStatusSkipped,
-				contracts.ZCodeCompactionStatusFailed, contracts.ZCodeCompactionStatusInterrupted:
+			case contracts.ZCodeCompactionStatusCompleted:
 				return agent.CompactionBoundaryNotification()
+			case contracts.ZCodeCompactionStatusSkipped,
+				contracts.ZCodeCompactionStatusFailed, contracts.ZCodeCompactionStatusInterrupted:
+				return agent.IncompleteCompactionBoundaryNotification()
 			}
 		case zcodeSessionUpdateNetworkStatus:
 			// A burst of retries repeats one event. The notice keeps the latest state.

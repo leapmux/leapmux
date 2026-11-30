@@ -490,6 +490,7 @@ type kimiConversationProjection struct {
 	span          agent.SpanInfo
 	completion    agent.MessageCompletion
 	source        leapmuxv1.MessageSource
+	landmark      leapmuxv1.LandmarkKind
 	alreadyClosed bool
 }
 
@@ -604,6 +605,7 @@ func buildConversationProjections(run *kimiRun, turn *kimiConversationTurnState,
 			Role: contracts.KimiConversationRecordRoleItem, EventCreatedAt: frame.EventCreatedAt}
 		span := agent.SpanInfo{}
 		source := leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT
+		landmark := leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED
 		if item.Type == contracts.KimiConversationItemKindUserMessage {
 			record.Role = kimiConversationPromptRecordRole(run.agentID, *item)
 			if record.Role == "" {
@@ -611,8 +613,10 @@ func buildConversationProjections(run *kimiRun, turn *kimiConversationTurnState,
 			}
 			if record.Role == contracts.KimiConversationRecordRoleItem {
 				source = leapmuxv1.MessageSource_MESSAGE_SOURCE_USER
-				span.MarkType = leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE
+				landmark = leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE
 			}
+		} else if kimiItemIsCompletedCompaction(item) {
+			landmark = leapmuxv1.LandmarkKind_LANDMARK_KIND_COMPACTION
 		}
 		completion := agent.MessageCompletionComplete
 		if item.Status == contracts.KimiConversationStatusEnded {
@@ -698,7 +702,7 @@ func buildConversationProjections(run *kimiRun, turn *kimiConversationTurnState,
 		}
 		record.Item = itemRaw
 		record.TurnContext = turnContext
-		plan.projections = append(plan.projections, kimiConversationProjection{record: record, span: span, completion: completion, source: source, alreadyClosed: alreadyClosed})
+		plan.projections = append(plan.projections, kimiConversationProjection{record: record, span: span, completion: completion, source: source, landmark: landmark, alreadyClosed: alreadyClosed})
 		if item.Status == contracts.KimiConversationStatusEnded || selection.localCompletion != "" {
 			plan.released = append(plan.released, state)
 		}
@@ -732,7 +736,7 @@ func (a *Agent) encodeConversationBatch(publication *kimiConversationTurnOutput,
 			slog.Warn("validate the Kimi conversation record", "error", err)
 			return nil, nil, false
 		}
-		contents[index] = agent.MessageContent{Original: raw, AgentSessionID: frame.SessionID, IdempotencyKey: view.key(), Completion: projection.completion}
+		contents[index] = agent.MessageContent{Original: raw, AgentSessionID: frame.SessionID, IdempotencyKey: view.key(), Completion: projection.completion, LandmarkKind: projection.landmark}
 		if projection.record.Type == contracts.KimiConversationRecordKindTurn {
 			turnEndPayload = raw
 			toolUses := maps.Clone(publication.results)

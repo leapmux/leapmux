@@ -86,7 +86,11 @@ func TestPluginStatesTheChildCapabilitiesOfTheAgent(t *testing.T) {
 func TestCodewhaleClassifyCompactionEndIsABoundary(t *testing.T) {
 	t.Parallel()
 	for _, event := range []string{contracts.CodewhaleEventItemCompleted, contracts.CodewhaleEventItemFailed, contracts.CodewhaleEventItemInterrupted, contracts.CodewhaleEventItemCanceled} {
-		assert.Equal(t, agent.CompactionBoundaryNotification(), (codewhaleProvider{}).Classify(itemEvent(1, event, "compact", contracts.CodewhaleItemKindContextCompaction, "The native end.", nil)))
+		want := agent.IncompleteCompactionBoundaryNotification()
+		if event == contracts.CodewhaleEventItemCompleted {
+			want = agent.CompactionBoundaryNotification()
+		}
+		assert.Equal(t, want, (codewhaleProvider{}).Classify(itemEvent(1, event, "compact", contracts.CodewhaleItemKindContextCompaction, "The native end.", nil)))
 	}
 	assert.Equal(t, agent.NotificationClassification{}, (codewhaleProvider{}).Classify(itemEvent(1, contracts.CodewhaleEventItemStarted, "compact", contracts.CodewhaleItemKindContextCompaction, "", nil)))
 }

@@ -3774,6 +3774,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
       },
     },
     notificationThreadWrapperType: 'notification_thread',
+    turnEndWithoutFrameType: 'turn_end_without_frame',
     modelSentinels: { accountDefaultModel: 'default', effortAuto: 'auto' },
     ...overrides,
   })

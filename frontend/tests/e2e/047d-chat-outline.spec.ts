@@ -1,0 +1,191 @@
+import { expect } from '@playwright/test'
+import { test } from './fixtures'
+import {
+  BACK_CHIP,
+  EPISODE_HEADER,
+  jumpToOutlineEpisode,
+  openOutline,
+  OUTLINE,
+  OUTLINE_CLOSE,
+  OUTLINE_ENTRY,
+  OUTLINE_EPISODE,
+  OUTLINE_FILTER_INPUT,
+  STEP_PREVIOUS_PROMPT,
+} from './helpers/chatOutline'
+import { seedOverflowingConversation } from './helpers/chatScrollRail'
+import { COARSE_POINTER_METRICS, touchSwipe } from './helpers/touch'
+import { chatScrollContainer, PLATFORM_MOD, userBubbles, visibleOnly } from './helpers/ui'
+
+/**
+ * Episode header, outline panel/sheet, filter pills, text search, Back chip, keyboard step
+ * commands, and coarse-pointer step buttons.
+ */
+
+const PROMPTS = ['Alpha', 'Bravo', 'Charlie'] as const
+
+test.describe('chat outline and episode header', () => {
+  test('shows the prompt of the visible rows in the header', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
+
+    const header = visibleOnly(page.locator(EPISODE_HEADER))
+    await jumpToOutlineEpisode(page, 'Alpha')
+    await expect(header).toContainText('Alpha')
+
+    await jumpToOutlineEpisode(page, 'Bravo')
+    await expect(header).toContainText('Bravo')
+  })
+
+  test('lists the episodes and jumps to one', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
+
+    await openOutline(page)
+    const episodes = visibleOnly(page.locator(OUTLINE_EPISODE))
+    await expect(episodes).toHaveCount(3)
+
+    await episodes.filter({ hasText: 'Alpha' }).first().click()
+    await expect(userBubbles(page).filter({ hasText: 'Alpha' }).first()).toBeInViewport()
+    await expect(visibleOnly(page.locator(BACK_CHIP))).toBeVisible()
+  })
+
+  test('returns with the Back chip', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
+
+    await openOutline(page)
+    await visibleOnly(page.locator(OUTLINE_EPISODE)).filter({ hasText: 'Alpha' }).first().click()
+
+    const back = visibleOnly(page.locator(BACK_CHIP))
+    await expect(back).toBeVisible()
+    await back.click()
+
+    const scroller = chatScrollContainer(page)
+    await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(4)
+    await expect(back).toHaveCount(0)
+  })
+
+  test('steps between prompts with the keyboard', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
+
+    await jumpToOutlineEpisode(page, 'Alpha')
+    await visibleOnly(page.locator(OUTLINE_CLOSE)).click()
+    await expect(visibleOnly(page.locator(OUTLINE))).toHaveCount(0)
+
+    const header = visibleOnly(page.locator(EPISODE_HEADER))
+    await page.keyboard.press(`${PLATFORM_MOD}+Alt+ArrowDown`)
+    await expect(header).toContainText('Bravo')
+
+    await page.keyboard.press(`${PLATFORM_MOD}+Alt+ArrowDown`)
+    await expect(userBubbles(page).filter({ hasText: 'Charlie' }).first()).toBeInViewport()
+
+    await page.keyboard.press(`${PLATFORM_MOD}+Alt+ArrowUp`)
+    await expect(header).toContainText('Bravo')
+  })
+
+  test('toggles the outline with the keyboard', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
+
+    const outline = visibleOnly(page.locator(OUTLINE))
+    await expect(outline).toHaveCount(0)
+
+    await page.keyboard.press(`${PLATFORM_MOD}+Alt+o`)
+    await expect(outline).toBeVisible()
+
+    await page.keyboard.press(`${PLATFORM_MOD}+Alt+o`)
+    await expect(outline).toHaveCount(0)
+  })
+
+  test('lists the finished turns under "Needs you"', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
+
+    await openOutline(page)
+    const outline = visibleOnly(page.locator(OUTLINE))
+    await outline.getByRole('radio', { name: 'Needs you' }).click()
+
+    const entries = outline.locator(`${OUTLINE_ENTRY}[data-role="turn-waiting"]`)
+    await expect(entries).toHaveCount(3)
+    await expect(entries.first()).toContainText('ok')
+  })
+
+  test('filters the episodes by prompt text', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
+
+    await openOutline(page)
+    await visibleOnly(page.locator(OUTLINE_FILTER_INPUT)).fill('brav')
+
+    const episodes = visibleOnly(page.locator(OUTLINE_EPISODE))
+    await expect(episodes).toHaveCount(1)
+    await expect(episodes.first()).toContainText('Bravo')
+  })
+
+  test('shows a panel in a wide pane', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 1280, height: 600 })
+    await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
+
+    await openOutline(page)
+    const outline = visibleOnly(page.locator(OUTLINE))
+    await expect(outline).toHaveAttribute('data-layout', 'panel')
+
+    // Long prompt labels must truncate inside the episode button rather than overflowing
+    // over the sibling expand toggle (Chrome <button> defaults align-items to center).
+    const firstEpisode = outline.locator(OUTLINE_EPISODE).first()
+    const firstToggle = outline.locator('[data-testid="chat-outline-episode-toggle"]').first()
+    const [episodeBox, toggleBox, overflows] = await Promise.all([
+      firstEpisode.boundingBox(),
+      firstToggle.boundingBox(),
+      firstEpisode.evaluate(el => el.scrollWidth > el.clientWidth + 1),
+    ])
+    expect(episodeBox).not.toBeNull()
+    expect(toggleBox).not.toBeNull()
+    expect(episodeBox!.x).toBeGreaterThanOrEqual(toggleBox!.x + toggleBox!.width)
+    expect(overflows).toBe(false)
+  })
+
+  test('shows a sheet on a phone', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 390, height: 700 })
+    await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
+
+    await openOutline(page)
+    const outline = visibleOnly(page.locator(OUTLINE))
+    await expect(outline).toHaveAttribute('data-layout', 'sheet')
+
+    const scrollerBox = await chatScrollContainer(page).boundingBox()
+    const outlineBox = await outline.boundingBox()
+    expect(scrollerBox).not.toBeNull()
+    expect(outlineBox).not.toBeNull()
+    expect(outlineBox!.y).toBeGreaterThanOrEqual(scrollerBox!.y + scrollerBox!.height / 2 - 2)
+
+    await visibleOnly(page.locator(OUTLINE_EPISODE)).filter({ hasText: 'Alpha' }).first().click()
+    await expect(userBubbles(page).filter({ hasText: 'Alpha' }).first()).toBeInViewport()
+  })
+
+  test.describe('on a touch screen', () => {
+    test.use(COARSE_POINTER_METRICS)
+
+    test('steps with the buttons on a touch screen', async ({ page, authenticatedWorkspace, modelScript }) => {
+      await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
+      await jumpToOutlineEpisode(page, 'Bravo')
+      await visibleOnly(page.locator(OUTLINE_CLOSE)).click()
+      await expect(visibleOnly(page.locator(OUTLINE))).toHaveCount(0)
+
+      const scroller = chatScrollContainer(page)
+      const box = await scroller.boundingBox()
+      expect(box).not.toBeNull()
+      const swipeX = box!.x + box!.width / 3
+      await touchSwipe(page, {
+        from: { x: swipeX, y: box!.y + box!.height * 0.6 },
+        to: { x: swipeX, y: box!.y + box!.height * 0.6 - 20 },
+      })
+
+      const prevBtn = visibleOnly(page.locator(STEP_PREVIOUS_PROMPT))
+      await expect(prevBtn).toBeVisible()
+      await prevBtn.click()
+      await expect(visibleOnly(page.locator(EPISODE_HEADER))).toContainText('Alpha')
+    })
+  })
+})

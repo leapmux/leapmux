@@ -65,6 +65,13 @@ CREATE TABLE agents (
     -- previously held the seq, so an AFTER_CURSOR(cursor) resume (seq > cursor) would
     -- silently skip the new message. Maintained by the triggers on `messages` below.
     message_seq_hwm  INTEGER NOT NULL DEFAULT 0,
+    -- Reader's read position for this agent: highest sequence reported as on
+    -- screen at an input of the reader, and the time of the last report.
+    -- AdvanceAgentReadPosition is the one writer; read_seq never decreases and
+    -- never exceeds message_seq_hwm.
+    read_seq         INTEGER NOT NULL DEFAULT 0
+        CHECK (typeof(read_seq) = 'integer' AND read_seq >= 0),
+    read_at          DATETIME,
     startup_error    TEXT NOT NULL DEFAULT '',
     goal_native_id   TEXT NOT NULL DEFAULT '',
     -- Session goal. Every agent CLI that has this feature (Codex, ZCode, Claude
@@ -211,14 +218,15 @@ CREATE TABLE messages (
     span_type           TEXT NOT NULL DEFAULT '',
     span_lines          TEXT NOT NULL DEFAULT '[]',
     span_color          INTEGER NOT NULL DEFAULT 0,
-    -- Optional MarkType ordinal for the scroll-rail jump marks. NULL means no
-    -- mark; the unspecified 0 is unstorable because wire absence is SQL NULL.
-    -- Set at write time so the rail can list marked seqs without decompressing
-    -- content, and partial-indexed so unmarked inserts skip that index.
+    -- Optional LandmarkKind ordinal stored at write time:
+    -- 1 = USER_MESSAGE, 2 = CONTROL_RESPONSE, 3 = TURN_END,
+    -- 4 = SUBAGENT_REPORT, 5 = COMPACTION, 6 = AGENT_ERROR.
+    -- NULL means no stored kind. LANDMARK_KIND_FAILED_ROW (7) is derived from
+    -- completion at read time and is outside the CHECK for that reason.
     -- TestEnumColumnChecksMatchTheirProtoRanges pins the range.
-    mark_type           INTEGER
-        CHECK (mark_type IS NULL OR typeof(mark_type) = 'integer')
-        CHECK (mark_type BETWEEN 1 AND 2),
+    landmark_kind       INTEGER
+        CHECK (landmark_kind IS NULL OR typeof(landmark_kind) = 'integer')
+        CHECK (landmark_kind BETWEEN 1 AND 6),
     -- Optional AssembledMessageKind and MessageCompletion ordinals. NULL means
     -- this message is not an assembled one and reports no completion, and the
     -- unspecified 0 is unstorable for the same reason.
@@ -249,10 +257,11 @@ CREATE TABLE messages (
 -- Serves related-message lookups in sequence order, with an optional source filter.
 -- Keep seq before source so a lookup across sources does not scan the agent's full history.
 CREATE INDEX idx_messages_span_id ON messages(agent_id, agent_session_id, span_id, seq, source) WHERE span_id <> '';
--- Covering index for the scroll rail's ListMessageMarksByAgentID: SQLite serves
--- the (agent_id, ORDER BY seq ASC) scan of marked rows from the index alone.
--- Partial (only marked rows) so the far-more-numerous unmarked inserts skip it.
-CREATE INDEX idx_messages_mark_type ON messages(agent_id, seq, mark_type) WHERE mark_type IS NOT NULL;
+-- Covering index for ListLandmarksByAgentID: SQLite serves the
+-- (agent_id, ORDER BY seq ASC) scan of landmarks from the index alone.
+-- The literal 3 is MESSAGE_COMPLETION_ERROR; TestLandmarkIndexOrdinal pins it.
+CREATE INDEX idx_messages_landmark ON messages(agent_id, seq, landmark_kind, completion, created_at)
+    WHERE landmark_kind IS NOT NULL OR completion = 3;
 CREATE UNIQUE INDEX idx_messages_idempotency_key
     ON messages(agent_id, agent_session_id, idempotency_key) WHERE idempotency_key <> '';
 CREATE INDEX idx_messages_native_turn

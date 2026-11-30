@@ -181,7 +181,7 @@ describe('copySettingsNotification', () => {
   // The app's worker RPC layer emits each call under procedureOf(method), so the check compares that form.
   it.each([
     WorkerAgentService.method.listAgentMessages,
-    WorkerAgentService.method.getAgentMessage,
+    WorkerAgentService.method.getAgentMessages,
     WorkerAgentService.method.getAgentSpanMessages,
   ] as DescMethod[])('fails when the copy fetched history through $name', async (method) => {
     await expect(copySettingsNotification(bubble([

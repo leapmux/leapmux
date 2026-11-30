@@ -1681,8 +1681,8 @@ func TestHandlePiOutput_AgentEnd_WithoutInterrupt_KeepsTheError(t *testing.T) {
 	a.HandleOutput([]byte(`{"type":"agent_settled"}`))
 
 	require.Equal(t, 1, sink.MessageCount())
-	assert.Empty(t, sink.Messages()[0].Completion,
-		"a genuine failure carries no worker outcome, so the reader sees the frame own stop reason")
+	assert.Equal(t, agent.MessageCompletionError, sink.Messages()[0].Completion,
+		"a genuine failure records error completion")
 }
 
 // The interruption note belongs to one turn.
@@ -1703,7 +1703,7 @@ func TestPiSettlementDropsAStaleInterruptNote(t *testing.T) {
 	a.HandleOutput([]byte(`{"type":"agent_settled"}`))
 
 	require.Equal(t, 1, sink.MessageCount())
-	assert.Empty(t, sink.Messages()[0].Completion)
+	assert.Equal(t, agent.MessageCompletionError, sink.Messages()[0].Completion)
 }
 
 // Pi's retry keeps the turn open.

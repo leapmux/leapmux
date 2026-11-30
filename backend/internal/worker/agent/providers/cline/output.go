@@ -613,6 +613,20 @@ func completionOf(reason string, interrupted bool) agent.MessageCompletion {
 	}
 }
 
+// completion maps a native run-end event onto the turn's completion. It decides
+// the event before the reason so `run.aborted` stays interrupted and `run.failed`
+// stays an error regardless of the reason string.
+func (end nativeRunEnd) completion(interrupted bool) agent.MessageCompletion {
+	switch {
+	case interrupted, end.eventName == contracts.ClineEventRunAborted, end.reason == contracts.ClineRunReasonAborted:
+		return agent.MessageCompletionInterrupted
+	case end.eventName == contracts.ClineEventRunFailed:
+		return agent.MessageCompletionError
+	default:
+		return completionOf(end.reason, false)
+	}
+}
+
 // handleRunEnded ends the turn with Cline's own end event of the run.
 func (a *Agent) handleRunEnded(event hubEvent) {
 	var end runEnd
@@ -656,7 +670,7 @@ func (a *Agent) handleRunEnded(event hubEvent) {
 		}
 		interrupted := a.turn.interruptRequested
 		a.Mu.Unlock()
-		a.endTurn(completionOf(end.Reason, interrupted), nativeEnd.trimmedRaw, endTurnOptions{outcome: outcome})
+		a.endTurn(nativeEnd.completion(interrupted), nativeEnd.trimmedRaw, endTurnOptions{outcome: outcome})
 		return
 	}
 	if reply := a.turn.inputReply; reply.ownsOutput(event.SessionID) && nativeEnd.result.reason != "" && !reply.resultSeen {
@@ -682,7 +696,7 @@ func (a *Agent) finishNativeRun(end nativeRunEnd) {
 	outcome := end.outcome(a.turn.inputReply)
 	interrupted := a.turn.interruptRequested
 	a.Mu.Unlock()
-	a.endTurn(completionOf(end.reason, interrupted), end.trimmedRaw, endTurnOptions{outcome: outcome})
+	a.endTurn(end.completion(interrupted), end.trimmedRaw, endTurnOptions{outcome: outcome})
 }
 
 type endTurnOptions struct {

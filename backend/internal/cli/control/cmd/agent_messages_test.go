@@ -451,7 +451,7 @@ type summaryMessagesWorker struct {
 	todos         *leapmuxv1.AgentTodoSnapshot
 	tasks         *leapmuxv1.AgentBackgroundTaskSnapshot
 	lastListReq   *leapmuxv1.ListAgentMessagesRequest
-	lastGetMsgReq *leapmuxv1.GetAgentMessageRequest
+	lastGetMsgReq *leapmuxv1.GetAgentMessagesRequest
 }
 
 func (w *summaryMessagesWorker) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
@@ -473,17 +473,20 @@ func (w *summaryMessagesWorker) DispatchWith(_ context.Context, _ channel.Caller
 			Todos:           w.todos,
 			BackgroundTasks: w.tasks,
 		})
-	case leapmuxv1connect.WorkerAgentServiceGetAgentMessageProcedure:
-		var in leapmuxv1.GetAgentMessageRequest
+	case leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure:
+		var in leapmuxv1.GetAgentMessagesRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
 		w.mu.Lock()
 		w.lastGetMsgReq = &in
 		w.mu.Unlock()
-		var msg *leapmuxv1.AgentChatMessage
+		var msgs []*leapmuxv1.AgentChatMessage
 		if len(w.messages) > 0 {
-			msg = w.messages[0]
+			msgs = []*leapmuxv1.AgentChatMessage{w.messages[0]}
 		}
-		writeProtoResponse(rw, &leapmuxv1.GetAgentMessageResponse{Message: msg})
+		writeProtoResponse(rw, &leapmuxv1.GetAgentMessagesResponse{
+			Messages:      msgs,
+			ServedLookups: int32(len(in.GetLookups())),
+		})
 	default:
 		_ = rw.SendError(12, "unimplemented: "+req.GetMethod())
 	}

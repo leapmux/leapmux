@@ -4,6 +4,7 @@ import type { ClassificationContext, ClassificationInput } from './providers/reg
 import type { ResolvedMessageContent } from './rowExtractionTypes'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { SettingsLabelRead } from '~/lib/settingsLabelCache'
+import { TURN_END_WITHOUT_FRAME_TYPE } from '~/generated/contracts/worker-vocab'
 import { AssembledMessageKind, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { parseMessageContent } from '~/lib/messageParser'
 import { isWorkerWrittenNotification } from '~/lib/notificationTypes'
@@ -25,7 +26,7 @@ export type MessageCategory
     | { kind: 'user_text' }
     | { kind: 'user_content' }
     | { kind: 'plan_execution' }
-    | { kind: 'result_divider' }
+    | { kind: 'result_divider', withoutFrame?: true }
     | { kind: 'control_response', response: PersistedControlResponse }
     | { kind: 'unknown' }
     | { kind: 'unsupported_provider' }
@@ -35,6 +36,7 @@ export function toClassificationInput(parsed: ResolvedMessageContent, message: A
     ...parsed,
     agentProvider: message.agentProvider,
     source: message.source,
+    landmarkKind: message.landmarkKind,
     assembledKind: message.assembledKind,
     completion: message.completion,
     spanId: message.spanId,
@@ -85,6 +87,12 @@ export function classifyMessage(input: ClassificationInput, context?: Classifica
       return { kind: 'plan_execution' }
     return { kind: 'user_content' }
   }
+
+  // Worker-written turn-end row with no native provider frame. Classify before
+  // provider plugins so unrecognized native frames stay unknown and unsupported
+  // providers still draw the completion divider.
+  if (!input.wrapper && input.parentObject?.type === TURN_END_WITHOUT_FRAME_TYPE)
+    return { kind: 'result_divider', withoutFrame: true }
 
   const plugin = pluginFor(input.agentProvider)
   if (!plugin)

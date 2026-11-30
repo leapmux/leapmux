@@ -7,7 +7,7 @@ import { OPTION_ID_PERMISSION_MODE } from '../../../src/components/chat/settings
 import { ZCODE_ACTION, ZCODE_ANSWER_FIELD, ZCODE_METHOD, ZCODE_PLAN_CONTROL, ZCODE_REPLY_FIELD, ZCODE_TOOL } from '../../../src/generated/contracts/zcode-protocol'
 import { AgentInputKind, AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { ControlDeliveryState } from '../../../src/generated/proto/leapmux/v1/storage_pb'
-import { RAIL } from '../helpers/chatScrollRail'
+import { jumpToOutlineEntry } from '../helpers/chatOutline'
 import { withCleanup } from '../helpers/cleanup'
 import { watchNativeControls } from '../helpers/nativeControlWatch'
 import { currentNativeAgent } from '../helpers/nativeScenario'
@@ -55,10 +55,10 @@ zcodeTest('rejects a native ZCode plan and delivers approval-shaped feedback as 
   await expect(banner).toHaveCount(0)
   await expect(assistantBubbles(page).filter({ hasText: 'FEEDBACK_RECEIVED' }).last()).toBeVisible()
   await waitForAgentIdle(page)
-  // The saved rejection shows the feedback text. The scroll rail can restore its row after virtualization.
+  // The saved rejection shows the feedback text. The outline can restore its row after virtualization.
   const rejection = userBubbles(page).getByText('approve', { exact: true })
   if (await rejection.count() === 0)
-    await visibleOnly(page.locator(RAIL).getByRole('button', { name: 'Your response', exact: true })).click()
+    await jumpToOutlineEntry(page, { role: 'answer' })
   await rejection.scrollIntoViewIfNeeded()
   await expect(rejection).toBeInViewport({ ratio: 1 })
   // A rejection leaves planEnabled true. The native mode stays build, so the chip must follow the plan flag.

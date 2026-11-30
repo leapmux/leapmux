@@ -15,7 +15,7 @@ import { resolveChatImage } from './chatImageResolve'
  *
  * The tab stores only `(agentId, seq, imageIndex)`, so this component does the
  * finding -- from the chat store's loaded window when the message is still
- * there, else with one `GetAgentMessage` over E2EE. That indirection is the
+ * there, else with one `GetAgentMessages` lookup over E2EE. That indirection is the
  * point: the pixels never enter tab state, so the hub never sees them and no
  * screenshot rides along in a layer that is swept and mirrored for other
  * reasons.

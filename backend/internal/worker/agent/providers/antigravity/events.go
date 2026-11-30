@@ -197,8 +197,15 @@ type antigravityStep struct {
 	} `json:"userInput"`
 	SystemMessage struct {
 		AgentMessage *struct {
-			Content      string `json:"content"`
-			HideFromUser bool   `json:"hideFromUser"`
+			Content        string `json:"content"`
+			HideFromUser   bool   `json:"hideFromUser"`
+			SourceMetadata struct {
+				Tool struct {
+					ToolCall struct {
+						Name string `json:"name"`
+					} `json:"toolCall"`
+				} `json:"tool"`
+			} `json:"sourceMetadata"`
 		} `json:"agentMessage"`
 	} `json:"systemMessage"`
 	RunCommand struct {

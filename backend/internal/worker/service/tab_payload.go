@@ -134,7 +134,7 @@ func tabPayloadType(payload *leapmuxv1.TabPayload) (leapmuxv1.TabType, error) {
 		}
 		return leapmuxv1.TabType_TAB_TYPE_FILE, nil
 	case *leapmuxv1.TabPayload_Image:
-		// agent_id scopes the GetAgentMessage the client will make; without it
+		// agent_id scopes the GetAgentMessages call the client will make; without it
 		// the tab can never resolve, so a row that cannot resolve is refused at
 		// the door rather than stored and puzzled over later.
 		if kind.Image.GetAgentId() == "" {

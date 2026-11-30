@@ -192,6 +192,99 @@ describe('extractChatRow turn end', () => {
     expect(extractChatRow(undefined, parsed(claudeResult), { kind: 'result_divider' }))
       .toEqual({ kind: 'unsupported', payload: claudeResult, completion: null })
   })
+
+  it('takes the outcome of a divider from the completion, not from the frame', () => {
+    const frame = {
+      type: 'result',
+      is_error: true,
+      result: 'API Error: 500 boom',
+    }
+    const row = rowOf(extractChatRow(
+      AgentProvider.CLAUDE_CODE,
+      parsed(frame),
+      { kind: 'result_divider' },
+      { completion: MessageCompletion.COMPLETE },
+    ))
+    expect(row?.kind).toBe('divider')
+    if (row?.kind !== 'divider')
+      return
+    expect(row.divider.label).toMatch(/^Turn ended/)
+    expect(row.divider.isError).toBeUndefined()
+  })
+
+  it('draws a result_divider withoutFrame from the completion without calling any plugin', () => {
+    const plugin = pluginFor(AgentProvider.CLAUDE_CODE)!
+    const spy = vi.spyOn(plugin.transcript, 'extractDivider')
+    try {
+      const failed = rowOf(extractChatRow(
+        AgentProvider.CLAUDE_CODE,
+        parsed({}),
+        { kind: 'result_divider', withoutFrame: true },
+        { completion: MessageCompletion.ERROR },
+      ))
+      expect(failed).toEqual({
+        kind: 'divider',
+        divider: { label: 'Turn failed', isError: true },
+      })
+
+      const interrupted = rowOf(extractChatRow(
+        AgentProvider.CLAUDE_CODE,
+        parsed({}),
+        { kind: 'result_divider', withoutFrame: true },
+        { completion: MessageCompletion.INTERRUPTED },
+      ))
+      expect(interrupted).toEqual({
+        kind: 'divider',
+        divider: { label: 'Turn interrupted' },
+      })
+
+      const completed = rowOf(extractChatRow(
+        AgentProvider.CLAUDE_CODE,
+        parsed({}),
+        { kind: 'result_divider', withoutFrame: true },
+        { completion: MessageCompletion.COMPLETE },
+      ))
+      expect(completed).toEqual({
+        kind: 'divider',
+        divider: { label: 'Turn ended' },
+      })
+
+      const unspecified = rowOf(extractChatRow(
+        AgentProvider.CLAUDE_CODE,
+        parsed({}),
+        { kind: 'result_divider', withoutFrame: true },
+      ))
+      expect(unspecified).toEqual({
+        kind: 'divider',
+        divider: { label: 'Turn ended' },
+      })
+
+      expect(spy).not.toHaveBeenCalled()
+    }
+    finally {
+      spy.mockRestore()
+    }
+  })
+
+  it('draws an interrupted Claude error result with duration and no failure reason', () => {
+    const frame = {
+      type: 'result',
+      is_error: true,
+      duration_ms: 1500,
+      result: 'API Error: 500 boom',
+    }
+    const row = rowOf(extractChatRow(
+      AgentProvider.CLAUDE_CODE,
+      parsed(frame),
+      { kind: 'result_divider' },
+      { completion: MessageCompletion.INTERRUPTED },
+    ))
+    expect(row?.kind).toBe('divider')
+    if (row?.kind !== 'divider')
+      return
+    expect(row.divider.label).toBe('Turn interrupted (1.5s)')
+    expect(row.divider.isError).toBeUndefined()
+  })
 })
 
 describe('extractChatRow notification thread', () => {

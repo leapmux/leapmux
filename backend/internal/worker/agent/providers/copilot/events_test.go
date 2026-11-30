@@ -1588,3 +1588,21 @@ func TestNativeCopilotNormalTurnEndClearsResponseSizeScopeAndPreservesOpenToolOu
 			"pausing a background child must clear copilot:response while keeping open child tool OutputBytes alive")
 	})
 }
+
+func TestNativeCopilotSessionErrorAndAssistantMessageLandmarkKinds(t *testing.T) {
+	t.Parallel()
+	a, sink := newNativeCopilotForEvents(t)
+
+	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventSessionError, map[string]any{
+		"message": "rate limit exceeded",
+	}))
+	a.HandleOutput(nativeCopilotEvent(t, "", contracts.CopilotEventAssistantMessage, map[string]any{
+		"messageId": "msg-1", "content": "Hello",
+	}))
+
+	rows := sink.Messages()
+	require.Len(t, rows, 2)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, rows[0].LandmarkKind)
+	assert.Empty(t, rows[0].Completion)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED, rows[1].LandmarkKind)
+}

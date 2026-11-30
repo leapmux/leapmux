@@ -18,7 +18,7 @@ func TestClaudeIsConsolidatable_RateLimitEvent(t *testing.T) {
 
 func TestClaudeClassify_OnlyAFailedStatusIsAClassifiedStatus(t *testing.T) {
 	t.Parallel()
-	assert.Equal(t, agent.CompactionBoundaryNotification(), claudeProvider{}.Classify([]byte(`{"type":"system","subtype":"status","status":null,"compact_result":"failed"}`)))
+	assert.Equal(t, agent.IncompleteCompactionBoundaryNotification(), claudeProvider{}.Classify([]byte(`{"type":"system","subtype":"status","status":null,"compact_result":"failed"}`)))
 	assert.Equal(t, agent.NotificationClassification{}, claudeProvider{}.Classify([]byte(`{"type":"system","subtype":"status","status":"compacting"}`)))
 	assert.Equal(t, agent.NotificationClassification{}, claudeProvider{}.Classify([]byte(`{"type":"system","subtype":"status","status":null,"compact_result":"success"}`)))
 }

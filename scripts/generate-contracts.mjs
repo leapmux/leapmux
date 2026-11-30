@@ -892,6 +892,7 @@ export function checkWorkerVocab(v, backgroundTaskEnumValues) {
   const tokens = entries.map(([, token]) => token)
   mustBe(new Set(tokens).size === tokens.length, 'worker-vocab.json', 'two notification types share one wire token')
   mustBe(!tokens.includes(v.notificationThreadWrapperType), 'worker-vocab.json', `notificationThreadWrapperType ${JSON.stringify(v.notificationThreadWrapperType)} collides with a notificationTypes token -- the browser's thread probe routes on that exact value, so a colliding envelope would be misrouted`)
+  mustBe(!tokens.includes(v.turnEndWithoutFrameType) && v.turnEndWithoutFrameType !== v.notificationThreadWrapperType && v.turnEndWithoutFrameType !== v.assembledMessage.types.Assembled, 'worker-vocab.json', `turnEndWithoutFrameType ${JSON.stringify(v.turnEndWithoutFrameType)} collides with another envelope type token`)
   for (const key of v.workerWrittenNotificationTypes) {
     mustBe(v.notificationTypes[key] != null, 'worker-vocab.json', `workerWrittenNotificationTypes specifies ${key}, which is not a notificationTypes key`)
   }
@@ -1016,6 +1017,10 @@ ${goConstBlock(Object.entries(v.notificationFields).map(([key, token]) => ({
 // wrapNotifContent stamps on every notification-thread row.
 const NotificationThreadWrapperType = ${jsonString(v.notificationThreadWrapperType)}
 
+// TurnEndWithoutFrameType is the envelope discriminator for a turn-end row
+// persisted with no provider turn-end frame.
+const TurnEndWithoutFrameType = ${jsonString(v.turnEndWithoutFrameType)}
+
 // GoalStatusToken* are the tokens the goal_updated notification payload
 // carries. They are NOT the storage format: agents.goal_status stores an
 // AgentGoalStatus ordinal, and agent.GoalStatusWire maps one onto the other.
@@ -1128,6 +1133,9 @@ ${written}
 
 /** Wrapper discriminator on every notification-thread row (wrapNotifContent). */
 export const NOTIFICATION_THREAD_TYPE = ${jsonString(v.notificationThreadWrapperType)} as const
+
+/** Envelope discriminator on a Worker-written turn-end row that carries no provider frame. */
+export const TURN_END_WITHOUT_FRAME_TYPE = ${jsonString(v.turnEndWithoutFrameType)} as const
 
 /** Neutral background-task status tokens in payloads. Storage uses enum ordinals. */
 export const BACKGROUND_TASK_STATUS_TOKEN = {
@@ -3716,9 +3724,14 @@ export const PROVIDER_PROTOCOLS = [
         goTable: 'Result',
         tsTable: 'RESULT',
         tsType: 'ZCodeResult',
-        readers: ['ts'],
-        readersWhy: 'the worker carries resultType through as an opaque string (providers/zcode/output.go) and compares none of them; the browser words the turn-end row from it',
         doc: '`turn.completed.resultType`',
+      },
+      {
+        key: 'failedResults',
+        subsetOf: 'resultTypes',
+        goTable: 'FailedResult',
+        tsTable: 'FAILED_RESULT',
+        doc: '`turn.completed.resultType` values that state a failed turn',
       },
       {
         key: 'decisions',
@@ -3964,7 +3977,9 @@ export const PROVIDER_PROTOCOLS = [
         goTable: 'ErrorName',
         tsTable: 'ERROR_NAME',
         tsType: 'MiMoErrorName',
-        doc: 'native error names that both readers use for a turn outcome',
+        readers: ['go'],
+        readersWhy: 'the Worker records how a turn ended from its error name; the browser draws the divider from that completion and never reads the error name',
+        doc: 'native error names that the Worker uses for a turn outcome',
       },
       {
         key: 'partTypes',
@@ -5935,6 +5950,8 @@ export const PROVIDER_PROTOCOLS = [
         goTable: 'ResultSubtype',
         tsTable: 'RESULT_SUBTYPE',
         tsType: 'AmpResultSubtype',
+        readers: ['go'],
+        readersWhy: 'the Worker records how a turn ended from the result subtype; the browser draws the divider from that completion and never reads the subtype',
         doc: '`subtype` values of a `result` line',
       },
       {
@@ -6354,7 +6371,9 @@ export const PROVIDER_PROTOCOLS = [
         goTable: 'TurnEndReason',
         tsTable: 'TURN_END_REASON',
         tsType: 'DroidTurnEndReason',
-        doc: '`reason` words of an `agent_turn_completed` notification that either side reads',
+        readers: ['go'],
+        readersWhy: 'the Worker records how a turn ended from its turn-end reason; the browser draws the divider from that completion and never reads the reason',
+        doc: '`reason` words of an `agent_turn_completed` notification',
       },
       {
         key: 'permissionOptions',

@@ -67,6 +67,8 @@ export interface ChatLoadedRows {
   has: (id: string) => boolean
   /** The id of the loaded visible row nearest `seq`, or `undefined` with no such row. */
   nearestId: (seq: bigint) => string | undefined
+  /** The id of the first loaded visible row at or after `seq`, or `undefined` with no such row. */
+  firstAtOrAfterId?: (seq: bigint) => string | undefined
   /** The first loaded visible row, with its seq when it has one, or `undefined` with no row. */
   first: () => AnchorRow | undefined
 }
@@ -632,7 +634,12 @@ export interface UseChatScrollResult {
    * to whether the seek actually moved the scroll position (so the rail's drag-release
    * hold knows whether to await the landing's metrics settle or clear the thumb now).
    */
-  jumpToSeq: (seq: bigint) => Promise<boolean>
+  jumpToSeq: (seq: bigint, alignOffsetPx?: number, landing?: 'nearest' | 'at-or-after') => Promise<boolean>
+  /**
+   * Seek to a saved row anchor with its offset inside the row (and align offset 0).
+   * Fetches the page around `anchor.seq` when the row is outside the loaded window.
+   */
+  jumpToAnchor: (anchor: { seq: bigint, offsetWithinRow: number }) => Promise<boolean>
   /**
    * A placement for in-window rail thumb-drag live-scroll, at the content coordinate
    * `top`. A `top` at the content top (0) places the view at the top of the scroller,
@@ -2355,7 +2362,8 @@ export function useChatScroll(opts: UseChatScrollOptions): UseChatScrollResult {
       bumpGeomTick()
     },
     scrollToBottom,
-    jumpToSeq: seq => chatSeek.jumpToSeq(seq),
+    jumpToSeq: (seq, alignOffsetPx, landing) => chatSeek.jumpToSeq(seq, alignOffsetPx, landing),
+    jumpToAnchor: anchor => chatSeek.jumpToAnchor(anchor),
     previewScrollTo: top => chatSeek.previewScrollTo(top),
     takeReaderInput,
     paneHidden: viewportRestore.paneHidden,

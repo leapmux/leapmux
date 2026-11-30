@@ -200,7 +200,7 @@ func TestClaudeDelayedResultDoesNotConsumeTheSuccessorInterruptOrControl(t *test
 
 	first := sink.Messages()
 	require.Len(t, first, 1)
-	assert.Empty(t, first[0].Completion, "the earlier failed turn was not interrupted")
+	assert.Equal(t, agent.MessageCompletionError, first[0].Completion, "the earlier failed turn was not interrupted")
 	assert.Empty(t, sink.CanceledControls(), "the earlier result cannot withdraw the successor's control")
 
 	a.HandleOutput([]byte(failedResult))

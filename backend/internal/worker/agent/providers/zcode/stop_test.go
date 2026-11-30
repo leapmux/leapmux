@@ -128,11 +128,7 @@ func assertZCodeApprovalTurnCompletion(t *testing.T, sink *agenttest.Sink, compl
 	assert.Equal(t, "partial answer", text)
 	assert.Equal(t, completion, textCompletion)
 	assert.True(t, rows[1].TurnEnd)
-	if completion == agent.MessageCompletionInterrupted {
-		assert.Equal(t, completion, rows[1].Completion)
-	} else {
-		assert.Empty(t, rows[1].Completion)
-	}
+	assert.Equal(t, completion, rows[1].Completion)
 	assert.Contains(t, string(rows[1].Content), `"resultType":"success"`, "the native frame stays unchanged")
 }
 

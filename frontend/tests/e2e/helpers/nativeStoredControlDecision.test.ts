@@ -5,7 +5,7 @@ import type { NativeMessageSnapshot } from './nativeMessages'
 import { create } from '@bufbuild/protobuf'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { MESSAGE_METADATA_FIELD, MESSAGE_SUPPLEMENT_FIELD } from '../../../src/generated/contracts/worker-vocab'
-import { AgentChatMessageSchema, ContentCompression, ControlResponseState, MarkType, MessageSource } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { AgentChatMessageSchema, ContentCompression, ControlResponseState, LandmarkKind, MessageSource } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { onlyObservedNativeControl, readNativeStoredControlDecision, readObservedNativeDecision, waitForOneNativeControl } from './nativeStoredControlDecision'
 
 const reads = vi.hoisted(() => ({
@@ -67,7 +67,7 @@ function decisionRow({ answer = NATIVE_ANSWER, supplemental = supplement(), row 
     seq: 1n,
     agentSessionId: SESSION,
     source: MessageSource.USER,
-    markType: MarkType.CONTROL_RESPONSE,
+    landmarkKind: LandmarkKind.CONTROL_RESPONSE,
     depth: 0,
     parentSpanId: '',
     content: json(answer),
@@ -149,7 +149,7 @@ describe('readNativeStoredControlDecision', () => {
   it.each([
     { source: MessageSource.AGENT },
     { source: MessageSource.LEAPMUX },
-    { markType: MarkType.UNSPECIFIED },
+    { landmarkKind: LandmarkKind.UNSPECIFIED },
   ])('refuses a row that is not a saved control response: %j', (row) => {
     expect(() => readNativeStoredControlDecision(snapshot([
       decisionRow({ row }),

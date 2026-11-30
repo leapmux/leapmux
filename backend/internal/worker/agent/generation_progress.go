@@ -418,6 +418,18 @@ func (s modelProgressResetTranscript) PersistTurnEnd(content MessageContent, spa
 	return err
 }
 
+func (s modelProgressResetTranscript) PersistTurnEndUnpublished(content MessageContent, span SpanInfo) error {
+	if content.WriteReceipt == nil {
+		content.WriteReceipt = NewTranscriptWriteReceipt()
+	}
+	content = s.CaptureMessage(content, span)
+	err := s.TranscriptServices.PersistTurnEndUnpublished(content, span)
+	if err == nil {
+		s.resetModelProgress(content)
+	}
+	return err
+}
+
 func (s modelProgressResetTranscript) resetModelProgress(content MessageContent) {
 	if content.WriteReceipt != nil && !content.WriteReceipt.ClaimModelReset() {
 		return

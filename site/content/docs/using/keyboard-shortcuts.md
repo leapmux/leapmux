@@ -63,6 +63,17 @@ On macOS, modifiers use Apple symbols: `⌘` (Command), `⌃` (Control), `⌥` (
 | --- | --- | --- | --- |
 | Resume Queue and Steer or Preempt | `⌘Enter` | `Ctrl+Enter` | Active in an agent tab when the composer is empty and no dialog or terminal is focused. |
 | Send Message | Unbound | Unbound | Active only while the chat composer input is focused; bind a custom chord in Preferences if desired. |
+| Go to Previous Prompt | `⌥⌘↑` | `Ctrl+Alt+↑` | Jumps to the previous prompt in the active agent tab. |
+| Go to Next Prompt | `⌥⌘↓` | `Ctrl+Alt+↓` | Jumps to the next prompt in the active agent tab. |
+| Go to Previous Landmark That Needs You | `⌥⇧⌘↑` | `Ctrl+Alt+Shift+↑` | Jumps to the previous finished turn waiting for you, interrupted turn, failed turn, or agent error in the active agent tab. |
+| Go to Next Landmark That Needs You | `⌥⇧⌘↓` | `Ctrl+Alt+Shift+↓` | Jumps to the next finished turn waiting for you, interrupted turn, failed turn, or agent error in the active agent tab. |
+| Go to Next Error | `⌥⌘E` | `Ctrl+Alt+E` | Jumps to the next error in the active agent tab (wraps around). |
+| Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` | Opens or closes the searchable transcript outline in the active agent tab. |
+| Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` | Returns to the scroll position before the last landmark jump. |
+
+{{< callout type="info" >}}
+**Windows AltGr layouts:** On a keyboard layout that types characters with `AltGr`, `Ctrl+Alt+E`, `Ctrl+Alt+O`, and `Ctrl+Alt+B` also fire for `AltGr+E`, `AltGr+O`, and `AltGr+B` because Windows reports `AltGr` as `Ctrl+Alt`. Give those three commands other chords in **Preferences → Keyboard Shortcuts** — see [Customizing shortcuts](#customizing-shortcuts).
+{{< /callout >}}
 
 When a turn is running and the composer is empty, `⌘Enter` / `Ctrl+Enter` acts on the input queue in one step: it resumes a paused queue (or opens **Recover login** when paused for authentication recovery) and triggers **Steer** or **Preempt** on the first waiting item. When the composer has text, an attachment, or a pending prompt, `⌘Enter` / `Ctrl+Enter` submits the composer instead. See [Coding Agents](/docs/using/coding-agents/#input-queue-scheduling-and-steering).
 
@@ -154,6 +165,9 @@ Preferences writes custom bindings to the account-level `keybindings` setting, w
 | `app.splitTileHorizontal`, `app.splitTileVertical` | Split Tile Horizontally / Vertically |
 | `app.toggleLeftSidebar`, `app.toggleRightSidebar` | Toggle Left / Right Sidebar |
 | `chat.sendMessage`, `chat.advanceInputQueue` | Send Message, Resume Queue and Steer or Preempt |
+| `chat.previousPrompt`, `chat.nextPrompt` | Go to Previous / Next Prompt |
+| `chat.previousAttention`, `chat.nextAttention` | Go to Previous / Next Landmark That Needs You |
+| `chat.nextError`, `chat.toggleOutline`, `chat.navigateBack` | Go to Next Error, Toggle Chat Outline, Go Back in Chat |
 | `terminal.toggleQuake`, `terminal.openQuake`, `terminal.closeQuake` | Toggle / Open / Close Quake Terminal |
 | `terminal.lineStart`, `terminal.lineEnd`, `terminal.wordLeft`, `terminal.wordRight` | Go to Line Start / End, Previous / Next Word (macOS) |
 

@@ -131,6 +131,12 @@
     "ErrorDuringExecution": "error_during_execution",
     "ErrorMaxToolCalls": "error_max_tool_calls"
   },
+  "failedResults": [
+    "ErrorMaxTurns",
+    "ErrorMaxToolCalls",
+    "ErrorMaxBudget",
+    "ErrorDuringExecution"
+  ],
   "decisions": {
     "Allow": "allow",
     "Deny": "deny",
@@ -235,9 +241,10 @@
     "resultTypes": {
       "Success": {
         "sides": [
+          "go",
           "ts"
         ],
-        "why": "the browser words the turn-end row for the failures and for cancelled alone -- success is the row's default wording, so the browser matches no word for it, and the key is here because the table is the whole closed set"
+        "why": "neither the worker nor the browser matches success by name -- success is the default completion outcome and wording, and the key stays because the table is the closed set"
       }
     }
   },

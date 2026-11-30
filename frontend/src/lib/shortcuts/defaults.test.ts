@@ -71,6 +71,28 @@ describe('default keybindings', () => {
     ])
   })
 
+  it('pins the seven chat landmark navigation bindings whole', () => {
+    const when = 'activeTabType == "agent" && !terminalFocused && !dialogOpen'
+    const ids = new Set([
+      'chat.previousPrompt',
+      'chat.nextPrompt',
+      'chat.previousAttention',
+      'chat.nextAttention',
+      'chat.nextError',
+      'chat.toggleOutline',
+      'chat.navigateBack',
+    ])
+    expect(WORKSPACE_KEYBINDINGS.filter(b => ids.has(b.command))).toEqual([
+      { key: '$mod+Alt+ArrowUp', command: 'chat.previousPrompt', when },
+      { key: '$mod+Alt+ArrowDown', command: 'chat.nextPrompt', when },
+      { key: '$mod+Alt+Shift+ArrowUp', command: 'chat.previousAttention', when },
+      { key: '$mod+Alt+Shift+ArrowDown', command: 'chat.nextAttention', when },
+      { key: '$mod+Alt+e', command: 'chat.nextError', when },
+      { key: '$mod+Alt+o', command: 'chat.toggleOutline', when },
+      { key: '$mod+Alt+b', command: 'chat.navigateBack', when },
+    ])
+  })
+
   it('binds no key twice in the same when-context', () => {
     const seen = new Map<string, string>()
     // An empty key is "no chord by default", not a chord, so several commands

@@ -51,10 +51,14 @@ func (kiroProvider) Classify(content json.RawMessage) agent.NotificationClassifi
 		return agent.NotificationClassification{}
 	}
 	kind := providerkit.ObjectString(providerkit.RawFields(update.Meta[contracts.KiroMetaNamespace]), contracts.KiroMetaKind)
-	if kind != contracts.KiroKindSummarizationCompleted && kind != contracts.KiroKindSummarizationFailed {
+	switch kind {
+	case contracts.KiroKindSummarizationCompleted:
+		return agent.CompactionBoundaryNotification()
+	case contracts.KiroKindSummarizationFailed:
+		return agent.IncompleteCompactionBoundaryNotification()
+	default:
 		return agent.NotificationClassification{}
 	}
-	return agent.CompactionBoundaryNotification()
 }
 
 // ResolveControlResponse rewrites the answer of a dialog that Kiro cannot read

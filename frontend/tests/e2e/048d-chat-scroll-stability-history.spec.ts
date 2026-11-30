@@ -6,7 +6,7 @@ import { MESSAGE_PAGE_LIMIT } from '../../src/generated/contracts/chat-history'
 import { WorkerAgentService } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { procedureOf } from '../../src/lib/rpcProcedure'
 import { test } from './fixtures'
-import { RAIL, RAIL_DOT } from './helpers/chatScrollRail'
+import { RAIL, RAIL_MARK } from './helpers/chatScrollRail'
 import { clearStoredChatHeightsAndRenders, expectNoVisibleHeightChange, expectRowMoved, expectStoredRowHeight, markedParagraphs, pointAtChat, readRowBox, readRowSeqWithText, recordPremeasureCommits, recordRowHeightChanges, requireTopRow, sendLongTurn, waitForScrollRest, watchFrames, watchRow, wheelChatUp } from './helpers/chatScrollStability'
 import { sentRpcMethods } from './helpers/notificationCopy'
 import { sendScriptedTurn } from './helpers/scriptedTurn'
@@ -168,7 +168,8 @@ test.describe('chat scroll stability while the history above the reader changes'
     await waitForScrollRest(page)
     await expect(userBubbles(page).filter({ hasText: 'Turn 2:' }), 'the second prompt is not loaded').toHaveCount(0)
 
-    const mark = page.locator(`${RAIL_DOT}[data-seq="${targetSeq}"]`)
+    const mark = page.locator(`${RAIL_MARK}[data-seq="${targetSeq}"]`)
+    await expect(mark).toHaveCount(1)
     const premeasure = await recordPremeasureCommits(page)
     // Hover first: the pointer on the strip keeps the rail lit for the click.
     await mark.hover()
@@ -192,7 +193,8 @@ test.describe('chat scroll stability while the history above the reader changes'
     expect(await premeasure.commitOf(skippedSeq), 'the browser leaves the distant prompt for normal scrolling').toBeNull()
 
     await installRpcListeners(page)
-    const distantMark = page.locator(`${RAIL_DOT}[data-seq="${skippedSeq}"]`)
+    const distantMark = page.locator(`${RAIL_MARK}[data-seq="${skippedSeq}"]`)
+    await expect(distantMark).toHaveCount(1)
     await distantMark.hover()
     await distantMark.click()
     await expect(userBubbles(page).filter({ hasText: `Turn ${distant.turn}:` })).toBeVisible()

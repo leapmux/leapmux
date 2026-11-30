@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { turnEndLabel } from './turnEndLabel'
+import { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { turnEndDivider, turnEndLabel, turnOutcomeOf } from './turnEndLabel'
 
 describe('turnEndLabel', () => {
   it('states the outcome alone when the provider reports nothing else', () => {
@@ -54,5 +55,38 @@ describe('turnEndLabel', () => {
   it('drops a reason that is empty or blank', () => {
     expect(turnEndLabel('failed', { reason: '' })).toBe('Turn failed')
     expect(turnEndLabel('failed', { reason: '   ' })).toBe('Turn failed')
+  })
+})
+
+describe('turnOutcomeOf', () => {
+  it('maps each MessageCompletion and undefined to a TurnOutcome', () => {
+    expect(turnOutcomeOf(MessageCompletion.ERROR)).toBe('failed')
+    expect(turnOutcomeOf(MessageCompletion.INTERRUPTED)).toBe('interrupted')
+    expect(turnOutcomeOf(MessageCompletion.COMPLETE)).toBe('ended')
+    expect(turnOutcomeOf(MessageCompletion.FINISHED)).toBe('ended')
+    expect(turnOutcomeOf(MessageCompletion.UNSPECIFIED)).toBe('ended')
+    expect(turnOutcomeOf(undefined)).toBe('ended')
+  })
+})
+
+describe('turnEndDivider', () => {
+  it('sets isError only for a failed turn', () => {
+    expect(turnEndDivider('failed', {})).toEqual({ label: 'Turn failed', isError: true })
+    expect(turnEndDivider('interrupted', {})).toEqual({ label: 'Turn interrupted' })
+    expect(turnEndDivider('ended', {})).toEqual({ label: 'Turn ended' })
+  })
+
+  it('forwards the label parts and detail block, omitting detail when absent', () => {
+    expect(turnEndDivider('failed', {
+      durationMs: 1200,
+      qualifiers: ['rate_limited'],
+      reason: 'Too many requests',
+      detail: 'Retry after 30s',
+    })).toEqual({
+      label: 'Turn failed (1.2s, rate_limited) — Too many requests',
+      isError: true,
+      detail: 'Retry after 30s',
+    })
+    expect('detail' in turnEndDivider('ended', {})).toBe(false)
   })
 })

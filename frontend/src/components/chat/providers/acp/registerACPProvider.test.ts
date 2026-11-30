@@ -66,7 +66,7 @@ describe('createACPProvider', () => {
     const base = createACPProvider({ attachments: attachmentCapabilities, defaultPermissionMode: 'default', planValue: 'plan' })
     expect(providerFor(AgentProvider.COMMAND_CODE)).toBeUndefined()
     const extractDivider: typeof base.transcript.extractDivider = (...args) => isObject(args[0]) && args[0].method === 'native/end'
-      ? { label: 'Native turn ended' }
+      ? { reason: 'Native turn ended' }
       : base.transcript.extractDivider(...args)
     const composed = {
       ...base,
@@ -74,8 +74,8 @@ describe('createACPProvider', () => {
     }
     registerProvider(AgentProvider.COMMAND_CODE, composed)
     expect(providerFor(AgentProvider.COMMAND_CODE)).toBe(composed)
-    expect(composed.transcript.extractDivider({ method: 'native/end' })).toEqual({ label: 'Native turn ended' })
-    expect(composed.transcript.extractDivider({})).toEqual(base.transcript.extractDivider({}))
+    expect(composed.transcript.extractDivider({ method: 'native/end' }, 'ended')).toEqual({ reason: 'Native turn ended' })
+    expect(composed.transcript.extractDivider({}, 'ended')).toEqual(base.transcript.extractDivider({}, 'ended'))
     expect(composed.configuration?.triggerModeGroupKey).toBe('permissionMode')
     expect(() => registerProvider(AgentProvider.COMMAND_CODE, composed)).toThrow('already registered')
   })
@@ -122,7 +122,7 @@ describe('registerACPProvider', () => {
     })
     const plugin = providerFor(AgentProvider.GROK_BUILD)!
     expect(plugin.controls).toStrictEqual({ permissionPresets })
-    expect(plugin.transcript.extractDivider({ method: 'vendor/end' })).toEqual({ label: 'Turn ended' })
+    expect(plugin.transcript.extractDivider({ method: 'vendor/end' }, 'ended')).toEqual({})
   })
 
   // A saved answer reads from the prompt and the decision that the Worker records, so

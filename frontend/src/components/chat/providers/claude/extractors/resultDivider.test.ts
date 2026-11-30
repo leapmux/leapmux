@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { claudeResultDivider } from './resultDivider'
 
 /** The envelope the command line interface closes a turn with. */
@@ -14,15 +15,15 @@ function resultFrame(extra: Record<string, unknown> = {}): Record<string, unknow
 
 describe('claudeResultDivider', () => {
   it('answers null for a frame that is no result envelope', () => {
-    expect(claudeResultDivider({ type: 'assistant' })).toBeNull()
-    expect(claudeResultDivider('not an object')).toBeNull()
+    expect(claudeResultDivider({ type: 'assistant' }, 'ended')).toBeNull()
+    expect(claudeResultDivider('not an object', 'ended')).toBeNull()
   })
 
   it('joins the stated reasons into the detail of a non-success subtype', () => {
-    const divider = claudeResultDivider(resultFrame({
+    const divider = drawTurnEnd(claudeResultDivider, resultFrame({
       subtype: 'error_during_execution',
       errors: ['first', 'second'],
-    }))
+    }), MessageCompletion.ERROR)
     expect(divider?.detail).toBe('first\nsecond')
     expect(divider?.isError).toBe(true)
   })
@@ -38,26 +39,36 @@ describe('claudeResultDivider', () => {
       null,
       'second',
     ]
-    expect(claudeResultDivider(resultFrame({ subtype: 'error_during_execution', errors }))?.detail).toBe('first\nsecond')
-    expect(claudeResultDivider(resultFrame({ errors }))?.label).toContain('first; second')
+    expect(drawTurnEnd(claudeResultDivider, resultFrame({ subtype: 'error_during_execution', errors }), MessageCompletion.ERROR)?.detail).toBe('first\nsecond')
+    expect(drawTurnEnd(claudeResultDivider, resultFrame({ errors }), MessageCompletion.ERROR)?.label).toContain('first; second')
   })
 
   it('falls back to the result text when every stated reason is unreadable', () => {
-    const divider = claudeResultDivider(resultFrame({
+    const divider = drawTurnEnd(claudeResultDivider, resultFrame({
       subtype: 'error_during_execution',
       errors: [
         { code: 500 },
       ],
       result: 'the raw reason',
-    }))
+    }), MessageCompletion.ERROR)
     expect(divider?.detail).toBe('the raw reason')
   })
 
-  it('answers an interrupted turn ahead of the error branch', () => {
-    const divider = claudeResultDivider(resultFrame({
+  it('answers an interrupted turn with duration and no reason or detail', () => {
+    const divider = drawTurnEnd(claudeResultDivider, resultFrame({
       errors: ['ignored'],
     }), MessageCompletion.INTERRUPTED)
-    expect(divider?.isError).toBeUndefined()
-    expect(divider?.detail).toBeUndefined()
+    expect(divider).toEqual({ label: 'Turn interrupted (1.2s)' })
+  })
+
+  it('draws a result with terminal_reason aborted_tools as interrupted with no reason', () => {
+    const divider = drawTurnEnd(claudeResultDivider, {
+      type: 'result',
+      subtype: 'error_during_execution',
+      is_error: true,
+      terminal_reason: 'aborted_tools',
+      errors: ['aborted'],
+    }, MessageCompletion.INTERRUPTED)
+    expect(divider).toEqual({ label: 'Turn interrupted' })
   })
 })

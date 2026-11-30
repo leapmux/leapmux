@@ -480,8 +480,8 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
   // The WHOLE `ToolCallMeta`, not the narrower `ToolResultMeta` it extends: the two
   // labels live on the wider type, and reading the memo through the narrow one made
   // them invisible here, so the outer toolbar dropped every word a kind states about
-  // its own buttons. `previewText` rides along and belongs to the scroll rail
-  // (~/components/chat/chatMarkPreview.ts); nothing in this file reads it.
+  // its own buttons. `previewText` rides along and belongs to landmark labels
+  // (~/components/chat/timeline/landmarkLabels.ts); nothing in this file reads it.
   const toolMeta = createMemo<ToolCallMeta | null>(() => {
     const current = row()
     return current?.kind === 'tool'

@@ -355,7 +355,7 @@ func (a *Agent) retireSessionStates(states map[string]*sessionState, ended agent
 		state.controls = nil
 		a.stateMu.Unlock()
 		if turnID != "" {
-			a.captureFinalization(state, id, turnID, nil, ended, true, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED)
+			a.captureFinalization(state, id, turnID, agent.TurnEndWithoutFrame(ended).Original, ended, true, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED)
 		}
 		a.retryFinalizations(state)
 		a.closeIdleOpenTools(state, ended)

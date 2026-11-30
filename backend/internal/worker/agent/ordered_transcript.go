@@ -400,7 +400,7 @@ func (batch *CapturedTranscriptBatch) validateStreamOperation(operation Captured
 		if operation.source != leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX {
 			return errors.New("the worker notification has an invalid source")
 		}
-	case capturedTurnEnd:
+	case capturedTurnEnd, capturedTurnEndUnpublished:
 		if operation.source != leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT {
 			return errors.New("the transcript turn end has an invalid source")
 		}
@@ -698,6 +698,8 @@ func (writer orderedTranscript) persist(operation capturedOperation, source leap
 			return writer.TranscriptServices.PersistWorkerNotification(content)
 		case capturedTurnEnd:
 			return false, writer.TranscriptServices.PersistTurnEnd(content, span)
+		case capturedTurnEndUnpublished:
+			return false, writer.TranscriptServices.PersistTurnEndUnpublished(content, span)
 		}
 	}
 	content.outputExecution = nil
@@ -757,6 +759,10 @@ func (writer orderedTranscript) PersistTurnEnd(content MessageContent, span Span
 	_, err := writer.persist(capturedTurnEnd, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span)
 	return err
 }
+func (writer orderedTranscript) PersistTurnEndUnpublished(content MessageContent, span SpanInfo) error {
+	_, err := writer.persist(capturedTurnEndUnpublished, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span)
+	return err
+}
 func (writer orderedTranscript) PersistWorkerNotification(content MessageContent) (bool, error) {
 	return writer.persist(capturedWorkerNotification, leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX, content, SpanInfo{})
 }
@@ -805,6 +811,9 @@ func (services *orderedProviderServices) PersistNotification(source leapmuxv1.Me
 }
 func (services *orderedProviderServices) PersistTurnEnd(content MessageContent, span SpanInfo) error {
 	return services.transcript.PersistTurnEnd(content, span)
+}
+func (services *orderedProviderServices) PersistTurnEndUnpublished(content MessageContent, span SpanInfo) error {
+	return services.transcript.PersistTurnEndUnpublished(content, span)
 }
 func (services *orderedProviderServices) PersistWorkerNotification(content MessageContent) (bool, error) {
 	return services.transcript.PersistWorkerNotification(content)

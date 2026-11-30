@@ -112,6 +112,7 @@ func (a *Agent) configure(clock quartz.Clock) acp.Hooks {
 		SteersByOwnRoute:   true,
 		FollowUpPrompt:     a.followUpPrompt,
 		PromptEnded:        a.handlePromptEnded,
+		TurnEndCompletion:  qwenTurnEndCompletion,
 		PromptPrepared:     a.preparePrompt,
 		PreparePrompt:      a.prepareAudioPrompt,
 		ClearProviderState: a.clearProviderState,

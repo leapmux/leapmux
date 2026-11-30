@@ -53,14 +53,20 @@ service WorkerAgentService {
   rpc ListAgentMessages(ListAgentMessagesRequest) returns (ListAgentMessagesResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
-  rpc GetAgentMessage(GetAgentMessageRequest) returns (GetAgentMessageResponse) {
+  rpc GetAgentMessages(GetAgentMessagesRequest) returns (GetAgentMessagesResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
   rpc GetAgentSpanMessages(GetAgentSpanMessagesRequest) returns (GetAgentSpanMessagesResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
-  rpc ListMessageMarks(ListMessageMarksRequest) returns (ListMessageMarksResponse) {
+  rpc ListLandmarks(ListLandmarksRequest) returns (ListLandmarksResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc GetAgentReadPosition(GetAgentReadPositionRequest) returns (GetAgentReadPositionResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
+  rpc AdvanceAgentReadPosition(AdvanceAgentReadPositionRequest) returns (AdvanceAgentReadPositionResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_WRITE };
   }
   rpc ListAvailableProviders(ListAvailableProvidersRequest) returns (ListAvailableProvidersResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
@@ -235,17 +241,20 @@ enum MessageSource {
   MESSAGE_SOURCE_LEAPMUX = 3;
 }
 
-// MarkType classifies a message as a notable jump target for the chat scroll
-// rail (teal dots the user clicks to jump). Set at write time by the worker so
-// the rail can enumerate marked seqs without decompressing message content.
-// Deliberately NOT user-scoped: future values may mark non-user messages worth
-// jumping to (e.g. errors, turn dividers).
-enum MarkType {
-  MARK_TYPE_UNSPECIFIED = 0;      // Not a jump mark.
-  MARK_TYPE_USER_MESSAGE = 1;     // A message the user typed and sent.
-  MARK_TYPE_CONTROL_RESPONSE = 2; // The user's answer to a control request
-                                  // (AskUserQuestion answers, ExitPlanMode
-                                  // approval, permission decisions).
+// LandmarkKind classifies a transcript row as a navigation landmark. Stored
+// kinds (1 to 6) are set at write time by the Worker so landmarks can be listed
+// without decompressing message content. LANDMARK_KIND_FAILED_ROW (7) is derived
+// at read time from MESSAGE_COMPLETION_ERROR on a row with no stored kind, and
+// is never stored in messages.landmark_kind.
+enum LandmarkKind {
+  LANDMARK_KIND_UNSPECIFIED = 0;      // Not a landmark.
+  LANDMARK_KIND_USER_MESSAGE = 1;     // A message sent by the user or a queued prompt.
+  LANDMARK_KIND_CONTROL_RESPONSE = 2; // The user's answer to a control request.
+  LANDMARK_KIND_TURN_END = 3;         // The end of an agent turn.
+  LANDMARK_KIND_SUBAGENT_REPORT = 4;  // A report from a subagent.
+  LANDMARK_KIND_COMPACTION = 5;       // A completed context compaction boundary.
+  LANDMARK_KIND_AGENT_ERROR = 6;      // An agent error notification or row.
+  LANDMARK_KIND_FAILED_ROW = 7;       // Derived at read time from MESSAGE_COMPLETION_ERROR on a row with no stored kind.
 }
 
 // ContentCompression identifies the compression algorithm used for message content.
@@ -919,9 +928,11 @@ message AgentChatMessage {
   // Lets every consumer recognize a move EXPLICITLY instead of inferring it (the CLI
   // follower has no id memory; the frontend no longer has to guess from a seq change).
   int64 previous_seq = 14;
-  // Scroll-rail jump-mark classifier, set at write time. MARK_TYPE_UNSPECIFIED for
-  // ordinary rows. Carried on persisted rows, ListAgentMessages pages, and replays.
-  MarkType mark_type = 15;
+  // Effective navigation landmark classifier. LANDMARK_KIND_UNSPECIFIED for
+  // ordinary rows. LANDMARK_KIND_FAILED_ROW is derived from
+  // MESSAGE_COMPLETION_ERROR and never stored. Carried on persisted rows,
+  // ListAgentMessages pages, and replays.
+  LandmarkKind landmark_kind = 15;
   AssembledMessageKind assembled_kind = 16;
   MessageCompletion completion = 17;
   // JSON sections "provider" and "metadata" hold rendering data.
@@ -937,7 +948,7 @@ message AgentChatMessage {
   bool transcript_only = 22;
   // Plain text extracted by the Worker without the white space at either end.
   // Populated only when the request sets include_reply_text (on
-  // ListAgentMessages, GetAgentMessage, GetAgentSpanMessages, or WatchEvents).
+  // ListAgentMessages, GetAgentMessages, GetAgentSpanMessages, or WatchEvents).
   // For MESSAGE_SOURCE_AGENT rows, the Worker reads the text through the
   // provider's own ReplyText (pinned to browser extraction by
   // testdata/reply_text_conformance.json); tool calls, reasoning blocks, and
@@ -1053,27 +1064,35 @@ message ListAgentMessagesResponse {
   bool reply_canonical = 8;
 }
 
-// GetAgentMessage fetches a SINGLE message by its per-agent seq. Used by the
-// chat scroll rail to preview a marked message on dot-hover when that message
-// is outside the loaded window (the rail spans the whole conversation, so the
-// hovered mark is usually not loaded). The seq is agent-scoped; the worker
-// verifies the caller may access the agent's workspace before reading, and the
-// lookup is scoped to agent_id, so no cross-agent/cross-workspace read is
-// possible.
-message GetAgentMessageRequest {
+// AgentMessageLookup asks for the row at seq and for preceding_rows nearest rows
+// with a lower sequence. seq must be at least 1 and preceding_rows at least 0.
+message AgentMessageLookup {
+  int64 seq = 1;
+  int32 preceding_rows = 2;
+}
+
+// GetAgentMessages fetches rows for a batch of sequence lookups in one RPC.
+// The sum of (1 + preceding_rows) across all lookups in one request is at most
+// contracts.MessagePageLimit. The Worker serves lookups in request order and
+// stops before the first lookup whose rows would exceed the channel payload
+// budget.
+message GetAgentMessagesRequest {
   string agent_id = 1;
-  int64 seq = 2;
-  // Fill AgentChatMessage.reply_text on a row that holds agent reply text or
+  repeated AgentMessageLookup lookups = 2;
+  // Fill AgentChatMessage.reply_text on each row that holds agent reply text or
   // neutral user prompt text. The browser extracts text itself and leaves this
   // unset.
   bool include_reply_text = 3;
 }
 
-message GetAgentMessageResponse {
-  // The message at the requested seq, or unset when the agent has no message
-  // with that seq (deleted/reseq'd since the mark was recorded, or a closed
-  // agent). The client treats an unset message as "no preview available".
-  AgentChatMessage message = 1;
+message GetAgentMessagesResponse {
+  // Rows of the served lookups, ascending by seq, each row once. A sequence
+  // with no row produces no entry.
+  repeated AgentChatMessage messages = 1;
+  // Count of lookups served from the start of the request. A lookup whose
+  // sequence has no row counts as served. For a non-empty request, 0 means
+  // the rows of the first lookup alone exceed the payload budget.
+  int32 served_lookups = 2;
 }
 
 // Fetch related tool messages without changing the client's loaded history window.
@@ -1103,22 +1122,26 @@ message GetAgentSnapshotResponse {
   AgentGoalSnapshot goal = 3;
 }
 
-// ListMessageMarks returns the seqs of every marked message (scroll-rail jump
-// targets) plus the agent's whole-history seq range. Drives the chat scroll
-// rail: dot positions (marked seqs) and the seq-space track extent
-// (min_seq..max_seq). The frontend keeps the set updated incrementally from
-// live events; this seeds it and heals it after a reconnect.
-message ListMessageMarksRequest {
+// ListLandmarks returns every navigation landmark of an agent plus the agent's
+// whole-history sequence range. The frontend keeps the list updated
+// incrementally from live events; this seeds it and heals it after a reconnect.
+message ListLandmarksRequest {
   string agent_id = 1;
 }
 
-message MessageMark {
+// Landmark identifies one notable transcript row in the navigation index.
+message Landmark {
   int64 seq = 1;
-  MarkType type = 2;
+  // Effective kind (never UNSPECIFIED).
+  LandmarkKind kind = 2;
+  // Completion of the row, or UNSPECIFIED when the row stores none.
+  MessageCompletion completion = 3;
+  // Creation timestamp in the format of AgentChatMessage.created_at.
+  string created_at = 4;
 }
 
-message ListMessageMarksResponse {
-  repeated MessageMark marks = 1; // Ascending by seq. May be empty.
+message ListLandmarksResponse {
+  repeated Landmark landmarks = 1; // Ascending by seq. May be empty.
   // Lowest / highest live message seq. Explicit presence, the shared convention with
   // ListAgentMessagesResponse.latest_seq: UNSET = the worker couldn't determine the
   // range (a DB error; the client keeps its current value), present 0 = the agent
@@ -1127,6 +1150,30 @@ message ListMessageMarksResponse {
   optional int64 min_seq = 2;
   optional int64 max_seq = 3;
 }
+
+// GetAgentReadPosition reads the highest sequence that a reader reported as
+// seen for this agent, and the time of the last report.
+message GetAgentReadPositionRequest {
+  string agent_id = 1;
+}
+
+message GetAgentReadPositionResponse {
+  // 0 when no reader has reported a position yet.
+  int64 seq = 1;
+  // Timestamp of the last report in the format of AgentChatMessage.created_at,
+  // or empty when no reader has reported a position.
+  string read_at = 2;
+}
+
+// AdvanceAgentReadPosition records the sequence on screen at an input of the
+// reader. The Worker never lowers the stored sequence and caps it at the
+// agent's sequence high-water mark, while updating read_at to the current time.
+message AdvanceAgentReadPositionRequest {
+  string agent_id = 1;
+  int64 seq = 2;
+}
+
+message AdvanceAgentReadPositionResponse {}
 
 // TodoItem is the provider-neutral to-do row used by the sidebar list and
 // inline TaskCreate/TaskUpdate/TaskList/TaskGet cards. Sources include

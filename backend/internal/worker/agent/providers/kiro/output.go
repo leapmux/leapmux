@@ -292,6 +292,33 @@ func kiroTurnOutcome(stopReason string) leapmuxv1.AgentInputTurnOutcome {
 	return acp.StopReasonOutcome(stopReason)
 }
 
+func kiroTurnEndCompletion(frame json.RawMessage) agent.MessageCompletion {
+	var envelope struct {
+		StopReason string `json:"stopReason"`
+		Meta       struct {
+			Kiro struct {
+				Kind       string `json:"kind"`
+				StopReason string `json:"stopReason"`
+			} `json:"kiro"`
+		} `json:"_meta"`
+	}
+	if json.Unmarshal(frame, &envelope) != nil {
+		return ""
+	}
+	stopReason := envelope.StopReason
+	if stopReason == "" && envelope.Meta.Kiro.Kind == contracts.KiroKindTurnEnd {
+		stopReason = envelope.Meta.Kiro.StopReason
+	}
+	switch stopReason {
+	case kiroStopError:
+		return agent.MessageCompletionError
+	case contracts.ACPStopReasonCancelled:
+		return agent.MessageCompletionInterrupted
+	default:
+		return ""
+	}
+}
+
 // logTurnCompletion logs the credits that one turn used. Kiro bills in
 // credits and reports no token count, and LeapMux has no field for a credit.
 func (a *Agent) logTurnCompletion(raw json.RawMessage) {

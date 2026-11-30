@@ -55,6 +55,7 @@ func TestFailedPromptWithEndFrameWritesTheDivider(t *testing.T) {
 	assert.Contains(t, string(rows[1].Content), `"completion":"error"`)
 	assert.Equal(t, []byte(frame), rows[2].Content)
 	assert.True(t, rows[2].TurnEnd)
+	assert.Equal(t, agent.MessageCompletionError, rows[2].Completion)
 	assert.True(t, b.HasOpenRootTool("tool-1"))
 	active, _ := sink.LastTurnActive()
 	assert.False(t, active)
@@ -76,6 +77,7 @@ func TestFailedPromptNoteWrittenSkipsTheNote(t *testing.T) {
 			} else {
 				require.Len(t, sink.Messages(), 1)
 				assert.True(t, sink.Messages()[0].TurnEnd)
+				assert.Equal(t, agent.MessageCompletionError, sink.Messages()[0].Completion)
 			}
 		})
 	}
@@ -132,7 +134,9 @@ func TestPromptEndedIgnoresFailureFrameAfterAStopOrSuccess(t *testing.T) {
 			b.finishPromptRequest("session-1", json.RawMessage(`{"stopReason":"end_turn"}`), failure)
 			assert.Empty(t, sink.LeapMuxNotifications())
 			if stopped {
-				assert.Empty(t, sink.Messages())
+				require.Len(t, sink.Messages(), 1)
+				assert.True(t, sink.Messages()[0].TurnEnd)
+				assert.Equal(t, agent.MessageCompletionInterrupted, sink.Messages()[0].Completion)
 			} else {
 				require.Len(t, sink.Messages(), 1)
 				assert.JSONEq(t, `{"stopReason":"end_turn"}`, string(sink.Messages()[0].Content))
@@ -161,4 +165,24 @@ func TestACPFailedPromptAndUnsentPromptPreservePriorOpenTools(t *testing.T) {
 	require.Error(t, agenttest.SendInput(b, "next", nil))
 	assert.True(t, b.HasOpenRootTool("prior-tool"))
 	assert.Empty(t, closingRows(sink, "prior-tool"))
+}
+
+func TestInterruptWithoutAResponseWritesATurnEnd(t *testing.T) {
+	t.Parallel()
+	var output bytes.Buffer
+	b, sink := newACPTurnBase(t, agenttest.NopStdin(&output))
+	b.promptActive = true
+	b.handleACPUpdate(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"Run","kind":"execute","status":"in_progress"}`))
+	b.noteACPInterruptRequested()
+
+	b.finishPromptRequest("session-1", nil, errors.New("request cancelled"))
+
+	rows := sink.Messages()
+	require.Len(t, rows, 3, "opening tool row, closing tool row, and turn-end row")
+	assert.True(t, rows[1].Closing)
+	assert.Equal(t, "tool-1", rows[1].SpanID)
+	assert.Equal(t, agent.MessageCompletionInterrupted, rows[1].Completion)
+	assert.True(t, rows[2].TurnEnd)
+	assert.Equal(t, agent.MessageCompletionInterrupted, rows[2].Completion)
+	assert.JSONEq(t, string(agent.TurnEndWithoutFrame(agent.MessageCompletionInterrupted).Original), string(rows[2].Content))
 }

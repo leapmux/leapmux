@@ -109,6 +109,12 @@ func (write CapturedTranscript) TurnEndOperation() CapturedTranscriptOperation {
 	return write.selectOperation(capturedTurnEnd, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT)
 }
 
+// TurnEndUnpublishedOperation stores a turn-end divider row without live
+// completion side effects.
+func (write CapturedTranscript) TurnEndUnpublishedOperation() CapturedTranscriptOperation {
+	return write.selectOperation(capturedTurnEndUnpublished, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT)
+}
+
 func (write CapturedTranscript) selectOperation(operation capturedOperation, source leapmuxv1.MessageSource) CapturedTranscriptOperation {
 	selected := CapturedTranscriptOperation{captured: write, operation: operation, source: source}
 	state := write.write
@@ -141,6 +147,7 @@ const (
 	capturedMessage capturedOperation = iota + 1
 	capturedNotification
 	capturedTurnEnd
+	capturedTurnEndUnpublished
 	capturedWorkerNotification
 )
 
@@ -237,6 +244,11 @@ func (write CapturedTranscript) PersistTurnEnd() error {
 	return err
 }
 
+func (write CapturedTranscript) PersistTurnEndUnpublished() error {
+	_, err := write.persist(capturedTurnEndUnpublished, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT)
+	return err
+}
+
 // PersistQueuedMessage writes the current queue entry through its original outer writer.
 // Transparent decorators keep this admission when they forward to an ordered inner sink.
 func (write CapturedTranscript) PersistQueuedMessage(ticket *OutputTicket, source leapmuxv1.MessageSource) error {
@@ -300,6 +312,8 @@ func (write CapturedTranscript) persistWithExecution(operation capturedOperation
 		broadcast, err = state.writer.PersistWorkerNotification(content)
 	case capturedTurnEnd:
 		err = state.writer.PersistTurnEnd(content, state.span)
+	case capturedTurnEndUnpublished:
+		err = state.writer.PersistTurnEndUnpublished(content, state.span)
 	default:
 		err = errors.New("the captured transcript operation is invalid")
 	}

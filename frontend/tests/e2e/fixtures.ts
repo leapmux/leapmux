@@ -63,8 +63,8 @@ const ISOLATED_CONTEXT_SPECS = new Set([
   '426-desktop-solo-stop-confirm.spec.ts',
   // These install the Playwright clock, which no API removes from its context again.
   'codex/rate-limit-countdown.spec.ts',
-  '047-chat-scroll-rail.spec.ts',
   '047b-chat-scroll-rail-autohide.spec.ts',
+  '047e-chat-read-position.spec.ts',
   '048g-chat-scroll-stability-row-age.spec.ts',
   // This adds an init script to its page, and the reset of the shared page cannot dispose it (see
   // holdRenderRepliesWith).

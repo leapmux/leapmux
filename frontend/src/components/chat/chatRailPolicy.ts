@@ -1,19 +1,13 @@
 import type { RailRange } from './chatScrollRailGeometry'
-import type { MarkType } from '~/generated/proto/leapmux/v1/agent_pb'
-import type { SeqMark } from '~/stores/chatMessageMarks'
-import { lowerBoundBySeq, smallestIndexWhere } from '~/lib/binarySearch'
-import { clamp } from '~/lib/clamp'
 import { SCROLLBAR_OVERFLOW_TOLERANCE_PX } from './chatScrollGeometry'
-import { centerAxisY, safeSeqDeltaNumber, seqSpan } from './chatScrollRailGeometry'
+import { seqSpan } from './chatScrollRailGeometry'
 
 // ---------------------------------------------------------------------------
 // Scroll-rail policy
 //
-// The rail DECISIONS layered on top of the pure coordinate math in chatScrollRailGeometry:
-// which scrollbar owns the viewport, whether a seq-space thumb is worth drawing, and how the
-// marked seqs cluster into jump dots (plus the scrub hit-test). Kept apart from the geometry
-// module so that file stays pure seq<->pixel math; everything here reads that math and adds a
-// rail-behaviour judgement on top. The dependency is one-way (policy -> geometry, never back).
+// The rail ownership decisions layered on top of the pure coordinate math in
+// chatScrollRailGeometry: which scrollbar owns the viewport and whether a seq-space
+// thumb can be drawn. The dependency is one-way (policy -> geometry, never back).
 // ---------------------------------------------------------------------------
 
 /**
@@ -63,7 +57,7 @@ export function canRenderSeqRailThumb(rowSeqs: number[] | null, range: RailRange
 export type ScrollbarOwner = 'native' | 'rail' | 'none'
 
 export interface ScrollbarOwnerInputs {
-  /** True once the marks RPC has seeded the rail (ChatRailData.loaded). */
+  /** True once the landmarks RPC has seeded the rail (ChatTimelineData.loaded). */
   loaded: boolean
   /** Count of visible virtual rows; 0 = empty window (nothing to scroll, so neither bar shows). */
   itemCount: number
@@ -111,163 +105,4 @@ export function resolveScrollbarOwner(inp: ScrollbarOwnerInputs): ScrollbarOwner
   // The rail can't scrub (no server row, or a single-seq history): the native bar owns scrolling,
   // needed only when content actually overflows; otherwise nothing scrolls.
   return contentFits ? 'none' : 'native'
-}
-
-/**
- * The rail fraction [0,1] at which to draw the dot for message `seq` (centered on its band), or
- * null when the range is degenerate / overflows an exact int. Fails CLOSED like the geometry
- * siblings (safeSeqNumber, computeSeqThumb, fractionToSeq) -- honoring the "fail closed instead of
- * silently rounding jumps" contract -- so an unsafe range DROPS the dot in clusterMarks rather than
- * pinning it to the rail top (fraction 0, a valid in-band position that would mis-place the jump).
- */
-export function dotFraction(seq: bigint, range: RailRange): number | null {
-  const metrics = seqSpan(range)
-  if (metrics === null)
-    return null
-  return dotFractionForSpan(seq, range.minSeq, metrics.span)
-}
-
-// The span-carrying core of dotFraction, so clusterMarks can hoist the range-invariant
-// seqSpan(range) out of its per-mark loop instead of recomputing it (a bigint subtraction +
-// object alloc) once per mark.
-function dotFractionForSpan(seq: bigint, minSeq: bigint, span: number): number | null {
-  const offset = seq >= minSeq
-    ? safeSeqDeltaNumber(seq - minSeq)
-    : null
-  if (offset === null)
-    return null
-  return clamp((offset + 0.5) / span, 0, 1)
-}
-
-/** One rail dot: a pixel that stands for `count` marks (>1 = a cluster). */
-export interface DotCluster {
-  /** The member nearest the pixel centre -- the jump + preview target. */
-  seq: bigint
-  /** Rail-Y (px) of the dot, on the thumb-centre axis. */
-  topPx: number
-  /** The representative member's mark type (drives the label/colour). */
-  type: MarkType
-  /** How many marks collapsed to this pixel. */
-  count: number
-}
-
-/**
- * Cluster the in-range marks into one dot per rounded rail pixel. Many marks in a tall
- * history collapse to the same pixel; rather than DROP the collisions (which would make
- * ~all-but-one message per pixel unreachable on a long history), each pixel becomes ONE
- * dot that stands for its `count` marks, jumps to the member nearest the pixel centre, and
- * previews with an aggregate header. This caps the DOM node count at ~rail height while
- * keeping every marked message reachable.
- *
- * Dots are placed on the thumb-CENTRE axis (via {@link centerAxisY}) so a dot lines up with
- * the thumb centre, not the rail edge. Returns [] for a zero-height rail (nothing to place).
- * Marks must be ascending by seq (the store keeps them so); since {@link dotFraction} is
- * monotonic, buckets are inserted in ascending pixel order and Map iteration preserves it,
- * so the result needs no sort.
- */
-export function clusterMarks(
-  marks: readonly SeqMark[],
-  range: RailRange,
-  railHeightPx: number,
-  thumbHeightPx: number,
-): DotCluster[] {
-  if (railHeightPx <= 0)
-    return []
-  // seqSpan(range) is invariant across the loop, so resolve it once here rather than per mark
-  // (dotFraction would recompute it M times). A degenerate/overflowing range yields null,
-  // which would drop EVERY mark, so bail to an empty cluster set immediately.
-  const metrics = seqSpan(range)
-  if (metrics === null)
-    return []
-  // Bucket in-range marks by rounded rail pixel; the representative is the member whose
-  // exact (pre-round) position is nearest the pixel centre -- the "jump-to-nearest" target.
-  const byPx = new Map<number, { rep: SeqMark, repDist: number, count: number }>()
-  const start = lowerBoundBySeq(marks, range.minSeq)
-  for (let i = start; i < marks.length; i++) {
-    const mark = marks[i]
-    if (mark === undefined)
-      continue
-    if (mark.seq > range.maxSeq)
-      break
-    const frac = dotFractionForSpan(mark.seq, range.minSeq, metrics.span)
-    if (frac === null)
-      continue
-    const exact = centerAxisY(frac, railHeightPx, thumbHeightPx)
-    const px = Math.round(exact)
-    const dist = Math.abs(exact - px)
-    const cur = byPx.get(px)
-    if (!cur) {
-      byPx.set(px, { rep: mark, repDist: dist, count: 1 })
-    }
-    else {
-      cur.count += 1
-      if (dist < cur.repDist) {
-        cur.rep = mark
-        cur.repDist = dist
-      }
-    }
-  }
-  const out: DotCluster[] = []
-  for (const [px, c] of byPx) {
-    out.push({
-      seq: c.rep.seq,
-      topPx: px,
-      type: c.rep.type,
-      count: c.count,
-    })
-  }
-  return out
-}
-
-/**
- * Whether two dot clusters are identical across EVERY field -- the single "same dot" rule shared by
- * the `dots` memo's array `equals` ({@link dotClustersEqual}) and the rail's hover-cleanup membership
- * check, so adding a {@link DotCluster} field can't leave one comparison stale while the other updates.
- */
-export function dotClusterEqual(a: DotCluster, b: DotCluster): boolean {
-  return a.seq === b.seq && a.topPx === b.topPx && a.type === b.type && a.count === b.count
-}
-
-/**
- * Content equality for two {@link clusterMarks} results, for a memo's `equals`: an unchanged
- * layout keeps the SAME array reference so `<For>` doesn't tear down + rebuild every dot's
- * tooltip. maxSeq ticks up on every persisted row during a streaming turn, but on a long
- * conversation a +1 seq shift rounds to the same clusters, so recomputing would otherwise
- * hand `<For>` a fresh array each frame for no visual change.
- */
-export function dotClustersEqual(a: readonly DotCluster[], b: readonly DotCluster[]): boolean {
-  return a.length === b.length && a.every((d, i) => {
-    const other = b[i]
-    return other !== undefined && dotClusterEqual(d, other)
-  })
-}
-
-/**
- * The dot nearest rail-Y `y` within `rangePx`, or null when none is that close -- the
- * scrub-hover hit-test the rail draws its single preview popover from as the dragging
- * thumb passes each dot. `dots` are ascending by {@link DotCluster.topPx} (clusterMarks
- * emits them in pixel order), so a lower-bound search finds the first dot at/after `y` and
- * the nearer of it and its predecessor wins. On a tie the dot at/after `y` wins (it is
- * checked second under the inclusive `<=`). Pure + testable here rather than inline in the
- * component, alongside clusterMarks / resolveScrollbarOwner.
- */
-export function nearestDotWithin(dots: readonly DotCluster[], y: number, rangePx: number): DotCluster | null {
-  const idx = smallestIndexWhere(dots.length, i => (dots[i]?.topPx ?? Number.POSITIVE_INFINITY) >= y, dots.length)
-  let best: DotCluster | null = null
-  let bestDist = rangePx
-  // Check the predecessor first, then the dot at/after y, WITHOUT allocating a candidate array
-  // each call (this runs per rAF frame during a scrub). The at/after dot is checked second so a
-  // tie resolves to it, under the inclusive `<=`.
-  const consider = (d: DotCluster | undefined) => {
-    if (!d)
-      return
-    const dist = Math.abs(d.topPx - y)
-    if (dist <= bestDist) {
-      best = d
-      bestDist = dist
-    }
-  }
-  consider(dots[idx - 1])
-  consider(dots[idx])
-  return best
 }

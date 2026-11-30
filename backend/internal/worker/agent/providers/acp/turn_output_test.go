@@ -53,7 +53,7 @@ func TestSegmentTextPreparationKeepsLaterRowsBehindTheSegment(t *testing.T) {
 	b.hooks.SegmentText = func(_ agent.AssembledMessageKind, _, text string) string {
 		// A daemon lookup can let another goroutine submit the native turn end.
 		// This reentrant write makes that ordering deterministic without a sleep.
-		err := b.sink.PersistTurnEnd(agent.MessageContent{Original: json.RawMessage(`{"stopReason":"end_turn"}`)}, agent.SpanInfo{})
+		err := b.sink.PersistTurnEnd(agent.MessageContent{Original: json.RawMessage(`{"stopReason":"end_turn"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
 		assert.True(t, agent.OutputRetained(err))
 		assert.Empty(t, sink.Messages(), "the native end must wait for text selection")
 		return text

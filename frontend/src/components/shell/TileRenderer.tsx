@@ -10,8 +10,10 @@ import type { TileActions, TilePopAction } from './TileActionsMenu'
 import type { useAgentOperations } from './useAgentOperations'
 import type { useTerminalOperations } from './useTerminalOperations'
 import type { AgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
-import type { AgentLifecycleProps, ChatRailProps } from '~/components/chat/ChatView'
+import type { AgentLifecycleProps, ChatTimelineProps } from '~/components/chat/ChatView'
 import type { MarkdownLocalLinkContextValue } from '~/components/chat/markdownLocalLinks'
+import type { StepTarget } from '~/components/chat/timeline/chatNavigator'
+import type { LabelRequest, LandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import type { BranchMenuActions, BranchRefActions } from '~/components/workspace/branchActions'
 import type { AgentInputProcessRecovery, AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { DialogState } from '~/hooks/createDialogState'
@@ -37,7 +39,7 @@ import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import type { WorkerOnlineStore } from '~/stores/workerOnline.store'
-import { createEffect, createMemo, createSignal, For, mapArray, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, mapArray, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
 import { workerAgent } from '~/api/workerRpc'
 import { AgentEditorPanel } from '~/components/chat/AgentEditorPanel'
@@ -45,12 +47,12 @@ import { queueHeadAction } from '~/components/chat/agentInputQueuePolicy'
 import { AgentInputRecoveryDialog } from '~/components/chat/AgentInputRecoveryDialog'
 import { AgentStartupPromptDialog } from '~/components/chat/AgentStartupPromptDialog'
 import { ChatImageViewer } from '~/components/chat/ChatImageViewer'
-import { getCachedMarkPreview, warmMarkPreview } from '~/components/chat/chatMarkPreview'
 import { ChatView } from '~/components/chat/ChatView'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
 import { createMessageContextResolver } from '~/components/chat/messageContextResolver'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { readWorkerImage, readWorkerImageSize } from '~/components/chat/readWorkerImage'
+import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { showWarnToast } from '~/components/common/Toast'
@@ -234,9 +236,16 @@ interface TileRendererOpts {
   }
   /** Activate a local Markdown link or standalone local image clicked inside a tab pane. */
   onActivateLocalLink?: (rawHref: string, source: LocalLinkActivationSource) => void
+  /**
+   * Shared landmark-label cache instantiated by the shell alongside `chatStore`
+   * so store invalidations and rail/outline reads observe the same cache.
+   * Defaults to an isolated per-renderer cache when omitted in standalone tests.
+   */
+  landmarkLabels?: LandmarkLabelCache
 }
 
 export function createTileRenderer(opts: TileRendererOpts) {
+  const landmarkLabels = opts.landmarkLabels ?? createLandmarkLabelCache()
   const {
     view,
     metadata,
@@ -309,7 +318,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
   const onDetachTab = opts.floatingWindow?.onDetachTab
   const onAttachTab = opts.floatingWindow?.onAttachTab
 
-  const chatHandlers = new Map<string, { pageScroll: (direction: -1 | 1) => void }>()
+  const chatHandlers = new Map<string, {
+    pageScroll: (direction: -1 | 1) => void
+    step: (target: StepTarget, direction: -1 | 1) => void
+    toggleOutline: () => void
+    navigateBack: () => void
+    noteReaderInput: () => void
+  }>()
   // One walk per tick for the whole renderer, not two per file pane.
   // `getMruAgentContext` sorts the workspace's tabs on every call, and the file
   // pane reads it through Solid prop GETTERS -- `rootPath` and `homeDir` are two
@@ -716,7 +731,19 @@ export function createTileRenderer(opts: TileRendererOpts) {
       fetchMessage: async (seq, signal) => {
         if (!workerId)
           throw new Error('The worker is unavailable')
-        return (await workerAgent.getAgentMessage(workerId, { agentId, seq }, { signal })).message
+        const response = await workerAgent.getAgentMessages(
+          workerId,
+          {
+            agentId,
+            lookups: [
+              { seq, precedingRows: 0 },
+            ],
+          },
+          { signal },
+        )
+        if (response.servedLookups === 0)
+          throw new Error('The message is too large to fetch')
+        return response.messages.find(msg => msg.seq === seq)
       },
       fetchFileImage: (path, signal) => readWorkerImage(workerId, path, view.getAgentTab(agentId)?.workingDir, signal),
       fetchFileImageSize: (path, signal) => readWorkerImageSize(workerId, path, view.getAgentTab(agentId)?.workingDir, signal),
@@ -1005,29 +1032,47 @@ export function createTileRenderer(opts: TileRendererOpts) {
         <For each={tileAgentTabIds()}>
           {(agentId) => {
             const agent = createMemo(() => view.getAgentTab(agentId))
+            const requireWorkerId = (): string => {
+              const wid = agent()?.workerId ?? ''
+              if (!wid)
+                throw new Error('The worker is unavailable')
+              return wid
+            }
             const messages = () => messageContext(agent()?.workerId ?? '', agentId)
-            // The rail reads this object several times per frame. Compute its sequence range once per change.
-            // Stable preview handlers avoid new closures on each read.
-            const railPreviewFor = (seq: bigint) => {
+            const timelineLabelFor = (seq: bigint) =>
+              landmarkLabels.get(agentId, seq, chatStore.getLoadedMessageRevision(agentId, seq))
+            let pendingLabelRequests: LabelRequest[] = []
+            const runWarmLabels = (requests: readonly LabelRequest[]): Promise<void> => {
               const resolver = messages()
-              return getCachedMarkPreview(agentId, seq, resolver?.peek(seq)?.revision)
+              const workerId = agent()?.workerId ?? ''
+              if (resolver === undefined || !workerId) {
+                pendingLabelRequests = [
+                  ...pendingLabelRequests,
+                  ...requests,
+                ]
+                return Promise.resolve()
+              }
+              return landmarkLabels.warm(agentId, requests, {
+                peek: seq => resolver.peek(seq),
+                loadedEndingAt: (seq, count) => chatStore.getLoadedMessagesEndingAt(agentId, seq, count),
+                fetchMessages: async (lookups) => {
+                  const resp = await workerAgent.getAgentMessages(requireWorkerId(), { agentId, lookups })
+                  return { messages: resp.messages, servedLookups: resp.servedLookups }
+                },
+              })
             }
-            let pendingPreviewSeq: bigint | undefined
-            const warmPendingPreview = () => {
+            const flushPendingLabels = () => {
               const resolver = messages()
-              const seq = pendingPreviewSeq
-              if (resolver === undefined || seq === undefined)
+              const workerId = agent()?.workerId ?? ''
+              if (resolver === undefined || !workerId || pendingLabelRequests.length === 0)
                 return
-              pendingPreviewSeq = undefined
-              void warmMarkPreview(agentId, seq, resolver)
+              const batch = pendingLabelRequests
+              pendingLabelRequests = []
+              untrack(() => {
+                void runWarmLabels(batch)
+              })
             }
-            const railWarmPreview = (seq: bigint) => {
-              pendingPreviewSeq = seq
-              warmPendingPreview()
-            }
-            // A dot can open before the agent tab receives its worker id. Keep that
-            // warm request and retry it when the message resolver becomes available.
-            createEffect(warmPendingPreview)
+            createEffect(flushPendingLabels)
             // One evaluation per change, and one stable array identity.
             //
             // `agentLifecycle` below is a plain object literal, so Solid treats
@@ -1141,10 +1186,31 @@ export function createTileRenderer(opts: TileRendererOpts) {
               },
             }
 
-            const railProps = createMemo<ChatRailProps>(() => ({
-              ...chatStore.getRailData(agentId),
-              previewFor: railPreviewFor,
-              warmPreview: railWarmPreview,
+            const readPositionGet = async () => {
+              const resp = await workerAgent.getAgentReadPosition(requireWorkerId(), { agentId })
+              const parsed = resp.readAt
+                ? Date.parse(resp.readAt)
+                : Number.NaN
+              return {
+                seq: resp.seq,
+                readAtMs: Number.isFinite(parsed)
+                  ? parsed
+                  : undefined,
+              }
+            }
+            const readPositionAdvance = async (seq: bigint) => {
+              await workerAgent.advanceAgentReadPosition(requireWorkerId(), { agentId, seq })
+            }
+            const timelineReadPosition = createMemo(() => ({
+              get: readPositionGet,
+              advance: readPositionAdvance,
+              enabled: !isActiveWorkspaceArchived(),
+            }))
+            const timelineProps = createMemo<ChatTimelineProps>(() => ({
+              ...chatStore.getTimelineData(agentId),
+              labelFor: timelineLabelFor,
+              warmLabels: runWarmLabels,
+              readPosition: timelineReadPosition(),
             }))
             // Quoting a message from THIS transcript. Both the toolbar's Quote
             // action and the selection popover land here, so they cannot diverge.
@@ -1223,7 +1289,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         onJumpToSeq: (seq, signal) => chatStore.jumpToMessagesAroundSeq(agent()?.workerId ?? '', agentId, seq, signal),
                       }}
                       landingRefillPages={chatStore.landingRefillPages.get(agentId)}
-                      rail={railProps()}
+                      timeline={timelineProps()}
                       {...optionalProp('savedViewportScroll', chatStore.viewportScroll.get(agentId))}
                       onClearSavedViewportScroll={() => chatStore.viewportScroll.clear(agentId)}
                       // Unmount save (tile split/merge, workspace switch): keep the
@@ -1239,7 +1305,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
                         releaseViewportReader = chatStore.registerViewportReader(agentId, api.readHistoryIntent)
                         agentScrollStates.set(agentId, api.getScrollState)
                         agentScrollToBottoms.set(agentId, api.forceScrollToBottom)
-                        chatHandlers.set(agentId, { pageScroll: api.pageScroll })
+                        chatHandlers.set(agentId, {
+                          pageScroll: api.pageScroll,
+                          step: api.step,
+                          toggleOutline: api.toggleOutline,
+                          navigateBack: api.navigateBack,
+                          noteReaderInput: api.noteReaderInput,
+                        })
                         if (agentTab()?.id === agentId) {
                           getScrollStateRef.set(api.getScrollState)
                           forceScrollToBottomRef.set(api.forceScrollToBottom)
@@ -1569,6 +1641,12 @@ export function createTileRenderer(opts: TileRendererOpts) {
           : {}),
       }
     }
+    const withReaderInput = <Args extends unknown[], Result>(
+      handler: (...args: Args) => Result,
+    ): ((...args: Args) => Result) => (...args: Args) => {
+      chatHandlers.get(agentId())?.noteReaderInput()
+      return handler(...args)
+    }
     return (
       <MarkdownLocalLinkProvider value={editorLocalLinkContext}>
         <AgentEditorPanel
@@ -1580,27 +1658,27 @@ export function createTileRenderer(opts: TileRendererOpts) {
           queueClientId={opts.clientId()}
           tabTitle={agentTabTitle}
           repoGitStore={repoGitStore}
-          onSendMessage={queueOps.sendMessage}
-          onRetryPendingSend={queueOps.retryPendingMessage}
+          onSendMessage={withReaderInput(queueOps.sendMessage)}
+          onRetryPendingSend={withReaderInput(queueOps.retryPendingMessage)}
           onBeginQueueEdit={queueOps.beginQueueEdit}
           onUpdateQueueItem={queueOps.updateQueueItem}
           onCancelQueueEdit={queueOps.cancelQueueEdit}
           onDeleteQueueItem={queueOps.deleteQueueItem}
           onMoveQueueItem={queueOps.moveQueueItem}
-          onRetryQueueItem={queueOps.retryQueueItem}
-          onSteerQueueItem={queueOps.steerQueueItem}
-          onPreemptQueueItem={queueOps.preemptQueueItem}
+          onRetryQueueItem={withReaderInput(queueOps.retryQueueItem)}
+          onSteerQueueItem={withReaderInput(queueOps.steerQueueItem)}
+          onPreemptQueueItem={withReaderInput(queueOps.preemptQueueItem)}
           onSetQueuePaused={queueOps.setQueuePaused}
           onRecoverInputProcess={recovery => requestInputRecovery(agentId(), recovery)}
           addFilesRef={(fn) => { addFilesRef.set(fn) }}
           addDropDataTransferRef={(fn) => { addDropDataTransferRef.set(fn) }}
           triggerSendRef={(fn) => { triggerSendRef.set(fn) }}
           focusRef={(fn) => { focusEditorRef.set(fn) }}
-          onControlAnswer={agentOps.handleControlAnswer}
+          onControlAnswer={withReaderInput(agentOps.handleControlAnswer)}
           onQuestionsOpenChange={open => controlStore.setQuestionsOpen(agentId(), open)}
           onSettingChange={change => agentOps.handleAgentSettingChange(agentId(), change)}
           onInterrupt={() => agentOps.handleInterrupt(agentId())}
-          onRetryTurn={(turnId, model) => agentOps.handleRetryTurn(agentId(), turnId, model)}
+          onRetryTurn={withReaderInput((turnId: string, model: string) => agentOps.handleRetryTurn(agentId(), turnId, model))}
           onDismissPromptSuggestion={() => chatStore.clearPromptSuggestion(agentId())}
           canInterrupt={agentTabSupportsInterrupt(focusedAgentTab())}
           settingsLoading={settingsLoading.loading()}
@@ -1676,11 +1754,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
     // steerable QUESTION_ANSWER) can run first, open the approval dialog
     // directly with no Worker round trip.
     if (!offered && snapshot.processRecovery) {
+      chatHandlers.get(agentId)?.noteReaderInput()
       requestInputRecovery(agentId, snapshot.processRecovery)
       return
     }
     if (!offered && snapshot.pauseReason === AgentInputQueuePauseReason.UNSPECIFIED)
       return
+    chatHandlers.get(agentId)?.noteReaderInput()
     state.setAdvanceInFlight(true)
     try {
       const updated = await queueOps.advanceInputQueue(agentId)
@@ -1695,6 +1775,13 @@ export function createTileRenderer(opts: TileRendererOpts) {
     finally {
       state.setAdvanceInFlight(false)
     }
+  }
+
+  const focusedChatHandler = () => {
+    const tab = resolveFocusedTab()
+    return tab?.type === TabType.AGENT
+      ? chatHandlers.get(tab.id)
+      : undefined
   }
 
   return {
@@ -1723,9 +1810,16 @@ export function createTileRenderer(opts: TileRendererOpts) {
     scrollFocusedTabPage(direction: -1 | 1) {
       if (pageScrollFocusedTerminal(direction))
         return
-      const tab = resolveFocusedTab()
-      if (tab?.type === TabType.AGENT)
-        chatHandlers.get(tab.id)?.pageScroll(direction)
+      focusedChatHandler()?.pageScroll(direction)
+    },
+    stepFocusedChat(target: StepTarget, direction: -1 | 1) {
+      focusedChatHandler()?.step(target, direction)
+    },
+    toggleFocusedChatOutline() {
+      focusedChatHandler()?.toggleOutline()
+    },
+    backFocusedChat() {
+      focusedChatHandler()?.navigateBack()
     },
     FocusedAgentEditorPanel,
     // Reinserting a native modal removes it from the browser's top layer.

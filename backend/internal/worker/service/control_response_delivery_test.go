@@ -141,7 +141,7 @@ func TestLeapMuxPlanApprovalKeepsTheRequestWhenRecordingFails(t *testing.T) {
 	})
 	row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
 	require.NoError(t, err)
-	_, err = svc.DB.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_control_answer BEFORE INSERT ON messages WHEN NEW.mark_type=%d BEGIN SELECT RAISE(ABORT, 'answer storage failed'); END`, leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE))
+	_, err = svc.DB.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_control_answer BEFORE INSERT ON messages WHEN NEW.landmark_kind=%d BEGIN SELECT RAISE(ABORT, 'answer storage failed'); END`, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE))
 	require.NoError(t, err)
 	svc.sendControlResponseFn = func(string, agent.RawInput) error {
 		t.Fatal("LeapMux plan approval must not send a native control response")
@@ -191,7 +191,7 @@ func TestControlResponseRecoversRecordingWithoutRepeatingDelivery(t *testing.T) 
 			})
 			row, err := svc.Queries.GetAgentByID(t.Context(), "agent-1")
 			require.NoError(t, err)
-			_, err = svc.DB.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_control_answer BEFORE INSERT ON messages WHEN NEW.mark_type=%d BEGIN SELECT RAISE(ABORT, 'answer storage failed'); END`, leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE))
+			_, err = svc.DB.ExecContext(t.Context(), fmt.Sprintf(`CREATE TRIGGER fail_control_answer BEFORE INSERT ON messages WHEN NEW.landmark_kind=%d BEGIN SELECT RAISE(ABORT, 'answer storage failed'); END`, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE))
 			require.NoError(t, err)
 			sends := 0
 			send := func(string, agent.RawInput) error { sends++; return nil }

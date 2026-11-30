@@ -1,8 +1,9 @@
 import type { Locator } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { RAIL, RAIL_FILLER_MESSAGE, seedOverflowingConversation, THUMB } from './helpers/chatScrollRail'
-import { COARSE_POINTER_METRICS } from './helpers/touch'
+import { STEP_BUTTONS } from './helpers/chatOutline'
+import { LENS, RAIL, RAIL_FILLER_MESSAGE, seedOverflowingConversation, THUMB } from './helpers/chatScrollRail'
+import { COARSE_POINTER_METRICS, touchSwipe } from './helpers/touch'
 import { CHAT_SCROLL_CONTAINER, chatScrollContainer, chatScrollTop, readAttached, sendMessage, visibleOnly, waitForAgentIdle } from './helpers/ui'
 
 /**
@@ -180,11 +181,25 @@ test.describe('chat scroll rail auto-hide', () => {
 
     // Well past the idle window the cursor has not moved, and the rail is still there.
     await expect.poll(() => railFade(rail), 'the fade-in ends').toEqual(LIT_AND_SETTLED)
+    await expect(visibleOnly(page.locator(LENS))).toBeVisible()
     await page.clock.runFor(PAST_RAIL_IDLE_MS)
     expect(await railFade(rail), 'the idle window passed, and the rail under the cursor did not fade').toEqual(LIT_AND_SETTLED)
 
-    // Leaving hands it back to the window, which fades it.
-    await page.mouse.move(railBox!.x - 200, railBox!.y + railBox!.height / 2, { steps: 5 })
+    // Pause the fake clock so stepping explicitly into the 8 px gutter exercises the 180 ms hover bridge deterministically.
+    await page.clock.pauseAt(await page.evaluate(() => Date.now() + 100))
+    await page.mouse.move(railBox!.x - 4, railBox!.y + railBox!.height / 2)
+    await page.clock.runFor(90)
+    await expect(visibleOnly(page.locator(LENS))).toBeVisible()
+
+    // Moving onto the hover lens before the bridge closes cancels the timer and keeps the rail lit past the idle window.
+    await page.mouse.move(railBox!.x - 100, railBox!.y + railBox!.height / 2)
+    await page.clock.runFor(PAST_RAIL_IDLE_MS)
+    await expect(visibleOnly(page.locator(LENS))).toBeVisible()
+    expect(await railFade(rail), 'the idle window passed, and the rail stayed lit while hovering the lens').toEqual(LIT_AND_SETTLED)
+
+    // Moving clearly past the lens hands it back to the window, which fades it.
+    await page.mouse.move(railBox!.x - 360, railBox!.y + railBox!.height / 2)
+    await page.clock.resume()
     await expect(rail).toHaveCSS('opacity', '0')
   })
 
@@ -308,9 +323,8 @@ test.describe('chat scroll rail auto-hide', () => {
       shadow: 'none',
     })
 
-    // The hover target is worth having: the whole gutter, not the thin strip the
-    // thumb draws. This is what made the rail hard to hover before.
-    expect(railBox!.width).toBeGreaterThan(thumbBox!.width * 1.5)
+    // The thumb outline spans the full width of the rail column.
+    expect(Math.abs(thumbBox!.width - railBox!.width)).toBeLessThanOrEqual(1)
 
     // A row's FLOATING actions sit clear of that column. Here the column IS the gutter,
     // so there is nothing to clear and they sit flush at the content edge.
@@ -408,6 +422,25 @@ test.describe('chat scroll rail auto-hide', () => {
       // click and a thumb drag can land nowhere else, so the gutter alone would leave
       // them unhittable -- this is the one place the coarse floor is observable.
       await expect(rail).toHaveCSS('width', '24px')
+    })
+
+    test('fades the step buttons with the rail on a coarse pointer', async ({ page, authenticatedWorkspace, modelScript }) => {
+      await seedOverflowingConversation(page, modelScript, 2)
+
+      const stepButtons = visibleOnly(page.locator(STEP_BUTTONS))
+      await expect(stepButtons).toHaveCSS('opacity', '0')
+
+      const scroller = chatScrollContainer(page)
+      const box = await scroller.boundingBox()
+      expect(box).not.toBeNull()
+      const swipeX = box!.x + box!.width / 3
+      await touchSwipe(page, {
+        from: { x: swipeX, y: box!.y + box!.height * 0.7 },
+        to: { x: swipeX, y: box!.y + box!.height * 0.5 },
+      })
+
+      await expect(stepButtons).toHaveCSS('opacity', '1')
+      await expect(stepButtons).toHaveCSS('opacity', '0')
     })
   })
 })

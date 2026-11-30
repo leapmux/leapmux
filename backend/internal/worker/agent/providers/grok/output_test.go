@@ -269,7 +269,11 @@ func TestGrokReportsCompactionInTheTranscript(t *testing.T) {
 	words := []string{"auto_compact_completed", "auto_compact_completed", "auto_compact_failed", "auto_compact_failed"}
 	for i, row := range rows {
 		assert.Contains(t, string(row.Content), words[i])
-		assert.Equal(t, agent.CompactionBoundaryNotification(), grokProvider{}.Classify(row.Content))
+		want := agent.IncompleteCompactionBoundaryNotification()
+		if words[i] == "auto_compact_completed" {
+			want = agent.CompactionBoundaryNotification()
+		}
+		assert.Equal(t, want, grokProvider{}.Classify(row.Content))
 	}
 	values := sink.SessionInfoValues(contracts.SessionInfoKeyCompaction)
 	require.Len(t, values, 5)
@@ -396,4 +400,46 @@ func TestGrokConcurrentPromptsStayLeapMuxsOwn(t *testing.T) {
 	defer a.stateMu.Unlock()
 	assert.Equal(t, map[string]bool{last: true}, a.turns.own, "each replaced prompt is forgotten")
 	assert.Equal(t, last, a.turns.running)
+}
+
+func TestGrokCancelledAgentTurnEndIsInterrupted(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+	a.HandleOutput(queueChanged(t, grokTestSession, "agent-turn-1"))
+	require.True(t, a.AgentTurnActive())
+	a.HandleOutput(notification(t, grokTestSession, map[string]any{
+		"sessionUpdate": "turn_completed",
+		"prompt_id":     "agent-turn-1",
+		"stop_reason":   "cancelled",
+	}))
+	assert.False(t, a.AgentTurnActive())
+	var turnEnds []agenttest.Message
+	for _, msg := range sink.Messages() {
+		if msg.TurnEnd {
+			turnEnds = append(turnEnds, msg)
+		}
+	}
+	require.Len(t, turnEnds, 1)
+	assert.Equal(t, agent.MessageCompletionInterrupted, turnEnds[0].Completion)
+}
+
+func TestGrokFailedAgentTurnEndIsAnError(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+	a.HandleOutput(queueChanged(t, grokTestSession, "agent-turn-2"))
+	require.True(t, a.AgentTurnActive())
+	a.HandleOutput(notification(t, grokTestSession, map[string]any{
+		"sessionUpdate": "turn_completed",
+		"prompt_id":     "agent-turn-2",
+		"stop_reason":   "error",
+	}))
+	assert.False(t, a.AgentTurnActive())
+	var turnEnds []agenttest.Message
+	for _, msg := range sink.Messages() {
+		if msg.TurnEnd {
+			turnEnds = append(turnEnds, msg)
+		}
+	}
+	require.Len(t, turnEnds, 1)
+	assert.Equal(t, agent.MessageCompletionError, turnEnds[0].Completion)
 }

@@ -4,7 +4,7 @@ import type { ModelScript } from './helpers/modelScriptFixture'
 import { expect } from '@playwright/test'
 import { ROW_ALIGN_OFFSET_PX } from '~/components/chat/chatLayoutShift'
 import { test } from './fixtures'
-import { RAIL, RAIL_DOT } from './helpers/chatScrollRail'
+import { RAIL, RAIL_MARK } from './helpers/chatScrollRail'
 import {
   clearStoredRenders,
   clearStoredRowHeights,
@@ -120,7 +120,7 @@ const LOADING_FIRST_VIEW = 'Loading messages...'
 const ROW_SIZES = [
   { views: 3, paragraphs: 6 },
   { views: 5, paragraphs: 9 },
-  { views: 10, paragraphs: 15 },
+  { views: 10, paragraphs: 14 },
 ] as const
 
 /** A seeded chat whose tall row waits for its render. */
@@ -287,7 +287,7 @@ function expectRowsHeld(before: RowState[], after: RowState[], which: string): v
 async function promptSeqOfLateRow(page: Page, chat: LateChat): Promise<string> {
   let before: number[] = []
   await expect.poll(async () => {
-    const seqs = await page.locator(RAIL_DOT).evaluateAll(marks => marks.map(mark => Number((mark as HTMLElement).dataset.seq)))
+    const seqs = await page.locator(`${RAIL_MARK}[data-lane="reader"]`).evaluateAll(marks => marks.map(mark => Number((mark as HTMLElement).dataset.seq)))
     before = seqs.filter(seq => Number.isFinite(seq) && seq < Number(chat.lateSeq))
     return before.length
   }, { message: 'the rail has a mark for the prompt of the tall row' }).toBeGreaterThan(0)
@@ -356,7 +356,8 @@ test.describe('chat scroll stability while the content of a tall row arrives lat
   test('lands a seek on a row after the rows below it are measured', async ({ page, authenticatedWorkspace, modelScript }) => {
     const chat = await seedChatWithLateRow(page, modelScript, ROW_SIZES[0].paragraphs)
     const promptSeq = await promptSeqOfLateRow(page, chat)
-    const mark = page.locator(`${RAIL_DOT}[data-seq="${promptSeq}"]`)
+    const mark = page.locator(`${RAIL_MARK}[data-seq="${promptSeq}"]`)
+    await expect(mark).toHaveCount(1)
 
     // Hover first: the pointer on the strip keeps the rail lit for the click.
     await mark.hover()

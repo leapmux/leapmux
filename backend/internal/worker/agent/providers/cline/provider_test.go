@@ -29,8 +29,8 @@ func TestClineClassifyNotices(t *testing.T) {
 		want agent.NotificationClassification
 	}{
 		{"compaction start", notice(contracts.ClineNoticeKindAutoCompaction, contracts.ClineNoticePhaseStarted), agent.NotificationClassification{}},
-		{"compaction skip", notice(contracts.ClineNoticeKindManualCompaction, contracts.ClineNoticePhaseSkipped), agent.CompactionBoundaryNotification()},
-		{"compaction failure", notice(contracts.ClineNoticeKindAutoCompaction, contracts.ClineNoticePhaseFailed), agent.CompactionBoundaryNotification()},
+		{"compaction skip", notice(contracts.ClineNoticeKindManualCompaction, contracts.ClineNoticePhaseSkipped), agent.IncompleteCompactionBoundaryNotification()},
+		{"compaction failure", notice(contracts.ClineNoticeKindAutoCompaction, contracts.ClineNoticePhaseFailed), agent.IncompleteCompactionBoundaryNotification()},
 		{"compaction end", notice(contracts.ClineNoticeKindAutoCompaction, contracts.ClineNoticePhaseCompleted), agent.CompactionBoundaryNotification()},
 		{"overflow compaction end", notice(contracts.ClineNoticeKindOverflowRecoveryCompaction, contracts.ClineNoticePhaseCompleted), agent.CompactionBoundaryNotification()},
 		{"retry", notice(contracts.ClineNoticeKindProviderErrorRetry, contracts.ClineNoticePhaseStarted), agent.APIRetryNotification()},

@@ -49,10 +49,16 @@ func (codewhaleProvider) Classify(raw json.RawMessage) agent.NotificationClassif
 		return agent.NotificationClassification{}
 	}
 	if payload.Item.Kind == contracts.CodewhaleItemKindContextCompaction {
-		return agent.CompactionBoundaryNotification()
+		if env.Event == contracts.CodewhaleEventItemCompleted {
+			return agent.CompactionBoundaryNotification()
+		}
+		return agent.IncompleteCompactionBoundaryNotification()
 	}
 	if payload.Item.Kind == contracts.CodewhaleItemKindStatus {
 		return agent.ProviderScopedNotification("codewhale:status")
+	}
+	if payload.Item.Kind == contracts.CodewhaleItemKindError {
+		return agent.AgentErrorNotification()
 	}
 	return agent.NotificationClassification{}
 }

@@ -2,190 +2,309 @@ import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { ROW_ALIGN_OFFSET_PX } from '~/components/chat/chatLayoutShift'
 import { test } from './fixtures'
-import { PREVIEW, RAIL, RAIL_DOT, RAIL_FILLER_PREVIEW, seedOverflowingConversation, THUMB } from './helpers/chatScrollRail'
-import { selectedText } from './helpers/selection'
-import { chatScrollContainer, chatScrollTop, USER_BUBBLE_SELECTOR, waitForAgentStarted } from './helpers/ui'
+import { BACK_CHIP } from './helpers/chatOutline'
+import {
+  LENS,
+  LENS_CURRENT_ROW,
+  LENS_HINT,
+  LENS_ORIGIN_ROW,
+  LENS_ROW,
+  RAIL,
+  RAIL_CARET,
+  RAIL_FILLER_PREVIEW,
+  RAIL_MARK,
+  scrollToMiddleAwayFromMarks,
+  seedOverflowingConversation,
+  THUMB,
+} from './helpers/chatScrollRail'
+import { chatScrollContainer, chatScrollTop, USER_BUBBLE_SELECTOR, userBubbles, visibleOnly } from './helpers/ui'
 
 /**
- * Smoke test for the seq-space chat scroll rail. The geometry math, the marks store,
- * the seek/jump wiring, and the paginator's fetch-around-seq are exhaustively unit
- * tested (chatScrollRailGeometry.test.ts, chatMessageMarks.test.ts, chat.store.test.ts,
- * chatHistoryPaginator.test.ts, useChatScroll.seek.test.ts, ChatScrollRail.test.tsx).
- * This covers the bits that need a real browser: the native scrollbar being hidden, a
- * teal dot rendering for each of the user's own messages, and clicking a dot jumping to
- * that message.
+ * Scroll-rail E2E tests covering native scrollbar replacement, two-lane marks, hover lens,
+ * release-to-jump track scrub, return-to-thumb Stay-here cancel, and lens clamping inside the rail.
  */
 
-/**
- * How far the page clock runs while the pointer rests on the preview card, before the check that
- * the card is still there. Comfortably longer than POINTER_CLOSE_DELAY_MS, so a card that ignored
- * the pointer has closed by then.
- *
- * The test runs the page's fake clock instead of waiting: `clock.runFor` fires every timer that
- * falls due inside the run, the close timer included, before it returns. So the check cannot run
- * before the close timer, which a wall-clock wait cannot promise under load.
- */
-const POPOVER_LINGER_MS = 1000
+async function lightRailWithWheel(page: Page): Promise<void> {
+  const scroller = chatScrollContainer(page)
+  await scroller.hover()
+  await page.mouse.wheel(0, -120)
+  await page.mouse.wheel(0, 120)
+  await expect(visibleOnly(page.locator(RAIL))).toHaveCSS('opacity', '1')
+}
 
-/**
- * The virtual row wrapper (carries data-seq) for the Nth user message bubble.
- * Scoped to the scroll container, which excludes the hidden premeasure copies (they mount outside it) and the dots of
- * the rail (which reuse data-seq).
- */
-function userRow(page: Page, nth: number) {
-  return chatScrollContainer(page)
-    .locator('[data-seq]')
-    .filter({
-      has: page.locator(USER_BUBBLE_SELECTOR),
-    })
-    .nth(nth)
+async function firstReaderMarkCenter(page: Page): Promise<{ x: number, y: number }> {
+  const firstReaderMark = visibleOnly(page.locator(`${RAIL_MARK}[data-lane="reader"]`)).first()
+  const markBox = await firstReaderMark.boundingBox()
+  expect(markBox).not.toBeNull()
+  return {
+    x: markBox!.x + markBox!.width / 2,
+    y: markBox!.y + markBox!.height / 2,
+  }
+}
+
+async function expectWheelStepAdvances(page: Page, notches: number): Promise<{
+  seqAfter: string
+  caretBoxAfter: { x: number, y: number, width: number, height: number }
+}> {
+  const scrollBefore = await chatScrollTop(page)
+  const caretBoxBefore = await visibleOnly(page.locator(RAIL_CARET)).boundingBox()
+  expect(caretBoxBefore).not.toBeNull()
+  let currentSeq = await visibleOnly(page.locator(LENS_CURRENT_ROW)).getAttribute('data-seq')
+  expect(currentSeq).not.toBeNull()
+
+  for (let i = 0; i < notches; i++) {
+    const prevSeq = currentSeq!
+    await page.mouse.wheel(0, 120)
+    await expect.poll(async () => {
+      const seq = await visibleOnly(page.locator(LENS_CURRENT_ROW)).getAttribute('data-seq')
+      return seq !== null && BigInt(seq) > BigInt(prevSeq)
+    }).toBe(true)
+    currentSeq = await visibleOnly(page.locator(LENS_CURRENT_ROW)).getAttribute('data-seq')
+    expect(currentSeq).not.toBeNull()
+  }
+
+  const caretBoxAfter = await visibleOnly(page.locator(RAIL_CARET)).boundingBox()
+  expect(caretBoxAfter).not.toBeNull()
+  expect(caretBoxAfter!.y).toBeGreaterThan(caretBoxBefore!.y)
+  expect(await chatScrollTop(page)).toBe(scrollBefore)
+  return {
+    seqAfter: currentSeq!,
+    caretBoxAfter: caretBoxAfter!,
+  }
 }
 
 test.describe('chat scroll rail', () => {
-  test('hides the native scrollbar, dots each user message, and jumps on a dot click', async ({ page, authenticatedWorkspace, modelScript }) => {
-    // A short viewport so a couple of tall user bubbles overflow and the rail appears.
+  test('hides the native scrollbar and shows the rail', async ({ page, authenticatedWorkspace, modelScript }) => {
     await page.setViewportSize({ width: 720, height: 380 })
-    // The fake clock flows with real time until a step below runs it ahead. The reload starts the
-    // app under it, so every timer and every `performance.now()` of the app reads the one clock.
-    // This spec is in ISOLATED_CONTEXT_SPECS, because no API removes the clock from its context.
-    await page.clock.install()
-    await page.reload()
+    await seedOverflowingConversation(page, modelScript, 1)
 
-    await waitForAgentStarted(page)
-
-    // The native scrollbar is hidden on the chat container -- the rail replaces it. This
-    // holds regardless of conversation length, so assert it up front.
     const scroller = chatScrollContainer(page)
-    await expect(scroller).toBeVisible()
-    // Polled: the rail decides whether it owns scrolling from a MEASURED
-    // viewport height, so right after setViewportSize the native bar is still
-    // 'thin' until the resize observation lands.
     await expect.poll(() => scroller.evaluate(el => getComputedStyle(el).scrollbarWidth)).toBe('none')
+    await expect(visibleOnly(page.locator(RAIL))).toBeVisible()
+    await expect(visibleOnly(page.locator(THUMB))).toBeVisible()
+  })
 
-    // Send three tall messages. Each user message lands (its server echo carries a real seq),
-    // and they overflow the short viewport, so the rail shows. The third one keeps the second
-    // far enough above the bottom that its landing below is no clamp of the scroll range.
-    await seedOverflowingConversation(page, modelScript, 3)
+  test('draws one reader mark for each message and one attention mark for each finished turn', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 2)
+    await lightRailWithWheel(page)
 
-    // The rail shows with a thumb.
-    const rail = page.locator(RAIL)
-    const thumb = page.locator(THUMB)
-    await expect(thumb).toBeVisible()
+    const readerMarks = visibleOnly(page.locator(`${RAIL_MARK}[data-lane="reader"][data-role="prompt"]`))
+    const attentionMarks = visibleOnly(page.locator(`${RAIL_MARK}[data-lane="attention"][data-role="turn-waiting"]`))
+    await expect(readerMarks).toHaveCount(2)
+    await expect(attentionMarks).toHaveCount(2)
+  })
 
-    // Each user message has a teal jump dot at its seq (there may be additional dots for
-    // any control responses, so assert per-user-message rather than an exact total).
-    const firstUserSeq = await userRow(page, 0).getAttribute('data-seq')
-    const secondUserSeq = await userRow(page, 1).getAttribute('data-seq')
-    expect(firstUserSeq).not.toBeNull()
-    expect(secondUserSeq).not.toBeNull()
-    const dot = (seq: string | null) => page.locator(`${RAIL_DOT}[data-seq="${seq}"]`)
-    await expect(dot(firstUserSeq)).toHaveCount(1)
-    await expect(dot(secondUserSeq)).toHaveCount(1)
+  test('shows the lens for a hovered mark and leaves the view in place', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 2)
+    await lightRailWithWheel(page)
 
-    // Hovering a dot previews that message's content in a popover (shown immediately). The
-    // message text begins with a fixed phrase, so the preview (extracted + truncated on the
-    // client) must contain it.
-    await dot(firstUserSeq).hover()
-    const preview = page.locator(PREVIEW)
-    await expect(preview).toContainText(RAIL_FILLER_PREVIEW)
+    const scrollBefore = await chatScrollTop(page)
+    const thumbBefore = await visibleOnly(page.locator(THUMB)).boundingBox()
+    expect(thumbBefore).not.toBeNull()
 
-    // The card is a place the reader can GO: the pointer leaves the dot, crosses the gutter, and
-    // lands on the card, which then stays for as long as the pointer rests on it. Only a real
-    // browser covers this -- it needs the card's pointer-events (a media query jsdom never
-    // evaluates) and a hit-test that reaches it. See POINTER_CLOSE_DELAY_MS.
-    const previewBox = await preview.boundingBox()
-    expect(previewBox).not.toBeNull()
-    await page.mouse.move(previewBox!.x + previewBox!.width / 2, previewBox!.y + previewBox!.height / 2)
-    await page.clock.runFor(POPOVER_LINGER_MS)
-    await expect(preview).toBeVisible()
-    // And its text is selectable, although the rail around it sets user-select: none so a thumb
-    // drag never selects anything.
-    await expect(preview).toHaveCSS('user-select', 'text')
+    const mark = await firstReaderMarkCenter(page)
+    await page.mouse.move(mark.x, mark.y)
+    const lens = visibleOnly(page.locator(LENS))
+    await expect(lens).toBeVisible()
+    await expect(visibleOnly(page.locator(LENS_CURRENT_ROW))).toContainText(RAIL_FILLER_PREVIEW)
 
-    // A real drag-select inside the card, ending OUTSIDE it -- what selecting to the end of a line
-    // does, because the card's right edge is only a gutter away from the rail. The card must
-    // outlive that release, and the selection must survive with it. Only a real browser has a
-    // selection engine, so nothing but this run covers it. The drag starts inside the first line
-    // of text (past the card's own inset) and ends just past the right edge, which is still on
-    // screen -- a release beyond the viewport would extend no selection at all.
-    await page.mouse.move(previewBox!.x + 12, previewBox!.y + 14)
+    expect(await chatScrollTop(page)).toBe(scrollBefore)
+    const thumbAfter = await visibleOnly(page.locator(THUMB)).boundingBox()
+    expect(thumbAfter).toEqual(thumbBefore)
+  })
+
+  test('jumps when the button comes up', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 3, ['Alpha', 'Bravo', 'Charlie'])
+    await lightRailWithWheel(page)
+
+    const scrollBefore = await chatScrollTop(page)
+    expect(scrollBefore).toBeGreaterThan(0)
+
+    const mark = await firstReaderMarkCenter(page)
+    await page.mouse.move(mark.x, mark.y)
+    await expect(visibleOnly(page.locator(RAIL))).toHaveCSS('opacity', '1')
     await page.mouse.down()
-    await page.mouse.move(previewBox!.x + previewBox!.width + 4, previewBox!.y + 14, { steps: 10 })
+
+    // While down: view has not jumped.
+    await expect(visibleOnly(page.locator(LENS))).toBeVisible()
+    expect(await chatScrollTop(page)).toBe(scrollBefore)
+
     await page.mouse.up()
-    const selected = await selectedText(page)
-    expect(selected.length, 'the drag must leave a selection the reader can copy').toBeGreaterThan(0)
-    await page.clock.runFor(POPOVER_LINGER_MS)
-    await expect(preview).toBeVisible()
+    await expect(userBubbles(page).filter({ hasText: 'Alpha' }).first()).toBeInViewport()
+    await expect.poll(() => chatScrollTop(page)).toBe(0)
+    await expect(visibleOnly(page.locator(BACK_CHIP))).toBeVisible()
 
-    // The reader's next click collapses that selection, and the card lets go with it.
-    await page.mouse.click(previewBox!.x - 200, previewBox!.y)
-    await expect(preview).toHaveCount(0)
+    // Jumping to the second reader mark lands ROW_ALIGN_OFFSET_PX below the scroll container top.
+    await lightRailWithWheel(page)
+    const secondReaderMark = visibleOnly(page.locator(`${RAIL_MARK}[data-lane="reader"]`)).nth(1)
+    const secondMarkBox = await secondReaderMark.boundingBox()
+    expect(secondMarkBox).not.toBeNull()
+    await page.mouse.move(secondMarkBox!.x + secondMarkBox!.width / 2, secondMarkBox!.y + secondMarkBox!.height / 2)
+    await page.mouse.down()
+    await page.mouse.up()
+    const scroller = chatScrollContainer(page)
+    const bravoRow = scroller
+      .locator('[data-seq]')
+      .filter({
+        has: page.locator(USER_BUBBLE_SELECTOR, { hasText: 'Bravo' }),
+      })
+      .first()
+    await expect(bravoRow).toBeInViewport()
+    await expect.poll(async () => {
+      const scrollerBox = await scroller.boundingBox()
+      const bravoBox = await bravoRow.boundingBox()
+      if (scrollerBox === null || bravoBox === null)
+        return Number.POSITIVE_INFINITY
+      return Math.abs((bravoBox.y - scrollerBox.y) - ROW_ALIGN_OFFSET_PX)
+    }).toBeLessThanOrEqual(2)
+  })
 
-    // Moving away closes it (after the same delay), so it is a card the reader visits, not a panel.
-    await dot(firstUserSeq).hover()
-    await expect(preview).toBeVisible()
-    await page.mouse.move(previewBox!.x - 200, previewBox!.y)
-    await expect(preview).toHaveCount(0)
+  test('stays when the pointer returns to the thumb', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 3, ['Alpha', 'Bravo', 'Charlie'])
+    await scrollToMiddleAwayFromMarks(page)
 
-    // The thumb is sized to the viewport's share of the conversation, not the whole rail.
-    const railBox = await rail.boundingBox()
-    const thumbBox = await thumb.boundingBox()
+    const scrollBefore = await chatScrollTop(page)
+    const thumbBox = await visibleOnly(page.locator(THUMB)).boundingBox()
+    const mark = await firstReaderMarkCenter(page)
+    expect(thumbBox).not.toBeNull()
+
+    await page.mouse.move(mark.x, mark.y)
+    await expect(visibleOnly(page.locator(RAIL))).toHaveCSS('opacity', '1')
+    await page.mouse.down()
+    await page.mouse.move(thumbBox!.x + thumbBox!.width / 2, thumbBox!.y + thumbBox!.height / 2, { steps: 6 })
+
+    const currentOrigin = visibleOnly(page.locator(`${LENS_ORIGIN_ROW}[data-current="true"]`))
+    await expect(currentOrigin).toBeVisible()
+    await expect(currentOrigin).toContainText('Stay here')
+
+    await page.mouse.up()
+    expect(await chatScrollTop(page)).toBeCloseTo(scrollBefore, 0)
+    await expect(visibleOnly(page.locator(BACK_CHIP))).toHaveCount(0)
+  })
+
+  test('keeps the thumb shorter than the rail', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 2)
+
+    const railBox = await visibleOnly(page.locator(RAIL)).boundingBox()
+    const thumbBox = await visibleOnly(page.locator(THUMB)).boundingBox()
     expect(railBox).not.toBeNull()
     expect(thumbBox).not.toBeNull()
     expect(thumbBox!.height).toBeLessThan(railBox!.height)
-
-    // Clicking the FIRST user message's dot jumps the view (scrolled to the tail) up to it. The
-    // first row is the top of the history, so the view lands at the top of the scroller, with
-    // the top padding of the list above the row, as a scrub to the top of the rail does.
-    await dot(firstUserSeq).click()
-    await expect(userRow(page, 0)).toBeInViewport()
-    await expect.poll(() => chatScrollTop(page), { message: 'the first row lands at the top of the scroller' }).toBe(0)
-
-    // Clicking the SECOND user message's dot places the top of its row ROW_ALIGN_OFFSET_PX
-    // (8px) below the top of the view. The top padding and the gap of the list lie above the
-    // rows in scroll coordinates, and a landing that ignored them would place the row that much
-    // lower. Hover first: the pointer on the strip keeps the rail lit for the click.
-    await dot(secondUserSeq).hover()
-    await expect(rail).toHaveCSS('opacity', '1')
-    await dot(secondUserSeq).click()
-    await expect(userRow(page, 1)).toBeInViewport()
-    await expect.poll(async () => {
-      const scrollerBox = await scroller.boundingBox()
-      const rowBox = await userRow(page, 1).boundingBox()
-      return scrollerBox === null || rowBox === null
-        ? Number.POSITIVE_INFINITY
-        : Math.abs(rowBox.y - scrollerBox.y - ROW_ALIGN_OFFSET_PX)
-    }, { message: 'the row lands 8px below the top of the view' }).toBeLessThanOrEqual(1)
   })
 
-  test('caps the dot preview card at the rail height on a short viewport', async ({ page, authenticatedWorkspace, modelScript }) => {
+  test('keeps the lens inside the rail', async ({ page, authenticatedWorkspace, modelScript }) => {
     await page.setViewportSize({ width: 1024, height: 400 })
-    await seedOverflowingConversation(page, modelScript)
-    const rail = page.locator(RAIL)
-    const preview = page.locator(PREVIEW)
-    const dot = page.locator(RAIL_DOT).first()
+    await seedOverflowingConversation(page, modelScript, 2)
+    await lightRailWithWheel(page)
 
-    // The natural height of the card, and the height of the rail at this viewport.
-    await dot.hover()
-    await expect(preview).toContainText(RAIL_FILLER_PREVIEW)
-    const naturalPx = await preview.evaluate(el => el.scrollHeight)
-    const railPx = (await rail.boundingBox())!.height
-    await page.mouse.move(0, 0)
-    await expect(preview).toHaveCount(0)
+    const railBox = await visibleOnly(page.locator(RAIL)).boundingBox()
+    const lastMark = visibleOnly(page.locator(RAIL_MARK)).last()
+    const markBox = await lastMark.boundingBox()
+    expect(railBox).not.toBeNull()
+    expect(markBox).not.toBeNull()
 
-    // The message list absorbs every pixel that the viewport loses: shrink the rail to about
-    // half the card, so the card is taller than the rail.
-    await page.setViewportSize({ width: 1024, height: 400 - (railPx - Math.floor(naturalPx / 2)) })
-    await expect.poll(async () => (await rail.boundingBox())?.height ?? Number.POSITIVE_INFINITY).toBeLessThan(naturalPx)
+    await page.mouse.move(markBox!.x + markBox!.width / 2, markBox!.y + markBox!.height / 2)
+    const lens = visibleOnly(page.locator(LENS))
+    await expect(lens).toBeVisible()
+    const lensBox = await lens.boundingBox()
+    expect(lensBox).not.toBeNull()
+    expect(lensBox!.y).toBeGreaterThanOrEqual(railBox!.y - 0.5)
+    expect(lensBox!.y + lensBox!.height).toBeLessThanOrEqual(railBox!.y + railBox!.height + 0.5)
 
-    // The card stays inside the rail and scrolls its own text, so the list wrapper, which hides
-    // its overflow, cuts off no line of it.
-    await dot.hover()
-    await expect(preview).toContainText(RAIL_FILLER_PREVIEW)
-    const railBox = (await rail.boundingBox())!
-    const card = (await preview.boundingBox())!
-    expect(card.y).toBeGreaterThanOrEqual(railBox.y - 0.5)
-    expect(card.y + card.height).toBeLessThanOrEqual(railBox.y + railBox.height + 0.5)
-    expect(await preview.evaluate(el => el.scrollHeight > el.clientHeight)).toBe(true)
+    // Shrink the viewport so the rail is shorter than LENS_MAX_HEIGHT_PX and confirm the lens clamps inside it.
+    await page.setViewportSize({ width: 1024, height: 220 })
+    await lightRailWithWheel(page)
+    const shortRailBox = await visibleOnly(page.locator(RAIL)).boundingBox()
+    const shortMarkBox = await visibleOnly(page.locator(RAIL_MARK)).last().boundingBox()
+    expect(shortRailBox).not.toBeNull()
+    expect(shortMarkBox).not.toBeNull()
+    await page.mouse.move(shortMarkBox!.x + shortMarkBox!.width / 2, shortMarkBox!.y + shortMarkBox!.height / 2)
+    await expect(lens).toBeVisible()
+    const shortLensBox = await lens.boundingBox()
+    expect(shortLensBox).not.toBeNull()
+    expect(shortLensBox!.height).toBeLessThanOrEqual(shortRailBox!.height + 0.5)
+    expect(shortLensBox!.y).toBeGreaterThanOrEqual(shortRailBox!.y - 0.5)
+    expect(shortLensBox!.y + shortLensBox!.height).toBeLessThanOrEqual(shortRailBox!.y + shortRailBox!.height + 0.5)
+  })
+
+  test('jumps directly when clicking a row inside the hover lens', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 3, ['Alpha', 'Bravo', 'Charlie'])
+    await lightRailWithWheel(page)
+
+    const mark = await firstReaderMarkCenter(page)
+    await page.mouse.move(mark.x, mark.y)
+    const lens = visibleOnly(page.locator(LENS))
+    await expect(lens).toBeVisible()
+
+    const bravoLensRow = lens.locator(LENS_ROW, { hasText: 'Bravo' }).first()
+    await expect(bravoLensRow).toBeVisible()
+    const rowBox = await bravoLensRow.boundingBox()
+    expect(rowBox).not.toBeNull()
+
+    // Move smoothly across the gutter onto the row, then click it.
+    await page.mouse.move(rowBox!.x + rowBox!.width / 2, rowBox!.y + rowBox!.height / 2, { steps: 4 })
+    await expect(lens).toBeVisible()
+    await page.mouse.click(rowBox!.x + rowBox!.width / 2, rowBox!.y + rowBox!.height / 2)
+
+    await expect(userBubbles(page).filter({ hasText: 'Bravo' }).first()).toBeInViewport()
+    await expect(visibleOnly(page.locator(BACK_CHIP))).toBeVisible()
+    await expect(lens).toHaveCount(0)
+  })
+
+  test('steps landmarks by wheel inside the hover lens while anchoring the card and jumps on click', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 3, ['Alpha', 'Bravo', 'Charlie'])
+    await lightRailWithWheel(page)
+
+    const railBox = await visibleOnly(page.locator(RAIL)).boundingBox()
+    expect(railBox).not.toBeNull()
+    const mark = await firstReaderMarkCenter(page)
+    await page.mouse.move(mark.x, mark.y)
+    const lens = visibleOnly(page.locator(LENS))
+    await expect(lens).toBeVisible()
+    await expect(visibleOnly(page.locator(LENS_CURRENT_ROW))).toContainText('Alpha')
+
+    const lensBoxBefore = await lens.boundingBox()
+    expect(lensBoxBefore).not.toBeNull()
+    await page.mouse.move(lensBoxBefore!.x + lensBoxBefore!.width / 2, lensBoxBefore!.y + lensBoxBefore!.height / 2, { steps: 4 })
+    await expect(lens).toBeVisible()
+
+    // Three discrete notches move the caret past the rail midpoint where an un-anchored card would shift downward.
+    const { seqAfter, caretBoxAfter } = await expectWheelStepAdvances(page, 3)
+    expect(caretBoxAfter.y).toBeGreaterThan(railBox!.y + railBox!.height / 2)
+
+    const lensBoxAfter = await lens.boundingBox()
+    expect(lensBoxAfter).not.toBeNull()
+    expect(Math.abs(lensBoxAfter!.y - lensBoxBefore!.y)).toBeLessThanOrEqual(1)
+
+    // Clicking the newly highlighted row jumps to it.
+    await visibleOnly(page.locator(LENS_CURRENT_ROW)).click()
+    await expect(lens).toHaveCount(0)
+    await expect(chatScrollContainer(page).locator(`[data-seq="${seqAfter}"]`).first()).toBeInViewport()
+  })
+
+  test('steps landmarks by wheel while holding a track press off-rail and commits on release', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 3, ['Alpha', 'Bravo', 'Charlie'])
+    await lightRailWithWheel(page)
+
+    const mark = await firstReaderMarkCenter(page)
+    await page.mouse.move(mark.x, mark.y)
+    await expect(visibleOnly(page.locator(RAIL))).toHaveCSS('opacity', '1')
+    await page.mouse.down()
+    await page.mouse.move(mark.x - 80, mark.y, { steps: 4 })
+    await expect(visibleOnly(page.locator(LENS_HINT))).toHaveText('Fine steps')
+
+    const { seqAfter } = await expectWheelStepAdvances(page, 1)
+
+    await page.mouse.up()
+    await expect(visibleOnly(page.locator(LENS))).toHaveCount(0)
+    await expect(chatScrollContainer(page).locator(`[data-seq="${seqAfter}"]`).first()).toBeInViewport()
   })
 })

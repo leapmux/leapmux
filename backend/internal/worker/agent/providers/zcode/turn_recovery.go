@@ -1136,21 +1136,7 @@ func (a *Agent) persistZCodeRecoveryEvidenceForOwner(owner *zcodeTurnState, comp
 		a.persistZCodeBackgroundTurnEnd(owner, evidence, completion)
 		return
 	}
-	sink, scope := a.zcodeReplySinkForTurn(owner)
-	content.InputTurnOutcome = a.zcodeReplyOutcome(owner, scope, completion)
-	var err error
-	if publish {
-		err = sink.PersistTurnEnd(content, agent.SpanInfo{})
-	} else {
-		err = sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{})
-	}
-	if !agent.OutputRetained(err) {
-		slog.Error("zcode persist recovery evidence", "agent_id", a.AgentID(), "turn_id", owner.id, "error", err)
-		if content.InputTurnOutcome != leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNSPECIFIED {
-			a.retireObservedInput(owner.nativeReceipt(), leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED)
-			a.retireZCodeTurnSteers(owner, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED)
-		}
-	}
+	a.persistZCodeTurnEndContent(owner, content, completion, publish, "zcode persist recovery evidence", "turn_id", owner.id)
 }
 
 // settleZCodeTurnFromRecovery settles a turn from the attributed boundary
@@ -1298,10 +1284,10 @@ func (a *Agent) expireZCodeNativeSettlement(ctx context.Context, owner *zcodeTur
 	settle.textCompletion, settle.callCompletion = agent.MessageCompletionError, agent.MessageCompletionError
 	nativeEnd := settle.persistEnd
 	settle.persistEnd = func(closed int, publish bool, completion agent.MessageCompletion) {
+		a.persistZCodeRecoveryError(owner, "ZCode ended this turn, but LeapMux could not restore all of its output.")
 		if nativeEnd != nil {
 			nativeEnd(closed, publish, completion)
 		}
-		a.persistZCodeRecoveryError(owner, "ZCode ended this turn, but LeapMux could not restore all of its output.")
 	}
 	return a.settleZCodeTurn(owner, settle), nil
 }

@@ -32,7 +32,7 @@ func testAgent(t *testing.T) (*Agent, *agenttest.Sink) {
 	ctx, cancel := context.WithCancel(t.Context())
 	ended := make(chan struct{})
 	close(ended)
-	sink := &agenttest.Sink{}
+	sink := &agenttest.Sink{Plugin: Registration().Plugin}
 	a := &Agent{
 		JSONRPCProcess: providerkit.JSONRPCProcess{Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{AgentID: "command-code-test", ProviderName: "Command Code", Ctx: ctx, Cancel: cancel, Stdin: &agenttest.Stdin{}, ProcessDone: ended})},
 		sink:           agent.NewProviderServices(sink), clock: quartz.NewReal(), sessionID: "native-session", model: "native-model", permissionMode: "default", children: make(map[string]*childState),
@@ -133,7 +133,7 @@ func commandCodeSteerAgent(t *testing.T, reply func(string, json.RawMessage) age
 		}
 	}
 	a := agentWithPeer(t, reply, afterReply...)
-	sink := &agenttest.Sink{}
+	sink := &agenttest.Sink{Plugin: Registration().Plugin}
 	a.sink = agent.NewModelProgressResetSink(agent.NewProviderServices(sink))
 	feedMethod(t, a, methodTurnStarted, map[string]any{"turnId": "turn_1"})
 	return a, sink
@@ -611,7 +611,7 @@ func TestCommandCodeSteerEdgeCases(t *testing.T) {
 		a := agentWithPeer(t, func(string, json.RawMessage) agenttest.RPCReply {
 			return agenttest.RPCReply{Result: json.RawMessage(`{"turnId":"turn_1","queued":1}`)}
 		})
-		sink := &agenttest.Sink{}
+		sink := &agenttest.Sink{Plugin: Registration().Plugin}
 		a.sink = agent.NewModelProgressResetSink(agent.NewProviderServices(sink))
 		// Open the turn without methodTurnStarted so replyOutputTurnID stays empty.
 		a.startTurn("turn_1")

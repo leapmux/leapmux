@@ -1,7 +1,8 @@
 import { describe, expect, it } from 'vitest'
 import { KIMI_DEFAULT_MODE, KIMI_EVENT, KIMI_MODE, KIMI_TOOL } from '~/generated/contracts/kimi-protocol'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { kimiConversationItemRecord, kimiConversationToolRecord, kimiConversationTurnRecord, kimiFrame } from '~/test-support/kimiFixtures'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { providerFor, resolveMessageForRendering } from '../registry'
 import { input } from '../testUtils'
 import './plugin'
@@ -40,7 +41,7 @@ describe('kimi plugin', () => {
     expect(plugin.transcript.spanRole(parsed(result))).toBe('result')
     expect(plugin.transcript.needsRequest?.(parsed(start))).toBe(false)
     expect(plugin.transcript.needsRequest?.(parsed(result))).toBe(true)
-    expect(plugin.transcript.extractDivider?.(kimiConversationTurnRecord({ status: 'ended', outcome: 'interrupted' }))).toStrictEqual({ label: 'Turn interrupted' })
+    expect(drawTurnEnd(plugin.transcript.extractDivider, kimiConversationTurnRecord({ status: 'ended', outcome: 'interrupted' }), MessageCompletion.INTERRUPTED)).toStrictEqual({ label: 'Turn interrupted' })
     expect(plugin.session?.compactionBoundaryFromMessage?.(parsed(kimiConversationItemRecord({
       type: 'system',
       kind: 'compaction',

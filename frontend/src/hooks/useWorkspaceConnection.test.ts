@@ -14,7 +14,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { watchEventsViaChannel, workerAgent } from '~/api/workerRpc'
 import { CATCH_UP_GAP_LIMIT } from '~/generated/contracts/chat-history'
 import { ControlEditorPurpose, ControlPayloadFault, ControlPromptSchema, PermissionPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { AgentActivityState, AgentChatMessageSchema, AgentControlRequestSchema, AgentGoalAction, AgentGoalSchema, AgentGoalStatus, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentStatusChangeSchema, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, ListAgentMessagesResponseSchema, ListMessageMarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, QueueHeadDispatch, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentActivityState, AgentChatMessageSchema, AgentControlRequestSchema, AgentGoalAction, AgentGoalSchema, AgentGoalStatus, AgentInputKind, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, AgentStatusChangeSchema, AgentTodoSnapshotSchema, BackgroundTaskItemSchema, BackgroundTaskKind, BackgroundTaskStatus, ContentCompression, ControlResponseState, ListAgentMessagesResponseSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, QueueHeadDispatch, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus, TerminalStatusChangeSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import {
@@ -3480,7 +3480,7 @@ describe('useWorkspaceConnection replay ownership', () => {
     vi.spyOn(Math, 'random').mockReturnValue(0.5)
     vi.mocked(watchEventsViaChannel).mockReset()
     vi.mocked(workerAgent.listAgentMessages).mockResolvedValue(create(ListAgentMessagesResponseSchema))
-    restoreMarks = vi.spyOn(workerAgent, 'listMessageMarks').mockResolvedValue(create(ListMessageMarksResponseSchema, { minSeq: 0n, maxSeq: 0n })).mockRestore
+    restoreMarks = vi.spyOn(workerAgent, 'listLandmarks').mockResolvedValue(create(ListLandmarksResponseSchema, { minSeq: 0n, maxSeq: 0n })).mockRestore
   })
 
   afterEach(() => {
@@ -3908,11 +3908,11 @@ describe('useWorkspaceConnection replay ownership', () => {
     expect(listMessages).toHaveBeenCalledTimes(2)
   })
 
-  it('refreshes marks once when a warm replay finishes', async () => {
+  it('refreshes landmarks once when a warm replay finishes', async () => {
     const state = mountReplay({ seq: 1n })
     await flushStream()
-    const listMarks = vi.mocked(workerAgent.listMessageMarks)
-    listMarks.mockClear()
+    const listLandmarks = vi.mocked(workerAgent.listLandmarks)
+    listLandmarks.mockClear()
     acknowledgeReplay(state)
     const handle = state.handles.at(-1)!
     handle.emit(receivedEvent({
@@ -3926,7 +3926,7 @@ describe('useWorkspaceConnection replay ownership', () => {
     }))
     await flushStream()
 
-    expect(listMarks).toHaveBeenCalledTimes(1)
+    expect(listLandmarks).toHaveBeenCalledTimes(1)
   })
 
   it('keeps an explicit oldest request during large-gap reconciliation', async () => {

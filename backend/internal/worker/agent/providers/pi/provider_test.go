@@ -58,16 +58,16 @@ func TestProviderFor_PiClassification(t *testing.T) {
 func TestPiClassifyCompactionEndIsABoundaryForEveryOutcome(t *testing.T) {
 	t.Parallel()
 	plugin := Registration().Plugin
-	for _, raw := range []string{
-		`{"type":"compaction_end","result":{"summary":"done"}}`,
-		`{"type":"compaction_end","reason":"manual","aborted":false,"errorMessage":"Nothing to compact (session too small)"}`,
-		`{"type":"compaction_end","reason":"manual","aborted":false,"result":null,"errorMessage":"Nothing to compact (session too small)"}`,
-		`{"type":"compaction_end","reason":"manual","aborted":true}`,
+	for _, tc := range []struct {
+		raw  string
+		want agent.NotificationClassification
+	}{
+		{`{"type":"compaction_end","result":{"summary":"done"}}`, agent.CompactionBoundaryNotification()},
+		{`{"type":"compaction_end","reason":"manual","aborted":false,"errorMessage":"Nothing to compact (session too small)"}`, agent.IncompleteCompactionBoundaryNotification()},
+		{`{"type":"compaction_end","reason":"manual","aborted":false,"result":null,"errorMessage":"Nothing to compact (session too small)"}`, agent.IncompleteCompactionBoundaryNotification()},
+		{`{"type":"compaction_end","reason":"manual","aborted":true}`, agent.IncompleteCompactionBoundaryNotification()},
 	} {
-		assert.Equal(t,
-			agent.CompactionBoundaryNotification(),
-			plugin.Classify(json.RawMessage(raw)), raw,
-		)
+		assert.Equal(t, tc.want, plugin.Classify(json.RawMessage(tc.raw)), tc.raw)
 	}
 }
 

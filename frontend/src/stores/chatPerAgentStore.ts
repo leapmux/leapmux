@@ -114,10 +114,10 @@ function createSpine<T>(empty: T) {
   // impossible rather than merely unlikely; `createPerAgentListStore` guards
   // the same hazard on its own write path.
   //
-  // The copy is SHALLOW, and one caller already exceeds that: chatMessageMarks
-  // builds this spine with `{ loaded, minSeq, seedMaxSeq, marks: [] }`, whose
-  // `marks` array every cleared agent would then share with the default. It is
-  // inert only because that slice replaces `marks` on every write and never
+  // The copy is SHALLOW, and one caller already exceeds that: chatLandmarks
+  // builds this spine with `{ loaded, minSeq, seedMaxSeq, landmarks: [] }`, whose
+  // `landmarks` array every cleared agent would then share with the default. It is
+  // inert only because that slice replaces `landmarks` on every write and never
   // reconciles into it. A nested default that is written THROUGH needs its own
   // copy here, and the honest fix is to take the empty value as a factory.
   const freshEmpty = (): T => {

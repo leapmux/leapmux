@@ -445,7 +445,7 @@ func judgeDelivered(state leapmuxv1.AgentActivityState, queue *leapmuxv1.AgentIn
 // is no new message, so the turn goes on past it.
 func repliesAfter(rows []*leapmuxv1.AgentChatMessage, all bool) []string {
 	if next := slices.IndexFunc(rows, func(row *leapmuxv1.AgentChatMessage) bool {
-		return row.GetParentSpanId() == "" && row.GetMarkType() == leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE
+		return row.GetParentSpanId() == "" && row.GetLandmarkKind() == leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE
 	}); next >= 0 {
 		rows = rows[:next]
 	}

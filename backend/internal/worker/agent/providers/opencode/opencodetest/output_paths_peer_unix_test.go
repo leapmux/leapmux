@@ -29,7 +29,7 @@ func TestOutputFileTurnSinkRetriesRetainedTurnEnd(t *testing.T) {
 		}
 		return nil
 	}}, agent.OutputWrite{Label: "turn end", Run: func() error {
-		return sink.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`)}, agent.SpanInfo{})
+		return sink.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
 	}})
 	require.ErrorIs(t, queue.Flush(), assert.AnError)
 	require.True(t, queue.HasPending())

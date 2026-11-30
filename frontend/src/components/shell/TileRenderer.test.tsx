@@ -11,7 +11,7 @@ import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vite
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { useMarkdownLocalLinks } from '~/components/chat/markdownLocalLinks'
-import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentInputKind, AgentInputProcessRecoverySchema, AgentInputQueuePauseReason, AgentInputQueueSnapshotSchema, AgentInputRecoveryTargetSchema, AgentInputState, AgentProvider, AgentStartupPromptSchema, AgentStatus, LandmarkKind, MessageSource, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { setCRDTBridge } from '~/lib/crdt'
@@ -75,6 +75,13 @@ vi.mock('~/context/PreferencesContext', () => ({
 /** The props of the chat view that mounted last, so a test can call what the renderer handed it. */
 const chatViewState = vi.hoisted(() => ({
   props: undefined as undefined | Parameters<typeof import('~/components/chat/ChatView').ChatView>[0],
+  suppressScrollApi: false,
+}))
+const editorPanelState = vi.hoisted(() => ({
+  props: undefined as undefined | Parameters<typeof import('~/components/chat/AgentEditorPanel').AgentEditorPanel>[0],
+}))
+const queueOpsSpyState = vi.hoisted(() => ({
+  overrides: undefined as undefined | Partial<Record<'sendMessage' | 'retryPendingMessage' | 'retryQueueItem' | 'steerQueueItem' | 'preemptQueueItem' | 'deleteQueueItem', (...args: unknown[]) => unknown>>,
 }))
 const localLinkCaptures = vi.hoisted(() => ({
   chat: undefined as MarkdownLocalLinkContextValue | undefined,
@@ -95,7 +102,14 @@ vi.mock('~/components/chat/ChatView', async (importOriginal) => {
       chatViewState.props = props
       localLinkCaptures.chatMounts += 1
       localLinkCaptures.chat = useMarkdownLocalLinks()
-      return actual.ChatView(props)
+      return (
+        <Show
+          when={!chatViewState.suppressScrollApi}
+          fallback={<div data-testid="suppressed-chat-view" />}
+        >
+          {actual.ChatView(props)}
+        </Show>
+      )
     },
   }
 })
@@ -105,9 +119,26 @@ vi.mock('~/components/chat/AgentEditorPanel', async (importOriginal) => {
   return {
     ...actual,
     AgentEditorPanel: (props: Parameters<typeof actual.AgentEditorPanel>[0]) => {
+      editorPanelState.props = props
       localLinkCaptures.editorMounts += 1
       localLinkCaptures.editor = useMarkdownLocalLinks()
       return actual.AgentEditorPanel(props)
+    },
+  }
+})
+
+vi.mock('./agentInputQueueOperations', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./agentInputQueueOperations')>()
+  return {
+    ...actual,
+    createAgentInputQueueOperations: (...args: Parameters<typeof actual.createAgentInputQueueOperations>) => {
+      const real = actual.createAgentInputQueueOperations(...args)
+      if (!queueOpsSpyState.overrides)
+        return real
+      return {
+        ...real,
+        ...queueOpsSpyState.overrides,
+      }
     },
   }
 })
@@ -126,6 +157,9 @@ vi.mock('~/components/fileviewer/FileViewer', () => ({
  * turn each of those into undefined.
  */
 const renameAgent = vi.hoisted(() => vi.fn(async () => ({})))
+const getAgentMessages = vi.hoisted(() => vi.fn<(...args: unknown[]) => Promise<{ messages: import('~/generated/proto/leapmux/v1/agent_pb').AgentChatMessage[], servedLookups: number }>>(async () => ({ messages: [], servedLookups: 0 })))
+const getAgentReadPosition = vi.hoisted(() => vi.fn(async () => ({ seq: 0n, readAt: '' })))
+const advanceAgentReadPosition = vi.hoisted(() => vi.fn(async () => ({})))
 const renameTerminal = vi.hoisted(() => vi.fn(async () => ({})))
 const enqueueAgentInput = vi.hoisted(() => vi.fn(async () => ({ snapshot: undefined })))
 const advanceAgentInputQueue = vi.hoisted(() => vi.fn(async (): Promise<{ snapshot: AgentInputQueueSnapshot | undefined }> => ({ snapshot: undefined })))
@@ -138,6 +172,9 @@ vi.mock('~/api/workerRpc', async (importOriginal) => {
     workerAgent: {
       ...actual.workerAgent,
       renameAgent,
+      getAgentMessages,
+      getAgentReadPosition,
+      advanceAgentReadPosition,
     },
     workerTerminal: {
       ...actual.workerTerminal,
@@ -188,10 +225,15 @@ interface RenderRendererOptions {
   onNewTerminalWithShell?: (shell: string) => void
   onNewAgentAdvanced?: () => void
   onNewTerminalAdvanced?: () => void
+  handleControlAnswer?: (...args: unknown[]) => unknown
+  handleRetryTurn?: (...args: unknown[]) => unknown
+  handleInterrupt?: (...args: unknown[]) => unknown
   chatStore?: ReturnType<typeof createChatStore>
   agentInputQueueStore?: ReturnType<typeof createAgentInputQueueStore>
   agentComposerActionStates?: ReturnType<typeof createAgentComposerActionStateStore>
   isActiveWorkspaceArchived?: () => boolean
+  /** Optional activeWorkspace accessor so tests can mount before the workspace resolves. */
+  activeWorkspace?: () => { id: string } | null
   /** The control store the renderer reads, so a test can seed its requests. */
   controlStore?: ReturnType<typeof createControlStore>
   /** The renderer object itself, for tests that read its shell helpers. */
@@ -269,8 +311,10 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
           handleRetryMessage: () => {},
           handleDeleteMessage: () => {},
           handleControlResponse: () => {},
+          handleControlAnswer: options.handleControlAnswer ?? (() => {}),
           handleAgentSettingChange: () => {},
-          handleInterrupt: () => {},
+          handleInterrupt: options.handleInterrupt ?? (() => {}),
+          handleRetryTurn: options.handleRetryTurn ?? (() => {}),
           handleApproveAutoReviewDenial: options.handleApproveAutoReviewDenial ?? (async () => {}),
           handleRespondAgentStartupPrompt: options.handleRespondAgentStartupPrompt ?? (async () => {}),
         } as any,
@@ -286,7 +330,7 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
       workspace: {
         isActiveWorkspaceMutatable: () => true,
         isActiveWorkspaceArchived: options.isActiveWorkspaceArchived ?? (() => false),
-        activeWorkspace: () => ({ id: s.workspaceId }),
+        activeWorkspace: options.activeWorkspace ?? (() => ({ id: s.workspaceId })),
         getMruAgentContext,
       },
       tab: {
@@ -1924,6 +1968,434 @@ describe('StartupPromptDialog', () => {
     await waitFor(() => {
       expect(screen.queryByTestId('agent-startup-prompt-dialog')).not.toBeInTheDocument()
       expect(screen.queryByTestId('agent-startup-prompt-open')).not.toBeInTheDocument()
+    })
+  })
+
+  describe('timeline, read position, and focus handlers (U12)', () => {
+    beforeEach(() => {
+      chatViewState.suppressScrollApi = false
+      editorPanelState.props = undefined
+      queueOpsSpyState.overrides = undefined
+      getAgentMessages.mockReset().mockResolvedValue({ messages: [], servedLookups: 0 })
+      getAgentReadPosition.mockReset().mockResolvedValue({ seq: 0n, readAt: '' })
+      advanceAgentReadPosition.mockReset().mockResolvedValue({})
+    })
+
+    afterEach(() => {
+      chatViewState.suppressScrollApi = false
+      queueOpsSpyState.overrides = undefined
+    })
+
+    it('asks for one lookup in fetchMessage, returns the message or undefined, and rejects when servedLookups is 0', async () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+      renderRenderer(s, tileId)
+
+      const msg5 = makeMessage({
+        id: 'm5',
+        source: MessageSource.USER,
+        seq: 5n,
+        content: new TextEncoder().encode('hello'),
+      })
+      getAgentMessages.mockResolvedValueOnce({
+        messages: [msg5],
+        servedLookups: 1,
+      })
+      const loaded = await chatViewState.props!.messageContext!.message(5n)
+      expect(loaded?.message.seq).toBe(5n)
+      expect(getAgentMessages).toHaveBeenCalledWith(
+        'worker-1',
+        {
+          agentId: 'a1',
+          lookups: [
+            { seq: 5n, precedingRows: 0 },
+          ],
+        },
+        expect.anything(),
+      )
+
+      // No message returned with servedLookups 1 -> undefined.
+      getAgentMessages.mockResolvedValueOnce({ messages: [], servedLookups: 1 })
+      const missing = await chatViewState.props!.messageContext!.message(6n)
+      expect(missing).toBeUndefined()
+
+      // servedLookups 0 -> fetch rejects with message-too-large error.
+      getAgentMessages.mockResolvedValueOnce({ messages: [], servedLookups: 0 })
+      await expect(chatViewState.props!.messageContext!.message(7n)).rejects.toThrow(/too large/i)
+    })
+
+    it('forwards lookups in warmLabels to getAgentMessages and retries remaining lookups when servedLookups is partial', async () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      s.addAgent('a-warm', tileId, 'Agent Warm', 'worker-1')
+      renderRenderer(s, tileId)
+
+      const msg10 = makeMessage({
+        id: 'm10',
+        source: MessageSource.USER,
+        seq: 10n,
+        content: rawContent({ content: 'first prompt' }),
+      })
+      const msg20 = makeMessage({
+        id: 'm20',
+        source: MessageSource.USER,
+        seq: 20n,
+        content: rawContent({ content: 'second prompt' }),
+      })
+      getAgentMessages
+        .mockResolvedValueOnce({
+          messages: [msg10],
+          servedLookups: 1,
+        })
+        .mockResolvedValueOnce({
+          messages: [msg20],
+          servedLookups: 1,
+        })
+
+      await chatViewState.props!.timeline!.warmLabels([
+        { seq: 10n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 0n },
+        { seq: 20n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 10n },
+      ])
+
+      expect(getAgentMessages).toHaveBeenCalledTimes(2)
+      expect(getAgentMessages.mock.calls[0]![1]).toEqual({
+        agentId: 'a-warm',
+        lookups: [
+          { seq: 10n, precedingRows: 0 },
+          { seq: 20n, precedingRows: 0 },
+        ],
+      })
+      expect(getAgentMessages.mock.calls[1]![1]).toEqual({
+        agentId: 'a-warm',
+        lookups: [
+          { seq: 20n, precedingRows: 0 },
+        ],
+      })
+      expect(chatViewState.props!.timeline!.labelFor(10n)).toBe('first prompt')
+      expect(chatViewState.props!.timeline!.labelFor(20n)).toBe('second prompt')
+    })
+
+    it('queues warmLabels requests while the message resolver is absent and flushes them once it appears', async () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      const [activeWorkspace, setActiveWorkspace] = createSignal<{ id: string } | null>(null)
+      s.addAgent('a-pending-labels', tileId, 'Agent Pending', 'worker-1')
+      renderRenderer(s, tileId, { activeWorkspace })
+
+      expect(chatViewState.props!.messageContext).toBeUndefined()
+
+      const msg10 = makeMessage({
+        id: 'm10',
+        source: MessageSource.USER,
+        seq: 10n,
+        content: rawContent({ content: 'queued first' }),
+      })
+      const msg20 = makeMessage({
+        id: 'm20',
+        source: MessageSource.USER,
+        seq: 20n,
+        content: rawContent({ content: 'queued second' }),
+      })
+      const msg30 = makeMessage({
+        id: 'm30',
+        source: MessageSource.USER,
+        seq: 30n,
+        content: rawContent({ content: 'queued later' }),
+      })
+      getAgentMessages
+        .mockResolvedValueOnce({
+          messages: [msg10, msg20],
+          servedLookups: 2,
+        })
+        .mockResolvedValueOnce({
+          messages: [msg30],
+          servedLookups: 1,
+        })
+
+      await chatViewState.props!.timeline!.warmLabels([
+        { seq: 10n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 0n },
+      ])
+      await chatViewState.props!.timeline!.warmLabels([
+        { seq: 20n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 10n },
+      ])
+      expect(getAgentMessages).not.toHaveBeenCalled()
+
+      // Resolver appears -> both queued requests flush in one batch.
+      setActiveWorkspace({ id: s.workspaceId })
+      await waitFor(() => {
+        expect(getAgentMessages).toHaveBeenCalledTimes(1)
+      })
+      expect(getAgentMessages.mock.calls[0]![1]).toEqual({
+        agentId: 'a-pending-labels',
+        lookups: [
+          { seq: 10n, precedingRows: 0 },
+          { seq: 20n, precedingRows: 0 },
+        ],
+      })
+      await waitFor(() => {
+        expect(chatViewState.props!.timeline!.labelFor(10n)).toBe('queued first')
+        expect(chatViewState.props!.timeline!.labelFor(20n)).toBe('queued second')
+      })
+
+      // Resolver disappears and reappears after the queue was drained -> still subscribed.
+      setActiveWorkspace(null)
+      await chatViewState.props!.timeline!.warmLabels([
+        { seq: 30n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 20n },
+      ])
+      expect(getAgentMessages).toHaveBeenCalledTimes(1)
+
+      setActiveWorkspace({ id: s.workspaceId })
+      await waitFor(() => {
+        expect(getAgentMessages).toHaveBeenCalledTimes(2)
+      })
+      await waitFor(() => {
+        expect(chatViewState.props!.timeline!.labelFor(30n)).toBe('queued later')
+      })
+    })
+
+    it('queues label warm requests while tab workerId is empty and flushes once workerId arrives', async () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      // Start with empty workerId on an active workspace (resolver exists, workerId is '').
+      s.addAgent('a-empty-wid', tileId, 'Agent NoWid', '')
+      renderRenderer(s, tileId)
+
+      const msg10 = makeMessage({
+        id: 'm10',
+        source: MessageSource.USER,
+        seq: 10n,
+        content: rawContent({ content: 'after workerId arrives' }),
+      })
+      getAgentMessages.mockResolvedValueOnce({
+        messages: [msg10],
+        servedLookups: 1,
+      })
+
+      await chatViewState.props!.timeline!.warmLabels([
+        { seq: 10n, kind: LandmarkKind.USER_MESSAGE, floorSeq: 0n },
+      ])
+      expect(getAgentMessages).not.toHaveBeenCalled()
+
+      // Populate workerId on the tab -> queued request must flush automatically.
+      s.addAgent('a-empty-wid', tileId, 'Agent NoWid', 'worker-1')
+      await waitFor(() => {
+        expect(getAgentMessages).toHaveBeenCalledTimes(1)
+      })
+      await waitFor(() => {
+        expect(chatViewState.props!.timeline!.labelFor(10n)).toBe('after workerId arrives')
+      })
+    })
+
+    it('maps empty readAt to undefined and ISO timestamps to ms in readPosition.get, and tracks archived state in enabled', async () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      const [archived, setArchived] = createSignal(false)
+      s.addAgent('a-rp', tileId, 'Agent RP', 'worker-1')
+      renderRenderer(s, tileId, { isActiveWorkspaceArchived: archived })
+
+      expect(chatViewState.props!.timeline!.readPosition.enabled).toBe(true)
+      setArchived(true)
+      expect(chatViewState.props!.timeline!.readPosition.enabled).toBe(false)
+
+      getAgentReadPosition.mockResolvedValueOnce({ seq: 4n, readAt: '' })
+      expect(await chatViewState.props!.timeline!.readPosition.get()).toEqual({
+        seq: 4n,
+        readAtMs: undefined,
+      })
+
+      const iso = '2026-11-26T13:02:00.000Z'
+      getAgentReadPosition.mockResolvedValueOnce({ seq: 9n, readAt: iso })
+      expect(await chatViewState.props!.timeline!.readPosition.get()).toEqual({
+        seq: 9n,
+        readAtMs: Date.parse(iso),
+      })
+    })
+
+    it('routes stepFocusedChat, toggleFocusedChatOutline, and backFocusedChat to the focused agent tab only', () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+      s.addFile('f1', tileId)
+      s.layoutStore.setFocusedTile(tileId, s.workspaceId)
+      s.selection.setActiveById(TabType.AGENT, 'a1')
+
+      let renderer!: ReturnType<typeof createTileRenderer>
+      chatViewState.suppressScrollApi = true
+      renderRenderer(s, tileId, {
+        onRenderer: (r) => { renderer = r },
+      })
+
+      const step = vi.fn()
+      const toggleOutline = vi.fn()
+      const navigateBack = vi.fn()
+      chatViewState.props!.onScrollApiReady!({
+        readHistoryIntent: () => undefined,
+        getScrollState: () => undefined,
+        forceScrollToBottom: vi.fn(),
+        pageScroll: vi.fn(),
+        step,
+        toggleOutline,
+        navigateBack,
+        noteReaderInput: vi.fn(),
+      })
+
+      renderer.stepFocusedChat('prompt', -1)
+      renderer.toggleFocusedChatOutline()
+      renderer.backFocusedChat()
+      expect(step).toHaveBeenCalledWith('prompt', -1)
+      expect(toggleOutline).toHaveBeenCalledTimes(1)
+      expect(navigateBack).toHaveBeenCalledTimes(1)
+
+      // Switch focus to a non-agent tab -> commands do nothing.
+      s.selection.setActiveById(TabType.FILE, 'f1')
+      renderer.stepFocusedChat('error', 1)
+      renderer.toggleFocusedChatOutline()
+      renderer.backFocusedChat()
+      expect(step).toHaveBeenCalledTimes(1)
+      expect(toggleOutline).toHaveBeenCalledTimes(1)
+      expect(navigateBack).toHaveBeenCalledTimes(1)
+    })
+
+    it.each([
+      {
+        name: 'onSendMessage',
+        kind: 'queue' as const,
+        op: 'sendMessage' as const,
+        args: ['hello', undefined, ''],
+      },
+      {
+        name: 'onControlAnswer',
+        kind: 'agent' as const,
+        op: 'handleControlAnswer' as const,
+        args: ['req-1', 'yes'],
+      },
+      {
+        name: 'onRetryPendingSend',
+        kind: 'queue' as const,
+        op: 'retryPendingMessage' as const,
+        args: ['retry', undefined, ''],
+      },
+      {
+        name: 'onRetryQueueItem',
+        kind: 'queue' as const,
+        op: 'retryQueueItem' as const,
+        args: [
+          'a1',
+          { inputId: 'q1' },
+          false,
+        ],
+      },
+      {
+        name: 'onSteerQueueItem',
+        kind: 'queue' as const,
+        op: 'steerQueueItem' as const,
+        args: [
+          'a1',
+          { inputId: 'q1' },
+        ],
+      },
+      {
+        name: 'onPreemptQueueItem',
+        kind: 'queue' as const,
+        op: 'preemptQueueItem' as const,
+        args: [
+          'a1',
+          { inputId: 'q1' },
+        ],
+      },
+      {
+        name: 'onRetryTurn',
+        kind: 'agent' as const,
+        op: 'handleRetryTurn' as const,
+        args: ['turn-1', 'gpt-5'],
+      },
+    ])('wraps $name to call noteReaderInput before the underlying handler and pass args/result through', ({ name, kind, op, args }) => {
+      const order: string[] = []
+      const sentinel = Symbol(name)
+      const underlying = vi.fn((..._a: unknown[]) => {
+        order.push('handler')
+        return sentinel
+      })
+      if (kind === 'queue')
+        queueOpsSpyState.overrides = { [op]: underlying }
+
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+      s.layoutStore.setFocusedTile(tileId, s.workspaceId)
+      s.selection.setActiveById(TabType.AGENT, 'a1')
+
+      chatViewState.suppressScrollApi = true
+      renderRenderer(s, tileId, {
+        withComposer: true,
+        ...(op === 'handleControlAnswer'
+          ? { handleControlAnswer: underlying }
+          : {}),
+        ...(op === 'handleRetryTurn'
+          ? { handleRetryTurn: underlying }
+          : {}),
+      })
+
+      const wrapped = (editorPanelState.props as unknown as Record<string, (...a: unknown[]) => unknown>)[name]!
+
+      // Before ChatView has registered its scroll API: still forwards args and returns result.
+      expect(wrapped(...args)).toBe(sentinel)
+      if (op === 'handleRetryTurn')
+        expect(underlying).toHaveBeenLastCalledWith('a1', ...args)
+      else
+        expect(underlying).toHaveBeenLastCalledWith(...args)
+
+      order.length = 0
+      const noteReaderInput = vi.fn(() => {
+        order.push('noteReaderInput')
+      })
+      chatViewState.props!.onScrollApiReady!({
+        readHistoryIntent: () => undefined,
+        getScrollState: () => undefined,
+        forceScrollToBottom: vi.fn(),
+        pageScroll: vi.fn(),
+        step: vi.fn(),
+        toggleOutline: vi.fn(),
+        navigateBack: vi.fn(),
+        noteReaderInput,
+      })
+
+      expect(wrapped(...args)).toBe(sentinel)
+      expect(order).toEqual(['noteReaderInput', 'handler'])
+    })
+
+    it('does not call noteReaderInput for unwrapped handlers (onDeleteQueueItem, onInterrupt)', () => {
+      const deleteSpy = vi.fn()
+      const interruptSpy = vi.fn()
+      queueOpsSpyState.overrides = { deleteQueueItem: deleteSpy }
+
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+      s.layoutStore.setFocusedTile(tileId, s.workspaceId)
+      s.selection.setActiveById(TabType.AGENT, 'a1')
+
+      chatViewState.suppressScrollApi = true
+      renderRenderer(s, tileId, { withComposer: true, handleInterrupt: interruptSpy })
+
+      const noteReaderInput = vi.fn()
+      chatViewState.props!.onScrollApiReady!({
+        readHistoryIntent: () => undefined,
+        getScrollState: () => undefined,
+        forceScrollToBottom: vi.fn(),
+        pageScroll: vi.fn(),
+        step: vi.fn(),
+        toggleOutline: vi.fn(),
+        navigateBack: vi.fn(),
+        noteReaderInput,
+      })
+
+      editorPanelState.props!.onDeleteQueueItem?.('a1', { inputId: 'q1' } as never)
+      editorPanelState.props!.onInterrupt?.()
+      expect(deleteSpy).toHaveBeenCalledTimes(1)
+      expect(interruptSpy).toHaveBeenCalledTimes(1)
+      expect(noteReaderInput).not.toHaveBeenCalled()
     })
   })
 })

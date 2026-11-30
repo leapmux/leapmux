@@ -1,8 +1,6 @@
 package service
 
 import (
-	"encoding/json"
-
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -63,16 +61,11 @@ func retryResolutionParent(tail []db.Message, plugin agent.Provider) (*db.Messag
 			return nil, err
 		}
 		for _, raw := range wrapper.Messages {
-			var envelope struct {
-				Type string `json:"type"`
-			}
-			if json.Unmarshal(raw, &envelope) == nil {
-				if envelope.Type == contracts.NotificationTypeApiRetryResolved {
-					return nil, nil
-				}
-				if envelope.Type == contracts.NotificationTypeApiRetry {
-					return &tail[i], nil
-				}
+			switch notificationTypeOf(raw) {
+			case contracts.NotificationTypeApiRetryResolved:
+				return nil, nil
+			case contracts.NotificationTypeApiRetry:
+				return &tail[i], nil
 			}
 			if plugin != nil && plugin.Classify(raw).Kind() == agent.NotificationKindAPIRetry {
 				return &tail[i], nil

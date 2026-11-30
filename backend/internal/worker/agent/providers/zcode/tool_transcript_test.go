@@ -64,7 +64,7 @@ func TestZCodeToolTranscriptPreservesSerializationWithIndependentNativeStorageSe
 	result := `{"type":"tool.updated","sessionId":"session","payload":{"kind":"result","toolCallId":"call","result":{"success":true,"content":"native preview"}}}`
 	require.NoError(t, transcript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(request)}, agent.SpanInfo{SpanID: "call"}))
 	require.NoError(t, transcript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(result)}, agent.SpanInfo{SpanID: "call", Closing: true}))
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	stored := sink.Messages()[1]
 	assert.Equal(t, result, string(stored.Content), "keep the native preview unchanged")
 	var supplement contracts.ZCodeToolResultEnvelope
@@ -98,7 +98,7 @@ func TestZCodeToolTranscriptRecoversCompletedImagesAfterProcessCancellation(t *t
 	f.writeOutputFile(t, "session")
 	f.persistPair(t)
 	cancel()
-	require.NoError(t, f.transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, f.transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	assert.Contains(t, string(f.sink.Messages()[1].SupplementalContent), zcodeOutputFileFixtureData)
 }
 
@@ -314,7 +314,7 @@ func TestZCodeToolTranscriptKeepsUnavailableImageMetadataAtTurnEnd(t *testing.T)
 	_, err := f.db.Exec(`INSERT INTO part VALUES ('part', 'session', 'message', ?)`, zcodeNativeToolFixture("completed"))
 	require.NoError(t, err)
 	f.persistPair(t)
-	require.NoError(t, f.transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, f.transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	var extra map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal(f.sink.Messages()[1].SupplementalContent, &extra))
 	assert.NotEmpty(t, extra["nativeTool"])
@@ -326,13 +326,13 @@ func TestZCodeToolTranscriptClearsRequestBindingsWhenTheDatabaseIsAbsent(t *test
 	t.Parallel()
 	f := newZCodeTranscriptFixture(t, false)
 	f.persistPair(t)
-	require.NoError(t, f.transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, f.transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	f.db = agenttest.NewFixtureDB(t, f.location.databasePath, zcodeToolStoreDDL)
 	_, err := f.db.Exec(`INSERT INTO part VALUES ('old', 'session', 'message', ?), ('new', 'session', 'other-message', ?)`, zcodeNativeToolFixture("completed"), zcodeNativeToolFixture("completed"))
 	require.NoError(t, err)
 	f.writeOutputFile(t, "session")
 	require.NoError(t, f.transcript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(zcodeStoredImageResult)}, agent.SpanInfo{SpanID: "call", Closing: true}))
-	require.NoError(t, f.transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, f.transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	assert.Empty(t, f.sink.Messages()[3].SupplementalContent, "the old request must not disambiguate a later call")
 }
 
@@ -356,7 +356,7 @@ func TestZCodeToolTranscriptEnrichesChildCallsInTheChildTranscript(t *testing.T)
 	result := `{"type":"tool.updated","payload":{"kind":"result","toolCallId":"tool_subagent_agent_call","toolName":"mcp__docs__read","agentId":"agent","childSessionId":"child-session","result":{"success":true,"content":"image"}}}`
 	require.NoError(t, child.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(request)}, agent.SpanInfo{SpanID: "tool_subagent_agent_call"}))
 	require.NoError(t, f.transcript.PersistChildMessage(childID, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, []byte(result), agent.SpanInfo{SpanID: "tool_subagent_agent_call", Closing: true}))
-	require.NoError(t, f.transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, f.transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	childSink := f.sink.Child(childID)
 	stored := childSink.Messages()[1]
 	assert.Equal(t, result, string(stored.Content))
@@ -494,7 +494,7 @@ func TestZCodeToolTranscript_QueuedHistoricalResultKeepsItsNativeImage(t *testin
 			} else {
 				require.NoError(t, queue.Flush())
 			}
-			require.NoError(t, f.transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+			require.NoError(t, f.transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 			f.transcript.WaitForSupplementsForTest()
 			var oldRow, newRow *agenttest.Message
 			for _, row := range f.sink.Messages() {

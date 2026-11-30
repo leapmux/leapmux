@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"strconv"
 	"sync"
 	"testing"
 
@@ -100,7 +101,7 @@ func TestSink_CapturedMessagesRetainTheirHistoricalPublication(t *testing.T) {
 			t.Parallel()
 			sink := &Sink{}
 			sink.UpdateSessionID("original")
-			captured := agent.CaptureTranscript(sink, agent.MessageContent{Original: []byte(`{"native":"original"}`)}, agent.SpanInfo{})
+			captured := agent.CaptureTranscript(sink, agent.MessageContent{Original: []byte(`{"native":"original"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
 			sink.UpdateSessionID("replacement")
 			if kind == "message" {
 				require.NoError(t, captured.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT))
@@ -262,7 +263,7 @@ func TestCapturedTestSinkRejectsForeignOwnershipBeforeNativeKeyClaims(t *testing
 			original, destination := &Sink{}, &Sink{}
 			original.UpdateSessionID("same-native-session")
 			destination.UpdateSessionID("same-native-session")
-			content := agent.MessageContent{Original: []byte(`{"native":"retained"}`), IdempotencyKey: "retained-key"}
+			content := agent.MessageContent{Original: []byte(`{"native":"retained"}`), IdempotencyKey: "retained-key", Completion: agent.MessageCompletionComplete}
 			foreign := original.CaptureMessage(content, agent.SpanInfo{})
 			if operation == "message" {
 				require.ErrorContains(t, destination.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, foreign, agent.SpanInfo{}), "owner")
@@ -976,7 +977,7 @@ func TestSink_KeyedTurnEndReplayKeepsOneRecordAndLifecycleEvent(t *testing.T) {
 	t.Parallel()
 	sink := &Sink{}
 	sink.UpdateSessionID("native-session")
-	content := agent.MessageContent{Original: []byte(`{"type":"native-turn-end"}`), IdempotencyKey: "native-turn:17"}
+	content := agent.MessageContent{Original: []byte(`{"type":"native-turn-end"}`), IdempotencyKey: "native-turn:17", Completion: agent.MessageCompletionComplete}
 	for range 2 {
 		require.NoError(t, sink.PersistTurnEnd(content, agent.SpanInfo{}))
 	}
@@ -991,7 +992,7 @@ func TestSink_FailedTurnEndReturnsTheStoreFailureWithoutClaimingItsKey(t *testin
 	t.Parallel()
 	failure := errors.New("the store refused the turn end")
 	sink := &Sink{PersistErr: failure}
-	content := agent.MessageContent{Original: []byte(`{"type":"native-turn-end"}`), IdempotencyKey: "native-turn:17"}
+	content := agent.MessageContent{Original: []byte(`{"type":"native-turn-end"}`), IdempotencyKey: "native-turn:17", Completion: agent.MessageCompletionComplete}
 	for range 2 {
 		require.ErrorIs(t, sink.PersistTurnEnd(content, agent.SpanInfo{}), failure)
 	}
@@ -1030,7 +1031,7 @@ func TestSink_ConcurrentTurnEndReplayPublishesOneLifecycleEvent(t *testing.T) {
 	var group sync.WaitGroup
 	for range 16 {
 		group.Go(func() {
-			assert.NoError(t, sink.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"type":"result"}`), IdempotencyKey: "turn:0"}, agent.SpanInfo{}))
+			assert.NoError(t, sink.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"type":"result"}`), IdempotencyKey: "turn:0", Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 		})
 	}
 	group.Wait()
@@ -1041,7 +1042,7 @@ func TestSink_ConcurrentTurnEndReplayPublishesOneLifecycleEvent(t *testing.T) {
 func TestSink_TurnEndClaimsRemainSeparateFromMessageKeys(t *testing.T) {
 	t.Parallel()
 	sink := &Sink{}
-	content := agent.MessageContent{Original: []byte(`{"type":"result"}`), AgentSessionID: "native", IdempotencyKey: "turn:0"}
+	content := agent.MessageContent{Original: []byte(`{"type":"result"}`), AgentSessionID: "native", IdempotencyKey: "turn:0", Completion: agent.MessageCompletionComplete}
 	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{}))
 	for range 2 {
 		require.NoError(t, sink.PersistTurnEnd(content, agent.SpanInfo{}))
@@ -1049,7 +1050,7 @@ func TestSink_TurnEndClaimsRemainSeparateFromMessageKeys(t *testing.T) {
 	assert.Len(t, sink.Messages(), 1)
 	assert.Equal(t, []string{"turn_end"}, sink.TurnLifecycle())
 	for range 2 {
-		require.NoError(t, sink.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"type":"result"}`)}, agent.SpanInfo{}))
+		require.NoError(t, sink.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"type":"result"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	}
 	assert.Len(t, sink.Messages(), 3)
 	assert.Equal(t, []string{"turn_end", "turn_end", "turn_end"}, sink.TurnLifecycle())
@@ -1348,4 +1349,166 @@ func TestSink_RecordsNativeControlAndInputTurnBindings(t *testing.T) {
 	}))
 	assert.Len(t, sink.NativeControlInputBindings(), 1)
 	assert.Len(t, child.NativeControlInputBindings(), 1)
+}
+
+type nativeErrorClassifier struct {
+	agent.ProviderDefaults
+}
+
+func (nativeErrorClassifier) Classify(raw json.RawMessage) agent.NotificationClassification {
+	var env struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &env) == nil && env.Type == "native_error" {
+		return agent.AgentErrorNotification()
+	}
+	return agent.NotificationClassification{}
+}
+
+func TestSink_RecordsLandmarkKindsForTurnEndChildMessagesAndNotifications(t *testing.T) {
+	t.Parallel()
+	sink := &Sink{Plugin: nativeErrorClassifier{}}
+
+	require.NoError(t, sink.PersistTurnEnd(agent.MessageContent{
+		Original:   []byte(`{"type":"result"}`),
+		Completion: agent.MessageCompletionComplete,
+	}, agent.SpanInfo{}))
+
+	_, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+		Original: []byte(`{"type":"agent_error","message":"boom"}`),
+	})
+	require.NoError(t, err)
+
+	_, err = sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+		Original: []byte(`{"type":"native_error","message":"boom"}`),
+	})
+	require.NoError(t, err)
+
+	_, err = sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+		Original: []byte(`{"type":"subagent_report","summary":"done"}`),
+	})
+	require.NoError(t, err)
+
+	_, err = sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+		Original: []byte(`{"type":"agent_status","text":"working"}`),
+	})
+	require.NoError(t, err)
+
+	rows := sink.Messages()
+	require.Len(t, rows, 1)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END, rows[0].LandmarkKind)
+
+	notifs := sink.PersistedNotifications()
+	require.Len(t, notifs, 4)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, notifs[0].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, notifs[1].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_SUBAGENT_REPORT, notifs[2].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED, notifs[3].LandmarkKind)
+
+	require.NoError(t, sink.PersistChildPrompt("child-1", "Opening task"))
+	require.NoError(t, sink.PersistChildUserMessage("child-1", "Follow-up message"))
+	childRows := sink.Child("child-1").Messages()
+	require.Len(t, childRows, 2)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, childRows[0].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, childRows[1].LandmarkKind)
+}
+
+func TestSink_RefusesInvalidLandmarkKindsWithoutRecording(t *testing.T) {
+	t.Parallel()
+	sink := &Sink{}
+
+	_, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+		Original:     []byte(`{"type":"agent_status","text":"working"}`),
+		LandmarkKind: leapmuxv1.LandmarkKind_LANDMARK_KIND_COMPACTION,
+	})
+	require.Error(t, err)
+	assert.Empty(t, sink.PersistedNotifications())
+	assert.Empty(t, sink.Messages())
+
+	err = sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+		Original:     []byte(`{"type":"assistant"}`),
+		LandmarkKind: leapmuxv1.LandmarkKind_LANDMARK_KIND_FAILED_ROW,
+	}, agent.SpanInfo{})
+	require.Error(t, err)
+	assert.Empty(t, sink.Messages())
+}
+
+func TestSink_RefusesTurnEndWithEmptyCompletionAndRecordsFourCompletions(t *testing.T) {
+	t.Parallel()
+	sink := &Sink{}
+
+	err := sink.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"type":"result"}`)}, agent.SpanInfo{})
+	require.Error(t, err)
+	assert.Empty(t, sink.Messages())
+	assert.Len(t, sink.RefusedTurnEnds(), 1)
+
+	err = sink.PersistChildTurnEnd("child-1", agent.MessageContent{Original: []byte(`{"type":"result"}`)}, agent.SpanInfo{})
+	require.Error(t, err)
+	assert.Empty(t, sink.Child("child-1").Messages())
+	assert.Len(t, sink.RefusedTurnEnds(), 2)
+
+	err = sink.ChildSink("child-2").PersistTurnEnd(agent.MessageContent{Original: []byte(`{"type":"result"}`)}, agent.SpanInfo{})
+	require.Error(t, err)
+	assert.Empty(t, sink.Child("child-2").Messages())
+	assert.Len(t, sink.RefusedTurnEnds(), 3)
+
+	completions := []agent.MessageCompletion{
+		agent.MessageCompletionComplete,
+		agent.MessageCompletionFinished,
+		agent.MessageCompletionError,
+		agent.MessageCompletionInterrupted,
+	}
+	for _, completion := range completions {
+		require.NoError(t, sink.PersistTurnEnd(agent.MessageContent{
+			Original:   []byte(`{"type":"result"}`),
+			Completion: completion,
+		}, agent.SpanInfo{}))
+	}
+	rows := sink.Messages()
+	require.Len(t, rows, len(completions))
+	for i, completion := range completions {
+		assert.Equal(t, completion, rows[i].Completion)
+	}
+}
+
+func TestSink_PersistTurnEndUnpublished(t *testing.T) {
+	t.Parallel()
+	sink := &Sink{}
+
+	err := sink.PersistTurnEndUnpublished(agent.MessageContent{Original: []byte(`{"type":"result"}`)}, agent.SpanInfo{})
+	require.Error(t, err)
+	assert.Empty(t, sink.Messages())
+	assert.Len(t, sink.RefusedTurnEnds(), 1)
+
+	require.NoError(t, sink.PersistTurnEndUnpublished(agent.MessageContent{
+		Original:   []byte(`{"type":"result"}`),
+		Completion: agent.MessageCompletionError,
+	}, agent.SpanInfo{}))
+	rows := sink.Messages()
+	require.Len(t, rows, 1)
+	assert.False(t, rows[0].TurnEnd)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END, rows[0].LandmarkKind)
+	assert.Equal(t, agent.MessageCompletionError, rows[0].Completion)
+	assert.Empty(t, sink.TurnLifecycle())
+}
+
+func TestSink_RefusedTurnEndsConcurrentChildCreation(t *testing.T) {
+	t.Parallel()
+	sink := &Sink{}
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		for i := range 200 {
+			_ = sink.ChildSink("child-" + strconv.Itoa(i))
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		for range 200 {
+			_ = sink.RefusedTurnEnds()
+		}
+	}()
+	wg.Wait()
 }

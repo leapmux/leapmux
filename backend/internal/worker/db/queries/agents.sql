@@ -104,6 +104,14 @@ WHERE id = ? AND closed_at IS NULL;
 -- name: RenameAgent :execresult
 UPDATE agents SET title = ?, title_auto_generated = 0 WHERE id = ?;
 
+-- AdvanceAgentReadPosition raises the stored read position without ever
+-- lowering it or exceeding message_seq_hwm, and records the time of the report.
+-- name: AdvanceAgentReadPosition :execrows
+UPDATE agents
+SET read_seq = MAX(read_seq, MIN(CAST(sqlc.arg(seq) AS INTEGER), message_seq_hwm)),
+    read_at = sqlc.arg(read_at)
+WHERE id = sqlc.arg(id);
+
 -- name: UpdateAgentSessionID :exec
 UPDATE agents SET agent_session_id = ?, pending_resume_session_id = '', session_start_seq = (SELECT COALESCE(MAX(m.seq), 0) FROM messages m WHERE m.agent_id = agents.id) WHERE agents.id = ?;
 

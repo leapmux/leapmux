@@ -564,7 +564,7 @@ func TestQoderFailedTurnWithoutInterruptKeepsItsOutcome(t *testing.T) {
 	a.setTurnActive(true)
 	a.HandleOutput([]byte(qoderAbortedResult))
 
-	assert.Empty(t, onlyTurnEnd(t, sink).Completion)
+	assert.Equal(t, agent.MessageCompletionError, onlyTurnEnd(t, sink).Completion)
 }
 
 // A turn that finished before Qoder read the interrupt keeps its own outcome:
@@ -577,7 +577,7 @@ func TestQoderInterruptAfterTheTurnFinishedKeepsItsOutcome(t *testing.T) {
 	require.NoError(t, a.Interrupt(agent.StopContext{}))
 	a.HandleOutput([]byte(qoderSuccessResult))
 
-	assert.Empty(t, onlyTurnEnd(t, sink).Completion)
+	assert.Equal(t, agent.MessageCompletionComplete, onlyTurnEnd(t, sink).Completion)
 }
 
 // Qoder acknowledges an interrupt that arrives while no turn runs, and sends
@@ -591,7 +591,7 @@ func TestQoderIdleInterruptDoesNotMislabelTheNextTurn(t *testing.T) {
 	a.setTurnActive(true)
 	a.HandleOutput([]byte(qoderAbortedResult))
 
-	assert.Empty(t, onlyTurnEnd(t, sink).Completion)
+	assert.Equal(t, agent.MessageCompletionError, onlyTurnEnd(t, sink).Completion)
 }
 
 // A turn can end without a `result`, for example at a stop. The note of that
@@ -606,7 +606,7 @@ func TestQoderInterruptNoteEndsWithItsTurn(t *testing.T) {
 	a.setTurnActive(true)
 	a.HandleOutput([]byte(qoderAbortedResult))
 
-	assert.Empty(t, onlyTurnEnd(t, sink).Completion)
+	assert.Equal(t, agent.MessageCompletionError, onlyTurnEnd(t, sink).Completion)
 }
 
 // An interrupt that never reached Qoder stops nothing, so it leaves no note.
@@ -619,7 +619,7 @@ func TestQoderUnsentInterruptLeavesNoNote(t *testing.T) {
 	require.Error(t, a.Interrupt(agent.StopContext{}))
 	a.HandleOutput([]byte(qoderAbortedResult))
 
-	assert.Empty(t, onlyTurnEnd(t, sink).Completion)
+	assert.Equal(t, agent.MessageCompletionError, onlyTurnEnd(t, sink).Completion)
 }
 
 // A child agent's tool calls belong to the child's transcript. Only the

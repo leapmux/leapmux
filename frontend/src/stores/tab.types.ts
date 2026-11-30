@@ -180,8 +180,8 @@ export interface FileTab extends BaseTab {
  * own so it can be zoomed.
  *
  * A REFERENCE, not the bytes: `(agentId, seq, imageIndex)` addresses the image
- * and the client resolves it from the chat store, or with the one
- * `GetAgentMessage` the scroll rail already makes for its own previews. Copying
+ * and the client resolves it from the chat store, or with one
+ * `GetAgentMessages` lookup. Copying
  * a screenshot into tab state would put it in a layer that is swept, mirrored
  * and persisted for reasons that have nothing to do with images.
  */

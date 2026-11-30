@@ -249,7 +249,7 @@ func TestKimiResumedSubagent(t *testing.T) {
 	require.NotNil(t, prompt.item.Text)
 	assert.Equal(t, "Now check the tests.", *prompt.item.Text)
 	assert.Equal(t, "check-tests", prompt.record.TurnID)
-	assert.Equal(t, leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE, rows[2].MarkType)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, rows[2].LandmarkKind)
 	assert.Equal(t, "Reviewer", row.Title)
 	assert.True(t, rig.agent.ActiveChildTurnState(row.RowKey).Active)
 }

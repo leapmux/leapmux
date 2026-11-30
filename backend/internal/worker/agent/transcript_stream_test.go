@@ -150,7 +150,10 @@ func TestCapturedTranscriptStreamOwnsCleanupAndTypedOperations(t *testing.T) {
 		case 2:
 			return capture.WorkerNotificationOperation(), false, nil
 		default:
-			return capture.TurnEndOperation(), false, nil
+			return agent.CaptureTranscript(writer, agent.MessageContent{
+				Original:   []byte(`{"type":"agent_status","text":"native"}`),
+				Completion: agent.MessageCompletionComplete,
+			}, agent.SpanInfo{}).TurnEndOperation(), false, nil
 		}
 	})
 	require.ErrorIs(t, err, assert.AnError)

@@ -513,3 +513,226 @@ func TestCapturedSubagentReportsKeepTheirStandaloneRowsAndFirstAcceptedBytes(t *
 	assert.Contains(t, fmt.Sprint(messages), "First report")
 	assert.NotContains(t, fmt.Sprint(messages), "Changed replay")
 }
+
+func TestAgentErrorNotificationRowIsALandmark(t *testing.T) {
+	t.Parallel()
+	svc, _, w := setupTestService(t)
+	sink := setupAgentWithWatcher(t, svc, w, "notif-agent-error", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	sink.PersistLeapMuxNotification(map[string]interface{}{
+		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
+		contracts.NotificationFieldError: "model failed",
+	})
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-agent-error"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.NotNil(t, rows[0].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, *rows[0].LandmarkKind)
+
+	var broadcastKind leapmuxv1.LandmarkKind
+	found := false
+	for _, s := range w.streamsSnapshot() {
+		ev := decodeWatchAgentEvent(t, s)
+		if msg := ev.GetAgentMessage(); msg != nil && msg.GetId() == rows[0].ID {
+			broadcastKind = msg.GetLandmarkKind()
+			found = true
+		}
+	}
+	require.True(t, found)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, broadcastKind)
+}
+
+func TestProviderClassifiedAgentErrorNotificationIsALandmark(t *testing.T) {
+	t.Parallel()
+	svc, _, w := setupTestService(t)
+	sink := setupAgentWithWatcher(t, svc, w, "notif-provider-error", leapmuxv1.AgentProvider_AGENT_PROVIDER_DROID)
+	_, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+		Original: []byte(`{"type":"error","message":"boom"}`),
+	})
+	require.NoError(t, err)
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-provider-error"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.NotNil(t, rows[0].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, *rows[0].LandmarkKind)
+}
+
+func TestNotificationIgnoresAnotherContentKind(t *testing.T) {
+	t.Parallel()
+	svc, sink := setupRootSink(t, "notif-wrong-kind")
+	_, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+		Original:     []byte(`{"type":"agent_status","text":"working"}`),
+		LandmarkKind: leapmuxv1.LandmarkKind_LANDMARK_KIND_COMPACTION,
+	})
+	require.NoError(t, err)
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-wrong-kind"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Nil(t, rows[0].LandmarkKind)
+}
+
+func TestAgentErrorOutranksAReportInOneRow(t *testing.T) {
+	t.Parallel()
+	svc, sink := setupRootSink(t, "notif-error-outranks-report")
+	_, err := sink.PersistSubagentReport(agent.SubagentReportWrite{
+		ReportID: "rep-1", Report: agent.SubagentReport{Text: "Done"},
+	})
+	require.NoError(t, err)
+	sink.PersistLeapMuxNotification(map[string]interface{}{
+		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
+		contracts.NotificationFieldError: "failed after report",
+	})
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-error-outranks-report"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.NotNil(t, rows[0].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, *rows[0].LandmarkKind)
+}
+
+func TestAgentErrorRowKeepsItsKindWhenANotificationJoins(t *testing.T) {
+	t.Parallel()
+	svc, sink := setupRootSink(t, "notif-error-keeps-kind")
+	sink.PersistLeapMuxNotification(map[string]interface{}{
+		contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
+		contracts.NotificationFieldError: "boom",
+	})
+	sink.PersistLeapMuxNotification(map[string]interface{}{
+		contracts.NotificationFieldType: contracts.NotificationTypeAgentStatus,
+		contracts.NotificationFieldText: "recovering",
+	})
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-error-keeps-kind"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.NotNil(t, rows[0].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, *rows[0].LandmarkKind)
+}
+
+func TestSubagentReportRowIsAReportLandmark(t *testing.T) {
+	t.Parallel()
+	svc, _, w := setupTestService(t)
+	sink := setupAgentWithWatcher(t, svc, w, "notif-subagent-report", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	_, err := sink.PersistSubagentReport(agent.SubagentReportWrite{
+		ReportID: "rep-1", Report: agent.SubagentReport{Text: "Subagent finished"},
+	})
+	require.NoError(t, err)
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-subagent-report"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.NotNil(t, rows[0].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_SUBAGENT_REPORT, *rows[0].LandmarkKind)
+
+	var broadcastKind leapmuxv1.LandmarkKind
+	found := false
+	for _, s := range w.streamsSnapshot() {
+		ev := decodeWatchAgentEvent(t, s)
+		if msg := ev.GetAgentMessage(); msg != nil && msg.GetId() == rows[0].ID {
+			broadcastKind = msg.GetLandmarkKind()
+			found = true
+		}
+	}
+	require.True(t, found)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_SUBAGENT_REPORT, broadcastKind)
+}
+
+func TestCompactionBoundaryMakesTheThreadRowALandmark(t *testing.T) {
+	t.Parallel()
+
+	t.Run("leapmux compaction_ended notification", func(t *testing.T) {
+		t.Parallel()
+		svc, sink := setupRootSink(t, "notif-compaction-ended")
+		sink.PersistLeapMuxNotification(map[string]interface{}{
+			contracts.NotificationFieldType: contracts.NotificationTypeCompactionEnded,
+		})
+		rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-compaction-ended"})
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.NotNil(t, rows[0].LandmarkKind)
+		assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_COMPACTION, *rows[0].LandmarkKind)
+	})
+
+	t.Run("plugin-classified native compaction boundary", func(t *testing.T) {
+		t.Parallel()
+		svc, _, _ := setupTestService(t)
+		require.NoError(t, svc.Queries.CreateAgent(t.Context(), db.CreateAgentParams{
+			ID: "notif-plugin-compaction", WorkingDir: t.TempDir(),
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE,
+		}))
+		sink := newTestRootOutputSink(t, svc.Output, "notif-plugin-compaction", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE)
+		_, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+			Original: []byte(`{"event":"session.notice","payload":{"message":"The context is compacted.","metadata":{"kind":"auto_compaction","phase":"completed"}}}`),
+		})
+		require.NoError(t, err)
+		rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-plugin-compaction"})
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		require.NotNil(t, rows[0].LandmarkKind)
+		assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_COMPACTION, *rows[0].LandmarkKind)
+	})
+}
+
+func TestFailedCompactionIsNoLandmark(t *testing.T) {
+	t.Parallel()
+	svc, sink := setupRootSink(t, "notif-failed-compaction")
+	sink.PersistLeapMuxNotification(map[string]interface{}{
+		contracts.NotificationFieldType:    contracts.NotificationTypeCompactionEnded,
+		contracts.NotificationFieldOutcome: contracts.CompactionEndOutcomeFailed,
+	})
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-failed-compaction"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Nil(t, rows[0].LandmarkKind)
+}
+
+func TestContextClearedRemovesTheCompactionLandmark(t *testing.T) {
+	t.Parallel()
+	svc, _, w := setupTestService(t)
+	sink := setupAgentWithWatcher(t, svc, w, "notif-clear-compaction", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	sink.PersistLeapMuxNotification(map[string]interface{}{
+		contracts.NotificationFieldType: contracts.NotificationTypeCompactionEnded,
+	})
+	sink.PersistLeapMuxNotification(map[string]interface{}{
+		contracts.NotificationFieldType: contracts.NotificationTypeContextCleared,
+	})
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-clear-compaction"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Nil(t, rows[0].LandmarkKind)
+
+	var moved *leapmuxv1.AgentChatMessage
+	for _, s := range w.streamsSnapshot() {
+		ev := decodeWatchAgentEvent(t, s)
+		if msg := ev.GetAgentMessage(); msg != nil && msg.GetPreviousSeq() > 0 {
+			moved = msg
+		}
+	}
+	require.NotNil(t, moved, "clearing context after compaction must move the row")
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED, moved.GetLandmarkKind())
+}
+
+func TestStatusNotificationRowIsNoLandmark(t *testing.T) {
+	t.Parallel()
+	svc, sink := setupRootSink(t, "notif-status")
+	sink.PersistLeapMuxNotification(map[string]interface{}{
+		contracts.NotificationFieldType: contracts.NotificationTypeAgentStatus,
+		contracts.NotificationFieldText: "working",
+	})
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-status"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Nil(t, rows[0].LandmarkKind)
+}
+
+func TestAutoReviewApprovalRowIsNoLandmark(t *testing.T) {
+	t.Parallel()
+	svc, _ := setupRootSink(t, "notif-auto-review")
+	require.NoError(t, svc.Output.persistAutoReviewApproval(
+		"notif-auto-review",
+		leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+		"session-1",
+		"review-1",
+		"approval-key-1",
+	))
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "notif-auto-review"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	assert.Nil(t, rows[0].LandmarkKind)
+}

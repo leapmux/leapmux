@@ -184,8 +184,9 @@ func TestClassify(t *testing.T) {
 			raw:  `{"type":"message.part.updated","properties":{"part":{"id":"prt_1","type":"tool"}}}`,
 		},
 		{
-			name: "a session error is no notification kind",
+			name: "a session error is an agent error notification",
 			raw:  `{"type":"session.error","properties":{"error":{"name":"APIError"}}}`,
+			want: agent.AgentErrorNotification(),
 		},
 		{name: "bytes that are not an event", raw: `not json`},
 	} {

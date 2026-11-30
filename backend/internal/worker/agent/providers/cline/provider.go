@@ -66,8 +66,10 @@ func (clineProvider) Classify(raw json.RawMessage) agent.NotificationClassificat
 func classifyNotice(kind, phase string) agent.NotificationClassification {
 	if isCompactionNotice(kind) {
 		switch phase {
-		case contracts.ClineNoticePhaseCompleted, contracts.ClineNoticePhaseSkipped, contracts.ClineNoticePhaseFailed:
+		case contracts.ClineNoticePhaseCompleted:
 			return agent.CompactionBoundaryNotification()
+		case contracts.ClineNoticePhaseSkipped, contracts.ClineNoticePhaseFailed:
+			return agent.IncompleteCompactionBoundaryNotification()
 		case contracts.ClineNoticePhaseStarted:
 			return agent.NotificationClassification{}
 		}

@@ -492,7 +492,7 @@ A message that another agent sent prints its sender after its source, and
 		cli.SetCommandGroup(newAgentApproveReviewCommand(), "Prompts & Control"),
 		cli.SetCommandGroup(newAgentMessageCommand(), "Transcript & Inspection"),
 		cli.SetCommandGroup(newAgentSpanCommand(), "Transcript & Inspection"),
-		cli.SetCommandGroup(newAgentMarksCommand(), "Transcript & Inspection"),
+		cli.SetCommandGroup(newAgentLandmarksCommand(), "Transcript & Inspection"),
 		cli.SetCommandGroup(newAgentExportCommand(), "Transcript & Inspection"),
 		cli.SetCommandGroup(newAgentRecoveriesCommand(), "Prompts & Control"),
 		cli.SetCommandGroup(newAgentRecoverCommand(), "Prompts & Control"),

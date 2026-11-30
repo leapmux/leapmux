@@ -15,7 +15,7 @@ import { getInnerMessage } from '~/lib/messageParser'
 export interface TurnEnd {
   /** The label, e.g. "Turn ended", "Took 2.1s", "API Error: 529 …". */
   label: string
-  /** Draw in the danger colour: the turn failed or was aborted. */
+  /** Draw in the danger colour: marks a failed turn. An interrupted turn does not set it. */
   isError?: boolean
   /**
    * A multi-line detail block below the label. Omit it (undefined), never pass the

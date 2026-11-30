@@ -72,7 +72,7 @@ func recordedControlPrompt(t *testing.T, svc *Service) *leapmuxv1.ControlPrompt 
 	require.NoError(t, err)
 	rows = controlResponseRows(rows)
 	require.Len(t, rows, 1)
-	assert.Equal(t, leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE, workerdb.StorageEnumValue(rows[0].MarkType))
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE, workerdb.StorageEnumValue(rows[0].LandmarkKind))
 	supplement, err := msgcodec.Decompress(rows[0].SupplementalContent, rows[0].SupplementalContentCompression)
 	require.NoError(t, err)
 	var fields struct {

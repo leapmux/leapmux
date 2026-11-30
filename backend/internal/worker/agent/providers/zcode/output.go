@@ -679,7 +679,7 @@ func (a *Agent) handleZCodeTurnCompleted(event zcodeEventEnvelope, owner *zcodeT
 		// not consume it.
 		cancelled = a.takeStopCancelledRequest() || cancelled
 	}
-	a.finishZCodeTurn(event, owner, zcodeTurnEnd{toolCallCount: payload.ToolCallCount, cancelled: cancelled})
+	a.finishZCodeTurn(event, owner, zcodeTurnEnd{toolCallCount: payload.ToolCallCount, cancelled: cancelled, resultType: payload.ResultType})
 }
 
 func (a *Agent) takeStopCancelledRequest() bool {
@@ -744,6 +744,8 @@ type zcodeTurnEnd struct {
 	// cancelled states that a stop ended the turn. ZCode reports a stopped turn as
 	// turn.completed with resultType "cancelled".
 	cancelled bool
+	// resultType is the turn.completed resultType, read to classify failed results.
+	resultType string
 	// failedCompletion is the outcome a turn.failed closes its scopes and tools
 	// with: error, or interrupted when the failure reports a cancellation. A
 	// turn.completed leaves it unset and derives its own outcomes from cancelled.
@@ -799,12 +801,19 @@ func (a *Agent) finishZCodeTurn(event zcodeEventEnvelope, owner *zcodeTurnState,
 	case owner.background:
 		callCompletion = agent.MessageCompletionComplete
 	}
+	turnCompletion := agent.MessageCompletionComplete
+	switch {
+	case event.Type != contracts.ZCodeEventTurnCompleted:
+		turnCompletion = end.failedCompletion
+	case end.cancelled:
+		turnCompletion = agent.MessageCompletionInterrupted
+	case slices.Contains(contracts.ZCodeFailedResultMembers, end.resultType):
+		turnCompletion = agent.MessageCompletionError
+	}
 	turnSink := a.zcodeProgressSinkForTurn(owner)
 	source := turnSink.CaptureMessage(agent.MessageContent{}, agent.SpanInfo{})
 	content := zcodeTurnContent(raw, a.usageSnapshot())
-	if end.cancelled {
-		content.Completion = agent.MessageCompletionInterrupted
-	}
+	content.Completion = turnCompletion
 	content.AgentSessionID, content.Publication = source.AgentSessionID, source.Publication
 	content = turnSink.CaptureMessage(content, agent.SpanInfo{})
 	a.Mu.Lock()
@@ -813,12 +822,12 @@ func (a *Agent) finishZCodeTurn(event zcodeEventEnvelope, owner *zcodeTurnState,
 	}
 	canonicalRequired := owner.canonicalRequired
 	a.Mu.Unlock()
-	persistEnd := func(closed int, publish bool, completion agent.MessageCompletion) {
-		a.persistZCodeTurnDivider(owner, divider, closed, publish, completion)
+	persistEnd := func(closed int, publish bool, _ agent.MessageCompletion) {
+		a.persistZCodeTurnDivider(owner, divider, closed, publish, turnCompletion)
 	}
 	if owner.background {
-		persistEnd = func(_ int, _ bool, completion agent.MessageCompletion) {
-			a.persistZCodeBackgroundTurnEnd(owner, raw, completion)
+		persistEnd = func(_ int, _ bool, _ agent.MessageCompletion) {
+			a.persistZCodeBackgroundTurnEnd(owner, raw, turnCompletion)
 		}
 	}
 	settle := zcodeTurnSettlement{textCompletion: textCompletion, callCompletion: callCompletion, persistEnd: persistEnd}
@@ -844,16 +853,20 @@ func (a *Agent) persistZCodeTurnDivider(owner *zcodeTurnState, divider zcodeTurn
 		toolUses += closed
 	}
 	content := agent.WithToolUseCount(divider.content, toolUses)
+	a.persistZCodeTurnEndContent(owner, content, completion, publish, "zcode persist turn end", "type", divider.kind)
+}
+
+func (a *Agent) persistZCodeTurnEndContent(owner *zcodeTurnState, content agent.MessageContent, completion agent.MessageCompletion, publish bool, logMsg, logKey string, logVal any) {
 	sink, scope := a.zcodeReplySinkForTurn(owner)
 	content.InputTurnOutcome = a.zcodeReplyOutcome(owner, scope, completion)
 	var err error
 	if publish {
 		err = sink.PersistTurnEnd(content, agent.SpanInfo{})
 	} else {
-		err = sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{})
+		err = sink.PersistTurnEndUnpublished(content, agent.SpanInfo{})
 	}
 	if !agent.OutputRetained(err) {
-		slog.Error("zcode persist turn end", "agent_id", a.AgentID(), "type", divider.kind, "error", err)
+		slog.Error(logMsg, "agent_id", a.AgentID(), logKey, logVal, "error", err)
 		if content.InputTurnOutcome != leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNSPECIFIED {
 			a.retireObservedInput(owner.nativeReceipt(), leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED)
 			a.retireZCodeTurnSteers(owner, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED)

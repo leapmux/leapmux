@@ -164,5 +164,8 @@ func (antigravityProvider) Classify(raw json.RawMessage) agent.NotificationClass
 	if frame.Type == contracts.AntigravityStepTypeCheckpoint {
 		return agent.CompactionBoundaryNotification()
 	}
+	if frame.Type == contracts.AntigravityStepTypeErrorMessage {
+		return agent.AgentErrorNotification()
+	}
 	return agent.NotificationClassification{}
 }

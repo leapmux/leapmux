@@ -135,7 +135,11 @@ func TestMuseClassifyEveryFinishedCompactionIsABoundary(t *testing.T) {
 		for _, outcome := range []string{"compacted", "noop", "failed", "cancelled"} {
 			raw, err := json.Marshal(map[string]any{"method": method, "params": map[string]any{"item": map[string]any{"kind": "compaction", "status": "completed", "outcome": outcome}}})
 			require.NoError(t, err)
-			assert.Equal(t, agent.CompactionBoundaryNotification(), (museProvider{}).Classify(raw), method+"/"+outcome)
+			want := agent.IncompleteCompactionBoundaryNotification()
+			if outcome == "compacted" {
+				want = agent.CompactionBoundaryNotification()
+			}
+			assert.Equal(t, want, (museProvider{}).Classify(raw), method+"/"+outcome)
 		}
 	}
 	for _, raw := range []string{

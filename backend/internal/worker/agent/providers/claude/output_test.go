@@ -719,18 +719,18 @@ func TestClaudeResult_AFailureAfterAnInterruptedTurnStaysAFailure(t *testing.T) 
 	t.Parallel()
 
 	sink := &outputTestSink{}
-	agent := newTestAgent(agent.NewProviderServices(sink))
+	a := newTestAgent(agent.NewProviderServices(sink))
 
-	agent.HandleOutput([]byte(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Chapter 1"}]}}`))
-	agent.noteInterruptRequested()
-	agent.HandleOutput([]byte(`{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":12000}`))
+	a.HandleOutput([]byte(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Chapter 1"}]}}`))
+	a.noteInterruptRequested()
+	a.HandleOutput([]byte(`{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":12000}`))
 
-	agent.HandleOutput([]byte(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Second"}]}}`))
-	agent.HandleOutput([]byte(`{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":900}`))
+	a.HandleOutput([]byte(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Second"}]}}`))
+	a.HandleOutput([]byte(`{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":900}`))
 
 	messages := sink.Messages()
 	require.NotEmpty(t, messages)
-	assert.Empty(t, messages[len(messages)-1].Completion, "the second turn was not interrupted")
+	assert.Equal(t, agent.MessageCompletionError, messages[len(messages)-1].Completion, "the second turn was not interrupted")
 }
 
 // Claude Code 2.1.289 wrote these actual result frames against a local mock model.
@@ -767,11 +767,12 @@ func TestClaudeResult_ATurnThatEndedBeforeTheStopKeepsItsOutcome(t *testing.T) {
 	for _, tc := range []struct {
 		name  string
 		frame string
+		want  agent.MessageCompletion
 	}{
-		{"finished, with its reason", claudeResultFinished},
-		{"failed on its own, with its reason", claudeResultAPIError},
+		{"finished, with its reason", claudeResultFinished, agent.MessageCompletionComplete},
+		{"failed on its own, with its reason", claudeResultAPIError, agent.MessageCompletionError},
 		// A CLI that states no reason: `is_error` decides.
-		{"finished, without a reason", `{"type":"result","subtype":"success","is_error":false,"duration_ms":900,"result":"ok"}`},
+		{"finished, without a reason", `{"type":"result","subtype":"success","is_error":false,"duration_ms":900,"result":"ok"}`, agent.MessageCompletionComplete},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
@@ -784,7 +785,7 @@ func TestClaudeResult_ATurnThatEndedBeforeTheStopKeepsItsOutcome(t *testing.T) {
 
 			messages := sink.Messages()
 			require.NotEmpty(t, messages)
-			assert.Empty(t, messages[len(messages)-1].Completion,
+			assert.Equal(t, tc.want, messages[len(messages)-1].Completion,
 				"the stop lost the race, so the turn end keeps the outcome that the frame states")
 		})
 	}
@@ -836,12 +837,12 @@ func TestClaudeResult_AFinishedTurnSpendsTheStopNote(t *testing.T) {
 	a.HandleOutput([]byte(claudeResultFinished))
 
 	a.HandleOutput([]byte(`{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"NEXT"}]}}`))
-	a.HandleOutput([]byte(claudeResultAbortedStreaming))
+	a.HandleOutput([]byte(`{"type":"result","subtype":"error_during_execution","is_error":true,"duration_ms":900}`))
 
 	messages := sink.Messages()
 	require.NotEmpty(t, messages)
-	assert.Empty(t, messages[len(messages)-1].Completion,
-		"no stop was asked for during the second turn, so its abort frame alone does not mark it")
+	assert.Equal(t, agent.MessageCompletionError, messages[len(messages)-1].Completion,
+		"no stop was asked for during the second turn, so a reasonless error stays a failure")
 }
 
 func TestClaudeResult_APIErrorUsesAPIErrorReason(t *testing.T) {
@@ -3713,7 +3714,7 @@ func TestClaudeAbortedResultVariantsAndReplayResetSpans(t *testing.T) {
 		assert.True(t, rows[1].Closing)
 		assert.Equal(t, agent.MessageCompletionInterrupted, rows[1].Completion)
 		assert.True(t, rows[2].TurnEnd)
-		assert.Empty(t, rows[2].Completion, "divider keeps its native outcome when no local stop was requested")
+		assert.Equal(t, agent.MessageCompletionInterrupted, rows[2].Completion, "aborted_tools states an interrupted turn even without a local stop")
 		assert.Contains(t, sink.ClosedSpans(), "tool-abort")
 		assert.Contains(t, sink.TurnLifecycle(), "reset_spans")
 		assert.Equal(t, agent.ProgressSnapshot{}, sink.ProgressSnapshot())

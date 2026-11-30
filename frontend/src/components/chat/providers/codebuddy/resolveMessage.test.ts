@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest'
+import { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { codebuddyResultDivider } from './extractors/resultDivider'
 import { resolveCodebuddyMessage } from './resolveMessage'
 
@@ -21,7 +23,7 @@ describe('resolveCodebuddyMessage', () => {
 
   it('keeps a failed divider without repeating the preceding diagnostic', () => {
     const resolved = resolveCodebuddyMessage(parsed)
-    expect(codebuddyResultDivider(resolved)).toEqual({ label: 'Turn failed', isError: true })
+    expect(drawTurnEnd(codebuddyResultDivider, resolved, MessageCompletion.ERROR)).toEqual({ label: 'Turn failed', isError: true })
     expect(frame.errors).toEqual(['The request failed.'])
     expect(extra.repeatedError).toBe('The request failed.')
   })
@@ -40,12 +42,12 @@ describe('resolveCodebuddyMessage', () => {
       },
     })
     expect(resolved?.errors).toEqual(['Another error.', 'Last error.'])
-    expect(codebuddyResultDivider(resolved)).toEqual({ label: 'Turn failed — Another error.', isError: true })
+    expect(drawTurnEnd(codebuddyResultDivider, resolved, MessageCompletion.ERROR)).toEqual({ label: 'Turn failed — Another error.', isError: true })
   })
 
   it('keeps the native error when no supplement exists', () => {
     expect(resolveCodebuddyMessage({ ...parsed, supplementalContent: undefined })).toBeUndefined()
-    expect(codebuddyResultDivider(frame)).toEqual({ label: 'Turn failed — The request failed.', isError: true })
+    expect(drawTurnEnd(codebuddyResultDivider, frame, MessageCompletion.ERROR)).toEqual({ label: 'Turn failed — The request failed.', isError: true })
   })
 
   it.each([

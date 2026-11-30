@@ -768,6 +768,7 @@ func TestWorkspaceArchive_RefusesEveryWriteRPCOnAnArchivedTab(t *testing.T) {
 		{leapmuxv1connect.WorkerAgentServiceRetryAgentTurnProcedure, &leapmuxv1.RetryAgentTurnRequest{AgentId: agentID, TurnId: "turn-1", Model: "gpt-6-luna"}},
 		{leapmuxv1connect.WorkerAgentServiceRespondAgentStartupPromptProcedure, &leapmuxv1.RespondAgentStartupPromptRequest{AgentId: agentID, PromptId: "prompt-1", Proceed: true}},
 		{leapmuxv1connect.WorkerAgentServiceUpdateAgentSettingsProcedure, &leapmuxv1.UpdateAgentSettingsRequest{AgentId: agentID}},
+		{leapmuxv1connect.WorkerAgentServiceAdvanceAgentReadPositionProcedure, &leapmuxv1.AdvanceAgentReadPositionRequest{AgentId: agentID, Seq: 1}},
 		{leapmuxv1connect.WorkerTerminalServiceRenameTerminalProcedure, &leapmuxv1.RenameTerminalRequest{TerminalId: terminalID, Title: "after"}},
 		{leapmuxv1connect.WorkerTabServiceCloseTabProcedure, &leapmuxv1.CloseTabRequest{Tab: terminalTabIdent(terminalID)}},
 		{leapmuxv1connect.WorkerTerminalServiceSendInputProcedure, &leapmuxv1.SendInputRequest{TerminalId: terminalID, Data: []byte("x")}},

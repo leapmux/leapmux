@@ -201,10 +201,10 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 			},
 		},
 		{
-			name:  "ListMessageMarksByAgentID",
-			index: "idx_messages_mark_type",
+			name:  "ListLandmarksByAgentID",
+			index: "idx_messages_landmark",
 			run: func(t *testing.T) {
-				_, err := q.ListMessageMarksByAgentID(t.Context(), "agent")
+				_, err := q.ListLandmarksByAgentID(t.Context(), "agent")
 				require.NoError(t, err)
 			},
 		},
@@ -498,3 +498,62 @@ func filtersColumnByParameter(where, column string) bool {
 }
 
 func squashSpaces(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+func TestListLandmarksByAgentIDSelectsStoredKindsAndFailedRows(t *testing.T) {
+	t.Parallel()
+
+	connection, err := workerdb.Open(":memory:", sqlitedb.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, connection.Close()) })
+	require.NoError(t, workerdb.Migrate(t.Context(), connection))
+
+	for _, id := range []string{"agent-a", "agent-b"} {
+		_, err = connection.ExecContext(t.Context(), `INSERT INTO agents (id) VALUES (?)`, id)
+		require.NoError(t, err)
+	}
+
+	insert := func(id, agentID string, seq int64, kind any, completion any) {
+		_, err := connection.ExecContext(t.Context(), `
+			INSERT INTO messages (id, agent_id, seq, source, content, content_compression, landmark_kind, completion)
+			VALUES (?, ?, ?, 2, X'7B7D', 1, ?, ?)`,
+			id, agentID, seq, kind, completion)
+		require.NoError(t, err)
+	}
+
+	userMsg := int64(leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE)
+	turnEnd := int64(leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END)
+	complete := int64(leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_COMPLETE)
+	interrupted := int64(leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_INTERRUPTED)
+	failed := int64(leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_ERROR)
+
+	insert("m1", "agent-a", 1, nil, nil)
+	insert("m2", "agent-a", 2, userMsg, nil)
+	insert("m3", "agent-a", 3, turnEnd, interrupted)
+	insert("m4", "agent-a", 4, nil, failed)
+	insert("m5", "agent-a", 5, nil, complete)
+	insert("m6", "agent-b", 1, userMsg, nil)
+
+	q := queries.New(connection)
+	rows, err := q.ListLandmarksByAgentID(t.Context(), "agent-a")
+	require.NoError(t, err)
+	require.Len(t, rows, 3)
+
+	assert.Equal(t, int64(2), rows[0].Seq)
+	require.NotNil(t, rows[0].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, *rows[0].LandmarkKind)
+	assert.Nil(t, rows[0].Completion)
+	assert.False(t, rows[0].CreatedAt.IsZero())
+
+	assert.Equal(t, int64(3), rows[1].Seq)
+	require.NotNil(t, rows[1].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END, *rows[1].LandmarkKind)
+	require.NotNil(t, rows[1].Completion)
+	assert.Equal(t, leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_INTERRUPTED, *rows[1].Completion)
+	assert.False(t, rows[1].CreatedAt.IsZero())
+
+	assert.Equal(t, int64(4), rows[2].Seq)
+	assert.Nil(t, rows[2].LandmarkKind)
+	require.NotNil(t, rows[2].Completion)
+	assert.Equal(t, leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_ERROR, *rows[2].Completion)
+	assert.False(t, rows[2].CreatedAt.IsZero())
+}

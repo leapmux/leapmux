@@ -280,7 +280,7 @@ func TestReasonixRecoversTruncatedToolResults(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NoError(t, a.Sink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: original}, agent.SpanInfo{SpanID: "read-call", Closing: true}))
-	require.NoError(t, a.Sink().PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`)}, agent.SpanInfo{}))
+	require.NoError(t, a.Sink().PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	var result *agenttest.Message
 	for _, message := range sink.Messages() {
 		if message.SpanID == "read-call" {

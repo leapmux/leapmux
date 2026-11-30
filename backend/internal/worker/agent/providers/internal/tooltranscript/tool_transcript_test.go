@@ -40,7 +40,7 @@ func TestToolTranscriptUsesClosingSpansAcrossProtocols(t *testing.T) {
 			transcript := New(t.Context(), agent.NewProviderServices(sink), source)
 			content := agent.MessageContent{Original: []byte(original), Completion: agent.MessageCompletionInterrupted}
 			require.NoError(t, transcript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{SpanID: "call", Closing: true}))
-			require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+			require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 			result := sink.Messages()[0]
 			assert.Equal(t, original, string(result.Content))
 			assert.Equal(t, agent.MessageCompletionInterrupted, result.Completion)
@@ -61,7 +61,7 @@ func TestToolTranscriptKeepsSpanIdentitySeparateFromTheNativeToolID(t *testing.T
 	original := []byte(`{"toolCallId":"native-call"}`)
 	require.NoError(t, transcript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 		agent.MessageContent{Original: original}, agent.SpanInfo{SpanID: "invocation-span", Closing: true}))
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	row := sink.Messages()[0]
 	assert.Equal(t, original, row.Content)
 	assert.Equal(t, "invocation-span", row.SpanID)
@@ -92,7 +92,7 @@ func TestToolTranscriptEnrichesALocationWithNoPath(t *testing.T) {
 	})
 	require.NoError(t, transcript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 		agent.MessageContent{Original: []byte(`{"toolCallId":"call"}`)}, agent.SpanInfo{SpanID: "call", Closing: true}))
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	require.NotEmpty(t, sink.Messages())
 	assert.JSONEq(t, `{"recovered":true}`, string(sink.Messages()[0].SupplementalContent))
 }
@@ -112,7 +112,7 @@ func TestToolTranscriptSkipsALocationThatIsNotReady(t *testing.T) {
 	}
 	require.NoError(t, transcript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 		agent.MessageContent{Original: []byte(`{"toolCallId":"call"}`)}, agent.SpanInfo{SpanID: "call", Closing: true}))
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	assert.Zero(t, reads.Load())
 }
 
@@ -179,12 +179,12 @@ func TestToolTranscriptCleanupDropsTheChildTranscript(t *testing.T) {
 	assert.Zero(t, retired, "completed native enrichment releases the retired child")
 	assert.Equal(t, int64(1), childPasses.Swap(0), "the child queue performs one final native read")
 
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	// EXACTLY one: the turn end owes the retired child its final pass, and a count
 	// rather than a lower limit is what refuses a cleanup that re-enters or recurses.
 	assert.Zero(t, childPasses.Swap(0), "the parent end must not repeat completed child enrichment")
 
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	assert.Zero(t, childPasses.Load(), "a second turn end must not re-run a pass for a drained child")
 }
 
@@ -228,7 +228,7 @@ func TestToolTranscriptCleanupFlushesWhatTheChildStillHolds(t *testing.T) {
 	assert.Contains(t, string(rows[0].SupplementalContent), "recovered",
 		"the child's queue recovers its final result without waiting for the parent to end")
 
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 
 	// The child's own recording sink holds the row the drain enriched.
 	rows = childRecorder.Messages()
@@ -408,7 +408,7 @@ func TestToolTranscriptDoesNotBlockTheReaderOnASlowProviderRead(t *testing.T) {
 	assert.Equal(t, 3, sink.MessageCount(), "the provider's output reached the sink while the read still ran")
 
 	close(source.release)
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 }
 
 // The turn end joins the supplement worker. Without that join the final pass and an
@@ -428,7 +428,7 @@ func TestToolTranscriptTurnEndJoinsTheSupplementWorker(t *testing.T) {
 	ended := make(chan error, 1)
 	go func() {
 		close(calling)
-		ended <- transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{})
+		ended <- transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
 	}()
 	<-calling
 	select {
@@ -471,7 +471,7 @@ func TestToolTranscriptGivesTheFinalPassALongerBudget(t *testing.T) {
 	persistToolResult(t, transcript, "call")
 	persistToolResult(t, transcript, "call")
 	transcript.waitForSupplements()
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	close(budgets)
 
 	var observed []time.Duration
@@ -513,7 +513,7 @@ func TestToolTranscriptStopsTheSupplementWorkerWithTheAgentContext(t *testing.T)
 
 	// A closed transcript still enriches at the turn end, because the final pass runs
 	// on the caller's goroutine.
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 }
 
 // PersistChildPrompt and PersistChildUserMessage BYPASS this decorator: the raw
@@ -745,7 +745,7 @@ func TestCapturedToolTranscriptRejectedDividerKeepsItsSourceAndPendingEntry(t *t
 	transcript := New(t.Context(), delegate, source)
 	transcript.UpdateSessionID("native")
 	require.NoError(t, transcript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"record":"result"}`)}, agent.SpanInfo{SpanID: "call", Closing: true}))
-	record := agent.CaptureTranscript(transcript, agent.MessageContent{Original: []byte(`{"record":"divider"}`)}, agent.SpanInfo{})
+	record := agent.CaptureTranscript(transcript, agent.MessageContent{Original: []byte(`{"record":"divider"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
 	require.ErrorContains(t, record.PersistTurnEnd(), "divider write failed")
 	assert.Equal(t, []string{"call"}, transcript.PendingSpanIDsForTest())
 	assert.Zero(t, finished)
@@ -792,7 +792,7 @@ func TestToolTranscriptChildSourceReadsItsOwnDelegateForAReusedSpan(t *testing.T
 	require.NotNil(t, child)
 	require.NoError(t, child.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"toolCallId":"call","owner":"child"}`)}, agent.SpanInfo{SpanID: "call"}))
 	require.NoError(t, child.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"toolCallId":"call","status":"completed"}`)}, agent.SpanInfo{SpanID: "call", Closing: true}))
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	rows := sink.Child("child-1").Messages()
 	require.Len(t, rows, 2)
 	require.True(t, len(rows[1].SupplementalContent) > 0, "the child delegate must supply its actual stored opener")
@@ -904,7 +904,7 @@ func TestCapturedToolTranscriptEnrichmentObserverCanFinishTheSameTurn(t *testing
 	writer.enrichHook = func() {
 		nestedResult := make(chan error, 1)
 		go func() {
-			nestedResult <- transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{})
+			nestedResult <- transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
 			close(nestedFinished)
 		}()
 		select {
@@ -1032,7 +1032,7 @@ func TestToolTranscriptRetainsAnExternalObservationAfterCASLoss(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, written)
 	assert.JSONEq(t, `{"winner":"stored"}`, string(sink.Messages()[0].SupplementalContent))
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	assert.JSONEq(t, `{"winner":"stored","frame":"acknowledged"}`, string(sink.Messages()[0].SupplementalContent))
 	assert.Empty(t, transcript.PendingSpanIDsForTest())
 }
@@ -1071,7 +1071,7 @@ func TestToolTranscriptRetainedObservationUsesItsOriginalStoredSequence(t *testi
 	// retained observation. Wait for it, so the boundary below observes the
 	// observation at its own sequence instead of racing the background pass.
 	transcript.WaitForSupplementsForTest()
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	rows := sink.Messages()
 	require.Len(t, rows, 3)
 	assert.JSONEq(t, `{"winner":"stored","old_frame":true}`, string(rows[0].SupplementalContent))
@@ -1110,7 +1110,7 @@ func TestToolTranscriptSettledObservationCapturesOwnershipBeforeBuild(t *testing
 	transcript, sink, _ := newObservationTranscript(t)
 	original := []byte(`{"toolCallId":"call","same":true}`)
 	persistClosingToolRow(t, transcript, original)
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	written, err := transcript.EnrichToolSpan("call", func(received []byte) ([]byte, error) {
 		assert.Equal(t, original, received)
 		transcript.UpdateSessionID("replacement")
@@ -1143,7 +1143,7 @@ func TestToolTranscriptLaterAcceptedRevisionControlsCleanup(t *testing.T) {
 	assert.True(t, written)
 	assert.Equal(t, int64(2), sink.Messages()[0].SupplementalRevision)
 	assert.JSONEq(t, `{"earlier":true,"newer":true}`, string(sink.Messages()[0].SupplementalContent))
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	assert.Empty(t, transcript.PendingSpanIDsForTest())
 	assert.Equal(t, int64(2), sink.Messages()[0].SupplementalRevision)
 }
@@ -1157,7 +1157,7 @@ func TestToolTranscriptFinalBoundaryKeepsAnUnresolvedExternalObservation(t *test
 	require.NoError(t, err)
 	assert.False(t, written)
 	writer.fail.Store(true)
-	boundary := agent.CaptureTranscript(transcript, agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{})
+	boundary := agent.CaptureTranscript(transcript, agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
 	assert.ErrorContains(t, boundary.PersistTurnEnd(), "observation enrichment failed")
 	assert.Len(t, sink.Messages(), 1, "a refused preparation must not store the divider")
 	writer.fail.Store(false)
@@ -1249,7 +1249,7 @@ func TestToolTranscriptTurnEndToleratesAConcurrentObservationFlush(t *testing.T)
 	// can land while the background supplement worker is mid-read. The boundary
 	// must not fail the turn end for a claim it does not own: the observation
 	// stays retained, and the flush that holds it settles the row.
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	finishRead()
 	select {
 	case err = <-first:
@@ -1271,7 +1271,7 @@ func TestToolTranscriptTurnEndStillFailsARealFlushError(t *testing.T) {
 	// A failing delegated read is a settlement failure the turn end must report;
 	// only another flush's in-flight claim is tolerated at the boundary.
 	writer.ProviderServices = &failingObservationReader{ProviderServices: writer.ProviderServices}
-	err = transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{})
+	err = transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
 	require.Error(t, err)
 	assert.NotErrorIs(t, err, errToolObservationInFlight)
 	assert.ErrorContains(t, err, "the retained observation read failed")
@@ -1318,7 +1318,7 @@ func TestToolTranscriptRetainedObservationReceiptAllowsFinalBoundaryReentry(t *t
 	writer.after = func(_ agent.MessageEnrichment, written bool, err error) (bool, error) {
 		assert.True(t, written)
 		assert.NoError(t, err)
-		assert.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+		assert.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 		return written, err
 	}
 	require.NoError(t, transcript.flushObservations())
@@ -1390,7 +1390,7 @@ func TestToolTranscript_OrdersChildRetirementAfterItsRetainedResult(t *testing.T
 	require.True(t, agent.OutputRetained(err))
 	transcript.CleanupChildAgent("child")
 	assert.Zero(t, authority.cleanupCount.Load(), "physical cleanup must preserve the queued row's authority")
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	assert.Equal(t, 1, raw.MessageCount(), "the root queue must continue while child storage is retained")
 	assert.Zero(t, authority.cleanupCount.Load())
 	released.Store(true)
@@ -1594,7 +1594,7 @@ func TestToolTranscript_ChildAdmittedDuringRetirementDelaysAncestorCleanup(t *te
 	parent.mu.Unlock()
 	err = parent.OutputQueue().FlushAfterReady(retirement.ticket.Load())
 	assert.True(t, err == nil || errors.Is(err, agent.ErrOutputInFlight))
-	require.NoError(t, root.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, root.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	assert.True(t, publication.IsSessionCurrent(), "ancestor authority must survive its grandchild's retained output")
 	released.Store(true)
 	err = queue.FlushAfterReady(blocker)

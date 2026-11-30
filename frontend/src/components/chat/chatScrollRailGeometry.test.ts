@@ -1,11 +1,6 @@
-import type { ChatRowItem } from './chatRowItem'
-import type { PreparedGeometry, SeqSpaceGeometry } from './chatScrollRailGeometry'
 import { describe, expect, it } from 'vitest'
-// dotFraction lives in chatRailPolicy (rail decision), but it's tested here alongside its
-// geometry siblings fractionToSeq / railYToSeq because they share the seq-range fail-closed
-// contract; the clustering / owner-resolution policy tests live in chatRailPolicy.test.ts.
-import { dotFraction } from './chatRailPolicy'
 import { EDGE_INTENT_TOLERANCE_PX } from './chatScrollGeometry'
+import { geoOf, prepOf } from './chatScrollRail.testkit'
 import {
   centerAxisFraction,
   centerAxisY,
@@ -22,21 +17,6 @@ import {
   seqNumberAtFraction,
   seqSpan,
 } from './chatScrollRailGeometry'
-
-/** Build raw geometry with uniform-height rows for the given sequences. */
-function geoOf(seqs: bigint[], rowPx = 100): SeqSpaceGeometry {
-  const items: ChatRowItem[] = seqs.map((seq, i) => ({ id: `m${i}`, hasSpanLines: false, seq }))
-  return {
-    items,
-    offsetOfIndex: i => i * rowPx,
-    totalHeight: seqs.length * rowPx,
-  }
-}
-
-/** A PreparedGeometry (geo + its precomputed rowStartSeqs) for the given seqs. */
-function prepOf(seqs: bigint[], rowPx = 100): PreparedGeometry {
-  return prepareGeometry(geoOf(seqs, rowPx))
-}
 
 describe('chatScrollRailGeometry', () => {
   describe('seq at content y', () => {
@@ -224,7 +204,7 @@ describe('chatScrollRailGeometry', () => {
     })
   })
 
-  describe('fraction to seq / dot fraction / rail y to seq', () => {
+  describe('fraction to seq / rail y to seq', () => {
     it('maps clamped fractions to the nearest seq in fractionToSeq', () => {
       expect(fractionToSeq(0, 1n, 101n)).toBe(1n)
       expect(fractionToSeq(1, 1n, 101n)).toBe(101n)
@@ -260,12 +240,6 @@ describe('chatScrollRailGeometry', () => {
       }
     })
 
-    it('centers a dot on its message band in dotFraction', () => {
-      // span = (10 - 1) + 1 = 10; seq 1 -> 0.5/10, seq 10 -> 9.5/10
-      expect(dotFraction(1n, { minSeq: 1n, maxSeq: 10n })).toBeCloseTo(0.05, 5)
-      expect(dotFraction(10n, { minSeq: 1n, maxSeq: 10n })).toBeCloseTo(0.95, 5)
-    })
-
     it('inverts a rail-relative pixel to a seq via the thumb-centre axis in railYToSeq', () => {
       // thumbHeight 0 -> no inset, so the pixel maps over the full rail.
       expect(railYToSeq(0, 200, 0, { minSeq: 1n, maxSeq: 101n })).toBe(1n)
@@ -283,22 +257,12 @@ describe('chatScrollRailGeometry', () => {
     it('handles huge bigint seqs by converting only deltas', () => {
       const big = 9_000_000_000n
       expect(fractionToSeq(0.5, big, big + 100n)).toBe(big + 50n)
-      expect(dotFraction(big + 50n, { minSeq: big, maxSeq: big + 100n })).toBeCloseTo(0.5, 3)
     })
 
     it('fails closed when a fraction maps across an unsafe seq span', () => {
       const tooWide = BigInt(Number.MAX_SAFE_INTEGER) + 2n
       expect(fractionToSeq(0.5, 1n, tooWide)).toBeNull()
       expect(railYToSeq(100, 200, 0, { minSeq: 1n, maxSeq: tooWide })).toBeNull()
-    })
-
-    it('fails CLOSED (null) in dotFraction on an unsafe/degenerate range, not fraction 0', () => {
-      // An unsafe span or an inverted range must DROP the dot (null), never pin it to the rail
-      // top (fraction 0, a valid in-band position that would mis-place the jump) -- honoring the
-      // module's fail-closed contract shared with computeSeqThumb / fractionToSeq.
-      const tooWide = BigInt(Number.MAX_SAFE_INTEGER) + 2n
-      expect(dotFraction(5n, { minSeq: 1n, maxSeq: tooWide })).toBeNull()
-      expect(dotFraction(5n, { minSeq: 10n, maxSeq: 1n })).toBeNull() // inverted range
     })
   })
 

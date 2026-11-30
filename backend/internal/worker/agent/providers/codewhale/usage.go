@@ -139,8 +139,8 @@ func (a *Agent) applyContextReport(raw json.RawMessage) {
 // turnEndContent is the turn-end row: the runtime's own event, with the turn's
 // tool count and the latest context reading as worker metadata, so a frontend
 // that reconnects reads both back.
-func (a *Agent) turnEndContent(raw []byte) agent.MessageContent {
-	content := agent.MessageContent{Original: raw}
+func (a *Agent) turnEndContent(raw []byte, completion agent.MessageCompletion) agent.MessageContent {
+	content := agent.MessageContent{Original: raw, Completion: completion}
 	a.Mu.Lock()
 	usage := maps.Clone(a.usage.contextUsage)
 	count := a.TurnToolUses

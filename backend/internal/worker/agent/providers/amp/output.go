@@ -26,18 +26,24 @@ type ampLine struct {
 	Error     string      `json:"error"`
 }
 
+// statesError reports whether the line states an error result, either through
+// `is_error` or through the `error_during_execution` subtype.
+func (l ampLine) statesError() bool {
+	return l.IsError || l.Subtype == contracts.AmpResultSubtypeErrorDuringExecution
+}
+
 // statesCancel reports whether the line is the `result` that Amp prints for a
 // cancel signal: an error that states Amp's own cancel wording. A failure has
 // the same `subtype` and `is_error`, so the wording is the only field that tells
 // the two apart.
 func (l ampLine) statesCancel() bool {
-	return l.IsError && l.Error == interruptedMessage
+	return l.statesError() && l.Error == interruptedMessage
 }
 
 // statesFailure reports whether the line is a `result` that states an error of
 // Amp's own: any error but the cancel wording.
 func (l ampLine) statesFailure() bool {
-	return l.IsError && !l.statesCancel()
+	return l.statesError() && !l.statesCancel()
 }
 
 // answersSignal reports whether line is Amp's answer to the cancel signal that
@@ -396,7 +402,7 @@ func (a *Agent) handleResultLine(proc *ampProcess, raw []byte) {
 		switch {
 		case turn.interruptRequested && !line.statesFailure():
 			return agent.MessageCompletionInterrupted, raw, true
-		case line.IsError:
+		case line.statesError():
 			if proc != nil {
 				proc.resumeAfterExit.Store(true)
 			}
@@ -408,7 +414,7 @@ func (a *Agent) handleResultLine(proc *ampProcess, raw []byte) {
 	if !ended {
 		a.prepareSteerRecovery()
 	}
-	if !ended && line.IsError && !answersSignal(proc, line) {
+	if !ended && line.statesError() && !answersSignal(proc, line) {
 		a.sink.PersistLeapMuxNotification(map[string]any{
 			contracts.NotificationFieldType:  contracts.NotificationTypeAgentError,
 			contracts.NotificationFieldError: line.Error,

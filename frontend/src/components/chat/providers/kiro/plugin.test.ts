@@ -2,7 +2,8 @@ import type { ControlPrompt } from '../../model/controlPrompt'
 import { create } from '@bufbuild/protobuf'
 import { describe, expect, it, vi } from 'vitest'
 import { ControlDecisionSchema, ElicitationAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { extractChatRow, extractedRow } from '../../rowExtraction'
 import { describeACPCallRows, describeACPProviderBasics } from '../acp/testUtils'
 import { providerFor } from '../registry'
@@ -135,18 +136,20 @@ describe('kiro provider', () => {
     it('draws a divider from the stop reason of turn_end', () => {
       const parent = turnEnd('end_turn')
       expect(plugin.transcript.classify(input(parent, null, AgentProvider.KIRO))).toEqual({ kind: 'result_divider' })
-      expect(plugin.transcript.extractDivider(parent)).toEqual({ label: 'Turn ended' })
+      expect(drawTurnEnd(plugin.transcript.extractDivider, parent, MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
     })
 
     it('states a reason that is not the ordinary end', () => {
-      expect(plugin.transcript.extractDivider(turnEnd('max_tokens'))?.label).toContain('max_tokens')
-      expect(plugin.transcript.extractDivider(turnEnd('cancelled'))).toEqual({ label: 'Turn interrupted' })
+      expect(drawTurnEnd(plugin.transcript.extractDivider, turnEnd('max_tokens'), MessageCompletion.COMPLETE)?.label).toContain('max_tokens')
+      expect(drawTurnEnd(plugin.transcript.extractDivider, turnEnd('cancelled'), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
+      expect(drawTurnEnd(plugin.transcript.extractDivider, turnEnd('error'), MessageCompletion.ERROR)).toEqual({ label: 'Turn failed', isError: true })
     })
 
     it('still reads the prompt response of a turn LeapMux started', () => {
       const parent = { stopReason: 'end_turn' }
       expect(plugin.transcript.classify(input(parent, null, AgentProvider.KIRO))).toEqual({ kind: 'result_divider' })
-      expect(plugin.transcript.extractDivider(parent)).toEqual({ label: 'Turn ended' })
+      expect(drawTurnEnd(plugin.transcript.extractDivider, parent, MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
+      expect(drawTurnEnd(plugin.transcript.extractDivider, { stopReason: 'error' }, MessageCompletion.ERROR)).toEqual({ label: 'Turn failed', isError: true })
     })
 
     it('hides every other session_info_update', () => {

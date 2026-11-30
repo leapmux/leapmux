@@ -58,6 +58,15 @@ export const WORKSPACE_KEYBINDINGS: readonly Keybinding[] = [
   { key: 'Alt+PageUp', command: 'app.scrollActiveTabPageUp', when: '!dialogOpen' },
   { key: 'Alt+PageDown', command: 'app.scrollActiveTabPageDown', when: '!dialogOpen' },
 
+  // Chat landmark navigation
+  { key: '$mod+Alt+ArrowUp', command: 'chat.previousPrompt', when: 'activeTabType == "agent" && !terminalFocused && !dialogOpen' },
+  { key: '$mod+Alt+ArrowDown', command: 'chat.nextPrompt', when: 'activeTabType == "agent" && !terminalFocused && !dialogOpen' },
+  { key: '$mod+Alt+Shift+ArrowUp', command: 'chat.previousAttention', when: 'activeTabType == "agent" && !terminalFocused && !dialogOpen' },
+  { key: '$mod+Alt+Shift+ArrowDown', command: 'chat.nextAttention', when: 'activeTabType == "agent" && !terminalFocused && !dialogOpen' },
+  { key: '$mod+Alt+e', command: 'chat.nextError', when: 'activeTabType == "agent" && !terminalFocused && !dialogOpen' },
+  { key: '$mod+Alt+o', command: 'chat.toggleOutline', when: 'activeTabType == "agent" && !terminalFocused && !dialogOpen' },
+  { key: '$mod+Alt+b', command: 'chat.navigateBack', when: 'activeTabType == "agent" && !terminalFocused && !dialogOpen' },
+
   // Layout
   { key: '$mod+Backslash', command: 'app.splitTileHorizontal' },
   { key: '$mod+Shift+Backslash', command: 'app.splitTileVertical' },

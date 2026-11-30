@@ -14,13 +14,13 @@
 
 import type { MessageCategory } from '../messageClassifier'
 import type { AssistantTextSegment } from '../model/assistantText'
-import type { TurnEnd } from '../model/divider'
 import type { CompactionDetails, NotificationEntry } from '../model/notification'
 import type { ChatRow } from '../model/row'
 import type { ToolCall } from '../model/toolCall'
 import type { ProviderPermissionPresets } from '../providerSettings'
 import type { ResolvedMessageContent, RowExtractionInput } from '../rowExtractionTypes'
-import type { AgentProvider, AssembledMessageKind, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { TurnEndDetails, TurnOutcome } from '../turnEndLabel'
+import type { AgentProvider, AssembledMessageKind, LandmarkKind, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ParsedMessageContent } from '~/lib/messageParser'
 import type { ToolSpanRole } from '~/lib/messageSpan'
 import type { ContextUsageInfo, RateLimitUpdate } from '~/models/agentSession'
@@ -62,6 +62,11 @@ export type ClassificationInput = ResolvedMessageContent & {
    * row LeapMux wrote.
    */
   source?: MessageSource
+  /**
+   * The stored landmark kind of the row. Read ONLY by the provider-neutral rules
+   * of `classifyMessage`, never by a plugin.
+   */
+  landmarkKind?: LandmarkKind
   assembledKind?: AssembledMessageKind
   completion?: MessageCompletion
   spanId?: string
@@ -180,21 +185,15 @@ export interface ProviderTranscriptCapability {
   notificationEntry?: (msg: Record<string, unknown>) => NotificationEntry[]
 
   /**
-   * Read a turn-end frame into the shared {@link TurnEnd}.
+   * Read a turn-end frame into the details of its divider for the given outcome.
    *
-   * A turn end is a cross-provider surface: every provider ends a turn and each states
-   * it in its own frame -- a Claude `result` subtype, a Codex `turn.status`, a ZCode
-   * `resultType`, an Agent Client Protocol `stopReason`. The plugin reads ITS frame and
-   * states the label; `extractChatRow` adds the totals the worker measured, which are
-   * the same fields for every provider. Returns null for a frame this provider does not
-   * recognize as a turn end, and the row then draws the shared unrecognized card.
-   *
-   * `completion` is LeapMux's OWN reading of how the turn ended, which a provider
-   * frame can contradict: Claude reports an interrupted turn with the same error
-   * subtype it uses for a genuine failure, and only LeapMux knows it asked for the
-   * stop. A plugin that needs no such correction ignores the parameter.
+   * Returns null for a frame that the plugin does not recognize as a turn end, and
+   * otherwise the details that its frame states for the given outcome. The outcome comes
+   * from the completion that the Worker stored, and no plugin decides it. Claude reports
+   * an interrupted turn with the same error subtype as a failure, so a plugin needs the
+   * outcome to choose its details.
    */
-  extractDivider: (parsed: unknown, completion?: MessageCompletion) => TurnEnd | null
+  extractDivider: (parsed: unknown, outcome: TurnOutcome) => TurnEndDetails | null
 }
 
 /**

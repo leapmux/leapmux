@@ -6,11 +6,12 @@ import { MCP_ELICITATION_ACTION } from '~/generated/contracts/mcp-elicitation'
 import { MIMO_DEFAULT_MODE, MIMO_MODE, MIMO_OPTION, MIMO_PERMISSION_POLICY, MIMO_STATUS_TYPE, MIMO_TOOL } from '~/generated/contracts/mimo-protocol'
 import { OPENCODE_EVENT } from '~/generated/contracts/opencode-protocol'
 import { ControlDecisionSchema, ElicitationAction } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { assembledMessageRow } from '~/test-support/assembledMessages'
 import { buildControlResponseEnvelope } from '~/test-support/controlResponses'
 import { mimoFrame, openingFrame, parsedFrame, statusFrame, TEST_SESSION, toolFrame } from '~/test-support/mimoFixtures'
 import { providerQuotableText } from '~/test-support/toolCallFixture'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { extractChatRow, extractedRow } from '../../rowExtraction'
 import { providerFor } from '../registry'
 
@@ -209,7 +210,7 @@ describe('mimo plugin controls', () => {
 // MiMo frame, which a reader of another provider would not.
 describe('mimo plugin transcript', () => {
   it('reads the turn end and the retry of a MiMo frame', () => {
-    expect(plugin.transcript.extractDivider(statusFrame(MIMO_STATUS_TYPE.Idle))).toEqual({ label: 'Turn ended' })
+    expect(drawTurnEnd(plugin.transcript.extractDivider, statusFrame(MIMO_STATUS_TYPE.Idle), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
     expect(plugin.transcript.notificationEntry?.(statusFrame(MIMO_STATUS_TYPE.Retry, { attempt: 1 }))).toEqual([
       { kind: 'retry', scope: 'api', attempt: 1 },
     ])

@@ -224,15 +224,15 @@ func TestQwenBackgroundSubagentStreamsItsTranscript(t *testing.T) {
 	assert.Equal(t, []string{"reasoning:Child thinking.", "text:Child will list.", "text:Child done: listed."}, childTexts(child),
 		"the records written before the notice all reach the tab, the last ones by the final read")
 	assert.Len(t, spanRows(child.Messages(), "call_22ab86821a"), 2)
-	assert.Equal(t, []string{"send_message: also check the tests"}, childUserMessages(child), "a message the parent sent to the running child reaches its tab")
+	assert.Equal(t, []string{"CHILD_TASK: list the files", "send_message: also check the tests"}, childUserMessages(child), "the opening prompt and a message the parent sent to the running child reach its tab as user message landmarks")
 }
 
-// childUserMessages reads the messages that the parent sent to one running
-// child. The spawn's prompt opens the tab with no mark, so it is not one.
+// childUserMessages reads the user-message landmarks persisted to one child
+// tab, including the opening prompt and follow-up messages from the parent.
 func childUserMessages(child *agenttest.Sink) []string {
 	var texts []string
 	for _, message := range child.Messages() {
-		if message.MarkType != leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE {
+		if message.LandmarkKind != leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE {
 			continue
 		}
 		var user struct {
@@ -1159,7 +1159,7 @@ func TestQwenSendMessageRevivesFinishedSubagentAndResumesTranscriptTail(t *testi
 	)
 	clock.Advance(transcriptPollInterval).MustWait(ctx)
 	testutil.RequireEventually(t, func() bool {
-		return len(childUserMessages(child)) == 1
+		return len(childUserMessages(child)) == 2
 	}, "restarted tail must read Job 2 user message live from the saved offset")
 
 	a.HandleOutput(backgroundDone(t, "failed"))
@@ -1168,7 +1168,7 @@ func TestQwenSendMessageRevivesFinishedSubagentAndResumesTranscriptTail(t *testi
 	assert.Equal(t, bgtask.StatusFailed, row.Status)
 	assert.Equal(t, []string{"text:Job 1 done.", "text:Job 2 done."}, childTexts(child),
 		"resuming from saved offset must not replay Job 1 records")
-	assert.Equal(t, []string{"Run job 2"}, childUserMessages(child),
+	assert.Equal(t, []string{"CHILD_TASK: job 1", "Run job 2"}, childUserMessages(child),
 		"Job 2 user message must reach the child transcript")
 
 	// A failed or cancelled send_message call carrying task_id on tool_call or

@@ -1985,13 +1985,26 @@ func TestReviveBackgroundTask_TrustsTheDatabaseOverAStaleCache(t *testing.T) {
 	assert.Empty(t, transcriptMessages(t, svc, childID))
 }
 
-// PersistChildUserMessage is the write a revive makes, and its three properties
-// are what the delivered message depends on. Nothing tested the REAL sink: the
-// provider test asserts against a fake that was written to return the right
-// mark, so removing the mark from the sink -- or routing the call through the
-// emptiness-guarded opening-prompt path -- would break the scroll rail with a
-// green suite.
-func TestPersistChildUserMessage_AppendsWithTheScrollRailMark(t *testing.T) {
+func TestPersistChildPrompt_StoresTheUserMessageLandmark(t *testing.T) {
+	t.Parallel()
+
+	svc, sink := setupRootSink(t, "root-prompt-landmark")
+	childID, err := sink.EnsureChildAgent(agent.ChildAgentSpec{
+		RegistryRole: bgtask.RoleChildTask,
+		SpawnSpanID:  "span-prompt", ProviderChildKey: "task-prompt", Title: "PROMPT",
+	})
+	require.NoError(t, err)
+	require.NoError(t, sink.PersistChildPrompt(childID, "Find every caller."))
+
+	rows, err := svc.Queries.ListAllMessagesByAgentID(context.Background(),
+		db.ListAllMessagesByAgentIDParams{AgentID: childID})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	require.NotNil(t, rows[0].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, *rows[0].LandmarkKind)
+}
+
+func TestPersistChildUserMessage_AppendsWithTheUserMessageLandmark(t *testing.T) {
 	t.Parallel()
 
 	svc, sink := setupRootSink(t, "root-1")
@@ -2012,10 +2025,10 @@ func TestPersistChildUserMessage_AppendsWithTheScrollRailMark(t *testing.T) {
 		db.ListAllMessagesByAgentIDParams{AgentID: childID})
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
-	assert.Equal(t, leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE, workerdb.StorageEnumValue(rows[1].MarkType),
-		"a mid-transcript user message is exactly what the scroll rail exists to find")
-	assert.Equal(t, leapmuxv1.MarkType_MARK_TYPE_UNSPECIFIED, workerdb.StorageEnumValue(rows[0].MarkType),
-		"and the opening prompt carries none, so the rail does not point at it")
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, workerdb.StorageEnumValue(rows[1].LandmarkKind),
+		"a mid-transcript user message carries the user-message landmark")
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, workerdb.StorageEnumValue(rows[0].LandmarkKind),
+		"the opening prompt starts the first episode as a user-message landmark")
 }
 
 // The two no-ops the doc promises. A blank text and an empty child id both write

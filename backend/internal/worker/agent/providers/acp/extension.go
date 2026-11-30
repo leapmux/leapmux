@@ -352,10 +352,12 @@ type Hooks struct {
 	// The result can suppress a failure note or supply the agent's native failure frame.
 	// A stop ignores that frame and writes no failure note.
 	PromptEnded func(err error, stopped bool) PromptEnding
-	// IsCancelledTurnEnd reports whether a provider's native turn-end frame states
-	// cancellation when its wire shape differs from standard ACP stopReason fields.
-	// It must be pure and acquire no base locks because callers invoke it under b.Mu.
-	IsCancelledTurnEnd func(frame json.RawMessage) bool
+	// TurnEndCompletion returns the completion that a provider states beyond
+	// the standard ACP stopReason rule, for a native frame shape or a
+	// stop-reason word that the standard rule does not know, or empty for the
+	// standard rule. It must be pure and acquire no base locks because callers
+	// invoke it under b.Mu.
+	TurnEndCompletion func(frame json.RawMessage) agent.MessageCompletion
 	// IdleInterrupt runs during an idle Base.Interrupt after session/cancel succeeds
 	// and idle root tools and spans have been reset. It does not run when a new turn
 	// started concurrently. No base locks are held.

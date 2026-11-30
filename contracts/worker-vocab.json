@@ -91,6 +91,7 @@
     }
   },
   "notificationThreadWrapperType": "notification_thread",
+  "turnEndWithoutFrameType": "turn_end_without_frame",
   "messageMetadataFields": {
     "DurationMs": "duration_ms",
     "ToolUses": "num_tool_uses",

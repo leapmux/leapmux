@@ -249,6 +249,21 @@ describe('createPendingRows', () => {
     })
   })
 
+  it('does not copy dividerAbove from a request row to its pending row', () => {
+    withPendingRows([request, text], {
+      items: () => [
+        {
+          ...itemOf(request),
+          dividerAbove: true,
+        },
+        itemOf(text),
+      ],
+    }, ({ items }) => {
+      expect(items()[0]?.dividerAbove).toBe(true)
+      expect(items()[1]?.dividerAbove).toBeUndefined()
+    })
+  })
+
   it('keeps every row of the list on the conversation\'s sequence map while a call runs', () => {
     withPendingRows([request, text], {}, ({ items }) => {
       expect(rowStartSeqs(items())).toEqual([1, 1.5, 2, 3])

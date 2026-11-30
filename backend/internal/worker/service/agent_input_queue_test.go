@@ -1534,12 +1534,12 @@ func TestAcceptedTranscriptProtoCarriesTheSpanColumn(t *testing.T) {
 
 	message := acceptedTranscriptProto(inputqueue.AcceptedTranscript{
 		ID: "input-1", AgentID: "agent-1", Seq: 7, SpanLines: `[{"color":3}]`,
-		MarkType: leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE,
+		LandmarkKind: leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE,
 	})
 	assert.Equal(t, `[{"color":3}]`, message.GetSpanLines())
 	assert.Equal(t, int64(7), message.GetSeq())
 	assert.Equal(t, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, message.GetSource())
-	assert.Equal(t, leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE, message.GetMarkType())
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, message.GetLandmarkKind())
 }
 
 // A snapshot the store did not build still cannot exceed the channel budget.

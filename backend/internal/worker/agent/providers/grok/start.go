@@ -139,7 +139,7 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 			providerkit.EndCompaction(a.Sink())
 			return acp.PromptEnding{}
 		},
-		IsCancelledTurnEnd: grokIsCancelledTurnEnd,
+		TurnEndCompletion: grokTurnEndCompletion,
 		// The first genuine model output after a retry resolves its row. The
 		// handler claims no update.
 		SessionUpdateHandler: a.observeRetryContent,

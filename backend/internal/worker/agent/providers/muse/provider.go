@@ -61,7 +61,10 @@ func (museProvider) Classify(raw json.RawMessage) agent.NotificationClassificati
 	case contracts.MuseMethodItemStarted, contracts.MuseMethodItemUpdated, contracts.MuseMethodItemCompleted:
 		item := message.Params.Item
 		if item.Kind == contracts.MuseItemKindCompaction && item.Status != "" && item.Status != contracts.MuseItemStatusInProgress {
-			return agent.CompactionBoundaryNotification()
+			if item.Status == contracts.MuseItemStatusCompleted && (item.Outcome == "" || item.Outcome == contracts.MuseCompactionOutcomeCompacted) {
+				return agent.CompactionBoundaryNotification()
+			}
+			return agent.IncompleteCompactionBoundaryNotification()
 		}
 	}
 	return agent.NotificationClassification{}

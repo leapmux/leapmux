@@ -60,6 +60,9 @@ func (s zcodeProgressSink) PersistNotification(source leapmuxv1.MessageSource, c
 func (s zcodeProgressSink) PersistTurnEnd(content agent.MessageContent, span agent.SpanInfo) error {
 	return s.ProviderServices.PersistTurnEnd(s.CaptureMessage(content, span), span)
 }
+func (s zcodeProgressSink) PersistTurnEndUnpublished(content agent.MessageContent, span agent.SpanInfo) error {
+	return s.ProviderServices.PersistTurnEndUnpublished(s.CaptureMessage(content, span), span)
+}
 
 func (s zcodeProgressSink) PersistWorkerNotification(content agent.MessageContent) (bool, error) {
 	return s.ProviderServices.PersistWorkerNotification(s.CaptureMessage(content, agent.SpanInfo{}))

@@ -655,7 +655,11 @@ func TestClineCompactionStartIsLiveThenOnlyTheEndPersists(t *testing.T) {
 			require.True(t, exists)
 			assert.Nil(t, value)
 			require.Len(t, r.sink.PersistedNotifications(), 1)
-			assert.Equal(t, agent.CompactionBoundaryNotification(), (clineProvider{}).Classify(r.sink.LastNotification().Content))
+			want := agent.IncompleteCompactionBoundaryNotification()
+			if phase == contracts.ClineNoticePhaseCompleted {
+				want = agent.CompactionBoundaryNotification()
+			}
+			assert.Equal(t, want, (clineProvider{}).Classify(r.sink.LastNotification().Content))
 		})
 	}
 }
@@ -1005,4 +1009,95 @@ func TestClineEndTurnEdgeCases(t *testing.T) {
 		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
 			r.sink.NativeReplyRetirements()[receipt])
 	})
+}
+
+func TestNativeRunEndCompletion(t *testing.T) {
+	t.Parallel()
+	abortedReasons := []string{
+		"",
+		contracts.ClineRunReasonCompleted,
+		contracts.ClineRunReasonAborted,
+		contracts.ClineRunReasonError,
+		contracts.ClineRunReasonMaxIterations,
+		contracts.ClineRunReasonMistakeLimit,
+	}
+	for _, reason := range abortedReasons {
+		assert.Equal(t, agent.MessageCompletionInterrupted,
+			nativeRunEnd{eventName: contracts.ClineEventRunAborted, reason: reason}.completion(false),
+			"run.aborted with reason %q", reason)
+	}
+	for _, reason := range []string{
+		contracts.ClineRunReasonError,
+		contracts.ClineRunReasonCompleted,
+		contracts.ClineRunReasonMaxIterations,
+		contracts.ClineRunReasonMistakeLimit,
+	} {
+		assert.Equal(t, agent.MessageCompletionError,
+			nativeRunEnd{eventName: contracts.ClineEventRunFailed, reason: reason}.completion(false),
+			"run.failed with reason %q", reason)
+	}
+	assert.Equal(t, agent.MessageCompletionInterrupted,
+		nativeRunEnd{eventName: contracts.ClineEventRunFailed, reason: contracts.ClineRunReasonAborted}.completion(false))
+
+	assert.Equal(t, agent.MessageCompletionComplete,
+		nativeRunEnd{eventName: contracts.ClineEventRunCompleted, reason: contracts.ClineRunReasonCompleted}.completion(false))
+	assert.Equal(t, agent.MessageCompletionComplete,
+		nativeRunEnd{eventName: contracts.ClineEventRunCompleted, reason: contracts.ClineRunReasonMaxIterations}.completion(false))
+	assert.Equal(t, agent.MessageCompletionError,
+		nativeRunEnd{eventName: contracts.ClineEventRunCompleted, reason: contracts.ClineRunReasonMistakeLimit}.completion(false))
+
+	for _, eventName := range []string{
+		contracts.ClineEventRunCompleted,
+		contracts.ClineEventRunFailed,
+		contracts.ClineEventRunAborted,
+	} {
+		assert.Equal(t, agent.MessageCompletionInterrupted,
+			nativeRunEnd{eventName: eventName, reason: contracts.ClineRunReasonCompleted}.completion(true),
+			"interrupted %q", eventName)
+	}
+}
+
+func TestAbortedRunWithAnotherReasonClosesItsToolsAsInterrupted(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	requestID := r.startTurn(t, "Run a command.")
+	r.emit(contracts.ClineEventToolStarted, map[string]any{"toolCallId": "call_1", "toolName": "run_commands", "input": map[string]any{}})
+	r.emit(contracts.ClineEventRunAborted, map[string]any{"reason": contracts.ClineRunReasonError})
+	r.hub.reply(requestID, fakeReply{})
+	waitFor(t, func() bool { return !r.turnActive() }, "the aborted run ends")
+
+	var closing *agenttest.Message
+	for i := range r.sink.Messages() {
+		msg := r.sink.Messages()[i]
+		if msg.Closing && msg.SpanID == "call_1" {
+			closing = &msg
+			break
+		}
+	}
+	require.NotNil(t, closing, "expected open tool call_1 to be closed")
+	assert.Equal(t, agent.MessageCompletionInterrupted, closing.Completion)
+}
+
+func TestFailedRunWithASuccessReasonDoesNotContinueThePlan(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func(c *rigConfig) {
+		c.opts.Options = options(agent.OptionIDPermissionMode, contracts.ClinePermissionModePlan)
+	})
+	r.hub.store(r.sessionID(), []any{})
+	requestID := r.startTurn(t, "Go ahead.")
+	r.emit(contracts.ClineEventAssistantFinished, map[string]any{"text": "Plan: edit it."})
+	r.emit(contracts.ClineEventApprovalRequested, approval("p1", contracts.ClineToolSwitchToActMode))
+	waitFor(t, func() bool { return r.sink.PublishedControlCount() == 1 }, "the plan approval is published")
+	require.NoError(t, r.agent.SendRawInput(r.sink.Answer("p1", mustJSON(t, contracts.ClineApprovalReply{ApprovalId: "p1", Approved: true}))))
+	tool := question(r, "tool-1")
+	tool["capabilityName"] = capabilitySwitchToActMode
+	tool["payload"] = map[string]any{"toolName": contracts.ClineToolSwitchToActMode, "input": map[string]any{}}
+	r.emit(contracts.ClineEventCapabilityRequested, tool)
+	waitFor(t, func() bool { return len(r.hub.commandsNamed(commandCapabilityRespond)) == 1 }, "the plan tool runs")
+	r.emit(contracts.ClineEventRunFailed, map[string]any{"reason": contracts.ClineRunReasonMaxIterations})
+	r.hub.reply(requestID, fakeReply{})
+
+	waitFor(t, func() bool { return len(r.hub.commandsNamed(commandSessionCreate)) == 2 }, "the approved mode applies")
+	waitFor(t, func() bool { return !r.turnActive() }, "the settle releases the input queue")
+	assert.Len(t, r.hub.commandsNamed(commandSessionSendInput), 1, "a failed run with max_iterations must not continue the plan")
 }

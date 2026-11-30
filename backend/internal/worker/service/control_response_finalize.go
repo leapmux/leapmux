@@ -95,8 +95,9 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 		if err != nil {
 			return err
 		}
+		content.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE
 		prepared := svc.Output.prepareMessage(agentID, provider, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, content,
-			agent.SpanInfo{MarkType: leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE}, nil)
+			agent.SpanInfo{}, nil)
 		write = &prepared
 	}
 	st, _, release := svc.Output.lockControlMutation(agentID, "")

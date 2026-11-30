@@ -24,10 +24,20 @@ type copilotProvider struct {
 	agent.ProviderDefaults
 }
 
+func copilotCompactionSucceeded(data json.RawMessage) bool {
+	var payload struct {
+		Success bool `json:"success"`
+	}
+	return json.Unmarshal(data, &payload) == nil && payload.Success
+}
+
 // Classify identifies every native compaction end as a notification boundary.
 func (copilotProvider) Classify(raw json.RawMessage) agent.NotificationClassification {
-	if _, ok := copilotEventOfType(raw, contracts.CopilotEventSessionCompactionComplete); ok {
-		return agent.CompactionBoundaryNotification()
+	if data, ok := copilotEventOfType(raw, contracts.CopilotEventSessionCompactionComplete); ok {
+		if copilotCompactionSucceeded(data) {
+			return agent.CompactionBoundaryNotification()
+		}
+		return agent.IncompleteCompactionBoundaryNotification()
 	}
 	return agent.NotificationClassification{}
 }

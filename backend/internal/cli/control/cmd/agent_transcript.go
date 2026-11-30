@@ -55,16 +55,30 @@ func runAgentMessage(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var resp leapmuxv1.GetAgentMessageResponse
-	if err := callInnerRPC(s.ctx, s.c, got.WorkerID, leapmuxv1connect.WorkerAgentServiceGetAgentMessageProcedure,
-		&leapmuxv1.GetAgentMessageRequest{AgentId: got.ID, Seq: seq, IncludeReplyText: true}, &resp); err != nil {
+	var resp leapmuxv1.GetAgentMessagesResponse
+	if err := callInnerRPC(s.ctx, s.c, got.WorkerID, leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure,
+		&leapmuxv1.GetAgentMessagesRequest{
+			AgentId:          got.ID,
+			Lookups:          []*leapmuxv1.AgentMessageLookup{{Seq: seq}},
+			IncludeReplyText: true,
+		}, &resp); err != nil {
 		return nil, err
 	}
-	if resp.GetMessage() == nil {
+	if resp.GetServedLookups() == 0 {
+		return nil, cli.Newf(cli.CodeUnavailable, "agent %s message at seq %d is too large to fetch", got.ID, seq)
+	}
+	var found *leapmuxv1.AgentChatMessage
+	for _, m := range resp.GetMessages() {
+		if m.GetSeq() == seq {
+			found = m
+			break
+		}
+	}
+	if found == nil {
 		return nil, cli.Newf(cli.CodeNotFound, "agent %s has no message at seq %d", got.ID, seq)
 	}
 	return formattedAgentMessage{
-		agentMessage: renderAgentMessage(resp.GetMessage()),
+		agentMessage: renderAgentMessage(found),
 		opts: messageFormatOptions{
 			raw:  boolFlag(inv, "raw"),
 			full: true,
@@ -128,41 +142,43 @@ func runAgentSpan(inv *cli.Invocation) (any, error) {
 	}, nil
 }
 
-func newAgentMarksCommand() *cobra.Command {
+func newAgentLandmarksCommand() *cobra.Command {
 	return cli.NewLeaf(cli.Leaf{
-		Use:   "marks [agent]",
-		Short: "List transcript jump marks (user prompts, plans, errors) and sequence limits (default: this agent)",
+		Use:   "landmarks [agent]",
+		Short: "List transcript landmarks (prompts, answers, turn ends, reports, compactions, errors) and sequence limits (default: this agent)",
 		Examples: []cli.Example{
-			{Command: "leapmux agent marks"},
-			{Command: "leapmux agent marks 87a19d5f"},
+			{Command: "leapmux agent landmarks"},
+			{Command: "leapmux agent landmarks 87a19d5f"},
 		},
 		Flags:    addTargetWorkspaceFlag,
 		Complete: completeTargets,
-		Run:      runAgentMarks,
+		Run:      runAgentLandmarks,
 	})
 }
 
-type agentMarkRow struct {
-	Seq  int64  `json:"seq" table:"SEQ"`
-	Type string `json:"type" table:"TYPE"`
+type agentLandmarkRow struct {
+	Seq        int64  `json:"seq" table:"SEQ"`
+	Kind       string `json:"kind" table:"KIND"`
+	Completion string `json:"completion,omitempty" table:"COMPLETION"`
+	CreatedAt  string `json:"created_at" table:"CREATED"`
 }
 
-type agentMarksResult struct {
-	AgentID string         `json:"agent_id"`
-	MinSeq  *int64         `json:"min_seq,omitempty"`
-	MaxSeq  *int64         `json:"max_seq,omitempty"`
-	Marks   []agentMarkRow `json:"marks"`
+type agentLandmarksResult struct {
+	AgentID   string             `json:"agent_id"`
+	MinSeq    *int64             `json:"min_seq,omitempty"`
+	MaxSeq    *int64             `json:"max_seq,omitempty"`
+	Landmarks []agentLandmarkRow `json:"landmarks"`
 }
 
-func (r agentMarksResult) QuietLines() []string {
-	out := make([]string, 0, len(r.Marks))
-	for _, m := range r.Marks {
-		out = append(out, strconv.FormatInt(m.Seq, 10))
+func (r agentLandmarksResult) QuietLines() []string {
+	out := make([]string, 0, len(r.Landmarks))
+	for _, l := range r.Landmarks {
+		out = append(out, strconv.FormatInt(l.Seq, 10))
 	}
 	return out
 }
 
-func runAgentMarks(inv *cli.Invocation) (any, error) {
+func runAgentLandmarks(inv *cli.Invocation) (any, error) {
 	s, err := openSession(inv)
 	if err != nil {
 		return nil, err
@@ -172,20 +188,29 @@ func runAgentMarks(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	var resp leapmuxv1.ListMessageMarksResponse
-	if err := callInnerRPC(s.ctx, s.c, got.WorkerID, leapmuxv1connect.WorkerAgentServiceListMessageMarksProcedure,
-		&leapmuxv1.ListMessageMarksRequest{AgentId: got.ID}, &resp); err != nil {
+	var resp leapmuxv1.ListLandmarksResponse
+	if err := callInnerRPC(s.ctx, s.c, got.WorkerID, leapmuxv1connect.WorkerAgentServiceListLandmarksProcedure,
+		&leapmuxv1.ListLandmarksRequest{AgentId: got.ID}, &resp); err != nil {
 		return nil, err
 	}
-	rows := make([]agentMarkRow, 0, len(resp.GetMarks()))
-	for _, m := range resp.GetMarks() {
-		rows = append(rows, agentMarkRow{Seq: m.GetSeq(), Type: enumToken(m.GetType())})
+	rows := make([]agentLandmarkRow, 0, len(resp.GetLandmarks()))
+	for _, l := range resp.GetLandmarks() {
+		completion := ""
+		if l.GetCompletion() != leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_UNSPECIFIED {
+			completion = enumToken(l.GetCompletion())
+		}
+		rows = append(rows, agentLandmarkRow{
+			Seq:        l.GetSeq(),
+			Kind:       enumToken(l.GetKind()),
+			Completion: completion,
+			CreatedAt:  l.GetCreatedAt(),
+		})
 	}
-	return agentMarksResult{
-		AgentID: got.ID,
-		MinSeq:  resp.MinSeq,
-		MaxSeq:  resp.MaxSeq,
-		Marks:   rows,
+	return agentLandmarksResult{
+		AgentID:   got.ID,
+		MinSeq:    resp.MinSeq,
+		MaxSeq:    resp.MaxSeq,
+		Landmarks: rows,
 	}, nil
 }
 
