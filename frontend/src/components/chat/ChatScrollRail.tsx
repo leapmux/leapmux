@@ -285,7 +285,12 @@ export function ChatScrollRail(props: ChatScrollRailProps) {
 
   return (
     <Show when={!hidden()}>
-      <div class={styles.railShell} aria-hidden="true">
+      <div
+        class={`${styles.railShell}${scrub.state() !== null
+          ? ` ${styles.railShellActive}`
+          : ''}`}
+        aria-hidden="true"
+      >
         <div
           ref={setRailRef}
           class={`${styles.rail}${idle()

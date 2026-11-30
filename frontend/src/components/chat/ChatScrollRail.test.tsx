@@ -887,4 +887,19 @@ describe('ChatScrollRail', () => {
       expect(ctx.onActivity).toHaveBeenCalledTimes(1)
     })
   })
+
+  it('elevates the rail shell stacking class while the lens is active and clears it when dismissed', () => {
+    withRailHeight(() => {
+      const ctx = renderRail({ scrollActive: true })
+      const rail = ctx.getByTestId('chat-scroll-rail')
+      const shell = rail.parentElement!
+      expect(shell.classList.contains(styles.railShellActive)).toBe(false)
+
+      rail.dispatchEvent(makePointerEvent('pointerdown', { pointerType: 'mouse', clientY: 200 }))
+      expect(shell.classList.contains(styles.railShellActive)).toBe(true)
+
+      rail.dispatchEvent(makePointerEvent('pointerup', { pointerType: 'mouse', clientY: 200 }))
+      expect(shell.classList.contains(styles.railShellActive)).toBe(false)
+    })
+  })
 })

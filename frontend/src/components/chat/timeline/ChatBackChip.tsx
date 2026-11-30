@@ -12,15 +12,17 @@ export interface ChatBackChipProps {
 export function ChatBackChip(props: ChatBackChipProps) {
   return (
     <div class={styles.backChip}>
-      <button
-        type="button"
-        class={styles.backButton}
-        data-testid="chat-back-chip"
-        onClick={() => props.onBack()}
-      >
-        <Icon icon={Undo2} size="xs" />
-        <span>Back</span>
-      </button>
+      <Tooltip text="Return to previous position">
+        <button
+          type="button"
+          class={styles.backButton}
+          data-testid="chat-back-chip"
+          onClick={() => props.onBack()}
+        >
+          <Icon icon={Undo2} size="xs" />
+          <span>Back</span>
+        </button>
+      </Tooltip>
       <Tooltip text="Dismiss" ariaLabel>
         <button
           type="button"

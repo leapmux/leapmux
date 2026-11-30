@@ -132,6 +132,7 @@ export function RailLens(props: RailLensProps) {
                 <div
                   class={joinClassNames(
                     styles.row,
+                    target().kind !== 'landmark' && styles.rowMuted,
                     isCurrent() && styles.rowCurrent,
                     clickable() && styles.rowInteractive,
                   )}
@@ -150,12 +151,12 @@ export function RailLens(props: RailLensProps) {
                   <span class={styles.rowIcon} style={{ color: `var(${iconSpec().tone})` }}>
                     <Icon icon={iconSpec().icon} size="xs" />
                   </span>
-                  <Show when={timeText()}>
-                    {t => <span class={styles.rowTime}>{t()}</span>}
-                  </Show>
                   <span class={joinClassNames(styles.rowLabel, isCurrent() && styles.rowLabelCurrent)}>
                     {labelText()}
                   </span>
+                  <Show when={timeText()}>
+                    {t => <span class={styles.rowTime}>{t()}</span>}
+                  </Show>
                 </div>
               </>
             )

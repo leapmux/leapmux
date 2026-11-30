@@ -1946,6 +1946,7 @@ export function checkDesignTokens(d) {
     'typography',
     'motion',
     'shadows',
+    'scrim',
   ])
     checkNoBackquotes(d[section], section)
   return {}
@@ -1957,6 +1958,9 @@ export function emitTsDesignTokens(d) {
   const warningText = `color-mix(in oklab, var(--warning), var(--foreground) ${d.derivedColors.warningTextForegroundMixPercent}%)`
   const successText = `color-mix(in oklab, var(--success), var(--foreground) ${d.derivedColors.successTextForegroundMixPercent}%)`
   const dangerText = `color-mix(in oklab, var(--danger), var(--foreground) ${d.derivedColors.dangerTextForegroundMixPercent}%)`
+  const hoverVeil = `color-mix(in oklab, var(--foreground) ${d.derivedColors.hoverVeilForegroundMixPercent}%, transparent)`
+  const primarySubtle = `color-mix(in oklab, var(--primary) ${d.derivedColors.primarySubtleMixPercent}%, var(--card))`
+  const primaryBorder = `color-mix(in oklab, var(--primary) ${d.derivedColors.primaryBorderMixPercent}%, var(--border))`
   return `${TS_HEADER('design-tokens.json')}
 // Shared palette-independent visual tokens generated from
 // contracts/design-tokens.json. PLAIN DATA with no imports so bare bun
@@ -1968,6 +1972,9 @@ export const PRIMARY_HOVER_EXPR = ${jsonString(primaryHover)} as const
 export const WARNING_TEXT_EXPR = ${jsonString(warningText)} as const
 export const SUCCESS_TEXT_EXPR = ${jsonString(successText)} as const
 export const DANGER_TEXT_EXPR = ${jsonString(dangerText)} as const
+export const HOVER_VEIL_EXPR = ${jsonString(hoverVeil)} as const
+export const PRIMARY_SUBTLE_EXPR = ${jsonString(primarySubtle)} as const
+export const PRIMARY_BORDER_EXPR = ${jsonString(primaryBorder)} as const
 `
 }
 

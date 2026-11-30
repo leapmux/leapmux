@@ -11,6 +11,9 @@ describe('LANDMARK_PRESENTATION', () => {
       labels.add(entry.label)
     }
     expect(labels.size).toBe(entries.length)
+    expect(LANDMARK_PRESENTATION['turn-waiting'].tone).toBe('--success-text')
+    expect(LANDMARK_PRESENTATION['turn-interrupted'].tone).toBe('--warning-text')
+    expect(LANDMARK_PRESENTATION['turn-failed'].tone).toBe('--danger-text')
   })
 
   it('keeps the wording of reader labels and exposes episode states', () => {

@@ -2999,18 +2999,25 @@ describe('checkScopes / checkTheme / checkValidate', () => {
     backquote.typography.sansStack = 'ui-sans-serif, `bad`'
     expectContractError(() => checkDesignTokens(backquote), 'design-tokens.json: typography.sansStack must not contain a backquote')
 
+    const scrimBackquote = structuredClone(shipped)
+    scrimBackquote.scrim.light = 'rgb(0 0 0 / `0.3`)'
+    expectContractError(() => checkDesignTokens(scrimBackquote), 'design-tokens.json: scrim.light must not contain a backquote')
+
     const badUnit = structuredClone(shipped)
     badUnit.radii.small = '4vw'
     expectContractError(() => checkDesignTokens(badUnit), 'design-tokens.json: radii.small must be a px, rem, or em length')
   })
 
-  it('emits DESIGN_TOKENS and all four derived OKLab expressions in emitTsDesignTokens', () => {
+  it('emits DESIGN_TOKENS and all seven derived OKLab expressions in emitTsDesignTokens', () => {
     const ts = emitTsDesignTokens(readContract('design-tokens'))
     expect(ts).toContain('export const DESIGN_TOKENS = {')
     expect(ts).toContain('export const PRIMARY_HOVER_EXPR = "color-mix(in oklab, var(--primary), var(--foreground) 15%)" as const')
     expect(ts).toContain('export const WARNING_TEXT_EXPR = "color-mix(in oklab, var(--warning), var(--foreground) 45%)" as const')
     expect(ts).toContain('export const SUCCESS_TEXT_EXPR = "color-mix(in oklab, var(--success), var(--foreground) 35%)" as const')
     expect(ts).toContain('export const DANGER_TEXT_EXPR = "color-mix(in oklab, var(--danger), var(--foreground) 35%)" as const')
+    expect(ts).toContain('export const HOVER_VEIL_EXPR = "color-mix(in oklab, var(--foreground) 7%, transparent)" as const')
+    expect(ts).toContain('export const PRIMARY_SUBTLE_EXPR = "color-mix(in oklab, var(--primary) 8%, var(--card))" as const')
+    expect(ts).toContain('export const PRIMARY_BORDER_EXPR = "color-mix(in oklab, var(--primary) 32%, var(--border))" as const')
     expect(ts).not.toMatch(/^import\s/m)
   })
 

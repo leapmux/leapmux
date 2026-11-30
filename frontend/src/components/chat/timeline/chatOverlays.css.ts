@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { controlReset } from '~/styles/shared.css'
 import { CHAT_RAIL_WIDTH_VAR } from '../chatChromeVars'
 
 export const backChip = style({
@@ -7,57 +8,68 @@ export const backChip = style({
   bottom: 'var(--space-3)',
   zIndex: 10,
   display: 'inline-flex',
-  alignItems: 'center',
+  alignItems: 'stretch',
   borderRadius: 'var(--radius-medium)',
   border: '1px solid var(--border)',
   backgroundColor: 'var(--card)',
-  boxShadow: 'var(--shadow-small)',
+  boxShadow: 'var(--shadow-medium)',
   overflow: 'hidden',
   touchAction: 'manipulation',
 })
 
-export const backButton = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  paddingBlock: 'var(--space-1)',
-  paddingInline: 'var(--space-2)',
-  margin: 0,
-  border: 'none',
-  background: 'transparent',
-  color: 'var(--foreground)',
-  font: 'inherit',
-  fontSize: 'var(--text-8)',
-  fontWeight: 500,
-  cursor: 'pointer',
-  touchAction: 'manipulation',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--accent)',
+export const backButton = style([
+  controlReset,
+  {
+    display: 'inline-flex',
+    alignItems: 'center',
+    gap: 'var(--space-1)',
+    paddingBlock: 'var(--space-1)',
+    paddingInline: 'var(--space-2)',
+    color: 'var(--foreground)',
+    fontFamily: 'inherit',
+    fontSize: 'var(--text-8)',
+    fontWeight: 'var(--font-normal)',
+    lineHeight: 'var(--leading-normal)',
+    cursor: 'pointer',
+    touchAction: 'manipulation',
+    transition: 'background-color var(--transition-fast)',
+    selectors: {
+      '&:hover': {
+        backgroundColor: 'var(--accent)',
+      },
+      '&:focus-visible': {
+        outline: '2px solid var(--ring)',
+        outlineOffset: '-2px',
+      },
     },
   },
-})
+])
 
-export const backDismiss = style({
-  display: 'inline-flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  paddingBlock: 'var(--space-1)',
-  paddingInline: 'var(--space-2)',
-  margin: 0,
-  border: 'none',
-  borderLeft: '1px solid var(--border)',
-  background: 'transparent',
-  color: 'var(--muted-foreground)',
-  cursor: 'pointer',
-  touchAction: 'manipulation',
-  selectors: {
-    '&:hover': {
-      backgroundColor: 'var(--accent)',
-      color: 'var(--foreground)',
+export const backDismiss = style([
+  controlReset,
+  {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    paddingBlock: 'var(--space-1)',
+    paddingInline: 'var(--space-2)',
+    borderLeft: '1px solid var(--border)',
+    color: 'var(--muted-foreground)',
+    cursor: 'pointer',
+    touchAction: 'manipulation',
+    transition: 'background-color var(--transition-fast), color var(--transition-fast)',
+    selectors: {
+      '&:hover': {
+        backgroundColor: 'var(--accent)',
+        color: 'var(--foreground)',
+      },
+      '&:focus-visible': {
+        outline: '2px solid var(--ring)',
+        outlineOffset: '-2px',
+      },
     },
   },
-})
+])
 
 export const stepButtons = style({
   'position': 'absolute',
@@ -80,17 +92,20 @@ export const stepButtons = style({
 export const stepButtonsIdle = style({
   opacity: 0,
   pointerEvents: 'none',
+  selectors: {
+    '&:focus-within': {
+      opacity: 1,
+      pointerEvents: 'auto',
+    },
+  },
 })
 
 export const stepButton = style({
   width: '36px',
   height: '36px',
-  backgroundColor: 'var(--background)',
-  opacity: 0.85,
+  backgroundColor: 'var(--card)',
+  boxShadow: 'var(--shadow-medium)',
+  opacity: 1,
   touchAction: 'manipulation',
-  selectors: {
-    '&:hover': {
-      opacity: 1,
-    },
-  },
+  transition: 'background-color var(--transition-fast)',
 })

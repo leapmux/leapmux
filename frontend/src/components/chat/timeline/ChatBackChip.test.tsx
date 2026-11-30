@@ -12,7 +12,10 @@ describe('ChatBackChip', () => {
       <ChatBackChip onBack={onBack} onDismiss={onDismiss} />
     ))
 
-    fireEvent.click(getByTestId('chat-back-chip'))
+    const back = getByTestId('chat-back-chip')
+    // Visible label "Back" is the accessible name (WCAG 2.5.3 Label in Name).
+    expect(back.getAttribute('aria-label')).toBeNull()
+    fireEvent.click(back)
     expect(onBack).toHaveBeenCalledTimes(1)
 
     fireEvent.click(getByTestId('chat-back-chip-dismiss'))

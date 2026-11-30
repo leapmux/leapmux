@@ -1780,7 +1780,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
           float at bottom-center, so the indicator takes the slot for the brief wait and
           the button reappears once the rows arrive (or the fetch times out).
         */}
-          <Show when={!loadingNewerShown() && (!scroll.atBottom() || props.pagination?.hasNewerMessages)}>
+          <Show when={!loadingNewerShown() && (!scroll.atBottom() || props.pagination?.hasNewerMessages) && !(timeline.loaded() && timeline.outlineOpen() && timeline.outlineSheet())}>
             <Tooltip text="Scroll to bottom" ariaLabel>
               <button
                 type="button"
@@ -1803,17 +1803,21 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                 labelFor={seq => props.timeline!.labelFor(seq)}
                 warmLabels={timeline.warmLabels}
                 warmAllPromptLabels={timeline.warmAllPromptLabels}
-                onJump={(seq) => { void timeline.navigator.jumpTo(seq) }}
+                onJump={(seq) => {
+                  if (timeline.outlineSheet())
+                    timeline.closeOutline()
+                  void timeline.navigator.jumpTo(seq)
+                }}
                 onClose={timeline.closeOutline}
               />
             </Show>
-            <Show when={timeline.navigator.canGoBack()}>
+            <Show when={timeline.navigator.canGoBack() && !(timeline.outlineOpen() && timeline.outlineSheet())}>
               <ChatBackChip
                 onBack={() => timeline.navigator.back()}
                 onDismiss={() => timeline.navigator.dismissBack()}
               />
             </Show>
-            <Show when={timeline.railOwner() === 'rail'}>
+            <Show when={timeline.railOwner() === 'rail' && !timeline.outlineOpen()}>
               <ChatStepButtons
                 active={railActivity.active()}
                 onStep={(dir) => {

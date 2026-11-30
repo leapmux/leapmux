@@ -5,7 +5,7 @@ import { episodeIndexAt } from './episodes'
 import { LANDMARK_LANES } from './landmark'
 
 export const OUTLINE_PANEL_MIN_WIDTH_PX = 560
-export const OUTLINE_PANEL_WIDTH_PX = 360
+export const OUTLINE_PANEL_WIDTH_PX = 340
 
 export type OutlineFilter = 'all' | 'attention' | 'errors' | 'reports'
 

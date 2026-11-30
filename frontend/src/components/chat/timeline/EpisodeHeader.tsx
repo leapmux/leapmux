@@ -4,6 +4,7 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import X from 'lucide-solid/icons/x'
 import { Show } from 'solid-js'
+import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { LandmarkKind } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -57,7 +58,15 @@ export function EpisodeHeader(props: EpisodeHeaderProps) {
   const displayLabel = () =>
     episodePromptLabel(props.episode.start !== undefined, props.promptLabel)
 
-  const timeText = () => formatLandmarkTime(props.atMs, props.nowMs)
+  const metaText = () => {
+    const parts: string[] = []
+    if (props.turn !== undefined && props.episode.turns > 1)
+      parts.push(`turn ${props.turn} of ${props.episode.turns}`)
+    const time = formatLandmarkTime(props.atMs, props.nowMs)
+    if (time)
+      parts.push(time)
+    return parts.join(' · ')
+  }
 
   const returnPointLabel = () => {
     const rp = props.returnPoint
@@ -80,26 +89,9 @@ export function EpisodeHeader(props: EpisodeHeaderProps) {
         <span class={styles.stateIcon} style={{ color: `var(${statePresentation().tone})` }}>
           <Icon icon={statePresentation().icon} size="xs" />
         </span>
-        <span class={styles.label}>{displayLabel()}</span>
-        <Show when={props.turn !== undefined && props.episode.turns > 0}>
-          <span class={styles.meta}>
-            · turn
-            {' '}
-            {props.turn}
-            {' '}
-            of
-            {' '}
-            {props.episode.turns}
-          </span>
-        </Show>
-        <Show when={timeText()}>
-          {t => (
-            <span class={styles.meta}>
-              ·
-              {' '}
-              {t()}
-            </span>
-          )}
+        <ClippedText text={displayLabel()} class={styles.label} />
+        <Show when={metaText()}>
+          {m => <span class={styles.meta}>{m()}</span>}
         </Show>
         <span class={styles.chevron}>
           <Icon icon={props.outlineOpen ? ChevronUp : ChevronDown} size="xs" />

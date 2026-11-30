@@ -18,6 +18,7 @@ import { firstNonEmptyLine } from '../rendererUtils'
 export interface LandmarkPresentation {
   label: string
   icon: LucideIcon
+  /** WCAG AA semantic token shared by rail marks and foreground icons. */
   tone: string
 }
 
@@ -37,22 +38,22 @@ export const LANDMARK_PRESENTATION = {
   'turn-waiting': {
     label: 'Agent finished',
     icon: CircleCheck,
-    tone: '--success',
+    tone: '--success-text',
   },
   'turn-interrupted': {
     label: 'Turn interrupted',
     icon: CircleSlash,
-    tone: '--warning',
+    tone: '--warning-text',
   },
   'turn-failed': {
     label: 'Turn failed',
     icon: CircleX,
-    tone: '--danger',
+    tone: '--danger-text',
   },
   'agent-error': {
     label: 'Agent error',
     icon: OctagonExclamationPoint,
-    tone: '--danger',
+    tone: '--danger-text',
   },
   'turn-continued': {
     label: 'Turn ended',
@@ -72,7 +73,7 @@ export const LANDMARK_PRESENTATION = {
   'failed-row': {
     label: 'Failed step',
     icon: TriangleExclamationPoint,
-    tone: '--danger',
+    tone: '--danger-text',
   },
 } satisfies Record<LandmarkRole, LandmarkPresentation>
 

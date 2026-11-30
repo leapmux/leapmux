@@ -19,7 +19,10 @@
     "primaryHoverForegroundMixPercent": 15,
     "warningTextForegroundMixPercent": 45,
     "successTextForegroundMixPercent": 35,
-    "dangerTextForegroundMixPercent": 35
+    "dangerTextForegroundMixPercent": 35,
+    "hoverVeilForegroundMixPercent": 7,
+    "primarySubtleMixPercent": 8,
+    "primaryBorderMixPercent": 32
   },
   "code": {
     "blockTintPercent": 6,
@@ -49,12 +52,18 @@
     "light": {
       "small": "0 1px 2px rgb(from var(--shadow-color) r g b / 0.08)",
       "medium": "0 4px 12px -2px rgb(from var(--shadow-color) r g b / 0.10), 0 1px 3px rgb(from var(--shadow-color) r g b / 0.06)",
-      "large": "0 16px 36px -8px rgb(from var(--shadow-color) r g b / 0.16), 0 4px 10px -2px rgb(from var(--shadow-color) r g b / 0.08)"
+      "large": "0 16px 36px -8px rgb(from var(--shadow-color) r g b / 0.16), 0 4px 10px -2px rgb(from var(--shadow-color) r g b / 0.08)",
+      "sheet": "0 -6px 20px -4px rgb(from var(--shadow-color) r g b / 0.12), 0 -1px 4px rgb(from var(--shadow-color) r g b / 0.06)"
     },
     "dark": {
       "small": "0 1px 2px rgb(0 0 0 / 0.30)",
       "medium": "0 6px 16px -2px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.30)",
-      "large": "0 20px 44px -8px rgb(0 0 0 / 0.60), 0 4px 12px -2px rgb(0 0 0 / 0.40)"
+      "large": "0 20px 44px -8px rgb(0 0 0 / 0.60), 0 4px 12px -2px rgb(0 0 0 / 0.40)",
+      "sheet": "0 -8px 24px -4px rgb(0 0 0 / 0.50), 0 -1px 4px rgb(0 0 0 / 0.30)"
     }
+  },
+  "scrim": {
+    "light": "rgb(0 0 0 / 0.28)",
+    "dark": "rgb(0 0 0 / 0.50)"
   }
 }

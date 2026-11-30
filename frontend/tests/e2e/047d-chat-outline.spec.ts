@@ -161,6 +161,7 @@ test.describe('chat outline and episode header', () => {
     expect(outlineBox!.y).toBeGreaterThanOrEqual(scrollerBox!.y + scrollerBox!.height / 2 - 2)
 
     await visibleOnly(page.locator(OUTLINE_EPISODE)).filter({ hasText: 'Alpha' }).first().click()
+    await expect(outline).toHaveCount(0)
     await expect(userBubbles(page).filter({ hasText: 'Alpha' }).first()).toBeInViewport()
   })
 
@@ -170,7 +171,6 @@ test.describe('chat outline and episode header', () => {
     test('steps with the buttons on a touch screen', async ({ page, authenticatedWorkspace, modelScript }) => {
       await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
       await jumpToOutlineEpisode(page, 'Bravo')
-      await visibleOnly(page.locator(OUTLINE_CLOSE)).click()
       await expect(visibleOnly(page.locator(OUTLINE))).toHaveCount(0)
 
       const scroller = chatScrollContainer(page)

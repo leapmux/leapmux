@@ -145,7 +145,7 @@ describe('ChatOutline', () => {
     const episodes = makeEpisodes()
     const onJump = vi.fn()
 
-    const { getAllByTestId, queryAllByTestId } = render(() => (
+    const { getAllByTestId, getByText, queryAllByTestId } = render(() => (
       <ChatOutline
         id="outline-1"
         episodes={episodes}
@@ -162,6 +162,7 @@ describe('ChatOutline', () => {
     ))
 
     expect(queryAllByTestId('chat-outline-entry')).toHaveLength(0)
+    expect(getByText('2 prompts')).toBeTruthy()
 
     fireEvent.click(getAllByTestId('chat-outline-episode')[0]!)
     expect(onJump).toHaveBeenCalledWith(10n)
@@ -169,13 +170,15 @@ describe('ChatOutline', () => {
     fireEvent.click(getAllByTestId('chat-outline-episode-toggle')[0]!)
     const entries = getAllByTestId('chat-outline-entry')
     expect(entries.length).toBe(3)
+    // Expanding an episode keeps the prompt counter steady instead of counting nested entries.
+    expect(getByText('2 prompts')).toBeTruthy()
     fireEvent.click(entries[2]!)
     expect(onJump).toHaveBeenCalledWith(20n)
   })
 
   it('filters by Needs you (attention lane only) and Errors (no interrupted turn)', () => {
     const episodes = makeEpisodes()
-    const { getByRole, getAllByTestId } = render(() => (
+    const { getByRole, getByText, getAllByTestId } = render(() => (
       <ChatOutline
         id="outline-1"
         episodes={episodes}
@@ -191,11 +194,15 @@ describe('ChatOutline', () => {
       />
     ))
 
+    expect(getByText('2 prompts')).toBeTruthy()
+
     fireEvent.click(getByRole('radio', { name: 'Needs you' }))
+    expect(getByText('3 items')).toBeTruthy()
     const attentionRoles = getAllByTestId('chat-outline-entry').map(el => el.dataset.role)
     expect(attentionRoles).toEqual(['turn-waiting', 'turn-interrupted', 'turn-failed'])
 
     fireEvent.click(getByRole('radio', { name: 'Errors' }))
+    expect(getByText('3 items')).toBeTruthy()
     const errorEntries = getAllByTestId('chat-outline-entry')
     expect(errorEntries.map(el => el.dataset.role)).not.toContain('turn-interrupted')
     expect(errorEntries.map(el => el.dataset.seq)).toEqual(['12', '14', '50'])
@@ -307,6 +314,77 @@ describe('ChatOutline', () => {
     expect(document.activeElement).toBe(input)
     fireEvent.keyDown(input, { key: 'Escape' })
     expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('focuses the sheet region without auto-focusing search on touch devices and closes when clicking the scrim', () => {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: query === '(pointer: coarse)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })))
+
+    const episodes = makeEpisodes()
+    const onClose = vi.fn()
+    const { getByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={true}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={onClose}
+      />
+    ))
+
+    const sheet = getByTestId('chat-outline')
+    const input = getByTestId('chat-outline-filter-input')
+    expect(document.activeElement).toBe(sheet)
+    expect(document.activeElement).not.toBe(input)
+
+    fireEvent.click(getByTestId('chat-outline-scrim'))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('auto-focuses the filter input in sheet layout on narrow desktop viewports with a fine pointer', () => {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })))
+
+    const episodes = makeEpisodes()
+    const { getByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={true}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={() => {}}
+      />
+    ))
+
+    expect(document.activeElement).toBe(getByTestId('chat-outline-filter-input'))
   })
 
   it('warms labels in one batch when rows enter the IntersectionObserver viewport', () => {

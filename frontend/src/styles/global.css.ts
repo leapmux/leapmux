@@ -18,7 +18,10 @@ import { globalFontFace, globalStyle } from '@vanilla-extract/css'
 import {
   DANGER_TEXT_EXPR,
   DESIGN_TOKENS,
+  HOVER_VEIL_EXPR,
+  PRIMARY_BORDER_EXPR,
   PRIMARY_HOVER_EXPR,
+  PRIMARY_SUBTLE_EXPR,
   SUCCESS_TEXT_EXPR,
   WARNING_TEXT_EXPR,
 } from '~/generated/contracts/design-tokens'
@@ -235,6 +238,9 @@ const DERIVED_COLOR_VARS = {
   '--warning-text': WARNING_TEXT_EXPR,
   '--success-text': SUCCESS_TEXT_EXPR,
   '--danger-text': DANGER_TEXT_EXPR,
+  '--hover-veil': HOVER_VEIL_EXPR,
+  '--primary-subtle': PRIMARY_SUBTLE_EXPR,
+  '--primary-border': PRIMARY_BORDER_EXPR,
 } as const
 
 const LIGHT_ELEVATION_VARS = {
@@ -242,6 +248,8 @@ const LIGHT_ELEVATION_VARS = {
   '--shadow-small': DESIGN_TOKENS.shadows.light.small,
   '--shadow-medium': DESIGN_TOKENS.shadows.light.medium,
   '--shadow-large': DESIGN_TOKENS.shadows.light.large,
+  '--shadow-sheet': DESIGN_TOKENS.shadows.light.sheet,
+  '--scrim': DESIGN_TOKENS.scrim.light,
 } as const
 
 const DARK_ELEVATION_VARS = {
@@ -249,6 +257,8 @@ const DARK_ELEVATION_VARS = {
   '--shadow-small': DESIGN_TOKENS.shadows.dark.small,
   '--shadow-medium': DESIGN_TOKENS.shadows.dark.medium,
   '--shadow-large': DESIGN_TOKENS.shadows.dark.large,
+  '--shadow-sheet': DESIGN_TOKENS.shadows.dark.sheet,
+  '--scrim': DESIGN_TOKENS.scrim.dark,
 } as const
 
 globalStyle('html', {

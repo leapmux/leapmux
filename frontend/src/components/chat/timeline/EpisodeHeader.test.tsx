@@ -91,6 +91,56 @@ describe('EpisodeHeader', () => {
     expect(toggle.getAttribute('aria-controls')).toBe('outline-1')
   })
 
+  it('omits the turn indicator for single-turn episodes', () => {
+    const entries = timelineEntries([
+      lm(10, LandmarkKind.USER_MESSAGE),
+      lm(20, LandmarkKind.TURN_END),
+    ], false)
+    const singleTurnEpisode = buildEpisodes(entries, false)[0]!
+    const { getByTestId } = render(() => (
+      <EpisodeHeader
+        episode={singleTurnEpisode}
+        turn={1}
+        atMs={now}
+        nowMs={now}
+        promptLabel="Single turn prompt"
+        outlineOpen={false}
+        onToggleOutline={() => {}}
+        returnPoint={undefined}
+        onJumpToReturnPoint={() => {}}
+        onDismissReturnPoint={() => {}}
+      />
+    ))
+
+    const toggle = getByTestId('chat-episode-header-toggle')
+    expect(toggle.textContent).toContain('Single turn prompt')
+    expect(toggle.textContent).toContain('14:02')
+    expect(toggle.textContent).not.toContain('turn 1 of 1')
+    expect(toggle.textContent).not.toContain('·')
+  })
+
+  it('omits the middot separator when the timestamp is absent on a multi-turn episode', () => {
+    const ep = sampleEpisode()
+    const { getByTestId } = render(() => (
+      <EpisodeHeader
+        episode={ep}
+        turn={2}
+        atMs={0}
+        nowMs={now}
+        promptLabel="Multi turn without time"
+        outlineOpen={false}
+        onToggleOutline={() => {}}
+        returnPoint={undefined}
+        onJumpToReturnPoint={() => {}}
+        onDismissReturnPoint={() => {}}
+      />
+    ))
+
+    const toggle = getByTestId('chat-episode-header-toggle')
+    expect(toggle.textContent).toContain('turn 2 of 3')
+    expect(toggle.textContent).not.toContain('·')
+  })
+
   it('shows the prompt role label while unresolved and for an empty string', () => {
     const ep = sampleEpisode()
     for (const promptLabel of [undefined, '']) {

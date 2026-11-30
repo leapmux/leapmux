@@ -1,4 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css'
+import { scrollbarThumb, scrollbarThumbHover } from '~/styles/tokens'
 import { CHAT_RAIL_WIDTH_VAR } from './chatChromeVars'
 
 // Fixed px here are scrollbar-like dimensions (mark/density/thumb heights and line widths),
@@ -14,6 +15,11 @@ export const railShell = style({
   width: RAIL_WIDTH,
   zIndex: 10,
   pointerEvents: 'none',
+})
+
+/** Lifts the rail and its active lens above the desktop outline panel while hovering or scrubbing. */
+export const railShellActive = style({
+  zIndex: 20,
 })
 
 export const rail = style({
@@ -51,7 +57,7 @@ export const track = style({
   transform: 'translateX(-50%)',
   width: '1px',
   backgroundColor: 'var(--border)',
-  opacity: 0.6,
+  opacity: 0.75,
   pointerEvents: 'none',
 })
 
@@ -83,53 +89,51 @@ export const densityError = style({
 })
 
 /**
- * Scrollbar thumb outline rendered underneath the landmark marks so no mark is obscured.
+ * Scrollbar thumb rendered underneath the landmark marks so no mark is obscured.
+ * Reuses the app's shared `scrollbarThumb` / `scrollbarThumbHover` geometry so the
+ * rail thumb reads as the same native scrollbar family as every other scroller.
  */
 export const thumb = style({
+  ...scrollbarThumb,
   position: 'absolute',
   left: 0,
   width: '100%',
   boxSizing: 'border-box',
-  borderRadius: '3px',
-  border: '1.5px solid var(--scrollbar-thumb)',
-  backgroundColor: 'color-mix(in srgb, var(--scrollbar-thumb) 18%, transparent)',
   zIndex: 1,
   cursor: 'grab',
-  transition: 'border-color 0.12s ease, background-color 0.12s ease',
+  transition: 'background-color var(--transition-fast)',
   selectors: {
-    '&:hover': {
-      borderColor: 'var(--scrollbar-thumb-hover)',
-      backgroundColor: 'color-mix(in srgb, var(--scrollbar-thumb-hover) 24%, transparent)',
-    },
+    '&:hover': scrollbarThumbHover,
   },
 })
 
 export const thumbDragging = style({
-  borderColor: 'var(--scrollbar-thumb-hover)',
-  backgroundColor: 'color-mix(in srgb, var(--scrollbar-thumb-hover) 28%, transparent)',
+  ...scrollbarThumbHover,
   cursor: 'grabbing',
 })
 
 export const mark = style({
   position: 'absolute',
-  width: '25%',
-  height: '3px',
-  borderRadius: '1px',
+  borderRadius: 'var(--radius-small)',
   zIndex: 2,
 })
 
 export const markReader = style({
-  left: '12.5%',
+  right: 'calc(50% + 2px)',
+  width: '5px',
+  height: '2px',
 })
 
 export const markAttention = style({
-  left: '62.5%',
+  left: 'calc(50% + 2px)',
+  width: '3px',
+  height: '3px',
 })
 
 export const dayTick = style({
   position: 'absolute',
-  left: 0,
-  width: '100%',
+  left: '2px',
+  right: '2px',
   height: '1px',
   backgroundColor: 'var(--border)',
   zIndex: 2,
@@ -138,20 +142,35 @@ export const dayTick = style({
 
 export const readLine = style({
   position: 'absolute',
-  left: 0,
-  width: '100%',
+  left: '2px',
+  right: '2px',
   height: '2px',
+  borderRadius: 'var(--radius-full)',
   backgroundColor: 'var(--primary)',
   transform: 'translateY(-50%)',
   zIndex: 3,
   pointerEvents: 'none',
+  selectors: {
+    '&::before': {
+      content: '""',
+      position: 'absolute',
+      left: '-1px',
+      top: '50%',
+      width: '4px',
+      height: '4px',
+      borderRadius: 'var(--radius-full)',
+      backgroundColor: 'var(--primary)',
+      transform: 'translateY(-50%)',
+    },
+  },
 })
 
 export const caret = style({
   position: 'absolute',
-  left: 0,
-  width: '100%',
+  left: '1px',
+  right: '1px',
   height: '2px',
+  borderRadius: 'var(--radius-full)',
   backgroundColor: 'var(--foreground)',
   transform: 'translateY(-50%)',
   zIndex: 4,
