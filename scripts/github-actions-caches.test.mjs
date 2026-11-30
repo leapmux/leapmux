@@ -667,13 +667,16 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     expect(JSON.parse(raw('frontend/package.json')).devDependencies).toHaveProperty('node-gyp')
   })
 
-  it('deploys changes to every external Hugo mount and the tool versions', () => {
+  it('deploys changes to every tracked external Hugo mount and the tool versions', () => {
     const paths = yaml('.github/workflows/publish-site.yaml').on.push.paths
     const matches = file => paths.some(pattern => new Bun.Glob(pattern).match(file))
+    const generatedIcons = yaml('Taskfile.yaml').tasks['generate-frontend-icons'].generates
     for (const mount of yaml('site/hugo.yaml').module.mounts) {
       if (!mount.source.startsWith('../'))
         continue
       const target = mount.source.slice(3)
+      if (generatedIcons.includes(target))
+        continue
       const probe = statSync(resolve(root, target)).isDirectory()
         ? `${target}/changed.json`
         : target
@@ -683,6 +686,36 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     expect(matches('scripts/generate-config-reference.mjs')).toBe(true)
     expect(matches('site/content/docs/using/coding-agents.md')).toBe(true)
     expect(matches('backend/cmd/leapmux/main.go')).toBe(false)
+  })
+
+  it('deploys changes to the inputs of the generated Apple touch icon and verifies the built icon', () => {
+    const workflow = yaml('.github/workflows/publish-site.yaml')
+    const paths = workflow.on.push.paths.map(pattern => new Bun.Glob(pattern))
+    const iconTask = yaml('Taskfile.yaml').tasks['generate-frontend-icons']
+    const mount = yaml('site/hugo.yaml').module.mounts.find(mount => mount.target === 'static/apple-touch-icon.png')
+    const icon = mount.source.slice(3)
+    expect(iconTask.generates).toContain(icon)
+    // The workflow runs the generator directly, so the Task cache helper is not an input.
+    for (const source of iconTask.sources.filter(source => source !== 'scripts/task-state.mjs')) {
+      const probe = source.replace('/**/*', '/changed.patch')
+      expect(paths.some(pattern => pattern.match(probe)), source).toBe(true)
+    }
+    const steps = workflow.jobs.publish.steps
+    const names = steps.map(step => step.name)
+    const install = names.indexOf('Install the locked frontend dependencies for icon generation')
+    const generate = names.indexOf('Generate the LeapMux Apple touch icon')
+    const build = names.indexOf('Build site')
+    const verify = names.indexOf('Verify the published Apple touch icon')
+    expect(steps[install]).toMatchObject({
+      'working-directory': 'frontend',
+      'run': 'bun install --frozen-lockfile --ignore-scripts',
+    })
+    expect(steps[generate].run).toContain('frontend/scripts/generate-icons.mjs')
+    expect(steps[verify].run).toBe(`cmp ${icon} site/public/apple-touch-icon.png`)
+    expect(install).toBeLessThan(generate)
+    expect(generate).toBeLessThan(build)
+    expect(build).toBeLessThan(verify)
+    expect(verify).toBeLessThan(names.indexOf('Deploy to Cloudflare Workers'))
   })
 
   it('requires the exact main branch before checkout or release writes', () => {

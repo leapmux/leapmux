@@ -14,6 +14,8 @@ import { gitRepository, writeFiles } from './test-support.mjs'
 const root = resolve(import.meta.dirname, '..')
 const scratch = join(root, '.tmp')
 const fixtures = []
+const SQUARE_ICON = 'icons/leapmux-icon-square.svg'
+const APPLE_TOUCH_ICON = 'frontend/public/icons/leapmux-icon-square-apple-touch.png'
 const hostPlatform = {
   os: process.platform === 'win32'
     ? 'windows'
@@ -144,7 +146,7 @@ function fixture(platform = hostPlatform) {
       'frontend/public/icons/leapmux-icon-192.png',
       'frontend/public/icons/leapmux-icon-512.png',
       'frontend/public/icons/leapmux-icon-maskable-512.png',
-      'frontend/public/icons/leapmux-icon-square-apple-touch.png',
+      APPLE_TOUCH_ICON,
     ],
     'copy-frontend-notice': ['frontend/public/NOTICE.html'],
     'generate-sqlc-hub': ['backend/internal/hub/store/sqlite/generated/db/querier.go', 'backend/internal/hub/store/postgres/generated/db/querier.go', 'backend/internal/hub/store/mysql/generated/db/querier.go'],
@@ -208,7 +210,7 @@ function fixture(platform = hostPlatform) {
   // Resolve output paths before creating parent directories.
   // Bun 1.4 on Windows rejects recursive mkdir for "." and "..".
   write(dir, 'fixture.mjs', `
-import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { appendFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, resolve } from 'node:path'
 const outputs = ${JSON.stringify(outputs)}
 const task = process.argv[2]
@@ -217,7 +219,8 @@ const release = task === 'generate-site-release-manifest' ? (process.env.FIXTURE
 for (const path of outputs[task] ?? []) {
   const output = resolve(path)
   mkdirSync(dirname(output), { recursive: true })
-  writeFileSync(output, 'generated-' + task + release)
+  const icon = path === ${JSON.stringify(APPLE_TOUCH_ICON)} ? readFileSync(${JSON.stringify(SQUARE_ICON)}, 'utf8') : ''
+  writeFileSync(output, 'generated-' + task + release + icon)
 }
 `)
   // Keep the helper at the same relative location as the production task.
@@ -237,7 +240,7 @@ for (const path of outputs[task] ?? []) {
     'site/bun.lock',
     'frontend/scripts/generate-icons.mjs',
     'icons/leapmux-icon.svg',
-    'icons/leapmux-icon-square.svg',
+    SQUARE_ICON,
     'backend/main.go',
     'backend/go.mod',
     'backend/go.sum',
@@ -645,17 +648,52 @@ describe('task build cache', () => {
   const FIRST_SITE_BUILD = [
     MANIFEST,
     'install-frontend-deps',
+    'generate-frontend-icons',
     'validate-json',
     'install-site-deps',
     'site',
   ]
+
+  function expectFirstSiteBuild(dir) {
+    const executed = run(dir, 'site')
+    // Manifest and icon generation are independent dependencies of the site.
+    expect(executed.toSorted()).toEqual(FIRST_SITE_BUILD.toSorted())
+    expect(executed.indexOf('install-frontend-deps')).toBeLessThan(executed.indexOf('generate-frontend-icons'))
+    expect(executed.indexOf('generate-frontend-icons')).toBeLessThan(executed.indexOf('site'))
+    expect(executed.indexOf(MANIFEST)).toBeLessThan(executed.indexOf('site'))
+  }
+
+  it('rebuilds the site when the source of the Apple touch icon changes', () => {
+    const dir = fixture()
+    expectFirstSiteBuild(dir)
+    const icon = join(dir, APPLE_TOUCH_ICON)
+    const before = readFileSync(icon, 'utf8')
+    appendFileSync(join(dir, SQUARE_ICON), 'changed icon')
+
+    const executed = run(dir, 'site')
+    expect(executed.toSorted()).toEqual([MANIFEST, 'generate-frontend-icons', 'site'].toSorted())
+    expect(executed.indexOf('generate-frontend-icons')).toBeLessThan(executed.indexOf('site'))
+    expect(readFileSync(icon, 'utf8')).not.toBe(before)
+    expect(run(dir, 'site')).toEqual([MANIFEST])
+  })
+
+  it('repairs a missing Apple touch icon without rebuilding the site when its bytes match', () => {
+    const dir = fixture()
+    expectFirstSiteBuild(dir)
+    const icon = join(dir, APPLE_TOUCH_ICON)
+    const before = readFileSync(icon, 'utf8')
+    rmSync(icon)
+
+    expect(run(dir, 'site').toSorted()).toEqual([MANIFEST, 'generate-frontend-icons'].toSorted())
+    expect(readFileSync(icon, 'utf8')).toBe(before)
+  })
 
   it('rebuilds the site after its Hugo environment changes', () => {
     const dir = fixture()
     const before = process.env.HUGO_BASEURL
     try {
       process.env.HUGO_BASEURL = 'https://first.example/'
-      expect(run(dir, 'site')).toEqual(FIRST_SITE_BUILD)
+      expectFirstSiteBuild(dir)
       expect(run(dir, 'site')).toEqual([MANIFEST])
       process.env.HUGO_BASEURL = 'https://second.example/'
       expect(run(dir, 'site')).toEqual([MANIFEST, 'site'])
@@ -671,7 +709,7 @@ describe('task build cache', () => {
 
   it('rebuilds the site and validates a changed provider matrix', () => {
     const dir = fixture()
-    expect(run(dir, 'site')).toEqual(FIRST_SITE_BUILD)
+    expectFirstSiteBuild(dir)
     expect(run(dir, 'site')).toEqual([MANIFEST])
     write(dir, 'frontend/tests/e2e/feature-matrix/checklist.json', '{"changed":true}')
     expect(run(dir, 'site')).toEqual([MANIFEST, 'validate-json', 'site'])
@@ -680,7 +718,7 @@ describe('task build cache', () => {
 
   it('rebuilds the site when the provider roster contract changes', () => {
     const dir = fixture()
-    expect(run(dir, 'site')).toEqual(FIRST_SITE_BUILD)
+    expectFirstSiteBuild(dir)
     expect(run(dir, 'site')).toEqual([MANIFEST])
     write(dir, 'contracts/providers.json', '{"changed":true}')
     expect(run(dir, 'site')).toEqual([MANIFEST, 'validate-json', 'site'])
@@ -692,7 +730,7 @@ describe('task build cache', () => {
     const before = process.env.FIXTURE_RELEASE
     try {
       process.env.FIXTURE_RELEASE = 'prerelease-20261129-005600'
-      expect(run(dir, 'site')).toEqual(FIRST_SITE_BUILD)
+      expectFirstSiteBuild(dir)
       // The manifest task writes the same bytes again, so the site keeps its build.
       expect(run(dir, 'site')).toEqual([MANIFEST])
       expect(run(dir, 'site')).toEqual([MANIFEST])
