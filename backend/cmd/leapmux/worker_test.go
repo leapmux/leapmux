@@ -200,9 +200,16 @@ func TestWorkerExitsCleanlyOnShutdownSignals(t *testing.T) {
 			case <-ctx.Done():
 				require.FailNow(t, "the worker did not exit after the signal", "%s", output.String())
 			}
-			assert.Contains(t, output.String(), "shutdown signal received")
-			assert.Contains(t, output.String(), "worker state drained", "the shutdown must finish before the exit")
-			_, err := os.Stat(cfg.StatePath())
+			// The console relay can stop on its shutdown deadline. The attempt
+			// log retains the shutdown messages before the process exits.
+			paths := lifecycle.PathsOf(mustCanonicalDir(t, cfg.DataDir))
+			record, err := lifecycle.ReadRuntimeRecord(paths.RuntimeRecord)
+			require.NoError(t, err)
+			attemptLog, err := os.ReadFile(paths.AttemptLogPath(record.AttemptID))
+			require.NoError(t, err)
+			assert.Contains(t, string(attemptLog), "shutdown signal received")
+			assert.Contains(t, string(attemptLog), "worker state drained", "the shutdown must finish before the exit")
+			_, err = os.Stat(cfg.StatePath())
 			assert.NoError(t, err, "a signal must keep the worker's state")
 		})
 	}

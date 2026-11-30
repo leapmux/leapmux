@@ -29,6 +29,7 @@ import (
 
 const droidChildProcessTestEnv = "LEAPMUX_DROID_CHILD_PROCESS_TEST"
 const droidChildConnectionSessionID = "52af9b7b-5e82-4932-83c0-a2bf1caa2fcd"
+const droidTestReleaseChildExit = "droid.test_release_exit"
 
 // TestDroidChildProcessHelper is the stream JSON-RPC process in the routing test.
 func TestDroidChildProcessHelper(t *testing.T) {
@@ -57,7 +58,7 @@ func TestDroidChildProcessHelper(t *testing.T) {
 		if err != nil || closeErr != nil {
 			os.Exit(2)
 		}
-		if request.Method == "droid.test_release_exit" && pendingExit {
+		if request.Method == droidTestReleaseChildExit && pendingExit {
 			os.Exit(7)
 		}
 		if request.Method == "droid.test_emit_turn_completed" {
@@ -108,9 +109,6 @@ func TestDroidChildProcessHelper(t *testing.T) {
 		if request.Method == droidMethodAddUserMessage && os.Getenv("LEAPMUX_DROID_CHILD_EXIT_AFTER_RELEASE") == "1" {
 			pendingExit = true
 			continue
-		}
-		if request.Method == droidMethodAddUserMessage && os.Getenv("LEAPMUX_DROID_CHILD_EXIT_ON_ADD") == "1" {
-			os.Exit(7)
 		}
 		if request.Method == droidMethodLoadSession && os.Getenv("LEAPMUX_DROID_CHILD_LOAD_ERROR") == "1" {
 			if _, err := fmt.Fprintf(os.Stdout, `{"type":"response","id":%q,"error":{"code":-32000,"message":"load denied"}}`+"\n", request.ID); err != nil {
@@ -359,12 +357,22 @@ func TestChildLoadFailureReleasesTheConnectionSlot(t *testing.T) {
 }
 
 func TestChildProcessExitClosesTheRunningRegistryRow(t *testing.T) {
-	fixture := newDroidProcessFixture(t, "", "LEAPMUX_DROID_CHILD_EXIT_ON_ADD=1")
+	fixture := newDroidProcessFixture(t, "", "LEAPMUX_DROID_CHILD_EXIT_AFTER_RELEASE=1")
 	require.NoError(t, agenttest.SendChildInput(fixture.root, droidChildConnectionSessionID, agent.ChildInput{Content: "follow up"}))
-	require.Eventually(t, func() bool {
-		row, ok := fixture.sink.BackgroundTask(droidChildConnectionSessionID)
-		return ok && row.Status == bgtask.StatusFailed
-	}, 10*time.Second, 10*time.Millisecond, "a child process that exits without an outcome cannot leave a running row")
+	row, ok := fixture.sink.BackgroundTask(droidChildConnectionSessionID)
+	require.True(t, ok)
+	require.Equal(t, bgtask.StatusRunning, row.Status)
+	fixture.root.childConnMu.Lock()
+	connection := fixture.root.childConns[droidChildConnectionSessionID]
+	fixture.root.childConnMu.Unlock()
+	require.NotNil(t, connection)
+
+	require.NoError(t, connection.agent.request(droidTestReleaseChildExit, struct{}{}))
+	testutil.Receive(t, connection.done, "the child exit watcher to finish")
+
+	row, ok = fixture.sink.BackgroundTask(droidChildConnectionSessionID)
+	require.True(t, ok)
+	assert.Equal(t, bgtask.StatusFailed, row.Status, "a child exit without an outcome closes its running row")
 }
 
 type heldDroidReviveSink struct {
@@ -402,7 +410,7 @@ func TestChildExitBeforeReviveCannotLeaveARunningRow(t *testing.T) {
 	connection := fixture.root.childConns[droidChildConnectionSessionID]
 	fixture.root.childConnMu.Unlock()
 	require.NotNil(t, connection)
-	require.NoError(t, connection.agent.request("droid.test_release_exit", struct{}{}))
+	require.NoError(t, connection.agent.request(droidTestReleaseChildExit, struct{}{}))
 	select {
 	case <-connection.done:
 	case <-time.After(10 * time.Second):

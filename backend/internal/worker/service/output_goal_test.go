@@ -193,15 +193,18 @@ func TestGoalUnknownProcessExitAndReplayDeriveDormantWithoutAWrite(t *testing.T)
 	require.NotNil(t, snapshot.Goal)
 	assert.Equal(t, leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_DORMANT, snapshot.Goal.GetStatus())
 	assert.Empty(t, snapshot.Goal.GetStatusDetail())
-	var projected *leapmuxv1.AgentGoalSnapshot
-	for _, event := range decodeAgentEvents(writer.testResponseWriter) {
-		if event.GetGoalChanged() != nil {
-			projected = event.GetGoalChanged()
+	// A concurrent drainer can deliver the queued projection after the caller returns.
+	require.EventuallyWithT(t, func(check *assert.CollectT) {
+		var projected *leapmuxv1.AgentGoalSnapshot
+		for _, event := range decodeAgentEvents(writer.testResponseWriter) {
+			if event.GetGoalChanged() != nil {
+				projected = event.GetGoalChanged()
+			}
 		}
-	}
-	require.NotNil(t, projected)
-	assert.Equal(t, leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_DORMANT, projected.GetGoal().GetStatus())
-	assert.Empty(t, projected.GetSupportedActions())
+		require.NotNil(check, projected)
+		assert.Equal(check, leapmuxv1.AgentGoalStatus_AGENT_GOAL_STATUS_DORMANT, projected.GetGoal().GetStatus())
+		assert.Empty(check, projected.GetSupportedActions())
+	}, 30*time.Second, time.Millisecond, "the watcher must receive the dormant goal projection")
 	replayed := &replayIdentityWriter{testResponseWriter: &testResponseWriter{channelID: "unknown-goal-replay"}}
 	openReplayIdentityWatch(t, dispatcher, &leapmuxv1.WatchEventsRequest{UpdateId: 71, Agents: []*leapmuxv1.WatchAgentEntry{replayOriginEntry(before.ID, 71)}}, replayed)
 	require.Eventually(t, func() bool { return countCatchUpCompletes(replayed.testResponseWriter) == 1 }, 30*time.Second, time.Millisecond)
