@@ -7,11 +7,12 @@
  * Palette comes from Default theme so the splash matches what `themeStore`
  * paints after hydration.
  */
+import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { paletteColorToHex, resolveVariant } from '~/styles/themes'
 import { defaultTheme } from '~/styles/themes/default'
 import { bodyContentHeight, bodyHeight, bodySafeAreaTop } from '~/styles/tokens'
 
-function hex(polarity: 'light' | 'dark', token: '--background' | '--foreground'): string {
+function hex(polarity: 'light' | 'dark', token: '--background' | '--foreground' | '--primary'): string {
   return paletteColorToHex(resolveVariant(defaultTheme, undefined, polarity).palette[token]!)
 }
 
@@ -342,8 +343,10 @@ function bootProgressPhaseCss(): string {
 export function bootSplashDocumentCss(): string {
   const lightBg = bootSplashLight.background
   const lightFg = bootSplashLight.foreground
+  const lightPrimary = hex('light', '--primary')
   const darkBg = bootSplashDark.background
   const darkFg = bootSplashDark.foreground
+  const darkPrimary = hex('dark', '--primary')
   const id = BOOT_SPLASH_STATIC_ID
   const testId = BOOT_SPLASH_TEST_ID
   // Shimmer gradient stops per polarity: the sweep must be BRIGHTER than the
@@ -376,6 +379,7 @@ body{
   --space-4:${BOOT_SPLASH_SPACE_4};
   --boot-splash-lo:${lightLo};
   --boot-splash-hi:${lightHi};
+  --boot-primary:${lightPrimary};
   box-sizing:border-box;width:100%;height:100%;
   display:flex;align-items:center;justify-content:center;
   flex-direction:column;gap:${BOOT_SPLASH_GAP};font-family:system-ui,sans-serif;
@@ -398,6 +402,7 @@ html[${BOOT_SPLASH_PHASE_ATTRIBUTE}]:not([${BOOT_SPLASH_PHASE_ATTRIBUTE}="initia
   #${id},[data-testid="${testId}"]{
     --boot-splash-lo:${darkLo};
     --boot-splash-hi:${darkHi};
+    --boot-primary:${darkPrimary};
     background:${darkBg};
     color:${darkFg};
   }
@@ -405,12 +410,14 @@ html[${BOOT_SPLASH_PHASE_ATTRIBUTE}]:not([${BOOT_SPLASH_PHASE_ATTRIBUTE}="initia
 html[data-theme="light"] #${id},html[data-theme="light"] [data-testid="${testId}"]{
   --boot-splash-lo:${lightLo};
   --boot-splash-hi:${lightHi};
+  --boot-primary:${lightPrimary};
   background:${lightBg};
   color:${lightFg};
 }
 html[data-theme="dark"] #${id},html[data-theme="dark"] [data-testid="${testId}"]{
   --boot-splash-lo:${darkLo};
   --boot-splash-hi:${darkHi};
+  --boot-primary:${darkPrimary};
   background:${darkBg};
   color:${darkFg};
 }
@@ -424,7 +431,7 @@ html[data-theme="dark"] #${id},html[data-theme="dark"] [data-testid="${testId}"]
 #${id}[data-boot-failed] .boot-splash-error{display:flex}
 #${id} .boot-splash-error pre{margin:0 auto;padding:0;background:none;border-radius:0;font-family:inherit;width:max-content;max-width:min(100%,20rem);overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.85rem;text-align:left}
 #${id} .boot-splash-error button{
-  font:inherit;cursor:pointer;padding:.5rem 1rem;border-radius:.375rem;
+  font:inherit;cursor:pointer;padding:.5rem 1rem;border-radius:${DESIGN_TOKENS.radii.medium};
   border:1px solid currentColor;background:transparent;color:inherit;
 }
 /*
@@ -473,8 +480,8 @@ html[data-theme="dark"] #${id},html[data-theme="dark"] [data-testid="${testId}"]
 .boot-splash-progress-label{grid-column:2;grid-row:1;text-align:center;white-space:nowrap;opacity:.45;transition:opacity 150ms}
 .boot-splash-progress-status{grid-column:3;grid-row:1;justify-self:start;margin-left:.5rem;width:1rem;display:grid;place-items:center}
 .boot-splash-progress-status>*{grid-area:1/1}
-/* Brand teal, same literal as the BootSplashIcon background rect. */
-.boot-splash-progress-check{display:block;width:.9em;height:.9em;opacity:0;transition:opacity 150ms;color:#0D9488}
+/* Default theme primary per polarity; BootSplashIcon's background rect keeps #0D9488. */
+.boot-splash-progress-check{display:block;width:.9em;height:.9em;opacity:0;transition:opacity 150ms;color:var(--boot-primary)}
 .boot-splash-progress-dots{display:inline-flex;gap:.25rem;opacity:0;transition:opacity 150ms}
 .boot-splash-progress-dot{width:.1875rem;height:.1875rem;border-radius:9999px;background:currentColor;animation:boot-splash-dot 1.2s ease-in-out infinite}
 .boot-splash-progress-dot:nth-child(2){animation-delay:.15s}

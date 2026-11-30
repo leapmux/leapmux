@@ -1,6 +1,10 @@
 ---
 title: "Privacy"
 description: "What the LeapMux web site collects about a visitor, what it stores in the browser, and why the LeapMux software itself sends no data to the project."
+type: docs
+breadcrumbs: false
+sidebar:
+  hide: true
 ---
 
 This page states what the web site at leapmux.dev collects, and what the LeapMux software sends to the project. The short answer for the software is: nothing.

@@ -1,0 +1,155 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "design-tokens.schema.json",
+  "title": "shared design-system foundation tokens",
+  "description": "Palette-independent visual tokens shared across the SolidJS frontend, Go server-rendered OAuth pages, NOTICE.html, and the Hugo documentation site.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "_readme",
+    "radii",
+    "typography",
+    "derivedColors",
+    "code",
+    "scrollbar",
+    "focus",
+    "motion",
+    "shadows"
+  ],
+  "properties": {
+    "_readme": { "type": "string", "minLength": 1 },
+    "radii": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["small", "medium", "large", "showcase", "full"],
+      "properties": {
+        "small": { "$ref": "#/$defs/cssLength" },
+        "medium": { "$ref": "#/$defs/cssLength" },
+        "large": { "$ref": "#/$defs/cssLength" },
+        "showcase": { "$ref": "#/$defs/cssLength" },
+        "full": { "$ref": "#/$defs/cssLength" }
+      }
+    },
+    "typography": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sansStack", "monoFallbackStack", "tracking"],
+      "properties": {
+        "sansStack": { "type": "string", "minLength": 1 },
+        "monoFallbackStack": { "type": "string", "minLength": 1 },
+        "tracking": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["heading", "overline"],
+          "properties": {
+            "heading": { "type": "string", "minLength": 1 },
+            "overline": { "type": "string", "minLength": 1 }
+          }
+        }
+      }
+    },
+    "derivedColors": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "primaryHoverForegroundMixPercent",
+        "warningTextForegroundMixPercent",
+        "successTextForegroundMixPercent",
+        "dangerTextForegroundMixPercent"
+      ],
+      "properties": {
+        "primaryHoverForegroundMixPercent": { "$ref": "#/$defs/percentInt" },
+        "warningTextForegroundMixPercent": { "$ref": "#/$defs/percentInt" },
+        "successTextForegroundMixPercent": { "$ref": "#/$defs/percentInt" },
+        "dangerTextForegroundMixPercent": { "$ref": "#/$defs/percentInt" }
+      }
+    },
+    "code": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["blockTintPercent", "cardTintPercent", "borderTintPercent"],
+      "properties": {
+        "blockTintPercent": { "$ref": "#/$defs/percentInt" },
+        "cardTintPercent": { "$ref": "#/$defs/percentInt" },
+        "borderTintPercent": { "$ref": "#/$defs/percentInt" }
+      }
+    },
+    "scrollbar": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["widthPx", "thumbInsetPx", "thumbAlpha", "thumbHoverAlpha"],
+      "properties": {
+        "widthPx": { "type": "integer", "minimum": 1, "maximum": 32 },
+        "thumbInsetPx": { "type": "integer", "minimum": 0, "maximum": 8 },
+        "thumbAlpha": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 },
+        "thumbHoverAlpha": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+      }
+    },
+    "focus": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["inputHaloWidthPx", "inputHaloAlpha"],
+      "properties": {
+        "inputHaloWidthPx": { "type": "integer", "minimum": 1, "maximum": 6 },
+        "inputHaloAlpha": { "type": "number", "exclusiveMinimum": 0, "maximum": 1 }
+      }
+    },
+    "motion": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "fastMs",
+        "overlayMs",
+        "drawerMs",
+        "showcaseMs",
+        "longPressMs",
+        "easingFast",
+        "easingPanel"
+      ],
+      "properties": {
+        "fastMs": { "$ref": "#/$defs/msInt" },
+        "overlayMs": { "$ref": "#/$defs/msInt" },
+        "drawerMs": { "$ref": "#/$defs/msInt" },
+        "showcaseMs": { "$ref": "#/$defs/msInt" },
+        "longPressMs": { "$ref": "#/$defs/msInt" },
+        "easingFast": { "type": "string", "minLength": 1 },
+        "easingPanel": { "type": "string", "minLength": 1 }
+      }
+    },
+    "shadows": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["light", "dark"],
+      "properties": {
+        "light": { "$ref": "#/$defs/shadowScale" },
+        "dark": { "$ref": "#/$defs/shadowScale" }
+      }
+    }
+  },
+  "$defs": {
+    "cssLength": {
+      "type": "string",
+      "pattern": "^[0-9]+(\\.[0-9]+)?(px|rem|em)$"
+    },
+    "percentInt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 99
+    },
+    "msInt": {
+      "type": "integer",
+      "minimum": 1,
+      "maximum": 5000
+    },
+    "shadowScale": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["small", "medium", "large"],
+      "properties": {
+        "small": { "type": "string", "minLength": 1 },
+        "medium": { "type": "string", "minLength": 1 },
+        "large": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}

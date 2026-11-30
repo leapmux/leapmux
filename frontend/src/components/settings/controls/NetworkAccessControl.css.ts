@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { overlineProperties } from '~/styles/shared.css'
 
 /*
  * The Network access panel's vocabulary.
@@ -11,11 +12,7 @@ import { style } from '@vanilla-extract/css'
 
 /** A small-caps heading over one list inside the panel. */
 export const sectionHeading = style({
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-medium)',
-  textTransform: 'uppercase',
-  letterSpacing: '0.06em',
-  color: 'var(--muted-foreground)',
+  ...overlineProperties,
 })
 
 /** The read-only "serving now" list. */

@@ -1,6 +1,10 @@
 import type { Component } from 'solid-js'
+import Globe from 'lucide-solid/icons/globe'
+import Laptop from 'lucide-solid/icons/laptop'
+import Lock from 'lucide-solid/icons/lock'
 import { createSignal, onCleanup, onMount } from 'solid-js'
 import { getRuntimeState, platformBridge, restoreWindowGeometry } from '~/api/platformBridge'
+import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
 import { formatErrorMessage } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
@@ -213,7 +217,7 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
           onClick={() => selectMode('solo')}
         >
           <div class={styles.modeHeader}>
-            <span class={styles.modeIcon}>&#x1F4BB;</span>
+            <span class={styles.modeIcon}><Icon icon={Laptop} size="lg" /></span>
             <h3 class={styles.modeTitle}>Solo</h3>
           </div>
           <p class={styles.modeDescription}>
@@ -230,7 +234,7 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
           onClick={() => selectMode('distributed')}
         >
           <div class={styles.modeHeader}>
-            <span class={styles.modeIcon}>&#x1F310;</span>
+            <span class={styles.modeIcon}><Icon icon={Globe} size="lg" /></span>
             <h3 class={styles.modeTitle}>Distributed</h3>
           </div>
           <p class={styles.modeDescription}>
@@ -274,7 +278,7 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
         <div class={styles.collapsibleInner}>
           <div class={styles.fdaCard}>
             <div class={styles.fdaHeader}>
-              <span class={styles.fdaIcon}>&#x1F512;</span>
+              <span class={styles.fdaIcon}><Icon icon={Lock} size="md" /></span>
               <h4 class={styles.fdaTitle}>Full Disk Access Required</h4>
             </div>
             <div class={styles.fdaBody}>
@@ -284,7 +288,7 @@ export const LauncherView: Component<{ onConnected: () => void }> = (props) => {
                 restart automatically.
               </p>
               <button
-                class={styles.fdaButton}
+                class={`outline ${styles.fdaButton}`}
                 onClick={() => platformBridge.openFullDiskAccessSettings()}
               >
                 Open System Settings

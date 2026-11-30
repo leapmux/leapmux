@@ -13,17 +13,13 @@ export const toolbarWrapper = style({
 })
 
 export const toolbar = style({
-  'display': 'flex',
-  'gap': '1px',
-  'borderRadius': 'var(--radius-small)',
-  'border': '1px solid var(--border)',
-  'backgroundColor': 'var(--card)',
-  'opacity': 0.8,
-  'transition': 'opacity var(--transition)',
-  'pointerEvents': 'auto',
-  ':hover': {
-    opacity: 1,
-  },
+  display: 'flex',
+  gap: '1px',
+  borderRadius: 'var(--radius-medium)',
+  border: '1px solid var(--border)',
+  backgroundColor: 'var(--card)',
+  boxShadow: 'var(--shadow-small)',
+  pointerEvents: 'auto',
 })
 
 export const toolbarButton = style({
@@ -37,14 +33,14 @@ export const toolbarButton = style({
   cursor: 'pointer',
   color: 'var(--muted-foreground)',
   fontSize: 'var(--text-8)',
-  transition: 'color 0.1s, background-color 0.1s',
+  transition: 'color var(--transition-fast), background-color var(--transition-fast)',
   whiteSpace: 'nowrap',
   selectors: {
     '&:first-child': {
-      borderRadius: 'var(--radius-small) 0 0 var(--radius-small)',
+      borderRadius: 'var(--radius-medium) 0 0 var(--radius-medium)',
     },
     '&:last-child': {
-      borderRadius: '0 var(--radius-small) var(--radius-small) 0',
+      borderRadius: '0 var(--radius-medium) var(--radius-medium) 0',
     },
     '&:hover': {
       color: 'var(--foreground)',
@@ -53,8 +49,14 @@ export const toolbarButton = style({
 })
 
 export const toolbarButtonActive = style({
-  backgroundColor: 'var(--accent)',
-  color: 'var(--foreground)',
+  backgroundColor: 'var(--primary)',
+  color: 'var(--primary-foreground)',
+  selectors: {
+    '&:hover': {
+      color: 'var(--primary-foreground)',
+      backgroundColor: 'var(--primary-hover)',
+    },
+  },
 })
 
 export const separator = style({

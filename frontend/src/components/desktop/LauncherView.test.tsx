@@ -180,4 +180,17 @@ describe('LauncherView', () => {
     expect(onConnected).not.toHaveBeenCalled()
     expect(bridgeMocks.connectDistributed).toHaveBeenCalledExactlyOnceWith('https://hub.example')
   })
+
+  it('renders Lucide icons on mode cards and an outline Full Disk Access button without emoji', async () => {
+    bridgeMocks.checkFullDiskAccess.mockResolvedValue(false)
+    const { container } = render(() => <LauncherView onConnected={() => {}} />)
+
+    const fdaButton = await screen.findByRole('button', { name: 'Open System Settings' })
+    expect(fdaButton).toHaveClass('outline')
+    const soloButton = screen.getByRole('button', { name: /Solo/ })
+    const distributedButton = screen.getByRole('button', { name: /Distributed/ })
+    expect(soloButton.querySelector('svg')).not.toBeNull()
+    expect(distributedButton.querySelector('svg')).not.toBeNull()
+    expect(container.textContent).not.toMatch(/[\u{1F4BB}\u{1F310}\u{1F512}]/u)
+  })
 })

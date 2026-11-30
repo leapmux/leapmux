@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { overlineProperties } from '~/styles/shared.css'
 
 // Decoration only. `ClippedText` owns the clipping rule -- see
 // `~/components/common/ClippedText.tsx`.
@@ -11,11 +12,7 @@ import { style } from '@vanilla-extract/css'
 export const groupHeader = style({
   display: 'block',
   padding: 'var(--space-1) 0',
-  fontSize: 'var(--text-8)',
-  fontWeight: 600,
-  color: 'var(--muted-foreground)',
-  textTransform: 'uppercase',
-  letterSpacing: '0.04em',
+  ...overlineProperties,
 })
 
 export const taskRow = style({

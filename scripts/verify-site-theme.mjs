@@ -1,8 +1,8 @@
 // The checks of the colors of the built site against the theme contract (contracts/theme-default.json).
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { join, resolve } from 'node:path'
-import { withDocument } from './built-site.mjs'
+import { join, relative, resolve } from 'node:path'
+import { walkFilesByExtension, withDocument } from './built-site.mjs'
 
 /** Check that the built CSS shows one provider icon per slot in both themes. */
 export function providerIconThemeErrors(html, publicDir) {
@@ -222,6 +222,121 @@ export function verifyThemeColors(publicDir, theme) {
     const actual = hslToRgb(hue, saturation / 100, (lightness / 100) * HEXTRA_PRIMARY_600_LIGHTNESS)
     if (actual.some((part, channel) => Math.abs(part - expected[channel]) > 1))
       errors.push(`${rel}: the ${mode} primary scale gives rgb(${actual.join(' ')}) at step 600, expected ${primary[mode]}`)
+  }
+  return errors
+}
+
+/** Normalize a CSS numeric literal so minified `.25rem` matches `0.25rem`. */
+function normalizeCssNumber(value) {
+  return value.trim().replace(/(^|[\s(/,])\.(\d)/g, '$10.$2')
+}
+
+/**
+ * Check that the built site's main stylesheet emits the structural tokens from
+ * contracts/design-tokens.json (radii ladder, code wash percentage, scrollbar
+ * geometry and thumb alphas).
+ */
+export function verifyDesignTokens(publicDir, designTokens) {
+  const stylesheet = mainStylesheet(publicDir)
+  if (stylesheet.error)
+    return [stylesheet.error]
+  const { rel, css } = stylesheet
+  const errors = []
+
+  for (const [key, expected] of Object.entries(designTokens.radii)) {
+    const property = `--lm-radius-${key}`
+    const actual = declaredValues(css, property).map(normalizeCssNumber)
+    if (actual.length !== 1 || actual[0] !== normalizeCssNumber(expected))
+      errors.push(`${rel}: ${property} is ${JSON.stringify(actual)}, expected [${JSON.stringify(expected)}] from contracts/design-tokens.json`)
+  }
+
+  const codeWash = declaredValues(css, '--lm-code-wash')
+  const expectedWashPct = `${designTokens.code.blockTintPercent}%`
+  if (codeWash.length !== 1 || !codeWash[0].includes(expectedWashPct))
+    errors.push(`${rel}: --lm-code-wash is ${JSON.stringify(codeWash)}, expected one declaration using ${expectedWashPct} from contracts/design-tokens.json`)
+
+  const expectedWidth = `${designTokens.scrollbar.widthPx}px`
+  const widthValues = declaredValues(css, '--lm-scrollbar-width')
+  if (widthValues.length !== 1 || widthValues[0] !== expectedWidth)
+    errors.push(`${rel}: --lm-scrollbar-width is ${JSON.stringify(widthValues)}, expected [${JSON.stringify(expectedWidth)}]`)
+
+  const expectedInset = `${designTokens.scrollbar.thumbInsetPx}px`
+  const insetValues = declaredValues(css, '--lm-scrollbar-inset')
+  if (insetValues.length !== 1 || insetValues[0] !== expectedInset)
+    errors.push(`${rel}: --lm-scrollbar-inset is ${JSON.stringify(insetValues)}, expected [${JSON.stringify(expectedInset)}]`)
+
+  for (const [property, alpha] of [
+    ['--lm-scrollbar', designTokens.scrollbar.thumbAlpha],
+    ['--lm-scrollbar-hover', designTokens.scrollbar.thumbHoverAlpha],
+  ]) {
+    const values = declaredValues(css, property).map(normalizeCssNumber)
+    const alphaToken = `/ ${alpha})`
+    if (values.length !== 1 || !values[0].replace(/\s*\/\s*/, ' / ').includes(alphaToken))
+      errors.push(`${rel}: ${property} is ${JSON.stringify(values)}, expected one declaration with alpha ${alpha} from contracts/design-tokens.json`)
+  }
+
+  return errors
+}
+
+/**
+ * Expected `.dark` mapping of Hextra's gray scale (50..950) onto LeapMux's dark
+ * contract tokens.
+ */
+const DARK_GRAY_RAMP = {
+  50: 'foreground',
+  100: 'foreground',
+  200: 'secondary-foreground',
+  300: 'secondary-foreground',
+  400: 'muted-foreground',
+  500: 'muted-foreground',
+  600: 'faint-foreground',
+  700: 'border',
+  800: 'secondary',
+  900: 'card',
+  950: 'background',
+}
+
+/**
+ * Check that `.dark` remaps every step of `--hx-color-gray-50..950` onto its
+ * corresponding dark contract variable (`--lm-theme-dark-<token>`).
+ */
+export function verifyDarkGrayRamp(publicDir, theme) {
+  const stylesheet = mainStylesheet(publicDir)
+  if (stylesheet.error)
+    return [stylesheet.error]
+  const { rel, css } = stylesheet
+  const darkColors = themeColors(theme.dark)
+  const darkBlocks = Array.from(css.matchAll(/(?:^|[}\s])\.dark\s*\{([^}]*)\}/g), match => match[1]).join(';')
+  const errors = []
+
+  for (const [step, tokenName] of Object.entries(DARK_GRAY_RAMP)) {
+    if (!darkColors[tokenName])
+      errors.push(`${rel}: contracts/theme-default.json dark palette is missing plain token --${tokenName} needed for --hx-color-gray-${step}`)
+    const expected = `var(--lm-theme-dark-${tokenName})`
+    const values = declaredValues(darkBlocks, `--hx-color-gray-${step}`)
+    if (!values.includes(expected))
+      errors.push(`${rel}: .dark does not map --hx-color-gray-${step} to ${expected} (found ${JSON.stringify(values)})`)
+  }
+
+  return errors
+}
+
+const TAILWIND_CALLOUT_BG_RE = /\bhx:bg-(?:blue|amber|red|green|purple|orange)-100\b/g
+
+/**
+ * Check that built HTML pages emit zero Tailwind pastel callout classes
+ * (`hx:bg-{blue,amber,red,green,purple,orange}-100`), confirming the warm
+ * `_shortcodes/callout.html` override is active everywhere.
+ */
+export function verifyCalloutClasses(publicDir) {
+  const errors = []
+  for (const file of walkFilesByExtension(publicDir, '.html')) {
+    const html = readFileSync(file, 'utf8')
+    const leaked = [
+      ...new Set(Array.from(html.matchAll(TAILWIND_CALLOUT_BG_RE), match => match[0])),
+    ]
+    if (leaked.length > 0)
+      errors.push(`${relative(publicDir, file)}: leaked Tailwind callout classes: ${leaked.join(', ')}`)
   }
   return errors
 }

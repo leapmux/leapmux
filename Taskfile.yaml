@@ -1946,6 +1946,7 @@ tasks:
       - icons/agents/**/*
       - skills/**/*
       - frontend/tests/e2e/feature-matrix/**/*
+      - contracts/design-tokens.json
       - contracts/providers.json
       - contracts/theme-default.json
       - scripts/validate-json.mjs
@@ -1975,7 +1976,7 @@ tasks:
       # --cleanDestinationDir removes obsolete assets whose content hashes changed.
       - cd site && GOWORK=off go tool hugo --gc --minify --cleanDestinationDir
       - bun scripts/generate-config-reference.mjs
-      - cd site && ./node_modules/.bin/pagefind --site public --output-subdir pagefind --exclude-selectors 'nav,aside,.hextra-toc,.hextra-sidebar-container,.hextra-footer,script,style'
+      - cd site && ./node_modules/.bin/pagefind --site public --output-subdir pagefind --exclude-selectors 'nav,aside,a[href="#content"],.hextra-toc,.hextra-sidebar-container,.hextra-footer,.hextra-page-context-menu,.lm-table-filter,article > main#content > div:first-child:not(.content),script,style'
       - rm -f site/public/pagefind/pagefind-ui.js site/public/pagefind/pagefind-ui.css site/public/pagefind/pagefind-component-ui.js site/public/pagefind/pagefind-component-ui.css site/public/pagefind/pagefind-modular-ui.js site/public/pagefind/pagefind-modular-ui.css site/public/pagefind/pagefind-highlight.js
       - mkdir -p site/public/vendor/asciinema-player
       - cp site/node_modules/asciinema-player/dist/bundle/asciinema-player.min.js site/node_modules/asciinema-player/dist/bundle/asciinema-player.css site/public/vendor/asciinema-player/

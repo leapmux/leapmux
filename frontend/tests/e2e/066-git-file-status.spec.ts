@@ -279,14 +279,28 @@ test.describe('Git File Status', () => {
     await expect(changedFile).toBeVisible()
     await changedFile.click()
 
-    // Diff mode toolbar should appear.
-    await expect(page.locator('[data-testid="diff-mode-toolbar"]')).toBeVisible()
+    // Diff mode toolbar should appear with unified opaque styling and primary active fill.
+    const toolbar = page.locator('[data-testid="diff-mode-toolbar"]')
+    await expect(toolbar).toBeVisible()
+    await expect(toolbar).toHaveCSS('opacity', '1')
+    await expect(toolbar).toHaveCSS('border-radius', '4px')
 
     // Toolbar should have HEAD, Working, Unified, Split buttons.
     await expect(page.locator('[data-testid="diff-mode-head"]')).toBeVisible()
     await expect(page.locator('[data-testid="diff-mode-working"]')).toBeVisible()
-    await expect(page.locator('[data-testid="diff-mode-unified"]')).toBeVisible()
+    const unifiedButton = page.locator('[data-testid="diff-mode-unified"]')
+    await expect(unifiedButton).toBeVisible()
     await expect(page.locator('[data-testid="diff-mode-split"]')).toBeVisible()
+
+    const primaryColor = await page.evaluate(() => {
+      const probe = document.createElement('div')
+      probe.style.backgroundColor = 'var(--primary)'
+      document.body.append(probe)
+      const color = getComputedStyle(probe).backgroundColor
+      probe.remove()
+      return color
+    })
+    await expect(unifiedButton).toHaveCSS('background-color', primaryColor)
   })
 
   test('opening from staged tab starts in diff view', async ({ page, authenticatedWorkspace }) => {

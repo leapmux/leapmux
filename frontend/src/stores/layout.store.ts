@@ -536,6 +536,11 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
   // instead of walking the tree a second time and handing out a second array.
   const allTileIdsMemo = createMemo(() => tileIdsFor(projectedRoot()))
   const hasMultipleTilesMemo = createMemo(() => hasMultipleLeaves(projectedRoot()))
+  // Memoized so callers such as MobileLayout's `tabBarElement` and `tileContent`
+  // do not re-run when `setFocusedTile` confirms the leaf already returned by
+  // the `firstLeafId(projectedRoot())` fallback, which otherwise remounts
+  // `<TabBar>` and detaches an open menu popover mid-click.
+  const focusedTileIdMemo = createMemo(() => focusedTileIdRaw() ?? firstLeafId(projectedRoot()) ?? '')
 
   // Focus invariant is NOT enforced here. `focusedTileId` may legally
   // point at a tile owned by `floatingWindowStore`, which this store
@@ -722,7 +727,7 @@ export function createLayoutStore(opts: CreateLayoutStoreOpts) {
     },
 
     focusedTileId(): string {
-      return focusedTileIdRaw() ?? firstLeafId(projectedRoot()) ?? ''
+      return focusedTileIdMemo()
     },
 
     /**

@@ -59,7 +59,7 @@ hero:
   # How many agent logos the hero shows before the "+N more" link. The logos
   # are the first providers of the feature matrix, in its order. The matrix
   # excerpt of the `matrix` item below shows the same agents as its columns.
-  featured_agents: 8
+  featured_agents: 7
 
 # The clips under the hero. The first scene plays when the page opens, and the
 # selector switches between them. `clip` is the base name of the files that the

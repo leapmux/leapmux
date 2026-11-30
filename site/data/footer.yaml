@@ -38,11 +38,11 @@ columns:
         param: "links.issues"
       - label: "Releases"
         param: "links.releases"
+      - label: "Report a vulnerability"
+        param: "security.policy"
   - title: "Legal"
     links:
       - label: "License"
         href: "/docs/reference/legal/"
       - label: "Privacy"
         href: "/privacy/"
-      - label: "Report a vulnerability"
-        param: "security.policy"

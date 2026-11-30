@@ -28,27 +28,19 @@
   column-gap: 0.875rem;
   height: 100%;
   padding: 0.75rem 1rem;
-  border: 1px solid var(--hx-color-gray-200);
-  border-radius: var(--hx-radius-lg);
-  background: var(--hx-color-white);
-  color: inherit;
+  border: 1px solid var(--lm-theme-border);
+  border-radius: var(--lm-radius-medium);
+  background: var(--lm-theme-card);
+  color: var(--lm-theme-foreground);
   text-decoration: none;
-  transition: border-color 120ms ease, background-color 120ms ease;
+  transition:
+    border-color var(--lm-duration-fast) var(--lm-ease-fast),
+    background-color var(--lm-duration-fast) var(--lm-ease-fast);
 }
 
 .content .lm-agent-card:hover {
-  border-color: var(--lm-theme-primary);
-  background: var(--hx-color-gray-50);
-}
-
-.dark .content .lm-agent-card {
-  border-color: var(--hx-color-gray-800);
-  background: transparent;
-}
-
-.dark .content .lm-agent-card:hover {
-  border-color: var(--lm-theme-primary);
-  background: var(--hx-color-gray-900);
+  border-color: var(--lm-theme-muted-foreground);
+  color: var(--lm-theme-foreground);
 }
 
 .lm-agent-card-icon {
@@ -73,22 +65,14 @@
   line-height: 1.35;
   text-overflow: ellipsis;
   white-space: nowrap;
-  color: var(--hx-color-gray-900);
-}
-
-.dark .lm-agent-card-name {
-  color: var(--hx-color-gray-100);
+  color: var(--lm-theme-foreground);
 }
 
 .lm-agent-card-count {
   grid-area: count;
   font-size: 0.8125rem;
   line-height: 1.35;
-  color: var(--hx-color-gray-600);
-}
-
-.dark .lm-agent-card-count {
-  color: var(--hx-color-gray-400);
+  color: var(--lm-theme-muted-foreground);
 }
 
 /* The header of the page of one agent. */
@@ -119,11 +103,7 @@
   font-weight: 700;
   line-height: 1.15;
   letter-spacing: -0.02em;
-  color: var(--hx-color-gray-900);
-}
-
-.dark .lm-agent-heading h1 {
-  color: var(--hx-color-gray-100);
+  color: var(--lm-theme-foreground);
 }
 
 /*
@@ -137,14 +117,35 @@
   width: 100%;
 }
 
-.lm-agent-page .content table th:nth-child(3),
-.lm-agent-page .content table td:nth-child(3) {
-  width: 100%;
+@media (max-width: 39.99rem) {
+  .lm-agent-page .content table {
+    font-size: 0.875rem;
+  }
+
+  .lm-agent-page .content table th,
+  .lm-agent-page .content table td {
+    padding: 0.5rem 0.5rem;
+  }
+
+  .lm-agent-page .content table th:nth-child(1),
+  .lm-agent-page .content table td:nth-child(1) {
+    width: 34%;
+  }
+
+  .lm-agent-page .content table th:nth-child(2),
+  .lm-agent-page .content table td:nth-child(2) {
+    width: 28%;
+  }
 }
 
 @media (min-width: 40rem) {
   .lm-agent-page .content table th:nth-child(-n + 2),
   .lm-agent-page .content table td:nth-child(-n + 2) {
     white-space: nowrap;
+  }
+
+  .lm-agent-page .content table th:nth-child(3),
+  .lm-agent-page .content table td:nth-child(3) {
+    width: 100%;
   }
 }

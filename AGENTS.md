@@ -506,13 +506,78 @@ Run E2E tests locally before claiming that an E2E change works.
   branch?" from its own rows, so closing two tabs in a row races the first
   teardown.
 
+### Design language (Warm Precision)
+
+The frontend app, desktop launcher, server-rendered OAuth pages, bundled
+`NOTICE.html`, and Hugo website (`site/`) share one Warm Precision design system
+backed by two contracts: `contracts/theme-default.json` (warm paper/stone
+light and dark palettes, WCAG AA light `--primary` `#0f766e` and light/dark
+`--muted-foreground`) and `contracts/design-tokens.json` (radii, code tint
+percents, scrollbar geometry/alphas, font stacks, tracking, derived OKLab
+color-mix percents, light/dark shadows, focus halo, and motion).
+
+- **Read from contracts; never duplicate literals.** Edit the contract JSON and
+  run `task generate-contracts` (plus `task generate-notice` when `NOTICE.html`
+  changes). Frontend modules import `~/generated/contracts/design-tokens`, Go
+  OAuth pages splice `contracts.OAuthPagePaletteCSS` and
+  `contracts.OAuthPageDesignTokensCSS`, and `site/assets/css/theme-tokens.css`
+  reads both contracts mounted by `site/hugo.yaml`.
+- **Radius ladder:** use `--radius-small` (`2px`, inline code, checkboxes, tight
+  tags), `--radius-medium` (`4px`, inputs, buttons, tabs, toolbars, code blocks,
+  alerts), `--radius-large` (`8px`, cards, dialogs, popovers, floating windows),
+  and `--radius-full` (`9999px`, status dots, pills). Reserve
+  `--lm-radius-showcase` (`12px`) for website showcase frames only.
+- **Flat controls and elevation hierarchy:** buttons are flat (no 3-sided bevel
+  and no `:active` translate shift), and in-flow cards (`.card:not([popover])`)
+  cast no shadow (`1px` border only). Reserve `--shadow-medium` and
+  `--shadow-large` for floating surfaces (popovers, dialogs, floating windows),
+  with warm `--foreground`-tinted shadows in light mode and black shadows in
+  dark mode. Text inputs use a `2px` focus halo (`--ring` / `--danger`).
+- **Color, contrast, and teal restraint:**
+  - Reserve `--primary` / `--lm-theme-primary` for primary actions, active
+    navigation/tab indicators, focus rings, and links. Keep passive metadata
+    (date pills, step numbers, pre-release badges, secondary tags) neutral on
+    `--muted` or `--card` with `--muted-foreground`.
+  - Use derived OKLab tokens (`--primary-hover`, `--warning-text`,
+    `--success-text`, `--danger-text`) for hover fills and semantic text; raw
+    `--warning`/`--success`/`--danger` fail light-mode contrast as text. Never
+    use a surface token (`--background`, `--card`, `--muted`, `--accent`,
+    `--secondary`, `--faint`) as a text `color`.
+  - Style alerts (`[role="alert"]`, `.lm-callout`, `.hextra-alert`) with a `1px`
+    neutral border, a `3px` semantic inline-start bar, a subtle semantic surface,
+    and WCAG AA semantic text/icon tokens.
+  - Exceptions kept on purpose: brand mark artwork (`BootSplashIcon`, favicon,
+    app icon) keeps `#0D9488`, and website `.lm-phone-frame` hardware mockups
+    keep device chassis colors.
+- **Typography and icons:** use `overlineProperties` (`~/styles/shared.css`) for
+  uppercase section labels (`0.06em` tracking, `--muted-foreground`), keep
+  settings row headings (`SettingRow`) at `--text-6` (`16px`), and use
+  `lucide-solid` icons in UI controls instead of raw emoji.
+- **Website (`site/`) conventions:** consume `--lm-theme-*`, `--lm-radius-*`,
+  `--lm-shadow-*`, and `--lm-duration-*` in page stylesheets and `mermaid.html`
+  instead of hardcoded hexes or cool Tailwind slate grays. Keep Hextra's `.dark`
+  gray ramp mapped to warm stone tokens (`50–950`, including `500`), keep
+  `site/layouts/_shortcodes/callout.html` free of Tailwind `hx:bg-*-100`
+  classes, and match or exceed Hextra's unlayered selector specificity when
+  overriding `.hextra-code-block`, `.hextra-alert[data-alert]`, or
+  `.hextra-scrollbar` in `site/assets/css/custom.css`. After visible frontend UI
+  changes, regenerate docs screenshots and clips serially with
+  `task generate-site-media`, then run `task site`.
+- **Guards:** `frontend/src/test-support/noUndefinedCssVars.test.ts` (undefined
+  `var(--*)` reads and surface-as-text `color`),
+  `frontend/src/styles/themes/themes.test.ts` (OKLab derived contrast across all
+  31 variants, Default card-surface AA, scrollbar alpha parity),
+  `backend/internal/hub/service/oauth_page_css_internal_test.go` (OAuth token
+  resolution), and `scripts/verify-site.mjs` (`verify-site-theme.mjs`: site
+  palette, design tokens, `.dark` gray ramp, and zero Tailwind callout classes).
+
 ### Frontend CSS (vanilla-extract)
 
 Prefer `var(--space-N)` tokens to pixel literals for `gap`, `margin*` and
 `padding*` (`@knadh/oat`: `--space-1` = `0.25rem` (4px), `--space-2` = `0.5rem`
-(8px), `--space-3` = `0.75rem` (12px), …) — but not for `borderRadius`, fixed
-`width`/`height` (resizers, scrollbars) or absolute positioning offsets, which
-are magic numbers unrelated to the scale.
+(8px), `--space-3` = `0.75rem` (12px), …) — use the `--radius-*` ladder for
+`borderRadius`, and reserve pixel literals for fixed `width`/`height` (resizers,
+scrollbars) or absolute positioning offsets unrelated to the spacing scale.
 
 ### Imports
 

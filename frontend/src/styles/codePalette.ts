@@ -16,6 +16,8 @@
 // TWO FORMS, ONE STEP. The step is the same in both; what differs is what it is
 // a step FROM. See `blendedCodeTint` and `opaqueCodeTint`.
 
+import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
+
 /**
  * How far a code element's field sits from the surface under it, in percent.
  *
@@ -36,7 +38,7 @@
  * because several palettes give their accent bubble only 4.51-5.15:1 to begin
  * with and a recessed field spends from that. 6% keeps it at 4.05:1.
  */
-export const CODE_BLOCK_TINT_PERCENT = 6
+export const CODE_BLOCK_TINT_PERCENT = DESIGN_TOKENS.code.blockTintPercent
 
 /**
  * The same, for a chip that sits ON a code surface -- the copy button and the
@@ -47,7 +49,7 @@ export const CODE_BLOCK_TINT_PERCENT = 6
  * measured 1.003:1 against the block field on Nord's dark variant: a hover state
  * that reported nothing.
  */
-export const CODE_CARD_TINT_PERCENT = 15
+export const CODE_CARD_TINT_PERCENT = DESIGN_TOKENS.code.cardTintPercent
 
 /**
  * How far a border INSIDE a code surface sits from the field behind it, in
@@ -64,7 +66,7 @@ export const CODE_CARD_TINT_PERCENT = 15
  * `--border` is a 15.5%-23.5% step toward its foreground, mean 18.9%, so this
  * chrome is outlined like the rest of the UI rather than more heavily than it.
  */
-export const CODE_BORDER_TINT_PERCENT = 18
+export const CODE_BORDER_TINT_PERCENT = DESIGN_TOKENS.code.borderTintPercent
 
 /**
  * The step as a TRANSLUCENT tint, which composites onto whatever is behind it.

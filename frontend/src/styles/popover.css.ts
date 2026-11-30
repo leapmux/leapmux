@@ -234,7 +234,7 @@ export const floatingCardSurface = style([
   'card',
   popoverCardPadding,
   {
-    boxShadow: '0 2px 8px rgba(0, 0, 0, 0.15)',
+    boxShadow: 'var(--shadow-medium)',
     lineHeight: 1.4,
   },
 ])

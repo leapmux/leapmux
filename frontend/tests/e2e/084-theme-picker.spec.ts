@@ -536,3 +536,49 @@ test.describe('color-scheme follows the app', () => {
     })
   })
 })
+
+test.describe('unified warm precision theme primitives', () => {
+  test.use({ colorScheme: 'light' })
+
+  test('renders flat cards, flat primary button borders, derived hover, and steady setting row headings', async ({ page, leapmuxServer }) => {
+    // Visit /login first (unauthenticated, Default light) where LoginPage renders
+    // an in-flow .card:not([popover]) and an unstyled primary <button type="submit">.
+    await page.goto('/login')
+    const card = page.locator('.card:not([popover])').first()
+    const submitButton = page.locator('button[type="submit"]').first()
+    await expect(card).toBeVisible()
+    await expect(submitButton).toBeVisible()
+
+    await expect.poll(() => resolvedColor(page, 'var(--primary)')).toBe('rgb(15, 118, 110)')
+    await expect(card).toHaveCSS('box-shadow', 'none')
+    await expect(submitButton).toHaveCSS('border-top-color', 'rgb(15, 118, 110)')
+    await expect(submitButton).toHaveCSS('border-bottom-color', 'rgb(15, 118, 110)')
+
+    // Login's submit button starts disabled, so resolve its --_hov custom property
+    // directly against --primary-hover without needing to enable the form.
+    const hoverColors = await submitButton.evaluate((button) => {
+      const resolveColorValue = (value: string) => {
+        const probe = document.createElement('div')
+        probe.style.backgroundColor = value
+        document.body.append(probe)
+        const computed = getComputedStyle(probe).backgroundColor
+        probe.remove()
+        return computed
+      }
+      const buttonHover = getComputedStyle(button).getPropertyValue('--_hov').trim()
+      const rootPrimaryHover = getComputedStyle(document.documentElement).getPropertyValue('--primary-hover').trim()
+      return {
+        buttonHover: resolveColorValue(buttonHover),
+        rootPrimaryHover: resolveColorValue(rootPrimaryHover),
+      }
+    })
+    expect(hoverColors.buttonHover).toBeTruthy()
+    expect(hoverColors.buttonHover).toBe(hoverColors.rootPrimaryHover)
+
+    // Open Preferences and confirm SettingRow <h3> uses a steady 16px size.
+    const dialog = await openPreferencesAs(page, leapmuxServer.adminToken, 'appearance')
+    const settingHeading = dialog.locator('[data-setting-id="appearance.theme"] h3').first()
+    await expect(settingHeading).toBeVisible()
+    await expect(settingHeading).toHaveCSS('font-size', '16px')
+  })
+})

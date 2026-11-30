@@ -1875,11 +1875,112 @@ const OAuthPagePaletteCSS = ${goRawString(css)}
 `
 }
 
-/** A Go raw string literal, safe because palette values carry no backquotes. */
-function goRawString(s) {
+/** A Go raw string literal, safe because emitted CSS carries no backquotes. */
+function goRawString(s, file = 'theme-default.json') {
   if (s.includes('`'))
-    throw new ContractError('theme-default.json', 'palette CSS contains a backquote')
+    throw new ContractError(file, 'CSS contains a backquote')
   return `\`${s}\``
+}
+
+// ---------------------------------------------------------------------------
+// design-tokens: palette-independent visual tokens shared across surfaces
+// ---------------------------------------------------------------------------
+
+function parseCssLengthPx(value, field) {
+  const match = typeof value === 'string' && /^(\d+(?:\.\d+)?)(px|rem|em)$/.exec(value)
+  mustBe(Boolean(match), 'design-tokens.json', `${field} must be a px, rem, or em length`)
+  const amount = Number(match[1])
+  const unit = match[2]
+  return unit === 'px'
+    ? amount
+    : amount * 16
+}
+
+function checkNoBackquotes(node, path) {
+  if (typeof node === 'string') {
+    mustBe(!node.includes('`'), 'design-tokens.json', `${path} must not contain a backquote`)
+    return
+  }
+  if (node && typeof node === 'object') {
+    for (const [key, value] of Object.entries(node)) {
+      checkNoBackquotes(
+        value,
+        path
+          ? `${path}.${key}`
+          : key,
+      )
+    }
+  }
+}
+
+export function checkDesignTokens(d) {
+  const smallPx = parseCssLengthPx(d.radii.small, 'radii.small')
+  const mediumPx = parseCssLengthPx(d.radii.medium, 'radii.medium')
+  const largePx = parseCssLengthPx(d.radii.large, 'radii.large')
+  const showcasePx = parseCssLengthPx(d.radii.showcase, 'radii.showcase')
+  mustBe(smallPx < mediumPx, 'design-tokens.json', 'radii.small must be smaller than radii.medium')
+  mustBe(mediumPx < largePx, 'design-tokens.json', 'radii.medium must be smaller than radii.large')
+  mustBe(largePx < showcasePx, 'design-tokens.json', 'radii.large must be smaller than radii.showcase')
+
+  mustBe(d.code.blockTintPercent < d.code.cardTintPercent, 'design-tokens.json', 'code.blockTintPercent must be less than code.cardTintPercent')
+  mustBe(d.code.cardTintPercent < d.code.borderTintPercent, 'design-tokens.json', 'code.cardTintPercent must be less than code.borderTintPercent')
+
+  mustBe(d.scrollbar.thumbInsetPx * 2 < d.scrollbar.widthPx, 'design-tokens.json', 'scrollbar.thumbInsetPx * 2 must be less than scrollbar.widthPx')
+  mustBe(d.scrollbar.thumbAlpha < d.scrollbar.thumbHoverAlpha, 'design-tokens.json', 'scrollbar.thumbAlpha must be less than scrollbar.thumbHoverAlpha')
+
+  mustBe(d.motion.fastMs < d.motion.overlayMs, 'design-tokens.json', 'motion.fastMs must be less than motion.overlayMs')
+  mustBe(d.motion.overlayMs < d.motion.drawerMs, 'design-tokens.json', 'motion.overlayMs must be less than motion.drawerMs')
+  mustBe(d.motion.drawerMs < d.motion.showcaseMs, 'design-tokens.json', 'motion.drawerMs must be less than motion.showcaseMs')
+  mustBe(d.motion.showcaseMs < d.motion.longPressMs, 'design-tokens.json', 'motion.showcaseMs must be less than motion.longPressMs')
+
+  for (const section of [
+    'radii',
+    'typography',
+    'motion',
+    'shadows',
+  ])
+    checkNoBackquotes(d[section], section)
+  return {}
+}
+
+export function emitTsDesignTokens(d) {
+  const { _readme, ...tokens } = d
+  const primaryHover = `color-mix(in oklab, var(--primary), var(--foreground) ${d.derivedColors.primaryHoverForegroundMixPercent}%)`
+  const warningText = `color-mix(in oklab, var(--warning), var(--foreground) ${d.derivedColors.warningTextForegroundMixPercent}%)`
+  const successText = `color-mix(in oklab, var(--success), var(--foreground) ${d.derivedColors.successTextForegroundMixPercent}%)`
+  const dangerText = `color-mix(in oklab, var(--danger), var(--foreground) ${d.derivedColors.dangerTextForegroundMixPercent}%)`
+  return `${TS_HEADER('design-tokens.json')}
+// Shared palette-independent visual tokens generated from
+// contracts/design-tokens.json. PLAIN DATA with no imports so bare bun
+// scripts (such as scripts/generate-notice.mjs) and Playwright specs can
+// import it without Vite.
+export const DESIGN_TOKENS = ${JSON.stringify(tokens, null, 2)} as const
+
+export const PRIMARY_HOVER_EXPR = ${jsonString(primaryHover)} as const
+export const WARNING_TEXT_EXPR = ${jsonString(warningText)} as const
+export const SUCCESS_TEXT_EXPR = ${jsonString(successText)} as const
+export const DANGER_TEXT_EXPR = ${jsonString(dangerText)} as const
+`
+}
+
+export function emitGoDesignTokens(d) {
+  const css = `:root {
+\t--radius-small: ${d.radii.small};
+\t--radius-medium: ${d.radii.medium};
+\t--radius-large: ${d.radii.large};
+\t--font-sans: ${d.typography.sansStack};
+\t--font-mono: "Hack NF", "Hack", ${d.typography.monoFallbackStack};
+\t--primary-hover: color-mix(in oklab, var(--primary), var(--foreground) ${d.derivedColors.primaryHoverForegroundMixPercent}%);
+\t--danger-text: color-mix(in oklab, var(--danger), var(--foreground) ${d.derivedColors.dangerTextForegroundMixPercent}%);
+\t--focus-halo: 0 0 0 ${d.focus.inputHaloWidthPx}px rgb(from var(--ring) r g b / ${d.focus.inputHaloAlpha});
+}`
+  return `${GO_HEADER('design-tokens.json')}package contracts
+
+// OAuthPageDesignTokensCSS declares the palette-independent structural tokens
+// and derived color expressions whose palette dependencies exist in
+// OAuthPagePaletteCSS for the server-rendered OAuth pages.
+const OAuthPageDesignTokensCSS = ${goRawString(css, 'design-tokens.json')}
+`
 }
 
 // ---------------------------------------------------------------------------
@@ -8521,6 +8622,15 @@ const DOMAINS = [
       checkScopes(s, scopeEnumValues)
       out['backend/generated/contracts/scopes.go'] = emitGoScopes(s, scopeEnumValues)
       out['frontend/src/generated/contracts/scopes.ts'] = emitTsScopes(s)
+    },
+  },
+  {
+    name: 'design-tokens',
+    emit(out, read) {
+      const d = read('design-tokens')
+      checkDesignTokens(d)
+      out['backend/generated/contracts/design-tokens.go'] = emitGoDesignTokens(d)
+      out['frontend/src/generated/contracts/design-tokens.ts'] = emitTsDesignTokens(d)
     },
   },
   {

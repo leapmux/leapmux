@@ -35,7 +35,7 @@ export const titleText = style([
     fontSize: 'var(--text-7)',
     fontWeight: 'var(--font-bold)',
     letterSpacing: '0.02em',
-    color: 'var(--text-secondary)',
+    color: 'var(--muted-foreground)',
   } as any,
 ])
 

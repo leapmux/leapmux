@@ -1,6 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { dragHandleBase } from '~/styles/dragHandle.css'
 import { resizeHandleSelectors } from '~/styles/resizeHandle'
+import { overlineProperties } from '~/styles/shared.css'
 import { headerHeight, iconSize } from '~/styles/tokens'
 
 /** Inner flex-column wrapper for the expanded sidebar. */
@@ -55,11 +56,8 @@ export const collapsibleContentInner = style({
 })
 
 export const sidebarTitle = style({
+  ...overlineProperties,
   fontSize: 'var(--text-7)',
-  fontWeight: 'var(--font-bold)',
-  color: 'var(--muted-foreground)',
-  textTransform: 'uppercase',
-  letterSpacing: '0.5px',
   lineHeight: iconSize.container.md,
   // A section carries a user-supplied name, so it can be long. Clip it rather
   // than let it run under the action buttons on its right.

@@ -31,13 +31,25 @@
   </div>
   {{- if $copyrightSectionVisible -}}
     <div
-      class="hextra-max-footer-width hx:mx-auto hx:flex hx:justify-center hx:py-12 hx:pl-[max(env(safe-area-inset-left),1.5rem)] hx:pr-[max(env(safe-area-inset-right),1.5rem)] hx:text-gray-600 hx:dark:text-gray-400 hx:md:justify-start"
+      class="hextra-max-footer-width hx:mx-auto hx:flex hx:justify-center hx:pl-[max(env(safe-area-inset-left),1.5rem)] hx:pr-[max(env(safe-area-inset-right),1.5rem)] hx:text-gray-600 hx:dark:text-gray-400 hx:md:justify-start"
     >
-      <div class="hx:flex hx:w-full hx:flex-col hx:items-center hx:sm:items-start">
+      <div class="lm-footer-bottom hx:flex hx:w-full hx:flex-col hx:items-center hx:sm:items-start">
         {{- if (.Site.Params.footer.displayPoweredBy | default true) }}<div class="hx:font-semibold">{{ template "theme-credit" $poweredBy }}</div>{{- end -}}
-        {{- /* LeapMux: copyright (with build year) on the left, build freshness on the right; stacked on mobile, one line at >=sm. */ -}}
-        <div class="hx:mt-6 hx:flex hx:w-full hx:flex-col hx:gap-2 hx:text-xs hx:items-center hx:sm:flex-row hx:sm:items-center hx:sm:justify-between">
-          {{- if .Site.Params.footer.displayCopyright }}<div>{{ now.Year }} {{ $copyright | markdownify }} · <a href="/llms.txt" title="AI-readable site map">llms.txt</a></div>{{- end -}}
+        {{- /* LeapMux: copyright (with build year) and LLM index links on the left, build freshness on the right; centered on mobile, one row at >=sm. */ -}}
+        <div class="lm-footer-bottom-row hx:flex hx:w-full hx:flex-col hx:gap-2 hx:text-xs hx:items-center hx:sm:flex-row hx:sm:items-center hx:sm:justify-between">
+          {{- if .Site.Params.footer.displayCopyright }}
+          <div class="lm-footer-meta">
+            <span>{{ now.Year }} {{ $copyright | markdownify }}</span>
+            <span class="lm-footer-sep" aria-hidden="true">·</span>
+            <span class="lm-footer-llms">
+              <a href="{{ "llms.txt" | relURL }}" title="AI-readable site map">llms.txt</a>
+              <span aria-hidden="true">·</span>
+              <a href="{{ "llms-small.txt" | relURL }}" title="Compact core documentation index for AI">llms-small.txt</a>
+              <span aria-hidden="true">·</span>
+              <a href="{{ "llms-full.txt" | relURL }}" title="Bundled full documentation guides for AI">llms-full.txt</a>
+            </span>
+          </div>
+          {{- end -}}
           <div
             class="lm-generated hx:whitespace-nowrap"
             data-generated="{{ now.Format "2006-01-02T15:04:05Z07:00" }}"

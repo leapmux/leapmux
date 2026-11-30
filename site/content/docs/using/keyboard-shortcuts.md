@@ -13,7 +13,7 @@ Tooltips and dropdown menus always display your active binding automatically (fo
 
 ## Default keyboard shortcuts
 
-{{< table-filter placeholder="Filter shortcuts by action, key, or section..." >}}
+{{< table-filter placeholder="Filter shortcuts by action, key, or section..." class="lm-table-filter--shortcuts" >}}
 
 On macOS, modifiers use Apple symbols: `⌘` (Command), `⌃` (Control), `⌥` (Option), `⇧` (Shift), and `Esc` (Escape), with `Enter` for the Return key. On Windows and Linux, modifiers use `Ctrl`, `Alt`, and `Shift` joined with `+`.
 

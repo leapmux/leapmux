@@ -84,21 +84,21 @@ The desktop app disables its in-process Hub TCP listener and uses local IPC only
 How a caller authenticates determines whether and how it can run sensitive account or Hub administration actions:
 
 ```mermaid
-flowchart TD
-    Caller["Caller"] --> SoloIPC["Solo Local IPC\n(OS-account verified)"]
-    Caller --> Browser["Browser Session\n(Password / Passkey / IdP)"]
-    Caller --> CLILoop["CLI Loopback Credential\n(leapmux auth login)"]
-    Caller --> CLIDevice["CLI Device-Code Credential\n(leapmux auth login --device-code)"]
-    Caller --> SvcTok["Service Token or 3rd-Party App\n(api-token issue / OAuth app)"]
-    Caller --> Deleg["Delegation Token\n(Agent / Terminal Tab)"]
+flowchart LR
+    Caller["Caller"] --> SoloIPC["Solo Local IPC<br/>(OS-account verified)"]
+    Caller --> Browser["Browser Session<br/>(Password / Passkey / IdP)"]
+    Caller --> CLILoop["CLI Loopback Credential<br/>(leapmux auth login)"]
+    Caller --> CLIDevice["CLI Device-Code Credential<br/>(leapmux auth login --device-code)"]
+    Caller --> SvcTok["Service Token or 3rd-Party App<br/>(api-token issue / OAuth app)"]
+    Caller --> Deleg["Delegation Token<br/>(Agent / Terminal Tab)"]
 
     SoloIPC -->|"Unrestricted solo admin"| Allowed["Authorized Action"]
     Browser -->|"Verify factor (elevation window)"| Allowed
-    CLILoop -->|"Admin scope + loopback browser\nstep-up via /oauth/authorize"| Allowed
-    CLIDevice -->|"Admin scope + browser approval\nvia /oauth/step-up and /oauth/device"| Allowed
-    SvcTok -->|"Most admin actions:\nadmin scope + /oauth/step-up"| Allowed
-    SvcTok -->|"5 durable-authority user actions\nrefused"| Denied["Denied"]
-    Deleg -->|"Never elevated;\nadmin commands refused"| Denied
+    CLILoop -->|"Admin scope + loopback step-up<br/>(/oauth/authorize)"| Allowed
+    CLIDevice -->|"Admin scope + browser approval<br/>(/oauth/step-up, /oauth/device)"| Allowed
+    SvcTok -->|"Most admin actions:<br/>admin scope + /oauth/step-up"| Allowed
+    SvcTok -->|"5 durable-authority user actions<br/>refused"| Denied["Denied"]
+    Deleg -->|"Never elevated;<br/>admin commands refused"| Denied
 ```
 
 ## Session elevation

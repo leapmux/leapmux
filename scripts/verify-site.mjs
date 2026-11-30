@@ -11,7 +11,7 @@ import { codingAgentMatrixDimensions, detailNoteIndex, PROVIDER_COUNT_PAGES, ver
 import { posterPreloadErrors, verifyBuiltSiteArtifacts, verifyInternalAnchors, verifyReverseProxySamples } from './verify-site-pages.mjs'
 import { readReleaseManifest, verifyReleaseLinks } from './verify-site-releases.mjs'
 import { verifySecurityTxt } from './verify-site-security.mjs'
-import { providerIconThemeErrors, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
+import { providerIconThemeErrors, verifyCalloutClasses, verifyDarkGrayRamp, verifyDesignTokens, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
 
 if (import.meta.main) {
   const { features, checklist } = readCodingAgentMatrix()
@@ -35,8 +35,12 @@ if (import.meta.main) {
   if (!readFileSync(resolve(publicDir, 'apple-touch-icon.png')).equals(appleTouchIcon))
     errors.push('apple-touch-icon.png: expected the generated LeapMux icon')
   const theme = JSON.parse(readFileSync(resolve(ROOT, 'contracts/theme-default.json'), 'utf8'))
+  const designTokens = JSON.parse(readFileSync(resolve(ROOT, 'contracts/design-tokens.json'), 'utf8'))
   errors.push(...verifyThemeColors(publicDir, theme))
   errors.push(...verifySiteGrays(publicDir, theme))
+  errors.push(...verifyDesignTokens(publicDir, designTokens))
+  errors.push(...verifyDarkGrayRamp(publicDir, theme))
+  errors.push(...verifyCalloutClasses(publicDir))
   errors.push(...verifyBuiltSiteArtifacts(publicDir, checklist))
   errors.push(...verifyReverseProxySamples(resolve(ROOT, 'site/content/docs/admin/reverse-proxy')))
   errors.push(...verifyInternalAnchors(publicDir))

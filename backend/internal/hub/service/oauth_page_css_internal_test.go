@@ -50,29 +50,38 @@ func TestPageTickMatchesTheOatCheckbox(t *testing.T) {
 			"(see the .tick comment in pageCSS); copy the new mask or restyle both")
 }
 
-// The hand-written rules below the generated half may only read palette
-// tokens the generated half actually defines: contracts/theme-default.json's
-// oauthPage.tokens list is the page's whole palette, and a var() reference to
-// a token outside it silently renders unset (an invisible or undifferentiated
-// element on every authorization screen) with nothing red anywhere.
+// The hand-written rules and generated design-token expressions may only read
+// tokens defined by the generated palette or design-token halves: a var()
+// reference outside that union silently renders unset on every authorization
+// screen with nothing red anywhere.
 func TestPageCssReadsOnlyGeneratedPaletteTokens(t *testing.T) {
 	t.Parallel()
+	declPattern := regexp.MustCompile(`--([a-z0-9-]+):\s*[^;]+;`)
+	refPattern := regexp.MustCompile(`var\(--([a-z0-9-]+)\)`)
+
 	defined := map[string]bool{}
-	for _, m := range regexp.MustCompile(`--([a-z0-9-]+):\s*[^;]+;`).FindAllStringSubmatch(contracts.OAuthPagePaletteCSS, -1) {
-		defined[m[1]] = true
+	for _, css := range []string{contracts.OAuthPagePaletteCSS, contracts.OAuthPageDesignTokensCSS} {
+		for _, m := range declPattern.FindAllStringSubmatch(css, -1) {
+			defined[m[1]] = true
+		}
 	}
-	require.NotEmpty(t, defined, "the generated palette half defines no tokens")
+	require.NotEmpty(t, defined, "the generated palette and design-token halves define no tokens")
+
 	used := map[string]bool{}
-	for _, m := range regexp.MustCompile(`var\(--([a-z0-9-]+)\)`).FindAllStringSubmatch(pageCSS, -1) {
-		used[m[1]] = true
+	for _, css := range []string{pageCSS, contracts.OAuthPageDesignTokensCSS} {
+		for _, m := range refPattern.FindAllStringSubmatch(css, -1) {
+			used[m[1]] = true
+		}
 	}
-	require.NotEmpty(t, used, "the hand-written rules read no palette tokens")
+	require.NotEmpty(t, used, "the hand-written rules read no generated tokens")
 	for token := range used {
 		assert.Truef(t, defined[token],
-			"pageCSS reads var(--%s), which the generated palette half does not define; "+
-				"add the token to contracts/theme-default.json oauthPage.tokens", token)
+			"pageCSS or OAuthPageDesignTokensCSS reads var(--%s), which neither generated half defines; "+
+				"add the token to contracts/theme-default.json oauthPage.tokens or contracts/design-tokens.json", token)
 	}
-	// The generated half must be spliced in, not merely present in the binary.
-	assert.True(t, strings.Contains(pageCSS, "color-scheme: light dark"),
+	// Both generated halves must be spliced in, not merely present in the binary.
+	assert.True(t, strings.Contains(pageCSS, contracts.OAuthPagePaletteCSS),
 		"pageCSS lost the generated palette splice")
+	assert.True(t, strings.Contains(pageCSS, contracts.OAuthPageDesignTokensCSS),
+		"pageCSS lost the generated design-tokens splice")
 }

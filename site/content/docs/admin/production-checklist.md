@@ -14,12 +14,12 @@ The Hub handles authentication, workspace metadata, and encrypted channel relay.
 ```mermaid
 flowchart LR
     Clients["Browsers, Desktop & CLI"]
-    Proxy["Reverse Proxy :443\n(TLS, /ws/ upgrades, Forwarded headers,\nblocks /metrics)"]
-    Hub["Hub 127.0.0.1:4327\n(Auth, metadata, E2EE relay)"]
-    DB[("SQL Database\n(PostgreSQL or SQLite)")]
-    Key["encryption.key\n(mode 0600)"]
-    Scraper["Host-local Prometheus\n(http://127.0.0.1:4327/metrics)"]
-    Workers["Workers behind NAT\n(Outbound WebSocket only)"]
+    Proxy["Reverse Proxy :443<br/>(TLS, /ws/ upgrades, Forwarded headers,<br/>blocks /metrics)"]
+    Hub["Hub 127.0.0.1:4327<br/>(Auth, metadata, E2EE relay)"]
+    DB[("SQL Database<br/>(PostgreSQL or SQLite)")]
+    Key["encryption.key<br/>(mode 0600)"]
+    Scraper["Host-local Prometheus<br/>(http://127.0.0.1:4327/metrics)"]
+    Workers["Workers behind NAT<br/>(Outbound WebSocket only)"]
 
     Clients -->|"HTTPS + WSS :443"| Proxy
     Proxy -->|"HTTP/1.1 + WS"| Hub
@@ -37,7 +37,7 @@ A Hub database supports **one running Hub process at a time**. The Hub holds a s
 
 {{% steps %}}
 
-### 1. Provision the Hub host and storage backend
+### Provision the Hub host and storage backend
 
 Choose a dedicated host or container for the Hub and pick a storage backend from the [Storage Backend Decision Matrix](/docs/admin/configuration/#storage-backend-decision-matrix):
 
@@ -58,7 +58,7 @@ storage:
     dsn: "postgres://leapmux:secret@db.internal:5432/leapmux?sslmode=require"
 ```
 
-### 2. Start the Hub as a boot service
+### Start the Hub as a boot service
 
 Install and start the Hub so it runs under a dedicated non-root user account and starts automatically on reboot:
 
@@ -68,7 +68,7 @@ leapmux daemon hub start --config /etc/leapmux/hub.yaml --startup=boot
 
 Verify readiness with `leapmux daemon hub status --config /etc/leapmux/hub.yaml`. On first start, the Hub runs database migrations and generates `/var/lib/leapmux/hub/encryption.key` (mode `0600`). See [Starting and Stopping](/docs/admin/starting-and-stopping/).
 
-### 3. Configure the TLS reverse proxy
+### Configure the TLS reverse proxy
 
 Place Caddy, nginx, Traefik, HAProxy, or Apache in front of `127.0.0.1:4327` on a dedicated hostname or subdomain (sub-path prefixes are unsupported). Confirm the proxy:
 
@@ -79,7 +79,7 @@ Place Caddy, nginx, Traefik, HAProxy, or Apache in front of `127.0.0.1:4327` on 
 
 Use one of the tested configurations in [Reverse Proxy](/docs/admin/reverse-proxy/).
 
-### 4. Bootstrap the first administrator
+### Bootstrap the first administrator
 
 Create the first administrator account before opening sign-up:
 
@@ -92,7 +92,7 @@ Sign in from your workstation CLI with admin scopes so you can apply live settin
 leapmux auth login --hub https://hub.example.com --scope "admin:read admin:settings admin:users admin:workers admin:apps"
 ```
 
-### 5. Apply production Hub settings
+### Apply production Hub settings
 
 Configure the public origin, secure cookies, trusted proxy addresses, and optional outbound mail. Hot settings take effect immediately on commit:
 
@@ -112,7 +112,7 @@ leapmux admin settings set-secret smtp '{"password":"..."}'
 
 Decide how users join: enable open sign-up (`leapmux admin settings set signup_enabled true`), create accounts with `leapmux admin user create`, or configure [Sign-in Providers](/docs/admin/sign-in-providers/) (GitHub, Google, Apple, or generic OIDC).
 
-### 6. Register and start Workers
+### Register and start Workers
 
 On each developer workstation or build server that will host coding agents and terminals:
 
@@ -126,12 +126,12 @@ leapmux daemon worker start --startup=boot
 
 Verify that each Worker connects and compare its 4-word `key_fingerprint` startup log on first connection. See [Managing Workers](/docs/admin/managing-workers/).
 
-### 7. Set up monitoring and backups
+### Set up monitoring and backups
 
 - **Metrics:** Scrape `http://127.0.0.1:4327/metrics` from a host-local Prometheus agent or private network tunnel. Watch `leapmux_sendq_pool_used_bytes`, `leapmux_sendq_pool_overcommits_total`, `leapmux_connections_refused_total`, and `leapmux_active_workers`. See [Configuration Reference — Prometheus metrics](/docs/admin/configuration-reference/#prometheus-metrics).
 - **Backups:** Back up the **Hub database and `encryption.key` together** as an encrypted matched pair. Losing `encryption.key` makes encrypted Hub columns unrecoverable. Back up each Worker's `state.json` if you want to preserve Worker identities across host rebuilds. See [Encryption & Data](/docs/admin/encryption-and-data/#backup-and-restore).
 
-### 8. Verify the live deployment
+### Verify the live deployment
 
 Run these checks before inviting your team:
 

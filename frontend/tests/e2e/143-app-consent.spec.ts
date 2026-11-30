@@ -207,7 +207,7 @@ test.describe('app consent needs an elevated session', () => {
     // The tick is PAINTED in the primary colour -- asserted on the mark's
     // own background, because a computed accent-color proved nothing: the
     // browsers ignore it on the disabled native checkbox this replaced.
-    await expect(scopes.locator('li.granted > .tick').first()).toHaveCSS('background-color', 'rgb(13, 148, 136)')
+    await expect(scopes.locator('li.granted > .tick').first()).toHaveCSS('background-color', 'rgb(15, 118, 110)')
 
     // The family label stands on its OWN line: the File label ends above
     // where file:read begins.

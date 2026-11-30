@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { overlineProperties } from '~/styles/shared.css'
 
 /**
  * The goal card: a header, the objective, its status, and its counters.
@@ -39,11 +40,7 @@ export const headerRow = style({
 export const heading = style({
   flex: 1,
   minWidth: 0,
-  fontSize: 'var(--text-8)',
-  fontWeight: 'var(--font-bold)',
-  color: 'var(--muted-foreground)',
-  textTransform: 'uppercase',
-  letterSpacing: '0.04em',
+  ...overlineProperties,
 })
 
 export const statusRow = style({

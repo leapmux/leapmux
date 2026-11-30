@@ -132,6 +132,8 @@ module:
       target: data/feature_matrix
     - source: ../contracts/theme-default.json
       target: data/theme_default.json
+    - source: ../contracts/design-tokens.json
+      target: data/design_tokens.json
     # The name that the `leapmux` CLI gives each agent, for the agent pages.
     - source: ../contracts/providers.json
       target: data/provider_contract.json

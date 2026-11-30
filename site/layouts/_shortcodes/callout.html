@@ -1,0 +1,39 @@
+{{- /*
+  Overrides Hextra's _shortcodes/callout.html to render warm semantic callouts
+  matching LeapMux's unified alert grammar (1px neutral border + 3px semantic
+  start bar + --lm-theme-*-subtle surface) with zero Tailwind hx:bg-*-100
+  utility classes.
+*/ -}}
+{{- $type := .Get "type" | default "default" -}}
+{{- $emoji := .Get "emoji" -}}
+{{- $icon := .Get "icon" -}}
+
+{{- $icons := dict
+  "default" "light-bulb"
+  "info" "information-circle"
+  "warning" "exclamation"
+  "error" "ban"
+  "important" "exclamation-circle"
+  "tip" "light-bulb"
+-}}
+
+{{- if and (not $emoji) (not $icon) -}}
+  {{- $icon = or (index $icons $type) "light-bulb" -}}
+{{- end -}}
+
+{{- $content := .InnerDeindent | markdownify -}}
+
+<div class="lm-callout" data-callout="{{ $type }}">
+  <div class="lm-callout-icon" aria-hidden="true">
+    {{- with $emoji -}}
+      <span class="lm-callout-emoji">{{- . -}}</span>
+    {{- else -}}
+      {{- with $icon -}}
+        {{- partial "utils/icon.html" (dict "name" . "attributes" `height="1.2em"`) -}}
+      {{- end -}}
+    {{- end -}}
+  </div>
+  <div class="lm-callout-body">
+    {{- $content -}}
+  </div>
+</div>

@@ -1,11 +1,12 @@
 import type { ThemePalette } from '~/styles/themes'
 import { describe, expect, it } from 'vitest'
 
+import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { DIFF_TINT } from '~/styles/diffTint'
 import { ALL_VARIANTS, DEFAULT_THEME_ID, isThemeId, paletteColorToHex, resolveVariant, themeById, themeLabel, THEMES, variantsFor } from '~/styles/themes'
 import { defaultTheme } from '~/styles/themes/default'
 import { oneTheme } from '~/styles/themes/one'
-import { colorDistance, contrast, luminance, mixOver, parseColor } from '~/test-support/color'
+import { colorDistance, contrast, luminance, mixOklab, mixOver, parseColor } from '~/test-support/color'
 
 // These modules have two consumers that cannot check each other: global.css.ts
 // spreads them into the app's theme selectors, and scripts/generate-notice.mjs
@@ -455,6 +456,100 @@ describe('theme catalogue', () => {
       const gap = hueGap(palette[`--${role}`]!, palette[`--lm-${role}-subtle`]!)
       expect(gap, `--lm-${role}-subtle is ${gap.toFixed(0)} degrees off --${role}`).toBeLessThanOrEqual(18)
     }
+  })
+
+  it.each(ALL)('keeps $id/$variant derived OKLab hover and semantic text legible', ({ id, palette }) => {
+    const fg = palette['--foreground']!
+    const bg = palette['--background']!
+    const {
+      primaryHoverForegroundMixPercent,
+      warningTextForegroundMixPercent,
+      successTextForegroundMixPercent,
+      dangerTextForegroundMixPercent,
+    } = DESIGN_TOKENS.derivedColors
+
+    const primaryHover = mixOklab(palette['--primary']!, fg, primaryHoverForegroundMixPercent)
+    const primaryHoverRatio = contrast(palette['--primary-foreground']!, primaryHover)
+    expect(
+      primaryHoverRatio,
+      `${id}: --primary-foreground on --primary-hover is ${primaryHoverRatio.toFixed(2)}:1, below 3:1`,
+    ).toBeGreaterThanOrEqual(3)
+
+    const derivedRoles = [
+      ['--warning-text', palette['--warning']!, warningTextForegroundMixPercent],
+      ['--success-text', palette['--success']!, successTextForegroundMixPercent],
+      ['--danger-text', palette['--danger']!, dangerTextForegroundMixPercent],
+    ] as const
+    for (const [name, base, pct] of derivedRoles) {
+      const derived = mixOklab(base, fg, pct)
+      const ratio = contrast(derived, bg)
+      expect(
+        ratio,
+        `${id}: ${name} on --background is ${ratio.toFixed(2)}:1, below 3:1`,
+      ).toBeGreaterThanOrEqual(3)
+    }
+  })
+
+  it('meets WCAG AA 4.5:1 on both --background and --card for Default light and dark key roles', () => {
+    const {
+      primaryHoverForegroundMixPercent,
+      warningTextForegroundMixPercent,
+      successTextForegroundMixPercent,
+      dangerTextForegroundMixPercent,
+    } = DESIGN_TOKENS.derivedColors
+
+    const light = resolveVariant(defaultTheme, undefined, 'light').palette
+    const dark = resolveVariant(defaultTheme, undefined, 'dark').palette
+
+    // Default light primary on page, card, white label, and hover fill.
+    expect(contrast(light['--primary']!, light['--background']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(light['--primary']!, light['--card']!)).toBeGreaterThanOrEqual(4.5)
+    expect(contrast(light['--primary-foreground']!, light['--primary']!)).toBeGreaterThanOrEqual(4.5)
+    const lightPrimaryHover = mixOklab(light['--primary']!, light['--foreground']!, primaryHoverForegroundMixPercent)
+    expect(contrast(light['--primary-foreground']!, lightPrimaryHover)).toBeGreaterThanOrEqual(4.5)
+
+    // Default light and dark --muted-foreground and derived semantic text on both surfaces.
+    for (const [label, palette] of [
+      ['default-light', light],
+      ['default-dark', dark],
+    ] as const) {
+      const fg = palette['--foreground']!
+      const colors: [string, string][] = [
+        [
+          '--muted-foreground',
+          palette['--muted-foreground']!,
+        ],
+        [
+          '--warning-text',
+          mixOklab(palette['--warning']!, fg, warningTextForegroundMixPercent),
+        ],
+        [
+          '--success-text',
+          mixOklab(palette['--success']!, fg, successTextForegroundMixPercent),
+        ],
+        [
+          '--danger-text',
+          mixOklab(palette['--danger']!, fg, dangerTextForegroundMixPercent),
+        ],
+      ]
+      for (const [tokenName, color] of colors) {
+        for (const surface of ['--background', '--card'] as const) {
+          const ratio = contrast(color, palette[surface]!)
+          expect(
+            ratio,
+            `${label}: ${tokenName} on ${surface} is ${ratio.toFixed(2)}:1, below 4.5:1`,
+          ).toBeGreaterThanOrEqual(4.5)
+        }
+      }
+    }
+  })
+
+  it.each(ALL)('matches $id/$variant scrollbar thumb alphas to DESIGN_TOKENS.scrollbar', ({ id, palette }) => {
+    const { thumbAlpha, thumbHoverAlpha } = DESIGN_TOKENS.scrollbar
+    expect(palette['--scrollbar-thumb'], `${id}: --scrollbar-thumb alpha drifted`)
+      .toBe(`rgb(from var(--muted-foreground) r g b / ${thumbAlpha})`)
+    expect(palette['--scrollbar-thumb-hover'], `${id}: --scrollbar-thumb-hover alpha drifted`)
+      .toBe(`rgb(from var(--muted-foreground) r g b / ${thumbHoverAlpha})`)
   })
 })
 

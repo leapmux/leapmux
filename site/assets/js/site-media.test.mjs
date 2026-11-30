@@ -145,3 +145,421 @@ describe('site-media.js scene posters', () => {
     }
   })
 })
+
+/**
+ * Build a scenes DOM wired with site-media.js and a deterministic timer queue so tests can
+ * drive swipe gestures, focus/visibility transitions, and delayed auto-cycling without sleeping.
+ */
+async function createScenesFixture({
+  reducedMotion = false,
+  keys = ['first', 'second', 'third'],
+  play = () => Promise.resolve(),
+} = {}) {
+  const tabHtml = keys
+    .map((key, idx) => `<button role="tab" id="lm-scene-tab-${key}" aria-controls="lm-scene-panel-${key}" aria-selected="${idx === 0
+      ? 'true'
+      : 'false'}" tabindex="${idx === 0
+      ? '0'
+      : '-1'}">${key}</button>`)
+    .join('')
+  const panelHtml = keys
+    .map((key, idx) => `<div class="lm-scene-panel${idx === 0
+      ? ' is-active'
+      : ''}" id="lm-scene-panel-${key}" role="tabpanel" aria-labelledby="lm-scene-tab-${key}"${idx === 0
+      ? ''
+      : ' aria-hidden="true" inert'}>
+      <figure class="doc-screenshot"><div class="lm-clip"><img class="lm-clip-poster" src="/images/${key}.webp" alt="">
+      <video class="lm-managed-video" data-video-role="scene" data-theme-variant="light" data-video-src="/videos/${key}.mp4" width="1280" loop muted playsinline></video>
+      <video class="lm-managed-video" data-video-role="scene" data-theme-variant="dark" data-video-src="/videos/${key}-dark.mp4" width="1280" loop muted playsinline></video>
+      </div></figure></div>`)
+    .join('')
+
+  const dom = new JSDOM(`<!doctype html><html><body><section class="lm-scenes">
+    <div class="lm-scene-tabs" role="tablist">${tabHtml}</div>
+    <div class="lm-scene-stage">${panelHtml}</div>
+  </section><button id="outside-btn">Outside</button></body></html>`, { runScripts: 'outside-only', pretendToBeVisual: true })
+  const { window } = dom
+
+  const timers = new Map()
+  let nextTimerId = 1
+  window.setTimeout = (fn, delay) => {
+    const id = nextTimerId++
+    timers.set(id, { fn, delay })
+    return id
+  }
+  window.clearTimeout = (id) => {
+    timers.delete(id)
+  }
+
+  window.matchMedia = () => ({
+    matches: reducedMotion,
+    addEventListener() {},
+  })
+  window.HTMLMediaElement.prototype.load = () => {}
+  window.HTMLMediaElement.prototype.pause = () => {}
+  window.HTMLMediaElement.prototype.play = function () {
+    return play(window, this)
+  }
+
+  window.eval(await bundledScript())
+
+  const { document } = window
+  const root = document.querySelector('.lm-scenes')
+  const stage = document.querySelector('.lm-scene-stage')
+  const tabs = Array.from(document.querySelectorAll('[role="tab"]'))
+  const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'))
+  const videos = Array.from(document.querySelectorAll('video[data-theme-variant="light"]'))
+  const darkVideos = Array.from(document.querySelectorAll('video[data-theme-variant="dark"]'))
+  const outsideButton = document.querySelector('#outside-btn')
+
+  const dispatchTouch = (target, type, { touches = [], changedTouches = [] }) => {
+    const event = new window.Event(type, { bubbles: true, cancelable: true })
+    Object.defineProperty(event, 'touches', { value: touches })
+    Object.defineProperty(event, 'changedTouches', { value: changedTouches })
+    target.dispatchEvent(event)
+  }
+
+  const swipe = (target, startX, startY, endX, endY, { multiTouch = false } = {}) => {
+    const startTouches = multiTouch
+      ? [
+          { clientX: startX, clientY: startY },
+          { clientX: startX + 20, clientY: startY },
+        ]
+      : [
+          { clientX: startX, clientY: startY },
+        ]
+    dispatchTouch(target, 'touchstart', { touches: startTouches })
+    dispatchTouch(target, 'touchmove', {
+      touches: [
+        { clientX: endX, clientY: endY },
+      ],
+    })
+    dispatchTouch(target, 'touchend', {
+      changedTouches: [
+        { clientX: endX, clientY: endY },
+      ],
+    })
+  }
+
+  const activeKey = () => {
+    const active = tabs.find(tab => tab.getAttribute('aria-selected') === 'true')
+    return active?.id.replace('lm-scene-tab-', '')
+  }
+
+  const runTimers = () => {
+    const snapshot = Array.from(timers.entries())
+    timers.clear()
+    for (const [, entry] of snapshot) entry.fn()
+  }
+
+  const setHidden = (hidden) => {
+    Object.defineProperty(document, 'hidden', {
+      configurable: true,
+      get: () => hidden,
+    })
+    document.dispatchEvent(new window.Event('visibilitychange'))
+  }
+
+  return {
+    window,
+    root,
+    stage,
+    tabs,
+    panels,
+    videos,
+    darkVideos,
+    outsideButton,
+    timers,
+    dispatchTouch,
+    swipe,
+    activeKey,
+    runTimers,
+    setHidden,
+    close: () => window.close(),
+  }
+}
+
+describe('site-media.js scene swipe', () => {
+  it('switches scenes on horizontal left and right swipes and wraps around', async () => {
+    const fx = await createScenesFixture()
+    try {
+      expect(fx.activeKey()).toBe('first')
+      fx.swipe(fx.stage, 260, 120, 140, 125)
+      expect(fx.activeKey()).toBe('second')
+      fx.swipe(fx.stage, 260, 120, 140, 118)
+      expect(fx.activeKey()).toBe('third')
+      fx.swipe(fx.stage, 260, 120, 140, 120)
+      expect(fx.activeKey()).toBe('first')
+      fx.swipe(fx.stage, 120, 120, 240, 122)
+      expect(fx.activeKey()).toBe('third')
+    }
+    finally {
+      fx.close()
+    }
+  })
+
+  it('ignores vertical scrolls, short jitters, multi-touch gestures, and video controls', async () => {
+    const fx = await createScenesFixture()
+    try {
+      // Mostly vertical scroll.
+      fx.swipe(fx.stage, 200, 300, 140, 100)
+      expect(fx.activeKey()).toBe('first')
+
+      // Short horizontal jitter below threshold.
+      fx.swipe(fx.stage, 200, 120, 170, 120)
+      expect(fx.activeKey()).toBe('first')
+
+      // Multi-touch pinch gesture.
+      fx.swipe(fx.stage, 260, 120, 140, 120, { multiTouch: true })
+      expect(fx.activeKey()).toBe('first')
+
+      // Swipe starting on a video whose native controls are visible.
+      fx.videos[0].controls = true
+      fx.swipe(fx.videos[0], 260, 120, 140, 120)
+      expect(fx.activeKey()).toBe('first')
+
+      // Gesture interrupted by touchcancel must not switch on a stray touchend.
+      fx.dispatchTouch(fx.stage, 'touchstart', {
+        touches: [
+          { clientX: 260, clientY: 120 },
+        ],
+      })
+      fx.dispatchTouch(fx.stage, 'touchcancel', {})
+      fx.dispatchTouch(fx.stage, 'touchend', {
+        changedTouches: [
+          { clientX: 100, clientY: 120 },
+        ],
+      })
+      expect(fx.activeKey()).toBe('first')
+
+      // Second finger added mid-gesture during touchmove cancels the swipe.
+      fx.dispatchTouch(fx.stage, 'touchstart', {
+        touches: [
+          { clientX: 260, clientY: 120 },
+        ],
+      })
+      fx.dispatchTouch(fx.stage, 'touchmove', {
+        touches: [
+          { clientX: 180, clientY: 120 },
+          { clientX: 200, clientY: 120 },
+        ],
+      })
+      fx.dispatchTouch(fx.stage, 'touchend', {
+        changedTouches: [
+          { clientX: 100, clientY: 120 },
+        ],
+      })
+      expect(fx.activeKey()).toBe('first')
+    }
+    finally {
+      fx.close()
+    }
+  })
+
+  it('stops auto-cycling and restores looping after swipe or keyboard navigation', async () => {
+    const swipeFx = await createScenesFixture()
+    try {
+      expect(swipeFx.videos[0].loop).toBe(false)
+      swipeFx.swipe(swipeFx.stage, 260, 120, 140, 120)
+      expect(swipeFx.activeKey()).toBe('second')
+      expect(swipeFx.videos[1].loop).toBe(true)
+      swipeFx.videos[1].dispatchEvent(new swipeFx.window.Event('ended'))
+      expect(swipeFx.timers.size).toBe(0)
+    }
+    finally {
+      swipeFx.close()
+    }
+
+    const keyFx = await createScenesFixture()
+    try {
+      keyFx.tabs[0].dispatchEvent(new keyFx.window.KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+      expect(keyFx.activeKey()).toBe('second')
+      expect(keyFx.videos[1].loop).toBe(true)
+      keyFx.tabs[1].dispatchEvent(new keyFx.window.KeyboardEvent('keydown', { key: 'End', bubbles: true }))
+      expect(keyFx.activeKey()).toBe('third')
+      keyFx.tabs[2].dispatchEvent(new keyFx.window.KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
+      expect(keyFx.activeKey()).toBe('first')
+      keyFx.tabs[0].dispatchEvent(new keyFx.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
+      expect(keyFx.activeKey()).toBe('third')
+      keyFx.videos[2].dispatchEvent(new keyFx.window.Event('ended'))
+      expect(keyFx.timers.size).toBe(0)
+    }
+    finally {
+      keyFx.close()
+    }
+  })
+})
+
+describe('site-media.js scene auto-cycling', () => {
+  it('waits calmly after a scene clip ends and advances to the next scene', async () => {
+    const fx = await createScenesFixture()
+    try {
+      expect(fx.videos[0].loop).toBe(false)
+      fx.videos[0].dispatchEvent(new fx.window.Event('ended'))
+      // Still on first scene during the delay.
+      expect(fx.activeKey()).toBe('first')
+      expect(fx.timers.size).toBe(1)
+      const [timer] = fx.timers.values()
+      expect(timer.delay).toBeGreaterThanOrEqual(2000)
+
+      fx.runTimers()
+      expect(fx.activeKey()).toBe('second')
+      expect(fx.panels[1].classList.contains('is-active')).toBe(true)
+    }
+    finally {
+      fx.close()
+    }
+  })
+
+  it('pauses the advance timer while hovered (before or during countdown) and resumes after pointer leave', async () => {
+    const fx = await createScenesFixture()
+    try {
+      fx.root.dispatchEvent(new fx.window.Event('pointerenter'))
+      fx.videos[0].dispatchEvent(new fx.window.Event('ended'))
+      expect(fx.timers.size).toBe(0)
+      expect(fx.activeKey()).toBe('first')
+
+      fx.root.dispatchEvent(new fx.window.Event('pointerleave'))
+      expect(fx.timers.size).toBe(1)
+
+      // Entering again mid-countdown cancels the running timer until leave.
+      fx.root.dispatchEvent(new fx.window.Event('pointerenter'))
+      expect(fx.timers.size).toBe(0)
+      fx.root.dispatchEvent(new fx.window.Event('pointerleave'))
+      expect(fx.timers.size).toBe(1)
+
+      fx.runTimers()
+      expect(fx.activeKey()).toBe('second')
+    }
+    finally {
+      fx.close()
+    }
+  })
+
+  it('pauses the advance timer while focus stays inside scenes and resumes once focus leaves', async () => {
+    const fx = await createScenesFixture()
+    try {
+      fx.videos[0].dispatchEvent(new fx.window.Event('ended'))
+      expect(fx.timers.size).toBe(1)
+
+      fx.tabs[0].dispatchEvent(new fx.window.FocusEvent('focusin', { bubbles: true }))
+      expect(fx.timers.size).toBe(0)
+
+      // Moving focus to another tab inside the same scenes root stays paused.
+      fx.tabs[0].dispatchEvent(new fx.window.FocusEvent('focusout', {
+        bubbles: true,
+        relatedTarget: fx.tabs[1],
+      }))
+      expect(fx.timers.size).toBe(0)
+
+      // Moving focus outside the scenes root resumes the pending advance.
+      fx.tabs[1].dispatchEvent(new fx.window.FocusEvent('focusout', {
+        bubbles: true,
+        relatedTarget: fx.outsideButton,
+      }))
+      expect(fx.timers.size).toBe(1)
+      fx.runTimers()
+      expect(fx.activeKey()).toBe('second')
+    }
+    finally {
+      fx.close()
+    }
+  })
+
+  it('pauses a pending advance when the tab becomes hidden and resumes when visible again', async () => {
+    const fx = await createScenesFixture()
+    try {
+      fx.videos[0].dispatchEvent(new fx.window.Event('ended'))
+      expect(fx.timers.size).toBe(1)
+
+      fx.setHidden(true)
+      expect(fx.timers.size).toBe(0)
+      expect(fx.activeKey()).toBe('first')
+
+      fx.setHidden(false)
+      expect(fx.timers.size).toBe(1)
+      fx.runTimers()
+      expect(fx.activeKey()).toBe('second')
+    }
+    finally {
+      fx.close()
+    }
+  })
+
+  it('stops auto-cycling and shows controls when autoplay is refused on a scene', async () => {
+    const fx = await createScenesFixture({
+      play: window => Promise.reject(new window.DOMException('autoplay refused', 'NotAllowedError')),
+    })
+    try {
+      // Let play() rejection microtask settle.
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(fx.videos[0].controls).toBe(true)
+      expect(fx.videos[0].loop).toBe(true)
+      fx.videos[0].dispatchEvent(new fx.window.Event('ended'))
+      expect(fx.timers.size).toBe(0)
+    }
+    finally {
+      fx.close()
+    }
+  })
+
+  it('ignores ended events from inactive panels, mismatched theme variants, and single-scene roots', async () => {
+    const fx = await createScenesFixture()
+    try {
+      // Inactive panel video ended.
+      fx.videos[1].dispatchEvent(new fx.window.Event('ended'))
+      expect(fx.timers.size).toBe(0)
+
+      // Opposite theme variant on active panel ended.
+      fx.darkVideos[0].dispatchEvent(new fx.window.Event('ended'))
+      expect(fx.timers.size).toBe(0)
+    }
+    finally {
+      fx.close()
+    }
+
+    const singleFx = await createScenesFixture({
+      keys: ['only'],
+    })
+    try {
+      expect(singleFx.videos[0].loop).toBe(true)
+      singleFx.videos[0].dispatchEvent(new singleFx.window.Event('ended'))
+      expect(singleFx.timers.size).toBe(0)
+      singleFx.swipe(singleFx.stage, 260, 120, 140, 120)
+      expect(singleFx.activeKey()).toBe('only')
+    }
+    finally {
+      singleFx.close()
+    }
+  })
+
+  it('stops auto-cycling and restores looping after manual selection', async () => {
+    const fx = await createScenesFixture()
+    try {
+      fx.tabs[1].click()
+      expect(fx.activeKey()).toBe('second')
+      expect(fx.videos[1].loop).toBe(true)
+
+      fx.videos[1].dispatchEvent(new fx.window.Event('ended'))
+      expect(fx.timers.size).toBe(0)
+      expect(fx.activeKey()).toBe('second')
+    }
+    finally {
+      fx.close()
+    }
+  })
+
+  it('never auto-cycles when prefers-reduced-motion is active', async () => {
+    const fx = await createScenesFixture({ reducedMotion: true })
+    try {
+      expect(fx.videos[0].loop).toBe(true)
+      fx.videos[0].dispatchEvent(new fx.window.Event('ended'))
+      expect(fx.timers.size).toBe(0)
+      expect(fx.activeKey()).toBe('first')
+    }
+    finally {
+      fx.close()
+    }
+  })
+})

@@ -14,6 +14,7 @@ import {
   BLOCKED_IMAGE_LABEL_CLASS,
 } from '~/lib/rehypeBlockRemoteImages'
 import { codeBlockCode, codeBlockPre, codeWrap } from '~/styles/codeBlock'
+import { overlineProperties } from '~/styles/shared.css'
 import { iconSize } from '~/styles/tokens'
 import { codeSurface } from '../shikiTokenColors.css'
 
@@ -161,10 +162,7 @@ globalStyle(`.${BLOCKED_IMAGE_CLASS}`, {
 
 globalStyle(`.${BLOCKED_IMAGE_CHIP_CLASS}`, {
   flexShrink: 0,
-  fontSize: 'var(--text-8)',
-  textTransform: 'uppercase',
-  letterSpacing: '0.04em',
-  color: 'var(--muted-foreground)',
+  ...overlineProperties,
   whiteSpace: 'nowrap',
 })
 

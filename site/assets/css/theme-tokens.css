@@ -44,6 +44,10 @@
 {{- if not (and $theme $theme.light $theme.dark) -}}
   {{- errorf "theme-tokens.css: data/theme_default.json (contracts/theme-default.json) has no light and dark palette" -}}
 {{- end -}}
+{{- $dt := hugo.Data.design_tokens -}}
+{{- if not (and $dt $dt.radii $dt.typography $dt.derivedColors $dt.code $dt.scrollbar $dt.focus $dt.motion $dt.shadows) -}}
+  {{- errorf "theme-tokens.css: data/design_tokens.json (contracts/design-tokens.json) is missing required design token sections" -}}
+{{- end -}}
 {{- $modes := slice "light" "dark" -}}
 
 {{- /* hex[mode][name] is the hex color of each plain color token. */ -}}
@@ -147,6 +151,31 @@
   --primary-lightness: {{ .lightness }};
   --hx-color-primary-600: {{ .primary }};
 {{- end }}
+  --lm-radius-small: {{ $dt.radii.small }};
+  --lm-radius-medium: {{ $dt.radii.medium }};
+  --lm-radius-large: {{ $dt.radii.large }};
+  --lm-radius-showcase: {{ $dt.radii.showcase }};
+  --lm-radius-full: {{ $dt.radii.full }};
+  --lm-duration-fast: {{ $dt.motion.fastMs }}ms;
+  --lm-duration-overlay: {{ $dt.motion.overlayMs }}ms;
+  --lm-duration-drawer: {{ $dt.motion.drawerMs }}ms;
+  --lm-duration-showcase: {{ $dt.motion.showcaseMs }}ms;
+  --lm-ease-fast: {{ $dt.motion.easingFast }};
+  --lm-ease-panel: {{ $dt.motion.easingPanel }};
+  --lm-code-wash: color-mix(in srgb, var(--lm-theme-foreground) {{ $dt.code.blockTintPercent }}%, transparent);
+  --lm-scrollbar-width: {{ $dt.scrollbar.widthPx }}px;
+  --lm-scrollbar-inset: {{ $dt.scrollbar.thumbInsetPx }}px;
+  --lm-scrollbar: rgb(from var(--lm-theme-muted-foreground) r g b / {{ $dt.scrollbar.thumbAlpha }});
+  --lm-scrollbar-hover: rgb(from var(--lm-theme-muted-foreground) r g b / {{ $dt.scrollbar.thumbHoverAlpha }});
+  --lm-primary-hover: color-mix(in oklab, var(--lm-theme-primary), var(--lm-theme-foreground) {{ $dt.derivedColors.primaryHoverForegroundMixPercent }}%);
+  --lm-warning-text: color-mix(in oklab, var(--lm-theme-warning), var(--lm-theme-foreground) {{ $dt.derivedColors.warningTextForegroundMixPercent }}%);
+  --lm-success-text: color-mix(in oklab, var(--lm-theme-success), var(--lm-theme-foreground) {{ $dt.derivedColors.successTextForegroundMixPercent }}%);
+  --lm-danger-text: color-mix(in oklab, var(--lm-theme-danger), var(--lm-theme-foreground) {{ $dt.derivedColors.dangerTextForegroundMixPercent }}%);
+  --lm-shadow-color: var(--lm-theme-foreground);
+  --lm-shadow-small: {{ replace $dt.shadows.light.small "--shadow-color" "--lm-shadow-color" }};
+  --lm-shadow-medium: {{ replace $dt.shadows.light.medium "--shadow-color" "--lm-shadow-color" }};
+  --lm-shadow-large: {{ replace $dt.shadows.light.large "--shadow-color" "--lm-shadow-color" }};
+  --hx-font-sans: {{ $dt.typography.sansStack }};
 }
 
 .dark {
@@ -159,4 +188,8 @@
   --primary-lightness: {{ .lightness }};
   --hx-color-primary-600: {{ .primary }};
 {{- end }}
+  --lm-shadow-color: rgb(0 0 0);
+  --lm-shadow-small: {{ $dt.shadows.dark.small }};
+  --lm-shadow-medium: {{ $dt.shadows.dark.medium }};
+  --lm-shadow-large: {{ $dt.shadows.dark.large }};
 }

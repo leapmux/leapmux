@@ -1,7 +1,7 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { node } from '~/components/tree/sharedTree.css'
 import { menuTrigger, sidebarActions } from '~/components/tree/sidebarActions.css'
-import { clippedText } from '~/styles/shared.css'
+import { clippedText, overlineProperties } from '~/styles/shared.css'
 import { iconSize } from '~/styles/tokens'
 
 export const list = style({
@@ -44,11 +44,7 @@ export const sectionName = style([
   clippedText,
   {
     flex: 1,
-    fontSize: 'var(--text-8)',
-    fontWeight: 'var(--font-bold)',
-    color: 'var(--muted-foreground)',
-    textTransform: 'uppercase',
-    letterSpacing: '0.5px',
+    ...overlineProperties,
   },
 ])
 
