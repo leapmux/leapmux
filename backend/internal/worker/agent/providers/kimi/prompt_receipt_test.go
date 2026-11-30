@@ -226,6 +226,10 @@ func TestKimiPendingChildPromptSurvivesUnrelatedTurnCleanup(t *testing.T) {
 	requests := rig.fake.requestsTo("POST " + kimiSessionPath(rig.sessionID(), "/prompts"))
 	require.Len(t, requests, 1)
 	promptID := decodePrompt(t, requests[0]).PromptID
+	rig.agent.dispatchMu.Lock()
+	submission := rig.agent.promptSubmissions[promptID]
+	rig.agent.finishDispatch()
+	require.NotNil(t, submission)
 	deliverKimiChildPromptTurn(t, native, kimiTestChildPromptTurn{id: "unrelated", ordinal: 1, promptID: "external-prompt", outcome: "completed"})
 	rig.agent.dispatchMu.Lock()
 	assert.False(t, rig.agent.run("agent-0").childLifetime.retiring, "pending input still needs its original readiness source")
@@ -236,6 +240,9 @@ func TestKimiPendingChildPromptSurvivesUnrelatedTurnCleanup(t *testing.T) {
 		t.Fatalf("an unrelated prompt released this submission's readiness: %v", err)
 	default:
 	}
+	rig.fake.reply("GET "+kimiSessionPath(rig.sessionID(), "/agents/agent-0/turns"), fakeKapReply{
+		Data: map[string]any{"turns": []kimiConversationTurn{}, "has_more": false},
+	})
 	deliverKimiChildPromptTurn(t, native, kimiTestChildPromptTurn{id: "own", ordinal: 2, promptID: promptID, outcome: "completed"})
 	ctx := testutil.DeadlineContext(t)
 	select {
@@ -244,14 +251,16 @@ func TestKimiPendingChildPromptSurvivesUnrelatedTurnCleanup(t *testing.T) {
 	case <-ctx.Done():
 		t.Fatal("the exact native prompt consumption did not publish readiness")
 	}
+	waitFor(t, rig.agent.transcriptRecoveryWork.Idle, "the exact reply lookup completes")
 	assert.False(t, rig.agent.ActiveChildTurnState("session_1/agent-0").Active)
 	rig.agent.dispatchMu.Lock()
-	submission := rig.agent.promptSubmissions[promptID]
-	if assert.NotNil(t, submission) {
-		assert.Nil(t, submission.ready, "prompt history must not retain a completed readiness callback")
-		assert.Nil(t, submission.readyCapture.TranscriptWriter(), "the output queue owns the capture until readiness completes")
-	}
+	assert.Nil(t, submission.ready, "prompt history must not retain a completed readiness callback")
+	assert.Nil(t, submission.readyCapture.TranscriptWriter(), "the output queue owns the capture until readiness completes")
+	assert.NotContains(t, rig.agent.promptSubmissions, promptID, "reply recovery retires the prompt when its turn is absent")
 	rig.agent.finishDispatch()
+	assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
+		result.NativeReceipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
+	}, rig.sink.Child(child.childAgentID).NativeReplyRetirements())
 	require.NoError(t, agenttest.SendChildInput(rig.agent, "session_1/agent-0", agent.ChildInput{Content: "The next prompt."}))
 }
 
@@ -271,18 +280,18 @@ func TestKimiChildPromptWithoutReadinessRetainsNoServiceCapture(t *testing.T) {
 			requests := rig.fake.requestsTo("POST " + kimiSessionPath(rig.sessionID(), "/prompts"))
 			require.Len(t, requests, 1)
 			promptID := decodePrompt(t, requests[0]).PromptID
-			if execution {
-				deliverKimiChildPromptTurn(t, native, kimiTestChildPromptTurn{id: "own", ordinal: 1, promptID: promptID, outcome: "completed"})
-			}
 			rig.agent.dispatchMu.Lock()
-			defer rig.agent.finishDispatch()
 			submission := rig.agent.promptSubmissions[promptID]
+			rig.agent.finishDispatch()
 			if !execution {
 				assert.Nil(t, submission, "a stated blocked receipt without execution retains no submission or service capture")
 				return
 			}
 			require.NotNil(t, submission)
-			assert.Nil(t, submission.readyCapture.TranscriptWriter(), "a prompt without readiness must not retain services in its history")
+			rig.agent.dispatchMu.Lock()
+			assert.Nil(t, submission.readyCapture.TranscriptWriter(), "a prompt without readiness must not retain services")
+			rig.agent.finishDispatch()
+			deliverKimiChildPromptTurn(t, native, kimiTestChildPromptTurn{id: "own", ordinal: 1, promptID: promptID, outcome: "completed"})
 		})
 	}
 }
