@@ -154,7 +154,7 @@ export const filterInput = style({
   'margin': 0,
   'transition': 'border-color var(--transition-fast), box-shadow var(--transition-fast)',
   'selectors': {
-    '&:focus': {
+    '&:focus-visible': {
       borderColor: 'var(--ring)',
       outline: 'none',
     },

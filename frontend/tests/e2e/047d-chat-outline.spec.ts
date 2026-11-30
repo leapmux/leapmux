@@ -84,7 +84,7 @@ test.describe('chat outline and episode header', () => {
     await expect(header).toContainText('Bravo')
   })
 
-  test('toggles the outline with the keyboard', async ({ page, authenticatedWorkspace, modelScript }) => {
+  test('toggles the outline and focuses the search field with the keyboard', async ({ page, authenticatedWorkspace, modelScript }) => {
     await page.setViewportSize({ width: 720, height: 380 })
     await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
 
@@ -93,6 +93,14 @@ test.describe('chat outline and episode header', () => {
 
     await page.keyboard.press(`${PLATFORM_MOD}+Alt+o`)
     await expect(outline).toBeVisible()
+    const search = visibleOnly(outline.locator(OUTLINE_FILTER_INPUT))
+    await expect(search).toBeFocused()
+    const ringColor = await search.evaluate((input) => {
+      const swatch = document.createElement('span')
+      swatch.style.color = getComputedStyle(input).getPropertyValue('--ring')
+      return swatch.style.color
+    })
+    await expect(search).toHaveCSS('border-top-color', ringColor)
 
     await page.keyboard.press(`${PLATFORM_MOD}+Alt+o`)
     await expect(outline).toHaveCount(0)
