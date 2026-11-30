@@ -2977,31 +2977,31 @@ describe('checkScopes / checkTheme / checkValidate', () => {
 
     const invertedRadii = structuredClone(shipped)
     invertedRadii.radii.large = '0.2rem'
-    expectContractError(() => checkDesignTokens(invertedRadii), 'radii.medium must be smaller than radii.large')
+    expectContractError(() => checkDesignTokens(invertedRadii), 'design-tokens.json: radii.medium must be smaller than radii.large')
 
     const invertedCode = structuredClone(shipped)
     invertedCode.code.cardTintPercent = 5
-    expectContractError(() => checkDesignTokens(invertedCode), 'code.blockTintPercent must be less than code.cardTintPercent')
+    expectContractError(() => checkDesignTokens(invertedCode), 'design-tokens.json: code.blockTintPercent must be less than code.cardTintPercent')
 
     const invertedAlpha = structuredClone(shipped)
     invertedAlpha.scrollbar.thumbAlpha = 0.6
-    expectContractError(() => checkDesignTokens(invertedAlpha), 'scrollbar.thumbAlpha must be less than scrollbar.thumbHoverAlpha')
+    expectContractError(() => checkDesignTokens(invertedAlpha), 'design-tokens.json: scrollbar.thumbAlpha must be less than scrollbar.thumbHoverAlpha')
 
     const oversizedInset = structuredClone(shipped)
     oversizedInset.scrollbar.thumbInsetPx = 4
-    expectContractError(() => checkDesignTokens(oversizedInset), 'scrollbar.thumbInsetPx * 2 must be less than scrollbar.widthPx')
+    expectContractError(() => checkDesignTokens(oversizedInset), 'design-tokens.json: scrollbar.thumbInsetPx * 2 must be less than scrollbar.widthPx')
 
     const invertedMotion = structuredClone(shipped)
     invertedMotion.motion.drawerMs = 140
-    expectContractError(() => checkDesignTokens(invertedMotion), 'motion.overlayMs must be less than motion.drawerMs')
+    expectContractError(() => checkDesignTokens(invertedMotion), 'design-tokens.json: motion.overlayMs must be less than motion.drawerMs')
 
     const backquote = structuredClone(shipped)
     backquote.typography.sansStack = 'ui-sans-serif, `bad`'
-    expectContractError(() => checkDesignTokens(backquote), 'typography.sansStack must not contain a backquote')
+    expectContractError(() => checkDesignTokens(backquote), 'design-tokens.json: typography.sansStack must not contain a backquote')
 
     const badUnit = structuredClone(shipped)
     badUnit.radii.small = '4vw'
-    expectContractError(() => checkDesignTokens(badUnit), 'radii.small must be a px, rem, or em length')
+    expectContractError(() => checkDesignTokens(badUnit), 'design-tokens.json: radii.small must be a px, rem, or em length')
   })
 
   it('emits DESIGN_TOKENS and all four derived OKLab expressions in emitTsDesignTokens', () => {

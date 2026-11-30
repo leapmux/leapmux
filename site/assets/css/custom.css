@@ -244,10 +244,17 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   border-radius: var(--lm-radius-small);
   font-variant-ligatures: none;
 }
+.content .hextra-code-block .hextra-code-filename {
+  border-top-left-radius: var(--lm-radius-medium);
+  border-top-right-radius: var(--lm-radius-medium);
+}
 .content .hextra-code-block pre {
   font-weight: 400;
   font-variant-ligatures: none;
   border: 0;
+}
+.content .hextra-code-block pre:not(.lntable pre),
+.content .hextra-code-block .lntable {
   border-radius: var(--lm-radius-medium);
 }
 .content .hextra-code-block pre code {
@@ -317,9 +324,16 @@ article > main#content > div:first-child:not(.content) > div:last-child {
 
 /*
   Scrollbars: match the app's thin, warm scrollbars from contracts/design-tokens.json.
-  Scope standard scrollbar-width/color to Gecko so Chromium renders the styled
-  ::-webkit-scrollbar geometry (8px box, 2px inset, rounded thumb).
+  Reset Hextra's unlayered .hextra-scrollbar scrollbar-width/color outside Gecko so
+  Chromium renders the styled ::-webkit-scrollbar geometry (8px box, 2px inset,
+  rounded thumb) everywhere, and match Hextra's :is(.hextra-scrollbar, ...)
+  pseudo-element specificity.
 */
+.hextra-scrollbar,
+.hextra-scrollbar * {
+  scrollbar-width: auto;
+  scrollbar-color: auto;
+}
 @supports (-moz-appearance: none) {
   *,
   .hextra-scrollbar,
@@ -328,20 +342,26 @@ article > main#content > div:first-child:not(.content) > div:last-child {
     scrollbar-color: var(--lm-scrollbar) transparent;
   }
 }
-*::-webkit-scrollbar {
+*::-webkit-scrollbar,
+:is(.hextra-scrollbar, .hextra-scrollbar *)::-webkit-scrollbar {
   width: var(--lm-scrollbar-width);
   height: var(--lm-scrollbar-width);
 }
-*::-webkit-scrollbar-track {
+*::-webkit-scrollbar-track,
+:is(.hextra-scrollbar, .hextra-scrollbar *)::-webkit-scrollbar-track {
   background: transparent;
 }
-*::-webkit-scrollbar-thumb {
+*::-webkit-scrollbar-thumb,
+:is(.hextra-scrollbar, .hextra-scrollbar *)::-webkit-scrollbar-thumb,
+:is(.hextra-scrollbar, .hextra-scrollbar *):hover::-webkit-scrollbar-thumb {
   background-color: var(--lm-scrollbar);
   border-radius: calc(var(--lm-scrollbar-width) / 2);
   border: var(--lm-scrollbar-inset) solid transparent;
   background-clip: content-box;
 }
-*::-webkit-scrollbar-thumb:hover {
+*::-webkit-scrollbar-thumb:hover,
+:is(.hextra-scrollbar, .hextra-scrollbar *)::-webkit-scrollbar-thumb:hover,
+:is(.hextra-scrollbar, .hextra-scrollbar *):hover::-webkit-scrollbar-thumb:hover {
   background-color: var(--lm-scrollbar-hover);
 }
 
@@ -402,7 +422,8 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   matching the app's unified [role="alert"] grammar.
 */
 .lm-callout,
-.hextra-alert {
+.hextra-alert,
+.hextra-alert[data-alert] {
   --lm-callout-bg: var(--lm-theme-card);
   --lm-callout-accent: var(--lm-theme-primary);
   --lm-callout-icon: var(--lm-theme-primary);
