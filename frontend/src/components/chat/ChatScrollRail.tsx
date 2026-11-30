@@ -324,11 +324,6 @@ export function ChatScrollRail(props: ChatScrollRailProps) {
           }}
           onWheel={onRailWheel}
         >
-          <div
-            class={styles.track}
-            style={{ top: `${thumbHeightNow() / 2}px`, bottom: `${thumbHeightNow() / 2}px` }}
-          />
-
           <Index each={layout().density}>
             {cell => (
               <div

@@ -54,7 +54,7 @@ import { captureAgentFleetClip, captureInputQueueClip, captureParallelWorktreesC
 import { selectedClipKeys } from './siteClipSelection'
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
 import { fleetRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
-import { centerCanvasClip, clampClip, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, installRegisterWorkerRoutes, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, sendTerminalLine, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer } from './sitePageHelpers'
+import { centerCanvasClip, clampClip, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, sendTerminalLine, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer } from './sitePageHelpers'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright-core') as typeof import('@playwright/test')
@@ -965,6 +965,7 @@ async function captureMobileAndLoginViews(
     deviceScaleFactor: 2,
     colorScheme: 'light',
   })
+  await hideSiteMediaTooltips(anonContext)
   try {
     const loginPage = await anonContext.newPage()
     await loginPage.goto('/login', { waitUntil: 'domcontentloaded' })
@@ -1016,6 +1017,7 @@ async function captureSecurityAndLauncherViews(
     deviceScaleFactor: 2,
     colorScheme: 'light',
   })
+  await hideSiteMediaTooltips(consentContext)
   try {
     await consentContext.addCookies([
       {
@@ -1072,6 +1074,7 @@ async function captureSecurityAndLauncherViews(
     deviceScaleFactor: 2,
     colorScheme: 'light',
   })
+  await hideSiteMediaTooltips(mismatchContext)
   try {
     await mismatchContext.addCookies([
       {
@@ -1132,6 +1135,7 @@ async function captureSecurityAndLauncherViews(
     deviceScaleFactor: 2,
     colorScheme: 'light',
   })
+  await hideSiteMediaTooltips(launcherContext)
   try {
     const launcherPage = await launcherContext.newPage()
     await launcherPage.goto('/login', { waitUntil: 'domcontentloaded' })
@@ -1171,6 +1175,7 @@ async function captureTranscriptNavigationViews(
     colorScheme: 'light',
   })
   await usePlainBusyText(navCtx)
+  await hideSiteMediaTooltips(navCtx)
   await navCtx.addCookies([
     {
       name: adminCookie.name,
@@ -1549,6 +1554,7 @@ async function main(): Promise<void> {
         colorScheme: 'light',
       })
       await usePlainBusyText(context)
+      await hideSiteMediaTooltips(context)
       const [cookieName, ...cookieRest] = state.adminToken.split('=')
       if (!cookieName)
         throw new Error(`Invalid session cookie: ${state.adminToken}`)

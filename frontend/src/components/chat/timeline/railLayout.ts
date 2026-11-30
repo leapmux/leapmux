@@ -5,7 +5,7 @@ import { centerAxisY, safeSeqDeltaNumber, seqSpan } from '../chatScrollRailGeome
 import { LANDMARK_LANES, LANDMARK_PRIORITY } from './landmark'
 import { sameLocalDay } from './landmarkTime'
 
-export const RAIL_MARK_PITCH_PX = 3
+export const RAIL_MARK_PITCH_PX = 7
 export const RAIL_DENSITY_PITCH_PX = 4
 export const RAIL_DAY_TICK_MIN_GAP_PX = 16
 

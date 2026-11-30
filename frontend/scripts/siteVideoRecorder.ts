@@ -80,8 +80,8 @@ export interface RecorderOptions {
   /** Constant output framerate in frames per second (default: 30). */
   fps?: number
   /**
-   * H.264 Constant Rate Factor of each clip (default: 15). The text of a pane loses sharpness
-   * while the camera moves at a factor of 21 or more.
+   * H.264 Constant Rate Factor of each clip (default: 12). Lower values preserve crisp 1px UI text
+   * and thin borders during pan/zoom transitions.
    */
   crf?: number
   /**
@@ -97,6 +97,8 @@ export interface RecorderOptions {
   loopCrossfadeMs?: number
   /** Inject the crisp vector demo cursor and click/wheel pulse overlay (default: true). */
   showCursor?: boolean
+  /** Starting logical pointer coordinates before the first move (default: viewport center). */
+  initialPointer?: { x: number, y: number }
 }
 
 interface CapturedFrame {
@@ -119,6 +121,9 @@ export interface EncodeOptions {
   /** The size of the output in pixels. */
   width: number
   height: number
+  /** The size of the captured source PNG frames in pixels (defaults to output size). */
+  sourceWidth?: number
+  sourceHeight?: number
   durationSec: number
   loopCrossfadeSec: number
   zoompan: ZoompanExpressions
@@ -131,6 +136,9 @@ export interface VideoFilterGraphOptions {
   fps: number
   width: number
   height: number
+  /** The size of the captured source PNG frames in pixels (defaults to output size). */
+  sourceWidth?: number
+  sourceHeight?: number
   durationSec: number
   loopCrossfadeSec: number
   zoompan: ZoompanExpressions
@@ -270,18 +278,18 @@ function buildPiecewiseScalarExpr(
       segmentExpr = formatNum(a.value)
     }
     else {
-      const u = `((on-${a.frameIndex})/${span})`
+      const u = `((n-${a.frameIndex})/${span})`
       const delta = b.value - a.value
       segmentExpr = `(${formatNum(a.value)}+(${formatNum(delta)})*${u}*${u}*(3-2*${u}))`
     }
-    expr = `if(lt(on,${b.frameIndex}),${segmentExpr},${expr})`
+    expr = `if(lt(n,${b.frameIndex}),${segmentExpr},${expr})`
   }
   return expr
 }
 
 /**
- * Build ffmpeg `zoompan` expressions (`z`, `x`, `y`) indexed by 0-based output
- * frame counter `on`.
+ * Build ffmpeg per-frame camera expressions (`z`, `x`, `y`) indexed by 0-based
+ * frame counter `n` for Lanczos `scale` + `crop`.
  */
 export function buildZoompanExpressions(
   keyframes: readonly CameraKeyframe[],
@@ -354,9 +362,15 @@ export function buildConcatManifest(
   return `${lines.join('\n')}\n`
 }
 
+const LANCZOS_FLAGS = 'lanczos+accurate_rnd+full_chroma_int'
+
 /**
- * Build the ffmpeg filtergraph for 2x RGB pan/zoom plus an optional smooth
+ * Build the ffmpeg filtergraph for 2x RGB Lanczos pan/zoom plus an optional smooth
  * crossfade from the held final frame back to frame 0 for seamless looping.
+ *
+ * Uses per-frame Lanczos `scale` + `crop` rather than `zoompan`, because ffmpeg's
+ * `zoompan` filter hardcodes `SWS_BILINEAR` and blurs UI typography on both 1x
+ * downscales and zoomed crops.
  */
 export function buildVideoFilterGraph(options: VideoFilterGraphOptions): {
   filterComplex: string
@@ -364,19 +378,27 @@ export function buildVideoFilterGraph(options: VideoFilterGraphOptions): {
   totalOutputSec: number
 } {
   const { fps, width, height, durationSec, loopCrossfadeSec, zoompan } = options
+  const srcW = options.sourceWidth ?? width
+  const srcH = options.sourceHeight ?? height
   const mainDuration = Math.max(0.1, durationSec)
   const crossfade = Math.max(0, loopCrossfadeSec)
-  const zoompanFilter = `zoompan=z='${zoompan.z}':x='${zoompan.x}':y='${zoompan.y}':d=1:fps=${fps}:s=${width}x${height}`
+  const isStaticCamera = zoompan.z === '1' && zoompan.x === '0' && zoompan.y === '0'
+  const cameraFilter = isStaticCamera
+    ? `scale=${width}:${height}:flags=${LANCZOS_FLAGS}`
+    : [
+        `scale=w='max(${width},round(${width}*${zoompan.z}))':h='max(${height},round(${height}*${zoompan.z}))':eval=frame:flags=${LANCZOS_FLAGS}`,
+        `crop=w=${width}:h=${height}:x='min(iw-ow,max(0,(${zoompan.x})*(iw/${srcW})))':y='min(ih-oh,max(0,(${zoompan.y})*(ih/${srcH})))'`,
+      ].join(',')
 
   if (crossfade <= 0) {
     return {
       filterComplex: [
         `[0:v]fps=${fps}`,
         'format=gbrp',
-        zoompanFilter,
+        cameraFilter,
         `trim=duration=${mainDuration.toFixed(3)}`,
         'setpts=PTS-STARTPTS',
-        'scale=out_color_matrix=bt709:flags=lanczos',
+        `scale=out_color_matrix=bt709:flags=${LANCZOS_FLAGS}`,
         'format=yuv420p[v]',
       ].join(','),
       outputMap: '[v]',
@@ -387,9 +409,9 @@ export function buildVideoFilterGraph(options: VideoFilterGraphOptions): {
   const fadeStr = crossfade.toFixed(3)
   const mainStr = mainDuration.toFixed(3)
   const filterComplex = [
-    `[0:v]fps=${fps},format=gbrp,${zoompanFilter},trim=duration=${mainStr},setpts=PTS-STARTPTS,format=rgb24,tpad=stop_mode=clone:stop_duration=${fadeStr}[main]`,
-    `[1:v]format=rgb24,scale=${width}:${height}:flags=lanczos,fps=${fps},trim=duration=${fadeStr},setpts=PTS-STARTPTS[first]`,
-    `[main][first]xfade=transition=fade:duration=${fadeStr}:offset=${mainStr},scale=out_color_matrix=bt709:flags=lanczos,format=yuv420p[v]`,
+    `[0:v]fps=${fps},format=gbrp,${cameraFilter},trim=duration=${mainStr},setpts=PTS-STARTPTS,format=rgb24,tpad=stop_mode=clone:stop_duration=${fadeStr}[main]`,
+    `[1:v]format=rgb24,scale=${width}:${height}:flags=${LANCZOS_FLAGS},fps=${fps},trim=duration=${fadeStr},setpts=PTS-STARTPTS[first]`,
+    `[main][first]xfade=transition=fade:duration=${fadeStr}:offset=${mainStr},scale=out_color_matrix=bt709:flags=${LANCZOS_FLAGS},format=yuv420p[v]`,
   ].join(';')
 
   return {
@@ -402,7 +424,7 @@ export function buildVideoFilterGraph(options: VideoFilterGraphOptions): {
 /**
  * Build the ffmpeg arguments that encode the captured frames into one MP4 of `width` x `height`.
  * The camera expressions state source pixels, so one recording gives an output of any size: the
- * zoompan filter scales each camera crop to the output size.
+ * Lanczos `scale` + `crop` chain scales each camera crop to the output size.
  */
 export function buildEncodeArgs(options: EncodeOptions): string[] {
   const { filterComplex, outputMap, totalOutputSec } = buildVideoFilterGraph(options)
@@ -440,6 +462,8 @@ export function buildEncodeArgs(options: EncodeOptions): string[] {
     options.preset,
     '-crf',
     String(options.crf),
+    '-x264-params',
+    'deblock=-2,-2:aq-mode=2',
     '-pix_fmt',
     'yuv420p',
     '-colorspace',
@@ -599,7 +623,7 @@ export class SiteVideoRecorder {
   private constructor(
     page: Page,
     cdp: CDPSession,
-    options: Required<Pick<RecorderOptions, 'workDir' | 'viewport' | 'scaleFactor' | 'fps' | 'crf' | 'preset' | 'loopCrossfadeMs'>>,
+    options: Required<Pick<RecorderOptions, 'workDir' | 'viewport' | 'scaleFactor' | 'fps' | 'crf' | 'preset' | 'loopCrossfadeMs' | 'initialPointer'>>,
     startPerfMs: number,
   ) {
     this.page = page
@@ -616,8 +640,8 @@ export class SiteVideoRecorder {
     this.startPerfMs = startPerfMs
     this.currentCamera = fullCameraFrame(options.viewport)
     this.keyframes.push({ tMs: 0, frame: this.currentCamera })
-    this.pointerX = options.viewport.width / 2
-    this.pointerY = options.viewport.height / 2
+    this.pointerX = options.initialPointer.x
+    this.pointerY = options.initialPointer.y
   }
 
   /**
@@ -627,10 +651,14 @@ export class SiteVideoRecorder {
   static async start(page: Page, options: RecorderOptions): Promise<SiteVideoRecorder> {
     const scaleFactor = options.scaleFactor ?? 2
     const fps = options.fps ?? 30
-    const crf = options.crf ?? 15
+    const crf = options.crf ?? 12
     const preset = options.preset ?? 'veryslow'
     const loopCrossfadeMs = Math.max(0, options.loopCrossfadeMs ?? 1000)
     const showCursor = options.showCursor ?? true
+    const initialPointer = options.initialPointer ?? {
+      x: options.viewport.width / 2,
+      y: options.viewport.height / 2,
+    }
 
     mkdirSync(options.workDir, { recursive: true })
     if (showCursor)
@@ -653,6 +681,7 @@ export class SiteVideoRecorder {
         crf,
         preset,
         loopCrossfadeMs,
+        initialPointer,
       },
       startPerfMs,
     )
@@ -806,6 +835,8 @@ export class SiteVideoRecorder {
       manifestPath,
       firstFramePath,
       fps: this.fps,
+      sourceWidth: this.expectedWidth,
+      sourceHeight: this.expectedHeight,
       durationSec: totalMs / 1000,
       loopCrossfadeSec: this.loopCrossfadeMs / 1000,
       zoompan: buildZoompanExpressions(this.keyframes, this.viewport, this.scaleFactor, this.fps),

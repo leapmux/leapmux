@@ -25,6 +25,8 @@ export const railShellActive = style({
 export const rail = style({
   'position': 'absolute',
   'inset': 0,
+  'borderRadius': 'var(--radius-small)',
+  'backgroundColor': 'color-mix(in srgb, var(--foreground) 5%, transparent)',
   'cursor': 'pointer',
   'userSelect': 'none',
   'touchAction': 'none',
@@ -47,18 +49,6 @@ export const railIdle = style({
 
 globalStyle(`${railIdle} *`, {
   cursor: 'auto',
-})
-
-export const track = style({
-  position: 'absolute',
-  top: 0,
-  bottom: 0,
-  left: '50%',
-  transform: 'translateX(-50%)',
-  width: '1px',
-  backgroundColor: 'var(--border)',
-  opacity: 0.75,
-  pointerEvents: 'none',
 })
 
 export const densityCell = style({
@@ -114,20 +104,18 @@ export const thumbDragging = style({
 
 export const mark = style({
   position: 'absolute',
-  borderRadius: 'var(--radius-small)',
+  width: '6px',
+  height: '6px',
+  borderRadius: '1px',
   zIndex: 2,
 })
 
 export const markReader = style({
-  right: 'calc(50% + 2px)',
-  width: '5px',
-  height: '2px',
+  left: '50%',
 })
 
 export const markAttention = style({
-  left: 'calc(50% + 2px)',
-  width: '3px',
-  height: '3px',
+  right: '50%',
 })
 
 export const dayTick = style({

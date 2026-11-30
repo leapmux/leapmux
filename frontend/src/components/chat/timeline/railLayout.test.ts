@@ -114,11 +114,11 @@ describe('layoutRail', () => {
       lm(1, LandmarkKind.USER_MESSAGE),
     ], false)
     const layout = layoutRail(entries, { minSeq: 1n, maxSeq: 10n }, 124, 24)
-    // y = 17 -> floor(17 / 3) * 3 = 15
+    // y = 17 -> floor(17 / 7) * 7 = 14
     expect(layout.marks).toEqual([
       {
         lane: 'reader',
-        topPx: 15,
+        topPx: 14,
         role: 'prompt',
         count: 1,
         firstSeq: 1n,
@@ -136,7 +136,7 @@ describe('layoutRail', () => {
     expect(readerLayout.marks).toEqual([
       {
         lane: 'reader',
-        topPx: 12,
+        topPx: 7,
         role: 'prompt',
         count: 2,
         firstSeq: 1n,
@@ -154,7 +154,7 @@ describe('layoutRail', () => {
     expect(attentionMarks).toEqual([
       {
         lane: 'attention',
-        topPx: 12,
+        topPx: 7,
         role: 'turn-failed',
         count: 2,
         firstSeq: 1n,
@@ -171,14 +171,14 @@ describe('layoutRail', () => {
     expect(layout.marks).toEqual([
       {
         lane: 'reader',
-        topPx: 12,
+        topPx: 7,
         role: 'prompt',
         count: 1,
         firstSeq: 1n,
       },
       {
         lane: 'attention',
-        topPx: 12,
+        topPx: 7,
         role: 'turn-waiting',
         count: 1,
         firstSeq: 2n,

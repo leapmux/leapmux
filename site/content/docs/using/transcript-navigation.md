@@ -13,12 +13,12 @@ Long coding-agent sessions can accumulate dozens of prompts, tool calls, diffs, 
 
 Each overflowing agent tab shows a compact **scroll rail** along the right edge of the transcript. The rail fades out while idle and lights up as you scroll or move the pointer over it.
 
-{{< screenshot src="transcript-scroll-rail-lens" alt="LeapMux chat pane showing the episode header, lit two-lane scroll rail on the right edge, and the floating landmark lens previewing earlier prompts and finished turns with timestamps" caption="The two-lane scroll rail highlights your prompts on the inner lane and finished turns or errors on the outer lane; hovering opens the landmark lens." >}}
+{{< screenshot src="transcript-scroll-rail-lens" alt="LeapMux chat pane showing the episode header, lit two-lane scroll rail on the right edge, and the floating landmark lens previewing earlier prompts and finished turns with timestamps" caption="The two-lane scroll rail mirrors the transcript: agent events appear on the left lane and your prompts appear on the right lane; hovering opens the landmark lens." >}}
 
 | Visual element | What it marks |
 | --- | --- |
-| **Inner lane** (teal dashes) | Your prompts and your answers to permission or question prompts. |
-| **Outer lane** (semantic pips) | Landmarks that need your attention: finished turns (green), interrupted turns (amber), and failed turns or agent errors (red). |
+| **Left lane** (semantic squares) | Agent events that need your attention, mirroring left-aligned agent rows: finished turns (green), interrupted turns (amber), and failed turns or agent errors (red). |
+| **Right lane** (teal squares) | Your prompts and your answers to permission or question prompts, mirroring right-aligned user bubbles. |
 | **Center density band** | Ambient shading for continued turns, subagent reports, compactions, and failed tool rows. |
 | **Shaded thumb** | Your current viewport position within the full transcript. |
 | **Teal horizontal line with dot** | Your last read position when new messages arrived while you were away (see [Catching up after time away](#catching-up-after-time-away-new-since)). |

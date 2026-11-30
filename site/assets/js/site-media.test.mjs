@@ -174,9 +174,16 @@ async function createScenesFixture({
       </div></figure></div>`)
     .join('')
 
-  const dom = new JSDOM(`<!doctype html><html><body><section class="lm-scenes">
+  const navHtml = keys.length > 1
+    ? '<button type="button" class="lm-scene-nav lm-scene-nav--prev" aria-label="Previous scene"></button>'
+    + '<button type="button" class="lm-scene-nav lm-scene-nav--next" aria-label="Next scene"></button>'
+    : ''
+  const autoCycleAttr = keys.length > 1
+    ? 'true'
+    : 'false'
+  const dom = new JSDOM(`<!doctype html><html><body><section class="lm-scenes" data-auto-cycle="${autoCycleAttr}">
     <div class="lm-scene-tabs" role="tablist">${tabHtml}</div>
-    <div class="lm-scene-stage">${panelHtml}</div>
+    <div class="lm-scene-viewport">${navHtml}<div class="lm-scene-stage">${panelHtml}</div></div>
   </section><button id="outside-btn">Outside</button></body></html>`, { runScripts: 'outside-only', pretendToBeVisual: true })
   const { window } = dom
 
@@ -205,7 +212,10 @@ async function createScenesFixture({
 
   const { document } = window
   const root = document.querySelector('.lm-scenes')
+  const tabList = document.querySelector('.lm-scene-tabs')
   const stage = document.querySelector('.lm-scene-stage')
+  const prevBtn = document.querySelector('.lm-scene-nav--prev')
+  const nextBtn = document.querySelector('.lm-scene-nav--next')
   const tabs = Array.from(document.querySelectorAll('[role="tab"]'))
   const panels = Array.from(document.querySelectorAll('[role="tabpanel"]'))
   const videos = Array.from(document.querySelectorAll('video[data-theme-variant="light"]'))
@@ -263,7 +273,10 @@ async function createScenesFixture({
   return {
     window,
     root,
+    tabList,
     stage,
+    prevBtn,
+    nextBtn,
     tabs,
     panels,
     videos,
@@ -363,6 +376,7 @@ describe('site-media.js scene swipe', () => {
       swipeFx.swipe(swipeFx.stage, 260, 120, 140, 120)
       expect(swipeFx.activeKey()).toBe('second')
       expect(swipeFx.videos[1].loop).toBe(true)
+      swipeFx.runTimers()
       swipeFx.videos[1].dispatchEvent(new swipeFx.window.Event('ended'))
       expect(swipeFx.timers.size).toBe(0)
     }
@@ -381,6 +395,7 @@ describe('site-media.js scene swipe', () => {
       expect(keyFx.activeKey()).toBe('first')
       keyFx.tabs[0].dispatchEvent(new keyFx.window.KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))
       expect(keyFx.activeKey()).toBe('third')
+      keyFx.runTimers()
       keyFx.videos[2].dispatchEvent(new keyFx.window.Event('ended'))
       expect(keyFx.timers.size).toBe(0)
     }
@@ -390,42 +405,118 @@ describe('site-media.js scene swipe', () => {
   })
 })
 
-describe('site-media.js scene auto-cycling', () => {
-  it('waits calmly after a scene clip ends and advances to the next scene', async () => {
+describe('site-media.js scene auto-cycling, progress, arrows, and slide transitions', () => {
+  it('advances promptly after a scene clip ends and wraps from the last scene back to the first', async () => {
     const fx = await createScenesFixture()
     try {
+      expect(fx.root.dataset.autoCycle).toBe('true')
       expect(fx.videos[0].loop).toBe(false)
+
       fx.videos[0].dispatchEvent(new fx.window.Event('ended'))
-      // Still on first scene during the delay.
+      expect(fx.tabs[0].style.getPropertyValue('--lm-scene-progress')).toBe('1.0000')
       expect(fx.activeKey()).toBe('first')
       expect(fx.timers.size).toBe(1)
-      const [timer] = fx.timers.values()
-      expect(timer.delay).toBeGreaterThanOrEqual(2000)
 
       fx.runTimers()
       expect(fx.activeKey()).toBe('second')
       expect(fx.panels[1].classList.contains('is-active')).toBe(true)
+      // Run slide cleanup timer before ending the next scene.
+      fx.runTimers()
+
+      fx.videos[1].dispatchEvent(new fx.window.Event('ended'))
+      fx.runTimers()
+      expect(fx.activeKey()).toBe('third')
+      fx.runTimers()
+
+      // Wraps back to the first scene at the end.
+      fx.videos[2].dispatchEvent(new fx.window.Event('ended'))
+      fx.runTimers()
+      expect(fx.activeKey()).toBe('first')
     }
     finally {
       fx.close()
     }
   })
 
-  it('pauses the advance timer while hovered (before or during countdown) and resumes after pointer leave', async () => {
+  it('tracks playback progress on the active tab and clears it when auto-cycling stops', async () => {
     const fx = await createScenesFixture()
     try {
+      Object.defineProperty(fx.videos[0], 'duration', { configurable: true, value: 10 })
+      Object.defineProperty(fx.videos[0], 'currentTime', { configurable: true, writable: true, value: 4.5 })
+      fx.videos[0].dispatchEvent(new fx.window.Event('timeupdate'))
+      expect(fx.tabs[0].style.getPropertyValue('--lm-scene-progress')).toBe('0.4500')
+      expect(fx.tabs[1].style.getPropertyValue('--lm-scene-progress')).toBe('0.0000')
+
+      // Clicking the video stops auto-cycling and clears the tab progress bar.
+      fx.videos[0].click()
+      expect(fx.root.dataset.autoCycle).toBe('false')
+      expect(fx.videos[0].loop).toBe(true)
+      expect(fx.tabs[0].style.getPropertyValue('--lm-scene-progress')).toBe('0.0000')
+      fx.videos[0].dispatchEvent(new fx.window.Event('ended'))
+      expect(fx.timers.size).toBe(0)
+    }
+    finally {
+      fx.close()
+    }
+  })
+
+  it('applies directional slide classes on swipe and arrow clicks and cleans them up after the transition', async () => {
+    const fx = await createScenesFixture()
+    try {
+      // Swipe left -> forward slide (outgoing leaves to prev/left).
+      fx.swipe(fx.stage, 260, 120, 140, 120)
+      expect(fx.activeKey()).toBe('second')
+      expect(fx.panels[0].classList.contains('is-leaving')).toBe(true)
+      expect(fx.panels[0].classList.contains('is-leaving-to-prev')).toBe(true)
+      expect(fx.panels[1].classList.contains('is-sliding')).toBe(true)
+
+      fx.runTimers()
+      expect(fx.panels[0].classList.contains('is-leaving')).toBe(false)
+      expect(fx.panels[1].classList.contains('is-sliding')).toBe(false)
+
+      // Prev arrow -> backward slide (outgoing leaves to next/right).
+      fx.prevBtn.click()
+      expect(fx.activeKey()).toBe('first')
+      expect(fx.panels[1].classList.contains('is-leaving')).toBe(true)
+      expect(fx.panels[1].classList.contains('is-leaving-to-next')).toBe(true)
+      fx.runTimers()
+
+      // Prev arrow from first wraps around to third, still sliding backward.
+      fx.prevBtn.click()
+      expect(fx.activeKey()).toBe('third')
+      expect(fx.panels[0].classList.contains('is-leaving-to-next')).toBe(true)
+      fx.runTimers()
+
+      // Next arrow from third wraps around to first, sliding forward.
+      fx.nextBtn.click()
+      expect(fx.activeKey()).toBe('first')
+      expect(fx.panels[2].classList.contains('is-leaving-to-prev')).toBe(true)
+    }
+    finally {
+      fx.close()
+    }
+  })
+
+  it('pauses the advance timer while hovering tabs or arrows and resumes after pointer leave', async () => {
+    const fx = await createScenesFixture()
+    try {
+      // Hovering the video itself does not block auto-advance.
       fx.root.dispatchEvent(new fx.window.Event('pointerenter'))
       fx.videos[0].dispatchEvent(new fx.window.Event('ended'))
+      expect(fx.timers.size).toBe(1)
+
+      // Hovering the tab bar pauses a pending advance until pointer leave.
+      fx.tabList.dispatchEvent(new fx.window.Event('pointerenter'))
       expect(fx.timers.size).toBe(0)
       expect(fx.activeKey()).toBe('first')
 
-      fx.root.dispatchEvent(new fx.window.Event('pointerleave'))
+      fx.tabList.dispatchEvent(new fx.window.Event('pointerleave'))
       expect(fx.timers.size).toBe(1)
 
-      // Entering again mid-countdown cancels the running timer until leave.
-      fx.root.dispatchEvent(new fx.window.Event('pointerenter'))
+      // Hovering the next arrow also pauses until leave.
+      fx.nextBtn.dispatchEvent(new fx.window.Event('pointerenter'))
       expect(fx.timers.size).toBe(0)
-      fx.root.dispatchEvent(new fx.window.Event('pointerleave'))
+      fx.nextBtn.dispatchEvent(new fx.window.Event('pointerleave'))
       expect(fx.timers.size).toBe(1)
 
       fx.runTimers()
@@ -496,6 +587,7 @@ describe('site-media.js scene auto-cycling', () => {
       await Promise.resolve()
       expect(fx.videos[0].controls).toBe(true)
       expect(fx.videos[0].loop).toBe(true)
+      expect(fx.root.dataset.autoCycle).toBe('false')
       fx.videos[0].dispatchEvent(new fx.window.Event('ended'))
       expect(fx.timers.size).toBe(0)
     }
@@ -524,6 +616,7 @@ describe('site-media.js scene auto-cycling', () => {
     })
     try {
       expect(singleFx.videos[0].loop).toBe(true)
+      expect(singleFx.root.dataset.autoCycle).toBe('false')
       singleFx.videos[0].dispatchEvent(new singleFx.window.Event('ended'))
       expect(singleFx.timers.size).toBe(0)
       singleFx.swipe(singleFx.stage, 260, 120, 140, 120)
@@ -534,12 +627,15 @@ describe('site-media.js scene auto-cycling', () => {
     }
   })
 
-  it('stops auto-cycling and restores looping after manual selection', async () => {
+  it('stops auto-cycling and restores looping after manual tab click', async () => {
     const fx = await createScenesFixture()
     try {
       fx.tabs[1].click()
       expect(fx.activeKey()).toBe('second')
+      expect(fx.root.dataset.autoCycle).toBe('false')
       expect(fx.videos[1].loop).toBe(true)
+      // Finish the slide transition timer.
+      fx.runTimers()
 
       fx.videos[1].dispatchEvent(new fx.window.Event('ended'))
       expect(fx.timers.size).toBe(0)
@@ -550,13 +646,19 @@ describe('site-media.js scene auto-cycling', () => {
     }
   })
 
-  it('never auto-cycles when prefers-reduced-motion is active', async () => {
+  it('never auto-cycles or slides when prefers-reduced-motion is active', async () => {
     const fx = await createScenesFixture({ reducedMotion: true })
     try {
       expect(fx.videos[0].loop).toBe(true)
+      expect(fx.root.dataset.autoCycle).toBe('false')
       fx.videos[0].dispatchEvent(new fx.window.Event('ended'))
       expect(fx.timers.size).toBe(0)
       expect(fx.activeKey()).toBe('first')
+
+      fx.nextBtn.click()
+      expect(fx.activeKey()).toBe('second')
+      expect(fx.panels[1].classList.contains('is-sliding')).toBe(false)
+      expect(fx.panels[0].classList.contains('is-leaving')).toBe(false)
     }
     finally {
       fx.close()

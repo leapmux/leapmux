@@ -21,7 +21,7 @@ import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
 import { chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { FLEET_AGENTS, TRANSCRIPT_NAV_TURNS, WORKSPACE_TAB_TURNS } from './siteFleetScript'
-import { activeTab, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, installRegisterWorkerRoutes, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, parseSessionCookie, presentWorkerAsLinuxHost, requireBox, requireTileId, resetLeftSidebarScroll, sendToTile, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, usePlainBusyText, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer } from './sitePageHelpers'
+import { activeTab, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, hideSiteMediaTooltips, installRegisterWorkerRoutes, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, parseSessionCookie, presentWorkerAsLinuxHost, requireBox, requireTileId, resetLeftSidebarScroll, sendToTile, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, usePlainBusyText, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer } from './sitePageHelpers'
 import { SiteVideoRecorder } from './siteVideoRecorder'
 
 /**
@@ -47,6 +47,7 @@ async function startClipRecording(
   theme: 'light' | 'dark',
   workDir: string,
   settleMs: number,
+  initialPointer?: { x: number, y: number },
 ): Promise<SiteVideoRecorder> {
   await waitForTheme(page, theme)
   await resetLeftSidebarScroll(page)
@@ -56,6 +57,9 @@ async function startClipRecording(
     workDir,
     viewport: CLIP_VIEWPORT,
     scaleFactor: 2,
+    ...(initialPointer
+      ? { initialPointer }
+      : {}),
   })
 }
 
@@ -89,6 +93,7 @@ async function openVideoPage(
     colorScheme: theme,
   })
   await usePlainBusyText(ctx)
+  await hideSiteMediaTooltips(ctx)
   await ctx.addCookies([
     {
       name: adminCookie.name,
@@ -265,6 +270,11 @@ export async function captureParallelWorktreesClip(
       await activeTab(agentTile).click()
       await openQuakeTerminalForDemo(p)
       await closeQuakeTerminal(p)
+      // Clear any focus ring left by closing the Quake terminal so frame 0 starts clean.
+      await p.evaluate(() => {
+        if (document.activeElement instanceof HTMLElement)
+          document.activeElement.blur()
+      })
 
       // Start recording only after the workspace, tiles, and theme have settled
       // so frame 0 has no loading screen.
@@ -530,10 +540,16 @@ export async function captureTilingFloatingClip(
       const movedTitleBox = await requireBox(titleBar, 'moved floating agent titlebar')
       await recorder.movePointer(movedTitleBox.x + movedTitleBox.width / 2, movedTitleBox.y + movedTitleBox.height / 2, 8, 140)
       const opacitySaved = waitForLayoutSaved(p)
-      for (let i = 0; i < 3; i++) {
+      // Lower opacity to 65% (7 wheel-down ticks at 5% each) so the 2x2 grid behind the
+      // translucent floating window is unmistakably visible while chat text stays legible.
+      for (let i = 0; i < 7; i++) {
         await p.mouse.wheel(0, 120)
-        await recorder.wait(140)
+        await recorder.wait(100)
       }
+      await waitFor('floating window opacity lowered to ~65%', async () => {
+        const opacity = await floatWin.evaluate(el => Number.parseFloat(getComputedStyle(el).opacity || '1'))
+        return opacity <= 0.67 && opacity >= 0.58
+      }, 10_000)
       await opacitySaved
       await recorder.wait(850)
 
@@ -637,7 +653,9 @@ export async function captureRemoteWorkersClip(
       await gpuRow.waitFor({ state: 'visible', timeout: 20_000 })
 
       const outputs = clipOutputs('remote-workers-tunnels', theme)
-      const recorder = await startClipRecording(p, outputs, theme, workDir, 300)
+      // Start the pointer inside the left sidebar above Workers so its first move never sweeps
+      // across Tile 0's scroll rail at viewport center (which would flash the Hover Lens).
+      const recorder = await startClipRecording(p, outputs, theme, workDir, 300, { x: 140, y: 520 })
       await recorder.wait(600)
 
       // Zoom onto the Workers sidebar and open the gpu-devbox context menu.
@@ -947,19 +965,29 @@ export async function captureTranscriptNavigationClip(
       await backChip.waitFor({ state: 'visible', timeout: 10_000 })
       await recorder.wait(650)
 
-      // 3. Zoom back out to show EpisodeHeader, docked Outline panel, and Back chip together.
+      // 3. Zoom back out briefly, open the docked Outline panel, and zoom onto the Outline UI
+      //    so the filter pills, search input, and expanded episode tree are easy to read.
       await recorder.zoomOut({ transitionMs: 420 })
-      await recorder.wait(250)
+      await recorder.wait(220)
 
       await recorder.clickLocator(visibleOnly(p.locator(EPISODE_HEADER_TOGGLE)), 220)
       const outline = visibleOnly(p.locator(OUTLINE))
       await outline.waitFor({ state: 'visible', timeout: 10_000 })
-      await recorder.wait(550)
+      const outlineBox = await requireBox(outline, 'docked outline panel')
+      const headerBoxForOutline = await requireBox(visibleOnly(p.locator(EPISODE_HEADER)), 'episode header for outline zoom')
+      const outlineRegion = unionRects(outlineBox, {
+        x: Math.max(headerBoxForOutline.x, outlineBox.x - 160),
+        y: headerBoxForOutline.y,
+        width: outlineBox.width + 180,
+        height: outlineBox.y + outlineBox.height - headerBoxForOutline.y + 24,
+      })
+      await recorder.zoomToRect(outlineRegion, { padding: 32, maxZoom: 1.65, transitionMs: 420 })
+      await recorder.wait(450)
 
       // Expand the first episode to show the vertical tree guide and nested turn entry.
       const firstToggle = outline.locator(OUTLINE_EPISODE_TOGGLE).first()
       await recorder.clickLocator(firstToggle, 200)
-      await recorder.wait(800)
+      await recorder.wait(850)
 
       // Switch to the "Needs you" filter pill, then back to "All" and live-filter by prompt text.
       await recorder.clickLocator(outline.getByRole('radio', { name: 'Needs you' }), 200)
@@ -975,12 +1003,13 @@ export async function captureTranscriptNavigationClip(
       }, 10_000)
       await recorder.wait(750)
 
-      // Jump to the filtered episode, close the outline, and return with the Back chip.
+      // Jump to the filtered episode, close the outline, zoom out to reveal the Back chip, and return.
       await recorder.clickLocator(outline.locator(OUTLINE_EPISODE).first(), 200)
-      await recorder.wait(500)
+      await recorder.wait(450)
       await recorder.clickLocator(outline.locator(OUTLINE_CLOSE), 200)
       await outline.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-      await recorder.wait(400)
+      await recorder.zoomOut({ transitionMs: 420 })
+      await recorder.wait(300)
 
       await recorder.clickLocator(backChip, 240)
       await backChip.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})

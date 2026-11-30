@@ -387,20 +387,38 @@ const PLAIN_BUSY_TEXT_STYLE = `
   [data-testid="thinking-verb"] > * { display: none !important; }
   [data-testid="thinking-verb"]::after { content: "${PLAIN_BUSY_TEXT}"; }
 `
+const HIDE_TOOLTIPS_STYLE = `
+  [role="tooltip"],
+  [popover][role="tooltip"] {
+    display: none !important;
+    visibility: hidden !important;
+    opacity: 0 !important;
+    pointer-events: none !important;
+  }
+`
 
-/** Show the plain busy text on every page of a browser context, from the first paint on. */
-export async function usePlainBusyText(context: BrowserContext): Promise<void> {
-  await context.addInitScript((css) => {
+async function injectContextStyle(context: BrowserContext, css: string): Promise<void> {
+  await context.addInitScript((text) => {
     const install = () => {
       const style = document.createElement('style')
-      style.textContent = css
-      document.head.appendChild(style)
+      style.textContent = text
+      ;(document.head || document.documentElement).appendChild(style)
     }
-    if (document.head)
+    if (document.head || document.documentElement)
       install()
     else
       document.addEventListener('DOMContentLoaded', install, { once: true })
-  }, PLAIN_BUSY_TEXT_STYLE)
+  }, css)
+}
+
+/** Show the plain busy text on every page of a browser context, from the first paint on. */
+export async function usePlainBusyText(context: BrowserContext): Promise<void> {
+  await injectContextStyle(context, PLAIN_BUSY_TEXT_STYLE)
+}
+
+/** Hide all tooltips on every page of a browser context so screenshots and clips never capture stray tooltips. */
+export async function hideSiteMediaTooltips(context: BrowserContext): Promise<void> {
+  await injectContextStyle(context, HIDE_TOOLTIPS_STYLE)
 }
 
 /**

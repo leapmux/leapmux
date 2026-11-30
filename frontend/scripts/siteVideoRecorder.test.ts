@@ -144,8 +144,8 @@ describe('buildZoompanExpressions', () => {
       30,
     )
     expect(exprs.z).toContain('2560/')
-    expect(exprs.z).toContain('if(lt(on,15),2560,if(lt(on,30),')
-    expect(exprs.x).toContain('if(lt(on,15),0,if(lt(on,30),')
+    expect(exprs.z).toContain('if(lt(n,15),2560,if(lt(n,30),')
+    expect(exprs.x).toContain('if(lt(n,15),0,if(lt(n,30),')
     expect(exprs.x).toContain('640')
     expect(exprs.y).toContain('400')
   })
@@ -190,9 +190,11 @@ describe('buildVideoFilterGraph', () => {
     })
     expect(graph.outputMap).toBe('[v]')
     expect(graph.totalOutputSec).toBeCloseTo(10.5, 5)
+    expect(graph.filterComplex).toContain('scale=2560:1600:flags=lanczos+accurate_rnd+full_chroma_int')
+    expect(graph.filterComplex).not.toContain('zoompan=')
     expect(graph.filterComplex).toContain('tpad=stop_mode=clone:stop_duration=1.000[main]')
     expect(graph.filterComplex).toContain('[main][first]xfade=transition=fade:duration=1.000:offset=9.500')
-    expect(graph.filterComplex).toContain('scale=out_color_matrix=bt709:flags=lanczos,format=yuv420p[v]')
+    expect(graph.filterComplex).toContain('scale=out_color_matrix=bt709:flags=lanczos+accurate_rnd+full_chroma_int,format=yuv420p[v]')
   })
 
   it('omits the xfade branch when loopCrossfadeSec is zero', () => {
@@ -206,7 +208,7 @@ describe('buildVideoFilterGraph', () => {
     })
     expect(graph.totalOutputSec).toBeCloseTo(8, 5)
     expect(graph.filterComplex).not.toContain('xfade')
-    expect(graph.filterComplex).toContain('scale=out_color_matrix=bt709:flags=lanczos,format=yuv420p[v]')
+    expect(graph.filterComplex).toContain('scale=out_color_matrix=bt709:flags=lanczos+accurate_rnd+full_chroma_int,format=yuv420p[v]')
   })
 })
 
@@ -217,10 +219,12 @@ describe('buildEncodeArgs', () => {
     fps: 30,
     width: 2560,
     height: 1600,
+    sourceWidth: 2560,
+    sourceHeight: 1600,
     durationSec: 9.5,
     loopCrossfadeSec: 1,
     zoompan: { z: '1', x: '0', y: '0' },
-    crf: 15,
+    crf: 12,
     preset: 'veryslow',
     outPath: '/out/clip-dark-2x.mp4',
   }
@@ -239,17 +243,18 @@ describe('buildEncodeArgs', () => {
     ])
     expect(args.filter(arg => arg === '-i')).toHaveLength(2)
     expect(args).toContain('/work/frame_00000.png')
-    expect(valueAfter(args, '-crf')).toBe('15')
+    expect(valueAfter(args, '-crf')).toBe('12')
     expect(valueAfter(args, '-preset')).toBe('veryslow')
+    expect(valueAfter(args, '-x264-params')).toBe('deblock=-2,-2:aq-mode=2')
     expect(valueAfter(args, '-t')).toBe('1.000')
     expect(args[args.lastIndexOf('-t') + 1]).toBe('10.500')
-    expect(valueAfter(args, '-filter_complex')).toContain('s=2560x1600')
+    expect(valueAfter(args, '-filter_complex')).toContain('scale=2560:1600:flags=lanczos+accurate_rnd+full_chroma_int')
     expect(args.at(-1)).toBe('/out/clip-dark-2x.mp4')
     expect(args).toContain('-an')
   })
 
-  it('gives the small clip from the same camera expressions, with only the output size changed', () => {
-    const zoompan = { z: '(2560/if(lt(on,30),2560,1280))', x: 'if(lt(on,30),0,640)', y: '0' }
+  it('uses per-frame Lanczos scale and crop for zoomed clips at both output sizes', () => {
+    const zoompan = { z: '(2560/if(lt(n,30),2560,1280))', x: 'if(lt(n,30),0,640)', y: '0' }
     const large = valueAfter(buildEncodeArgs({ ...options, zoompan }), '-filter_complex')!
     const small = valueAfter(buildEncodeArgs({
       ...options,
@@ -258,9 +263,11 @@ describe('buildEncodeArgs', () => {
       height: 800,
       outPath: '/out/clip-dark.mp4',
     }), '-filter_complex')!
-    // The camera states source pixels, so the expressions do not change with the output size.
-    expect(small).toBe(large.replaceAll('2560x1600', '1280x800').replaceAll('scale=2560:1600', 'scale=1280:800'))
-    expect(small).toContain(`zoompan=z='${zoompan.z}':x='${zoompan.x}':y='0':d=1:fps=30:s=1280x800`)
+    // Source dimensions stay 2560x1600 so camera pixel coordinates map identically at both output sizes.
+    expect(large).toContain(`scale=w='max(2560,round(2560*${zoompan.z}))':h='max(1600,round(1600*${zoompan.z}))':eval=frame:flags=lanczos+accurate_rnd+full_chroma_int`)
+    expect(large).toContain(`crop=w=2560:h=1600:x='min(iw-ow,max(0,(${zoompan.x})*(iw/2560)))':y='min(ih-oh,max(0,(0)*(ih/1600)))'`)
+    expect(small).toContain(`scale=w='max(1280,round(1280*${zoompan.z}))':h='max(800,round(800*${zoompan.z}))':eval=frame:flags=lanczos+accurate_rnd+full_chroma_int`)
+    expect(small).toContain(`crop=w=1280:h=800:x='min(iw-ow,max(0,(${zoompan.x})*(iw/2560)))':y='min(ih-oh,max(0,(0)*(ih/1600)))'`)
   })
 
   it('reads no second input when the clip has no loop crossfade', () => {

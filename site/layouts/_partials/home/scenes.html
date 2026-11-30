@@ -8,7 +8,7 @@
 */ -}}
 {{- $scenes := .home.scenes -}}
 {{- $page := .page -}}
-<section class="lm-scenes" aria-label="LeapMux at work">
+<section class="lm-scenes" aria-label="LeapMux at work" data-auto-cycle="{{ cond (gt (len $scenes) 1) "true" "false" }}">
   <div class="lm-scene-tabs" role="tablist" aria-label="Scenes">
     {{- range $index, $scene := $scenes }}
     {{- $active := eq $index 0 }}
@@ -20,31 +20,47 @@
       aria-selected="{{ cond $active "true" "false" }}"
       aria-controls="lm-scene-panel-{{ $scene.key }}"
       tabindex="{{ cond $active "0" "-1" }}"
-    >{{ $scene.label }}</button>
+    ><span class="lm-scene-tab-label">{{ $scene.label }}</span></button>
     {{- end }}
   </div>
-  <div class="lm-scene-stage">
-    {{- range $index, $scene := $scenes }}
-    {{- $active := eq $index 0 }}
-    <div
-      class="lm-scene-panel{{ if $active }} is-active{{ end }}"
-      id="lm-scene-panel-{{ $scene.key }}"
-      role="tabpanel"
-      aria-labelledby="lm-scene-tab-{{ $scene.key }}"
-      {{- if not $active }} aria-hidden="true" inert{{ end }}
-    >
-      {{- partial "theme-video.html" (dict
-        "page" $page
-        "src" $scene.clip
-        "alt" $scene.alt
-        "caption" $scene.caption
-        "sizes" (partialCached "home/scene-poster-sizes.html" "sizes")
-        "role" "scene"
-        "eager" $active
-        "deferred" (not $active)
-        "pos" "data/home.yaml: scenes"
-      ) -}}
+  <div class="lm-scene-viewport">
+    {{- if gt (len $scenes) 1 }}
+    <button type="button" class="lm-scene-nav lm-scene-nav--prev" aria-label="Previous scene">
+      <span class="lm-scene-nav-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+      </span>
+    </button>
+    {{- end }}
+    <div class="lm-scene-stage">
+      {{- range $index, $scene := $scenes }}
+      {{- $active := eq $index 0 }}
+      <div
+        class="lm-scene-panel{{ if $active }} is-active{{ end }}"
+        id="lm-scene-panel-{{ $scene.key }}"
+        role="tabpanel"
+        aria-labelledby="lm-scene-tab-{{ $scene.key }}"
+        {{- if not $active }} aria-hidden="true" inert{{ end }}
+      >
+        {{- partial "theme-video.html" (dict
+          "page" $page
+          "src" $scene.clip
+          "alt" $scene.alt
+          "caption" $scene.caption
+          "sizes" (partialCached "home/scene-poster-sizes.html" "sizes")
+          "role" "scene"
+          "eager" $active
+          "deferred" (not $active)
+          "pos" "data/home.yaml: scenes"
+        ) -}}
+      </div>
+      {{- end }}
     </div>
+    {{- if gt (len $scenes) 1 }}
+    <button type="button" class="lm-scene-nav lm-scene-nav--next" aria-label="Next scene">
+      <span class="lm-scene-nav-icon" aria-hidden="true">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.25" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+      </span>
+    </button>
     {{- end }}
   </div>
 </section>
