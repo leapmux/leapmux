@@ -873,9 +873,14 @@ Hugo lives as a `go tool` dependency in `site/go.mod`.
 You do not need to install Hugo separately.
 
 ```bash
-task site        # Build the static site into site/public/
-task dev-site    # Live-reload dev server at http://localhost:1313
+task site                                         # Build the static site into site/public/
+task dev-site                                     # Live-reload dev server at http://localhost:1313
+task generate-site-media                          # Regenerate all light/dark docs PNGs and MP4 clips
+task generate-site-media -- transcript-navigation # Regenerate specific clip(s) or screenshot(s)
+task generate-site-media -- --list                # List all selectable screenshot and clip targets
 ```
+
+See [site/README.md](site/README.md) for the full site structure, media rules, and verification details.
 
 ## Technology Stack
 

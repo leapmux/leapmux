@@ -174,8 +174,10 @@ controls over the poster.
 does not write. Never add or edit one of these files by hand.
 
 Two runs give the same layout, and not the same pixels: the app shows values
-that differ in each run, such as times. A run therefore changes many files.
-Commit the whole set of that run.
+that differ in each run, such as times. A full run therefore changes many files;
+commit the whole set of that run. Pass `-- <targets>` (or `-- --list` to see
+all target names) when iterating on specific screenshots or clips so only the
+requested targets regenerate.
 
 ## Styles and scripts
 
