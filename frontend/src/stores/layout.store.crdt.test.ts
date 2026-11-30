@@ -400,3 +400,45 @@ describe('tileOrderFor reactivity', () => {
     }, { workspaceId: 'ws-test', rootTileId: 'root-leaf' })
   })
 })
+
+/**
+ * `focusedTileId()` falls back to the first projected leaf until the user
+ * focuses a tile. Focusing that same leaf later (for example when opening the
+ * mobile `+` tab-bar menu calls `activateTile`) must not notify subscribers
+ * such as `MobileLayout`'s `tabBarElement` or `tileContent`, which would
+ * remount `<TabBar>` and detach the open menu popover mid-click.
+ */
+describe('focusedTileId reactivity', () => {
+  it('does not re-emit when focusing the leaf already returned by fallback', () => {
+    withTestBridge(() => {
+      createRoot((dispose) => {
+        const store = createTestLayoutStore()
+        let runs = 0
+        const focused = createMemo(() => {
+          runs++
+          return store.focusedTileId()
+        })
+        expect(focused()).toBe('root-leaf')
+        expect(runs).toBe(1)
+
+        store.setFocusedTile('root-leaf', 'ws-test')
+        expect(focused()).toBe('root-leaf')
+        expect(runs, 'confirming the fallback leaf must not invalidate focusedTileId subscribers').toBe(1)
+
+        store.setFocusedTile(null, 'ws-test')
+        expect(focused()).toBe('root-leaf')
+        expect(runs, 'clearing focus back to the same fallback leaf must not invalidate focusedTileId subscribers').toBe(1)
+
+        const secondLeaf = store.splitTile('root-leaf', 'horizontal')
+        expect(secondLeaf).toBeTruthy()
+        expect(focused()).not.toBe('root-leaf')
+        expect(runs, 'splitting the fallback leaf changes firstLeafId and invalidates subscribers').toBe(2)
+
+        store.setFocusedTile(secondLeaf!, 'ws-test')
+        expect(focused()).toBe(secondLeaf)
+        expect(runs, 'switching to a different leaf must invalidate focusedTileId subscribers').toBe(3)
+        dispose()
+      })
+    }, { workspaceId: 'ws-test', rootTileId: 'root-leaf' })
+  })
+})

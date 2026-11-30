@@ -15,7 +15,7 @@ import { motion } from '~/styles/tokens'
 const SHADOW_OFFSET_PX = 2
 const SHADOW_BLUR_PX = 8
 const SHADOW_REACH_PX = SHADOW_OFFSET_PX + SHADOW_BLUR_PX
-const SHADOW_COLOR = 'rgba(0, 0, 0, 0.3)'
+const SHADOW_COLOR = 'rgb(from var(--shadow-color) r g b / 0.25)'
 
 /**
  * The clip the panel slides through.

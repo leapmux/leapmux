@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { scratchDirectories, writeFiles } from './test-support.mjs'
-import { themeColors, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
+import { themeColors, verifyCalloutClasses, verifyDarkGrayRamp, verifyDesignTokens, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
 
 describe('themeColors', () => {
   it('gives each plain color as hex, under the name that the token stylesheet writes', () => {
@@ -247,5 +247,96 @@ describe('verifyThemeColors', () => {
     expect(dark.primary).toMatch(/^#[0-9a-f]{6}$/)
     expect(Object.keys(light).length).toBeGreaterThan(20)
     expect(Object.keys(dark).length).toBeGreaterThan(20)
+  })
+})
+
+describe('verifyDesignTokens', () => {
+  const scratch = scratchDirectories()
+  afterEach(scratch.cleanup)
+  const DESIGN_TOKENS = JSON.parse(readFileSync(resolve(import.meta.dirname, '../contracts/design-tokens.json'), 'utf8'))
+  const FILE = 'css/compiled/main.min.0123abcd.css'
+  const validCss = () =>
+    ':root{'
+    + '--lm-radius-small:.125rem;--lm-radius-medium:.25rem;--lm-radius-large:.5rem;--lm-radius-showcase:.75rem;--lm-radius-full:9999px;'
+    + '--lm-code-wash:color-mix(in srgb,var(--lm-theme-foreground) 6%,transparent);'
+    + '--lm-scrollbar-width:8px;--lm-scrollbar-inset:2px;'
+    + '--lm-scrollbar:rgb(from var(--lm-theme-muted-foreground) r g b/.35);'
+    + '--lm-scrollbar-hover:rgb(from var(--lm-theme-muted-foreground) r g b/.55)}'
+  const verify = (css) => {
+    const publicDir = scratch.create('design-tokens')
+    writeFiles(publicDir, { [FILE]: css })
+    return verifyDesignTokens(publicDir, DESIGN_TOKENS)
+  }
+
+  it('accepts a stylesheet whose radii, code wash, and scrollbar tokens match contracts/design-tokens.json', () => {
+    expect(verify(validCss())).toEqual([])
+  })
+
+  it('reports drifted radii, stale code wash, or wrong scrollbar geometry and alphas', () => {
+    expect(verify(validCss().replace('--lm-radius-medium:.25rem', '--lm-radius-medium:.375rem')))
+      .toEqual([`${FILE}: --lm-radius-medium is ["0.375rem"], expected ["0.25rem"] from contracts/design-tokens.json`])
+    expect(verify(validCss().replace('6%,transparent', '7.5%,transparent')))
+      .toEqual([`${FILE}: --lm-code-wash is ["color-mix(in srgb,var(--lm-theme-foreground) 7.5%,transparent)"], expected one declaration using 6% from contracts/design-tokens.json`])
+    expect(verify(validCss().replace('--lm-scrollbar-width:8px', '--lm-scrollbar-width:10px')))
+      .toEqual([`${FILE}: --lm-scrollbar-width is ["10px"], expected ["8px"]`])
+    expect(verify(validCss().replace('/.35)', '/.4)')))
+      .toEqual([`${FILE}: --lm-scrollbar is ["rgb(from var(--lm-theme-muted-foreground) r g b/0.4)"], expected one declaration with alpha 0.35 from contracts/design-tokens.json`])
+  })
+})
+
+describe('verifyDarkGrayRamp', () => {
+  const scratch = scratchDirectories()
+  afterEach(scratch.cleanup)
+  const THEME = JSON.parse(readFileSync(resolve(import.meta.dirname, '../contracts/theme-default.json'), 'utf8'))
+  const FILE = 'css/compiled/main.min.0123abcd.css'
+  const validDarkCss = () =>
+    '.dark{'
+    + '--hx-color-gray-50:var(--lm-theme-dark-foreground);'
+    + '--hx-color-gray-100:var(--lm-theme-dark-foreground);'
+    + '--hx-color-gray-200:var(--lm-theme-dark-secondary-foreground);'
+    + '--hx-color-gray-300:var(--lm-theme-dark-secondary-foreground);'
+    + '--hx-color-gray-400:var(--lm-theme-dark-muted-foreground);'
+    + '--hx-color-gray-500:var(--lm-theme-dark-muted-foreground);'
+    + '--hx-color-gray-600:var(--lm-theme-dark-faint-foreground);'
+    + '--hx-color-gray-700:var(--lm-theme-dark-border);'
+    + '--hx-color-gray-800:var(--lm-theme-dark-secondary);'
+    + '--hx-color-gray-900:var(--lm-theme-dark-card);'
+    + '--hx-color-gray-950:var(--lm-theme-dark-background)}'
+  const verify = (css, theme = THEME) => {
+    const publicDir = scratch.create('dark-gray-ramp')
+    writeFiles(publicDir, { [FILE]: css })
+    return verifyDarkGrayRamp(publicDir, theme)
+  }
+
+  it('accepts a stylesheet whose .dark block maps all eleven gray steps onto dark contract tokens', () => {
+    expect(verify(validDarkCss())).toEqual([])
+  })
+
+  it('reports any gray step missing from .dark, including step 500', () => {
+    expect(verify(validDarkCss().replace('--hx-color-gray-500:var(--lm-theme-dark-muted-foreground);', '')))
+      .toEqual([`${FILE}: .dark does not map --hx-color-gray-500 to var(--lm-theme-dark-muted-foreground) (found [])`])
+  })
+})
+
+describe('verifyCalloutClasses', () => {
+  const scratch = scratchDirectories()
+  afterEach(scratch.cleanup)
+
+  it('accepts HTML pages using warm .lm-callout markup with zero Tailwind pastel backgrounds', () => {
+    const publicDir = scratch.create('callouts-clean')
+    writeFiles(publicDir, {
+      'docs/index.html': '<div class="lm-callout" data-callout="info">Hello</div>',
+    })
+    expect(verifyCalloutClasses(publicDir)).toEqual([])
+  })
+
+  it('reports leaked Tailwind pastel callout classes including green-100', () => {
+    const publicDir = scratch.create('callouts-leaked')
+    writeFiles(publicDir, {
+      'docs/guide/index.html': '<div class="hx:bg-blue-100 hx:bg-green-100">Oops</div>',
+    })
+    expect(verifyCalloutClasses(publicDir)).toEqual([
+      'docs/guide/index.html: leaked Tailwind callout classes: hx:bg-blue-100, hx:bg-green-100',
+    ])
   })
 })

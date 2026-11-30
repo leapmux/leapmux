@@ -39,7 +39,7 @@ describe('ThemeSwatch', () => {
     expect(pipFills(container)).toEqual(SWATCH_TOKENS.map(t => variant.palette[t]))
     // Spot-check against the literal palette so the case cannot pass by
     // comparing the component's output with itself.
-    expect(pipFills(container)[0]).toBe('rgb(13 148 136)')
+    expect(pipFills(container)[0]).toBe('rgb(15 118 110)')
   })
 
   it('paints the chip with the palette background', () => {

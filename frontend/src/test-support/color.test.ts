@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { colorAlpha, colorDistance, contrast, deltaE, luminance, mixOver, parseColor } from '~/test-support/color'
+import { colorAlpha, colorDistance, contrast, deltaE, luminance, mixOklab, mixOver, parseColor } from '~/test-support/color'
 
 /**
  * The palette suites measure THROUGH these functions: `themes.test.ts` checks the
@@ -168,6 +168,31 @@ describe('mixOver', () => {
   it('throws when either colour is unreadable', () => {
     expect(() => mixOver('var(--fg)', '50%', '#000000')).toThrow(/cannot mix/)
     expect(() => mixOver('#ffffff', '50%', 'transparent')).toThrow(/cannot mix/)
+  })
+})
+
+describe('mixOklab', () => {
+  it('returns the first colour at 0% and the second at 100%', () => {
+    expect(mixOklab('#0f766e', '#22201e', 0)).toBe('#0f766e')
+    expect(mixOklab('#0f766e', '#22201e', 100)).toBe('#22201e')
+  })
+
+  it('interpolates perceptually at the halfway point between black and white', () => {
+    // In OKLab, L = 0.5 cubes to linear Y = 0.125, which sRGB-encodes to
+    // 0.3889 -> 99 = 0x63, distinctly darker than sRGB linear midpoint #808080.
+    expect(mixOklab('#000000', '#ffffff', 50)).toBe('#636363')
+  })
+
+  it('matches the derived light primary-hover direction', () => {
+    const hover = mixOklab('rgb(15 118 110)', 'rgb(34 32 30)', 15)
+    expect(parseColor(hover)).toBeDefined()
+    expect(luminance(parseColor(hover)!)).toBeLessThan(luminance([15, 118, 110]))
+    expect(contrast('#ffffff', hover)).toBeGreaterThan(contrast('#ffffff', 'rgb(15 118 110)'))
+  })
+
+  it('throws when either colour is unreadable', () => {
+    expect(() => mixOklab('var(--primary)', '#22201e', 15)).toThrow(/cannot mix.*oklab/)
+    expect(() => mixOklab('#0f766e', 'transparent', 15)).toThrow(/cannot mix.*oklab/)
   })
 })
 

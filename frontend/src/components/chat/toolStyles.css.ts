@@ -354,7 +354,7 @@ export const webSearchLinkList = style({
 
 export const webSearchLinkDomain = style({
   color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-9)',
+  fontSize: 'var(--text-8)',
   flexShrink: 0,
   whiteSpace: 'nowrap',
 })

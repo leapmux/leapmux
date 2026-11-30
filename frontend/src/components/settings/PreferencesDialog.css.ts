@@ -1,5 +1,5 @@
 import { style } from '@vanilla-extract/css'
-import { fieldTrigger, menuSectionHeader } from '~/styles/shared.css'
+import { fieldTrigger, menuSectionHeader, overlineProperties } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 
 /**
@@ -178,10 +178,7 @@ export const searchResults = style({
 })
 
 export const searchGroupTitle = style({
-  fontSize: 'var(--text-8)',
-  color: 'var(--faint-foreground)',
-  textTransform: 'uppercase',
-  letterSpacing: '0.08em',
+  ...overlineProperties,
   marginTop: 'var(--space-2)',
 })
 

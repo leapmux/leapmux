@@ -1,3 +1,5 @@
+import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
+
 export const iconSize = {
   xxs: 10,
   xs: 12,
@@ -56,9 +58,9 @@ export const bodyContentHeight = `calc(${bodyHeight} - ${bodySafeAreaTop})`
 //               Android (`ViewConfiguration.getLongPressTimeout()`),
 //               Blink and WebKit all use for a touch long press.
 export const motion = {
-  fast: 150,
-  medium: 200,
-  longPress: 500,
+  fast: DESIGN_TOKENS.motion.overlayMs,
+  medium: DESIGN_TOKENS.motion.drawerMs,
+  longPress: DESIGN_TOKENS.motion.longPressMs,
 }
 
 // Min-width thresholds in CSS pixels, matching Tailwind's defaults.
@@ -142,11 +144,11 @@ export const composerContainer = 'composer'
 // inline width of the `.slider` that element draws -- xterm 6 renders its OWN
 // scrollbar rather than leaning on the browser's, so this is the real bar and
 // not a reservation for one.
-export const scrollbarWidthPx = 8
+export const scrollbarWidthPx = DESIGN_TOKENS.scrollbar.widthPx
 
 // The transparent border that insets the thumb inside its box, so the visible
 // bar is thinner than the hit target.
-export const scrollbarThumbInsetPx = 2
+export const scrollbarThumbInsetPx = DESIGN_TOKENS.scrollbar.thumbInsetPx
 
 // The thumb itself, as a spreadable declaration.
 //

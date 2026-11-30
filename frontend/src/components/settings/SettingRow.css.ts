@@ -17,12 +17,14 @@ export const headerRow = style({
   minWidth: 0,
 })
 
-// Margin alone. The label is an <h3>, so Oat's heading rule owns the type:
-// size, weight, colour and break-word come from there, and restating them
-// here would only drift. The one thing a settings row must not take from a
-// page heading is its spacing, so the margins reset to zero.
+// Override Oat's fluid page-level <h3> scale so row labels sit at a steady
+// 16px (`--text-6`) inside dense Preferences panels.
 export const label = style({
   margin: 0,
+  fontSize: 'var(--text-6)',
+  fontWeight: 'var(--font-bold)',
+  lineHeight: 1.35,
+  letterSpacing: '0',
 })
 
 export const helpText = style({

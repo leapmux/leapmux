@@ -2,11 +2,10 @@
   LeapMux override of Hextra's scripts/mermaid.html.
 
   Loads a pinned Mermaid release with SRI (honoring site.Params.mermaid.{base,js}
-  when configured for self-hosting), derives its themeVariables from the
-  --hx-color-* and --lm-theme-* variables of the stylesheet (each resolves to a
-  hex color: a color of the app from assets/css/theme-tokens.css, or one of the
-  gray steps 200, 600, 700, and 800 that the same file mixes from two colors of
-  the app; the value beside a variable is only the fallback), serializes theme-toggle resets through
+  when configured for self-hosting), derives its themeVariables directly from the
+  mode-aware --lm-theme-* variables emitted by assets/css/theme-tokens.css (each
+  resolves to a hex color from contracts/theme-default.json; the value beside a
+  variable is only the fallback), serializes theme-toggle resets through
   the render queue, and unobserves rendered diagrams until the theme changes.
 */ -}}
 {{- $mermaidSrc := "https://cdn.jsdelivr.net/npm/mermaid@11.12.2/dist/mermaid.min.js" -}}
@@ -46,31 +45,18 @@
       const rootStyle = getComputedStyle(document.documentElement);
       const token = (name, fallback) => rootStyle.getPropertyValue(name).trim() || fallback;
       const fontFamily = getComputedStyle(document.body).fontFamily || "ui-sans-serif, system-ui, sans-serif";
-      const p = isDark
-        ? {
-            bg: token("--hx-color-dark", "#1a1917"),
-            surface: token("--lm-theme-dark-card", "#2a2826"),
-            secondary: token("--hx-color-gray-900", "#221f1d"),
-            labelBg: token("--hx-color-gray-800", "#312e2a"),
-            text: token("--hx-color-gray-100", "#f1efea"),
-            accent: token("--lm-theme-dark-primary", "#14b8a6"),
-            border: token("--hx-color-gray-700", "#47433e"),
-            line: token("--hx-color-gray-400", "#aaa69e"),
-            actorLine: token("--hx-color-gray-600", "#5f5b55"),
-            noteBg: "#173330",
-          }
-        : {
-            bg: token("--hx-color-white", "#fffefc"),
-            surface: token("--hx-color-gray-50", "#f7f5f2"),
-            secondary: token("--hx-color-gray-50", "#f7f5f2"),
-            labelBg: token("--hx-color-gray-100", "#f1efea"),
-            text: token("--hx-color-gray-900", "#221f1d"),
-            accent: token("--lm-theme-light-primary", "#0d9488"),
-            border: token("--hx-color-gray-200", "#d7d2cb"),
-            line: token("--hx-color-gray-600", "#5f5b55"),
-            actorLine: token("--hx-color-gray-400", "#aaa69e"),
-            noteBg: "#e6f7f5",
-          };
+      const p = {
+        bg: token("--lm-theme-background", isDark ? "#1a1917" : "#fffefc"),
+        surface: token("--lm-theme-card", isDark ? "#2a2826" : "#f7f5f2"),
+        secondary: token("--lm-theme-faint", isDark ? "#242220" : "#f2f0ec"),
+        labelBg: token("--lm-theme-secondary", isDark ? "#33302d" : "#e8e6e1"),
+        text: token("--lm-theme-foreground", isDark ? "#e8e6e1" : "#22201e"),
+        accent: token("--lm-theme-primary", isDark ? "#14b8a6" : "#0f766e"),
+        border: token("--lm-theme-border", isDark ? "#3d3a36" : "#ddd9d3"),
+        line: token("--lm-theme-muted-foreground", isDark ? "#94908a" : "#706d67"),
+        actorLine: token("--lm-theme-faint-foreground", isDark ? "#6b6862" : "#a09d97"),
+        noteBg: token("--lm-theme-accent", isDark ? "#2d3e32" : "#deebe1"),
+      };
       return {
         startOnLoad: false,
         theme: "base",

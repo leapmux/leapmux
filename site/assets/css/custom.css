@@ -24,28 +24,14 @@
   an active item of the theme have the primary color of the app.
 
   Hextra builds its Tailwind utilities from runtime CSS variables, so this file
-  recolors the theme through those variables. The neutral scale of Hextra does
-  not depend on the mode: Hextra picks a light step or a dark step through its
-  `dark:` variants. So this file defines the scale once, and it uses the
-  variables that state their mode.
+  recolors the theme through those variables. In light mode, Hextra's gray,
+  neutral, and slate ramps map to the light contract palette and warm light
+  mixes; in `.dark`, those ramps remap directly onto the dark contract palette
+  so every Hextra component wears true dark-charcoal tones rather than inverted
+  light grays.
 */
 
 :root {
-  /* ---- The teal accent of the site's own components ----------------------
-     Every teal element takes the primary color of the app itself:
-     var(--lm-theme-primary) for a fill, a border, an outline, an icon, and
-     text, with var(--lm-theme-primary-foreground) for a label on that fill.
-     In light mode that color gives 3.7:1 against the page, as it does for a
-     link in the app. This is below the 4.5:1 that WCAG 2.1 AA requires of
-     small text, and the owner of the site chose one teal over that ratio. */
-
-  /* A fill under the pointer: the primary color, a little darker. */
-  --lm-primary-hover: color-mix(in oklab, var(--lm-theme-primary) 86%, #000);
-
-  /* The background of inline code and of a code block: a faint wash of the
-     --foreground of the app in the active mode, as the app tints its code. */
-  --lm-code-wash: color-mix(in srgb, var(--lm-theme-foreground) 7.5%, transparent);
-
   /* ---- Page background / pure surfaces -----------------------------------
      `white` is the light page and card background, and `dark` is the dark
      page background. */
@@ -54,12 +40,9 @@
 
   /* ---- Warm neutral scale (replaces Hextra's cool zinc) ------------------
      A step that has the role of a token of the app takes that token. Steps
-     200, 600, 700, and 800 have no token of the app: theme-tokens.css mixes
-     each one from two light tokens, as --lm-site-gray-<step>. Hextra uses
-     each of them in both modes: step 200 for a light border and for dark
-     text, and steps 600 to 800 for light text and for dark surfaces and
-     borders. The scale gives the text, the borders, the muted UI, the
-     sidebar, and the code surfaces. */
+     200, 600, 700, and 800 have no light token of the app: theme-tokens.css
+     mixes each one from two light tokens, as --lm-site-gray-<step>. In dark
+     mode below, every step remaps directly onto the dark contract palette. */
   --hx-color-gray-50: var(--lm-theme-light-card);
   --hx-color-gray-100: var(--lm-theme-light-faint);
   --hx-color-gray-200: var(--lm-site-gray-200);
@@ -101,8 +84,19 @@
 }
 
 .dark {
-  /* A fill under the pointer: the primary color, a little lighter. */
-  --lm-primary-hover: color-mix(in oklab, var(--lm-theme-primary) 86%, #fff);
+  /* Mode-aware warm dark gray ramp mapped directly onto dark contract tokens
+     so every Hextra neutral/gray/slate surface matches the dark app palette. */
+  --hx-color-gray-50: var(--lm-theme-dark-foreground);
+  --hx-color-gray-100: var(--lm-theme-dark-foreground);
+  --hx-color-gray-200: var(--lm-theme-dark-secondary-foreground);
+  --hx-color-gray-300: var(--lm-theme-dark-secondary-foreground);
+  --hx-color-gray-400: var(--lm-theme-dark-muted-foreground);
+  --hx-color-gray-500: var(--lm-theme-dark-muted-foreground);
+  --hx-color-gray-600: var(--lm-theme-dark-faint-foreground);
+  --hx-color-gray-700: var(--lm-theme-dark-border);
+  --hx-color-gray-800: var(--lm-theme-dark-secondary);
+  --hx-color-gray-900: var(--lm-theme-dark-card);
+  --hx-color-gray-950: var(--lm-theme-dark-background);
 }
 
 /*
@@ -236,54 +230,115 @@ article > main#content > div:first-child:not(.content) > div:last-child {
 }
 
 /*
-  Code-block backgrounds: match the app.
-
-  The app tints code with a faint *foreground* wash — rgb(--foreground / 0.075)
-  on both inline code and fenced blocks — so they blend warmly on any surface.
-  Hextra instead tints fenced blocks with the *primary* color (now teal), which
-  looks different. Re-tint inline code, fenced blocks, and the filename label
-  with the app's warm foreground wash. The fenced inner <code> stays transparent
-  so the wash isn't doubled (mirrors the app's `pre code { background: transparent }`).
-  --lm-code-wash above holds the wash.
+  Code-block backgrounds, borders, ligatures, and light Chroma alignment: match
+  the app's 6% foreground wash, borderless inline code (2px radius), 4px block
+  radius, regular weight, no ligatures, and GitHub Light token hues.
 */
 .content code,
 .content .hextra-code-block pre,
 .content .hextra-code-block .hextra-code-filename {
   background-color: var(--lm-code-wash);
 }
+.content code {
+  border: 0;
+  border-radius: var(--lm-radius-small);
+  font-variant-ligatures: none;
+}
+.content .hextra-code-block pre {
+  font-weight: 400;
+  font-variant-ligatures: none;
+  border: 0;
+  border-radius: var(--lm-radius-medium);
+}
 .content .hextra-code-block pre code {
   background-color: transparent;
 }
 
-/*
-  Scrollbars: match the app's thin, warm scrollbars. Hextra only thins
-  .hextra-scrollbar containers (with a cool gray) and leaves the page scrollbar
-  at the browser default; the app makes every scrollbar thin and tints the thumb
-  with the muted-foreground color. Port that here: a wash of the
-  --muted-foreground of the app in the active mode, like the app's
-  --scrollbar-thumb.
-*/
-:root {
-  --lm-scrollbar: color-mix(in srgb, var(--lm-theme-muted-foreground) 40%, transparent);
-  --lm-scrollbar-hover: color-mix(in srgb, var(--lm-theme-muted-foreground) 60%, transparent);
+/* Light-mode GitHub Light Chroma hues (scoped so dark-mode Chroma stays intact). */
+:root:not(.dark) .highlight .chroma .k,
+:root:not(.dark) .highlight .chroma .kc,
+:root:not(.dark) .highlight .chroma .kd,
+:root:not(.dark) .highlight .chroma .kn,
+:root:not(.dark) .highlight .chroma .kp,
+:root:not(.dark) .highlight .chroma .kr,
+:root:not(.dark) .highlight .chroma .kt,
+:root:not(.dark) .highlight .chroma .ow {
+  color: #cf222e;
+  font-weight: 400;
 }
-*,
-.hextra-scrollbar,
-.hextra-scrollbar * {
-  scrollbar-width: thin;
-  scrollbar-color: var(--lm-scrollbar) transparent;
+:root:not(.dark) .highlight .chroma .nf,
+:root:not(.dark) .highlight .chroma .fm,
+:root:not(.dark) .highlight .chroma .nc {
+  color: #8250df;
+  font-weight: 400;
+}
+:root:not(.dark) .highlight .chroma .m,
+:root:not(.dark) .highlight .chroma .mb,
+:root:not(.dark) .highlight .chroma .mf,
+:root:not(.dark) .highlight .chroma .mh,
+:root:not(.dark) .highlight .chroma .mi,
+:root:not(.dark) .highlight .chroma .il,
+:root:not(.dark) .highlight .chroma .mo,
+:root:not(.dark) .highlight .chroma .no,
+:root:not(.dark) .highlight .chroma .nb,
+:root:not(.dark) .highlight .chroma .na,
+:root:not(.dark) .highlight .chroma .nv,
+:root:not(.dark) .highlight .chroma .vc,
+:root:not(.dark) .highlight .chroma .vg,
+:root:not(.dark) .highlight .chroma .vi {
+  color: #0550ae;
+}
+:root:not(.dark) .highlight .chroma .s,
+:root:not(.dark) .highlight .chroma .sa,
+:root:not(.dark) .highlight .chroma .sb,
+:root:not(.dark) .highlight .chroma .sc,
+:root:not(.dark) .highlight .chroma .dl,
+:root:not(.dark) .highlight .chroma .sd,
+:root:not(.dark) .highlight .chroma .s2,
+:root:not(.dark) .highlight .chroma .se,
+:root:not(.dark) .highlight .chroma .sh,
+:root:not(.dark) .highlight .chroma .si,
+:root:not(.dark) .highlight .chroma .sx,
+:root:not(.dark) .highlight .chroma .s1,
+:root:not(.dark) .highlight .chroma .sr {
+  color: #0a3069;
+}
+:root:not(.dark) .highlight .chroma .c,
+:root:not(.dark) .highlight .chroma .ch,
+:root:not(.dark) .highlight .chroma .cm,
+:root:not(.dark) .highlight .chroma .c1,
+:root:not(.dark) .highlight .chroma .cs,
+:root:not(.dark) .highlight .chroma .cp,
+:root:not(.dark) .highlight .chroma .cpf {
+  color: #6e7781;
+  font-style: italic;
+  font-weight: 400;
+}
+
+/*
+  Scrollbars: match the app's thin, warm scrollbars from contracts/design-tokens.json.
+  Scope standard scrollbar-width/color to Gecko so Chromium renders the styled
+  ::-webkit-scrollbar geometry (8px box, 2px inset, rounded thumb).
+*/
+@supports (-moz-appearance: none) {
+  *,
+  .hextra-scrollbar,
+  .hextra-scrollbar * {
+    scrollbar-width: thin;
+    scrollbar-color: var(--lm-scrollbar) transparent;
+  }
 }
 *::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: var(--lm-scrollbar-width);
+  height: var(--lm-scrollbar-width);
 }
 *::-webkit-scrollbar-track {
   background: transparent;
 }
 *::-webkit-scrollbar-thumb {
   background-color: var(--lm-scrollbar);
-  border-radius: 4px;
-  border: 2px solid transparent;
+  border-radius: calc(var(--lm-scrollbar-width) / 2);
+  border: var(--lm-scrollbar-inset) solid transparent;
   background-clip: content-box;
 }
 *::-webkit-scrollbar-thumb:hover {
@@ -291,34 +346,149 @@ article > main#content > div:first-child:not(.content) > div:last-child {
 }
 
 /*
-  Corner radius: align to the app's scale. The app is overwhelmingly 6px
-  (--radius-medium: buttons, cards, code blocks, dropdowns, inputs), with 2px
-  (--radius-small) for small bits and 12px (--radius-large) only for dialogs.
-  Hextra's scale is rounder (sm 4px, lg 8px, code blocks at xl 12px), so:
-    - sm 4px -> 2px (app small)
-    - lg 8px -> 6px (collapse onto app medium; cards, dropdowns, popovers)
-    - md (6px) and xl (12px, dialogs) already match and are left alone.
+  Corner radius: bind Hextra's radius tokens onto LeapMux's shared architectural
+  ladder (2px / 4px / 8px / 12px showcase).
 */
 :root {
-  --hx-radius-sm: 0.125rem;
-  --hx-radius-lg: 0.375rem;
+  --hx-radius-sm: var(--lm-radius-small);
+  --hx-radius-md: var(--lm-radius-medium);
+  --hx-radius-lg: var(--lm-radius-large);
+  --hx-radius-xl: var(--lm-radius-showcase);
 }
 
 /*
-  The search box uses the larger rounded-lg (8px) token rather than the small
-  one, so the radius change above doesn't reach it. Pin it to the small radius
-  so it matches the app's sharp inputs.
+  Focus rings: replace all three of Hextra's blurry double-halo focus rules
+  with LeapMux's crisp 2px solid --lm-theme-ring outline, ordered ahead of
+  text-input focus-halo rules below.
 */
+.hx\:hextra-focus-visible:focus-visible,
+:where(a, button, [role="tab"], [role="menuitem"], [role="menuitemradio"], input, select, textarea, [tabindex="0"]):not([class*="hextra-focus-visible"]):focus-visible {
+  box-shadow: none;
+  outline: 2px solid var(--lm-theme-ring);
+  outline-offset: 2px;
+}
+
+.hx\:hextra-focus-visible-inset:focus-visible {
+  box-shadow: none;
+  outline: 2px solid var(--lm-theme-ring);
+  outline-offset: -2px;
+}
+
+/* Search input: 4px radius and shared 2px --lm-theme-ring focus halo. */
 .hextra-search-wrapper input {
-  border-radius: var(--hx-radius-sm);
+  border-radius: var(--lm-radius-medium);
+}
+
+.hextra-search-wrapper input:focus {
+  border-color: var(--lm-theme-ring);
+  box-shadow: 0 0 0 2px rgb(from var(--lm-theme-ring) r g b / 0.25);
+  outline: none;
 }
 
 /*
-  Code blocks: the app rounds code fences with the medium radius (6px); Hextra
-  uses xl (12px). Bring them down to the app's 6px.
+  Docs sidebar active item: sage accent fill + 2px teal start indicator.
 */
-.content .hextra-code-block pre {
-  border-radius: var(--hx-radius-md);
+.hextra-sidebar-active-item,
+.dark .hextra-sidebar-active-item {
+  background-color: var(--lm-theme-accent);
+  color: var(--lm-theme-accent-foreground);
+  box-shadow: inset 2px 0 0 var(--lm-theme-primary);
+  border-radius: var(--lm-radius-medium);
+}
+
+/*
+  Warm semantic callouts (.lm-callout) and GitHub-style alerts (.hextra-alert):
+  1px neutral border + 3px semantic start rule + subtle semantic surface,
+  matching the app's unified [role="alert"] grammar.
+*/
+.lm-callout,
+.hextra-alert {
+  --lm-callout-bg: var(--lm-theme-card);
+  --lm-callout-accent: var(--lm-theme-primary);
+  --lm-callout-icon: var(--lm-theme-primary);
+  border: 1px solid var(--lm-theme-border);
+  border-inline-start: 3px solid var(--lm-callout-accent);
+  border-radius: var(--lm-radius-medium);
+  background: var(--lm-callout-bg);
+  color: var(--lm-theme-foreground);
+}
+
+.lm-callout {
+  margin-top: 1.5rem;
+  display: flex;
+  align-items: flex-start;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  overflow-x: auto;
+}
+
+.lm-callout-icon {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  color: var(--lm-callout-icon);
+  margin-top: 0.2rem;
+}
+
+.lm-callout-emoji {
+  user-select: none;
+  font-size: 1.125rem;
+  line-height: 1.2;
+}
+
+.lm-callout-body {
+  flex: 1;
+  min-width: 0;
+  line-height: 1.65;
+}
+
+.lm-callout-body > :first-child {
+  margin-top: 0;
+}
+
+.lm-callout-body > :last-child {
+  margin-bottom: 0;
+}
+
+.lm-callout[data-callout="default"],
+.lm-callout[data-callout="info"],
+.hextra-alert[data-alert="note"] {
+  --lm-callout-bg: var(--lm-theme-card);
+  --lm-callout-accent: var(--lm-theme-primary);
+  --lm-callout-icon: var(--lm-theme-primary);
+}
+
+.lm-callout[data-callout="warning"],
+.hextra-alert[data-alert="warning"] {
+  --lm-callout-bg: var(--lm-theme-warning-subtle);
+  --lm-callout-accent: var(--lm-theme-warning);
+  --lm-callout-icon: var(--lm-warning-text);
+}
+
+.lm-callout[data-callout="error"],
+.hextra-alert[data-alert="caution"] {
+  --lm-callout-bg: var(--lm-theme-danger-subtle);
+  --lm-callout-accent: var(--lm-theme-danger);
+  --lm-callout-icon: var(--lm-danger-text);
+}
+
+.lm-callout[data-callout="tip"],
+.hextra-alert[data-alert="tip"] {
+  --lm-callout-bg: var(--lm-theme-success-subtle);
+  --lm-callout-accent: var(--lm-theme-success);
+  --lm-callout-icon: var(--lm-success-text);
+}
+
+.lm-callout[data-callout="important"],
+.hextra-alert[data-alert="important"] {
+  --lm-callout-bg: var(--lm-theme-accent);
+  --lm-callout-accent: var(--lm-theme-primary);
+  --lm-callout-icon: var(--lm-theme-primary);
+}
+
+.hextra-alert-title,
+.hextra-alert-icon {
+  color: var(--lm-callout-icon);
 }
 
 /*
@@ -357,12 +527,10 @@ article > main#content > div:first-child:not(.content) > div:last-child {
 
 .doc-screenshot-frame {
   overflow: hidden;
-  border: 1px solid var(--hx-color-gray-200);
-  border-radius: var(--hx-radius-md);
-  background: var(--hx-color-gray-50);
-  box-shadow:
-    0 2px 10px color-mix(in srgb, var(--lm-theme-light-foreground) 6%, transparent),
-    0 1px 2px color-mix(in srgb, var(--lm-theme-light-foreground) 4%, transparent);
+  border: 1px solid var(--lm-theme-border);
+  border-radius: var(--lm-radius-medium);
+  background: var(--lm-theme-card);
+  box-shadow: var(--lm-shadow-medium);
 }
 
 /*
@@ -381,14 +549,6 @@ article > main#content > div:first-child:not(.content) > div:last-child {
     calc(var(--doc-screenshot-w) * 0.85px),
     calc(var(--doc-screenshot-w) / var(--doc-screenshot-h) * 660px)
   );
-}
-
-.dark .doc-screenshot-frame {
-  border-color: var(--hx-color-gray-800);
-  background: var(--hx-color-gray-900);
-  box-shadow:
-    0 4px 16px rgb(0 0 0 / 0.35),
-    0 1px 3px rgb(0 0 0 / 0.25);
 }
 
 .doc-screenshot img,
@@ -426,11 +586,7 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   text-align: center;
   font-size: 0.875rem;
   line-height: 1.5;
-  color: var(--hx-color-gray-600);
-}
-
-.dark .doc-screenshot-caption {
-  color: var(--hx-color-gray-400);
+  color: var(--lm-theme-muted-foreground);
 }
 
 /*
@@ -439,15 +595,10 @@ article > main#content > div:first-child:not(.content) > div:last-child {
 .copy-prompt {
   max-width: 100%;
   margin-block: 1.25rem;
-  border: 1px solid var(--hx-color-gray-300);
-  border-radius: var(--hx-radius-md);
-  background: var(--hx-color-gray-50);
+  border: 1px solid var(--lm-theme-border);
+  border-radius: var(--lm-radius-medium);
+  background: var(--lm-theme-card);
   overflow: hidden;
-}
-
-.dark .copy-prompt {
-  border-color: var(--hx-color-gray-700);
-  background: var(--hx-color-gray-900);
 }
 
 .copy-prompt-header {
@@ -456,49 +607,48 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.5rem 0.875rem;
-  border-bottom: 1px solid var(--hx-color-gray-200);
-  background: var(--hx-color-gray-100);
-}
-
-.dark .copy-prompt-header {
-  border-bottom-color: var(--hx-color-gray-800);
-  background: var(--hx-color-gray-800);
+  border-bottom: 1px solid var(--lm-theme-border);
+  background: var(--lm-theme-faint);
 }
 
 .copy-prompt-label {
   font-size: 0.8125rem;
   font-weight: 600;
-  color: var(--hx-color-gray-700);
-}
-
-.dark .copy-prompt-label {
-  color: var(--hx-color-gray-200);
+  color: var(--lm-theme-secondary-foreground);
 }
 
 .copy-prompt-btn {
   display: inline-flex;
   align-items: center;
   padding: 0.25rem 0.625rem;
-  border: 1px solid var(--lm-theme-primary);
-  border-radius: var(--hx-radius-sm);
+  border: 1px solid var(--lm-theme-border);
+  border-radius: var(--lm-radius-small);
   background: transparent;
-  color: var(--lm-theme-primary);
+  color: var(--lm-theme-foreground);
   font-size: 0.75rem;
   font-weight: 600;
   line-height: 1.25;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition:
+    background-color var(--lm-duration-fast) var(--lm-ease-fast),
+    color var(--lm-duration-fast) var(--lm-ease-fast),
+    border-color var(--lm-duration-fast) var(--lm-ease-fast);
 }
 
-.copy-prompt-btn:hover,
+.copy-prompt-btn:hover {
+  background: var(--lm-theme-accent);
+  border-color: var(--lm-theme-border);
+  color: var(--lm-theme-foreground);
+}
+
 .copy-prompt-btn.is-copied {
-  background: var(--lm-theme-primary);
-  border-color: var(--lm-theme-primary);
-  color: var(--lm-theme-primary-foreground);
+  background: var(--lm-theme-success-subtle);
+  border-color: var(--lm-theme-success);
+  color: var(--lm-success-text);
 }
 
 .copy-prompt-btn:focus-visible {
-  outline: 2px solid var(--lm-theme-primary);
+  outline: 2px solid var(--lm-theme-ring);
   outline-offset: 2px;
 }
 
@@ -512,16 +662,10 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   font-family: var(--hx-font-mono);
   font-size: 0.8125rem;
   line-height: 1.6;
-  color: var(--hx-color-gray-900);
+  color: var(--lm-theme-foreground);
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   overflow-x: hidden;
-}
-
-.dark .copy-prompt .copy-prompt-body,
-.dark .content .copy-prompt .copy-prompt-body {
-  background: transparent;
-  color: var(--hx-color-gray-100);
 }
 
 .copy-prompt .copy-prompt-body code,
@@ -598,12 +742,15 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   align-items: center;
   justify-content: center;
   padding: 0.625rem 1.25rem;
-  border-radius: var(--hx-radius-md);
+  border-radius: var(--lm-radius-medium);
   font-size: 0.9375rem;
-  font-weight: 600;
+  font-weight: 500;
   line-height: 1.25;
   text-decoration: none !important;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition:
+    background-color var(--lm-duration-fast) var(--lm-ease-fast),
+    border-color var(--lm-duration-fast) var(--lm-ease-fast),
+    color var(--lm-duration-fast) var(--lm-ease-fast);
 }
 
 /* The primary button has the fill and the label color of a primary button of the app. */
@@ -620,19 +767,14 @@ article > main#content > div:first-child:not(.content) > div:last-child {
 
 .lm-btn-secondary {
   background: transparent;
-  color: var(--hx-color-gray-900) !important;
-  border: 1px solid var(--hx-color-gray-300);
+  color: var(--lm-theme-foreground) !important;
+  border: 1px solid var(--lm-theme-border);
 }
 
-.dark .lm-btn-secondary {
-  color: var(--hx-color-gray-100) !important;
-  border-color: var(--hx-color-gray-700);
-}
-
-/* After the dark rule above, which has the same specificity. */
 .lm-btn-secondary:hover {
-  border-color: var(--lm-theme-primary);
-  color: var(--lm-theme-primary) !important;
+  background: var(--lm-theme-accent);
+  border-color: var(--lm-theme-border);
+  color: var(--lm-theme-foreground) !important;
 }
 
 
@@ -662,13 +804,9 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   padding: 0.5rem 0.75rem 0.25rem;
   font-size: 0.75rem;
   font-weight: 700;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--hx-color-gray-600);
-}
-
-.dark .lm-search-popular-heading {
-  color: var(--hx-color-gray-400);
+  color: var(--lm-theme-muted-foreground);
 }
 
 /*
@@ -703,12 +841,8 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   gap: 0.5rem;
   font-size: 1rem;
   font-weight: 700;
-  color: var(--hx-color-gray-900);
+  color: var(--lm-theme-foreground);
   text-decoration: none;
-}
-
-.dark .lm-footer-logo {
-  color: var(--hx-color-gray-100);
 }
 
 .lm-footer-brand p {
@@ -720,11 +854,7 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   margin: 0 0 0.75rem;
   font-size: 0.8125rem;
   font-weight: 700;
-  color: var(--hx-color-gray-900);
-}
-
-.dark .lm-footer-title {
-  color: var(--hx-color-gray-100);
+  color: var(--lm-theme-foreground);
 }
 
 .lm-footer-column ul {
@@ -749,11 +879,7 @@ article > main#content > div:first-child:not(.content) > div:last-child {
 
 .lm-footer-bottom {
   padding-block: 1.5rem 2.25rem;
-  border-top: 1px solid var(--hx-color-gray-200);
-}
-
-.dark .lm-footer-bottom {
-  border-top-color: var(--hx-color-gray-800);
+  border-top: 1px solid var(--lm-theme-border);
 }
 
 .lm-footer-meta {
@@ -827,12 +953,8 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   margin: 1rem 0 0;
   font-size: 1.0625rem;
   line-height: 1.65;
-  color: var(--hx-color-gray-600);
+  color: var(--lm-theme-muted-foreground);
   text-wrap: pretty;
-}
-
-.dark .lm-not-found-body {
-  color: var(--hx-color-gray-400);
 }
 
 .lm-not-found-actions {

@@ -66,6 +66,68 @@ export function mixOver(fg: string, pct: string, bg: string): string {
   return `#${f.map((c, i) => Math.round(c * p + b[i]! * (1 - p)).toString(16).padStart(2, '0')).join('')}`
 }
 
+/**
+ * `color-mix(in oklab, a, b <bPercent>%)`, as a six-digit hex string.
+ *
+ * Follows CSS Color 4 OKLab conversion (linear sRGB -> LMS -> cube-root OKLab
+ * interpolation -> inverse back to sRGB) so unit tests measure the exact hover
+ * and semantic-text colors the browser paints.
+ */
+export function mixOklab(a: string, b: string, bPercent: number): string {
+  const rgbA = parseColor(a)
+  const rgbB = parseColor(b)
+  if (!rgbA || !rgbB)
+    throw new Error(`cannot mix ${a} and ${b} in oklab`)
+
+  const toLinear = (c: number) => {
+    const s = c / 255
+    return s <= 0.04045
+      ? s / 12.92
+      : ((s + 0.055) / 1.055) ** 2.4
+  }
+  const fromLinear = (v: number) => {
+    const clamped = Math.min(1, Math.max(0, v))
+    const s = clamped <= 0.0031308
+      ? 12.92 * clamped
+      : 1.055 * (clamped ** (1 / 2.4)) - 0.055
+    return Math.round(s * 255)
+  }
+  const toOklab = ([r, g, bCh]: Rgb): [number, number, number] => {
+    const lr = toLinear(r)
+    const lg = toLinear(g)
+    const lb = toLinear(bCh)
+    const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb)
+    const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb)
+    const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb)
+    return [
+      0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+      1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+      0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    ]
+  }
+
+  const [la, aa, ba] = toOklab(rgbA)
+  const [lb, ab, bb] = toOklab(rgbB)
+  const t = bPercent / 100
+  const L = la * (1 - t) + lb * t
+  const A = aa * (1 - t) + ab * t
+  const B = ba * (1 - t) + bb * t
+
+  const l_ = L + 0.3963377774 * A + 0.2158037573 * B
+  const m_ = L - 0.1055613458 * A - 0.0638541728 * B
+  const s_ = L - 0.0894841775 * A - 1.2914855480 * B
+  const l = l_ ** 3
+  const m = m_ ** 3
+  const s = s_ ** 3
+
+  const out: Rgb = [
+    fromLinear(+4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    fromLinear(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    fromLinear(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s),
+  ]
+  return `#${out.map(c => c.toString(16).padStart(2, '0')).join('')}`
+}
+
 /** WCAG 2.x contrast ratio, 1 (identical) to 21 (black on white). */
 export function contrast(fg: string, bg: string): number {
   const a = parseColor(fg)

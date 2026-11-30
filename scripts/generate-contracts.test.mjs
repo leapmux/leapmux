@@ -19,6 +19,7 @@ import {
   checkBackgroundTaskRoles,
   checkChatHistory,
   checkCodexPermissionPresets,
+  checkDesignTokens,
   checkDesktop,
   checkExternalApps,
   checkFileRead,
@@ -50,6 +51,7 @@ import {
   emitGoBackgroundTaskRoles,
   emitGoChatHistory,
   emitGoCodexPermissionPresets,
+  emitGoDesignTokens,
   emitGoDesktop,
   emitGoExternalApps,
   emitGoFileRead,
@@ -70,6 +72,7 @@ import {
   emitTsBackgroundTaskRoles,
   emitTsChatHistory,
   emitTsCodexPermissionPresets,
+  emitTsDesignTokens,
   emitTsDesktop,
   emitTsExternalApps,
   emitTsFileRead,
@@ -2060,6 +2063,7 @@ describe('generate', () => {
       'backend/generated/contracts/copilot-protocol.go',
       'backend/generated/contracts/cursor-protocol.go',
       'backend/generated/contracts/deepseek-harness-protocol.go',
+      'backend/generated/contracts/design-tokens.go',
       'backend/generated/contracts/desktop.go',
       'backend/generated/contracts/dirac-protocol.go',
       'backend/generated/contracts/droid-protocol.go',
@@ -2122,6 +2126,7 @@ describe('generate', () => {
       'frontend/src/generated/contracts/copilot-protocol.ts',
       'frontend/src/generated/contracts/cursor-protocol.ts',
       'frontend/src/generated/contracts/deepseek-harness-protocol.ts',
+      'frontend/src/generated/contracts/design-tokens.ts',
       'frontend/src/generated/contracts/desktop.ts',
       'frontend/src/generated/contracts/dirac-protocol.ts',
       'frontend/src/generated/contracts/droid-protocol.ts',
@@ -2962,8 +2967,66 @@ describe('checkScopes / checkTheme / checkValidate', () => {
   it('accepts the shipped contracts', () => {
     const d = DESCRIPTOR
     expect(() => checkScopes(readContract('scopes'), enumValues(d, 'leapmux/v1/scope.proto', 'Scope'))).not.toThrow()
+    expect(() => checkDesignTokens(readContract('design-tokens'))).not.toThrow()
     expect(() => checkTheme(readContract('theme-default'))).not.toThrow()
     expect(() => checkValidate(readContract('validate'))).not.toThrow()
+  })
+
+  it('rejects non-monotonic values and backquotes in design-tokens', () => {
+    const shipped = readContract('design-tokens')
+
+    const invertedRadii = structuredClone(shipped)
+    invertedRadii.radii.large = '0.2rem'
+    expectContractError(() => checkDesignTokens(invertedRadii), 'radii.medium must be smaller than radii.large')
+
+    const invertedCode = structuredClone(shipped)
+    invertedCode.code.cardTintPercent = 5
+    expectContractError(() => checkDesignTokens(invertedCode), 'code.blockTintPercent must be less than code.cardTintPercent')
+
+    const invertedAlpha = structuredClone(shipped)
+    invertedAlpha.scrollbar.thumbAlpha = 0.6
+    expectContractError(() => checkDesignTokens(invertedAlpha), 'scrollbar.thumbAlpha must be less than scrollbar.thumbHoverAlpha')
+
+    const oversizedInset = structuredClone(shipped)
+    oversizedInset.scrollbar.thumbInsetPx = 4
+    expectContractError(() => checkDesignTokens(oversizedInset), 'scrollbar.thumbInsetPx * 2 must be less than scrollbar.widthPx')
+
+    const invertedMotion = structuredClone(shipped)
+    invertedMotion.motion.drawerMs = 140
+    expectContractError(() => checkDesignTokens(invertedMotion), 'motion.overlayMs must be less than motion.drawerMs')
+
+    const backquote = structuredClone(shipped)
+    backquote.typography.sansStack = 'ui-sans-serif, `bad`'
+    expectContractError(() => checkDesignTokens(backquote), 'typography.sansStack must not contain a backquote')
+
+    const badUnit = structuredClone(shipped)
+    badUnit.radii.small = '4vw'
+    expectContractError(() => checkDesignTokens(badUnit), 'radii.small must be a px, rem, or em length')
+  })
+
+  it('emits DESIGN_TOKENS and all four derived OKLab expressions in emitTsDesignTokens', () => {
+    const ts = emitTsDesignTokens(readContract('design-tokens'))
+    expect(ts).toContain('export const DESIGN_TOKENS = {')
+    expect(ts).toContain('export const PRIMARY_HOVER_EXPR = "color-mix(in oklab, var(--primary), var(--foreground) 15%)" as const')
+    expect(ts).toContain('export const WARNING_TEXT_EXPR = "color-mix(in oklab, var(--warning), var(--foreground) 45%)" as const')
+    expect(ts).toContain('export const SUCCESS_TEXT_EXPR = "color-mix(in oklab, var(--success), var(--foreground) 35%)" as const')
+    expect(ts).toContain('export const DANGER_TEXT_EXPR = "color-mix(in oklab, var(--danger), var(--foreground) 35%)" as const')
+    expect(ts).not.toMatch(/^import\s/m)
+  })
+
+  it('emits OAuthPageDesignTokensCSS with the eight OAuth-safe tokens in emitGoDesignTokens', () => {
+    const go = emitGoDesignTokens(readContract('design-tokens'))
+    expect(go).toContain('const OAuthPageDesignTokensCSS = `:root {')
+    expect(go).toContain('--radius-small: 0.125rem;')
+    expect(go).toContain('--radius-medium: 0.25rem;')
+    expect(go).toContain('--radius-large: 0.5rem;')
+    expect(go).toContain('--font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;')
+    expect(go).toContain('--font-mono: "Hack NF", "Hack", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;')
+    expect(go).toContain('--primary-hover: color-mix(in oklab, var(--primary), var(--foreground) 15%);')
+    expect(go).toContain('--danger-text: color-mix(in oklab, var(--danger), var(--foreground) 35%);')
+    expect(go).toContain('--focus-halo: 0 0 0 2px rgb(from var(--ring) r g b / 0.25);')
+    expect(go).not.toContain('--warning-text')
+    expect(go).not.toContain('--success-text')
   })
 
   it('rejects a proto enum value in neither scopes nor nonGrantable', () => {

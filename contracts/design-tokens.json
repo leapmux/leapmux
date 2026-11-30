@@ -1,0 +1,60 @@
+{
+  "_readme": "Single source of truth for palette-independent visual tokens shared by the SolidJS frontend, the server-rendered OAuth pages, NOTICE.html, and the Hugo documentation site. Keeping structural tokens here rather than in contracts/theme-default.json lets all eleven frontend UI themes inherit one radius ladder, hover formula, elevation scale, code wash, scrollbar geometry, and focus grammar without duplicating non-color data across thirty-one palette variants.",
+  "radii": {
+    "small": "0.125rem",
+    "medium": "0.25rem",
+    "large": "0.5rem",
+    "showcase": "0.75rem",
+    "full": "9999px"
+  },
+  "typography": {
+    "sansStack": "ui-sans-serif, system-ui, -apple-system, \"Segoe UI\", sans-serif",
+    "monoFallbackStack": "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace",
+    "tracking": {
+      "heading": "-0.015em",
+      "overline": "0.06em"
+    }
+  },
+  "derivedColors": {
+    "primaryHoverForegroundMixPercent": 15,
+    "warningTextForegroundMixPercent": 45,
+    "successTextForegroundMixPercent": 35,
+    "dangerTextForegroundMixPercent": 35
+  },
+  "code": {
+    "blockTintPercent": 6,
+    "cardTintPercent": 15,
+    "borderTintPercent": 18
+  },
+  "scrollbar": {
+    "widthPx": 8,
+    "thumbInsetPx": 2,
+    "thumbAlpha": 0.35,
+    "thumbHoverAlpha": 0.55
+  },
+  "focus": {
+    "inputHaloWidthPx": 2,
+    "inputHaloAlpha": 0.25
+  },
+  "motion": {
+    "fastMs": 120,
+    "overlayMs": 150,
+    "drawerMs": 200,
+    "showcaseMs": 320,
+    "longPressMs": 500,
+    "easingFast": "cubic-bezier(0.4, 0, 0.2, 1)",
+    "easingPanel": "cubic-bezier(0.32, 0.72, 0, 1)"
+  },
+  "shadows": {
+    "light": {
+      "small": "0 1px 2px rgb(from var(--shadow-color) r g b / 0.08)",
+      "medium": "0 4px 12px -2px rgb(from var(--shadow-color) r g b / 0.10), 0 1px 3px rgb(from var(--shadow-color) r g b / 0.06)",
+      "large": "0 16px 36px -8px rgb(from var(--shadow-color) r g b / 0.16), 0 4px 10px -2px rgb(from var(--shadow-color) r g b / 0.08)"
+    },
+    "dark": {
+      "small": "0 1px 2px rgb(0 0 0 / 0.30)",
+      "medium": "0 6px 16px -2px rgb(0 0 0 / 0.45), 0 1px 3px rgb(0 0 0 / 0.30)",
+      "large": "0 20px 44px -8px rgb(0 0 0 / 0.60), 0 4px 12px -2px rgb(0 0 0 / 0.40)"
+    }
+  }
+}

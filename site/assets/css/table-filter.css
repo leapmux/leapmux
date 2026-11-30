@@ -17,53 +17,46 @@
   flex: 1 1 14rem;
   min-width: 0;
   padding: 0.4375rem 0.75rem;
-  border: 1px solid var(--hx-color-gray-300);
-  border-radius: var(--hx-radius-sm);
-  background: var(--hx-color-white);
-  color: var(--hx-color-gray-900);
+  border: 1px solid var(--lm-theme-input);
+  border-radius: var(--lm-radius-medium);
+  background: var(--lm-theme-background);
+  color: var(--lm-theme-foreground);
   font-size: 0.875rem;
   line-height: 1.4;
-  transition: border-color 120ms ease;
+  transition:
+    border-color var(--lm-duration-fast) var(--lm-ease-fast),
+    box-shadow var(--lm-duration-fast) var(--lm-ease-fast);
 }
 
 .lm-table-filter-input::placeholder {
-  color: var(--hx-color-gray-500);
+  color: var(--lm-theme-muted-foreground);
 }
 
-.dark .lm-table-filter-input {
-  border-color: var(--hx-color-gray-700);
-  background: var(--hx-color-gray-900);
-  color: var(--hx-color-gray-100);
-}
-
-.dark .lm-table-filter-input::placeholder {
-  color: var(--hx-color-gray-400);
-}
-
-/* After the dark rule of the input above, which has the same specificity. */
 .lm-table-filter-input:focus {
-  outline: 2px solid transparent;
-  outline-offset: 2px;
-  border-color: var(--lm-theme-primary);
-  box-shadow: 0 0 0 2px color-mix(in srgb, var(--lm-theme-primary) 20%, transparent);
+  border-color: var(--lm-theme-ring);
+  box-shadow: 0 0 0 2px rgb(from var(--lm-theme-ring) r g b / 0.25);
+  outline: none;
 }
 
 .lm-table-filter-clear {
   appearance: none;
   padding: 0.4375rem 0.75rem;
-  border: 1px solid var(--hx-color-gray-300);
-  border-radius: var(--hx-radius-sm);
+  border: 1px solid var(--lm-theme-border);
+  border-radius: var(--lm-radius-medium);
   background: transparent;
-  color: var(--hx-color-gray-700);
+  color: var(--lm-theme-foreground);
   font-size: 0.8125rem;
   font-weight: 600;
   line-height: 1.3;
   cursor: pointer;
-  transition: border-color 120ms ease, color 120ms ease, background-color 120ms ease;
+  transition:
+    border-color var(--lm-duration-fast) var(--lm-ease-fast),
+    color var(--lm-duration-fast) var(--lm-ease-fast),
+    background-color var(--lm-duration-fast) var(--lm-ease-fast);
 }
 
 .lm-table-filter-clear:focus-visible {
-  outline: 2px solid var(--lm-theme-primary);
+  outline: 2px solid var(--lm-theme-ring);
   outline-offset: 2px;
 }
 
@@ -71,26 +64,17 @@
   display: none;
 }
 
-.dark .lm-table-filter-clear {
-  border-color: var(--hx-color-gray-700);
-  color: var(--hx-color-gray-300);
-}
-
-/* After the dark rule above, which has the same specificity. */
 .lm-table-filter-clear:hover {
-  border-color: var(--lm-theme-primary);
-  color: var(--lm-theme-primary);
+  background: var(--lm-theme-accent);
+  border-color: var(--lm-theme-border);
+  color: var(--lm-theme-foreground);
 }
 
 .lm-table-filter-count {
   margin-left: auto;
   font-size: 0.8125rem;
-  color: var(--hx-color-gray-600);
+  color: var(--lm-theme-muted-foreground);
   white-space: nowrap;
-}
-
-.dark .lm-table-filter-count {
-  color: var(--hx-color-gray-400);
 }
 
 .lm-table-filter-pills {
@@ -103,32 +87,29 @@
 .lm-table-filter-pill {
   appearance: none;
   padding: 0.25rem 0.75rem;
-  border: 1px solid var(--hx-color-gray-300);
-  border-radius: 999px;
-  background: var(--hx-color-gray-50);
-  color: var(--hx-color-gray-700);
+  border: 1px solid var(--lm-theme-border);
+  border-radius: var(--lm-radius-full);
+  background: var(--lm-theme-card);
+  color: var(--lm-theme-secondary-foreground);
   font-size: 0.8125rem;
   font-weight: 500;
   line-height: 1.35;
   cursor: pointer;
-  transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+  transition:
+    background-color var(--lm-duration-fast) var(--lm-ease-fast),
+    border-color var(--lm-duration-fast) var(--lm-ease-fast),
+    color var(--lm-duration-fast) var(--lm-ease-fast);
 }
 
 .lm-table-filter-pill:focus-visible {
-  outline: 2px solid var(--lm-theme-primary);
+  outline: 2px solid var(--lm-theme-ring);
   outline-offset: 2px;
 }
 
-.dark .lm-table-filter-pill {
-  border-color: var(--hx-color-gray-700);
-  background: var(--hx-color-gray-900);
-  color: var(--hx-color-gray-300);
-}
-
-/* The two rules below follow the dark rule above, which has the same specificity. */
 .lm-table-filter-pill:hover {
-  border-color: var(--lm-theme-primary);
-  color: var(--lm-theme-primary);
+  background: var(--lm-theme-accent);
+  border-color: var(--lm-theme-border);
+  color: var(--lm-theme-foreground);
 }
 
 .lm-table-filter-pill[aria-pressed="true"] {
@@ -140,22 +121,16 @@
 .lm-table-filter-empty {
   padding: 1rem 1.25rem;
   margin-top: 0.75rem;
-  border: 1px dashed var(--hx-color-gray-300);
-  border-radius: var(--hx-radius-md);
-  background: var(--hx-color-gray-50);
-  color: var(--hx-color-gray-600);
+  border: 1px dashed var(--lm-theme-border);
+  border-radius: var(--lm-radius-medium);
+  background: var(--lm-theme-card);
+  color: var(--lm-theme-muted-foreground);
   font-size: 0.875rem;
   text-align: center;
 }
 
 .lm-table-filter-empty[hidden] {
   display: none;
-}
-
-.dark .lm-table-filter-empty {
-  border-color: var(--hx-color-gray-700);
-  background: var(--hx-color-gray-900);
-  color: var(--hx-color-gray-400);
 }
 
 /* Keep shortcut key chords intact in keyboard-shortcut reference tables. */

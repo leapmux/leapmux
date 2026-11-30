@@ -33,6 +33,7 @@ on:
       - "scripts/icon-corners.mjs"
       - "skills/**"
       - "frontend/tests/e2e/feature-matrix/**"
+      - "contracts/design-tokens.json"
       - "contracts/providers.json"
       - "contracts/theme-default.json"
       - "scripts/generate-config-reference.mjs"

@@ -9,16 +9,10 @@
 
 .lm-cli-cast-frame {
   overflow: hidden;
-  border: 1px solid var(--hx-color-gray-300);
-  border-radius: var(--hx-radius-lg);
-  background: var(--hx-color-white);
-  box-shadow: 0 12px 32px color-mix(in srgb, var(--lm-theme-light-foreground) 8%, transparent), 0 2px 6px color-mix(in srgb, var(--lm-theme-light-foreground) 4%, transparent);
-}
-
-.dark .lm-cli-cast-frame {
-  border-color: var(--hx-color-gray-700);
-  background: var(--hx-color-dark);
-  box-shadow: 0 14px 36px rgb(0 0 0 / 0.45), 0 2px 6px rgb(0 0 0 / 0.3);
+  border: 1px solid var(--lm-theme-border);
+  border-radius: var(--lm-radius-large);
+  background: var(--lm-theme-background);
+  box-shadow: var(--lm-shadow-large);
 }
 
 .lm-cli-cast-chrome {
@@ -27,18 +21,12 @@
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.55rem 0.875rem;
-  border-bottom: 1px solid var(--hx-color-gray-300);
-  background: var(--hx-color-gray-50);
-  color: var(--hx-color-gray-600);
+  border-bottom: 1px solid var(--lm-theme-border);
+  background: var(--lm-theme-card);
+  color: var(--lm-theme-muted-foreground);
   font-family: var(--hx-font-mono);
   font-size: 0.75rem;
   line-height: 1.2;
-}
-
-.dark .lm-cli-cast-chrome {
-  border-bottom-color: var(--hx-color-gray-700);
-  background: var(--hx-color-gray-800);
-  color: var(--hx-color-gray-400);
 }
 
 .lm-cli-cast-dots {
@@ -50,29 +38,21 @@
 .lm-cli-cast-dot {
   width: 0.625rem;
   height: 0.625rem;
-  border-radius: 9999px;
-  background: var(--hx-color-gray-300);
-}
-
-.dark .lm-cli-cast-dot {
-  background: var(--hx-color-gray-700);
+  border-radius: var(--lm-radius-full);
+  background: var(--lm-theme-border);
 }
 
 .lm-cli-cast-title {
   font-weight: 600;
-  color: var(--hx-color-gray-900);
+  color: var(--lm-theme-foreground);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.dark .lm-cli-cast-title {
-  color: var(--hx-color-gray-100);
-}
-
 .lm-cli-cast-badge {
   padding: 0.125rem 0.45rem;
-  border-radius: 9999px;
+  border-radius: var(--lm-radius-full);
   /* The accent surface of the app, with the text color that the app pairs with it. */
   background: var(--lm-theme-accent);
   color: var(--lm-theme-accent-foreground);
@@ -98,11 +78,6 @@
   overflow-x: auto;
   font-size: 0.8125rem;
   line-height: 1.5;
-  color: var(--hx-color-gray-900);
-  background: var(--hx-color-white);
-}
-
-.dark .lm-cli-cast-noscript {
-  color: var(--hx-color-gray-100);
-  background: var(--hx-color-dark);
+  color: var(--lm-theme-foreground);
+  background: var(--lm-theme-background);
 }

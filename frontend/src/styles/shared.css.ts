@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { declareAppLayers } from '~/styles/layers'
 import { breakpoints, composerContainer } from '~/styles/tokens'
 
@@ -57,7 +58,7 @@ export const fieldTrigger = style({
     '&:focus-visible': {
       outline: 'none',
       borderColor: 'var(--ring)',
-      boxShadow: '0 0 0 2px rgb(from var(--ring) r g b / 0.2)',
+      boxShadow: `0 0 0 ${DESIGN_TOKENS.focus.inputHaloWidthPx}px rgb(from var(--ring) r g b / ${DESIGN_TOKENS.focus.inputHaloAlpha})`,
     },
   },
 })
@@ -86,7 +87,7 @@ export const chipBase = style([
     alignItems: 'center',
     cursor: 'pointer',
     borderRadius: 'var(--radius-small)',
-    color: 'var(--faint-foreground)',
+    color: 'var(--muted-foreground)',
     selectors: {
       '&:hover': { color: 'var(--foreground)', backgroundColor: 'var(--card)' },
     },
@@ -94,17 +95,17 @@ export const chipBase = style([
 ])
 
 export const errorText = style({
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
   fontSize: 'var(--text-7)',
 })
 
 export const successText = style({
-  color: 'var(--success)',
+  color: 'var(--success-text)',
   fontSize: 'var(--text-7)',
 })
 
 export const warningText = style({
-  color: 'var(--warning)',
+  color: 'var(--warning-text)',
   fontSize: 'var(--text-7)',
 })
 
@@ -211,11 +212,21 @@ export const menuSubTriggerLabel = style([
   },
 ])
 
-export const menuSectionHeader = style({
+/**
+ * Shared uppercase overline typography properties spread into section headers,
+ * group titles, and metadata chips so tracking, weight, size, and color stay
+ * uniform across the app.
+ */
+export const overlineProperties = {
   fontSize: 'var(--text-8)',
   fontWeight: 'var(--font-bold)',
-  color: 'var(--muted-foreground)',
   textTransform: 'uppercase',
+  letterSpacing: DESIGN_TOKENS.typography.tracking.overline,
+  color: 'var(--muted-foreground)',
+} as const
+
+export const menuSectionHeader = style({
+  ...overlineProperties,
   padding: 'var(--space-1) var(--space-3)',
 })
 
@@ -266,7 +277,7 @@ export const heightFull = style({
 })
 
 /**
- * The full-page card surface: Oat's `card` fill, border, radius and shadow,
+ * The full-page card surface: Oat's `card` fill, border and radius,
  * plus the one width every centered full-page card uses. Composes Oat's
  * `card` as a plain class name (vanilla-extract accepts one in a style
  * list), the same mechanic as `floatingCardSurface` in

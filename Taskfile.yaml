@@ -1946,6 +1946,7 @@ tasks:
       - icons/agents/**/*
       - skills/**/*
       - frontend/tests/e2e/feature-matrix/**/*
+      - contracts/design-tokens.json
       - contracts/providers.json
       - contracts/theme-default.json
       - scripts/validate-json.mjs

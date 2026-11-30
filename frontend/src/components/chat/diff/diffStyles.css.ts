@@ -150,7 +150,7 @@ export const diffTruncationNotice = style({
 export const diffGapExpandButton = style({
   display: 'inline-flex',
   alignItems: 'center',
-  gap: 'var(--space-0-5)',
+  gap: 'calc(var(--space-1) / 2)',
   cursor: 'pointer',
   color: 'var(--muted-foreground)',
   selectors: {

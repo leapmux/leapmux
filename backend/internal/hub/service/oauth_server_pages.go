@@ -44,42 +44,44 @@ import (
 // pair and the system's light/dark preference, which is as close as a
 // server-rendered page can come.
 
-// pageCSS is every page's stylesheet: the default palette as custom
-// properties (light, then dark under the system preference) and the shared
-// component rules. One copy, inside the chrome, so no page can drift. The
-// palette half is generated from contracts/theme-default.json (the same file
-// the SPA's default theme is generated from), so the authorization screens
-// cannot fall a release behind the app.
+// pageCSS is every page's stylesheet: the default palette and shared design
+// tokens as custom properties (light, then dark under the system preference)
+// and the shared component rules. One copy, inside the chrome, so no page can
+// drift. Both halves are generated from contracts/theme-default.json and
+// contracts/design-tokens.json, so the authorization screens stay in step with
+// the app.
 const pageCSS = `
 ` + contracts.OAuthPagePaletteCSS + `
+` + contracts.OAuthPageDesignTokensCSS + `
 * { box-sizing: border-box; }
 body {
   margin: 0;
   padding: 48px 16px;
   background: var(--background);
   color: var(--foreground);
-  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 14px/1.5 var(--font-sans);
 }
 main { max-width: 520px; margin: 0 auto; }
 .card {
   background: var(--card);
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-large);
   padding: 24px;
 }
 h1 { font-size: 20px; font-weight: 600; margin: 0 0 16px; }
 p { margin: 0 0 12px; }
 ul { margin: 0 0 12px; padding-left: 24px; }
 .alert {
-  border: 1px solid var(--danger);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--danger);
   background: var(--danger-subtle);
-  color: var(--danger);
+  color: var(--danger-text);
   padding: 8px 12px;
-  border-radius: 6px;
+  border-radius: var(--radius-medium);
   margin: 0 0 12px;
 }
 .identity { display: flex; align-items: center; gap: 12px; margin: 0 0 12px; }
-.identity img, .monogram { width: 48px; height: 48px; border-radius: 8px; flex: none; }
+.identity img, .monogram { width: 48px; height: 48px; border-radius: var(--radius-large); flex: none; }
 .monogram {
   display: inline-flex;
   align-items: center;
@@ -95,26 +97,31 @@ ul { margin: 0 0 12px; padding-left: 24px; }
   align-items: center;
   justify-content: center;
   padding: 8px 16px;
-  font: 500 14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
+  font: 500 14px/1.5 var(--font-sans);
   background: var(--primary);
   color: var(--primary-foreground);
   border: 1px solid transparent;
-  border-radius: 6px;
+  border-radius: var(--radius-medium);
   cursor: pointer;
 }
-.btn:hover { background: color-mix(in srgb, var(--primary), white 25%); }
+.btn:hover { background: var(--primary-hover); }
 .btn-outline { background: transparent; color: var(--foreground); border-color: var(--border); }
 .btn-outline:hover { background: var(--accent); }
 .code-input {
   width: 100%;
-  font: 24px/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font: 24px/1.5 var(--font-mono);
   letter-spacing: 2px;
   text-align: center;
   padding: 8px;
   background: var(--background);
   color: var(--foreground);
   border: 1px solid var(--input);
-  border-radius: 6px;
+  border-radius: var(--radius-medium);
+}
+.code-input:focus {
+  border-color: var(--ring);
+  box-shadow: var(--focus-halo);
+  outline: none;
 }
 main.wide { max-width: 680px; }
 .scopes { list-style: none; margin: 0 0 12px; padding: 0; display: grid; gap: 10px; }
@@ -150,7 +157,7 @@ main.wide { max-width: 680px; }
   position: relative;
   background-color: var(--background);
   border: 1px solid var(--input);
-  border-radius: 0.125rem;
+  border-radius: var(--radius-small);
 }
 .granted > .tick { background-color: var(--primary); border-color: var(--primary); }
 .granted > .tick::after {
@@ -163,7 +170,7 @@ main.wide { max-width: 680px; }
   mask-size: 100%;
   mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='currentColor' stroke-width='4'%3E%3Cpolyline points='20 6 9 17 4 12'/%3E%3C/svg%3E");
 }
-.scope-token { flex: none; font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 13px; }
+.scope-token { flex: none; font-family: var(--font-mono); font-size: 13px; }
 .scope-sentence { flex: 1 1 0; min-width: 0; color: var(--muted-foreground); font-size: 13px; }
 .not-granted { opacity: 0.55; }
 /* The screen-reader spelling of the tick, for the mark itself is decorative. */

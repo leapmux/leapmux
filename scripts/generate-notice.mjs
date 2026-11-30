@@ -1075,6 +1075,57 @@ function buildMarkdown(goDeps, rustDeps, jsDeps, extraDeps) {
 // Generate NOTICE.html — standalone page with Oat CSS + LeapMux themes
 // ---------------------------------------------------------------------------
 
+/**
+ * Build the inline theme CSS for standalone NOTICE.html from the default theme
+ * palette and shared design tokens.
+ */
+export function noticeThemeCss(theme, designTokens) {
+  const variantFor = (polarity) => {
+    const id = theme.defaults[polarity]
+    const variant = theme.variants.find(v => v.id === id)
+    if (!variant)
+      throw new Error(`theme "${theme.id}" specifies no ${polarity} variant "${id}"`)
+    return variant.palette
+  }
+  const lightPalette = variantFor('light')
+  const darkPalette = variantFor('dark')
+  const declarations = (palette, indent) =>
+    Object.entries(palette).map(([name, value]) => `${indent}${name}: ${value};`).join('\n')
+
+  // Fonts and color-scheme are this page's own. The app resolves its fonts
+  // through `var(--ui-font-family, ...)`, and a standalone HTML file has no
+  // preference store behind that indirection; it also follows the OS via a
+  // media query rather than the app's [data-theme] attribute.
+  return `
+/* LeapMux light theme */
+:root {
+${declarations(lightPalette, '  ')}
+  --font-sans: ${designTokens.typography.sansStack};
+  --font-mono: ${designTokens.typography.monoFallbackStack};
+}
+
+/* LeapMux dark theme */
+@media (prefers-color-scheme: dark) {
+  :root {
+${declarations(darkPalette, '    ')}
+    color-scheme: dark;
+  }
+}
+
+code, pre {
+  background-color: rgb(from var(--foreground) r g b / ${designTokens.code.blockTintPercent}%);
+}
+pre code, pre pre, code pre, code code {
+  background-color: transparent;
+}
+body {
+  max-width: 900px;
+  margin: 0 auto;
+  padding: var(--space-6);
+}
+`
+}
+
 async function buildHtml(markdown) {
   // Use remark/rehype from frontend/node_modules to render markdown to HTML.
   const { unified } = await import(join(FRONTEND, 'node_modules/unified/index.js'))
@@ -1114,69 +1165,13 @@ async function buildHtml(markdown) {
   // Read Oat CSS to inline.
   const oatCss = readFileSync(join(FRONTEND, 'node_modules/@knadh/oat/oat.min.css'), 'utf-8')
 
-  // LeapMux theme overrides, taken FROM the app's palette rather than retyped.
-  // These used to be 34 hand-copied literals under a comment claiming they were
-  // "extracted from global.css.ts" -- 33 still matched and one had already
-  // drifted, which is what a second copy of a palette does over time.
-  // The modules under src/styles/themes/ are plain data with no imports outside
-  // that directory precisely so this script can read them under bun, where
-  // there is no Vite to compile a .css.ts module.
-  //
-  // The DEFAULT theme only. This page has no preference store, so it cannot
-  // know which of the app's themes a reader chose; it follows the OS through a
-  // media query, the way it did when the app had one palette.
+  // LeapMux theme overrides, taken FROM the app's palette and shared design
+  // tokens rather than retyped. Keep both generated-contract imports dynamic
+  // inside buildHtml so `task test-scripts` can import pure helpers before
+  // `task generate-contracts` runs.
   const { defaultTheme } = await import(join(FRONTEND, 'src/styles/themes/default.ts'))
-  // The default theme's default variant per polarity. This page has no
-  // preference store, so it can show one light and one dark look and no more.
-  const variantFor = (polarity) => {
-    const id = defaultTheme.defaults[polarity]
-    const variant = defaultTheme.variants.find(v => v.id === id)
-    // Named, because the failure lands HERE and the fault is in the theme
-    // module. An unguarded `.find(...).palette` failed the whole build with
-    // `Cannot read properties of undefined (reading 'palette')` pointing at a
-    // line in a notice generator, which says nothing about which theme file
-    // carries a `defaults` id that no variant of its own answers.
-    if (!variant)
-      throw new Error(`theme "${defaultTheme.id}" names no ${polarity} variant "${id}"`)
-    return variant.palette
-  }
-  const lightPalette = variantFor('light')
-  const darkPalette = variantFor('dark')
-  const declarations = (palette, indent) =>
-    Object.entries(palette).map(([name, value]) => `${indent}${name}: ${value};`).join('\n')
-
-  // Fonts and color-scheme are this page's own. The app resolves its fonts
-  // through `var(--ui-font-family, ...)`, and a standalone HTML file has no
-  // preference store behind that indirection; it also follows the OS via a
-  // media query rather than the app's [data-theme] attribute.
-  const themeCss = `
-/* LeapMux light theme */
-:root {
-${declarations(lightPalette, '  ')}
-  --font-sans: system-ui, sans-serif;
-  --font-mono: "SF Mono", Consolas, monospace;
-}
-
-/* LeapMux dark theme */
-@media (prefers-color-scheme: dark) {
-  :root {
-${declarations(darkPalette, '    ')}
-    color-scheme: dark;
-  }
-}
-
-code, pre {
-  background-color: rgb(from var(--foreground) r g b / 0.075);
-}
-pre code, pre pre, code pre, code code {
-  background-color: transparent;
-}
-body {
-  max-width: 900px;
-  margin: 0 auto;
-  padding: var(--space-6);
-}
-`
+  const { DESIGN_TOKENS } = await import(join(FRONTEND, 'src/generated/contracts/design-tokens.ts'))
+  const themeCss = noticeThemeCss(defaultTheme, DESIGN_TOKENS)
 
   return `<!DOCTYPE html>
 <html lang="en">

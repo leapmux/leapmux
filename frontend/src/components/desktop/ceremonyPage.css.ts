@@ -23,12 +23,12 @@ export const title = style({
 })
 
 export const description = style({
-  color: 'var(--color-text-secondary)',
+  color: 'var(--muted-foreground)',
   margin: 0,
 })
 
 export const error = style({
-  color: 'var(--color-danger)',
+  color: 'var(--danger-text)',
   margin: 0,
 })
 
@@ -36,7 +36,7 @@ export const error = style({
 export const unstyledLink = style({
   background: 'none',
   border: 'none',
-  color: 'var(--color-text-secondary)',
+  color: 'var(--muted-foreground)',
   cursor: 'pointer',
   textDecoration: 'underline',
 })

@@ -21,7 +21,7 @@ export const body = style({
 export const command = style({
   backgroundColor: 'var(--muted)',
   padding: 'var(--space-3)',
-  borderRadius: 'var(--radius)',
+  borderRadius: 'var(--radius-medium)',
   fontFamily: 'var(--font-mono)',
   overflowX: 'auto',
   userSelect: 'all',

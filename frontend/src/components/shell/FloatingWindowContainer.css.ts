@@ -5,9 +5,9 @@ export const floatingWindow = style({
   display: 'flex',
   flexDirection: 'column',
   border: '1px solid var(--border)',
-  borderRadius: '8px',
+  borderRadius: 'var(--radius-large)',
   backgroundColor: 'var(--background)',
-  boxShadow: '0 8px 32px rgba(0, 0, 0, 0.3), 0 2px 8px rgba(0, 0, 0, 0.2)',
+  boxShadow: 'var(--shadow-large)',
   overflow: 'hidden',
   pointerEvents: 'auto',
 })

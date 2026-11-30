@@ -29,7 +29,7 @@ export const oauthButton = style({
   'padding': 'var(--space-3) var(--space-4)',
   'borderRadius': 'var(--radius-medium)',
   'border': '1px solid var(--border)',
-  'backgroundColor': 'var(--surface)',
+  'backgroundColor': 'var(--card)',
   'color': 'var(--foreground)',
   'textDecoration': 'none',
   'fontSize': 'var(--text-7)',
@@ -37,7 +37,7 @@ export const oauthButton = style({
   'cursor': 'pointer',
   'transition': 'background-color 0.15s',
   ':hover': {
-    backgroundColor: 'var(--surface-hover)',
+    backgroundColor: 'var(--accent)',
   },
 })
 
@@ -58,7 +58,7 @@ export const divider = style({
   'alignItems': 'center',
   'gap': 'var(--space-3)',
   'margin': 'var(--space-4) 0',
-  'color': 'var(--muted)',
+  'color': 'var(--muted-foreground)',
   'fontSize': 'var(--text-8)',
   '::before': {
     content: '""',

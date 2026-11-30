@@ -45,11 +45,11 @@ export const modeCards = style({
 
 export const modeCard = style({
   'background': 'var(--card)',
-  'border': '2px solid var(--border)',
-  'borderRadius': '0.75rem',
+  'border': '1px solid var(--border)',
+  'borderRadius': 'var(--radius-large)',
   'padding': '1.5rem',
   'cursor': 'pointer',
-  'transition': 'border-color 0.15s, box-shadow 0.15s',
+  'transition': 'border-color var(--transition-fast), background-color var(--transition-fast), box-shadow var(--transition-fast)',
   'display': 'flex',
   'flexDirection': 'column',
   'gap': '0.75rem',
@@ -63,8 +63,12 @@ export const modeCard = style({
 })
 
 export const modeCardSelected = style({
-  borderColor: 'var(--primary)',
-  boxShadow: '0 0 0 1px var(--primary)',
+  'borderColor': 'var(--primary)',
+  'backgroundColor': 'var(--accent)',
+  'boxShadow': '0 0 0 1px var(--primary)',
+  ':hover': {
+    borderColor: 'var(--primary)',
+  },
 })
 
 export const modeHeader = style({
@@ -75,8 +79,9 @@ export const modeHeader = style({
 })
 
 export const modeIcon = style({
-  fontSize: '1.25rem',
-  lineHeight: 0,
+  display: 'inline-flex',
+  alignItems: 'center',
+  color: 'var(--muted-foreground)',
   flexShrink: 0,
 })
 
@@ -120,19 +125,10 @@ export const label = style({
 })
 
 export const input = style({
-  'width': '100%',
-  'padding': '0.6rem 0.75rem',
-  'border': '1px solid var(--input)',
-  'borderRadius': '0.5rem',
-  'background': 'var(--background)',
-  'color': 'var(--foreground)',
-  'fontSize': '0.9rem',
-  'outline': 'none',
-  'transition': 'border-color 0.15s',
-  ':focus-visible': {
-    borderColor: 'var(--ring)',
-    boxShadow: '0 0 0 2px rgba(13, 148, 136, 0.2)',
-  },
+  width: '100%',
+  marginTop: 0,
+  padding: '0.6rem 0.75rem',
+  fontSize: '0.9rem',
 })
 
 export const connectSection = style({
@@ -147,31 +143,15 @@ export const connectSection = style({
 export const connectBtn = style({
   width: '100%',
   padding: '0.7rem 1.5rem',
-  border: 'none',
-  borderRadius: '0.5rem',
-  background: 'var(--primary)',
-  color: 'var(--primary-foreground)',
   fontSize: '0.95rem',
-  fontWeight: 'var(--font-normal)',
-  cursor: 'pointer',
-  transition: 'opacity var(--transition)',
   display: 'inline-flex',
   alignItems: 'center',
   justifyContent: 'center',
   gap: 'var(--space-2)',
-  selectors: {
-    '&:hover:not(:disabled)': {
-      opacity: 0.9,
-    },
-    '&:disabled': {
-      opacity: 0.5,
-      cursor: 'not-allowed',
-    },
-  },
 })
 
 export const errorText = style({
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
   fontSize: '0.85rem',
   textAlign: 'center',
   wordBreak: 'break-word',
@@ -179,8 +159,8 @@ export const errorText = style({
 
 export const fdaCard = style({
   background: 'var(--card)',
-  border: '2px solid var(--border)',
-  borderRadius: '0.75rem',
+  border: '1px solid var(--border)',
+  borderRadius: 'var(--radius-large)',
   padding: '1.25rem',
   display: 'flex',
   flexDirection: 'column',
@@ -194,8 +174,10 @@ export const fdaHeader = style({
 })
 
 export const fdaIcon = style({
-  fontSize: '1.1rem',
-  lineHeight: 1,
+  display: 'inline-flex',
+  alignItems: 'center',
+  color: 'var(--muted-foreground)',
+  flexShrink: 0,
 })
 
 export const fdaTitle = style({
@@ -217,20 +199,10 @@ export const fdaText = style({
 })
 
 export const fdaButton = style({
-  'flexShrink': 0,
-  'padding': '0.5rem 1rem',
-  'border': '1px solid var(--border)',
-  'borderRadius': '0.5rem',
-  'background': 'var(--secondary)',
-  'color': 'var(--secondary-foreground)',
-  'fontSize': '0.85rem',
-  'fontWeight': 'var(--font-normal)',
-  'cursor': 'pointer',
-  'transition': 'opacity var(--transition)',
-  'whiteSpace': 'nowrap',
-  ':hover': {
-    opacity: 0.85,
-  },
+  flexShrink: 0,
+  padding: '0.5rem 1rem',
+  fontSize: '0.85rem',
+  whiteSpace: 'nowrap',
 })
 
 export const versionText = style({

@@ -38,11 +38,7 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
   margin: 0.875rem 0 0;
   font-size: 0.9375rem;
   line-height: 1.5;
-  color: var(--hx-color-gray-600);
-}
-
-.dark .lm-download-hint {
-  color: var(--hx-color-gray-400);
+  color: var(--lm-theme-muted-foreground);
 }
 
 .lm-download-hint a {
@@ -78,23 +74,14 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
   margin: 0.875rem 0 0;
   font-size: 1.0625rem;
   line-height: 1.65;
-  color: var(--hx-color-gray-600);
-}
-
-.dark .lm-download-intro,
-.dark .lm-download-body {
-  color: var(--hx-color-gray-400);
+  color: var(--lm-theme-muted-foreground);
 }
 
 .lm-download-release {
   margin: 1.25rem 0 1.5rem;
   font-size: 0.9375rem;
   line-height: 1.6;
-  color: var(--hx-color-gray-700);
-}
-
-.dark .lm-download-release {
-  color: var(--hx-color-gray-300);
+  color: var(--lm-theme-secondary-foreground);
 }
 
 .lm-download-release a,
@@ -109,11 +96,12 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
   display: inline-block;
   margin-right: 0.5rem;
   padding: 0.0625rem 0.625rem;
-  border-radius: 999px;
-  background: var(--lm-theme-primary);
-  color: var(--lm-theme-primary-foreground);
+  border: 1px solid var(--lm-theme-border);
+  border-radius: var(--lm-radius-full);
+  background: var(--lm-theme-accent);
+  color: var(--lm-theme-accent-foreground);
   font-size: 0.8125rem;
-  font-weight: 700;
+  font-weight: 600;
 }
 
 .lm-download-section {
@@ -153,7 +141,7 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
   min-width: 0;
   padding: 1.5rem;
   border: 1px solid var(--lm-theme-border);
-  border-radius: 0.75rem;
+  border-radius: var(--lm-radius-large);
   background: var(--lm-theme-card);
 }
 
@@ -173,7 +161,7 @@ html[data-lm-platform="linux"] .lm-download-option[data-platform="linux"] {
   display: none;
   padding: 0.0625rem 0.5rem;
   border: 1px solid var(--lm-theme-primary);
-  border-radius: 999px;
+  border-radius: var(--lm-radius-full);
   font-size: 0.6875rem;
   font-weight: 700;
   color: var(--lm-theme-primary);
@@ -207,26 +195,30 @@ html[data-lm-platform="linux"] [data-platform="linux"] .lm-platform-detected {
   justify-content: space-between;
   gap: 1rem;
   padding: 0.625rem 0.875rem;
-  border: 1px solid var(--lm-theme-input);
-  border-radius: var(--hx-radius-md);
+  border: 1px solid var(--lm-theme-border);
+  border-radius: var(--lm-radius-medium);
   background: var(--lm-theme-background);
   font-size: 0.9375rem;
   font-weight: 600;
   color: var(--lm-theme-foreground);
   text-decoration: none;
-  transition: border-color 120ms ease, color 120ms ease;
+  transition:
+    background-color var(--lm-duration-fast) var(--lm-ease-fast),
+    border-color var(--lm-duration-fast) var(--lm-ease-fast),
+    color var(--lm-duration-fast) var(--lm-ease-fast);
 }
 
 .lm-file-link:hover {
-  border-color: var(--lm-theme-primary);
-  color: var(--lm-theme-primary);
+  background: var(--lm-theme-accent);
+  border-color: var(--lm-theme-border);
+  color: var(--lm-theme-foreground);
 }
 
 .lm-file-size {
   flex-shrink: 0;
   font-size: 0.8125rem;
   font-weight: 500;
-  color: var(--hx-color-gray-500);
+  color: var(--lm-theme-muted-foreground);
 }
 
 .lm-platform-card .copy-prompt {
@@ -246,18 +238,14 @@ html[data-lm-platform="linux"] [data-platform="linux"] .lm-platform-detected {
   margin: 1rem 0 0;
   font-size: 0.875rem;
   line-height: 1.6;
-  color: var(--hx-color-gray-600);
-}
-
-.dark .lm-platform-note {
-  color: var(--hx-color-gray-400);
+  color: var(--lm-theme-muted-foreground);
 }
 
 .lm-download-page :not(pre) > code {
   font-family: var(--hx-font-mono);
   font-size: 0.875em;
   padding: 0.1em 0.35em;
-  border-radius: var(--hx-radius-sm);
+  border-radius: var(--lm-radius-small);
   background: var(--lm-code-wash);
 }
 
@@ -265,7 +253,7 @@ html[data-lm-platform="linux"] [data-platform="linux"] .lm-platform-detected {
   margin-top: 1.25rem;
   overflow-x: auto;
   border: 1px solid var(--lm-theme-border);
-  border-radius: 0.75rem;
+  border-radius: var(--lm-radius-large);
 }
 
 .lm-checksum-table {

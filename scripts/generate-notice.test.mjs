@@ -6,9 +6,9 @@
 // expression needs, which crate directory a term's text comes from, and whether
 // the text found there is actually that license.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { join, resolve } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'bun:test'
 
 import {
@@ -20,6 +20,7 @@ import {
   headingText,
   listOverrideNames,
   normalizeLicenseText,
+  noticeThemeCss,
   resolveJsLicenseSource,
   RUST_SPDX_LICENSE_SOURCES,
   staleSpdxTextErrors,
@@ -574,5 +575,43 @@ describe('resolveJsLicenseSource', () => {
       error: 'JS: @scope/pkg@2.1.0 — license field changed from "MIT" to "unknown"; review and update the override in scripts/license-overrides/js/@scope/pkg/',
       override: 'needed',
     })
+  })
+})
+
+describe('noticeThemeCss', () => {
+  const designTokens = JSON.parse(
+    readFileSync(resolve(import.meta.dirname, '../contracts/design-tokens.json'), 'utf-8'),
+  )
+  const fixtureTheme = {
+    id: 'fixture',
+    defaults: { light: 'fixture-light', dark: 'fixture-dark' },
+    variants: [
+      {
+        id: 'fixture-light',
+        palette: { '--background': 'rgb(255 254 252)', '--primary': 'rgb(15 118 110)' },
+      },
+      {
+        id: 'fixture-dark',
+        palette: { '--background': 'rgb(26 25 23)', '--primary': 'rgb(20 184 166)' },
+      },
+    ],
+  }
+
+  it('embeds typography stacks and code block wash from design-tokens.json', () => {
+    const css = noticeThemeCss(fixtureTheme, designTokens)
+    expect(css).toContain(`--font-sans: ${designTokens.typography.sansStack};`)
+    expect(css).toContain(`--font-mono: ${designTokens.typography.monoFallbackStack};`)
+    expect(css).toContain(`background-color: rgb(from var(--foreground) r g b / ${designTokens.code.blockTintPercent}%);`)
+    expect(css).toContain('--primary: rgb(15 118 110);')
+    expect(css).toContain('--primary: rgb(20 184 166);')
+  })
+
+  it('throws when a default polarity variant is missing from the theme', () => {
+    const broken = {
+      id: 'broken',
+      defaults: { light: 'missing-light', dark: 'fixture-dark' },
+      variants: fixtureTheme.variants,
+    }
+    expect(() => noticeThemeCss(broken, designTokens)).toThrow('missing-light')
   })
 })

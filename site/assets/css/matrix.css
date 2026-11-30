@@ -30,9 +30,9 @@
   left: 50%;
   transform: translateX(-50%);
   padding: 0.25rem 0.5rem;
-  border-radius: 0.25rem;
-  background: var(--hx-color-gray-900);
-  color: white;
+  border-radius: var(--lm-radius-small);
+  background: var(--lm-theme-foreground);
+  color: var(--lm-theme-background);
   font-size: 0.75rem;
   line-height: 1.25;
   white-space: nowrap;
@@ -51,11 +51,6 @@ td:last-child .provider-hover-label {
   left: auto;
   right: 0;
   transform: none;
-}
-
-.dark .provider-hover-label {
-  background: var(--hx-color-gray-100);
-  color: var(--hx-color-gray-900);
 }
 
 /* Keep each provider logo beside its note link in the table header. */
@@ -97,11 +92,7 @@ td:last-child .provider-hover-label {
   overflow: visible;
   border-collapse: separate;
   border-spacing: 0;
-  border: 1px solid var(--hx-color-gray-300);
-}
-
-.dark .feature-matrix table {
-  border-color: var(--hx-color-gray-700);
+  border: 1px solid var(--lm-theme-border);
 }
 
 .feature-matrix table th:first-child {
@@ -142,13 +133,8 @@ td:last-child .provider-hover-label {
  */
 .feature-matrix table tbody tr.feature-group-header th,
 .feature-matrix table tbody tr.feature-group-header td {
-  background: var(--hx-color-gray-100);
+  background: var(--lm-theme-faint);
   font-weight: 600;
-}
-
-.dark .feature-matrix table tbody tr.feature-group-header th,
-.dark .feature-matrix table tbody tr.feature-group-header td {
-  background: var(--hx-color-gray-800);
 }
 
 .feature-group-logo {

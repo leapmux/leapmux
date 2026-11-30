@@ -15,6 +15,13 @@
 
 import type { ThemeVariant } from '~/styles/themes'
 import { globalFontFace, globalStyle } from '@vanilla-extract/css'
+import {
+  DANGER_TEXT_EXPR,
+  DESIGN_TOKENS,
+  PRIMARY_HOVER_EXPR,
+  SUCCESS_TEXT_EXPR,
+  WARNING_TEXT_EXPR,
+} from '~/generated/contracts/design-tokens'
 import { DEFAULT_MONO_FONT_FAMILY } from '~/lib/fontStack'
 import { blendedCodeTint, blendedTint, CODE_BLOCK_TINT_PERCENT, CODE_CARD_TINT_PERCENT, opaqueCodeTint } from '~/styles/codePalette'
 import { DIFF_TINT } from '~/styles/diffTint'
@@ -223,6 +230,27 @@ globalStyle('input, textarea, select', {
 // reordering of this module and no rule added in another `.css.ts` can revive.
 // It still beats Oat's own `:root`, which sits inside `@layer theme`: an
 // unlayered declaration wins over a layered one whatever the specificity.
+const DERIVED_COLOR_VARS = {
+  '--primary-hover': PRIMARY_HOVER_EXPR,
+  '--warning-text': WARNING_TEXT_EXPR,
+  '--success-text': SUCCESS_TEXT_EXPR,
+  '--danger-text': DANGER_TEXT_EXPR,
+} as const
+
+const LIGHT_ELEVATION_VARS = {
+  '--shadow-color': 'var(--foreground)',
+  '--shadow-small': DESIGN_TOKENS.shadows.light.small,
+  '--shadow-medium': DESIGN_TOKENS.shadows.light.medium,
+  '--shadow-large': DESIGN_TOKENS.shadows.light.large,
+} as const
+
+const DARK_ELEVATION_VARS = {
+  '--shadow-color': 'rgb(0 0 0)',
+  '--shadow-small': DESIGN_TOKENS.shadows.dark.small,
+  '--shadow-medium': DESIGN_TOKENS.shadows.dark.medium,
+  '--shadow-large': DESIGN_TOKENS.shadows.dark.large,
+} as const
+
 globalStyle('html', {
   // Narrowed from Oat's `light dark`, and for the same reason the palette is
   // stated here: until the effect writes `data-theme`, the app IS light, and
@@ -234,8 +262,23 @@ globalStyle('html', {
     // Typography — wire user-configurable fonts into Oat's variables. Not in
     // the theme modules: NOTICE.html has no preference store to read from, so
     // it declares its own literals instead of these indirections.
-    '--font-sans': `var(--ui-font-family, system-ui, sans-serif)`,
+    '--font-sans': `var(--ui-font-family, ${DESIGN_TOKENS.typography.sansStack})`,
     '--font-mono': `var(--mono-font-family, ${DEFAULT_MONO_FONT_FAMILY})`,
+
+    // Shared architectural radius ladder from contracts/design-tokens.json.
+    '--radius-small': DESIGN_TOKENS.radii.small,
+    '--radius-medium': DESIGN_TOKENS.radii.medium,
+    '--radius-large': DESIGN_TOKENS.radii.large,
+    '--radius-full': DESIGN_TOKENS.radii.full,
+
+    // Derived OKLab hover and semantic-text formulas.
+    ...DERIVED_COLOR_VARS,
+
+    // Warm light-mode elevation (dark variants switch to pure black below).
+    ...LIGHT_ELEVATION_VARS,
+
+    // Crisp fast transition curve shared with the documentation site.
+    '--transition-fast': `${DESIGN_TOKENS.motion.fastMs}ms ${DESIGN_TOKENS.motion.easingFast}`,
   },
 })
 
@@ -286,13 +329,27 @@ globalStyle('html', {
 for (const variant of LIGHT_VARIANTS) {
   globalStyle(
     lightVariantSelector(variant),
-    { colorScheme: 'light', vars: variant.palette },
+    {
+      colorScheme: 'light',
+      vars: {
+        ...variant.palette,
+        ...DERIVED_COLOR_VARS,
+        ...LIGHT_ELEVATION_VARS,
+      },
+    },
   )
 }
 for (const variant of DARK_VARIANTS) {
   globalStyle(
     darkVariantSelector(variant),
-    { colorScheme: 'dark', vars: variant.palette },
+    {
+      colorScheme: 'dark',
+      vars: {
+        ...variant.palette,
+        ...DERIVED_COLOR_VARS,
+        ...DARK_ELEVATION_VARS,
+      },
+    },
   )
 }
 
@@ -586,6 +643,226 @@ globalStyle('[aria-busy="true"]::before', {
   '@layer': {
     [oatOverride]: {
       content: 'none',
+    },
+  },
+})
+
+// Unified flat buttons (Warm Precision): remove Oat's 3-sided bevel and
+// `:active` translate shift, replace Oat's light-washing hover with the shared
+// OKLab --primary-hover formula, and keep ::file-selector-button on Oat's own
+// neutral rule.
+const SOLID_BUTTON_SELECTOR
+  = ':is(button, [type="submit"], [type="reset"], [type="button"], a.button):not(.outline, .ghost)'
+const OUTLINE_OR_GHOST_BUTTON_SELECTOR
+  = ':is(button, [type="submit"], [type="reset"], [type="button"], a.button):is(.outline, .ghost)'
+const BUTTON_BASE_SELECTOR
+  = ':is(button, [type="submit"], [type="reset"], [type="button"], a.button)'
+
+globalStyle(SOLID_BUTTON_SELECTOR, {
+  '@layer': {
+    [oatOverride]: {
+      borderColor: 'var(--primary)',
+      vars: {
+        '--_hov': 'var(--primary-hover)',
+      },
+    },
+  },
+})
+
+globalStyle(`${SOLID_BUTTON_SELECTOR}:active:not(:disabled)`, {
+  '@layer': {
+    [oatOverride]: {
+      transform: 'none',
+    },
+  },
+})
+
+globalStyle(`${SOLID_BUTTON_SELECTOR}[data-variant="secondary"]`, {
+  '@layer': {
+    [oatOverride]: {
+      borderColor: 'var(--border)',
+    },
+  },
+})
+
+globalStyle(`${SOLID_BUTTON_SELECTOR}[data-variant="danger"]`, {
+  '@layer': {
+    [oatOverride]: {
+      borderColor: 'var(--danger)',
+      vars: {
+        '--_hov': `color-mix(in oklab, var(--danger), var(--foreground) ${DESIGN_TOKENS.derivedColors.primaryHoverForegroundMixPercent}%)`,
+      },
+    },
+  },
+})
+
+globalStyle(OUTLINE_OR_GHOST_BUTTON_SELECTOR, {
+  '@layer': {
+    [oatOverride]: {
+      color: 'var(--foreground)',
+      vars: {
+        '--_hov': 'var(--accent)',
+      },
+    },
+  },
+})
+
+globalStyle(`${OUTLINE_OR_GHOST_BUTTON_SELECTOR}:active:not(:disabled)`, {
+  '@layer': {
+    [oatOverride]: {
+      transform: 'none',
+    },
+  },
+})
+
+globalStyle(`${BUTTON_BASE_SELECTOR}.outline`, {
+  '@layer': {
+    [oatOverride]: {
+      borderColor: 'var(--border)',
+    },
+  },
+})
+
+globalStyle(`${BUTTON_BASE_SELECTOR}.ghost`, {
+  '@layer': {
+    [oatOverride]: {
+      borderColor: 'transparent',
+    },
+  },
+})
+
+globalStyle(`${OUTLINE_OR_GHOST_BUTTON_SELECTOR}[data-variant="danger"]`, {
+  '@layer': {
+    [oatOverride]: {
+      color: 'var(--danger-text)',
+      vars: {
+        '--_hov': 'var(--lm-danger-subtle)',
+      },
+    },
+  },
+})
+
+globalStyle(`${BUTTON_BASE_SELECTOR}.outline[data-variant="danger"]`, {
+  '@layer': {
+    [oatOverride]: {
+      borderColor: 'var(--danger)',
+    },
+  },
+})
+
+globalStyle(`${OUTLINE_OR_GHOST_BUTTON_SELECTOR}[data-variant="secondary"]`, {
+  '@layer': {
+    [oatOverride]: {
+      color: 'var(--secondary-foreground)',
+      vars: {
+        '--_hov': 'var(--accent)',
+      },
+    },
+  },
+})
+
+globalStyle(`${BUTTON_BASE_SELECTOR}.outline[data-variant="secondary"]`, {
+  '@layer': {
+    [oatOverride]: {
+      borderColor: 'var(--border)',
+    },
+  },
+})
+
+// In-flow cards sit flat on the page with a crisp 1px border; floating
+// `<DropdownMenu as="card">` popovers keep Oat's `--shadow-medium`.
+globalStyle('.card:not([popover])', {
+  '@layer': {
+    [oatOverride]: {
+      boxShadow: 'none',
+    },
+  },
+})
+
+// Tight 2px input focus halo matching the OAuth pages and documentation site.
+const TEXT_INPUT_SELECTOR
+  = ':where(input:not([type=checkbox], [type=radio], [type=range], [type=file], [type=color], [type=submit], [type=reset], [type=button]), textarea, select)'
+
+globalStyle(`${TEXT_INPUT_SELECTOR}:focus`, {
+  '@layer': {
+    [oatOverride]: {
+      boxShadow: `0 0 0 ${DESIGN_TOKENS.focus.inputHaloWidthPx}px rgb(from var(--ring) r g b / ${DESIGN_TOKENS.focus.inputHaloAlpha})`,
+    },
+  },
+})
+
+globalStyle(`${TEXT_INPUT_SELECTOR}:is([aria-invalid="true"], :user-invalid):focus`, {
+  '@layer': {
+    [oatOverride]: {
+      boxShadow: `0 0 0 ${DESIGN_TOKENS.focus.inputHaloWidthPx}px rgb(from var(--danger) r g b / ${DESIGN_TOKENS.focus.inputHaloAlpha})`,
+    },
+  },
+})
+
+// Unified alerts: 1px neutral border + 3px semantic start bar, semantic subtle
+// background fill, and WCAG-AA derived semantic text color (including links).
+globalStyle('[role="alert"]', {
+  '@layer': {
+    [oatOverride]: {
+      border: '1px solid var(--border)',
+      borderInlineStartWidth: '3px',
+      borderInlineStartColor: 'var(--border)',
+    },
+  },
+})
+
+globalStyle('[role="alert"][data-variant]', {
+  '@layer': {
+    [oatOverride]: {
+      borderWidth: '1px',
+      borderInlineStartWidth: '3px',
+    },
+  },
+})
+
+globalStyle('[role="alert"]:is([data-variant="danger"], [data-variant="error"])', {
+  '@layer': {
+    [oatOverride]: {
+      borderInlineStartColor: 'var(--_variant-color)',
+      backgroundColor: 'var(--lm-danger-subtle)',
+      color: 'var(--danger-text)',
+    },
+  },
+})
+
+globalStyle('[role="alert"][data-variant="success"]', {
+  '@layer': {
+    [oatOverride]: {
+      borderInlineStartColor: 'var(--_variant-color)',
+      backgroundColor: 'var(--lm-success-subtle)',
+      color: 'var(--success-text)',
+    },
+  },
+})
+
+globalStyle('[role="alert"][data-variant="warning"]', {
+  '@layer': {
+    [oatOverride]: {
+      borderInlineStartColor: 'var(--_variant-color)',
+      backgroundColor: 'var(--lm-warning-subtle)',
+      color: 'var(--warning-text)',
+    },
+  },
+})
+
+globalStyle('[role="alert"] a', {
+  '@layer': {
+    [oatOverride]: {
+      color: 'inherit',
+    },
+  },
+})
+
+// Tight optical heading tracking shared with the documentation site.
+globalStyle('h1, h2, h3', {
+  '@layer': {
+    [oatOverride]: {
+      letterSpacing: DESIGN_TOKENS.typography.tracking.heading,
     },
   },
 })

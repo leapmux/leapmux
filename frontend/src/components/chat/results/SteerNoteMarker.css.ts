@@ -7,9 +7,9 @@ export const steerNoteMarker = style({
   gap: 'var(--space-1)',
   maxWidth: '100%',
   padding: '0 var(--space-1)',
-  borderRadius: 4,
+  borderRadius: 'var(--radius-medium)',
   border: '1px solid var(--border)',
-  color: 'var(--foreground-muted)',
+  color: 'var(--muted-foreground)',
   fontFamily: 'var(--font-sans)',
   fontSize: 'var(--text-7)',
   verticalAlign: 'baseline',
@@ -17,6 +17,6 @@ export const steerNoteMarker = style({
 
 /** A fixed glyph marks the steer, so the note reads as metadata, not prose. */
 export const steerNoteIcon = style({
-  color: 'var(--foreground-muted)',
+  color: 'var(--muted-foreground)',
   userSelect: 'none',
 })
