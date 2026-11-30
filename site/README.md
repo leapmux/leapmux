@@ -28,9 +28,11 @@ theme. The LeapMux user manual is served from `/docs/`.
 From the repository root:
 
 ```bash
-task site                      # builds and verifies the site into site/public/
-task generate-site-media       # regenerates light/dark docs PNGs and MP4 clips
-task generate-site-cli-cast    # regenerates the live CLI asciicast v2 replay
+task site                                         # builds and verifies the site into site/public/
+task generate-site-media                          # regenerates all light/dark docs PNGs and MP4 clips
+task generate-site-media -- transcript-navigation # regenerates specific clip(s) or screenshot(s)
+task generate-site-media -- --list                # lists all selectable screenshot and clip targets
+task generate-site-cli-cast                       # regenerates the live CLI asciicast v2 replay
 ```
 
 `task site` installs the locked site tools (`pagefind`, `wrangler`,

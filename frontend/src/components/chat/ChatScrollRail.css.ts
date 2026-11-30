@@ -3,14 +3,14 @@ import { scrollbarThumb, scrollbarThumbHover } from '~/styles/tokens'
 import { CHAT_RAIL_WIDTH_VAR } from './chatChromeVars'
 
 // Fixed px here are scrollbar-like dimensions (mark/density/thumb heights and line widths),
-// not spacing-scale values. Top/bottom rail insets use the spacing scale.
+// not spacing-scale values.
 
 const RAIL_WIDTH = `var(${CHAT_RAIL_WIDTH_VAR})`
 
 export const railShell = style({
   position: 'absolute',
-  top: 'var(--space-2)',
-  bottom: 'var(--space-2)',
+  top: 0,
+  bottom: 0,
   right: 0,
   width: RAIL_WIDTH,
   zIndex: 10,
@@ -25,7 +25,6 @@ export const railShellActive = style({
 export const rail = style({
   'position': 'absolute',
   'inset': 0,
-  'borderRadius': 'var(--radius-small)',
   'backgroundColor': 'color-mix(in srgb, var(--foreground) 5%, transparent)',
   'cursor': 'pointer',
   'userSelect': 'none',

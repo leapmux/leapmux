@@ -131,6 +131,13 @@ export async function waitForTheme(page: Page, theme: 'light' | 'dark'): Promise
   await page.evaluate(() => document.fonts.ready)
 }
 
+let activeSnapFilter: ReadonlySet<string> | null = null
+
+/** Restrict screenshot capture to the given base names, or pass `null` to write every screenshot. */
+export function setSiteMediaSnapFilter(allowed: ReadonlySet<string> | null): void {
+  activeSnapFilter = allowed
+}
+
 export async function snap(
   page: Page,
   name: string,
@@ -138,6 +145,8 @@ export async function snap(
   clip: ClipRect,
   recorded: Record<string, ClipRect>,
 ): Promise<void> {
+  if (activeSnapFilter && !activeSnapFilter.has(name))
+    return
   const outPath = join(OUT_DIR, `${name}-${theme}.png`)
   await settleSyntaxColors(page, `${name}-${theme}`)
   await page.screenshot({ path: outPath, clip, animations: 'disabled' })

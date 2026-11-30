@@ -16,7 +16,7 @@
 
 import type { Browser, BrowserContext, Page } from '@playwright/test'
 import type { ChildProcess } from 'node:child_process'
-import type { ClipKey } from './siteClipSelection'
+import type { ScreenshotGroup } from './siteMediaSelection'
 import type { ClipRect } from './sitePageHelpers'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
@@ -51,10 +51,10 @@ import { chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
 import { captureAgentFleetClip, captureInputQueueClip, captureParallelWorktreesClip, captureRemoteWorkersClip, captureTilingFloatingClip, captureTranscriptNavigationClip } from './siteClips'
-import { selectedClipKeys } from './siteClipSelection'
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
 import { fleetRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
-import { centerCanvasClip, clampClip, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, sendTerminalLine, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer } from './sitePageHelpers'
+import { formatMediaTargetList, formatMediaUsage, parseMediaSelection } from './siteMediaSelection'
+import { centerCanvasClip, clampClip, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer } from './sitePageHelpers'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright-core') as typeof import('@playwright/test')
@@ -927,15 +927,12 @@ async function captureInputQueueAndQuestionViews(
   await waitForTheme(page, 'light')
 }
 
-async function captureMobileAndLoginViews(
-  browser: Browser,
+async function captureMobileView(
   authContext: BrowserContext,
-  hubUrl: string,
-  wsMain: string,
   claudeId: string,
   recorded: Record<string, ClipRect>,
 ): Promise<void> {
-  // 1. Mobile layout (390x844 single-column shell).
+  // Mobile layout (390x844 single-column shell).
   const mobileViewport = { width: 390, height: 844 }
   const mobilePage = await authContext.newPage()
   try {
@@ -956,8 +953,14 @@ async function captureMobileAndLoginViews(
   finally {
     await mobilePage.close()
   }
+}
 
-  // 2. Login page (/login in a clean unauthenticated context).
+async function captureLoginView(
+  browser: Browser,
+  hubUrl: string,
+  recorded: Record<string, ClipRect>,
+): Promise<void> {
+  // Login page (/login in a clean unauthenticated context).
   const loginViewport = { width: 960, height: 680 }
   const anonContext = await browser.newContext({
     baseURL: hubUrl,
@@ -987,7 +990,6 @@ async function captureMobileAndLoginViews(
   finally {
     await anonContext.close()
   }
-  void wsMain
 }
 
 async function captureSecurityAndLauncherViews(
@@ -996,166 +998,175 @@ async function captureSecurityAndLauncherViews(
   adminToken: string,
   adminUserId: string,
   workerId: string,
-  wsMain: string,
+  wsMain: string | undefined,
+  groups: ReadonlySet<ScreenshotGroup>,
   recorded: Record<string, ClipRect>,
 ): Promise<void> {
   // 1. OAuth consent page (/oauth/authorize for an unverified registered app).
-  const elevatedCookie = await elevatedAdminSessionViaAPI(hubUrl)
-  const { clientId } = await registerAppViaAPI(hubUrl, elevatedCookie, {
-    clientName: 'Deploy Bot',
-    clientUri: 'https://deploy.acme.dev',
-    redirectUris: [LOOPBACK_REDIRECT_URI],
-    scopes: [Scope.WORKSPACE_READ, Scope.AGENT_READ, Scope.AGENT_WRITE],
-    visibility: AppVisibility.PRIVATE,
-    clientType: AppClientType.PUBLIC,
-  })
-  const elevCookie = parseSessionCookie(elevatedCookie)
-  const consentViewport = { width: 960, height: 1400 }
-  const consentContext = await browser.newContext({
-    baseURL: hubUrl,
-    viewport: consentViewport,
-    deviceScaleFactor: 2,
-    colorScheme: 'light',
-  })
-  await hideSiteMediaTooltips(consentContext)
-  try {
-    await consentContext.addCookies([
-      {
-        name: elevCookie.name,
-        value: elevCookie.value,
-        domain: E2E_BROWSER_HOST,
-        path: '/',
-        httpOnly: true,
-      },
-    ])
-    const consentPage = await consentContext.newPage()
-    await consentPage.goto(authorizeURL(hubUrl, {
-      clientId,
-      extra: {
-        scope: 'workspace:read agent:read agent:write',
-        installation_name: 'ci-runner-01',
-      },
-    }), { waitUntil: 'domcontentloaded' })
-    await consentPage.getByRole('button', { name: 'Allow' }).waitFor({ state: 'visible', timeout: 15_000 })
-    await consentPage.evaluate(() => document.fonts.ready)
-    await consentPage.waitForTimeout(250)
-    const card = consentPage.locator('main').first()
-    const cardBox = await requireBox(card, 'oauth consent card')
-    const fullHeight = Math.ceil(cardBox.y + cardBox.height + 48)
-    if (fullHeight > consentViewport.height) {
-      await consentPage.setViewportSize({ width: consentViewport.width, height: fullHeight })
-      await consentPage.waitForTimeout(150)
-    }
-    const updatedCardBox = await requireBox(card, 'oauth consent card resized')
-    const consentClip = clampClip({
-      x: Math.max(0, updatedCardBox.x - 40),
-      y: Math.max(0, updatedCardBox.y - 28),
-      width: updatedCardBox.width + 80,
-      height: updatedCardBox.height + 56,
-    }, {
-      width: consentViewport.width,
-      height: Math.max(consentViewport.height, fullHeight),
+  if (groups.has('oauth-consent')) {
+    const elevatedCookie = await elevatedAdminSessionViaAPI(hubUrl)
+    const { clientId } = await registerAppViaAPI(hubUrl, elevatedCookie, {
+      clientName: 'Deploy Bot',
+      clientUri: 'https://deploy.acme.dev',
+      redirectUris: [LOOPBACK_REDIRECT_URI],
+      scopes: [Scope.WORKSPACE_READ, Scope.AGENT_READ, Scope.AGENT_WRITE],
+      visibility: AppVisibility.PRIVATE,
+      clientType: AppClientType.PUBLIC,
     })
-    await snap(consentPage, 'oauth-consent', 'light', consentClip, recorded)
-    await consentPage.emulateMedia({ colorScheme: 'dark' })
-    await consentPage.waitForTimeout(300)
-    await snap(consentPage, 'oauth-consent', 'dark', consentClip, recorded)
-  }
-  finally {
-    await consentContext.close()
+    const elevCookie = parseSessionCookie(elevatedCookie)
+    const consentViewport = { width: 960, height: 1400 }
+    const consentContext = await browser.newContext({
+      baseURL: hubUrl,
+      viewport: consentViewport,
+      deviceScaleFactor: 2,
+      colorScheme: 'light',
+    })
+    await hideSiteMediaTooltips(consentContext)
+    try {
+      await consentContext.addCookies([
+        {
+          name: elevCookie.name,
+          value: elevCookie.value,
+          domain: E2E_BROWSER_HOST,
+          path: '/',
+          httpOnly: true,
+        },
+      ])
+      const consentPage = await consentContext.newPage()
+      await consentPage.goto(authorizeURL(hubUrl, {
+        clientId,
+        extra: {
+          scope: 'workspace:read agent:read agent:write',
+          installation_name: 'ci-runner-01',
+        },
+      }), { waitUntil: 'domcontentloaded' })
+      await consentPage.getByRole('button', { name: 'Allow' }).waitFor({ state: 'visible', timeout: 15_000 })
+      await consentPage.evaluate(() => document.fonts.ready)
+      await consentPage.waitForTimeout(250)
+      const card = consentPage.locator('main').first()
+      const cardBox = await requireBox(card, 'oauth consent card')
+      const fullHeight = Math.ceil(cardBox.y + cardBox.height + 48)
+      if (fullHeight > consentViewport.height) {
+        await consentPage.setViewportSize({ width: consentViewport.width, height: fullHeight })
+        await consentPage.waitForTimeout(150)
+      }
+      const updatedCardBox = await requireBox(card, 'oauth consent card resized')
+      const consentClip = clampClip({
+        x: Math.max(0, updatedCardBox.x - 40),
+        y: Math.max(0, updatedCardBox.y - 28),
+        width: updatedCardBox.width + 80,
+        height: updatedCardBox.height + 56,
+      }, {
+        width: consentViewport.width,
+        height: Math.max(consentViewport.height, fullHeight),
+      })
+      await snap(consentPage, 'oauth-consent', 'light', consentClip, recorded)
+      await consentPage.emulateMedia({ colorScheme: 'dark' })
+      await consentPage.waitForTimeout(300)
+      await snap(consentPage, 'oauth-consent', 'dark', consentClip, recorded)
+    }
+    finally {
+      await consentContext.close()
+    }
   }
 
   // 2. Worker public key changed (TOFU pin mismatch dialog) in an isolated context.
-  const adminCookie = parseSessionCookie(adminToken)
-  const mismatchViewport = { width: 1120, height: 760 }
-  const mismatchContext = await browser.newContext({
-    baseURL: hubUrl,
-    viewport: mismatchViewport,
-    deviceScaleFactor: 2,
-    colorScheme: 'light',
-  })
-  await hideSiteMediaTooltips(mismatchContext)
-  try {
-    await mismatchContext.addCookies([
-      {
-        name: adminCookie.name,
-        value: adminCookie.value,
-        domain: E2E_BROWSER_HOST,
-        path: '/',
-        httpOnly: true,
-      },
-    ])
-    const mismatchPage = await mismatchContext.newPage()
-    await mismatchPage.goto('/', { waitUntil: 'domcontentloaded' })
-    await mismatchPage.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first().waitFor({ state: 'visible', timeout: 25_000 })
-    const account = storageAccountFor(new URL(hubUrl).origin, adminUserId)
-    const storedKey = accountStorageKey(account, KEY_KEY_PINS)
-    await waitFor('worker key pin stored in IndexedDB', async () => {
+  if (groups.has('worker-key-mismatch')) {
+    if (!wsMain)
+      throw new Error('worker-key-mismatch capture requires wsMain workspace')
+    const adminCookie = parseSessionCookie(adminToken)
+    const mismatchViewport = { width: 1120, height: 760 }
+    const mismatchContext = await browser.newContext({
+      baseURL: hubUrl,
+      viewport: mismatchViewport,
+      deviceScaleFactor: 2,
+      colorScheme: 'light',
+    })
+    await hideSiteMediaTooltips(mismatchContext)
+    try {
+      await mismatchContext.addCookies([
+        {
+          name: adminCookie.name,
+          value: adminCookie.value,
+          domain: E2E_BROWSER_HOST,
+          path: '/',
+          httpOnly: true,
+        },
+      ])
+      const mismatchPage = await mismatchContext.newPage()
+      await mismatchPage.goto('/', { waitUntil: 'domcontentloaded' })
+      await mismatchPage.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first().waitFor({ state: 'visible', timeout: 25_000 })
+      const account = storageAccountFor(new URL(hubUrl).origin, adminUserId)
+      const storedKey = accountStorageKey(account, KEY_KEY_PINS)
+      await waitFor('worker key pin stored in IndexedDB', async () => {
+        const row = await readEntry(mismatchPage, storedKey)
+        const pins = row?.v as Record<string, { publicKeyHex: string, firstSeen: number }> | undefined
+        return Boolean(pins?.[workerId]?.publicKeyHex)
+      }, 20_000)
+
       const row = await readEntry(mismatchPage, storedKey)
-      const pins = row?.v as Record<string, { publicKeyHex: string, firstSeen: number }> | undefined
-      return Boolean(pins?.[workerId]?.publicKeyHex)
-    }, 20_000)
+      if (!row)
+        throw new Error('key-pin storage missing before tamper')
+      const pins = { ...(row.v as Record<string, { publicKeyHex: string, firstSeen: number }>) }
+      const existing = pins[workerId]
+      if (!existing)
+        throw new Error(`key-pin missing for worker ${workerId}`)
+      const flipped = (existing.publicKeyHex[0] === 'a'
+        ? 'b'
+        : 'a') + existing.publicKeyHex.slice(1)
+      pins[workerId] = { ...existing, publicKeyHex: flipped }
+      await writeEntry(mismatchPage, storedKey, pins, row.e)
 
-    const row = await readEntry(mismatchPage, storedKey)
-    if (!row)
-      throw new Error('key-pin storage missing before tamper')
-    const pins = { ...(row.v as Record<string, { publicKeyHex: string, firstSeen: number }>) }
-    const existing = pins[workerId]
-    if (!existing)
-      throw new Error(`key-pin missing for worker ${workerId}`)
-    const flipped = (existing.publicKeyHex[0] === 'a'
-      ? 'b'
-      : 'a') + existing.publicKeyHex.slice(1)
-    pins[workerId] = { ...existing, publicKeyHex: flipped }
-    await writeEntry(mismatchPage, storedKey, pins, row.e)
-
-    await mismatchPage.reload({ waitUntil: 'domcontentloaded' })
-    const mismatchDialog = mismatchPage.locator('[data-testid="key-pin-mismatch-dialog"]').first()
-    await mismatchDialog.waitFor({ state: 'visible', timeout: 25_000 })
-    await waitForTheme(mismatchPage, 'light')
-    const mismatchClip = clampClip({
-      x: Math.max(0, (await requireBox(mismatchDialog, 'key pin mismatch dialog')).x - 48),
-      y: Math.max(0, (await requireBox(mismatchDialog, 'key pin mismatch dialog')).y - 36),
-      width: (await requireBox(mismatchDialog, 'key pin mismatch dialog')).width + 96,
-      height: (await requireBox(mismatchDialog, 'key pin mismatch dialog')).height + 72,
-    }, mismatchViewport)
-    await snap(mismatchPage, 'worker-key-mismatch', 'light', mismatchClip, recorded)
-    await waitForTheme(mismatchPage, 'dark')
-    await snap(mismatchPage, 'worker-key-mismatch', 'dark', mismatchClip, recorded)
-  }
-  finally {
-    await mismatchContext.close()
+      await mismatchPage.reload({ waitUntil: 'domcontentloaded' })
+      const mismatchDialog = mismatchPage.locator('[data-testid="key-pin-mismatch-dialog"]').first()
+      await mismatchDialog.waitFor({ state: 'visible', timeout: 25_000 })
+      await waitForTheme(mismatchPage, 'light')
+      const mismatchClip = clampClip({
+        x: Math.max(0, (await requireBox(mismatchDialog, 'key pin mismatch dialog')).x - 48),
+        y: Math.max(0, (await requireBox(mismatchDialog, 'key pin mismatch dialog')).y - 36),
+        width: (await requireBox(mismatchDialog, 'key pin mismatch dialog')).width + 96,
+        height: (await requireBox(mismatchDialog, 'key pin mismatch dialog')).height + 72,
+      }, mismatchViewport)
+      await snap(mismatchPage, 'worker-key-mismatch', 'light', mismatchClip, recorded)
+      await waitForTheme(mismatchPage, 'dark')
+      await snap(mismatchPage, 'worker-key-mismatch', 'dark', mismatchClip, recorded)
+    }
+    finally {
+      await mismatchContext.close()
+    }
   }
 
   // 3. Desktop LauncherView (Solo vs. Distributed mode picker).
-  const launcherViewport = { width: 920, height: 640 }
-  const launcherContext = await browser.newContext({
-    baseURL: hubUrl,
-    viewport: launcherViewport,
-    deviceScaleFactor: 2,
-    colorScheme: 'light',
-  })
-  await hideSiteMediaTooltips(launcherContext)
-  try {
-    const launcherPage = await launcherContext.newPage()
-    await launcherPage.goto('/login', { waitUntil: 'domcontentloaded' })
-    await launcherPage.getByRole('button', { name: /Sign in/i }).first().waitFor({ state: 'visible', timeout: 20_000 })
-    await launcherPage.evaluate(() => {
-      const win = window as unknown as { __leapmux_disconnectDesktop?: () => void }
-      win.__leapmux_disconnectDesktop?.()
+  if (groups.has('launcher-view')) {
+    const launcherViewport = { width: 920, height: 640 }
+    const launcherContext = await browser.newContext({
+      baseURL: hubUrl,
+      viewport: launcherViewport,
+      deviceScaleFactor: 2,
+      colorScheme: 'light',
     })
-    await launcherPage.getByText('Choose how you\'d like to connect').waitFor({ state: 'visible', timeout: 10_000 })
-    await waitFor('launcher view faded in', async () => {
-      const opacity = await launcherPage.locator('h1').first().evaluate(el => Number.parseFloat(getComputedStyle(el.closest('div')?.parentElement ?? el).opacity || '1'))
-      return opacity > 0.95
-    }, 10_000)
-    await waitForTheme(launcherPage, 'light')
-    await snap(launcherPage, 'launcher-view', 'light', { x: 0, y: 0, ...launcherViewport }, recorded)
-    await waitForTheme(launcherPage, 'dark')
-    await snap(launcherPage, 'launcher-view', 'dark', { x: 0, y: 0, ...launcherViewport }, recorded)
-  }
-  finally {
-    await launcherContext.close()
+    await hideSiteMediaTooltips(launcherContext)
+    try {
+      const launcherPage = await launcherContext.newPage()
+      await launcherPage.goto('/login', { waitUntil: 'domcontentloaded' })
+      await launcherPage.getByRole('button', { name: /Sign in/i }).first().waitFor({ state: 'visible', timeout: 20_000 })
+      await launcherPage.evaluate(() => {
+        const win = window as unknown as { __leapmux_disconnectDesktop?: () => void }
+        win.__leapmux_disconnectDesktop?.()
+      })
+      await launcherPage.getByText('Choose how you\'d like to connect').waitFor({ state: 'visible', timeout: 10_000 })
+      await waitFor('launcher view faded in', async () => {
+        const opacity = await launcherPage.locator('h1').first().evaluate(el => Number.parseFloat(getComputedStyle(el.closest('div')?.parentElement ?? el).opacity || '1'))
+        return opacity > 0.95
+      }, 10_000)
+      await waitForTheme(launcherPage, 'light')
+      await snap(launcherPage, 'launcher-view', 'light', { x: 0, y: 0, ...launcherViewport }, recorded)
+      await waitForTheme(launcherPage, 'dark')
+      await snap(launcherPage, 'launcher-view', 'dark', { x: 0, y: 0, ...launcherViewport }, recorded)
+    }
+    finally {
+      await launcherContext.close()
+    }
   }
 }
 
@@ -1295,10 +1306,28 @@ async function main(): Promise<void> {
   // the suite starts. A generator that a git hook starts would otherwise build its fixtures in the
   // repository of that hook.
   deleteRepositoryGitEnv(process.env)
-  // A clips-only run checks its clip keys before it starts any process (see selectedClipKeys).
-  const clipsOnly = process.env.DOCS_CLIPS_ONLY === '1'
-    ? selectedClipKeys(process.env.DOCS_CLIPS_FILTER)
-    : undefined
+  // Validate CLI targets (or DOCS_CLIPS_ONLY / DOCS_CLIPS_FILTER) before starting any process.
+  const selection = parseMediaSelection(process.argv.slice(2), process.env)
+  if (selection.mode === 'list') {
+    console.log(formatMediaTargetList())
+    return
+  }
+  if (selection.mode === 'help') {
+    console.log(formatMediaUsage())
+    return
+  }
+  const plan = selection
+  setSiteMediaSnapFilter(plan.isFiltered
+    ? plan.screenshots
+    : null)
+  if (plan.isFiltered) {
+    const parts: string[] = []
+    if (plan.screenshots.size > 0)
+      parts.push(`screenshots=[${[...plan.screenshots].join(', ')}]`)
+    if (plan.clips.length > 0)
+      parts.push(`clips=[${plan.clips.join(', ')}]`)
+    console.log(`Selective site media run: ${parts.join(' ')}`)
+  }
   mkdirSync(OUT_DIR, { recursive: true })
   // Native agent CLIs read instruction files from ancestor directories and
   // macOS caps Unix domain socket paths at 104 bytes, so keep the ephemeral
@@ -1489,8 +1518,73 @@ async function main(): Promise<void> {
       ],
     })
 
-    console.log('Creating realistic workspaces and opening Claude Code, Codex, and Antigravity agents ...')
     const server = { hubUrl: state.hubUrl, adminToken: state.adminToken, workerId: state.workerId }
+    const hasClip = (key: typeof plan.clips[number]) => plan.clips.includes(key)
+    const hasSecurityOrLauncher = plan.groups.has('oauth-consent')
+      || plan.groups.has('worker-key-mismatch')
+      || plan.groups.has('launcher-view')
+
+    if (!plan.needsMainWorkspace) {
+      const browser = plan.screenshots.size > 0
+        ? await chromium.launch({
+            args: ['--disable-webgl', '--disable-webgl2'],
+          })
+        : undefined
+      const videoBrowser = plan.needsVideoBrowser
+        ? await chromium.launch({
+            args: ['--disable-webgl', '--disable-webgl2', '--force-device-scale-factor=2'],
+          })
+        : undefined
+      try {
+        if (plan.groups.has('login') && browser) {
+          console.log('Capturing login page (light & dark) ...')
+          await captureLoginView(browser, state.hubUrl, recordedClips)
+        }
+        if (plan.groups.has('transcript-nav-views') && browser) {
+          console.log('Capturing transcript navigation screenshots (light & dark) ...')
+          await captureTranscriptNavigationViews(browser, server, repos, recordedClips)
+        }
+        if (hasSecurityOrLauncher && browser) {
+          console.log('Capturing OAuth consent / Desktop Launcher views (light & dark) ...')
+          await captureSecurityAndLauncherViews(
+            browser,
+            state.hubUrl,
+            state.adminToken,
+            state.adminUserId,
+            state.workerId,
+            undefined,
+            plan.groups,
+            recordedClips,
+          )
+        }
+        if (videoBrowser) {
+          if (hasClip('fleet')) {
+            console.log('Capturing agent fleet clips (light & dark) ...')
+            await captureAgentFleetClip(videoBrowser, server, repos, runDir)
+          }
+          if (hasClip('tiling')) {
+            console.log('Capturing tiling/floating workflow clips (light & dark) ...')
+            await captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos, runDir)
+          }
+          if (hasClip('navigation')) {
+            console.log('Capturing transcript navigation workflow clips (light & dark) ...')
+            await captureTranscriptNavigationClip(videoBrowser, server, repos, runDir)
+          }
+        }
+        if (Object.keys(recordedClips).length > 0) {
+          console.log('Summary of captured dimensions:')
+          for (const [name, clip] of Object.entries(recordedClips))
+            console.log(`  ${name}: ${clip.width}x${clip.height}`)
+        }
+      }
+      finally {
+        await videoBrowser?.close()
+        await browser?.close()
+      }
+      return
+    }
+
+    console.log('Creating realistic workspaces and opening Claude Code, Codex, and Antigravity agents ...')
 
     // Create secondary workspaces first so the active workspace sits at the top.
     const wdReason = 'documentation screenshot fixture repository'
@@ -1543,9 +1637,11 @@ async function main(): Promise<void> {
     // Dedicated 2x Retina browser for CDP lossless PNG screencasts: Chromium's
     // Page.startScreencast emits 2560x1600 frames when launched with
     // --force-device-scale-factor=2.
-    const videoBrowser = await chromium.launch({
-      args: ['--disable-webgl', '--disable-webgl2', '--force-device-scale-factor=2'],
-    })
+    const videoBrowser = plan.needsVideoBrowser
+      ? await chromium.launch({
+          args: ['--disable-webgl', '--disable-webgl2', '--force-device-scale-factor=2'],
+        })
+      : undefined
     try {
       const context = await browser.newContext({
         baseURL: state.hubUrl,
@@ -1647,7 +1743,7 @@ async function main(): Promise<void> {
         return Boolean(text && text.includes('go test'))
       }, 45_000)
 
-      if (!clipsOnly) {
+      if (plan.groups.has('coding-agent-chat')) {
         console.log('Capturing coding-agent-chat screenshots (light & dark) ...')
         const chatClip = await centerCanvasClip(page)
         await waitForTheme(page, 'light')
@@ -1804,123 +1900,150 @@ async function main(): Promise<void> {
       await resetLeftSidebarScroll(page)
       await page.waitForTimeout(250)
 
-      if (clipsOnly) {
-        // The queue clip needs the queue that the input-queue screenshots leave in a full run.
-        const recorders: Record<ClipKey, () => Promise<void>> = {
-          fleet: () => captureAgentFleetClip(videoBrowser, server, repos, runDir),
-          parallel: () => captureParallelWorktreesClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir),
-          tiling: () => captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos, runDir),
-          workers: () => captureRemoteWorkersClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir),
-          queue: async () => {
-            await prepareActiveInputQueue(page)
-            const scheduleTrigger = page.locator('[data-testid="schedule-send-trigger"]:visible').first()
-            await scheduleTrigger.click()
-            const schedulePopover = page.locator('[data-testid="schedule-send-popover"]:visible').first()
-            await schedulePopover.waitFor({ state: 'visible', timeout: 10_000 })
-            await schedulePopover.locator('[data-testid="schedule-send-field"]').fill(futureLocalDateTime())
-            await schedulePopover.locator('[data-testid="schedule-send-apply"]').click()
-            await schedulePopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-            await typeComposerAndSend(
-              page,
-              'Run the full integration test suite before opening the pull request.',
-            )
-            await waitFor('scheduled item visible in input queue', async () => {
-              const text = await page.locator('[data-testid="agent-input-queue"]:visible').first().textContent()
-              return Boolean(text && text.includes('Scheduled for'))
-            }, 15_000)
-            await captureInputQueueClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, claudeId, runDir)
-          },
-          navigation: () => captureTranscriptNavigationClip(videoBrowser, server, repos, runDir),
-        }
-        console.log(`DOCS_CLIPS_ONLY=1: capturing the ${clipsOnly.join(', ')} clips (light & dark) at 2x Retina ...`)
-        for (const key of clipsOnly)
-          await recorders[key]()
-        await context.close()
-        return
+      if (plan.groups.has('clean-workspace')) {
+        console.log('Capturing clean 3-pane workspace views (light & dark) ...')
+        await captureCleanWorkspaceViews(page, 'light', wsOAuth, recordedClips)
+        await captureCleanWorkspaceViews(page, 'dark', wsOAuth, recordedClips)
+        await waitForTheme(page, 'light')
       }
 
-      console.log('Capturing clean 3-pane workspace views (light & dark) ...')
-      await captureCleanWorkspaceViews(page, 'light', wsOAuth, recordedClips)
-      await captureCleanWorkspaceViews(page, 'dark', wsOAuth, recordedClips)
-      await waitForTheme(page, 'light')
+      if (plan.groups.has('floating')) {
+        console.log('Popping out semi-transparent floating window for hero-workspace & floating-window ...')
+        await openFloatingLogWindow(page, channel, state.workerId, wsMain, tile2Id, repos.wtRetryJitter)
+        await captureFloatingViews(page, 'light', recordedClips)
+        await captureFloatingViews(page, 'dark', recordedClips)
+        await waitForTheme(page, 'light')
+        await closeFloatingLogWindow(page)
+      }
 
-      console.log('Popping out semi-transparent floating window for hero-workspace & floating-window ...')
-      await openFloatingLogWindow(page, channel, state.workerId, wsMain, tile2Id, repos.wtRetryJitter)
-      await captureFloatingViews(page, 'light', recordedClips)
-      await captureFloatingViews(page, 'dark', recordedClips)
-      await waitForTheme(page, 'light')
-      await closeFloatingLogWindow(page)
+      if (plan.groups.has('quake')) {
+        console.log('Capturing Quake-mode terminal screenshots (light & dark) ...')
+        await captureQuakeTerminalViews(page, recordedClips)
+      }
 
-      console.log('Capturing Quake-mode terminal screenshots (light & dark) ...')
-      await captureQuakeTerminalViews(page, recordedClips)
+      if (plan.groups.has('markdown')) {
+        console.log('Capturing Markdown side-by-side file viewer screenshots (light & dark) ...')
+        await captureMarkdownViewerViews(
+          page,
+          channel,
+          state.workerId,
+          wsMain,
+          repos.wtRetryJitter,
+          repos.readmePath,
+          recordedClips,
+        )
+      }
 
-      console.log('Capturing Markdown side-by-side file viewer screenshots (light & dark) ...')
-      await captureMarkdownViewerViews(
-        page,
-        channel,
-        state.workerId,
-        wsMain,
-        repos.wtRetryJitter,
-        repos.readmePath,
-        recordedClips,
-      )
+      if (plan.groups.has('split-diff')) {
+        console.log('Capturing Split diff toolbar screenshots (light & dark) ...')
+        await captureSplitDiffViews(
+          page,
+          channel,
+          state.workerId,
+          wsMain,
+          repos.wtRetryJitter,
+          repos.webhookPath,
+          recordedClips,
+        )
+      }
 
-      console.log('Capturing Split diff toolbar screenshots (light & dark) ...')
-      await captureSplitDiffViews(
-        page,
-        channel,
-        state.workerId,
-        wsMain,
-        repos.wtRetryJitter,
-        repos.webhookPath,
-        recordedClips,
-      )
+      if (videoBrowser) {
+        if (hasClip('fleet')) {
+          console.log('Capturing agent fleet clips (light & dark) ...')
+          await captureAgentFleetClip(videoBrowser, server, repos, runDir)
+        }
+        if (hasClip('parallel')) {
+          console.log('Capturing parallel worktrees workflow clips (light & dark) ...')
+          await captureParallelWorktreesClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
+        }
+        if (hasClip('tiling')) {
+          console.log('Capturing tiling/floating workflow clips (light & dark) ...')
+          await captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos, runDir)
+        }
+        if (hasClip('workers')) {
+          console.log('Capturing remote-worker workflow clips (light & dark) ...')
+          await captureRemoteWorkersClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
+        }
+      }
 
-      console.log('Capturing agent fleet clips (light & dark) ...')
-      await captureAgentFleetClip(videoBrowser, server, repos, runDir)
-      console.log('Capturing parallel worktrees workflow clips (light & dark) ...')
-      await captureParallelWorktreesClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
-      console.log('Capturing tiling/floating and remote-worker workflow clips (light & dark) ...')
-      await captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos, runDir)
-      await captureRemoteWorkersClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
+      if (plan.groups.has('dialogs')) {
+        console.log('Capturing light mode dialogs, menus, popovers & Preferences ...')
+        await captureDialogsAndMenus(page, 'light', wsMain, recordedClips)
+        console.log('Capturing dark mode dialogs, menus, popovers & Preferences ...')
+        await captureDialogsAndMenus(page, 'dark', wsMain, recordedClips)
+      }
 
-      console.log('Capturing light mode dialogs, menus, popovers & Preferences ...')
-      await captureDialogsAndMenus(page, 'light', wsMain, recordedClips)
-      console.log('Capturing dark mode dialogs, menus, popovers & Preferences ...')
-      await captureDialogsAndMenus(page, 'dark', wsMain, recordedClips)
+      if (plan.groups.has('mobile')) {
+        console.log('Capturing mobile layout (light & dark) ...')
+        await captureMobileView(context, claudeId, recordedClips)
+      }
+      if (plan.groups.has('login')) {
+        console.log('Capturing login page (light & dark) ...')
+        await captureLoginView(browser, state.hubUrl, recordedClips)
+      }
 
-      console.log('Capturing mobile layout & login page (light & dark) ...')
-      await captureMobileAndLoginViews(browser, context, state.hubUrl, wsMain, claudeId, recordedClips)
+      if (plan.groups.has('input-queue')) {
+        console.log('Capturing input queue, schedule popover, busy close, goals & question banner (light & dark) ...')
+        await captureInputQueueAndQuestionViews(page, server, wsMain, repos.wtRetryJitter, recordedClips)
+      }
 
-      console.log('Capturing input queue, schedule popover, busy close, goals & question banner (light & dark) ...')
-      await captureInputQueueAndQuestionViews(page, server, wsMain, repos.wtRetryJitter, recordedClips)
+      if (videoBrowser && hasClip('queue')) {
+        if (plan.needsQueuePrep) {
+          // The queue clip needs the queue that the input-queue screenshots leave in a full run.
+          await prepareActiveInputQueue(page)
+          const scheduleTrigger = page.locator('[data-testid="schedule-send-trigger"]:visible').first()
+          await scheduleTrigger.click()
+          const schedulePopover = page.locator('[data-testid="schedule-send-popover"]:visible').first()
+          await schedulePopover.waitFor({ state: 'visible', timeout: 10_000 })
+          await schedulePopover.locator('[data-testid="schedule-send-field"]').fill(futureLocalDateTime())
+          await schedulePopover.locator('[data-testid="schedule-send-apply"]').click()
+          await schedulePopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+          await typeComposerAndSend(
+            page,
+            'Run the full integration test suite before opening the pull request.',
+          )
+          await waitFor('scheduled item visible in input queue', async () => {
+            const text = await page.locator('[data-testid="agent-input-queue"]:visible').first().textContent()
+            return Boolean(text && text.includes('Scheduled for'))
+          }, 15_000)
+        }
+        console.log('Capturing input queue steering workflow clips (light & dark) ...')
+        await captureInputQueueClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, claudeId, runDir)
+      }
 
-      console.log('Capturing input queue steering workflow clips (light & dark) ...')
-      await captureInputQueueClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, claudeId, runDir)
+      if (plan.groups.has('transcript-nav-views')) {
+        console.log('Capturing transcript navigation screenshots (light & dark) ...')
+        await captureTranscriptNavigationViews(browser, server, repos, recordedClips)
+      }
+      if (videoBrowser && hasClip('navigation')) {
+        console.log('Capturing transcript navigation workflow clips (light & dark) ...')
+        await captureTranscriptNavigationClip(videoBrowser, server, repos, runDir)
+      }
 
-      console.log('Capturing transcript navigation screenshots and workflow clips (light & dark) ...')
-      await captureTranscriptNavigationViews(browser, server, repos, recordedClips)
-      await captureTranscriptNavigationClip(videoBrowser, server, repos, runDir)
+      if (hasSecurityOrLauncher) {
+        console.log('Capturing OAuth consent, Worker key mismatch, and Desktop Launcher views (light & dark) ...')
+        await captureSecurityAndLauncherViews(
+          browser,
+          state.hubUrl,
+          state.adminToken,
+          state.adminUserId,
+          state.workerId,
+          wsMain,
+          plan.groups,
+          recordedClips,
+        )
+      }
 
-      console.log('Capturing OAuth consent, Worker key mismatch, and Desktop Launcher views (light & dark) ...')
-      await captureSecurityAndLauncherViews(
-        browser,
-        state.hubUrl,
-        state.adminToken,
-        state.adminUserId,
-        state.workerId,
-        wsMain,
-        recordedClips,
-      )
-
-      console.log('Summary of captured dimensions:')
-      for (const [name, clip] of Object.entries(recordedClips))
-        console.log(`  ${name}: ${clip.width}x${clip.height}`)
+      if (Object.keys(recordedClips).length > 0) {
+        console.log('Summary of captured dimensions:')
+        for (const [name, clip] of Object.entries(recordedClips))
+          console.log(`  ${name}: ${clip.width}x${clip.height}`)
+      }
 
       await context.close()
     }
     finally {
-      await videoBrowser.close()
+      await videoBrowser?.close()
       await browser.close()
     }
   }
@@ -1930,6 +2053,7 @@ async function main(): Promise<void> {
     throw error
   }
   finally {
+    setSiteMediaSnapFilter(null)
     await finishCleanup([
       hubUrlForCleanup
         ? closeTestChannels(hubUrlForCleanup)
