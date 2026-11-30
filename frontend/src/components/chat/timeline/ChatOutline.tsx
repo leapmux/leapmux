@@ -140,6 +140,8 @@ export function ChatOutline(props: ChatOutlineProps) {
     const count = props.episodes.length
     if (count > warmedEpisodeCount) {
       warmedEpisodeCount = count
+      // Client-side filtering warms every prompt label into the 2000-entry cache;
+      // server-side prompt search is tracked in https://github.com/leapmux/leapmux/issues/723.
       untrack(() => props.warmAllPromptLabels())
     }
   })
@@ -353,6 +355,7 @@ export function ChatOutline(props: ChatOutlineProps) {
           />
         </div>
 
+        {/* List virtualization for sessions with thousands of episodes is tracked in https://github.com/leapmux/leapmux/issues/723. */}
         <div ref={listEl} role="list" class={styles.list}>
           <Show
             when={rowKeys().length > 0}

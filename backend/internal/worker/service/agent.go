@@ -626,6 +626,9 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			}
 			queries := svc.Queries.WithTx(tx)
 
+			// Returns all landmarks in one response; cursor pagination for sessions
+			// with tens of thousands of landmarks is tracked in
+			// https://github.com/leapmux/leapmux/issues/723.
 			rows, landmarksErr := queries.ListLandmarksByAgentID(ctx, agentID)
 			if landmarksErr != nil {
 				_ = tx.Rollback()

@@ -31,7 +31,11 @@ import { prepareChatRow } from '../rowPreparation'
 /** Rows before a turn end that the label fetch asks for. */
 export const TURN_END_LABEL_PRECEDING_ROWS = 3
 
-/** Maximum cached landmark labels per agent before oldest-first eviction. */
+/**
+ * Maximum cached landmark labels per agent before oldest-first eviction.
+ * Sessions exceeding this count during Outline search are tracked in
+ * https://github.com/leapmux/leapmux/issues/723.
+ */
 export const MAX_LABEL_CACHE_ENTRIES_PER_AGENT = 2000
 
 export interface LabelRequest {
