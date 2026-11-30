@@ -246,12 +246,7 @@ func newTabRenameLeafFor(kind resolve.Kind) *cobra.Command {
 	}
 	switch kind {
 	case resolve.KindAgent:
-		short = "Rename an agent tab or set its unique --name slug"
-		use = "rename <agent> [title]"
-		examples = append(examples, cli.Example{
-			Comment: "Assign a unique short slug so commands can target the agent by name.",
-			Command: "leapmux agent rename 87a19d5f --name reviewer",
-		})
+		short = "Rename an agent tab"
 	case resolve.KindTerminal:
 		short = "Rename a terminal tab"
 	case resolve.KindTab, resolve.KindTile, resolve.KindWorkspace, resolve.KindWorker:
@@ -262,9 +257,6 @@ func newTabRenameLeafFor(kind resolve.Kind) *cobra.Command {
 		Mutates:  true,
 		Examples: examples,
 		Flags: func(fs *pflag.FlagSet) {
-			if kind == resolve.KindAgent {
-				fs.String("name", "", "set a unique short agent slug (lowercase letters, digits, hyphens, underscores)")
-			}
 			addTargetWorkspaceFlag(fs)
 		},
 		Complete: completeTargets,
@@ -277,24 +269,8 @@ func newTabRenameLeafFor(kind resolve.Kind) *cobra.Command {
 // runTabRenameFor retitles an agent or terminal tab. LocateTab reports the
 // tab's type, and the command calls the Worker's rename for that type.
 func runTabRenameFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
-	hasTitle := inv.HasArg("title")
-	hasSlug := kind == resolve.KindAgent && inv.Changed("name")
 	title := inv.Arg("title")
-	slug := ""
-	switch {
-	case hasSlug && hasTitle:
-		return nil, cli.Usagef("give a title or --name, not both")
-	case hasSlug:
-		var err error
-		slug, err = parseAgentSlugFlag(inv)
-		if err != nil {
-			return nil, err
-		}
-		title = slug
-	case strings.TrimSpace(title) == "":
-		if kind == resolve.KindAgent {
-			return nil, cli.Usagef("missing <title> or --name")
-		}
+	if strings.TrimSpace(title) == "" {
 		return nil, cli.Usagef("the title is empty")
 	}
 	s, err := openSession(inv)
@@ -305,11 +281,6 @@ func runTabRenameFor(inv *cli.Invocation, kind resolve.Kind) (any, error) {
 	got, err := s.resolveTab(kind, inv.Arg(kind.String()), resolve.Need{WorkerID: true, Want: resolve.Wants{TabType: true}})
 	if err != nil {
 		return nil, err
-	}
-	if slug != "" {
-		if err := s.ensureUniqueAgentSlug(slug, got.ID); err != nil {
-			return nil, err
-		}
 	}
 	switch got.Type {
 	case leapmuxv1.TabType_TAB_TYPE_AGENT:

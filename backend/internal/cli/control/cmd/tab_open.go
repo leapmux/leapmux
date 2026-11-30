@@ -5,14 +5,12 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"regexp"
 	"sort"
 	"strings"
 	"time"
 
 	"github.com/coder/quartz"
 	"github.com/spf13/pflag"
-	"golang.org/x/sync/errgroup"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -106,75 +104,6 @@ func isAgentEnvironment() bool {
 		}
 	}
 	return false
-}
-
-// agentSlugPattern validates optional short agent slugs passed via --name.
-var agentSlugPattern = regexp.MustCompile(`^[a-z][a-z0-9_-]{0,31}$`)
-
-func validateAgentSlug(slug string) error {
-	if !agentSlugPattern.MatchString(slug) {
-		return cli.Usagef("--name %q must start with a lowercase letter and hold 1 to 32 lowercase letters, digits, hyphens, or underscores", slug)
-	}
-	switch slug {
-	case resolve.SelfTarget, resolve.ParentTarget, childrenTarget:
-		return cli.Usagef("--name %q is a reserved target keyword", slug)
-	}
-	return nil
-}
-
-func parseAgentSlugFlag(inv *cli.Invocation) (string, error) {
-	slug := strings.TrimSpace(stringFlag(inv, "name"))
-	if err := validateAgentSlug(slug); err != nil {
-		return "", err
-	}
-	return slug, nil
-}
-
-// parseAgentTitleAndSlug parses the mutually exclusive --title and --name
-// flags shared by `agent open` and `agent fork`.
-func parseAgentTitleAndSlug(inv *cli.Invocation) (title, slug string, err error) {
-	title = stringFlag(inv, "title")
-	if !inv.Changed("name") {
-		return title, "", nil
-	}
-	if inv.Changed("title") {
-		return "", "", cli.Usagef("give --name or --title, not both")
-	}
-	slug, err = parseAgentSlugFlag(inv)
-	if err != nil {
-		return "", "", err
-	}
-	return slug, slug, nil
-}
-
-// ensureUniqueAgentSlug verifies that no other live agent on the account
-// already uses slug (case-insensitively), reusing any tab listing and Worker
-// details already cached on the session.
-func (s *session) ensureUniqueAgentSlug(slug, excludeAgentID string) error {
-	return s.ensureUniqueAgentSlugContext(s.ctx, slug, excludeAgentID)
-}
-
-func (s *session) ensureUniqueAgentSlugContext(ctx context.Context, slug, excludeAgentID string) error {
-	tabs, err := s.listAllTabs(ctx)
-	if err != nil {
-		return err
-	}
-	agents := filterTabsByType(tabs, leapmuxv1.TabType_TAB_TYPE_AGENT)
-	if len(agents) == 0 {
-		return nil
-	}
-	details := s.fetchTabDetailsCached(ctx, agents)
-	for _, t := range agents {
-		id := t.GetTab().GetTabId()
-		if id == excludeAgentID {
-			continue
-		}
-		if d := details[id]; strings.EqualFold(d.Title, slug) {
-			return cli.Newf(cli.CodeConflict, "agent name %q is already in use by agent %s", slug, cli.ShortID(id)).
-				WithHint("choose a different --name or rename agent %s", cli.ShortID(id))
-		}
-	}
-	return nil
 }
 
 // addWorkingDirFlag registers --dir, the working directory of a new tab.
@@ -515,7 +444,6 @@ type agentLaunchFlags struct {
 	all               bool
 	timeout           time.Duration
 	title             string
-	slug              string
 	opts              map[string]string
 	msg               *userMessage
 	schemaSpec        *outputSchemaSpec
@@ -548,10 +476,7 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 	if err != nil {
 		return nil, err
 	}
-	title, slug, err := parseAgentTitleAndSlug(inv)
-	if err != nil {
-		return nil, err
-	}
+	title := stringFlag(inv, "title")
 	opts, err := buildAgentSetOptions(
 		stringFlag(inv, "model"),
 		stringFlag(inv, "effort"),
@@ -602,7 +527,6 @@ func parseAgentLaunchFlags(inv *cli.Invocation) (*agentLaunchFlags, error) {
 		all:               all,
 		timeout:           timeout,
 		title:             title,
-		slug:              slug,
 		opts:              opts,
 		msg:               msg,
 		schemaSpec:        schemaSpec,
@@ -741,19 +665,7 @@ func runAgentOpen(inv *cli.Invocation) (any, error) {
 	}
 	defer closeAll()
 
-	if flags.slug != "" {
-		excludeID := requestScopedID(flags.requestID, requestScopeAgentOpen, p.WorkerID)
-		g, gctx := errgroup.WithContext(callSession.ctx)
-		g.Go(func() error {
-			return callSession.ensureUniqueAgentSlugContext(gctx, flags.slug, excludeID)
-		})
-		g.Go(func() error {
-			return maybePreflightWorker(gctx, s.c, p.WorkerID)
-		})
-		if err := g.Wait(); err != nil {
-			return nil, err
-		}
-	} else if err := maybePreflightWorker(callSession.ctx, s.c, p.WorkerID); err != nil {
+	if err := maybePreflightWorker(callSession.ctx, s.c, p.WorkerID); err != nil {
 		return nil, err
 	}
 

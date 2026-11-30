@@ -61,9 +61,8 @@ An argument such as `<agent>`, `<tab>`, `<workspace>`, or `<worker>` takes:
   first 8 characters).
 - `id:<id>` for an exact ID (any length, including a short ID or `self`) or a
   unique ID prefix of at least 4 characters, without matching titles or names.
-- `title:<exact title>` for a tab or workspace, or `name:<name>` for a worker or
-  an agent slug.
-- A bare case-insensitive title, unique agent `--name` slug, or worker name.
+- `title:<exact title>` for a tab or workspace, or `name:<name>` for a worker.
+- A bare case-insensitive title or worker name.
   Ambiguous matches fail closed with `ambiguous_target` and list candidates.
   Pass `--workspace <ws>` on tab/agent/terminal commands to disambiguate.
 - `self` for the tab, tile, workspace, or worker running the command.
@@ -121,7 +120,7 @@ leapmux doctor
 Start an agent in a new worktree, send work, and wait for its exact reply:
 
 ```sh
-A=$(leapmux agent open --provider claude --name reviewer --worktree fix-cli --base main -q)
+A=$(leapmux agent open --provider claude --title reviewer --worktree fix-cli --base main -q)
 leapmux agent send "$A" "Run the tests and summarize failures" --wait --timeout 15m
 ```
 

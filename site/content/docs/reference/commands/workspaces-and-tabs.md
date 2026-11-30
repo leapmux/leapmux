@@ -463,7 +463,7 @@ leapmux tab open-image <agent> <seq> [flags]
 
 | Argument | Description |
 |---|---|
-| `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title or `--name` slug, "parent" for the calling agent's parent, or "self" for the agent tab that runs this command. |
+| `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the agent tab that runs this command. |
 | `<seq>` | Positive message sequence number in the agent's transcript. |
 
 | Flag | Description |

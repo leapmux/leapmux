@@ -417,7 +417,7 @@ func TestIsGeneratedID(t *testing.T) {
 func TestKind_HelpStatesTheFormsThatCanonicalReads(t *testing.T) {
 	assert.Equal(t, `A tab id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, "title:<title>" or a bare case-insensitive title, or "self" for the tab that runs this command.`,
 		resolve.KindTab.Help())
-	assert.Equal(t, `An agent id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, "title:<title>" or a bare case-insensitive title or --name slug, "parent" for the calling agent's parent, or "self" for the agent tab that runs this command.`,
+	assert.Equal(t, `An agent id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, "title:<title>" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the agent tab that runs this command.`,
 		resolve.KindAgent.Help())
 	assert.Equal(t, `A terminal id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, "title:<title>" or a bare case-insensitive title, or "self" for the terminal that runs this command.`,
 		resolve.KindTerminal.Help())
@@ -432,7 +432,7 @@ func TestKind_HelpStatesTheFormsThatCanonicalReads(t *testing.T) {
 // Kind.HelpWithoutSelf states the same forms as Help except "self", for a
 // command that refuses the caller's own object.
 func TestKind_HelpWithoutSelfOffersNoSelf(t *testing.T) {
-	assert.Equal(t, `An agent id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, "title:<title>" or a bare case-insensitive title or --name slug, or "parent" for the calling agent's parent.`,
+	assert.Equal(t, `An agent id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, "title:<title>" or a bare case-insensitive title, or "parent" for the calling agent's parent.`,
 		resolve.KindAgent.HelpWithoutSelf())
 	assert.Equal(t, `A tile id, a unique prefix of 4 or more characters of one, or "id:<id>" for an id or id prefix.`,
 		resolve.KindTile.HelpWithoutSelf())
@@ -517,7 +517,7 @@ func TestCanonical_ATitleDoesNotSelectATileOrAWorker(t *testing.T) {
 	}
 }
 
-func TestCanonical_ANameSelectsAWorkerOrAnAgent(t *testing.T) {
+func TestCanonical_ANameSelectsAWorker(t *testing.T) {
 	f := sampleListing()
 	got, err := resolve.Canonical(context.Background(), f.listing(), resolve.KindWorker, "name:laptop")
 	require.NoError(t, err)
@@ -529,15 +529,7 @@ func TestCanonical_ANameSelectsAWorkerOrAnAgent(t *testing.T) {
 	_, err = resolve.Canonical(context.Background(), f.listing(), resolve.KindWorker, "name:")
 	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
 
-	f.titles["87a19d5f-aaaa"] = "reviewer"
-	got, err = resolve.Canonical(context.Background(), f.listing(), resolve.KindAgent, "name:reviewer")
-	require.NoError(t, err)
-	assert.Equal(t, "87a19d5f-aaaa", got.ID)
-
-	_, err = resolve.Canonical(context.Background(), f.listing(), resolve.KindAgent, "name:")
-	assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
-
-	for _, kind := range []resolve.Kind{resolve.KindTab, resolve.KindTerminal, resolve.KindTile, resolve.KindWorkspace} {
+	for _, kind := range []resolve.Kind{resolve.KindTab, resolve.KindAgent, resolve.KindTerminal, resolve.KindTile, resolve.KindWorkspace} {
 		_, err = resolve.Canonical(context.Background(), f.listing(), kind, "name:build-box")
 		assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code, kind.String())
 	}

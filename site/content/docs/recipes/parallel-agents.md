@@ -72,11 +72,11 @@ Launch three agents in isolated git worktrees branched off `main`:
 
 ```sh
 A1=$(leapmux agent open --dir . --provider claude --worktree feat/backend-api --base main \
-  --name backend-api --no-focus --file .leapmux/tmp/brief-api.md -q)
+  --title backend-api --no-focus --file .leapmux/tmp/brief-api.md -q)
 A2=$(leapmux agent open --dir . --provider codex --worktree feat/cli-flags --base main \
-  --name cli-flags --no-focus --file .leapmux/tmp/brief-cli.md -q)
+  --title cli-flags --no-focus --file .leapmux/tmp/brief-cli.md -q)
 A3=$(leapmux agent open --dir . --provider gemini --worktree feat/docs-update --base main \
-  --name docs-update --no-focus --file .leapmux/tmp/brief-docs.md -q)
+  --title docs-update --no-focus --file .leapmux/tmp/brief-docs.md -q)
 ```
 
 Block until the first agent finishes or asks for permission — no sleep loop needed (inside a coordinator agent tab, you can pass `children` instead of listing explicit IDs):

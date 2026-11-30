@@ -22,15 +22,16 @@ Respond concisely:
 2. Which claims are wrong, incomplete, or depend on an unverified assumption? Cite exact file paths and symbols.
 3. Does your recommendation change? If yes, state the exact new evidence that changed your mind. If no, state the decisive trade-off.
 
-Analysis only. Do NOT edit, create, or delete files, and do NOT run mutating commands.
+Analysis only. Do NOT modify tracked repository files or git state. Read-only inspection, running tests, builds, linters, or probes to verify claims, and temporary scratch files are allowed.
 ```
 
-Send both in parallel and wait once:
+Send both in parallel and wait with `--any` over remaining active members (approving safe probes and dropping finished `idle` members until both settle):
 
 ```sh
 leapmux agent send "$C1" --file .leapmux/tmp/council-r2-a.md
 leapmux agent send "$C2" --file .leapmux/tmp/council-r2-b.md
-leapmux agent wait "$C1" "$C2" --timeout 15m
+leapmux agent wait "$C1" "$C2" --any --timeout 15m
+# Once both members are idle:
 leapmux agent messages "$C1" --limit 2 --markdown
 leapmux agent messages "$C2" --limit 2 --markdown
 ```

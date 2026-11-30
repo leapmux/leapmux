@@ -469,7 +469,7 @@ func TestAgentFork_DerivesDistinctRequestScopeFromAgentOpen(t *testing.T) {
 	forkTabID := requestScopedID(reqID, requestScopeAgentFork, "worker-A")
 	require.NotEqual(t, openTabID, forkTabID)
 
-	startEnv := func(t *testing.T, extraTabs []*leapmuxv1.WorkspaceTab, extraAgents []*leapmuxv1.AgentInfo, captured *[]*leapmuxv1.OpenAgentRequest) {
+	startEnv := func(t *testing.T, captured *[]*leapmuxv1.OpenAgentRequest) {
 		t.Helper()
 		srcTab := &leapmuxv1.WorkspaceTab{
 			Tab:         &leapmuxv1.TabIdent{TabId: srcID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
@@ -477,14 +477,14 @@ func TestAgentFork_DerivesDistinctRequestScopeFromAgentOpen(t *testing.T) {
 			TileId:      tileID,
 			WorkerId:    "worker-A",
 		}
-		allTabs := append([]*leapmuxv1.WorkspaceTab{srcTab}, extraTabs...)
-		allAgents := append([]*leapmuxv1.AgentInfo{{
+		allTabs := []*leapmuxv1.WorkspaceTab{srcTab}
+		allAgents := []*leapmuxv1.AgentInfo{{
 			Id:            srcID,
 			Title:         "Source",
 			WorkerId:      "worker-A",
 			WorkingDir:    "/repo",
 			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
-		}}, extraAgents...)
+		}}
 		startForkIPC(t,
 			func(method string, _ []byte) (proto.Message, error) {
 				switch method {
@@ -526,45 +526,12 @@ func TestAgentFork_DerivesDistinctRequestScopeFromAgentOpen(t *testing.T) {
 
 	t.Run("derives tab ID under agent fork scope instead of agent open scope", func(t *testing.T) {
 		var captured []*leapmuxv1.OpenAgentRequest
-		startEnv(t, nil, nil, &captured)
+		startEnv(t, &captured)
 
 		data := runControl(t, "agent", "fork", srcID, "--request-id", reqID, "--no-focus").Data(t)
 		require.Len(t, captured, 1)
 		assert.Equal(t, forkTabID, captured[0].GetCreation().GetTabId())
 		assert.NotEqual(t, openTabID, captured[0].GetCreation().GetTabId())
-		assert.Equal(t, forkTabID, data["id"])
-	})
-
-	t.Run("slug check conflicts with an agent open tab sharing the same request ID", func(t *testing.T) {
-		var captured []*leapmuxv1.OpenAgentRequest
-		openTab := &leapmuxv1.WorkspaceTab{
-			Tab:         &leapmuxv1.TabIdent{TabId: openTabID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
-			WorkspaceId: wsID,
-			TileId:      tileID,
-			WorkerId:    "worker-A",
-		}
-		openAgent := &leapmuxv1.AgentInfo{Id: openTabID, Title: "reviewer", WorkerId: "worker-A"}
-		startEnv(t, []*leapmuxv1.WorkspaceTab{openTab}, []*leapmuxv1.AgentInfo{openAgent}, &captured)
-
-		f := runControl(t, "agent", "fork", srcID, "--request-id", reqID, "--name", "reviewer", "--no-focus").requireFailure(t, cli.CodeConflict)
-		assert.Contains(t, f.Message, `agent name "reviewer" is already in use`)
-		assert.Empty(t, captured)
-	})
-
-	t.Run("slug check allows retry matching the agent fork scope tab ID", func(t *testing.T) {
-		var captured []*leapmuxv1.OpenAgentRequest
-		forkTab := &leapmuxv1.WorkspaceTab{
-			Tab:         &leapmuxv1.TabIdent{TabId: forkTabID, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
-			WorkspaceId: wsID,
-			TileId:      tileID,
-			WorkerId:    "worker-A",
-		}
-		forkAgent := &leapmuxv1.AgentInfo{Id: forkTabID, Title: "reviewer", WorkerId: "worker-A"}
-		startEnv(t, []*leapmuxv1.WorkspaceTab{forkTab}, []*leapmuxv1.AgentInfo{forkAgent}, &captured)
-
-		data := runControl(t, "agent", "fork", srcID, "--request-id", reqID, "--name", "reviewer", "--no-focus").Data(t)
-		require.Len(t, captured, 1)
-		assert.Equal(t, forkTabID, captured[0].GetCreation().GetTabId())
 		assert.Equal(t, forkTabID, data["id"])
 	})
 }

@@ -80,7 +80,7 @@ claudeTest.describe('control CLI agents full coverage', () => {
       'claude',
       '--dir',
       workingDir,
-      '--name',
+      '--title',
       'cli-opened',
       '--message',
       modelScript.prompt('Report the search marker token.'),
@@ -119,10 +119,10 @@ claudeTest.describe('control CLI agents full coverage', () => {
       'agent',
       'rename',
       opened.id,
-      '--name',
       'cli-renamed',
-    ]) as { id: string, title?: string, name?: string }
+    ]) as { id: string, title?: string }
     expect(renamed.id).toBe(opened.id)
+    expect(renamed.title).toBe('cli-renamed')
 
     await runCLI(cli, ['agent', 'reveal', opened.id])
     await runCLI(cli, [
@@ -293,7 +293,7 @@ claudeTest.describe('control CLI agents full coverage', () => {
       'fork',
       opened.id,
       '--fresh',
-      '--name',
+      '--title',
       'cli-forked',
     ]) as { id: string }
     expect(forked.id).toBeTruthy()

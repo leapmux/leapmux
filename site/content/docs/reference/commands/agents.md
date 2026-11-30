@@ -17,7 +17,7 @@ These selectors and flags repeat across commands on this page.
 
 | Selector / Flag | Description |
 |---|---|
-| `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title or `--name` slug, "parent" for the calling agent's parent, or "self" for the agent tab that runs this command. |
+| `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the agent tab that runs this command. |
 | `--workspace string` | narrow target lookup to this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
 | `--request-id string` | an id of your choice that makes a retry safe: a second run with the same id and the same arguments creates nothing new |
 | `--timeout duration` | with `--wait`, stop waiting after this long, such as 90s or 30m; 0 waits without a limit (default: 0s) |
@@ -106,7 +106,6 @@ leapmux agent open [prompt] [flags]
 | `--permission-mode string` | permission mode |
 | `--option string` | provider option as key=value; repeat it for more than one; "agent get `--options`" lists them (repeatable) |
 | `--title string` | tab title (default: the worker picks one) |
-| `--name string` | unique short agent slug (lowercase letters, digits, hyphens, underscores) |
 | `-m, --message string` | queue a first message with the agent creation ("-" reads stdin) |
 | `--file string` | read the first message from this file ("-" reads stdin) |
 | `--attach string` | attach this file to the first message; repeat it for more than one (repeatable) |
@@ -228,7 +227,7 @@ leapmux agent wait <agent>... [flags]
 
 | Argument | Description |
 |---|---|
-| `<agent>...` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title or `--name` slug, or "parent" for the calling agent's parent. |
+| `<agent>...` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "parent" for the calling agent's parent. |
 
 | Flag | Description |
 |---|---|
@@ -264,7 +263,7 @@ leapmux agent requests [agent]... [flags]
 
 | Argument | Description |
 |---|---|
-| `[agent]...` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title or `--name` slug, "parent" for the calling agent's parent, or "self" for the agent tab that runs this command. Without one, the command lists the requests of every agent. |
+| `[agent]...` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, "parent" for the calling agent's parent, or "self" for the agent tab that runs this command. Without one, the command lists the requests of every agent. |
 
 | Flag | Description |
 |---|---|
@@ -298,7 +297,7 @@ leapmux agent approve <agent> [request] [flags]
 
 | Argument | Description |
 |---|---|
-| `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title or `--name` slug, or "parent" for the calling agent's parent. |
+| `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "parent" for the calling agent's parent. |
 
 | Flag | Description |
 |---|---|
@@ -339,7 +338,7 @@ leapmux agent deny <agent> [request] [flags]
 
 | Argument | Description |
 |---|---|
-| `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title or `--name` slug, or "parent" for the calling agent's parent. |
+| `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "parent" for the calling agent's parent. |
 
 | Flag | Description |
 |---|---|
@@ -371,7 +370,7 @@ leapmux agent answer <agent> [request] [text]... [flags]
 
 | Argument | Description |
 |---|---|
-| `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title or `--name` slug, or "parent" for the calling agent's parent. |
+| `<agent>` | An agent id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "title:&lt;title&gt;" or a bare case-insensitive title, or "parent" for the calling agent's parent. |
 | `[text]...` | A typed answer, or "-" to read it from standard input. With several questions, write "&lt;question&gt;:&lt;text&gt;". |
 
 | Flag | Description |
@@ -1228,7 +1227,7 @@ Fork an existing agent into a new agent tab, cloning its provider session histor
 
 Pass `--fresh` to clone only the agent's settings (provider, model, effort, permission mode, provider options, and working directory) into a fresh empty session without copying conversation history. `--fresh` also allows launching the clone on another Worker with `--worker`.
 
-Pass `--worktree` &lt;branch&gt; to fork the agent directly into a fresh git worktree, or override individual settings (`--model`, `--effort`, `--permission-mode`, `--option`, `--dir`, `--title`, `--name`).
+Pass `--worktree` &lt;branch&gt; to fork the agent directly into a fresh git worktree, or override individual settings (`--model`, `--effort`, `--permission-mode`, `--option`, `--dir`, `--title`).
 
 _Mutates state._
 
@@ -1247,7 +1246,6 @@ leapmux agent fork <agent> [prompt] [flags]
 | `--permission-mode string` | override permission mode |
 | `--option string` | override provider option as key=value; repeat for more than one (repeatable) |
 | `--title string` | tab title (default: "&lt;source title&gt; (fork)") |
-| `--name string` | unique short agent slug (lowercase letters, digits, hyphens, underscores) |
 | `--fresh` | clone settings into a fresh empty session without copying conversation history |
 | `-m, --message string` | queue a first message on the forked agent ("-" reads stdin) |
 | `--file string` | read the first message from this file ("-" reads stdin) |
@@ -1274,7 +1272,7 @@ _Common: `<agent>`, `--request-id`, `--timeout`, `--output-schema`, `--schema-re
 ```sh
 leapmux agent fork 87a19d5f
 leapmux agent fork 87a19d5f "Try an alternative implementation" --worktree alt-approach --base main
-leapmux agent fork self --fresh --model opus --name reviewer
+leapmux agent fork self --fresh --model opus --title reviewer
 ```
 
 ### `leapmux agent request-status`
@@ -1370,25 +1368,18 @@ leapmux agent close 87a19d5f --worktree keep
 
 ### `leapmux agent rename`
 
-Rename an agent tab or set its unique `--name` slug.
+Rename an agent tab.
 
 _Mutates state._
 
 ```text
-leapmux agent rename <agent> [title] [flags]
+leapmux agent rename <agent> <title> [flags]
 ```
-
-| Flag | Description |
-|---|---|
-| `--name string` | set a unique short agent slug (lowercase letters, digits, hyphens, underscores) |
 
 _Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux agent rename self "Release notes"
-
-# Assign a unique short slug so commands can target the agent by name.
-leapmux agent rename 87a19d5f --name reviewer
 ```
 
 ### `leapmux agent reveal`

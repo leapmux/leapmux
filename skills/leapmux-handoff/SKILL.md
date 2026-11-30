@@ -35,7 +35,7 @@ For clean-session handoffs (`agent fork self --fresh` or `agent open`), create `
 leapmux agent fork self \
   --fresh \
   --worktree feat/next-phase \
-  --name handoff-impl \
+  --title handoff-impl \
   --file .leapmux/tmp/handoff-brief.md
 ```
 
@@ -49,7 +49,7 @@ leapmux agent open \
   --dir /path/to/repo \
   --provider codex \
   --worktree feat/next-phase \
-  --name handoff-build \
+  --title handoff-build \
   --file .leapmux/tmp/handoff-brief.md
 ```
 
@@ -58,12 +58,12 @@ leapmux agent open \
 ```sh
 leapmux agent fork <idle-agent-id> \
   --worktree feat/next-phase \
-  --name handoff-impl \
+  --title handoff-impl \
   "Continue with phase 2 using the settled design."
 ```
 
 ## 4. Confirm and Stop (Fire-and-Forget)
 
 - Do **not** block waiting or polling on the receiving agent unless the user explicitly asked you to monitor it.
-- Report the receiving agent's ID, `--name` slug, Worker, and branch/worktree path to the user.
+- Report the receiving agent's ID, title, Worker, and branch/worktree path to the user.
 - Reveal the new tab (`leapmux agent reveal <id>`) only if the user asked to switch straight to it. Never close `self` unless explicitly instructed.

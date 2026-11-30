@@ -73,7 +73,7 @@ var kindSpecs = [...]kindSpec{
 		tabType:     leapmuxv1.TabType_TAB_TYPE_AGENT,
 		isTab:       true,
 		namedForm:   titlePrefix + "<title>",
-		extraForms:  []string{`"title:<title>" or a bare case-insensitive title or --name slug`, `"parent" for the calling agent's parent`},
+		extraForms:  []string{`"title:<title>" or a bare case-insensitive title`, `"parent" for the calling agent's parent`},
 		selfMeaning: "the agent tab that runs this command",
 		selfHost:    "agent tab",
 		listCommand: "leapmux agent list",
@@ -319,7 +319,7 @@ func matchesTabKind(kind Kind, tabType leapmuxv1.TabType) bool {
 //     unique id prefix of at least MinPrefixLength characters, never matching
 //     titles or names.
 //   - "title:<exact title>" for a tab or a workspace.
-//   - "name:<exact name>" for a Worker or an agent.
+//   - "name:<exact name>" for a Worker.
 //   - "parent" for the calling agent's parent (when kind accepts an agent).
 //   - "self" for the caller's own object.
 //
@@ -351,8 +351,8 @@ func Canonical(ctx context.Context, l Listing, kind Kind, input string) (Target,
 		return l.byName(ctx, kind, strings.TrimPrefix(selector, namePrefix))
 	case len(input) < MinPrefixLength:
 		if named := kind.namedForm(); named != "" {
-			// Allow short (1-3 char) bare case-insensitive titles, agent --name
-			// slugs (e.g. "qa", "api"), and worker names before reporting not found.
+			// Allow short (1-3 char) bare case-insensitive titles (e.g. "qa", "api")
+			// and worker names before reporting not found.
 			if got, handled, err := l.byShortBareName(ctx, kind, input); handled {
 				return got, err
 			}
@@ -1078,14 +1078,8 @@ func (l Listing) byTitle(ctx context.Context, kind Kind, title string) (Target, 
 }
 
 func (l Listing) byName(ctx context.Context, kind Kind, name string) (Target, error) {
-	if kind == KindAgent {
-		if strings.TrimSpace(name) == "" {
-			return Target{}, cli.Usagef(`"name:" needs a name after the colon`)
-		}
-		return l.byTitle(ctx, KindAgent, name)
-	}
 	if kind != KindWorker {
-		return Target{}, cli.Usagef(`"name:" selects a worker or an agent, not %s`, indefiniteArticle(kind.String()))
+		return Target{}, cli.Usagef(`"name:" selects a worker, not %s`, indefiniteArticle(kind.String()))
 	}
 	if strings.TrimSpace(name) == "" {
 		return Target{}, cli.Usagef(`"name:" needs a name after the colon`)

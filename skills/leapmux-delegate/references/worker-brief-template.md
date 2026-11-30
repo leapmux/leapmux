@@ -36,8 +36,10 @@ When `leapmux agent wait` returns exit code `6` (timeout or closed) or an agent 
 1. Check live status: `leapmux agent tree` (or `leapmux agent list --parent self`)
 2. Check pending prompts: `leapmux agent requests <agent>`
 3. Read recent output: `leapmux agent messages <agent> --limit 5 --markdown`
-4. Decide the next step:
-   - Pending question you can answer → `leapmux agent answer <agent> ...`
-   - Pending destructive/out-of-scope permission → escalate to the user
+4. Decide the next step (acting by explicit `<handle>` from `agent requests`, then resuming `agent wait` on remaining active IDs):
+   - Safe in-scope permission (owned slice, tests/builds/probes, temp/gitignored files, benign contextual fetches) → `leapmux agent approve <agent> <handle>`
+   - Edit to tracked files outside owned slice → `leapmux agent deny <agent> <handle> --message "..."`
+   - Pending question you can answer → `leapmux agent answer <agent> <handle> ...`
+   - Destructive, irreversible, secret-touching, or external-mutating permission → escalate to the user
    - Agent wandered off scope → `leapmux agent send <agent> "..." --steer`
    - Provider failed to start → close the failed tab (`leapmux agent close <agent>`) and relaunch on an available provider from `leapmux agent providers`
