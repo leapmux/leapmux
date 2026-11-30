@@ -31,7 +31,9 @@ import { TabFileViewMode, TabInsertion } from '../src/generated/proto/leapmux/v1
 import { WorkerTerminalService } from '../src/generated/proto/leapmux/v1/terminal_pb'
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../src/lib/browserStorage'
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
-import { closeTestChannels, createWorkspaceViaAPI, elevatedAdminSessionViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI, openAgentViaAPI, waitForNewOnlineWorkerViaAPI } from '../tests/e2e/helpers/api'
+import { closeTestChannels, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevatedAdminSessionViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI, openAgentViaAPI, waitForNewOnlineWorkerViaAPI } from '../tests/e2e/helpers/api'
+import { BACK_CHIP, EPISODE_HEADER, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE_TOGGLE, READ_DIVIDER, READ_MARKER_PILL } from '../tests/e2e/helpers/chatOutline'
+import { LENS, LENS_CURRENT_ROW, RAIL, RAIL_MARK, RAIL_READ_LINE } from '../tests/e2e/helpers/chatScrollRail'
 import { finishCleanup } from '../tests/e2e/helpers/cleanup'
 import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
 import { extendMockModelScenario } from '../tests/e2e/helpers/mockModelScenario'
@@ -45,13 +47,14 @@ import { hubSpawnEnv } from '../tests/e2e/helpers/server'
 import { readEntry, writeEntry } from '../tests/e2e/helpers/storage'
 import { startSuiteServer } from '../tests/e2e/helpers/suiteServer'
 import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
+import { chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
-import { captureAgentFleetClip, captureInputQueueClip, captureParallelWorktreesClip, captureRemoteWorkersClip, captureTilingFloatingClip } from './siteClips'
+import { captureAgentFleetClip, captureInputQueueClip, captureParallelWorktreesClip, captureRemoteWorkersClip, captureTilingFloatingClip, captureTranscriptNavigationClip } from './siteClips'
 import { selectedClipKeys } from './siteClipSelection'
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
-import { fleetRules, printModelRequests, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
-import { centerCanvasClip, clampClip, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, installRegisterWorkerRoutes, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, sendTerminalLine, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme } from './sitePageHelpers'
+import { fleetRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
+import { centerCanvasClip, clampClip, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, installRegisterWorkerRoutes, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, sendTerminalLine, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer } from './sitePageHelpers'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright-core') as typeof import('@playwright/test')
@@ -1152,6 +1155,136 @@ async function captureSecurityAndLauncherViews(
   }
 }
 
+async function captureTranscriptNavigationViews(
+  browser: Browser,
+  server: { hubUrl: string, adminToken: string, workerId: string },
+  repos: Awaited<ReturnType<typeof createFixtureRepos>>,
+  recorded: Record<string, ClipRect>,
+): Promise<void> {
+  const { hubUrl, adminToken, workerId } = server
+  const wsNav = await createWorkspaceViaAPI(hubUrl, adminToken, 'Payment gateway audit')
+  const adminCookie = parseSessionCookie(adminToken)
+  const navCtx = await browser.newContext({
+    baseURL: hubUrl,
+    viewport: VIEWPORT,
+    deviceScaleFactor: 2,
+    colorScheme: 'light',
+  })
+  await usePlainBusyText(navCtx)
+  await navCtx.addCookies([
+    {
+      name: adminCookie.name,
+      value: adminCookie.value,
+      domain: E2E_BROWSER_HOST,
+      path: '/',
+      httpOnly: true,
+    },
+  ])
+  const p = await navCtx.newPage()
+  try {
+    await openAgentViaAPI(server, wsNav, deliberateWorkingDir(repos.wtRetryJitter, 'documentation transcript navigation screenshots'), {
+      ...agentOpenOptions(AgentProvider.CLAUDE_CODE, {
+        optionValues: { permissionMode: 'default' },
+      }),
+      title: 'Gateway audit',
+    })
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, wsNav, 1, 45_000)
+
+    await p.clock.install()
+    await p.goto('/', { waitUntil: 'domcontentloaded' })
+    const wsRow = p.locator(`[data-testid="workspace-item-${wsNav}"]:visible`).first()
+    await wsRow.waitFor({ state: 'visible', timeout: 25_000 })
+    if (await wsRow.getAttribute('data-active') !== 'true')
+      await wsRow.getByTestId('workspace-title').click()
+    const tile = p.locator('[data-testid="tile"]').first()
+    await tile.waitFor({ state: 'visible', timeout: 20_000 })
+
+    for (const turn of TRANSCRIPT_NAV_TURNS) {
+      await typeComposerAndSend(p, turn.prompt)
+      await waitForTileAnswer(tile, turn.marker)
+    }
+
+    const rail = visibleOnly(p.locator(RAIL))
+    await rail.waitFor({ state: 'visible', timeout: 15_000 })
+    await waitFor('six reader marks on the scroll rail', async () => {
+      return (await visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).count()) === TRANSCRIPT_NAV_TURNS.length
+    }, 15_000)
+
+    const chatClip = await centerCanvasClip(p)
+    const scroller = chatScrollContainer(p)
+    const scrollerBox = await requireBox(scroller, 'transcript navigation scroller')
+    const lightRailNow = async () => {
+      await p.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
+      await p.mouse.wheel(0, -140)
+      await waitFor('scroll rail lit', async () => {
+        return (await rail.evaluate(el => getComputedStyle(el).opacity)) === '1'
+      }, 5_000)
+    }
+
+    // 1. Scroll rail + clickable Hover Lens (light & dark).
+    await lightRailNow()
+    const firstReaderMark = visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).first()
+    const markBox = await requireBox(firstReaderMark, 'first reader mark')
+    await p.mouse.move(markBox.x + markBox.width / 2, markBox.y + markBox.height / 2)
+    await visibleOnly(p.locator(LENS)).waitFor({ state: 'visible', timeout: 10_000 })
+    for (const theme of ['light', 'dark'] as const) {
+      await waitForTheme(p, theme)
+      await snap(p, 'transcript-scroll-rail-lens', theme, chatClip, recorded)
+    }
+
+    // 2. Click the highlighted row in the Hover Lens so the Back chip appears, then open Outline (light & dark).
+    await visibleOnly(p.locator(LENS_CURRENT_ROW)).first().click()
+    await visibleOnly(p.locator(BACK_CHIP)).waitFor({ state: 'visible', timeout: 10_000 })
+    await visibleOnly(p.locator(EPISODE_HEADER_TOGGLE)).click()
+    const outline = visibleOnly(p.locator(OUTLINE))
+    await outline.waitFor({ state: 'visible', timeout: 10_000 })
+    await outline.locator(OUTLINE_EPISODE_TOGGLE).first().click()
+    await p.waitForTimeout(200)
+    for (const theme of ['light', 'dark'] as const) {
+      await waitForTheme(p, theme)
+      await lightRailNow()
+      await snap(p, 'transcript-outline-panel', theme, chatClip, recorded)
+    }
+
+    // 3. Close Outline, return to the tail, flush read position, append a turn, and simulate an 11-minute absence.
+    await waitForTheme(p, 'light')
+    await outline.locator(OUTLINE_CLOSE).click()
+    await outline.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+    await visibleOnly(p.locator(BACK_CHIP)).click()
+    await visibleOnly(p.locator(BACK_CHIP)).waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+    await p.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
+    await p.mouse.wheel(0, 600)
+    await p.clock.fastForward(6_000)
+
+    await typeComposerAndSend(p, TRANSCRIPT_NAV_NEW_TURN.prompt)
+    await waitForTileAnswer(tile, TRANSCRIPT_NAV_NEW_TURN.marker)
+    await p.locator('[data-testid="thinking-indicator"]:visible').waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+    await p.clock.fastForward(11 * 60 * 1000)
+    await p.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
+    await p.mouse.wheel(0, 120)
+
+    const pill = visibleOnly(p.locator(READ_MARKER_PILL))
+    await pill.waitFor({ state: 'visible', timeout: 15_000 })
+    await visibleOnly(p.locator(RAIL_READ_LINE)).waitFor({ state: 'visible', timeout: 10_000 })
+    await pill.click()
+    await visibleOnly(p.locator(READ_DIVIDER)).waitFor({ state: 'visible', timeout: 10_000 })
+    await visibleOnly(p.locator(EPISODE_HEADER)).waitFor({ state: 'visible', timeout: 10_000 })
+    for (const theme of ['light', 'dark'] as const) {
+      await waitForTheme(p, theme)
+      await p.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
+      await p.mouse.wheel(0, 1)
+      await waitFor('scroll rail lit for read position', async () => {
+        return (await rail.evaluate(el => getComputedStyle(el).opacity)) === '1'
+      }, 5_000)
+      await snap(p, 'transcript-read-position', theme, chatClip, recorded)
+    }
+  }
+  finally {
+    await navCtx.close()
+    await deleteWorkspaceViaAPI(hubUrl, adminToken, wsNav).catch(() => {})
+  }
+}
+
 async function main(): Promise<void> {
   // initGitRepo of the E2E helpers runs git with this environment, and so does each process that
   // the suite starts. A generator that a git hook starts would otherwise build its fixtures in the
@@ -1198,6 +1331,7 @@ async function main(): Promise<void> {
       rules: [
         ...fleetRules(repos),
         ...workspaceTabRules(),
+        ...transcriptNavRules(),
         {
           // Codex consolidates its memories after a turn, in requests of its own. The shared
           // housekeeping rule matches another wording of that request. Without this rule each
@@ -1690,6 +1824,7 @@ async function main(): Promise<void> {
             }, 15_000)
             await captureInputQueueClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, claudeId, runDir)
           },
+          navigation: () => captureTranscriptNavigationClip(videoBrowser, server, repos, runDir),
         }
         console.log(`DOCS_CLIPS_ONLY=1: capturing the ${clipsOnly.join(', ')} clips (light & dark) at 2x Retina ...`)
         for (const key of clipsOnly)
@@ -1756,6 +1891,10 @@ async function main(): Promise<void> {
 
       console.log('Capturing input queue steering workflow clips (light & dark) ...')
       await captureInputQueueClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, claudeId, runDir)
+
+      console.log('Capturing transcript navigation screenshots and workflow clips (light & dark) ...')
+      await captureTranscriptNavigationViews(browser, server, repos, recordedClips)
+      await captureTranscriptNavigationClip(videoBrowser, server, repos, runDir)
 
       console.log('Capturing OAuth consent, Worker key mismatch, and Desktop Launcher views (light & dark) ...')
       await captureSecurityAndLauncherViews(

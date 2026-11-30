@@ -2,7 +2,7 @@
 title: "Keyboard Shortcuts"
 description: "Default keyboard shortcuts for workspaces, tabs, splits, terminals, and coding agents in LeapMux, plus account-synced customization in Preferences."
 type: docs
-weight: 9
+weight: 10
 ---
 
 You can open agents and terminals, switch tabs, split panes, toggle the Quake terminal, and steer the agent input queue without leaving the keyboard. Every workspace shortcut can be remapped in **Preferences → Keyboard Shortcuts**, and custom bindings sync automatically across your devices.
@@ -75,7 +75,7 @@ On macOS, modifiers use Apple symbols: `⌘` (Command), `⌃` (Control), `⌥` (
 **Windows AltGr layouts:** On a keyboard layout that types characters with `AltGr`, `Ctrl+Alt+E`, `Ctrl+Alt+O`, and `Ctrl+Alt+B` also fire for `AltGr+E`, `AltGr+O`, and `AltGr+B` because Windows reports `AltGr` as `Ctrl+Alt`. Give those three commands other chords in **Preferences → Keyboard Shortcuts** — see [Customizing shortcuts](#customizing-shortcuts).
 {{< /callout >}}
 
-When a turn is running and the composer is empty, `⌘Enter` / `Ctrl+Enter` acts on the input queue in one step: it resumes a paused queue (or opens **Recover login** when paused for authentication recovery) and triggers **Steer** or **Preempt** on the first waiting item. When the composer has text, an attachment, or a pending prompt, `⌘Enter` / `Ctrl+Enter` submits the composer instead. See [Coding Agents](/docs/using/coding-agents/#input-queue-scheduling-and-steering).
+When a turn is running and the composer is empty, `⌘Enter` / `Ctrl+Enter` acts on the input queue in one step: it resumes a paused queue (or opens **Recover login** when paused for authentication recovery) and triggers **Steer** or **Preempt** on the first waiting item. When the composer has text, an attachment, or a pending prompt, `⌘Enter` / `Ctrl+Enter` submits the composer instead. See [Coding Agents](/docs/using/coding-agents/#input-queue-scheduling-and-steering) for queue controls and [Transcript Navigation](/docs/using/transcript-navigation/) for the scroll rail, outline, and Back chip.
 
 ### Terminal
 

@@ -2,7 +2,7 @@
 title: "Worktrees & Branches"
 description: "Run multiple coding agents on one repository without conflicts using git worktrees: choose a branch or worktree, switch or delete branches, push changes, and protect uncommitted work."
 type: docs
-weight: 3
+weight: 4
 ---
 
 LeapMux is designed to run multiple coding agents on the same repository at the same time. **Git worktrees keep their work isolated**: each agent or terminal can run in its own linked worktree on its own branch with a separate working copy. This chapter covers creating and switching branches or worktrees, deleting them safely, pushing work, and how LeapMux guards against losing uncommitted changes when you close tabs.

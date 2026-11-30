@@ -11,13 +11,16 @@ import { basename, join } from 'node:path'
 import { AgentProvider } from '../src/generated/proto/leapmux/v1/agent_pb'
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
 import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, getTestChannel, openAgentViaAPI } from '../tests/e2e/helpers/api'
+import { BACK_CHIP, EPISODE_HEADER, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, OUTLINE_FILTER_INPUT } from '../tests/e2e/helpers/chatOutline'
+import { LENS, LENS_CURRENT_ROW, RAIL, RAIL_MARK } from '../tests/e2e/helpers/chatScrollRail'
 import { cssAttributeValue } from '../tests/e2e/helpers/cssAttribute'
 import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
 import { deliberateWorkingDir } from '../tests/e2e/helpers/providerWorkingDir'
 import { queuedInputRow } from '../tests/e2e/helpers/steer'
 import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
+import { chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
-import { FLEET_AGENTS, WORKSPACE_TAB_TURNS } from './siteFleetScript'
+import { FLEET_AGENTS, TRANSCRIPT_NAV_TURNS, WORKSPACE_TAB_TURNS } from './siteFleetScript'
 import { activeTab, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, installRegisterWorkerRoutes, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, parseSessionCookie, presentWorkerAsLinuxHost, requireBox, requireTileId, resetLeftSidebarScroll, sendToTile, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, usePlainBusyText, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer } from './sitePageHelpers'
 import { SiteVideoRecorder } from './siteVideoRecorder'
 
@@ -828,6 +831,167 @@ export async function captureInputQueueClip(
     }
     finally {
       await ctx.close()
+    }
+  }
+}
+
+/**
+ * The transcript navigation clip: demonstrates the two-lane scroll rail, clickable hover lens
+ * with discrete wheel-stepping across landmarks, docked outline panel with episode expansion,
+ * filter pills, live prompt search, and returning with the floating Back chip.
+ */
+export async function captureTranscriptNavigationClip(
+  videoBrowser: Browser,
+  server: { hubUrl: string, adminToken: string, workerId: string },
+  repos: FixtureRepos,
+  runDir: string,
+): Promise<void> {
+  if (!await hasFfmpeg())
+    return
+  const { hubUrl, adminToken, workerId } = server
+  const reason = 'documentation transcript navigation clip'
+
+  for (const theme of ['light', 'dark'] as const) {
+    const wsNav = await createWorkspaceViaAPI(hubUrl, adminToken, 'Payment gateway audit')
+    const workDir = join(runDir, `clip-navigation-${theme}`)
+    const { ctx, page: p } = await openVideoPage(videoBrowser, hubUrl, adminToken, theme)
+    try {
+      await openAgentViaAPI(server, wsNav, deliberateWorkingDir(repos.wtRetryJitter, reason), {
+        ...agentOpenOptions(AgentProvider.CLAUDE_CODE, {
+          optionValues: { permissionMode: 'default' },
+        }),
+        title: 'Gateway audit',
+      })
+      await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, wsNav, 1, 45_000)
+
+      await p.goto('/', { waitUntil: 'domcontentloaded' })
+      const wsRow = p.locator(`[data-testid="workspace-item-${wsNav}"]:visible`).first()
+      await wsRow.waitFor({ state: 'visible', timeout: 25_000 })
+      if (await wsRow.getAttribute('data-active') !== 'true')
+        await wsRow.getByTestId('workspace-title').click()
+      const tile = p.locator('[data-testid="tile"]').first()
+      await tile.waitFor({ state: 'visible', timeout: 20_000 })
+
+      // Seed the six turns so the conversation overflows and populates both rail lanes.
+      for (const turn of TRANSCRIPT_NAV_TURNS) {
+        await typeComposerAndSend(p, turn.prompt)
+        await waitForTileAnswer(tile, turn.marker)
+      }
+
+      const rail = visibleOnly(p.locator(RAIL))
+      await rail.waitFor({ state: 'visible', timeout: 15_000 })
+      await waitFor('six reader marks on the scroll rail', async () => {
+        return (await visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).count()) === TRANSCRIPT_NAV_TURNS.length
+      }, 15_000)
+
+      // Settle theme and syntax colors first, then scroll slightly so frame 0 (poster) captures the lit rail.
+      const outputs = clipOutputs('transcript-navigation', theme)
+      await waitForTheme(p, theme)
+      await resetLeftSidebarScroll(p)
+      await settleSyntaxColors(p, `${basename(outputs.smallVideo, '.mp4')} clip`)
+
+      const scroller = chatScrollContainer(p)
+      const scrollerBox = await requireBox(scroller, 'transcript navigation chat scroller')
+      await p.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
+      await p.mouse.wheel(0, -140)
+      await waitFor('scroll rail lit before frame 0', async () => {
+        return (await rail.evaluate(el => getComputedStyle(el).opacity)) === '1'
+      }, 5_000)
+
+      const recorder = await SiteVideoRecorder.start(p, {
+        workDir,
+        viewport: CLIP_VIEWPORT,
+        scaleFactor: 2,
+      })
+      await recorder.wait(450)
+
+      // 1. Hover the first reader mark on the rail to open the clickable Hover Lens.
+      const firstReaderMark = visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).first()
+      await recorder.hoverLocator(firstReaderMark, 260)
+      const lens = visibleOnly(p.locator(LENS))
+      await lens.waitFor({ state: 'visible', timeout: 10_000 })
+
+      // Zoom smoothly onto the upper-right region (EpisodeHeader, Hover Lens, and scroll rail).
+      const lensBox = await requireBox(lens, 'rail hover lens')
+      const railBox = await requireBox(rail, 'scroll rail')
+      const headerBox = await requireBox(visibleOnly(p.locator(EPISODE_HEADER)), 'episode header')
+      const lensRegion = unionRects(
+        unionRects(lensBox, {
+          x: railBox.x,
+          y: headerBox.y,
+          width: railBox.width,
+          height: lensBox.y + lensBox.height - headerBox.y + 40,
+        }),
+        {
+          x: Math.max(headerBox.x, lensBox.x - 120),
+          y: headerBox.y,
+          width: 120,
+          height: 80,
+        },
+      )
+      await recorder.zoomToRect(lensRegion, { padding: 36, maxZoom: 1.45, transitionMs: 420 })
+      await recorder.wait(650)
+
+      // 2. Glide across the hover bridge onto the Hover Lens, step two landmarks by wheel, and click.
+      const lensBoxNow = await requireBox(lens, 'rail hover lens after zoom')
+      await recorder.movePointer(lensBoxNow.x + lensBoxNow.width * 0.65, lensBoxNow.y + lensBoxNow.height * 0.45, 8, 110)
+      await recorder.wait(320)
+      await p.mouse.wheel(0, 120)
+      await recorder.wait(580)
+      await p.mouse.wheel(0, 120)
+      await recorder.wait(650)
+
+      const currentLensRow = visibleOnly(p.locator(LENS_CURRENT_ROW)).first()
+      await recorder.clickLocator(currentLensRow, 180)
+      const backChip = visibleOnly(p.locator(BACK_CHIP))
+      await backChip.waitFor({ state: 'visible', timeout: 10_000 })
+      await recorder.wait(650)
+
+      // 3. Zoom back out to show EpisodeHeader, docked Outline panel, and Back chip together.
+      await recorder.zoomOut({ transitionMs: 420 })
+      await recorder.wait(250)
+
+      await recorder.clickLocator(visibleOnly(p.locator(EPISODE_HEADER_TOGGLE)), 220)
+      const outline = visibleOnly(p.locator(OUTLINE))
+      await outline.waitFor({ state: 'visible', timeout: 10_000 })
+      await recorder.wait(550)
+
+      // Expand the first episode to show the vertical tree guide and nested turn entry.
+      const firstToggle = outline.locator(OUTLINE_EPISODE_TOGGLE).first()
+      await recorder.clickLocator(firstToggle, 200)
+      await recorder.wait(800)
+
+      // Switch to the "Needs you" filter pill, then back to "All" and live-filter by prompt text.
+      await recorder.clickLocator(outline.getByRole('radio', { name: 'Needs you' }), 200)
+      await recorder.wait(850)
+      await recorder.clickLocator(outline.getByRole('radio', { name: 'All' }), 180)
+      await recorder.wait(350)
+
+      const filterInput = outline.locator(OUTLINE_FILTER_INPUT)
+      await recorder.clickLocator(filterInput, 180)
+      await p.keyboard.type('webhook', { delay: 42 })
+      await waitFor('outline filtered to webhook episode', async () => {
+        return (await outline.locator(OUTLINE_EPISODE).count()) === 1
+      }, 10_000)
+      await recorder.wait(750)
+
+      // Jump to the filtered episode, close the outline, and return with the Back chip.
+      await recorder.clickLocator(outline.locator(OUTLINE_EPISODE).first(), 200)
+      await recorder.wait(500)
+      await recorder.clickLocator(outline.locator(OUTLINE_CLOSE), 200)
+      await outline.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+      await recorder.wait(400)
+
+      await recorder.clickLocator(backChip, 240)
+      await backChip.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+      await recorder.wait(950)
+
+      await finishClipRecording(recorder, outputs)
+      await p.close()
+    }
+    finally {
+      await ctx.close()
+      await deleteWorkspaceViaAPI(hubUrl, adminToken, wsNav).catch(() => {})
     }
   }
 }

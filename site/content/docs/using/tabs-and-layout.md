@@ -2,7 +2,7 @@
 title: "Tabs & Layout"
 description: "Arrange your workspace canvas in LeapMux: manage agent, terminal, file, and image tabs, build splits and grids, pop out floating windows, and switch between desktop and mobile layouts."
 type: docs
-weight: 4
+weight: 5
 ---
 
 The center of every workspace is a tiling canvas. Divide it into **tiles** (rectangular panes), fill each tile with **tabs**, arrange tiles into splits or grids, or pop any tab out into a draggable **floating window**. Your tiling tree, tabs, and floating window geometry sync live across all of your devices (while active focus and window stacking order stay local). See [Workspaces](/docs/using/workspaces/#live-sync-across-devices) for sync details.
