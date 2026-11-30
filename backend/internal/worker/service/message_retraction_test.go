@@ -269,7 +269,7 @@ func TestClaudeRetractionRollsBackAndRetriesBeforeReplacement(t *testing.T) {
 	before, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: "agent-1"})
 	require.NoError(t, err)
 	require.Len(t, before, 3)
-	require.NotNil(t, before[2].MarkType, "the evicted result owns a stored mark")
+	require.NotNil(t, before[2].LandmarkKind, "the evicted result owns a stored landmark")
 	_, err = svc.DB.ExecContext(ctx, `CREATE TRIGGER refuse_second_claude_delete BEFORE DELETE ON messages
 		WHEN OLD.idempotency_key = 'old-open' BEGIN SELECT RAISE(ABORT, 'the second deletion failed'); END`)
 	require.NoError(t, err)
@@ -296,9 +296,9 @@ func TestClaudeRetractionRollsBackAndRetriesBeforeReplacement(t *testing.T) {
 		_, err := read(row.IdempotencyKey)
 		require.ErrorIs(t, err, sql.ErrNoRows)
 	}
-	marks, err := svc.Queries.ListMessageMarksByAgentID(ctx, "agent-1")
+	landmarks, err := svc.Queries.ListLandmarksByAgentID(ctx, "agent-1")
 	require.NoError(t, err)
-	assert.Empty(t, marks, "the removed result also leaves the mark query")
+	assert.Empty(t, landmarks, "the removed result also leaves the landmark query")
 	removedOpener, err := ordered.ReadToolRequest("old")
 	require.NoError(t, err)
 	assert.Nil(t, removedOpener)

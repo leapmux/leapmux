@@ -1,16 +1,15 @@
 // ---------------------------------------------------------------------------
 // General grapheme-aware snippet truncator
 //
-// Tidies an arbitrary text body into a bounded, single-snippet preview: collapse
+// Tidies an arbitrary text body into a short, single-snippet preview: collapse
 // horizontal whitespace, cap blank-line runs, and truncate at a grapheme boundary
 // with a trailing ellipsis. When truncated, the cut is markdown-aware via
-// `markdownSafeCut` so the preview re-parses cleanly (the scroll-rail tooltip
-// renders it as markdown). Provider- and feature-neutral (no mark-preview /
-// message concerns), so any surface that needs a short snippet of a longer body
-// can reuse it.
+// `markdownSafeCut` so a markdown consumer can re-parse it cleanly. Provider- and
+// feature-neutral (no landmark / message concerns), so any surface that needs a
+// short snippet of a longer body can reuse it.
 //
-// Extracted for the scroll-rail mark preview -- the preview
-// was its first caller, which is why the exported names keep the `preview` prefix.
+// Originally extracted for timeline landmark previews, which is why the exported
+// names keep the `preview` prefix.
 // ---------------------------------------------------------------------------
 
 import { markdownSafeCut } from './markdownSafeCut'

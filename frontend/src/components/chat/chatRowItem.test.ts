@@ -55,6 +55,10 @@ describe('sameChatRowItems', () => {
     expect(sameChatRowItems([base], [
       { ...base, kind: 'tool_result' },
     ])).toBe(false)
+    // dividerAbove reserves the read-divider gap above the row.
+    expect(sameChatRowItems([base], [
+      { ...base, dividerAbove: true },
+    ])).toBe(false)
   })
 
   it('compares an absent optional field as a value', () => {

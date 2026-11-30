@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { providerFor } from '../registry'
 import { input } from '../testUtils'
 import { classifyCommandCodeMessage } from './classification'
@@ -197,16 +198,16 @@ describe('command code provider', () => {
   })
 
   it('shows an explicit native failure at the turn boundary', () => {
-    expect(commandCodeResultDivider({
+    expect(drawTurnEnd(commandCodeResultDivider, {
       method: 'turn/completed',
       params: {
         stopReason: 'run_error',
         error: { message: 'Native connection failed.' },
       },
-    })).toMatchObject({
+    }, MessageCompletion.ERROR)).toMatchObject({
       isError: true,
       label: expect.stringContaining('Native connection failed.'),
     })
-    expect(commandCodeResultDivider({ method: 'another/method' })).toBeNull()
+    expect(commandCodeResultDivider({ method: 'another/method' }, 'ended')).toBeNull()
   })
 })

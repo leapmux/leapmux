@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MESSAGE_METADATA_FIELD } from '~/generated/contracts/worker-vocab'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { extractChatRow, extractedRow } from '../../../rowExtraction'
 import { resolveMessageForRendering } from '../../registry'
 import { deepseekHarnessResultDivider } from './resultDivider'
@@ -22,7 +23,7 @@ function turnEnd(reason: Record<string, unknown>, durationMs?: unknown): Record<
 
 describe('deepseekHarnessResultDivider', () => {
   it.each(['user', 'parent', 'disposed', 'legacy'])('shows a native aborted turn as interrupted for %s', (kind) => {
-    expect(deepseekHarnessResultDivider({
+    expect(drawTurnEnd(deepseekHarnessResultDivider, {
       type: 'turn/end',
       data: {
         turn: 1,
@@ -31,13 +32,13 @@ describe('deepseekHarnessResultDivider', () => {
           reason: { kind },
         },
       },
-    })).toMatchObject({
+    }, MessageCompletion.INTERRUPTED)).toMatchObject({
       label: expect.stringContaining('Turn interrupted'),
     })
   })
 
   it('shows the message from the native structured error', () => {
-    expect(deepseekHarnessResultDivider({
+    expect(drawTurnEnd(deepseekHarnessResultDivider, {
       type: 'turn/end',
       data: {
         turn: 1,
@@ -46,7 +47,7 @@ describe('deepseekHarnessResultDivider', () => {
           error: { message: 'The exact native failure.', code: 'HTTP_400', status: 400 },
         },
       },
-    })).toMatchObject({
+    }, MessageCompletion.ERROR)).toMatchObject({
       isError: true,
       label: expect.stringContaining('The exact native failure.'),
     })
@@ -55,30 +56,30 @@ describe('deepseekHarnessResultDivider', () => {
   // The native turn end states no duration. The Worker measures each turn from the times of its native start and end
   // events, and adds the duration to the turn end.
   it('states the duration that the Worker measured for a completed turn', () => {
-    expect(deepseekHarnessResultDivider(turnEnd({ kind: 'completed' }, 2300))).toEqual({ label: 'Turn ended (2.3s)' })
+    expect(drawTurnEnd(deepseekHarnessResultDivider, turnEnd({ kind: 'completed' }, 2300), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended (2.3s)' })
   })
 
   it('keeps a measured zero as a duration', () => {
-    expect(deepseekHarnessResultDivider(turnEnd({ kind: 'completed' }, 0))).toEqual({ label: 'Turn ended (0ms)' })
+    expect(drawTurnEnd(deepseekHarnessResultDivider, turnEnd({ kind: 'completed' }, 0), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended (0ms)' })
   })
 
   it('states the duration before the token limit', () => {
-    expect(deepseekHarnessResultDivider(turnEnd({ kind: 'max-tokens' }, 2300))).toEqual({ label: 'Turn ended (2.3s, token limit)' })
+    expect(drawTurnEnd(deepseekHarnessResultDivider, turnEnd({ kind: 'max-tokens' }, 2300), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended (2.3s, token limit)' })
   })
 
   it('states the duration of a turn that the user interrupted', () => {
-    expect(deepseekHarnessResultDivider(turnEnd({
+    expect(drawTurnEnd(deepseekHarnessResultDivider, turnEnd({
       kind: 'aborted',
       reason: { kind: 'user' },
-    }, 1500))).toEqual({ label: 'Turn interrupted (1.5s)' })
-    expect(deepseekHarnessResultDivider(turnEnd({ kind: 'completed' }, 1500), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted (1.5s)' })
+    }, 1500), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted (1.5s)' })
+    expect(drawTurnEnd(deepseekHarnessResultDivider, turnEnd({ kind: 'completed' }, 1500), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted (1.5s)' })
   })
 
   it('states the duration and the native error of a failed turn', () => {
-    expect(deepseekHarnessResultDivider(turnEnd({
+    expect(drawTurnEnd(deepseekHarnessResultDivider, turnEnd({
       kind: 'error',
       error: { message: 'The exact native failure.' },
-    }, 900)))
+    }, 900), MessageCompletion.ERROR))
       .toEqual({ label: 'Turn failed (900ms) — The exact native failure.', isError: true })
   })
 
@@ -86,7 +87,7 @@ describe('deepseekHarnessResultDivider', () => {
     ['absent', undefined],
     ['not a number', '2300'],
   ])('states no duration when the duration is %s', (_case, durationMs) => {
-    expect(deepseekHarnessResultDivider(turnEnd({ kind: 'completed' }, durationMs))).toEqual({ label: 'Turn ended' })
+    expect(drawTurnEnd(deepseekHarnessResultDivider, turnEnd({ kind: 'completed' }, durationMs), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
   })
 
   it('reads the duration from the Worker metadata of the stored turn end', () => {
@@ -99,7 +100,7 @@ describe('deepseekHarnessResultDivider', () => {
       supplementalContent: undefined,
       messageMetadata: { [MESSAGE_METADATA_FIELD.DurationMs]: 2300, [MESSAGE_METADATA_FIELD.ToolUses]: 0 },
     }, AgentProvider.DEEPSEEK_HARNESS)
-    const row = extractedRow(extractChatRow(AgentProvider.DEEPSEEK_HARNESS, resolved, { kind: 'result_divider' }))
+    const row = extractedRow(extractChatRow(AgentProvider.DEEPSEEK_HARNESS, resolved, { kind: 'result_divider' }, { completion: MessageCompletion.COMPLETE }))
     expect(row?.kind === 'divider'
       ? row.divider.label
       : null).toBe('Turn ended (2.3s)')

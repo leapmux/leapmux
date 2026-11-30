@@ -1,0 +1,126 @@
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
+import { describe, expect, it } from 'vitest'
+import { CLIP_KEYS } from './siteClipSelection'
+import {
+  ALL_SCREENSHOT_NAMES,
+  CLIP_MEDIA_NAMES,
+  formatMediaTargetList,
+  normalizeMediaTarget,
+  parseMediaSelection,
+} from './siteMediaSelection'
+
+describe('normalizeMediaTarget', () => {
+  it('normalizes paths, extensions, 2x suffixes, theme suffixes, and poster suffixes', () => {
+    expect(normalizeMediaTarget('hero-workspace')).toBe('hero-workspace')
+    expect(normalizeMediaTarget('site/static/images/docs/hero-workspace-dark.png')).toBe('hero-workspace')
+    expect(normalizeMediaTarget('transcript-navigation-light-2x.mp4')).toBe('transcript-navigation')
+    expect(normalizeMediaTarget('site/static/images/docs/agent-fleet-poster-light.png')).toBe('agent-fleet')
+    expect(normalizeMediaTarget('NAVIGATION')).toBe('navigation')
+  })
+})
+
+describe('parseMediaSelection', () => {
+  it('selects every screenshot and clip when invoked without arguments', () => {
+    const plan = parseMediaSelection([])
+    expect(plan.mode).toBe('run')
+    if (plan.mode !== 'run')
+      return
+    expect(plan.isFiltered).toBe(false)
+    expect(plan.screenshots.size).toBe(ALL_SCREENSHOT_NAMES.length)
+    expect(plan.clips).toEqual([...CLIP_KEYS])
+    expect(plan.needsMainWorkspace).toBe(true)
+    expect(plan.needsQueuePrep).toBe(false)
+    expect(plan.needsVideoBrowser).toBe(true)
+  })
+
+  it('supports --list and --help flags', () => {
+    expect(parseMediaSelection(['--list'])).toEqual({ mode: 'list' })
+    expect(parseMediaSelection(['-l'])).toEqual({ mode: 'list' })
+    expect(parseMediaSelection(['--help'])).toEqual({ mode: 'help' })
+    expect(parseMediaSelection(['-h'])).toEqual({ mode: 'help' })
+    expect(formatMediaTargetList()).toContain('transcript-navigation')
+    expect(formatMediaTargetList()).toContain('transcript-scroll-rail-lens')
+  })
+
+  it('selects self-contained screenshots without requiring main workspace or videoBrowser', () => {
+    const plan = parseMediaSelection(['transcript-scroll-rail-lens', 'site/static/images/docs/login-page-dark.png'])
+    expect(plan.mode).toBe('run')
+    if (plan.mode !== 'run')
+      return
+    expect(plan.isFiltered).toBe(true)
+    expect([...plan.screenshots].toSorted()).toEqual(['login-page', 'transcript-scroll-rail-lens'])
+    expect([...plan.groups].toSorted()).toEqual(['login', 'transcript-nav-views'])
+    expect(plan.clips).toEqual([])
+    expect(plan.needsMainWorkspace).toBe(false)
+    expect(plan.needsVideoBrowser).toBe(false)
+  })
+
+  it('selects clips by canonical name, short key, or filename and preserves canonical order', () => {
+    const plan = parseMediaSelection(['transcript-navigation-dark-2x.mp4', 'fleet'])
+    expect(plan.mode).toBe('run')
+    if (plan.mode !== 'run')
+      return
+    expect(plan.isFiltered).toBe(true)
+    expect(plan.screenshots.size).toBe(0)
+    expect(plan.clips).toEqual(['fleet', 'navigation'])
+    expect(plan.needsMainWorkspace).toBe(false)
+    expect(plan.needsVideoBrowser).toBe(true)
+  })
+
+  it('enables queue prep only when queue clip runs without the input-queue screenshot group', () => {
+    const clipOnly = parseMediaSelection(['input-queue-steering'])
+    expect(clipOnly.mode).toBe('run')
+    if (clipOnly.mode === 'run') {
+      expect(clipOnly.needsMainWorkspace).toBe(true)
+      expect(clipOnly.needsQueuePrep).toBe(true)
+    }
+
+    const withScreenshots = parseMediaSelection(['input-queue,input-queue-steering'])
+    expect(withScreenshots.mode).toBe('run')
+    if (withScreenshots.mode === 'run') {
+      expect(withScreenshots.needsMainWorkspace).toBe(true)
+      expect(withScreenshots.needsQueuePrep).toBe(false)
+    }
+  })
+
+  it('preserves DOCS_CLIPS_ONLY and DOCS_CLIPS_FILTER compatibility when no CLI args are given', () => {
+    const plan = parseMediaSelection([], {
+      DOCS_CLIPS_ONLY: '1',
+      DOCS_CLIPS_FILTER: 'workers,navigation',
+    })
+    expect(plan.mode).toBe('run')
+    if (plan.mode !== 'run')
+      return
+    expect(plan.isFiltered).toBe(true)
+    expect(plan.screenshots.size).toBe(0)
+    expect(plan.clips).toEqual(['workers', 'navigation'])
+    expect(plan.needsMainWorkspace).toBe(true)
+  })
+
+  it('rejects unknown targets and unknown flags clearly', () => {
+    expect(() => parseMediaSelection(['not-a-real-screenshot'])).toThrow(/Unknown site media target/)
+    expect(() => parseMediaSelection(['--bogus'])).toThrow(/Unknown flag/)
+  })
+
+  it('stays in exact sync with every snap() and clipOutputs() call in the generator', () => {
+    const scriptsDir = import.meta.dirname
+    const generatorSrc = readFileSync(resolve(scriptsDir, 'generate-site-media.ts'), 'utf8')
+    const clipsSrc = readFileSync(resolve(scriptsDir, 'siteClips.ts'), 'utf8')
+    const combined = `${generatorSrc}\n${clipsSrc}`
+
+    const actualScreenshots = [
+      ...new Set([
+        ...combined.matchAll(/\bsnap\(\s*\w+,\s*'([^']+)'/g),
+      ].map(m => m[1]!)),
+    ].toSorted()
+    const actualClips = [
+      ...new Set([
+        ...combined.matchAll(/\bclipOutputs\(\s*'([^']+)'/g),
+      ].map(m => m[1]!)),
+    ].toSorted()
+
+    expect([...ALL_SCREENSHOT_NAMES].toSorted()).toEqual(actualScreenshots)
+    expect(Object.values(CLIP_MEDIA_NAMES).toSorted()).toEqual(actualClips)
+  })
+})

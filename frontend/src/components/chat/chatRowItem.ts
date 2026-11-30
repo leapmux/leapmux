@@ -6,6 +6,9 @@
  * a notification. `hasSpanLines` drives the inter-row gap (span-line rows sit closer
  * together so their vertical rails bridge — see SpanLines.css.ts).
  */
+/** Inter-row gap (px) reserved for the "New since ..." read divider above a row. */
+export const READ_DIVIDER_GAP_PX = 32
+
 export interface ChatRowItem {
   id: string
   hasSpanLines: boolean
@@ -36,6 +39,11 @@ export interface ChatRowItem {
    * chatPendingRows): while it has nothing to show, it takes no height and no gap.
    */
   continuesPrevious?: boolean
+  /**
+   * True on the first row after the reader's return point: reserves {@link READ_DIVIDER_GAP_PX}
+   * above the row so the read divider can paint into the gap.
+   */
+  dividerAbove?: boolean
 }
 
 /**
@@ -58,6 +66,8 @@ const GEOMETRY_RELEVANCE: Record<keyof Required<ChatRowItem>, boolean> = {
   kind: true,
   // Decides the gap above the row.
   continuesPrevious: true,
+  // Reserves the read-divider gap above the row.
+  dividerAbove: true,
 }
 
 /** The geometry-affecting ChatRowItem keys, derived once (module load) from the above. */

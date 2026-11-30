@@ -1,0 +1,590 @@
+import type { Episode } from './episodes'
+import type { Landmark } from '~/stores/chatLandmarks'
+import { cleanup, fireEvent, render } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { LandmarkKind, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { ChatOutline } from './ChatOutline'
+import { buildEpisodes } from './episodes'
+import { timelineEntries } from './landmark'
+import { formatLandmarkDay } from './landmarkTime'
+
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+function localMs(year: number, month: number, day: number, hour: number, minute: number): number {
+  return new Date(year, month - 1, day, hour, minute, 0, 0).getTime()
+}
+
+function lm(
+  seq: number,
+  kind: LandmarkKind,
+  atMs: number,
+  completion = MessageCompletion.UNSPECIFIED,
+): Landmark {
+  return {
+    seq: BigInt(seq),
+    kind,
+    atMs,
+    completion,
+  }
+}
+
+function makeEpisodes(): Episode[] {
+  const t0 = localMs(2026, 11, 26, 10, 0)
+  const entries = timelineEntries([
+    lm(10, LandmarkKind.USER_MESSAGE, t0),
+    lm(12, LandmarkKind.FAILED_ROW, t0 + 60_000, MessageCompletion.ERROR),
+    lm(14, LandmarkKind.FAILED_ROW, t0 + 120_000, MessageCompletion.ERROR),
+    lm(20, LandmarkKind.TURN_END, t0 + 180_000, MessageCompletion.COMPLETE),
+    lm(30, LandmarkKind.USER_MESSAGE, t0 + 600_000),
+    lm(35, LandmarkKind.SUBAGENT_REPORT, t0 + 660_000),
+    lm(40, LandmarkKind.TURN_END, t0 + 720_000, MessageCompletion.INTERRUPTED),
+    lm(50, LandmarkKind.TURN_END, t0 + 780_000, MessageCompletion.ERROR),
+  ], false)
+  return buildEpisodes(entries, false)
+}
+
+describe('ChatOutline', () => {
+  const now = localMs(2026, 11, 26, 14, 0)
+
+  it('lists one row per episode with label and second line, omitting zero counts and writing "2 errors"', () => {
+    const episodes = makeEpisodes()
+    const labels = new Map<bigint, string>([
+      [10n, 'Fix the build'],
+      [30n, 'Review PR'],
+    ])
+
+    const { getAllByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={false}
+        labelFor={seq => labels.get(seq)}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={() => {}}
+      />
+    ))
+
+    const epRows = getAllByTestId('chat-outline-episode')
+    expect(epRows).toHaveLength(2)
+    expect(epRows[0]!.textContent).toContain('Fix the build')
+    expect(epRows[0]!.textContent).toContain('10:00')
+    expect(epRows[0]!.textContent).toContain('3m')
+    expect(epRows[0]!.textContent).toContain('1 turn')
+    expect(epRows[0]!.textContent).toContain('2 errors')
+    expect(epRows[0]!.textContent).not.toContain('report')
+
+    expect(epRows[1]!.textContent).toContain('Review PR')
+    expect(epRows[1]!.textContent).toContain('2 turns')
+    expect(epRows[1]!.textContent).toContain('1 report')
+    expect(epRows[1]!.textContent).toContain('1 error')
+  })
+
+  it('shows the role label for a row whose resolved label is empty string', () => {
+    const episodes = makeEpisodes()
+    const { getAllByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={false}
+        labelFor={() => ''}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={() => {}}
+      />
+    ))
+
+    const epRows = getAllByTestId('chat-outline-episode')
+    expect(epRows[0]!.textContent).toContain('Your message')
+  })
+
+  it('shows Before the first prompt for a startless episode and jumps to its firstSeq', () => {
+    const t0 = localMs(2026, 11, 26, 10, 0)
+    const entries = timelineEntries([
+      lm(5, LandmarkKind.SUBAGENT_REPORT, t0),
+      lm(8, LandmarkKind.TURN_END, t0 + 1000, MessageCompletion.COMPLETE),
+    ], false)
+    const episodes = buildEpisodes(entries, false)
+    const onJump = vi.fn()
+
+    const { getByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={false}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={onJump}
+        onClose={() => {}}
+      />
+    ))
+
+    const ep = getByTestId('chat-outline-episode')
+    expect(ep.textContent).toContain('Before the first prompt')
+    fireEvent.click(ep)
+    expect(onJump).toHaveBeenCalledWith(5n)
+  })
+
+  it('jumps to the prompt seq on episode click, expands entries on chevron click, and jumps on entry click', () => {
+    const episodes = makeEpisodes()
+    const onJump = vi.fn()
+
+    const { getAllByTestId, getByText, queryAllByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={false}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={onJump}
+        onClose={() => {}}
+      />
+    ))
+
+    expect(queryAllByTestId('chat-outline-entry')).toHaveLength(0)
+    expect(getByText('2 prompts')).toBeTruthy()
+
+    fireEvent.click(getAllByTestId('chat-outline-episode')[0]!)
+    expect(onJump).toHaveBeenCalledWith(10n)
+
+    fireEvent.click(getAllByTestId('chat-outline-episode-toggle')[0]!)
+    const entries = getAllByTestId('chat-outline-entry')
+    expect(entries.length).toBe(3)
+    // Expanding an episode keeps the prompt counter steady instead of counting nested entries.
+    expect(getByText('2 prompts')).toBeTruthy()
+    fireEvent.click(entries[2]!)
+    expect(onJump).toHaveBeenCalledWith(20n)
+  })
+
+  it('filters by Needs you (attention lane only) and Errors (no interrupted turn)', () => {
+    const episodes = makeEpisodes()
+    const { getByRole, getByText, getAllByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={false}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={() => {}}
+      />
+    ))
+
+    expect(getByText('2 prompts')).toBeTruthy()
+
+    fireEvent.click(getByRole('radio', { name: 'Needs you' }))
+    expect(getByText('3 items')).toBeTruthy()
+    const attentionRoles = getAllByTestId('chat-outline-entry').map(el => el.dataset.role)
+    expect(attentionRoles).toEqual(['turn-waiting', 'turn-interrupted', 'turn-failed'])
+
+    fireEvent.click(getByRole('radio', { name: 'Errors' }))
+    expect(getByText('3 items')).toBeTruthy()
+    const errorEntries = getAllByTestId('chat-outline-entry')
+    expect(errorEntries.map(el => el.dataset.role)).not.toContain('turn-interrupted')
+    expect(errorEntries.map(el => el.dataset.seq)).toEqual(['12', '14', '50'])
+  })
+
+  it('filters episodes by prompt text, warms prompt labels once per non-empty search, and updates when a label resolves', () => {
+    const episodes = makeEpisodes()
+    const [labels, setLabels] = createSignal(new Map<bigint, string>([
+      [10n, 'Deploy backend'],
+    ]))
+    const warmAllPromptLabels = vi.fn()
+
+    const { getByTestId, queryAllByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={false}
+        labelFor={seq => labels().get(seq)}
+        warmLabels={() => {}}
+        warmAllPromptLabels={warmAllPromptLabels}
+        onJump={() => {}}
+        onClose={() => {}}
+      />
+    ))
+
+    const input = getByTestId('chat-outline-filter-input') as HTMLInputElement
+    fireEvent.input(input, {
+      target: { value: 'deploy' },
+    })
+    expect(warmAllPromptLabels).toHaveBeenCalledTimes(1)
+    expect(queryAllByTestId('chat-outline-episode').map(e => e.dataset.seq)).toEqual(['10'])
+
+    fireEvent.input(input, {
+      target: { value: 'review' },
+    })
+    expect(warmAllPromptLabels).toHaveBeenCalledTimes(1)
+    expect(queryAllByTestId('chat-outline-episode')).toHaveLength(0)
+
+    // Clearing and starting a fresh search warms again.
+    fireEvent.input(input, {
+      target: { value: '' },
+    })
+    fireEvent.input(input, {
+      target: { value: 'review' },
+    })
+    expect(warmAllPromptLabels).toHaveBeenCalledTimes(2)
+
+    // Episode 30's label resolves after the input -> joins the filtered list reactively.
+    setLabels(new Map<bigint, string>([
+      [10n, 'Deploy backend'],
+      [30n, 'Review the PR'],
+    ]))
+    expect(queryAllByTestId('chat-outline-episode').map(e => e.dataset.seq)).toEqual(['30'])
+  })
+
+  it('marks the episode of currentSeq, renders the since row, and selects layout attribute from sheet', () => {
+    const episodes = makeEpisodes()
+    const { getByTestId, getAllByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={35n}
+        returnPoint={{
+          seq: 25n,
+          atMs: localMs(2026, 11, 26, 10, 5),
+        }}
+        nowMs={now}
+        sheet={true}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={() => {}}
+      />
+    ))
+
+    expect(getByTestId('chat-outline').dataset.layout).toBe('sheet')
+    const epRows = getAllByTestId('chat-outline-episode')
+    expect(epRows[0]!.dataset.current).toBeUndefined()
+    expect(epRows[1]!.dataset.current).toBe('true')
+    const since = getByTestId('chat-outline-since')
+    expect(since.textContent).toContain('New since 10:05')
+    expect(since.textContent).toContain('2 turns')
+  })
+
+  it('calls onClose on Escape inside the outline and focuses the filter input on mount', () => {
+    const episodes = makeEpisodes()
+    const onClose = vi.fn()
+    const { getByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={false}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={onClose}
+      />
+    ))
+
+    const input = getByTestId('chat-outline-filter-input')
+    expect(document.activeElement).toBe(input)
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('focuses the sheet region without auto-focusing search on touch devices and closes when clicking the scrim', () => {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: query === '(pointer: coarse)',
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })))
+
+    const episodes = makeEpisodes()
+    const onClose = vi.fn()
+    const { getByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={true}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={onClose}
+      />
+    ))
+
+    const sheet = getByTestId('chat-outline')
+    const input = getByTestId('chat-outline-filter-input')
+    expect(document.activeElement).toBe(sheet)
+    expect(document.activeElement).not.toBe(input)
+
+    fireEvent.click(getByTestId('chat-outline-scrim'))
+    expect(onClose).toHaveBeenCalledTimes(1)
+  })
+
+  it('auto-focuses the filter input in sheet layout on narrow desktop viewports with a fine pointer', () => {
+    vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+      matches: false,
+      media: query,
+      onchange: null,
+      addListener: vi.fn(),
+      removeListener: vi.fn(),
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+      dispatchEvent: vi.fn(),
+    })))
+
+    const episodes = makeEpisodes()
+    const { getByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={true}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={() => {}}
+      />
+    ))
+
+    expect(document.activeElement).toBe(getByTestId('chat-outline-filter-input'))
+  })
+
+  it('warms labels in one batch when rows enter the IntersectionObserver viewport', () => {
+    let callback!: IntersectionObserverCallback
+    const observed: Element[] = []
+    class FakeIO {
+      constructor(cb: IntersectionObserverCallback) {
+        callback = cb
+      }
+
+      observe = vi.fn((el: Element) => {
+        observed.push(el)
+      })
+
+      unobserve = vi.fn()
+      disconnect = vi.fn()
+    }
+    vi.stubGlobal('IntersectionObserver', FakeIO)
+
+    const episodes = makeEpisodes()
+    const warmLabels = vi.fn()
+    render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={false}
+        labelFor={() => undefined}
+        warmLabels={warmLabels}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={() => {}}
+      />
+    ))
+
+    expect(observed).toHaveLength(2)
+    callback(
+      observed.map(target => ({ target, isIntersecting: true } as IntersectionObserverEntry)),
+      {} as IntersectionObserver,
+    )
+    expect(warmLabels).toHaveBeenCalledTimes(1)
+    expect(warmLabels).toHaveBeenCalledWith([10n, 30n])
+  })
+
+  it('draws no date line when every row falls on the same local day', () => {
+    const episodes = makeEpisodes()
+    const { queryAllByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={false}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={() => {}}
+      />
+    ))
+
+    expect(queryAllByTestId('chat-outline-day')).toHaveLength(0)
+  })
+
+  it('draws a date line before the first row of a new local day in episode, expanded, and flat filter views', () => {
+    const day1Morning = localMs(2026, 11, 26, 10, 0)
+    const day1Late = localMs(2026, 11, 26, 23, 50)
+    const day2Midnight = localMs(2026, 11, 27, 0, 5)
+    const day2Morning = localMs(2026, 11, 27, 9, 0)
+    const day3Morning = localMs(2026, 11, 28, 8, 30)
+
+    const entries = timelineEntries([
+      // Episode 1: day 1 morning with an error.
+      lm(10, LandmarkKind.USER_MESSAGE, day1Morning),
+      lm(12, LandmarkKind.FAILED_ROW, day1Morning + 60_000, MessageCompletion.ERROR),
+      lm(15, LandmarkKind.TURN_END, day1Morning + 120_000, MessageCompletion.COMPLETE),
+      // Episode 2: starts day 1 late, spans midnight into day 2 (includes a zero-timestamp error).
+      lm(20, LandmarkKind.USER_MESSAGE, day1Late),
+      lm(22, LandmarkKind.FAILED_ROW, day2Midnight, MessageCompletion.ERROR),
+      lm(23, LandmarkKind.FAILED_ROW, 0, MessageCompletion.ERROR),
+      lm(25, LandmarkKind.TURN_END, day2Midnight + 60_000, MessageCompletion.COMPLETE),
+      // Episode 3: starts day 2 morning with an error.
+      lm(30, LandmarkKind.USER_MESSAGE, day2Morning),
+      lm(35, LandmarkKind.TURN_END, day2Morning + 60_000, MessageCompletion.ERROR),
+      // Episode 4: starts day 3 morning with an error.
+      lm(40, LandmarkKind.USER_MESSAGE, day3Morning),
+      lm(45, LandmarkKind.TURN_END, day3Morning + 60_000, MessageCompletion.ERROR),
+    ], false)
+    const episodes = buildEpisodes(entries, false)
+
+    const { getByRole, getAllByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={day3Morning}
+        sheet={false}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={() => {}}
+      />
+    ))
+
+    const list = getByRole('list')
+
+    // Collapsed episode view: date lines before episode 3 (day 2) and episode 4 (day 3).
+    const collapsedHeaders = getAllByTestId('chat-outline-day')
+    expect(collapsedHeaders.map(el => el.textContent)).toEqual([
+      formatLandmarkDay(day2Morning),
+      formatLandmarkDay(day3Morning),
+    ])
+    const collapsedChildren = Array.from(list.children)
+    expect(
+      collapsedChildren[collapsedChildren.indexOf(collapsedHeaders[0]!) + 1]
+        ?.querySelector('[data-testid="chat-outline-episode"]')
+        ?.getAttribute('data-seq'),
+    ).toBe('30')
+    expect(
+      collapsedChildren[collapsedChildren.indexOf(collapsedHeaders[1]!) + 1]
+        ?.querySelector('[data-testid="chat-outline-episode"]')
+        ?.getAttribute('data-seq'),
+    ).toBe('40')
+
+    // Expand episode 2 (spans midnight): day 2 header moves before entry seq 22, and episode 3 gets no duplicate.
+    fireEvent.click(getAllByTestId('chat-outline-episode-toggle')[1]!)
+    const expandedHeaders = getAllByTestId('chat-outline-day')
+    expect(expandedHeaders.map(el => el.textContent)).toEqual([
+      formatLandmarkDay(day2Midnight),
+      formatLandmarkDay(day3Morning),
+    ])
+    const expandedChildren = Array.from(list.children)
+    expect(
+      expandedChildren[expandedChildren.indexOf(expandedHeaders[0]!) + 1]
+        ?.querySelector('[data-testid="chat-outline-entry"]')
+        ?.getAttribute('data-seq'),
+    ).toBe('22')
+
+    // Flat filter view ("Errors"): seq 12 (day 1), 22 (day 2), 23 (atMs 0), 35 (day 2), 45 (day 3).
+    fireEvent.click(getByRole('radio', { name: 'Errors' }))
+    expect(getAllByTestId('chat-outline-entry').map(el => el.dataset.seq)).toEqual(['12', '22', '23', '35', '45'])
+    const errorHeaders = getAllByTestId('chat-outline-day')
+    expect(errorHeaders.map(el => el.textContent)).toEqual([
+      formatLandmarkDay(day2Midnight),
+      formatLandmarkDay(day3Morning),
+    ])
+    const errorChildren = Array.from(list.children)
+    expect(
+      errorChildren[errorChildren.indexOf(errorHeaders[0]!) + 1]
+        ?.querySelector('[data-testid="chat-outline-entry"]')
+        ?.getAttribute('data-seq'),
+    ).toBe('22')
+    expect(
+      errorChildren[errorChildren.indexOf(errorHeaders[1]!) + 1]
+        ?.querySelector('[data-testid="chat-outline-entry"]')
+        ?.getAttribute('data-seq'),
+    ).toBe('45')
+  })
+
+  it('preserves toggle focus and DOM identity on expand/collapse and keeps expansion keyed by episode firstSeq', () => {
+    const baseEpisodes = makeEpisodes()
+    const [episodes, setEpisodes] = createSignal(baseEpisodes)
+    const { getAllByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes()}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={false}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={() => {}}
+      />
+    ))
+
+    const toggle = getAllByTestId('chat-outline-episode-toggle')[0]!
+    toggle.focus()
+    expect(document.activeElement).toBe(toggle)
+
+    fireEvent.click(toggle)
+    expect(getAllByTestId('chat-outline-episode-toggle')[0]).toBe(toggle)
+    expect(document.activeElement).toBe(toggle)
+
+    // Prepend an older episode: episode with firstSeq 10n stays expanded, new older episode stays collapsed.
+    const olderEntry = timelineEntries([
+      lm(1, LandmarkKind.USER_MESSAGE, localMs(2026, 11, 26, 9, 0)),
+      lm(2, LandmarkKind.TURN_END, localMs(2026, 11, 26, 9, 1), MessageCompletion.COMPLETE),
+    ], false)
+    const olderEpisode = buildEpisodes(olderEntry, false)[0]!
+    setEpisodes([olderEpisode, ...baseEpisodes])
+    const togglesAfter = getAllByTestId('chat-outline-episode-toggle')
+    expect(togglesAfter[0]!.getAttribute('aria-expanded')).toBe('false')
+    expect(togglesAfter[1]!.getAttribute('aria-expanded')).toBe('true')
+  })
+})

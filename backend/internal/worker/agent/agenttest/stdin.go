@@ -54,6 +54,23 @@ type nopStdin struct{ io.Writer }
 
 func (nopStdin) Close() error { return nil }
 
+// OnCloseStdin returns w as a process stdin that invokes onClose when Close is called.
+func OnCloseStdin(w io.Writer, onClose func()) io.WriteCloser {
+	return onCloseStdin{Writer: w, onClose: onClose}
+}
+
+type onCloseStdin struct {
+	io.Writer
+	onClose func()
+}
+
+func (s onCloseStdin) Close() error {
+	if s.onClose != nil {
+		s.onClose()
+	}
+	return nil
+}
+
 // FailingStdin is a process stdin that refuses every write, as a closed pipe
 // does.
 type FailingStdin struct{}

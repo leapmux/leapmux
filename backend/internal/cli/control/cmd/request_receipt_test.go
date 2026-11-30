@@ -607,7 +607,7 @@ func TestAgentRequestStatus_CanonicalTransitionAndUserMessageRowPreservesReplies
 					}, nil
 				}
 				// Page 2 transitions to canonical=true, restarting from canonical rows
-				// including the user message row (MARK_TYPE_USER_MESSAGE) followed by two agent replies.
+				// including the user message row (LANDMARK_KIND_USER_MESSAGE) followed by two agent replies.
 				r1 := "first canonical reply"
 				r2 := "final canonical reply"
 				return &leapmuxv1.ListAgentMessagesResponse{
@@ -615,9 +615,9 @@ func TestAgentRequestStatus_CanonicalTransitionAndUserMessageRowPreservesReplies
 					HasMore:        false,
 					Messages: []*leapmuxv1.AgentChatMessage{
 						{
-							Seq:      20,
-							Source:   leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
-							MarkType: leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE,
+							Seq:          20,
+							Source:       leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
+							LandmarkKind: leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE,
 						},
 						{
 							Seq:       21,

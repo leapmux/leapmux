@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { rows as backgroundTaskRows } from '~/components/backgroundtasks/BackgroundTaskPanel.css'
-import { previewCard } from '~/components/chat/ChatScrollRail.css'
+import { lensCard } from '~/components/chat/timeline/RailLens.css'
 import { comboboxListbox } from '~/components/common/FilterableListbox.css'
 import { filteredList } from '~/components/common/LoadingMenu.css'
 import { tooltip } from '~/components/common/Tooltip.css'
@@ -72,7 +72,7 @@ describe('floatingCardSurface', () => {
     // list, so the composite arrives as several class names and never as one string to match.
     const surface = floatingCardSurface.split(' ')
     expect(tooltip.split(' ')).toEqual(expect.arrayContaining(surface))
-    expect(previewCard.split(' ')).toEqual(expect.arrayContaining(surface))
+    expect(lensCard.split(' ')).toEqual(expect.arrayContaining(surface))
   })
 })
 

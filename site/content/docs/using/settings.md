@@ -2,7 +2,7 @@
 title: "Settings & Preferences"
 description: "Configure LeapMux in the Preferences dialog: account, apps, themes, fonts, notifications, chat, terminal, desktop app behavior, files, shortcuts, and device overrides."
 type: docs
-weight: 10
+weight: 11
 ---
 
 All personal and device preferences live in the searchable **Preferences** dialog. Open it from the avatar menu (**Preferences...**), the macOS desktop menu bar, or by pressing `⌘,` / `Ctrl+,`. Press `Esc` or click outside the modal to close it.

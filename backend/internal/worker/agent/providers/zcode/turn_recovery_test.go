@@ -2280,6 +2280,13 @@ func (sink *zcodeCanonicalEndSink) PersistTurnEnd(content agent.MessageContent, 
 	}
 	return err
 }
+func (sink *zcodeCanonicalEndSink) PersistTurnEndUnpublished(content agent.MessageContent, span agent.SpanInfo) error {
+	err := sink.ControlSink.PersistTurnEndUnpublished(content, span)
+	if err == nil {
+		sink.observeNativeEnd(content)
+	}
+	return err
+}
 
 type zcodeCanonicalRetryWriter struct {
 	agent.AutoRetryWriter
@@ -2888,4 +2895,106 @@ func TestZCodeMessageAnchorUsesTheObservedAssistantIdentity(t *testing.T) {
 			assert.Empty(t, stdin.Requests(t), "an observed native response supplies its parent without another request")
 		})
 	}
+}
+
+func TestExpiredBackgroundSettlementRecordsTheTurnCompletion(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.ControlSink{}
+	a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
+	a.HandleOutput(zcodeTurnEventLine(t, 1, "bg", contracts.ZCodeEventTurnStarted, `{"turnNumber":1,"inputSource":"background_task"}`))
+	a.dispatchMu.Lock()
+	a.markZCodeCanonicalRecoveryLocked()
+	a.unlockZCodeDispatch()
+	a.HandleOutput(zcodeTurnEventLine(t, 2, "bg", contracts.ZCodeEventTurnCompleted, `{"resultType":"success"}`))
+
+	a.Mu.Lock()
+	owner := a.turns["bg"]
+	require.NotNil(t, owner)
+	pending := owner.pendingNative
+	state := owner.recovery
+	a.Mu.Unlock()
+	require.NotNil(t, pending)
+
+	settled, err := a.expireZCodeNativeSettlement(t.Context(), owner, state, pending)
+	require.NoError(t, err)
+	assert.True(t, settled)
+
+	workerNotifs := sink.Notifications()
+	require.Len(t, workerNotifs, 1)
+	assert.Equal(t, contracts.NotificationTypeAgentError, workerNotifs[0][contracts.NotificationFieldType])
+
+	notifications := sink.PersistedNotifications()
+	require.Len(t, notifications, 1)
+	var bgNotif struct {
+		Type    string                           `json:"type"`
+		Payload contracts.ZCodeBackgroundTurnEnd `json:"payload"`
+	}
+	require.NoError(t, json.Unmarshal(notifications[0].Content, &bgNotif))
+	assert.Equal(t, contracts.ZCodeRecordBackgroundTurnEnd, bgNotif.Type)
+	assert.Equal(t, int(leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_COMPLETE), bgNotif.Payload.Completion)
+}
+
+type zcodeOrderedWriteSink struct {
+	*agenttest.ControlSink
+	order []string
+}
+
+func (s *zcodeOrderedWriteSink) PersistWorkerNotification(content agent.MessageContent) (bool, error) {
+	var notif map[string]any
+	if json.Unmarshal(content.Original, &notif) == nil && notif[contracts.NotificationFieldType] == contracts.NotificationTypeAgentError {
+		s.order = append(s.order, "agent_error")
+	}
+	return s.ControlSink.PersistWorkerNotification(content)
+}
+
+func (s *zcodeOrderedWriteSink) PersistTurnEnd(content agent.MessageContent, span agent.SpanInfo) error {
+	s.order = append(s.order, "turn_end")
+	return s.ControlSink.PersistTurnEnd(content, span)
+}
+
+func TestExpiredSettlementWritesTheLossBeforeTheTurnEnd(t *testing.T) {
+	t.Parallel()
+	sink := &zcodeOrderedWriteSink{ControlSink: &agenttest.ControlSink{}}
+	a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
+	a.HandleOutput(zcodeTurnEventLine(t, 1, "fg", contracts.ZCodeEventTurnStarted, `{"turnNumber":1}`))
+	a.dispatchMu.Lock()
+	a.markZCodeCanonicalRecoveryLocked()
+	a.unlockZCodeDispatch()
+	a.HandleOutput(zcodeTurnEventLine(t, 2, "fg", contracts.ZCodeEventTurnCompleted, `{"resultType":"success"}`))
+
+	a.Mu.Lock()
+	owner := a.turns["fg"]
+	require.NotNil(t, owner)
+	pending := owner.pendingNative
+	state := owner.recovery
+	a.Mu.Unlock()
+	require.NotNil(t, pending)
+
+	settled, err := a.expireZCodeNativeSettlement(t.Context(), owner, state, pending)
+	require.NoError(t, err)
+	assert.True(t, settled)
+	assert.Equal(t, []string{"agent_error", "turn_end"}, sink.order, "agent error of recovery loss must precede turn-end row")
+}
+
+func TestRecoveryDividerWhileBackgroundRunsStoresTurnEndLandmark(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.ControlSink{}
+	a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
+	a.HandleOutput(zcodeTurnEventLine(t, 1, "fg", contracts.ZCodeEventTurnStarted, `{"turnNumber":1}`))
+	a.HandleOutput(zcodeTurnEventLine(t, 2, "bg", contracts.ZCodeEventTurnStarted, `{"turnNumber":2,"inputSource":"background_task"}`))
+
+	a.Mu.Lock()
+	owner := a.turns["fg"]
+	a.Mu.Unlock()
+	require.NotNil(t, owner)
+
+	evidence := []byte(`{"reason":"prompt_failed"}`)
+	settled := a.settleZCodeTurn(owner, a.zcodeRecoverySettlement(owner, agent.MessageCompletionError, evidence))
+	require.True(t, settled)
+
+	rows := sink.Messages()
+	require.Len(t, rows, 1)
+	assert.False(t, rows[0].TurnEnd)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END, rows[0].LandmarkKind)
+	assert.Equal(t, agent.MessageCompletionError, rows[0].Completion)
 }

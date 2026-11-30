@@ -209,14 +209,10 @@ func (h *OutputHandler) recordAutoReviewApproval(agentID string, provider leapmu
 		return err
 	}
 	compressed, compression := msgcodec.Compress(next)
-	updated, err := h.queries.EnrichMessageContent(ctx, db.EnrichMessageContentParams{
-		ID: row.ID, AgentID: agentID,
-		OriginalContent: row.Content, OriginalCompression: row.ContentCompression,
-		PreviousRevision:    row.SupplementalRevision,
-		SupplementalContent: compressed, SupplementalContentCompression: compression,
-		PreviousSupplementalContent:            row.SupplementalContent,
-		PreviousSupplementalContentCompression: row.SupplementalContentCompression,
-	})
+	params := unchangedEnrichment(row)
+	params.SupplementalContent = compressed
+	params.SupplementalContentCompression = compression
+	updated, err := h.queries.EnrichMessageContent(ctx, params)
 	if errors.Is(err, sql.ErrNoRows) {
 		return errAutoReviewRowChanged
 	}

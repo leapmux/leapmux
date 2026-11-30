@@ -1984,12 +1984,12 @@ tasks:
       - *record_artifacts
 
   generate-site-media:
-    desc: Regenerate deterministic light and dark documentation screenshots and clips from the real frontend (deliberate; committed under site/static/)
+    desc: Regenerate deterministic light and dark documentation screenshots and clips (pass `-- <targets>` or `-- --list` to filter)
     deps: [build-backend, install-frontend-deps]
     cmds:
       # Run explicitly when the UI or screenshot fixtures change. Do not attach
       # to `task site`, so CI and Cloudflare deploys stay fast and Chromium-free.
-      - bun frontend/scripts/generate-site-media.ts
+      - bun frontend/scripts/generate-site-media.ts {{.CLI_ARGS}}
 
   generate-site-cli-cast:
     desc: Regenerate the deterministic CLI asciicast v2 replay from real leapmux commands (committed under site/static/casts/)

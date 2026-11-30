@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
@@ -71,13 +72,15 @@ func TestTurnEndContentCarriesTheCountAndTheUsage(t *testing.T) {
 	t.Parallel()
 	a, _ := newTestAgent(t, nil)
 	raw := []byte(`{"event":"turn.completed"}`)
-	bare := a.turnEndContent(raw)
+	bare := a.turnEndContent(raw, agent.MessageCompletionComplete)
 	assert.Equal(t, raw, bare.Original)
+	assert.Equal(t, agent.MessageCompletionComplete, bare.Completion)
 	assert.Equal(t, map[string]any{contracts.MessageMetadataFieldToolUses: float64(0)}, decodeJSON(t, bare.Metadata))
 
 	a.TurnToolUses = 3
 	a.applyContextReport(json.RawMessage(`{"window_tokens":1000,"input_tokens":10}`))
-	content := a.turnEndContent(raw)
+	content := a.turnEndContent(raw, agent.MessageCompletionError)
+	assert.Equal(t, agent.MessageCompletionError, content.Completion)
 	metadata := decodeJSON(t, content.Metadata)
 	assert.EqualValues(t, 3, metadata[contracts.MessageMetadataFieldToolUses])
 	assert.Contains(t, metadata, contracts.SessionInfoKeyContextUsage)

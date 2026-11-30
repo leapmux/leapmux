@@ -61,7 +61,7 @@ func TestCursorToolTranscriptPreservesNativeContentFields(t *testing.T) {
 			tooltranscripttest.ReleaseToolStoreAtTestEnd(t, transcript)
 			original := []byte(`{"sessionUpdate":"tool_call_update","toolCallId":"image","status":"completed"}`)
 			require.NoError(t, transcript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: original}, agent.SpanInfo{SpanID: "image", Closing: true}))
-			require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`)}, agent.SpanInfo{}))
+			require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 			messages := sink.Messages()
 			require.Len(t, messages, 2)
 			assert.Equal(t, original, messages[0].Content)
@@ -179,7 +179,7 @@ func TestCursorToolTranscriptEnrichesAfterProviderWrites(t *testing.T) {
 	assert.JSONEq(t, string(original), string(sink.Messages()[0].Content))
 
 	insertCursorBlob(t, db, "result", cursorStoredResult)
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	messages := sink.Messages()
 	require.Len(t, messages, 2, "enrichment must not add another tool row")
 	var enriched struct {
@@ -215,7 +215,7 @@ func TestCursorToolTranscriptPreservesResultsWithoutStoreData(t *testing.T) {
 		tooltranscripttest.ReleaseToolStoreAtTestEnd(t, transcript)
 		original := []byte(`{"sessionUpdate":"tool_call_update","toolCallId":"search","status":"failed","rawOutput":{"error":"permission denied"}}`)
 		require.NoError(t, transcript.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: original}, agent.SpanInfo{SpanID: "search", Closing: true}))
-		require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`)}, agent.SpanInfo{}))
+		require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 		assert.JSONEq(t, string(original), string(sink.Messages()[0].Content))
 		assert.Empty(t, transcript.PendingSpanIDsForTest())
 	}
@@ -287,7 +287,7 @@ func TestCursorToolTranscriptDoesNotAdoptUnboundReplayRows(t *testing.T) {
 	assert.Empty(t, messages[0].AgentSessionID)
 	assert.Empty(t, messages[0].SupplementalContent)
 	assert.Empty(t, transcript.PendingSpanIDsForTest(), "an unbound row must retire its native lookup when the sink adopts a session")
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	assert.Empty(t, sink.Messages()[0].SupplementalContent)
 	assert.Empty(t, transcript.PendingSpanIDsForTest())
 }

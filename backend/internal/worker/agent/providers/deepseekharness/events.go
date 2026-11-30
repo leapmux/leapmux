@@ -440,6 +440,7 @@ func (a *Agent) reportStreamFailure(err error) {
 		return
 	}
 	a.streamFailure = err
+	wasActive := a.active
 	stopDone := make(chan struct{})
 	a.failureStopDone = stopDone
 	streams := a.sortedStreamsLocked()
@@ -468,6 +469,11 @@ func (a *Agent) reportStreamFailure(err error) {
 	slog.Warn("DeepSeek Harness Remote stream failed", "agent_id", a.AgentID(), "error", err)
 	a.flushPendingErrors(err.Error())
 	a.persistAgentError(err.Error())
+	if wasActive && !a.IsDiscardingOutput() {
+		if persistErr := a.sink.PersistTurnEnd(agent.TurnEndWithoutFrame(a.Process.ProcessExitCompletion()), agent.SpanInfo{}); persistErr != nil && !agent.OutputRetained(persistErr) {
+			slog.Warn("DeepSeek Harness persist stream-failure turn end", "agent_id", a.AgentID(), "error", persistErr)
+		}
+	}
 	a.retireUnfinishedReplies()
 	a.setTurnState(false)
 	a.exitCleaned = true

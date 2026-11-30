@@ -1,11 +1,11 @@
 import type { MessageCategory } from '../../messageClassifier'
+import type { TurnEndDetails, TurnOutcome } from '../../turnEndLabel'
 import type { ClassificationInput } from '../registry'
 import { COPILOT_EVENT, COPILOT_EVENT_PREFIX, COPILOT_LEAPMUX_ROW_TYPE } from '~/generated/contracts/copilot-protocol'
 import { isObject, pickString } from '~/lib/jsonPick'
 import { isPlainNotificationType } from '~/lib/notificationTypes'
 import { isNotificationThreadWrapper } from '../../messageUtils'
 import { notificationClassifierFor } from '../../notificationClassification'
-import { turnEndLabel } from '../../turnEndLabel'
 import { retainedRowIsFinal } from '../registry'
 import { copilotNotificationEntry } from './extractors/notification'
 import { copilotEvent } from './protocol'
@@ -140,19 +140,15 @@ export function classifyCopilotMessage(input: ClassificationInput): MessageCateg
 }
 
 /**
- * The turn-end label for one `session.idle` row.
+ * The turn-end details for one `session.idle` row.
  *
- * The runtime reports no duration for a turn, so the label carries none.
+ * The runtime reports no duration or extra details for a turn.
  */
-export function copilotResultDivider(parsed: unknown): { label: string, isError?: boolean } | null {
+export function copilotResultDivider(parsed: unknown, _outcome: TurnOutcome): TurnEndDetails | null {
   if (!isObject(parsed))
     return null
   const data = copilotEvent(parsed)?.data
   if (!data)
     return null
-  return {
-    label: turnEndLabel(data.aborted === true
-      ? 'interrupted'
-      : 'ended'),
-  }
+  return {}
 }

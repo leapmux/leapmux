@@ -226,7 +226,7 @@ func TestCursorExtensionKeepsTheStorePassEnrichmentAlive(t *testing.T) {
 	persistCursorToolRow(t, transcript, cursorProbeToolCallID)
 
 	require.True(t, a.handleCursorExtension(contracts.CursorMethodUpdateTodos, json.RawMessage(cursorProbeTodosParams)))
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 
 	require.Positive(t, passes.Load(), "the store pass must run")
 	messages := sink.Messages()
@@ -248,7 +248,7 @@ func TestCursorExtensionEnrichesARowThePassAlreadySettled(t *testing.T) {
 	})
 	persistCursorToolRow(t, transcript, cursorProbeToolCallID)
 	// The turn end runs the final pass and clears the pending set.
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	require.Empty(t, transcript.PendingSpanIDsForTest())
 
 	require.True(t, a.handleCursorExtension(contracts.CursorMethodGenerateImage, json.RawMessage(cursorProbeImageParams)))
@@ -490,7 +490,7 @@ func TestCursorOnceAcknowledgedExtensionSurvivesAnInFlightStoreWrite(t *testing.
 	persistCursorToolRow(t, transcript, cursorProbeToolCallID)
 	transcript.UpdateSessionID("native")
 	transcript.WaitForSupplementsForTest()
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	require.Eventually(t, func() bool { return output.String() != "" }, 30*time.Second, time.Millisecond)
 	assert.JSONEq(t, `{"jsonrpc":"2.0","id":17,"result":{}}`, output.String())
 	var supplement map[string]json.RawMessage
@@ -517,7 +517,7 @@ func TestCursorOnceAcknowledgedExtensionSurvivesCASLoss(t *testing.T) {
 	}
 	persistCursorToolRow(t, transcript, cursorProbeToolCallID)
 	a.HandleOutput([]byte(`{"jsonrpc":"2.0","id":17,"method":"` + contracts.CursorMethodUpdateTodos + `","params":` + cursorProbeTodosParams + `}`))
-	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+	require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	require.Eventually(t, func() bool { return output.String() != "" }, 30*time.Second, time.Millisecond)
 	assert.JSONEq(t, `{"jsonrpc":"2.0","id":17,"result":{}}`, output.String())
 	var supplement map[string]json.RawMessage

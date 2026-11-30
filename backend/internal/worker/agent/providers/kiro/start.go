@@ -114,7 +114,8 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 		// A prompt holds the display error of its failure until its end, whose
 		// JSON-RPC error can state the same text, and a failed prompt writes
 		// its held native turn end as the divider.
-		PromptEnded: a.handlePromptEnded,
+		PromptEnded:       a.handlePromptEnded,
+		TurnEndCompletion: kiroTurnEndCompletion,
 		// Two answers of the model can arrive in one turn with no update
 		// between them: the plan mode's last answer, and the first answer of
 		// the mode that runs the plan. Each chunk states its answer.

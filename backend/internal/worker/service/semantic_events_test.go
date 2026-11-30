@@ -453,8 +453,8 @@ func TestClosedAgentRecordsADeliveredControlOrReportsAGap(t *testing.T) {
 			request := requireLookupControlRequest(t, ctx, svc.Output, agentID, requestID)
 			row, err := svc.Queries.GetAgentByID(ctx, agentID)
 			require.NoError(t, err)
-			trigger := fmt.Sprintf(`CREATE TRIGGER fail_retired_control BEFORE INSERT ON messages WHEN NEW.mark_type=%d
-				BEGIN SELECT RAISE(ABORT, 'answer storage failed'); END`, leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE)
+			trigger := fmt.Sprintf(`CREATE TRIGGER fail_retired_control BEFORE INSERT ON messages WHEN NEW.landmark_kind=%d
+				BEGIN SELECT RAISE(ABORT, 'answer storage failed'); END`, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE)
 			_, err = svc.DB.ExecContext(ctx, trigger)
 			require.NoError(t, err)
 			var sends atomic.Int64
@@ -858,8 +858,8 @@ func TestClosedAgentRecordsADeliveredControlWithoutSemanticJournal(t *testing.T)
 	row, err := svc.Queries.GetAgentByID(ctx, agentID)
 	require.NoError(t, err)
 
-	trigger := fmt.Sprintf(`CREATE TRIGGER fail_retired_control_no_journal BEFORE INSERT ON messages WHEN NEW.mark_type=%d
-		BEGIN SELECT RAISE(ABORT, 'answer storage failed'); END`, leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE)
+	trigger := fmt.Sprintf(`CREATE TRIGGER fail_retired_control_no_journal BEFORE INSERT ON messages WHEN NEW.landmark_kind=%d
+		BEGIN SELECT RAISE(ABORT, 'answer storage failed'); END`, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE)
 	_, err = svc.DB.ExecContext(ctx, trigger)
 	require.NoError(t, err)
 	var sends atomic.Int64

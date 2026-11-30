@@ -239,6 +239,101 @@ export function fleetRules(repos: FixtureRepos): MockModelRule[] {
 }
 
 /**
+ * Six domain-authentic turns for the transcript navigation screenshots and demo clip.
+ * Long enough to overflow both 1280x800 and 1440x900 viewports cleanly so the two-lane
+ * scroll rail renders distinct reader and attention marks across the whole track.
+ */
+export const TRANSCRIPT_NAV_TURNS = [
+  {
+    prompt: 'Audit CalculateBackoff in internal/retry/backoff.go for retry storms after an upstream outage.',
+    answer: [
+      'Deterministic exponential backoff lets clients retry on the same millisecond boundary after an outage.',
+      '',
+      'Switching `CalculateBackoff` in `internal/retry/backoff.go` to full jitter via `math/rand/v2` spreads retries uniformly across `[0, ceiling]` while keeping the `30s` ceiling and clamping negative attempt counts to attempt zero.',
+    ].join('\n'),
+    marker: 'clamping negative attempt counts',
+  },
+  {
+    prompt: 'Check how idempotency keys behave when a retried charge arrives after the first response dropped.',
+    answer: [
+      'Idempotency keys store the serialized response and status inside the same transaction as the ledger entry.',
+      '',
+      'A duplicate request to `internal/handler/charge.go` with a different payload hash returns `409 Conflict` instead of replaying `200 OK`, so client retries cannot silently charge a different amount.',
+    ].join('\n'),
+    marker: 'silently charge a different amount',
+  },
+  {
+    prompt: 'Review webhook signature verification in internal/handler/webhook.go for timing leaks and empty headers.',
+    answer: [
+      'Webhook verification compares HMAC-SHA256 digests in constant time and rejects mismatched lengths safely.',
+      '',
+      'One gap remains in `HandleWebhook`: missing `X-Signature-256` headers should fail fast with `401 Unauthorized` before reading the full JSON body.',
+    ].join('\n'),
+    marker: 'reading the full JSON body',
+  },
+  {
+    prompt: 'Evaluate the circuit breaker thresholds when the card processor returns sustained 503 responses.',
+    answer: [
+      'The breaker trips after five consecutive 5xx responses within a 30-second sliding window and stays open for 15 seconds before allowing a single half-open probe.',
+      '',
+      'Adding jitter to the half-open cooldown prevents every worker instance from probing the recovering processor at the exact same instant.',
+    ].join('\n'),
+    marker: 'exact same instant',
+  },
+  {
+    prompt: 'Verify HTTP connection pool timeouts so slow TLS handshakes cannot starve healthy checkout workers.',
+    answer: [
+      'Transport dial and TLS handshake timeouts are capped at 3s and 5s, while response header timeout is still unset.',
+      '',
+      'Setting an explicit 10-second `ResponseHeaderTimeout` and capping `MaxConnsPerHost` at 64 in `internal/client/transport.go` keeps a single degraded upstream from exhausting file descriptors.',
+    ].join('\n'),
+    marker: 'exhausting file descriptors',
+  },
+  {
+    prompt: 'List the latency and error metrics we should export before shipping the gateway hardening changes.',
+    answer: [
+      'Export three Prometheus series for backoff latency, webhook rejections, and breaker state:',
+      '',
+      '- `payments_gateway_retry_backoff_seconds` histogram labeled by `attempt` and `outcome`.',
+      '- `payments_gateway_webhook_signature_rejections_total` counter labeled by `reason` (`missing`, `malformed`, `mismatch`).',
+      '- `payments_gateway_circuit_breaker_state` gauge (`0` closed, `1` open, `2` half-open) per upstream processor.',
+    ].join('\n'),
+    marker: 'per upstream processor',
+  },
+] as const
+
+/** Extra turn appended for the "New since" read-position screenshot after a simulated 11-minute absence. */
+export const TRANSCRIPT_NAV_NEW_TURN = {
+  prompt: 'Run the full payment gateway test suite with -race and summarize any remaining gaps.',
+  answer: [
+    'Ran `go test -race ./internal/...`: all 42 tests across `retry`, `handler`, `auth`, and `client` passed with zero data races.',
+    '',
+    'The only remaining follow-up is adding a load test for half-open circuit breaker probes under 50 concurrent workers.',
+  ].join('\n'),
+  marker: '50 concurrent workers',
+} as const
+
+/** Mock model rules answering TRANSCRIPT_NAV_TURNS and TRANSCRIPT_NAV_NEW_TURN cleanly across both themes. */
+export function transcriptNavRules(): MockModelRule[] {
+  return [
+    ...TRANSCRIPT_NAV_TURNS.map((turn, index) => ({
+      name: `transcript-nav-turn-${index + 1}`,
+      when: {
+        user: escapeRegExp(turn.prompt),
+      },
+      respond: { text: turn.answer },
+    })),
+    {
+      name: 'transcript-nav-new-turn',
+      when: {
+        user: escapeRegExp(TRANSCRIPT_NAV_NEW_TURN.prompt),
+      },
+      respond: { text: TRANSCRIPT_NAV_NEW_TURN.answer },
+    },
+  ]
+}
+
+/**
  * Print which answer each model request received. A run that stops because an agent got no
  * answer, or the answer of another agent, shows its cause here: every agent shares one ordered
  * queue, so one request that no rule matches takes the next queued answer.

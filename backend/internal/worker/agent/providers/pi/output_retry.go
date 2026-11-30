@@ -57,8 +57,13 @@ func (a *Agent) settleHeldPiTurnAt(completion agent.MessageCompletion, settledAt
 	}
 	if held != nil {
 		content := piAgentEndContent(held.raw, a.currentPiUsageSnapshot(), providerkit.TurnDurationMillis(startedAt, settledAt))
-		if interrupted {
+		switch {
+		case interrupted || held.env.statesNativeAbort():
 			content.Completion = agent.MessageCompletionInterrupted
+		case completion == agent.MessageCompletionError || held.env.retainedCompletion() == agent.MessageCompletionError:
+			content.Completion = agent.MessageCompletionError
+		default:
+			content.Completion = agent.MessageCompletionComplete
 		}
 		a.persistPiAgentEnd(agent.WithToolUseCount(content, toolUses))
 		providerkit.ScheduleOrCancelServerErrorAutoRetry(a.orderedSink(), !held.willRetry && held.env.isRetryableFailure(), held.raw)

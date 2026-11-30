@@ -103,9 +103,7 @@ export const container = style({
     },
     /**
      * A finger cannot press a 16px strip. The rail's column is the only part of the rail
-     * that a track click or a thumb drag can land on, so it takes the finger size directly
-     * -- the dots carry their own hit circle of the same diameter (DOT_COARSE_HIT_PX in
-     * ~/components/chat/ChatScrollRail.css.ts, derived from the same constant).
+     * that a track press or a thumb drag can land on, so it takes the finger size directly.
      *
      * Declared as a floor rather than a fixed width, so a wide desktop-class gutter on a
      * touch screen still gives the rail the whole gutter and no more.
@@ -351,18 +349,17 @@ export const controlActionCluster = style([
 ])
 
 export const scrollToBottomButton = style({
-  'position': 'absolute',
-  'bottom': 'var(--space-3)',
-  'left': '50%',
-  'transform': 'translateX(-50%)',
-  'zIndex': 10,
-  'width': '36px',
-  'height': '36px',
-  'backgroundColor': 'var(--background)',
-  'opacity': 0.8,
-  ':hover': {
-    opacity: 1,
-  },
+  position: 'absolute',
+  bottom: 'var(--space-3)',
+  left: '50%',
+  transform: 'translateX(-50%)',
+  zIndex: 10,
+  width: '36px',
+  height: '36px',
+  backgroundColor: 'var(--card)',
+  boxShadow: 'var(--shadow-medium)',
+  opacity: 1,
+  transition: 'background-color var(--transition-fast)',
 })
 
 /**

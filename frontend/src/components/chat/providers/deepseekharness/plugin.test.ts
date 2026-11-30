@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { DEEPSEEK_HARNESS_TOOL } from '~/generated/contracts/deepseek-harness-protocol'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { providerFor } from '../registry'
 import { input } from '../testUtils'
 import { classifyDeepseekHarnessMessage } from './classification'
@@ -194,29 +195,29 @@ describe('deepseek harness provider', () => {
   })
 
   it('reads completed, interrupted, and failed native turn boundaries', () => {
-    expect(deepseekHarnessResultDivider(event('turn/end', {
+    expect(drawTurnEnd(deepseekHarnessResultDivider, event('turn/end', {
       reason: { kind: 'completed' },
-    }))).toMatchObject({
+    }), MessageCompletion.COMPLETE)).toMatchObject({
       label: expect.stringContaining('Turn ended'),
     })
-    expect(deepseekHarnessResultDivider(event('turn/end', {
+    expect(drawTurnEnd(deepseekHarnessResultDivider, event('turn/end', {
       reason: {
         kind: 'aborted',
         reason: { kind: 'user' },
       },
-    }))).toMatchObject({
+    }), MessageCompletion.INTERRUPTED)).toMatchObject({
       label: expect.stringContaining('Turn interrupted'),
     })
-    expect(deepseekHarnessResultDivider(event('turn/end', {
+    expect(drawTurnEnd(deepseekHarnessResultDivider, event('turn/end', {
       reason: {
         kind: 'error',
         error: { message: 'Native failure', code: 'UNKNOWN' },
       },
-    }))).toMatchObject({
+    }), MessageCompletion.ERROR)).toMatchObject({
       isError: true,
       label: expect.stringContaining('Native failure'),
     })
-    expect(deepseekHarnessResultDivider(event('turn/start'))).toBeNull()
+    expect(deepseekHarnessResultDivider(event('turn/start'), 'ended')).toBeNull()
   })
 
   it('maps every native tool and does not read inherited object properties', () => {

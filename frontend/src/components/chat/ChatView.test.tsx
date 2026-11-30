@@ -4,19 +4,21 @@ import type { PersistableRowHeight, RowHeightCache } from './chatRowHeightCache'
 import type { RowHeightPersistenceDeps } from './chatRowHeightPersistence'
 import type { ChatRowItem } from './chatRowItem'
 import type { ChatScrollRail } from './ChatScrollRail'
+import type { ChatScrollApi, ChatTimelineProps } from './ChatView'
 import type { RowContentReadiness } from './createRowMeasurer'
 import type { MessageBubbleHost } from './MessageBubble'
 import type { MessageContextSources } from './messageContextResolver'
 import type { UseChatScrollOptions } from './useChatScroll'
 import type { ChatVirtualizerRange, UseChatVirtualizerResult } from './useChatVirtualizer'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { Landmark } from '~/stores/chatLandmarks'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
 import { batch, createEffect, createRenderEffect, createRoot, createSignal, For } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { PreferencesProvider, usePreferences } from '~/context/PreferencesContext'
 import { COPILOT_EVENT, COPILOT_TOOL } from '~/generated/contracts/copilot-protocol'
-import { AgentChatMessageSchema, AgentProvider, AgentStatus, BackgroundTaskRole, ContentCompression, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentChatMessageSchema, AgentProvider, AgentStatus, BackgroundTaskRole, ContentCompression, LandmarkKind, MessageCompletion, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { KEY_BROWSER_PREFS, localStorageSet, localStorageStore, PREFIX_CHAT_ROW_HEIGHTS } from '~/lib/browserStorage'
 import { fnv1a32Hex } from '~/lib/stringDigest'
 import { deferred } from '~/test-support/async'
@@ -29,10 +31,12 @@ import { useTestStorage } from '~/test-support/persistentStorage'
 import { flushAnimationFrame, installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
 import { installControlledSlices } from '~/test-support/sliceSchedulers'
 import { CHAT_FONT_LOAD_LIMIT_MS } from './chatFonts'
+import { ROW_ALIGN_OFFSET_PX } from './chatLayoutShift'
 import { pendingRowId } from './chatPendingRows'
 import { LOOKAHEAD_PREMEASURE_ROWS } from './chatPremeasureBands'
 import { WARMUP_IDLE_DELAY_MS } from './chatPremeasureWarmup'
 import { STORED_ROW_HEIGHTS_VERSION } from './chatRowHeightPersistence'
+import { READ_DIVIDER_GAP_PX } from './chatRowItem'
 import { railIdle } from './ChatScrollRail.css'
 import { ChatView, RAIL_VISIBLE_IDLE_MS, SKELETON_SHOW_DELAY_MS, STAGING_WIDTH_SETTLE_MS, SYNTAX_HIGHLIGHT_SCROLL_IDLE_MS } from './ChatView'
 import { messageListRailActive, railedRowContent, rowSkeletonClosing, virtualLayer, virtualSpacer } from './ChatView.css'
@@ -40,6 +44,7 @@ import { computeOverscanPx } from './chatViewportGeometry'
 import { bandRow, bleedRow } from './messageStyles.css'
 import { MESSAGE_UI_KEY } from './messageUiKeys'
 import { createRenderReadinessScope } from './renderReadiness'
+import { READ_AWAY_MS } from './timeline/readPosition'
 import { ROW_BLEED_LEFT_VAR, rowBleedLeftStyle } from './widgets/SpanLines.geometry'
 
 const A_TXT_RE = /a\.txt/
@@ -386,6 +391,10 @@ vi.mock('./useChatScroll', async () => {
         restickIfAtBottom: vi.fn(),
         isAtBottomFresh: () => false,
         jumpToBottom: vi.fn(),
+        jumpToSeq: vi.fn(async () => true),
+        jumpToAnchor: vi.fn(async () => true),
+        previewScrollTo: vi.fn(),
+        takeReaderInput: vi.fn(),
         getScrollState: () => undefined,
         forceScrollToBottom: vi.fn(),
         pageScroll: vi.fn(),
@@ -458,6 +467,10 @@ vi.mock('./useChatVirtualizer', async () => {
         offsetOfIndex: (index: number) => index * 100,
         heightOfIndex: () => 100,
         heightOfId: () => 100,
+        gapAboveOf: (id: string) => {
+          const item = items().find(i => i.id === id)
+          return item?.dividerAbove ? READ_DIVIDER_GAP_PX : 0
+        },
         heightDebugOfId: () => ({}),
         // The stub gives the cache the mount notices of the real virtualizer: a mounted
         // row keeps its height when its key changes, and its unmount ends that.
@@ -5160,12 +5173,21 @@ describe('chat view virtualized with stubbed deps', () => {
 
   describe('chat view row admission', () => {
     const fiveMessages = () => Array.from({ length: 5 }, (_, index) => message(`m${index}`, index + 1))
-    const railBase = {
+    const makeTimeline = (overrides: Partial<ChatTimelineProps> = {}): ChatTimelineProps => ({
       loaded: true,
       minSeq: 1n,
       maxSeq: 5n,
-      marks: [],
-    }
+      landmarks: [],
+      labelFor: () => undefined,
+      warmLabels: vi.fn(async () => {}),
+      readPosition: {
+        get: vi.fn(async () => ({ seq: 0n, readAtMs: undefined })),
+        advance: vi.fn(async () => {}),
+        enabled: false,
+      },
+      ...overrides,
+    })
+    const railBase = makeTimeline()
 
     /**
      * Admit the last two of five rows: each measures 400px, and the two fill the view of
@@ -5279,42 +5301,51 @@ describe('chat view virtualized with stubbed deps', () => {
     })
 
     it('gives the rail the admitted rows as its window, and the staged rows above as more history', () => {
-      render(() => <ChatView messages={fiveMessages()} rail={railBase} />)
+      render(() => <ChatView messages={fiveMessages()} timeline={railBase} />)
       admitLastTwo()
 
       const rail = wiringState.railProps!
       // The rail takes the window that it scrolls live from these rows.
-      expect(rail.items.map(item => item.seq)).toEqual([4n, 5n])
-      // The rail data of the host passes through.
-      expect(rail.rail.minSeq).toBe(1n)
+      expect(rail.prepared().geo.items.map(item => item.seq)).toEqual([4n, 5n])
+      // The range of the host passes through.
+      expect(rail.range.minSeq).toBe(1n)
       expect(rail.hasMoreOlder).toBe(true)
       expect(rail.hasMoreNewer).toBe(false)
     })
 
-    it('keeps the rail data object across an admission change and an equal rebuild of the host', () => {
-      const [rail, setRail] = createSignal(railBase)
-      render(() => <ChatView messages={fiveMessages()} rail={rail()} />)
+    it('keeps the rail range and entries across an admission change and an equal rebuild of the host', () => {
+      const [timeline, setTimeline] = createSignal(railBase)
+      render(() => <ChatView messages={fiveMessages()} timeline={timeline()} />)
       admitLastTwo()
-      const before = wiringState.railProps!.rail
+      const beforeEntries = wiringState.railProps!.entries
 
-      // The host builds the rail data again with the same values. The rail clusters its
-      // marks again for each new object, so it must get the object that it has.
-      setRail({ ...railBase })
-      expect(wiringState.railProps!.rail).toBe(before)
+      // The host builds the timeline object again with the same values.
+      setTimeline({ ...railBase })
+      expect(wiringState.railProps!.entries).toBe(beforeEntries)
 
-      // A row joins above: the rows of the rail change, and the rail data does not.
+      // A row joins above: the rows of the rail change, and the entries do not.
       measureStagedRow('m2', 400)
-      expect(wiringState.railProps!.items.map(item => item.seq)).toEqual([3n, 4n, 5n])
-      expect(wiringState.railProps!.rail).toBe(before)
+      expect(wiringState.railProps!.prepared().geo.items.map(item => item.seq)).toEqual([3n, 4n, 5n])
+      expect(wiringState.railProps!.entries).toBe(beforeEntries)
 
-      // A new mark is new data.
-      setRail({ ...railBase, marks: [] })
-      expect(wiringState.railProps!.rail).not.toBe(before)
+      // A new landmark produces new entries.
+      setTimeline({
+        ...railBase,
+        landmarks: [
+          {
+            seq: 1n,
+            kind: LandmarkKind.USER_MESSAGE,
+            completion: MessageCompletion.UNSPECIFIED,
+            atMs: 1000,
+          },
+        ],
+      })
+      expect(wiringState.railProps!.entries).not.toBe(beforeEntries)
     })
 
     it('hides the rail before the first view of a mount, and shows it when rows join', () => {
       render(() => (
-        <ChatView messages={fiveMessages()} rail={railBase} pagination={{ hasOlderMessages: true }} />
+        <ChatView messages={fiveMessages()} timeline={railBase} pagination={{ hasOlderMessages: true }} />
       ))
       // No row is measured: the list with no row needs no scrollbar.
       expect(wiringState.railProps!.hidden).toBe(true)
@@ -5327,7 +5358,7 @@ describe('chat view virtualized with stubbed deps', () => {
     it('keeps the rail through the first view of a window that a jump replaced', () => {
       const [messages, setMessages] = createSignal(fiveMessages())
       render(() => (
-        <ChatView messages={messages()} rail={railBase} pagination={{ hasOlderMessages: true }} />
+        <ChatView messages={messages()} timeline={railBase} pagination={{ hasOlderMessages: true }} />
       ))
       admitLastTwo()
       expect(wiringState.railProps!.hidden).toBe(false)
@@ -5345,7 +5376,7 @@ describe('chat view virtualized with stubbed deps', () => {
 
     it('counts rows staged below as more history for the rail, except for a follower', () => {
       const [messages, setMessages] = createSignal(fiveMessages())
-      render(() => <ChatView messages={messages()} rail={railBase} />)
+      render(() => <ChatView messages={messages()} timeline={railBase} />)
       admitRows()
       // A new message is staged below a reader who follows the tail: it joins in a frame.
       setMessages([
@@ -5367,7 +5398,7 @@ describe('chat view virtualized with stubbed deps', () => {
 
     it('tells a rail that tracks its props when the reader starts or stops to follow over a message staged below', () => {
       const [messages, setMessages] = createSignal(fiveMessages())
-      render(() => <ChatView messages={messages()} rail={railBase} />)
+      render(() => <ChatView messages={messages()} timeline={railBase} />)
       admitRows()
       mockState.setIsFollowing!(false)
       setMessages([
@@ -5880,11 +5911,18 @@ describe('chat view virtualized with stubbed deps', () => {
     // The seq-space rail replaces the native scrollbar, but ONLY once it is active AND can
     // draw a thumb, or when there is no scrollable local-only content that needs the native
     // scrollbar fallback. Otherwise scrollable content would be left with no scrollbar at all.
-    const railBase = {
+    const railBase: ChatTimelineProps = {
       loaded: true,
       minSeq: 1n,
       maxSeq: 10n,
-      marks: [],
+      landmarks: [],
+      labelFor: () => undefined,
+      warmLabels: vi.fn(async () => {}),
+      readPosition: {
+        get: vi.fn(async () => ({ seq: 0n, readAtMs: undefined })),
+        advance: vi.fn(async () => {}),
+        enabled: false,
+      },
     }
     const scroller = (container: HTMLElement) => container.querySelector('[data-chat-scroll-container]') as HTMLElement
 
@@ -5894,7 +5932,7 @@ describe('chat view virtualized with stubbed deps', () => {
           messages={[
             message('m0', 1),
           ]}
-          rail={railBase}
+          timeline={railBase}
         />
       ))
       admitRows()
@@ -5903,18 +5941,18 @@ describe('chat view virtualized with stubbed deps', () => {
 
     it('hides the native scrollbar for an empty seeded rail because there is no native overflow to preserve', () => {
       const { container } = render(() => (
-        <ChatView messages={[]} rail={railBase} />
+        <ChatView messages={[]} timeline={railBase} />
       ))
       expect(scroller(container).className).toContain(messageListRailActive)
     })
 
-    it('keeps the native scrollbar while the rail is unseeded (marks RPC failed / slow)', () => {
+    it('keeps the native scrollbar while the rail is unseeded (landmarks RPC failed / slow)', () => {
       const { container } = render(() => (
         <ChatView
           messages={[
             message('m0', 1),
           ]}
-          rail={{ ...railBase, loaded: false }}
+          timeline={{ ...railBase, loaded: false }}
         />
       ))
       admitRows()
@@ -5935,8 +5973,7 @@ describe('chat view virtualized with stubbed deps', () => {
       const { container } = render(() => (
         <ChatView
           messages={[unsafeMessage]}
-
-          rail={{
+          timeline={{
             ...railBase,
             minSeq: unsafe,
             maxSeq: unsafe,
@@ -5954,11 +5991,18 @@ describe('chat view virtualized with stubbed deps', () => {
   // that ChatView connects them the right way round and feeds the rail window the
   // momentum-gated `noteScroll` rather than the highlight window's `noteInput`.
   describe('chat view scroll rail auto-hide wiring', () => {
-    const railBase = {
+    const railBase: ChatTimelineProps = {
       loaded: true,
       minSeq: 1n,
       maxSeq: 10n,
-      marks: [],
+      landmarks: [],
+      labelFor: () => undefined,
+      warmLabels: vi.fn(async () => {}),
+      readPosition: {
+        get: vi.fn(async () => ({ seq: 0n, readAtMs: undefined })),
+        advance: vi.fn(async () => {}),
+        enabled: false,
+      },
     }
     const renderWithRail = () => {
       const view = render(() => (
@@ -5966,7 +6010,7 @@ describe('chat view virtualized with stubbed deps', () => {
           messages={[
             message('m0', 1),
           ]}
-          rail={railBase}
+          timeline={railBase}
         />
       ))
       // The rail owns the scrollbar once a row is in the list.
@@ -6168,6 +6212,554 @@ describe('chat view virtualized with stubbed deps', () => {
       fireEvent.wheel(scroller(container), { deltaY: 40 })
       vi.advanceTimersByTime(RAIL_VISIBLE_IDLE_MS + 1)
       expect(container.querySelector('[data-testid="chat-scroll-rail"]')).toBeNull()
+    })
+  })
+
+  describe('chat view timeline surfaces', () => {
+    const t0 = new Date(2026, 10, 26, 12, 0).getTime()
+    const lm = (seq: number, kind: LandmarkKind, completion = MessageCompletion.UNSPECIFIED, atMs = t0): Landmark => ({
+      seq: BigInt(seq),
+      kind,
+      completion,
+      atMs,
+    })
+
+    const buildTimeline = (overrides: Partial<ChatTimelineProps> = {}): ChatTimelineProps => ({
+      loaded: true,
+      minSeq: 1n,
+      maxSeq: 10n,
+      landmarks: [
+        lm(1, LandmarkKind.USER_MESSAGE),
+        lm(2, LandmarkKind.TURN_END, MessageCompletion.COMPLETE, t0 + 1000),
+      ],
+      labelFor: () => undefined,
+      warmLabels: vi.fn(async () => {}),
+      readPosition: {
+        get: vi.fn(async () => ({ seq: 0n, readAtMs: undefined })),
+        advance: vi.fn(async () => {}),
+        enabled: true,
+      },
+      ...overrides,
+    })
+
+    it('mounts the episode header for a prompt timeline and for turn-ends-only (Before the first prompt)', () => {
+      const view1 = render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+          ]}
+          timeline={buildTimeline({
+            labelFor: seq => seq === 1n
+              ? 'Fix tests'
+              : undefined,
+          })}
+        />
+      ))
+      admitRows()
+      expect(view1.getByTestId('chat-episode-header-toggle').textContent).toContain('Fix tests')
+      view1.unmount()
+
+      const view2 = render(() => (
+        <ChatView
+          messages={[
+            message('m2', 2),
+          ]}
+          timeline={buildTimeline({
+            landmarks: [
+              lm(2, LandmarkKind.TURN_END, MessageCompletion.COMPLETE),
+            ],
+          })}
+        />
+      ))
+      admitRows()
+      expect(view2.getByTestId('chat-episode-header-toggle').textContent).toContain('Before the first prompt')
+    })
+
+    it('passes timeline entries with derived roles to ChatScrollRail', () => {
+      render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+          ]}
+          timeline={buildTimeline()}
+          agentLifecycle={{ agentWorking: false }}
+        />
+      ))
+      admitRows()
+      expect(wiringState.railProps!.entries.map(e => e.role)).toEqual(['prompt', 'turn-waiting'])
+    })
+
+    it('sets dividerAbove on the first row above the return point', async () => {
+      const oldAtMs = t0 - READ_AWAY_MS - 10_000
+      const timeline = buildTimeline({
+        maxSeq: 5n,
+        readPosition: {
+          get: vi.fn(async () => ({ seq: 2n, readAtMs: oldAtMs })),
+          advance: vi.fn(async () => {}),
+          enabled: true,
+          now: () => t0,
+        },
+      })
+      render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+            message('m3', 3),
+            message('m4', 4),
+          ]}
+          timeline={timeline}
+        />
+      ))
+      admitRows()
+      await waitFor(() => {
+        const items = virtualizerState.items!()
+        expect(items.find(i => i.seq === 3n)?.dividerAbove).toBe(true)
+        expect(items.find(i => i.seq === 2n)?.dividerAbove).toBeUndefined()
+        expect(items.find(i => i.seq === 4n)?.dividerAbove).toBeUndefined()
+      })
+    })
+
+    it('omits dividerAbove on row 0 when older pages remain unfetched', async () => {
+      const oldAtMs = t0 - READ_AWAY_MS - 10_000
+      const timeline = buildTimeline({
+        maxSeq: 20n,
+        readPosition: {
+          get: vi.fn(async () => ({ seq: 2n, readAtMs: oldAtMs })),
+          advance: vi.fn(async () => {}),
+          enabled: true,
+          now: () => t0,
+        },
+      })
+      const { getByTestId } = render(() => (
+        <ChatView
+          messages={[
+            message('m10', 10),
+            message('m11', 11),
+          ]}
+          pagination={{ hasOlderMessages: true }}
+          timeline={timeline}
+        />
+      ))
+      admitRows()
+      await waitFor(() => {
+        expect(getByTestId('chat-read-marker-pill')).toBeTruthy()
+      })
+      expect(virtualizerState.items!().every(i => i.dividerAbove === undefined)).toBe(true)
+    })
+
+    it('hides step buttons when the rail is not the scrollbar owner', () => {
+      const { queryByTestId } = render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+          ]}
+          timeline={buildTimeline({
+            minSeq: 1n,
+            maxSeq: 1n,
+            landmarks: [
+              lm(1, LandmarkKind.USER_MESSAGE),
+            ],
+          })}
+        />
+      ))
+      admitRows()
+      expect(queryByTestId('chat-step-buttons')).toBeNull()
+    })
+
+    it('reports read position on wheel, header pointerdown, and api.step, and not on bare scroll', async () => {
+      let now = t0
+      const advance = vi.fn(async () => {})
+      let api!: ChatScrollApi
+      const timeline = buildTimeline({
+        maxSeq: 5n,
+        readPosition: {
+          get: vi.fn(async () => ({ seq: 0n, readAtMs: undefined })),
+          advance,
+          enabled: true,
+          now: () => now,
+        },
+      })
+      const { container, getByTestId } = render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+          ]}
+          timeline={timeline}
+          onScrollApiReady={(a) => { api = a }}
+        />
+      ))
+      admitRows()
+      await Promise.resolve()
+      await Promise.resolve()
+
+      const scroller = container.querySelector('[data-chat-scroll-container]') as HTMLElement
+      fireEvent.scroll(scroller)
+      await Promise.resolve()
+      expect(advance).not.toHaveBeenCalled()
+
+      fireEvent.wheel(scroller, { deltaY: 20 })
+      await waitFor(() => expect(advance).toHaveBeenCalledTimes(1))
+
+      now += 6_000
+      fireEvent.pointerDown(getByTestId('chat-episode-header-toggle'))
+      await waitFor(() => expect(advance).toHaveBeenCalledTimes(2))
+
+      now += 6_000
+      api.step('prompt', -1)
+      await waitFor(() => expect(advance).toHaveBeenCalledTimes(3))
+    })
+
+    it('reports timeline.maxSeq when at the bottom and the tail row is hidden', async () => {
+      const advance = vi.fn(async () => {})
+      let api!: ChatScrollApi
+      const timeline = buildTimeline({
+        maxSeq: 12n,
+        readPosition: {
+          get: vi.fn(async () => ({ seq: 0n, readAtMs: undefined })),
+          advance,
+          enabled: true,
+        },
+      })
+      render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+          ]}
+          timeline={timeline}
+          onScrollApiReady={(a) => { api = a }}
+        />
+      ))
+      admitRows()
+      await Promise.resolve()
+      await Promise.resolve()
+
+      api.noteReaderInput()
+      await waitFor(() => expect(advance).toHaveBeenCalledWith(12n))
+    })
+
+    it('runs no visit and sends no report when readPosition.enabled is false', async () => {
+      const get = vi.fn(async () => ({ seq: 1n, readAtMs: t0 - READ_AWAY_MS - 1000 }))
+      const advance = vi.fn(async () => {})
+      let api!: ChatScrollApi
+      render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+          ]}
+          timeline={buildTimeline({
+            readPosition: {
+              get,
+              advance,
+              enabled: false,
+              now: () => t0,
+            },
+          })}
+          onScrollApiReady={(a) => { api = a }}
+        />
+      ))
+      admitRows()
+      api.noteReaderInput()
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(get).not.toHaveBeenCalled()
+      expect(advance).not.toHaveBeenCalled()
+    })
+
+    it('runs the first visit only after timeline.loaded becomes true', async () => {
+      const get = vi.fn(async () => ({ seq: 0n, readAtMs: undefined }))
+      const [loaded, setLoaded] = createSignal(false)
+      render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+          ]}
+          timeline={buildTimeline({
+            loaded: loaded(),
+            readPosition: {
+              get,
+              advance: vi.fn(async () => {}),
+              enabled: true,
+            },
+          })}
+        />
+      ))
+      admitRows()
+      await Promise.resolve()
+      expect(get).not.toHaveBeenCalled()
+
+      setLoaded(true)
+      await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+    })
+
+    it('reports once on noteReaderInput and ignores arriving USER_MESSAGE landmarks without it', async () => {
+      const get = vi.fn(async () => ({ seq: 0n, readAtMs: undefined }))
+      const advance = vi.fn(async () => {})
+      let api!: ChatScrollApi
+      const [landmarks, setLandmarks] = createSignal<Landmark[]>([
+        lm(1, LandmarkKind.USER_MESSAGE),
+      ])
+      render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+          ]}
+          timeline={buildTimeline({
+            landmarks: landmarks(),
+            maxSeq: 2n,
+            readPosition: { get, advance, enabled: true },
+          })}
+          onScrollApiReady={(a) => { api = a }}
+        />
+      ))
+      admitRows()
+      await waitFor(() => expect(get).toHaveBeenCalledTimes(1))
+      get.mockClear()
+
+      // Arriving USER_MESSAGE landmark at the tail calls neither get nor advance.
+      setLandmarks([
+        lm(1, LandmarkKind.USER_MESSAGE),
+        lm(3, LandmarkKind.USER_MESSAGE),
+      ])
+      await Promise.resolve()
+      await Promise.resolve()
+      expect(get).not.toHaveBeenCalled()
+      expect(advance).not.toHaveBeenCalled()
+
+      api.noteReaderInput()
+      await waitFor(() => expect(advance).toHaveBeenCalledTimes(1))
+    })
+
+    it('counts rows before a send after an absence of READ_AWAY_MS', async () => {
+      // Case 1: stored 40 and maxSeq 40 -> no return point
+      let clock1 = t0
+      let api1!: ChatScrollApi
+      const get1 = vi.fn(async () => ({ seq: 40n, readAtMs: t0 }))
+      const view1 = render(() => (
+        <ChatView
+          messages={[
+            message('m39', 39),
+            message('m40', 40),
+          ]}
+          timeline={buildTimeline({
+            maxSeq: 40n,
+            readPosition: {
+              get: get1,
+              advance: vi.fn(async () => {}),
+              enabled: true,
+              now: () => clock1,
+            },
+          })}
+          onScrollApiReady={(a) => { api1 = a }}
+        />
+      ))
+      admitRows()
+      await waitFor(() => expect(get1).toHaveBeenCalledTimes(1))
+      clock1 += READ_AWAY_MS
+      api1.noteReaderInput()
+      await waitFor(() => expect(get1).toHaveBeenCalledTimes(2))
+      expect(view1.queryByTestId('chat-read-marker-pill')).toBeNull()
+      view1.unmount()
+
+      // Case 2: stored 38 and maxSeq 40 -> return point at 38
+      let clock2 = t0
+      let api2!: ChatScrollApi
+      const get2 = vi.fn(async () => ({ seq: 38n, readAtMs: t0 }))
+      const view2 = render(() => (
+        <ChatView
+          messages={[
+            message('m38', 38),
+            message('m39', 39),
+            message('m40', 40),
+          ]}
+          timeline={buildTimeline({
+            maxSeq: 40n,
+            readPosition: {
+              get: get2,
+              advance: vi.fn(async () => {}),
+              enabled: true,
+              now: () => clock2,
+            },
+          })}
+          onScrollApiReady={(a) => { api2 = a }}
+        />
+      ))
+      admitRows()
+      await waitFor(() => expect(get2).toHaveBeenCalledTimes(1))
+      clock2 += READ_AWAY_MS
+      api2.noteReaderInput()
+      await waitFor(() => expect(view2.getByTestId('chat-read-marker-pill')).toBeTruthy())
+    })
+
+    it('warms the current episode prompt label when missing and after eviction, and skips empty string', () => {
+      const [labels, setLabels] = createSignal(new Map<bigint, string>())
+      const warmLabels = vi.fn(async (_requests: readonly { seq: bigint }[]) => {})
+      render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+          ]}
+          timeline={buildTimeline({
+            labelFor: seq => labels().get(seq),
+            warmLabels,
+          })}
+        />
+      ))
+      admitRows()
+      expect(warmLabels).toHaveBeenCalledTimes(1)
+      expect(warmLabels.mock.calls[0]![0]![0]!.seq).toBe(1n)
+
+      // Label resolves to '' -> asks nothing.
+      setLabels(new Map([
+        [1n, ''],
+      ]))
+      expect(warmLabels).toHaveBeenCalledTimes(1)
+
+      // Label evicted (undefined again) -> asks again.
+      setLabels(new Map())
+      expect(warmLabels).toHaveBeenCalledTimes(2)
+    })
+
+    it('opens the outline via toggleOutline and jumps when an episode is clicked', () => {
+      let api!: ChatScrollApi
+      const { getByTestId, getAllByTestId } = render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+            message('m5', 5),
+          ]}
+          timeline={buildTimeline({
+            landmarks: [
+              lm(1, LandmarkKind.USER_MESSAGE),
+              lm(2, LandmarkKind.TURN_END, MessageCompletion.COMPLETE),
+              lm(5, LandmarkKind.USER_MESSAGE),
+            ],
+          })}
+          onScrollApiReady={(a) => { api = a }}
+        />
+      ))
+      admitRows()
+      api.toggleOutline()
+      expect(getByTestId('chat-outline')).toBeTruthy()
+
+      fireEvent.click(getAllByTestId('chat-outline-episode')[1]!)
+      expect((mockState.scrollStub as { jumpToSeq: ReturnType<typeof vi.fn> }).jumpToSeq).toHaveBeenCalledWith(5n, undefined)
+    })
+
+    it('renders outline as sheet at 559 px width and as panel at 560 px', () => {
+      let api!: ChatScrollApi
+      viewportSizeObserverState.width = 559
+      const { getByTestId } = render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+          ]}
+          timeline={buildTimeline()}
+          onScrollApiReady={(a) => { api = a }}
+        />
+      ))
+      admitRows()
+      api.toggleOutline()
+      expect(getByTestId('chat-outline').dataset.layout).toBe('sheet')
+
+      viewportSizeObserverState.onWidth?.(560)
+      expect(getByTestId('chat-outline').dataset.layout).toBe('panel')
+    })
+
+    it('lands on the previous prompt via api.step("prompt", -1)', async () => {
+      let api!: ChatScrollApi
+      render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+            message('m5', 5),
+            message('m6', 6),
+          ]}
+          timeline={buildTimeline({
+            landmarks: [
+              lm(1, LandmarkKind.USER_MESSAGE),
+              lm(5, LandmarkKind.USER_MESSAGE),
+            ],
+          })}
+          onScrollApiReady={(a) => { api = a }}
+        />
+      ))
+      admitRows()
+      ;(mockState.scrollStub as { getScrollState: () => unknown }).getScrollState = () => ({
+        atBottom: true,
+        hasMoreNewer: false,
+      })
+      // Jump to seq 5 first so the navigator step base is 5, then step back to 1.
+      const jumpSpy = (mockState.scrollStub as { jumpToSeq: ReturnType<typeof vi.fn> }).jumpToSeq
+      api.step('prompt', 1)
+      expect(jumpSpy).toHaveBeenLastCalledWith(5n, undefined)
+      await Promise.resolve()
+      api.step('prompt', -1)
+      expect(jumpSpy).toHaveBeenLastCalledWith(1n, undefined)
+    })
+
+    it('shows the Back chip after a navigator jump', async () => {
+      let api!: ChatScrollApi
+      const { getByTestId, queryByTestId } = render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m5', 5),
+          ]}
+          timeline={buildTimeline({
+            landmarks: [
+              lm(1, LandmarkKind.USER_MESSAGE),
+              lm(5, LandmarkKind.USER_MESSAGE),
+            ],
+          })}
+          onScrollApiReady={(a) => { api = a }}
+        />
+      ))
+      admitRows()
+      ;(mockState.scrollStub as { getScrollState: () => unknown }).getScrollState = () => ({
+        atBottom: true,
+        hasMoreNewer: false,
+      })
+      expect(queryByTestId('chat-back-chip')).toBeNull()
+      api.step('prompt', 1)
+      await Promise.resolve()
+      expect(getByTestId('chat-back-chip')).toBeTruthy()
+    })
+
+    it('jumps to returnPoint.seq + 1 with ROW_ALIGN_OFFSET_PX + READ_DIVIDER_GAP_PX when clicking the marker pill', async () => {
+      const oldAtMs = t0 - READ_AWAY_MS - 10_000
+      const timeline = buildTimeline({
+        maxSeq: 10n,
+        readPosition: {
+          get: vi.fn(async () => ({ seq: 4n, readAtMs: oldAtMs })),
+          advance: vi.fn(async () => {}),
+          enabled: true,
+          now: () => t0,
+        },
+      })
+      const { getByTestId } = render(() => (
+        <ChatView
+          messages={[
+            message('m4', 4),
+            message('m5', 5),
+          ]}
+          timeline={timeline}
+        />
+      ))
+      admitRows()
+      const pill = await waitFor(() => getByTestId('chat-read-marker-pill'))
+      fireEvent.click(pill)
+      expect((mockState.scrollStub as { jumpToSeq: ReturnType<typeof vi.fn> }).jumpToSeq)
+        .toHaveBeenCalledWith(5n, ROW_ALIGN_OFFSET_PX + READ_DIVIDER_GAP_PX, 'at-or-after')
     })
   })
   describe('data-span-columns row hook', () => {

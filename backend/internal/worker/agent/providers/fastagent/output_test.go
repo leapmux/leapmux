@@ -66,7 +66,7 @@ func TestFastagentFallbackWarningPrecedesTheOriginalDivider(t *testing.T) {
 	root := openRootFixture(t, a)
 	appendRootFixture(t, root, `{"live":"output"}`)
 	ending := root.Reserve()
-	require.NoError(t, ending.Writer().PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`)}, agent.SpanInfo{}))
+	require.NoError(t, ending.Writer().PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	ending.Complete()
 	finishRootFixture(t, a, root)
 	assert.Equal(t, []string{"warning", "end"}, services.events)
@@ -403,7 +403,7 @@ func TestFastagentNormalTurnPreservesOpenSpanAcrossTurnsAndSyncsRootSink(t *test
 	a.HandleToolCallForTest(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"bg-1","kind":"execute","title":"Run"}`))
 	pos1 := root1.Reserve()
 	require.NoError(t, pos1.Writer().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"tool":"open"}`)}, agent.SpanInfo{SpanID: "bg-1", SpanType: "execute"}))
-	require.NoError(t, pos1.Writer().PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`)}, agent.SpanInfo{}))
+	require.NoError(t, pos1.Writer().PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	pos1.Complete()
 	finishRootFixture(t, a, root1)
 
@@ -468,7 +468,7 @@ func TestFastagentInterruptedAndDiscardedTurnResetSpans(t *testing.T) {
 
 		root2 := openRootFixture(t, a)
 		pos2 := root2.Reserve()
-		require.NoError(t, pos2.Writer().PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"cancelled"}`)}, agent.SpanInfo{}))
+		require.NoError(t, pos2.Writer().PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"cancelled"}`), Completion: agent.MessageCompletionInterrupted}, agent.SpanInfo{}))
 		pos2.Complete()
 		require.NoError(t, root2.Finish(acp.RootTranscriptCompletion{Reason: acp.RootTranscriptPromptEnded, Completion: agent.MessageCompletionInterrupted}))
 		a.rootArchiveWG.Wait()
@@ -577,14 +577,14 @@ func TestFastagentNormalTurnsDoNotDuplicateDelegateOpenSpans(t *testing.T) {
 	a.HandleToolCallForTest(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"bg-once","kind":"execute","title":"Run"}`))
 	pos1 := root1.Reserve()
 	require.NoError(t, pos1.Writer().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"tool":"open"}`)}, agent.SpanInfo{SpanID: "bg-once", SpanType: "execute"}))
-	require.NoError(t, pos1.Writer().PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`)}, agent.SpanInfo{}))
+	require.NoError(t, pos1.Writer().PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	pos1.Complete()
 	finishRootFixture(t, a, root1)
 
 	root2 := openRootFixture(t, a)
 	pos2 := root2.Reserve()
 	require.NoError(t, pos2.Writer().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"turn2":"still-open"}`)}, agent.SpanInfo{}))
-	require.NoError(t, pos2.Writer().PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`)}, agent.SpanInfo{}))
+	require.NoError(t, pos2.Writer().PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	pos2.Complete()
 	finishRootFixture(t, a, root2)
 

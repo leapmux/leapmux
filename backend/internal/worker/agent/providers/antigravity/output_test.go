@@ -549,3 +549,66 @@ func TestAntigravityManualCheckpointErrorAndCanceledEndCompactionWithoutRow(t *t
 		})
 	}
 }
+
+func TestAntigravityLandmarkKinds(t *testing.T) {
+	t.Parallel()
+
+	t.Run("system message with content records subagent report", func(t *testing.T) {
+		t.Parallel()
+		a, sink := testAgent(t)
+		raw := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_SYSTEM_MESSAGE","status":"CORTEX_STEP_STATUS_DONE","systemMessage":{"agentMessage":{"content":"Subagent finished."}}}`)
+		step, err := decodeStep(raw)
+		require.NoError(t, err)
+		require.NoError(t, a.persistStep(a.root, 0, step, raw))
+		rows := transcriptMessages(sink)
+		require.Len(t, rows, 1)
+		assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_SUBAGENT_REPORT, rows[0].LandmarkKind)
+	})
+
+	t.Run("system message from invoke_subagent records no landmark", func(t *testing.T) {
+		t.Parallel()
+		a, sink := testAgent(t)
+		raw := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_SYSTEM_MESSAGE","status":"CORTEX_STEP_STATUS_DONE","systemMessage":{"agentMessage":{"content":"Child prompt.","sourceMetadata":{"tool":{"toolCall":{"name":"invoke_subagent"}}}}}}`)
+		step, err := decodeStep(raw)
+		require.NoError(t, err)
+		require.NoError(t, a.persistStep(a.root, 0, step, raw))
+		rows := transcriptMessages(sink)
+		require.Len(t, rows, 1)
+		assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED, rows[0].LandmarkKind)
+	})
+
+	t.Run("hidden system message records no message", func(t *testing.T) {
+		t.Parallel()
+		a, sink := testAgent(t)
+		raw := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_SYSTEM_MESSAGE","status":"CORTEX_STEP_STATUS_DONE","systemMessage":{"agentMessage":{"content":"Internal note.","hideFromUser":true}}}`)
+		step, err := decodeStep(raw)
+		require.NoError(t, err)
+		require.NoError(t, a.persistStep(a.root, 0, step, raw))
+		assert.Empty(t, transcriptMessages(sink))
+	})
+
+	t.Run("done checkpoint records compaction", func(t *testing.T) {
+		t.Parallel()
+		a, sink := testAgent(t)
+		raw := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_CHECKPOINT","status":"CORTEX_STEP_STATUS_DONE"}`)
+		step, err := decodeStep(raw)
+		require.NoError(t, err)
+		require.NoError(t, a.persistStep(a.root, 0, step, raw))
+		rows := transcriptMessages(sink)
+		require.Len(t, rows, 1)
+		assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_COMPACTION, rows[0].LandmarkKind)
+	})
+
+	t.Run("split planner response records two messages with no landmark", func(t *testing.T) {
+		t.Parallel()
+		a, sink := testAgent(t)
+		raw := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"modifiedResponse":"Answer.","thinking":"Reasoning."}}`)
+		step, err := decodeStep(raw)
+		require.NoError(t, err)
+		require.NoError(t, a.persistStep(a.root, 0, step, raw))
+		rows := transcriptMessages(sink)
+		require.Len(t, rows, 2)
+		assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED, rows[0].LandmarkKind)
+		assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED, rows[1].LandmarkKind)
+	})
+}

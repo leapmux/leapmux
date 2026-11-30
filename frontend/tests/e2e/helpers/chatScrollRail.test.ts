@@ -2,21 +2,29 @@ import type { Page } from '@playwright/test'
 import type { ModelScript } from './modelScriptFixture'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { recordingLocator } from '~/test-support/fakeLocator'
-import { RAIL, RAIL_FILLER_MESSAGE, RAIL_FILLER_PREVIEW, seedOverflowingConversation } from './chatScrollRail'
+import {
+  RAIL,
+  RAIL_FILLER_MESSAGE,
+  RAIL_FILLER_PREVIEW,
+  RAIL_MARK,
+  scrollToMiddleAwayFromMarks,
+  seedOverflowingConversation,
+  THUMB,
+} from './chatScrollRail'
 import { sendScriptedTurn } from './scriptedTurn'
-import { userBubbles, waitForAgentStarted } from './ui'
+import { chatScrollContainer, visibleOnly, waitForAgentStarted } from './ui'
 
 vi.mock('./scriptedTurn', () => ({
   sendScriptedTurn: vi.fn(async () => 0),
 }))
 vi.mock('./ui', () => ({
-  userBubbles: vi.fn(),
+  chatScrollContainer: vi.fn(),
+  visibleOnly: vi.fn((locator: unknown) => locator),
   waitForAgentStarted: vi.fn(async () => {}),
 }))
 
 const script = {} as ModelScript
 
-/** A page whose rail locator answers from `railShows`, with every step of the seed in `log`. */
 function seedingPage(log: string[], railShows = true): Page {
   vi.mocked(waitForAgentStarted).mockImplementation(async () => {
     log.push('started')
@@ -25,11 +33,13 @@ function seedingPage(log: string[], railShows = true): Page {
     log.push(`turn ${turn?.answer}`)
     return 0
   })
-  vi.mocked(userBubbles).mockReturnValue(recordingLocator('users', log))
   return {
     locator: (selector: string) => {
-      expect(selector).toBe(RAIL)
-      return recordingLocator('rail', log, () => railShows)
+      if (selector === RAIL)
+        return recordingLocator('rail', log, () => railShows)
+      if (selector === `${RAIL_MARK}[data-lane="reader"]`)
+        return recordingLocator('readerMarks', log)
+      throw new Error(`Unexpected selector: ${selector}`)
     },
   } as unknown as Page
 }
@@ -37,25 +47,34 @@ function seedingPage(log: string[], railShows = true): Page {
 beforeEach(() => {
   vi.mocked(sendScriptedTurn).mockReset()
   vi.mocked(waitForAgentStarted).mockReset()
-  vi.mocked(userBubbles).mockReset()
+  vi.mocked(chatScrollContainer).mockReset()
+  vi.mocked(visibleOnly).mockImplementation(locator => locator)
 })
 
 describe('seedOverflowingConversation', () => {
-  it('waits for the startup, sends one filler turn for each message, and requires each user bubble and the rail', async () => {
+  it('waits for startup, sends one filler turn per message, and requires the rail and reader marks', async () => {
     const log: string[] = []
     await seedOverflowingConversation(seedingPage(log), script, 2)
     expect(log).toEqual([
       'started',
       'turn ok',
       'turn ok',
-      'users:to.have.count=2',
       'rail:to.be.visible',
+      'readerMarks:to.have.count=2',
     ])
-    expect(vi.mocked(sendScriptedTurn).mock.calls.map(call => call[2]))
-      .toEqual([
-        { prompt: RAIL_FILLER_MESSAGE, answer: 'ok' },
-        { prompt: RAIL_FILLER_MESSAGE, answer: 'ok' },
-      ])
+    expect(vi.mocked(sendScriptedTurn).mock.calls.map(call => call[2])).toEqual([
+      { prompt: RAIL_FILLER_MESSAGE, answer: 'ok' },
+      { prompt: RAIL_FILLER_MESSAGE, answer: 'ok' },
+    ])
+  })
+
+  it('prefixes each turn with its custom prompt when prompts are provided', async () => {
+    const log: string[] = []
+    await seedOverflowingConversation(seedingPage(log), script, 2, ['Alpha', 'Bravo'])
+    expect(vi.mocked(sendScriptedTurn).mock.calls.map(call => call[2])).toEqual([
+      { prompt: `Alpha. ${RAIL_FILLER_MESSAGE}`, answer: 'ok' },
+      { prompt: `Bravo. ${RAIL_FILLER_MESSAGE}`, answer: 'ok' },
+    ])
   })
 
   it('sends one message by default', async () => {
@@ -64,8 +83,8 @@ describe('seedOverflowingConversation', () => {
     expect(log).toEqual([
       'started',
       'turn ok',
-      'users:to.have.count=1',
       'rail:to.be.visible',
+      'readerMarks:to.have.count=1',
     ])
   })
 
@@ -80,8 +99,57 @@ describe('seedOverflowingConversation', () => {
   })
 })
 
+describe('scrollToMiddleAwayFromMarks', () => {
+  it('wheels toward the middle and fails with distances when thumb centre is within 2 px of a mark', async () => {
+    const wheel = vi.fn(async () => {})
+    const move = vi.fn(async () => {})
+    vi.mocked(chatScrollContainer).mockReturnValue({
+      boundingBox: async () => ({ x: 0, y: 0, width: 400, height: 300 }),
+      evaluate: async () => ({ maxScroll: 400, current: 400 }),
+    } as never)
+
+    const makePage = (markY: number) => ({
+      mouse: { move, wheel },
+      locator: (selector: string) => {
+        if (selector === THUMB) {
+          return {
+            ...recordingLocator('thumb', []),
+            boundingBox: async () => ({
+              x: 380,
+              y: 140,
+              width: 16,
+              height: 24,
+            }),
+          }
+        }
+        if (selector === RAIL_MARK) {
+          return {
+            count: async () => 1,
+            nth: () => ({
+              boundingBox: async () => ({
+                x: 382,
+                y: markY,
+                width: 4,
+                height: 3,
+              }),
+            }),
+          }
+        }
+        throw new Error(`Unexpected selector: ${selector}`)
+      },
+    } as unknown as Page)
+
+    // Thumb centre is 152. Mark centre at 151.5 -> dist 0.5 <= 2 -> throws with distance.
+    await expect(scrollToMiddleAwayFromMarks(makePage(150))).rejects.toThrow(/0\.5px/)
+    expect(wheel).toHaveBeenCalled()
+
+    // Mark centre at 81.5 -> dist 70.5 > 2 -> succeeds.
+    await expect(scrollToMiddleAwayFromMarks(makePage(80))).resolves.toBeUndefined()
+  })
+})
+
 describe('RAIL_FILLER_MESSAGE', () => {
-  it('starts with the text that its preview card shows', () => {
+  it('starts with the text that its lens row shows', () => {
     expect(RAIL_FILLER_MESSAGE.startsWith(RAIL_FILLER_PREVIEW)).toBe(true)
   })
 })

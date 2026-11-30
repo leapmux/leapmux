@@ -15,6 +15,25 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/todoevents"
 )
 
+// unchangedEnrichment returns the parameters of EnrichMessageContent that keep
+// every column of row. The caller replaces only the values that it changes, so
+// no compare-and-set guard is left at its zero value.
+func unchangedEnrichment(row db.Message) db.EnrichMessageContentParams {
+	return db.EnrichMessageContentParams{
+		ID:                                     row.ID,
+		AgentID:                                row.AgentID,
+		OriginalContent:                        row.Content,
+		OriginalCompression:                    row.ContentCompression,
+		PreviousRevision:                       row.SupplementalRevision,
+		Completion:                             row.Completion,
+		PreviousCompletion:                     row.Completion,
+		SupplementalContent:                    row.SupplementalContent,
+		SupplementalContentCompression:         row.SupplementalContentCompression,
+		PreviousSupplementalContent:            row.SupplementalContent,
+		PreviousSupplementalContentCompression: row.SupplementalContentCompression,
+	}
+}
+
 // EnrichMessage stores supplemental rendering data without changing the provider payload.
 func (s *agentOutputSink) EnrichMessage(change agent.MessageEnrichment) (bool, error) {
 	if err := agent.ValidateMessageCompletion(agent.MessageContent{Completion: change.Completion}); err != nil {
@@ -161,15 +180,12 @@ func (s *agentOutputSink) EnrichMessage(change agent.MessageEnrichment) (bool, e
 		}
 		s.h.watcher.DrainAgentEvents(s.agentID)
 	}()
-	updated, err := s.h.queries.EnrichMessageContent(ctx, db.EnrichMessageContentParams{
-		ID: row.ID, AgentID: s.agentID,
-		OriginalContent: row.Content, OriginalCompression: row.ContentCompression,
-		PreviousRevision: change.PreviousRevision,
-		Completion:       nextCompletion, PreviousCompletion: row.Completion,
-		SupplementalContent: compressed, SupplementalContentCompression: compression,
-		PreviousSupplementalContent:            row.SupplementalContent,
-		PreviousSupplementalContentCompression: row.SupplementalContentCompression,
-	})
+	params := unchangedEnrichment(row)
+	params.PreviousRevision = change.PreviousRevision
+	params.Completion = nextCompletion
+	params.SupplementalContent = compressed
+	params.SupplementalContentCompression = compression
+	updated, err := s.h.queries.EnrichMessageContent(ctx, params)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}

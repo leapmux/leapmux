@@ -114,6 +114,8 @@ func (mimoProvider) Classify(raw json.RawMessage) agent.NotificationClassificati
 		return agent.NotificationClassification{}
 	}
 	switch event.Type {
+	case contracts.MiMoEventSessionError:
+		return agent.AgentErrorNotification()
 	case contracts.MiMoEventSessionRetryAttempt:
 		return agent.APIRetryNotification()
 	case contracts.MiMoEventSessionStatus:

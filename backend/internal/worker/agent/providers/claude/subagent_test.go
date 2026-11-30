@@ -1197,8 +1197,8 @@ func TestClaude_SendMessageRevivesAFinishedSubagent(t *testing.T) {
 	assert.Equal(t, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, last.Source)
 	assert.JSONEq(t, `{"content":"Also check the tests."}`, string(last.Content),
 		"the text recorded is what task_started says the subagent received")
-	assert.Equal(t, leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE, last.MarkType,
-		"a mid-transcript message carries a scroll-rail mark; the opening prompt does not")
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, last.LandmarkKind,
+		"a mid-transcript message carries a user-message landmark")
 }
 
 // The restart task_started identifies SendMessage while that call still runs in the parent transcript.
@@ -3226,4 +3226,17 @@ func TestClaude_PreRestartTaskUpdatedPreservesKindForTrailingOutputFile(t *testi
 		assert.Equal(t, "/tmp/pre-shell.log", row.Description)
 		assert.Equal(t, "Shell done", row.ActiveForm)
 	})
+}
+
+func TestAbortedChildResultClosesItsTaskAsInterrupted(t *testing.T) {
+	t.Parallel()
+
+	sink := &agenttest.Sink{}
+	a := newTestAgent(agentapi.NewProviderServices(sink))
+	a.HandleOutput([]byte(`{"type":"system","subtype":"task_started","task_id":"task-aborted","tool_use_id":"spawn-aborted","task_type":"local_agent","prompt":"Inspect."}`))
+	a.HandleOutput([]byte(`{"type":"result","parent_tool_use_id":"spawn-aborted","subtype":"error_during_execution","is_error":true,"terminal_reason":"aborted_tools"}`))
+
+	row, ok := sink.BackgroundTask("task-aborted")
+	require.True(t, ok)
+	assert.Equal(t, bgtask.StatusInterrupted, row.Status)
 }

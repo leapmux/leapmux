@@ -56,10 +56,13 @@ func TestListAgentMessagesCarriesTheAgentsProvider(t *testing.T) {
 		assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, message.GetAgentProvider(), "ListAgentMessages %s", message.GetId())
 	}
 
-	var single leapmuxv1.GetAgentMessageResponse
-	call(leapmuxv1connect.WorkerAgentServiceGetAgentMessageProcedure, &leapmuxv1.GetAgentMessageRequest{AgentId: agentID, Seq: seqs[1]}, &single)
-	require.NotNil(t, single.GetMessage())
-	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, single.GetMessage().GetAgentProvider(), "GetAgentMessage")
+	var single leapmuxv1.GetAgentMessagesResponse
+	call(leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure, &leapmuxv1.GetAgentMessagesRequest{
+		AgentId: agentID,
+		Lookups: []*leapmuxv1.AgentMessageLookup{{Seq: seqs[1]}},
+	}, &single)
+	require.Len(t, single.GetMessages(), 1)
+	assert.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, single.GetMessages()[0].GetAgentProvider(), "GetAgentMessages")
 
 	var span leapmuxv1.GetAgentSpanMessagesResponse
 	call(leapmuxv1connect.WorkerAgentServiceGetAgentSpanMessagesProcedure, &leapmuxv1.GetAgentSpanMessagesRequest{AgentId: agentID, SpanId: "span-1"}, &span)

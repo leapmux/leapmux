@@ -315,12 +315,11 @@
 }
 
 .lm-scene-tabs {
-  display: flex;
-  flex-wrap: wrap;
-  justify-content: center;
-  gap: 0.375rem;
-  width: fit-content;
-  max-width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.25rem;
+  width: 100%;
+  max-width: 52rem;
   margin: 0 auto 1.25rem;
   padding: 0.25rem;
   border: 1px solid var(--lm-border);
@@ -329,8 +328,13 @@
 }
 
 .lm-scene-tab {
+  position: relative;
+  overflow: hidden;
   appearance: none;
-  padding: 0.4375rem 1rem;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0.5rem 0.875rem;
   border: 1px solid transparent;
   border-radius: var(--lm-radius-medium);
   background: transparent;
@@ -338,6 +342,8 @@
   font-size: 0.875rem;
   font-weight: 600;
   line-height: 1.3;
+  text-align: center;
+  text-wrap: balance;
   cursor: pointer;
   transition:
     background-color var(--lm-duration-fast) var(--lm-ease-fast),
@@ -345,28 +351,43 @@
     color var(--lm-duration-fast) var(--lm-ease-fast);
 }
 
-/* When the four labels no longer fit on one row, arrange them as a compact
-   2x2 segmented box on the same 8px/4px radius ladder. */
+.lm-scene-tab-label {
+  position: relative;
+  z-index: 1;
+}
+
+.lm-scene-tab::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in srgb, var(--lm-theme-primary) 16%, transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--lm-theme-primary) 55%, transparent);
+  transform: scaleX(var(--lm-scene-progress, 0));
+  transform-origin: left center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--lm-duration-fast) var(--lm-ease-fast);
+}
+
+.dark .lm-scene-tab::before {
+  background: color-mix(in srgb, var(--lm-theme-primary) 24%, transparent);
+  box-shadow: inset 0 -2px 0 color-mix(in srgb, var(--lm-theme-primary) 70%, transparent);
+}
+
+.lm-scenes[data-auto-cycle="true"] .lm-scene-tab[aria-selected="true"]::before {
+  opacity: 1;
+}
+
+/* On narrow viewports switch the 3x2 grid to a 2x3 grid on the same radius ladder. */
 @media (max-width: 54rem) {
   .lm-scene-tabs {
-    display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
-    width: 100%;
     max-width: 34rem;
-    gap: 0.25rem;
-    padding: 0.25rem;
-    border-radius: var(--lm-radius-large);
   }
 
   .lm-scene-tab {
-    display: flex;
-    align-items: center;
-    justify-content: center;
     padding: 0.5rem 0.625rem;
-    border-radius: var(--lm-radius-medium);
     font-size: 0.8125rem;
-    text-align: center;
-    text-wrap: balance;
   }
 }
 
@@ -390,11 +411,131 @@
   background: var(--lm-theme-secondary);
 }
 
+/* Viewport wrapper holds the sliding stage and flanking prev/next arrow buttons. */
+.lm-scene-viewport {
+  position: relative;
+}
+
+.lm-scene-nav {
+  position: absolute;
+  top: 0;
+  bottom: 2.75rem;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  width: 4.5rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--lm-duration-fast) var(--lm-ease-fast);
+}
+
+.lm-scene-nav--prev {
+  left: 0;
+  justify-content: flex-start;
+  padding-left: 0.75rem;
+}
+
+.lm-scene-nav--next {
+  right: 0;
+  justify-content: flex-end;
+  padding-right: 0.75rem;
+}
+
+.lm-scene-nav-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 2.75rem;
+  height: 2.75rem;
+  border: 1px solid var(--lm-border);
+  border-radius: var(--lm-radius-full);
+  background: color-mix(in srgb, var(--lm-surface) 90%, transparent);
+  backdrop-filter: blur(8px);
+  color: var(--lm-text-strong);
+  box-shadow: var(--lm-shadow-medium);
+  transition:
+    background-color var(--lm-duration-fast) var(--lm-ease-fast),
+    border-color var(--lm-duration-fast) var(--lm-ease-fast),
+    color var(--lm-duration-fast) var(--lm-ease-fast),
+    transform var(--lm-duration-fast) var(--lm-ease-fast);
+}
+
+.lm-scene-nav-icon svg {
+  width: 1.25rem;
+  height: 1.25rem;
+}
+
+.lm-scene-viewport:hover .lm-scene-nav,
+.lm-scene-nav:focus-visible {
+  opacity: 1;
+}
+
+.lm-scene-nav:hover .lm-scene-nav-icon {
+  border-color: var(--lm-theme-primary);
+  background: var(--lm-theme-accent);
+  color: var(--lm-theme-primary);
+  transform: scale(1.06);
+}
+
+.lm-scene-nav:active .lm-scene-nav-icon {
+  transform: scale(0.96);
+}
+
+.lm-scene-nav:focus-visible {
+  outline: none;
+}
+
+.lm-scene-nav:focus-visible .lm-scene-nav-icon {
+  outline: 2px solid var(--lm-theme-ring);
+  outline-offset: 2px;
+}
+
+/* On wide screens place the arrow hit zones in the blank space flanking the clip so hovering
+   either the clip or its left/right blank margin reveals both arrows without covering video UI. */
+@media (min-width: 84rem) {
+  .lm-scene-nav {
+    width: clamp(3.75rem, calc((100vw - var(--lm-home-width)) / 2 - 1.5rem), 12rem);
+  }
+
+  .lm-scene-nav--prev {
+    left: auto;
+    right: 100%;
+    justify-content: flex-end;
+    padding-left: 0;
+    padding-right: 1rem;
+  }
+
+  .lm-scene-nav--next {
+    right: auto;
+    left: 100%;
+    justify-content: flex-start;
+    padding-right: 0;
+    padding-left: 1rem;
+  }
+}
+
+@media (hover: none) {
+  .lm-scene-nav {
+    pointer-events: none;
+  }
+
+  .lm-scene-nav:focus-visible {
+    pointer-events: auto;
+  }
+}
+
 /* Every panel shares one grid cell, so the stage keeps the height of a clip.
-   Allow vertical page scrolling while horizontal swipes switch scenes. */
+   Allow vertical page scrolling while horizontal swipes slide between scenes.
+   Side/bottom padding preserves the showcase drop shadow while clipping sliding panels. */
 .lm-scene-stage {
   display: grid;
   touch-action: pan-y;
+  overflow: hidden;
+  padding: 0.5rem 1.25rem 3.5rem;
+  margin: -0.5rem -1.25rem -3.5rem;
 }
 
 .lm-scene-stage > .lm-scene-panel {
@@ -403,21 +544,61 @@
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transition: opacity var(--lm-duration-showcase) ease, visibility 0s linear var(--lm-duration-showcase);
+  transform: translateX(0);
 }
 
 .lm-scene-stage > .lm-scene-panel.is-active {
   opacity: 1;
   visibility: visible;
   pointer-events: auto;
+  z-index: 2;
+  transform: translateX(0);
+}
+
+.lm-scene-stage > .lm-scene-panel.is-leaving {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: none;
   z-index: 1;
-  transition: opacity var(--lm-duration-showcase) ease, visibility 0s linear 0s;
+}
+
+.lm-scene-stage > .lm-scene-panel.is-entering-next {
+  opacity: 1;
+  visibility: visible;
+  z-index: 2;
+  transform: translateX(calc(100% + 2.5rem));
+}
+
+.lm-scene-stage > .lm-scene-panel.is-entering-prev {
+  opacity: 1;
+  visibility: visible;
+  z-index: 2;
+  transform: translateX(calc(-100% - 2.5rem));
+}
+
+.lm-scene-stage > .lm-scene-panel.is-leaving-to-prev {
+  transform: translateX(calc(-100% - 2.5rem));
+}
+
+.lm-scene-stage > .lm-scene-panel.is-leaving-to-next {
+  transform: translateX(calc(100% + 2.5rem));
+}
+
+.lm-scene-stage > .lm-scene-panel.is-sliding {
+  transition: transform 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  will-change: transform;
 }
 
 @media (prefers-reduced-motion: reduce) {
   .lm-scene-stage > .lm-scene-panel,
-  .lm-scene-stage > .lm-scene-panel.is-active {
+  .lm-scene-stage > .lm-scene-panel.is-active,
+  .lm-scene-stage > .lm-scene-panel.is-sliding {
     transition: none;
+    transform: none;
+  }
+
+  .lm-scene-tab::before {
+    display: none;
   }
 }
 

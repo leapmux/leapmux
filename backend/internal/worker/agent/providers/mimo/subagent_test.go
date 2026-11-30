@@ -496,7 +496,7 @@ func TestParentMessageReachesTheChildTranscript(t *testing.T) {
 	childRows := sink.Child("child-of-" + spawnSpanID).Messages()
 	last := childRows[len(childRows)-1]
 	assert.Equal(t, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, last.Source)
-	assert.Equal(t, leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE, last.MarkType)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, last.LandmarkKind)
 	assert.JSONEq(t, `{"content":"Use the fast path."}`, string(last.Content))
 
 	before := len(childRows)

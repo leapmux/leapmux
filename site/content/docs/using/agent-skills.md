@@ -2,7 +2,7 @@
 title: "Agent Skills"
 description: "Install and auto-sync curated LeapMux Agent Skills so your coding agents can delegate parallel worktrees, run cross-provider reviews, hold councils, and hand off tasks."
 type: docs
-weight: 7
+weight: 8
 ---
 
 **Agent Skills** teach your coding agents — Claude Code, Codex, OpenCode, Gemini CLI, Antigravity, Cursor, and others — how to use LeapMux effectively on their own. Instead of pasting orchestration instructions into every prompt, install LeapMux's six curated `SKILL.md` playbooks so agents automatically know how to split tasks across git worktrees, request structured code reviews from a different model family, run multi-agent design councils, hand off context cleanly, and diagnose setup issues.

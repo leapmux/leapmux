@@ -175,6 +175,13 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		GoalUpdatedAt:    sqltime.SQLiteNullTimeOf(now),
 		ID:               "agent-1",
 	}))
+	// agents.read_at is Go-bound on AdvanceAgentReadPosition.
+	_, err = queries.AdvanceAgentReadPosition(ctx, gendb.AdvanceAgentReadPositionParams{
+		Seq:    1,
+		ReadAt: sqltime.SQLiteNullTimeOf(now),
+		ID:     "agent-1",
+	})
+	require.NoError(t, err)
 	// control_requests.created_at via the column DEFAULT on StoreControlRequest.
 	_, err = queries.StoreControlRequest(ctx, gendb.StoreControlRequestParams{
 		AgentID:    "agent-1",

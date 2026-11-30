@@ -151,7 +151,7 @@ func (a *Agent) handleTurnCompleted(notification grokNotification, raw []byte, m
 	a.EndAgentTurn(json.RawMessage(raw))
 }
 
-func grokIsCancelledTurnEnd(frame json.RawMessage) bool {
+func grokTurnEndCompletion(frame json.RawMessage) agent.MessageCompletion {
 	var envelope struct {
 		Params struct {
 			Update struct {
@@ -160,9 +160,16 @@ func grokIsCancelledTurnEnd(frame json.RawMessage) bool {
 		} `json:"params"`
 	}
 	if json.Unmarshal(frame, &envelope) != nil {
-		return false
+		return ""
 	}
-	return envelope.Params.Update.StopReason == "cancelled"
+	switch envelope.Params.Update.StopReason {
+	case "cancelled":
+		return agent.MessageCompletionInterrupted
+	case "error":
+		return agent.MessageCompletionError
+	default:
+		return ""
+	}
 }
 
 func grokSteerTurnOutcome(reason string) leapmuxv1.AgentInputTurnOutcome {

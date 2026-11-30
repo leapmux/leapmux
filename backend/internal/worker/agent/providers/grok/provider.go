@@ -48,10 +48,11 @@ func (grokProvider) Classify(content json.RawMessage) agent.NotificationClassifi
 		if line.Params.Update.Type == "retrying" {
 			return agent.APIRetryNotification()
 		}
-	case contracts.GrokNotificationAutoCompactCompleted,
-		contracts.GrokNotificationAutoCompactFailed,
-		contracts.GrokNotificationAutoCompactCancelled:
+	case contracts.GrokNotificationAutoCompactCompleted:
 		return agent.CompactionBoundaryNotification()
+	case contracts.GrokNotificationAutoCompactFailed,
+		contracts.GrokNotificationAutoCompactCancelled:
+		return agent.IncompleteCompactionBoundaryNotification()
 	}
 	return agent.NotificationClassification{}
 }

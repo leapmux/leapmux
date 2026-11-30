@@ -3789,3 +3789,43 @@ func TestZCodeBackgroundTaskNonFinalUpsertsRowWhenEnsureTranscriptFails(t *testi
 	assert.Equal(t, bgtask.StatusRunning, row.Status)
 	assert.Empty(t, row.ChildAgentID)
 }
+
+func TestBackgroundTurnWithAFailedResultRecordsError(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.ControlSink{}
+	a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
+	a.HandleOutput(zcodeTurnEventLine(t, 1, "background", contracts.ZCodeEventTurnStarted, `{"turnNumber":1,"inputSource":"background_task"}`))
+	a.HandleOutput(zcodeTurnEventLine(t, 2, "background", contracts.ZCodeEventModelStreaming, `{"kind":"text_delta","assistantMessageId":"message","delta":"partial"}`))
+	a.HandleOutput(zcodeTurnEventLine(t, 3, "background", contracts.ZCodeEventTurnCompleted, `{"resultType":"error_max_turns"}`))
+
+	rows := sink.Messages()
+	require.Len(t, rows, 1)
+	var assembled map[string]any
+	require.NoError(t, json.Unmarshal(rows[0].Content, &assembled))
+	assert.Equal(t, string(agent.MessageCompletionComplete), assembled[contracts.AssembledMessageFieldCompletion])
+
+	notifications := sink.PersistedNotifications()
+	require.Len(t, notifications, 1)
+	var background struct {
+		Type    string                           `json:"type"`
+		Payload contracts.ZCodeBackgroundTurnEnd `json:"payload"`
+	}
+	require.NoError(t, json.Unmarshal(notifications[0].Content, &background))
+	assert.Equal(t, contracts.ZCodeRecordBackgroundTurnEnd, background.Type)
+	assert.Equal(t, int(leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_ERROR), background.Payload.Completion)
+}
+
+func TestForegroundTurnEndWhileBackgroundRunsStoresTurnEndLandmark(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.ControlSink{}
+	a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
+	a.HandleOutput(zcodeTurnEventLine(t, 1, "fg", contracts.ZCodeEventTurnStarted, `{"turnNumber":1}`))
+	a.HandleOutput(zcodeTurnEventLine(t, 2, "bg", contracts.ZCodeEventTurnStarted, `{"turnNumber":2,"inputSource":"background_task"}`))
+	a.HandleOutput(zcodeTurnEventLine(t, 3, "fg", contracts.ZCodeEventTurnCompleted, `{"resultType":"error_max_turns"}`))
+
+	dividers := zcodeNativeTurnEndRows(t, sink.Messages())
+	require.Len(t, dividers, 1)
+	assert.False(t, dividers[0].TurnEnd, "must persist through PersistTurnEndUnpublished without a turn-end event while background turn runs")
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END, dividers[0].LandmarkKind)
+	assert.Equal(t, agent.MessageCompletionError, dividers[0].Completion)
+}

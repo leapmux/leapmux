@@ -36,7 +36,7 @@ func TestGeminiContextUsageReadsTheLastNativeRequestInsteadOfTheTurnSum(t *testi
 	require.NoError(t, file.Close())
 	sink := &agenttest.Sink{}
 	services := &geminiOutputServices{ProviderServices: agent.NewProviderServices(sink), query: query, currentSession: func() string { return "root" }}
-	require.NoError(t, services.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn","_meta":{"quota":{"token_count":{"input_tokens":240,"output_tokens":12}}}}`)}, agent.SpanInfo{}))
+	require.NoError(t, services.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn","_meta":{"quota":{"token_count":{"input_tokens":240,"output_tokens":12}}}}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	usage, ok := sink.LastSessionInfoValue(contracts.SessionInfoKeyContextUsage)
 	require.True(t, ok)
 	assert.Equal(t, map[string]any{
@@ -79,7 +79,7 @@ func TestCapturedGeminiDividerReadsItsOriginalNativeSession(t *testing.T) {
 	sink.UpdateSessionID("original")
 	services := &geminiOutputServices{ProviderServices: agent.NewProviderServices(sink), query: query,
 		currentSession: func() string { return "replacement" }}
-	record := agent.CaptureTranscript(services, agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{})
+	record := agent.CaptureTranscript(services, agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
 	require.NoError(t, record.PersistTurnEnd())
 	usage, found := sink.LastSessionInfoValue(contracts.SessionInfoKeyContextUsage)
 	require.True(t, found)
@@ -93,7 +93,7 @@ func TestCapturedGeminiUnknownSessionDoesNotReadTheCurrentSession(t *testing.T) 
 	sink := &agenttest.Sink{}
 	services := &geminiOutputServices{ProviderServices: agent.NewProviderServices(sink), query: query,
 		currentSession: func() string { return "current" }}
-	record := agent.CaptureTranscript(services, agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{})
+	record := agent.CaptureTranscript(services, agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
 	require.NoError(t, record.PersistTurnEnd())
 	assert.Empty(t, sink.SessionInfoValues(contracts.SessionInfoKeyContextUsage))
 }
@@ -118,7 +118,7 @@ func TestCapturedGeminiOwnershipLostDuringQuotaReadCannotPublish(t *testing.T) {
 	sink.SetTurnState(agent.TurnState{Active: true}, 1)
 	services := &geminiOutputServices{ProviderServices: agent.NewProviderServices(sink), query: query,
 		currentSession: func() string { return "original" }}
-	record := agent.CaptureTranscript(services, agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{})
+	record := agent.CaptureTranscript(services, agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
 	done := make(chan error, 1)
 	go func() { done <- record.PersistTurnEnd() }()
 	select {
@@ -149,7 +149,7 @@ func TestCapturedGeminiDuplicateDividerDoesNotRepeatItsQuotaRead(t *testing.T) {
 	sink.UpdateSessionID("original")
 	services := &geminiOutputServices{ProviderServices: agent.NewProviderServices(sink), query: query,
 		currentSession: func() string { return "original" }}
-	content := agent.MessageContent{Original: []byte(`{"done":true}`), IdempotencyKey: "native-divider"}
+	content := agent.MessageContent{Original: []byte(`{"done":true}`), IdempotencyKey: "native-divider", Completion: agent.MessageCompletionComplete}
 	first := agent.CaptureTranscript(services, content, agent.SpanInfo{})
 	require.NoError(t, first.PersistTurnEnd())
 	initialReads := reads.Load()

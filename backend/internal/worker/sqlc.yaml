@@ -47,10 +47,10 @@ sql:
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "AgentProvider"
-          - column: "messages.mark_type"
+          - column: "messages.landmark_kind"
             go_type:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-              type: "MarkType"
+              type: "LandmarkKind"
               pointer: true
           - column: "messages.assembled_kind"
             go_type:

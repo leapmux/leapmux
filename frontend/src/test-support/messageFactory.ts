@@ -3,7 +3,7 @@ import type { AgentChatMessage, MessageCompletion } from '~/generated/proto/leap
 import { create, toJson } from '@bufbuild/protobuf'
 import { MESSAGE_METADATA_FIELD, NOTIFICATION_THREAD_TYPE } from '~/generated/contracts/worker-vocab'
 import { ControlDecisionSchema, ControlPromptSchema } from '~/generated/proto/leapmux/v1/agent_control_pb'
-import { AgentChatMessageSchema, AgentProvider, ContentCompression, MarkType, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentChatMessageSchema, AgentProvider, ContentCompression, LandmarkKind, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 
 /** Encode a JSON object as raw message content bytes (no wrapper). */
 export function rawContent(obj: unknown): Uint8Array {
@@ -49,7 +49,7 @@ export function makeControlResponseMessage(
   return makeMessage({
     agentProvider: provider,
     source: MessageSource.USER,
-    markType: MarkType.CONTROL_RESPONSE,
+    landmarkKind: LandmarkKind.CONTROL_RESPONSE,
     content: rawContent(response),
     supplementalContent: rawContent({
       provider: request,

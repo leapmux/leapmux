@@ -18,6 +18,14 @@ type kimiProvider struct {
 	agent.ProviderDefaults
 }
 
+// kimiItemIsCompletedCompaction reports whether an item is a completed compaction record.
+func kimiItemIsCompletedCompaction(item *kimiConversationItem) bool {
+	return item != nil &&
+		item.Type == contracts.KimiConversationItemKindSystem &&
+		item.SystemKind == contracts.KimiConversationSystemKindCompaction &&
+		item.Status == contracts.KimiConversationStatusEnded
+}
+
 // Classify folds retries and identifies every stored compaction end as a boundary.
 func (kimiProvider) Classify(raw json.RawMessage) agent.NotificationClassification {
 	var head struct {
@@ -29,8 +37,7 @@ func (kimiProvider) Classify(raw json.RawMessage) agent.NotificationClassificati
 	switch head.Type {
 	case contracts.KimiConversationRecordKindItem:
 		view, err := decodeKimiConversationRecord(raw)
-		if err == nil && view.item != nil && view.item.Type == contracts.KimiConversationItemKindSystem &&
-			view.item.SystemKind == contracts.KimiConversationSystemKindCompaction && view.item.Status == contracts.KimiConversationStatusEnded {
+		if err == nil && kimiItemIsCompletedCompaction(view.item) {
 			return agent.CompactionBoundaryNotification()
 		}
 		return agent.NotificationClassification{}

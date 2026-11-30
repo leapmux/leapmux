@@ -136,11 +136,20 @@ func (b *Base) finishPromptRequest(sessionID string, response json.RawMessage, e
 	b.finishOwnedPromptRequest(sessionID, target, request, response, err)
 }
 
-func (b *Base) isCancelledTurnEnd(frame json.RawMessage) bool {
-	if acpStopReason(frame) == contracts.ACPStopReasonCancelled {
-		return true
+func (b *Base) turnEndCompletion(frame json.RawMessage) agent.MessageCompletion {
+	if b.hooks.TurnEndCompletion != nil {
+		if completion := b.hooks.TurnEndCompletion(frame); completion != "" {
+			return completion
+		}
 	}
-	return b.hooks.IsCancelledTurnEnd != nil && b.hooks.IsCancelledTurnEnd(frame)
+	if acpStopReason(frame) == contracts.ACPStopReasonCancelled {
+		return agent.MessageCompletionInterrupted
+	}
+	return agent.MessageCompletionComplete
+}
+
+func (b *Base) isCancelledTurnEnd(frame json.RawMessage) bool {
+	return b.turnEndCompletion(frame) == agent.MessageCompletionInterrupted
 }
 
 func (b *Base) finishOwnedPromptRequest(sessionID string, target *acpTranscriptTarget, request *acpRootPromptRequest, response json.RawMessage, err error) {
@@ -178,8 +187,16 @@ func (b *Base) finishOwnedPromptRequest(sessionID string, target *acpTranscriptT
 			b.persistPromptResponseTo(writer, proof.endRecord(response), count, sessionID, stopped)
 		})
 	case err == nil || stopped:
-		b.finishRootSnapshot(turn, agent.MessageCompletionInterrupted, agent.MessageCompletionInterrupted, RootTranscriptPromptEnded, nil)
+		resetDone := false
+		var persistEnd func(agent.TranscriptServices, int)
 		if stopped {
+			persistEnd = func(writer agent.TranscriptServices, count int) {
+				resetDone = true
+				b.persistPromptResponseTo(writer, agent.TurnEndWithoutFrame(agent.MessageCompletionInterrupted), count, sessionID, true)
+			}
+		}
+		b.finishRootSnapshot(turn, agent.MessageCompletionInterrupted, agent.MessageCompletionInterrupted, RootTranscriptPromptEnded, persistEnd)
+		if stopped && !resetDone {
 			b.resetCompletedRootSpans(sessionID, true)
 		}
 	default:

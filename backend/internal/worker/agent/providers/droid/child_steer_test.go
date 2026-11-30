@@ -90,7 +90,7 @@ func newSteerAgentWithProcessDone(t *testing.T, processDone chan struct{}) (*Age
 		}
 		cancel()
 	})
-	sink := &agenttest.Sink{}
+	sink := &agenttest.Sink{Plugin: Registration().Plugin}
 	a := &Agent{
 		Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
 			AgentID:      "worker-agent-1",

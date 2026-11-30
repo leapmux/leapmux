@@ -14,7 +14,8 @@
     "scrollbar",
     "focus",
     "motion",
-    "shadows"
+    "shadows",
+    "scrim"
   ],
   "properties": {
     "_readme": { "type": "string", "minLength": 1 },
@@ -55,13 +56,19 @@
         "primaryHoverForegroundMixPercent",
         "warningTextForegroundMixPercent",
         "successTextForegroundMixPercent",
-        "dangerTextForegroundMixPercent"
+        "dangerTextForegroundMixPercent",
+        "hoverVeilForegroundMixPercent",
+        "primarySubtleMixPercent",
+        "primaryBorderMixPercent"
       ],
       "properties": {
         "primaryHoverForegroundMixPercent": { "$ref": "#/$defs/percentInt" },
         "warningTextForegroundMixPercent": { "$ref": "#/$defs/percentInt" },
         "successTextForegroundMixPercent": { "$ref": "#/$defs/percentInt" },
-        "dangerTextForegroundMixPercent": { "$ref": "#/$defs/percentInt" }
+        "dangerTextForegroundMixPercent": { "$ref": "#/$defs/percentInt" },
+        "hoverVeilForegroundMixPercent": { "$ref": "#/$defs/percentInt" },
+        "primarySubtleMixPercent": { "$ref": "#/$defs/percentInt" },
+        "primaryBorderMixPercent": { "$ref": "#/$defs/percentInt" }
       }
     },
     "code": {
@@ -124,6 +131,15 @@
         "light": { "$ref": "#/$defs/shadowScale" },
         "dark": { "$ref": "#/$defs/shadowScale" }
       }
+    },
+    "scrim": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["light", "dark"],
+      "properties": {
+        "light": { "type": "string", "minLength": 1 },
+        "dark": { "type": "string", "minLength": 1 }
+      }
     }
   },
   "$defs": {
@@ -144,11 +160,12 @@
     "shadowScale": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["small", "medium", "large"],
+      "required": ["small", "medium", "large", "sheet"],
       "properties": {
         "small": { "type": "string", "minLength": 1 },
         "medium": { "type": "string", "minLength": 1 },
-        "large": { "type": "string", "minLength": 1 }
+        "large": { "type": "string", "minLength": 1 },
+        "sheet": { "type": "string", "minLength": 1 }
       }
     }
   }

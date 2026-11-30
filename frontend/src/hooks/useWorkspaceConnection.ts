@@ -725,7 +725,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
           )
           chatStore.setCatchingUp(agentId, false)
         })
-        void chatStore.loadMessageMarks(streamWorkerId, agentId, agentReplaySignal(streamWorkerId, agentId))
+        void chatStore.loadLandmarks(streamWorkerId, agentId, agentReplaySignal(streamWorkerId, agentId))
         break
       }
     }
@@ -1002,7 +1002,7 @@ export function useWorkspaceConnection(params: WorkspaceConnectionParams) {
     if (!agent || !agent.workerId)
       return
     chatStore.loadInitialMessages(agent.workerId, tabId).catch(warnChatHistoryLoadFailed)
-    void chatStore.loadMessageMarks(agent.workerId, tabId, abortSignalFor(agent.workerId))
+    void chatStore.loadLandmarks(agent.workerId, tabId, abortSignalFor(agent.workerId))
   })
 
   createEffect(() => reconcileLaggingTails({

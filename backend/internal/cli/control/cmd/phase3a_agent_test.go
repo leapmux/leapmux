@@ -26,7 +26,7 @@ type phase3aWorker struct {
 	todos           *leapmuxv1.AgentTodoSnapshot
 	tasks           *leapmuxv1.AgentBackgroundTaskSnapshot
 	sessionInfoJSON string
-	marks           []*leapmuxv1.MessageMark
+	landmarks       []*leapmuxv1.Landmark
 	queue           *leapmuxv1.AgentInputQueueSnapshot
 	recoveries      []*leapmuxv1.AgentInputRecoveryTarget
 }
@@ -66,17 +66,22 @@ func (w *phase3aWorker) DispatchWith(_ context.Context, _ channel.Caller, req *l
 		writeProtoResponse(rw, &leapmuxv1.RetryAgentTurnResponse{})
 	case leapmuxv1connect.WorkerAgentServiceApproveAutoReviewDenialProcedure:
 		writeProtoResponse(rw, &leapmuxv1.ApproveAutoReviewDenialResponse{})
-	case leapmuxv1connect.WorkerAgentServiceGetAgentMessageProcedure:
-		var msg *leapmuxv1.AgentChatMessage
+	case leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure:
+		var in leapmuxv1.GetAgentMessagesRequest
+		_ = proto.Unmarshal(req.GetPayload(), &in)
+		var msgs []*leapmuxv1.AgentChatMessage
 		if len(w.messages) > 0 {
-			msg = w.messages[0]
+			msgs = []*leapmuxv1.AgentChatMessage{w.messages[0]}
 		}
-		writeProtoResponse(rw, &leapmuxv1.GetAgentMessageResponse{Message: msg})
+		writeProtoResponse(rw, &leapmuxv1.GetAgentMessagesResponse{
+			Messages:      msgs,
+			ServedLookups: int32(len(in.GetLookups())),
+		})
 	case leapmuxv1connect.WorkerAgentServiceGetAgentSpanMessagesProcedure:
 		writeProtoResponse(rw, &leapmuxv1.GetAgentSpanMessagesResponse{Messages: w.messages})
-	case leapmuxv1connect.WorkerAgentServiceListMessageMarksProcedure:
+	case leapmuxv1connect.WorkerAgentServiceListLandmarksProcedure:
 		minSeq, maxSeq := int64(1), int64(5)
-		writeProtoResponse(rw, &leapmuxv1.ListMessageMarksResponse{Marks: w.marks, MinSeq: &minSeq, MaxSeq: &maxSeq})
+		writeProtoResponse(rw, &leapmuxv1.ListLandmarksResponse{Landmarks: w.landmarks, MinSeq: &minSeq, MaxSeq: &maxSeq})
 	case leapmuxv1connect.WorkerAgentInputServiceListAgentInputQueueProcedure:
 		writeProtoResponse(rw, &leapmuxv1.ListAgentInputQueueResponse{Snapshot: w.queue})
 	case leapmuxv1connect.WorkerAgentInputServiceEnqueueAgentInputProcedure:
@@ -150,7 +155,12 @@ func TestPhase3A_AgentGoalTodosTasksUsageAndOps(t *testing.T) {
 			},
 		},
 		sessionInfoJSON: `{"total_cost_usd":0.42,"context_usage":{"usage_percent":33.5,"context_tokens":67000,"context_window":200000},"running_tool":{"span_id":"span-1","elapsed_seconds":12},"rate_limits":{"values":[{"rate_limit_type":"five_hour","status":"allowed","utilization":0.25}]},"turn_retry_offer":{"turn_id":"turn-9","model":"fast-1"}}`,
-		marks:           []*leapmuxv1.MessageMark{{Seq: 1, Type: leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE}},
+		landmarks: []*leapmuxv1.Landmark{{
+			Seq:        1,
+			Kind:       leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END,
+			Completion: leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_INTERRUPTED,
+			CreatedAt:  "2026-11-25T01:53:41.146Z",
+		}},
 		queue: &leapmuxv1.AgentInputQueueSnapshot{
 			Revision:            7,
 			ActiveTurn:          true,
@@ -230,13 +240,17 @@ func TestPhase3A_AgentGoalTodosTasksUsageAndOps(t *testing.T) {
 	assert.Equal(t, "fast-1", retryData["model"])
 	require.Equal(t, cli.ExitOK, runControl(t, "agent", "approve-review", agID, "--message-id", "m-1", "--review-id", "r-1").Code)
 
-	// Message, span, marks, export.
+	// Message, span, landmarks, export.
 	msgOut := runControl(t, "agent", "message", agID, "1").Data(t)
 	assert.Equal(t, "m-1", msgOut["id"])
 	spanOut := runControl(t, "agent", "span", agID, "toolu_1").Data(t)["messages"].([]any)
 	require.Len(t, spanOut, 1)
-	marksOut := runControl(t, "agent", "marks", agID).Data(t)["marks"].([]any)
-	require.Len(t, marksOut, 1)
+	landmarksOut := runControl(t, "agent", "landmarks", agID).Data(t)["landmarks"].([]any)
+	require.Len(t, landmarksOut, 1)
+	landmark := landmarksOut[0].(map[string]any)
+	assert.Equal(t, "turn_end", landmark["kind"])
+	assert.Equal(t, "interrupted", landmark["completion"])
+	assert.Equal(t, "2026-11-25T01:53:41.146Z", landmark["created_at"])
 	exportPath := filepath.Join(t.TempDir(), "transcript.md")
 	expOut := runControl(t, "agent", "export", agID, "--style", "markdown", "--output", exportPath)
 	require.Equal(t, cli.ExitOK, expOut.Code, expOut.Stderr)

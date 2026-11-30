@@ -67,7 +67,7 @@ func AssertReleaseClosesTheToolStore(t *testing.T, open func(t *testing.T, ctx c
 	t.Run("one turn", func(t *testing.T) {
 		transcript := open(t, ctx)
 		// The turn end reads the store, which is what opens the handle.
-		require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`)}, agent.SpanInfo{}))
+		require.NoError(t, transcript.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"done":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 		isStoreSource := false
 		source, isStoreSource = transcript.SourceForTest().(toolStoreSource)
 		require.True(t, isStoreSource, "a %T source keeps no handle", transcript.SourceForTest())

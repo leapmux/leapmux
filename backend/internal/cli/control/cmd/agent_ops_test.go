@@ -22,23 +22,24 @@ import (
 )
 
 type agentOpsDispatcher struct {
-	mu                    sync.Mutex
-	calls                 []string
-	agents                []*leapmuxv1.AgentInfo
-	messages              []*leapmuxv1.AgentChatMessage
-	sessionInfoJSON       string
-	sessionInfoCode       codes.Code
-	sessionInfoError      string
-	approveReviewCode     codes.Code
-	approveReviewError    string
-	pages                 map[int64]*leapmuxv1.ListAgentMessagesResponse
-	pageErrAtCursor       map[int64]codes.Code
-	retryRequests         []*leapmuxv1.RetryAgentTurnRequest
-	approveReviewRequests []*leapmuxv1.ApproveAutoReviewDenialRequest
-	startupRequests       []*leapmuxv1.RespondAgentStartupPromptRequest
-	getMessageRequests    []*leapmuxv1.GetAgentMessageRequest
-	getSpanRequests       []*leapmuxv1.GetAgentSpanMessagesRequest
-	listMessageRequests   []*leapmuxv1.ListAgentMessagesRequest
+	mu                     sync.Mutex
+	calls                  []string
+	agents                 []*leapmuxv1.AgentInfo
+	messages               []*leapmuxv1.AgentChatMessage
+	sessionInfoJSON        string
+	sessionInfoCode        codes.Code
+	sessionInfoError       string
+	approveReviewCode      codes.Code
+	approveReviewError     string
+	pages                  map[int64]*leapmuxv1.ListAgentMessagesResponse
+	pageErrAtCursor        map[int64]codes.Code
+	retryRequests          []*leapmuxv1.RetryAgentTurnRequest
+	approveReviewRequests  []*leapmuxv1.ApproveAutoReviewDenialRequest
+	startupRequests        []*leapmuxv1.RespondAgentStartupPromptRequest
+	getMessageRequests     []*leapmuxv1.GetAgentMessagesRequest
+	getMessageServedForced *int32
+	getSpanRequests        []*leapmuxv1.GetAgentSpanMessagesRequest
+	listMessageRequests    []*leapmuxv1.ListAgentMessagesRequest
 }
 
 func (d *agentOpsDispatcher) DispatchWith(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, rw channel.ResponseWriter) {
@@ -82,17 +83,25 @@ func (d *agentOpsDispatcher) DispatchWith(_ context.Context, _ channel.Caller, r
 			return
 		}
 		writeProtoResponse(rw, &leapmuxv1.ApproveAutoReviewDenialResponse{})
-	case leapmuxv1connect.WorkerAgentServiceGetAgentMessageProcedure:
-		var in leapmuxv1.GetAgentMessageRequest
+	case leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure:
+		var in leapmuxv1.GetAgentMessagesRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
 		d.mu.Lock()
 		d.getMessageRequests = append(d.getMessageRequests, &in)
+		forced := d.getMessageServedForced
 		d.mu.Unlock()
-		var msg *leapmuxv1.AgentChatMessage
-		if len(d.messages) > 0 {
-			msg = d.messages[0]
+		served := int32(len(in.GetLookups()))
+		if forced != nil {
+			served = *forced
 		}
-		writeProtoResponse(rw, &leapmuxv1.GetAgentMessageResponse{Message: msg})
+		var msgs []*leapmuxv1.AgentChatMessage
+		if served > 0 && len(d.messages) > 0 {
+			msgs = []*leapmuxv1.AgentChatMessage{d.messages[0]}
+		}
+		writeProtoResponse(rw, &leapmuxv1.GetAgentMessagesResponse{
+			Messages:      msgs,
+			ServedLookups: served,
+		})
 	case leapmuxv1connect.WorkerAgentServiceGetAgentSpanMessagesProcedure:
 		var in leapmuxv1.GetAgentSpanMessagesRequest
 		_ = proto.Unmarshal(req.GetPayload(), &in)
@@ -464,9 +473,10 @@ func TestNewAgentOpsCommandMetadata(t *testing.T) {
 		assert.NotNil(t, sub.Flags().Lookup("workspace"), "%s must register --workspace", subName)
 	}
 
-	marks := newAgentMarksCommand()
-	assert.Contains(t, marks.Short, "sequence limits")
-	assert.NotContains(t, marks.Short, "bounds")
+	landmarks := newAgentLandmarksCommand()
+	assert.Contains(t, landmarks.Short, "landmarks")
+	assert.Contains(t, landmarks.Short, "sequence limits")
+	assert.NotContains(t, landmarks.Short, "bounds")
 }
 
 func TestRunAgentRecoveries_UnknownProviderIncludesAcceptedValuesHint(t *testing.T) {
@@ -560,6 +570,14 @@ func TestAgentTranscriptCommands_RejectInvalidInputsAndMissingMessage(t *testing
 		startAgentWorker(t, agID, &agentOpsDispatcher{})
 		f := runControl(t, "agent", "message", agID, "42").requireFailure(t, cli.CodeNotFound)
 		assert.Contains(t, f.Message, "no message at seq 42")
+	})
+
+	t.Run("message exceeding payload budget returns unavailable", func(t *testing.T) {
+		zero := int32(0)
+		startAgentWorker(t, agID, &agentOpsDispatcher{getMessageServedForced: &zero})
+		f := runControl(t, "agent", "message", agID, "42").requireFailure(t, cli.CodeUnavailable)
+		assert.Contains(t, f.Message, "42")
+		assert.Contains(t, f.Message, "too large")
 	})
 }
 

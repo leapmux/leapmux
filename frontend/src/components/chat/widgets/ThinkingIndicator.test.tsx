@@ -148,6 +148,36 @@ describe('thinking indicator token count', () => {
     }
   })
 
+  it('calls onExpandTick after collapsing to display none so scroll range records the shrink', () => {
+    vi.useFakeTimers()
+    const realRaf = globalThis.requestAnimationFrame
+    globalThis.requestAnimationFrame = (() => 0) as typeof globalThis.requestAnimationFrame
+    try {
+      const [visible, setVisible] = createSignal(true)
+      const displayAtTick: string[] = []
+      let indicator!: HTMLElement
+      const { getByTestId } = render(() => (
+        <ThinkingIndicator
+          visible={visible()}
+          paused={true}
+          onExpandTick={() => displayAtTick.push(indicator.style.display)}
+        />
+      ))
+      indicator = getByTestId('thinking-indicator') as HTMLElement
+
+      setVisible(false)
+      expect(displayAtTick).toEqual([])
+
+      vi.advanceTimersByTime(motion.medium * 2)
+      expect(indicator.style.display).toBe('none')
+      expect(displayAtTick).toEqual(['none'])
+    }
+    finally {
+      globalThis.requestAnimationFrame = realRaf
+      vi.useRealTimers()
+    }
+  })
+
   it('keeps the wrapper in layout when shown again before hide cleanup fires', () => {
     vi.useFakeTimers()
     const realRaf = globalThis.requestAnimationFrame

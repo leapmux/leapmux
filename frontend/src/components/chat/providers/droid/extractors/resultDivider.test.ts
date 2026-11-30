@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest'
-import { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
+import { extractChatRow, extractedRow } from '../../../rowExtraction'
+import { resolveMessageForRendering } from '../../registry'
 import { droidResultDivider } from './resultDivider'
+// Side-effect import: the pipeline case resolves the frame through the registered plugin.
+import '../plugin'
 
 function turnCompleted(reason: string | undefined): Record<string, unknown> {
   return {
@@ -28,50 +33,68 @@ describe('droidResultDivider', () => {
     'completion_persistence_failed',
     'no_approver_available',
   ])('reports native reason %s as a failure', (reason) => {
-    expect(droidResultDivider(turnCompleted(reason))).toEqual({ label: 'Turn failed', isError: true })
+    expect(drawTurnEnd(droidResultDivider, turnCompleted(reason), MessageCompletion.ERROR)).toEqual({ label: 'Turn failed', isError: true })
   })
 
-  it('reports an early process exit as an interruption', () => {
-    expect(droidResultDivider(turnCompleted('process_exit'))).toEqual({ label: 'Turn interrupted', isError: true })
+  it('reports an early process exit as an interruption without the danger colour', () => {
+    expect(drawTurnEnd(droidResultDivider, turnCompleted('process_exit'), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
   })
 
   it('keeps a native handoff successful', () => {
-    expect(droidResultDivider(turnCompleted('spec_handoff'))).toEqual({ label: 'Turn ended' })
+    expect(drawTurnEnd(droidResultDivider, turnCompleted('spec_handoff'), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
   })
 
   it('reports an unknown native outcome or a recorded failure as failed', () => {
-    expect(droidResultDivider(turnCompleted('unknown-outcome'))).toEqual({ label: 'Turn failed', isError: true })
-    expect(droidResultDivider(turnCompleted('completed'), MessageCompletion.ERROR)).toEqual({ label: 'Turn failed', isError: true })
+    expect(drawTurnEnd(droidResultDivider, turnCompleted('unknown-outcome'), MessageCompletion.ERROR)).toEqual({ label: 'Turn failed', isError: true })
+    expect(drawTurnEnd(droidResultDivider, turnCompleted('completed'), MessageCompletion.ERROR)).toEqual({ label: 'Turn failed', isError: true })
   })
 
   it('says a completed turn ended', () => {
-    expect(droidResultDivider(turnCompleted('completed'))).toEqual({ label: 'Turn ended' })
+    expect(drawTurnEnd(droidResultDivider, turnCompleted('completed'), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
   })
 
   it('says a turn ended when the frame states no reason', () => {
-    expect(droidResultDivider(turnCompleted(undefined))).toEqual({ label: 'Turn ended' })
+    expect(drawTurnEnd(droidResultDivider, turnCompleted(undefined), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
   })
 
-  // Droid 0.233.0 answers droid.interrupt_session with a turn end whose reason is
-  // `cancelled`, for a held model request and for a running tool alike. The Worker
-  // stores the frame as it arrived, so this word is the only record of the stop.
-  it('states a turn that Droid cancelled as an interruption', () => {
-    expect(droidResultDivider(turnCompleted('cancelled'))).toEqual({ label: 'Turn interrupted', isError: true })
+  it('states a turn that Droid cancelled as an interruption without the danger colour', () => {
+    expect(drawTurnEnd(droidResultDivider, turnCompleted('cancelled'), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
   })
 
   it('states a stop that LeapMux recorded as an interruption, whatever the frame says', () => {
-    expect(droidResultDivider(turnCompleted('completed'), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted', isError: true })
+    expect(drawTurnEnd(droidResultDivider, turnCompleted('completed'), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
   })
 
-  // `error` is the reason that Droid states for a turn that failed. Its reason list
-  // has no word `failed`, so a reader that tested for that word never saw a failure.
   it('states a turn that Droid ended with an error as a failure', () => {
-    expect(droidResultDivider(turnCompleted('error'))).toEqual({ label: 'Turn failed', isError: true })
+    expect(drawTurnEnd(droidResultDivider, turnCompleted('error'), MessageCompletion.ERROR)).toEqual({ label: 'Turn failed', isError: true })
   })
 
   it('returns null for a row that is no turn end', () => {
-    expect(droidResultDivider({ type: 'settings_updated', reason: 'cancelled' })).toBeNull()
-    expect(droidResultDivider('agent_turn_completed')).toBeNull()
-    expect(droidResultDivider(null)).toBeNull()
+    expect(droidResultDivider({ type: 'settings_updated', reason: 'cancelled' }, 'ended')).toBeNull()
+    expect(droidResultDivider('agent_turn_completed', 'ended')).toBeNull()
+    expect(droidResultDivider(null, 'ended')).toBeNull()
+  })
+
+  it('draws a turn that Droid cancelled as an interruption without the danger colour', () => {
+    const frame = turnCompleted('cancelled')
+    const resolved = resolveMessageForRendering({
+      wrapper: null,
+      topLevel: frame,
+      parentObject: frame,
+      rawText: '',
+      supplementalContent: undefined,
+      messageMetadata: undefined,
+    }, AgentProvider.DROID)
+    const row = extractedRow(extractChatRow(
+      AgentProvider.DROID,
+      resolved,
+      { kind: 'result_divider' },
+      { completion: MessageCompletion.INTERRUPTED },
+    ))
+    expect(row?.kind).toBe('divider')
+    if (row?.kind !== 'divider')
+      return
+    expect(row.divider.label).toBe('Turn interrupted')
+    expect(row.divider.isError).toBeUndefined()
   })
 })

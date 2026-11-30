@@ -93,14 +93,18 @@ func (opencodeProvider) Classify(raw json.RawMessage) agent.NotificationClassifi
 		return agent.APIRetryNotification()
 	case contracts.OpenCodeNativeEventCompactionStarted, contracts.OpenCodeNativeEventCompactionDelta:
 		return agent.StatusNotification()
-	case contracts.OpenCodeNativeEventCompactionEnded, contracts.OpenCodeNativeEventCompactionFailed:
+	case contracts.OpenCodeNativeEventCompactionEnded:
 		return agent.CompactionBoundaryNotification()
+	case contracts.OpenCodeNativeEventCompactionFailed:
+		return agent.IncompleteCompactionBoundaryNotification()
 	case contracts.OpenCodeNativeMessageTypeCompaction:
 		switch frame.Status {
 		case contracts.OpenCodeNativeCompactionStatusRunning:
 			return agent.StatusNotification()
-		case contracts.OpenCodeNativeCompactionStatusCompleted, contracts.OpenCodeNativeCompactionStatusFailed:
+		case contracts.OpenCodeNativeCompactionStatusCompleted:
 			return agent.CompactionBoundaryNotification()
+		case contracts.OpenCodeNativeCompactionStatusFailed:
+			return agent.IncompleteCompactionBoundaryNotification()
 		}
 	}
 	return agent.NotificationClassification{}

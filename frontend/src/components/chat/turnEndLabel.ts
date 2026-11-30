@@ -1,3 +1,5 @@
+import type { TurnEnd } from './model/divider'
+import { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { formatDuration } from './rendererUtils'
 
 /**
@@ -30,6 +32,27 @@ export interface TurnEndLabelParts {
   reason?: string
 }
 
+/** What one turn-end frame states besides its outcome. */
+export interface TurnEndDetails extends TurnEndLabelParts {
+  /** A multi-line block below the label. Omit it, never pass the empty string. */
+  detail?: string
+}
+
+/** The outcome of a turn that a stored completion states. */
+export function turnOutcomeOf(completion: MessageCompletion | undefined): TurnOutcome {
+  switch (completion) {
+    case MessageCompletion.ERROR:
+      return 'failed'
+    case MessageCompletion.INTERRUPTED:
+      return 'interrupted'
+    case MessageCompletion.COMPLETE:
+    case MessageCompletion.FINISHED:
+    case MessageCompletion.UNSPECIFIED:
+    case undefined:
+      return 'ended'
+  }
+}
+
 /**
  * The label one turn-end divider shows.
  *
@@ -51,4 +74,17 @@ export function turnEndLabel(outcome: TurnOutcome, parts: TurnEndLabelParts = {}
   return reason
     ? `${head} — ${reason}`
     : head
+}
+
+/** The divider of one turn end: the outcome word, and the danger colour of a failure. */
+export function turnEndDivider(outcome: TurnOutcome, details: TurnEndDetails): TurnEnd {
+  return {
+    label: turnEndLabel(outcome, details),
+    ...(outcome === 'failed'
+      ? { isError: true }
+      : {}),
+    ...(details.detail !== undefined
+      ? { detail: details.detail }
+      : {}),
+  }
 }

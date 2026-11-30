@@ -465,8 +465,12 @@ export const ThinkingIndicator: Component<ThinkingIndicatorProps> = (props) => {
         const version = ++presenceVersion
         presenceTimer = setTimeout(() => {
           presenceTimer = undefined
-          if (version === presenceVersion)
+          if (version === presenceVersion) {
             setPresent(false)
+            // Record the collapsed scroll range before subsequent composer growth
+            // or incoming rows can mask the browser clamp as an upward reader scroll.
+            props.onExpandTick?.()
+          }
         }, ROW_COLLAPSE_TOTAL_MS)
       }
     }

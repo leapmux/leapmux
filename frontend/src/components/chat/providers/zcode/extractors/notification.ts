@@ -13,6 +13,7 @@ import {
 import { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { pickCounter, pickObject, pickString } from '~/lib/jsonPick'
 import { retryEntry } from '../../../model/notification'
+import { turnEndDivider, turnOutcomeOf } from '../../../turnEndLabel'
 import { zcodeSessionUpdateKind } from '../sessionUpdateKind'
 import { zcodeResultDivider } from './resultDivider'
 import { zcodeEnvelope } from './toolCommon'
@@ -384,9 +385,11 @@ export function zcodeNotificationEntry(msg: Record<string, unknown>): Notificati
     catch {
       return []
     }
-    const divider = zcodeResultDivider(native, completion)
-    if (!divider)
+    const outcome = turnOutcomeOf(completion)
+    const details = zcodeResultDivider(native, outcome)
+    if (!details)
       return []
+    const divider = turnEndDivider(outcome, details)
     const label = divider.label.replace(/^Turn\b/, 'Background turn')
     return [
       {

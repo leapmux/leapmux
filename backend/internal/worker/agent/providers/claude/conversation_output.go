@@ -530,7 +530,9 @@ func persistClaudeFallbackNotice(sequence agent.TranscriptSequence, frame *claud
 			parentSpanID = env.ToolUseID
 		}
 		span := claudeSpanInfoFor(frame.spans, frame.msgType, env, parentSpanID)
-		if err := frame.prepare(frame.content, span, claudeIsConsolidatable(frame.content.Original)); err != nil {
+		content := frame.content
+		content.LandmarkKind = claudeLandmarkKindFor(frame.spans, frame.msgType, env)
+		if err := frame.prepare(content, span, claudeIsConsolidatable(content.Original)); err != nil {
 			return err
 		}
 	}
@@ -755,11 +757,12 @@ func (a *Agent) persistClaudeRootFrame(sequence agent.TranscriptSequence, frame 
 				return nil
 			}
 			content.Metadata = a.MessageWithToolUses(raw).Metadata
-			if content.InputTurnOutcome == leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_INTERRUPTED || userInterruptedResult {
-				content.Completion = agent.MessageCompletionInterrupted
-			}
+		}
+		if msgType == claudeMsgTypeResult {
+			content.Completion = env.resultCompletion(content.InputTurnOutcome == leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_INTERRUPTED || userInterruptedResult)
 		}
 		span := claudeSpanInfoFor(frame.spans, msgType, env, env.ToolUseID)
+		content.LandmarkKind = claudeLandmarkKindFor(frame.spans, msgType, env)
 		if err := frame.prepare(content, span, false); err != nil {
 			return err
 		}

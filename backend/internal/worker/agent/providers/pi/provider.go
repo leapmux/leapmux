@@ -44,8 +44,10 @@ func (piProvider) ResolveResumeHandle(handle, homeDir string) (string, error) {
 
 func (piProvider) Classify(raw json.RawMessage) agent.NotificationClassification {
 	var env struct {
-		Type  string `json:"type"`
-		Entry struct {
+		Type         string `json:"type"`
+		Aborted      bool   `json:"aborted"`
+		ErrorMessage string `json:"errorMessage"`
+		Entry        struct {
 			Type string `json:"type"`
 		} `json:"entry"`
 	}
@@ -54,6 +56,9 @@ func (piProvider) Classify(raw json.RawMessage) agent.NotificationClassification
 	}
 	switch env.Type {
 	case contracts.PiEventCompactionEnd:
+		if env.Aborted || env.ErrorMessage != "" {
+			return agent.IncompleteCompactionBoundaryNotification()
+		}
 		return agent.CompactionBoundaryNotification()
 	case contracts.PiEventEntryAppended:
 		if env.Entry.Type == contracts.PiEntryTypeCompaction {

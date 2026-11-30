@@ -27,6 +27,8 @@ func (droidProvider) Classify(raw json.RawMessage) agent.NotificationClassificat
 		return agent.APIRetryNotification()
 	case contracts.DroidNotificationSessionCompacted:
 		return agent.CompactionBoundaryNotification()
+	case contracts.DroidNotificationError:
+		return agent.AgentErrorNotification()
 	}
 	return agent.NotificationClassification{}
 }

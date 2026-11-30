@@ -1,6 +1,10 @@
 package codebuddy
 
-import "encoding/json"
+import (
+	"encoding/json"
+
+	"github.com/leapmux/leapmux/internal/worker/agent"
+)
 
 // CodeBuddy Code NDJSON message types.
 //
@@ -142,6 +146,17 @@ type resultMessage struct {
 
 func (result resultMessage) failed() bool {
 	return result.IsError != nil && *result.IsError
+}
+
+func (result resultMessage) turnEndCompletion(interrupted bool) agent.MessageCompletion {
+	switch {
+	case interrupted:
+		return agent.MessageCompletionInterrupted
+	case result.failed() || result.Subtype == "error_during_execution":
+		return agent.MessageCompletionError
+	default:
+		return agent.MessageCompletionComplete
+	}
 }
 
 // codebuddyUsageSnapshot is the usage shared by result and system frames.

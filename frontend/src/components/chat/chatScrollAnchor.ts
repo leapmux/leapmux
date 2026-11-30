@@ -166,6 +166,19 @@ export function nearestServerRowIndexBySeq(rows: readonly { seq?: bigint }[], ta
 }
 
 /**
+ * Index of the first row whose sequence is at or after `target`, or -1 when none qualifies.
+ * Used when landing on the first unread row after a return point across gaps or hidden rows.
+ */
+export function firstServerRowIndexAtOrAfterSeq(rows: readonly { seq?: bigint }[], target: bigint): number {
+  for (let i = 0; i < rows.length; i++) {
+    const s = rows[i]?.seq
+    if (s != null && s >= target)
+      return i
+  }
+  return -1
+}
+
+/**
  * Resolve an anchor to a content coordinate, as resolveAnchorScrollTop does, recovering
  * when its row was TRIMMED away (id gone) by landing on the NEAREST surviving row by seq.
  * Returns the exact resolveAnchorScrollTop when the row still resolves; otherwise, if the

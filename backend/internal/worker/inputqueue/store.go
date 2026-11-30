@@ -2078,11 +2078,11 @@ func insertInputTranscript(ctx context.Context, tx *sql.Tx, item StoredItem, att
 	if err := tx.QueryRowContext(ctx, `SELECT agent_provider FROM agents WHERE id = ?`, item.AgentID).Scan(&provider); err != nil {
 		return AcceptedTranscript{}, err
 	}
-	mark := leapmuxv1.MarkType_MARK_TYPE_UNSPECIFIED
+	landmark := leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED
 	if item.ReclassifyOnEdit || messageKind(item.Kind) {
-		mark = leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE
+		landmark = leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE
 	} else if controlReplyKind(item.Kind) {
-		mark = leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE
+		landmark = leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE
 	}
 	spanLines := result.SpanLines
 	if spanLines == "" {
@@ -2106,18 +2106,18 @@ func insertInputTranscript(ctx context.Context, tx *sql.Tx, item StoredItem, att
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO messages
 		(id, agent_id, seq, agent_session_id, native_input_id, source, content, content_compression, idempotency_key, depth, span_id,
-		 parent_span_id, span_type, span_lines, span_color, mark_type, from_input_queue, created_at,
+		 parent_span_id, span_type, span_lines, span_color, landmark_kind, from_input_queue, created_at,
 		 supplemental_content, supplemental_content_compression)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, '', '', '', ?, 0, ?, 1, ?, COALESCE(?, X''), ?)`,
 		item.ID, item.AgentID, seq, receipt.SessionID, receipt.InputID, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
-		compressed, compression, item.idempotencyKey, spanLines, workerdb.OptionalStorageEnum(mark), item.CreatedAt, supplementalContent, supplementalCompression); err != nil {
+		compressed, compression, item.idempotencyKey, spanLines, workerdb.OptionalStorageEnum(landmark), item.CreatedAt, supplementalContent, supplementalCompression); err != nil {
 		return AcceptedTranscript{}, err
 	}
 	return AcceptedTranscript{
 		ID: item.ID, AgentID: item.AgentID, AgentSessionID: receipt.SessionID, Seq: seq,
 		Content: compressed, ContentCompression: compression,
 		SupplementalContent: supplementalContent, SupplementalContentCompression: supplementalCompression,
-		AgentProvider: provider, MarkType: mark, SpanLines: spanLines,
+		AgentProvider: provider, LandmarkKind: landmark, SpanLines: spanLines,
 		CreatedAt: item.CreatedAt,
 	}, nil
 }

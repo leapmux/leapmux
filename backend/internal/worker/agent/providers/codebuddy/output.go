@@ -318,9 +318,7 @@ func (a *Agent) handleResult(raw []byte) {
 			content.Supplemental = supplement
 		}
 	}
-	if interrupted {
-		content.Completion = agent.MessageCompletionInterrupted
-	}
+	content.Completion = result.turnEndCompletion(interrupted)
 	// A manual /compact ends at its result. The compacted summary never drew a
 	// row, so the boundary row is the one record the compaction leaves.
 	a.mu.Lock()

@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
@@ -214,4 +215,17 @@ func TestDroidRawInterruptBoundaryInputsAndSendRawInput(t *testing.T) {
 	assert.Equal(t, droidTypeRequest, env.Type)
 	assert.Equal(t, droidMethodInterruptSession, env.Method)
 	assert.Equal(t, "main-session", env.Params.SessionID)
+}
+
+func TestDroidErrorNotificationCarriesAgentErrorLandmark(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newSteerAgent(t)
+
+	a.HandleOutput(droidAuditNotification(t, "main-session", []byte(`{"type":"error","message":"model connection failed"}`)))
+	a.HandleOutput(droidAuditNotification(t, "main-session", []byte(`{"type":"hook_completed","hookStatus":"error"}`)))
+
+	notifs := sink.PersistedNotifications()
+	require.Len(t, notifs, 2)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, notifs[0].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED, notifs[1].LandmarkKind)
 }

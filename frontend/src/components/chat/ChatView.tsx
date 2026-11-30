@@ -5,6 +5,9 @@ import type { MessageBubbleHost } from './MessageBubble'
 import type { MessageContextResolver } from './messageContextResolver'
 import type { MessageUiKey } from './messageUiKeys'
 import type { RenderReadiness } from './renderReadiness'
+import type { StepTarget } from './timeline/chatNavigator'
+import type { ChatTimelineSource } from './timeline/createChatTimeline'
+import type { ReadPositionDeps } from './timeline/readPosition'
 import type { ChatLoadedRows, ChatScrollState, PaginationCallbacks, UseChatScrollResult } from './useChatScroll'
 import type { ChatVirtualizerRange } from './useChatVirtualizer'
 import type { AgentChatMessage } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -13,7 +16,6 @@ import type { LiveModelAPIRetry } from '~/stores/agentSession.store'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import type { LiveCompaction } from '~/stores/chatCompaction'
 import type { GoalSurface } from '~/stores/chatGoal'
-import type { ChatRailData } from '~/stores/chatMessageMarks'
 import type { LandingRefillPages, ViewportHistoryIntent } from '~/stores/chatTypes'
 
 import ArrowDown from 'lucide-solid/icons/arrow-down'
@@ -26,30 +28,28 @@ import { usePreferences } from '~/context/PreferencesContext'
 import { AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { messageSpanIdentity } from '~/lib/messageSpan'
 import { formatChatQuote } from '~/lib/quoteUtils'
-import { shallowEqual } from '~/lib/shallowEqual'
 import { onSyntaxThemeChange } from '~/lib/syntaxThemeStore'
 import { motion } from '~/styles/tokens'
 import { AgentStartupBanner } from './AgentStartupBanner'
 import { createClassifiedEntryCache, createRequestRowPresence, heightKeyForEntry, renderKeyForEntry } from './chatEntryCache'
 import { createChatFonts } from './chatFonts'
 import { ChatHiddenPremeasure } from './chatHiddenPremeasure'
+import { ROW_ALIGN_OFFSET_PX } from './chatLayoutShift'
 import { createMessageUiState } from './chatMessageUiState'
 import { createOrderedTailReveal } from './chatOrderedReveal'
 import { createPendingRows, isPendingRowId, messageIdOfRow, pendingRowId } from './chatPendingRows'
 import { createChatPremeasureBands } from './chatPremeasureBands'
-import { resolveScrollbarOwner } from './chatRailPolicy'
 import { revisionKeyMember } from './chatRevisionKey'
 import { createRowAdmission } from './chatRowAdmission'
 import { kindScopedLayoutKey } from './chatRowGeometry'
 import { createRowHeightCache } from './chatRowHeightCache'
 import { createRowHeightPersistence } from './chatRowHeightPersistence'
-import { sameChatRowItems } from './chatRowItem'
+import { READ_DIVIDER_GAP_PX, sameChatRowItems } from './chatRowItem'
 import { createChatRowWidth } from './chatRowWidth'
 import { createScrollActivity } from './chatScrollActivity'
-import { nearestServerRowIndexBySeq } from './chatScrollAnchor'
+import { firstServerRowIndexAtOrAfterSeq, nearestServerRowIndexBySeq } from './chatScrollAnchor'
 import { isListScrollKey } from './chatScrollInput'
 import { ChatScrollRail } from './ChatScrollRail'
-import { rowStartSeqs } from './chatScrollRailGeometry'
 import { createDelayedSet, createFlingSkeletonRegistry, createLingerSet } from './chatSkeletonCrossfade'
 import * as styles from './ChatView.css'
 import { computeOverscanPx, createViewportSizeObserver, measureSpaceToken } from './chatViewportGeometry'
@@ -65,6 +65,13 @@ import { agentRegistryTitle } from './results/tools/agent'
 import { dispatchParts } from './results/tools/index'
 import { extractedRow } from './rowExtraction'
 import { cachedChatRow, cachedSpanHeaderCall } from './rowModelCache'
+import { ChatBackChip } from './timeline/ChatBackChip'
+import { ChatOutline } from './timeline/ChatOutline'
+import { ChatStepButtons } from './timeline/ChatStepButtons'
+import { createChatTimeline } from './timeline/createChatTimeline'
+import { EpisodeHeader, episodeTurnAt } from './timeline/EpisodeHeader'
+import { ReadDivider } from './timeline/ReadDivider'
+import { createReadPosition } from './timeline/readPosition'
 import { useChatScroll } from './useChatScroll'
 import { useChatVirtualizer } from './useChatVirtualizer'
 import { ChatRowSkeleton } from './widgets/ChatRowSkeleton'
@@ -74,6 +81,13 @@ import { SpanLineGapBridges } from './widgets/SpanLineGapBridges'
 import { SpanLines } from './widgets/SpanLines'
 import { reservedRowContentColumnStyle, rowBleedLeftStyle } from './widgets/SpanLines.geometry'
 import { ThinkingIndicator } from './widgets/ThinkingIndicator'
+
+const READER_INPUT_EVENTS = [
+  'pointerdown',
+  'keydown',
+  'wheel',
+  'touchstart',
+] as const
 
 /**
  * Quiet period after the last scroll before syntax highlighting (and the premeasure
@@ -127,6 +141,10 @@ export interface ChatScrollApi {
   getScrollState: () => ChatScrollState | undefined
   forceScrollToBottom: () => void
   pageScroll: (direction: -1 | 1) => void
+  step: (target: StepTarget, direction: -1 | 1) => void
+  toggleOutline: () => void
+  navigateBack: () => void
+  noteReaderInput: () => void
 }
 
 /**
@@ -206,16 +224,11 @@ export interface AgentLifecycleProps {
 }
 
 /**
- * The scroll-rail data ({@link ChatRailData}) plus the two on-demand preview callbacks the
- * host wires per agent. Named (rather than an inline `ChatRailData & {...}`) so the store's
- * `getRailData` producer, this consumer prop, and the memoized `rail` object the host builds
- * (TileRenderer) all check against ONE shape and can't drift.
+ * The timeline data ({@link ChatTimelineSource}) plus the read-position callbacks
+ * the host wires per agent.
  */
-export interface ChatRailProps extends ChatRailData {
-  /** Reactive read of a mark's hover-preview text (undefined = loading, '' = no text). */
-  previewFor?: (seq: bigint) => string | undefined
-  /** Kick off resolving a mark's preview on dot hover. */
-  warmPreview?: (seq: bigint) => void
+export interface ChatTimelineProps extends ChatTimelineSource {
+  readPosition: Pick<ReadPositionDeps, 'get' | 'advance' | 'now'> & { enabled: boolean }
 }
 
 interface ChatViewProps {
@@ -247,10 +260,10 @@ interface ChatViewProps {
   /** Pagination / windowing state + callbacks (see ChatPaginationProps). */
   pagination?: ChatPaginationProps
   /**
-   * Seq-space scroll-rail data: the marked seqs (teal jump dots) plus the whole-history
-   * seq range. The rail hides itself when absent / unseeded (see ChatScrollRail).
+   * Seq-space timeline data: landmarks, sequence range, on-demand labels, and read position.
+   * No timeline surface mounts before `timeline.loaded` is true.
    */
-  rail?: ChatRailProps
+  timeline?: ChatTimelineProps
   /** Saved scroll state for viewport restoration on tab switch. */
   savedViewportScroll?: ChatScrollState
   /** Called when saved scroll state should be cleared after restoration. */
@@ -421,8 +434,10 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   // above 0, `held` is `undefined`: the key then holds no width, so no stored height
   // matches it, and no hidden copy renders.
   const rowWidth = createChatRowWidth(STAGING_WIDTH_SETTLE_MS)
-  // Message-list viewport height (the scroll container's content-box height),
-  // tracked from the same observer. Drives the viewport-relative overscan below.
+  // Message-list viewport dimensions (the scroll container's content-box width & height),
+  // tracked from the same observer. Width drives the outline panel/sheet breakpoint;
+  // height drives the viewport-relative overscan and scrollbar-owner resolution.
+  const [listWidth, setListWidth] = createSignal(0)
   const [viewportHeight, setViewportHeight] = createSignal(0)
   // The inset of the virtual spacer (see readSpacerInset). It is read again at each size
   // change of the list, which a new padding causes. A new gap alone causes none, so the
@@ -434,6 +449,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   }
   const viewportSizeObserver = createViewportSizeObserver({
     onWidth: (width) => {
+      setListWidth(width)
       rowWidth.report(width)
       measureSpacerInset()
     },
@@ -561,31 +577,73 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       () => effectiveThinkingExpanded(entry),
     )}${requestRowKey(entry)}`
 
+  // Forward references for units created after messageItems/virtualizer that readPosition
+  // queries only inside effects or reader-input handlers.
+  let scrollHook: Pick<UseChatScrollResult, 'isFollowing' | 'viewAnchor' | 'paneHidden' | 'atBottom'> | undefined
+  let computeSeenSeq: (() => bigint | undefined) | undefined
+
+  const readPosition = createReadPosition({
+    get: () => {
+      const rp = props.timeline?.readPosition
+      if (!rp)
+        return Promise.reject(new Error('No timeline read position configured'))
+      return rp.get()
+    },
+    advance: (seq) => {
+      const rp = props.timeline?.readPosition
+      if (!rp)
+        return Promise.reject(new Error('No timeline read position configured'))
+      return rp.advance(seq)
+    },
+    seenSeq: () => computeSeenSeq?.(),
+    maxSeq: () => props.timeline?.maxSeq ?? 0n,
+    enabled: () => Boolean(props.timeline?.readPosition.enabled),
+    shown: () => Boolean(props.timeline?.loaded) && !(scrollHook?.paneHidden() ?? false),
+    now: () => (props.timeline?.readPosition.now ?? Date.now)(),
+  })
+
   // Minimal per-row descriptors of the rows of the loaded MESSAGES: the rows of the loaded
   // window that are not hidden, index-aligned with visibleEntries(). The pending rows join
   // them below (see `loadedItems`).
   const messageItems = createMemo<ChatRowItem[]>(
-    () =>
-      visibleEntries().map(e => ({
-        id: e.rowId,
-        // Recorded onto a captured anchor so a trimmed-away row can be ordered against
-        // the survivors for the nearest-survivor restore (scrollTopNearAnchor).
-        seq: e.message.seq,
-        hasSpanLines: e.parsedSpanLines.length > 0,
-        // The rendering kind of the row. Two adjacent bands share one border (see the
-        // virtualizer's gapAfter). Reuses this entry's EXISTING classification -- the same
-        // category the row renderer consumes below -- so the message is classified once.
-        kind: e.category.kind,
-        // The per-row measured-height cache key. heightKeyForEntry (chatEntryCache)
-        // reads height-affecting freshness signals off the entry's own signature,
-        // globalEpochKey covers width/dirs, and kindScopedLayoutKey folds in the
-        // GLOBAL prefs (diffView / expandAgentThoughts) only for the kinds they can
-        // resize -- so a global toggle re-measures just those, not the whole window.
-        // Reading getUiVersion HERE subscribes this memo to the row's per-message UI
-        // toggle, so stale premeasured heights are ignored the moment visible state
-        // changes.
-        heightKey: `${previewHeightKey(e)}${expandedHeaderKey(e)}`,
-      })),
+    () => {
+      const returnSeq = readPosition.returnPoint()?.seq
+      const entries = visibleEntries()
+      // When older pages remain unfetched and the first visible row is already past returnSeq,
+      // the boundary lies in an earlier page — do not place the divider inside this window.
+      let dividerMarked = returnSeq !== undefined
+        && Boolean(props.pagination?.hasOlderMessages)
+        && entries.length > 0
+        && entries[0]!.message.seq > returnSeq
+      return entries.map((e) => {
+        const markDivider = !dividerMarked && returnSeq !== undefined && e.message.seq > returnSeq
+        if (markDivider)
+          dividerMarked = true
+        return {
+          id: e.rowId,
+          // Recorded onto a captured anchor so a trimmed-away row can be ordered against
+          // the survivors for the nearest-survivor restore (scrollTopNearAnchor).
+          seq: e.message.seq,
+          hasSpanLines: e.parsedSpanLines.length > 0,
+          // The rendering kind of the row. Two adjacent bands share one border (see the
+          // virtualizer's gapAfter). Reuses this entry's EXISTING classification -- the same
+          // category the row renderer consumes below -- so the message is classified once.
+          kind: e.category.kind,
+          // The per-row measured-height cache key. heightKeyForEntry (chatEntryCache)
+          // reads height-affecting freshness signals off the entry's own signature,
+          // globalEpochKey covers width/dirs, and kindScopedLayoutKey folds in the
+          // GLOBAL prefs (diffView / expandAgentThoughts) only for the kinds they can
+          // resize -- so a global toggle re-measures just those, not the whole window.
+          // Reading getUiVersion HERE subscribes this memo to the row's per-message UI
+          // toggle, so stale premeasured heights are ignored the moment visible state
+          // changes.
+          heightKey: `${previewHeightKey(e)}${expandedHeaderKey(e)}`,
+          ...(markDivider
+            ? { dividerAbove: true }
+            : {}),
+        }
+      })
+    },
     [],
     // Suppress the recompute of every reader when a recompute leaves the rows identical
     // (same geometry fields at every index) -- see sameChatRowItems.
@@ -604,10 +662,6 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     progressOf: identity => props.messageContext?.progress(identity),
   })
 
-  // The scroll hook, for the admission and the virtualizer. Assigned once the hook is
-  // created below: both must exist before the hook, so a lazy-wired `let` stands in, with
-  // no forward reference to a const that is not declared yet.
-  let scrollHook: Pick<UseChatScrollResult, 'isFollowing' | 'viewAnchor' | 'paneHidden'> | undefined
   // Whether the reader follows the live tail: the virtualizer keeps the bottom of the
   // content in place across a geometry change then. Before the hook exists, a fresh list
   // follows.
@@ -985,18 +1039,18 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       .filter((entry): entry is ClassifiedEntry => entry !== undefined)
   })
 
-  // The rail window only matters when a rail could render. On a conversation with no marks
-  // prop, or before the marks RPC seeds, no rail mounts and railActivity.active() has no
+  // The rail window only matters when a rail could render. On a conversation with no timeline
+  // prop, or before the landmarks RPC seeds, no rail mounts and railActivity.active() has no
   // subscriber -- so feeding it arms a 1200ms timer that fires into a dead signal on every
   // wheel, touch, and keypress for nothing. Gate the feed on rail presence to skip that work
   // entirely when there is no rail to light.
   const noteRailInput = () => {
-    if (props.rail !== undefined)
+    if (props.timeline !== undefined)
       railActivity.noteInput()
   }
   /** Motion without a pointer or touch down can extend an open rail window. */
   const noteRailCoast = () => {
-    if (props.rail !== undefined)
+    if (props.timeline !== undefined)
       railActivity.noteScroll()
   }
 
@@ -1008,6 +1062,13 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     nearestId: (seq) => {
       const items = untrack(loadedItems)
       const index = nearestServerRowIndexBySeq(items, seq)
+      return index < 0
+        ? undefined
+        : items[index]?.id
+    },
+    firstAtOrAfterId: (seq) => {
+      const items = untrack(loadedItems)
+      const index = firstServerRowIndexAtOrAfterSeq(items, seq)
       return index < 0
         ? undefined
         : items[index]?.id
@@ -1058,76 +1119,26 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       report(height, scroll.followRequestedTracked())
   })
 
-  // Resolve which scrollbar owns the viewport ONCE, here -- ChatView holds the single
-  // viewport CONTENT-box height (viewportHeight(), the ResizeObserver's contentRect, the same
-  // coordinate space totalHeight lives in) plus the item list, range, and totalHeight -- and hands
-  // the result to BOTH the native-scrollbar hide below AND the rail (via its `hidden` prop). One
-  // resolution, one height source, is what makes "never zero or two scrollbars" STRUCTURAL: a
-  // shared function called twice with two height sources (the rail formerly read its own
-  // padding-box clientHeight) could hide both bars over content overflowing by the container's
-  // vertical padding. railRowSeqs is memoized on the item list so the O(n) row-seq scan reruns
-  // only when rows change, and not on every scroll or footer-height commit.
-  //
-  // Gate the scan on a STABLE presence boolean, NOT props.rail's object reference: the host
-  // rebuilds the rail prop object on every marks / live-tail / window change (TileRenderer's
-  // railProps memo), so a bare `props.rail ?` here would re-run the O(n) scan on each of those
-  // even when the row list is unchanged. railPresent flips only when the rail appears / disappears,
-  // so the scan reruns solely when virtualItems changes -- exactly as the note above promises.
-  //
-  // On COARSE pointers messageList additionally suppresses the native bar unconditionally, so a
-  // touch viewport that resolves to 'native' shows NEITHER bar. That is a deliberate exception,
-  // recorded on resolveScrollbarOwner and messageListRailActive; the resolution below is unchanged.
-  const railPresent = createMemo(() => props.rail !== undefined)
-  const railRowSeqs = createMemo(() => (railPresent()
-    ? rowStartSeqs(virtualItems())
-    : null))
-  //
-  // The rail reads the ADMITTED rows as its window: the loaded rows above and below them are
-  // staged, and they count as more history on their side. Rows that are staged below a
-  // follower do not: each live message is staged for a frame or more. While no row is
-  // admitted, neither value has an effect: the rail draws no thumb for a list with no row,
-  // and railOwner keeps or resolves its owner without them.
-  //
-  // Follow mode is the tracked read of the hook: railOwner and the rail read this value in
-  // tracked scopes, and the reader can start or stop to follow while the staged rows stay
-  // as they are. The untracked isFollowing would leave them the value of the last run.
-  const railHasMoreOlder = (): boolean => !!props.pagination?.hasOlderMessages || admission.stagedOlder()
-  const railHasMoreNewer = (): boolean => !!props.pagination?.hasNewerMessages
-    || (admission.stagedNewer() && !scroll.isFollowingTracked())
-  const railOwner = createMemo<ReturnType<typeof resolveScrollbarOwner> | null>((previous) => {
-    const rail = props.rail
-    if (!rail)
-      return null
-    // While loaded rows exist and none is in the list, keep the last owner, and resolve
-    // nothing new: the rail of a window that a jump replaced stays mounted while the first
-    // rows of the new window measure, and a drag on it lives on. At a mount no last owner
-    // exists, and the list with no row resolves as a window with no row does.
-    if (admission.awaitingFirstView() && previous !== null && previous !== undefined)
-      return previous
-    return resolveScrollbarOwner({
-      loaded: rail.loaded,
-      itemCount: virtualItems().length,
-      rowSeqs: railRowSeqs(),
-      range: { minSeq: rail.minSeq, maxSeq: rail.maxSeq },
-      hasMoreOlder: railHasMoreOlder(),
-      hasMoreNewer: railHasMoreNewer(),
-      totalHeight: virt.totalHeight(),
-      viewportHeight: viewportHeight(),
-    })
+  // Timeline reactive state: landmarks, episodes, rail geometry, single-source scrollbar
+  // ownership (using viewportHeight()'s content-box coordinate space), navigator, label
+  // warming, outline toggle, day clock, and read-divider placement.
+  const timeline = createChatTimeline({
+    timeline: () => props.timeline,
+    agentWorking: () => Boolean(props.agentLifecycle?.agentWorking),
+    virtualItems,
+    scrollEl,
+    viewportHeight,
+    listWidth,
+    hasOlderMessages: () => Boolean(props.pagination?.hasOlderMessages),
+    hasNewerMessages: () => Boolean(props.pagination?.hasNewerMessages),
+    stagedOlder: () => admission.stagedOlder(),
+    stagedNewer: () => admission.stagedNewer(),
+    awaitingFirstView: () => admission.awaitingFirstView(),
+    returnPoint: () => readPosition.returnPoint(),
+    virt,
+    scroll,
   })
-  // The rail data of the host. The memo keeps its object while no field changes: the host
-  // builds the object again for each change of an input of the store, and the rail clusters
-  // its marks again for each new object. The rail takes its window from the admitted rows
-  // that it gets as `items`, so a scrub into the staged rows starts a seek, as a scrub above
-  // the loaded rows does.
-  const railData = createMemo(() => props.rail, undefined, { equals: shallowEqual })
-  // Hide the native scrollbar whenever the rail owns scrolling OR nothing needs a scrollbar -- i.e.
-  // every owner except 'native'. The exact complement of the rail's `hidden` prop (owner !==
-  // 'rail'), both derived from the SAME railOwner, so exactly one bar is ever shown.
-  const hideNativeScrollbar = createMemo(() => {
-    const owner = railOwner()
-    return owner !== null && owner !== 'native'
-  })
+  computeSeenSeq = timeline.computeSeenSeq
 
   // The states in which the reader waits for staged rows, each as one fixed id while it
   // holds. An id is in the delayed set once its state lasted SKELETON_SHOW_DELAY_MS: most
@@ -1152,8 +1163,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   const loadingNewerShown = (): boolean => scroll.stalledNewer() || delayedWaits().has('staged-bottom')
 
   // The rail's seq-space limits (window-aware min/max) are resolved once in the store's
-  // getRailData (see resolveRailRange). The rail takes the window that it scrolls live from
-  // the admitted rows (see railData).
+  // getTimelineData (see resolveRailRange). The rail takes the window that it scrolls live from
+  // the admitted rows (see timelineData).
 
   /**
    * Wrap a genuine USER scroll input so BOTH activity windows see it. The `onScroll`
@@ -1162,7 +1173,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
    */
   const noteScrollInput = <Args extends unknown[]>(handler: (...args: Args) => void): ((...args: Args) => void) =>
     // The returned function IS an event handler (assigned to onPointerDown/Up/Cancel and the
-    // passive wheel/touch listeners below), so reading props.rail via noteRailInput at call
+    // passive wheel/touch listeners below), so reading props.timeline via noteRailInput at call
     // time reads the current value -- the linter cannot trace the factory's call sites.
     (...args: Args) => {
       highlightActivity.noteInput()
@@ -1252,6 +1263,17 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     el.addEventListener('touchcancel', notePressOnly(scroll.handlers.onTouchCancel), passive)
   }
 
+  const attachContainerInputListeners = (el: HTMLElement): void => {
+    const opts = { capture: true, passive: true } as const
+    const onInput = () => readPosition.noteInput()
+    for (const event of READER_INPUT_EVENTS)
+      el.addEventListener(event, onInput, opts)
+    onCleanup(() => {
+      for (const event of READER_INPUT_EVENTS)
+        el.removeEventListener(event, onInput, opts)
+    })
+  }
+
   // Re-stick to the bottom after a TAIL SIBLING of the virtual spacer grows. These
   // siblings render outside any ResizeObserver here (the virtualizer measures only
   // rows; the scroll container's content-box is fixed), so their growth is invisible
@@ -1294,7 +1316,25 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       getScrollState: scroll.getScrollState,
       readHistoryIntent: scroll.readHistoryIntent,
       forceScrollToBottom: scroll.forceScrollToBottom,
-      pageScroll: scroll.pageScroll,
+      pageScroll: (direction) => {
+        readPosition.noteInput()
+        scroll.pageScroll(direction)
+      },
+      step: (target, direction) => {
+        readPosition.noteInput()
+        timeline.navigator.step(target, direction)
+      },
+      toggleOutline: () => {
+        readPosition.noteInput()
+        timeline.toggleOutline()
+      },
+      navigateBack: () => {
+        readPosition.noteInput()
+        timeline.navigator.back()
+      },
+      noteReaderInput: () => {
+        readPosition.noteInput()
+      },
     })
   })
 
@@ -1332,11 +1372,46 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   )
 
   return (
-    <div class={styles.container} data-testid="chat-container" data-chat-instance-id={chatInstanceID}>
+    <div
+      ref={attachContainerInputListeners}
+      class={styles.container}
+      data-testid="chat-container"
+      data-chat-instance-id={chatInstanceID}
+    >
       {/* One shared menu for every row below. The host renders a trigger-less
           popover and is `display: contents`, so it adds no box to this column --
           see ~/styles/popover.css.ts. */}
       <MessageContextMenuHostProvider>
+        <Show when={timeline.loaded() && timeline.currentEpisode()}>
+          {ep => (
+            <EpisodeHeader
+              episode={ep()}
+              turn={timeline.navigator.currentSeq() !== undefined
+                ? episodeTurnAt(ep(), timeline.navigator.currentSeq()!)
+                : undefined}
+              atMs={timeline.currentLandmarkAtMs()}
+              nowMs={timeline.nowMs()}
+              promptLabel={ep().start
+                ? props.timeline!.labelFor(ep().start!.seq)
+                : undefined}
+              outlineOpen={timeline.outlineOpen()}
+              outlineId={timeline.outlineId}
+              onToggleOutline={timeline.toggleOutline}
+              returnPoint={readPosition.returnPoint()}
+              onJumpToReturnPoint={() => {
+                const rp = readPosition.returnPoint()
+                if (rp) {
+                  void timeline.navigator.jumpTo(rp.seq + 1n, {
+                    alignOffsetPx: ROW_ALIGN_OFFSET_PX + READ_DIVIDER_GAP_PX,
+                    landing: 'at-or-after',
+                  })
+                }
+              }}
+              onDismissReturnPoint={() => readPosition.dismiss()}
+              toggleRef={timeline.setEpisodeHeaderToggleEl}
+            />
+          )}
+        </Show>
         <div class={styles.messageListWrapper}>
           <div
             ref={(el) => {
@@ -1350,7 +1425,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
             // Hide the native scrollbar when the rail is active and either can draw a thumb
             // from a server anchor, or there is no scrollable local-only overflow that would
             // need the native scrollbar as a fallback.
-            class={`${styles.messageList} ${hideNativeScrollbar()
+            class={`${styles.messageList} ${timeline.hideNativeScrollbar()
               ? styles.messageListRailActive
               : ''}`}
             data-chat-scroll-container="true"
@@ -1436,8 +1511,20 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                         precedingEntry={admittedEntries()[virt.range().start - 1]}
                         topOf={id => virt.offsetOfId(id) ?? 0}
                         hiddenOf={rowSpanColumnHidden}
-                        gapAboveOf={virt.gapAboveOf}
+                        gapAboveOf={id => (timeline.readDividerPlacement()?.rowId === id
+                          ? 0
+                          : virt.gapAboveOf(id))}
                       />
+                      <Show when={timeline.readDividerPlacement()}>
+                        {div => (
+                          <ReadDivider
+                            topPx={div().topPx}
+                            heightPx={div().heightPx}
+                            atMs={div().atMs}
+                            nowMs={timeline.nowMs()}
+                          />
+                        )}
+                      </Show>
                       {/*
                     Loading skeletons: a row hidden for its pending content whose
                     wait has exceeded SKELETON_SHOW_DELAY_MS paints its slot as
@@ -1693,7 +1780,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
           float at bottom-center, so the indicator takes the slot for the brief wait and
           the button reappears once the rows arrive (or the fetch times out).
         */}
-          <Show when={!loadingNewerShown() && (!scroll.atBottom() || props.pagination?.hasNewerMessages)}>
+          <Show when={!loadingNewerShown() && (!scroll.atBottom() || props.pagination?.hasNewerMessages) && !(timeline.loaded() && timeline.outlineOpen() && timeline.outlineSheet())}>
             <Tooltip text="Scroll to bottom" ariaLabel>
               <button
                 type="button"
@@ -1704,43 +1791,60 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               </button>
             </Tooltip>
           </Show>
-          <Show when={props.rail?.loaded}>
+          <Show when={timeline.loaded()}>
+            <Show when={timeline.outlineOpen()}>
+              <ChatOutline
+                id={timeline.outlineId}
+                episodes={timeline.episodes()}
+                currentSeq={timeline.navigator.currentSeq()}
+                returnPoint={readPosition.returnPoint()}
+                nowMs={timeline.nowMs()}
+                sheet={timeline.outlineSheet()}
+                labelFor={seq => props.timeline!.labelFor(seq)}
+                warmLabels={timeline.warmLabels}
+                warmAllPromptLabels={timeline.warmAllPromptLabels}
+                onJump={(seq) => {
+                  if (timeline.outlineSheet())
+                    timeline.closeOutline()
+                  void timeline.navigator.jumpTo(seq)
+                }}
+                onClose={timeline.closeOutline}
+              />
+            </Show>
+            <Show when={timeline.navigator.canGoBack() && !(timeline.outlineOpen() && timeline.outlineSheet())}>
+              <ChatBackChip
+                onBack={() => timeline.navigator.back()}
+                onDismiss={() => timeline.navigator.dismissBack()}
+              />
+            </Show>
+            <Show when={timeline.railOwner() === 'rail' && !timeline.outlineOpen()}>
+              <ChatStepButtons
+                active={railActivity.active()}
+                onStep={(dir) => {
+                  railActivity.noteInput()
+                  timeline.navigator.step('prompt', dir)
+                }}
+              />
+            </Show>
             <ChatScrollRail
               scrollEl={scrollEl()}
-              items={virtualItems()}
-              geometry={virt}
-              // The row-seq map the owner resolution above already computes (railRowSeqs), reused by
-              // the rail's geometry so the O(n) scan runs once per item-list change, not twice.
-              railRowSeqs={railRowSeqs()}
-              // ChatRailProps extends ChatRailData, so pass the whole object as the rail's `rail`
-              // prop rather than re-flattening its four fields (which the view would then have to
-              // keep in hand-sync). The object is the one of railData.
-              // previewFor/warmPreview are the orthogonal on-demand callbacks and stay separate.
-              rail={railData()!}
-              // Whether the rail hides itself, the exact complement of hideNativeScrollbar: both are
-              // derived from ONE railOwner resolution (single viewport-height source), so the rail is
-              // shown exactly when the native bar is hidden -- never zero, never two scrollbars.
-              hidden={railOwner() !== 'rail'}
-              // Paint-only auto-hide; never an unmount (see the rail's scrollActive prop).
-              // Driven by railActivity, which takes user input plus a momentum-gated scroll, so
-              // an active turn's stick-to-bottom writes cannot light it. Every viewport and
-              // pointer fades the idle rail the same way -- only the `pointer-events` half of
-              // railIdle is coarse-only -- so there is no JS branch here.
+              prepared={timeline.prepared}
+              metrics={timeline.railMetrics}
+              range={{ minSeq: timeline.data()!.minSeq, maxSeq: timeline.data()!.maxSeq }}
+              entries={timeline.entries()}
+              returnPointSeq={readPosition.returnPoint()?.seq}
+              nowMs={timeline.nowMs()}
+              hidden={timeline.railOwner() !== 'rail'}
               scrollActive={railActivity.active()}
-              // The rail's own interactions (grab, drag move, dot hover or focus) reopen the
-              // window -- a captured thumb drag fires no events on the scroll container.
               onActivity={() => railActivity.noteInput()}
-              hasMoreOlder={railHasMoreOlder()}
-              hasMoreNewer={railHasMoreNewer()}
-              onJumpToSeq={seq => scroll.jumpToSeq(seq)}
+              hasMoreOlder={timeline.railHasMoreOlder()}
+              hasMoreNewer={timeline.railHasMoreNewer()}
+              navigator={timeline.navigator}
+              scrollState={scroll.getScrollState}
               previewScrollTo={top => scroll.previewScrollTo(top)}
               onSeekInterrupt={() => scroll.takeReaderInput()}
-              {...(props.rail!.previewFor !== undefined
-                ? { previewFor: props.rail!.previewFor }
-                : {})}
-              {...(props.rail!.warmPreview !== undefined
-                ? { warmPreview: props.rail!.warmPreview }
-                : {})}
+              labelFor={seq => props.timeline!.labelFor(seq)}
+              warmLabels={timeline.warmLabels}
             />
           </Show>
         </div>

@@ -1708,6 +1708,7 @@ func TestSessionErrorOutsideATurn(t *testing.T) {
 	feed(a, failure)
 	require.Equal(t, 1, sink.NotificationCount(), "a prompt the server refused before its turn reports itself only this way")
 	assert.JSONEq(t, string(failure), string(sink.LastNotification().Content))
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR, sink.LastNotification().LandmarkKind)
 	assert.Equal(t, []bool{false}, sink.TurnActives(), "the idle turn is republished, since the queue counted the refused prompt")
 }
 

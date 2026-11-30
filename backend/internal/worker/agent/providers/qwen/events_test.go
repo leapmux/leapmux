@@ -2,6 +2,7 @@ package qwen
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -464,4 +465,43 @@ func TestLastUserPromptNotificationHasNoTranscriptRow(t *testing.T) {
 	assert.Empty(t, sink.Messages())
 	request := providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","id":0,"method":"qwen/notify/session/last-user-prompt","params":{"sessionId":"session-1"}}`))
 	assert.False(t, a.handleExtraMethod(request), "a request requires an answer from the shared refusal path")
+}
+
+func TestQwenCancelledEndTurnIsInterrupted(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newQwenAgent(t, nil, nil)
+	a.HandleOutput(startTurn(t, nil, qwenTestSession, "goal"))
+	require.True(t, a.AgentTurnActive())
+	a.HandleOutput(sessionUpdate(t, map[string]any{
+		"sessionUpdate": "tool_call",
+		"toolCallId":    "tool-qwen-1",
+		"title":         "Run",
+		"kind":          "execute",
+		"status":        "in_progress",
+	}))
+	a.HandleOutput(sessionUpdate(t, map[string]any{
+		"sessionUpdate": "agent_message_chunk",
+		"content":       map[string]any{"type": "text", "text": "partial reply"},
+	}))
+	a.HandleOutput(frame(t, map[string]any{
+		"method": contracts.QwenMethodEndTurn,
+		"params": map[string]any{"sessionId": qwenTestSession, "reason": "cancelled", "source": "goal"},
+	}))
+
+	assert.False(t, a.AgentTurnActive())
+	turnEnds := turnEndRows(sink.Messages())
+	require.Len(t, turnEnds, 1)
+	assert.Equal(t, agent.MessageCompletionInterrupted, turnEnds[0].Completion)
+
+	var sawInterruptedText, sawInterruptedTool bool
+	for _, msg := range sink.Messages() {
+		if msg.Closing && msg.SpanID == "tool-qwen-1" && msg.Completion == agent.MessageCompletionInterrupted {
+			sawInterruptedTool = true
+		}
+		if strings.Contains(string(msg.Content), "partial reply") && strings.Contains(string(msg.Content), `"completion":"interrupted"`) {
+			sawInterruptedText = true
+		}
+	}
+	assert.True(t, sawInterruptedTool, "open tool must close with Interrupted")
+	assert.True(t, sawInterruptedText, "buffered text must flush with Interrupted")
 }

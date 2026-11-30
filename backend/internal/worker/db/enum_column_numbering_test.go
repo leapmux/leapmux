@@ -177,7 +177,7 @@ func TestEnumColumnIntegerChecksMatchTheirStorage(t *testing.T) {
 	for _, column := range integerEnumColumns() {
 		labels = append(labels, column.label)
 	}
-	labels = append(labels, "messages.source", "messages.mark_type", "messages.assembled_kind", "messages.completion", "messages.input_turn_outcome", "agent_input_queue_state.pause_reason", "agent_input_queue_state.pause_owner")
+	labels = append(labels, "messages.source", "messages.landmark_kind", "messages.assembled_kind", "messages.completion", "messages.input_turn_outcome", "agent_input_queue_state.pause_reason", "agent_input_queue_state.pause_owner")
 	labels = append(labels, "native_agent_inputs.retired_outcome", "native_agent_reply_turns.outcome")
 	for _, label := range labels {
 		t.Run(label, func(t *testing.T) {
@@ -256,6 +256,33 @@ func TestAutoRetryPartialIndexOrdinals(t *testing.T) {
 	require.NoError(t, err)
 	require.NoError(t, insert("retry-usage-3", 4, usageLimit, queued),
 		"deleting a queued retry leaves room for the next pending retry of its kind")
+}
+
+// idx_messages_landmark covers both stored landmark kinds and failed rows.
+// SQLite forbids a bound parameter in a partial index predicate, so both the
+// index and ListLandmarksByAgentID spell MESSAGE_COMPLETION_ERROR as a literal.
+func TestLandmarkIndexOrdinal(t *testing.T) {
+	t.Parallel()
+
+	errorOrdinal := int64(leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_ERROR)
+	wantTerm := fmt.Sprintf("completion = %d", errorOrdinal)
+
+	migrationSQL := statementsOfMigration(t)
+	_, index, found := strings.Cut(migrationSQL, "CREATE INDEX idx_messages_landmark")
+	require.True(t, found, "the schema must declare idx_messages_landmark")
+	index, _, found = strings.Cut(index, ";")
+	require.True(t, found)
+	assert.Contains(t, index, wantTerm,
+		"the landmark partial index literal must match MESSAGE_COMPLETION_ERROR")
+
+	queriesData, err := os.ReadFile(filepath.Join("queries", "messages.sql"))
+	require.NoError(t, err)
+	_, queryText, found := strings.Cut(string(queriesData), "-- name: ListLandmarksByAgentID :many")
+	require.True(t, found, "messages.sql must declare ListLandmarksByAgentID")
+	queryText, _, found = strings.Cut(queryText, ";")
+	require.True(t, found)
+	assert.Contains(t, queryText, wantTerm,
+		"ListLandmarksByAgentID must repeat the partial index literal for MESSAGE_COMPLETION_ERROR")
 }
 
 // The tie CHECK binds follow_up text to follow_up_kind: a queued kind without
@@ -439,10 +466,11 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.MessageSource_name),
 		},
 		{
-			column:       "messages.mark_type",
-			check:        "CHECK (mark_type BETWEEN 1 AND 2)",
-			lastAccepted: int32(leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE),
-			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.MarkType_name),
+			column:       "messages.landmark_kind",
+			check:        "CHECK (landmark_kind BETWEEN 1 AND 6)",
+			lastAccepted: int32(leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.LandmarkKind_name),
+			narrower:     "FAILED_ROW is derived from completion at read time and stored nowhere",
 		},
 		{
 			column:       "agent_input_queue_state.pause_owner",

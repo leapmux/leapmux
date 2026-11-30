@@ -41,6 +41,12 @@ func (commandcodeProvider) IsInterrupt(content string) bool {
 }
 
 func (commandcodeProvider) Classify(raw json.RawMessage) agent.NotificationClassification {
+	var frame struct {
+		Method string `json:"method"`
+	}
+	if json.Unmarshal(raw, &frame) == nil && frame.Method == methodProtocolError {
+		return agent.AgentErrorNotification()
+	}
 	event, err := eventFromFrame(raw)
 	if err != nil {
 		return agent.NotificationClassification{}
@@ -48,8 +54,13 @@ func (commandcodeProvider) Classify(raw json.RawMessage) agent.NotificationClass
 	switch event.Type {
 	case contracts.CommandCodeEventApiRetry, contracts.CommandCodeEventStreamRestart:
 		return agent.APIRetryNotification()
+	case contracts.CommandCodeEventRunError, contracts.CommandCodeEventModError:
+		return agent.AgentErrorNotification()
 	case contracts.CommandCodeEventCompactionOutcome:
-		return agent.CompactionBoundaryNotification()
+		if event.Outcome == contracts.CommandCodeCompactionOutcomeSummarized {
+			return agent.CompactionBoundaryNotification()
+		}
+		return agent.IncompleteCompactionBoundaryNotification()
 	}
 	return agent.NotificationClassification{}
 }

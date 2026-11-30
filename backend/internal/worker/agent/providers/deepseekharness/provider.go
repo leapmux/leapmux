@@ -42,6 +42,12 @@ func (deepseekHarnessProvider) Classify(raw json.RawMessage) agent.NotificationC
 	}
 	switch event.Type {
 	case contracts.DeepseekHarnessEventCompactionEnd:
+		var data struct {
+			Error string `json:"error"`
+		}
+		if json.Unmarshal(event.Data, &data) == nil && data.Error != "" {
+			return agent.IncompleteCompactionBoundaryNotification()
+		}
 		return agent.CompactionBoundaryNotification()
 	case contracts.DeepseekHarnessEventLlmRetry:
 		return agent.APIRetryNotification()

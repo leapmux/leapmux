@@ -15,6 +15,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	workerdb "github.com/leapmux/leapmux/internal/worker/db"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -65,6 +66,11 @@ func startAutoReviewAgent(t *testing.T, svc *Service, approver *autoReviewApprov
 // a test that writes more rows.
 func startAutoReviewAgentWithSink(t *testing.T, svc *Service, approver *autoReviewApproverAgent) (string, agent.ProviderServices) {
 	t.Helper()
+	return startAutoReviewAgentWithContent(t, svc, approver, agent.MessageContent{Original: []byte(autoReviewTestRow)})
+}
+
+func startAutoReviewAgentWithContent(t *testing.T, svc *Service, approver *autoReviewApproverAgent, content agent.MessageContent) (string, agent.ProviderServices) {
+	t.Helper()
 	ctx := testutil.DeadlineContext(t)
 	const id = "agent-1"
 	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
@@ -82,7 +88,7 @@ func startAutoReviewAgentWithSink(t *testing.T, svc *Service, approver *autoRevi
 	require.NoError(t, err)
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent(id) })
 	sink.UpdateSessionID("thread-1")
-	_, err = sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(autoReviewTestRow)})
+	_, err = sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content)
 	require.NoError(t, err)
 	return autoReviewRowID(t, svc, id), sink
 }
@@ -630,4 +636,26 @@ func TestApproveAutoReviewDenial_DurableClaimRejectsAnotherService(t *testing.T)
 		t.Fatal("the approval did not finish")
 	}
 	assert.Equal(t, []string{"review-1"}, approver.approvedReviews())
+}
+
+func TestRecordAutoReviewApproval_KeepsTheCompletionOfTheRow(t *testing.T) {
+	t.Parallel()
+
+	svc, _, _ := setupTestService(t)
+	approver := &autoReviewApproverAgent{}
+	messageID, _ := startAutoReviewAgentWithContent(t, svc, approver, agent.MessageContent{
+		Original:   []byte(autoReviewTestRow),
+		Completion: agent.MessageCompletionComplete,
+	})
+
+	before, err := svc.Queries.GetMessageByAgentAndID(t.Context(), db.GetMessageByAgentAndIDParams{ID: messageID, AgentID: "agent-1"})
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_COMPLETE, workerdb.StorageEnumValue(before.Completion))
+
+	require.NoError(t, svc.Output.recordAutoReviewApproval("agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, messageID, "review-1"))
+	assert.Equal(t, []string{"review-1"}, recordedApprovals(t, svc, messageID))
+
+	after, err := svc.Queries.GetMessageByAgentAndID(t.Context(), db.GetMessageByAgentAndIDParams{ID: messageID, AgentID: "agent-1"})
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_COMPLETE, workerdb.StorageEnumValue(after.Completion))
 }

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -9,6 +10,7 @@ import (
 	"log/slog"
 	"maps"
 	"os"
+	"slices"
 	"strings"
 	"sync/atomic"
 
@@ -19,7 +21,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/util/optionids"
-
+	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -411,49 +413,140 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			})
 		})
 
-	// GetAgentMessage fetches ONE message by its per-agent seq, for the scroll
-	// rail's dot-hover preview when the marked message is outside the loaded
-	// window. Access control mirrors ListAgentMessages: the owner-only gate
-	// verifies the caller is the worker's registered owner, and the query is
-	// scoped to agent_id, so an authorized caller can only read a message
-	// belonging to that agent -- never another agent's.
-	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentMessageProcedure,
-		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.GetAgentMessageRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+	// GetAgentMessages fetches rows for a batch of sequence lookups, stopping
+	// before the first lookup whose rows would exceed the channel payload budget.
+	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure,
+		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.GetAgentMessagesRequest, agentRow db.Agent, sender channel.ResponseWriter) {
 			agentID := r.GetAgentId()
+			lookups := r.GetLookups()
 
-			// Return an unset message for closed agents (mirrors ListAgentMessages,
-			// whose empty response leaves the rail without dots to preview anyway).
-			if agentRow.ClosedAt.Valid {
-				sendProtoResponse(sender, &leapmuxv1.GetAgentMessageResponse{})
-				return
-			}
-
-			row, err := svc.Queries.GetMessageByAgentIDAndSeq(ctx, db.GetMessageByAgentIDAndSeqParams{
-				AgentID: agentID,
-				Seq:     r.GetSeq(),
-			})
-			if err != nil {
-				// A mark can outlive its message (deleted / reseq'd since it was recorded):
-				// no row is a normal "no preview available", not an error.
-				if errors.Is(err, sql.ErrNoRows) {
-					sendProtoResponse(sender, &leapmuxv1.GetAgentMessageResponse{})
+			var totalRows int64
+			for _, lookup := range lookups {
+				if lookup.GetSeq() < 1 {
+					sendInvalidArgument(sender, "lookup seq must be at least 1")
 					return
 				}
-				slog.Error("failed to get agent message", "agent_id", agentID, "seq", r.GetSeq(), "error", err)
-				sendInternalError(sender, "failed to get message")
+				if lookup.GetPrecedingRows() < 0 {
+					sendInvalidArgument(sender, "preceding_rows must not be negative")
+					return
+				}
+				totalRows += 1 + int64(lookup.GetPrecedingRows())
+				if totalRows > contracts.MessagePageLimit {
+					sendInvalidArgument(sender, fmt.Sprintf("requested rows exceed page limit %d", contracts.MessagePageLimit))
+					return
+				}
+			}
+
+			if len(lookups) == 0 {
+				sendProtoResponse(sender, &leapmuxv1.GetAgentMessagesResponse{})
 				return
 			}
 
-			message, supplement, err := messageToProtoWithSupplement(&row, agentRow.AgentProvider)
-			if err != nil {
-				slog.Error("prepare the requested transcript message", "agent_id", agentID, "message_id", row.ID, "error", err)
-				sendInternalError(sender, "failed to prepare transcript message")
+			// Return no messages for closed agents (mirrors ListAgentMessages), with
+			// every lookup counted as served.
+			if agentRow.ClosedAt.Valid {
+				sendProtoResponse(sender, &leapmuxv1.GetAgentMessagesResponse{
+					ServedLookups: int32(len(lookups)),
+				})
 				return
 			}
-			if r.GetIncludeReplyText() {
-				message.ReplyText = svc.replyTextOf(message, supplement)
+
+			tx, txErr := svc.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+			if txErr != nil {
+				slog.Error("failed to start get agent messages read transaction", "agent_id", agentID, "error", txErr)
+				sendInternalError(sender, "failed to get messages")
+				return
 			}
-			sendProtoResponse(sender, &leapmuxv1.GetAgentMessageResponse{Message: message})
+			defer func() { _ = tx.Rollback() }()
+			queries := svc.Queries.WithTx(tx)
+
+			budget := svc.payloadBudget(sender)
+			var usedBytes int64
+			bySeq := make(map[int64]*leapmuxv1.AgentChatMessage)
+			var served int32
+
+			for _, lookup := range lookups {
+				var candidates []db.Message
+				if _, exists := bySeq[lookup.GetSeq()]; !exists {
+					row, err := queries.GetMessageByAgentIDAndSeq(ctx, db.GetMessageByAgentIDAndSeqParams{
+						AgentID: agentID,
+						Seq:     lookup.GetSeq(),
+					})
+					if err != nil {
+						if !errors.Is(err, sql.ErrNoRows) {
+							slog.Error("failed to get agent message", "agent_id", agentID, "seq", lookup.GetSeq(), "error", err)
+							sendInternalError(sender, "failed to get messages")
+							return
+						}
+					} else {
+						candidates = append(candidates, row)
+					}
+				}
+				if lookup.GetPrecedingRows() > 0 {
+					prevRows, err := queries.ListMessagesByAgentIDReverse(ctx, db.ListMessagesByAgentIDReverseParams{
+						AgentID: agentID,
+						Seq:     lookup.GetSeq(),
+						Limit:   int64(lookup.GetPrecedingRows()),
+					})
+					if err != nil {
+						slog.Error("failed to list preceding agent messages", "agent_id", agentID, "seq", lookup.GetSeq(), "error", err)
+						sendInternalError(sender, "failed to get messages")
+						return
+					}
+					candidates = append(candidates, prevRows...)
+				}
+
+				newMessages := make([]*leapmuxv1.AgentChatMessage, 0, len(candidates))
+				var addedBytes int64
+				exceeded := false
+				for i := range candidates {
+					if _, exists := bySeq[candidates[i].Seq]; exists {
+						continue
+					}
+					message, supplement, err := messageToProtoWithSupplement(&candidates[i], agentRow.AgentProvider)
+					if err != nil {
+						slog.Error("prepare the requested transcript message", "agent_id", agentID, "message_id", candidates[i].ID, "error", err)
+						sendInternalError(sender, "failed to prepare transcript message")
+						return
+					}
+					if r.GetIncludeReplyText() {
+						message.ReplyText = svc.replyTextOf(message, supplement)
+					}
+					addedBytes += int64(proto.Size(message))
+					if usedBytes+addedBytes > budget {
+						exceeded = true
+						break
+					}
+					newMessages = append(newMessages, message)
+				}
+
+				if exceeded {
+					break
+				}
+				usedBytes += addedBytes
+				for _, message := range newMessages {
+					bySeq[message.GetSeq()] = message
+				}
+				served++
+			}
+
+			if commitErr := tx.Commit(); commitErr != nil {
+				slog.Error("failed to finish get agent messages read transaction", "agent_id", agentID, "error", commitErr)
+				sendInternalError(sender, "failed to get messages")
+				return
+			}
+
+			messages := make([]*leapmuxv1.AgentChatMessage, 0, len(bySeq))
+			for _, message := range bySeq {
+				messages = append(messages, message)
+			}
+			slices.SortFunc(messages, func(a, b *leapmuxv1.AgentChatMessage) int {
+				return cmp.Compare(a.GetSeq(), b.GetSeq())
+			})
+			sendProtoResponse(sender, &leapmuxv1.GetAgentMessagesResponse{
+				Messages:      messages,
+				ServedLookups: served,
+			})
 		})
 
 	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentSessionInfoProcedure,
@@ -510,66 +603,102 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 			sendProtoResponse(sender, &leapmuxv1.GetAgentSpanMessagesResponse{Messages: messages})
 		})
 
-	// ListMessageMarks returns the seqs of every marked message (scroll-rail jump
-	// targets) plus the agent's whole-history seq range. Plain indexed SQL -- no
-	// content decompression -- because mark_type is set at write time.
-	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceListMessageMarksProcedure,
-		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.ListMessageMarksRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+	// ListLandmarks returns every landmark row of the agent plus its whole-history
+	// sequence range. Plain indexed SQL -- no content decompression -- because
+	// landmark_kind and completion are set at write time.
+	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceListLandmarksProcedure,
+		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.ListLandmarksRequest, agentRow db.Agent, sender channel.ResponseWriter) {
 			agentID := r.GetAgentId()
 
-			// Return empty for closed agents (mirrors ListAgentMessages, which serves a closed agent
-			// no history -- so the rail has nothing to show). Report a PRESENT, empty (0) range rather
-			// than leaving min/max unset: an unset range is the DB-error "indeterminate" signal, which
-			// the client cannot tell apart from a closed agent and so retries up to
-			// MAX_MESSAGE_MARK_SEED_RESCHEDULES times (~5 round-trips) on every closed-tab view. A
-			// present-0 range seeds the rail `loaded` (it stays hidden over the empty window) and ends
-			// the retry chain.
+			// Return empty for closed agents with a present 0 range so the client
+			// does not treat it as an indeterminate DB error and reschedule.
 			if agentRow.ClosedAt.Valid {
 				zeroSeq := int64(0)
-				sendProtoResponse(sender, &leapmuxv1.ListMessageMarksResponse{MinSeq: &zeroSeq, MaxSeq: &zeroSeq})
+				sendProtoResponse(sender, &leapmuxv1.ListLandmarksResponse{MinSeq: &zeroSeq, MaxSeq: &zeroSeq})
 				return
 			}
 
 			tx, txErr := svc.DB.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 			if txErr != nil {
-				slog.Error("failed to start message marks read transaction", "agent_id", agentID, "error", txErr)
-				sendInternalError(sender, "failed to list message marks")
+				slog.Error("failed to start landmarks read transaction", "agent_id", agentID, "error", txErr)
+				sendInternalError(sender, "failed to list landmarks")
 				return
 			}
 			queries := svc.Queries.WithTx(tx)
 
-			rows, marksErr := queries.ListMessageMarksByAgentID(ctx, agentID)
-			if marksErr != nil {
+			rows, landmarksErr := queries.ListLandmarksByAgentID(ctx, agentID)
+			if landmarksErr != nil {
 				_ = tx.Rollback()
-				slog.Error("failed to list message marks", "agent_id", agentID, "error", marksErr)
-				sendInternalError(sender, "failed to list message marks")
+				slog.Error("failed to list landmarks", "agent_id", agentID, "error", landmarksErr)
+				sendInternalError(sender, "failed to list landmarks")
 				return
 			}
-			marks := make([]*leapmuxv1.MessageMark, 0, len(rows))
+			landmarks := make([]*leapmuxv1.Landmark, 0, len(rows))
 			for i := range rows {
-				marks = append(marks, &leapmuxv1.MessageMark{Seq: rows[i].Seq, Type: workerdb.StorageEnumValue(rows[i].MarkType)})
+				storedKind := workerdb.StorageEnumValue(rows[i].LandmarkKind)
+				completion := workerdb.StorageEnumValue(rows[i].Completion)
+				landmarks = append(landmarks, &leapmuxv1.Landmark{
+					Seq:        rows[i].Seq,
+					Kind:       agent.EffectiveLandmarkKind(storedKind, completion),
+					Completion: completion,
+					CreatedAt:  timefmt.Format(rows[i].CreatedAt.Time),
+				})
 			}
 
 			// Two endpoint seeks for the whole-history limits. min/max are left UNSET on error
-			// (both together), matching latest_seq's explicit-presence convention (the client
-			// keeps its current value rather than trusting a bogus 0).
+			// (both together), matching latest_seq's explicit-presence convention.
 			var minSeq, maxSeq *int64
 			if seqRange, rangeErr := queries.GetSeqRangeByAgentID(ctx, agentID); rangeErr != nil {
-				slog.Warn("failed to read seq range for marks response", "agent_id", agentID, "error", rangeErr)
+				slog.Warn("failed to read seq range for landmarks response", "agent_id", agentID, "error", rangeErr)
 			} else {
 				minSeq, maxSeq = &seqRange.MinSeq, &seqRange.MaxSeq
 			}
 			if commitErr := tx.Commit(); commitErr != nil {
-				slog.Error("failed to finish message marks read transaction", "agent_id", agentID, "error", commitErr)
-				sendInternalError(sender, "failed to list message marks")
+				slog.Error("failed to finish landmarks read transaction", "agent_id", agentID, "error", commitErr)
+				sendInternalError(sender, "failed to list landmarks")
 				return
 			}
 
-			sendProtoResponse(sender, &leapmuxv1.ListMessageMarksResponse{
-				Marks:  marks,
-				MinSeq: minSeq,
-				MaxSeq: maxSeq,
+			sendProtoResponse(sender, &leapmuxv1.ListLandmarksResponse{
+				Landmarks: landmarks,
+				MinSeq:    minSeq,
+				MaxSeq:    maxSeq,
 			})
+		})
+
+	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceGetAgentReadPositionProcedure,
+		func(_ context.Context, _ channel.Caller, _ *leapmuxv1.GetAgentReadPositionRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+			readAt := ""
+			if agentRow.ReadAt.Valid {
+				readAt = timefmt.Format(agentRow.ReadAt.Time)
+			}
+			sendProtoResponse(sender, &leapmuxv1.GetAgentReadPositionResponse{
+				Seq:    agentRow.ReadSeq,
+				ReadAt: readAt,
+			})
+		})
+
+	registerAgentGuarded(d, leapmuxv1connect.WorkerAgentServiceAdvanceAgentReadPositionProcedure,
+		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.AdvanceAgentReadPositionRequest, agentRow db.Agent, sender channel.ResponseWriter) {
+			if r.GetSeq() < 0 {
+				sendInvalidArgument(sender, "seq must not be negative")
+				return
+			}
+			if agentRow.ClosedAt.Valid {
+				sendProtoResponse(sender, &leapmuxv1.AdvanceAgentReadPositionResponse{})
+				return
+			}
+			now := svc.Clock.Now()
+			if _, err := svc.Queries.AdvanceAgentReadPosition(ctx, db.AdvanceAgentReadPositionParams{
+				Seq:    r.GetSeq(),
+				ReadAt: sqltime.NewSQLiteNullTime(&now),
+				ID:     agentRow.ID,
+			}); err != nil {
+				slog.Error("failed to advance agent read position", "agent_id", agentRow.ID, "seq", r.GetSeq(), "error", err)
+				sendInternalError(sender, "failed to advance agent read position")
+				return
+			}
+			sendProtoResponse(sender, &leapmuxv1.AdvanceAgentReadPositionResponse{})
 		})
 
 	// RenameAgent persists the new title and broadcasts a TabRenamed event
@@ -4160,7 +4289,7 @@ func (svc *Service) persistSyntheticUserMessage(agentID string, provider leapmux
 		slog.Warn("synthetic user message: marshal failed", "agent_id", agentID, "error", err)
 		return
 	}
-	if err := svc.Output.persistAndBroadcast(agentID, provider, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, agent.MessageContent{Original: innerJSON}, agent.SpanInfo{MarkType: leapmuxv1.MarkType_MARK_TYPE_UNSPECIFIED}, nil); err != nil {
+	if err := svc.Output.persistAndBroadcast(agentID, provider, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, agent.MessageContent{Original: innerJSON}, agent.SpanInfo{}, nil); err != nil {
 		slog.Error("synthetic user message: failed to persist message", "agent_id", agentID, "error", err)
 	}
 }
@@ -4733,7 +4862,7 @@ func messageToProtoWithSupplement(m *db.Message, provider leapmuxv1.AgentProvide
 		SpanType:                       m.SpanType,
 		SpanColor:                      int32(m.SpanColor),
 		SpanLines:                      m.SpanLines,
-		MarkType:                       workerdb.StorageEnumValue(m.MarkType),
+		LandmarkKind:                   agent.EffectiveLandmarkKind(workerdb.StorageEnumValue(m.LandmarkKind), workerdb.StorageEnumValue(m.Completion)),
 		AssembledKind:                  workerdb.StorageEnumValue(m.AssembledKind),
 		Completion:                     workerdb.StorageEnumValue(m.Completion),
 	}, projected, nil

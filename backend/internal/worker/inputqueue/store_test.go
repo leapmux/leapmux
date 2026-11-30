@@ -829,8 +829,8 @@ func TestStoreAcceptPreservesTheAnswerAndQuestionSource(t *testing.T) {
 		StartsTurn: true, TurnSteerable: true, SupplementalContent: []byte(`{"provider":{"title":"Which color should I use?"}}`),
 	})
 	require.NoError(t, err)
-	assert.Equal(t, leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE, transcript.MarkType,
-		"a control reply draws a scroll-rail jump dot")
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE, transcript.LandmarkKind,
+		"a control reply draws a scroll-rail landmark")
 	raw, err := msgcodec.Decompress(transcript.Content, transcript.ContentCompression)
 	require.NoError(t, err)
 	var body map[string]any
@@ -1009,7 +1009,7 @@ func TestStoreClassifiesCommandsAndRejectsAttachments(t *testing.T) {
 	require.NoError(t, err)
 	accepted, _, err := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true, TurnSteerable: true})
 	require.NoError(t, err)
-	assert.Equal(t, leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE, accepted.MarkType)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, accepted.LandmarkKind)
 	for _, command := range []string{"/clear", "/compact"} {
 		_, err = store.Enqueue(ctx, NewItem{
 			ID: "attached-" + command, AgentID: "agent-1",

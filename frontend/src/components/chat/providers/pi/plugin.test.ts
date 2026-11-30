@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { renderDivider } from '~/test-support/messageRenderProbes'
 import { providerQuotableText, providerRow, providerToolMeta } from '~/test-support/toolCallFixture'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { providerFor, resolveMessageForRendering } from '../registry'
 import { input } from '../testUtils'
 import { piNeedsRequest } from './spanRole'
@@ -44,56 +45,50 @@ describe('pi result divider', () => {
   const plugin = providerFor(AgentProvider.PI)!
 
   it('maps agent_end (stop) to a "Turn ended" divider model', () => {
-    expect(plugin!.transcript.extractDivider({
+    expect(drawTurnEnd(plugin.transcript.extractDivider, {
       type: 'agent_end',
       messages: [
         { role: 'assistant', stopReason: 'stop' },
       ],
-    }))
+    }, MessageCompletion.COMPLETE))
       .toEqual({ label: 'Turn ended' })
   })
 
   it('keeps the native length limit qualifier after a normal completion', () => {
-    expect(plugin.transcript.extractDivider({
+    expect(drawTurnEnd(plugin.transcript.extractDivider, {
       type: 'agent_end',
       messages: [
         { role: 'assistant', stopReason: 'length' },
       ],
-    }))
+    }, MessageCompletion.COMPLETE))
       .toEqual({ label: 'Turn ended (length limit)' })
   })
 
   // An aborted turn is not an error: the reader asked for it, and every provider
   // states an interruption in the same words.
   it('maps an aborted stopReason to the shared interruption label', () => {
-    expect(plugin!.transcript.extractDivider({
+    expect(drawTurnEnd(plugin.transcript.extractDivider, {
       type: 'agent_end',
       messages: [
         { role: 'assistant', stopReason: 'aborted' },
       ],
-    }))
+    }, MessageCompletion.INTERRUPTED))
       .toEqual({ label: 'Turn interrupted' })
   })
 
   it('maps an error stopReason to a danger "Turn failed — <msg>" model', () => {
-    expect(plugin!.transcript.extractDivider({
+    expect(drawTurnEnd(plugin.transcript.extractDivider, {
       type: 'agent_end',
       messages: [
         { role: 'assistant', stopReason: 'error', errorMessage: 'rate limit' },
       ],
-    }))
+    }, MessageCompletion.ERROR))
       .toEqual({ label: 'Turn failed — rate limit', isError: true })
   })
 
-  // A turn the USER stopped, reported as an ERROR. Pi spells one stop two ways: a
-  // turn it aborts cleanly carries `stopReason: 'aborted'`, and a turn whose tool
-  // was still running carries `stopReason: 'error'` with `This operation was
-  // aborted`. The second read as "Turn failed" in the danger color for a stop the
-  // reader asked for -- the defect CC-001 records for Claude Code, on a second
-  // provider. LeapMux knows which it is, because it sent the abort, and that
-  // knowledge reaches the divider in the completion column.
   it('reads an interrupted completion before the frame own error stopReason', () => {
-    expect(plugin!.transcript.extractDivider(
+    expect(drawTurnEnd(
+      plugin.transcript.extractDivider,
       {
         type: 'agent_end',
         duration_ms: 15_000,
@@ -108,7 +103,8 @@ describe('pi result divider', () => {
   // The correction is limited to a stop LeapMux asked for. A real failure keeps its
   // own words and its danger color.
   it('keeps a genuine failure when no interruption was recorded', () => {
-    expect(plugin!.transcript.extractDivider(
+    expect(drawTurnEnd(
+      plugin.transcript.extractDivider,
       {
         type: 'agent_end',
         messages: [
@@ -120,20 +116,20 @@ describe('pi result divider', () => {
   })
 
   it('returns null when the message is not agent_end', () => {
-    expect(plugin!.transcript.extractDivider({ type: 'message_end' })).toBeNull()
+    expect(plugin.transcript.extractDivider({ type: 'message_end' }, 'ended')).toBeNull()
   })
 
   describe('turn duration on the divider', () => {
     // Pi's own agent_end carries no duration; the worker measures the turn and
     // injects duration_ms under the same name Claude Code emits.
-    const ended = (extra: Record<string, unknown>, stopReason = 'stop'): string =>
-      plugin!.transcript.extractDivider({
+    const ended = (extra: Record<string, unknown>, stopReason = 'stop', completion = MessageCompletion.COMPLETE): string =>
+      drawTurnEnd(plugin.transcript.extractDivider, {
         type: 'agent_end',
         messages: [
           { role: 'assistant', stopReason, errorMessage: 'WebSocket error' },
         ],
         ...extra,
-      })!.label
+      }, completion)!.label
 
     it('appends the formatted duration to a completed turn', () => {
       expect(ended({ duration_ms: 3200 })).toBe('Turn ended (3.2s)')
@@ -156,36 +152,36 @@ describe('pi result divider', () => {
     })
 
     it('appends the duration to an aborted turn', () => {
-      expect(ended({ duration_ms: 45_000 }, 'aborted')).toBe('Turn interrupted (45s)')
+      expect(ended({ duration_ms: 45_000 }, 'aborted', MessageCompletion.INTERRUPTED)).toBe('Turn interrupted (45s)')
     })
 
     it('appends the duration after the error message', () => {
-      expect(ended({ duration_ms: 1500 }, 'error')).toBe('Turn failed (1.5s) — WebSocket error')
+      expect(ended({ duration_ms: 1500 }, 'error', MessageCompletion.ERROR)).toBe('Turn failed (1.5s) — WebSocket error')
     })
   })
 
   describe('a run Pi will retry', () => {
-    const retrying = plugin!.transcript.extractDivider({
+    const retrying = drawTurnEnd(plugin.transcript.extractDivider, {
       type: 'agent_end',
       willRetry: true,
       duration_ms: 2100,
       messages: [
         { role: 'assistant', stopReason: 'error', errorMessage: 'overloaded' },
       ],
-    })!
+    }, MessageCompletion.ERROR)!
 
     it('uses no retry qualifier on a stored final divider', () => {
       expect(retrying.label).toBe('Turn failed (2.1s) — overloaded')
     })
 
     it('adds no meta part when Pi does not retry', () => {
-      const model = plugin!.transcript.extractDivider({
+      const model = drawTurnEnd(plugin.transcript.extractDivider, {
         type: 'agent_end',
         duration_ms: 2100,
         messages: [
           { role: 'assistant', stopReason: 'error', errorMessage: 'overloaded' },
         ],
-      })!
+      }, MessageCompletion.ERROR)!
       expect(model.label).toBe('Turn failed (2.1s) — overloaded')
     })
   })
@@ -202,6 +198,7 @@ describe('pi result divider', () => {
         ],
       },
       AgentProvider.PI,
+      MessageCompletion.ERROR,
     )
     expect(text).toBe('Turn failed — rate limit')
     expect(isError).toBe(true)
@@ -213,6 +210,7 @@ describe('pi result divider', () => {
         ],
       },
       AgentProvider.PI,
+      MessageCompletion.INTERRUPTED,
     )).toEqual({ text: 'Turn interrupted', isError: false })
   })
 })

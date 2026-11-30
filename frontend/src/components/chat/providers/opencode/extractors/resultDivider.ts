@@ -1,52 +1,40 @@
-import type { TurnEnd } from '../../../model/divider'
+import type { TurnEndDetails, TurnOutcome } from '../../../turnEndLabel'
 import { OPENCODE_NATIVE_EVENT, OPENCODE_NATIVE_MESSAGE_TYPE, OPENCODE_NATIVE_OUTCOME } from '~/generated/contracts/opencode-native-protocol'
-import { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { isObject, pickObject, pickString } from '~/lib/jsonPick'
-import { turnEndLabel } from '../../../turnEndLabel'
 import { openCodeErrorText } from './notification'
 
-/** Read the native event or projected idle record that finished a Worker turn. */
-export function openCodeResultDivider(parsed: unknown, completion?: MessageCompletion): TurnEnd | null {
+const KNOWN_OPENCODE_OUTCOMES: ReadonlySet<string> = new Set([
+  OPENCODE_NATIVE_OUTCOME.Succeeded,
+  OPENCODE_NATIVE_OUTCOME.Failed,
+  OPENCODE_NATIVE_OUTCOME.Interrupted,
+])
+
+/** Read the native event or projected idle record that finished a Worker turn into divider details. */
+export function openCodeResultDivider(parsed: unknown, outcome: TurnOutcome): TurnEndDetails | null {
   if (!isObject(parsed))
     return null
   const type = pickString(parsed, 'type')
-  let outcome: string
   let data: Record<string, unknown>
   if (type === OPENCODE_NATIVE_MESSAGE_TYPE.Idle) {
+    const idleOutcome = pickString(parsed, 'outcome')
+    if (!KNOWN_OPENCODE_OUTCOMES.has(idleOutcome))
+      return null
     data = parsed
-    outcome = pickString(parsed, 'outcome')
   }
   else {
-    data = pickObject(parsed, 'data') ?? {}
     switch (type) {
       case OPENCODE_NATIVE_EVENT.ExecutionSucceeded:
-        outcome = OPENCODE_NATIVE_OUTCOME.Succeeded
-        break
       case OPENCODE_NATIVE_EVENT.ExecutionFailed:
-        outcome = OPENCODE_NATIVE_OUTCOME.Failed
-        break
       case OPENCODE_NATIVE_EVENT.ExecutionInterrupted:
-        outcome = OPENCODE_NATIVE_OUTCOME.Interrupted
+        data = pickObject(parsed, 'data') ?? {}
         break
       default:
         return null
     }
   }
-  if (completion === MessageCompletion.INTERRUPTED || outcome === OPENCODE_NATIVE_OUTCOME.Interrupted) {
+  if (outcome === 'failed') {
+    const error = openCodeErrorText(pickObject(data, 'error'))
     return {
-      label: turnEndLabel('interrupted'),
-    }
-  }
-  if (outcome === OPENCODE_NATIVE_OUTCOME.Succeeded) {
-    return {
-      label: turnEndLabel('ended'),
-    }
-  }
-  if (outcome !== OPENCODE_NATIVE_OUTCOME.Failed)
-    return null
-  const error = openCodeErrorText(pickObject(data, 'error'))
-  return {
-    label: turnEndLabel('failed', {
       ...(error.type
         ? {
             qualifiers: [error.type],
@@ -55,7 +43,7 @@ export function openCodeResultDivider(parsed: unknown, completion?: MessageCompl
       ...(error.message
         ? { reason: error.message }
         : {}),
-    }),
-    isError: true,
+    }
   }
+  return {}
 }

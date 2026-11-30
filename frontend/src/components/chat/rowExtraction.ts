@@ -15,6 +15,7 @@ import { approvedReviewIdsOf, withApprovedReviews } from './model/notification'
 import { normalizeOutputFilePaths } from './model/outputFilePaths'
 import { resolveControlResponseSummary } from './persistedControlResponse'
 import { pluginFor } from './providers/registry'
+import { turnEndDivider, turnOutcomeOf } from './turnEndLabel'
 
 const logger = createLogger('rowExtraction')
 
@@ -146,23 +147,27 @@ export function extractChatRow(
         }
       }
     }
-    // The plugin reads its native turn-end frame for the divider label.
-    // The shared metadata reader adds the Worker's totals.
-    // Pass the native payload to the plugin. Pass the parsed wrapper to the metadata reader, which unwraps it itself.
+    // The stored completion decides the outcome word and danger colour for every turn end.
+    // A row with no native frame takes empty details without asking any plugin; otherwise the
+    // plugin supplies the frame details for that outcome, and the shared metadata reader adds
+    // the Worker's totals.
     if (category.kind === 'result_divider') {
-      const divider = plugin?.transcript.extractDivider?.(payload, options.completion ?? parsed.completion)
+      const outcome = turnOutcomeOf(options.completion ?? parsed.completion)
+      const details = category.withoutFrame
+        ? {}
+        : plugin?.transcript.extractDivider?.(payload, outcome)
+      if (!details)
+        return unsupported()
       const meta = dividerMetaFromMessage(parsed)
-      return divider
-        ? row({
-            kind: 'divider',
-            divider: {
-              ...divider,
-              ...(meta === undefined
-                ? {}
-                : { meta }),
-            },
-          })
-        : unsupported()
+      return row({
+        kind: 'divider',
+        divider: {
+          ...turnEndDivider(outcome, details),
+          ...(meta === undefined
+            ? {}
+            : { meta }),
+        },
+      })
     }
     // Classification supplies parsed notification entries. Every reader uses those same model values.
     // LeapMux records a reader's approval of a denied review on the row itself, in its metadata.

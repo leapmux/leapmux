@@ -328,10 +328,10 @@ func TestCopiedWorkerRowsKeepOrderMetadataAndHighWater(t *testing.T) {
 	for _, row := range []struct {
 		id, text, span, key, sessionID string
 		source                         leapmuxv1.MessageSource
-		mark                           leapmuxv1.MarkType
+		landmark                       leapmuxv1.LandmarkKind
 	}{
-		{"source-1", "first", "span-1", "native-key-1", "session-before-clear", leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE},
-		{"source-2", "second", "span-2", "native-key-2", "session-a1", leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, leapmuxv1.MarkType_MARK_TYPE_UNSPECIFIED},
+		{"source-1", "first", "span-1", "native-key-1", "session-before-clear", leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE},
+		{"source-2", "second", "span-2", "native-key-2", "session-a1", leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED},
 	} {
 		_, err := svc.Queries.CreateMessage(t.Context(), db.CreateMessageParams{
 			ID: row.id, AgentID: "source-agent", AgentSessionID: row.sessionID,
@@ -346,7 +346,7 @@ func TestCopiedWorkerRowsKeepOrderMetadataAndHighWater(t *testing.T) {
 			SpanLines:                      `["line"]`,
 			SpanColor:                      23,
 			Depth:                          2,
-			MarkType:                       workerdb.OptionalStorageEnum(row.mark),
+			LandmarkKind:                   workerdb.OptionalStorageEnum(row.landmark),
 			CreatedAt:                      createdAt,
 		})
 		require.NoError(t, err)
@@ -380,7 +380,7 @@ func TestCopiedWorkerRowsKeepOrderMetadataAndHighWater(t *testing.T) {
 	assert.Equal(t, "native-key-1", rows[0].IdempotencyKey)
 	assert.Equal(t, int64(7), rows[0].SupplementalRevision)
 	assert.Equal(t, "span-1", rows[0].SpanID)
-	assert.Equal(t, leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE, workerdb.StorageEnumValue(rows[0].MarkType))
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, workerdb.StorageEnumValue(rows[0].LandmarkKind))
 	assert.Equal(t, []byte("second"), rows[1].Content)
 	assert.Equal(t, "native-key-2", rows[1].IdempotencyKey)
 

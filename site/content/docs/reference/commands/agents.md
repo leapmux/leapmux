@@ -1122,19 +1122,19 @@ _Common: `<agent>`, `--workspace` (see [common arguments and flags](#common-argu
 leapmux agent span 87a19d5f toolu_01AbCd
 ```
 
-### `leapmux agent marks`
+### `leapmux agent landmarks`
 
-List transcript jump marks (user prompts, plans, errors) and sequence limits (default: this agent).
+List transcript landmarks (prompts, answers, turn ends, reports, compactions, errors) and sequence limits (default: this agent).
 
 ```text
-leapmux agent marks [agent] [flags]
+leapmux agent landmarks [agent] [flags]
 ```
 
 _Common: `[agent]`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
-leapmux agent marks
-leapmux agent marks 87a19d5f
+leapmux agent landmarks
+leapmux agent landmarks 87a19d5f
 ```
 
 ### `leapmux agent export`

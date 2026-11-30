@@ -2180,7 +2180,9 @@ func (a *Agent) flushFailureNotifications() {
 				sink = a.sink.ChildSink(childID)
 			}
 		}
-		if _, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: failure.raw}); err != nil {
+		if _, err := sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+			Original: failure.raw,
+		}); err != nil {
 			slog.Error("mimo persist error", "agent_id", a.AgentID(), "error", err)
 			return
 		}

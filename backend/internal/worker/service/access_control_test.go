@@ -151,14 +151,20 @@ var agentHandlerCases = []agentHandlerCase{
 	{leapmuxv1connect.WorkerAgentServiceListAgentMessagesProcedure, func(id string) proto.Message {
 		return &leapmuxv1.ListAgentMessagesRequest{AgentId: id}
 	}},
-	{leapmuxv1connect.WorkerAgentServiceGetAgentMessageProcedure, func(id string) proto.Message {
-		return &leapmuxv1.GetAgentMessageRequest{AgentId: id, Seq: 1}
+	{leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure, func(id string) proto.Message {
+		return &leapmuxv1.GetAgentMessagesRequest{AgentId: id, Lookups: []*leapmuxv1.AgentMessageLookup{{Seq: 1}}}
 	}},
 	{leapmuxv1connect.WorkerAgentServiceGetAgentSpanMessagesProcedure, func(id string) proto.Message {
 		return &leapmuxv1.GetAgentSpanMessagesRequest{AgentId: id, SpanId: "call"}
 	}},
-	{leapmuxv1connect.WorkerAgentServiceListMessageMarksProcedure, func(id string) proto.Message {
-		return &leapmuxv1.ListMessageMarksRequest{AgentId: id}
+	{leapmuxv1connect.WorkerAgentServiceListLandmarksProcedure, func(id string) proto.Message {
+		return &leapmuxv1.ListLandmarksRequest{AgentId: id}
+	}},
+	{leapmuxv1connect.WorkerAgentServiceGetAgentReadPositionProcedure, func(id string) proto.Message {
+		return &leapmuxv1.GetAgentReadPositionRequest{AgentId: id}
+	}},
+	{leapmuxv1connect.WorkerAgentServiceAdvanceAgentReadPositionProcedure, func(id string) proto.Message {
+		return &leapmuxv1.AdvanceAgentReadPositionRequest{AgentId: id, Seq: 1}
 	}},
 	{leapmuxv1connect.WorkerAgentServiceGetAgentSessionInfoProcedure, func(id string) proto.Message {
 		return &leapmuxv1.GetAgentSessionInfoRequest{AgentId: id}

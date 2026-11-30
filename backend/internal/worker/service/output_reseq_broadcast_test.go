@@ -11,6 +11,7 @@ import (
 	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
@@ -97,12 +98,7 @@ func TestNotificationReseqBroadcast_CarriesPreviousSeq(t *testing.T) {
 	assert.Equal(t, firstSeq, msgs[1].GetPreviousSeq(), "previous_seq marks the seq the row moved from")
 }
 
-// TestNotificationReseqBroadcast_CarriesMarkType pins the scroll-rail contract for the
-// move: the MOVE broadcast must carry the persisted row's mark_type, so a live client and
-// a client that later refetches the same row (via messageToProto) agree on whether it has
-// a rail dot. Threaded rows are unmarked today, so we force a mark on the parent row to
-// prove the broadcast reads it from the DB rather than dropping it to UNSPECIFIED.
-func TestNotificationReseqBroadcast_CarriesMarkType(t *testing.T) {
+func TestNotificationReseqBroadcast_CarriesTheLandmarkKind(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
@@ -122,21 +118,26 @@ func TestNotificationReseqBroadcast_CarriesMarkType(t *testing.T) {
 	second, err := json.Marshal(map[string]any{"type": "interrupted"})
 	require.NoError(t, err)
 
-	// First notification opens the standalone thread row.
+	// Threaded notification, then standalone subagent report, then another threaded notification
+	// that joins the report row and moves it to a new sequence.
 	persistNotif(t, sink, leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX, first)
-	parentID := mock.snapshot()[0].GetId()
-
-	// Force a mark on the persisted parent row (no production path threads a marked row
-	// yet -- this simulates the future case the proto comment anticipates).
-	_, err = svc.DB.ExecContext(ctx, "UPDATE messages SET mark_type = ? WHERE id = ? AND agent_id = ?",
-		int64(leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE), parentID, "agent-1")
+	_, err = sink.PersistSubagentReport(agent.SubagentReportWrite{
+		ReportID: "rep-1", Report: agent.SubagentReport{Text: "Done"},
+	})
 	require.NoError(t, err)
-
-	// Second adjacent notification consolidates into the thread, reseq'ing it -> MOVE broadcast.
 	persistNotif(t, sink, leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX, second)
 
+	rows, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: "agent-1", Seq: 0})
+	require.NoError(t, err)
+	require.Len(t, rows, 2)
+	require.NotNil(t, rows[1].LandmarkKind)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_SUBAGENT_REPORT, *rows[1].LandmarkKind)
+
 	msgs := mock.snapshot()
-	require.Len(t, msgs, 2)
-	assert.Equal(t, leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE, msgs[1].GetMarkType(),
-		"the MOVE broadcast must carry the persisted row's mark_type, not drop it to UNSPECIFIED")
+	require.Len(t, msgs, 3)
+	reportOriginalSeq := msgs[1].GetSeq()
+	moved := msgs[2]
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_SUBAGENT_REPORT, moved.GetLandmarkKind())
+	assert.Equal(t, reportOriginalSeq, moved.GetPreviousSeq())
+	assert.Greater(t, moved.GetSeq(), reportOriginalSeq)
 }

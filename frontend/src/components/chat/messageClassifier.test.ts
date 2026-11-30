@@ -1,12 +1,14 @@
 import type { MessageCategory } from '~/components/chat/messageClassifier'
+import { create } from '@bufbuild/protobuf'
 import { describe, expect, it } from 'vitest'
-import { classifyMessage } from '~/components/chat/messageClassifier'
+import { classifyMessage, toClassificationInput } from '~/components/chat/messageClassifier'
 import { bubbleRunsToRightEdge, isMirroredMessageRow, messageBubbleClass, messageRowChrome, messageRowChromeClass, messageRowClass, rowIsWidened } from '~/components/chat/messageRowLayout'
 import * as chatStyles from '~/components/chat/messageStyles.css'
 import { resolveMessageForRendering } from '~/components/chat/providers/registry'
 import { input } from '~/components/chat/providers/testUtils'
 import { ALL_PROVIDERS } from '~/generated/contracts/providers'
-import { AgentProvider, AssembledMessageKind, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
+import { TURN_END_WITHOUT_FRAME_TYPE } from '~/generated/contracts/worker-vocab'
+import { AgentChatMessageSchema, AgentProvider, AssembledMessageKind, ContentCompression, LandmarkKind, MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { parseMessageContent } from '~/lib/messageParser'
 import { makeControlResponseMessage } from '~/test-support/messageFactory'
 
@@ -15,6 +17,46 @@ it('classifies an assembled plan from typed row metadata', () => {
     ...input({ type: 'assembled_message', text: 'plan' }),
     assembledKind: AssembledMessageKind.PLAN,
   })).toEqual({ kind: 'assistant_plan' })
+})
+
+describe('turn-end rows without a native frame', () => {
+  function classifyProto(
+    content: Record<string, unknown>,
+    landmarkKind: LandmarkKind,
+    agentProvider = AgentProvider.CLAUDE_CODE,
+  ) {
+    const msg = create(AgentChatMessageSchema, {
+      id: 'm1',
+      agentProvider,
+      source: MessageSource.AGENT,
+      content: new TextEncoder().encode(JSON.stringify(content)),
+      contentCompression: ContentCompression.NONE,
+      landmarkKind,
+    })
+    const resolved = resolveMessageForRendering(parseMessageContent(msg), msg.agentProvider)
+    return classifyMessage(toClassificationInput(resolved, msg))
+  }
+
+  it('classifies the neutral turn_end_without_frame envelope as a result_divider before provider plugins', () => {
+    expect(classifyProto({ type: TURN_END_WITHOUT_FRAME_TYPE }, LandmarkKind.TURN_END)).toEqual({
+      kind: 'result_divider',
+      withoutFrame: true,
+    })
+    expect(classifyProto({ type: TURN_END_WITHOUT_FRAME_TYPE }, LandmarkKind.TURN_END, AgentProvider.UNSPECIFIED)).toEqual({
+      kind: 'result_divider',
+      withoutFrame: true,
+    })
+  })
+
+  it('leaves unrecognized payloads as unknown even when marked LandmarkKind.TURN_END', () => {
+    expect(classifyProto({}, LandmarkKind.UNSPECIFIED)).toEqual({ kind: 'unknown' })
+    expect(classifyProto({}, LandmarkKind.TURN_END)).toEqual({ kind: 'unknown' })
+  })
+
+  it('keeps the plugin category for a native result frame with LandmarkKind.TURN_END', () => {
+    expect(classifyProto({ type: 'result', subtype: 'success' }, LandmarkKind.TURN_END))
+      .toEqual({ kind: 'result_divider' })
+  })
 })
 
 /**

@@ -4,7 +4,7 @@
  * the scripted mock model server:
  *
  *   agent providers|sessions|list|get|open|request-status|rename|reveal|set,
- *   agent usage|todos|tasks|tree|open-tab|messages|message|span|marks|export|search,
+ *   agent usage|todos|tasks|tree|open-tab|messages|message|span|landmarks|export|search,
  *   agent fork|compact|clear|close|startup approve|startup cancel,
  *   agent send|wait|requests|approve|deny|answer|interrupt,
  *   agent goal get|set|pause|resume|clear,
@@ -216,7 +216,7 @@ claudeTest.describe('control CLI agents full coverage', () => {
     }
     expect(Array.isArray(spanMsgs.messages)).toBe(true)
 
-    // 6. Real transcript inspection (`messages`, `message`, `marks`, `export`, `search`).
+    // 6. Real transcript inspection (`messages`, `message`, `landmarks`, `export`, `search`).
     const msgs = await runCLI(cli, ['agent', 'messages', opened.id]) as {
       messages: Array<{ seq: number }>
     }
@@ -231,12 +231,12 @@ claudeTest.describe('control CLI agents full coverage', () => {
     ]) as { seq: number }
     expect(singleMsg.seq).toBe(firstSeq)
 
-    const marks = await runCLI(cli, ['agent', 'marks', opened.id]) as {
+    const landmarks = await runCLI(cli, ['agent', 'landmarks', opened.id]) as {
       agent_id: string
-      marks: Array<{ seq: number, type: string }>
+      landmarks: Array<{ seq: number, kind: string }>
     }
-    expect(marks.agent_id).toBe(opened.id)
-    expect(marks.marks.length).toBeGreaterThan(0)
+    expect(landmarks.agent_id).toBe(opened.id)
+    expect(landmarks.landmarks.length).toBeGreaterThan(0)
 
     const exportFile = join(createTestDirectory('leapmux-cli-export-'), 'transcript.md')
     const exported = await runCLI(cli, [

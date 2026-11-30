@@ -48,10 +48,14 @@ type Sink struct {
 	nativeChildKey string
 	// PersistErr controls storage refusal. A test may change it only while no
 	// write runs, because the write path reads it without a separate lock.
-	PersistErr         error
+	PersistErr error
+	// Plugin optionally supplies the provider plugin so PersistNotification can
+	// derive native error landmarks via Plugin.Classify, mirroring OutputHandler.
+	Plugin             agent.Provider
 	mu                 sync.Mutex
 	messages           []Message
 	notifications      []Message
+	refusedTurnEnds    []error
 	progress           []agent.ProgressUpdate
 	progressCount      agent.ProgressCounter
 	sessionIDs         []string
@@ -219,7 +223,7 @@ type Message struct {
 	SpanType        string
 	Closing         bool
 	SpanColor       int32
-	MarkType        leapmuxv1.MarkType
+	LandmarkKind    leapmuxv1.LandmarkKind
 	// NoSpan mirrors SpanInfo.NoSpan.
 	// The row carries a span ID but owns no span.
 	// Its span_color stays zero. Persistence must not copy a color from the connector.
@@ -275,6 +279,9 @@ func (s *Sink) persistMessageLocked(source leapmuxv1.MessageSource, content agen
 	if err := agent.ValidateMessageCompletion(content); err != nil {
 		return err
 	}
+	if !agent.StorableLandmarkKind(content.LandmarkKind) {
+		return fmt.Errorf("message cannot store landmark kind %d", content.LandmarkKind)
+	}
 	owner, err := s.capturedOwnerLocked(content)
 	if err != nil {
 		return err
@@ -305,7 +312,7 @@ func (s *Sink) persistMessageLocked(source leapmuxv1.MessageSource, content agen
 	s.messages = append(s.messages, Message{Source: source, AgentSessionID: identity.sessionID, IdempotencyKey: identity.key, Content: append([]byte(nil), content.Original...), SupplementalContent: append([]byte(nil), content.Supplemental...),
 		NativeInputID: content.NativeInputID, NativeTurnID: content.NativeTurnID, InputTurnOutcome: content.InputTurnOutcome,
 		stored:   s.PersistErr == nil,
-		Metadata: append([]byte(nil), content.Metadata...), Completion: content.Completion, ParentSpanID: span.ParentSpanID, ConnectorSpanID: span.ConnectorSpanID, SpanID: span.SpanID, SpanType: span.SpanType, Closing: span.Closing, SpanColor: span.SpanColor, MarkType: span.MarkType, NoSpan: span.NoSpan, TurnEnd: turnEnd, SpansOpenAtPersist: spans,
+		Metadata: append([]byte(nil), content.Metadata...), Completion: content.Completion, ParentSpanID: span.ParentSpanID, ConnectorSpanID: span.ConnectorSpanID, SpanID: span.SpanID, SpanType: span.SpanType, Closing: span.Closing, SpanColor: span.SpanColor, LandmarkKind: content.LandmarkKind, NoSpan: span.NoSpan, TurnEnd: turnEnd, SpansOpenAtPersist: spans,
 		TranscriptOnly: owner != nil && !owner.currentLocked()})
 	if s.PersistErr == nil {
 		content.WriteReceipt.RecordStoredMessage(int64(len(s.messages)))
@@ -528,10 +535,31 @@ func (s *Sink) storedSpanRow(index int) *agent.StoredMessage {
 }
 
 func (s *Sink) PersistTurnEnd(content agent.MessageContent, span agent.SpanInfo) error {
+	return s.persistTurnEnd(content, span, true)
+}
+
+func (s *Sink) PersistTurnEndUnpublished(content agent.MessageContent, span agent.SpanInfo) error {
+	return s.persistTurnEnd(content, span, false)
+}
+
+func (s *Sink) persistTurnEnd(content agent.MessageContent, span agent.SpanInfo, publish bool) error {
+	content.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if _, err := s.capturedOwnerLocked(content); err != nil {
 		return err
+	}
+	if content.Completion == "" {
+		method := "PersistTurnEnd"
+		if !publish {
+			method = "PersistTurnEndUnpublished"
+		}
+		err := fmt.Errorf("agenttest.Sink.%s: turn-end message has empty completion", method)
+		s.refusedTurnEnds = append(s.refusedTurnEnds, err)
+		return err
+	}
+	if !publish {
+		return s.persistMessageLocked(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span, false)
 	}
 	identity := s.messageIdentityLocked(content)
 	if identity.key != "" && s.PersistErr == nil {
@@ -552,6 +580,26 @@ func (s *Sink) PersistTurnEnd(content agent.MessageContent, span agent.SpanInfo)
 	content.WriteReceipt.RecordStoredWrite(true)
 	s.turnLifecycle = append(s.turnLifecycle, "turn_end")
 	return nil
+}
+
+// RefusedTurnEnds returns every turn end that this sink or any of its child
+// sinks refused for an empty completion.
+func (s *Sink) RefusedTurnEnds() []error {
+	s.mu.Lock()
+	out := slices.Clone(s.refusedTurnEnds)
+	s.mu.Unlock()
+
+	s.childSinkMu.Lock()
+	children := make([]*Sink, 0, len(s.children))
+	for _, c := range s.children {
+		children = append(children, c)
+	}
+	s.childSinkMu.Unlock()
+
+	for _, c := range children {
+		out = append(out, c.RefusedTurnEnds()...)
+	}
+	return out
 }
 
 func (s *Sink) SetNativeControlInputs(binding agent.NativeControlInputs) error {
@@ -842,9 +890,19 @@ func (s *Sink) PersistNotification(source leapmuxv1.MessageSource, content agent
 	if err := agent.ValidateMessageCompletion(content); err != nil {
 		return false, err
 	}
+	if err := agent.ValidateNotificationLandmarkKind(content.LandmarkKind); err != nil {
+		return false, err
+	}
 	var payload map[string]interface{}
 	_ = json.Unmarshal(content.Original, &payload)
 	report := payload[contracts.NotificationFieldType] == contracts.NotificationTypeSubagentReport
+	landmark := leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED
+	if payload[contracts.NotificationFieldType] == contracts.NotificationTypeAgentError ||
+		(s.Plugin != nil && s.Plugin.Classify(content.Original).AgentError()) {
+		landmark = leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR
+	} else if report {
+		landmark = leapmuxv1.LandmarkKind_LANDMARK_KIND_SUBAGENT_REPORT
+	}
 	identity := s.messageIdentityLocked(content)
 	if identity.key != "" {
 		for _, message := range s.notifications {
@@ -888,7 +946,7 @@ func (s *Sink) PersistNotification(source leapmuxv1.MessageSource, content agent
 	}
 	s.notifications = append(s.notifications, Message{stored: true, Source: source, AgentSessionID: identity.sessionID,
 		Content: slices.Clone(content.Original), SupplementalContent: decoded.Supplemental, Metadata: decoded.Metadata, Completion: content.Completion,
-		TranscriptOnly: owner != nil && !owner.currentLocked()})
+		LandmarkKind: landmark, TranscriptOnly: owner != nil && !owner.currentLocked()})
 	if report {
 		s.leapMuxNotifications = append(s.leapMuxNotifications, payload)
 	}
@@ -1596,7 +1654,10 @@ func (s *Sink) PersistChildPrompt(childAgentID, prompt string) error {
 		return err
 	}
 	writer := agent.NewOrderedProviderServices(cs.OutputQueue(), agent.NewProviderServices(cs))
-	return cs.initialUserMessage.Persist(writer, agent.MessageContent{Original: content}, func() (bool, error) {
+	return cs.initialUserMessage.Persist(writer, agent.MessageContent{
+		Original:     content,
+		LandmarkKind: leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE,
+	}, func() (bool, error) {
 		return !cs.hasStoredTranscript(), nil
 	})
 }
@@ -1614,7 +1675,6 @@ func (s *Sink) hasStoredTranscript() bool {
 
 // PersistChildUserMessage appends to an existing child transcript, as the Worker does.
 // It ignores a blank message or an empty child ID.
-// Its scroll-rail mark differs from the opening prompt's mark.
 func (s *Sink) PersistChildUserMessage(childAgentID, text string) error {
 	if childAgentID == "" || strings.TrimSpace(text) == "" {
 		return nil
@@ -1623,9 +1683,10 @@ func (s *Sink) PersistChildUserMessage(childAgentID, text string) error {
 	if err != nil {
 		return err
 	}
-	return s.ChildSink(childAgentID).PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, agent.MessageContent{Original: content}, agent.SpanInfo{
-		MarkType: leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE,
-	})
+	return s.ChildSink(childAgentID).PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, agent.MessageContent{
+		Original:     content,
+		LandmarkKind: leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE,
+	}, agent.SpanInfo{})
 }
 
 // testFakeEndedAt supplies a fixed instant for each active-to-final transition.
@@ -2189,13 +2250,14 @@ func (nop) ReadMessageByIdempotencyKey(string, string) (*agent.StoredMessage, er
 func (nop) RetractMessagesByIdempotencyKey(agent.MessageContent, []string) error {
 	return nil
 }
-func (nop) IsMessageRetracted(agent.MessageContent, string) (bool, error) { return false, nil }
-func (nop) PersistWorkerNotification(agent.MessageContent) (bool, error)  { return false, nil }
-func (nop) PersistTurnEnd(agent.MessageContent, agent.SpanInfo) error     { return nil }
-func (nop) SetTurnState(agent.TurnState, uint64)                          {}
-func (nop) SetNativeControlInputs(agent.NativeControlInputs) error        { return nil }
-func (nop) PublishNativeReplyTurn(agent.NativeReplyTurn) error            { return nil }
-func (nop) BindNativeInputTurn(agent.NativeInputReceipt, string) error    { return nil }
+func (nop) IsMessageRetracted(agent.MessageContent, string) (bool, error)        { return false, nil }
+func (nop) PersistWorkerNotification(agent.MessageContent) (bool, error)         { return false, nil }
+func (nop) PersistTurnEnd(agent.MessageContent, agent.SpanInfo) error            { return nil }
+func (nop) PersistTurnEndUnpublished(agent.MessageContent, agent.SpanInfo) error { return nil }
+func (nop) SetTurnState(agent.TurnState, uint64)                                 {}
+func (nop) SetNativeControlInputs(agent.NativeControlInputs) error               { return nil }
+func (nop) PublishNativeReplyTurn(agent.NativeReplyTurn) error                   { return nil }
+func (nop) BindNativeInputTurn(agent.NativeInputReceipt, string) error           { return nil }
 func (nop) RetireNativeInputTurn(agent.NativeInputReceipt, leapmuxv1.AgentInputTurnOutcome) error {
 	return nil
 }

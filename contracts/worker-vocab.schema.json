@@ -14,6 +14,7 @@
     "assembledMessage",
     "toolOutcome",
     "notificationThreadWrapperType",
+    "turnEndWithoutFrameType",
     "messageMetadataFields",
     "messageSupplementFields",
     "modelSentinels",
@@ -320,6 +321,10 @@
       }
     },
     "notificationThreadWrapperType": {
+      "type": "string",
+      "pattern": "^[a-z][a-z0-9_]*$"
+    },
+    "turnEndWithoutFrameType": {
       "type": "string",
       "pattern": "^[a-z][a-z0-9_]*$"
     },

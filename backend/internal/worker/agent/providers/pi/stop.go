@@ -50,7 +50,7 @@ func (a *Agent) finishPiProcessExit() {
 	a.persistIncompletePiTools(completion)
 	a.closeOpenBgTasks(agent.IncompleteTaskStatus(completion))
 	a.resolveIdentifiedPiSteers(agent.SteerOutcomeUncertain)
-	a.settleHeldPiTurn(agent.MessageCompletionInterrupted)
+	a.settleHeldPiTurn(completion)
 	providerkit.ResetSpansAndProgress(a.sink)
 }
 

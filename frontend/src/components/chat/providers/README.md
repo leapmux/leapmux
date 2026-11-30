@@ -42,7 +42,7 @@ when it has no such job; it never renames it.
 | `extractors/toolCall.ts` | The tool-call entry: one call into `ToolCall`, as `<provider>ToolCall`. |
 | `extractors/<kind>.ts` | One `ToolKind`'s reader, named for the kind it answers — `agent.ts`, `read.ts`, `todo.ts`. |
 | `extractors/notification.ts` | One notification frame into `NotificationEntry[]`. |
-| `extractors/resultDivider.ts` | One turn-end frame into `TurnEnd`. |
+| `extractors/resultDivider.ts` | One turn-end frame into the details of its divider, for the outcome that the completion states. |
 | `extractors/toolCommon.ts` | The row shape the kind readers beside it share. |
 | `testUtils.tsx` | The shared test helpers a provider FAMILY reuses. `acp/` and `zcode/` hold one each. |
 

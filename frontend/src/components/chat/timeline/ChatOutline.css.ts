@@ -1,0 +1,447 @@
+import { globalStyle, keyframes, style } from '@vanilla-extract/css'
+import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
+import { floatingCardSurface, touchScrollContain } from '~/styles/popover.css'
+import { controlReset, overlineProperties } from '~/styles/shared.css'
+import { breakpoints, iconSize } from '~/styles/tokens'
+import { CHAT_RAIL_WIDTH_VAR } from '../chatChromeVars'
+import { OUTLINE_PANEL_WIDTH_PX } from './outlineModel'
+
+const TOGGLE_PX = 20
+const SHEET_TOGGLE_PX = 36
+const BOTTOM_OVERLAY_CLEARANCE_PX = 56
+const NESTED_INDENT = `calc(var(--space-1) + ${TOGGLE_PX}px + var(--space-1) + var(--space-1))`
+const TREE_GUIDE_LEFT = `calc(var(--space-1) + ${TOGGLE_PX / 2}px)`
+
+const panelEnter = keyframes({
+  from: {
+    opacity: 0,
+    transform: 'translateY(-4px)',
+  },
+  to: {
+    opacity: 1,
+    transform: 'translateY(0)',
+  },
+})
+
+const sheetEnter = keyframes({
+  from: {
+    opacity: 0,
+    transform: 'translateY(16px)',
+  },
+  to: {
+    opacity: 1,
+    transform: 'translateY(0)',
+  },
+})
+
+const scrimEnter = keyframes({
+  from: { opacity: 0 },
+  to: { opacity: 1 },
+})
+
+const base = style([
+  floatingCardSurface,
+  {
+    position: 'absolute',
+    zIndex: 15,
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-2)',
+    touchAction: 'pan-y',
+    boxSizing: 'border-box',
+    overflow: 'hidden',
+    selectors: {
+      '&:focus': {
+        outline: 'none',
+      },
+    },
+  },
+])
+
+export const sheetScrim = style({
+  'position': 'absolute',
+  'inset': 0,
+  'zIndex': 14,
+  'backgroundColor': 'var(--scrim)',
+  '@media': {
+    '(prefers-reduced-motion: no-preference)': {
+      animation: `${scrimEnter} ${DESIGN_TOKENS.motion.overlayMs}ms ${DESIGN_TOKENS.motion.easingFast}`,
+    },
+  },
+})
+
+export const panel = style([
+  base,
+  {
+    'top': 'var(--space-2)',
+    'right': `calc(var(${CHAT_RAIL_WIDTH_VAR}) + var(--space-3))`,
+    'width': `min(${OUTLINE_PANEL_WIDTH_PX}px, calc(100% - var(${CHAT_RAIL_WIDTH_VAR}) - var(--space-3) * 2))`,
+    'maxHeight': `calc(100% - var(--space-2) - ${BOTTOM_OVERLAY_CLEARANCE_PX}px)`,
+    '@media': {
+      '(prefers-reduced-motion: no-preference)': {
+        animation: `${panelEnter} ${DESIGN_TOKENS.motion.overlayMs}ms ${DESIGN_TOKENS.motion.easingFast}`,
+      },
+    },
+  },
+])
+
+export const sheet = style([
+  base,
+  {
+    'left': 0,
+    'right': 0,
+    'bottom': 0,
+    'width': '100%',
+    'height': '50%',
+    'paddingTop': 'var(--space-3)',
+    'paddingBottom': 0,
+    'borderInline': 'none',
+    'borderBottom': 'none',
+    'borderBottomLeftRadius': 0,
+    'borderBottomRightRadius': 0,
+    'boxShadow': 'var(--shadow-sheet)',
+    '@media': {
+      '(prefers-reduced-motion: no-preference)': {
+        animation: `${sheetEnter} ${DESIGN_TOKENS.motion.drawerMs}ms ${DESIGN_TOKENS.motion.easingPanel}`,
+      },
+    },
+  },
+])
+
+export const header = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  flexShrink: 0,
+})
+
+export const headerHeading = style({
+  display: 'flex',
+  alignItems: 'baseline',
+  gap: 'var(--space-2)',
+  minWidth: 0,
+})
+
+export const title = style({
+  ...overlineProperties,
+})
+
+export const filterCount = style({
+  flexShrink: 0,
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  fontVariantNumeric: 'tabular-nums',
+})
+
+export const controls = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-2)',
+  flexShrink: 0,
+})
+
+export const filterInput = style({
+  'width': '100%',
+  'boxSizing': 'border-box',
+  'paddingBlock': 'var(--space-1)',
+  'paddingInline': 'var(--space-2)',
+  'borderRadius': 'var(--radius-medium)',
+  'border': '1px solid var(--input)',
+  'backgroundColor': 'var(--background)',
+  'color': 'var(--foreground)',
+  'fontSize': 'var(--text-7)',
+  'margin': 0,
+  'transition': 'border-color var(--transition-fast), box-shadow var(--transition-fast)',
+  'selectors': {
+    '&:focus': {
+      borderColor: 'var(--ring)',
+      outline: 'none',
+    },
+  },
+  '@media': {
+    [`(max-width: ${breakpoints.sm - 1}px)`]: {
+      // Prevents iOS Safari auto-zoom on focus; matches ~/styles/global.css.ts.
+      fontSize: '16px',
+    },
+  },
+})
+
+export const list = style([
+  touchScrollContain,
+  {
+    flex: '1 1 auto',
+    minHeight: 0,
+    overflowY: 'auto',
+    display: 'flex',
+    flexDirection: 'column',
+    gap: 'var(--space-1)',
+    paddingBottom: 'var(--space-1)',
+  },
+])
+
+export const episodeRow = style({
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: 'var(--space-1)',
+  paddingInline: 'var(--space-1)',
+  borderRadius: 'var(--radius-medium)',
+  contentVisibility: 'auto',
+  containIntrinsicSize: 'auto 44px',
+})
+
+export const episodeRowCurrent = style({
+  backgroundColor: 'var(--accent)',
+  boxShadow: 'inset 2px 0 0 var(--primary)',
+})
+
+export const episodeToggle = style([
+  controlReset,
+  {
+    flexShrink: 0,
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: `${TOGGLE_PX}px`,
+    height: `${TOGGLE_PX}px`,
+    marginTop: 'var(--space-1)',
+    borderRadius: 'var(--radius-small)',
+    color: 'var(--muted-foreground)',
+    cursor: 'pointer',
+    transition: 'color var(--transition-fast)',
+    selectors: {
+      '&:hover:not(:disabled)': {
+        backgroundImage: 'linear-gradient(var(--hover-veil), var(--hover-veil))',
+        color: 'var(--foreground)',
+      },
+      '&:focus-visible': {
+        outline: '2px solid var(--ring)',
+        outlineOffset: '-2px',
+      },
+      '&:disabled': {
+        opacity: 0.35,
+        cursor: 'default',
+      },
+    },
+  },
+])
+
+export const episodeButton = style([
+  controlReset,
+  {
+    flex: '1 1 auto',
+    minWidth: 0,
+    overflow: 'hidden',
+    display: 'flex',
+    flexDirection: 'column',
+    alignItems: 'stretch',
+    gap: '0',
+    paddingBlock: 'var(--space-1)',
+    paddingInline: 'var(--space-1)',
+    borderRadius: 'var(--radius-medium)',
+    color: 'var(--foreground)',
+    fontFamily: 'inherit',
+    fontSize: 'var(--text-7)',
+    fontWeight: 'var(--font-normal)',
+    lineHeight: 'var(--leading-normal)',
+    textAlign: 'left',
+    cursor: 'pointer',
+    selectors: {
+      '&:hover': {
+        backgroundImage: 'linear-gradient(var(--hover-veil), var(--hover-veil))',
+      },
+      '&:focus-visible': {
+        outline: '2px solid var(--ring)',
+        outlineOffset: '-2px',
+      },
+    },
+  },
+])
+
+export const episodeTitleLine = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  width: '100%',
+  minWidth: 0,
+})
+
+export const rowIcon = style({
+  flexShrink: 0,
+  display: 'inline-flex',
+  alignItems: 'center',
+})
+
+export const episodeLabel = style({
+  flex: '1 1 auto',
+  minWidth: 0,
+  fontWeight: 'var(--font-normal)',
+})
+
+export const episodeMeta = style({
+  width: '100%',
+  boxSizing: 'border-box',
+  paddingLeft: `calc(${iconSize.xs}px + var(--space-2))`,
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  fontVariantNumeric: 'tabular-nums',
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+})
+
+globalStyle(`${episodeRowCurrent} .${episodeMeta}`, {
+  color: 'var(--accent-foreground)',
+  opacity: 0.78,
+})
+
+globalStyle(`${episodeButton}:hover .${episodeMeta}`, {
+  color: 'var(--foreground)',
+  opacity: 0.85,
+})
+
+export const entryItem = style({
+  contentVisibility: 'auto',
+  containIntrinsicSize: 'auto 28px',
+})
+
+export const entryItemNested = style({
+  position: 'relative',
+  selectors: {
+    '&::before': {
+      content: '""',
+      position: 'absolute',
+      left: TREE_GUIDE_LEFT,
+      top: 0,
+      bottom: 0,
+      width: '1px',
+      backgroundColor: 'var(--border)',
+      pointerEvents: 'none',
+    },
+  },
+})
+
+export const entryButton = style([
+  controlReset,
+  {
+    width: '100%',
+    boxSizing: 'border-box',
+    display: 'flex',
+    alignItems: 'center',
+    gap: 'var(--space-2)',
+    paddingBlock: 'var(--space-1)',
+    paddingInline: 'var(--space-2)',
+    paddingLeft: NESTED_INDENT,
+    borderRadius: 'var(--radius-medium)',
+    color: 'var(--foreground)',
+    fontFamily: 'inherit',
+    fontSize: 'var(--text-7)',
+    fontWeight: 'var(--font-normal)',
+    lineHeight: 'var(--leading-normal)',
+    textAlign: 'left',
+    cursor: 'pointer',
+    selectors: {
+      '&:hover': {
+        backgroundImage: 'linear-gradient(var(--hover-veil), var(--hover-veil))',
+      },
+      '&:focus-visible': {
+        outline: '2px solid var(--ring)',
+        outlineOffset: '-2px',
+      },
+    },
+  },
+])
+
+export const entryButtonFlat = style({
+  paddingLeft: 'var(--space-2)',
+})
+
+export const entryTime = style({
+  marginLeft: 'auto',
+  flexShrink: 0,
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  fontVariantNumeric: 'tabular-nums',
+  whiteSpace: 'nowrap',
+})
+
+globalStyle(`${entryButton}:hover .${entryTime}`, {
+  color: 'var(--foreground)',
+  opacity: 0.85,
+})
+
+export const entryLabel = style({
+  flex: '1 1 auto',
+  minWidth: 0,
+})
+
+export const dayHeader = style({
+  ...overlineProperties,
+  marginTop: 'var(--space-1)',
+  paddingTop: 'var(--space-1)',
+  paddingInline: 'var(--space-2)',
+  borderTop: '1px solid var(--border)',
+  contentVisibility: 'auto',
+  containIntrinsicSize: 'auto 24px',
+  selectors: {
+    '&:first-child': {
+      borderTop: 'none',
+      marginTop: 0,
+      paddingTop: 0,
+    },
+  },
+})
+
+export const sinceRow = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  paddingBlock: 'var(--space-1)',
+  paddingInline: 'var(--space-2)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--primary)',
+  fontWeight: 'var(--font-bold)',
+})
+
+export const sinceLine = style({
+  flex: '1 1 auto',
+  height: '1px',
+  backgroundColor: 'var(--primary)',
+  opacity: 0.4,
+})
+
+export const emptyState = style({
+  padding: 'var(--space-4)',
+  textAlign: 'center',
+  color: 'var(--muted-foreground)',
+  fontSize: 'var(--text-8)',
+})
+
+// Touch-friendly targets and bottom breathing room in mobile bottom-sheet layout.
+globalStyle(`${sheet} .${list}`, {
+  paddingBottom: 'var(--space-3)',
+})
+
+globalStyle(`${sheet} .${episodeToggle}`, {
+  width: `${SHEET_TOGGLE_PX}px`,
+  height: `${SHEET_TOGGLE_PX}px`,
+  marginTop: 0,
+  alignSelf: 'center',
+})
+
+globalStyle(`${sheet} .${entryItemNested}::before`, {
+  left: `calc(var(--space-1) + ${SHEET_TOGGLE_PX / 2}px)`,
+})
+
+globalStyle(`${sheet} .${entryButton}:not(.${entryButtonFlat})`, {
+  paddingLeft: `calc(var(--space-1) + ${SHEET_TOGGLE_PX}px + var(--space-1) + var(--space-1))`,
+})
+
+globalStyle(`${sheet} .${episodeButton}`, {
+  minHeight: '44px',
+  justifyContent: 'center',
+})
+
+globalStyle(`${sheet} .${entryButton}`, {
+  minHeight: '44px',
+})

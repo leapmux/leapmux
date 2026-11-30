@@ -3,6 +3,7 @@ import { COPILOT_EVENT, COPILOT_MODE, COPILOT_OPTION, COPILOT_PERMISSION_MODE, C
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { copilotToolStart } from '~/test-support/copilotFixtures'
 import { providerQuotableText } from '~/test-support/toolCallFixture'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { providerFor } from '../registry'
 import { input } from '../testUtils'
 import { copilotNeedsRequest } from './spanRole'
@@ -154,8 +155,8 @@ describe('copilot provider', () => {
   })
 
   it('labels the turn end and states an interruption', () => {
-    expect(plugin?.transcript.extractDivider!(frame(COPILOT_EVENT.SessionIdle))).toEqual({ label: 'Turn ended' })
-    expect(plugin?.transcript.extractDivider!(frame(COPILOT_EVENT.SessionIdle, { aborted: true }))).toEqual({ label: 'Turn interrupted' })
+    expect(drawTurnEnd(plugin.transcript.extractDivider, frame(COPILOT_EVENT.SessionIdle), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
+    expect(drawTurnEnd(plugin.transcript.extractDivider, frame(COPILOT_EVENT.SessionIdle, { aborted: true }), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
   })
 
   it('quotes the assistant text a row carries', () => {

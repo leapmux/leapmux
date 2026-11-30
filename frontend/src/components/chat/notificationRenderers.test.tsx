@@ -973,7 +973,7 @@ describe('native child completion', () => {
       subtype: 'error_during_execution',
       is_error: true,
       errors: ['The child could not read its assigned file.'],
-    }), AgentProvider.CLAUDE_CODE)
+    }), AgentProvider.CLAUDE_CODE, MessageCompletion.ERROR)
     expect(rendered.isError).toBe(true)
     expect(rendered.text).toContain('Turn failed (12ms)')
     expect(rendered.text).toContain('The child could not read its assigned file.')
@@ -985,7 +985,7 @@ describe('native child completion', () => {
   })
 
   it('preserves a native cancellation result', () => {
-    expect(renderDivider(nativeResult({ subtype: 'cancelled', is_error: true }), AgentProvider.CLAUDE_CODE))
+    expect(renderDivider(nativeResult({ subtype: 'cancelled', is_error: true }), AgentProvider.CLAUDE_CODE, MessageCompletion.INTERRUPTED))
       .toEqual({ text: 'Turn interrupted (12ms)', isError: false })
   })
 
@@ -1004,13 +1004,13 @@ describe('native child completion', () => {
       subtype: 'error_during_execution',
       is_error: true,
       errors: ['The assigned file does not exist.', 'The native child stopped.'],
-    }), AgentProvider.CLAUDE_CODE)
+    }), AgentProvider.CLAUDE_CODE, MessageCompletion.ERROR)
     expect(rendered.text).toContain('The assigned file does not exist.')
     expect(rendered.text).toContain('The native child stopped.')
   })
 
   it('retains failure text when the subtype is absent', () => {
-    const rendered = renderDivider({ type: 'result', is_error: true, result: 'The native child could not finish.' }, AgentProvider.CLAUDE_CODE)
+    const rendered = renderDivider({ type: 'result', is_error: true, result: 'The native child could not finish.' }, AgentProvider.CLAUDE_CODE, MessageCompletion.ERROR)
     expect(rendered.isError).toBe(true)
     expect(rendered.text).toContain('The native child could not finish.')
   })

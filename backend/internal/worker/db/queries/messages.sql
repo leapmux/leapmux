@@ -10,7 +10,7 @@
 -- race a retraction recorded between them. A skipped insert returns no row,
 -- which the callers read as the immutable duplicate path. The receipt lookup is
 -- one row-value equality on its primary key, which spans all three columns.
-INSERT INTO messages (id, agent_id, seq, agent_session_id, native_input_id, native_turn_id, input_turn_outcome, source, content, content_compression, supplemental_content, supplemental_content_compression, idempotency_key, depth, span_id, parent_span_id, span_type, span_lines, span_color, mark_type, assembled_kind, completion, transcript_only, created_at)
+INSERT INTO messages (id, agent_id, seq, agent_session_id, native_input_id, native_turn_id, input_turn_outcome, source, content, content_compression, supplemental_content, supplemental_content_compression, idempotency_key, depth, span_id, parent_span_id, span_type, span_lines, span_color, landmark_kind, assembled_kind, completion, transcript_only, created_at)
 SELECT
   sqlc.arg(id),
   sqlc.arg(agent_id),
@@ -31,7 +31,7 @@ SELECT
   sqlc.arg(span_type),
   sqlc.arg(span_lines),
   sqlc.arg(span_color),
-  sqlc.arg(mark_type),
+  sqlc.arg(landmark_kind),
   sqlc.arg(assembled_kind),
   sqlc.arg(completion),
   sqlc.arg(transcript_only),
@@ -73,7 +73,7 @@ INSERT INTO messages (
   content_compression, supplemental_content,
   supplemental_content_compression, supplemental_revision, idempotency_key,
   depth, span_id, parent_span_id, span_type, span_lines, span_color,
-  mark_type, assembled_kind, completion, transcript_only, from_input_queue, created_at
+  landmark_kind, assembled_kind, completion, transcript_only, from_input_queue, created_at
 )
 SELECT
   CAST(sqlc.arg(target_agent_id) AS TEXT) || ':' || CAST(m.seq AS TEXT),
@@ -83,7 +83,7 @@ SELECT
   m.supplemental_content_compression, m.supplemental_revision,
   m.idempotency_key, m.depth, m.span_id, m.parent_span_id,
   m.span_type, m.span_lines, m.span_color,
-  m.mark_type, m.assembled_kind, m.completion, m.transcript_only, m.from_input_queue, m.created_at
+  m.landmark_kind, m.assembled_kind, m.completion, m.transcript_only, m.from_input_queue, m.created_at
 FROM messages AS m
 WHERE m.agent_id = sqlc.arg(source_agent_id)
 ORDER BY m.seq ASC;
@@ -154,8 +154,8 @@ LIMIT ?;
 SELECT * FROM messages WHERE id = ? AND agent_id = ?;
 
 -- GetMessageByAgentIDAndSeq fetches a single message by its per-agent seq. Used by
--- the scroll rail's dot-hover preview (GetAgentMessage RPC). Scoped to agent_id so it
--- can never read across agents even for an authorized caller.
+-- the GetAgentMessages RPC. Scoped to agent_id so it can never read across agents
+-- even for an authorized caller.
 -- name: GetMessageByAgentIDAndSeq :one
 SELECT * FROM messages WHERE agent_id = ? AND seq = ?;
 
@@ -190,6 +190,7 @@ SET content = sqlc.arg(content),
     supplemental_content = COALESCE(CAST(sqlc.arg(supplemental_content) AS BLOB), X''),
     supplemental_content_compression = sqlc.arg(supplemental_content_compression),
     completion = sqlc.arg(completion),
+    landmark_kind = sqlc.narg(landmark_kind),
     seq = (COALESCE((SELECT a.message_seq_hwm FROM agents a WHERE a.id = sqlc.arg(agent_id)), 0) + 1)
 WHERE messages.id = sqlc.arg(id) AND messages.agent_id = sqlc.arg(agent_id)
 RETURNING seq;
@@ -216,6 +217,11 @@ ORDER BY seq ASC;
 
 -- name: GetLatestMessageByAgentID :one
 SELECT * FROM messages WHERE agent_id = ? ORDER BY seq DESC LIMIT 1;
+
+-- name: GetLatestVisibleMessageByAgentID :one
+SELECT * FROM messages
+WHERE agent_id = ? AND transcript_only = 0
+ORDER BY seq DESC LIMIT 1;
 
 -- name: GetLatestMessageByAgentAndSession :one
 SELECT * FROM messages
@@ -244,9 +250,11 @@ SELECT
   CAST(COALESCE((SELECT m.seq FROM messages m WHERE m.agent_id = sqlc.arg(agent_id) ORDER BY m.seq ASC LIMIT 1), 0) AS INTEGER) AS min_seq,
   CAST(COALESCE((SELECT m.seq FROM messages m WHERE m.agent_id = sqlc.arg(agent_id) ORDER BY m.seq DESC LIMIT 1), 0) AS INTEGER) AS max_seq;
 
--- name: ListMessageMarksByAgentID :many
--- Marked seqs (scroll-rail jump targets) for one agent, ascending. Served from the
--- partial covering index idx_messages_mark_type without touching the table.
-SELECT seq, mark_type FROM messages
-WHERE agent_id = ? AND mark_type IS NOT NULL
+-- name: ListLandmarksByAgentID :many
+-- Navigation landmarks for one agent, ascending. Served from the partial
+-- covering index idx_messages_landmark without touching the table. The literal
+-- 3 is MESSAGE_COMPLETION_ERROR and repeats the index predicate so SQLite uses
+-- the index.
+SELECT seq, landmark_kind, completion, created_at FROM messages
+WHERE agent_id = ? AND (landmark_kind IS NOT NULL OR completion = 3)
 ORDER BY seq ASC;

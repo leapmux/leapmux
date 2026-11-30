@@ -170,7 +170,7 @@ func TestListAgentMessagesReadsTheReplyTextThroughTheSupplementAndTheSession(t *
 	assert.Nil(t, replies["bare"], "a text block with no archive supplement is an ACP frame")
 }
 
-func TestGetAgentMessageIncludesReplyTextOnRequest(t *testing.T) {
+func TestGetAgentMessagesIncludesReplyTextOnRequest(t *testing.T) {
 	t.Parallel()
 
 	ctx := t.Context()
@@ -208,14 +208,17 @@ func TestGetAgentMessageIncludesReplyTextOnRequest(t *testing.T) {
 
 	fetch := func(seq int64, include bool) *leapmuxv1.AgentChatMessage {
 		w := newTestWriter()
-		dispatch(d, leapmuxv1connect.WorkerAgentServiceGetAgentMessageProcedure, &leapmuxv1.GetAgentMessageRequest{
-			AgentId: agentID, Seq: seq, IncludeReplyText: include,
+		dispatch(d, leapmuxv1connect.WorkerAgentServiceGetAgentMessagesProcedure, &leapmuxv1.GetAgentMessagesRequest{
+			AgentId:          agentID,
+			Lookups:          []*leapmuxv1.AgentMessageLookup{{Seq: seq}},
+			IncludeReplyText: include,
 		}, w)
 		require.Empty(t, w.errors)
 		require.Len(t, w.responses, 1)
-		var resp leapmuxv1.GetAgentMessageResponse
+		var resp leapmuxv1.GetAgentMessagesResponse
 		require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
-		return resp.GetMessage()
+		require.Len(t, resp.GetMessages(), 1)
+		return resp.GetMessages()[0]
 	}
 
 	userWith := fetch(userSeq, true)

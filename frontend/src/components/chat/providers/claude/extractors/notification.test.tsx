@@ -27,13 +27,13 @@ describe('claude rate-limit notifications', () => {
 // ---------------------------------------------------------------------------
 
 /** Render a Claude result message through the shared divider and return trimmed text. */
-function renderResultText(parsed: Record<string, unknown>): string {
-  return renderDivider(parsed, AgentProvider.CLAUDE_CODE).text
+function renderResultText(parsed: Record<string, unknown>, completion?: MessageCompletion): string {
+  return renderDivider(parsed, AgentProvider.CLAUDE_CODE, completion).text
 }
 
 /** Check if the result is rendered with danger color (error style). */
-function isRenderedAsError(parsed: Record<string, unknown>): boolean {
-  return renderDivider(parsed, AgentProvider.CLAUDE_CODE).isError
+function isRenderedAsError(parsed: Record<string, unknown>, completion?: MessageCompletion): boolean {
+  return renderDivider(parsed, AgentProvider.CLAUDE_CODE, completion).isError
 }
 
 describe('result_divider: Claude', () => {
@@ -43,8 +43,8 @@ describe('result_divider: Claude', () => {
 
   it('renders is_error=true as error', () => {
     const parsed = { type: 'result', is_error: true, result: 'Something went wrong' }
-    expect(isRenderedAsError(parsed)).toBe(true)
-    expect(renderResultText(parsed)).toBe('Turn failed — Something went wrong')
+    expect(isRenderedAsError(parsed, MessageCompletion.ERROR)).toBe(true)
+    expect(renderResultText(parsed, MessageCompletion.ERROR)).toBe('Turn failed — Something went wrong')
   })
 
   it('renders a zero-turn unknown-command result (is_error:false) as a plain divider, not a danger dump', () => {
@@ -143,8 +143,8 @@ describe('result_divider: Claude', () => {
       subtype: 'cancelled',
       result: 'Cancelled',
     }
-    expect(isRenderedAsError(parsed)).toBe(false)
-    expect(renderResultText(parsed)).toBe('Turn interrupted')
+    expect(isRenderedAsError(parsed, MessageCompletion.INTERRUPTED)).toBe(false)
+    expect(renderResultText(parsed, MessageCompletion.INTERRUPTED)).toBe('Turn interrupted')
   })
 
   it('renders a cancelled result with a real zero duration_ms as "Turn interrupted (0ms)"', () => {
@@ -156,8 +156,8 @@ describe('result_divider: Claude', () => {
       result: 'Cancelled',
       duration_ms: 0,
     }
-    expect(isRenderedAsError(parsed)).toBe(false)
-    expect(renderResultText(parsed)).toBe('Turn interrupted (0ms)')
+    expect(isRenderedAsError(parsed, MessageCompletion.INTERRUPTED)).toBe(false)
+    expect(renderResultText(parsed, MessageCompletion.INTERRUPTED)).toBe('Turn interrupted (0ms)')
   })
 
   it('renders success subtype with duration', () => {
@@ -180,13 +180,10 @@ describe('result_divider: Claude', () => {
       result: 'Cancelled',
       duration_ms: 2000,
     }
-    expect(isRenderedAsError(parsed)).toBe(false)
-    expect(renderResultText(parsed)).toBe('Turn interrupted (2.0s)')
+    expect(isRenderedAsError(parsed, MessageCompletion.INTERRUPTED)).toBe(false)
+    expect(renderResultText(parsed, MessageCompletion.INTERRUPTED)).toBe('Turn interrupted (2.0s)')
   })
 
-  // The command-line interface marks its own cancellation with `is_error: true`, the same
-  // shape it uses for a genuine failure. The cancelled test used to live past that branch,
-  // so a stop the interface reported drew "Turn failed — Cancelled" in the danger color.
   it('renders a cancelled subtype as an interruption even when is_error is set', () => {
     const parsed = {
       type: 'result',
@@ -196,8 +193,8 @@ describe('result_divider: Claude', () => {
       errors: ['Error: Request was aborted.'],
       duration_ms: 2000,
     }
-    expect(isRenderedAsError(parsed)).toBe(false)
-    expect(renderResultText(parsed)).toBe('Turn interrupted (2.0s)')
+    expect(isRenderedAsError(parsed, MessageCompletion.INTERRUPTED)).toBe(false)
+    expect(renderResultText(parsed, MessageCompletion.INTERRUPTED)).toBe('Turn interrupted (2.0s)')
   })
 
   it('renders error with subtype as a shared turn-failed divider plus detail', () => {
@@ -208,8 +205,8 @@ describe('result_divider: Claude', () => {
       errors: ['[ede_diagnostic] result_type=user', 'Error: Request was aborted.'],
       duration_ms: 28563,
     }
-    expect(isRenderedAsError(parsed)).toBe(true)
-    const text = renderResultText(parsed)
+    expect(isRenderedAsError(parsed, MessageCompletion.ERROR)).toBe(true)
+    const text = renderResultText(parsed, MessageCompletion.ERROR)
     expect(text).toContain('Turn failed (29s) — Error during execution')
     expect(text).toContain('[ede_diagnostic] result_type=user')
     expect(text).toContain('Error: Request was aborted.')
@@ -231,9 +228,7 @@ describe('result_divider: Claude', () => {
     expect(divider.isError).toBe(false)
   })
 
-  // Without that column the frame is all there is, so a real failure still reads as
-  // one.
-  it('keeps the runtime error when no completion states an interruption', () => {
+  it('keeps the runtime error when the completion states a failure', () => {
     const parsed = {
       type: 'result',
       is_error: true,
@@ -241,7 +236,7 @@ describe('result_divider: Claude', () => {
       errors: ['Error: Request was aborted.'],
       duration_ms: 12000,
     }
-    const divider = renderDivider(parsed, AgentProvider.CLAUDE_CODE)
+    const divider = renderDivider(parsed, AgentProvider.CLAUDE_CODE, MessageCompletion.ERROR)
     expect(divider.text).toContain('Turn failed (12s) — Error during execution')
     expect(divider.isError).toBe(true)
   })
@@ -253,7 +248,7 @@ describe('result_divider: Claude', () => {
       subtype: 'error_during_execution',
       duration_ms: 5000,
     }
-    const text = renderResultText(parsed)
+    const text = renderResultText(parsed, MessageCompletion.ERROR)
     expect(text).toBe('Turn failed (5.0s) — Error during execution')
   })
 
@@ -264,7 +259,7 @@ describe('result_divider: Claude', () => {
       result: 'Something went wrong',
       duration_ms: 100,
     }
-    const text = renderResultText(parsed)
+    const text = renderResultText(parsed, MessageCompletion.ERROR)
     expect(text).toBe('Turn failed (100ms) — Something went wrong')
     expect(text).not.toContain('\n')
   })
@@ -293,7 +288,7 @@ describe('result_divider: Claude', () => {
       result: '## Context Usage\nboom',
       duration_ms: 5,
     }
-    expect(isRenderedAsError(parsed)).toBe(true)
+    expect(isRenderedAsError(parsed, MessageCompletion.ERROR)).toBe(true)
   })
 })
 

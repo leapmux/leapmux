@@ -244,6 +244,7 @@ export async function exerciseInterruptTurn(
       await expect(divider).toHaveText(options.divider)
     else
       await expect(divider).toContainText('interrupted')
+    await expect(divider, 'an interrupted divider does not draw in the danger colour').not.toHaveAttribute('style', /var\(--danger\)/)
     // Each provider counts the tool that the stop ended in the totals of the turn.
     if (options.kind === 'tool') {
       await expect(divider.getByTestId('result-divider-totals'), 'the divider counts the stopped native calls').toHaveText(toolTotals)

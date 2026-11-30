@@ -995,15 +995,15 @@ func (a *Agent) persistClaudeChildFrame(sequence agent.TranscriptSequence, frame
 				if a.tasks.consumeHandbackToolResult(env) {
 					return nil
 				}
-			case claudeMsgTypeResult:
-				// The result must confirm the interruption. A result that
-				// finished before Claude read stop_task keeps its outcome.
-				if frame.childResultInterrupted {
-					content.Completion = agent.MessageCompletionInterrupted
-				}
 			}
 		}
+		if msgType == claudeMsgTypeResult {
+			// The result must confirm the interruption. A result that
+			// finished before Claude read stop_task keeps its outcome.
+			content.Completion = env.resultCompletion(frame.childResultInterrupted)
+		}
 		span := claudeSpanInfoFor(frame.spans, msgType, env, spawnSpanID)
+		content.LandmarkKind = claudeLandmarkKindFor(frame.spans, msgType, env)
 		if err := frame.prepare(content, span, false); err != nil {
 			return err
 		}

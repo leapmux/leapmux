@@ -22,7 +22,11 @@ func persistConversationTestRecord(t *testing.T, writer *kimiConversationRecordW
 	require.NoError(t, err)
 	var receipt *agent.TranscriptWriteReceipt
 	err = agent.PersistCapturedTranscriptBatch(writer, func() []agent.CapturedTranscriptOperation {
-		capture := agent.CaptureTranscript(writer, agent.MessageContent{Original: raw, AgentSessionID: record.SessionID, IdempotencyKey: view.key(), Supplemental: supplement}, span)
+		content := agent.MessageContent{Original: raw, AgentSessionID: record.SessionID, IdempotencyKey: view.key(), Supplemental: supplement}
+		if record.Type == contracts.KimiConversationRecordKindTurn {
+			content.Completion = agent.MessageCompletionComplete
+		}
+		capture := agent.CaptureTranscript(writer, content, span)
 		receipt = capture.FrozenContent().WriteReceipt
 		if record.Type == contracts.KimiConversationRecordKindTurn {
 			return []agent.CapturedTranscriptOperation{capture.TurnEndOperation()}

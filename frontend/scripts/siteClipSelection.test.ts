@@ -14,6 +14,6 @@ describe('selectedClipKeys', () => {
 
   // A mistyped key used to record nothing, and the run still reported success.
   it('fails for an unknown key, and states the known ones', () => {
-    expect(() => selectedClipKeys('parallel,worker')).toThrow('DOCS_CLIPS_FILTER lists the unknown clips worker. The clips are fleet, parallel, tiling, workers, queue.')
+    expect(() => selectedClipKeys('parallel,worker')).toThrow('DOCS_CLIPS_FILTER lists the unknown clips worker. The clips are fleet, parallel, tiling, workers, queue, navigation.')
   })
 })

@@ -135,6 +135,9 @@ function makeProps() {
     splitFocusedTile: vi.fn(),
     advanceFocusedInputQueue: vi.fn(async () => {}),
     scrollFocusedTabPage: vi.fn(),
+    stepFocusedChat: vi.fn(),
+    toggleFocusedChatOutline: vi.fn(),
+    backFocusedChat: vi.fn(),
     writeToFocusedTerminal: vi.fn(),
     getCurrentTabContext: () => ({
       workerId: '',
@@ -204,6 +207,27 @@ describe('useShortcuts', () => {
 
     expect(props.scrollFocusedTabPage).toHaveBeenNthCalledWith(1, -1)
     expect(props.scrollFocusedTabPage).toHaveBeenNthCalledWith(2, 1)
+  })
+
+  it('routes the seven chat landmark navigation commands to their focused-chat handlers', () => {
+    const props = makeProps()
+    renderShortcuts(props)
+
+    executeCommand('chat.previousPrompt')
+    executeCommand('chat.nextPrompt')
+    executeCommand('chat.previousAttention')
+    executeCommand('chat.nextAttention')
+    executeCommand('chat.nextError')
+    executeCommand('chat.toggleOutline')
+    executeCommand('chat.navigateBack')
+
+    expect(props.stepFocusedChat).toHaveBeenNthCalledWith(1, 'prompt', -1)
+    expect(props.stepFocusedChat).toHaveBeenNthCalledWith(2, 'prompt', 1)
+    expect(props.stepFocusedChat).toHaveBeenNthCalledWith(3, 'attention', -1)
+    expect(props.stepFocusedChat).toHaveBeenNthCalledWith(4, 'attention', 1)
+    expect(props.stepFocusedChat).toHaveBeenNthCalledWith(5, 'error', 1)
+    expect(props.toggleFocusedChatOutline).toHaveBeenCalledOnce()
+    expect(props.backFocusedChat).toHaveBeenCalledOnce()
   })
 
   it('routes terminal write commands through the focused terminal dispatcher', () => {

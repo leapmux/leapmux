@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { MESSAGE_METADATA_FIELD } from '~/generated/contracts/worker-vocab'
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { extractChatRow, extractedRow } from '../../../rowExtraction'
 import { resolveMessageForRendering } from '../../registry'
 import { commandCodeResultDivider } from './resultDivider'
@@ -24,34 +25,34 @@ describe('commandCodeResultDivider', () => {
     expect(commandCodeResultDivider({
       method: 'turn/started',
       params: { turnId: 'turn_1' },
-    })).toBeNull()
-    expect(commandCodeResultDivider('turn/completed')).toBeNull()
-    expect(commandCodeResultDivider(null)).toBeNull()
+    }, 'ended')).toBeNull()
+    expect(commandCodeResultDivider('turn/completed', 'ended')).toBeNull()
+    expect(commandCodeResultDivider(null, 'ended')).toBeNull()
   })
 
   // Command Code states no duration for a turn. The Worker measures each turn and adds the duration to the turn end.
   it('states the duration that the Worker measured for a completed turn', () => {
-    expect(commandCodeResultDivider(turnCompleted({ stopReason: 'end_turn' }, 2300))).toEqual({ label: 'Turn ended (2.3s)' })
+    expect(drawTurnEnd(commandCodeResultDivider, turnCompleted({ stopReason: 'end_turn' }, 2300), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended (2.3s)' })
   })
 
   it('keeps a measured zero as a duration', () => {
-    expect(commandCodeResultDivider(turnCompleted({ stopReason: 'end_turn' }, 0))).toEqual({ label: 'Turn ended (0ms)' })
+    expect(drawTurnEnd(commandCodeResultDivider, turnCompleted({ stopReason: 'end_turn' }, 0), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended (0ms)' })
   })
 
   it('states the duration before the turn limit', () => {
-    expect(commandCodeResultDivider(turnCompleted({ stopReason: 'max_turns' }, 2300))).toEqual({ label: 'Turn ended (2.3s, turn limit)' })
+    expect(drawTurnEnd(commandCodeResultDivider, turnCompleted({ stopReason: 'max_turns' }, 2300), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended (2.3s, turn limit)' })
   })
 
   it('states the duration of a turn that the user interrupted', () => {
-    expect(commandCodeResultDivider(turnCompleted({ stopReason: 'interrupted' }, 1500))).toEqual({ label: 'Turn interrupted (1.5s)' })
-    expect(commandCodeResultDivider(turnCompleted({ stopReason: 'end_turn' }, 1500), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted (1.5s)' })
+    expect(drawTurnEnd(commandCodeResultDivider, turnCompleted({ stopReason: 'interrupted' }, 1500), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted (1.5s)' })
+    expect(drawTurnEnd(commandCodeResultDivider, turnCompleted({ stopReason: 'end_turn' }, 1500), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted (1.5s)' })
   })
 
   it('states the duration and the native error of a failed turn', () => {
-    expect(commandCodeResultDivider(turnCompleted({
+    expect(drawTurnEnd(commandCodeResultDivider, turnCompleted({
       stopReason: 'run_error',
       error: { message: 'Native connection failed.' },
-    }, 900)))
+    }, 900), MessageCompletion.ERROR))
       .toEqual({ label: 'Turn failed (900ms) — Native connection failed.', isError: true })
   })
 
@@ -59,7 +60,7 @@ describe('commandCodeResultDivider', () => {
     ['absent', undefined],
     ['not a number', '2300'],
   ])('states no duration when the duration is %s', (_case, durationMs) => {
-    expect(commandCodeResultDivider(turnCompleted({ stopReason: 'end_turn' }, durationMs))).toEqual({ label: 'Turn ended' })
+    expect(drawTurnEnd(commandCodeResultDivider, turnCompleted({ stopReason: 'end_turn' }, durationMs), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
   })
 
   it('reads the duration from the Worker metadata of the stored turn end', () => {
@@ -72,7 +73,7 @@ describe('commandCodeResultDivider', () => {
       supplementalContent: undefined,
       messageMetadata: { [MESSAGE_METADATA_FIELD.DurationMs]: 2300, [MESSAGE_METADATA_FIELD.ToolUses]: 0 },
     }, AgentProvider.COMMAND_CODE)
-    const row = extractedRow(extractChatRow(AgentProvider.COMMAND_CODE, resolved, { kind: 'result_divider' }))
+    const row = extractedRow(extractChatRow(AgentProvider.COMMAND_CODE, resolved, { kind: 'result_divider' }, { completion: MessageCompletion.COMPLETE }))
     expect(row?.kind === 'divider'
       ? row.divider.label
       : null).toBe('Turn ended (2.3s)')

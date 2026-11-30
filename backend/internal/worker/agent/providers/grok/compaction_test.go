@@ -59,7 +59,11 @@ func TestGrokCompactionEndStoresTheEndAndEndsLiveState(t *testing.T) {
 			rows := sink.PersistedNotifications()
 			require.Len(t, rows, 1, "one native end row")
 			assert.Contains(t, string(rows[0].Content), tc.frame["sessionUpdate"].(string))
-			assert.Equal(t, agent.CompactionBoundaryNotification(), grokProvider{}.Classify(rows[0].Content))
+			want := agent.IncompleteCompactionBoundaryNotification()
+			if tc.name == "completed" {
+				want = agent.CompactionBoundaryNotification()
+			}
+			assert.Equal(t, want, grokProvider{}.Classify(rows[0].Content))
 			// The third value is the prompt end's own clear.
 			assert.Equal(t, []interface{}{
 				map[string]interface{}{contracts.CompactionFieldTrigger: "auto"},
@@ -129,7 +133,11 @@ func TestGrokClassifyEveryCompactionEndIsABoundary(t *testing.T) {
 		contracts.GrokNotificationAutoCompactCancelled,
 	} {
 		raw := notification(t, grokTestSession, map[string]any{"sessionUpdate": word})
-		assert.Equal(t, agent.CompactionBoundaryNotification(), grokProvider{}.Classify(raw), word)
+		want := agent.IncompleteCompactionBoundaryNotification()
+		if word == contracts.GrokNotificationAutoCompactCompleted {
+			want = agent.CompactionBoundaryNotification()
+		}
+		assert.Equal(t, want, grokProvider{}.Classify(raw), word)
 	}
 	assert.Equal(t, agent.NotificationClassification{}, grokProvider{}.Classify(
 		notification(t, grokTestSession, map[string]any{"sessionUpdate": "auto_compact_started"})))

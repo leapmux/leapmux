@@ -1,5 +1,5 @@
 import { expect } from '@playwright/test'
-import { MarkType, MessageSource } from '../../../src/generated/proto/leapmux/v1/agent_pb'
+import { LandmarkKind, MessageSource } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { nativeMessagesHoldingText, readNativeMessageSnapshot } from '../helpers/nativeMessages'
 import { bashToolCall, spawnSubagentToolCall } from '../helpers/providerToolCalls'
 import { expectNoRegistryRows, expectRowBecomesFinal, openChildTabFromRow, requireRegistryRow } from '../helpers/subagentRegistry'
@@ -60,6 +60,6 @@ kimiTest.describe('runs Kimi Code subagents and background tasks', () => {
 
     const snapshot = await readNativeMessageSnapshot(native, childId)
     const prompts = nativeMessagesHoldingText(snapshot.messages, childPrompt).filter(message => message.source === MessageSource.USER)
-    expect(prompts.map(message => message.markType)).toEqual([MarkType.USER_MESSAGE])
+    expect(prompts.map(message => message.landmarkKind)).toEqual([LandmarkKind.USER_MESSAGE])
   })
 })

@@ -2,7 +2,7 @@
 title: "Terminals"
 description: "Run interactive shell terminals and per-directory Quake panels on any Worker in LeapMux, with automatic remote control and reconnect persistence."
 type: docs
-weight: 5
+weight: 6
 ---
 
 LeapMux gives you full interactive shell terminals running on any Worker and streamed into your browser or desktop app over the same end-to-end encrypted (E2EE) channel as your coding agents. Terminal tabs tile, float, move across workspaces, survive page refreshes, and automatically configure the `leapmux` control CLI inside every shell.

@@ -17,9 +17,9 @@ import { OPTION_ID_PERMISSION_MODE } from './settingsGroups'
 // the decision that the Worker records there (controlDecisionSummary), so no reader
 // of the row reads a provider's wire format.
 //
-// The transcript row (renderControlResponseRow in messageRenderers) and the scroll
-// rail's dot preview (controlResponsePreviewText below) draw the one display that
-// layer 1 resolves here, so the dot reads the same as the row that it jumps to.
+// The transcript row (renderControlResponseRow in messageRenderers) and the timeline
+// landmark label (controlResponsePreviewText below) draw the one display that
+// layer 1 resolves here, so the landmark reads the same as the row that it jumps to.
 
 /** Lead-in shown above the user's typed rejection reason (their feedback follows as markdown). */
 export const CONTROL_RESPONSE_FEEDBACK_LEAD = 'Sent feedback:'
@@ -112,8 +112,8 @@ function persistedControlDecision(value: unknown): ControlDecision | undefined {
 /**
  * Resolve a persisted control response to its never-null display: the words of its
  * prompt and its decision, or the generic label for a row that states neither, or a
- * decision that does not answer the prompt. The transcript row and the scroll-rail
- * dot both draw this one display.
+ * decision that does not answer the prompt. The transcript row and the timeline
+ * landmark label both draw this one display.
  *
  * A plan approval names the permission mode that it switches to by the label that
  * `provider`'s settings state for the mode. The read goes through the settings label

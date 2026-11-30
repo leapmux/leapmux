@@ -149,6 +149,7 @@ func TestAutomaticCompactionThatOutlivesTheTurnIsLiveState(t *testing.T) {
 	count := 0
 	for _, row := range sink.Messages() {
 		if _, ok := copilotEventOfType(row.Content, contracts.CopilotEventSessionCompactionComplete); ok {
+			require.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_COMPACTION, row.LandmarkKind)
 			count++
 		}
 	}
@@ -166,6 +167,7 @@ func TestCompactionLiveStateUsesTheChildSink(t *testing.T) {
 	require.Equal(t, []map[string]any{{"compaction": map[string]any{}}}, child.SessionInfos())
 	a.HandleOutput(nativeCopilotEvent(t, "child", contracts.CopilotEventSessionCompactionComplete, map[string]any{"success": false}))
 	require.Len(t, child.Messages(), 1)
+	require.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED, child.Messages()[0].LandmarkKind)
 	require.Nil(t, child.SessionInfos()[1]["compaction"])
 }
 

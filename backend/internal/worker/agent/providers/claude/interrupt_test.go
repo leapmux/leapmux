@@ -235,7 +235,7 @@ func TestClaudeCodeAgent_Interrupt_ATurnThatFinishedFirstIsNotInterrupted(t *tes
 	require.Eventually(t, func() bool { return len(rig.sink.Messages()) > 0 }, time.Second, 5*time.Millisecond,
 		"the finished turn stored no result")
 	messages := rig.sink.Messages()
-	assert.Empty(t, messages[len(messages)-1].Completion,
+	assert.Equal(t, agentapi.MessageCompletionComplete, messages[len(messages)-1].Completion,
 		"the turn finished before the stop took effect, so the turn end keeps its outcome")
 }
 
@@ -252,7 +252,7 @@ func TestClaudeCodeAgent_Interrupt_OutsideATurnMarksNothing(t *testing.T) {
 
 	messages := rig.sink.Messages()
 	require.NotEmpty(t, messages)
-	assert.Empty(t, messages[len(messages)-1].Completion,
+	assert.Equal(t, agentapi.MessageCompletionError, messages[len(messages)-1].Completion,
 		"no turn was running, so the next turn's failure stays a failure")
 }
 
@@ -379,7 +379,7 @@ func TestClaudeCodeAgent_InterruptChild_AChildResultThatFinishedFirstIsNotInterr
 
 	messages := rig.sink.Child("child-of-spawn-r1").Messages()
 	require.NotEmpty(t, messages)
-	assert.Empty(t, messages[len(messages)-1].Completion,
+	assert.Equal(t, agentapi.MessageCompletionComplete, messages[len(messages)-1].Completion,
 		"the child finished before the stop took effect, so its turn end keeps its outcome")
 	tasks := rig.sink.BackgroundTasks()
 	require.Len(t, tasks, 1)

@@ -665,7 +665,8 @@ func (t *droidChildTail) projectTurnEnd(reason string, continuation bool) {
 		return
 	}
 	if continuation {
-		t.agent.persistTurnEnd(payload, target)
+		completion, _ := droidTurnCompletion(reason)
+		t.agent.persistTurnEnd(payload, target, completion)
 	} else {
 		t.agent.onAgentTurnCompleted(payload, target)
 	}

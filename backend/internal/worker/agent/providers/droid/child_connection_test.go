@@ -288,7 +288,7 @@ func TestChildProcessSinkWritesDirectlyWithoutArchiveDrop(t *testing.T) {
 	childSink.ReportProgress(agent.OutputTailProgress("proc-tool", "running", false))
 	require.NoError(t, childSink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 		agent.MessageContent{Original: []byte(`{"type":"assembled","text":"direct"}`), IdempotencyKey: droidMessageWriteKey("m1", 0)}, agent.SpanInfo{}))
-	require.NoError(t, childSink.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"type":"agent_turn_completed"}`)}, agent.SpanInfo{}))
+	require.NoError(t, childSink.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"type":"agent_turn_completed"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}))
 	_, err := childSink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"settings_updated"}`)})
 	require.NoError(t, err)
 	assert.Len(t, recorder.Child("child-1").Messages(), 2, "the bound child writes its own chat rows and turn end directly")

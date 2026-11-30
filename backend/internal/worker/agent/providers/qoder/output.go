@@ -560,10 +560,8 @@ func (a *Agent) persistTurnEndResult(result inputResult, receipt agent.NativeInp
 	}
 	content := agent.WithToolUseCount(agent.MessageContent{
 		Original: result.raw, AgentSessionID: sessionID, NativeTurnID: receipt.TurnID, InputTurnOutcome: outcome,
+		Completion: qoderResultCompletion(result),
 	}, toolUses)
-	if result.interrupted {
-		content.Completion = agent.MessageCompletionInterrupted
-	}
 	err := a.sink.PersistTurnEnd(content, agent.SpanInfo{})
 	if err != nil {
 		slog.Error("Persist Qoder turn end", "agent_id", a.AgentID(), "error", err)
@@ -573,6 +571,22 @@ func (a *Agent) persistTurnEndResult(result inputResult, receipt agent.NativeInp
 	}
 	a.broadcastContextUsage(result.raw)
 	return agent.OutputRetained(err)
+}
+
+func qoderResultCompletion(result inputResult) agent.MessageCompletion {
+	if result.interrupted {
+		return agent.MessageCompletionInterrupted
+	}
+	var frame struct {
+		IsError *bool  `json:"is_error"`
+		Subtype string `json:"subtype"`
+	}
+	_ = json.Unmarshal(result.raw, &frame)
+	isError := (result.isError != nil && *result.isError) || (frame.IsError != nil && *frame.IsError)
+	if isError || frame.Subtype == "error_during_execution" {
+		return agent.MessageCompletionError
+	}
+	return agent.MessageCompletionComplete
 }
 
 // markTurnActiveFromOutput starts the turn when a frame arrives while idle.

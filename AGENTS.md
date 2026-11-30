@@ -562,7 +562,9 @@ color-mix percents, light/dark shadows, focus halo, and motion).
   overriding `.hextra-code-block`, `.hextra-alert[data-alert]`, or
   `.hextra-scrollbar` in `site/assets/css/custom.css`. After visible frontend UI
   changes, regenerate docs screenshots and clips serially with
-  `task generate-site-media`, then run `task site`.
+  `task generate-site-media` (or `task generate-site-media -- <targets>` when
+  only specific screenshots or clips are affected; `-- --list` prints all
+  targets), then run `task site`.
 - **Guards:** `frontend/src/test-support/noUndefinedCssVars.test.ts` (undefined
   `var(--*)` reads and surface-as-text `color`),
   `frontend/src/styles/themes/themes.test.ts` (OKLab derived contrast across all

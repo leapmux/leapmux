@@ -611,7 +611,7 @@ func acceptedTranscriptProto(message inputqueue.AcceptedTranscript) *leapmuxv1.A
 		Content: message.Content, ContentCompression: message.ContentCompression,
 		SupplementalContent: message.SupplementalContent, SupplementalContentCompression: message.SupplementalContentCompression,
 		Seq: message.Seq, AgentProvider: message.AgentProvider, AgentSessionId: message.AgentSessionID,
-		MarkType: message.MarkType, SpanLines: message.SpanLines,
+		LandmarkKind: message.LandmarkKind, SpanLines: message.SpanLines,
 		CreatedAt: message.CreatedAt,
 	}
 }

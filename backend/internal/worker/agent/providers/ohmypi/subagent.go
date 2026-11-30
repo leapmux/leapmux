@@ -653,6 +653,7 @@ func (a *Agent) endChildRun(c *conversation, raw []byte) {
 		a.persistIncompleteTools(c, agent.MessageCompletionInterrupted)
 	}
 	content := agentEndContent(raw, usageSnapshot{}, providerkit.TurnDurationMillis(startedAt, endedAt))
+	content.Completion = env.turnEndCompletion(false)
 	if err := c.sink.PersistTurnEnd(agent.WithToolUseCount(content, toolUses), agent.SpanInfo{}); err != nil {
 		slog.Warn("omp persist subagent agent_end", "agent_id", a.AgentID(), "child_agent_id", c.childID, "error", err)
 	}

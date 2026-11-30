@@ -134,6 +134,13 @@ func (s *kimiLeasedChildServices) PersistTurnEnd(content agent.MessageContent, s
 	return s.ProviderServices.PersistTurnEnd(content, span)
 }
 
+func (s *kimiLeasedChildServices) PersistTurnEndUnpublished(content agent.MessageContent, span agent.SpanInfo) error {
+	if content.Publication == nil {
+		content = s.capture(content, span)
+	}
+	return s.ProviderServices.PersistTurnEndUnpublished(content, span)
+}
+
 // installChildLifetime installs the writer before activation can publish progress.
 // The caller holds dispatchMu.
 func (a *Agent) installChildLifetime(run, parentRun *kimiRun, parent agent.ProviderServices, lease agent.ChildSinkLease) error {

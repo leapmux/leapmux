@@ -1,8 +1,9 @@
 import type { ParsedMessageContent } from '~/lib/messageParser'
 import { describe, expect, it } from 'vitest'
 import { OPENCODE_OPTION } from '~/generated/contracts/opencode-protocol'
-import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { providerToolCall } from '~/test-support/toolCallFixture'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { acpResultDivider } from '../acp/extractors/resultDivider'
 import { acpTextContent, describeACPCallRows, describeACPProviderBasics, renderACPRow, renderACPToolPair } from '../acp/testUtils'
 import { providerFor } from '../registry'
@@ -259,29 +260,29 @@ describe('kilo result divider', () => {
   const plugin = providerFor(AgentProvider.KILO)!
 
   it('maps end_turn to "Turn ended"', () => {
-    expect(acpResultDivider({
+    expect(drawTurnEnd(acpResultDivider, {
       stopReason: 'end_turn',
       usage: { totalTokens: 100 },
-    })).toEqual({ label: 'Turn ended' })
+    }, MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
   })
 
   it('maps a missing stopReason to "Turn ended"', () => {
-    expect(acpResultDivider({
+    expect(drawTurnEnd(acpResultDivider, {
       usage: { totalTokens: 100 },
-    })).toEqual({ label: 'Turn ended' })
+    }, MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
   })
 
   it('maps a non-end_turn stopReason to "Turn ended (reason)"', () => {
-    expect(acpResultDivider({ stopReason: 'max_tokens' })).toEqual({ label: 'Turn ended (max_tokens)' })
+    expect(drawTurnEnd(acpResultDivider, { stopReason: 'max_tokens' }, MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended (max_tokens)' })
   })
 
   it('returns null for non-object input', () => {
-    expect(acpResultDivider(null)).toBeNull()
-    expect(acpResultDivider('string')).toBeNull()
+    expect(acpResultDivider(null, 'ended')).toBeNull()
+    expect(acpResultDivider('string', 'ended')).toBeNull()
   })
 
   it('is registered as the plugin resultDivider hook', () => {
-    expect(plugin?.transcript.extractDivider!({ stopReason: 'end_turn' })).toEqual({ label: 'Turn ended' })
+    expect(drawTurnEnd(plugin.transcript.extractDivider, { stopReason: 'end_turn' }, MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
   })
 })
 

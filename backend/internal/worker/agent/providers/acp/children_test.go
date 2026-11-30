@@ -674,13 +674,13 @@ func TestChildSession_TheAgentsMessagesOpenAndContinueTheChildTranscript(t *test
 		var user map[string]string
 		require.NoError(t, json.Unmarshal(message.Content, &user))
 		mark := ""
-		if message.MarkType == leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE {
+		if message.LandmarkKind == leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE {
 			mark = " (marked)"
 		}
 		rows = append(rows, "user:"+user["content"]+mark)
 	}
 	assert.Equal(t, []string{
-		"user:Do the step.",
+		"user:Do the step. (marked)",
 		"agent:Working.",
 		"user:A warning of the run. (marked)",
 		"agent:Done.",

@@ -1,6 +1,7 @@
 package service
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -16,9 +17,11 @@ import (
 // classification so downstream sort-and-emit can reconstruct the persisted
 // thread in original order. idx == -1 marks an empty slot.
 type indexedRaw struct {
-	idx  int
-	raw  json.RawMessage
-	kind agent.NotificationKind
+	idx                 int
+	raw                 json.RawMessage
+	kind                agent.NotificationKind
+	completedCompaction bool
+	agentError          bool
 }
 
 type reductionRaw struct {
@@ -79,7 +82,19 @@ func (change notificationSettingChange) keepOriginal(original notificationSettin
 	return change
 }
 
-func reduceNotificationThread(messages []json.RawMessage, state agent.NotificationReductionState, incoming []byte, plugin agent.Provider) ([]json.RawMessage, agent.NotificationReductionState, error) {
+type notificationReductionResult struct {
+	messages            []json.RawMessage
+	state               agent.NotificationReductionState
+	completedCompaction bool
+	hasAgentError       bool
+}
+
+func rawJSONPresent(value json.RawMessage) bool {
+	trimmed := bytes.TrimSpace(value)
+	return len(trimmed) > 0 && !bytes.Equal(trimmed, []byte("null")) && !bytes.Equal(trimmed, []byte(`""`))
+}
+
+func reduceNotificationThread(messages []json.RawMessage, state agent.NotificationReductionState, incoming []byte, plugin agent.Provider) (notificationReductionResult, error) {
 	if plugin == nil {
 		plugin = agent.ProviderDefaults{}
 	}
@@ -87,6 +102,8 @@ func reduceNotificationThread(messages []json.RawMessage, state agent.Notificati
 	type envelope struct {
 		Type    string                               `json:"type"`
 		Subtype string                               `json:"subtype"`
+		Outcome json.RawMessage                      `json:"outcome"`
+		Error   json.RawMessage                      `json:"error"`
 		Changes map[string]notificationSettingChange `json:"changes,omitempty"`
 		RLInfo  *struct {
 			RateLimitType string `json:"rateLimitType"`
@@ -127,12 +144,12 @@ func reduceNotificationThread(messages []json.RawMessage, state agent.Notificati
 	providerEntries := map[string]reductionRaw{}
 
 	var keepAll []indexedRaw
-	applyCompactionBoundary := func(i int, raw json.RawMessage) {
+	applyCompactionBoundary := func(i int, raw json.RawMessage, completed bool) {
 		status = indexedRaw{idx: -1}
 		if contextCleared.idx >= 0 && i > contextCleared.idx {
 			contextCleared = indexedRaw{idx: -1}
 		}
-		keepAll = append(keepAll, indexedRaw{idx: i, raw: raw, kind: agent.NotificationKindCompactionBoundary})
+		keepAll = append(keepAll, indexedRaw{idx: i, raw: raw, kind: agent.NotificationKindCompactionBoundary, completedCompaction: completed})
 	}
 
 	for i, raw := range messages {
@@ -152,7 +169,7 @@ func reduceNotificationThread(messages []json.RawMessage, state agent.Notificati
 			for key, val := range env.Changes {
 				if i < priorCount {
 					if _, cancelled := state.CancelledSettings[key]; cancelled {
-						return nil, agent.NotificationReductionState{}, fmt.Errorf("the stored setting %q is both visible and canceled", key)
+						return notificationReductionResult{}, fmt.Errorf("the stored setting %q is both visible and canceled", key)
 					}
 				}
 				if existing, ok := mergedChanges[key]; ok {
@@ -216,7 +233,10 @@ func reduceNotificationThread(messages []json.RawMessage, state agent.Notificati
 		case contracts.NotificationTypeApiRetry, contracts.NotificationTypeApiRetryResolved:
 			apiRetry = indexedRaw{idx: i, raw: raw, kind: agent.NotificationKindAPIRetry}
 		case contracts.NotificationTypeCompactionEnded:
-			applyCompactionBoundary(i, raw)
+			applyCompactionBoundary(i, raw, !rawJSONPresent(env.Outcome) && !rawJSONPresent(env.Error))
+
+		case contracts.NotificationTypeAgentError:
+			keepAll = append(keepAll, indexedRaw{idx: i, raw: raw, agentError: true})
 
 		default:
 			class := agent.NotificationClassification{}
@@ -231,11 +251,11 @@ func reduceNotificationThread(messages []json.RawMessage, state agent.Notificati
 			case agent.NotificationKindAPIRetry:
 				apiRetry = indexedRaw{idx: i, raw: raw, kind: class.Kind()}
 			case agent.NotificationKindCompactionBoundary:
-				applyCompactionBoundary(i, raw)
+				applyCompactionBoundary(i, raw, class.CompletedCompaction())
 			case agent.NotificationKindProviderScoped:
 				providerEntries[class.Key()] = reductionRaw{indexedRaw: indexedRaw{idx: i, raw: raw, kind: class.Kind()}, providerKey: class.Key()}
 			default:
-				keepAll = append(keepAll, indexedRaw{idx: i, raw: raw})
+				keepAll = append(keepAll, indexedRaw{idx: i, raw: raw, agentError: class.AgentError()})
 			}
 		}
 	}
@@ -254,18 +274,18 @@ func reduceNotificationThread(messages []json.RawMessage, state agent.Notificati
 		if len(effective) > 0 {
 			var entry map[string]json.RawMessage
 			if err := json.Unmarshal(settings.raw, &entry); err != nil {
-				return nil, agent.NotificationReductionState{}, err
+				return notificationReductionResult{}, err
 			}
 			changes, err := json.Marshal(effective)
 			if err != nil {
-				return nil, agent.NotificationReductionState{}, err
+				return notificationReductionResult{}, err
 			}
 			entry[contracts.NotificationFieldChanges] = changes
 			// A context clear uses its own notification, separate from a settings change.
 			delete(entry, "contextCleared")
 			data, err := json.Marshal(entry)
 			if err != nil {
-				return nil, agent.NotificationReductionState{}, err
+				return notificationReductionResult{}, err
 			}
 			entries = append(entries, reductionRaw{indexedRaw: indexedRaw{idx: settings.idx, raw: data}})
 		}
@@ -300,16 +320,29 @@ func reduceNotificationThread(messages []json.RawMessage, state agent.Notificati
 			updated.CancelledSettings[key] = change.old
 		}
 	}
+	completedCompaction := false
+	hasAgentError := false
 	for _, entry := range entries {
 		result = append(result, entry.raw)
+		if entry.completedCompaction {
+			completedCompaction = true
+		}
+		if entry.agentError {
+			hasAgentError = true
+		}
 		if entry.kind == agent.NotificationKindProviderScoped {
 			updated.ProviderSlots[entry.providerKey] = len(result)
 		}
 	}
 
 	if len(result) == 0 {
-		return []json.RawMessage{}, updated, nil
+		return notificationReductionResult{messages: []json.RawMessage{}, state: updated}, nil
 	}
 
-	return result, updated, nil
+	return notificationReductionResult{
+		messages:            result,
+		state:               updated,
+		completedCompaction: completedCompaction,
+		hasAgentError:       hasAgentError,
+	}, nil
 }

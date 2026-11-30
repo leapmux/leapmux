@@ -51,20 +51,29 @@ func (ompProvider) ListStoredSessions(ctx context.Context, q agent.StoredSession
 // A retry and its completion share one retry notice.
 func (ompProvider) Classify(raw json.RawMessage) agent.NotificationClassification {
 	var env struct {
-		Type    string `json:"type"`
-		Command string `json:"command"`
+		Type         string `json:"type"`
+		Command      string `json:"command"`
+		Aborted      bool   `json:"aborted"`
+		ErrorMessage string `json:"errorMessage"`
+		Success      bool   `json:"success"`
 	}
 	if err := json.Unmarshal(raw, &env); err != nil {
 		return agent.NotificationClassification{}
 	}
 	switch env.Type {
 	case contracts.OhMyPiEventAutoCompactionEnd, contracts.OhMyPiEventManualCompactionEnd:
+		if env.Aborted || env.ErrorMessage != "" {
+			return agent.IncompleteCompactionBoundaryNotification()
+		}
 		return agent.CompactionBoundaryNotification()
 	case contracts.OhMyPiEventAutoRetryStart, contracts.OhMyPiEventAutoRetryEnd:
 		return agent.APIRetryNotification()
 	case contracts.OhMyPiEventResponse:
 		if env.Command != contracts.OhMyPiCommandCompact {
 			return agent.NotificationClassification{}
+		}
+		if !env.Success {
+			return agent.IncompleteCompactionBoundaryNotification()
 		}
 		return agent.CompactionBoundaryNotification()
 	default:

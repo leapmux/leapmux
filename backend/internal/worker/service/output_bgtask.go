@@ -1326,7 +1326,10 @@ func (s *agentOutputSink) PersistChildPrompt(childAgentID, prompt string) error 
 	child := s.rawChildSink(childAgentID)
 	writer := agent.NewOrderedProviderServices(child.OutputQueue(), agent.NewProviderServices(child))
 	queries := s.h.queries
-	return child.initialUserMessage.Persist(writer, agent.MessageContent{Original: content}, func() (bool, error) {
+	return child.initialUserMessage.Persist(writer, agent.MessageContent{
+		Original:     content,
+		LandmarkKind: leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE,
+	}, func() (bool, error) {
 		maxSeq, err := queries.GetMaxSeqByAgentID(s.h.bgTaskCtx(), childAgentID)
 		if err != nil {
 			return false, fmt.Errorf("read child transcript head: %w", err)
@@ -1363,8 +1366,9 @@ func (s *agentOutputSink) PersistChildUserMessage(childAgentID, text string) err
 		return fmt.Errorf("marshal child user message: %w", err)
 	}
 	return s.ChildSink(childAgentID).PersistMessage(
-		leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, agent.MessageContent{Original: content},
-		agent.SpanInfo{MarkType: leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE})
+		leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
+		agent.MessageContent{Original: content, LandmarkKind: leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE},
+		agent.SpanInfo{})
 }
 
 // CleanupChildAgent releases the per-child service state for a child that has

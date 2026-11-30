@@ -98,9 +98,9 @@ describe('claude extractQuotableText', () => {
   })
 })
 
-describe('claude preview text (scroll-rail mark preview)', () => {
+describe('claude preview text (landmark label preview)', () => {
   // The rail reads the row through whichever shape it carries, the way
-  // `chatMarkPreview` does.
+  // `landmarkLabels` does.
   const preview = (parent: Record<string, unknown>, category: MessageCategory) =>
     providerRowPreviewText(AgentProvider.CLAUDE_CODE, parent, { category })
 

@@ -141,10 +141,57 @@ func (h *OutputHandler) writeNotification(agentID string, provider leapmuxv1.Age
 var errNotificationPreparationChanged = errors.New("the notification parent changed during preparation")
 
 type notificationPreparation struct {
-	parent  *db.Message
-	wrapper *notifThreadWrapper
-	state   agent.NotificationReductionState
-	tail    []db.Message
+	parent   *db.Message
+	wrapper  *notifThreadWrapper
+	state    agent.NotificationReductionState
+	tail     []db.Message
+	landmark leapmuxv1.LandmarkKind
+}
+
+// notificationStoreInput holds what one notification write stores.
+type notificationStoreInput struct {
+	agentID    string
+	provider   leapmuxv1.AgentProvider
+	source     leapmuxv1.MessageSource
+	content    agent.MessageContent
+	entry      agent.NotificationEntry
+	completion leapmuxv1.MessageCompletion
+	stale      bool
+	lines      string
+	standalone bool
+	prepared   notificationPreparation
+}
+
+func notificationTypeOf(raw []byte) string {
+	var envelope struct {
+		Type string `json:"type"`
+	}
+	if json.Unmarshal(raw, &envelope) != nil {
+		return ""
+	}
+	return envelope.Type
+}
+
+// notificationLandmarkKind applies the rules of a notification row.
+func notificationLandmarkKind(parent *db.Message, content agent.MessageContent, completedCompaction, hasAgentError bool) leapmuxv1.LandmarkKind {
+	var parentKind leapmuxv1.LandmarkKind
+	if parent != nil {
+		parentKind = workerdb.StorageEnumValue(parent.LandmarkKind)
+	}
+	notifType := notificationTypeOf(content.Original)
+	if parentKind == leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR ||
+		hasAgentError ||
+		notifType == contracts.NotificationTypeAgentError {
+		return leapmuxv1.LandmarkKind_LANDMARK_KIND_AGENT_ERROR
+	}
+	if parentKind == leapmuxv1.LandmarkKind_LANDMARK_KIND_SUBAGENT_REPORT ||
+		(parent == nil && notifType == contracts.NotificationTypeSubagentReport) {
+		return leapmuxv1.LandmarkKind_LANDMARK_KIND_SUBAGENT_REPORT
+	}
+	if completedCompaction {
+		return leapmuxv1.LandmarkKind_LANDMARK_KIND_COMPACTION
+	}
+	return leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED
 }
 
 func (h *OutputHandler) notificationReference(agentID string, provider leapmuxv1.AgentProvider, source leapmuxv1.MessageSource, content agent.MessageContent, owner *transcriptOwner, standalone bool) *notifThreadRef {
@@ -173,16 +220,24 @@ func (h *OutputHandler) readNotificationParent(queries *db.Queries, agentID stri
 	}
 	var row db.Message
 	var err error
-	if reference != nil {
-		row, err = queries.GetMessageByAgentAndID(bgCtx(), db.GetMessageByAgentAndIDParams{AgentID: agentID, ID: reference.msgID})
+	if owner == nil || owner.IsCurrent() {
+		// A current notification thread ends as soon as any writer (including the
+		// input queue, which bypasses OutputHandler and may store an empty session
+		// id) appends a visible (non-transcript-only) row after it. Late
+		// transcript-only rows from a replaced session do not break the live
+		// session's thread.
+		row, err = queries.GetLatestVisibleMessageByAgentID(bgCtx(), agentID)
 	} else {
-		row, err = queries.GetLatestMessageByAgentAndSession(bgCtx(), db.GetLatestMessageByAgentAndSessionParams{AgentID: agentID, AgentSessionID: content.AgentSessionID})
+		row, err = queries.GetMessageByAgentAndID(bgCtx(), db.GetMessageByAgentAndIDParams{AgentID: agentID, ID: reference.msgID})
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}
 	if err != nil {
 		return nil, err
+	}
+	if (owner == nil || owner.IsCurrent()) && reference != nil && row.ID != reference.msgID {
+		return nil, nil
 	}
 	if row.Source != source || row.AgentSessionID != content.AgentSessionID {
 		if reference != nil {
@@ -210,6 +265,10 @@ func (h *OutputHandler) readNotificationParent(queries *db.Queries, agentID stri
 func (h *OutputHandler) prepareNotification(agentID string, provider leapmuxv1.AgentProvider, plugin agent.Provider, source leapmuxv1.MessageSource, content agent.MessageContent, owner *transcriptOwner, mode notificationWriteMode) (notificationPreparation, error) {
 	if err := agent.ValidateIncomingMessageMetadata(content.Metadata); err != nil {
 		return notificationPreparation{}, err
+	}
+	if err := agent.ValidateNotificationLandmarkKind(content.LandmarkKind); err != nil {
+		slog.Error("ignoring invalid notification landmark kind", "agent_id", agentID, "landmark_kind", content.LandmarkKind, "error", err)
+		content.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED
 	}
 	var parent *db.Message
 	var tail []db.Message
@@ -253,8 +312,14 @@ func (h *OutputHandler) prepareNotification(agentID string, provider leapmuxv1.A
 			return notificationPreparation{}, err
 		}
 	}
-	prepared.wrapper.Messages, prepared.state, err = reduceNotificationThread(prepared.wrapper.Messages, prepared.state, content.Original, plugin)
-	return prepared, err
+	reduced, err := reduceNotificationThread(prepared.wrapper.Messages, prepared.state, content.Original, plugin)
+	if err != nil {
+		return notificationPreparation{}, err
+	}
+	prepared.wrapper.Messages = reduced.messages
+	prepared.state = reduced.state
+	prepared.landmark = notificationLandmarkKind(parent, content, reduced.completedCompaction, reduced.hasAgentError)
+	return prepared, nil
 }
 
 func notificationParentEqual(first, second *db.Message) bool {
@@ -266,6 +331,7 @@ func notificationParentEqual(first, second *db.Message) bool {
 		first.ContentCompression == second.ContentCompression && bytes.Equal(first.Content, second.Content) &&
 		first.SupplementalContentCompression == second.SupplementalContentCompression && bytes.Equal(first.SupplementalContent, second.SupplementalContent) &&
 		first.SupplementalRevision == second.SupplementalRevision && first.TranscriptOnly == second.TranscriptOnly &&
+		workerdb.StorageEnumValue(first.LandmarkKind) == workerdb.StorageEnumValue(second.LandmarkKind) &&
 		workerdb.StorageEnumValue(first.Completion) == workerdb.StorageEnumValue(second.Completion) && first.SpanLines == second.SpanLines
 }
 
@@ -322,7 +388,18 @@ func (h *OutputHandler) writeNotificationLocked(agentID string, provider leapmux
 	if owner != nil {
 		lines = owner.passthroughLines
 	}
-	write, err := h.storePreparedNotification(queries, agentID, provider, source, content, entry, completion, stale, lines, standalone, prepared)
+	write, err := h.storePreparedNotification(queries, notificationStoreInput{
+		agentID:    agentID,
+		provider:   provider,
+		source:     source,
+		content:    content,
+		entry:      entry,
+		completion: completion,
+		stale:      stale,
+		lines:      lines,
+		standalone: standalone,
+		prepared:   prepared,
+	})
 	if err != nil || write.reference == nil {
 		return notificationWrite{}, err
 	}
@@ -362,65 +439,68 @@ func findNotificationDuplicate(queries *db.Queries, agentID string, source leapm
 	return false, nil
 }
 
-func (h *OutputHandler) storePreparedNotification(queries *db.Queries, agentID string, provider leapmuxv1.AgentProvider, source leapmuxv1.MessageSource, content agent.MessageContent, entry agent.NotificationEntry, completion leapmuxv1.MessageCompletion, stale bool, lines string, standalone bool, prepared notificationPreparation) (notificationWrite, error) {
+func (h *OutputHandler) storePreparedNotification(queries *db.Queries, in notificationStoreInput) (notificationWrite, error) {
 	ctx := bgCtx()
 	var previous []byte
-	if prepared.parent != nil {
+	if in.prepared.parent != nil {
 		var err error
-		previous, err = msgcodec.Decompress(prepared.parent.SupplementalContent, prepared.parent.SupplementalContentCompression)
+		previous, err = msgcodec.Decompress(in.prepared.parent.SupplementalContent, in.prepared.parent.SupplementalContentCompression)
 		if err != nil {
 			return notificationWrite{}, err
 		}
 	}
-	supplement, err := agent.AppendNotificationJournal(previous, content, entry)
+	supplement, err := agent.AppendNotificationJournal(previous, in.content, in.entry)
 	if err != nil {
 		return notificationWrite{}, err
 	}
-	supplement, err = agent.WithNotificationReduction(supplement, prepared.state, len(prepared.wrapper.Messages))
+	supplement, err = agent.WithNotificationReduction(supplement, in.prepared.state, len(in.prepared.wrapper.Messages))
 	if err != nil {
 		return notificationWrite{}, err
 	}
-	rendering, err := agent.ProjectMessageSupplement(supplement, len(prepared.wrapper.Messages))
+	rendering, err := agent.ProjectMessageSupplement(supplement, len(in.prepared.wrapper.Messages))
 	if err != nil {
 		return notificationWrite{}, err
 	}
 	supplementalCompressed, supplementalCompression := msgcodec.Compress(supplement)
 	renderingCompressed, renderingCompression := msgcodec.Compress(rendering)
-	wrapper := *prepared.wrapper
-	wrapper.OldSeqs = slices.Clone(prepared.wrapper.OldSeqs)
+	wrapper := *in.prepared.wrapper
+	wrapper.OldSeqs = slices.Clone(in.prepared.wrapper.OldSeqs)
 	merged, err := json.Marshal(wrapper)
 	if err != nil {
 		return notificationWrite{}, fmt.Errorf("encode the notification aggregate: %w", err)
 	}
-	if prepared.parent == nil {
+	if in.prepared.parent == nil {
 		now := nowMillis()
 		messageID := id.Generate()
 		compressed, compression := msgcodec.Compress(merged)
 		key := ""
-		if standalone {
-			key = content.IdempotencyKey
+		if in.standalone {
+			key = in.content.IdempotencyKey
 		}
 		seq, err := createMessageRow(ctx, queries, db.CreateMessageParams{
-			ID: messageID, AgentID: agentID, AgentSessionID: content.AgentSessionID, IdempotencyKey: key,
-			Source: source, Content: compressed, ContentCompression: compression,
+			ID: messageID, AgentID: in.agentID, AgentSessionID: in.content.AgentSessionID, IdempotencyKey: key,
+			Source: in.source, Content: compressed, ContentCompression: compression,
 			SupplementalContent: supplementalCompressed, SupplementalContentCompression: supplementalCompression,
-			Completion: workerdb.OptionalStorageEnum(completion), TranscriptOnly: stale, SpanLines: lines, CreatedAt: sqltime.NewSQLiteTime(now),
+			LandmarkKind: workerdb.OptionalStorageEnum(in.prepared.landmark),
+			Completion:   workerdb.OptionalStorageEnum(in.completion), TranscriptOnly: in.stale, SpanLines: in.lines, CreatedAt: sqltime.NewSQLiteTime(now),
 		})
-		if errors.Is(err, sql.ErrNoRows) && standalone && key != "" {
+		if errors.Is(err, sql.ErrNoRows) && in.standalone && key != "" {
 			return notificationWrite{}, nil
 		}
 		if err != nil {
 			return notificationWrite{}, err
 		}
 		return notificationWrite{
-			reference: &notifThreadRef{msgID: messageID, seq: seq, source: source, sessionID: content.AgentSessionID, provider: provider},
-			message: &leapmuxv1.AgentChatMessage{Id: messageID, Source: source, AgentSessionId: content.AgentSessionID, AgentProvider: provider,
+			reference: &notifThreadRef{msgID: messageID, seq: seq, source: in.source, sessionID: in.content.AgentSessionID, provider: in.provider},
+			message: &leapmuxv1.AgentChatMessage{Id: messageID, Source: in.source, AgentSessionId: in.content.AgentSessionID, AgentProvider: in.provider,
 				Content: compressed, ContentCompression: compression, SupplementalContent: renderingCompressed,
-				SupplementalContentCompression: renderingCompression, Completion: completion, TranscriptOnly: stale,
-				Seq: seq, SpanLines: lines, CreatedAt: timefmt.Format(now)},
+				SupplementalContentCompression: renderingCompression,
+				LandmarkKind:                   agent.EffectiveLandmarkKind(in.prepared.landmark, in.completion),
+				Completion:                     in.completion, TranscriptOnly: in.stale,
+				Seq: seq, SpanLines: in.lines, CreatedAt: timefmt.Format(now)},
 		}, nil
 	}
-	parent := prepared.parent
+	parent := in.prepared.parent
 	data, err := msgcodec.Decompress(parent.Content, parent.ContentCompression)
 	if err != nil {
 		return notificationWrite{}, err
@@ -433,11 +513,13 @@ func (h *OutputHandler) storePreparedNotification(queries *db.Queries, agentID s
 	if err != nil {
 		return notificationWrite{}, err
 	}
-	reference := &notifThreadRef{msgID: parent.ID, seq: parent.Seq, source: parent.Source, sessionID: content.AgentSessionID, provider: provider}
-	if agent.JSONCanonicalEqual(data, merged) && agent.JSONCanonicalEqual(previousRendering, rendering) && workerdb.StorageEnumValue(parent.Completion) == completion && parent.SpanLines == lines {
-		if !bytes.Equal(previous, supplement) || parent.TranscriptOnly != stale {
+	reference := &notifThreadRef{msgID: parent.ID, seq: parent.Seq, source: parent.Source, sessionID: in.content.AgentSessionID, provider: in.provider}
+	if agent.JSONCanonicalEqual(data, merged) && agent.JSONCanonicalEqual(previousRendering, rendering) &&
+		workerdb.StorageEnumValue(parent.LandmarkKind) == in.prepared.landmark &&
+		workerdb.StorageEnumValue(parent.Completion) == in.completion && parent.SpanLines == in.lines {
+		if !bytes.Equal(previous, supplement) || parent.TranscriptOnly != in.stale {
 			rows, err := queries.UpdateNotificationJournal(ctx, db.UpdateNotificationJournalParams{
-				TranscriptOnly: stale, ID: parent.ID, AgentID: agentID,
+				TranscriptOnly: in.stale, ID: parent.ID, AgentID: in.agentID,
 				SupplementalContent: supplementalCompressed, SupplementalContentCompression: supplementalCompression,
 			})
 			if err != nil {
@@ -459,17 +541,19 @@ func (h *OutputHandler) storePreparedNotification(queries *db.Queries, agentID s
 	}
 	compressed, compression := msgcodec.Compress(merged)
 	prospective := *parent
-	prospective.Content, prospective.ContentCompression, prospective.SpanLines = compressed, compression, lines
+	prospective.Content, prospective.ContentCompression, prospective.SpanLines = compressed, compression, in.lines
 	prospective.SupplementalContent, prospective.SupplementalContentCompression = supplementalCompressed, supplementalCompression
-	prospective.Completion, prospective.TranscriptOnly = workerdb.OptionalStorageEnum(completion), stale
-	message, err := messageToProto(&prospective, provider)
+	prospective.LandmarkKind = workerdb.OptionalStorageEnum(in.prepared.landmark)
+	prospective.Completion, prospective.TranscriptOnly = workerdb.OptionalStorageEnum(in.completion), in.stale
+	message, err := messageToProto(&prospective, in.provider)
 	if err != nil {
 		return notificationWrite{}, err
 	}
 	seq, err := queries.UpdateNotificationThread(ctx, db.UpdateNotificationThreadParams{
-		ID: parent.ID, AgentID: agentID, Content: compressed, ContentCompression: compression, SpanLines: lines,
-		TranscriptOnly: stale, SupplementalContent: supplementalCompressed, SupplementalContentCompression: supplementalCompression,
-		Completion: workerdb.OptionalStorageEnum(completion),
+		ID: parent.ID, AgentID: in.agentID, Content: compressed, ContentCompression: compression, SpanLines: in.lines,
+		TranscriptOnly: in.stale, SupplementalContent: supplementalCompressed, SupplementalContentCompression: supplementalCompression,
+		LandmarkKind: workerdb.OptionalStorageEnum(in.prepared.landmark),
+		Completion:   workerdb.OptionalStorageEnum(in.completion),
 	})
 	if err != nil {
 		return notificationWrite{}, err

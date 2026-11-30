@@ -706,3 +706,29 @@ func TestCapturedEnrichmentUsesItsOriginalSessionAfterReplacement(t *testing.T) 
 		}
 	}
 }
+
+func TestUnchangedEnrichment_ChangesNothing(t *testing.T) {
+	t.Parallel()
+
+	svc, sink := setupRootSink(t, "unchanged-enrichment")
+	original := []byte(`{"type":"assistant","text":"hello"}`)
+	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+		Original:     original,
+		Supplemental: []byte(`{"note":"keep"}`),
+		Completion:   agent.MessageCompletionComplete,
+	}, agent.SpanInfo{}))
+
+	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "unchanged-enrichment"})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	before := rows[0]
+
+	updated, err := svc.Queries.EnrichMessageContent(t.Context(), unchangedEnrichment(before))
+	require.NoError(t, err)
+	assert.Equal(t, before.Content, updated.Content)
+	assert.Equal(t, before.ContentCompression, updated.ContentCompression)
+	assert.Equal(t, before.SupplementalContent, updated.SupplementalContent)
+	assert.Equal(t, before.SupplementalContentCompression, updated.SupplementalContentCompression)
+	assert.Equal(t, workerdb.StorageEnumValue(before.Completion), workerdb.StorageEnumValue(updated.Completion))
+	assert.Equal(t, before.SupplementalRevision+1, updated.SupplementalRevision)
+}

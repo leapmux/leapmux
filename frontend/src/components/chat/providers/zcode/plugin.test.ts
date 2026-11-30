@@ -5,6 +5,7 @@ import { ZCODE_COMPACTION_STATUS, ZCODE_EVENT, ZCODE_GOAL_VERIFICATION_STATUS, Z
 import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { renderDivider } from '~/test-support/messageRenderProbes'
 import { providerQuotableText, providerToolMeta } from '~/test-support/toolCallFixture'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { compactionContextTokens } from '../../notificationEntries'
 import { toolCallMeta } from '../../results/tools/meta'
 import { extractChatRow, extractedRow } from '../../rowExtraction'
@@ -195,7 +196,7 @@ describe('zcode retained tool row', () => {
 
 describe('zcode resultDivider', () => {
   it('states a turn whose row is interrupted as interrupted', () => {
-    expect(plugin.transcript.extractDivider(event(ZCODE_EVENT.TurnCompleted, {
+    expect(drawTurnEnd(plugin.transcript.extractDivider, event(ZCODE_EVENT.TurnCompleted, {
       resultType: 'success',
       duration: 2100,
     }), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted (2.1s)' })
@@ -203,38 +204,38 @@ describe('zcode resultDivider', () => {
   // Every provider states a turn end in one shared vocabulary. ZCode said "Took 1.5s"
   // where the Agent Client Protocol providers said "Turn ended".
   it('states the duration a completed turn reports', () => {
-    expect(plugin?.transcript.extractDivider!(event(ZCODE_EVENT.TurnCompleted, {
+    expect(drawTurnEnd(plugin.transcript.extractDivider, event(ZCODE_EVENT.TurnCompleted, {
       resultType: 'success',
       duration: 1500,
-    }))).toEqual({ label: 'Turn ended (1.5s)' })
+    }), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended (1.5s)' })
   })
 
   it('says the turn ended when no duration arrived', () => {
-    expect(plugin?.transcript.extractDivider!(event(ZCODE_EVENT.TurnCompleted, { resultType: 'success' })))
+    expect(drawTurnEnd(plugin.transcript.extractDivider, event(ZCODE_EVENT.TurnCompleted, { resultType: 'success' }), MessageCompletion.COMPLETE))
       .toEqual({ label: 'Turn ended' })
   })
 
   // A cancelled turn is not an error: the reader asked for it, and the duration is
   // still what the turn took.
   it('states a cancelled turn as an interruption, with its duration', () => {
-    expect(plugin?.transcript.extractDivider!(event(ZCODE_EVENT.TurnCompleted, {
+    expect(drawTurnEnd(plugin.transcript.extractDivider, event(ZCODE_EVENT.TurnCompleted, {
       resultType: 'cancelled',
       duration: 900,
-    }))).toEqual({ label: 'Turn interrupted (900ms)' })
+    }), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted (900ms)' })
   })
 
   it('states the code and the message of a failed turn', () => {
-    expect(plugin?.transcript.extractDivider!(event(ZCODE_EVENT.TurnFailed, {
+    expect(drawTurnEnd(plugin.transcript.extractDivider, event(ZCODE_EVENT.TurnFailed, {
       error: { code: 'provider_not_configured', message: 'no api key' },
-    }))).toEqual({ label: 'Turn failed (provider_not_configured) — no api key', isError: true })
+    }), MessageCompletion.ERROR)).toEqual({ label: 'Turn failed (provider_not_configured) — no api key', isError: true })
   })
 
   // `detail` is the app-server's long-form explanation (a provider response body, a
   // stack). It goes in the detail block so a multi-line value does not stretch the rule.
   it('puts the long-form detail in the detail field, not the label', () => {
-    const model = plugin?.transcript.extractDivider!(event(ZCODE_EVENT.TurnFailed, {
+    const model = drawTurnEnd(plugin.transcript.extractDivider, event(ZCODE_EVENT.TurnFailed, {
       error: { message: 'upstream refused', detail: 'HTTP 429\nretry-after: 30' },
-    }))
+    }), MessageCompletion.ERROR)
     expect(model).toEqual({
       label: 'Turn failed — upstream refused',
       isError: true,
@@ -243,20 +244,20 @@ describe('zcode resultDivider', () => {
   })
 
   it('accepts an error that spells its code as a type', () => {
-    expect(plugin?.transcript.extractDivider!(event(ZCODE_EVENT.TurnFailed, {
+    expect(drawTurnEnd(plugin.transcript.extractDivider, event(ZCODE_EVENT.TurnFailed, {
       error: { type: 'overloaded' },
-    })))
+    }), MessageCompletion.ERROR))
       .toEqual({ label: 'Turn failed (overloaded)', isError: true })
   })
 
   it('reports a bare failure when the error object is absent', () => {
-    expect(plugin?.transcript.extractDivider!(event(ZCODE_EVENT.TurnFailed)))
+    expect(drawTurnEnd(plugin.transcript.extractDivider, event(ZCODE_EVENT.TurnFailed), MessageCompletion.ERROR))
       .toEqual({ label: 'Turn failed', isError: true })
   })
 
   it('returns null for any other row', () => {
-    expect(plugin?.transcript.extractDivider!(event(ZCODE_EVENT.SessionUpdated))).toBeNull()
-    expect(plugin?.transcript.extractDivider!({ notAnEnvelope: true })).toBeNull()
+    expect(plugin.transcript.extractDivider(event(ZCODE_EVENT.SessionUpdated), 'ended')).toBeNull()
+    expect(plugin.transcript.extractDivider({ notAnEnvelope: true }, 'ended')).toBeNull()
   })
 
   it('draws a failed turn through the shared divider renderer end to end', () => {
@@ -265,6 +266,7 @@ describe('zcode resultDivider', () => {
         error: { message: 'upstream refused' },
       }),
       AgentProvider.ZCODE,
+      MessageCompletion.ERROR,
     )
     expect(text).toContain('upstream refused')
     expect(isError).toBe(true)
@@ -513,7 +515,7 @@ describe('zcode recovered turn evidence', () => {
     }
     const category = plugin.transcript.classify(input(evidence, null, AgentProvider.ZCODE))
     expect(category.kind).toBe('result_divider')
-    expect(plugin.transcript.extractDivider(evidence, completion)).toEqual({
+    expect(drawTurnEnd(plugin.transcript.extractDivider, evidence, completion)).toEqual({
       label,
       ...(isError
         ? { isError: true }
@@ -541,7 +543,7 @@ describe('zcode recovered turn evidence', () => {
   ])('leaves unrelated state patches unrecognized', (payload) => {
     const evidence = { type: 'state.updated', payload }
     expect(plugin.transcript.classify(input(evidence, null, AgentProvider.ZCODE)).kind).toBe('unknown')
-    expect(plugin.transcript.extractDivider(evidence)).toBeNull()
+    expect(plugin.transcript.extractDivider(evidence, 'ended')).toBeNull()
   })
 })
 
@@ -597,6 +599,19 @@ describe('zcode background turn outcomes', () => {
       ],
     })
   })
+
+  it('draws a background turn.completed with error_max_turns as a failure with its reason', () => {
+    const message = {
+      type: 'zcode_background_turn_end',
+      payload: {
+        original: JSON.stringify(event(ZCODE_EVENT.TurnCompleted, { resultType: 'error_max_turns' })),
+        completion: MessageCompletion.ERROR,
+      },
+    }
+    expect(plugin.transcript.notificationEntry!(message)).toEqual([
+      { kind: 'text', text: 'Background turn failed — reached the turn limit' },
+    ])
+  })
 })
 
 describe('zcode retained background outcomes', () => {
@@ -604,7 +619,7 @@ describe('zcode retained background outcomes', () => {
     const original = event(ZCODE_EVENT.TurnFailed, {
       error: { code: 'cancelled', message: 'Cancelled' },
     })
-    expect(plugin.transcript.extractDivider(original, MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
+    expect(drawTurnEnd(plugin.transcript.extractDivider, original, MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
   })
 
   it.each([undefined, null, -1, 1.5, 99, '1'])('rejects an invalid completion %s', (completion) => {
@@ -637,7 +652,7 @@ describe('zcode retained background outcomes', () => {
       type: 'zcode_background_turn_end',
       payload: {
         original: JSON.stringify(original),
-        completion: MessageCompletion.UNSPECIFIED,
+        completion: MessageCompletion.ERROR,
       },
     })
     expect(entries).toHaveLength(1)

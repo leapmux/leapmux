@@ -34,6 +34,8 @@ export interface PointerOpts {
   button?: number
   /** Buttons held AFTER the event, as `PointerEvent.buttons` reports them. */
   buttons?: number
+  /** Defaults to `false` for `pointerenter` and `pointerleave`, and `true` for all other events. */
+  bubbles?: boolean
 }
 
 /**
@@ -41,6 +43,7 @@ export interface PointerOpts {
  * a local factory in a test file drifts from the defaults the hooks rely on.
  */
 export function pointerEvent(type: string, opts: PointerOpts = {}): PointerEvent {
+  const defaultBubbles = type !== 'pointerenter' && type !== 'pointerleave'
   return new PointerEvent(type, {
     clientX: opts.x ?? 0,
     clientY: opts.y ?? 0,
@@ -51,7 +54,7 @@ export function pointerEvent(type: string, opts: PointerOpts = {}): PointerEvent
     ...(opts.buttons !== undefined
       ? { buttons: opts.buttons }
       : {}),
-    bubbles: true,
+    bubbles: opts.bubbles ?? defaultBubbles,
     cancelable: true,
   })
 }

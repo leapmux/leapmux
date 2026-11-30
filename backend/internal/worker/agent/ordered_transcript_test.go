@@ -40,7 +40,7 @@ func TestCapturedTranscriptBatchRetainsTypedOperationsAndOriginalOwnershipAcross
 			agent.CaptureTranscript(writer, agent.MessageContent{Original: []byte(`{"text":"second"}`)}, agent.SpanInfo{SpanID: "archive-tool", SpanColor: 7, Closing: true}).MessageOperation(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT),
 			agent.CaptureTranscript(writer, agent.MessageContent{Original: []byte(`{"type":"notice","text":"native notice"}`)}, agent.SpanInfo{}).NotificationOperation(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT),
 			agent.CaptureTranscript(writer, agent.MessageContent{Original: []byte(`{"type":"agent_status","text":"worker notice"}`)}, agent.SpanInfo{}).WorkerNotificationOperation(),
-			agent.CaptureTranscript(writer, agent.MessageContent{Original: []byte(`{"type":"end"}`)}, agent.SpanInfo{}).TurnEndOperation(),
+			agent.CaptureTranscript(writer, agent.MessageContent{Original: []byte(`{"type":"end"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}).TurnEndOperation(),
 		}
 	})
 	require.ErrorIs(t, err, assert.AnError)
@@ -245,7 +245,7 @@ func TestOrderedTranscriptDelaysTurnReleaseAndSteerEcho(t *testing.T) {
 	sink := &agenttest.Sink{PersistErr: assert.AnError}
 	services := agent.NewOrderedProviderServices(&queue, agent.NewProviderServices(sink))
 	services.SetTurnState(agent.TurnState{Active: true}, 1)
-	require.ErrorIs(t, services.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"type":"end"}`)}, agent.SpanInfo{}), assert.AnError)
+	require.ErrorIs(t, services.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"type":"end"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}), assert.AnError)
 	services.ReportSteersEchoed(1)
 	services.SetTurnState(agent.TurnState{}, 2)
 	assert.Empty(t, sink.SteerEchoReports())
@@ -389,7 +389,7 @@ func TestPersistPreparedMessageCanOmitItsRowWithoutBlockingTheNextRow(t *testing
 	writer := agent.NewOrderedProviderServices(&queue, agent.NewProviderServices(sink))
 	require.NoError(t, agent.PersistPreparedMessage(writer, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
 		agent.MessageContent{Original: []byte(`{"text":"summary"}`)}, agent.SpanInfo{}, func() []byte {
-			err := writer.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`)}, agent.SpanInfo{})
+			err := writer.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"stopReason":"end_turn"}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{})
 			assert.True(t, agent.OutputRetained(err))
 			assert.Empty(t, sink.Messages())
 			return nil
@@ -571,7 +571,7 @@ func TestOrderedTranscriptRetriesUncertaintyBeforeLaterRows(t *testing.T) {
 	raw := &agenttest.Sink{PersistErr: assert.AnError}
 	sink := agent.NewModelProgressResetSink(agent.NewProviderServices(raw))
 	sink.ReportSteersUncertain(2)
-	require.ErrorIs(t, sink.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"end":true}`)}, agent.SpanInfo{}), assert.AnError)
+	require.ErrorIs(t, sink.PersistTurnEnd(agent.MessageContent{Original: []byte(`{"end":true}`), Completion: agent.MessageCompletionComplete}, agent.SpanInfo{}), assert.AnError)
 	assert.Empty(t, raw.SteerEchoReports())
 	assert.Empty(t, raw.Messages())
 	raw.PersistErr = nil

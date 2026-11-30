@@ -243,7 +243,7 @@ func (a *Agent) completeTurn(end codewhaleTurnEnd) {
 	failure, _ := providerkit.RawString(payload.Turn.Error)
 	a.persistHeldErrors(turnID, failure, false)
 
-	if err := a.sink.PersistTurnEnd(a.turnEndContent(env.raw), agent.SpanInfo{}); err != nil {
+	if err := a.sink.PersistTurnEnd(a.turnEndContent(env.raw, completion), agent.SpanInfo{}); err != nil {
 		slog.Error("codewhale persist turn end", "agent_id", a.AgentID(), "error", err)
 		if !agent.OutputRetained(err) {
 			a.markCodewhaleReplyUnproved(turnID)
@@ -608,7 +608,8 @@ func (a *Agent) persistNotification(env codewhaleEnvelope) {
 	if a.IsDiscardingOutput() || len(env.raw) == 0 {
 		return
 	}
-	if _, err := a.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: env.raw}); err != nil {
+	content := agent.MessageContent{Original: env.raw}
+	if _, err := a.sink.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content); err != nil {
 		slog.Error("codewhale persist notification", "agent_id", a.AgentID(), "event", env.Event, "error", err)
 	}
 }

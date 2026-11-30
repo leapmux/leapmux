@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"testing"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/stretchr/testify/assert"
@@ -40,9 +41,9 @@ func reduceNotificationPrefixes(t *testing.T, inputs []json.RawMessage, provider
 	var messages []json.RawMessage
 	var state agent.NotificationReductionState
 	for index, incoming := range inputs {
-		var err error
-		messages, state, err = reduceNotificationThread(messages, state, incoming, provider)
+		reduced, err := reduceNotificationThread(messages, state, incoming, provider)
 		require.NoError(t, err, "prefix %d", index+1)
+		messages, state = reduced.messages, reduced.state
 		assert.Equal(t, consolidateNotificationThread(inputs[:index+1], provider), messages, "prefix %d", index+1)
 		encoded, err := agent.WithNotificationReduction(nil, state, len(messages))
 		require.NoError(t, err)
@@ -105,9 +106,9 @@ func TestNotificationReductionPreservesVisibleSettingsFieldsAtEveryPrefix(t *tes
 	var messages []json.RawMessage
 	var state agent.NotificationReductionState
 	for index, input := range inputs {
-		var err error
-		messages, state, err = reduceNotificationThread(messages, state, input, nil)
+		reduced, err := reduceNotificationThread(messages, state, input, nil)
 		require.NoError(t, err)
+		messages, state = reduced.messages, reduced.state
 		require.Len(t, messages, 1)
 		assert.JSONEq(t, want[index], string(messages[0]), "prefix %d", index+1)
 		batch := consolidateNotificationThread(inputs[:index+1], nil)
@@ -231,9 +232,9 @@ func TestNotificationReductionRejectsCorruptState(t *testing.T) {
 	t.Parallel()
 	messages := []json.RawMessage{raw(t, settingsChanged("A", "B"))}
 	state := agent.NotificationReductionState{CancelledSettings: map[string]string{"model": "A"}}
-	result, _, err := reduceNotificationThread(messages, state, []byte(`{"type":"system"}`), nil)
+	reduced, err := reduceNotificationThread(messages, state, []byte(`{"type":"system"}`), nil)
 	require.ErrorContains(t, err, "both visible and canceled")
-	assert.Nil(t, result)
+	assert.Nil(t, reduced.messages)
 	assert.Equal(t, []json.RawMessage{raw(t, settingsChanged("A", "B"))}, messages)
 	assert.Equal(t, map[string]string{"model": "A"}, state.CancelledSettings)
 }
@@ -246,4 +247,107 @@ func TestClineStatusNoticeSurvivesACompaction(t *testing.T) {
 	require.Len(t, rows, 2)
 	assert.JSONEq(t, string(status), string(rows[0]))
 	assert.JSONEq(t, string(ended), string(rows[1]))
+}
+
+func TestNotificationReductionFailedProviderCompactionDoesNotMarkCompleted(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name      string
+		provider  leapmuxv1.AgentProvider
+		payload   string
+		completed bool
+	}{
+		{"claude failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, `{"type":"system","subtype":"status","compact_result":"failed"}`, false},
+		{"claude boundary", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE, `{"type":"system","subtype":"compact_boundary"}`, true},
+		{"cline failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE, `{"event":"session.notice","payload":{"metadata":{"kind":"auto_compaction","phase":"failed"}}}`, false},
+		{"cline skipped", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE, `{"event":"session.notice","payload":{"metadata":{"kind":"auto_compaction","phase":"skipped"}}}`, false},
+		{"cline completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLINE, `{"event":"session.notice","payload":{"metadata":{"kind":"auto_compaction","phase":"completed"}}}`, true},
+		{"codewhale failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE, `{"event":"item.failed","payload":{"item":{"kind":"context_compaction"}}}`, false},
+		{"codewhale completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEWHALE, `{"event":"item.completed","payload":{"item":{"kind":"context_compaction"}}}`, true},
+		{"copilot failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT, `{"method":"session.event","params":{"event":{"type":"session.compaction_complete","data":{"success":false}}}}`, false},
+		{"copilot succeeded", leapmuxv1.AgentProvider_AGENT_PROVIDER_GITHUB_COPILOT, `{"method":"session.event","params":{"event":{"type":"session.compaction_complete","data":{"success":true}}}}`, true},
+		{"kiro failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_KIRO, `{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"summarization_failed"}}}`, false},
+		{"kiro completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_KIRO, `{"sessionUpdate":"session_info_update","_meta":{"kiro":{"kind":"summarization_completed"}}}`, true},
+		{"grok failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD, `{"method":"_x.ai/session_notification","params":{"update":{"sessionUpdate":"auto_compact_failed"}}}`, false},
+		{"grok cancelled", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD, `{"method":"_x.ai/session_notification","params":{"update":{"sessionUpdate":"auto_compact_cancelled"}}}`, false},
+		{"grok completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_GROK_BUILD, `{"method":"_x.ai/session_notification","params":{"update":{"sessionUpdate":"auto_compact_completed"}}}`, true},
+		{"zcode failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE, `{"type":"session.updated","payload":{"operationId":"c1","status":"failed","trigger":"auto"}}`, false},
+		{"zcode skipped", leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE, `{"type":"session.updated","payload":{"operationId":"c1","status":"skipped","trigger":"auto"}}`, false},
+		{"zcode completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_ZCODE, `{"type":"session.updated","payload":{"operationId":"c1","status":"completed","trigger":"auto"}}`, true},
+		{"opencode failed event", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{"type":"session.compaction.failed"}`, false},
+		{"opencode failed status", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{"type":"compaction","status":"failed"}`, false},
+		{"opencode completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_OPENCODE, `{"type":"session.compaction.ended"}`, true},
+		{"muse failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, `{"method":"item/completed","params":{"item":{"kind":"compaction","status":"completed","outcome":"failed"}}}`, false},
+		{"muse noop", leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, `{"method":"item/completed","params":{"item":{"kind":"compaction","status":"completed","outcome":"noop"}}}`, false},
+		{"muse compacted", leapmuxv1.AgentProvider_AGENT_PROVIDER_MUSE_CODE, `{"method":"item/completed","params":{"item":{"kind":"compaction","status":"completed","outcome":"compacted"}}}`, true},
+		{"commandcode failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE, `{"type":"event","event":{"type":"compaction_outcome","outcome":"failed"}}`, false},
+		{"commandcode too-small", leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE, `{"type":"event","event":{"type":"compaction_outcome","outcome":"too-small"}}`, false},
+		{"commandcode summarized", leapmuxv1.AgentProvider_AGENT_PROVIDER_COMMAND_CODE, `{"type":"event","event":{"type":"compaction_outcome","outcome":"summarized"}}`, true},
+		{"deepseek failed", leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS, `{"type":"compaction/end","data":{"error":"failed"}}`, false},
+		{"deepseek completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_DEEPSEEK_HARNESS, `{"type":"compaction/end","data":{}}`, true},
+		{"pi aborted", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, `{"type":"compaction_end","aborted":true}`, false},
+		{"pi error", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, `{"type":"compaction_end","aborted":false,"errorMessage":"too small"}`, false},
+		{"pi completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_PI, `{"type":"compaction_end","result":{"summary":"done"}}`, true},
+		{"ohmypi aborted", leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI, `{"type":"auto_compaction_end","aborted":true}`, false},
+		{"ohmypi error", leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI, `{"type":"auto_compaction_end","errorMessage":"failed"}`, false},
+		{"ohmypi refused response", leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI, `{"type":"response","command":"compact","success":false,"error":"too small"}`, false},
+		{"ohmypi completed", leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI, `{"type":"auto_compaction_end","result":{"summary":"s"},"aborted":false}`, true},
+		{"ohmypi response ok", leapmuxv1.AgentProvider_AGENT_PROVIDER_OH_MY_PI, `{"type":"response","command":"compact","success":true}`, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			plugin := testRegistry.Plugin(tc.provider)
+			reduced, err := reduceNotificationThread(nil, agent.NotificationReductionState{}, []byte(tc.payload), plugin)
+			require.NoError(t, err)
+			assert.Equal(t, tc.completed, reduced.completedCompaction)
+		})
+	}
+}
+
+func TestNotificationReductionCompletedCompactionFlag(t *testing.T) {
+	t.Parallel()
+
+	t.Run("compaction_ended with no outcome and no error is true", func(t *testing.T) {
+		t.Parallel()
+		reduced, err := reduceNotificationThread(nil, agent.NotificationReductionState{}, []byte(`{"type":"compaction_ended"}`), nil)
+		require.NoError(t, err)
+		require.Len(t, reduced.messages, 1)
+		assert.True(t, reduced.completedCompaction)
+	})
+
+	t.Run("compaction_ended with failed outcome is false and still emitted", func(t *testing.T) {
+		t.Parallel()
+		reduced, err := reduceNotificationThread(nil, agent.NotificationReductionState{}, []byte(`{"type":"compaction_ended","outcome":"`+contracts.CompactionEndOutcomeFailed+`"}`), nil)
+		require.NoError(t, err)
+		require.Len(t, reduced.messages, 1)
+		assert.False(t, reduced.completedCompaction)
+	})
+
+	t.Run("compaction_ended with error field and no outcome is false", func(t *testing.T) {
+		t.Parallel()
+		reduced, err := reduceNotificationThread(nil, agent.NotificationReductionState{}, []byte(`{"type":"compaction_ended","error":"context limit"}`), nil)
+		require.NoError(t, err)
+		require.Len(t, reduced.messages, 1)
+		assert.False(t, reduced.completedCompaction)
+	})
+
+	t.Run("plugin compaction boundary is true", func(t *testing.T) {
+		t.Parallel()
+		reduced, err := reduceNotificationThread(nil, agent.NotificationReductionState{}, []byte(`{"kind":"boundary"}`), reductionTestProvider{})
+		require.NoError(t, err)
+		require.Len(t, reduced.messages, 1)
+		assert.True(t, reduced.completedCompaction)
+	})
+
+	t.Run("completed boundary followed by context_cleared is false", func(t *testing.T) {
+		t.Parallel()
+		reduced, err := reduceNotificationThread(nil, agent.NotificationReductionState{}, []byte(`{"type":"compaction_ended"}`), nil)
+		require.NoError(t, err)
+		require.True(t, reduced.completedCompaction)
+		reduced, err = reduceNotificationThread(reduced.messages, reduced.state, []byte(`{"type":"context_cleared"}`), nil)
+		require.NoError(t, err)
+		require.Len(t, reduced.messages, 1)
+		assert.False(t, reduced.completedCompaction)
+	})
 }

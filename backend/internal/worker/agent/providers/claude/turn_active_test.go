@@ -505,8 +505,8 @@ func TestClaudeTurnActive_TheIdleDropsAStopNoteThatNoResultSpent(t *testing.T) {
 	a.HandleOutput([]byte(`{"type":"system","subtype":"session_state_changed","state":"idle"}`))
 	assert.False(t, a.interruptRequested)
 	a.HandleOutput([]byte(`{"type":"system","subtype":"session_state_changed","state":"running"}`))
-	a.HandleOutput([]byte(`{"type":"result","is_error":true,"terminal_reason":"aborted_streaming"}`))
-	assert.NotEqual(t, agent.MessageCompletionInterrupted, sink.Messages()[1].Completion)
+	a.HandleOutput([]byte(`{"type":"result","subtype":"error_during_execution","is_error":true}`))
+	assert.Equal(t, agent.MessageCompletionError, sink.Messages()[1].Completion)
 }
 
 func TestTurnEndPrecedesTheIdleClear_Claude(t *testing.T) {

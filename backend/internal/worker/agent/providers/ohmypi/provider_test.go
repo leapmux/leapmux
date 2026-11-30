@@ -27,12 +27,12 @@ func TestClassify(t *testing.T) {
 		{
 			name: "an aborted automatic compaction is a boundary",
 			raw:  `{"type":"auto_compaction_end","aborted":true}`,
-			want: agent.CompactionBoundaryNotification(),
+			want: agent.IncompleteCompactionBoundaryNotification(),
 		},
 		{
 			name: "a failed automatic compaction is a boundary",
 			raw:  `{"type":"auto_compaction_end","errorMessage":"The summary failed"}`,
-			want: agent.CompactionBoundaryNotification(),
+			want: agent.IncompleteCompactionBoundaryNotification(),
 		},
 		{
 			name: "a compaction start has no stored classification",
@@ -57,7 +57,7 @@ func TestClassify(t *testing.T) {
 		{
 			name: "a refused compact command is a boundary",
 			raw:  `{"type":"response","id":"leapmux-4","command":"compact","success":false,"error":"Nothing to compact (session too small)"}`,
-			want: agent.CompactionBoundaryNotification(),
+			want: agent.IncompleteCompactionBoundaryNotification(),
 		},
 		{name: "a response to another command is not grouped", raw: `{"type":"response","id":"leapmux-5","command":"prompt","success":true}`},
 		{name: "a notice is not grouped", raw: `{"type":"notice","level":"info","message":"x"}`},

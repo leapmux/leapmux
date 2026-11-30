@@ -19,7 +19,7 @@ installScrollTestEnv()
  */
 function seekVirt(spacerInsetPx = 0): ChatScrollVirtualizer {
   const resolve = (a: ScrollAnchor) => (a.seq !== undefined
-    ? Number(a.seq) * 200
+    ? Number(a.seq) * 200 + a.offsetWithinRow
     : null)
   return withContentAnchors({
     ...virtualizerNoOps(),
@@ -907,4 +907,119 @@ describe('useChatScroll a seek that waits for its row', () => {
     expect(outcome()).toBe(true)
     h.dispose()
   })
+
+  it('lands a row with its offset via jumpToAnchor', () =>
+    inRoot(async () => {
+      const div = makeFakeScrollDiv()
+      div.setScrollHeight(10000)
+      div.setClientHeight(500)
+      div.setScrollTop(0)
+      const [messages] = createSignal(messagesAtSeqs([30, 31, 32]))
+      const virt = seekVirt()
+      const hook = useChatScroll(withStaticAdmission({
+        virtualizer: virt,
+        messages,
+        hasOlderMessages: () => false,
+        hasNewerMessages: () => false,
+      }))
+      hook.attachListRef(div.el)
+      await Promise.resolve()
+
+      expect(await hook.jumpToAnchor({ seq: 31n, offsetWithinRow: 120 })).toBe(true)
+      // seq 31 top is 6200; plus 120 offset, minus 0 alignOffsetPx = 6320.
+      expect(div.getScrollTop()).toBe(6320)
+    }))
+
+  it('lands a row with a custom alignOffsetPx', () =>
+    inRoot(async () => {
+      const div = makeFakeScrollDiv()
+      div.setScrollHeight(10000)
+      div.setClientHeight(500)
+      div.setScrollTop(0)
+      const [messages] = createSignal(messagesAtSeqs([30, 31, 32]))
+      const virt = seekVirt()
+      const hook = useChatScroll(withStaticAdmission({
+        virtualizer: virt,
+        messages,
+        hasOlderMessages: () => false,
+        hasNewerMessages: () => false,
+      }))
+      hook.attachListRef(div.el)
+      await Promise.resolve()
+
+      expect(await hook.jumpToSeq(31n, 40)).toBe(true)
+      // seq 31 top is 6200; minus 40 alignOffsetPx = 6160.
+      expect(div.getScrollTop()).toBe(6160)
+    }))
+
+  it('fetches the page of an anchor outside the window via jumpToAnchor, then lands with its offset', () =>
+    inRoot(async () => {
+      const div = makeFakeScrollDiv()
+      div.setScrollHeight(10000)
+      div.setClientHeight(500)
+      div.setScrollTop(0)
+      const [messages, setMessages] = createSignal(messagesAtSeqs([1, 2, 3]))
+      const onJumpToSeq = vi.fn(async () => {
+        setMessages(messagesAtSeqs([30, 31, 32]))
+        return true
+      })
+      const virt = seekVirt()
+      const hook = useChatScroll(withStaticAdmission({
+        virtualizer: virt,
+        messages,
+        hasOlderMessages: () => false,
+        hasNewerMessages: () => true,
+        onJumpToSeq,
+      }))
+      hook.attachListRef(div.el)
+      await Promise.resolve()
+
+      expect(await hook.jumpToAnchor({ seq: 31n, offsetWithinRow: 120 })).toBe(true)
+      expect(onJumpToSeq).toHaveBeenCalledWith(31n, expect.any(AbortSignal))
+      expect(div.getScrollTop()).toBe(6320)
+    }))
+
+  it('saves the anchor with its offset for a hidden pane and saves the same anchor for jumpToSeq with a custom align offset', () =>
+    inRoot(async () => {
+      const div = makeFakeScrollDiv()
+      div.setScrollHeight(10000)
+      div.setClientHeight(0) // hidden
+      const [messages, setMessages] = createSignal(messagesAtSeqs([1, 2, 3]))
+      const onSaveViewportScroll = vi.fn()
+      const onJumpToSeq = vi.fn(async () => {
+        setMessages(messagesAtSeqs([30, 31, 32]))
+        return true
+      })
+      const virt = seekVirt()
+      const hook = useChatScroll(withStaticAdmission({
+        virtualizer: virt,
+        messages,
+        hasOlderMessages: () => false,
+        hasNewerMessages: () => true,
+        onJumpToSeq,
+        onSaveViewportScroll,
+      }))
+      hook.attachListRef(div.el)
+      await Promise.resolve()
+
+      expect(await hook.jumpToAnchor({ seq: 31n, offsetWithinRow: 120 })).toBe(false)
+      expect(onSaveViewportScroll).toHaveBeenLastCalledWith({
+        anchor: { id: 'm31', offsetWithinRow: 120, seq: 31n },
+        atBottom: false,
+        hasMoreNewer: true,
+      })
+
+      setMessages(messagesAtSeqs([1, 2, 3]))
+      expect(await hook.jumpToSeq(31n, 40)).toBe(false)
+      const savedCustom = onSaveViewportScroll.mock.calls.at(-1)?.[0]
+      setMessages(messagesAtSeqs([1, 2, 3]))
+      expect(await hook.jumpToSeq(31n)).toBe(false)
+      const savedDefault = onSaveViewportScroll.mock.calls.at(-1)?.[0]
+      expect(savedCustom).toEqual(savedDefault)
+      expect(savedCustom).toEqual({
+        anchor: { id: 'm31', offsetWithinRow: 0, seq: 31n },
+        atBottom: false,
+        hasMoreNewer: true,
+      })
+    }))
 })

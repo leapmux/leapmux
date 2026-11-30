@@ -12,7 +12,7 @@ import { largestIndexWhere } from '~/lib/binarySearch'
 import { deferred, flush } from '~/test-support/async'
 import { installControllableResizeObserver, triggerResizeObserversSync } from '~/test-support/resizeObserverStub'
 import { nextLayoutShift } from './chatLayoutShift'
-import { anchorAtOffset, nearestServerRowIndexBySeq, resolveAnchorScrollTop, resolveNearestAnchorScrollTop } from './chatScrollAnchor'
+import { anchorAtOffset, firstServerRowIndexAtOrAfterSeq, nearestServerRowIndexBySeq, resolveAnchorScrollTop, resolveNearestAnchorScrollTop } from './chatScrollAnchor'
 import { maxScrollTopOf, readLogicalScrollTop } from './chatScrollGeometry'
 import { SCROLL_REST_QUIET_MS } from './chatScrollRest'
 import { applyRebaseWrite, placementScrollTop } from './createLayoutShift'
@@ -228,6 +228,13 @@ function staticLoadedRows(virt: ChatScrollVirtualizer, messages: Accessor<readon
       return top === null
         ? undefined
         : virt.anchorAt(top)?.id
+    }),
+    firstAtOrAfterId: seq => untrack(() => {
+      const msgs = messages()
+      const index = firstServerRowIndexAtOrAfterSeq(msgs, seq)
+      return index >= 0
+        ? msgs[index]?.id
+        : undefined
     }),
     first: () => untrack(() => messages()[0] ?? virt.anchorAtContent(0) ?? undefined),
   }

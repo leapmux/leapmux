@@ -17,7 +17,7 @@ import (
 
 func testAgent(t *testing.T) (*Agent, *agenttest.Sink) {
 	t.Helper()
-	sink := &agenttest.Sink{}
+	sink := &agenttest.Sink{Plugin: Registration().Plugin}
 	a := newAgentState(agent.NewProviderServices(sink), antigravityRPC{}, t.TempDir(), nil)
 	t.Cleanup(a.streamCancel)
 	a.catalog = buildAntigravityCatalog(antigravityCatalogReply{ClientModelConfigs: []antigravityModelConfig{{

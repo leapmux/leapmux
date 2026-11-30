@@ -115,7 +115,7 @@ const MarkdownLocalLinkContext = createStableContext<MarkdownLocalLinkContextVal
 /**
  * Provide local-link and local-image resolution context to descendant
  * `MarkdownText` components. Pass `value={undefined}` to opt a nested subtree
- * (such as a non-interactive hover tooltip or dot preview card) out of an
+ * (such as a non-interactive hover tooltip or landmark preview) out of an
  * ancestor provider.
  */
 export const MarkdownLocalLinkProvider: ContextProviderComponent<MarkdownLocalLinkContextValue | undefined>

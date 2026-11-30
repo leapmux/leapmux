@@ -155,6 +155,12 @@ Most setting changes apply live; when a change requires a different CLI launch f
 **Bypass permissions** stays enabled until you turn it off. Use it only in directories and tasks you trust.
 {{< /callout >}}
 
+## Navigating a long transcript
+
+Each agent tab indexes prompts, finished turns, errors, subagent reports, and compactions across the entire session history on the Worker. Use the **two-lane scroll rail** and its clickable **landmark lens** (with wheel-stepping and fine steps), the searchable **Outline** panel or mobile sheet (`⌥⌘O` / `Ctrl+Alt+O`), keyboard step commands with the floating **Back** chip, and **New since** read-position catch-up markers to move through long conversations without losing your place.
+
+See **[Transcript Navigation](/docs/using/transcript-navigation/)** for the full walkthrough, gesture guide, and keyboard bindings.
+
 ## Driving agents from the CLI
 
 Every workflow in this chapter — opening agents, sending messages with `--wait` or `--output-schema`, inspecting and reordering the input queue, answering approval prompts, and switching models — has a scriptable CLI counterpart in `leapmux agent`. See [CLI Guide](/docs/using/cli-guide/) for authentication, targets, and automation patterns, and [Control Command Reference — Agents](/docs/reference/commands/agents/) for every command and flag.

@@ -21,10 +21,6 @@ type SpanInfo struct {
 	SpanType        string
 	SpanColor       int32
 	Closing         bool
-	// MarkType rides the persist path into messages.mark_type, tagging the row
-	// as a scroll-rail jump target. Zero value (MARK_TYPE_UNSPECIFIED) leaves the
-	// row unmarked, so existing SpanInfo{...} literals need no change.
-	MarkType leapmuxv1.MarkType
 	// NoSpan marks a row that carries a SpanID but deliberately owns no span --
 	// a subagent spawn. Its SpanColor of 0 is the ANSWER, not a gap to fill, so
 	// the persist path must not substitute the connector's color for it. Without
@@ -143,6 +139,12 @@ type MessageContent struct {
 	Supplemental []byte
 	Metadata     []byte
 	Completion   MessageCompletion
+	// LandmarkKind is the stored landmark kind of the row. UNSPECIFIED stores
+	// none. The service sets it itself for a turn end that passes
+	// PersistTurnEnd or PersistTurnEndUnpublished, and derives every
+	// notification landmark kind from the payload and Provider.Classify. On
+	// PersistNotification only UNSPECIFIED is valid.
+	LandmarkKind leapmuxv1.LandmarkKind
 	// Publication retains the original live owner, including an unknown native session.
 	Publication TranscriptPublication
 	// WriteReceipt records the storage result of this captured write.
@@ -267,6 +269,12 @@ type TranscriptServices interface {
 	// TestTurnEndPrecedesTheClear_<Provider>, because each one reaches its turn
 	// end through a different handler.
 	PersistTurnEnd(content MessageContent, span SpanInfo) error
+	// PersistTurnEndUnpublished stores a turn-end divider row with
+	// LANDMARK_KIND_TURN_END and empty-completion validation, without emitting
+	// live turn-end activity effects (AgentEvent_TurnEnd, git-status broadcast,
+	// or permission-check pruning). Providers call this when a turn ends while
+	// another turn still owns live activity, or when storing a historical divider.
+	PersistTurnEndUnpublished(content MessageContent, span SpanInfo) error
 }
 
 // PreparedTranscriptWriter owns preparation before the global output queue
@@ -696,9 +704,8 @@ type ChildServices interface {
 	// PersistChildPrompt cannot help: that one opens the transcript and is a
 	// no-op once the subagent spoke.
 	//
-	// Carries MARK_TYPE_USER_MESSAGE, which the opening prompt does not: this
-	// message lands in the MIDDLE of a transcript, and a mid-transcript user
-	// message is exactly what the scroll rail exists to find.
+	// Carries LANDMARK_KIND_USER_MESSAGE, as PersistChildPrompt does, so both
+	// the opening prompt and each later message start an episode on the rail.
 	//
 	// A no-op for a blank text or an empty child id. The envelope shape stays
 	// here, with the other transcript primitives, so no provider encodes it.

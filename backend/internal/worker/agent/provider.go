@@ -23,8 +23,10 @@ const (
 )
 
 type NotificationClassification struct {
-	kind NotificationKind
-	key  string
+	kind                NotificationKind
+	key                 string
+	completedCompaction bool
+	agentError          bool
 }
 
 func (c NotificationClassification) Consolidatable() bool {
@@ -37,6 +39,20 @@ func (c NotificationClassification) Kind() NotificationKind { return c.kind }
 // Key returns the provider key. Only provider-scoped notifications have a key.
 func (c NotificationClassification) Key() string { return c.key }
 
+// CompletedCompaction reports whether a compaction boundary succeeded and
+// deserves LANDMARK_KIND_COMPACTION.
+func (c NotificationClassification) CompletedCompaction() bool { return c.completedCompaction }
+
+// AgentError reports whether the native notification frame represents an agent
+// error that deserves LANDMARK_KIND_AGENT_ERROR.
+func (c NotificationClassification) AgentError() bool { return c.agentError }
+
+// AgentErrorNotification marks a non-consolidatable native error notification
+// frame so the notification reducer stamps LANDMARK_KIND_AGENT_ERROR on its row.
+func AgentErrorNotification() NotificationClassification {
+	return NotificationClassification{agentError: true}
+}
+
 // StatusNotification selects the transient status slot.
 func StatusNotification() NotificationClassification {
 	return NotificationClassification{kind: NotificationKindStatus}
@@ -47,8 +63,16 @@ func APIRetryNotification() NotificationClassification {
 	return NotificationClassification{kind: NotificationKindAPIRetry}
 }
 
-// CompactionBoundaryNotification ends the transient status and retains the boundary.
+// CompactionBoundaryNotification ends the transient status and retains a
+// completed compaction boundary.
 func CompactionBoundaryNotification() NotificationClassification {
+	return NotificationClassification{kind: NotificationKindCompactionBoundary, completedCompaction: true}
+}
+
+// IncompleteCompactionBoundaryNotification ends the transient status and
+// retains a failed, aborted, or skipped compaction boundary without marking
+// the row as a completed compaction landmark.
+func IncompleteCompactionBoundaryNotification() NotificationClassification {
 	return NotificationClassification{kind: NotificationKindCompactionBoundary}
 }
 

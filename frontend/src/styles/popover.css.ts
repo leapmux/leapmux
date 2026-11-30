@@ -118,6 +118,7 @@ export const popoverColumnClamp = style([
     maxWidth: VIEWPORT_MAX_WIDTH,
     maxHeight: VIEWPORT_MAX_HEIGHT,
     overflowY: 'auto',
+    borderRadius: 'var(--radius-large)',
   },
 ])
 
@@ -234,6 +235,7 @@ export const floatingCardSurface = style([
   'card',
   popoverCardPadding,
   {
+    borderRadius: 'var(--radius-large)',
     boxShadow: 'var(--shadow-medium)',
     lineHeight: 1.4,
   },

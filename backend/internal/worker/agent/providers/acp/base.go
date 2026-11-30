@@ -317,7 +317,10 @@ func (b *Base) finishFailedRootSnapshot(turn acpTurnSnapshot, err error, ending 
 			}
 		}
 		if len(ending.EndFrame) > 0 {
-			b.persistPromptResponseTo(writer, agentapi.MessageContent{Original: ending.EndFrame}, count, turn.sessionID, false)
+			b.persistPromptResponseTo(writer, agentapi.MessageContent{
+				Original:   ending.EndFrame,
+				Completion: agentapi.MessageCompletionError,
+			}, count, turn.sessionID, false)
 		}
 	})
 }
@@ -1686,6 +1689,13 @@ func (b *Base) extractACPChunkText(content json.RawMessage, kind string) string 
 }
 
 func (b *Base) persistPromptResponseTo(writer agentapi.TranscriptServices, content agentapi.MessageContent, numToolUses int, sessionID string, resetSpans bool) {
+	if content.Completion == "" {
+		if resetSpans {
+			content.Completion = agentapi.MessageCompletionInterrupted
+		} else {
+			content.Completion = b.turnEndCompletion(content.Original)
+		}
+	}
 	if err := writer.PersistTurnEnd(agentapi.WithToolUseCount(content, numToolUses), agentapi.SpanInfo{}); err != nil && !agentapi.OutputRetained(err) {
 		slog.Error("persist ACP prompt result", "agent_id", b.AgentID(), "error", err)
 	}

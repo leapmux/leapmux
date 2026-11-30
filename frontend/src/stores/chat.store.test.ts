@@ -1,22 +1,22 @@
 import type { MessageContextResolver } from '~/components/chat/messageContextResolver'
-import type { AgentChatMessage, ListMessageMarksResponse } from '~/generated/proto/leapmux/v1/agent_pb'
+import type { AgentChatMessage, ListLandmarksResponse } from '~/generated/proto/leapmux/v1/agent_pb'
 import { create } from '@bufbuild/protobuf'
 import { createEffect, createMemo, createRoot, getOwner, runWithOwner } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createClassifiedEntryCache } from '~/components/chat/chatEntryCache'
 import { MESSAGE_PAGE_LIMIT } from '~/generated/contracts/chat-history'
-import { AgentChatMessageSchema, AgentProvider, ContentCompression, MarkType, MessageCompletion, MessageMarkSchema, MessagePageAnchor, MessageSource, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
+import { AgentChatMessageSchema, AgentProvider, ContentCompression, LandmarkKind, LandmarkSchema, ListLandmarksResponseSchema, MessageCompletion, MessagePageAnchor, MessageSource, TodoItemSchema, TodoStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import { parseMessageContent } from '~/lib/messageParser'
 import { createChatStore, MAX_LOADED_CHAT_MESSAGES, MAX_LOADED_CHAT_MESSAGES_CEILING } from '~/stores/chat.store'
 import { testMessageContext } from '~/test-support/messageContext'
 
 // Mock workerRpc for loadInitialMessages / loadOlderMessages / loadNewerPage / catchUpToTail
 const mockListAgentMessages = vi.fn()
-const mockListMessageMarks = vi.fn()
+const mockListLandmarks = vi.fn()
 vi.mock('~/api/workerRpc', () => ({
   workerAgent: {
     listAgentMessages: (...args: unknown[]) => mockListAgentMessages(...args),
-    listMessageMarks: (...args: unknown[]) => mockListMessageMarks(...args),
+    listLandmarks: (...args: unknown[]) => mockListLandmarks(...args),
   },
 }))
 
@@ -29,14 +29,15 @@ function makeMessage(id: string, seq: bigint) {
   })
 }
 
-/** A message carrying a scroll-rail mark_type, to exercise the marks hooks. */
-function makeMarkedMessage(id: string, seq: bigint, markType: MarkType) {
+/** A message carrying a landmarkKind, to exercise the landmarks hooks. */
+function makeLandmarkMessage(id: string, seq: bigint, landmarkKind: LandmarkKind, completion = MessageCompletion.UNSPECIFIED) {
   return create(AgentChatMessageSchema, {
     id,
     source: MessageSource.USER,
     content: new TextEncoder().encode(`{"content":"test"}`),
     seq,
-    markType,
+    landmarkKind,
+    completion,
   })
 }
 
@@ -206,7 +207,7 @@ function claudeToolResult(id: string, seq: bigint, spanId: string, content: stri
   })
 }
 
-function markedMessage(id: string, seq: bigint, markType = MarkType.USER_MESSAGE): AgentChatMessage {
+function landmarkMessage(id: string, seq: bigint, landmarkKind = LandmarkKind.USER_MESSAGE): AgentChatMessage {
   return create(AgentChatMessageSchema, {
     id,
     source: MessageSource.USER,
@@ -214,12 +215,12 @@ function markedMessage(id: string, seq: bigint, markType = MarkType.USER_MESSAGE
     contentCompression: ContentCompression.NONE,
     seq,
     agentProvider: AgentProvider.CLAUDE_CODE,
-    markType,
+    landmarkKind,
   })
 }
 
-function messageMark(seq: bigint, type: MarkType) {
-  return create(MessageMarkSchema, { seq, type })
+function transcriptLandmark(seq: bigint, kind: LandmarkKind) {
+  return create(LandmarkSchema, { seq, kind })
 }
 
 function deferred<T>() {
@@ -334,237 +335,225 @@ describe('chatstore span content versions', () => {
   })
 })
 
-describe('chatstore loadmessagemarks', () => {
+describe('chatstore loadlandmarks', () => {
   beforeEach(() => {
-    mockListMessageMarks.mockReset()
+    mockListLandmarks.mockReset()
   })
 
-  it('does not request marks before the worker id is available', async () => {
+  it('does not request landmarks before the worker id is available', async () => {
     const store = createChatStore()
 
-    await store.loadMessageMarks('', 'agent-1')
+    await store.loadLandmarks('', 'agent-1')
 
-    expect(mockListMessageMarks).not.toHaveBeenCalled()
-    expect(store.getRailData('agent-1').loaded).toBe(false)
+    expect(mockListLandmarks).not.toHaveBeenCalled()
+    expect(store.getTimelineData('agent-1').loaded).toBe(false)
   })
 
   it('ignores an older overlapping response that resolves after a newer seed', async () => {
     const store = createChatStore()
-    const older = deferred<ListMessageMarksResponse>()
-    const newer = deferred<ListMessageMarksResponse>()
-    mockListMessageMarks
+    const older = deferred<ListLandmarksResponse>()
+    const newer = deferred<ListLandmarksResponse>()
+    mockListLandmarks
       .mockReturnValueOnce(older.promise)
       .mockReturnValueOnce(newer.promise)
 
-    const firstLoad = store.loadMessageMarks('worker-1', 'agent-1')
-    const secondLoad = store.loadMessageMarks('worker-1', 'agent-1')
+    const firstLoad = store.loadLandmarks('worker-1', 'agent-1')
+    const secondLoad = store.loadLandmarks('worker-1', 'agent-1')
 
-    newer.resolve({
-      $typeName: 'leapmux.v1.ListMessageMarksResponse',
-      marks: [
-        messageMark(9n, MarkType.USER_MESSAGE),
+    newer.resolve(create(ListLandmarksResponseSchema, {
+      landmarks: [
+        transcriptLandmark(9n, LandmarkKind.USER_MESSAGE),
       ],
       minSeq: 1n,
       maxSeq: 9n,
-    })
+    }))
     await secondLoad
 
-    older.resolve({
-      $typeName: 'leapmux.v1.ListMessageMarksResponse',
-      marks: [
-        messageMark(2n, MarkType.USER_MESSAGE),
+    older.resolve(create(ListLandmarksResponseSchema, {
+      landmarks: [
+        transcriptLandmark(2n, LandmarkKind.USER_MESSAGE),
       ],
       minSeq: 1n,
       maxSeq: 2n,
-    })
+    }))
     await firstLoad
 
-    expect(store.getRailData('agent-1').marks.map(m => m.seq)).toEqual([9n])
+    expect(store.getTimelineData('agent-1').landmarks.map(m => m.seq)).toEqual([9n])
   })
 
   it('fences a pre-close seed still in flight across a close/reopen of the same agent', async () => {
     const store = createChatStore()
-    const stale = deferred<ListMessageMarksResponse>()
-    const fresh = deferred<ListMessageMarksResponse>()
-    mockListMessageMarks
+    const stale = deferred<ListLandmarksResponse>()
+    const fresh = deferred<ListLandmarksResponse>()
+    mockListLandmarks
       .mockReturnValueOnce(stale.promise)
       .mockReturnValueOnce(fresh.promise)
 
     // Open the agent: its seed RPC goes in flight, then the tab closes (forgetAgent) before it
     // lands. A per-agent epoch counter would restart at 0 here; the reopen below would mint the
     // SAME epoch this stale seed holds, so its late resolve would slip past the cancel guard.
-    const firstLoad = store.loadMessageMarks('worker-1', 'agent-1')
+    const firstLoad = store.loadLandmarks('worker-1', 'agent-1')
     store.forgetAgent('agent-1')
 
     // Reopen the same agent and seed it freshly.
-    const secondLoad = store.loadMessageMarks('worker-1', 'agent-1')
-    fresh.resolve({
-      $typeName: 'leapmux.v1.ListMessageMarksResponse',
-      marks: [
-        messageMark(9n, MarkType.USER_MESSAGE),
+    const secondLoad = store.loadLandmarks('worker-1', 'agent-1')
+    fresh.resolve(create(ListLandmarksResponseSchema, {
+      landmarks: [
+        transcriptLandmark(9n, LandmarkKind.USER_MESSAGE),
       ],
       minSeq: 9n,
       maxSeq: 9n,
-    })
+    }))
     await secondLoad
-    expect(store.getRailData('agent-1').marks.map(m => m.seq)).toEqual([9n])
+    expect(store.getTimelineData('agent-1').landmarks.map(m => m.seq)).toEqual([9n])
 
-    // The pre-close seed resolves LATE with stale marks: the monotonic epoch must fence it so it
+    // The pre-close seed resolves LATE with stale landmarks: the monotonic epoch must fence it so it
     // can't clobber the reopened window.
-    stale.resolve({
-      $typeName: 'leapmux.v1.ListMessageMarksResponse',
-      marks: [
-        messageMark(2n, MarkType.USER_MESSAGE),
-        messageMark(3n, MarkType.USER_MESSAGE),
+    stale.resolve(create(ListLandmarksResponseSchema, {
+      landmarks: [
+        transcriptLandmark(2n, LandmarkKind.USER_MESSAGE),
+        transcriptLandmark(3n, LandmarkKind.USER_MESSAGE),
       ],
       minSeq: 2n,
       maxSeq: 3n,
-    })
+    }))
     await firstLoad
 
-    const rail = store.getRailData('agent-1')
-    expect(rail.marks.map(m => m.seq)).toEqual([9n])
-    expect(rail.maxSeq).toBe(9n)
+    const timeline = store.getTimelineData('agent-1')
+    expect(timeline.landmarks.map(m => m.seq)).toEqual([9n])
+    expect(timeline.maxSeq).toBe(9n)
   })
 
-  it('does not let an in-flight seed resurrect a mark that a reap dropped', async () => {
+  it('does not let an in-flight seed resurrect a landmark that a reap dropped', async () => {
     const store = createChatStore()
-    store.addMessage('agent-1', markedMessage('m1', 1n))
-    store.addMessage('agent-1', markedMessage('m2', 2n))
+    store.addMessage('agent-1', landmarkMessage('m1', 1n))
+    store.addMessage('agent-1', landmarkMessage('m2', 2n))
     store.liveTail.bump('agent-1', 2n)
-    expect(store.getRailData('agent-1').marks.map(m => m.seq)).toEqual([1n, 2n])
+    expect(store.getTimelineData('agent-1').landmarks.map(m => m.seq)).toEqual([1n, 2n])
 
-    const stale = deferred<ListMessageMarksResponse>()
-    mockListMessageMarks
+    const stale = deferred<ListLandmarksResponse>()
+    mockListLandmarks
       .mockReturnValueOnce(stale.promise)
-      .mockResolvedValueOnce({
-        $typeName: 'leapmux.v1.ListMessageMarksResponse',
-        marks: [
-          messageMark(1n, MarkType.USER_MESSAGE),
+      .mockResolvedValueOnce(create(ListLandmarksResponseSchema, {
+        landmarks: [
+          transcriptLandmark(1n, LandmarkKind.USER_MESSAGE),
         ],
         minSeq: 1n,
         maxSeq: 1n,
-      })
-    const load = store.loadMessageMarks('worker-1', 'agent-1')
+      }))
+    const load = store.loadLandmarks('worker-1', 'agent-1')
 
-    // The same catchUpComplete frame reseeds the marks AND reconciles the tail, so
+    // The same catchUpComplete frame reseeds the landmarks AND reconciles the tail, so
     // the reap lands while the seed is in flight. The worker reports 1 as the
     // authoritative tail: the server deleted m2 while this client was disconnected.
-    // reapPhantomRows drops the row and calls messageMarks.remove for its seq.
+    // reapPhantomRows drops the row and calls landmarks.remove for its seq.
     store.reconcileAuthoritativeTail('agent-1', 1n)
     expect(store.getMessages('agent-1').map(m => m.id)).toEqual(['m1'])
-    expect(store.getRailData('agent-1').marks.map(m => m.seq)).toEqual([1n])
+    expect(store.getTimelineData('agent-1').landmarks.map(m => m.seq)).toEqual([1n])
 
     // The seed left before the reap, so its response still carries seq 2. The
     // revision that remove() bumped makes the seeder discard this answer and ask
-    // again, instead of re-adding a dot for a row the server no longer holds.
-    stale.resolve({
-      $typeName: 'leapmux.v1.ListMessageMarksResponse',
-      marks: [
-        messageMark(1n, MarkType.USER_MESSAGE),
-        messageMark(2n, MarkType.USER_MESSAGE),
+    // again, instead of re-adding a landmark for a row the server no longer holds.
+    stale.resolve(create(ListLandmarksResponseSchema, {
+      landmarks: [
+        transcriptLandmark(1n, LandmarkKind.USER_MESSAGE),
+        transcriptLandmark(2n, LandmarkKind.USER_MESSAGE),
       ],
       minSeq: 1n,
       maxSeq: 2n,
-    })
+    }))
     await load
 
-    const rail = store.getRailData('agent-1')
-    expect(mockListMessageMarks).toHaveBeenCalledTimes(2)
-    expect(rail.marks.map(m => m.seq)).toEqual([1n])
-    expect(rail.loaded).toBe(true)
+    const timeline = store.getTimelineData('agent-1')
+    expect(mockListLandmarks).toHaveBeenCalledTimes(2)
+    expect(timeline.landmarks.map(m => m.seq)).toEqual([1n])
+    expect(timeline.loaded).toBe(true)
   })
 
-  it('retries a stale seed so a live mark during startup still reveals the rail', async () => {
+  it('retries a stale seed so a live landmark during startup still reveals the rail', async () => {
     const store = createChatStore()
-    const stale = deferred<ListMessageMarksResponse>()
-    mockListMessageMarks
+    const stale = deferred<ListLandmarksResponse>()
+    mockListLandmarks
       .mockReturnValueOnce(stale.promise)
-      .mockResolvedValueOnce({
-        $typeName: 'leapmux.v1.ListMessageMarksResponse',
-        marks: [
-          messageMark(2n, MarkType.USER_MESSAGE),
+      .mockResolvedValueOnce(create(ListLandmarksResponseSchema, {
+        landmarks: [
+          transcriptLandmark(2n, LandmarkKind.USER_MESSAGE),
         ],
         minSeq: 2n,
         maxSeq: 2n,
-      })
+      }))
 
-    const load = store.loadMessageMarks('worker-1', 'agent-1')
-    store.addMessage('agent-1', markedMessage('m2', 2n))
-    stale.resolve({
-      $typeName: 'leapmux.v1.ListMessageMarksResponse',
-      marks: [],
+    const load = store.loadLandmarks('worker-1', 'agent-1')
+    store.addMessage('agent-1', landmarkMessage('m2', 2n))
+    stale.resolve(create(ListLandmarksResponseSchema, {
+      landmarks: [],
       minSeq: 0n,
       maxSeq: 0n,
-    })
+    }))
     await load
 
-    const rail = store.getRailData('agent-1')
-    expect(mockListMessageMarks).toHaveBeenCalledTimes(2)
-    expect(rail.loaded).toBe(true)
-    expect(rail.marks.map(m => m.seq)).toEqual([2n])
+    const timeline = store.getTimelineData('agent-1')
+    expect(mockListLandmarks).toHaveBeenCalledTimes(2)
+    expect(timeline.loaded).toBe(true)
+    expect(timeline.landmarks.map(m => m.seq)).toEqual([2n])
   })
 
-  it('schedules another marks seed when every immediate response races live mark changes', async () => {
+  it('schedules another landmarks seed when every immediate response races live landmark changes', async () => {
     vi.useFakeTimers()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       const store = createChatStore()
-      const first = deferred<ListMessageMarksResponse>()
-      const second = deferred<ListMessageMarksResponse>()
-      const third = deferred<ListMessageMarksResponse>()
-      mockListMessageMarks
+      const first = deferred<ListLandmarksResponse>()
+      const second = deferred<ListLandmarksResponse>()
+      const third = deferred<ListLandmarksResponse>()
+      mockListLandmarks
         .mockReturnValueOnce(first.promise)
         .mockReturnValueOnce(second.promise)
         .mockReturnValueOnce(third.promise)
-        .mockResolvedValueOnce({
-          $typeName: 'leapmux.v1.ListMessageMarksResponse',
-          marks: [
-            messageMark(1n, MarkType.USER_MESSAGE),
-            messageMark(2n, MarkType.USER_MESSAGE),
-            messageMark(3n, MarkType.USER_MESSAGE),
-            messageMark(99n, MarkType.USER_MESSAGE),
+        .mockResolvedValueOnce(create(ListLandmarksResponseSchema, {
+          landmarks: [
+            transcriptLandmark(1n, LandmarkKind.USER_MESSAGE),
+            transcriptLandmark(2n, LandmarkKind.USER_MESSAGE),
+            transcriptLandmark(3n, LandmarkKind.USER_MESSAGE),
+            transcriptLandmark(99n, LandmarkKind.USER_MESSAGE),
           ],
           minSeq: 1n,
           maxSeq: 99n,
-        })
+        }))
 
-      const load = store.loadMessageMarks('worker-1', 'agent-1')
+      const load = store.loadLandmarks('worker-1', 'agent-1')
 
-      store.addMessage('agent-1', markedMessage('m1', 1n))
-      first.resolve({
-        $typeName: 'leapmux.v1.ListMessageMarksResponse',
-        marks: [],
+      store.addMessage('agent-1', landmarkMessage('m1', 1n))
+      first.resolve(create(ListLandmarksResponseSchema, {
+        landmarks: [],
         minSeq: 0n,
         maxSeq: 0n,
-      })
+      }))
       await Promise.resolve()
 
-      store.addMessage('agent-1', markedMessage('m2', 2n))
-      second.resolve({
-        $typeName: 'leapmux.v1.ListMessageMarksResponse',
-        marks: [
-          messageMark(1n, MarkType.USER_MESSAGE),
+      store.addMessage('agent-1', landmarkMessage('m2', 2n))
+      second.resolve(create(ListLandmarksResponseSchema, {
+        landmarks: [
+          transcriptLandmark(1n, LandmarkKind.USER_MESSAGE),
         ],
         minSeq: 1n,
         maxSeq: 1n,
-      })
+      }))
       await Promise.resolve()
 
-      store.addMessage('agent-1', markedMessage('m3', 3n))
-      third.resolve({
-        $typeName: 'leapmux.v1.ListMessageMarksResponse',
-        marks: [
-          messageMark(2n, MarkType.USER_MESSAGE),
+      store.addMessage('agent-1', landmarkMessage('m3', 3n))
+      third.resolve(create(ListLandmarksResponseSchema, {
+        landmarks: [
+          transcriptLandmark(2n, LandmarkKind.USER_MESSAGE),
         ],
         minSeq: 2n,
         maxSeq: 2n,
-      })
+      }))
       await load
 
-      expect(mockListMessageMarks).toHaveBeenCalledTimes(3)
-      expect(store.getRailData('agent-1').loaded).toBe(false)
-      expect(warn).toHaveBeenCalledWith('message marks seed retry scheduled', {
+      expect(mockListLandmarks).toHaveBeenCalledTimes(3)
+      expect(store.getTimelineData('agent-1').loaded).toBe(false)
+      expect(warn).toHaveBeenCalledWith('landmarks seed retry scheduled', {
         agentId: 'agent-1',
         reason: 'live updates kept racing the seed',
         rescheduleDepth: 0,
@@ -573,10 +562,10 @@ describe('chatstore loadmessagemarks', () => {
       await vi.runOnlyPendingTimersAsync()
       await Promise.resolve()
 
-      expect(mockListMessageMarks).toHaveBeenCalledTimes(4)
-      const rail = store.getRailData('agent-1')
-      expect(rail.loaded).toBe(true)
-      expect(rail.marks.map(m => m.seq)).toEqual([1n, 2n, 3n, 99n])
+      expect(mockListLandmarks).toHaveBeenCalledTimes(4)
+      const timeline = store.getTimelineData('agent-1')
+      expect(timeline.loaded).toBe(true)
+      expect(timeline.landmarks.map(m => m.seq)).toEqual([1n, 2n, 3n, 99n])
     }
     finally {
       warn.mockRestore()
@@ -589,30 +578,28 @@ describe('chatstore loadmessagemarks', () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       const store = createChatStore()
-      // First seed: marks present but the worker's seq-range subquery errored (-1/-1). The
+      // First seed: landmarks present but the worker's seq-range subquery failed (-1/-1). The
       // rail must stay hidden (loaded=false) yet schedule a retry -- the live add/remove path
       // can never reveal a never-seeded rail, so without the retry it hides for the session.
-      mockListMessageMarks
-        .mockResolvedValueOnce({
-          $typeName: 'leapmux.v1.ListMessageMarksResponse',
-          marks: [
-            messageMark(3n, MarkType.USER_MESSAGE),
+      mockListLandmarks
+        .mockResolvedValueOnce(create(ListLandmarksResponseSchema, {
+          landmarks: [
+            transcriptLandmark(3n, LandmarkKind.USER_MESSAGE),
           ],
           minSeq: undefined, // indeterminate: the worker left the range unset (a DB error)
           maxSeq: undefined,
-        })
-        .mockResolvedValueOnce({
-          $typeName: 'leapmux.v1.ListMessageMarksResponse',
-          marks: [
-            messageMark(3n, MarkType.USER_MESSAGE),
+        }))
+        .mockResolvedValueOnce(create(ListLandmarksResponseSchema, {
+          landmarks: [
+            transcriptLandmark(3n, LandmarkKind.USER_MESSAGE),
           ],
           minSeq: 1n,
           maxSeq: 8n,
-        })
+        }))
 
-      await store.loadMessageMarks('worker-1', 'agent-1')
-      expect(store.getRailData('agent-1').loaded).toBe(false)
-      expect(warn).toHaveBeenCalledWith('message marks seed retry scheduled', {
+      await store.loadLandmarks('worker-1', 'agent-1')
+      expect(store.getTimelineData('agent-1').loaded).toBe(false)
+      expect(warn).toHaveBeenCalledWith('landmarks seed retry scheduled', {
         agentId: 'agent-1',
         reason: 'first seed range indeterminate',
         rescheduleDepth: 0,
@@ -621,11 +608,11 @@ describe('chatstore loadmessagemarks', () => {
       await vi.runOnlyPendingTimersAsync()
       await Promise.resolve()
 
-      expect(mockListMessageMarks).toHaveBeenCalledTimes(2)
-      const rail = store.getRailData('agent-1')
-      expect(rail.loaded).toBe(true)
-      expect(rail.minSeq).toBe(1n)
-      expect(rail.marks.map(m => m.seq)).toEqual([3n])
+      expect(mockListLandmarks).toHaveBeenCalledTimes(2)
+      const timeline = store.getTimelineData('agent-1')
+      expect(timeline.loaded).toBe(true)
+      expect(timeline.minSeq).toBe(1n)
+      expect(timeline.landmarks.map(m => m.seq)).toEqual([3n])
     }
     finally {
       warn.mockRestore()
@@ -633,60 +620,56 @@ describe('chatstore loadmessagemarks', () => {
     }
   })
 
-  it('cancels a pending marks seed retry when reseeded without a worker', async () => {
+  it('cancels a pending landmarks seed retry when reseeded without a worker', async () => {
     vi.useFakeTimers()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       const store = createChatStore()
-      const first = deferred<ListMessageMarksResponse>()
-      const second = deferred<ListMessageMarksResponse>()
-      const third = deferred<ListMessageMarksResponse>()
-      mockListMessageMarks
+      const first = deferred<ListLandmarksResponse>()
+      const second = deferred<ListLandmarksResponse>()
+      const third = deferred<ListLandmarksResponse>()
+      mockListLandmarks
         .mockReturnValueOnce(first.promise)
         .mockReturnValueOnce(second.promise)
         .mockReturnValueOnce(third.promise)
-        .mockResolvedValueOnce({
-          $typeName: 'leapmux.v1.ListMessageMarksResponse',
-          marks: [
-            messageMark(99n, MarkType.USER_MESSAGE),
+        .mockResolvedValueOnce(create(ListLandmarksResponseSchema, {
+          landmarks: [
+            transcriptLandmark(99n, LandmarkKind.USER_MESSAGE),
           ],
           minSeq: 99n,
           maxSeq: 99n,
-        })
+        }))
 
-      const load = store.loadMessageMarks('worker-1', 'agent-1')
+      const load = store.loadLandmarks('worker-1', 'agent-1')
 
-      store.addMessage('agent-1', markedMessage('m1', 1n))
-      first.resolve({
-        $typeName: 'leapmux.v1.ListMessageMarksResponse',
-        marks: [],
+      store.addMessage('agent-1', landmarkMessage('m1', 1n))
+      first.resolve(create(ListLandmarksResponseSchema, {
+        landmarks: [],
         minSeq: 0n,
         maxSeq: 0n,
-      })
+      }))
       await Promise.resolve()
-      store.addMessage('agent-1', markedMessage('m2', 2n))
-      second.resolve({
-        $typeName: 'leapmux.v1.ListMessageMarksResponse',
-        marks: [],
+      store.addMessage('agent-1', landmarkMessage('m2', 2n))
+      second.resolve(create(ListLandmarksResponseSchema, {
+        landmarks: [],
         minSeq: 0n,
         maxSeq: 0n,
-      })
+      }))
       await Promise.resolve()
-      store.addMessage('agent-1', markedMessage('m3', 3n))
-      third.resolve({
-        $typeName: 'leapmux.v1.ListMessageMarksResponse',
-        marks: [],
+      store.addMessage('agent-1', landmarkMessage('m3', 3n))
+      third.resolve(create(ListLandmarksResponseSchema, {
+        landmarks: [],
         minSeq: 0n,
         maxSeq: 0n,
-      })
+      }))
       await load
 
-      expect(mockListMessageMarks).toHaveBeenCalledTimes(3)
+      expect(mockListLandmarks).toHaveBeenCalledTimes(3)
 
-      await store.loadMessageMarks('', 'agent-1')
+      await store.loadLandmarks('', 'agent-1')
       await vi.runOnlyPendingTimersAsync()
 
-      expect(mockListMessageMarks).toHaveBeenCalledTimes(3)
+      expect(mockListLandmarks).toHaveBeenCalledTimes(3)
     }
     finally {
       warn.mockRestore()
@@ -694,34 +677,33 @@ describe('chatstore loadmessagemarks', () => {
     }
   })
 
-  it('stops reseeding after a bounded number of retries when the range stays indeterminate, instead of polling forever', async () => {
+  it('stops reseeding after a capped number of retries when the range stays indeterminate, instead of polling forever', async () => {
     vi.useFakeTimers()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       const store = createChatStore()
-      // The worker's seq-range subquery is PERSISTENTLY broken: every response carries marks but
+      // The worker's seq-range subquery is PERSISTENTLY broken: every response carries landmarks but
       // an indeterminate (-1) range, so seed() keeps loaded=false. Without a cap this reschedules
       // a fetch every retry-delay for the whole session -- an infinite RPC poll.
-      mockListMessageMarks.mockResolvedValue({
-        $typeName: 'leapmux.v1.ListMessageMarksResponse',
-        marks: [
-          messageMark(3n, MarkType.USER_MESSAGE),
+      mockListLandmarks.mockResolvedValue(create(ListLandmarksResponseSchema, {
+        landmarks: [
+          transcriptLandmark(3n, LandmarkKind.USER_MESSAGE),
         ],
         minSeq: undefined, // indeterminate: the worker left the range unset (a DB error)
         maxSeq: undefined,
-      })
+      }))
 
-      await store.loadMessageMarks('worker-1', 'agent-1')
+      await store.loadLandmarks('worker-1', 'agent-1')
       // Drive far more reschedule ticks than the cap allows; the chain must terminate.
       for (let i = 0; i < 20; i++) {
         await vi.runOnlyPendingTimersAsync()
         await Promise.resolve()
       }
 
-      // Bounded to MAX_MESSAGE_MARK_SEED_RESCHEDULES fetches total, then it gives up.
-      expect(mockListMessageMarks).toHaveBeenCalledTimes(5)
-      expect(store.getRailData('agent-1').loaded).toBe(false)
-      expect(warn).toHaveBeenCalledWith('message marks seed gave up after retries', expect.objectContaining({
+      // Capped to MAX_LANDMARK_SEED_RESCHEDULES fetches total, then it gives up.
+      expect(mockListLandmarks).toHaveBeenCalledTimes(5)
+      expect(store.getTimelineData('agent-1').loaded).toBe(false)
+      expect(warn).toHaveBeenCalledWith('landmarks seed gave up after retries', expect.objectContaining({
         agentId: 'agent-1',
         reason: 'first seed range indeterminate',
       }))
@@ -734,53 +716,50 @@ describe('chatstore loadmessagemarks', () => {
     }
   })
 
-  it('reseeds a loaded agent whose reseed range came back indeterminate, healing a dropped beyond-horizon mark', async () => {
+  it('reseeds a loaded agent whose reseed range came back indeterminate, healing a dropped beyond-horizon landmark', async () => {
     vi.useFakeTimers()
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     try {
       const store = createChatStore()
-      mockListMessageMarks
-        // 1) First seed: good range reveals the rail with mark 2n.
-        .mockResolvedValueOnce({
-          $typeName: 'leapmux.v1.ListMessageMarksResponse',
-          marks: [
-            messageMark(2n, MarkType.USER_MESSAGE),
+      mockListLandmarks
+        // 1) First seed: good range reveals the rail with landmark 2n.
+        .mockResolvedValueOnce(create(ListLandmarksResponseSchema, {
+          landmarks: [
+            transcriptLandmark(2n, LandmarkKind.USER_MESSAGE),
           ],
           minSeq: 1n,
           maxSeq: 5n,
-        })
-        // 2) Reseed: seq-range subquery errored (-1/-1) AND its snapshot missed the live 9n mark
+        }))
+        // 2) Reseed: seq-range subquery failed (-1/-1) AND its snapshot missed the live 9n landmark
         //    noted below, so seed() drops 9n (horizon unknown) while staying loaded.
-        .mockResolvedValueOnce({
-          $typeName: 'leapmux.v1.ListMessageMarksResponse',
-          marks: [
-            messageMark(2n, MarkType.USER_MESSAGE),
+        .mockResolvedValueOnce(create(ListLandmarksResponseSchema, {
+          landmarks: [
+            transcriptLandmark(2n, LandmarkKind.USER_MESSAGE),
           ],
           minSeq: undefined, // indeterminate: the worker left the range unset (a DB error)
           maxSeq: undefined,
-        })
-        // 3) Retry: horizon healed and now includes 9n -- restores the dropped dot.
-        .mockResolvedValueOnce({
-          $typeName: 'leapmux.v1.ListMessageMarksResponse',
-          marks: [
-            messageMark(2n, MarkType.USER_MESSAGE),
-            messageMark(9n, MarkType.USER_MESSAGE),
+        }))
+        // 3) Retry: horizon healed and now includes 9n -- restores the dropped landmark.
+        .mockResolvedValueOnce(create(ListLandmarksResponseSchema, {
+          landmarks: [
+            transcriptLandmark(2n, LandmarkKind.USER_MESSAGE),
+            transcriptLandmark(9n, LandmarkKind.USER_MESSAGE),
           ],
           minSeq: 1n,
           maxSeq: 9n,
-        })
+        }))
 
-      await store.loadMessageMarks('worker-1', 'agent-1')
-      expect(store.getRailData('agent-1').loaded).toBe(true)
+      await store.loadLandmarks('worker-1', 'agent-1')
+      expect(store.getTimelineData('agent-1').loaded).toBe(true)
 
       // A live send lands beyond the seeded horizon.
-      store.addMessage('agent-1', markedMessage('m9', 9n))
-      expect(store.getRailData('agent-1').marks.map(m => m.seq)).toEqual([2n, 9n])
+      store.addMessage('agent-1', landmarkMessage('m9', 9n))
+      expect(store.getTimelineData('agent-1').landmarks.map(m => m.seq)).toEqual([2n, 9n])
 
       // The indeterminate reseed drops 9n transiently but MUST schedule a retry to heal it.
-      await store.loadMessageMarks('worker-1', 'agent-1')
-      expect(store.getRailData('agent-1').marks.map(m => m.seq)).toEqual([2n])
-      expect(warn).toHaveBeenCalledWith('message marks seed retry scheduled', {
+      await store.loadLandmarks('worker-1', 'agent-1')
+      expect(store.getTimelineData('agent-1').landmarks.map(m => m.seq)).toEqual([2n])
+      expect(warn).toHaveBeenCalledWith('landmarks seed retry scheduled', {
         agentId: 'agent-1',
         reason: 'reseed range indeterminate',
         rescheduleDepth: 0,
@@ -789,8 +768,8 @@ describe('chatstore loadmessagemarks', () => {
       await vi.runOnlyPendingTimersAsync()
       await Promise.resolve()
 
-      expect(mockListMessageMarks).toHaveBeenCalledTimes(3)
-      expect(store.getRailData('agent-1').marks.map(m => m.seq)).toEqual([2n, 9n])
+      expect(mockListLandmarks).toHaveBeenCalledTimes(3)
+      expect(store.getTimelineData('agent-1').landmarks.map(m => m.seq)).toEqual([2n, 9n])
     }
     finally {
       warn.mockRestore()
@@ -806,34 +785,33 @@ describe('chatstore loadmessagemarks', () => {
       // The initial seed RPC rejects once (a network blip). An outright rejection never reaches
       // seed(), so the indeterminate-range retry can't cover it; without a retry here the rail
       // stays hidden for the whole session (loaded never flips, and the live add/remove path
-      // can't reveal a never-seeded rail). A bounded retry heals it.
-      mockListMessageMarks
+      // can't reveal a never-seeded rail). A capped retry heals it.
+      mockListLandmarks
         .mockRejectedValueOnce(new Error('worker busy'))
-        .mockResolvedValueOnce({
-          $typeName: 'leapmux.v1.ListMessageMarksResponse',
-          marks: [
-            messageMark(3n, MarkType.USER_MESSAGE),
+        .mockResolvedValueOnce(create(ListLandmarksResponseSchema, {
+          landmarks: [
+            transcriptLandmark(3n, LandmarkKind.USER_MESSAGE),
           ],
           minSeq: 1n,
           maxSeq: 8n,
-        })
+        }))
 
-      await store.loadMessageMarks('worker-1', 'agent-1')
-      expect(store.getRailData('agent-1').loaded).toBe(false)
-      expect(warn).toHaveBeenCalledWith('failed to load message marks', expect.objectContaining({ agentId: 'agent-1' }))
-      expect(warn).toHaveBeenCalledWith('message marks seed retry scheduled', {
+      await store.loadLandmarks('worker-1', 'agent-1')
+      expect(store.getTimelineData('agent-1').loaded).toBe(false)
+      expect(warn).toHaveBeenCalledWith('failed to load landmarks', expect.objectContaining({ agentId: 'agent-1' }))
+      expect(warn).toHaveBeenCalledWith('landmarks seed retry scheduled', {
         agentId: 'agent-1',
-        reason: 'list message marks rpc failed',
+        reason: 'list landmarks rpc failed',
         rescheduleDepth: 0,
       })
 
       await vi.runOnlyPendingTimersAsync()
       await Promise.resolve()
 
-      expect(mockListMessageMarks).toHaveBeenCalledTimes(2)
-      const rail = store.getRailData('agent-1')
-      expect(rail.loaded).toBe(true)
-      expect(rail.marks.map(m => m.seq)).toEqual([3n])
+      expect(mockListLandmarks).toHaveBeenCalledTimes(2)
+      const timeline = store.getTimelineData('agent-1')
+      expect(timeline.loaded).toBe(true)
+      expect(timeline.landmarks.map(m => m.seq)).toEqual([3n])
     }
     finally {
       warn.mockRestore()
@@ -846,37 +824,36 @@ describe('chatstore loadmessagemarks', () => {
     const controller = new AbortController()
     controller.abort()
 
-    await store.loadMessageMarks('worker-1', 'agent-1', controller.signal)
+    await store.loadLandmarks('worker-1', 'agent-1', controller.signal)
 
-    expect(mockListMessageMarks).not.toHaveBeenCalled()
-    expect(store.getRailData('agent-1').loaded).toBe(false)
+    expect(mockListLandmarks).not.toHaveBeenCalled()
+    expect(store.getTimelineData('agent-1').loaded).toBe(false)
   })
 
   it('ties the RPC to the subscription signal and drops a response that lands after teardown', async () => {
     const store = createChatStore()
     const controller = new AbortController()
-    const inflight = deferred<ListMessageMarksResponse>()
-    mockListMessageMarks.mockReturnValueOnce(inflight.promise)
+    const inflight = deferred<ListLandmarksResponse>()
+    mockListLandmarks.mockReturnValueOnce(inflight.promise)
 
-    const load = store.loadMessageMarks('worker-1', 'agent-1', controller.signal)
+    const load = store.loadLandmarks('worker-1', 'agent-1', controller.signal)
     // The RPC carries the subscription's signal, so a teardown aborts it mid-flight.
-    expect(mockListMessageMarks).toHaveBeenCalledWith('worker-1', { agentId: 'agent-1' }, { signal: controller.signal })
+    expect(mockListLandmarks).toHaveBeenCalledWith('worker-1', { agentId: 'agent-1' }, { signal: controller.signal })
 
     // The subscription tears down (workspace switch / reconnect) before the response lands.
     controller.abort()
-    inflight.resolve({
-      $typeName: 'leapmux.v1.ListMessageMarksResponse',
-      marks: [
-        messageMark(2n, MarkType.USER_MESSAGE),
+    inflight.resolve(create(ListLandmarksResponseSchema, {
+      landmarks: [
+        transcriptLandmark(2n, LandmarkKind.USER_MESSAGE),
       ],
       minSeq: 1n,
       maxSeq: 2n,
-    })
+    }))
     await load
 
     // The late response is dropped: no seed against a worker the reader navigated away from.
-    expect(store.getRailData('agent-1').loaded).toBe(false)
-    expect(store.getRailData('agent-1').marks).toEqual([])
+    expect(store.getTimelineData('agent-1').loaded).toBe(false)
+    expect(store.getTimelineData('agent-1').landmarks).toEqual([])
   })
 
   it('does not log or retry when a torn-down subscription aborts the in-flight RPC', async () => {
@@ -885,20 +862,20 @@ describe('chatstore loadmessagemarks', () => {
     try {
       const store = createChatStore()
       const controller = new AbortController()
-      const inflight = deferred<ListMessageMarksResponse>()
-      mockListMessageMarks.mockReturnValueOnce(inflight.promise)
+      const inflight = deferred<ListLandmarksResponse>()
+      mockListLandmarks.mockReturnValueOnce(inflight.promise)
 
-      const load = store.loadMessageMarks('worker-1', 'agent-1', controller.signal)
+      const load = store.loadLandmarks('worker-1', 'agent-1', controller.signal)
       // Teardown aborts the RPC, which rejects (AbortError) -- a deliberate cancellation, NOT a
       // transient failure, so it must neither warn nor schedule a retry (unlike a network blip).
       controller.abort()
       inflight.reject(new DOMException('aborted', 'AbortError'))
       await load
 
-      expect(warn).not.toHaveBeenCalledWith('failed to load message marks', expect.anything())
-      expect(warn).not.toHaveBeenCalledWith('message marks seed retry scheduled', expect.anything())
-      expect(mockListMessageMarks).toHaveBeenCalledTimes(1)
-      expect(store.getRailData('agent-1').loaded).toBe(false)
+      expect(warn).not.toHaveBeenCalledWith('failed to load landmarks', expect.anything())
+      expect(warn).not.toHaveBeenCalledWith('landmarks seed retry scheduled', expect.anything())
+      expect(mockListLandmarks).toHaveBeenCalledTimes(1)
+      expect(store.getTimelineData('agent-1').loaded).toBe(false)
     }
     finally {
       warn.mockRestore()
@@ -915,7 +892,7 @@ describe('createChatStore', () => {
   // per-call expectations after this.
   beforeEach(() => {
     mockListAgentMessages.mockReset()
-    mockListMessageMarks.mockReset()
+    mockListLandmarks.mockReset()
   })
 
   it('should return empty array for unknown agent', () => {
@@ -1088,6 +1065,67 @@ describe('createChatStore', () => {
       expect(store.liveTail.get('a1')).toBe(2n)
       // window tail (2) now matches the recorded tail, so the affordance clears.
       expect(store.caughtUpToLiveTail('a1')).toBe(true)
+      dispose()
+    })
+  })
+
+  it('clears a seeded landmark via addMessage even when liveTail is still 0n during parallel load', () => {
+    createRoot((dispose) => {
+      const store = createChatStore()
+      // ListLandmarks seeded seq 10 before loadInitialMessages populated liveTail.
+      store.landmarks.seed('a1', [
+        {
+          seq: 10n,
+          kind: LandmarkKind.FAILED_ROW,
+          completion: MessageCompletion.ERROR,
+          atMs: 1000,
+        },
+      ], 1n, 10n)
+      expect(store.liveTail.get('a1')).toBe(0n)
+      // Live update clears the error completion on seq 10.
+      store.addMessage('a1', create(AgentChatMessageSchema, {
+        id: 'm10',
+        seq: 10n,
+        source: MessageSource.AGENT,
+        content: new TextEncoder().encode('{}'),
+      }))
+      expect(store.landmarks.get('a1').landmarks).toEqual([])
+      dispose()
+    })
+  })
+
+  it('removes out-of-window phantom landmarks in reconcileAuthoritativeTail and syncs landmarks on mergeFetchedMessages', () => {
+    createRoot((dispose) => {
+      const store = createChatStore()
+      store.setMessages('a1', [
+        makeMessage('m1', 1n),
+        makeMessage('m2', 2n),
+      ], false)
+      // Record an out-of-window landmark at seq 5 (e.g., reader scrolled up).
+      store.landmarks.note('a1', {
+        seq: 5n,
+        kind: LandmarkKind.USER_MESSAGE,
+        completion: MessageCompletion.UNSPECIFIED,
+        atMs: 1000,
+      })
+      store.liveTail.bump('a1', 5n)
+      store.reconcileAuthoritativeTail('a1', 2n)
+      expect(store.landmarks.get('a1').landmarks.map(l => l.seq)).not.toContain(5n)
+
+      // Fetched newer message with FAILED_ROW landmark syncs into landmarks store via setMessages.
+      store.setMessages('a1', [
+        makeMessage('m1', 1n),
+        makeMessage('m2', 2n),
+        create(AgentChatMessageSchema, {
+          id: 'm3',
+          seq: 3n,
+          source: MessageSource.AGENT,
+          landmarkKind: LandmarkKind.FAILED_ROW,
+          completion: MessageCompletion.ERROR,
+          content: new TextEncoder().encode('{}'),
+        }),
+      ], false)
+      expect(store.landmarks.get('a1').landmarks.map(l => l.seq)).toContain(3n)
       dispose()
     })
   })
@@ -1719,16 +1757,16 @@ describe('createChatStore', () => {
       store.setMessages('a1', [
         makeMessage('loaded', 10n),
       ], true)
-      const retracted = makeMarkedMessage('off-window', 8n, MarkType.USER_MESSAGE)
+      const retracted = makeLandmarkMessage('off-window', 8n, LandmarkKind.USER_MESSAGE)
       const older = deferred<{ messages: AgentChatMessage[], hasMore: boolean }>()
       mockListAgentMessages.mockReturnValueOnce(older.promise)
       const page = store.loadOlderMessages('w1', 'a1')
       const observer = vi.fn()
       const unsubscribe = store.subscribeWindowChanges('a1', observer)
 
-      const mark = store.messageMarks.liveRevision('a1')
+      const rev = store.landmarks.liveRevision('a1')
       store.retractMessages('a1', [8n], handle)
-      expect(store.messageMarks.liveRevision('a1')).toBe(mark + 1)
+      expect(store.landmarks.liveRevision('a1')).toBe(rev + 1)
       expect(store.isMessageRetracted('a1', 8n, handle)).toBe(true)
       expect(observer.mock.calls[0]?.[0]?.includes(retracted)).toBe(true)
       store.retireWatchHandle(handle)
@@ -1743,7 +1781,7 @@ describe('createChatStore', () => {
       await page
 
       expect(store.getMessages('a1').map(message => message.seq)).toEqual([7n, 10n])
-      expect(store.messageMarks.get('a1').marks).toEqual([])
+      expect(store.landmarks.get('a1').landmarks).toEqual([])
       unsubscribe()
     })
 
@@ -4320,22 +4358,32 @@ describe('createChatStore', () => {
     })
   })
 
-  describe('scroll-rail marks', () => {
-    it('records a mark for a marked message in addMessage, keeping the mark type', () => {
+  describe('transcript landmarks', () => {
+    it('records a landmark for a landmarked message in addMessage, keeping its kind', () => {
       createRoot((dispose) => {
         const store = createChatStore()
-        store.addMessage('a1', makeMarkedMessage('m1', 1n, MarkType.USER_MESSAGE))
-        store.addMessage('a1', makeMarkedMessage('m2', 2n, MarkType.CONTROL_RESPONSE))
-        store.addMessage('a1', makeMessage('m3', 3n)) // unmarked
-        expect(store.messageMarks.get('a1').marks).toEqual([
-          { seq: 1n, type: MarkType.USER_MESSAGE },
-          { seq: 2n, type: MarkType.CONTROL_RESPONSE },
+        store.addMessage('a1', makeLandmarkMessage('m1', 1n, LandmarkKind.USER_MESSAGE))
+        store.addMessage('a1', makeLandmarkMessage('m2', 2n, LandmarkKind.CONTROL_RESPONSE))
+        store.addMessage('a1', makeMessage('m3', 3n)) // no landmark
+        expect(store.landmarks.get('a1').landmarks).toEqual([
+          {
+            seq: 1n,
+            kind: LandmarkKind.USER_MESSAGE,
+            completion: MessageCompletion.UNSPECIFIED,
+            atMs: 0,
+          },
+          {
+            seq: 2n,
+            kind: LandmarkKind.CONTROL_RESPONSE,
+            completion: MessageCompletion.UNSPECIFIED,
+            atMs: 0,
+          },
         ])
         dispose()
       })
     })
 
-    it('records the mark even when the message is dropped beyond the loaded window', () => {
+    it('records the landmark even when the message is dropped beyond the loaded window', () => {
       createRoot((dispose) => {
         const store = createChatStore()
         // Window holds [m2, m3] with older history unloaded (hasMoreOlder=true).
@@ -4343,116 +4391,276 @@ describe('createChatStore', () => {
           makeMessage('m2', 2n),
           makeMessage('m3', 3n),
         ], true)
-        // A marked message for seq 1 (< firstSeq) belongs to the unloaded older region,
-        // so the live-append guard DROPS it -- but the mark is recorded first.
-        const dropped = store.addMessage('a1', makeMarkedMessage('m1', 1n, MarkType.USER_MESSAGE))
+        // A landmarked message for seq 1 (< firstSeq) belongs to the unloaded older region,
+        // so the live-append guard DROPS it -- but the landmark is recorded first.
+        const dropped = store.addMessage('a1', makeLandmarkMessage('m1', 1n, LandmarkKind.USER_MESSAGE))
         expect(dropped).toBe(false) // not loaded into the window
         expect(store.getMessages('a1').map(m => m.id)).toEqual(['m2', 'm3'])
-        expect(store.messageMarks.get('a1').marks).toEqual([
-          { seq: 1n, type: MarkType.USER_MESSAGE },
+        expect(store.landmarks.get('a1').landmarks).toEqual([
+          {
+            seq: 1n,
+            kind: LandmarkKind.USER_MESSAGE,
+            completion: MessageCompletion.UNSPECIFIED,
+            atMs: 0,
+          },
         ])
         dispose()
       })
     })
 
-    it('moves a mark on a reseq (previousSeq) instead of stranding a ghost dot at the old seq', () => {
+    it('moves a landmark on a reseq (previousSeq) instead of stranding a ghost at the old seq', () => {
       createRoot((dispose) => {
         const store = createChatStore()
-        store.addMessage('a1', makeMarkedMessage('m1', 3n, MarkType.CONTROL_RESPONSE))
-        expect(store.messageMarks.get('a1').marks).toEqual([
-          { seq: 3n, type: MarkType.CONTROL_RESPONSE },
+        store.addMessage('a1', makeLandmarkMessage('m1', 3n, LandmarkKind.CONTROL_RESPONSE))
+        expect(store.landmarks.get('a1').landmarks).toEqual([
+          {
+            seq: 3n,
+            kind: LandmarkKind.CONTROL_RESPONSE,
+            completion: MessageCompletion.UNSPECIFIED,
+            atMs: 0,
+          },
         ])
-        // A reseq MOVE re-emits the same id at a higher seq, carrying its mark.
+        // A reseq MOVE re-emits the same id at a higher seq, carrying its landmark.
         const moved = create(AgentChatMessageSchema, {
           id: 'm1',
           source: MessageSource.USER,
           content: new TextEncoder().encode(`{"content":"test"}`),
           seq: 8n,
           previousSeq: 3n,
-          markType: MarkType.CONTROL_RESPONSE,
+          landmarkKind: LandmarkKind.CONTROL_RESPONSE,
         })
         store.addMessage('a1', moved)
-        // The mark follows to seq 8 with no ghost left behind at seq 3.
-        expect(store.messageMarks.get('a1').marks).toEqual([
-          { seq: 8n, type: MarkType.CONTROL_RESPONSE },
+        // The landmark follows to seq 8 with no ghost left behind at seq 3.
+        expect(store.landmarks.get('a1').landmarks).toEqual([
+          {
+            seq: 8n,
+            kind: LandmarkKind.CONTROL_RESPONSE,
+            completion: MessageCompletion.UNSPECIFIED,
+            atMs: 0,
+          },
         ])
         dispose()
       })
     })
 
-    it('drops the marks of reaped phantom rows in reconcileAuthoritativeTail (no ghost dot after a disconnected delete)', () => {
+    it('drops the landmarks of reaped phantom rows in reconcileAuthoritativeTail', () => {
       createRoot((dispose) => {
         const store = createChatStore()
-        // Two marked rows in the window; m2 was deleted server-side while the client was
+        // Two landmarked rows in the window; m2 was deleted server-side while the client was
         // disconnected, so the worker reports the authoritative tail is 1.
-        store.addMessage('a1', makeMarkedMessage('m1', 1n, MarkType.USER_MESSAGE))
-        store.addMessage('a1', makeMarkedMessage('m2', 2n, MarkType.CONTROL_RESPONSE))
+        store.addMessage('a1', makeLandmarkMessage('m1', 1n, LandmarkKind.USER_MESSAGE))
+        store.addMessage('a1', makeLandmarkMessage('m2', 2n, LandmarkKind.CONTROL_RESPONSE))
         store.liveTail.bump('a1', 2n)
-        expect(store.messageMarks.get('a1').marks.map(m => m.seq)).toEqual([1n, 2n])
+        expect(store.landmarks.get('a1').landmarks.map(m => m.seq)).toEqual([1n, 2n])
 
         store.reconcileAuthoritativeTail('a1', 1n)
 
-        // The reaped row m2 leaves the window AND its mark is dropped -- otherwise the stale
-        // seq-2 mark survives the next reseed (its seq exceeds the lowered maxSeq, so the
-        // beyond-horizon preserve keeps it) and resurfaces as a ghost dot once a later
-        // append raises maxSeq past it.
         expect(store.getMessages('a1').map(m => m.id)).toEqual(['m1'])
-        expect(store.messageMarks.get('a1').marks.map(m => m.seq)).toEqual([1n])
+        expect(store.landmarks.get('a1').landmarks.map(m => m.seq)).toEqual([1n])
         dispose()
       })
     })
 
-    it('clears an agent\'s marks in forgetAgent', () => {
+    it('clears an agent\'s landmarks in forgetAgent', () => {
       createRoot((dispose) => {
         const store = createChatStore()
-        store.addMessage('a1', makeMarkedMessage('m1', 1n, MarkType.USER_MESSAGE))
+        store.addMessage('a1', makeLandmarkMessage('m1', 1n, LandmarkKind.USER_MESSAGE))
         store.forgetAgent('a1')
-        expect(store.messageMarks.get('a1').loaded).toBe(false)
-        expect(store.messageMarks.get('a1').marks).toEqual([])
+        expect(store.landmarks.get('a1').loaded).toBe(false)
+        expect(store.landmarks.get('a1').landmarks).toEqual([])
         dispose()
       })
     })
 
-    it('takes the live-tail high-water over the seeded max in getRailData', () => {
+    it('takes the live-tail high-water over the seeded max in getTimelineData', () => {
       createRoot((dispose) => {
         const store = createChatStore()
-        store.messageMarks.seed('a1', [
-          { seq: 2n, type: MarkType.USER_MESSAGE },
+        store.landmarks.seed('a1', [
+          {
+            seq: 2n,
+            kind: LandmarkKind.USER_MESSAGE,
+            completion: MessageCompletion.UNSPECIFIED,
+            atMs: 0,
+          },
         ], 1n, 5n)
         // A beyond-window live message bumps liveTail past the seed's max.
         store.setMessages('a1', [
           makeMessage('m2', 2n),
         ], true)
         store.addMessage('a1', makeMessage('m9', 9n)) // dropped beyond window, bumps liveTail
-        const rail = store.getRailData('a1')
-        expect(rail.loaded).toBe(true)
-        expect(rail.minSeq).toBe(1n)
-        expect(rail.maxSeq).toBe(9n) // liveTail (9) > seedMax (5)
+        const timeline = store.getTimelineData('a1')
+        expect(timeline.loaded).toBe(true)
+        expect(timeline.minSeq).toBe(1n)
+        expect(timeline.maxSeq).toBe(9n) // liveTail (9) > seedMax (5)
         dispose()
       })
     })
 
-    it('seeds from the RPC and survives an RPC failure in loadMessageMarks', async () => {
-      mockListMessageMarks.mockResolvedValueOnce({
-        marks: [
-          { seq: 3n, type: MarkType.USER_MESSAGE },
-          { seq: 7n, type: MarkType.CONTROL_RESPONSE },
+    it('seeds from the RPC and survives an RPC failure in loadLandmarks', async () => {
+      mockListLandmarks.mockResolvedValueOnce(create(ListLandmarksResponseSchema, {
+        landmarks: [
+          transcriptLandmark(3n, LandmarkKind.USER_MESSAGE),
+          transcriptLandmark(7n, LandmarkKind.CONTROL_RESPONSE),
         ],
         minSeq: 1n,
         maxSeq: 10n,
-      })
+      }))
       await createRoot(async (dispose) => {
         const store = createChatStore()
-        await store.loadMessageMarks('w1', 'a1')
-        const rail = store.getRailData('a1')
-        expect(rail.marks.map(m => m.seq)).toEqual([3n, 7n])
-        expect(rail.minSeq).toBe(1n)
-        expect(rail.maxSeq).toBe(10n)
+        await store.loadLandmarks('w1', 'a1')
+        const timeline = store.getTimelineData('a1')
+        expect(timeline.landmarks.map(m => m.seq)).toEqual([3n, 7n])
+        expect(timeline.minSeq).toBe(1n)
+        expect(timeline.maxSeq).toBe(10n)
 
-        // A failing RPC leaves the prior state intact (rail stays as-is, no throw).
-        mockListMessageMarks.mockRejectedValueOnce(new Error('offline'))
-        await store.loadMessageMarks('w1', 'a1')
-        expect(store.getRailData('a1').marks.map(m => m.seq)).toEqual([3n, 7n])
+        // A failing RPC leaves the prior state intact (timeline stays as-is, no throw).
+        mockListLandmarks.mockRejectedValueOnce(new Error('offline'))
+        await store.loadLandmarks('w1', 'a1')
+        expect(store.getTimelineData('a1').landmarks.map(m => m.seq)).toEqual([3n, 7n])
+        dispose()
+      })
+    })
+
+    it('removes the landmark of a row whose kind went away', () => {
+      createRoot((dispose) => {
+        const store = createChatStore()
+        store.addMessage('a1', makeLandmarkMessage('m9', 9n, LandmarkKind.COMPACTION))
+        store.addMessage('a1', makeMessage('m10', 10n))
+        expect(store.getTimelineData('a1').landmarks.map(m => m.seq)).toEqual([9n])
+
+        store.addMessage('a1', makeLandmarkMessage('m9', 9n, LandmarkKind.UNSPECIFIED))
+        expect(store.getTimelineData('a1').landmarks).toEqual([])
+        dispose()
+      })
+    })
+
+    it('records a landmark of the kind FAILED_ROW for an update of a loaded row', () => {
+      createRoot((dispose) => {
+        const store = createChatStore()
+        store.addMessage('a1', makeMessage('m4', 4n))
+        expect(store.getTimelineData('a1').landmarks).toEqual([])
+
+        store.addMessage('a1', makeLandmarkMessage('m4', 4n, LandmarkKind.FAILED_ROW, MessageCompletion.ERROR))
+        expect(store.getTimelineData('a1').landmarks).toEqual([
+          {
+            seq: 4n,
+            kind: LandmarkKind.FAILED_ROW,
+            completion: MessageCompletion.ERROR,
+            atMs: 0,
+          },
+        ])
+        dispose()
+      })
+    })
+
+    it('leaves the live revision alone unless an update removes a stored landmark', () => {
+      createRoot((dispose) => {
+        const store = createChatStore()
+        const rev0 = store.landmarks.liveRevision('a1')
+
+        // New tail row with no landmark leaves live revision unchanged.
+        store.addMessage('a1', makeMessage('m1', 1n))
+        expect(store.landmarks.liveRevision('a1')).toBe(rev0)
+
+        // Store a landmark at seq 2, then advance tail to 3.
+        store.addMessage('a1', makeLandmarkMessage('m2', 2n, LandmarkKind.COMPACTION))
+        const revAfterNote = store.landmarks.liveRevision('a1')
+        expect(revAfterNote).toBe(rev0 + 1)
+        store.addMessage('a1', makeMessage('m3', 3n))
+        expect(store.landmarks.liveRevision('a1')).toBe(revAfterNote)
+
+        // Update an earlier sequence that has no stored landmark: revision stays unchanged.
+        store.addMessage('a1', makeMessage('m1', 1n))
+        expect(store.landmarks.liveRevision('a1')).toBe(revAfterNote)
+
+        // Update seq 2 to drop its stored landmark: revision increases.
+        store.addMessage('a1', makeLandmarkMessage('m2', 2n, LandmarkKind.UNSPECIFIED))
+        expect(store.landmarks.liveRevision('a1')).toBe(revAfterNote + 1)
+        dispose()
+      })
+    })
+
+    describe('getLoadedMessagesEndingAt', () => {
+      it('returns the target message and up to count preceding loaded messages', () => {
+        createRoot((dispose) => {
+          const store = createChatStore()
+          store.setMessages('a1', [
+            makeMessage('m1', 1n),
+            makeMessage('m2', 2n),
+            makeMessage('m3', 3n),
+            makeMessage('m4', 4n),
+          ], false)
+
+          const slice = store.getLoadedMessagesEndingAt('a1', 4n, 2)
+          expect(slice?.map(m => m.seq)).toEqual([2n, 3n, 4n])
+
+          // Fewer than count precede seq 2, and no older messages remain: still valid.
+          const headSlice = store.getLoadedMessagesEndingAt('a1', 2n, 3)
+          expect(headSlice?.map(m => m.seq)).toEqual([1n, 2n])
+          dispose()
+        })
+      })
+
+      it('returns undefined when the target sequence is not loaded', () => {
+        createRoot((dispose) => {
+          const store = createChatStore()
+          store.setMessages('a1', [
+            makeMessage('m5', 5n),
+            makeMessage('m6', 6n),
+          ], false)
+
+          expect(store.getLoadedMessagesEndingAt('a1', 9n, 3)).toBeUndefined()
+          dispose()
+        })
+      })
+
+      it('returns undefined when fewer than count messages precede it and older messages remain', () => {
+        createRoot((dispose) => {
+          const store = createChatStore()
+          store.setMessages('a1', [
+            makeMessage('m10', 10n),
+            makeMessage('m11', 11n),
+            makeMessage('m12', 12n),
+          ], true)
+
+          // Only 1 message precedes seq 11 while older history remains unloaded.
+          expect(store.getLoadedMessagesEndingAt('a1', 11n, 3)).toBeUndefined()
+          // Two messages precede seq 12, which meets count=2.
+          expect(store.getLoadedMessagesEndingAt('a1', 12n, 2)?.map(m => m.seq)).toEqual([10n, 11n, 12n])
+          dispose()
+        })
+      })
+    })
+
+    it('forwards retractions, revisions, tail reaps, and agent forget to an injected landmark label invalidator', () => {
+      createRoot((dispose) => {
+        const invalidate = vi.fn()
+        const invalidateAbove = vi.fn()
+        const forget = vi.fn()
+        const store = createChatStore({
+          landmarkLabels: { invalidate, invalidateAbove, forget },
+        })
+
+        store.setMessages('a1', [
+          makeLandmarkMessage('m1', 1n, LandmarkKind.USER_MESSAGE),
+          makeLandmarkMessage('m2', 2n, LandmarkKind.TURN_END),
+          makeLandmarkMessage('m3', 3n, LandmarkKind.USER_MESSAGE),
+        ], false)
+
+        // In-place update on an existing row invalidates its seq.
+        store.addMessage('a1', {
+          ...makeLandmarkMessage('m1', 1n, LandmarkKind.USER_MESSAGE),
+          content: new TextEncoder().encode('edited'),
+        })
+        expect(invalidate).toHaveBeenCalledWith('a1', [1n])
+
+        // Reconciling tail below seq 3 invalidates above 2n.
+        store.reconcileAuthoritativeTail('a1', 2n)
+        expect(invalidateAbove).toHaveBeenCalledWith('a1', 2n)
+
+        // Closing the agent forgets its label bucket.
+        store.forgetAgent('a1')
+        expect(forget).toHaveBeenCalledWith('a1')
         dispose()
       })
     })

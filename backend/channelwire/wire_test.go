@@ -551,7 +551,7 @@ func widestWatchEventsEnvelope(t *testing.T, payloadSize int) []byte {
 		SpanColor:          7,
 		SpanLines:          "[" + strings.Repeat(`"abcdefgh",`, 199) + `"abcdefgh"]`,
 		PreviousSeq:        int64(^uint64(0) >> 1),
-		MarkType:           leapmuxv1.MarkType_MARK_TYPE_UNSPECIFIED,
+		LandmarkKind:       leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED,
 	}
 	watch := &leapmuxv1.WatchEventsResponse{
 		Event: &leapmuxv1.WatchEventsResponse_AgentEvent{

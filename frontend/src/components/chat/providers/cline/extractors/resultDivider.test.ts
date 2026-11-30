@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { clineEndsRun, clineResultDivider } from './resultDivider'
 
 function end(name: string, payload: Record<string, unknown>, extra: Record<string, unknown> = {}) {
@@ -14,45 +15,45 @@ function end(name: string, payload: Record<string, unknown>, extra: Record<strin
 
 describe('clineResultDivider', () => {
   it('reads a run that completed, with the duration the worker measured', () => {
-    expect(clineResultDivider(end('run.completed', { reason: 'completed' }, { duration_ms: 2000 }))).toEqual({ label: 'Turn ended (2.0s)' })
-    expect(clineResultDivider(end('run.completed', { reason: 'completed' }))).toEqual({ label: 'Turn ended' })
+    expect(drawTurnEnd(clineResultDivider, end('run.completed', { reason: 'completed' }, { duration_ms: 2000 }), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended (2.0s)' })
+    expect(drawTurnEnd(clineResultDivider, end('run.completed', { reason: 'completed' }), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended' })
   })
 
   it('states a limit that ended the run', () => {
-    expect(clineResultDivider(end('run.completed', { reason: 'max_iterations' }))).toEqual({ label: 'Turn ended (iteration limit)' })
+    expect(drawTurnEnd(clineResultDivider, end('run.completed', { reason: 'max_iterations' }), MessageCompletion.COMPLETE)).toEqual({ label: 'Turn ended (iteration limit)' })
   })
 
   it('reads a run that failed, with Cline\'s error', () => {
-    expect(clineResultDivider(end('run.failed', { reason: 'error', error: 'mock failure' })))
+    expect(drawTurnEnd(clineResultDivider, end('run.failed', { reason: 'error', error: 'mock failure' }), MessageCompletion.ERROR))
       .toEqual({ label: 'Turn failed — mock failure', isError: true })
-    expect(clineResultDivider(end('run.failed', {
+    expect(drawTurnEnd(clineResultDivider, end('run.failed', {
       reason: 'mistake_limit',
       result: { text: 'Too many mistakes.' },
-    })))
+    }), MessageCompletion.ERROR))
       .toEqual({ label: 'Turn failed (mistake limit) — Too many mistakes.', isError: true })
-    expect(clineResultDivider(end('run.completed', { reason: 'completed' }), MessageCompletion.ERROR)).toEqual({ label: 'Turn failed', isError: true })
+    expect(drawTurnEnd(clineResultDivider, end('run.completed', { reason: 'completed' }), MessageCompletion.ERROR)).toEqual({ label: 'Turn failed', isError: true })
   })
 
   it('reads a run that was aborted, or that the reader stopped, as interrupted', () => {
-    expect(clineResultDivider(end('run.aborted', { reason: 'aborted' }))).toEqual({ label: 'Turn interrupted' })
-    expect(clineResultDivider(end('run.failed', { reason: 'error', error: 'aborted' }), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
+    expect(drawTurnEnd(clineResultDivider, end('run.aborted', { reason: 'aborted' }), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
+    expect(drawTurnEnd(clineResultDivider, end('run.aborted', { reason: 'error' }), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
+    expect(drawTurnEnd(clineResultDivider, end('run.failed', { reason: 'error', error: 'aborted' }), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
   })
 
-  // Each of the three signals is enough alone: the event, the reason, or the completion.
-  it('reads an abort reason on another end event as interrupted', () => {
-    expect(clineResultDivider(end('run.completed', { reason: 'aborted' }, { duration_ms: 1500 }))).toEqual({ label: 'Turn interrupted (1.5s)' })
-    expect(clineResultDivider(end('run.aborted', {}))).toEqual({ label: 'Turn interrupted' })
+  it('reads an interrupted completion with its duration', () => {
+    expect(drawTurnEnd(clineResultDivider, end('run.completed', { reason: 'aborted' }, { duration_ms: 1500 }), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted (1.5s)' })
+    expect(drawTurnEnd(clineResultDivider, end('run.aborted', {}), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
   })
 
   it('reads a failed run that states no words as a plain failure', () => {
-    expect(clineResultDivider(end('run.failed', { reason: 'error' }))).toEqual({ label: 'Turn failed', isError: true })
-    expect(clineResultDivider(end('run.failed', {}))).toEqual({ label: 'Turn failed', isError: true })
+    expect(drawTurnEnd(clineResultDivider, end('run.failed', { reason: 'error' }), MessageCompletion.ERROR)).toEqual({ label: 'Turn failed', isError: true })
+    expect(drawTurnEnd(clineResultDivider, end('run.failed', {}), MessageCompletion.ERROR)).toEqual({ label: 'Turn failed', isError: true })
   })
 
   it('answers null for another row', () => {
-    expect(clineResultDivider(end('assistant.finished', { text: 'x' }))).toBeNull()
-    expect(clineResultDivider(null)).toBeNull()
-    expect(clineResultDivider('run.completed')).toBeNull()
+    expect(clineResultDivider(end('assistant.finished', { text: 'x' }), 'ended')).toBeNull()
+    expect(clineResultDivider(null, 'ended')).toBeNull()
+    expect(clineResultDivider('run.completed', 'ended')).toBeNull()
   })
 })
 

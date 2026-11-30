@@ -1,7 +1,7 @@
 import type { ScrollAnchor } from '~/stores/chatTypes'
 import { describe, expect, it, vi } from 'vitest'
 import { deferred } from '~/test-support/async'
-import { nearestServerRowIndexBySeq } from './chatScrollAnchor'
+import { firstServerRowIndexAtOrAfterSeq, nearestServerRowIndexBySeq } from './chatScrollAnchor'
 import { createChatSeek } from './chatSeek'
 import { makeFakeScrollDiv, makeScrollContext, makeStubVirtualizer, messagesAtSeqs } from './useChatScroll.testkit'
 
@@ -65,6 +65,12 @@ function setup(opts: { hasNewer?: boolean } = {}) {
       has: id => messages.some(message => message.id === id),
       nearestId: vi.fn((seq: bigint) => {
         const index = nearestServerRowIndexBySeq(messages, seq)
+        return index < 0
+          ? undefined
+          : messages[index]?.id
+      }),
+      firstAtOrAfterId: vi.fn((seq: bigint) => {
+        const index = firstServerRowIndexAtOrAfterSeq(messages, seq)
         return index < 0
           ? undefined
           : messages[index]?.id
@@ -333,5 +339,14 @@ describe('createChatSeek', () => {
     expect(await seek.jumpToSeq(102n)).toBe(false)
 
     expect(ctx.placeAt).toHaveBeenCalledOnce()
+  })
+
+  it('lands on the first loaded row at or after seq when landing is at-or-after', async () => {
+    const { seek, landings, swapWindow } = setup()
+    swapWindow([100, 104, 108])
+    // Target 105 is closer to 104 (delta 1) than 108 (delta 3), so nearest would pick m104,
+    // while at-or-after must land on m108.
+    expect(await seek.jumpToSeq(105n, undefined, 'at-or-after')).toBe(true)
+    expect(landings.at(-1)?.id).toBe('m108')
   })
 })

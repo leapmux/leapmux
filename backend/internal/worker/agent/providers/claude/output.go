@@ -475,33 +475,47 @@ func (e *messageEnvelope) statesAbortedTurn() bool {
 	return e.TerminalReason == "" && e.IsError
 }
 
-// claudeUserEnvelopeMarkType classifies a persisted Claude `user`-envelope row for
-// the scroll rail's jump marks. The only Claude user row that carries a mark at
+// claudeUserEnvelopeLandmarkKind classifies a persisted Claude `user`-envelope row
+// for the landmark index. The only Claude user row that carries a landmark at
 // ingestion is a self-displaying control answer -- an AskUserQuestion / ExitPlanMode
-// tool_result Claude re-emits into its own transcript -- which is marked
-// CONTROL_RESPONSE. Everything else is unmarked. spanType is the resolved tool name
-// for tool_result rows (empty otherwise).
+// tool_result Claude re-emits into its own transcript -- which gets
+// CONTROL_RESPONSE. Everything else gets UNSPECIFIED. spanType is the resolved
+// tool name for tool_result rows (empty otherwise).
 //
 // HandleOutput drops string-content user envelopes before persistence. Queue
-// acceptance writes the USER_MESSAGE mark on the persisted input row. This
+// acceptance writes the USER_MESSAGE landmark on the persisted input row. This
 // classifier leaves other user text unmarked to prevent a duplicate jump target.
-func claudeUserEnvelopeMarkType(spanType string) leapmuxv1.MarkType {
+func claudeUserEnvelopeLandmarkKind(spanType string) leapmuxv1.LandmarkKind {
 	if (claudeProvider{}).IsSelfDisplayingControlTool(spanType) {
-		return leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE
+		return leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE
 	}
-	return leapmuxv1.MarkType_MARK_TYPE_UNSPECIFIED
+	return leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED
 }
 
-func claudeUserEnvelopeBlocksMarkType(blocks []contentBlock, spanTypeFor func(string) string) leapmuxv1.MarkType {
-	for _, block := range blocks {
+func (e *messageEnvelope) resultCompletion(interrupted bool) agent.MessageCompletion {
+	switch {
+	case e.explicitlyAbortedTurn() || interrupted:
+		return agent.MessageCompletionInterrupted
+	case e.IsError:
+		return agent.MessageCompletionError
+	default:
+		return agent.MessageCompletionComplete
+	}
+}
+
+func claudeLandmarkKindFor(sink agent.SpanServices, msgType string, env *messageEnvelope) leapmuxv1.LandmarkKind {
+	if msgType != claudeMsgTypeUser {
+		return leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED
+	}
+	for _, block := range env.ContentBlocks() {
 		if block.Type != "tool_result" || block.ToolUseID == "" {
 			continue
 		}
-		if claudeUserEnvelopeMarkType(spanTypeFor(block.ToolUseID)) == leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE {
-			return leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE
+		if claudeUserEnvelopeLandmarkKind(sink.GetSpanType(block.ToolUseID)) == leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE {
+			return leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE
 		}
 	}
-	return leapmuxv1.MarkType_MARK_TYPE_UNSPECIFIED
+	return leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED
 }
 
 // ContentBlocks returns the parsed content blocks from message.content.
@@ -668,19 +682,12 @@ func claudeSpanInfoFor(sink agent.SpanServices, msgType string, env *messageEnve
 	if msgType == claudeMsgTypeAssistant && spanID != "" && !spawns {
 		spanColor = sink.ReserveSpanColor(spanID, parentSpanID)
 	}
-	// A self-displaying control tool (AskUserQuestion/ExitPlanMode) forwarded as
-	// a tool_result gets its CONTROL_RESPONSE scroll-rail mark.
-	var markType leapmuxv1.MarkType
-	if msgType == claudeMsgTypeUser {
-		markType = claudeUserEnvelopeBlocksMarkType(env.ContentBlocks(), sink.GetSpanType)
-	}
 	return agent.SpanInfo{
 		ParentSpanID: parentSpanID,
 		SpanID:       spanID,
 		SpanType:     spanType,
 		SpanColor:    spanColor,
 		Closing:      closing,
-		MarkType:     markType,
 		NoSpan:       spawns,
 	}
 }

@@ -1323,6 +1323,25 @@ func (s *agentOutputSink) PersistMessage(source leapmuxv1.MessageSource, content
 // A native key permits only one completion event in its exact agent and session.
 // BroadcastGitStatus runs in a goroutine, so database reads and git commands do not block the provider's stdout reader.
 func (s *agentOutputSink) PersistTurnEnd(content agent.MessageContent, span agent.SpanInfo) error {
+	return s.persistTurnEnd(content, span, true)
+}
+
+// PersistTurnEndUnpublished stores a turn-end divider row with
+// LANDMARK_KIND_TURN_END and empty-completion validation, without emitting
+// live turn-end activity effects (AgentEvent_TurnEnd, git-status broadcast,
+// or permission-check pruning).
+func (s *agentOutputSink) PersistTurnEndUnpublished(content agent.MessageContent, span agent.SpanInfo) error {
+	return s.persistTurnEnd(content, span, false)
+}
+
+func (s *agentOutputSink) persistTurnEnd(content agent.MessageContent, span agent.SpanInfo, publish bool) error {
+	content.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_TURN_END
+	if content.Completion == "" {
+		slog.Error("turn end persisted with empty completion", "agent_id", s.agentID)
+	}
+	if !publish {
+		return s.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span)
+	}
 	if content.WriteReceipt == nil {
 		content.WriteReceipt = agent.NewTranscriptWriteReceipt()
 	}
@@ -1582,13 +1601,7 @@ func (s *agentOutputSink) PersistNotification(source leapmuxv1.MessageSource, co
 	if _, err := s.capturedOwner(content); err != nil {
 		return false, err
 	}
-	mode := notificationThreaded
-	var envelope struct {
-		Type string `json:"type"`
-	}
-	if err := json.Unmarshal(content.Original, &envelope); err == nil {
-		mode = notificationModeForType(envelope.Type, mode)
-	}
+	mode := notificationModeForType(notificationTypeOf(content.Original), notificationThreaded)
 	return s.h.writeNotification(s.agentID, s.agentProvider, s.plugin, source, content, mode)
 }
 
@@ -2556,8 +2569,6 @@ func (h *OutputHandler) clearNotifThread(agentID string, owner *transcriptOwner)
 }
 
 // createMessageRow persists a chat-message row, refusing invalid boundary values.
-// mark_type is stored as an integer and later rendered as a rail label, so reject
-// unknown enum values before they become misleading clickable dots.
 func createMessageRow(ctx context.Context, q *db.Queries, params db.CreateMessageParams) (int64, error) {
 	// An EMPTY supplement carries no compression, and NONE is what an empty
 	// blob is. The column says the same thing with DEFAULT 1, but the generated
@@ -2570,9 +2581,6 @@ func createMessageRow(ctx context.Context, q *db.Queries, params db.CreateMessag
 	}
 	if params.Source < leapmuxv1.MessageSource_MESSAGE_SOURCE_USER || params.Source > leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX {
 		return 0, fmt.Errorf("message %q has an unknown source %d", params.ID, params.Source)
-	}
-	if params.MarkType != nil && (*params.MarkType < leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE || *params.MarkType > leapmuxv1.MarkType_MARK_TYPE_CONTROL_RESPONSE) {
-		return 0, fmt.Errorf("message %q has an unknown mark_type %d", params.ID, *params.MarkType)
 	}
 	if params.AssembledKind != nil && (*params.AssembledKind < leapmuxv1.AssembledMessageKind_ASSEMBLED_MESSAGE_KIND_TEXT || *params.AssembledKind > leapmuxv1.AssembledMessageKind_ASSEMBLED_MESSAGE_KIND_PLAN) {
 		return 0, fmt.Errorf("message %q has an unknown assembled kind %d", params.ID, *params.AssembledKind)
@@ -2631,6 +2639,11 @@ func (h *OutputHandler) prepareMessage(agentID string, agentProvider leapmuxv1.A
 
 	msgID := id.Generate()
 	assembledKind, completion := agent.MessageMetadata(content)
+	landmarkKind := content.LandmarkKind
+	if !agent.StorableLandmarkKind(landmarkKind) {
+		slog.Error("ignoring unstorable landmark kind", "agent_id", agentID, "message_id", msgID, "landmark_kind", landmarkKind)
+		landmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED
+	}
 	compressed, compressionType := msgcodec.Compress(contentJSON)
 	supplementalJSON, supplementalErr := agent.EncodeMessageSupplement(content)
 	if supplementalErr != nil {
@@ -2661,7 +2674,7 @@ func (h *OutputHandler) prepareMessage(agentID string, agentProvider leapmuxv1.A
 		SpanType:                       span.SpanType,
 		SpanColor:                      int64(spanColor),
 		SpanLines:                      spanLines,
-		MarkType:                       workerdb.OptionalStorageEnum(span.MarkType),
+		LandmarkKind:                   workerdb.OptionalStorageEnum(landmarkKind),
 		AssembledKind:                  workerdb.OptionalStorageEnum(assembledKind),
 		Completion:                     workerdb.OptionalStorageEnum(completion),
 		CreatedAt:                      sqltime.NewSQLiteTime(now),
@@ -2683,7 +2696,7 @@ func (h *OutputHandler) prepareMessage(agentID string, agentProvider leapmuxv1.A
 		SpanType:                       span.SpanType,
 		SpanColor:                      spanColor,
 		SpanLines:                      spanLines,
-		MarkType:                       span.MarkType,
+		LandmarkKind:                   agent.EffectiveLandmarkKind(landmarkKind, completion),
 		AssembledKind:                  assembledKind,
 		Completion:                     completion,
 	}

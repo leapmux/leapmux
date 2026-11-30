@@ -234,7 +234,7 @@ func TestStoreAcceptRecordsTheSenderOfAnAgentMessage(t *testing.T) {
 	transcript, _, err := store.Accept(t.Context(), *prepared, DispatchResult{StartsTurn: true, NativeReceipt: native})
 	require.NoError(t, err)
 	assert.Equal(t, native.SessionID, transcript.AgentSessionID)
-	assert.Equal(t, leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE, transcript.MarkType, "the rail marks an agent message as it marks a user message")
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, transcript.LandmarkKind, "the rail marks an agent message as it marks a user message")
 	raw, err := msgcodec.Decompress(transcript.Content, transcript.ContentCompression)
 	require.NoError(t, err)
 	assert.JSONEq(t, `{"content":"Run the tests"}`, string(raw), "the row keeps the text that the sender wrote, without the header")
@@ -364,7 +364,7 @@ func TestStoreAcceptEchoedSteersRecordsTheSender(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, "sender-tab", decodeAgentMessageSender(t, rows[0]).GetTabId())
-	assert.Equal(t, leapmuxv1.MarkType_MARK_TYPE_USER_MESSAGE, rows[0].MarkType)
+	assert.Equal(t, leapmuxv1.LandmarkKind_LANDMARK_KIND_USER_MESSAGE, rows[0].LandmarkKind)
 }
 
 // The Manager asks the dispatcher about the kind that the store will store:

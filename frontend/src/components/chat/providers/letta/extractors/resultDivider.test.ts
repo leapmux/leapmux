@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { drawTurnEnd } from '~/test-support/turnEndDivider'
 import { lettaResultDivider } from './resultDivider'
 
 /** One native `turn_finished` frame, as the App Server sends it. */
@@ -17,11 +18,11 @@ describe('lettaResultDivider', () => {
   // The Worker records how the native `stop_reason` ended the turn, so the divider
   // reads that record and never the stop words of one Letta Code release.
   it('reads a turn that the Worker recorded as interrupted as an interrupted turn', () => {
-    expect(lettaResultDivider(turnFinished('cancelled'), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
+    expect(drawTurnEnd(lettaResultDivider, turnFinished('cancelled'), MessageCompletion.INTERRUPTED)).toEqual({ label: 'Turn interrupted' })
   })
 
   it('reads a turn that the Worker recorded as failed as a failed turn', () => {
-    expect(lettaResultDivider(turnFinished('error'), MessageCompletion.ERROR)).toEqual({ label: 'Turn failed', isError: true })
+    expect(drawTurnEnd(lettaResultDivider, turnFinished('error'), MessageCompletion.ERROR)).toEqual({ label: 'Turn failed', isError: true })
   })
 
   it('states the native error on the failed divider with separate detail', () => {
@@ -30,12 +31,12 @@ describe('lettaResultDivider', () => {
         error: { message: 'First line.\nSecond line.' },
       },
     })
-    expect(lettaResultDivider({
+    expect(drawTurnEnd(lettaResultDivider, {
       ...turnFinished('error'),
       error,
     }, MessageCompletion.ERROR))
       .toEqual({ label: 'Turn failed — First line.', detail: 'Second line.', isError: true })
-    expect(lettaResultDivider({
+    expect(drawTurnEnd(lettaResultDivider, {
       ...turnFinished('error'),
       error: '  ',
     }, MessageCompletion.ERROR))
@@ -47,12 +48,12 @@ describe('lettaResultDivider', () => {
     ['a turn with no record', undefined],
     ['a turn with an unspecified record', MessageCompletion.UNSPECIFIED],
   ])('reads %s as an ended turn', (_name, completion) => {
-    expect(lettaResultDivider(turnFinished(), completion)).toEqual({ label: 'Turn ended' })
+    expect(drawTurnEnd(lettaResultDivider, turnFinished(), completion)).toEqual({ label: 'Turn ended' })
   })
 
   it('does not claim an old kind discriminator that the worker never stores', () => {
     const { type: _type, ...frame } = turnFinished()
-    expect(lettaResultDivider({ ...frame, kind: 'turn_finished' }, MessageCompletion.INTERRUPTED)).toBeNull()
+    expect(lettaResultDivider({ ...frame, kind: 'turn_finished' }, 'interrupted')).toBeNull()
   })
 
   it.each([
@@ -79,6 +80,6 @@ describe('lettaResultDivider', () => {
     ['a string', 'turn_finished'],
     ['null', null],
   ])('returns null for %s', (_name, frame) => {
-    expect(lettaResultDivider(frame, MessageCompletion.INTERRUPTED)).toBeNull()
+    expect(lettaResultDivider(frame, 'interrupted')).toBeNull()
   })
 })

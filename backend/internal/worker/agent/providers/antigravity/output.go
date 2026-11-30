@@ -218,6 +218,7 @@ func (a *Agent) persistStep(state *cascadeState, index int, step antigravityStep
 
 	splitPlannerResponse := false
 	compactionTrigger := ""
+	landmark := leapmuxv1.LandmarkKind_LANDMARK_KIND_UNSPECIFIED
 	switch step.Type {
 	case contracts.AntigravityStepTypePlannerResponse:
 		text, thinking := step.PlannerResponse.visibleContent()
@@ -249,6 +250,9 @@ func (a *Agent) persistStep(state *cascadeState, index int, step antigravityStep
 			a.consumeStep(state, index)
 			return nil
 		}
+		if message.SourceMetadata.Tool.ToolCall.Name != contracts.AntigravityToolInvokeSubagent {
+			landmark = leapmuxv1.LandmarkKind_LANDMARK_KIND_SUBAGENT_REPORT
+		}
 	case contracts.AntigravityStepTypeErrorMessage:
 		a.consumeStep(state, index)
 		return nil
@@ -267,6 +271,7 @@ func (a *Agent) persistStep(state *cascadeState, index int, step antigravityStep
 		if manualCheckpoint {
 			compactionTrigger = "manual"
 		}
+		landmark = leapmuxv1.LandmarkKind_LANDMARK_KIND_COMPACTION
 	}
 	cleaned, err := scrubStep(raw, compactionTrigger)
 	if err != nil {
@@ -289,6 +294,7 @@ func (a *Agent) persistStep(state *cascadeState, index int, step antigravityStep
 		Original: cleaned, Completion: completion, AgentSessionID: state.id,
 		IdempotencyKey: stepMessageKey(state.id, index),
 		NativeTurnID:   step.Metadata.ExecutionID,
+		LandmarkKind:   landmark,
 	}
 	contents := []agent.MessageContent{content}
 	if splitPlannerResponse {

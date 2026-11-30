@@ -1,4 +1,5 @@
 import type { Accessor } from 'solid-js'
+import type { StepTarget } from '~/components/chat/timeline/chatNavigator'
 import type { NewTabTarget, NewWorkspacePayload } from '~/components/shell/AppShellDialogs'
 import type { TabContext } from '~/components/shell/tabContext'
 import type { useAgentOperations } from '~/components/shell/useAgentOperations'
@@ -55,6 +56,9 @@ export interface UseShortcutsProps {
   splitFocusedTile: (direction: SplitOrientation) => void
   advanceFocusedInputQueue: () => Promise<void>
   scrollFocusedTabPage: (direction: -1 | 1) => void
+  stepFocusedChat: (target: StepTarget, direction: -1 | 1) => void
+  toggleFocusedChatOutline: () => void
+  backFocusedChat: () => void
   writeToFocusedTerminal: (data: string) => void
   /**
    * Active tab's working context (worker, dir, home). Same getter shape
@@ -124,6 +128,9 @@ export function useShortcuts(props: UseShortcutsProps): void {
     splitFocusedTile,
     advanceFocusedInputQueue,
     scrollFocusedTabPage,
+    stepFocusedChat,
+    toggleFocusedChatOutline,
+    backFocusedChat,
     writeToFocusedTerminal,
     getCurrentTabContext,
     customKeybindings,
@@ -266,6 +273,28 @@ export function useShortcuts(props: UseShortcutsProps): void {
 
   cmd('chat.sendMessage', 'Send Message', () => {
     void getFocusedChatPanel()?.send()
+  }, 'Chat')
+
+  cmd('chat.previousPrompt', 'Go to Previous Prompt', () => {
+    stepFocusedChat('prompt', -1)
+  }, 'Chat')
+  cmd('chat.nextPrompt', 'Go to Next Prompt', () => {
+    stepFocusedChat('prompt', 1)
+  }, 'Chat')
+  cmd('chat.previousAttention', 'Go to Previous Landmark That Needs You', () => {
+    stepFocusedChat('attention', -1)
+  }, 'Chat')
+  cmd('chat.nextAttention', 'Go to Next Landmark That Needs You', () => {
+    stepFocusedChat('attention', 1)
+  }, 'Chat')
+  cmd('chat.nextError', 'Go to Next Error', () => {
+    stepFocusedChat('error', 1)
+  }, 'Chat')
+  cmd('chat.toggleOutline', 'Toggle Chat Outline', () => {
+    toggleFocusedChatOutline()
+  }, 'Chat')
+  cmd('chat.navigateBack', 'Go Back in Chat', () => {
+    backFocusedChat()
   }, 'Chat')
 
   cmd('chat.advanceInputQueue', 'Resume Queue and Steer or Preempt', () => {
