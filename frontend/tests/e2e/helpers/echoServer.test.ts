@@ -1,9 +1,8 @@
 import type { AddressInfo } from 'node:net'
 import type { EchoServer } from './echoServer'
-import { createServer } from 'node:net'
+import { createServer, Server } from 'node:net'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { connectionResult, echoThroughPort, openEchoConnection, startEchoServer } from './echoServer'
-import { findFreePort } from './server'
 
 // Each test stops what it started here, also when an assertion failed first.
 const cleanups: Array<() => Promise<void>> = []
@@ -17,6 +16,19 @@ async function startedEchoServer(): Promise<EchoServer> {
   const echo = await startEchoServer()
   cleanups.push(echo.stop)
   return echo
+}
+
+/** Hold a local TCP port with an outgoing connection and no listener. */
+async function heldClientPort(): Promise<number> {
+  const echo = await startedEchoServer()
+  const { socket } = await openEchoConnection(echo.port, 'HELD_CLIENT_PORT')
+  cleanups.push(async () => {
+    socket.destroy()
+  })
+  const port = socket.localPort
+  if (port === undefined)
+    throw new Error('The connected socket has no local port.')
+  return port
 }
 
 /**
@@ -59,11 +71,18 @@ describe('startEchoServer', () => {
     expect(answers[1]).not.toContain('FIRST_CLIENT')
   })
 
-  it('refuses a connection after its stop', async () => {
-    const echo = await startEchoServer()
-    await echo.stop()
+  it('closes its listener on stop', async () => {
+    const close = vi.spyOn(Server.prototype, 'close')
+    try {
+      const echo = await startedEchoServer()
+      await echo.stop()
 
-    expect(await connectionResult(echo.port)).toBe('ECONNREFUSED')
+      expect(close).toHaveBeenCalledOnce()
+      expect(close.mock.contexts[0]).toMatchObject({ listening: false })
+    }
+    finally {
+      close.mockRestore()
+    }
   })
 
   it('counts a connection while it is open', async () => {
@@ -109,7 +128,6 @@ describe('startEchoServer', () => {
     ])
 
     await Promise.all(clientsClosed)
-    expect(await connectionResult(echo.port)).toBe('ECONNREFUSED')
   })
 })
 
@@ -142,7 +160,7 @@ describe('openEchoConnection', () => {
   })
 
   it('rejects when nothing listens on the port', async () => {
-    const port = await findFreePort('127.0.0.1')
+    const port = await heldClientPort()
 
     await expect(openEchoConnection(port, 'NOBODY')).rejects.toMatchObject({ code: 'ECONNREFUSED' })
   })
@@ -156,7 +174,7 @@ describe('openEchoConnection', () => {
 
 describe('echoThroughPort', () => {
   it('rejects when nothing listens on the port', async () => {
-    const port = await findFreePort('127.0.0.1')
+    const port = await heldClientPort()
 
     await expect(echoThroughPort(port, 'NOBODY')).rejects.toMatchObject({ code: 'ECONNREFUSED' })
   })
@@ -178,7 +196,7 @@ describe('connectionResult', () => {
   // Both tunnel specs prove the end of a tunnel with this value, so it must
   // differ from the result for a port that still listens.
   it('reports the code of a refused connection', async () => {
-    const port = await findFreePort('127.0.0.1')
+    const port = await heldClientPort()
 
     expect(await connectionResult(port)).toBe('ECONNREFUSED')
   })

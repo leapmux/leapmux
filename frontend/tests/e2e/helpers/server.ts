@@ -79,9 +79,9 @@ export function getGlobalState(): E2EGlobalState {
 // ──────────────────────────────────────────────
 
 /**
- * Find a TCP port that is free on `host`, or on every interface when `host` is
- * absent. A listener that binds 127.0.0.1 passes '127.0.0.1'. A server that
- * binds every interface passes nothing.
+ * Probe an ephemeral TCP port on `host`, or on every interface when `host` is
+ * absent. The probe closes its listener before returning, so another process
+ * can claim the port before the caller binds it.
  */
 export function findFreePort(host?: string): Promise<number> {
   return new Promise((resolve, reject) => {
