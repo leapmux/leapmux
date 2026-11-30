@@ -15,9 +15,14 @@ import { chooseClipSource } from './lib/clip-source.mjs';
   const mq = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
   const pauseTimers = new WeakMap();
   const inViewport = new WeakMap();
+  const sceneControllers = new WeakMap();
   const FADE_FALLBACK_MS = 380;
+  const AUTO_ADVANCE_DELAY_MS = 2500;
+  const SWIPE_MIN_X = 40;
+  const SWIPE_RATIO = 1.2;
   const SCENES = '.lm-scenes';
   const SCENE_PANEL = '.lm-scene-panel';
+  const SCENE_STAGE = '.lm-scene-stage';
 
   function isDarkTheme() {
     return document.documentElement.classList.contains('dark');
@@ -85,12 +90,18 @@ import { chooseClipSource } from './lib/clip-source.mjs';
     }
   }
 
-  function syncVideo(video, visible, restart) {
+  function syncVideo(video, visible, restart, options) {
     const matchesTheme = (video.dataset.themeVariant === 'dark') === isDarkTheme();
     const reduced = isReducedMotion();
+    const pageVisible = !document.hidden;
+    const autoCycle = Boolean(options && options.autoCycle && !reduced);
     clearPauseTimer(video);
 
-    if (visible && matchesTheme) {
+    if (video.dataset.videoRole === 'scene') {
+      video.loop = !autoCycle;
+    }
+
+    if (visible && pageVisible && matchesTheme) {
       hydrateVideo(video);
       if (reduced) {
         showControls(video);
@@ -109,14 +120,17 @@ import { chooseClipSource } from './lib/clip-source.mjs';
         // Safari with "Never Auto-Play", Firefox with "Block Audio and Video",
         // and iOS in Low Power Mode refuse to start a clip by itself. A pause
         // that interrupts the start rejects with AbortError and needs nothing.
-        if (error && error.name === 'NotAllowedError') showControls(video);
+        if (error && error.name === 'NotAllowedError') {
+          showControls(video);
+          if (options && options.onAutoplayBlocked) options.onAutoplayBlocked();
+        }
       });
       return;
     }
 
     if (!video.paused) {
       const panel = video.closest(SCENE_PANEL);
-      if (panel && !reduced && matchesTheme) {
+      if (panel && !reduced && matchesTheme && pageVisible) {
         // Keep the clip of the outgoing scene moving during its CSS opacity crossfade.
         const finishPause = () => {
           clearPauseTimer(video);
@@ -144,10 +158,17 @@ import { chooseClipSource } from './lib/clip-source.mjs';
 
     const syncScenes = (root, restartActive) => {
       const rootVisible = inViewport.get(root) !== false;
+      const controller = sceneControllers.get(root);
+      const autoCycle = Boolean(controller && controller.isAutoCycling());
+      const onAutoplayBlocked = controller ? controller.stopAutoCycle : null;
+      if (controller) controller.onVisibilitySync(rootVisible && !document.hidden);
       root.querySelectorAll(SCENE_PANEL).forEach((panel) => {
         const panelActive = panel.classList.contains('is-active');
         panel.querySelectorAll('video.lm-managed-video').forEach((video) => {
-          syncVideo(video, rootVisible && panelActive, restartActive && panelActive);
+          syncVideo(video, rootVisible && panelActive, restartActive && panelActive, {
+            autoCycle,
+            onAutoplayBlocked,
+          });
         });
       });
     };
@@ -167,8 +188,44 @@ import { chooseClipSource } from './lib/clip-source.mjs';
 
       const tabs = Array.from(root.querySelectorAll('[role="tab"]'));
       const panels = Array.from(root.querySelectorAll('[role="tabpanel"]'));
+      const stage = root.querySelector(SCENE_STAGE) || root;
 
-      const activate = (nextTab, focusTab) => {
+      let autoCycle = tabs.length > 1;
+      let hovered = false;
+      let focused = false;
+      let advanceTimer = null;
+      let pendingAdvance = false;
+
+      const clearAdvanceTimer = () => {
+        if (advanceTimer !== null) {
+          clearTimeout(advanceTimer);
+          advanceTimer = null;
+        }
+      };
+
+      const activeIndex = () => {
+        const idx = tabs.findIndex((tab) => tab.getAttribute('aria-selected') === 'true');
+        return idx >= 0 ? idx : 0;
+      };
+
+      const canAutoCycle = () =>
+        autoCycle && tabs.length > 1 && !isReducedMotion() && !document.hidden && inViewport.get(root) !== false;
+
+      const stopAutoCycle = () => {
+        autoCycle = false;
+        pendingAdvance = false;
+        clearAdvanceTimer();
+        root.querySelectorAll('video.lm-managed-video[data-video-role="scene"]').forEach((video) => {
+          video.loop = true;
+        });
+      };
+
+      const activate = (nextTab, focusTab, manual) => {
+        if (manual) stopAutoCycle();
+        else {
+          clearAdvanceTimer();
+          pendingAdvance = false;
+        }
         const targetId = nextTab.getAttribute('aria-controls');
         tabs.forEach((tab) => {
           const active = tab === nextTab;
@@ -191,8 +248,86 @@ import { chooseClipSource } from './lib/clip-source.mjs';
         syncScenes(root, true);
       };
 
+      const scheduleAdvance = () => {
+        clearAdvanceTimer();
+        if (!autoCycle || tabs.length <= 1 || isReducedMotion()) {
+          pendingAdvance = false;
+          return;
+        }
+        if (hovered || focused || document.hidden || inViewport.get(root) === false) {
+          pendingAdvance = true;
+          return;
+        }
+        pendingAdvance = false;
+        advanceTimer = setTimeout(() => {
+          advanceTimer = null;
+          if (!canAutoCycle() || hovered || focused) {
+            pendingAdvance = autoCycle && !isReducedMotion();
+            return;
+          }
+          const next = (activeIndex() + 1) % tabs.length;
+          activate(tabs[next], false, false);
+        }, AUTO_ADVANCE_DELAY_MS);
+      };
+
+      sceneControllers.set(root, {
+        isAutoCycling: () => autoCycle && tabs.length > 1 && !isReducedMotion(),
+        stopAutoCycle,
+        onVisibilitySync: (visible) => {
+          if (isReducedMotion()) {
+            clearAdvanceTimer();
+            pendingAdvance = false;
+            return;
+          }
+          if (!visible) {
+            if (advanceTimer !== null) {
+              clearAdvanceTimer();
+              pendingAdvance = true;
+            }
+          } else if (pendingAdvance && !hovered && !focused) {
+            scheduleAdvance();
+          }
+        },
+      });
+
+      // Advance calmly after the active scene's clip completes once.
+      root.querySelectorAll('video.lm-managed-video[data-video-role="scene"]').forEach((video) => {
+        video.addEventListener('ended', () => {
+          if (!autoCycle || video.controls || isReducedMotion()) return;
+          const panel = video.closest(SCENE_PANEL);
+          if (!panel || !panel.classList.contains('is-active')) return;
+          if ((video.dataset.themeVariant === 'dark') !== isDarkTheme()) return;
+          scheduleAdvance();
+        });
+      });
+
+      // Pause pending tab switches while the visitor hovers or focuses the scenes.
+      root.addEventListener('pointerenter', () => {
+        hovered = true;
+        if (advanceTimer !== null) {
+          clearAdvanceTimer();
+          pendingAdvance = true;
+        }
+      });
+      root.addEventListener('pointerleave', () => {
+        hovered = false;
+        if (pendingAdvance) scheduleAdvance();
+      });
+      root.addEventListener('focusin', () => {
+        focused = true;
+        if (advanceTimer !== null) {
+          clearAdvanceTimer();
+          pendingAdvance = true;
+        }
+      });
+      root.addEventListener('focusout', (event) => {
+        if (event.relatedTarget && root.contains(event.relatedTarget)) return;
+        focused = false;
+        if (pendingAdvance) scheduleAdvance();
+      });
+
       tabs.forEach((tab, index) => {
-        tab.addEventListener('click', () => activate(tab, false));
+        tab.addEventListener('click', () => activate(tab, false, true));
         tab.addEventListener('keydown', (event) => {
           let nextIndex = null;
           if (event.key === 'ArrowRight') nextIndex = (index + 1) % tabs.length;
@@ -201,9 +336,60 @@ import { chooseClipSource } from './lib/clip-source.mjs';
           else if (event.key === 'End') nextIndex = tabs.length - 1;
           if (nextIndex === null) return;
           event.preventDefault();
-          activate(tabs[nextIndex], true);
+          activate(tabs[nextIndex], true, true);
         });
       });
+
+      // Horizontal touch swipe on the scene stage switches tabs while keeping
+      // vertical scrolling and multi-touch pinch-zoom untouched.
+      if (tabs.length > 1) {
+        let swipe = null;
+        stage.addEventListener(
+          'touchstart',
+          (event) => {
+            if (!event.touches || event.touches.length !== 1) {
+              swipe = null;
+              return;
+            }
+            const targetVideo = event.target && event.target.closest && event.target.closest('video');
+            if (targetVideo && targetVideo.controls) {
+              swipe = null;
+              return;
+            }
+            const touch = event.touches[0];
+            swipe = { x: touch.clientX, y: touch.clientY, cancelled: false };
+          },
+          { passive: true }
+        );
+        stage.addEventListener(
+          'touchmove',
+          (event) => {
+            if (!swipe) return;
+            if (!event.touches || event.touches.length > 1) swipe.cancelled = true;
+          },
+          { passive: true }
+        );
+        stage.addEventListener('touchcancel', () => {
+          swipe = null;
+        });
+        stage.addEventListener(
+          'touchend',
+          (event) => {
+            if (!swipe) return;
+            const start = swipe;
+            swipe = null;
+            if (start.cancelled || !event.changedTouches || event.changedTouches.length === 0) return;
+            const touch = event.changedTouches[0];
+            const dx = touch.clientX - start.x;
+            const dy = touch.clientY - start.y;
+            if (Math.abs(dx) < SWIPE_MIN_X || Math.abs(dx) <= Math.abs(dy) * SWIPE_RATIO) return;
+            const delta = dx < 0 ? 1 : -1;
+            const nextIndex = (activeIndex() + delta + tabs.length) % tabs.length;
+            activate(tabs[nextIndex], false, true);
+          },
+          { passive: true }
+        );
+      }
     });
 
     if (typeof IntersectionObserver !== 'undefined') {
@@ -233,6 +419,8 @@ import { chooseClipSource } from './lib/clip-source.mjs';
       if (mq.addEventListener) mq.addEventListener('change', syncAll);
       else if (mq.addListener) mq.addListener(syncAll);
     }
+
+    document.addEventListener('visibilitychange', syncAll);
 
     if (typeof MutationObserver !== 'undefined') {
       let lastIsDark = isDarkTheme();

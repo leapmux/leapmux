@@ -102,9 +102,9 @@
 
 .lm-table-filter-pill {
   appearance: none;
-  padding: 0.25rem 0.625rem;
+  padding: 0.25rem 0.75rem;
   border: 1px solid var(--hx-color-gray-300);
-  border-radius: var(--hx-radius-md);
+  border-radius: 999px;
   background: var(--hx-color-gray-50);
   color: var(--hx-color-gray-700);
   font-size: 0.8125rem;
@@ -156,4 +156,10 @@
   border-color: var(--hx-color-gray-700);
   background: var(--hx-color-gray-900);
   color: var(--hx-color-gray-400);
+}
+
+/* Keep shortcut key chords intact in keyboard-shortcut reference tables. */
+.lm-table-filter--shortcuts ~ table td:nth-child(2) code,
+.lm-table-filter--shortcuts ~ table td:nth-child(3) code {
+  white-space: nowrap;
 }

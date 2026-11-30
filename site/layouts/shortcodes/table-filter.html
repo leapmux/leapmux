@@ -9,7 +9,8 @@
 {{- $label := .Get "label" | default $placeholder -}}
 {{- $scope := .Get "scope" | default "" -}}
 {{- $param := .Get "param" | default "" -}}
-<div class="lm-table-filter not-prose" data-table-filter{{ with $scope }} data-table-filter-scope="{{ . }}"{{ end }}{{ with $param }} data-table-filter-param="{{ . }}"{{ end }}>
+{{- $class := .Get "class" | default "" -}}
+<div class="lm-table-filter not-prose{{ with $class }} {{ . }}{{ end }}" data-table-filter{{ with $scope }} data-table-filter-scope="{{ . }}"{{ end }}{{ with $param }} data-table-filter-param="{{ . }}"{{ end }}>
   <div class="lm-table-filter-bar">
     <input
       type="search"

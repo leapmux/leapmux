@@ -137,14 +137,35 @@
   width: 100%;
 }
 
-.lm-agent-page .content table th:nth-child(3),
-.lm-agent-page .content table td:nth-child(3) {
-  width: 100%;
+@media (max-width: 39.99rem) {
+  .lm-agent-page .content table {
+    font-size: 0.875rem;
+  }
+
+  .lm-agent-page .content table th,
+  .lm-agent-page .content table td {
+    padding: 0.5rem 0.5rem;
+  }
+
+  .lm-agent-page .content table th:nth-child(1),
+  .lm-agent-page .content table td:nth-child(1) {
+    width: 34%;
+  }
+
+  .lm-agent-page .content table th:nth-child(2),
+  .lm-agent-page .content table td:nth-child(2) {
+    width: 28%;
+  }
 }
 
 @media (min-width: 40rem) {
   .lm-agent-page .content table th:nth-child(-n + 2),
   .lm-agent-page .content table td:nth-child(-n + 2) {
     white-space: nowrap;
+  }
+
+  .lm-agent-page .content table th:nth-child(3),
+  .lm-agent-page .content table td:nth-child(3) {
+    width: 100%;
   }
 }

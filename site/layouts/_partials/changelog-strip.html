@@ -39,7 +39,7 @@
     <article class="lm-changelog-card">
       <time class="lm-changelog-date" datetime="{{ .date }}">{{ .label | default .date }}</time>
       <h3 class="lm-changelog-card-title">
-        <a href="{{ $changelogURL }}#{{ $anchor }}">{{ .title }}</a>
+        <a class="lm-changelog-card-link" href="{{ $changelogURL }}#{{ $anchor }}">{{ .title }}</a>
       </h3>
       {{- with .summary -}}
       <p class="lm-changelog-card-summary">{{ . | $page.RenderString (dict "display" "inline") }}</p>

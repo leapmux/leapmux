@@ -136,6 +136,11 @@
           .run({ nodes })
           .then(() => {
             nodes.forEach((el) => {
+              const svg = el.querySelector("svg");
+              const vbWidth = svg?.viewBox?.baseVal?.width || 0;
+              if (svg && vbWidth > 540) {
+                svg.style.minWidth = `${Math.min(Math.round(vbWidth * 0.72), 640)}px`;
+              }
               if (el.dataset.processed) observer.unobserve(el);
             });
           })

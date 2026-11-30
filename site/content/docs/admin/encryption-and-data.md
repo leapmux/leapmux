@@ -54,16 +54,18 @@ Treat `encryption.key` as a top-grade secret. It stores raw base64 key material 
 Encryption key rotation and pepper rotation are independent operations with very different operational impact:
 
 ```mermaid
-flowchart LR
-    subgraph KeyRot["Encryption Key Rotation (Routine — Zero Disruption)"]
+flowchart TD
+    subgraph KeyRot["Key rotation"]
+        direction TB
         K1["1. recover encryption-key rotate"] --> K2["2. daemon hub restart"]
         K2 --> K3["3. recover encryption-key reencrypt"]
-        K3 --> K4["4. recover encryption-key remove <old>"]
-        K4 --> KOut["Sessions, Workers, and\ntokens stay active"]
+        K3 --> K4["4. recover encryption-key remove &lt;old&gt;"]
+        K4 --> KOut["Zero disruption:<br/>sessions, Workers, and<br/>tokens stay active"]
     end
-    subgraph PepRot["Pepper Rotation (Compromise Response — Full Invalidation)"]
+    subgraph PepRot["Pepper rotation"]
+        direction TB
         P1["1. recover encryption-key rotate-pepper --yes"] --> P2["2. daemon hub restart"]
-        P2 --> POut["Signs out all sessions;\ninvalidates Worker, API, delegation\ntokens, app secrets & reg keys"]
+        P2 --> POut["Full invalidation:<br/>signs out sessions and revokes<br/>Worker, API, delegation tokens,<br/>app secrets, and reg keys"]
     end
 ```
 
@@ -146,18 +148,18 @@ The Hub database and `encryption.key` are a **matched pair** — always back the
 ```mermaid
 flowchart TD
     subgraph HubSide["Hub Persistence (Matched Pair)"]
-        HubDB[("Hub Database\n(hub.db SQLite or\nExternal PostgreSQL / MySQL)")]
-        KeyFile["encryption.key (mode 0600)\nKey ring + Token pepper"]
+        HubDB[("Hub Database<br/>(hub.db SQLite or<br/>External PostgreSQL / MySQL)")]
+        KeyFile["encryption.key (mode 0600)<br/>Key ring + Token pepper"]
         HubDB <-->|"Back up and restore together"| KeyFile
     end
     subgraph WorkerSide["Each Worker Host"]
-        StateJSON["state.json (mode 0600)\nWorker ID, token, E2EE private keys"]
-        PendingJSON["pending-registration.json\n(only while registration is unfinished)"]
-        WorkerDB[("worker.db\nAgent & terminal history")]
+        StateJSON["state.json (mode 0600)<br/>Worker ID, token, E2EE private keys"]
+        PendingJSON["pending-registration.json<br/>(only while registration is unfinished)"]
+        WorkerDB[("worker.db<br/>Agent & terminal history")]
         StateJSON ~~~ PendingJSON ~~~ WorkerDB
     end
     subgraph ClientSide["Browser / Desktop Client"]
-        BrowserCache["IndexedDB Local Storage\nRendered message cache +\nPer-account Worker trust pins"]
+        BrowserCache["IndexedDB Local Storage<br/>Rendered message cache +<br/>Per-account Worker trust pins"]
     end
     HubSide ~~~ WorkerSide ~~~ ClientSide
 ```

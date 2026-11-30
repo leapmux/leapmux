@@ -45,6 +45,14 @@
   visibility: visible;
 }
 
+/* Keep the rightmost column's hover label inside its horizontal scroll box. */
+th:last-child .provider-hover-label,
+td:last-child .provider-hover-label {
+  left: auto;
+  right: 0;
+  transform: none;
+}
+
 .dark .provider-hover-label {
   background: var(--hx-color-gray-100);
   color: var(--hx-color-gray-900);

@@ -1,0 +1,20 @@
+{{- /*
+  Branded 404 page extending Hextra's base layout so missing URLs keep the
+  site navbar, search, theme toggle, footer, and clear links back into the site.
+*/ -}}
+{{ define "main" }}
+  {{ partial "sidebar.html" (dict "context" . "disableSidebar" true) }}
+  <main id="content" class="lm-not-found">
+    <p class="lm-eyebrow">Error 404</p>
+    <h1 class="lm-not-found-title">Page not found</h1>
+    <p class="lm-not-found-body">
+      The page you asked for moved or does not exist. Try searching from the bar
+      above, or start from one of these pages.
+    </p>
+    <div class="lm-actions lm-not-found-actions">
+      <a class="lm-btn-primary" href="{{ site.Home.RelPermalink }}">Back to home</a>
+      <a class="lm-btn-secondary" href="{{ "docs/" | relURL }}">Read the docs</a>
+      <a class="lm-btn-secondary" href="{{ "download/" | relURL }}">Download LeapMux</a>
+    </div>
+  </main>
+{{ end }}

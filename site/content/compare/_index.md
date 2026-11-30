@@ -1,6 +1,9 @@
 ---
 title: "Compare"
 description: "How LeapMux compares with tmux, Orca, Herdr, cmux, T3 Code, and Paseo: what each tool is, where LeapMux is the better choice, and where the other tool is."
+breadcrumbs: false
+cascade:
+  type: docs
 ---
 
 LeapMux is one of several tools that run coding agents in parallel. Each page below compares it with one of them, and states where the other tool is the better choice.

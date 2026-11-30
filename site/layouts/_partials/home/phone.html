@@ -13,15 +13,44 @@
   </div>
   <div class="lm-phone-device">
     <div class="lm-phone-frame">
-      {{- range $variant := slice "light" "dark" }}
-        {{- partial "doc-image.html" (dict
-          "name" (printf "%s-%s" $section.screenshot $variant)
-          "alt" $section.alt
-          "class" (printf "doc-screenshot-%s" $variant)
-          "sizes" "280px"
-          "pos" "data/home.yaml: phone"
-        ) }}
-      {{- end }}
+      <span class="lm-phone-btn lm-phone-btn--action" aria-hidden="true"></span>
+      <span class="lm-phone-btn lm-phone-btn--vol-up" aria-hidden="true"></span>
+      <span class="lm-phone-btn lm-phone-btn--vol-down" aria-hidden="true"></span>
+      <span class="lm-phone-btn lm-phone-btn--power" aria-hidden="true"></span>
+      <div class="lm-phone-screen">
+        <div class="lm-phone-statusbar" aria-hidden="true">
+          <span class="lm-phone-time">9:41</span>
+          <span class="lm-phone-island"><span class="lm-phone-camera"></span></span>
+          <span class="lm-phone-indicators">
+            <svg viewBox="0 0 16 11" width="13" height="9" fill="currentColor" aria-hidden="true">
+              <rect x="0" y="7" width="2.6" height="4" rx="0.8"/>
+              <rect x="4" y="5" width="2.6" height="6" rx="0.8"/>
+              <rect x="8" y="2.5" width="2.6" height="8.5" rx="0.8"/>
+              <rect x="12" y="0" width="2.6" height="11" rx="0.8"/>
+            </svg>
+            <svg viewBox="0 0 15 11" width="12" height="9" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" aria-hidden="true">
+              <path d="M1.2 3.8a9 9 0 0 1 12.6 0"/>
+              <path d="M3.7 6.5a5.4 5.4 0 0 1 7.6 0"/>
+              <circle cx="7.5" cy="9.4" r="1.1" fill="currentColor" stroke="none"/>
+            </svg>
+            <svg viewBox="0 0 24 11" width="20" height="9" fill="none" aria-hidden="true">
+              <rect x="0.75" y="0.75" width="19.5" height="9.5" rx="2.5" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.2"/>
+              <rect x="2.5" y="2.5" width="15" height="6" rx="1.2" fill="currentColor"/>
+              <path d="M21.5 3.8v3.4a1.4 1.4 0 0 0 0-3.4Z" fill="currentColor" fill-opacity="0.5"/>
+            </svg>
+          </span>
+        </div>
+        {{- range $variant := slice "light" "dark" }}
+          {{- partial "doc-image.html" (dict
+            "name" (printf "%s-%s" $section.screenshot $variant)
+            "alt" $section.alt
+            "class" (printf "doc-screenshot-%s" $variant)
+            "sizes" "280px"
+            "pos" "data/home.yaml: phone"
+          ) }}
+        {{- end }}
+        <div class="lm-phone-homebar" aria-hidden="true"><span></span></div>
+      </div>
     </div>
   </div>
 </section>
