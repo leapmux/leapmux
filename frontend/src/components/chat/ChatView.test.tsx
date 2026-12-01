@@ -6367,6 +6367,42 @@ describe('chat view virtualized with stubbed deps', () => {
       ))
       admitRows()
       expect(queryByTestId('chat-step-buttons')).toBeNull()
+      expect(queryByTestId('chat-episode-header-step-buttons')).toBeNull()
+    })
+
+    it('steps prompts from the episode header buttons and disables at boundaries', async () => {
+      const { getByTestId } = render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+            message('m3', 5),
+            message('m4', 6),
+          ]}
+          timeline={buildTimeline({
+            minSeq: 1n,
+            maxSeq: 6n,
+            landmarks: [
+              lm(1, LandmarkKind.USER_MESSAGE),
+              lm(2, LandmarkKind.TURN_END),
+              lm(5, LandmarkKind.USER_MESSAGE),
+              lm(6, LandmarkKind.TURN_END),
+            ],
+          })}
+        />
+      ))
+      admitRows()
+      await Promise.resolve()
+
+      const prevBtn = getByTestId('chat-episode-header-previous-prompt') as HTMLButtonElement
+      const nextBtn = getByTestId('chat-episode-header-next-prompt') as HTMLButtonElement
+      // Viewport starts at row 1 (first prompt): previous is disabled, next steps to seq 5.
+      expect(prevBtn.disabled).toBe(true)
+      expect(nextBtn.disabled).toBe(false)
+
+      fireEvent.click(nextBtn)
+      await Promise.resolve()
+      expect((mockState.scrollStub as { jumpToSeq: ReturnType<typeof vi.fn> }).jumpToSeq).toHaveBeenCalledWith(5n, undefined)
     })
 
     it('reports read position on wheel, header pointerdown, and api.step, and not on bare scroll', async () => {

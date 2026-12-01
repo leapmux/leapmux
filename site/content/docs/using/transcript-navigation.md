@@ -7,7 +7,7 @@ weight: 3
 
 Long coding-agent sessions can accumulate dozens of prompts, tool calls, diffs, and errors. LeapMux indexes transcript landmarks on the Worker across the entire session history — including older rows not yet loaded into the browser — so every navigation surface covers the full conversation from the first message.
 
-{{< video-clip src="transcript-navigation" alt="Animated walkthrough of hovering the two-lane scroll rail to open the landmark lens, wheel-stepping across landmarks, clicking a row to jump, opening the docked Outline panel to expand episodes, filter Needs you, and search prompts, and returning with the Back chip" caption="Hover the scroll rail to open the landmark lens, step through landmarks with the scroll wheel, filter or search in the Outline, and jump back with the Back chip." >}}
+{{< video-clip src="transcript-navigation" alt="Animated walkthrough of hovering the two-lane scroll rail to open the landmark lens, wheel-stepping across landmarks, clicking a row to jump, stepping between prompts with the episode header previous and next buttons, opening the docked Outline panel to expand episodes, filter Needs you, and search prompts, and returning with the Back chip" caption="Hover the scroll rail to open the landmark lens, step through prompts with the episode header buttons, filter or search in the Outline, and jump back with the Back chip." >}}
 
 ## Reading the scroll rail
 
@@ -49,7 +49,9 @@ Press and drag the shaded viewport thumb directly to scroll continuously to any 
 
 Once a conversation has at least one landmark, an **episode header** appears above the transcript. It displays the prompt that owns the rows currently in view, the turn progress (`turn N of M` for multi-turn episodes), and the timestamp.
 
-{{< screenshot src="transcript-outline-panel" alt="LeapMux chat pane with the docked Outline panel open on the right showing prompt count, All, Needs you, Errors, and Reports filter tabs, prompt search input, an expanded episode with its nested turn entry, and the floating Back chip at bottom left" caption="The Outline groups landmarks by prompt with filters, live prompt search, expandable episode entries, and a Back chip after each jump." >}}
+On desktop, when the transcript is scrollable, a compact split **Previous prompt / Next prompt** (`↑` / `↓`) pill sits on the right side of the episode header. Click either button to hop one prompt at a time (buttons disable at the first and last prompts, and their tooltips show your configured hotkeys).
+
+{{< screenshot src="transcript-outline-panel" alt="LeapMux chat pane with the docked Outline panel open on the right showing prompt count, All, Needs you, Errors, and Reports filter tabs, prompt search input, an expanded episode with its nested turn entry, episode header step buttons, and the floating Back chip at bottom left" caption="The Outline groups landmarks by prompt with filters, live prompt search, expandable episode entries, desktop previous/next prompt buttons in the header, and a Back chip after each jump." >}}
 
 Click the episode header — or press `⌥⌘O` / `Ctrl+Alt+O` — to open the **Outline**:
 
@@ -72,7 +74,7 @@ Every landmark jump records your previous viewport position and shows a floating
 | Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` |
 | Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` |
 
-On touch devices, compact floating step buttons appear beside the rail while scrolling so you can hop between prompts with one tap. See [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/#chat--input-queue) to remap these bindings (including Windows `AltGr` keyboard notes).
+On desktop, the docked `↑` / `↓` buttons in the episode header invoke the same **Previous prompt** and **Next prompt** actions and show their active bindings in tooltips. On touch devices, compact floating step buttons appear beside the rail while scrolling so you can hop between prompts with one tap. See [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/#chat--input-queue) to remap these bindings (including Windows `AltGr` keyboard notes).
 
 ## Catching up after time away ("New since")
 

@@ -158,3 +158,54 @@ export const readDismiss = style([
     },
   },
 ])
+
+export const stepGroup = style({
+  'flexShrink': 0,
+  'display': 'inline-flex',
+  'alignItems': 'stretch',
+  'height': '24px',
+  'borderRadius': 'var(--radius-medium)',
+  'border': '1px solid var(--border)',
+  'backgroundColor': 'var(--background)',
+  'overflow': 'hidden',
+  'boxSizing': 'border-box',
+  '@media': {
+    // Touch devices show the floating thumb-reachable step buttons beside the rail instead.
+    '(pointer: coarse)': {
+      display: 'none',
+    },
+  },
+})
+
+export const stepButton = style([
+  controlReset,
+  {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: '24px',
+    height: '100%',
+    boxSizing: 'border-box',
+    color: 'var(--muted-foreground)',
+    cursor: 'pointer',
+    transition: 'color var(--transition-fast)',
+    selectors: {
+      '&:hover:not(:disabled)': {
+        backgroundImage: 'linear-gradient(var(--hover-veil), var(--hover-veil))',
+        color: 'var(--foreground)',
+      },
+      '&:focus-visible': {
+        outline: '2px solid var(--ring)',
+        outlineOffset: '-2px',
+      },
+      '&:disabled': {
+        opacity: 0.35,
+        cursor: 'default',
+      },
+    },
+  },
+])
+
+export const stepButtonNext = style({
+  borderLeft: '1px solid var(--border)',
+})

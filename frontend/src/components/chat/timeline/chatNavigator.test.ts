@@ -286,4 +286,67 @@ describe('createChatNavigator', () => {
       dispose()
     })
   })
+
+  it('reports canStep accurately across boundaries, bottom-clamped landings, and empty states', async () => {
+    await createRoot(async (dispose) => {
+      const entries = timelineEntries([
+        lm(1, LandmarkKind.USER_MESSAGE),
+        lm(2, LandmarkKind.TURN_END, MessageCompletion.COMPLETE),
+        lm(10, LandmarkKind.USER_MESSAGE),
+        lm(11, LandmarkKind.TURN_END, MessageCompletion.COMPLETE),
+        lm(20, LandmarkKind.USER_MESSAGE),
+      ], false)
+      const [seqAtTop, setSeqAtTop] = createSignal<number | null>(null)
+      let state = makeState(1n, 0, false)
+      const jumpToSeq = vi.fn().mockImplementation(async (seq: bigint) => {
+        // Jumping to the last prompt (20n) clamps the viewport top at row 15n (bottom of scroll).
+        if (seq === 20n) {
+          state = makeState(15n, 0, true)
+          setSeqAtTop(15)
+          return true
+        }
+        state = makeState(seq, 0, false)
+        setSeqAtTop(Number(seq))
+        return true
+      })
+
+      const nav = createChatNavigator({
+        entries: () => entries,
+        seqAtViewportTop: seqAtTop,
+        scrollState: () => state,
+        jumpToSeq,
+        jumpToAnchor: vi.fn().mockResolvedValue(true),
+        scrollToBottom: vi.fn(),
+      })
+
+      // Null viewport top -> cannot step in either direction.
+      expect(nav.canStep('prompt', -1)).toBe(false)
+      expect(nav.canStep('prompt', 1)).toBe(false)
+
+      // At the first prompt (1n): cannot step backward, can step forward.
+      setSeqAtTop(1)
+      expect(nav.canStep('prompt', -1)).toBe(false)
+      expect(nav.canStep('prompt', 1)).toBe(true)
+
+      // In the middle (10n): can step in both directions.
+      state = makeState(10n, 0, false)
+      setSeqAtTop(10)
+      expect(nav.canStep('prompt', -1)).toBe(true)
+      expect(nav.canStep('prompt', 1)).toBe(true)
+
+      // Step to the last prompt (20n), which clamps viewport top at 15n:
+      // lastLanding remembers 20n, so canStep('prompt', 1) becomes false.
+      nav.step('prompt', 1)
+      await Promise.resolve()
+      expect(nav.canStep('prompt', -1)).toBe(true)
+      expect(nav.canStep('prompt', 1)).toBe(false)
+
+      // Scrolling slightly within row 15n invalidates the clamped lastLanding,
+      // restoring canStep('prompt', 1) so the user can step to 20n again.
+      state = makeState(15n, 24, false)
+      setSeqAtTop(15.2)
+      expect(nav.canStep('prompt', 1)).toBe(true)
+      dispose()
+    })
+  })
 })

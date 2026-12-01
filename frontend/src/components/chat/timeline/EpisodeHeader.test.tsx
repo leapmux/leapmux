@@ -2,7 +2,11 @@ import type { Episode } from './episodes'
 import type { Landmark } from '~/stores/chatLandmarks'
 import { cleanup, fireEvent, render } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { SHOW_DELAY_MS } from '~/components/common/Tooltip'
 import { LandmarkKind, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
+import { shortcutHint } from '~/lib/shortcuts/display'
+import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { EpisodeHeader, episodeTurnAt } from './EpisodeHeader'
 import { buildEpisodes } from './episodes'
 import { timelineEntries } from './landmark'
@@ -255,5 +259,86 @@ describe('EpisodeHeader', () => {
     const dismiss = withPill.getByTestId('chat-read-marker-dismiss')
     fireEvent.click(dismiss)
     expect(onDismiss).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders step buttons when showStepButtons is true, disables unavailable directions, and shows shortcut tooltips', () => {
+    vi.useFakeTimers()
+    activateBindings(WORKSPACE_KEYBINDINGS, 'workspace')
+    try {
+      const ep = sampleEpisode()
+      const onStepPrompt = vi.fn()
+
+      const hidden = render(() => (
+        <EpisodeHeader
+          episode={ep}
+          turn={1}
+          atMs={now}
+          nowMs={now}
+          promptLabel="Test"
+          outlineOpen={false}
+          onToggleOutline={() => {}}
+          returnPoint={undefined}
+          onJumpToReturnPoint={() => {}}
+          onDismissReturnPoint={() => {}}
+          showStepButtons={false}
+          onStepPrompt={onStepPrompt}
+        />
+      ))
+      expect(hidden.queryByTestId('chat-episode-header-step-buttons')).toBeNull()
+      hidden.unmount()
+
+      const shown = render(() => (
+        <EpisodeHeader
+          episode={ep}
+          turn={1}
+          atMs={now}
+          nowMs={now}
+          promptLabel="Test"
+          outlineOpen={false}
+          onToggleOutline={() => {}}
+          returnPoint={undefined}
+          onJumpToReturnPoint={() => {}}
+          onDismissReturnPoint={() => {}}
+          showStepButtons={true}
+          canStepPreviousPrompt={true}
+          canStepNextPrompt={false}
+          onStepPrompt={onStepPrompt}
+        />
+      ))
+
+      const prevBtn = shown.getByTestId('chat-episode-header-previous-prompt') as HTMLButtonElement
+      const nextBtn = shown.getByTestId('chat-episode-header-next-prompt') as HTMLButtonElement
+      expect(prevBtn.disabled).toBe(false)
+      expect(nextBtn.disabled).toBe(true)
+      expect(prevBtn.getAttribute('aria-label')).toBe('Previous prompt')
+      expect(nextBtn.getAttribute('aria-label')).toBe('Next prompt')
+
+      fireEvent.click(prevBtn)
+      expect(onStepPrompt).toHaveBeenCalledTimes(1)
+      expect(onStepPrompt).toHaveBeenCalledWith(-1)
+
+      fireEvent.click(nextBtn)
+      expect(onStepPrompt).toHaveBeenCalledTimes(1)
+
+      fireEvent.mouseEnter(prevBtn)
+      vi.advanceTimersByTime(SHOW_DELAY_MS)
+      const prevTooltip = document.querySelector('[role="tooltip"]')
+      expect(prevTooltip?.textContent).toBe(shortcutHint('Previous prompt', 'chat.previousPrompt'))
+      expect(prevTooltip?.textContent).toMatch(/\(.*\)$/)
+      fireEvent.mouseLeave(prevBtn)
+      vi.advanceTimersByTime(200)
+
+      // Disabled next button still opens its shortcut tooltip via the Tooltip hover wrapper.
+      const nextWrapper = nextBtn.parentElement!
+      fireEvent.mouseEnter(nextWrapper)
+      vi.advanceTimersByTime(SHOW_DELAY_MS)
+      const nextTooltip = document.querySelector('[role="tooltip"]')
+      expect(nextTooltip?.textContent).toBe(shortcutHint('Next prompt', 'chat.nextPrompt'))
+      expect(nextTooltip?.textContent).toMatch(/\(.*\)$/)
+    }
+    finally {
+      unbindAll('workspace')
+      vi.useRealTimers()
+    }
   })
 })

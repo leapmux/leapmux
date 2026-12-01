@@ -38,6 +38,8 @@ export interface ChatNavigator {
   dismissBack: () => void
   /** Land on the nearest entry of `target` in `direction`. */
   step: (target: StepTarget, direction: -1 | 1) => void
+  /** Whether a step of `target` in `direction` has a landmark to land on. */
+  canStep: (target: StepTarget, direction: -1 | 1) => boolean
   /** The sequence of the row at the aligned top of the view. Absent with no loaded row. */
   currentSeq: Accessor<bigint | undefined>
 }
@@ -77,8 +79,8 @@ function matchesTarget(entry: TimelineEntry, target: StepTarget): boolean {
  */
 export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
   const [origin, setOrigin] = createSignal<SavedViewportScroll | undefined>(undefined)
+  const [lastLanding, setLastLanding] = createSignal<{ seq: bigint, state: SavedViewportScroll | undefined } | undefined>(undefined)
 
-  let lastLanding: { seq: bigint, state: SavedViewportScroll | undefined } | undefined
   let jumpEpoch = 0
 
   const currentSeq = createMemo<bigint | undefined>(() => {
@@ -87,6 +89,10 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
       return undefined
     return BigInt(Math.floor(seq))
   })
+
+  // Memoize the prompt subset so reactive `canStep('prompt', dir)` checks stay O(log n)
+  // across scroll frames instead of rescanning every landmark entry.
+  const promptEntries = createMemo(() => deps.entries().filter(entry => entry.role === 'prompt'))
 
   const canGoBack = createMemo(() => origin() !== undefined)
 
@@ -104,7 +110,7 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
       if (moved) {
         if (origin() === undefined && isRecordableOrigin(candidate))
           setOrigin(candidate)
-        lastLanding = { seq, state: afterState }
+        setLastLanding({ seq, state: afterState })
       }
       else if (sameScrollSpot(beforeState, afterState)) {
         // A live thumb-drag preview can already place the viewport on the exact target
@@ -112,7 +118,7 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
         // view moved away from the caller's pre-drag `options.origin`.
         if (origin() === undefined && isRecordableOrigin(candidate) && !sameScrollSpot(candidate, afterState))
           setOrigin(candidate)
-        lastLanding = { seq, state: afterState }
+        setLastLanding({ seq, state: afterState })
       }
     }
     return moved
@@ -120,7 +126,7 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
 
   function restoreOrigin(saved: SavedViewportScroll): void {
     jumpEpoch++
-    lastLanding = undefined
+    setLastLanding(undefined)
     if (saved.atBottom) {
       deps.scrollToBottom()
       return
@@ -145,33 +151,46 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
     setOrigin(undefined)
   }
 
-  function step(target: StepTarget, direction: -1 | 1): void {
-    const baseSeq = lastLanding !== undefined && sameScrollSpot(lastLanding.state, deps.scrollState())
-      ? lastLanding.seq
+  function resolveStepTarget(target: StepTarget, direction: -1 | 1): TimelineEntry | undefined {
+    // Track fractional scroll position so scrolling within the same row still re-evaluates
+    // `sameScrollSpot` against a bottom-clamped `lastLanding`.
+    void deps.seqAtViewportTop()
+    const landing = lastLanding()
+    const baseSeq = landing !== undefined && sameScrollSpot(landing.state, deps.scrollState())
+      ? landing.seq
       : currentSeq()
     if (baseSeq === undefined)
-      return
+      return undefined
 
-    const matching = deps.entries().filter(entry => matchesTarget(entry, target))
+    const matching = target === 'prompt'
+      ? promptEntries()
+      : deps.entries().filter(entry => matchesTarget(entry, target))
     if (matching.length === 0)
-      return
+      return undefined
 
-    let chosen: TimelineEntry | undefined
     if (direction === 1) {
       const idx = lowerBoundBySeq(matching, baseSeq + 1n)
       if (idx < matching.length)
-        chosen = matching[idx]
-      else if (target === 'error')
-        chosen = matching[0]
-    }
-    else {
-      const idx = lowerBoundBySeq(matching, baseSeq) - 1
-      if (idx >= 0)
-        chosen = matching[idx]
+        return matching[idx]
+      if (target === 'error')
+        return matching[0]
+      return undefined
     }
 
+    const idx = lowerBoundBySeq(matching, baseSeq) - 1
+    return idx >= 0
+      ? matching[idx]
+      : undefined
+  }
+
+  function step(target: StepTarget, direction: -1 | 1): void {
+    const chosen = resolveStepTarget(target, direction)
     if (chosen)
       void jumpTo(chosen.seq)
+  }
+
+  function canStep(target: StepTarget, direction: -1 | 1): boolean {
+    return resolveStepTarget(target, direction) !== undefined
   }
 
   return {
@@ -181,6 +200,7 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
     canGoBack,
     dismissBack,
     step,
+    canStep,
     currentSeq,
   }
 }

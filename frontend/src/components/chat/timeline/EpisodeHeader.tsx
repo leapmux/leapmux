@@ -1,5 +1,7 @@
 import type { Episode } from './episodes'
 import type { ReturnPoint } from './readPosition'
+import ArrowDown from 'lucide-solid/icons/arrow-down'
+import ArrowUp from 'lucide-solid/icons/arrow-up'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import X from 'lucide-solid/icons/x'
@@ -8,6 +10,7 @@ import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
 import { LandmarkKind } from '~/generated/proto/leapmux/v1/agent_pb'
+import { shortcutHint } from '~/lib/shortcuts/display'
 import * as styles from './EpisodeHeader.css'
 import {
   EPISODE_STATE_PRESENTATION,
@@ -32,6 +35,11 @@ export interface EpisodeHeaderProps {
   returnPoint: ReturnPoint | undefined
   onJumpToReturnPoint: () => void
   onDismissReturnPoint: () => void
+  /** Show the desktop previous/next prompt split pill (hidden on coarse pointers). */
+  showStepButtons?: boolean
+  canStepPreviousPrompt?: boolean
+  canStepNextPrompt?: boolean
+  onStepPrompt?: (direction: -1 | 1) => void
   toggleRef?: (el: HTMLButtonElement) => void
 }
 
@@ -116,6 +124,39 @@ export function EpisodeHeader(props: EpisodeHeaderProps) {
               onClick={() => props.onDismissReturnPoint()}
             >
               <Icon icon={X} size="xs" />
+            </button>
+          </Tooltip>
+        </div>
+      </Show>
+
+      <Show when={props.showStepButtons && props.onStepPrompt !== undefined}>
+        <div class={styles.stepGroup} data-testid="chat-episode-header-step-buttons">
+          <Tooltip
+            text={shortcutHint('Previous prompt', 'chat.previousPrompt')}
+            ariaLabel="Previous prompt"
+          >
+            <button
+              type="button"
+              class={styles.stepButton}
+              data-testid="chat-episode-header-previous-prompt"
+              disabled={props.canStepPreviousPrompt === false}
+              onClick={() => props.onStepPrompt?.(-1)}
+            >
+              <Icon icon={ArrowUp} size="xs" />
+            </button>
+          </Tooltip>
+          <Tooltip
+            text={shortcutHint('Next prompt', 'chat.nextPrompt')}
+            ariaLabel="Next prompt"
+          >
+            <button
+              type="button"
+              class={`${styles.stepButton} ${styles.stepButtonNext}`}
+              data-testid="chat-episode-header-next-prompt"
+              disabled={props.canStepNextPrompt === false}
+              onClick={() => props.onStepPrompt?.(1)}
+            >
+              <Icon icon={ArrowDown} size="xs" />
             </button>
           </Tooltip>
         </div>

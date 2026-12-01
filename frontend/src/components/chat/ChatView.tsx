@@ -1408,6 +1408,14 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                 }
               }}
               onDismissReturnPoint={() => readPosition.dismiss()}
+              showStepButtons={timeline.railOwner() === 'rail'}
+              canStepPreviousPrompt={timeline.navigator.canStep('prompt', -1)}
+              canStepNextPrompt={timeline.navigator.canStep('prompt', 1)}
+              onStepPrompt={(dir) => {
+                readPosition.noteInput()
+                railActivity.noteInput()
+                timeline.navigator.step('prompt', dir)
+              }}
               toggleRef={timeline.setEpisodeHeaderToggleEl}
             />
           )}

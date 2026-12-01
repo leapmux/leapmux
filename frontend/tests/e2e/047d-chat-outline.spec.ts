@@ -3,6 +3,9 @@ import { test } from './fixtures'
 import {
   BACK_CHIP,
   EPISODE_HEADER,
+  EPISODE_HEADER_NEXT_PROMPT,
+  EPISODE_HEADER_PREVIOUS_PROMPT,
+  EPISODE_HEADER_STEP_BUTTONS,
   jumpToOutlineEpisode,
   openOutline,
   OUTLINE,
@@ -10,6 +13,7 @@ import {
   OUTLINE_ENTRY,
   OUTLINE_EPISODE,
   OUTLINE_FILTER_INPUT,
+  STEP_BUTTONS,
   STEP_PREVIOUS_PROMPT,
 } from './helpers/chatOutline'
 import { seedOverflowingConversation } from './helpers/chatScrollRail'
@@ -82,6 +86,36 @@ test.describe('chat outline and episode header', () => {
 
     await page.keyboard.press(`${PLATFORM_MOD}+Alt+ArrowUp`)
     await expect(header).toContainText('Bravo')
+  })
+
+  test('steps between prompts with the episode header buttons on desktop', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 720, height: 380 })
+    await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
+
+    await jumpToOutlineEpisode(page, 'Alpha')
+    await visibleOnly(page.locator(OUTLINE_CLOSE)).click()
+    await expect(visibleOnly(page.locator(OUTLINE))).toHaveCount(0)
+
+    const header = visibleOnly(page.locator(EPISODE_HEADER))
+    const prevBtn = visibleOnly(page.locator(EPISODE_HEADER_PREVIOUS_PROMPT))
+    const nextBtn = visibleOnly(page.locator(EPISODE_HEADER_NEXT_PROMPT))
+
+    await expect(visibleOnly(page.locator(EPISODE_HEADER_STEP_BUTTONS))).toBeVisible()
+    await expect(page.locator(STEP_BUTTONS)).toBeHidden()
+    await expect(prevBtn).toBeDisabled()
+    await expect(nextBtn).toBeEnabled()
+
+    await nextBtn.click()
+    await expect(header).toContainText('Bravo')
+    await expect(prevBtn).toBeEnabled()
+
+    await nextBtn.click()
+    await expect(userBubbles(page).filter({ hasText: 'Charlie' }).first()).toBeInViewport()
+    await expect(nextBtn).toBeDisabled()
+
+    await prevBtn.click()
+    await expect(header).toContainText('Bravo')
+    await expect(nextBtn).toBeEnabled()
   })
 
   test('toggles the outline and focuses the search field with the keyboard', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -192,6 +226,7 @@ test.describe('chat outline and episode header', () => {
 
       const prevBtn = visibleOnly(page.locator(STEP_PREVIOUS_PROMPT))
       await expect(prevBtn).toBeVisible()
+      await expect(page.locator(EPISODE_HEADER_STEP_BUTTONS)).toBeHidden()
       await prevBtn.click()
       await expect(visibleOnly(page.locator(EPISODE_HEADER))).toContainText('Alpha')
     })

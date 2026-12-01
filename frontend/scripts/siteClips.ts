@@ -11,7 +11,7 @@ import { basename, join } from 'node:path'
 import { AgentProvider } from '../src/generated/proto/leapmux/v1/agent_pb'
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
 import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, getTestChannel, openAgentViaAPI } from '../tests/e2e/helpers/api'
-import { BACK_CHIP, EPISODE_HEADER, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, OUTLINE_FILTER_INPUT } from '../tests/e2e/helpers/chatOutline'
+import { BACK_CHIP, EPISODE_HEADER, EPISODE_HEADER_NEXT_PROMPT, EPISODE_HEADER_PREVIOUS_PROMPT, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, OUTLINE_FILTER_INPUT } from '../tests/e2e/helpers/chatOutline'
 import { LENS, LENS_CURRENT_ROW, RAIL, RAIL_MARK } from '../tests/e2e/helpers/chatScrollRail'
 import { cssAttributeValue } from '../tests/e2e/helpers/cssAttribute'
 import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
@@ -962,9 +962,19 @@ export async function captureTranscriptNavigationClip(
       await recorder.clickLocator(currentLensRow, 180)
       const backChip = visibleOnly(p.locator(BACK_CHIP))
       await backChip.waitFor({ state: 'visible', timeout: 10_000 })
-      await recorder.wait(650)
+      await recorder.wait(550)
 
-      // 3. Zoom back out briefly, open the docked Outline panel, and zoom onto the Outline UI
+      // 3. Step between prompts using the docked EpisodeHeader previous/next buttons while zoomed in.
+      const headerPrevBtn = visibleOnly(p.locator(EPISODE_HEADER_PREVIOUS_PROMPT))
+      const headerNextBtn = visibleOnly(p.locator(EPISODE_HEADER_NEXT_PROMPT))
+      await recorder.clickLocator(headerPrevBtn, 220)
+      await recorder.wait(600)
+      await recorder.clickLocator(headerNextBtn, 180)
+      await recorder.wait(500)
+      await recorder.clickLocator(headerNextBtn, 140)
+      await recorder.wait(600)
+
+      // 4. Zoom back out briefly, open the docked Outline panel, and zoom onto the Outline UI
       //    so the filter pills, search input, and expanded episode tree are easy to read.
       await recorder.zoomOut({ transitionMs: 420 })
       await recorder.wait(220)
