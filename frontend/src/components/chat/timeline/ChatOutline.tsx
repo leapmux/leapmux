@@ -1,5 +1,5 @@
 import type { Episode } from './episodes'
-import type { OutlineFilter, OutlineRow } from './outlineModel'
+import type { OutlineCloseOptions, OutlineFilter, OutlineRow } from './outlineModel'
 import type { ReturnPoint } from './readPosition'
 import type { PillOptions } from '~/components/common/pillOptions'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
@@ -31,12 +31,14 @@ export interface ChatOutlineProps {
   nowMs: number
   /** True for the sheet, false for the panel (`outlineIsSheet` of the list width). */
   sheet: boolean
+  /** Element that toggles the outline, so a primary click on it closes via its own handler instead of dismissing and reopening. */
+  triggerEl?: () => HTMLElement | undefined
   labelFor: (seq: bigint) => string | undefined
   warmLabels: (seqs: readonly bigint[]) => void
   /** Fetch the label of every prompt that the cache does not hold. */
   warmAllPromptLabels: () => void
   onJump: (seq: bigint) => void
-  onClose: () => void
+  onClose: (options?: OutlineCloseOptions) => void
 }
 
 const FILTER_OPTIONS: PillOptions<OutlineFilter> = [
@@ -80,6 +82,14 @@ function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
   return true
 }
 
+function isEventInside(container: Element | undefined, event: Event): boolean {
+  if (!container)
+    return false
+  if (typeof event.composedPath === 'function' && event.composedPath().includes(container))
+    return true
+  return event.target instanceof Node && container.contains(event.target)
+}
+
 function episodeMetaText(episode: Episode, nowMs: number): string {
   const parts: string[] = []
   const startTime = formatLandmarkTime(episode.startAtMs, nowMs)
@@ -113,11 +123,108 @@ export function ChatOutline(props: ChatOutlineProps) {
   const [expanded, setExpanded] = createSignal<ReadonlySet<bigint>>(new Set())
 
   let sectionEl: HTMLElement | undefined
+  let scrimEl: HTMLDivElement | undefined
   let filterInputEl: HTMLInputElement | undefined
   let listEl: HTMLDivElement | undefined
   let observer: IntersectionObserver | undefined
   const observedSeqs = new WeakMap<Element, bigint>()
   const pendingObserve: Element[] = []
+  let pointerDownOnTrigger = false
+  let detachTriggerPress: (() => void) | undefined
+  let pendingTab = false
+  let clearPendingTabTimer: ReturnType<typeof setTimeout> | undefined
+
+  const dismissOutside = () => {
+    props.onClose({ restoreFocus: false })
+  }
+
+  const clearPendingTab = () => {
+    pendingTab = false
+    if (clearPendingTabTimer !== undefined) {
+      clearTimeout(clearPendingTabTimer)
+      clearPendingTabTimer = undefined
+    }
+  }
+
+  const dismissIfFocusOutside = () => {
+    const active = document.activeElement
+    if (
+      active instanceof Node
+      && active !== document.body
+      && active !== document.documentElement
+      && !sectionEl?.contains(active)
+    ) {
+      dismissOutside()
+    }
+  }
+
+  const trackTriggerPress = (pointerId: number) => {
+    detachTriggerPress?.()
+    pointerDownOnTrigger = true
+    const controller = new AbortController()
+    let resetTimer: ReturnType<typeof setTimeout> | undefined
+
+    const cleanup = () => {
+      pointerDownOnTrigger = false
+      controller.abort()
+      if (resetTimer !== undefined) {
+        clearTimeout(resetTimer)
+        resetTimer = undefined
+      }
+      if (detachTriggerPress === cleanup)
+        detachTriggerPress = undefined
+    }
+
+    window.addEventListener('pointerup', (event: PointerEvent) => {
+      if (event.pointerId !== pointerId)
+        return
+      controller.abort()
+      if (!isEventInside(props.triggerEl?.(), event)) {
+        // The pointer left the trigger before release, so no click fires on it.
+        cleanup()
+        dismissOutside()
+        return
+      }
+      // Release stayed on the trigger; its click handler closes the outline.
+      // Clear the suppression on the next task in case the browser suppresses
+      // the click (for example, after pointer drift inside the button).
+      resetTimer = setTimeout(() => {
+        cleanup()
+        dismissIfFocusOutside()
+      }, 0)
+    }, { capture: true, signal: controller.signal })
+
+    window.addEventListener('pointercancel', (event: PointerEvent) => {
+      if (event.pointerId !== pointerId)
+        return
+      cleanup()
+      dismissIfFocusOutside()
+    }, { capture: true, signal: controller.signal })
+
+    detachTriggerPress = cleanup
+  }
+
+  const onDocumentPointerDown = (event: PointerEvent) => {
+    clearPendingTab()
+    if (isEventInside(sectionEl, event) || isEventInside(scrimEl, event))
+      return
+    // A primary press on the toggle lets its own click handler close the outline
+    // instead of closing on pointerdown and immediately reopening on click.
+    if (event.button === 0 && !event.ctrlKey && isEventInside(props.triggerEl?.(), event)) {
+      trackTriggerPress(event.pointerId)
+      return
+    }
+    dismissOutside()
+  }
+
+  const onDocumentFocusIn = (event: FocusEvent) => {
+    clearPendingTab()
+    if (isEventInside(sectionEl, event))
+      return
+    if (pointerDownOnTrigger && isEventInside(props.triggerEl?.(), event))
+      return
+    dismissOutside()
+  }
 
   const observeRow = (el: Element, seq: bigint | undefined) => {
     if (seq === undefined)
@@ -266,20 +373,47 @@ export function ChatOutline(props: ChatOutlineProps) {
       }
       pendingObserve.length = 0
     }
+
+    // Capture phase ensures an outside handler that calls stopPropagation cannot hide a dismiss gesture.
+    document.addEventListener('pointerdown', onDocumentPointerDown, true)
+    document.addEventListener('focusin', onDocumentFocusIn, true)
   })
 
   onCleanup(() => {
+    document.removeEventListener('pointerdown', onDocumentPointerDown, true)
+    document.removeEventListener('focusin', onDocumentFocusIn, true)
+    detachTriggerPress?.()
+    clearPendingTab()
     observer?.disconnect()
     observer = undefined
     pendingObserve.length = 0
   })
 
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape')
+    if (event.key === 'Escape') {
+      event.stopPropagation()
+      event.preventDefault()
+      props.onClose()
       return
-    event.stopPropagation()
-    event.preventDefault()
-    props.onClose()
+    }
+    if (event.key === 'Tab' && !event.ctrlKey && !event.altKey && !event.metaKey && !event.defaultPrevented) {
+      clearPendingTab()
+      pendingTab = true
+      clearPendingTabTimer = setTimeout(() => {
+        pendingTab = false
+        clearPendingTabTimer = undefined
+      }, 0)
+    }
+  }
+
+  const onFocusOut = (event: FocusEvent) => {
+    if (!pendingTab)
+      return
+    clearPendingTab()
+    if (event.relatedTarget instanceof Node)
+      return
+    // Focus left the document on Tab (for example, past the last item in a read-only tab).
+    dismissOutside()
   }
 
   const onFilterInput = (event: InputEvent & { currentTarget: HTMLInputElement }) => {
@@ -306,6 +440,13 @@ export function ChatOutline(props: ChatOutlineProps) {
     <>
       <Show when={props.sheet}>
         <div
+          ref={(el) => {
+            scrimEl = el
+            onCleanup(() => {
+              if (scrimEl === el)
+                scrimEl = undefined
+            })
+          }}
           class={styles.sheetScrim}
           data-testid="chat-outline-scrim"
           aria-hidden="true"
@@ -317,13 +458,12 @@ export function ChatOutline(props: ChatOutlineProps) {
         id={props.id}
         role="region"
         aria-label="Outline"
-        tabIndex={props.sheet
-          ? -1
-          : undefined}
+        tabIndex={-1}
         class={props.sheet ? styles.sheet : styles.panel}
         data-testid="chat-outline"
         data-layout={props.sheet ? 'sheet' : 'panel'}
         onKeyDown={onKeyDown}
+        onFocusOut={onFocusOut}
       >
         <div class={styles.header}>
           <div class={styles.headerHeading}>

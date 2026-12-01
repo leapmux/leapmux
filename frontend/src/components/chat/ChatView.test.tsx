@@ -6827,6 +6827,61 @@ describe('chat view virtualized with stubbed deps', () => {
       expect(getByTestId('chat-outline').dataset.layout).toBe('panel')
     })
 
+    it('dismisses the outline panel on outside click or focus without stealing focus back to the header toggle', async () => {
+      let api!: ChatScrollApi
+      viewportSizeObserverState.width = 720
+      const { getByTestId, queryByTestId } = render(() => (
+        <div>
+          <ChatView
+            messages={[
+              message('m1', 1),
+              message('m2', 2),
+            ]}
+            timeline={buildTimeline({
+              landmarks: [
+                lm(1, LandmarkKind.USER_MESSAGE),
+                lm(2, LandmarkKind.TURN_END, MessageCompletion.COMPLETE),
+              ],
+            })}
+            onScrollApiReady={(a) => { api = a }}
+          />
+          <button type="button" data-testid="outside-composer-btn">Composer</button>
+        </div>
+      ))
+      admitRows()
+
+      const outsideBtn = getByTestId('outside-composer-btn')
+      const headerToggle = getByTestId('chat-episode-header-toggle')
+
+      // Click outside dismisses the panel and keeps focus on the clicked target.
+      api.toggleOutline()
+      expect(getByTestId('chat-outline')).toBeTruthy()
+      fireEvent.pointerDown(outsideBtn)
+      outsideBtn.focus()
+      fireEvent.click(outsideBtn)
+      await Promise.resolve()
+      expect(queryByTestId('chat-outline')).toBeNull()
+      expect(document.activeElement).toBe(outsideBtn)
+
+      // Tabbing / moving focus outside dismisses the panel and keeps focus on the outside element.
+      api.toggleOutline()
+      expect(getByTestId('chat-outline')).toBeTruthy()
+      outsideBtn.focus()
+      await Promise.resolve()
+      expect(queryByTestId('chat-outline')).toBeNull()
+      expect(document.activeElement).toBe(outsideBtn)
+
+      // Clicking the episode header toggle closes the panel once and does not immediately reopen it.
+      api.toggleOutline()
+      expect(getByTestId('chat-outline')).toBeTruthy()
+      fireEvent.pointerDown(headerToggle)
+      headerToggle.focus()
+      fireEvent.pointerUp(headerToggle)
+      fireEvent.click(headerToggle)
+      await Promise.resolve()
+      expect(queryByTestId('chat-outline')).toBeNull()
+    })
+
     it('lands on the previous prompt via api.step("prompt", -1)', async () => {
       let api!: ChatScrollApi
       render(() => (

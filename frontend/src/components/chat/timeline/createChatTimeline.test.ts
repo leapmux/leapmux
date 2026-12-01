@@ -247,4 +247,40 @@ describe('createChatTimeline', () => {
       })
     })
   })
+
+  it('skips returning focus when closeOutline receives restoreFocus false, when already closed, or when reopened immediately', async () => {
+    await new Promise<void>((resolve) => {
+      createRoot((dispose) => {
+        const { deps } = makeFixture()
+        const tl = createChatTimeline(deps)
+        const button = document.createElement('button')
+        const focusSpy = vi.spyOn(button, 'focus')
+        tl.setEpisodeHeaderToggleEl(button)
+        expect(tl.episodeHeaderToggleEl()).toBe(button)
+
+        // Closing while already closed does not schedule focus restoration.
+        tl.closeOutline()
+
+        // Closing with restoreFocus: false keeps focus on whatever outside target took it.
+        tl.toggleOutline()
+        expect(tl.outlineOpen()).toBe(true)
+        tl.closeOutline({ restoreFocus: false })
+        expect(tl.outlineOpen()).toBe(false)
+
+        // Closing then reopening before the microtask runs does not steal focus back from the reopened outline.
+        tl.toggleOutline()
+        tl.closeOutline()
+        tl.toggleOutline()
+        expect(tl.outlineOpen()).toBe(true)
+
+        queueMicrotask(() => {
+          expect(focusSpy).not.toHaveBeenCalled()
+          tl.setEpisodeHeaderToggleEl(undefined)
+          expect(tl.episodeHeaderToggleEl()).toBeUndefined()
+          dispose()
+          resolve()
+        })
+      })
+    })
+  })
 })

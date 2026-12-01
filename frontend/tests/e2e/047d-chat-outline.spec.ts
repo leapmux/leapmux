@@ -6,6 +6,7 @@ import {
   EPISODE_HEADER_NEXT_PROMPT,
   EPISODE_HEADER_PREVIOUS_PROMPT,
   EPISODE_HEADER_STEP_BUTTONS,
+  EPISODE_HEADER_TOGGLE,
   jumpToOutlineEpisode,
   openOutline,
   OUTLINE,
@@ -17,7 +18,7 @@ import {
 } from './helpers/chatOutline'
 import { seedOverflowingConversation } from './helpers/chatScrollRail'
 import { COARSE_POINTER_METRICS } from './helpers/touch'
-import { chatDistanceFromBottom, chatScrollContainer, PLATFORM_MOD, userBubbles, visibleOnly } from './helpers/ui'
+import { chatDistanceFromBottom, chatScrollContainer, focusComposer, PLATFORM_MOD, userBubbles, visibleOnly } from './helpers/ui'
 
 /**
  * Episode header, outline panel/sheet, filter pills, text search, episode header Back and
@@ -217,6 +218,87 @@ test.describe('chat outline and episode header', () => {
     }).toBeLessThanOrEqual(1)
   })
 
+  test('dismisses the outline panel on outside click and header toggle re-click without stealing focus', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 1280, height: 600 })
+    await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
+
+    const outline = visibleOnly(page.locator(OUTLINE))
+    const headerToggle = visibleOnly(page.locator(EPISODE_HEADER_TOGGLE))
+
+    // Clicking non-interactive chrome inside the outline keeps it open.
+    await openOutline(page)
+    await expect(outline).toHaveAttribute('data-layout', 'panel')
+    await outline.getByText('Outline', { exact: true }).click()
+    await expect(outline).toBeVisible()
+
+    // Clicking the transcript to the left of the right-docked panel dismisses it.
+    const scrollerBox = await chatScrollContainer(page).boundingBox()
+    const outlineBox = await outline.boundingBox()
+    expect(scrollerBox).not.toBeNull()
+    expect(outlineBox).not.toBeNull()
+    const outsideX = scrollerBox!.x + 24
+    expect(outsideX).toBeLessThan(outlineBox!.x)
+    await page.mouse.click(outsideX, scrollerBox!.y + scrollerBox!.height / 2)
+    await expect(outline).toHaveCount(0)
+
+    // Clicking the composer dismisses the panel and keeps focus in the composer.
+    await openOutline(page)
+    const editor = await focusComposer(page)
+    await expect(outline).toHaveCount(0)
+    await expect(editor).toBeFocused()
+
+    // Re-clicking the episode header toggle closes the panel and does not immediately reopen it.
+    await openOutline(page)
+    await headerToggle.click()
+    await expect(outline).toHaveCount(0)
+  })
+
+  test('dismisses the outline panel when tabbing forward or backward outside it', async ({ page, authenticatedWorkspace, modelScript }) => {
+    await page.setViewportSize({ width: 1280, height: 600 })
+    await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
+
+    const outline = visibleOnly(page.locator(OUTLINE))
+    const search = visibleOnly(outline.locator(OUTLINE_FILTER_INPUT))
+
+    // Filter to a single prompt so forward Tab crosses out in three steps
+    // (search input -> episode toggle -> episode button -> outside).
+    await openOutline(page)
+    await expect(search).toBeFocused()
+    await search.fill('Charlie')
+    const filteredEpisodes = outline.locator(OUTLINE_EPISODE)
+    await expect(filteredEpisodes).toHaveCount(1)
+
+    await page.keyboard.press('Tab')
+    await expect(outline).toBeVisible()
+    await expect(outline.locator(OUTLINE_EPISODE_TOGGLE).first()).toBeFocused()
+
+    await page.keyboard.press('Tab')
+    await expect(outline).toBeVisible()
+    await expect(filteredEpisodes.first()).toBeFocused()
+
+    await page.keyboard.press('Tab')
+    await expect(outline).toHaveCount(0)
+    // Focus stays on the outside target instead of returning to the episode header toggle.
+    await expect(visibleOnly(page.locator(EPISODE_HEADER_TOGGLE))).not.toBeFocused()
+
+    // Shift+Tab from the search input steps through the filter radio group and close button,
+    // staying open inside the outline and dismissing once focus leaves backward.
+    await openOutline(page)
+    await expect(search).toBeFocused()
+
+    await page.keyboard.press('Shift+Tab')
+    await expect(outline).toBeVisible()
+    await expect(outline.getByRole('radio', { name: 'All' })).toBeFocused()
+
+    await page.keyboard.press('Shift+Tab')
+    await expect(outline).toBeVisible()
+    await expect(outline.locator(OUTLINE_CLOSE)).toBeFocused()
+
+    await page.keyboard.press('Shift+Tab')
+    await expect(outline).toHaveCount(0)
+    await expect(visibleOnly(page.locator(EPISODE_HEADER_TOGGLE))).not.toBeFocused()
+  })
+
   test('shows a drop-down sheet below the episode header on a phone', async ({ page, authenticatedWorkspace, modelScript }) => {
     await page.setViewportSize({ width: 390, height: 700 })
     await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
@@ -272,6 +354,12 @@ test.describe('chat outline and episode header', () => {
     await visibleOnly(page.locator(OUTLINE_EPISODE)).filter({ hasText: 'Alpha' }).first().click()
     await expect(outline).toHaveCount(0)
     await expect(userBubbles(page).filter({ hasText: 'Alpha' }).first()).toBeInViewport()
+
+    // Clicking outside the sheet scrim (into the composer) dismisses the sheet and keeps focus in the composer.
+    await openOutline(page)
+    const editor = await focusComposer(page)
+    await expect(outline).toHaveCount(0)
+    await expect(editor).toBeFocused()
   })
 
   test.describe('on a touch screen', () => {

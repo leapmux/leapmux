@@ -591,4 +591,300 @@ describe('ChatOutline', () => {
     // Descending order: [60n, 30n, 10n (expanded), 1n].
     expect(togglesAfter.map(t => t.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'true', 'false'])
   })
+
+  it('dismisses on outside pointerdown while staying open on pointerdown inside the outline', () => {
+    const episodes = makeEpisodes()
+    const onClose = vi.fn()
+    const { getByTestId, getByText } = render(() => (
+      <div>
+        <button type="button" data-testid="outside-btn">Outside</button>
+        <ChatOutline
+          id="outline-1"
+          episodes={episodes}
+          currentSeq={undefined}
+          returnPoint={undefined}
+          nowMs={now}
+          sheet={false}
+          labelFor={() => undefined}
+          warmLabels={() => {}}
+          warmAllPromptLabels={() => {}}
+          onJump={() => {}}
+          onClose={onClose}
+        />
+      </div>
+    ))
+
+    // Pressing inside the outline (on non-focusable header text or interactive controls) stays open.
+    fireEvent.pointerDown(getByText('Outline'))
+    fireEvent.pointerDown(getByTestId('chat-outline-filter-input'))
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Pressing outside dismisses without restoring focus to the toggle button.
+    fireEvent.pointerDown(getByTestId('outside-btn'))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledWith({ restoreFocus: false })
+  })
+
+  it('dismisses when focus moves outside the outline while staying open for internal focus changes', () => {
+    const episodes = makeEpisodes()
+    const onClose = vi.fn()
+    const { getByTestId, getAllByTestId } = render(() => (
+      <div>
+        <button type="button" data-testid="outside-btn">Outside</button>
+        <ChatOutline
+          id="outline-1"
+          episodes={episodes}
+          currentSeq={undefined}
+          returnPoint={undefined}
+          nowMs={now}
+          sheet={false}
+          labelFor={() => undefined}
+          warmLabels={() => {}}
+          warmAllPromptLabels={() => {}}
+          onJump={() => {}}
+          onClose={onClose}
+        />
+      </div>
+    ))
+
+    // Moving focus between controls inside the outline keeps it open.
+    getAllByTestId('chat-outline-episode')[0]!.focus()
+    getByTestId('chat-outline-close').focus()
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Moving focus outside the outline dismisses without stealing focus.
+    getByTestId('outside-btn').focus()
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledWith({ restoreFocus: false })
+  })
+
+  it('dismisses when Tab moves focus out of the document but ignores unrelated blur to null', () => {
+    const episodes = makeEpisodes()
+    const onClose = vi.fn()
+    const { getByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={false}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={onClose}
+      />
+    ))
+
+    const input = getByTestId('chat-outline-filter-input')
+
+    // A bare focusout with null relatedTarget (such as clicking a disabled control or window blur) stays open.
+    fireEvent.focusOut(input, { relatedTarget: null })
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Tabbing out of the document fires Tab keydown followed by focusout with null relatedTarget.
+    fireEvent.keyDown(input, { key: 'Tab' })
+    fireEvent.focusOut(input, { relatedTarget: null })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenCalledWith({ restoreFocus: false })
+  })
+
+  it('ignores modified Tab shortcuts when handling focusout to null', () => {
+    const episodes = makeEpisodes()
+    const onClose = vi.fn()
+    const { getByTestId } = render(() => (
+      <ChatOutline
+        id="outline-1"
+        episodes={episodes}
+        currentSeq={undefined}
+        returnPoint={undefined}
+        nowMs={now}
+        sheet={false}
+        labelFor={() => undefined}
+        warmLabels={() => {}}
+        warmAllPromptLabels={() => {}}
+        onJump={() => {}}
+        onClose={onClose}
+      />
+    ))
+
+    const input = getByTestId('chat-outline-filter-input')
+    fireEvent.keyDown(input, { key: 'Tab', ctrlKey: true })
+    fireEvent.focusOut(input, { relatedTarget: null })
+    fireEvent.keyDown(input, { key: 'Tab', altKey: true })
+    fireEvent.focusOut(input, { relatedTarget: null })
+    fireEvent.keyDown(input, { key: 'Tab', metaKey: true })
+    fireEvent.focusOut(input, { relatedTarget: null })
+    expect(onClose).not.toHaveBeenCalled()
+  })
+
+  it('defers primary pointerdown on triggerEl to its click handler while dismissing drag-off, secondary press, and keyboard focus', async () => {
+    const episodes = makeEpisodes()
+    const onClose = vi.fn()
+    let triggerEl: HTMLButtonElement | undefined
+    const { getByTestId } = render(() => (
+      <div>
+        <button ref={(el) => { triggerEl = el }} type="button" data-testid="trigger-btn">
+          <span>Toggle</span>
+        </button>
+        <div data-testid="outside-area">Outside</div>
+        <ChatOutline
+          id="outline-1"
+          episodes={episodes}
+          currentSeq={undefined}
+          returnPoint={undefined}
+          nowMs={now}
+          sheet={false}
+          triggerEl={() => triggerEl}
+          labelFor={() => undefined}
+          warmLabels={() => {}}
+          warmAllPromptLabels={() => {}}
+          onJump={() => {}}
+          onClose={onClose}
+        />
+      </div>
+    ))
+
+    const trigger = getByTestId('trigger-btn')
+    const triggerChild = trigger.querySelector('span')!
+    const outside = getByTestId('outside-area')
+
+    // Primary press on trigger (including a child span) and the resulting focus do not dismiss before click runs.
+    fireEvent.pointerDown(triggerChild, { button: 0, pointerId: 1 })
+    trigger.focus()
+    // Releasing an unrelated secondary pointer does not end the trigger press.
+    fireEvent.pointerUp(outside, { pointerId: 2 })
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Dragging off the trigger before releasing dismisses because no click fires on the trigger.
+    fireEvent.pointerUp(outside, { pointerId: 1 })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenLastCalledWith({ restoreFocus: false })
+
+    // Releasing on the trigger without a click clears the suppression on the next task and dismisses outside focus.
+    onClose.mockClear()
+    getByTestId('chat-outline-filter-input').focus()
+    fireEvent.pointerDown(trigger, { button: 0 })
+    trigger.focus()
+    fireEvent.pointerUp(trigger)
+    expect(onClose).not.toHaveBeenCalled()
+    await new Promise(resolve => setTimeout(resolve, 0))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenLastCalledWith({ restoreFocus: false })
+
+    // Pointer cancel clears the suppression and dismisses if focus moved onto the trigger.
+    onClose.mockClear()
+    getByTestId('chat-outline-filter-input').focus()
+    fireEvent.pointerDown(trigger, { button: 0 })
+    trigger.focus()
+    fireEvent.pointerCancel(trigger)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenLastCalledWith({ restoreFocus: false })
+
+    // Secondary-button or Ctrl-click press on the trigger dismisses immediately because no click runs.
+    onClose.mockClear()
+    getByTestId('chat-outline-filter-input').focus()
+    fireEvent.pointerDown(trigger, { button: 2 })
+    expect(onClose).toHaveBeenCalledTimes(1)
+    fireEvent.pointerDown(trigger, { button: 0, ctrlKey: true })
+    expect(onClose).toHaveBeenCalledTimes(2)
+
+    // Keyboard focus onto the trigger without a pointer press dismisses immediately.
+    onClose.mockClear()
+    getByTestId('chat-outline-filter-input').focus()
+    trigger.focus()
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenLastCalledWith({ restoreFocus: false })
+  })
+
+  it('closes once on sheet scrim click and dismisses when clicking or focusing outside the sheet scrim', () => {
+    const episodes = makeEpisodes()
+    const onClose = vi.fn()
+    const { getByTestId } = render(() => (
+      <div>
+        <button type="button" data-testid="outside-sheet-btn">Composer</button>
+        <ChatOutline
+          id="outline-1"
+          episodes={episodes}
+          currentSeq={undefined}
+          returnPoint={undefined}
+          nowMs={now}
+          sheet={true}
+          labelFor={() => undefined}
+          warmLabels={() => {}}
+          warmAllPromptLabels={() => {}}
+          onJump={() => {}}
+          onClose={onClose}
+        />
+      </div>
+    ))
+
+    // Pressing and clicking the scrim fires onClose once via the scrim click handler.
+    const scrim = getByTestId('chat-outline-scrim')
+    fireEvent.pointerDown(scrim)
+    expect(onClose).not.toHaveBeenCalled()
+    fireEvent.click(scrim)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenLastCalledWith()
+
+    // Pressing outside the scrim (such as the composer below the transcript) dismisses without stealing focus.
+    onClose.mockClear()
+    fireEvent.pointerDown(getByTestId('outside-sheet-btn'))
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenLastCalledWith({ restoreFocus: false })
+
+    // Focusing outside the sheet dismisses without stealing focus.
+    onClose.mockClear()
+    getByTestId('outside-sheet-btn').focus()
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenLastCalledWith({ restoreFocus: false })
+  })
+
+  it('dismisses even when an outside pointerdown listener stops propagation and cleans up listeners on unmount', () => {
+    const episodes = makeEpisodes()
+    const onClose = vi.fn()
+    const { getByTestId, unmount } = render(() => (
+      <div>
+        <button
+          type="button"
+          data-testid="greedy-outside-btn"
+          onPointerDown={e => e.stopPropagation()}
+        >
+          Greedy
+        </button>
+        <ChatOutline
+          id="outline-1"
+          episodes={episodes}
+          currentSeq={undefined}
+          returnPoint={undefined}
+          nowMs={now}
+          sheet={false}
+          labelFor={() => undefined}
+          warmLabels={() => {}}
+          warmAllPromptLabels={() => {}}
+          onJump={() => {}}
+          onClose={onClose}
+        />
+      </div>
+    ))
+
+    const greedyBtn = getByTestId('greedy-outside-btn')
+    fireEvent.pointerDown(greedyBtn)
+    expect(onClose).toHaveBeenCalledTimes(1)
+    expect(onClose).toHaveBeenLastCalledWith({ restoreFocus: false })
+
+    onClose.mockClear()
+    unmount()
+    fireEvent.pointerDown(document.body)
+    const afterBtn = document.createElement('button')
+    document.body.appendChild(afterBtn)
+    try {
+      afterBtn.focus()
+    }
+    finally {
+      afterBtn.remove()
+    }
+    expect(onClose).not.toHaveBeenCalled()
+  })
 })

@@ -1830,6 +1830,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                 returnPoint={readPosition.returnPoint()}
                 nowMs={timeline.nowMs()}
                 sheet={timeline.outlineSheet()}
+                triggerEl={timeline.episodeHeaderToggleEl}
                 labelFor={seq => props.timeline!.labelFor(seq)}
                 warmLabels={timeline.warmLabels}
                 warmAllPromptLabels={timeline.warmAllPromptLabels}

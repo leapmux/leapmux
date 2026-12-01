@@ -7,7 +7,7 @@ import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
 import Undo2 from 'lucide-solid/icons/undo-2'
 import X from 'lucide-solid/icons/x'
-import { Show } from 'solid-js'
+import { onCleanup, Show } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
@@ -47,7 +47,7 @@ export interface EpisodeHeaderProps {
   onDismissReturnPoint: () => void
   /** Navigation controls for the `[ ↩ | ↑ | ↓ ]` pill; omit or pass undefined to hide the pill. */
   navigation?: EpisodeHeaderNavigation | undefined
-  toggleRef?: (el: HTMLButtonElement) => void
+  toggleRef?: (el: HTMLButtonElement | undefined) => void
 }
 
 /**
@@ -123,7 +123,10 @@ export function EpisodeHeader(props: EpisodeHeaderProps) {
   return (
     <div class={styles.header} data-testid="chat-episode-header">
       <button
-        ref={el => props.toggleRef?.(el)}
+        ref={(el) => {
+          props.toggleRef?.(el)
+          onCleanup(() => props.toggleRef?.(undefined))
+        }}
         type="button"
         class={styles.toggle}
         data-testid="chat-episode-header-toggle"

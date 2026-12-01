@@ -8,6 +8,7 @@ import type { ChatNavigator } from './chatNavigator'
 import type { Episode } from './episodes'
 import type { TimelineEntry } from './landmark'
 import type { LabelRequest } from './landmarkLabels'
+import type { OutlineCloseOptions } from './outlineModel'
 import type { ReturnPoint } from './readPosition'
 import type { ChatTimelineData, Landmark } from '~/stores/chatLandmarks'
 import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, untrack } from 'solid-js'
@@ -80,8 +81,9 @@ export interface ChatTimelineController {
   outlineId: string
   outlineOpen: Accessor<boolean>
   outlineSheet: Accessor<boolean>
-  closeOutline: () => void
+  closeOutline: (options?: OutlineCloseOptions) => void
   toggleOutline: () => void
+  episodeHeaderToggleEl: () => HTMLButtonElement | undefined
   setEpisodeHeaderToggleEl: (el: HTMLButtonElement | undefined) => void
   nowMs: Accessor<number>
   currentEpisode: Accessor<Episode | undefined>
@@ -232,13 +234,22 @@ export function createChatTimeline(deps: CreateChatTimelineDeps): ChatTimelineCo
   const outlineSheet = createMemo(() => outlineIsSheet(deps.listWidth()))
   let episodeHeaderToggleEl: HTMLButtonElement | undefined
 
+  const getEpisodeHeaderToggleEl = () => episodeHeaderToggleEl
+
   const setEpisodeHeaderToggleEl = (el: HTMLButtonElement | undefined) => {
     episodeHeaderToggleEl = el
   }
 
-  const closeOutline = () => {
+  const closeOutline = (options?: OutlineCloseOptions) => {
+    if (!untrack(outlineOpen))
+      return
     setOutlineOpen(false)
-    queueMicrotask(() => episodeHeaderToggleEl?.focus())
+    if (options?.restoreFocus !== false) {
+      queueMicrotask(() => {
+        if (!untrack(outlineOpen))
+          episodeHeaderToggleEl?.focus()
+      })
+    }
   }
 
   const toggleOutline = () => {
@@ -344,6 +355,7 @@ export function createChatTimeline(deps: CreateChatTimelineDeps): ChatTimelineCo
     outlineSheet,
     closeOutline,
     toggleOutline,
+    episodeHeaderToggleEl: getEpisodeHeaderToggleEl,
     setEpisodeHeaderToggleEl,
     nowMs,
     currentEpisode,

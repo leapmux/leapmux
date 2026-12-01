@@ -408,4 +408,17 @@ describe('EpisodeHeader', () => {
       vi.useRealTimers()
     }
   })
+
+  it('passes the toggle element to toggleRef on mount and clears it on unmount', () => {
+    const toggleRef = vi.fn()
+    const view = renderEpisodeHeader({ toggleRef })
+
+    const toggle = view.getByTestId('chat-episode-header-toggle')
+    expect(toggleRef).toHaveBeenCalledTimes(1)
+    expect(toggleRef).toHaveBeenLastCalledWith(toggle)
+
+    view.unmount()
+    expect(toggleRef).toHaveBeenCalledTimes(2)
+    expect(toggleRef).toHaveBeenLastCalledWith(undefined)
+  })
 })
