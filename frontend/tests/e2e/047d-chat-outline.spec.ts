@@ -1,8 +1,8 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import {
-  BACK_CHIP,
   EPISODE_HEADER,
+  EPISODE_HEADER_BACK,
   EPISODE_HEADER_NEXT_PROMPT,
   EPISODE_HEADER_PREVIOUS_PROMPT,
   EPISODE_HEADER_STEP_BUTTONS,
@@ -13,11 +13,9 @@ import {
   OUTLINE_ENTRY,
   OUTLINE_EPISODE,
   OUTLINE_FILTER_INPUT,
-  STEP_BUTTONS,
-  STEP_PREVIOUS_PROMPT,
 } from './helpers/chatOutline'
 import { seedOverflowingConversation } from './helpers/chatScrollRail'
-import { COARSE_POINTER_METRICS, touchSwipe } from './helpers/touch'
+import { COARSE_POINTER_METRICS } from './helpers/touch'
 import { chatScrollContainer, PLATFORM_MOD, userBubbles, visibleOnly } from './helpers/ui'
 
 /**
@@ -50,23 +48,25 @@ test.describe('chat outline and episode header', () => {
 
     await episodes.filter({ hasText: 'Alpha' }).first().click()
     await expect(userBubbles(page).filter({ hasText: 'Alpha' }).first()).toBeInViewport()
-    await expect(visibleOnly(page.locator(BACK_CHIP))).toBeVisible()
+    await expect(visibleOnly(page.locator(EPISODE_HEADER_BACK))).toBeEnabled()
   })
 
-  test('returns with the Back chip', async ({ page, authenticatedWorkspace, modelScript }) => {
+  test('returns with the Back button in the episode header', async ({ page, authenticatedWorkspace, modelScript }) => {
     await page.setViewportSize({ width: 720, height: 380 })
     await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
+
+    const back = visibleOnly(page.locator(EPISODE_HEADER_BACK))
+    await expect(back).toBeDisabled()
 
     await openOutline(page)
     await visibleOnly(page.locator(OUTLINE_EPISODE)).filter({ hasText: 'Alpha' }).first().click()
 
-    const back = visibleOnly(page.locator(BACK_CHIP))
-    await expect(back).toBeVisible()
+    await expect(back).toBeEnabled()
     await back.click()
 
     const scroller = chatScrollContainer(page)
     await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(4)
-    await expect(back).toHaveCount(0)
+    await expect(back).toBeDisabled()
   })
 
   test('steps between prompts with the keyboard', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -101,7 +101,6 @@ test.describe('chat outline and episode header', () => {
     const nextBtn = visibleOnly(page.locator(EPISODE_HEADER_NEXT_PROMPT))
 
     await expect(visibleOnly(page.locator(EPISODE_HEADER_STEP_BUTTONS))).toBeVisible()
-    await expect(page.locator(STEP_BUTTONS)).toBeHidden()
     await expect(prevBtn).toBeDisabled()
     await expect(nextBtn).toBeEnabled()
 
@@ -173,6 +172,16 @@ test.describe('chat outline and episode header', () => {
     const outline = visibleOnly(page.locator(OUTLINE))
     await expect(outline).toHaveAttribute('data-layout', 'panel')
 
+    // Choice 1A alignment: the episode header navigation pill and docked Outline panel share
+    // the same right edge (24px = 16px rail + 8px gap).
+    const [pillBox, outlineBox] = await Promise.all([
+      visibleOnly(page.locator(EPISODE_HEADER_STEP_BUTTONS)).boundingBox(),
+      outline.boundingBox(),
+    ])
+    expect(pillBox).not.toBeNull()
+    expect(outlineBox).not.toBeNull()
+    expect(Math.abs((pillBox!.x + pillBox!.width) - (outlineBox!.x + outlineBox!.width))).toBeLessThanOrEqual(1)
+
     // Long prompt labels must truncate inside the episode button rather than overflowing
     // over the sibling expand toggle (Chrome <button> defaults align-items to center).
     const firstEpisode = outline.locator(OUTLINE_EPISODE).first()
@@ -210,25 +219,31 @@ test.describe('chat outline and episode header', () => {
   test.describe('on a touch screen', () => {
     test.use(COARSE_POINTER_METRICS)
 
-    test('steps with the buttons on a touch screen', async ({ page, authenticatedWorkspace, modelScript }) => {
+    test('steps and returns with the episode header pill on a touch screen', async ({ page, authenticatedWorkspace, modelScript }) => {
       await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
       await jumpToOutlineEpisode(page, 'Bravo')
       await expect(visibleOnly(page.locator(OUTLINE))).toHaveCount(0)
 
-      const scroller = chatScrollContainer(page)
-      const box = await scroller.boundingBox()
-      expect(box).not.toBeNull()
-      const swipeX = box!.x + box!.width / 3
-      await touchSwipe(page, {
-        from: { x: swipeX, y: box!.y + box!.height * 0.6 },
-        to: { x: swipeX, y: box!.y + box!.height * 0.6 - 20 },
-      })
+      const pill = visibleOnly(page.locator(EPISODE_HEADER_STEP_BUTTONS))
+      const prevBtn = visibleOnly(page.locator(EPISODE_HEADER_PREVIOUS_PROMPT))
+      const backBtn = visibleOnly(page.locator(EPISODE_HEADER_BACK))
+      await expect(pill).toBeVisible()
+      await expect(prevBtn).toBeEnabled()
+      await expect(backBtn).toBeEnabled()
 
-      const prevBtn = visibleOnly(page.locator(STEP_PREVIOUS_PROMPT))
-      await expect(prevBtn).toBeVisible()
-      await expect(page.locator(EPISODE_HEADER_STEP_BUTTONS)).toBeHidden()
+      // Coarse pointers use 30px touch targets inside the taller episode header.
+      const prevBox = await prevBtn.boundingBox()
+      expect(prevBox).not.toBeNull()
+      expect(prevBox!.width).toBeGreaterThanOrEqual(29)
+      expect(prevBox!.height).toBeGreaterThanOrEqual(28)
+
       await prevBtn.click()
       await expect(visibleOnly(page.locator(EPISODE_HEADER))).toContainText('Alpha')
+
+      await backBtn.click()
+      const scroller = chatScrollContainer(page)
+      await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(4)
+      await expect(backBtn).toBeDisabled()
     })
   })
 })

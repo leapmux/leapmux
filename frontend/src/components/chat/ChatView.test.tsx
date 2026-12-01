@@ -6366,7 +6366,6 @@ describe('chat view virtualized with stubbed deps', () => {
         />
       ))
       admitRows()
-      expect(queryByTestId('chat-step-buttons')).toBeNull()
       expect(queryByTestId('chat-episode-header-step-buttons')).toBeNull()
     })
 
@@ -6743,9 +6742,9 @@ describe('chat view virtualized with stubbed deps', () => {
       expect(jumpSpy).toHaveBeenLastCalledWith(1n, undefined)
     })
 
-    it('shows the Back chip after a navigator jump', async () => {
+    it('enables the episode header Back button after a navigator jump and disables it after clicking Back', async () => {
       let api!: ChatScrollApi
-      const { getByTestId, queryByTestId } = render(() => (
+      const { getByTestId } = render(() => (
         <ChatView
           messages={[
             message('m1', 1),
@@ -6765,10 +6764,14 @@ describe('chat view virtualized with stubbed deps', () => {
         atBottom: true,
         hasMoreNewer: false,
       })
-      expect(queryByTestId('chat-back-chip')).toBeNull()
+      const backBtn = getByTestId('chat-episode-header-back') as HTMLButtonElement
+      expect(backBtn.disabled).toBe(true)
       api.step('prompt', 1)
       await Promise.resolve()
-      expect(getByTestId('chat-back-chip')).toBeTruthy()
+      expect(backBtn.disabled).toBe(false)
+      fireEvent.click(backBtn)
+      await Promise.resolve()
+      expect(backBtn.disabled).toBe(true)
     })
 
     it('jumps to returnPoint.seq + 1 with ROW_ALIGN_OFFSET_PX + READ_DIVIDER_GAP_PX when clicking the marker pill', async () => {

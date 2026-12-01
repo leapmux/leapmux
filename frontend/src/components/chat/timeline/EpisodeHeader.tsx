@@ -4,6 +4,7 @@ import ArrowDown from 'lucide-solid/icons/arrow-down'
 import ArrowUp from 'lucide-solid/icons/arrow-up'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronUp from 'lucide-solid/icons/chevron-up'
+import Undo2 from 'lucide-solid/icons/undo-2'
 import X from 'lucide-solid/icons/x'
 import { Show } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
@@ -35,8 +36,10 @@ export interface EpisodeHeaderProps {
   returnPoint: ReturnPoint | undefined
   onJumpToReturnPoint: () => void
   onDismissReturnPoint: () => void
-  /** Show the desktop previous/next prompt split pill (hidden on coarse pointers). */
+  /** Show the `[ ↩ | ↑ | ↓ ]` navigation pill on scrollable transcripts. */
   showStepButtons?: boolean
+  canGoBack?: boolean
+  onBack?: () => void
   canStepPreviousPrompt?: boolean
   canStepNextPrompt?: boolean
   onStepPrompt?: (direction: -1 | 1) => void
@@ -99,7 +102,14 @@ export function EpisodeHeader(props: EpisodeHeaderProps) {
         </span>
         <ClippedText text={displayLabel()} class={styles.label} />
         <Show when={metaText()}>
-          {m => <span class={styles.meta}>{m()}</span>}
+          {m => (
+            <span
+              class={styles.meta}
+              classList={{ [styles.metaCompactHidden]: !!props.returnPoint }}
+            >
+              {m()}
+            </span>
+          )}
         </Show>
         <span class={styles.chevron}>
           <Icon icon={props.outlineOpen ? ChevronUp : ChevronDown} size="xs" />
@@ -132,12 +142,27 @@ export function EpisodeHeader(props: EpisodeHeaderProps) {
       <Show when={props.showStepButtons && props.onStepPrompt !== undefined}>
         <div class={styles.stepGroup} data-testid="chat-episode-header-step-buttons">
           <Tooltip
+            text={shortcutHint('Go Back in Chat', 'chat.navigateBack')}
+            ariaLabel="Go Back in Chat"
+          >
+            <button
+              type="button"
+              class={styles.stepButton}
+              classList={{ [styles.stepButtonBackActive]: !!props.canGoBack }}
+              data-testid="chat-episode-header-back"
+              disabled={!props.canGoBack}
+              onClick={() => props.onBack?.()}
+            >
+              <Icon icon={Undo2} size="xs" />
+            </button>
+          </Tooltip>
+          <Tooltip
             text={shortcutHint('Previous prompt', 'chat.previousPrompt')}
             ariaLabel="Previous prompt"
           >
             <button
               type="button"
-              class={styles.stepButton}
+              class={`${styles.stepButton} ${styles.stepButtonDivider}`}
               data-testid="chat-episode-header-previous-prompt"
               disabled={props.canStepPreviousPrompt === false}
               onClick={() => props.onStepPrompt?.(-1)}
@@ -151,7 +176,7 @@ export function EpisodeHeader(props: EpisodeHeaderProps) {
           >
             <button
               type="button"
-              class={`${styles.stepButton} ${styles.stepButtonNext}`}
+              class={`${styles.stepButton} ${styles.stepButtonDivider}`}
               data-testid="chat-episode-header-next-prompt"
               disabled={props.canStepNextPrompt === false}
               onClick={() => props.onStepPrompt?.(1)}

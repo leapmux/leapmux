@@ -88,13 +88,6 @@ describe('createChatNavigator', () => {
       expect(scrollToBottom).toHaveBeenCalledTimes(1)
       expect(jumpToAnchor).not.toHaveBeenCalled()
       expect(nav.canGoBack()).toBe(false)
-
-      await nav.jumpTo(2n)
-      expect(nav.canGoBack()).toBe(true)
-      nav.dismissBack()
-      expect(nav.canGoBack()).toBe(false)
-      expect(scrollToBottom).toHaveBeenCalledTimes(1)
-      expect(jumpToAnchor).not.toHaveBeenCalled()
       dispose()
     })
   })

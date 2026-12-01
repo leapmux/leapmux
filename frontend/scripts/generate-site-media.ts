@@ -32,7 +32,7 @@ import { WorkerTerminalService } from '../src/generated/proto/leapmux/v1/termina
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../src/lib/browserStorage'
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
 import { closeTestChannels, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevatedAdminSessionViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI, openAgentViaAPI, waitForNewOnlineWorkerViaAPI } from '../tests/e2e/helpers/api'
-import { BACK_CHIP, EPISODE_HEADER, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE_TOGGLE, READ_DIVIDER, READ_MARKER_PILL } from '../tests/e2e/helpers/chatOutline'
+import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE_TOGGLE, READ_DIVIDER, READ_MARKER_PILL } from '../tests/e2e/helpers/chatOutline'
 import { LENS, LENS_CURRENT_ROW, RAIL, RAIL_MARK, RAIL_READ_LINE } from '../tests/e2e/helpers/chatScrollRail'
 import { finishCleanup } from '../tests/e2e/helpers/cleanup'
 import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
@@ -1247,9 +1247,10 @@ async function captureTranscriptNavigationViews(
       await snap(p, 'transcript-scroll-rail-lens', theme, chatClip, recorded)
     }
 
-    // 2. Click the highlighted row in the Hover Lens so the Back chip appears, then open Outline (light & dark).
+    // 2. Click the highlighted row in the Hover Lens so the header Back button activates, then open Outline (light & dark).
     await visibleOnly(p.locator(LENS_CURRENT_ROW)).first().click()
-    await visibleOnly(p.locator(BACK_CHIP)).waitFor({ state: 'visible', timeout: 10_000 })
+    const headerBack = visibleOnly(p.locator(EPISODE_HEADER_BACK))
+    await waitFor('episode header Back button enabled', () => headerBack.isEnabled(), 10_000)
     await visibleOnly(p.locator(EPISODE_HEADER_TOGGLE)).click()
     const outline = visibleOnly(p.locator(OUTLINE))
     await outline.waitFor({ state: 'visible', timeout: 10_000 })
@@ -1265,8 +1266,8 @@ async function captureTranscriptNavigationViews(
     await waitForTheme(p, 'light')
     await outline.locator(OUTLINE_CLOSE).click()
     await outline.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-    await visibleOnly(p.locator(BACK_CHIP)).click()
-    await visibleOnly(p.locator(BACK_CHIP)).waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+    await headerBack.click()
+    await waitFor('episode header Back button disabled after returning', async () => !(await headerBack.isEnabled()), 10_000)
     await p.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
     await p.mouse.wheel(0, 600)
     await p.clock.fastForward(6_000)

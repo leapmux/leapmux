@@ -43,7 +43,7 @@ export const splitActions = style({
   alignItems: 'center',
   gap: '2px',
   paddingLeft: 'var(--space-1)',
-  paddingRight: 'var(--space-1)',
+  paddingRight: 'var(--space-2)',
   borderLeft: '1px solid var(--border)',
 })
 

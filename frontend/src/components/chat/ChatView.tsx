@@ -65,9 +65,7 @@ import { agentRegistryTitle } from './results/tools/agent'
 import { dispatchParts } from './results/tools/index'
 import { extractedRow } from './rowExtraction'
 import { cachedChatRow, cachedSpanHeaderCall } from './rowModelCache'
-import { ChatBackChip } from './timeline/ChatBackChip'
 import { ChatOutline } from './timeline/ChatOutline'
-import { ChatStepButtons } from './timeline/ChatStepButtons'
 import { createChatTimeline } from './timeline/createChatTimeline'
 import { EpisodeHeader, episodeTurnAt } from './timeline/EpisodeHeader'
 import { ReadDivider } from './timeline/ReadDivider'
@@ -1409,6 +1407,12 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               }}
               onDismissReturnPoint={() => readPosition.dismiss()}
               showStepButtons={timeline.railOwner() === 'rail'}
+              canGoBack={timeline.navigator.canGoBack()}
+              onBack={() => {
+                readPosition.noteInput()
+                railActivity.noteInput()
+                timeline.navigator.back()
+              }}
               canStepPreviousPrompt={timeline.navigator.canStep('prompt', -1)}
               canStepNextPrompt={timeline.navigator.canStep('prompt', 1)}
               onStepPrompt={(dir) => {
@@ -1817,21 +1821,6 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                   void timeline.navigator.jumpTo(seq)
                 }}
                 onClose={timeline.closeOutline}
-              />
-            </Show>
-            <Show when={timeline.navigator.canGoBack() && !(timeline.outlineOpen() && timeline.outlineSheet())}>
-              <ChatBackChip
-                onBack={() => timeline.navigator.back()}
-                onDismiss={() => timeline.navigator.dismissBack()}
-              />
-            </Show>
-            <Show when={timeline.railOwner() === 'rail' && !timeline.outlineOpen()}>
-              <ChatStepButtons
-                active={railActivity.active()}
-                onStep={(dir) => {
-                  railActivity.noteInput()
-                  timeline.navigator.step('prompt', dir)
-                }}
               />
             </Show>
             <ChatScrollRail

@@ -7,7 +7,7 @@ weight: 3
 
 Long coding-agent sessions can accumulate dozens of prompts, tool calls, diffs, and errors. LeapMux indexes transcript landmarks on the Worker across the entire session history — including older rows not yet loaded into the browser — so every navigation surface covers the full conversation from the first message.
 
-{{< video-clip src="transcript-navigation" alt="Animated walkthrough of hovering the two-lane scroll rail to open the landmark lens, wheel-stepping across landmarks, clicking a row to jump, stepping between prompts with the episode header previous and next buttons, opening the docked Outline panel to expand episodes, filter Needs you, and search prompts, and returning with the Back chip" caption="Hover the scroll rail to open the landmark lens, step through prompts with the episode header buttons, filter or search in the Outline, and jump back with the Back chip." >}}
+{{< video-clip src="transcript-navigation" alt="Animated walkthrough of hovering the two-lane scroll rail to open the landmark lens, wheel-stepping across landmarks, clicking a row to jump, stepping between prompts with the episode header previous and next buttons, opening the docked Outline panel to expand episodes, filter Needs you, and search prompts, and returning with the episode header Back button" caption="Hover the scroll rail to open the landmark lens, step through prompts with the episode header pill, filter or search in the Outline, and jump back with the Back button." >}}
 
 ## Reading the scroll rail
 
@@ -49,9 +49,12 @@ Press and drag the shaded viewport thumb directly to scroll continuously to any 
 
 Once a conversation has at least one landmark, an **episode header** appears above the transcript. It displays the prompt that owns the rows currently in view, the turn progress (`turn N of M` for multi-turn episodes), and the timestamp.
 
-On desktop, when the transcript is scrollable, a compact split **Previous prompt / Next prompt** (`↑` / `↓`) pill sits on the right side of the episode header. Click either button to hop one prompt at a time (buttons disable at the first and last prompts, and their tooltips show your configured hotkeys).
+On scrollable transcripts, a split navigation pill (`↩` | `↑` | `↓`) sits on the right side of the episode header, aligned directly with the docked Outline panel and Hover Lens:
 
-{{< screenshot src="transcript-outline-panel" alt="LeapMux chat pane with the docked Outline panel open on the right showing prompt count, All, Needs you, Errors, and Reports filter tabs, prompt search input, an expanded episode with its nested turn entry, episode header step buttons, and the floating Back chip at bottom left" caption="The Outline groups landmarks by prompt with filters, live prompt search, expandable episode entries, desktop previous/next prompt buttons in the header, and a Back chip after each jump." >}}
+- **`↩` (Go Back in Chat):** Highlights in teal after any landmark jump. Click it (or press `⌥⌘B` / `Ctrl+Alt+B`) to return to your previous scroll position.
+- **`↑` / `↓` (Previous / Next prompt):** Hop one prompt at a time; buttons disable at the first and last prompts, and their tooltips show your configured hotkeys. On touch screens, the pill scales up to `30px` targets for comfortable tapping.
+
+{{< screenshot src="transcript-outline-panel" alt="LeapMux chat pane with the docked Outline panel open on the right showing prompt count, All, Needs you, Errors, and Reports filter tabs, prompt search input, an expanded episode with its nested turn entry, and the aligned episode header Back, Previous prompt, and Next prompt pill" caption="The Outline groups landmarks by prompt with filters, live prompt search, and expandable episode entries, aligned directly beneath the episode header Back and prompt-step pill." >}}
 
 Click the episode header — or press `⌥⌘O` / `Ctrl+Alt+O` — to open the **Outline**:
 
@@ -62,7 +65,7 @@ Click the episode header — or press `⌥⌘O` / `Ctrl+Alt+O` — to open the *
 
 ## Keyboard stepping and Back
 
-Every landmark jump records your previous viewport position and shows a floating **Back** chip at the bottom left of the transcript. Click **Back** (or press `⌥⌘B` / `Ctrl+Alt+B`) to return immediately to where you were reading, or click `×` on the chip to dismiss it.
+Every landmark jump records your previous viewport position and activates the teal **`↩`** Back button inside the episode header's `[ ↩ | ↑ | ↓ ]` pill. Click **`↩`** (or press `⌥⌘B` / `Ctrl+Alt+B`) to return immediately to where you were reading.
 
 | Action | macOS | Windows / Linux |
 | --- | --- | --- |
@@ -74,7 +77,7 @@ Every landmark jump records your previous viewport position and shows a floating
 | Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` |
 | Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` |
 
-On desktop, the docked `↑` / `↓` buttons in the episode header invoke the same **Previous prompt** and **Next prompt** actions and show their active bindings in tooltips. On touch devices, compact floating step buttons appear beside the rail while scrolling so you can hop between prompts with one tap. See [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/#chat--input-queue) to remap these bindings (including Windows `AltGr` keyboard notes).
+The `[ ↩ | ↑ | ↓ ]` pill in the episode header invokes **Go Back in Chat**, **Previous prompt**, and **Next prompt** across both desktop and touch screens, showing active bindings in each button's tooltip. See [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/#chat--input-queue) to remap these bindings (including Windows `AltGr` keyboard notes).
 
 ## Catching up after time away ("New since")
 

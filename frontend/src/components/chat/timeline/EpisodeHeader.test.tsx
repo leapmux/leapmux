@@ -8,6 +8,7 @@ import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { shortcutHint } from '~/lib/shortcuts/display'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
 import { EpisodeHeader, episodeTurnAt } from './EpisodeHeader'
+import * as styles from './EpisodeHeader.css'
 import { buildEpisodes } from './episodes'
 import { timelineEntries } from './landmark'
 
@@ -261,12 +262,13 @@ describe('EpisodeHeader', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1)
   })
 
-  it('renders step buttons when showStepButtons is true, disables unavailable directions, and shows shortcut tooltips', () => {
+  it('renders [ ↩ | ↑ | ↓ ] when showStepButtons is true, reflects disabled/active states, and shows shortcut tooltips', () => {
     vi.useFakeTimers()
     activateBindings(WORKSPACE_KEYBINDINGS, 'workspace')
     try {
       const ep = sampleEpisode()
       const onStepPrompt = vi.fn()
+      const onBack = vi.fn()
 
       const hidden = render(() => (
         <EpisodeHeader
@@ -281,6 +283,7 @@ describe('EpisodeHeader', () => {
           onJumpToReturnPoint={() => {}}
           onDismissReturnPoint={() => {}}
           showStepButtons={false}
+          onBack={onBack}
           onStepPrompt={onStepPrompt}
         />
       ))
@@ -300,18 +303,27 @@ describe('EpisodeHeader', () => {
           onJumpToReturnPoint={() => {}}
           onDismissReturnPoint={() => {}}
           showStepButtons={true}
+          canGoBack={true}
+          onBack={onBack}
           canStepPreviousPrompt={true}
           canStepNextPrompt={false}
           onStepPrompt={onStepPrompt}
         />
       ))
 
+      const backBtn = shown.getByTestId('chat-episode-header-back') as HTMLButtonElement
       const prevBtn = shown.getByTestId('chat-episode-header-previous-prompt') as HTMLButtonElement
       const nextBtn = shown.getByTestId('chat-episode-header-next-prompt') as HTMLButtonElement
+      expect(backBtn.disabled).toBe(false)
+      expect(backBtn.classList.contains(styles.stepButtonBackActive)).toBe(true)
       expect(prevBtn.disabled).toBe(false)
       expect(nextBtn.disabled).toBe(true)
+      expect(backBtn.getAttribute('aria-label')).toBe('Go Back in Chat')
       expect(prevBtn.getAttribute('aria-label')).toBe('Previous prompt')
       expect(nextBtn.getAttribute('aria-label')).toBe('Next prompt')
+
+      fireEvent.click(backBtn)
+      expect(onBack).toHaveBeenCalledTimes(1)
 
       fireEvent.click(prevBtn)
       expect(onStepPrompt).toHaveBeenCalledTimes(1)
@@ -319,6 +331,14 @@ describe('EpisodeHeader', () => {
 
       fireEvent.click(nextBtn)
       expect(onStepPrompt).toHaveBeenCalledTimes(1)
+
+      fireEvent.mouseEnter(backBtn)
+      vi.advanceTimersByTime(SHOW_DELAY_MS)
+      const backTooltip = document.querySelector('[role="tooltip"]')
+      expect(backTooltip?.textContent).toBe(shortcutHint('Go Back in Chat', 'chat.navigateBack'))
+      expect(backTooltip?.textContent).toMatch(/\(.*\)$/)
+      fireEvent.mouseLeave(backBtn)
+      vi.advanceTimersByTime(200)
 
       fireEvent.mouseEnter(prevBtn)
       vi.advanceTimersByTime(SHOW_DELAY_MS)
@@ -335,6 +355,29 @@ describe('EpisodeHeader', () => {
       const nextTooltip = document.querySelector('[role="tooltip"]')
       expect(nextTooltip?.textContent).toBe(shortcutHint('Next prompt', 'chat.nextPrompt'))
       expect(nextTooltip?.textContent).toMatch(/\(.*\)$/)
+      shown.unmount()
+
+      const backDisabled = render(() => (
+        <EpisodeHeader
+          episode={ep}
+          turn={1}
+          atMs={now}
+          nowMs={now}
+          promptLabel="Test"
+          outlineOpen={false}
+          onToggleOutline={() => {}}
+          returnPoint={undefined}
+          onJumpToReturnPoint={() => {}}
+          onDismissReturnPoint={() => {}}
+          showStepButtons={true}
+          canGoBack={false}
+          onBack={onBack}
+          onStepPrompt={onStepPrompt}
+        />
+      ))
+      const disabledBackBtn = backDisabled.getByTestId('chat-episode-header-back') as HTMLButtonElement
+      expect(disabledBackBtn.disabled).toBe(true)
+      expect(disabledBackBtn.classList.contains(styles.stepButtonBackActive)).toBe(false)
     }
     finally {
       unbindAll('workspace')

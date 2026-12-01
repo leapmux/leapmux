@@ -35,7 +35,6 @@ export interface ChatNavigator {
   /** Return to the recorded origin and forget it. */
   back: () => void
   canGoBack: Accessor<boolean>
-  dismissBack: () => void
   /** Land on the nearest entry of `target` in `direction`. */
   step: (target: StepTarget, direction: -1 | 1) => void
   /** Whether a step of `target` in `direction` has a landmark to land on. */
@@ -147,10 +146,6 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
     restoreOrigin(saved)
   }
 
-  function dismissBack(): void {
-    setOrigin(undefined)
-  }
-
   function resolveStepTarget(target: StepTarget, direction: -1 | 1): TimelineEntry | undefined {
     // Track fractional scroll position so scrolling within the same row still re-evaluates
     // `sameScrollSpot` against a bottom-clamped `lastLanding`.
@@ -198,7 +193,6 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
     restoreOrigin,
     back,
     canGoBack,
-    dismissBack,
     step,
     canStep,
     currentSeq,

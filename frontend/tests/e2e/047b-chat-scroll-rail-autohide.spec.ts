@@ -1,9 +1,8 @@
 import type { Locator } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { STEP_BUTTONS } from './helpers/chatOutline'
 import { LENS, RAIL, RAIL_FILLER_MESSAGE, RAIL_TRACK, seedOverflowingConversation, THUMB } from './helpers/chatScrollRail'
-import { COARSE_POINTER_METRICS, touchSwipe } from './helpers/touch'
+import { COARSE_POINTER_METRICS } from './helpers/touch'
 import { CHAT_SCROLL_CONTAINER, chatScrollContainer, chatScrollTop, readAttached, sendMessage, visibleOnly, waitForAgentIdle } from './helpers/ui'
 
 /**
@@ -432,25 +431,6 @@ test.describe('chat scroll rail auto-hide', () => {
       expect(railBox).not.toBeNull()
       expect(trackBox).not.toBeNull()
       expect(Math.abs((trackBox!.x + trackBox!.width) - (railBox!.x + railBox!.width))).toBeLessThanOrEqual(1)
-    })
-
-    test('fades the step buttons with the rail on a coarse pointer', async ({ page, authenticatedWorkspace, modelScript }) => {
-      await seedOverflowingConversation(page, modelScript, 2)
-
-      const stepButtons = visibleOnly(page.locator(STEP_BUTTONS))
-      await expect(stepButtons).toHaveCSS('opacity', '0')
-
-      const scroller = chatScrollContainer(page)
-      const box = await scroller.boundingBox()
-      expect(box).not.toBeNull()
-      const swipeX = box!.x + box!.width / 3
-      await touchSwipe(page, {
-        from: { x: swipeX, y: box!.y + box!.height * 0.7 },
-        to: { x: swipeX, y: box!.y + box!.height * 0.5 },
-      })
-
-      await expect(stepButtons).toHaveCSS('opacity', '1')
-      await expect(stepButtons).toHaveCSS('opacity', '0')
     })
   })
 })

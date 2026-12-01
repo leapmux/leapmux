@@ -11,7 +11,7 @@ import { basename, join } from 'node:path'
 import { AgentProvider } from '../src/generated/proto/leapmux/v1/agent_pb'
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
 import { createWorkspaceViaAPI, deleteWorkspaceViaAPI, getTestChannel, openAgentViaAPI } from '../tests/e2e/helpers/api'
-import { BACK_CHIP, EPISODE_HEADER, EPISODE_HEADER_NEXT_PROMPT, EPISODE_HEADER_PREVIOUS_PROMPT, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, OUTLINE_FILTER_INPUT } from '../tests/e2e/helpers/chatOutline'
+import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_NEXT_PROMPT, EPISODE_HEADER_PREVIOUS_PROMPT, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, OUTLINE_FILTER_INPUT } from '../tests/e2e/helpers/chatOutline'
 import { LENS, LENS_CURRENT_ROW, RAIL, RAIL_MARK } from '../tests/e2e/helpers/chatScrollRail'
 import { cssAttributeValue } from '../tests/e2e/helpers/cssAttribute'
 import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
@@ -960,8 +960,8 @@ export async function captureTranscriptNavigationClip(
 
       const currentLensRow = visibleOnly(p.locator(LENS_CURRENT_ROW)).first()
       await recorder.clickLocator(currentLensRow, 180)
-      const backChip = visibleOnly(p.locator(BACK_CHIP))
-      await backChip.waitFor({ state: 'visible', timeout: 10_000 })
+      const headerBackBtn = visibleOnly(p.locator(EPISODE_HEADER_BACK))
+      await waitFor('episode header Back button enabled', () => headerBackBtn.isEnabled(), 10_000)
       await recorder.wait(550)
 
       // 3. Step between prompts using the docked EpisodeHeader previous/next buttons while zoomed in.
@@ -1012,7 +1012,7 @@ export async function captureTranscriptNavigationClip(
       }, 10_000)
       await recorder.wait(750)
 
-      // Jump to the filtered episode, close the outline, zoom out to reveal the Back chip, and return.
+      // Jump to the filtered episode, close the outline, zoom out, and return via the header Back button.
       await recorder.clickLocator(outline.locator(OUTLINE_EPISODE).first(), 200)
       await recorder.wait(450)
       await recorder.clickLocator(outline.locator(OUTLINE_CLOSE), 200)
@@ -1020,8 +1020,8 @@ export async function captureTranscriptNavigationClip(
       await recorder.zoomOut({ transitionMs: 420 })
       await recorder.wait(300)
 
-      await recorder.clickLocator(backChip, 240)
-      await backChip.waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+      await recorder.clickLocator(headerBackBtn, 240)
+      await waitFor('episode header Back button disabled after returning', async () => !(await headerBackBtn.isEnabled()), 10_000)
       await recorder.wait(950)
 
       await finishClipRecording(recorder, outputs)

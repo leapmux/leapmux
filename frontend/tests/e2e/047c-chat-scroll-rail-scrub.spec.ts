@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { BACK_CHIP } from './helpers/chatOutline'
+import { EPISODE_HEADER_BACK } from './helpers/chatOutline'
 import {
   LENS,
   LENS_CURRENT_ROW,
@@ -79,7 +79,7 @@ test.describe('chat scroll rail scrubbing', () => {
 
     await finger.end()
     await expect(chatScrollContainer(page).locator(`[data-seq="${seq}"]`).first()).toBeInViewport()
-    await expect(visibleOnly(page.locator(BACK_CHIP))).toBeVisible()
+    await expect(visibleOnly(page.locator(EPISODE_HEADER_BACK))).toBeEnabled()
   })
 
   test('stays when the finger lifts on the thumb', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -102,7 +102,7 @@ test.describe('chat scroll rail scrubbing', () => {
     await finger.end()
 
     expect(await chatScrollTop(page)).toBeCloseTo(scrollBefore, 0)
-    await expect(visibleOnly(page.locator(BACK_CHIP))).toHaveCount(0)
+    await expect(visibleOnly(page.locator(EPISODE_HEADER_BACK))).toBeDisabled()
   })
 
   test('scrolls the view while the thumb is dragged', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -127,10 +127,11 @@ test.describe('chat scroll rail scrubbing', () => {
     await expect(visibleOnly(page.locator(RAIL_CARET))).toHaveCount(0)
     await finger.end()
 
-    const back = visibleOnly(page.locator(BACK_CHIP))
-    await expect(back).toBeVisible()
+    const back = visibleOnly(page.locator(EPISODE_HEADER_BACK))
+    await expect(back).toBeEnabled()
     await back.click()
     await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(4)
+    await expect(back).toBeDisabled()
   })
 
   test('changes nothing for a tap on the thumb', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -145,7 +146,7 @@ test.describe('chat scroll rail scrubbing', () => {
     await finger.end()
 
     expect(await chatScrollTop(page)).toBeCloseTo(scrollBefore, 0)
-    await expect(visibleOnly(page.locator(BACK_CHIP))).toHaveCount(0)
+    await expect(visibleOnly(page.locator(EPISODE_HEADER_BACK))).toBeDisabled()
   })
 
   test('slows the caret away from the rail', async ({ page, authenticatedWorkspace, modelScript }) => {

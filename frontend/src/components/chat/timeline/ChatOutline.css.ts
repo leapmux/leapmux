@@ -3,7 +3,7 @@ import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { floatingCardSurface, touchScrollContain } from '~/styles/popover.css'
 import { controlReset, overlineProperties } from '~/styles/shared.css'
 import { breakpoints, iconSize } from '~/styles/tokens'
-import { CHAT_RAIL_WIDTH_VAR } from '../chatChromeVars'
+import { CHAT_NAV_INSET } from '../chatChromeVars'
 import { OUTLINE_PANEL_WIDTH_PX } from './outlineModel'
 
 const TOGGLE_PX = 20
@@ -74,8 +74,8 @@ export const panel = style([
   base,
   {
     'top': 'var(--space-2)',
-    'right': `calc(var(${CHAT_RAIL_WIDTH_VAR}) + var(--space-3))`,
-    'width': `min(${OUTLINE_PANEL_WIDTH_PX}px, calc(100% - var(${CHAT_RAIL_WIDTH_VAR}) - var(--space-3) * 2))`,
+    'right': CHAT_NAV_INSET,
+    'width': `min(${OUTLINE_PANEL_WIDTH_PX}px, calc(100% - ${CHAT_NAV_INSET} - var(--space-3)))`,
     'maxHeight': `calc(100% - var(--space-2) - ${BOTTOM_OVERLAY_CLEARANCE_PX}px)`,
     '@media': {
       '(prefers-reduced-motion: no-preference)': {
