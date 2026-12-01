@@ -246,6 +246,17 @@ test.describe('chat outline and episode header', () => {
     expect(Math.abs(outlineBox!.width - scrollerBox!.width)).toBeLessThanOrEqual(1)
     expect(outlineBox!.height).toBeLessThanOrEqual(scrollerBox!.height * 0.75 + 2)
 
+    // The expand/collapse chevron aligns vertically with the episode's first-line icon, not the row midpoint.
+    const [toggleIconBox, firstLineIconBox] = await Promise.all([
+      outline.locator(OUTLINE_EPISODE_TOGGLE).first().locator('svg').boundingBox(),
+      outline.locator(OUTLINE_EPISODE).first().locator('svg').boundingBox(),
+    ])
+    expect(toggleIconBox).not.toBeNull()
+    expect(firstLineIconBox).not.toBeNull()
+    const toggleCenterY = toggleIconBox!.y + toggleIconBox!.height / 2
+    const firstLineCenterY = firstLineIconBox!.y + firstLineIconBox!.height / 2
+    expect(Math.abs(toggleCenterY - firstLineCenterY)).toBeLessThanOrEqual(2)
+
     // Tapping the scrim below the sheet closes it.
     const scrim = visibleOnly(page.getByTestId('chat-outline-scrim'))
     await scrim.click({

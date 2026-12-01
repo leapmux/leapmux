@@ -422,7 +422,12 @@ globalStyle(`${sheet} .${episodeToggle}`, {
   width: `${SHEET_TOGGLE_PX}px`,
   height: `${SHEET_TOGGLE_PX}px`,
   marginTop: 0,
-  alignSelf: 'center',
+  // Keep the 36px touch target anchored to the top of the row while aligning
+  // the chevron vertically with the first line of `episodeButton`
+  // (`paddingTop: var(--space-1)` + half of `var(--text-7) * var(--leading-normal)`).
+  alignItems: 'flex-start',
+  paddingTop: `calc(var(--space-1) + (var(--text-7) * var(--leading-normal) - ${iconSize.xs}px) / 2)`,
+  boxSizing: 'border-box',
 })
 
 globalStyle(`${sheet} .${entryItemNested}::before`, {
@@ -435,7 +440,6 @@ globalStyle(`${sheet} .${entryButton}:not(.${entryButtonFlat})`, {
 
 globalStyle(`${sheet} .${episodeButton}`, {
   minHeight: '44px',
-  justifyContent: 'center',
 })
 
 globalStyle(`${sheet} .${entryButton}`, {
