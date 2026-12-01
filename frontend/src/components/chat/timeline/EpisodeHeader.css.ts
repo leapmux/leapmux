@@ -32,7 +32,7 @@ export const header = style({
   'containerType': 'inline-size',
   '@container': {
     // Match `outlineIsSheet` (`< OUTLINE_PANEL_MIN_WIDTH_PX`): drop the rail-clearing
-    // inset to 12px when the Outline opens as a full-width bottom sheet instead of a docked panel.
+    // inset to 12px when the Outline opens as a full-width drop-down sheet instead of a docked panel.
     [`(max-width: ${OUTLINE_PANEL_MIN_WIDTH_PX - 1}px)`]: {
       paddingRight: 'var(--space-3)',
     },

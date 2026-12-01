@@ -56,12 +56,12 @@ On scrollable transcripts, a split navigation pill (`↩` | `↑` | `↓`) sits 
 
 {{< screenshot src="transcript-outline-panel" alt="LeapMux chat pane with the docked Outline panel open on the right showing prompt count, All, Needs you, Errors, and Reports filter tabs, prompt search input, an expanded episode with its nested turn entry, and the aligned episode header Back, Previous prompt, and Next prompt pill" caption="The Outline groups landmarks by prompt with filters, live prompt search, and expandable episode entries, aligned directly beneath the episode header Back and prompt-step pill." >}}
 
-Click the episode header — or press `⌥⌘O` / `Ctrl+Alt+O` — to open the **Outline**:
+Click the episode header — or press `⌥⌘O` / `Ctrl+Alt+O` — to open the **Outline** (sorted newest first):
 
 - **Filter tabs:** Switch between **All** (episodes grouped by prompt), **Needs you** (finished turns waiting for you, interrupted turns, failed turns, and agent errors), **Errors**, and **Reports** (subagent reports and compactions).
 - **Prompt search:** Type in **Filter prompts** to narrow episodes by prompt text across the full session history.
 - **Expandable episodes:** Under **All**, click the chevron beside any episode to inspect its individual turns, errors, subagent reports, and compactions along a vertical tree guide.
-- **Responsive layout:** On wide panes, the Outline opens as a docked floating panel beside the rail. On narrow screens and phones, it opens as a bottom sheet with a translucent backdrop scrim; tap the scrim to close, or tap any episode to jump and dismiss the sheet automatically.
+- **Responsive layout:** On wide panes, the Outline opens as a docked floating panel beside the rail. On narrow screens and phones, it drops down directly below the episode header over a translucent backdrop scrim; tap the scrim to close, or tap any episode to jump and dismiss the sheet automatically.
 
 ## Keyboard stepping and Back
 

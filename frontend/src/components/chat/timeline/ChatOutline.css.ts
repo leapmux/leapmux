@@ -25,11 +25,9 @@ const panelEnter = keyframes({
 
 const sheetEnter = keyframes({
   from: {
-    opacity: 0,
-    transform: 'translateY(16px)',
+    transform: 'translateY(-100%)',
   },
   to: {
-    opacity: 1,
     transform: 'translateY(0)',
   },
 })
@@ -88,18 +86,16 @@ export const panel = style([
 export const sheet = style([
   base,
   {
+    'top': 0,
     'left': 0,
     'right': 0,
-    'bottom': 0,
     'width': '100%',
-    'height': '50%',
-    'paddingTop': 'var(--space-3)',
+    'maxHeight': 'min(65dvh, 75%)',
     'paddingBottom': 0,
     'borderInline': 'none',
-    'borderBottom': 'none',
-    'borderBottomLeftRadius': 0,
-    'borderBottomRightRadius': 0,
-    'boxShadow': 'var(--shadow-sheet)',
+    'borderTop': 'none',
+    'borderTopLeftRadius': 0,
+    'borderTopRightRadius': 0,
     '@media': {
       '(prefers-reduced-motion: no-preference)': {
         animation: `${sheetEnter} ${DESIGN_TOKENS.motion.drawerMs}ms ${DESIGN_TOKENS.motion.easingPanel}`,
@@ -417,9 +413,9 @@ export const emptyState = style({
   fontSize: 'var(--text-8)',
 })
 
-// Touch-friendly targets and bottom breathing room in mobile bottom-sheet layout.
+// Touch-friendly targets and bottom breathing room in mobile drop-down sheet layout.
 globalStyle(`${sheet} .${list}`, {
-  paddingBottom: 'var(--space-3)',
+  paddingBottom: 'var(--space-2)',
 })
 
 globalStyle(`${sheet} .${episodeToggle}`, {

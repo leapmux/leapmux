@@ -45,7 +45,7 @@ describe('outlineRows', () => {
     })).toEqual([])
   })
 
-  it('lists one row per episode when filter is all and nothing is expanded', () => {
+  it('lists one row per episode in descending order when filter is all and nothing is expanded', () => {
     const rows = outlineRows({
       episodes,
       filter: 'all',
@@ -55,10 +55,10 @@ describe('outlineRows', () => {
     })
     expect(rows.map(r => (r.kind === 'episode'
       ? r.episode.firstSeq
-      : null))).toEqual([1n, 5n, 9n])
+      : null))).toEqual([9n, 5n, 1n])
   })
 
-  it('lists entries after an expanded episode', () => {
+  it('lists entries in descending order after an expanded episode', () => {
     const rows = outlineRows({
       episodes,
       filter: 'all',
@@ -72,16 +72,16 @@ describe('outlineRows', () => {
         ? `en:${r.entry.seq}`
         : 'since')))
       .toEqual([
-        'ep:1',
-        'en:2',
-        'en:3',
-        'en:4',
-        'ep:5',
         'ep:9',
+        'ep:5',
+        'ep:1',
+        'en:4',
+        'en:3',
+        'en:2',
       ])
   })
 
-  it('lists only attention-lane entries under attention with no episode rows', () => {
+  it('lists only attention-lane entries in descending order under attention with no episode rows', () => {
     const rows = outlineRows({
       episodes,
       filter: 'attention',
@@ -92,10 +92,10 @@ describe('outlineRows', () => {
     expect(rows.every(r => r.kind === 'entry')).toBe(true)
     expect(rows.map(r => (r.kind === 'entry'
       ? r.entry.seq
-      : null))).toEqual([4n, 7n, 8n, 10n])
+      : null))).toEqual([10n, 8n, 7n, 4n])
   })
 
-  it('lists entries with countsAsError under errors: failed row of complete turn, agent error of failed turn, and no interrupted turn', () => {
+  it('lists entries with countsAsError in descending order under errors: agent error of failed turn, failed row of complete turn, and no interrupted turn', () => {
     const rows = outlineRows({
       episodes,
       filter: 'errors',
@@ -105,7 +105,7 @@ describe('outlineRows', () => {
     })
     expect(rows.map(r => (r.kind === 'entry'
       ? r.entry.seq
-      : null))).toEqual([3n, 7n])
+      : null))).toEqual([7n, 3n])
   })
 
   it('lists report entries under reports', () => {
@@ -163,7 +163,7 @@ describe('outlineRows', () => {
       : null))).toEqual([5n])
   })
 
-  it('places a since row before the first row above returnPoint, counting failed turns once, and omits it at the tail', () => {
+  it('places a since row after the last unread row in descending order, counting failed turns once, and omits it at the tail', () => {
     const atMs = new Date(2026, 10, 26, 13, 4).getTime()
     const rows = outlineRows({
       episodes,
@@ -173,13 +173,27 @@ describe('outlineRows', () => {
       returnPoint: { seq: 4n, atMs },
     })
     expect(rows[0]?.kind).toBe('episode')
-    expect(rows[1]).toEqual({
+    expect(rows[1]?.kind).toBe('episode')
+    expect(rows[2]).toEqual({
       kind: 'since',
       atMs,
       turns: 2,
       errors: 1,
     })
-    expect(rows[2]?.kind).toBe('episode')
+    expect(rows[3]?.kind).toBe('episode')
+
+    const allUnread = outlineRows({
+      episodes,
+      filter: 'all',
+      expanded: new Set(),
+      promptMatches: undefined,
+      returnPoint: { seq: 0n, atMs },
+    })
+    expect(allUnread.map(r => (r.kind === 'episode'
+      ? `ep:${r.episode.firstSeq}`
+      : r.kind === 'entry'
+        ? `en:${r.entry.seq}`
+        : 'since'))).toEqual(['ep:9', 'ep:5', 'ep:1', 'since'])
 
     const atTail = outlineRows({
       episodes,
@@ -191,7 +205,7 @@ describe('outlineRows', () => {
     expect(atTail.some(r => r.kind === 'since')).toBe(false)
   })
 
-  it('places a since row before a collapsed episode containing unread turns, and inside it when expanded', () => {
+  it('places a since row after a collapsed episode containing unread turns, and inside it when expanded', () => {
     const atMs = new Date(2026, 10, 26, 13, 6).getTime()
     // Episode 2 starts at seq 5 and has entries 6, 7, 8. Return point is seq 6 (mid-episode).
     const collapsed = outlineRows({
@@ -205,7 +219,7 @@ describe('outlineRows', () => {
       ? `ep:${r.episode.firstSeq}`
       : r.kind === 'entry'
         ? `en:${r.entry.seq}`
-        : 'since'))).toEqual(['ep:1', 'since', 'ep:5'])
+        : 'since'))).toEqual(['ep:5', 'since', 'ep:1'])
 
     const expanded = outlineRows({
       episodes: episodes.slice(0, 2),
@@ -219,12 +233,33 @@ describe('outlineRows', () => {
       : r.kind === 'entry'
         ? `en:${r.entry.seq}`
         : 'since'))).toEqual([
-      'ep:1',
       'ep:5',
+      'en:8',
+      'en:7',
+      'since',
+      'en:6',
+      'ep:1',
+    ])
+
+    // When an expanded episode starts completely after returnPoint, every child stays above since.
+    const expandedAfter = outlineRows({
+      episodes: episodes.slice(0, 2),
+      filter: 'all',
+      expanded: new Set([5n]),
+      promptMatches: undefined,
+      returnPoint: { seq: 4n, atMs },
+    })
+    expect(expandedAfter.map(r => (r.kind === 'episode'
+      ? `ep:${r.episode.firstSeq}`
+      : r.kind === 'entry'
+        ? `en:${r.entry.seq}`
+        : 'since'))).toEqual([
+      'ep:5',
+      'en:8',
+      'en:7',
       'en:6',
       'since',
-      'en:7',
-      'en:8',
+      'ep:1',
     ])
   })
 })

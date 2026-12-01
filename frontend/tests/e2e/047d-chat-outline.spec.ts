@@ -46,6 +46,9 @@ test.describe('chat outline and episode header', () => {
     await openOutline(page)
     const episodes = visibleOnly(page.locator(OUTLINE_EPISODE))
     await expect(episodes).toHaveCount(3)
+    await expect(episodes.nth(0)).toContainText('Charlie')
+    await expect(episodes.nth(1)).toContainText('Bravo')
+    await expect(episodes.nth(2)).toContainText('Alpha')
 
     await episodes.filter({ hasText: 'Alpha' }).first().click()
     await expect(userBubbles(page).filter({ hasText: 'Alpha' }).first()).toBeInViewport()
@@ -214,7 +217,7 @@ test.describe('chat outline and episode header', () => {
     }).toBeLessThanOrEqual(1)
   })
 
-  test('shows a sheet on a phone', async ({ page, authenticatedWorkspace, modelScript }) => {
+  test('shows a drop-down sheet below the episode header on a phone', async ({ page, authenticatedWorkspace, modelScript }) => {
     await page.setViewportSize({ width: 390, height: 700 })
     await seedOverflowingConversation(page, modelScript, 3, PROMPTS)
 
@@ -222,12 +225,39 @@ test.describe('chat outline and episode header', () => {
     const outline = visibleOnly(page.locator(OUTLINE))
     await expect(outline).toHaveAttribute('data-layout', 'sheet')
 
-    const scrollerBox = await chatScrollContainer(page).boundingBox()
-    const outlineBox = await outline.boundingBox()
+    const [headerBox, scrollerBox] = await Promise.all([
+      visibleOnly(page.locator(EPISODE_HEADER)).boundingBox(),
+      chatScrollContainer(page).boundingBox(),
+    ])
+    expect(headerBox).not.toBeNull()
     expect(scrollerBox).not.toBeNull()
-    expect(outlineBox).not.toBeNull()
-    expect(outlineBox!.y).toBeGreaterThanOrEqual(scrollerBox!.y + scrollerBox!.height / 2 - 2)
 
+    // Wait for the drop-down slide to settle flush against the bottom of the episode header.
+    await expect.poll(async () => {
+      const box = await outline.boundingBox()
+      if (!box)
+        return Number.POSITIVE_INFINITY
+      return Math.abs(box.y - (headerBox!.y + headerBox!.height))
+    }).toBeLessThanOrEqual(1)
+
+    const outlineBox = await outline.boundingBox()
+    expect(outlineBox).not.toBeNull()
+    expect(Math.abs(outlineBox!.x - scrollerBox!.x)).toBeLessThanOrEqual(1)
+    expect(Math.abs(outlineBox!.width - scrollerBox!.width)).toBeLessThanOrEqual(1)
+    expect(outlineBox!.height).toBeLessThanOrEqual(scrollerBox!.height * 0.75 + 2)
+
+    // Tapping the scrim below the sheet closes it.
+    const scrim = visibleOnly(page.getByTestId('chat-outline-scrim'))
+    await scrim.click({
+      position: {
+        x: Math.round(scrollerBox!.width / 2),
+        y: Math.round(scrollerBox!.height - 16),
+      },
+    })
+    await expect(outline).toHaveCount(0)
+
+    // Reopen and jump to an episode: the sheet closes automatically.
+    await openOutline(page)
     await visibleOnly(page.locator(OUTLINE_EPISODE)).filter({ hasText: 'Alpha' }).first().click()
     await expect(outline).toHaveCount(0)
     await expect(userBubbles(page).filter({ hasText: 'Alpha' }).first()).toBeInViewport()

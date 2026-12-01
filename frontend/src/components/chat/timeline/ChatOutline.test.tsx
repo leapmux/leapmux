@@ -75,17 +75,17 @@ describe('ChatOutline', () => {
 
     const epRows = getAllByTestId('chat-outline-episode')
     expect(epRows).toHaveLength(2)
-    expect(epRows[0]!.textContent).toContain('Fix the build')
-    expect(epRows[0]!.textContent).toContain('10:00')
-    expect(epRows[0]!.textContent).toContain('3m')
-    expect(epRows[0]!.textContent).toContain('1 turn')
-    expect(epRows[0]!.textContent).toContain('2 errors')
-    expect(epRows[0]!.textContent).not.toContain('report')
+    expect(epRows[0]!.textContent).toContain('Review PR')
+    expect(epRows[0]!.textContent).toContain('2 turns')
+    expect(epRows[0]!.textContent).toContain('1 report')
+    expect(epRows[0]!.textContent).toContain('1 error')
 
-    expect(epRows[1]!.textContent).toContain('Review PR')
-    expect(epRows[1]!.textContent).toContain('2 turns')
-    expect(epRows[1]!.textContent).toContain('1 report')
-    expect(epRows[1]!.textContent).toContain('1 error')
+    expect(epRows[1]!.textContent).toContain('Fix the build')
+    expect(epRows[1]!.textContent).toContain('10:00')
+    expect(epRows[1]!.textContent).toContain('3m')
+    expect(epRows[1]!.textContent).toContain('1 turn')
+    expect(epRows[1]!.textContent).toContain('2 errors')
+    expect(epRows[1]!.textContent).not.toContain('report')
   })
 
   it('shows the role label for a row whose resolved label is empty string', () => {
@@ -164,19 +164,20 @@ describe('ChatOutline', () => {
     expect(queryAllByTestId('chat-outline-entry')).toHaveLength(0)
     expect(getByText('2 prompts')).toBeTruthy()
 
-    fireEvent.click(getAllByTestId('chat-outline-episode')[0]!)
+    fireEvent.click(getAllByTestId('chat-outline-episode')[1]!)
     expect(onJump).toHaveBeenCalledWith(10n)
 
-    fireEvent.click(getAllByTestId('chat-outline-episode-toggle')[0]!)
+    fireEvent.click(getAllByTestId('chat-outline-episode-toggle')[1]!)
     const entries = getAllByTestId('chat-outline-entry')
     expect(entries.length).toBe(3)
+    expect(entries.map(el => el.dataset.seq)).toEqual(['20', '14', '12'])
     // Expanding an episode keeps the prompt counter steady instead of counting nested entries.
     expect(getByText('2 prompts')).toBeTruthy()
-    fireEvent.click(entries[2]!)
+    fireEvent.click(entries[0]!)
     expect(onJump).toHaveBeenCalledWith(20n)
   })
 
-  it('filters by Needs you (attention lane only) and Errors (no interrupted turn)', () => {
+  it('filters by Needs you (attention lane only) and Errors (no interrupted turn) in descending order', () => {
     const episodes = makeEpisodes()
     const { getByRole, getByText, getAllByTestId } = render(() => (
       <ChatOutline
@@ -199,13 +200,13 @@ describe('ChatOutline', () => {
     fireEvent.click(getByRole('radio', { name: 'Needs you' }))
     expect(getByText('3 items')).toBeTruthy()
     const attentionRoles = getAllByTestId('chat-outline-entry').map(el => el.dataset.role)
-    expect(attentionRoles).toEqual(['turn-waiting', 'turn-interrupted', 'turn-failed'])
+    expect(attentionRoles).toEqual(['turn-failed', 'turn-interrupted', 'turn-waiting'])
 
     fireEvent.click(getByRole('radio', { name: 'Errors' }))
     expect(getByText('3 items')).toBeTruthy()
     const errorEntries = getAllByTestId('chat-outline-entry')
     expect(errorEntries.map(el => el.dataset.role)).not.toContain('turn-interrupted')
-    expect(errorEntries.map(el => el.dataset.seq)).toEqual(['12', '14', '50'])
+    expect(errorEntries.map(el => el.dataset.seq)).toEqual(['50', '14', '12'])
   })
 
   it('filters episodes by prompt text, warms prompt labels once per non-empty search, and updates when a label resolves', () => {
@@ -284,8 +285,8 @@ describe('ChatOutline', () => {
 
     expect(getByTestId('chat-outline').dataset.layout).toBe('sheet')
     const epRows = getAllByTestId('chat-outline-episode')
-    expect(epRows[0]!.dataset.current).toBeUndefined()
-    expect(epRows[1]!.dataset.current).toBe('true')
+    expect(epRows[0]!.dataset.current).toBe('true')
+    expect(epRows[1]!.dataset.current).toBeUndefined()
     const since = getByTestId('chat-outline-since')
     expect(since.textContent).toContain('New since 10:05')
     expect(since.textContent).toContain('2 turns')
@@ -428,7 +429,7 @@ describe('ChatOutline', () => {
       {} as IntersectionObserver,
     )
     expect(warmLabels).toHaveBeenCalledTimes(1)
-    expect(warmLabels).toHaveBeenCalledWith([10n, 30n])
+    expect(warmLabels).toHaveBeenCalledWith([30n, 10n])
   })
 
   it('draws no date line when every row falls on the same local day', () => {
@@ -496,11 +497,11 @@ describe('ChatOutline', () => {
 
     const list = getByRole('list')
 
-    // Collapsed episode view: date lines before episode 3 (day 2) and episode 4 (day 3).
+    // Collapsed episode view (descending): date lines before episode 3 (day 2) and episode 2 (day 1).
     const collapsedHeaders = getAllByTestId('chat-outline-day')
     expect(collapsedHeaders.map(el => el.textContent)).toEqual([
       formatLandmarkDay(day2Morning),
-      formatLandmarkDay(day3Morning),
+      formatLandmarkDay(day1Late),
     ])
     const collapsedChildren = Array.from(list.children)
     expect(
@@ -512,41 +513,37 @@ describe('ChatOutline', () => {
       collapsedChildren[collapsedChildren.indexOf(collapsedHeaders[1]!) + 1]
         ?.querySelector('[data-testid="chat-outline-episode"]')
         ?.getAttribute('data-seq'),
-    ).toBe('40')
+    ).toBe('20')
 
-    // Expand episode 2 (spans midnight): day 2 header moves before entry seq 22, and episode 3 gets no duplicate.
-    fireEvent.click(getAllByTestId('chat-outline-episode-toggle')[1]!)
+    // Expand episode 2 (index 2 in descending list, spans midnight): day headers stay monotonic
+    // at top-level episode boundaries while nested entries list newest first.
+    fireEvent.click(getAllByTestId('chat-outline-episode-toggle')[2]!)
     const expandedHeaders = getAllByTestId('chat-outline-day')
     expect(expandedHeaders.map(el => el.textContent)).toEqual([
-      formatLandmarkDay(day2Midnight),
-      formatLandmarkDay(day3Morning),
+      formatLandmarkDay(day2Morning),
+      formatLandmarkDay(day1Late),
     ])
-    const expandedChildren = Array.from(list.children)
-    expect(
-      expandedChildren[expandedChildren.indexOf(expandedHeaders[0]!) + 1]
-        ?.querySelector('[data-testid="chat-outline-entry"]')
-        ?.getAttribute('data-seq'),
-    ).toBe('22')
+    expect(getAllByTestId('chat-outline-entry').map(el => el.dataset.seq)).toEqual(['25', '23', '22'])
 
-    // Flat filter view ("Errors"): seq 12 (day 1), 22 (day 2), 23 (atMs 0), 35 (day 2), 45 (day 3).
+    // Flat filter view ("Errors", descending): seq 45 (day 3), 35 (day 2), 23 (atMs 0), 22 (day 2), 12 (day 1).
     fireEvent.click(getByRole('radio', { name: 'Errors' }))
-    expect(getAllByTestId('chat-outline-entry').map(el => el.dataset.seq)).toEqual(['12', '22', '23', '35', '45'])
+    expect(getAllByTestId('chat-outline-entry').map(el => el.dataset.seq)).toEqual(['45', '35', '23', '22', '12'])
     const errorHeaders = getAllByTestId('chat-outline-day')
     expect(errorHeaders.map(el => el.textContent)).toEqual([
-      formatLandmarkDay(day2Midnight),
-      formatLandmarkDay(day3Morning),
+      formatLandmarkDay(day2Morning),
+      formatLandmarkDay(day1Morning),
     ])
     const errorChildren = Array.from(list.children)
     expect(
       errorChildren[errorChildren.indexOf(errorHeaders[0]!) + 1]
         ?.querySelector('[data-testid="chat-outline-entry"]')
         ?.getAttribute('data-seq'),
-    ).toBe('22')
+    ).toBe('35')
     expect(
       errorChildren[errorChildren.indexOf(errorHeaders[1]!) + 1]
         ?.querySelector('[data-testid="chat-outline-entry"]')
         ?.getAttribute('data-seq'),
-    ).toBe('45')
+    ).toBe('12')
   })
 
   it('preserves toggle focus and DOM identity on expand/collapse and keeps expansion keyed by episode firstSeq', () => {
@@ -568,23 +565,30 @@ describe('ChatOutline', () => {
       />
     ))
 
-    const toggle = getAllByTestId('chat-outline-episode-toggle')[0]!
+    // In descending order: index 0 is seq 30n, index 1 is seq 10n.
+    const toggle = getAllByTestId('chat-outline-episode-toggle')[1]!
     toggle.focus()
     expect(document.activeElement).toBe(toggle)
 
     fireEvent.click(toggle)
-    expect(getAllByTestId('chat-outline-episode-toggle')[0]).toBe(toggle)
+    expect(getAllByTestId('chat-outline-episode-toggle')[1]).toBe(toggle)
     expect(document.activeElement).toBe(toggle)
 
-    // Prepend an older episode: episode with firstSeq 10n stays expanded, new older episode stays collapsed.
+    // Prepend an older episode (seq 1n) and append a newer episode (seq 60n):
+    // seq 10n stays expanded while both new episodes stay collapsed.
     const olderEntry = timelineEntries([
       lm(1, LandmarkKind.USER_MESSAGE, localMs(2026, 11, 26, 9, 0)),
       lm(2, LandmarkKind.TURN_END, localMs(2026, 11, 26, 9, 1), MessageCompletion.COMPLETE),
     ], false)
+    const newerEntry = timelineEntries([
+      lm(60, LandmarkKind.USER_MESSAGE, localMs(2026, 11, 26, 11, 0)),
+      lm(61, LandmarkKind.TURN_END, localMs(2026, 11, 26, 11, 1), MessageCompletion.COMPLETE),
+    ], false)
     const olderEpisode = buildEpisodes(olderEntry, false)[0]!
-    setEpisodes([olderEpisode, ...baseEpisodes])
+    const newerEpisode = buildEpisodes(newerEntry, false)[0]!
+    setEpisodes([olderEpisode, ...baseEpisodes, newerEpisode])
     const togglesAfter = getAllByTestId('chat-outline-episode-toggle')
-    expect(togglesAfter[0]!.getAttribute('aria-expanded')).toBe('false')
-    expect(togglesAfter[1]!.getAttribute('aria-expanded')).toBe('true')
+    // Descending order: [60n, 30n, 10n (expanded), 1n].
+    expect(togglesAfter.map(t => t.getAttribute('aria-expanded'))).toEqual(['false', 'false', 'true', 'false'])
   })
 })

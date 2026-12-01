@@ -6801,8 +6801,10 @@ describe('chat view virtualized with stubbed deps', () => {
       api.toggleOutline()
       expect(getByTestId('chat-outline')).toBeTruthy()
 
-      fireEvent.click(getAllByTestId('chat-outline-episode')[1]!)
-      expect((mockState.scrollStub as { jumpToSeq: ReturnType<typeof vi.fn> }).jumpToSeq).toHaveBeenCalledWith(5n, undefined)
+      const episodes = getAllByTestId('chat-outline-episode')
+      expect(episodes.map(el => el.dataset.seq)).toEqual(['5', '1'])
+      fireEvent.click(episodes[1]!)
+      expect((mockState.scrollStub as { jumpToSeq: ReturnType<typeof vi.fn> }).jumpToSeq).toHaveBeenCalledWith(1n, undefined)
     })
 
     it('renders outline as sheet at 559 px width and as panel at 560 px', () => {
