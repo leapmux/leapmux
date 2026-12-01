@@ -7,6 +7,7 @@ import type { MessageUiKey } from './messageUiKeys'
 import type { RenderReadiness } from './renderReadiness'
 import type { StepTarget } from './timeline/chatNavigator'
 import type { ChatTimelineSource } from './timeline/createChatTimeline'
+import type { EpisodeHeaderNavigation } from './timeline/EpisodeHeader'
 import type { ReadPositionDeps } from './timeline/readPosition'
 import type { ChatLoadedRows, ChatScrollState, PaginationCallbacks, UseChatScrollResult } from './useChatScroll'
 import type { ChatVirtualizerRange } from './useChatVirtualizer'
@@ -65,9 +66,7 @@ import { agentRegistryTitle } from './results/tools/agent'
 import { dispatchParts } from './results/tools/index'
 import { extractedRow } from './rowExtraction'
 import { cachedChatRow, cachedSpanHeaderCall } from './rowModelCache'
-import { ChatBackChip } from './timeline/ChatBackChip'
 import { ChatOutline } from './timeline/ChatOutline'
-import { ChatStepButtons } from './timeline/ChatStepButtons'
 import { createChatTimeline } from './timeline/createChatTimeline'
 import { EpisodeHeader, episodeTurnAt } from './timeline/EpisodeHeader'
 import { ReadDivider } from './timeline/ReadDivider'
@@ -1311,17 +1310,41 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     ]
   }, restickAfterCommit))
 
+  const noteNavigationInput = (closeSheet = false) => {
+    readPosition.noteInput()
+    noteRailInput()
+    if (closeSheet && timeline.outlineSheet())
+      timeline.closeOutline()
+  }
+
+  const episodeHeaderNavigation: EpisodeHeaderNavigation = {
+    canGoBack: () => timeline.navigator.canGoBack(),
+    onBack: () => {
+      noteNavigationInput(true)
+      timeline.navigator.back()
+    },
+    canStepPreviousPrompt: () => timeline.navigator.canStep('prompt', -1),
+    canStepNextPrompt: () => timeline.navigator.canStep('prompt', 1),
+    onStepPrompt: (dir) => {
+      noteNavigationInput(true)
+      timeline.navigator.step('prompt', dir)
+    },
+  }
+
   onMount(() => {
     props.onScrollApiReady?.({
       getScrollState: scroll.getScrollState,
       readHistoryIntent: scroll.readHistoryIntent,
-      forceScrollToBottom: scroll.forceScrollToBottom,
+      forceScrollToBottom: () => {
+        timeline.navigator.clearOrigin()
+        scroll.forceScrollToBottom()
+      },
       pageScroll: (direction) => {
         readPosition.noteInput()
         scroll.pageScroll(direction)
       },
       step: (target, direction) => {
-        readPosition.noteInput()
+        noteNavigationInput(true)
         timeline.navigator.step(target, direction)
       },
       toggleOutline: () => {
@@ -1329,7 +1352,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         timeline.toggleOutline()
       },
       navigateBack: () => {
-        readPosition.noteInput()
+        noteNavigationInput(true)
         timeline.navigator.back()
       },
       noteReaderInput: () => {
@@ -1401,6 +1424,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               onJumpToReturnPoint={() => {
                 const rp = readPosition.returnPoint()
                 if (rp) {
+                  noteNavigationInput(true)
                   void timeline.navigator.jumpTo(rp.seq + 1n, {
                     alignOffsetPx: ROW_ALIGN_OFFSET_PX + READ_DIVIDER_GAP_PX,
                     landing: 'at-or-after',
@@ -1408,6 +1432,9 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                 }
               }}
               onDismissReturnPoint={() => readPosition.dismiss()}
+              navigation={timeline.railOwner() === 'rail' || timeline.navigator.canGoBack()
+                ? episodeHeaderNavigation
+                : undefined}
               toggleRef={timeline.setEpisodeHeaderToggleEl}
             />
           )}
@@ -1785,7 +1812,10 @@ export const ChatView: Component<ChatViewProps> = (props) => {
               <button
                 type="button"
                 class={`outline icon ${styles.scrollToBottomButton}`}
-                onClick={() => scroll.scrollToBottom()}
+                onClick={() => {
+                  timeline.navigator.clearOrigin()
+                  scroll.scrollToBottom()
+                }}
               >
                 <Icon icon={ArrowDown} size="lg" />
               </button>
@@ -1804,26 +1834,10 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                 warmLabels={timeline.warmLabels}
                 warmAllPromptLabels={timeline.warmAllPromptLabels}
                 onJump={(seq) => {
-                  if (timeline.outlineSheet())
-                    timeline.closeOutline()
+                  noteNavigationInput(true)
                   void timeline.navigator.jumpTo(seq)
                 }}
                 onClose={timeline.closeOutline}
-              />
-            </Show>
-            <Show when={timeline.navigator.canGoBack() && !(timeline.outlineOpen() && timeline.outlineSheet())}>
-              <ChatBackChip
-                onBack={() => timeline.navigator.back()}
-                onDismiss={() => timeline.navigator.dismissBack()}
-              />
-            </Show>
-            <Show when={timeline.railOwner() === 'rail' && !timeline.outlineOpen()}>
-              <ChatStepButtons
-                active={railActivity.active()}
-                onStep={(dir) => {
-                  railActivity.noteInput()
-                  timeline.navigator.step('prompt', dir)
-                }}
               />
             </Show>
             <ChatScrollRail

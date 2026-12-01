@@ -7,7 +7,9 @@ import type { MockModelRule } from '../tests/e2e/helpers/mockModelScript'
 import type { FixtureRepos } from './siteFixtures'
 import { join } from 'node:path'
 import { AgentProvider } from '../src/generated/proto/leapmux/v1/agent_pb'
+import { assertNever } from '../src/lib/assertNever'
 import { escapeRegExp } from '../src/lib/regexp'
+import { CLAUDE_SUMMARIZER_PATTERN } from '../tests/e2e/helpers/manualCompaction'
 import { readScenarioStatus } from '../tests/e2e/helpers/mockModelScenario'
 import { AMBIENT_SCENARIO_ID, describeScenarioStatus, lastUserText } from '../tests/e2e/helpers/mockModelScript'
 import { bashToolCall, readToolCall, updateTodosToolCall } from '../tests/e2e/helpers/providerToolCalls'
@@ -238,13 +240,50 @@ export function fleetRules(repos: FixtureRepos): MockModelRule[] {
   ]
 }
 
+export type TranscriptNavStep
+  = | {
+    kind: 'normal'
+    prompt: string
+    answer: string
+    marker: string
+  }
+  | {
+    kind: 'failed-tool'
+    prompt: string
+    preToolText: string
+    toolCallId: string
+    missingRelPath: string
+    answer: string
+    marker: string
+  }
+  | {
+    kind: 'error'
+    prompt: string
+    errorMessage: string
+  }
+  | {
+    kind: 'interrupt'
+    prompt: string
+    heldText: string
+  }
+  | {
+    kind: 'compact'
+  }
+
 /**
- * Six domain-authentic turns for the transcript navigation screenshots and demo clip.
- * Long enough to overflow both 1280x800 and 1440x900 viewports cleanly so the two-lane
- * scroll rail renders distinct reader and attention marks across the whole track.
+ * Eighteen domain-authentic turns plus three compaction boundaries for the transcript
+ * navigation screenshots and demo clip. Exercises every lane of the 5-2-5 scroll rail:
+ * reader prompts (teal), completed turns (green), interrupted turns (amber), failed turns
+ * (red), and center-spine ambient compactions (gray) plus standalone failed tool reads (red).
+ *
+ * Compactions sit in the middle of the transcript (steps 11, 14, 16, each after a completed
+ * turn) so both the top of the docked Outline panel and the bottom chat viewport show clean
+ * gateway-audit turns while the rail spans the full history. Only one prompt mentions
+ * "webhook" so the Outline text-filter demo matches a single episode.
  */
-export const TRANSCRIPT_NAV_TURNS = [
+export const TRANSCRIPT_NAV_TURNS: readonly TranscriptNavStep[] = [
   {
+    kind: 'normal',
     prompt: 'Audit CalculateBackoff in internal/retry/backoff.go for retry storms after an upstream outage.',
     answer: [
       'Deterministic exponential backoff lets clients retry on the same millisecond boundary after an outage.',
@@ -254,6 +293,16 @@ export const TRANSCRIPT_NAV_TURNS = [
     marker: 'clamping negative attempt counts',
   },
   {
+    kind: 'failed-tool',
+    prompt: 'Inspect internal/handler/legacy_refund.go to confirm whether old refund callbacks skip HMAC checks.',
+    preToolText: 'Checking `internal/handler/legacy_refund.go` first.',
+    toolCallId: 'tnav_read_missing_legacy_refund',
+    missingRelPath: 'internal/handler/legacy_refund.go',
+    answer: '`internal/handler/legacy_refund.go` was already removed from this branch; all refund callbacks now route through the unified HMAC middleware.',
+    marker: 'unified HMAC middleware',
+  },
+  {
+    kind: 'normal',
     prompt: 'Check how idempotency keys behave when a retried charge arrives after the first response dropped.',
     answer: [
       'Idempotency keys store the serialized response and status inside the same transaction as the ledger entry.',
@@ -263,15 +312,22 @@ export const TRANSCRIPT_NAV_TURNS = [
     marker: 'silently charge a different amount',
   },
   {
+    kind: 'normal',
     prompt: 'Review webhook signature verification in internal/handler/webhook.go for timing leaks and empty headers.',
     answer: [
-      'Webhook verification compares HMAC-SHA256 digests in constant time and rejects mismatched lengths safely.',
+      'Signature verification compares HMAC-SHA256 digests in constant time and rejects mismatched lengths safely.',
       '',
       'One gap remains in `HandleWebhook`: missing `X-Signature-256` headers should fail fast with `401 Unauthorized` before reading the full JSON body.',
     ].join('\n'),
     marker: 'reading the full JSON body',
   },
   {
+    kind: 'error',
+    prompt: 'Replay the March card-processor outage capture against the staging sandbox.',
+    errorMessage: 'Staging sandbox schema refused the replay payload.',
+  },
+  {
+    kind: 'normal',
     prompt: 'Evaluate the circuit breaker thresholds when the card processor returns sustained 503 responses.',
     answer: [
       'The breaker trips after five consecutive 5xx responses within a 30-second sliding window and stays open for 15 seconds before allowing a single half-open probe.',
@@ -281,6 +337,12 @@ export const TRANSCRIPT_NAV_TURNS = [
     marker: 'exact same instant',
   },
   {
+    kind: 'interrupt',
+    prompt: 'Run a 5-minute load profile against the checkout worker pool with 200 concurrent connections.',
+    heldText: 'Running the 5-minute load profile against 200 concurrent checkout workers...',
+  },
+  {
+    kind: 'normal',
     prompt: 'Verify HTTP connection pool timeouts so slow TLS handshakes cannot starve healthy checkout workers.',
     answer: [
       'Transport dial and TLS handshake timeouts are capped at 3s and 5s, while response header timeout is still unset.',
@@ -290,17 +352,88 @@ export const TRANSCRIPT_NAV_TURNS = [
     marker: 'exhausting file descriptors',
   },
   {
+    kind: 'failed-tool',
+    prompt: 'Compare internal/ledger/reconcile_v1.go against the new double-entry ledger writer.',
+    preToolText: 'Opening `internal/ledger/reconcile_v1.go` to diff against the current writer.',
+    toolCallId: 'tnav_read_missing_reconcile_v1',
+    missingRelPath: 'internal/ledger/reconcile_v1.go',
+    answer: '`internal/ledger/reconcile_v1.go` is no longer present in the tree; settlement reconciliation runs solely through the v2 double-entry ledger writer.',
+    marker: 'v2 double-entry ledger writer',
+  },
+  {
+    kind: 'normal',
+    prompt: 'Audit rate-limiter bucket eviction under bursty merchant traffic.',
+    answer: 'Token buckets evict idle merchant keys via an LRU ring capped at 10,000 entries, preventing unbounded heap growth during flash sales.',
+    marker: 'unbounded heap growth',
+  },
+  {
+    kind: 'compact',
+  },
+  {
+    kind: 'error',
+    prompt: 'Trigger a synthetic failover drill on the secondary card-processor endpoint.',
+    errorMessage: 'Secondary processor failover endpoint refused the synthetic drill payload.',
+  },
+  {
+    kind: 'normal',
+    prompt: 'Check database lock contention and retry-safe transaction isolation across internal/ledger.',
+    answer: 'Ledger writes acquire row locks in deterministic account-ID order under `READ COMMITTED`, eliminating cross-account deadlocks under parallel settlement batches.',
+    marker: 'parallel settlement batches',
+  },
+  {
+    kind: 'compact',
+  },
+  {
+    kind: 'normal',
+    prompt: 'Audit dead-letter queue replay behavior when settlement notifications fail twice in a row.',
+    answer: 'Dead-letter replays carry the original `settlement_id` deduplication key and cap retries at five attempts before alerting the on-call rotation.',
+    marker: 'alerting the on-call rotation',
+  },
+  {
+    kind: 'compact',
+  },
+  {
+    kind: 'interrupt',
+    prompt: 'Dump full goroutine stacks across every gateway worker during synthetic backpressure.',
+    heldText: 'Collecting goroutine stack snapshots across gateway workers...',
+  },
+  {
+    kind: 'failed-tool',
+    prompt: 'Inspect internal/audit/pii_redactor_legacy.go for unredacted card numbers in debug logs.',
+    preToolText: 'Checking `internal/audit/pii_redactor_legacy.go` for debug logging paths.',
+    toolCallId: 'tnav_read_missing_pii_legacy',
+    missingRelPath: 'internal/audit/pii_redactor_legacy.go',
+    answer: 'The legacy redactor file is gone; structured logging now applies central PAN and CVV scrubbing in `internal/audit/redact.go`.',
+    marker: 'central PAN and CVV scrubbing',
+  },
+  {
+    kind: 'normal',
+    prompt: 'Verify TLS certificate rotation and OCSP stapling on the upstream card-processor client.',
+    answer: 'The TLS dialer reloads leaf certificates through `GetClientCertificate` on a 5-minute mtime check without dropping pooled HTTP/2 connections.',
+    marker: 'without dropping pooled HTTP/2 connections',
+  },
+  {
+    kind: 'normal',
+    prompt: 'Confirm structured audit logs redact PANs, CVVs, and raw authorization headers.',
+    answer: 'Verified `internal/audit/redact.go`: bearer tokens, HMAC headers, PANs, and CVVs are masked before JSON serialization.',
+    marker: 'masked before JSON serialization',
+  },
+  {
+    kind: 'normal',
     prompt: 'List the latency and error metrics we should export before shipping the gateway hardening changes.',
     answer: [
-      'Export three Prometheus series for backoff latency, webhook rejections, and breaker state:',
+      'Export three Prometheus series for backoff latency, signature rejections, and breaker state:',
       '',
       '- `payments_gateway_retry_backoff_seconds` histogram labeled by `attempt` and `outcome`.',
-      '- `payments_gateway_webhook_signature_rejections_total` counter labeled by `reason` (`missing`, `malformed`, `mismatch`).',
+      '- `payments_gateway_signature_rejections_total` counter labeled by `reason` (`missing`, `malformed`, `mismatch`).',
       '- `payments_gateway_circuit_breaker_state` gauge (`0` closed, `1` open, `2` half-open) per upstream processor.',
     ].join('\n'),
     marker: 'per upstream processor',
   },
-] as const
+]
+
+/** Every step (including `/compact` commands submitted through the composer) creates one reader landmark. */
+export const TRANSCRIPT_NAV_PROMPT_COUNT = TRANSCRIPT_NAV_TURNS.length
 
 /** Extra turn appended for the "New since" read-position screenshot after a simulated 11-minute absence. */
 export const TRANSCRIPT_NAV_NEW_TURN = {
@@ -314,15 +447,90 @@ export const TRANSCRIPT_NAV_NEW_TURN = {
 } as const
 
 /** Mock model rules answering TRANSCRIPT_NAV_TURNS and TRANSCRIPT_NAV_NEW_TURN cleanly across both themes. */
-export function transcriptNavRules(): MockModelRule[] {
-  return [
-    ...TRANSCRIPT_NAV_TURNS.map((turn, index) => ({
-      name: `transcript-nav-turn-${index + 1}`,
+export function transcriptNavRules(repos: FixtureRepos): MockModelRule[] {
+  const rules: MockModelRule[] = [
+    {
+      name: 'transcript-nav-compact-summary',
+      priority: 'high',
       when: {
-        user: escapeRegExp(turn.prompt),
+        user: CLAUDE_SUMMARIZER_PATTERN,
       },
-      respond: { text: turn.answer },
-    })),
+      respond: {
+        text: '## Summary\nPayment gateway audit findings compacted across retry backoff, idempotency, signature verification, and ledger checks.',
+      },
+    },
+  ]
+
+  const failedToolResultRules: MockModelRule[] = []
+  const turnRules: MockModelRule[] = []
+  const pushTurnRule = (name: string, prompt: string, respond: MockModelRule['respond']) => {
+    turnRules.unshift({
+      name,
+      when: {
+        user: escapeRegExp(prompt),
+      },
+      respond,
+    })
+  }
+
+  // Order turn rules newest-first (unshift) so that after a failed or interrupted turn (when
+  // Claude Code combines the unanswered prompt with the next user prompt in one user turn),
+  // the newer turn's prompt always matches first.
+  for (const [index, step] of TRANSCRIPT_NAV_TURNS.entries()) {
+    const num = index + 1
+    switch (step.kind) {
+      case 'compact':
+        break
+      case 'normal':
+        pushTurnRule(`transcript-nav-turn-${num}`, step.prompt, { text: step.answer })
+        break
+      case 'failed-tool':
+        // Match both the tool_use_id and the Read error text strictly on the final user
+        // message so each follow-up rule matches only its own tool_result without relying
+        // on whole-body matching or declaration order.
+        failedToolResultRules.push({
+          name: `transcript-nav-turn-${num}-result`,
+          when: {
+            lastMessage: {
+              role: 'user',
+              text: [step.toolCallId, 'File does not exist'],
+            },
+          },
+          respond: { text: step.answer },
+        })
+        pushTurnRule(`transcript-nav-turn-${num}-call`, step.prompt, {
+          text: step.preToolText,
+          toolCalls: [
+            readToolCall(
+              AgentProvider.CLAUDE_CODE,
+              step.toolCallId,
+              join(repos.wtRetryJitter, step.missingRelPath),
+            ),
+          ],
+        })
+        break
+      case 'error':
+        pushTurnRule(`transcript-nav-turn-${num}-error`, step.prompt, {
+          error: {
+            status: 400,
+            code: 'invalid_request_error',
+            message: step.errorMessage,
+          },
+        })
+        break
+      case 'interrupt':
+        pushTurnRule(`transcript-nav-turn-${num}-interrupt`, step.prompt, {
+          text: step.heldText,
+          delayMs: 30_000,
+        })
+        break
+      default:
+        assertNever(step)
+    }
+  }
+
+  rules.push(
+    ...failedToolResultRules,
     {
       name: 'transcript-nav-new-turn',
       when: {
@@ -330,7 +538,9 @@ export function transcriptNavRules(): MockModelRule[] {
       },
       respond: { text: TRANSCRIPT_NAV_NEW_TURN.answer },
     },
-  ]
+    ...turnRules,
+  )
+  return rules
 }
 
 /**

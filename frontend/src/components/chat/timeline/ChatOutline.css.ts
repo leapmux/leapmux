@@ -3,7 +3,7 @@ import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { floatingCardSurface, touchScrollContain } from '~/styles/popover.css'
 import { controlReset, overlineProperties } from '~/styles/shared.css'
 import { breakpoints, iconSize } from '~/styles/tokens'
-import { CHAT_RAIL_WIDTH_VAR } from '../chatChromeVars'
+import { CHAT_NAV_INSET } from '../chatChromeVars'
 import { OUTLINE_PANEL_WIDTH_PX } from './outlineModel'
 
 const TOGGLE_PX = 20
@@ -25,11 +25,9 @@ const panelEnter = keyframes({
 
 const sheetEnter = keyframes({
   from: {
-    opacity: 0,
-    transform: 'translateY(16px)',
+    transform: 'translateY(-100%)',
   },
   to: {
-    opacity: 1,
     transform: 'translateY(0)',
   },
 })
@@ -74,8 +72,8 @@ export const panel = style([
   base,
   {
     'top': 'var(--space-2)',
-    'right': `calc(var(${CHAT_RAIL_WIDTH_VAR}) + var(--space-3))`,
-    'width': `min(${OUTLINE_PANEL_WIDTH_PX}px, calc(100% - var(${CHAT_RAIL_WIDTH_VAR}) - var(--space-3) * 2))`,
+    'right': CHAT_NAV_INSET,
+    'width': `min(${OUTLINE_PANEL_WIDTH_PX}px, calc(100% - ${CHAT_NAV_INSET} - var(--space-3)))`,
     'maxHeight': `calc(100% - var(--space-2) - ${BOTTOM_OVERLAY_CLEARANCE_PX}px)`,
     '@media': {
       '(prefers-reduced-motion: no-preference)': {
@@ -88,18 +86,16 @@ export const panel = style([
 export const sheet = style([
   base,
   {
+    'top': 0,
     'left': 0,
     'right': 0,
-    'bottom': 0,
     'width': '100%',
-    'height': '50%',
-    'paddingTop': 'var(--space-3)',
+    'maxHeight': 'min(65dvh, 75%)',
     'paddingBottom': 0,
     'borderInline': 'none',
-    'borderBottom': 'none',
-    'borderBottomLeftRadius': 0,
-    'borderBottomRightRadius': 0,
-    'boxShadow': 'var(--shadow-sheet)',
+    'borderTop': 'none',
+    'borderTopLeftRadius': 0,
+    'borderTopRightRadius': 0,
     '@media': {
       '(prefers-reduced-motion: no-preference)': {
         animation: `${sheetEnter} ${DESIGN_TOKENS.motion.drawerMs}ms ${DESIGN_TOKENS.motion.easingPanel}`,
@@ -417,16 +413,21 @@ export const emptyState = style({
   fontSize: 'var(--text-8)',
 })
 
-// Touch-friendly targets and bottom breathing room in mobile bottom-sheet layout.
+// Touch-friendly targets and bottom breathing room in mobile drop-down sheet layout.
 globalStyle(`${sheet} .${list}`, {
-  paddingBottom: 'var(--space-3)',
+  paddingBottom: 'var(--space-2)',
 })
 
 globalStyle(`${sheet} .${episodeToggle}`, {
   width: `${SHEET_TOGGLE_PX}px`,
   height: `${SHEET_TOGGLE_PX}px`,
   marginTop: 0,
-  alignSelf: 'center',
+  // Keep the 36px touch target anchored to the top of the row while aligning
+  // the chevron vertically with the first line of `episodeButton`
+  // (`paddingTop: var(--space-1)` + half of `var(--text-7) * var(--leading-normal)`).
+  alignItems: 'flex-start',
+  paddingTop: `calc(var(--space-1) + (var(--text-7) * var(--leading-normal) - ${iconSize.xs}px) / 2)`,
+  boxSizing: 'border-box',
 })
 
 globalStyle(`${sheet} .${entryItemNested}::before`, {
@@ -439,7 +440,6 @@ globalStyle(`${sheet} .${entryButton}:not(.${entryButtonFlat})`, {
 
 globalStyle(`${sheet} .${episodeButton}`, {
   minHeight: '44px',
-  justifyContent: 'center',
 })
 
 globalStyle(`${sheet} .${entryButton}`, {

@@ -120,7 +120,7 @@ describe('createChatSeek', () => {
   it('re-takes control, and keeps the per-window state of the filler, for an in-window seek', async () => {
     const { calls, seek, ctx, onJumpToSeq } = setup()
 
-    expect(await seek.jumpToSeq(102n)).toBe(true)
+    expect(await seek.jumpToSeq(102n)).toBe('moved')
 
     expect(calls).toContain('retakeScrollControl')
     expect(calls).toContain('placeAt')
@@ -138,7 +138,7 @@ describe('createChatSeek', () => {
       div.setClientHeight(0)
       fetch.resolve(true)
 
-      expect(await landing).toBe(false)
+      expect(await landing).toBe('failed')
 
       expect(calls).not.toContain('placeAt')
       expect(onSaveViewportScroll).toHaveBeenCalledOnce()
@@ -158,7 +158,7 @@ describe('createChatSeek', () => {
     swapWindow([3, 4, 5, 6, 7])
     fetch.resolve(true)
 
-    expect(await landing).toBe(true)
+    expect(await landing).toBe('moved')
 
     expect(calls.filter(call => call === 'placeAt')).toHaveLength(1)
     expect(landings).toEqual([
@@ -176,8 +176,8 @@ describe('createChatSeek', () => {
     fetches[0]!.resolve(true)
     fetches[1]!.resolve(true)
 
-    expect(await first).toBe(false)
-    expect(await second).toBe(true)
+    expect(await first).toBe('failed')
+    expect(await second).toBe('moved')
 
     expect(calls.filter(call => call === 'placeAt')).toHaveLength(1)
     expect(landings).toEqual([
@@ -192,7 +192,7 @@ describe('createChatSeek', () => {
     swapWindow([3, 4, 5, 6, 7])
     fetch.resolve(true)
 
-    expect(await landing).toBe(false)
+    expect(await landing).toBe('failed')
 
     expect(calls).not.toContain('placeAt')
   })
@@ -203,7 +203,7 @@ describe('createChatSeek', () => {
     // The window still holds the seqs 100 to 104: the page of this seek never arrived.
     fetch.resolve(false)
 
-    expect(await landing).toBe(false)
+    expect(await landing).toBe('failed')
 
     expect(calls).not.toContain('placeAt')
   })
@@ -213,7 +213,7 @@ describe('createChatSeek', () => {
     const landing = seek.jumpToSeq(5n)
     fetch.reject(new Error('the page did not load'))
 
-    expect(await landing).toBe(false)
+    expect(await landing).toBe('failed')
 
     expect(calls).not.toContain('placeAt')
     expect(calls).toContain('checkPosition')
@@ -226,7 +226,7 @@ describe('createChatSeek', () => {
     ctx.abandonHistoryJump()
     fetch.reject(new Error('aborted'))
 
-    expect(await landing).toBe(false)
+    expect(await landing).toBe('failed')
     expect(calls).not.toContain('checkPosition')
   })
 
@@ -246,7 +246,7 @@ describe('createChatSeek', () => {
     div.setClientHeight(0)
     fetch.resolve(true)
 
-    expect(await landing).toBe(false)
+    expect(await landing).toBe('failed')
 
     expect(onSaveViewportScroll).not.toHaveBeenCalled()
   })
@@ -261,7 +261,7 @@ describe('createChatSeek', () => {
     div.setClientHeight(0)
     fetch.resolve(true)
 
-    expect(await landing).toBe(false)
+    expect(await landing).toBe('failed')
 
     expect(onSaveViewportScroll).toHaveBeenCalledWith({
       anchor: { id: 'm7', offsetWithinRow: 0, seq: 5n },
@@ -279,7 +279,7 @@ describe('createChatSeek', () => {
     div.setClientHeight(0)
     fetch.resolve(true)
 
-    expect(await landing).toBe(false)
+    expect(await landing).toBe('failed')
 
     expect(onSaveViewportScroll).not.toHaveBeenCalled()
   })
@@ -313,32 +313,39 @@ describe('createChatSeek', () => {
     expect(show).toBeTypeOf('function')
   })
 
-  it('resolves false, and asks for no place, when no loaded visible row exists', async () => {
+  it('resolves failed, and asks for no place, when no loaded visible row exists', async () => {
     const { ctx, seek } = setup()
     vi.mocked(ctx.loadedRows.nearestId).mockReturnValue(undefined)
 
-    expect(await seek.jumpToSeq(102n)).toBe(false)
+    expect(await seek.jumpToSeq(102n)).toBe('failed')
 
     expect(ctx.requestPlace).not.toHaveBeenCalled()
   })
 
-  it('resolves false when the wait for the row ended without its placement', async () => {
+  it('resolves failed when the wait for the row ended without its placement', async () => {
     const { ctx, seek, calls } = setup()
     // A later command, or an input of the reader, ended the wait: no `show` ran.
     vi.mocked(ctx.requestPlace).mockResolvedValue(false)
 
-    expect(await seek.jumpToSeq(102n)).toBe(false)
+    expect(await seek.jumpToSeq(102n)).toBe('failed')
 
     expect(calls).not.toContain('placeAt')
   })
 
-  it('resolves false when the placement ran and did not move the view', async () => {
+  it('resolves unchanged when the placement ran and did not move the view', async () => {
     const { ctx, seek } = setup()
     vi.mocked(ctx.placeAt).mockReturnValue(false)
 
-    expect(await seek.jumpToSeq(102n)).toBe(false)
+    expect(await seek.jumpToSeq(102n)).toBe('unchanged')
 
     expect(ctx.placeAt).toHaveBeenCalledOnce()
+  })
+
+  it('resolves failed when placeAt returns null', async () => {
+    const { ctx, seek } = setup()
+    vi.mocked(ctx.placeAt).mockReturnValue(null)
+
+    expect(await seek.jumpToSeq(102n)).toBe('failed')
   })
 
   it('lands on the first loaded row at or after seq when landing is at-or-after', async () => {
@@ -346,7 +353,7 @@ describe('createChatSeek', () => {
     swapWindow([100, 104, 108])
     // Target 105 is closer to 104 (delta 1) than 108 (delta 3), so nearest would pick m104,
     // while at-or-after must land on m108.
-    expect(await seek.jumpToSeq(105n, undefined, 'at-or-after')).toBe(true)
+    expect(await seek.jumpToSeq(105n, undefined, 'at-or-after')).toBe('moved')
     expect(landings.at(-1)?.id).toBe('m108')
   })
 })

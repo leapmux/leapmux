@@ -391,8 +391,8 @@ vi.mock('./useChatScroll', async () => {
         restickIfAtBottom: vi.fn(),
         isAtBottomFresh: () => false,
         jumpToBottom: vi.fn(),
-        jumpToSeq: vi.fn(async () => true),
-        jumpToAnchor: vi.fn(async () => true),
+        jumpToSeq: vi.fn(async () => 'moved' as const),
+        jumpToAnchor: vi.fn(async () => 'moved' as const),
         previewScrollTo: vi.fn(),
         takeReaderInput: vi.fn(),
         getScrollState: () => undefined,
@@ -6366,7 +6366,158 @@ describe('chat view virtualized with stubbed deps', () => {
         />
       ))
       admitRows()
-      expect(queryByTestId('chat-step-buttons')).toBeNull()
+      expect(queryByTestId('chat-episode-header-step-buttons')).toBeNull()
+    })
+
+    it('steps prompts from the episode header buttons, disables at boundaries, and closes a mobile outline sheet', async () => {
+      let currentScrollState: { atBottom: boolean, hasMoreNewer: boolean, anchor?: { id: string, seq: bigint, offsetWithinRow: number } } = {
+        atBottom: false,
+        hasMoreNewer: false,
+        anchor: { id: 'm1', seq: 1n, offsetWithinRow: 0 },
+      }
+
+      const { getByTestId, queryByTestId } = render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+            message('m3', 5),
+            message('m4', 6),
+          ]}
+          timeline={buildTimeline({
+            minSeq: 1n,
+            maxSeq: 6n,
+            landmarks: [
+              lm(1, LandmarkKind.USER_MESSAGE),
+              lm(2, LandmarkKind.TURN_END),
+              lm(5, LandmarkKind.USER_MESSAGE),
+              lm(6, LandmarkKind.TURN_END),
+            ],
+          })}
+        />
+      ))
+      admitRows()
+      const scrollStub = mockState.scrollStub as {
+        getScrollState: () => unknown
+        jumpToSeq: ReturnType<typeof vi.fn>
+      }
+      scrollStub.getScrollState = () => currentScrollState
+      scrollStub.jumpToSeq = vi.fn(async (seq: bigint) => {
+        currentScrollState = {
+          atBottom: seq === 5n,
+          hasMoreNewer: false,
+          anchor: {
+            id: seq === 5n
+              ? 'm3'
+              : 'm1',
+            seq,
+            offsetWithinRow: 0,
+          },
+        }
+        return 'moved' as const
+      })
+      await Promise.resolve()
+
+      const prevBtn = getByTestId('chat-episode-header-previous-prompt') as HTMLButtonElement
+      const nextBtn = getByTestId('chat-episode-header-next-prompt') as HTMLButtonElement
+      const backBtn = getByTestId('chat-episode-header-back') as HTMLButtonElement
+      // Viewport starts at row 1 (first prompt): previous is disabled, next steps to seq 5.
+      expect(prevBtn.disabled).toBe(true)
+      expect(nextBtn.disabled).toBe(false)
+
+      // Open the mobile outline sheet (width < 560 -> sheet mode).
+      viewportSizeObserverState.onWidth?.(400)
+      fireEvent.click(getByTestId('chat-episode-header-toggle'))
+      expect(getByTestId('chat-outline').dataset.layout).toBe('sheet')
+
+      fireEvent.click(nextBtn)
+      await Promise.resolve()
+      expect(scrollStub.jumpToSeq).toHaveBeenLastCalledWith(5n, undefined)
+      // Stepping from the episode header closes the mobile outline sheet.
+      expect(queryByTestId('chat-outline')).toBeNull()
+      // At the last prompt (5n), next disables and previous enables.
+      expect(prevBtn.disabled).toBe(false)
+      expect(nextBtn.disabled).toBe(true)
+
+      // Clicking Previous steps back to seq 1 and flips boundaries back.
+      fireEvent.click(prevBtn)
+      await Promise.resolve()
+      expect(scrollStub.jumpToSeq).toHaveBeenLastCalledWith(1n, undefined)
+      expect(prevBtn.disabled).toBe(true)
+      expect(nextBtn.disabled).toBe(false)
+
+      // Open the mobile outline sheet again and verify clicking Back closes it.
+      fireEvent.click(getByTestId('chat-episode-header-toggle'))
+      expect(getByTestId('chat-outline').dataset.layout).toBe('sheet')
+      expect(backBtn.disabled).toBe(false)
+      fireEvent.click(backBtn)
+      await Promise.resolve()
+      expect(queryByTestId('chat-outline')).toBeNull()
+      expect(backBtn.disabled).toBe(true)
+    })
+
+    it('keeps the episode header Back button mounted while canGoBack is true even if the rail hides', async () => {
+      let api!: ChatScrollApi
+      let currentScrollState: { atBottom: boolean, hasMoreNewer: boolean, anchor?: { id: string, seq: bigint, offsetWithinRow: number } } = {
+        atBottom: true,
+        hasMoreNewer: false,
+      }
+
+      const [showAll, setShowAll] = createSignal(true)
+      const { getByTestId, queryByTestId } = render(() => (
+        <ChatView
+          messages={showAll()
+            ? [
+                message('m1', 1),
+                message('m5', 5),
+              ]
+            : [
+                message('m1', 1),
+              ]}
+          timeline={buildTimeline({
+            minSeq: 1n,
+            maxSeq: showAll()
+              ? 5n
+              : 1n,
+            landmarks: showAll()
+              ? [
+                  lm(1, LandmarkKind.USER_MESSAGE),
+                  lm(5, LandmarkKind.USER_MESSAGE),
+                ]
+              : [
+                  lm(1, LandmarkKind.USER_MESSAGE),
+                ],
+          })}
+          onScrollApiReady={(a) => { api = a }}
+        />
+      ))
+      admitRows()
+      const scrollStub = mockState.scrollStub as {
+        getScrollState: () => unknown
+        jumpToSeq: ReturnType<typeof vi.fn>
+      }
+      scrollStub.getScrollState = () => currentScrollState
+      scrollStub.jumpToSeq = vi.fn(async (seq: bigint) => {
+        currentScrollState = {
+          atBottom: false,
+          hasMoreNewer: false,
+          anchor: { id: 'm1', seq, offsetWithinRow: 0 },
+        }
+        return 'moved' as const
+      })
+      api.step('prompt', 1)
+      await Promise.resolve()
+
+      // Collapse transcript so railOwner() leaves 'rail' while canGoBack() stays true.
+      setShowAll(false)
+      await Promise.resolve()
+      const backBtn = getByTestId('chat-episode-header-back') as HTMLButtonElement
+      expect(backBtn.disabled).toBe(false)
+
+      // Returning clears canGoBack() and hides the pill again.
+      fireEvent.click(backBtn)
+      await Promise.resolve()
+      expect(queryByTestId('chat-episode-header-step-buttons')).toBeNull()
     })
 
     it('reports read position on wheel, header pointerdown, and api.step, and not on bare scroll', async () => {
@@ -6650,8 +6801,10 @@ describe('chat view virtualized with stubbed deps', () => {
       api.toggleOutline()
       expect(getByTestId('chat-outline')).toBeTruthy()
 
-      fireEvent.click(getAllByTestId('chat-outline-episode')[1]!)
-      expect((mockState.scrollStub as { jumpToSeq: ReturnType<typeof vi.fn> }).jumpToSeq).toHaveBeenCalledWith(5n, undefined)
+      const episodes = getAllByTestId('chat-outline-episode')
+      expect(episodes.map(el => el.dataset.seq)).toEqual(['5', '1'])
+      fireEvent.click(episodes[1]!)
+      expect((mockState.scrollStub as { jumpToSeq: ReturnType<typeof vi.fn> }).jumpToSeq).toHaveBeenCalledWith(1n, undefined)
     })
 
     it('renders outline as sheet at 559 px width and as panel at 560 px', () => {
@@ -6707,9 +6860,14 @@ describe('chat view virtualized with stubbed deps', () => {
       expect(jumpSpy).toHaveBeenLastCalledWith(1n, undefined)
     })
 
-    it('shows the Back chip after a navigator jump', async () => {
+    it('enables the episode header Back button after a navigator jump and disables it after clicking Back', async () => {
       let api!: ChatScrollApi
-      const { getByTestId, queryByTestId } = render(() => (
+      let currentScrollState: { atBottom: boolean, hasMoreNewer: boolean, anchor?: { id: string, seq: bigint, offsetWithinRow: number } } = {
+        atBottom: true,
+        hasMoreNewer: false,
+      }
+
+      const { getByTestId } = render(() => (
         <ChatView
           messages={[
             message('m1', 1),
@@ -6725,14 +6883,39 @@ describe('chat view virtualized with stubbed deps', () => {
         />
       ))
       admitRows()
-      ;(mockState.scrollStub as { getScrollState: () => unknown }).getScrollState = () => ({
-        atBottom: true,
-        hasMoreNewer: false,
+      const scrollStub = mockState.scrollStub as {
+        getScrollState: () => unknown
+        jumpToSeq: ReturnType<typeof vi.fn>
+      }
+      scrollStub.getScrollState = () => currentScrollState
+      scrollStub.jumpToSeq = vi.fn(async (seq: bigint) => {
+        currentScrollState = {
+          atBottom: false,
+          hasMoreNewer: false,
+          anchor: { id: 'm5', seq, offsetWithinRow: 0 },
+        }
+        return 'moved' as const
       })
-      expect(queryByTestId('chat-back-chip')).toBeNull()
+      const backBtn = getByTestId('chat-episode-header-back') as HTMLButtonElement
+      expect(backBtn.disabled).toBe(true)
       api.step('prompt', 1)
       await Promise.resolve()
-      expect(getByTestId('chat-back-chip')).toBeTruthy()
+      expect(backBtn.disabled).toBe(false)
+      fireEvent.click(backBtn)
+      await Promise.resolve()
+      expect(backBtn.disabled).toBe(true)
+
+      // Sending a message (forceScrollToBottom) clears Back without invoking jumpToAnchor.
+      currentScrollState = {
+        atBottom: true,
+        hasMoreNewer: false,
+      }
+      api.step('prompt', 1)
+      await Promise.resolve()
+      expect(backBtn.disabled).toBe(false)
+      api.forceScrollToBottom()
+      await Promise.resolve()
+      expect(backBtn.disabled).toBe(true)
     })
 
     it('jumps to returnPoint.seq + 1 with ROW_ALIGN_OFFSET_PX + READ_DIVIDER_GAP_PX when clicking the marker pill', async () => {

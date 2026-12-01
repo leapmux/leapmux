@@ -7,7 +7,7 @@ weight: 3
 
 Long coding-agent sessions can accumulate dozens of prompts, tool calls, diffs, and errors. LeapMux indexes transcript landmarks on the Worker across the entire session history — including older rows not yet loaded into the browser — so every navigation surface covers the full conversation from the first message.
 
-{{< video-clip src="transcript-navigation" alt="Animated walkthrough of hovering the two-lane scroll rail to open the landmark lens, wheel-stepping across landmarks, clicking a row to jump, opening the docked Outline panel to expand episodes, filter Needs you, and search prompts, and returning with the Back chip" caption="Hover the scroll rail to open the landmark lens, step through landmarks with the scroll wheel, filter or search in the Outline, and jump back with the Back chip." >}}
+{{< video-clip src="transcript-navigation" alt="Animated walkthrough of hovering the two-lane scroll rail to open the landmark lens, wheel-stepping across landmarks, clicking a row to jump, stepping between prompts with the episode header previous and next buttons, opening the docked Outline panel to expand episodes, filter Needs you, and search prompts, and returning with the episode header Back button" caption="Hover the scroll rail to open the landmark lens, step through prompts with the episode header pill, filter or search in the Outline, and jump back with the Back button." >}}
 
 ## Reading the scroll rail
 
@@ -41,6 +41,8 @@ You can jump to any landmark without losing track of where you are in the transc
 4. On a mouse or trackpad, you can also turn the scroll wheel while holding a track press to step one landmark at a time, then release to commit the jump.
 5. To cancel without jumping, drag back onto the viewport thumb (**Stay here**) and release.
 
+{{< screenshot src="transcript-scroll-rail-scrub" alt="Cropped view of the LeapMux scroll rail during an active press-and-scrub showing the rail caret and the floating landmark lens in Fine steps mode" caption="Sliding horizontally away from the scroll rail while scrubbing engages Fine steps mode, pinning the rail caret and slowing movement through dense landmarks." >}}
+
 ### Dragging the thumb
 
 Press and drag the shaded viewport thumb directly to scroll continuously to any position, independent of landmark marks.
@@ -49,18 +51,34 @@ Press and drag the shaded viewport thumb directly to scroll continuously to any 
 
 Once a conversation has at least one landmark, an **episode header** appears above the transcript. It displays the prompt that owns the rows currently in view, the turn progress (`turn N of M` for multi-turn episodes), and the timestamp.
 
-{{< screenshot src="transcript-outline-panel" alt="LeapMux chat pane with the docked Outline panel open on the right showing prompt count, All, Needs you, Errors, and Reports filter tabs, prompt search input, an expanded episode with its nested turn entry, and the floating Back chip at bottom left" caption="The Outline groups landmarks by prompt with filters, live prompt search, expandable episode entries, and a Back chip after each jump." >}}
+On scrollable transcripts, a split navigation pill (`↩` | `↑` | `↓`) sits on the right side of the episode header, aligned directly with the docked Outline panel and landmark lens:
 
-Click the episode header — or press `⌥⌘O` / `Ctrl+Alt+O` — to open the **Outline**:
+- **`↩` (Go Back in Chat):** Highlights in teal after any landmark jump. Click it (or press `⌥⌘B` / `Ctrl+Alt+B`) to return to your previous scroll position.
+- **`↑` / `↓` (Previous / Next prompt):** Hop one prompt at a time; buttons disable at the first and last prompts, and their tooltips show your active bindings. On touch screens, the pill scales up to `30×28px` targets inside a `38px` header bar.
+
+{{< screenshot src="transcript-outline-panel" alt="LeapMux chat pane with the docked Outline panel open on the right showing prompt count, All, Needs you, Errors, and Reports filter tabs, prompt search input, an expanded episode with its nested turn entry, and the aligned episode header Back, Previous prompt, and Next prompt pill" caption="The Outline groups landmarks by prompt with filters, live prompt search, and expandable episode entries, aligned directly beneath the episode header Back and prompt-step pill." >}}
+
+Click the episode header — or press `⌥⌘O` / `Ctrl+Alt+O` — to open the **Outline** (sorted newest first):
 
 - **Filter tabs:** Switch between **All** (episodes grouped by prompt), **Needs you** (finished turns waiting for you, interrupted turns, failed turns, and agent errors), **Errors**, and **Reports** (subagent reports and compactions).
 - **Prompt search:** Type in **Filter prompts** to narrow episodes by prompt text across the full session history.
 - **Expandable episodes:** Under **All**, click the chevron beside any episode to inspect its individual turns, errors, subagent reports, and compactions along a vertical tree guide.
-- **Responsive layout:** On wide panes, the Outline opens as a docked floating panel beside the rail. On narrow screens and phones, it opens as a bottom sheet with a translucent backdrop scrim; tap the scrim to close, or tap any episode to jump and dismiss the sheet automatically.
+
+{{< screenshot src="transcript-outline-filtered" alt="Cropped view of the docked Outline panel filtered to Needs you showing newest-first finished, interrupted, and failed turns aligned beneath the episode header Back and prompt-step pill" caption="Filtering the Outline to Needs you narrows a long transcript to finished, interrupted, and failed turns in newest-first order." >}}
+
+### Touch and mobile layout
+
+On narrow panes and phones, the episode header scales its `[ ↩ | ↑ | ↓ ]` pill to `30×28px` touch targets inside a `38px` bar — matching the mobile tab bar chip height and the **New since** pill while leaving room for the prompt label.
+
+{{< screenshot src="transcript-header-mobile" alt="Cropped mobile view showing the 38px touch episode header with the teal Back button and 30×28px Previous and Next prompt buttons above a scrolled transcript and lit scroll rail" caption="On touch screens, the episode header pill uses 30×28px targets with an active teal Back button after jumping to an earlier turn." >}}
+
+Tapping the episode header drops the full-width **Outline** straight down beneath the header over a translucent backdrop scrim. Tap the scrim (or the header again) to close, or tap any episode to jump and dismiss the sheet automatically.
+
+{{< screenshot src="transcript-outline-mobile" alt="Mobile view of LeapMux with the full-width Outline sheet dropped down directly below the episode header over a translucent backdrop scrim, listing prompts newest first" caption="On phones and narrow panes, the Outline drops down flush beneath the episode header over a tappable scrim." >}}
 
 ## Keyboard stepping and Back
 
-Every landmark jump records your previous viewport position and shows a floating **Back** chip at the bottom left of the transcript. Click **Back** (or press `⌥⌘B` / `Ctrl+Alt+B`) to return immediately to where you were reading, or click `×` on the chip to dismiss it.
+Every landmark jump records your previous viewport position and activates the teal **`↩`** Back button inside the episode header's `[ ↩ | ↑ | ↓ ]` pill. Click **`↩`** (or press `⌥⌘B` / `Ctrl+Alt+B`) to return immediately to where you were reading.
 
 | Action | macOS | Windows / Linux |
 | --- | --- | --- |
@@ -72,7 +90,7 @@ Every landmark jump records your previous viewport position and shows a floating
 | Toggle Chat Outline | `⌥⌘O` | `Ctrl+Alt+O` |
 | Go Back in Chat | `⌥⌘B` | `Ctrl+Alt+B` |
 
-On touch devices, compact floating step buttons appear beside the rail while scrolling so you can hop between prompts with one tap. See [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/#chat--input-queue) to remap these bindings (including Windows `AltGr` keyboard notes).
+The `[ ↩ | ↑ | ↓ ]` pill in the episode header invokes **Go Back in Chat**, **Previous prompt**, and **Next prompt** across both desktop and touch screens, showing active bindings in each button's tooltip. See [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/#chat--input-queue) to remap these bindings (including Windows `AltGr` keyboard notes).
 
 ## Catching up after time away ("New since")
 

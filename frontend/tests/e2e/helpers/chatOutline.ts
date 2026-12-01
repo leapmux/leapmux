@@ -4,6 +4,10 @@ import { visibleOnly } from './ui'
 
 export const EPISODE_HEADER = '[data-testid="chat-episode-header"]'
 export const EPISODE_HEADER_TOGGLE = '[data-testid="chat-episode-header-toggle"]'
+export const EPISODE_HEADER_STEP_BUTTONS = '[data-testid="chat-episode-header-step-buttons"]'
+export const EPISODE_HEADER_BACK = '[data-testid="chat-episode-header-back"]'
+export const EPISODE_HEADER_PREVIOUS_PROMPT = '[data-testid="chat-episode-header-previous-prompt"]'
+export const EPISODE_HEADER_NEXT_PROMPT = '[data-testid="chat-episode-header-next-prompt"]'
 export const READ_MARKER_PILL = '[data-testid="chat-read-marker-pill"]'
 export const READ_MARKER_DISMISS = '[data-testid="chat-read-marker-dismiss"]'
 export const OUTLINE = '[data-testid="chat-outline"]'
@@ -12,10 +16,7 @@ export const OUTLINE_EPISODE_TOGGLE = '[data-testid="chat-outline-episode-toggle
 export const OUTLINE_ENTRY = '[data-testid="chat-outline-entry"]'
 export const OUTLINE_FILTER_INPUT = '[data-testid="chat-outline-filter-input"]'
 export const OUTLINE_CLOSE = '[data-testid="chat-outline-close"]'
-export const BACK_CHIP = '[data-testid="chat-back-chip"]'
 export const READ_DIVIDER = '[data-testid="chat-read-divider"]'
-export const STEP_BUTTONS = '[data-testid="chat-step-buttons"]'
-export const STEP_PREVIOUS_PROMPT = '[data-testid="chat-step-previous-prompt"]'
 
 /** Open the chat outline via the episode header toggle if it is not already open. */
 export async function openOutline(page: Page): Promise<void> {

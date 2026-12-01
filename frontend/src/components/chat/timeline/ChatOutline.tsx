@@ -59,10 +59,13 @@ function rowKey(row: OutlineRow): string {
   return 'since'
 }
 
-function rowTimestampMs(row: OutlineRow): number {
+function rowTimestampMs(row: OutlineRow, filter: OutlineFilter): number {
   if (row.kind === 'episode')
     return row.episode.startAtMs
-  if (row.kind === 'entry')
+  // In the episode tree (`all`), nested entries hang off their parent episode's vertical
+  // guide and display their own date/time; skipping day headers on nested entries keeps
+  // descending day breaks monotonic even when an episode spans midnight.
+  if (row.kind === 'entry' && filter !== 'all')
     return row.entry.atMs
   return 0
 }
@@ -187,7 +190,8 @@ export function ChatOutline(props: ChatOutlineProps) {
   })
 
   const decorated = createMemo(() => {
-    const annotated = withDayHeaders(rows(), rowTimestampMs)
+    const activeFilter = filter()
+    const annotated = withDayHeaders(rows(), row => rowTimestampMs(row, activeFilter))
     const keys: string[] = []
     const byKey = new Map<string, RenderOutlineRow>()
     for (const { item, dayHeader } of annotated) {

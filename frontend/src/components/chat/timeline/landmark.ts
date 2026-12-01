@@ -18,7 +18,7 @@ export type LandmarkLane = 'reader' | 'attention' | 'ambient'
 
 export interface TimelineEntry extends Landmark {
   role: LandmarkRole
-  /** Whether the "Errors" filter, the error count and `chat.nextError` count the entry. */
+  /** Whether the "Errors" filter, error count, scroll-rail density error tint, and `chat.nextError` count the entry. */
   countsAsError: boolean
 }
 

@@ -2,6 +2,7 @@ import type { Accessor } from 'solid-js'
 import type { AdmissionRequest, AdmissionTarget, AdmissionViewAnchor, RowAdmission } from './chatRowAdmission'
 import type { AnchorRow } from './chatScrollAnchor'
 import type { ChatScrollController } from './chatScrollPreserve'
+import type { SeekOutcome } from './chatSeek'
 import type { UseChatVirtualizerResult, ViewportLead } from './useChatVirtualizer'
 import type { AgentChatMessage, AgentStatus } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { HistoryPagePurpose, LandingRefillPages, SavedViewportScroll, ScrollAnchor, ViewportHistoryIntent } from '~/stores/chatTypes'
@@ -631,15 +632,14 @@ export interface UseChatScrollResult {
   /**
    * Seek to a message seq (a scroll-rail dot click, track click, or thumb release):
    * an in-window aligned landing, or a fetch-around-seq window swap then land. Resolves
-   * to whether the seek actually moved the scroll position (so the rail's drag-release
-   * hold knows whether to await the landing's metrics settle or clear the thumb now).
+   * to a {@link SeekOutcome} (`'moved'`, `'unchanged'`, or `'failed'`).
    */
-  jumpToSeq: (seq: bigint, alignOffsetPx?: number, landing?: 'nearest' | 'at-or-after') => Promise<boolean>
+  jumpToSeq: (seq: bigint, alignOffsetPx?: number, landing?: 'nearest' | 'at-or-after') => Promise<SeekOutcome>
   /**
    * Seek to a saved row anchor with its offset inside the row (and align offset 0).
    * Fetches the page around `anchor.seq` when the row is outside the loaded window.
    */
-  jumpToAnchor: (anchor: { seq: bigint, offsetWithinRow: number }) => Promise<boolean>
+  jumpToAnchor: (anchor: { seq: bigint, offsetWithinRow: number }) => Promise<SeekOutcome>
   /**
    * A placement for in-window rail thumb-drag live-scroll, at the content coordinate
    * `top`. A `top` at the content top (0) places the view at the top of the scroller,

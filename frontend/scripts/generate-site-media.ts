@@ -32,8 +32,8 @@ import { WorkerTerminalService } from '../src/generated/proto/leapmux/v1/termina
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../src/lib/browserStorage'
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
 import { closeTestChannels, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevatedAdminSessionViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI, openAgentViaAPI, waitForNewOnlineWorkerViaAPI } from '../tests/e2e/helpers/api'
-import { BACK_CHIP, EPISODE_HEADER, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE_TOGGLE, READ_DIVIDER, READ_MARKER_PILL } from '../tests/e2e/helpers/chatOutline'
-import { LENS, LENS_CURRENT_ROW, RAIL, RAIL_MARK, RAIL_READ_LINE } from '../tests/e2e/helpers/chatScrollRail'
+import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, READ_DIVIDER, READ_MARKER_PILL } from '../tests/e2e/helpers/chatOutline'
+import { LENS, LENS_CURRENT_ROW, LENS_HINT, RAIL_CARET, RAIL_MARK, RAIL_READ_LINE, THUMB } from '../tests/e2e/helpers/chatScrollRail'
 import { finishCleanup } from '../tests/e2e/helpers/cleanup'
 import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
 import { extendMockModelScenario } from '../tests/e2e/helpers/mockModelScenario'
@@ -47,14 +47,15 @@ import { hubSpawnEnv } from '../tests/e2e/helpers/server'
 import { readEntry, writeEntry } from '../tests/e2e/helpers/storage'
 import { startSuiteServer } from '../tests/e2e/helpers/suiteServer'
 import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
+import { touchSwipe } from '../tests/e2e/helpers/touch'
 import { chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
 import { captureAgentFleetClip, captureInputQueueClip, captureParallelWorktreesClip, captureRemoteWorkersClip, captureTilingFloatingClip, captureTranscriptNavigationClip } from './siteClips'
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
-import { fleetRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
+import { fleetRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
 import { formatMediaTargetList, formatMediaUsage, parseMediaSelection } from './siteMediaSelection'
-import { centerCanvasClip, clampClip, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer } from './sitePageHelpers'
+import { centerCanvasClip, clampClip, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright-core') as typeof import('@playwright/test')
@@ -1215,29 +1216,15 @@ async function captureTranscriptNavigationViews(
     const tile = p.locator('[data-testid="tile"]').first()
     await tile.waitFor({ state: 'visible', timeout: 20_000 })
 
-    for (const turn of TRANSCRIPT_NAV_TURNS) {
-      await typeComposerAndSend(p, turn.prompt)
-      await waitForTileAnswer(tile, turn.marker)
-    }
+    await seedTranscriptNavSteps(p, tile, TRANSCRIPT_NAV_TURNS)
 
-    const rail = visibleOnly(p.locator(RAIL))
-    await rail.waitFor({ state: 'visible', timeout: 15_000 })
-    await waitFor('six reader marks on the scroll rail', async () => {
-      return (await visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).count()) === TRANSCRIPT_NAV_TURNS.length
-    }, 15_000)
-
+    const rail = await waitForTranscriptNavRailReady(p, TRANSCRIPT_NAV_PROMPT_COUNT)
     const chatClip = await centerCanvasClip(p)
     const scroller = chatScrollContainer(p)
     const scrollerBox = await requireBox(scroller, 'transcript navigation scroller')
-    const lightRailNow = async () => {
-      await p.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
-      await p.mouse.wheel(0, -140)
-      await waitFor('scroll rail lit', async () => {
-        return (await rail.evaluate(el => getComputedStyle(el).opacity)) === '1'
-      }, 5_000)
-    }
+    const lightRailNow = () => lightScrollRail(p, rail, scrollerBox)
 
-    // 1. Scroll rail + clickable Hover Lens (light & dark).
+    // 1. Scroll rail + clickable landmark lens (light & dark).
     await lightRailNow()
     const firstReaderMark = visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).first()
     const markBox = await requireBox(firstReaderMark, 'first reader mark')
@@ -1248,9 +1235,50 @@ async function captureTranscriptNavigationViews(
       await snap(p, 'transcript-scroll-rail-lens', theme, chatClip, recorded)
     }
 
-    // 2. Click the highlighted row in the Hover Lens so the Back chip appears, then open Outline (light & dark).
+    // 2. Active press-and-scrub fine-step lens, tightly cropped around the lens, caret, and rail (light & dark).
+    const railBox = await requireBox(rail, 'transcript scroll rail')
+    const midReaderMark = visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).nth(8)
+    const midMarkBox = await requireBox(midReaderMark, 'middle reader mark')
+    const scrubStartX = railBox.x + railBox.width / 2
+    const scrubStartY = midMarkBox.y + midMarkBox.height / 2
+    await p.mouse.move(scrubStartX, scrubStartY)
+    await p.mouse.down()
+    try {
+      await visibleOnly(p.locator(RAIL_CARET)).waitFor({ state: 'visible', timeout: 10_000 })
+      // Drag 80px left of the rail to enter fine-step mode and surface the "Fine steps" hint.
+      await p.mouse.move(railBox.x - 80, scrubStartY, { steps: 6 })
+      const hint = visibleOnly(p.locator(LENS_HINT))
+      await waitFor('fine-step scrub hint', async () => (await hint.textContent())?.trim() === 'Fine steps', 10_000)
+      const scrubLensBox = await requireBox(visibleOnly(p.locator(LENS)), 'fine-step lens')
+      const scrubCaretBox = await requireBox(visibleOnly(p.locator(RAIL_CARET)), 'rail scrub caret')
+      const scrubUnion = unionRects(scrubLensBox, scrubCaretBox)
+      const scrubX = Math.max(chatClip.x, scrubUnion.x - 96)
+      const scrubY = Math.max(chatClip.y, scrubUnion.y - 48)
+      const scrubClip = clampClip({
+        x: scrubX,
+        y: scrubY,
+        width: Math.min(chatClip.x + chatClip.width - scrubX, (railBox.x + railBox.width + 2) - scrubX),
+        height: Math.min(chatClip.y + chatClip.height - scrubY, (scrubUnion.y + scrubUnion.height + 56) - scrubY),
+      })
+      for (const theme of ['light', 'dark'] as const) {
+        await waitForTheme(p, theme)
+        await snap(p, 'transcript-scroll-rail-scrub', theme, scrubClip, recorded)
+      }
+      // Return onto the viewport thumb before releasing so scrub cancels without moving the view.
+      const thumbBox = await requireBox(visibleOnly(p.locator(THUMB)), 'scroll rail thumb')
+      await p.mouse.move(thumbBox.x + thumbBox.width / 2, thumbBox.y + thumbBox.height / 2, { steps: 4 })
+    }
+    finally {
+      await p.mouse.up()
+    }
+
+    // 3. Click the highlighted row in the landmark lens so the header Back button activates, then open Outline (light & dark).
+    await lightRailNow()
+    await p.mouse.move(markBox.x + markBox.width / 2, markBox.y + markBox.height / 2)
+    await visibleOnly(p.locator(LENS)).waitFor({ state: 'visible', timeout: 10_000 })
     await visibleOnly(p.locator(LENS_CURRENT_ROW)).first().click()
-    await visibleOnly(p.locator(BACK_CHIP)).waitFor({ state: 'visible', timeout: 10_000 })
+    const headerBack = visibleOnly(p.locator(EPISODE_HEADER_BACK))
+    await waitFor('episode header Back button enabled', () => locatorIsEnabledQuick(headerBack), 10_000)
     await visibleOnly(p.locator(EPISODE_HEADER_TOGGLE)).click()
     const outline = visibleOnly(p.locator(OUTLINE))
     await outline.waitFor({ state: 'visible', timeout: 10_000 })
@@ -1262,12 +1290,105 @@ async function captureTranscriptNavigationViews(
       await snap(p, 'transcript-outline-panel', theme, chatClip, recorded)
     }
 
-    // 3. Close Outline, return to the tail, flush read position, append a turn, and simulate an 11-minute absence.
+    // 4. Filtered Outline ("Needs you"), tightly cropped around the header pill, Outline panel, and rail (light & dark).
+    await outline.getByRole('radio', { name: 'Needs you' }).click()
+    await p.waitForTimeout(200)
+    const headerBox = await requireBox(visibleOnly(p.locator(EPISODE_HEADER)), 'episode header for filtered outline')
+    const outlineBox = await requireBox(outline, 'filtered outline panel')
+    const filteredX = Math.max(chatClip.x, outlineBox.x - 56)
+    const filteredY = Math.max(chatClip.y, headerBox.y - 8)
+    const filteredClip = clampClip({
+      x: filteredX,
+      y: filteredY,
+      width: Math.min(chatClip.x + chatClip.width - filteredX, (railBox.x + railBox.width + 2) - filteredX),
+      height: Math.min(chatClip.y + chatClip.height - filteredY, (outlineBox.y + outlineBox.height + 24) - filteredY),
+    })
+    for (const theme of ['light', 'dark'] as const) {
+      await waitForTheme(p, theme)
+      await lightRailNow()
+      await snap(p, 'transcript-outline-filtered', theme, filteredClip, recorded)
+    }
+
+    // 5. Mobile touch header pill (cropped) and drop-down Outline sheet (390x700 coarse pointer, light & dark).
+    const mobileViewport = { width: 390, height: 700 }
+    const navStorageState = await navCtx.storageState()
+    const mobileNavCtx = await browser.newContext({
+      baseURL: hubUrl,
+      viewport: mobileViewport,
+      deviceScaleFactor: 2,
+      isMobile: true,
+      hasTouch: true,
+      colorScheme: 'light',
+      storageState: navStorageState,
+    })
+    await usePlainBusyText(mobileNavCtx)
+    await hideSiteMediaTooltips(mobileNavCtx)
+    const mp = await mobileNavCtx.newPage()
+    try {
+      await mp.goto('/', { waitUntil: 'domcontentloaded' })
+      const mobileRail = await waitForTranscriptNavRailReady(mp, TRANSCRIPT_NAV_PROMPT_COUNT)
+
+      // Jump to a descriptive recent episode via the Outline so Back activates in teal and the
+      // current row sits cleanly inside the drop-down sheet when reopened.
+      await visibleOnly(mp.locator(EPISODE_HEADER_TOGGLE)).click()
+      const mobileOutline = visibleOnly(mp.locator(OUTLINE))
+      await mobileOutline.waitFor({ state: 'visible', timeout: 10_000 })
+      await visibleOnly(mp.locator(OUTLINE_EPISODE))
+        .filter({ hasText: 'Inspect internal/audit/pii_redactor_legacy.go' })
+        .first()
+        .click()
+      await mobileOutline.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+      const mobileBack = visibleOnly(mp.locator(EPISODE_HEADER_BACK))
+      await waitFor('mobile header Back button enabled', () => locatorIsEnabledQuick(mobileBack), 10_000)
+
+      const mobileScrollerBox = await requireBox(chatScrollContainer(mp), 'mobile transcript scroller')
+      const wakeMobileRail = async () => {
+        const swipeX = mobileScrollerBox.x + mobileScrollerBox.width / 3
+        await touchSwipe(mp, {
+          from: { x: swipeX, y: mobileScrollerBox.y + mobileScrollerBox.height * 0.5 },
+          to: { x: swipeX, y: mobileScrollerBox.y + mobileScrollerBox.height * 0.52 },
+        })
+        await waitFor('mobile scroll rail lit', async () => {
+          return (await mobileRail.evaluate(el => getComputedStyle(el).opacity)) === '1'
+        }, 5_000)
+      }
+
+      const mobileHeaderClip: ClipRect = {
+        x: 0,
+        y: 0,
+        width: mobileViewport.width,
+        height: 320,
+      }
+      for (const theme of ['light', 'dark'] as const) {
+        await waitForTheme(mp, theme)
+        await wakeMobileRail()
+        await snap(mp, 'transcript-header-mobile', theme, mobileHeaderClip, recorded)
+      }
+
+      // Open the drop-down Outline sheet directly beneath the episode header and wait for the slide to settle.
+      await visibleOnly(mp.locator(EPISODE_HEADER_TOGGLE)).click()
+      await mobileOutline.waitFor({ state: 'visible', timeout: 10_000 })
+      const mobileHeaderBox = await requireBox(visibleOnly(mp.locator(EPISODE_HEADER)), 'mobile episode header')
+      await waitFor('mobile outline settled below header', async () => {
+        const box = await mobileOutline.boundingBox()
+        return box !== null && Math.abs(box.y - (mobileHeaderBox.y + mobileHeaderBox.height)) <= 1
+      }, 5_000)
+      const mobileFullClip: ClipRect = { x: 0, y: 0, ...mobileViewport }
+      for (const theme of ['light', 'dark'] as const) {
+        await waitForTheme(mp, theme)
+        await snap(mp, 'transcript-outline-mobile', theme, mobileFullClip, recorded)
+      }
+    }
+    finally {
+      await mobileNavCtx.close()
+    }
+
+    // 6. Close Outline, return to the tail, flush read position, append a turn, and simulate an 11-minute absence.
     await waitForTheme(p, 'light')
     await outline.locator(OUTLINE_CLOSE).click()
     await outline.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-    await visibleOnly(p.locator(BACK_CHIP)).click()
-    await visibleOnly(p.locator(BACK_CHIP)).waitFor({ state: 'hidden', timeout: 10_000 }).catch(() => {})
+    await headerBack.click()
+    await waitFor('episode header Back button disabled after returning', async () => !(await locatorIsEnabledQuick(headerBack)), 10_000)
     await p.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
     await p.mouse.wheel(0, 600)
     await p.clock.fastForward(6_000)
@@ -1365,7 +1486,7 @@ async function main(): Promise<void> {
       rules: [
         ...fleetRules(repos),
         ...workspaceTabRules(),
-        ...transcriptNavRules(),
+        ...transcriptNavRules(repos),
         {
           // Codex consolidates its memories after a turn, in requests of its own. The shared
           // housekeeping rule matches another wording of that request. Without this rule each

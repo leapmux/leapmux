@@ -110,7 +110,11 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
   ],
   'transcript-nav-views': [
     'transcript-scroll-rail-lens',
+    'transcript-scroll-rail-scrub',
     'transcript-outline-panel',
+    'transcript-outline-filtered',
+    'transcript-header-mobile',
+    'transcript-outline-mobile',
     'transcript-read-position',
   ],
   'oauth-consent': [

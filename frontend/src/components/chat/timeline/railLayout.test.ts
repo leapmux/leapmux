@@ -1,8 +1,22 @@
 import type { Landmark } from '~/stores/chatLandmarks'
 import { describe, expect, it } from 'vitest'
 import { LandmarkKind, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { scrollbarThumbInsetPx } from '~/styles/tokens'
 import { LANDMARK_LANES, timelineEntries } from './landmark'
-import { layoutRail, RAIL_DAY_TICK_MIN_GAP_PX, RAIL_MARK_PITCH_PX, railLayoutsEqual, railYOfSeq, seqFraction } from './railLayout'
+import {
+  RAIL_ATTENTION_LEFT_PX,
+  RAIL_DENSITY_HEIGHT_PX,
+  RAIL_DENSITY_LEFT_PX,
+  RAIL_DENSITY_PITCH_PX,
+  RAIL_DENSITY_WIDTH_PX,
+  RAIL_MARK_GAP_PX,
+  RAIL_MARK_PITCH_PX,
+  RAIL_MARK_SIZE_PX,
+  RAIL_READER_LEFT_PX,
+  RAIL_TRACK_INSET_PX,
+  RAIL_TRACK_WIDTH_PX,
+} from './railDimensions'
+import { layoutRail, RAIL_DAY_TICK_MIN_GAP_PX, railLayoutsEqual, railYOfSeq, seqFraction } from './railLayout'
 
 function lm(
   seq: number,
@@ -108,17 +122,34 @@ describe('seqFraction', () => {
   })
 })
 
+describe('railDimensions', () => {
+  it('packs 5-2-5 non-overlapping lanes inside the 16 px track aligned with scrollbarThumb', () => {
+    expect(RAIL_TRACK_INSET_PX).toBe(scrollbarThumbInsetPx)
+    expect(RAIL_MARK_SIZE_PX).toBe(5)
+    expect(RAIL_DENSITY_WIDTH_PX).toBe(2)
+    expect(RAIL_TRACK_WIDTH_PX).toBe(16)
+    expect(RAIL_MARK_PITCH_PX).toBe(RAIL_MARK_SIZE_PX + RAIL_MARK_GAP_PX)
+    expect(RAIL_DENSITY_PITCH_PX).toBe(RAIL_DENSITY_HEIGHT_PX)
+
+    // [2, 7) attention | [7, 9) density spine | [9, 14) reader inside [2, 14) painted thumb.
+    expect(RAIL_ATTENTION_LEFT_PX).toBe(RAIL_TRACK_INSET_PX)
+    expect(RAIL_ATTENTION_LEFT_PX + RAIL_MARK_SIZE_PX).toBe(RAIL_DENSITY_LEFT_PX)
+    expect(RAIL_DENSITY_LEFT_PX + RAIL_DENSITY_WIDTH_PX).toBe(RAIL_READER_LEFT_PX)
+    expect(RAIL_READER_LEFT_PX + RAIL_MARK_SIZE_PX + RAIL_TRACK_INSET_PX).toBe(RAIL_TRACK_WIDTH_PX)
+  })
+})
+
 describe('layoutRail', () => {
   it('places one mark at the pitch below the y of its landmark', () => {
     const entries = timelineEntries([
       lm(1, LandmarkKind.USER_MESSAGE),
     ], false)
     const layout = layoutRail(entries, { minSeq: 1n, maxSeq: 10n }, 124, 24)
-    // y = 17 -> floor(17 / 7) * 7 = 14
+    // y = 17 -> floor(17 / 6) * 6 = 12
     expect(layout.marks).toEqual([
       {
         lane: 'reader',
-        topPx: 14,
+        topPx: 12,
         role: 'prompt',
         count: 1,
         firstSeq: 1n,
@@ -136,7 +167,7 @@ describe('layoutRail', () => {
     expect(readerLayout.marks).toEqual([
       {
         lane: 'reader',
-        topPx: 7,
+        topPx: 12,
         role: 'prompt',
         count: 2,
         firstSeq: 1n,
@@ -154,7 +185,7 @@ describe('layoutRail', () => {
     expect(attentionMarks).toEqual([
       {
         lane: 'attention',
-        topPx: 7,
+        topPx: 12,
         role: 'turn-failed',
         count: 2,
         firstSeq: 1n,
@@ -171,14 +202,14 @@ describe('layoutRail', () => {
     expect(layout.marks).toEqual([
       {
         lane: 'reader',
-        topPx: 7,
+        topPx: 12,
         role: 'prompt',
         count: 1,
         firstSeq: 1n,
       },
       {
         lane: 'attention',
-        topPx: 7,
+        topPx: 12,
         role: 'turn-waiting',
         count: 1,
         firstSeq: 2n,
@@ -202,6 +233,23 @@ describe('layoutRail', () => {
     expect(layout.density[0]).toMatchObject({ level: 1, hasError: false })
     expect(layout.density[1]).toMatchObject({ level: 2, hasError: false })
     expect(layout.density[2]).toMatchObject({ level: 3, hasError: true })
+  })
+
+  it('flags red density only for failed rows that count as errors', () => {
+    // Turn 1 has a TURN_END(ERROR), so its failed row is consolidated (countsAsError = false).
+    // Turn 2 has a standalone failed row (countsAsError = true).
+    const entries = timelineEntries([
+      lm(10, LandmarkKind.USER_MESSAGE),
+      lm(11, LandmarkKind.FAILED_ROW, MessageCompletion.ERROR),
+      lm(12, LandmarkKind.TURN_END, MessageCompletion.ERROR),
+      lm(900, LandmarkKind.USER_MESSAGE),
+      lm(901, LandmarkKind.FAILED_ROW, MessageCompletion.ERROR),
+      lm(902, LandmarkKind.TURN_END, MessageCompletion.COMPLETE),
+    ], false)
+    const layout = layoutRail(entries, { minSeq: 1n, maxSeq: 1000n }, 224, 24)
+    expect(layout.density).toHaveLength(2)
+    expect(layout.density[0]).toMatchObject({ level: 1, hasError: false })
+    expect(layout.density[1]).toMatchObject({ level: 1, hasError: true })
   })
 
   it('draws an agent error in the attention lane', () => {

@@ -90,7 +90,7 @@ scenes:
   - key: "navigation"
     label: "Scroll rail and outline"
     clip: "transcript-navigation"
-    alt: "The two-lane scroll rail opens a floating hover lens that steps across landmarks by wheel and jumps on click, then the docked outline filters and searches prompts before the Back chip returns to the prior position"
+    alt: "The two-lane scroll rail opens a floating landmark lens that steps across landmarks by wheel and jumps on click, then the docked outline filters and searches prompts before the episode header Back button returns to the prior position"
     caption: "Preview landmarks on the scroll rail, filter and search in the outline, and return with Back."
   - key: "remote"
     label: "Remote machines"
@@ -173,7 +173,7 @@ differences:
         href: "/docs/using/transcript-navigation/"
       picture: "clip"
       clip: "transcript-navigation"
-      alt: "The two-lane scroll rail opens a floating hover lens that steps across landmarks by wheel and jumps on click, then the docked outline filters and searches prompts before the Back chip returns to the prior position"
+      alt: "The two-lane scroll rail opens a floating landmark lens that steps across landmarks by wheel and jumps on click, then the docked outline filters and searches prompts before the episode header Back button returns to the prior position"
 
 phone:
   title: "Answer your agents from your phone"

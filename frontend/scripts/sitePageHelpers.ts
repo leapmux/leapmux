@@ -8,6 +8,7 @@ import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { BrowserContext, Locator, Page } from '@playwright/test'
 import type { TabPresentationSchema } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
 import type { getTestChannel } from '../tests/e2e/helpers/api'
+import type { TranscriptNavStep } from './siteFleetScript'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { dirname, join, resolve } from 'node:path'
@@ -16,7 +17,10 @@ import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { TabInsertion } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
 import { WorkerPrivateService } from '../src/generated/proto/leapmux/v1/worker_private_pb'
-import { composerEditor } from '../tests/e2e/helpers/ui'
+import { assertNever } from '../src/lib/assertNever'
+import { RAIL, RAIL_DENSITY, RAIL_MARK } from '../tests/e2e/helpers/chatScrollRail'
+import { compactionIndicator, compactionNoticeRows } from '../tests/e2e/helpers/compaction'
+import { chatScrollContainer, composerEditor, interruptButton, queuePauseButton, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForSyntaxColors } from './syntaxColorWait'
 
 export const execFileAsync = promisify(execFile)
@@ -465,6 +469,128 @@ export async function tileAnswered(tile: Locator, text: string): Promise<boolean
 /** Wait until a tile shows a text and its agent no longer works (see `tileAnswered`). */
 export async function waitForTileAnswer(tile: Locator, text: string, timeoutMs = 60_000): Promise<void> {
   await waitFor(`tile shows ${JSON.stringify(text)} and its agent is idle`, () => tileAnswered(tile, text), timeoutMs)
+}
+
+async function maxDataSeq(locator: Locator): Promise<number> {
+  return locator.evaluateAll((els) => {
+    let max = 0
+    for (const el of els) {
+      const seq = Number(el.closest('[data-seq]')?.getAttribute('data-seq') ?? 0)
+      if (Number.isFinite(seq) && seq > max)
+        max = seq
+    }
+    return max
+  })
+}
+
+async function locatorTextQuick(locator: Locator): Promise<string | undefined> {
+  if ((await locator.count()) === 0)
+    return undefined
+  try {
+    return (await locator.textContent({ timeout: 500 }))?.trim()
+  }
+  catch {
+    return undefined
+  }
+}
+
+/** Check whether a locator is enabled using a short timeout so polling loops never stall for 30s. */
+export async function locatorIsEnabledQuick(locator: Locator): Promise<boolean> {
+  if ((await locator.count()) === 0)
+    return false
+  try {
+    return await locator.isEnabled({ timeout: 500 })
+  }
+  catch {
+    return false
+  }
+}
+
+/**
+ * Wait until the visible scroll rail shows density cells and every seeded prompt mark
+ * (summing `data-count` across merged reader marks so the check is exact at any height).
+ */
+export async function waitForTranscriptNavRailReady(page: Page, expectedPromptCount: number): Promise<Locator> {
+  const rail = visibleOnly(page.locator(RAIL))
+  await rail.waitFor({ state: 'visible', timeout: 15_000 })
+  await waitFor('reader marks and density cells on the scroll rail', async () => {
+    const readerTotal = await visibleOnly(page.locator(`${RAIL_MARK}[data-lane="reader"]`)).evaluateAll(
+      els => els.reduce((sum, el) => sum + (Number(el.getAttribute('data-count')) || 1), 0),
+    )
+    const densityCount = await visibleOnly(page.locator(RAIL_DENSITY)).count()
+    return readerTotal === expectedPromptCount && densityCount > 0
+  }, 15_000)
+  return rail
+}
+
+/** Nudge the chat scroller by wheel to wake the auto-hiding scroll rail and wait for full opacity. */
+export async function lightScrollRail(page: Page, rail: Locator, scrollerBox: ClipRect, label = 'scroll rail lit'): Promise<void> {
+  await page.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
+  await page.mouse.wheel(0, -140)
+  await waitFor(label, async () => {
+    return (await rail.evaluate(el => getComputedStyle(el).opacity)) === '1'
+  }, 5_000)
+}
+
+/**
+ * Seed the rich transcript-navigation fixture steps (normal turns, standalone failed tool
+ * reads, failed turns, interrupted turns, and manual compactions) into an active agent tile.
+ */
+export async function seedTranscriptNavSteps(
+  page: Page,
+  tile: Locator,
+  steps: readonly TranscriptNavStep[],
+): Promise<void> {
+  for (const step of steps) {
+    switch (step.kind) {
+      case 'normal':
+      case 'failed-tool':
+        await typeComposerAndSend(page, step.prompt)
+        await waitForTileAnswer(tile, step.marker)
+        break
+      case 'error':
+        await typeComposerAndSend(page, step.prompt)
+        await waitForTileAnswer(tile, step.errorMessage)
+        break
+      case 'interrupt': {
+        await typeComposerAndSend(page, step.prompt)
+        const stop = interruptButton(page)
+        await stop.waitFor({ state: 'visible', timeout: 15_000 })
+        await stop.click()
+        await waitFor('interrupted turn settled', async () => {
+          return (await stop.count()) === 0
+            && (await tile.locator('[data-testid="thinking-indicator"]:visible').count()) === 0
+        }, 15_000)
+        // Stopping a running turn pauses the input queue; wait briefly for the Worker pause
+        // snapshot if needed, then resume before sending the next step.
+        const pauseBtn = queuePauseButton(page)
+        await waitFor('input queue pause state settled after interrupt', async () => {
+          return (await locatorTextQuick(pauseBtn)) === 'Resume Queue'
+        }, 2_000).catch(() => {})
+        if ((await locatorTextQuick(pauseBtn)) === 'Resume Queue') {
+          await pauseBtn.click()
+          await waitFor('input queue resumed after interrupt', async () => {
+            return (await locatorTextQuick(pauseBtn)) === 'Pause Queue'
+          }, 10_000)
+        }
+        break
+      }
+      case 'compact': {
+        // Compare sequence numbers rather than DOM row counts because ChatView virtualizes
+        // older compaction rows out of the DOM as the transcript grows.
+        const beforeMaxSeq = await maxDataSeq(chatScrollContainer(page).locator('[data-seq]'))
+        await typeComposerAndSend(page, '/compact')
+        await waitFor('compaction notice appeared and idle', async () => {
+          return (await maxDataSeq(compactionNoticeRows(page))) > beforeMaxSeq
+            && (await compactionIndicator(page).count()) === 0
+            && (await tile.locator('[data-testid="thinking-indicator"]:visible').count()) === 0
+        }, 30_000)
+        break
+      }
+      default:
+        assertNever(step)
+    }
+  }
 }
 
 /**

@@ -2,7 +2,7 @@ import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { ROW_ALIGN_OFFSET_PX } from '~/components/chat/chatLayoutShift'
 import { test } from './fixtures'
-import { BACK_CHIP } from './helpers/chatOutline'
+import { EPISODE_HEADER_BACK } from './helpers/chatOutline'
 import {
   LENS,
   LENS_CURRENT_ROW,
@@ -135,7 +135,7 @@ test.describe('chat scroll rail', () => {
     await page.mouse.up()
     await expect(userBubbles(page).filter({ hasText: 'Alpha' }).first()).toBeInViewport()
     await expect.poll(() => chatScrollTop(page)).toBe(0)
-    await expect(visibleOnly(page.locator(BACK_CHIP))).toBeVisible()
+    await expect(visibleOnly(page.locator(EPISODE_HEADER_BACK))).toBeEnabled()
 
     // Jumping to the second reader mark lands ROW_ALIGN_OFFSET_PX below the scroll container top.
     await lightRailWithWheel(page)
@@ -183,7 +183,7 @@ test.describe('chat scroll rail', () => {
 
     await page.mouse.up()
     expect(await chatScrollTop(page)).toBeCloseTo(scrollBefore, 0)
-    await expect(visibleOnly(page.locator(BACK_CHIP))).toHaveCount(0)
+    await expect(visibleOnly(page.locator(EPISODE_HEADER_BACK))).toBeDisabled()
   })
 
   test('keeps the thumb shorter than the rail', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -253,7 +253,7 @@ test.describe('chat scroll rail', () => {
     await page.mouse.click(rowBox!.x + rowBox!.width / 2, rowBox!.y + rowBox!.height / 2)
 
     await expect(userBubbles(page).filter({ hasText: 'Bravo' }).first()).toBeInViewport()
-    await expect(visibleOnly(page.locator(BACK_CHIP))).toBeVisible()
+    await expect(visibleOnly(page.locator(EPISODE_HEADER_BACK))).toBeEnabled()
     await expect(lens).toHaveCount(0)
   })
 

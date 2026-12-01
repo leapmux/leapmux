@@ -153,7 +153,10 @@ export const mobileCenter = style({
   // while the keyboard is up, and `--vv-shift` corrects where iOS put it.
   flex: 1,
   minHeight: 0,
-  overflow: 'hidden',
+  // `clip` instead of `hidden`: the off-screen right drawer (`translateX(100%)`) expands
+  // `scrollWidth`, and `overflow: hidden` remains a scroll container that `scrollIntoView()`
+  // or `.focus()` can pan horizontally, exposing a strip of the closed drawer.
+  overflow: 'clip',
   position: 'relative',
   zIndex: 1,
 })

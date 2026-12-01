@@ -1,7 +1,8 @@
 import type { Accessor } from 'solid-js'
+import type { SeekOutcome } from '../chatSeek'
 import type { TimelineEntry } from './landmark'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
-import { createMemo, createSignal } from 'solid-js'
+import { createEffect, createMemo, createSignal, untrack } from 'solid-js'
 import { lowerBoundBySeq } from '~/lib/binarySearch'
 import { LANDMARK_LANES } from './landmark'
 
@@ -21,9 +22,13 @@ export interface ChatNavigatorDeps {
   entries: Accessor<readonly TimelineEntry[]>
   /** The fractional sequence at the aligned top of the view, or null with no loaded row. */
   seqAtViewportTop: Accessor<number | null>
+  /** Reactive tail-follow state so bottom-clamped landings react when follow mode toggles. */
+  atBottom?: Accessor<boolean>
+  /** Reactive content scroll offset (px) so landings react inside bottom-clamped regions. */
+  scrollTop?: Accessor<number>
   scrollState: () => SavedViewportScroll | undefined
-  jumpToSeq: (seq: bigint, alignOffsetPx?: number, landing?: SeekLanding) => Promise<boolean>
-  jumpToAnchor: (anchor: { seq: bigint, offsetWithinRow: number }) => Promise<boolean>
+  jumpToSeq: (seq: bigint, alignOffsetPx?: number, landing?: SeekLanding) => Promise<SeekOutcome>
+  jumpToAnchor: (anchor: { seq: bigint, offsetWithinRow: number }) => Promise<SeekOutcome>
   scrollToBottom: () => void
 }
 
@@ -34,10 +39,13 @@ export interface ChatNavigator {
   restoreOrigin: (origin: SavedViewportScroll) => void
   /** Return to the recorded origin and forget it. */
   back: () => void
+  /** Forget any recorded Back origin without scrolling (e.g. on send or jump-to-bottom). */
+  clearOrigin: () => void
   canGoBack: Accessor<boolean>
-  dismissBack: () => void
   /** Land on the nearest entry of `target` in `direction`. */
   step: (target: StepTarget, direction: -1 | 1) => void
+  /** Whether a step of `target` in `direction` has a landmark to land on. */
+  canStep: (target: StepTarget, direction: -1 | 1) => boolean
   /** The sequence of the row at the aligned top of the view. Absent with no loaded row. */
   currentSeq: Accessor<bigint | undefined>
 }
@@ -60,6 +68,14 @@ function sameScrollSpot(a: SavedViewportScroll | undefined, b: SavedViewportScro
   return Math.abs(offsetA - offsetB) <= 1
 }
 
+function returnedToOrigin(saved: SavedViewportScroll, current: SavedViewportScroll | undefined): boolean {
+  if (!current)
+    return false
+  if (saved.atBottom && current.atBottom)
+    return true
+  return sameScrollSpot(saved, current)
+}
+
 function matchesTarget(entry: TimelineEntry, target: StepTarget): boolean {
   switch (target) {
     case 'prompt':
@@ -71,14 +87,26 @@ function matchesTarget(entry: TimelineEntry, target: StepTarget): boolean {
   }
 }
 
+interface LandingRecord {
+  seq: bigint
+  state: SavedViewportScroll
+  viewportTop: number | null
+  scrollTop: number | undefined
+}
+
+interface PromptEndpoints {
+  first: bigint | undefined
+  last: bigint | undefined
+}
+
 /**
  * The one place that moves the chat view for a landmark: tracks Back origin,
  * handles stepping between prompts / attention landmarks / errors, and derives currentSeq.
  */
 export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
   const [origin, setOrigin] = createSignal<SavedViewportScroll | undefined>(undefined)
+  const [lastLanding, setLastLanding] = createSignal<LandingRecord | undefined>(undefined)
 
-  let lastLanding: { seq: bigint, state: SavedViewportScroll | undefined } | undefined
   let jumpEpoch = 0
 
   const currentSeq = createMemo<bigint | undefined>(() => {
@@ -86,6 +114,95 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
     if (seq === null || !Number.isFinite(seq))
       return undefined
     return BigInt(Math.floor(seq))
+  })
+
+  // Track only the first and last prompt sequence numbers with value equality so
+  // non-prompt landmarks and agentWorking toggles never invalidate prompt step buttons.
+  const promptEndpoints = createMemo<PromptEndpoints>(() => {
+    const entries = deps.entries()
+    let first: bigint | undefined
+    let last: bigint | undefined
+    for (let i = 0; i < entries.length; i++) {
+      const entry = entries[i]
+      if (entry && matchesTarget(entry, 'prompt')) {
+        first = entry.seq
+        break
+      }
+    }
+    if (first !== undefined) {
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const entry = entries[i]
+        if (entry && matchesTarget(entry, 'prompt')) {
+          last = entry.seq
+          break
+        }
+      }
+    }
+    return { first, last }
+  }, { first: undefined, last: undefined }, {
+    equals: (a, b) => a.first === b.first && a.last === b.last,
+  })
+
+  function landingStillValid(landing: LandingRecord): boolean {
+    const top = deps.seqAtViewportTop()
+    const curScrollTop = deps.scrollTop?.()
+    const curAtBottom = deps.atBottom?.()
+    if (curAtBottom !== undefined && curAtBottom !== landing.state.atBottom)
+      return false
+    if (landing.state.atBottom && landing.state.anchor === undefined) {
+      // An anchor-less tail-follow state matches every live-tail scroll height under
+      // `sameScrollSpot`, so also require the viewport top and scroll offset to match.
+      if (top !== landing.viewportTop)
+        return false
+      if (
+        curScrollTop !== undefined
+        && landing.scrollTop !== undefined
+        && Math.abs(curScrollTop - landing.scrollTop) > 1
+      ) {
+        return false
+      }
+    }
+    return untrack(() => sameScrollSpot(landing.state, deps.scrollState()))
+  }
+
+  // Clear `lastLanding` as soon as the viewport moves away so subsequent steady-state
+  // scrolling reads only the integer-floored `currentSeq()` with zero DOM scrollState reads.
+  createEffect(() => {
+    const landing = lastLanding()
+    if (landing !== undefined && !landingStillValid(landing))
+      setLastLanding(undefined)
+  })
+
+  const effectiveBaseSeq = createMemo<bigint | undefined>(() => {
+    const landing = lastLanding()
+    if (landing !== undefined && landingStillValid(landing))
+      return landing.seq
+    return currentSeq()
+  })
+
+  // Auto-clear a recorded Back origin when the reader manually returns to it, while
+  // avoiding per-pixel DOM `scrollState()` reads when far from the origin.
+  createEffect(() => {
+    const saved = origin()
+    if (saved === undefined)
+      return
+    if (saved.atBottom) {
+      const curAtBottom = deps.atBottom?.()
+      // Always track row-level progress for callers that do not supply `deps.atBottom`.
+      void currentSeq()
+      if (curAtBottom === false)
+        return
+      if (untrack(() => returnedToOrigin(saved, deps.scrollState())))
+        setOrigin(undefined)
+      return
+    }
+    const anchorSeq = saved.anchor?.seq
+    if (anchorSeq === undefined || currentSeq() !== anchorSeq)
+      return
+    void deps.seqAtViewportTop()
+    void deps.scrollTop?.()
+    if (untrack(() => returnedToOrigin(saved, deps.scrollState())))
+      setOrigin(undefined)
   })
 
   const canGoBack = createMemo(() => origin() !== undefined)
@@ -96,26 +213,30 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
       ? (options?.origin ?? beforeState)
       : undefined
     const epoch = ++jumpEpoch
-    const moved = options?.landing !== undefined
+    const outcome = options?.landing !== undefined
       ? await deps.jumpToSeq(seq, options.alignOffsetPx, options.landing)
       : await deps.jumpToSeq(seq, options?.alignOffsetPx)
-    if (epoch === jumpEpoch) {
+    if (epoch === jumpEpoch && (outcome === 'moved' || outcome === 'unchanged')) {
       const afterState = deps.scrollState()
-      if (moved) {
-        if (origin() === undefined && isRecordableOrigin(candidate))
-          setOrigin(candidate)
-        lastLanding = { seq, state: afterState }
-      }
-      else if (sameScrollSpot(beforeState, afterState)) {
-        lastLanding = { seq, state: afterState }
+      if (origin() === undefined && isRecordableOrigin(candidate) && !sameScrollSpot(candidate, afterState))
+        setOrigin(candidate)
+      if (afterState !== undefined) {
+        setLastLanding({
+          seq,
+          state: afterState,
+          viewportTop: untrack(deps.seqAtViewportTop),
+          scrollTop: deps.scrollTop
+            ? untrack(deps.scrollTop)
+            : undefined,
+        })
       }
     }
-    return moved
+    return outcome === 'moved'
   }
 
   function restoreOrigin(saved: SavedViewportScroll): void {
     jumpEpoch++
-    lastLanding = undefined
+    setLastLanding(undefined)
     if (saved.atBottom) {
       deps.scrollToBottom()
       return
@@ -136,46 +257,72 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
     restoreOrigin(saved)
   }
 
-  function dismissBack(): void {
+  function clearOrigin(): void {
     setOrigin(undefined)
   }
 
-  function step(target: StepTarget, direction: -1 | 1): void {
-    const baseSeq = lastLanding !== undefined && sameScrollSpot(lastLanding.state, deps.scrollState())
-      ? lastLanding.seq
-      : currentSeq()
+  function resolveStepTarget(target: StepTarget, direction: -1 | 1): TimelineEntry | undefined {
+    const baseSeq = effectiveBaseSeq()
     if (baseSeq === undefined)
-      return
+      return undefined
 
-    const matching = deps.entries().filter(entry => matchesTarget(entry, target))
-    if (matching.length === 0)
-      return
+    const entries = deps.entries()
+    if (entries.length === 0)
+      return undefined
 
-    let chosen: TimelineEntry | undefined
     if (direction === 1) {
-      const idx = lowerBoundBySeq(matching, baseSeq + 1n)
-      if (idx < matching.length)
-        chosen = matching[idx]
-      else if (target === 'error')
-        chosen = matching[0]
-    }
-    else {
-      const idx = lowerBoundBySeq(matching, baseSeq) - 1
-      if (idx >= 0)
-        chosen = matching[idx]
+      const start = lowerBoundBySeq(entries, baseSeq + 1n)
+      for (let i = start; i < entries.length; i++) {
+        const entry = entries[i]
+        if (entry && matchesTarget(entry, target))
+          return entry
+      }
+      if (target === 'error') {
+        for (let i = 0; i < start; i++) {
+          const entry = entries[i]
+          if (entry && matchesTarget(entry, target))
+            return entry
+        }
+      }
+      return undefined
     }
 
+    const start = lowerBoundBySeq(entries, baseSeq) - 1
+    for (let i = start; i >= 0; i--) {
+      const entry = entries[i]
+      if (entry && matchesTarget(entry, target))
+        return entry
+    }
+    return undefined
+  }
+
+  function step(target: StepTarget, direction: -1 | 1): void {
+    const chosen = resolveStepTarget(target, direction)
     if (chosen)
       void jumpTo(chosen.seq)
+  }
+
+  function canStep(target: StepTarget, direction: -1 | 1): boolean {
+    if (target === 'prompt') {
+      const baseSeq = effectiveBaseSeq()
+      if (baseSeq === undefined)
+        return false
+      const { first, last } = promptEndpoints()
+      return direction === 1
+        ? last !== undefined && last > baseSeq
+        : first !== undefined && first < baseSeq
+    }
+    return resolveStepTarget(target, direction) !== undefined
   }
 
   return {
     jumpTo,
     restoreOrigin,
     back,
+    clearOrigin,
     canGoBack,
-    dismissBack,
     step,
+    canStep,
     currentSeq,
   }
 }

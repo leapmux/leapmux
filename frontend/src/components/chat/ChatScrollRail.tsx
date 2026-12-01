@@ -324,76 +324,81 @@ export function ChatScrollRail(props: ChatScrollRailProps) {
           }}
           onWheel={onRailWheel}
         >
-          <Index each={layout().density}>
-            {cell => (
+          <div
+            class={styles.railTrack}
+            data-testid="chat-scroll-rail-track"
+          >
+            <Index each={layout().density}>
+              {cell => (
+                <div
+                  class={densityClass(cell().level, cell().hasError)}
+                  data-testid="chat-scroll-rail-density"
+                  data-level={cell().level}
+                  data-error={cell().hasError
+                    ? 'true'
+                    : undefined}
+                  style={{ top: `${cell().topPx}px` }}
+                />
+              )}
+            </Index>
+
+            <Show when={displayedThumbPx()}>
+              {tp => (
+                <div
+                  class={`${styles.thumb}${isThumbOverridden()
+                    ? ` ${styles.thumbDragging}`
+                    : ''}`}
+                  data-testid="chat-scroll-rail-thumb"
+                  style={{ top: `${tp().topPx}px`, height: `${tp().heightPx}px` }}
+                />
+              )}
+            </Show>
+
+            <Index each={layout().marks}>
+              {mark => (
+                <div
+                  class={`${styles.mark} ${mark().lane === 'reader'
+                    ? styles.markReader
+                    : styles.markAttention}`}
+                  data-testid="chat-scroll-rail-mark"
+                  data-lane={mark().lane}
+                  data-role={mark().role}
+                  data-count={mark().count}
+                  data-seq={mark().firstSeq.toString()}
+                  style={{
+                    'top': `${mark().topPx}px`,
+                    'background-color': `var(${LANDMARK_PRESENTATION[mark().role].tone})`,
+                  }}
+                />
+              )}
+            </Index>
+
+            <For each={layout().dayTicksPx}>
+              {y => (
+                <div
+                  class={styles.dayTick}
+                  data-testid="chat-scroll-rail-day-tick"
+                  style={{ top: `${y}px` }}
+                />
+              )}
+            </For>
+
+            <Show when={readLinePx() !== null}>
               <div
-                class={densityClass(cell().level, cell().hasError)}
-                data-testid="chat-scroll-rail-density"
-                data-level={cell().level}
-                data-error={cell().hasError
-                  ? 'true'
-                  : undefined}
-                style={{ top: `${cell().topPx}px` }}
+                class={styles.readLine}
+                data-testid="chat-scroll-rail-read-line"
+                style={{ top: `${readLinePx()!}px` }}
               />
-            )}
-          </Index>
+            </Show>
 
-          <Show when={displayedThumbPx()}>
-            {tp => (
+            <Show when={caretPx() !== null}>
               <div
-                class={`${styles.thumb}${isThumbOverridden()
-                  ? ` ${styles.thumbDragging}`
-                  : ''}`}
-                data-testid="chat-scroll-rail-thumb"
-                style={{ top: `${tp().topPx}px`, height: `${tp().heightPx}px` }}
+                class={styles.caret}
+                data-testid="chat-scroll-rail-caret"
+                style={{ top: `${caretPx()!}px` }}
               />
-            )}
-          </Show>
-
-          <Index each={layout().marks}>
-            {mark => (
-              <div
-                class={`${styles.mark} ${mark().lane === 'reader'
-                  ? styles.markReader
-                  : styles.markAttention}`}
-                data-testid="chat-scroll-rail-mark"
-                data-lane={mark().lane}
-                data-role={mark().role}
-                data-count={mark().count}
-                data-seq={mark().firstSeq.toString()}
-                style={{
-                  'top': `${mark().topPx}px`,
-                  'background-color': `var(${LANDMARK_PRESENTATION[mark().role].tone})`,
-                }}
-              />
-            )}
-          </Index>
-
-          <For each={layout().dayTicksPx}>
-            {y => (
-              <div
-                class={styles.dayTick}
-                data-testid="chat-scroll-rail-day-tick"
-                style={{ top: `${y}px` }}
-              />
-            )}
-          </For>
-
-          <Show when={readLinePx() !== null}>
-            <div
-              class={styles.readLine}
-              data-testid="chat-scroll-rail-read-line"
-              style={{ top: `${readLinePx()!}px` }}
-            />
-          </Show>
-
-          <Show when={caretPx() !== null}>
-            <div
-              class={styles.caret}
-              data-testid="chat-scroll-rail-caret"
-              style={{ top: `${caretPx()!}px` }}
-            />
-          </Show>
+            </Show>
+          </div>
         </div>
 
         <Show when={scrub.state()}>
