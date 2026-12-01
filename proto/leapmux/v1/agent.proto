@@ -477,6 +477,10 @@ message AgentInfo {
   string forked_from_agent_id = 26;
   // Whether this agent currently supports native conversation-history forking.
   bool supports_fork = 27;
+  // Canonical background-task status of a virtual child agent (parent_agent_id
+  // non-empty), read from its owning root's agent_background_tasks registry.
+  // UNSPECIFIED for root agents or children with no recorded canonical task row.
+  BackgroundTaskStatus background_task_status = 28;
 }
 
 // AgentStartupPrompt describes a one-time user confirmation that a provider

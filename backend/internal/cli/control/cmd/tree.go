@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/hub/crdt"
 	"github.com/leapmux/leapmux/internal/util/agentlabels"
+	"github.com/leapmux/leapmux/internal/worker/bgtask"
 )
 
 func newTreeCommand() *cobra.Command {
@@ -33,12 +34,14 @@ func newTreeCommand() *cobra.Command {
 		Examples: []cli.Example{
 			{Command: "leapmux tree"},
 			{Comment: "Show only one workspace.", Command: "leapmux tree --workspace self"},
+			{Comment: "Include finished unopened subagents.", Command: "leapmux tree --all"},
 			{Comment: "Include archived workspaces.", Command: "leapmux tree --archived"},
 			{Comment: "Print a flat table of every tab.", Command: "leapmux tree --flat"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("workspace", "", `show only this workspace (an id, a prefix, "title:<title>" or "self")`)
 			fs.String("worker", "", `show only tabs hosted by this worker (an id, a prefix, "name:<name>" or "self")`)
+			fs.Bool("all", false, "include finished unopened subagents")
 			fs.Bool("archived", false, "include archived workspaces")
 			fs.Bool("flat", false, "print a flat table of tabs instead of a hierarchy")
 		},
@@ -87,6 +90,7 @@ type treeSection struct {
 type treeResult struct {
 	Sections           []treeSection `json:"sections"`
 	ArchivedWorkspaces int           `json:"archived_workspaces,omitempty"`
+	HiddenSubagents    int           `json:"hidden_subagents,omitempty"`
 }
 
 func (r treeResult) QuietLines() []string {
@@ -151,6 +155,11 @@ func (r treeResult) RenderText(w io.Writer) error {
 					return err
 				}
 			}
+		}
+	}
+	if r.HiddenSubagents > 0 {
+		if _, err := fmt.Fprintf(w, "Hidden (%s; pass --all to show)\n", pluralize(r.HiddenSubagents, "finished subagent")); err != nil {
+			return err
 		}
 	}
 	if r.ArchivedWorkspaces > 0 {
@@ -227,9 +236,10 @@ type treeSnapshot struct {
 }
 
 type assembledTreeTabs struct {
-	flatRows      []treeTab
-	tabsByTile    map[treeTileKey][]treeTab
-	tileOrderByWS map[string][]string
+	flatRows        []treeTab
+	tabsByTile      map[treeTileKey][]treeTab
+	tileOrderByWS   map[string][]string
+	hiddenSubagents int
 }
 
 func runFleetTree(inv *cli.Invocation) (any, error) {
@@ -240,11 +250,12 @@ func runFleetTree(inv *cli.Invocation) (any, error) {
 	defer s.Close()
 
 	flat := boolFlag(inv, "flat")
+	includeFinished := boolFlag(inv, "all")
 	snap, err := fetchTreeSnapshot(s, inv, flat)
 	if err != nil {
 		return nil, err
 	}
-	assembled := assembleTreeTabs(snap.tabs, snap.wdata, callingTabID())
+	assembled := assembleTreeTabs(snap.tabs, snap.wdata, callingTabID(), includeFinished)
 	if flat {
 		return struct {
 			Tabs []treeTab `json:"tabs"`
@@ -427,10 +438,70 @@ func collectFloatingTiles(state *leapmuxv1.UserMaterialized) map[string]bool {
 	return floating
 }
 
+// isFinishedSubagent reports whether a is a virtual child agent whose canonical
+// background-task row reached a final status.
+func isFinishedSubagent(a *leapmuxv1.AgentInfo) bool {
+	return a != nil && a.GetParentAgentId() != "" &&
+		bgtask.Status(a.GetBackgroundTaskStatus()).IsFinished()
+}
+
+// subagentDisplayState returns the display state token for a tree entry.
+// When a virtual child agent is not actively working or waiting on the user,
+// a paused or finished canonical background-task status replaces "idle".
+func subagentDisplayState(a *leapmuxv1.AgentInfo, fallback string) string {
+	if a != nil && a.GetParentAgentId() != "" {
+		act := a.GetActivityState()
+		if act != leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING &&
+			act != leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WAITING_FOR_USER {
+			st := bgtask.Status(a.GetBackgroundTaskStatus())
+			if st == bgtask.StatusPaused || st.IsFinished() {
+				return enumToken(a.GetBackgroundTaskStatus())
+			}
+		}
+	}
+	if a != nil {
+		if tok := enumToken(a.GetActivityState()); tok != "" {
+			return tok
+		}
+	}
+	return fallback
+}
+
+// keepVisibleAncestors marks every visible node and every ancestor along
+// parentOf as kept, so a finished unopened intermediate subagent stays visible
+// when it has an active, paused, opened, or spawned descendant.
+func keepVisibleAncestors(allIDs []string, parentOf map[string]string, isHidden func(id string) bool) map[string]bool {
+	kept := make(map[string]bool, len(allIDs))
+	for _, id := range allIDs {
+		if isHidden(id) {
+			continue
+		}
+		for cur := id; cur != "" && !kept[cur]; cur = parentOf[cur] {
+			kept[cur] = true
+		}
+	}
+	return kept
+}
+
+// countHiddenSubtree counts id and every unvisited, unkept descendant
+// reachable through childrenByParent.
+func countHiddenSubtree(id string, childrenByParent map[string][]string, kept, counted map[string]bool) int {
+	if counted[id] || kept[id] {
+		return 0
+	}
+	counted[id] = true
+	n := 1
+	for _, cid := range childrenByParent[id] {
+		n += countHiddenSubtree(cid, childrenByParent, kept, counted)
+	}
+	return n
+}
+
 // assembleTreeTabs joins Hub tab placements with Worker-side details, links
-// opened and unopened subagent chains across arbitrary depth, and returns both
-// the flat row list and the per-tile hierarchical trees.
-func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfTab string) assembledTreeTabs {
+// opened and unopened subagent chains across arbitrary depth, optionally hides
+// finished unopened subagents (preserving any needed as ancestors of visible
+// descendants), and returns both the flat row list and the per-tile trees.
+func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfTab string, includeFinished bool) assembledTreeTabs {
 	tabByID := make(map[string]*treeTab, len(tabs))
 	tabWorkspace := make(map[string]string, len(tabs))
 	openedOrder := make([]string, 0, len(tabs))
@@ -442,7 +513,7 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 			ID:              id,
 			Type:            resolve.TabTypeWireName(t.GetTab().GetTabType()),
 			Title:           d.Title,
-			State:           d.State,
+			State:           subagentDisplayState(d.Agent, d.State),
 			Worker:          wdata.workerNames[t.GetWorkerId()],
 			WorkerID:        t.GetWorkerId(),
 			WorkspaceID:     t.GetWorkspaceId(),
@@ -506,7 +577,9 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 	// Include unopened descendant subagents returned by IncludeDescendants=true
 	// and mark opened subagents before materializing flatRows.
 	childIDsByParent := map[string][]string{}
+	parentOf := map[string]string{}
 	nestedChild := map[string]bool{}
+	unopenedSubagent := map[string]bool{}
 	var unopenedIDs []string
 	for aid, det := range wdata.details {
 		if det.Agent == nil {
@@ -531,7 +604,7 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 				Type:            "subagent",
 				Title:           det.Title,
 				Provider:        agentlabels.CLIAlias(det.Agent.GetAgentProvider()),
-				State:           det.State,
+				State:           subagentDisplayState(det.Agent, det.State),
 				Worker:          wkName,
 				WorkerID:        wkID,
 				WorkspaceID:     parentWS,
@@ -543,6 +616,7 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 				row.Dirty = gitRepoIsDirty(g)
 			}
 			tabByID[aid] = row
+			unopenedSubagent[aid] = true
 			unopenedIDs = append(unopenedIDs, aid)
 		} else {
 			if parentWS != tabWorkspace[aid] {
@@ -551,6 +625,7 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 			tabByID[aid].Type = "subagent"
 		}
 		childIDsByParent[parentID] = append(childIDsByParent[parentID], aid)
+		parentOf[aid] = parentID
 		nestedChild[aid] = true
 	}
 	for pid := range childIDsByParent {
@@ -558,14 +633,34 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 	}
 	sort.Strings(unopenedIDs)
 
+	var kept map[string]bool
+	if !includeFinished {
+		allIDs := make([]string, 0, len(tabByID))
+		for id := range tabByID {
+			allIDs = append(allIDs, id)
+		}
+		kept = keepVisibleAncestors(allIDs, parentOf, func(id string) bool {
+			if !unopenedSubagent[id] || (selfTab != "" && id == selfTab) {
+				return false
+			}
+			det, ok := wdata.details[id]
+			return ok && isFinishedSubagent(det.Agent)
+		})
+	}
+
 	flatRows := make([]treeTab, 0, len(openedOrder)+len(unopenedIDs))
 	for _, id := range openedOrder {
 		flatRows = append(flatRows, *tabByID[id])
 	}
 	for _, id := range unopenedIDs {
+		if !includeFinished && !kept[id] {
+			continue
+		}
 		flatRows = append(flatRows, *tabByID[id])
 	}
 
+	var hiddenSubagents int
+	countedHidden := map[string]bool{}
 	// Recursively materialize nested subagents so 3+-level chains (A -> B -> C) stay intact.
 	var buildTreeTab func(id string, visited map[string]bool) treeTab
 	buildTreeTab = func(id string, visited map[string]bool) treeTab {
@@ -576,6 +671,10 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 		visited[id] = true
 		for _, cid := range childIDsByParent[id] {
 			if tabByID[cid] == nil {
+				continue
+			}
+			if !includeFinished && !kept[cid] {
+				hiddenSubagents += countHiddenSubtree(cid, childIDsByParent, kept, countedHidden)
 				continue
 			}
 			node.Children = append(node.Children, buildTreeTab(cid, visited))
@@ -609,9 +708,10 @@ func assembleTreeTabs(tabs []*leapmuxv1.WorkspaceTab, wdata workerTabData, selfT
 	}
 
 	return assembledTreeTabs{
-		flatRows:      flatRows,
-		tabsByTile:    tabsByTile,
-		tileOrderByWS: tileOrderByWS,
+		flatRows:        flatRows,
+		tabsByTile:      tabsByTile,
+		tileOrderByWS:   tileOrderByWS,
+		hiddenSubagents: hiddenSubagents,
 	}
 }
 
@@ -673,7 +773,11 @@ func groupTreeSections(
 	if ts, ok := sectionMap[""]; ok && !emitted[""] {
 		sections = append(sections, *ts)
 	}
-	return treeResult{Sections: sections, ArchivedWorkspaces: archivedHidden}
+	return treeResult{
+		Sections:           sections,
+		ArchivedWorkspaces: archivedHidden,
+		HiddenSubagents:    assembled.hiddenSubagents,
+	}
 }
 
 func gitRepoIsDirty(g *leapmuxv1.GitRepoStatus) bool {

@@ -1787,6 +1787,9 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 	// naming work its own count said was not there.
 	activity := svc.Output.AgentActivitySnapshot(a.ID, info.RootAgentId)
 	info.ActivityState, info.ActiveBackgroundTasks = activity.State, activity.ActiveTasks
+	if a.ParentAgentID.Valid {
+		info.BackgroundTaskStatus = leapmuxv1.BackgroundTaskStatus(activity.TaskStatus)
+	}
 	// Both, because they answer different questions. A close guard wants the
 	// exact state above; a client that CACHES the pushed state seeds its display
 	// from this one, or its cache and the next broadcast disagree. See

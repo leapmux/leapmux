@@ -26,8 +26,12 @@ func newAgentTreeCommand() *cobra.Command {
 		Examples: []cli.Example{
 			{Command: "leapmux agent tree"},
 			{Command: "leapmux agent tree 87a19d5f"},
+			{Comment: "Include finished unopened subagents.", Command: "leapmux agent tree --all"},
 		},
-		Flags:    addTargetWorkspaceFlag,
+		Flags: func(fs *pflag.FlagSet) {
+			fs.Bool("all", false, "include finished unopened subagents")
+			addTargetWorkspaceFlag(fs)
+		},
 		Complete: completeTargets,
 		Run:      runAgentTree,
 	})
@@ -50,7 +54,8 @@ type agentTreeNode struct {
 }
 
 type agentTreeResult struct {
-	Root agentTreeNode `json:"root"`
+	Root            agentTreeNode `json:"root"`
+	HiddenSubagents int           `json:"hidden_subagents,omitempty"`
 }
 
 func (r agentTreeResult) QuietLines() []string {
@@ -69,7 +74,15 @@ func (r agentTreeResult) QuietLines() []string {
 }
 
 func (r agentTreeResult) RenderText(w io.Writer) error {
-	return renderAgentTreeNode(w, r.Root, "", true, true)
+	if err := renderAgentTreeNode(w, r.Root, "", true, true); err != nil {
+		return err
+	}
+	if r.HiddenSubagents > 0 {
+		if _, err := fmt.Fprintf(w, "Hidden (%s; pass --all to show)\n", pluralize(r.HiddenSubagents, "finished subagent")); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func renderAgentTreeNode(w io.Writer, n agentTreeNode, prefix string, last, isRoot bool) error {
@@ -130,7 +143,7 @@ func agentTreeNodeOf(a *leapmuxv1.AgentInfo, openInTab bool, relation string) *a
 		ID:                a.GetId(),
 		Title:             a.GetTitle(),
 		Provider:          agentlabels.CLIAlias(a.GetAgentProvider()),
-		State:             enumToken(a.GetActivityState()),
+		State:             subagentDisplayState(a, ""),
 		Status:            enumToken(a.GetStatus()),
 		ParentAgentID:     a.GetParentAgentId(),
 		RootAgentID:       a.GetRootAgentId(),
@@ -199,6 +212,8 @@ func runAgentTree(inv *cli.Invocation) (any, error) {
 
 	byID := map[string]*agentTreeNode{}
 	childrenByParent := map[string][]string{}
+	parentOf := map[string]string{}
+	finishedUnopened := map[string]bool{}
 	seenEdge := map[string]bool{}
 	addEdge := func(parentID, childID string) {
 		key := parentID + "\x00" + childID
@@ -207,6 +222,9 @@ func runAgentTree(inv *cli.Invocation) (any, error) {
 		}
 		seenEdge[key] = true
 		childrenByParent[parentID] = append(childrenByParent[parentID], childID)
+		if parentOf[childID] == "" {
+			parentOf[childID] = parentID
+		}
 	}
 
 	queue := make([]string, 0, len(resp.GetAgents()))
@@ -229,6 +247,9 @@ func runAgentTree(inv *cli.Invocation) (any, error) {
 		byID[node.ID] = node
 		if rel == "subagent" {
 			addEdge(node.ParentAgentID, node.ID)
+			if !openInTab && isFinishedSubagent(a) {
+				finishedUnopened[node.ID] = true
+			}
 		}
 		enqueueInto(&queue, node.ID)
 	}
@@ -340,6 +361,9 @@ func runAgentTree(inv *cli.Invocation) (any, error) {
 					_, openInTab := openTabByID[aid]
 					byID[aid] = agentTreeNodeOf(a, openInTab, "subagent")
 					addEdge(a.GetParentAgentId(), aid)
+					if !openInTab && isFinishedSubagent(a) {
+						finishedUnopened[aid] = true
+					}
 					enqueueInto(&nextQueue, aid)
 				}
 				progressed = true
@@ -352,6 +376,20 @@ func runAgentTree(inv *cli.Invocation) (any, error) {
 		queue = nextQueue
 	}
 
+	includeFinished := boolFlag(inv, "all")
+	var kept map[string]bool
+	if !includeFinished {
+		allIDs := make([]string, 0, len(byID))
+		for id := range byID {
+			allIDs = append(allIDs, id)
+		}
+		kept = keepVisibleAncestors(allIDs, parentOf, func(id string) bool {
+			return id != got.ID && finishedUnopened[id]
+		})
+	}
+
+	var hiddenSubagents int
+	countedHidden := map[string]bool{}
 	visited := map[string]bool{}
 	var build func(id string) agentTreeNode
 	build = func(id string) agentTreeNode {
@@ -366,11 +404,15 @@ func runAgentTree(inv *cli.Invocation) (any, error) {
 			if visited[cid] {
 				continue
 			}
+			if !includeFinished && !kept[cid] {
+				hiddenSubagents += countHiddenSubtree(cid, childrenByParent, kept, countedHidden)
+				continue
+			}
 			node.Children = append(node.Children, build(cid))
 		}
 		return node
 	}
-	return agentTreeResult{Root: build(got.ID)}, nil
+	return agentTreeResult{Root: build(got.ID), HiddenSubagents: hiddenSubagents}, nil
 }
 
 // --- agent open-tab ---

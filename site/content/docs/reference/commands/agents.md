@@ -951,11 +951,18 @@ Show an agent and its descendant subagents and spawned agents (default: this age
 leapmux agent tree [agent] [flags]
 ```
 
+| Flag | Description |
+|---|---|
+| `--all` | include finished unopened subagents |
+
 _Common: `[agent]`, `--workspace` (see [common arguments and flags](#common-arguments-and-flags))._
 
 ```sh
 leapmux agent tree
 leapmux agent tree 87a19d5f
+
+# Include finished unopened subagents.
+leapmux agent tree --all
 ```
 
 ### `leapmux agent open-tab`

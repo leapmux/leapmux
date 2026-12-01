@@ -588,6 +588,7 @@ leapmux tree [flags]
 |---|---|
 | `--workspace string` | show only this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
 | `--worker string` | show only tabs hosted by this worker (an id, a prefix, "name:&lt;name&gt;" or "self") |
+| `--all` | include finished unopened subagents |
 | `--archived` | include archived workspaces |
 | `--flat` | print a flat table of tabs instead of a hierarchy |
 
@@ -596,6 +597,9 @@ leapmux tree
 
 # Show only one workspace.
 leapmux tree --workspace self
+
+# Include finished unopened subagents.
+leapmux tree --all
 
 # Include archived workspaces.
 leapmux tree --archived

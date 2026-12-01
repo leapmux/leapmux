@@ -34,15 +34,15 @@ import (
 // health state tokens to their table cell tones.
 func leapmuxStateClassifier(value string) cli.StateTone {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "idle", "ready", "active", "online", "ok", "pass", "running", "completed", "up_to_date":
+	case "idle", "ready", "active", "online", "ok", "pass", "running", "completed", "succeeded", "up_to_date":
 		return cli.StateToneGreen
-	case "working", "starting", "pending", "warn", "queued", "dispatching", "outdated", "modified":
+	case "working", "starting", "pending", "paused", "warn", "queued", "dispatching", "outdated", "modified":
 		return cli.StateToneYellow
 	case "waiting_for_user":
 		return cli.StateToneMagenta
-	case "error", "exited", "startup_failed", "failed", "offline", "fail", "closed", "canceled", "unmanaged":
+	case "error", "exited", "startup_failed", "failed", "stopped", "interrupted", "offline", "fail", "closed", "canceled", "unmanaged":
 		return cli.StateToneRed
-	case "not_installed":
+	case "not_installed", "ended_with_unknown_outcome":
 		return cli.StateToneDim
 	default:
 		return cli.StateToneNone
