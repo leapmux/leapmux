@@ -1,6 +1,6 @@
 import type { Landmark } from '~/stores/chatLandmarks'
 import type { SavedViewportScroll } from '~/stores/chatTypes'
-import { createRoot, createSignal } from 'solid-js'
+import { createEffect, createMemo, createRoot, createSignal } from 'solid-js'
 import { describe, expect, it, vi } from 'vitest'
 import { LandmarkKind, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
 import { createChatNavigator } from './chatNavigator'
@@ -36,9 +36,9 @@ describe('createChatNavigator', () => {
       let state: SavedViewportScroll | undefined = makeState(20n, 45)
       const jumpToSeq = vi.fn(async (seq: bigint) => {
         state = makeState(seq, 0)
-        return true
+        return 'moved' as const
       })
-      const jumpToAnchor = vi.fn().mockResolvedValue(true)
+      const jumpToAnchor = vi.fn().mockResolvedValue('moved')
       const scrollToBottom = vi.fn()
       const [seqAtTop] = createSignal<number | null>(20.4)
 
@@ -66,10 +66,10 @@ describe('createChatNavigator', () => {
     })
   })
 
-  it('uses an explicit origin option, scrolls to bottom for an atBottom origin, and dismisses without moving', async () => {
+  it('uses an explicit origin option and scrolls to bottom for an atBottom origin', async () => {
     await createRoot(async (dispose) => {
-      const jumpToSeq = vi.fn().mockResolvedValue(true)
-      const jumpToAnchor = vi.fn().mockResolvedValue(true)
+      const jumpToSeq = vi.fn().mockResolvedValue('moved')
+      const jumpToAnchor = vi.fn().mockResolvedValue('moved')
       const scrollToBottom = vi.fn()
       const nav = createChatNavigator({
         entries: () => [],
@@ -99,8 +99,8 @@ describe('createChatNavigator', () => {
         entries: () => [],
         seqAtViewportTop: () => null,
         scrollState: () => state,
-        jumpToSeq: vi.fn().mockResolvedValue(true),
-        jumpToAnchor: vi.fn().mockResolvedValue(true),
+        jumpToSeq: vi.fn().mockResolvedValue('moved'),
+        jumpToAnchor: vi.fn().mockResolvedValue('moved'),
         scrollToBottom: vi.fn(),
       })
 
@@ -124,14 +124,14 @@ describe('createChatNavigator', () => {
       ], false)
       const [seqAtTop, setSeqAtTop] = createSignal<number | null>(10)
       let state: SavedViewportScroll = makeState(10n, 0)
-      const jumpToSeq = vi.fn().mockResolvedValue(true)
+      const jumpToSeq = vi.fn().mockResolvedValue('moved')
 
       const nav = createChatNavigator({
         entries: () => entries,
         seqAtViewportTop: seqAtTop,
         scrollState: () => state,
         jumpToSeq,
-        jumpToAnchor: vi.fn().mockResolvedValue(true),
+        jumpToAnchor: vi.fn().mockResolvedValue('moved'),
         scrollToBottom: vi.fn(),
       })
 
@@ -176,14 +176,14 @@ describe('createChatNavigator', () => {
       ], false)
       const [seqAtTop] = createSignal<number | null>(1)
       const state = makeState(1n, 0)
-      const jumpToSeq = vi.fn().mockResolvedValue(true)
+      const jumpToSeq = vi.fn().mockResolvedValue('moved')
 
       const nav = createChatNavigator({
         entries: () => entries,
         seqAtViewportTop: seqAtTop,
         scrollState: () => state,
         jumpToSeq,
-        jumpToAnchor: vi.fn().mockResolvedValue(true),
+        jumpToAnchor: vi.fn().mockResolvedValue('moved'),
         scrollToBottom: vi.fn(),
       })
 
@@ -205,7 +205,7 @@ describe('createChatNavigator', () => {
     })
   })
 
-  it('does not record a Back origin when jumpToSeq returns false, and still advances steps when clamped at the bottom', async () => {
+  it('does not record a Back origin when jumpToSeq returns unchanged, and still advances steps when clamped at the bottom', async () => {
     await createRoot(async (dispose) => {
       const entries = timelineEntries([
         lm(1, LandmarkKind.AGENT_ERROR),
@@ -218,9 +218,9 @@ describe('createChatNavigator', () => {
       const [seqAtTop] = createSignal<number | null>(10)
       const jumpToSeq = vi.fn(async (seq: bigint) => {
         if (seq === 20n)
-          return false
+          return 'unchanged' as const
         state = makeState(seq, 0, false)
-        return true
+        return 'moved' as const
       })
 
       const nav = createChatNavigator({
@@ -228,11 +228,11 @@ describe('createChatNavigator', () => {
         seqAtViewportTop: seqAtTop,
         scrollState: () => state,
         jumpToSeq,
-        jumpToAnchor: vi.fn().mockResolvedValue(true),
+        jumpToAnchor: vi.fn().mockResolvedValue('moved'),
         scrollToBottom: vi.fn(),
       })
 
-      // Step to 20n fails to move (clamped at bottom): no Back origin recorded.
+      // Step to 20n does not move (clamped at bottom): no Back origin recorded.
       nav.step('error', 1)
       await Promise.resolve()
       expect(jumpToSeq).toHaveBeenLastCalledWith(20n, undefined)
@@ -247,11 +247,11 @@ describe('createChatNavigator', () => {
     })
   })
 
-  it('records an explicit origin when jumpToSeq returns false because preview scrolling already reached the target', async () => {
+  it('records an explicit origin when jumpToSeq returns unchanged because preview scrolling already reached the target', async () => {
     await createRoot(async (dispose) => {
       const state = makeState(7n, 0, false)
-      const jumpToSeq = vi.fn().mockResolvedValue(false)
-      const jumpToAnchor = vi.fn().mockResolvedValue(true)
+      const jumpToSeq = vi.fn().mockResolvedValue('unchanged')
+      const jumpToAnchor = vi.fn().mockResolvedValue('moved')
       const scrollToBottom = vi.fn()
 
       const nav = createChatNavigator({
@@ -280,6 +280,32 @@ describe('createChatNavigator', () => {
     })
   })
 
+  it('records neither origin nor lastLanding when jumpToSeq fails without moving the viewport', async () => {
+    await createRoot(async (dispose) => {
+      const entries = timelineEntries([
+        lm(1, LandmarkKind.USER_MESSAGE),
+        lm(10, LandmarkKind.USER_MESSAGE),
+        lm(20, LandmarkKind.USER_MESSAGE),
+      ], false)
+      const state = makeState(10n, 0, false)
+      const nav = createChatNavigator({
+        entries: () => entries,
+        seqAtViewportTop: () => 10,
+        scrollState: () => state,
+        jumpToSeq: vi.fn().mockResolvedValue('failed'),
+        jumpToAnchor: vi.fn().mockResolvedValue('moved'),
+        scrollToBottom: vi.fn(),
+      })
+
+      expect(await nav.jumpTo(1n, {
+        origin: makeState(20n, 0, true),
+      })).toBe(false)
+      expect(nav.canGoBack()).toBe(false)
+      expect(nav.canStep('prompt', -1)).toBe(true)
+      dispose()
+    })
+  })
+
   it('reports canStep accurately across boundaries, bottom-clamped landings, and empty states', async () => {
     await createRoot(async (dispose) => {
       const entries = timelineEntries([
@@ -296,11 +322,11 @@ describe('createChatNavigator', () => {
         if (seq === 20n) {
           state = makeState(15n, 0, true)
           setSeqAtTop(15)
-          return true
+          return 'moved' as const
         }
         state = makeState(seq, 0, false)
         setSeqAtTop(Number(seq))
-        return true
+        return 'moved' as const
       })
 
       const nav = createChatNavigator({
@@ -308,7 +334,7 @@ describe('createChatNavigator', () => {
         seqAtViewportTop: seqAtTop,
         scrollState: () => state,
         jumpToSeq,
-        jumpToAnchor: vi.fn().mockResolvedValue(true),
+        jumpToAnchor: vi.fn().mockResolvedValue('moved'),
         scrollToBottom: vi.fn(),
       })
 
@@ -339,6 +365,249 @@ describe('createChatNavigator', () => {
       state = makeState(15n, 24, false)
       setSeqAtTop(15.2)
       expect(nav.canStep('prompt', 1)).toBe(true)
+      dispose()
+    })
+  })
+
+  it('does not record origin when moved is true but landing matches explicit origin', async () => {
+    await createRoot(async (dispose) => {
+      const originState: SavedViewportScroll = { atBottom: true, hasMoreNewer: false }
+      let state: SavedViewportScroll = makeState(5n, 10, false)
+      const nav = createChatNavigator({
+        entries: () => [],
+        seqAtViewportTop: () => 5,
+        scrollState: () => state,
+        jumpToSeq: vi.fn(async () => {
+          state = { atBottom: true, hasMoreNewer: false }
+          return 'moved' as const
+        }),
+        jumpToAnchor: vi.fn().mockResolvedValue('moved'),
+        scrollToBottom: vi.fn(),
+      })
+
+      await nav.jumpTo(20n, { origin: originState })
+      expect(nav.canGoBack()).toBe(false)
+      dispose()
+    })
+  })
+
+  it('invalidates anchor-less atBottom lastLanding when the live tail grows or user scrolls away and back', async () => {
+    await createRoot(async (dispose) => {
+      const [entries, setEntries] = createSignal(timelineEntries([
+        lm(1, LandmarkKind.USER_MESSAGE),
+        lm(10, LandmarkKind.USER_MESSAGE),
+        lm(20, LandmarkKind.USER_MESSAGE),
+      ], false))
+      const [seqAtTop, setSeqAtTop] = createSignal<number | null>(15)
+      const [atBottom, setAtBottom] = createSignal(true)
+      const [scrollTop, setScrollTop] = createSignal(1000)
+      const jumpToSeq = vi.fn(async () => 'moved' as const)
+
+      const nav = createChatNavigator({
+        entries,
+        seqAtViewportTop: seqAtTop,
+        atBottom,
+        scrollTop,
+        scrollState: () => ({
+          atBottom: atBottom(),
+          hasMoreNewer: false,
+        }),
+        jumpToSeq,
+        jumpToAnchor: vi.fn().mockResolvedValue('moved'),
+        scrollToBottom: vi.fn(),
+      })
+
+      // Step to bottom-clamped last prompt (20n) while remaining in anchor-less tail-follow.
+      nav.step('prompt', 1)
+      await Promise.resolve()
+      expect(nav.canStep('prompt', 1)).toBe(false)
+      expect(nav.canStep('prompt', -1)).toBe(true)
+
+      // Live tail grows with new prompts 30n and 40n, advancing viewport top to 35.
+      setEntries(timelineEntries([
+        lm(1, LandmarkKind.USER_MESSAGE),
+        lm(10, LandmarkKind.USER_MESSAGE),
+        lm(20, LandmarkKind.USER_MESSAGE),
+        lm(30, LandmarkKind.USER_MESSAGE),
+        lm(40, LandmarkKind.USER_MESSAGE),
+      ], false))
+      setSeqAtTop(35)
+      setScrollTop(1800)
+
+      // Stepping forward must target 40n (not stale 30n backward from pinned 20n),
+      // and stepping backward must target 30n (not 10n).
+      nav.step('prompt', 1)
+      expect(jumpToSeq).toHaveBeenLastCalledWith(40n, undefined)
+      nav.step('prompt', -1)
+      expect(jumpToSeq).toHaveBeenLastCalledWith(30n, undefined)
+
+      // Scrolling away from the bottom and back to the exact same position must also keep lastLanding cleared.
+      setAtBottom(false)
+      setSeqAtTop(30)
+      setScrollTop(1500)
+      setAtBottom(true)
+      setSeqAtTop(35)
+      setScrollTop(1800)
+      expect(nav.canStep('prompt', 1)).toBe(true)
+      dispose()
+    })
+  })
+
+  it('reactively updates canStep on atBottom and bottom-clamped scrollTop changes without polling scrollState on steady scrolling', async () => {
+    await createRoot(async (dispose) => {
+      const [entries, setEntries] = createSignal(timelineEntries([
+        lm(1, LandmarkKind.USER_MESSAGE),
+        lm(10, LandmarkKind.USER_MESSAGE),
+        lm(20, LandmarkKind.USER_MESSAGE),
+      ], false))
+      const [seqAtTop, setSeqAtTop] = createSignal<number | null>(10)
+      const [atBottom, setAtBottom] = createSignal(false)
+      const [scrollTop, setScrollTop] = createSignal(500)
+      let state = makeState(10n, 0, false)
+      const scrollState = vi.fn(() => state)
+      const jumpToSeq = vi.fn(async (seq: bigint) => {
+        if (seq === 20n) {
+          state = makeState(15n, 0, false)
+          setSeqAtTop(15)
+          setAtBottom(false)
+          setScrollTop(900)
+          return 'moved' as const
+        }
+        return 'moved' as const
+      })
+
+      const nav = createChatNavigator({
+        entries,
+        seqAtViewportTop: seqAtTop,
+        atBottom,
+        scrollTop,
+        scrollState,
+        jumpToSeq,
+        jumpToAnchor: vi.fn().mockResolvedValue('moved'),
+        scrollToBottom: vi.fn(),
+      })
+
+      let nextMemoRuns = 0
+      const canNext = createMemo(() => {
+        nextMemoRuns++
+        return nav.canStep('prompt', 1)
+      })
+      const observed: boolean[] = []
+      createEffect(() => {
+        observed.push(canNext())
+      })
+
+      expect(canNext()).toBe(true)
+      const runsAfterInit = nextMemoRuns
+      expect(scrollState).toHaveBeenCalledTimes(0)
+
+      // Steady-state fractional scroll inside the same row must not re-run canStep or read scrollState.
+      setSeqAtTop(10.3)
+      setSeqAtTop(10.6)
+      setScrollTop(520)
+      expect(nextMemoRuns).toBe(runsAfterInit)
+      expect(scrollState).toHaveBeenCalledTimes(0)
+
+      // Adding a non-prompt landmark must not invalidate canStep('prompt', 1).
+      setEntries(timelineEntries([
+        lm(1, LandmarkKind.USER_MESSAGE),
+        lm(2, LandmarkKind.TURN_END, MessageCompletion.COMPLETE),
+        lm(10, LandmarkKind.USER_MESSAGE),
+        lm(20, LandmarkKind.USER_MESSAGE),
+      ], false))
+      expect(nextMemoRuns).toBe(runsAfterInit)
+
+      // Bottom-clamped step to 20n disables canNext reactively.
+      nav.step('prompt', 1)
+      await Promise.resolve()
+      expect(canNext()).toBe(false)
+      expect(observed.at(-1)).toBe(false)
+
+      // Toggling atBottom at unchanged seqAtViewportTop reactively re-enables canNext and clears lastLanding.
+      state = makeState(15n, 0, true)
+      setAtBottom(true)
+      expect(canNext()).toBe(true)
+      expect(observed.at(-1)).toBe(true)
+
+      // After lastLanding clears, further scrolling must not call scrollState.
+      const callsAfterClear = scrollState.mock.calls.length
+      setSeqAtTop(15.4)
+      setScrollTop(904)
+      expect(scrollState).toHaveBeenCalledTimes(callsAfterClear)
+
+      // Re-land bottom-clamped at 20n, then scroll within the clamped region (seqAtTop unchanged, scrollTop changes).
+      state = makeState(15n, 0, false)
+      setSeqAtTop(15)
+      setAtBottom(false)
+      setScrollTop(900)
+      nav.step('prompt', 1)
+      await Promise.resolve()
+      expect(canNext()).toBe(false)
+
+      state = makeState(15n, 6, false)
+      setScrollTop(906)
+      expect(canNext()).toBe(true)
+      dispose()
+    })
+  })
+
+  it('auto-clears Back origin when returning to bottom or mid-transcript origin, and via clearOrigin', async () => {
+    await createRoot(async (dispose) => {
+      const [seqAtTop, setSeqAtTop] = createSignal<number | null>(20)
+      const [atBottom, setAtBottom] = createSignal(true)
+      const [scrollTop, setScrollTop] = createSignal(1000)
+      let state: SavedViewportScroll = { atBottom: true, hasMoreNewer: false }
+      const scrollToBottom = vi.fn()
+      const jumpToAnchor = vi.fn().mockResolvedValue('moved')
+
+      const nav = createChatNavigator({
+        entries: () => [],
+        seqAtViewportTop: seqAtTop,
+        atBottom,
+        scrollTop,
+        scrollState: () => state,
+        jumpToSeq: vi.fn(async (seq: bigint) => {
+          state = makeState(seq, 0, false)
+          setSeqAtTop(Number(seq))
+          setAtBottom(false)
+          setScrollTop(Number(seq) * 50)
+          return 'moved' as const
+        }),
+        jumpToAnchor,
+        scrollToBottom,
+      })
+
+      // 1. Jump away from bottom -> Back activates; manually scrolling back to bottom clears it.
+      await nav.jumpTo(5n)
+      expect(nav.canGoBack()).toBe(true)
+
+      state = { atBottom: true, hasMoreNewer: false }
+      setAtBottom(true)
+      setSeqAtTop(20)
+      setScrollTop(1000)
+      expect(nav.canGoBack()).toBe(false)
+
+      // 2. Jump from mid-transcript row 10n (offset 30) to 2n -> Back activates;
+      //    scrolling back to row 10n offset 30 clears it automatically.
+      state = makeState(10n, 30, false)
+      setAtBottom(false)
+      setSeqAtTop(10.3)
+      setScrollTop(530)
+      await nav.jumpTo(2n)
+      expect(nav.canGoBack()).toBe(true)
+
+      state = makeState(10n, 30, false)
+      setSeqAtTop(10.3)
+      setScrollTop(530)
+      expect(nav.canGoBack()).toBe(false)
+
+      // 3. clearOrigin clears Back without invoking scrollToBottom or jumpToAnchor.
+      await nav.jumpTo(1n)
+      expect(nav.canGoBack()).toBe(true)
+      nav.clearOrigin()
+      expect(nav.canGoBack()).toBe(false)
+      expect(scrollToBottom).not.toHaveBeenCalled()
+      expect(jumpToAnchor).not.toHaveBeenCalled()
       dispose()
     })
   })

@@ -49,10 +49,10 @@ Press and drag the shaded viewport thumb directly to scroll continuously to any 
 
 Once a conversation has at least one landmark, an **episode header** appears above the transcript. It displays the prompt that owns the rows currently in view, the turn progress (`turn N of M` for multi-turn episodes), and the timestamp.
 
-On scrollable transcripts, a split navigation pill (`↩` | `↑` | `↓`) sits on the right side of the episode header, aligned directly with the docked Outline panel and Hover Lens:
+On scrollable transcripts, a split navigation pill (`↩` | `↑` | `↓`) sits on the right side of the episode header, aligned directly with the docked Outline panel and landmark lens:
 
 - **`↩` (Go Back in Chat):** Highlights in teal after any landmark jump. Click it (or press `⌥⌘B` / `Ctrl+Alt+B`) to return to your previous scroll position.
-- **`↑` / `↓` (Previous / Next prompt):** Hop one prompt at a time; buttons disable at the first and last prompts, and their tooltips show your configured hotkeys. On touch screens, the pill scales up to `30px` targets for comfortable tapping.
+- **`↑` / `↓` (Previous / Next prompt):** Hop one prompt at a time; buttons disable at the first and last prompts, and their tooltips show your active bindings. On touch screens, the pill scales up to `36px` targets for comfortable tapping.
 
 {{< screenshot src="transcript-outline-panel" alt="LeapMux chat pane with the docked Outline panel open on the right showing prompt count, All, Needs you, Errors, and Reports filter tabs, prompt search input, an expanded episode with its nested turn entry, and the aligned episode header Back, Previous prompt, and Next prompt pill" caption="The Outline groups landmarks by prompt with filters, live prompt search, and expandable episode entries, aligned directly beneath the episode header Back and prompt-step pill." >}}
 

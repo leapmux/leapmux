@@ -81,13 +81,13 @@ describe('useChatScroll jump to seq', () => {
       }))
       hook.attachListRef(div.el)
 
-      // From scrollTop 0, landing on seq 5 moves the view to 992 -> resolves true.
-      expect(await hook.jumpToSeq(5n)).toBe(true)
+      // From scrollTop 0, landing on seq 5 moves the view to 992 -> resolves 'moved'.
+      expect(await hook.jumpToSeq(5n)).toBe('moved')
       expect(div.getScrollTop()).toBe(992)
-      // Landing on seq 5 AGAIN targets the same 992 -> no move -> resolves false. This is
+      // Landing on seq 5 AGAIN targets the same 992 -> no move -> resolves 'unchanged'. This is
       // the "scrolls nowhere" signal the rail's drag-release fallback keys off to clear the
       // held thumb instead of waiting forever for a metrics change that never comes.
-      expect(await hook.jumpToSeq(5n)).toBe(false)
+      expect(await hook.jumpToSeq(5n)).toBe('unchanged')
       expect(div.getScrollTop()).toBe(992)
     }))
 
@@ -321,7 +321,7 @@ describe('useChatScroll jump to seq', () => {
       // without the cancel, it would land on the row nearest seq 5 at 992.
       const writes = div.scrollTopWrites()
       releaseFetch()
-      expect(await landing).toBe(false)
+      expect(await landing).toBe('failed')
       expect(div.getScrollTop()).toBe(before)
       expect(div.scrollTopWrites()).toBe(writes)
       dispose()
@@ -468,7 +468,7 @@ describe('useChatScroll jump to seq', () => {
 
       h.setMessages(pageAroundTarget)
       fetch.resolve(true)
-      expect(await landing).toBe(true)
+      expect(await landing).toBe('moved')
 
       expect(h.div.getScrollTop()).toBe(1992)
       expect(h.hook.atBottom()).toBe(false)
@@ -489,7 +489,7 @@ describe('useChatScroll jump to seq', () => {
       expect(h.hook.isFollowing()).toBe(true)
       // The landing is a placement, which ends follow mode.
       fetch.resolve(true)
-      expect(await landing).toBe(true)
+      expect(await landing).toBe('moved')
 
       expect(h.div.getScrollTop()).toBe(1992)
       expect(h.hook.isFollowing()).toBe(false)
@@ -505,7 +505,7 @@ describe('useChatScroll jump to seq', () => {
 
       fetch.reject(new Error('the page did not load'))
 
-      expect(await landing).toBe(false)
+      expect(await landing).toBe('failed')
       // The view did not move, and the position check finds the reader at the live bottom.
       expect(h.div.getScrollTop()).toBe(4500)
       expect(h.hook.isFollowing()).toBe(true)
@@ -550,7 +550,7 @@ describe('useChatScroll jump to seq', () => {
       h.hook.pageScroll(1)
       deliverPage()
 
-      expect(await landing).toBe(false)
+      expect(await landing).toBe('failed')
       // One page of 500 - 48 = 452px below the start, and no landing at 1992.
       expect(h.div.getScrollTop()).toBe(2452)
       h.dispose()
@@ -562,7 +562,7 @@ describe('useChatScroll jump to seq', () => {
       h.hook.scrollToBottom()
       deliverPage()
 
-      expect(await landing).toBe(false)
+      expect(await landing).toBe('failed')
       await finishAnimation(h)
       expect(h.div.getScrollTop()).toBe(4500)
       h.dispose()
@@ -574,7 +574,7 @@ describe('useChatScroll jump to seq', () => {
       h.hook.forceScrollToBottom()
       deliverPage()
 
-      expect(await landing).toBe(false)
+      expect(await landing).toBe('failed')
       expect(h.div.getScrollTop()).toBe(4500)
       h.dispose()
     })
@@ -585,7 +585,7 @@ describe('useChatScroll jump to seq', () => {
       h.hook.handlers.onKeyDown(new KeyboardEvent('keydown', { key: 'End', cancelable: true }))
       deliverPage()
 
-      expect(await landing).toBe(false)
+      expect(await landing).toBe('failed')
       expect(h.div.getScrollTop()).toBe(4500)
       h.dispose()
     })
@@ -598,7 +598,7 @@ describe('useChatScroll jump to seq', () => {
     })
     h.updateViewport.mockClear()
 
-    expect(await h.hook.jumpToSeq(21n)).toBe(true)
+    expect(await h.hook.jumpToSeq(21n)).toBe('moved')
 
     expect(h.div.getScrollTop()).toBe(1992)
     expect(h.updateViewport).toHaveBeenLastCalledWith(1992, 500, undefined)
@@ -614,7 +614,7 @@ describe('useChatScroll jump to seq', () => {
     // A scroll of the reader is no placement.
     expect(h.notePlacement).not.toHaveBeenCalled()
 
-    expect(await h.hook.jumpToSeq(21n)).toBe(true)
+    expect(await h.hook.jumpToSeq(21n)).toBe('moved')
 
     // The landing keeps 8px above the top of row 20, which is 2000.
     expect(h.div.getScrollTop()).toBe(1992)
@@ -632,7 +632,7 @@ describe('useChatScroll jump to seq', () => {
     h.changeAbove(300)
     expect(h.rebaseCount()).toBe(0)
 
-    expect(await h.hook.jumpToSeq(21n)).toBe(true)
+    expect(await h.hook.jumpToSeq(21n)).toBe('moved')
 
     expect(h.rebaseCount()).toBe(1)
     expect(h.virt.layoutShift()).toBe(0)
@@ -727,7 +727,7 @@ describe('useChatScroll a seek that waits for its row', () => {
     h.reachTarget()
     await flush()
     expect(h.div.getScrollTop()).toBe(1992)
-    expect(outcome()).toBe(true)
+    expect(outcome()).toBe('moved')
     h.dispose()
   })
 
@@ -743,7 +743,7 @@ describe('useChatScroll a seek that waits for its row', () => {
 
     // The wait is over: its promise settled with no placement, and its request of the
     // admission ended, so the admission keeps no target for it.
-    expect(outcome()).toBe(false)
+    expect(outcome()).toBe('failed')
     expect(h.currentTargetState()).toBeUndefined()
     h.dispose()
   })
@@ -753,7 +753,7 @@ describe('useChatScroll a seek that waits for its row', () => {
 
     h.hook.handlers.onWheel(new WheelEvent('wheel', { deltaY: 100 }))
     await flush()
-    expect(outcome()).toBe(false)
+    expect(outcome()).toBe('failed')
 
     const writes = h.div.scrollTopWrites()
     h.reachTarget()
@@ -769,7 +769,7 @@ describe('useChatScroll a seek that waits for its row', () => {
     h.hook.handlers.onPointerDown(new PointerEvent('pointerdown', { pointerId: 1, isPrimary: true }))
     h.scrollTo(4000)
     await flush()
-    expect(outcome()).toBe(false)
+    expect(outcome()).toBe('failed')
 
     h.reachTarget()
     expect(h.div.getScrollTop()).toBe(4000)
@@ -788,7 +788,7 @@ describe('useChatScroll a seek that waits for its row', () => {
     h.reachTarget()
     await flush()
     expect(h.div.getScrollTop()).toBe(1992)
-    expect(outcome()).toBe(true)
+    expect(outcome()).toBe('moved')
     h.dispose()
   })
 
@@ -797,13 +797,13 @@ describe('useChatScroll a seek that waits for its row', () => {
 
     const newer = seek(31n)
     await flush()
-    expect(outcome()).toBe(false)
+    expect(outcome()).toBe('failed')
     expect(newer()).toBeUndefined()
 
     h.reachTarget()
     await flush()
     expect(h.div.getScrollTop()).toBe(2992)
-    expect(newer()).toBe(true)
+    expect(newer()).toBe('moved')
     h.dispose()
   })
 
@@ -819,7 +819,7 @@ describe('useChatScroll a seek that waits for its row', () => {
     await flush()
 
     // Before the fetch of the newer seek settles.
-    expect(outcome()).toBe(false)
+    expect(outcome()).toBe('failed')
     h.dispose()
   })
 
@@ -829,7 +829,7 @@ describe('useChatScroll a seek that waits for its row', () => {
     h.loseTarget()
     await flush()
 
-    expect(outcome()).toBe(false)
+    expect(outcome()).toBe('failed')
     expect(h.div.getScrollTop()).toBe(4500)
     expect(h.hook.isFollowing()).toBe(true)
     h.dispose()
@@ -841,7 +841,7 @@ describe('useChatScroll a seek that waits for its row', () => {
     h.dispose()
     await flush()
 
-    expect(outcome()).toBe(false)
+    expect(outcome()).toBe('failed')
   })
 
   it('shows a place that was reached with no layout box when the pane is shown', async () => {
@@ -859,7 +859,7 @@ describe('useChatScroll a seek that waits for its row', () => {
     await h.resizeFlush()
     await flush()
     expect(h.div.getScrollTop()).toBe(1992)
-    expect(outcome()).toBe(true)
+    expect(outcome()).toBe('moved')
     h.dispose()
   })
 
@@ -878,7 +878,7 @@ describe('useChatScroll a seek that waits for its row', () => {
     await flush()
 
     expect(h.div.getScrollTop()).toBe(1992)
-    expect(outcome()).toBe(true)
+    expect(outcome()).toBe('moved')
     h.dispose()
   })
 
@@ -904,7 +904,7 @@ describe('useChatScroll a seek that waits for its row', () => {
     await flush()
     // The flush shows the place. A restore of the last anchor would put the view at 3000.
     expect(h.div.getScrollTop()).toBe(1992)
-    expect(outcome()).toBe(true)
+    expect(outcome()).toBe('moved')
     h.dispose()
   })
 
@@ -925,7 +925,7 @@ describe('useChatScroll a seek that waits for its row', () => {
       hook.attachListRef(div.el)
       await Promise.resolve()
 
-      expect(await hook.jumpToAnchor({ seq: 31n, offsetWithinRow: 120 })).toBe(true)
+      expect(await hook.jumpToAnchor({ seq: 31n, offsetWithinRow: 120 })).toBe('moved')
       // seq 31 top is 6200; plus 120 offset, minus 0 alignOffsetPx = 6320.
       expect(div.getScrollTop()).toBe(6320)
     }))
@@ -947,7 +947,7 @@ describe('useChatScroll a seek that waits for its row', () => {
       hook.attachListRef(div.el)
       await Promise.resolve()
 
-      expect(await hook.jumpToSeq(31n, 40)).toBe(true)
+      expect(await hook.jumpToSeq(31n, 40)).toBe('moved')
       // seq 31 top is 6200; minus 40 alignOffsetPx = 6160.
       expect(div.getScrollTop()).toBe(6160)
     }))
@@ -974,7 +974,7 @@ describe('useChatScroll a seek that waits for its row', () => {
       hook.attachListRef(div.el)
       await Promise.resolve()
 
-      expect(await hook.jumpToAnchor({ seq: 31n, offsetWithinRow: 120 })).toBe(true)
+      expect(await hook.jumpToAnchor({ seq: 31n, offsetWithinRow: 120 })).toBe('moved')
       expect(onJumpToSeq).toHaveBeenCalledWith(31n, expect.any(AbortSignal))
       expect(div.getScrollTop()).toBe(6320)
     }))
@@ -1002,7 +1002,7 @@ describe('useChatScroll a seek that waits for its row', () => {
       hook.attachListRef(div.el)
       await Promise.resolve()
 
-      expect(await hook.jumpToAnchor({ seq: 31n, offsetWithinRow: 120 })).toBe(false)
+      expect(await hook.jumpToAnchor({ seq: 31n, offsetWithinRow: 120 })).toBe('failed')
       expect(onSaveViewportScroll).toHaveBeenLastCalledWith({
         anchor: { id: 'm31', offsetWithinRow: 120, seq: 31n },
         atBottom: false,
@@ -1010,10 +1010,10 @@ describe('useChatScroll a seek that waits for its row', () => {
       })
 
       setMessages(messagesAtSeqs([1, 2, 3]))
-      expect(await hook.jumpToSeq(31n, 40)).toBe(false)
+      expect(await hook.jumpToSeq(31n, 40)).toBe('failed')
       const savedCustom = onSaveViewportScroll.mock.calls.at(-1)?.[0]
       setMessages(messagesAtSeqs([1, 2, 3]))
-      expect(await hook.jumpToSeq(31n)).toBe(false)
+      expect(await hook.jumpToSeq(31n)).toBe('failed')
       const savedDefault = onSaveViewportScroll.mock.calls.at(-1)?.[0]
       expect(savedCustom).toEqual(savedDefault)
       expect(savedCustom).toEqual({

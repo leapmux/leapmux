@@ -12,15 +12,16 @@ import {
   OUTLINE_CLOSE,
   OUTLINE_ENTRY,
   OUTLINE_EPISODE,
+  OUTLINE_EPISODE_TOGGLE,
   OUTLINE_FILTER_INPUT,
 } from './helpers/chatOutline'
 import { seedOverflowingConversation } from './helpers/chatScrollRail'
 import { COARSE_POINTER_METRICS } from './helpers/touch'
-import { chatScrollContainer, PLATFORM_MOD, userBubbles, visibleOnly } from './helpers/ui'
+import { chatDistanceFromBottom, chatScrollContainer, PLATFORM_MOD, userBubbles, visibleOnly } from './helpers/ui'
 
 /**
- * Episode header, outline panel/sheet, filter pills, text search, Back chip, keyboard step
- * commands, and coarse-pointer step buttons.
+ * Episode header, outline panel/sheet, filter pills, text search, episode header Back and
+ * prompt-step pill (desktop and touch), and keyboard step commands.
  */
 
 const PROMPTS = ['Alpha', 'Bravo', 'Charlie'] as const
@@ -64,8 +65,7 @@ test.describe('chat outline and episode header', () => {
     await expect(back).toBeEnabled()
     await back.click()
 
-    const scroller = chatScrollContainer(page)
-    await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(4)
+    await expect.poll(() => chatDistanceFromBottom(page)).toBeLessThanOrEqual(4)
     await expect(back).toBeDisabled()
   })
 
@@ -172,8 +172,8 @@ test.describe('chat outline and episode header', () => {
     const outline = visibleOnly(page.locator(OUTLINE))
     await expect(outline).toHaveAttribute('data-layout', 'panel')
 
-    // Choice 1A alignment: the episode header navigation pill and docked Outline panel share
-    // the same right edge (24px = 16px rail + 8px gap).
+    // The episode header navigation pill and docked Outline panel share the same
+    // rail-clearing right edge (`CHAT_NAV_INSET`: 16px rail + 8px gap = 24px on desktop).
     const [pillBox, outlineBox] = await Promise.all([
       visibleOnly(page.locator(EPISODE_HEADER_STEP_BUTTONS)).boundingBox(),
       outline.boundingBox(),
@@ -185,7 +185,7 @@ test.describe('chat outline and episode header', () => {
     // Long prompt labels must truncate inside the episode button rather than overflowing
     // over the sibling expand toggle (Chrome <button> defaults align-items to center).
     const firstEpisode = outline.locator(OUTLINE_EPISODE).first()
-    const firstToggle = outline.locator('[data-testid="chat-outline-episode-toggle"]').first()
+    const firstToggle = outline.locator(OUTLINE_EPISODE_TOGGLE).first()
     const [episodeBox, toggleBox, overflows] = await Promise.all([
       firstEpisode.boundingBox(),
       firstToggle.boundingBox(),
@@ -195,6 +195,23 @@ test.describe('chat outline and episode header', () => {
     expect(toggleBox).not.toBeNull()
     expect(episodeBox!.x).toBeGreaterThanOrEqual(toggleBox!.x + toggleBox!.width)
     expect(overflows).toBe(false)
+
+    // Between 560px and 639px the Outline still renders as a docked panel, so the
+    // header navigation pill must keep its rail-clearing inset and stay aligned.
+    // Crossing the 768px shell breakpoint mounts the single-column mobile shell,
+    // so reopen the Outline before checking panel alignment at 600px.
+    await page.setViewportSize({ width: 600, height: 600 })
+    await openOutline(page)
+    await expect(outline).toHaveAttribute('data-layout', 'panel')
+    await expect.poll(async () => {
+      const [narrowPill, narrowOutline] = await Promise.all([
+        visibleOnly(page.locator(EPISODE_HEADER_STEP_BUTTONS)).boundingBox(),
+        outline.boundingBox(),
+      ])
+      if (!narrowPill || !narrowOutline)
+        return Number.POSITIVE_INFINITY
+      return Math.abs((narrowPill.x + narrowPill.width) - (narrowOutline.x + narrowOutline.width))
+    }).toBeLessThanOrEqual(1)
   })
 
   test('shows a sheet on a phone', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -231,18 +248,17 @@ test.describe('chat outline and episode header', () => {
       await expect(prevBtn).toBeEnabled()
       await expect(backBtn).toBeEnabled()
 
-      // Coarse pointers use 30px touch targets inside the taller episode header.
+      // Coarse pointers use 36px touch targets inside the taller 44px episode header.
       const prevBox = await prevBtn.boundingBox()
       expect(prevBox).not.toBeNull()
-      expect(prevBox!.width).toBeGreaterThanOrEqual(29)
-      expect(prevBox!.height).toBeGreaterThanOrEqual(28)
+      expect(prevBox!.width).toBeGreaterThanOrEqual(35)
+      expect(prevBox!.height).toBeGreaterThanOrEqual(34)
 
       await prevBtn.click()
       await expect(visibleOnly(page.locator(EPISODE_HEADER))).toContainText('Alpha')
 
       await backBtn.click()
-      const scroller = chatScrollContainer(page)
-      await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(4)
+      await expect.poll(() => chatDistanceFromBottom(page)).toBeLessThanOrEqual(4)
       await expect(backBtn).toBeDisabled()
     })
   })

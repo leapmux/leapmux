@@ -150,18 +150,17 @@ export function layoutRail(
     }
     else {
       const topPx = pitchCell(y, RAIL_DENSITY_PITCH_PX, railHeightPx)
-      const isCountedFailedRow = entry.role === 'failed-row' && entry.countsAsError
       const prev = rawDensity[rawDensity.length - 1]
       if (prev !== undefined && prev.topPx === topPx) {
         prev.count++
-        if (isCountedFailedRow)
+        if (entry.countsAsError)
           prev.hasError = true
       }
       else {
         rawDensity.push({
           topPx,
           count: 1,
-          hasError: isCountedFailedRow,
+          hasError: entry.countsAsError,
         })
       }
     }

@@ -195,6 +195,8 @@ export function createChatTimeline(deps: CreateChatTimelineDeps): ChatTimelineCo
   const navigator = createChatNavigator({
     entries,
     seqAtViewportTop,
+    atBottom: deps.scroll.atBottom,
+    scrollTop: () => railMetrics().contentTop,
     scrollState: () => deps.scroll.getScrollState(),
     jumpToSeq: (seq, alignOffsetPx, landing) => landing !== undefined
       ? deps.scroll.jumpToSeq(seq, alignOffsetPx, landing)

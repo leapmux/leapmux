@@ -15,7 +15,7 @@ import {
   THUMB,
 } from './helpers/chatScrollRail'
 import { COARSE_POINTER_METRICS, touchDown, touchSwipe } from './helpers/touch'
-import { chatScrollContainer, chatScrollTop, visibleOnly } from './helpers/ui'
+import { chatDistanceFromBottom, chatScrollContainer, chatScrollTop, visibleOnly } from './helpers/ui'
 
 /**
  * Coarse-pointer touch scrubbing on the scroll rail: track scrub moves only caret + lens
@@ -130,7 +130,7 @@ test.describe('chat scroll rail scrubbing', () => {
     const back = visibleOnly(page.locator(EPISODE_HEADER_BACK))
     await expect(back).toBeEnabled()
     await back.click()
-    await expect.poll(() => scroller.evaluate(el => el.scrollHeight - el.scrollTop - el.clientHeight)).toBeLessThanOrEqual(4)
+    await expect.poll(() => chatDistanceFromBottom(page)).toBeLessThanOrEqual(4)
     await expect(back).toBeDisabled()
   })
 

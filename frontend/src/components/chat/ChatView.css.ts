@@ -54,13 +54,14 @@ const chatGutterVars = {
 /**
  * The scroll rail's column, published as a token on the chat root.
  *
- * The rail IS the gutter: it fills that strip exactly, so its track, thumb and
- * marks -- all centred in it -- run down the gutter's middle. Its box also stops
- * at the gutter, which matters because the rail overlays a row from outside that
- * row's stacking context and stays hit-testable while faded: every pointer event
- * inside the rail's box goes to the rail, and no z-index or pointer-events
- * arrangement inside the row changes that. A box that stops at the gutter cannot
- * receive an event meant for a row's floating action buttons.
+ * The rail fills the right-edge strip: its painted 16px track (`railTrack`) stays
+ * right-aligned inside the rail box with separate attention, density, and reader lanes,
+ * while any wider coarse-pointer hit floor extends leftward as a transparent touch
+ * apron. Its box also stops at the gutter on fine pointers, which matters because the
+ * rail overlays a row from outside that row's stacking context and stays hit-testable
+ * while faded: every pointer event inside the rail's box goes to the rail, and no
+ * z-index or pointer-events arrangement inside the row changes that. A box that stops
+ * at the gutter cannot receive an event meant for a row's floating action buttons.
  *
  * Two floors keep the column usable where the gutter alone is too thin to press:
  * the phone gutter shrinks to 4px to reclaim text width, and a coarse pointer
@@ -71,9 +72,8 @@ const chatGutterVars = {
  * two properties, so it is zero whenever the column is the bare gutter and it
  * tracks either floor automatically.
  */
-const RAIL_MIN_WIDTH = `${RAIL_TRACK_WIDTH_PX}px`
 const chatRailVars = {
-  [CHAT_RAIL_WIDTH_VAR]: `max(var(${CHAT_PAD_RIGHT_VAR}), ${RAIL_MIN_WIDTH})`,
+  [CHAT_RAIL_WIDTH_VAR]: `max(var(${CHAT_PAD_RIGHT_VAR}), ${RAIL_TRACK_WIDTH_PX}px)`,
 } as const
 
 export const container = style({
@@ -81,6 +81,9 @@ export const container = style({
   'flexDirection': 'column',
   'height': '100%',
   'overflow': 'hidden',
+  // Inline containment lets `EpisodeHeader` align its right inset with `ChatOutline`'s
+  // pane-width panel/sheet switch and collapse secondary metadata in narrow split tiles.
+  'containerType': 'inline-size',
   'vars': {
     ...chatGutterVars,
     ...chatRailVars,

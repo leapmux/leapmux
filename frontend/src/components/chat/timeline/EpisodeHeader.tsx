@@ -1,3 +1,4 @@
+import type { LucideIcon } from 'lucide-solid'
 import type { Episode } from './episodes'
 import type { ReturnPoint } from './readPosition'
 import ArrowDown from 'lucide-solid/icons/arrow-down'
@@ -21,6 +22,14 @@ import { formatLandmarkTime, formatNewSinceLabel } from './landmarkTime'
 
 const DEFAULT_OUTLINE_ID = 'chat-outline'
 
+export interface EpisodeHeaderNavigation {
+  canGoBack: () => boolean
+  onBack: () => void
+  canStepPreviousPrompt: () => boolean
+  canStepNextPrompt: () => boolean
+  onStepPrompt: (direction: -1 | 1) => void
+}
+
 export interface EpisodeHeaderProps {
   episode: Episode
   /** 1-based turn of the view inside the episode, or undefined with no turn end. */
@@ -36,13 +45,8 @@ export interface EpisodeHeaderProps {
   returnPoint: ReturnPoint | undefined
   onJumpToReturnPoint: () => void
   onDismissReturnPoint: () => void
-  /** Show the `[ ↩ | ↑ | ↓ ]` navigation pill on scrollable transcripts. */
-  showStepButtons?: boolean
-  canGoBack?: boolean
-  onBack?: () => void
-  canStepPreviousPrompt?: boolean
-  canStepNextPrompt?: boolean
-  onStepPrompt?: (direction: -1 | 1) => void
+  /** Navigation controls for the `[ ↩ | ↑ | ↓ ]` pill; omit or pass undefined to hide the pill. */
+  navigation?: EpisodeHeaderNavigation | undefined
   toggleRef?: (el: HTMLButtonElement) => void
 }
 
@@ -63,21 +67,51 @@ export function episodeTurnAt(episode: Episode, currentSeq: bigint): number | un
   return Math.min(completedBefore + 1, episode.turns)
 }
 
+interface NavPillButtonProps {
+  label: string
+  commandId: string
+  testId: string
+  icon: LucideIcon
+  disabled: boolean
+  active?: boolean
+  onClick: () => void
+}
+
+function NavPillButton(props: NavPillButtonProps) {
+  return (
+    <Tooltip
+      text={shortcutHint(props.label, props.commandId)}
+      ariaLabel
+    >
+      <button
+        type="button"
+        class={styles.stepButton}
+        classList={{ [styles.stepButtonBackActive]: !!props.active }}
+        data-testid={props.testId}
+        disabled={props.disabled}
+        onClick={() => props.onClick()}
+      >
+        <Icon icon={props.icon} size="xs" />
+      </button>
+    </Tooltip>
+  )
+}
+
 export function EpisodeHeader(props: EpisodeHeaderProps) {
   const statePresentation = () => EPISODE_STATE_PRESENTATION[props.episode.state]
 
   const displayLabel = () =>
     episodePromptLabel(props.episode.start !== undefined, props.promptLabel)
 
-  const metaText = () => {
-    const parts: string[] = []
-    if (props.turn !== undefined && props.episode.turns > 1)
-      parts.push(`turn ${props.turn} of ${props.episode.turns}`)
-    const time = formatLandmarkTime(props.atMs, props.nowMs)
-    if (time)
-      parts.push(time)
-    return parts.join(' · ')
-  }
+  const turnText = () => (
+    props.turn !== undefined && props.episode.turns > 1
+      ? `turn ${props.turn} of ${props.episode.turns}`
+      : ''
+  )
+
+  const timeText = () => formatLandmarkTime(props.atMs, props.nowMs)
+
+  const compactHideTime = () => Boolean(props.returnPoint && props.navigation !== undefined)
 
   const returnPointLabel = () => {
     const rp = props.returnPoint
@@ -101,15 +135,24 @@ export function EpisodeHeader(props: EpisodeHeaderProps) {
           <Icon icon={statePresentation().icon} size="xs" />
         </span>
         <ClippedText text={displayLabel()} class={styles.label} />
-        <Show when={metaText()}>
-          {m => (
-            <span
-              class={styles.meta}
-              classList={{ [styles.metaCompactHidden]: !!props.returnPoint }}
-            >
-              {m()}
-            </span>
-          )}
+        <Show when={turnText() || timeText()}>
+          <span class={styles.meta}>
+            <Show when={turnText()}>
+              {t => <span>{t()}</span>}
+            </Show>
+            <Show when={timeText()}>
+              {t => (
+                <span classList={{
+                  [styles.metaCompactHidden]: compactHideTime(),
+                }}
+                >
+                  {turnText()
+                    ? ` · ${t()}`
+                    : t()}
+                </span>
+              )}
+            </Show>
+          </span>
         </Show>
         <span class={styles.chevron}>
           <Icon icon={props.outlineOpen ? ChevronUp : ChevronDown} size="xs" />
@@ -139,52 +182,38 @@ export function EpisodeHeader(props: EpisodeHeaderProps) {
         </div>
       </Show>
 
-      <Show when={props.showStepButtons && props.onStepPrompt !== undefined}>
-        <div class={styles.stepGroup} data-testid="chat-episode-header-step-buttons">
-          <Tooltip
-            text={shortcutHint('Go Back in Chat', 'chat.navigateBack')}
-            ariaLabel="Go Back in Chat"
-          >
-            <button
-              type="button"
-              class={styles.stepButton}
-              classList={{ [styles.stepButtonBackActive]: !!props.canGoBack }}
-              data-testid="chat-episode-header-back"
-              disabled={!props.canGoBack}
-              onClick={() => props.onBack?.()}
-            >
-              <Icon icon={Undo2} size="xs" />
-            </button>
-          </Tooltip>
-          <Tooltip
-            text={shortcutHint('Previous prompt', 'chat.previousPrompt')}
-            ariaLabel="Previous prompt"
-          >
-            <button
-              type="button"
-              class={`${styles.stepButton} ${styles.stepButtonDivider}`}
-              data-testid="chat-episode-header-previous-prompt"
-              disabled={props.canStepPreviousPrompt === false}
-              onClick={() => props.onStepPrompt?.(-1)}
-            >
-              <Icon icon={ArrowUp} size="xs" />
-            </button>
-          </Tooltip>
-          <Tooltip
-            text={shortcutHint('Next prompt', 'chat.nextPrompt')}
-            ariaLabel="Next prompt"
-          >
-            <button
-              type="button"
-              class={`${styles.stepButton} ${styles.stepButtonDivider}`}
-              data-testid="chat-episode-header-next-prompt"
-              disabled={props.canStepNextPrompt === false}
-              onClick={() => props.onStepPrompt?.(1)}
-            >
-              <Icon icon={ArrowDown} size="xs" />
-            </button>
-          </Tooltip>
-        </div>
+      <Show when={props.navigation}>
+        {nav => (
+          <div class={styles.stepGroup} data-testid="chat-episode-header-step-buttons">
+            <NavPillButton
+              label="Go Back in Chat"
+              commandId="chat.navigateBack"
+              testId="chat-episode-header-back"
+              icon={Undo2}
+              disabled={!nav().canGoBack()}
+              active={nav().canGoBack()}
+              onClick={() => nav().onBack()}
+            />
+            <span class={styles.stepDivider} aria-hidden="true" />
+            <NavPillButton
+              label="Previous prompt"
+              commandId="chat.previousPrompt"
+              testId="chat-episode-header-previous-prompt"
+              icon={ArrowUp}
+              disabled={!nav().canStepPreviousPrompt()}
+              onClick={() => nav().onStepPrompt(-1)}
+            />
+            <span class={styles.stepDivider} aria-hidden="true" />
+            <NavPillButton
+              label="Next prompt"
+              commandId="chat.nextPrompt"
+              testId="chat-episode-header-next-prompt"
+              icon={ArrowDown}
+              disabled={!nav().canStepNextPrompt()}
+              onClick={() => nav().onStepPrompt(1)}
+            />
+          </div>
+        )}
       </Show>
     </div>
   )

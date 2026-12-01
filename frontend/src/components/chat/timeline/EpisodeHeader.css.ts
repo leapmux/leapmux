@@ -2,11 +2,16 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { controlReset } from '~/styles/shared.css'
 import { breakpoints } from '~/styles/tokens'
 import { CHAT_NAV_INSET, CHAT_PAD_LEFT_VAR } from '../chatChromeVars'
+import { OUTLINE_PANEL_MIN_WIDTH_PX } from './outlineModel'
 
 /** Fixed height (px) of the episode header bar above the transcript on fine pointers. */
 const EPISODE_HEADER_HEIGHT_PX = 32
-/** Taller header height (px) on coarse pointers to fit 30px touch navigation buttons. */
-const EPISODE_HEADER_COARSE_HEIGHT_PX = 38
+/** Taller header height (px) on coarse pointers to fit 36px touch navigation buttons. */
+const EPISODE_HEADER_COARSE_HEIGHT_PX = 44
+/** Interactive control height (px) inside the header on fine pointers. */
+const HEADER_CONTROL_PX = 24
+/** Interactive control height (px) inside the header on coarse pointers. */
+const HEADER_CONTROL_COARSE_PX = 36
 
 export const header = style({
   'display': 'flex',
@@ -24,15 +29,19 @@ export const header = style({
   'color': 'var(--muted-foreground)',
   'boxSizing': 'border-box',
   'userSelect': 'none',
-  '@media': {
-    [`(max-width: ${breakpoints.sm - 1}px)`]: {
+  'containerType': 'inline-size',
+  '@container': {
+    // Match `outlineIsSheet` (`< OUTLINE_PANEL_MIN_WIDTH_PX`): drop the rail-clearing
+    // inset to 12px when the Outline opens as a full-width bottom sheet instead of a docked panel.
+    [`(max-width: ${OUTLINE_PANEL_MIN_WIDTH_PX - 1}px)`]: {
       paddingRight: 'var(--space-3)',
     },
+  },
+  '@media': {
     '(pointer: coarse)': {
       height: `${EPISODE_HEADER_COARSE_HEIGHT_PX}px`,
       minHeight: `${EPISODE_HEADER_COARSE_HEIGHT_PX}px`,
       maxHeight: `${EPISODE_HEADER_COARSE_HEIGHT_PX}px`,
-      paddingRight: 'var(--space-3)',
     },
   },
 })
@@ -45,7 +54,7 @@ export const toggle = style([
     'gap': 'var(--space-2)',
     'flex': '1 1 auto',
     'minWidth': 0,
-    'height': '24px',
+    'height': `${HEADER_CONTROL_PX}px`,
     'marginLeft': 'calc(-1 * var(--space-2))',
     'paddingInline': 'var(--space-2)',
     'borderRadius': 'var(--radius-medium)',
@@ -59,7 +68,7 @@ export const toggle = style([
     'transition': 'color var(--transition-fast)',
     '@media': {
       '(pointer: coarse)': {
-        height: '30px',
+        height: `${HEADER_CONTROL_COARSE_PX}px`,
       },
     },
     'selectors': {
@@ -98,9 +107,9 @@ export const meta = style({
   color: 'var(--muted-foreground)',
 })
 
-/** Hide secondary metadata on narrow viewports when the New since pill is also shown. */
+/** Hide secondary timestamp metadata in narrow panes when both pills are shown. */
 export const metaCompactHidden = style({
-  '@media': {
+  '@container': {
     [`(max-width: ${breakpoints.sm - 1}px)`]: {
       display: 'none',
     },
@@ -124,22 +133,28 @@ globalStyle(`${toggle}:hover .${meta}`, {
   opacity: 0.85,
 })
 
-export const readPillGroup = style({
+const pillGroupBase = style({
   'flexShrink': 0,
   'display': 'inline-flex',
   'alignItems': 'stretch',
-  'height': '24px',
+  'height': `${HEADER_CONTROL_PX}px`,
   'borderRadius': 'var(--radius-medium)',
-  'border': '1px solid var(--primary-border)',
-  'backgroundColor': 'var(--primary-subtle)',
   'overflow': 'hidden',
   'boxSizing': 'border-box',
   '@media': {
     '(pointer: coarse)': {
-      height: '30px',
+      height: `${HEADER_CONTROL_COARSE_PX}px`,
     },
   },
 })
+
+export const readPillGroup = style([
+  pillGroupBase,
+  {
+    border: '1px solid var(--primary-border)',
+    backgroundColor: 'var(--primary-subtle)',
+  },
+])
 
 export const readPill = style([
   controlReset,
@@ -193,22 +208,13 @@ export const readDismiss = style([
   },
 ])
 
-export const stepGroup = style({
-  'flexShrink': 0,
-  'display': 'inline-flex',
-  'alignItems': 'stretch',
-  'height': '24px',
-  'borderRadius': 'var(--radius-medium)',
-  'border': '1px solid var(--border)',
-  'backgroundColor': 'var(--background)',
-  'overflow': 'hidden',
-  'boxSizing': 'border-box',
-  '@media': {
-    '(pointer: coarse)': {
-      height: '30px',
-    },
+export const stepGroup = style([
+  pillGroupBase,
+  {
+    border: '1px solid var(--border)',
+    backgroundColor: 'var(--background)',
   },
-})
+])
 
 export const stepButton = style([
   controlReset,
@@ -216,7 +222,7 @@ export const stepButton = style([
     'display': 'inline-flex',
     'alignItems': 'center',
     'justifyContent': 'center',
-    'width': '24px',
+    'width': `${HEADER_CONTROL_PX}px`,
     'height': '100%',
     'boxSizing': 'border-box',
     'color': 'var(--muted-foreground)',
@@ -225,7 +231,7 @@ export const stepButton = style([
     'transition': 'color var(--transition-fast), background-color var(--transition-fast)',
     '@media': {
       '(pointer: coarse)': {
-        width: '30px',
+        width: `${HEADER_CONTROL_COARSE_PX}px`,
       },
     },
     'selectors': {
@@ -245,8 +251,11 @@ export const stepButton = style([
   },
 ])
 
-export const stepButtonDivider = style({
-  borderLeft: '1px solid var(--border)',
+/** Full-opacity 1px separator between pill segments so disabled buttons never dim dividers. */
+export const stepDivider = style({
+  width: '1px',
+  flexShrink: 0,
+  backgroundColor: 'var(--border)',
 })
 
 export const stepButtonBackActive = style({

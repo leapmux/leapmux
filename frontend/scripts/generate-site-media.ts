@@ -33,7 +33,7 @@ import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../src/lib/b
 import { agentOpenOptions } from '../tests/e2e/agentSettings'
 import { closeTestChannels, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevatedAdminSessionViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI, openAgentViaAPI, waitForNewOnlineWorkerViaAPI } from '../tests/e2e/helpers/api'
 import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE_TOGGLE, READ_DIVIDER, READ_MARKER_PILL } from '../tests/e2e/helpers/chatOutline'
-import { LENS, LENS_CURRENT_ROW, RAIL, RAIL_MARK, RAIL_READ_LINE } from '../tests/e2e/helpers/chatScrollRail'
+import { LENS, LENS_CURRENT_ROW, RAIL_MARK, RAIL_READ_LINE } from '../tests/e2e/helpers/chatScrollRail'
 import { finishCleanup } from '../tests/e2e/helpers/cleanup'
 import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
 import { extendMockModelScenario } from '../tests/e2e/helpers/mockModelScenario'
@@ -54,7 +54,7 @@ import { captureAgentFleetClip, captureInputQueueClip, captureParallelWorktreesC
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
 import { fleetRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
 import { formatMediaTargetList, formatMediaUsage, parseMediaSelection } from './siteMediaSelection'
-import { centerCanvasClip, clampClip, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer } from './sitePageHelpers'
+import { centerCanvasClip, clampClip, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright-core') as typeof import('@playwright/test')
@@ -1217,26 +1217,13 @@ async function captureTranscriptNavigationViews(
 
     await seedTranscriptNavSteps(p, tile, TRANSCRIPT_NAV_TURNS)
 
-    const rail = visibleOnly(p.locator(RAIL))
-    await rail.waitFor({ state: 'visible', timeout: 15_000 })
-    await waitFor('reader marks and density cells on the scroll rail', async () => {
-      const readerCount = await visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).count()
-      const densityCount = await visibleOnly(p.locator('[data-testid="chat-scroll-rail-density"]')).count()
-      return readerCount >= TRANSCRIPT_NAV_PROMPT_COUNT - 2 && densityCount > 0
-    }, 15_000)
-
+    const rail = await waitForTranscriptNavRailReady(p, TRANSCRIPT_NAV_PROMPT_COUNT)
     const chatClip = await centerCanvasClip(p)
     const scroller = chatScrollContainer(p)
     const scrollerBox = await requireBox(scroller, 'transcript navigation scroller')
-    const lightRailNow = async () => {
-      await p.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
-      await p.mouse.wheel(0, -140)
-      await waitFor('scroll rail lit', async () => {
-        return (await rail.evaluate(el => getComputedStyle(el).opacity)) === '1'
-      }, 5_000)
-    }
+    const lightRailNow = () => lightScrollRail(p, rail, scrollerBox)
 
-    // 1. Scroll rail + clickable Hover Lens (light & dark).
+    // 1. Scroll rail + clickable landmark lens (light & dark).
     await lightRailNow()
     const firstReaderMark = visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).first()
     const markBox = await requireBox(firstReaderMark, 'first reader mark')
@@ -1247,10 +1234,10 @@ async function captureTranscriptNavigationViews(
       await snap(p, 'transcript-scroll-rail-lens', theme, chatClip, recorded)
     }
 
-    // 2. Click the highlighted row in the Hover Lens so the header Back button activates, then open Outline (light & dark).
+    // 2. Click the highlighted row in the landmark lens so the header Back button activates, then open Outline (light & dark).
     await visibleOnly(p.locator(LENS_CURRENT_ROW)).first().click()
     const headerBack = visibleOnly(p.locator(EPISODE_HEADER_BACK))
-    await waitFor('episode header Back button enabled', () => headerBack.isEnabled(), 10_000)
+    await waitFor('episode header Back button enabled', () => locatorIsEnabledQuick(headerBack), 10_000)
     await visibleOnly(p.locator(EPISODE_HEADER_TOGGLE)).click()
     const outline = visibleOnly(p.locator(OUTLINE))
     await outline.waitFor({ state: 'visible', timeout: 10_000 })
@@ -1267,7 +1254,7 @@ async function captureTranscriptNavigationViews(
     await outline.locator(OUTLINE_CLOSE).click()
     await outline.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
     await headerBack.click()
-    await waitFor('episode header Back button disabled after returning', async () => !(await headerBack.isEnabled()), 10_000)
+    await waitFor('episode header Back button disabled after returning', async () => !(await locatorIsEnabledQuick(headerBack)), 10_000)
     await p.mouse.move(scrollerBox.x + scrollerBox.width / 2, scrollerBox.y + scrollerBox.height / 2)
     await p.mouse.wheel(0, 600)
     await p.clock.fastForward(6_000)

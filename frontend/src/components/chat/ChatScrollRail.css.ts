@@ -15,7 +15,7 @@ import {
 // Fixed px here are scrollbar-like dimensions (mark/density/thumb heights and line widths),
 // not spacing-scale values.
 
-const RAIL_WIDTH = `var(${CHAT_RAIL_WIDTH_VAR})`
+const RAIL_WIDTH = `var(${CHAT_RAIL_WIDTH_VAR}, var(--space-4))`
 
 export const railShell = style({
   position: 'absolute',

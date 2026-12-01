@@ -157,7 +157,7 @@ Most setting changes apply live; when a change requires a different CLI launch f
 
 ## Navigating a long transcript
 
-Each agent tab indexes prompts, finished turns, errors, subagent reports, and compactions across the entire session history on the Worker. Use the **two-lane scroll rail** and its clickable **landmark lens** (with wheel-stepping and fine steps), the searchable **Outline** panel or mobile sheet (`⌥⌘O` / `Ctrl+Alt+O`), keyboard step commands with the floating **Back** chip, and **New since** read-position catch-up markers to move through long conversations without losing your place.
+Each agent tab indexes prompts, finished turns, errors, subagent reports, and compactions across the entire session history on the Worker. Use the **two-lane scroll rail** and its clickable **landmark lens** (with wheel-stepping and fine steps), the searchable **Outline** panel or mobile sheet (`⌥⌘O` / `Ctrl+Alt+O`), the episode header navigation pill (`↩` | `↑` | `↓`) and keyboard step commands, and **New since** read-position catch-up markers to move through long conversations without losing your place.
 
 See **[Transcript Navigation](/docs/using/transcript-navigation/)** for the full walkthrough, gesture guide, and keyboard bindings.
 

@@ -2,7 +2,7 @@ import type { Locator } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { LENS, RAIL, RAIL_FILLER_MESSAGE, RAIL_TRACK, seedOverflowingConversation, THUMB } from './helpers/chatScrollRail'
-import { COARSE_POINTER_METRICS } from './helpers/touch'
+import { COARSE_POINTER_METRICS, touchSwipe } from './helpers/touch'
 import { CHAT_SCROLL_CONTAINER, chatScrollContainer, chatScrollTop, readAttached, sendMessage, visibleOnly, waitForAgentIdle } from './helpers/ui'
 
 /**
@@ -424,13 +424,34 @@ test.describe('chat scroll rail auto-hide', () => {
 
       // The painted track stays right-aligned at 16px inside the 24px touch column,
       // leaving the extra 8px on the left as a transparent hit apron.
-      const track = page.locator(RAIL_TRACK)
+      const track = visibleOnly(page.locator(RAIL_TRACK))
       await expect(track).toHaveCSS('width', '16px')
       const railBox = await rail.boundingBox()
       const trackBox = await track.boundingBox()
       expect(railBox).not.toBeNull()
       expect(trackBox).not.toBeNull()
       expect(Math.abs((trackBox!.x + trackBox!.width) - (railBox!.x + railBox!.width))).toBeLessThanOrEqual(1)
+    })
+
+    test('wakes and fades the rail after a touch swipe on a coarse pointer', async ({ page, authenticatedWorkspace, modelScript }) => {
+      await seedOverflowingConversation(page, modelScript, 2)
+
+      const rail = page.locator(RAIL)
+      await expect(rail).toHaveCSS('opacity', '0')
+      await expect(rail).toHaveCSS('pointer-events', 'none')
+
+      const scroller = chatScrollContainer(page)
+      const box = await scroller.boundingBox()
+      expect(box).not.toBeNull()
+      const swipeX = box!.x + box!.width / 3
+      await touchSwipe(page, {
+        from: { x: swipeX, y: box!.y + box!.height * 0.7 },
+        to: { x: swipeX, y: box!.y + box!.height * 0.5 },
+      })
+
+      await expect(rail).toHaveCSS('opacity', '1')
+      await expect(rail).toHaveCSS('opacity', '0')
+      await expect(rail).toHaveCSS('pointer-events', 'none')
     })
   })
 })

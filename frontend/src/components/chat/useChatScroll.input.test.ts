@@ -778,7 +778,7 @@ describe('useChatScroll one pending history jump', () => {
     jump.resolve(true)
     await settleJump(jump.promise)
 
-    expect(await landing).toBe(true)
+    expect(await landing).toBe('moved')
     expect(h.div.getScrollTop()).toBe(2992)
     h.dispose()
   })

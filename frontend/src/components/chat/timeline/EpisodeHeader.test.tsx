@@ -1,3 +1,4 @@
+import type { EpisodeHeaderNavigation, EpisodeHeaderProps } from './EpisodeHeader'
 import type { Episode } from './episodes'
 import type { Landmark } from '~/stores/chatLandmarks'
 import { cleanup, fireEvent, render } from '@solidjs/testing-library'
@@ -68,6 +69,45 @@ describe('episodeTurnAt', () => {
 
 describe('EpisodeHeader', () => {
   const now = localMs(2026, 11, 26, 14, 2)
+
+  function sampleNavigation(overrides: Partial<EpisodeHeaderNavigation> = {}): EpisodeHeaderNavigation {
+    return {
+      canGoBack: () => false,
+      onBack: () => {},
+      canStepPreviousPrompt: () => true,
+      canStepNextPrompt: () => true,
+      onStepPrompt: () => {},
+      ...overrides,
+    }
+  }
+
+  function renderEpisodeHeader(overrides: Partial<EpisodeHeaderProps> = {}) {
+    return render(() => (
+      <EpisodeHeader
+        episode={sampleEpisode()}
+        turn={1}
+        atMs={now}
+        nowMs={now}
+        promptLabel="Test"
+        outlineOpen={false}
+        onToggleOutline={() => {}}
+        returnPoint={undefined}
+        onJumpToReturnPoint={() => {}}
+        onDismissReturnPoint={() => {}}
+        {...overrides}
+      />
+    ))
+  }
+
+  function expectShortcutTooltip(target: Element, label: string, commandId: string) {
+    fireEvent.mouseEnter(target)
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    const tooltip = document.querySelector('[role="tooltip"]')
+    expect(tooltip?.textContent).toBe(shortcutHint(label, commandId))
+    expect(tooltip?.textContent).toMatch(/\(.*\)$/)
+    fireEvent.mouseLeave(target)
+    vi.advanceTimersByTime(200)
+  }
 
   it('shows the first line of the prompt label, the turn, and the time', () => {
     const ep = sampleEpisode()
@@ -262,55 +302,57 @@ describe('EpisodeHeader', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1)
   })
 
-  it('renders [ ↩ | ↑ | ↓ ] when showStepButtons is true, reflects disabled/active states, and shows shortcut tooltips', () => {
+  it('hides only the timestamp on compact containers when both returnPoint and step buttons are shown', () => {
+    const withBoth = renderEpisodeHeader({
+      turn: 2,
+      returnPoint: {
+        seq: 10n,
+        atMs: localMs(2026, 11, 26, 13, 2),
+      },
+      navigation: sampleNavigation(),
+    })
+    const toggle = withBoth.getByTestId('chat-episode-header-toggle')
+    const compactHidden = toggle.querySelectorAll(`.${styles.metaCompactHidden}`)
+    expect(compactHidden.length).toBeGreaterThan(0)
+    // Turn progress must remain outside metaCompactHidden while timestamp carries it.
+    expect(Array.from(compactHidden).map(el => el.textContent).join('')).not.toContain('turn 2 of 3')
+    expect(toggle.textContent).toContain('turn 2 of 3')
+    withBoth.unmount()
+
+    const withoutStepButtons = renderEpisodeHeader({
+      turn: 2,
+      returnPoint: {
+        seq: 10n,
+        atMs: localMs(2026, 11, 26, 13, 2),
+      },
+    })
+    expect(withoutStepButtons.getByTestId('chat-episode-header-toggle').querySelector(`.${styles.metaCompactHidden}`)).toBeNull()
+  })
+
+  it('renders [ ↩ | ↑ | ↓ ] when navigation is provided, reflects disabled/active states, and shows shortcut tooltips', () => {
     vi.useFakeTimers()
-    activateBindings(WORKSPACE_KEYBINDINGS, 'workspace')
     try {
-      const ep = sampleEpisode()
+      activateBindings(WORKSPACE_KEYBINDINGS, 'workspace')
       const onStepPrompt = vi.fn()
       const onBack = vi.fn()
 
-      const hidden = render(() => (
-        <EpisodeHeader
-          episode={ep}
-          turn={1}
-          atMs={now}
-          nowMs={now}
-          promptLabel="Test"
-          outlineOpen={false}
-          onToggleOutline={() => {}}
-          returnPoint={undefined}
-          onJumpToReturnPoint={() => {}}
-          onDismissReturnPoint={() => {}}
-          showStepButtons={false}
-          onBack={onBack}
-          onStepPrompt={onStepPrompt}
-        />
-      ))
+      const hidden = renderEpisodeHeader({
+        navigation: undefined,
+      })
       expect(hidden.queryByTestId('chat-episode-header-step-buttons')).toBeNull()
       hidden.unmount()
 
-      const shown = render(() => (
-        <EpisodeHeader
-          episode={ep}
-          turn={1}
-          atMs={now}
-          nowMs={now}
-          promptLabel="Test"
-          outlineOpen={false}
-          onToggleOutline={() => {}}
-          returnPoint={undefined}
-          onJumpToReturnPoint={() => {}}
-          onDismissReturnPoint={() => {}}
-          showStepButtons={true}
-          canGoBack={true}
-          onBack={onBack}
-          canStepPreviousPrompt={true}
-          canStepNextPrompt={false}
-          onStepPrompt={onStepPrompt}
-        />
-      ))
+      const shown = renderEpisodeHeader({
+        navigation: sampleNavigation({
+          canGoBack: () => true,
+          onBack,
+          canStepPreviousPrompt: () => true,
+          canStepNextPrompt: () => false,
+          onStepPrompt,
+        }),
+      })
 
+      const stepGroup = shown.getByTestId('chat-episode-header-step-buttons')
       const backBtn = shown.getByTestId('chat-episode-header-back') as HTMLButtonElement
       const prevBtn = shown.getByTestId('chat-episode-header-previous-prompt') as HTMLButtonElement
       const nextBtn = shown.getByTestId('chat-episode-header-next-prompt') as HTMLButtonElement
@@ -318,9 +360,11 @@ describe('EpisodeHeader', () => {
       expect(backBtn.classList.contains(styles.stepButtonBackActive)).toBe(true)
       expect(prevBtn.disabled).toBe(false)
       expect(nextBtn.disabled).toBe(true)
-      expect(backBtn.getAttribute('aria-label')).toBe('Go Back in Chat')
-      expect(prevBtn.getAttribute('aria-label')).toBe('Previous prompt')
-      expect(nextBtn.getAttribute('aria-label')).toBe('Next prompt')
+      // Disabled buttons must not inject offscreen duplicate tooltip text inside the pill group.
+      expect(stepGroup.textContent).toBe('')
+      expect(backBtn.getAttribute('aria-label')).toBe(shortcutHint('Go Back in Chat', 'chat.navigateBack'))
+      expect(prevBtn.getAttribute('aria-label')).toBe(shortcutHint('Previous prompt', 'chat.previousPrompt'))
+      expect(nextBtn.getAttribute('aria-label')).toBe(shortcutHint('Next prompt', 'chat.nextPrompt'))
 
       fireEvent.click(backBtn)
       expect(onBack).toHaveBeenCalledTimes(1)
@@ -332,54 +376,34 @@ describe('EpisodeHeader', () => {
       fireEvent.click(nextBtn)
       expect(onStepPrompt).toHaveBeenCalledTimes(1)
 
-      fireEvent.mouseEnter(backBtn)
-      vi.advanceTimersByTime(SHOW_DELAY_MS)
-      const backTooltip = document.querySelector('[role="tooltip"]')
-      expect(backTooltip?.textContent).toBe(shortcutHint('Go Back in Chat', 'chat.navigateBack'))
-      expect(backTooltip?.textContent).toMatch(/\(.*\)$/)
-      fireEvent.mouseLeave(backBtn)
-      vi.advanceTimersByTime(200)
-
-      fireEvent.mouseEnter(prevBtn)
-      vi.advanceTimersByTime(SHOW_DELAY_MS)
-      const prevTooltip = document.querySelector('[role="tooltip"]')
-      expect(prevTooltip?.textContent).toBe(shortcutHint('Previous prompt', 'chat.previousPrompt'))
-      expect(prevTooltip?.textContent).toMatch(/\(.*\)$/)
-      fireEvent.mouseLeave(prevBtn)
-      vi.advanceTimersByTime(200)
-
+      expectShortcutTooltip(backBtn, 'Go Back in Chat', 'chat.navigateBack')
+      expectShortcutTooltip(prevBtn, 'Previous prompt', 'chat.previousPrompt')
       // Disabled next button still opens its shortcut tooltip via the Tooltip hover wrapper.
-      const nextWrapper = nextBtn.parentElement!
-      fireEvent.mouseEnter(nextWrapper)
-      vi.advanceTimersByTime(SHOW_DELAY_MS)
-      const nextTooltip = document.querySelector('[role="tooltip"]')
-      expect(nextTooltip?.textContent).toBe(shortcutHint('Next prompt', 'chat.nextPrompt'))
-      expect(nextTooltip?.textContent).toMatch(/\(.*\)$/)
+      expectShortcutTooltip(nextBtn.parentElement!, 'Next prompt', 'chat.nextPrompt')
       shown.unmount()
 
-      const backDisabled = render(() => (
-        <EpisodeHeader
-          episode={ep}
-          turn={1}
-          atMs={now}
-          nowMs={now}
-          promptLabel="Test"
-          outlineOpen={false}
-          onToggleOutline={() => {}}
-          returnPoint={undefined}
-          onJumpToReturnPoint={() => {}}
-          onDismissReturnPoint={() => {}}
-          showStepButtons={true}
-          canGoBack={false}
-          onBack={onBack}
-          onStepPrompt={onStepPrompt}
-        />
-      ))
+      const backDisabled = renderEpisodeHeader({
+        navigation: sampleNavigation({
+          canGoBack: () => false,
+          canStepPreviousPrompt: () => false,
+          canStepNextPrompt: () => true,
+          onBack,
+          onStepPrompt,
+        }),
+      })
       const disabledBackBtn = backDisabled.getByTestId('chat-episode-header-back') as HTMLButtonElement
+      const enabledNextBtn = backDisabled.getByTestId('chat-episode-header-next-prompt') as HTMLButtonElement
       expect(disabledBackBtn.disabled).toBe(true)
       expect(disabledBackBtn.classList.contains(styles.stepButtonBackActive)).toBe(false)
+      expect(backDisabled.getByTestId('chat-episode-header-step-buttons').textContent).toBe('')
+
+      fireEvent.click(enabledNextBtn)
+      expect(onStepPrompt).toHaveBeenCalledTimes(2)
+      expect(onStepPrompt).toHaveBeenLastCalledWith(1)
+      backDisabled.unmount()
     }
     finally {
+      cleanup()
       unbindAll('workspace')
       vi.useRealTimers()
     }

@@ -7,6 +7,7 @@ import type { MockModelRule } from '../tests/e2e/helpers/mockModelScript'
 import type { FixtureRepos } from './siteFixtures'
 import { join } from 'node:path'
 import { AgentProvider } from '../src/generated/proto/leapmux/v1/agent_pb'
+import { assertNever } from '../src/lib/assertNever'
 import { escapeRegExp } from '../src/lib/regexp'
 import { CLAUDE_SUMMARIZER_PATTERN } from '../tests/e2e/helpers/manualCompaction'
 import { readScenarioStatus } from '../tests/e2e/helpers/mockModelScenario'
@@ -431,7 +432,8 @@ export const TRANSCRIPT_NAV_TURNS: readonly TranscriptNavStep[] = [
   },
 ]
 
-export const TRANSCRIPT_NAV_PROMPT_COUNT = TRANSCRIPT_NAV_TURNS.filter(step => step.kind !== 'compact').length
+/** Every step (including `/compact` commands submitted through the composer) creates one reader landmark. */
+export const TRANSCRIPT_NAV_PROMPT_COUNT = TRANSCRIPT_NAV_TURNS.length
 
 /** Extra turn appended for the "New since" read-position screenshot after a simulated 11-minute absence. */
 export const TRANSCRIPT_NAV_NEW_TURN = {
@@ -461,42 +463,42 @@ export function transcriptNavRules(repos: FixtureRepos): MockModelRule[] {
 
   const failedToolResultRules: MockModelRule[] = []
   const turnRules: MockModelRule[] = []
+  const pushTurnRule = (name: string, prompt: string, respond: MockModelRule['respond']) => {
+    turnRules.unshift({
+      name,
+      when: {
+        user: escapeRegExp(prompt),
+      },
+      respond,
+    })
+  }
 
   // Order turn rules newest-first (unshift) so that after a failed or interrupted turn (when
   // Claude Code combines the unanswered prompt with the next user prompt in one user turn),
   // the newer turn's prompt always matches first.
   for (const [index, step] of TRANSCRIPT_NAV_TURNS.entries()) {
     const num = index + 1
-    if (step.kind === 'compact')
-      continue
-    if (step.kind === 'normal') {
-      turnRules.unshift({
-        name: `transcript-nav-turn-${num}`,
-        when: {
-          user: escapeRegExp(step.prompt),
-        },
-        respond: { text: step.answer },
-      })
-    }
-    else if (step.kind === 'failed-tool') {
-      // Order failed-tool follow-up rules newest-first (unshift) and require `File does not exist`
-      // on the latest user turn so each rule matches only its own tool_result and never hijacks
-      // a later prompt or a later failed Read turn.
-      failedToolResultRules.unshift({
-        name: `transcript-nav-turn-${num}-result`,
-        when: {
-          userHistory: escapeRegExp(step.prompt),
-          user: 'File does not exist',
-          body: step.toolCallId,
-        },
-        respond: { text: step.answer },
-      })
-      turnRules.unshift({
-        name: `transcript-nav-turn-${num}-call`,
-        when: {
-          user: escapeRegExp(step.prompt),
-        },
-        respond: {
+    switch (step.kind) {
+      case 'compact':
+        break
+      case 'normal':
+        pushTurnRule(`transcript-nav-turn-${num}`, step.prompt, { text: step.answer })
+        break
+      case 'failed-tool':
+        // Match both the tool_use_id and the Read error text strictly on the final user
+        // message so each follow-up rule matches only its own tool_result without relying
+        // on whole-body matching or declaration order.
+        failedToolResultRules.push({
+          name: `transcript-nav-turn-${num}-result`,
+          when: {
+            lastMessage: {
+              role: 'user',
+              text: [step.toolCallId, 'File does not exist'],
+            },
+          },
+          respond: { text: step.answer },
+        })
+        pushTurnRule(`transcript-nav-turn-${num}-call`, step.prompt, {
           text: step.preToolText,
           toolCalls: [
             readToolCall(
@@ -505,35 +507,25 @@ export function transcriptNavRules(repos: FixtureRepos): MockModelRule[] {
               join(repos.wtRetryJitter, step.missingRelPath),
             ),
           ],
-        },
-      })
-    }
-    else if (step.kind === 'error') {
-      turnRules.unshift({
-        name: `transcript-nav-turn-${num}-error`,
-        when: {
-          user: escapeRegExp(step.prompt),
-        },
-        respond: {
+        })
+        break
+      case 'error':
+        pushTurnRule(`transcript-nav-turn-${num}-error`, step.prompt, {
           error: {
             status: 400,
             code: 'invalid_request_error',
             message: step.errorMessage,
           },
-        },
-      })
-    }
-    else if (step.kind === 'interrupt') {
-      turnRules.unshift({
-        name: `transcript-nav-turn-${num}-interrupt`,
-        when: {
-          user: escapeRegExp(step.prompt),
-        },
-        respond: {
+        })
+        break
+      case 'interrupt':
+        pushTurnRule(`transcript-nav-turn-${num}-interrupt`, step.prompt, {
           text: step.heldText,
           delayMs: 30_000,
-        },
-      })
+        })
+        break
+      default:
+        assertNever(step)
     }
   }
 

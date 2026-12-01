@@ -2,6 +2,7 @@ import { globalStyle, keyframes, style } from '@vanilla-extract/css'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { floatingCardSurface } from '~/styles/popover.css'
 import { overlineProperties } from '~/styles/shared.css'
+import { CHAT_NAV_RAIL_GAP } from '../chatChromeVars'
 
 /** Custom property carrying the measured rail height to cap the lens inside the rail limits. */
 export const LENS_RAIL_HEIGHT_VAR = '--chat-rail-lens-height'
@@ -24,7 +25,7 @@ const lensEnter = keyframes({
 export const lensLane = style({
   position: 'absolute',
   right: '100%',
-  marginRight: 'var(--space-2)',
+  marginRight: CHAT_NAV_RAIL_GAP,
   width: 'max-content',
   display: 'flex',
   flexDirection: 'column',

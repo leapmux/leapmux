@@ -109,8 +109,8 @@ function makeFixture(overrides: Partial<{
       atBottom: () => overrides.atBottom ?? false,
       isFollowingTracked: () => false,
       getScrollState: () => undefined,
-      jumpToSeq: vi.fn(async () => true),
-      jumpToAnchor: vi.fn(async () => true),
+      jumpToSeq: vi.fn(async () => 'moved' as const),
+      jumpToAnchor: vi.fn(async () => 'moved' as const),
       scrollToBottom: vi.fn(async () => {}),
     },
   }
