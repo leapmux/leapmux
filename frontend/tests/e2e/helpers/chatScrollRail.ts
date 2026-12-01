@@ -10,6 +10,7 @@ import { chatScrollContainer, visibleOnly, waitForAgentStarted } from './ui'
  */
 
 export const RAIL = '[data-testid="chat-scroll-rail"]'
+export const RAIL_TRACK = '[data-testid="chat-scroll-rail-track"]'
 export const THUMB = '[data-testid="chat-scroll-rail-thumb"]'
 export const RAIL_MARK = '[data-testid="chat-scroll-rail-mark"]'
 export const RAIL_CARET = '[data-testid="chat-scroll-rail-caret"]'

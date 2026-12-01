@@ -4,9 +4,8 @@ import { clamp } from '~/lib/clamp'
 import { centerAxisY, safeSeqDeltaNumber, seqSpan } from '../chatScrollRailGeometry'
 import { LANDMARK_LANES, LANDMARK_PRIORITY } from './landmark'
 import { sameLocalDay } from './landmarkTime'
+import { RAIL_DENSITY_PITCH_PX, RAIL_MARK_PITCH_PX } from './railDimensions'
 
-export const RAIL_MARK_PITCH_PX = 7
-export const RAIL_DENSITY_PITCH_PX = 4
 export const RAIL_DAY_TICK_MIN_GAP_PX = 16
 
 export interface RailMark {
@@ -151,17 +150,18 @@ export function layoutRail(
     }
     else {
       const topPx = pitchCell(y, RAIL_DENSITY_PITCH_PX, railHeightPx)
+      const isCountedFailedRow = entry.role === 'failed-row' && entry.countsAsError
       const prev = rawDensity[rawDensity.length - 1]
       if (prev !== undefined && prev.topPx === topPx) {
         prev.count++
-        if (entry.role === 'failed-row')
+        if (isCountedFailedRow)
           prev.hasError = true
       }
       else {
         rawDensity.push({
           topPx,
           count: 1,
-          hasError: entry.role === 'failed-row',
+          hasError: isCountedFailedRow,
         })
       }
     }

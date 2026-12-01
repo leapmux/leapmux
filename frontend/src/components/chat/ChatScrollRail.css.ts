@@ -1,6 +1,16 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { scrollbarThumb, scrollbarThumbHover } from '~/styles/tokens'
 import { CHAT_RAIL_WIDTH_VAR } from './chatChromeVars'
+import {
+  RAIL_ATTENTION_LEFT_PX,
+  RAIL_DENSITY_HEIGHT_PX,
+  RAIL_DENSITY_LEFT_PX,
+  RAIL_DENSITY_WIDTH_PX,
+  RAIL_MARK_SIZE_PX,
+  RAIL_READER_LEFT_PX,
+  RAIL_TRACK_INSET_PX,
+  RAIL_TRACK_WIDTH_PX,
+} from './timeline/railDimensions'
 
 // Fixed px here are scrollbar-like dimensions (mark/density/thumb heights and line widths),
 // not spacing-scale values.
@@ -25,7 +35,6 @@ export const railShellActive = style({
 export const rail = style({
   'position': 'absolute',
   'inset': 0,
-  'backgroundColor': 'color-mix(in srgb, var(--foreground) 5%, transparent)',
   'cursor': 'pointer',
   'userSelect': 'none',
   'touchAction': 'none',
@@ -35,6 +44,20 @@ export const rail = style({
       transition: 'opacity var(--transition)',
     },
   },
+})
+
+/**
+ * Right-aligned painted track inside the interactive rail box. On fine pointers with
+ * the default 16 px gutter this fills `rail` exactly; on coarse pointers the extra
+ * width on the left stays a transparent touch hit apron so marks stay square and the
+ * thumb does not widen over message content.
+ */
+export const railTrack = style({
+  position: 'absolute',
+  top: 0,
+  bottom: 0,
+  right: 0,
+  width: `${RAIL_TRACK_WIDTH_PX}px`,
 })
 
 export const railIdle = style({
@@ -52,29 +75,29 @@ globalStyle(`${railIdle} *`, {
 
 export const densityCell = style({
   position: 'absolute',
-  left: '37.5%',
-  width: '25%',
-  height: '4px',
+  left: `${RAIL_DENSITY_LEFT_PX}px`,
+  width: `${RAIL_DENSITY_WIDTH_PX}px`,
+  height: `${RAIL_DENSITY_HEIGHT_PX}px`,
   backgroundColor: 'var(--muted-foreground)',
   zIndex: 0,
   pointerEvents: 'none',
 })
 
 export const densityLevel1 = style({
-  opacity: 0.16,
+  opacity: 0.14,
 })
 
 export const densityLevel2 = style({
-  opacity: 0.34,
+  opacity: 0.22,
 })
 
 export const densityLevel3 = style({
-  opacity: 0.56,
+  opacity: 0.30,
 })
 
 export const densityError = style({
-  backgroundColor: 'var(--danger)',
-  opacity: 0.72,
+  backgroundColor: 'var(--danger-text)',
+  opacity: 0.85,
 })
 
 /**
@@ -103,24 +126,24 @@ export const thumbDragging = style({
 
 export const mark = style({
   position: 'absolute',
-  width: '6px',
-  height: '6px',
+  width: `${RAIL_MARK_SIZE_PX}px`,
+  height: `${RAIL_MARK_SIZE_PX}px`,
   borderRadius: '1px',
   zIndex: 2,
 })
 
 export const markReader = style({
-  left: '50%',
+  left: `${RAIL_READER_LEFT_PX}px`,
 })
 
 export const markAttention = style({
-  right: '50%',
+  left: `${RAIL_ATTENTION_LEFT_PX}px`,
 })
 
 export const dayTick = style({
   position: 'absolute',
-  left: '2px',
-  right: '2px',
+  left: `${RAIL_TRACK_INSET_PX}px`,
+  right: `${RAIL_TRACK_INSET_PX}px`,
   height: '1px',
   backgroundColor: 'var(--border)',
   zIndex: 2,
@@ -129,8 +152,8 @@ export const dayTick = style({
 
 export const readLine = style({
   position: 'absolute',
-  left: '2px',
-  right: '2px',
+  left: `${RAIL_TRACK_INSET_PX}px`,
+  right: `${RAIL_TRACK_INSET_PX}px`,
   height: '2px',
   borderRadius: 'var(--radius-full)',
   backgroundColor: 'var(--primary)',

@@ -107,6 +107,11 @@ export function createChatNavigator(deps: ChatNavigatorDeps): ChatNavigator {
         lastLanding = { seq, state: afterState }
       }
       else if (sameScrollSpot(beforeState, afterState)) {
+        // A live thumb-drag preview can already place the viewport on the exact target
+        // scrollTop before release, so `jumpToSeq` reports `moved = false` even though the
+        // view moved away from the caller's pre-drag `options.origin`.
+        if (origin() === undefined && isRecordableOrigin(candidate) && !sameScrollSpot(candidate, afterState))
+          setOrigin(candidate)
         lastLanding = { seq, state: afterState }
       }
     }

@@ -5,6 +5,7 @@ import { chipBase } from '~/styles/shared.css'
 import { breakpoints, composerContainer, motion } from '~/styles/tokens'
 import { CHAT_PAD_LEFT_VAR, CHAT_PAD_RIGHT_VAR, CHAT_RAIL_WIDTH_VAR, COARSE_HIT_PX } from './chatChromeVars'
 import { contentColumnBleed } from './messageStyles.css'
+import { RAIL_TRACK_WIDTH_PX } from './timeline/railDimensions'
 
 export const editorResizeHandle = style({
   height: '4px',
@@ -54,7 +55,7 @@ const chatGutterVars = {
  * The scroll rail's column, published as a token on the chat root.
  *
  * The rail IS the gutter: it fills that strip exactly, so its track, thumb and
- * dots -- all centred in it -- run down the gutter's middle. Its box also stops
+ * marks -- all centred in it -- run down the gutter's middle. Its box also stops
  * at the gutter, which matters because the rail overlays a row from outside that
  * row's stacking context and stays hit-testable while faded: every pointer event
  * inside the rail's box goes to the rail, and no z-index or pointer-events
@@ -70,7 +71,7 @@ const chatGutterVars = {
  * two properties, so it is zero whenever the column is the bare gutter and it
  * tracks either floor automatically.
  */
-const RAIL_MIN_WIDTH = '16px'
+const RAIL_MIN_WIDTH = `${RAIL_TRACK_WIDTH_PX}px`
 const chatRailVars = {
   [CHAT_RAIL_WIDTH_VAR]: `max(var(${CHAT_PAD_RIGHT_VAR}), ${RAIL_MIN_WIDTH})`,
 } as const

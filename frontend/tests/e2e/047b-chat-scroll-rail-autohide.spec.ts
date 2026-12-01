@@ -2,7 +2,7 @@ import type { Locator } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
 import { STEP_BUTTONS } from './helpers/chatOutline'
-import { LENS, RAIL, RAIL_FILLER_MESSAGE, seedOverflowingConversation, THUMB } from './helpers/chatScrollRail'
+import { LENS, RAIL, RAIL_FILLER_MESSAGE, RAIL_TRACK, seedOverflowingConversation, THUMB } from './helpers/chatScrollRail'
 import { COARSE_POINTER_METRICS, touchSwipe } from './helpers/touch'
 import { CHAT_SCROLL_CONTAINER, chatScrollContainer, chatScrollTop, readAttached, sendMessage, visibleOnly, waitForAgentIdle } from './helpers/ui'
 
@@ -14,11 +14,11 @@ import { CHAT_SCROLL_CONTAINER, chatScrollContainer, chatScrollTop, readAttached
  * ChatScrollRail.test.tsx therefore pins only that the class flips; this pins that the class
  * and the gutters are scoped to the viewports they were meant for.
  *
- * The rail's geometry, dots, drag and seek are covered by 047; nothing here re-asserts them.
+ * The rail's geometry, marks, drag and seek are covered by 047; nothing here re-asserts them.
  */
 
 /*
- * One message per test, not 047's two: 047 needs two jump dots and nothing here does, and
+ * One message per test, not 047's two: 047 needs two jump marks and nothing here does, and
  * an agent turn is the most expensive thing in the suite.
  */
 
@@ -422,6 +422,16 @@ test.describe('chat scroll rail auto-hide', () => {
       // click and a thumb drag can land nowhere else, so the gutter alone would leave
       // them unhittable -- this is the one place the coarse floor is observable.
       await expect(rail).toHaveCSS('width', '24px')
+
+      // The painted track stays right-aligned at 16px inside the 24px touch column,
+      // leaving the extra 8px on the left as a transparent hit apron.
+      const track = page.locator(RAIL_TRACK)
+      await expect(track).toHaveCSS('width', '16px')
+      const railBox = await rail.boundingBox()
+      const trackBox = await track.boundingBox()
+      expect(railBox).not.toBeNull()
+      expect(trackBox).not.toBeNull()
+      expect(Math.abs((trackBox!.x + trackBox!.width) - (railBox!.x + railBox!.width))).toBeLessThanOrEqual(1)
     })
 
     test('fades the step buttons with the rail on a coarse pointer', async ({ page, authenticatedWorkspace, modelScript }) => {

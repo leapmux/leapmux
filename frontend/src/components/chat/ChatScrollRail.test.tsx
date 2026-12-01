@@ -270,7 +270,7 @@ describe('ChatScrollRail', () => {
     })
   })
 
-  it('merges two landmarks within one 3 px pitch into one mark with data-count="2"', () => {
+  it('merges two landmarks within one 6 px pitch into one mark with data-count="2"', () => {
     withRailHeight(() => {
       const ctx = renderRail({
         range: { minSeq: 1n, maxSeq: 1000n },
@@ -286,18 +286,27 @@ describe('ChatScrollRail', () => {
     })
   })
 
-  it('draws density cells and marks a cell containing a failed row', () => {
+  it('draws density cells inside the painted track and marks only counted failed rows as errors', () => {
     withRailHeight(() => {
+      const suppressedFailedRow: TimelineEntry = {
+        ...makeEntry(40n, 'failed-row'),
+        countsAsError: false,
+      }
       const ctx = renderRail({
         entries: [
           makeEntry(20n, 'report'),
+          suppressedFailedRow,
           makeEntry(60n, 'failed-row'),
         ],
       })
+      const track = ctx.getByTestId('chat-scroll-rail-track')
       const cells = ctx.getAllByTestId('chat-scroll-rail-density')
-      expect(cells).toHaveLength(2)
+      expect(cells).toHaveLength(3)
+      for (const cell of cells)
+        expect(track.contains(cell)).toBe(true)
       expect(cells[0]!.dataset.error).toBeUndefined()
-      expect(cells[1]!.dataset.error).toBe('true')
+      expect(cells[1]!.dataset.error).toBeUndefined()
+      expect(cells[2]!.dataset.error).toBe('true')
     })
   })
 
@@ -328,7 +337,7 @@ describe('ChatScrollRail', () => {
         ],
       })
       const before = ctx.getAllByTestId('chat-scroll-rail-mark')
-      // Grow maxSeq by 1: 100 and 5000 stay in the exact same 3px buckets.
+      // Grow maxSeq by 1: 100 and 5000 stay in the exact same 6px buckets.
       ctx.setRange({ minSeq: 1n, maxSeq: 10001n })
       const after = ctx.getAllByTestId('chat-scroll-rail-mark')
       expect(after).toHaveLength(before.length)

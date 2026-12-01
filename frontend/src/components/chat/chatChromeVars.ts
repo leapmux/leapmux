@@ -30,8 +30,8 @@ export const CHAT_PAD_RIGHT_VAR = '--chat-pad-right'
 export const CHAT_RAIL_WIDTH_VAR = '--chat-rail-width'
 
 /**
- * Diameter (px) of a touch target, used wherever a finger must land on something
- * that a mouse hits comfortably at a smaller size: the rail's column on a coarse
- * pointer, and the hit circle around a rail dot.
+ * Width (px) of the rail's interactive touch target on a coarse pointer. The
+ * painted visual track stays right-aligned inside it, leaving the extra width
+ * on the left as a transparent hit apron.
  */
 export const COARSE_HIT_PX = 24

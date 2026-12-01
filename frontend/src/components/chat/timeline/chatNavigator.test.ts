@@ -253,4 +253,37 @@ describe('createChatNavigator', () => {
       dispose()
     })
   })
+
+  it('records an explicit origin when jumpToSeq returns false because preview scrolling already reached the target', async () => {
+    await createRoot(async (dispose) => {
+      const state = makeState(7n, 0, false)
+      const jumpToSeq = vi.fn().mockResolvedValue(false)
+      const jumpToAnchor = vi.fn().mockResolvedValue(true)
+      const scrollToBottom = vi.fn()
+
+      const nav = createChatNavigator({
+        entries: () => [],
+        seqAtViewportTop: () => 7,
+        scrollState: () => state,
+        jumpToSeq,
+        jumpToAnchor,
+        scrollToBottom,
+      })
+
+      // Explicit origin at the same spot does not record Back when jumpToSeq does not move.
+      await nav.jumpTo(7n, {
+        origin: makeState(7n, 0, false),
+      })
+      expect(nav.canGoBack()).toBe(false)
+
+      // Explicit origin at bottom (before a live thumb drag preview-scrolled to seq 7) records Back.
+      await nav.jumpTo(7n, {
+        origin: makeState(9n, 0, true),
+      })
+      expect(nav.canGoBack()).toBe(true)
+      nav.back()
+      expect(scrollToBottom).toHaveBeenCalledTimes(1)
+      dispose()
+    })
+  })
 })
