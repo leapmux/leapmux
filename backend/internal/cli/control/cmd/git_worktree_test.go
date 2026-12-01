@@ -3,6 +3,7 @@ package cmd
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"sync"
 	"testing"
@@ -59,6 +60,7 @@ type worktreeTestDispatcher struct {
 	removalErr      string
 	branchErr       string
 	inspectionState *leapmuxv1.BranchGitState
+	switchBranches  []*leapmuxv1.GitBranchEntry
 }
 
 func (d *worktreeTestDispatcher) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
@@ -149,17 +151,63 @@ func (d *worktreeTestDispatcher) DispatchWith(ctx context.Context, _ channel.Cal
 		}
 		state := d.inspectionState
 		if state == nil {
-			state = &leapmuxv1.BranchGitState{HasUncommittedChanges: true, UnpushedCommitCount: proto.Int32(1)}
+			state = &leapmuxv1.BranchGitState{HasUncommittedChanges: true, Comparison: fixtureCommitComparison(upstreamComparison, proto.Int32(1))}
 		}
 		writeProtoResponse(w, &leapmuxv1.InspectBranchDeletionResponse{
 			IsWorktree:   true,
 			WorktreePath: in.GetPath(),
 			BranchName:   "feat",
 			GitState:     state,
+			Branches:     d.switchBranches,
 		})
 	default:
 		_ = w.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
 	}
+}
+
+func TestGitBranchInspectKeepsSwitchCandidatesInTheInspectionRecord(t *testing.T) {
+	startSpawnIPC(t, &recordingHub{}, &worktreeTestDispatcher{
+		switchBranches: []*leapmuxv1.GitBranchEntry{{Name: "main"}, {Name: "other"}},
+	})
+	t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+	t.Setenv(controlenv.WorkingDirVariable, "/wt/feat")
+
+	ndjson := runControlText(t, "git", "branch", "inspect", "--format", "ndjson")
+	require.Zero(t, ndjson.Code, ndjson.Stderr)
+	var record struct {
+		BranchName     string      `json:"branch_name"`
+		SwitchBranches []gitBranch `json:"switch_branches"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(ndjson.Stdout), &record), ndjson.Stdout)
+	assert.Equal(t, "feat", record.BranchName)
+	assert.Equal(t, []gitBranch{{Name: "main"}, {Name: "other"}}, record.SwitchBranches)
+
+	tsv := runControlText(t, "git", "branch", "inspect", "--format", "tsv", "--fields", "branch_name,has_uncommitted_changes")
+	require.Zero(t, tsv.Code, tsv.Stderr)
+	assert.Equal(t, "branch_name\tfeat\nhas_uncommitted_changes\ttrue\n", tsv.Stdout)
+
+	fullTSV := runControlText(t, "git", "branch", "inspect", "--format", "tsv")
+	require.Zero(t, fullTSV.Code, fullTSV.Stderr)
+	assert.Contains(t, fullTSV.Stdout, "switch_branches\t")
+	assert.Contains(t, fullTSV.Stdout, "main")
+	assert.Contains(t, fullTSV.Stdout, "other")
+}
+
+const (
+	upstreamComparison      = leapmuxv1.GitCommitComparisonBasis_GIT_COMMIT_COMPARISON_BASIS_UPSTREAM
+	fetchedOriginComparison = leapmuxv1.GitCommitComparisonBasis_GIT_COMMIT_COMPARISON_BASIS_FETCHED_ORIGIN
+)
+
+func fixtureCommitComparison(basis leapmuxv1.GitCommitComparisonBasis, count *int32) *leapmuxv1.GitCommitComparison {
+	comparison := &leapmuxv1.GitCommitComparison{Basis: basis}
+	if count == nil {
+		comparison.Result = &leapmuxv1.GitCommitComparison_Unavailable{
+			Unavailable: leapmuxv1.GitCommitComparisonFailure_GIT_COMMIT_COMPARISON_FAILURE_HISTORY,
+		}
+	} else {
+		comparison.Result = &leapmuxv1.GitCommitComparison_AheadCount{AheadCount: *count}
+	}
+	return comparison
 }
 
 func TestGitInspectionPreservesCommitCountPresence(t *testing.T) {
@@ -173,15 +221,17 @@ func TestGitInspectionPreservesCommitCountPresence(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dispatcher := &worktreeTestDispatcher{inspectionState: &leapmuxv1.BranchGitState{
-				UnpushedCommitCount: tc.count,
+				Comparison: fixtureCommitComparison(upstreamComparison, tc.count),
 			}}
 			startSpawnIPC(t, &recordingHub{}, dispatcher)
 			t.Setenv(controlenv.WorkerIDVariable, "worker-A")
 			t.Setenv(controlenv.WorkingDirVariable, "/wt/feat")
 			for _, args := range [][]string{{"git", "branch", "inspect"}, {"worktree", "inspect", "/wt/feat"}} {
 				data := runControl(t, args...).Data(t)
+				assert.Equal(t, "upstream", data["comparison_basis"], args)
 				if tc.count == nil {
 					assert.NotContains(t, data, "unpushed_commits", args)
+					assert.Equal(t, "history", data["comparison_failure"], args)
 				} else {
 					assert.Equal(t, float64(*tc.count), data["unpushed_commits"], args)
 				}
@@ -195,12 +245,12 @@ func TestCloseGitFactsSeparateMissingUpstreamAndCommitCount(t *testing.T) {
 		count *int32
 		text  string
 	}{
-		{nil, "commit comparison unavailable"},
+		{nil, "commit comparison unavailable because Git could not count commits"},
 		{proto.Int32(0), "0 commits absent from fetched origin refs"},
 		{proto.Int32(1), "1 commit absent from fetched origin refs"},
 	} {
 		state := &leapmuxv1.BranchGitState{
-			UpstreamExists: true, RemoteBranchMissing: true, UnpushedCommitCount: tc.count,
+			UpstreamExists: true, RemoteBranchMissing: true, Comparison: fixtureCommitComparison(fetchedOriginComparison, tc.count),
 		}
 		msg := lastTabPromptMessage(&leapmuxv1.InspectLastTabCloseResponse{GitState: state})
 		assert.Contains(t, msg, "missing upstream ref")

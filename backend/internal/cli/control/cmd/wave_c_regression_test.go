@@ -242,7 +242,7 @@ func (w *dirtyWorktreeWorker) DispatchWith(_ context.Context, _ channel.Caller, 
 					WorktreePath: "/repo/wt-wip",
 					GitState: &leapmuxv1.BranchGitState{
 						HasUncommittedChanges: w.uncommitted,
-						UnpushedCommitCount:   proto.Int32(2),
+						Comparison:            fixtureCommitComparison(fetchedOriginComparison, proto.Int32(2)),
 					},
 				},
 			},

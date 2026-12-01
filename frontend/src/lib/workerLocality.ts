@@ -24,11 +24,8 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
  *
  * The caller supplies the latest capability from `useLocalSolo`.
  *
- * Do NOT add an `isTauriApp()` term. Its absence at `OpenInAppButton` is
- * deliberate and documented: under `task dev-desktop` the webview points at
- * http://localhost:4328, so a URL check misclassifies a solo run as non-solo.
- * `localSolo` comes from the Rust shell's own capability flag and is the whole
- * gate.
+ * The Rust shell supplies `localSolo`. Under `task dev-desktop` the webview
+ * points at http://localhost:4328, so its URL cannot determine the mode.
  */
 export function isLocalWorker(
   workers: readonly Worker[],

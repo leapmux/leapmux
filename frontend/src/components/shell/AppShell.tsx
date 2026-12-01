@@ -68,6 +68,7 @@ import { isMac } from '~/lib/shortcuts/platform'
 import { printConsoleBanner } from '~/lib/systemInfo'
 import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
 import { isWorkerKnownOnline, onlineWorkerIdSet, workerOnlineState } from '~/lib/workerLiveness'
+import { isLocalWorker } from '~/lib/workerLocality'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
@@ -817,6 +818,12 @@ export const AppShell: Component = () => {
       : ''
   })
   const activeWorkingDir = createMemo(() => getCurrentTabContext().workingDir)
+  const getLocalActiveWorkingDir = () => {
+    const { workingDir, workerId } = getCurrentTabContext()
+    return workingDir && isLocalWorker(workerSection.workers(), workerId, localSolo())
+      ? workingDir
+      : undefined
+  }
   const activeTabFilePath = createMemo(() => {
     const tab = activeTab()
     return tab?.type === TabType.FILE
@@ -1746,7 +1753,7 @@ export const AppShell: Component = () => {
     toggleFocusedChatOutline: tileRenderer.toggleFocusedChatOutline,
     backFocusedChat: tileRenderer.backFocusedChat,
     writeToFocusedTerminal,
-    getCurrentTabContext,
+    getLocalActiveWorkingDir,
     customKeybindings: preferences.customKeybindings,
     preferredExternalAppId: preferences.preferredExternalAppId,
     setPreferredExternalAppId: preferences.setPreferredExternalAppId,
@@ -1931,7 +1938,7 @@ export const AppShell: Component = () => {
         onToggleRightSidebar={() => toggleRightSidebarRef()?.()}
         leftSidebarVisible={leftSidebarVisible()}
         rightSidebarVisible={rightSidebarVisible()}
-        activeWorkingDir={() => getCurrentTabContext().workingDir || undefined}
+        localWorkingDir={getLocalActiveWorkingDir}
       />
       <div class={titlebarStyles.titlebarContent}>
         <DesktopLayout

@@ -197,7 +197,7 @@ func (w *siblingDirtyWorktreeWorker) DispatchWith(_ context.Context, _ channel.C
 				WorktreePath: w.dir,
 				GitState: &leapmuxv1.BranchGitState{
 					HasUncommittedChanges: true,
-					UnpushedCommitCount:   proto.Int32(1),
+					Comparison:            fixtureCommitComparison(fetchedOriginComparison, proto.Int32(1)),
 				},
 			})
 		}

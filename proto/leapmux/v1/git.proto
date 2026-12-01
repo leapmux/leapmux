@@ -150,6 +150,47 @@ message InspectLastTabCloseRequest {
   TabIdent tab = 1;
 }
 
+enum GitCommitComparisonBasis {
+  GIT_COMMIT_COMPARISON_BASIS_UNSPECIFIED = 0;
+  GIT_COMMIT_COMPARISON_BASIS_UPSTREAM = 1;
+  GIT_COMMIT_COMPARISON_BASIS_FETCHED_ORIGIN = 2;
+}
+
+enum GitCommitComparisonFailure {
+  GIT_COMMIT_COMPARISON_FAILURE_UNSPECIFIED = 0;
+  GIT_COMMIT_COMPARISON_FAILURE_NO_ORIGIN = 1;
+  GIT_COMMIT_COMPARISON_FAILURE_NO_FETCHED_ORIGIN_REFS = 2;
+  GIT_COMMIT_COMPARISON_FAILURE_CONFIGURATION = 3;
+  GIT_COMMIT_COMPARISON_FAILURE_UPSTREAM = 4;
+  GIT_COMMIT_COMPARISON_FAILURE_FETCHED_ORIGIN_REFS = 5;
+  GIT_COMMIT_COMPARISON_FAILURE_HISTORY = 6;
+}
+
+// Local reachability against the configured upstream or all fetched origin
+// branches. The count can be zero. Unavailable says why no count is known.
+message GitCommitComparison {
+  GitCommitComparisonBasis basis = 1;
+  oneof result {
+    int32 ahead_count = 2;
+    GitCommitComparisonFailure unavailable = 3;
+  }
+}
+
+enum GitPublicationState {
+  GIT_PUBLICATION_STATE_UNSPECIFIED = 0;
+  GIT_PUBLICATION_STATE_NOT_FETCHED = 1;
+  GIT_PUBLICATION_STATE_UP_TO_DATE = 2;
+  GIT_PUBLICATION_STATE_DIFFERENT = 3;
+  GIT_PUBLICATION_STATE_UNAVAILABLE = 4;
+}
+
+// The ref the Push action targets on origin and how its fetched tip compares
+// with the local branch. This inspection does not contact origin.
+message GitPublication {
+  string destination_ref = 1; // Empty when Git's destination cannot be determined locally.
+  GitPublicationState state = 2;
+}
+
 // BranchGitState bundles the diff/push fields that both
 // InspectLastTabCloseResponse and InspectBranchDeletionResponse return so
 // the dialog rendering code can read one consistent shape.
@@ -157,13 +198,13 @@ message BranchGitState {
   int32 diff_added = 1;
   int32 diff_deleted = 2;
   int32 diff_untracked = 3;
-  // Absent when the worker has no comparison refs or the check fails.
-  optional int32 unpushed_commit_count = 4;
+  GitCommitComparison comparison = 4;
   bool has_uncommitted_changes = 5;
   bool upstream_exists = 6;
   bool remote_branch_missing = 7;
   bool origin_exists = 8;
   bool can_push = 9;
+  GitPublication publication = 10; // Absent when the Worker cannot offer Push.
 }
 
 message InspectLastTabCloseResponse {
@@ -236,6 +277,9 @@ message TabCloseInspection {
   string branch_name = 6;
   BranchGitState git_state = 7;
   string error_hint = 8;
+  // A commit comparison failed, but the close can proceed. error_hint
+  // represents failures that bulk guards may refuse.
+  string advisory_hint = 9;
 }
 
 message InspectTabsCloseResponse {

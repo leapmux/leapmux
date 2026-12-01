@@ -1,7 +1,6 @@
 import type { Accessor } from 'solid-js'
 import type { StepTarget } from '~/components/chat/timeline/chatNavigator'
 import type { NewTabTarget, NewWorkspacePayload } from '~/components/shell/AppShellDialogs'
-import type { TabContext } from '~/components/shell/tabContext'
 import type { useAgentOperations } from '~/components/shell/useAgentOperations'
 import type { useTabOperations } from '~/components/shell/useTabOperations'
 import type { useTerminalOperations } from '~/components/shell/useTerminalOperations'
@@ -13,7 +12,6 @@ import type { Tab } from '~/stores/tab.types'
 import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import { createEffect, onCleanup, onMount } from 'solid-js'
-import { getRuntimeState } from '~/api/platformBridge'
 import { openPreferences } from '~/components/shell/UserMenuState'
 import { TAB_TYPE_WIRE_TOKEN } from '~/generated/contracts/tab-types'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
@@ -60,12 +58,8 @@ export interface UseShortcutsProps {
   toggleFocusedChatOutline: () => void
   backFocusedChat: () => void
   writeToFocusedTerminal: (data: string) => void
-  /**
-   * Active tab's working context (worker, dir, home). Same getter shape
-   * as the rest of the shell uses — so future shortcuts that need
-   * workerId/homeDir can read them without expanding this prop list.
-   */
-  getCurrentTabContext: () => TabContext
+  /** Directory the local Desktop launcher may open for the active tab. */
+  getLocalActiveWorkingDir: () => string | undefined
   customKeybindings: Accessor<UserKeybindingOverride[]>
   /** The pinned external application, read from the REACTIVE preference. */
   preferredExternalAppId: Accessor<string | undefined>
@@ -132,7 +126,6 @@ export function useShortcuts(props: UseShortcutsProps): void {
     toggleFocusedChatOutline,
     backFocusedChat,
     writeToFocusedTerminal,
-    getCurrentTabContext,
     customKeybindings,
   } = props
 
@@ -207,13 +200,8 @@ export function useShortcuts(props: UseShortcutsProps): void {
   }, 'App')
 
   cmd('app.openInExternalApp', 'Open in External App', async () => {
-    const dir = getCurrentTabContext().workingDir
+    const dir = props.getLocalActiveWorkingDir()
     if (!dir)
-      return
-    // Solo-mode gate: in distributed mode the working dir lives on the worker
-    // machine, not the local filesystem we would hand to the application.
-    const state = await getRuntimeState()
-    if (!state.capabilities.localSolo)
       return
     // Persist any fallback pick through the reactive preference, not
     // straight to storage: the application menu and the settings row both

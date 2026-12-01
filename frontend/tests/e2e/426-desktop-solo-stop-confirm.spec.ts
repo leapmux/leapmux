@@ -3,14 +3,23 @@ import type { SoloBusyWork } from '../../src/api/platformBridge'
 import { expect } from '@playwright/test'
 import { TAURI_EVENT_APP_CONFIRM_QUIT } from '../../src/generated/contracts/desktop'
 import { test } from './fixtures'
+import { createWorkspaceViaAPI, deregisterWorkerViaAPI, openAgentViaAPI } from './helpers/api'
+import { finishCleanup } from './helpers/cleanup'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
-import { loginViaToken, openWorkspace } from './helpers/ui'
+import { spawnRegisteredWorker } from './helpers/nativeWorker'
+import { stopProcess } from './helpers/process'
+import { createTestDirectory } from './helpers/runDirectory'
+import { createServerOutput } from './helpers/serverOutput'
+import { loginViaToken, openWorkspace, PLATFORM_MOD, waitForAgentStarted, workspaceRow, workspaceRowTitle } from './helpers/ui'
+import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
+import { createGitRepo } from './helpers/worktree'
 
 interface SoloStopHarness {
   busyWork: SoloBusyWork
   ackedPromptIds: number[]
   resolutions: Array<{ promptId: number, confirm: boolean }>
   switchModeCalls: number
+  externalAppOpens: { appId: string, path: string }[]
   emitQuitConfirm: (promptId: number, busyWork: SoloBusyWork) => void
   setBusyWork: (busyWork: SoloBusyWork) => void
 }
@@ -58,6 +67,7 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: SoloBus
       ackedPromptIds: [],
       resolutions: [],
       switchModeCalls: 0,
+      externalAppOpens: [],
       emitQuitConfirm: (promptId, busyWork) => {
         win.__TAURI_INTERNALS__.emitEvent(quitEvent, { promptId, busyWork })
       },
@@ -140,7 +150,12 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: SoloBus
         case 'save_window_geometry':
           return Promise.resolve()
         case 'list_external_apps':
-          return Promise.resolve([])
+          return Promise.resolve([
+            { id: 'vscode', displayName: 'VS Code' },
+          ])
+        case 'open_in_external_app':
+          harness.externalAppOpens.push({ appId: args.appId, path: args.path })
+          return Promise.resolve()
         default:
           return Promise.reject(new Error(`unhandled Tauri invoke: ${cmd}`))
       }
@@ -161,6 +176,52 @@ async function readHarnessState(page: Page) {
     }
   })
 }
+
+test('opens the active tab in a local app only for the bundled Worker', async ({ page, leapmuxServer }) => {
+  const { hubUrl, adminToken } = leapmuxServer
+  const repo = createGitRepo(leapmuxServer.dataDir, 'desktop-local-apps')
+  const standalone = await spawnRegisteredWorker(leapmuxServer, {
+    name: 'External App Remote Worker',
+    dataDir: createTestDirectory('external-app-worker-'),
+    env: leapmuxServer.agentEnv,
+    output: createServerOutput(),
+  })
+  try {
+    const localWorkspace = await createWorkspaceViaAPI(hubUrl, adminToken, 'Local app checkout')
+    const remoteWorkspace = await createWorkspaceViaAPI(hubUrl, adminToken, 'Remote app checkout')
+    await openAgentViaAPI(leapmuxServer, localWorkspace, repo)
+    await openAgentViaAPI({ ...leapmuxServer, workerId: standalone.workerId }, remoteWorkspace, repo)
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, leapmuxServer.workerId, localWorkspace)
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, standalone.workerId, remoteWorkspace)
+
+    await addSoloDesktopMockInitScript(page, EMPTY_BUSY_WORK)
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, localWorkspace)
+    const opens = () => page.evaluate(() => {
+      return (window as unknown as { __soloStopHarness: SoloStopHarness }).__soloStopHarness.externalAppOpens
+    })
+    await expect(page.getByTestId('open-in-app-main')).toBeVisible()
+    await page.keyboard.press(`${PLATFORM_MOD}+Shift+e`)
+    await expect.poll(opens).toEqual([
+      { appId: 'vscode', path: repo },
+    ])
+
+    await workspaceRowTitle(page, remoteWorkspace).click()
+    await expect(workspaceRow(page, remoteWorkspace)).toHaveAttribute('data-active', 'true')
+    await waitForAgentStarted(page)
+    await expect(page.getByTestId('open-in-app-main')).toHaveCount(0)
+    await page.keyboard.press(`${PLATFORM_MOD}+Shift+e`)
+    expect(await opens()).toEqual([
+      { appId: 'vscode', path: repo },
+    ])
+  }
+  finally {
+    await finishCleanup([
+      stopProcess(standalone.proc),
+      deregisterWorkerViaAPI(hubUrl, adminToken, standalone.workerId),
+    ])
+  }
+})
 
 async function emitQuitConfirm(page: Page, promptId: number, busyWork: SoloBusyWork) {
   await page.evaluate(

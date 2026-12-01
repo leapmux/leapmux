@@ -1,9 +1,8 @@
 import type { Component } from 'solid-js'
-import { createEffect, createSignal, on } from 'solid-js'
 import { showInfoToast } from '~/components/common/Toast'
+import { useResolvedStack } from '~/hooks/useResolvedStack'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { formatErrorMessage } from '~/lib/errors'
-import { resolveStack } from '~/lib/resolveStack'
 import * as styles from './ErrorFallback.css'
 
 export interface ErrorFallbackProps {
@@ -34,24 +33,9 @@ export interface ErrorFallbackProps {
  * which also threw away the auth session and every bit of shell state.
  */
 export const ErrorFallback: Component<ErrorFallbackProps> = (props) => {
-  const rawStack = () => (props.error instanceof Error
+  const stack = useResolvedStack(() => props.error instanceof Error
     ? props.error.stack
-    : undefined) ?? ''
-  const [resolved, setResolved] = createSignal<string>()
-
-  // Show the raw stack immediately. Use the generation to discard a slower
-  // result for an error the boundary no longer shows.
-  let generation = 0
-  createEffect(on(rawStack, (stack) => {
-    const mine = ++generation
-    setResolved(undefined)
-    if (!stack)
-      return
-    void resolveStack(stack).then(
-      text => generation === mine && setResolved(text),
-      () => {},
-    )
-  }))
+    : undefined)
 
   // `formatErrorMessage` returns `Error.message` verbatim, and an EMPTY one is a
   // deliberate part of its contract (`errors.test.ts` pins it): a handler that
@@ -60,7 +44,7 @@ export const ErrorFallback: Component<ErrorFallbackProps> = (props) => {
   // leave the <pre> holding `"\n\n"`, i.e. the boundary's entire payload gone.
   // Substituted here rather than by widening the shared helper.
   const message = () => formatErrorMessage(props.error) || 'Unknown error'
-  const displayText = () => `${message()}\n\n${resolved() ?? rawStack()}`
+  const displayText = () => `${message()}\n\n${stack() ?? ''}`
 
   const handleCopy = async () => {
     if (await copyTextToClipboard(displayText()))

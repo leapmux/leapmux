@@ -153,7 +153,7 @@ func TestPhase4_GitDiffLogCommitAndWorktreeOps(t *testing.T) {
 					IsWorktree:   true,
 					WorktreePath: "/wt/feat-x",
 					BranchName:   "feat-x",
-					GitState:     &leapmuxv1.BranchGitState{HasUncommittedChanges: true, UnpushedCommitCount: proto.Int32(2)},
+					GitState:     &leapmuxv1.BranchGitState{HasUncommittedChanges: true, Comparison: fixtureCommitComparison(upstreamComparison, proto.Int32(2))},
 				}, nil
 			default:
 				return nil, assert.AnError

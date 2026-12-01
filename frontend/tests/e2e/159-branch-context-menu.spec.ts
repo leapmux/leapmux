@@ -736,28 +736,26 @@ test.describe('Branch context menu', () => {
     })
   }
 
-  test('keeps the worktree delete dialog modal while checking tab activity', async ({ page, leapmuxServer, modelScript }) => {
+  test('checks worktree tab activity while Git status is blocked', async ({ page, leapmuxServer, modelScript }) => {
     test.skip(process.platform === 'win32', 'The Git fixture uses a POSIX executable.')
     const { hubUrl, adminToken, dataDir, agentEnv } = leapmuxServer
     const root = createTestDirectory('branch-delete-activity-')
     const binDir = join(root, 'bin')
     const heldCheckout = join(root, 'held-checkout')
-    const received = join(root, 'activity-probe-started')
-    const released = join(root, 'activity-probe-released')
+    const released = join(root, 'git-status-released')
     const workerPath = agentEnv.PATH ?? process.env.PATH ?? ''
     const realGit = requireBinary('git', 'The activity check fixture runs Git.', {
       ...process.env,
       PATH: workerPath,
     })
     mkdirSync(binDir)
-    // ListAgents asks for porcelain v2 with branch metadata. The deletion
-    // inspection asks for plain porcelain, so it can finish while this waits.
+    // ListAgents asks for porcelain v2 with branch metadata. Branch inspection
+    // uses plain porcelain, so only a general agent list would block here.
     writeFileSync(join(binDir, 'git'), [
       '#!/bin/sh',
       'hold_activity_probe() {',
       '  while [ "$1" = "-c" ]; do shift 2; done',
       `  if [ "$1" = "-C" ] && [ "$3" = "status" ] && [ "$4" = "--porcelain=v2" ] && [ -f ${quotePosixShellArgument(heldCheckout)} ] && [ "$2" = "$(cat ${quotePosixShellArgument(heldCheckout)})" ]; then`,
-      `    touch ${quotePosixShellArgument(received)}`,
       `    while [ ! -f ${quotePosixShellArgument(released)} ]; do sleep ${RELEASE_POLL_MS / 1000}; done`,
       '  fi',
       '}',
@@ -800,22 +798,19 @@ test.describe('Branch context menu', () => {
       const workspace = workspaceRow(page, workspaceId)
       await workspace.evaluate(el => el.setAttribute('data-observed-workspace', ''))
       await clickBranchMenuItem(page, branchGroupRow(workspaceChildren(page, workspaceId)), 'Delete worktree...')
-      await waitForFileSignal(received)
 
       const modal = page.locator('dialog:modal').filter({
         has: page.getByRole('heading', { name: 'Delete worktree' }),
       })
       const deleteButton = modal.getByRole('button', { name: 'Delete worktree' })
       await expect(modal.getByTestId('working-tree-rows')).toBeVisible()
-      await expect(deleteButton).toBeDisabled()
-      await expect(modal.getByRole('status')).toHaveText('Checking tab activity')
       await expect(page.getByTestId('boot-splash')).toHaveCount(0)
       await expect(workspace).toHaveAttribute('data-observed-workspace', '')
       await modal.evaluate(el => el.setAttribute('data-observed-modal', ''))
 
-      writeFileSync(released, '')
       await expect(modal.getByTestId('branch-delete-busy')).toContainText('This agent is still working.')
       await expect(deleteButton).toBeEnabled()
+      writeFileSync(released, '')
       await expect(modal.getByRole('status')).toHaveCount(0)
       await expect(modal).toHaveAttribute('data-observed-modal', '')
       await expect(workspace).toHaveAttribute('data-observed-workspace', '')
@@ -852,6 +847,18 @@ test.describe('Branch context menu', () => {
     )
     await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
     commitFile(worktreeDir, 'feature.txt', 'feature\n', 'feature')
+    git(worktreeDir, [
+      'push',
+      '-u',
+      'origin',
+      'HEAD:refs/heads/review-copy',
+    ])
+    git(repoDir, [
+      'config',
+      '--add',
+      'remote.origin.push',
+      `refs/heads/${branch}:refs/heads/published-copy`,
+    ])
     const hookDir = createTestDirectory('hold-worktree-push-')
     const started = join(hookDir, 'started')
     const release = join(hookDir, 'release')
@@ -868,6 +875,7 @@ test.describe('Branch context menu', () => {
     const dialog = page.getByRole('dialog', { name: 'Delete worktree' })
     const remove = dialog.getByRole('button', { name: 'Delete worktree' })
     await expect(remove).toBeEnabled()
+    await expect(dialog.getByText('Push targets origin/published-copy. Its tip has not been fetched.')).toBeVisible()
     await dialog.getByRole('button', { name: 'Push', exact: true }).click()
     try {
       await waitForFileSignal(started)
@@ -877,7 +885,9 @@ test.describe('Branch context menu', () => {
       writeFileSync(release, '')
     }
     await expect(remove).toBeEnabled()
-    expect(git(bareDir, ['rev-parse', `refs/heads/${branch}`])).toBe(git(worktreeDir, ['rev-parse', 'HEAD']))
+    await expect(dialog.getByRole('button', { name: 'Push', exact: true })).toHaveCount(0)
+    expect(git(bareDir, ['rev-parse', 'refs/heads/published-copy'])).toBe(git(worktreeDir, ['rev-parse', 'HEAD']))
+    expect(git(worktreeDir, ['rev-parse', '--abbrev-ref', '@{upstream}']).trim()).toBe('origin/review-copy')
     await dialog.getByRole('button', { name: 'Cancel' }).click()
     await expect(dialog).toHaveCount(0)
   })

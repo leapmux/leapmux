@@ -1,9 +1,9 @@
-import type { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import type { Tab } from '~/stores/tab.types'
 import { workerAgent, workerTerminal } from '~/api/workerRpc'
 import { BACKGROUND_TASK_ROLE_CAPABILITIES } from '~/generated/contracts/background-task-roles'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { AgentActivityState } from '~/generated/proto/leapmux/v1/agent_pb'
+import { TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { createLogger } from '~/lib/logger'
 import { activityInterruptsWork } from '~/stores/agentActivity.store'
 import { isActiveBackgroundTaskStatus } from '~/stores/chatBackgroundTasks'
@@ -108,18 +108,23 @@ export function createTabBusyProbe(deps: TabBusyProbeDeps) {
       ...idsByWorker(tabs, guardedAgentTab),
     ].map(async ([workerId, tabIds]) => {
       try {
-        const resp = await workerAgent.listAgents(workerId, { tabIds })
+        const resp = await workerAgent.inspectAgentActivity(workerId, { tabIds })
+        const checked = new Set(resp.verdicts.filter(v => v.status === TabHydrationStatus.ABSENT).map(v => v.tabId))
         for (const info of resp.agents) {
+          if (info.activityState === AgentActivityState.UNSPECIFIED || info.publishedActivityState === AgentActivityState.UNSPECIFIED)
+            continue
+          const id = info.tabId
+          checked.add(id)
           // Every agent the reply mentions, busy or not: an agent that drifted
           // to a stale WORKING is exactly the one this answer corrects.
-          deps.seedActivity(info.id, info.publishedActivityState)
+          deps.seedActivity(id, info.publishedActivityState)
           if (!activityInterruptsWork(info.activityState))
             continue
           const activeBackgroundTasks: string[] = []
           const activeChildAgents: string[] = []
           // Every working row matters to closing, including activity-only children.
           // Partition once by role so callers receive task and child-agent titles directly.
-          for (const row of deps.tasksFor(info.id)) {
+          for (const row of deps.tasksFor(id)) {
             if (!isActiveBackgroundTaskStatus(row.status))
               continue
             const role = BACKGROUND_TASK_ROLE_CAPABILITIES[row.role]
@@ -128,12 +133,14 @@ export function createTabBusyProbe(deps: TabBusyProbeDeps) {
             else if (role?.canonicalChildActivity === true)
               activeChildAgents.push(row.title)
           }
-          out.set(info.id, {
+          out.set(id, {
             kind: 'agent-work',
             activeBackgroundTasks,
             activeChildAgents,
           })
         }
+        if (tabIds.some(id => !checked.has(id)))
+          errors.push(new Error('The Worker did not report activity for every requested tab'))
       }
       catch (err) {
         errors.push(err)

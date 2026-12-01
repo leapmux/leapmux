@@ -509,6 +509,7 @@ type deleteGuardDispatcher struct {
 	mu                sync.Mutex
 	inspectErrCode    codes.Code
 	inspectErrorHint  string
+	inspectAdvisory   string
 	workingAgent      bool
 	dirtyWorktree     bool
 	sharedPath        string
@@ -541,7 +542,7 @@ func (d *deleteGuardDispatcher) DispatchWith(_ context.Context, _ channel.Caller
 		_ = proto.Unmarshal(req.GetPayload(), &in)
 		items := make([]*leapmuxv1.TabCloseInspection, 0, len(in.GetTabs()))
 		for _, tab := range in.GetTabs() {
-			item := &leapmuxv1.TabCloseInspection{Tab: tab}
+			item := &leapmuxv1.TabCloseInspection{Tab: tab, AdvisoryHint: d.inspectAdvisory, WorkingDir: d.sharedPath}
 			switch {
 			case d.inspectErrorHint != "":
 				item.ErrorHint = d.inspectErrorHint
@@ -616,6 +617,23 @@ func TestWorkspaceDeleteGuard_FailsClosedAndPrioritizesBusyTabs(t *testing.T) {
 		assert.NotContains(t, hub.called(), leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure)
 	})
 
+	t.Run("reports a comparison advisory before the workspace deletion", func(t *testing.T) {
+		disp := &deleteGuardDispatcher{
+			inspectAdvisory: "could not check for unpushed commits before closing",
+			sharedPath:      "/repo/checkout",
+		}
+		hub := &recordingHub{workers: workerRows("worker-A"), materialized: buildState()}
+		startSpawnIPC(t, hub, disp)
+
+		outcome := runControl(t, "workspace", "delete", "ws-1")
+		assert.Contains(t, outcome.Stderr, "warning: could not check for unpushed commits before closing (/repo/checkout)")
+		// The fixture grants inspection, but its local delegation denies
+		// the deletion RPC. Reaching that gate proves the advisory allowed
+		// the command to continue.
+		failure := outcome.requireFailure(t, cli.CodePermissionDenied)
+		assert.Contains(t, failure.Message, leapmuxv1connect.WorkspaceServiceDeleteWorkspaceProcedure)
+	})
+
 	t.Run("seenPath deduplicates per Worker while independent Workers inspect identical paths", func(t *testing.T) {
 		disp := &deleteGuardDispatcher{
 			dirtyWorktree: true,
@@ -634,13 +652,13 @@ func TestWorkspaceDeleteGuard_FailsClosedAndPrioritizesBusyTabs(t *testing.T) {
 			{TabID: fullTestID("ag-sib"), TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
 		}
 		w := workerCall{ipc: ipcClient, workerID: "worker-A"}
-		dirtyA, errA := inspectTabsCloseDirtyOnChannel(t.Context(), w, refs)
+		dirtyA, _, errA := inspectTabsCloseDirtyOnChannel(t.Context(), w, refs)
 		require.NoError(t, errA)
 		require.Len(t, dirtyA, 1)
 		assert.Equal(t, 1, disp.inspectCloseCalls, "sibling tabs on the same Worker should share one InspectTabsClose RPC")
 
 		// A separate Worker invocation maintains its own seenPath map and inspects /repo/same-path again.
-		dirtyB, errB := inspectTabsCloseDirtyOnChannel(t.Context(), w, refs[:1])
+		dirtyB, _, errB := inspectTabsCloseDirtyOnChannel(t.Context(), w, refs[:1])
 		require.NoError(t, errB)
 		require.Len(t, dirtyB, 1)
 		assert.Equal(t, 2, disp.inspectCloseCalls, "each Worker must inspect /repo/same-path independently")

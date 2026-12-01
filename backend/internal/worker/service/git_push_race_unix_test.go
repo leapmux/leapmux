@@ -22,6 +22,30 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestPushBranchHonorsAnUpstreamSetByTheCommitHook(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	dir := initRepo(t)
+	remote := t.TempDir()
+	initBareRepo(t, remote)
+	run(t, dir, "git", "remote", "add", "origin", remote)
+	run(t, dir, "git", "config", "push.default", "simple")
+	run(t, dir, "git", "push", "origin", "HEAD:refs/heads/review")
+	run(t, dir, "git", "checkout", "-b", "feature")
+	hooks := t.TempDir()
+	run(t, dir, "git", "config", "core.hooksPath", hooks)
+	testutil.WriteExecutable(t, filepath.Join(hooks, "post-commit"), `#!/bin/sh
+set -e
+git config branch.feature.remote origin
+git config branch.feature.merge refs/heads/review
+`)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "work.txt"), []byte("local work\n"), 0o600))
+
+	require.NoError(t, svc.pushBranch(t.Context(), dir))
+	assert.Equal(t, "origin/review", strings.TrimSpace(run(t, dir, "git", "rev-parse", "--abbrev-ref", "@{upstream}")))
+	assert.Equal(t, run(t, dir, "git", "rev-parse", "HEAD"), run(t, remote, "git", "rev-parse", "refs/heads/feature"))
+}
+
 // TestHelperGitPushSnapshot runs real Git and pauses the selected phase.
 // Metadata snapshots pause after the final HEAD probe, once all independent
 // path queries completed, so the captured identity is internally consistent.

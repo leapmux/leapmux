@@ -371,9 +371,8 @@ type worktreeInspectResult struct {
 	DiffAdded             int32  `json:"diff_added,omitempty"`
 	DiffDeleted           int32  `json:"diff_deleted,omitempty"`
 	DiffUntracked         int32  `json:"diff_untracked,omitempty"`
-	UnpushedCommits       *int32 `json:"unpushed_commits,omitempty"`
-	CanPush               bool   `json:"can_push"`
-	ErrorHint             string `json:"error_hint,omitempty"`
+	gitInspectionFacts
+	ErrorHint string `json:"error_hint,omitempty"`
 }
 
 func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
@@ -466,8 +465,7 @@ func runGitWorktreeInspect(inv *cli.Invocation) (any, error) {
 		DiffAdded:             gs.GetDiffAdded(),
 		DiffDeleted:           gs.GetDiffDeleted(),
 		DiffUntracked:         gs.GetDiffUntracked(),
-		UnpushedCommits:       unpushedCommitCount(gs),
-		CanPush:               gs.GetCanPush(),
+		gitInspectionFacts:    inspectionFacts(gs),
 		ErrorHint:             brResp.GetErrorHint(),
 	}, nil
 }

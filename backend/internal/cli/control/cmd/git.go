@@ -358,18 +358,15 @@ func (s *session) resolveGitDir(workerID string) (string, error) {
 
 // gitBranchInspectResult is the result of `git branch inspect`.
 type gitBranchInspectResult struct {
-	IsWorktree                   bool        `json:"is_worktree"`
-	WorktreePath                 string      `json:"worktree_path,omitempty"`
-	WorktreeID                   string      `json:"worktree_id,omitempty"`
-	BranchName                   string      `json:"branch_name,omitempty"`
-	HasUncommittedChanges        bool        `json:"has_uncommitted_changes"`
-	DiffAdded                    int32       `json:"diff_added,omitempty"`
-	DiffDeleted                  int32       `json:"diff_deleted,omitempty"`
-	DiffUntracked                int32       `json:"diff_untracked,omitempty"`
-	UnpushedCommits              *int32      `json:"unpushed_commits,omitempty"`
-	UpstreamExists               bool        `json:"upstream_exists"`
-	OriginExists                 bool        `json:"origin_exists"`
-	CanPush                      bool        `json:"can_push"`
+	IsWorktree            bool   `json:"is_worktree"`
+	WorktreePath          string `json:"worktree_path,omitempty"`
+	WorktreeID            string `json:"worktree_id,omitempty"`
+	BranchName            string `json:"branch_name,omitempty"`
+	HasUncommittedChanges bool   `json:"has_uncommitted_changes"`
+	DiffAdded             int32  `json:"diff_added,omitempty"`
+	DiffDeleted           int32  `json:"diff_deleted,omitempty"`
+	DiffUntracked         int32  `json:"diff_untracked,omitempty"`
+	gitInspectionFacts
 	WorktreeRemovalBlockedReason string      `json:"worktree_removal_blocked_reason,omitempty"`
 	ErrorHint                    string      `json:"error_hint,omitempty"`
 	SwitchBranches               []gitBranch `json:"switch_branches,omitempty"`
@@ -390,7 +387,7 @@ func runGitBranchInspect(inv *cli.Invocation) (any, error) {
 	for _, b := range resp.GetBranches() {
 		branches = append(branches, gitBranch{Name: b.GetName(), Remote: b.GetIsRemote()})
 	}
-	return gitBranchInspectResult{
+	result := gitBranchInspectResult{
 		IsWorktree:                   resp.GetIsWorktree(),
 		WorktreePath:                 resp.GetWorktreePath(),
 		WorktreeID:                   resp.GetWorktreeId(),
@@ -399,21 +396,51 @@ func runGitBranchInspect(inv *cli.Invocation) (any, error) {
 		DiffAdded:                    gs.GetDiffAdded(),
 		DiffDeleted:                  gs.GetDiffDeleted(),
 		DiffUntracked:                gs.GetDiffUntracked(),
-		UnpushedCommits:              unpushedCommitCount(gs),
-		UpstreamExists:               gs.GetUpstreamExists(),
-		OriginExists:                 gs.GetOriginExists(),
-		CanPush:                      gs.GetCanPush(),
+		gitInspectionFacts:           inspectionFacts(gs),
 		WorktreeRemovalBlockedReason: resp.GetWorktreeRemovalBlockedReason(),
 		ErrorHint:                    resp.GetErrorHint(),
 		SwitchBranches:               branches,
-	}, nil
+	}
+	return nil, inv.Printer.Record(result)
 }
 
-func unpushedCommitCount(state *leapmuxv1.BranchGitState) *int32 {
-	if state == nil {
-		return nil
+type gitInspectionFacts struct {
+	UpstreamExists      bool   `json:"upstream_exists"`
+	RemoteBranchMissing bool   `json:"remote_branch_missing"`
+	OriginExists        bool   `json:"origin_exists"`
+	CanPush             bool   `json:"can_push"`
+	UnpushedCommits     *int32 `json:"unpushed_commits,omitempty"`
+	ComparisonBasis     string `json:"comparison_basis,omitempty"`
+	ComparisonFailure   string `json:"comparison_failure,omitempty"`
+	PushDestination     string `json:"push_destination,omitempty"`
+	PushStatus          string `json:"push_status,omitempty"`
+}
+
+func inspectionFacts(state *leapmuxv1.BranchGitState) gitInspectionFacts {
+	fields := gitInspectionFacts{
+		UpstreamExists:      state.GetUpstreamExists(),
+		RemoteBranchMissing: state.GetRemoteBranchMissing(),
+		OriginExists:        state.GetOriginExists(),
+		CanPush:             state.GetCanPush(),
 	}
-	return state.UnpushedCommitCount
+	if comparison := state.GetComparison(); comparison != nil {
+		if count, ok := comparison.GetResult().(*leapmuxv1.GitCommitComparison_AheadCount); ok {
+			fields.UnpushedCommits = &count.AheadCount
+		}
+		if basis := comparison.GetBasis(); basis != 0 {
+			fields.ComparisonBasis = strings.ToLower(strings.TrimPrefix(basis.String(), "GIT_COMMIT_COMPARISON_BASIS_"))
+		}
+		if failure := comparison.GetUnavailable(); failure != 0 {
+			fields.ComparisonFailure = strings.ToLower(strings.TrimPrefix(failure.String(), "GIT_COMMIT_COMPARISON_FAILURE_"))
+		}
+	}
+	if publication := state.GetPublication(); publication != nil {
+		fields.PushDestination = publication.GetDestinationRef()
+		if status := publication.GetState(); status != 0 {
+			fields.PushStatus = strings.ToLower(strings.TrimPrefix(status.String(), "GIT_PUBLICATION_STATE_"))
+		}
+	}
+	return fields
 }
 
 // gitStatusResult is the result of `git status`.

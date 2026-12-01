@@ -3,16 +3,16 @@ import type { Tab } from '~/stores/tab.types'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { createTabBusyProbe } from '~/components/shell/tabBusyProbe'
 import { AgentActivityState, BackgroundTaskRole } from '~/generated/proto/leapmux/v1/agent_pb'
-import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { TabHydrationStatus, TabType } from '~/generated/proto/leapmux/v1/common_pb'
 
 const mockInspect = vi.fn()
-const mockListAgents = vi.fn()
+const mockInspectAgentActivity = vi.fn()
 vi.mock('~/api/workerRpc', () => ({
   workerTerminal: {
     inspectTerminalProcesses: (...args: unknown[]) => mockInspect(...args),
   },
   workerAgent: {
-    listAgents: (...args: unknown[]) => mockListAgents(...args),
+    inspectAgentActivity: (...args: unknown[]) => mockInspectAgentActivity(...args),
   },
 }))
 
@@ -59,15 +59,15 @@ function makeProbe(tasks: BackgroundTaskItem[] = []) {
 }
 
 /**
- * What the worker reports for one agent, as ListAgents returns it.
+ * What the worker reports for one agent, as InspectAgentActivity returns it.
  *
  * The two levels differ only inside the Worker's settle window, so they default
  * to one value and a case that needs the window states both.
  */
 function agentIs(id: string, activityState: AgentActivityState, publishedActivityState = activityState) {
-  mockListAgents.mockResolvedValue({
+  mockInspectAgentActivity.mockResolvedValue({
     agents: [
-      { id, activityState, publishedActivityState },
+      { tabId: id, activityState, publishedActivityState },
     ],
     verdicts: [],
   })
@@ -77,11 +77,31 @@ describe('createTabBusyProbe', () => {
   beforeEach(() => {
     mockInspect.mockReset()
     mockInspect.mockResolvedValue({ terminals: [] })
-    mockListAgents.mockReset()
-    mockListAgents.mockResolvedValue({ agents: [], verdicts: [] })
+    mockInspectAgentActivity.mockReset()
+    mockInspectAgentActivity.mockResolvedValue({ agents: [], verdicts: [] })
   })
 
   describe('agent tabs', () => {
+    it('distinguishes an absent tab from a reply that omitted its activity', async () => {
+      const { probe } = makeProbe()
+      mockInspectAgentActivity.mockResolvedValue({
+        agents: [],
+        verdicts: [
+          { tabId: 'absent', status: TabHydrationStatus.ABSENT },
+        ],
+      })
+      const result = await probe.checkMany([
+        agentTab('absent'),
+        agentTab('unspecified'),
+      ])
+      expect(result.busyTabs).toEqual([])
+      expect(result.errors).toHaveLength(1)
+
+      expect(await probe.checkMany([
+        agentTab('absent'),
+      ])).toEqual({ busyTabs: [], errors: [] })
+    })
+
     it('reports a working agent, with its active tasks', async () => {
       const { probe } = makeProbe([
         task(),
@@ -96,7 +116,7 @@ describe('createTabBusyProbe', () => {
         activeBackgroundTasks: ['Research the API'],
         activeChildAgents: [],
       })
-      expect(mockListAgents).toHaveBeenCalledWith('w-1', {
+      expect(mockInspectAgentActivity).toHaveBeenCalledWith('w-1', {
         tabIds: ['a1'],
       })
       expect(mockInspect).not.toHaveBeenCalled()
@@ -117,7 +137,7 @@ describe('createTabBusyProbe', () => {
     })
 
     it('fails open when the worker cannot answer', async () => {
-      mockListAgents.mockRejectedValue(new Error('worker unreachable'))
+      mockInspectAgentActivity.mockRejectedValue(new Error('worker unreachable'))
       const { probe } = makeProbe([
         task(),
       ])
@@ -160,13 +180,13 @@ describe('createTabBusyProbe', () => {
     it('seeds every agent in the batch, on every worker', async () => {
       // The seed sits before the busy test, so a BUSY agent takes one too --
       // the `continue` below it must never skip the repair.
-      mockListAgents.mockImplementation((workerId: string) => Promise.resolve({
+      mockInspectAgentActivity.mockImplementation((workerId: string) => Promise.resolve({
         agents: workerId === 'w-1'
           ? [
-              { id: 'a1', activityState: AgentActivityState.WORKING, publishedActivityState: AgentActivityState.WORKING },
+              { tabId: 'a1', activityState: AgentActivityState.WORKING, publishedActivityState: AgentActivityState.WORKING },
             ]
           : [
-              { id: 'a2', activityState: AgentActivityState.IDLE, publishedActivityState: AgentActivityState.IDLE },
+              { tabId: 'a2', activityState: AgentActivityState.IDLE, publishedActivityState: AgentActivityState.IDLE },
             ],
         verdicts: [],
       }))
@@ -183,7 +203,7 @@ describe('createTabBusyProbe', () => {
     })
 
     it('seeds nothing when the worker cannot answer', async () => {
-      mockListAgents.mockRejectedValue(new Error('worker unreachable'))
+      mockInspectAgentActivity.mockRejectedValue(new Error('worker unreachable'))
       const { probe, seeded } = makeProbe()
 
       expect(await probe.probe(agentTab('a1'))).toBeNull()
@@ -234,7 +254,7 @@ describe('createTabBusyProbe', () => {
       // child agent as tab-close-only, the transcript survives and the tab can be
       // revived. Nothing stops, so there is nothing to warn about.
       expect(await probe.probe(agentTab('child-1', { parentAgentId: 'a1' }))).toBeNull()
-      expect(mockListAgents, 'and it is not even asked about').not.toHaveBeenCalled()
+      expect(mockInspectAgentActivity, 'and it is not even asked about').not.toHaveBeenCalled()
       expect(seeded, 'so nothing seeds for it').not.toHaveBeenCalled()
     })
   })
@@ -353,7 +373,7 @@ describe('createTabBusyProbe', () => {
       ])
 
       expect(mockInspect, 'no terminals, so no terminal request').not.toHaveBeenCalled()
-      expect(mockListAgents).toHaveBeenCalledWith('w-1', {
+      expect(mockInspectAgentActivity).toHaveBeenCalledWith('w-1', {
         tabIds: ['a1'],
       })
     })

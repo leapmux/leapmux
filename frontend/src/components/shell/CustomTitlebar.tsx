@@ -30,8 +30,8 @@ interface WorkspaceCustomTitlebarProps {
   onToggleRightSidebar: () => void
   leftSidebarVisible: boolean
   rightSidebarVisible: boolean
-  /** Working directory of the active tab, or undefined when nothing is active. */
-  activeWorkingDir?: () => string | undefined
+  /** Active tab's directory when its Worker is local. */
+  localWorkingDir?: () => string | undefined
 }
 
 interface MinimalCustomTitlebarProps {
@@ -42,7 +42,7 @@ type CustomTitlebarProps = WorkspaceCustomTitlebarProps | MinimalCustomTitlebarP
 
 const WorkspaceActions: Component<WorkspaceCustomTitlebarProps> = props => (
   <>
-    <OpenInAppButton workingDir={() => props.activeWorkingDir?.()} />
+    <OpenInAppButton localWorkingDir={() => props.localWorkingDir?.()} />
 
     <IconButton
       icon={props.leftSidebarVisible ? PanelLeftFilled : PanelLeft}

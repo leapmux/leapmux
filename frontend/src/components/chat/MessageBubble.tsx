@@ -25,13 +25,13 @@ import { IconButton } from '~/components/common/IconButton'
 import { usePreferences } from '~/context/PreferencesContext'
 import { MessageSource } from '~/generated/proto/leapmux/v1/agent_pb'
 import { useCopyButton } from '~/hooks/useCopyButton'
+import { useResolvedStack } from '~/hooks/useResolvedStack'
 import { formatErrorMessage } from '~/lib/errors'
 import { cancelIdle, requestIdle } from '~/lib/idleCallback'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { createLogger } from '~/lib/logger'
 import { messageSpanIdentity } from '~/lib/messageSpan'
 import { formatChatQuote } from '~/lib/quoteUtils'
-import { resolveStack } from '~/lib/resolveStack'
 import { appendCompletionMarker } from './assembledMessage'
 import { buildRawJsonEnvelope } from './chatRawJson'
 import { codeCopyHostClass } from './markdownEditor/markdownContent.css'
@@ -66,18 +66,13 @@ function messageErrorFallback(label: string) {
     const rawStack = err instanceof Error
       ? err.stack
       : undefined
-    const [resolved, setResolved] = createSignal<string>()
-    if (rawStack) {
-      onMount(() => {
-        void resolveStack(rawStack).then(setResolved, err => logger.warn('Could not resolve the stack trace', err))
-      })
-    }
+    const stack = useResolvedStack(() => rawStack, err => logger.warn('Could not resolve the stack trace', err))
     return (
       <span class={chatStyles.systemMessage}>
         {'Failed to render message: '}
         {message}
-        <Show when={resolved() ?? rawStack}>
-          {stack => <pre>{stack()}</pre>}
+        <Show when={stack()}>
+          {text => <pre>{text()}</pre>}
         </Show>
       </span>
     )

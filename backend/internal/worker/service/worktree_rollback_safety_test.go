@@ -71,8 +71,9 @@ func TestAutomaticWorktreeRollback_PreservesProgressAndOtherOwners(t *testing.T)
 			expectedHead := initial
 			switch condition {
 			case "advanced commit":
+				run(t, repo, "git", "remote", "add", "origin", filepath.Join(t.TempDir(), "missing.git"))
 				require.NoError(t, os.WriteFile(filepath.Join(workingDir, "actor.txt"), []byte("actor's committed work\n"), 0o600))
-				require.ErrorContains(t, svc.pushBranch(t.Context(), workingDir), "remote origin does not exist")
+				require.ErrorContains(t, svc.pushBranch(t.Context(), workingDir), "push: ")
 				expectedHead = strings.TrimSpace(run(t, workingDir, "git", "rev-parse", "HEAD"))
 				require.NotEqual(t, initial, expectedHead)
 				assert.Equal(t, "refs/heads/"+branch, strings.TrimSpace(run(t, repo, "git", "for-each-ref", "--contains", expectedHead, "--format=%(refname)", "refs/heads/")))

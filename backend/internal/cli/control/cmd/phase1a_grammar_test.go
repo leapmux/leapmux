@@ -126,12 +126,12 @@ func (w *phase1aWorker) DispatchWith(_ context.Context, _ channel.Caller, req *l
 		writeProtoResponse(writer, &leapmuxv1.InspectBranchDeletionResponse{
 			BranchName: in.GetBranchNameHint(),
 			GitState: &leapmuxv1.BranchGitState{
-				UnpushedCommitCount: proto.Int32(2),
-				DiffAdded:           5,
-				DiffDeleted:         1,
-				UpstreamExists:      true,
-				OriginExists:        true,
-				CanPush:             true,
+				Comparison:     fixtureCommitComparison(upstreamComparison, proto.Int32(2)),
+				DiffAdded:      5,
+				DiffDeleted:    1,
+				UpstreamExists: true,
+				OriginExists:   true,
+				CanPush:        true,
 			},
 		})
 	case leapmuxv1connect.WorkerFileServiceListDirectoryProcedure:

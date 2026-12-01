@@ -19,7 +19,7 @@ import (
 // Busy tabs take priority over dirty checkouts, and dirty checkouts take
 // priority over probe failures. Any verification failure fails closed unless
 // allowBusy is true.
-func guardBulkCloseTabs(cc *crdtCall, tabs []crdt.TabRef, allowBusy bool) error {
+func guardBulkCloseTabs(printer *cli.Printer, cc *crdtCall, tabs []crdt.TabRef, allowBusy bool) error {
 	if allowBusy || len(tabs) == 0 {
 		return nil
 	}
@@ -33,9 +33,10 @@ func guardBulkCloseTabs(cc *crdtCall, tabs []crdt.TabRef, allowBusy bool) error 
 	}
 
 	type workerGuardResult struct {
-		busy     []tabBusyReason
-		dirty    []tabBusyReason
-		probeErr error
+		busy       []tabBusyReason
+		dirty      []tabBusyReason
+		advisories []string
+		probeErr   error
 	}
 	results := make([]workerGuardResult, len(order))
 	var g errgroup.Group
@@ -51,6 +52,7 @@ func guardBulkCloseTabs(cc *crdtCall, tabs []crdt.TabRef, allowBusy bool) error 
 					busy          []tabBusyReason
 					busyProbeErr  error
 					dirty         []tabBusyReason
+					advisories    []string
 					dirtyProbeErr error
 				)
 				var wg errgroup.Group
@@ -59,14 +61,15 @@ func guardBulkCloseTabs(cc *crdtCall, tabs []crdt.TabRef, allowBusy bool) error 
 					return nil
 				})
 				wg.Go(func() error {
-					dirty, dirtyProbeErr = inspectTabsCloseDirtyOnChannel(cc.ctx, w, refs)
+					dirty, advisories, dirtyProbeErr = inspectTabsCloseDirtyOnChannel(cc.ctx, w, refs)
 					return nil
 				})
 				_ = wg.Wait()
 				results[i] = workerGuardResult{
-					busy:     busy,
-					dirty:    dirty,
-					probeErr: errors.Join(busyProbeErr, dirtyProbeErr),
+					busy:       busy,
+					dirty:      dirty,
+					advisories: advisories,
+					probeErr:   errors.Join(busyProbeErr, dirtyProbeErr),
 				}
 				return nil
 			})
@@ -93,7 +96,15 @@ func guardBulkCloseTabs(cc *crdtCall, tabs []crdt.TabRef, allowBusy bool) error 
 	if len(allDirty) > 0 {
 		return errTabBusyRefused(allDirty)
 	}
-	return busyCloseRefusal(nil, errors.Join(probeErrors...))
+	if err := busyCloseRefusal(nil, errors.Join(probeErrors...)); err != nil {
+		return err
+	}
+	for _, result := range results {
+		for _, advisory := range result.advisories {
+			_ = printer.Notice("warning: %s", cli.SanitizeSingleLine(advisory))
+		}
+	}
+	return nil
 }
 
 // inspectTabsCloseOnChannel calls WorkerGitService.InspectTabsClose over an
@@ -118,15 +129,36 @@ func inspectTabsCloseOnChannel(ctx context.Context, w workerCall, refs []crdt.Ta
 // inspectTabsCloseDirtyOnChannel inspects all closing tabs on one Worker for
 // uncommitted changes, unpushed commits, or a missing upstream ref. RPC
 // errors and non-empty error_hint values are returned so callers fail closed.
-func inspectTabsCloseDirtyOnChannel(ctx context.Context, w workerCall, refs []crdt.TabRef) ([]tabBusyReason, error) {
+func inspectTabsCloseDirtyOnChannel(ctx context.Context, w workerCall, refs []crdt.TabRef) ([]tabBusyReason, []string, error) {
 	if len(refs) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	resp, err := inspectTabsCloseOnChannel(ctx, w, refs)
 	if err != nil {
-		return nil, fmt.Errorf("inspect git status for closing tabs: %w", err)
+		return nil, nil, fmt.Errorf("inspect git status for closing tabs: %w", err)
 	}
-	return dirtyCloseReasonsFromInspection(resp.GetItems())
+	dirty, err := dirtyCloseReasonsFromInspection(resp.GetItems())
+	return dirty, closeComparisonAdvisories(resp.GetItems()), err
+}
+
+func closeComparisonAdvisories(items []*leapmuxv1.TabCloseInspection) []string {
+	var advisories []string
+	seen := map[string]bool{}
+	for _, item := range items {
+		hint := strings.TrimSpace(item.GetAdvisoryHint())
+		if hint == "" {
+			continue
+		}
+		label := item.GetWorkingDir()
+		if label == "" {
+			label = item.GetTab().GetTabId()
+		}
+		if !seen[label] {
+			advisories = append(advisories, fmt.Sprintf("%s (%s)", hint, label))
+			seen[label] = true
+		}
+	}
+	return advisories
 }
 
 // dirtyCloseReasonsFromInspection converts InspectTabsClose items from one
@@ -172,7 +204,7 @@ func dirtyCloseReasonsFromInspection(items []*leapmuxv1.TabCloseInspection) ([]t
 }
 
 func dirtyStateParts(gs *leapmuxv1.BranchGitState) []string {
-	if !gs.GetHasUncommittedChanges() && gs.GetUnpushedCommitCount() == 0 && !gs.GetRemoteBranchMissing() {
+	if !gs.GetHasUncommittedChanges() && gs.GetComparison().GetAheadCount() == 0 && !gs.GetRemoteBranchMissing() {
 		return nil
 	}
 	var parts []string
@@ -190,11 +222,13 @@ func commitComparisonDetails(gs *leapmuxv1.BranchGitState) []string {
 	if gs.GetRemoteBranchMissing() {
 		details = append(details, "missing upstream ref")
 	}
-	if gs.UnpushedCommitCount == nil {
-		return append(details, "commit comparison unavailable")
+	comparison := gs.GetComparison()
+	countResult, ok := comparison.GetResult().(*leapmuxv1.GitCommitComparison_AheadCount)
+	if !ok {
+		return append(details, unavailableCommitComparisonDetail(comparison.GetUnavailable()))
 	}
-	count := int(*gs.UnpushedCommitCount)
-	if gs.GetRemoteBranchMissing() || !gs.GetUpstreamExists() {
+	count := int(countResult.AheadCount)
+	if comparison.GetBasis() == leapmuxv1.GitCommitComparisonBasis_GIT_COMMIT_COMPARISON_BASIS_FETCHED_ORIGIN {
 		if count > 0 || gs.GetRemoteBranchMissing() {
 			details = append(details, pluralize(count, "commit")+" absent from fetched origin refs")
 		}
@@ -202,6 +236,25 @@ func commitComparisonDetails(gs *leapmuxv1.BranchGitState) []string {
 		details = append(details, pluralize(count, "unpushed commit"))
 	}
 	return details
+}
+
+func unavailableCommitComparisonDetail(failure leapmuxv1.GitCommitComparisonFailure) string {
+	switch failure {
+	case leapmuxv1.GitCommitComparisonFailure_GIT_COMMIT_COMPARISON_FAILURE_NO_ORIGIN:
+		return "commit comparison unavailable because origin is not configured"
+	case leapmuxv1.GitCommitComparisonFailure_GIT_COMMIT_COMPARISON_FAILURE_NO_FETCHED_ORIGIN_REFS:
+		return "commit comparison unavailable because there are no fetched origin refs"
+	case leapmuxv1.GitCommitComparisonFailure_GIT_COMMIT_COMPARISON_FAILURE_CONFIGURATION:
+		return "commit comparison unavailable because Git configuration could not be read"
+	case leapmuxv1.GitCommitComparisonFailure_GIT_COMMIT_COMPARISON_FAILURE_UPSTREAM:
+		return "commit comparison unavailable because the upstream could not be read"
+	case leapmuxv1.GitCommitComparisonFailure_GIT_COMMIT_COMPARISON_FAILURE_FETCHED_ORIGIN_REFS:
+		return "commit comparison unavailable because fetched origin refs could not be read"
+	case leapmuxv1.GitCommitComparisonFailure_GIT_COMMIT_COMPARISON_FAILURE_HISTORY:
+		return "commit comparison unavailable because Git could not count commits"
+	default:
+		return "commit comparison unavailable"
+	}
 }
 
 func formatDirtyCheckoutDetail(branch, pathKey string, parts []string) string {

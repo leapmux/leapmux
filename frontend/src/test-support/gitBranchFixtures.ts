@@ -1,4 +1,6 @@
-import type { GitBranchEntry, InspectBranchDeletionResponse, InspectWorktreeRemovalResponse } from '~/generated/proto/leapmux/v1/git_pb'
+import type { BranchGitState, GitBranchEntry, InspectBranchDeletionResponse, InspectWorktreeRemovalResponse } from '~/generated/proto/leapmux/v1/git_pb'
+import { create } from '@bufbuild/protobuf'
+import { BranchGitStateSchema, GitCommitComparisonBasis, GitCommitComparisonSchema, GitPublicationSchema, GitPublicationState } from '~/generated/proto/leapmux/v1/git_pb'
 
 /**
  * Fixtures for the git inspect responses the branch dialogs drive.
@@ -28,19 +30,11 @@ export function makeBranches(names: string[]): GitBranchEntry[] {
   } as GitBranchEntry))
 }
 
-export function makeInspectResp(overrides: Partial<InspectBranchDeletionResponse> & Partial<{
-  diffAdded: number
-  diffDeleted: number
-  diffUntracked: number
-  unpushedCommitCount: number
-  hasUncommittedChanges: boolean
-  upstreamExists: boolean
-  remoteBranchMissing: boolean
-  originExists: boolean
-  canPush: boolean
-  /** Convenience: pass branch names; converted to GitBranchEntry rows. */
-  branchNames: string[]
-}> = {}): InspectBranchDeletionResponse {
+export type BranchGitFixture = Partial<Omit<BranchGitState, '$typeName'>> & {
+  unpushedCommitCount?: number
+}
+
+export function splitBranchGitFixture<T extends BranchGitFixture>(overrides: T) {
   const {
     diffAdded = 0,
     diffDeleted = 0,
@@ -51,11 +45,47 @@ export function makeInspectResp(overrides: Partial<InspectBranchDeletionResponse
     remoteBranchMissing = false,
     originExists = true,
     canPush = false,
-    gitState,
-    branchNames,
-    branches,
+    comparison,
+    publication,
     ...rest
   } = overrides
+  const basis = upstreamExists && !remoteBranchMissing
+    ? GitCommitComparisonBasis.UPSTREAM
+    : GitCommitComparisonBasis.FETCHED_ORIGIN
+  const publicationState = !upstreamExists || remoteBranchMissing
+    ? GitPublicationState.NOT_FETCHED
+    : unpushedCommitCount === 0
+      ? GitPublicationState.UP_TO_DATE
+      : GitPublicationState.DIFFERENT
+  const gitState = create(BranchGitStateSchema, {
+    diffAdded,
+    diffDeleted,
+    diffUntracked,
+    hasUncommittedChanges,
+    upstreamExists,
+    remoteBranchMissing,
+    originExists,
+    canPush,
+    comparison: comparison ?? create(GitCommitComparisonSchema, {
+      basis,
+      result: { case: 'aheadCount', value: unpushedCommitCount },
+    }),
+    ...(publication || canPush
+      ? {
+          publication: publication ?? create(GitPublicationSchema, {
+            destinationRef: 'refs/heads/feature',
+            state: publicationState,
+          }),
+        }
+      : {}),
+  })
+  return { gitState, rest }
+}
+
+export function makeInspectResp(overrides: Partial<InspectBranchDeletionResponse> & BranchGitFixture & {
+  branchNames?: string[]
+} = {}): InspectBranchDeletionResponse {
+  const { gitState: defaultGitState, rest: { gitState, branchNames, branches, ...rest } } = splitBranchGitFixture(overrides)
   // Default non-worktree responses include a picker list (the doomed
   // branch is in there too — the dialog filters it out). The worktree
   // path leaves `branches` empty to mirror the worker's contract.
@@ -74,18 +104,7 @@ export function makeInspectResp(overrides: Partial<InspectBranchDeletionResponse
     branches: branches ?? (branchNames
       ? makeBranches(branchNames)
       : defaultBranches),
-    gitState: gitState ?? ({
-      $typeName: 'leapmux.v1.BranchGitState',
-      diffAdded,
-      diffDeleted,
-      diffUntracked,
-      unpushedCommitCount,
-      hasUncommittedChanges,
-      upstreamExists,
-      remoteBranchMissing,
-      originExists,
-      canPush,
-    } as InspectBranchDeletionResponse['gitState']),
+    gitState: gitState ?? defaultGitState,
     ...rest,
   } as InspectBranchDeletionResponse
 }

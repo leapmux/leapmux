@@ -1,9 +1,10 @@
 import type { Component } from 'solid-js'
-import type { BranchGitState } from '~/generated/proto/leapmux/v1/git_pb'
+import type { BranchGitState, GitPublication } from '~/generated/proto/leapmux/v1/git_pb'
 import type { PathFlavor } from '~/lib/paths'
 import { Show } from 'solid-js'
 import { WorkingTreeRows } from '~/components/common/WorkingTree'
 import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
+import { GitCommitComparisonBasis, GitCommitComparisonFailure, GitPublicationState } from '~/generated/proto/leapmux/v1/git_pb'
 import { pluralize } from '~/lib/plural'
 import { diffStatsFromRepo } from '~/stores/repoGit.store'
 import * as css from './BranchStatusInfo.css'
@@ -63,19 +64,53 @@ export interface BranchStatusInfoProps {
 // uncommitted changes.
 function isClean(gs: BranchGitState): boolean {
   return !gs.hasUncommittedChanges
-    && gs.unpushedCommitCount === 0
-    && !gs.remoteBranchMissing
-    && gs.upstreamExists
+    && gs.comparison?.basis === GitCommitComparisonBasis.UPSTREAM
+    && gs.comparison.result.case === 'aheadCount'
+    && gs.comparison.result.value === 0
 }
 
-// True when there's actual push work to do. `canPush` is a capability
-// check (origin exists, valid branch name), so dialogs that gate the
-// Push button on `canPush` alone keep rendering it for clean trees;
-// combine with this helper to hide the no-op.
+// Hide Push for a clean tree only when the fetched destination matches it.
+// An unavailable publication check can still leave work for Git to publish.
 export function hasPushableWork(gs: BranchGitState | undefined): boolean {
-  if (!gs || !gs.canPush)
-    return false
-  return !isClean(gs)
+  return !!gs?.canPush && (gs.hasUncommittedChanges || gs.publication?.state !== GitPublicationState.UP_TO_DATE)
+}
+
+function comparisonUnavailableMessage(reason: GitCommitComparisonFailure | undefined): string {
+  switch (reason) {
+    case GitCommitComparisonFailure.NO_ORIGIN:
+      return 'Commit comparison is unavailable because origin is not configured.'
+    case GitCommitComparisonFailure.NO_FETCHED_ORIGIN_REFS:
+      return 'Commit comparison is unavailable because no origin branches are fetched.'
+    case GitCommitComparisonFailure.CONFIGURATION:
+      return 'Git configuration could not be read for commit comparison.'
+    case GitCommitComparisonFailure.UPSTREAM:
+      return 'The upstream branch could not be read for commit comparison.'
+    case GitCommitComparisonFailure.FETCHED_ORIGIN_REFS:
+      return 'Fetched origin refs could not be read for commit comparison.'
+    case GitCommitComparisonFailure.HISTORY:
+      return 'Git could not count commits for comparison.'
+    default:
+      return 'Commit comparison is unavailable.'
+  }
+}
+
+function publicationStatus(publication: GitPublication): string {
+  const ref = publication.destinationRef
+  const label = ref.startsWith('refs/heads/')
+    ? `origin/${ref.slice('refs/heads/'.length)}`
+    : `origin (${ref})`
+  switch (publication.state) {
+    case GitPublicationState.NOT_FETCHED:
+      return `Push targets ${label}. Its tip has not been fetched.`
+    case GitPublicationState.UP_TO_DATE:
+      return `The fetched push destination ${label} matches the local branch.`
+    case GitPublicationState.DIFFERENT:
+      return `The fetched push destination ${label} differs from the local branch.`
+    default:
+      return ref
+        ? `Push targets ${label}. Its status is unavailable.`
+        : 'Git could not determine the push destination from local configuration.'
+  }
 }
 
 // Shared status block rendered by both the last-tab-close dialog and the
@@ -104,7 +139,20 @@ export const BranchStatusInfo: Component<BranchStatusInfoProps> = (props) => {
       />
       <Show when={props.branch.gitState}>
         {(gs) => {
-          const usesOriginComparison = () => gs().remoteBranchMissing || !gs().upstreamExists
+          const comparison = () => gs().comparison
+          const usesOriginComparison = () => comparison()?.basis === GitCommitComparisonBasis.FETCHED_ORIGIN
+          const count = () => {
+            const result = comparison()?.result
+            return result?.case === 'aheadCount'
+              ? result.value
+              : undefined
+          }
+          const comparisonFailure = () => {
+            const result = comparison()?.result
+            return result?.case === 'unavailable'
+              ? result.value
+              : undefined
+          }
           return (
             <>
               <Show when={gs().hasUncommittedChanges}>
@@ -114,10 +162,10 @@ export const BranchStatusInfo: Component<BranchStatusInfoProps> = (props) => {
                   <DiffStatsBadge stats={diffStatsFromRepo(gs())} />
                 </div>
               </Show>
-              <Show when={Math.max(0, gs().unpushedCommitCount ?? 0)}>
-                {count => (
+              <Show when={Math.max(0, count() ?? 0)}>
+                {ahead => (
                   <div>
-                    {pluralize(count(), 'commit')}
+                    {pluralize(ahead(), 'commit')}
                     {' '}
                     {usesOriginComparison()
                       ? 'absent from fetched origin branches.'
@@ -128,17 +176,20 @@ export const BranchStatusInfo: Component<BranchStatusInfoProps> = (props) => {
               <Show when={gs().remoteBranchMissing}>
                 <div>Upstream branch is missing locally.</div>
               </Show>
-              <Show when={usesOriginComparison() && gs().unpushedCommitCount === 0}>
+              <Show when={usesOriginComparison() && count() === 0}>
                 <div>All commits are reachable from fetched origin branches.</div>
               </Show>
-              <Show when={gs().unpushedCommitCount === undefined}>
-                <div>Commit comparison is unavailable.</div>
+              <Show when={count() === undefined}>
+                <div>{comparisonUnavailableMessage(comparisonFailure())}</div>
               </Show>
               <Show when={!gs().upstreamExists && gs().canPush}>
                 <div>Branch has no configured upstream.</div>
               </Show>
               <Show when={isClean(gs())}>
-                <div>No uncommitted changes or unpushed commits.</div>
+                <div>No uncommitted changes or commits ahead of the upstream.</div>
+              </Show>
+              <Show when={gs().publication}>
+                {publication => <div>{publicationStatus(publication())}</div>}
               </Show>
             </>
           )

@@ -854,7 +854,7 @@ func TestDirtyCloseReasonsFromInspection_DeduplicatesAndFormatsEdgeCases(t *test
 			ShouldPrompt: true,
 			BranchName:   "feat/a",
 			WorktreePath: "/repo/wt-a",
-			GitState:     &leapmuxv1.BranchGitState{HasUncommittedChanges: true, UnpushedCommitCount: proto.Int32(2), RemoteBranchMissing: true},
+			GitState:     &leapmuxv1.BranchGitState{HasUncommittedChanges: true, Comparison: fixtureCommitComparison(fetchedOriginComparison, proto.Int32(2)), RemoteBranchMissing: true},
 		},
 		{
 			Tab:          &leapmuxv1.TabIdent{TabId: "dirty-dup-2"},

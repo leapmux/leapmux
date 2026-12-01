@@ -1,6 +1,7 @@
 /// <reference types="vitest/globals" />
 import type { LastTabCloseChoice, LastTabConfirmState } from './LastTabCloseDialog'
 import type { InspectLastTabCloseResponse } from '~/generated/proto/leapmux/v1/git_pb'
+import type { BranchGitFixture } from '~/test-support/gitBranchFixtures'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -11,6 +12,7 @@ import { LastTabCloseTarget } from '~/generated/proto/leapmux/v1/git_pb'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { deferred } from '~/test-support/async'
+import { splitBranchGitFixture } from '~/test-support/gitBranchFixtures'
 import { LastTabCloseDialog } from './LastTabCloseDialog'
 
 vi.mock('~/api/workerRpc', () => ({
@@ -35,32 +37,8 @@ vi.mock('~/stores/workerInfo.store', () => ({
   },
 }))
 
-type GitStateFlat = Partial<{
-  diffAdded: number
-  diffDeleted: number
-  diffUntracked: number
-  unpushedCommitCount: number
-  hasUncommittedChanges: boolean
-  upstreamExists: boolean
-  remoteBranchMissing: boolean
-  originExists: boolean
-  canPush: boolean
-}>
-
-function makeState(overrides: Partial<LastTabConfirmState> & GitStateFlat = {}): LastTabConfirmState {
-  const {
-    diffAdded = 0,
-    diffDeleted = 0,
-    diffUntracked = 0,
-    unpushedCommitCount = 0,
-    hasUncommittedChanges = false,
-    upstreamExists = true,
-    remoteBranchMissing = false,
-    originExists = true,
-    canPush = false,
-    gitState,
-    ...rest
-  } = overrides
+function makeState(overrides: Partial<LastTabConfirmState> & BranchGitFixture = {}): LastTabConfirmState {
+  const { gitState: defaultGitState, rest: { gitState, ...rest } } = splitBranchGitFixture(overrides)
   return {
     $typeName: 'leapmux.v1.InspectLastTabCloseResponse',
     target: LastTabCloseTarget.BRANCH,
@@ -73,18 +51,7 @@ function makeState(overrides: Partial<LastTabConfirmState> & GitStateFlat = {}):
     // shape every response that git does not refuse carries.
     worktreeRemovalBlockedReason: '',
     branchName: 'feature',
-    gitState: gitState ?? ({
-      $typeName: 'leapmux.v1.BranchGitState',
-      diffAdded,
-      diffDeleted,
-      diffUntracked,
-      unpushedCommitCount,
-      hasUncommittedChanges,
-      upstreamExists,
-      remoteBranchMissing,
-      originExists,
-      canPush,
-    } as LastTabConfirmState['gitState']),
+    gitState: gitState ?? defaultGitState,
     workerId: 'w1',
     tabId: 't1',
     tabType: TabType.AGENT,
@@ -593,7 +560,7 @@ describe('LastTabCloseDialog', () => {
 
   it('shows the "no changes" line when the branch is clean', () => {
     renderDialog(makeState())
-    expect(screen.getByText('No uncommitted changes or unpushed commits.')).toBeInTheDocument()
+    expect(screen.getByText('No uncommitted changes or commits ahead of the upstream.')).toBeInTheDocument()
   })
 
   /**

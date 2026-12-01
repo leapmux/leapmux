@@ -1004,7 +1004,7 @@ describe('DeleteBranchDialog', () => {
     )
     renderDialog()
     await waitFor(() => expect(screen.getByText(/Switch this working directory to:/)).toBeInTheDocument())
-    expect(screen.getByText(/No uncommitted changes or unpushed commits/)).toBeInTheDocument()
+    expect(screen.getByText(/No uncommitted changes or commits ahead of the upstream/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Commit and Push/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Push' })).toBeNull()
   })
@@ -1378,7 +1378,7 @@ describe('DeleteBranchDialog', () => {
     // BranchStatusInfo renders when neither uncommitted nor unpushed
     // remain — so its presence implies the refreshed gitState flowed
     // through.
-    await waitFor(() => expect(screen.getByText(/No uncommitted changes or unpushed commits/)).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText(/No uncommitted changes or commits ahead of the upstream/)).toBeInTheDocument())
     expect(screen.queryByText(/2 commits not pushed/)).toBeNull()
     // The Push button disappears too (canPush flipped to false), which
     // the footer's `info()?.gitState?.canPush` already read reactively

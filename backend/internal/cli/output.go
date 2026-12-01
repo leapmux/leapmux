@@ -100,6 +100,23 @@ func (p *Printer) Result(v any) error {
 	}
 }
 
+// Record prints one command result whose nested lists are fields of the
+// record. In NDJSON and TSV, those lists stay with the surrounding fields.
+func (p *Printer) Record(v any) error {
+	if isNil(v) {
+		return nil
+	}
+	out := completeWriter{w: p.Out}
+	switch p.Format {
+	case FormatNDJSON:
+		return writeJSONLine(out, projectRecordFields(v, p.Fields))
+	case FormatTSV:
+		return writeStructuredTSVRecord(out, v, p.Fields)
+	default:
+		return p.Result(v)
+	}
+}
+
 func (p *Printer) writeJSONData(w io.Writer, v any) error {
 	if len(p.Fields) > 0 {
 		v = projectValueFields(v, p.Fields)

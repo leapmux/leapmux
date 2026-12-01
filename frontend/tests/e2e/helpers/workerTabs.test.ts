@@ -3,7 +3,7 @@ import { create } from '@bufbuild/protobuf'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentStatus, WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
 import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
-import { InspectLastTabCloseResponseSchema, LastTabCloseTarget, WorkerGitService } from '~/generated/proto/leapmux/v1/git_pb'
+import { GitCommitComparisonBasis, GitCommitComparisonSchema, InspectLastTabCloseResponseSchema, LastTabCloseTarget, WorkerGitService } from '~/generated/proto/leapmux/v1/git_pb'
 import { TerminalStatus, WorkerTerminalService } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerTabService } from '~/generated/proto/leapmux/v1/worker_tab_pb'
 import { callHub, getTestChannel } from './api'
@@ -578,7 +578,10 @@ describe('inspectLastTabCloseViaAPI', () => {
       gitState: {
         canPush: true,
         hasUncommittedChanges: true,
-        unpushedCommitCount: 3,
+        comparison: {
+          basis: GitCommitComparisonBasis.FETCHED_ORIGIN,
+          result: { case: 'aheadCount', value: 3 },
+        },
         remoteBranchMissing: true,
       },
     }))
@@ -592,7 +595,10 @@ describe('inspectLastTabCloseViaAPI', () => {
         branchName: 'feature',
         canPush: true,
         hasUncommittedChanges: true,
-        unpushedCommitCount: 3,
+        comparison: create(GitCommitComparisonSchema, {
+          basis: GitCommitComparisonBasis.FETCHED_ORIGIN,
+          result: { case: 'aheadCount', value: 3 },
+        }),
         remoteBranchMissing: true,
       })
     expect(callWorker).toHaveBeenCalledExactlyOnceWith('worker', WorkerGitService.method.inspectLastTabClose, {
@@ -600,7 +606,7 @@ describe('inspectLastTabCloseViaAPI', () => {
     })
   })
 
-  it('reads an absent git state as a branch with nothing to push or keep', async () => {
+  it('reports no commit comparison for a close that skips inspection', async () => {
     callWorker.mockResolvedValue(create(InspectLastTabCloseResponseSchema, {
       target: LastTabCloseTarget.NONE,
     }))
@@ -614,7 +620,7 @@ describe('inspectLastTabCloseViaAPI', () => {
         branchName: '',
         canPush: false,
         hasUncommittedChanges: false,
-        unpushedCommitCount: 0,
+        comparison: undefined,
         remoteBranchMissing: false,
       })
   })

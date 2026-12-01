@@ -806,17 +806,32 @@ func (h *OutputHandler) agentActivityWithRowsCtx(ctx context.Context, agentID, r
 // WORKING, and `published` is written only together with hasPublished, so no
 // window can be open when this returns the fallback.
 func (h *OutputHandler) AgentActivityPublished(agentID, rootAgentID string) leapmuxv1.AgentActivityState {
+	if state, ok := h.loadPublishedActivity(agentID); ok {
+		return state
+	}
+	return h.AgentActivitySnapshot(agentID, rootAgentID).State
+}
+
+// agentActivityForReply reuses the exact sample when nothing was published.
+func (h *OutputHandler) agentActivityForReply(ctx context.Context, agentID, rootAgentID string) (AgentActivity, leapmuxv1.AgentActivityState) {
+	exact, _ := h.agentActivityWithRowsCtx(ctx, agentID, rootAgentID)
+	published, ok := h.loadPublishedActivity(agentID)
+	if !ok {
+		published = exact.State
+	}
+	return exact, published
+}
+
+func (h *OutputHandler) loadPublishedActivity(agentID string) (leapmuxv1.AgentActivityState, bool) {
 	// Load, not activityFor: a pure read must not mint an entry.
 	if v, ok := h.activity.Load(agentID); ok {
 		st := v.(*agentActivity)
 		st.mu.Lock()
 		published, has := st.published, st.hasPublished
 		st.mu.Unlock()
-		if has {
-			return published
-		}
+		return published, has
 	}
-	return h.AgentActivitySnapshot(agentID, rootAgentID).State
+	return leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_UNSPECIFIED, false
 }
 
 // activitySnapshotFrom derives activity for a resolved root and an existing registry snapshot.

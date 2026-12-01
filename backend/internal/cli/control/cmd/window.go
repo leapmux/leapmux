@@ -539,7 +539,7 @@ func runWindowClose(inv *cli.Invocation) (any, error) {
 	if err := guardLayoutClose("floating window "+fw.GetWindowId(), tabs, boolFlag(inv, allowSelfFlag)); err != nil {
 		return nil, err
 	}
-	if err := guardBulkCloseTabs(cc, tabs, boolFlag(inv, "allow-busy")); err != nil {
+	if err := guardBulkCloseTabs(inv.Printer, cc, tabs, boolFlag(inv, "allow-busy")); err != nil {
 		return nil, err
 	}
 	var ops []*leapmuxv1.CrdtOp

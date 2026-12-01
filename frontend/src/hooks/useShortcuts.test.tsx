@@ -14,13 +14,11 @@ const refreshFileTree = vi.fn()
 const toggleHiddenFiles = vi.fn()
 
 const openInExternalAppMock = vi.fn()
-const runtimeStateMock = vi.fn()
 const loadExternalAppsMock = vi.fn()
 const showWarnToastMock = vi.fn()
 
 vi.mock('~/api/platformBridge', () => ({
   desktopHub: () => null,
-  getRuntimeState: () => runtimeStateMock(),
   isTauriApp: () => false,
   openWebInspector: vi.fn(),
   platformBridge: {
@@ -67,7 +65,6 @@ afterEach(() => {
   // declared `Promise<void>`, and the launch path attaches a `.catch` to it.
   openInExternalAppMock.mockReset()
   openInExternalAppMock.mockResolvedValue(undefined)
-  runtimeStateMock.mockReset()
   loadExternalAppsMock.mockReset()
   showWarnToastMock.mockReset()
 })
@@ -139,12 +136,7 @@ function makeProps() {
     toggleFocusedChatOutline: vi.fn(),
     backFocusedChat: vi.fn(),
     writeToFocusedTerminal: vi.fn(),
-    getCurrentTabContext: () => ({
-      workerId: '',
-      workingDir: '',
-      homeDir: '',
-      gitToplevel: '',
-    }),
+    getLocalActiveWorkingDir: (): string | undefined => undefined,
     customKeybindings: () => [],
     preferredExternalAppId: (): string | undefined => undefined,
     setPreferredExternalAppId: vi.fn(),
@@ -598,39 +590,14 @@ describe('useShortcuts', () => {
   })
 
   describe('app.openInExternalApp', () => {
-    // Don't use a default parameter — JS treats `makeSoloProps(undefined)` as
-    // "no argument supplied" and substitutes the default, which is the
-    // opposite of what we want for the no-workingDir case.
-    function makeSoloProps(workingDir: string | undefined) {
+    function makeExternalAppProps(workingDir: string | undefined) {
       const props = makeProps()
-      props.getCurrentTabContext = () => ({
-        workerId: '',
-        workingDir: workingDir ?? '',
-        homeDir: '',
-        gitToplevel: '',
-      })
+      props.getLocalActiveWorkingDir = () => workingDir
       return props
     }
 
-    function soloRuntime(localSolo = true) {
-      return {
-        shellMode: localSolo ? 'solo' : 'distributed',
-        connected: true,
-        hubUrl: '',
-        capabilities: {
-          mode: 'tauri-desktop-solo',
-          tunnels: true,
-          appControl: true,
-          windowControl: true,
-          systemPermissions: true,
-          localSolo,
-        },
-      }
-    }
-
     it('does nothing when there is no active working dir', async () => {
-      const props = makeSoloProps(undefined)
-      runtimeStateMock.mockResolvedValue(soloRuntime(true))
+      const props = makeExternalAppProps(undefined)
       loadExternalAppsMock.mockResolvedValue([
         { id: 'vscode', displayName: 'VS Code' },
       ])
@@ -641,13 +608,20 @@ describe('useShortcuts', () => {
       expect(openInExternalAppMock).not.toHaveBeenCalled()
     })
 
-    it('does nothing when not in solo mode', async () => {
-      const props = makeSoloProps('/p')
-      runtimeStateMock.mockResolvedValue(soloRuntime(false))
+    it('does not launch an application for a remote tab in solo mode', async () => {
+      const props = {
+        ...makeExternalAppProps('/same/path'),
+        getCurrentTabContext: () => ({
+          workerId: 'remote-worker',
+          workingDir: '/same/path',
+          homeDir: '',
+          gitToplevel: '',
+        }),
+        getLocalActiveWorkingDir: () => undefined,
+      }
       loadExternalAppsMock.mockResolvedValue([
-        { id: 'vscode', displayName: 'VS Code' },
+        editorApp('vscode', 'VS Code'),
       ])
-
       renderShortcuts(props)
 
       await getCommand('app.openInExternalApp')!.handler()
@@ -655,8 +629,7 @@ describe('useShortcuts', () => {
     })
 
     it('does nothing when no applications are detected', async () => {
-      const props = makeSoloProps('/p')
-      runtimeStateMock.mockResolvedValue(soloRuntime(true))
+      const props = makeExternalAppProps('/p')
       loadExternalAppsMock.mockResolvedValue([])
 
       renderShortcuts(props)
@@ -666,8 +639,7 @@ describe('useShortcuts', () => {
     })
 
     it('opens the remembered application when set', async () => {
-      const props = makeSoloProps('/p')
-      runtimeStateMock.mockResolvedValue(soloRuntime(true))
+      const props = makeExternalAppProps('/p')
       loadExternalAppsMock.mockResolvedValue([
         { id: 'vscode', displayName: 'VS Code' },
         { id: 'zed', displayName: 'Zed' },
@@ -682,8 +654,7 @@ describe('useShortcuts', () => {
     })
 
     it('falls back to first detected application when MRU is unset', async () => {
-      const props = makeSoloProps('/p')
-      runtimeStateMock.mockResolvedValue(soloRuntime(true))
+      const props = makeExternalAppProps('/p')
       loadExternalAppsMock.mockResolvedValue([
         { id: 'vscode', displayName: 'VS Code' },
         { id: 'zed', displayName: 'Zed' },
@@ -700,8 +671,7 @@ describe('useShortcuts', () => {
     })
 
     it('falls back to first detected when MRU points at an uninstalled application', async () => {
-      const props = makeSoloProps('/p')
-      runtimeStateMock.mockResolvedValue(soloRuntime(true))
+      const props = makeExternalAppProps('/p')
       loadExternalAppsMock.mockResolvedValue([
         { id: 'vscode', displayName: 'VS Code' },
       ])
@@ -717,8 +687,7 @@ describe('useShortcuts', () => {
     // The file manager is a first-class choice, so the shortcut opens it like
     // any other application rather than treating it as a target it must skip.
     it('opens the file manager when that is the remembered application', async () => {
-      const props = makeSoloProps('/p')
-      runtimeStateMock.mockResolvedValue(soloRuntime(true))
+      const props = makeExternalAppProps('/p')
       loadExternalAppsMock.mockResolvedValue([
         fileManagerApp('Finder'),
         editorApp('vscode', 'VS Code'),
@@ -736,8 +705,7 @@ describe('useShortcuts', () => {
     // every platform and is always present, so an unset pin that took the
     // first entry would open Finder on a machine with an editor installed.
     it('prefers an editor over the file manager when nothing is remembered', async () => {
-      const props = makeSoloProps('/p')
-      runtimeStateMock.mockResolvedValue(soloRuntime(true))
+      const props = makeExternalAppProps('/p')
       loadExternalAppsMock.mockResolvedValue([
         fileManagerApp('Finder'),
         editorApp('vscode', 'VS Code'),
@@ -754,8 +722,7 @@ describe('useShortcuts', () => {
     // A refused launch is indistinguishable from an application opening behind
     // this window, so it is reported rather than only logged.
     it('reports a refused launch, naming the application', async () => {
-      const props = makeSoloProps('/p')
-      runtimeStateMock.mockResolvedValue(soloRuntime(true))
+      const props = makeExternalAppProps('/p')
       loadExternalAppsMock.mockResolvedValue([
         editorApp('vscode', 'VS Code'),
       ])
@@ -775,8 +742,7 @@ describe('useShortcuts', () => {
     // A toast built from `formatErrorMessage` dropped it and showed the
     // caller's sentence alone.
     it('puts the sidecar reason in the toast when the rejection is a plain string', async () => {
-      const props = makeSoloProps('/p')
-      runtimeStateMock.mockResolvedValue(soloRuntime(true))
+      const props = makeExternalAppProps('/p')
       loadExternalAppsMock.mockResolvedValue([
         editorApp('zed', 'Zed'),
       ])

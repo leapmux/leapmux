@@ -79,11 +79,11 @@ afterEach(() => {
 })
 
 function renderButton(workingDir: string | undefined = '/home/u/proj') {
-  return render(withPreferences(() => <OpenInAppButton workingDir={() => workingDir} />))
+  return render(withPreferences(() => <OpenInAppButton localWorkingDir={() => workingDir} />))
 }
 
 function renderButtonNoDir() {
-  return render(withPreferences(() => <OpenInAppButton workingDir={() => undefined} />))
+  return render(withPreferences(() => <OpenInAppButton localWorkingDir={() => undefined} />))
 }
 
 /**
@@ -219,7 +219,7 @@ describe('open in app button', () => {
     listAppsMock.mockResolvedValue([
       editorApp('zed', 'Zed'),
     ])
-    render(withPreferences(() => <OpenInAppButton workingDir={() => ''} />))
+    render(withPreferences(() => <OpenInAppButton localWorkingDir={() => ''} />))
     await new Promise(r => setTimeout(r, 0))
     expect(screen.queryByTestId('open-in-app')).toBeNull()
     expect(openInExternalAppMock).not.toHaveBeenCalled()
