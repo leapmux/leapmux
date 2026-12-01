@@ -52,9 +52,9 @@ import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
 import { captureAgentFleetClip, captureInputQueueClip, captureParallelWorktreesClip, captureRemoteWorkersClip, captureTilingFloatingClip, captureTranscriptNavigationClip } from './siteClips'
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
-import { fleetRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
+import { fleetRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
 import { formatMediaTargetList, formatMediaUsage, parseMediaSelection } from './siteMediaSelection'
-import { centerCanvasClip, clampClip, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer } from './sitePageHelpers'
+import { centerCanvasClip, clampClip, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer } from './sitePageHelpers'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright-core') as typeof import('@playwright/test')
@@ -1215,15 +1215,14 @@ async function captureTranscriptNavigationViews(
     const tile = p.locator('[data-testid="tile"]').first()
     await tile.waitFor({ state: 'visible', timeout: 20_000 })
 
-    for (const turn of TRANSCRIPT_NAV_TURNS) {
-      await typeComposerAndSend(p, turn.prompt)
-      await waitForTileAnswer(tile, turn.marker)
-    }
+    await seedTranscriptNavSteps(p, tile, TRANSCRIPT_NAV_TURNS)
 
     const rail = visibleOnly(p.locator(RAIL))
     await rail.waitFor({ state: 'visible', timeout: 15_000 })
-    await waitFor('six reader marks on the scroll rail', async () => {
-      return (await visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).count()) === TRANSCRIPT_NAV_TURNS.length
+    await waitFor('reader marks and density cells on the scroll rail', async () => {
+      const readerCount = await visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).count()
+      const densityCount = await visibleOnly(p.locator('[data-testid="chat-scroll-rail-density"]')).count()
+      return readerCount >= TRANSCRIPT_NAV_PROMPT_COUNT - 2 && densityCount > 0
     }, 15_000)
 
     const chatClip = await centerCanvasClip(p)
@@ -1365,7 +1364,7 @@ async function main(): Promise<void> {
       rules: [
         ...fleetRules(repos),
         ...workspaceTabRules(),
-        ...transcriptNavRules(),
+        ...transcriptNavRules(repos),
         {
           // Codex consolidates its memories after a turn, in requests of its own. The shared
           // housekeeping rule matches another wording of that request. Without this rule each

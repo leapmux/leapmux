@@ -20,8 +20,8 @@ import { queuedInputRow } from '../tests/e2e/helpers/steer'
 import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
 import { chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
-import { FLEET_AGENTS, TRANSCRIPT_NAV_TURNS, WORKSPACE_TAB_TURNS } from './siteFleetScript'
-import { activeTab, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, hideSiteMediaTooltips, installRegisterWorkerRoutes, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, parseSessionCookie, presentWorkerAsLinuxHost, requireBox, requireTileId, resetLeftSidebarScroll, sendToTile, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, usePlainBusyText, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer } from './sitePageHelpers'
+import { FLEET_AGENTS, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, WORKSPACE_TAB_TURNS } from './siteFleetScript'
+import { activeTab, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, hideSiteMediaTooltips, installRegisterWorkerRoutes, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, parseSessionCookie, presentWorkerAsLinuxHost, requireBox, requireTileId, resetLeftSidebarScroll, seedTranscriptNavSteps, sendToTile, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, usePlainBusyText, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer } from './sitePageHelpers'
 import { SiteVideoRecorder } from './siteVideoRecorder'
 
 /**
@@ -890,16 +890,15 @@ export async function captureTranscriptNavigationClip(
       const tile = p.locator('[data-testid="tile"]').first()
       await tile.waitFor({ state: 'visible', timeout: 20_000 })
 
-      // Seed the six turns so the conversation overflows and populates both rail lanes.
-      for (const turn of TRANSCRIPT_NAV_TURNS) {
-        await typeComposerAndSend(p, turn.prompt)
-        await waitForTileAnswer(tile, turn.marker)
-      }
+      // Seed the rich gateway audit turns so the rail populates reader, attention, and center-spine density.
+      await seedTranscriptNavSteps(p, tile, TRANSCRIPT_NAV_TURNS)
 
       const rail = visibleOnly(p.locator(RAIL))
       await rail.waitFor({ state: 'visible', timeout: 15_000 })
-      await waitFor('six reader marks on the scroll rail', async () => {
-        return (await visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).count()) === TRANSCRIPT_NAV_TURNS.length
+      await waitFor('reader marks and density cells on the scroll rail', async () => {
+        const readerCount = await visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).count()
+        const densityCount = await visibleOnly(p.locator('[data-testid="chat-scroll-rail-density"]')).count()
+        return readerCount >= TRANSCRIPT_NAV_PROMPT_COUNT - 2 && densityCount > 0
       }, 15_000)
 
       // Settle theme and syntax colors first, then scroll slightly so frame 0 (poster) captures the lit rail.
