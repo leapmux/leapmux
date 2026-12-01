@@ -1,6 +1,6 @@
 import type { Accessor } from 'solid-js'
 import type { ExternalApp } from '~/api/platformBridge'
-import { createMemo, createResource, createSignal } from 'solid-js'
+import { createEffect, createMemo, createSignal, on } from 'solid-js'
 import { withChatScrollPreserved } from '~/components/chat/chatScrollPreserve'
 import { usePreferences } from '~/context/PreferencesContext'
 import { externalApps, launchExternalApp, loadExternalApps, resolvePreferredExternalApp } from '~/lib/externalApps'
@@ -48,23 +48,13 @@ export interface ExternalApps {
 export function useExternalApps(enabled: Accessor<boolean>): ExternalApps {
   const prefs = usePreferences()
 
-  // A trigger, not a store. Solid skips the fetcher entirely for a falsy
-  // source, which IS the gate, and the answer goes to the shared signal rather
-  // than into this resource's value.
-  //
-  // Caught here: Solid re-throws a rejected resource from the accessor, and the
-  // accessor is read inside menu JSX, so a sidecar that cannot answer would
-  // replace the whole shell with the route's error boundary instead of hiding
-  // one item.
-  createResource(enabled, async () => {
-    try {
-      await loadExternalApps()
+  createEffect(on(enabled, (isEnabled) => {
+    if (isEnabled) {
+      void loadExternalApps().catch((err: unknown) => {
+        log.warn('Could not list external apps', { err })
+      })
     }
-    catch (err: unknown) {
-      log.warn('list_external_apps failed; offering no application', { err })
-    }
-    return true
-  })
+  }))
 
   // Sorted by display name, through the shared comparator so the order matches
   // every other name list in the app and does not depend on the browser's

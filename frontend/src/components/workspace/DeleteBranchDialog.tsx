@@ -2,7 +2,7 @@ import type { Component } from 'solid-js'
 import type { BusyTab } from '~/components/shell/tabBusyProbe'
 import type { InspectBranchDeletionResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { Tab } from '~/stores/tab.types'
-import { createMemo, createResource, createSignal, createUniqueId, For, Show } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, For, onMount, Show } from 'solid-js'
 import { workerGit } from '~/api/workerRpc'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { labelRow } from '~/components/common/Dialog.css'
@@ -17,6 +17,7 @@ import { resolveStampedBranch } from '~/components/workspace/branchStamp'
 import { BranchStatusInfo, hasPushableWork } from '~/components/workspace/BranchStatusInfo'
 import { PushBranchButton } from '~/components/workspace/PushBranchButton'
 import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
+import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { useDeleteBranchInspect } from '~/hooks/useDeleteBranchInspect'
 import { useDialogSubmit } from '~/hooks/useDialogSubmit'
 import { useWorkerHomeDir } from '~/hooks/useWorkerHomeDir'
@@ -28,6 +29,11 @@ import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText, warningText } from '~/styles/shared.css'
 
 const log = createLogger('DeleteBranchDialog')
+
+type ActivityCheck
+  = | { status: 'checking' }
+    | { status: 'ready', tabs: BusyTab[] }
+    | { status: 'failed', message: string }
 
 function countTabs(tabs: readonly Tab[]): { agents: number, terminals: number, files: number, images: number } {
   let agents = 0
@@ -236,16 +242,38 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
     return i?.isWorktree ? i.worktreeRemovalBlockedReason : ''
   })
 
-  // The busy scan for the group, resolved once per tab set. Delete stays
-  // disabled while it runs: this dialog destroys a directory, and confirming
-  // before the warning lands is the one order that makes the warning useless.
-  const [busyTabs] = createResource(() => props.tabs, tabs => props.probeBusy(tabs))
+  // The tab snapshot belongs to this dialog. Publish its activity check as
+  // plain state so the warning can render while either inspection is pending.
+  const [activityCheck, setActivityCheck] = createSignal<ActivityCheck>({ status: 'checking' })
+  const activityFetch = createGuardedFetch<void, BusyTab[]>({
+    fetch: () => props.probeBusy(props.tabs),
+    applySuccess: tabs => setActivityCheck({ status: 'ready', tabs }),
+    onError: (err) => {
+      log.warn('Could not check tab activity', err)
+      const fallback = 'Could not check tab activity'
+      const message = formatErrorMessage(err, fallback) || fallback
+      setActivityCheck({ status: 'failed', message })
+    },
+  })
+  onMount(() => void activityFetch.run())
+  const busyTabs = () => {
+    const check = activityCheck()
+    return check.status === 'ready' && check.tabs.length > 0
+      ? check.tabs
+      : undefined
+  }
+  const activityError = () => {
+    const check = activityCheck()
+    return check.status === 'failed'
+      ? check.message
+      : undefined
+  }
 
   const canSubmit = () => {
     const i = info()
     if (!i)
       return false
-    if (busyTabs.loading)
+    if (activityCheck().status !== 'ready')
       return false
     // Refuse re-clicks while either delete is in flight (both paths drive
     // `run`, so the busy overlay is up and a second confirm must no-op).
@@ -517,17 +545,19 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
             />
             {/* The running work this close would interrupt, named the way every
                 other close surface names it. */}
-            <Show when={busyTabs()?.length}>
-              <div class={busyGroupList} data-testid="branch-delete-busy">
-                <For each={busyTabs()}>
-                  {busy => (
-                    <div>
-                      <strong>{busy.title}</strong>
-                      <TabBusyDetails reason={busy.reason} />
-                    </div>
-                  )}
-                </For>
-              </div>
+            <Show when={busyTabs()}>
+              {tabs => (
+                <div class={busyGroupList} data-testid="branch-delete-busy">
+                  <For each={tabs()}>
+                    {busy => (
+                      <div>
+                        <strong>{busy.title}</strong>
+                        <TabBusyDetails reason={busy.reason} />
+                      </div>
+                    )}
+                  </For>
+                </div>
+              )}
             </Show>
             {/* What Delete actually does, which is the one fact that separates
                 the two paths and the one the old copy never stated: a worktree
@@ -602,6 +632,9 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
           <Spinner />
           Inspecting branch state
         </div>
+      </Show>
+      <Show when={activityError()}>
+        {message => <div class={errorText} role="alert">{message()}</div>}
       </Show>
     </WorkerDialogShell>
   )

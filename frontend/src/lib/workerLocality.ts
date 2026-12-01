@@ -22,9 +22,7 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
  * never probes anything beyond the `Worker` proto -- this asks the desktop
  * shell as well, through the caller.
  *
- * `localSolo` is a PARAMETER rather than a read, because `getRuntimeState()` is
- * async and reaches components through a `createResource`. A synchronous
- * accessor cannot read it.
+ * The caller supplies the latest capability from `useLocalSolo`.
  *
  * Do NOT add an `isTauriApp()` term. Its absence at `OpenInAppButton` is
  * deliberate and documented: under `task dev-desktop` the webview points at

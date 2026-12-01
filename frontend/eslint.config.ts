@@ -56,11 +56,29 @@ const LINE_START_WHITESPACE_RESTRICTED_SYNTAX = {
 const BASE_RESTRICTED_SYNTAX = [...ANTFU_RESTRICTED_SYNTAX, DOM_TITLE_RESTRICTED_SYNTAX, LINE_START_WHITESPACE_RESTRICTED_SYNTAX]
 
 /**
- * The Dexie import ban the storage block puts on all of `src/`, factored for
- * the same reason: the chat layer blocks below restate `ts/no-restricted-imports`
- * for their trees and must keep it.
+ * Production code uses plain state for loading. The route module loader
+ * owns the startup fallback and never suspends a mounted view.
  */
+const SUSPENDING_IMPORT_PATHS = [
+  {
+    name: 'solid-js',
+    importNames: [
+      'createResource',
+      'lazy',
+      'Suspense',
+      'SuspenseList',
+    ],
+    message: 'Use signal-backed loading. Keep module loading outside the mounted view.',
+  },
+  {
+    name: '@solidjs/router',
+    importNames: ['createAsync', 'createAsyncStore'],
+    message: 'Use signal-backed loading for route data.',
+  },
+] as const
+
 const BASE_RESTRICTED_IMPORT_PATHS = [
+  ...SUSPENDING_IMPORT_PATHS,
   {
     name: 'dexie',
     message: 'Open IndexedDB through ~/lib/idb (createIdbConnection).',
@@ -203,7 +221,12 @@ export default antfu({
   rules: {
     'no-restricted-globals': 'off',
     'no-restricted-properties': 'off',
-    'ts/no-restricted-imports': 'off',
+    'ts/no-restricted-imports': [
+      'error',
+      {
+        paths: [...SUSPENDING_IMPORT_PATHS],
+      },
+    ],
   },
 }, {
   // `title` on a DOM element is banned. Use `<Tooltip>` (or a component that

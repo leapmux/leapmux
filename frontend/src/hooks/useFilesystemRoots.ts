@@ -19,11 +19,6 @@ interface UseFilesystemRootsResult {
 /**
  * Reactive wrapper around the `listFilesystemRoots` worker RPC.
  *
- * Plain signals plus an effect rather than `createResource`, for the reason
- * `useAvailableShells` states: the router's Suspense boundary unmounts the
- * whole route while a resource loads, flashing blank under any dialog that
- * reads it during the first fetch.
- *
  * `workerId` says WHICH worker; `enabled` says whether to ask. A POSIX caller
  * passes `enabled: false`: `filesystemRoot` already knows that a POSIX worker
  * has exactly one root, so the round trip would buy nothing. The two are

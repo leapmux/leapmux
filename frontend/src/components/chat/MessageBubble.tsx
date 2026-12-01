@@ -17,7 +17,7 @@ import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import Check from 'lucide-solid/icons/check'
 import Copy from 'lucide-solid/icons/copy'
 
-import { createEffect, createMemo, createResource, createSignal, ErrorBoundary, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, ErrorBoundary, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { render } from 'solid-js/web'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { attachContextMenuGesture } from '~/components/common/contextMenuGesture'
@@ -66,12 +66,12 @@ function messageErrorFallback(label: string) {
     const rawStack = err instanceof Error
       ? err.stack
       : undefined
-    const [resolved] = createResource(
-      () => rawStack,
-      stack => stack
-        ? resolveStack(stack)
-        : Promise.resolve(undefined),
-    )
+    const [resolved, setResolved] = createSignal<string>()
+    if (rawStack) {
+      onMount(() => {
+        void resolveStack(rawStack).then(setResolved, err => logger.warn('Could not resolve the stack trace', err))
+      })
+    }
     return (
       <span class={chatStyles.systemMessage}>
         {'Failed to render message: '}

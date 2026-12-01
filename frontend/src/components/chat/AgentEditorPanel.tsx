@@ -17,7 +17,7 @@ import Pause from 'lucide-solid/icons/pause'
 import Play from 'lucide-solid/icons/play'
 import SendHorizontal from 'lucide-solid/icons/send-horizontal'
 import Square from 'lucide-solid/icons/square'
-import { createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createSignal, on, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { agentProviderLabel } from '~/components/common/AgentProviderIcon'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
@@ -27,6 +27,7 @@ import { showWarnToast } from '~/components/common/Toast'
 import { Tooltip } from '~/components/common/Tooltip'
 import { usePreferences } from '~/context/PreferencesContext'
 import { AgentActivityState, AgentInputQueuePauseReason, AgentProvider, QueueHeadDispatch } from '~/generated/proto/leapmux/v1/agent_pb'
+import { createGuardedFetch } from '~/hooks/createGuardedFetch'
 import { EDITOR_MIN_HEIGHT } from '~/lib/editor/editorMinHeight'
 import { keepFocusOnPress } from '~/lib/focusRetention'
 import { flavorFromOs } from '~/lib/paths'
@@ -397,15 +398,15 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
       equals: (previous, next) => previous?.[0] === next[0] && previous?.[1] === next[1],
     },
   )
-  const [hydratedScheduleKey] = createResource(
-    scheduleIdentity,
-    async ([key]) => {
-      await hydrateScheduleDraft(key)
-      return key
-    },
-  )
-  const scheduleHydrated = () => !hydratedScheduleKey.loading
-    && hydratedScheduleKey() === queueEdit.attachmentDraftKey()
+  type ScheduleIdentity = ReturnType<typeof scheduleIdentity>
+  const [hydratedScheduleIdentity, setHydratedScheduleIdentity] = createSignal<ScheduleIdentity>()
+  const scheduleFetch = createGuardedFetch<ScheduleIdentity, void>({
+    fetch: ([key]) => hydrateScheduleDraft(key),
+    applySuccess: (_result, identity) => setHydratedScheduleIdentity(identity),
+    onError: err => showWarnToast('Could not load the scheduled send draft', err),
+  })
+  createEffect(on(scheduleIdentity, identity => void scheduleFetch.run(identity)))
+  const scheduleHydrated = () => hydratedScheduleIdentity() === scheduleIdentity()
     && documentDraftKey() === queueEdit.attachmentDraftKey()
 
   // Restore one lifetime for text and metadata after both reads finish.

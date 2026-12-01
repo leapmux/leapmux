@@ -39,26 +39,8 @@ export const ErrorFallback: Component<ErrorFallbackProps> = (props) => {
     : undefined) ?? ''
   const [resolved, setResolved] = createSignal<string>()
 
-  // A plain signal, deliberately NOT `createResource`.
-  //
-  // Two ways a resource takes this screen down, and it is the one screen whose
-  // entire job is to stay up:
-  //
-  //   - Reading a PENDING resource during render registers with the nearest
-  //     enclosing `<Suspense>`. The route-scoped boundary sits inside one that
-  //     has no `fallback`, and a suspended Suspense with no fallback renders
-  //     NOTHING -- so the error, the stack and "Try again" would all be a blank
-  //     page for as long as the source maps take to fetch and parse. The
-  //     app-level boundary escaped this only by sitting outside every Suspense.
-  //   - Reading a REJECTED resource re-throws, every time, so a source map that
-  //     fails to load would throw out of the render below.
-  //
-  // Neither hazard exists through a signal: the raw stack paints immediately
-  // and the symbolicated one swaps in if and when it arrives.
-  //
-  // The generation counter is what keeps a second error from having its stack
-  // overwritten by a slower resolution of the first. Counted rather than
-  // re-reading `rawStack()`, so the async callback holds no reactive read.
+  // Show the raw stack immediately. Use the generation to discard a slower
+  // result for an error the boundary no longer shows.
   let generation = 0
   createEffect(on(rawStack, (stack) => {
     const mine = ++generation

@@ -1,10 +1,9 @@
 import type { ParentComponent } from 'solid-js'
 import { Router } from '@solidjs/router'
 import { FileRoutes } from '@solidjs/start/router'
-import { createEffect, createSignal, ErrorBoundary, getOwner, Match, onCleanup, onMount, runWithOwner, Show, Suspense, Switch } from 'solid-js'
+import { createEffect, createSignal, ErrorBoundary, getOwner, Match, onCleanup, onMount, runWithOwner, Show, Switch } from 'solid-js'
 import { getRuntimeState, isTauriApp, platformBridge, refreshRuntimeState } from '~/api/platformBridge'
 import { channelManager } from '~/api/workerRpc'
-import { BootSplash } from '~/components/common/BootSplash'
 import { ElevationPromptHost } from '~/components/common/ElevationPromptHost'
 import { renderErrorFallback } from '~/components/common/ErrorFallback'
 import { SetupGate } from '~/components/common/SetupGate'
@@ -31,6 +30,7 @@ import { disableTextSubstitutions } from '~/lib/textInputBehavior'
 // subscription that keeps that answer live.
 import { applyTheme, themeStore } from '~/lib/themeStore'
 import { heightFull } from '~/styles/shared.css'
+import { fileRoutesWithModuleLoading } from './routeModuleLoading'
 import '~/lib/oat'
 import '@knadh/oat/oat.min.css'
 import '@knadh/oat/oat.min.js'
@@ -218,40 +218,19 @@ export default function App() {
                   <PreferencesApplier>
                     <Router root={props => (
                       <>
-                        <Suspense fallback={<BootSplash />}>
-                          <DesktopRouteChrome>
-                            {/*
-                              Scoped below AuthProvider and PreferencesProvider deliberately:
-                              a render fault in a route resets to a freshly-rendered route and
-                              leaves the session, preferences and pooled channels alone. The
-                              outer boundary would have torn all of them down and re-bootstrapped.
-
-                              Being INSIDE the Suspense above is what forces `ErrorFallback` to
-                              keep every suspending read out of its render: a suspended Suspense
-                              with no `fallback` renders nothing, so a fallback that read a
-                              pending resource would show a blank page instead of the error.
-                            */}
-                            <ErrorBoundary fallback={renderErrorFallback}>
-                              {/*
-                                Above the outlet, so a hub whose first-run setup is
-                                not complete answers EVERY address with /setup --
-                                the routes that exist today and the ones added
-                                later. See SetupGate for why the rule cannot live
-                                in the pages.
-
-                                SignInRecoveryGate wraps it, as the outermost route
-                                gate: while a sign-in that could not report its
-                                account recovers, it replaces every address, and
-                                no gate or route below it is mounted to navigate.
-                              */}
-                              <SignInRecoveryGate>
-                                <SetupGate>
-                                  {props.children}
-                                </SetupGate>
-                              </SignInRecoveryGate>
-                            </ErrorBoundary>
-                          </DesktopRouteChrome>
-                        </Suspense>
+                        <DesktopRouteChrome>
+                          {/* A render error in the route can reset its view without
+                              resetting authentication, preferences, or channels. */}
+                          <ErrorBoundary fallback={renderErrorFallback}>
+                            {/* Setup applies to every route. Sign-in recovery
+                                takes priority while an account is being resolved. */}
+                            <SignInRecoveryGate>
+                              <SetupGate>
+                                {props.children}
+                              </SetupGate>
+                            </SignInRecoveryGate>
+                          </ErrorBoundary>
+                        </DesktopRouteChrome>
                         {/*
                           The app-wide dialogs, INSIDE the router and beside the
                           outlet rather than inside it.
@@ -265,12 +244,8 @@ export default function App() {
                           SMTP configured and an unverified account, which is
                           why it sat here unnoticed.
 
-                          BESIDE the outlet, not within it: they must not sit
-                          under the route's Suspense (a suspending navigation
-                          would replace an open prompt with the boot splash) nor
-                          under the route's ErrorBoundary. A navigation swaps
-                          `props.children` alone, so neither one remounts -- which
-                          is what `ElevationPromptHost` means by ONE registration.
+                          The dialogs sit beside the outlet and its error boundary.
+                          They stay mounted across route changes and route resets.
                         */}
                         {/*
                           Preferences reads its open state and its section
@@ -297,7 +272,7 @@ export default function App() {
                       </>
                     )}
                     >
-                      <FileRoutes />
+                      {fileRoutesWithModuleLoading(FileRoutes())}
                     </Router>
                   </PreferencesApplier>
                 </PreferencesProvider>

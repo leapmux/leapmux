@@ -1,13 +1,13 @@
 import type { Component } from 'solid-js'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
-import { createResource, createSignal, Show } from 'solid-js'
-import { getRuntimeState } from '~/api/platformBridge'
+import { createSignal, Show } from 'solid-js'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { ExternalAppIcon } from '~/components/common/ExternalAppIcons'
 import { ExternalAppMenuItems } from '~/components/common/ExternalAppMenuItems'
 import { Tooltip } from '~/components/common/Tooltip'
 import { useExternalApps } from '~/hooks/useExternalApps'
+import { useLocalSolo } from '~/hooks/useLocalSolo'
 import { shortcutHint } from '~/lib/shortcuts/display'
 import { spinner } from '~/styles/animations.css'
 import * as styles from './OpenInAppButton.css'
@@ -30,13 +30,7 @@ export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
   // whatever the active tab reports. A surface that DOES hold a worker id (the
   // sidebar's repository blocks) must use `isLocalWorker`, because a solo
   // desktop can also hold registrations for remote machines.
-  // Caught for the same reason AppShell catches it: Solid re-throws a rejected
-  // resource from the accessor, and `platformBridge` caches the rejected
-  // promise, so one failed IPC call would take out every render that reads it.
-  const [runtimeState] = createResource(async () =>
-    getRuntimeState().catch(() => undefined),
-  )
-  const eligible = () => runtimeState()?.capabilities.localSolo ?? false
+  const eligible = useLocalSolo()
 
   const external = useExternalApps(eligible)
   const [menuOpen, setMenuOpen] = createSignal(false)

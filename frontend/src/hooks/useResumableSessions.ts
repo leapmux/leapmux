@@ -42,11 +42,6 @@ export interface UseResumableSessionsResult {
  * The sessions the selected worker can offer to resume, for the selected
  * provider in the selected working directory.
  *
- * Plain signals plus an effect, NOT `createResource` — the router's Suspense
- * boundary unmounts the whole route while a resource loads, which flashes the
- * page blank under any dialog that reads it. `useAvailableShells` documents the
- * same constraint and takes the same shape.
- *
  * Three keys, not one. Shells depend on the worker alone; a session list
  * changes with the working directory the user picks in the tree AND with the
  * provider selector beside it, so all three are tracked and any change clears

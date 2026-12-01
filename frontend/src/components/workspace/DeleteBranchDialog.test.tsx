@@ -1,14 +1,17 @@
-import type { BusyTab } from '~/components/shell/tabBusyProbe'
 /// <reference types="vitest/globals" />
+import type { ParentComponent } from 'solid-js'
+import type { BusyTab } from '~/components/shell/tabBusyProbe'
 import type { DeleteBranchResponse, GitBranchEntry, InspectBranchDeletionResponse, InspectWorktreeRemovalResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { Suspense } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
 import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { deferred } from '~/test-support/async'
 import { makeInspectResp, makeWorktreeRemovalResp } from '~/test-support/gitBranchFixtures'
 import { menuOptionValues, pickMenuValue } from '~/test-support/menu'
 import { DeleteBranchDialog } from './DeleteBranchDialog'
@@ -73,7 +76,7 @@ function makeCloseWorktreeTabs() {
   return vi.fn()
 }
 
-function renderDialog(props: Partial<Parameters<typeof DeleteBranchDialog>[0]> = {}) {
+function renderDialog(props: Partial<Parameters<typeof DeleteBranchDialog>[0]> = {}, wrapper?: ParentComponent) {
   const tabs = props.tabs ?? [
     makeAgentTab('a1'),
   ]
@@ -95,7 +98,9 @@ function renderDialog(props: Partial<Parameters<typeof DeleteBranchDialog>[0]> =
     ...defaults,
     ...props,
   }
-  render(() => <DeleteBranchDialog {...merged} />)
+  render(() => <DeleteBranchDialog {...merged} />, wrapper
+    ? { wrapper }
+    : undefined)
   return merged
 }
 
@@ -264,25 +269,51 @@ describe('DeleteBranchDialog', () => {
     expect(screen.getByText('node (pid 51234)')).toBeInTheDocument()
   })
 
-  it('keeps Delete disabled until the busy scan answers', async () => {
-    // Confirming before the warning lands is the one order that makes the
-    // warning useless, and this dialog destroys a directory.
+  it('keeps the same dialog open and Delete disabled while the activity check runs', async () => {
+    const inspection = deferred<InspectBranchDeletionResponse>()
+    const activity = deferred<BusyTab[]>()
+    vi.mocked(workerGit.inspectBranchDeletion).mockReturnValue(inspection.promise)
+    const tab = makeAgentTab('busy-agent')
+    renderDialog({
+      isWorktree: true,
+      tabs: [tab],
+      probeBusy: () => activity.promise,
+    }, props => <Suspense fallback={<p>Loading the workspace</p>}>{props.children}</Suspense>)
+
+    const dialog = screen.getByRole('dialog', { name: 'Delete worktree' })
+    expect(screen.getByText('Inspecting branch state')).toBeInTheDocument()
+    inspection.resolve(makeInspectResp({ isWorktree: true, worktreePath: '/wt' }))
+    await inspection.promise
+    expect(screen.queryByText('Loading the workspace')).toBeNull()
+    expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBe(dialog)
+    expect(deleteButton()).toBeDisabled()
+
+    activity.resolve([
+      {
+        tab,
+        title: 'Busy agent',
+        reason: { kind: 'agent-work', activeBackgroundTasks: [], activeChildAgents: [] },
+      },
+    ])
+    await waitFor(() => expect(deleteButton()).toBeEnabled())
+    expect(screen.getByTestId('branch-delete-busy')).toHaveTextContent('Busy agent')
+    expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBe(dialog)
+  })
+
+  it('reports a failed activity check inside the dialog and keeps Delete disabled', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
     )
-    let release: (v: BusyTab[]) => void = () => {}
-    const pending = new Promise<BusyTab[]>((resolve) => {
-      release = resolve
-    })
-    renderDialog({
-      probeBusy: () => pending,
+    const { closeWorktreeTabs } = renderDialog({
+      isWorktree: true,
+      probeBusy: async () => { throw new Error('Activity check failed') },
     })
 
-    await waitFor(() => expect(deleteButton()).toBeInTheDocument())
+    expect(await screen.findByRole('alert')).toHaveTextContent('Activity check failed')
+    expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
     expect(deleteButton()).toBeDisabled()
-
-    release([])
-    await waitFor(() => expect(deleteButton()).toBeEnabled())
+    expect(closeWorktreeTabs).not.toHaveBeenCalled()
   })
 
   it('worktree variant hands the whole tab group off with REMOVE', async () => {
