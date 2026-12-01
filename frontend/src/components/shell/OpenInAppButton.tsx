@@ -2,12 +2,13 @@ import type { Component } from 'solid-js'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import { createSignal, Show } from 'solid-js'
+import { localWorkerId } from '~/api/platformBridge'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { ExternalAppIcon } from '~/components/common/ExternalAppIcons'
 import { ExternalAppMenuItems } from '~/components/common/ExternalAppMenuItems'
 import { Tooltip } from '~/components/common/Tooltip'
 import { useExternalApps } from '~/hooks/useExternalApps'
-import { useLocalSolo } from '~/hooks/useLocalSolo'
+import { useDesktopCapabilities } from '~/hooks/useLocalSolo'
 import { shortcutHint } from '~/lib/shortcuts/display'
 import { spinner } from '~/styles/animations.css'
 import * as styles from './OpenInAppButton.css'
@@ -18,14 +19,20 @@ interface OpenInAppButtonProps {
 }
 
 export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
-  // Solo-Desktop gate: ask the Rust shell, not the URL. In `task dev-desktop`
+  // Desktop locality gate: ask the Rust shell, not the URL. In `task dev-desktop`
   // the webview points at http://localhost:4328, so a URL-based check would
-  // wrongly classify a solo run as non-solo. The runtime state's `localSolo`
-  // capability flag reflects the actual sidecar shell mode.
+  // wrongly classify a solo run as non-solo.
   //
-  // This capability enables local app discovery. AppShell supplies the
-  // directory only when the active tab belongs to the bundled Worker.
-  const eligible = useLocalSolo()
+  // Local app discovery is eligible in Solo mode and in Distributed mode while
+  // the opt-in local Worker is active. AppShell supplies `localWorkingDir`
+  // only when the active tab belongs to a local Worker.
+  const capabilities = useDesktopCapabilities()
+  const eligible = () => {
+    const caps = capabilities()
+    if (!caps)
+      return false
+    return caps.localSolo || (caps.localWorker && Boolean(localWorkerId()))
+  }
 
   const external = useExternalApps(eligible)
   const [menuOpen, setMenuOpen] = createSignal(false)

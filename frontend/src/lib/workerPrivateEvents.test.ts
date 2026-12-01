@@ -573,4 +573,38 @@ describe('openWorkerPrivateEventStream commands and statuses', () => {
     expect(stream).toHaveBeenCalledOnce()
     stop()
   })
+
+  it('decodes sshHostsChanged snapshots including empty lists', async () => {
+    const onSshHostsChanged = vi.fn()
+    const stop = openWorkerPrivateEventStream({
+      workerId: 'gw-1',
+      onTabRenamed: () => {},
+      onSshHostsChanged,
+    })
+    await tick(0)
+
+    streams[0]!.emitMessage(event({
+      case: 'sshHostsChanged',
+      value: {
+        hosts: [
+          {
+            id: 'h1',
+            workerId: 'wrk-remote',
+            config: { target: 'gpu-box' },
+          },
+        ],
+      },
+    }))
+    expect(onSshHostsChanged).toHaveBeenCalledTimes(1)
+    expect(onSshHostsChanged.mock.calls[0]![0]).toHaveLength(1)
+    expect(onSshHostsChanged.mock.calls[0]![0][0].id).toBe('h1')
+
+    streams[0]!.emitMessage(event({
+      case: 'sshHostsChanged',
+      value: { hosts: [] },
+    }))
+    expect(onSshHostsChanged).toHaveBeenCalledTimes(2)
+    expect(onSshHostsChanged.mock.calls[1]![0]).toEqual([])
+    stop()
+  })
 })

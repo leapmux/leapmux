@@ -36,4 +36,17 @@ describe('isLocalWorker', () => {
   it('refuses when the list is empty', () => {
     expect(isLocalWorker([], 'local', true)).toBe(false)
   })
+
+  it('accepts the matching Distributed localWorkerId even when not in solo mode', () => {
+    expect(isLocalWorker(WORKERS, 'remote', false, 'remote')).toBe(true)
+  })
+
+  it('refuses a remote worker while another Distributed localWorkerId is active', () => {
+    expect(isLocalWorker(WORKERS, 'remote', false, 'desktop-local')).toBe(false)
+  })
+
+  it('refuses when Distributed localWorkerId is empty', () => {
+    expect(isLocalWorker(WORKERS, 'remote', false, '')).toBe(false)
+    expect(isLocalWorker(WORKERS, 'local', false, '')).toBe(false)
+  })
 })

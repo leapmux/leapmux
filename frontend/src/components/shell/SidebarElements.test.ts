@@ -165,6 +165,10 @@ function trackedOpts() {
       reads.push('localSolo')
       return false
     },
+    get localWorkerId() {
+      reads.push('localWorkerId')
+      return ''
+    },
     workerInfoFn: () => undefined,
     channelStatusFn: () => undefined,
     onAddTunnel: noop,

@@ -218,6 +218,8 @@ export function createWorkerInfoStore(): WorkerInfoStore {
           version: resp.build?.version ?? '',
           commitHash: resp.build?.commitHash ?? '',
           buildTime: resp.build?.buildTime ?? '',
+          sshHostsEnabled: resp.sshHostsEnabled,
+          sshAvailable: resp.sshAvailable,
           updatedAt: Date.now(),
         }
         setWorkerInfo(workerId, next)

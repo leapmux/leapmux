@@ -9,7 +9,6 @@ import { clearMocks, mockIPC } from '@tauri-apps/api/mocks'
 import { IDBFactory } from 'fake-indexeddb'
 import { createEffect, createRoot, Show } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { sshHostsBackend } from '~/api/sshHosts'
 import { elevationDeadlineInterceptor } from '~/api/transport'
 import { BOOT_SPLASH_PHASE_ATTRIBUTE } from '~/lib/bootSplashTheme'
 import { loadBrowserPrefs } from '~/lib/browserPreferences'
@@ -70,7 +69,7 @@ vi.mock('~/api/workerRpc', () => ({
 
 const mockSetTunnelTrustScope = vi.fn<(read: () => WorkerTrustScope) => () => void>(() => () => {})
 const mockResetTunnels = vi.fn<(outgoing: WorkerTrustScope) => Promise<void>>().mockResolvedValue(undefined)
-const mockResetSshHosts = vi.fn<(outgoing: WorkerTrustScope) => Promise<void>>().mockResolvedValue(undefined)
+const mockResetLocalWorker = vi.fn<(outgoing: WorkerTrustScope) => Promise<void>>().mockResolvedValue(undefined)
 const mockRetryDesktopReset = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
 const mockDesktopResetStatus = vi.hoisted(() => ({
   failure: null as unknown | null,
@@ -88,7 +87,7 @@ vi.mock('~/api/platformBridge', () => ({
   getCapabilities: () => ({
     mode: 'web',
     tunnels: false,
-    sshHosts: false,
+    localWorker: false,
     appControl: false,
     windowControl: false,
     systemPermissions: false,
@@ -117,9 +116,9 @@ vi.mock('~/api/platformBridge', () => ({
         throw err
       }
     },
-    resetSshHosts: async (outgoing: WorkerTrustScope) => {
+    resetLocalWorker: async (outgoing: WorkerTrustScope) => {
       try {
-        await mockResetSshHosts(outgoing)
+        await mockResetLocalWorker(outgoing)
       }
       catch (err) {
         mockDesktopResetStatus.failure = err
@@ -269,7 +268,7 @@ describe('AuthContext', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockResetTunnels.mockReset().mockResolvedValue(undefined)
-    mockResetSshHosts.mockReset().mockResolvedValue(undefined)
+    mockResetLocalWorker.mockReset().mockResolvedValue(undefined)
     mockRetryDesktopReset.mockReset().mockResolvedValue(undefined)
     mockDesktopResetStatus.failure = null
     mockLoadSystemInfo.mockResolvedValue(undefined)
@@ -1227,7 +1226,7 @@ describe('AuthContext', () => {
     expect(auth().desktopResetError()).toBeNull()
   })
 
-  it('surfaces a sidecar ssh-reset failure on logout and clears it on retryDesktopReset', async () => {
+  it('surfaces a sidecar local-worker reset failure on logout and clears it on retryDesktopReset', async () => {
     mockGetCurrentUser.mockResolvedValue({
       sessionReport: {
         user: { id: 'u1', username: 'alice', isAdmin: false },
@@ -1235,59 +1234,16 @@ describe('AuthContext', () => {
     })
     const { auth } = renderWithAuthCapture()
     await vi.waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('alice'))
-    mockResetSshHosts.mockReset().mockRejectedValueOnce(new Error('ssh sidecar gone')).mockResolvedValue(undefined)
+    mockResetLocalWorker.mockReset().mockRejectedValueOnce(new Error('local worker sidecar gone')).mockResolvedValue(undefined)
 
     await auth().logout()
     await settle()
 
     expect(screen.getByTestId('authenticated')).toHaveTextContent('no')
-    expect(auth().desktopResetError()).toContain('ssh sidecar gone')
+    expect(auth().desktopResetError()).toContain('local worker sidecar gone')
     await auth().retryDesktopReset()
     expect(mockRetryDesktopReset).toHaveBeenCalledOnce()
     expect(auth().desktopResetError()).toBeNull()
-  })
-
-  it('tracks SessionReport.canManageSshHosts across restore, login, refresh, and logout', async () => {
-    mockGetCurrentUser.mockResolvedValue({
-      sessionReport: {
-        user: { id: 'u1', username: 'alice', isAdmin: false },
-        canManageSshHosts: false,
-      },
-    })
-    const { auth } = renderWithAuthCapture()
-    await vi.waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('alice'))
-    expect(sshHostsBackend()).toBe('unavailable')
-
-    mockGetCurrentUser.mockResolvedValue({
-      sessionReport: {
-        user: { id: 'u1', username: 'alice', isAdmin: true },
-        canManageSshHosts: true,
-      },
-    })
-    await auth().refreshUser()
-    expect(sshHostsBackend()).toBe('hub')
-
-    mockLogin.mockResolvedValue({
-      sessionReport: {
-        user: { id: 'u2', username: 'bob', isAdmin: false },
-        canManageSshHosts: false,
-      },
-    })
-    await auth().login('bob', 'secret')
-    expect(sshHostsBackend()).toBe('unavailable')
-
-    mockLogin.mockResolvedValue({
-      sessionReport: {
-        user: { id: 'u3', username: 'admin', isAdmin: true },
-        canManageSshHosts: true,
-      },
-    })
-    await auth().login('admin', 'secret')
-    expect(sshHostsBackend()).toBe('hub')
-
-    await auth().logout()
-    await settle()
-    expect(sshHostsBackend()).toBe('unavailable')
   })
 
   describe('workerTrustScope', () => {

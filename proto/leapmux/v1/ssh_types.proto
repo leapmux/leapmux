@@ -1,10 +1,8 @@
 syntax = "proto3";
 package leapmux.v1;
 
-// Standalone SSH data types shared across Hub ConnectRPC (ssh.proto), Desktop
-// sidecar IPC (desktop/v1/frame.proto), Go, TypeScript, and Rust. Keeping these
-// messages free of access.proto and google.protobuf.Timestamp lets desktop/rust
-// compile them directly alongside build_info.proto without prost-types.
+// Standalone SSH data types shared across Worker ConnectRPC (ssh.proto),
+// WorkerPrivateEvent (worker_private.proto), Go, and TypeScript.
 
 // SshBinarySource controls how the remote Worker binary is obtained.
 // Stored as integer ordinals in ssh_hosts.binary_source (CHECK BETWEEN 1 AND 4).
@@ -72,6 +70,9 @@ enum SshErrorCode {
   SSH_ERROR_CODE_REGISTRATION_FAILED = 9;
   SSH_ERROR_CODE_BRIDGE_DISCONNECTED = 10;
   SSH_ERROR_CODE_TIMEOUT = 11;
+  // Remote state.json is missing or revoked on the Hub and no registration key
+  // was supplied (for example, during unattended auto-connect or reconnect).
+  SSH_ERROR_CODE_REGISTRATION_REQUIRED = 12;
 }
 
 // SshHostConfig holds the user-configured connection and bootstrap settings.
@@ -93,7 +94,7 @@ message SshHostConfig {
   string remote_data_dir = 7;
   SshBinarySource binary_source = 8;
   SshTransportMode transport_mode = 9;
-  // Automatically reconnect when the Hub or Desktop app starts.
+  // Automatically reconnect when the gateway Worker starts.
   bool auto_connect = 10;
   // Opt-in SSH agent forwarding (-o ForwardAgent=yes). Default false.
   bool forward_agent = 11;
@@ -122,6 +123,8 @@ message SshHostStatus {
   // OpenSSH-resolved known_hosts host token (e.g. "[10.0.0.42]:2222" or HostKeyAlias)
   // populated on HOST_KEY_UNKNOWN / HOST_KEY_CHANGED so reset hints stay exact for config aliases.
   string host_key_known_hosts_entry = 15;
+  // Monotonic per-host attempt generation stamped by sshworker.Supervisor.
+  uint64 generation = 16;
 }
 
 // SshHost is a saved SSH host record paired with its live status and linked Worker ID.

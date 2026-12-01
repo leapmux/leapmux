@@ -1,17 +1,16 @@
-import type { DescMessage, MessageShape } from '@bufbuild/protobuf'
 import type { WorkerTrustScope } from '~/context/AuthContext'
-import type { SshConfigHost, SshHost, SshHostConfig, SshTestResult } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { BuildInfo } from '~/lib/buildEnv'
 import type { TrailingDebounced } from '~/lib/debounce'
-import { fromBinary, toBinary } from '@bufbuild/protobuf'
+import { fromBinary } from '@bufbuild/protobuf'
+import { createSignal } from 'solid-js'
 import { showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import {
   LAUNCH_VISIBILITY_HIDDEN,
   LAUNCH_VISIBILITY_MINIMIZED,
   LAUNCH_VISIBILITY_NORMAL,
   TAURI_EVENT_APP_CONFIRM_QUIT,
+  TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED,
   TAURI_EVENT_SIDECAR_LOG,
-  TAURI_EVENT_SSH_HOSTS_CHANGED,
   TAURI_IPC_HEADER_HEADERS,
   TAURI_IPC_HEADER_METHOD,
   TAURI_IPC_HEADER_PATH,
@@ -22,19 +21,10 @@ import {
   WINDOW_MODE_NORMAL,
 } from '~/generated/contracts/desktop'
 import {
-  ConnectSshHostDesktopResponseSchema,
-  CreateSshHostDesktopResponseSchema,
-  DisconnectSshHostDesktopResponseSchema,
-  DiscoverSshConfigHostsDesktopResponseSchema,
-  ListSshHostsDesktopResponseSchema,
   BrowserAuthKind as ProtoBrowserAuthKind,
   ProxyHttpResponseSchema,
   RelayReadResponseSchema,
-  ResetSshHostsDesktopResponseSchema,
-  TestSshHostDesktopResponseSchema,
-  UpdateSshHostDesktopResponseSchema,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
-import { SshHostConfigSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { arrayBufferToBase64 } from '~/lib/base64'
 import { formatHlcWire } from '~/lib/crdt/hlc'
 import { trailingDebounce } from '~/lib/debounce'
@@ -47,7 +37,7 @@ export type PlatformMode = 'web' | 'tauri-desktop-solo' | 'tauri-desktop-distrib
 export interface PlatformCapabilities {
   mode: PlatformMode
   tunnels: boolean
-  sshHosts: boolean
+  localWorker: boolean
   appControl: boolean
   windowControl: boolean
   systemPermissions: boolean
@@ -191,6 +181,8 @@ export interface DesktopRuntimeState {
   shellMode: 'launcher' | 'solo' | 'distributed'
   connected: boolean
   hubUrl: string
+  localWorkerRunning: boolean
+  localWorkerId: string
   capabilities: PlatformCapabilities
 }
 
@@ -274,17 +266,22 @@ export interface ListTunnelsResult {
   channelEpoch: string
 }
 
-/** Desktop Distributed SSH host listing and its native reset epoch. */
-export interface ListDesktopSshHostsResult {
-  hosts: SshHost[]
-  resetEpoch: number
-}
+/** Lifecycle state of Desktop Distributed mode's opt-in local Worker. */
+export type LocalWorkerState
+  = | 'disabled'
+    | 'starting'
+    | 'connected'
+    | 'reconnecting'
+    | 'stopping'
+    | 'error'
 
-/** Desktop Distributed SSH config discovery result. */
-export interface DiscoverDesktopSshConfigHostsResult {
-  hosts: SshConfigHost[]
-  sshAvailable: boolean
-  sshVersion: string
+/** Snapshot of Desktop Distributed mode's opt-in local Worker and its native reset epoch. */
+export interface LocalWorkerStatus {
+  enabled: boolean
+  state: LocalWorkerState
+  workerId: string
+  errorMessage: string
+  resetEpoch: number
 }
 
 /**
@@ -573,15 +570,98 @@ export function desktopHub(): { kind: 'solo' } | { kind: 'remote', url: string }
 }
 let runtimeStateFetch: Promise<DesktopRuntimeState> | null = null
 let sidecarLogListening = false
+let localWorkerStatusListening = false
+let localWorkerListenerGen = 0
+let localWorkerStatusVersion = 0
+const [localWorkerIdSignal, setLocalWorkerIdSignal] = createSignal('')
 const mobileUserAgentRegex = /android|iphone|ipad|ipod/i
 const log = createLogger('platformBridge')
 const sidecarLog = createLogger('sidecar')
+
+const LOCAL_WORKER_STATES = new Set<LocalWorkerState>([
+  'disabled',
+  'starting',
+  'connected',
+  'reconnecting',
+  'stopping',
+  'error',
+])
+
+function isLocalWorkerState(value: unknown): value is LocalWorkerState {
+  return typeof value === 'string' && LOCAL_WORKER_STATES.has(value as LocalWorkerState)
+}
+
+function isActiveLocalWorkerState(state: LocalWorkerState): boolean {
+  return state === 'starting' || state === 'connected' || state === 'reconnecting' || state === 'stopping'
+}
+
+function parseLocalWorkerResetEpoch(epoch: unknown): number {
+  if (typeof epoch !== 'number' || !Number.isSafeInteger(epoch) || epoch < 1)
+    throw new Error('Could not read the desktop local Worker session. Try again.')
+  return epoch
+}
+
+function parseLocalWorkerStatus(raw: unknown): LocalWorkerStatus | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+    return null
+  const record = raw as Record<string, unknown>
+  if (typeof record.enabled !== 'boolean' || !isLocalWorkerState(record.state))
+    return null
+  if (typeof record.resetEpoch !== 'number' || !Number.isSafeInteger(record.resetEpoch) || record.resetEpoch < 1)
+    return null
+  return {
+    enabled: record.enabled,
+    state: record.state,
+    workerId: typeof record.workerId === 'string'
+      ? record.workerId
+      : '',
+    errorMessage: typeof record.errorMessage === 'string'
+      ? record.errorMessage
+      : '',
+    resetEpoch: record.resetEpoch,
+  }
+}
+
+function applyLocalWorkerStatus(status: LocalWorkerStatus): void {
+  const active = isActiveLocalWorkerState(status.state)
+  const nextId = active ? status.workerId : ''
+  localWorkerStatusVersion++
+  setLocalWorkerIdSignal(nextId)
+  if (runtimeStateCache) {
+    runtimeStateCache = {
+      ...runtimeStateCache,
+      localWorkerRunning: active,
+      localWorkerId: nextId,
+    }
+  }
+}
+
+function clearLocalWorkerRuntimeState(): void {
+  localWorkerStatusVersion++
+  setLocalWorkerIdSignal('')
+  if (runtimeStateCache) {
+    runtimeStateCache = {
+      ...runtimeStateCache,
+      localWorkerRunning: false,
+      localWorkerId: '',
+    }
+  }
+}
+
+/**
+ * Reactive ID of Desktop Distributed mode's running local Worker, or empty when
+ * disabled, stopped, or running outside Desktop Distributed mode. Updated on
+ * `getRuntimeState()` and every `EVENT_LOCAL_WORKER_STATUS_CHANGED` event.
+ */
+export function localWorkerId(): string {
+  return localWorkerIdSignal()
+}
 
 function caps(mode: PlatformMode, overrides: Partial<Omit<PlatformCapabilities, 'mode'>> = {}): PlatformCapabilities {
   return {
     mode,
     tunnels: false,
-    sshHosts: false,
+    localWorker: false,
     appControl: false,
     windowControl: false,
     systemPermissions: false,
@@ -658,6 +738,8 @@ async function tauriInvoke<T>(
 export function resetPlatformRuntimeState(): void {
   runtimeStateCache = null
   runtimeStateFetch = null
+  localWorkerStatusVersion++
+  setLocalWorkerIdSignal('')
 }
 
 export function getCapabilities(): PlatformCapabilities {
@@ -693,22 +775,66 @@ function installSidecarLogListener(): void {
   })
 }
 
+function installLocalWorkerStatusListener(): void {
+  if (localWorkerStatusListening || !isTauriApp())
+    return
+  localWorkerStatusListening = true
+  const gen = localWorkerListenerGen
+
+  void loadTauriEvents().then(({ listen }) => {
+    if (gen !== localWorkerListenerGen)
+      return undefined
+    return listen<unknown>(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, (event) => {
+      if (gen !== localWorkerListenerGen)
+        return
+      const status = parseLocalWorkerStatus(event.payload)
+      if (!status)
+        return
+      applyLocalWorkerStatus(status)
+    })
+  }).catch(() => {
+    if (gen === localWorkerListenerGen)
+      localWorkerStatusListening = false
+  })
+}
+
 export async function getRuntimeState(): Promise<DesktopRuntimeState> {
   if (!isTauriApp()) {
     return {
       shellMode: 'distributed',
       connected: true,
       hubUrl: window.location.origin,
+      localWorkerRunning: false,
+      localWorkerId: '',
       capabilities: WEB_CAPABILITIES,
     }
   }
 
   installSidecarLogListener()
+  installLocalWorkerStatusListener()
 
   if (runtimeStateCache)
     return runtimeStateCache
+  const fetchVersion = localWorkerStatusVersion
   runtimeStateFetch ??= tauriInvoke<DesktopRuntimeState>('get_runtime_state')
-    .then((state) => {
+    .then((raw) => {
+      const rawId = typeof raw.localWorkerId === 'string'
+        ? raw.localWorkerId
+        : ''
+      const rawRunning = raw.localWorkerRunning ?? Boolean(rawId)
+      const state: DesktopRuntimeState = {
+        ...raw,
+        localWorkerRunning: rawRunning,
+        localWorkerId: rawRunning ? rawId : '',
+      }
+      if (localWorkerStatusVersion === fetchVersion) {
+        setLocalWorkerIdSignal(state.localWorkerId)
+      }
+      else {
+        const liveId = localWorkerIdSignal()
+        state.localWorkerRunning = Boolean(liveId)
+        state.localWorkerId = liveId
+      }
       runtimeStateCache = state
       runtimeStateFetch = null
       return state
@@ -1390,7 +1516,7 @@ function createScopedSidecarSession<TList, TEpoch>(cfg: ScopedSidecarSessionConf
 }
 
 let tunnelResetFailure: unknown | null = null
-let sshResetFailure: unknown | null = null
+let localWorkerResetFailure: unknown | null = null
 const desktopResetListeners = new Set<(failure: unknown | null) => void>()
 
 function resetFailureMessage(failure: unknown, fallback: string): string {
@@ -1402,12 +1528,12 @@ function resetFailureMessage(failure: unknown, fallback: string): string {
 }
 
 function currentDesktopResetFailure(): unknown | null {
-  if (tunnelResetFailure !== null && sshResetFailure !== null) {
+  if (tunnelResetFailure !== null && localWorkerResetFailure !== null) {
     return new Error(
-      `${resetFailureMessage(tunnelResetFailure, 'Desktop tunnel cleanup did not finish.')} ${resetFailureMessage(sshResetFailure, 'Desktop SSH cleanup did not finish.')}`,
+      `${resetFailureMessage(tunnelResetFailure, 'Desktop tunnel cleanup did not finish.')} ${resetFailureMessage(localWorkerResetFailure, 'Desktop local Worker cleanup did not finish.')}`,
     )
   }
-  return tunnelResetFailure ?? sshResetFailure
+  return tunnelResetFailure ?? localWorkerResetFailure
 }
 
 function deliverDesktopResetStatus(listener: (failure: unknown | null) => void, failure: unknown | null): void {
@@ -1432,10 +1558,10 @@ function publishTunnelResetFailure(failure: unknown | null): void {
   broadcastDesktopResetStatus()
 }
 
-function publishSshResetFailure(failure: unknown | null): void {
-  if (sshResetFailure === failure)
+function publishLocalWorkerResetFailure(failure: unknown | null): void {
+  if (localWorkerResetFailure === failure)
     return
-  sshResetFailure = failure
+  localWorkerResetFailure = failure
   broadcastDesktopResetStatus()
 }
 
@@ -1445,27 +1571,12 @@ function onDesktopResetStatusChange(listener: (failure: unknown | null) => void)
   return () => desktopResetListeners.delete(listener)
 }
 
-function decodeIpcProto<Desc extends DescMessage>(schema: Desc, payload: unknown, command: string): MessageShape<Desc> {
-  const bytes = ipcBytes(payload)
-  if (bytes === null)
-    throw new Error(`native command ${command} returned no byte response`)
-  return fromBinary(schema, new Uint8Array(bytes))
-}
-
-function encodeSshHostConfig(config: SshHostConfig): number[] {
-  return Array.from(toBinary(SshHostConfigSchema, config))
-}
-
-function requireProtoField<T>(value: T | undefined, command: string, field: string): T {
-  if (value === undefined)
-    throw new Error(`native command ${command} returned no ${field}`)
-  return value
-}
-
-function parseSshResetEpoch(epoch: bigint): number {
-  if (epoch < 1n || epoch > BigInt(Number.MAX_SAFE_INTEGER))
-    throw new Error('Could not read the desktop SSH host session. Try again.')
-  return Number(epoch)
+const DISABLED_LOCAL_WORKER_STATUS: LocalWorkerStatus = {
+  enabled: false,
+  state: 'disabled',
+  workerId: '',
+  errorMessage: '',
+  resetEpoch: 0,
 }
 
 const tunnelSession = createScopedSidecarSession<ListTunnelsResult, string>({
@@ -1487,36 +1598,38 @@ const tunnelSession = createScopedSidecarSession<ListTunnelsResult, string>({
   onResetStatusChange: publishTunnelResetFailure,
 })
 
-const sshSession = createScopedSidecarSession<ListDesktopSshHostsResult, number>({
-  isAvailable: () => isTauriApp() && getCapabilities().sshHosts,
-  unavailableMessage: 'Desktop SSH hosts are unavailable in this runtime.',
-  accountChangedMessage: 'The account changed. Open the SSH host action again.',
-  resetRetryMessage: 'Retry the SSH host action to finish the desktop SSH reset.',
-  emptyListing: () => ({ hosts: [], resetEpoch: 0 }),
+const localWorkerSession = createScopedSidecarSession<LocalWorkerStatus, number>({
+  isAvailable: () => isTauriApp() && getCapabilities().localWorker,
+  unavailableMessage: 'Desktop local Worker is unavailable in this runtime.',
+  accountChangedMessage: 'The account changed. Open the local Worker action again.',
+  resetRetryMessage: 'Retry desktop cleanup to finish stopping the local Worker.',
+  emptyListing: () => ({ ...DISABLED_LOCAL_WORKER_STATUS }),
   readNative: async (invoke, expectedUserId) => {
-    const payload = await invokeSidecar<unknown>(invoke, 'list_ssh_hosts', { expectedUserId })
-    const resp = decodeIpcProto(ListSshHostsDesktopResponseSchema, payload, 'list_ssh_hosts')
-    return {
-      hosts: resp.hosts,
-      resetEpoch: parseSshResetEpoch(resp.resetEpoch),
-    }
+    const raw = await invokeSidecar<unknown>(invoke, 'get_local_worker_status', { expectedUserId })
+    const status = parseLocalWorkerStatus(raw)
+    if (!status)
+      throw new Error('Could not read the desktop local Worker session. Try again.')
+    return status
   },
-  epochOf: listing => listing.resetEpoch,
+  epochOf: status => status.resetEpoch,
   invokeReset: async (invoke, expectedUserId, resetEpoch) => {
-    const payload = await invokeSidecar<unknown>(invoke, 'reset_ssh_hosts', {
+    const raw = await invokeSidecar<unknown>(invoke, 'reset_local_worker', {
       expectedUserId,
       resetEpoch,
     })
-    const resp = decodeIpcProto(ResetSshHostsDesktopResponseSchema, payload, 'reset_ssh_hosts')
-    parseSshResetEpoch(resp.resetEpoch)
+    const record = typeof raw === 'object' && raw !== null
+      ? raw as Record<string, unknown>
+      : null
+    parseLocalWorkerResetEpoch(record?.resetEpoch)
+    clearLocalWorkerRuntimeState()
   },
-  onResetStatusChange: publishSshResetFailure,
+  onResetStatusChange: publishLocalWorkerResetFailure,
 })
 
 async function retryDesktopReset(): Promise<void> {
   const results = await Promise.allSettled([
     tunnelSession.retryReset(),
-    sshSession.retryReset(),
+    localWorkerSession.retryReset(),
   ])
   for (const result of results) {
     if (result.status === 'rejected')
@@ -1529,31 +1642,26 @@ function setTunnelTrustScope(readScope: () => WorkerTrustScope): () => void {
   return () => {
     dispose()
     tunnelSession.clearReads()
-    sshSession.clearReads()
+    localWorkerSession.clearReads()
   }
 }
 
 export function resetDesktopBridgeStateForTests(): void {
   tunnelSession.resetForTests()
-  sshSession.resetForTests()
-  const hadFailure = tunnelResetFailure !== null || sshResetFailure !== null
+  localWorkerSession.resetForTests()
+  localWorkerListenerGen++
+  localWorkerStatusListening = false
+  const hadFailure = tunnelResetFailure !== null || localWorkerResetFailure !== null
   tunnelResetFailure = null
-  sshResetFailure = null
+  localWorkerResetFailure = null
   if (hadFailure)
     broadcastDesktopResetStatus()
-}
-
-function withSshEpoch<T>(
-  scope: WorkerTrustScope,
-  action: (invoke: TauriInvoke, expectedUserId: string, resetEpoch: number) => Promise<T>,
-): Promise<T> {
-  return sshSession.withScopedListing(scope, (invoke, listing, expectedUserId) =>
-    action(invoke, expectedUserId, listing.resetEpoch))
 }
 
 export const platformBridge = {
   getCapabilities,
   getRuntimeState,
+  localWorkerId,
   fileSaveOpen,
   fileSaveOpenDialog,
   fileSaveWrite,
@@ -1813,145 +1921,69 @@ export const platformBridge = {
   listTunnels(scope: WorkerTrustScope): Promise<ListTunnelsResult> {
     return tunnelSession.list(scope)
   },
-  resetSshHosts: (outgoing: WorkerTrustScope) => sshSession.reset(outgoing),
-  listSshHosts(scope: WorkerTrustScope): Promise<ListDesktopSshHostsResult> {
-    return sshSession.list(scope)
+  resetLocalWorker: (outgoing: WorkerTrustScope) => localWorkerSession.reset(outgoing),
+  async getLocalWorkerStatus(scope: WorkerTrustScope): Promise<LocalWorkerStatus> {
+    const versionBefore = localWorkerStatusVersion
+    const status = await localWorkerSession.list(scope)
+    if (status.resetEpoch > 0 && localWorkerStatusVersion === versionBefore)
+      applyLocalWorkerStatus(status)
+    return status
   },
-  createSshHost(
-    scope: WorkerTrustScope,
-    opts: {
-      config: SshHostConfig
-      connectNow: boolean
-      trustHostKey: boolean
-      expectedHostKeyFingerprint: string
-    },
-  ): Promise<SshHost> {
-    return withSshEpoch(scope, async (invoke, expectedUserId, resetEpoch) => {
-      const payload = await invokeSidecar<unknown>(invoke, 'create_ssh_host', {
+  async setLocalWorkerEnabled(scope: WorkerTrustScope, enabled: boolean): Promise<LocalWorkerStatus> {
+    const versionBefore = localWorkerStatusVersion
+    const status = await localWorkerSession.withScopedListing(scope, async (invoke, listing, expectedUserId) => {
+      const raw = await invokeSidecar<unknown>(invoke, 'set_local_worker_enabled', {
         expectedUserId,
-        resetEpoch,
-        config: encodeSshHostConfig(opts.config),
-        connectNow: opts.connectNow,
-        trustHostKey: opts.trustHostKey,
-        expectedHostKeyFingerprint: opts.expectedHostKeyFingerprint,
+        resetEpoch: listing.resetEpoch,
+        enabled,
       })
-      const resp = decodeIpcProto(CreateSshHostDesktopResponseSchema, payload, 'create_ssh_host')
-      return requireProtoField(resp.host, 'create_ssh_host', 'host')
+      const parsed = parseLocalWorkerStatus(raw)
+      if (!parsed)
+        throw new Error('Could not read the desktop local Worker session. Try again.')
+      return parsed
     })
+    if (localWorkerStatusVersion === versionBefore)
+      applyLocalWorkerStatus(status)
+    return status
   },
-  updateSshHost(
-    scope: WorkerTrustScope,
-    opts: {
-      id: string
-      config: SshHostConfig
-    },
-  ): Promise<SshHost> {
-    return withSshEpoch(scope, async (invoke, expectedUserId, resetEpoch) => {
-      const payload = await invokeSidecar<unknown>(invoke, 'update_ssh_host', {
+  async reconcileLocalWorker(scope: WorkerTrustScope): Promise<LocalWorkerStatus> {
+    const versionBefore = localWorkerStatusVersion
+    const status = await localWorkerSession.withScopedListing(scope, async (invoke, listing, expectedUserId) => {
+      const raw = await invokeSidecar<unknown>(invoke, 'reconcile_local_worker', {
         expectedUserId,
-        resetEpoch,
-        id: opts.id,
-        config: encodeSshHostConfig(opts.config),
+        resetEpoch: listing.resetEpoch,
       })
-      const resp = decodeIpcProto(UpdateSshHostDesktopResponseSchema, payload, 'update_ssh_host')
-      return requireProtoField(resp.host, 'update_ssh_host', 'host')
+      const parsed = parseLocalWorkerStatus(raw)
+      if (!parsed)
+        throw new Error('Could not read the desktop local Worker session. Try again.')
+      return parsed
     })
+    if (localWorkerStatusVersion === versionBefore)
+      applyLocalWorkerStatus(status)
+    return status
   },
-  deleteSshHost(
-    scope: WorkerTrustScope,
-    opts: {
-      id: string
-      deregisterWorker: boolean
-      stopRemoteWorker: boolean
-    },
-  ): Promise<void> {
-    return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
-      invokeSidecar<void>(invoke, 'delete_ssh_host', {
-        expectedUserId,
-        resetEpoch,
-        id: opts.id,
-        deregisterWorker: opts.deregisterWorker,
-        stopRemoteWorker: opts.stopRemoteWorker,
-      }))
+  async inspectLocalBusyWork(): Promise<SoloBusyWork> {
+    if (!isTauriApp())
+      return { agents: [], terminals: [] }
+    try {
+      const raw = await tauriInvoke<unknown>('inspect_local_busy_work')
+      return normalizeSoloBusyWork(raw)
+    }
+    catch (err) {
+      log.warn('inspect_local_busy_work failed', err)
+      return { agents: [], terminals: [] }
+    }
   },
-  connectSshHost(
-    scope: WorkerTrustScope,
-    opts: {
-      id: string
-      trustHostKey: boolean
-      waitOnline: boolean
-      expectedHostKeyFingerprint: string
-    },
-  ): Promise<SshHost> {
-    return withSshEpoch(scope, async (invoke, expectedUserId, resetEpoch) => {
-      const payload = await invokeSidecar<unknown>(invoke, 'connect_ssh_host', {
-        expectedUserId,
-        resetEpoch,
-        id: opts.id,
-        trustHostKey: opts.trustHostKey,
-        waitOnline: opts.waitOnline,
-        expectedHostKeyFingerprint: opts.expectedHostKeyFingerprint,
-      })
-      const resp = decodeIpcProto(ConnectSshHostDesktopResponseSchema, payload, 'connect_ssh_host')
-      return requireProtoField(resp.host, 'connect_ssh_host', 'host')
-    })
-  },
-  disconnectSshHost(
-    scope: WorkerTrustScope,
-    opts: {
-      id: string
-      stopRemoteWorker: boolean
-    },
-  ): Promise<SshHost> {
-    return withSshEpoch(scope, async (invoke, expectedUserId, resetEpoch) => {
-      const payload = await invokeSidecar<unknown>(invoke, 'disconnect_ssh_host', {
-        expectedUserId,
-        resetEpoch,
-        id: opts.id,
-        stopRemoteWorker: opts.stopRemoteWorker,
-      })
-      const resp = decodeIpcProto(DisconnectSshHostDesktopResponseSchema, payload, 'disconnect_ssh_host')
-      return requireProtoField(resp.host, 'disconnect_ssh_host', 'host')
-    })
-  },
-  testSshHost(
-    scope: WorkerTrustScope,
-    opts: {
-      config: SshHostConfig
-      trustHostKey: boolean
-      expectedHostKeyFingerprint: string
-    },
-  ): Promise<SshTestResult> {
-    return withSshEpoch(scope, async (invoke, expectedUserId, resetEpoch) => {
-      const payload = await invokeSidecar<unknown>(invoke, 'test_ssh_host', {
-        expectedUserId,
-        resetEpoch,
-        config: encodeSshHostConfig(opts.config),
-        trustHostKey: opts.trustHostKey,
-        expectedHostKeyFingerprint: opts.expectedHostKeyFingerprint,
-      })
-      const resp = decodeIpcProto(TestSshHostDesktopResponseSchema, payload, 'test_ssh_host')
-      return requireProtoField(resp.result, 'test_ssh_host', 'result')
-    })
-  },
-  discoverSshConfigHosts(scope: WorkerTrustScope): Promise<DiscoverDesktopSshConfigHostsResult> {
-    return withSshEpoch(scope, async (invoke, expectedUserId, resetEpoch) => {
-      const payload = await invokeSidecar<unknown>(invoke, 'discover_ssh_config_hosts', {
-        expectedUserId,
-        resetEpoch,
-      })
-      const resp = decodeIpcProto(DiscoverSshConfigHostsDesktopResponseSchema, payload, 'discover_ssh_config_hosts')
-      return {
-        hosts: resp.hosts,
-        sshAvailable: resp.sshAvailable,
-        sshVersion: resp.sshVersion,
-      }
-    })
-  },
-  onSshHostsChanged(callback: () => void): Promise<() => void> {
-    if (!isTauriApp() || !getCapabilities().sshHosts)
+  onLocalWorkerStatusChanged(callback: (status: LocalWorkerStatus) => void): Promise<() => void> {
+    if (!isTauriApp() || !getCapabilities().localWorker)
       return Promise.resolve(() => {})
-    return this.onEvent(TAURI_EVENT_SSH_HOSTS_CHANGED, () => callback())
+    return this.onEvent(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, (raw) => {
+      const status = parseLocalWorkerStatus(raw)
+      if (!status)
+        return
+      applyLocalWorkerStatus(status)
+      callback(status)
+    })
   },
   async listExternalApps(refresh = false): Promise<ExternalApp[]> {
     if (!isTauriApp())

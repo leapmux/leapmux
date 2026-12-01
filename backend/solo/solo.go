@@ -883,7 +883,7 @@ func start(ctx context.Context, cfg Config, d deps, prepared *PreparedConfig, ro
 	// The component directories exist durably already: acquisition
 	// created and validated them. NewServer takes the hub lease's
 	// ownership here; its Serve releases it with the store cleanup.
-	server, err := hub.NewServer(hubCfg, hubLease, hub.WithLocalWorkerBinary(cfg.ControlCLI))
+	server, err := hub.NewServer(hubCfg, hubLease)
 	if err != nil {
 		return nil, fmt.Errorf("create hub server: %w", err)
 	}
@@ -1286,6 +1286,9 @@ func bringUpLocalWorker(ctx context.Context, p workerBringUp) error {
 			AgentStartupConcurrency: p.hubCfg.ExtraInt("agent_startup_concurrency", 0),
 			EncryptionMode:          workerconfig.ParseEncryptionMode(p.hubCfg.ExtraString("encryption_mode", "")),
 			UseLoginShell:           p.hubCfg.ExtraBool("use_login_shell", true),
+			SshEnabled:              true,
+			HubBridgeDial:           p.server.BridgeDial,
+			DirectHubURL:            func(context.Context) string { return p.server.AdvertisedNetworkURL() },
 			ControlCLI:              p.controlCLI,
 			RegisteredBy:            state.RegisteredBy,
 		})
@@ -1676,7 +1679,7 @@ func defaultExtraFlags() []hubconfig.ExtraFlagDef {
 // and are DB-backed restart-class settings for the rare case it is not.
 func defaultCLIFlags() []string {
 	return []string{
-		"listen", "data-dir", "dev-frontend", "ssh-enabled",
+		"listen", "data-dir", "dev-frontend",
 		"storage-sqlite-max-conns", "storage-sqlite-cache-size", "storage-sqlite-mmap-size",
 		"log-level",
 	}

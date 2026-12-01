@@ -142,22 +142,25 @@ describe('WorkerContextMenu', () => {
   })
 
   describe('ssh host actions', () => {
-    function makeSshHost(state: SshHostState) {
-      return create(SshHostSchema, {
-        id: 'ssh-1',
-        workerId: 'w-1',
-        config: create(SshHostConfigSchema, {
-          target: 'gpu-box',
-          displayName: 'GPU Box',
-          user: 'alice',
-          port: 2222,
+    function makeSshHost(state: SshHostState, gatewayWorkerId = 'gw-1') {
+      return {
+        gatewayWorkerId,
+        host: create(SshHostSchema, {
+          id: 'ssh-1',
+          workerId: 'w-1',
+          config: create(SshHostConfigSchema, {
+            target: 'gpu-box',
+            displayName: 'GPU Box',
+            user: 'alice',
+            port: 2222,
+          }),
+          status: create(SshHostStatusSchema, { state }),
         }),
-        status: create(SshHostStatusSchema, { state }),
-      })
+      }
     }
 
     it('shows ssh target, disconnect, edit, and remove actions when connected', () => {
-      const host = makeSshHost(SshHostState.CONNECTED)
+      const entry = makeSshHost(SshHostState.CONNECTED)
       const onDisconnect = vi.fn()
       const onEdit = vi.fn()
       const onRemove = vi.fn()
@@ -181,7 +184,7 @@ describe('WorkerContextMenu', () => {
             onDeleteAllTunnels: vi.fn(),
             onDeregister: vi.fn(),
           }}
-          sshHost={host}
+          sshHost={entry}
           sshActions={{
             onConnect: vi.fn(),
             onDisconnect,
@@ -194,6 +197,7 @@ describe('WorkerContextMenu', () => {
 
       expect(screen.getByText('alice@gpu-box:2222')).toBeInTheDocument()
       expect(screen.getByText('GPU Box')).toBeInTheDocument()
+      expect(screen.queryByText('Gateway:')).not.toBeInTheDocument()
       expect(screen.getByText('Disconnect SSH')).toBeInTheDocument()
       expect(screen.getByText('Edit SSH host...')).toBeInTheDocument()
       expect(screen.getByText('Remove SSH host...')).toBeInTheDocument()
@@ -202,13 +206,57 @@ describe('WorkerContextMenu', () => {
       screen.getByText('Disconnect SSH').click()
       screen.getByText('Edit SSH host...').click()
       screen.getByText('Remove SSH host...').click()
-      expect(onDisconnect).toHaveBeenCalledExactlyOnceWith(host)
-      expect(onEdit).toHaveBeenCalledExactlyOnceWith(host)
-      expect(onRemove).toHaveBeenCalledExactlyOnceWith(host)
+      expect(onDisconnect).toHaveBeenCalledExactlyOnceWith(entry)
+      expect(onEdit).toHaveBeenCalledExactlyOnceWith(entry)
+      expect(onRemove).toHaveBeenCalledExactlyOnceWith(entry)
+    })
+
+    it('shows Gateway row and includes gateway in copied JSON when gatewayName is supplied', async () => {
+      const entry = makeSshHost(SshHostState.CONNECTED, 'gw-bastion')
+      render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: {
+              name: 'gpu-box',
+              os: 'linux',
+              arch: 'arm64',
+              homeDir: '/home/alice',
+              version: '0.4.0',
+              commitHash: '',
+              buildTime: '',
+              updatedAt: Date.now(),
+            },
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onDeregister: vi.fn(),
+          }}
+          sshHost={entry}
+          gatewayName="VPC Bastion"
+          sshActions={{
+            onConnect: vi.fn(),
+            onDisconnect: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+
+      expect(screen.getByText('Gateway:')).toBeInTheDocument()
+      expect(screen.getByText('VPC Bastion')).toBeInTheDocument()
+
+      screen.getByText('VPC Bastion').click()
+      await waitFor(() => expect(copyTextToClipboard).toHaveBeenCalled())
+      const copied = JSON.parse(copyTextToClipboard.mock.calls[0]![0]) as Record<string, unknown>
+      expect(copied.gateway).toBe('VPC Bastion')
+      expect(copied.sshTarget).toBe('alice@gpu-box:2222')
     })
 
     it('keeps Deregister... accessible on an SSH-linked Worker when SSH management is unavailable', () => {
-      const host = makeSshHost(SshHostState.CONNECTED)
+      const entry = makeSshHost(SshHostState.CONNECTED)
       const onDeregister = vi.fn()
       render(() => (
         <WorkerContextMenu
@@ -221,7 +269,7 @@ describe('WorkerContextMenu', () => {
             onDeleteAllTunnels: vi.fn(),
             onDeregister,
           }}
-          sshHost={host}
+          sshHost={entry}
         />
       ))
       screen.getByRole('button').click()
@@ -236,11 +284,11 @@ describe('WorkerContextMenu', () => {
       ['disconnected', SshHostState.DISCONNECTED, 'Connect SSH'],
       ['failed', SshHostState.ERROR, 'Reconnect SSH'],
     ])('shows connect action for %s ssh host', (_label, state, expectedLabel) => {
-      const host = makeSshHost(state)
+      const entry = makeSshHost(state)
       const onConnect = vi.fn()
       render(() => (
         <WorkerContextMenu
-          sshHost={host}
+          sshHost={entry}
           sshActions={{
             onConnect,
             onDisconnect: vi.fn(),
@@ -253,7 +301,7 @@ describe('WorkerContextMenu', () => {
 
       expect(screen.getByText(expectedLabel)).toBeInTheDocument()
       screen.getByText(expectedLabel).click()
-      expect(onConnect).toHaveBeenCalledExactlyOnceWith(host)
+      expect(onConnect).toHaveBeenCalledExactlyOnceWith(entry)
     })
   })
 })

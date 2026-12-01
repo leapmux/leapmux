@@ -950,14 +950,6 @@ func (m *Manager) BroadcastWorkersChanged() {
 	})
 }
 
-// BroadcastSshHostsChanged tells every subscriber whose credential holds
-// worker:read that the user's SSH hosts list or status changed.
-func (m *Manager) BroadcastSshHostsChanged() {
-	m.broadcastToAdmitted(admitsWorkerReaders, &leapmuxv1.WatchUserEvent{
-		Event: &leapmuxv1.WatchUserEvent_SshHostsChanged{SshHostsChanged: &leapmuxv1.SshHostsChanged{}},
-	})
-}
-
 // ExpandSubscribersForWorkspace re-checks the read ACL against
 // `workspaceID` for every current subscriber and, on a hit, adds the
 // workspace to that subscriber's Filter without crossing its immutable

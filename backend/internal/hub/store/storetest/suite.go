@@ -32,7 +32,6 @@ func (s *Suite) Run(t *testing.T) {
 	t.Run("api_token_elevation", s.testAPITokenElevation)
 	t.Run("zero id mutations refused", s.testZeroIDMutationsRefused)
 	t.Run("workers", s.testWorkers)
-	t.Run("ssh_hosts", s.testSshHosts)
 	t.Run("registrations", s.testRegistrations)
 	t.Run("workspaces", s.testWorkspaces)
 	t.Run("workspace_tab_index", s.testWorkspaceTabIndex)

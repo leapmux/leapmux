@@ -1,11 +1,12 @@
 import type { Page } from '@playwright/test'
-import type { SoloBusyWork } from '../../src/api/platformBridge'
-import { create, toBinary } from '@bufbuild/protobuf'
+import type { LocalWorkerStatus, SoloBusyWork } from '../../src/api/platformBridge'
 import { expect } from '@playwright/test'
-import { TAURI_EVENT_APP_CONFIRM_QUIT } from '../../src/generated/contracts/desktop'
-import { ListSshHostsDesktopResponseSchema, ResetSshHostsDesktopResponseSchema } from '../../src/generated/proto/leapmux/desktop/v1/frame_pb'
+import {
+  TAURI_EVENT_APP_CONFIRM_QUIT,
+  TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED,
+} from '../../src/generated/contracts/desktop'
 import { test } from './fixtures'
-import { createWorkspaceViaAPI, deregisterWorkerViaAPI, openAgentViaAPI } from './helpers/api'
+import { createWorkspaceViaAPI, deregisterWorkerViaAPI, freshAdminSessionViaAPI, openAgentViaAPI } from './helpers/api'
 import { finishCleanup } from './helpers/cleanup'
 import { installDesktopBridgeMock } from './helpers/desktopProxyMock'
 import { spawnRegisteredWorker } from './helpers/nativeWorker'
@@ -59,15 +60,7 @@ const EMPTY_BUSY_WORK: SoloBusyWork = {
  */
 async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: SoloBusyWork) {
   await installDesktopBridgeMock(page)
-  const listSshHostsBytes = Array.from(toBinary(
-    ListSshHostsDesktopResponseSchema,
-    create(ListSshHostsDesktopResponseSchema, { hosts: [], resetEpoch: 1n }),
-  ))
-  const resetSshHostsBytes = Array.from(toBinary(
-    ResetSshHostsDesktopResponseSchema,
-    create(ResetSshHostsDesktopResponseSchema, { resetEpoch: 2n }),
-  ))
-  await page.addInitScript(({ quitEvent, initialBusyWork, listSshHostsBytes, resetSshHostsBytes }) => {
+  await page.addInitScript(({ quitEvent, initialBusyWork }) => {
     const win = window as any
     let connected = true
     let shellMode: 'solo' | 'launcher' = 'solo'
@@ -96,10 +89,12 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: SoloBus
             hubUrl: connected
               ? window.location.origin
               : '',
+            localWorkerRunning: false,
+            localWorkerId: '',
             capabilities: {
               mode: 'tauri-desktop-solo',
               tunnels: true,
-              sshHosts: false,
+              localWorker: false,
               appControl: true,
               windowControl: true,
               systemPermissions: true,
@@ -126,6 +121,8 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: SoloBus
           })
         case 'check_full_disk_access':
           return Promise.resolve(true)
+        case 'inspect_local_busy_work':
+          return Promise.resolve(harness.busyWork)
         case 'begin_switch_mode': {
           const isEmpty = harness.busyWork.agents.length === 0 && harness.busyWork.terminals.length === 0
           if (isEmpty)
@@ -156,10 +153,6 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: SoloBus
           return Promise.resolve()
         case 'list_tunnels':
           return Promise.resolve({ tunnels: [], channelEpoch: 'epoch-1' })
-        case 'list_ssh_hosts':
-          return Promise.resolve(listSshHostsBytes)
-        case 'reset_ssh_hosts':
-          return Promise.resolve(resetSshHostsBytes)
         case 'reset_tunnels':
         case 'set_desktop_behavior':
         case 'save_window_geometry':
@@ -178,8 +171,6 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: SoloBus
   }, {
     quitEvent: TAURI_EVENT_APP_CONFIRM_QUIT,
     initialBusyWork,
-    listSshHostsBytes,
-    resetSshHostsBytes,
   })
 }
 
@@ -386,5 +377,426 @@ test.describe('desktop Solo stop confirmation', () => {
     // Underlying About dialog is interactive again and closes normally.
     await aboutDialog.getByRole('button', { name: 'Close' }).click()
     await expect(aboutDialog).not.toBeVisible()
+  })
+})
+
+interface DistributedLocalWorkerHarness {
+  status: LocalWorkerStatus
+  busyWork: SoloBusyWork
+  reconcileCalls: number
+  setEnabledCalls: boolean[]
+  resetLocalWorkerCalls: number
+  openFdaCalls: number
+  openExternalAppCalls: Array<{ appId: string, path: string }>
+  ackedPromptIds: number[]
+  resolutions: Array<{ promptId: number, confirm: boolean }>
+  emitLocalWorkerStatus: (next: LocalWorkerStatus) => void
+  emitQuitConfirm: (promptId: number, busyWork: SoloBusyWork) => void
+  setBusyWork: (busyWork: SoloBusyWork) => void
+}
+
+interface DistributedDesktopMockOptions {
+  initialStatus?: LocalWorkerStatus
+  initialBusyWork?: SoloBusyWork
+  fdaGranted?: boolean
+  failFirstLocalWorkerReset?: string | null
+}
+
+/**
+ * Installs a mock Tauri Distributed-mode bridge with opt-in local Worker IPC,
+ * reactive status events, FDA status, external app launching, and busy-work
+ * inspection.
+ */
+async function addDistributedDesktopMockInitScript(
+  page: Page,
+  options: DistributedDesktopMockOptions = {},
+) {
+  await installDesktopBridgeMock(page)
+  const initialStatus: LocalWorkerStatus = options.initialStatus ?? {
+    enabled: false,
+    state: 'disabled',
+    workerId: '',
+    errorMessage: '',
+    resetEpoch: 1,
+  }
+  const initialBusyWork = options.initialBusyWork ?? EMPTY_BUSY_WORK
+  const fdaGranted = options.fdaGranted ?? true
+  const failFirstLocalWorkerReset = options.failFirstLocalWorkerReset ?? null
+
+  await page.addInitScript(({
+    quitEvent,
+    localWorkerEvent,
+    initialStatus,
+    initialBusyWork,
+    fdaGranted,
+    failFirstLocalWorkerReset,
+  }) => {
+    const win = window as any
+    let pendingResetFailure: string | null = failFirstLocalWorkerReset
+    let tunnelEpoch = 1
+
+    const isActive = (state: LocalWorkerStatus['state']) =>
+      state === 'starting' || state === 'connected' || state === 'reconnecting' || state === 'stopping'
+
+    const harness: DistributedLocalWorkerHarness = {
+      status: { ...initialStatus },
+      busyWork: initialBusyWork,
+      reconcileCalls: 0,
+      setEnabledCalls: [],
+      resetLocalWorkerCalls: 0,
+      openFdaCalls: 0,
+      openExternalAppCalls: [],
+      ackedPromptIds: [],
+      resolutions: [],
+      emitLocalWorkerStatus: (next) => {
+        harness.status = { ...next }
+        win.__TAURI_INTERNALS__.emitEvent(localWorkerEvent, harness.status)
+      },
+      emitQuitConfirm: (promptId, busyWork) => {
+        win.__TAURI_INTERNALS__.emitEvent(quitEvent, { promptId, busyWork })
+      },
+      setBusyWork: (busyWork) => {
+        harness.busyWork = busyWork
+      },
+    }
+    win.__distributedHarness = harness
+
+    win.__TAURI_INVOKE__ = (cmd: string, args?: any) => {
+      switch (cmd) {
+        case 'get_runtime_state':
+          return Promise.resolve({
+            shellMode: 'distributed',
+            connected: true,
+            hubUrl: window.location.origin,
+            localWorkerRunning: isActive(harness.status.state),
+            localWorkerId: isActive(harness.status.state)
+              ? harness.status.workerId
+              : '',
+            capabilities: {
+              mode: 'tauri-desktop-distributed',
+              tunnels: true,
+              localWorker: true,
+              appControl: true,
+              windowControl: true,
+              systemPermissions: true,
+              localSolo: false,
+            },
+          })
+        case 'get_startup_info':
+          return Promise.resolve({
+            config: {
+              mode: 'distributed',
+              hub_url: window.location.origin,
+              window_width: 1280,
+              window_height: 800,
+              window_mode: 'normal',
+            },
+            build_info: {
+              version: '0.0.0-e2e',
+              commit_hash: 'e2e',
+              commit_time: '2026-01-01T00:00:00Z',
+              build_time: '2026-01-01T00:00:00Z',
+              branch: 'main',
+            },
+            launch_visibility: 'normal',
+          })
+        case 'get_local_worker_status':
+          return Promise.resolve({ ...harness.status })
+        case 'reconcile_local_worker':
+          harness.reconcileCalls++
+          return Promise.resolve({ ...harness.status })
+        case 'set_local_worker_enabled': {
+          const enabled = args?.enabled === true
+          harness.setEnabledCalls.push(enabled)
+          harness.status = enabled
+            ? {
+                enabled: true,
+                state: 'starting',
+                workerId: '',
+                errorMessage: '',
+                resetEpoch: harness.status.resetEpoch,
+              }
+            : {
+                enabled: false,
+                state: 'disabled',
+                workerId: '',
+                errorMessage: '',
+                resetEpoch: harness.status.resetEpoch,
+              }
+          win.__TAURI_INTERNALS__.emitEvent(localWorkerEvent, harness.status)
+          return Promise.resolve({ ...harness.status })
+        }
+        case 'reset_local_worker': {
+          harness.resetLocalWorkerCalls++
+          if (pendingResetFailure) {
+            const msg = pendingResetFailure
+            pendingResetFailure = null
+            return Promise.reject(new Error(msg))
+          }
+          const nextEpoch = harness.status.resetEpoch + 1
+          harness.status = {
+            enabled: false,
+            state: 'disabled',
+            workerId: '',
+            errorMessage: '',
+            resetEpoch: nextEpoch,
+          }
+          win.__TAURI_INTERNALS__.emitEvent(localWorkerEvent, harness.status)
+          return Promise.resolve({ resetEpoch: nextEpoch })
+        }
+        case 'inspect_local_busy_work':
+          return Promise.resolve(harness.busyWork)
+        case 'check_full_disk_access':
+          return Promise.resolve(fdaGranted)
+        case 'open_full_disk_access_settings':
+          harness.openFdaCalls++
+          return Promise.resolve()
+        case 'list_external_apps':
+          return Promise.resolve([
+            { id: 'vscode', displayName: 'VS Code' },
+          ])
+        case 'open_in_external_app':
+          harness.openExternalAppCalls.push({ appId: args.appId, path: args.path })
+          return Promise.resolve()
+        case 'list_tunnels':
+          return Promise.resolve({ tunnels: [], channelEpoch: `epoch-${tunnelEpoch}` })
+        case 'reset_tunnels':
+          tunnelEpoch++
+          return Promise.resolve()
+        case 'ack_quit_confirmation':
+          harness.ackedPromptIds.push(args.promptId)
+          return Promise.resolve(true)
+        case 'resolve_quit_confirmation':
+          harness.resolutions.push({
+            promptId: args.promptId,
+            confirm: args.confirm,
+          })
+          return Promise.resolve()
+        case 'begin_switch_mode':
+          return Promise.resolve({ kind: 'proceed', switchId: 1 })
+        case 'resolve_switch_mode_confirmation':
+          return Promise.resolve(args.confirm ? 1 : null)
+        case 'cancel_switch_mode':
+        case 'switch_mode':
+        case 'set_desktop_behavior':
+        case 'save_window_geometry':
+          return Promise.resolve()
+        default:
+          return Promise.reject(new Error(`unhandled Tauri invoke: ${cmd}`))
+      }
+    }
+  }, {
+    quitEvent: TAURI_EVENT_APP_CONFIRM_QUIT,
+    localWorkerEvent: TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED,
+    initialStatus,
+    initialBusyWork,
+    fdaGranted,
+    failFirstLocalWorkerReset,
+  })
+}
+
+async function readDistributedHarnessState(page: Page) {
+  return page.evaluate(() => {
+    const h = (window as unknown as { __distributedHarness: DistributedLocalWorkerHarness }).__distributedHarness
+    return {
+      reconcileCalls: h.reconcileCalls,
+      setEnabledCalls: [...h.setEnabledCalls],
+      resetLocalWorkerCalls: h.resetLocalWorkerCalls,
+      openFdaCalls: h.openFdaCalls,
+      openExternalAppCalls: [...h.openExternalAppCalls],
+      ackedPromptIds: [...h.ackedPromptIds],
+      resolutions: [...h.resolutions],
+      status: { ...h.status },
+    }
+  })
+}
+
+async function emitDistributedLocalWorkerStatus(page: Page, status: LocalWorkerStatus) {
+  await page.evaluate((next) => {
+    const h = (window as unknown as { __distributedHarness: DistributedLocalWorkerHarness }).__distributedHarness
+    h.emitLocalWorkerStatus(next)
+  }, status)
+}
+
+async function emitDistributedQuitConfirm(page: Page, promptId: number, busyWork: SoloBusyWork) {
+  await page.evaluate(({ promptId, busyWork }) => {
+    const h = (window as unknown as { __distributedHarness: DistributedLocalWorkerHarness }).__distributedHarness
+    h.emitQuitConfirm(promptId, busyWork)
+  }, { promptId, busyWork })
+}
+
+test.describe('desktop Distributed local worker', () => {
+  test('toggles local Worker in Preferences Desktop, shows FDA prompt, and confirms stop when busy', async ({ page, emptyWorkspace, leapmuxServer }) => {
+    await loginViaToken(page, leapmuxServer.adminToken)
+    await addDistributedDesktopMockInitScript(page, {
+      initialBusyWork: SAMPLE_BUSY_WORK,
+      fdaGranted: false,
+    })
+    await openWorkspace(page, emptyWorkspace.workspaceId)
+    await expect(page.getByTestId('app-menu-trigger')).toBeVisible()
+
+    // Open Preferences -> Desktop.
+    await page.getByTestId('app-menu-trigger').click()
+    await page.getByRole('menuitem', { name: 'Preferences...' }).click()
+    await page.getByTestId('preferences-nav-desktop').click()
+
+    const settingRow = page.getByTestId('local-worker-setting')
+    await expect(settingRow).toBeVisible()
+    const toggle = settingRow.getByTestId('local-worker-toggle')
+    const statusLine = settingRow.getByTestId('local-worker-status')
+    await expect(toggle).not.toBeChecked()
+    await expect(statusLine).toHaveAttribute('data-status', 'disabled')
+    await expect(statusLine).toContainText('Disabled')
+
+    // Verify macOS Full Disk Access prompt appears and opens Settings.
+    const fdaNotice = settingRow.getByTestId('local-worker-fda-notice')
+    await expect(fdaNotice).toBeVisible()
+    await fdaNotice.getByTestId('local-worker-open-fda').click()
+    expect((await readDistributedHarnessState(page)).openFdaCalls).toBe(1)
+
+    // Enable the local Worker and push a live Connected status event.
+    await toggle.click()
+    await expect(toggle).toBeChecked()
+    await expect(statusLine).toHaveAttribute('data-status', 'starting')
+    await emitDistributedLocalWorkerStatus(page, {
+      enabled: true,
+      state: 'connected',
+      workerId: leapmuxServer.workerId,
+      errorMessage: '',
+      resetEpoch: 1,
+    })
+    await expect(statusLine).toHaveAttribute('data-status', 'connected')
+    await expect(statusLine).toContainText('Connected')
+    await expect(settingRow.getByTestId('local-worker-id')).toContainText(leapmuxServer.workerId)
+
+    // Disabling with active work opens SoloStopConfirmDialog ('stop-worker') and respects Cancel.
+    await toggle.click()
+    const confirmDialog = page.getByTestId('solo-stop-confirm-dialog')
+    await expect(confirmDialog).toBeVisible()
+    await expect(confirmDialog.getByRole('heading', { name: 'Stop local Worker' })).toBeVisible()
+    await expect(confirmDialog).toContainText('Stopping the local Worker stops work in 2 tabs:')
+    await confirmDialog.getByTestId('solo-stop-confirm-cancel').click()
+    await expect(confirmDialog).not.toBeVisible()
+    await expect(toggle).toBeChecked()
+    expect((await readDistributedHarnessState(page)).setEnabledCalls).toEqual([true])
+
+    // Two-click confirmation stops the local Worker.
+    await toggle.click()
+    await expect(confirmDialog).toBeVisible()
+    const confirmBtn = confirmDialog.getByTestId('solo-stop-confirm-confirm')
+    await expect(confirmBtn).toHaveAccessibleName('Stop local Worker anyway')
+    await confirmBtn.click()
+    await expect(confirmBtn).toHaveAccessibleName('Confirm?')
+    await confirmBtn.click()
+    await expect(confirmDialog).not.toBeVisible()
+    await expect(toggle).not.toBeChecked()
+    await expect(statusLine).toHaveAttribute('data-status', 'disabled')
+    expect((await readDistributedHarnessState(page)).setEnabledCalls).toEqual([true, false])
+  })
+
+  test('shows open-in-app button only when the active tab runs on the Distributed local Worker', async ({ page, workspace, leapmuxServer }) => {
+    await loginViaToken(page, leapmuxServer.adminToken)
+    await addDistributedDesktopMockInitScript(page)
+    await openWorkspace(page, workspace.workspaceId)
+    await expect(page.getByTestId('app-menu-trigger')).toBeVisible()
+
+    // With local Worker disabled, open-in-app stays hidden for tabs in Distributed mode.
+    await expect(page.getByTestId('open-in-app')).toHaveCount(0)
+
+    // A different local Worker ID treats the active tab as remote, keeping open-in-app hidden.
+    await emitDistributedLocalWorkerStatus(page, {
+      enabled: true,
+      state: 'connected',
+      workerId: 'remote-other-worker',
+      errorMessage: '',
+      resetEpoch: 1,
+    })
+    await expect(page.getByTestId('open-in-app')).toHaveCount(0)
+
+    // Matching localWorkerId unlocks open-in-app reactively and launches external apps locally.
+    await emitDistributedLocalWorkerStatus(page, {
+      enabled: true,
+      state: 'connected',
+      workerId: leapmuxServer.workerId,
+      errorMessage: '',
+      resetEpoch: 1,
+    })
+    const openInApp = page.getByTestId('open-in-app')
+    await expect(openInApp).toBeVisible()
+    await openInApp.getByTestId('open-in-app-main').click()
+    await page.getByTestId('open-in-app-item-vscode').click()
+    await expect.poll(async () => (await readDistributedHarnessState(page)).openExternalAppCalls).toEqual([
+      { appId: 'vscode', path: workspace.workingDir ?? leapmuxServer.agentEnv.HOME },
+    ])
+
+    // Stopping the local Worker hides open-in-app again.
+    await emitDistributedLocalWorkerStatus(page, {
+      enabled: false,
+      state: 'disabled',
+      workerId: '',
+      errorMessage: '',
+      resetEpoch: 1,
+    })
+    await expect(page.getByTestId('open-in-app')).toHaveCount(0)
+  })
+
+  test('confirms Quit and Logout for busy local Worker and recovers failed sign-out cleanup on login', async ({ page, emptyWorkspace, leapmuxServer }) => {
+    // Use an isolated admin session so signing out never revokes the suite's shared adminToken.
+    const isolatedToken = await freshAdminSessionViaAPI(leapmuxServer.hubUrl)
+    await loginViaToken(page, isolatedToken)
+    await addDistributedDesktopMockInitScript(page, {
+      initialStatus: {
+        enabled: true,
+        state: 'connected',
+        workerId: leapmuxServer.workerId,
+        errorMessage: '',
+        resetEpoch: 1,
+      },
+      initialBusyWork: SAMPLE_BUSY_WORK,
+      failFirstLocalWorkerReset: 'local worker sidecar reset refused',
+    })
+    await openWorkspace(page, emptyWorkspace.workspaceId)
+    await expect(page.getByTestId('app-menu-trigger')).toBeVisible()
+
+    // 1. Quit confirmation event prompts for the Distributed local Worker's busy work.
+    await emitDistributedQuitConfirm(page, 201, SAMPLE_BUSY_WORK)
+    const confirmDialog = page.getByTestId('solo-stop-confirm-dialog')
+    await expect(confirmDialog).toBeVisible()
+    await expect(confirmDialog.getByRole('heading', { name: 'Quit LeapMux' })).toBeVisible()
+    await confirmDialog.getByTestId('solo-stop-confirm-cancel').click()
+    await expect(confirmDialog).not.toBeVisible()
+    expect((await readDistributedHarnessState(page)).resolutions).toEqual([
+      { promptId: 201, confirm: false },
+    ])
+
+    // 2. Logout prompts before signing out and respects Cancel.
+    await page.getByTestId('app-menu-trigger').click()
+    await page.getByRole('menuitem', { name: 'Log out' }).click()
+    await expect(confirmDialog).toBeVisible()
+    await expect(confirmDialog.getByRole('heading', { name: 'Sign out' })).toBeVisible()
+    await expect(confirmDialog).toContainText('Signing out stops work in 2 tabs:')
+    await confirmDialog.getByTestId('solo-stop-confirm-cancel').click()
+    await expect(confirmDialog).not.toBeVisible()
+    expect((await readDistributedHarnessState(page)).resetLocalWorkerCalls).toBe(0)
+
+    // 3. Confirmed Logout signs out, surfaces failed reset_local_worker on /login, and retries cleanly.
+    await page.getByTestId('app-menu-trigger').click()
+    await page.getByRole('menuitem', { name: 'Log out' }).click()
+    await expect(confirmDialog).toBeVisible()
+    const confirmBtn = confirmDialog.getByTestId('solo-stop-confirm-confirm')
+    await expect(confirmBtn).toHaveAccessibleName('Sign out anyway')
+    await confirmBtn.click()
+    await expect(confirmBtn).toHaveAccessibleName('Confirm?')
+    await confirmBtn.click()
+
+    await expect(page).toHaveURL(/\/login/)
+    const recovery = page.getByTestId('desktop-reset-recovery')
+    await expect(recovery).toBeVisible()
+    await expect(recovery).toContainText('Retry desktop cleanup to finish stopping the local Worker.')
+    expect((await readDistributedHarnessState(page)).resetLocalWorkerCalls).toBe(1)
+
+    await recovery.getByRole('button', { name: 'Retry desktop cleanup' }).click()
+    await expect(recovery).toHaveCount(0)
+    expect((await readDistributedHarnessState(page)).resetLocalWorkerCalls).toBe(2)
   })
 })

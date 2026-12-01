@@ -1,5 +1,8 @@
+import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { create } from '@bufbuild/protobuf'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { timestampFromDate } from '@bufbuild/protobuf/wkt'
+import { Code, ConnectError } from '@connectrpc/connect'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   SshBinarySource,
   SshConfigHostSchema,
@@ -12,82 +15,69 @@ import {
   SshTestResultSchema,
   SshTransportMode,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import { setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
+import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
+import { sshHostsStore } from '~/stores/sshHosts.store'
+import { deferred, flush } from '~/test-support/async'
 import {
   connectSshHost,
   createSshHost,
   deleteSshHost,
   disconnectSshHost,
   discoverSshConfigHosts,
-  listSshHosts,
-  setHubCanManageSshHosts,
-  sshHostsBackend,
   testSshHost,
   updateSshHost,
 } from './sshHosts'
 
 const mocks = vi.hoisted(() => ({
-  isTauri: false,
-  capSshHosts: false,
-  hubList: vi.fn(),
-  hubCreate: vi.fn(),
-  hubUpdate: vi.fn(),
-  hubDelete: vi.fn(),
-  hubConnect: vi.fn(),
-  hubDisconnect: vi.fn(),
-  hubTest: vi.fn(),
-  hubDiscover: vi.fn(),
-  desktopList: vi.fn(),
-  desktopCreate: vi.fn(),
-  desktopUpdate: vi.fn(),
-  desktopDelete: vi.fn(),
-  desktopConnect: vi.fn(),
-  desktopDisconnect: vi.fn(),
-  desktopTest: vi.fn(),
-  desktopDiscover: vi.fn(),
+  workerCreate: vi.fn(),
+  workerUpdate: vi.fn(),
+  workerDelete: vi.fn(),
+  workerConnect: vi.fn(),
+  workerDisconnect: vi.fn(),
+  workerTest: vi.fn(),
+  workerDiscover: vi.fn(),
+  createRegistrationKey: vi.fn(),
+  extendRegistrationKey: vi.fn(),
+  revokeRegistrationKey: vi.fn(),
+  getWorker: vi.fn(),
+  deregisterWorker: vi.fn(),
+}))
+
+vi.mock('./workerRpc', () => ({
+  workerSshHost: {
+    createSshHost: (...args: unknown[]) => mocks.workerCreate(...args),
+    updateSshHost: (...args: unknown[]) => mocks.workerUpdate(...args),
+    deleteSshHost: (...args: unknown[]) => mocks.workerDelete(...args),
+    connectSshHost: (...args: unknown[]) => mocks.workerConnect(...args),
+    disconnectSshHost: (...args: unknown[]) => mocks.workerDisconnect(...args),
+    testSshHost: (...args: unknown[]) => mocks.workerTest(...args),
+    discoverSshConfigHosts: (...args: unknown[]) => mocks.workerDiscover(...args),
+  },
 }))
 
 vi.mock('./clients', () => ({
-  sshHostClient: {
-    listSshHosts: (...args: unknown[]) => mocks.hubList(...args),
-    createSshHost: (...args: unknown[]) => mocks.hubCreate(...args),
-    updateSshHost: (...args: unknown[]) => mocks.hubUpdate(...args),
-    deleteSshHost: (...args: unknown[]) => mocks.hubDelete(...args),
-    connectSshHost: (...args: unknown[]) => mocks.hubConnect(...args),
-    disconnectSshHost: (...args: unknown[]) => mocks.hubDisconnect(...args),
-    testSshHost: (...args: unknown[]) => mocks.hubTest(...args),
-    discoverSshConfigHosts: (...args: unknown[]) => mocks.hubDiscover(...args),
+  workerClient: {
+    createRegistrationKey: (...args: unknown[]) => mocks.createRegistrationKey(...args),
+    extendRegistrationKey: (...args: unknown[]) => mocks.extendRegistrationKey(...args),
+    revokeRegistrationKey: (...args: unknown[]) => mocks.revokeRegistrationKey(...args),
+    getWorker: (...args: unknown[]) => mocks.getWorker(...args),
+    deregisterWorker: (...args: unknown[]) => mocks.deregisterWorker(...args),
   },
 }))
 
-vi.mock('./platformBridge', () => ({
-  isTauriApp: () => mocks.isTauri,
-  getCapabilities: () => ({
-    mode: mocks.isTauri ? 'tauri-desktop-distributed' : 'web',
-    tunnels: mocks.isTauri,
-    sshHosts: mocks.capSshHosts,
-    appControl: mocks.isTauri,
-    windowControl: mocks.isTauri,
-    systemPermissions: mocks.isTauri,
-    localSolo: false,
-  }),
-  platformBridge: {
-    listSshHosts: (...args: unknown[]) => mocks.desktopList(...args),
-    createSshHost: (...args: unknown[]) => mocks.desktopCreate(...args),
-    updateSshHost: (...args: unknown[]) => mocks.desktopUpdate(...args),
-    deleteSshHost: (...args: unknown[]) => mocks.desktopDelete(...args),
-    connectSshHost: (...args: unknown[]) => mocks.desktopConnect(...args),
-    disconnectSshHost: (...args: unknown[]) => mocks.desktopDisconnect(...args),
-    testSshHost: (...args: unknown[]) => mocks.desktopTest(...args),
-    discoverSshConfigHosts: (...args: unknown[]) => mocks.desktopDiscover(...args),
-    resetSshHosts: vi.fn().mockResolvedValue(undefined),
-  },
-}))
-
-function sampleHubHost(id = 'h1') {
+function makeHost(
+  id = 'h1',
+  opts: {
+    workerId?: string
+    state?: SshHostState
+    stage?: SshHostStage
+    errorCode?: SshErrorCode
+    generation?: bigint
+  } = {},
+): SshHost {
   return create(SshHostSchema, {
     id,
-    workerId: 'w1',
+    workerId: opts.workerId ?? '',
     config: create(SshHostConfigSchema, {
       target: 'gpu-box',
       displayName: 'GPU Box',
@@ -95,90 +85,49 @@ function sampleHubHost(id = 'h1') {
       transportMode: SshTransportMode.AUTO,
     }),
     status: create(SshHostStatusSchema, {
-      state: SshHostState.CONNECTED,
-      stage: SshHostStage.READY,
-      progressPercent: 100,
-      errorCode: SshErrorCode.UNSPECIFIED,
+      state: opts.state ?? SshHostState.CONNECTING,
+      stage: opts.stage ?? SshHostStage.PROBING,
+      errorCode: opts.errorCode ?? SshErrorCode.UNSPECIFIED,
+      generation: opts.generation ?? 1n,
     }),
     createdAtMs: 1000n,
     updatedAtMs: 1000n,
-    lastConnectedAtMs: 2000n,
+    lastConnectedAtMs: 0n,
   })
 }
 
-function sampleDesktopHost(id = 'dh1') {
-  return create(SshHostSchema, {
-    id,
-    workerId: 'w-desk',
-    config: create(SshHostConfigSchema, {
-      target: 'devbox',
-      displayName: 'Dev Box',
-      user: 'alice',
-      port: 2222,
-      binarySource: SshBinarySource.AUTO,
-      transportMode: SshTransportMode.BRIDGE,
-      autoConnect: true,
-    }),
-    status: create(SshHostStatusSchema, {
-      state: SshHostState.CONNECTED,
-      stage: SshHostStage.READY,
-      progressPercent: 100,
-      errorCode: SshErrorCode.UNSPECIFIED,
-      remoteOs: 'linux',
-      remoteArch: 'arm64',
-      remoteHostname: 'devbox',
-      remoteWorkerVersion: '0.4.0',
-    }),
-    createdAtMs: 1000n,
-    updatedAtMs: 2000n,
-    lastConnectedAtMs: 3000n,
-  })
-}
-
-describe('sshHosts API facade', () => {
+describe('sshHosts gateway-Worker API', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.isTauri = false
-    mocks.capSshHosts = false
-    setHubCanManageSshHosts(false)
-  })
-
-  it('selects hub, desktop, or unavailable backend from server session permission and platform capabilities', () => {
-    expect(sshHostsBackend()).toBe('unavailable')
-
-    mocks.isTauri = true
-    mocks.capSshHosts = false
-    expect(sshHostsBackend()).toBe('unavailable')
-
-    mocks.capSshHosts = true
-    expect(sshHostsBackend()).toBe('desktop')
-
-    // Server-computed canManageSshHosts takes precedence over desktop fallback.
-    setHubCanManageSshHosts(true)
-    expect(sshHostsBackend()).toBe('hub')
-
-    mocks.isTauri = false
-    expect(sshHostsBackend()).toBe('hub')
-
-    setHubCanManageSshHosts(false)
-    expect(sshHostsBackend()).toBe('unavailable')
-  })
-
-  it('routes operations to Hub ConnectRPC with 90s test timeout, 60s stop-worker timeout, and async connect', async () => {
-    setHubCanManageSshHosts(true)
-    const host = sampleHubHost()
-    mocks.hubList.mockResolvedValue({
-      hosts: [host],
+    sshHostsStore.reset()
+    let keySeq = 0
+    mocks.createRegistrationKey.mockImplementation(async () => ({
+      registrationKey: `reg-key-${++keySeq}`,
+      expiresAt: timestampFromDate(new Date(Date.now() + 5 * 60_000)),
+    }))
+    mocks.revokeRegistrationKey.mockResolvedValue({})
+    mocks.extendRegistrationKey.mockResolvedValue({
+      expiresAt: timestampFromDate(new Date(Date.now() + 5 * 60_000)),
     })
-    mocks.hubCreate.mockResolvedValue({ host })
-    mocks.hubUpdate.mockResolvedValue({ host })
-    mocks.hubDelete.mockResolvedValue({})
-    mocks.hubConnect.mockResolvedValue({ host })
-    mocks.hubDisconnect.mockResolvedValue({ host })
-    mocks.hubTest.mockResolvedValue({
+    mocks.getWorker.mockResolvedValue({
+      worker: { id: 'wrk-1' },
+    })
+    mocks.deregisterWorker.mockResolvedValue({})
+  })
+
+  afterEach(() => {
+    sshHostsStore.reset()
+  })
+
+  it('routes CRUD, test, discover, and disconnect to gateway Worker with explicit timeouts', async () => {
+    const host = makeHost('h1', { state: SshHostState.DISCONNECTED })
+    mocks.workerCreate.mockResolvedValue({ host })
+    mocks.workerUpdate.mockResolvedValue({ host })
+    mocks.workerDisconnect.mockResolvedValue({ host })
+    mocks.workerTest.mockResolvedValue({
       result: create(SshTestResultSchema, { reachable: true, remoteOs: 'linux', remoteArch: 'amd64' }),
     })
-    mocks.hubDiscover.mockResolvedValue({
+    mocks.workerDiscover.mockResolvedValue({
       hosts: [
         create(SshConfigHostSchema, { alias: 'gpu-box' }),
       ],
@@ -186,103 +135,310 @@ describe('sshHosts API facade', () => {
       sshVersion: 'OpenSSH_9.9',
     })
 
-    expect(await listSshHosts()).toEqual([host])
-    expect(await createSshHost({
+    const created = await createSshHost({
+      gatewayWorkerId: 'gw-1',
       config: { target: 'gpu-box' },
-      connectNow: true,
-    })).toEqual(host)
-    expect(await updateSshHost({
-      id: 'h1',
-      config: { target: 'gpu-box', displayName: 'New' },
-    })).toEqual(host)
-    await deleteSshHost({ id: 'h1', deregisterWorker: true, stopRemoteWorker: false })
-    expect(mocks.hubDelete).toHaveBeenCalledWith(
-      { id: 'h1', deregisterWorker: true, stopRemoteWorker: false },
+      connectNow: false,
+    })
+    expect(created.id).toBe('h1')
+    expect(mocks.createRegistrationKey).not.toHaveBeenCalled()
+    expect(mocks.workerCreate).toHaveBeenCalledWith(
+      'gw-1',
+      expect.objectContaining({ connectNow: false, registrationKey: '' }),
       undefined,
     )
 
-    await deleteSshHost({ id: 'h1', deregisterWorker: true, stopRemoteWorker: true })
-    expect(mocks.hubDelete).toHaveBeenLastCalledWith(
-      { id: 'h1', deregisterWorker: true, stopRemoteWorker: true },
-      { timeoutMs: 60_000 },
-    )
+    await updateSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h1',
+      config: { target: 'gpu-box', displayName: 'Renamed' },
+    })
+    expect(mocks.workerUpdate).toHaveBeenCalledWith('gw-1', expect.objectContaining({ id: 'h1' }))
 
-    await connectSshHost({ id: 'h1' })
-    expect(mocks.hubConnect).toHaveBeenCalledWith(expect.objectContaining({ id: 'h1', waitOnline: false }))
+    await disconnectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1', stopRemoteWorker: false })
+    expect(mocks.workerDisconnect).toHaveBeenCalledWith('gw-1', { id: 'h1', stopRemoteWorker: false }, undefined)
 
-    await disconnectSshHost({ id: 'h1' })
-    expect(mocks.hubDisconnect).toHaveBeenCalledWith({ id: 'h1', stopRemoteWorker: false }, undefined)
-
-    await disconnectSshHost({ id: 'h1', stopRemoteWorker: true })
-    expect(mocks.hubDisconnect).toHaveBeenLastCalledWith(
+    await disconnectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1', stopRemoteWorker: true })
+    expect(mocks.workerDisconnect).toHaveBeenLastCalledWith(
+      'gw-1',
       { id: 'h1', stopRemoteWorker: true },
       { timeoutMs: 60_000 },
     )
-    const res = await testSshHost({
+
+    const testRes = await testSshHost({
+      gatewayWorkerId: 'gw-1',
       config: { target: 'gpu-box' },
+      trustHostKey: true,
+      expectedHostKeyFingerprint: 'SHA256:abc',
     })
-    expect(res.reachable).toBe(true)
-    expect(mocks.hubTest).toHaveBeenCalledWith(expect.anything(), { timeoutMs: 90_000 })
+    expect(testRes.reachable).toBe(true)
+    expect(mocks.workerTest).toHaveBeenCalledWith(
+      'gw-1',
+      expect.objectContaining({ trustHostKey: true, expectedHostKeyFingerprint: 'SHA256:abc' }),
+      { timeoutMs: 90_000 },
+    )
 
-    const discovered = await discoverSshConfigHosts()
+    const discovered = await discoverSshConfigHosts('gw-1')
     expect(discovered.sshAvailable).toBe(true)
-    expect(discovered.hosts).toHaveLength(1)
+    expect(discovered.hosts.map(h => h.alias)).toEqual(['gpu-box'])
   })
 
-  it('routes operations to Desktop Tauri bridge with protobuf messages directly', async () => {
-    mocks.isTauri = true
-    mocks.capSshHosts = true
-    const scope = {
-      userId: 'user-1',
-      storageAccount: null,
-      generation: 1,
-      signal: new AbortController().signal,
-    }
-    const dispose = setWorkerTrustScopeReader(() => scope)
-    try {
-      const dh = sampleDesktopHost()
-      mocks.desktopList.mockResolvedValue({
-        hosts: [dh],
-        resetEpoch: 1,
-      })
-      mocks.desktopConnect.mockResolvedValue(dh)
-      mocks.desktopTest.mockResolvedValue(create(SshTestResultSchema, {
-        reachable: true,
-        remoteOs: 'linux',
-        remoteArch: 'arm64',
-        remoteHostname: 'devbox',
-        detectedAgents: ['claude'],
-        latencyMs: 42n,
-      }))
+  it('revokes freshly minted key on createSshHost(connectNow) rejection or concurrent gateway clear without masking error', async () => {
+    mocks.workerCreate.mockRejectedValueOnce(new Error('ssh target already exists'))
+    mocks.revokeRegistrationKey.mockRejectedValueOnce(new ConnectError('not found', Code.NotFound))
 
-      const hosts = await listSshHosts()
-      expect(hosts).toHaveLength(1)
-      expect(hosts[0]!.id).toBe('dh1')
-      expect(hosts[0]!.createdAtMs).toBe(1000n)
-      expect(hosts[0]!.config?.target).toBe('devbox')
-
-      const connected = await connectSshHost({ id: 'dh1' })
-      expect(connected.workerId).toBe('w-desk')
-      expect(mocks.desktopConnect).toHaveBeenCalledWith(scope, expect.objectContaining({ id: 'dh1', waitOnline: false }))
-
-      const testRes = await testSshHost({
-        config: { target: 'devbox' },
-      })
-      expect(testRes.detectedAgents).toEqual(['claude'])
-      expect(testRes.latencyMs).toBe(42n)
-    }
-    finally {
-      dispose()
-    }
-  })
-
-  it('returns empty list and rejects mutations with guidance when unavailable', async () => {
-    expect(await listSshHosts()).toEqual([])
     await expect(createSshHost({
-      config: { target: 'box' },
-    })).rejects.toThrow(/LeapMux Desktop/)
-    await expect(testSshHost({
-      config: { target: 'box' },
-    })).rejects.toThrow(/leapmux ssh connect/)
+      gatewayWorkerId: 'gw-1',
+      config: { target: 'gpu-box' },
+      connectNow: true,
+    })).rejects.toThrow('ssh target already exists')
+    expect(mocks.revokeRegistrationKey).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'reg-key-1' })
+
+    // Concurrent clearGateway while createSshHost is in flight revokes the freshly minted key and skips trackAttempt.
+    const createDeferred = deferred<{ host: SshHost }>()
+    mocks.workerCreate.mockReturnValueOnce(createDeferred.promise)
+    const pending = createSshHost({
+      gatewayWorkerId: 'gw-1',
+      config: { target: 'gpu-box' },
+      connectNow: true,
+    })
+    await vi.waitFor(() => expect(mocks.workerCreate).toHaveBeenCalledTimes(2))
+    sshKeyLifecycle.clearGateway('gw-1')
+    createDeferred.resolve({
+      host: makeHost('h-cleared', { generation: 1n }),
+    })
+    await pending
+
+    expect(mocks.revokeRegistrationKey).toHaveBeenCalledWith({ registrationKey: 'reg-key-2' })
+    expect(sshKeyLifecycle.activeAttemptOf('gw-1', 'h-cleared')).toBeUndefined()
+  })
+
+  it('speculatively mints a key when absent from knownHubWorkerIds without setting resetStaleRegistration', async () => {
+    const existing = makeHost('h1', { workerId: 'wrk-missing', state: SshHostState.DISCONNECTED, generation: 1n })
+    sshHostsStore.setGatewayHosts('gw-1', [existing])
+    mocks.workerConnect.mockResolvedValueOnce({
+      host: makeHost('h1', { workerId: 'wrk-missing', state: SshHostState.CONNECTING, generation: 2n }),
+    })
+
+    await connectSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h1',
+      knownHubWorkerIds: new Set(['wrk-other']),
+    })
+
+    expect(mocks.createRegistrationKey).toHaveBeenCalledTimes(1)
+    expect(mocks.workerConnect).toHaveBeenCalledWith(
+      'gw-1',
+      expect.objectContaining({
+        id: 'h1',
+        waitBootstrapped: false,
+        registrationKey: 'reg-key-1',
+        resetStaleRegistration: false,
+      }),
+      undefined,
+    )
+  })
+
+  it('auto-mints on explicit resetStaleRegistration when no key is supplied', async () => {
+    const existing = makeHost('h1', { workerId: 'wrk-1', state: SshHostState.CONNECTED, generation: 1n })
+    sshHostsStore.setGatewayHosts('gw-1', [existing])
+    mocks.workerConnect.mockResolvedValueOnce({
+      host: makeHost('h1', { workerId: '', state: SshHostState.CONNECTING, generation: 2n }),
+    })
+
+    await connectSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h1',
+      knownHubWorkerIds: new Set(['wrk-1']),
+      resetStaleRegistration: true,
+    })
+
+    expect(mocks.createRegistrationKey).toHaveBeenCalledTimes(1)
+    expect(mocks.workerConnect).toHaveBeenCalledWith(
+      'gw-1',
+      expect.objectContaining({
+        registrationKey: 'reg-key-1',
+        resetStaleRegistration: true,
+      }),
+      undefined,
+    )
+  })
+
+  it('deduplicates non-superseding connectSshHost calls during dispatching and connecting without a second RPC', async () => {
+    const connectDeferred = deferred<{ host: SshHost }>()
+    mocks.workerConnect.mockReturnValueOnce(connectDeferred.promise)
+
+    const p1 = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1' })
+    await vi.waitFor(() => expect(mocks.workerConnect).toHaveBeenCalledTimes(1))
+
+    // Second non-superseding call during dispatching awaits the same dispatchPromise.
+    const p2 = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1' })
+    expect(mocks.workerConnect).toHaveBeenCalledTimes(1)
+
+    const connectingHost = makeHost('h1', { state: SshHostState.CONNECTING, generation: 2n })
+    connectDeferred.resolve({ host: connectingHost })
+    const [r1, r2] = await Promise.all([p1, p2])
+    expect(r1).toBe(connectingHost)
+    expect(r2).toBe(connectingHost)
+
+    // Third non-superseding call while connecting returns active host without issuing a second RPC.
+    const r3 = await connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1' })
+    expect(r3.id).toBe('h1')
+    expect(mocks.workerConnect).toHaveBeenCalledTimes(1)
+  })
+
+  it('restores prior attempt and revokes only newly minted key when superseding connectSshHost rejects', async () => {
+    mocks.workerConnect.mockResolvedValueOnce({
+      host: makeHost('h1', { state: SshHostState.CONNECTING, generation: 1n }),
+    })
+    await connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1' })
+    const firstAttemptId = sshKeyLifecycle.activeAttemptOf('gw-1', 'h1')?.attemptId
+
+    mocks.workerConnect.mockRejectedValueOnce(new Error('trust check failed'))
+    await expect(connectSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h1',
+      trustHostKey: true,
+      expectedHostKeyFingerprint: 'SHA256:bad',
+      forceMintKey: true,
+    })).rejects.toThrow('trust check failed')
+
+    expect(sshKeyLifecycle.activeAttemptOf('gw-1', 'h1')?.attemptId).toBe(firstAttemptId)
+    expect(mocks.revokeRegistrationKey).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'reg-key-2' })
+  })
+
+  it('merges fast push completions before commit without letting pre-connect store entries abort the attempt', async () => {
+    // Pre-connect store holds generation=1n ERROR.
+    sshHostsStore.setGatewayHosts('gw-1', [
+      makeHost('h1', { state: SshHostState.ERROR, generation: 1n }),
+    ])
+
+    const connectDeferred = deferred<{ host: SshHost }>()
+    mocks.workerConnect.mockReturnValueOnce(connectDeferred.promise)
+
+    const pending = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h1' })
+    await vi.waitFor(() => expect(mocks.workerConnect).toHaveBeenCalledTimes(1))
+
+    // Fast WatchWorkerPrivateEvents push arrives with generation=2n CONNECTED before unary returns.
+    sshHostsStore.setGatewayHosts('gw-1', [
+      makeHost('h1', { workerId: 'wrk-fast', state: SshHostState.CONNECTED, generation: 2n }),
+    ])
+    expect(sshKeyLifecycle.stateOf('gw-1', 'h1')).toBe('dispatching')
+
+    // Unary returns generation=2n CONNECTING; upsertHost preserves CONNECTED and commit verifies wrk-fast.
+    connectDeferred.resolve({
+      host: makeHost('h1', { state: SshHostState.CONNECTING, generation: 2n }),
+    })
+    await pending
+    await flush()
+
+    expect(mocks.getWorker).toHaveBeenCalledWith({ workerId: 'wrk-fast' })
+    expect(sshKeyLifecycle.stateOf('gw-1', 'h1')).toEqual({ kind: 'verified', workerId: 'wrk-fast' })
+  })
+
+  it('calls Hub deregisterWorker before workerSshHost.deleteSshHost and tolerates Code.NotFound on retry', async () => {
+    const order: string[] = []
+    mocks.deregisterWorker.mockImplementationOnce(async () => {
+      order.push('deregister')
+    })
+    mocks.workerDelete.mockImplementationOnce(async () => {
+      order.push('delete')
+    })
+
+    await deleteSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h1',
+      workerId: 'wrk-1',
+      deregisterWorker: true,
+      stopRemoteWorker: true,
+    })
+    expect(order).toEqual(['deregister', 'delete'])
+    expect(mocks.workerDelete).toHaveBeenCalledWith(
+      'gw-1',
+      { id: 'h1', stopRemoteWorker: true },
+      { timeoutMs: 60_000 },
+    )
+
+    // Partial-failure retry where worker is already deregistered on Hub still deletes SSH host on gateway.
+    mocks.deregisterWorker.mockRejectedValueOnce(new ConnectError('not found', Code.NotFound))
+    mocks.workerDelete.mockResolvedValueOnce({})
+    await deleteSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h1',
+      workerId: 'wrk-1',
+      deregisterWorker: true,
+      stopRemoteWorker: false,
+    })
+    expect(mocks.workerDelete).toHaveBeenCalledTimes(2)
+  })
+
+  it('revokes freshly minted key and skips connect RPC when cancelHost races internalRetry key minting', async () => {
+    const mintDeferred = deferred<{ registrationKey: string, expiresAt: ReturnType<typeof timestampFromDate> }>()
+    const handle = sshKeyLifecycle.trackAttempt('gw-1', 'h-race')!
+    handle.commit(makeHost('h-race', { state: SshHostState.CONNECTING, generation: 1n }))
+
+    mocks.createRegistrationKey.mockReturnValueOnce(mintDeferred.promise)
+    // Trigger REGISTRATION_REQUIRED internal retry while mint is held pending.
+    sshKeyLifecycle.observeHostUpdate('gw-1', makeHost('h-race', {
+      state: SshHostState.ERROR,
+      errorCode: SshErrorCode.REGISTRATION_REQUIRED,
+      generation: 1n,
+    }))
+    await vi.waitFor(() => expect(mocks.createRegistrationKey).toHaveBeenCalledTimes(1))
+    expect(sshKeyLifecycle.stateOf('gw-1', 'h-race')).toBe('retrying')
+
+    // User cancels host mid-mint.
+    sshKeyLifecycle.cancelHost('gw-1', 'h-race')
+    expect(sshKeyLifecycle.stateOf('gw-1', 'h-race')).toBe('idle')
+
+    mintDeferred.resolve({
+      registrationKey: 'reg-raced',
+      expiresAt: timestampFromDate(new Date(Date.now() + 5 * 60_000)),
+    })
+    await flush()
+
+    expect(mocks.revokeRegistrationKey).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'reg-raced' })
+    expect(mocks.workerConnect).not.toHaveBeenCalled()
+    expect(sshKeyLifecycle.stateOf('gw-1', 'h-race')).toBe('idle')
+  })
+
+  it('skips upserting stale updateSshHost and disconnectSshHost replies after gateway removal or reset', async () => {
+    const updateDeferred = deferred<{ host: SshHost }>()
+    mocks.workerUpdate.mockReturnValueOnce(updateDeferred.promise)
+
+    const pendingUpdate = updateSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h-upd',
+      config: { target: 'gpu-1' },
+    })
+    await vi.waitFor(() => expect(mocks.workerUpdate).toHaveBeenCalledTimes(1))
+
+    // Gateway goes offline while updateSshHost is in flight.
+    sshHostsStore.removeGateway('gw-1')
+
+    updateDeferred.resolve({
+      host: makeHost('h-upd'),
+    })
+    await pendingUpdate
+    expect(sshHostsStore.hostById('gw-1', 'h-upd')).toBeUndefined()
+
+    // Identity transition (reset) while disconnectSshHost is in flight.
+    const disconnectDeferred = deferred<{ host: SshHost }>()
+    mocks.workerDisconnect.mockReturnValueOnce(disconnectDeferred.promise)
+
+    const pendingDisconnect = disconnectSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h-disc',
+      stopRemoteWorker: true,
+    })
+    await vi.waitFor(() => expect(mocks.workerDisconnect).toHaveBeenCalledTimes(1))
+
+    sshHostsStore.reset()
+
+    disconnectDeferred.resolve({
+      host: makeHost('h-disc', { state: SshHostState.DISCONNECTED }),
+    })
+    await pendingDisconnect
+    expect(sshHostsStore.hostById('gw-1', 'h-disc')).toBeUndefined()
   })
 })

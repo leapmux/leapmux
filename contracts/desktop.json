@@ -17,7 +17,7 @@
     "menuShowAbout": "menu:show-about",
     "menuShowPreferences": "menu:show-preferences",
     "tunnelsChanged": "tunnel:changed",
-    "sshHostsChanged": "ssh-hosts:changed",
+    "localWorkerStatusChanged": "local-worker:status-changed",
     "appConfirmQuit": "app:confirm-quit"
   },
   "ipcHeaders": {

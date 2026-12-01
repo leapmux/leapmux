@@ -191,11 +191,6 @@ export interface UseUserEventsOpts {
    */
   onWorkersChanged?: () => void
   /**
-   * Called when the user's Hub-hosted SSH host list or status changed, and on
-   * every bootstrap, because ResumeDelta does not replay SSH host events.
-   */
-  onSshHostsChanged?: () => void
-  /**
    * Called whenever the hub tells us our effective subscriber identity
    * via `UserMaterialized.subscriber_client_id`. The hub derives this
    * from the authenticated session (or bearer token id) — the active-
@@ -661,9 +656,6 @@ function dispatchEvent(
     case 'workersChanged':
       opts.onWorkersChanged?.()
       break
-    case 'sshHostsChanged':
-      opts.onSshHostsChanged?.()
-      break
   }
 }
 
@@ -712,8 +704,6 @@ function adoptBootstrapFrame(
   // while this client was disconnected sent its `workersChanged` frame to
   // nobody, and no bootstrap frame carries it.
   opts.onWorkersChanged?.()
-  // Hub-hosted SSH host state changes have the same reconnect gap.
-  opts.onSshHostsChanged?.()
 }
 
 /**

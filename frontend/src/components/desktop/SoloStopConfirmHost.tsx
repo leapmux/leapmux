@@ -1,20 +1,22 @@
 import type { Component } from 'solid-js'
 import type { QuitConfirmEvent, SoloBusyWork } from '~/api/platformBridge'
+import type { LocalStopPromptIntent } from '~/lib/soloStopConfirm'
 import { createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { platformBridge } from '~/api/platformBridge'
 import { createModalCover } from '~/components/common/modalCover'
 import { SoloStopConfirmDialog } from '~/components/desktop/SoloStopConfirmDialog'
 import { createLogger } from '~/lib/logger'
-import { setSoloSwitchModePrompter } from '~/lib/soloStopConfirm'
+import { setSoloStopPrompter } from '~/lib/soloStopConfirm'
 
 const log = createLogger('SoloStopConfirmHost')
 
 type ActivePrompt
   = | { intent: 'quit', promptId: number, busyWork: SoloBusyWork }
-    | { intent: 'switch-mode', busyWork: SoloBusyWork, resolve: (confirmed: boolean) => void }
+    | { intent: LocalStopPromptIntent, busyWork: SoloBusyWork, resolve: (confirmed: boolean) => void }
 
 /**
- * App-root host for Solo-mode quit and switch-mode confirmation prompts.
+ * App-root host for local-Worker and Solo-mode busy-work confirmation prompts
+ * (quit, switch-mode, stop-worker, and logout).
  *
  * Mounts once outside the router and desktop state switch so quit events from
  * Rust are always acknowledged while the webview is alive, and owns modal
@@ -58,7 +60,7 @@ export const SoloStopConfirmHost: Component = () => {
       promptId: event.promptId,
       busyWork: event.busyWork,
     })
-    if (existing?.intent === 'switch-mode')
+    if (existing && existing.intent !== 'quit')
       existing.resolve(false)
   }
 
@@ -71,7 +73,7 @@ export const SoloStopConfirmHost: Component = () => {
     const stop = unlisten
     unlisten = null
     stop?.()
-    setSoloSwitchModePrompter(null)
+    setSoloStopPrompter(null)
     const current = untrack(activePrompt)
     if (current)
       settle(current, false)
@@ -79,18 +81,18 @@ export const SoloStopConfirmHost: Component = () => {
 
   onMount(() => {
     window.addEventListener('pagehide', teardown)
-    setSoloSwitchModePrompter((busyWork) => {
+    setSoloStopPrompter((intent, busyWork) => {
       if (disposed || untrack(activePrompt)?.intent === 'quit')
         return Promise.resolve(false)
       return new Promise<boolean>((resolve) => {
         const existing = untrack(activePrompt)
         modalCover.cover()
         setActivePrompt({
-          intent: 'switch-mode',
+          intent,
           busyWork,
           resolve,
         })
-        if (existing?.intent === 'switch-mode')
+        if (existing && existing.intent !== 'quit')
           existing.resolve(false)
       })
     })

@@ -130,7 +130,6 @@ type Registry struct {
 	managers     map[string]*Manager
 	layoutWakes  wakeChannels
 	workerWakes  wakeChannels
-	sshHostWakes wakeChannels
 	drains       map[string]*LifecycleDrain
 	factory      ManagerFactory
 	outbox       LifecycleOutboxReader
@@ -353,36 +352,6 @@ func (r *Registry) WorkerInventoryWake(userID string) (<-chan struct{}, func()) 
 	return ch, release
 }
 
-// BroadcastSshHostsChanged wakes any SshHostInventoryWake waiters for userID
-// and tells every live /ws/userevents subscriber of userID whose credential
-// holds worker:read that the user's SSH hosts changed.
-//
-// Like BroadcastWorkersChanged, it uses only an already-loaded manager and
-// never bootstraps an inactive CRDT manager.
-func (r *Registry) BroadcastSshHostsChanged(userID string) {
-	if r == nil || userID == "" {
-		return
-	}
-	r.mu.Lock()
-	m := r.managers[userID]
-	r.mu.Unlock()
-	r.sshHostWakes.signal(userID)
-	if m != nil {
-		m.BroadcastSshHostsChanged()
-	}
-}
-
-// SshHostInventoryWake returns a channel that closes when
-// BroadcastSshHostsChanged runs for userID, along with an idempotent release
-// function that cleans up the registration when the caller stops waiting.
-func (r *Registry) SshHostInventoryWake(userID string) (<-chan struct{}, func()) {
-	if r == nil {
-		return nil, func() {}
-	}
-	ch, release, _ := r.sshHostWakes.subscribe(userID)
-	return ch, release
-}
-
 // LayoutEventWake returns a channel that closes when layout facts or pending
 // lifecycle mutations are signaled for userID, along with an idempotent release
 // function that cleans up the registration when the caller stops waiting.
@@ -515,7 +484,6 @@ func (r *Registry) Shutdown(timeout time.Duration) {
 	r.managers = map[string]*Manager{}
 	r.layoutWakes.closeAll()
 	r.workerWakes.closeAll()
-	r.sshHostWakes.closeAll()
 	r.mu.Unlock()
 
 	deadline := time.Now().Add(timeout)

@@ -74,6 +74,12 @@ func TestRunCLIExplicitRouting(t *testing.T) {
 			wantStderr: "unknown flag: --version",
 		},
 		{
+			name:       "daemon rejects --via-worker",
+			args:       []string{"daemon", "solo", "run", "--via-worker", "gw-1"},
+			wantCode:   cli.ExitUsage,
+			wantStderr: "--via-worker",
+		},
+		{
 			name:       "hub run resolves to the lifecycle command",
 			args:       []string{"daemon", "hub", "run", "--help"},
 			wantCode:   cli.ExitOK,
@@ -328,16 +334,17 @@ const rootHelpGolden = "LeapMux runs coding agents and terminals on your machine
 	"  down          Stop the local solo LeapMux daemon (shortcut for daemon solo stop)\n" +
 	"\n" +
 	"Flags:\n" +
-	"      --color string   when to emit ANSI colors on TTY output (one of: auto, always, never; default: auto)\n" +
-	"      --fields string  comma-separated columns or fields to print\n" +
-	"      --format string  output format (one of: text, json, ndjson, tsv; default: text)\n" +
-	"      --hub string     hub URL (default: tab socket, else $LEAPMUX_HUB, else context/default credential, else local solo/dev Hub)\n" +
-	"      --json           print the result as one JSON envelope per line\n" +
-	"      --no-header      omit the header row from table and TSV output\n" +
-	"  -q, --quiet          print only the ids of the result, one per line\n" +
-	"      --ssh string     target SSH host (saved host, ~/.ssh/config alias, user@host[:port], or ssh://...; auto-bootstraps remote Worker)\n" +
-	"  -v, --version        print the version of this binary\n" +
-	"  -w, --wide           do not truncate table columns\n" +
+	"      --color string       when to emit ANSI colors on TTY output (one of: auto, always, never; default: auto)\n" +
+	"      --fields string      comma-separated columns or fields to print\n" +
+	"      --format string      output format (one of: text, json, ndjson, tsv; default: text)\n" +
+	"      --hub string         hub URL (default: tab socket, else $LEAPMUX_HUB, else context/default credential, else local solo/dev Hub)\n" +
+	"      --json               print the result as one JSON envelope per line\n" +
+	"      --no-header          omit the header row from table and TSV output\n" +
+	"  -q, --quiet              print only the ids of the result, one per line\n" +
+	"      --ssh string         target SSH host (saved host, ~/.ssh/config alias, user@host[:port], or ssh://...; auto-bootstraps remote Worker)\n" +
+	"  -v, --version            print the version of this binary\n" +
+	"      --via-worker string  SSH gateway Worker (id, unique prefix, or name:<name>) used to manage or reach SSH hosts\n" +
+	"  -w, --wide               do not truncate table columns\n" +
 	"\n" +
 	"Run \"leapmux <command> --help\" for the help of a command.\n" +
 	"Any command name can be shortened as far as it stays unambiguous. A later\n" +
@@ -854,7 +861,7 @@ var controlReferenceGroups = []controlReferenceGroup{
 	},
 }
 
-const controlSharedFlagsIntro = "Every control command takes these output flags, and every online command takes `--hub` and `--ssh` (offline commands such as `guide`, `context show`, and `context clear` do not contact a Hub, and `ssh` subcommands take the SSH target as a positional argument). Commands marked as not supporting `-q` / `--quiet` reject `--quiet` with exit code 2."
+const controlSharedFlagsIntro = "Every control command takes these output flags, and every online command takes `--hub`, `--ssh`, and `--via-worker` (offline commands such as `guide`, `context show`, and `context clear` do not contact a Hub, `ssh` subcommands take the SSH target as a positional argument, and local-only `ssh bridge` and `context use` reject `--via-worker`). Commands marked as not supporting `-q` / `--quiet` reject `--quiet` with exit code 2."
 
 func renderControlReferenceIndex(globalFlags []cli.FlagInfo) (string, error) {
 	var out bytes.Buffer
@@ -909,7 +916,7 @@ func renderControlReferenceGroup(tree cli.CommandTree, g controlReferenceGroup, 
 		g.title, g.description, g.weight)
 	out.WriteString(controlReferenceBanner)
 	if g.slug == "auth-and-session" {
-		out.WriteString("\nOnline commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command); offline commands (`guide`, `context show`, `context clear`) do not contact a Hub and reject `--hub` and `--ssh`. See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
+		out.WriteString("\nOnline commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command); offline commands (`guide`, `context show`, `context clear`) do not contact a Hub and reject `--hub`, `--ssh`, and `--via-worker` (and `context use` rejects `--via-worker`). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
 	} else {
 		out.WriteString("\nEvery command on this page also takes the [flags of every command](/docs/reference/commands/#flags-of-every-command). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.\n\n")
 	}

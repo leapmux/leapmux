@@ -2,7 +2,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { CaptchaProvider, SoloAccess } from '~/generated/proto/leapmux/v1/system_pb'
-import { captchaProviderNeedsSecureContext, getAltchaAlgorithm, getBackendBuildInfo, getCaptchaProvider, getCaptchaSiteKey, isAutoAuthenticated, isCaptchaEnabled, isCaptchaUnsolvableHere, isPasswordSetupGate, isSignupEnabled, isSoloMode, isSshHostsEnabled, isSystemInfoLoaded, loadSystemInfo, passkeyBlocker, passkeysUsableHere, refreshSnapshot, soloPasswordSet, systemInfoLoadFailure } from './systemInfo'
+import { captchaProviderNeedsSecureContext, getAltchaAlgorithm, getBackendBuildInfo, getCaptchaProvider, getCaptchaSiteKey, isAutoAuthenticated, isCaptchaEnabled, isCaptchaUnsolvableHere, isPasswordSetupGate, isSignupEnabled, isSoloMode, isSystemInfoLoaded, loadSystemInfo, passkeyBlocker, passkeysUsableHere, refreshSnapshot, soloPasswordSet, systemInfoLoadFailure } from './systemInfo'
 
 const mockGetSystemInfo = vi.fn()
 // Remote-Hub mode is what makes the passkey ceremonies run in the system
@@ -24,7 +24,7 @@ vi.mock('~/api/platformBridge', () => ({
   getCapabilities: () => ({
     mode: 'web',
     tunnels: false,
-    sshHosts: false,
+    localWorker: false,
     appControl: false,
     windowControl: false,
     systemPermissions: false,
@@ -591,15 +591,5 @@ describe('the solo connection facts', () => {
       await loadSystemInfo(true)
       expect(isSoloMode(), SoloAccess[access]).toBe(true)
     }
-  })
-
-  it('tracks sshHostsEnabled from system info and defaults false before load', async () => {
-    mockGetSystemInfo.mockResolvedValue(systemInfoResponse({ sshHostsEnabled: false }))
-    await loadSystemInfo(true)
-    expect(isSshHostsEnabled()).toBe(false)
-
-    mockGetSystemInfo.mockResolvedValue(systemInfoResponse({ sshHostsEnabled: true }))
-    await loadSystemInfo(true)
-    expect(isSshHostsEnabled()).toBe(true)
   })
 })

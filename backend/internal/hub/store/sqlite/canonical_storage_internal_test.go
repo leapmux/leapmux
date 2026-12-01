@@ -14,7 +14,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
-	"github.com/leapmux/leapmux/sshworker/sshconfig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -333,28 +332,6 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		LeaseDuration: time.Hour,
 	})
 	require.NoError(t, err)
-
-	// ssh_hosts: created_at and updated_at via DEFAULT/Update, last_connected_at via SetWorkerID.
-	sshHostID := id.Generate()
-	require.NoError(t, st.SshHosts().Create(ctx, store.CreateSshHostParams{
-		ID:              sshHostID,
-		OwnerUserID:     userid.MustNew(user.ID),
-		CanonicalTarget: "canon-ssh-host",
-		Config:          sshconfig.Payload{Target: "canon-ssh-host", DisplayName: "Canon SSH"},
-		BinarySource:    leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
-		TransportMode:   leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
-		AutoConnect:     true,
-	}))
-	require.NoError(t, st.SshHosts().Update(ctx, store.UpdateSshHostParams{
-		ID:              sshHostID,
-		OwnerUserID:     userid.MustNew(user.ID),
-		CanonicalTarget: "canon-ssh-host",
-		Config:          sshconfig.Payload{Target: "canon-ssh-host", DisplayName: "Canon SSH Updated"},
-		BinarySource:    leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
-		TransportMode:   leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE,
-		AutoConnect:     true,
-	}))
-	require.NoError(t, st.SshHosts().SetWorkerID(ctx, sshHostID, &worker.ID, ptr(now)))
 
 	// Soft-delete paths, run last so every fixture above wrote against live
 	// rows: users.deleted_at through Users().Delete; workers.deleted_at and

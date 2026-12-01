@@ -122,14 +122,11 @@ type Config struct {
 	// resolvedPrimaryTCP is the assigned address of the primary TCP listener.
 	// NewServer sets it on its private config copy after the listener binds.
 	resolvedPrimaryTCP string
-	DevFrontend        string `koanf:"dev_frontend"`
-	LogLevel           string `koanf:"log_level"`
-	EncryptionKeyPath  string `koanf:"encryption_key_path"`
-	// SshEnabled controls whether this Hub supervises SSH Workers directly.
-	// Nil means "use the mode default": true in Solo/Dev, false in standalone Hub.
-	SshEnabled *bool         `koanf:"ssh_enabled"`
-	Storage    StorageConfig `koanf:"storage"`
-	SoloMode   bool
+	DevFrontend        string        `koanf:"dev_frontend"`
+	LogLevel           string        `koanf:"log_level"`
+	EncryptionKeyPath  string        `koanf:"encryption_key_path"`
+	Storage            StorageConfig `koanf:"storage"`
+	SoloMode           bool
 	// RuntimeLeaseWait is how long AcquireLease retries while another Hub
 	// holds the singleton runtime lease. Zero means one attempt. It carries no
 	// koanf tag on purpose: no flag or file sets it -- solo.Start fills it
@@ -144,19 +141,6 @@ type Config struct {
 	ShutdownDeadline *drain.Deadline
 	DevMode          bool           // Non-solo development mode. The first administrator completes setup.
 	Extras           map[string]any // Typed extra flag values not in the hub Config struct
-}
-
-// EffectiveSshEnabled reports whether Hub-hosted SSH Worker supervision is
-// enabled. When SshEnabled is unset (nil), Solo and Dev modes default to true
-// and standalone Hub defaults to false.
-func (c *Config) EffectiveSshEnabled() bool {
-	if c == nil {
-		return false
-	}
-	if c.SshEnabled != nil {
-		return *c.SshEnabled
-	}
-	return c.SoloMode || c.DevMode
 }
 
 // ExtraString returns the string extra stored under key, or def when absent.
@@ -562,9 +546,6 @@ type flagDef struct {
 	// one of the constructors below so it can only ever be a kind register
 	// knows.
 	value any
-	// omitDefault keeps koanfKey out of the defaults map so pointer fields on
-	// Config stay nil unless explicitly set by flag, env var, or config file.
-	omitDefault bool
 }
 
 // The flag constructors. Typed rather than a bare `any` field so the default's
@@ -598,10 +579,6 @@ func int64Flag(name, koanfKey, category, usage string, def int64) flagDef {
 
 func boolFlag(name, koanfKey, category, usage string, def bool) flagDef {
 	return flagDef{name: name, koanfKey: koanfKey, category: category, usage: usage, value: def}
-}
-
-func optionalBoolFlag(name, koanfKey, category, usage string, def bool) flagDef {
-	return flagDef{name: name, koanfKey: koanfKey, category: category, usage: usage, value: def, omitDefault: true}
 }
 
 // durationFlag registers a duration, not an int of seconds. The flag then takes
@@ -791,7 +768,6 @@ func NewFlags(opts LoadOptions) *Flags {
 		strFlag("data-dir", "data_dir", "Server options", "data directory, which LEAPMUX_HUB_DATA_DIR and data_dir of the config file also set; a relative path is relative to the directory of the config file", "."),
 		strFlag("dev-frontend", "dev_frontend", "Server options", "frontend dev server URL for local development reverse proxy", ""),
 		strFlag("log-level", "log_level", "Server options", "log level (debug, info, warn, error)", defaultLogLevel),
-		optionalBoolFlag("ssh-enabled", "ssh_enabled", "Server options", "enable Hub-hosted SSH Worker management (default: true in solo/dev, false in hub)", false),
 		// Storage configuration
 		strFlag("storage-type", "storage.type", "Storage common options", "storage backend type ("+validStorageTypes+")", ""),
 		// SQLite (default)
@@ -826,10 +802,8 @@ func NewFlags(opts LoadOptions) *Flags {
 		defaults:   make(map[string]interface{}, len(allFlags)),
 	}
 	for _, fd := range allFlags {
-		// Always add to defaults unless omitDefault is set for optional pointer fields.
-		if !fd.omitDefault {
-			f.defaults[fd.koanfKey] = fd.value
-		}
+		// Always add to defaults so env vars and config files reach every key.
+		f.defaults[fd.koanfKey] = fd.value
 
 		// Register CLI flag only if allowed.
 		if allowedFlags != nil && !allowedFlags[fd.name] {

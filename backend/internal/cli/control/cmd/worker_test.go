@@ -105,7 +105,6 @@ func TestRunWorkerListReadsEveryPage(t *testing.T) {
 	assert.Equal(t, []string{
 		leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
 		leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
-		leapmuxv1connect.SshHostServiceListSshHostsProcedure,
 	}, hub.called())
 	// An omitted limit resolves to the hub's small default page, which costs
 	// ten times the requests for the same listing.
@@ -200,7 +199,7 @@ func TestRunWorkerGetPrintsTheWorkerRow(t *testing.T) {
 	}, env.Data)
 	assert.Equal(t, []string{
 		leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure,
-		leapmuxv1connect.SshHostServiceListSshHostsProcedure,
+		leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
 	}, hub.called(),
 		"an offline worker is not asked for its name")
 }
@@ -668,7 +667,10 @@ func TestRunWorkerGet_ReusesResolvedWorkerAndName(t *testing.T) {
 		data := runControl(t, "worker", "get", "--hub", h.url, "worker-pref").Data(t)
 		assert.Equal(t, "worker-prefix-1", data["id"])
 		assert.Equal(t, "build-box", data["name"])
-		assert.Equal(t, []string{leapmuxv1connect.WorkerManagementServiceListWorkersProcedure}, hub.called(),
+		assert.Equal(t, []string{
+			leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
+			leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
+		}, hub.called(),
 			"prefix resolution already loaded the worker row; GetWorker must not run")
 		assert.Equal(t, []string{leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure}, disp.called())
 		assert.Equal(t, 1, h.channelOpens())
@@ -686,7 +688,10 @@ func TestRunWorkerGet_ReusesResolvedWorkerAndName(t *testing.T) {
 		assert.Equal(t, "worker-off-1", data["id"])
 		assert.Equal(t, false, data["online"])
 		assert.NotContains(t, data, "name")
-		assert.Equal(t, []string{leapmuxv1connect.WorkerManagementServiceListWorkersProcedure}, hub.called())
+		assert.Equal(t, []string{
+			leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
+			leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
+		}, hub.called())
 		assert.Empty(t, disp.called())
 		assert.Equal(t, 0, h.channelOpens())
 	})
@@ -704,7 +709,10 @@ func TestRunWorkerGet_ReusesResolvedWorkerAndName(t *testing.T) {
 		assert.Equal(t, "worker-scoped-1", data["id"])
 		assert.Equal(t, "build-box", data["name"])
 		assert.Equal(t, true, data["online"])
-		assert.Equal(t, []string{leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure}, hub.called())
+		assert.Equal(t, []string{
+			leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure,
+			leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
+		}, hub.called())
 		assert.Equal(t, []string{leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure}, disp.called())
 		assert.Equal(t, 1, h.channelOpens())
 	})
@@ -788,104 +796,30 @@ func TestRunWorkerKeyCommands_RejectEmptyKeyBeforeDialing(t *testing.T) {
 	}
 }
 
-type workerWithSshHub struct {
-	leapmuxv1connect.UnimplementedWorkerManagementServiceHandler
-	leapmuxv1connect.UnimplementedSystemServiceHandler
-	leapmuxv1connect.UnimplementedAuthServiceHandler
-	leapmuxv1connect.UnimplementedSshHostServiceHandler
-	workers     []*leapmuxv1.Worker
-	hosts       []*leapmuxv1.SshHost
-	sshEnabled  bool
-	ensureCalls int
-}
-
-func (h *workerWithSshHub) GetSystemInfo(_ context.Context, _ *leapmuxv1.GetSystemInfoRequest) (*leapmuxv1.GetSystemInfoResponse, error) {
-	resp := &leapmuxv1.GetSystemInfoResponse{SshHostsEnabled: h.sshEnabled}
-	if h.sshEnabled {
-		resp.SoloAccess = leapmuxv1.SoloAccess_SOLO_ACCESS_CREDENTIAL_FREE
-	}
-	return resp, nil
-}
-
-func (h *workerWithSshHub) GetCurrentUser(_ context.Context, _ *leapmuxv1.GetCurrentUserRequest) (*leapmuxv1.GetCurrentUserResponse, error) {
-	return &leapmuxv1.GetCurrentUserResponse{
-		SessionReport: &leapmuxv1.SessionReport{
-			User:              &leapmuxv1.User{Id: "u-worker-test", Username: "alice", IsAdmin: h.sshEnabled},
-			CanManageSshHosts: h.sshEnabled,
-		},
-	}, nil
-}
-
-func (h *workerWithSshHub) ListWorkers(_ context.Context, _ *leapmuxv1.ListWorkersRequest) (*leapmuxv1.ListWorkersResponse, error) {
-	return &leapmuxv1.ListWorkersResponse{Workers: h.workers}, nil
-}
-
-func (h *workerWithSshHub) GetWorker(_ context.Context, req *leapmuxv1.GetWorkerRequest) (*leapmuxv1.GetWorkerResponse, error) {
-	for _, w := range h.workers {
-		if w.GetId() == req.GetWorkerId() {
-			return &leapmuxv1.GetWorkerResponse{Worker: w}, nil
-		}
-	}
-	return nil, connect.NewError(connect.CodeNotFound, "worker not found")
-}
-
-func (h *workerWithSshHub) ListSshHosts(_ context.Context, _ *leapmuxv1.ListSshHostsRequest) (*leapmuxv1.ListSshHostsResponse, error) {
-	return &leapmuxv1.ListSshHostsResponse{Hosts: h.hosts}, nil
-}
-
-func (h *workerWithSshHub) EnsureSshHost(_ context.Context, req *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error) {
-	h.ensureCalls++
-	for _, host := range h.hosts {
-		if host.GetConfig().GetTarget() == req.GetConfig().GetTarget() {
-			return &leapmuxv1.EnsureSshHostResponse{Host: host}, nil
-		}
-	}
-	return nil, connect.NewError(connect.CodeNotFound, "ssh host not found")
-}
-
 func TestWorkerListAndGet_JoinSshTargetAndResolveSshSelector(t *testing.T) {
-	isolateCLIEnv(t)
-	h := &workerWithSshHub{
-		sshEnabled: true,
-		workers: []*leapmuxv1.Worker{
-			{Id: "wrk-local-1", Online: false},
-			{Id: "wrk-ssh-99", Online: false},
-		},
-		hosts: []*leapmuxv1.SshHost{
-			{
-				Id:       "ssh-host-1",
-				WorkerId: "wrk-ssh-99",
-				Config:   &leapmuxv1.SshHostConfig{Target: "alice@gpu-box", DisplayName: "GPU Box"},
-				Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
-			},
-		},
-	}
-	mux := http.NewServeMux()
-	cs := connect.NewServer()
-	leapmuxv1connect.RegisterWorkerManagementServiceHandler(cs, h)
-	leapmuxv1connect.RegisterSystemServiceHandler(cs, h)
-	leapmuxv1connect.RegisterAuthServiceHandler(cs, h)
-	leapmuxv1connect.RegisterSshHostServiceHandler(cs, h)
-	connecthttp.Mount(mux, cs, connecthttp.WithReadMaxBytes(0))
-	srv := hubtransporttest.NewServer(t, mux)
-	t.Cleanup(srv.Close)
-	liveCredentialFor(t, srv.URL)
+	gw := newDefaultGateway("wrk-local-1", "Local GW", true, &leapmuxv1.SshHost{
+		Id:       "ssh-host-1",
+		WorkerId: "wrk-ssh-99",
+		Config:   &leapmuxv1.SshHostConfig{Target: "alice@gpu-box", DisplayName: "GPU Box"},
+		Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+	})
+	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-ssh-99", Online: false})
 
-	// worker list joins ssh_target from ListSshHosts.
-	listData := runControl(t, "worker", "list", "--hub", srv.URL).Data(t)
+	// worker list joins ssh_target from gateway Worker ListSshHosts.
+	listData := runControl(t, "worker", "list", "--hub", h.url).Data(t)
 	workers := listData["workers"].([]any)
 	require.Len(t, workers, 2)
 	assert.NotContains(t, workers[0].(map[string]any), "ssh_target")
 	assert.Equal(t, "alice@gpu-box", workers[1].(map[string]any)["ssh_target"])
 
 	// Text output shows the SSH TARGET column when at least one worker has an SSH target.
-	textOut := runControlText(t, "worker", "list", "--hub", srv.URL)
+	textOut := runControlText(t, "worker", "list", "--hub", h.url)
 	require.Equal(t, cli.ExitOK, textOut.Code, textOut.Stderr)
 	assert.Contains(t, textOut.Stdout, "SSH TARGET")
 	assert.Contains(t, textOut.Stdout, "alice@gpu-box")
 
 	// worker get resolves positional ssh:<target> and joins ssh_target.
-	got := runControl(t, "worker", "get", "ssh:alice@gpu-box", "--hub", srv.URL).Data(t)
+	got := runControl(t, "worker", "get", "ssh:alice@gpu-box", "--hub", h.url).Data(t)
 	assert.Equal(t, "wrk-ssh-99", got["id"])
 	assert.Equal(t, "alice@gpu-box", got["ssh_target"])
 }

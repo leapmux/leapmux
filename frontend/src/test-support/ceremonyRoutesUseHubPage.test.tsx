@@ -83,7 +83,7 @@ vi.mock('~/api/platformBridge', () => ({
     cancelBrowserAuth: vi.fn(),
     switchMode: vi.fn(),
     resetTunnels: vi.fn(async () => {}),
-    resetSshHosts: vi.fn(async () => {}),
+    resetLocalWorker: vi.fn(async () => {}),
     onEvent: vi.fn(async () => vi.fn(() => {})),
   },
 }))

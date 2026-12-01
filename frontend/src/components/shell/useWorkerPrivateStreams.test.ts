@@ -1,16 +1,19 @@
 /// <reference types="vitest/globals" />
+import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import type { TabStatusView } from '~/lib/tabStatus'
 import type { UserNotificationContent } from '~/lib/userNotification'
 import type { WorkerNotification, WorkerTabTunnel } from '~/lib/workerPrivateEvents'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
-import { createRoot } from 'solid-js'
+import { createRoot, createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import { SshHostConfigSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { NotificationDestinationSchema, QuakePanelAction } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { setStorageAccountForTests } from '~/lib/browserStorage'
 import { getCRDTBridge, setCRDTBridge, setTabWorkerId, tombstoneTab } from '~/lib/crdt'
+import { createSshHostsStore } from '~/stores/sshHosts.store'
 import { useMetadataSweep } from '~/stores/tabMetadata.store'
 import { emitAddTab } from '~/stores/tabOps'
 import { installTestBridge, seedWorkspace, TEST_USER_ID } from '~/test-support/crdtBridge'
@@ -28,6 +31,7 @@ interface OpenedStream {
   onTabRevealCommand: (evt: { tabId: string }) => void
   onTabStatusChanged: (evt: { tabId: string, status: TabStatusView | undefined }) => void
   onTabTunnelsChanged: (sessions: WorkerTabTunnel[]) => void
+  onSshHostsChanged: (hosts: SshHost[]) => void
   onSubscribed: () => void
   closed: boolean
 }
@@ -57,6 +61,7 @@ const mockOpen = vi.fn((o: Record<string, unknown>) => {
     onTabRevealCommand: o.onTabRevealCommand as OpenedStream['onTabRevealCommand'],
     onTabStatusChanged: o.onTabStatusChanged as OpenedStream['onTabStatusChanged'],
     onTabTunnelsChanged: o.onTabTunnelsChanged as OpenedStream['onTabTunnelsChanged'],
+    onSshHostsChanged: o.onSshHostsChanged as OpenedStream['onSshHostsChanged'],
     onSubscribed: o.onSubscribed as OpenedStream['onSubscribed'],
     closed: false,
   }
@@ -1359,6 +1364,142 @@ describe('useWorkerPrivateStreams commands and statuses', () => {
       expect(s.stores.statuses.get('a1')).toBeUndefined()
       expect(showUserNotification).not.toHaveBeenCalled()
       expect(s.revealTab).not.toHaveBeenCalled()
+    })
+  })
+})
+
+describe('useWorkerPrivateStreams SSH gateway subscriptions', () => {
+  function sampleHost(id: string) {
+    return create(SshHostSchema, {
+      id,
+      workerId: `wrk-${id}`,
+      config: create(SshHostConfigSchema, { target: `${id}.example` }),
+      status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED, generation: 1n }),
+    })
+  }
+
+  it('subscribes to zero-tab SSH gateways, deduplicates overlapping tab workers, and clears last zero-tab gateway before early return', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const quakeStore = createTestQuakeStore(stores.view)
+        const sshHosts = createSshHostsStore()
+        const [gateways, setGateways] = createSignal<ReadonlySet<string>>(new Set(['gw-zero']))
+
+        useWorkerPrivateStreams({
+          acceptsEarlyMetadata: () => false,
+          state: () => getCRDTBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore,
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          sshGatewayWorkerIds: gateways,
+          sshHosts,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+
+        // Zero-tab gateway opens a stream immediately and populates sshHostsStore.
+        expect(opened.map(s => s.workerId)).toEqual(['gw-zero'])
+        opened[0]!.onSshHostsChanged([
+          sampleHost('h1'),
+        ])
+        expect(sshHosts.hosts().map(e => `${e.gatewayWorkerId}:${e.host.id}`)).toEqual(['gw-zero:h1'])
+
+        // Reconnect (onSubscribed) does NOT clear sshHostsStore (zero flicker).
+        opened[0]!.onSubscribed()
+        expect(sshHosts.hosts().map(e => `${e.gatewayWorkerId}:${e.host.id}`)).toEqual(['gw-zero:h1'])
+
+        // Adding a tab on the same gateway opens NO duplicate stream.
+        const publisher = createCanonicalTabPublisher(harness)
+        publisher.publish(TabType.AGENT, 'a1', { workerId: 'gw-zero' })
+        await flush()
+        expect(opened).toHaveLength(1)
+
+        // Removing the tab leaves gw-zero subscribed while still a gateway.
+        publisher.deliver([
+          tombstoneTab(publisher.context, TabType.AGENT, 'a1'),
+        ])
+        await flush()
+        expect(opened[0]!.closed).toBe(false)
+
+        // Last zero-tab gateway goes offline (workers.size becomes 0): removeGateway MUST still run.
+        setGateways(new Set<string>())
+        await flush()
+        expect(opened[0]!.closed).toBe(true)
+        expect(sshHosts.hosts()).toEqual([])
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('removes gateway hosts when a tab-hosting worker leaves sshGatewayWorkerIds, ignores non-gateway frames, and reopens on re-entry', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const quakeStore = createTestQuakeStore(stores.view)
+        const sshHosts = createSshHostsStore()
+        const [gateways, setGateways] = createSignal<ReadonlySet<string>>(new Set(['w-both']))
+
+        const publisher = createCanonicalTabPublisher(harness)
+        // w-both hosts a tab AND is an SSH gateway; w-tab-only hosts a tab only (--ssh-enabled=false).
+        publisher.publish(TabType.AGENT, 'a1', { workerId: 'w-both' })
+        publisher.publish(TabType.AGENT, 'a2', { workerId: 'w-tab-only' })
+
+        useWorkerPrivateStreams({
+          acceptsEarlyMetadata: () => false,
+          state: () => getCRDTBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore,
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          sshGatewayWorkerIds: gateways,
+          sshHosts,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+
+        const bothStream1 = opened.find(s => s.workerId === 'w-both')!
+        const tabOnlyStream = opened.find(s => s.workerId === 'w-tab-only')!
+        bothStream1.onSshHostsChanged([
+          sampleHost('h-both'),
+        ])
+        // Non-gateway worker emitting sshHostsChanged is ignored.
+        tabOnlyStream.onSshHostsChanged([
+          sampleHost('h-ignored'),
+        ])
+        expect(sshHosts.hosts().map(e => `${e.gatewayWorkerId}:${e.host.id}`)).toEqual(['w-both:h-both'])
+
+        // w-both leaves sshGatewayWorkerIds while keeping its tab open.
+        setGateways(new Set<string>())
+        await flush()
+        expect(bothStream1.closed).toBe(false)
+        expect(sshHosts.hosts()).toEqual([])
+        // Stale frames arriving while excluded are ignored.
+        bothStream1.onSshHostsChanged([
+          sampleHost('h-stale'),
+        ])
+        expect(sshHosts.hosts()).toEqual([])
+
+        // w-both re-enters sshGatewayWorkerIds: stream MUST close and reopen for a fresh bootstrap snapshot.
+        setGateways(new Set(['w-both']))
+        await flush()
+        expect(bothStream1.closed).toBe(true)
+        const bothStreams = opened.filter(s => s.workerId === 'w-both')
+        expect(bothStreams).toHaveLength(2)
+        expect(bothStreams[1]!.closed).toBe(false)
+        bothStreams[1]!.onSshHostsChanged([
+          sampleHost('h-reborn'),
+        ])
+        expect(sshHosts.hosts().map(e => `${e.gatewayWorkerId}:${e.host.id}`)).toEqual(['w-both:h-reborn'])
+      }
+      finally { dispose() }
     })
   })
 })

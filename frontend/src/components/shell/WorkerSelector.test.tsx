@@ -5,7 +5,8 @@ import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal, untrack } from 'solid-js'
-import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
+import { encodeManagedSshHostMenuValue } from '~/components/workers/sshHostFormat'
 import {
   SshErrorCode,
   SshHostConfigSchema,
@@ -14,25 +15,32 @@ import {
   SshHostStatusSchema,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
+import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { openMenu, pickMenuValue } from '~/test-support/menu'
 import { WorkerSelector } from './WorkerSelector'
 
-const mockBackend = vi.hoisted(() => vi.fn<() => 'hub' | 'desktop' | 'unavailable'>(() => 'hub'))
 const mockConnect = vi.hoisted(() => vi.fn())
 const mockCreate = vi.hoisted(() => vi.fn())
 const mockDiscover = vi.hoisted(() => vi.fn())
-const mockList = vi.hoisted(() => vi.fn())
+const mockGetWorker = vi.hoisted(() => vi.fn())
 
 vi.mock('~/api/sshHosts', () => ({
-  sshHostsBackend: () => mockBackend(),
   connectSshHost: (...a: unknown[]) => mockConnect(...a),
   createSshHost: (...a: unknown[]) => mockCreate(...a),
   discoverSshConfigHosts: (...a: unknown[]) => mockDiscover(...a),
-  listSshHosts: (...a: unknown[]) => mockList(...a),
   testSshHost: vi.fn(),
   updateSshHost: vi.fn(),
+}))
+
+vi.mock('~/api/clients', () => ({
+  workerClient: {
+    getWorker: (...a: unknown[]) => mockGetWorker(...a),
+    revokeRegistrationKey: vi.fn(async () => ({})),
+    createRegistrationKey: vi.fn(async () => ({ registrationKey: 'rk-sel' })),
+    extendRegistrationKey: vi.fn(async () => ({})),
+  },
 }))
 
 beforeAll(() => {
@@ -54,6 +62,7 @@ function makeSshHost(overrides: {
   displayName?: string
   workerId?: string
   state?: SshHostState
+  generation?: bigint
   errorCode?: SshErrorCode
   hostKeyType?: string
   hostKeyFingerprint?: string
@@ -67,6 +76,7 @@ function makeSshHost(overrides: {
     }),
     status: create(SshHostStatusSchema, {
       state: overrides.state ?? SshHostState.DISCONNECTED,
+      generation: overrides.generation ?? 1n,
       errorCode: overrides.errorCode ?? SshErrorCode.UNSPECIFIED,
       hostKeyType: overrides.hostKeyType ?? '',
       hostKeyFingerprint: overrides.hostKeyFingerprint ?? '',
@@ -74,17 +84,28 @@ function makeSshHost(overrides: {
   })
 }
 
+function commitConnect(gatewayWorkerId: string, host: SshHost): SshHost {
+  const handle = sshKeyLifecycle.trackAttempt(gatewayWorkerId, host.id)
+  sshHostsStore.upsertHost(gatewayWorkerId, host)
+  handle?.commit(host, sshHostsStore.hostById(gatewayWorkerId, host.id))
+  return host
+}
+
 beforeEach(() => {
   vi.clearAllMocks()
   sshHostsStore.reset()
-  mockBackend.mockReturnValue('hub')
   mockDiscover.mockResolvedValue({ hosts: [], sshAvailable: true, sshVersion: 'OpenSSH_9.6' })
-  mockList.mockResolvedValue([])
+  mockGetWorker.mockImplementation(async (req: { workerId: string }) => ({
+    worker: create(WorkerSchema, { id: req.workerId, online: true }),
+  }))
+})
+
+afterEach(() => {
+  sshHostsStore.reset()
 })
 
 describe('WorkerSelector', () => {
   it('stays compatible with minimal WorkerSelectorState stubs without SSH fields', () => {
-    mockBackend.mockReturnValue('unavailable')
     const [workerId, setWorkerId] = createSignal('w-1')
     const stub: WorkerSelectorState = {
       workerId,
@@ -111,14 +132,16 @@ describe('WorkerSelector', () => {
       target: 'staging-ml',
       displayName: 'staging-ml',
       state: SshHostState.DISCONNECTED,
+      generation: 1n,
     })
-    sshHostsStore.upsertHost(savedOffline)
+    sshHostsStore.setGatewayHosts('w-local', [savedOffline])
 
     const unknownHost = makeSshHost({
       id: 'ssh-ml',
       target: 'staging-ml',
       displayName: 'staging-ml',
       state: SshHostState.ERROR,
+      generation: 2n,
       errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
       hostKeyType: 'ssh-ed25519',
       hostKeyFingerprint: 'SHA256:mlkey',
@@ -129,10 +152,11 @@ describe('WorkerSelector', () => {
       displayName: 'staging-ml',
       workerId: 'w-ml',
       state: SshHostState.CONNECTED,
+      generation: 3n,
     })
     mockConnect
-      .mockResolvedValueOnce(unknownHost)
-      .mockResolvedValueOnce(connectedHost)
+      .mockImplementationOnce(async () => commitConnect('w-local', unknownHost))
+      .mockImplementationOnce(async () => commitConnect('w-local', connectedHost))
 
     const onSshWorkerConnected = vi.fn(async (id: string) => {
       setWorkers(prev => [
@@ -152,6 +176,9 @@ describe('WorkerSelector', () => {
           refreshWorkers: vi.fn(),
           prefetchOnlineWorkerInfos: vi.fn(),
           sshHosts: sshHostsStore.hosts,
+          sshGatewayWorkers: () => [
+            { id: 'w-local', name: 'Work MacBook', isLocal: true },
+          ],
           sshAvailable: () => true,
           onSshWorkerConnected,
         }}
@@ -161,7 +188,7 @@ describe('WorkerSelector', () => {
     // Open the menu so options mount.
     openMenu('worker-select-menu')
     expect(screen.getByText('SAVED SSH HOSTS')).toBeInTheDocument()
-    pickMenuValue('worker-select-menu', '__ssh_connect__:ssh-ml')
+    pickMenuValue('worker-select-menu', encodeManagedSshHostMenuValue('w-local', 'ssh-ml'))
 
     // Unknown host key opens SshHostKeyDialog inline.
     expect(await screen.findByTestId('ssh-host-key-dialog')).toBeInTheDocument()
@@ -169,30 +196,116 @@ describe('WorkerSelector', () => {
 
     fireEvent.click(screen.getByTestId('ssh-host-key-trust'))
     await waitFor(() => {
-      expect(mockConnect).toHaveBeenLastCalledWith({
+      expect(mockConnect).toHaveBeenLastCalledWith(expect.objectContaining({
+        gatewayWorkerId: 'w-local',
         id: 'ssh-ml',
         trustHostKey: true,
         expectedHostKeyFingerprint: 'SHA256:mlkey',
-      })
+      }))
       expect(onSshWorkerConnected).toHaveBeenCalledExactlyOnceWith('w-ml')
       expect(untrack(workerId)).toBe('w-ml')
     })
   })
 
+  it('disambiguates saved ssh hosts with gateway labels when >1 gateway exists and routes connect to the chosen gateway', async () => {
+    const infoSpy = vi.spyOn(workerInfoStore, 'workerInfo').mockImplementation((id: string) => {
+      if (id === 'gw-mac') {
+        return {
+          name: 'Work MacBook',
+          os: 'darwin',
+          arch: 'arm64',
+          homeDir: '/Users/dev',
+          version: '0.5.0',
+          commitHash: '',
+          buildTime: '',
+          updatedAt: Date.now(),
+          sshHostsEnabled: true,
+        }
+      }
+      if (id === 'gw-bastion') {
+        return {
+          name: 'VPC Bastion',
+          os: 'linux',
+          arch: 'amd64',
+          homeDir: '/home/ops',
+          version: '0.5.0',
+          commitHash: '',
+          buildTime: '',
+          updatedAt: Date.now(),
+          sshHostsEnabled: true,
+        }
+      }
+      return null
+    })
+
+    try {
+      const macHost = makeSshHost({ id: 'ssh-same', target: 'gpu-box', displayName: 'gpu-box' })
+      const bastionHost = makeSshHost({ id: 'ssh-same', target: 'gpu-box', displayName: 'gpu-box' })
+      sshHostsStore.setGatewayHosts('gw-mac', [macHost])
+      sshHostsStore.setGatewayHosts('gw-bastion', [bastionHost])
+
+      mockConnect.mockImplementationOnce(async () => commitConnect('gw-bastion', makeSshHost({
+        id: 'ssh-same',
+        target: 'gpu-box',
+        workerId: 'w-bastion-gpu',
+        state: SshHostState.CONNECTED,
+        generation: 2n,
+      })))
+      const onSshWorkerConnected = vi.fn()
+
+      render(() => (
+        <WorkerSelector
+          state={{
+            workerId: () => 'gw-mac',
+            setWorkerId: vi.fn(),
+            workers: () => [
+              makeWorker('gw-mac'),
+              makeWorker('gw-bastion'),
+            ],
+            workersRefreshing: () => false,
+            refreshWorkers: vi.fn(),
+            prefetchOnlineWorkerInfos: vi.fn(),
+            sshHosts: sshHostsStore.hosts,
+            onSshWorkerConnected,
+          }}
+        />
+      ))
+
+      openMenu('worker-select-menu')
+      expect(screen.getByText('gpu-box \u00B7 via Work MacBook')).toBeInTheDocument()
+      expect(screen.getByText('gpu-box \u00B7 via VPC Bastion')).toBeInTheDocument()
+
+      pickMenuValue('worker-select-menu', encodeManagedSshHostMenuValue('gw-bastion', 'ssh-same'))
+      await waitFor(() => {
+        expect(mockConnect).toHaveBeenCalledWith(expect.objectContaining({
+          gatewayWorkerId: 'gw-bastion',
+          id: 'ssh-same',
+        }))
+        expect(onSshWorkerConnected).toHaveBeenCalledExactlyOnceWith('w-bastion-gpu')
+      })
+    }
+    finally {
+      infoSpy.mockRestore()
+    }
+  })
+
   it('opens SshHostDialog from + Connect SSH host... and selects the newly connected worker', async () => {
     const [workerId, setWorkerId] = createSignal('')
-    const [workers, setWorkers] = createSignal<Worker[]>([])
+    const [workers, setWorkers] = createSignal<Worker[]>([
+      makeWorker('gw-1'),
+    ])
     const connected = makeSshHost({
       id: 'ssh-new',
       target: 'gpu-box',
       workerId: 'w-gpu',
       state: SshHostState.CONNECTED,
+      generation: 1n,
     })
-    mockCreate.mockResolvedValueOnce(connected)
-    mockList.mockResolvedValueOnce([connected])
+    mockCreate.mockImplementationOnce(async () => commitConnect('gw-1', connected))
 
     const onSshWorkerConnected = vi.fn(async (id: string) => {
-      setWorkers([
+      setWorkers(prev => [
+        ...prev,
         makeWorker(id),
       ])
       setWorkerId(id)
@@ -208,6 +321,9 @@ describe('WorkerSelector', () => {
           refreshWorkers: vi.fn(),
           prefetchOnlineWorkerInfos: vi.fn(),
           sshHosts: sshHostsStore.hosts,
+          sshGatewayWorkers: () => [
+            { id: 'gw-1', name: 'Work MacBook', isLocal: true },
+          ],
           sshAvailable: () => true,
           onSshWorkerConnected,
         }}
@@ -240,13 +356,16 @@ describe('WorkerSelector', () => {
       updatedAt: Date.now(),
     })
     try {
-      const onlineSsh = makeSshHost({
-        id: 'ssh-online',
-        target: 'gpu-box',
-        displayName: 'GPU Selector Name',
-        workerId: 'w-online',
-        state: SshHostState.CONNECTED,
-      })
+      const onlineSsh = {
+        gatewayWorkerId: 'gw-1',
+        host: makeSshHost({
+          id: 'ssh-online',
+          target: 'gpu-box',
+          displayName: 'GPU Selector Name',
+          workerId: 'w-online',
+          state: SshHostState.CONNECTED,
+        }),
+      }
       render(() => (
         <WorkerSelector
           state={{
@@ -280,9 +399,10 @@ describe('WorkerSelector', () => {
       id: 'ssh-stale',
       target: 'stale-box',
       state: SshHostState.ERROR,
+      generation: 1n,
       errorCode: SshErrorCode.UNREACHABLE,
     })
-    sshHostsStore.upsertHost(staleErrHost)
+    commitConnect('gw-1', staleErrHost)
 
     let resolveConnect!: (host: SshHost) => void
     mockConnect.mockImplementationOnce(() => new Promise<SshHost>((resolve) => {
@@ -294,9 +414,9 @@ describe('WorkerSelector', () => {
       target: 'gpu-box',
       workerId: 'w-gpu',
       state: SshHostState.CONNECTED,
+      generation: 1n,
     })
-    mockCreate.mockResolvedValueOnce(connected)
-    mockList.mockResolvedValueOnce([connected])
+    mockCreate.mockImplementationOnce(async () => commitConnect('gw-1', connected))
 
     render(() => (
       <form data-testid="outer-worker-form" onSubmit={outerSubmit}>
@@ -304,11 +424,16 @@ describe('WorkerSelector', () => {
           state={{
             workerId: () => '',
             setWorkerId: vi.fn(),
-            workers: () => [],
+            workers: () => [
+              makeWorker('gw-1'),
+            ],
             workersRefreshing: () => false,
             refreshWorkers: vi.fn(),
             prefetchOnlineWorkerInfos: vi.fn(),
             sshHosts: sshHostsStore.hosts,
+            sshGatewayWorkers: () => [
+              { id: 'gw-1', name: 'Work MacBook', isLocal: true },
+            ],
             sshAvailable: () => true,
             onSshWorkerConnected: vi.fn(),
           }}
@@ -319,15 +444,16 @@ describe('WorkerSelector', () => {
     // TRAPS-10: selecting a failed host must NOT immediately show its stale error
     // while connectSshHost is still in flight.
     openMenu('worker-select-menu')
-    pickMenuValue('worker-select-menu', '__ssh_connect__:ssh-stale')
+    pickMenuValue('worker-select-menu', encodeManagedSshHostMenuValue('gw-1', 'ssh-stale'))
     expect(screen.queryByText('Failed to connect SSH host.')).not.toBeInTheDocument()
 
-    resolveConnect(makeSshHost({
+    resolveConnect(commitConnect('gw-1', makeSshHost({
       id: 'ssh-stale',
       target: 'stale-box',
       workerId: 'w-stale',
       state: SshHostState.CONNECTED,
-    }))
+      generation: 2n,
+    })))
     await waitFor(() => expect(mockConnect).toHaveBeenCalledOnce())
 
     // RIPPLE-3: SshHostDialog is portaled outside the enclosing <form>, so

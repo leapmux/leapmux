@@ -1,17 +1,19 @@
 // Per-worker subscriber for the worker's E2EE-only
 // `WatchWorkerPrivateEvents` stream. Each decoded event -- a tab fact
 // (`TabRenamed`, `TabPayloadRegistered`, `TabPayloadRevoked`,
-// `TabStatusChanged`, `TabTunnelsChanged`) or a command to the frontends
-// (`QuakePanelCommand`, `UserNotification`, `TabRevealCommand`) -- is surfaced
-// to the caller; reconnect happens transparently. The worker emits a one-shot
-// bootstrap reply at subscribe time (one `TabPayloadRegistered` per
-// `worker_tab_payloads` row the caller owns, one `TabStatusChanged` per tab
-// whose status is set, and one `TabTunnelsChanged` when a tab tunnel session
-// is open) so a late-joining client receives the full state before any live
-// events.
+// `TabStatusChanged`, `TabTunnelsChanged`), gateway SSH host snapshot
+// (`SshHostsChanged`), or a command to the frontends (`QuakePanelCommand`,
+// `UserNotification`, `TabRevealCommand`) -- is surfaced to the caller;
+// reconnect happens transparently. The worker emits a one-shot bootstrap reply
+// at subscribe time (one `TabPayloadRegistered` per `worker_tab_payloads` row
+// the caller owns, one `TabStatusChanged` per tab whose status is set, one
+// `TabTunnelsChanged` when a tab tunnel session is open, and one
+// `SshHostsChanged` when SSH supervision is enabled) so a late-joining client
+// receives the full state before any live events.
 
 import type { Message } from '@bufbuild/protobuf'
 import type { TabType } from '~/generated/proto/leapmux/v1/common_pb'
+import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { NotificationDestination, QuakePanelAction, TabTunnelInfo } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { TabPayloadView } from '~/lib/tabPayload'
 import type { TabStatusView } from '~/lib/tabStatus'
@@ -106,6 +108,12 @@ interface OpenStreamOpts {
    * bootstrap replay when the list is not empty, and for each live change.
    */
   onTabTunnelsChanged?: (sessions: WorkerTabTunnel[]) => void
+  /**
+   * The full list of SSH hosts supervised by this gateway Worker. Fires during
+   * the bootstrap replay when SSH supervision is enabled, and on every live
+   * CRUD or status change.
+   */
+  onSshHostsChanged?: (hosts: SshHost[]) => void
   /**
    * A new stream opened, before any of its events. The worker's bootstrap then
    * replays every status that is set and the tab tunnel list when it is not
@@ -243,6 +251,10 @@ export function openWorkerPrivateEventStream(opts: OpenStreamOpts): () => void {
                     targetAddr: session.targetAddr,
                     targetPort: session.targetPort,
                   })))
+                  break
+                }
+                case 'sshHostsChanged': {
+                  opts.onSshHostsChanged?.(evt.event.value.hosts)
                   break
                 }
               }

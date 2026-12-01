@@ -2,6 +2,7 @@ import type { NotificationToastContent } from '~/components/common/Toast'
 import type { UserCrdtState } from '~/generated/proto/leapmux/v1/user_crdt_pb'
 import type { NotificationDestination } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import type { QuakeTerminalStore } from '~/stores/quakeTerminal.store'
+import type { SshHostsStore } from '~/stores/sshHosts.store'
 import type { Tab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
 import type { TabStatusStore } from '~/stores/tabStatus.store'
@@ -66,6 +67,10 @@ export interface UseWorkerPrivateStreamsOpts {
   quakeStore: QuakeTerminalStore
   tabStatuses: TabStatusStore
   tabTunnels: TabTunnelStore
+  /** Online Workers with `sshHostsEnabled === true` whose SSH hosts this client watches. */
+  sshGatewayWorkerIds?: () => ReadonlySet<string>
+  /** Multi-gateway SSH hosts store updated from `SshHostsChanged` events. */
+  sshHosts?: Pick<SshHostsStore, 'setGatewayHosts' | 'removeGateway'>
   /**
    * Show one tab: switch to its workspace, and activate its tile and the tab,
    * as a click on the tab in the sidebar does.
@@ -93,12 +98,21 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
 
   let streamOwner: string | null = null
   let streamGeneration = -1
+  let prevGatewayWorkerIds = new Set<string>()
 
   // Drop the two parts with state that one worker's stream reported: the tab
-  // statuses and the tab tunnel sessions.
+  // statuses and the tab tunnel sessions. Deliberately excludes `sshHosts`:
+  // `onSubscribed` calls this on reconnect, and dropping SSH hosts there would
+  // cause sidebar flicker before the bootstrap `SshHostsChanged` arrives.
   const forgetWorkerState = (workerId: string) => {
     opts.tabStatuses.forgetWorker(workerId)
     opts.tabTunnels.forgetWorker(workerId)
+  }
+
+  const clearTrackedGateways = () => {
+    for (const gatewayId of prevGatewayWorkerIds)
+      opts.sshHosts?.removeGateway(gatewayId)
+    prevGatewayWorkerIds = new Set()
   }
 
   // Tear down on owner-component dispose (HMR, route teardown). Without
@@ -107,14 +121,22 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
     for (const close of privateStreamCleanups.values())
       close()
     privateStreamCleanups.clear()
+    clearTrackedGateways()
   })
+
+  const gatewaySnapshot = createMemo<Set<string>>(() => {
+    const ids = opts.sshGatewayWorkerIds?.()
+    return ids
+      ? new Set(ids)
+      : new Set()
+  }, new Set(), { equals: sameKeys })
 
   // Compared on the Set's members, not on a sorted joined string: the join paid
   // an O(n log n) sort plus a string allocation per tick, and a separator that
   // appears in a worker id would make two different sets compare equal.
   // `sameKeys` reads a Set's members directly.
   const workerSnapshot = createMemo<Set<string>>(() => {
-    const workers = new Set<string>()
+    const workers = new Set<string>(gatewaySnapshot())
     for (const tab of opts.view.all()) {
       if (!tab.workerId || !tab.tileId)
         continue
@@ -125,6 +147,7 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
 
   createEffect(() => {
     const workers = workerSnapshot()
+    const gateways = gatewaySnapshot()
     const owner = opts.metadata.state.userId
     // The CRDT state identifies its tenant by the raw Hub user ID, while `owner` is the
     // composed STORAGE account the metadata rows live under. The two must be
@@ -138,21 +161,46 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
       for (const close of privateStreamCleanups.values())
         close()
       privateStreamCleanups.clear()
+      clearTrackedGateways()
       streamOwner = owner
       streamGeneration = generation
     }
     if (!owner || canonicalOwner !== ownerTenant)
       return
 
-    // No workers at all means no tab anywhere is hosted -- logout, or an empty
-    // account. That, not "no active workspace", is when the path cache is dead:
-    // it is keyed by tab id and spans every workspace, so clearing it on a
-    // workspace switch would have thrown away paths still on screen elsewhere.
+    // Diff gateway membership BEFORE the `workers.size === 0` early return so
+    // the last zero-tab gateway going offline still removes its hosts, and a
+    // tab-hosting Worker re-entering `sshGatewayWorkerIds` reopens its stream
+    // to receive a fresh bootstrap `SshHostsChanged`.
+    const departedGateways: string[] = []
+    for (const prevId of prevGatewayWorkerIds) {
+      if (!gateways.has(prevId))
+        departedGateways.push(prevId)
+    }
+    const reenteredGateways: string[] = []
+    for (const id of gateways) {
+      if (!prevGatewayWorkerIds.has(id) && privateStreamCleanups.has(id))
+        reenteredGateways.push(id)
+    }
+    prevGatewayWorkerIds = new Set(gateways)
+    for (const departedId of departedGateways)
+      opts.sshHosts?.removeGateway(departedId)
+
+    // No workers at all means no tab or SSH gateway anywhere is active -- logout,
+    // or an empty account. That, not "no active workspace", is when the path
+    // cache is dead: it is keyed by tab id and spans every workspace, so
+    // clearing it on a workspace switch would have thrown away paths still on
+    // screen elsewhere.
     if (workers.size === 0) {
       for (const close of privateStreamCleanups.values())
         close()
       privateStreamCleanups.clear()
       return
+    }
+
+    for (const workerId of reenteredGateways) {
+      privateStreamCleanups.get(workerId)?.()
+      privateStreamCleanups.delete(workerId)
     }
 
     for (const [workerId, close] of privateStreamCleanups.entries()) {
@@ -237,6 +285,10 @@ export function useWorkerPrivateStreams(opts: UseWorkerPrivateStreamsOpts): void
           // not state it.
           if (isCurrent())
             opts.tabTunnels.apply(workerId, sessions)
+        },
+        onSshHostsChanged: (hosts) => {
+          if (isCurrent() && prevGatewayWorkerIds.has(workerId))
+            opts.sshHosts?.setGatewayHosts(workerId, hosts)
         },
         onTabStatusChanged: (evt) => {
           // A clear applies to any tab: dropping a status is never wrong.

@@ -20,7 +20,7 @@ flowchart LR
 
 ## Prerequisites
 
-- **Zero-install SSH alternative:** If you can reach the devbox over SSH from your workstation or Hub host, connect it directly from the **Workers** sidebar (**Connect SSH host**) or with `leapmux ssh connect <target>` — no manual Worker installation required. See [SSH Hosts](/docs/using/ssh-hosts/). Use the manual registration steps below when the devbox cannot accept inbound SSH connections.
+- **Zero-install SSH alternative:** If you can reach the devbox over SSH from your workstation or any online SSH-capable Worker, connect it directly from the **Workers** sidebar (**Connect SSH host**) or with `leapmux ssh connect <target>` — no manual Worker installation required. See [SSH Hosts](/docs/using/ssh-hosts/). Use the manual registration steps below when the devbox cannot accept inbound SSH connections.
 - A reachable LeapMux Hub over HTTPS (see [Installation](/docs/getting-started/installation/#docker) and [Reverse Proxy](/docs/admin/reverse-proxy/)).
 - The `leapmux` standalone binary installed on the remote devbox (see [Standalone binary](/docs/getting-started/installation/#standalone-binary)), plus at least one coding-agent command-line interface (CLI) on that box's `PATH`.
 - On your laptop, sign in once with the `leapmux` CLI if you want to run the CLI commands below:

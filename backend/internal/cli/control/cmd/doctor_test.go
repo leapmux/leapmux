@@ -785,70 +785,27 @@ func TestDoctor_TabIPCChecksWorkerPinsWhenDirectHubConfigured(t *testing.T) {
 	assert.Equal(t, "ok", pinsChk["status"])
 }
 
-type doctorSshHub struct {
-	doctorTestHub
-	leapmuxv1connect.UnimplementedSshHostServiceHandler
-	sshHosts []*leapmuxv1.SshHost
-}
-
-func (h *doctorSshHub) GetSystemInfo(ctx context.Context, req *leapmuxv1.GetSystemInfoRequest) (*leapmuxv1.GetSystemInfoResponse, error) {
-	resp, err := h.doctorTestHub.GetSystemInfo(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	resp.SshHostsEnabled = true
-	resp.SoloAccess = leapmuxv1.SoloAccess_SOLO_ACCESS_CREDENTIAL_FREE
-	return resp, nil
-}
-
-func (h *doctorSshHub) GetCurrentUser(ctx context.Context, req *leapmuxv1.GetCurrentUserRequest) (*leapmuxv1.GetCurrentUserResponse, error) {
-	resp, err := h.doctorTestHub.GetCurrentUser(ctx, req)
-	if err != nil {
-		return nil, err
-	}
-	if resp.GetSessionReport() != nil {
-		resp.SessionReport.CanManageSshHosts = true
-	}
-	return resp, nil
-}
-
-func (h *doctorSshHub) ListSshHosts(_ context.Context, _ *leapmuxv1.ListSshHostsRequest) (*leapmuxv1.ListSshHostsResponse, error) {
-	return &leapmuxv1.ListSshHostsResponse{Hosts: h.sshHosts}, nil
-}
-
 func TestDoctor_OpenSSHAndConfiguredSshHosts(t *testing.T) {
-	t.Run("reports openssh availability and configured ssh hosts", func(t *testing.T) {
-		isolateCLIEnv(t)
-		h := &doctorSshHub{
-			sshHosts: []*leapmuxv1.SshHost{
-				{
-					Id:       "ssh-1",
-					WorkerId: "wrk-1",
-					Config:   &leapmuxv1.SshHostConfig{Target: "alice@gpu-box", DisplayName: "GPU Box"},
-					Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
-				},
-				{
-					Id:     "ssh-2",
-					Config: &leapmuxv1.SshHostConfig{Target: "bob@build-arm"},
-					Status: &leapmuxv1.SshHostStatus{
-						State:        leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR,
-						ErrorMessage: "host key changed",
-					},
+	t.Run("reports openssh availability and configured ssh hosts from gateway workers", func(t *testing.T) {
+		gw := newDefaultGateway("gw-doc-1", "Gateway Doctor", true,
+			&leapmuxv1.SshHost{
+				Id:       "ssh-1",
+				WorkerId: "wrk-1",
+				Config:   &leapmuxv1.SshHostConfig{Target: "alice@gpu-box", DisplayName: "GPU Box"},
+				Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+			},
+			&leapmuxv1.SshHost{
+				Id:     "ssh-2",
+				Config: &leapmuxv1.SshHostConfig{Target: "bob@build-arm"},
+				Status: &leapmuxv1.SshHostStatus{
+					State:        leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR,
+					ErrorMessage: "host key changed",
 				},
 			},
-		}
-		mux := http.NewServeMux()
-		cs := connect.NewServer()
-		leapmuxv1connect.RegisterAuthServiceHandler(cs, h)
-		leapmuxv1connect.RegisterSystemServiceHandler(cs, h)
-		leapmuxv1connect.RegisterWorkerManagementServiceHandler(cs, h)
-		leapmuxv1connect.RegisterSshHostServiceHandler(cs, h)
-		connecthttp.Mount(mux, cs, connecthttp.WithReadMaxBytes(0))
-		srv := hubtransporttest.NewServer(t, mux)
-		t.Cleanup(srv.Close)
-		liveCredentialFor(t, srv.URL)
+		)
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw})
 
-		data := runControl(t, "doctor", "--hub", srv.URL).Data(t)
+		data := runControl(t, "doctor", "--hub", h.url).Data(t)
 		assert.Equal(t, true, data["healthy"])
 		opensshChk := doctorCheckByName(t, data, "openssh")
 		assert.Contains(t, []any{"ok", "info"}, opensshChk["status"])
@@ -864,7 +821,7 @@ func TestDoctor_OpenSSHAndConfiguredSshHosts(t *testing.T) {
 		assert.Equal(t, "connected", hosts[0].(map[string]any)["state"])
 		assert.Equal(t, "host key changed", hosts[1].(map[string]any)["error"])
 
-		text := runControlText(t, "doctor", "--hub", srv.URL)
+		text := runControlText(t, "doctor", "--hub", h.url)
 		require.Equal(t, cli.ExitOK, text.Code, text.Stderr)
 		assert.Contains(t, text.Stdout, "SSH hosts:")
 		assert.Contains(t, text.Stdout, "GPU Box")

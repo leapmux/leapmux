@@ -61,6 +61,7 @@ Run `leapmux --help` or `leapmux help <command>` for live usage. Unambiguous com
 |---|---|---|
 | `--hub <url>` | auto | Target Hub URL or local IPC socket. |
 | `--ssh <target>` | none | Target an SSH host (saved host, `~/.ssh/config` alias, `user@host[:port]`, or `ssh://...`; auto-bootstraps a remote Worker). |
+| `--via-worker <worker>` | auto | SSH gateway Worker (ID, unique prefix, or `name:<name>`) used to manage or reach SSH hosts. |
 | `--format <fmt>` | `text` | `text`, `json`, `ndjson`, or `tsv`. |
 | `--json` | off | One `{"data": ...}` JSON line per result. |
 | `-q`, `--quiet` | off | Bare result IDs, one per line. |
@@ -139,7 +140,6 @@ See [Configuration Reference](/docs/admin/configuration-reference/) for complete
 | `--listen` | `127.0.0.1:4327` (`solo`), `:4327` (`dev`) + IPC | Repeatable TCP or IPC (`unix:<path>`, `npipe:<name>`) bind; local IPC added if omitted. |
 | `--data-dir` / `--config` | `~/.config/leapmux/solo` (`solo.yaml`) or `/dev` (`dev.yaml`) | Data dir (`hub/` and `worker/` subdirs) and config file. |
 | `--dev-frontend` / `--log-level` | empty / `info` | Dev frontend proxy URL; log level (`debug`, `info`, `warn`, `error`). |
-| `--ssh-enabled` | `true` | Allow the Hub to launch OpenSSH connections for saved SSH hosts. |
 | `--storage-sqlite-max-conns` / `-cache-size` / `-mmap-size` | `4` / `0` / `0` | SQLite pool, page cache (`+` pages / `-` KiB), mmap bytes. |
 | `--encryption-mode` / `--use-login-shell` | `post-quantum` / `true` | Bundled Worker E2EE (`post-quantum`/`classic`) and login-shell wrap. |
 | `--max-incomplete-chunked` | `0` (`4`) | Max in-flight chunked sequences per channel on bundled Worker. |
@@ -156,7 +156,6 @@ Standalone Hub (`leapmux daemon hub start [flags]`). Policies live in the databa
 | `--listen` | `:4327` + IPC | Repeatable TCP or IPC listen address. |
 | `--data-dir` / `--config` | `~/.config/leapmux/hub` (`hub.yaml`) | Data dir and YAML config path. |
 | `--dev-frontend` / `--log-level` | empty / `info` | Frontend proxy URL and log level. |
-| `--ssh-enabled` | `false` | Allow Hub-side SSH host management (multi-user Hubs restrict mutations to administrators). |
 | `--storage-type` | `sqlite` | `sqlite`, `postgres`, `mysql`, `cockroachdb`, `yugabytedb`, or `tidb`. |
 | `--storage-sqlite-path` / `-max-conns` / `-cache-size` / `-mmap-size` | `<data-dir>/hub.db` / `4` / `0` / `0` | SQLite path and tuning. |
 | `--storage-postgres-dsn` / `--storage-mysql-dsn` | empty | External DB connection URL (required). |
@@ -177,6 +176,7 @@ Standalone outbound-only Worker (`daemon worker register` once, then `start`/`re
 | `--name` | hostname | Worker display name. |
 | `--data-dir` / `--config` | `~/.config/leapmux/worker` (`worker.yaml`) | Data dir (`state.json`, `worker.db`) and config file. |
 | `--encryption-mode` / `--use-login-shell` / `--log-level` | `post-quantum` / `true` / `info` | E2EE mode, login-shell wrap, log level. |
+| `--ssh-enabled` | `true` (`false` on SSH-bootstrapped remote Workers) | Allow this Worker to supervise OpenSSH connections and serve SSH host management over E2EE. |
 | `--max-incomplete-chunked` | `0` (`4`) | Max in-flight chunked sequences per channel. |
 | `--max-message-size` | `0` (`16 MiB`) | Max payload size in bytes. |
 | `--agent-startup-timeout` / `--api-timeout` | `5m` / `10s` | Agent startup and JSON-RPC timeouts. |
@@ -215,11 +215,11 @@ Hub modes (`hub`, `solo`, `dev`) read `LEAPMUX_HUB_*`; standalone Workers read `
 | `LEAPMUX_HUB_LISTEN` | Hub `listen` (comma-delimited) | `:4327,unix:/run/leapmux/hub.sock` |
 | `LEAPMUX_HUB_DATA_DIR` | Hub `data_dir` | `/var/lib/leapmux/hub` |
 | `LEAPMUX_HUB_LOG_LEVEL` | Hub `log_level` | `info` |
-| `LEAPMUX_HUB_SSH_ENABLED` | Hub `ssh_enabled` | `true` |
 | `LEAPMUX_HUB_ENCRYPTION_KEY_PATH` | Hub `encryption_key_path` (no CLI flag) | `/etc/leapmux/encryption.key` |
 | `LEAPMUX_WORKER_NAME` | Worker `name` | `build-box-1` |
 | `LEAPMUX_WORKER_DATA_DIR` | Worker `data_dir` | `/var/lib/leapmux/worker` |
 | `LEAPMUX_WORKER_ENCRYPTION_MODE` | Worker `encryption_mode` | `post-quantum` |
+| `LEAPMUX_WORKER_SSH_ENABLED` | Worker `ssh_enabled` | `true` |
 | `LEAPMUX_WORKER_LOG_LEVEL` | Worker `log_level` | `info` |
 | `LEAPMUX_WORKER_AGENT_STARTUP_CONCURRENCY` | Worker `agent_startup_concurrency` | `4` |
 

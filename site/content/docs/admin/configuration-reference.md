@@ -23,9 +23,8 @@ Environment variable prefix: `LEAPMUX_HUB_` (used by `hub`, `solo`, and `dev`). 
 | `data_dir` | `--data-dir` | `.` | Data directory; relative paths resolve against the config directory. |
 | `dev_frontend` | `--dev-frontend` | *(empty)* | Frontend dev-server URL for local development. |
 | `log_level` | `--log-level` | `info` | Log level: `debug`, `info`, `warn`, `error` (case-insensitive). |
-| `ssh_enabled` | `--ssh-enabled` | `false` (`true` in `solo` and `dev`) | Allow the Hub process to launch OpenSSH connections for saved SSH hosts (`LEAPMUX_HUB_SSH_ENABLED`). On multi-user Hubs, only administrators can manage Hub-side SSH hosts. |
 
-These five keys, the `storage` block below, and `encryption_key_path` make up the entire Hub startup configuration surface. All behavioral policy lives in the Hub database.
+These four keys, the `storage` block below, and `encryption_key_path` make up the entire Hub startup configuration surface. All behavioral policy lives in the Hub database.
 
 ### Keys with no CLI flag
 
@@ -101,6 +100,7 @@ Environment variable prefix: `LEAPMUX_WORKER_`. Each key's CLI flag is `--` foll
 | `log_level` | `--log-level` | `info` | Log level: `debug`, `info`, `warn`, `error`. |
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | E2EE handshake mode: `post-quantum` (`pq`, `post_quantum`, empty, or unrecognized values fail safe to `post-quantum`) or `classic`. See [Cryptography & Key Architecture](/docs/admin/cryptography/). |
 | `use_login_shell` | `--use-login-shell` | `true` | Wrap agent invocation in your login shell. |
+| `ssh_enabled` | `--ssh-enabled` | `true` (`false` on SSH-bootstrapped remote Workers) | Allow this Worker to supervise OpenSSH connections and serve SSH host management over E2EE (`LEAPMUX_WORKER_SSH_ENABLED`). |
 
 ### Timeout and limit options
 

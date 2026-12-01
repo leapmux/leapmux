@@ -16,7 +16,6 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/sqlutil"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
-	"github.com/leapmux/leapmux/sshworker/sshconfig"
 )
 
 func setupRotationKeystores(t *testing.T) (ksV1, ksV12, ksV2 *keystore.Keystore) {
@@ -517,30 +516,6 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		require.Len(t, gotLayoutPage.Rows, 1)
 		assert.Equal(t, []byte(layoutFactNeedle), gotLayoutPage.Rows[0].Fact)
 
-		// 18. ssh_hosts (1 encrypted column: config_payload)
-		sshHostID := id.Generate()
-		sshTargetNeedle := addNeedle("ssh_hosts", "config_payload", "needle-46-ssh-host-target.internal")
-		require.NoError(t, st.SshHosts().Create(ctx, store.CreateSshHostParams{
-			ID:              sshHostID,
-			OwnerUserID:     uid,
-			CanonicalTarget: sshTargetNeedle,
-			Config: sshconfig.Payload{
-				Target:        sshTargetNeedle,
-				DisplayName:   "Needle SSH Box",
-				IdentityFile:  "~/.ssh/id_needle_ed25519",
-				ProxyJump:     "bastion.internal",
-				RemoteDataDir: "~/.local/share/leapmux/ssh-worker",
-			},
-			BinarySource:  leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
-			TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE,
-			AutoConnect:   true,
-		}))
-		gotSshHost, err := st.SshHosts().GetByID(ctx, sshHostID)
-		require.NoError(t, err)
-		assert.Equal(t, sshTargetNeedle, gotSshHost.Config.Target)
-		assert.Equal(t, "Needle SSH Box", gotSshHost.Config.DisplayName)
-		assert.Equal(t, "bastion.internal", gotSshHost.Config.ProxyJump)
-
 		// Confirm we tested every single encrypted column registered in sqlutil.
 		totalCols := 0
 		for _, tbl := range sqlutil.PersistentEncryptedTables {
@@ -727,20 +702,6 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		})
 		require.NoError(t, err)
 
-		sshRotID := id.Generate()
-		require.NoError(t, stV1.SshHosts().Create(ctx, store.CreateSshHostParams{
-			ID:              sshRotID,
-			OwnerUserID:     uid,
-			CanonicalTarget: "rot-ssh-host.internal",
-			Config: sshconfig.Payload{
-				Target:      "rot-ssh-host.internal",
-				DisplayName: "Rot SSH Host",
-			},
-			BinarySource:  leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
-			TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
-			AutoConnect:   true,
-		}))
-
 		// Seed 1 row in the transient table under v1.
 		authCodeHash := FixtureSecretHash("rot-auth-code")
 		require.NoError(t, stV1.OAuthAuthorizationCodes().Create(ctx, store.CreateOAuthAuthorizationCodeParams{
@@ -876,11 +837,6 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 		assert.Equal(t, rotCursorKey, rotLayoutPage.Head.CursorKey)
 		require.Len(t, rotLayoutPage.Rows, 1)
 		assert.Equal(t, []byte("rot-layout-fact"), rotLayoutPage.Rows[0].Fact)
-
-		rotSshHost, err := stV2.SshHosts().GetByID(ctx, sshRotID)
-		require.NoError(t, err)
-		assert.Equal(t, "rot-ssh-host.internal", rotSshHost.Config.Target)
-		assert.Equal(t, "Rot SSH Host", rotSshHost.Config.DisplayName)
 
 		// The transient table was NOT re-encrypted, so reads under {v2} only must fail decryption.
 		_, err = stV2.OAuthAuthorizationCodes().Get(ctx, authCodeHash)

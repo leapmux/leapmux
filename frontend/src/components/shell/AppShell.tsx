@@ -21,7 +21,7 @@ import type { Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { useLocation, useSearchParams } from '@solidjs/router'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
-import { isTauriApp, platformBridge } from '~/api/platformBridge'
+import { isTauriApp, localWorkerId, platformBridge } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerFile } from '~/api/workerRpc'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
@@ -47,7 +47,7 @@ import { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { useChatAutoFocus } from '~/hooks/useChatAutoFocus'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
-import { useLocalSolo } from '~/hooks/useLocalSolo'
+import { useDesktopCapabilities } from '~/hooks/useLocalSolo'
 import { useShortcuts } from '~/hooks/useShortcuts'
 import { useVisualViewportInset } from '~/hooks/useVisualViewportInset'
 import { useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
@@ -64,6 +64,7 @@ import { parentDirectory } from '~/lib/paths'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/heartbeat'
+import { sameKeys } from '~/lib/sameKeys'
 import { isMac } from '~/lib/shortcuts/platform'
 import { printConsoleBanner } from '~/lib/systemInfo'
 import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
@@ -82,6 +83,7 @@ import { createQuakeTerminalStore, quakeKeyForTab, quakeKeyId } from '~/stores/q
 import { focusedRepoKeyFromTab, gitStatusProbePath } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
+import { sshHostsStore } from '~/stores/sshHosts.store'
 import { agentTabToInfo, isSubagentTab, isTabReadyForGitStatus, mruSteerableAgentTab, rootAgentIdFor, tabKey } from '~/stores/tab.helpers'
 import { createTabMetadataStore, useMetadataSweep } from '~/stores/tabMetadata.store'
 import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelection.store'
@@ -189,7 +191,6 @@ export const AppShell: Component = () => {
       void loadSections()
     },
     onWorkersChanged: workerSection.refetchWorkers,
-    onSshHostsChanged: workerSection.refetchSshHosts,
   })
 
   // Stores for what the CRDT does NOT carry. Tab metadata is keyed by tab id —
@@ -443,10 +444,20 @@ export const AppShell: Component = () => {
     focusEditor,
   })
 
-  // One WatchWorkerPrivateEvents subscription per worker hosting a tab
-  // anywhere in the account -- the Worker stores no workspace id, so there
-  // is no narrower key. Drives the file-tab path cache and mirrors rename /
-  // register / revoke events into the local stores.
+  const sshGatewayWorkerIds = createMemo<Set<string>>(() => {
+    const online = onlineWorkerIdSet(workerSection.workers())
+    const ids = new Set<string>()
+    for (const id of online) {
+      if (workerInfoStore.workerInfo(id)?.sshHostsEnabled === true)
+        ids.add(id)
+    }
+    return ids
+  }, new Set(), { equals: sameKeys })
+
+  // One WatchWorkerPrivateEvents subscription per worker hosting a tab or
+  // supervising SSH hosts anywhere in the account -- the Worker stores no
+  // workspace id, so there is no narrower key. Drives the file-tab path cache,
+  // gateway SSH host snapshots, and rename / register / revoke events.
   // See useWorkerPrivateStreams for the per-worker open/close logic.
   useWorkerPrivateStreams({
     acceptsEarlyMetadata: creation.acceptsEarlyMetadata,
@@ -456,6 +467,8 @@ export const AppShell: Component = () => {
     quakeStore,
     tabStatuses,
     tabTunnels,
+    sshGatewayWorkerIds,
+    sshHosts: sshHostsStore,
     // A hoisted function declaration: the tab operations it calls exist only
     // further down, and a reveal arrives from an event, after they do.
     revealTab,
@@ -726,16 +739,21 @@ export const AppShell: Component = () => {
   }
 
   /**
-   * Whether the desktop shell runs its own bundled sidecar.
+   * Desktop runtime locality capabilities.
    *
-   * Every sidebar menu pairs this capability with its own worker's
-   * `autoRegistered` flag through `isLocalWorker`.
+   * Every sidebar menu and local-app surface pairs `localSolo` with the
+   * worker's `autoRegistered` flag and the reactive Distributed `localWorkerId`
+   * through `isLocalWorker`.
    *
    * Asked of the Rust shell rather than derived from the URL: under
    * `task dev-desktop` the webview points at http://localhost:4328, so a URL
    * check misclassifies a solo run as non-solo.
    */
-  const localSolo = useLocalSolo()
+  const desktopCapabilities = useDesktopCapabilities()
+  const localSolo = () => desktopCapabilities()?.localSolo ?? false
+  const distributedLocalWorkerId = () => (desktopCapabilities()?.localWorker
+    ? localWorkerId()
+    : '')
 
   // Whether the active workspace can be mutated.
   //
@@ -821,7 +839,7 @@ export const AppShell: Component = () => {
   const activeWorkingDir = createMemo(() => getCurrentTabContext().workingDir)
   const getLocalActiveWorkingDir = () => {
     const { workingDir, workerId } = getCurrentTabContext()
-    return workingDir && isLocalWorker(workerSection.workers(), workerId, localSolo())
+    return workingDir && isLocalWorker(workerSection.workers(), workerId, localSolo(), distributedLocalWorkerId())
       ? workingDir
       : undefined
   }
@@ -1818,6 +1836,7 @@ export const AppShell: Component = () => {
     get workers() { return workerSection.workers() },
     get sshHosts() { return workerSection.sshHosts() },
     get localSolo() { return localSolo() },
+    get localWorkerId() { return distributedLocalWorkerId() },
     workerInfoFn: workerSection.workerInfoFn,
     isWorkerStreamOnline: workerOnline.isOnline,
     channelStatusFn: workerSection.channelStatusFn,

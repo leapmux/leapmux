@@ -374,7 +374,7 @@ func (s *AuthService) SetInitialSoloPassword(ctx context.Context, req *leapmuxv1
 		// elevation state comes from the reply that granted it rather than
 		// from a second round trip that can fail. A solo account has no
 		// verification to report.
-		SessionReport: signInReport(ctx, s.store, storedUser, nil, timestamppb.New(elevationExpiresAt), s.canManageSshHosts(storedUser)),
+		SessionReport: signInReport(ctx, s.store, storedUser, nil, timestamppb.New(elevationExpiresAt)),
 	}
 	secure := settings.SecureCookiesFor(ctx, snap)
 	info.ResponseHeader().SetValues("Set-Cookie", sessionCookieHeaderValues(info.ResponseHeader().Values("Set-Cookie"),
@@ -435,7 +435,6 @@ func (s *AuthService) GetCurrentUser(ctx context.Context, req *leapmuxv1.GetCurr
 			// that lapsed inside the auth cache's lifetime is reported as
 			// absent rather than as a deadline in the past.
 			ElevationExpiresAt: elevationExpiresAtProto(userInfo, s.now()),
-			CanManageSshHosts:  s.canManageSshHosts(user),
 		},
 	}, nil
 }
@@ -522,7 +521,7 @@ func (s *AuthService) SignUp(ctx context.Context, req *leapmuxv1.SignUpRequest) 
 				Required:              true,
 				EmailSent:             true,
 				NextResendAvailableAt: &nextResend,
-			}), elevationTimestamp(session.Elevation), s.canManageSshHosts(createdUser)),
+			}), elevationTimestamp(session.Elevation)),
 		}
 		s.setSessionCookie(ctx, info.ResponseHeader(), session.Token, session.ExpiresAt)
 		return resp, nil
@@ -586,7 +585,7 @@ func (s *AuthService) signUpResponse(ctx context.Context, user *store.User) (*le
 
 	resp := &leapmuxv1.SignUpResponse{
 		// No verification: the address went straight to the email column.
-		SessionReport: signInReport(ctx, s.store, user, nil, elevationTimestamp(session.Elevation), s.canManageSshHosts(user)),
+		SessionReport: signInReport(ctx, s.store, user, nil, elevationTimestamp(session.Elevation)),
 	}
 	info := serverCallInfo(ctx)
 	s.setSessionCookie(ctx, info.ResponseHeader(), session.Token, session.ExpiresAt)
@@ -875,7 +874,7 @@ func (s *AuthService) CompleteOAuthSignup(ctx context.Context, req *leapmuxv1.Co
 			Required:              pendingEmail != "",
 			EmailSent:             emailSent,
 			NextResendAvailableAt: nextResend,
-		}), nil, s.canManageSshHosts(finalUser)),
+		}), nil),
 	}
 	s.setSessionCookie(ctx, info.ResponseHeader(), session.Token, session.ExpiresAt)
 	// The pending row is consumed, so its browser binding has nothing left
@@ -952,13 +951,6 @@ func (s *AuthService) validateSignupEmail(ctx context.Context, email string) err
 // finish are public, and ResendVerificationEmail is allowlisted for
 // unverified sessions — so only a double fault strands an account, and this
 // needs no outbox. A rollback that itself fails is logged, never surfaced.
-func (s *AuthService) canManageSshHosts(user *store.User) bool {
-	if s.cfg == nil || user == nil {
-		return false
-	}
-	return CanUserManageHubSshHosts(s.cfg.EffectiveSshEnabled(), s.cfg.SoloMode, user.IsAdmin)
-}
-
 func (s *AuthService) deliverSignupVerification(ctx context.Context, userID, email, code string) error {
 	if err := s.mail.Send(ctx, s.renderer.VerificationEmail(email, code, pendingEmailExpiry)); err != nil {
 		slog.WarnContext(ctx, "verification email send failed; rolling back sign-up",

@@ -927,47 +927,56 @@ describe('WorkerSectionContent tab tunnel rows', () => {
 })
 
 describe('WorkerSectionContent ssh hosts unification', () => {
-  it('merges a linked ssh host onto its worker row without creating a duplicate row', () => {
+  it('merges a linked ssh host onto its worker row without creating a duplicate row and hides gateway label at 1 gateway', () => {
     const tunnelStore = createTunnelStore(authState.scope!)
-    const linkedHost = create(SshHostSchema, {
-      id: 'ssh-1',
-      workerId: 'w1',
-      config: create(SshHostConfigSchema, {
-        target: '10.0.0.42',
-        displayName: 'gpu-box',
-        user: 'alice',
-        port: 22,
+    const linkedHost = {
+      gatewayWorkerId: 'gw-1',
+      host: create(SshHostSchema, {
+        id: 'ssh-1',
+        workerId: 'w1',
+        config: create(SshHostConfigSchema, {
+          target: '10.0.0.42',
+          displayName: 'gpu-box',
+          user: 'alice',
+          port: 22,
+        }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.CONNECTED,
+        }),
       }),
-      status: create(SshHostStatusSchema, {
-        state: SshHostState.CONNECTED,
+    }
+    const connectingHost = {
+      gatewayWorkerId: 'gw-1',
+      host: create(SshHostSchema, {
+        id: 'ssh-2',
+        workerId: '',
+        config: create(SshHostConfigSchema, {
+          target: 'staging-ml',
+        }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.CONNECTING,
+          stage: SshHostStage.UPLOADING_BINARY,
+          stageDetail: 'Uploading LeapMux...',
+          progressPercent: 62,
+        }),
       }),
-    })
-    const connectingHost = create(SshHostSchema, {
-      id: 'ssh-2',
-      workerId: '',
-      config: create(SshHostConfigSchema, {
-        target: 'staging-ml',
+    }
+    const errorHost = {
+      gatewayWorkerId: 'gw-1',
+      host: create(SshHostSchema, {
+        id: 'ssh-3',
+        workerId: '',
+        config: create(SshHostConfigSchema, {
+          target: 'prod-bastion',
+        }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.ERROR,
+          errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
+          hostKeyType: 'ssh-ed25519',
+          hostKeyFingerprint: 'SHA256:verifyme',
+        }),
       }),
-      status: create(SshHostStatusSchema, {
-        state: SshHostState.CONNECTING,
-        stage: SshHostStage.UPLOADING_BINARY,
-        stageDetail: 'Uploading LeapMux...',
-        progressPercent: 62,
-      }),
-    })
-    const errorHost = create(SshHostSchema, {
-      id: 'ssh-3',
-      workerId: '',
-      config: create(SshHostConfigSchema, {
-        target: 'prod-bastion',
-      }),
-      status: create(SshHostStatusSchema, {
-        state: SshHostState.ERROR,
-        errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
-        hostKeyType: 'ssh-ed25519',
-        hostKeyFingerprint: 'SHA256:verifyme',
-      }),
-    })
+    }
     const onVerifySshHostKey = vi.fn()
 
     render(() => (
@@ -1003,6 +1012,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     expect(screen.getAllByTestId('worker-row')).toHaveLength(1)
     expect(screen.getAllByTestId('ssh-host-row')).toHaveLength(2)
     expect(screen.getAllByTestId('worker-ssh-badge')).toHaveLength(3)
+    expect(screen.queryByTestId('ssh-host-gateway')).not.toBeInTheDocument()
 
     const stages = screen.getAllByTestId('ssh-host-stage').map(el => el.textContent)
     expect(stages).toEqual([
@@ -1016,19 +1026,71 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     expect(onVerifySshHostKey).toHaveBeenCalledExactlyOnceWith(errorHost)
   })
 
+  it('shows via <gateway> sublabels on linked and unlinked ssh hosts when >1 gateway exists', () => {
+    const tunnelStore = createTunnelStore(authState.scope!)
+    const infoById: Record<string, WorkerInfo> = {
+      'gw-mac': { ...defaultWorkerInfo, name: 'Work MacBook', sshHostsEnabled: true },
+      'gw-bastion': { ...defaultWorkerInfo, name: 'VPC Bastion', sshHostsEnabled: true },
+      'w-gpu': { ...defaultWorkerInfo, name: 'gpu-host', sshHostsEnabled: false },
+    }
+    const linked = {
+      gatewayWorkerId: 'gw-bastion',
+      host: create(SshHostSchema, {
+        id: 'ssh-gpu',
+        workerId: 'w-gpu',
+        config: create(SshHostConfigSchema, { target: '10.0.0.42', displayName: 'GPU Box' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+      }),
+    }
+    const unlinked = {
+      gatewayWorkerId: 'gw-mac',
+      host: create(SshHostSchema, {
+        id: 'ssh-staging',
+        workerId: '',
+        config: create(SshHostConfigSchema, { target: 'staging-ml' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+      }),
+    }
+
+    render(() => (
+      <TunnelProvider store={tunnelStore}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <WorkerSectionContent
+            workers={[
+              makeWorker('gw-mac'),
+              makeWorker('gw-bastion'),
+              makeWorker('w-gpu'),
+            ]}
+            sshHosts={[linked, unlinked]}
+            workerInfo={id => infoById[id] ?? null}
+            channelStatus={() => 'connected' as ChannelStatus}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+
+    const gateways = screen.getAllByTestId('ssh-host-gateway').map(el => el.textContent)
+    expect(gateways).toEqual(['via VPC Bastion', 'via Work MacBook'])
+  })
+
   it('prefers the linked ssh host display name over the cached remote worker hostname', () => {
     const tunnelStore = createTunnelStore(authState.scope!)
-    const renamedHost = create(SshHostSchema, {
-      id: 'ssh-renamed',
-      workerId: 'w1',
-      config: create(SshHostConfigSchema, {
-        target: 'gpu-box',
-        displayName: 'GPU Devbox Renamed',
+    const renamedHost = {
+      gatewayWorkerId: 'gw-1',
+      host: create(SshHostSchema, {
+        id: 'ssh-renamed',
+        workerId: 'w1',
+        config: create(SshHostConfigSchema, {
+          target: 'gpu-box',
+          displayName: 'GPU Devbox Renamed',
+        }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.CONNECTED,
+        }),
       }),
-      status: create(SshHostStatusSchema, {
-        state: SshHostState.CONNECTED,
-      }),
-    })
+    }
 
     render(() => (
       <TunnelProvider store={tunnelStore}>
@@ -1055,17 +1117,20 @@ describe('WorkerSectionContent ssh hosts unification', () => {
   it('reactively updates linked ssh host subtitle and Verify key button when status transitions in place', async () => {
     const tunnelStore = createTunnelStore(authState.scope!)
     const [hosts, setHosts] = createSignal([
-      create(SshHostSchema, {
-        id: 'ssh-live-1',
-        workerId: 'w1',
-        config: create(SshHostConfigSchema, {
-          target: 'gpu-box',
-          displayName: 'GPU Live',
+      {
+        gatewayWorkerId: 'gw-1',
+        host: create(SshHostSchema, {
+          id: 'ssh-live-1',
+          workerId: 'w1',
+          config: create(SshHostConfigSchema, {
+            target: 'gpu-box',
+            displayName: 'GPU Live',
+          }),
+          status: create(SshHostStatusSchema, {
+            state: SshHostState.DISCONNECTED,
+          }),
         }),
-        status: create(SshHostStatusSchema, {
-          state: SshHostState.DISCONNECTED,
-        }),
-      }),
+      },
     ])
 
     render(() => (
@@ -1089,20 +1154,23 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     expect(screen.queryByTestId('ssh-verify-key')).not.toBeInTheDocument()
 
     setHosts([
-      create(SshHostSchema, {
-        id: 'ssh-live-1',
-        workerId: 'w1',
-        config: create(SshHostConfigSchema, {
-          target: 'gpu-box',
-          displayName: 'GPU Live',
+      {
+        gatewayWorkerId: 'gw-1',
+        host: create(SshHostSchema, {
+          id: 'ssh-live-1',
+          workerId: 'w1',
+          config: create(SshHostConfigSchema, {
+            target: 'gpu-box',
+            displayName: 'GPU Live',
+          }),
+          status: create(SshHostStatusSchema, {
+            state: SshHostState.ERROR,
+            errorCode: SshErrorCode.HOST_KEY_CHANGED,
+            hostKeyType: 'ssh-ed25519',
+            hostKeyFingerprint: 'SHA256:changed',
+          }),
         }),
-        status: create(SshHostStatusSchema, {
-          state: SshHostState.ERROR,
-          errorCode: SshErrorCode.HOST_KEY_CHANGED,
-          hostKeyType: 'ssh-ed25519',
-          hostKeyFingerprint: 'SHA256:changed',
-        }),
-      }),
+      },
     ])
 
     await waitFor(() => {

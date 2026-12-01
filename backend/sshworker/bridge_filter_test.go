@@ -177,11 +177,13 @@ func TestBridgeProxyAllowlistAndHeaders(t *testing.T) {
 		}
 	})
 
-	t.Run("unconditionally blocks AuthService, mutating SshHostService, Admin, frontend assets, and traversal even with valid bearer", func(t *testing.T) {
+	t.Run("unconditionally blocks AuthService, SshHostService, Admin, frontend assets, and traversal even with valid bearer", func(t *testing.T) {
 		blocked := []string{
 			"/leapmux.v1.AuthService/SetInitialSoloPassword",
 			"/leapmux.v1.AuthService/Login",
 			"/leapmux.v1.AuthService/Register",
+			"/leapmux.v1.SshHostService/ListSshHosts",
+			"/leapmux.v1.SshHostService/GetSshHost",
 			"/leapmux.v1.SshHostService/CreateSshHost",
 			"/leapmux.v1.SshHostService/UpdateSshHost",
 			"/leapmux.v1.SshHostService/DeleteSshHost",

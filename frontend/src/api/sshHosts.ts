@@ -1,39 +1,40 @@
-import type { WorkerTrustScope } from '~/context/AuthContext'
 import type {
   SshConfigHost,
   SshHost,
   SshHostConfig,
   SshTestResult,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import type { RegistrationKeyLease } from '~/lib/sshKeyLifecycle'
 import { create } from '@bufbuild/protobuf'
-import { createSignal } from 'solid-js'
+import { Code, ConnectError } from '@connectrpc/connect'
 import {
   SshBinarySource,
+  SshErrorCode,
   SshHostConfigSchema,
   SshTransportMode,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
-import { sshHostClient } from './clients'
-import { getCapabilities, isTauriApp, platformBridge } from './platformBridge'
+import {
+  extendRegistrationKey,
+  mintRegistrationKey,
+  revokeRegistrationKeyBestEffort,
+  sshKeyLifecycle,
+} from '~/lib/sshKeyLifecycle'
+import { sshHostsStore } from '~/stores/sshHosts.store'
+import { workerClient } from './clients'
+import { workerSshHost } from './workerRpc'
 
-export type SshHostsBackend = 'hub' | 'desktop' | 'unavailable'
+export { extendRegistrationKey, mintRegistrationKey, revokeRegistrationKeyBestEffort }
+export type { RegistrationKeyLease }
 
 const SSH_TEST_TIMEOUT_MS = 90_000
 // Stopping a remote Worker drains active agents/shells for up to 35s plus SSH overhead.
 const SSH_STOP_WORKER_TIMEOUT_MS = 60_000
 
-const [hubCanManageSshHosts, setHubCanManageSshHostsSignal] = createSignal(false)
-
-/**
- * Mirrors `SessionReport.canManageSshHosts` from `AuthContext` so
- * `sshHostsBackend` follows the Hub's single authorization decision.
- */
-export function setHubCanManageSshHosts(allowed: boolean): void {
-  setHubCanManageSshHostsSignal(allowed)
+/** An SSH host record paired with the gateway Worker that supervises it. */
+export interface ManagedSshHost {
+  gatewayWorkerId: string
+  host: SshHost
 }
-
-const UNAVAILABLE_MESSAGE
-  = 'SSH host management is disabled on this Hub. Connect through LeapMux Desktop or run "leapmux ssh connect <host>" from the CLI.'
 
 export interface SshHostConfigInput {
   target: string
@@ -56,21 +57,6 @@ export interface DiscoverSshConfigHostsResult {
   sshVersion: string
 }
 
-/**
- * Selects the active SSH supervision backend for the current runtime:
- * - 'hub': The Hub reported `SessionReport.can_manage_ssh_hosts = true`.
- * - 'desktop': LeapMux Desktop in Distributed mode when Hub-side SSH is disabled
- *   or unavailable to the current user (such as a non-admin on a multi-user Hub).
- * - 'unavailable': Web or mobile browser when Hub-side SSH is unavailable.
- */
-export function sshHostsBackend(): SshHostsBackend {
-  if (hubCanManageSshHosts())
-    return 'hub'
-  if (isTauriApp() && getCapabilities().sshHosts)
-    return 'desktop'
-  return 'unavailable'
-}
-
 function toProtoConfig(input: SshHostConfigInput): SshHostConfig {
   return create(SshHostConfigSchema, {
     target: input.target.trim(),
@@ -90,217 +76,312 @@ function toProtoConfig(input: SshHostConfigInput): SshHostConfig {
   })
 }
 
-function requireDesktopScope(): WorkerTrustScope {
-  const scope = currentWorkerTrustScope()
-  if (!scope?.userId)
-    throw new Error('Sign in before managing Desktop SSH hosts.')
-  return scope
-}
-
 function requireHost(host: SshHost | undefined, op: string): SshHost {
   if (!host)
     throw new Error(`${op} returned an empty SSH host response.`)
   return host
 }
 
-export async function listSshHosts(): Promise<SshHost[]> {
-  const backend = sshHostsBackend()
-  if (backend === 'hub') {
-    const resp = await sshHostClient.listSshHosts({})
-    return resp.hosts
+function normalizeKeyLease(key: string | RegistrationKeyLease | undefined): RegistrationKeyLease | undefined {
+  if (!key)
+    return undefined
+  if (typeof key === 'string') {
+    return key
+      ? { registrationKey: key, expiresAt: 0 }
+      : undefined
   }
-  if (backend === 'desktop') {
-    const scope = currentWorkerTrustScope()
-    if (!scope?.userId)
-      return []
-    const resp = await platformBridge.listSshHosts(scope)
-    return resp.hosts
-  }
-  return []
+  return key.registrationKey
+    ? { registrationKey: key.registrationKey, expiresAt: key.expiresAt }
+    : undefined
 }
 
 export async function createSshHost(params: {
+  gatewayWorkerId: string
   config: SshHostConfigInput
   connectNow?: boolean
   trustHostKey?: boolean
   expectedHostKeyFingerprint?: string
+  registrationKey?: string | RegistrationKeyLease
 }): Promise<SshHost> {
-  const backend = sshHostsBackend()
+  const { gatewayWorkerId } = params
   const connectNow = params.connectNow ?? false
   const trustHostKey = params.trustHostKey ?? false
   const expectedHostKeyFingerprint = params.expectedHostKeyFingerprint ?? ''
-  if (backend === 'hub') {
-    const resp = await sshHostClient.createSshHost({
-      config: toProtoConfig(params.config),
-      connectNow,
-      trustHostKey,
-      expectedHostKeyFingerprint,
-    })
-    return requireHost(resp.host, 'CreateSshHost')
+  const gwGen = sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId)
+
+  let keyLease = normalizeKeyLease(params.registrationKey)
+  let mintedFreshKey = false
+  if (connectNow && !keyLease) {
+    keyLease = await mintRegistrationKey()
+    mintedFreshKey = true
+    if (sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId) !== gwGen) {
+      await revokeRegistrationKeyBestEffort(keyLease.registrationKey)
+      throw new Error('Gateway Worker disconnected before SSH host was created.')
+    }
   }
-  if (backend === 'desktop') {
-    return platformBridge.createSshHost(requireDesktopScope(), {
-      config: toProtoConfig(params.config),
-      connectNow,
-      trustHostKey,
-      expectedHostKeyFingerprint,
-    })
+
+  try {
+    const resp = await workerSshHost.createSshHost(
+      gatewayWorkerId,
+      {
+        config: toProtoConfig(params.config),
+        connectNow,
+        trustHostKey,
+        expectedHostKeyFingerprint,
+        registrationKey: keyLease?.registrationKey ?? '',
+      },
+      trustHostKey
+        ? { timeoutMs: SSH_TEST_TIMEOUT_MS }
+        : undefined,
+    )
+    const host = requireHost(resp.host, 'CreateSshHost')
+    if (connectNow && sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId) !== gwGen) {
+      if (mintedFreshKey && keyLease)
+        await revokeRegistrationKeyBestEffort(keyLease.registrationKey)
+      return host
+    }
+    if (sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId) === gwGen)
+      sshHostsStore.upsertHost(gatewayWorkerId, host)
+    if (connectNow) {
+      const handle = sshKeyLifecycle.trackAttempt(gatewayWorkerId, host.id, keyLease)
+      handle?.commit(host, sshHostsStore.hostById(gatewayWorkerId, host.id))
+    }
+    return host
   }
-  throw new Error(UNAVAILABLE_MESSAGE)
+  catch (err) {
+    if (mintedFreshKey && keyLease)
+      await revokeRegistrationKeyBestEffort(keyLease.registrationKey)
+    throw err
+  }
 }
 
 export async function updateSshHost(params: {
+  gatewayWorkerId: string
   id: string
   config: SshHostConfigInput
 }): Promise<SshHost> {
-  const backend = sshHostsBackend()
-  if (backend === 'hub') {
-    const resp = await sshHostClient.updateSshHost({
-      id: params.id,
-      config: toProtoConfig(params.config),
-    })
-    return requireHost(resp.host, 'UpdateSshHost')
-  }
-  if (backend === 'desktop') {
-    return platformBridge.updateSshHost(requireDesktopScope(), {
-      id: params.id,
-      config: toProtoConfig(params.config),
-    })
-  }
-  throw new Error(UNAVAILABLE_MESSAGE)
+  const gwGen = sshKeyLifecycle.gatewayGenerationOf(params.gatewayWorkerId)
+  const resp = await workerSshHost.updateSshHost(params.gatewayWorkerId, {
+    id: params.id,
+    config: toProtoConfig(params.config),
+  })
+  const host = requireHost(resp.host, 'UpdateSshHost')
+  if (sshKeyLifecycle.gatewayGenerationOf(params.gatewayWorkerId) === gwGen)
+    sshHostsStore.upsertHost(params.gatewayWorkerId, host)
+  return host
 }
 
 export async function deleteSshHost(params: {
+  gatewayWorkerId: string
   id: string
+  workerId?: string
   deregisterWorker?: boolean
   stopRemoteWorker?: boolean
 }): Promise<void> {
-  const backend = sshHostsBackend()
+  sshKeyLifecycle.cancelHost(params.gatewayWorkerId, params.id)
   const deregisterWorker = params.deregisterWorker ?? true
   const stopRemoteWorker = params.stopRemoteWorker ?? false
-  if (backend === 'hub') {
-    await sshHostClient.deleteSshHost(
-      {
-        id: params.id,
-        deregisterWorker,
-        stopRemoteWorker,
-      },
-      stopRemoteWorker
-        ? { timeoutMs: SSH_STOP_WORKER_TIMEOUT_MS }
-        : undefined,
-    )
-    return
+  if (deregisterWorker && params.workerId) {
+    try {
+      await workerClient.deregisterWorker({ workerId: params.workerId })
+    }
+    catch (err) {
+      if (!(err instanceof ConnectError && err.code === Code.NotFound))
+        throw err
+    }
   }
-  if (backend === 'desktop') {
-    await platformBridge.deleteSshHost(requireDesktopScope(), {
+  await workerSshHost.deleteSshHost(
+    params.gatewayWorkerId,
+    {
       id: params.id,
-      deregisterWorker,
       stopRemoteWorker,
-    })
-    return
-  }
-  throw new Error(UNAVAILABLE_MESSAGE)
+    },
+    stopRemoteWorker
+      ? { timeoutMs: SSH_STOP_WORKER_TIMEOUT_MS }
+      : undefined,
+  )
 }
 
-export async function connectSshHost(params: {
+export interface ConnectSshHostParams {
+  gatewayWorkerId: string
   id: string
+  host?: SshHost
+  knownHubWorkerIds?: ReadonlySet<string>
   trustHostKey?: boolean
   expectedHostKeyFingerprint?: string
-}): Promise<SshHost> {
-  const backend = sshHostsBackend()
+  registrationKey?: string | RegistrationKeyLease
+  forceMintKey?: boolean
+  resetStaleRegistration?: boolean
+  internalRetry?: boolean
+  expectedAttemptId?: number
+}
+
+export async function connectSshHost(params: ConnectSshHostParams): Promise<SshHost> {
+  const { gatewayWorkerId, id } = params
   const trustHostKey = params.trustHostKey ?? false
   const expectedHostKeyFingerprint = params.expectedHostKeyFingerprint ?? ''
-  // Always use waitOnline: false so slow remote uploads/downloads report live
-  // status through SshHostsChanged events instead of hitting the 30s RPC timeout.
-  if (backend === 'hub') {
-    const resp = await sshHostClient.connectSshHost({
-      id: params.id,
-      trustHostKey,
-      waitOnline: false,
-      expectedHostKeyFingerprint,
-    })
-    return requireHost(resp.host, 'ConnectSshHost')
+  const forceMintKey = params.forceMintKey ?? false
+  const resetStaleRegistration = params.resetStaleRegistration ?? false
+  const internalRetry = params.internalRetry ?? false
+  const suppliedKey = normalizeKeyLease(params.registrationKey)
+
+  if (!internalRetry && !suppliedKey && !forceMintKey && !resetStaleRegistration && !trustHostKey) {
+    const active = sshKeyLifecycle.activeAttemptOf(gatewayWorkerId, id)
+    if (active) {
+      if (active.phase === 'dispatching' && active.dispatchPromise)
+        return await active.dispatchPromise
+      const current = sshHostsStore.hostById(gatewayWorkerId, id) ?? active.lastHost
+      if (current)
+        return current
+    }
   }
-  if (backend === 'desktop') {
-    return platformBridge.connectSshHost(requireDesktopScope(), {
-      id: params.id,
-      trustHostKey,
-      waitOnline: false,
-      expectedHostKeyFingerprint,
-    })
+
+  if (internalRetry) {
+    if (params.expectedAttemptId === undefined || !sshKeyLifecycle.isAttemptActive(gatewayWorkerId, id, params.expectedAttemptId))
+      throw new Error('SSH connect retry was canceled or superseded.')
   }
-  throw new Error(UNAVAILABLE_MESSAGE)
+
+  const gwGen = sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId)
+  const currentHost = params.host ?? sshHostsStore.hostById(gatewayWorkerId, id)
+  let keyLease = suppliedKey
+  let mintedFreshKey = false
+
+  const shouldAutoMint = !keyLease && (
+    forceMintKey
+    || resetStaleRegistration
+    || !currentHost?.workerId
+    || (params.knownHubWorkerIds !== undefined && !params.knownHubWorkerIds.has(currentHost.workerId))
+    || currentHost?.status?.errorCode === SshErrorCode.REGISTRATION_REQUIRED
+  )
+
+  if (shouldAutoMint) {
+    keyLease = await mintRegistrationKey()
+    mintedFreshKey = true
+    if (internalRetry && !sshKeyLifecycle.isAttemptActive(gatewayWorkerId, id, params.expectedAttemptId!)) {
+      await revokeRegistrationKeyBestEffort(keyLease.registrationKey)
+      throw new Error('SSH connect retry was canceled or superseded.')
+    }
+    if (sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId) !== gwGen) {
+      await revokeRegistrationKeyBestEffort(keyLease.registrationKey)
+      throw new Error('Gateway Worker disconnected before SSH host connected.')
+    }
+  }
+
+  const handle = sshKeyLifecycle.trackAttempt(
+    gatewayWorkerId,
+    id,
+    keyLease,
+    internalRetry
+      ? { internalRetry: true, expectedAttemptId: params.expectedAttemptId! }
+      : undefined,
+  )
+  if (!handle) {
+    if (mintedFreshKey && keyLease)
+      await revokeRegistrationKeyBestEffort(keyLease.registrationKey)
+    throw new Error('SSH connect retry was canceled or superseded.')
+  }
+
+  // Always use waitBootstrapped: false so slow remote uploads/downloads report
+  // live status through WatchWorkerPrivateEvents instead of hitting RPC timeouts.
+  const rpcPromise = (async (): Promise<SshHost> => {
+    try {
+      const resp = await workerSshHost.connectSshHost(
+        gatewayWorkerId,
+        {
+          id,
+          trustHostKey,
+          waitBootstrapped: false,
+          expectedHostKeyFingerprint,
+          registrationKey: keyLease?.registrationKey ?? '',
+          resetStaleRegistration,
+        },
+        trustHostKey
+          ? { timeoutMs: SSH_TEST_TIMEOUT_MS }
+          : undefined,
+      )
+      const host = requireHost(resp.host, 'ConnectSshHost')
+      if (sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId) === gwGen)
+        sshHostsStore.upsertHost(gatewayWorkerId, host)
+      handle.commit(host, sshHostsStore.hostById(gatewayWorkerId, id))
+      return host
+    }
+    catch (err) {
+      handle.rollback()
+      throw err
+    }
+  })()
+  handle.setDispatchPromise(rpcPromise)
+  return await rpcPromise
 }
 
 export async function disconnectSshHost(params: {
+  gatewayWorkerId: string
   id: string
   stopRemoteWorker?: boolean
 }): Promise<SshHost> {
-  const backend = sshHostsBackend()
+  sshKeyLifecycle.cancelHost(params.gatewayWorkerId, params.id)
+  const gwGen = sshKeyLifecycle.gatewayGenerationOf(params.gatewayWorkerId)
   const stopRemoteWorker = params.stopRemoteWorker ?? false
-  if (backend === 'hub') {
-    const resp = await sshHostClient.disconnectSshHost(
-      {
-        id: params.id,
-        stopRemoteWorker,
-      },
-      stopRemoteWorker
-        ? { timeoutMs: SSH_STOP_WORKER_TIMEOUT_MS }
-        : undefined,
-    )
-    return requireHost(resp.host, 'DisconnectSshHost')
-  }
-  if (backend === 'desktop') {
-    return platformBridge.disconnectSshHost(requireDesktopScope(), {
+  const resp = await workerSshHost.disconnectSshHost(
+    params.gatewayWorkerId,
+    {
       id: params.id,
       stopRemoteWorker,
-    })
-  }
-  throw new Error(UNAVAILABLE_MESSAGE)
+    },
+    stopRemoteWorker
+      ? { timeoutMs: SSH_STOP_WORKER_TIMEOUT_MS }
+      : undefined,
+  )
+  const host = requireHost(resp.host, 'DisconnectSshHost')
+  if (sshKeyLifecycle.gatewayGenerationOf(params.gatewayWorkerId) === gwGen)
+    sshHostsStore.upsertHost(params.gatewayWorkerId, host)
+  return host
 }
 
 export async function testSshHost(params: {
+  gatewayWorkerId: string
   config: SshHostConfigInput
   trustHostKey?: boolean
   expectedHostKeyFingerprint?: string
 }): Promise<SshTestResult> {
-  const backend = sshHostsBackend()
-  const trustHostKey = params.trustHostKey ?? false
-  const expectedHostKeyFingerprint = params.expectedHostKeyFingerprint ?? ''
-  if (backend === 'hub') {
-    const resp = await sshHostClient.testSshHost(
-      {
-        config: toProtoConfig(params.config),
-        trustHostKey,
-        expectedHostKeyFingerprint,
-      },
-      { timeoutMs: SSH_TEST_TIMEOUT_MS },
-    )
-    if (!resp.result)
-      throw new Error('TestSshHost returned an empty result.')
-    return resp.result
-  }
-  if (backend === 'desktop') {
-    return platformBridge.testSshHost(requireDesktopScope(), {
+  const resp = await workerSshHost.testSshHost(
+    params.gatewayWorkerId,
+    {
       config: toProtoConfig(params.config),
-      trustHostKey,
-      expectedHostKeyFingerprint,
-    })
-  }
-  throw new Error(UNAVAILABLE_MESSAGE)
+      trustHostKey: params.trustHostKey ?? false,
+      expectedHostKeyFingerprint: params.expectedHostKeyFingerprint ?? '',
+    },
+    { timeoutMs: SSH_TEST_TIMEOUT_MS },
+  )
+  if (!resp.result)
+    throw new Error('TestSshHost returned an empty result.')
+  return resp.result
 }
 
-export async function discoverSshConfigHosts(): Promise<DiscoverSshConfigHostsResult> {
-  const backend = sshHostsBackend()
-  if (backend === 'hub') {
-    const resp = await sshHostClient.discoverSshConfigHosts({})
-    return {
-      hosts: resp.hosts,
-      sshAvailable: resp.sshAvailable,
-      sshVersion: resp.sshVersion,
-    }
+export async function discoverSshConfigHosts(
+  gatewayWorkerId: string,
+  opts?: { signal?: AbortSignal },
+): Promise<DiscoverSshConfigHostsResult> {
+  const resp = await workerSshHost.discoverSshConfigHosts(gatewayWorkerId, {}, opts)
+  return {
+    hosts: resp.hosts,
+    sshAvailable: resp.sshAvailable,
+    sshVersion: resp.sshVersion,
   }
-  if (backend === 'desktop')
-    return platformBridge.discoverSshConfigHosts(requireDesktopScope())
-  throw new Error(UNAVAILABLE_MESSAGE)
 }
+
+sshKeyLifecycle.setConnectRunner(req => connectSshHost({
+  gatewayWorkerId: req.gatewayWorkerId,
+  id: req.id,
+  internalRetry: true,
+  expectedAttemptId: req.expectedAttemptId,
+  ...(req.forceMintKey !== undefined
+    ? { forceMintKey: req.forceMintKey }
+    : {}),
+  ...(req.resetStaleRegistration !== undefined
+    ? { resetStaleRegistration: req.resetStaleRegistration }
+    : {}),
+  ...(req.registrationKey !== undefined
+    ? { registrationKey: req.registrationKey }
+    : {}),
+}))

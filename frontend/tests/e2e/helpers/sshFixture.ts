@@ -5,6 +5,9 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } 
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
+import { WorkerSystemService } from '../../../src/generated/proto/leapmux/v1/worker_system_pb'
+import { sleep } from '../../../src/lib/sleep'
+import { API_POLL_INTERVAL_MS, getTestChannel } from './api'
 import { cleanupOnFailure, finishCleanup } from './cleanup'
 import { startDevServer, stopDevServer } from './devServer'
 import { stopProcess } from './process'
@@ -47,8 +50,34 @@ export interface SshFixtureHandle extends DevServerHandle {
   sshUser: string
   /** Rotate the sshtestd host key via its loopback control endpoint and return the new fingerprint. */
   rotateHostKey: () => Promise<string>
+  /** Write a disposable OpenSSH config file pointing the given aliases at this sshtestd instance. */
+  writeConfigForAliases: (configPath: string, aliases: readonly string[]) => void
   /** Stop the dev server, sshtestd, and delete all disposable directories. */
   stop: () => Promise<void>
+}
+
+/**
+ * Poll the given Worker over an encrypted channel until `GetWorkerSystemInfo`
+ * reports `sshHostsEnabled: true`.
+ */
+export async function waitForWorkerSshEnabled(hubUrl: string, adminToken: string, workerId: string): Promise<void> {
+  const deadline = Date.now() + 30_000
+  let lastError: unknown
+  while (true) {
+    try {
+      const channel = await getTestChannel(hubUrl, adminToken)
+      const info = await channel.callWorker(workerId, WorkerSystemService.method.getWorkerSystemInfo, {})
+      if (info.sshHostsEnabled)
+        return
+      lastError = new Error(`Worker ${workerId} reported sshHostsEnabled=false`)
+    }
+    catch (err) {
+      lastError = err
+    }
+    if (Date.now() >= deadline)
+      throw new Error(`Worker ${workerId} did not report sshHostsEnabled=true within 30s`, { cause: lastError })
+    await sleep(API_POLL_INTERVAL_MS)
+  }
 }
 
 function buildSshTestDaemonBinary(workDir: string): string {
@@ -296,6 +325,7 @@ export async function startSshFixture(): Promise<SshFixtureHandle> {
         LEAPMUX_SSH_KNOWN_HOSTS: knownHostsPath,
       },
     })
+    await waitForWorkerSshEnabled(devServer.hubUrl, devServer.adminToken, devServer.workerId)
 
     const rotateHostKey = async (): Promise<string> => {
       const response = await fetch(`${ready.control_url}/rotate-host-key`, { method: 'POST' })
@@ -305,6 +335,10 @@ export async function startSshFixture(): Promise<SshFixtureHandle> {
       if (!body.host_key_fingerprint)
         throw new Error('POST /rotate-host-key returned no host_key_fingerprint')
       return body.host_key_fingerprint
+    }
+
+    const writeConfigForAliases = (configPath: string, aliases: readonly string[]): void => {
+      writeDisposableSshConfig(configPath, knownHostsPath, ready, aliases)
     }
 
     return {
@@ -318,6 +352,7 @@ export async function startSshFixture(): Promise<SshFixtureHandle> {
       remoteRepoDir,
       sshUser: ready.user,
       rotateHostKey,
+      writeConfigForAliases,
       stop: cleanup,
     }
   }, cleanup)

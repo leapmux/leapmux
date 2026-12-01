@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -27,10 +28,12 @@ import (
 )
 
 const (
-	localSshHostsFileName   = "ssh-hosts.json"
-	localSshHostsVersion    = 1
-	localSshFileLockTimeout = 15 * time.Second
-	localSshWorkerPageSize  = 200
+	localSshHostsFileName       = "ssh-hosts.json"
+	localSshHostsVersion        = 1
+	localSshFileLockTimeout     = 15 * time.Second
+	localSshWorkerPageSize      = 200
+	localSshShutdownTimeout     = 15 * time.Second
+	ephemeralSshShutdownTimeout = 45 * time.Second
 )
 
 // PersistedLocalSshHost is one saved SSH host entry in <ConfigDir>/ssh-hosts.json.
@@ -55,8 +58,9 @@ type localSshHostsFile struct {
 	Hosts     []PersistedLocalSshHost `json:"hosts"`
 }
 
-// LocalSshHostStore manages <ConfigDir>/ssh-hosts.json (mode 0600) for CLI
-// Distributed-mode SSH hosts when the target Hub has ssh_hosts_enabled == false.
+// LocalSshHostStore manages <ConfigDir>/ssh-hosts.json (mode 0600) for local
+// CLI SSH hosts when no online SSH-capable gateway Worker is available or in
+// foreground `ssh bridge` and standalone ephemeral runs.
 type LocalSshHostStore struct {
 	mu   sync.Mutex
 	path string
@@ -325,25 +329,40 @@ func ResolveSshHostInSlice(hosts []*leapmuxv1.SshHost, ref string) (*leapmuxv1.S
 		return nil, nil
 	}
 	// 1. Exact ID match.
+	var byID []*leapmuxv1.SshHost
 	for _, h := range hosts {
 		if h.GetId() == trimmed {
-			return h, nil
+			byID = append(byID, h)
 		}
+	}
+	if len(byID) == 1 {
+		return byID[0], nil
+	}
+	if len(byID) > 1 {
+		return nil, byID
 	}
 	// 2. Canonical target match.
 	var wantCanon string
 	if c, err := sshworker.CanonicalTarget(&leapmuxv1.SshHostConfig{Target: trimmed}); err == nil {
 		wantCanon = c
 	}
+	var byTarget []*leapmuxv1.SshHost
 	for _, h := range hosts {
 		if strings.EqualFold(h.GetConfig().GetTarget(), trimmed) {
-			return h, nil
+			byTarget = append(byTarget, h)
+			continue
 		}
 		if wantCanon != "" {
 			if c, err := sshworker.CanonicalTarget(h.GetConfig()); err == nil && c == wantCanon {
-				return h, nil
+				byTarget = append(byTarget, h)
 			}
 		}
+	}
+	if len(byTarget) == 1 {
+		return byTarget[0], nil
+	}
+	if len(byTarget) > 1 {
+		return nil, byTarget
 	}
 	// 3. Case-insensitive display name match.
 	var byName []*leapmuxv1.SshHost
@@ -374,24 +393,6 @@ func ResolveSshHostInSlice(hosts []*leapmuxv1.SshHost, ref string) (*leapmuxv1.S
 		}
 	}
 	return nil, nil
-}
-
-// HubSshEnabled reports whether the connected Hub runs Hub-side SSH supervision
-// for the authenticated caller, reading the server-computed permission from
-// AuthService.GetCurrentUser in one RPC.
-func HubSshEnabled(ctx context.Context, c *HubClient) (bool, error) {
-	if c == nil {
-		return false, errors.New("hub client is nil")
-	}
-	userResp, err := c.AuthService().GetCurrentUser(ctx, &leapmuxv1.GetCurrentUserRequest{})
-	if err != nil {
-		return false, err
-	}
-	report := userResp.GetSessionReport()
-	if user := report.GetUser(); user != nil && user.GetId() != "" && c.UserID == "" {
-		c.UserID = user.GetId()
-	}
-	return report.GetCanManageSshHosts(), nil
 }
 
 // IsWorkerOnline reports whether workerID exists on the Hub and is currently online.
@@ -435,18 +436,22 @@ func listWorkersOnlineMap(ctx context.Context, c *HubClient) (map[string]bool, e
 }
 
 // LocalSshManager runs sshworker.Supervisor locally inside the CLI process when
-// connected to a Distributed Hub whose ssh_hosts_enabled flag is false (or when
-// the caller is a non-admin on a multi-user Hub).
+// no online SSH-capable gateway Worker is available, or for foreground
+// `leapmux ssh bridge` and standalone ephemeral runs.
 type LocalSshManager struct {
 	Client          *HubClient
 	Store           *LocalSshHostStore
 	Runner          *sshworker.Runner
 	BinaryProvider  *sshworker.BinaryProvider
 	LocalBinaryPath string
-	OnStatusChange  func(status *leapmuxv1.SshHostStatus)
+	// DialPipe, when non-nil, dials an in-process Hub bridge listener directly
+	// (such as an ephemeral Solo Hub's BridgeDial) instead of building a
+	// hubtransport.Endpoint from Client.HubURL.
+	DialPipe       func(ctx context.Context) (net.Conn, error)
+	OnStatusChange func(status *leapmuxv1.SshHostStatus)
 }
 
-// NewLocalSshManager constructs a CLI Distributed-mode SSH manager for client.
+// NewLocalSshManager constructs a local CLI SSH manager for client.
 func NewLocalSshManager(client *HubClient, store *LocalSshHostStore) (*LocalSshManager, error) {
 	if client == nil {
 		return nil, errors.New("hub client is required")
@@ -482,15 +487,20 @@ func (m *LocalSshManager) ownerUserID(ctx context.Context) string {
 func (m *LocalSshManager) newSupervisor(ctx context.Context, withHubEndpoint bool) (*sshworker.Supervisor, string, func(), error) {
 	var (
 		ownerID  string
+		dialPipe func(context.Context) (net.Conn, error)
 		endpoint *hubtransport.Endpoint
 		cb       sshworker.RegistrationCallbacks
 	)
 	if withHubEndpoint {
 		ownerID = m.ownerUserID(ctx)
-		var err error
-		endpoint, err = hubtransport.New(m.Client.HubURL)
-		if err != nil {
-			return nil, "", nil, fmt.Errorf("prepare Hub transport for SSH bridge: %w", err)
+		if m.DialPipe != nil {
+			dialPipe = m.DialPipe
+		} else {
+			var err error
+			endpoint, err = hubtransport.New(m.Client.HubURL)
+			if err != nil {
+				return nil, "", nil, fmt.Errorf("prepare Hub transport for SSH bridge: %w", err)
+			}
 		}
 		cb = m.newRegistrationCallbacks(ownerID)
 	}
@@ -504,6 +514,7 @@ func (m *LocalSshManager) newSupervisor(ctx context.Context, withHubEndpoint boo
 		LocalBinaryPath: m.LocalBinaryPath,
 		Version:         version.Value,
 		Commit:          version.CommitHash,
+		DialPipe:        dialPipe,
 		Endpoint:        endpoint,
 		Callbacks:       cb,
 		OnStatusChange: func(_, _, _ string, status *leapmuxv1.SshHostStatus, _ int64) {
@@ -631,13 +642,17 @@ func (m *LocalSshManager) StartBridge(ctx context.Context, opts LocalConnectOpti
 	if opts.ForceDirect && runCfg.GetTransportMode() == leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO {
 		runCfg.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT
 	}
+	directHubURL := m.Client.HubURL
+	if m.DialPipe != nil {
+		directHubURL = ""
+	}
 	spec := sshworker.HostSpec{
 		ID:                 host.GetId(),
 		OwnerUserID:        ownerID,
 		Config:             runCfg,
 		WorkerID:           host.GetWorkerId(),
 		OverrideBinaryPath: cmp.Or(strings.TrimSpace(opts.OverrideBinaryPath), strings.TrimSpace(os.Getenv(sshworker.EnvSSHWorkerBinary))),
-		DirectHubURL:       m.Client.HubURL,
+		DirectHubURL:       directHubURL,
 		EphemeralRunID:     opts.EphemeralRunID,
 	}
 	res, err := sup.Connect(ctx, spec, sshworker.ConnectOptions{
@@ -659,8 +674,12 @@ func (m *LocalSshManager) StartBridge(ctx context.Context, opts LocalConnectOpti
 	if res.Status != nil {
 		host.Status = res.Status
 	}
+	shutdownTimeout := localSshShutdownTimeout
+	if opts.EphemeralRunID != "" {
+		shutdownTimeout = ephemeralSshShutdownTimeout
+	}
 	cleanup := func() error {
-		shutCtx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		shutCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
 		shutErr := sup.Shutdown(shutCtx)
 		closeEndpoint()

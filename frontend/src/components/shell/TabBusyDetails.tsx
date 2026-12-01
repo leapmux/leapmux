@@ -4,7 +4,7 @@ import { For, Match, Show, Switch } from 'solid-js'
 import { pluralize } from '~/lib/plural'
 import { busyDetails } from './TabBusyDetails.css'
 
-export type TabBusyAction = 'close-tab' | 'quit' | 'switch-mode'
+export type TabBusyAction = 'close-tab' | 'quit' | 'switch-mode' | 'stop-worker' | 'logout'
 
 function actionPhraseFor(action: TabBusyAction): string {
   switch (action) {
@@ -12,6 +12,10 @@ function actionPhraseFor(action: TabBusyAction): string {
       return 'Quitting'
     case 'switch-mode':
       return 'Switching mode'
+    case 'stop-worker':
+      return 'Stopping the local Worker'
+    case 'logout':
+      return 'Signing out'
     case 'close-tab':
       return 'Closing the tab'
   }

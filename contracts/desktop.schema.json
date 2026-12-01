@@ -47,14 +47,14 @@
     "tauriEvents": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["sidecarLog", "browserAuthResult", "menuShowAbout", "menuShowPreferences", "tunnelsChanged", "sshHostsChanged", "appConfirmQuit"],
+      "required": ["sidecarLog", "browserAuthResult", "menuShowAbout", "menuShowPreferences", "tunnelsChanged", "localWorkerStatusChanged", "appConfirmQuit"],
       "properties": {
         "sidecarLog": { "$ref": "#/$defs/tauriEvent" },
         "browserAuthResult": { "$ref": "#/$defs/tauriEvent" },
         "menuShowAbout": { "$ref": "#/$defs/tauriEvent" },
         "menuShowPreferences": { "$ref": "#/$defs/tauriEvent" },
         "tunnelsChanged": { "$ref": "#/$defs/tauriEvent" },
-        "sshHostsChanged": { "$ref": "#/$defs/tauriEvent" },
+        "localWorkerStatusChanged": { "$ref": "#/$defs/tauriEvent" },
         "appConfirmQuit": { "$ref": "#/$defs/tauriEvent" }
       }
     },

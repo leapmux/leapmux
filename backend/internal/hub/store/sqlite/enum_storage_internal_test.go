@@ -72,36 +72,6 @@ func TestEnumColumnsRefuseValuesOutsideTheirOrdinals(t *testing.T) {
 				return err
 			},
 		},
-		{
-			column: "ssh_hosts.binary_source",
-			valid:  int32(leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO),
-			last:   int32(leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING),
-			insert: func(value any) error {
-				hostID := id.Generate()
-				hash := make([]byte, 32)
-				copy(hash, hostID)
-				_, err := db.ExecContext(ctx,
-					`INSERT INTO ssh_hosts (id, owner_user_id, target_hash, config_payload, binary_source, transport_mode, auto_connect)
-					 VALUES (?, ?, ?, ?, ?, ?, 1)`,
-					hostID, user.ID, hash, []byte("enc"), value, int32(leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO))
-				return err
-			},
-		},
-		{
-			column: "ssh_hosts.transport_mode",
-			valid:  int32(leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO),
-			last:   int32(leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT),
-			insert: func(value any) error {
-				hostID := id.Generate()
-				hash := make([]byte, 32)
-				copy(hash, hostID)
-				_, err := db.ExecContext(ctx,
-					`INSERT INTO ssh_hosts (id, owner_user_id, target_hash, config_payload, binary_source, transport_mode, auto_connect)
-					 VALUES (?, ?, ?, ?, ?, ?, 1)`,
-					hostID, user.ID, hash, []byte("enc"), int32(leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO), value)
-				return err
-			},
-		},
 	} {
 		t.Run(c.column, func(t *testing.T) {
 			require.NoError(t, c.insert(c.valid), "a declared ordinal must be storable")

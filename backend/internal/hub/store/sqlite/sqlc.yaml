@@ -81,15 +81,7 @@ sql:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "RedemptionKind"
               pointer: true
-          - column: "ssh_hosts.binary_source"
-            go_type:
-              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-              type: "SshBinarySource"
-          - column: "ssh_hosts.transport_mode"
-            go_type:
-              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-              type: "SshTransportMode"
-          # Encrypted-at-rest columns (40 columns across 18 tables).
+          # Encrypted-at-rest columns (39 columns across 17 tables).
           # Retyping them to opaque keystore.Ciphertext / NullCiphertext makes
           # forgetting to seal on write or open on read a compile error.
           # Kept in sync with sqlutil.PersistentEncryptedTables and
@@ -282,10 +274,6 @@ sql:
               import: "github.com/leapmux/leapmux/internal/hub/keystore"
               type: "Ciphertext"
           - column: "oauth_authorization_codes.installation_name"
-            go_type:
-              import: "github.com/leapmux/leapmux/internal/hub/keystore"
-              type: "Ciphertext"
-          - column: "ssh_hosts.config_payload"
             go_type:
               import: "github.com/leapmux/leapmux/internal/hub/keystore"
               type: "Ciphertext"

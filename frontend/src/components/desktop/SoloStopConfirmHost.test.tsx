@@ -4,7 +4,12 @@ import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-lib
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Dialog } from '~/components/common/Dialog'
 import { TAURI_EVENT_APP_CONFIRM_QUIT } from '~/generated/contracts/desktop'
-import { confirmSoloSwitchMode, setSoloSwitchModePrompter } from '~/lib/soloStopConfirm'
+import {
+  confirmSoloSwitchMode,
+  requestLogoutConfirm,
+  requestStopLocalWorkerConfirm,
+  setSoloStopPrompter,
+} from '~/lib/soloStopConfirm'
 import { motion } from '~/styles/tokens'
 import { deferred, flush, settle } from '~/test-support/async'
 import { SoloStopConfirmHost } from './SoloStopConfirmHost'
@@ -12,12 +17,16 @@ import { SoloStopConfirmHost } from './SoloStopConfirmHost'
 const {
   ackQuitConfirmation,
   beginSwitchMode,
+  inspectLocalBusyWork,
+  localWorkerCap,
   onEvent,
   resolveQuitConfirmation,
   resolveSwitchModeConfirmation,
 } = vi.hoisted(() => ({
   ackQuitConfirmation: vi.fn<(promptId: number) => Promise<boolean>>(),
   beginSwitchMode: vi.fn<() => Promise<SwitchModeStartResult>>(),
+  inspectLocalBusyWork: vi.fn<() => Promise<SoloBusyWork>>(),
+  localWorkerCap: { value: false },
   onEvent: vi.fn<(event: string, callback: (payload: unknown) => void) => Promise<() => void>>(),
   resolveQuitConfirmation: vi.fn<(promptId: number, confirm: boolean) => Promise<void>>(),
   resolveSwitchModeConfirmation: vi.fn<(promptId: number, confirm: boolean) => Promise<number | null>>(),
@@ -27,10 +36,15 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/api/platformBridge')>()
   return {
     ...actual,
+    getCapabilities: () => ({
+      ...actual.getCapabilities(),
+      localWorker: localWorkerCap.value,
+    }),
     platformBridge: {
       ...actual.platformBridge,
       ackQuitConfirmation,
       beginSwitchMode,
+      inspectLocalBusyWork,
       onEvent,
       resolveQuitConfirmation,
       resolveSwitchModeConfirmation,
@@ -84,6 +98,9 @@ beforeEach(() => {
   resolveQuitConfirmation.mockResolvedValue(undefined)
   resolveSwitchModeConfirmation.mockReset()
   resolveSwitchModeConfirmation.mockImplementation(async (_promptId, confirm) => confirm ? 200 : null)
+  localWorkerCap.value = false
+  inspectLocalBusyWork.mockReset()
+  inspectLocalBusyWork.mockResolvedValue(BUSY_WORK)
   onEvent.mockReset()
   onEvent.mockImplementation(async (event, callback) => {
     if (event === TAURI_EVENT_APP_CONFIRM_QUIT)
@@ -95,7 +112,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers()
   cleanup()
-  setSoloSwitchModePrompter(null)
+  setSoloStopPrompter(null)
 })
 
 describe('SoloStopConfirmHost', () => {
@@ -219,6 +236,42 @@ describe('SoloStopConfirmHost', () => {
 
     await expect(confirmSoloSwitchMode()).resolves.toBeNull()
     expect(screen.getByRole('heading', { name: 'Quit LeapMux' })).toBeInTheDocument()
+  })
+
+  it('supports stop-worker and logout prompts and resolves them false when superseded by a quit event', async () => {
+    localWorkerCap.value = true
+    render(() => <SoloStopConfirmHost />)
+    await settle()
+
+    // (1) stop-worker prompt superseded by quit event resolves false.
+    const stopPromise = requestStopLocalWorkerConfirm()
+    const stopDialog = await screen.findByTestId('solo-stop-confirm-dialog')
+    expect(within(stopDialog).getByRole('heading', { name: 'Stop local Worker' })).toBeInTheDocument()
+
+    emitQuitEvent({ promptId: 81, busyWork: BUSY_WORK })
+    await expect(stopPromise).resolves.toBe(false)
+    expect(screen.getByRole('heading', { name: 'Quit LeapMux' })).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('solo-stop-confirm-cancel'))
+    expect(resolveQuitConfirmation).toHaveBeenCalledWith(81, false)
+
+    // (2) logout prompt superseded by quit event resolves false.
+    const logoutPromise = requestLogoutConfirm()
+    const logoutDialog = await screen.findByTestId('solo-stop-confirm-dialog')
+    expect(within(logoutDialog).getByRole('heading', { name: 'Sign out' })).toBeInTheDocument()
+
+    emitQuitEvent({ promptId: 82, busyWork: BUSY_WORK })
+    await expect(logoutPromise).resolves.toBe(false)
+    expect(screen.getByRole('heading', { name: 'Quit LeapMux' })).toBeInTheDocument()
+    fireEvent.click(screen.getByTestId('solo-stop-confirm-cancel'))
+    expect(resolveQuitConfirmation).toHaveBeenCalledWith(82, false)
+
+    // (3) stop-worker prompt confirmed with two clicks resolves true.
+    const confirmedStop = requestStopLocalWorkerConfirm()
+    await screen.findByTestId('solo-stop-confirm-dialog')
+    const btn = screen.getByTestId('solo-stop-confirm-confirm')
+    fireEvent.click(btn)
+    fireEvent.click(btn)
+    await expect(confirmedStop).resolves.toBe(true)
   })
 
   it('supersedes an open or closing switch-mode prompt with a fresh unarmed quit dialog', async () => {

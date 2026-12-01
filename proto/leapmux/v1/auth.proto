@@ -179,10 +179,6 @@ message SessionReport {
   // ElevateSessionResponse.elevation_expires_at gives: a boolean decided at
   // bootstrap is wrong for the rest of the page's life.
   google.protobuf.Timestamp elevation_expires_at = 3;
-  // True when this caller may manage SSH hosts through the Hub: SSH hosts
-  // are enabled on the Hub and the caller is a Hub administrator or the
-  // Hub runs in solo mode.
-  bool can_manage_ssh_hosts = 4;
 }
 
 message LoginResponse {

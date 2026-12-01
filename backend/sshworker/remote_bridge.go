@@ -39,6 +39,11 @@ import (
 // `leapmux _ssh-bridge` before entering binary mux framing on stdout.
 const MuxSentinel = "__LEAPMUX_SSH_MUX_V1__ "
 
+// ErrRegistrationRequired reports that remote state.json is absent (and no
+// recoverable pending-registration.json exists) while no registration_key was
+// supplied in the bootstrap envelope.
+var ErrRegistrationRequired = errors.New("registration_key is required when state.json is absent")
+
 // bridgeTempSuffixBytes is the fixed length of `.<8hex>` appended to the final
 // bridge Unix socket path during atomic bind-and-rename replacement.
 const bridgeTempSuffixBytes = 9
@@ -341,9 +346,13 @@ func runDirectMode(
 
 	state, reusedState, unusedKey, err := ensureRemoteRegistration(ctx, env, dataDir, paths, env.DirectHubURL, opts, registerFn)
 	if err != nil {
+		errCode := "registration_failed"
+		if errors.Is(err, ErrRegistrationRequired) {
+			errCode = "registration_required"
+		}
 		_ = writeSingleShotJSON(stdout, BridgeSingleShotReply{
 			OK:        false,
-			ErrorCode: "registration_failed",
+			ErrorCode: errCode,
 			Message:   err.Error(),
 		})
 		return err
@@ -464,9 +473,13 @@ func runBridgeMode(
 	targetHubURL := "unix:" + socketPath
 	state, reusedState, unusedKey, err := ensureRemoteRegistration(muxCtx, env, dataDir, paths, targetHubURL, opts, registerFn)
 	if err != nil {
+		errCode := "registration_failed"
+		if errors.Is(err, ErrRegistrationRequired) {
+			errCode = "registration_required"
+		}
 		sendEvent(BridgeControlEvent{
 			Event:     "error",
-			ErrorCode: "registration_failed",
+			ErrorCode: errCode,
 			Message:   err.Error(),
 		})
 		cleanupSocket()
@@ -664,9 +677,13 @@ func ensureRemoteRegistration(
 ) (state *workerconfig.State, reusedState bool, unusedRegKey bool, err error) {
 	wcfg := &workerconfig.Config{DataDir: dataDir}
 
-	// Explicit stale-registration reset: stop any running Worker, clear state
-	// and pending records under locks, then proceed with fresh registration.
+	// Explicit stale-registration reset: validate registration_key BEFORE
+	// stopping any running Worker or clearing state.json so a malformed request
+	// cannot disrupt a healthy remote Worker.
 	if env.ResetStaleRegistration {
+		if strings.TrimSpace(env.RegistrationKey) == "" {
+			return nil, false, false, errors.New("reset_stale_registration requires a non-empty registration_key")
+		}
 		stopCtx, stopCancel := context.WithTimeout(ctx, opts.StopTimeout)
 		_, stopErr := lifecycle.Stop(stopCtx, lifecycle.RoleWorker, dataDir)
 		stopCancel()
@@ -769,7 +786,7 @@ func ensureRemoteRegistration(
 
 	// Fresh registration using envelope.RegistrationKey.
 	if strings.TrimSpace(env.RegistrationKey) == "" {
-		return nil, false, false, errors.New("registration_key is required when state.json is absent")
+		return nil, false, false, ErrRegistrationRequired
 	}
 	attemptID, err := lifecycle.NewAttemptID()
 	if err != nil {
@@ -982,15 +999,7 @@ func wakeOrSpawnDetachedWorker(
 				return fmt.Errorf("resolve current executable: %w", exeErr)
 			}
 		}
-		args := []string{
-			"daemon", "worker", "run",
-			"--data-dir", dataDir,
-			"--encryption-mode", env.EncryptionMode,
-			"--config", workerConfigPath,
-		}
-		if strings.TrimSpace(env.WorkerName) != "" {
-			args = append(args, "--name", strings.TrimSpace(env.WorkerName))
-		}
+		args := defaultRemoteWorkerArgs(dataDir, env.EncryptionMode, workerConfigPath, env.WorkerName)
 		cmd = exec.Command(exe, args...)
 	}
 
@@ -1015,6 +1024,20 @@ func wakeOrSpawnDetachedWorker(
 	// EOF cannot abort startup confirmation before control.token, runtime.yaml,
 	// and /v1/status are all published for the new attempt.
 	return waitForSpawnedWorkerReady(cmd, dataDir, opts.StartupObserveTimeout)
+}
+
+func defaultRemoteWorkerArgs(dataDir, encryptionMode, workerConfigPath, workerName string) []string {
+	args := []string{
+		"daemon", "worker", "run",
+		"--data-dir", dataDir,
+		"--encryption-mode", encryptionMode,
+		"--config", workerConfigPath,
+		"--ssh-enabled=false",
+	}
+	if trimmed := strings.TrimSpace(workerName); trimmed != "" {
+		args = append(args, "--name", trimmed)
+	}
+	return args
 }
 
 func waitForSpawnedWorkerReady(cmd *exec.Cmd, dataDir string, timeout time.Duration) error {

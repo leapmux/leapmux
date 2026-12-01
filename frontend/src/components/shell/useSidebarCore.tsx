@@ -2,6 +2,7 @@ import type { SectionDefContext } from './buildSectionDef'
 import type { SidebarSectionDef } from './CollapsibleSidebar'
 import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { SectionActions } from './sectionUtils'
+import type { ManagedSshHost } from '~/api/sshHosts'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
@@ -10,7 +11,6 @@ import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
-import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
@@ -117,12 +117,17 @@ export interface SidebarCommonProps {
 
   // Workers
   workers: Worker[]
-  sshHosts: SshHost[]
+  sshHosts: ManagedSshHost[]
   /**
    * Whether the desktop shell runs its own bundled sidecar. Half of the
    * "is this worker local" test. See `~/lib/workerLocality`.
    */
   localSolo: boolean
+  /**
+   * Reactive ID of Desktop Distributed mode's running local Worker, or empty.
+   * See `~/lib/workerLocality`.
+   */
+  localWorkerId: string
   workerInfoFn: (id: string) => WorkerInfo | null
   /** See `WorkspaceTabTreeProps.isWorkerStreamOnline`. */
   isWorkerStreamOnline: (workerId: string) => boolean
@@ -296,6 +301,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get workers() { return props.workers },
     get sshHosts() { return props.sshHosts },
     get localSolo() { return props.localSolo },
+    get localWorkerId() { return props.localWorkerId },
     workerInfoFn: props.workerInfoFn,
     isWorkerStreamOnline: props.isWorkerStreamOnline,
     channelStatusFn: props.channelStatusFn,

@@ -21,11 +21,14 @@ vi.mock('~/api/platformBridge', async () => {
 })
 
 const mockAdopt = vi.fn()
+const mockRetryDesktopReset = vi.fn<() => Promise<void>>()
+const mockRequestDesktopSwitchMode = vi.hoisted(() => vi.fn<() => Promise<boolean>>())
 // Real signals for the state the adoption moves, so the probes re-render when
 // the seam adopts or starts recovery (a plain vi.fn would freeze the first
 // answer inside the JSX).
 const [currentUser, setCurrentUser] = createSignal<{ id: string } | null>(null)
 const [signInRecovery, setSignInRecovery] = createSignal<boolean>(false)
+const [desktopResetError, setDesktopResetError] = createSignal<string | null>(null)
 // Held only by the adoption attempt, so the "the wait holds no auth loading"
 // assertions read a state the seam can actually raise. A plain value: only the
 // tests read it, never a render.
@@ -36,6 +39,10 @@ vi.mock('~/lib/clipboard', () => ({
   copyTextToClipboard: (text: string) => copyTextToClipboard(text),
 }))
 
+vi.mock('~/lib/soloStopConfirm', () => ({
+  requestDesktopSwitchMode: () => mockRequestDesktopSwitchMode(),
+}))
+
 vi.mock('~/context/AuthContext', () => ({
   useAuth: () => ({
     user: () => currentUser(),
@@ -43,6 +50,8 @@ vi.mock('~/context/AuthContext', () => ({
     signInRecovery: () => (signInRecovery()
       ? {}
       : null),
+    desktopResetError: () => desktopResetError(),
+    retryDesktopReset: () => mockRetryDesktopReset(),
     adoptBrowserSignIn: (opts?: SignInOptions) => {
       authLoadingHeld = true
       return Promise.resolve(mockAdopt(opts)).finally(() => {
@@ -119,6 +128,11 @@ describe('BrowserSignIn', () => {
     setCurrentUser(null)
     authLoadingHeld = false
     setSignInRecovery(false)
+    setDesktopResetError(null)
+    mockRetryDesktopReset.mockReset()
+    mockRetryDesktopReset.mockResolvedValue(undefined)
+    mockRequestDesktopSwitchMode.mockReset()
+    mockRequestDesktopSwitchMode.mockResolvedValue(true)
     mockAdopt.mockReset()
     mockAdopt.mockImplementation(async () => {
       setCurrentUser({ id: 'u1' })
@@ -336,5 +350,24 @@ describe('BrowserSignIn', () => {
 
     await vi.waitFor(() => expect(copyTextToClipboard).toHaveBeenCalledExactlyOnceWith('https://hub.example/authorize'))
     expect(directWrite).not.toHaveBeenCalled()
+  })
+
+  it('renders DesktopResetRecovery when a sign-out reset error is active and retries cleanup', async () => {
+    setDesktopResetError('Desktop session cleanup did not finish.')
+    renderSignIn()
+
+    const banner = await screen.findByTestId('desktop-reset-recovery')
+    expect(banner).toHaveTextContent('Desktop session cleanup did not finish.')
+
+    fireEvent.click(screen.getByRole('button', { name: 'Retry desktop cleanup' }))
+    await vi.waitFor(() => expect(mockRetryDesktopReset).toHaveBeenCalledOnce())
+  })
+
+  it('routes Switch mode through requestDesktopSwitchMode instead of direct switchMode', async () => {
+    renderSignIn()
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Switch mode...' }))
+
+    await vi.waitFor(() => expect(mockRequestDesktopSwitchMode).toHaveBeenCalledOnce())
   })
 })

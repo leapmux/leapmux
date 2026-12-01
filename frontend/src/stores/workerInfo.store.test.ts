@@ -89,6 +89,27 @@ describe('workerInfoStore', () => {
     })
   })
 
+  it('hydrates sshHostsEnabled and sshAvailable from GetWorkerSystemInfoResponse', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id, {
+        sshHostsEnabled: true,
+        sshAvailable: true,
+      }))
+
+      const store = createWorkerInfoStore()
+      const info = await store.fetchWorkerInfo(id)
+
+      expect(info?.sshHostsEnabled).toBe(true)
+      expect(info?.sshAvailable).toBe(true)
+      expect(store.workerInfo(id)?.sshHostsEnabled).toBe(true)
+      expect(store.workerInfo(id)?.sshAvailable).toBe(true)
+      expect((await getWorkerInfo(id))?.sshHostsEnabled).toBe(true)
+      expect((await getWorkerInfo(id))?.sshAvailable).toBe(true)
+      dispose()
+    })
+  })
+
   it('stores an empty build when the reply has no build message', async () => {
     await createRoot(async (dispose) => {
       const id = uniqueWorkerId()

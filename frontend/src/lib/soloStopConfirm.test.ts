@@ -1,12 +1,28 @@
+import type { LocalStopPromptIntent } from './soloStopConfirm'
 import type { SoloBusyWork, SwitchModeStartResult } from '~/api/platformBridge'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { platformBridge } from '~/api/platformBridge'
 import {
   confirmSoloSwitchMode,
   isSoloBusyWorkEmpty,
   requestDesktopSwitchMode,
-  setSoloSwitchModePrompter,
+  requestLogoutConfirm,
+  requestStopLocalWorkerConfirm,
+  setSoloStopPrompter,
 } from './soloStopConfirm'
+
+const mockLocalWorkerCap = vi.hoisted(() => ({ value: false }))
+
+vi.mock('~/api/platformBridge', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('~/api/platformBridge')>()
+  return {
+    ...actual,
+    getCapabilities: () => ({
+      ...actual.getCapabilities(),
+      localWorker: mockLocalWorkerCap.value,
+    }),
+  }
+})
 
 const emptyWork: SoloBusyWork = { agents: [], terminals: [] }
 const busyWork: SoloBusyWork = {
@@ -21,8 +37,12 @@ const busyWork: SoloBusyWork = {
   terminals: [],
 }
 
+beforeEach(() => {
+  mockLocalWorkerCap.value = false
+})
+
 afterEach(() => {
-  setSoloSwitchModePrompter(null)
+  setSoloStopPrompter(null)
   vi.restoreAllMocks()
 })
 
@@ -50,7 +70,7 @@ describe('confirmSoloSwitchMode', () => {
   it('returns the switchId without calling the prompter when Rust authorizes immediately', async () => {
     vi.spyOn(platformBridge, 'beginSwitchMode').mockResolvedValue({ kind: 'proceed', switchId: 4 })
     const prompter = vi.fn(async () => false)
-    setSoloSwitchModePrompter(prompter)
+    setSoloStopPrompter(prompter)
 
     await expect(confirmSoloSwitchMode()).resolves.toBe(4)
     expect(prompter).not.toHaveBeenCalled()
@@ -59,7 +79,7 @@ describe('confirmSoloSwitchMode', () => {
   it('returns null without calling the prompter when Rust blocks switch mode', async () => {
     vi.spyOn(platformBridge, 'beginSwitchMode').mockResolvedValue({ kind: 'blocked' })
     const prompter = vi.fn(async () => true)
-    setSoloSwitchModePrompter(prompter)
+    setSoloStopPrompter(prompter)
 
     await expect(confirmSoloSwitchMode()).resolves.toBeNull()
     expect(prompter).not.toHaveBeenCalled()
@@ -72,15 +92,15 @@ describe('confirmSoloSwitchMode', () => {
     const resolveSpy = vi.spyOn(platformBridge, 'resolveSwitchModeConfirmation')
       .mockResolvedValueOnce(null)
       .mockResolvedValueOnce(21)
-    const prompter = vi.fn<(_busy: SoloBusyWork) => Promise<boolean>>()
+    const prompter = vi.fn<(_intent: LocalStopPromptIntent, _busy: SoloBusyWork) => Promise<boolean>>()
       .mockResolvedValueOnce(false)
       .mockResolvedValueOnce(true)
-    setSoloSwitchModePrompter(prompter)
+    setSoloStopPrompter(prompter)
 
     await expect(confirmSoloSwitchMode()).resolves.toBeNull()
     await expect(confirmSoloSwitchMode()).resolves.toBe(21)
     expect(prompter).toHaveBeenCalledTimes(2)
-    expect(prompter).toHaveBeenCalledWith(busyWork)
+    expect(prompter).toHaveBeenCalledWith('switch-mode', busyWork)
     expect(resolveSpy).toHaveBeenNthCalledWith(1, 10, false)
     expect(resolveSpy).toHaveBeenNthCalledWith(2, 11, true)
   })
@@ -94,20 +114,20 @@ describe('confirmSoloSwitchMode', () => {
     await expect(confirmSoloSwitchMode()).resolves.toBe(9)
 
     // Rejecting prompter fails open and clears inFlight.
-    setSoloSwitchModePrompter(async () => {
+    setSoloStopPrompter(async () => {
       throw new Error('prompt failed asynchronously')
     })
     await expect(confirmSoloSwitchMode()).resolves.toBe(9)
 
     // Synchronously throwing prompter fails open and clears inFlight.
-    setSoloSwitchModePrompter(() => {
+    setSoloStopPrompter(() => {
       throw new Error('prompt failed synchronously')
     })
     await expect(confirmSoloSwitchMode()).resolves.toBe(9)
 
     // Healthy prompter works on the next call.
     const healthy = vi.fn(async () => false)
-    setSoloSwitchModePrompter(healthy)
+    setSoloStopPrompter(healthy)
     await expect(confirmSoloSwitchMode()).resolves.toBeNull()
     expect(healthy).toHaveBeenCalledOnce()
     expect(resolveSpy).toHaveBeenLastCalledWith(3, false)
@@ -124,12 +144,12 @@ describe('confirmSoloSwitchMode', () => {
       .mockImplementation(async (_id, confirm) => confirm ? 7 : null)
 
     let resolvePrompt!: (confirmed: boolean) => void
-    const prompter = vi.fn<(_busy: SoloBusyWork) => Promise<boolean>>()
+    const prompter = vi.fn<(_intent: LocalStopPromptIntent, _busy: SoloBusyWork) => Promise<boolean>>()
       .mockImplementationOnce(() => new Promise<boolean>((resolve) => {
         resolvePrompt = resolve
       }))
       .mockResolvedValueOnce(true)
-    setSoloSwitchModePrompter(prompter)
+    setSoloStopPrompter(prompter)
 
     const first = confirmSoloSwitchMode()
     const second = confirmSoloSwitchMode()
@@ -149,12 +169,53 @@ describe('confirmSoloSwitchMode', () => {
   })
 })
 
+describe('requestStopLocalWorkerConfirm and requestLogoutConfirm', () => {
+  it('returns true without inspecting when capabilities.localWorker is false', async () => {
+    const inspectSpy = vi.spyOn(platformBridge, 'inspectLocalBusyWork')
+    const prompter = vi.fn(async () => false)
+    setSoloStopPrompter(prompter)
+
+    await expect(requestStopLocalWorkerConfirm()).resolves.toBe(true)
+    await expect(requestLogoutConfirm()).resolves.toBe(true)
+    expect(inspectSpy).not.toHaveBeenCalled()
+    expect(prompter).not.toHaveBeenCalled()
+  })
+
+  it('skips prompting when inspectLocalBusyWork reports empty work and prompts with exact intent when busy', async () => {
+    mockLocalWorkerCap.value = true
+    const inspectSpy = vi.spyOn(platformBridge, 'inspectLocalBusyWork')
+      .mockResolvedValueOnce(emptyWork)
+      .mockResolvedValueOnce(busyWork)
+      .mockResolvedValueOnce(busyWork)
+    const prompter = vi.fn<(_intent: LocalStopPromptIntent, _busy: SoloBusyWork) => Promise<boolean>>()
+      .mockResolvedValueOnce(false)
+      .mockResolvedValueOnce(true)
+    setSoloStopPrompter(prompter)
+
+    await expect(requestStopLocalWorkerConfirm()).resolves.toBe(true)
+    expect(prompter).not.toHaveBeenCalled()
+
+    await expect(requestStopLocalWorkerConfirm()).resolves.toBe(false)
+    expect(prompter).toHaveBeenLastCalledWith('stop-worker', busyWork)
+
+    await expect(requestLogoutConfirm()).resolves.toBe(true)
+    expect(prompter).toHaveBeenLastCalledWith('logout', busyWork)
+    expect(inspectSpy).toHaveBeenCalledTimes(3)
+  })
+
+  it('fails open when inspectLocalBusyWork rejects', async () => {
+    mockLocalWorkerCap.value = true
+    vi.spyOn(platformBridge, 'inspectLocalBusyWork').mockRejectedValueOnce(new Error('ipc timeout'))
+    await expect(requestLogoutConfirm()).resolves.toBe(true)
+  })
+})
+
 describe('requestDesktopSwitchMode', () => {
   it('coalesces concurrent switch-mode transitions into one fade and switchMode(switchId) call', async () => {
     let resolvePrompt!: (confirmed: boolean) => void
     vi.spyOn(platformBridge, 'beginSwitchMode').mockResolvedValue({ kind: 'confirm', promptId: 5, busyWork })
     vi.spyOn(platformBridge, 'resolveSwitchModeConfirmation').mockResolvedValue(42)
-    setSoloSwitchModePrompter(() => new Promise<boolean>((resolve) => {
+    setSoloStopPrompter(() => new Promise<boolean>((resolve) => {
       resolvePrompt = resolve
     }))
     const switchSpy = vi.spyOn(platformBridge, 'switchMode').mockResolvedValue(undefined)
@@ -208,7 +269,7 @@ describe('requestDesktopSwitchMode', () => {
       .mockResolvedValueOnce({ kind: 'confirm', promptId: 9, busyWork })
     const resolveSpy = vi.spyOn(platformBridge, 'resolveSwitchModeConfirmation')
       .mockResolvedValueOnce(null)
-    setSoloSwitchModePrompter(async () => true)
+    setSoloStopPrompter(async () => true)
 
     await requestDesktopSwitchMode()
     await requestDesktopSwitchMode()

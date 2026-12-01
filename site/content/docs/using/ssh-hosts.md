@@ -11,18 +11,18 @@ When you connect an SSH host, LeapMux opens an OpenSSH session, installs a match
 
 ## Where OpenSSH runs
 
-LeapMux runs the `ssh` client where your SSH keys live, depending on your deployment mode:
+The LeapMux Hub never runs `ssh` and never stores SSH host records. Every SSH host record and OpenSSH process lives on an online SSH-capable **gateway Worker** (reached over end-to-end encrypted `Noise_NK` channels) or in your local `leapmux` CLI:
 
 | Setup | Where `ssh` runs | Saved SSH host records |
 | --- | --- | --- |
-| **Local `solo` or `dev` Hub** (Web UI, Desktop Solo, CLI) | Hub process on your workstation (`--ssh-enabled=true` by default) | Encrypted in the Hub database |
-| **LeapMux Desktop → Remote Hub** (`--ssh-enabled=false`) | Local Desktop sidecar on your workstation | Stored locally on your workstation (`0600`) |
-| **CLI → Remote Hub** (`--ssh-enabled=false`) | Local `leapmux` CLI on your workstation | Stored in `<ConfigDir>/ssh-hosts.json` (`0600`) |
-| **Remote `hub` with `--ssh-enabled=true`** | Hub server (administrators only) | Encrypted in the Hub database |
-| **CLI without a running Hub** (`--ssh <target>`) | Temporary local in-process Hub started for that command | Ephemeral; cleaned up on command exit |
+| **Local `solo` or `dev`** (Web UI, Desktop Solo, CLI) | Bundled local Worker (`--ssh-enabled=true` by default) | Stored in the bundled Worker's SQLite `worker.db` |
+| **LeapMux Desktop → Remote Hub** | Opt-in local Worker on your workstation (**Preferences → Desktop → Run local Worker on this device**) | Stored in your per-account local Worker's SQLite `worker.db` |
+| **Web UI or CLI → Remote Hub with a standalone Worker** | Any online Worker with `--ssh-enabled=true` (select with **Connect via Worker** or `--via-worker`) | Stored in that gateway Worker's SQLite `worker.db` |
+| **CLI → Remote Hub (no online gateway Worker)** | Local `leapmux` CLI on your workstation | Stored in `<ConfigDir>/ssh-hosts.json` (`0600`) |
+| **CLI without a running Hub** (`--ssh <target>`) | Local `leapmux` CLI bridging to a temporary in-process Hub | Isolated temp file; cleaned up on command exit |
 
 {{< callout type="info" >}}
-A web browser cannot launch local `ssh` processes. When you connect to a remote multi-user Hub whose `--ssh-enabled` flag is `false`, use **LeapMux Desktop** or the `leapmux` CLI on your workstation to manage SSH hosts.
+A web browser cannot launch local `ssh` processes. When you connect to a remote Hub without an online gateway Worker, enable **Run local Worker on this device** in **LeapMux Desktop** (**Preferences → Desktop**), start a standalone Worker (`leapmux daemon worker start`), or bridge from the `leapmux` CLI (`leapmux ssh bridge <host>`).
 {{< /callout >}}
 
 ## Connect an SSH host in the UI
@@ -33,9 +33,11 @@ A web browser cannot launch local `ssh` processes. When you connect to a remote 
 
 Open the **Workers** section in the left sidebar and click the terminal-link icon (**Connect SSH host**). You can also open **Register worker** and click **Connect over SSH instead...**, or select **+ Connect SSH host...** at the bottom of any **Worker** selector in **New Workspace**, **New Agent**, or **New Terminal**.
 
-### Pick a host or enter a target
+If no SSH-capable Worker is online, the dialog shows setup guidance instead of the form.
 
-LeapMux reads your OpenSSH config (`~/.ssh/config`, following `Include` directives) and lists concrete host aliases in the **From ~/.ssh/config** picker. Pick an alias, or type a target directly (`gpu-box`, `alice@10.0.0.42`, `alice@10.0.0.42:2222`, or `ssh://alice@10.0.0.42:2222`).
+### Pick a gateway Worker and host
+
+When two or more online SSH-capable Workers exist, select which gateway runs OpenSSH in **Connect via Worker**. LeapMux reads OpenSSH config (`~/.ssh/config`, following `Include` directives) on the selected gateway Worker and lists concrete host aliases in **From ~/.ssh/config**. Pick an alias, or type a target directly (`gpu-box`, `alice@10.0.0.42`, `alice@10.0.0.42:2222`, or `ssh://alice@10.0.0.42:2222`).
 
 Expand **Advanced options** to set a custom display name, username, port, identity file, `ProxyJump` hop, remote data directory, binary provisioning source, transport mode (`auto`, `SSH bridge`, or `direct`), auto-connect on startup, or SSH agent forwarding (`ForwardAgent`).
 
@@ -43,18 +45,18 @@ Expand **Advanced options** to set a custom display name, username, port, identi
 
 Click **Test connection** to verify SSH reachability, remote OS and architecture, and host-key trust before connecting, or click **Connect** directly.
 
-On first contact with an unknown host, LeapMux opens the **Verify SSH host key** dialog showing the host, key type, and SHA-256 fingerprint. Confirm the fingerprint against your server and click **Trust & connect** to record the key in your OpenSSH `known_hosts` file and finish connecting.
+On first contact with an unknown host, LeapMux opens the **Verify SSH host key** dialog showing the host, key type, and SHA-256 fingerprint. Confirm the fingerprint against your server and click **Trust & connect** to record the key in the gateway Worker's OpenSSH `known_hosts` file and finish connecting.
 
-Once connected, the host appears in the **Workers** sidebar with a green status dot and an **SSH** badge. Use it everywhere you use a normal Worker: workspaces, coding agents, terminals, file browser, git diff and worktrees, and desktop tunnels.
+Once connected, the host appears in the **Workers** sidebar with a green status dot and an **SSH** badge. When more than one gateway Worker exists, LeapMux labels SSH hosts with `via <gateway>` in the sidebar, context menu, and Worker selector. Use the connected SSH Worker everywhere you use a normal Worker: workspaces, coding agents, terminals, file browser, git diff and worktrees, and desktop tunnels.
 
 {{% /steps %}}
 
 ## Manage SSH hosts from the CLI
 
-Use `leapmux ssh` to inspect, connect, disconnect, and remove SSH hosts:
+Use `leapmux ssh` to inspect, connect, disconnect, and remove SSH hosts. The CLI routes commands over E2EE to your online SSH gateway Worker automatically when one gateway (or one auto-registered local gateway) is online. Pass `--via-worker <worker>` to pick a specific gateway Worker when multiple gateways are online:
 
 ```bash
-# List concrete aliases from ~/.ssh/config
+# List concrete aliases from ~/.ssh/config on your gateway Worker
 leapmux ssh config list
 
 # Test SSH reachability and print the remote platform and host-key status
@@ -65,6 +67,9 @@ leapmux ssh trust gpu-box
 
 # Connect and wait until the remote Worker is online
 leapmux ssh connect gpu-box --name "GPU Box" --auto-connect
+
+# Target a specific gateway Worker when multiple gateways are online
+leapmux ssh connect gpu-box --via-worker name:workstation
 
 # List saved SSH hosts or inspect one host
 leapmux ssh list
@@ -113,9 +118,9 @@ If no LeapMux Hub is running, `leapmux` can still run commands over `--ssh <targ
 
 Commands that create persistent tabs without `--wait` (such as `leapmux agent open --ssh gpu-box` without `--wait`) refuse standalone mode and instruct you to start a Hub with `leapmux up` or pass `--wait`.
 
-### Keep an SSH bridge running against a remote Hub (`ssh bridge`)
+### Keep an SSH bridge running without a gateway Worker (`ssh bridge`)
 
-When you use the CLI against a remote Hub that has `--ssh-enabled=false`, your workstation owns the OpenSSH connection. For long-lived sessions where multiple CLI commands or browser tabs share one SSH host, start a foreground SSH bridge on your workstation:
+When you use the CLI against a remote Hub without an online SSH-capable gateway Worker, your workstation owns the OpenSSH connection. For long-lived sessions where multiple CLI commands or browser tabs share one SSH host, start a foreground SSH bridge on your workstation:
 
 ```bash
 leapmux ssh bridge gpu-box
@@ -125,14 +130,14 @@ The command bootstraps the remote Worker if needed, holds the SSH bridge open un
 
 ## Zero-install Worker provisioning
 
-During `connect`, LeapMux probes the remote host over OpenSSH (`uname -s`, `uname -m`, writable home directory, `exec` capability, and download tools) and provisions a matching `leapmux` binary into `~/.local/share/leapmux/ssh-worker/bin/<version>/leapmux` (or your custom `--remote-dir`).
+During `connect`, LeapMux probes the remote host over OpenSSH (`uname -s`, `uname -m`, writable home directory, `exec` capability, and download tools) and provisions a matching `leapmux` binary into `~/.local/share/leapmux/ssh-worker/bin/<version>/leapmux` (or your custom `--remote-dir`). Remote Workers started over SSH default to `--ssh-enabled=false` so they do not act as recursive SSH gateways unless explicitly configured.
 
 With `--binary-source=auto` (the default), LeapMux tries these sources in order:
 
-1. **Override binary (`LEAPMUX_SSH_WORKER_BINARY` or CLI `--worker-binary`):** uploads the specified local executable after checking its ELF or Mach-O architecture header against the remote platform.
-2. **Cached remote binary:** reuses an already cached remote binary whose version matches the Hub.
+1. **Override binary (`LEAPMUX_SSH_WORKER_BINARY` on the gateway Worker, or CLI `--worker-binary` in local fallback / `ssh bridge`):** uploads the specified local executable after checking its ELF or Mach-O architecture header against the remote platform.
+2. **Cached remote binary:** reuses an already cached remote binary whose version matches the gateway Worker.
 3. **Existing binary on remote `PATH`:** reuses a compatible `leapmux` binary already installed on the remote host.
-4. **Same-platform local upload:** if the local host and remote host share the same OS and CPU architecture, uploads the local `leapmux` binary over SSH (`gzip` compressed when available) — working even on air-gapped remote machines with no internet access.
+4. **Same-platform local upload:** if the gateway host and remote host share the same OS and CPU architecture, uploads the gateway's `leapmux` binary over SSH (`gzip` compressed when available) — working even on air-gapped remote machines with no internet access.
 5. **Verified HTTPS release download:** downloads the matching platform archive from the HTTPS release index, verifies its SHA-256 checksum, and installs it atomically (HTTP URLs are always refused).
 
 You can override this order with `--binary-source`:
@@ -160,13 +165,13 @@ LeapMux delegates SSH authentication and host-key checks directly to OpenSSH (`S
 - **Trust on first use (TOFU):** an unknown host key never connects silently. The UI displays the fingerprint in **Verify SSH host key**; the CLI prompts on a TTY or instructs you to run `leapmux ssh trust <target>` (or pass `--trust-host-key` for automated scripts).
 - **Changed host key:** if a host presents a key that differs from `known_hosts`, LeapMux always refuses the connection and shows the exact `ssh-keygen -R` command to inspect and clear the old entry after out-of-band verification. Neither the UI nor `--trust-host-key` bypasses a changed host key.
 - **Strict option validation:** LeapMux rejects option injection in targets, usernames, jump hosts, and extra `-o` options. Only safe transport and keepalive OpenSSH options are permitted; command-executing options such as `ProxyCommand`, `LocalCommand`, and `KnownHostsCommand` are always rejected.
-- **Identity file confinement:** Hub-supervised and Desktop-supervised SSH connections restrict custom identity file paths to `~/.ssh` (resolving symlinks before every `ssh` invocation). The `leapmux` CLI permits any local identity file path.
+- **Identity file confinement:** Gateway-Worker-supervised SSH connections always restrict custom identity file paths to `~/.ssh` (resolving symlinks before every `ssh` invocation). Local CLI fallback (`ssh bridge` or zero-gateway mode) permits any local identity file path.
 - **Agent forwarding off by default:** LeapMux passes `ForwardAgent=no` unless you explicitly enable **Forward SSH agent** (`--forward-agent`). Enable it only for trusted machines, because remote processes can use your forwarded SSH agent while the bridge is connected.
-- **Zero session leakage:** the Hub-side SSH bridge exposes only an allowlist of Worker connector and channel endpoints, strips browser `Cookie` and proxy headers, and never attaches local Solo IPC privileges to bridged connections.
+- **Zero-knowledge Hub and zero session leakage:** SSH host records and OpenSSH processes live only on your gateway Worker and travel over `Noise_NK` E2EE channels. The SSH bridge allowlist exposes only Worker connector and channel endpoints, strips browser `Cookie` and proxy headers, and never attaches local Solo IPC privileges to bridged connections.
 
 ## Related chapters
 
 - [CLI Guide](/docs/using/cli-guide/) — global flags, selectors, waits, and tunnels.
 - [Workers & Events Command Reference](/docs/reference/commands/workers-and-events/) — complete flag tables for `leapmux ssh`.
-- [Managing Workers](/docs/admin/managing-workers/) — manual Worker registration, `--ssh-enabled` policy, and TOFU key pinning.
-- [Configuration Reference](/docs/admin/configuration-reference/) — `ssh_enabled` and `LEAPMUX_HUB_SSH_ENABLED`.
+- [Managing Workers](/docs/admin/managing-workers/) — manual Worker registration, Worker `--ssh-enabled` gateway policy, and TOFU key pinning.
+- [Configuration Reference](/docs/admin/configuration-reference/) — Worker `ssh_enabled` and `LEAPMUX_WORKER_SSH_ENABLED`.

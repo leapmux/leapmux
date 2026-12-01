@@ -842,13 +842,11 @@ func (c *userEventsConn) startWorkerPump(
 	user *auth.UserInfo,
 	workerWake <-chan struct{},
 	releaseWorkerWake func(),
-	sshHostWake <-chan struct{},
-	releaseSshHostWake func(),
 ) {
 	c.wg.Add(1)
 	go func() {
 		defer c.wg.Done()
-		h.pumpWorkerWakes(c, user, workerWake, releaseWorkerWake, sshHostWake, releaseSshHostWake)
+		h.pumpWorkerWakes(c, user, workerWake, releaseWorkerWake)
 	}()
 }
 
@@ -913,16 +911,11 @@ func (h *UserEventsHandler) serveLightweightWebSocket(w http.ResponseWriter, r *
 	userID := user.ID.String()
 	var initialWorkerWake <-chan struct{}
 	releaseInitialWorkerWake := func() {}
-	var initialSshHostWake <-chan struct{}
-	releaseInitialSshHostWake := func() {}
 	if req.wantWorkers && h.registry != nil {
-		// Capture wake channels before accepting the WebSocket so a
-		// BroadcastWorkersChanged or BroadcastSshHostsChanged firing right after
-		// HTTP 101 cannot be missed.
+		// Capture wake channel before accepting the WebSocket so a
+		// BroadcastWorkersChanged firing right after HTTP 101 cannot be missed.
 		initialWorkerWake, releaseInitialWorkerWake = h.registry.WorkerInventoryWake(userID)
 		defer releaseInitialWorkerWake()
-		initialSshHostWake, releaseInitialSshHostWake = h.registry.SshHostInventoryWake(userID)
-		defer releaseInitialSshHostWake()
 	}
 
 	conn, ok := openUserEventsConn(w, r, h, userID, user)
@@ -935,7 +928,7 @@ func (h *UserEventsHandler) serveLightweightWebSocket(w http.ResponseWriter, r *
 	conn.startKeepalive(h, userID)
 
 	if req.wantWorkers {
-		conn.startWorkerPump(h, user, initialWorkerWake, releaseInitialWorkerWake, initialSshHostWake, releaseInitialSshHostWake)
+		conn.startWorkerPump(h, user, initialWorkerWake, releaseInitialWorkerWake)
 	}
 	if req.wantLayoutJournal {
 		conn.startLayoutPump(h, user, req)
@@ -948,8 +941,6 @@ func (h *UserEventsHandler) pumpWorkerWakes(
 	user *auth.UserInfo,
 	workerWake <-chan struct{},
 	releaseWorkerWake func(),
-	sshHostWake <-chan struct{},
-	releaseSshHostWake func(),
 ) {
 	if h.registry == nil {
 		<-conn.ctx.Done()
@@ -957,44 +948,26 @@ func (h *UserEventsHandler) pumpWorkerWakes(
 	}
 	userID := user.ID.String()
 	defer func() { releaseWorkerWake() }()
-	defer func() { releaseSshHostWake() }()
-
-	deliverWake := func(
-		wake *<-chan struct{},
-		release *func(),
-		rearm func(string) (<-chan struct{}, func()),
-		event *leapmuxv1.WatchUserEvent,
-		label string,
-	) bool {
-		(*release)()
-		if conn.ctx.Err() != nil {
-			return false
-		}
-		*wake, *release = rearm(userID)
-		if *wake == nil {
-			return false
-		}
-		if err := conn.writeProto(event); err != nil {
-			slog.Debug("userevents: write "+label+" failed", "user_id", user.ID, "error", err)
-			conn.cancel()
-			return false
-		}
-		return true
-	}
 
 	for {
-		if workerWake == nil && sshHostWake == nil {
+		if workerWake == nil {
 			return
 		}
 		select {
 		case <-conn.ctx.Done():
 			return
 		case <-workerWake:
-			if !deliverWake(&workerWake, &releaseWorkerWake, h.registry.WorkerInventoryWake, workersChangedWatchEvent(), "workers_changed") {
+			releaseWorkerWake()
+			if conn.ctx.Err() != nil {
 				return
 			}
-		case <-sshHostWake:
-			if !deliverWake(&sshHostWake, &releaseSshHostWake, h.registry.SshHostInventoryWake, sshHostsChangedWatchEvent(), "ssh_hosts_changed") {
+			workerWake, releaseWorkerWake = h.registry.WorkerInventoryWake(userID)
+			if workerWake == nil {
+				return
+			}
+			if err := conn.writeProto(workersChangedWatchEvent()); err != nil {
+				slog.Debug("userevents: write workers_changed failed", "user_id", user.ID, "error", err)
+				conn.cancel()
 				return
 			}
 		}
@@ -1124,14 +1097,6 @@ func workersChangedWatchEvent() *leapmuxv1.WatchUserEvent {
 	return &leapmuxv1.WatchUserEvent{
 		Event: &leapmuxv1.WatchUserEvent_WorkersChanged{
 			WorkersChanged: &leapmuxv1.WorkersChanged{},
-		},
-	}
-}
-
-func sshHostsChangedWatchEvent() *leapmuxv1.WatchUserEvent {
-	return &leapmuxv1.WatchUserEvent{
-		Event: &leapmuxv1.WatchUserEvent_SshHostsChanged{
-			SshHostsChanged: &leapmuxv1.SshHostsChanged{},
 		},
 	}
 }

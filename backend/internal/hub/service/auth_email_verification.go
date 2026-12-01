@@ -144,7 +144,6 @@ func (s *AuthService) loginSessionReport(ctx context.Context, user *store.User, 
 	outcome, wrote := s.loginVerificationOutcome(ctx, user)
 	report := &leapmuxv1.SessionReport{
 		EmailVerification: emailVerificationToProto(outcome),
-		CanManageSshHosts: s.canManageSshHosts(user),
 	}
 	if !elevation.IsZero() {
 		report.ElevationExpiresAt = timestamppb.New(elevation.ExpiresAt)

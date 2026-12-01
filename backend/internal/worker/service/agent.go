@@ -5003,6 +5003,8 @@ func privateEventVisible(caller channel.Caller, evt *leapmuxv1.WorkerPrivateEven
 		return caller.Allows(leapmuxv1.Scope_SCOPE_TUNNEL_OPEN) &&
 			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_AGENT) &&
 			callerReadsTabView(caller, leapmuxv1.TabType_TAB_TYPE_TERMINAL)
+	case *leapmuxv1.WorkerPrivateEvent_SshHostsChanged:
+		return caller.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ)
 	default:
 		return false
 	}

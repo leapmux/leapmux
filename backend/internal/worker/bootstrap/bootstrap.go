@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +40,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/internal/workerkeys"
+	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/drain"
 )
 
@@ -99,6 +101,9 @@ type Params struct {
 	// back from there. It never limits a spawn the user asked for.
 	AgentStartupConcurrency int
 	UseLoginShell           bool
+	SshEnabled              bool
+	HubBridgeDial           func(context.Context) (net.Conn, error)
+	DirectHubURL            func(context.Context) string
 	WakeLock                *wakelock.ActivityTracker
 	// ShutdownDeadline ends every wait of Shutdown and WaitHandlers; see
 	// lifecycle.ShutdownDrainTimeout. worker.Run creates it and starts it
@@ -264,6 +269,17 @@ func Wire(p Params) *Wiring {
 		panic(fmt.Sprintf("bootstrap: %v", err))
 	}
 
+	directHubURL := p.DirectHubURL
+	if directHubURL == nil && p.Client != nil && p.Client.Endpoint() != nil {
+		rawHubURL := p.Client.Endpoint().URL()
+		directHubURL = func(context.Context) string {
+			if sshworker.IsValidDirectHubURL(rawHubURL) {
+				return rawHubURL
+			}
+			return ""
+		}
+	}
+
 	svc := service.New(service.Config{
 		CheckNotificationWorkspace: func(ctx context.Context, workspaceID string) error {
 			return p.Client.CheckNotificationWorkspace(ctx, p.AuthToken, workspaceID)
@@ -287,10 +303,15 @@ func Wire(p Params) *Wiring {
 		DataDir:             p.DataDir,
 		WorkerID:            p.WorkerID,
 		Name:                p.Name,
+		ControlCLI:          p.ControlCLI,
+		HubEndpoint:         p.Client.Endpoint(),
 		SeedRegisteredBy:    p.SeedRegisteredBy,
 		AgentStartupTimeout: p.AgentStartupTimeout,
 		APITimeout:          p.APITimeout,
 		UseLoginShell:       p.UseLoginShell,
+		SshEnabled:          p.SshEnabled,
+		HubBridgeDial:       p.HubBridgeDial,
+		DirectHubURL:        directHubURL,
 		WakeLock:            p.WakeLock,
 		MaxMessageSize:      p.MaxMessageSize,
 		ShutdownDeadline:    p.ShutdownDeadline,

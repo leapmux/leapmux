@@ -714,19 +714,3 @@ func (c *HubClient) AdminNetworkService() leapmuxv1connect.AdminNetworkServiceCl
 func (c *HubClient) SystemService() leapmuxv1connect.SystemServiceClient {
 	return leapmuxv1connect.NewSystemServiceClient(c.newConnectClient(c.HTTPClient))
 }
-
-// SshHostService returns a ConnectRPC client for unary SshHostService RPCs.
-func (c *HubClient) SshHostService() leapmuxv1connect.SshHostServiceClient {
-	return leapmuxv1connect.NewSshHostServiceClient(c.newConnectClient(c.HTTPClient))
-}
-
-// SshHostServiceLong returns a ConnectRPC client for long-running SshHostService
-// RPCs (such as remote binary bootstrap and connection tests) without a 60s
-// HTTP client timeout. Callers must pass a context with an explicit deadline.
-func (c *HubClient) SshHostServiceLong() leapmuxv1connect.SshHostServiceClient {
-	hc := c.StreamHTTPClient
-	if hc == nil {
-		hc = c.HTTPClient
-	}
-	return leapmuxv1connect.NewSshHostServiceClient(c.newConnectClient(hc))
-}

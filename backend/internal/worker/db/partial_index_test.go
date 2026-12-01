@@ -255,6 +255,19 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 				require.Empty(t, spawned)
 			},
 		},
+		{
+			name:  "GetSshHostByWorkerID",
+			index: "idx_ssh_hosts_worker",
+			seek:  "SEARCH ssh_hosts USING INDEX idx_ssh_hosts_worker",
+			run: func(t *testing.T) {
+				_, err := q.GetSshHostByWorkerID(t.Context(), queries.GetSshHostByWorkerIDParams{
+					OwnerUserID: "user-1",
+					HubUrl:      "https://hub.example",
+					WorkerID:    "wrk-1",
+				})
+				require.ErrorIs(t, err, sql.ErrNoRows)
+			},
+		},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			c.run(t)
@@ -419,7 +432,7 @@ func TestEveryQueryRepeatsThePartialIndexPredicateItNeeds(t *testing.T) {
 		}
 	}
 	require.NoError(t, rows.Close())
-	require.Len(t, terms, 5, "the schema declares inequality-family partial indexes on five tables")
+	require.Len(t, terms, 6, "the schema declares inequality-family partial indexes on six tables")
 
 	files, err := filepath.Glob(filepath.Join("queries", "*.sql"))
 	require.NoError(t, err)

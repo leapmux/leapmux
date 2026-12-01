@@ -24,7 +24,7 @@ func newContextCommand() *cobra.Command {
 		},
 		Run: runContextShow,
 	})
-	cli.DisallowInheritedFlags(showCmd, "hub", "ssh")
+	cli.DisallowInheritedFlags(showCmd, "hub", "ssh", "via-worker")
 
 	useCmd := cli.NewLeaf(cli.Leaf{
 		Use:              "use",
@@ -55,6 +55,7 @@ $LEAPMUX_CONTROL_AGENT_PROVIDER is unset.`,
 		},
 		Run: runContextUse,
 	})
+	cli.DisallowInheritedFlags(useCmd, "via-worker")
 
 	clearCmd := cli.NewLeaf(cli.Leaf{
 		Use:              "clear",
@@ -73,7 +74,7 @@ $LEAPMUX_CONTROL_AGENT_PROVIDER is unset.`,
 		},
 		Run: runContextClear,
 	})
-	cli.DisallowInheritedFlags(clearCmd, "hub", "ssh")
+	cli.DisallowInheritedFlags(clearCmd, "hub", "ssh", "via-worker")
 
 	return cli.SetAliases(cli.Group("context", "Show, set, or clear persistent default hub, worker, SSH host, workspace, and provider outside a tab",
 		showCmd,

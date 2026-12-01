@@ -8,11 +8,13 @@ import { TabBusyDetails } from './TabBusyDetails'
 afterEach(cleanup)
 
 describe('TabBusyDetails', () => {
-  it('renders action-specific wording for close-tab, quit, and switch-mode', () => {
+  it('renders action-specific wording for close-tab, quit, switch-mode, stop-worker, and logout', () => {
     const cases: Array<{ action?: TabBusyAction, phrase: string }> = [
       { phrase: 'Closing the tab' },
       { action: 'quit', phrase: 'Quitting' },
       { action: 'switch-mode', phrase: 'Switching mode' },
+      { action: 'stop-worker', phrase: 'Stopping the local Worker' },
+      { action: 'logout', phrase: 'Signing out' },
     ]
 
     for (const { action, phrase } of cases) {

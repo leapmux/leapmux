@@ -3,103 +3,149 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   SshHostConfigSchema,
   SshHostSchema,
+  SshHostStage,
   SshHostState,
   SshHostStatusSchema,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import { deferred } from '~/test-support/async'
 import { createSshHostsStore } from './sshHosts.store'
 
-const apiMocks = vi.hoisted(() => ({
-  backend: 'hub' as 'hub' | 'desktop' | 'unavailable',
-  listSshHosts: vi.fn(),
-}))
-
-vi.mock('~/api/sshHosts', () => ({
-  sshHostsBackend: () => apiMocks.backend,
-  listSshHosts: () => apiMocks.listSshHosts(),
-}))
-
-function makeHost(id: string, workerId: string, state: SshHostState, stage = '') {
+function makeHost(
+  id: string,
+  workerId: string,
+  state: SshHostState,
+  generation = 1n,
+  stage = SshHostStage.READY,
+) {
   return create(SshHostSchema, {
     id,
     workerId,
     config: create(SshHostConfigSchema, { target: `${id}.example`, displayName: id }),
-    status: create(SshHostStatusSchema, { state, stage }),
+    status: create(SshHostStatusSchema, { state, stage, generation }),
     createdAtMs: 100n,
     updatedAtMs: 100n,
     lastConnectedAtMs: 0n,
   })
 }
 
+function makeFakeLifecycle() {
+  return {
+    observeHostUpdate: vi.fn(),
+    cancelHost: vi.fn(),
+    clearGateway: vi.fn(),
+    resetAll: vi.fn(),
+  }
+}
+
 describe('createSshHostsStore', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    apiMocks.backend = 'hub'
   })
 
-  it('stabilizes unchanged host references across refetches and indexes by id', async () => {
-    const store = createSshHostsStore()
-    apiMocks.listSshHosts.mockResolvedValueOnce([
-      makeHost('h1', 'w1', SshHostState.CONNECTED, 'ready'),
+  it('aggregates hosts across gateways without cross-gateway bleed and replaces cleanly across restarts', () => {
+    const lifecycle = makeFakeLifecycle()
+    const store = createSshHostsStore(lifecycle)
+
+    store.setGatewayHosts('gw-1', [
+      makeHost('h1', 'w1', SshHostState.CONNECTED, 1n),
     ])
-    await store.refetch()
+    store.setGatewayHosts('gw-2', [
+      makeHost('h2', 'w2', SshHostState.DISCONNECTED, 1n),
+    ])
+
+    expect(store.hosts().map(e => `${e.gatewayWorkerId}:${e.host.id}`)).toEqual(['gw-1:h1', 'gw-2:h2'])
     const firstRef = store.hosts()[0]
-    expect(store.hostById('h1')).toBe(firstRef)
 
-    // Identical data on a second fetch reuses the exact cached reference.
-    apiMocks.listSshHosts.mockResolvedValueOnce([
-      makeHost('h1', 'w1', SshHostState.CONNECTED, 'ready'),
+    // Identical push on gw-1 stabilizes object identity and preserves gw-2.
+    store.setGatewayHosts('gw-1', [
+      makeHost('h1', 'w1', SshHostState.CONNECTED, 1n),
     ])
-    await store.refetch()
     expect(store.hosts()[0]).toBe(firstRef)
+    expect(store.hostById('gw-2', 'h2')?.workerId).toBe('w2')
 
-    // A status change produces a fresh reference.
-    apiMocks.listSshHosts.mockResolvedValueOnce([
-      makeHost('h1', 'w1', SshHostState.RECONNECTING, 'probing'),
-    ])
-    await store.refetch()
-    expect(store.hosts()[0]).not.toBe(firstRef)
-    expect(store.hosts()[0]?.status?.state).toBe(SshHostState.RECONNECTING)
+    // Empty-array push clears the last deleted host for gw-1 while preserving gw-2.
+    store.setGatewayHosts('gw-1', [])
+    expect(store.hosts().map(e => `${e.gatewayWorkerId}:${e.host.id}`)).toEqual(['gw-2:h2'])
+    expect(lifecycle.cancelHost).toHaveBeenCalledExactlyOnceWith('gw-1', 'h1')
   })
 
-  it('coalesces overlapping refetch calls into at most one follow-up fetch', async () => {
-    const store = createSshHostsStore()
-    const first = deferred<ReturnType<typeof makeHost>[]>()
-    const second = deferred<ReturnType<typeof makeHost>[]>()
-    apiMocks.listSshHosts
-      .mockReturnValueOnce(first.promise)
-      .mockReturnValueOnce(second.promise)
+  it('diffs streamedHostIdsByGateway without canceling newly upserted hosts before their first stream frame', () => {
+    const lifecycle = makeFakeLifecycle()
+    const store = createSshHostsStore(lifecycle)
 
-    const p1 = store.refetch()
-    const p2 = store.refetch()
-    const p3 = store.refetch()
-
-    first.resolve([
-      makeHost('h1', '', SshHostState.CONNECTING, 'probing'),
+    // Existing streamed host h-old plus newly created upsert-only host h-new.
+    store.setGatewayHosts('gw-1', [
+      makeHost('h-old', 'w1', SshHostState.CONNECTED, 1n),
     ])
-    await Promise.resolve()
-    second.resolve([
-      makeHost('h1', 'w1', SshHostState.CONNECTED, 'ready'),
-    ])
+    store.upsertHost('gw-1', makeHost('h-new', '', SshHostState.CONNECTING, 1n))
+    lifecycle.cancelHost.mockClear()
 
-    await Promise.all([p1, p2, p3])
-    expect(apiMocks.listSshHosts).toHaveBeenCalledTimes(2)
-    expect(store.hostById('h1')?.workerId).toBe('w1')
+    // Pre-create stream frame omits h-new and drops h-old: only h-old is canceled.
+    store.setGatewayHosts('gw-1', [])
+    expect(lifecycle.cancelHost).toHaveBeenCalledExactlyOnceWith('gw-1', 'h-old')
+    expect(lifecycle.cancelHost).not.toHaveBeenCalledWith('gw-1', 'h-new')
   })
 
-  it('discards stale in-flight fetches after reset', async () => {
-    const store = createSshHostsStore()
-    const inflight = deferred<ReturnType<typeof makeHost>[]>()
-    apiMocks.listSshHosts.mockReturnValueOnce(inflight.promise)
+  it('enforces generation-aware monotonicity in upsertHost and refuses equal-generation CONNECTING downgrades', () => {
+    const lifecycle = makeFakeLifecycle()
+    const store = createSshHostsStore(lifecycle)
 
-    const fetchPromise = store.refetch()
+    // Seed CONNECTED at generation=2n.
+    store.setGatewayHosts('gw-1', [
+      makeHost('h1', 'w1', SshHostState.CONNECTED, 2n),
+    ])
+    lifecycle.observeHostUpdate.mockClear()
+
+    // Older generation is ignored.
+    store.upsertHost('gw-1', makeHost('h1', '', SshHostState.ERROR, 1n))
+    expect(store.hostById('gw-1', 'h1')?.status?.state).toBe(SshHostState.CONNECTED)
+    expect(lifecycle.observeHostUpdate).not.toHaveBeenCalled()
+
+    // Equal generation CONNECTING refuses downgrading CONNECTED, RECONNECTING, DISCONNECTED, and ERROR.
+    for (const existingState of [
+      SshHostState.CONNECTED,
+      SshHostState.RECONNECTING,
+      SshHostState.DISCONNECTED,
+      SshHostState.ERROR,
+    ]) {
+      store.setGatewayHosts('gw-1', [
+        makeHost('h1', 'w1', existingState, 2n),
+      ])
+      lifecycle.observeHostUpdate.mockClear()
+      store.upsertHost('gw-1', makeHost('h1', 'w1', SshHostState.CONNECTING, 2n))
+      expect(store.hostById('gw-1', 'h1')?.status?.state).toBe(existingState)
+      expect(lifecycle.observeHostUpdate).not.toHaveBeenCalled()
+    }
+
+    // Newer generation CONNECTING replaces older settled state.
+    store.upsertHost('gw-1', makeHost('h1', 'w1', SshHostState.CONNECTING, 3n))
+    expect(store.hostById('gw-1', 'h1')?.status?.state).toBe(SshHostState.CONNECTING)
+    expect(store.hostById('gw-1', 'h1')?.status?.generation).toBe(3n)
+    expect(lifecycle.observeHostUpdate).toHaveBeenCalledTimes(1)
+  })
+
+  it('cancels tracked attempt on removeHostLocal, clears gateway on removeGateway, and resets all on reset', () => {
+    const lifecycle = makeFakeLifecycle()
+    const store = createSshHostsStore(lifecycle)
+
+    store.setGatewayHosts('gw-1', [
+      makeHost('h1', 'w1', SshHostState.CONNECTED, 1n),
+      makeHost('h2', 'w2', SshHostState.DISCONNECTED, 1n),
+    ])
+    store.setGatewayHosts('gw-2', [
+      makeHost('h3', 'w3', SshHostState.CONNECTED, 1n),
+    ])
+
+    store.removeHostLocal('gw-1', 'h1')
+    expect(lifecycle.cancelHost).toHaveBeenCalledExactlyOnceWith('gw-1', 'h1')
+    expect(store.hostById('gw-1', 'h1')).toBeUndefined()
+    expect(store.hostById('gw-1', 'h2')).toBeDefined()
+
+    store.removeGateway('gw-1')
+    expect(lifecycle.clearGateway).toHaveBeenCalledExactlyOnceWith('gw-1')
+    expect(store.hosts().map(e => `${e.gatewayWorkerId}:${e.host.id}`)).toEqual(['gw-2:h3'])
+
     store.reset()
-    inflight.resolve([
-      makeHost('stale', 'w-stale', SshHostState.CONNECTED),
-    ])
-    await fetchPromise
-
+    expect(lifecycle.resetAll).toHaveBeenCalledOnce()
     expect(store.hosts()).toEqual([])
-    expect(store.error()).toBeNull()
   })
 })

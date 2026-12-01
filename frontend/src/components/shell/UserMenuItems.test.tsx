@@ -1,13 +1,18 @@
 import type { SoloBusyWork, SwitchModeStartResult } from '~/api/platformBridge'
+import type { LocalStopPromptIntent } from '~/lib/soloStopConfirm'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setSoloSwitchModePrompter } from '~/lib/soloStopConfirm'
+import { setSoloStopPrompter } from '~/lib/soloStopConfirm'
 import { deferred, settle } from '~/test-support/async'
 import { UserMenuItems } from './UserMenuItems'
 
 const {
   beginSwitchMode,
   cancelSwitchMode,
+  inspectLocalBusyWork,
+  localWorkerCap,
+  logout,
+  navigate,
   prompter,
   resolveSwitchModeConfirmation,
   setShowAboutDialog,
@@ -18,7 +23,11 @@ const {
 } = vi.hoisted(() => ({
   beginSwitchMode: vi.fn<() => Promise<SwitchModeStartResult>>(),
   cancelSwitchMode: vi.fn<(switchId: number) => Promise<void>>(async () => {}),
-  prompter: vi.fn<(busy: SoloBusyWork) => Promise<boolean>>(),
+  inspectLocalBusyWork: vi.fn<() => Promise<SoloBusyWork>>(),
+  localWorkerCap: { value: false },
+  logout: vi.fn<() => Promise<void>>(async () => {}),
+  navigate: vi.fn(),
+  prompter: vi.fn<(intent: LocalStopPromptIntent, busy: SoloBusyWork) => Promise<boolean>>(),
   resolveSwitchModeConfirmation: vi.fn<(promptId: number, confirm: boolean) => Promise<number | null>>(),
   setShowAboutDialog: vi.fn(),
   openPreferences: vi.fn(),
@@ -41,13 +50,13 @@ const BUSY_WORK: SoloBusyWork = {
 
 vi.mock('~/context/AuthContext', () => ({
   useAuth: () => ({
-    logout: vi.fn(async () => {}),
+    logout,
     user: () => ({ username: 'admin', isAdmin: false }),
   }),
 }))
 
 vi.mock('@solidjs/router', () => ({
-  useNavigate: () => vi.fn(),
+  useNavigate: () => navigate,
 }))
 
 vi.mock('~/components/shell/UserMenuState', () => ({
@@ -69,10 +78,15 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
   return {
     ...actual,
     desktopHub: () => null,
+    getCapabilities: () => ({
+      ...actual.getCapabilities(),
+      localWorker: localWorkerCap.value,
+    }),
     platformBridge: {
       ...actual.platformBridge,
       beginSwitchMode,
       cancelSwitchMode,
+      inspectLocalBusyWork,
       resolveSwitchModeConfirmation,
       switchMode,
     },
@@ -93,6 +107,12 @@ vi.mock('~/components/common/DropdownMenu', () => ({
 beforeEach(() => {
   isDesktopApp.value = false
   isAutoAuthenticated.value = false
+  localWorkerCap.value = false
+  logout.mockReset()
+  logout.mockResolvedValue(undefined)
+  navigate.mockReset()
+  inspectLocalBusyWork.mockReset()
+  inspectLocalBusyWork.mockResolvedValue({ agents: [], terminals: [] })
   beginSwitchMode.mockReset()
   beginSwitchMode.mockResolvedValue({ kind: 'proceed', switchId: 1 })
   cancelSwitchMode.mockReset()
@@ -101,7 +121,7 @@ beforeEach(() => {
   resolveSwitchModeConfirmation.mockImplementation(async (_promptId, confirm) => confirm ? 2 : null)
   prompter.mockReset()
   prompter.mockResolvedValue(true)
-  setSoloSwitchModePrompter(prompter)
+  setSoloStopPrompter(prompter)
   setShowAboutDialog.mockClear()
   openPreferences.mockClear()
   switchMode.mockReset()
@@ -110,7 +130,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-  setSoloSwitchModePrompter(null)
+  setSoloStopPrompter(null)
 })
 
 describe('UserMenuItems', () => {
@@ -259,5 +279,44 @@ describe('UserMenuItems', () => {
     finally {
       process.off('unhandledRejection', onUnhandled)
     }
+  })
+
+  it('guards logout with busy-work confirmation in Desktop Distributed mode and suppresses re-entrant clicks', async () => {
+    isDesktopApp.value = true
+    localWorkerCap.value = true
+
+    // (1) Busy work + cancel skips auth.logout().
+    inspectLocalBusyWork.mockResolvedValueOnce(BUSY_WORK)
+    prompter.mockResolvedValueOnce(false)
+    render(() => <UserMenuItems />)
+    fireEvent.click(screen.getByRole('menuitem', { name: 'Log out' }))
+    await settle()
+    expect(prompter).toHaveBeenCalledExactlyOnceWith('logout', BUSY_WORK)
+    expect(logout).not.toHaveBeenCalled()
+    expect(navigate).not.toHaveBeenCalled()
+
+    // (2) Re-entrant clicks while confirmation is pending trigger only one prompt and one logout.
+    inspectLocalBusyWork.mockResolvedValueOnce(BUSY_WORK)
+    const pendingConfirm = deferred<boolean>()
+    prompter.mockReturnValueOnce(pendingConfirm.promise)
+    const logoutBtn = screen.getByRole('menuitem', { name: 'Log out' })
+    fireEvent.click(logoutBtn)
+    fireEvent.click(logoutBtn)
+    await settle()
+    expect(inspectLocalBusyWork).toHaveBeenCalledTimes(2)
+    expect(prompter).toHaveBeenCalledTimes(2)
+
+    pendingConfirm.resolve(true)
+    await vi.waitFor(() => expect(logout).toHaveBeenCalledOnce())
+    expect(navigate).toHaveBeenCalledExactlyOnceWith('/login', { replace: true })
+
+    // (3) Idle local Worker skips confirmation and logs out immediately.
+    logout.mockClear()
+    navigate.mockClear()
+    prompter.mockClear()
+    inspectLocalBusyWork.mockResolvedValueOnce({ agents: [], terminals: [] })
+    fireEvent.click(logoutBtn)
+    await vi.waitFor(() => expect(logout).toHaveBeenCalledOnce())
+    expect(prompter).not.toHaveBeenCalled()
   })
 })

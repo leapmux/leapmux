@@ -1,18 +1,17 @@
 import type { Component } from 'solid-js'
 import type { KeyPinConfirmState } from './AppShellDialogs'
+import type { ManagedSshHost } from '~/api/sshHosts'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
-import type { SshHostActions } from '~/components/workers/sshHostFormat'
+import type { SshGatewayWorker, SshHostActions } from '~/components/workers/sshHostFormat'
 import type { WorkerTrustScope } from '~/context/AuthContext'
-import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { DialogState } from '~/hooks/createDialogState'
 import { equals } from '@bufbuild/protobuf'
-import { createEffect, createSignal, onCleanup, Show, untrack } from 'solid-js'
-import { getCapabilities, isTauriApp, isTunnelAvailable, platformBridge } from '~/api/platformBridge'
+import { createEffect, createMemo, createSignal, onCleanup, Show, untrack } from 'solid-js'
+import { getCapabilities, isTunnelAvailable, localWorkerId, platformBridge } from '~/api/platformBridge'
 import {
   deleteSshHost,
   disconnectSshHost,
-  sshHostsBackend,
 } from '~/api/sshHosts'
 import { channelManager, setConfirmKeyPin } from '~/api/workerRpc'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
@@ -21,6 +20,7 @@ import { createSshConnectController } from '~/components/workers/createSshConnec
 import { RegisterWorkerDialog } from '~/components/workers/RegisterWorkerDialog'
 import { SshHostDialog } from '~/components/workers/SshHostDialog'
 import {
+  deriveSshGatewayWorkers,
   formatSshTargetSummary,
   sshHostDisplayName,
 } from '~/components/workers/sshHostFormat'
@@ -28,7 +28,7 @@ import { SshHostKeyDialog } from '~/components/workers/SshHostKeyDialog'
 import * as workerStyles from '~/components/workers/workerSection.css'
 import { WorkerSettingsDialog } from '~/components/workers/WorkerSettingsDialog'
 import { TAURI_EVENT_TUNNELS_CHANGED } from '~/generated/contracts/desktop'
-import { SshErrorCode, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { SshErrorCode } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
@@ -45,7 +45,7 @@ const log = createLogger('workerSection')
 // Recover a missed native hint while a visible sidebar shows an active tunnel.
 const TUNNEL_REFRESH_INTERVAL_MS = 30_000
 
-type SshDialogMode = { kind: 'create' } | { kind: 'edit', host: SshHost }
+type SshDialogMode = { kind: 'create' } | { kind: 'edit', host: ManagedSshHost }
 
 /**
  * The worker registry: the list, its refresh triggers, SSH host management,
@@ -79,13 +79,13 @@ export interface UseWorkerSectionOpts {
 
 export interface WorkerSection {
   workers: () => Worker[]
-  sshHosts: () => SshHost[]
+  sshHosts: () => ManagedSshHost[]
+  sshGatewayWorkers: () => SshGatewayWorker[]
   /**
    * Re-fetches the worker list. Coalescing: at most one fetch runs, and any
    * number of calls during it cause exactly one more fetch after it.
    */
   refetchWorkers: () => void
-  refetchSshHosts: () => void
   workerInfoFn: typeof workerInfoStore.workerInfo
   channelStatusFn: ReturnType<typeof createWorkerChannelStatusStore>['getStatus']
   tunnelStore: ReturnType<typeof createTunnelStore>
@@ -96,26 +96,6 @@ export interface WorkerSection {
   Dialogs: Component
 }
 
-function snapshotSshWorkerBindings(hosts: readonly SshHost[]): Map<string, string> {
-  const out = new Map<string, string>()
-  for (const h of hosts) {
-    out.set(h.id, `${h.workerId}:${h.status?.state === SshHostState.CONNECTED
-      ? '1'
-      : '0'}`)
-  }
-  return out
-}
-
-function sshWorkerBindingsChanged(prev: Map<string, string>, next: Map<string, string>): boolean {
-  if (prev.size !== next.size)
-    return true
-  for (const [id, val] of next) {
-    if (prev.get(id) !== val)
-      return true
-  }
-  return false
-}
-
 export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   const workerChannelStatusStore = createWorkerChannelStatusStore(channelManager)
   const [workers, setWorkers] = createSignal<Worker[]>([])
@@ -123,12 +103,22 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   const [addTunnelTarget, setAddTunnelTarget] = createSignal<AddTunnelTarget | null>(null)
   const [showRegisterWorker, setShowRegisterWorker] = createSignal(false)
   const [sshDialogMode, setSshDialogMode] = createSignal<SshDialogMode | null>(null)
-  const [removeSshTarget, setRemoveSshTarget] = createSignal<SshHost | null>(null)
+  const [removeSshTarget, setRemoveSshTarget] = createSignal<ManagedSshHost | null>(null)
   const [removeDeregisterWorker, setRemoveDeregisterWorker] = createSignal(true)
   const [removeStopRemoteWorker, setRemoveStopRemoteWorker] = createSignal(false)
   const [removeBusy, setRemoveBusy] = createSignal(false)
   const [removeError, setRemoveError] = createSignal<string | null>(null)
   const tunnelStore = createTunnelStore(opts.workerTrustScope)
+
+  const sshGatewayWorkers = createMemo<SshGatewayWorker[]>(() => {
+    const caps = getCapabilities()
+    return deriveSshGatewayWorkers(workers(), workerInfoStore.workerInfo, {
+      localSolo: caps.localSolo,
+      localWorkerId: caps.localWorker
+        ? localWorkerId()
+        : '',
+    })
+  })
 
   // listAllWorkers() returns freshly-deserialized objects on every call.
   // Stabilize identity by id so the sidebar's <For> doesn't unmount and
@@ -186,63 +176,20 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     })()
   }
 
-  function refetchSshHosts(): void {
-    if (!opts.getUserId())
-      return
-    void sshHostsStore.refetch()
-  }
-
-  // Fetch workers and SSH hosts when the authenticated user is known.
+  // Fetch workers when the authenticated user is known.
   createEffect(() => {
-    const uid = opts.getUserId()
+    void opts.getUserId()
     refetchWorkers()
-    if (uid)
-      refetchSshHosts()
   })
 
-  // Subscribe to native Desktop Distributed SSH host change events.
-  // Only refresh the Hub worker list when an SSH host's workerId or CONNECTED
-  // state actually changed so upload/download progress ticks do not trigger
-  // redundant listAllWorkers RPCs.
-  if (isTauriApp() && getCapabilities().sshHosts) {
-    let sshDisposed = false
-    let unlistenSsh: (() => void) | undefined
-    void platformBridge.onSshHostsChanged(() => {
-      untrack(() => {
-        if (sshDisposed || !opts.getUserId())
-          return
-        const before = snapshotSshWorkerBindings(sshHostsStore.hosts())
-        void sshHostsStore.refetch().then(() => {
-          if (sshDisposed || !opts.getUserId())
-            return
-          const after = snapshotSshWorkerBindings(sshHostsStore.hosts())
-          if (sshWorkerBindingsChanged(before, after))
-            refetchWorkers()
-        })
-      })
-    }).then((disposeListener) => {
-      if (sshDisposed)
-        disposeListener()
-      else
-        unlistenSsh = disposeListener
-    }).catch((err: unknown) => {
-      if (!sshDisposed)
-        log.warn('Failed to listen for SSH host changes', err)
-    })
-    onCleanup(() => {
-      sshDisposed = true
-      unlistenSsh?.()
-    })
-  }
-
   const sshConnect = createSshConnectController({
+    workers,
     onConnected: () => {
       refetchWorkers()
     },
     onRequestError: (err) => {
       log.warn('Failed to connect SSH host', err)
     },
-    onRefetchHosts: refetchSshHosts,
   })
 
   if (isTunnelAvailable()) {
@@ -329,12 +276,10 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       setAddTunnelTarget(null)
   }
 
-  function handleDisconnectSshHost(host: SshHost): void {
-    sshConnect.cancelPending(host.id)
-    void disconnectSshHost({ id: host.id })
-      .then((updated) => {
-        sshHostsStore.upsertHost(updated)
-        refetchSshHosts()
+  function handleDisconnectSshHost(entry: ManagedSshHost): void {
+    sshConnect.cancelPending({ gatewayWorkerId: entry.gatewayWorkerId, hostId: entry.host.id })
+    void disconnectSshHost({ gatewayWorkerId: entry.gatewayWorkerId, id: entry.host.id })
+      .then(() => {
         refetchWorkers()
       })
       .catch((err: unknown) => {
@@ -342,14 +287,14 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       })
   }
 
-  function openRemoveSshHost(host: SshHost): void {
+  function openRemoveSshHost(entry: ManagedSshHost): void {
     setRemoveDeregisterWorker(true)
     setRemoveStopRemoteWorker(false)
     setRemoveError(null)
-    setRemoveSshTarget(host)
+    setRemoveSshTarget(entry)
   }
 
-  async function confirmRemoveSshHost(host: SshHost): Promise<void> {
+  async function confirmRemoveSshHost(entry: ManagedSshHost): Promise<void> {
     if (removeBusy())
       return
     setRemoveBusy(true)
@@ -358,15 +303,16 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     const stopRemote = removeStopRemoteWorker()
     try {
       await deleteSshHost({
-        id: host.id,
+        gatewayWorkerId: entry.gatewayWorkerId,
+        id: entry.host.id,
+        workerId: entry.host.workerId,
         deregisterWorker: deregister,
         stopRemoteWorker: stopRemote,
       })
-      sshHostsStore.removeHostLocal(host.id)
-      if (deregister && host.workerId)
-        setWorkers(prev => prev.filter(w => w.id !== host.workerId))
+      sshHostsStore.removeHostLocal(entry.gatewayWorkerId, entry.host.id)
+      if (deregister && entry.host.workerId)
+        setWorkers(prev => prev.filter(w => w.id !== entry.host.workerId))
       setRemoveSshTarget(null)
-      refetchSshHosts()
       refetchWorkers()
     }
     catch (err) {
@@ -447,7 +393,7 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       <Show when={showRegisterWorker()}>
         <RegisterWorkerDialog
           onClose={() => setShowRegisterWorker(false)}
-          {...(sshHostsBackend() !== 'unavailable'
+          {...(sshGatewayWorkers().length > 0
             ? {
                 onConnectSsh: () => {
                   setShowRegisterWorker(false)
@@ -461,14 +407,12 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       <Show when={sshDialogMode()} keyed>
         {mode => (
           <SshHostDialog
+            gatewayWorkers={sshGatewayWorkers()}
+            workers={workers()}
             {...(mode.kind === 'edit'
               ? { existingHost: mode.host }
               : {})}
-            onSaved={() => {
-              refetchSshHosts()
-            }}
             onConnected={() => {
-              refetchSshHosts()
               refetchWorkers()
             }}
             onClose={() => setSshDialogMode(null)}
@@ -477,26 +421,26 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
       </Show>
 
       <Show when={sshConnect.keyDialogHost()} keyed>
-        {host => (
+        {entry => (
           <SshHostKeyDialog
-            mode={host.status?.errorCode === SshErrorCode.HOST_KEY_CHANGED
+            mode={entry.host.status?.errorCode === SshErrorCode.HOST_KEY_CHANGED
               ? 'changed'
               : 'unknown'}
-            hostLabel={sshHostDisplayName(host)}
-            hostEndpoint={formatSshTargetSummary(host)}
-            knownHostsEntry={host.status?.hostKeyKnownHostsEntry ?? ''}
-            keyType={host.status?.hostKeyType ?? ''}
-            fingerprint={host.status?.hostKeyFingerprint ?? ''}
+            hostLabel={sshHostDisplayName(entry.host)}
+            hostEndpoint={formatSshTargetSummary(entry.host)}
+            knownHostsEntry={entry.host.status?.hostKeyKnownHostsEntry ?? ''}
+            keyType={entry.host.status?.hostKeyType ?? ''}
+            fingerprint={entry.host.status?.hostKeyFingerprint ?? ''}
             busy={sshConnect.keyDialogBusy()}
             error={sshConnect.keyDialogError()}
-            onTrust={fp => void sshConnect.trustHostKey(host, fp)}
+            onTrust={fp => void sshConnect.trustHostKey(entry, fp)}
             onClose={sshConnect.closeKeyDialog}
           />
         )}
       </Show>
 
       <Show when={removeSshTarget()} keyed>
-        {host => (
+        {entry => (
           <ConfirmDialog
             title="Remove SSH host"
             danger
@@ -504,14 +448,14 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
             confirmLabel="Remove host"
             data-testid="remove-ssh-host-dialog"
             confirmTestId="confirm-remove-ssh-host"
-            onConfirm={() => void confirmRemoveSshHost(host)}
+            onConfirm={() => void confirmRemoveSshHost(entry)}
             onCancel={() => {
               setRemoveSshTarget(null)
               setRemoveError(null)
             }}
           >
             <p>
-              {`Remove "${sshHostDisplayName(host)}" (${formatSshTargetSummary(host)}) from LeapMux?`}
+              {`Remove "${sshHostDisplayName(entry.host)}" (${formatSshTargetSummary(entry.host)}) from LeapMux?`}
             </p>
             <div class={workerStyles.sshRemoveOptions}>
               <label class={workerStyles.sshRemoveCheckbox}>
@@ -547,8 +491,8 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
   return {
     workers,
     sshHosts: sshHostsStore.hosts,
+    sshGatewayWorkers,
     refetchWorkers,
-    refetchSshHosts,
     workerInfoFn: workerInfoStore.workerInfo,
     channelStatusFn: workerChannelStatusStore.getStatus,
     tunnelStore,
@@ -560,9 +504,9 @@ export function useWorkerSection(opts: UseWorkerSectionOpts): WorkerSection {
     openRegisterWorker: () => setShowRegisterWorker(true),
     sshHostActions: {
       onOpenConnect: () => setSshDialogMode({ kind: 'create' }),
-      onConnect: host => void sshConnect.connect(host.id),
+      onConnect: entry => void sshConnect.connect(entry),
       onDisconnect: handleDisconnectSshHost,
-      onEdit: host => setSshDialogMode({ kind: 'edit', host }),
+      onEdit: entry => setSshDialogMode({ kind: 'edit', host: entry }),
       onRemove: openRemoveSshHost,
       onVerifyKey: sshConnect.openKeyDialog,
     },

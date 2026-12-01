@@ -82,7 +82,6 @@ func TestEventToJSON_ClassifiesEveryWatchUserEventKind(t *testing.T) {
 		{"Created", &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Created{Created: &leapmuxv1.WorkspaceCreated{}}}, "workspace_created"},
 		{"Deleted", &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_Deleted{Deleted: &leapmuxv1.WorkspaceDeleted{}}}, "workspace_deleted"},
 		{"WorkersChanged", &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_WorkersChanged{WorkersChanged: &leapmuxv1.WorkersChanged{}}}, "workers_changed"},
-		{"SshHostsChanged", &leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_SshHostsChanged{SshHostsChanged: &leapmuxv1.SshHostsChanged{}}}, "ssh_hosts_changed"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -281,11 +280,6 @@ func TestLayoutWatchEvent_TextLineAndTSV(t *testing.T) {
 			"workers changed",
 			&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_WorkersChanged{WorkersChanged: &leapmuxv1.WorkersChanged{}}},
 			"workers_changed",
-		},
-		{
-			"ssh hosts changed",
-			&leapmuxv1.WatchUserEvent{Event: &leapmuxv1.WatchUserEvent_SshHostsChanged{SshHostsChanged: &leapmuxv1.SshHostsChanged{}}},
-			"ssh_hosts_changed",
 		},
 		{
 			"nil event never prints <nil>",

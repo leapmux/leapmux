@@ -4,10 +4,12 @@ import { Show } from 'solid-js'
 import { DropdownMenuItemContent } from '~/components/common/DropdownMenu'
 import { useAuth } from '~/context/AuthContext'
 import { getShortcutHintsText } from '~/lib/shortcuts/display'
-import { requestDesktopSwitchMode } from '~/lib/soloStopConfirm'
+import { requestDesktopSwitchMode, requestLogoutConfirm } from '~/lib/soloStopConfirm'
 import { isAutoAuthenticated, isDesktopApp } from '~/lib/systemInfo'
 import { dangerMenuItem } from '~/styles/shared.css'
 import { openPreferences, setShowAboutDialog } from './UserMenuState'
+
+let logoutInFlight: Promise<void> | null = null
 
 export const AppAboutMenuItem: Component = () => (
   <button role="menuitem" onClick={() => setShowAboutDialog(true)}>
@@ -23,9 +25,20 @@ export const UserMenuItems: Component = () => {
   // Hoisted so the spread narrows; `detail?: string` takes no undefined.
   const preferencesHint = getShortcutHintsText('app.openPreferences')
 
-  const handleLogout = async () => {
-    await auth.logout()
-    navigate('/login', { replace: true })
+  const handleLogout = () => {
+    if (logoutInFlight)
+      return logoutInFlight
+    const pending = (async () => {
+      const confirmed = await requestLogoutConfirm()
+      if (!confirmed)
+        return
+      await auth.logout()
+      navigate('/login', { replace: true })
+    })().finally(() => {
+      logoutInFlight = null
+    })
+    logoutInFlight = pending
+    return pending
   }
 
   const handleSwitchMode = () => {

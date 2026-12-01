@@ -218,34 +218,6 @@ CREATE INDEX idx_workers_live_created ON workers((deleted_at IS NOT NULL), creat
 CREATE INDEX idx_workers_registered_by_live_created ON workers(registered_by, (deleted_at IS NOT NULL), created_at DESC, id DESC);
 CREATE INDEX idx_workers_deleted_at ON workers(deleted_at);
 
--- Managed SSH hosts (encrypted config payload + deterministic target hash).
--- Enum ordinals pinned by store/enum_column_numbering_test.go:
---   binary_source:  SshBinarySource (1..4)
---   transport_mode: SshTransportMode (1..3)
-CREATE TABLE ssh_hosts (
-    id                VARCHAR(255) PRIMARY KEY,
-    owner_user_id     VARCHAR(255) NOT NULL,
-    worker_id         VARCHAR(255) NULL,
-    target_hash       VARBINARY(32) NOT NULL,
-    config_payload    LONGBLOB NOT NULL,
-    binary_source     INT NOT NULL DEFAULT 1,
-    transport_mode    INT NOT NULL DEFAULT 1,
-    auto_connect      TINYINT(1) NOT NULL DEFAULT 1,
-    created_at        DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    updated_at        DATETIME(6) NOT NULL DEFAULT CURRENT_TIMESTAMP(6),
-    last_connected_at DATETIME(6) NULL,
-    CHECK (id <> ''),
-    CHECK (OCTET_LENGTH(target_hash) = 32),
-    CHECK (binary_source BETWEEN 1 AND 4),
-    CHECK (transport_mode BETWEEN 1 AND 3),
-    CHECK (auto_connect IN (0, 1)),
-    UNIQUE KEY uq_ssh_hosts_owner_target_hash (owner_user_id, target_hash),
-    UNIQUE KEY uq_ssh_hosts_worker (worker_id),
-    INDEX idx_ssh_hosts_owner (owner_user_id, created_at, id),
-    CONSTRAINT fk_ssh_hosts_owner FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE,
-    CONSTRAINT fk_ssh_hosts_worker FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE SET NULL
-) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;
-
 -- Active worker registration keys.
 --
 -- Created by an authenticated user via the frontend. The worker presents
@@ -827,7 +799,6 @@ DROP TABLE IF EXISTS workspace_section_items;
 DROP TABLE IF EXISTS workspace_sections;
 DROP TABLE IF EXISTS workspaces;
 DROP TABLE IF EXISTS worker_registration_keys;
-DROP TABLE IF EXISTS ssh_hosts;
 DROP TABLE IF EXISTS workers;
 DROP TABLE IF EXISTS worker_enrollment_revisions;
 DROP TABLE IF EXISTS user_sessions;

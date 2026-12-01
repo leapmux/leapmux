@@ -1,8 +1,8 @@
 import type { Component } from 'solid-js'
 import type { SshHostActions } from './sshHostFormat'
+import type { ManagedSshHost } from '~/api/sshHosts'
 import type { ContextMenuTargetProps } from '~/components/common/DropdownMenu'
 import type { MenuInfoRow } from '~/components/common/MenuInfoRows'
-import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import { createMemo, Show } from 'solid-js'
 import { isTunnelAvailable } from '~/api/platformBridge'
@@ -33,8 +33,10 @@ export interface WorkerContextMenuWorker {
 export interface WorkerContextMenuProps extends ContextMenuTargetProps {
   /** Linked registered Worker details and actions; omitted for an unlinked SSH host row. */
   worker?: WorkerContextMenuWorker | undefined
-  /** Linked SSH host configuration & status when this row is backed by SSH. */
-  sshHost?: SshHost | undefined
+  /** Linked SSH host configuration & status paired with its gateway Worker ID. */
+  sshHost?: ManagedSshHost | undefined
+  /** Gateway Worker display name shown in info panel and copied JSON when >1 gateway exists. */
+  gatewayName?: string | undefined
   /** SSH host lifecycle actions; omitted when SSH management is unavailable to the current user. */
   sshActions?: Pick<SshHostActions, 'onConnect' | 'onDisconnect' | 'onEdit' | 'onRemove'> | undefined
 }
@@ -45,7 +47,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
   // of a `kind` discriminator that a second loop had to switch on.
   const infoRows = createMemo((): MenuInfoRow[] => {
     const info = props.worker?.info ?? null
-    const ssh = props.sshHost
+    const ssh = props.sshHost?.host
     if (info) {
       let versionText = info.version
       if (info.commitHash)
@@ -58,6 +60,12 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
           label: 'SSH Target:',
           value: formatSshTargetSummary(ssh),
         })
+        if (props.gatewayName) {
+          rows.push({
+            label: 'Gateway:',
+            value: props.gatewayName,
+          })
+        }
       }
       rows.push({ label: 'Version:', value: versionText })
       if (info.buildTime)
@@ -76,6 +84,12 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
           value: formatSshTargetSummary(ssh),
         },
       ]
+      if (props.gatewayName) {
+        rows.push({
+          label: 'Gateway:',
+          value: props.gatewayName,
+        })
+      }
       if (ssh.status?.remoteWorkerVersion)
         rows.push({ label: 'Version:', value: ssh.status.remoteWorkerVersion })
       if (ssh.status?.remoteOs) {
@@ -93,13 +107,16 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
   // the copy carries `homeDir`, which the menu does not show.
   const infoJson = () => {
     const info = props.worker?.info ?? null
-    const ssh = props.sshHost
+    const ssh = props.sshHost?.host
     if (info) {
       return prettifyJson({
         name: ssh?.config?.displayName || info.name,
         ...(ssh
           ? {
               sshTarget: formatSshTargetSummary(ssh),
+              ...(props.gatewayName
+                ? { gateway: props.gatewayName }
+                : {}),
             }
           : {}),
         version: info.version,
@@ -114,6 +131,9 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
       return prettifyJson({
         name: sshHostDisplayName(ssh),
         sshTarget: formatSshTargetSummary(ssh),
+        ...(props.gatewayName
+          ? { gateway: props.gatewayName }
+          : {}),
         remoteOs: ssh.status?.remoteOs || undefined,
         remoteArch: ssh.status?.remoteArch || undefined,
       })
@@ -122,13 +142,13 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
   }
 
   const isSshActive = () => {
-    const state = props.sshHost?.status?.state
+    const state = props.sshHost?.host.status?.state
     return state === SshHostState.CONNECTED
       || state === SshHostState.CONNECTING
       || state === SshHostState.RECONNECTING
   }
 
-  const sshConnectLabel = () => (props.sshHost?.status?.state === SshHostState.ERROR
+  const sshConnectLabel = () => (props.sshHost?.host.status?.state === SshHostState.ERROR
     ? 'Reconnect SSH'
     : 'Connect SSH')
 

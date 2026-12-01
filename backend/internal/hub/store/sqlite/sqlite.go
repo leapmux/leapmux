@@ -97,7 +97,6 @@ func OpenWithoutMigrate(path string, cfg sqlitedb.Config, ks *keystore.Keystore)
 func (s *sqliteStore) Users() store.UserStore       { return &userStore{conn: s.conn} }
 func (s *sqliteStore) Sessions() store.SessionStore { return &sessionStore{conn: s.conn} }
 func (s *sqliteStore) Workers() store.WorkerStore   { return &workerStore{conn: s.conn} }
-func (s *sqliteStore) SshHosts() store.SshHostStore { return &sshHostStore{conn: s.conn} }
 func (s *sqliteStore) RegistrationKeys() store.RegistrationKeyStore {
 	return &registrationKeyStore{conn: s.conn}
 }

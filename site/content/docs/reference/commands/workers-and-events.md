@@ -276,7 +276,7 @@ leapmux ssh connect <target> [flags]
 | `--proxy-jump string` | SSH ProxyJump host specification |
 | `--remote-dir string` | remote directory for Worker state and cached binaries |
 | `--binary-source string` | binary provisioning source: auto, upload, download, or existing (one of: auto, upload, download, existing; default: auto) |
-| `--worker-binary string` | local Worker binary to upload (CLI Distributed mode only; rejected when Hub SSH is enabled) |
+| `--worker-binary string` | local Worker binary to upload (CLI local fallback / ssh bridge only; rejected when routing through a gateway Worker) |
 | `--transport string` | connection transport: auto, bridge, or direct (one of: auto, bridge, direct; default: auto) |
 | `--auto-connect` | automatically reconnect this SSH host when LeapMux starts |
 | `--forward-agent` | forward local SSH agent (-o ForwardAgent=yes; remote agents inherit local SSH keys) |

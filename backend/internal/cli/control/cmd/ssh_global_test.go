@@ -2,153 +2,45 @@ package cmd
 
 import (
 	"context"
-	"net/http"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect/v2"
-	"connectrpc.com/connect/v2/connecthttp"
 	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
-	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
-type globalSshTestHub struct {
-	leapmuxv1connect.UnimplementedSystemServiceHandler
-	leapmuxv1connect.UnimplementedSshHostServiceHandler
-	leapmuxv1connect.UnimplementedWorkerManagementServiceHandler
-	leapmuxv1connect.UnimplementedWorkspaceServiceHandler
-	leapmuxv1connect.UnimplementedAuthServiceHandler
-	leapmuxv1connect.UnimplementedSectionServiceHandler
-
-	sshEnabled  bool
-	hosts       []*leapmuxv1.SshHost
-	workers     []*leapmuxv1.Worker
-	tabs        []*leapmuxv1.WorkspaceTab
-	workspaces  []*leapmuxv1.Workspace
-	ensureCalls atomic.Int32
-}
-
-func (h *globalSshTestHub) GetSystemInfo(_ context.Context, _ *leapmuxv1.GetSystemInfoRequest) (*leapmuxv1.GetSystemInfoResponse, error) {
-	resp := &leapmuxv1.GetSystemInfoResponse{SshHostsEnabled: h.sshEnabled}
-	if h.sshEnabled {
-		resp.SoloAccess = leapmuxv1.SoloAccess_SOLO_ACCESS_CREDENTIAL_FREE
-	}
-	return resp, nil
-}
-
-func (h *globalSshTestHub) GetCurrentUser(_ context.Context, _ *leapmuxv1.GetCurrentUserRequest) (*leapmuxv1.GetCurrentUserResponse, error) {
-	return &leapmuxv1.GetCurrentUserResponse{
-		SessionReport: &leapmuxv1.SessionReport{
-			User:              &leapmuxv1.User{Id: "u-ssh-test", Username: "alice", IsAdmin: h.sshEnabled},
-			CanManageSshHosts: h.sshEnabled,
-		},
-	}, nil
-}
-
-func (h *globalSshTestHub) ListSshHosts(_ context.Context, _ *leapmuxv1.ListSshHostsRequest) (*leapmuxv1.ListSshHostsResponse, error) {
-	return &leapmuxv1.ListSshHostsResponse{Hosts: h.hosts}, nil
-}
-
-func (h *globalSshTestHub) EnsureSshHost(_ context.Context, req *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error) {
-	h.ensureCalls.Add(1)
-	for _, host := range h.hosts {
-		if host.GetConfig().GetTarget() == req.GetConfig().GetTarget() {
-			return &leapmuxv1.EnsureSshHostResponse{Host: host}, nil
-		}
-	}
-	return &leapmuxv1.EnsureSshHostResponse{
-		Host: &leapmuxv1.SshHost{
-			Id:       "ssh-created",
-			WorkerId: "wrk-ssh-new",
-			Config:   req.GetConfig(),
-			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
-		},
-		Created: true,
-	}, nil
-}
-
-func (h *globalSshTestHub) ListWorkers(_ context.Context, _ *leapmuxv1.ListWorkersRequest) (*leapmuxv1.ListWorkersResponse, error) {
-	return &leapmuxv1.ListWorkersResponse{Workers: h.workers}, nil
-}
-
-func (h *globalSshTestHub) GetWorker(_ context.Context, req *leapmuxv1.GetWorkerRequest) (*leapmuxv1.GetWorkerResponse, error) {
-	for _, w := range h.workers {
-		if w.GetId() == req.GetWorkerId() {
-			return &leapmuxv1.GetWorkerResponse{Worker: w}, nil
-		}
-	}
-	return nil, connect.NewError(connect.CodeNotFound, "worker not found")
-}
-
-func (h *globalSshTestHub) ListWorkspaces(_ context.Context, _ *leapmuxv1.ListWorkspacesRequest) (*leapmuxv1.ListWorkspacesResponse, error) {
-	return &leapmuxv1.ListWorkspacesResponse{Workspaces: h.workspaces}, nil
-}
-
-func (h *globalSshTestHub) ListTabs(_ context.Context, _ *leapmuxv1.ListTabsRequest) (*leapmuxv1.ListTabsResponse, error) {
-	return &leapmuxv1.ListTabsResponse{Tabs: h.tabs}, nil
-}
-
-func (h *globalSshTestHub) ListSections(_ context.Context, _ *leapmuxv1.ListSectionsRequest) (*leapmuxv1.ListSectionsResponse, error) {
-	return &leapmuxv1.ListSectionsResponse{}, nil
-}
-
-func startGlobalSshTestHub(t *testing.T, h *globalSshTestHub) string {
-	t.Helper()
-	mux := http.NewServeMux()
-	cs := connect.NewServer()
-	leapmuxv1connect.RegisterSystemServiceHandler(cs, h)
-	leapmuxv1connect.RegisterSshHostServiceHandler(cs, h)
-	leapmuxv1connect.RegisterWorkerManagementServiceHandler(cs, h)
-	leapmuxv1connect.RegisterWorkspaceServiceHandler(cs, h)
-	leapmuxv1connect.RegisterAuthServiceHandler(cs, h)
-	leapmuxv1connect.RegisterSectionServiceHandler(cs, h)
-	connecthttp.Mount(mux, cs, connecthttp.WithReadMaxBytes(0))
-	srv := hubtransporttest.NewServer(t, mux)
-	t.Cleanup(srv.Close)
-	liveCredentialFor(t, srv.URL)
-	return srv.URL
-}
-
 func TestGlobalSsh_FlagConflictsAndPrecedence(t *testing.T) {
-	isolateCLIEnv(t)
-	h := &globalSshTestHub{
-		sshEnabled: true,
-		workers: []*leapmuxv1.Worker{
-			{Id: "wrk-local-1", Online: false},
-			{Id: "wrk-ssh-1", Online: false},
+	gw := newDefaultGateway("wrk-local-1", "Local GW", true, &leapmuxv1.SshHost{
+		Id:       "ssh-1",
+		WorkerId: "wrk-ssh-1",
+		Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box"},
+		Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+	})
+	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-ssh-1", Online: false})
+	h.tabs = []*leapmuxv1.WorkspaceTab{
+		{
+			WorkspaceId: "ws-1",
+			WorkerId:    "wrk-local-1",
+			Tab:         &leapmuxv1.TabIdent{TabId: "tab-local", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 		},
-		hosts: []*leapmuxv1.SshHost{
-			{
-				Id:       "ssh-1",
-				WorkerId: "wrk-ssh-1",
-				Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box"},
-				Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
-			},
+		{
+			WorkspaceId: "ws-1",
+			WorkerId:    "wrk-ssh-1",
+			Tab:         &leapmuxv1.TabIdent{TabId: "tab-ssh", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 		},
-		tabs: []*leapmuxv1.WorkspaceTab{
-			{
-				WorkspaceId: "ws-1",
-				WorkerId:    "wrk-local-1",
-				Tab:         &leapmuxv1.TabIdent{TabId: "tab-local", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
-			},
-			{
-				WorkspaceId: "ws-1",
-				WorkerId:    "wrk-ssh-1",
-				Tab:         &leapmuxv1.TabIdent{TabId: "tab-ssh", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
-			},
-		},
-		workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}},
 	}
-	hubURL := startGlobalSshTestHub(t, h)
+	h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}}
+	hubURL := h.url
 
 	t.Run("rejects empty --ssh and conflicting --ssh with --worker", func(t *testing.T) {
 		runControl(t, "tab", "list", "--hub", hubURL, "--ssh", "  ").requireFailure(t, cli.CodeUsage)
@@ -164,11 +56,16 @@ func TestGlobalSsh_FlagConflictsAndPrecedence(t *testing.T) {
 		assert.Equal(t, "tab-ssh", tabs[0].(map[string]any)["id"])
 	})
 
-	t.Run("filters tab list and terminal list with --ssh alone", func(t *testing.T) {
+	t.Run("filters tab list and terminal list with --ssh alone and with --via-worker", func(t *testing.T) {
 		tabData := runControl(t, "tab", "list", "--hub", hubURL, "--ssh", "gpu-box").Data(t)
 		tabs := tabData["tabs"].([]any)
 		require.Len(t, tabs, 1)
 		assert.Equal(t, "tab-ssh", tabs[0].(map[string]any)["id"])
+
+		viaTabData := runControl(t, "tab", "list", "--hub", hubURL, "--ssh", "gpu-box", "--via-worker", "wrk-local-1").Data(t)
+		viaTabs := viaTabData["tabs"].([]any)
+		require.Len(t, viaTabs, 1)
+		assert.Equal(t, "tab-ssh", viaTabs[0].(map[string]any)["id"])
 
 		termData := runControl(t, "terminal", "list", "--hub", hubURL, "--ssh", "gpu-box").Data(t)
 		terms := termData["terminals"].([]any)
@@ -188,10 +85,14 @@ func TestGlobalSsh_FlagConflictsAndPrecedence(t *testing.T) {
 	})
 
 	t.Run("git status requires --dir before dialing when --ssh or LEAPMUX_SSH is active", func(t *testing.T) {
-		h.ensureCalls.Store(0)
+		gw.mu.Lock()
+		gw.ensureCalls = 0
+		gw.mu.Unlock()
 		f := runControl(t, "git", "status", "--hub", hubURL, "--ssh", "brand-new-box").requireFailure(t, cli.CodeUsage)
 		assert.Contains(t, f.Message, "--dir is required")
-		assert.Zero(t, h.ensureCalls.Load(), "missing --dir must fail before bootstrapping SSH")
+		gw.mu.Lock()
+		assert.Zero(t, gw.ensureCalls, "missing --dir must fail before bootstrapping SSH")
+		gw.mu.Unlock()
 	})
 
 	t.Run("rpc worker procedure accepts --ssh without requiring --worker", func(t *testing.T) {
@@ -265,45 +166,35 @@ func TestGlobalSsh_StandaloneRefusalsAndDistributedFailFast(t *testing.T) {
 		assert.Contains(t, fFileOpen.Hints[0], "leapmux up")
 	})
 
-	t.Run("distributed hub fails fast for stateful non-wait command when host is offline", func(t *testing.T) {
-		isolateCLIEnv(t)
-		h := &globalSshTestHub{
-			sshEnabled: false,
-			workers:    []*leapmuxv1.Worker{{Id: "wrk-dist-offline", Online: false}},
-		}
-		hubURL := startGlobalSshTestHub(t, h)
+	t.Run("zero-gateway hub fails fast for stateful non-wait command when host is offline", func(t *testing.T) {
+		h := startSshGatewayHarness(t, nil, &leapmuxv1.Worker{Id: "wrk-dist-offline", Online: false})
 
-		f := runControl(t, "agent", "open", "--hub", hubURL, "--ssh", "gpu-box").requireFailure(t, cli.CodeUsage)
-		assert.Contains(t, f.Message, "Hub has SSH disabled")
+		f := runControl(t, "agent", "open", "--hub", h.url, "--ssh", "gpu-box").requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, f.Message, "no online SSH-capable gateway Worker is available")
 		require.NotEmpty(t, f.Hints)
 		assert.Contains(t, f.Hints[0], "leapmux ssh bridge gpu-box")
 		assert.Contains(t, f.Hints[0], "--wait")
 		assert.Contains(t, f.Hints[0], "--transport direct")
 	})
 
-	t.Run("distributed hub reuses already-online linked worker from local ssh-hosts.json", func(t *testing.T) {
-		isolateCLIEnv(t)
-		h := &globalSshTestHub{
-			sshEnabled: false,
-			workers:    []*leapmuxv1.Worker{{Id: "wrk-dist-online", Online: true}},
-			tabs: []*leapmuxv1.WorkspaceTab{
-				{
-					WorkspaceId: "ws-1",
-					WorkerId:    "wrk-dist-online",
-					Tab:         &leapmuxv1.TabIdent{TabId: "tab-dist", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
-				},
+	t.Run("zero-gateway hub reuses already-online linked worker from local ssh-hosts.json", func(t *testing.T) {
+		h := startSshGatewayHarness(t, nil, &leapmuxv1.Worker{Id: "wrk-dist-online", Online: true})
+		h.tabs = []*leapmuxv1.WorkspaceTab{
+			{
+				WorkspaceId: "ws-1",
+				WorkerId:    "wrk-dist-online",
+				Tab:         &leapmuxv1.TabIdent{TabId: "tab-dist", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 			},
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}},
 		}
-		hubURL := startGlobalSshTestHub(t, h)
+		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}}
 
 		st, err := control.DefaultLocalSshHostStore()
 		require.NoError(t, err)
-		saved, err := st.Upsert(hubURL, "u-local", &leapmuxv1.SshHostConfig{Target: "gpu-dist"})
+		saved, err := st.Upsert(h.url, hubChannelUser, &leapmuxv1.SshHostConfig{Target: "gpu-dist"})
 		require.NoError(t, err)
-		require.NoError(t, st.SetWorkerID(hubURL, "u-local", saved.GetId(), "wrk-dist-online"))
+		require.NoError(t, st.SetWorkerID(h.url, hubChannelUser, saved.GetId(), "wrk-dist-online"))
 
-		data := runControl(t, "tab", "list", "--hub", hubURL, "--ssh", "gpu-dist").Data(t)
+		data := runControl(t, "tab", "list", "--hub", h.url, "--ssh", "gpu-dist").Data(t)
 		tabs := data["tabs"].([]any)
 		require.Len(t, tabs, 1)
 		assert.Equal(t, "tab-dist", tabs[0].(map[string]any)["id"])
@@ -385,42 +276,35 @@ func TestGlobalSsh_InsideTabResolvesReadOnlyAndNeverCallsEnsure(t *testing.T) {
 
 func TestGlobalSsh_AmbientEnvIsolationRpcPolicyAndFileOpenDir(t *testing.T) {
 	t.Run("ambient LEAPMUX_SSH does not hijack tab list, skill list, or worker rpc", func(t *testing.T) {
-		isolateCLIEnv(t)
-		h := &globalSshTestHub{
-			sshEnabled: true,
-			workers: []*leapmuxv1.Worker{
-				{Id: "wrk-local-1", Online: true},
-				{Id: "wrk-ssh-1", Online: true},
+		gw := newDefaultGateway("wrk-local-1", "Local GW", true, &leapmuxv1.SshHost{
+			Id:       "ssh-1",
+			WorkerId: "wrk-ssh-1",
+			Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box"},
+			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+		})
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-ssh-1", Online: true})
+		h.tabs = []*leapmuxv1.WorkspaceTab{
+			{
+				WorkspaceId: "ws-1",
+				WorkerId:    "wrk-local-1",
+				Tab:         &leapmuxv1.TabIdent{TabId: "tab-local", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 			},
-			hosts: []*leapmuxv1.SshHost{
-				{
-					Id:       "ssh-1",
-					WorkerId: "wrk-ssh-1",
-					Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box"},
-					Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
-				},
+			{
+				WorkspaceId: "ws-1",
+				WorkerId:    "wrk-ssh-1",
+				Tab:         &leapmuxv1.TabIdent{TabId: "tab-ssh", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
 			},
-			tabs: []*leapmuxv1.WorkspaceTab{
-				{
-					WorkspaceId: "ws-1",
-					WorkerId:    "wrk-local-1",
-					Tab:         &leapmuxv1.TabIdent{TabId: "tab-local", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
-				},
-				{
-					WorkspaceId: "ws-1",
-					WorkerId:    "wrk-ssh-1",
-					Tab:         &leapmuxv1.TabIdent{TabId: "tab-ssh", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
-				},
-			},
-			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}},
 		}
-		hubURL := startGlobalSshTestHub(t, h)
+		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}}
+		hubURL := h.url
 		t.Setenv("LEAPMUX_SSH", "gpu-box")
 
 		// RIPPLE-6: ambient LEAPMUX_SSH must not filter pure Hub tab list or call EnsureSshHost.
 		tabData := runControl(t, "tab", "list", "--hub", hubURL).Data(t)
 		assert.Len(t, tabData["tabs"].([]any), 2)
-		assert.Zero(t, h.ensureCalls.Load())
+		gw.mu.Lock()
+		assert.Zero(t, gw.ensureCalls)
+		gw.mu.Unlock()
 
 		// REMOVALS-1: ambient LEAPMUX_SSH must not switch skill commands into remote mode.
 		root := NewCommand()
@@ -489,22 +373,20 @@ func TestGlobalSsh_AmbientEnvIsolationRpcPolicyAndFileOpenDir(t *testing.T) {
 	})
 
 	t.Run("worker deregister ssh:<target> resolves read-only without calling EnsureSshHost", func(t *testing.T) {
-		isolateCLIEnv(t)
-		h := &globalSshTestHub{
-			sshEnabled: true,
-			hosts: []*leapmuxv1.SshHost{
-				{
-					Id:       "ssh-1",
-					WorkerId: "wrk-ssh-1",
-					Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box"},
-					Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED},
-				},
-			},
-		}
-		hubURL := startGlobalSshTestHub(t, h)
-		// RIPPLE-8: DeregisterWorker is unimplemented on stub, so we reach DeregisterWorker (not EnsureSshHost).
-		_ = runControl(t, "worker", "deregister", "ssh:gpu-box", "--hub", hubURL)
-		assert.Zero(t, h.ensureCalls.Load(), "worker deregister must never call EnsureSshHost")
+		gw := newDefaultGateway("gw-dereg", "Gateway Dereg", true, &leapmuxv1.SshHost{
+			Id:       "ssh-1",
+			WorkerId: "wrk-ssh-1",
+			Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box"},
+			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED},
+		})
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw})
+		data := runControl(t, "worker", "deregister", "ssh:gpu-box", "--hub", h.url).Data(t)
+		assert.Equal(t, "wrk-ssh-1", data["id"])
+		assert.Equal(t, true, data["deregistered"])
+		assert.Equal(t, []string{"wrk-ssh-1"}, h.deregistered)
+		gw.mu.Lock()
+		assert.Zero(t, gw.ensureCalls, "worker deregister must never call EnsureSshHost")
+		gw.mu.Unlock()
 	})
 
 	t.Run("commandUsesAmbientWorker and commandAllowsTemporarySsh cover agent sessions and recoveries", func(t *testing.T) {
@@ -596,5 +478,132 @@ func TestGlobalSsh_AmbientEnvIsolationRpcPolicyAndFileOpenDir(t *testing.T) {
 			}
 		}
 		walk(root)
+	})
+}
+
+func TestGlobalSsh_DirectModeStaleConnectedHostTriggersGetWorkerAndResetRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		args []string
+	}{
+		{name: "via --ssh flag", args: []string{"tab", "list", "--ssh", "direct-box"}},
+		{name: "via --worker ssh: selector", args: []string{"tab", "list", "--worker", "ssh:direct-box"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			saved := &leapmuxv1.SshHost{
+				Id:       "ssh-direct-stale",
+				WorkerId: "wrk-deregistered",
+				Config: &leapmuxv1.SshHostConfig{
+					Target:        "direct-box",
+					TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT,
+				},
+				Status: &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+			}
+			gw := newDefaultGateway("gw-direct-1", "Direct GW", true, saved)
+			gw.onEnsure = func(_ context.Context, req *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error) {
+				assert.NotEmpty(t, req.GetRegistrationKey(), "absent worker_id must speculatively mint a registration key")
+				assert.False(t, req.GetResetStaleRegistration(), "initial EnsureSshHost must not set reset_stale_registration before authoritative GetWorker")
+				return &leapmuxv1.EnsureSshHostResponse{
+					Host: &leapmuxv1.SshHost{
+						Id:       saved.GetId(),
+						WorkerId: "wrk-deregistered",
+						Config:   saved.GetConfig(),
+						Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+					},
+				}, nil
+			}
+			gw.onConnect = func(_ context.Context, req *leapmuxv1.ConnectSshHostRequest) (*leapmuxv1.ConnectSshHostResponse, error) {
+				assert.True(t, req.GetResetStaleRegistration(), "stale recovery retry must pass reset_stale_registration=true")
+				assert.NotEmpty(t, req.GetRegistrationKey(), "stale recovery retry must carry a registration key")
+				return &leapmuxv1.ConnectSshHostResponse{
+					Host: &leapmuxv1.SshHost{
+						Id:       req.GetId(),
+						WorkerId: "wrk-direct-fresh",
+						Config:   saved.GetConfig(),
+						Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+					},
+				}, nil
+			}
+
+			// Do not register wrk-deregistered in Hub ListWorkers: it was deregistered on Hub
+			// while the direct-mode gateway entry remained CONNECTED.
+			h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw})
+			var (
+				getMu          sync.Mutex
+				getWorkerCalls []string
+			)
+			h.onGetWorker = func(_ context.Context, req *leapmuxv1.GetWorkerRequest) (*leapmuxv1.GetWorkerResponse, error) {
+				getMu.Lock()
+				getWorkerCalls = append(getWorkerCalls, req.GetWorkerId())
+				getMu.Unlock()
+				if req.GetWorkerId() == "wrk-deregistered" {
+					return nil, connect.NewError(connect.CodeNotFound, "worker deregistered")
+				}
+				return &leapmuxv1.GetWorkerResponse{
+					Worker: &leapmuxv1.Worker{Id: req.GetWorkerId(), Online: true},
+				}, nil
+			}
+			h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}}
+			h.tabs = []*leapmuxv1.WorkspaceTab{
+				{
+					WorkspaceId: "ws-1",
+					WorkerId:    "wrk-direct-fresh",
+					Tab:         &leapmuxv1.TabIdent{TabId: "tab-direct-fresh", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+				},
+			}
+
+			cmdArgs := append(append([]string(nil), tc.args...), "--hub", h.url)
+			data := runControl(t, cmdArgs...).Data(t)
+			tabs := data["tabs"].([]any)
+			require.Len(t, tabs, 1, "global SSH session must recover stale direct-mode worker and resolve tabs on fresh worker")
+			assert.Equal(t, "tab-direct-fresh", tabs[0].(map[string]any)["id"])
+
+			gw.mu.Lock()
+			assert.Equal(t, 1, gw.ensureCalls)
+			assert.Equal(t, 1, gw.connectCalls)
+			require.NotNil(t, gw.lastConnectReq)
+			assert.True(t, gw.lastConnectReq.GetResetStaleRegistration())
+			gw.mu.Unlock()
+
+			h.mu.Lock()
+			assert.Len(t, h.mintedKeys, 1, "speculatively minted key must be reused by stale-reset retry without minting a second key")
+			h.mu.Unlock()
+
+			getMu.Lock()
+			assert.Equal(t, []string{"wrk-deregistered", "wrk-direct-fresh"}, getWorkerCalls)
+			getMu.Unlock()
+		})
+	}
+
+	t.Run("known connected direct-mode host returns fast without calling EnsureSshHost", func(t *testing.T) {
+		saved := &leapmuxv1.SshHost{
+			Id:       "ssh-direct-live",
+			WorkerId: "wrk-direct-live",
+			Config: &leapmuxv1.SshHostConfig{
+				Target:        "direct-live-box",
+				TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT,
+			},
+			Status: &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+		}
+		gw := newDefaultGateway("gw-direct-2", "Direct GW 2", true, saved)
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-direct-live", Online: true})
+		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}}
+		h.tabs = []*leapmuxv1.WorkspaceTab{
+			{
+				WorkspaceId: "ws-1",
+				WorkerId:    "wrk-direct-live",
+				Tab:         &leapmuxv1.TabIdent{TabId: "tab-direct-live", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+			},
+		}
+
+		data := runControl(t, "tab", "list", "--ssh", "direct-live-box", "--hub", h.url).Data(t)
+		tabs := data["tabs"].([]any)
+		require.Len(t, tabs, 1)
+		assert.Equal(t, "tab-direct-live", tabs[0].(map[string]any)["id"])
+
+		gw.mu.Lock()
+		assert.Zero(t, gw.ensureCalls)
+		assert.Zero(t, gw.connectCalls)
+		gw.mu.Unlock()
 	})
 }

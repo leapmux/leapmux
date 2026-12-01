@@ -2,7 +2,7 @@ import type { Component } from 'solid-js'
 import { createSignal, Show } from 'solid-js'
 import { useAuth } from '~/context/AuthContext'
 
-/** Recovery for an outgoing desktop session whose tunnel or SSH host reset failed. */
+/** Recovery for an outgoing desktop session whose tunnel or local Worker reset failed. */
 export const DesktopResetRecovery: Component = () => {
   const auth = useAuth()
   const [retrying, setRetrying] = createSignal(false)

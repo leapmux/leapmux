@@ -3,13 +3,14 @@ package leapmux.v1;
 
 import "leapmux/v1/access.proto";
 import "leapmux/v1/common.proto";
+import "leapmux/v1/ssh_types.proto";
 import "leapmux/v1/tab_creation.proto";
 
 // WorkerPrivateService is a worker-side service whose RPCs travel
 // only over an E2EE channel. It carries content the hub deliberately
-// doesn't see (tab titles, tab payloads). Frontends and the CLI
-// subscribe once per worker that hosts any of their tabs; titles and
-// payloads never traverse the hub.
+// doesn't see (tab titles, tab payloads, supervised SSH hosts). Frontends and
+// the CLI subscribe once per worker that hosts any of their tabs or supervises
+// SSH hosts; titles, payloads, and SSH metadata never traverse the hub.
 service WorkerPrivateService {
   option (leapmux.v1.host) = SERVICE_HOST_WORKER;
   // WatchWorkerPrivateEvents streams the calling user's private events
@@ -117,6 +118,7 @@ message WorkerPrivateEvent {
     TabStatusChanged     tab_status_changed     = 7;
     UserNotificationCleared user_notification_cleared = 8;
     TabTunnelsChanged    tab_tunnels_changed    = 9;
+    SshHostsChanged      ssh_hosts_changed      = 10;
   }
 }
 
@@ -415,4 +417,12 @@ message TabTunnelInfo {
   string target_worker_id = 4;
   string target_addr = 5;
   uint32 target_port = 6;
+}
+
+// SshHostsChanged carries the complete SSH host inventory supervised by this
+// Worker for the authenticated owner. Always sent once on WatchWorkerPrivateEvents
+// bootstrap when ssh_hosts_enabled is true (even when hosts is empty) and on
+// every CRUD or live status transition.
+message SshHostsChanged {
+  repeated SshHost hosts = 1;
 }

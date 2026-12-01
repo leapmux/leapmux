@@ -1,4 +1,5 @@
 import type { Locator, Page } from '@playwright/test'
+import type { ChildProcess } from 'node:child_process'
 import type { SshFixtureHandle } from './helpers/sshFixture'
 import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
@@ -7,10 +8,22 @@ import { expect } from '@playwright/test'
 import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { devServerTest } from './dev-server-fixtures'
-import { withCleanup } from './helpers/cleanup'
+import {
+  deregisterWorkerViaAPI,
+  signUpViaAPI,
+  TEST_ADMIN_DISPLAY_NAME,
+  TEST_ADMIN_PASSWORD,
+  TEST_ADMIN_USERNAME,
+} from './helpers/api'
+import { cleanupOnFailure, finishCleanup, withCleanup } from './helpers/cleanup'
 import { mintCLITokenForAdmin, runCLI, spawnCLILive } from './helpers/cli'
-import { getGlobalState } from './helpers/server'
-import { startSshFixture } from './helpers/sshFixture'
+import { spawnRegisteredWorker } from './helpers/nativeWorker'
+import { stopProcess } from './helpers/process'
+import { spawnTestProcess } from './helpers/processRegistry'
+import { createTestDirectory } from './helpers/runDirectory'
+import { getGlobalState, hubSpawnEnv, waitForHubStart } from './helpers/server'
+import { createServerOutput } from './helpers/serverOutput'
+import { startSshFixture, waitForWorkerSshEnabled } from './helpers/sshFixture'
 import { activeXterm, typeInTerminal, waitForTerminalReady, waitForTerminalText } from './helpers/terminal'
 import {
   expandSidebarSection,
@@ -172,6 +185,22 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await expect(connectedRow.getByTestId('worker-ssh-badge')).toHaveText('SSH')
     await expect(connectedRow.locator('[data-status="connected"]')).toBeVisible()
     await expect(workersSection.locator('[data-testid="ssh-host-row"]:visible')).toHaveCount(0)
+
+    // With zero tabs open, an out-of-band CLI disconnect still reaches the browser
+    // live via WatchWorkerPrivateEvents (SshHostsChanged) without reloading.
+    const cli = await mintCLITokenForAdmin(server)
+    await withCleanup(async () => {
+      await runCLI(cli, ['ssh', 'disconnect', server.alias], {
+        env: {
+          LEAPMUX_SSH_CONFIG: server.sshConfigPath,
+          LEAPMUX_SSH_KNOWN_HOSTS: server.knownHostsPath,
+          LEAPMUX_SSH_WORKER_BINARY: getGlobalState().binaryPath,
+        },
+      })
+      await expect(connectedRow.locator('[data-status="disconnected"]')).toBeVisible()
+    }, async () => {
+      rmSync(cli.path, { recursive: true, force: true })
+    })
   })
 
   test('opens Connect SSH host from Register worker dialog and edits display name via context menu', async ({ page, server }) => {
@@ -261,7 +290,9 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await expect(menu).toContainText('+ Connect SSH host...')
 
     // Click the offline SAVED SSH HOSTS entry to connect inline and auto-select it.
-    await menu.getByTestId(`loading-menu-option-__ssh_connect__:${stagingHostId}`).first().click()
+    await menu.getByTestId(
+      `loading-menu-option-__ssh_connect__:${encodeURIComponent(server.workerId)}:${encodeURIComponent(stagingHostId!)}`,
+    ).first().click()
     await expect(wsDialog.getByTestId('worker-select-menu-trigger')).toContainText('SSH Staging')
 
     // Create a workspace on the connected SSH Worker pointing at the remote Git repo.
@@ -560,5 +591,164 @@ test.describe('SSH hosts (UI and CLI)', () => {
     }, async () => {
       rmSync(cli.path, { recursive: true, force: true })
     })
+  })
+
+  test('switches SSH gateways via DropdownMenu, re-discovers config hosts, and labels rows via gateway', async ({ page, server }) => {
+    const secondDir = createTestDirectory('leapmux-e2e-ssh-gw2-')
+    const secondDataDir = join(secondDir, 'worker')
+    const secondSshConfigPath = join(secondDir, 'ssh_config')
+    const secondAlias = 'second-gw-box'
+    server.writeConfigForAliases(secondSshConfigPath, [secondAlias])
+    const output = createServerOutput()
+    let secondProc: ChildProcess | undefined
+    let secondWorkerId: string | undefined
+
+    await withCleanup(async () => {
+      const registered = await spawnRegisteredWorker(server, {
+        name: 'Second Gateway',
+        dataDir: secondDataDir,
+        env: {
+          ...getGlobalState().agentEnv,
+          LEAPMUX_SSH_CONFIG: secondSshConfigPath,
+          LEAPMUX_SSH_KNOWN_HOSTS: server.knownHostsPath,
+          LEAPMUX_SSH_WORKER_BINARY: getGlobalState().binaryPath,
+        },
+        output,
+      })
+      secondProc = registered.proc
+      secondWorkerId = registered.workerId
+      await waitForWorkerSshEnabled(server.hubUrl, server.adminToken, secondWorkerId)
+
+      const workersSection = await openWorkersSidebar(page, server.adminToken)
+      await expect(workersSection.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'Second Gateway' }).first()).toBeVisible()
+      const primaryWorkerName = (await workersSection
+        .locator('[data-testid="worker-row"]:visible')
+        .filter({ hasNotText: 'Second Gateway' })
+        .first()
+        .getByTestId('worker-name')
+        .textContent())?.trim() ?? ''
+      expect(primaryWorkerName).toBeTruthy()
+
+      await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
+      const dialog = page.getByTestId('ssh-host-dialog')
+      await expect(dialog).toBeVisible()
+
+      // Gateway picker uses DropdownMenu (never native <select>) when >1 gateway is online.
+      await expect(dialog.locator('select')).toHaveCount(0)
+      const gatewayTrigger = dialog.getByTestId('ssh-gateway-picker-trigger')
+      await expect(gatewayTrigger).toBeVisible()
+
+      // Select the primary gateway and confirm its config hosts appear.
+      await gatewayTrigger.click()
+      await page.getByTestId(`ssh-gateway-option-${server.workerId}`).click()
+      await expect(dialog.getByTestId('ssh-config-heading')).toContainText(primaryWorkerName)
+      await expect(dialog.getByTestId(`ssh-config-host-${server.alias}`)).toBeVisible()
+      await expect(dialog.getByTestId(`ssh-config-host-${secondAlias}`)).toHaveCount(0)
+
+      // Switch to Second Gateway and confirm config discovery re-runs against its ssh_config.
+      await gatewayTrigger.click()
+      await page.getByTestId(`ssh-gateway-option-${secondWorkerId}`).click()
+      await expect(dialog.getByTestId('ssh-config-heading')).toContainText('Second Gateway')
+      await expect(dialog.getByTestId(`ssh-config-host-${secondAlias}`)).toBeVisible()
+      await expect(dialog.getByTestId(`ssh-config-host-${server.alias}`)).toHaveCount(0)
+
+      // Save an SSH host on Second Gateway and verify multi-gateway labels across all 3 surfaces.
+      await dialog.getByTestId(`ssh-config-host-${secondAlias}`).click()
+      await dialog.getByTestId('ssh-host-display-name-input').fill('Second GW Host')
+      await dialog.getByTestId('ssh-host-save').click()
+      await expect(dialog).toHaveCount(0)
+
+      // 1. WorkerSectionContent displays `via Second Gateway`.
+      const savedRow = workersSection
+        .locator('[data-testid="ssh-host-row"][data-ssh-host-id]:visible')
+        .filter({ hasText: 'Second GW Host' })
+        .first()
+      await expect(savedRow).toBeVisible()
+      await expect(workersSection.getByTestId('ssh-host-gateway').first()).toHaveText('via Second Gateway')
+
+      // 2. WorkerContextMenu displays `Gateway: Second Gateway`.
+      await openSshRowMenu(workersSection, 'Second GW Host')
+      const gatewayInfoItem = page.getByRole('menuitem').filter({ hasText: 'Gateway:' }).first()
+      await expect(gatewayInfoItem).toBeVisible()
+      await expect(gatewayInfoItem).toContainText('Second Gateway')
+      await page.keyboard.press('Escape')
+
+      // 3. WorkerSelector displays `Second GW Host · via Second Gateway`.
+      await openNewWorkspaceDialog(page)
+      const wsDialog = page.getByRole('dialog')
+      await openMenu(wsDialog, 'worker-select-menu')
+      const selectorMenu = wsDialog.getByTestId('worker-select-menu')
+      await expect(selectorMenu).toContainText('Second GW Host \u00B7 via Second Gateway')
+    }, async () => {
+      await finishCleanup([
+        secondProc
+          ? stopProcess(secondProc)
+          : Promise.resolve(),
+        secondWorkerId
+          ? deregisterWorkerViaAPI(server.hubUrl, server.adminToken, secondWorkerId)
+          : Promise.resolve(),
+      ])
+      rmSync(secondDir, { recursive: true, force: true })
+    })
+  })
+})
+
+interface ZeroGatewayHubHandle {
+  hubUrl: string
+  adminToken: string
+  proc: ChildProcess
+  dataDir: string
+}
+
+const zeroGatewayTest = devServerTest<ZeroGatewayHubHandle>(async (use) => {
+  const dataDir = createTestDirectory('leapmux-e2e-ssh-zero-gw-')
+  let proc: ChildProcess | undefined
+
+  const cleanup = async () => {
+    if (proc)
+      await stopProcess(proc)
+    rmSync(dataDir, { recursive: true, force: true })
+  }
+
+  const handle = await cleanupOnFailure(async () => {
+    proc = spawnTestProcess(getGlobalState().binaryPath, [
+      'daemon',
+      'hub',
+      'run',
+      '--listen',
+      '127.0.0.1:0',
+      '--data-dir',
+      dataDir,
+    ], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: hubSpawnEnv(),
+    })
+    proc.stdout?.resume()
+    proc.stderr?.resume()
+    const { hubUrl } = await waitForHubStart(join(dataDir, 'state.json'), proc)
+    const adminToken = await signUpViaAPI(hubUrl, TEST_ADMIN_USERNAME, TEST_ADMIN_PASSWORD, TEST_ADMIN_DISPLAY_NAME)
+    return { hubUrl, adminToken, proc, dataDir }
+  }, cleanup)
+
+  try {
+    await use(handle)
+  }
+  finally {
+    await cleanup()
+  }
+})
+
+zeroGatewayTest.describe('SSH hosts (zero gateways)', () => {
+  zeroGatewayTest('shows the unavailable callout when no SSH-capable Worker is online', async ({ page, server }) => {
+    await openWorkersSidebar(page, server.adminToken)
+
+    await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
+    const dialog = page.getByTestId('ssh-host-dialog')
+    await expect(dialog).toBeVisible()
+
+    const unavailable = dialog.getByTestId('ssh-host-unavailable')
+    await expect(unavailable).toBeVisible()
+    await expect(unavailable).toContainText('Run local Worker on this device')
+    await expect(dialog.getByTestId('ssh-host-save-connect')).toHaveCount(0)
   })
 })

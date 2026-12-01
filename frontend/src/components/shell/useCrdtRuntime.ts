@@ -72,11 +72,6 @@ export interface UseCrdtRuntimeOpts {
    * worker section's own effect seeds the first `listWorkers`.
    */
   onWorkersChanged: () => void
-  /**
-   * Called when Hub-hosted SSH host records or live statuses change, and on
-   * every bootstrap.
-   */
-  onSshHostsChanged?: () => void
 }
 
 export interface CrdtRuntime {
@@ -631,7 +626,6 @@ export function useCrdtRuntime(opts: UseCrdtRuntimeOpts): CrdtRuntime {
     ready: hydrated,
     onWorkspaceLifecycleChanged: () => opts.onWorkspaceLifecycleChanged(),
     onWorkersChanged: () => opts.onWorkersChanged(),
-    onSshHostsChanged: () => opts.onSshHostsChanged?.(),
     onSubscriberClientId: id => setEffectiveClientId(id),
     onPendingDropped: () => {
     // EntityRemoved dropped at least one pending op (a redacted

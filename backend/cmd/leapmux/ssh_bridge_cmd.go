@@ -26,7 +26,7 @@ func newSshBridgeCommand() *cobra.Command {
 		},
 	})
 	cmd.Hidden = true
-	cli.DisallowInheritedFlags(cmd, "hub", "ssh")
+	cli.DisallowInheritedFlags(cmd, "hub", "ssh", "via-worker")
 	cli.MarkLocalOnly(cmd)
 	return cmd
 }

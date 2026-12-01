@@ -29,7 +29,7 @@ describe('DesktopResetRecovery', () => {
   })
 
   it('renders the alert banner, disables the button while retrying, and clears when recovery succeeds', async () => {
-    const [err, setErr] = createSignal<string | null>('Retry the SSH host action to finish the desktop SSH reset.')
+    const [err, setErr] = createSignal<string | null>('Retry the tunnel action to finish the desktop tunnel reset. Retry desktop cleanup to finish stopping the local Worker.')
     mockAuth.error = err
     const retryDeferred = deferred<void>()
     mockAuth.retry.mockImplementation(() => retryDeferred.promise.then(() => {
@@ -39,7 +39,7 @@ describe('DesktopResetRecovery', () => {
     render(() => <DesktopResetRecovery />)
     const banner = screen.getByTestId('desktop-reset-recovery')
     expect(banner).toHaveAttribute('role', 'alert')
-    expect(banner).toHaveTextContent('Retry the SSH host action to finish the desktop SSH reset.')
+    expect(banner).toHaveTextContent('Retry the tunnel action to finish the desktop tunnel reset. Retry desktop cleanup to finish stopping the local Worker.')
 
     const button = screen.getByRole('button', { name: 'Retry desktop cleanup' })
     fireEvent.click(button)

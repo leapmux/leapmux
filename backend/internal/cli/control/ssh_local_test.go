@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -43,49 +44,15 @@ func (h *stubWorkerMgmtHandler) DeregisterWorker(_ context.Context, req *leapmux
 	return &leapmuxv1.DeregisterWorkerResponse{}, nil
 }
 
-type stubSystemHandler struct {
-	leapmuxv1connect.UnimplementedSystemServiceHandler
-	sshEnabled bool
-	soloAccess leapmuxv1.SoloAccess
-}
-
-func (h *stubSystemHandler) GetSystemInfo(_ context.Context, _ *leapmuxv1.GetSystemInfoRequest) (*leapmuxv1.GetSystemInfoResponse, error) {
-	return &leapmuxv1.GetSystemInfoResponse{
-		SshHostsEnabled: h.sshEnabled,
-		SoloAccess:      h.soloAccess,
-	}, nil
-}
-
-type stubAuthHandler struct {
-	leapmuxv1connect.UnimplementedAuthServiceHandler
-	isAdmin           bool
-	canManageSshHosts bool
-	calls             int
-}
-
-func (h *stubAuthHandler) GetCurrentUser(_ context.Context, _ *leapmuxv1.GetCurrentUserRequest) (*leapmuxv1.GetCurrentUserResponse, error) {
-	h.calls++
-	return &leapmuxv1.GetCurrentUserResponse{
-		SessionReport: &leapmuxv1.SessionReport{
-			User:              &leapmuxv1.User{Id: "usr-1", Username: "alice", IsAdmin: h.isAdmin},
-			CanManageSshHosts: h.canManageSshHosts,
-		},
-	}, nil
-}
-
 func TestLocalSshManagerDistributedMode(t *testing.T) {
 	t.Parallel()
 
 	workerMgmt := &stubWorkerMgmtHandler{
 		onlineWorkers: map[string]bool{"wrk-online": true},
 	}
-	sysHandler := &stubSystemHandler{sshEnabled: false}
-	authHandler := &stubAuthHandler{canManageSshHosts: false}
 
 	rpcServer := connect.NewServer()
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(rpcServer, workerMgmt)
-	leapmuxv1connect.RegisterSystemServiceHandler(rpcServer, sysHandler)
-	leapmuxv1connect.RegisterAuthServiceHandler(rpcServer, authHandler)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpcServer)
 	srv := httptest.NewServer(mux)
@@ -97,11 +64,6 @@ func TestLocalSshManagerDistributedMode(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotNil(t, client.StreamHTTPClient)
-	require.NotNil(t, client.SshHostServiceLong())
-
-	enabled, err := HubSshEnabled(context.Background(), client)
-	require.NoError(t, err)
-	assert.False(t, enabled)
 
 	storePath := filepath.Join(t.TempDir(), "ssh-hosts.json")
 	store := NewLocalSshHostStore(storePath)
@@ -168,31 +130,42 @@ func TestLocalSshManagerDistributedMode(t *testing.T) {
 	assert.Empty(t, afterRemove)
 }
 
-func TestHubSshEnabled_ReadsSessionReportInOneRPC(t *testing.T) {
+func TestLocalSshManager_DialPipeSkipsHubTransportNewAndResolveAmbiguous(t *testing.T) {
 	t.Parallel()
 
-	authHandler := &stubAuthHandler{canManageSshHosts: false}
-	rpcServer := connect.NewServer()
-	leapmuxv1connect.RegisterAuthServiceHandler(rpcServer, authHandler)
-	mux := http.NewServeMux()
-	connecthttp.Mount(mux, rpcServer)
-	srv := httptest.NewServer(mux)
-	t.Cleanup(srv.Close)
-
-	client, err := newHubClient(srv.URL, &CredentialFile{AccessToken: "tok"})
+	store := NewLocalSshHostStore(filepath.Join(t.TempDir(), "ssh-hosts.json"))
+	// Deliberately use an invalid HubURL so hubtransport.New would fail if called.
+	client := &HubClient{HubURL: "not-a-valid-scheme://invalid", UserID: "usr-1"}
+	mgr, err := NewLocalSshManager(client, store)
 	require.NoError(t, err)
+	mgr.DialPipe = func(context.Context) (net.Conn, error) {
+		c1, c2 := net.Pipe()
+		_ = c2.Close()
+		return c1, nil
+	}
 
-	enabled, err := HubSshEnabled(t.Context(), client)
+	sup, ownerID, closeEndpoint, err := mgr.newSupervisor(t.Context(), true)
 	require.NoError(t, err)
-	assert.False(t, enabled)
-	assert.Equal(t, 1, authHandler.calls)
-	assert.Equal(t, "usr-1", client.UserID, "HubSshEnabled populates UserID from GetCurrentUser")
+	assert.Equal(t, "usr-1", ownerID)
+	require.NoError(t, sup.Shutdown(t.Context()))
+	closeEndpoint()
 
-	authHandler.canManageSshHosts = true
-	enabled, err = HubSshEnabled(t.Context(), client)
-	require.NoError(t, err)
-	assert.True(t, enabled)
-	assert.Equal(t, 2, authHandler.calls)
+	// Duplicate exact ID and duplicate canonical target across gateways return ambiguity.
+	dupHosts := []*leapmuxv1.SshHost{
+		{Id: "h-1", Config: &leapmuxv1.SshHostConfig{Target: "alice@gpu-box"}},
+		{Id: "h-2", Config: &leapmuxv1.SshHostConfig{Target: "ssh://alice@GPU-BOX"}},
+	}
+	found, amb := ResolveSshHostInSlice(dupHosts, "alice@gpu-box")
+	assert.Nil(t, found)
+	assert.Len(t, amb, 2)
+
+	dupIDs := []*leapmuxv1.SshHost{
+		{Id: "same-id", Config: &leapmuxv1.SshHostConfig{Target: "box-a"}},
+		{Id: "same-id", Config: &leapmuxv1.SshHostConfig{Target: "box-b"}},
+	}
+	found, amb = ResolveSshHostInSlice(dupIDs, "same-id")
+	assert.Nil(t, found)
+	assert.Len(t, amb, 2)
 }
 
 func TestLocalSshHostStore_ScopeValidationTrimAndConcurrency(t *testing.T) {

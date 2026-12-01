@@ -218,12 +218,18 @@ func (a *App) runBrowserAuth(c *browserAuthCeremony) {
 // accepted cookie write without holding lifecycleMu across disk I/O.
 func (a *App) completeBrowserAuth(c *browserAuthCeremony) (bool, string) {
 	outcome := a.awaitBrowserAuth(c)
+	var releaseSessionFile func()
 	if outcome.cookies != nil {
 		release, err := a.sessionFiles.lock(c.ctx, sessionFileName(outcome.cookies.live.base))
 		if err != nil {
 			return false, ""
 		}
-		defer release()
+		releaseSessionFile = release
+		defer func() {
+			if releaseSessionFile != nil {
+				releaseSessionFile()
+			}
+		}()
 	}
 	unlock, err := a.acquireLifecycleLock()
 	if err != nil {
@@ -242,6 +248,10 @@ func (a *App) completeBrowserAuth(c *browserAuthCeremony) (bool, string) {
 	}
 	if outcome.cookies != nil {
 		outcome.cookies.commit()
+		if releaseSessionFile != nil {
+			releaseSessionFile()
+			releaseSessionFile = nil
+		}
 		if c.kind == desktoppb.BrowserAuthKind_BROWSER_AUTH_KIND_SIGN_IN {
 			a.retireConnectionRelays(c.connection)
 		}
@@ -262,8 +272,8 @@ func (a *App) retireConnectionRelays(connection *desktopConnection) {
 		a.tunnels.CloseAll()
 	}
 	a.lifecycleMu.Unlock()
-	if matched {
-		a.sshHosts.ResetConnectionSession()
+	if matched && a.localWorker != nil {
+		a.localWorker.ResetConnectionSession(connection.proxy)
 	}
 }
 

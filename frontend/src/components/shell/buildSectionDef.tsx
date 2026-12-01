@@ -3,6 +3,7 @@ import type { SidebarSectionDef } from './CollapsibleSidebar'
 import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { SectionActions } from './sectionUtils'
 import type { WorkspaceOperations } from './useWorkspaceOperations'
+import type { ManagedSshHost } from '~/api/sshHosts'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
@@ -11,7 +12,6 @@ import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
-import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
@@ -138,13 +138,18 @@ export interface SectionDefContext {
 
   // Workers section
   workers: Worker[]
-  sshHosts: SshHost[]
+  sshHosts: ManagedSshHost[]
   /**
    * Whether the desktop shell runs its own bundled sidecar. Half of the
    * "is this worker local" test; the other half is the worker's own
    * `autoRegistered` flag. See `~/lib/workerLocality`.
    */
   localSolo: boolean
+  /**
+   * Reactive ID of Desktop Distributed mode's running local Worker, or empty.
+   * See `~/lib/workerLocality`.
+   */
+  localWorkerId: string
   workerInfoFn: (id: string) => WorkerInfo | null
   /** See `WorkspaceTabTreeProps.isWorkerStreamOnline`. */
   isWorkerStreamOnline: (workerId: string) => boolean
@@ -301,7 +306,7 @@ export function buildSectionDef(
           // Derived here, beside the liveness predicate and exactly the same
           // way: one line off `ctx.workers` and one flag, rather than a prop
           // threaded down the whole sidebar chain.
-          isLocalWorkerFn={workerId => isLocalWorker(ctx.workers, workerId, ctx.localSolo)}
+          isLocalWorkerFn={workerId => isLocalWorker(ctx.workers, workerId, ctx.localSolo, ctx.localWorkerId)}
           isWorkerStreamOnline={ctx.isWorkerStreamOnline}
           {...(ctx.workspaceStartActions !== undefined
             ? { startActions: ctx.workspaceStartActions }

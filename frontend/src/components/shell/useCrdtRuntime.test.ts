@@ -49,7 +49,6 @@ const userEventsSpy = vi.hoisted(() => ({
   onFatalClose: null as null | ((info: { code: number, reason: string }) => void),
   // Captured so a test can fire the list-change events the hook reports.
   onWorkersChanged: null as null | (() => void),
-  onSshHostsChanged: null as null | (() => void),
   onWorkspaceLifecycleChanged: null as null | (() => void),
   // Captured so a test can assert WHICH identity the runtime hands the hook.
   // `useUserEvents` compares it against each frame's raw `user_id`, so a
@@ -61,14 +60,12 @@ vi.mock('./useUserEvents', () => ({
     ready?: () => boolean
     onFatalClose?: (info: { code: number, reason: string }) => void
     onWorkersChanged?: () => void
-    onSshHostsChanged?: () => void
     onWorkspaceLifecycleChanged?: () => void
     userId: () => string
   }) => {
     userEventsSpy.ready = opts.ready ?? (() => true)
     userEventsSpy.onFatalClose = opts.onFatalClose ?? null
     userEventsSpy.onWorkersChanged = opts.onWorkersChanged ?? null
-    userEventsSpy.onSshHostsChanged = opts.onSshHostsChanged ?? null
     userEventsSpy.onWorkspaceLifecycleChanged = opts.onWorkspaceLifecycleChanged ?? null
     userEventsSpy.userId = opts.userId
     return {
@@ -1089,7 +1086,6 @@ describe('useCrdtRuntime worker list changes', () => {
     userEventsSpy.ready = null
     userEventsSpy.userId = null
     userEventsSpy.onWorkersChanged = null
-    userEventsSpy.onSshHostsChanged = null
     userEventsSpy.onWorkspaceLifecycleChanged = null
   })
 
@@ -1101,7 +1097,6 @@ describe('useCrdtRuntime worker list changes', () => {
 
   function mountWithCallbacks(callbacks: {
     onWorkersChanged: () => void
-    onSshHostsChanged?: () => void
     onWorkspaceLifecycleChanged: () => void
   }) {
     let dispose = () => {}
@@ -1121,18 +1116,14 @@ describe('useCrdtRuntime worker list changes', () => {
 
   it('forwards each worker list change to the caller, and to no other callback', () => {
     const onWorkersChanged = vi.fn()
-    const onSshHostsChanged = vi.fn()
     const onWorkspaceLifecycleChanged = vi.fn()
-    const dispose = mountWithCallbacks({ onWorkersChanged, onSshHostsChanged, onWorkspaceLifecycleChanged })
+    const dispose = mountWithCallbacks({ onWorkersChanged, onWorkspaceLifecycleChanged })
     expect(userEventsSpy.onWorkersChanged).not.toBeNull()
-    expect(userEventsSpy.onSshHostsChanged).not.toBeNull()
 
     userEventsSpy.onWorkersChanged!()
     userEventsSpy.onWorkersChanged!()
-    userEventsSpy.onSshHostsChanged!()
 
     expect(onWorkersChanged).toHaveBeenCalledTimes(2)
-    expect(onSshHostsChanged).toHaveBeenCalledTimes(1)
     expect(onWorkspaceLifecycleChanged).not.toHaveBeenCalled()
     dispose()
   })

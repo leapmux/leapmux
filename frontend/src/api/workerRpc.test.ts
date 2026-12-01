@@ -11,6 +11,7 @@ import { EncryptionMode, GetWorkerHandshakeParamsResponseSchema } from '~/genera
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { WorkerFileService } from '~/generated/proto/leapmux/v1/file_pb'
 import { WorkerGitService } from '~/generated/proto/leapmux/v1/git_pb'
+import { SshHostService } from '~/generated/proto/leapmux/v1/ssh_pb'
 import { WorkerTerminalService } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
 import { WorkerSystemService } from '~/generated/proto/leapmux/v1/worker_system_pb'
@@ -241,13 +242,14 @@ function isService(value: unknown): value is DescService {
 
 describe('worker service clients', () => {
   async function clientsByService(): Promise<ReadonlyArray<[string, DescService, Record<string, unknown>]>> {
-    const { workerAgent, workerAgentInput, workerFile, workerGit, workerPrivate, workerSystem, workerTab, workerTerminal } = await import('./workerRpc')
+    const { workerAgent, workerAgentInput, workerFile, workerGit, workerPrivate, workerSshHost, workerSystem, workerTab, workerTerminal } = await import('./workerRpc')
     return [
       ['workerAgent', WorkerAgentService, workerAgent],
       ['workerAgentInput', WorkerAgentInputService, workerAgentInput],
       ['workerFile', WorkerFileService, workerFile],
       ['workerGit', WorkerGitService, workerGit],
       ['workerPrivate', WorkerPrivateService, workerPrivate],
+      ['workerSshHost', SshHostService, workerSshHost],
       ['workerSystem', WorkerSystemService, workerSystem],
       ['workerTab', WorkerTabService, workerTab],
       ['workerTerminal', WorkerTerminalService, workerTerminal],

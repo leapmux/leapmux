@@ -1,10 +1,11 @@
 import type { Accessor, Component } from 'solid-js'
+import type { ManagedSshHost } from '~/api/sshHosts'
 import type { LoadingMenuOption } from '~/components/common/LoadingMenu'
-import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import type { SshGatewayWorker } from '~/components/workers/sshHostFormat'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createMemo, createSignal, onCleanup, Show } from 'solid-js'
 import { Portal } from 'solid-js/web'
-import { sshHostsBackend } from '~/api/sshHosts'
+import { getCapabilities, localWorkerId } from '~/api/platformBridge'
 import { LabeledField } from '~/components/common/LabeledField'
 import { LoadingMenu } from '~/components/common/LoadingMenu'
 import { RefreshButton } from '~/components/common/RefreshButton'
@@ -13,9 +14,13 @@ import { createSshConnectController } from '~/components/workers/createSshConnec
 import { SshHostDialog } from '~/components/workers/SshHostDialog'
 import {
   buildSshHostByWorkerId,
+  decodeManagedSshHostMenuValue,
+  deriveSshGatewayWorkers,
+  encodeManagedSshHostMenuValue,
   formatSshProgress,
   formatSshTargetSummary,
   isSshInProgress,
+  resolveGatewayName,
   sshHostDisplayName,
 } from '~/components/workers/sshHostFormat'
 import { SshHostKeyDialog } from '~/components/workers/SshHostKeyDialog'
@@ -24,7 +29,6 @@ import { formatErrorMessage } from '~/lib/errors'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 
-const SSH_CONNECT_PREFIX = '__ssh_connect__:'
 const SSH_CONNECT_NEW = '__ssh_connect_new__'
 
 /**
@@ -45,7 +49,8 @@ export interface WorkerSelectorState {
   workersRefreshing: Accessor<boolean>
   refreshWorkers: () => Promise<void> | void
   prefetchOnlineWorkerInfos: () => void
-  sshHosts?: Accessor<SshHost[]>
+  sshHosts?: Accessor<ManagedSshHost[]>
+  sshGatewayWorkers?: Accessor<SshGatewayWorker[]>
   sshAvailable?: Accessor<boolean>
   onSshWorkerConnected?: (workerId: string) => Promise<void> | void
 }
@@ -67,9 +72,30 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
     ? props.state.sshHosts()
     : sshHostsStore.hosts())
 
+  const gatewayWorkers = createMemo<SshGatewayWorker[]>(() => {
+    if (props.state.sshGatewayWorkers)
+      return props.state.sshGatewayWorkers()
+    const caps = getCapabilities()
+    return deriveSshGatewayWorkers(props.state.workers(), workerInfoStore.workerInfo, {
+      localSolo: caps.localSolo,
+      localWorkerId: caps.localWorker
+        ? localWorkerId()
+        : '',
+    })
+  })
+
   const sshAvailable = () => (props.state.sshAvailable
     ? props.state.sshAvailable()
-    : sshHostsBackend() !== 'unavailable')
+    : gatewayWorkers().length > 0)
+
+  const showGatewayLabel = createMemo(() => {
+    const gatewayIds = new Set<string>()
+    for (const gw of gatewayWorkers())
+      gatewayIds.add(gw.id)
+    for (const entry of sshHosts())
+      gatewayIds.add(entry.gatewayWorkerId)
+    return gatewayIds.size > 1
+  })
 
   const sshHostByWorkerId = createMemo(() => buildSshHostByWorkerId(sshHosts()))
 
@@ -86,20 +112,19 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
   }
 
   const sshConnect = createSshConnectController({
-    resolveHost: id => sshHosts().find(h => h.id === id) ?? sshHostsStore.hostById(id),
-    requireWorkerId: true,
-    onConnected: (host) => {
+    resolveHost: (gatewayWorkerId, hostId) =>
+      sshHosts().find(e => e.gatewayWorkerId === gatewayWorkerId && e.host.id === hostId)?.host
+      ?? sshHostsStore.hostById(gatewayWorkerId, hostId),
+    workers: () => props.state.workers(),
+    onConnected: (_entry, workerId) => {
       setSshError(null)
-      return selectConnectedWorker(host.workerId)
+      return selectConnectedWorker(workerId)
     },
-    onConnectError: (_host, message) => {
+    onConnectError: (_entry, message) => {
       setSshError(message)
     },
     onRequestError: (err) => {
       setSshError(formatErrorMessage(err, 'Failed to connect SSH host.'))
-    },
-    onRefetchHosts: () => {
-      void sshHostsStore.refetch()
     },
   })
 
@@ -128,7 +153,8 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
 
     const list: LoadingMenuOption[] = online.map((b) => {
       const info = workerInfoStore.workerInfo(b.id)
-      const sshHost = byWorker.get(b.id)
+      const sshEntry = byWorker.get(b.id)
+      const sshHost = sshEntry?.host
       let label: string
       if (info) {
         const displayName = sshHost?.config?.displayName || info.name
@@ -153,14 +179,22 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
       }
     })
 
-    const savedOffline = sshHosts().filter(host => !host.workerId || !onlineIds.has(host.workerId))
-    for (const host of savedOffline) {
-      const hostLabel = sshHostDisplayName(host)
-      const isBusy = () => host.id === sshConnect.startingHostId()
-        || host.id === sshConnect.connectingHostId()
-        || isSshInProgress(host)
+    const savedOffline = sshHosts().filter(entry => !entry.host.workerId || !onlineIds.has(entry.host.workerId))
+    const disambiguateGateway = showGatewayLabel()
+    for (const entry of savedOffline) {
+      const baseLabel = sshHostDisplayName(entry.host)
+      const hostLabel = disambiguateGateway
+        ? `${baseLabel} \u00B7 via ${resolveGatewayName(entry.gatewayWorkerId, workerInfoStore.workerInfo)}`
+        : baseLabel
+      const isBusy = () => {
+        const starting = sshConnect.startingHost()
+        const connecting = sshConnect.connectingHost()
+        return (starting?.gatewayWorkerId === entry.gatewayWorkerId && starting.hostId === entry.host.id)
+          || (connecting?.gatewayWorkerId === entry.gatewayWorkerId && connecting.hostId === entry.host.id)
+          || isSshInProgress(entry.host)
+      }
       list.push({
-        value: `${SSH_CONNECT_PREFIX}${host.id}`,
+        value: encodeManagedSshHostMenuValue(entry.gatewayWorkerId, entry.host.id),
         label: hostLabel,
         group: 'SAVED SSH HOSTS',
         detail: {
@@ -183,11 +217,18 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
     return list
   })
 
-  const connectingHost = createMemo(() => {
-    const id = sshConnect.connectingHostId() ?? sshConnect.startingHostId()
-    if (!id)
+  const connectingEntry = createMemo(() => {
+    const target = sshConnect.connectingHost() ?? sshConnect.startingHost()
+    if (!target)
       return undefined
-    return sshHosts().find(h => h.id === id) ?? sshHostsStore.hostById(id)
+    return sshHosts().find(
+      e => e.gatewayWorkerId === target.gatewayWorkerId && e.host.id === target.hostId,
+    ) ?? (() => {
+      const host = sshHostsStore.hostById(target.gatewayWorkerId, target.hostId)
+      return host
+        ? { gatewayWorkerId: target.gatewayWorkerId, host }
+        : undefined
+    })()
   })
 
   function handleChange(value: string) {
@@ -195,10 +236,20 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
       setShowSshDialog(true)
       return
     }
-    if (value.startsWith(SSH_CONNECT_PREFIX)) {
-      const hostId = value.slice(SSH_CONNECT_PREFIX.length)
-      setSshError(null)
-      void sshConnect.connect(hostId)
+    const decoded = decodeManagedSshHostMenuValue(value)
+    if (decoded) {
+      const entry = sshHosts().find(
+        e => e.gatewayWorkerId === decoded.gatewayWorkerId && e.host.id === decoded.hostId,
+      ) ?? (() => {
+        const host = sshHostsStore.hostById(decoded.gatewayWorkerId, decoded.hostId)
+        return host
+          ? { gatewayWorkerId: decoded.gatewayWorkerId, host }
+          : undefined
+      })()
+      if (entry) {
+        setSshError(null)
+        void sshConnect.connect(entry)
+      }
       return
     }
     props.state.setWorkerId(value)
@@ -222,12 +273,14 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
           onOpen={() => props.state.prefetchOnlineWorkerInfos()}
           data-testid="worker-select-menu"
         />
-        <Show when={connectingHost()}>
-          {host => (
+        <Show when={connectingEntry()}>
+          {entry => (
             <div data-testid="worker-selector-ssh-connecting">
               <Spinner size="xs" />
               {' '}
-              {formatSshProgress(host(), `Connecting to ${sshHostDisplayName(host())}...`)}
+              {sshConnect.waitingHubOnline()
+                ? 'Waiting for remote Worker to come online...'
+                : formatSshProgress(entry().host, `Connecting to ${sshHostDisplayName(entry().host)}...`)}
             </div>
           )}
         </Show>
@@ -238,7 +291,9 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
       <Show when={showSshDialog()}>
         <Portal>
           <SshHostDialog
-            onConnected={(_host, workerId) => {
+            gatewayWorkers={gatewayWorkers()}
+            workers={props.state.workers()}
+            onConnected={(_entry, workerId) => {
               void selectConnectedWorker(workerId)
             }}
             onClose={() => setShowSshDialog(false)}
@@ -247,20 +302,20 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
       </Show>
 
       <Show when={sshConnect.keyDialogHost()} keyed>
-        {host => (
+        {entry => (
           <Portal>
             <SshHostKeyDialog
-              mode={host.status?.errorCode === SshErrorCode.HOST_KEY_CHANGED
+              mode={entry.host.status?.errorCode === SshErrorCode.HOST_KEY_CHANGED
                 ? 'changed'
                 : 'unknown'}
-              hostLabel={sshHostDisplayName(host)}
-              hostEndpoint={formatSshTargetSummary(host)}
-              knownHostsEntry={host.status?.hostKeyKnownHostsEntry ?? ''}
-              keyType={host.status?.hostKeyType ?? ''}
-              fingerprint={host.status?.hostKeyFingerprint ?? ''}
+              hostLabel={sshHostDisplayName(entry.host)}
+              hostEndpoint={formatSshTargetSummary(entry.host)}
+              knownHostsEntry={entry.host.status?.hostKeyKnownHostsEntry ?? ''}
+              keyType={entry.host.status?.hostKeyType ?? ''}
+              fingerprint={entry.host.status?.hostKeyFingerprint ?? ''}
               busy={sshConnect.keyDialogBusy()}
               error={sshConnect.keyDialogError()}
-              onTrust={fp => void sshConnect.trustHostKey(host, fp)}
+              onTrust={fp => void sshConnect.trustHostKey(entry, fp)}
               onClose={sshConnect.closeKeyDialog}
             />
           </Portal>

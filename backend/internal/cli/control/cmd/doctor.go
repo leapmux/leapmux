@@ -7,6 +7,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -204,10 +205,9 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 	}
 
 	var (
-		hc                *control.HubClient
-		pinHubURL         string
-		isAdmin           bool
-		canManageSshHosts bool
+		hc        *control.HubClient
+		pinHubURL string
+		isAdmin   bool
 	)
 	switch peer := c.(type) {
 	case *control.WorkerIPCClient:
@@ -231,9 +231,8 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 			Status: "ok",
 			Detail: "hub " + hc.HubURL,
 		})
-		authCheck, confirmedAdmin, hubCanManageSsh := checkDoctorAuth(inv.Context, hc)
+		authCheck, confirmedAdmin := checkDoctorAuth(inv.Context, hc)
 		isAdmin = confirmedAdmin
-		canManageSshHosts = hubCanManageSsh
 		addCheck(authCheck)
 	}
 
@@ -259,11 +258,7 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		var sysInfo *leapmuxv1.GetSystemInfoResponse
-		hubCheck, sysInfo = checkDoctorHubVersion(inv.Context, c)
-		if sysInfo != nil {
-			sshHostsCheck, sshReports = checkDoctorSshHosts(inv.Context, c, sysInfo, canManageSshHosts)
-		}
+		hubCheck, _ = checkDoctorHubVersion(inv.Context, c)
 	}()
 	if pinHubURL != "" {
 		wg.Add(1)
@@ -276,7 +271,13 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		workersCheck, workerReports = checkDoctorWorkers(inv.Context, c)
+		var (
+			gatewayHosts  []*leapmuxv1.SshHost
+			gatewayCount  int
+			listedWorkers []*leapmuxv1.Worker
+		)
+		workersCheck, workerReports, gatewayHosts, gatewayCount, listedWorkers = checkDoctorWorkers(inv.Context, c)
+		sshHostsCheck, sshReports = checkDoctorSshHosts(inv.Context, c, gatewayHosts, gatewayCount, listedWorkers)
 	}()
 	wg.Wait()
 
@@ -414,7 +415,7 @@ func doctorHubSourceLabel(source control.HubSource) string {
 	}
 }
 
-func checkDoctorAuth(ctx context.Context, hc *control.HubClient) (doctorCheck, bool, bool) {
+func checkDoctorAuth(ctx context.Context, hc *control.HubClient) (doctorCheck, bool) {
 	check, err := checkHubSession(ctx, hc)
 	if err != nil {
 		return doctorCheck{
@@ -422,7 +423,7 @@ func checkDoctorAuth(ctx context.Context, hc *control.HubClient) (doctorCheck, b
 			Status: "fail",
 			Detail: err.Error(),
 			Fix:    fmt.Sprintf(`run "%s"`, authLoginCommand(hc.HubURL)),
-		}, false, false
+		}, false
 	}
 	if check.Fallback {
 		return doctorCheck{
@@ -430,7 +431,7 @@ func checkDoctorAuth(ctx context.Context, hc *control.HubClient) (doctorCheck, b
 			Status: "warn",
 			Detail: check.Warning,
 			Fix:    fmt.Sprintf(`check that %s is reachable, or run "leapmux auth status --hub %s"`, hc.HubURL, hc.HubURL),
-		}, false, false
+		}, false
 	}
 	user := check.Report.GetUser()
 	if hc.UserID == "" && user.GetId() != "" {
@@ -476,7 +477,7 @@ func checkDoctorAuth(ctx context.Context, hc *control.HubClient) (doctorCheck, b
 		Status: status,
 		Detail: detail,
 		Fix:    fix,
-	}, user.GetIsAdmin(), check.Report.GetCanManageSshHosts()
+	}, user.GetIsAdmin()
 }
 
 func checkDoctorAdminNetwork(ctx context.Context, hc *control.HubClient) *doctorCheck {
@@ -585,7 +586,7 @@ func checkDoctorPins(ctx context.Context, hubURL string) doctorCheck {
 	}
 }
 
-func checkDoctorWorkers(ctx context.Context, c control.Peer) (doctorCheck, []doctorWorkerCheck) {
+func checkDoctorWorkers(ctx context.Context, c control.Peer) (doctorCheck, []doctorWorkerCheck, []*leapmuxv1.SshHost, int, []*leapmuxv1.Worker) {
 	workerCtx, cancel := context.WithTimeout(ctx, doctorCheckTimeout)
 	defer cancel()
 	workers, err := listAllWorkers(workerCtx, c)
@@ -594,9 +595,9 @@ func checkDoctorWorkers(ctx context.Context, c control.Peer) (doctorCheck, []doc
 			Name:   "workers",
 			Status: "warn",
 			Detail: "could not list workers: " + err.Error(),
-		}, nil
+		}, nil, nil, 0, nil
 	}
-	results := probeDoctorWorkers(workerCtx, c, workers)
+	results, gatewayHosts, gatewayCount := probeDoctorWorkers(workerCtx, c, workers)
 	onlineCount := 0
 	failedCount := 0
 	for _, wk := range results {
@@ -613,13 +614,13 @@ func checkDoctorWorkers(ctx context.Context, c control.Peer) (doctorCheck, []doc
 			Status: "fail",
 			Detail: fmt.Sprintf("%d/%d online, %d failed E2EE probe", onlineCount, len(workers), failedCount),
 			Fix:    `check Worker logs with "leapmux daemon worker logs" or "leapmux worker pins list"`,
-		}, results
+		}, results, gatewayHosts, gatewayCount, workers
 	}
 	return doctorCheck{
 		Name:   "workers",
 		Status: "ok",
 		Detail: fmt.Sprintf("%d/%d online", onlineCount, len(workers)),
-	}, results
+	}, results, gatewayHosts, gatewayCount, workers
 }
 
 func checkDoctorOpenSSH(ctx context.Context) doctorCheck {
@@ -644,40 +645,36 @@ func checkDoctorOpenSSH(ctx context.Context) doctorCheck {
 	}
 }
 
-func checkDoctorSshHosts(ctx context.Context, c control.Peer, sysInfo *leapmuxv1.GetSystemInfoResponse, canManageSshHosts bool) (*doctorCheck, []doctorSshHostCheck) {
-	sshCtx, cancel := context.WithTimeout(ctx, doctorCheckTimeout)
-	defer cancel()
+func checkDoctorSshHosts(ctx context.Context, c control.Peer, gatewayHosts []*leapmuxv1.SshHost, gatewayCount int, listedWorkers []*leapmuxv1.Worker) (*doctorCheck, []doctorSshHostCheck) {
 	var hosts []*leapmuxv1.SshHost
-	switch p := c.(type) {
-	case *control.WorkerIPCClient:
-		if !sysInfo.GetSshHostsEnabled() {
+	if gatewayCount > 0 {
+		hosts = gatewayHosts
+	} else if hc, ok := c.(*control.HubClient); ok {
+		sshCtx, cancel := context.WithTimeout(ctx, doctorCheckTimeout)
+		defer cancel()
+		mgr, err := control.NewLocalSshManager(hc, nil)
+		if err != nil {
 			return nil, nil
 		}
-		var resp leapmuxv1.ListSshHostsResponse
-		if err := hubCallUnary(sshCtx, p, leapmuxv1connect.SshHostServiceListSshHostsProcedure, &leapmuxv1.ListSshHostsRequest{}, &resp); err != nil {
+		listed, err := mgr.ListSaved(sshCtx)
+		if err != nil {
 			return nil, nil
 		}
-		hosts = resp.GetHosts()
-	case *control.HubClient:
-		if canManageSshHosts {
-			resp, err := p.SshHostService().ListSshHosts(sshCtx, &leapmuxv1.ListSshHostsRequest{})
-			if err != nil {
-				return nil, nil
+		if len(listed) > 0 && len(listedWorkers) > 0 {
+			onlineByID := make(map[string]bool, len(listedWorkers))
+			for _, w := range listedWorkers {
+				onlineByID[w.GetId()] = w.GetOnline()
 			}
-			hosts = resp.GetHosts()
-		} else {
-			mgr, err := control.NewLocalSshManager(p, nil)
-			if err != nil {
-				return nil, nil
+			for _, h := range listed {
+				if wid := h.GetWorkerId(); wid != "" && onlineByID[wid] {
+					h.Status = &leapmuxv1.SshHostStatus{
+						State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED,
+						Stage: leapmuxv1.SshHostStage_SSH_HOST_STAGE_READY,
+					}
+				}
 			}
-			listed, err := mgr.List(sshCtx)
-			if err != nil {
-				return nil, nil
-			}
-			hosts = listed
 		}
-	default:
-		return nil, nil
+		hosts = listed
 	}
 	if len(hosts) == 0 {
 		return nil, nil
@@ -773,8 +770,14 @@ func checkLocalDaemons(ctx context.Context) doctorCheck {
 	}
 }
 
-func probeDoctorWorkers(ctx context.Context, c control.Peer, workers []*leapmuxv1.Worker) []doctorWorkerCheck {
+func probeDoctorWorkers(ctx context.Context, c control.Peer, workers []*leapmuxv1.Worker) ([]doctorWorkerCheck, []*leapmuxv1.SshHost, int) {
+	type gatewayProbe struct {
+		workerID string
+		enabled  bool
+		hosts    []*leapmuxv1.SshHost
+	}
 	results := make([]doctorWorkerCheck, len(workers))
+	gwProbes := make([]gatewayProbe, len(workers))
 	var g errgroup.Group
 	g.SetLimit(8)
 	for i, w := range workers {
@@ -837,6 +840,14 @@ func probeDoctorWorkers(ctx context.Context, c control.Peer, workers []*leapmuxv
 					n := len(shellResp.GetShells())
 					check.Shells = &n
 				}
+				if infoResp.GetSshHostsEnabled() {
+					gp := gatewayProbe{workerID: wk.GetId(), enabled: true}
+					var listResp leapmuxv1.ListSshHostsResponse
+					if err := call.Call(ctx, leapmuxv1connect.SshHostServiceListSshHostsProcedure, &leapmuxv1.ListSshHostsRequest{}, &listResp); err == nil {
+						gp.hosts = listResp.GetHosts()
+					}
+					gwProbes[idx] = gp
+				}
 				return nil
 			})
 			if probeErr != nil {
@@ -848,5 +859,19 @@ func probeDoctorWorkers(ctx context.Context, c control.Peer, workers []*leapmuxv
 		})
 	}
 	_ = g.Wait()
-	return results
+
+	var enabledProbes []gatewayProbe
+	for _, gp := range gwProbes {
+		if gp.enabled {
+			enabledProbes = append(enabledProbes, gp)
+		}
+	}
+	slices.SortFunc(enabledProbes, func(a, b gatewayProbe) int {
+		return strings.Compare(a.workerID, b.workerID)
+	})
+	var gatewayHosts []*leapmuxv1.SshHost
+	for _, gp := range enabledProbes {
+		gatewayHosts = append(gatewayHosts, gp.hosts...)
+	}
+	return results, gatewayHosts, len(enabledProbes)
 }

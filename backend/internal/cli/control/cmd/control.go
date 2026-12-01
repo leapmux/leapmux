@@ -13,6 +13,7 @@ import (
 	"io"
 	"math"
 	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"weak"
 
 	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
@@ -98,6 +100,8 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 	_ = root.RegisterFlagCompletionFunc("hub", completeHubFlag)
 	flags.String("ssh", "", "target SSH host (saved host, ~/.ssh/config alias, user@host[:port], or ssh://...; auto-bootstraps remote Worker)")
 	_ = root.RegisterFlagCompletionFunc("ssh", completeSshFlag)
+	flags.String(viaWorkerFlag, "", "SSH gateway Worker (id, unique prefix, or name:<name>) used to manage or reach SSH hosts")
+	_ = root.RegisterFlagCompletionFunc(viaWorkerFlag, completeViaWorkerFlag)
 	cli.AddOutputFlags(root)
 	for _, c := range controlCmds {
 		configureTargetArguments(c)
@@ -578,6 +582,7 @@ func (s *session) fetchTabDetailsCached(ctx context.Context, tabs []*leapmuxv1.W
 
 const (
 	sshFlag                    = "ssh"
+	viaWorkerFlag              = "via-worker"
 	sshEnvVariable             = "LEAPMUX_SSH"
 	defaultSshBootstrapTimeout = 3 * time.Minute
 )
@@ -587,6 +592,17 @@ func explicitSsh(cmd *cobra.Command) (string, bool) {
 		return "", false
 	}
 	f := cmd.Flag(sshFlag)
+	if f == nil || !f.Changed {
+		return "", false
+	}
+	return strings.TrimSpace(f.Value.String()), true
+}
+
+func explicitViaWorker(cmd *cobra.Command) (string, bool) {
+	if cmd == nil {
+		return "", false
+	}
+	f := cmd.Flag(viaWorkerFlag)
 	if f == nil || !f.Changed {
 		return "", false
 	}
@@ -980,6 +996,9 @@ func canFallbackToEphemeralHub(inv *cli.Invocation, clientErr error) bool {
 	if explicitHub(inv.Command) != "" || inTabEnv() {
 		return false
 	}
+	if _, viaChanged := explicitViaWorker(inv.Command); viaChanged {
+		return false
+	}
 	var noHub *control.NoHubError
 	return errors.As(clientErr, &noHub) && noHub.Stored == 0
 }
@@ -996,22 +1015,23 @@ func wrapCleanupOnce(fn func() error) func() {
 	}
 }
 
-func resolveSshWorkerReadOnlyForPeer(ctx context.Context, peer control.Peer, target string) (string, error) {
-	hosts, hubEnabled, err := listSshHostsForPeer(ctx, peer)
+func resolveSshWorkerReadOnlyForPeer(ctx context.Context, peer control.Peer, viaRef string, viaChanged bool, target string) (string, error) {
+	entries, gateways, _, err := listManagedSshHosts(ctx, peer, viaRef, viaChanged)
 	if err != nil {
 		return "", err
 	}
-	host, err := resolveSavedSshHost(hosts, target)
+	entry, err := resolveManagedSshHost(entries, target)
 	if err != nil {
 		return "", err
 	}
+	host := entry.Host
 	workerID := strings.TrimSpace(host.GetWorkerId())
 	if workerID == "" {
 		return "", cli.Newf(cli.CodeNotFound, "SSH host %q is not connected", target).
 			WithHint(`connect it with "leapmux ssh connect %s" first`, target)
 	}
 	if host.GetStatus().GetState() != leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED {
-		if hubEnabled {
+		if len(gateways) > 0 {
 			return "", cli.Newf(cli.CodeNotFound, "SSH host %q is not connected (state: %s)", target, sshStateLabel(host.GetStatus().GetState())).
 				WithHint(`connect it with "leapmux ssh connect %s" first`, target)
 		}
@@ -1028,38 +1048,51 @@ func resolveSshTargetForPeer(
 	target string,
 	ephemeral bool,
 ) (string, func(), error) {
+	var (
+		viaRef     string
+		viaChanged bool
+	)
+	if inv != nil {
+		viaRef, viaChanged = explicitViaWorker(inv.Command)
+	}
 	switch p := peer.(type) {
 	case *control.WorkerIPCClient:
-		// Inside a LeapMux tab, resolve SSH targets read-only from the Hub
-		// without ever starting local SSH or mutating SSH hosts.
-		wid, err := resolveSshWorkerReadOnlyForPeer(ctx, p, target)
+		// Inside a LeapMux tab, resolve SSH targets read-only from online
+		// gateway Workers without ever starting local SSH or mutating SSH hosts.
+		wid, err := resolveSshWorkerReadOnlyForPeer(ctx, p, viaRef, viaChanged, target)
 		return wid, nil, err
 	case *control.HubClient:
-		hubEnabled, err := control.HubSshEnabled(ctx, p)
+		gw, existing, knownWorkers, hasGateway, err := resolveGatewayForTarget(ctx, p, target, viaRef, viaChanged)
 		if err != nil {
 			return "", nil, err
 		}
-		if hubEnabled {
-			wid, err := ensureHubSshHostForSession(ctx, inv, p, target, ephemeral)
+		if hasGateway {
+			wid, err := ensureGatewaySshHostForSession(ctx, inv, p, gw, knownWorkers, existing, target, ephemeral)
 			return wid, nil, err
 		}
-		return ensureDistributedSshForSession(ctx, inv, p, target)
+		return ensureLocalSshForSession(ctx, inv, p, existing, target)
 	default:
 		return "", nil, cli.Newf(cli.CodeUnavailable, `"ssh:" worker resolution is unavailable`)
 	}
 }
 
-func ensureHubSshHostForSession(ctx context.Context, inv *cli.Invocation, hc *control.HubClient, target string, ephemeral bool) (string, error) {
+func ensureGatewaySshHostForSession(
+	ctx context.Context,
+	inv *cli.Invocation,
+	hc *control.HubClient,
+	gw sshGateway,
+	knownWorkers map[string]bool,
+	existing *leapmuxv1.SshHost,
+	target string,
+	ephemeral bool,
+) (string, error) {
 	var cfg *leapmuxv1.SshHostConfig
-	if !ephemeral {
-		if listResp, err := hc.SshHostService().ListSshHosts(ctx, &leapmuxv1.ListSshHostsRequest{}); err == nil {
-			if existing, _ := control.ResolveSshHostInSlice(listResp.GetHosts(), target); existing != nil {
-				if existing.GetStatus().GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED && existing.GetWorkerId() != "" {
-					return existing.GetWorkerId(), nil
-				}
-				cfg = existing.GetConfig()
-			}
+	if !ephemeral && existing != nil {
+		workerID := strings.TrimSpace(existing.GetWorkerId())
+		if existing.GetStatus().GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED && workerID != "" && knownWorkers[workerID] {
+			return workerID, nil
 		}
+		cfg = existing.GetConfig()
 	}
 	if cfg == nil {
 		cfg = &leapmuxv1.SshHostConfig{
@@ -1072,7 +1105,11 @@ func ensureHubSshHostForSession(ctx context.Context, inv *cli.Invocation, hc *co
 			return "", cli.Usagef("invalid SSH target %q: %v", target, err)
 		}
 	}
-	host, err := ensureHubSshHostWithPrompt(ctx, inv, hc, cfg, false, true)
+	host, err := connectOrEnsureGatewaySshHost(
+		ctx, inv, hc, gw, knownWorkers, existing, cfg,
+		true, false, true,
+		"host key not trusted; connection aborted",
+	)
 	if err != nil {
 		return "", err
 	}
@@ -1083,19 +1120,20 @@ func ensureHubSshHostForSession(ctx context.Context, inv *cli.Invocation, hc *co
 	return workerID, nil
 }
 
-func ensureDistributedSshForSession(ctx context.Context, inv *cli.Invocation, hc *control.HubClient, target string) (string, func(), error) {
+func ensureLocalSshForSession(
+	ctx context.Context,
+	inv *cli.Invocation,
+	hc *control.HubClient,
+	saved *leapmuxv1.SshHost,
+	target string,
+) (string, func(), error) {
+	if saved != nil && saved.GetWorkerId() != "" && saved.GetStatus().GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED {
+		return saved.GetWorkerId(), nil, nil
+	}
+
 	mgr, err := control.NewLocalSshManager(hc, nil)
 	if err != nil {
 		return "", nil, err
-	}
-	var saved *leapmuxv1.SshHost
-	if hosts, err := mgr.List(ctx); err == nil {
-		if h, _ := control.ResolveSshHostInSlice(hosts, target); h != nil {
-			saved = h
-		}
-	}
-	if saved != nil && saved.GetWorkerId() != "" && saved.GetStatus().GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED {
-		return saved.GetWorkerId(), nil, nil
 	}
 
 	var cfg *leapmuxv1.SshHostConfig
@@ -1129,11 +1167,11 @@ func ensureDistributedSshForSession(ctx context.Context, inv *cli.Invocation, hc
 	allowed, waitHint := commandAllowsTemporarySsh(inv)
 	if !allowed {
 		cmdName := strings.Join(commandPathSegments(inv.Command), " ")
-		e := cli.Usagef("SSH host %q is not connected and this Hub has SSH disabled; %q requires a persistent Worker connection", target, cmdName)
+		e := cli.Usagef("SSH host %q is not connected and no online SSH-capable gateway Worker is available; %q requires a persistent Worker connection", target, cmdName)
 		if waitHint {
-			e = e.WithHint(`run "leapmux ssh bridge %s" in another terminal, pass --wait, or configure --transport direct if the remote host can reach the Hub directly`, target)
+			e = e.WithHint(`run "leapmux ssh bridge %s" in another terminal, pass --wait, configure --transport direct if the remote host can reach the Hub directly, or start an SSH-enabled Worker`, target)
 		} else {
-			e = e.WithHint(`run "leapmux ssh bridge %s" in another terminal, or configure --transport direct if the remote host can reach the Hub directly`, target)
+			e = e.WithHint(`run "leapmux ssh bridge %s" in another terminal, configure --transport direct if the remote host can reach the Hub directly, or start an SSH-enabled Worker`, target)
 		}
 		return "", nil, e
 	}
@@ -1173,22 +1211,50 @@ func openSessionWith(inv *cli.Invocation, limit func(context.Context) (context.C
 				return nil, e
 			}
 			bootCtx, bootCancel := context.WithTimeout(inv.Context, sshBootstrapTimeout(inv))
-			ephemClient, wsID, closeHub, err := control.StartEphemeralSshHub(bootCtx)
+			ephem, err := control.StartEphemeralSshHub(bootCtx)
 			if err != nil {
 				bootCancel()
 				return nil, err
 			}
-			configurePeer(ephemClient, inv)
-			workerID, err := ensureHubSshHostForSession(bootCtx, inv, ephemClient, intent.sshTarget(), true)
+			configurePeer(ephem.Client, inv)
+			cfg := &leapmuxv1.SshHostConfig{
+				Target:        intent.sshTarget(),
+				BinarySource:  leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
+				TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE,
+			}
+			if err := sshworker.ValidateConfig(cfg); err != nil {
+				bootCancel()
+				_ = ephem.Close()
+				return nil, cli.Usagef("invalid SSH target %q: %v", intent.sshTarget(), err)
+			}
+			store := control.NewLocalSshHostStore(filepath.Join(ephem.TmpDir, "ssh-hosts.json"))
+			mgr, err := control.NewLocalSshManager(ephem.Client, store)
+			if err != nil {
+				bootCancel()
+				_ = ephem.Close()
+				return nil, err
+			}
+			mgr.DialPipe = ephem.BridgeDial
+			runID := "ephem-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+			host, bridgeCleanup, err := connectLocalSshWithPrompt(bootCtx, inv, mgr, control.LocalConnectOptions{
+				Config:         cfg,
+				WaitOnline:     true,
+				EphemeralRunID: runID,
+			}, true)
 			bootCancel()
 			if err != nil {
-				_ = closeHub()
+				_ = ephem.CloseWithBridge(bridgeCleanup)
 				return nil, err
+			}
+			workerID := strings.TrimSpace(host.GetWorkerId())
+			if workerID == "" {
+				_ = ephem.CloseWithBridge(bridgeCleanup)
+				return nil, cli.Newf(cli.CodeUnavailable, "SSH host %q connected without a registered Worker ID", intent.sshTarget())
 			}
 			ctx, cancel := limit(inv.Context)
 			return &session{
 				inv:                  inv,
-				c:                    ephemClient,
+				c:                    ephem.Client,
 				ctx:                  ctx,
 				cancel:               cancel,
 				located:              newLocatedTabCache(),
@@ -1196,8 +1262,10 @@ func openSessionWith(inv *cli.Invocation, limit func(context.Context) (context.C
 				targetIntent:         intent,
 				targetIntentSet:      true,
 				ephemeral:            true,
-				ephemeralWorkspaceID: wsID,
-				cleanup:              wrapCleanupOnce(closeHub),
+				ephemeralWorkspaceID: ephem.WorkspaceID,
+				cleanup: wrapCleanupOnce(func() error {
+					return ephem.CloseWithBridge(bridgeCleanup)
+				}),
 			}, nil
 		}
 		return nil, clientErr
@@ -1434,7 +1502,14 @@ func (s *session) resolveSshWorker(ctx context.Context, target string) (string, 
 		return s.sshWorkerID, nil
 	}
 	if s.completionReadOnly {
-		return resolveSshWorkerReadOnlyForPeer(ctx, s.c, target)
+		var (
+			viaRef     string
+			viaChanged bool
+		)
+		if s.inv != nil {
+			viaRef, viaChanged = explicitViaWorker(s.inv.Command)
+		}
+		return resolveSshWorkerReadOnlyForPeer(ctx, s.c, viaRef, viaChanged, target)
 	}
 	wid, cl, err := resolveSshTargetForPeer(ctx, s.inv, s.c, target, s.ephemeral)
 	if err != nil {
@@ -2116,7 +2191,14 @@ func (s *session) resolveWorkerTargetCtx(ctx context.Context, mode workerTargetM
 			return s.sshWorkerID, nil
 		}
 		if mode == workerTargetCompletion || s.completionReadOnly {
-			wid, rErr := resolveSshWorkerReadOnlyForPeer(ctx, s.c, target)
+			var (
+				viaRef     string
+				viaChanged bool
+			)
+			if s.inv != nil {
+				viaRef, viaChanged = explicitViaWorker(s.inv.Command)
+			}
+			wid, rErr := resolveSshWorkerReadOnlyForPeer(ctx, s.c, viaRef, viaChanged, target)
 			if rErr != nil {
 				return "", nil
 			}

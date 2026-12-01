@@ -3819,7 +3819,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
     menuShowAbout: 'm:a',
     menuShowPreferences: 'm:p',
     tunnelsChanged: 't:c',
-    sshHostsChanged: 's:h',
+    localWorkerStatusChanged: 'l:w',
     appConfirmQuit: 'a:q',
   })
 

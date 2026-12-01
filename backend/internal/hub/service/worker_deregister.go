@@ -52,10 +52,9 @@ func refuseConnectedBundledWorker(w *store.Worker, online bool) error {
 // the worker's owner. One type carried by every caller is what removes
 // that difference.
 type WorkerDeregisterEffects struct {
-	scopeCache              *auth.DelegationScopeCache
-	notifier                *notifier.Notifier
-	notifyWorkersChanged    func(userID string)
-	onWorkerDeregisteredSsh func(ctx context.Context, workerID, ownerID string)
+	scopeCache           *auth.DelegationScopeCache
+	notifier             *notifier.Notifier
+	notifyWorkersChanged func(userID string)
 }
 
 // NewWorkerDeregisterEffects binds the three collaborators. Production
@@ -65,17 +64,6 @@ type WorkerDeregisterEffects struct {
 // auth.CredentialLifecycleEffects holds.
 func NewWorkerDeregisterEffects(scopeCache *auth.DelegationScopeCache, n *notifier.Notifier, notifyWorkersChanged func(userID string)) *WorkerDeregisterEffects {
 	return &WorkerDeregisterEffects{scopeCache: scopeCache, notifier: n, notifyWorkersChanged: notifyWorkersChanged}
-}
-
-// SetSshDeregisterHook registers an optional hook invoked AFTER
-// notifier.SendDeregister so a live SSH Worker receives Deregister and clears
-// its remote state.json before the SSH bridge closes and its ssh_hosts link is
-// cleared.
-func (e *WorkerDeregisterEffects) SetSshDeregisterHook(fn func(ctx context.Context, workerID, ownerID string)) {
-	if e == nil {
-		return
-	}
-	e.onWorkerDeregisteredSsh = fn
 }
 
 // Apply runs the effects for one deregistered worker. ownerID is the
@@ -100,10 +88,6 @@ func (e *WorkerDeregisterEffects) Apply(ctx context.Context, workerID, ownerID s
 
 	if e.notifier != nil {
 		e.notifier.SendDeregister(ctx, workerID)
-	}
-
-	if e.onWorkerDeregisteredSsh != nil {
-		e.onWorkerDeregisteredSsh(ctx, workerID, ownerID)
 	}
 
 	if e.notifyWorkersChanged != nil {

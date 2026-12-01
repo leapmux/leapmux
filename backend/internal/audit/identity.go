@@ -42,8 +42,6 @@ var identityComparisonSites = map[string]string{
 	"internal/hub/service.issuedByAnotherPerson": "TestIssuedByAnotherPerson_BlankIdKeepsTheAlarm",
 	// The package's other resource-ownership predicate.
 	"internal/hub/service.requireOwnedSection": "TestMoveSectionDeniesZeroCallerOnBlankOwnedSection",
-	// SSH host access is owner-only, and this is the single door onto it.
-	"internal/hub/service.(*SshHostService).loadOwnedSshHost": "TestSshHostService_LoadOwnedRejectsZeroAndForeignOwners",
 	// Decides whether a request may see one registered app. A PRIVATE app is
 	// visible to its owner alone, so a zero caller must resolve none: an
 	// unauthenticated stage (the device-code first hop) reaches hub-wide apps

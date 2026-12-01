@@ -1,41 +1,23 @@
-import type { TunnelConfig } from './platformBridge'
+import type { LocalWorkerStatus, TunnelConfig } from './platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
+import { create, toBinary } from '@bufbuild/protobuf'
+import { emit } from '@tauri-apps/api/event'
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED } from '~/generated/contracts/desktop'
 import {
   BrowserAuthKind,
-  ConnectSshHostDesktopResponseSchema,
-  CreateSshHostDesktopResponseSchema,
-  DisconnectSshHostDesktopResponseSchema,
-  DiscoverSshConfigHostsDesktopResponseSchema,
   HeaderValuesSchema,
-  ListSshHostsDesktopResponseSchema,
   ProxyHttpResponseSchema,
   RelayCloseSchema,
   RelayReadResponseSchema,
-  ResetSshHostsDesktopResponseSchema,
-  TestSshHostDesktopResponseSchema,
-  UpdateSshHostDesktopResponseSchema,
 } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
-import {
-  SshBinarySource,
-  SshConfigHostSchema,
-  SshErrorCode,
-  SshHostConfigSchema,
-  SshHostSchema,
-  SshHostStage,
-  SshHostState,
-  SshHostStatusSchema,
-  SshTestResultSchema,
-  SshTransportMode,
-} from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { deferred, settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
-import { decodeProxyResponse as decodeProxyResponseEnvelope, desktopFetch, desktopHub, getCapabilities, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen } from './platformBridge'
+import { decodeProxyResponse as decodeProxyResponseEnvelope, desktopFetch, desktopHub, getCapabilities, localWorkerId, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen } from './platformBridge'
 import { TauriRelayWebSocket } from './tauriRelaySocket'
 
 // isMac() in ~/lib/shortcuts/platform caches the UA-detected platform on
@@ -2014,7 +1996,7 @@ describe('getCapabilities', () => {
     expect(getCapabilities()).toEqual({
       mode: 'tauri-desktop-distributed',
       tunnels: false,
-      sshHosts: false,
+      localWorker: false,
       appControl: false,
       windowControl: false,
       systemPermissions: false,
@@ -2050,16 +2032,20 @@ describe('platformBridge connectDistributed', () => {
               shellMode: 'launcher',
               connected: false,
               hubUrl: '',
+              localWorkerRunning: false,
+              localWorkerId: '',
               capabilities: getCapabilities(),
             }
           : {
               shellMode: 'distributed',
               connected: true,
               hubUrl: 'https://hub.example',
+              localWorkerRunning: false,
+              localWorkerId: '',
               capabilities: {
                 mode: 'tauri-desktop-distributed',
                 tunnels: false,
-                sshHosts: true,
+                localWorker: true,
                 appControl: true,
                 windowControl: true,
                 systemPermissions: true,
@@ -2503,7 +2489,7 @@ describe('parseQuitConfirmEvent', () => {
   })
 })
 
-describe('platformBridge Desktop SSH host commands', () => {
+describe('Desktop local Worker', () => {
   const makeScope = (userId: string): WorkerTrustScope => ({
     userId,
     storageAccount: null,
@@ -2512,13 +2498,15 @@ describe('platformBridge Desktop SSH host commands', () => {
   })
 
   const distributedRuntimeState = {
-    shellMode: 'distributed',
+    shellMode: 'distributed' as const,
     connected: true,
     hubUrl: 'https://hub.example',
+    localWorkerRunning: false,
+    localWorkerId: '',
     capabilities: {
-      mode: 'tauri-desktop-distributed',
+      mode: 'tauri-desktop-distributed' as const,
       tunnels: true,
-      sshHosts: true,
+      localWorker: true,
       appControl: true,
       windowControl: true,
       systemPermissions: true,
@@ -2526,17 +2514,15 @@ describe('platformBridge Desktop SSH host commands', () => {
     },
   }
 
-  function encodeListSshResponse(hosts: ReturnType<typeof create<typeof SshHostSchema>>[], resetEpoch: bigint): Uint8Array {
-    return toBinary(ListSshHostsDesktopResponseSchema, create(ListSshHostsDesktopResponseSchema, {
-      hosts,
-      resetEpoch,
-    }))
-  }
-
-  function encodeResetSshResponse(resetEpoch: bigint): Uint8Array {
-    return toBinary(ResetSshHostsDesktopResponseSchema, create(ResetSshHostsDesktopResponseSchema, {
-      resetEpoch,
-    }))
+  function makeStatus(overrides: Partial<LocalWorkerStatus> = {}): LocalWorkerStatus {
+    return {
+      enabled: false,
+      state: 'disabled',
+      workerId: '',
+      errorMessage: '',
+      resetEpoch: 1,
+      ...overrides,
+    }
   }
 
   beforeEach(() => {
@@ -2552,7 +2538,7 @@ describe('platformBridge Desktop SSH host commands', () => {
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
   })
 
-  it('skips reset_ssh_hosts when capabilities.sshHosts is false', async () => {
+  it('skips local Worker commands in Solo and pending capabilities when capabilities.localWorker is false', async () => {
     const invoked: string[] = []
     mockIPC((cmd) => {
       invoked.push(cmd)
@@ -2561,10 +2547,12 @@ describe('platformBridge Desktop SSH host commands', () => {
           shellMode: 'solo',
           connected: true,
           hubUrl: '',
+          localWorkerRunning: false,
+          localWorkerId: '',
           capabilities: {
             mode: 'tauri-desktop-solo',
             tunnels: true,
-            sshHosts: false,
+            localWorker: false,
             appControl: true,
             windowControl: true,
             systemPermissions: true,
@@ -2575,86 +2563,92 @@ describe('platformBridge Desktop SSH host commands', () => {
       return undefined
     })
 
-    await platformBridge.getRuntimeState()
-    await platformBridge.resetSshHosts(makeScope('user-1'))
-    expect(invoked).toEqual(['get_runtime_state'])
+    const scope = makeScope('user-1')
+    const disposeScope = platformBridge.setTunnelTrustScope(() => scope)
+    try {
+      // Pending capabilities before get_runtime_state resolves also keep localWorker false.
+      await platformBridge.resetLocalWorker(scope)
+      expect(await platformBridge.getLocalWorkerStatus(scope)).toEqual({
+        enabled: false,
+        state: 'disabled',
+        workerId: '',
+        errorMessage: '',
+        resetEpoch: 0,
+      })
+      await expect(platformBridge.setLocalWorkerEnabled(scope, true)).rejects.toThrow(/unavailable/)
+      await expect(platformBridge.reconcileLocalWorker(scope)).rejects.toThrow(/unavailable/)
+      expect(invoked).toEqual([])
+
+      await platformBridge.getRuntimeState()
+      await platformBridge.resetLocalWorker(scope)
+      expect(await platformBridge.getLocalWorkerStatus(scope)).toMatchObject({ state: 'disabled', resetEpoch: 0 })
+      expect(invoked.filter(cmd => !cmd.startsWith('plugin:event|'))).toEqual(['get_runtime_state'])
+    }
+    finally {
+      disposeScope()
+    }
   })
 
-  it('encodes protobuf SshHostConfig inputs, decodes raw protobuf responses, and fences on resetEpoch', async () => {
+  it('invokes getLocalWorkerStatus, setLocalWorkerEnabled, reconcileLocalWorker, resetLocalWorker, and inspectLocalBusyWork with epoch fencing', async () => {
     const calls: Array<{ cmd: string, args: unknown }> = []
-    let epoch = 1n
+    let epoch = 1
+    let enabled = false
     mockIPC((cmd, args) => {
       calls.push({ cmd, args })
       if (cmd === 'get_runtime_state')
         return distributedRuntimeState
-      if (cmd === 'list_ssh_hosts')
-        return encodeListSshResponse([], epoch)
-      if (cmd === 'create_ssh_host' || cmd === 'update_ssh_host') {
-        const rawConfig = (args as { config: number[] }).config
-        const decodedConfig = fromBinary(SshHostConfigSchema, new Uint8Array(rawConfig))
-        const host = create(SshHostSchema, {
-          id: 'ssh-1',
-          workerId: '',
-          config: decodedConfig,
-          status: create(SshHostStatusSchema, {
-            state: SshHostState.DISCONNECTED,
-            stage: SshHostStage.UNSPECIFIED,
-            progressPercent: -1,
-            errorCode: SshErrorCode.UNSPECIFIED,
-          }),
-          createdAtMs: 1000n,
-          updatedAtMs: 1000n,
-          lastConnectedAtMs: 0n,
+      if (cmd === 'get_local_worker_status') {
+        return makeStatus({
+          enabled,
+          state: enabled ? 'connected' : 'disabled',
+          workerId: enabled ? 'wrk-local-1' : '',
+          resetEpoch: epoch,
         })
-        return cmd === 'create_ssh_host'
-          ? toBinary(CreateSshHostDesktopResponseSchema, create(CreateSshHostDesktopResponseSchema, { host }))
-          : toBinary(UpdateSshHostDesktopResponseSchema, create(UpdateSshHostDesktopResponseSchema, { host }))
       }
-      if (cmd === 'connect_ssh_host' || cmd === 'disconnect_ssh_host') {
-        const host = create(SshHostSchema, {
-          id: (args as { id: string }).id,
-          workerId: cmd === 'connect_ssh_host'
-            ? 'wrk-1'
-            : '',
-          status: create(SshHostStatusSchema, {
-            state: cmd === 'connect_ssh_host'
-              ? SshHostState.CONNECTED
-              : SshHostState.DISCONNECTED,
-            stage: cmd === 'connect_ssh_host'
-              ? SshHostStage.READY
-              : SshHostStage.UNSPECIFIED,
-          }),
+      if (cmd === 'set_local_worker_enabled') {
+        const req = args as { enabled: boolean }
+        enabled = req.enabled
+        return makeStatus({
+          enabled,
+          state: enabled ? 'connected' : 'disabled',
+          workerId: enabled ? 'wrk-local-1' : '',
+          resetEpoch: epoch,
         })
-        return cmd === 'connect_ssh_host'
-          ? toBinary(ConnectSshHostDesktopResponseSchema, create(ConnectSshHostDesktopResponseSchema, { host }))
-          : toBinary(DisconnectSshHostDesktopResponseSchema, create(DisconnectSshHostDesktopResponseSchema, { host }))
       }
-      if (cmd === 'test_ssh_host') {
-        const rawConfig = (args as { config: number[] }).config
-        const decodedConfig = fromBinary(SshHostConfigSchema, new Uint8Array(rawConfig))
-        return toBinary(TestSshHostDesktopResponseSchema, create(TestSshHostDesktopResponseSchema, {
-          result: create(SshTestResultSchema, {
-            reachable: true,
-            remoteHostname: decodedConfig.target,
-            remoteOs: 'linux',
-            remoteArch: 'arm64',
-            detectedAgents: ['claude'],
-            latencyMs: 35n,
-          }),
-        }))
+      if (cmd === 'reconcile_local_worker') {
+        return makeStatus({
+          enabled,
+          state: enabled ? 'connected' : 'disabled',
+          workerId: enabled ? 'wrk-local-1' : '',
+          resetEpoch: epoch,
+        })
       }
-      if (cmd === 'discover_ssh_config_hosts') {
-        return toBinary(DiscoverSshConfigHostsDesktopResponseSchema, create(DiscoverSshConfigHostsDesktopResponseSchema, {
-          hosts: [
-            create(SshConfigHostSchema, { alias: 'gpu-box', hostname: '10.0.0.42', port: 22 }),
-          ],
-          sshAvailable: true,
-          sshVersion: 'OpenSSH_9.9',
-        }))
-      }
-      if (cmd === 'reset_ssh_hosts') {
+      if (cmd === 'reset_local_worker') {
         epoch++
-        return encodeResetSshResponse(epoch)
+        enabled = false
+        return { resetEpoch: epoch }
+      }
+      if (cmd === 'inspect_local_busy_work') {
+        return {
+          agents: [
+            {
+              tabId: 'tab-1',
+              title: 'Build agent',
+              activeBackgroundTasks: ['lint'],
+              activeChildAgents: [],
+            },
+          ],
+          terminals: [
+            {
+              tabId: 'term-1',
+              title: 'Shell',
+              processes: [
+                { pid: 42, name: 'vitest' },
+              ],
+              totalCount: 1,
+            },
+          ],
+        }
       }
       return undefined
     })
@@ -2663,87 +2657,150 @@ describe('platformBridge Desktop SSH host commands', () => {
     const disposeScope = platformBridge.setTunnelTrustScope(() => scope)
     try {
       await platformBridge.getRuntimeState()
-      const inputConfig = create(SshHostConfigSchema, {
-        target: 'gpu-box',
-        displayName: 'GPU',
-        port: 2222,
-        binarySource: SshBinarySource.AUTO,
-        transportMode: SshTransportMode.BRIDGE,
-        extraSshOptions: ['ServerAliveInterval=30'],
+      expect(localWorkerId()).toBe('')
+
+      const initial = await platformBridge.getLocalWorkerStatus(scope)
+      expect(initial).toEqual(makeStatus({
+        enabled: false,
+        state: 'disabled',
+        workerId: '',
+        resetEpoch: 1,
+      }))
+
+      const started = await platformBridge.setLocalWorkerEnabled(scope, true)
+      expect(started).toEqual(makeStatus({
+        enabled: true,
+        state: 'connected',
+        workerId: 'wrk-local-1',
+        resetEpoch: 1,
+      }))
+      expect(localWorkerId()).toBe('wrk-local-1')
+      expect(calls.find(c => c.cmd === 'set_local_worker_enabled')?.args).toEqual({
+        expectedUserId: 'user-a',
+        resetEpoch: 1,
+        enabled: true,
       })
-      const created = await platformBridge.createSshHost(scope, {
-        config: inputConfig,
-        connectNow: false,
-        trustHostKey: false,
-        expectedHostKeyFingerprint: '',
+
+      const reconciled = await platformBridge.reconcileLocalWorker(scope)
+      expect(reconciled.workerId).toBe('wrk-local-1')
+      expect(calls.find(c => c.cmd === 'reconcile_local_worker')?.args).toEqual({
+        expectedUserId: 'user-a',
+        resetEpoch: 1,
       })
-      expect(created.id).toBe('ssh-1')
-      expect(created.config?.target).toBe('gpu-box')
-      expect(created.config?.port).toBe(2222)
-      expect(created.config?.extraSshOptions).toEqual(['ServerAliveInterval=30'])
 
-      const createCall = calls.find(c => c.cmd === 'create_ssh_host')
-      expect(Array.isArray((createCall?.args as { config: unknown }).config)).toBe(true)
-
-      const updated = await platformBridge.updateSshHost(scope, {
-        id: 'ssh-1',
-        config: create(SshHostConfigSchema, { target: 'gpu-box', displayName: 'GPU v2' }),
+      const busy = await platformBridge.inspectLocalBusyWork()
+      expect(busy).toEqual({
+        agents: [
+          {
+            tabId: 'tab-1',
+            title: 'Build agent',
+            activeBackgroundTasks: ['lint'],
+            activeChildAgents: [],
+          },
+        ],
+        terminals: [
+          {
+            tabId: 'term-1',
+            title: 'Shell',
+            processes: [
+              { pid: 42, name: 'vitest' },
+            ],
+            totalCount: 1,
+          },
+        ],
       })
-      expect(updated.config?.displayName).toBe('GPU v2')
 
-      const connected = await platformBridge.connectSshHost(scope, {
-        id: 'ssh-1',
-        trustHostKey: false,
-        waitOnline: false,
-        expectedHostKeyFingerprint: '',
+      await platformBridge.resetLocalWorker(scope)
+      expect(calls.find(c => c.cmd === 'reset_local_worker')?.args).toEqual({
+        expectedUserId: 'user-a',
+        resetEpoch: 1,
       })
-      expect(connected.workerId).toBe('wrk-1')
-      expect(connected.status?.stage).toBe(SshHostStage.READY)
-
-      const disconnected = await platformBridge.disconnectSshHost(scope, {
-        id: 'ssh-1',
-        stopRemoteWorker: false,
-      })
-      expect(disconnected.status?.state).toBe(SshHostState.DISCONNECTED)
-
-      const testResult = await platformBridge.testSshHost(scope, {
-        config: inputConfig,
-        trustHostKey: false,
-        expectedHostKeyFingerprint: '',
-      })
-      expect(testResult.reachable).toBe(true)
-      expect(testResult.remoteHostname).toBe('gpu-box')
-      expect(testResult.latencyMs).toBe(35n)
-
-      const discovered = await platformBridge.discoverSshConfigHosts(scope)
-      expect(discovered.sshAvailable).toBe(true)
-      expect(discovered.hosts.map(h => h.alias)).toEqual(['gpu-box'])
-
-      await platformBridge.resetSshHosts(scope)
-      const resetCall = calls.find(c => c.cmd === 'reset_ssh_hosts')
-      expect(resetCall?.args).toEqual({ expectedUserId: 'user-a', resetEpoch: 1 })
+      expect(localWorkerId()).toBe('')
     }
     finally {
       disposeScope()
     }
   })
 
-  it('surfaces failed reset_ssh_hosts via desktop reset listeners and clears on retryDesktopReset', async () => {
+  it('updates reactive localWorkerId on getRuntimeState and onLocalWorkerStatusChanged events', async () => {
+    mockIPC((cmd) => {
+      if (cmd === 'get_runtime_state') {
+        return {
+          ...distributedRuntimeState,
+          localWorkerRunning: true,
+          localWorkerId: 'wrk-initial',
+        }
+      }
+      return undefined
+    }, { shouldMockEvents: true })
+
+    await platformBridge.getRuntimeState()
+    expect(localWorkerId()).toBe('wrk-initial')
+
+    // Background listener installed by getRuntimeState updates localWorkerId
+    // even before any component registers onLocalWorkerStatusChanged.
+    await vi.waitFor(async () => {
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+        enabled: true,
+        state: 'connected',
+        workerId: 'wrk-bg',
+        resetEpoch: 2,
+      }))
+      expect(localWorkerId()).toBe('wrk-bg')
+    })
+
+    const seen: LocalWorkerStatus[] = []
+    const unlisten = await platformBridge.onLocalWorkerStatusChanged(status => seen.push(status))
+    try {
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+        enabled: true,
+        state: 'connected',
+        workerId: 'wrk-rotated',
+        resetEpoch: 2,
+      }))
+      await vi.waitFor(() => expect(localWorkerId()).toBe('wrk-rotated'))
+      expect(seen.at(-1)?.workerId).toBe('wrk-rotated')
+
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+        enabled: false,
+        state: 'disabled',
+        workerId: '',
+        resetEpoch: 3,
+      }))
+      await vi.waitFor(() => expect(localWorkerId()).toBe(''))
+      expect(seen.at(-1)?.state).toBe('disabled')
+
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+        enabled: true,
+        state: 'error',
+        workerId: 'wrk-stale',
+        errorMessage: 'keys refused',
+        resetEpoch: 3,
+      }))
+      await vi.waitFor(() => expect(seen.at(-1)?.state).toBe('error'))
+      expect(localWorkerId()).toBe('')
+    }
+    finally {
+      unlisten()
+    }
+  })
+
+  it('surfaces failed reset_local_worker via desktop reset listeners and clears on retryDesktopReset', async () => {
     let resetAttempts = 0
-    let epoch = 1n
+    let epoch = 1
     const statuses: Array<unknown | null> = []
     const stopStatus = platformBridge.onDesktopResetStatusChange(status => statuses.push(status))
     mockIPC((cmd) => {
       if (cmd === 'get_runtime_state')
         return distributedRuntimeState
-      if (cmd === 'list_ssh_hosts')
-        return encodeListSshResponse([], epoch)
-      if (cmd === 'reset_ssh_hosts') {
+      if (cmd === 'get_local_worker_status')
+        return makeStatus({ resetEpoch: epoch })
+      if (cmd === 'reset_local_worker') {
         resetAttempts++
         if (resetAttempts === 1)
           throw new Error('transient sidecar reset failure')
         epoch++
-        return encodeResetSshResponse(epoch)
+        return { resetEpoch: epoch }
       }
       return undefined
     })
@@ -2754,11 +2811,11 @@ describe('platformBridge Desktop SSH host commands', () => {
     const disposeScope = platformBridge.setTunnelTrustScope(() => activeScope)
     try {
       await platformBridge.getRuntimeState()
-      await expect(platformBridge.resetSshHosts(outgoing)).rejects.toThrow(/desktop SSH reset/)
+      await expect(platformBridge.resetLocalWorker(outgoing)).rejects.toThrow(/stopping the local Worker/)
 
-      // Listing stays fenced until the user triggers retryDesktopReset (or an explicit mutation).
+      // Status reads stay fenced until the user triggers retryDesktopReset (or an explicit mutation).
       activeScope = incoming
-      await expect(platformBridge.listSshHosts(incoming)).rejects.toThrow(/desktop SSH reset/)
+      await expect(platformBridge.getLocalWorkerStatus(incoming)).rejects.toThrow(/stopping the local Worker/)
       expect(resetAttempts).toBe(1)
       expect(statuses).toHaveLength(2)
       expect(statuses[0]).toBeNull()
@@ -2769,7 +2826,7 @@ describe('platformBridge Desktop SSH host commands', () => {
       expect(statuses).toHaveLength(3)
       expect(statuses[2]).toBeNull()
 
-      const res = await platformBridge.listSshHosts(incoming)
+      const res = await platformBridge.getLocalWorkerStatus(incoming)
       expect(res.resetEpoch).toBe(2)
     }
     finally {
@@ -2778,10 +2835,10 @@ describe('platformBridge Desktop SSH host commands', () => {
     }
   })
 
-  it('combines tunnel and ssh reset failures and clears each independently on retryDesktopReset', async () => {
+  it('combines tunnel and local Worker reset failures and clears each independently on retryDesktopReset', async () => {
     let tunnelResets = 0
-    let sshResets = 0
-    let sshEpoch = 1n
+    let localWorkerResets = 0
+    let localWorkerEpoch = 1
     const statuses: Array<unknown | null> = []
     const stopStatus = platformBridge.onDesktopResetStatusChange(status => statuses.push(status))
     mockIPC((cmd) => {
@@ -2795,14 +2852,14 @@ describe('platformBridge Desktop SSH host commands', () => {
           throw new Error('tunnel reset failed')
         return undefined
       }
-      if (cmd === 'list_ssh_hosts')
-        return encodeListSshResponse([], sshEpoch)
-      if (cmd === 'reset_ssh_hosts') {
-        sshResets++
-        if (sshResets <= 2)
-          throw new Error('ssh reset failed')
-        sshEpoch++
-        return encodeResetSshResponse(sshEpoch)
+      if (cmd === 'get_local_worker_status')
+        return makeStatus({ resetEpoch: localWorkerEpoch })
+      if (cmd === 'reset_local_worker') {
+        localWorkerResets++
+        if (localWorkerResets <= 2)
+          throw new Error('local worker reset failed')
+        localWorkerEpoch++
+        return { resetEpoch: localWorkerEpoch }
       }
       return undefined
     })
@@ -2812,28 +2869,127 @@ describe('platformBridge Desktop SSH host commands', () => {
     try {
       await platformBridge.getRuntimeState()
       await expect(platformBridge.resetTunnels(outgoing)).rejects.toThrow(/desktop tunnel reset/)
-      await expect(platformBridge.resetSshHosts(outgoing)).rejects.toThrow(/desktop SSH reset/)
+      await expect(platformBridge.resetLocalWorker(outgoing)).rejects.toThrow(/stopping the local Worker/)
 
       const combined = statuses.at(-1)
       expect(combined).toBeInstanceOf(Error)
       expect((combined as Error).message).toContain('desktop tunnel reset')
-      expect((combined as Error).message).toContain('desktop SSH reset')
+      expect((combined as Error).message).toContain('stopping the local Worker')
 
-      // First retry clears tunnel reset, while SSH reset still fails and stays visible.
-      await expect(platformBridge.retryDesktopReset()).rejects.toThrow(/desktop SSH reset/)
+      // First retry clears tunnel reset, while local Worker reset still fails and stays visible.
+      await expect(platformBridge.retryDesktopReset()).rejects.toThrow(/stopping the local Worker/)
       const remaining = statuses.at(-1)
       expect(remaining).toBeInstanceOf(Error)
       expect((remaining as Error).message).not.toContain('desktop tunnel reset')
-      expect((remaining as Error).message).toContain('desktop SSH reset')
+      expect((remaining as Error).message).toContain('stopping the local Worker')
 
-      // Second retry clears the remaining SSH reset failure without re-running tunnel reset.
+      // Second retry clears the remaining local Worker reset failure without re-running tunnel reset.
       await platformBridge.retryDesktopReset()
       expect(tunnelResets).toBe(2)
-      expect(sshResets).toBe(3)
+      expect(localWorkerResets).toBe(3)
       expect(statuses.at(-1)).toBeNull()
     }
     finally {
       stopStatus()
+      disposeScope()
+    }
+  })
+
+  it('does not let stale local Worker RPC replies overwrite newer status events or retired account clears', async () => {
+    const getStatusGate = deferred<LocalWorkerStatus>()
+    const setEnabledGate = deferred<LocalWorkerStatus>()
+    const reconcileGate = deferred<LocalWorkerStatus>()
+    let listCalls = 0
+
+    mockIPC((cmd) => {
+      if (cmd === 'get_runtime_state')
+        return distributedRuntimeState
+      if (cmd === 'get_local_worker_status') {
+        listCalls++
+        if (listCalls === 1)
+          return getStatusGate.promise
+        return makeStatus({
+          enabled: false,
+          state: 'disabled',
+          workerId: '',
+          resetEpoch: 1,
+        })
+      }
+      if (cmd === 'set_local_worker_enabled')
+        return setEnabledGate.promise
+      if (cmd === 'reconcile_local_worker')
+        return reconcileGate.promise
+      return undefined
+    }, { shouldMockEvents: true })
+
+    let activeScope = makeScope('user-a')
+    const disposeScope = platformBridge.setTunnelTrustScope(() => activeScope)
+    try {
+      await platformBridge.getRuntimeState()
+      // Ensure background status listener is attached.
+      await vi.waitFor(async () => {
+        await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+          enabled: true,
+          state: 'connected',
+          workerId: 'wrk-initial',
+          resetEpoch: 1,
+        }))
+        expect(localWorkerId()).toBe('wrk-initial')
+      })
+
+      // 1. Stale getLocalWorkerStatus resolving after a newer DISABLED event must not restore wrk-stale.
+      const pendingStatus = platformBridge.getLocalWorkerStatus(activeScope)
+      await vi.waitFor(() => expect(listCalls).toBe(1))
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+        enabled: false,
+        state: 'disabled',
+        workerId: '',
+        resetEpoch: 2,
+      }))
+      await vi.waitFor(() => expect(localWorkerId()).toBe(''))
+      getStatusGate.resolve(makeStatus({
+        enabled: true,
+        state: 'connected',
+        workerId: 'wrk-stale-get',
+        resetEpoch: 1,
+      }))
+      await pendingStatus
+      expect(localWorkerId()).toBe('')
+
+      // 2. Stale setLocalWorkerEnabled resolving after a newer DISABLED event must not restore wrk-stale-set.
+      const pendingSet = platformBridge.setLocalWorkerEnabled(activeScope, true)
+      await vi.waitFor(() => expect(listCalls).toBe(2))
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+        enabled: false,
+        state: 'disabled',
+        workerId: '',
+        resetEpoch: 3,
+      }))
+      await vi.waitFor(() => expect(localWorkerId()).toBe(''))
+      setEnabledGate.resolve(makeStatus({
+        enabled: true,
+        state: 'connected',
+        workerId: 'wrk-stale-set',
+        resetEpoch: 2,
+      }))
+      await pendingSet
+      expect(localWorkerId()).toBe('')
+
+      // 3. Account change racing reconcileLocalWorker must reject without writing retired user's workerId.
+      const retiringScope = activeScope
+      const pendingReconcile = platformBridge.reconcileLocalWorker(retiringScope)
+      await settle()
+      activeScope = makeScope('user-b')
+      reconcileGate.resolve(makeStatus({
+        enabled: true,
+        state: 'connected',
+        workerId: 'wrk-retired-user',
+        resetEpoch: 3,
+      }))
+      await expect(pendingReconcile).rejects.toThrow(/account changed/)
+      expect(localWorkerId()).toBe('')
+    }
+    finally {
       disposeScope()
     }
   })

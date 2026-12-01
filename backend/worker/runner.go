@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -26,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/lifecycle"
+	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/clockjump"
 	"github.com/leapmux/leapmux/util/ctxutil"
 	"github.com/leapmux/leapmux/util/drain"
@@ -66,6 +68,16 @@ type RunConfig struct {
 	AgentStartupConcurrency int
 	EncryptionMode          leapmuxv1.EncryptionMode // Encryption mode (classic, post-quantum)
 	UseLoginShell           bool                     // Wrap claude invocation in user's login shell
+	// SshEnabled enables Worker-hosted SshHostService supervision.
+	SshEnabled bool
+	// HubBridgeDial, when non-nil, dials the Hub's non-IPC bridge listener for
+	// SSH bridge proxying (used by Solo mode so local Workers never tunnel SSH
+	// over peer.IsLocalIPC == true).
+	HubBridgeDial func(context.Context) (net.Conn, error)
+	// DirectHubURL, when non-nil, supplies the HTTP(S) Hub URL that remote SSH
+	// Workers use in SSH_TRANSPORT_MODE_DIRECT. When nil, defaults to the
+	// configured Hub endpoint URL when it parses as http or https with a host.
+	DirectHubURL func(context.Context) string
 	// ControlCLI is the absolute path of the program that serves
 	// `leapmux control` for this worker. Every process that the worker spawns
 	// with remote control receives a link to it in LEAPMUX_CONTROL_CLI, and the
@@ -300,6 +312,17 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 	wireCtx, cancelWire := context.WithCancel(ctx)
 	defer cancelWire()
 
+	directHubURL := cfg.DirectHubURL
+	if directHubURL == nil {
+		rawHubURL := hubEndpoint.URL()
+		directHubURL = func(context.Context) string {
+			if sshworker.IsValidDirectHubURL(rawHubURL) {
+				return rawHubURL
+			}
+			return ""
+		}
+	}
+
 	wiring = bootstrap.Wire(bootstrap.Params{
 		Ctx:                  wireCtx,
 		Client:               client,
@@ -321,6 +344,9 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		// machine's core count.
 		AgentStartupConcurrency: cfg.AgentStartupConcurrency,
 		UseLoginShell:           cfg.UseLoginShell,
+		SshEnabled:              cfg.SshEnabled,
+		HubBridgeDial:           cfg.HubBridgeDial,
+		DirectHubURL:            directHubURL,
 		WakeLock:                wakeLockTracker,
 		ShutdownDeadline:        shutdownDeadline,
 	})

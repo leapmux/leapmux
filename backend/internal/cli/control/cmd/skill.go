@@ -43,7 +43,7 @@ func newSkillCommand() *cobra.Command {
 		Complete: completeSkillNames,
 		Run:      runSkillShow,
 	})
-	cli.DisallowInheritedFlags(showCmd, "hub", "ssh")
+	cli.DisallowInheritedFlags(showCmd, "hub", "ssh", "via-worker")
 	cli.MarkLocalOnly(showCmd)
 
 	diffCmd := cli.NewLeaf(cli.Leaf{
@@ -62,7 +62,7 @@ func newSkillCommand() *cobra.Command {
 		Complete: completeSkillNames,
 		Run:      runSkillDiff,
 	})
-	cli.DisallowInheritedFlags(diffCmd, "hub", "ssh")
+	cli.DisallowInheritedFlags(diffCmd, "hub", "ssh", "via-worker")
 	cli.MarkLocalOnly(diffCmd)
 
 	skillRemotePolicy := commandSshPolicy{temporary: temporarySshAllow}
@@ -675,6 +675,9 @@ func fetchSkillList(inv *cli.Invocation) (skillListResult, error) {
 	if inv.Changed("hub") {
 		return skillListResult{}, cli.Usagef("--hub requires --worker or --ssh")
 	}
+	if inv.Changed(viaWorkerFlag) {
+		return skillListResult{}, cli.Usagef("--via-worker requires --worker or --ssh")
+	}
 	targets := inv.StringArray("target")
 	scope, dirs, normTargets, err := resolveLocalSkillTargets(inv, targets, "")
 	if err != nil {
@@ -989,6 +992,9 @@ func runSkillInstall(inv *cli.Invocation) (any, error) {
 	if !workerMode && inv.Changed("hub") {
 		return nil, cli.Usagef("--hub requires --worker or --ssh")
 	}
+	if !workerMode && inv.Changed(viaWorkerFlag) {
+		return nil, cli.Usagef("--via-worker requires --worker or --ssh")
+	}
 
 	var autoSyncPtr *bool
 	if autoChanged {
@@ -1047,6 +1053,9 @@ func runSkillUninstall(inv *cli.Invocation) (any, error) {
 	}
 	if !workerMode && inv.Changed("hub") {
 		return nil, cli.Usagef("--hub requires --worker or --ssh")
+	}
+	if !workerMode && inv.Changed(viaWorkerFlag) {
+		return nil, cli.Usagef("--via-worker requires --worker or --ssh")
 	}
 	var autoSyncPtr *bool
 	if noAutoChanged {

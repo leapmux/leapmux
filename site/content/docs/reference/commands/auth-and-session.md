@@ -9,7 +9,7 @@ weight: 7
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-Online commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command); offline commands (`guide`, `context show`, `context clear`) do not contact a Hub and reject `--hub` and `--ssh`. See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
+Online commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command); offline commands (`guide`, `context show`, `context clear`) do not contact a Hub and reject `--hub`, `--ssh`, and `--via-worker` (and `context use` rejects `--via-worker`). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
 
 ## Common arguments and flags
 
@@ -531,8 +531,6 @@ Inside a LeapMux tab, the socket of the tab relays these hub procedures alone:
 - leapmux.v1.SectionService/ListSections
 - leapmux.v1.SectionService/MoveSection
 - leapmux.v1.SectionService/RenameSection
-- leapmux.v1.SshHostService/GetSshHost
-- leapmux.v1.SshHostService/ListSshHosts
 - leapmux.v1.SystemService/GetSystemInfo
 - leapmux.v1.UserCRDT/GetMaterialized
 - leapmux.v1.UserCRDT/SubmitOps

@@ -2,11 +2,12 @@ import type { Location } from '@solidjs/router'
 import type { Component } from 'solid-js'
 import { useLocation, useNavigate } from '@solidjs/router'
 import { Show } from 'solid-js'
-import { platformBridge } from '~/api/platformBridge'
+import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
 import { useAuth } from '~/context/AuthContext'
 import { hubOrigin } from '~/lib/hubSite'
 import { followDestination, normalizeRoutePath, postSignInDestination } from '~/lib/postAuthNavigate'
 import { stringParam } from '~/lib/searchParam'
+import { requestDesktopSwitchMode } from '~/lib/soloStopConfirm'
 import { BrowserCeremonyWaiting } from './BrowserCeremonyWaiting'
 import * as styles from './BrowserSignIn.css'
 import * as ceremonyPage from './ceremonyPage.css'
@@ -60,6 +61,7 @@ export const BrowserSignIn: Component<{
     <div class={ceremonyPage.container}>
       <h1 class={ceremonyPage.title}>Sign in to LeapMux</h1>
       <p class={ceremonyPage.description}>{`Hub: ${hubOrigin()}`}</p>
+      <DesktopResetRecovery />
       <Show when={ceremony.state().phase === 'idle'}>
         <p class={ceremonyPage.description}>
           LeapMux signs you in through your browser.
@@ -81,7 +83,7 @@ export const BrowserSignIn: Component<{
       <button
         type="button"
         class={styles.switchMode}
-        onClick={() => void platformBridge.switchMode()}
+        onClick={() => void requestDesktopSwitchMode()}
       >
         Switch mode...
       </button>

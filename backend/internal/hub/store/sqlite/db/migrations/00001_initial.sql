@@ -207,28 +207,6 @@ CREATE INDEX idx_workers_registered_by_deleted_created ON workers(registered_by,
 CREATE INDEX idx_workers_deleted_created ON workers(created_at DESC, id DESC) WHERE deleted_at IS NOT NULL;
 CREATE INDEX idx_workers_deleted_at ON workers(deleted_at) WHERE deleted_at IS NOT NULL;
 
--- Managed SSH hosts (encrypted config payload + deterministic target hash).
--- Enum ordinals pinned by store/enum_column_numbering_test.go:
---   binary_source:  SshBinarySource (1..4)
---   transport_mode: SshTransportMode (1..3)
-CREATE TABLE ssh_hosts (
-    id                TEXT PRIMARY KEY CHECK (id <> ''),
-    owner_user_id     TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
-    worker_id         TEXT REFERENCES workers(id) ON DELETE SET NULL,
-    target_hash       BLOB NOT NULL CHECK (typeof(target_hash) = 'blob' AND length(target_hash) = 32),
-    config_payload    BLOB NOT NULL,
-    binary_source     INTEGER NOT NULL DEFAULT 1 CHECK (typeof(binary_source) = 'integer') CHECK (binary_source BETWEEN 1 AND 4),
-    transport_mode    INTEGER NOT NULL DEFAULT 1 CHECK (typeof(transport_mode) = 'integer') CHECK (transport_mode BETWEEN 1 AND 3),
-    auto_connect      INTEGER NOT NULL DEFAULT 1 CHECK (auto_connect IN (0, 1)),
-    created_at        DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-    updated_at        DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
-    last_connected_at DATETIME,
-    UNIQUE (owner_user_id, target_hash)
-);
-
-CREATE INDEX idx_ssh_hosts_owner ON ssh_hosts (owner_user_id, created_at, id);
-CREATE UNIQUE INDEX idx_ssh_hosts_worker ON ssh_hosts (worker_id) WHERE worker_id IS NOT NULL;
-
 -- Active worker registration keys.
 --
 -- Created by an authenticated user via the frontend. The worker presents
@@ -904,7 +882,6 @@ DROP TABLE IF EXISTS workspace_section_items;
 DROP TABLE IF EXISTS workspace_sections;
 DROP TABLE IF EXISTS workspaces;
 DROP TABLE IF EXISTS worker_registration_keys;
-DROP TABLE IF EXISTS ssh_hosts;
 DROP TABLE IF EXISTS workers;
 DROP TABLE IF EXISTS worker_enrollment_revisions;
 DROP TABLE IF EXISTS user_sessions;

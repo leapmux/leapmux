@@ -126,7 +126,7 @@ func watchSoloInstance(rt *soloRuntime) {
 }
 
 // stopSolo shuts down the in-process Worker and Hub, in that order. It is
-// deliberately called OUTSIDE a.lifecycleMu (see disconnectAndStopSolo):
+// deliberately called OUTSIDE a.lifecycleMu (see disconnectAndStopLocalRuntime):
 // instance.Stop() blocks on the Worker's drain and then the Hub's full graceful
 // shutdown, so holding the lifecycle write lock across it would wedge every
 // SidecarInfo/ProxyHTTP/SendChannelMessage reader for that window. It mutates

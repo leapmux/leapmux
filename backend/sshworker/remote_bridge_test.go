@@ -678,3 +678,145 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		require.NoError(t, err)
 	})
 }
+
+func TestRemoteBridgeWorkerHostedInvariants(t *testing.T) {
+	t.Run("defaultRemoteWorkerArgs includes --ssh-enabled=false", func(t *testing.T) {
+		args := defaultRemoteWorkerArgs("/data/dir", "post-quantum", "/data/dir/worker.yaml", "gpu-box")
+		assert.Equal(t, []string{
+			"daemon", "worker", "run",
+			"--data-dir", "/data/dir",
+			"--encryption-mode", "post-quantum",
+			"--config", "/data/dir/worker.yaml",
+			"--ssh-enabled=false",
+			"--name", "gpu-box",
+		}, args)
+
+		argsNoName := defaultRemoteWorkerArgs("/data/dir", "post-quantum", "/data/dir/worker.yaml", "   ")
+		assert.Contains(t, argsNoName, "--ssh-enabled=false")
+		assert.NotContains(t, argsNoName, "--name")
+	})
+
+	t.Run("ensureRemoteRegistration rejects ResetStaleRegistration with empty RegistrationKey without stopping Worker or clearing state.json", func(t *testing.T) {
+		isolatedRuntimeEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+
+		hubKey := "5566778899aabbcc"
+		dataDir, err := RemoteDataDirPath(BootstrapEnvelope{HubKey: hubKey})
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(dataDir, 0o700))
+
+		// Seed valid state.json and start a live helper Worker holding runtime.lock.
+		wcfg := &workerconfig.Config{DataDir: dataDir}
+		origState := &workerconfig.State{
+			HubURL:    "https://hub.example.test",
+			WorkerID:  "wrk-healthy",
+			AuthToken: "tok-healthy",
+		}
+		require.NoError(t, wcfg.SaveState(origState))
+		cmd := helperWorkerCommand(t)(dataDir, "", "", "")
+		require.NoError(t, cmd.Start())
+		require.NoError(t, waitForSpawnedWorkerReady(cmd, dataDir, 10*time.Second))
+		t.Cleanup(func() {
+			_, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dataDir)
+		})
+
+		env := BootstrapEnvelope{
+			HubKey:                 hubKey,
+			TransportMode:          "direct",
+			DirectHubURL:           "https://hub.example.test",
+			ResetStaleRegistration: true,
+			RegistrationKey:        "",
+		}
+		envJSON, err := json.Marshal(env)
+		require.NoError(t, err)
+		var out bytes.Buffer
+		runErr := RunRemoteBridge(context.Background(), bytes.NewReader(append(envJSON, '\n')), &out, RemoteBridgeOptions{
+			WorkerCommand:         helperWorkerCommand(t),
+			StartupObserveTimeout: 10 * time.Second,
+		})
+		require.Error(t, runErr)
+		assert.Contains(t, runErr.Error(), "reset_stale_registration")
+
+		// Remote Worker MUST still be running and state.json MUST remain intact.
+		obs, obsErr := lifecycle.Observe(context.Background(), dataDir)
+		require.NoError(t, obsErr)
+		assert.Equal(t, lifecycle.ProcessRunning, obs.Process.State)
+		gotState, loadErr := wcfg.LoadState()
+		require.NoError(t, loadErr)
+		require.NotNil(t, gotState)
+		assert.Equal(t, "wrk-healthy", gotState.WorkerID)
+	})
+
+	t.Run("bridge and direct modes emit registration_required when state.json and RegistrationKey are absent", func(t *testing.T) {
+		isolatedRuntimeEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		shortXDG, err := os.MkdirTemp("/tmp", "lmx-rr-")
+		require.NoError(t, err)
+		require.NoError(t, os.Chmod(shortXDG, 0o700))
+		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
+
+		// Direct mode: single-shot JSON carries error_code="registration_required".
+		directEnv := BootstrapEnvelope{
+			HubKey:        "1234567890abcdef",
+			TransportMode: "direct",
+			DirectHubURL:  "https://hub.example.test",
+		}
+		directJSON, err := json.Marshal(directEnv)
+		require.NoError(t, err)
+		var directOut bytes.Buffer
+		directErr := RunRemoteBridge(context.Background(), bytes.NewReader(append(directJSON, '\n')), &directOut, RemoteBridgeOptions{
+			WorkerCommand: helperWorkerCommand(t),
+		})
+		require.ErrorIs(t, directErr, ErrRegistrationRequired)
+		var directReply BridgeSingleShotReply
+		require.NoError(t, json.Unmarshal(bytes.TrimSpace(directOut.Bytes()), &directReply))
+		assert.False(t, directReply.OK)
+		assert.Equal(t, "registration_required", directReply.ErrorCode)
+
+		// Bridge mode: control event carries event="error", error_code="registration_required".
+		bridgeEnv := BootstrapEnvelope{
+			HubKey:        "abcdef1234567890",
+			TransportMode: "bridge",
+		}
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		bridgeDone := make(chan error, 1)
+		go func() {
+			bridgeDone <- RunRemoteBridge(context.Background(), inR, outW, RemoteBridgeOptions{
+				WorkerCommand:     helperWorkerCommand(t),
+				KeepaliveInterval: -1,
+				KeepaliveTimeout:  -1,
+			})
+			_ = outW.Close()
+		}()
+		bridgeJSON, err := json.Marshal(bridgeEnv)
+		require.NoError(t, err)
+		_, err = inW.Write(append(bridgeJSON, '\n'))
+		require.NoError(t, err)
+
+		_, restR, err := mux.SkipPreamble(outR, MuxSentinel, mux.DefaultMaxPreambleBytes)
+		require.NoError(t, err)
+		eventsCh := make(chan BridgeControlEvent, 4)
+		clientMux := mux.New(restR, inW, mux.Config{
+			IsServer:          false,
+			KeepaliveInterval: -1,
+			KeepaliveTimeout:  -1,
+			OnControl: func(p []byte) {
+				var ev BridgeControlEvent
+				if json.Unmarshal(p, &ev) == nil {
+					eventsCh <- ev
+				}
+			},
+		})
+		ev := <-eventsCh
+		assert.Equal(t, "error", ev.Event)
+		assert.Equal(t, "registration_required", ev.ErrorCode)
+		_ = clientMux.Close()
+		_ = inW.Close()
+		clientMux.Wait()
+		require.ErrorIs(t, <-bridgeDone, ErrRegistrationRequired)
+	})
+}

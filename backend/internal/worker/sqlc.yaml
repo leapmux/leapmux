@@ -191,3 +191,13 @@ sql:
               import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
               type: "SemanticWatchGapReason"
               pointer: true
+          - column: "ssh_hosts.binary_source"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "SshBinarySource"
+          - column: "ssh_hosts.transport_mode"
+            go_type:
+              import: "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+              type: "SshTransportMode"
+          - column: "ssh_hosts.auto_connect"
+            go_type: "bool"

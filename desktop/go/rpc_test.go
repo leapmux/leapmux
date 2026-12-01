@@ -23,6 +23,7 @@ import (
 
 	"github.com/leapmux/leapmux/util/drain"
 	"github.com/leapmux/leapmux/util/version"
+	"github.com/leapmux/leapmux/worker"
 	"github.com/leapmux/leapmux/worker/busywork"
 )
 
@@ -1396,7 +1397,7 @@ func TestDispatchReportsTheBuildInStartupInfo(t *testing.T) {
 	assert.NotNil(t, response.GetStartupInfo().GetConfig(), "the startup information carries the config beside the build")
 }
 
-func TestRPCSessionInspectSoloBusyWork(t *testing.T) {
+func TestRPCSessionInspectLocalBusyWork(t *testing.T) {
 	app := NewApp("")
 	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 
@@ -1430,7 +1431,7 @@ func TestRPCSessionInspectSoloBusyWork(t *testing.T) {
 	session := NewRPCSession(app, bytes.NewReader(nil), &output, nil)
 	session.dispatch(context.Background(), &desktoppb.Request{
 		Id:     9,
-		Method: &desktoppb.Request_InspectSoloBusyWork{InspectSoloBusyWork: &desktoppb.InspectSoloBusyWorkRequest{}},
+		Method: &desktoppb.Request_InspectLocalBusyWork{InspectLocalBusyWork: &desktoppb.InspectLocalBusyWorkRequest{}},
 	}, nil)
 
 	frame, err := ReadFrame(&output)
@@ -1439,7 +1440,7 @@ func TestRPCSessionInspectSoloBusyWork(t *testing.T) {
 	require.Equal(t, uint64(9), response.GetId())
 	require.Empty(t, response.GetError())
 
-	busy := response.GetInspectSoloBusyWork()
+	busy := response.GetInspectLocalBusyWork()
 	require.NotNil(t, busy)
 	require.Len(t, busy.GetAgents(), 1)
 	assert.Equal(t, "agent-1", busy.GetAgents()[0].GetTabId())
@@ -1458,7 +1459,7 @@ func TestRPCSessionInspectSoloBusyWork(t *testing.T) {
 	assert.Equal(t, "esbuild", busy.GetTerminals()[0].GetProcesses()[1].GetName())
 }
 
-func TestRPCSessionInspectSoloBusyWorkReturnsShutdownError(t *testing.T) {
+func TestRPCSessionInspectLocalBusyWorkReturnsShutdownError(t *testing.T) {
 	app := NewApp("")
 	require.NoError(t, app.Shutdown())
 
@@ -1466,7 +1467,7 @@ func TestRPCSessionInspectSoloBusyWorkReturnsShutdownError(t *testing.T) {
 	session := NewRPCSession(app, bytes.NewReader(nil), &output, nil)
 	session.dispatch(context.Background(), &desktoppb.Request{
 		Id:     10,
-		Method: &desktoppb.Request_InspectSoloBusyWork{InspectSoloBusyWork: &desktoppb.InspectSoloBusyWorkRequest{}},
+		Method: &desktoppb.Request_InspectLocalBusyWork{InspectLocalBusyWork: &desktoppb.InspectLocalBusyWorkRequest{}},
 	}, nil)
 
 	frame, err := ReadFrame(&output)
@@ -1475,4 +1476,130 @@ func TestRPCSessionInspectSoloBusyWorkReturnsShutdownError(t *testing.T) {
 	require.Equal(t, uint64(10), response.GetId())
 	assert.NotEmpty(t, response.GetError())
 	assert.Nil(t, response.GetResult())
+}
+
+func TestRPCSessionLocalWorkerRoundTrip(t *testing.T) {
+	app := NewApp("")
+	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+
+	workersDir := t.TempDir()
+	app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
+
+	hubSrv := newFakeLocalWorkerHub(t, "usr-rpc-1", "tok-rpc-1")
+	proxy := newTestDistributedProxy(t, app, hubSrv.URL, "tok-rpc-1")
+
+	app.localWorker.startManaged = func(_ context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+		if cfg.OnConnectionState != nil {
+			cfg.OnConnectionState(worker.ConnectionState{Connected: true, HubURL: cfg.HubEndpoint.URL()})
+		}
+		return newFakeManagedWorker("wrk-rpc-1", busywork.Snapshot{
+			Agents: []busywork.Agent{{TabID: "tab-dist", Title: "Local Distributed Agent"}},
+		}), nil
+	}
+
+	var output bytes.Buffer
+	session := NewRPCSession(app, bytes.NewReader(nil), &output, nil)
+	app.SetEventSink(session.emitEvent)
+
+	readResponse := func(wantID uint64) (*desktoppb.Response, []*desktoppb.Event) {
+		var events []*desktoppb.Event
+		for {
+			frame, err := ReadFrame(&output)
+			require.NoError(t, err)
+			if ev := frame.GetEvent(); ev != nil {
+				events = append(events, ev)
+				continue
+			}
+			resp := frame.GetResponse()
+			require.NotNil(t, resp)
+			require.Equal(t, wantID, resp.GetId())
+			return resp, events
+		}
+	}
+
+	// 1. GetLocalWorkerStatus
+	session.dispatch(context.Background(), &desktoppb.Request{
+		Id: 101,
+		Method: &desktoppb.Request_GetLocalWorkerStatus{
+			GetLocalWorkerStatus: &desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-rpc-1"},
+		},
+	}, nil)
+	resp, _ := readResponse(101)
+	require.Empty(t, resp.GetError())
+	status := resp.GetGetLocalWorkerStatus().GetStatus()
+	require.NotNil(t, status)
+	assert.False(t, status.GetEnabled())
+	assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED, status.GetState())
+	epoch := status.GetResetEpoch()
+	require.NotZero(t, epoch)
+
+	// 2. ReconcileLocalWorker (stays disabled when opt-in absent)
+	session.dispatch(context.Background(), &desktoppb.Request{
+		Id: 102,
+		Method: &desktoppb.Request_ReconcileLocalWorker{
+			ReconcileLocalWorker: &desktoppb.ReconcileLocalWorkerRequest{
+				ExpectedUserId: "usr-rpc-1",
+				ResetEpoch:     epoch,
+			},
+		},
+	}, nil)
+	resp, _ = readResponse(102)
+	require.Empty(t, resp.GetError())
+	assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED, resp.GetReconcileLocalWorker().GetStatus().GetState())
+
+	// 3. SetLocalWorkerEnabled(true) -> emits LocalWorkerStatusChangedEvent and updates SidecarInfo
+	session.dispatch(context.Background(), &desktoppb.Request{
+		Id: 103,
+		Method: &desktoppb.Request_SetLocalWorkerEnabled{
+			SetLocalWorkerEnabled: &desktoppb.SetLocalWorkerEnabledRequest{
+				ExpectedUserId: "usr-rpc-1",
+				ResetEpoch:     epoch,
+				Enabled:        true,
+			},
+		},
+	}, nil)
+	resp, events := readResponse(103)
+	require.Empty(t, resp.GetError())
+	assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_CONNECTED, resp.GetSetLocalWorkerEnabled().GetStatus().GetState())
+	assert.Equal(t, "wrk-rpc-1", resp.GetSetLocalWorkerEnabled().GetStatus().GetWorkerId())
+	require.NotEmpty(t, events)
+	lastStatusEvt := events[len(events)-1].GetLocalWorkerStatusChanged()
+	require.NotNil(t, lastStatusEvt)
+	assert.Equal(t, "wrk-rpc-1", lastStatusEvt.GetStatus().GetWorkerId())
+
+	// 4. GetSidecarInfo reflects local_worker_running and local_worker_id
+	session.dispatch(context.Background(), &desktoppb.Request{
+		Id:     104,
+		Method: &desktoppb.Request_GetSidecarInfo{GetSidecarInfo: &desktoppb.GetSidecarInfoRequest{}},
+	}, nil)
+	resp, _ = readResponse(104)
+	info := resp.GetSidecarInfo()
+	require.NotNil(t, info)
+	assert.True(t, info.GetLocalWorkerRunning())
+	assert.Equal(t, "wrk-rpc-1", info.GetLocalWorkerId())
+
+	// 5. InspectLocalBusyWork returns Distributed local Worker busy work
+	session.dispatch(context.Background(), &desktoppb.Request{
+		Id:     105,
+		Method: &desktoppb.Request_InspectLocalBusyWork{InspectLocalBusyWork: &desktoppb.InspectLocalBusyWorkRequest{}},
+	}, nil)
+	resp, _ = readResponse(105)
+	require.Empty(t, resp.GetError())
+	require.Len(t, resp.GetInspectLocalBusyWork().GetAgents(), 1)
+	assert.Equal(t, "tab-dist", resp.GetInspectLocalBusyWork().GetAgents()[0].GetTabId())
+
+	// 6. ResetLocalWorker stops local Worker and advances epoch
+	_ = proxy
+	session.dispatch(context.Background(), &desktoppb.Request{
+		Id: 106,
+		Method: &desktoppb.Request_ResetLocalWorker{
+			ResetLocalWorker: &desktoppb.ResetLocalWorkerRequest{
+				ExpectedUserId: "usr-rpc-1",
+				ResetEpoch:     epoch,
+			},
+		},
+	}, nil)
+	resp, _ = readResponse(106)
+	require.Empty(t, resp.GetError())
+	assert.Greater(t, resp.GetResetLocalWorker().GetResetEpoch(), epoch)
 }

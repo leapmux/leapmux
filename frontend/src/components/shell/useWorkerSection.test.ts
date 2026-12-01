@@ -12,6 +12,7 @@ import { SshErrorCode, SshHostConfigSchema, SshHostSchema, SshHostState, SshHost
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
+import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { createTunnelStore } from '~/stores/tunnel.store'
 import { deferred } from '~/test-support/async'
@@ -20,11 +21,7 @@ import { useWorkerSection } from './useWorkerSection'
 
 const mockConnectSshHost = vi.fn()
 const mockDeleteSshHost = vi.fn()
-const mockListSshHosts = vi.fn()
-const mockSshBackend = vi.fn<() => 'hub' | 'desktop' | 'unavailable'>(() => 'unavailable')
 vi.mock('~/api/sshHosts', () => ({
-  sshHostsBackend: () => mockSshBackend(),
-  listSshHosts: (...a: unknown[]) => mockListSshHosts(...a),
   deleteSshHost: (...a: unknown[]) => mockDeleteSshHost(...a),
   connectSshHost: (...a: unknown[]) => mockConnectSshHost(...a),
   disconnectSshHost: vi.fn(),
@@ -36,10 +33,15 @@ vi.mock('~/api/sshHosts', () => ({
 
 const mockListWorkers = vi.fn()
 const mockDeregisterWorker = vi.fn()
+const mockGetWorker = vi.fn()
 vi.mock('~/api/clients', () => ({
   workerClient: {
     listWorkers: (...a: unknown[]) => mockListWorkers(...a),
     deregisterWorker: (...a: unknown[]) => mockDeregisterWorker(...a),
+    getWorker: (...a: unknown[]) => mockGetWorker(...a),
+    revokeRegistrationKey: vi.fn(async () => ({})),
+    createRegistrationKey: vi.fn(async () => ({ registrationKey: 'rk-test' })),
+    extendRegistrationKey: vi.fn(async () => ({})),
   },
 }))
 
@@ -56,10 +58,11 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
+const mockWorkerInfo = vi.fn()
 const mockFetchWorkerInfo = vi.fn()
 vi.mock('~/stores/workerInfo.store', () => ({
   workerInfoStore: {
-    workerInfo: vi.fn(),
+    workerInfo: (...a: unknown[]) => mockWorkerInfo(...a),
     fetchWorkerInfo: (...a: unknown[]) => mockFetchWorkerInfo(...a),
   },
 }))
@@ -121,10 +124,13 @@ beforeEach(() => {
   mockListWorkers.mockReset()
   mockDeleteSshHost.mockReset()
   mockDeleteSshHost.mockResolvedValue(undefined)
-  mockListSshHosts.mockReset()
-  mockListSshHosts.mockResolvedValue([])
-  mockSshBackend.mockReset()
-  mockSshBackend.mockReturnValue('unavailable')
+  mockConnectSshHost.mockReset()
+  mockGetWorker.mockReset()
+  mockGetWorker.mockResolvedValue({
+    worker: worker('w1', true),
+  })
+  mockWorkerInfo.mockReset()
+  mockWorkerInfo.mockReturnValue(null)
   mockListWorkers.mockResolvedValue({
     workers: [
       worker('w1'),
@@ -142,6 +148,7 @@ beforeEach(() => {
   mockListTunnels.mockReset()
   mockOnEvent.mockReset()
   mockOnEvent.mockResolvedValue(() => {})
+  sshHostsStore.reset()
 })
 
 /**
@@ -729,23 +736,56 @@ describe('useWorkerSection', () => {
     })
   })
 
-  it('forwards remove ssh host confirmation checkboxes to deleteSshHost', async () => {
+  it('derives sshGatewayWorkers from online sshHostsEnabled workers without subscribing to native ssh events', async () => {
     await createRoot(async (dispose) => {
-      mockSshBackend.mockReturnValue('hub')
-      const targetHost = create(SshHostSchema, {
-        id: 'ssh-rm-1',
-        workerId: 'w1',
-        config: create(SshHostConfigSchema, {
-          target: '10.0.0.42',
-          displayName: 'gpu-box',
-          user: 'alice',
-        }),
-        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+      mockListWorkers.mockResolvedValue({
+        workers: [
+          worker('gw-1', true),
+          worker('gw-off', false),
+          worker('remote-1', true),
+        ],
       })
+      mockWorkerInfo.mockImplementation((id: string) => {
+        if (id === 'gw-1')
+          return { name: 'VPC Bastion', sshHostsEnabled: true }
+        if (id === 'gw-off')
+          return { name: 'Offline GW', sshHostsEnabled: true }
+        if (id === 'remote-1')
+          return { name: 'Remote Box', sshHostsEnabled: false }
+        return null
+      })
+
       const s = mount(() => 'u1')
       await flush()
 
-      s.sshHostActions.onRemove(targetHost)
+      expect(s.sshGatewayWorkers()).toEqual([
+        { id: 'gw-1', name: 'VPC Bastion' },
+      ])
+      // Only the tunnel event listener is registered; no native ssh-hosts event.
+      expect(mockOnEvent).toHaveBeenCalledTimes(1)
+      dispose()
+    })
+  })
+
+  it('forwards remove ssh host confirmation checkboxes, gatewayWorkerId, and workerId to deleteSshHost', async () => {
+    await createRoot(async (dispose) => {
+      const targetEntry = {
+        gatewayWorkerId: 'gw-1',
+        host: create(SshHostSchema, {
+          id: 'ssh-rm-1',
+          workerId: 'w1',
+          config: create(SshHostConfigSchema, {
+            target: '10.0.0.42',
+            displayName: 'gpu-box',
+            user: 'alice',
+          }),
+          status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+        }),
+      }
+      const s = mount(() => 'u1')
+      await flush()
+
+      s.sshHostActions.onRemove(targetEntry)
       const hostEl = document.createElement('div')
       document.body.appendChild(hostEl)
       const unmount = render(() => createComponent(s.Dialogs, {}), hostEl)
@@ -767,7 +807,9 @@ describe('useWorkerSection', () => {
       await flush()
 
       expect(mockDeleteSshHost).toHaveBeenCalledExactlyOnceWith({
+        gatewayWorkerId: 'gw-1',
         id: 'ssh-rm-1',
+        workerId: 'w1',
         deregisterWorker: true,
         stopRemoteWorker: true,
       })
@@ -782,7 +824,6 @@ describe('useWorkerSection', () => {
   it('opens SshHostKeyDialog when reconnecting a disconnected host fails asynchronously with HOST_KEY_CHANGED', async () => {
     await createRoot(async (dispose) => {
       sshHostsStore.reset()
-      mockSshBackend.mockReturnValue('hub')
       const disconnectedHost = create(SshHostSchema, {
         id: 'ssh-rot-1',
         workerId: 'w1',
@@ -790,23 +831,29 @@ describe('useWorkerSection', () => {
           target: 'gpu-box',
           displayName: 'GPU Resilient',
         }),
-        status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+        status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED, generation: 1n }),
       })
       const connectingHost = create(SshHostSchema, {
         ...disconnectedHost,
-        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTING }),
+        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTING, generation: 2n }),
       })
       const changedKeyHost = create(SshHostSchema, {
         ...disconnectedHost,
         status: create(SshHostStatusSchema, {
           state: SshHostState.ERROR,
+          generation: 2n,
           errorCode: SshErrorCode.HOST_KEY_CHANGED,
           hostKeyType: 'ssh-ed25519',
           hostKeyFingerprint: 'SHA256:rotated-key',
         }),
       })
-      mockListSshHosts.mockResolvedValue([disconnectedHost])
-      mockConnectSshHost.mockResolvedValueOnce(connectingHost)
+      sshHostsStore.setGatewayHosts('gw-1', [disconnectedHost])
+      mockConnectSshHost.mockImplementationOnce(async () => {
+        const handle = sshKeyLifecycle.trackAttempt('gw-1', connectingHost.id)
+        sshHostsStore.upsertHost('gw-1', connectingHost)
+        handle?.commit(connectingHost, sshHostsStore.hostById('gw-1', connectingHost.id))
+        return connectingHost
+      })
 
       const s = mount(() => 'u1')
       const hostEl = document.createElement('div')
@@ -815,11 +862,11 @@ describe('useWorkerSection', () => {
       await flush()
 
       // Clicking Connect SSH while the store still holds DISCONNECTED must not clear pendingConnect before CONNECTING arrives.
-      s.sshHostActions.onConnect(disconnectedHost)
+      s.sshHostActions.onConnect({ gatewayWorkerId: 'gw-1', host: disconnectedHost })
       await flush()
 
       // Simulate the asynchronous sshHostsChanged update arriving with HOST_KEY_CHANGED.
-      sshHostsStore.upsertHost(changedKeyHost)
+      sshHostsStore.upsertHost('gw-1', changedKeyHost)
       await flush()
 
       expect(hostEl.querySelector('[data-testid="ssh-host-key-dialog"]')).not.toBeNull()
@@ -836,7 +883,6 @@ describe('useWorkerSection', () => {
   it('ignores stale ERROR while reconnecting and closes SSH dialogs on account change', async () => {
     await createRoot(async (dispose) => {
       sshHostsStore.reset()
-      mockSshBackend.mockReturnValue('hub')
       const [userId, setUserId] = createSignal('u1')
       const staleErrorHost = create(SshHostSchema, {
         id: 'ssh-stale-1',
@@ -844,6 +890,7 @@ describe('useWorkerSection', () => {
         config: create(SshHostConfigSchema, { target: 'gpu-box', displayName: 'GPU Stale' }),
         status: create(SshHostStatusSchema, {
           state: SshHostState.ERROR,
+          generation: 1n,
           errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
           hostKeyType: 'ssh-ed25519',
           hostKeyFingerprint: 'SHA256:stale-key',
@@ -851,9 +898,12 @@ describe('useWorkerSection', () => {
       })
       const connectingHost = create(SshHostSchema, {
         ...staleErrorHost,
-        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTING }),
+        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTING, generation: 2n }),
       })
-      mockListSshHosts.mockResolvedValue([staleErrorHost])
+      sshHostsStore.setGatewayHosts('gw-1', [staleErrorHost])
+      const staleHandle = sshKeyLifecycle.trackAttempt('gw-1', staleErrorHost.id)
+      staleHandle?.commit(staleErrorHost, staleErrorHost)
+
       const connectDeferred = deferred<typeof connectingHost>()
       mockConnectSshHost.mockReturnValueOnce(connectDeferred.promise)
 
@@ -865,15 +915,18 @@ describe('useWorkerSection', () => {
 
       // TRAPS-11: starting reconnect on a host in stale ERROR must not immediately
       // reopen SshHostKeyDialog before connectSshHost settles.
-      s.sshHostActions.onConnect(staleErrorHost)
+      s.sshHostActions.onConnect({ gatewayWorkerId: 'gw-1', host: staleErrorHost })
       await flush()
       expect(hostEl.querySelector('[data-testid="ssh-host-key-dialog"]')).toBeNull()
 
+      const nextHandle = sshKeyLifecycle.trackAttempt('gw-1', connectingHost.id)
+      sshHostsStore.upsertHost('gw-1', connectingHost)
+      nextHandle?.commit(connectingHost, connectingHost)
       connectDeferred.resolve(connectingHost)
       await flush()
 
       // Open remove dialog and switch user identity; SWEEP-17 must dismiss all SSH dialogs.
-      s.sshHostActions.onRemove(staleErrorHost)
+      s.sshHostActions.onRemove({ gatewayWorkerId: 'gw-1', host: staleErrorHost })
       await flush()
       expect(hostEl.querySelector('[data-testid="remove-ssh-host-dialog"]')).not.toBeNull()
 

@@ -1,6 +1,7 @@
 /// <reference types="vitest/globals" />
 import type { ExternalApp } from '~/api/platformBridge'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import { KEY_PREFERRED_EXTERNAL_APP, localStorageClearForTests, localStorageGet, localStorageSet } from '~/lib/browserStorage'
@@ -10,12 +11,20 @@ import { withPreferences } from '~/test-support/preferencesProvider'
 import { OpenInAppButton } from './OpenInAppButton'
 
 // Hoisted so vi.mock factories can access them; vi.mock runs above top-level const.
-const { listAppsMock, openInExternalAppMock, runtimeStateMock, showWarnToastMock } = vi.hoisted(() => ({
+const { listAppsMock, openInExternalAppMock, runtimeStateMock, showWarnToastMock, localWorkerIdState } = vi.hoisted(() => ({
   listAppsMock: vi.fn(),
   openInExternalAppMock: vi.fn(),
   runtimeStateMock: vi.fn(),
   showWarnToastMock: vi.fn(),
+  localWorkerIdState: {
+    get: (): string => '',
+    set: (_next: string) => {},
+  },
 }))
+
+const [mockLocalWorkerId, setMockLocalWorkerId] = createSignal('')
+localWorkerIdState.get = mockLocalWorkerId
+localWorkerIdState.set = setMockLocalWorkerId
 
 vi.mock('~/api/platformBridge', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/api/platformBridge')>()
@@ -23,6 +32,7 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
     ...actual,
     desktopHub: () => null,
     getRuntimeState: () => runtimeStateMock(),
+    localWorkerId: () => localWorkerIdState.get(),
     platformBridge: {
       ...actual.platformBridge,
       listExternalApps: (refresh?: boolean) => listAppsMock(refresh ?? false),
@@ -41,15 +51,17 @@ vi.mock('~/components/common/Toast', async (importOriginal) => {
   }
 })
 
-function soloRuntimeState(localSolo: boolean) {
+function soloRuntimeState(localSolo: boolean, localWorker = !localSolo) {
   return {
     shellMode: localSolo ? 'solo' : 'distributed',
     connected: true,
     hubUrl: '',
+    localWorkerRunning: false,
+    localWorkerId: '',
     capabilities: {
       mode: localSolo ? 'tauri-desktop-solo' : 'tauri-desktop-distributed',
       tunnels: true,
-      sshHosts: !localSolo,
+      localWorker,
       appControl: true,
       windowControl: true,
       systemPermissions: true,
@@ -70,6 +82,7 @@ beforeEach(() => {
   openInExternalAppMock.mockReset()
   runtimeStateMock.mockReset()
   runtimeStateMock.mockResolvedValue(soloRuntimeState(true))
+  setMockLocalWorkerId('')
   openInExternalAppMock.mockResolvedValue(undefined)
   showWarnToastMock.mockReset()
   _resetExternalAppCacheForTests()
@@ -111,14 +124,36 @@ describe('open in app button', () => {
     expect(container.querySelector('[data-testid="open-in-app"]')).toBeNull()
   })
 
-  it('renders nothing when not in solo Tauri', async () => {
+  it('renders nothing when not in solo Tauri and no Distributed local Worker is active', async () => {
     runtimeStateMock.mockResolvedValue(soloRuntimeState(false))
     listAppsMock.mockResolvedValue([
       editorApp('vscode', 'VS Code'),
     ])
-    const { container } = renderButton()
+    const { container } = renderButton('/home/u/proj')
     await new Promise(r => setTimeout(r, 0))
     expect(container.querySelector('[data-testid="open-in-app"]')).toBeNull()
+  })
+
+  it('renders and reacts to localWorkerId for Distributed local Worker tabs while hiding when localWorkingDir is absent', async () => {
+    runtimeStateMock.mockResolvedValue(soloRuntimeState(false, true))
+    listAppsMock.mockResolvedValue([
+      editorApp('vscode', 'VS Code'),
+    ])
+    setMockLocalWorkerId('dist-local')
+
+    const { unmount } = renderButton('/home/u/proj')
+    await screen.findByTestId('open-in-app')
+
+    // Stopping the Distributed local Worker hides the button reactively.
+    setMockLocalWorkerId('')
+    await waitFor(() => expect(screen.queryByTestId('open-in-app')).toBeNull())
+    unmount()
+
+    // Active tab on a remote Worker supplies no localWorkingDir and stays hidden.
+    setMockLocalWorkerId('dist-local')
+    const remote = renderButton(undefined)
+    await new Promise(r => setTimeout(r, 0))
+    expect(remote.container.querySelector('[data-testid="open-in-app"]')).toBeNull()
   })
 
   it('renders nothing when no applications are detected', async () => {

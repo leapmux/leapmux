@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"encoding/binary"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"os"
@@ -245,6 +246,45 @@ func TestMuxFrameControl(t *testing.T) {
 	assert.ErrorIs(t, err, ErrPayloadTooLarge)
 
 	_ = client.Close()
+}
+
+func TestMuxSendControlDeliveredBeforePeerDoneOnImmediateEOF(t *testing.T) {
+	t.Parallel()
+	for i := range 25 {
+		c2sR, c2sW := io.Pipe()
+		s2cR, s2cW := io.Pipe()
+
+		gotCh := make(chan string, 1)
+		client := New(s2cR, c2sW, Config{
+			KeepaliveInterval: -1,
+			KeepaliveTimeout:  -1,
+			Closer:            pipeCloser{closers: []io.Closer{c2sW, s2cR}},
+			OnControl: func(payload []byte) {
+				gotCh <- string(payload)
+			},
+		})
+		server := New(c2sR, s2cW, Config{
+			IsServer:          true,
+			KeepaliveInterval: -1,
+			KeepaliveTimeout:  -1,
+			Closer:            pipeCloser{closers: []io.Closer{s2cW, c2sR}},
+		})
+
+		want := fmt.Sprintf(`{"event":"error","error_code":"registration_required","i":%d}`, i)
+		require.NoError(t, server.SendControl([]byte(want)))
+		require.NoError(t, server.Close())
+
+		<-client.Done()
+		select {
+		case got := <-gotCh:
+			assert.Equal(t, want, got)
+		default:
+			t.Fatalf("iteration %d: client.Done() closed before OnControl delivered final FrameControl", i)
+		}
+		_ = client.Close()
+		client.Wait()
+		server.Wait()
+	}
 }
 
 func TestMuxDeadlines(t *testing.T) {

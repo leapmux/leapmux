@@ -1,129 +1,160 @@
+import type { ManagedSshHost } from '~/api/sshHosts'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import type { SshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 import { equals } from '@bufbuild/protobuf'
-import { createSignal } from 'solid-js'
-import { listSshHosts, sshHostsBackend } from '~/api/sshHosts'
-import { SshHostSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import { formatErrorMessage } from '~/lib/errors'
+import { createMemo, createSignal } from 'solid-js'
+import { SshHostSchema, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { createIdentityCache } from '~/lib/identityCache'
+import { sshKeyLifecycle as defaultSshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 
 export function sshHostEquals(a: SshHost, b: SshHost): boolean {
   return equals(SshHostSchema, a, b)
 }
 
-export function createSshHostsStore() {
-  const [hosts, setHosts] = createSignal<SshHost[]>([])
-  const [loading, setLoading] = createSignal(false)
-  const [error, setError] = createSignal<string | null>(null)
+export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHostUpdate' | 'cancelHost' | 'clearGateway' | 'resetAll'> = defaultSshKeyLifecycle) {
+  const [hostsByGateway, setHostsByGateway] = createSignal<ReadonlyMap<string, ManagedSshHost[]>>(new Map())
+  const streamedHostIdsByGateway = new Map<string, Set<string>>()
+  const cachesByGateway = new Map<string, ReturnType<typeof createIdentityCache<ManagedSshHost>>>()
 
-  const identityCache = createIdentityCache<SshHost>({
-    keyOf: host => host.id,
-    equals: sshHostEquals,
+  function cacheFor(gatewayWorkerId: string) {
+    let cache = cachesByGateway.get(gatewayWorkerId)
+    if (!cache) {
+      cache = createIdentityCache<ManagedSshHost>({
+        keyOf: entry => entry.host.id,
+        equals: (a, b) => a.gatewayWorkerId === b.gatewayWorkerId && sshHostEquals(a.host, b.host),
+      })
+      cachesByGateway.set(gatewayWorkerId, cache)
+    }
+    return cache
+  }
+
+  const hosts = createMemo<ManagedSshHost[]>(() => {
+    const out: ManagedSshHost[] = []
+    for (const list of hostsByGateway().values())
+      out.push(...list)
+    return out
   })
 
-  let generation = 0
-  let inFlight: Promise<void> | null = null
-  let pendingFollowUp = false
-
-  const applyHosts = (list: SshHost[]) => {
-    setHosts(identityCache.stabilize(list))
-  }
-
-  const runFetch = async (gen: number): Promise<void> => {
-    if (sshHostsBackend() === 'unavailable') {
-      if (gen === generation) {
-        identityCache.clear()
-        setHosts([])
-        setError(null)
-        setLoading(false)
+  function setGatewayHosts(gatewayWorkerId: string, nextHosts: readonly SshHost[]): void {
+    const prevStreamed = streamedHostIdsByGateway.get(gatewayWorkerId)
+    const nextIds = new Set<string>()
+    for (const host of nextHosts)
+      nextIds.add(host.id)
+    if (prevStreamed) {
+      for (const prevId of prevStreamed) {
+        if (!nextIds.has(prevId))
+          lifecycle.cancelHost(gatewayWorkerId, prevId)
       }
-      return
     }
-    setLoading(true)
-    try {
-      const next = await listSshHosts()
-      if (gen !== generation)
-        return
-      applyHosts(next)
-      setError(null)
-    }
-    catch (err) {
-      if (gen !== generation)
-        return
-      setError(formatErrorMessage(err))
-    }
-    finally {
-      if (gen === generation)
-        setLoading(false)
-    }
+    streamedHostIdsByGateway.set(gatewayWorkerId, nextIds)
+
+    const stabilized = cacheFor(gatewayWorkerId).stabilize(
+      nextHosts.map(host => ({ gatewayWorkerId, host })),
+    )
+    setHostsByGateway((prev) => {
+      const next = new Map(prev)
+      next.set(gatewayWorkerId, stabilized)
+      return next
+    })
+    for (const entry of stabilized)
+      lifecycle.observeHostUpdate(gatewayWorkerId, entry.host)
   }
 
-  const refetch = async (): Promise<void> => {
-    if (inFlight) {
-      pendingFollowUp = true
-      await inFlight
-      return
-    }
-    const gen = generation
-    const task = (async () => {
-      await runFetch(gen)
-      while (pendingFollowUp) {
-        if (gen !== generation)
-          break
-        pendingFollowUp = false
-        await runFetch(gen)
+  function upsertHost(gatewayWorkerId: string, incoming: SshHost): void {
+    const currentList = hostsByGateway().get(gatewayWorkerId) ?? []
+    const existingIndex = currentList.findIndex(entry => entry.host.id === incoming.id)
+    const existing = existingIndex >= 0
+      ? currentList[existingIndex]
+      : undefined
+
+    if (existing) {
+      const incomingGen = incoming.status?.generation ?? 0n
+      const existingGen = existing.host.status?.generation ?? 0n
+      if (incomingGen < existingGen)
+        return
+      if (incomingGen === existingGen) {
+        const incomingState = incoming.status?.state ?? SshHostState.UNSPECIFIED
+        const existingState = existing.host.status?.state ?? SshHostState.UNSPECIFIED
+        if (
+          incomingState === SshHostState.CONNECTING
+          && existingState !== SshHostState.CONNECTING
+          && existingState !== SshHostState.UNSPECIFIED
+        ) {
+          return
+        }
       }
-    })()
-    inFlight = task
-    try {
-      await task
     }
-    finally {
-      if (inFlight === task)
-        inFlight = null
-    }
+
+    const updatedEntry: ManagedSshHost = { gatewayWorkerId, host: incoming }
+    const nextList = existingIndex >= 0
+      ? currentList.map((entry, idx) => (idx === existingIndex
+          ? updatedEntry
+          : entry))
+      : [...currentList, updatedEntry]
+    const stabilized = cacheFor(gatewayWorkerId).stabilize(nextList)
+    setHostsByGateway((prev) => {
+      const next = new Map(prev)
+      next.set(gatewayWorkerId, stabilized)
+      return next
+    })
+    lifecycle.observeHostUpdate(gatewayWorkerId, incoming)
   }
 
-  const hostById = (id: string): SshHost | undefined => {
-    if (!id)
+  function removeHostLocal(gatewayWorkerId: string, hostId: string): void {
+    lifecycle.cancelHost(gatewayWorkerId, hostId)
+    streamedHostIdsByGateway.get(gatewayWorkerId)?.delete(hostId)
+    const currentList = hostsByGateway().get(gatewayWorkerId)
+    if (!currentList)
+      return
+    const filtered = currentList.filter(entry => entry.host.id !== hostId)
+    if (filtered.length === currentList.length)
+      return
+    const stabilized = cacheFor(gatewayWorkerId).stabilize(filtered)
+    setHostsByGateway((prev) => {
+      const next = new Map(prev)
+      next.set(gatewayWorkerId, stabilized)
+      return next
+    })
+  }
+
+  function hostById(gatewayWorkerId: string, hostId: string): SshHost | undefined {
+    if (!gatewayWorkerId || !hostId)
       return undefined
-    return hosts().find(h => h.id === id)
+    return hostsByGateway().get(gatewayWorkerId)?.find(entry => entry.host.id === hostId)?.host
   }
 
-  const upsertHost = (host: SshHost): void => {
-    const prev = hosts()
-    const idx = prev.findIndex(h => h.id === host.id)
-    const next = idx >= 0
-      ? prev.map((h, i) => (i === idx
-          ? host
-          : h))
-      : [...prev, host]
-    applyHosts(next)
+  function removeGateway(gatewayWorkerId: string): void {
+    lifecycle.clearGateway(gatewayWorkerId)
+    streamedHostIdsByGateway.delete(gatewayWorkerId)
+    cachesByGateway.delete(gatewayWorkerId)
+    setHostsByGateway((prev) => {
+      if (!prev.has(gatewayWorkerId))
+        return prev
+      const next = new Map(prev)
+      next.delete(gatewayWorkerId)
+      return next
+    })
   }
 
-  const removeHostLocal = (id: string): void => {
-    applyHosts(hosts().filter(h => h.id !== id))
-  }
-
-  const reset = (): void => {
-    generation++
-    pendingFollowUp = false
-    inFlight = null
-    identityCache.clear()
-    setHosts([])
-    setLoading(false)
-    setError(null)
+  function reset(): void {
+    lifecycle.resetAll()
+    streamedHostIdsByGateway.clear()
+    cachesByGateway.clear()
+    setHostsByGateway(new Map())
   }
 
   return {
     hosts,
-    loading,
-    error,
-    refetch,
-    hostById,
+    hostsByGateway,
+    setGatewayHosts,
     upsertHost,
     removeHostLocal,
+    hostById,
+    removeGateway,
     reset,
   }
 }
 
-export const sshHostsStore = createSshHostsStore()
+export type SshHostsStore = ReturnType<typeof createSshHostsStore>
+
+export const sshHostsStore: SshHostsStore = createSshHostsStore()

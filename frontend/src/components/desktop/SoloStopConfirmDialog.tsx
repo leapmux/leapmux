@@ -7,7 +7,7 @@ import { TabBusyDetails } from '~/components/shell/TabBusyDetails'
 import { busyGroupList } from '~/components/shell/TabBusyDetails.css'
 import { pluralize } from '~/lib/plural'
 
-export type SoloStopIntent = 'quit' | 'switch-mode'
+export type SoloStopIntent = 'quit' | 'switch-mode' | 'stop-worker' | 'logout'
 
 export interface SoloStopConfirmDialogProps {
   intent: SoloStopIntent
@@ -48,15 +48,43 @@ export const SoloStopConfirmDialog: Component<SoloStopConfirmDialogProps> = (pro
   })
 
   const totalTabs = () => items().length
-  const title = () => props.intent === 'quit'
-    ? 'Quit LeapMux'
-    : 'Switch mode'
-  const confirmLabel = () => props.intent === 'quit'
-    ? 'Quit anyway'
-    : 'Switch mode anyway'
-  const lead = () => props.intent === 'quit'
-    ? `Quitting stops work in ${pluralize(totalTabs(), 'tab')}:`
-    : `Switching mode stops work in ${pluralize(totalTabs(), 'tab')}:`
+  const title = () => {
+    switch (props.intent) {
+      case 'quit':
+        return 'Quit LeapMux'
+      case 'switch-mode':
+        return 'Switch mode'
+      case 'stop-worker':
+        return 'Stop local Worker'
+      case 'logout':
+        return 'Sign out'
+    }
+  }
+  const confirmLabel = () => {
+    switch (props.intent) {
+      case 'quit':
+        return 'Quit anyway'
+      case 'switch-mode':
+        return 'Switch mode anyway'
+      case 'stop-worker':
+        return 'Stop local Worker anyway'
+      case 'logout':
+        return 'Sign out anyway'
+    }
+  }
+  const lead = () => {
+    const count = pluralize(totalTabs(), 'tab')
+    switch (props.intent) {
+      case 'quit':
+        return `Quitting stops work in ${count}:`
+      case 'switch-mode':
+        return `Switching mode stops work in ${count}:`
+      case 'stop-worker':
+        return `Stopping the local Worker stops work in ${count}:`
+      case 'logout':
+        return `Signing out stops work in ${count}:`
+    }
+  }
 
   return (
     <ConfirmDialog

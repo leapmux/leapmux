@@ -2,6 +2,7 @@ import type { Component } from 'solid-js'
 import type { AddTunnelTarget } from './AddTunnelDialog'
 import type { SshHostActions } from './sshHostFormat'
 import type { TunnelConfig, TunnelInfo } from '~/api/platformBridge'
+import type { ManagedSshHost } from '~/api/sshHosts'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
@@ -11,7 +12,6 @@ import ArrowBigRightDash from 'lucide-solid/icons/arrow-big-right-dash'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ChevronsLeftRightEllipsis from 'lucide-solid/icons/chevrons-left-right-ellipsis'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
-import { sshHostsBackend } from '~/api/sshHosts'
 import { ClippedText } from '~/components/common/ClippedText'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
@@ -35,6 +35,7 @@ import {
   formatSshTargetSummary,
   isSshHostKeyError,
   isSshInProgress,
+  resolveGatewayName,
   sshHostDisplayName,
 } from './sshHostFormat'
 import { TabTunnelRows } from './TabTunnelRows'
@@ -45,7 +46,7 @@ import * as styles from './workerSection.css'
 
 export interface WorkerSectionContentProps {
   workers: Worker[]
-  sshHosts?: SshHost[]
+  sshHosts?: ManagedSshHost[]
   workerInfo: (id: string) => WorkerInfo | null
   channelStatus: (id: string) => ChannelStatus
   onAddTunnel: (target: AddTunnelTarget) => void
@@ -146,14 +147,25 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   // Join saved SSH hosts onto their linked Workers by `workerId` so an SSH-backed
   // Worker renders as ONE unified row with zero duplicates.
   const sshHostByWorkerId = createMemo(() => buildSshHostByWorkerId(props.sshHosts ?? []))
-  const menuSshActions = () => (sshHostsBackend() !== 'unavailable'
-    ? props.sshHostActions
-    : undefined)
+
+  const showGatewayLabel = createMemo(() => {
+    const gatewayIds = new Set<string>()
+    for (const w of props.workers) {
+      if (w.online && props.workerInfo(w.id)?.sshHostsEnabled === true)
+        gatewayIds.add(w.id)
+    }
+    for (const entry of props.sshHosts ?? [])
+      gatewayIds.add(entry.gatewayWorkerId)
+    return gatewayIds.size > 1
+  })
+
+  const gatewayNameFor = (gatewayWorkerId: string): string =>
+    resolveGatewayName(gatewayWorkerId, props.workerInfo)
 
   const workerIdSet = createMemo(() => new Set(props.workers.map(w => w.id)))
 
   const unlinkedSshHosts = createMemo(() =>
-    (props.sshHosts ?? []).filter(host => !host.workerId || !workerIdSet().has(host.workerId)),
+    (props.sshHosts ?? []).filter(entry => !entry.host.workerId || !workerIdSet().has(entry.host.workerId)),
   )
 
   /** Whether the list still holds the desktop tunnel `id`, stopped by a key mismatch. */
@@ -244,32 +256,41 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
     }
   }
 
-  function renderSshSubtitle(getHost: () => SshHost) {
-    const info = createMemo(() => formatSshSubtitle(getHost()))
+  function renderSshSubtitle(getEntry: () => ManagedSshHost) {
+    const info = createMemo(() => formatSshSubtitle(getEntry().host))
     const toneClass = () => (info().tone === 'warning'
       ? styles.sshSubtitleWarning
       : info().tone === 'error'
         ? styles.sshSubtitleError
         : '')
     return (
-      <div class={styles.sshSubtitle} data-testid="ssh-host-subtitle">
-        <span class={`${styles.sshSubtitleText} ${toneClass()}`} data-testid="ssh-host-stage">
-          {info().text}
-        </span>
-        <Show when={info().showVerifyKey}>
-          <button
-            type="button"
-            class={`outline ${styles.sshInlineAction}`}
-            data-testid="ssh-verify-key"
-            onClick={(e) => {
-              e.stopPropagation()
-              props.sshHostActions?.onVerifyKey(getHost())
-            }}
-          >
-            Verify key
-          </button>
+      <>
+        <div class={styles.sshSubtitle} data-testid="ssh-host-subtitle">
+          <span class={`${styles.sshSubtitleText} ${toneClass()}`} data-testid="ssh-host-stage">
+            {info().text}
+          </span>
+          <Show when={info().showVerifyKey}>
+            <button
+              type="button"
+              class={`outline ${styles.sshInlineAction}`}
+              data-testid="ssh-verify-key"
+              onClick={(e) => {
+                e.stopPropagation()
+                props.sshHostActions?.onVerifyKey(getEntry())
+              }}
+            >
+              Verify key
+            </button>
+          </Show>
+        </div>
+        <Show when={showGatewayLabel()}>
+          <div class={styles.sshSubtitle} data-testid="ssh-host-gateway">
+            <span class={styles.sshSubtitleText}>
+              {`via ${gatewayNameFor(getEntry().gatewayWorkerId)}`}
+            </span>
+          </div>
         </Show>
-      </div>
+      </>
     )
   }
 
@@ -284,19 +305,19 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             const workerTunnels = () => tunnel.tunnelsForWorker(worker.id)
             const linkedSsh = () => sshHostByWorkerId().get(worker.id)
             const workerName = createMemo(() =>
-              linkedSsh()?.config?.displayName
+              linkedSsh()?.host.config?.displayName
               || props.workerInfo(worker.id)?.name
-              || linkedSsh()?.config?.target
+              || linkedSsh()?.host.config?.target
               || '\u2014',
             )
             const status = () => props.channelStatus(worker.id)
             const sshBusy = () => {
               const ssh = linkedSsh()
-              return ssh !== undefined && isSshInProgress(ssh)
+              return ssh !== undefined && isSshInProgress(ssh.host)
             }
             const sshWarning = () => {
               const ssh = linkedSsh()
-              return ssh !== undefined && ssh.status?.state === SshHostState.ERROR && isSshHostKeyError(ssh)
+              return ssh !== undefined && ssh.host.status?.state === SshHostState.ERROR && isSshHostKeyError(ssh.host)
             }
             // The row element, for its right-click / long-press menu.
             const [rowEl, setRowEl] = createContextMenuAnchor()
@@ -306,7 +327,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   ref={setRowEl}
                   class={listStyles.item}
                   data-testid="worker-row"
-                  data-ssh-host-id={linkedSsh()?.id}
+                  data-ssh-host-id={linkedSsh()?.host.id}
                   onClick={() => toggleExpanded(worker.id)}
                 >
                   <ChevronRight
@@ -372,13 +393,16 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                           onDeregister: () => props.onDeregister(worker),
                         }}
                         sshHost={linkedSsh()}
-                        sshActions={menuSshActions()}
+                        gatewayName={showGatewayLabel() && linkedSsh()
+                          ? gatewayNameFor(linkedSsh()!.gatewayWorkerId)
+                          : undefined}
+                        sshActions={props.sshHostActions}
                       />
                     </div>
                   </div>
                 </div>
                 <Show when={linkedSsh()}>
-                  {host => renderSshSubtitle(host)}
+                  {entry => renderSshSubtitle(entry)}
                 </Show>
                 <div class={`${shared.childrenWrapper} ${isExpanded(worker.id)
                   ? shared.childrenWrapperExpanded
@@ -465,11 +489,11 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
         </For>
 
         <For each={unlinkedSshHosts()}>
-          {(host) => {
-            const label = () => sshHostDisplayName(host)
-            const inProgress = () => isSshInProgress(host)
-            const isErr = () => host.status?.state === SshHostState.ERROR
-            const isConnected = () => host.status?.state === SshHostState.CONNECTED
+          {(entry) => {
+            const label = () => sshHostDisplayName(entry.host)
+            const inProgress = () => isSshInProgress(entry.host)
+            const isErr = () => entry.host.status?.state === SshHostState.ERROR
+            const isConnected = () => entry.host.status?.state === SshHostState.CONNECTED
             const [rowEl, setRowEl] = createContextMenuAnchor()
 
             const dotClass = () => {
@@ -497,12 +521,12 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             const handleRowClick = () => {
               if (inProgress())
                 return
-              if (isErr() && isSshHostKeyError(host)) {
-                props.sshHostActions?.onVerifyKey(host)
+              if (isErr() && isSshHostKeyError(entry.host)) {
+                props.sshHostActions?.onVerifyKey(entry)
                 return
               }
               if (!isConnected())
-                props.sshHostActions?.onConnect(host)
+                props.sshHostActions?.onConnect(entry)
             }
 
             return (
@@ -511,7 +535,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   ref={setRowEl}
                   class={listStyles.item}
                   data-testid="ssh-host-row"
-                  data-ssh-host-id={host.id}
+                  data-ssh-host-id={entry.host.id}
                   onClick={handleRowClick}
                 >
                   <ClippedText
@@ -543,13 +567,16 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       </Show>
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
-                        sshHost={host}
-                        sshActions={menuSshActions()}
+                        sshHost={entry}
+                        gatewayName={showGatewayLabel()
+                          ? gatewayNameFor(entry.gatewayWorkerId)
+                          : undefined}
+                        sshActions={props.sshHostActions}
                       />
                     </div>
                   </div>
                 </div>
-                {renderSshSubtitle(() => host)}
+                {renderSshSubtitle(() => entry)}
               </>
             )
           }}

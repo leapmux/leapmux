@@ -11,8 +11,8 @@ import (
 
 // PrivateEventsBus is the worker-local pub/sub for the E2EE-only events of
 // WorkerPrivateEvent: the tab facts (TabRenamed, TabPayloadRegistered,
-// TabPayloadRevoked, TabStatusChanged, TabTunnelsChanged) and the commands to
-// the frontends
+// TabPayloadRevoked, TabStatusChanged, TabTunnelsChanged), SSH host inventory
+// snapshots (SshHostsChanged), and the commands to the frontends
 // (QuakePanelCommand, UserNotification, TabRevealCommand). It mirrors the
 // hub-side WorkspaceEventBus shape but lives on the worker so titles and
 // paths never leave E2EE.
@@ -222,6 +222,23 @@ func tabTunnelsChangedEvent(sessions []*leapmuxv1.TabTunnelInfo) *leapmuxv1.Work
 	return &leapmuxv1.WorkerPrivateEvent{
 		Event: &leapmuxv1.WorkerPrivateEvent_TabTunnelsChanged{
 			TabTunnelsChanged: &leapmuxv1.TabTunnelsChanged{Sessions: sessions},
+		},
+	}
+}
+
+// PublishSshHostsChanged broadcasts the complete list of SSH hosts supervised
+// by this Worker for owner. Callers serialize reads and publishes under
+// Service.sshPublishMu so overlapping status updates and deletes keep order.
+func (b *PrivateEventsBus) PublishSshHostsChanged(owner userid.UserID, hosts []*leapmuxv1.SshHost) {
+	b.publish(owner, sshHostsChangedEvent(hosts))
+}
+
+// sshHostsChangedEvent builds an SshHostsChanged event for live publishes and
+// WatchWorkerPrivateEvents bootstrap snapshots alike.
+func sshHostsChangedEvent(hosts []*leapmuxv1.SshHost) *leapmuxv1.WorkerPrivateEvent {
+	return &leapmuxv1.WorkerPrivateEvent{
+		Event: &leapmuxv1.WorkerPrivateEvent_SshHostsChanged{
+			SshHostsChanged: &leapmuxv1.SshHostsChanged{Hosts: hosts},
 		},
 	}
 }

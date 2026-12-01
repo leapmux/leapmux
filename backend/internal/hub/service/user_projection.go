@@ -114,13 +114,11 @@ func elevationTimestamp(e auth.Elevation) *timestamppb.Timestamp {
 func signInReport(
 	ctx context.Context, st store.Store, user *store.User,
 	verification *leapmuxv1.EmailVerificationStatus, elevation *timestamppb.Timestamp,
-	canManageSshHosts bool,
 ) *leapmuxv1.SessionReport {
 	return &leapmuxv1.SessionReport{
 		User:               committedUserProto(ctx, st, user, "sign-in"),
 		EmailVerification:  verification,
 		ElevationExpiresAt: elevation,
-		CanManageSshHosts:  canManageSshHosts,
 	}
 }
 

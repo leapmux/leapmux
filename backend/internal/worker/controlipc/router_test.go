@@ -36,12 +36,14 @@ type fakeLocalDispatcher struct {
 	gotMethod   string
 	gotPayload  []byte
 	gotUserID   userid.UserID
+	gotCaller   channel.Caller
 	respPayload []byte
 	emitStream  [][]byte
 }
 
 func (f *fakeLocalDispatcher) DispatchWith(_ context.Context, caller channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
 	f.mu.Lock()
+	f.gotCaller = caller
 	f.gotUserID = caller.UserID
 	f.gotMethod = req.GetMethod()
 	f.gotPayload = req.GetPayload()
@@ -1687,4 +1689,48 @@ func TestRouter_StreamInner_CrossWorkerPropagatesOnMsgError(t *testing.T) {
 		})
 	require.ErrorIs(t, err, sendErr)
 	assert.Equal(t, 1, seen)
+}
+
+func TestRouter_CallInner_LocalCallerCeilingDeniesWorkerAdmin(t *testing.T) {
+	cases := []struct {
+		name string
+		info controlipc.TokenInfo
+	}{
+		{
+			name: "tab token",
+			info: controlipc.TokenInfo{
+				UserID:   userid.MustNew("user-1"),
+				WorkerID: "worker-A",
+				TabID:    "agent-1",
+				TabType:  leapmuxv1.TabType_TAB_TYPE_AGENT,
+			},
+		},
+		{
+			name: "quake terminal token",
+			info: controlipc.TokenInfo{
+				UserID:   userid.MustNew("user-1"),
+				WorkerID: "worker-A",
+				TabID:    "",
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dispatcher := &fakeLocalDispatcher{respPayload: []byte("ok")}
+			r := &controlipc.Router{
+				WorkerID:        "worker-A",
+				UserID:          userid.MustNew("user-1"),
+				LocalDispatcher: dispatcher,
+			}
+			_, err := r.CallInner(context.Background(), tc.info,
+				"worker."+leapmuxv1connect.SshHostServiceListSshHostsProcedure, nil, "worker-A")
+			require.NoError(t, err)
+			assert.True(t, dispatcher.gotCaller.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ),
+				"local IPC caller must retain SCOPE_WORKER_READ")
+			assert.False(t, dispatcher.gotCaller.Allows(leapmuxv1.Scope_SCOPE_WORKER_ADMIN),
+				"local IPC caller must not carry SCOPE_WORKER_ADMIN")
+			assert.Equal(t, tc.info.TabID, dispatcher.gotCaller.SourceTabID)
+		})
+	}
 }

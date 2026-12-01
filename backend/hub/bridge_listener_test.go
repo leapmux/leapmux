@@ -1,6 +1,7 @@
 package hub
 
 import (
+	"bytes"
 	"context"
 	"io"
 	"net"
@@ -11,7 +12,12 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/hubtransport"
+	"github.com/leapmux/leapmux/internal/hub/config"
 	"github.com/leapmux/leapmux/internal/hub/peer"
+	"github.com/leapmux/leapmux/internal/hub/settings"
+	"github.com/leapmux/leapmux/locallisten/locallistentest"
 )
 
 func TestPipeListenerRoundTripCloseAcceptedAndNonIPC(t *testing.T) {
@@ -104,4 +110,67 @@ func TestPipeListenerRoundTripCloseAcceptedAndNonIPC(t *testing.T) {
 	ln.CloseAccepted()
 	<-wsClosed
 	_ = wsConn.CloseNow()
+}
+
+func TestServerBridgeDialIsNonIPCAndAdvertisedNetworkURL(t *testing.T) {
+	t.Parallel()
+
+	t.Run("Solo Hub with no TCP listener returns empty AdvertisedNetworkURL and rejects unauthenticated BridgeDial", func(t *testing.T) {
+		t.Parallel()
+
+		localURL := locallistentest.UniqueListenURL(t, "solo-bridge")
+		srv, stop := startTestServerIn(t, &config.Config{SoloMode: true}, t.TempDir(), localURL)
+		t.Cleanup(stop)
+
+		// Without public_url and without a TCP listener, AdvertisedNetworkURL must be "" (never "http://").
+		assert.Equal(t, "", srv.AdvertisedNetworkURL())
+
+		// Positive control: local IPC receives auto-auth in Solo mode (password unset).
+		localEP, err := hubtransport.New(localURL)
+		require.NoError(t, err)
+		t.Cleanup(localEP.CloseIdleConnections)
+		localReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+			localEP.BaseURL()+leapmuxv1connect.WorkerManagementServiceListWorkersProcedure, bytes.NewReader([]byte("{}")))
+		require.NoError(t, err)
+		localReq.Header.Set("Content-Type", "application/json")
+		localResp, err := localEP.StreamClient().Do(localReq)
+		require.NoError(t, err)
+		_ = localResp.Body.Close()
+		assert.Equal(t, http.StatusOK, localResp.StatusCode, "local IPC must auto-authenticate in Solo mode")
+
+		// BridgeDial must NOT set peer.IsLocalIPC, so an unauthenticated request is rejected.
+		bridgeClient := &http.Client{
+			Transport: &http.Transport{
+				DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
+					return srv.BridgeDial(ctx)
+				},
+			},
+		}
+		bridgeReq, err := http.NewRequestWithContext(context.Background(), http.MethodPost,
+			"http://leapmux-bridge"+leapmuxv1connect.WorkerManagementServiceListWorkersProcedure, bytes.NewReader([]byte("{}")))
+		require.NoError(t, err)
+		bridgeReq.Header.Set("Content-Type", "application/json")
+		bridgeResp, err := bridgeClient.Do(bridgeReq)
+		require.NoError(t, err)
+		_ = bridgeResp.Body.Close()
+		assert.Equal(t, http.StatusUnauthorized, bridgeResp.StatusCode,
+			"BridgeDial must never receive peer.IsLocalIPC auto-authentication")
+	})
+
+	t.Run("AdvertisedNetworkURL returns TCP URL and prefers public_url when set", func(t *testing.T) {
+		t.Parallel()
+
+		localURL := locallistentest.UniqueListenURL(t, "tcp-adv")
+		srv, stop := startTestServerIn(t, &config.Config{
+			SoloMode: true,
+			Listen:   []string{"127.0.0.1:0"},
+		}, t.TempDir(), localURL)
+		t.Cleanup(stop)
+
+		tcpURL := srv.AdvertisedNetworkURL()
+		assert.Contains(t, tcpURL, "http://127.0.0.1:")
+
+		require.NoError(t, settings.KeyPublicURL.Set(context.Background(), srv.SettingsManager(), "https://hub.example.test"))
+		assert.Equal(t, "https://hub.example.test", srv.AdvertisedNetworkURL())
+	})
 }

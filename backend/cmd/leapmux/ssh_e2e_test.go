@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -21,13 +20,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/hub"
 	"github.com/leapmux/leapmux/internal/cli/control"
-	hubconfig "github.com/leapmux/leapmux/internal/hub/config"
-	"github.com/leapmux/leapmux/internal/util/ptrconv"
 	"github.com/leapmux/leapmux/internal/util/testutil"
-	"github.com/leapmux/leapmux/lifecycle"
-	"github.com/leapmux/leapmux/locallisten/locallistentest"
+	"github.com/leapmux/leapmux/solo"
 	"github.com/leapmux/leapmux/sshworker/sshtest"
 )
 
@@ -168,63 +163,51 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	sshConfigPath, _, knownHostsPath, err := sshSrv.WriteSSHConfig(sshCfgDir, alias)
 	require.NoError(t, err)
 
-	// Point this process's Hub Supervisor at the disposable ssh_config/known_hosts
-	// and our compiled test binary for zero-install upload.
+	// Point the bundled local Worker's SSH Supervisor at the disposable
+	// ssh_config/known_hosts and our compiled test binary for zero-install upload.
 	t.Setenv("LEAPMUX_SSH_CONFIG", sshConfigPath)
 	t.Setenv("LEAPMUX_SSH_KNOWN_HOSTS", knownHostsPath)
 	t.Setenv("LEAPMUX_SSH_WORKER_BINARY", os.Args[0])
 
-	// Start a real in-process Solo Hub (zero TCP, local IPC + non-IPC bridge pipeListener).
-	hubDataDir := filepath.Join(root, "hub")
-	canonicalHubDir, err := lifecycle.CanonicalDir(hubDataDir)
+	// Start a real in-process Solo instance (zero TCP Hub + bundled SSH-capable local Worker).
+	soloDir := filepath.Join(root, "solo")
+	inst, err := solo.Start(t.Context(), solo.Config{
+		ConfigDir:  soloDir,
+		NoTCP:      true,
+		ControlCLI: os.Args[0],
+	})
 	require.NoError(t, err)
-	lease, err := lifecycle.AcquireDirectory(
-		lifecycle.NewDirectoryOwner(lifecycle.RoleHub, canonicalHubDir),
-		lifecycle.RoleHub,
-		canonicalHubDir,
-	)
-	require.NoError(t, err)
-
-	listenURL := locallistentest.UniqueListenURL(t, "lmx-sshe2e-hub")
-	hubCfg := &hubconfig.Config{
-		DataDir:    canonicalHubDir,
-		Listen:     []string{listenURL},
-		Storage:    hubconfig.StorageConfig{Type: hubconfig.StorageTypeSQLite},
-		SoloMode:   true,
-		SshEnabled: ptrconv.Ptr(true),
-	}
-	srv, err := hub.NewServer(hubCfg, lease, hub.WithLocalWorkerBinary(os.Args[0]))
-	require.NoError(t, err)
-
-	serveCtx, cancelServe := context.WithCancel(context.Background())
-	serveDone := make(chan error, 1)
-	go func() { serveDone <- srv.Serve(serveCtx) }()
 	t.Cleanup(func() {
-		cancelServe()
-		select {
-		case sErr := <-serveDone:
-			if sErr != nil && !errors.Is(sErr, context.Canceled) {
-				t.Errorf("hub.Server shutdown returned error: %v", sErr)
-			}
-		case <-time.After(30 * time.Second):
-			t.Errorf("hub.Server did not shut down within 30s")
+		if stopErr := inst.Stop(); stopErr != nil {
+			t.Errorf("solo.Instance.Stop returned error: %v", stopErr)
 		}
 	})
 
-	select {
-	case <-srv.Ready():
-	case sErr := <-serveDone:
-		t.Fatalf("hub.Server exited before ready: %v", sErr)
-	case <-time.After(15 * time.Second):
-		t.Fatal("hub.Server did not become ready in time")
-	}
+	listenURL := inst.LocalListenURL()
+	require.NotEmpty(t, listenURL)
 
-	// Create one default workspace on the persistent Hub.
+	// Create one default workspace on the persistent Solo Hub and wait for the
+	// bundled local gateway Worker to come online.
 	hc, err := control.NewClientOrAnonymous(listenURL)
 	require.NoError(t, err)
 	wsResp, err := hc.WorkspaceService().CreateWorkspace(t.Context(), &leapmuxv1.CreateWorkspaceRequest{Title: "E2E SSH Workspace"})
 	require.NoError(t, err)
 	require.NotEmpty(t, wsResp.GetWorkspaceId())
+
+	var localGatewayWorkerID string
+	require.Eventually(t, func() bool {
+		resp, lErr := hc.WorkerManagementService().ListWorkers(t.Context(), &leapmuxv1.ListWorkersRequest{})
+		if lErr != nil {
+			return false
+		}
+		for _, w := range resp.GetWorkers() {
+			if w.GetOnline() {
+				localGatewayWorkerID = w.GetId()
+				return true
+			}
+		}
+		return false
+	}, 20*time.Second, 100*time.Millisecond, "bundled local gateway Worker did not come online")
 
 	cliConfigDir := filepath.Join(root, "cli-cfg")
 	require.NoError(t, os.MkdirAll(cliConfigDir, 0o700))
@@ -243,7 +226,7 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 		"LEAPMUX_SSH=",
 	}
 
-	// 1. Discover alias from LEAPMUX_SSH_CONFIG.
+	// 1. Discover alias from LEAPMUX_SSH_CONFIG via bundled local gateway Worker.
 	cfgData := runCLIJSON(t, []string{"ssh", "config", "list"}, baseEnv...)
 	cfgHosts := cfgData["hosts"].([]any)
 	require.Len(t, cfgHosts, 1)
@@ -262,8 +245,10 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	// 3. Connect: zero-install upload + _ssh-bridge + detached remote Worker registration.
 	connData := runCLIJSON(t, []string{"ssh", "connect", alias}, baseEnv...)
 	assert.Equal(t, "connected", connData["state"])
+	assert.Equal(t, localGatewayWorkerID, connData["gateway_worker_id"])
 	workerID, _ := connData["worker_id"].(string)
 	require.NotEmpty(t, workerID)
+	assert.NotEqual(t, localGatewayWorkerID, workerID)
 	removedRemoteWorker := false
 	t.Cleanup(func() {
 		if removedRemoteWorker {
@@ -272,12 +257,19 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 		_, _, _ = runMain(t, []string{"ssh", "remove", alias, "--stop-worker", "--json"}, baseEnv...)
 	})
 
-	// Confirm worker list joins ssh_target cleanly.
+	// Confirm worker list reports both bundled local Worker and SSH Worker with joined ssh_target.
 	wkListData := runCLIJSON(t, []string{"worker", "list"}, baseEnv...)
 	wkRows := wkListData["workers"].([]any)
-	require.Len(t, wkRows, 1)
-	assert.Equal(t, workerID, wkRows[0].(map[string]any)["id"])
-	assert.Equal(t, alias, wkRows[0].(map[string]any)["ssh_target"])
+	require.Len(t, wkRows, 2)
+	var foundSshRow map[string]any
+	for _, raw := range wkRows {
+		row := raw.(map[string]any)
+		if row["id"] == workerID {
+			foundSshRow = row
+		}
+	}
+	require.NotNil(t, foundSshRow, "expected remote SSH Worker %s in worker list", workerID)
+	assert.Equal(t, alias, foundSshRow["ssh_target"])
 
 	// 4. Exercise CLI commands through global --ssh and --worker ssh:<alias>.
 	infoData := runCLIJSON(t, []string{"worker", "info", "--ssh", alias}, baseEnv...)
@@ -420,10 +412,14 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	}, ephemEnv...)
 	assert.Contains(t, fmt.Sprint(ephemAgent), "SSH_AGENT_E2E_REPLY_OK")
 
-	// Persistent state.json must be completely untouched, and remote ephemeral/<run-id> cleaned up.
+	// Persistent state.json must be completely untouched, standalone ssh-hosts.json
+	// must stay isolated from LEAPMUX_CONTROL_CONFIG_DIR, and remote ephemeral/<run-id> cleaned up.
 	persistentStateAfter, err := os.ReadFile(persistentStatePath)
 	require.NoError(t, err)
 	assert.Equal(t, persistentStateBefore, persistentStateAfter, "ephemeral CLI run must not touch persistent state.json")
+
+	_, statErr := os.Stat(filepath.Join(ephemCfgDir, "ssh-hosts.json"))
+	assert.True(t, os.IsNotExist(statErr), "ephemeral CLI run must not create ssh-hosts.json under LEAPMUX_CONTROL_CONFIG_DIR (got err=%v)", statErr)
 
 	ephemRemoteDir := filepath.Join(remoteHome, ".local", "share", "leapmux", "ssh-worker", "ephemeral")
 	if entries, readErr := os.ReadDir(ephemRemoteDir); readErr == nil {

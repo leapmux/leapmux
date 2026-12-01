@@ -167,6 +167,8 @@ type Config struct {
 	Closer io.Closer
 
 	// OnControl receives each FrameControl payload (StreamID 0) in FIFO order.
+	// Callbacks must not block waiting on Session.Done because readLoop drains
+	// control callbacks before closing Done on EOF or read error.
 	OnControl func(payload []byte)
 
 	// AcceptFilter optionally inspects incoming FrameOpen requests. Returning a
@@ -181,6 +183,7 @@ type frame struct {
 	streamID  uint32
 	payload   []byte
 	priority  bool
+	flushed   chan error
 }
 
 // Session multiplexes bidirectional streams and control frames over a single
@@ -359,18 +362,35 @@ func (s *Session) Open(ctx context.Context) (net.Conn, error) {
 	}
 }
 
-// SendControl sends a FrameControl payload on StreamID 0.
+// SendControl sends a FrameControl payload on StreamID 0 and waits until the
+// frame is flushed to the underlying writer so a caller that immediately closes
+// the session or exits does not drop final control events.
 func (s *Session) SendControl(payload []byte) error {
 	if len(payload) > MaxPayloadLen {
 		return fmt.Errorf("%w: control payload %d bytes", ErrPayloadTooLarge, len(payload))
 	}
 	cp := append([]byte(nil), payload...)
-	return s.enqueue(frame{
+	flushed := make(chan error, 1)
+	if err := s.enqueue(frame{
 		frameType: FrameControl,
 		streamID:  0,
 		payload:   cp,
 		priority:  true,
-	})
+		flushed:   flushed,
+	}); err != nil {
+		return err
+	}
+	select {
+	case err := <-flushed:
+		return err
+	case <-s.doneCh:
+		select {
+		case err := <-flushed:
+			return err
+		default:
+			return s.closedError()
+		}
+	}
 }
 
 // Close terminates the Session and wakes all blocked callers.
@@ -529,11 +549,25 @@ func (s *Session) writeLoop() {
 		binary.BigEndian.PutUint32(hdr[7:11], uint32(len(f.payload)))
 
 		if err := writeAll(bw, hdr[:]); err != nil {
+			if f.flushed != nil {
+				f.flushed <- err
+			}
 			s.closeWithError(err)
 			return
 		}
 		if len(f.payload) > 0 {
 			if err := writeAll(bw, f.payload); err != nil {
+				if f.flushed != nil {
+					f.flushed <- err
+				}
+				s.closeWithError(err)
+				return
+			}
+		}
+		if f.flushed != nil {
+			err := bw.Flush()
+			f.flushed <- err
+			if err != nil {
 				s.closeWithError(err)
 				return
 			}
@@ -557,9 +591,17 @@ func writeAll(w io.Writer, b []byte) error {
 
 func (s *Session) readLoop() {
 	defer s.bgWG.Done()
+	var readErr error
 	defer func() {
+		// Drain all received control frames before closing doneCh so callers
+		// selecting on control delivery vs Session.Done observe final control
+		// events emitted immediately before peer EOF.
 		if s.onControl != nil {
 			close(s.controlCh)
+			s.controlWG.Wait()
+		}
+		if readErr != nil {
+			s.closeWithError(readErr)
 		}
 	}()
 
@@ -567,7 +609,7 @@ func (s *Session) readLoop() {
 	scratch := make([]byte, MaxPayloadLen)
 	for {
 		if _, err := io.ReadFull(s.r, hdr[:]); err != nil {
-			s.closeWithError(err)
+			readErr = err
 			return
 		}
 		ver := hdr[0]
@@ -577,11 +619,11 @@ func (s *Session) readLoop() {
 		payloadLen := binary.BigEndian.Uint32(hdr[7:11])
 
 		if ver != ProtocolVersion {
-			s.closeWithError(fmt.Errorf("%w: unsupported version %d", ErrProtocol, ver))
+			readErr = fmt.Errorf("%w: unsupported version %d", ErrProtocol, ver)
 			return
 		}
 		if payloadLen > MaxPayloadLen {
-			s.closeWithError(fmt.Errorf("%w: %d bytes", ErrPayloadTooLarge, payloadLen))
+			readErr = fmt.Errorf("%w: %d bytes", ErrPayloadTooLarge, payloadLen)
 			return
 		}
 
@@ -589,7 +631,7 @@ func (s *Session) readLoop() {
 		if payloadLen > 0 {
 			payload = scratch[:payloadLen]
 			if _, err := io.ReadFull(s.r, payload); err != nil {
-				s.closeWithError(err)
+				readErr = err
 				return
 			}
 		}
@@ -600,7 +642,7 @@ func (s *Session) readLoop() {
 		}
 
 		if err := s.dispatchFrame(ft, flags, streamID, payload); err != nil {
-			s.closeWithError(err)
+			readErr = err
 			return
 		}
 	}

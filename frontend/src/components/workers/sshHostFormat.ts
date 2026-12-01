@@ -1,15 +1,31 @@
+import type { ManagedSshHost } from '~/api/sshHosts'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
+import type { WorkerInfo } from '~/lib/workerInfoCache'
+import { workerClient } from '~/api/clients'
 import { SshErrorCode, SshHostStage, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { isLocalWorker } from '~/lib/workerLocality'
 
 const SSH_SCHEME_RE = /^ssh:\/\//i
 const HOST_PORT_RE = /^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/
 const BRACKETED_HOST_RE = /^\[([^\]]+)\]$/
 const SAFE_HOST_TOKEN_RE = /^[\w.:\-[\]]+$/
 
+export const SSH_CONNECT_PREFIX = '__ssh_connect__:'
+export const HUB_WORKER_ONLINE_TIMEOUT_MS = 30_000
+export const HUB_WORKER_ONLINE_POLL_MS = 500
+
 export interface SshEndpointFields {
   target?: string
   user?: string
   port?: number
+}
+
+/** An online Worker with SSH host management enabled (`sshHostsEnabled === true`). */
+export interface SshGatewayWorker {
+  id: string
+  name: string
+  isLocal?: boolean
 }
 
 /**
@@ -19,11 +35,162 @@ export interface SshEndpointFields {
  */
 export interface SshHostActions {
   onOpenConnect: () => void
-  onConnect: (host: SshHost) => void
-  onDisconnect: (host: SshHost) => void
-  onEdit: (host: SshHost) => void
-  onRemove: (host: SshHost) => void
-  onVerifyKey: (host: SshHost) => void
+  onConnect: (entry: ManagedSshHost) => void
+  onDisconnect: (entry: ManagedSshHost) => void
+  onEdit: (entry: ManagedSshHost) => void
+  onRemove: (entry: ManagedSshHost) => void
+  onVerifyKey: (entry: ManagedSshHost) => void
+}
+
+/** Resolves a display name for a gateway Worker from `workerInfoStore`, falling back to its ID. */
+export function resolveGatewayName(
+  gatewayWorkerId: string,
+  workerInfo: (id: string) => WorkerInfo | null,
+): string {
+  return workerInfo(gatewayWorkerId)?.name || gatewayWorkerId
+}
+
+/** Formats a gateway option label for the picker (`Name (local)` for the local Worker). */
+export function formatGatewayOptionLabel(gw: SshGatewayWorker): string {
+  return gw.isLocal
+    ? `${gw.name} (local)`
+    : gw.name
+}
+
+/**
+ * Derives the list of online SSH-capable gateway Workers, placing the local
+ * Worker first when present and preserving relative order otherwise.
+ */
+export function deriveSshGatewayWorkers(
+  workers: readonly Worker[],
+  workerInfo: (id: string) => WorkerInfo | null,
+  locality?: { localSolo?: boolean, localWorkerId?: string },
+): SshGatewayWorker[] {
+  const localSolo = locality?.localSolo ?? false
+  const localWorkerId = locality?.localWorkerId ?? ''
+  const local: SshGatewayWorker[] = []
+  const remote: SshGatewayWorker[] = []
+  for (const w of workers) {
+    if (!w.online)
+      continue
+    const info = workerInfo(w.id)
+    if (info?.sshHostsEnabled !== true)
+      continue
+    const isLocal = isLocalWorker(workers, w.id, localSolo, localWorkerId)
+    const entry: SshGatewayWorker = {
+      id: w.id,
+      name: info.name || w.id,
+      ...(isLocal
+        ? { isLocal: true }
+        : {}),
+    }
+    if (isLocal)
+      local.push(entry)
+    else
+      remote.push(entry)
+  }
+  return [
+    ...local,
+    ...remote,
+  ]
+}
+
+export function encodeManagedSshHostMenuValue(gatewayWorkerId: string, hostId: string): string {
+  return `${SSH_CONNECT_PREFIX}${encodeURIComponent(gatewayWorkerId)}:${encodeURIComponent(hostId)}`
+}
+
+export function decodeManagedSshHostMenuValue(value: string): { gatewayWorkerId: string, hostId: string } | null {
+  if (!value.startsWith(SSH_CONNECT_PREFIX))
+    return null
+  const rest = value.slice(SSH_CONNECT_PREFIX.length)
+  const sep = rest.indexOf(':')
+  if (sep <= 0 || sep === rest.length - 1)
+    return null
+  try {
+    return {
+      gatewayWorkerId: decodeURIComponent(rest.slice(0, sep)),
+      hostId: decodeURIComponent(rest.slice(sep + 1)),
+    }
+  }
+  catch {
+    return null
+  }
+}
+
+export interface WaitForHubWorkerOnlineOptions {
+  signal?: AbortSignal
+  isKnownOnline?: (workerId: string) => boolean
+  getWorker?: (workerId: string) => Promise<{ worker?: { online?: boolean } }>
+  registerWake?: (wake: () => void) => (() => void) | void
+  timeoutMs?: number
+  pollIntervalMs?: number
+}
+
+function waitAbortable(ms: number, signal?: AbortSignal, registerWake?: (wake: () => void) => (() => void) | void): Promise<void> {
+  if (ms <= 0 || signal?.aborted)
+    return Promise.resolve()
+  return new Promise((resolve) => {
+    let settled = false
+    let unwake: (() => void) | void
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const finish = () => {
+      if (settled)
+        return
+      settled = true
+      if (timer !== undefined)
+        clearTimeout(timer)
+      signal?.removeEventListener('abort', finish)
+      if (typeof unwake === 'function')
+        unwake()
+      resolve()
+    }
+    timer = setTimeout(finish, ms)
+    signal?.addEventListener('abort', finish, { once: true })
+    if (registerWake)
+      unwake = registerWake(finish)
+  })
+}
+
+/**
+ * Waits up to `timeoutMs` (default 30s) for `workerId` to report `online: true`
+ * on the Hub, checking `isKnownOnline` first and polling `workerClient.getWorker`.
+ * Returns `true` once online, or `false` on abort or timeout.
+ */
+export async function waitForHubWorkerOnline(
+  workerId: string,
+  opts: WaitForHubWorkerOnlineOptions = {},
+): Promise<boolean> {
+  if (!workerId || opts.signal?.aborted)
+    return false
+  if (opts.isKnownOnline?.(workerId))
+    return true
+
+  const getWorker = opts.getWorker ?? ((id: string) => workerClient.getWorker({ workerId: id }))
+  const timeoutMs = opts.timeoutMs ?? HUB_WORKER_ONLINE_TIMEOUT_MS
+  const pollIntervalMs = opts.pollIntervalMs ?? HUB_WORKER_ONLINE_POLL_MS
+  const deadline = Date.now() + timeoutMs
+
+  while (!opts.signal?.aborted) {
+    if (opts.isKnownOnline?.(workerId))
+      return true
+    try {
+      const resp = await getWorker(workerId)
+      if (opts.signal?.aborted)
+        return false
+      if (resp.worker?.online)
+        return true
+    }
+    catch {
+      // Transient lookup error; keep polling until the deadline expires.
+      if (opts.signal?.aborted)
+        return false
+    }
+    const remaining = deadline - Date.now()
+    if (remaining <= 0)
+      return false
+    await waitAbortable(Math.min(pollIntervalMs, remaining), opts.signal, opts.registerWake)
+  }
+  return false
 }
 
 /**
@@ -151,11 +318,36 @@ export function formatSshProgress(host: SshHost | undefined, fallback = 'Connect
   return base
 }
 
-export function buildSshHostByWorkerId(hosts: readonly SshHost[]): Map<string, SshHost> {
-  const byWorker = new Map<string, SshHost>()
-  for (const host of hosts) {
-    if (host.workerId)
-      byWorker.set(host.workerId, host)
+function sshHostStateRank(host: SshHost): number {
+  const state = host.status?.state
+  if (state === SshHostState.CONNECTED)
+    return 3
+  if (state === SshHostState.CONNECTING || state === SshHostState.RECONNECTING)
+    return 2
+  if (state === SshHostState.ERROR)
+    return 1
+  return 0
+}
+
+function shouldReplaceWorkerHost(existing: ManagedSshHost, candidate: ManagedSshHost): boolean {
+  const candidateRank = sshHostStateRank(candidate.host)
+  const existingRank = sshHostStateRank(existing.host)
+  if (candidateRank !== existingRank)
+    return candidateRank > existingRank
+  if (candidate.gatewayWorkerId !== existing.gatewayWorkerId)
+    return candidate.gatewayWorkerId < existing.gatewayWorkerId
+  return candidate.host.id < existing.host.id
+}
+
+export function buildSshHostByWorkerId(hosts: readonly ManagedSshHost[]): Map<string, ManagedSshHost> {
+  const byWorker = new Map<string, ManagedSshHost>()
+  for (const entry of hosts) {
+    const workerId = entry.host.workerId
+    if (!workerId)
+      continue
+    const existing = byWorker.get(workerId)
+    if (!existing || shouldReplaceWorkerHost(existing, entry))
+      byWorker.set(workerId, entry)
   }
   return byWorker
 }

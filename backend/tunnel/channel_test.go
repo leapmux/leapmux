@@ -3369,3 +3369,74 @@ func TestRecvLoopClosesOnAChangedEnvelope(t *testing.T) {
 	}
 	assert.True(t, ch.Closed())
 }
+
+func TestCallRequest_PreservesExplicitDeadlineAndAppliesFallbackWithoutDeadline(t *testing.T) {
+	t.Run("default fallback timeout is 30s", func(t *testing.T) {
+		ch, _, _, _ := pairedRekeyChannel(t)
+		assert.Equal(t, 30*time.Second, ch.defaultCallTimeout())
+	})
+
+	t.Run("preserves explicit caller deadline longer than fallback timeout", func(t *testing.T) {
+		ch, peer, peerWS, _ := pairedRekeyChannel(t)
+		ch.callTimeout = 20 * time.Millisecond
+
+		callCtx, cancel := context.WithTimeout(t.Context(), eventWaitLimit)
+		defer cancel()
+
+		type outcome struct {
+			resp *leapmuxv1.InnerRpcResponse
+			err  error
+		}
+		done := make(chan outcome, 1)
+		go func() {
+			resp, err := ch.CallRequest(callCtx, &leapmuxv1.InnerRpcRequest{Method: "TestSlow"})
+			done <- outcome{resp: resp, err: err}
+		}()
+
+		correlationID, _ := readPeerRequest(t, peer, peerWS)
+		// Wait past the fallback timeout before replying; CallRequest must keep
+		// waiting because callCtx carries an explicit longer deadline.
+		timer := time.NewTimer(80 * time.Millisecond)
+		defer timer.Stop()
+		select {
+		case got := <-done:
+			t.Fatalf("CallRequest returned before explicit deadline: resp=%v err=%v", got.resp, got.err)
+		case <-timer.C:
+		}
+
+		writePeerMessage(t, peer, peerWS, correlationID, &leapmuxv1.InnerMessage{
+			Kind: &leapmuxv1.InnerMessage_Response{Response: channelwire.NewPayloadResponse([]byte("late-ok"))},
+		})
+
+		select {
+		case got := <-done:
+			require.NoError(t, got.err)
+			assert.Equal(t, []byte("late-ok"), got.resp.GetPayload())
+		case <-callCtx.Done():
+			t.Fatal("CallRequest did not return after response arrived")
+		}
+	})
+
+	t.Run("applies fallback timeout when caller context has no deadline", func(t *testing.T) {
+		ch, peer, peerWS, _ := pairedRekeyChannel(t)
+		ch.callTimeout = 25 * time.Millisecond
+
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := ch.CallRequest(context.Background(), &leapmuxv1.InnerRpcRequest{Method: "TestNoDeadline"})
+			errCh <- err
+		}()
+
+		// Consume request and send no reply so the fallback timer fires.
+		_, _ = readPeerRequest(t, peer, peerWS)
+
+		select {
+		case err := <-errCh:
+			require.Error(t, err)
+			assert.ErrorIs(t, err, context.DeadlineExceeded)
+			assert.Contains(t, err.Error(), "rpc timeout")
+		case <-time.After(eventWaitLimit):
+			t.Fatal("CallRequest with no deadline did not time out via fallback")
+		}
+	})
+}

@@ -559,6 +559,39 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerTunnelServiceGrantTunnelReadCreditProcedure, leapmuxv1connect.WorkerTunnelServiceGrantTunnelReadCreditProcedure, func() proto.Message {
 			return &leapmuxv1.GrantTunnelReadCreditRequest{ConnId: "conn-1", Credit: 4}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.SshHostServiceListSshHostsProcedure, leapmuxv1connect.SshHostServiceListSshHostsProcedure, func() proto.Message {
+			return &leapmuxv1.ListSshHostsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.SshHostServiceGetSshHostProcedure, leapmuxv1connect.SshHostServiceGetSshHostProcedure, func() proto.Message {
+			return &leapmuxv1.GetSshHostRequest{Id: "ssh-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.SshHostServiceCreateSshHostProcedure, leapmuxv1connect.SshHostServiceCreateSshHostProcedure, func() proto.Message {
+			return &leapmuxv1.CreateSshHostRequest{Config: &leapmuxv1.SshHostConfig{Target: "devbox"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.SshHostServiceUpdateSshHostProcedure, leapmuxv1connect.SshHostServiceUpdateSshHostProcedure, func() proto.Message {
+			return &leapmuxv1.UpdateSshHostRequest{Id: "ssh-1", Config: &leapmuxv1.SshHostConfig{Target: "devbox"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.SshHostServiceDeleteSshHostProcedure, leapmuxv1connect.SshHostServiceDeleteSshHostProcedure, func() proto.Message {
+			return &leapmuxv1.DeleteSshHostRequest{Id: "ssh-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.SshHostServiceConnectSshHostProcedure, leapmuxv1connect.SshHostServiceConnectSshHostProcedure, func() proto.Message {
+			return &leapmuxv1.ConnectSshHostRequest{Id: "ssh-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.SshHostServiceDisconnectSshHostProcedure, leapmuxv1connect.SshHostServiceDisconnectSshHostProcedure, func() proto.Message {
+			return &leapmuxv1.DisconnectSshHostRequest{Id: "ssh-1"}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.SshHostServiceTestSshHostProcedure, leapmuxv1connect.SshHostServiceTestSshHostProcedure, func() proto.Message {
+			return &leapmuxv1.TestSshHostRequest{Config: &leapmuxv1.SshHostConfig{Target: "devbox"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.SshHostServiceTrustSshHostKeyProcedure, leapmuxv1connect.SshHostServiceTrustSshHostKeyProcedure, func() proto.Message {
+			return &leapmuxv1.TrustSshHostKeyRequest{Config: &leapmuxv1.SshHostConfig{Target: "devbox"}}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.SshHostServiceDiscoverSshConfigHostsProcedure, leapmuxv1connect.SshHostServiceDiscoverSshConfigHostsProcedure, func() proto.Message {
+			return &leapmuxv1.DiscoverSshConfigHostsRequest{}
+		}},
+		ownerGuardedProbe{leapmuxv1connect.SshHostServiceEnsureSshHostProcedure, leapmuxv1connect.SshHostServiceEnsureSshHostProcedure, func() proto.Message {
+			return &leapmuxv1.EnsureSshHostRequest{Config: &leapmuxv1.SshHostConfig{Target: "devbox"}}
+		}},
 	)
 	return probes
 }()
@@ -1461,15 +1494,14 @@ func registrationMethodAndHandler(call *ast.CallExpr) (constName, handler string
 	return constName, handler, lit, constName != ""
 }
 
-// TestEveryRegisteredMethodIsWithinTheDelegationGrant pins the cross-worker
-// half of the delegation ceiling: the channel a sibling worker opens
-// authenticates with the delegation bearer the hub mints, and the gate below
-// refuses any method whose declared scope the grant does not carry. When the
-// ceiling carried only its hub-side scopes, every cross-worker inner call --
-// a tab close, a file read, a branch push from a spawned agent -- answered
-// PermissionDenied where it worked the day before. This test fails the suite
-// the moment a new worker method states a scope the delegation grant lacks,
-// which is the earliest point that breakage can be caught.
+// TestEveryRegisteredMethodIsWithinTheDelegationGrant partitions every
+// registered Worker method into delegation-allowed methods vs
+// SCOPE_WORKER_ADMIN methods:
+//   - Every non-SCOPE_WORKER_ADMIN Worker method must be allowed by
+//     authscope.DelegationCeiling(), so cross-worker and local-IPC calls from
+//     spawned agents keep working.
+//   - Every SCOPE_WORKER_ADMIN Worker method (such as mutating/probing SSH
+//     host management) must be refused by authscope.DelegationCeiling().
 func TestEveryRegisteredMethodIsWithinTheDelegationGrant(t *testing.T) {
 	t.Parallel()
 
@@ -1477,17 +1509,11 @@ func TestEveryRegisteredMethodIsWithinTheDelegationGrant(t *testing.T) {
 	d := channel.NewDispatcher()
 	gates := registerAllWithGuards(d, svc)
 
-	// The delegation grant, spelled exactly as the hub's mint writes it
-	// (worker_delegation_handler.go derives it from CeilingFor). The literal
-	// here is a test PIN: a scope added to the worker surface without the
-	// ceiling following fails right below, and a ceiling edit that drops a
-	// scope the worker needs fails the same assertion from the other side.
-	grant, err := authscope.Parse("workspace:read workspace:write worker:read " +
-		"agent:read agent:write terminal:read terminal:write file:read git:read git:write tunnel:open")
-	require.NoError(t, err)
+	grant := authscope.DelegationCeiling()
 
 	methods := d.Methods()
 	require.NotEmpty(t, methods)
+	workerAdminCount := 0
 	for _, method := range methods {
 		_, gated := gates[method]
 		require.Truef(t, gated, "%s is wired without a recorded gate", method)
@@ -1495,9 +1521,16 @@ func TestEveryRegisteredMethodIsWithinTheDelegationGrant(t *testing.T) {
 		require.Truef(t, ok, "%s is wired but not declared", method)
 		scope := declared.Access.GetScope()
 		token, _ := authscope.Token(scope)
+		if scope == leapmuxv1.Scope_SCOPE_WORKER_ADMIN {
+			workerAdminCount++
+			assert.Falsef(t, grant.Allows(scope),
+				"%s requires SCOPE_WORKER_ADMIN, which the delegation ceiling must refuse", method)
+			continue
+		}
 		assert.Truef(t, grant.Allows(scope),
-			"%s requires %s, which the delegation grant does not carry: a sibling-worker call answers PermissionDenied", method, token)
+			"%s requires %s, which the delegation ceiling does not carry: a sibling-worker or local-IPC call answers PermissionDenied", method, token)
 	}
+	assert.Positive(t, workerAdminCount, "expected SCOPE_WORKER_ADMIN methods (SshHostService mutations) to be partitioned")
 }
 
 // TestAccessControl_WorktreeRemoveNeedsGitWrite pins the action-level gate on

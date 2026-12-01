@@ -243,16 +243,16 @@ The **Workers** section lists each such tunnel under the Worker that it reaches,
 
 ## SSH-hosted Workers
 
-You can also connect remote Linux and macOS machines over SSH without installing LeapMux beforehand. LeapMux probes the remote platform over OpenSSH, provisions a matching Worker binary into the remote user's data directory, and connects the remote Worker to the Hub through an encrypted SSH bridge (or directly to the Hub URL when the remote host can reach it). See [SSH Hosts](/docs/using/ssh-hosts/) for setup steps, provisioning rules, and host-key verification.
+You can also connect remote Linux and macOS machines over SSH without installing LeapMux beforehand. An online SSH-capable **gateway Worker** probes the remote platform over OpenSSH, provisions a matching Worker binary into the remote user's data directory, and connects the remote Worker to the Hub through an encrypted SSH bridge (or directly to the Hub URL when the remote host can reach it). The Hub never runs OpenSSH and never stores SSH host records. See [SSH Hosts](/docs/using/ssh-hosts/) for setup steps, provisioning rules, and host-key verification.
 
-### Enabling Hub-side SSH management (`--ssh-enabled`)
+### Worker SSH gateway capability (`--ssh-enabled`)
 
-Hub-side SSH management spawns `ssh` subprocesses on the Hub host using that host's OpenSSH client, configuration, and keys. For security, the default depends on the run mode:
+Each Worker controls whether it can supervise OpenSSH connections and serve SSH host management over E2EE (`Noise_NK`):
 
-- **`solo` and `dev`:** enabled by default (`--ssh-enabled=true`).
-- **`hub` (multi-user):** disabled by default (`--ssh-enabled=false`). Enable it explicitly with `--ssh-enabled=true`, `ssh_enabled: true` in `hub.yaml`, or `LEAPMUX_HUB_SSH_ENABLED=true`.
+- **Standalone Workers, Solo/Dev bundled Workers, and Desktop Distributed's opt-in local Worker:** enabled by default (`--ssh-enabled=true`).
+- **SSH-bootstrapped remote Workers:** disabled by default (`--ssh-enabled=false`) so remote hosts do not act as recursive SSH gateways unless explicitly enabled.
 
-On a multi-user Hub with `--ssh-enabled=true`, only administrators can call mutating or network SSH RPCs (`CreateSshHost`, `UpdateSshHost`, `DeleteSshHost`, `ConnectSshHost`, `DisconnectSshHost`, `TestSshHost`, `DiscoverSshConfigHosts`, and `EnsureSshHost`). Non-administrator users on a multi-user Hub can still connect their own SSH hosts locally from **LeapMux Desktop** or from the `leapmux` CLI, where OpenSSH runs on the user's own workstation instead of the shared Hub server.
+Disable SSH supervision on any Worker with `--ssh-enabled=false`, `ssh_enabled: false` in `worker.yaml`, or `LEAPMUX_WORKER_SSH_ENABLED=false`. Workers with `--ssh-enabled=false` advertise `ssh_hosts_enabled=false` in `GetWorkerSystemInfo` and refuse mutating, probing, and discovery `SshHostService` RPCs with `FailedPrecondition`.
 
 ## See also
 

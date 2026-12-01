@@ -40,7 +40,7 @@ Drive workspaces, agents, terminals, files, and layouts directly with
 		newCompletionCommand(root),
 	}
 	for _, c := range localCmds {
-		cli.DisallowInheritedFlags(c, "hub", "ssh")
+		cli.DisallowInheritedFlags(c, "hub", "ssh", "via-worker")
 		cli.MarkLocalOnly(c)
 	}
 	root.AddCommand(localCmds...)

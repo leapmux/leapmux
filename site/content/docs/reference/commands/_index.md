@@ -31,7 +31,7 @@ This section lists every control command of `leapmux` with its arguments, flags,
 
 ## Flags of every command
 
-Every control command takes these output flags, and every online command takes `--hub` and `--ssh` (offline commands such as `guide`, `context show`, and `context clear` do not contact a Hub, and `ssh` subcommands take the SSH target as a positional argument). Commands marked as not supporting `-q` / `--quiet` reject `--quiet` with exit code 2.
+Every control command takes these output flags, and every online command takes `--hub`, `--ssh`, and `--via-worker` (offline commands such as `guide`, `context show`, and `context clear` do not contact a Hub, `ssh` subcommands take the SSH target as a positional argument, and local-only `ssh bridge` and `context use` reject `--via-worker`). Commands marked as not supporting `-q` / `--quiet` reject `--quiet` with exit code 2.
 
 | Flag | Description |
 |---|---|
@@ -43,6 +43,7 @@ Every control command takes these output flags, and every online command takes `
 | `--no-header` | omit the header row from table and TSV output |
 | `-q, --quiet` | print only the ids of the result, one per line |
 | `--ssh string` | target SSH host (saved host, ~/.ssh/config alias, user@host[:port], or ssh://...; auto-bootstraps remote Worker) |
+| `--via-worker string` | SSH gateway Worker (id, unique prefix, or name:&lt;name&gt;) used to manage or reach SSH hosts |
 | `-w, --wide` | do not truncate table columns |
 
 ## Command groups

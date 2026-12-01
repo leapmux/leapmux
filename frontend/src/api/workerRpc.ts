@@ -22,6 +22,7 @@ import { WorkerAgentInputService, WorkerAgentService } from '~/generated/proto/l
 import { ChannelService } from '~/generated/proto/leapmux/v1/channel_pb'
 import { WorkerFileService } from '~/generated/proto/leapmux/v1/file_pb'
 import { WorkerGitService } from '~/generated/proto/leapmux/v1/git_pb'
+import { SshHostService } from '~/generated/proto/leapmux/v1/ssh_pb'
 import { WorkerTerminalService } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { WorkerWatchService } from '~/generated/proto/leapmux/v1/watch_pb'
 import { WorkerPrivateService } from '~/generated/proto/leapmux/v1/worker_private_pb'
@@ -403,6 +404,9 @@ export const workerGit = createWorkerServiceClient(WorkerGitService)
 
 /** Tab payloads, which only the E2EE channel carries: the hub never sees a path. */
 export const workerPrivate = createWorkerServiceClient(WorkerPrivateService)
+
+/** SSH host management supervised on a gateway Worker over the E2EE channel. */
+export const workerSshHost = createWorkerServiceClient(SshHostService)
 
 /** The worker's own machine. */
 export const workerSystem = createWorkerServiceClient(WorkerSystemService)

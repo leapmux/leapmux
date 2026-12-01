@@ -89,6 +89,47 @@ describe('SoloStopConfirmDialog', () => {
     expect(screen.getByRole('button', { name: 'Switch mode anyway' })).toBeInTheDocument()
   })
 
+  it('renders stop-worker and logout intent titles, leads, and confirm labels', () => {
+    const singleAgent: SoloBusyWork = {
+      agents: [
+        {
+          tabId: 'agent-build',
+          title: 'Build agent',
+          activeBackgroundTasks: [],
+          activeChildAgents: [],
+        },
+      ],
+      terminals: [],
+    }
+
+    render(() => (
+      <SoloStopConfirmDialog
+        intent="stop-worker"
+        busyWork={singleAgent}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    ))
+    expect(screen.getByText('Stop local Worker')).toBeInTheDocument()
+    expect(screen.getByText('Stopping the local Worker stops work in 1 tab:')).toBeInTheDocument()
+    expect(screen.getByText('This agent is still working. Stopping the local Worker stops it.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Stop local Worker anyway' })).toBeInTheDocument()
+    cleanup()
+
+    render(() => (
+      <SoloStopConfirmDialog
+        intent="logout"
+        busyWork={singleAgent}
+        onConfirm={vi.fn()}
+        onCancel={vi.fn()}
+      />
+    ))
+    expect(screen.getByText('Sign out')).toBeInTheDocument()
+    expect(screen.getByText('Signing out stops work in 1 tab:')).toBeInTheDocument()
+    expect(screen.getByText('This agent is still working. Signing out stops it.')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Sign out anyway' })).toBeInTheDocument()
+  })
+
   it('requires two clicks to confirm and calls onCancel on cancel', () => {
     const onConfirm = vi.fn()
     const onCancel = vi.fn()
