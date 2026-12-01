@@ -10,6 +10,7 @@ import { parsedCall } from '~/components/chat/results/tools/renderer'
 import { toolPending } from '~/components/chat/toolStyles.css'
 import { classSelector } from '~/test-support/composedClass'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
 
 /** What one kind module states about itself, for ONE kind. */
@@ -76,7 +77,7 @@ export function checkKindModule(check: KindModuleCheck): void {
     await settleWorkerReplies()
     expect(container.querySelector('[data-tool-message]')).not.toBeNull()
     if (check.resultPart !== undefined)
-      expect(container.textContent).toContain(check.resultPart)
+      expect(composedTextContent(container)).toContain(check.resultPart)
   })
 
   // A pending row takes its top space only while it holds something (`toolPending` reads
@@ -99,7 +100,7 @@ export function checkKindModule(check: KindModuleCheck): void {
       await settleWorkerReplies()
       const root = container.querySelector('[data-testid="tool-pending"]')!
       expect(root.matches(classSelector(toolPending))).toBe(true)
-      expect(root.matches(':empty'), root.innerHTML).toBe(root.textContent === '')
+      expect(root.matches(':empty'), root.innerHTML).toBe(composedTextContent(root) === '')
       unmount()
     }
   })

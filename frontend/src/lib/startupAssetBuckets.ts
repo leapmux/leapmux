@@ -52,12 +52,16 @@ export function classifyStartupUrl(url: string): StartupBucket {
   if (base.includes('(app)'))
     return 'route_app'
 
-  // Worker entry chunks are `shikiWorker-<hash>.js` / `markdownWorker-<hash>.js`.
-  // The main-thread bridge is `shikiWorkerClient-<hash>.js` and must stay in
-  // critical_modules — a `startsWith('shikiWorker')` check would steal it.
+  // Worker entry chunks are `highlightWorker-<hash>.js`,
+  // `pierreDiffsWorker-<hash>.js`, `markdownWorker-<hash>.js`, and `.wasm`
+  // binaries (plus `wasm-<hash>.js` helpers). The main-thread bridges
+  // (`highlightWorkerClient-<hash>.js`, `pierreWorkerPool-<hash>.js`) stay in
+  // `critical_modules` — a `startsWith('highlightWorker')` check would steal them.
   if (
-    /^shikiWorker-[\w-]+\.js$/.test(base)
+    /^highlightWorker-[\w-]+\.js$/.test(base)
+    || /^pierreDiffsWorker-[\w-]+\.js$/.test(base)
     || /^markdownWorker-[\w-]+\.js$/.test(base)
+    || base.endsWith('.wasm')
     || base.startsWith('wasm-')
   ) {
     return 'workers'

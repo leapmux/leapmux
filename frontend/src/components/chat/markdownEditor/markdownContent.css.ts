@@ -16,7 +16,7 @@ import {
 import { codeBlockCode, codeBlockPre, codeWrap } from '~/styles/codeBlock'
 import { overlineProperties } from '~/styles/shared.css'
 import { iconSize } from '~/styles/tokens'
-import { codeSurface } from '../shikiTokenColors.css'
+import { codeSurface } from '../syntaxTokenColors.css'
 
 export const markdownContent = style({
   wordBreak: 'break-word',
@@ -67,18 +67,14 @@ globalStyle(`pre.${MARKDOWN_SOURCE_FALLBACK_CLASS}[${MARKDOWN_SOURCE_FALLBACK_AT
   lineHeight: 'inherit',
 })
 
-// Shiki dual-theme support via CSS variables (color only -- the wrapper owns the bg).
+// Dual-theme support via CSS variables (color only -- the wrapper owns the bg).
 //
-// The SURFACE is every code block, not only the highlighted ones. A markdown body
-// renders a plain `<pre><code>` when the highlighted pipeline throws or the
-// worker's highlighter cannot initialize (see ~/lib/markdownProcessor), and
-// scoping the field to `pre.shiki` made that block a differently coloured surface
-// from its highlighted neighbours. The token
-// colours still land on `.shiki` alone, because a plain `<pre>` carries no
-// `--shiki-*` to read.
+// The surface covers every code block, plain or highlighted. Only `.highlights
+// span` reads `--hls-*` because `<pre class="highlights">` keeps
+// `color: var(--code-foreground)` from `codeSurfaceTheme` without unset
+// `--hls-*` custom properties.
 codeSurface(codeBlock, 'block', [
-  { suffix: '.shiki' },
-  { suffix: '.shiki span' },
+  { suffix: '.highlights span' },
 ])
 
 // Task list checkboxes

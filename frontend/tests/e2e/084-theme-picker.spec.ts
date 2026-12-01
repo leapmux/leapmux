@@ -214,8 +214,9 @@ test.describe('Theme picker', () => {
   })
 
   // The THIRD appearance surface. Unlike the other two it cannot be applied in
-  // CSS -- Shiki bakes the colour into every token -- so this checks the row
-  // exists, writes the ordinary preference, and actually repaints code.
+  // CSS alone -- the highlighter computes token colors per syntax theme -- so
+  // this checks the row exists, writes the ordinary preference, and actually
+  // repaints code.
   test('offers a syntax theme row that writes its own preference', async ({ page, leapmuxServer }) => {
     const dialog = await openPreferencesAs(page, leapmuxServer.adminToken, 'appearance')
     const syntaxRow = dialog.locator('[data-setting-id="appearance.syntaxTheme"]')
@@ -444,10 +445,11 @@ test.describe('Theme picker', () => {
   })
 
   test('turns the code block opaque when the syntax theme opposes the app', async ({ page, leapmuxServer }) => {
-    // The one case a translucent tint cannot answer. Shiki bakes each token's
-    // colour at tokenize time, so a dark theme's tokens are light -- and a tint
-    // over a light page stays a light field, which put those tokens at a median
-    // 1.97:1. The field has to carry them across the flip instead.
+    // The one case a translucent tint cannot answer. The syntax highlighter
+    // computes each token's colour from the syntax theme, so a dark theme's
+    // tokens are light -- and a tint over a light page stays a light field,
+    // which put those tokens at a median 1.97:1. The field has to carry them
+    // across the flip instead.
     //
     // Both halves are established here rather than assumed.
     const dialog = await openPreferencesAs(page, leapmuxServer.adminToken, 'appearance')

@@ -9,6 +9,8 @@ import {
 } from './src/lib/browserStorage'
 import { setCRDTBridge } from './src/lib/crdt'
 import { setSliceSchedulerForTests } from './src/lib/idleSlices'
+import { resetPierreWorkerPoolForTests } from './src/lib/pierreWorkerPool'
+import { _resetSyntaxCodePolarityForTests } from './src/lib/syntaxThemeStore'
 import { settle } from './src/test-support/async'
 import { installTestBridge, TEST_USER_ID } from './src/test-support/crdtBridge'
 import { installAnsweringWorkers, resetWorkerStandIns, settleWorkerReplies } from './src/test-support/fakeWorker'
@@ -20,22 +22,6 @@ import '@testing-library/jest-dom/vitest'
 // error on every call. The scroll code under test needs the call recorded,
 // not the platform behavior, so a no-op states that contract quietly.
 window.scrollTo = () => {}
-
-// jsdom's Blob has no `stream()`. The Oniguruma engine of the Markdown and the
-// Shiki workers reads its inlined WASM through it, and the stand-in Worker below
-// runs those workers here. Without it neither highlighter can start, and every
-// render would answer as after a failed start: plain, and retryable.
-if (typeof (Blob.prototype as Partial<Blob>).stream !== 'function') {
-  Blob.prototype.stream = function stream(this: Blob) {
-    const bytes = this.bytes()
-    return new ReadableStream({
-      async start(controller) {
-        controller.enqueue(await bytes)
-        controller.close()
-      },
-    })
-  }
-}
 
 // jsdom has no Worker, and no worker client has a path without one. The
 // stand-in answers each message through the real request handler of the worker
@@ -118,6 +104,11 @@ beforeEach(() => {
 })
 
 afterEach(async () => {
+  // Terminate the Pierre worker pool and clear syntax polarity overrides
+  // before draining worker stand-ins so pending pool timers do not outlive
+  // jsdom teardown.
+  resetPierreWorkerPoolForTests()
+  _resetSyntaxCodePolarityForTests()
   // A reply of the stand-in Worker that lands after its test re-runs whatever
   // still reads it: a later test's state, or the render effects of a file whose
   // jsdom is already gone ("document is not defined"). The holds and the

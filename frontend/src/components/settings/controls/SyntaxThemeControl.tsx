@@ -9,10 +9,10 @@ import { themeStore } from '~/lib/themeStore'
  * editor, diffs and file views.
  *
  * The third surface, and the one whose change is not free. A palette and a
- * light/dark mode swap in CSS; a syntax theme cannot, because Shiki bakes the
- * resolved colour into every token span at tokenize time. Changing this
- * re-highlights, which is why it defaults to following the app and why the
- * empty state's single picker does not offer it.
+ * light/dark mode swap in CSS; a syntax theme cannot, because the highlighter
+ * computes token colors per syntax theme. Changing this re-highlights, which is
+ * why it defaults to following the app and why the empty state's single picker
+ * does not offer it.
  */
 export const SyntaxThemeControl: Component = () => {
   const preferences = usePreferences()

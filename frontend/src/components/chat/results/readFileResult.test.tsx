@@ -1,5 +1,7 @@
 import { render } from '@solidjs/testing-library'
 import { describe, expect, it } from 'vitest'
+import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { composedTextContent, queryAllComposed } from '~/test-support/shadowDomQueries'
 import { readFileResultFromContent } from '../model/readFileResult'
 import { EMPTY_RESULT_NOTICE } from './emptyResultNotice'
 import { ReadFileResultBody } from './readFileResult'
@@ -28,21 +30,21 @@ describe('ReadFileResultBody with no content', () => {
     expect(container.textContent).not.toContain(EMPTY_RESULT_NOTICE)
   })
 
-  it('renders real content rather than the notice', () => {
+  it('renders real content rather than the notice', async () => {
     const { container } = render(() => (
       <ReadFileResultBody source={readFileResultFromContent({ content: 'alpha' })} />
     ))
-    expect(container.textContent).toContain('alpha')
-    expect(container.textContent).not.toContain(EMPTY_RESULT_NOTICE)
+    await settleWorkerReplies()
+    expect(composedTextContent(container)).toContain('alpha')
+    expect(composedTextContent(container)).not.toContain(EMPTY_RESULT_NOTICE)
   })
 })
 
 describe('ReadFileResultBody output ownership', () => {
-  it('marks the text of each read line without marking its line number', () => {
+  it('marks the text of each read line without marking its line number', async () => {
     const { container } = render(() => <ReadFileResultBody source={readFileResultFromContent({ content: 'alpha\nbeta' })} />)
-    expect([
-      ...container.querySelectorAll('[data-tool-output-preview]'),
-    ].map(element => element.textContent)).toEqual(['alpha', 'beta'])
+    await settleWorkerReplies()
+    expect(queryAllComposed(container, '[data-tool-output-preview]').map(element => element.textContent)).toEqual(['alpha', 'beta'])
   })
 
   it('marks the returned fallback text and leaves the empty notice unmarked', () => {

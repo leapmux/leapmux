@@ -1,23 +1,21 @@
 import type { SyntaxThemePair } from './syntaxThemes'
-import { createMarkdownProcessor, extractFenceLanguages, renderPlainOrSource, renderWithPlainFallback } from './markdownProcessor'
-import { createLazyOnigurumaHighlighter } from './shikiLazyHighlighter'
-import { collectNewShikiStyles } from './shikiStyleClass'
-import { createPairKeyedCache, setSyntaxThemePair } from './shikiThemes'
+import { ensureHighlightsWasm, highlightsStatus } from './highlightsEngine'
+import { createMarkdownProcessor, renderPlainOrSource, renderWithPlainFallback } from './markdownProcessor'
+import { collectNewSyntaxStyles } from './syntaxStyleClass'
+import { loadSyntaxPair } from './syntaxThemes'
+import { createPairKeyedCache, setSyntaxThemePair } from './syntaxThemeState'
 
 // ---------------------------------------------------------------------------
 // Markdown render worker
 //
-// Runs the FULL remark+rehype+Shiki pipeline (the expensive part is Shiki's
-// synchronous tokenization, which blocked the main thread for up to ~1s on large
-// code-heavy messages). Off the main thread it can take as long as it needs
-// without dropping a frame. The main thread never parses Markdown: the result
-// drops straight into the shared markdown cache (see renderMarkdown).
+// Runs the full remark+rehype+`@pierre/highlights` pipeline off the main
+// thread so large code-heavy messages never drop frames. The main thread never
+// parses Markdown: the result drops straight into the shared markdown cache
+// (see renderMarkdown).
 //
-// This worker uses the Oniguruma WASM engine and loads grammars lazily. Because
-// `processSync` cannot await, every fenced-code language is pre-loaded BEFORE the
-// render; an unknown/unloaded fence degrades to a plain block via the processor's
-// `fallbackLanguage`. The async part is the one-time highlighter init plus those
-// lazy grammar loads.
+// All 190 built-in languages are compiled into the single `@pierre/highlights`
+// WASM module, so no per-fence grammar pre-scan or lazy grammar loading is
+// required. The async part is the one-time WASM init plus lazy Zed theme loads.
 // ---------------------------------------------------------------------------
 
 export interface MarkdownRenderRequest {
@@ -33,50 +31,40 @@ export interface MarkdownRenderResponse {
   id: number
   html: string
   /**
-   * True when this render degraded because a real grammar FAILED to load transiently
-   * (a chunk-import hiccup) or the highlighter init threw -- NOT because a fence used a
-   * language Shiki doesn't bundle. The client must not cache a retryable render as
-   * permanent; a later re-dispatch may highlight it once the load recovers.
+   * True when this render degraded because WASM fetch or a theme chunk load
+   * failed transiently -- NOT when WASM is permanently unavailable (no SIMD or
+   * CSP block) or a fence uses an unknown language. The client must not cache a
+   * retryable render as permanent; a later re-dispatch may highlight it once
+   * the load recovers.
    *
-   * Always false when the parser failed and `html` shows the escaped source: every
-   * processor shares that parser, so a re-dispatch would fail the same way.
+   * Always false when the parser failed and `html` shows the escaped source:
+   * every processor shares that parser, so a re-dispatch would fail the same way.
    */
   retryable: boolean
   /**
    * className -> CSS declaration for each shared token-style class this worker
-   * has minted SINCE ITS LAST RESPONSE (see collectNewShikiStyles). The worker
+   * has minted SINCE ITS LAST RESPONSE (see collectNewSyntaxStyles). The worker
    * has no document to inject rules into, so the main thread must
-   * (ensureShikiStyleRules) before the HTML renders, and also when it discards
+   * (ensureSyntaxStyleRules) before the HTML renders, and also when it discards
    * the HTML, because no later response carries these declarations again.
    *
    * A DELTA, not the dictionary of `html`. `html` can use a class that an
    * earlier render of this worker minted, and this omits it. It can also hold a
    * class that `html` does not use, from a render that fell back to plain
-   * Markdown after Shiki minted it. Usually it is empty, because the
+   * Markdown after the highlighter minted it. Usually it is empty, because the
    * declarations of a theme saturate after the first few code blocks. A caller
    * that needs the dictionary of `html` builds it on the main thread (see
-   * shikiStylesUsedBy).
-   *
-   * The full record used to ship on every response, and `declByClassName` is
-   * never pruned. That was cheap while the syntax theme was fixed, because the
-   * map then held one entry per distinct token style of ONE pair. The theme
-   * picker changed the premise: a session that samples several of the thirty
-   * variants accumulates each one's distinct declarations in the same map, and
-   * every later render cloned the whole of it across `postMessage`.
+   * syntaxStylesUsedBy).
    */
   styles: Record<string, string>
 }
 
-const hl = createLazyOnigurumaHighlighter()
-
 /**
  * The processor for `pair`, rebuilt when the pair moves.
  *
- * Keyed because `createMarkdownProcessor` bakes the pair in: an unkeyed cache
- * kept tokenizing with whatever theme was live on this worker's FIRST message,
- * for the rest of the page's life. See `createPairKeyedCache`, which also says
- * why this is called at the point of use -- `answerMarkdownRequest` suspends
- * several times between a request arriving and its render.
+ * Keyed because `createMarkdownProcessor` closes over the resolved theme pair.
+ * See `createPairKeyedCache`, which also explains why this runs at the point
+ * of use after async awaits.
  */
 const processorFor = createPairKeyedCache<ReturnType<typeof createMarkdownProcessor>>()
 
@@ -90,52 +78,38 @@ const processorFor = createPairKeyedCache<ReturnType<typeof createMarkdownProces
  */
 export async function answerMarkdownRequest(msg: MarkdownRenderRequest): Promise<MarkdownRenderResponse> {
   let html: string
-  // Whether this render degraded due to a transient failure (retry may recover) rather
-  // than a permanent one (unknown language / genuinely un-highlightable), so the client
-  // knows not to cache it forever.
   let retryable = false
   try {
-    // ensureReady() is INSIDE the try: an init rejection must still answer this
-    // request (with a plain render below), as in shikiWorker. A request with no
-    // reply keeps its row a skeleton until the client's time budget for it runs out
-    // (see markdownRenderBudgetMs). The client then terminates this worker, posts
-    // the requests behind it again to a fresh worker, and resolves this one to
-    // null, so its row shows the escaped source. The factory drops the cached init
-    // promise on rejection, so a later message retries instead of re-awaiting the
-    // same failure forever.
-    //
-    // What decides this request's COLOURS is the pair passed to `ensureThemes`
-    // and `processorFor` below, never the module state of this isolate.
-    const highlighter = await hl.ensureReady()
-    await hl.ensureThemes(msg.syntax)
-
-    // Lazily load each fenced language before the synchronous highlight. A 'failed'
-    // result is a real grammar whose chunk load threw transiently -- that fence rendered
-    // plain and the whole render should be retried, not cached. An 'unsupported' fence
-    // (no bundled grammar) is correctly, permanently plain and is NOT retryable.
-    const langs = extractFenceLanguages(msg.text)
-    if (langs.length > 0) {
-      const results = await Promise.all(langs.map(lang => hl.ensureLanguage(lang)))
-      retryable = results.includes('failed')
+    // Keep WASM init inside the try so an unexpected throw still answers with a
+    // plain render instead of stranding the request until the client's budget
+    // expires. Pass no cooldown here: `renderMarkdown.ts` caps retries at
+    // `MAX_MARKDOWN_RENDER_RETRIES = 3`, so a transient fetch hiccup recovers
+    // immediately on the next attempt.
+    const ready = await ensureHighlightsWasm()
+    if (!ready) {
+      const output = renderPlainOrSource(msg.text)
+      html = output.html
+      // Permanent WASM unavailability (no SIMD or CSP rejection) never recovers,
+      // so return `retryable: false` to prevent retry storms. Transient fetch
+      // failure (`'failed'`) stays retryable when the body parsed.
+      retryable = highlightsStatus() === 'unavailable'
+        ? false
+        : output.parsed
     }
-    const output = renderWithPlainFallback(processorFor(msg.syntax, () => createMarkdownProcessor(highlighter, msg.syntax)), msg.text)
-    html = output.html
-    // A body that the parser cannot parse shows its source, and a retry after the
-    // grammar loads fails the same way.
-    if (!output.parsed)
-      retryable = false
+    else {
+      const themes = await loadSyntaxPair(msg.syntax)
+      const output = renderWithPlainFallback(
+        processorFor(msg.syntax, () => createMarkdownProcessor(themes)),
+        msg.text,
+      )
+      html = output.html
+    }
   }
   catch {
-    // Highlighter init failed -- the plain processor needs no highlighter, so the
-    // body still renders (un-highlighted) rather than stranding the request. The
-    // failure is transient (the factory drops the cached init promise on rejection),
-    // so mark a plain render retryable instead of letting the client cache plain
-    // permanently. A body that shows its source because the parser failed is not
-    // retryable: the highlighted processor shares that parser.
-    //
-    // `renderPlainOrSource`, not the plain processor directly: a parse that throws
-    // HERE rejects this function's promise, and `Worker.onerror` does not report a
-    // rejection. The request then gets no reply (see the comment on `ensureReady`).
+    // Theme chunk load or WASM init threw transiently -- the plain processor
+    // needs neither, so render plain and mark retryable when the body parsed.
+    // A body that shows its source because the parser failed is not retryable:
+    // the highlighted processor shares that parser.
     const output = renderPlainOrSource(msg.text)
     html = output.html
     retryable = output.parsed
@@ -145,23 +119,15 @@ export async function answerMarkdownRequest(msg: MarkdownRenderRequest): Promise
     id: msg.id,
     html,
     retryable,
-    styles: collectNewShikiStyles(),
+    styles: collectNewSyntaxStyles(),
   }
 }
 
 /**
  * Render one request and post its reply.
  *
- * Adopt the request's pair BEFORE the render's `ensureReady`, not after. The lazy
- * highlighter's first-time init registers whatever pair this isolate currently
- * names, so setting it afterwards made every fresh worker fetch and parse the
- * DEFAULT pair's two TextMate documents that it would then never tokenize with,
- * and await that import before the first body could render. `~/lib/shikiWorker`
- * adopts the pair in the same order and for the same reason.
- *
- * That init registration is the ONLY reader of the module state in this isolate:
- * `collectShikiStyles` keys on the declaration text and the plain fallback runs no
- * Shiki, so neither reads the pair.
+ * Adopt the request's pair BEFORE answering so the isolate's theme state
+ * matches the request being processed.
  */
 async function renderAndReply(msg: MarkdownRenderRequest): Promise<void> {
   setSyntaxThemePair(msg.syntax)
@@ -175,9 +141,9 @@ async function renderAndReply(msg: MarkdownRenderRequest): Promise<void> {
  *
  * The client depends on that order. It charges its time budget to the request at
  * the front of its queue (see `createWorkerClient`), so a request must not wait
- * for a grammar load while a later one parses. If it did, the later parse would
- * use up the budget of the earlier request, and the client would fail the earlier
- * request in its place.
+ * for a theme or WASM load while a later one parses. If it did, the later parse
+ * would use up the budget of the earlier request, and the client would fail the
+ * earlier request in its place.
  */
 let previousReply: Promise<void> = Promise.resolve()
 

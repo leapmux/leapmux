@@ -2,7 +2,7 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { codeTypography, codeWrap } from '~/styles/codeBlock'
 import { fadeMaskBottom } from '~/styles/fadeMask'
 import { clippedText, controlReset } from '~/styles/shared.css'
-import { codeSurface } from './shikiTokenColors.css'
+import { codeSurface } from './syntaxTokenColors.css'
 import { LINE_THICKNESS, TOOL_BODY_INDENT } from './widgets/SpanLines.geometry'
 
 // Tool use/result messages - document-style, no bubble
@@ -114,14 +114,14 @@ export const toolResultContentAnsi = style({
   // async token worker is in flight / paused / over the size cap (TokenizedCode's
   // `fallback={props.code}`), and the JSON tool-result body before tokens land.
   // Without this the fallback inherits the browser-default black, which is
-  // near-invisible on the dark theme. Shiki token spans (`span[data-shiki-token]` /
-  // `pre.shiki span`) set their own color via higher-specificity globals and still
+  // near-invisible on the dark theme. Syntax token spans (`span[data-syntax-token]` /
+  // `pre.highlights span`) set their own color via higher-specificity globals and still
   // override this. Matches toolResultContentPre, which the JSON null state used before.
   color: 'var(--foreground)',
 })
 
-// Override Shiki's default <pre> styling inside ANSI tool result
-globalStyle(`${toolResultContentAnsi} pre.shiki`, {
+// Override default <pre> styling inside ANSI tool result
+globalStyle(`${toolResultContentAnsi} pre.highlights`, {
   margin: 0,
   padding: 0,
   border: 'none',
@@ -134,7 +134,7 @@ globalStyle(`${toolResultContentAnsi} pre.shiki`, {
   lineHeight: 'inherit',
 })
 
-globalStyle(`${toolResultContentAnsi} pre.shiki code`, {
+globalStyle(`${toolResultContentAnsi} pre.highlights code`, {
   padding: 0,
   background: 'none',
   backgroundColor: 'transparent',
@@ -142,11 +142,11 @@ globalStyle(`${toolResultContentAnsi} pre.shiki code`, {
   fontFamily: 'inherit',
 })
 
-// Shiki dual-theme support for ANSI-rendered spans, and for JSON tool results that
-// render as token <span>s (data-shiki-token) in this same wrapper.
+// Dual-theme support for ANSI-rendered spans, and for JSON tool results that
+// render as token <span>s (data-syntax-token) in this same wrapper.
 codeSurface(toolResultContentAnsi, 'page', [
-  { suffix: ' pre.shiki span', bg: true },
-  { suffix: ' span[data-shiki-token]', bg: true },
+  { suffix: ' pre.highlights span', bg: true },
+  { suffix: ' span[data-syntax-token]', bg: true },
 ])
 
 // Collapsed tool results: max 3rem height with fade-out gradient
@@ -217,8 +217,8 @@ export const commandActionCodeText = style({
   overflowWrap: 'anywhere',
 })
 
-// Override Shiki's default <pre> styling inside tool input summary (for Bash highlighting)
-globalStyle(`${toolInputSummary} pre.shiki`, {
+// Override default <pre> styling inside tool input summary (for Bash highlighting)
+globalStyle(`${toolInputSummary} pre.highlights`, {
   margin: 0,
   padding: 0,
   border: 'none',
@@ -231,7 +231,7 @@ globalStyle(`${toolInputSummary} pre.shiki`, {
   lineHeight: 'inherit',
 })
 
-globalStyle(`${toolInputSummary} pre.shiki code`, {
+globalStyle(`${toolInputSummary} pre.highlights code`, {
   padding: 0,
   background: 'none',
   backgroundColor: 'transparent',
@@ -242,8 +242,8 @@ globalStyle(`${toolInputSummary} pre.shiki code`, {
 // Command summaries sit inline in a tool row or Tooltip. Keep their syntax
 // colours, but show the host surface through instead of painting a second field.
 codeSurface(toolInputSummary, 'transparent', [
-  { suffix: ' pre.shiki span' },
-  { suffix: ' span[data-shiki-token]' },
+  { suffix: ' pre.highlights span' },
+  { suffix: ' span[data-syntax-token]' },
 ])
 
 // Tool input detail text (natural language: descriptions, URLs, queries)

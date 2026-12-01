@@ -1,33 +1,99 @@
-import { render } from '@solidjs/testing-library'
+import type { WorkerRequest } from '@pierre/diffs/worker'
+import type { NumberedFileLine } from '../model/readFileResult'
+import { render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { beforeEach, describe, expect, it } from 'vitest'
-import { readInjectedShikiRules } from '~/lib/shikiStyleClass.testkit'
-import { _resetTokenCache } from '~/lib/tokenCache'
+import { afterEach, describe, expect, it } from 'vitest'
+import {
+  _resetHighlightsWasmForTest,
+  _setHighlightsWasmAvailableForTest,
+  ensureHighlightsWasm,
+} from '~/lib/highlightsEngine'
+import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
+import { _resetSyntaxCodePolarityForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
 import { EXPANDED_TEXT_DISPLAY_CHAR_LIMIT, EXPANDED_TEXT_DISPLAY_LINE_LIMIT } from '../safeTextDisplay'
 import { ReadResultView } from './ReadResultView'
 
-/** The language and the code of each tokenize request that reaches the Shiki worker from now on. */
-function recordTokenizeRequests(): () => Array<[string, string]> {
-  const requests = recordWorkerRequests('lib/shikiWorker.ts')
-  return () => requests.map(({ lang, code }) => [lang, code])
-}
+afterEach(() => {
+  resetPierreWorkerPoolForTests()
+  _resetSyntaxCodePolarityForTests()
+  _resetHighlightsWasmForTest()
+})
 
-/** The text of each token span, in document order. */
-function tokenTexts(container: HTMLElement): string[] {
-  return [
-    ...container.querySelectorAll('[data-shiki-token]'),
-  ].map(token => token.textContent ?? '')
+/** Count `'file'` highlight requests posted to the Pierre worker pool. */
+function recordPierreFileRequests(): () => Array<Extract<WorkerRequest, { type: 'file' }>> {
+  const requests = recordWorkerRequests('lib/pierreDiffsWorker.ts')
+  return () => requests.filter(
+    (req): req is Extract<WorkerRequest, { type: 'file' }> => req.type === 'file',
+  )
 }
 
 describe('ReadResultView', () => {
-  beforeEach(() => {
-    // Several tests read the same code, and a cached answer sends no request.
-    _resetTokenCache()
+  it('renders zero rows for an empty lines array and one row for a single empty line', async () => {
+    const empty = render(() => <ReadResultView lines={[]} filePath="empty.ts" />)
+    await settleWorkerReplies()
+    expect(empty.container.querySelector('diffs-container')).toBeNull()
+    expect(queryAllComposed(empty.container, '[data-line]')).toHaveLength(0)
+    empty.unmount()
+
+    const single = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: '' },
+        ]}
+        filePath="single.ts"
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(queryAllComposed(single.container, '[data-line]')).toHaveLength(1)
+    })
+    expect(queryComposed(single.container, '[data-line]')?.getAttribute('data-line-num')).toBe('1')
   })
 
-  // A provider that leaves lines out of a read states the gap as a row with no number.
-  it('draws an elision row with no number and sizes the gutter from the largest number', () => {
+  it('reconciles custom offsets, zero line numbers, elision rows, and cleans stale attributes on reuse', async () => {
+    const [lines, setLines] = createSignal<NumberedFileLine[]>([
+      { num: 0, text: 'zero' },
+      { num: null, text: '…' },
+      { num: 120, text: 'hundredTwenty' },
+      { num: null, text: '…' },
+    ])
+    const { container } = render(() => <ReadResultView lines={lines()} filePath="example.ts" />)
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(queryAllComposed(container, '[data-line]')).toHaveLength(4)
+    })
+    const host = container.querySelector<HTMLElement>('diffs-container')!
+    expect(host.style.getPropertyValue('--diffs-min-number-column-width')).toBe('3ch')
+
+    const codeLines = queryAllComposed(container, '[data-line]')
+    const gutters = queryAllComposed(container, '[data-column-number]')
+    expect(codeLines.map(el => el.getAttribute('data-line-num'))).toEqual(['0', null, '120', null])
+    expect(codeLines.map(el => el.hasAttribute('data-elision-row'))).toEqual([false, true, false, true])
+    expect(gutters.map(el => el.hasAttribute('data-elision-row'))).toEqual([false, true, false, true])
+    expect(gutters.map(el => el.querySelector('[data-line-number-content]')?.textContent ?? '')).toEqual(['0', '', '120', ''])
+
+    // Reuse the same lines in place with all numbered rows (no elision rows).
+    setLines([
+      { num: 10, text: 'zero' },
+      { num: 11, text: 'middle' },
+      { num: 12, text: 'hundredTwenty' },
+      { num: 13, text: 'end' },
+    ])
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      const updated = queryAllComposed(container, '[data-line]')
+      expect(updated.map(el => el.getAttribute('data-line-num'))).toEqual(['10', '11', '12', '13'])
+    })
+    expect(queryAllComposed(container, '[data-elision-row]')).toHaveLength(0)
+    expect(host.style.getPropertyValue('--diffs-min-number-column-width')).toBe('2ch')
+  })
+
+  it('draws elision rows and gutter sizing in premeasureMode without dispatching worker jobs', async () => {
+    const fileRequests = recordPierreFileRequests()
     const { container } = render(() => (
       <ReadResultView
         lines={[
@@ -36,185 +102,581 @@ describe('ReadResultView', () => {
           { num: 120, text: '}' },
           { num: null, text: '…' },
         ]}
+        filePath="example.ts"
         premeasureMode
       />
     ))
-    // One child of the view for each line.
+    await settleWorkerReplies()
+
+    expect(container.querySelector('diffs-container')).toBeNull()
+    expect(fileRequests()).toHaveLength(0)
     const rows = [...container.firstElementChild!.children] as HTMLElement[]
-    expect(rows.map(row => row.textContent)).toEqual(['9function f() {', '…', '120}', '…'])
-    // A gap row carries no number, so a quote that starts on it states no line.
     expect(rows.map(row => row.dataset.lineNum ?? null)).toEqual(['9', null, '120', null])
-    // The largest number sizes the gutter, not the last row, which is a gap here.
-    const gutters = rows.map(row => (row.firstElementChild as HTMLElement).style.width)
-    expect(gutters).toEqual(['3ch', '3ch', '3ch', '3ch'])
+    expect(rows.map(row => row.hasAttribute('data-elision-row'))).toEqual([false, true, false, true])
+    expect(rows.map(row => (row.firstElementChild as HTMLElement).style.width)).toEqual(['3ch', '3ch', '3ch', '3ch'])
   })
 
-  it('marks line text only when the caller states returned output', () => {
-    const lines = [
+  it('stamps data-tool-output-preview strictly on shadow [data-line] elements and never on the host', async () => {
+    const lines: NumberedFileLine[] = [
       { num: 1, text: 'first' },
       { num: 2, text: 'second' },
     ]
-    const output = render(() => <ReadResultView lines={lines} premeasureMode outputPreview />)
-    expect([
-      ...output.container.querySelectorAll('[data-tool-output-preview]'),
-    ].map(element => element.textContent)).toEqual(['first', 'second'])
-    const viewer = render(() => <ReadResultView lines={lines} premeasureMode />)
-    expect(viewer.container.textContent).toContain('first')
-    expect(viewer.container.querySelector('[data-tool-output-preview]')).toBeNull()
+    const output = render(() => <ReadResultView lines={lines} filePath="sample.ts" outputPreview />)
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(queryAllComposed(output.container, '[data-tool-output-preview]')).toHaveLength(2)
+    })
+    expect(output.container.querySelector('[data-tool-output-preview]')).toBeNull()
+    expect(queryAllComposed(output.container, '[data-tool-output-preview]').map(el => el.textContent)).toEqual(['first', 'second'])
+    expect(queryAllComposed(output.container, '[data-column-number][data-tool-output-preview]')).toHaveLength(0)
+    output.unmount()
+
+    const viewer = render(() => <ReadResultView lines={lines} filePath="sample.ts" />)
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(composedTextContent(viewer.container)).toContain('first')
+    })
+    expect(queryAllComposed(viewer.container, '[data-tool-output-preview]')).toHaveLength(0)
   })
 
-  it('sizes the gutter to one column when no row has a number', () => {
+  it('defers entering Pierre while initially paused or selecting and enters when cleared', async () => {
+    const fileRequests = recordPierreFileRequests()
+    const [paused, setPaused] = createSignal(true)
+    const [selecting, setSelecting] = createSignal(true)
+
     const { container } = render(() => (
-      <ReadResultView
-        lines={[
-          { num: null, text: '…' },
-          { num: null, text: '…' },
-        ]}
-        premeasureMode
-      />
-    ))
-    const rows = [...container.firstElementChild!.children] as HTMLElement[]
-    expect(rows.map(row => row.dataset.lineNum ?? null)).toEqual([null, null])
-    expect(rows.map(row => (row.firstElementChild as HTMLElement).style.width)).toEqual(['1ch', '1ch'])
-  })
-
-  it('keeps a line numbered zero, which is not an elision row', () => {
-    // Zero is falsy, so a truthiness test in place of the null test would take the
-    // number off the row and off the quote that starts on it.
-    const { container } = render(() => (
-      <ReadResultView
-        lines={[
-          { num: 0, text: 'first' },
-          { num: null, text: '…' },
-        ]}
-        premeasureMode
-      />
-    ))
-    const rows = [...container.firstElementChild!.children] as HTMLElement[]
-    expect(rows.map(row => row.dataset.lineNum ?? null)).toEqual(['0', null])
-    expect(rows.map(row => row.textContent)).toEqual(['0first', '…'])
-  })
-
-  it('does not enqueue tokenization while visible scrolling has syntax highlighting paused', async () => {
-    const tokenized = recordTokenizeRequests()
-
-    render(() => (
       <ReadResultView
         lines={[
           { num: 1, text: 'const x = 1' },
         ]}
         filePath="example.ts"
-        syntaxHighlightingPaused
+        syntaxHighlightingPaused={paused()}
+        textSelectionActive={selecting}
       />
     ))
     await settleWorkerReplies()
 
-    expect(tokenized()).toEqual([])
+    expect(container.querySelector('diffs-container')).toBeNull()
+    expect(fileRequests()).toHaveLength(0)
+    expect(container.textContent).toContain('const x = 1')
+
+    setPaused(false)
+    await settleWorkerReplies()
+    expect(container.querySelector('diffs-container')).toBeNull()
+    expect(fileRequests()).toHaveLength(0)
+
+    setSelecting(false)
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    expect(fileRequests().length).toBeGreaterThanOrEqual(1)
   })
 
-  it('does not enqueue tokenization while text selection is active', async () => {
-    const tokenized = recordTokenizeRequests()
+  it('defers entering Pierre while initially paused alone and enters when pause clears', async () => {
+    const fileRequests = recordPierreFileRequests()
+    const [paused, setPaused] = createSignal(true)
 
-    render(() => (
+    const { container } = render(() => (
       <ReadResultView
         lines={[
-          { num: 1, text: 'const x = 1' },
+          { num: 1, text: 'const pausedOnly = 1' },
         ]}
         filePath="example.ts"
-        textSelectionActive={() => true}
+        syntaxHighlightingPaused={paused()}
       />
     ))
     await settleWorkerReplies()
 
-    expect(tokenized()).toEqual([])
+    expect(container.querySelector('diffs-container')).toBeNull()
+    expect(fileRequests()).toHaveLength(0)
+    expect(container.textContent).toContain('const pausedOnly = 1')
+
+    setPaused(false)
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    expect(fileRequests().length).toBeGreaterThanOrEqual(1)
   })
 
-  it('enqueues tokenization after an initially active text selection clears', () => {
-    const tokenized = recordTokenizeRequests()
-    const [selectionActive, setSelectionActive] = createSignal(true)
-
-    render(() => (
-      <ReadResultView
-        lines={[
-          { num: 1, text: 'const x = 1' },
-        ]}
-        filePath="example.ts"
-        textSelectionActive={selectionActive}
-      />
-    ))
-
-    expect(tokenized()).toEqual([])
-
-    setSelectionActive(false)
-
-    expect(tokenized()).toEqual([
-      ['typescript', 'const x = 1'],
-    ])
-  })
-
-  it('enqueues tokenization when syntax highlighting is not paused', () => {
-    const tokenized = recordTokenizeRequests()
-
-    render(() => (
-      <ReadResultView
-        lines={[
-          { num: 1, text: 'const x = 1' },
-        ]}
-        filePath="example.ts"
-      />
-    ))
-
-    expect(tokenized()).toEqual([
-      ['typescript', 'const x = 1'],
-    ])
-  })
-
-  it('limits one large file line before it reaches tokenization or the DOM', () => {
-    const tokenized = recordTokenizeRequests()
-    const text = `READ_HEAD${'x'.repeat(100_000)}READ_TAIL`
+  it('never strands an offscreen-mounted row in light DOM when rowOffscreen returns true', async () => {
     const { container } = render(() => (
       <ReadResultView
         lines={[
-          { num: 1, text },
+          { num: 1, text: 'const visibleLater = 1' },
+        ]}
+        filePath="example.ts"
+        rowOffscreen={() => true}
+      />
+    ))
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    expect(composedTextContent(container)).toContain('const visibleLater = 1')
+  })
+
+  it('preserves highlighted tokens and avoids duplicate dispatches when pausing mid-flight or post-highlight', async () => {
+    // Warm up worker initialization before holding file replies.
+    const warmup = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: 'const warm = 0' },
+        ]}
+        filePath="warm.ts"
+      />
+    ))
+    await settleWorkerReplies()
+    warmup.unmount()
+
+    const fileRequests = recordPierreFileRequests()
+    const replies = holdWorkerReplies('lib/pierreDiffsWorker.ts')
+    const [paused, setPaused] = createSignal(false)
+    const [selecting, setSelecting] = createSignal(false)
+
+    const { container } = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: 'const deferred = 42' },
+        ]}
+        filePath="example.ts"
+        syntaxHighlightingPaused={paused()}
+        textSelectionActive={selecting}
+      />
+    ))
+
+    await waitFor(() => {
+      expect(fileRequests()).toHaveLength(1)
+    })
+
+    // Pause before the worker reply arrives.
+    setPaused(true)
+    await replies.release()
+
+    // While paused, Shadow DOM mutation is held.
+    expect(container.querySelector('diffs-container')?.getAttribute('data-pierre-highlighted')).toBeNull()
+
+    // Resume: flush cached highlight with zero duplicate worker dispatch.
+    setPaused(false)
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    expect(fileRequests()).toHaveLength(1)
+
+    // Toggling selecting after highlight keeps tokens intact without downgrading.
+    setSelecting(true)
+    await settleWorkerReplies()
+    expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    expect(queryAllComposed(container, '[data-line] span[style*="--diffs-token-"]').length).toBeGreaterThan(0)
+  })
+
+  it('degrades files exceeding canHighlightBySize to plain text with zero worker highlight requests', async () => {
+    const fileRequests = recordPierreFileRequests()
+    // 250 lines x 100 chars = ~25 KB: above HIGHLIGHT_CHAR_LIMIT (20 KB), under EXPANDED_TEXT_DISPLAY_CHAR_LIMIT (64 KB).
+    const bigLines: NumberedFileLine[] = Array.from({ length: 250 }, (_, i) => ({
+      num: i + 1,
+      text: `const line${i} = "${'a'.repeat(80)}"`,
+    }))
+    const { container } = render(() => (
+      <ReadResultView lines={bigLines} filePath="large.ts" />
+    ))
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(composedTextContent(container)).toContain('const line0 =')
+    })
+    expect(fileRequests()).toHaveLength(0)
+    expect(container.querySelector('diffs-container')?.getAttribute('data-pierre-highlighted')).toBeNull()
+  })
+
+  it('truncates a single oversized line before highlighting or rendering', async () => {
+    const fileRequests = recordPierreFileRequests()
+    const hugeLine = `READ_HEAD${'x'.repeat(100_000)}READ_TAIL`
+    const { container } = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: hugeLine },
         ]}
         filePath="example.ts"
       />
     ))
+    await settleWorkerReplies()
 
-    expect(container.textContent!.length).toBeLessThan(text.length)
-    expect(container.textContent).toContain('READ_HEAD')
-    expect(container.textContent).toContain('READ_TAIL')
-    expect(container.textContent).toContain('Display limited')
-    expect(tokenized()).toHaveLength(1)
-    const [[lang, code]] = tokenized() as [[string, string]]
-    expect(lang).toBe('typescript')
-    expect(code).toContain('READ_HEAD')
-    expect(code).not.toContain('x'.repeat(10_000))
+    await waitFor(() => {
+      expect(composedTextContent(container)).toContain('READ_HEAD')
+    })
+    const text = composedTextContent(container)
+    expect(text.length).toBeLessThan(hugeLine.length)
+    expect(text).toContain('Display limited')
+    expect(fileRequests()).toHaveLength(1)
+    const sentContents = (fileRequests()[0]!.file as { contents: string }).contents
+    expect(sentContents).toContain('READ_HEAD')
+    expect(sentContents).toContain('READ_TAIL')
+    expect(sentContents).not.toContain('x'.repeat(10_000))
   })
 
-  it('limits the total rows of an expanded structured read', () => {
-    const lines = Array.from({ length: EXPANDED_TEXT_DISPLAY_LINE_LIMIT + 500 }, (_, index) => ({
+  it('limits total rows and total characters for large structured reads', async () => {
+    const manyLines = Array.from({ length: EXPANDED_TEXT_DISPLAY_LINE_LIMIT + 500 }, (_, index) => ({
       num: index + 1,
       text: `line ${index + 1}`,
     }))
-    const { container } = render(() => <ReadResultView lines={lines} />)
+    const rowsView = render(() => <ReadResultView lines={manyLines} />)
+    await settleWorkerReplies()
 
-    expect(container.querySelectorAll('[data-line-num]').length).toBeLessThanOrEqual(EXPANDED_TEXT_DISPLAY_LINE_LIMIT)
-    expect(container).toHaveTextContent('Display limited')
-    expect(container).not.toHaveTextContent(`line ${lines.length}`)
-  })
+    await waitFor(() => {
+      expect(queryAllComposed(rowsView.container, '[data-line-num]').length).toBeGreaterThan(0)
+    })
+    expect(queryAllComposed(rowsView.container, '[data-line-num]').length).toBeLessThanOrEqual(EXPANDED_TEXT_DISPLAY_LINE_LIMIT)
+    expect(rowsView.container.textContent).toContain('Display limited')
+    expect(composedTextContent(rowsView.container)).not.toContain(`line ${manyLines.length}`)
+    rowsView.unmount()
 
-  it('limits total characters across individually short file lines', () => {
     const lineText = 'x'.repeat(100)
-    const lines = Array.from({ length: 900 }, (_, index) => ({ num: index + 1, text: lineText }))
-    const { container } = render(() => <ReadResultView lines={lines} />)
-
-    expect((container.textContent ?? '').length).toBeLessThan(EXPANDED_TEXT_DISPLAY_CHAR_LIMIT + 5_000)
-    expect(container).toHaveTextContent('Display limited')
-    expect(container.querySelectorAll('[data-line-num]').length).toBeLessThan(lines.length)
+    const manyChars = Array.from({ length: 900 }, (_, index) => ({ num: index + 1, text: lineText }))
+    const charsView = render(() => <ReadResultView lines={manyChars} />)
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(queryAllComposed(charsView.container, '[data-line-num]').length).toBeGreaterThan(0)
+    })
+    expect(composedTextContent(charsView.container).length).toBeLessThan(EXPANDED_TEXT_DISPLAY_CHAR_LIMIT + 5_000)
+    expect(charsView.container.textContent).toContain('Display limited')
+    expect(queryAllComposed(charsView.container, '[data-line-num]').length).toBeLessThan(manyChars.length)
   })
 
-  it('keeps a final short line that fits the remaining character budget', () => {
+  it('highlights `.log` ANSI files in Pierre Shadow DOM and strips escape bytes', async () => {
+    const ESC = String.fromCharCode(27)
+    const { container } = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: `${ESC}[31mred${ESC}[0m plain` },
+        ]}
+        filePath="server.log"
+      />
+    ))
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    const text = composedTextContent(container)
+    expect(text).toContain('red')
+    expect(text).toContain('plain')
+    expect(text).not.toContain(ESC)
+    expect(queryAllComposed(container, '[data-line] span[style*="--diffs-token-"]').length).toBeGreaterThan(0)
+  })
+
+  it('updates themeType reactively when syntaxCodePolarity changes', async () => {
+    const { container } = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: 'const themeTest = 1' },
+        ]}
+        filePath="example.ts"
+      />
+    ))
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(queryComposed(container, 'style[data-theme-css]')).not.toBeNull()
+    })
+
+    await setSyntaxTheme({ light: 'github-light', dark: 'github-dark' }, 'dark')
+    await waitFor(() => {
+      expect(queryComposed(container, 'style[data-theme-css]')?.textContent).toContain('color-scheme: dark')
+    })
+  })
+
+  it('falls back to plain light-DOM rows when WASM is unavailable and upgrades once ready', async () => {
+    _setHighlightsWasmAvailableForTest(false)
+    const { container } = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 5, text: 'const fallback = true' },
+        ]}
+        filePath="example.ts"
+      />
+    ))
+
+    expect(container.querySelector('diffs-container')).toBeNull()
+    expect(container.querySelector('[data-line-num="5"]')).not.toBeNull()
+    expect(container.textContent).toContain('const fallback = true')
+
+    _setHighlightsWasmAvailableForTest(null)
+    await ensureHighlightsWasm()
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    expect(queryComposed(container, '[data-line-num="5"]')).not.toBeNull()
+  })
+
+  it('holds Shadow DOM metadata mutations while selecting or paused after mount and reconciles on release', async () => {
+    const [lines, setLines] = createSignal<NumberedFileLine[]>([
+      { num: 10, text: 'const alpha = 1' },
+      { num: 11, text: 'const beta = 2' },
+    ])
+    const [outputPreview, setOutputPreview] = createSignal(false)
+    const [paused, setPaused] = createSignal(false)
+    const [selecting, setSelecting] = createSignal(false)
+
+    const { container } = render(() => (
+      <ReadResultView
+        lines={lines()}
+        filePath="example.ts"
+        outputPreview={outputPreview()}
+        syntaxHighlightingPaused={paused()}
+        textSelectionActive={selecting}
+      />
+    ))
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    const host = container.querySelector<HTMLElement>('diffs-container')!
+    expect(host.style.getPropertyValue('--diffs-min-number-column-width')).toBe('2ch')
+    expect(queryAllComposed(container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['10', '11'])
+    expect(queryAllComposed(container, '[data-column-number] [data-line-number-content]').map(el => el.textContent)).toEqual(['10', '11'])
+    expect(queryAllComposed(container, '[data-elision-row]')).toHaveLength(0)
+    expect(queryAllComposed(container, '[data-tool-output-preview]')).toHaveLength(0)
+
+    // Hold under active text selection and mutate lines + outputPreview.
+    setSelecting(true)
+    setLines([
+      { num: 100, text: 'const gamma = 3' },
+      { num: null, text: '…' },
+    ])
+    setOutputPreview(true)
+    await settleWorkerReplies()
+
+    expect(composedTextContent(container)).toContain('const alpha = 1')
+    expect(composedTextContent(container)).not.toContain('const gamma = 3')
+    expect(host.style.getPropertyValue('--diffs-min-number-column-width')).toBe('2ch')
+    expect(queryAllComposed(container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['10', '11'])
+    expect(queryAllComposed(container, '[data-column-number] [data-line-number-content]').map(el => el.textContent)).toEqual(['10', '11'])
+    expect(queryAllComposed(container, '[data-elision-row]')).toHaveLength(0)
+    expect(queryAllComposed(container, '[data-tool-output-preview]')).toHaveLength(0)
+
+    // Releasing selection flushes both the deferred file render and metadata reconciliation.
+    setSelecting(false)
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(composedTextContent(container)).toContain('const gamma = 3')
+    })
+    expect(host.style.getPropertyValue('--diffs-min-number-column-width')).toBe('3ch')
+    expect(queryAllComposed(container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['100', null])
+    expect(queryAllComposed(container, '[data-column-number] [data-line-number-content]').map(el => el.textContent)).toEqual(['100', ''])
+    expect(queryAllComposed(container, '[data-line]').map(el => el.hasAttribute('data-elision-row'))).toEqual([false, true])
+    expect(queryAllComposed(container, '[data-column-number]').map(el => el.hasAttribute('data-elision-row'))).toEqual([false, true])
+    expect(queryAllComposed(container, '[data-tool-output-preview]')).toHaveLength(2)
+
+    // Hold under both paused and selecting; releasing only paused must keep the hold intact.
+    setPaused(true)
+    setSelecting(true)
+    setLines([
+      { num: 1000, text: 'const gamma = 3' },
+      { num: 1001, text: '…' },
+    ])
+    setOutputPreview(false)
+    await settleWorkerReplies()
+
+    expect(host.style.getPropertyValue('--diffs-min-number-column-width')).toBe('3ch')
+    expect(queryAllComposed(container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['100', null])
+    expect(queryAllComposed(container, '[data-column-number] [data-line-number-content]').map(el => el.textContent)).toEqual(['100', ''])
+    expect(queryAllComposed(container, '[data-elision-row]')).toHaveLength(2)
+    expect(queryAllComposed(container, '[data-tool-output-preview]')).toHaveLength(2)
+
+    setPaused(false)
+    await settleWorkerReplies()
+
+    expect(host.style.getPropertyValue('--diffs-min-number-column-width')).toBe('3ch')
+    expect(queryAllComposed(container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['100', null])
+    expect(queryAllComposed(container, '[data-column-number] [data-line-number-content]').map(el => el.textContent)).toEqual(['100', ''])
+    expect(queryAllComposed(container, '[data-elision-row]')).toHaveLength(2)
+    expect(queryAllComposed(container, '[data-tool-output-preview]')).toHaveLength(2)
+
+    // Releasing the remaining hold reconciles the metadata-only change.
+    setSelecting(false)
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(queryAllComposed(container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['1000', '1001'])
+    })
+    expect(host.style.getPropertyValue('--diffs-min-number-column-width')).toBe('4ch')
+    expect(queryAllComposed(container, '[data-column-number] [data-line-number-content]').map(el => el.textContent)).toEqual(['1000', '1001'])
+    expect(queryAllComposed(container, '[data-elision-row]')).toHaveLength(0)
+    expect(queryAllComposed(container, '[data-tool-output-preview]')).toHaveLength(0)
+
+    // Hold under paused alone (selecting is false) and mutate metadata.
+    setPaused(true)
+    setLines([
+      { num: 10000, text: 'const gamma = 3' },
+      { num: null, text: '…' },
+    ])
+    setOutputPreview(true)
+    await settleWorkerReplies()
+
+    expect(host.style.getPropertyValue('--diffs-min-number-column-width')).toBe('4ch')
+    expect(queryAllComposed(container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['1000', '1001'])
+    expect(queryAllComposed(container, '[data-column-number] [data-line-number-content]').map(el => el.textContent)).toEqual(['1000', '1001'])
+    expect(queryAllComposed(container, '[data-elision-row]')).toHaveLength(0)
+    expect(queryAllComposed(container, '[data-tool-output-preview]')).toHaveLength(0)
+
+    setPaused(false)
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(queryAllComposed(container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['10000', null])
+    })
+    expect(host.style.getPropertyValue('--diffs-min-number-column-width')).toBe('5ch')
+    expect(queryAllComposed(container, '[data-column-number] [data-line-number-content]').map(el => el.textContent)).toEqual(['10000', ''])
+    expect(queryAllComposed(container, '[data-elision-row]')).toHaveLength(2)
+    expect(queryAllComposed(container, '[data-tool-output-preview]')).toHaveLength(2)
+  })
+
+  it('keeps exact row counts and line metadata for CRLF lines and embedded carriage returns or newlines', async () => {
+    const crlf = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: 'const a = 1\r' },
+          { num: 2, text: 'const b = 2\r' },
+        ]}
+        filePath="windows.ts"
+        outputPreview
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(crlf.container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    expect(queryAllComposed(crlf.container, '[data-line]')).toHaveLength(2)
+    expect(queryAllComposed(crlf.container, '[data-column-number]')).toHaveLength(2)
+    expect(queryAllComposed(crlf.container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['1', '2'])
+    expect(queryAllComposed(crlf.container, '[data-column-number] [data-line-number-content]').map(el => el.textContent)).toEqual(['1', '2'])
+    expect(queryAllComposed(crlf.container, '[data-tool-output-preview]')).toHaveLength(2)
+    crlf.unmount()
+
+    const embedded = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 10, text: '10%\r50%' },
+          { num: null, text: '…\r' },
+          { num: 20, text: 'part1\npart2' },
+        ]}
+        filePath="progress.log"
+        outputPreview
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(embedded.container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    expect(queryAllComposed(embedded.container, '[data-line]')).toHaveLength(3)
+    expect(queryAllComposed(embedded.container, '[data-column-number]')).toHaveLength(3)
+    expect(queryAllComposed(embedded.container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['10', null, '20'])
+    expect(queryAllComposed(embedded.container, '[data-column-number] [data-line-number-content]').map(el => el.textContent)).toEqual(['10', '', '20'])
+    expect(queryAllComposed(embedded.container, '[data-line]').map(el => el.hasAttribute('data-elision-row'))).toEqual([false, true, false])
+    expect(queryAllComposed(embedded.container, '[data-column-number]').map(el => el.hasAttribute('data-elision-row'))).toEqual([false, true, false])
+    expect(queryAllComposed(embedded.container, '[data-tool-output-preview]')).toHaveLength(3)
+    embedded.unmount()
+
+    const singleBlankCr = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: '\r' },
+        ]}
+        filePath="blank.ts"
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(queryAllComposed(singleBlankCr.container, '[data-line]')).toHaveLength(1)
+    })
+    expect(queryAllComposed(singleBlankCr.container, '[data-column-number]')).toHaveLength(1)
+    expect(queryComposed(singleBlankCr.container, '[data-line]')?.getAttribute('data-line-num')).toBe('1')
+    singleBlankCr.unmount()
+
+    const plainCrlf = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 5, text: 'first line\r' },
+          { num: 6, text: 'second\rline\r' },
+        ]}
+        filePath="notes.txt"
+        outputPreview
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(queryAllComposed(plainCrlf.container, '[data-line]')).toHaveLength(2)
+    })
+    expect(queryAllComposed(plainCrlf.container, '[data-column-number]')).toHaveLength(2)
+    expect(queryAllComposed(plainCrlf.container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['5', '6'])
+    expect(queryAllComposed(plainCrlf.container, '[data-tool-output-preview]')).toHaveLength(2)
+    plainCrlf.unmount()
+
+    const trailingBlankCrlf = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: 'const a = 1\r' },
+          { num: 2, text: '\r' },
+        ]}
+        filePath="trailing-blank.ts"
+        outputPreview
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(trailingBlankCrlf.container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    expect(queryAllComposed(trailingBlankCrlf.container, '[data-line]')).toHaveLength(2)
+    expect(queryAllComposed(trailingBlankCrlf.container, '[data-column-number]')).toHaveLength(2)
+    expect(queryAllComposed(trailingBlankCrlf.container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['1', '2'])
+    expect(queryAllComposed(trailingBlankCrlf.container, '[data-tool-output-preview]')).toHaveLength(2)
+    trailingBlankCrlf.unmount()
+  })
+
+  it('sizes the gutter to one column when no row has a number', async () => {
+    const premeasured = render(() => (
+      <ReadResultView
+        lines={[
+          { num: null, text: '…' },
+          { num: null, text: '…' },
+        ]}
+        premeasureMode
+      />
+    ))
+    const plainRows = [...premeasured.container.firstElementChild!.children] as HTMLElement[]
+    expect(plainRows.map(row => row.dataset.lineNum ?? null)).toEqual([null, null])
+    expect(plainRows.map(row => (row.firstElementChild as HTMLElement).style.width)).toEqual(['1ch', '1ch'])
+    premeasured.unmount()
+
+    const mounted = render(() => (
+      <ReadResultView
+        lines={[
+          { num: null, text: '…' },
+          { num: null, text: '…' },
+        ]}
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(queryAllComposed(mounted.container, '[data-line]')).toHaveLength(2)
+    })
+    const host = mounted.container.querySelector<HTMLElement>('diffs-container')!
+    expect(host.style.getPropertyValue('--diffs-min-number-column-width')).toBe('1ch')
+    expect(queryAllComposed(mounted.container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual([null, null])
+    expect(queryAllComposed(mounted.container, '[data-column-number] [data-line-number-content]').map(el => el.textContent)).toEqual(['', ''])
+    mounted.unmount()
+  })
+
+  it('keeps a final short line that fits the remaining character budget', async () => {
     const lines = [
       ...Array.from({ length: 15 }, (_, index) => ({
         num: index + 1,
@@ -227,151 +689,10 @@ describe('ReadResultView', () => {
       { num: 17, text: 'z' },
     ]
     const { container } = render(() => <ReadResultView lines={lines} />)
-
-    expect(container.querySelectorAll('[data-line-num]')).toHaveLength(lines.length)
-    expect(container).toHaveTextContent('z')
-  })
-
-  it('keeps existing tokens when syntax highlighting is paused after highlight completes', async () => {
-    const [paused, setPaused] = createSignal(false)
-    const { container } = render(() => (
-      <ReadResultView
-        lines={[
-          { num: 1, text: 'const x = 1' },
-        ]}
-        filePath="example.ts"
-        syntaxHighlightingPaused={paused()}
-      />
-    ))
-
     await settleWorkerReplies()
-    expect(tokenTexts(container)).toContain('const')
-
-    setPaused(true)
-    await settleWorkerReplies()
-
-    expect(tokenTexts(container)).toContain('const')
-  })
-
-  it('keeps existing tokens while text selection is active after highlight completes', async () => {
-    const [selectionActive, setSelectionActive] = createSignal(false)
-    const { container } = render(() => (
-      <ReadResultView
-        lines={[
-          { num: 1, text: 'const x = 1' },
-        ]}
-        filePath="example.ts"
-        textSelectionActive={selectionActive}
-      />
-    ))
-
-    await settleWorkerReplies()
-    expect(tokenTexts(container)).toContain('const')
-
-    setSelectionActive(true)
-    await settleWorkerReplies()
-
-    expect(tokenTexts(container)).toContain('const')
-  })
-
-  it('defers an in-flight tokenization that lands while paused, then applies it on resume (no re-dispatch)', async () => {
-    // A worker tokenization dispatched while UNpaused that resolves AFTER a scroll-pause
-    // came up is STASHED and applied once the pause lifts -- not discarded and recomputed.
-    // (A pause re-runs the dispatch effect; the hook must keep the in-flight dispatch
-    // live and stash its result rather than cancel + re-dispatch the same work.)
-    const tokenized = recordTokenizeRequests()
-    const replies = holdWorkerReplies('lib/shikiWorker.ts')
-    const [paused, setPaused] = createSignal(false)
-    const { container } = render(() => (
-      <ReadResultView
-        lines={[
-          { num: 1, text: 'const x = 1' },
-        ]}
-        filePath="example.ts"
-        syntaxHighlightingPaused={paused()}
-      />
-    ))
-
-    expect(tokenized()).toEqual([
-      ['typescript', 'const x = 1'],
-    ])
-
-    // Pause, then the in-flight worker resolves WHILE paused: stashed, not yet applied
-    // (replacing text nodes mid-scroll is what the pause guards against).
-    setPaused(true)
-    await replies.release()
-
-    expect(container.querySelector('[data-shiki-token]')).toBeNull()
-
-    // Resume: the STASHED result is applied, with no second worker dispatch.
-    setPaused(false)
-    await settleWorkerReplies()
-
-    expect(tokenTexts(container)).toContain('const')
-    expect(tokenized()).toHaveLength(1)
-  })
-
-  it('marks token spans with data-shiki-token but not the line-number span', async () => {
-    // The dual-theme color rule targets `span[data-shiki-token]`, not a bare `span[style]`:
-    // the line-number span carries an inline `style` (its width) too, so a `span[style]`
-    // rule would override its faint color with `var(--shiki-light)` (which resolves to
-    // nothing on a non-token span). Assert the marker distinguishes the two.
-    const { container } = render(() => (
-      <ReadResultView
-        lines={[
-          { num: 1, text: 'const x = 1' },
-        ]}
-        filePath="example.ts"
-      />
-    ))
-
-    await settleWorkerReplies()
-
-    // The colored token span carries the marker.
-    const tokenSpan = [
-      ...container.querySelectorAll('span'),
-    ].find(span => span.textContent === 'const')
-    expect(tokenSpan?.className).toMatch(/^sk-/)
-    expect(tokenSpan!.hasAttribute('data-shiki-token')).toBe(true)
-
-    // The line-number span (inline width style, but NOT a syntax token) must not, or the
-    // color rule would strip its faint styling.
-    const lineNumberSpan = [
-      ...container.querySelectorAll('span'),
-    ].find(
-      s => s.textContent === '1' && (s.getAttribute('style') ?? '').includes('width'),
-    )
-    expect(lineNumberSpan).toBeDefined()
-    expect(lineNumberSpan!.hasAttribute('data-shiki-token')).toBe(false)
-  })
-
-  it('tokenizes a .log (ANSI) file synchronously on the main thread, never via the worker', async () => {
-    // ANSI is a Shiki built-in the worker's Oniguruma core has no grammar for, so the
-    // hook's syncTokenize path must handle it on the main thread (guessLanguage maps
-    // `.log` -> `ansi`). The worker must NOT be dispatched, and the colored token spans
-    // render synchronously.
-    const tokenized = recordTokenizeRequests()
-
-    const { container } = render(() => (
-      <ReadResultView
-        lines={[
-          { num: 1, text: '[31mred[0m plain' },
-        ]}
-        filePath="server.log"
-      />
-    ))
-
-    // No worker round-trip: ANSI tokenized synchronously, terminal.
-    await settleWorkerReplies()
-    expect(tokenized()).toEqual([])
-    // The visible payload is the ANSI-stripped text, split into themed token spans
-    // whose shared style classes define the dual-theme CSS variables (proving
-    // tokenization ran, not plain fallback — see shikiStyleClass).
-    expect(container.textContent).toContain('red')
-    const tokenSpan = container.querySelector('[data-shiki-token][class^="sk-"]')
-    expect(tokenSpan).not.toBeNull()
-    const rules = readInjectedShikiRules()
-    expect(rules).toContain(`.${tokenSpan!.className}{`)
-    expect(rules).toContain('--shiki-light')
+    await waitFor(() => {
+      expect(queryAllComposed(container, '[data-line-num]')).toHaveLength(lines.length)
+    })
+    expect(composedTextContent(container)).toContain('z')
   })
 })

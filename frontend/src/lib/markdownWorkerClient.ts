@@ -1,6 +1,6 @@
 import type { MarkdownRenderRequest, MarkdownRenderResponse } from './markdownWorker'
 import type { SyntaxThemePair } from './syntaxThemes'
-import { themeStillCurrent } from './shikiThemes'
+import { themeStillCurrent } from './syntaxThemeState'
 import { createWorkerClient } from './workerClient'
 import { createWorkerPriorityGate } from './workerPriorityGate'
 
@@ -10,7 +10,7 @@ import { createWorkerPriorityGate } from './workerPriorityGate'
 // Promise-based bridge to markdownWorker. The lazy worker lifecycle (spawn,
 // dispatch-by-id, crash recovery: the render in progress resolves to null, and the
 // others go to a fresh worker) lives in the shared createWorkerClient factory; this client maps the request/response shapes
-// and picks one of two lanes by body size. Unlike shikiWorkerClient it adds no
+// and picks one of two lanes by body size. Unlike highlightWorkerClient it adds no
 // cache/coalescing layer -- renderMarkdown owns that dedup (its module-level
 // `inFlight` map).
 // ---------------------------------------------------------------------------
@@ -20,9 +20,9 @@ import { createWorkerPriorityGate } from './workerPriorityGate'
  * may recover), and the className -> declaration dictionary of the token-style
  * classes that the worker minted for the first time in this render (see
  * MarkdownRenderResponse.styles). The HTML can also use classes that an earlier
- * render minted. The caller must inject the rules via ensureShikiStyleRules
+ * render minted. The caller must inject the rules via ensureSyntaxStyleRules
  * before the HTML renders, and also when it discards the HTML, because the worker
- * never sends them again (see shikiStyleClass).
+ * never sends them again (see syntaxStyleClass).
  */
 export interface MarkdownRenderResult {
   html: string
@@ -120,7 +120,7 @@ function laneFor(text: string): RenderLane {
  * job -- not the one the caller answered for. That sent the NEW theme's pair to
  * the worker while the reply was filed under the OLD theme's namespace, where a
  * later session read it back as valid and painted the abandoned theme's colours.
- * `tokenizeAsync` in `~/lib/shikiWorkerClient` carries its pair the same way.
+ * `tokenizeAsync` in `~/lib/highlightWorkerClient` carries its pair the same way.
  *
  * `isLowPriority` (re-read at each dispatch opportunity) deprioritizes this
  * render behind currently-high ones in its lane — used for rows outside the

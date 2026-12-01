@@ -29,7 +29,7 @@ import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { testMessageContext, testTranscriptContext } from '~/test-support/messageContext'
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { flushAnimationFrame, installControllableResizeObserver, triggerResizeObserverFor } from '~/test-support/resizeObserverStub'
-import { installControlledSlices } from '~/test-support/sliceSchedulers'
+import { composedTextContent, queryAllComposed, queryComposed, queryRemovedDiffLines } from '~/test-support/shadowDomQueries'
 import { CHAT_FONT_LOAD_LIMIT_MS } from './chatFonts'
 import { ROW_ALIGN_OFFSET_PX } from './chatLayoutShift'
 import { pendingRowId } from './chatPendingRows'
@@ -2032,8 +2032,8 @@ describe('ChatView', () => {
 
     await waitFor(() => expect(fetchSpan).toHaveBeenCalledWith({ spanId, agentSessionId }, expect.any(AbortSignal)))
     await waitFor(() => expect(messageContext.request({ spanId, agentSessionId })?.message.id).toBe(request.id))
-    await waitFor(() => expect(view.container).toHaveTextContent('correctSessionBefore'))
-    expect(view.container).toHaveTextContent('correctSessionAfter')
+    await waitFor(() => expect(composedTextContent(view.container)).toContain('correctSessionBefore'))
+    expect(composedTextContent(view.container)).toContain('correctSessionAfter')
     expect(view.container).toHaveTextContent('No file changes occurred.')
   })
 
@@ -2434,12 +2434,11 @@ describe('ChatView', () => {
     expect(screen.getByTestId('chat-container')).toBeInTheDocument()
   })
 
-  // A switch between unified and split mounts the new layout behind the old one in
-  // idle slices (see DiffView). The switch changes the row's height key, but the
-  // row's visible copy keeps showing the old layout at the old height until the
-  // swap, so the row must stay visible, keep its slot, and commit its new height
-  // once, when its own resize at the swap reports it.
-  it('keeps a revealed diff row visible and its height in place while a switch to split mounts, and commits its height once, at the swap', async () => {
+  // A switch between unified and split updates the single Pierre FileDiff
+  // instance in place. The switch changes the row's height key, so the row
+  // stays visible without mounting a hidden premeasure copy and commits its
+  // updated height when resized.
+  it('keeps a revealed diff row visible during an in-place switch to split and commits its updated height', async () => {
     const changedLines = 30
     const diff = [
       `@@ -1,${changedLines} +1,${changedLines} @@`,
@@ -2480,33 +2479,17 @@ describe('ChatView', () => {
     expect(premeasureRoot?.childElementCount).toBe(0)
     const commitsBeforeSwitch = viewHeightCache().lastMeasurement()?.commitSeq
 
-    const slices = installControlledSlices(10)
     preferences!.dual.diffView.setBrowser('split')
     await settleWorkerReplies()
-    // The switch changes the key of the row. A hidden copy that the change mounted would
-    // measure here, and the loop below asserts that none exists.
     await measureHiddenCopies(view.container)
 
-    // The old layout stays while the new one mounts behind it, and the row keeps
-    // its slot and needs no hidden copy: its visible copy measures itself.
-    expect(row!.querySelectorAll('[data-file-diff]')).toHaveLength(2)
-    expect(slices.waiting()).toBeGreaterThan(0)
-    let slicesRun = 0
-    while (slices.waiting() > 0) {
-      expect(row!.style.visibility).toBe('')
-      expect(premeasureRoot?.childElementCount).toBe(0)
-      expect(virt.heightOfId('edit-row')).toBe(500)
-      expect(viewHeightCache().lastMeasurement()?.commitSeq).toBe(commitsBeforeSwitch)
-      slices.runSlice()
-      slicesRun += 1
-      await settleWorkerReplies()
-    }
-    expect(slicesRun).toBeGreaterThan(1)
-
-    // The swap shows only the new layout, and the row's resize commits its new height.
+    await waitFor(() => {
+      expect(queryComposed(row!, 'pre[data-diff]')?.getAttribute('data-diff-type')).toBe('split')
+    })
     expect(row!.querySelectorAll('[data-file-diff]')).toHaveLength(1)
+    expect(premeasureRoot?.childElementCount).toBe(0)
     expect(row!.style.visibility).toBe('')
-    expect(viewHeightCache().lastMeasurement()?.commitSeq).toBe(commitsBeforeSwitch)
+
     rowRect.mockReturnValue(new DOMRect(0, 0, 800, 300))
     await triggerResizeObserverFor(row!)
 
@@ -2522,9 +2505,8 @@ describe('ChatView', () => {
   })
 
   // A diff of added lines draws one line per row in both layouts, so its row keeps
-  // its height through a switch, and no resize reports anything. The row reads
-  // its height once the new layout shows, so the height that it kept holds under
-  // its new key: a snapshot saves it under that key, and the row keeps it when it unmounts.
+  // its height through a switch, and no resize reports anything. The virtualizer
+  // re-reads the mounted row so the height that it kept holds under its new key.
   it('confirms the height of a diff row whose new layout keeps its height, once the switch to split shows it', async () => {
     const addedLines = 30
     const diff = [
@@ -2565,22 +2547,14 @@ describe('ChatView', () => {
     const keyBeforeSwitch = saved()?.heightKey
     expect(keyBeforeSwitch).toBeDefined()
 
-    const slices = installControlledSlices(10)
     preferences!.dual.diffView.setBrowser('split')
     await settleWorkerReplies()
 
-    // The new layout mounts behind the old one, so the row reads nothing yet: the cache
-    // holds its height under the key of before the switch.
-    expect(row!.querySelectorAll('[data-file-diff]')).toHaveLength(2)
-    expect(saved()?.heightKey).toBe(keyBeforeSwitch)
-    while (slices.waiting() > 0) {
-      slices.runSlice()
-      await settleWorkerReplies()
-    }
-
+    await waitFor(() => {
+      expect(saved()?.heightKey).toBeDefined()
+      expect(saved()?.heightKey).not.toBe(keyBeforeSwitch)
+    })
     expect(row!.querySelectorAll('[data-file-diff]')).toHaveLength(1)
-    expect(saved()?.heightKey).toBeDefined()
-    expect(saved()?.heightKey).not.toBe(keyBeforeSwitch)
     expect(virt.heightOfId('edit-row')).toBe(500)
     expect(saved()?.height).toBe(500)
     expect(row!.style.visibility).toBe('')
@@ -3789,14 +3763,14 @@ describe('ChatView', () => {
       }),
     ]
 
-    await renderChatWithRows(messages)
+    const view = await renderChatWithRows(messages)
 
     expect(screen.getAllByTestId('message-bubble')).toHaveLength(2)
     // The running row states the KIND, not a count. Codex sends the item before its
     // `changes` list, and "0 files" read as an edit that touched nothing.
     expect(screen.queryByText('0 files')).not.toBeInTheDocument()
     expect(screen.getAllByLabelText('File Change').length).toBeGreaterThan(0)
-    expect(screen.getByText('old')).toBeInTheDocument()
+    expect(composedTextContent(view.container)).toContain('old')
   })
 
   it('draws a paired codex fileChange diff only on the result row', async () => {
@@ -3835,8 +3809,8 @@ describe('ChatView', () => {
     await reportChatViewportSize(view)
 
     expect(view.container).not.toHaveTextContent('Requested changes')
-    expect(screen.getAllByText('codexPairedOld')).toHaveLength(1)
-    expect(screen.getAllByText('codexPairedNew')).toHaveLength(1)
+    expect(queryAllComposed(view.container, '[data-line]').filter(el => el.textContent === 'codexPairedOld')).toHaveLength(1)
+    expect(queryAllComposed(view.container, '[data-line]').filter(el => el.textContent === 'codexPairedNew')).toHaveLength(1)
   })
 
   it('renders a lone codex fileChange request as requested changes', async () => {
@@ -3858,7 +3832,7 @@ describe('ChatView', () => {
     // A change that has not landed states itself as a REQUEST, which is the shared
     // card every provider draws for a pending edit. It claims nothing about the file.
     expect(view.container).toHaveTextContent('Requested changes')
-    expect(view.container).toHaveTextContent('-old')
+    expect(queryRemovedDiffLines(view.container)[0]?.textContent).toContain('old')
   })
 
   it('renders a simple codex fileChange with Edit-style diff content', async () => {
@@ -3871,11 +3845,12 @@ describe('ChatView', () => {
       }),
     ]
 
-    await renderChatWithRows(messages)
+    const view = await renderChatWithRows(messages)
 
     expect(screen.queryByText('completed')).not.toBeInTheDocument()
-    expect(screen.getByText('old')).toBeInTheDocument()
-    expect(screen.getByText('new')).toBeInTheDocument()
+    const composed = composedTextContent(view.container)
+    expect(composed).toContain('old')
+    expect(composed).toContain('new')
     // The shared row states the file it changed in its header, as every other
     // provider's edit row does. The old Codex renderer left a one-file diff unnamed.
     expect(screen.getByText(A_TXT_RE)).toBeInTheDocument()
@@ -3905,7 +3880,7 @@ describe('ChatView', () => {
     // changes" heading every provider uses -- which claims nothing about the file
     // having been written.
     expect(view.container).toHaveTextContent('Requested changes')
-    expect(view.container).toHaveTextContent('export const hello = "world"')
+    expect(composedTextContent(view.container)).toContain('export const hello = "world"')
   })
 
   it('renders a simple codex add fileChange completion like Write tool_use_result', async () => {
@@ -3927,7 +3902,7 @@ describe('ChatView', () => {
 
     const view = await renderChatWithRows(messages)
 
-    expect(view.container).toHaveTextContent('export const hello = "world"')
+    expect(composedTextContent(view.container)).toContain('export const hello = "world"')
     expect(screen.getByTestId('message-toolbar')).toBeInTheDocument()
   })
 
@@ -4005,9 +3980,10 @@ describe('ChatView', () => {
     expect(view.container).toHaveTextContent('/repo/src/a.ts+1 -1')
     expect(view.container).toHaveTextContent('/repo/src/new-file.tsx+1')
     expect(view.container).toHaveTextContent('+1')
-    expect(view.container).toHaveTextContent('oldValue')
-    expect(view.container).toHaveTextContent('newValue')
-    expect(view.container).toHaveTextContent('export const hello = "world"')
+    const composed = composedTextContent(view.container)
+    expect(composed).toContain('oldValue')
+    expect(composed).toContain('newValue')
+    expect(composed).toContain('export const hello = "world"')
   })
 
   it('shows shared toolbar actions for completed codex fileChange messages', async () => {

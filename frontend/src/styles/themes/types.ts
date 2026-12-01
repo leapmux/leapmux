@@ -150,7 +150,7 @@ export interface ThemeVariant {
    * therefore `rose-pine-main`, not `rose-pine-rose-pine`.
    *
    * `data-ui-light` / `data-ui-dark` carry this and the stored preference names
-   * it. It is NOT the Shiki theme name; see `syntax` below.
+   * it. It is NOT the syntax theme name; see `syntax` below.
    */
   id: string
   /** The name shown in the variant picker: `Macchiato`, `Soft`. */
@@ -160,7 +160,7 @@ export interface ThemeVariant {
    *
    * Taken from the upstream project's own declaration -- Catppuccin's
    * `palette.json` states `dark: boolean` per flavour, and every theme
-   * `@shikijs/themes` bundles states `type`. Never inferred from the
+   * `@pierre/highlights` bundles states `appearance`. Never inferred from the
    * background's luminance, which would guess where upstream is explicit.
    */
   polarity: ResolvedThemeMode
@@ -169,11 +169,11 @@ export interface ThemeVariant {
   /** This variant's sixteen ANSI colours. */
   terminal: AnsiPalette
   /**
-   * The TextMate theme name this variant highlights with.
+   * The Zed-format syntax theme name this variant highlights with.
    *
    * Decoupled from `id` on purpose: `rose-pine-main` highlights with the theme
-   * Shiki calls `rose-pine`, and `nord-light` highlights with a document this
-   * repo vendors. A plain string, so these modules stay import-free.
+   * `@pierre/highlights` calls `rose-pine`, and `nord-light` highlights with a
+   * document this repo vendors. A plain string, so these modules stay import-free.
    */
   syntax: string
 }

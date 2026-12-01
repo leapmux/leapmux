@@ -3,6 +3,7 @@ import { render } from '@solidjs/testing-library'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { checkKindModule } from '~/test-support/kindTestHarness'
+import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
 import { ToolMessage } from '../ToolMessage'
 
@@ -70,8 +71,9 @@ describe('writeRenderer', () => {
     expect(view.queryByTestId('git-diff-stats')).toBeNull()
     // The diff body still draws the lines that the write added.
     const diff = view.container.querySelector('[data-file-diff][data-file-path="/p/new.ts"]')
-    expect(diff?.textContent).toContain('one')
-    expect(diff?.textContent).toContain('two')
+    expect(diff).not.toBeNull()
+    expect(composedTextContent(diff!)).toContain('one')
+    expect(composedTextContent(diff!)).toContain('two')
   })
 
   it('states no line count for a write that creates an empty file', () => {

@@ -19,11 +19,9 @@ const require = createRequire(import.meta.url)
 const decodeNamedCharacterReferenceNodeBuild = require.resolve('decode-named-character-reference')
 
 export default defineConfig({
-  // 4096 kB: the (app) chunk (the whole one-route SPA) and the two largest
-  // Shiki grammar chunks (cpp, emacs-lisp) legitimately exceed the 500 kB
-  // default. The grammars are single lazy-loaded files that cannot be split
-  // further, and the one-route SPA has no route boundaries to split along,
-  // so the default limit only reports noise.
+  // 4096 kB: the (app) chunk (the whole one-route SPA) and lazy syntax/diff
+  // chunks legitimately exceed the 500 kB default. The one-route SPA has no
+  // route boundaries to split along, so the default limit only reports noise.
   build: { sourcemap: true, chunkSizeWarningLimit: 4096 },
   plugins: [
     vanillaExtractPlugin({ identifiers: 'debug' }),
@@ -66,20 +64,14 @@ export default defineConfig({
   },
   optimizeDeps: {
     include: [
-      // Shiki syntax highlighting — many deep sub-path imports that the
-      // initial dep scan misses because they live behind lazy-loaded routes.
-      'shiki/core',
-      'shiki/engine/javascript',
-      // Oniguruma WASM engine (the workers) + inlined WASM + the lazily
-      // loaded bundled-languages map. The ~332 per-language grammar chunks are
-      // intentionally NOT listed: they must stay dynamic so Vite code-splits
-      // each into an on-demand chunk (lazy loading is the whole point).
-      'shiki/engine/oniguruma',
-      'shiki/wasm',
-      'shiki/langs',
-      '@shikijs/rehype/core',
-      '@shikijs/themes/github-dark',
-      '@shikijs/themes/github-light',
+      // Pierre syntax highlighting and diff rendering — deep sub-path imports
+      // that the initial dep scan can miss because they live behind lazy routes.
+      '@pierre/diffs',
+      '@pierre/diffs/worker',
+      '@pierre/highlights',
+      '@pierre/highlights/core',
+      '@pierre/highlights/themes/github-dark',
+      '@pierre/highlights/themes/github-light',
       // Milkdown markdown editor
       '@milkdown/core',
       '@milkdown/ctx',

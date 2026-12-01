@@ -1,11 +1,10 @@
 /**
- * Map file extensions to Shiki language identifiers.
+ * Map file extensions to `@pierre/highlights` language identifiers.
  *
- * Values are Shiki bundled-language ids (Shiki ships ~332). They are NOT required
- * to be loaded up front: the token worker (shikiWorker) lazily loads a grammar on
- * first use via `ensureLanguage`, so `guessLanguage` may return an id whose
- * grammar isn't compiled yet. An unrecognized extension returns undefined; an id
- * Shiki doesn't bundle is rejected at load time (the view falls back to plain).
+ * Values are bundled language IDs supported by `@pierre/highlights` (plus
+ * `'ansi'` for `.log` files). The highlight worker (`highlightWorker.ts`)
+ * tokenizes languages on demand. An unrecognized extension returns undefined,
+ * and an unsupported language ID falls back to plain text.
  */
 
 import { extname } from './paths'
@@ -227,7 +226,7 @@ export const EXT_TO_LANG: Record<string, string> = {
 }
 
 /**
- * Guess the Shiki language identifier from a file path's extension.
+ * Guess the syntax highlighter language identifier from a file path's extension.
  * Returns undefined when the extension is not recognized.
  */
 export function guessLanguage(filePath: string): string | undefined {

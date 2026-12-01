@@ -10,16 +10,16 @@ const pausedContext: MarkdownRenderContext = {
   syntaxHighlightingPaused: () => true,
 }
 
-/** The language and the code of each tokenize request that reaches the Shiki worker from now on. */
+/** The language and the code of each tokenize request that reaches the highlight worker from now on. */
 function recordTokenizeRequests(): () => Array<[string, string]> {
-  const requests = recordWorkerRequests('lib/shikiWorker.ts')
+  const requests = recordWorkerRequests('lib/highlightWorker.ts')
   return () => requests.map(({ lang, code }) => [lang, code])
 }
 
 /** The text of each token span, in document order. */
 function tokenTexts(container: HTMLElement): string[] {
   return [
-    ...container.querySelectorAll('[data-shiki-token]'),
+    ...container.querySelectorAll('[data-syntax-token]'),
   ].map(token => token.textContent ?? '')
 }
 
@@ -40,10 +40,11 @@ describe('json/bash async token highlighting', () => {
       ['json', '{"a":1}'],
     ])
     expect(tokenTexts(container).join('')).toBe('{"a":1}')
-    expect(tokenTexts(container)).toContain('"a"')
-    // Each token span carries its shared style class (see shikiStyleClass).
-    for (const token of container.querySelectorAll('[data-shiki-token]'))
-      expect(token.className).toMatch(/^sk-/)
+    expect(tokenTexts(container).length).toBeGreaterThan(1)
+    expect(tokenTexts(container).some(t => t.includes('"a"'))).toBe(true)
+    // Each token span carries its shared style class (see syntaxStyleClass).
+    for (const token of container.querySelectorAll('[data-syntax-token]'))
+      expect(token.className).toMatch(/^hl-/)
   })
 
   it('dispatches eligible Bash with the bash language', async () => {
@@ -55,7 +56,8 @@ describe('json/bash async token highlighting', () => {
     expect(tokenized()).toEqual([
       ['bash', 'echo hi'],
     ])
-    expect(tokenTexts(container)).toContain('echo')
+    expect(tokenTexts(container).join('')).toBe('echo hi')
+    expect(tokenTexts(container).map(t => t.trim())).toContain('echo')
   })
 
   it('serves cached tokens synchronously without dispatching to the worker', () => {
@@ -87,7 +89,7 @@ describe('json/bash async token highlighting', () => {
     await settleWorkerReplies()
 
     expect(tokenized()).toEqual([])
-    expect(container.querySelector('[data-shiki-token]')).toBeNull()
+    expect(container.querySelector('[data-syntax-token]')).toBeNull()
     expect(container.textContent).toContain('xxxxx') // raw JSON text still rendered
   })
 
@@ -100,7 +102,7 @@ describe('json/bash async token highlighting', () => {
     await settleWorkerReplies()
 
     expect(tokenized()).toEqual([])
-    expect(container.querySelector('[data-shiki-token]')).toBeNull()
+    expect(container.querySelector('[data-syntax-token]')).toBeNull()
   })
 
   it('does not dispatch while syntax highlighting is paused', async () => {
@@ -110,7 +112,7 @@ describe('json/bash async token highlighting', () => {
     await settleWorkerReplies()
 
     expect(tokenized()).toEqual([])
-    expect(container.querySelector('[data-shiki-token]')).toBeNull()
+    expect(container.querySelector('[data-syntax-token]')).toBeNull()
   })
 
   it('holds the tokens while a text selection is active', async () => {
@@ -124,7 +126,7 @@ describe('json/bash async token highlighting', () => {
     await settleWorkerReplies()
 
     expect(tokenized()).toEqual([])
-    expect(container.querySelector('[data-shiki-token]')).toBeNull()
+    expect(container.querySelector('[data-syntax-token]')).toBeNull()
 
     // The selection ends, and the held work runs.
     setSelecting(false)
@@ -147,9 +149,9 @@ describe('JsonHighlightHtml output ownership', () => {
   it('keeps ownership on the same host when tokenized JSON arrives', async () => {
     const { container } = render(() => <JsonHighlightHtml dataToolOutputPreview code={'{"count":0}'} />)
     const host = container.firstElementChild
-    expect(container.querySelector('[data-shiki-token]')).toBeNull()
+    expect(container.querySelector('[data-syntax-token]')).toBeNull()
     await settleWorkerReplies()
-    expect(container.querySelector('[data-shiki-token]')).not.toBeNull()
+    expect(container.querySelector('[data-syntax-token]')).not.toBeNull()
     expect(container.firstElementChild).toBe(host)
     expect(host?.getAttribute('data-tool-output-preview')).toBe('')
     expect(host?.textContent).toBe('{"count":0}')

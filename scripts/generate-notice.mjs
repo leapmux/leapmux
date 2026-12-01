@@ -104,6 +104,19 @@ function findLicenseFile(dir, stopAt) {
   return findLicenseFiles(dir, stopAt)[0] ?? null
 }
 
+/**
+ * Read and combine every license or notice file in `dir` (walking up until
+ * `stopAt`) joined with `'\n\n-----\n\n'`, or return null when none exist.
+ */
+export function readCombinedLicenseFiles(dir, stopAt = dir) {
+  const files = findLicenseFiles(dir, stopAt)
+  if (files.length === 0)
+    return null
+  return files
+    .map(path => normalizeLicenseText(readFileSync(path, 'utf-8')))
+    .join('\n\n-----\n\n')
+}
+
 /** Normalize license text: strip \r, trim blank lines, remove triple+ backticks. */
 export function normalizeLicenseText(text) {
   const lines = text.replace(/\r/g, '').split('\n')
@@ -861,14 +874,14 @@ function collectJsDeps() {
     }
 
     const version = meta.version ?? 'unknown'
-    const packageLicenseFile = findLicenseFile(pkgDir, nodeModules)
+    const packageLicenseText = readCombinedLicenseFiles(pkgDir, nodeModules)
     const overrideDir = join(LICENSE_OVERRIDES_JS, pkgName)
     const expectedPath = join(overrideDir, 'expected.json')
     const source = resolveJsLicenseSource({
       name: pkgName,
       version,
       declared: meta.license,
-      hasLicenseFile: packageLicenseFile !== null,
+      hasLicenseFile: packageLicenseText !== null,
       override: existsSync(expectedPath)
         ? JSON.parse(readFileSync(expectedPath, 'utf-8'))
         : undefined,
@@ -883,10 +896,10 @@ function collectJsDeps() {
       continue
     }
 
-    const licFile = source.text === 'override'
-      ? findLicenseFile(overrideDir, overrideDir)
-      : packageLicenseFile
-    if (!licFile) {
+    const licenseText = source.text === 'override'
+      ? readCombinedLicenseFiles(overrideDir, overrideDir)
+      : packageLicenseText
+    if (licenseText === null) {
       errors.push(`JS: ${pkgName}@${version} — the override in scripts/license-overrides/js/${pkgName}/ holds no license file`)
       continue
     }
@@ -895,7 +908,7 @@ function collectJsDeps() {
       name: pkgName,
       version,
       license: source.license,
-      licenseText: normalizeLicenseText(readFileSync(licFile, 'utf-8')),
+      licenseText,
     })
   }
 

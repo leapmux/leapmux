@@ -21,6 +21,7 @@ import {
   listOverrideNames,
   normalizeLicenseText,
   noticeThemeCss,
+  readCombinedLicenseFiles,
   resolveJsLicenseSource,
   RUST_SPDX_LICENSE_SOURCES,
   staleSpdxTextErrors,
@@ -613,5 +614,44 @@ describe('noticeThemeCss', () => {
       variants: fixtureTheme.variants,
     }
     expect(() => noticeThemeCss(broken, designTokens)).toThrow('missing-light')
+  })
+})
+
+describe('readCombinedLicenseFiles', () => {
+  let root
+
+  beforeAll(() => {
+    root = mkdtempSync(join(tmpdir(), 'generate-notice-js-files-'))
+    const pkgDir = join(root, 'node_modules', '@pierre', 'highlights')
+    const overrideDir = join(root, 'overrides', '@scope', 'pkg')
+    const emptyDir = join(root, 'empty')
+    mkdirSync(pkgDir, { recursive: true })
+    mkdirSync(overrideDir, { recursive: true })
+    mkdirSync(emptyDir, { recursive: true })
+
+    writeFileSync(join(pkgDir, 'LICENSE.md'), '\nApache License 2.0\n')
+    writeFileSync(join(pkgDir, 'NOTICE.md'), 'Third-party theme notices\r\n')
+    writeFileSync(join(pkgDir, 'README.md'), 'ignored readme')
+
+    writeFileSync(join(overrideDir, 'LICENSE.md'), 'MIT License text\n')
+    writeFileSync(join(overrideDir, 'NOTICE.md'), 'Additional attribution\n')
+  })
+
+  afterAll(() => {
+    rmSync(root, { recursive: true, force: true })
+  })
+
+  it('joins LICENSE.md and NOTICE.md in both package and override directories', () => {
+    const nodeModules = join(root, 'node_modules')
+    const pkgDir = join(nodeModules, '@pierre', 'highlights')
+    const overrideDir = join(root, 'overrides', '@scope', 'pkg')
+
+    expect(readCombinedLicenseFiles(pkgDir, nodeModules)).toBe(
+      'Apache License 2.0\n\n-----\n\nThird-party theme notices',
+    )
+    expect(readCombinedLicenseFiles(overrideDir, overrideDir)).toBe(
+      'MIT License text\n\n-----\n\nAdditional attribution',
+    )
+    expect(readCombinedLicenseFiles(join(root, 'empty'), join(root, 'empty'))).toBeNull()
   })
 })

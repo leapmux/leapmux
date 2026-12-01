@@ -453,4 +453,99 @@ describe('selection quote popover', () => {
     // Right edge 320 + 140 = 460 > 390 -> clamps left to 250.
     expect(popover.style.left).toBe('250px')
   })
+
+  it('positions, copies, and quotes WebKit Shadow DOM selections when isCollapsed is true', async () => {
+    const writeText = vi.fn()
+    const clipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { writeText },
+    })
+    const requestFrame = vi.spyOn(window, 'requestAnimationFrame').mockImplementation((cb) => {
+      cb(0)
+      return 1
+    })
+    const cancelFrame = vi.spyOn(window, 'cancelAnimationFrame').mockImplementation(() => {})
+    Object.defineProperty(Range.prototype, 'getClientRects', {
+      configurable: true,
+      value: () => [
+        {
+          left: 20,
+          right: 140,
+          top: 80,
+          bottom: 100,
+        },
+      ],
+    })
+    const onQuote = vi.fn()
+    const removeAllRanges = vi.fn()
+
+    try {
+      const { container } = render(() => (
+        <SelectionQuotePopover onQuote={onQuote}>
+          <div data-testid="pierre-slot" />
+        </SelectionQuotePopover>
+      ))
+      const slot = container.querySelector('[data-testid="pierre-slot"]')!
+      const host = document.createElement('diffs-container')
+      const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
+      shadow.innerHTML = '<pre data-file><code data-code>'
+        + '<div data-gutter><div>10</div><div>11</div><div>12</div></div>'
+        + '<div data-content>'
+        + '<div data-line data-line-num="10">const first = 1</div>'
+        + '<div data-line data-line-num="11">\n</div>'
+        + '<div data-line data-line-num="12">const third = 3</div>'
+        + '</div></code></pre>'
+      slot.append(host)
+
+      const content = shadow.querySelector('[data-content]')!
+      const stubWebKitSelection = () => {
+        vi.spyOn(window, 'getSelection').mockReturnValue({
+          isCollapsed: true,
+          rangeCount: 0,
+          anchorNode: host,
+          focusNode: host,
+          toString: () => '',
+          removeAllRanges,
+          getComposedRanges: (opts?: { shadowRoots?: ShadowRoot[] }) => {
+            expect(opts?.shadowRoots).toContain(shadow)
+            return [
+              {
+                startContainer: content,
+                startOffset: 0,
+                endContainer: content,
+                endOffset: 3,
+                collapsed: false,
+              } as StaticRange,
+            ]
+          },
+        } as unknown as Selection)
+      }
+
+      // 1. Copy writes newline-preserved text without doubling empty lines or leaking gutter.
+      stubWebKitSelection()
+      fireEvent.mouseUp(slot)
+      expect(screen.getByTestId('quote-selection-popover')).toBeInTheDocument()
+      fireEvent.click(screen.getByTestId('copy-selection-button'))
+      await flush()
+      expect(writeText).toHaveBeenCalledWith('const first = 1\n\nconst third = 3')
+      expect(removeAllRanges).toHaveBeenCalledTimes(1)
+
+      // 2. Quote calls onQuote with (text, 10, 12).
+      stubWebKitSelection()
+      fireEvent.mouseUp(slot)
+      fireEvent.click(screen.getByTestId('quote-selection-button'))
+      expect(onQuote).toHaveBeenCalledWith('const first = 1\n\nconst third = 3', 10, 12)
+      expect(removeAllRanges).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      if (clipboardDescriptor)
+        Object.defineProperty(navigator, 'clipboard', clipboardDescriptor)
+      else
+        Reflect.deleteProperty(navigator, 'clipboard')
+      Reflect.deleteProperty(Range.prototype, 'getClientRects')
+      requestFrame.mockRestore()
+      cancelFrame.mockRestore()
+    }
+  })
 })

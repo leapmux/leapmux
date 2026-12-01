@@ -17,12 +17,10 @@ import { equalVersionsNotice, versionDiffMounting } from './VersionDiffView.css'
  * under it says so. A diff that finds no change states that in place of an empty
  * pane.
  *
- * The lines mount in slices (see DiffView). The diff reports pending to
- * `readiness` until its last line mounts, and it stays invisible and takes no
- * height until then, so that the viewer shows it once, at its full height. A
- * switch between unified and split keeps the old layout in view while the new
- * one mounts, and reports to `readiness` that it replaces its content until
- * the new one shows.
+ * The diff reports pending to `readiness` until `DiffView`'s first paint
+ * completes, staying invisible until ready so the viewer shows it once at full
+ * height. Switching between unified and split updates the `FileDiff` instance
+ * in place.
  */
 export function VersionDiffView(props: {
   shown: ShownVersionDiff
@@ -30,7 +28,7 @@ export function VersionDiffView(props: {
   filePath: string
   /** The most bytes that the viewer reads of each version. */
   readLimit: number
-  /** Where the diff reports that it has not mounted every line yet, and that it replaces the layout that it shows. */
+  /** Where the diff reports that its initial paint is pending. */
   readiness: RenderReadinessScope
 }): JSX.Element {
   const readLimitNote = () => `It reads only the first ${formatBytes(props.readLimit)} of each version.`

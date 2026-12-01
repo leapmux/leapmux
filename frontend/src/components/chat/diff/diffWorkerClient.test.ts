@@ -373,7 +373,7 @@ describe('requestComputedDiff', () => {
     expect(worker.messages).toHaveLength(1)
   })
 
-  it('keeps the hunks of a patch that it sent, rather than the copy that the worker posts back', async () => {
+  it('answers a pre-parsed patch synchronously without posting to the worker', async () => {
     const spawned = installHeldDiffWorker()
     const { requestComputedDiff } = await loadClient()
     const hunks: StructuredPatchHunk[] = [
@@ -387,17 +387,15 @@ describe('requestComputedDiff', () => {
     ]
     const input: DiffInput = { kind: 'hunks', hunks }
 
-    requestComputedDiff(input)
-    await settleDiffReplies()
-    answerHeldDiffRequest(onlyHeldDiffWorker(spawned), input)
+    const diff = requestComputedDiff(input)
     await settleDiffReplies()
 
-    const diff = requestComputedDiff(input)
     expect(diff?.hunks).toBe(hunks)
     expect(diff).toEqual(computeDiff(input))
+    expect(spawned.flatMap(worker => worker.messages)).toEqual([])
   })
 
-  it('serves the cached diff of a patch to an equal patch in other objects, and asks the worker once', async () => {
+  it('answers equal patches in distinct objects synchronously without spawning a worker', async () => {
     const spawned = installHeldDiffWorker()
     const { requestComputedDiff } = await loadClient()
     const patchOf = (): DiffInput => ({
@@ -421,14 +419,10 @@ describe('requestComputedDiff', () => {
     })
     const input = patchOf()
 
-    requestComputedDiff(input)
-    await settleDiffReplies()
-    const worker = onlyHeldDiffWorker(spawned)
-    answerHeldDiffRequest(worker, input)
-    await settleDiffReplies()
-
+    expect(requestComputedDiff(input)).toEqual(computeDiff(input))
     expect(requestComputedDiff(patchOf())).toEqual(computeDiff(input))
-    expect(worker.messages).toHaveLength(1)
+    await settleDiffReplies()
+    expect(spawned).toHaveLength(0)
   })
 
   it('posts an urgent diff ahead of the low-priority diffs that wait at the gate', async () => {

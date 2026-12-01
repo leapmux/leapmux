@@ -1,6 +1,7 @@
 import type { JSX } from 'solid-js'
 import type { MarkdownRenderContext } from '../renderContext'
-import { createMemo, Match, Show, Switch } from 'solid-js'
+import { createEffect, createMemo, Match, on, Show, Switch, untrack } from 'solid-js'
+import { ensureHighlightsWasm, highlightsStatus } from '~/lib/highlightsEngine'
 import { cachedInnerHtml } from '~/lib/htmlFragmentCache'
 import { containsAnsi, renderAnsi, stripAnsi } from '~/lib/renderAnsi'
 import { syntaxThemeGeneration } from '~/lib/syntaxThemeStore'
@@ -46,7 +47,7 @@ export interface CollapsibleContentProps {
   kind: CollapsibleContentKind
   /**
    * The Markdown and ANSI render context. In premeasure mode, the ANSI and JSON
-   * kinds skip Shiki work and keep the block layout. The Markdown kind renders in
+   * kinds skip syntax highlighting work and keep the block layout. The Markdown kind renders in
    * the worker in every mode; see markdownHtmlForContext.
    */
   context?: MarkdownRenderContext
@@ -103,12 +104,31 @@ function LimitedTextBody(props: Omit<CollapsibleContentProps, 'kind'> & { kind: 
     ? stripAnsi(safeText())
     : safeText())
   const pauseSyntax = () => shouldPauseSyntaxHighlighting(props.context)
+  // Trigger async WASM load when ANSI rendering is needed outside premeasure
+  // mode, keeping `highlightsStatus` untracked so a transient `'loading' ->
+  // 'failed'` transition never triggers a reactive retry loop.
+  createEffect(on(
+    () => !props.context?.premeasureMode && isAnsi(),
+    (needed) => {
+      if (!needed)
+        return
+      const status = untrack(highlightsStatus)
+      if (status === 'loading' || status === 'failed')
+        void ensureHighlightsWasm({ respectCooldown: true })
+    },
+  ))
   // Include the theme generation in the highlight cache key.
   // ANSI rendering stores theme colors in its token classes.
   // Reading the generation also updates each mounted row when the theme changes.
   const ansiHighlightNs = () => `ansi-highlight:collapsibleContent:${syntaxThemeGeneration()}`
   const ansiHtml = (text: string) => {
     if (props.context?.premeasureMode)
+      return undefined
+    const status = highlightsStatus()
+    // Do not cache plain fallback HTML while WASM is still loading or after a
+    // transient fetch error; once WASM settles to `'ready'` or permanently
+    // `'unavailable'`, compute and cache the final HTML.
+    if (status === 'loading' || status === 'failed')
       return undefined
     const displayed = getCachedRenderValueForString<string>(props.context, 'ansi-displayed:collapsibleContent', text)
     // Keep the current text while scrolling or text selection pauses syntax updates.

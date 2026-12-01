@@ -1,28 +1,26 @@
 import { sweepArtifacts } from './renderArtifactStore'
-import { syntaxThemePair } from './shikiThemes'
+import { syntaxThemePair } from './syntaxThemeState'
 
 // ---------------------------------------------------------------------------
 // Idle warm-start for the render pipeline
 //
-// The render workers initialize lazily, so the FIRST visible code block used
-// to pay the whole cold-start bill on the UI's critical path: spawning the
-// worker (module fetch + eval), compiling the Oniguruma WASM engine, loading a
-// grammar, and (for markdown) building the remark processor. Kicking one
-// trivial job at idle through the two workers that nearly every session uses --
-// the Markdown worker of the standard lane and the Shiki token worker -- moves
-// all of that to a moment nobody is waiting on. The same idle slot runs the
-// persisted-artifact sweep (TTL + entry cap), which wants exactly one execution
-// per session.
+// The render workers and WASM engine initialize lazily, so the FIRST visible
+// code block used to pay the whole cold-start bill on the UI's critical path:
+// spawning workers, compiling `@pierre/highlights` WASM, and building the
+// remark processor. Kicking one trivial job at idle through the Markdown
+// worker, highlight worker, main-thread `@pierre/highlights` WASM loader, and
+// `@pierre/diffs` worker pool moves that work to a moment nobody waits on. The
+// same idle slot runs the persisted-artifact sweep (TTL + entry cap), which
+// needs one execution per session.
 //
 // The other workers stay cold until their first job, which pays their cold
 // start: the Markdown worker of the large lane until a body over
 // LARGE_MARKDOWN_BODY_CHARS arrives (see markdownWorkerClient), and the diff
-// worker until a diff needs it. A warm-up would spawn each of them in every
-// session, also in the sessions that never use it.
+// worker until a diff needs it.
 //
-// The worker CLIENTS are imported dynamically inside warmUpNow — a static
-// import here would pull shikiWorkerClient onto entry-client's modulepreload
-// graph and undo the critical-path cut.
+// Every worker client and highlighter module is imported dynamically inside
+// `warmUpNow` — a static import here would pull them onto `entry-client`'s
+// eager modulepreload graph and undo the critical-path cut.
 // ---------------------------------------------------------------------------
 
 /** Fallback delay when requestIdleCallback is unavailable (Safari). */
@@ -30,20 +28,16 @@ export const WARMUP_FALLBACK_DELAY_MS = 1500
 
 /**
  * Delay on a constrained link (Save-Data, 2g/3g, or a phone-width viewport).
- * The warm-up pulls multi-megabyte worker chunks; starting it 1.5–5s after
- * mount on mobile LTE competed with the shell's remaining work. Twenty
- * seconds leaves first paint alone; the first code block still cold-starts
- * if the user reaches one sooner.
+ * The warm-up pulls worker chunks and WASM; starting it 1.5-5s after mount on
+ * mobile LTE competes with the shell's remaining work. Twenty seconds leaves
+ * first paint alone; the first code block still cold-starts if the user
+ * reaches one sooner.
  */
 export const WARMUP_CONSTRAINED_DELAY_MS = 20_000
 
 /** Upper bound before a pending idle callback is forced to run anyway. */
 export const WARMUP_IDLE_TIMEOUT_MS = 5000
 
-// A fenced block forces the full init chain in the markdown worker (engine +
-// grammar load + processor); the bare snippet does the same for the token
-// worker. TypeScript: a real, commonly-hit grammar — warming it doubles as
-// pre-loading the likeliest first language.
 const WARMUP_MARKDOWN = '```ts\nconst warm = 1\n```\n'
 const WARMUP_CODE_LANG = 'typescript'
 const WARMUP_CODE = 'const warm = 1'
@@ -53,6 +47,13 @@ let scheduled = false
 /** Visible for testing. */
 export function _resetWarmupForTest(): void {
   scheduled = false
+}
+
+function isLoginPath(): boolean {
+  if (typeof window === 'undefined')
+    return false
+  const path = window.location?.pathname ?? ''
+  return path === '/login' || path.startsWith('/login/')
 }
 
 /**
@@ -77,28 +78,35 @@ export function isConstrainedStartupNetwork(): boolean {
 }
 
 function warmUpNow(): void {
-  // Dynamic imports keep the worker bridges off the entry-client graph.
-  // Results are discarded (markdown) or cached harmlessly (tokens); both calls
-  // resolve null gracefully if a worker can't spawn.
+  // Dynamic imports keep the worker bridges and WASM engine off the
+  // entry-client modulepreload graph. Results are discarded (markdown) or
+  // cached harmlessly (tokens / pool); calls degrade gracefully where Worker
+  // or WASM is unavailable.
   void import('./markdownWorkerClient').then(({ renderMarkdownInWorker }) => {
     void renderMarkdownInWorker(WARMUP_MARKDOWN, syntaxThemePair())
   })
-  void import('./shikiWorkerClient').then(({ tokenizeAsync }) => {
+  void import('./highlightWorkerClient').then(({ tokenizeAsync }) => {
     void tokenizeAsync(WARMUP_CODE_LANG, WARMUP_CODE)
+  })
+  void import('./highlightsEngine').then(async ({ ensureHighlightsWasm }) => {
+    if (await ensureHighlightsWasm()) {
+      const { getPierreWorkerPool } = await import('./pierreWorkerPool')
+      void getPierreWorkerPool()?.initialize()
+    }
   })
   void sweepArtifacts()
 }
 
 /**
  * Schedule the one-shot warm-up at browser idle. Safe to call from any client
- * entry point; repeat calls and an environment without a window are no-ops.
- * Where no worker can start, each warm-up job resolves null (see warmUpNow).
+ * entry point; repeat calls, `/login`, and environments without a window are
+ * no-ops. Where no worker can start, each warm-up job resolves cleanly.
  *
  * On a constrained network the warm-up is delayed rather than idle-forced, so
- * multi-megabyte worker fetches do not compete with shell hydration on LTE.
+ * worker and WASM fetches do not compete with shell hydration on LTE.
  */
 export function scheduleRenderPipelineWarmup(): void {
-  if (scheduled || typeof window === 'undefined')
+  if (scheduled || typeof window === 'undefined' || isLoginPath())
     return
   scheduled = true
   if (isConstrainedStartupNetwork()) {

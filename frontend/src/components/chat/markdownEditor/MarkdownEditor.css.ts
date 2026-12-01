@@ -3,7 +3,7 @@ import { compactControlHeight } from '~/components/common/CompactControl.css'
 import { codeBlockCode, codeBlockPre } from '~/styles/codeBlock'
 import { popoverBase } from '~/styles/popover.css'
 import { paginationContainer } from '../ControlRequestBanner.css'
-import { codeSurface } from '../shikiTokenColors.css'
+import { codeSurface } from '../syntaxTokenColors.css'
 
 export const container = style({
   position: 'relative',
@@ -400,11 +400,11 @@ globalStyle(`${editorWrapper} .ProseMirror pre .code-lang-label:hover`, {
   color: 'var(--muted-foreground)',
 })
 
-// Shiki syntax highlighting in editor code blocks (see createCodeHighlightPlugin):
+// Syntax highlighting in editor code blocks (see createCodeHighlightPlugin):
 // each token decoration carries a shared style class whose rule sets the
-// --shiki-light / --shiki-dark CSS variables (color only -- the wrapper owns the bg).
+// --hls-light / --hls-dark CSS variables (color only -- the wrapper owns the bg).
 codeSurface(`${editorWrapper} .ProseMirror pre`, 'block', [
-  { suffix: ' .shiki' },
+  { suffix: ' .syntax-token' },
 ])
 
 // Task list checkboxes (ProseMirror-specific)

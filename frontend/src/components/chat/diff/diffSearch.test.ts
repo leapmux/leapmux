@@ -1,22 +1,8 @@
 import type { DiffInput, StructuredPatchHunk } from './diffTypes'
-import { diffWordsWithSpace } from 'diff'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { describe, expect, it } from 'vitest'
 import { DIFF_CONTEXT_LINES, DIFF_DRAWN_LINE_LIMIT } from './diffBuilder'
-import { LINE_DIFF_MAX_EDITS, pairKey, replacedWholeHunks } from './diffCompute'
-import { computeDiff, WORD_DIFF_MAX_EDITS } from './diffSearch'
-
-// The real word diff, counted, so a test can state how many searches ran.
-vi.mock('diff', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('diff')>()
-  return {
-    ...actual,
-    diffWordsWithSpace: vi.fn(actual.diffWordsWithSpace),
-  }
-})
-
-beforeEach(() => {
-  vi.mocked(diffWordsWithSpace).mockClear()
-})
+import { LINE_DIFF_MAX_EDITS, replacedWholeHunks } from './diffCompute'
+import { computeDiff } from './diffSearch'
 
 /** `count` lines `l1` to `l<count>`, each ending in a newline. */
 function numberedLines(count: number): string {
@@ -26,11 +12,6 @@ function numberedLines(count: number): string {
 /** `text` with line `n` (1-based) of numberedLines replaced by `L<n>`. */
 function withLineChanged(text: string, n: number): string {
   return text.replace(`l${n}\n`, `L${n}\n`)
-}
-
-/** `count` words that share nothing with the words of another prefix. */
-function words(prefix: string, count: number): string {
-  return Array.from({ length: count }, (_, i) => `${prefix}${i}`).join(' ')
 }
 
 describe('computeDiff', () => {
@@ -66,7 +47,6 @@ describe('computeDiff', () => {
 
   it('joins two changes whose contexts touch into one hunk', () => {
     const old = numberedLines(30)
-    // Six unchanged lines between them: three of context after the first, three before the second.
     const diff = computeDiff({
       kind: 'texts',
       oldText: old,
@@ -94,7 +74,6 @@ describe('computeDiff', () => {
   it('answers no hunks for equal texts', () => {
     expect(computeDiff({ kind: 'texts', oldText: 'a\nb\n', newText: 'a\nb\n' })).toEqual({
       hunks: [],
-      wordDiffs: new Map(),
       wholeReplacement: null,
       drawnLineLimit: DIFF_DRAWN_LINE_LIMIT,
     })
@@ -140,7 +119,6 @@ describe('computeDiff', () => {
   })
 
   it('replaces the whole text when the texts need more than LINE_DIFF_MAX_EDITS line edits', () => {
-    // Every line differs, so the diff needs one removal and one addition per line.
     const lineCount = LINE_DIFF_MAX_EDITS / 2 + 1
     const old = Array.from({ length: lineCount }, (_, i) => `old${i}`).join('\n')
     const next = Array.from({ length: lineCount }, (_, i) => `new${i}`).join('\n')
@@ -149,8 +127,6 @@ describe('computeDiff', () => {
 
     expect(diff.wholeReplacement).toBe('too-many-edits')
     expect(diff.hunks).toEqual(replacedWholeHunks(old, next))
-    // The rewrite pairs unrelated lines, so it has no word diffs.
-    expect(diff.wordDiffs.size).toBe(0)
   })
 
   it('adds every line of a created file with more lines than LINE_DIFF_MAX_EDITS, as the minimal diff', () => {
@@ -194,7 +170,6 @@ describe('computeDiff', () => {
   })
 
   describe('with the line edit limit of the input', () => {
-    /** `count` lines indented by `indent`, between an unchanged first and last line. */
     function indentedLines(count: number, indent: string): string {
       return [
         'head',
@@ -204,7 +179,6 @@ describe('computeDiff', () => {
       ].join('\n')
     }
 
-    // Each of the 600 lines changes, so the diff needs 1,200 line edits.
     const reindent = {
       kind: 'texts',
       oldText: indentedLines(600, ''),
@@ -224,7 +198,6 @@ describe('computeDiff', () => {
       })
       expect(diff.hunks[0]?.lines[0]).toBe(' head')
       expect(diff.hunks[0]?.lines.at(-1)).toBe(' tail')
-      expect(diff.wordDiffs.get(pairKey('line 0', '  line 0'))?.filter(part => part.added).map(part => part.value)).toEqual(['  '])
     })
 
     it('replaces the whole text of a 600-line re-indent at LINE_DIFF_MAX_EDITS, and when the input states no limit', () => {
@@ -245,39 +218,7 @@ describe('computeDiff', () => {
     })
   })
 
-  it('computes the word diff of each paired line', () => {
-    const diff = computeDiff({ kind: 'texts', oldText: 'const a = 1\n', newText: 'const b = 1\n' })
-
-    expect(diff.wordDiffs.get(pairKey('const a = 1', 'const b = 1'))).toEqual([
-      expect.objectContaining({ value: 'const ', added: false, removed: false }),
-      expect.objectContaining({ value: 'a', removed: true }),
-      expect.objectContaining({ value: 'b', added: true }),
-      expect.objectContaining({ value: ' = 1', added: false, removed: false }),
-    ])
-  })
-
-  it('keeps whitespace runs as segments of their own in a word diff', () => {
-    const diff = computeDiff({ kind: 'texts', oldText: '  x\n', newText: '    x\n' })
-
-    const parts = diff.wordDiffs.get(pairKey('  x', '    x'))
-    expect(parts?.filter(part => part.removed).map(part => part.value)).toEqual(['  '])
-    expect(parts?.filter(part => part.added).map(part => part.value)).toEqual(['    '])
-  })
-
-  it('leaves a pair that needs more than WORD_DIFF_MAX_EDITS word edits without a word diff', () => {
-    // Each word and each space between them is a token, so the pair needs far more
-    // edits than the limit.
-    const removed = words('a', WORD_DIFF_MAX_EDITS)
-    const added = words('b', WORD_DIFF_MAX_EDITS)
-
-    const diff = computeDiff({ kind: 'texts', oldText: `${removed}\n`, newText: `${added}\n` })
-
-    expect(diff.wholeReplacement).toBeNull()
-    expect(diff.hunks[0]?.lines).toEqual([`-${removed}`, `+${added}`])
-    expect(diff.wordDiffs.has(pairKey(removed, added))).toBe(false)
-  })
-
-  it('keeps the hunks of a patch and computes their word diffs', () => {
+  it('keeps the hunks of a patch untouched', () => {
     const hunks: StructuredPatchHunk[] = [
       {
         oldStart: 4,
@@ -292,76 +233,9 @@ describe('computeDiff', () => {
 
     expect(diff.hunks).toBe(hunks)
     expect(diff.wholeReplacement).toBeNull()
-    expect([
-      ...diff.wordDiffs.keys(),
-    ]).toEqual([
-      pairKey('let a', 'let b'),
-    ])
   })
 
-  it('computes no word diff for the paired lines that a view does not draw', () => {
-    // One change block of DIFF_DRAWN_LINE_LIMIT pairs: the view draws the first half
-    // of its removals and the first half of its additions (see limitDiffLines).
-    const pairs = DIFF_DRAWN_LINE_LIMIT
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 1,
-        oldLines: pairs,
-        newStart: 1,
-        newLines: pairs,
-        lines: [
-          ...Array.from({ length: pairs }, (_, i) => `-let old${i} = ${i}`),
-          ...Array.from({ length: pairs }, (_, i) => `+let new${i} = ${i}`),
-        ],
-      },
-    ]
-
-    const diff = computeDiff({ kind: 'hunks', hunks })
-
-    expect(diff.wordDiffs.size).toBe(DIFF_DRAWN_LINE_LIMIT / 2)
-    expect(diff.wordDiffs.has(pairKey('let old0 = 0', 'let new0 = 0'))).toBe(true)
-    expect(diff.wordDiffs.has(pairKey(`let old${pairs - 1} = ${pairs - 1}`, `let new${pairs - 1} = ${pairs - 1}`))).toBe(false)
-  })
-
-  it('computes the word diff of every paired line when the input draws every line', () => {
-    const pairs = DIFF_DRAWN_LINE_LIMIT
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 1,
-        oldLines: pairs,
-        newStart: 1,
-        newLines: pairs,
-        lines: [
-          ...Array.from({ length: pairs }, (_, i) => `-let old${i} = ${i}`),
-          ...Array.from({ length: pairs }, (_, i) => `+let new${i} = ${i}`),
-        ],
-      },
-    ]
-
-    const diff = computeDiff({ kind: 'hunks', hunks, drawnLineLimit: Number.POSITIVE_INFINITY })
-
-    expect(diff.wordDiffs.size).toBe(pairs)
-    expect(diff.wordDiffs.has(pairKey(`let old${pairs - 1} = ${pairs - 1}`, `let new${pairs - 1} = ${pairs - 1}`))).toBe(true)
-  })
-
-  it('computes the word diffs of two texts within the line limit of the input', () => {
-    const input = { kind: 'texts', oldText: 'a 1\nb 1\n', newText: 'a 2\nb 2\n' } as const
-
-    // The limit keeps the first removal and the first addition (see limitDiffLines).
-    expect([
-      ...computeDiff({ ...input, drawnLineLimit: 2 }).wordDiffs.keys(),
-    ]).toEqual([
-      pairKey('a 1', 'a 2'),
-    ])
-    expect([
-      ...computeDiff({ ...input, drawnLineLimit: Number.POSITIVE_INFINITY }).wordDiffs.keys(),
-    ]).toEqual([
-      pairKey('a 1', 'a 2'),
-      pairKey('b 1', 'b 2'),
-    ])
-  })
-
-  it('computes no word diff at a line limit of zero, and keeps every hunk', () => {
+  it('keeps every hunk at a line limit of zero', () => {
     const input = {
       kind: 'texts',
       oldText: 'a 1\n',
@@ -371,49 +245,17 @@ describe('computeDiff', () => {
 
     const diff = computeDiff(input)
 
-    expect(diff.wordDiffs.size).toBe(0)
     expect(diff.hunks).toEqual(computeDiff({ ...input, drawnLineLimit: Number.POSITIVE_INFINITY }).hunks)
   })
 
-  it('searches the word diff of a repeated pair once, also when the search gives up', () => {
-    const removed = words('a', WORD_DIFF_MAX_EDITS)
-    const added = words('b', WORD_DIFF_MAX_EDITS)
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 1,
-        oldLines: 5,
-        newStart: 1,
-        newLines: 5,
-        lines: [
-          `-${removed}`,
-          `+${added}`,
-          ' keep',
-          `-${removed}`,
-          `+${added}`,
-          ' keep',
-          `-${removed}`,
-          `+${added}`,
-        ],
-      },
-    ]
-
-    const diff = computeDiff({ kind: 'hunks', hunks })
-
-    expect(diff.wordDiffs.size).toBe(0)
-    expect(vi.mocked(diffWordsWithSpace)).toHaveBeenCalledTimes(1)
-  })
-
-  it('answers an empty patch with no hunks and no word diffs', () => {
+  it('answers an empty patch with no hunks', () => {
     expect(computeDiff({ kind: 'hunks', hunks: [] })).toEqual({
       hunks: [],
-      wordDiffs: new Map(),
       wholeReplacement: null,
       drawnLineLimit: DIFF_DRAWN_LINE_LIMIT,
     })
   })
 
-  // DiffView draws the lines that the line limit of the diff keeps, which must be
-  // the lines whose word diffs the diff computed.
   it.each<[string, DiffInput]>([
     [
       'two texts',

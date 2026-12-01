@@ -1,140 +1,106 @@
-import type { ThemeRegistrationRaw } from 'shiki/core'
-import { DEFAULT_THEME_ID, resolveVariant, themeById } from '~/styles/themes'
+import type { Theme, ThemeStyle, ThemeSyntaxSettings } from '@pierre/highlights/core'
+import type { AnsiPalette } from '~/styles/themes'
+import githubDark from '@pierre/highlights/themes/github-dark'
+import githubLight from '@pierre/highlights/themes/github-light'
+import { ALL_VARIANTS, DEFAULT_THEME_ID, paletteColorToHex, resolveVariant, themeById } from '~/styles/themes'
 
 /**
- * Loading the TextMate themes the catalogue names.
+ * Loading and harmonizing the Zed themes the catalogue specifies.
  *
- * WHICH theme each look highlights with lives on the variant itself
- * (`ThemeVariant.syntax`), so the palette and the highlighting cannot drift --
- * a second table here is exactly what used to let them. This module only knows
- * how to fetch a theme document by name, because a TextMate theme is a lazily
- * imported JSON chunk and `~/styles/themes/` must stay plain data that
- * `scripts/generate-notice.mjs` can read under bun.
+ * Which theme each look highlights with lives on the variant itself
+ * (`ThemeVariant.syntax`), so the palette and the highlighting cannot drift.
+ * This module loads each Zed theme document by name on demand, because a
+ * theme is a lazily imported chunk and `~/styles/themes/` stays plain data
+ * that `scripts/generate-notice.mjs` reads under bun.
  *
- * WHERE THESE COME FROM. Nine of the eleven themes load both halves from
- * `@shikijs/themes` -- the upstream projects' own editor themes, from the same
- * projects already credited for the UI palettes. Nord and Tokyo Night take
- * their dark half from there and their light halves from this directory,
- * because Shiki bundles no light theme for either. All three local files are
- * COPIES of an upstream document, and each one states its own edits:
- *
- *   - `tokyo-night-day` is Tokyo Night's own
- *     `themes/tokyo-night-light-color-theme.json`. All 116 `tokenColors`
- *     entries are upstream's, unchanged. Three fields differ: the theme name,
- *     the `type` (corrected to `light` -- the upstream file says `dark`, and
- *     Shiki reads `type` to resolve the default colour of a dual-theme
- *     render), and the `colors` map, reduced to the two keys Shiki reads.
- *   - `nord-light` and `nord-light-brighter` are the two flavours that
- *     huytd/vscode-nord-light publishes, and they pair with the two Nord light
- *     variants. Their `tokenColors` are upstream's at 80 and 82 rules, with
- *     one correction, in `nord-light` alone: upstream writes `#3B42527` --
- *     seven hex digits, which no parser reads as a colour -- on
- *     `meta.separator` and on `punctuation.section.embedded`, where every
- *     other rule of that shade spells nord1 `#3B4252`. Shiki loads the
- *     malformed value without complaint and emits it into a `color:`
- *     declaration that the browser then drops, so those two scopes silently
- *     inherit their parent's colour. `nord-light-brighter` carries no such
- *     value and is copied unchanged.
- *   - Both Nord files also GAIN the sixteen `terminal.ansi*` colours, which
- *     upstream ships for neither. An `ansi` code fence is coloured from those,
- *     and they come from the same variant's own terminal set, so a fence in
- *     chat matches the terminal beside it. `syntaxThemes.test.ts` pins that
- *     agreement.
- *
- * NOTICE credits each of these under the project it came from, whose MIT terms
- * cover the copy.
- *
- * DEFAULT BORROWS GITHUB'S, and that is deliberate rather than a gap. Dimidium
- * is a terminal scheme and ships no editor theme, so the Default theme has no
- * syntax theme of its own -- and `github-light`/`github-dark` is the pair
- * LeapMux highlighted every line of code with before this catalogue existed.
- * Keeping it means the default install looks the way it always has. A generated
- * Default pair lived here briefly and was dropped: it changed the colours of
- * every code block for every user who never opened this setting, to buy an
- * agreement with the terminal that nothing had asked for.
+ * Nine of the eleven themes load both halves from `@pierre/highlights/themes/*`.
+ * Nord and Tokyo Night take their dark half from `@pierre/highlights/themes/*`
+ * and their light halves from `./syntaxThemes/*.json` (Zed-format conversions
+ * of the vendored Nord Light and Tokyo Night Day themes).
  */
 
 /**
- * A light/dark pair of TextMate theme names, built from the two variants a
- * preference resolves to.
+ * A light/dark pair of Zed theme IDs, built from the two variants a preference
+ * resolves to.
  *
- * Shiki's dual-theme output carries BOTH halves in every token, and CSS picks
- * between them by `data-theme` -- so this pair, not a single name, is what a
- * highlighter is pointed at. `~/lib/syntaxThemeStore` builds it.
+ * `@pierre/highlights` dual-theme output carries both halves in every token
+ * (`--hls-light` and `--hls-dark`), and CSS picks between them by `data-theme`.
+ * `~/lib/syntaxThemeStore` builds and applies this pair.
  */
 export interface SyntaxThemePair {
   light: string
   dark: string
 }
 
-/**
- * How to load each TextMate theme, as a dynamic import.
- *
- * Dynamic so a build ships one chunk per theme and a session downloads only the
- * pair it paints with. Registering all 28 up front would add roughly a
- * megabyte of JSON to the initial payload for colours all but two of which no
- * given user ever sees.
- */
-// The value type is deliberately loose. A vendored VS Code theme document states
-// `tokenColors`, while `ThemeRegistrationRaw` requires the `settings` spelling of
-// the same thing; Shiki normalizes between them at load, but the JSON modules do
-// not typecheck against the stricter shape.
-const LOADERS: Record<string, () => Promise<{ default: unknown }>> = {
-  // Vendored, in this repo.
-  'nord-light': () => import('./syntaxThemes/nord-light.json'),
-  'nord-light-brighter': () => import('./syntaxThemes/nord-light-brighter.json'),
-  'tokyo-night-day': () => import('./syntaxThemes/tokyo-night-day.json'),
-  // Upstream, via @shikijs/themes.
-  'ayu-light': () => import('@shikijs/themes/ayu-light'),
-  'ayu-dark': () => import('@shikijs/themes/ayu-dark'),
-  'ayu-mirage': () => import('@shikijs/themes/ayu-mirage'),
-  'catppuccin-latte': () => import('@shikijs/themes/catppuccin-latte'),
-  'catppuccin-frappe': () => import('@shikijs/themes/catppuccin-frappe'),
-  'catppuccin-macchiato': () => import('@shikijs/themes/catppuccin-macchiato'),
-  'catppuccin-mocha': () => import('@shikijs/themes/catppuccin-mocha'),
-  'everforest-light': () => import('@shikijs/themes/everforest-light'),
-  'everforest-dark': () => import('@shikijs/themes/everforest-dark'),
-  'github-light': () => import('@shikijs/themes/github-light'),
-  'github-dark': () => import('@shikijs/themes/github-dark'),
-  'gruvbox-light-hard': () => import('@shikijs/themes/gruvbox-light-hard'),
-  'gruvbox-light-medium': () => import('@shikijs/themes/gruvbox-light-medium'),
-  'gruvbox-light-soft': () => import('@shikijs/themes/gruvbox-light-soft'),
-  'gruvbox-dark-hard': () => import('@shikijs/themes/gruvbox-dark-hard'),
-  'gruvbox-dark-medium': () => import('@shikijs/themes/gruvbox-dark-medium'),
-  'gruvbox-dark-soft': () => import('@shikijs/themes/gruvbox-dark-soft'),
-  'nord': () => import('@shikijs/themes/nord'),
-  'one-light': () => import('@shikijs/themes/one-light'),
-  'one-dark-pro': () => import('@shikijs/themes/one-dark-pro'),
-  'rose-pine-dawn': () => import('@shikijs/themes/rose-pine-dawn'),
-  'rose-pine-moon': () => import('@shikijs/themes/rose-pine-moon'),
-  'rose-pine': () => import('@shikijs/themes/rose-pine'),
-  'solarized-light': () => import('@shikijs/themes/solarized-light'),
-  'solarized-dark': () => import('@shikijs/themes/solarized-dark'),
-  'tokyo-night': () => import('@shikijs/themes/tokyo-night'),
+const ANSI_SLOT_MAP: readonly [keyof AnsiPalette, string][] = [
+  ['black', 'terminal.ansi.black'],
+  ['red', 'terminal.ansi.red'],
+  ['green', 'terminal.ansi.green'],
+  ['yellow', 'terminal.ansi.yellow'],
+  ['blue', 'terminal.ansi.blue'],
+  ['magenta', 'terminal.ansi.magenta'],
+  ['cyan', 'terminal.ansi.cyan'],
+  ['white', 'terminal.ansi.white'],
+  ['brightBlack', 'terminal.ansi.bright_black'],
+  ['brightRed', 'terminal.ansi.bright_red'],
+  ['brightGreen', 'terminal.ansi.bright_green'],
+  ['brightYellow', 'terminal.ansi.bright_yellow'],
+  ['brightBlue', 'terminal.ansi.bright_blue'],
+  ['brightMagenta', 'terminal.ansi.bright_magenta'],
+  ['brightCyan', 'terminal.ansi.bright_cyan'],
+  ['brightWhite', 'terminal.ansi.bright_white'],
+]
+
+const LOADERS: Record<string, () => Promise<{ default: Theme }>> = {
+  // Vendored Zed JSONs in this repo.
+  'nord-light': () => import('./syntaxThemes/nord-light.json') as Promise<{ default: Theme }>,
+  'nord-light-brighter': () => import('./syntaxThemes/nord-light-brighter.json') as Promise<{ default: Theme }>,
+  'tokyo-night-day': () => import('./syntaxThemes/tokyo-night-day.json') as Promise<{ default: Theme }>,
+  // Upstream Zed themes via @pierre/highlights/themes/*.
+  'ayu-light': () => import('@pierre/highlights/themes/ayu-light'),
+  'ayu-dark': () => import('@pierre/highlights/themes/ayu-dark'),
+  'ayu-mirage': () => import('@pierre/highlights/themes/ayu-mirage'),
+  'catppuccin-latte': () => import('@pierre/highlights/themes/catppuccin-latte'),
+  'catppuccin-frappe': () => import('@pierre/highlights/themes/catppuccin-frappe'),
+  'catppuccin-macchiato': () => import('@pierre/highlights/themes/catppuccin-macchiato'),
+  'catppuccin-mocha': () => import('@pierre/highlights/themes/catppuccin-mocha'),
+  'everforest-light': () => import('@pierre/highlights/themes/everforest-light'),
+  'everforest-dark': () => import('@pierre/highlights/themes/everforest-dark'),
+  'github-light': () => import('@pierre/highlights/themes/github-light'),
+  'github-dark': () => import('@pierre/highlights/themes/github-dark'),
+  'gruvbox-light-hard': () => import('@pierre/highlights/themes/gruvbox-light-hard'),
+  'gruvbox-light-medium': () => import('@pierre/highlights/themes/gruvbox-light-medium'),
+  'gruvbox-light-soft': () => import('@pierre/highlights/themes/gruvbox-light-soft'),
+  'gruvbox-dark-hard': () => import('@pierre/highlights/themes/gruvbox-dark-hard'),
+  'gruvbox-dark-medium': () => import('@pierre/highlights/themes/gruvbox-dark-medium'),
+  'gruvbox-dark-soft': () => import('@pierre/highlights/themes/gruvbox-dark-soft'),
+  'nord': () => import('@pierre/highlights/themes/nord'),
+  'one-light': () => import('@pierre/highlights/themes/one-light'),
+  'one-dark-pro': () => import('@pierre/highlights/themes/one-dark-pro'),
+  'rose-pine-dawn': () => import('@pierre/highlights/themes/rose-pine-dawn'),
+  'rose-pine-moon': () => import('@pierre/highlights/themes/rose-pine-moon'),
+  'rose-pine': () => import('@pierre/highlights/themes/rose-pine'),
+  'solarized-light': () => import('@pierre/highlights/themes/solarized-light'),
+  'solarized-dark': () => import('@pierre/highlights/themes/solarized-dark'),
+  'tokyo-night': () => import('@pierre/highlights/themes/tokyo-night'),
 }
 
-/** Every TextMate theme name this build can load. */
+/** Every Zed syntax theme ID this build can load. */
 export function isSyntaxThemeName(name: string): boolean {
   return Object.hasOwn(LOADERS, name)
 }
 
 /**
- * The same set, as a list.
+ * All 29 loadable syntax theme IDs.
  *
- * Exported for `syntaxThemes.test.ts`, which pins it against the names
- * every catalogued VARIANT names, so neither list can hold an entry the other
- * lacks. A
- * name with no loader paints the fallback theme's colours under another
- * theme's name; a loader nothing names ships a theme document no user reaches.
+ * Exported for `syntaxThemes.test.ts`, which pins this list against the set of
+ * `ThemeVariant.syntax` values in `ALL_VARIANTS`.
  */
 export const LOADABLE_SYNTAX_THEMES: readonly string[] = Object.keys(LOADERS)
 
 /**
- * The pair a UI theme id highlights with, taking each half from that theme's
- * DEFAULT variant of the matching polarity.
- *
- * The catalogue is the single source: a variant states its own `syntax` name,
- * so this list cannot drift from the palettes the way a second table did.
+ * The syntax pair a UI theme ID highlights with, taking each half from that
+ * theme's default variant of the matching polarity.
  */
 export function syntaxPairFor(themeId: string): SyntaxThemePair {
   const theme = themeById(themeId)
@@ -144,110 +110,129 @@ export function syntaxPairFor(themeId: string): SyntaxThemePair {
   }
 }
 
-const loaded = new Map<string, Promise<ThemeRegistrationRaw>>()
-
-/**
- * Force a theme document's background transparent, and register it under `name`.
- *
- * EVERY theme this app registers goes through here -- the lazily imported ones
- * in LOADERS above, and the two the synchronous highlighter carries in the main
- * bundle (see `~/lib/shikiSyncHighlighter`) -- so the rule cannot hold on one path and
- * not the other. `main` had that single authority in `transparentBgThemes`; the
- * split into two hand-applied copies is what this restores.
- *
- * The app's own wrapper owns the block background, which is why the document's
- * must go: a baked-in background would sit under the surface the code palette
- * paints and win.
- */
-export function withTransparentBg(doc: unknown, name?: string): ThemeRegistrationRaw {
-  return {
-    ...(doc as object),
-    ...(name === undefined
-      ? {}
-      : { name }),
-    bg: 'transparent',
-  } as ThemeRegistrationRaw
+function liftCommentColor(
+  entry: string | ThemeSyntaxSettings | undefined,
+  color: string,
+): ThemeSyntaxSettings {
+  if (typeof entry === 'object' && entry !== null) {
+    return {
+      ...entry,
+      color,
+      font_style: entry.font_style ?? 'italic',
+    }
+  }
+  return { color, font_style: 'italic' }
 }
 
 /**
- * Load one TextMate theme, with its background forced transparent so the app's
- * own wrapper owns the block background.
- *
- * Memoized by name: the same theme is asked for by the two workers' highlighters
- * and the main thread's synchronous one, and a theme is immutable once loaded.
+ * Align a Zed `Theme` with LeapMux's owning `ThemeVariant`:
+ * - Stamps `id: name` so unknown fallbacks register under the requested ID.
+ * - Matches the owning variant via `v.id === name ?? v.syntax === name` so
+ *   `github-light` / `github-dark` harmonize from `github` rather than `default`.
+ * - Overlays background/foreground as `#rrggbb` hex colors via `paletteColorToHex`.
+ * - Overrides all 16 `terminal.ansi.*` slots from `variant.terminal` so ANSI
+ *   output matches xterm and fixes unreadable upstream slots (`everforest-light`,
+ *   `ayu-*`).
+ * - Lifts `nord` comments from `#4c566a` to `#616e88` for readable contrast.
  */
-export function loadSyntaxTheme(name: string): Promise<ThemeRegistrationRaw> {
+export function harmonizeZedTheme(raw: Theme, name: string): Theme {
+  const style: ThemeStyle = { ...raw.style }
+  const variant = ALL_VARIANTS.find(v => v.id === name)
+    ?? ALL_VARIANTS.find(v => v.syntax === name)
+
+  if (variant) {
+    const bgRaw = variant.palette['--background']
+    const fgRaw = variant.palette['--foreground']
+    if (bgRaw) {
+      const bg = paletteColorToHex(bgRaw)
+      style.background = bg
+      style['editor.background'] = bg
+    }
+    if (fgRaw) {
+      const fg = paletteColorToHex(fgRaw)
+      style.text = fg
+      style['editor.foreground'] = fg
+    }
+    for (const [ansiKey, zedKey] of ANSI_SLOT_MAP)
+      style[zedKey] = paletteColorToHex(variant.terminal[ansiKey])
+  }
+
+  if (name === 'nord' && style.syntax) {
+    style.syntax = {
+      ...style.syntax,
+      'comment': liftCommentColor(style.syntax.comment, '#616e88'),
+      'comment.doc': liftCommentColor(style.syntax['comment.doc'], '#616e88'),
+    }
+  }
+
+  return {
+    ...raw,
+    id: name,
+    style,
+  }
+}
+
+const loadedSync = new Map<string, Theme>()
+const loaded = new Map<string, Promise<Theme>>()
+
+function seedSyncTheme(name: string, raw: Theme): void {
+  const harmonized = harmonizeZedTheme(raw, name)
+  loadedSync.set(name, harmonized)
+  loaded.set(name, Promise.resolve(harmonized))
+}
+
+// Pre-populate the default GitHub pair synchronously so first-paint ANSI
+// rendering works before any lazy theme chunk resolves.
+seedSyncTheme('github-light', githubLight)
+seedSyncTheme('github-dark', githubDark)
+
+/** Return an already-loaded harmonized Zed `Theme` synchronously, if cached. */
+export function getLoadedSyntaxTheme(name: string): Theme | undefined {
+  return loadedSync.get(name)
+}
+
+/**
+ * Load and harmonize one Zed `Theme` by name.
+ *
+ * Memoized by name. Unknown or `Object.prototype` names fall back to the
+ * default theme's dark half. Rejected loads evict themselves so retries recover.
+ */
+export function loadSyntaxTheme(name: string): Promise<Theme> {
   const cached = loaded.get(name)
   if (cached)
     return cached
-  // An unknown name falls back to the DEFAULT theme's dark half, which is the
-  // same pair `syntaxPairFor` answers an unknown theme id with. Named directly
-  // rather than reached through an empty-string sentinel that only worked
-  // because `themeById` does not recognise it -- a reader had to follow two
-  // functions to learn which theme the fallback actually is.
-  // `Object.hasOwn`, not a bare bracket read: LOADERS is a plain object, so `[]`
-  // answers with an INHERITED member for `constructor`, `toString` or
-  // `__proto__` -- a truthy value that the `??` below would then keep, and
-  // calling it throws inside the load instead of taking the fallback. The
-  // sibling `isSyntaxThemeName` and `resolveBundledLang` ask the same way.
+
   const loader = Object.hasOwn(LOADERS, name)
     ? LOADERS[name]!
     : LOADERS[syntaxPairFor(DEFAULT_THEME_ID).dark]!
-  // `name` is stamped on unconditionally. Shiki registers a theme under the
-  // DOCUMENT's own name, so the fallback above registered itself as
-  // `github-dark` and the name that was asked for stayed permanently absent:
-  // `ensureThemesRegistered` re-loaded and re-registered on every call, and
-  // every `codeToTokens` that specified that half threw. Stamping it makes "the
-  // theme this call loads is registered under the name this call asked for" a
-  // property rather than a coincidence of the loader keys matching the upstream
-  // documents' names.
-  const promise = loader().then(m => withTransparentBg(m.default ?? m, name))
-  // Drop a REJECTED load so a later call retries. Caching the rejection would
-  // leave a transient chunk-import failure permanently unhighlighted.
-  void promise.catch(() => loaded.delete(name))
+
+  const promise: Promise<Theme> = loader()
+    .then((mod) => {
+      const raw = (mod as { default?: Theme }).default ?? (mod as unknown as Theme)
+      const theme = harmonizeZedTheme(raw, name)
+      loadedSync.set(name, theme)
+      return theme
+    })
+    .catch((err) => {
+      // Evict rejected loads before rethrowing so an immediate retry recovers.
+      if (loaded.get(name) === promise)
+        loaded.delete(name)
+      throw err
+    })
+
   loaded.set(name, promise)
   return promise
 }
 
-/** Load both halves of a pair. */
-export function loadSyntaxPair(pair: SyntaxThemePair): Promise<ThemeRegistrationRaw[]> {
-  return Promise.all([
+/** Load both halves of a syntax theme pair, deduplicating when pinned to one theme. */
+export async function loadSyntaxPair(pair: SyntaxThemePair): Promise<{ light: Theme, dark: Theme }> {
+  if (pair.light === pair.dark) {
+    const theme = await loadSyntaxTheme(pair.light)
+    return { light: theme, dark: theme }
+  }
+  const [light, dark] = await Promise.all([
     loadSyntaxTheme(pair.light),
     loadSyntaxTheme(pair.dark),
   ])
-}
-
-/**
- * The minimum of `HighlighterCore` this module drives. Declared structurally so
- * the sync and async highlighters, which differ in how they are built but not in
- * how a theme is registered, share one registrar.
- */
-export interface ThemeRegistrar {
-  getLoadedThemes: () => string[]
-  loadTheme: (theme: ThemeRegistrationRaw) => Promise<void>
-}
-
-/**
- * Register both halves of `pair` on `hl`, if they are not already.
- *
- * Registration is ADDITIVE and never unloads: Shiki keys a tokenized result by
- * theme name, so leaving an old pair registered costs a little memory and buys
- * an instant switch back. Unloading would also break any render still in flight
- * under the previous pair.
- */
-export async function ensureThemesRegistered(hl: ThemeRegistrar, pair: SyntaxThemePair): Promise<void> {
-  const have = new Set(hl.getLoadedThemes())
-  // Through a Set, because the two halves are the SAME name whenever the syntax
-  // mode is pinned -- `resolveSyntaxPair` collapses them on purpose, since Shiki
-  // carries both halves in every token and CSS picks between them. A plain
-  // filter loaded and re-registered one document twice, on every highlighter,
-  // on every switch, for exactly the configuration pinning exists to serve.
-  const missing = [
-    ...new Set([pair.light, pair.dark]),
-  ].filter(name => !have.has(name))
-  if (missing.length === 0)
-    return
-  const themes = await Promise.all(missing.map(loadSyntaxTheme))
-  for (const theme of themes)
-    await hl.loadTheme(theme)
+  return { light, dark }
 }

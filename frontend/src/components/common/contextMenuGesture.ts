@@ -141,8 +141,18 @@ export function holdIsOverMenu(): boolean {
 const EMBEDDED_UI_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover]`
 
 function pressBelongsToEmbeddedUi(e: PointerEvent | MouseEvent): boolean {
-  const target = e.target as Element | null
-  return Boolean(target?.closest?.(EMBEDDED_UI_SELECTOR))
+  const path = e.composedPath?.()
+  if (path && path.length > 0) {
+    for (const node of path) {
+      if (node instanceof Element && node.matches(EMBEDDED_UI_SELECTOR))
+        return true
+    }
+    return false
+  }
+  const target = e.target
+  return target instanceof Element
+    ? Boolean(target.closest(EMBEDDED_UI_SELECTOR))
+    : false
 }
 
 export interface ContextMenuGestureOptions {

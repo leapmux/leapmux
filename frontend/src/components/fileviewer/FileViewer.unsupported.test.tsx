@@ -3,15 +3,16 @@ import { createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DIFF_DRAWN_LINE_LIMIT } from '~/components/chat/diff/diffBuilder'
 import { LINE_DIFF_MAX_EDITS } from '~/components/chat/diff/diffCompute'
-import { diffAdded, diffAddedInline, diffContent, diffRemoved } from '~/components/chat/diff/diffStyles.css'
 import { VERSION_DIFF_MAX_EDITS } from '~/components/fileviewer/versionDiff'
 import { FILE_READ_LIMIT_BYTES } from '~/generated/contracts/file-read'
 import { GitFileStatusCode } from '~/generated/proto/leapmux/v1/common_pb'
 import { GitFileRef } from '~/generated/proto/leapmux/v1/git_pb'
 import { PREFIX_FILE_SCROLL, sessionStorageGet, sessionStorageSet } from '~/lib/browserStorage'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
+import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { holdComputedDiffs, requestedDiffInputs, resetHeldComputedDiffs } from '~/test-support/heldComputedDiffs'
 import { platformBridgeFileSaveStubs } from '~/test-support/saveActionsMocks'
+import { composedTextContent, queryAddedDiffLines, queryAllComposed, queryRemovedDiffLines } from '~/test-support/shadowDomQueries'
 import { readResp, statResp } from '~/test-support/workerRpcMocks'
 
 const statFileImpl = vi.fn()
@@ -102,6 +103,7 @@ const CUT_SIZE = '256.0 KB'
 // The log of diff requests belongs to the whole file: a test in any describe can
 // fill it, so each test starts with an empty one.
 beforeEach(() => {
+  resetPierreWorkerPoolForTests()
   resetHeldComputedDiffs()
 })
 
@@ -901,7 +903,7 @@ describe('FileViewer diff mode', () => {
         : gitRead('kept\nadded line\n')
     })
     holdComputedDiffs(true)
-    render(() => (
+    const { container } = render(() => (
       <FileViewer
         workerId="w1"
         filePath="/repo/notes.txt"
@@ -919,11 +921,11 @@ describe('FileViewer diff mode', () => {
     }))
 
     expect(screen.getByText('Loading...')).toBeInTheDocument()
-    expect(screen.queryByText('added line')).not.toBeInTheDocument()
+    expect(composedTextContent(container)).not.toContain('added line')
 
     holdComputedDiffs(false)
 
-    await waitFor(() => expect(screen.getByText('added line')).toBeInTheDocument())
+    await waitFor(() => expect(composedTextContent(container)).toContain('added line'))
     expect(screen.queryByText('Loading...')).not.toBeInTheDocument()
   })
 
@@ -999,14 +1001,10 @@ describe('FileViewer diff mode', () => {
         gitFileStatus={{ path: 'notes.txt', stagedStatus: GitFileStatusCode.DELETED } as never}
       />
     ))
-    await waitFor(() => expect(container.querySelector('[data-file-diff]')).toBeInTheDocument())
+    await waitFor(() => expect(queryRemovedDiffLines(container)).toHaveLength(2))
 
-    /** The text of each drawn line of the given kind. */
-    const drawnTexts = (kind: string): Array<string | null> => [
-      ...container.querySelectorAll(`.${kind} .${diffContent}`),
-    ].map(content => content.textContent)
-    expect(drawnTexts(diffRemoved)).toEqual(['first line', 'second line'])
-    expect(drawnTexts(diffAdded)).toEqual([])
+    expect(queryRemovedDiffLines(container).map(el => el.textContent)).toEqual(['first line', 'second line'])
+    expect(queryAddedDiffLines(container).map(el => el.textContent)).toEqual([])
     expect(screen.queryByTestId('diff-replacement-notice')).not.toBeInTheDocument()
     expect(requestedDiffInputs()).toContainEqual(expect.objectContaining({
       kind: 'texts',
@@ -1030,7 +1028,7 @@ describe('FileViewer diff mode', () => {
           }
         : gitRead(`${lines.join('\n')}\n`)
     })
-    render(() => (
+    const { container } = render(() => (
       <FileViewer
         workerId="w1"
         filePath="/repo/notes.txt"
@@ -1040,10 +1038,10 @@ describe('FileViewer diff mode', () => {
       />
     ))
 
-    await waitFor(() => expect(screen.getByText('added row 0')).toBeInTheDocument())
+    await waitFor(() => expect(composedTextContent(container)).toContain('added row 0'))
 
     expect(screen.queryByTestId('diff-truncation-notice')).not.toBeInTheDocument()
-    expect(screen.getByText(`added row ${DIFF_DRAWN_LINE_LIMIT + 499}`)).toBeInTheDocument()
+    expect(composedTextContent(container)).toContain(`added row ${DIFF_DRAWN_LINE_LIMIT + 499}`)
   })
 
   it('highlights the changed word of a line past the line limit of a chat row', async () => {
@@ -1071,18 +1069,14 @@ describe('FileViewer diff mode', () => {
         gitFileStatus={{ path: 'notes.txt' } as never}
       />
     ))
-    await waitFor(() => expect(container.querySelector('[data-file-diff]')?.textContent).toContain(`line ${lastChanged} says new`))
+    await waitFor(() => expect(composedTextContent(container)).toContain(`line ${lastChanged} says new`))
 
     expect(screen.queryByTestId('diff-replacement-notice')).not.toBeInTheDocument()
     /** The highlighted words of the drawn added line `text`. */
     const highlightedWords = (text: string): Array<string | null> => {
-      const added = [
-        ...container.querySelectorAll(`.${diffAdded} .${diffContent}`),
-      ].filter(content => content.textContent === text)
+      const added = queryAddedDiffLines(container).filter(line => line.textContent === text)
       expect(added, text).toHaveLength(1)
-      return [
-        ...added[0]!.querySelectorAll(`.${diffAddedInline}`),
-      ].map(span => span.textContent)
+      return queryAllComposed(added[0]!, '[data-diff-span]').map(span => span.textContent)
     }
     expect(highlightedWords('line 0 says new')).toEqual(['new'])
     expect(highlightedWords(`line ${lastChanged} says new`)).toEqual(['new'])
@@ -1115,24 +1109,19 @@ describe('FileViewer diff mode', () => {
         gitFileStatus={{ path: 'notes.txt' } as never}
       />
     ))
-    await waitFor(() => expect(container.querySelector('[data-file-diff]')?.textContent).toContain(`line ${lineCount - 1}`))
+    await waitFor(() => expect(composedTextContent(container)).toContain(`line ${lineCount - 1}`))
 
     expect(screen.queryByTestId('diff-replacement-notice')).not.toBeInTheDocument()
-    /** The text of each drawn line of the given kind. */
-    const drawnTexts = (kind: string): Array<string | null> => [
-      ...container.querySelectorAll(`.${kind} .${diffContent}`),
-    ].map(content => content.textContent)
+    const removedTexts = queryRemovedDiffLines(container).map(line => line.textContent)
+    const addedLines = queryAddedDiffLines(container)
+    const addedTexts = addedLines.map(line => line.textContent)
     // The unchanged first and last lines draw as context, not as changed lines.
-    expect(drawnTexts(diffRemoved)).not.toContain('head')
-    expect(drawnTexts(diffAdded)).not.toContain('tail')
-    expect(drawnTexts(diffAdded)).toContain(`  line ${lineCount - 1}`)
+    expect(removedTexts).not.toContain('head')
+    expect(addedTexts).not.toContain('tail')
+    expect(addedTexts).toContain(`  line ${lineCount - 1}`)
     // A paired line highlights its new indent.
-    const lastAdded = [
-      ...container.querySelectorAll(`.${diffAdded} .${diffContent}`),
-    ].find(content => content.textContent === `  line ${lineCount - 1}`)
-    expect([
-      ...lastAdded!.querySelectorAll(`.${diffAddedInline}`),
-    ].map(span => span.textContent)).toEqual(['  '])
+    const lastAdded = addedLines.find(line => line.textContent === `  line ${lineCount - 1}`)
+    expect(queryAllComposed(lastAdded!, '[data-diff-span]').map(span => span.textContent)).toEqual(['  '])
   })
 
   describe('a switch between git modes', () => {
@@ -1152,7 +1141,10 @@ describe('FileViewer diff mode', () => {
 
     /** The text of the diff that the viewer draws, or the empty string when it draws none. */
     function drawnDiffText(container: HTMLElement): string {
-      return container.querySelector('[data-file-diff]')?.textContent ?? ''
+      const diffEl = container.querySelector('[data-file-diff]')
+      return diffEl === null
+        ? ''
+        : composedTextContent(diffEl)
     }
 
     it('asks for no diff of the staged copy beside the working copy that an earlier diff read', async () => {
@@ -1296,15 +1288,13 @@ describe('FileViewer diff of versions past the read limit', () => {
         } as never}
       />
     ))
-    await waitFor(() => expect(container.querySelector('[data-file-diff]')).not.toBeNull())
-    const linesOf = (lineClass: string) => [
-      ...container.querySelectorAll(`.${lineClass}`),
-    ]
-      .map(line => line.querySelector(`.${diffContent}`)?.textContent ?? '')
+    await waitFor(() => {
+      expect(queryRemovedDiffLines(container).length + queryAddedDiffLines(container).length).toBeGreaterThan(0)
+    })
     return {
       container,
-      removed: linesOf(diffRemoved),
-      added: linesOf(diffAdded),
+      removed: queryRemovedDiffLines(container).map(line => line.textContent ?? ''),
+      added: queryAddedDiffLines(container).map(line => line.textContent ?? ''),
     }
   }
 
@@ -1342,7 +1332,7 @@ describe('FileViewer diff of versions past the read limit', () => {
 
     expect(removed).toEqual(['x'])
     expect(added).toEqual(['yy'])
-    expect(container.textContent).not.toContain('�')
+    expect(composedTextContent(container)).not.toContain('�')
   })
 
   it('keeps the removal of the lines that a shorter working copy lost', async () => {

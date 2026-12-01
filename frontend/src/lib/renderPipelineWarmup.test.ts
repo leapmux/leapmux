@@ -1,17 +1,28 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
+const mockPoolInitialize = vi.fn(() => Promise.resolve())
+
 vi.mock('./markdownWorkerClient', () => ({
   renderMarkdownInWorker: vi.fn(() => Promise.resolve(null)),
 }))
-vi.mock('./shikiWorkerClient', () => ({
+vi.mock('./highlightWorkerClient', () => ({
   tokenizeAsync: vi.fn(() => Promise.resolve(null)),
+}))
+vi.mock('./highlightsEngine', () => ({
+  ensureHighlightsWasm: vi.fn(() => Promise.resolve(true)),
+}))
+vi.mock('./pierreWorkerPool', () => ({
+  getPierreWorkerPool: vi.fn(() => ({ initialize: mockPoolInitialize })),
+  resetPierreWorkerPoolForTests: vi.fn(),
 }))
 vi.mock('./renderArtifactStore', () => ({
   sweepArtifacts: vi.fn(() => Promise.resolve(0)),
 }))
 
 const { renderMarkdownInWorker } = await import('./markdownWorkerClient')
-const { tokenizeAsync } = await import('./shikiWorkerClient')
+const { tokenizeAsync } = await import('./highlightWorkerClient')
+const { ensureHighlightsWasm } = await import('./highlightsEngine')
+const { getPierreWorkerPool } = await import('./pierreWorkerPool')
 const { sweepArtifacts } = await import('./renderArtifactStore')
 const {
   _resetWarmupForTest,
@@ -26,7 +37,11 @@ describe('renderPipelineWarmup', () => {
     _resetWarmupForTest()
     vi.mocked(renderMarkdownInWorker).mockClear()
     vi.mocked(tokenizeAsync).mockClear()
+    vi.mocked(ensureHighlightsWasm).mockReset().mockResolvedValue(true)
+    vi.mocked(getPierreWorkerPool).mockClear()
+    mockPoolInitialize.mockClear()
     vi.mocked(sweepArtifacts).mockClear()
+    window.history.replaceState({}, '', '/')
     // The desktop viewport keeps these cases on the unconstrained path.
     vi.stubGlobal('matchMedia', (query: string) => ({
       matches: false,
@@ -40,11 +55,12 @@ describe('renderPipelineWarmup', () => {
   })
 
   afterEach(() => {
+    window.history.replaceState({}, '', '/')
     vi.unstubAllGlobals()
     vi.useRealTimers()
   })
 
-  it('runs one worker warm-up per surface and sweeps the render cache at idle', async () => {
+  it('warms markdown worker, highlight worker, highlights WASM, Pierre pool, and artifact sweep at idle', async () => {
     const callbacks: Array<() => void> = []
     vi.stubGlobal('requestIdleCallback', (cb: () => void) => {
       callbacks.push(cb)
@@ -53,15 +69,48 @@ describe('renderPipelineWarmup', () => {
 
     scheduleRenderPipelineWarmup()
     expect(callbacks).toHaveLength(1)
-    expect(renderMarkdownInWorker).not.toHaveBeenCalled() // deferred to idle
+    expect(renderMarkdownInWorker).not.toHaveBeenCalled()
 
     callbacks[0]!()
     await vi.waitFor(() => {
-      expect(renderMarkdownInWorker).toHaveBeenCalledTimes(1)
+      expect(mockPoolInitialize).toHaveBeenCalledTimes(1)
     })
     expect(vi.mocked(renderMarkdownInWorker).mock.calls[0]![0]).toContain('```ts')
     expect(tokenizeAsync).toHaveBeenCalledWith('typescript', 'const warm = 1')
+    expect(ensureHighlightsWasm).toHaveBeenCalledTimes(1)
+    expect(getPierreWorkerPool).toHaveBeenCalledTimes(1)
     expect(sweepArtifacts).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not initialize the Pierre worker pool when highlights WASM is unavailable', async () => {
+    vi.mocked(ensureHighlightsWasm).mockResolvedValue(false)
+    const callbacks: Array<() => void> = []
+    vi.stubGlobal('requestIdleCallback', (cb: () => void) => {
+      callbacks.push(cb)
+      return 1
+    })
+
+    scheduleRenderPipelineWarmup()
+    callbacks[0]!()
+    await vi.waitFor(() => {
+      expect(ensureHighlightsWasm).toHaveBeenCalledTimes(1)
+    })
+    await Promise.resolve()
+    expect(getPierreWorkerPool).not.toHaveBeenCalled()
+    expect(mockPoolInitialize).not.toHaveBeenCalled()
+  })
+
+  it('skips scheduling warmup on /login', () => {
+    window.history.replaceState({}, '', '/login')
+    const ric = vi.fn()
+    vi.stubGlobal('requestIdleCallback', ric)
+
+    scheduleRenderPipelineWarmup()
+
+    expect(ric).not.toHaveBeenCalled()
+    expect(renderMarkdownInWorker).not.toHaveBeenCalled()
+    expect(ensureHighlightsWasm).not.toHaveBeenCalled()
+    expect(getPierreWorkerPool).not.toHaveBeenCalled()
   })
 
   it('schedules at most once per session', () => {
@@ -75,8 +124,6 @@ describe('renderPipelineWarmup', () => {
     expect(callbacks).toHaveLength(1)
   })
 
-  // Each warm-up job resolves null where no worker can start, as every worker
-  // client does, so the schedule needs no check of its own.
   it('schedules the warm-up where no Worker exists too', () => {
     vi.stubGlobal('Worker', undefined)
     const ric = vi.fn()
@@ -92,9 +139,11 @@ describe('renderPipelineWarmup', () => {
     expect(renderMarkdownInWorker).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(WARMUP_FALLBACK_DELAY_MS)
     await vi.waitFor(() => {
-      expect(renderMarkdownInWorker).toHaveBeenCalledTimes(1)
+      expect(mockPoolInitialize).toHaveBeenCalledTimes(1)
     })
+    expect(renderMarkdownInWorker).toHaveBeenCalledTimes(1)
     expect(tokenizeAsync).toHaveBeenCalledTimes(1)
+    expect(ensureHighlightsWasm).toHaveBeenCalledTimes(1)
     expect(sweepArtifacts).toHaveBeenCalledTimes(1)
   })
 
@@ -120,7 +169,7 @@ describe('renderPipelineWarmup', () => {
     expect(renderMarkdownInWorker).not.toHaveBeenCalled()
     await vi.advanceTimersByTimeAsync(1)
     await vi.waitFor(() => {
-      expect(renderMarkdownInWorker).toHaveBeenCalledTimes(1)
+      expect(mockPoolInitialize).toHaveBeenCalledTimes(1)
     })
   })
 })

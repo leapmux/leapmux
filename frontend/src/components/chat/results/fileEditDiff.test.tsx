@@ -1,15 +1,16 @@
 import type { StructuredPatchHunk } from '../diff'
 import type { FileEditBase, FileEditContent, FileEditDiff } from '../model/fileEditDiff'
 import type { RenderReadinessScope } from '../renderReadiness'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createMemo, createRoot } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { fileEditDrawnHunks } from '~/test-support/fileEditHunks'
 import { holdComputedDiffs, requestedDiffInputs, resetHeldComputedDiffs } from '~/test-support/heldComputedDiffs'
+import { composedTextContent, queryAllComposed } from '~/test-support/shadowDomQueries'
 import { LINE_DIFF_MAX_EDITS, replacedWholeHunks } from '../diff/diffCompute'
 import { computeDiff } from '../diff/diffSearch'
-import { diffAddedInline, diffRemovedInline } from '../diff/diffStyles.css'
 import { fileEditContent, fileEditDiffFromHunks, fileEditDiffFromWholeFile, fileEditDiffInput, fileEditHasDiff, normalizeStructuredPatchHunks, pickFileEditDiff } from '../model/fileEditDiff'
 import { createRenderReadinessScope } from '../renderReadiness'
 import { fileEditCopyFinal, fileEditCopyHunks, FileEditDiffBody, FileEditDiffTitle } from './fileEditDiff'
@@ -17,6 +18,7 @@ import { fileEditCopyFinal, fileEditCopyHunks, FileEditDiffBody, FileEditDiffTit
 vi.mock('~/components/chat/diff/diffWorkerClient', async () => (await import('~/test-support/heldComputedDiffs')).heldDiffWorkerClient())
 
 afterEach(() => {
+  resetPierreWorkerPoolForTests()
   resetHeldComputedDiffs()
 })
 
@@ -359,11 +361,11 @@ describe('pickFileEditDiff', () => {
 })
 
 describe('FileEditDiffBody', () => {
-  it('forwards premeasure context so diff tokenization is skipped', async () => {
-    const tokenizeRequests = recordWorkerRequests('lib/shikiWorker.ts')
+  it('forwards premeasure context so diff highlighting posts zero worker requests', async () => {
+    const pierreRequests = recordWorkerRequests('lib/pierreDiffsWorker.ts')
     const originalFile = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`).join('\n')
 
-    render(() => (
+    const { container } = render(() => (
       <FileEditDiffBody
         source={source({
           filePath: 'example.ts',
@@ -385,11 +387,11 @@ describe('FileEditDiffBody', () => {
       />
     ))
 
-    fireEvent.click(screen.getByText('9 lines hidden'))
     await settleWorkerReplies()
 
-    expect(screen.getByText('line 1')).toBeInTheDocument()
-    expect(tokenizeRequests).toEqual([])
+    expect(container.querySelector('diffs-container')).toBeNull()
+    expect(container.textContent).toContain('line 10')
+    expect(pierreRequests).toEqual([])
   })
 })
 
@@ -398,7 +400,7 @@ describe('FileEditDiffBody while the diff worker computes', () => {
 
   it('draws a skeleton of its own outside a chat row, then the diff', async () => {
     holdComputedDiffs(true)
-    render(() => (
+    const { container } = render(() => (
       <FileEditDiffBody
         source={sides()}
         diff={{
@@ -408,19 +410,21 @@ describe('FileEditDiffBody while the diff worker computes', () => {
     ))
 
     expect(screen.getByTestId('diff-pending')).toBeInTheDocument()
-    expect(screen.queryByText('B')).not.toBeInTheDocument()
+    expect(composedTextContent(container)).not.toContain('B')
 
     holdComputedDiffs(false)
     await settleWorkerReplies()
 
     expect(screen.queryByTestId('diff-pending')).not.toBeInTheDocument()
-    expect(screen.getByText('B')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(composedTextContent(container)).toContain('B')
+    })
   })
 
   it('holds its chat row through the readiness scope, and draws no skeleton of its own', async () => {
     holdComputedDiffs(true)
     let scope: RenderReadinessScope | undefined
-    render(() => {
+    const { container } = render(() => {
       scope = createRenderReadinessScope()
       return (
         <FileEditDiffBody
@@ -439,12 +443,12 @@ describe('FileEditDiffBody while the diff worker computes', () => {
     holdComputedDiffs(false)
     await settleWorkerReplies()
 
-    expect(scope?.pending()).toBe(false)
-    expect(screen.getByText('B')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(scope?.pending()).toBe(false)
+      expect(composedTextContent(container)).toContain('B')
+    })
   })
 
-  // The word highlights set only a background, so the row keeps its height when
-  // they land, and it need not wait for them.
   describe('of a patch', () => {
     const patch = () => source({
       structuredPatch: [
@@ -458,15 +462,9 @@ describe('FileEditDiffBody while the diff worker computes', () => {
       ],
     })
 
-    /** The highlighted words of each drawn line of the given kind. */
-    function highlightedWords(container: HTMLElement, inlineClass: string): Array<string | null> {
-      return [
-        ...container.querySelectorAll(`.${inlineClass}`),
-      ].map(span => span.textContent)
-    }
-
-    it('draws its lines at once, holds no chat row, and adds the word highlights when the diff lands', async () => {
+    it('renders a patch synchronously without diff-worker requests and highlights changed words', async () => {
       holdComputedDiffs(true)
+      const diffWorkerMessages = recordWorkerRequests('components/chat/diff/diffWorker.ts')
       const change = patch()
       let scope: RenderReadinessScope | undefined
       const { container } = render(() => {
@@ -482,21 +480,17 @@ describe('FileEditDiffBody while the diff worker computes', () => {
         )
       })
 
-      expect(scope?.pending()).toBe(false)
-      expect(container.querySelector('[data-file-diff]')?.textContent).toContain('let first = 1')
-      expect(container.querySelector('[data-file-diff]')?.textContent).toContain('let second = 1')
-      expect(highlightedWords(container, diffRemovedInline)).toEqual([])
-      expect(requestedDiffInputs()).toContain(fileEditDiffInput(change))
-
-      holdComputedDiffs(false)
-      await settleWorkerReplies()
-
-      expect(highlightedWords(container, diffRemovedInline)).toEqual(['first'])
-      expect(highlightedWords(container, diffAddedInline)).toEqual(['second'])
-      expect(scope?.pending()).toBe(false)
+      expect(diffWorkerMessages).toEqual([])
+      await waitFor(() => {
+        expect(scope?.pending()).toBe(false)
+        expect(composedTextContent(container)).toContain('let first = 1')
+        expect(composedTextContent(container)).toContain('let second = 1')
+      })
+      const diffSpans = queryAllComposed(container, '[data-diff-span]').map(span => span.textContent)
+      expect(diffSpans).toEqual(['first', 'second'])
     })
 
-    it('draws no skeleton of its own outside a chat row while the diff worker computes', () => {
+    it('draws no skeleton of its own outside a chat row for a patch', async () => {
       holdComputedDiffs(true)
       const { container } = render(() => (
         <FileEditDiffBody
@@ -508,13 +502,15 @@ describe('FileEditDiffBody while the diff worker computes', () => {
       ))
 
       expect(screen.queryByTestId('diff-pending')).not.toBeInTheDocument()
-      expect(container.querySelector('[data-file-diff]')?.textContent).toContain('let second = 1')
+      await waitFor(() => {
+        expect(composedTextContent(container)).toContain('let second = 1')
+      })
     })
   })
 
   it('reveals the unchanged lines of the old side through the gap separators', async () => {
     const oldStr = Array.from({ length: 12 }, (_, i) => `line ${i + 1}\n`).join('')
-    render(() => (
+    const { container } = render(() => (
       <FileEditDiffBody
         source={source({
           oldStr,
@@ -527,13 +523,16 @@ describe('FileEditDiffBody while the diff worker computes', () => {
     ))
     await settleWorkerReplies()
 
-    // Three lines of context keep lines 9 to 11, so the gap holds lines 1 to 8.
-    expect(screen.queryByText('line 1')).not.toBeInTheDocument()
-    fireEvent.click(screen.getByText('8 lines hidden'))
-    await Promise.resolve()
+    await waitFor(() => {
+      expect(queryAllComposed(container, '[data-expand-button]').length).toBeGreaterThan(0)
+    })
+    expect(composedTextContent(container)).not.toContain('line 1\n')
+    fireEvent.click(queryAllComposed(container, '[data-expand-button]')[0]!)
 
-    expect(screen.getByText('line 1')).toBeInTheDocument()
-    expect(screen.getByText('line 8')).toBeInTheDocument()
+    await waitFor(() => {
+      expect(composedTextContent(container)).toContain('line 1')
+      expect(composedTextContent(container)).toContain('line 8')
+    })
   })
 })
 

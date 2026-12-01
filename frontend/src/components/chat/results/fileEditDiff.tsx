@@ -8,7 +8,7 @@ import { DiffStatsBadge } from '~/components/tree/gitStatusUtils'
 import { memoizeByObject } from '~/lib/memoizeByObject'
 import { relativizePath } from '~/lib/paths'
 import { diffStatsFromHunks, DiffView } from '../diff'
-import { patchWithoutWordDiffs, replacedWholeHunks } from '../diff/diffCompute'
+import { computedPatchDiff, replacedWholeHunks } from '../diff/diffCompute'
 import { requestComputedDiff } from '../diff/diffWorkerClient'
 import { fileEditDiffInput, fileEditOldStr } from '../model/fileEditDiff'
 import { useRenderReadiness } from '../renderReadiness'
@@ -115,11 +115,10 @@ export function FileEditDiffTitle(props: { source: FileEditDiff, context?: ToolR
 const DIFF_PENDING_MAX_LINES = 6
 
 /**
- * The diff that a body draws for a patch until the diff worker computes its word
- * diffs: the patch's own hunks. One object per input, so that a body that reads
- * it again while the worker computes draws nothing new.
+ * Memoized `ComputedDiff` wrapper for a pre-parsed patch so repeated reads of
+ * the same `PatchDiffInput` object keep referential identity.
  */
-const patchBeforeWordDiffs = memoizeByObject(patchWithoutWordDiffs)
+const patchDiff = memoizeByObject(computedPatchDiff)
 
 export function FileEditDiffBody(props: {
   source: FileEditDiff
@@ -128,17 +127,14 @@ export function FileEditDiffBody(props: {
   showLineNumbers?: boolean
   context?: ToolResultRenderContext
 }): JSX.Element {
-  // A patch draws its own hunks without the diff worker, and its word highlights
-  // when the worker computes them. The highlights set only a background color and
-  // a corner radius (see diffAddedInline), so the row keeps its height when they
-  // land, and it does not wait for them. Two sides have no hunks until the worker
-  // computes them, so their row waits for the diff. Either way, DiffView holds
-  // the row until its last line mounts.
+  // A patch answers synchronously from its own hunks (`diffWithoutSearch`);
+  // two sides wait for the diff worker's line-level patch. Either way, DiffView
+  // holds the row until its first FileDiff paint finishes.
   const diff = createMemo((): ComputedDiff | undefined => {
     const input = fileEditDiffInput(props.source)
     return fileEditComputedDiff(props.source, props.context)
       ?? (input.kind === 'hunks'
-        ? patchBeforeWordDiffs(input)
+        ? patchDiff(input)
         : undefined)
   })
   const pending = () => diff() === undefined

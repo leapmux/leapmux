@@ -57,7 +57,7 @@ const WORKER_ONLY_GROUPS: readonly WorkerOnlyGroup[] = [
     // (markdownSourceFallback.ts) and parses nothing.
     name: 'the Markdown HTML pipeline',
     modules: ['src/lib/markdownProcessor.ts'],
-    packages: ['remark-rehype', '@shikijs/rehype'],
+    packages: ['remark-rehype'],
   },
 ]
 

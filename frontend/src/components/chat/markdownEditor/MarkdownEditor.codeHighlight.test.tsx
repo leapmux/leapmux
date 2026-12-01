@@ -1,7 +1,6 @@
 import { render, waitFor } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it } from 'vitest'
 import { PreferencesProvider } from '~/context/PreferencesContext'
-import { shikiHighlighter } from '~/lib/shikiSyncHighlighter'
 import { syntaxPairFor } from '~/lib/syntaxThemes'
 import { setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { DEFAULT_THEME_ID } from '~/styles/themes'
@@ -9,7 +8,7 @@ import { recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWo
 import { useTestStorage } from '~/test-support/persistentStorage'
 import { MarkdownEditor } from './MarkdownEditor'
 
-// The composer's code blocks, coloured by the real Shiki token worker that the
+// The composer's code blocks, coloured by the real highlight worker that the
 // stand-in Worker runs (see ~/test-support/fakeWorker).
 
 useTestStorage()
@@ -19,7 +18,7 @@ const SEED = `\`\`\`typescript\n${CODE}\n\`\`\``
 
 afterEach(async () => {
   // The theme is module state, so put the theme of the file back for the next test.
-  await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID), shikiHighlighter)
+  await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID))
 })
 
 /** Render an editor whose document holds one TypeScript code block, and wait until it is built. */
@@ -36,7 +35,7 @@ async function renderEditor() {
 /** The class list of each token span that the highlight plugin draws in the code block. */
 function tokenClasses(container: HTMLElement): string[] {
   return [
-    ...container.querySelectorAll('.ProseMirror pre .shiki'),
+    ...container.querySelectorAll('.ProseMirror pre .syntax-token'),
   ].map(span => span.className)
 }
 
@@ -49,7 +48,7 @@ describe('MarkdownEditor code highlighting', () => {
     first.unmount()
 
     // The composer mounts again, as after a switch to another tab and back.
-    const requests = recordWorkerRequests('lib/shikiWorker.ts')
+    const requests = recordWorkerRequests('lib/highlightWorker.ts')
     const second = await renderEditor()
 
     expect(tokenClasses(second.container)).toEqual(painted)
@@ -62,10 +61,10 @@ describe('MarkdownEditor code highlighting', () => {
     await settleWorkerReplies()
     const before = tokenClasses(container)
     expect(before.length).toBeGreaterThan(0)
-    const requests = recordWorkerRequests('lib/shikiWorker.ts')
+    const requests = recordWorkerRequests('lib/highlightWorker.ts')
     const nord = syntaxPairFor('nord')
 
-    await setSyntaxTheme(nord, shikiHighlighter)
+    await setSyntaxTheme(nord)
     // The block keeps the colours of the old theme while the worker tokenizes.
     expect(tokenClasses(container)).toEqual(before)
     await settleWorkerReplies()

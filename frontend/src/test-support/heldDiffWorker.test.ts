@@ -34,7 +34,7 @@ describe('answerHeldDiffRequest', () => {
     ])
   })
 
-  it('posts no hunks back for a patch, as the real worker does', () => {
+  it('answers a hunks request with its hunks intact, as the real worker does', () => {
     const { worker, replies } = heldWorker()
     const hunks: StructuredPatchHunk[] = [
       {
@@ -50,7 +50,7 @@ describe('answerHeldDiffRequest', () => {
 
     answerHeldDiffRequest(worker, input)
 
-    expect((replies[0] as ReturnType<typeof answerDiffRequest>).diff.hunks).toBeNull()
+    expect((replies[0] as ReturnType<typeof answerDiffRequest>).diff.hunks).toEqual(hunks)
   })
 
   it('finds the request by the identity of its input, and fails for an input that the worker holds no request for', () => {

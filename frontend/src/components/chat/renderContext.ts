@@ -57,7 +57,7 @@ export interface MarkdownRenderContext {
    */
   readiness?: RenderReadiness | undefined
   /**
-   * The visible pass is scroll-critical: defer Shiki/worker syntax jobs until it
+   * The visible pass is scroll-critical: defer worker syntax jobs until it
    * clears. A Markdown body that shows nothing yet still dispatches its render,
    * because its row stays hidden until the render lands.
    */

@@ -2,7 +2,14 @@ import type { TextCaret } from '~/lib/textSelection'
 import { PRESS_SLOP_PX } from '~/components/common/contextMenuGesture'
 import { monotonicNow } from '~/lib/monotonicNow'
 import { INPUT_OR_EDITABLE_SELECTOR } from '~/lib/textInputBehavior'
-import { paragraphRangeAt, pointIsInsideSelection, selectionInside, wordRangeAt } from '~/lib/textSelection'
+import {
+  collectShadowRoots,
+  composedContains,
+  paragraphRangeAt,
+  pointIsInsideSelection,
+  selectionInside,
+  wordRangeAt,
+} from '~/lib/textSelection'
 import { motion } from '~/styles/tokens'
 
 /**
@@ -156,15 +163,30 @@ const NO_TAP_SELECT_ATTR = 'data-no-tap-select'
  * region — the quote popover, which is a child of the element this gesture
  * attaches to.
  */
-const EMBEDDED_UI_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover], [${NO_TAP_SELECT_ATTR}], button, [role="button"], a[href], summary`
+const EMBEDDED_UI_SELECTOR = `${INPUT_OR_EDITABLE_SELECTOR}, [popover], [${NO_TAP_SELECT_ATTR}], button, [role="button"], a[href], summary, [data-expand-button], [data-separator-content]`
+
+function composedParentElement(el: Element): Element | null {
+  if (el.parentElement)
+    return el.parentElement
+  const parent = el.parentNode
+  if (typeof ShadowRoot !== 'undefined' && parent instanceof ShadowRoot)
+    return parent.host
+  return null
+}
 
 function pressBelongsToEmbeddedUi(target: Element, root: Element): boolean {
-  for (let el: Element | null = target; el && el !== root; el = el.parentElement) {
+  for (let el: Element | null = target; el && el !== root; el = composedParentElement(el)) {
     if (el.matches(EMBEDDED_UI_SELECTOR))
       return true
   }
   return false
 }
+
+type CaretPositionFromPointWithShadow = (
+  x: number,
+  y: number,
+  options?: { shadowRoots?: ShadowRoot[] },
+) => CaretPosition | null
 
 /**
  * The caret under a point.
@@ -174,9 +196,13 @@ function pressBelongsToEmbeddedUi(target: Element, root: Element): boolean {
  * runs on answers. Both are absent under jsdom, which has no layout to hit-test,
  * so the gesture finds no caret there unless a test supplies one.
  */
-function caretAt(clientX: number, clientY: number): TextCaret | null {
+function caretAt(clientX: number, clientY: number, root: Element): TextCaret | null {
   if (typeof document.caretPositionFromPoint === 'function') {
-    const position = document.caretPositionFromPoint(clientX, clientY)
+    const caretPositionFromPoint = document.caretPositionFromPoint as CaretPositionFromPointWithShadow
+    const shadowRoots = collectShadowRoots(root)
+    const position = shadowRoots.length > 0
+      ? caretPositionFromPoint.call(document, clientX, clientY, { shadowRoots })
+      : caretPositionFromPoint.call(document, clientX, clientY)
     if (position?.offsetNode)
       return textCaret(position.offsetNode, position.offset)
   }
@@ -270,7 +296,7 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
    * lift on the very engine whose callout this suppression exists for.
    */
   function lift(from: Element) {
-    for (let el: Element | null = from; el; el = el.parentElement) {
+    for (let el: Element | null = from; el; el = composedParentElement(el)) {
       const style = el instanceof HTMLElement
         ? getComputedStyle(el)
         : null
@@ -364,8 +390,8 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
     // owns the rest of the list.
     const before = lifted.length
 
-    const caret = caretAt(clientX, clientY)
-    if (!caret || !root.contains(caret.node))
+    const caret = caretAt(clientX, clientY, root)
+    if (!caret || !composedContains(root, caret.node))
       return false
     if (caret.node.parentElement)
       lift(caret.node.parentElement)
@@ -381,8 +407,14 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
       return false
     }
 
-    selection.removeAllRanges()
-    selection.addRange(range)
+    const inShadow = typeof ShadowRoot !== 'undefined' && range.startContainer.getRootNode() instanceof ShadowRoot
+    if (inShadow && typeof selection.setBaseAndExtent === 'function') {
+      selection.setBaseAndExtent(range.startContainer, range.startOffset, range.endContainer, range.endOffset)
+    }
+    else {
+      selection.removeAllRanges()
+      selection.addRange(range)
+    }
     guardCompatMouse()
     return true
   }
@@ -420,10 +452,13 @@ export function attachTapSelect(root: HTMLElement, opts: TapSelectOptions): () =
   const onPointerDown = (e: PointerEvent) => {
     if (e.pointerType !== 'touch' || !e.isPrimary || e.button !== 0)
       return
-    const target = e.target instanceof Element
-      ? e.target
-      : null
-    if (!target || !root.contains(target) || pressBelongsToEmbeddedUi(target, root)) {
+    const rawTarget = e.composedPath?.()[0] ?? e.target
+    const target = rawTarget instanceof Element
+      ? rawTarget
+      : rawTarget instanceof Node
+        ? rawTarget.parentElement
+        : null
+    if (!target || !composedContains(root, target) || pressBelongsToEmbeddedUi(target, root)) {
       // The press belongs to something else on the surface. It is not a tap of
       // this sequence, and it ends the sequence rather than interrupting it.
       endPress()

@@ -238,7 +238,6 @@ describe('shownVersionDiff', () => {
           ],
         },
       ],
-      wordDiffs: new Map(),
       wholeReplacement: 'too-many-edits' as const,
       drawnLineLimit: Number.POSITIVE_INFINITY,
     }
@@ -257,10 +256,10 @@ describe('shownVersionDiff', () => {
     expect(result.stopsAtCut).toBe(true)
   })
 
-  it('keeps the word diffs of the lines that it keeps', () => {
-    const { computed, result } = shown(`${rows(0, 5)}row 5 old text\n${rows(6, 12)}`, false, `${rows(0, 5)}row 5 new text\n${rows(6, 11)}`, true)
+  it('keeps the edited hunk lines before the cut and drops removals after it', () => {
+    const { result } = shown(`${rows(0, 5)}row 5 old text\n${rows(6, 12)}`, false, `${rows(0, 5)}row 5 new text\n${rows(6, 11)}`, true)
 
-    expect(result.diff.wordDiffs).toBe(computed.wordDiffs)
+    expect(result.diff.hunks.flatMap(hunk => hunk.lines)).toContain('-row 5 old text')
     expect(result.diff.hunks.flatMap(hunk => hunk.lines)).toContain('+row 5 new text')
     expect(result.diff.hunks.flatMap(hunk => hunk.lines)).not.toContain('-row 11')
   })

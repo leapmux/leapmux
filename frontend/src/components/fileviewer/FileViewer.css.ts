@@ -1,5 +1,5 @@
 import { globalStyle, style } from '@vanilla-extract/css'
-import { diffContainer, diffSplitContainer } from '~/components/chat/diff/diffStyles.css'
+import { diffContainer } from '~/components/chat/diff/diffStyles.css'
 import { codeViewContainer } from '~/components/chat/markdownEditor/codeViewStyles.css'
 
 // Floating toolbar clearance: toolbar height (28px) + top offset + bottom gap.
@@ -24,14 +24,14 @@ export const content = style({
 export const hasFloatingToolbar = style({})
 
 // Remove border/margin from diff views when used inside the file viewer.
-globalStyle(`${content} ${diffContainer}, ${content} ${diffSplitContainer}`, {
+globalStyle(`${content} ${diffContainer}`, {
   border: 'none',
   borderRadius: 0,
   marginTop: 0,
 })
 
 // Add toolbar clearance to diff views when an outer toolbar is present.
-globalStyle(`${hasFloatingToolbar} ${diffContainer}, ${hasFloatingToolbar} ${diffSplitContainer}`, {
+globalStyle(`${hasFloatingToolbar} ${diffContainer}`, {
   paddingTop: toolbarClearance,
 })
 

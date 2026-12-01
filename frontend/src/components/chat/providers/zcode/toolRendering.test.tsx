@@ -8,8 +8,8 @@ import { AgentProvider, MessageCompletion } from '~/generated/proto/leapmux/v1/a
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { renderListedMessageContent, renderMessageContent } from '~/test-support/messageContentRenderer'
 import { testMessageSources } from '~/test-support/messageRenderSources'
+import { queryAddedDiffLines } from '~/test-support/shadowDomQueries'
 import { providerToolMeta } from '~/test-support/toolCallFixture'
-import { diffAdded } from '../../diff/diffStyles.css'
 import { COLLAPSED_RESULT_ROWS } from '../../results/collapse'
 import { toolOutcomeLabel } from '../../results/toolOutcomeLabel'
 import { toolInputPath, toolResultCollapsed } from '../../toolStyles.css'
@@ -235,7 +235,7 @@ describe('zcode tool rendering', () => {
         ],
       },
     })
-    expect(container.querySelector(`.${diffAdded}`)?.textContent).toContain('after')
+    expect(queryAddedDiffLines(container)[0]?.textContent).toContain('after')
     expect(meta?.hasDiff).toBe(true)
     expect(meta?.copyableContent()).toContain('+after')
     expect(container.textContent).toContain(TRUNCATION_NOTICE)

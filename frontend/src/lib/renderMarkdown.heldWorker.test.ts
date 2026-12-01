@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { installCapturingWorkers } from '~/test-support/fakeWorker'
 import { _resetArtifactStoreForTest, getArtifact, putArtifact } from './renderArtifactStore'
 import { _resetMarkdownCache, markdownArtifactNs, requestMarkdownHtml } from './renderMarkdown'
-import { _resetShikiStyleClassesForTest } from './shikiStyleClass'
-import { readInjectedShikiRules } from './shikiStyleClass.testkit'
+import { _resetSyntaxStyleClassesForTest } from './syntaxStyleClass'
+import { readInjectedSyntaxRules } from './syntaxStyleClass.testkit'
 
 // ---------------------------------------------------------------------------
 // renderMarkdown with a Markdown worker that the test answers by hand
@@ -41,7 +41,7 @@ async function replyTo(text: string, reply: { html: string, styles: Record<strin
 describe('renderMarkdown shared token-style classes', () => {
   beforeEach(() => {
     _resetMarkdownCache()
-    _resetShikiStyleClassesForTest()
+    _resetSyntaxStyleClassesForTest()
     spawnedByTest.push(installCapturingWorkers<MarkdownRenderRequest>())
     vi.stubGlobal('indexedDB', new IDBFactory())
   })
@@ -55,7 +55,7 @@ describe('renderMarkdown shared token-style classes', () => {
     const text = 'persisted warm start body'
     await putArtifact(markdownArtifactNs(), text, {
       h: '<p data-persisted="">persisted warm start body</p>',
-      s: { 'sk-00000000-1s': '--shiki-light:#123;--shiki-dark:#456' },
+      s: { 'hl-00000000-1s': '--hls-light:#123;--hls-dark:#456' },
     })
 
     // The first call has nothing to show: it starts the async warm-start and
@@ -66,7 +66,7 @@ describe('renderMarkdown shared token-style classes', () => {
       expect(requestMarkdownHtml(text)).toBe('<p data-persisted="">persisted warm start body</p>')
     })
     // The dictionary's rules were injected before the HTML could render.
-    expect(readInjectedShikiRules()).toContain('.sk-00000000-1s{--shiki-light:#123;--shiki-dark:#456}')
+    expect(readInjectedSyntaxRules()).toContain('.hl-00000000-1s{--hls-light:#123;--hls-dark:#456}')
     // The warm-start never dispatched this text to a worker.
     expect(dispatchesFor(text)).toHaveLength(0)
   })
@@ -105,20 +105,20 @@ describe('renderMarkdown shared token-style classes', () => {
 
     requestMarkdownHtml(text)
     await replyTo(text, {
-      html: '<pre class="shiki"><code><span class="sk-00000001-13">x</span></code></pre>',
-      styles: { 'sk-00000001-13': '--shiki-light:#aaa' },
+      html: '<pre class="highlights"><code><span class="hl-00000001-13">x</span></code></pre>',
+      styles: { 'hl-00000001-13': '--hls-light:#aaa' },
     })
 
     await vi.waitFor(() => {
-      expect(requestMarkdownHtml(text)).toContain('sk-00000001-13')
+      expect(requestMarkdownHtml(text)).toContain('hl-00000001-13')
     })
     // The worker has no document; the main thread injected the shipped rules.
-    expect(readInjectedShikiRules()).toContain('.sk-00000001-13{--shiki-light:#aaa}')
+    expect(readInjectedSyntaxRules()).toContain('.hl-00000001-13{--hls-light:#aaa}')
     // Persisted for the next session's warm start, dictionary included.
     await vi.waitFor(async () => {
       await expect(getArtifact(markdownArtifactNs(), text)).resolves.toEqual({
-        h: '<pre class="shiki"><code><span class="sk-00000001-13">x</span></code></pre>',
-        s: { 'sk-00000001-13': '--shiki-light:#aaa' },
+        h: '<pre class="highlights"><code><span class="hl-00000001-13">x</span></code></pre>',
+        s: { 'hl-00000001-13': '--hls-light:#aaa' },
       })
     })
   })
@@ -129,27 +129,27 @@ describe('renderMarkdown shared token-style classes', () => {
   it('persists the declarations of every class a render uses, also those an earlier reply shipped', async () => {
     const first = 'first body with a shared token style'
     const second = 'second body with a shared token style'
-    const html = '<pre class="shiki"><code><span class="sk-0000000a-13">x</span></code></pre>'
+    const html = '<pre class="highlights"><code><span class="hl-0000000a-13">x</span></code></pre>'
 
     requestMarkdownHtml(first)
     requestMarkdownHtml(second)
     await replyTo(first, {
       html,
-      styles: { 'sk-0000000a-13': '--shiki-light:#aaa' },
+      styles: { 'hl-0000000a-13': '--hls-light:#aaa' },
     })
     await replyTo(second, { html, styles: {} })
 
     await vi.waitFor(async () => {
       await expect(getArtifact(markdownArtifactNs(), second)).resolves.toEqual({
         h: html,
-        s: { 'sk-0000000a-13': '--shiki-light:#aaa' },
+        s: { 'hl-0000000a-13': '--hls-light:#aaa' },
       })
     })
   })
 
   it('persists no render that uses a class whose declaration this thread does not know', async () => {
     const text = 'body with an unknown token style'
-    const html = '<pre class="shiki"><code><span class="sk-0000000b-13">x</span></code></pre>'
+    const html = '<pre class="highlights"><code><span class="hl-0000000b-13">x</span></code></pre>'
 
     requestMarkdownHtml(text)
     await replyTo(text, { html, styles: {} })

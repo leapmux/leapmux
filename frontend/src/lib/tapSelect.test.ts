@@ -622,4 +622,120 @@ describe('attachTapSelect', () => {
     tap(BROWN + 2)
     expect(selected()).toBe('')
   })
+
+  describe('open Shadow DOM targets', () => {
+    function composedTouchTap(target: Element, x: number) {
+      const init: PointerEventInit = {
+        pointerType: 'touch',
+        pointerId: 1,
+        isPrimary: true,
+        button: 0,
+        clientX: x,
+        clientY: 0,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      }
+      target.dispatchEvent(new PointerEvent('pointerdown', init))
+      target.dispatchEvent(new PointerEvent('pointerup', init))
+    }
+
+    function mountPierreShadow(): {
+      host: HTMLElement
+      shadow: ShadowRoot
+      lineEl: HTMLElement
+      lineText: Text
+      expandBtn: HTMLElement
+      separatorContent: HTMLElement
+    } {
+      const host = document.createElement('diffs-container')
+      const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
+      shadow.innerHTML = '<style>.line { display: block; white-space: pre; }</style>'
+        + '<pre data-diff><code data-code><div data-content>'
+        + '<div class="line" data-line>const hello_world = 42</div>'
+        + '<div data-separator="line-info">'
+        + '<div data-expand-button><span>+</span></div>'
+        + '<div data-separator-content><span>9 unmodified lines</span></div>'
+        + '</div>'
+        + '</div></code></pre>'
+      root.append(host)
+      const lineEl = shadow.querySelector('[data-line]') as HTMLElement
+      return {
+        host,
+        shadow,
+        lineEl,
+        lineText: lineEl.firstChild as Text,
+        expandBtn: shadow.querySelector('[data-expand-button]') as HTMLElement,
+        separatorContent: shadow.querySelector('[data-separator-content]') as HTMLElement,
+      }
+    }
+
+    it('selects a word inside an open ShadowRoot via caretPositionFromPoint shadowRoots and setBaseAndExtent', () => {
+      const style = document.createElement('style')
+      style.textContent = '.suppressed { user-select: none; }'
+      document.head.append(style)
+      root.classList.add('suppressed')
+
+      const { shadow, lineEl, lineText } = mountPierreShadow()
+      const caretSpy = vi.fn((x: number, _y: number, opts?: { shadowRoots?: ShadowRoot[] }) => {
+        expect(opts?.shadowRoots).toContain(shadow)
+        return {
+          offsetNode: lineText,
+          offset: Math.max(0, Math.min(Math.round(x), lineText.data.length)),
+          getClientRect: () => null,
+        }
+      })
+      document.caretPositionFromPoint = caretSpy as unknown as typeof document.caretPositionFromPoint
+
+      const setBaseAndExtent = vi.fn()
+      const addRange = vi.fn()
+      vi.spyOn(window, 'getSelection').mockReturnValue({
+        setBaseAndExtent,
+        removeAllRanges: vi.fn(),
+        addRange,
+      } as unknown as Selection)
+
+      const wordIndex = lineText.data.indexOf('hello_world') + 2
+      composedTouchTap(lineEl, wordIndex)
+      composedTouchTap(lineEl, wordIndex)
+
+      expect(caretSpy).toHaveBeenCalled()
+      expect(setBaseAndExtent).toHaveBeenCalledWith(
+        lineText,
+        lineText.data.indexOf('hello_world'),
+        lineText,
+        lineText.data.indexOf('hello_world') + 'hello_world'.length,
+      )
+      expect(addRange).not.toHaveBeenCalled()
+      // Lift crossed ShadowRoot -> host -> light-DOM root.
+      expect(root.style.userSelect).toBe('text')
+      expect(onSelect).toHaveBeenCalledWith('word')
+    })
+
+    it('ignores taps on Pierre expand buttons and separator content inside open ShadowRoot', () => {
+      const { expandBtn, separatorContent, lineEl, lineText } = mountPierreShadow()
+      layoutOver(lineText)
+
+      const setBaseAndExtent = vi.fn()
+      vi.spyOn(window, 'getSelection').mockReturnValue({
+        setBaseAndExtent,
+        removeAllRanges: vi.fn(),
+        addRange: vi.fn(),
+      } as unknown as Selection)
+
+      composedTouchTap(expandBtn.firstElementChild as Element, 8)
+      composedTouchTap(expandBtn.firstElementChild as Element, 8)
+      composedTouchTap(separatorContent.firstElementChild as Element, 8)
+      composedTouchTap(separatorContent.firstElementChild as Element, 8)
+
+      expect(setBaseAndExtent).not.toHaveBeenCalled()
+      expect(onSelect).not.toHaveBeenCalled()
+
+      // Control: a composed double-tap on the sibling code line still selects.
+      const wordIndex = lineText.data.indexOf('hello_world') + 2
+      composedTouchTap(lineEl, wordIndex)
+      composedTouchTap(lineEl, wordIndex)
+      expect(setBaseAndExtent).toHaveBeenCalledOnce()
+    })
+  })
 })

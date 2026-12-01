@@ -5,13 +5,13 @@ import { _resetTokenCache, setCachedTokens } from '~/lib/tokenCache'
 import { recordWorkerRequests } from '~/test-support/fakeWorker'
 import { useAsyncCodeTokens } from './useAsyncCodeTokens'
 
-// The real token cache and the real Shiki worker. The worker answers a request
+// The real token cache and the real highlight worker. The worker answers a request
 // at the earliest in a microtask after the tick that asks, so a first frame that
 // shows tokens took them from the synchronous seed, not from a worker round-trip.
 
 const TOKENS: CachedToken[][] = [
   [
-    { content: '{', className: 'sk-test' },
+    { content: '{', className: 'hl-test' },
   ],
 ]
 
@@ -34,7 +34,7 @@ describe('useAsyncCodeTokens synchronous cache seed', () => {
 
   it('paints cached tokens on the first frame of a warm re-mount (no plain flash)', () => {
     setCachedTokens('json', '{"a":1}', TOKENS)
-    const requests = recordWorkerRequests('lib/shikiWorker.ts')
+    const requests = recordWorkerRequests('lib/highlightWorker.ts')
     expect(firstFrame({
       lang: () => 'json',
       code: () => '{"a":1}',
@@ -76,16 +76,6 @@ describe('useAsyncCodeTokens synchronous cache seed', () => {
       code: () => '{"a":1}',
       eligible: () => true,
       gate: () => ({ premeasure: false, hold: true }),
-    })).toEqual(TOKENS)
-  })
-
-  it('seeds from the synchronous tokenizer (ANSI) too', () => {
-    expect(firstFrame({
-      lang: () => 'ansi',
-      code: () => 'x',
-      eligible: () => true,
-      gate: () => ({ premeasure: false, hold: false }),
-      syncTokenize: () => TOKENS,
     })).toEqual(TOKENS)
   })
 })

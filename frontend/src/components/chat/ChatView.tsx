@@ -373,7 +373,7 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   })
   const renderCacheStore = createMessageRenderCacheStore()
   // A syntax theme change invalidates every cached body at once: they all carry
-  // Shiki's baked token colours. The two module-level caches already register
+  // the previous syntax theme's token styles. The two module-level caches already register
   // here; this one held its entries per ROW, and the rows stay live, so nothing
   // dropped the previous generation's copies.
   onCleanup(onSyntaxThemeChange(() => renderCacheStore.clear()))

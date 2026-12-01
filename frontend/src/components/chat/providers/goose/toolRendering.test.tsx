@@ -4,8 +4,8 @@ import { todoList } from '~/components/todo/TodoList.css'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { makeTranscriptMessage } from '~/test-support/messageFactory'
+import { queryAddedDiffLines, queryRemovedDiffLines } from '~/test-support/shadowDomQueries'
 import { createTranscriptScenario } from '~/test-support/transcriptScenario'
-import { diffAdded, diffRemoved } from '../../diff/diffStyles.css'
 
 import { acpTextContent, renderACPToolPair } from '../acp/testUtils'
 import '~/components/chat/providers'
@@ -158,8 +158,8 @@ describe('goose native tools', () => {
     await settleWorkerReplies()
     expect(container.textContent).toContain('sample.ts')
     expect(container.textContent).toContain('Requested changes')
-    expect(container.querySelector(`.${diffRemoved}`)?.textContent).toContain('before')
-    expect(container.querySelector(`.${diffAdded}`)?.textContent).toContain('after')
+    expect(queryRemovedDiffLines(container)[0]?.textContent).toContain('before')
+    expect(queryAddedDiffLines(container)[0]?.textContent).toContain('after')
     expect(container.textContent).not.toContain('completed')
   })
 
@@ -223,8 +223,8 @@ describe('goose native tools', () => {
       content: acpTextContent('Edited sample.py (1 lines -> 1 lines)'),
     })
     await settleWorkerReplies()
-    expect(container.querySelector(`.${diffRemoved}`)?.textContent).toContain('answer = 41')
-    expect(container.querySelector(`.${diffAdded}`)?.textContent).toContain('answer = 42')
+    expect(queryRemovedDiffLines(container)[0]?.textContent).toContain('answer = 41')
+    expect(queryAddedDiffLines(container)[0]?.textContent).toContain('answer = 42')
     expect(container.textContent).toContain('Edited sample.py (1 lines -> 1 lines)')
     expect(container.textContent?.match(/Requested changes/g)).toHaveLength(1)
     expect(container.querySelectorAll('[data-file-diff]')).toHaveLength(1)
@@ -241,8 +241,8 @@ describe('goose native tools', () => {
     }, {
       content: acpTextContent('Edited sample.py'),
     })
-    expect(container.querySelector(`.${diffRemoved}`)?.textContent).toContain('remove_this()')
-    expect(container.querySelector(`.${diffAdded}`)).toBeNull()
+    expect(queryRemovedDiffLines(container)[0]?.textContent).toContain('remove_this()')
+    expect(queryAddedDiffLines(container)).toHaveLength(0)
   })
 
   it('draws no requested diff for a failed write', () => {
@@ -260,7 +260,7 @@ describe('goose native tools', () => {
     expect(container.textContent).toContain('Permission denied')
     expect(container.textContent).toContain('Error')
     // The file took nothing, so the attempted content draws nowhere.
-    expect(container.querySelector(`.${diffAdded}`)).toBeNull()
+    expect(queryAddedDiffLines(container)).toHaveLength(0)
     expect(container.textContent).not.toContain('Requested changes')
   })
 })

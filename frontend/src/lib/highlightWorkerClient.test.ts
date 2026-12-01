@@ -1,11 +1,11 @@
 import { IDBFactory } from 'fake-indexeddb'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { CapturingWorker, installCapturingWorkers } from '~/test-support/fakeWorker'
-import { shikiStyleClassName } from './shikiStyleClass'
+import { syntaxStyleClassName } from './syntaxStyleClass'
 
 async function importClient() {
   vi.resetModules()
-  return await import('./shikiWorkerClient')
+  return await import('./highlightWorkerClient')
 }
 
 // Captured-worker/message lookup: each test pushes exactly the entries it
@@ -44,7 +44,7 @@ function answerPlain(worker: TokenWorker, index: number): void {
   })
 }
 
-describe('shikiWorkerClient', () => {
+describe('highlightWorkerClient', () => {
   afterEach(() => {
     vi.unstubAllGlobals()
   })
@@ -69,10 +69,6 @@ describe('shikiWorkerClient', () => {
     await expect(tokenizeAsync('bash', 'echo no-worker')).resolves.toBeNull()
   })
 
-  // The worker's lifecycle after a failed post (the worker stays, and only that
-  // request fails) belongs to `createWorkerClient`, and its own tests pin it.
-  // These two pin what the token client adds: a null result, and the slot of
-  // the gate that the failed request frees.
   it('returns null when postMessage throws synchronously', async () => {
     vi.stubGlobal('Worker', class PostThrowingWorker {
       onmessage: ((event: MessageEvent) => void) | null = null
@@ -130,8 +126,6 @@ describe('shikiWorkerClient', () => {
   })
 
   it('coalesces concurrent identical requests onto one worker dispatch, then re-dispatches after it settles', async () => {
-    // The wire carries the interned shape; the client expands it, minting the
-    // shared style class per distinct style (see tokenCache / shikiStyleClass).
     const wireTokens = {
       styles: [
         { color: 'red' },
@@ -146,7 +140,7 @@ describe('shikiWorkerClient', () => {
       [
         {
           content: 'echo',
-          className: shikiStyleClassName('color:red'),
+          className: syntaxStyleClassName('color:red'),
         },
       ],
     ]
@@ -164,18 +158,13 @@ describe('shikiWorkerClient', () => {
     await expect(a).resolves.toEqual(tokens)
     await expect(b).resolves.toEqual(tokens)
 
-    // DIFFERENT code is never coalesced, and -- crucially -- a NULL result is NOT cached,
-    // so once its in-flight entry is dropped (the `.finally` cleanup) a later request for
-    // that code RE-DISPATCHES instead of coalescing onto the already-settled promise
-    // forever. (A successful result would be served from the token cache without
-    // re-dispatching, so null is what actually exercises the cleanup.)
     const p1 = tokenizeAsync('bash', 'echo uncacheable')
     expect(captured(workers, 0).messages).toHaveLength(2)
     captured(workers, 0).reply({ id: captured(captured(workers, 0).messages, 1).id, tokens: null })
     await expect(p1).resolves.toBeNull()
 
     const p2 = tokenizeAsync('bash', 'echo uncacheable')
-    expect(captured(workers, 0).messages).toHaveLength(3) // re-dispatched, not coalesced onto the settled null
+    expect(captured(workers, 0).messages).toHaveLength(3)
     captured(workers, 0).reply({ id: captured(captured(workers, 0).messages, 2).id, tokens: null })
     await expect(p2).resolves.toBeNull()
   })
@@ -220,7 +209,6 @@ describe('shikiWorkerClient', () => {
     const workers = installCapturingWorkers<PostedTokenize>()
     try {
       const { tokenizeAsync, tokenArtifactNs } = await importClient()
-      // Fresh module registry: this store instance is the one the client uses.
       const store = await import('./renderArtifactStore')
       const { makeKey } = await import('./tokenCache')
       await store.putArtifact(
@@ -243,12 +231,12 @@ describe('shikiWorkerClient', () => {
           [
             {
               content: 'echo persisted',
-              className: shikiStyleClassName('color:red'),
+              className: syntaxStyleClassName('color:red'),
             },
           ],
         ],
       )
-      expect(workers).toHaveLength(0) // the reload warm-start never touched a worker
+      expect(workers).toHaveLength(0)
     }
     finally {
       vi.unstubAllGlobals()
@@ -305,7 +293,6 @@ describe('shikiWorkerClient', () => {
       const { makeKey } = await import('./tokenCache')
 
       const pending = tokenizeAsync('bash', 'echo save-me')
-      // The dispatch sits behind the store miss, so wait for the message.
       await vi.waitFor(() => expect(workers[0]?.messages ?? []).toHaveLength(1))
       const wire = {
         styles: [],
@@ -323,9 +310,6 @@ describe('shikiWorkerClient', () => {
         ],
       ])
 
-      // The result landed in the persistent store VERBATIM in the wire shape —
-      // the interned form carries the declarations a later session needs to
-      // re-mint the style classes (the expanded form only has class names).
       await vi.waitFor(async () => {
         await expect(store.getArtifact(tokenArtifactNs(), makeKey('bash', 'echo save-me')))
           .resolves
@@ -337,11 +321,9 @@ describe('shikiWorkerClient', () => {
     }
   })
 
-  // The code of an offscreen row waits behind the code of the rows that a reader sees.
   it('posts a low-priority request after a later request that a reader needs now', async () => {
     const workers = installCapturingWorkers<PostedTokenize>()
     const { tokenizeAsync } = await importClient()
-    // Two requests fill both slots of the gate.
     const busy = [
       tokenizeAsync('bash', 'echo busy-1'),
       tokenizeAsync('bash', 'echo busy-2'),
@@ -386,7 +368,6 @@ describe('shikiWorkerClient', () => {
     it('tokenizes under the pair that it receives, and leaves the token cache alone', async () => {
       const workers = installCapturingWorkers<PostedTokenize>()
       const { tokenizeAsync, tokenizeUncached } = await importClient()
-      // The fresh module registry: the cache that the client writes.
       const { getCachedTokens } = await import('./tokenCache')
 
       const pending = tokenizeUncached('bash', 'echo uncached', pair)
@@ -405,7 +386,6 @@ describe('shikiWorkerClient', () => {
         ],
       ])
       expect(getCachedTokens('bash', 'echo uncached')).toBeUndefined()
-      // The cached path finds nothing either, so it asks the worker itself.
       void tokenizeAsync('bash', 'echo uncached')
       expect(worker.messages).toHaveLength(2)
     })
@@ -446,9 +426,6 @@ describe('shikiWorkerClient', () => {
         answerPlain(worker, 0)
         await uncached
 
-        // A cached request after it, whose write the test can wait for. The
-        // store applies the writes in order, so a write of the uncached text
-        // would land first.
         const persisted = tokenizeAsync('bash', 'echo save-me')
         await vi.waitFor(() => expect(worker.messages).toHaveLength(2))
         answerPlain(worker, 1)
@@ -468,7 +445,6 @@ describe('shikiWorkerClient', () => {
       const workers = installCapturingWorkers<PostedTokenize>()
       const { tokenizeAsync, tokenizeUncached } = await importClient()
 
-      // Two requests fill both slots of the gate, and a third waits.
       const busy = [
         tokenizeAsync('bash', 'echo busy-1'),
         tokenizeAsync('bash', 'echo busy-2'),
@@ -481,7 +457,6 @@ describe('shikiWorkerClient', () => {
       answerPlain(worker, 0)
       await busy[0]
 
-      // The composer's request took the free slot.
       expect(captured(worker.messages, 2).code).toBe('echo typed')
 
       answerPlain(worker, 1)

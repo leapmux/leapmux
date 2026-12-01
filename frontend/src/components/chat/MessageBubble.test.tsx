@@ -36,6 +36,7 @@ import { makeControlResponseMessage, makeMessage, rawContent, wrapContent } from
 import { toolFrame } from '~/test-support/mimoFixtures'
 import { pngBase64 } from '~/test-support/pngFixture'
 import { expectReleasedAtRequestLimit } from '~/test-support/renderReadiness'
+import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { createTranscriptScenario } from '~/test-support/transcriptScenario'
 
 // The jsdom Worker fixture renders Markdown. Wait for its replies before reading it.
@@ -1231,7 +1232,7 @@ describe('messageBubble rawJson', () => {
     // injected Copy button.
 
     const mdBody = pre.parentElement!
-    mdBody.innerHTML = '<pre class="shiki"><code class="language-js">const x = 1</code></pre>'
+    mdBody.innerHTML = '<pre class="highlights"><code class="language-js">const x = 1</code></pre>'
     expect(content.querySelector('.copy-code-button')).not.toBeInTheDocument()
 
     await waitFor(() => {
@@ -2490,7 +2491,8 @@ describe('edit/write tool_use rendering', () => {
           </MessageContextMenuHostProvider>
         </PreferencesProvider>
       ))
-      expect(container).toHaveTextContent('export const control = true')
+      await settleWorkerReplies()
+      expect(composedTextContent(container)).toContain('export const control = true')
       rowOf(container).dispatchEvent(new MouseEvent('contextmenu', {
         clientX: 150,
         buttons: 0,

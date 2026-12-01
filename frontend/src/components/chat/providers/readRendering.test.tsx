@@ -3,7 +3,9 @@ import type { MessageContentRenderContext } from '~/test-support/messageContentR
 import { render } from '@solidjs/testing-library'
 import { describe, expect, it } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
+import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { testMessageSources } from '~/test-support/messageRenderSources'
+import { composedTextContent, queryComposed } from '~/test-support/shadowDomQueries'
 import { resolveMessageForRendering } from './registry'
 import './claude/plugin'
 import './opencode/plugin'
@@ -76,7 +78,7 @@ function renderPiReadResult(content: string, startArgs: Record<string, unknown> 
 }
 
 describe('claude Read tool_result rendering', () => {
-  it('renders structured file payload via the shared body', () => {
+  it('renders structured file payload via the shared body', async () => {
     const parsed = makeReadResult({
       tool_name: 'Read',
       type: 'text',
@@ -89,17 +91,19 @@ describe('claude Read tool_result rendering', () => {
       },
     }, '')
     const { container } = renderClaudeToolResult(parsed, { spanType: 'Read' })
+    await settleWorkerReplies()
     expect(container.querySelector('[class*="codeView"]')).not.toBeNull()
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('foo')
     expect(text).toContain('bar')
   })
 
-  it('parses raw cat-n content when no structured payload (subagent fallback)', () => {
+  it('parses raw cat-n content when no structured payload (subagent fallback)', async () => {
     const parsed = makeReadResult(undefined, '1\tsubagentLineA\n2\tsubagentLineB\n')
     const { container } = renderClaudeToolResult(parsed, { spanType: 'Read' })
+    await settleWorkerReplies()
     expect(container.querySelector('[class*="codeView"]')).not.toBeNull()
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('subagentLineA')
     expect(text).toContain('subagentLineB')
   })
@@ -111,7 +115,7 @@ describe('claude Read tool_result rendering', () => {
     expect(container.textContent ?? '').toContain('not parseable as cat-n')
   })
 
-  it('renders a PARTIAL Read (leading <system-reminder>) via the collapsible cat-n body, not plain <pre>', () => {
+  it('renders a PARTIAL Read (leading <system-reminder>) via the collapsible cat-n body, not plain <pre>', async () => {
     // Claude Code prepends a truncation notice to a partial Read. Before the
     // leading-reminder strip the cat-n parse failed and the renderer fell back to an
     // uncollapsible <pre> of the whole file -- so the row rendered full-height while
@@ -120,9 +124,10 @@ describe('claude Read tool_result rendering', () => {
       = '<system-reminder>[Truncated: PARTIAL view -- showing lines 1-2 of 9 total. Call Read with offset=3 for the next page.]</system-reminder>\n\n1\tpartialLineA\n2\tpartialLineB\n'
     const parsed = makeReadResult(undefined, content)
     const { container } = renderClaudeToolResult(parsed, { spanType: 'Read' })
+    await settleWorkerReplies()
     // The cat-n (collapsible) body is chosen, not the uncollapsible <pre> fallback.
     expect(container.querySelector('[class*="codeView"]')).not.toBeNull()
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('partialLineA')
     expect(text).toContain('partialLineB')
     // Collapsed (default): the reminder is captured but not rendered, so the body
@@ -177,7 +182,7 @@ describe('claude Read tool_result rendering', () => {
 })
 
 describe('claude Write/create tool_result rendering', () => {
-  it('renders a no-sibling create as the new-file diff, not a bare success line', () => {
+  it('renders a no-sibling create as the new-file diff, not a bare success line', async () => {
     // type:"create" with the whole new file in `content` and no paired tool_use:
     // claudeCreateResultDiff makes the renderer show the diff instead of a one-line
     // success, which was the previous rendering bug.
@@ -192,26 +197,28 @@ describe('claude Write/create tool_result rendering', () => {
       tool_use_result: { type: 'create', filePath: '/tmp/new.ts', content: 'const a = 1\nconst b = 2\nconst c = 3' },
     }
     const { container } = renderClaudeToolResult(parsed, { spanType: 'Write' })
-    const text = container.textContent ?? ''
+    await settleWorkerReplies()
+    const text = composedTextContent(container)
     expect(text).toContain('const a = 1') // the new file body renders as a diff
     expect(text).not.toContain('File created successfully') // not the bare success line
   })
 })
 
 describe('pi Read tool_result rendering', () => {
-  it('renders plain Pi read content through the shared line-numbered body', () => {
+  it('renders plain Pi read content through the shared line-numbered body', async () => {
     const { container } = renderPiReadResult('piLineA\npiLineB', { path: '/tmp/a.ts', offset: 10 })
+    await settleWorkerReplies()
     expect(container.querySelector('[class*="codeView"]')).not.toBeNull()
-    expect(container.querySelector('[data-line-num="10"]')).not.toBeNull()
-    expect(container.querySelector('[data-line-num="11"]')).not.toBeNull()
-    const text = container.textContent ?? ''
+    expect(queryComposed(container, '[data-line-num="10"]')).not.toBeNull()
+    expect(queryComposed(container, '[data-line-num="11"]')).not.toBeNull()
+    const text = composedTextContent(container)
     expect(text).toContain('piLineA')
     expect(text).toContain('piLineB')
   })
 })
 
 describe('kilo Read tool_call_update rendering', () => {
-  it('renders cat-n output via the shared syntax-highlighted body', () => {
+  it('renders cat-n output via the shared syntax-highlighted body', async () => {
     const { container } = renderKiloUpdate({
       sessionUpdate: 'tool_call_update',
       kind: 'read',
@@ -225,8 +232,9 @@ describe('kilo Read tool_call_update rendering', () => {
         },
       ],
     })
+    await settleWorkerReplies()
     expect(container.querySelector('[class*="codeView"]')).not.toBeNull()
-    const text = container.textContent ?? ''
+    const text = composedTextContent(container)
     expect(text).toContain('acpReadLineA')
     expect(text).toContain('acpReadLineB')
   })

@@ -32,10 +32,13 @@ test('states that a rewritten file draws as a whole replacement, and draws every
     await expect(page.getByTestId('diff-replacement-notice').filter({ visible: true })).toHaveText(
       'Too many lines changed to compare them one by one. This diff removes every old line and adds every new line.',
     )
+    const diffs = page.locator('[data-testid="file-viewer-content"]:visible diffs-container')
+    await expect(diffs).toHaveCount(1)
     await expect(visibleText(page, 'old line 0001')).toBeVisible()
     await expect(visibleText(page, 'old line 3000')).toBeVisible()
     await expect(visibleText(page, 'new line 0001')).toBeVisible()
     await expect(visibleText(page, 'new line 3000')).toBeVisible()
+    await expect(diffs.locator('[data-diff-span]')).toHaveCount(0)
     await expect(page.getByTestId('diff-truncation-notice')).toHaveCount(0)
   }
   finally {

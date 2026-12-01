@@ -3,7 +3,7 @@ import { resolveBundledLang } from './bundledLanguage'
 import { EXT_TO_LANG, guessLanguage } from './languageMap'
 
 describe('guessLanguage', () => {
-  it('maps common source extensions to Shiki language ids', () => {
+  it('maps common source extensions to syntax language ids', () => {
     const cases: [string, string][] = [
       ['foo.ts', 'typescript'],
       ['foo.tsx', 'tsx'],
@@ -63,14 +63,14 @@ describe('guessLanguage', () => {
     expect(guessLanguage('weird.hasOwnProperty')).toBeUndefined()
   })
 
-  it('maps EVERY extension (except the ansi built-in) to a real Shiki bundled grammar', () => {
+  it('maps EVERY extension (except the ansi built-in) to a bundled syntax grammar', () => {
     // Exhaustive, not sampled: iterate the actual map so a typo in ANY value (e.g.
     // `csharp` vs `c-sharp`, `objective-cpp` vs `objectivecpp`) is caught. A bad id
     // silently renders a recognized extension as plain text, so this is the guard.
     for (const [ext, lang] of Object.entries(EXT_TO_LANG)) {
       if (lang === 'ansi') {
-        // `ansi` is a Shiki built-in tokenized on the main thread (renderAnsi /
-        // ReadResultView), NOT a bundled grammar -- it must NOT resolve.
+        // `ansi` is handled separately by `renderAnsi` and Pierre `File` with
+        // `lang: 'ansi'`, not by `resolveBundledLang`.
         expect(resolveBundledLang(lang), `${ext} -> ${lang}`).toBeUndefined()
         continue
       }

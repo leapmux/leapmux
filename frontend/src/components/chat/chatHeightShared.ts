@@ -10,7 +10,7 @@ export const COLLAPSED_COMMAND_INPUT_ROWS = 3
 export const COMMAND_INPUT_EXPAND_CHAR_THRESHOLD = 240
 
 /**
- * Highlight short command inputs only. Shiki tokenization cost scales with long
+ * Highlight short command inputs only. Syntax tokenization cost scales with long
  * pasted commands and creates many DOM spans; long commands remain cheap plain
  * pre-wrap text, especially in expanded form.
  */

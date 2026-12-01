@@ -4,6 +4,7 @@ import { ZCODE_EVENT, ZCODE_TOOL, ZCODE_TOOL_KIND } from '~/generated/contracts/
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { testMessageSources } from '~/test-support/messageRenderSources'
+import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { toolBodyContent, toolUseHeader } from '../../toolStyles.css'
 import { resolveMessageForRendering } from '../registry'
 import { ZCODE_DISPLAY } from './protocol'
@@ -152,7 +153,7 @@ describe('zcode tool result renderer', () => {
     expect(container.textContent).toContain('file1')
   })
 
-  it('renders a numbered Read result as numbered lines', () => {
+  it('renders a numbered Read result as numbered lines', async () => {
     const { container } = render(() => (
       <ZCodeRowView
         parsed={toolEvent(ZCODE_TOOL_KIND.Result, {
@@ -161,11 +162,13 @@ describe('zcode tool result renderer', () => {
         context={{ spanType: ZCODE_TOOL.Read }}
       />
     ))
-    expect(container.textContent).toContain('alpha')
-    expect(container.textContent).toContain('beta')
+    await settleWorkerReplies()
+    const text = composedTextContent(container)
+    expect(text).toContain('alpha')
+    expect(text).toContain('beta')
   })
 
-  it('renders an Edit structured-patch result as a diff', () => {
+  it('renders an Edit structured-patch result as a diff', async () => {
     const { container } = render(() => (
       <ZCodeRowView
         parsed={toolEvent(ZCODE_TOOL_KIND.Result, {
@@ -188,7 +191,8 @@ describe('zcode tool result renderer', () => {
         context={{ spanType: ZCODE_TOOL.Edit }}
       />
     ))
-    expect(container.textContent).toContain('newMarker')
+    await settleWorkerReplies()
+    expect(composedTextContent(container)).toContain('newMarker')
   })
 
   // A failed edit renders its error text, not the attempted substitution.

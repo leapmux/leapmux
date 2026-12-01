@@ -42,7 +42,7 @@ import {
   createTabKeyPlugin,
 } from '~/lib/editor/keyboardPlugins'
 import { createLinkClickPlugin, createLinkShortcutPlugin } from '~/lib/editor/linkPlugin'
-import { tokenizeUncached } from '~/lib/shikiWorkerClient'
+import { tokenizeUncached } from '~/lib/highlightWorkerClient'
 import { serializeEditorDocument } from './documentMarkdown'
 import { readDraftFromEditor } from './draftManagement'
 
@@ -248,7 +248,7 @@ export function buildEditor(opts: EditorSetupOptions): Promise<Editor> {
   const inlineCodeInputRule = createInlineCodeInputRule()
   const strikethroughInputRule = createStrikethroughInputRule()
 
-  // Code blocks tokenize in the Shiki token worker; see createCodeHighlightPlugin.
+  // Code blocks tokenize in the highlight worker; see createCodeHighlightPlugin.
   const codeHighlightPlugin = $prose(() => createCodeHighlightPlugin({
     languageExtractor: createAutoDetectLanguageExtractor(),
     tokenize: tokenizeUncached,

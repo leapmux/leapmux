@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, it } from 'vitest'
-import { _resetShikiStyleClassesForTest, shikiStyleClassName } from './shikiStyleClass'
-import { readInjectedShikiRules } from './shikiStyleClass.testkit'
+import { _resetSyntaxStyleClassesForTest, syntaxStyleClassName } from './syntaxStyleClass'
+import { readInjectedSyntaxRules } from './syntaxStyleClass.testkit'
 import { _resetTokenCache, _TOKEN_CACHE_MAX_SIZE, expandInternedTokenLines, getCachedTokens, internTokenLines, makeKey, mergeLineTokens, setCachedTokens, toCachedTokens } from './tokenCache'
 
 beforeEach(() => {
-  _resetShikiStyleClassesForTest()
+  _resetSyntaxStyleClassesForTest()
 })
 
 describe('makeKey', () => {
@@ -17,7 +17,7 @@ describe('makeKey', () => {
 
   it('is collision-free across the lang/code boundary (why the NUL separator matters)', () => {
     // A naive `lang + code` join would collide: ('ab','c') and ('a','bc') both -> 'abc'.
-    // NUL can't appear in a Shiki language id, so the split point is unambiguous.
+    // NUL cannot appear in a bundled language ID, so the split point is unambiguous.
     expect(makeKey('ab', 'c')).not.toBe(makeKey('a', 'bc'))
   })
 
@@ -37,19 +37,16 @@ describe('makeKey', () => {
 
 describe('toCachedTokens', () => {
   it('projects each token to content + a shared style class, dropping other fields', () => {
-    // Shiki ThemedTokens carry extra fields (offset, color, fontStyle, ...) the
-    // renderer never reads. The projection keeps ONLY content + the minted
-    // className (see shikiStyleClass) -- the style itself lives in a CSS rule.
     const lines = [
       [
         {
           content: 'const',
-          htmlStyle: { '--shiki-light': '#abc' },
+          htmlStyle: { '--hls-light': '#abc' },
           offset: 0,
           color: '#abc',
           fontStyle: 1,
         },
-        { content: ' x', htmlStyle: '--shiki-light:#def', offset: 5 },
+        { content: ' x', htmlStyle: '--hls-light:#def', offset: 5 },
       ],
       [],
     ]
@@ -58,11 +55,11 @@ describe('toCachedTokens', () => {
       [
         {
           content: 'const',
-          className: shikiStyleClassName('--shiki-light:#abc'),
+          className: syntaxStyleClassName('--hls-light:#abc'),
         },
         {
           content: ' x',
-          className: shikiStyleClassName('--shiki-light:#def'),
+          className: syntaxStyleClassName('--hls-light:#def'),
         },
       ],
       [],
@@ -76,9 +73,9 @@ describe('toCachedTokens', () => {
       [
         {
           content: 'a',
-          htmlStyle: { '--shiki-light': '#abc' },
+          htmlStyle: { '--hls-light': '#abc' },
         },
-        { content: 'b', htmlStyle: '--shiki-light:#abc' },
+        { content: 'b', htmlStyle: '--hls-light:#abc' },
       ],
     ])
     const [styledObj, styledStr] = result[0] ?? []
@@ -92,23 +89,23 @@ describe('toCachedTokens', () => {
       [
         {
           content: 'a',
-          htmlStyle: { '--shiki-light': '#a1', '--shiki-dark': '#b2' },
+          htmlStyle: { '--hls-light': '#a1', '--hls-dark': '#b2' },
         },
         {
           content: 'b',
-          htmlStyle: { '--shiki-light': '#a1', '--shiki-dark': '#b2' },
+          htmlStyle: { '--hls-light': '#a1', '--hls-dark': '#b2' },
         },
         {
           content: 'c',
-          htmlStyle: { '--shiki-light': '#c3' },
+          htmlStyle: { '--hls-light': '#c3' },
         },
       ],
     ])
-    const rules = readInjectedShikiRules()
-    expect(rules).toContain(`.${shikiStyleClassName('--shiki-light:#a1;--shiki-dark:#b2')}{--shiki-light:#a1;--shiki-dark:#b2}`)
-    expect(rules).toContain(`.${shikiStyleClassName('--shiki-light:#c3')}{--shiki-light:#c3}`)
+    const rules = readInjectedSyntaxRules()
+    expect(rules).toContain(`.${syntaxStyleClassName('--hls-light:#a1;--hls-dark:#b2')}{--hls-light:#a1;--hls-dark:#b2}`)
+    expect(rules).toContain(`.${syntaxStyleClassName('--hls-light:#c3')}{--hls-light:#c3}`)
     // The duplicate style minted no second rule.
-    expect(rules.match(/\.sk-/g)).toHaveLength(2)
+    expect(rules.match(/\.hl-/g)).toHaveLength(2)
   })
 
   it('leaves unstyled and empty-style tokens class-free', () => {
@@ -131,7 +128,7 @@ describe('toCachedTokens', () => {
   it('round-trips through the LRU cache', () => {
     const tokens = toCachedTokens([
       [
-        { content: 'a', htmlStyle: '--shiki-light:#1' },
+        { content: 'a', htmlStyle: '--hls-light:#1' },
       ],
     ])
     setCachedTokens('json', '{"a":1}', tokens)
@@ -141,7 +138,7 @@ describe('toCachedTokens', () => {
 })
 
 describe('mergeLineTokens', () => {
-  const light = (color: string) => ({ '--shiki-light': color })
+  const light = (color: string) => ({ '--hls-light': color })
 
   it('folds a leading whitespace-only token into the next token', () => {
     const merged = mergeLineTokens([
@@ -240,7 +237,7 @@ describe('mergeLineTokens', () => {
   })
 
   it('does NOT fold whitespace that paints its own background (ANSI color bar)', () => {
-    const bar = { '--shiki-light': '#fff', '--shiki-light-bg': '#f00' }
+    const bar = { '--hls-light': '#fff', '--hls-light-bg': '#f00' }
     const merged = mergeLineTokens([
       [
         { content: '   ', htmlStyle: bar },
@@ -262,7 +259,7 @@ describe('mergeLineTokens', () => {
   })
 
   it('does NOT extend a background or text-decoration leftward over folded whitespace', () => {
-    const decorated = { '--shiki-light': '#a', '--shiki-light-text-decoration': 'underline' }
+    const decorated = { '--hls-light': '#a', '--hls-light-text-decoration': 'underline' }
     const merged = mergeLineTokens([
       [
         {
@@ -283,7 +280,7 @@ describe('mergeLineTokens', () => {
 
     // Same for a background-painting receiver: its color bar must not grow
     // leftward over the folded spaces (the other half of the receiver guard).
-    const bar = { '--shiki-light': '#fff', '--shiki-light-bg': '#f00' }
+    const bar = { '--hls-light': '#fff', '--hls-light-bg': '#f00' }
     expect(mergeLineTokens([
       [
         {
@@ -301,7 +298,7 @@ describe('mergeLineTokens', () => {
   })
 
   it('keeps self-decorated whitespace as its own token (underlined spaces are visible ink)', () => {
-    const underlinedWs = { '--shiki-light': '#a', '--shiki-light-text-decoration': 'underline' }
+    const underlinedWs = { '--hls-light': '#a', '--hls-light-text-decoration': 'underline' }
     const merged = mergeLineTokens([
       [
         { content: '  ', htmlStyle: underlinedWs },
@@ -333,7 +330,7 @@ describe('mergeLineTokens', () => {
         },
         {
           content: 'b',
-          htmlStyle: { '--shiki-light': '#1' },
+          htmlStyle: { '--hls-light': '#1' },
         }, // equal contents, different object
         {
           content: 'c',
@@ -369,8 +366,8 @@ describe('mergeLineTokens', () => {
     ])
   })
 
-  it('does NOT concatenate text-decorated runs (upstream mergeSameStyleTokens parity)', () => {
-    const decorated = { '--shiki-light': '#a', '--shiki-light-text-decoration': 'underline' }
+  it('does NOT concatenate text-decorated runs', () => {
+    const decorated = { '--hls-light': '#a', '--hls-light-text-decoration': 'underline' }
     const merged = mergeLineTokens([
       [
         {
@@ -441,18 +438,18 @@ describe('interned token wire shape', () => {
       [
         {
           content: 'const',
-          htmlStyle: { 'color': '#a', '--shiki-dark': '#b' },
+          htmlStyle: { 'color': '#a', '--hls-dark': '#b' },
         },
         {
           content: ' x',
-          htmlStyle: { 'color': '#c', '--shiki-dark': '#d' },
+          htmlStyle: { 'color': '#c', '--hls-dark': '#d' },
         },
       ],
       [
         { content: 'plain' }, // no style
         {
           content: '= 1',
-          htmlStyle: { 'color': '#a', '--shiki-dark': '#b' },
+          htmlStyle: { 'color': '#a', '--hls-dark': '#b' },
         },
       ],
     ]
@@ -460,7 +457,7 @@ describe('interned token wire shape', () => {
   })
 
   it('interns one styles entry per DISTINCT style and shares its class on expand', () => {
-    const style = { 'color': '#f00', '--shiki-dark': '#0f0' }
+    const style = { 'color': '#f00', '--hls-dark': '#0f0' }
     const raw = [
       [
         {

@@ -133,7 +133,7 @@ test.describe('code block field', () => {
 
     // The transcript renders through a different stylesheet than the editor
     // (`markdownContent` vs the ProseMirror rules), and the two used to scope
-    // the field differently: the transcript claimed only `pre.shiki`, so a
+    // the field differently: the transcript claimed only `pre.highlights`, so a
     // plain `<pre>` -- a render whose highlighting failed -- was a differently
     // coloured block from its highlighted neighbours.
     const bubble = userBubbles(page).first()
@@ -155,10 +155,10 @@ test.describe('code block field', () => {
     const panelSurface = await resolvedColor(page, 'var(--background)')
     expect(bubbleSurface, 'a user bubble is a different surface from the panel').not.toBe(panelSurface)
 
-    // ...including a `<pre>` Shiki never reached. Both plain frames are
-    // transient, so the field is measured on a bare `<pre>` placed in the same
-    // markdown body rather than by racing the render: a selector narrowed back
-    // to `pre.shiki` leaves this one on the app's own tint instead.
+    // ...including a `<pre>` the highlighter never reached. Both plain frames
+    // are transient, so the field is measured on a bare `<pre>` placed in the
+    // same markdown body rather than by racing the render: a selector narrowed
+    // back to `pre.highlights` leaves this one on the app's own tint instead.
     const unhighlighted = await readAttached(sent, 'an un-highlighted <pre>', (matches) => {
       const el = matches.find(candidate => candidate.isConnected)
       if (!el)
@@ -254,7 +254,7 @@ test.describe('code language label', () => {
     await page.keyboard.type('const value = 1')
 
     const block = editor.locator('pre')
-    const keyword = block.locator('.shiki').filter({ hasText: /^const$/ })
+    const keyword = block.locator('.syntax-token').filter({ hasText: /^const\s*$/ })
     await expect(keyword).toHaveCount(1)
     const colourOf = (locator: typeof keyword) => locator.evaluate(element => getComputedStyle(element).color)
     expect(await colourOf(keyword)).not.toBe(await block.evaluate(element => getComputedStyle(element).color))
@@ -262,7 +262,7 @@ test.describe('code language label', () => {
     await page.keyboard.press('Enter')
     await page.keyboard.type('let other = 2')
 
-    await expect(block.locator('.shiki').filter({ hasText: /^let$/ })).toHaveCount(1)
+    await expect(block.locator('.syntax-token').filter({ hasText: /^let\s*$/ })).toHaveCount(1)
     await expect(keyword).toHaveCount(1)
   })
 
@@ -423,14 +423,18 @@ test.describe('markdown editor links', () => {
     await expect(editor.locator('a')).toHaveAttribute('href', 'https://old.test')
 
     // A bare CARET inside the link: the popover opens on its current URL.
-    await editor.locator('a').click()
-    await page.locator('[data-testid="link-url-input"]').press('Escape')
-    await editor.locator('a').click()
-    await page.keyboard.press(`${PLATFORM_MOD}+k`)
     const url = page.locator('[data-testid="link-url-input"]')
+    const popover = page.locator('[data-testid="link-popover"]')
+    await editor.locator('a').click()
+    await expect(url).toBeVisible()
+    await url.press('Escape')
+    await expect(popover).toBeHidden()
+    await editor.focus()
+    await page.keyboard.press(`${PLATFORM_MOD}+k`)
     await expect(url).toBeVisible()
     await expect(url).toHaveValue('https://old.test')
     await url.press('Escape')
+    await expect(popover).toBeHidden()
 
     // A SELECTION spanning the link: the popover opens empty, and applying
     // OVERRIDES the link rather than leaving the text carrying two.

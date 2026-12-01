@@ -6,7 +6,7 @@ import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { testMessageContext } from '~/test-support/messageContext'
 import { makeMessage, rawContent } from '~/test-support/messageFactory'
-import { diffAdded } from './diff/diffStyles.css'
+import { queryAddedDiffLines } from '~/test-support/shadowDomQueries'
 import { MessageBubble } from './MessageBubble'
 import './providers'
 
@@ -110,7 +110,7 @@ describe('message context rendering', () => {
     const { container } = render(() => (
       <PreferencesProvider><MessageBubble message={result} host={{ messages: context }} /></PreferencesProvider>
     ))
-    await waitFor(() => expect(container.querySelector(`.${diffAdded}`)?.textContent).toContain('recoveredValue'))
+    await waitFor(() => expect(queryAddedDiffLines(container)[0]?.textContent).toContain('recoveredValue'))
     expect(fetchSpan).toHaveBeenCalledOnce()
   })
 
@@ -169,7 +169,7 @@ describe('message context rendering', () => {
     const { container } = render(() => (
       <PreferencesProvider><MessageBubble message={result} host={{ messages: context }} premeasureMode /></PreferencesProvider>
     ))
-    await waitFor(() => expect(container.querySelector(`.${diffAdded}`)?.textContent).toContain('recoveredValue'))
+    await waitFor(() => expect(queryAddedDiffLines(container)[0]?.textContent).toContain('recoveredValue'))
     expect(fetchSpan).toHaveBeenCalledOnce()
   })
 

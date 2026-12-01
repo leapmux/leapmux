@@ -9,7 +9,7 @@ import type { FileDiffBase, FileDisplayMode, FileViewMode as TabFileViewMode } f
 import { batch, createComputed, createEffect, createMemo, createSignal, Match, on, onCleanup, Show, Switch } from 'solid-js'
 import { isTauriApp } from '~/api/platformBridge'
 import { workerFile, workerGit } from '~/api/workerRpc'
-import { diffAdded, diffRemoved } from '~/components/chat/diff/diffStyles.css'
+import { queryDiffChangeElements } from '~/components/chat/diff'
 import { requestComputedDiff } from '~/components/chat/diff/diffWorkerClient'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
 import { FileActionsMenu } from '~/components/common/FileActionsMenu'
@@ -839,14 +839,12 @@ export const FileViewer: Component<{
 
       requestAnimationFrame(() => {
         const container = contentRef!
-        const diffElements = [
-          ...container.querySelectorAll(`.${diffAdded}, .${diffRemoved}`),
-        ]
+        const diffElements = queryDiffChangeElements(container)
         if (diffElements.length === 0)
           return
 
-        const firstEl = diffElements[0] as HTMLElement
-        const lastEl = diffElements.at(-1)! as HTMLElement
+        const firstEl = diffElements[0]!
+        const lastEl = diffElements.at(-1)!
         const containerRect = container.getBoundingClientRect()
         const firstRect = firstEl.getBoundingClientRect()
         const lastRect = lastEl.getBoundingClientRect()

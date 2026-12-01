@@ -67,14 +67,14 @@ const { CollapsibleContent } = await import('../results/CollapsibleContent')
 const { CommandInputBody, CommandInputSummary } = await import('../results/multiLineCommandBody')
 
 // Several tests tokenize the same command, and a cached answer sends no request
-// to the Shiki worker.
+// to the highlight worker.
 beforeEach(() => {
   _resetTokenCache()
 })
 
-/** The language and the code of each tokenize request that reaches the Shiki worker from now on. */
+/** The language and the code of each tokenize request that reaches the highlight worker from now on. */
 function recordTokenizeRequests(): () => Array<[string, string]> {
-  const requests = recordWorkerRequests('lib/shikiWorker.ts')
+  const requests = recordWorkerRequests('lib/highlightWorker.ts')
   return () => requests.map(({ lang, code }) => [lang, code])
 }
 
@@ -495,7 +495,7 @@ describe('command summary syntax highlighting selection stability', () => {
     expect(container.textContent).toContain('git diff --')
     expect(command.length).toBeGreaterThan(COMMAND_INPUT_HIGHLIGHT_CHAR_LIMIT)
     expect(tokenized()).toEqual([])
-    expect(container.querySelector('span[data-shiki-token]')).toBeNull()
+    expect(container.querySelector('span[data-syntax-token]')).toBeNull()
   })
 
   it('renders command input as plain text while syntax highlighting is paused', async () => {
@@ -523,7 +523,7 @@ describe('command summary syntax highlighting selection stability', () => {
     // (A pause re-runs the dispatch effect; the hook keeps the in-flight dispatch live and
     // stashes its result rather than cancel + re-dispatch the same work.)
     const tokenized = recordTokenizeRequests()
-    const replies = holdWorkerReplies('lib/shikiWorker.ts')
+    const replies = holdWorkerReplies('lib/highlightWorker.ts')
     const [paused, setPaused] = createSignal(false)
     const { container } = render(() => (
       <CommandHighlightHtml
@@ -543,13 +543,13 @@ describe('command summary syntax highlighting selection stability', () => {
     setPaused(true)
     await replies.release()
 
-    expect(container.querySelector('span[data-shiki-token]')).toBeNull()
+    expect(container.querySelector('span[data-syntax-token]')).toBeNull()
 
     // Resume: the STASHED result is applied, with no second worker dispatch.
     setPaused(false)
     await settleWorkerReplies()
 
-    expect(container.querySelector('span[data-shiki-token]')?.textContent).toBe('echo')
+    expect(container.querySelector('span[data-syntax-token]')?.textContent?.trim()).toBe('echo')
     expect(tokenized()).toHaveLength(1)
   })
 
@@ -760,17 +760,17 @@ describe('command summary syntax highlighting selection stability', () => {
       />
     ))
 
-    expect(container.querySelector('span[data-shiki-token]')).toBeNull()
+    expect(container.querySelector('span[data-syntax-token]')).toBeNull()
     await settleWorkerReplies()
 
     expect(container.textContent).toContain('echo highlighted')
     expect(tokenized()).toEqual([
       ['bash', 'echo highlighted'],
     ])
-    const token = container.querySelector('span[data-shiki-token]') as HTMLElement | null
-    expect(token?.textContent).toBe('echo')
-    // The token's style rides in its shared class (see shikiStyleClass), not an inline style.
-    expect(token?.className).toMatch(/^sk-/)
+    const token = container.querySelector('span[data-syntax-token]') as HTMLElement | null
+    expect(token?.textContent?.trim()).toBe('echo')
+    // The token's style rides in its shared class (see syntaxStyleClass), not an inline style.
+    expect(token?.className).toMatch(/^hl-/)
     expect(token?.getAttribute('style')).toBeNull()
   })
 
@@ -789,7 +789,7 @@ describe('command summary syntax highlighting selection stability', () => {
     ))
     await settleWorkerReplies()
     const summary = container.querySelector('.summary')!
-    expect(summary.querySelector('span[data-shiki-token]')?.textContent).toBe('echo')
+    expect(summary.querySelector('span[data-syntax-token]')?.textContent?.trim()).toBe('echo')
     const records: MutationRecord[] = []
     const observer = new MutationObserver(mutations => records.push(...mutations))
     observer.observe(summary, { childList: true, subtree: true, characterData: true })
@@ -818,13 +818,13 @@ describe('command summary syntax highlighting selection stability', () => {
       />
     ))
 
-    expect(container.querySelector('pre.shiki')).not.toBeNull()
+    expect(container.querySelector('pre.highlights')).not.toBeNull()
     renderAnsiCalls.mockClear()
 
     setSelectionActive(true)
     await Promise.resolve()
 
-    expect(container.querySelector('pre.shiki')).not.toBeNull()
+    expect(container.querySelector('pre.highlights')).not.toBeNull()
     expect(renderAnsiCalls).not.toHaveBeenCalled()
   })
 })
@@ -905,7 +905,7 @@ describe('command result scroll-critical rendering', () => {
 
     expect(container.textContent ?? '').toContain('colored-output')
     expect(renderAnsiCalls).toHaveBeenCalled()
-    expect(container.querySelector('pre.shiki')).not.toBeNull()
+    expect(container.querySelector('pre.highlights')).not.toBeNull()
   })
 
   it('keeps completed Codex command output mounted during premeasure without ANSI rendering', () => {

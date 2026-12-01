@@ -46,9 +46,22 @@ describe('heldDiffWorkerClient', () => {
 
   it('answers a diff that needs no search while the test holds the diffs, as the real client does', () => {
     const created = texts('', 'created line\n')
+    const patch = {
+      kind: 'hunks' as const,
+      hunks: [
+        {
+          oldStart: 1,
+          oldLines: 1,
+          newStart: 1,
+          newLines: 1,
+          lines: ['-a', '+b'],
+        },
+      ],
+    }
     holdComputedDiffs(true)
 
     expect(client.requestComputedDiff(created)).toEqual(computeDiff(created))
+    expect(client.requestComputedDiff(patch)).toEqual(computeDiff(patch))
   })
 
   it('keeps a diff that arrived ready while the test holds the diffs again', async () => {

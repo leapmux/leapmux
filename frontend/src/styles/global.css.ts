@@ -368,14 +368,14 @@ for (const variant of DARK_VARIANTS) {
 // A code surface is the one place the app paints someone else's theme. The
 // syntax preference can pin a palette AND a polarity of its own -- "code stays
 // dark inside a light app" is a supported combination, not an accident -- and
-// Shiki bakes its colours into each token span at tokenize time. Without a
+// `@pierre/highlights` bakes its colours into each token span at tokenize time. Without a
 // matching surface underneath, a dark theme's tokens land on the light page:
 // measured across all 221 such combinations, the median token contrast falls
 // from 7.13:1 to 1.97:1, and to 1.53:1 on a diff row.
 //
 // So `<html>` carries `data-code-variant` beside the four UI attributes, and
 // these rules publish that variant's palette under a `--code-` prefix.
-// `codeSurfaceTheme` (see ~/components/chat/shikiTokenColors.css.ts) points the
+// `codeSurfaceTheme` (see ~/components/chat/syntaxTokenColors.css.ts) points the
 // app's own token names at these on the surface's subtree, so every existing
 // `var(--danger)` inside a diff becomes the SYNTAX theme's red with no change
 // at the call site.
@@ -428,15 +428,15 @@ function codeVars(variant: ThemeVariant): Record<string, string> {
 //
 // BOTH POLARITIES, and the dark one is not decoration. `data-code-variant` is
 // written only after `setSyntaxTheme` resolves, and for any of the 29 non-default
-// variants that awaits a real `@shikijs/themes/*` chunk import -- while
+// variants that awaits a real `@pierre/highlights/themes/*` chunk import -- while
 // `~/lib/themeStore` writes `data-theme` synchronously at module import, so the
 // app is ALREADY dark at first paint. A light-only fallback therefore painted
 // every diff, Read view, tool body and fenced block in a dark app as a near-white
 // slab for the whole round trip, then flipped.
 //
 // Default's own variant is the right answer for that window rather than a
-// guess: the synchronous highlighter boots registered on Default's pair (see
-// `~/lib/shikiSyncHighlighter`), so Default's colours ARE what the first tokens carry
+// guess: `~/lib/syntaxThemes` seeds Default's GitHub pair synchronously at
+// module load, so Default's colours ARE what the first tokens carry
 // until the chosen pair loads. The two halves stay in step because both read
 // the same catalogue entry.
 // Both halves carry `:not([data-code-variant])`, which is what keeps them out of
@@ -475,7 +475,7 @@ for (const variant of ALL_VARIANTS) {
 // Every other code surface keeps `--code-background`. A diff and the Read view
 // draw their rows inside an outline of their own, and tool output is text in the
 // message flow with no padding to fill. Each surface states which it takes; see
-// `CodeSurfaceKind` in ~/components/chat/shikiTokenColors.css.ts.
+// `CodeSurfaceKind` in ~/components/chat/syntaxTokenColors.css.ts.
 //
 // TRANSLUCENT BY DEFAULT, so a block belongs to whatever hosts it -- the panel,
 // an assistant band, or a user message's accent bubble. See `blendedCodeTint`.

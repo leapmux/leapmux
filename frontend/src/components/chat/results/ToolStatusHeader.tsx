@@ -65,7 +65,7 @@ export function ToolHeaderRow(props: {
  *
  * `dataToolMessage` adds the `data-tool-message` attribute the
  * `MessageBubble.injectCopyButtons` injector uses to skip copy buttons on
- * shiki `<pre>` elements inside tool bubbles.
+ * highlighted `<pre>` elements inside tool bubbles.
  */
 export function ToolStatusHeader(props: {
   icon: LucideIcon

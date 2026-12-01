@@ -866,6 +866,178 @@ describe('attachContextMenuGesture', () => {
         hold()
         expect(onOpenSelectable).toHaveBeenCalledTimes(1)
       })
+
+      it('stands aside for WebKit Shadow DOM selections on right-click and long press', () => {
+        const host = document.createElement('diffs-container')
+        const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
+        shadow.innerHTML = '<pre data-diff><code data-code><div data-content><div data-line>selected diff line</div></div></code></pre>'
+        selectable.append(host)
+        const textNode = shadow.querySelector('[data-line]')!.firstChild as Text
+        Object.defineProperty(Range.prototype, 'getClientRects', {
+          configurable: true,
+          value: () => [
+            {
+              left: 100,
+              right: 300,
+              top: 50,
+              bottom: 70,
+            },
+          ],
+        })
+        try {
+          vi.spyOn(window, 'getSelection').mockReturnValue({
+            isCollapsed: true,
+            rangeCount: 0,
+            anchorNode: host,
+            focusNode: host,
+            toString: () => '',
+            getComposedRanges: () => [
+              {
+                startContainer: textNode,
+                startOffset: 0,
+                endContainer: textNode,
+                endOffset: textNode.data.length,
+                collapsed: false,
+              } as StaticRange,
+            ],
+          } as unknown as Selection)
+
+          const menuEvent = new MouseEvent('contextmenu', {
+            clientX: 150,
+            clientY: 60,
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+          })
+          shadow.querySelector('[data-line]')!.dispatchEvent(menuEvent)
+          vi.runAllTimers()
+          expect(menuEvent.defaultPrevented).toBe(false)
+          expect(onOpenSelectable).not.toHaveBeenCalled()
+
+          hold()
+          expect(onOpenSelectable).not.toHaveBeenCalled()
+        }
+        finally {
+          vi.restoreAllMocks()
+          Reflect.deleteProperty(Range.prototype, 'getClientRects')
+        }
+      })
+
+      it('yields to the native menu when right-clicking a multi-row selection in the second row', () => {
+        const earlierRow = document.createElement('div')
+        earlierRow.textContent = 'first chat row'
+        document.body.insertBefore(earlierRow, selectable)
+        try {
+          const range = document.createRange()
+          range.setStart(earlierRow.firstChild as Text, 0)
+          range.setEnd(selectable.firstChild as Text, 9)
+          const selection = window.getSelection()!
+          selection.removeAllRanges()
+          selection.addRange(range)
+          const live = selection.getRangeAt(0) as Range & { getClientRects: () => DOMRectList }
+          live.getClientRects = () => [
+            {
+              left: 10,
+              right: 200,
+              top: 10,
+              bottom: 30,
+            },
+            {
+              left: 10,
+              right: 200,
+              top: 50,
+              bottom: 70,
+            },
+          ] as unknown as DOMRectList
+
+          const menuEvent = new MouseEvent('contextmenu', {
+            clientX: 120,
+            clientY: 60,
+            bubbles: true,
+            cancelable: true,
+          })
+          selectable.dispatchEvent(menuEvent)
+          vi.runAllTimers()
+
+          expect(menuEvent.defaultPrevented).toBe(false)
+          expect(onOpenSelectable).not.toHaveBeenCalled()
+        }
+        finally {
+          earlierRow.remove()
+        }
+      })
+    })
+  })
+
+  describe('open Shadow DOM embedded-UI detection', () => {
+    function composedTouchPointer(type: string, x = 90, y = 110): PointerEvent {
+      return new PointerEvent(type, {
+        pointerType: 'touch',
+        pointerId: 1,
+        isPrimary: true,
+        button: 0,
+        clientX: x,
+        clientY: y,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      })
+    }
+
+    it('ignores presses on an input inside an open ShadowRoot via composedPath', () => {
+      const host = document.createElement('div')
+      const shadow = host.attachShadow({ mode: 'open' })
+      const input = document.createElement('input')
+      shadow.append(input)
+      row.append(host)
+
+      input.dispatchEvent(composedTouchPointer('pointerdown'))
+      vi.advanceTimersByTime(HOLD_MS)
+      input.dispatchEvent(composedTouchPointer('pointerup'))
+      vi.runAllTimers()
+      expect(onOpen).not.toHaveBeenCalled()
+
+      const menuEvent = new MouseEvent('contextmenu', {
+        clientX: 95,
+        bubbles: true,
+        cancelable: true,
+        composed: true,
+      })
+      input.dispatchEvent(menuEvent)
+      expect(menuEvent.defaultPrevented).toBe(false)
+    })
+
+    it('ignores presses on shadow content hosted inside a light-DOM popover', () => {
+      const popover = document.createElement('div')
+      popover.setAttribute('popover', 'auto')
+      const host = document.createElement('div')
+      const shadow = host.attachShadow({ mode: 'open' })
+      const inner = document.createElement('span')
+      inner.textContent = 'menu text'
+      shadow.append(inner)
+      popover.append(host)
+      row.append(popover)
+
+      inner.dispatchEvent(composedTouchPointer('pointerdown'))
+      vi.advanceTimersByTime(HOLD_MS)
+      inner.dispatchEvent(composedTouchPointer('pointerup'))
+      vi.runAllTimers()
+      expect(onOpen).not.toHaveBeenCalled()
+    })
+
+    it('still opens the menu on a long press over a shadow-hosted button', () => {
+      const host = document.createElement('div')
+      const shadow = host.attachShadow({ mode: 'open' })
+      const button = document.createElement('button')
+      button.textContent = 'Expand'
+      shadow.append(button)
+      row.append(host)
+
+      button.dispatchEvent(composedTouchPointer('pointerdown'))
+      vi.advanceTimersByTime(HOLD_MS)
+      button.dispatchEvent(composedTouchPointer('pointerup'))
+      vi.runAllTimers()
+      expect(onOpen).toHaveBeenCalledOnce()
     })
   })
 

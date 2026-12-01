@@ -40,7 +40,7 @@ function TokenizedCode(props: {
               <>
                 <For each={line}>
                   {token => (
-                    <span data-shiki-token class={token.className}>
+                    <span data-syntax-token class={token.className}>
                       {token.content}
                     </span>
                   )}
@@ -73,9 +73,8 @@ function AsyncHighlightedCode(props: {
   dataCommandInputOverflowing?: boolean
   elementRef?: (el: HTMLDivElement) => void
 }): JSX.Element {
-  // Calculate size eligibility once for each code change.
-  // Repeated token-key reads then reuse the same result.
-  // useDiffTokens applies this same cache rule.
+  // Calculate size eligibility once for each code change so repeated token-key
+  // reads reuse the same result.
   const eligible = createMemo(() => canHighlightBySize(props.code, {
     ...(props.maxHighlightChars !== undefined
       ? { maxChars: props.maxHighlightChars }

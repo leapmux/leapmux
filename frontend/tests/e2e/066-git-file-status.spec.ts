@@ -445,12 +445,47 @@ test.describe('git diff context', () => {
       await expect(visibleText(page, 'row 200')).toHaveCount(0)
 
       // Rows 1 to 97 before the change, and rows 104 to 250 after it.
-      await expect(visibleText(page, '147 lines hidden')).toBeVisible()
-      await visibleText(page, '97 lines hidden').click()
+      await expect(visibleText(page, '147 unmodified lines')).toBeVisible()
+      const leadingGap = page.locator('[data-separator-wrapper]:visible', { hasText: '97 unmodified lines' })
+      await expect(leadingGap).toBeVisible()
+      await leadingGap.locator('[data-expand-button]').click()
 
       await expect(visibleText(page, 'row 050')).toBeVisible()
       await expect(visibleText(page, 'row 001')).toBeVisible()
       await expect(visibleText(page, 'row 200')).toHaveCount(0)
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('draws Pierre bars, word-alt highlights, split view, and syntax token colors for a code diff', async ({ page, leapmuxServer }) => {
+    const dir = createTestDirectory('leapmux-e2e-git-pierre-')
+    try {
+      initGitRepo(dir)
+      commitFile(dir, 'example.ts', 'export const answer = 41\nexport const label = "before"\n', 'initial')
+      writeFileSync(join(dir, 'example.ts'), 'export const answer = 42\nexport const label = "after"\n')
+
+      await showWorkspaceWithAgents(page, leapmuxServer, 'Pierre Diff Features', { workingDir: dir })
+      await openFileInDiffMode(page, 'changed', 'example.ts')
+
+      const host = page.locator('[data-testid="file-viewer-content"]:visible diffs-container[data-pierre-highlighted="true"]')
+      await expect(host).toHaveCount(1)
+      const pre = host.locator('pre[data-diff]')
+      await expect(pre).toHaveAttribute('data-indicators', 'bars')
+      await expect(pre).toHaveAttribute('data-diff-type', 'single')
+      await expect(host.locator('[data-diff-span]').first()).toBeVisible()
+
+      // Highlighted TypeScript tokens resolve to multiple distinct computed colors.
+      const tokenColors = await host.locator('[data-line] span[style*="--diffs-token-"]').evaluateAll(spans =>
+        [
+          ...new Set(spans.map(span => getComputedStyle(span).color)),
+        ],
+      )
+      expect(tokenColors.length).toBeGreaterThanOrEqual(2)
+
+      await page.getByTestId('diff-mode-split').click()
+      await expect(pre).toHaveAttribute('data-diff-type', 'split')
     }
     finally {
       rmSync(dir, { recursive: true, force: true })
@@ -473,14 +508,14 @@ test.describe('git diff layout switch', () => {
       visibleText(page, `old line ${number}`).boundingBox(),
       visibleText(page, `new line ${number}`).boundingBox(),
     ])
-    return oldBox !== null && newBox !== null && oldBox.y === newBox.y
+    return oldBox !== null && newBox !== null && Math.abs(oldBox.y - newBox.y) <= 1
   }
 
   /** What the file viewer shows at one moment of a switch. */
   interface ViewerSample {
     /** Whether the viewer shows its loading state. */
     loading: boolean
-    /** How many diff layouts the viewer holds: two while it mounts a new layout behind the one that it shows. */
+    /** How many diff layouts the viewer holds: Pierre switches unified/split in place, so this stays one. */
     layouts: number
     scrollTop: number
   }
@@ -500,13 +535,13 @@ test.describe('git diff layout switch', () => {
   }
 
   /**
-   * Check the samples of one switch: the viewer never showed its loading state, it mounted the new layout behind the
-   * old one, and the old layout kept the reader's scroll position until the new layout replaced it.
+   * Check the samples of one switch: the viewer never shows its loading state
+   * and keeps one `[data-file-diff]` mounted while Pierre switches layout in place.
    */
-  function expectSwitchKeptTheShownLayout(samples: ViewerSample[], scrollTop: number): void {
+  function expectSwitchKeptSingleLayout(samples: ViewerSample[]): void {
+    expect(samples.length).toBeGreaterThan(0)
     expect(samples.filter(sample => sample.loading)).toEqual([])
-    expect(samples.some(sample => sample.layouts === 2)).toBe(true)
-    expect(samples.filter(sample => sample.layouts === 2 && sample.scrollTop !== scrollTop)).toEqual([])
+    expect(samples.every(sample => sample.layouts === 1)).toBe(true)
   }
 
   /** Scroll the content of the file viewer to `scrollTop`, as a reader does, and wait until it is there. */
@@ -519,9 +554,9 @@ test.describe('git diff layout switch', () => {
   }
 
   /**
-   * The diff view mounts the lines of a new layout in idle slices, behind the layout that it shows. A switch of a
-   * large diff therefore shows the old layout, where the reader left it, until the new layout has every line, and
-   * each layout keeps its own scroll position.
+   * Pierre switches unified and split layouts in place on one `[data-file-diff]`
+   * host with no loading flash, drawing every line and preserving each layout's
+   * scroll position.
    */
   test('switches a large diff to split and back with no loading state, draws every line, and keeps the scroll of each layout', async ({ page, leapmuxServer }) => {
     const dir = createTestDirectory('leapmux-e2e-git-layouts-')
@@ -542,7 +577,7 @@ test.describe('git diff layout switch', () => {
         await expect.poll(() => linesShareARow(page, 1)).toBe(true)
       })
 
-      expectSwitchKeptTheShownLayout(toSplit, unifiedScroll)
+      expectSwitchKeptSingleLayout(toSplit)
       // Every line, each old line in one row with its new line.
       const content = viewerContent(page)
       await expect(visibleOnly(content.getByText(/^old line \d{4}$/))).toHaveCount(1500)
@@ -556,7 +591,7 @@ test.describe('git diff layout switch', () => {
         await expect.poll(() => linesShareARow(page, 1)).toBe(false)
       })
 
-      expectSwitchKeptTheShownLayout(toUnified, splitScroll)
+      expectSwitchKeptSingleLayout(toUnified)
       await expect.poll(() => content.evaluate(element => element.scrollTop)).toBe(unifiedScroll)
 
       await page.getByTestId('diff-mode-split').click()

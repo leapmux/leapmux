@@ -63,7 +63,7 @@ describe('answerDiffRequest', () => {
     }))
   })
 
-  it('posts no hunks back for a patch, whose hunks the client holds', () => {
+  it('returns the patch hunks cleanly if a hunks request reaches the worker', () => {
     const hunks: StructuredPatchHunk[] = [
       {
         oldStart: 1,
@@ -80,8 +80,7 @@ describe('answerDiffRequest', () => {
       input: { kind: 'hunks', hunks },
     })
 
-    expect(response.diff.hunks).toBeNull()
-    expect(response.diff.wordDiffs).toEqual(computeDiff({ kind: 'hunks', hunks }).wordDiffs)
+    expect(response.diff).toEqual(computeDiff({ kind: 'hunks', hunks }))
   })
 })
 

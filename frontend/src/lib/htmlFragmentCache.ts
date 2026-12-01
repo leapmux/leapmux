@@ -8,7 +8,7 @@ import { lruSet } from './mapLru'
 // string caches (renderMarkdown / the per-row render cache) already make the
 // STRING cheap to re-obtain, but every remount still re-assigned it via
 // `innerHTML`, forcing the browser to re-PARSE the same markup — 50-80KB of
-// Shiki span soup for a code-heavy body — on each re-entry. This cache keeps
+// highlighted span markup for a code-heavy body — on each re-entry. This cache keeps
 // the parse: each distinct HTML string is parsed ONCE into a detached
 // <template>, and every (re)application deep-clones the template's content,
 // which is several times cheaper than parsing for large bodies.

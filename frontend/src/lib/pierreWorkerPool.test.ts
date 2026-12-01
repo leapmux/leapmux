@@ -1,0 +1,112 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DEFAULT_THEME_ID } from '~/styles/themes'
+import {
+  holdWorkerReplies,
+  recordWorkerRequests,
+  resetWorkerStandIns,
+  settleWorkerReplies,
+} from '~/test-support/fakeWorker'
+import {
+  _resetHighlightsWasmForTest,
+  _setHighlightsWasmAvailableForTest,
+} from './highlightsEngine'
+import {
+  getPierreWorkerPool,
+  resetPierreWorkerPoolForTests,
+  syncPierreWorkerPoolTheme,
+} from './pierreWorkerPool'
+import { syntaxPairFor } from './syntaxThemes'
+import { _resetSyntaxCodePolarityForTests, setSyntaxTheme } from './syntaxThemeStore'
+
+describe('pierreWorkerPool', () => {
+  afterEach(async () => {
+    resetWorkerStandIns()
+    resetPierreWorkerPoolForTests()
+    _resetHighlightsWasmForTest()
+    _resetSyntaxCodePolarityForTests()
+    vi.unstubAllGlobals()
+    await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID))
+    await settleWorkerReplies()
+  })
+
+  it('returns undefined before WASM is ready or when Worker is absent', () => {
+    _setHighlightsWasmAvailableForTest(false)
+    expect(getPierreWorkerPool()).toBeUndefined()
+
+    _resetHighlightsWasmForTest({ skipSyncInit: true })
+    expect(getPierreWorkerPool()).toBeUndefined()
+
+    _resetHighlightsWasmForTest()
+    vi.stubGlobal('Worker', undefined)
+    expect(getPierreWorkerPool()).toBeUndefined()
+  })
+
+  it('creates a singleton pool configured for @pierre/highlights, @pierre/patches, word-alt, and worker-only offloading', () => {
+    const pool = getPierreWorkerPool()
+    expect(pool).toBeDefined()
+    expect(getPierreWorkerPool()).toBe(pool)
+    expect(pool!.getPreferredHighlighter()).toBe('highlights')
+    expect(pool!.getDiffRenderOptions()).toMatchObject({
+      preferredDiffLib: '@pierre/patches',
+      lineDiffType: 'word-alt',
+    })
+    expect(pool!.getStats().configuredWorkers).toBe(1)
+    // mainThreadMaxCharacters is omitted (-1), so even 0-char and 1-char files offload to the worker.
+    expect(pool!.shouldHighlightOnMainThread({
+      name: 'empty.ts',
+      contents: '',
+      lang: 'typescript',
+    })).toBe(false)
+    expect(pool!.shouldHighlightOnMainThread({
+      name: 'a.ts',
+      contents: 'x',
+      lang: 'typescript',
+    })).toBe(false)
+  })
+
+  it('registers vendored Zed light themes and syncs theme changes without blocking setSyntaxTheme', async () => {
+    const pool = getPierreWorkerPool()!
+    await pool.initialize()
+    await settleWorkerReplies()
+
+    const hold = holdWorkerReplies('lib/pierreDiffsWorker.ts')
+    const requests = recordWorkerRequests('lib/pierreDiffsWorker.ts')
+
+    // setSyntaxTheme resolves immediately even while the Pierre worker replies are held.
+    const nord = syntaxPairFor('nord')
+    await setSyntaxTheme(nord)
+    await settleWorkerReplies()
+
+    expect(requests.some(req => req.type === 'set-render-options')).toBe(true)
+    expect(hold.pending()).toBeGreaterThan(0)
+
+    await hold.release()
+    await settleWorkerReplies()
+
+    expect(pool.getFileRenderOptions().theme).toEqual({
+      light: nord.light,
+      dark: nord.dark,
+    })
+  })
+
+  it('treats syncPierreWorkerPoolTheme as a no-op before the pool exists', async () => {
+    await expect(syncPierreWorkerPoolTheme(syntaxPairFor('tokyo-night'))).resolves.toBeUndefined()
+  })
+
+  it('terminates the pool and unsubscribes theme updates on resetPierreWorkerPoolForTests', async () => {
+    const first = getPierreWorkerPool()!
+    const requests = recordWorkerRequests('lib/pierreDiffsWorker.ts')
+    await first.initialize()
+    await settleWorkerReplies()
+
+    resetPierreWorkerPoolForTests()
+    const countAfterReset = requests.length
+
+    await setSyntaxTheme(syntaxPairFor('nord'))
+    await settleWorkerReplies()
+    expect(requests.length).toBe(countAfterReset)
+
+    const second = getPierreWorkerPool()!
+    expect(second).not.toBe(first)
+  })
+})

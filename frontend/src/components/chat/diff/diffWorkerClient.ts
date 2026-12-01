@@ -129,19 +129,13 @@ function sameDiffInput(a: DiffInput, b: DiffInput): boolean {
 
 /**
  * The diff that a worker reply states for `input`. A worker that could not
- * start, failed or ran past its budget leaves the view a diff that needs no
- * search, and the request is not retried. A `hunks` input keeps its own hunks
- * (see PostedDiff).
+ * start, failed, returned malformed data without hunks, or ran past its budget
+ * leaves the view a diff that needs no search, and the request is not retried.
  */
 function receivedDiff(input: DiffInput, posted: PostedDiff | null): ComputedDiff {
-  if (posted === null)
+  if (posted === null || !Array.isArray(posted.hunks))
     return fallbackDiff(input)
-  if (input.kind === 'hunks')
-    return { ...posted, hunks: input.hunks }
-  // The worker posts the hunks of every `texts` input; a reply without them is broken.
-  return posted.hunks === null
-    ? fallbackDiff(input)
-    : { ...posted, hunks: posted.hunks }
+  return posted
 }
 
 function dispatch(key: string, input: DiffInput, demand: WorkerDemand): void {

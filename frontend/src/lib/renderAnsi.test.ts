@@ -1,8 +1,12 @@
+import { createMemo, createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import * as highlightsEngine from './highlightsEngine'
 import { containsAnsi, escapeHtml, renderAnsi, stripAnsi } from './renderAnsi'
-import { _resetShikiStyleClassesForTest } from './shikiStyleClass'
-import { readInjectedShikiRules } from './shikiStyleClass.testkit'
-import { shikiHighlighter } from './shikiSyncHighlighter'
+import { _resetSyntaxStyleClassesForTest } from './syntaxStyleClass'
+import { readInjectedSyntaxRules } from './syntaxStyleClass.testkit'
+import { syntaxPairFor } from './syntaxThemes'
+import * as syntaxThemes from './syntaxThemes'
+import { setSyntaxThemePair } from './syntaxThemeState'
 
 const ESC = '\x1B'
 const RED = `${ESC}[31m`
@@ -62,6 +66,21 @@ describe('containsAnsi', () => {
 })
 
 describe('renderAnsi', () => {
+  beforeEach(() => {
+    _resetSyntaxStyleClassesForTest()
+    setSyntaxThemePair(syntaxPairFor('default'))
+    highlightsEngine._setHighlightsWasmAvailableForTest(null)
+    highlightsEngine._resetHighlightsWasmForTest()
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    vi.restoreAllMocks()
+    setSyntaxThemePair(syntaxPairFor('default'))
+    highlightsEngine._setHighlightsWasmAvailableForTest(null)
+    highlightsEngine._resetHighlightsWasmForTest()
+  })
+
   it('produces a <pre><code> wrapper for ANSI-bearing input', () => {
     const html = renderAnsi(`${RED}error${RESET}`)
     expect(html).toMatch(/<pre[^>]*>/)
@@ -69,56 +88,57 @@ describe('renderAnsi', () => {
     expect(html).toContain('error')
   })
 
-  it('produces a <pre class="shiki"> root for colored text', () => {
+  it('produces a <pre class="highlights"> root for colored text', () => {
     const html = renderAnsi(`${RED}red text${RESET}`)
-    expect(html).toContain('class="shiki')
+    expect(html).toContain('<pre class="highlights"><code>')
     expect(html).toContain('red text')
   })
 
-  it('produces CSS variable-based styles for colored text', () => {
-    const html = renderAnsi(`${RED}red${RESET}`)
-    expect(html).toContain('--shiki-light:')
-    expect(html).toContain('--shiki-dark:')
+  it('injects --hls-light and --hls-dark rules for colored text', () => {
+    renderAnsi(`${RED}red${RESET}`)
+    const rules = readInjectedSyntaxRules()
+    expect(rules).toContain('--hls-light:')
+    expect(rules).toContain('--hls-dark:')
   })
 
-  it('preserves the surrounding text when ANSI is mixed with plain content', () => {
+  it('preserves surrounding text when ANSI is mixed with plain content', () => {
     const html = renderAnsi(`prefix ${GREEN}ok${RESET} suffix`)
     expect(html).toContain('prefix')
     expect(html).toContain('ok')
     expect(html).toContain('suffix')
   })
 
-  it('produces output for plain text (no ANSI sequences)', () => {
+  it('produces output for plain text without ANSI sequences', () => {
     const html = renderAnsi('plain output')
     expect(html).toMatch(/<pre[^>]*>/)
     expect(html).toContain('plain output')
   })
 
-  it('escapes HTML characters in content via the shiki path', () => {
+  it('escapes HTML characters in content via the highlights path', () => {
     const html = renderAnsi('<script>alert("xss")</script>')
     expect(html).not.toContain('<script>')
-    // Shiki uses XML numeric entities (&#x3C;) for '<'
-    expect(html).toContain('&#x3C;script>')
+    expect(html).toContain('&lt;script&gt;')
   })
 
   it('emits at least one styled span per color across a multi-color string', () => {
     const html = renderAnsi(`${RED}red${RESET} ${GREEN}green${RESET}`)
     expect(html).toContain('red')
     expect(html).toContain('green')
-    // Each color yields its own token span.
     const spanCount = (html.match(SPAN_TAG_RE) || []).length
     expect(spanCount).toBeGreaterThanOrEqual(2)
   })
 
-  it('renders background colors with --shiki-*-bg variables', () => {
-    const html = renderAnsi(`${ESC}[41mred bg${RESET}`)
-    expect(html).toContain('red bg')
-    // Background colors produce --shiki-light-bg / --shiki-dark-bg variables
-    expect(html).toContain('--shiki-light-bg:')
-    expect(html).toContain('--shiki-dark-bg:')
+  it('injects --hls-*-bg and font-style/weight/decoration variables for SGR sequences', () => {
+    renderAnsi(`${ESC}[1;3;4;41mstyled bg${RESET}`)
+    const rules = readInjectedSyntaxRules()
+    expect(rules).toContain('--hls-light-bg:')
+    expect(rules).toContain('--hls-dark-bg:')
+    expect(rules).toContain('--hls-light-font-weight:bold')
+    expect(rules).toContain('--hls-light-font-style:italic')
+    expect(rules).toContain('--hls-light-text-decoration:underline')
   })
 
-  it('does not include the raw ESC character in the rendered HTML', () => {
+  it('does not include the raw ESC character in rendered HTML', () => {
     const html = renderAnsi(`${RED}colored${RESET}`)
     expect(html.includes('\x1B')).toBe(false)
   })
@@ -138,25 +158,40 @@ describe('renderAnsi', () => {
     expect(html).toContain('after')
   })
 
-  describe('fallback on shiki error', () => {
-    afterEach(() => {
-      vi.restoreAllMocks()
-    })
+  it('falls back to plain <pre><code> when WASM is not ready and updates reactively when ready', () => {
+    vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})))
+    highlightsEngine._resetHighlightsWasmForTest({ skipSyncInit: true })
 
-    it('falls back to escaped HTML when shiki throws', () => {
-      vi.spyOn(shikiHighlighter, 'codeToHtml').mockImplementation(() => {
-        throw new Error('regex engine failure')
+    createRoot((dispose) => {
+      const output = createMemo(() => renderAnsi(`${RED}red${RESET}`))
+      expect(output()).toBe('<pre><code>red</code></pre>')
+
+      highlightsEngine._resetHighlightsWasmForTest()
+      expect(output()).toContain('<pre class="highlights"><code>')
+      expect(output()).toContain('class="hl-')
+      dispose()
+    })
+  })
+
+  it('falls back to plain <pre><code> when an active theme is not loaded synchronously yet', () => {
+    vi.spyOn(syntaxThemes, 'getLoadedSyntaxTheme').mockReturnValue(undefined)
+    const html = renderAnsi(`${RED}<b>red</b>${RESET}`)
+    expect(html).toBe('<pre><code>&lt;b&gt;red&lt;/b&gt;</code></pre>')
+  })
+
+  describe('fallback on tokenizer error', () => {
+    it('falls back to escaped HTML when tokenizeLines throws', () => {
+      vi.spyOn(highlightsEngine, 'tokenizeLines').mockImplementation(() => {
+        throw new Error('wasm failure')
       })
 
       const html = renderAnsi('<b>bold</b>')
-      expect(html).toContain('<pre><code>')
-      expect(html).toContain('&lt;b&gt;bold&lt;/b&gt;')
-      expect(html).not.toContain('<b>')
+      expect(html).toBe('<pre><code>&lt;b&gt;bold&lt;/b&gt;</code></pre>')
     })
 
     it('strips terminal controls from fallback HTML', () => {
-      vi.spyOn(shikiHighlighter, 'codeToHtml').mockImplementation(() => {
-        throw new Error('regex engine failure')
+      vi.spyOn(highlightsEngine, 'tokenizeLines').mockImplementation(() => {
+        throw new Error('wasm failure')
       })
 
       const html = renderAnsi(`before${ESC}[2K<script>after</script>`)
@@ -168,27 +203,24 @@ describe('renderAnsi', () => {
 
 describe('renderAnsi shared token-style classes', () => {
   beforeEach(() => {
-    _resetShikiStyleClassesForTest()
+    _resetSyntaxStyleClassesForTest()
   })
 
-  it('emits class-based token spans (no inline span styles) and injects the rules', () => {
+  it('emits class-based hl-* token spans (no inline styles) and injects the rules', () => {
     const html = renderAnsi(`${GREEN}green${RESET} plain`)
-    // Token spans carry shared classes; only the <pre> keeps its rootStyle.
-    expect(html).toContain('class="sk-')
+    expect(html).toContain('class="hl-')
     expect(html).not.toContain('<span style=')
-    // Every referenced class has an injected dual-theme rule (this path runs on
-    // the main thread, so the transformer injects directly -- see shikiStyleClass).
-    const rules = readInjectedShikiRules()
+    const rules = readInjectedSyntaxRules()
     const classes = [
-      ...html.matchAll(/class="(sk-[0-9a-z-]+)"/g),
+      ...html.matchAll(/class="(hl-[0-9a-z-]+)"/g),
     ].map(m => m[1])
     expect(classes.length).toBeGreaterThan(0)
     for (const className of new Set(classes))
       expect(rules).toContain(`.${className}{`)
-    expect(rules).toContain('--shiki-light')
+    expect(rules).toContain('--hls-light')
   })
 
-  it('keeps the visible payload intact across the class conversion', () => {
+  it('keeps the visible payload intact across class conversion', () => {
     const raw = `${RED}red${RESET} tail`
     const html = renderAnsi(raw)
     const textOnly = html.replace(/<[^>]+>/g, '')

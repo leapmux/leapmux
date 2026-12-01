@@ -7,7 +7,12 @@ import { clamp } from '~/lib/clamp'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { extractLineRange, extractSelectionMarkdown } from '~/lib/quoteUtils'
 import { attachTapSelect } from '~/lib/tapSelect'
-import { selectionInside } from '~/lib/textSelection'
+import {
+  selectionClientRectsInContainer,
+  selectionInside,
+  selectionRangesInContainer,
+  selectionTextInContainer,
+} from '~/lib/textSelection'
 import { readViewportRect, subscribeVisualViewport } from '~/lib/visualViewport'
 import * as styles from './SelectionQuotePopover.css'
 
@@ -117,10 +122,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         return
 
       // Position the popover above the end of the selection
-      const range = selection.getRangeAt(0)
-      const rects = [
-        ...range.getClientRects(),
-      ]
+      const rects = selectionClientRectsInContainer(selection, wrapperRef)
       if (rects.length === 0) {
         setSelectionActive(false)
         return
@@ -155,9 +157,7 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
         hidePopover()
         return
       }
-      const rects = [
-        ...selection.getRangeAt(0).getClientRects(),
-      ]
+      const rects = selectionClientRectsInContainer(selection, wrapperRef)
       if (rects.length === 0) {
         setSelectionActive(false)
         hidePopover()
@@ -176,13 +176,13 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     e.preventDefault()
     e.stopPropagation()
     const selection = window.getSelection()
-    if (!selection || selection.isCollapsed)
+    if (!selection || !wrapperRef || selectionRangesInContainer(selection, wrapperRef).length === 0)
       return
 
-    const lineRange = extractLineRange(selection)
+    const lineRange = extractLineRange(selection, wrapperRef)
     const text = lineRange
-      ? selection.toString()
-      : extractSelectionMarkdown(selection)
+      ? selectionTextInContainer(selection, wrapperRef)
+      : extractSelectionMarkdown(selection, wrapperRef)
     // AWAITED, and the three statements below run only on a write that landed.
     // Clearing the highlight and closing the popover is what tells the user
     // "copied"; doing it after a failed write reported a copy that never
@@ -199,14 +199,14 @@ export function SelectionQuotePopover(props: SelectionQuotePopoverProps): JSX.El
     e.preventDefault()
     e.stopPropagation()
     const selection = window.getSelection()
-    if (!selection || selection.isCollapsed)
+    if (!selection || !wrapperRef || selectionRangesInContainer(selection, wrapperRef).length === 0)
       return
 
-    const lineRange = extractLineRange(selection)
+    const lineRange = extractLineRange(selection, wrapperRef)
     // Use plain text for file view quotes (with line ranges), markdown for chat quotes
     const text = lineRange
-      ? selection.toString()
-      : extractSelectionMarkdown(selection)
+      ? selectionTextInContainer(selection, wrapperRef)
+      : extractSelectionMarkdown(selection, wrapperRef)
     props.onQuote(text, lineRange?.startLine, lineRange?.endLine)
     selection.removeAllRanges()
     setSelectionActive(false)

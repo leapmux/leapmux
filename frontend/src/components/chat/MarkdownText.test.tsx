@@ -18,7 +18,6 @@ import {
 } from '~/lib/localLinks'
 import { _resetLocalMarkdownImageCacheForTest, acquireLocalMarkdownImage, clearLocalMarkdownImageCache } from '~/lib/localMarkdownImages'
 import { _resetMarkdownCache, getCachedMarkdownHtml, requestMarkdownHtml } from '~/lib/renderMarkdown'
-import { shikiHighlighter } from '~/lib/shikiSyncHighlighter'
 import { syntaxPairFor } from '~/lib/syntaxThemes'
 import { setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { DEFAULT_THEME_ID } from '~/styles/themes'
@@ -39,7 +38,7 @@ import { SKELETON_LINE_PITCH_PX } from './widgets/ChatRowSkeleton'
 // (see ~/test-support/fakeWorker). A test that needs a body to wait holds the
 // replies of that worker.
 
-/** A body whose HTML depends on the syntax theme: Shiki colours its code. */
+/** A body whose HTML depends on the syntax theme. */
 const CODE_BODY = '```ts\nconst answer = 42\n```'
 
 /** The HTML of `**x**`, as the Markdown worker renders it. */
@@ -62,7 +61,7 @@ function recordRenderRequests(): () => string[] {
  * cache.
  */
 async function changeSyntaxTheme(): Promise<void> {
-  await setSyntaxTheme(syntaxPairFor('nord'), shikiHighlighter)
+  await setSyntaxTheme(syntaxPairFor('nord'))
 }
 
 beforeEach(() => {
@@ -71,7 +70,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   // The theme is module state, so put the theme of the file back for the next test.
-  await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID), shikiHighlighter)
+  await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID))
 })
 
 describe('MarkdownText', () => {

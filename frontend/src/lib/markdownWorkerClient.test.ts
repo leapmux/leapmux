@@ -14,7 +14,7 @@ const PAIR = { light: 'github-light', dark: 'github-dark' }
 async function importClient() {
   vi.resetModules()
   const client = await import('./markdownWorkerClient')
-  const { setSyntaxThemePair } = await import('./shikiThemes')
+  const { setSyntaxThemePair } = await import('./syntaxThemeState')
   setSyntaxThemePair(PAIR)
   return { ...client, setSyntaxThemePair }
 }
@@ -94,11 +94,11 @@ describe('markdownWorkerClient', () => {
     await Promise.resolve()
     expect(settled).toBe(false)
 
-    answer(captured(workers, 1), 0, '<p>second</p>', { 'sk-x-1': '--shiki-light:#abc' })
+    answer(captured(workers, 1), 0, '<p>second</p>', { 'hl-x-1': '--hls-light:#abc' })
     await expect(second).resolves.toEqual({
       html: '<p>second</p>',
       retryable: false,
-      styles: { 'sk-x-1': '--shiki-light:#abc' },
+      styles: { 'hl-x-1': '--hls-light:#abc' },
     })
   })
 

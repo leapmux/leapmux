@@ -10,6 +10,7 @@ import { assembledMessageRow } from '~/test-support/assembledMessages'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { renderMessageContent, renderPendingMessageContent } from '~/test-support/messageContentRenderer'
 import { testMessageSources } from '~/test-support/messageRenderSources'
+import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { ThinkingMessage, UnrecognizedMessage } from './messageRenderers'
 import { MESSAGE_UI_KEY } from './messageUiKeys'
 import { resolveMessageForRendering } from './providers/registry'
@@ -139,16 +140,17 @@ function makeFakeMessage(content: Record<string, unknown>): AgentChatMessage {
 describe('write/edit tool_use messages state the change they request', () => {
   const writeInput = { file_path: '/tmp/test.go', content: 'package main\n\nfunc main() {}\n' }
 
-  it('states a Write as a request on the pending row while no result has landed', () => {
+  it('states a Write as a request on the pending row while no result has landed', async () => {
     const category = { kind: 'tool_use' } as MessageCategory
     const parsed = makeToolUseMessage('Write', writeInput)
     const row = render(() => renderMessageContent(parsed, undefined, category, AgentProvider.CLAUDE_CODE))
     const pending = render(() => renderPendingMessageContent(parsed, undefined, category, AgentProvider.CLAUDE_CODE))
+    await settleWorkerReplies()
     // The header surfaces the file path, and the request row states no requested change.
     expect(row.container.textContent).toContain('test.go')
     expect(row.container.textContent).not.toContain('Requested changes')
     expect(pending.container.textContent).toContain('Requested changes')
-    expect(pending.container.textContent).toContain('package main')
+    expect(composedTextContent(pending.container)).toContain('package main')
   })
 
   it('never states the requested change on the request row, also once the result lands', () => {
@@ -207,9 +209,10 @@ describe('write/edit tool_use messages state the change they request', () => {
     const row = render(() => renderMessageContent(parsed, undefined, category, AgentProvider.CLAUDE_CODE))
     const { container } = render(() => renderPendingMessageContent(parsed, undefined, category, AgentProvider.CLAUDE_CODE))
     await settleWorkerReplies()
-    expect(container.textContent).toContain('Requested changes')
-    expect(container.textContent).toContain('beforeMarkerXYZ')
-    expect(container.textContent).toContain('afterMarkerXYZ')
+    const pendingText = composedTextContent(container)
+    expect(pendingText).toContain('Requested changes')
+    expect(pendingText).toContain('beforeMarkerXYZ')
+    expect(pendingText).toContain('afterMarkerXYZ')
     // The request row's header shows the file path.
     expect(row.container.textContent).toContain('test.go')
   })
@@ -242,22 +245,25 @@ function makeReadToolResult(resultContent: string, context?: Partial<MessageCont
 }
 
 describe('read tool_result without structured data renders as ReadResultView', () => {
-  it('renders tab-delimited content with line numbers', () => {
+  it('renders tab-delimited content with line numbers', async () => {
     const container = makeReadToolResult('1\tfoo\n2\tbar\n3\tbaz').render()
-    // ReadFileResultView renders line numbers as distinct elements.
-    expect(container.textContent).toContain('1')
-    expect(container.textContent).toContain('foo')
-    expect(container.textContent).toContain('bar')
-    expect(container.textContent).toContain('baz')
+    await settleWorkerReplies()
+    const text = composedTextContent(container)
+    expect(text).toContain('1')
+    expect(text).toContain('foo')
+    expect(text).toContain('bar')
+    expect(text).toContain('baz')
     // Should use codeViewContainer (ReadResultView), not toolResultContentPre.
     expect(container.querySelector('[class*="codeView"]')).not.toBeNull()
   })
 
-  it('strips [result-id: ...] suffix and still renders as ReadResultView', () => {
+  it('strips [result-id: ...] suffix and still renders as ReadResultView', async () => {
     const container = makeReadToolResult('1\tfoo\n2\tbar\n\n[result-id: r7]').render()
+    await settleWorkerReplies()
     expect(container.querySelector('[class*="codeView"]')).not.toBeNull()
-    expect(container.textContent).toContain('foo')
-    expect(container.textContent).not.toContain('result-id')
+    const text = composedTextContent(container)
+    expect(text).toContain('foo')
+    expect(text).not.toContain('result-id')
   })
 
   it('falls back to preformatted text for non-parseable content', () => {

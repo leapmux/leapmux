@@ -5,8 +5,12 @@
  * colored.
  */
 
-/** The elements that hold the text of a colored line. The app marks each token span with it. */
-export const SYNTAX_TOKEN_SELECTOR = '[data-shiki-token]'
+/**
+ * The elements that hold the text of a colored line: light-DOM inline/Markdown
+ * tokens marked with `data-syntax-token` and Pierre Shadow DOM token spans
+ * inside a highlighted `<diffs-container>`.
+ */
+export const SYNTAX_TOKEN_SELECTOR = '[data-syntax-token], diffs-container[data-pierre-highlighted="true"] [data-line] span[style*="--diffs-token-"]'
 
 /** The part of a Playwright page that the wait reads. A Playwright `Page` has this shape. */
 export interface SyntaxColorPage {

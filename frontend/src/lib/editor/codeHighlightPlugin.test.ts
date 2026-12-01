@@ -8,7 +8,7 @@ import { Schema } from '@milkdown/prose/model'
 import { EditorState, TextSelection } from '@milkdown/prose/state'
 import { Decoration, EditorView } from '@milkdown/prose/view'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { setSyntaxThemePair, syntaxThemeKey, syntaxThemePair } from '~/lib/shikiThemes'
+import { setSyntaxThemePair, syntaxThemeKey, syntaxThemePair } from '~/lib/syntaxThemeState'
 import { CODE_HIGHLIGHT_REFRESH, codeHighlightKey, createCodeHighlightPlugin, refreshCodeHighlight } from './codeHighlightPlugin'
 import { codeTokenKey, createCodeTokenCache } from './codeTokenCache'
 
@@ -181,12 +181,12 @@ describe('createCodeHighlightPlugin', () => {
       code: 'const a = 1',
       pair: syntaxThemePair(),
     })
-    expect(styled(view, 'sk-keyword')).toEqual([])
+    expect(styled(view, 'hl-keyword')).toEqual([])
 
-    await calls[0]!.answer(firstWordTokens('const a = 1', 'sk-keyword'))
+    await calls[0]!.answer(firstWordTokens('const a = 1', 'hl-keyword'))
 
-    expect(styled(view, 'sk-keyword')).toEqual(['const'])
-    expect(view.dom.querySelector('.sk-keyword')?.classList.contains('shiki')).toBe(true)
+    expect(styled(view, 'hl-keyword')).toEqual(['const'])
+    expect(view.dom.querySelector('.hl-keyword')?.classList.contains('syntax-token')).toBe(true)
   })
 
   it('decorates each line of a multi-line block at the characters of its tokens', async () => {
@@ -197,14 +197,14 @@ describe('createCodeHighlightPlugin', () => {
 
     await calls[0]!.answer([
       [
-        { content: 'function', className: 'sk-k' },
+        { content: 'function', className: 'hl-k' },
         { content: ' f() {' },
       ],
       [
         { content: '  ' },
-        { content: 'return', className: 'sk-k' },
+        { content: 'return', className: 'hl-k' },
         { content: ' ' },
-        { content: '42', className: 'sk-n' },
+        { content: '42', className: 'hl-n' },
       ],
       [
         { content: '}' },
@@ -223,27 +223,27 @@ describe('createCodeHighlightPlugin', () => {
       { from: 18, to: 24, text: 'return' },
       { from: 25, to: 27, text: '42' },
     ])
-    expect(styled(view, 'sk-k')).toEqual(['function', 'return'])
-    expect(styled(view, 'sk-n')).toEqual(['42'])
+    expect(styled(view, 'hl-k')).toEqual(['function', 'return'])
+    expect(styled(view, 'hl-n')).toEqual(['42'])
   })
 
   it('keeps the decorations of the old text while the new text tokenizes', async () => {
     const { view, calls } = track(setup([
       { language: 'typescript', text: 'const a' },
     ]))
-    await calls[0]!.answer(firstWordTokens('const a', 'sk-old'))
+    await calls[0]!.answer(firstWordTokens('const a', 'hl-old'))
 
     typeAtEnd(view, 'b')
 
     // The edit mapped the old decorations; the block did not flash to plain.
-    expect(styled(view, 'sk-old')).toEqual(['const'])
+    expect(styled(view, 'hl-old')).toEqual(['const'])
     expect(calls).toHaveLength(2)
     expect(calls[1]!.code).toBe('const ab')
 
-    await calls[1]!.answer(firstWordTokens('const ab', 'sk-new'))
+    await calls[1]!.answer(firstWordTokens('const ab', 'hl-new'))
 
-    expect(styled(view, 'sk-old')).toEqual([])
-    expect(styled(view, 'sk-new')).toEqual(['const'])
+    expect(styled(view, 'hl-old')).toEqual([])
+    expect(styled(view, 'hl-new')).toEqual(['const'])
   })
 
   it('asks for one text at a time, then for the text that the block holds then', async () => {
@@ -257,11 +257,11 @@ describe('createCodeHighlightPlugin', () => {
     // The first request is still out, so the edits asked for nothing.
     expect(calls.map(call => call.code)).toEqual(['let x'])
 
-    await calls[0]!.answer(firstWordTokens('let x', 'sk-a'))
+    await calls[0]!.answer(firstWordTokens('let x', 'hl-a'))
 
     expect(calls.map(call => call.code)).toEqual(['let x', 'let x123'])
-    await calls[1]!.answer(firstWordTokens('let x123', 'sk-b'))
-    expect(styled(view, 'sk-b')).toEqual(['let'])
+    await calls[1]!.answer(firstWordTokens('let x123', 'hl-b'))
+    expect(styled(view, 'hl-b')).toEqual(['let'])
     expect(calls).toHaveLength(2)
   })
 
@@ -273,7 +273,7 @@ describe('createCodeHighlightPlugin', () => {
     expect(codeHighlightKey.getState(view.state)?.pending).toEqual([])
   })
 
-  it('leaves a block whose language Shiki does not bundle plain, and asks for nothing', () => {
+  it('leaves a block whose language the highlighter does not bundle plain, and asks for nothing', () => {
     const { view, calls } = track(setup([
       { language: 'not-a-language', text: 'plain text here' },
     ]))
@@ -300,7 +300,7 @@ describe('createCodeHighlightPlugin', () => {
     view.destroy()
 
     await calls[0]!.answer(answered
-      ? firstWordTokens('const a', 'sk-late')
+      ? firstWordTokens('const a', 'hl-late')
       : null)
 
     expect(calls).toHaveLength(1)
@@ -313,15 +313,15 @@ describe('createCodeHighlightPlugin', () => {
       { language: 'typescript', text: 'const a' },
       { language: 'python', text: 'def f' },
     ]))
-    await calls[0]!.answer(firstWordTokens('const a', 'sk-ts'))
-    await calls[1]!.answer(firstWordTokens('def f', 'sk-py'))
+    await calls[0]!.answer(firstWordTokens('const a', 'hl-ts'))
+    await calls[1]!.answer(firstWordTokens('def f', 'hl-py'))
 
     // Edit only the first block.
     typeAtEnd(view, 'b')
-    await calls[2]!.answer(firstWordTokens('const ab', 'sk-ts2'))
+    await calls[2]!.answer(firstWordTokens('const ab', 'hl-ts2'))
 
     expect(calls.map(call => call.code)).toEqual(['const a', 'def f', 'const ab'])
-    expect(styled(view, 'sk-py')).toEqual(['def'])
+    expect(styled(view, 'hl-py')).toEqual(['def'])
   })
 
   it('repaints under a new theme with the old colours until the new tokens arrive', async () => {
@@ -330,7 +330,7 @@ describe('createCodeHighlightPlugin', () => {
       const { view, calls } = track(setup([
         { language: 'typescript', text: 'const a' },
       ]))
-      await calls[0]!.answer(firstWordTokens('const a', 'sk-light'))
+      await calls[0]!.answer(firstWordTokens('const a', 'hl-light'))
 
       const other = { light: 'nord', dark: 'nord' }
       setSyntaxThemePair(other)
@@ -338,10 +338,10 @@ describe('createCodeHighlightPlugin', () => {
 
       expect(calls).toHaveLength(2)
       expect(calls[1]!.pair).toEqual(other)
-      expect(styled(view, 'sk-light')).toEqual(['const'])
+      expect(styled(view, 'hl-light')).toEqual(['const'])
 
-      await calls[1]!.answer(firstWordTokens('const a', 'sk-nord'))
-      expect(styled(view, 'sk-nord')).toEqual(['const'])
+      await calls[1]!.answer(firstWordTokens('const a', 'hl-nord'))
+      expect(styled(view, 'hl-nord')).toEqual(['const'])
     }
     finally {
       setSyntaxThemePair(original)
@@ -352,11 +352,11 @@ describe('createCodeHighlightPlugin', () => {
     const { view, calls } = track(setup([
       { language: 'typescript', text: 'const a' },
     ]))
-    await calls[0]!.answer(firstWordTokens('const a', 'sk-gone'))
+    await calls[0]!.answer(firstWordTokens('const a', 'hl-gone'))
 
     view.dispatch(view.state.tr.setNodeMarkup(0, undefined, { language: '' }))
 
-    expect(styled(view, 'sk-gone')).toEqual([])
+    expect(styled(view, 'hl-gone')).toEqual([])
   })
 
   it('colours again a span that a paste replaced with the same text', async () => {
@@ -364,15 +364,15 @@ describe('createCodeHighlightPlugin', () => {
     const { view, calls } = track(setup([
       { language: 'typescript', text: code },
     ]))
-    await calls[0]!.answer(everyWordTokens(code, 'sk-word'))
-    expect(styled(view, 'sk-word')).toEqual(['abc', 'def', 'ghi'])
+    await calls[0]!.answer(everyWordTokens(code, 'hl-word'))
+    expect(styled(view, 'hl-word')).toEqual(['abc', 'def', 'ghi'])
 
     // Replace "c de" (positions 3 to 7) with the same text. The mapping drops
     // the decorations inside the replaced range, and the block looks unchanged.
     view.dispatch(view.state.tr.insertText('c de', 3, 7))
 
     expect(view.state.doc.firstChild!.textContent).toBe(code)
-    expect(styled(view, 'sk-word')).toEqual(['abc', 'def', 'ghi'])
+    expect(styled(view, 'hl-word')).toEqual(['abc', 'def', 'ghi'])
     // The tokens of the text were known, so the worker was not asked again.
     expect(calls).toHaveLength(1)
   })
@@ -382,15 +382,15 @@ describe('createCodeHighlightPlugin', () => {
       { paragraph: 'x' },
       { language: 'typescript', text: 'const a' },
     ]))
-    await calls[0]!.answer(firstWordTokens('const a', 'sk-joined'))
-    expect(styled(view, 'sk-joined')).toEqual(['const'])
+    await calls[0]!.answer(firstWordTokens('const a', 'hl-joined'))
+    expect(styled(view, 'hl-joined')).toEqual(['const'])
 
     // Backspace at the start of the code block joins its text to the paragraph.
     view.dispatch(view.state.tr.join(blockPos(view, 1)))
 
     expect(view.state.doc.childCount).toBe(1)
     expect(view.state.doc.firstChild!.type.name).toBe('paragraph')
-    expect(view.dom.querySelector('.shiki')).toBeNull()
+    expect(view.dom.querySelector('.syntax-token')).toBeNull()
   })
 
   it('paints the blocks of a new editor from the tokens that an earlier editor received', async () => {
@@ -398,13 +398,13 @@ describe('createCodeHighlightPlugin', () => {
     const first = track(setup([
       { language: 'typescript', text: 'const a' },
     ], { tokenCache }))
-    await first.calls[0]!.answer(firstWordTokens('const a', 'sk-warm'))
+    await first.calls[0]!.answer(firstWordTokens('const a', 'hl-warm'))
 
     const second = track(setup([
       { language: 'typescript', text: 'const a' },
     ], { tokenCache }))
 
-    expect(styled(second.view, 'sk-warm')).toEqual(['const'])
+    expect(styled(second.view, 'hl-warm')).toEqual(['const'])
     expect(second.calls).toHaveLength(0)
   })
 
@@ -439,7 +439,7 @@ describe('createCodeHighlightPlugin', () => {
     const { view, calls } = track(setup([
       { language: 'typescript', text: code },
     ]))
-    await calls[0]!.answer(everyWordTokens(code, 'sk-old'))
+    await calls[0]!.answer(everyWordTokens(code, 'hl-old'))
     typeAtEnd(view, ' dd')
     const edited = `${code} dd`
 
@@ -454,14 +454,14 @@ describe('createCodeHighlightPlugin', () => {
       return eq.apply(this, args)
     }
     try {
-      await calls[1]!.answer(everyWordTokens(edited, 'sk-new'))
+      await calls[1]!.answer(everyWordTokens(edited, 'hl-new'))
     }
     finally {
       prototype.eq = eq
     }
 
-    expect(styled(view, 'sk-new')).toHaveLength(decorationCount + 1)
-    expect(styled(view, 'sk-old')).toEqual([])
+    expect(styled(view, 'hl-new')).toHaveLength(decorationCount + 1)
+    expect(styled(view, 'hl-old')).toEqual([])
     // A removal that compares each old decoration with every other one makes
     // about decorationCount² calls: 2,250,000 here.
     expect(eqCalls).toBeLessThan(decorationCount * 10)
@@ -476,8 +476,8 @@ describe('createCodeHighlightPlugin', () => {
       await calls[0]!.answer(null)
 
       expect(calls.map(call => call.code)).toEqual(['const a', 'const a'])
-      await calls[1]!.answer(firstWordTokens('const a', 'sk-retry'))
-      expect(styled(view, 'sk-retry')).toEqual(['const'])
+      await calls[1]!.answer(firstWordTokens('const a', 'hl-retry'))
+      expect(styled(view, 'hl-retry')).toEqual(['const'])
       expect(calls).toHaveLength(2)
     })
 
@@ -485,17 +485,17 @@ describe('createCodeHighlightPlugin', () => {
       const { view, calls } = track(setup([
         { language: 'typescript', text: 'const a' },
       ]))
-      await calls[0]!.answer(firstWordTokens('const a', 'sk-old'))
+      await calls[0]!.answer(firstWordTokens('const a', 'hl-old'))
       typeAtEnd(view, 'b')
 
       await calls[1]!.answer(null)
       await calls[2]!.answer(null)
       // The block keeps the colours of its old text while the plugin asks again.
-      expect(styled(view, 'sk-old')).toEqual(['const'])
+      expect(styled(view, 'hl-old')).toEqual(['const'])
       await calls[3]!.answer(null)
 
       expect(calls.slice(1).map(call => call.code)).toEqual(['const ab', 'const ab', 'const ab'])
-      expect(view.dom.querySelector('.shiki')).toBeNull()
+      expect(view.dom.querySelector('.syntax-token')).toBeNull()
       refreshCodeHighlight(view)
       expect(calls).toHaveLength(4)
     })
@@ -519,8 +519,8 @@ describe('createCodeHighlightPlugin', () => {
       ])
       await calls[3]!.answer(null)
       expect(calls).toHaveLength(5)
-      await calls[4]!.answer(firstWordTokens('const ab', 'sk-later'))
-      expect(styled(view, 'sk-later')).toEqual(['const'])
+      await calls[4]!.answer(firstWordTokens('const ab', 'hl-later'))
+      expect(styled(view, 'hl-later')).toEqual(['const'])
     })
 
     it('lets a new editor ask again for a text that an earlier editor shows plain', async () => {
@@ -540,8 +540,8 @@ describe('createCodeHighlightPlugin', () => {
       ], { tokenCache }))
 
       expect(second.calls).toHaveLength(1)
-      await second.calls[0]!.answer(firstWordTokens('const a', 'sk-second'))
-      expect(styled(second.view, 'sk-second')).toEqual(['const'])
+      await second.calls[0]!.answer(firstWordTokens('const a', 'hl-second'))
+      expect(styled(second.view, 'hl-second')).toEqual(['const'])
     })
 
     it('keeps asking after a tokenize that rejects', async () => {
@@ -552,8 +552,8 @@ describe('createCodeHighlightPlugin', () => {
       await calls[0]!.fail(new Error('the worker failed'))
 
       expect(calls).toHaveLength(2)
-      await calls[1]!.answer(firstWordTokens('const a', 'sk-after'))
-      expect(styled(view, 'sk-after')).toEqual(['const'])
+      await calls[1]!.answer(firstWordTokens('const a', 'hl-after'))
+      expect(styled(view, 'hl-after')).toEqual(['const'])
     })
   })
 
@@ -564,13 +564,13 @@ describe('createCodeHighlightPlugin', () => {
       ]))
       setComposing(view, true)
 
-      await calls[0]!.answer(firstWordTokens('const a', 'sk-late'))
-      expect(styled(view, 'sk-late')).toEqual([])
+      await calls[0]!.answer(firstWordTokens('const a', 'hl-late'))
+      expect(styled(view, 'hl-late')).toEqual([])
 
       setComposing(view, false)
       view.dom.dispatchEvent(new Event('compositionend'))
 
-      expect(styled(view, 'sk-late')).toEqual(['const'])
+      expect(styled(view, 'hl-late')).toEqual(['const'])
     })
 
     // The keys of the waiting blocks hold the theme of the state until the refresh
@@ -588,7 +588,7 @@ describe('createCodeHighlightPlugin', () => {
         setSyntaxThemePair(other)
         refreshCodeHighlight(view)
 
-        await calls[0]!.answer(firstWordTokens('const a', 'sk-old-theme'))
+        await calls[0]!.answer(firstWordTokens('const a', 'hl-old-theme'))
 
         expect(calls.map(call => call.code)).toEqual(['const a'])
 
@@ -599,11 +599,11 @@ describe('createCodeHighlightPlugin', () => {
         expect(calls.slice(1).map(call => ({ code: call.code, pair: call.pair }))).toEqual([
           { code: 'const a', pair: other },
         ])
-        await calls[1]!.answer(firstWordTokens('const a', 'sk-new-theme'))
+        await calls[1]!.answer(firstWordTokens('const a', 'hl-new-theme'))
         expect(calls.slice(2).map(call => ({ code: call.code, pair: call.pair }))).toEqual([
           { code: 'def f', pair: other },
         ])
-        expect(styled(view, 'sk-new-theme')).toEqual(['const'])
+        expect(styled(view, 'hl-new-theme')).toEqual(['const'])
       }
       finally {
         setSyntaxThemePair(original)
@@ -616,7 +616,7 @@ describe('createCodeHighlightPlugin', () => {
         { language: 'python', text: 'def f' },
       ]))
       setComposing(view, true)
-      await calls[0]!.answer(firstWordTokens('const a', 'sk-ts'))
+      await calls[0]!.answer(firstWordTokens('const a', 'hl-ts'))
 
       // A transaction that changes no document, as a composition dispatches.
       view.dispatch(view.state.tr.setSelection(TextSelection.create(view.state.doc, 2)))
@@ -627,10 +627,10 @@ describe('createCodeHighlightPlugin', () => {
 
       setComposing(view, false)
       view.dom.dispatchEvent(new Event('compositionend'))
-      await calls[1]!.answer(firstWordTokens('def f', 'sk-py'))
+      await calls[1]!.answer(firstWordTokens('def f', 'hl-py'))
 
-      expect(styled(view, 'sk-ts')).toEqual(['const'])
-      expect(styled(view, 'sk-py')).toEqual(['def'])
+      expect(styled(view, 'hl-ts')).toEqual(['const'])
+      expect(styled(view, 'hl-py')).toEqual(['def'])
       expect(calls).toHaveLength(2)
     })
   })

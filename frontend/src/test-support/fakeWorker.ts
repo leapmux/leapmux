@@ -4,7 +4,8 @@ import { vi } from 'vitest'
 // Stand-in Workers for the unit tests
 //
 // jsdom has no Worker, and every worker client of the app spawns one through
-// `createWorkerClient`. Two stand-ins take its place:
+// `createWorkerClient` or `@pierre/diffs`'s `WorkerPoolManager`. Two stand-ins
+// take its place:
 //
 // - AnsweringWorker, which `vitest.setup.ts` installs as the global Worker of
 //   every jsdom test. It runs the real request handler of the worker module that
@@ -27,21 +28,95 @@ export interface WorkerMessage {
   data: unknown
 }
 
+/** An error event, as a worker client or `WorkerPoolManager` reads it. */
+export interface WorkerErrorPayload {
+  type: 'error'
+  error: unknown
+  message: string
+}
+
+type WorkerEventListener = EventListenerOrEventListenerObject
+
+function invokeListener(listener: WorkerEventListener, event: Event): void {
+  if (typeof listener === 'function')
+    listener(event)
+  else
+    listener.handleEvent(event)
+}
+
+function createMessageEvent(data: unknown): MessageEvent {
+  if (typeof MessageEvent === 'function')
+    return new MessageEvent('message', { data })
+  return { type: 'message', data } as MessageEvent
+}
+
+function createErrorEvent(error: unknown): Event & WorkerErrorPayload {
+  const message = error instanceof Error
+    ? error.message
+    : String(error ?? 'Worker error')
+  if (typeof ErrorEvent === 'function') {
+    const event = new ErrorEvent('error', { error, message })
+    // Ensure `event.error` is preserved even in jsdom where ErrorEvent init can drop non-Error values.
+    if (!('error' in event) || event.error === null || event.error === undefined)
+      Object.defineProperty(event, 'error', { value: error, configurable: true })
+    return event as unknown as Event & WorkerErrorPayload
+  }
+  return { type: 'error', error, message } as Event & WorkerErrorPayload
+}
+
 /** A stand-in Worker that records each message that a client posts to it. */
 export class CapturingWorker<Req> {
   onmessage: ((event: WorkerMessage) => void) | null = null
-  onerror: (() => void) | null = null
+  onerror: ((event?: Event & WorkerErrorPayload) => void) | null = null
   /** Each message that a client posted, in order, as the client posted it. */
   messages: Req[] = []
   terminate = vi.fn()
 
-  postMessage(message: Req): void {
+  private readonly listeners = new Map<string, Set<WorkerEventListener>>()
+
+  addEventListener(type: string, listener: WorkerEventListener | null): void {
+    if (listener == null)
+      return
+    let set = this.listeners.get(type)
+    if (set === undefined) {
+      set = new Set()
+      this.listeners.set(type, set)
+    }
+    set.add(listener)
+  }
+
+  removeEventListener(type: string, listener: WorkerEventListener | null): void {
+    if (listener == null)
+      return
+    this.listeners.get(type)?.delete(listener)
+  }
+
+  dispatchEvent(event: Event): boolean {
+    if (event.type === 'message')
+      this.onmessage?.(event as unknown as WorkerMessage)
+    else if (event.type === 'error')
+      this.onerror?.(event as unknown as Event & WorkerErrorPayload)
+
+    const set = this.listeners.get(event.type)
+    if (set !== undefined) {
+      for (const listener of Array.from(set))
+        invokeListener(listener, event)
+    }
+    return true
+  }
+
+  postMessage(message: Req, _transfer?: Transferable[] | StructuredSerializeOptions): void {
     this.messages.push(message)
   }
 
   /** Deliver `data` to the client, as the worker's reply. */
   reply(data: unknown): void {
-    this.onmessage?.({ data })
+    this.dispatchEvent(createMessageEvent(data))
+  }
+
+  /** Deliver an error event to `onerror` and every `'error'` listener. */
+  emitError(error?: unknown): void {
+    this.dispatchEvent(createErrorEvent(error))
   }
 }
 
@@ -81,10 +156,12 @@ const HANDLER_LOADERS = {
     async () => (await import('~/components/chat/diff/diffWorker')).answerDiffRequest,
   'lib/fieldDigestWorker.ts':
     async () => (await import('~/lib/fieldDigestWorker')).answerFieldDigestRequest,
+  'lib/highlightWorker.ts':
+    async () => (await import('~/lib/highlightWorker')).answerTokenizeRequest,
   'lib/markdownWorker.ts':
     async () => (await import('~/lib/markdownWorker')).answerMarkdownRequest,
-  'lib/shikiWorker.ts':
-    async () => (await import('~/lib/shikiWorker')).answerTokenizeRequest,
+  'lib/pierreDiffsWorker.ts':
+    async () => (await import('~/test-support/pierreDiffsWorkerHandler')).answerPierreDiffsRequest,
 } satisfies Record<string, LoadHandler>
 
 /** The path under `src/` of a worker module that AnsweringWorker answers. */
@@ -252,7 +329,8 @@ class ReplyHold implements WorkerReplyHold {
  *   that cannot be cloned throws, as `postMessage` does.
  * - It answers in post order, one message at a time, in a microtask at the
  *   earliest, with a structured clone of the reply.
- * - A handler that throws fires `onerror`, as an uncaught error in a worker does.
+ * - A handler that throws dispatches an ErrorEvent to `onerror` and every
+ *   `'error'` listener, as an uncaught error in a worker does.
  * - A terminated stand-in delivers nothing more.
  * - While a test holds the replies of its worker module (see holdWorkerReplies),
  *   it keeps computing, and the hold keeps each reply and each error from the
@@ -289,9 +367,9 @@ export class AnsweringWorker extends CapturingWorker<unknown> {
     this.handler = loadHandler(route)
   }
 
-  override postMessage(message: unknown): void {
+  override postMessage(message: unknown, transfer?: Transferable[] | StructuredSerializeOptions): void {
     const request = structuredClone(message)
-    super.postMessage(message)
+    super.postMessage(message, transfer)
     records.get(this.path)?.push(message)
     const reply = this.answered.then(async () => {
       const handle = await this.handler
@@ -300,7 +378,7 @@ export class AnsweringWorker extends CapturingWorker<unknown> {
     })
     const answered = reply.catch((error: unknown) => {
       console.error('[AnsweringWorker] the worker handler failed:', error)
-      this.send(() => this.onerror?.())
+      this.send(() => this.emitError(error))
     })
     this.answered = answered
     pendingReplies.add(answered)

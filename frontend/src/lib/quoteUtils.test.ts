@@ -1,5 +1,13 @@
-import { describe, expect, it } from 'vitest'
-import { formatChatQuote, formatFileMention, formatFileQuote, nodeToMarkdown } from './quoteUtils'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import {
+  extractLineRange,
+  extractSelectionMarkdown,
+  formatChatQuote,
+  formatFileMention,
+  formatFileQuote,
+  nodeToMarkdown,
+} from './quoteUtils'
+import { selectionTextInContainer } from './textSelection'
 
 /** Helper: parse an HTML string into a DocumentFragment for nodeToMarkdown tests. */
 function html(str: string): DocumentFragment {
@@ -218,5 +226,199 @@ describe('nodeToMarkdown', () => {
     expect(nodeToMarkdown(html(
       '<blockquote><p>Quote intro</p><ul><li>point A</li><li>point B</li></ul></blockquote>',
     ))).toBe('> Quote intro\n> \n> - point A\n> - point B\n')
+  })
+
+  it('skips style, svg, gutter, separator, and no-newline nodes inside Pierre fragments', () => {
+    expect(nodeToMarkdown(html(
+      '<style data-theme-css>.tok { color: red; }</style>'
+      + '<svg><title>expand</title><path d="M0 0"></path></svg>'
+      + '<code data-code>'
+      + '<div data-gutter><div>1</div><div>2</div><div>3</div></div>'
+      + '<div data-content>'
+      + '<div data-line>const a = 1</div>'
+      + '<div data-line>\n</div>'
+      + '<div data-separator="line-info"><div data-separator-content>9 unmodified lines</div><div data-expand-button>Expand all</div></div>'
+      + '<div data-line>const b = 2</div>'
+      + '<div data-no-newline>No newline at end of file</div>'
+      + '</div></code>',
+    ))).toBe('const a = 1\n\nconst b = 2')
+
+    expect(nodeToMarkdown(html(
+      '<pre data-diff><code data-code>'
+      + '<div data-gutter>1</div>'
+      + '<div data-content><div data-line>alpha</div><div data-line>\n</div><div data-line>beta</div></div>'
+      + '</code></pre>',
+    ))).toBe('\n```\nalpha\n\nbeta\n```\n')
+  })
+})
+
+describe('extractLineRange and extractSelectionMarkdown', () => {
+  afterEach(() => {
+    vi.restoreAllMocks()
+    document.body.innerHTML = ''
+    window.getSelection()?.removeAllRanges()
+  })
+
+  function mountPierreShadow(parent: Element, shadowHtml: string): { host: HTMLElement, shadow: ShadowRoot } {
+    const host = document.createElement('diffs-container')
+    const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
+    shadow.innerHTML = shadowHtml
+    parent.append(host)
+    return { host, shadow }
+  }
+
+  function composedSelection(sr: StaticRange): Selection {
+    return {
+      isCollapsed: true,
+      rangeCount: 0,
+      anchorNode: null,
+      focusNode: null,
+      toString: () => '',
+      getComposedRanges: () => [sr],
+    } as unknown as Selection
+  }
+
+  it('extracts line ranges across [data-content] endpoints and elision rows without leaking later lines', () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const { shadow } = mountPierreShadow(
+      root,
+      '<pre data-file><code data-code>'
+      + '<div data-gutter><div>9</div><div>…</div><div>120</div><div>…</div></div>'
+      + '<div data-content>'
+      + '<div data-line data-line-num="9">first</div>'
+      + '<div data-line data-elision-row="true">...</div>'
+      + '<div data-line data-line-num="120">later</div>'
+      + '<div data-line data-elision-row="true">...</div>'
+      + '</div></code></pre>',
+    )
+    const code = shadow.querySelector('[data-code]')!
+    const content = shadow.querySelector('[data-content]')!
+
+    // (0, 2) covers [line 9, elision] and must never leak line 120.
+    expect(extractLineRange(composedSelection({
+      startContainer: content,
+      startOffset: 0,
+      endContainer: content,
+      endOffset: 2,
+      collapsed: false,
+    } as StaticRange), root)).toEqual({ startLine: 9, endLine: 9 })
+
+    // (1, 2) covers only the elision row -> null.
+    expect(extractLineRange(composedSelection({
+      startContainer: content,
+      startOffset: 1,
+      endContainer: content,
+      endOffset: 2,
+      collapsed: false,
+    } as StaticRange), root)).toBeNull()
+
+    // (0, 4) covers [line 9, elision, line 120, elision] -> 9..120.
+    expect(extractLineRange(composedSelection({
+      startContainer: content,
+      startOffset: 0,
+      endContainer: content,
+      endOffset: 4,
+      collapsed: false,
+    } as StaticRange), root)).toEqual({ startLine: 9, endLine: 120 })
+
+    // endOffset = 0 on [data-content] -> null.
+    expect(extractLineRange(composedSelection({
+      startContainer: code,
+      startOffset: 0,
+      endContainer: content,
+      endOffset: 0,
+      collapsed: false,
+    } as StaticRange), root)).toBeNull()
+
+    // <code data-code> endpoints descend into [data-content].
+    expect(extractLineRange(composedSelection({
+      startContainer: code,
+      startOffset: 0,
+      endContainer: code,
+      endOffset: 2,
+      collapsed: false,
+    } as StaticRange), root)).toEqual({ startLine: 9, endLine: 120 })
+  })
+
+  it('extracts file quote line range and text from numbered shadow lines', () => {
+    const root = document.createElement('div')
+    document.body.append(root)
+    const { shadow } = mountPierreShadow(
+      root,
+      '<pre data-file><code data-code>'
+      + '<div data-gutter><div>10</div><div>11</div><div>12</div></div>'
+      + '<div data-content>'
+      + '<div data-line data-line-num="10">line 10</div>'
+      + '<div data-line data-line-num="11">\n</div>'
+      + '<div data-line data-line-num="12">line 12</div>'
+      + '</div></code></pre>',
+    )
+    const content = shadow.querySelector('[data-content]')!
+    const sel = composedSelection({
+      startContainer: content,
+      startOffset: 0,
+      endContainer: content,
+      endOffset: 3,
+      collapsed: false,
+    } as StaticRange)
+
+    const range = extractLineRange(sel, root)
+    expect(range).toEqual({ startLine: 10, endLine: 12 })
+    const text = selectionTextInContainer(sel, root)
+    expect(formatFileQuote('file', range!.startLine, range!.endLine, text)).toBe(
+      'From @file (Line 10-12):\n\n> ```\n> line 10\n> \n> line 12\n> ```',
+    )
+  })
+
+  it('returns null from extractLineRange for mixed prose and ReadResultView selections', () => {
+    const root = document.createElement('div')
+    root.innerHTML = '<p>Summary prose</p><div id="read-slot"></div>'
+    document.body.append(root)
+    const { shadow } = mountPierreShadow(
+      root.querySelector('#read-slot')!,
+      '<pre data-file><code data-code><div data-content><div data-line data-line-num="10">code line</div></div></code></pre>',
+    )
+    const proseText = root.querySelector('p')!.firstChild as Text
+    const codeText = shadow.querySelector('[data-line]')!.firstChild as Text
+    const sel = composedSelection({
+      startContainer: proseText,
+      startOffset: 0,
+      endContainer: codeText,
+      endOffset: codeText.data.length,
+      collapsed: false,
+    } as StaticRange)
+
+    expect(extractLineRange(sel, root)).toBeNull()
+    expect(extractSelectionMarkdown(sel, root)).toBe('Summary prose\n\ncode line')
+  })
+
+  it('preserves enclosed diffs-container code and skips chrome in extractSelectionMarkdown', () => {
+    const root = document.createElement('div')
+    root.innerHTML = '<p>Before <strong>bold</strong></p><div id="diff-slot"></div><p>After</p>'
+    document.body.append(root)
+    mountPierreShadow(
+      root.querySelector('#diff-slot')!,
+      '<style data-theme-css>.x{color:red}</style>'
+      + '<pre data-diff><code data-code>'
+      + '<div data-gutter><div>1</div><div>2</div></div>'
+      + '<div data-content>'
+      + '<div data-line>const a = 1</div>'
+      + '<div data-separator="line-info"><div data-separator-content>5 unmodified lines</div></div>'
+      + '<div data-line>\n</div>'
+      + '<div data-line>const b = 2</div>'
+      + '<div data-no-newline>No newline at end of file</div>'
+      + '</div></code></pre>',
+    )
+    const range = document.createRange()
+    range.setStart(root.querySelector('p')!.firstChild!, 0)
+    range.setEnd(root.querySelectorAll('p')[1]!.firstChild!, 5)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+
+    expect(extractSelectionMarkdown(selection, root)).toBe(
+      'Before **bold**\n\nconst a = 1\n\nconst b = 2\n\nAfter',
+    )
   })
 })

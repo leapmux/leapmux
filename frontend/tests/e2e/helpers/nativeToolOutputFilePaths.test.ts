@@ -245,6 +245,35 @@ describe('nativeOutputPathsPrecedePreview', () => {
     const attached = element(`${paths}<pre data-tool-output-preview>native first</pre>`)
     expect(nativeOutputPathsPrecedePreview([detached, attached], ['native first'])).toBe(true)
   })
+
+  it('traverses open diffs-container shadow roots and compares order against the shadow host', () => {
+    const makeShadowPreview = (beforePaths: boolean) => {
+      const container = document.createElement('div')
+      const host = document.createElement('diffs-container')
+      const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
+      shadow.innerHTML = '<pre data-file><code data-code><div data-content>'
+        + '<div data-line data-tool-output-preview="">native first</div>'
+        + '<div data-line data-tool-output-preview="">native last</div>'
+        + '</div></code></pre>'
+      if (beforePaths) {
+        container.append(host)
+        container.insertAdjacentHTML('beforeend', paths)
+      }
+      else {
+        container.innerHTML = paths
+        container.append(host)
+      }
+      document.body.append(container)
+      return container
+    }
+
+    expect(nativeOutputPathsPrecedePreview([
+      makeShadowPreview(false),
+    ], ['native first', 'native last'])).toBe(true)
+    expect(nativeOutputPathsPrecedePreview([
+      makeShadowPreview(true),
+    ], ['native first', 'native last'])).toBe(false)
+  })
 })
 
 function fixture() {

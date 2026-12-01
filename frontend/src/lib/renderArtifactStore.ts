@@ -6,16 +6,16 @@ import { fnv1a32Hex } from './stringDigest'
 // ---------------------------------------------------------------------------
 // Persistent (IndexedDB) store for rendered artifacts
 //
-// The in-memory render caches (markdown HTML, Shiki tokens) die with the page,
-// so every reload was a fully cold render: worker spawn, Oniguruma WASM
-// compile, grammar loads, and a re-highlight of everything in the restored
+// The in-memory render caches (markdown HTML, syntax tokens) die with the page,
+// so every reload was a fully cold render: worker spawn, `@pierre/highlights`
+// WASM compile, and a re-highlight of everything in the restored
 // window. This store persists those artifacts across reloads, keyed by content
 // digest and VERIFIED against the exact source on read, so a warm reload can
 // serve final HTML/tokens without touching a worker.
 //
 // Staleness across DEPLOYMENTS is the real hazard: a persisted artifact
 // outlives the bundle that produced it, so anything build-dependent in the
-// artifact (pipeline output shape, sanitizer schema, Shiki theme contract —
+// artifact (pipeline output shape, sanitizer schema, syntax theme contract —
 // and any build-hashed class name someone later lets leak into rendered HTML)
 // would silently rot. Consumers guard this by folding a pipeline fingerprint
 // into their namespace (see RENDER_ARTIFACT_CACHE_VERSION below): a fingerprint
@@ -38,7 +38,7 @@ import { fnv1a32Hex } from './stringDigest'
  *   where old values fail or, worse, PASS the new read validation wrongly.
  * - Rendered-markup CONTRACT changes — markdown pipeline/plugin/sanitizer
  *   output, the shared style-class naming scheme or canonical declaration
- *   format (shikiStyleClass), or any markup/attributes the consuming CSS or
+ *   format (syntaxStyleClass), or any markup/attributes the consuming CSS or
  *   renderers key off — anything where old markup would render wrongly under
  *   the new consumers. A build-hashed (vanilla-extract) class leaking into
  *   rendered HTML is the canonical example: it changes EVERY build, so it
@@ -47,8 +47,8 @@ import { fnv1a32Hex } from './stringDigest'
  * No bump needed for:
  * - Changes that touch neither the persisted bytes nor how they are
  *   interpreted: refactors, in-memory cache policy, CSS that targets
- *   structural selectors (pre.shiki span, [data-shiki-token]).
- * - Shiki theme changes — the consumer namespaces fold the theme names in
+ *   structural selectors (pre.highlights span, [data-syntax-token]).
+ * - Syntax theme changes — the consumer namespaces fold the theme names in
  *   separately (see `markdownArtifactNs()` / `tokenArtifactNs()`). Those are
  *   FUNCTIONS, not constants: the syntax theme is a run-time preference, so the
  *   namespace a caller writes under is the one live at its dispatch, and entries
@@ -57,7 +57,7 @@ import { fnv1a32Hex } from './stringDigest'
  *   merging): old artifacts still render correctly, just less optimally.
  *   Bumping anyway is a judgment call to re-render the population uniformly.
  */
-export const RENDER_ARTIFACT_CACHE_VERSION = 4
+export const RENDER_ARTIFACT_CACHE_VERSION = 5
 
 /** Entries older than this are dropped by the sweep (TTL since last use). */
 export const ARTIFACT_TTL_MS = 7 * 24 * 60 * 60 * 1000

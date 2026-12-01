@@ -42,8 +42,8 @@ const LANG_PATTERNS: readonly (readonly [RegExp, string])[] = ([
 /**
  * Detect a programming language from code content using heuristics.
  * Returns a language ID string or null if no confident match. Only returns a
- * language Shiki actually bundles a grammar for (the lazy highlighter loads it
- * on demand); unsupported matches fall through to plain.
+ * language bundled by `@pierre/highlights`; unsupported matches fall through
+ * to plain text.
  */
 function detectLanguage(code: string): string | null {
   for (const [pattern, lang] of LANG_PATTERNS) {
@@ -60,8 +60,8 @@ function detectLanguage(code: string): string | null {
  * This does NOT modify the code_block node's `language` attribute — it only
  * provides the detected language to the syntax highlighter. An explicit language
  * is passed through verbatim. `createCodeHighlightPlugin` resolves it with
- * `resolveBundledLang` and leaves a block plain when Shiki has no grammar for it,
- * and the token worker loads the grammar.
+ * `resolveBundledLang` and leaves a block plain when the highlighter has no
+ * grammar for it, and the token worker tokenizes supported languages.
  */
 export function createAutoDetectLanguageExtractor() {
   return (node: { attrs: Record<string, unknown>, textContent: string }): string | undefined => {

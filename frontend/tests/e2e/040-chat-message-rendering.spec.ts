@@ -11,7 +11,7 @@ import { assistantBubbles, bandRows, chatScrollContainer, firstAssistantBubble, 
  * thinking, todos, tools, attachments, edits, etc.). This e2e exercises the
  * remaining integration: the editor send path, the WebSocket/RPC delivery
  * to a real Claude agent, completed-message delivery, and the
- * markdown HTML output that only Shiki + jsdom-incompatible CSS can verify.
+ * markdown HTML output that only `@pierre/highlights` + jsdom-incompatible CSS can verify.
  */
 
 test.describe('Chat Message Rendering', () => {
@@ -93,7 +93,7 @@ test.describe('Chat Message Rendering', () => {
     await expect(content.getByRole('heading', { level: 2, name: 'Section 399' })).toHaveCount(1)
     await expect(content.getByRole('listitem')).toHaveText(['the final list item'])
     // The worker highlighted the code block at the very end of the body.
-    await expect(content.locator('pre.shiki')).toContainText('const largeReplyTail = 42')
+    await expect(content.locator('pre.highlights')).toContainText('const largeReplyTail = 42')
     await expect(content.locator('[data-markdown-source-fallback]')).toHaveCount(0)
     await expect(content).not.toContainText('plain-text display')
     await expect(content).not.toContainText('Display limited')

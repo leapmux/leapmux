@@ -110,8 +110,8 @@ describe('messageRenderCache', () => {
   it('clear drops every row, which prune cannot', () => {
     // The two differ by WHICH invalidation they answer. `prune` drops rows that
     // left the list; a syntax theme change invalidates the output of every row
-    // that is still ON the list, because each cached body carries Shiki's baked
-    // token colours. The callers fold the theme generation into their key, so
+    // that is still ON the list, because each cached body carries the previous
+    // syntax theme's token styles. The callers fold the theme generation into their key, so
     // without `clear` the old generation's entries were merely orphaned inside
     // each live row's map -- which nothing bounds by key count.
     const store = createMessageRenderCacheStore()

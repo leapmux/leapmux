@@ -3,6 +3,7 @@ import type { ToolCallFixtureOptions } from '~/test-support/toolCallFixture'
 import { render } from '@solidjs/testing-library'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { composedTextContent } from '~/test-support/shadowDomQueries'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
 import { failedResult, unparsedResult } from '../../model/toolCall'
 import { ToolMessage } from '../ToolMessage'
@@ -73,7 +74,7 @@ describe('a file change whose result states no changes of its own', () => {
   async function drawn(row: ReturnType<typeof resultRow>): Promise<string> {
     const { container } = render(() => <ToolMessage row={row} />)
     await settleWorkerReplies()
-    return container.textContent ?? ''
+    return composedTextContent(container)
   }
 
   it('draws the requested changes on a completed call, and offers the diff toggle', async () => {

@@ -111,10 +111,11 @@ export function blendedTint(percent: number): string {
  * The step as an OPAQUE mix over the syntax theme's own background.
  *
  * For the one case the tint cannot answer: a syntax theme pinned to the OPPOSITE
- * polarity of the app. Shiki bakes each token's colour at tokenize time, so a
- * dark theme's tokens are light -- and a translucent tint over a light page
- * stays a light field, which put those tokens at a median 1.97:1. Mixing against
- * the code background instead carries the field across the flip with them.
+ * polarity of the app. The highlighter computes each token's color from the
+ * syntax theme, so a dark theme's tokens are light -- and a translucent tint
+ * over a light page stays a light field, which put those tokens at a median
+ * 1.97:1. Mixing against the code background instead carries the field across
+ * the flip with them.
  *
  * The block is SUPPOSED to look foreign here. It is wearing another theme, and
  * `codeBlockPre`'s border is what still reads it as a block.
