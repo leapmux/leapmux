@@ -166,7 +166,7 @@ func notificationDestination(s *session) (string, *leapmuxv1.NotificationDestina
 		if err != nil {
 			return "", nil, err
 		}
-		if s.inv.Changed(workerFlag) {
+		if s.hasActiveWorkerFilter() {
 			workerID, err := s.workerScope()
 			if err != nil {
 				return "", nil, err

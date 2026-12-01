@@ -139,6 +139,10 @@ async function addTunnelMockInitScript(page: Page, expectedUserId: string) {
             epochNumber++
           }
           return Promise.resolve()
+        case 'list_ssh_hosts':
+          return Promise.resolve({ hosts: [], resetEpoch: 1 })
+        case 'reset_ssh_hosts':
+          return Promise.resolve({ resetEpoch: 2 })
         case 'get_runtime_state':
           return Promise.resolve({
             shellMode: 'distributed',
@@ -147,6 +151,7 @@ async function addTunnelMockInitScript(page: Page, expectedUserId: string) {
             capabilities: {
               mode: 'tauri-desktop-distributed',
               tunnels: true,
+              sshHosts: true,
               appControl: true,
               windowControl: true,
               systemPermissions: true,

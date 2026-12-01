@@ -129,4 +129,7 @@ message GetSystemInfoResponse {
   // network address can be signed in to at all, which is the question that
   // panel asks. An account's own password is User.password_set.
   bool solo_password_set = 13;
+  // True when Hub-side SshHostService supervision is enabled (default true in
+  // solo and dev modes; opt-in via --ssh-enabled on standalone Hubs).
+  bool ssh_hosts_enabled = 14;
 }

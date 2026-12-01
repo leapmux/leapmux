@@ -55,9 +55,11 @@ import (
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/clockjump"
 	"github.com/leapmux/leapmux/util/drain"
 	"github.com/leapmux/leapmux/util/errwrap"
+	"github.com/leapmux/leapmux/util/version"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 )
 
@@ -129,6 +131,10 @@ const handlerGrace = 5 * time.Second
 // return. handlerGrace cancels the laggards before this expires, so the drain
 // should not need its full budget in practice; the constant is the hard ceiling.
 const httpDrainTimeout = 10 * time.Second
+
+// sshDrainTimeout caps the SSH supervisor's shutdown drain (covering persistent
+// bridge closes and ephemeral remote Worker teardown).
+const sshDrainTimeout = 40 * time.Second
 
 // maxConnectRequestBytes limits every inbound message on the hub's Connect
 // surface. Per MESSAGE, not per stream -- see connecthttp.WithReadMaxBytes.
@@ -254,12 +260,35 @@ type serverOptions struct {
 	// mailSender, when set, replaces the Hub's sender, so a test can hold a
 	// send open and observe what the shutdown joins.
 	mailSender mail.Sender
+	// localWorkerBinary is the absolute path to the leapmux CLI executable
+	// uploaded to same-OS/same-arch SSH hosts when binary_source is auto/local.
+	localWorkerBinary string
+	// sshEphemeralRunID puts the Hub's SSH supervisor into ephemeral mode when
+	// non-empty (used by StartEphemeralSshHub for one-shot CLI commands).
+	sshEphemeralRunID string
 }
 
 // WithFrontendHandler overrides the default frontend handler.
 func WithFrontendHandler(h http.Handler) ServerOption {
 	return func(o *serverOptions) {
 		o.frontendHandler = h
+	}
+}
+
+// WithLocalWorkerBinary specifies the host-architecture leapmux CLI binary
+// uploaded to matching SSH hosts. Empty disables local-binary upload so remote
+// hosts fall through to release download (or LEAPMUX_SSH_WORKER_BINARY).
+func WithLocalWorkerBinary(path string) ServerOption {
+	return func(o *serverOptions) {
+		o.localWorkerBinary = path
+	}
+}
+
+// WithSshEphemeral configures the Hub's SSH supervisor to run remote Workers
+// in isolated ephemeral directories tagged with runID and clean them up on exit.
+func WithSshEphemeral(runID string) ServerOption {
+	return func(o *serverOptions) {
+		o.sshEphemeralRunID = runID
 	}
 }
 
@@ -300,6 +329,10 @@ type Server struct {
 	listenerErrs    chan error
 	localLns        []net.Listener
 	localListenURLs []string
+	// bridgeListener is the in-process net.Pipe listener for SSH Worker stdio
+	// bridges. It is strictly excluded from localIPC so bridged requests never
+	// receive peer.WithLocalIPC.
+	bridgeListener *pipeListener
 	// statePath is the state file NewServer wrote; every teardown that
 	// releases the listeners removes it again.
 	statePath      string
@@ -338,6 +371,8 @@ type Server struct {
 	// the per-user and admin surfaces, the user-deletion cascade and
 	// RetireLocalWorker.
 	workerEffects *service.WorkerDeregisterEffects
+	sshSupervisor *sshworker.Supervisor
+	sshHostSvc    *service.SshHostService
 	// directory is the data-directory lease this server owns. Serve
 	// releases it with the rest of its teardown, after the store closes;
 	// a construction that fails releases it through acquiredResources.
@@ -1009,6 +1044,49 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	adminSettingsSvc := service.NewAdminSettingsService(setMgr, cfg, st)
 	leapmuxv1connect.RegisterAdminSettingsServiceHandler(connectServer, adminSettingsSvc)
 
+	bridgeListener := newPipeListener()
+	acquired.bridgeListener = bridgeListener
+
+	var sshSupervisor *sshworker.Supervisor
+	if cfg.EffectiveSshEnabled() {
+		var supErr error
+		sshSupervisor, supErr = sshworker.NewSupervisor(sshworker.SupervisorConfig{
+			LocalBinaryPath: so.localWorkerBinary,
+			Version:         version.Value,
+			Commit:          version.CommitHash,
+			DialPipe:        bridgeListener.Dial,
+			Callbacks: &service.HubSshCallbacks{
+				Store:                    st,
+				Hasher:                   hasher,
+				WorkerMgr:                wMgr,
+				Registry:                 crdtRegistry,
+				BroadcastSshHostsChanged: crdtRegistry.BroadcastSshHostsChanged,
+			},
+			OnStatusChange: func(ownerUserID, _, _ string, _ *leapmuxv1.SshHostStatus, _ int64) {
+				if ownerUserID != "" {
+					crdtRegistry.BroadcastSshHostsChanged(ownerUserID)
+				}
+			},
+		})
+		if supErr != nil {
+			return nil, acquired.close(fmt.Errorf("create ssh supervisor: %w", supErr))
+		}
+		acquired.sshSupervisor = sshSupervisor
+	}
+	sshHostSvc := service.NewSshHostService(service.SshHostServiceDeps{
+		Store:                    st,
+		Supervisor:               sshSupervisor,
+		WorkerEffects:            workerEffects,
+		BroadcastSshHostsChanged: crdtRegistry.BroadcastSshHostsChanged,
+		SshEnabled:               cfg.EffectiveSshEnabled(),
+		SoloMode:                 cfg.SoloMode,
+		DirectHubURL:             func(context.Context) string { return hubBaseURL() },
+		OverrideBinaryPath:       os.Getenv("LEAPMUX_SSH_WORKER_BINARY"),
+		EphemeralRunID:           so.sshEphemeralRunID,
+	})
+	workerEffects.SetSshDeregisterHook(sshHostSvc.HandleWorkerDeregistered)
+	leapmuxv1connect.RegisterSshHostServiceHandler(connectServer, sshHostSvc)
+
 	adminUserSvc := service.NewAdminUserService(service.AdminUserServiceDeps{
 		Store:         st,
 		Settings:      setMgr,
@@ -1016,6 +1094,11 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		Lifecycle:     lifecycle,
 		WorkerEffects: workerEffects,
 		Notices:       credentialNotices,
+		OnUserDeletedSsh: func(ownerUserID string) {
+			if sshSupervisor != nil {
+				sshSupervisor.DisconnectByOwner(ownerUserID)
+			}
+		},
 	})
 	leapmuxv1connect.RegisterAdminUserServiceHandler(connectServer, adminUserSvc)
 
@@ -1252,6 +1335,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		listenerErrs:      listenerErrs,
 		localLns:          localLns,
 		localListenURLs:   localListenURLs,
+		bridgeListener:    bridgeListener,
 		statePath:         statePath,
 		cancelHandlers:    cancelHandlers,
 		shutdownCh:        shutdownCh,
@@ -1268,6 +1352,8 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		crdtRegistry:      crdtRegistry,
 		revocationWatcher: revWatcher,
 		workerEffects:     workerEffects,
+		sshSupervisor:     sshSupervisor,
+		sshHostSvc:        sshHostSvc,
 		directory:         directory,
 		shutdownDeadline:  shutdownDeadline,
 		ready:             make(chan struct{}),
@@ -1527,6 +1613,11 @@ func (s *Server) Serve(ctx context.Context) error {
 		s.shutdownDeadline.Start()
 		s.cancelServing()
 		s.authContexts.Stop()
+		if s.sshSupervisor != nil {
+			sshCtx, cancelSsh := context.WithTimeout(context.Background(), s.shutdownDeadline.Cap(sshDrainTimeout))
+			_ = s.sshSupervisor.Shutdown(sshCtx)
+			cancelSsh()
+		}
 		s.crdtRegistry.Shutdown(s.shutdownDeadline.Cap(crdtShutdownTimeout))
 		watcherCloseCtx, cancelWatcherClose := context.WithTimeout(context.Background(), s.shutdownDeadline.Cap(10*time.Second))
 		watcherCloseErr := s.revocationWatcher.Close(watcherCloseCtx)
@@ -1539,10 +1630,11 @@ func (s *Server) Serve(ctx context.Context) error {
 		if errors.Is(serveCtx.Err(), context.Canceled) && errwrap.IsCancellationWith(err, sqlitedb.IsInterruption) {
 			primary = nil
 		}
+		initLocalLns := append(append([]net.Listener(nil), s.localLns...), s.bridgeListener)
 		return serverTeardownErrors{
 			primary:        primary,
 			tcpListener:    s.listeners.Close(),
-			localListener:  closeServerListeners(s.localLns),
+			localListener:  closeServerListeners(initLocalLns),
 			stateFile:      removeStateFile(s.statePath),
 			httpClose:      s.server.Close(),
 			watcherClose:   watcherCloseErr,
@@ -1599,6 +1691,12 @@ func (s *Server) Serve(ctx context.Context) error {
 		close(s.shutdownCh)
 		s.webSockets.Close(nil)
 		s.authContexts.Stop()
+		if s.sshSupervisor != nil {
+			// Stop new SSH connects and reconnect backoff timers while keeping
+			// already-connected bridges open so SSH Workers receive the
+			// graceful shutdown notification in step 2.
+			s.sshSupervisor.BeginDrain()
+		}
 
 		// 2. Notify connected workers to delay reconnection, then end their
 		// WebSocket streams. Both halves matter to the drain below: a notified
@@ -1654,6 +1752,9 @@ func (s *Server) Serve(ctx context.Context) error {
 		for _, ln := range s.localLns {
 			locallisten.CloseAccepted(ln)
 		}
+		if s.bridgeListener != nil {
+			s.bridgeListener.CloseAccepted()
+		}
 		// CloseAccepted reached the sockets net/http lost with the hijack.
 		// Cancel what remains -- a handler admitted before the gate closed
 		// can still hold a lease, because bind derives from r.Context(),
@@ -1662,6 +1763,15 @@ func (s *Server) Serve(ctx context.Context) error {
 		s.cancelHandlers()
 		s.webSockets.Drain(s.shutdownDeadline.Cap(webSocketDrainTimeout),
 			"hub: websocket handler drain timed out during shutdown; abandoning hijacked handlers")
+
+		// 4. Shut down the SSH supervisor after the HTTP server and hijacked
+		// WebSocket handlers have drained, joining all supervisor goroutines
+		// before CRDT and store teardown.
+		if s.sshSupervisor != nil {
+			sshDrainCtx, cancelSshDrain := context.WithTimeout(context.Background(), s.shutdownDeadline.Cap(sshDrainTimeout))
+			_ = s.sshSupervisor.Shutdown(sshDrainCtx)
+			cancelSshDrain()
+		}
 
 		shutdownDone <- serverTeardownErrors{
 			httpShutdown:   httpShutdownErr,
@@ -1682,9 +1792,27 @@ func (s *Server) Serve(ctx context.Context) error {
 	// still lands on localErrCh, so the first fault tears the hub down and the
 	// drain below gathers the rest.
 	s.listeners.Serve()
-	localErrCh := make(chan error, len(s.localLns))
+	localTotal := len(s.localLns)
+	if s.bridgeListener != nil {
+		localTotal++
+	}
+	localErrCh := make(chan error, localTotal)
 	for _, ln := range s.localLns {
 		go func(ln net.Listener) { localErrCh <- s.server.Serve(ln) }(ln)
+	}
+	if s.bridgeListener != nil {
+		go func(ln net.Listener) { localErrCh <- s.server.Serve(ln) }(s.bridgeListener)
+	}
+	// Start auto-connect for saved SSH hosts AFTER the bridge listener is
+	// serving, and track the startup sweep in backgroundLoops so shutdown joins
+	// it before closing the store.
+	if s.sshHostSvc != nil {
+		autoConnectDone := make(chan struct{})
+		s.backgroundLoops = append(s.backgroundLoops, autoConnectDone)
+		go func() {
+			defer close(autoConnectDone)
+			s.sshHostSvc.StartAutoConnect(serveCtx)
+		}()
 	}
 
 	if bound := s.listeners.Bound(); len(bound) > 0 {
@@ -1725,7 +1853,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	// Shutdown closes every listener. Drain their results before releasing
 	// the store so no handler can race a closed database. The select above
 	// consumed at most one local result; the rest are read here.
-	for localsHeard < len(s.localLns) {
+	for localsHeard < localTotal {
 		recordLocalResult(<-localErrCh)
 	}
 	// The set's goroutines end when Shutdown closes their listeners; Close
@@ -1894,15 +2022,17 @@ type acquiredResources struct {
 	// tcpLns are the base listeners BEFORE the listener set exists to own them.
 	// NewServer clears them and sets listeners at the handover, so the two are
 	// never both populated and a socket is never closed twice.
-	tcpLns    []net.Listener
-	listeners *listenerSet
-	localLns  []net.Listener
+	tcpLns         []net.Listener
+	listeners      *listenerSet
+	localLns       []net.Listener
+	bridgeListener *pipeListener
 	// statePath is the state file this construction wrote, empty until it did.
 	// A construction that never wrote removes nothing: see removeStateFile.
 	statePath      string
 	store          store.Store
 	authContexts   *auth.AuthContextRegistry
 	crdtRegistry   *crdt.Registry
+	sshSupervisor  *sshworker.Supervisor
 	cancelHandlers context.CancelFunc
 	cancelServing  context.CancelFunc
 	// directory is the data-directory lease the construction owns until
@@ -1914,10 +2044,15 @@ type acquiredResources struct {
 // close releases the acquired resources, joining the primary construction
 // error with every cleanup error.
 //
-// Order mirrors reverse acquisition: the two subsystems that hold goroutines and
+// Order mirrors reverse acquisition: the subsystems that hold goroutines and
 // live state come down before the store they read through, which comes down before
 // the listeners.
 func (r acquiredResources) close(primary error) error {
+	if r.sshSupervisor != nil {
+		sshCtx, cancelSsh := context.WithTimeout(context.Background(), sshDrainTimeout)
+		_ = r.sshSupervisor.Shutdown(sshCtx)
+		cancelSsh()
+	}
 	if r.crdtRegistry != nil {
 		r.crdtRegistry.Shutdown(crdtShutdownTimeout)
 	}
@@ -1930,10 +2065,14 @@ func (r acquiredResources) close(primary error) error {
 	if r.cancelServing != nil {
 		r.cancelServing()
 	}
+	allLocalLns := append([]net.Listener(nil), r.localLns...)
+	if r.bridgeListener != nil {
+		allLocalLns = append(allLocalLns, r.bridgeListener)
+	}
 	return serverTeardownErrors{
 		primary:       primary,
 		storeClose:    closeStore(r.store),
-		localListener: closeServerListeners(r.localLns),
+		localListener: closeServerListeners(allLocalLns),
 		stateFile:     removeStateFile(r.statePath),
 		tcpListener:   errors.Join(closeServerListeners(r.tcpLns), closeListenerSet(r.listeners)),
 		// The lease releases after the storage it guards closed.

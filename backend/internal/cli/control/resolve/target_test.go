@@ -425,7 +425,7 @@ func TestKind_HelpStatesTheFormsThatCanonicalReads(t *testing.T) {
 		resolve.KindWorkspace.Help())
 	assert.Equal(t, `A tile id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, or "self" for the tile of the tab that runs this command.`,
 		resolve.KindTile.Help(), "a tile has no title, so its help offers none")
-	assert.Equal(t, `A worker id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, "name:<name>" or a bare case-insensitive worker name, or "self" for the worker of the tab that runs this command.`,
+	assert.Equal(t, `A worker id, a unique prefix of 4 or more characters of one, "id:<id>" for an id or id prefix, "name:<name>" or a bare case-insensitive worker name, "ssh:<target>" for an SSH host, or "self" for the worker of the tab that runs this command.`,
 		resolve.KindWorker.Help())
 }
 
@@ -1300,5 +1300,57 @@ func TestCanonical_ServerSideByIDPrefixCallbacks(t *testing.T) {
 		assert.Equal(t, "87a19d5f-aaaa", got.ID)
 		assert.Empty(t, *prefixes, "whitespace title must skip ByIDPrefix")
 		assert.Equal(t, 1, f.calls)
+	})
+}
+
+func TestCanonical_SshWorkerSelector(t *testing.T) {
+	t.Run("resolves ssh:<target> through ResolveSshWorker", func(t *testing.T) {
+		f := sampleListing()
+		l := f.listing()
+		var gotTarget string
+		l.ResolveSshWorker = func(_ context.Context, target string) (string, error) {
+			gotTarget = target
+			return "wrk-ssh-42", nil
+		}
+		got, err := resolve.Canonical(t.Context(), l, resolve.KindWorker, "ssh:alice@gpu-box:2222")
+		require.NoError(t, err)
+		assert.Equal(t, "wrk-ssh-42", got.ID)
+		assert.Equal(t, "alice@gpu-box:2222", gotTarget)
+		assert.Zero(t, f.calls)
+	})
+
+	t.Run("rejects empty ssh: target with usage error", func(t *testing.T) {
+		for _, raw := range []string{"ssh:", "ssh:   ", "  ssh:\t"} {
+			_, err := resolve.Canonical(t.Context(), sampleListing().listing(), resolve.KindWorker, raw)
+			require.Error(t, err)
+			assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
+		}
+	})
+
+	t.Run("returns unavailable when ResolveSshWorker is nil", func(t *testing.T) {
+		_, err := resolve.Canonical(t.Context(), sampleListing().listing(), resolve.KindWorker, "ssh:gpu-box")
+		require.Error(t, err)
+		assert.Equal(t, cli.CodeUnavailable, cli.FromError(err).Code)
+	})
+
+	t.Run("propagates callback error and rejects empty returned worker id", func(t *testing.T) {
+		l := sampleListing().listing()
+		l.ResolveSshWorker = func(context.Context, string) (string, error) {
+			return "", errors.New("ssh unreachable")
+		}
+		_, err := resolve.Canonical(t.Context(), l, resolve.KindWorker, "ssh:gpu-box")
+		require.ErrorContains(t, err, "ssh unreachable")
+
+		l.ResolveSshWorker = func(context.Context, string) (string, error) {
+			return "", nil
+		}
+		_, err = resolve.Canonical(t.Context(), l, resolve.KindWorker, "ssh:gpu-box")
+		require.Error(t, err)
+		assert.Equal(t, cli.CodeNotFound, cli.FromError(err).Code)
+	})
+
+	t.Run("ExplicitID treats ssh: as a non-id selector and KindWorker.Help mentions ssh:<target>", func(t *testing.T) {
+		assert.Empty(t, resolve.ExplicitID(resolve.KindWorker, "ssh:gpu-box"))
+		assert.Contains(t, resolve.KindWorker.Help(), `"ssh:<target>"`)
 	})
 }

@@ -8,13 +8,31 @@ import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { createComponent, createMemo, createRoot, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { SshErrorCode, SshHostConfigSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
+import { sshHostsStore } from '~/stores/sshHosts.store'
 import { createTunnelStore } from '~/stores/tunnel.store'
 import { deferred } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
 import { useWorkerSection } from './useWorkerSection'
+
+const mockConnectSshHost = vi.fn()
+const mockDeleteSshHost = vi.fn()
+const mockListSshHosts = vi.fn()
+const mockSshBackend = vi.fn<() => 'hub' | 'desktop' | 'unavailable'>(() => 'unavailable')
+vi.mock('~/api/sshHosts', () => ({
+  sshHostsBackend: () => mockSshBackend(),
+  listSshHosts: (...a: unknown[]) => mockListSshHosts(...a),
+  deleteSshHost: (...a: unknown[]) => mockDeleteSshHost(...a),
+  connectSshHost: (...a: unknown[]) => mockConnectSshHost(...a),
+  disconnectSshHost: vi.fn(),
+  createSshHost: vi.fn(),
+  updateSshHost: vi.fn(),
+  testSshHost: vi.fn(),
+  discoverSshConfigHosts: vi.fn(),
+}))
 
 const mockListWorkers = vi.fn()
 const mockDeregisterWorker = vi.fn()
@@ -101,6 +119,12 @@ function worker(id: string, online = true) {
 
 beforeEach(() => {
   mockListWorkers.mockReset()
+  mockDeleteSshHost.mockReset()
+  mockDeleteSshHost.mockResolvedValue(undefined)
+  mockListSshHosts.mockReset()
+  mockListSshHosts.mockResolvedValue([])
+  mockSshBackend.mockReset()
+  mockSshBackend.mockReturnValue('unavailable')
   mockListWorkers.mockResolvedValue({
     workers: [
       worker('w1'),
@@ -701,6 +725,110 @@ describe('useWorkerSection', () => {
 
       unmount()
       host.remove()
+      dispose()
+    })
+  })
+
+  it('forwards remove ssh host confirmation checkboxes to deleteSshHost', async () => {
+    await createRoot(async (dispose) => {
+      mockSshBackend.mockReturnValue('hub')
+      const targetHost = create(SshHostSchema, {
+        id: 'ssh-rm-1',
+        workerId: 'w1',
+        config: create(SshHostConfigSchema, {
+          target: '10.0.0.42',
+          displayName: 'gpu-box',
+          user: 'alice',
+        }),
+        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+      })
+      const s = mount(() => 'u1')
+      await flush()
+
+      s.onRemoveSshHost(targetHost)
+      const hostEl = document.createElement('div')
+      document.body.appendChild(hostEl)
+      const unmount = render(() => createComponent(s.Dialogs, {}), hostEl)
+      await flush()
+
+      const deregisterBox = hostEl.querySelector<HTMLInputElement>('[data-testid="remove-ssh-deregister-worker"]')!
+      const stopRemoteBox = hostEl.querySelector<HTMLInputElement>('[data-testid="remove-ssh-stop-remote-worker"]')!
+      expect(deregisterBox.checked).toBe(true)
+      expect(stopRemoteBox.checked).toBe(false)
+
+      // Toggle stop_remote_worker on and keep deregister_worker on.
+      stopRemoteBox.click()
+      expect(stopRemoteBox.checked).toBe(true)
+
+      const confirmBtn = hostEl.querySelector<HTMLButtonElement>('[data-testid="confirm-remove-ssh-host"]')!
+      mockListWorkers.mockResolvedValueOnce({ workers: [] })
+      confirmBtn.click() // arm danger ConfirmButton
+      confirmBtn.click() // confirm
+      await flush()
+
+      expect(mockDeleteSshHost).toHaveBeenCalledExactlyOnceWith({
+        id: 'ssh-rm-1',
+        deregisterWorker: true,
+        stopRemoteWorker: true,
+      })
+      expect(s.workers().map(w => w.id)).toEqual([])
+
+      unmount()
+      hostEl.remove()
+      dispose()
+    })
+  })
+
+  it('opens SshHostKeyDialog when reconnecting a disconnected host fails asynchronously with HOST_KEY_CHANGED', async () => {
+    await createRoot(async (dispose) => {
+      sshHostsStore.reset()
+      mockSshBackend.mockReturnValue('hub')
+      const disconnectedHost = create(SshHostSchema, {
+        id: 'ssh-rot-1',
+        workerId: 'w1',
+        config: create(SshHostConfigSchema, {
+          target: 'gpu-box',
+          displayName: 'GPU Resilient',
+        }),
+        status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+      })
+      const connectingHost = create(SshHostSchema, {
+        ...disconnectedHost,
+        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTING }),
+      })
+      const changedKeyHost = create(SshHostSchema, {
+        ...disconnectedHost,
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.ERROR,
+          errorCode: SshErrorCode.HOST_KEY_CHANGED,
+          hostKeyType: 'ssh-ed25519',
+          hostKeyFingerprint: 'SHA256:rotated-key',
+        }),
+      })
+      mockListSshHosts.mockResolvedValue([disconnectedHost])
+      mockConnectSshHost.mockResolvedValueOnce(connectingHost)
+
+      const s = mount(() => 'u1')
+      const hostEl = document.createElement('div')
+      document.body.appendChild(hostEl)
+      const unmount = render(() => createComponent(s.Dialogs, {}), hostEl)
+      await flush()
+
+      // Clicking Connect SSH while the store still holds DISCONNECTED must not clear pendingConnect before CONNECTING arrives.
+      s.onConnectSshHost(disconnectedHost)
+      await flush()
+
+      // Simulate the asynchronous sshHostsChanged update arriving with HOST_KEY_CHANGED.
+      sshHostsStore.upsertHost(changedKeyHost)
+      await flush()
+
+      expect(hostEl.querySelector('[data-testid="ssh-host-key-dialog"]')).not.toBeNull()
+      expect(hostEl.querySelector('[data-testid="ssh-host-key-changed-warning"]')).not.toBeNull()
+      expect(hostEl.querySelector('[data-testid="ssh-host-key-trust"]')).toBeNull()
+
+      unmount()
+      hostEl.remove()
+      sshHostsStore.reset()
       dispose()
     })
   })

@@ -41,7 +41,7 @@ leapmux auth login --hub https://leapmux.example.com --scope "file:read git:read
 Pass `--device-name` to label the machine in [Connected Apps](/docs/using/accounts-and-apps/#connected-apps). Access tokens renew automatically for up to {{< duration absolute-cap >}} (with a sliding {{< duration refresh-token >}} refresh window); check status or sign out with `leapmux auth status`, `auth list`, `auth use`, `auth credentials`, and `auth logout`.
 
 - **Solo mode over local IPC:** Commands talking to a local `solo` socket need no login. TCP connections require a normal login once the `solo` password is set.
-- **Persistent defaults:** Save default `--hub`, `--worker`, `--workspace`, and `--provider` outside a tab with `leapmux context use` (inspect with `context show`, reset with `context clear`). Run `leapmux doctor` to verify daemons, connectivity, credentials, and online Workers.
+- **Persistent defaults:** Save default `--hub`, `--worker`, `--ssh`, `--workspace`, and `--provider` outside a tab with `leapmux context use` (inspect with `context show`, reset with `context clear`). Run `leapmux doctor` to verify daemons, connectivity, credentials, OpenSSH availability, configured SSH hosts, and online Workers.
 - **Credential storage:** Stored one file per Hub (`credentials/<scheme>_<host>.json`, mode `0600`) under the first matching location: `LEAPMUX_CONTROL_CONFIG_DIR`, `$XDG_CONFIG_HOME/leapmux/control`, `~/.config/leapmux/control` (Unix/macOS), or `%APPDATA%\leapmux\control` (Windows). Set `LEAPMUX_CONTROL_CONFIG_DIR` in CI to isolate job credentials.
 
 ## Command syntax, aliases, and completions
@@ -61,11 +61,22 @@ Commands accept targets (`<agent>`, `<terminal>`, `<tab>`, `<workspace>`, `<work
 | Full ID or unique prefix (4+ chars) | `87a1` | Exact ID match (checked first) or single matching prefix. |
 | `id:<id>` | `id:87a1`, `id:self` | Exact ID (any length) or unique ID prefix (4+ chars), never matching titles or names. |
 | `title:<title>` / `name:<name>` | `"title:Release"`, `name:build-box` | Exact tab or workspace title, or exact Worker name. |
+| `ssh:<target>` | `ssh:gpu-box`, `ssh:alice@10.0.0.42:2222` | Remote SSH host resolved to its managed Worker (bootstraps automatically when needed). |
 | Bare title or Worker name | `reviewer` | Case-insensitive match across tab/workspace titles and Worker names. |
 | `self` | `self` | The calling tab, tile, workspace, or Worker inside a managed tab. |
 | `parent` / `children` | `parent`, `children` | Inside an agent tab: the spawning parent agent (`parent`) or all direct child agents (`children`) — both provider subagents and agents opened or forked by this tab (`spawned_by_agent_id`) — on `agent wait`, `agent requests`, `agent interrupt`, and `agent close`. |
 
 Read-only commands default to `self` inside a tab; mutating commands require an explicit target. Tab-opening commands (`agent open`, `terminal open`, `file open`) default `--workspace`, `--tile`, `--worker`, and `--dir` to the calling tab's context. Pass `--workspace <ws>` to narrow ambiguous tab lookups.
+
+## Targeting remote SSH hosts
+
+Every control command can target a remote Linux or macOS machine over SSH without pre-installing a LeapMux Worker on that machine. See [SSH Hosts](/docs/using/ssh-hosts/) for architecture, host-key verification, and disconnect behavior.
+
+- **Global flag:** Pass `--ssh <target>` to any command (`leapmux file list /srv/app --ssh gpu-box`, `leapmux git status --ssh alice@10.0.0.42`, `leapmux agent open --ssh gpu-box --provider claude --wait`).
+- **Worker selector:** Pass `--worker ssh:<target>` or use `ssh:<target>` as a positional Worker argument (`leapmux worker ping ssh:gpu-box`). Passing both `--ssh` and `--worker` with different targets fails with exit code `2`.
+- **Environment and context defaults:** Set `LEAPMUX_SSH=<target>` in your shell or save a default with `leapmux context use --ssh <target>` (`leapmux context clear --field ssh` clears it). An explicit `--worker` overrides an ambient SSH default.
+- **Standalone mode without a Hub:** When no Hub is running, read commands, `file`, `git`, `worktree`, `tunnel`, `skill`, `worker`, `rpc`, and `--wait` invocations (`agent open --wait`, `terminal open --wait`) start a temporary in-process local Hub, run the command against the remote host, and remove the ephemeral remote Worker state when the command exits.
+- **Inside a managed tab:** Commands inside a tab resolve `--ssh` only against SSH hosts that are already connected. Mutating `leapmux ssh` subcommands are refused inside a tab; only `leapmux ssh list` and `leapmux ssh get` run there.
 
 ## Output, exit codes, and safety guards
 
@@ -201,6 +212,7 @@ Worker procedures require an explicit `--worker` flag, streaming procedures are 
 ## Related chapters
 
 - [Control Command Reference](/docs/reference/commands/) — complete flag and subcommand reference by topic.
+- [SSH Hosts](/docs/using/ssh-hosts/) — connect remote machines over SSH without pre-installing a Worker.
 - [Agent Skills](/docs/using/agent-skills/) — curated multi-agent `SKILL.md` playbooks.
 - [Managing Workers](/docs/admin/managing-workers/) — registering Workers and verifying fingerprints.
 - [Security & Authentication](/docs/admin/security-and-auth/) — encryption, OAuth scopes, and TOFU trust model.

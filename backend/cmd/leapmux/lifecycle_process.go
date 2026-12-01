@@ -30,7 +30,7 @@ func runHubForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *hubc
 	logging.SetLevel(level)
 
 	// The runtime's root lease becomes the hub's lease here.
-	server, err := hub.NewServer(cfg, runtime.TakeLease())
+	server, err := hub.NewServer(cfg, runtime.TakeLease(), hub.WithLocalWorkerBinary(controlCLIExecutable()))
 	if err != nil {
 		return err
 	}
@@ -139,6 +139,7 @@ func runWorkerForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *w
 		UseLoginShell:           cfg.UseLoginShell,
 		ControlCLI:              controlCLIExecutable(),
 		OnDeregister:            func() error { return clearDeletedWorkerState(cfg) },
+		ReconnectWake:           runtime.ReconnectSignal(),
 	})
 	return reregistrationAdvice(err)
 }

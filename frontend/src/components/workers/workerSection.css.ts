@@ -26,6 +26,80 @@ export const statusDisconnected = style({
   background: 'var(--danger)',
 })
 
+export const statusWarning = style({
+  background: 'var(--warning)',
+})
+
+export const sshBadge = style({
+  flexShrink: 0,
+  padding: '0 var(--space-1)',
+  borderRadius: 'var(--radius-small)',
+  backgroundColor: 'var(--muted)',
+  color: 'var(--muted-foreground)',
+  fontSize: 'var(--text-8)',
+  fontWeight: 'var(--font-medium)',
+  letterSpacing: '0.02em',
+  lineHeight: '1.4',
+})
+
+export const sshSubtitle = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  paddingLeft: '22px',
+  paddingRight: 'var(--space-2)',
+  paddingBottom: 'var(--space-1)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  minWidth: 0,
+})
+
+export const sshSubtitleText = style({
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+})
+
+export const sshSubtitleWarning = style({
+  color: 'var(--warning-text)',
+})
+
+export const sshSubtitleError = style({
+  color: 'var(--danger-text)',
+})
+
+export const sshInlineAction = style({
+  flexShrink: 0,
+  padding: '0 var(--space-2)',
+  height: '20px',
+  fontSize: 'var(--text-8)',
+  lineHeight: '1',
+})
+
+export const sshSpinnerSlot = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+})
+
+export const sshRemoveOptions = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-2)',
+  marginTop: 'var(--space-3)',
+})
+
+export const sshRemoveCheckbox = style({
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: 'var(--space-2)',
+  fontSize: 'var(--text-7)',
+  color: 'var(--foreground)',
+  cursor: 'pointer',
+})
+
 export const tunnelItem = style({
   cursor: 'default',
   paddingLeft: '20px',

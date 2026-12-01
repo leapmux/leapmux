@@ -27,6 +27,7 @@ interface SystemInfoSnapshot {
   workerHubUrl: string
   emailEnabled: boolean
   passkeyEnabled: boolean
+  sshHostsEnabled: boolean
   captchaEnabled: boolean
   captchaProvider: GenCaptchaProvider
   captchaSiteKey: string
@@ -45,6 +46,7 @@ const DEFAULTS: SystemInfoSnapshot = {
   workerHubUrl: '',
   emailEnabled: false,
   passkeyEnabled: false,
+  sshHostsEnabled: false,
   captchaEnabled: false,
   captchaProvider: GenCaptchaProvider.ALTCHA,
   captchaSiteKey: '',
@@ -109,6 +111,7 @@ export async function loadSystemInfo(force = false): Promise<void> {
     workerHubUrl: resp.workerHubUrl,
     emailEnabled: resp.emailEnabled,
     passkeyEnabled: resp.passkeyEnabled,
+    sshHostsEnabled: resp.sshHostsEnabled,
     captchaEnabled: resp.captchaEnabled,
     captchaProvider: parseCaptchaProvider(resp.captchaProvider ?? GenCaptchaProvider.UNSPECIFIED),
     captchaSiteKey: resp.captchaSiteKey,
@@ -136,6 +139,15 @@ export async function loadSystemInfo(force = false): Promise<void> {
  */
 export function isSoloMode(): boolean {
   return current().soloAccess !== GenSoloAccess.UNSPECIFIED
+}
+
+/**
+ * Whether the connected Hub supervises SSH hosts on the Hub process itself.
+ * Defaults true in Solo/Dev and false on standalone multi-user Hubs unless
+ * the operator explicitly enables `--ssh-enabled`.
+ */
+export function isSshHostsEnabled(): boolean {
+  return current().sshHostsEnabled
 }
 
 /**

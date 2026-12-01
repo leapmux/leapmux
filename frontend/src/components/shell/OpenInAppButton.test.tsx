@@ -49,6 +49,7 @@ function soloRuntimeState(localSolo: boolean) {
     capabilities: {
       mode: localSolo ? 'tauri-desktop-solo' : 'tauri-desktop-distributed',
       tunnels: true,
+      sshHosts: !localSolo,
       appControl: true,
       windowControl: true,
       systemPermissions: true,

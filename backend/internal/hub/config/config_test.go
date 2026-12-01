@@ -529,3 +529,58 @@ func TestFlagsLoadRefusesUnregisteredFlagSet(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "Register")
 }
+
+func TestSshEnabledConfig(t *testing.T) {
+	unsetAmbientEnvPrefix(t, "LEAPMUX_HUB_")
+
+	t.Run("defaults off in standalone hub and on in solo and dev", func(t *testing.T) {
+		cfg, err := Load(nil)
+		require.NoError(t, err)
+		assert.Nil(t, cfg.SshEnabled)
+		assert.False(t, cfg.EffectiveSshEnabled())
+
+		cfg.SoloMode = true
+		assert.True(t, cfg.EffectiveSshEnabled())
+
+		cfg.SoloMode = false
+		cfg.DevMode = true
+		assert.True(t, cfg.EffectiveSshEnabled())
+	})
+
+	t.Run("explicit CLI flag overrides mode default", func(t *testing.T) {
+		enabledCfg, err := Load([]string{"--ssh-enabled=true"})
+		require.NoError(t, err)
+		require.NotNil(t, enabledCfg.SshEnabled)
+		assert.True(t, *enabledCfg.SshEnabled)
+		assert.True(t, enabledCfg.EffectiveSshEnabled())
+
+		disabledCfg, err := Load([]string{"--ssh-enabled=false"})
+		require.NoError(t, err)
+		require.NotNil(t, disabledCfg.SshEnabled)
+		assert.False(t, *disabledCfg.SshEnabled)
+		disabledCfg.SoloMode = true
+		assert.False(t, disabledCfg.EffectiveSshEnabled())
+	})
+
+	t.Run("env var and YAML override default and CLI wins over both", func(t *testing.T) {
+		tmpDir := t.TempDir()
+		configPath := filepath.Join(tmpDir, "hub.yaml")
+		require.NoError(t, os.WriteFile(configPath, []byte("ssh_enabled: true\n"), 0o644))
+
+		yamlCfg, err := Load([]string{"--config", configPath})
+		require.NoError(t, err)
+		require.NotNil(t, yamlCfg.SshEnabled)
+		assert.True(t, yamlCfg.EffectiveSshEnabled())
+
+		t.Setenv("LEAPMUX_HUB_SSH_ENABLED", "false")
+		envCfg, err := Load([]string{"--config", configPath})
+		require.NoError(t, err)
+		require.NotNil(t, envCfg.SshEnabled)
+		assert.False(t, envCfg.EffectiveSshEnabled())
+
+		cliCfg, err := Load([]string{"--config", configPath, "--ssh-enabled=true"})
+		require.NoError(t, err)
+		require.NotNil(t, cliCfg.SshEnabled)
+		assert.True(t, cliCfg.EffectiveSshEnabled())
+	})
+}

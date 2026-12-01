@@ -1,0 +1,477 @@
+package sshworker
+
+import (
+	"archive/tar"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"debug/elf"
+	"debug/macho"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/util/atomicfile"
+)
+
+const (
+	// DefaultReleasesURL is the default LeapMux releases base directory,
+	// matching site/static/install.sh.
+	DefaultReleasesURL = "https://leapmux.dev/releases"
+
+	// EnvReleasesURL overrides the releases base URL.
+	EnvReleasesURL = "LEAPMUX_RELEASES_URL"
+
+	// EnvChannel selects the release channel ("default", "stable", or "prerelease").
+	EnvChannel = "LEAPMUX_CHANNEL"
+)
+
+// ReleaseEntry describes one release archive line from <releases_url>/<channel>.txt.
+type ReleaseEntry struct {
+	Role   string
+	SHA256 string
+	Size   int64
+	URL    string
+}
+
+// ReleaseRole maps a normalized remote OS/arch pair to the release-index role
+// name defined in site/static/install.sh.
+func ReleaseRole(goos, goarch string) (string, error) {
+	switch goos {
+	case "linux":
+		switch goarch {
+		case "amd64", "arm64":
+			return "cli-linux-" + goarch + "-tar", nil
+		}
+	case "darwin":
+		if goarch == "arm64" {
+			return "cli-macos-arm64-tar", nil
+		}
+	}
+	return "", &SshError{
+		Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSUPPORTED_PLATFORM,
+		Message: fmt.Sprintf("unsupported remote platform %s/%s (supported: linux/amd64, linux/arm64, darwin/arm64)", goos, goarch),
+	}
+}
+
+// BinaryProvider fetches and verifies official LeapMux release binaries over
+// HTTPS with SHA-256 verification and local disk caching.
+type BinaryProvider struct {
+	ReleasesURL string
+	Channel     string
+	CacheDir    string
+	HTTPClient  *http.Client
+}
+
+func (p *BinaryProvider) effectiveReleasesURL() string {
+	if p != nil && strings.TrimSpace(p.ReleasesURL) != "" {
+		return strings.TrimSpace(p.ReleasesURL)
+	}
+	if env := strings.TrimSpace(os.Getenv(EnvReleasesURL)); env != "" {
+		return env
+	}
+	return DefaultReleasesURL
+}
+
+func (p *BinaryProvider) effectiveChannel() (string, error) {
+	ch := ""
+	if p != nil {
+		ch = strings.TrimSpace(p.Channel)
+	}
+	if ch == "" {
+		ch = strings.TrimSpace(os.Getenv(EnvChannel))
+	}
+	if ch == "" {
+		return "default", nil
+	}
+	switch ch {
+	case "default", "stable", "prerelease":
+		return ch, nil
+	default:
+		return "", fmt.Errorf("invalid release channel %q (expected default, stable, or prerelease)", ch)
+	}
+}
+
+func (p *BinaryProvider) effectiveCacheDir() (string, error) {
+	if p != nil && strings.TrimSpace(p.CacheDir) != "" {
+		return strings.TrimSpace(p.CacheDir), nil
+	}
+	cacheRoot, err := os.UserCacheDir()
+	if err != nil || cacheRoot == "" {
+		home, hErr := os.UserHomeDir()
+		if hErr != nil || home == "" {
+			return "", errors.New("cannot resolve local cache directory")
+		}
+		cacheRoot = filepath.Join(home, ".cache")
+	}
+	return filepath.Join(cacheRoot, "leapmux", "ssh-binaries"), nil
+}
+
+func (p *BinaryProvider) httpClient() *http.Client {
+	base := &http.Client{Timeout: 5 * time.Minute}
+	if p != nil && p.HTTPClient != nil {
+		cp := *p.HTTPClient
+		base = &cp
+	}
+	prevRedirect := base.CheckRedirect
+	base.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		if err := requireHTTPSURL(req.URL.String()); err != nil {
+			return fmt.Errorf("redirect refused: %w", err)
+		}
+		if prevRedirect != nil {
+			return prevRedirect(req, via)
+		}
+		if len(via) >= 10 {
+			return errors.New("stopped after 10 redirects")
+		}
+		return nil
+	}
+	return base
+}
+
+func requireHTTPSURL(raw string) error {
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("invalid release URL %q: %w", raw, err)
+	}
+	if !strings.EqualFold(u.Scheme, "https") || u.Host == "" {
+		return fmt.Errorf("release URL %q must use https://", raw)
+	}
+	return nil
+}
+
+// FetchReleaseEntry downloads and parses <releases_url>/<channel>.txt over
+// HTTPS and returns the ReleaseEntry matching (goos, goarch).
+func (p *BinaryProvider) FetchReleaseEntry(ctx context.Context, goos, goarch string) (ReleaseEntry, error) {
+	role, err := ReleaseRole(goos, goarch)
+	if err != nil {
+		return ReleaseEntry{}, err
+	}
+	baseURL := strings.TrimRight(p.effectiveReleasesURL(), "/")
+	if err := requireHTTPSURL(baseURL); err != nil {
+		return ReleaseEntry{}, err
+	}
+	channel, err := p.effectiveChannel()
+	if err != nil {
+		return ReleaseEntry{}, err
+	}
+	indexURL := baseURL + "/" + channel + ".txt"
+	if err := requireHTTPSURL(indexURL); err != nil {
+		return ReleaseEntry{}, err
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, indexURL, nil)
+	if err != nil {
+		return ReleaseEntry{}, fmt.Errorf("build release index request: %w", err)
+	}
+	resp, err := p.httpClient().Do(req)
+	if err != nil {
+		return ReleaseEntry{}, fmt.Errorf("fetch release index %s: %w", indexURL, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return ReleaseEntry{}, fmt.Errorf("fetch release index %s: HTTP %d", indexURL, resp.StatusCode)
+	}
+	body, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return ReleaseEntry{}, fmt.Errorf("read release index: %w", err)
+	}
+	return parseReleaseIndex(string(body), role)
+}
+
+func parseReleaseIndex(text, role string) (ReleaseEntry, error) {
+	for _, rawLine := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(rawLine)
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) < 4 {
+			continue
+		}
+		if fields[0] != role {
+			continue
+		}
+		sum := strings.ToLower(fields[1])
+		if len(sum) != 64 {
+			return ReleaseEntry{}, fmt.Errorf("release index entry for %s has invalid SHA-256 %q", role, fields[1])
+		}
+		if _, err := hex.DecodeString(sum); err != nil {
+			return ReleaseEntry{}, fmt.Errorf("release index entry for %s has non-hex SHA-256", role)
+		}
+		size, err := strconv.ParseInt(fields[2], 10, 64)
+		if err != nil || size <= 0 {
+			return ReleaseEntry{}, fmt.Errorf("release index entry for %s has invalid size %q", role, fields[2])
+		}
+		archiveURL := fields[3]
+		if err := requireHTTPSURL(archiveURL); err != nil {
+			return ReleaseEntry{}, fmt.Errorf("release index entry for %s: %w", role, err)
+		}
+		return ReleaseEntry{
+			Role:   role,
+			SHA256: sum,
+			Size:   size,
+			URL:    archiveURL,
+		}, nil
+	}
+	return ReleaseEntry{}, &SshError{
+		Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
+		Message: fmt.Sprintf("release index contains no archive for role %q", role),
+	}
+}
+
+// ResolveLocalOrDownload resolves a locally cached release binary for
+// (goos, goarch), or downloads, SHA-256 verifies, extracts, and caches it.
+func (p *BinaryProvider) ResolveLocalOrDownload(ctx context.Context, goos, goarch string, onProgress ProgressFunc) (string, error) {
+	entry, err := p.FetchReleaseEntry(ctx, goos, goarch)
+	if err != nil {
+		return "", err
+	}
+	cacheDir, err := p.effectiveCacheDir()
+	if err != nil {
+		return "", err
+	}
+	targetDir := filepath.Join(cacheDir, entry.Role+"-"+entry.SHA256)
+	targetPath := filepath.Join(targetDir, "leapmux")
+	if info, statErr := os.Stat(targetPath); statErr == nil && !info.IsDir() {
+		if err := ValidateLocalBinaryForTarget(targetPath, goos, goarch); err == nil {
+			return targetPath, nil
+		}
+	}
+
+	if onProgress != nil {
+		onProgress("downloading_binary", fmt.Sprintf("Downloading %s locally", entry.Role), 0)
+	}
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, entry.URL, nil)
+	if err != nil {
+		return "", fmt.Errorf("build archive request: %w", err)
+	}
+	resp, err := p.httpClient().Do(req)
+	if err != nil {
+		return "", fmt.Errorf("download release archive %s: %w", entry.URL, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("download release archive %s: HTTP %d", entry.URL, resp.StatusCode)
+	}
+
+	tmpDir, err := os.MkdirTemp("", "leapmux-ssh-dl-*")
+	if err != nil {
+		return "", fmt.Errorf("create download temp dir: %w", err)
+	}
+	defer func() { _ = os.RemoveAll(tmpDir) }()
+
+	archiveFilePath := filepath.Join(tmpDir, "archive.tar.gz")
+	archiveFile, err := os.OpenFile(archiveFilePath, os.O_CREATE|os.O_RDWR|os.O_TRUNC, 0o600)
+	if err != nil {
+		return "", fmt.Errorf("create temp archive file: %w", err)
+	}
+
+	hasher := sha256.New()
+	totalSize := entry.Size
+	if resp.ContentLength > 0 {
+		totalSize = resp.ContentLength
+	}
+	var downloaded int64
+	lastPct := int32(-1)
+	buf := make([]byte, 32*1024)
+	for {
+		n, rErr := resp.Body.Read(buf)
+		if n > 0 {
+			if _, wErr := archiveFile.Write(buf[:n]); wErr != nil {
+				_ = archiveFile.Close()
+				return "", fmt.Errorf("write temp archive: %w", wErr)
+			}
+			_, _ = hasher.Write(buf[:n])
+			downloaded += int64(n)
+			if onProgress != nil && totalSize > 0 {
+				pct := int32((downloaded * 100) / totalSize)
+				if pct > 100 {
+					pct = 100
+				}
+				if pct != lastPct {
+					lastPct = pct
+					onProgress("downloading_binary", fmt.Sprintf("Downloading %s locally", entry.Role), pct)
+				}
+			}
+		}
+		if errors.Is(rErr, io.EOF) {
+			break
+		}
+		if rErr != nil {
+			_ = archiveFile.Close()
+			return "", fmt.Errorf("read release archive: %w", rErr)
+		}
+	}
+
+	actualSum := hex.EncodeToString(hasher.Sum(nil))
+	if actualSum != entry.SHA256 {
+		_ = archiveFile.Close()
+		return "", &SshError{
+			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
+			Message: fmt.Sprintf("release archive SHA-256 mismatch: expected %s, got %s", entry.SHA256, actualSum),
+		}
+	}
+
+	if _, err := archiveFile.Seek(0, io.SeekStart); err != nil {
+		_ = archiveFile.Close()
+		return "", err
+	}
+	binBytes, err := extractLeapmuxFromTarGz(archiveFile)
+	_ = archiveFile.Close()
+	if err != nil {
+		return "", err
+	}
+
+	stagedBin := filepath.Join(tmpDir, "leapmux")
+	if err := os.WriteFile(stagedBin, binBytes, 0o600); err != nil {
+		return "", fmt.Errorf("stage extracted binary: %w", err)
+	}
+	if err := ValidateLocalBinaryForTarget(stagedBin, goos, goarch); err != nil {
+		return "", fmt.Errorf("extracted release binary validation failed: %w", err)
+	}
+
+	if err := atomicfile.MkdirAllPrivate(targetDir); err != nil {
+		return "", fmt.Errorf("create binary cache dir: %w", err)
+	}
+	if err := atomicfile.WriteFile(targetPath, binBytes, 0o755); err != nil {
+		return "", fmt.Errorf("cache binary at %s: %w", targetPath, err)
+	}
+	return targetPath, nil
+}
+
+func extractLeapmuxFromTarGz(r io.Reader) ([]byte, error) {
+	gz, err := gzip.NewReader(r)
+	if err != nil {
+		return nil, fmt.Errorf("open release tar.gz: %w", err)
+	}
+	defer func() { _ = gz.Close() }()
+
+	tr := tar.NewReader(gz)
+	for {
+		hdr, err := tr.Next()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return nil, fmt.Errorf("read release tar: %w", err)
+		}
+		if hdr.Typeflag != tar.TypeReg {
+			continue
+		}
+		clean := filepath.Clean(hdr.Name)
+		if filepath.Base(clean) == "leapmux" {
+			data, readErr := io.ReadAll(tr)
+			if readErr != nil {
+				return nil, fmt.Errorf("extract leapmux from tar: %w", readErr)
+			}
+			return data, nil
+		}
+	}
+	return nil, &SshError{
+		Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
+		Message: "release archive does not contain a 'leapmux' executable",
+	}
+}
+
+// ValidateLocalBinaryForTarget verifies that path is a valid executable binary
+// matching (targetOS, targetArch) using stdlib debug/elf (for Linux) or
+// debug/macho (including universal fat binaries, for macOS).
+func ValidateLocalBinaryForTarget(path, targetOS, targetArch string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("stat binary %s: %w", path, err)
+	}
+	if info.IsDir() {
+		return fmt.Errorf("binary path %s is a directory", path)
+	}
+
+	switch targetOS {
+	case "linux":
+		return validateELFExecutable(path, targetArch)
+	case "darwin":
+		return validateMachOExecutable(path, targetArch)
+	default:
+		return &SshError{
+			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSUPPORTED_PLATFORM,
+			Message: fmt.Sprintf("unsupported target OS %q for binary validation", targetOS),
+		}
+	}
+}
+
+func validateELFExecutable(path, targetArch string) error {
+	f, err := elf.Open(path)
+	if err != nil {
+		return fmt.Errorf("binary %s is not a valid Linux ELF executable: %w", path, err)
+	}
+	defer func() { _ = f.Close() }()
+
+	if f.Class != elf.ELFCLASS64 {
+		return fmt.Errorf("ELF binary %s has class %s, expected ELFCLASS64", path, f.Class)
+	}
+	if f.OSABI != elf.ELFOSABI_NONE && f.OSABI != elf.ELFOSABI_LINUX {
+		return fmt.Errorf("ELF binary %s targets OSABI %s, expected Linux", path, f.OSABI)
+	}
+	if f.Type != elf.ET_EXEC && (f.Type != elf.ET_DYN || f.Entry == 0) {
+		return fmt.Errorf("ELF binary %s is type %s with entry %#x (not a runnable executable)", path, f.Type, f.Entry)
+	}
+	var wantMachine elf.Machine
+	switch targetArch {
+	case "amd64":
+		wantMachine = elf.EM_X86_64
+	case "arm64":
+		wantMachine = elf.EM_AARCH64
+	default:
+		return fmt.Errorf("unsupported Linux architecture %q", targetArch)
+	}
+	if f.Machine != wantMachine {
+		return fmt.Errorf("ELF binary %s targets %s, expected %s (%s)", path, f.Machine, wantMachine, targetArch)
+	}
+	return nil
+}
+
+func validateMachOExecutable(path, targetArch string) error {
+	var wantCPU macho.Cpu
+	switch targetArch {
+	case "arm64":
+		wantCPU = macho.CpuArm64
+	case "amd64":
+		wantCPU = macho.CpuAmd64
+	default:
+		return fmt.Errorf("unsupported macOS architecture %q", targetArch)
+	}
+
+	if f, err := macho.Open(path); err == nil {
+		defer func() { _ = f.Close() }()
+		if f.Type != macho.TypeExec {
+			return fmt.Errorf("Mach-O binary %s has type %v, expected executable", path, f.Type)
+		}
+		if f.Cpu != wantCPU {
+			return fmt.Errorf("Mach-O binary %s targets %v, expected %v (%s)", path, f.Cpu, wantCPU, targetArch)
+		}
+		return nil
+	}
+
+	fat, err := macho.OpenFat(path)
+	if err != nil {
+		return fmt.Errorf("binary %s is not a valid macOS Mach-O executable: %w", path, err)
+	}
+	defer func() { _ = fat.Close() }()
+
+	for _, arch := range fat.Arches {
+		if arch.Cpu == wantCPU && arch.Type == macho.TypeExec {
+			return nil
+		}
+	}
+	return fmt.Errorf("universal Mach-O binary %s contains no executable slice for %s", path, targetArch)
+}

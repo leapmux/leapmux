@@ -23,6 +23,7 @@ import { hubOrigin } from '~/lib/hubSite'
 import { createLogger } from '~/lib/logger'
 import { isAutoAuthenticated, isPasswordSetupGate, loadSystemInfo } from '~/lib/systemInfo'
 import { authenticateForChallenge, passkeyErrorMessage } from '~/lib/webauthn'
+import { sshHostsStore } from '~/stores/sshHosts.store'
 
 const log = createLogger('auth')
 
@@ -506,12 +507,17 @@ export const AuthProvider: ParentComponent = (props) => {
     if (advanceScope) {
       const outgoing = trustScope()
       if (outgoing.userId) {
-        // Install the native reset barrier before any successor can list or
-        // mutate tunnels. Auth can still finish if the sidecar refuses reset.
+        // Install the native reset barriers before any successor can list or
+        // mutate tunnels or Desktop SSH hosts. Auth can still finish if the
+        // sidecar refuses reset.
         void platformBridge.resetTunnels(outgoing).catch((err: unknown) => {
           log.warn('Failed to reset desktop tunnels on identity change', err)
         })
+        void platformBridge.resetSshHosts(outgoing).catch((err: unknown) => {
+          log.warn('Failed to reset desktop SSH hosts on identity change', err)
+        })
       }
+      sshHostsStore.reset()
       retireWorkerTrustScope()
       if (outgoing.userId)
         channelManager.closeAll()

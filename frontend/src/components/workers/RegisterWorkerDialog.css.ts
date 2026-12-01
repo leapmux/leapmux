@@ -30,3 +30,7 @@ export const command = style({
 export const shellRow = style({
   marginBottom: 'var(--space-3)',
 })
+
+export const connectSshLink = style({
+  marginRight: 'auto',
+})

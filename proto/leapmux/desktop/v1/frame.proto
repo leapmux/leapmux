@@ -2,6 +2,7 @@ syntax = "proto3";
 package leapmux.desktop.v1;
 
 import "leapmux/v1/build_info.proto";
+import "leapmux/v1/ssh_types.proto";
 
 // --- Top-level wire message ---
 
@@ -61,6 +62,15 @@ message Request {
     CancelBrowserAuthRequest cancel_browser_auth = 36;
     CancelProxyHttpRequest cancel_proxy_http = 37;
     InspectSoloBusyWorkRequest inspect_solo_busy_work = 38;
+    ListSshHostsDesktopRequest list_ssh_hosts = 39;
+    CreateSshHostDesktopRequest create_ssh_host = 40;
+    UpdateSshHostDesktopRequest update_ssh_host = 41;
+    DeleteSshHostDesktopRequest delete_ssh_host = 42;
+    ConnectSshHostDesktopRequest connect_ssh_host = 43;
+    DisconnectSshHostDesktopRequest disconnect_ssh_host = 44;
+    TestSshHostDesktopRequest test_ssh_host = 45;
+    DiscoverSshConfigHostsDesktopRequest discover_ssh_config_hosts = 46;
+    ResetSshHostsDesktopRequest reset_ssh_hosts = 47;
   }
 }
 
@@ -275,6 +285,15 @@ message Response {
     SetDesktopBehaviorResponse set_desktop_behavior = 22;
     StartBrowserAuthResponse start_browser_auth = 23;
     InspectSoloBusyWorkResponse inspect_solo_busy_work = 24;
+    ListSshHostsDesktopResponse list_ssh_hosts = 25;
+    CreateSshHostDesktopResponse create_ssh_host = 26;
+    UpdateSshHostDesktopResponse update_ssh_host = 27;
+    DeleteSshHostDesktopResponse delete_ssh_host = 28;
+    ConnectSshHostDesktopResponse connect_ssh_host = 29;
+    DisconnectSshHostDesktopResponse disconnect_ssh_host = 30;
+    TestSshHostDesktopResponse test_ssh_host = 31;
+    DiscoverSshConfigHostsDesktopResponse discover_ssh_config_hosts = 32;
+    ResetSshHostsDesktopResponse reset_ssh_hosts = 33;
   }
 }
 
@@ -457,6 +476,9 @@ message Event {
     // (a tunnel stopped with a Worker key mismatch). It carries no tunnel or
     // account data; the webview re-reads the tunnel list to learn what changed.
     TunnelsChangedEvent tunnels_changed = 7;
+    // SshHostsChanged notifies the webview that a Desktop-supervised SSH host
+    // changed state in Distributed mode.
+    SshHostsChangedEvent ssh_hosts_changed = 9;
   }
   // The owner at emission time for a relay frame or close. Zero identifies
   // an event unrelated to a relay.
@@ -593,3 +615,105 @@ message TunnelInfo {
   // Set only on a stopped row: the Worker key mismatch that stopped the tunnel.
   TunnelWorkerKeyMismatch key_mismatch = 8;
 }
+
+// --- Desktop Distributed SSH hosts ---
+//
+// hub_cookie_header and hub_cookie_origin are overwritten exclusively by the
+// trusted Rust shell from the webview cookie jar for the connected Hub origin;
+// the Go sidecar uses them only to mint or revoke Worker registration keys on
+// the remote Hub and NEVER forwards cookies onto the bridged SSH Worker stream.
+
+message DesktopSshAuthContext {
+  string expected_user_id = 1;
+  string hub_cookie_header = 2;
+  string hub_cookie_origin = 3;
+  uint64 reset_epoch = 4;
+}
+
+message ListSshHostsDesktopRequest {
+  DesktopSshAuthContext auth = 1;
+}
+message ListSshHostsDesktopResponse {
+  repeated leapmux.v1.SshHost hosts = 1;
+  uint64 reset_epoch = 2;
+}
+
+message CreateSshHostDesktopRequest {
+  DesktopSshAuthContext auth = 1;
+  leapmux.v1.SshHostConfig config = 2;
+  bool connect_now = 3;
+  bool trust_host_key = 4;
+  string expected_host_key_fingerprint = 5;
+}
+message CreateSshHostDesktopResponse {
+  leapmux.v1.SshHost host = 1;
+}
+
+message UpdateSshHostDesktopRequest {
+  DesktopSshAuthContext auth = 1;
+  string id = 2;
+  leapmux.v1.SshHostConfig config = 3;
+}
+message UpdateSshHostDesktopResponse {
+  leapmux.v1.SshHost host = 1;
+}
+
+message DeleteSshHostDesktopRequest {
+  DesktopSshAuthContext auth = 1;
+  string id = 2;
+  bool deregister_worker = 3;
+  bool stop_remote_worker = 4;
+}
+message DeleteSshHostDesktopResponse {}
+
+message ConnectSshHostDesktopRequest {
+  DesktopSshAuthContext auth = 1;
+  string id = 2;
+  bool trust_host_key = 3;
+  bool wait_online = 4;
+  string expected_host_key_fingerprint = 5;
+}
+message ConnectSshHostDesktopResponse {
+  leapmux.v1.SshHost host = 1;
+}
+
+message DisconnectSshHostDesktopRequest {
+  DesktopSshAuthContext auth = 1;
+  string id = 2;
+  bool stop_remote_worker = 3;
+}
+message DisconnectSshHostDesktopResponse {
+  leapmux.v1.SshHost host = 1;
+}
+
+message TestSshHostDesktopRequest {
+  DesktopSshAuthContext auth = 1;
+  leapmux.v1.SshHostConfig config = 2;
+  bool trust_host_key = 3;
+  string expected_host_key_fingerprint = 4;
+}
+message TestSshHostDesktopResponse {
+  leapmux.v1.SshTestResult result = 1;
+}
+
+message DiscoverSshConfigHostsDesktopRequest {
+  DesktopSshAuthContext auth = 1;
+}
+message DiscoverSshConfigHostsDesktopResponse {
+  repeated leapmux.v1.SshConfigHost hosts = 1;
+  bool ssh_available = 2;
+  string ssh_version = 3;
+}
+
+message ResetSshHostsDesktopRequest {
+  string expected_user_id = 1;
+  // Fencing epoch from the latest ListSshHostsDesktopResponse. A replay of an
+  // already-retired epoch is a no-op that joins the prior cleanup instead of
+  // tearing down a successor user's bridges.
+  uint64 reset_epoch = 2;
+}
+message ResetSshHostsDesktopResponse {
+  uint64 reset_epoch = 1;
+}
+
+message SshHostsChangedEvent {}

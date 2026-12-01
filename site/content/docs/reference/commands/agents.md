@@ -23,7 +23,7 @@ These selectors and flags repeat across commands on this page.
 | `--timeout duration` | with `--wait`, stop waiting after this long, such as 90s or 30m; 0 waits without a limit (default: 0s) |
 | `--output-schema string` | validate the reply against a JSON Schema (file path, inline JSON object, or "-" for stdin); requires `--wait` |
 | `--schema-retries int` | with `--output-schema`, maximum corrective follow-up turns on validation failure (0-10) (default: 2) |
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;" or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
 | `[request]` | The request's handle, as "agent requests" prints it, or a unique prefix of it. |
 | `<input>` | A queued input's id, as "agent queue list" prints it, or a unique prefix of it. |
 
@@ -46,7 +46,7 @@ leapmux agent list [flags]
 | Flag | Description |
 |---|---|
 | `--workspace string` | list only the agents of this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
-| `--worker string` | list only the agents hosted by this worker (an id, a prefix, "name:&lt;name&gt;" or "self") |
+| `--worker string` | list only the agents hosted by this worker (an id, a prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self") |
 | `--state string` | list only the agents in this activity state (one of: idle, working, waiting_for_user) |
 | `--provider string` | list only the agents of this provider (such as claude, codex) |
 | `--parent string` | list only direct child subagents or spawned agents of this parent agent (an id, prefix, title, or "self") |

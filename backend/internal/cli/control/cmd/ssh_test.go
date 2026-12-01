@@ -1,0 +1,318 @@
+package cmd
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+
+	"connectrpc.com/connect/v2"
+	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/worker/controlenv"
+)
+
+type fakeSshHub struct {
+	leapmuxv1connect.UnimplementedSshHostServiceHandler
+	leapmuxv1connect.UnimplementedSystemServiceHandler
+	leapmuxv1connect.UnimplementedWorkerManagementServiceHandler
+
+	mu                  sync.Mutex
+	sshEnabled          bool
+	hosts               []*leapmuxv1.SshHost
+	ensureResp          *leapmuxv1.SshHost
+	connectResp         *leapmuxv1.SshHost
+	testResp            *leapmuxv1.SshTestResult
+	testAfterTrustResp  *leapmuxv1.SshTestResult
+	discoverResp        *leapmuxv1.DiscoverSshConfigHostsResponse
+	lastConnectReq      *leapmuxv1.ConnectSshHostRequest
+	lastDeleteReq       *leapmuxv1.DeleteSshHostRequest
+	lastDisconnectReq   *leapmuxv1.DisconnectSshHostRequest
+	lastTestTrustCalled bool
+	lastTestExpectedFP  string
+}
+
+func (f *fakeSshHub) GetSystemInfo(_ context.Context, _ *leapmuxv1.GetSystemInfoRequest) (*leapmuxv1.GetSystemInfoResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return &leapmuxv1.GetSystemInfoResponse{SshHostsEnabled: f.sshEnabled}, nil
+}
+
+func (f *fakeSshHub) ListSshHosts(_ context.Context, _ *leapmuxv1.ListSshHostsRequest) (*leapmuxv1.ListSshHostsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return &leapmuxv1.ListSshHostsResponse{Hosts: f.hosts}, nil
+}
+
+func (f *fakeSshHub) GetSshHost(_ context.Context, req *leapmuxv1.GetSshHostRequest) (*leapmuxv1.GetSshHostResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for _, h := range f.hosts {
+		if h.GetId() == req.GetId() {
+			return &leapmuxv1.GetSshHostResponse{Host: h}, nil
+		}
+	}
+	return nil, connect.NewError(connect.CodeNotFound, "ssh host not found")
+}
+
+func (f *fakeSshHub) EnsureSshHost(_ context.Context, req *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.ensureResp != nil {
+		return &leapmuxv1.EnsureSshHostResponse{Host: f.ensureResp}, nil
+	}
+	h := &leapmuxv1.SshHost{
+		Id:       "ssh-1",
+		WorkerId: "wrk-1",
+		Config:   req.GetConfig(),
+		Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+	}
+	return &leapmuxv1.EnsureSshHostResponse{Host: h}, nil
+}
+
+func (f *fakeSshHub) ConnectSshHost(_ context.Context, req *leapmuxv1.ConnectSshHostRequest) (*leapmuxv1.ConnectSshHostResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastConnectReq = req
+	if f.connectResp != nil {
+		return &leapmuxv1.ConnectSshHostResponse{Host: f.connectResp}, nil
+	}
+	return &leapmuxv1.ConnectSshHostResponse{
+		Host: &leapmuxv1.SshHost{
+			Id:       req.GetId(),
+			WorkerId: "wrk-1",
+			Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box"},
+			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+		},
+	}, nil
+}
+
+func (f *fakeSshHub) DisconnectSshHost(_ context.Context, req *leapmuxv1.DisconnectSshHostRequest) (*leapmuxv1.DisconnectSshHostResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastDisconnectReq = req
+	return &leapmuxv1.DisconnectSshHostResponse{
+		Host: &leapmuxv1.SshHost{
+			Id:     req.GetId(),
+			Config: &leapmuxv1.SshHostConfig{Target: "gpu-box"},
+			Status: &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED},
+		},
+	}, nil
+}
+
+func (f *fakeSshHub) DeleteSshHost(_ context.Context, req *leapmuxv1.DeleteSshHostRequest) (*leapmuxv1.DeleteSshHostResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.lastDeleteReq = req
+	return &leapmuxv1.DeleteSshHostResponse{}, nil
+}
+
+func (f *fakeSshHub) TestSshHost(_ context.Context, req *leapmuxv1.TestSshHostRequest) (*leapmuxv1.TestSshHostResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if req.GetTrustHostKey() {
+		f.lastTestTrustCalled = true
+		f.lastTestExpectedFP = req.GetExpectedHostKeyFingerprint()
+		if f.testAfterTrustResp != nil {
+			return &leapmuxv1.TestSshHostResponse{Result: f.testAfterTrustResp}, nil
+		}
+	}
+	return &leapmuxv1.TestSshHostResponse{Result: f.testResp}, nil
+}
+
+func (f *fakeSshHub) DiscoverSshConfigHosts(_ context.Context, _ *leapmuxv1.DiscoverSshConfigHostsRequest) (*leapmuxv1.DiscoverSshConfigHostsResponse, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.discoverResp != nil {
+		return f.discoverResp, nil
+	}
+	return &leapmuxv1.DiscoverSshConfigHostsResponse{
+		SshAvailable: true,
+		SshVersion:   "OpenSSH_9.6",
+		Hosts: []*leapmuxv1.SshConfigHost{
+			{Alias: "gpu-box", Hostname: "10.0.0.42", User: "alice", Port: 22},
+		},
+	}, nil
+}
+
+func startFakeSshHub(t *testing.T, h *fakeSshHub) string {
+	t.Helper()
+	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
+	t.Setenv(controlenv.SocketVariable, "")
+	t.Setenv(controlenv.TokenVariable, "")
+
+	rpcServer := connect.NewServer()
+	leapmuxv1connect.RegisterSshHostServiceHandler(rpcServer, h)
+	leapmuxv1connect.RegisterSystemServiceHandler(rpcServer, h)
+	leapmuxv1connect.RegisterWorkerManagementServiceHandler(rpcServer, h)
+
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpcServer)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	require.NoError(t, control.SaveCredentials(srv.URL, control.CredentialFile{
+		HubURL:      srv.URL,
+		AccessToken: "test-token",
+		UserID:      "usr-1",
+	}))
+	return srv.URL
+}
+
+func TestSshCommandsHubLifecycleAndWorkerBinaryRejection(t *testing.T) {
+	saved := &leapmuxv1.SshHost{
+		Id:       "ssh-1111",
+		WorkerId: "wrk-1111",
+		Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box", DisplayName: "GPU Box"},
+		Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+	}
+	hub := &fakeSshHub{
+		sshEnabled: true,
+		hosts:      []*leapmuxv1.SshHost{saved},
+		testResp: &leapmuxv1.SshTestResult{
+			Reachable:      true,
+			RemoteOs:       "linux",
+			RemoteArch:     "arm64",
+			DetectedAgents: []string{"claude", "codex"},
+		},
+	}
+	hubURL := startFakeSshHub(t, hub)
+
+	// list & get
+	listData := runControl(t, "ssh", "list", "--hub", hubURL).Data(t)
+	hostsList := listData["hosts"].([]any)
+	require.Len(t, hostsList, 1)
+
+	getData := runControl(t, "ssh", "get", "GPU Box", "--hub", hubURL).Data(t)
+	assert.Equal(t, "ssh-1111", getData["id"])
+	assert.Equal(t, "connected", getData["state"])
+
+	// --worker-binary rejected with exit code 2 (usage) when ssh_hosts_enabled == true.
+	res := runControl(t, "ssh", "connect", "gpu-box", "--worker-binary", "/tmp/custom", "--hub", hubURL)
+	assert.Equal(t, cli.ExitUsage, res.Code)
+	assert.Contains(t, strings.Join(res.requireFailure(t, cli.CodeUsage).Hints, " "), "LEAPMUX_SSH_WORKER_BINARY")
+
+	// connect, disconnect, reconnect, remove, test, config list
+	connData := runControl(t, "ssh", "connect", "gpu-box", "--name", "GPU Box", "--hub", hubURL).Data(t)
+	assert.Equal(t, "connected", connData["state"])
+
+	discData := runControl(t, "ssh", "disconnect", "gpu-box", "--stop-worker", "--hub", hubURL).Data(t)
+	assert.Equal(t, "disconnected", discData["state"])
+	require.NotNil(t, hub.lastDisconnectReq)
+	assert.True(t, hub.lastDisconnectReq.GetStopRemoteWorker())
+
+	reconnData := runControl(t, "ssh", "reconnect", "gpu-box", "--hub", hubURL).Data(t)
+	assert.Equal(t, "connected", reconnData["state"])
+
+	testData := runControl(t, "ssh", "test", "gpu-box", "--hub", hubURL).Data(t)
+	assert.Equal(t, true, testData["reachable"])
+	assert.Equal(t, "linux", testData["remote_os"])
+
+	cfgData := runControl(t, "ssh", "config", "list", "--hub", hubURL).Data(t)
+	assert.Equal(t, true, cfgData["ssh_available"])
+	require.Len(t, cfgData["hosts"].([]any), 1)
+
+	rmData := runControl(t, "ssh", "remove", "gpu-box", "--keep-worker", "--hub", hubURL).Data(t)
+	assert.Equal(t, true, rmData["removed"])
+	require.NotNil(t, hub.lastDeleteReq)
+	assert.False(t, hub.lastDeleteReq.GetDeregisterWorker())
+}
+
+func TestSshHostKeyTrustAndChangedRefusal(t *testing.T) {
+	hub := &fakeSshHub{
+		sshEnabled: true,
+		ensureResp: &leapmuxv1.SshHost{
+			Id:     "ssh-2222",
+			Config: &leapmuxv1.SshHostConfig{Target: "new-box"},
+			Status: &leapmuxv1.SshHostStatus{
+				State:              leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR,
+				ErrorCode:          leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+				HostKeyType:        "ssh-ed25519",
+				HostKeyFingerprint: "SHA256:pinABC",
+			},
+		},
+		connectResp: &leapmuxv1.SshHost{
+			Id:       "ssh-2222",
+			WorkerId: "wrk-2222",
+			Config:   &leapmuxv1.SshHostConfig{Target: "new-box"},
+			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+		},
+	}
+	hubURL := startFakeSshHub(t, hub)
+
+	// Without --trust-host-key non-interactively, refuses with hint.
+	t.Setenv("LEAPMUX_CONTROL_NO_PROMPT", "1")
+	failOut := runControl(t, "ssh", "connect", "new-box", "--hub", hubURL).requireFailure(t, cli.CodePermissionDenied)
+	assert.Contains(t, failOut.Message, "SHA256:pinABC")
+	assert.Contains(t, strings.Join(failOut.Hints, " "), "leapmux ssh trust new-box")
+
+	// With --trust-host-key, pins the exact presented fingerprint.
+	okData := runControl(t, "ssh", "connect", "new-box", "--trust-host-key", "--hub", hubURL).Data(t)
+	assert.Equal(t, "connected", okData["state"])
+	require.NotNil(t, hub.lastConnectReq)
+	assert.True(t, hub.lastConnectReq.GetTrustHostKey())
+	assert.Equal(t, "SHA256:pinABC", hub.lastConnectReq.GetExpectedHostKeyFingerprint())
+
+	// Changed host key is refused EVEN with --trust-host-key and ssh trust --yes.
+	hub.ensureResp.Status.ErrorCode = leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED
+	hub.testResp = &leapmuxv1.SshTestResult{
+		Reachable:          false,
+		ErrorCode:          leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
+		HostKeyType:        "ssh-ed25519",
+		HostKeyFingerprint: "SHA256:evilKEY",
+	}
+	changedConnect := runControl(t, "ssh", "connect", "new-box", "--trust-host-key", "--hub", hubURL).requireFailure(t, cli.CodePermissionDenied)
+	assert.Contains(t, strings.Join(changedConnect.Hints, " "), "ssh-keygen -R")
+
+	changedTrust := runControl(t, "ssh", "trust", "new-box", "--yes", "--hub", hubURL).requireFailure(t, cli.CodePermissionDenied)
+	assert.Contains(t, strings.Join(changedTrust.Hints, " "), "ssh-keygen -R")
+
+	// Unknown host key on `ssh trust --yes` pins exact fingerprint via Hub TestSshHost.
+	hub.testResp = &leapmuxv1.SshTestResult{
+		Reachable:          false,
+		ErrorCode:          leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+		HostKeyType:        "ssh-ed25519",
+		HostKeyFingerprint: "SHA256:goodKEY",
+	}
+	hub.testAfterTrustResp = &leapmuxv1.SshTestResult{
+		Reachable:          true,
+		HostKeyType:        "ssh-ed25519",
+		HostKeyFingerprint: "SHA256:goodKEY",
+	}
+	trustData := runControl(t, "ssh", "trust", "new-box", "--yes", "--hub", hubURL).Data(t)
+	assert.Equal(t, true, trustData["trusted"])
+	assert.Equal(t, "SHA256:goodKEY", trustData["fingerprint"])
+	assert.True(t, hub.lastTestTrustCalled)
+	assert.Equal(t, "SHA256:goodKEY", hub.lastTestExpectedFP)
+}
+
+func TestSshInsideTabSandboxRefusesAll8NonReadOnlySubcommands(t *testing.T) {
+	t.Setenv("LEAPMUX_CONTROL_CONFIG_DIR", t.TempDir())
+	t.Setenv(controlenv.SocketVariable, "unix:/tmp/fake-tab.sock")
+	t.Setenv(controlenv.TokenVariable, "tok")
+
+	blocked := [][]string{
+		{"ssh", "connect", "gpu-box"},
+		{"ssh", "disconnect", "gpu-box"},
+		{"ssh", "reconnect", "gpu-box"},
+		{"ssh", "remove", "gpu-box"},
+		{"ssh", "test", "gpu-box"},
+		{"ssh", "config", "list"},
+		{"ssh", "trust", "gpu-box", "--yes"},
+		{"ssh", "bridge", "gpu-box"},
+	}
+	for _, args := range blocked {
+		t.Run(args[1], func(t *testing.T) {
+			failure := runControl(t, args...).requireFailure(t, cli.CodePermissionDenied)
+			assert.Contains(t, failure.Message, "not allowed inside a LeapMux tab")
+		})
+	}
+}

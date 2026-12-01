@@ -41,6 +41,7 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
       capabilities: {
         mode: runtimeLocalSolo.value ? 'tauri-desktop-solo' : 'tauri-desktop-distributed',
         tunnels: true,
+        sshHosts: !runtimeLocalSolo.value,
         appControl: true,
         windowControl: true,
         systemPermissions: true,

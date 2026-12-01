@@ -109,7 +109,7 @@ var kindSpecs = [...]kindSpec{
 		noun:        "worker",
 		article:     "A",
 		namedForm:   namePrefix + "<name>",
-		extraForms:  []string{`"name:<name>" or a bare case-insensitive worker name`},
+		extraForms:  []string{`"name:<name>" or a bare case-insensitive worker name`, `"ssh:<target>" for an SSH host`},
 		selfMeaning: "the worker of the tab that runs this command",
 		selfHost:    "tab",
 		listCommand: "leapmux worker list",
@@ -183,6 +183,8 @@ const (
 	titlePrefix = "title:"
 	// namePrefix selects a Worker by its exact name, or an agent by its exact title.
 	namePrefix = "name:"
+	// SshPrefix selects a Worker by SSH host target (e.g. "ssh:gpu-box").
+	SshPrefix = "ssh:"
 )
 
 // MinPrefixLength is the shortest id prefix that a target accepts. A shorter
@@ -244,6 +246,8 @@ type Listing struct {
 	// online Worker means the caller could not read that name; offline
 	// Workers cannot be queried for a live name.
 	WorkerNames func(ctx context.Context, workers []*leapmuxv1.Worker) map[string]string
+	// ResolveSshWorker resolves an "ssh:<target>" Worker selector to its Worker id.
+	ResolveSshWorker func(ctx context.Context, target string) (string, error)
 	// LocateTab finds the hub's row for one tab, for "self" on a tile or a
 	// workspace.
 	LocateTab func(ctx context.Context, tabID string) (*leapmuxv1.WorkspaceTab, error)
@@ -349,6 +353,24 @@ func Canonical(ctx context.Context, l Listing, kind Kind, input string) (Target,
 		return l.byTitle(ctx, kind, strings.TrimPrefix(selector, titlePrefix))
 	case strings.HasPrefix(selector, namePrefix):
 		return l.byName(ctx, kind, strings.TrimPrefix(selector, namePrefix))
+	case kind == KindWorker && strings.HasPrefix(selector, SshPrefix):
+		target := strings.TrimSpace(strings.TrimPrefix(selector, SshPrefix))
+		if target == "" {
+			return Target{}, cli.Usagef(`"ssh:" needs an SSH target after the colon`)
+		}
+		if l.ResolveSshWorker == nil {
+			return Target{}, cli.Newf(cli.CodeUnavailable, `"ssh:" worker resolution is unavailable`).
+				WithHint("pass --ssh <target> instead")
+		}
+		workerID, err := l.ResolveSshWorker(ctx, target)
+		if err != nil {
+			return Target{}, err
+		}
+		workerID = strings.TrimSpace(workerID)
+		if workerID == "" {
+			return Target{}, cli.Newf(cli.CodeNotFound, "no connected worker for SSH host %q", target)
+		}
+		return Target{ID: workerID}, nil
 	case len(input) < MinPrefixLength:
 		if named := kind.namedForm(); named != "" {
 			// Allow short (1-3 char) bare case-insensitive titles (e.g. "qa", "api")
@@ -469,7 +491,7 @@ func ExplicitID(kind Kind, selector string) string {
 		}
 		return ""
 	}
-	if strings.HasPrefix(input, titlePrefix) || strings.HasPrefix(input, namePrefix) {
+	if strings.HasPrefix(input, titlePrefix) || strings.HasPrefix(input, namePrefix) || strings.HasPrefix(input, SshPrefix) {
 		return ""
 	}
 	if isCompleteTargetID(kind, input) {

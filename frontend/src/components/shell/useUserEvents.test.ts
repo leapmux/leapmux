@@ -863,6 +863,40 @@ describe('useUserEvents (websocket dispatch)', () => {
     })
   })
 
+  it('invokes onSshHostsChanged on sshHostsChanged frames and bootstrap/delta frames', async () => {
+    await createRoot(async (dispose) => {
+      const [userId] = createSignal('user-1')
+      const pending = makeFakePending({ populated: true })
+      const onSshHostsChanged = vi.fn()
+      const onWorkersChanged = vi.fn()
+      useUserEvents({
+        userId,
+        activeClient: createActiveClientStore(),
+        pending: () => pending as never,
+        onWorkersChanged,
+        onSshHostsChanged,
+        buildWsUrl: () => 'ws://test/userevents',
+      })
+      await flushEffects()
+      const sock = FakeSocket.instances[0]!
+
+      sock.sendEvent(create(WatchUserEventSchema, {
+        event: { case: 'sshHostsChanged', value: {} },
+      }))
+      expect(onSshHostsChanged).toHaveBeenCalledTimes(1)
+      expect(onWorkersChanged).not.toHaveBeenCalled()
+
+      sock.sendEvent(create(WatchUserEventSchema, {
+        event: {
+          case: 'initial',
+          value: create(UserMaterializedSchema, { userId: 'user-1', currentEpoch: 9n }),
+        },
+      }))
+      expect(onSshHostsChanged).toHaveBeenCalledTimes(2)
+      dispose()
+    })
+  })
+
   // The `delta` arm is now the normal COLD-START path (a refreshed page hydrates
   // from IndexedDB and resumes rather than bootstrapping), so everything the
   // `initial` arm establishes has to be established here too. Two things were

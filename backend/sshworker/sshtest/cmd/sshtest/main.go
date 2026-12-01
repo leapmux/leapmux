@@ -1,0 +1,137 @@
+// Command sshtestd runs an in-process OpenSSH-compatible test server for
+// Playwright E2E tests, printing one JSON readiness line on stdout and exposing
+// a loopback HTTP control endpoint for POST /rotate-host-key.
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/leapmux/leapmux/sshworker/sshtest"
+)
+
+type readyPayload struct {
+	Addr               string `json:"addr"`
+	ControlURL         string `json:"control_url"`
+	HostKeyFingerprint string `json:"host_key_fingerprint"`
+	KeyPath            string `json:"key_path"`
+	RemoteHome         string `json:"remote_home"`
+	User               string `json:"user"`
+}
+
+func main() {
+	if err := run(); err != nil {
+		fmt.Fprintf(os.Stderr, "sshtestd: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func run() error {
+	var (
+		remoteHome = flag.String("remote-home", "", "directory exported as remote HOME (defaults to temp dir)")
+		envFile    = flag.String("env-file", "", "path to JSON map of extra environment variables for remote exec")
+		keyOut     = flag.String("key-out", "", "path to write the generated client Ed25519 private key")
+		user       = flag.String("user", "testuser", "SSH username")
+	)
+	flag.Parse()
+
+	extraEnv := make(map[string]string)
+	if *envFile != "" {
+		raw, err := os.ReadFile(*envFile)
+		if err != nil {
+			return fmt.Errorf("read --env-file: %w", err)
+		}
+		if err := json.Unmarshal(raw, &extraEnv); err != nil {
+			return fmt.Errorf("parse --env-file JSON: %w", err)
+		}
+	}
+
+	srv, err := sshtest.New(sshtest.Options{
+		RemoteHome: *remoteHome,
+		ExtraEnv:   extraEnv,
+		User:       *user,
+	})
+	if err != nil {
+		return err
+	}
+	defer func() { _ = srv.Close() }()
+
+	keyPath := *keyOut
+	var keyTempDir string
+	if keyPath == "" {
+		keyTempDir, err = os.MkdirTemp("", "leapmux-sshtestd-key-*")
+		if err != nil {
+			return fmt.Errorf("create key temp dir: %w", err)
+		}
+		defer func() { _ = os.RemoveAll(keyTempDir) }()
+		keyPath = filepath.Join(keyTempDir, "id_ed25519")
+	} else {
+		if err := os.MkdirAll(filepath.Dir(keyPath), 0o700); err != nil {
+			return fmt.Errorf("create key parent dir: %w", err)
+		}
+	}
+	if err := os.WriteFile(keyPath, srv.ClientKeyPEM(), 0o600); err != nil {
+		return fmt.Errorf("write client private key: %w", err)
+	}
+
+	ctrlLn, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return fmt.Errorf("listen control endpoint: %w", err)
+	}
+	controlMux := http.NewServeMux()
+	controlMux.HandleFunc("POST /rotate-host-key", func(w http.ResponseWriter, _ *http.Request) {
+		fp, rotErr := srv.RotateHostKey()
+		if rotErr != nil {
+			http.Error(w, rotErr.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]string{
+			"host_key_fingerprint": fp,
+		})
+	})
+	ctrlSrv := &http.Server{
+		Handler:           controlMux,
+		ReadHeaderTimeout: 5 * time.Second,
+	}
+	go func() {
+		if serveErr := ctrlSrv.Serve(ctrlLn); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+			fmt.Fprintf(os.Stderr, "sshtestd control server error: %v\n", serveErr)
+		}
+	}()
+
+	ready := readyPayload{
+		Addr:               srv.Addr(),
+		ControlURL:         "http://" + ctrlLn.Addr().String(),
+		HostKeyFingerprint: srv.HostKeyFingerprint(),
+		KeyPath:            keyPath,
+		RemoteHome:         srv.RemoteHome(),
+		User:               srv.User(),
+	}
+	line, err := json.Marshal(ready)
+	if err != nil {
+		return fmt.Errorf("marshal ready payload: %w", err)
+	}
+	if _, err := fmt.Fprintln(os.Stdout, string(line)); err != nil {
+		return fmt.Errorf("write ready payload: %w", err)
+	}
+
+	sigCtx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	<-sigCtx.Done()
+
+	shutCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = ctrlSrv.Shutdown(shutCtx)
+	return nil
+}

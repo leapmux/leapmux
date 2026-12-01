@@ -1,0 +1,587 @@
+// Package sshtest provides an in-process OpenSSH-compatible test server for
+// backend unit/integration tests and Playwright E2E fixtures.
+//
+// Keep this package imported only from *_test.go files and
+// backend/sshworker/sshtest/cmd/sshtest/main.go so shipped binaries never
+// link test-support packages.
+package sshtest
+
+import (
+	"bytes"
+	"context"
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+
+	"golang.org/x/crypto/ssh"
+)
+
+// Options configures a test SSH server.
+type Options struct {
+	// RemoteHome is the directory exported as HOME for remote exec commands.
+	// When empty, Server creates and owns a temporary directory.
+	RemoteHome string
+
+	// ExtraEnv merges additional environment variables into remote exec
+	// processes without overwriting HOME.
+	ExtraEnv map[string]string
+
+	// User is the expected SSH username written into WriteSSHConfig. When
+	// empty, defaults to "testuser".
+	User string
+
+	// AuthorizedKeys restricts public-key auth. When empty, Server generates
+	// an ephemeral Ed25519 client keypair exposed via ClientKeyPEM.
+	AuthorizedKeys []ssh.PublicKey
+
+	// ShellPath is the POSIX shell invoked for exec requests (default "/bin/sh").
+	ShellPath string
+
+	// AllowDirectTCPForward permits direct-tcpip forwarding strictly to
+	// loopback addresses (127.0.0.1, ::1, localhost) so OpenSSH ProxyJump
+	// chains work in tests.
+	AllowDirectTCPForward bool
+
+	// DropBeforeAuth closes incoming TCP connections during key exchange
+	// when set (simulating a KEX drop after a ProxyJump hop succeeds).
+	DropBeforeAuth bool
+}
+
+// Server is an in-process SSH server listening on 127.0.0.1:0.
+type Server struct {
+	ln             net.Listener
+	remoteHome     string
+	ownRemoteHome  bool
+	extraEnv       map[string]string
+	user           string
+	shellPath      string
+	allowForward   bool
+	dropBeforeAuth bool
+
+	clientKeyPEM []byte
+	authKeys     []ssh.PublicKey
+
+	mu         sync.RWMutex
+	hostSigner ssh.Signer
+	closed     bool
+	conns      map[net.Conn]struct{}
+
+	ctx    context.Context
+	cancel context.CancelFunc
+	wg     sync.WaitGroup
+}
+
+// New creates and starts a new in-process SSH server on 127.0.0.1:0.
+func New(opts Options) (*Server, error) {
+	remoteHome := opts.RemoteHome
+	ownHome := false
+	if remoteHome == "" {
+		dir, err := os.MkdirTemp("", "leapmux-sshtest-home-*")
+		if err != nil {
+			return nil, fmt.Errorf("sshtest: create temp home: %w", err)
+		}
+		remoteHome = dir
+		ownHome = true
+	} else {
+		if err := os.MkdirAll(remoteHome, 0o700); err != nil {
+			return nil, fmt.Errorf("sshtest: create remote home: %w", err)
+		}
+	}
+
+	user := opts.User
+	if user == "" {
+		user = "testuser"
+	}
+	shellPath := opts.ShellPath
+	if shellPath == "" {
+		shellPath = "/bin/sh"
+	}
+
+	hostSigner, err := generateEd25519Signer()
+	if err != nil {
+		if ownHome {
+			_ = os.RemoveAll(remoteHome)
+		}
+		return nil, err
+	}
+
+	var (
+		clientPEM []byte
+		authKeys  []ssh.PublicKey
+	)
+	if len(opts.AuthorizedKeys) > 0 {
+		authKeys = append([]ssh.PublicKey(nil), opts.AuthorizedKeys...)
+	} else {
+		pub, priv, genErr := ed25519.GenerateKey(rand.Reader)
+		if genErr != nil {
+			if ownHome {
+				_ = os.RemoveAll(remoteHome)
+			}
+			return nil, fmt.Errorf("sshtest: generate client key: %w", genErr)
+		}
+		block, marshalErr := ssh.MarshalPrivateKey(priv, "")
+		if marshalErr != nil {
+			if ownHome {
+				_ = os.RemoveAll(remoteHome)
+			}
+			return nil, fmt.Errorf("sshtest: marshal client key: %w", marshalErr)
+		}
+		clientPEM = pem.EncodeToMemory(block)
+		sshPub, pubErr := ssh.NewPublicKey(pub)
+		if pubErr != nil {
+			if ownHome {
+				_ = os.RemoveAll(remoteHome)
+			}
+			return nil, fmt.Errorf("sshtest: create ssh client pubkey: %w", pubErr)
+		}
+		authKeys = []ssh.PublicKey{sshPub}
+	}
+
+	extraEnv := make(map[string]string, len(opts.ExtraEnv))
+	for k, v := range opts.ExtraEnv {
+		if strings.EqualFold(k, "HOME") {
+			continue
+		}
+		extraEnv[k] = v
+	}
+
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		if ownHome {
+			_ = os.RemoveAll(remoteHome)
+		}
+		return nil, fmt.Errorf("sshtest: listen: %w", err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	srv := &Server{
+		ln:             ln,
+		remoteHome:     remoteHome,
+		ownRemoteHome:  ownHome,
+		extraEnv:       extraEnv,
+		user:           user,
+		shellPath:      shellPath,
+		allowForward:   opts.AllowDirectTCPForward,
+		dropBeforeAuth: opts.DropBeforeAuth,
+		clientKeyPEM:   clientPEM,
+		authKeys:       authKeys,
+		hostSigner:     hostSigner,
+		conns:          make(map[net.Conn]struct{}),
+		ctx:            ctx,
+		cancel:         cancel,
+	}
+
+	srv.wg.Add(1)
+	go srv.acceptLoop()
+	return srv, nil
+}
+
+func generateEd25519Signer() (ssh.Signer, error) {
+	_, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("sshtest: generate host key: %w", err)
+	}
+	signer, err := ssh.NewSignerFromKey(priv)
+	if err != nil {
+		return nil, fmt.Errorf("sshtest: create host signer: %w", err)
+	}
+	return signer, nil
+}
+
+// Addr returns the listening host:port (127.0.0.1:<port>).
+func (s *Server) Addr() string { return s.ln.Addr().String() }
+
+// Host returns "127.0.0.1".
+func (s *Server) Host() string {
+	host, _, _ := net.SplitHostPort(s.ln.Addr().String())
+	return host
+}
+
+// Port returns the ephemeral TCP port number.
+func (s *Server) Port() int {
+	_, portStr, _ := net.SplitHostPort(s.ln.Addr().String())
+	p, _ := strconv.Atoi(portStr)
+	return p
+}
+
+// User returns the configured SSH username.
+func (s *Server) User() string { return s.user }
+
+// RemoteHome returns the directory exported as HOME for remote execs.
+func (s *Server) RemoteHome() string { return s.remoteHome }
+
+// ClientKeyPEM returns the generated OpenSSH private key PEM bytes, if any.
+func (s *Server) ClientKeyPEM() []byte { return append([]byte(nil), s.clientKeyPEM...) }
+
+// HostKeyPublicKey returns the current server host public key.
+func (s *Server) HostKeyPublicKey() ssh.PublicKey {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.hostSigner.PublicKey()
+}
+
+// HostKeyType returns the OpenSSH key algorithm name (e.g. "ssh-ed25519").
+func (s *Server) HostKeyType() string {
+	return s.HostKeyPublicKey().Type()
+}
+
+// HostKeyFingerprint returns the SHA-256 fingerprint ("SHA256:...").
+func (s *Server) HostKeyFingerprint() string {
+	return ssh.FingerprintSHA256(s.HostKeyPublicKey())
+}
+
+// RotateHostKey generates a fresh Ed25519 host key for future connections and
+// returns its new SHA-256 fingerprint.
+func (s *Server) RotateHostKey() (string, error) {
+	signer, err := generateEd25519Signer()
+	if err != nil {
+		return "", err
+	}
+	s.mu.Lock()
+	s.hostSigner = signer
+	s.mu.Unlock()
+	return ssh.FingerprintSHA256(signer.PublicKey()), nil
+}
+
+// WriteSSHConfig writes a disposable client private key (0600), empty
+// known_hosts file (0600), and OpenSSH config file (0600) defining alias inside
+// dir.
+func (s *Server) WriteSSHConfig(dir, alias string) (configPath, keyPath, knownHostsPath string, err error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", "", "", fmt.Errorf("sshtest: mkdir %s: %w", dir, err)
+	}
+	if len(s.clientKeyPEM) == 0 {
+		return "", "", "", errors.New("sshtest: WriteSSHConfig requires auto-generated client key")
+	}
+	keyPath = filepath.Join(dir, "id_ed25519")
+	if err := os.WriteFile(keyPath, s.clientKeyPEM, 0o600); err != nil {
+		return "", "", "", fmt.Errorf("sshtest: write client key: %w", err)
+	}
+	knownHostsPath = filepath.Join(dir, "known_hosts")
+	if err := os.WriteFile(knownHostsPath, nil, 0o600); err != nil {
+		return "", "", "", fmt.Errorf("sshtest: write known_hosts: %w", err)
+	}
+	configPath = filepath.Join(dir, "ssh_config")
+	escapedKeyPath := strings.ReplaceAll(keyPath, "%", "%%")
+	cfg := fmt.Sprintf(
+		"Host %s\n"+
+			"  HostName %s\n"+
+			"  Port %d\n"+
+			"  User %s\n"+
+			"  IdentityFile %q\n"+
+			"  IdentitiesOnly yes\n",
+		alias, s.Host(), s.Port(), s.user, escapedKeyPath,
+	)
+	if err := os.WriteFile(configPath, []byte(cfg), 0o600); err != nil {
+		return "", "", "", fmt.Errorf("sshtest: write ssh_config: %w", err)
+	}
+	return configPath, keyPath, knownHostsPath, nil
+}
+
+// Close stops accepting connections, closes active connections, waits for all
+// server goroutines to finish, and removes the temporary RemoteHome if owned.
+func (s *Server) Close() error {
+	s.mu.Lock()
+	if s.closed {
+		s.mu.Unlock()
+		return nil
+	}
+	s.closed = true
+	conns := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		conns = append(conns, c)
+	}
+	s.mu.Unlock()
+
+	s.cancel()
+	err := s.ln.Close()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+	s.wg.Wait()
+	if s.ownRemoteHome {
+		_ = os.RemoveAll(s.remoteHome)
+	}
+	return err
+}
+
+func (s *Server) acceptLoop() {
+	defer s.wg.Done()
+	for {
+		conn, err := s.ln.Accept()
+		if err != nil {
+			return
+		}
+		s.mu.Lock()
+		if s.closed {
+			s.mu.Unlock()
+			_ = conn.Close()
+			return
+		}
+		s.conns[conn] = struct{}{}
+		s.mu.Unlock()
+
+		s.wg.Add(1)
+		go func(c net.Conn) {
+			defer s.wg.Done()
+			defer func() {
+				_ = c.Close()
+				s.mu.Lock()
+				delete(s.conns, c)
+				s.mu.Unlock()
+			}()
+			s.handleConn(c)
+		}(conn)
+	}
+}
+
+func (s *Server) sshConfig() *ssh.ServerConfig {
+	s.mu.RLock()
+	signer := s.hostSigner
+	s.mu.RUnlock()
+
+	cfg := &ssh.ServerConfig{
+		PublicKeyCallback: func(_ ssh.ConnMetadata, key ssh.PublicKey) (*ssh.Permissions, error) {
+			marshaled := key.Marshal()
+			for _, allowed := range s.authKeys {
+				if bytes.Equal(allowed.Marshal(), marshaled) {
+					return &ssh.Permissions{}, nil
+				}
+			}
+			return nil, errors.New("public key not authorized")
+		},
+	}
+	cfg.AddHostKey(signer)
+	return cfg
+}
+
+func (s *Server) handleConn(rawConn net.Conn) {
+	if s.dropBeforeAuth {
+		// Write an SSH banner and immediately drop during KEX to simulate a
+		// mid-handshake transport failure.
+		_, _ = rawConn.Write([]byte("SSH-2.0-sshtest-drop\r\n"))
+		_ = rawConn.Close()
+		return
+	}
+
+	sshConn, chans, reqs, err := ssh.NewServerConn(rawConn, s.sshConfig())
+	if err != nil {
+		return
+	}
+	defer func() { _ = sshConn.Close() }()
+
+	connCtx, connCancel := context.WithCancel(s.ctx)
+	defer connCancel()
+
+	go ssh.DiscardRequests(reqs)
+
+	var connWG sync.WaitGroup
+	for newChan := range chans {
+		switch newChan.ChannelType() {
+		case "session":
+			ch, chReqs, acceptErr := newChan.Accept()
+			if acceptErr != nil {
+				continue
+			}
+			connWG.Add(1)
+			go func() {
+				defer connWG.Done()
+				s.handleSession(connCtx, ch, chReqs)
+			}()
+		case "direct-tcpip":
+			if !s.allowForward {
+				_ = newChan.Reject(ssh.Prohibited, "tcp forwarding disabled")
+				continue
+			}
+			connWG.Add(1)
+			go func(nc ssh.NewChannel) {
+				defer connWG.Done()
+				s.handleDirectTCPIP(connCtx, nc)
+			}(newChan)
+		default:
+			_ = newChan.Reject(ssh.UnknownChannelType, "unsupported channel type")
+		}
+	}
+	connCancel()
+	connWG.Wait()
+}
+
+type directTCPIPPayload struct {
+	DestAddr   string
+	DestPort   uint32
+	OriginAddr string
+	OriginPort uint32
+}
+
+func (s *Server) handleDirectTCPIP(ctx context.Context, newChan ssh.NewChannel) {
+	var p directTCPIPPayload
+	if err := ssh.Unmarshal(newChan.ExtraData(), &p); err != nil {
+		_ = newChan.Reject(ssh.ConnectionFailed, "malformed direct-tcpip payload")
+		return
+	}
+	if p.DestAddr != "127.0.0.1" && p.DestAddr != "::1" && p.DestAddr != "localhost" {
+		_ = newChan.Reject(ssh.Prohibited, "direct-tcpip restricted to loopback")
+		return
+	}
+	dialer := &net.Dialer{}
+	target, err := dialer.DialContext(ctx, "tcp", net.JoinHostPort(p.DestAddr, strconv.Itoa(int(p.DestPort))))
+	if err != nil {
+		_ = newChan.Reject(ssh.ConnectionFailed, err.Error())
+		return
+	}
+	defer func() { _ = target.Close() }()
+
+	ch, reqs, err := newChan.Accept()
+	if err != nil {
+		return
+	}
+	defer func() { _ = ch.Close() }()
+	go ssh.DiscardRequests(reqs)
+
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(target, ch)
+		if tc, ok := target.(*net.TCPConn); ok {
+			_ = tc.CloseWrite()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		_, _ = io.Copy(ch, target)
+		_ = ch.CloseWrite()
+	}()
+	wg.Wait()
+}
+
+type execPayload struct {
+	Command string
+}
+
+type envPayload struct {
+	Name  string
+	Value string
+}
+
+func (s *Server) handleSession(connCtx context.Context, ch ssh.Channel, reqs <-chan *ssh.Request) {
+	defer func() { _ = ch.Close() }()
+
+	reqEnv := make(map[string]string)
+	for req := range reqs {
+		switch req.Type {
+		case "env":
+			var ep envPayload
+			if err := ssh.Unmarshal(req.Payload, &ep); err == nil && !strings.EqualFold(ep.Name, "HOME") {
+				reqEnv[ep.Name] = ep.Value
+			}
+			if req.WantReply {
+				_ = req.Reply(true, nil)
+			}
+		case "exec":
+			var ep execPayload
+			if err := ssh.Unmarshal(req.Payload, &ep); err != nil {
+				if req.WantReply {
+					_ = req.Reply(false, nil)
+				}
+				return
+			}
+			if req.WantReply {
+				_ = req.Reply(true, nil)
+			}
+			code := s.runExec(connCtx, ch, ep.Command, reqEnv)
+			var status struct{ Status uint32 }
+			status.Status = code
+			_, _ = ch.SendRequest("exit-status", false, ssh.Marshal(&status))
+			return
+		default:
+			if req.WantReply {
+				_ = req.Reply(false, nil)
+			}
+		}
+	}
+}
+
+func (s *Server) runExec(connCtx context.Context, ch ssh.Channel, command string, reqEnv map[string]string) uint32 {
+	cmdCtx, cancel := context.WithCancel(connCtx)
+	defer cancel()
+
+	cmd := exec.CommandContext(cmdCtx, s.shellPath, "-c", command)
+	cmd.Dir = s.remoteHome
+	cmd.Env = s.buildExecEnv(reqEnv)
+	cmd.Stdout = ch
+	cmd.Stderr = ch.Stderr()
+
+	stdinPipe, err := cmd.StdinPipe()
+	if err != nil {
+		return 1
+	}
+
+	if err := cmd.Start(); err != nil {
+		_ = stdinPipe.Close()
+		return 127
+	}
+
+	// Copy SSH channel stdin to child stdin and close child stdin on EOF.
+	go func() {
+		_, _ = io.Copy(stdinPipe, ch)
+		_ = stdinPipe.Close()
+	}()
+
+	err = cmd.Wait()
+	if err == nil {
+		return 0
+	}
+	var exitErr *exec.ExitError
+	if errors.As(err, &exitErr) {
+		if exitErr.ExitCode() >= 0 {
+			return uint32(exitErr.ExitCode())
+		}
+	}
+	return 1
+}
+
+func (s *Server) buildExecEnv(reqEnv map[string]string) []string {
+	merged := make(map[string]string)
+	for _, kv := range os.Environ() {
+		k, v, ok := strings.Cut(kv, "=")
+		if !ok {
+			continue
+		}
+		// Keep remote environment isolated from host test XDG/SSH overrides
+		// unless explicitly passed via ExtraEnv.
+		if strings.HasPrefix(k, "LEAPMUX_SSH_") || k == "XDG_RUNTIME_DIR" || k == "XDG_CONFIG_HOME" || k == "XDG_DATA_HOME" {
+			continue
+		}
+		merged[k] = v
+	}
+	for k, v := range s.extraEnv {
+		merged[k] = v
+	}
+	for k, v := range reqEnv {
+		merged[k] = v
+	}
+	merged["HOME"] = s.remoteHome
+
+	keys := make([]string, 0, len(merged))
+	for k := range merged {
+		keys = append(keys, k)
+	}
+	slices.Sort(keys)
+	out := make([]string, 0, len(keys))
+	for _, k := range keys {
+		out = append(out, k+"="+merged[k])
+	}
+	return out
+}

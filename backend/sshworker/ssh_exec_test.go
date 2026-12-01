@@ -1,0 +1,156 @@
+package sshworker
+
+import (
+	"context"
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+)
+
+func TestBuildSSHArgs(t *testing.T) {
+	t.Parallel()
+
+	t.Run("emits -l, -p, -- host, strict host key, ForwardAgent default off, ControlMaster=no in bridge", func(t *testing.T) {
+		r := &Runner{
+			SSHConfigPath:  "/tmp/test_cfg",
+			KnownHostsPath: "/tmp/my dir/known%hosts",
+			ControlDir:     t.TempDir(),
+		}
+		cfg := &leapmuxv1.SshHostConfig{
+			Target:          "user@10.0.0.5:2222",
+			ForwardAgent:    false,
+			ExtraSshOptions: []string{"ConnectTimeout=15"},
+		}
+		execArgs, err := r.BuildSSHArgs(cfg, ModeExec, "")
+		require.NoError(t, err)
+		joined := strings.Join(execArgs, " ")
+		assert.Contains(t, joined, "-o BatchMode=yes")
+		assert.Contains(t, joined, "-o StrictHostKeyChecking=yes")
+		assert.Contains(t, joined, "-o ForwardAgent=no")
+		assert.Contains(t, joined, "-o ControlMaster=auto")
+		assert.Contains(t, joined, `-o UserKnownHostsFile="/tmp/my dir/known%%hosts"`)
+		assert.Contains(t, joined, "-l user")
+		assert.Contains(t, joined, "-p 2222")
+		assert.Equal(t, []string{"--", "10.0.0.5"}, execArgs[len(execArgs)-2:])
+
+		// Bridge mode disables ControlMaster and honors ForwardAgent=true when opted in.
+		cfg.ForwardAgent = true
+		bridgeArgs, err := r.BuildSSHArgs(cfg, ModeBridge, "")
+		require.NoError(t, err)
+		bridgeJoined := strings.Join(bridgeArgs, " ")
+		assert.Contains(t, bridgeJoined, "-o ControlMaster=no")
+		assert.Contains(t, bridgeJoined, "-o ControlPath=none")
+		assert.Contains(t, bridgeJoined, "-o ForwardAgent=yes")
+	})
+
+	t.Run("handles IPv6 bracket target cleanly", func(t *testing.T) {
+		r := &Runner{ControlDir: t.TempDir()}
+		cfg := &leapmuxv1.SshHostConfig{Target: "[::1]:2222"}
+		args, err := r.BuildSSHArgs(cfg, ModeBridge, "")
+		require.NoError(t, err)
+		assert.Contains(t, strings.Join(args, " "), "-p 2222")
+		assert.Equal(t, []string{"--", "::1"}, args[len(args)-2:])
+	})
+
+	t.Run("escapes % and quotes space-containing paths while rejecting quotes and newlines", func(t *testing.T) {
+		esc, err := EscapeOpenSSHOptionPath("/tmp/my %dir/known hosts")
+		require.NoError(t, err)
+		assert.Equal(t, `"/tmp/my %%dir/known hosts"`, esc)
+
+		_, err = EscapeOpenSSHOptionPath(`/tmp/bad"quote`)
+		assert.Error(t, err)
+		_, err = EscapeOpenSSHOptionPath("/tmp/bad\nnewline")
+		assert.Error(t, err)
+
+		r := &Runner{KnownHostsPath: `/tmp/bad"kh`, ControlDir: t.TempDir()}
+		_, err = r.BuildSSHArgs(&leapmuxv1.SshHostConfig{Target: "devbox"}, ModeExec, "")
+		assert.Error(t, err)
+
+		shortCtlDir, err := os.MkdirTemp("/tmp", "lmx-% ")
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = os.RemoveAll(shortCtlDir) })
+		require.NoError(t, os.Chmod(shortCtlDir, 0o700))
+
+		r2 := &Runner{ControlDir: shortCtlDir}
+		args, err := r2.BuildSSHArgs(&leapmuxv1.SshHostConfig{Target: "devbox"}, ModeExec, "")
+		require.NoError(t, err)
+		var foundCtl string
+		for _, a := range args {
+			if strings.HasPrefix(a, "ControlPath=") {
+				foundCtl = a
+			}
+		}
+		require.NotEmpty(t, foundCtl)
+		assert.True(t, strings.HasPrefix(foundCtl, `ControlPath="`))
+		assert.Contains(t, foundCtl, "%%")
+	})
+
+	t.Run("places ProbeHostKey safety options strictly before ExtraSshOptions", func(t *testing.T) {
+		r := &Runner{KnownHostsPath: "/should/not/be/used"}
+		cfg := &leapmuxv1.SshHostConfig{
+			Target:          "devbox",
+			ExtraSshOptions: []string{"PreferredAuthentications=publickey"},
+		}
+		args, err := r.BuildSSHArgs(cfg, ModeProbeHostKey, "/tmp/probe % dir/kh")
+		require.NoError(t, err)
+		prefNoneIdx := -1
+		prefPubIdx := -1
+		for i, a := range args {
+			if a == "PreferredAuthentications=none" {
+				prefNoneIdx = i
+			}
+			if a == "PreferredAuthentications=publickey" {
+				prefPubIdx = i
+			}
+			assert.NotContains(t, a, "/should/not/be/used")
+		}
+		require.Greater(t, prefNoneIdx, 0)
+		require.Greater(t, prefPubIdx, prefNoneIdx)
+	})
+}
+
+func TestControlPathLength(t *testing.T) {
+	t.Parallel()
+	r := &Runner{}
+	longTarget := strings.Repeat("a", 200) + ".example.com"
+	cfgOff := &leapmuxv1.SshHostConfig{Target: longTarget, ForwardAgent: false}
+	cfgOn := &leapmuxv1.SshHostConfig{Target: longTarget, ForwardAgent: true}
+
+	pOff, err := r.ControlPath(cfgOff)
+	require.NoError(t, err)
+	pOn, err := r.ControlPath(cfgOn)
+	require.NoError(t, err)
+
+	assert.Less(t, len(pOff), 104)
+	assert.Less(t, len(pOn), 104)
+	assert.NotEqual(t, pOff, pOn, "ControlPath must vary when ForwardAgent flips")
+}
+
+func TestClassifyStderr(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name   string
+		stderr string
+		cause  error
+		want   leapmuxv1.SshErrorCode
+	}{
+		{"missing ssh", "", exec.ErrNotFound, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_SSH_UNAVAILABLE},
+		{"deadline", "", context.DeadlineExceeded, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT},
+		{"changed key", "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED},
+		{"unknown key", "No ED25519 host key is known for devbox and you have requested strict checking.\nHost key verification failed.", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN},
+		{"auth failed", "user@devbox: Permission denied (publickey).", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED},
+		{"unreachable", "ssh: connect to host 10.0.0.9 port 22: Connection refused", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := ClassifyStderr(tc.stderr, tc.cause)
+			assert.Equal(t, tc.want, got.Code)
+		})
+	}
+}

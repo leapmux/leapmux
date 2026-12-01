@@ -1,11 +1,13 @@
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { equals } from '@bufbuild/protobuf'
 import { createSignal, getOwner, onCleanup, onMount } from 'solid-js'
+import { sshHostsBackend } from '~/api/sshHosts'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { useWorkerHomeDir } from '~/hooks/useWorkerHomeDir'
 import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
 import { listAllWorkers } from '~/lib/listAllWorkers'
+import { sshHostsStore } from '~/stores/sshHosts.store'
 import { resetOnlinePrefetch, shouldPrefetchOnline, workerInfoStore } from '~/stores/workerInfo.store'
 
 export interface WorkerDialogContextOptions {
@@ -199,8 +201,11 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
   // dropdown to populate); the createEffect above still fetches that
   // worker's system info via the seeded `workerId`.
   onMount(async () => {
-    if (!locked)
+    if (!locked) {
+      if (sshHostsBackend() !== 'unavailable')
+        void sshHostsStore.refetch()
       await fetchWorkers()
+    }
   })
 
   const refreshWorkers = async () => {
@@ -219,6 +224,8 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
       // the fleet (other dialogs sharing the guard pick up the fresh
       // data on their next prefetch tick too).
       resetOnlinePrefetch()
+      if (sshHostsBackend() !== 'unavailable')
+        void sshHostsStore.refetch()
       await fetchWorkers()
     }
     finally {
@@ -230,6 +237,14 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
     }
   }
 
+  const onSshWorkerConnected = async (connectedWorkerId: string) => {
+    if (disposed || !connectedWorkerId)
+      return
+    await fetchWorkers()
+    if (!disposed && !locked)
+      setWorkerId(connectedWorkerId)
+  }
+
   return {
     // Worker selection
     workerId,
@@ -238,6 +253,9 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
     workersRefreshing,
     refreshWorkers,
     prefetchOnlineWorkerInfos,
+    sshHosts: sshHostsStore.hosts,
+    sshAvailable: () => sshHostsBackend() !== 'unavailable',
+    onSshWorkerConnected,
     // Working dir
     workingDir,
     setWorkingDir,

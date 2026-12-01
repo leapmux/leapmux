@@ -31,7 +31,7 @@ This section lists every control command of `leapmux` with its arguments, flags,
 
 ## Flags of every command
 
-Every control command takes these output flags, and every online command takes `--hub` (offline commands such as `guide`, `context show`, and `context clear` do not contact a Hub). Commands marked as not supporting `-q` / `--quiet` reject `--quiet` with exit code 2.
+Every control command takes these output flags, and every online command takes `--hub` and `--ssh` (offline commands such as `guide`, `context show`, and `context clear` do not contact a Hub, and `ssh` subcommands take the SSH target as a positional argument). Commands marked as not supporting `-q` / `--quiet` reject `--quiet` with exit code 2.
 
 | Flag | Description |
 |---|---|
@@ -42,6 +42,7 @@ Every control command takes these output flags, and every online command takes `
 | `--json` | print the result as one JSON envelope per line |
 | `--no-header` | omit the header row from table and TSV output |
 | `-q, --quiet` | print only the ids of the result, one per line |
+| `--ssh string` | target SSH host (saved host, ~/.ssh/config alias, user@host[:port], or ssh://...; auto-bootstraps remote Worker) |
 | `-w, --wide` | do not truncate table columns |
 
 ## Command groups
@@ -52,7 +53,7 @@ Every control command takes these output flags, and every online command takes `
   {{< card link="/docs/reference/commands/workspaces-and-tabs/" title="Workspaces & Tabs" icon="collection" subtitle="Manage workspaces, sidebar sections, tabs, and the tree overview." >}}
   {{< card link="/docs/reference/commands/layout-and-windows/" title="Layout & Windows" icon="view-grid" subtitle="Split tiles, arrange layouts, and manage floating windows." >}}
   {{< card link="/docs/reference/commands/git-and-files/" title="Git & Files" icon="code" subtitle="Inspect git state, manage worktrees, and browse or search files on a Worker." >}}
-  {{< card link="/docs/reference/commands/workers-and-events/" title="Workers & Events" icon="chip" subtitle="Manage Workers, TCP/stdio tunnels, live event streams, and notifications." >}}
+  {{< card link="/docs/reference/commands/workers-and-events/" title="Workers & Events" icon="chip" subtitle="Manage Workers, SSH hosts, TCP/stdio tunnels, live event streams, and notifications." >}}
   {{< card link="/docs/reference/commands/auth-and-session/" title="Auth & Session" icon="key" subtitle="Sign in, set CLI context and preferences, run diagnostics, inspect skills, and call RPCs." >}}
   {{< card link="/docs/reference/commands/admin/" title="Admin" icon="shield-check" subtitle="Administer Hub users, sessions, settings, OAuth apps, and Workers." >}}
 {{< /cards >}}

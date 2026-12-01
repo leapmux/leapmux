@@ -159,6 +159,7 @@ type workerRow struct {
 	// reports nothing, so its name is empty.
 	Name         string `json:"name,omitempty" table:"NAME"`
 	Online       bool   `json:"online" table:"ONLINE,state"`
+	SshTarget    string `json:"ssh_target,omitempty" table:"SSH TARGET"`
 	LastSeenAt   string `json:"last_seen_at,omitempty" table:"LAST SEEN,dim"`
 	CreatedAt    string `json:"created_at,omitempty"`
 	RegisteredBy string `json:"registered_by,omitempty"`
@@ -167,11 +168,12 @@ type workerRow struct {
 	AutoRegistered bool `json:"auto_registered"`
 }
 
-func workerRowOf(w *leapmuxv1.Worker, name string) workerRow {
+func workerRowOf(w *leapmuxv1.Worker, name, sshTarget string) workerRow {
 	return workerRow{
 		ID:             w.GetId(),
 		Name:           name,
 		Online:         w.GetOnline(),
+		SshTarget:      sshTarget,
 		LastSeenAt:     formatTime(w.GetLastSeenAt()),
 		CreatedAt:      formatTime(w.GetCreatedAt()),
 		RegisteredBy:   w.GetRegisteredBy(),
@@ -182,6 +184,48 @@ func workerRowOf(w *leapmuxv1.Worker, name string) workerRow {
 // workerList is the result of `worker list`.
 type workerList struct {
 	Workers []workerRow `json:"workers"`
+}
+
+func (l workerList) DefaultHiddenColumns() []string {
+	for _, w := range l.Workers {
+		if w.SshTarget != "" {
+			return nil
+		}
+	}
+	return []string{"ssh_target"}
+}
+
+// sshTargetsByWorkerID joins linked SSH hosts from Hub ListSshHosts and local
+// CLI Distributed ssh-hosts.json by worker_id. Best-effort: missing service or
+// narrow token permissions degrade cleanly to an empty map.
+func sshTargetsByWorkerID(ctx context.Context, peer control.Peer) map[string]string {
+	targets := map[string]string{}
+	var resp leapmuxv1.ListSshHostsResponse
+	if err := hubCallUnary(ctx, peer, leapmuxv1connect.SshHostServiceListSshHostsProcedure, &leapmuxv1.ListSshHostsRequest{}, &resp); err == nil {
+		for _, h := range resp.GetHosts() {
+			if wid := strings.TrimSpace(h.GetWorkerId()); wid != "" {
+				if t := strings.TrimSpace(h.GetConfig().GetTarget()); t != "" {
+					targets[wid] = t
+				}
+			}
+		}
+	}
+	if hc, ok := peer.(*control.HubClient); ok {
+		if st, err := control.DefaultLocalSshHostStore(); err == nil {
+			if localHosts, err := st.List(hc.HubURL, hc.UserID); err == nil {
+				for _, h := range localHosts {
+					if wid := strings.TrimSpace(h.GetWorkerId()); wid != "" {
+						if _, exists := targets[wid]; !exists {
+							if t := strings.TrimSpace(h.GetConfig().GetTarget()); t != "" {
+								targets[wid] = t
+							}
+						}
+					}
+				}
+			}
+		}
+	}
+	return targets
 }
 
 // runWorkerList prints EVERY worker the caller owns, with the name that
@@ -198,9 +242,13 @@ func runWorkerList(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	names := s.listing().WorkerNames(s.ctx, workers)
+	var sshTargets map[string]string
+	if len(workers) > 0 {
+		sshTargets = sshTargetsByWorkerID(s.ctx, s.c)
+	}
 	rows := make([]workerRow, 0, len(workers))
 	for _, w := range workers {
-		rows = append(rows, workerRowOf(w, names[w.GetId()]))
+		rows = append(rows, workerRowOf(w, names[w.GetId()], sshTargets[w.GetId()]))
 	}
 	return workerList{Workers: rows}, nil
 }
@@ -311,7 +359,8 @@ func runWorkerGet(inv *cli.Invocation) (any, error) {
 	if worker.GetOnline() && !nameQueried {
 		name = fetchWorkerNames(s.ctx, s.c, []string{workerID})[workerID]
 	}
-	return workerRowOf(worker, name), nil
+	sshTargets := sshTargetsByWorkerID(s.ctx, s.c)
+	return workerRowOf(worker, name, sshTargets[workerID]), nil
 }
 
 // workerInfo is what a worker reports about itself.

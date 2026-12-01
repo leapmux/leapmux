@@ -111,7 +111,7 @@ func newGuideCommand() *cobra.Command {
 				WithHint("run leapmux guide --topics to list topics")
 		},
 	})
-	cli.DisallowInheritedFlags(cmd, "hub")
+	cli.DisallowInheritedFlags(cmd, "hub", "ssh")
 	return cmd
 }
 

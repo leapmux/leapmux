@@ -50,7 +50,7 @@ Run `leapmux --help` or `leapmux help <command>` for live usage. Unambiguous com
 | Daily Work | `tree`, `workspace`, `section`, `tab`, `agent`, `terminal`, `events`, `notify`, `notification` | [Workspaces & Tabs](/docs/reference/commands/workspaces-and-tabs/), [Agents](/docs/reference/commands/agents/), [Terminals](/docs/reference/commands/terminals/) |
 | Files & Git | `file`, `git`, `worktree` | [Git & Files](/docs/reference/commands/git-and-files/) |
 | Layout & Windows | `tile`, `window`, `layout` | [Layout & Windows](/docs/reference/commands/layout-and-windows/) |
-| Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `tunnel` | [Auth & Session](/docs/reference/commands/auth-and-session/), [Workers & Events](/docs/reference/commands/workers-and-events/) |
+| Fleet & Auth | `whoami`, `doctor`, `auth`, `context`, `settings`, `worker`, `ssh`, `tunnel` | [Auth & Session](/docs/reference/commands/auth-and-session/), [Workers & Events](/docs/reference/commands/workers-and-events/) |
 | Admin & Recovery | `admin`, `rpc`, `recover` | [Admin](/docs/reference/commands/admin/), [Recovery](/docs/admin/recover/) |
 | Meta | `guide`, `skill`, `version`, `commands`, `completion`, `help` | [CLI Guide](/docs/using/cli-guide/) |
 | Local Daemon | `daemon`, `up` (`daemon solo start`), `down` (`daemon solo stop`) | [Mode commands](#mode-commands) |
@@ -60,6 +60,7 @@ Run `leapmux --help` or `leapmux help <command>` for live usage. Unambiguous com
 | Flag | Default | Meaning |
 |---|---|---|
 | `--hub <url>` | auto | Target Hub URL or local IPC socket. |
+| `--ssh <target>` | none | Target an SSH host (saved host, `~/.ssh/config` alias, `user@host[:port]`, or `ssh://...`; auto-bootstraps a remote Worker). |
 | `--format <fmt>` | `text` | `text`, `json`, `ndjson`, or `tsv`. |
 | `--json` | off | One `{"data": ...}` JSON line per result. |
 | `-q`, `--quiet` | off | Bare result IDs, one per line. |
@@ -138,6 +139,7 @@ See [Configuration Reference](/docs/admin/configuration-reference/) for complete
 | `--listen` | `127.0.0.1:4327` (`solo`), `:4327` (`dev`) + IPC | Repeatable TCP or IPC (`unix:<path>`, `npipe:<name>`) bind; local IPC added if omitted. |
 | `--data-dir` / `--config` | `~/.config/leapmux/solo` (`solo.yaml`) or `/dev` (`dev.yaml`) | Data dir (`hub/` and `worker/` subdirs) and config file. |
 | `--dev-frontend` / `--log-level` | empty / `info` | Dev frontend proxy URL; log level (`debug`, `info`, `warn`, `error`). |
+| `--ssh-enabled` | `true` | Allow the Hub to launch OpenSSH connections for saved SSH hosts. |
 | `--storage-sqlite-max-conns` / `-cache-size` / `-mmap-size` | `4` / `0` / `0` | SQLite pool, page cache (`+` pages / `-` KiB), mmap bytes. |
 | `--encryption-mode` / `--use-login-shell` | `post-quantum` / `true` | Bundled Worker E2EE (`post-quantum`/`classic`) and login-shell wrap. |
 | `--max-incomplete-chunked` | `0` (`4`) | Max in-flight chunked sequences per channel on bundled Worker. |
@@ -154,6 +156,7 @@ Standalone Hub (`leapmux daemon hub start [flags]`). Policies live in the databa
 | `--listen` | `:4327` + IPC | Repeatable TCP or IPC listen address. |
 | `--data-dir` / `--config` | `~/.config/leapmux/hub` (`hub.yaml`) | Data dir and YAML config path. |
 | `--dev-frontend` / `--log-level` | empty / `info` | Frontend proxy URL and log level. |
+| `--ssh-enabled` | `false` | Allow Hub-side SSH host management (multi-user Hubs restrict mutations to administrators). |
 | `--storage-type` | `sqlite` | `sqlite`, `postgres`, `mysql`, `cockroachdb`, `yugabytedb`, or `tidb`. |
 | `--storage-sqlite-path` / `-max-conns` / `-cache-size` / `-mmap-size` | `<data-dir>/hub.db` / `4` / `0` / `0` | SQLite path and tuning. |
 | `--storage-postgres-dsn` / `--storage-mysql-dsn` | empty | External DB connection URL (required). |
@@ -212,6 +215,7 @@ Hub modes (`hub`, `solo`, `dev`) read `LEAPMUX_HUB_*`; standalone Workers read `
 | `LEAPMUX_HUB_LISTEN` | Hub `listen` (comma-delimited) | `:4327,unix:/run/leapmux/hub.sock` |
 | `LEAPMUX_HUB_DATA_DIR` | Hub `data_dir` | `/var/lib/leapmux/hub` |
 | `LEAPMUX_HUB_LOG_LEVEL` | Hub `log_level` | `info` |
+| `LEAPMUX_HUB_SSH_ENABLED` | Hub `ssh_enabled` | `true` |
 | `LEAPMUX_HUB_ENCRYPTION_KEY_PATH` | Hub `encryption_key_path` (no CLI flag) | `/etc/leapmux/encryption.key` |
 | `LEAPMUX_WORKER_NAME` | Worker `name` | `build-box-1` |
 | `LEAPMUX_WORKER_DATA_DIR` | Worker `data_dir` | `/var/lib/leapmux/worker` |
@@ -226,6 +230,11 @@ Hub modes (`hub`, `solo`, `dev`) read `LEAPMUX_HUB_*`; standalone Workers read `
 | Variable | Meaning |
 |---|---|
 | `LEAPMUX_HUB` | Hub URL when neither `--hub` nor `LEAPMUX_CONTROL_SOCK` is set. |
+| `LEAPMUX_SSH` | Default SSH target when neither `--ssh` nor an explicit `--worker` flag is set. |
+| `LEAPMUX_SSH_CONFIG` | Override OpenSSH config path read during SSH host discovery and connections. |
+| `LEAPMUX_SSH_KNOWN_HOSTS` | Override OpenSSH `UserKnownHostsFile` path used for SSH host-key verification and trust. |
+| `LEAPMUX_SSH_WORKER_BINARY` | Local Worker binary path that preempts cached and downloaded binaries during SSH bootstrap. |
+| `LEAPMUX_SSH_RELEASE_INDEX_URL` | Override HTTPS release index URL used to download remote Worker binaries during SSH bootstrap. |
 | `LEAPMUX_CONTROL_CONFIG_DIR` | Override credential/context/pin dir (default `$XDG_CONFIG_HOME/leapmux/control`, `%APPDATA%\leapmux\control`, or `~/.config/leapmux/control`). |
 | `XDG_CONFIG_HOME` | POSIX base config dir when `LEAPMUX_CONTROL_CONFIG_DIR` is unset. |
 | `LEAPMUX_CONTROL_NO_PROMPT` | Disable interactive step-up elevation prompts. |

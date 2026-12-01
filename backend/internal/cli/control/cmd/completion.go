@@ -338,8 +338,29 @@ func completeWindows(cmd *cobra.Command, _ cli.ArgSpec, toComplete string) ([]st
 
 func completionWorkerID(ctx context.Context, cmd *cobra.Command, c control.Peer) (string, error) {
 	s := newCompletionSession(ctx, cmd, c)
+	intent, err := extractSshIntent(s.inv)
+	if err != nil {
+		return "", err
+	}
+	if flagChanged(cmd, workerFlag) && intent.target == "" {
+		return s.explicitOrTabWorker()
+	}
+	if intent.target != "" && intent.explicit {
+		wid, rErr := resolveSshWorkerReadOnlyForPeer(ctx, c, intent.target)
+		if rErr != nil {
+			return "", nil
+		}
+		return wid, nil
+	}
 	if workerID, err := s.explicitOrTabWorker(); err != nil || workerID != "" {
 		return workerID, err
+	}
+	if intent.target != "" {
+		wid, rErr := resolveSshWorkerReadOnlyForPeer(ctx, c, intent.target)
+		if rErr != nil {
+			return "", nil
+		}
+		return wid, nil
 	}
 	var (
 		workersLoaded bool
@@ -362,6 +383,9 @@ func completionWorkerID(ctx context.Context, cmd *cobra.Command, c control.Peer)
 		if t, err := resolve.Canonical(ctx, listing, resolve.KindWorker, saved.Worker); err == nil {
 			return t.ID, nil
 		}
+		if strings.HasPrefix(strings.TrimSpace(saved.Worker), resolve.SshPrefix) {
+			return "", nil
+		}
 	}
 	workers, err := loadWorkers(ctx)
 	if err != nil {
@@ -383,11 +407,14 @@ func flagChanged(cmd *cobra.Command, name string) bool {
 	if cmd == nil {
 		return false
 	}
-	f := cmd.Flags().Lookup(name)
+	f := cmd.Flag(name)
 	return f != nil && f.Changed
 }
 
 func isLocalCompletionWorker(cmd *cobra.Command, c control.Peer, workerID string) bool {
+	if isSshTargetActive(cmd) {
+		return false
+	}
 	switch client := c.(type) {
 	case *control.WorkerIPCClient:
 		envWorker := strings.TrimSpace(os.Getenv(controlenv.WorkerIDVariable))
@@ -404,6 +431,9 @@ func completionGitDir(cmd *cobra.Command, c control.Peer, workerID string) strin
 		if f := cmd.Flags().Lookup("dir"); f != nil && f.Changed {
 			return strings.TrimSpace(f.Value.String())
 		}
+	}
+	if isSshTargetActive(cmd) {
+		return ""
 	}
 	if dir := tabWorkingDirForWorker(workerID, flagChanged(cmd, workerFlag)); dir != "" {
 		return dir

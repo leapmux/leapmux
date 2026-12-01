@@ -25,6 +25,7 @@ func TestContextConfig_LoadSaveClear(t *testing.T) {
 	want := control.ContextConfig{
 		Hub:       "https://hub.example.com",
 		Worker:    "build-box",
+		SSH:       "gpu-box",
 		Workspace: "Release 1.4",
 		Provider:  "claude",
 	}
@@ -223,6 +224,7 @@ func TestContextConfig_TrimsWhitespaceDeletesWhenEmptyAndSweepsTempFiles(t *test
 	require.NoError(t, control.SaveContext(control.ContextConfig{
 		Hub:       "  https://hub.example.com  ",
 		Worker:    "  w-1\n",
+		SSH:       "  alice@gpu-box  ",
 		Workspace: "\tws-1 ",
 		Provider:  " claude ",
 	}))
@@ -231,6 +233,7 @@ func TestContextConfig_TrimsWhitespaceDeletesWhenEmptyAndSweepsTempFiles(t *test
 	assert.Equal(t, control.ContextConfig{
 		Hub:       "https://hub.example.com",
 		Worker:    "w-1",
+		SSH:       "alice@gpu-box",
 		Workspace: "ws-1",
 		Provider:  "claude",
 	}, got)
@@ -238,15 +241,18 @@ func TestContextConfig_TrimsWhitespaceDeletesWhenEmptyAndSweepsTempFiles(t *test
 	// LoadContext also trims whitespace from hand-edited JSON.
 	ctxPath, err := control.ContextPath()
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(ctxPath, []byte(`{"hub":"  https://edited.example  ","worker":" box "}`), 0o600))
+	require.NoError(t, os.WriteFile(ctxPath, []byte(`{"hub":"  https://edited.example  ","worker":" box ","ssh":"  devbox\n"}`), 0o600))
 	got, err = control.LoadContext()
 	require.NoError(t, err)
-	assert.Equal(t, control.ContextConfig{Hub: "https://edited.example", Worker: "box"}, got)
+	assert.Equal(t, control.ContextConfig{Hub: "https://edited.example", Worker: "box", SSH: "devbox"}, got)
+
+	// A context holding only SSH is non-empty.
+	assert.False(t, (control.ContextConfig{SSH: "devbox"}).IsEmpty())
 
 	// Saving all-whitespace fields removes context.json and sweeps interrupted temp files.
 	tmpCopy := ctxPath + ".tmp1234"
 	require.NoError(t, os.WriteFile(tmpCopy, []byte(`{"hub":"partial"}`), 0o600))
-	require.NoError(t, control.SaveContext(control.ContextConfig{Hub: "   ", Worker: "\t"}))
+	require.NoError(t, control.SaveContext(control.ContextConfig{Hub: "   ", Worker: "\t", SSH: " \n "}))
 	_, statErr := os.Stat(ctxPath)
 	assert.True(t, os.IsNotExist(statErr), "saving an empty context must remove context.json")
 	_, tmpErr := os.Stat(tmpCopy)

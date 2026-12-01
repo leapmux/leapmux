@@ -114,6 +114,8 @@ func (e layoutWatchEvent) TextLine() string {
 		return fmt.Sprintf("presence workspace=%s client=%s", cli.ShortID(ev.Presence.GetWorkspaceId()), cli.ShortID(ev.Presence.GetActiveClientId()))
 	case *leapmuxv1.WatchUserEvent_WorkersChanged:
 		return "workers_changed"
+	case *leapmuxv1.WatchUserEvent_SshHostsChanged:
+		return "ssh_hosts_changed"
 	default:
 		return "unknown"
 	}
@@ -294,6 +296,8 @@ func eventToJSON(evt *leapmuxv1.WatchUserEvent) map[string]any {
 		}
 	case *leapmuxv1.WatchUserEvent_WorkersChanged:
 		return map[string]any{"kind": "workers_changed"}
+	case *leapmuxv1.WatchUserEvent_SshHostsChanged:
+		return map[string]any{"kind": "ssh_hosts_changed"}
 	}
 	return map[string]any{"kind": "unknown"}
 }

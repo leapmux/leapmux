@@ -1,6 +1,7 @@
 package sqlutil
 
 import (
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -45,7 +46,7 @@ type EncryptedTableSpec struct {
 	Columns    []EncryptedColumnSpec
 }
 
-// PersistentEncryptedTables lists the 16 persistent tables (35 columns) whose
+// PersistentEncryptedTables lists the 17 persistent tables (36 columns) whose
 // rows survive restarts and are covered by CountKeyVersionRefs and ReencryptAll.
 var PersistentEncryptedTables = []EncryptedTableSpec{
 	{
@@ -240,6 +241,15 @@ var PersistentEncryptedTables = []EncryptedTableSpec{
 			{Name: "secret", Nullable: true, AADFunc: func(k []any) []byte { return SettingSecretAAD(k[0].(string)) }},
 		},
 	},
+	{
+		Table:      "ssh_hosts",
+		Label:      "SSH hosts",
+		PrimaryKey: []KeyColumnSpec{{Name: "id", Kind: KeyKindString}},
+		AADColumns: []KeyColumnSpec{{Name: "id", Kind: KeyKindString}},
+		Columns: []EncryptedColumnSpec{
+			{Name: "config_payload", AADFunc: func(k []any) []byte { return SshHostConfigPayloadAAD(k[0].(string)) }},
+		},
+	},
 }
 
 // TransientEncryptedColumnSpec describes one encrypted column in a short-lived
@@ -299,4 +309,31 @@ func OpenSettingRow(ks *keystore.Keystore, key string, valCt, secCt keystore.Nul
 		}
 	}
 	return row
+}
+
+// SealSshHostConfig serializes and encrypts cfg for ssh_hosts.config_payload
+// bound to hostID via SshHostConfigPayloadAAD.
+func SealSshHostConfig(ks *keystore.Keystore, hostID string, cfg store.SshHostConfigPayload) (keystore.Ciphertext, error) {
+	raw, err := json.Marshal(cfg)
+	if err != nil {
+		return keystore.Ciphertext{}, fmt.Errorf("marshal ssh host config %q: %w", hostID, err)
+	}
+	ct, err := ks.SealBytes(raw, SshHostConfigPayloadAAD(hostID))
+	if err != nil {
+		return keystore.Ciphertext{}, fmt.Errorf("seal ssh host config %q: %w", hostID, err)
+	}
+	return ct, nil
+}
+
+// OpenSshHostConfig decrypts and deserializes ssh_hosts.config_payload for hostID.
+func OpenSshHostConfig(ks *keystore.Keystore, hostID string, ct keystore.Ciphertext) (store.SshHostConfigPayload, error) {
+	raw, err := ks.OpenBytes(ct, SshHostConfigPayloadAAD(hostID))
+	if err != nil {
+		return store.SshHostConfigPayload{}, fmt.Errorf("open ssh host config %q: %w", hostID, err)
+	}
+	var cfg store.SshHostConfigPayload
+	if err := json.Unmarshal(raw, &cfg); err != nil {
+		return store.SshHostConfigPayload{}, fmt.Errorf("unmarshal ssh host config %q: %w", hostID, err)
+	}
+	return cfg, nil
 }

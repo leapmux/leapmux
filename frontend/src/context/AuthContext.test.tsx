@@ -86,6 +86,7 @@ vi.mock('~/api/platformBridge', () => ({
   getCapabilities: () => ({
     mode: 'web',
     tunnels: false,
+    sshHosts: false,
     appControl: false,
     windowControl: false,
     systemPermissions: false,
@@ -114,6 +115,7 @@ vi.mock('~/api/platformBridge', () => ({
         throw err
       }
     },
+    resetSshHosts: vi.fn().mockResolvedValue(undefined),
     retryTunnelReset: async () => {
       try {
         await mockRetryTunnelReset()

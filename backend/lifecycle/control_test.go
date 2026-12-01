@@ -207,3 +207,107 @@ func TestServeControl_ReportsAnOverlongSocketPath(t *testing.T) {
 	require.ErrorContains(t, err, "LEAPMUX_RUNTIME_DIR")
 	assert.EqualError(t, err, controlSocketPathError(path).Error())
 }
+
+func TestControlReconnectEndpoint(t *testing.T) {
+	runtimeEnv(t)
+	ctx := context.Background()
+
+	t.Run("authenticated worker reconnect wakes signal and rejects mismatches, unauthenticated, stopping, and released lock", func(t *testing.T) {
+		root := t.TempDir()
+		r := startTestRuntime(t, RoleWorker, root)
+		record := r.Record()
+		token, err := ReadControlToken(r.Paths().ControlToken)
+		require.NoError(t, err)
+
+		// Unauthenticated POST returns 401.
+		unauth, err := newControlClient(record.ControlURL, "wrong-token")
+		require.NoError(t, err)
+		_, err = unauth.RequestReconnect(ctx, ReconnectRequest{InstanceID: record.InstanceID, AttemptID: record.AttemptID})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "401")
+
+		// Mismatched InstanceID / AttemptID returns 409.
+		client, err := newControlClient(record.ControlURL, token)
+		require.NoError(t, err)
+		_, err = client.RequestReconnect(ctx, ReconnectRequest{InstanceID: record.InstanceID, AttemptID: "00000000000000000000000000000000"})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "409")
+		_, err = client.RequestReconnect(ctx, ReconnectRequest{InstanceID: "wrong-instance", AttemptID: record.AttemptID})
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "409")
+
+		// Matching authenticated call succeeds and signals ReconnectSignal().
+		resp, err := RequestReconnect(ctx, record)
+		require.NoError(t, err)
+		assert.True(t, resp.Accepted)
+		assert.Equal(t, record.AttemptID, resp.AttemptID)
+		select {
+		case <-r.ReconnectSignal():
+		default:
+			t.Fatal("expected ReconnectSignal to fire")
+		}
+
+		// High-level lifecycle.Reconnect succeeds on live Worker.
+		ok, err := Reconnect(ctx, RoleWorker, root)
+		require.NoError(t, err)
+		assert.True(t, ok)
+		select {
+		case <-r.ReconnectSignal():
+		default:
+			t.Fatal("expected ReconnectSignal to fire on lifecycle.Reconnect")
+		}
+
+		// Stopping Worker refuses reconnect with Accepted=false / ErrInstanceStopping
+		// and lifecycle.Reconnect never returns (true, nil).
+		r.RequestStop()
+		stopResp, err := RequestReconnect(ctx, record)
+		require.ErrorIs(t, err, ErrInstanceStopping)
+		assert.False(t, stopResp.Accepted)
+		ok, err = Reconnect(ctx, RoleWorker, root)
+		assert.False(t, ok)
+		require.ErrorIs(t, err, ErrInstanceStopping)
+
+		// Finish shutdown: stopped instance returns (false, nil).
+		require.NoError(t, r.Finish(nil))
+		ok, err = Reconnect(ctx, RoleWorker, root)
+		require.NoError(t, err)
+		assert.False(t, ok)
+	})
+
+	t.Run("instance releasing runtime.lock mid-retry returns (false, nil)", func(t *testing.T) {
+		root := t.TempDir()
+		r := startTestRuntime(t, RoleWorker, root)
+		calls := 0
+		ok, err := reconnectWithRequester(ctx, RoleWorker, root, func(_ context.Context, _ RuntimeRecord) (ReconnectResponse, error) {
+			calls++
+			// Release runtime lock after first retryable error.
+			_ = r.Finish(nil)
+			return ReconnectResponse{}, ErrUnresponsive
+		})
+		require.NoError(t, err)
+		assert.False(t, ok)
+		assert.Equal(t, 1, calls)
+	})
+
+	t.Run("non-worker role returns HTTP 501", func(t *testing.T) {
+		root := t.TempDir()
+		r := startTestRuntime(t, RoleHub, root)
+		t.Cleanup(func() { _ = r.Finish(nil) })
+		assert.Nil(t, r.ReconnectSignal())
+		assert.False(t, r.RequestReconnect())
+
+		_, err := RequestReconnect(ctx, r.Record())
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "501")
+	})
+
+	t.Run("contended OperationLock returns ErrOperationInUse", func(t *testing.T) {
+		root := t.TempDir()
+		release, err := OperationLock(root)
+		require.NoError(t, err)
+		defer release()
+
+		_, err = OperationLock(root)
+		require.ErrorIs(t, err, ErrOperationInUse)
+	})
+}

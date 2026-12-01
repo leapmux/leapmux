@@ -55,6 +55,9 @@ func TestRegistry_KnowsEverySupportedMethod(t *testing.T) {
 		leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
 		leapmuxv1connect.WorkerManagementServiceGetWorkerInventoryProcedure,
 		leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure,
+		// Read-only SshHostService surface (mutating/probing SSH RPCs are excluded).
+		leapmuxv1connect.SshHostServiceListSshHostsProcedure,
+		leapmuxv1connect.SshHostServiceGetSshHostProcedure,
 	}
 	for _, procedure := range expected {
 		desc, err := hubrpc.Lookup(procedure)

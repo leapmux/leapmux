@@ -18,6 +18,14 @@ import (
 // another process holds: one instance per account and configuration.
 var ErrInstanceRunning = errors.New("an instance already runs for this configuration")
 
+// ErrOperationInUse reports that another lifecycle command currently holds the
+// directory operation lock.
+var ErrOperationInUse = errors.New("another lifecycle command holds the operation lock")
+
+// ErrInstanceStopping reports that an instance refused a reconnect request
+// because shutdown is already in progress.
+var ErrInstanceStopping = errors.New("the instance is stopping")
+
 // Runtime is the process half every CLI mode shares: the root data
 // lease, the runtime lock, the published records, the private control
 // endpoint, and the status the mode runtime reports into it.
@@ -41,6 +49,7 @@ type Runtime struct {
 	state        liveState
 	stopOnce     sync.Once
 	stopCh       chan struct{}
+	reconnectCh  chan struct{}
 	readyOnce    sync.Once
 	readyCh      chan struct{}
 	shutdownOnce sync.Once
@@ -125,6 +134,9 @@ func startRuntimeOwned(cfg RuntimeConfig, lease *DirectoryLease) (*Runtime, erro
 		lease:   lease,
 		stopCh:  make(chan struct{}),
 		readyCh: make(chan struct{}),
+	}
+	if cfg.Mode == RoleWorker {
+		r.reconnectCh = make(chan struct{}, 1)
 	}
 	// A failure from here releases everything this runtime acquired;
 	// once committed, the lease belongs to the mode runtime and the
@@ -372,6 +384,23 @@ func (r *Runtime) StopRequested() bool {
 // the process context.
 func (r *Runtime) StopSignal() <-chan struct{} { return r.stopCh }
 
+// RequestReconnect wakes a running Worker's Hub reconnect loop immediately.
+// Returns false on non-worker roles or once shutdown has been requested.
+func (r *Runtime) RequestReconnect() bool {
+	if r.reconnectCh == nil || r.StopRequested() {
+		return false
+	}
+	select {
+	case r.reconnectCh <- struct{}{}:
+	default:
+	}
+	return true
+}
+
+// ReconnectSignal returns the channel signalled by authenticated /v1/reconnect
+// control requests on Worker runtimes (nil for non-worker roles).
+func (r *Runtime) ReconnectSignal() <-chan struct{} { return r.reconnectCh }
+
 // Finish records the process outcome and releases runtime resources.
 // The caller retains the original cause; Finish returns cleanup failures.
 func (r *Runtime) Finish(cause error) error {
@@ -471,7 +500,7 @@ func OperationLock(dataDirectory string) (release func(), err error) {
 	}
 	held, err := filelock.TryLock(lock)
 	if err == nil && !held {
-		err = errors.New("another lifecycle command holds the operation lock")
+		err = ErrOperationInUse
 	}
 	if err != nil {
 		_ = lock.Close()

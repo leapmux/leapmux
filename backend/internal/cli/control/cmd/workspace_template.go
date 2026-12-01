@@ -631,7 +631,8 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 
 	// Resolve default worker override (or fallback when tabs omit worker_id).
 	defaultWorkerID := ""
-	if inv.Changed(workerFlag) {
+	explicitWorkerOverride := s.hasActiveWorkerFilter()
+	if explicitWorkerOverride {
 		defaultWorkerID, err = s.workerScope()
 		if err != nil {
 			return nil, err
@@ -644,7 +645,7 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 	resolvedTabWorkers := make([]string, len(tmpl.Tabs))
 	for i, tab := range tmpl.Tabs {
 		wid := tab.WorkerID
-		if inv.Changed(workerFlag) || wid == "" {
+		if explicitWorkerOverride || wid == "" {
 			wid = defaultWorkerID
 		}
 		if wid == "" {

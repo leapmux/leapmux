@@ -25,7 +25,7 @@ These selectors and flags repeat across commands on this page.
 | `--change` | wait until the visible screen text changes, and print the updated screen |
 | `--scrollback` | also search the retained scrollback from before the wait |
 | `--timeout duration` | stop waiting after this long, such as 90s or 10m; 0 waits without a limit (default: 0s) |
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;" or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
 | `--dir string` | the directory whose quake terminal to act on (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 
 ## `leapmux terminal`
@@ -47,7 +47,7 @@ leapmux terminal list [flags]
 | Flag | Description |
 |---|---|
 | `--workspace string` | list only the terminals of this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
-| `--worker string` | list only the terminals hosted by this worker (an id, a prefix, "name:&lt;name&gt;" or "self") |
+| `--worker string` | list only the terminals hosted by this worker (an id, a prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self") |
 | `--state string` | list only the terminals in this status (one of: starting, ready, startup_failed, exited) |
 
 ```sh

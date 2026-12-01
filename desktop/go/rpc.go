@@ -734,6 +734,105 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 			},
 		})
 
+	case *desktoppb.Request_ListSshHosts:
+		resp, err := s.app.ListSshHosts(m.ListSshHosts)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_ListSshHosts{ListSshHosts: resp},
+		})
+
+	case *desktoppb.Request_CreateSshHost:
+		resp, err := s.app.CreateSshHost(ctx, m.CreateSshHost)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_CreateSshHost{CreateSshHost: resp},
+		})
+
+	case *desktoppb.Request_UpdateSshHost:
+		resp, err := s.app.UpdateSshHost(ctx, m.UpdateSshHost)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_UpdateSshHost{UpdateSshHost: resp},
+		})
+
+	case *desktoppb.Request_DeleteSshHost:
+		resp, err := s.app.DeleteSshHost(ctx, m.DeleteSshHost)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_DeleteSshHost{DeleteSshHost: resp},
+		})
+
+	case *desktoppb.Request_ConnectSshHost:
+		resp, err := s.app.ConnectSshHost(ctx, m.ConnectSshHost)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_ConnectSshHost{ConnectSshHost: resp},
+		})
+
+	case *desktoppb.Request_DisconnectSshHost:
+		resp, err := s.app.DisconnectSshHost(ctx, m.DisconnectSshHost)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_DisconnectSshHost{DisconnectSshHost: resp},
+		})
+
+	case *desktoppb.Request_TestSshHost:
+		resp, err := s.app.TestSshHost(ctx, m.TestSshHost)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_TestSshHost{TestSshHost: resp},
+		})
+
+	case *desktoppb.Request_DiscoverSshConfigHosts:
+		resp, err := s.app.DiscoverSshConfigHosts(ctx, m.DiscoverSshConfigHosts)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_DiscoverSshConfigHosts{DiscoverSshConfigHosts: resp},
+		})
+
+	case *desktoppb.Request_ResetSshHosts:
+		resp, err := s.app.ResetSshHosts(m.ResetSshHosts)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_ResetSshHosts{ResetSshHosts: resp},
+		})
+
 	default:
 		s.writeError(id, fmt.Errorf("unknown method: %T", req.Method))
 	}

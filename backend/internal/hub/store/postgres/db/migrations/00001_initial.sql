@@ -186,6 +186,28 @@ CREATE INDEX idx_workers_registered_by_deleted_created ON workers(registered_by,
 CREATE INDEX idx_workers_deleted_created ON workers(created_at DESC, id DESC) WHERE deleted_at IS NOT NULL;
 CREATE INDEX idx_workers_deleted_at ON workers(deleted_at) WHERE deleted_at IS NOT NULL;
 
+-- Managed SSH hosts (encrypted config payload + deterministic target hash).
+-- Enum ordinals pinned by store/enum_column_numbering_test.go:
+--   binary_source:  SshBinarySource (1..4)
+--   transport_mode: SshTransportMode (1..3)
+CREATE TABLE ssh_hosts (
+    id                TEXT COLLATE "C" PRIMARY KEY CHECK (id <> ''),
+    owner_user_id     TEXT COLLATE "C" NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    worker_id         TEXT COLLATE "C" REFERENCES workers(id) ON DELETE SET NULL,
+    target_hash       BYTEA NOT NULL CHECK (octet_length(target_hash) = 32),
+    config_payload    BYTEA NOT NULL,
+    binary_source     INTEGER NOT NULL DEFAULT 1 CHECK (binary_source BETWEEN 1 AND 4),
+    transport_mode    INTEGER NOT NULL DEFAULT 1 CHECK (transport_mode BETWEEN 1 AND 3),
+    auto_connect      BOOLEAN NOT NULL DEFAULT TRUE,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+    last_connected_at TIMESTAMPTZ,
+    UNIQUE (owner_user_id, target_hash)
+);
+
+CREATE INDEX idx_ssh_hosts_owner ON ssh_hosts (owner_user_id);
+CREATE UNIQUE INDEX idx_ssh_hosts_worker ON ssh_hosts (worker_id) WHERE worker_id IS NOT NULL;
+
 -- Active worker registration keys.
 --
 -- Created by an authenticated user via the frontend. The worker presents
@@ -723,6 +745,7 @@ DROP TABLE IF EXISTS workspace_section_items;
 DROP TABLE IF EXISTS workspace_sections;
 DROP TABLE IF EXISTS workspaces;
 DROP TABLE IF EXISTS worker_registration_keys;
+DROP TABLE IF EXISTS ssh_hosts;
 DROP TABLE IF EXISTS workers;
 DROP TABLE IF EXISTS worker_enrollment_revisions;
 DROP TABLE IF EXISTS user_sessions;

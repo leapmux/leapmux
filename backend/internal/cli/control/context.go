@@ -17,18 +17,20 @@ const contextFileName = "context.json"
 type ContextConfig struct {
 	Hub       string `json:"hub,omitempty"`
 	Worker    string `json:"worker,omitempty"`
+	SSH       string `json:"ssh,omitempty"`
 	Workspace string `json:"workspace,omitempty"`
 	Provider  string `json:"provider,omitempty"`
 }
 
 // IsEmpty reports whether no default field is set.
 func (c ContextConfig) IsEmpty() bool {
-	return c.Hub == "" && c.Worker == "" && c.Workspace == "" && c.Provider == ""
+	return c.Hub == "" && c.Worker == "" && c.SSH == "" && c.Workspace == "" && c.Provider == ""
 }
 
 func (c *ContextConfig) trim() {
 	c.Hub = strings.TrimSpace(c.Hub)
 	c.Worker = strings.TrimSpace(c.Worker)
+	c.SSH = strings.TrimSpace(c.SSH)
 	c.Workspace = strings.TrimSpace(c.Workspace)
 	c.Provider = strings.TrimSpace(c.Provider)
 }

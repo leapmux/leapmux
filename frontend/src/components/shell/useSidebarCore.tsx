@@ -9,6 +9,7 @@ import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
+import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
@@ -115,6 +116,7 @@ export interface SidebarCommonProps {
 
   // Workers
   workers: Worker[]
+  sshHosts: SshHost[]
   /**
    * Whether the desktop shell runs its own bundled sidecar. Half of the
    * "is this worker local" test. See `~/lib/workerLocality`.
@@ -128,6 +130,12 @@ export interface SidebarCommonProps {
   onDeregisterWorker: (worker: Worker) => void
   /** Open the "register a new worker" dialog from the Workers section header. */
   onRegisterWorker: () => void
+  onConnectSsh: () => void
+  onConnectSshHost: (host: SshHost) => void
+  onDisconnectSshHost: (host: SshHost) => void
+  onEditSshHost: (host: SshHost) => void
+  onRemoveSshHost: (host: SshHost) => void
+  onVerifySshHostKey: (host: SshHost) => void
 
   // Local Markdown links and directory reveal
   directoryReveal?: DirectoryRevealRequest | undefined
@@ -290,6 +298,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     get activeBackgroundTasksFailed() { return props.activeBackgroundTasksFailed },
     get onOpenBackgroundTask() { return props.onOpenBackgroundTask },
     get workers() { return props.workers },
+    get sshHosts() { return props.sshHosts },
     get localSolo() { return props.localSolo },
     workerInfoFn: props.workerInfoFn,
     isWorkerStreamOnline: props.isWorkerStreamOnline,
@@ -297,6 +306,12 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     onAddTunnel: props.onAddTunnel,
     onDeregisterWorker: props.onDeregisterWorker,
     onRegisterWorker: props.onRegisterWorker,
+    onConnectSsh: props.onConnectSsh,
+    onConnectSshHost: props.onConnectSshHost,
+    onDisconnectSshHost: props.onDisconnectSshHost,
+    onEditSshHost: props.onEditSshHost,
+    onRemoveSshHost: props.onRemoveSshHost,
+    onVerifySshHostKey: props.onVerifySshHostKey,
     get directoryReveal() { return props.directoryReveal },
     get onDirectoryRevealHandled() { return props.onDirectoryRevealHandled },
     get onActivateLocalLink() { return props.onActivateLocalLink },

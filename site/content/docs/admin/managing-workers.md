@@ -241,7 +241,22 @@ A process in an agent or terminal tab can open a tunnel with `leapmux tunnel for
 
 The **Workers** section lists each such tunnel under the Worker that it reaches, with the tab that opened it and its target. Right-click the row and choose **Stop...** to end the tunnel. A tunnel from a tab also ends when its command ends or its tab closes.
 
+## SSH-hosted Workers
+
+You can also connect remote Linux and macOS machines over SSH without installing LeapMux beforehand. LeapMux probes the remote platform over OpenSSH, provisions a matching Worker binary into the remote user's data directory, and connects the remote Worker to the Hub through an encrypted SSH bridge (or directly to the Hub URL when the remote host can reach it). See [SSH Hosts](/docs/using/ssh-hosts/) for setup steps, provisioning rules, and host-key verification.
+
+### Enabling Hub-side SSH management (`--ssh-enabled`)
+
+Hub-side SSH management spawns `ssh` subprocesses on the Hub host using that host's OpenSSH client, configuration, and keys. For security, the default depends on the run mode:
+
+- **`solo` and `dev`:** enabled by default (`--ssh-enabled=true`).
+- **`hub` (multi-user):** disabled by default (`--ssh-enabled=false`). Enable it explicitly with `--ssh-enabled=true`, `ssh_enabled: true` in `hub.yaml`, or `LEAPMUX_HUB_SSH_ENABLED=true`.
+
+On a multi-user Hub with `--ssh-enabled=true`, only administrators can call mutating or network SSH RPCs (`CreateSshHost`, `UpdateSshHost`, `DeleteSshHost`, `ConnectSshHost`, `DisconnectSshHost`, `TestSshHost`, `DiscoverSshConfigHosts`, and `TrustSshHostKey`). Non-administrator users on a multi-user Hub can still connect their own SSH hosts locally from **LeapMux Desktop** or from the `leapmux` CLI, where OpenSSH runs on the user's own workstation instead of the shared Hub server.
+
 ## See also
+
+- [SSH Hosts](/docs/using/ssh-hosts/) — connect remote machines over SSH with zero pre-install.
 
 - [Running LeapMux](/docs/admin/running-leapmux/) — run modes, bundled Workers, and Docker containers.
 - [Starting and Stopping](/docs/admin/starting-and-stopping/) — running Workers as login or boot OS services.

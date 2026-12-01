@@ -119,6 +119,11 @@ type Client struct {
 	// test drives a whole reconnect sequence with no sleep and no window to
 	// race. New installs the real clock; WithClock replaces it.
 	clock quartz.Clock
+
+	// reconnectWake interrupts an active reconnect backoff or Hub-requested
+	// retry delay so an external trigger (such as an SSH bridge reconnect)
+	// re-dials the Hub immediately.
+	reconnectWake chan struct{}
 }
 
 const (
@@ -150,9 +155,10 @@ func WithClock(clock quartz.Clock) ClientOption {
 // client takes, and why.
 func New(endpoint *hubtransport.Endpoint, opts ...ClientOption) *Client {
 	c := &Client{
-		connector: newConnectorClient(endpoint),
-		endpoint:  endpoint,
-		clock:     quartz.NewReal(),
+		connector:     newConnectorClient(endpoint),
+		endpoint:      endpoint,
+		clock:         quartz.NewReal(),
+		reconnectWake: make(chan struct{}, 1),
 	}
 	c.dialStream = func(ctx context.Context, token string) (hubStream, error) {
 		return DialWorkerStream(ctx, c.endpoint.WebSocketClient(), c.endpoint.BaseURL(), token)
@@ -200,6 +206,18 @@ func (c *Client) SetChannelMgr(mgr *channel.Manager) {
 // Clock returns the clock this client and its terminal manager share, so
 // anything wired behind the client runs on the same one.
 func (c *Client) Clock() quartz.Clock { return c.clock }
+
+// WakeReconnect interrupts any in-progress reconnect backoff or Hub-requested
+// retry delay so the Worker immediately attempts a fresh connection.
+func (c *Client) WakeReconnect() {
+	if c.reconnectWake == nil {
+		return
+	}
+	select {
+	case c.reconnectWake <- struct{}{}:
+	default:
+	}
+}
 
 // TerminalManager returns the terminal manager.
 func (c *Client) TerminalManager() *terminal.Manager {
@@ -675,7 +693,8 @@ func (c *Client) connectWithReconnect(ctx context.Context, authToken string, con
 		// so it only applies once.
 		if delay := c.hubRetryDelay.Swap(0); delay > 0 {
 			slog.Info("hub requested reconnect delay", "delay_seconds", delay)
-			if !waitOrCancel(ctx, c.clock, time.Duration(delay)*time.Second, hubRequestedRetryTimerTag) {
+			ok, _ := waitOrWake(ctx, c.clock, time.Duration(delay)*time.Second, hubRequestedRetryTimerTag, c.reconnectWake)
+			if !ok {
 				return nil
 			}
 			bo.Reset()
@@ -689,8 +708,12 @@ func (c *Client) connectWithReconnect(ctx context.Context, authToken string, con
 
 		interval := bo.Next()
 		slog.Warn("disconnected from hub, reconnecting...", "error", err, "backoff", interval)
-		if !waitOrCancel(ctx, c.clock, interval, hubReconnectTimerTag) {
+		ok, woken := waitOrWake(ctx, c.clock, interval, hubReconnectTimerTag, c.reconnectWake)
+		if !ok {
 			return nil
+		}
+		if woken {
+			bo.Reset()
 		}
 	}
 }

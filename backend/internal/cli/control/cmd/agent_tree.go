@@ -616,7 +616,7 @@ func resolveSubagentTarget(s *session, raw string) (string, string, bool, error)
 	}
 	tabs := filterTabsByType(allTabs, leapmuxv1.TabType_TAB_TYPE_AGENT)
 	var explicitWorker string
-	if s.inv.Changed(workerFlag) {
+	if s.hasActiveWorkerFilter() {
 		wk, err := s.workerScope()
 		if err != nil {
 			return "", "", false, err

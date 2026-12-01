@@ -10,6 +10,7 @@ import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { Section } from '~/generated/proto/leapmux/v1/section_pb'
+import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
@@ -23,6 +24,7 @@ import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import type { ChannelStatus } from '~/stores/workerChannelStatus.store'
 import Plus from 'lucide-solid/icons/plus'
+import Terminal from 'lucide-solid/icons/terminal'
 import { Show } from 'solid-js'
 import { BackgroundTaskPanel } from '~/components/backgroundtasks/BackgroundTaskPanel'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
@@ -135,6 +137,7 @@ export interface SectionDefContext {
 
   // Workers section
   workers: Worker[]
+  sshHosts: SshHost[]
   /**
    * Whether the desktop shell runs its own bundled sidecar. Half of the
    * "is this worker local" test; the other half is the worker's own
@@ -148,6 +151,12 @@ export interface SectionDefContext {
   onAddTunnel: (target: AddTunnelTarget) => void
   onDeregisterWorker: (worker: Worker) => void
   onRegisterWorker: () => void
+  onConnectSsh: () => void
+  onConnectSshHost: (host: SshHost) => void
+  onDisconnectSshHost: (host: SshHost) => void
+  onEditSshHost: (host: SshHost) => void
+  onRemoveSshHost: (host: SshHost) => void
+  onVerifySshHostKey: (host: SshHost) => void
 
   // Local Markdown links and directory reveal
   directoryReveal: DirectoryRevealRequest | undefined
@@ -487,26 +496,46 @@ export function buildSectionDef(
         : {}),
       testId: `section-header-${sectionTypeTestId(sectionType)}`,
       headerActions: () => (
-        <IconButton
-          icon={Plus}
-          iconSize="sm"
-          size="md"
-          title="Register worker"
-          data-testid="sidebar-register-worker"
-          onClick={(e) => {
-            e.stopPropagation()
-            e.preventDefault()
-            ctx.onRegisterWorker()
-          }}
-        />
+        <>
+          <IconButton
+            icon={Terminal}
+            iconSize="sm"
+            size="md"
+            title="Connect SSH host"
+            data-testid="sidebar-connect-ssh"
+            onClick={(e) => {
+              e.stopPropagation()
+              e.preventDefault()
+              ctx.onConnectSsh()
+            }}
+          />
+          <IconButton
+            icon={Plus}
+            iconSize="sm"
+            size="md"
+            title="Register worker"
+            data-testid="sidebar-register-worker"
+            onClick={(e) => {
+              e.stopPropagation()
+              e.preventDefault()
+              ctx.onRegisterWorker()
+            }}
+          />
+        </>
       ),
       content: () => (
         <WorkerSectionContent
           workers={ctx.workers}
+          sshHosts={ctx.sshHosts}
           workerInfo={ctx.workerInfoFn}
           channelStatus={ctx.channelStatusFn}
           onAddTunnel={ctx.onAddTunnel}
           onDeregister={ctx.onDeregisterWorker}
+          onConnectSshHost={ctx.onConnectSshHost}
+          onDisconnectSshHost={ctx.onDisconnectSshHost}
+          onEditSshHost={ctx.onEditSshHost}
+          onRemoveSshHost={ctx.onRemoveSshHost}
+          onVerifySshHostKey={ctx.onVerifySshHostKey}
         />
       ),
     }

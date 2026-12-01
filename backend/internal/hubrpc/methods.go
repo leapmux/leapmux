@@ -77,6 +77,11 @@ var Registry = registry(
 	entry[leapmuxv1.ListWorkersRequest, leapmuxv1.ListWorkersResponse](leapmuxv1connect.WorkerManagementServiceListWorkersProcedure),
 	entry[leapmuxv1.GetWorkerInventoryRequest, leapmuxv1.GetWorkerInventoryResponse](leapmuxv1connect.WorkerManagementServiceGetWorkerInventoryProcedure),
 	entry[leapmuxv1.GetWorkerRequest, leapmuxv1.GetWorkerResponse](leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure),
+	// Read-only SSH host inventory RPCs. Mutating and network-probing SSH RPCs
+	// are deliberately excluded so agent-spawned processes inside a Worker tab
+	// cannot create, connect, or probe SSH hosts on the Hub.
+	entry[leapmuxv1.ListSshHostsRequest, leapmuxv1.ListSshHostsResponse](leapmuxv1connect.SshHostServiceListSshHostsProcedure),
+	entry[leapmuxv1.GetSshHostRequest, leapmuxv1.GetSshHostResponse](leapmuxv1connect.SshHostServiceGetSshHostProcedure),
 )
 
 // registry keys each descriptor by its full procedure path, which is the

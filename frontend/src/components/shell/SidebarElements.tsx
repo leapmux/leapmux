@@ -10,6 +10,7 @@ import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
 import type { Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
+import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { Workspace } from '~/generated/proto/leapmux/v1/workspace_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
@@ -77,6 +78,7 @@ export interface SidebarElementsOpts {
   activeTabReady: boolean
   // Worker section
   workers: Worker[]
+  sshHosts: SshHost[]
   /**
    * Whether the desktop shell runs its own bundled sidecar. See
    * `~/lib/workerLocality`.
@@ -89,6 +91,12 @@ export interface SidebarElementsOpts {
   onAddTunnel: (target: AddTunnelTarget) => void
   onDeregisterWorker: (worker: Worker) => void
   onRegisterWorker: () => void
+  onConnectSsh: () => void
+  onConnectSshHost: (host: SshHost) => void
+  onDisconnectSshHost: (host: SshHost) => void
+  onEditSshHost: (host: SshHost) => void
+  onRemoveSshHost: (host: SshHost) => void
+  onVerifySshHostKey: (host: SshHost) => void
   onTabClick: (type: number, id: string) => void
   tabItemOps?: TabItemOps
   /** Tile ids in top-left-first traversal order for `workspaceId`. */

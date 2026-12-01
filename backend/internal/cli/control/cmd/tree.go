@@ -40,7 +40,7 @@ func newTreeCommand() *cobra.Command {
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.String("workspace", "", `show only this workspace (an id, a prefix, "title:<title>" or "self")`)
-			fs.String("worker", "", `show only tabs hosted by this worker (an id, a prefix, "name:<name>" or "self")`)
+			fs.String("worker", "", `show only tabs hosted by this worker (an id, a prefix, "name:<name>", "ssh:<target>", or "self")`)
 			fs.Bool("all", false, "include finished unopened subagents")
 			fs.Bool("archived", false, "include archived workspaces")
 			fs.Bool("flat", false, "print a flat table of tabs instead of a hierarchy")
@@ -308,6 +308,8 @@ func fetchTreeSnapshot(s *session, inv *cli.Invocation, flat bool) (treeSnapshot
 			workerFilterID = w.ID
 			return nil
 		})
+	} else if s.hasActiveWorkerFilter() {
+		workerFilterID = s.sshWorkerID
 	}
 	if err := g.Wait(); err != nil {
 		return treeSnapshot{}, err

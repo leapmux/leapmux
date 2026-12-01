@@ -9,6 +9,7 @@ import {
   LAUNCH_VISIBILITY_NORMAL,
   TAURI_EVENT_APP_CONFIRM_QUIT,
   TAURI_EVENT_SIDECAR_LOG,
+  TAURI_EVENT_SSH_HOSTS_CHANGED,
   TAURI_IPC_HEADER_HEADERS,
   TAURI_IPC_HEADER_METHOD,
   TAURI_IPC_HEADER_PATH,
@@ -31,6 +32,7 @@ export type PlatformMode = 'web' | 'tauri-desktop-solo' | 'tauri-desktop-distrib
 export interface PlatformCapabilities {
   mode: PlatformMode
   tunnels: boolean
+  sshHosts: boolean
   appControl: boolean
   windowControl: boolean
   systemPermissions: boolean
@@ -255,6 +257,90 @@ export type CreateTunnelResult
 export interface ListTunnelsResult {
   tunnels: TunnelInfo[]
   channelEpoch: string
+}
+
+/** Desktop Distributed SSH host wire shapes mirroring desktop/rust/src/ssh_hosts.rs. */
+export interface DesktopSshHostConfig {
+  target: string
+  displayName: string
+  user: string
+  port: number
+  identityFile: string
+  proxyJump: string
+  remoteDataDir: string
+  binarySource: number
+  transportMode: number
+  autoConnect: boolean
+  forwardAgent: boolean
+  extraSshOptions: string[]
+}
+
+export interface DesktopSshHostStatus {
+  state: number
+  stage: string
+  stageDetail: string
+  progressPercent: number
+  errorCode: number
+  errorMessage: string
+  hostKeyType: string
+  hostKeyFingerprint: string
+  remoteOs: string
+  remoteArch: string
+  remoteHostname: string
+  remoteWorkerVersion: string
+  reconnectAttempt: number
+  nextRetryAtMs: number
+}
+
+export interface DesktopSshHost {
+  id: string
+  config: DesktopSshHostConfig
+  workerId: string
+  status: DesktopSshHostStatus
+  createdAtMs: number
+  updatedAtMs: number
+  lastConnectedAtMs: number
+}
+
+export interface DesktopSshConfigHost {
+  alias: string
+  hostname: string
+  user: string
+  port: number
+  proxyJump: string
+  identityFile: string
+  alreadySaved: boolean
+  savedHostId: string
+}
+
+export interface DesktopSshTestResult {
+  reachable: boolean
+  errorCode: number
+  errorMessage: string
+  hostKeyType: string
+  hostKeyFingerprint: string
+  remoteOs: string
+  remoteArch: string
+  remoteHostname: string
+  existingWorkerVersion: string
+  existingWorkerPath: string
+  detectedAgents: string[]
+  latencyMs: number
+}
+
+export interface ListDesktopSshHostsResult {
+  hosts: DesktopSshHost[]
+  resetEpoch: number
+}
+
+export interface DiscoverDesktopSshConfigHostsResult {
+  hosts: DesktopSshConfigHost[]
+  sshAvailable: boolean
+  sshVersion: string
+}
+
+export interface ResetDesktopSshHostsResult {
+  resetEpoch: number
 }
 
 /**
@@ -551,6 +637,7 @@ function caps(mode: PlatformMode, overrides: Partial<Omit<PlatformCapabilities, 
   return {
     mode,
     tunnels: false,
+    sshHosts: false,
     appControl: false,
     windowControl: false,
     systemPermissions: false,
@@ -1194,6 +1281,22 @@ let pendingTunnelReset: TunnelReset | undefined
 let tunnelResetFailure: unknown | null = null
 const tunnelResetListeners = new Set<(failure: unknown | null) => void>()
 
+interface SshHostReset {
+  outgoingUserId: string
+  resetEpoch: number | undefined
+  attempt: Promise<void>
+  failed: boolean
+}
+
+interface ScopedSshReads {
+  scope: WorkerTrustScope
+  inFlight: Promise<ListDesktopSshHostsResult> | undefined
+  resetEpoch: number | undefined
+}
+
+let scopedSshReads: ScopedSshReads | undefined
+let pendingSshReset: SshHostReset | undefined
+
 function deliverTunnelResetStatus(listener: (failure: unknown | null) => void, failure: unknown | null): void {
   try {
     listener(failure)
@@ -1220,6 +1323,7 @@ function setTunnelTrustScope(readScope: () => WorkerTrustScope): () => void {
   return () => {
     dispose()
     scopedTunnelReads = undefined
+    scopedSshReads = undefined
   }
 }
 
@@ -1352,6 +1456,132 @@ async function mutateTunnels<T>(
   }
   finally {
     requireTunnelAccount(scope)
+  }
+}
+
+export function resetSshBridgeStateForTests(): void {
+  scopedSshReads = undefined
+  pendingSshReset = undefined
+}
+
+function requireSshAccount(scope: WorkerTrustScope): string {
+  scope.signal.throwIfAborted()
+  if (!scope.userId || scope !== currentWorkerTrustScope())
+    throw new Error('The account changed. Open the SSH host action again.')
+  return scope.userId
+}
+
+async function invokeSsh<T>(invoke: TauriInvoke, command: string, args: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args)
+  }
+  catch (cause) {
+    if (typeof cause === 'string' && cause)
+      throw new Error(cause)
+    throw cause
+  }
+}
+
+async function readNativeSshHosts(invoke: TauriInvoke, expectedUserId: string): Promise<ListDesktopSshHostsResult> {
+  const result = await invokeSsh<ListDesktopSshHostsResult>(invoke, 'list_ssh_hosts', { expectedUserId })
+  if (!result || typeof result.resetEpoch !== 'number' || result.resetEpoch < 1 || !Array.isArray(result.hosts))
+    throw new Error('Could not read the desktop SSH host session. Try again.')
+  return result
+}
+
+async function readScopedSshHosts(invoke: TauriInvoke, scope: WorkerTrustScope): Promise<ListDesktopSshHostsResult> {
+  const expectedUserId = requireSshAccount(scope)
+  const reads = scopedSshReads?.scope === scope
+    ? scopedSshReads
+    : (scopedSshReads = { scope, inFlight: undefined, resetEpoch: undefined })
+  const precedingRead = reads.inFlight
+  const read = (async () => {
+    if (precedingRead) {
+      await precedingRead.catch(() => undefined)
+      requireSshAccount(scope)
+    }
+    reads.resetEpoch = undefined
+    return readNativeSshHosts(invoke, expectedUserId)
+  })()
+  reads.inFlight = read
+
+  let result: ListDesktopSshHostsResult
+  try {
+    result = await read
+  }
+  finally {
+    if (reads.inFlight === read)
+      reads.inFlight = undefined
+    requireSshAccount(scope)
+  }
+  reads.resetEpoch = result.resetEpoch
+  return result
+}
+
+async function performSshReset(reset: SshHostReset): Promise<void> {
+  try {
+    const { invoke } = await loadTauriCore()
+    reset.resetEpoch ??= (await readNativeSshHosts(invoke, reset.outgoingUserId)).resetEpoch
+    await invokeSsh<ResetDesktopSshHostsResult>(invoke, 'reset_ssh_hosts', {
+      expectedUserId: reset.outgoingUserId,
+      resetEpoch: reset.resetEpoch,
+    })
+    pendingSshReset = undefined
+  }
+  catch (cause) {
+    reset.failed = true
+    throw new Error('Retry the SSH host action to finish the desktop SSH reset.', { cause })
+  }
+}
+
+async function waitForSshReset(explicit: boolean): Promise<void> {
+  const reset = pendingSshReset
+  if (!reset)
+    return
+  if (reset.failed && explicit) {
+    reset.failed = false
+    reset.attempt = performSshReset(reset)
+  }
+  await reset.attempt
+}
+
+async function resetSshHosts(outgoing: WorkerTrustScope): Promise<void> {
+  if (!isTauriApp() || !getCapabilities().sshHosts || !outgoing.userId)
+    return
+  if (pendingSshReset) {
+    await waitForSshReset(false)
+    return
+  }
+  const reset: SshHostReset = {
+    outgoingUserId: outgoing.userId,
+    resetEpoch: scopedSshReads?.scope === outgoing && !scopedSshReads.inFlight
+      ? scopedSshReads.resetEpoch
+      : undefined,
+    failed: false,
+    attempt: Promise.resolve(),
+  }
+  scopedSshReads = undefined
+  pendingSshReset = reset
+  reset.attempt = performSshReset(reset)
+  await reset.attempt
+}
+
+async function withSshEpoch<T>(
+  scope: WorkerTrustScope,
+  action: (invoke: TauriInvoke, expectedUserId: string, resetEpoch: number) => Promise<T>,
+): Promise<T> {
+  if (!isTauriApp() || !getCapabilities().sshHosts)
+    throw new Error('Desktop SSH hosts are unavailable in this runtime.')
+  requireSshAccount(scope)
+  try {
+    await waitForSshReset(true)
+    const { invoke } = await loadTauriCore()
+    const listing = await readScopedSshHosts(invoke, scope)
+    const expectedUserId = requireSshAccount(scope)
+    return await action(invoke, expectedUserId, listing.resetEpoch)
+  }
+  finally {
+    requireSshAccount(scope)
   }
 }
 
@@ -1626,6 +1856,134 @@ export const platformBridge = {
     finally {
       requireTunnelAccount(scope)
     }
+  },
+  resetSshHosts,
+  async listSshHosts(scope: WorkerTrustScope): Promise<ListDesktopSshHostsResult> {
+    if (!isTauriApp() || !getCapabilities().sshHosts)
+      return { hosts: [], resetEpoch: 0 }
+    requireSshAccount(scope)
+    try {
+      await waitForSshReset(false)
+      const { invoke } = await loadTauriCore()
+      return await readScopedSshHosts(invoke, scope)
+    }
+    finally {
+      requireSshAccount(scope)
+    }
+  },
+  createSshHost(
+    scope: WorkerTrustScope,
+    opts: {
+      config: DesktopSshHostConfig
+      connectNow: boolean
+      trustHostKey: boolean
+      expectedHostKeyFingerprint: string
+    },
+  ): Promise<DesktopSshHost> {
+    return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
+      invokeSsh<DesktopSshHost>(invoke, 'create_ssh_host', {
+        expectedUserId,
+        resetEpoch,
+        config: opts.config,
+        connectNow: opts.connectNow,
+        trustHostKey: opts.trustHostKey,
+        expectedHostKeyFingerprint: opts.expectedHostKeyFingerprint,
+      }))
+  },
+  updateSshHost(
+    scope: WorkerTrustScope,
+    opts: {
+      id: string
+      config: DesktopSshHostConfig
+    },
+  ): Promise<DesktopSshHost> {
+    return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
+      invokeSsh<DesktopSshHost>(invoke, 'update_ssh_host', {
+        expectedUserId,
+        resetEpoch,
+        id: opts.id,
+        config: opts.config,
+      }))
+  },
+  deleteSshHost(
+    scope: WorkerTrustScope,
+    opts: {
+      id: string
+      deregisterWorker: boolean
+      stopRemoteWorker: boolean
+    },
+  ): Promise<void> {
+    return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
+      invokeSsh<void>(invoke, 'delete_ssh_host', {
+        expectedUserId,
+        resetEpoch,
+        id: opts.id,
+        deregisterWorker: opts.deregisterWorker,
+        stopRemoteWorker: opts.stopRemoteWorker,
+      }))
+  },
+  connectSshHost(
+    scope: WorkerTrustScope,
+    opts: {
+      id: string
+      trustHostKey: boolean
+      waitOnline: boolean
+      expectedHostKeyFingerprint: string
+    },
+  ): Promise<DesktopSshHost> {
+    return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
+      invokeSsh<DesktopSshHost>(invoke, 'connect_ssh_host', {
+        expectedUserId,
+        resetEpoch,
+        id: opts.id,
+        trustHostKey: opts.trustHostKey,
+        waitOnline: opts.waitOnline,
+        expectedHostKeyFingerprint: opts.expectedHostKeyFingerprint,
+      }))
+  },
+  disconnectSshHost(
+    scope: WorkerTrustScope,
+    opts: {
+      id: string
+      stopRemoteWorker: boolean
+    },
+  ): Promise<DesktopSshHost> {
+    return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
+      invokeSsh<DesktopSshHost>(invoke, 'disconnect_ssh_host', {
+        expectedUserId,
+        resetEpoch,
+        id: opts.id,
+        stopRemoteWorker: opts.stopRemoteWorker,
+      }))
+  },
+  testSshHost(
+    scope: WorkerTrustScope,
+    opts: {
+      config: DesktopSshHostConfig
+      trustHostKey: boolean
+      expectedHostKeyFingerprint: string
+    },
+  ): Promise<DesktopSshTestResult> {
+    return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
+      invokeSsh<DesktopSshTestResult>(invoke, 'test_ssh_host', {
+        expectedUserId,
+        resetEpoch,
+        config: opts.config,
+        trustHostKey: opts.trustHostKey,
+        expectedHostKeyFingerprint: opts.expectedHostKeyFingerprint,
+      }))
+  },
+  discoverSshConfigHosts(scope: WorkerTrustScope): Promise<DiscoverDesktopSshConfigHostsResult> {
+    return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
+      invokeSsh<DiscoverDesktopSshConfigHostsResult>(invoke, 'discover_ssh_config_hosts', {
+        expectedUserId,
+        resetEpoch,
+      }))
+  },
+  onSshHostsChanged(callback: () => void): Promise<() => void> {
+    if (!isTauriApp() || !getCapabilities().sshHosts)
+      return Promise.resolve(() => {})
+    return this.onEvent(TAURI_EVENT_SSH_HOSTS_CHANGED, () => callback())
   },
   async listExternalApps(refresh = false): Promise<ExternalApp[]> {
     if (!isTauriApp())

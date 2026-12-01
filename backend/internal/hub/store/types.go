@@ -1,6 +1,7 @@
 package store
 
 import (
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"strings"
@@ -2102,4 +2103,61 @@ type ReencryptResult struct {
 type GetWorkerOwnedTabStateParams struct {
 	UserID          userid.UserID
 	WorkerID, TabID string
+}
+
+// SshHostConfigPayload holds the encrypted-at-rest SSH host configuration
+// serialized as JSON inside ssh_hosts.config_payload.
+type SshHostConfigPayload struct {
+	Target          string   `json:"target"`
+	DisplayName     string   `json:"display_name,omitempty"`
+	User            string   `json:"user,omitempty"`
+	Port            int32    `json:"port,omitempty"`
+	IdentityFile    string   `json:"identity_file,omitempty"`
+	ProxyJump       string   `json:"proxy_jump,omitempty"`
+	RemoteDataDir   string   `json:"remote_data_dir,omitempty"`
+	ForwardAgent    bool     `json:"forward_agent,omitempty"`
+	ExtraSshOptions []string `json:"extra_ssh_options,omitempty"`
+}
+
+// SshHost is one persisted SSH host record.
+type SshHost struct {
+	ID              string
+	OwnerUserID     string
+	WorkerID        string
+	Config          SshHostConfigPayload
+	BinarySource    leapmuxv1.SshBinarySource
+	TransportMode   leapmuxv1.SshTransportMode
+	AutoConnect     bool
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+	LastConnectedAt *time.Time
+}
+
+// CreateSshHostParams holds the fields required to insert an ssh_hosts row.
+type CreateSshHostParams struct {
+	ID              string
+	OwnerUserID     userid.UserID
+	CanonicalTarget string
+	Config          SshHostConfigPayload
+	BinarySource    leapmuxv1.SshBinarySource
+	TransportMode   leapmuxv1.SshTransportMode
+	AutoConnect     bool
+}
+
+// UpdateSshHostParams holds the fields required to update an ssh_hosts row.
+type UpdateSshHostParams struct {
+	ID              string
+	OwnerUserID     userid.UserID
+	CanonicalTarget string
+	Config          SshHostConfigPayload
+	BinarySource    leapmuxv1.SshBinarySource
+	TransportMode   leapmuxv1.SshTransportMode
+	AutoConnect     bool
+}
+
+// SshTargetHash returns the deterministic 32-byte SHA-256 index digest for
+// (owner, canonicalTarget) without exposing plaintext SSH targets in indexes.
+func SshTargetHash(owner userid.UserID, target string) []byte {
+	sum := sha256.Sum256([]byte("ssh-target-v1\x00" + owner.String() + "\x00" + target))
+	return sum[:]
 }

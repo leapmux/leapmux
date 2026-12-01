@@ -370,6 +370,8 @@ func (s *eventStream) onHubEvent(evt *leapmuxv1.WatchUserEvent) error {
 		return nil
 	case *leapmuxv1.WatchUserEvent_Presence:
 		return nil
+	case *leapmuxv1.WatchUserEvent_SshHostsChanged:
+		return nil
 	default:
 		return nil
 	}

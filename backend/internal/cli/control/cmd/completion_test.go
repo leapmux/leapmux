@@ -1108,3 +1108,158 @@ func TestMergeFlagCompletions(t *testing.T) {
 		)
 	})
 }
+
+type sshCompletionHub struct {
+	leapmuxv1connect.UnimplementedSystemServiceHandler
+	leapmuxv1connect.UnimplementedSshHostServiceHandler
+	leapmuxv1connect.UnimplementedWorkerManagementServiceHandler
+	hosts        []*leapmuxv1.SshHost
+	workers      []*leapmuxv1.Worker
+	ensureCalled atomic.Int32
+}
+
+func (h *sshCompletionHub) GetSystemInfo(_ context.Context, _ *leapmuxv1.GetSystemInfoRequest) (*leapmuxv1.GetSystemInfoResponse, error) {
+	return &leapmuxv1.GetSystemInfoResponse{SshHostsEnabled: true}, nil
+}
+
+func (h *sshCompletionHub) ListSshHosts(_ context.Context, _ *leapmuxv1.ListSshHostsRequest) (*leapmuxv1.ListSshHostsResponse, error) {
+	return &leapmuxv1.ListSshHostsResponse{Hosts: h.hosts}, nil
+}
+
+func (h *sshCompletionHub) EnsureSshHost(_ context.Context, _ *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error) {
+	h.ensureCalled.Add(1)
+	return nil, connect.NewError(connect.CodeInternal, "completion must never call EnsureSshHost")
+}
+
+func (h *sshCompletionHub) ListWorkers(_ context.Context, _ *leapmuxv1.ListWorkersRequest) (*leapmuxv1.ListWorkersResponse, error) {
+	return &leapmuxv1.ListWorkersResponse{Workers: h.workers}, nil
+}
+
+func TestCompletionWorkerID_SshPrecedenceReadOnlyAndNoLocalLeak(t *testing.T) {
+	h := &sshCompletionHub{
+		workers: []*leapmuxv1.Worker{
+			{Id: "local-sole-worker", Online: true},
+			{Id: "ssh-worker-online", Online: true},
+		},
+		hosts: []*leapmuxv1.SshHost{
+			{
+				Id:       "h-online",
+				WorkerId: "ssh-worker-online",
+				Config:   &leapmuxv1.SshHostConfig{Target: "gpu-online"},
+				Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+			},
+			{
+				Id:       "h-offline",
+				WorkerId: "ssh-worker-offline",
+				Config:   &leapmuxv1.SshHostConfig{Target: "gpu-offline"},
+				Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED},
+			},
+		},
+	}
+	mux := http.NewServeMux()
+	cs := connect.NewServer()
+	leapmuxv1connect.RegisterSystemServiceHandler(cs, h)
+	leapmuxv1connect.RegisterSshHostServiceHandler(cs, h)
+	leapmuxv1connect.RegisterWorkerManagementServiceHandler(cs, h)
+	connecthttp.Mount(mux, cs, connecthttp.WithReadMaxBytes(0))
+	srv := hubtransporttest.NewServer(t, mux)
+	t.Cleanup(srv.Close)
+
+	makeCmd := func(t *testing.T, flags map[string]string) (*cobra.Command, *control.HubClient) {
+		t.Helper()
+		liveCredentialFor(t, srv.URL)
+		client, err := control.NewClient(srv.URL)
+		require.NoError(t, err)
+		root := NewCommand()
+		cmd, _, err := root.Find([]string{"git", "status"})
+		require.NoError(t, err)
+		var flagArgs []string
+		for k, v := range flags {
+			flagArgs = append(flagArgs, "--"+k, v)
+		}
+		require.NoError(t, cmd.ParseFlags(flagArgs))
+		return cmd, client
+	}
+
+	t.Run("explicit --ssh beats LEAPMUX_CONTROL_WORKER_ID and never triggers EnsureSshHost", func(t *testing.T) {
+		isolateCLIEnv(t)
+		t.Setenv(controlenv.WorkerIDVariable, "local-sole-worker")
+		cmd, client := makeCmd(t, map[string]string{"ssh": "gpu-online"})
+
+		wid, err := completionWorkerID(t.Context(), cmd, client)
+		require.NoError(t, err)
+		assert.Equal(t, "ssh-worker-online", wid)
+		assert.Zero(t, h.ensureCalled.Load())
+	})
+
+	t.Run("offline --ssh returns empty and never leaks tab worker or sole online worker", func(t *testing.T) {
+		isolateCLIEnv(t)
+		t.Setenv(controlenv.WorkerIDVariable, "local-sole-worker")
+		cmd, client := makeCmd(t, map[string]string{"ssh": "gpu-offline"})
+
+		wid, err := completionWorkerID(t.Context(), cmd, client)
+		require.NoError(t, err)
+		assert.Empty(t, wid)
+		assert.Zero(t, h.ensureCalled.Load())
+		assert.False(t, isLocalCompletionWorker(cmd, client, "local-sole-worker"))
+		assert.Empty(t, completionGitDir(cmd, client, "local-sole-worker"))
+	})
+
+	t.Run("LEAPMUX_SSH beats LEAPMUX_CONTROL_WORKER_ID and skips local fallback when offline", func(t *testing.T) {
+		isolateCLIEnv(t)
+		t.Setenv(controlenv.WorkerIDVariable, "local-sole-worker")
+		t.Setenv("LEAPMUX_SSH", "gpu-offline")
+		cmd, client := makeCmd(t, nil)
+
+		wid, err := completionWorkerID(t.Context(), cmd, client)
+		require.NoError(t, err)
+		assert.Empty(t, wid)
+
+		t.Setenv("LEAPMUX_SSH", "gpu-online")
+		wid, err = completionWorkerID(t.Context(), cmd, client)
+		require.NoError(t, err)
+		assert.Equal(t, "ssh-worker-online", wid)
+	})
+
+	t.Run("saved context.json ssh resolves when online and blocks sole-worker fallback when offline", func(t *testing.T) {
+		isolateCLIEnv(t)
+		require.NoError(t, control.SaveContext(control.ContextConfig{SSH: "gpu-offline"}))
+		cmd, client := makeCmd(t, nil)
+		wid, err := completionWorkerID(t.Context(), cmd, client)
+		require.NoError(t, err)
+		assert.Empty(t, wid)
+
+		require.NoError(t, control.SaveContext(control.ContextConfig{SSH: "gpu-online"}))
+		wid, err = completionWorkerID(t.Context(), cmd, client)
+		require.NoError(t, err)
+		assert.Equal(t, "ssh-worker-online", wid)
+	})
+
+	t.Run("explicit --worker overrides saved ssh and rejects conflict with --ssh", func(t *testing.T) {
+		isolateCLIEnv(t)
+		require.NoError(t, control.SaveContext(control.ContextConfig{SSH: "gpu-offline"}))
+		cmd, client := makeCmd(t, map[string]string{"worker": "local-sole-worker"})
+		wid, err := completionWorkerID(t.Context(), cmd, client)
+		require.NoError(t, err)
+		assert.Equal(t, "local-sole-worker", wid)
+
+		conflictCmd, client := makeCmd(t, map[string]string{"worker": "local-sole-worker", "ssh": "gpu-online"})
+		_, err = completionWorkerID(t.Context(), conflictCmd, client)
+		require.Error(t, err)
+		assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
+	})
+
+	t.Run("--worker ssh:<target> resolves read-only and skips local fallback when offline", func(t *testing.T) {
+		isolateCLIEnv(t)
+		t.Setenv(controlenv.WorkerIDVariable, "local-sole-worker")
+		cmd, client := makeCmd(t, map[string]string{"worker": "ssh:gpu-online"})
+		wid, err := completionWorkerID(t.Context(), cmd, client)
+		require.NoError(t, err)
+		assert.Equal(t, "ssh-worker-online", wid)
+
+		offCmd, client := makeCmd(t, map[string]string{"worker": "ssh:gpu-offline"})
+		wid, err = completionWorkerID(t.Context(), offCmd, client)
+		require.NoError(t, err)
+		assert.Empty(t, wid)
+	})
+}

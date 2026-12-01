@@ -97,5 +97,6 @@ func (s *AuthService) systemInfo(ctx context.Context) (*leapmuxv1.GetSystemInfoR
 		AltchaAlgorithm: altchaAlgorithm,
 		CaptchaProvider: captchaProvider,
 		CaptchaSiteKey:  captchaSiteKey,
+		SshHostsEnabled: s.cfg.EffectiveSshEnabled(),
 	}, nil
 }

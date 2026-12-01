@@ -41,6 +41,7 @@ export interface SystemInfoMockState {
   signupEnabled: boolean
   setupRequired: boolean
   emailEnabled: boolean
+  sshHostsEnabled: boolean
   /**
    * Answers `passkeyBlocker`: why this page cannot run a passkey ceremony,
    * or null when it can. Driven directly rather than derived from the hub
@@ -72,6 +73,7 @@ const defaultState: SystemInfoMockState = {
   signupEnabled: false,
   setupRequired: false,
   emailEnabled: false,
+  sshHostsEnabled: false,
   passkeyBlocker: null,
   captchaEnabled: false,
   captchaUnsolvableHere: false,
@@ -96,6 +98,7 @@ export const systemInfoMock = {
   isSignupEnabled: () => state().signupEnabled,
   isSetupRequired: () => state().setupRequired,
   isEmailEnabled: () => state().emailEnabled,
+  isSshHostsEnabled: () => state().sshHostsEnabled,
   passkeyBlocker: () => state().passkeyBlocker,
   passkeysUsableHere: () => state().passkeyBlocker === null,
   isSystemInfoLoaded: () => state().loaded,

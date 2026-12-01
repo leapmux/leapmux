@@ -208,3 +208,29 @@ describe('local link context and directory reveal forwarding', () => {
     expect(captured.filesProps?.directoryReveal).toEqual({ path: '/repo/src', nonce: 4 })
   })
 })
+
+describe('workers section header actions', () => {
+  it('renders both connect ssh and register worker buttons without altering sidebar-register-worker', () => {
+    const onConnectSsh = vi.fn()
+    const onRegisterWorker = vi.fn()
+    const ctx = context({
+      workers: [],
+      sshHosts: [],
+      onConnectSsh,
+      onRegisterWorker,
+    })
+
+    const definition = buildSectionDef(sectionOf(SectionType.WORKERS, 'Workers'), ctx)
+    const { getByTestId } = render(() => definition.headerActions?.())
+
+    const sshBtn = getByTestId('sidebar-connect-ssh')
+    const registerBtn = getByTestId('sidebar-register-worker')
+    expect(sshBtn).toBeInTheDocument()
+    expect(registerBtn).toBeInTheDocument()
+
+    sshBtn.click()
+    registerBtn.click()
+    expect(onConnectSsh).toHaveBeenCalledOnce()
+    expect(onRegisterWorker).toHaveBeenCalledOnce()
+  })
+})

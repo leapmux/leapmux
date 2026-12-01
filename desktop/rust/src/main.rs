@@ -67,6 +67,9 @@ mod tray;
 // webview the shell serves.
 mod navigation;
 
+// Desktop Distributed SSH host commands (cookie-isolated sidecar IPC).
+mod ssh_hosts;
+
 #[cfg(target_os = "linux")]
 mod tabfix_linux;
 
@@ -82,6 +85,10 @@ use crate::file_save::{
 };
 use crate::frame::{get_sidecar_info_request, read_frame, write_frame};
 use crate::sidecar::bootstrap_sidecar;
+use crate::ssh_hosts::{
+    connect_ssh_host, create_ssh_host, delete_ssh_host, disconnect_ssh_host,
+    discover_ssh_config_hosts, list_ssh_hosts, reset_ssh_hosts, test_ssh_host, update_ssh_host,
+};
 // The Windows-only connect/handshake surface (and its windows-only imports)
 // lives in `windows_impl`, behind a single module-level `#[cfg(windows)]` --
 // see `mod windows_impl` above -- so the next windows-only import lands there
@@ -346,6 +353,7 @@ enum ShellMode {
 struct PlatformCapabilities {
     mode: PlatformMode,
     tunnels: bool,
+    ssh_hosts: bool,
     app_control: bool,
     window_control: bool,
     system_permissions: bool,
@@ -960,11 +968,19 @@ fn handle_sidecar_event(app_handle: &AppHandle, event: proto::Event) {
             let (name, payload) = tunnels_changed_event_for_webview();
             let _ = app_handle.emit(name, payload);
         }
+        proto::event::Payload::SshHostsChanged(_) => {
+            let (name, payload) = ssh_hosts_changed_event_for_webview();
+            let _ = app_handle.emit(name, payload);
+        }
     }
 }
 
 fn tunnels_changed_event_for_webview() -> (&'static str, serde_json::Value) {
     (contracts_generated::EVENT_TUNNELS_CHANGED, json!(null))
+}
+
+fn ssh_hosts_changed_event_for_webview() -> (&'static str, serde_json::Value) {
+    (contracts_generated::EVENT_SSH_HOSTS_CHANGED, json!(null))
 }
 
 // --- Static helpers ---
@@ -1000,6 +1016,7 @@ fn capabilities_for(state: &ShellState) -> PlatformCapabilities {
         ShellMode::Solo | ShellMode::Launcher => PlatformCapabilities {
             mode: PlatformMode::TauriDesktopSolo,
             tunnels: true,
+            ssh_hosts: false,
             app_control: true,
             window_control: true,
             system_permissions: true,
@@ -1008,6 +1025,7 @@ fn capabilities_for(state: &ShellState) -> PlatformCapabilities {
         ShellMode::Distributed => PlatformCapabilities {
             mode: PlatformMode::TauriDesktopDistributed,
             tunnels: true,
+            ssh_hosts: true,
             app_control: true,
             window_control: true,
             system_permissions: true,
@@ -3251,6 +3269,15 @@ fn main() {
             delete_tunnel,
             reset_tunnels,
             list_tunnels,
+            list_ssh_hosts,
+            create_ssh_host,
+            update_ssh_host,
+            delete_ssh_host,
+            connect_ssh_host,
+            disconnect_ssh_host,
+            test_ssh_host,
+            discover_ssh_config_hosts,
+            reset_ssh_hosts,
             list_external_apps,
             open_in_external_app,
             file_save_open,
@@ -4414,10 +4441,10 @@ mod tests {
     // no transport field for the webview to read.
     #[test]
     fn capabilities_of_each_mode_carry_no_transport_field() {
-        for (shell_mode, local_solo) in [
-            (ShellMode::Launcher, true),
-            (ShellMode::Solo, true),
-            (ShellMode::Distributed, false),
+        for (shell_mode, local_solo, ssh_hosts) in [
+            (ShellMode::Launcher, true, false),
+            (ShellMode::Solo, true, false),
+            (ShellMode::Distributed, false, true),
         ] {
             let state = ShellState {
                 shell_mode,
@@ -4435,7 +4462,19 @@ mod tests {
                 Some(&serde_json::Value::Bool(local_solo)),
                 "{shell_mode:?}: local_solo is true for solo and launcher only"
             );
+            assert_eq!(
+                json.get("sshHosts"),
+                Some(&serde_json::Value::Bool(ssh_hosts)),
+                "{shell_mode:?}: ssh_hosts is true for distributed only"
+            );
         }
+    }
+
+    #[test]
+    fn ssh_hosts_changed_event_uses_contract_name() {
+        let (name, payload) = ssh_hosts_changed_event_for_webview();
+        assert_eq!(name, contracts_generated::EVENT_SSH_HOSTS_CHANGED);
+        assert_eq!(payload, serde_json::Value::Null);
     }
 
     #[test]

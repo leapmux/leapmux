@@ -1,0 +1,275 @@
+import type { ChildProcess } from 'node:child_process'
+import type { DevServerHandle } from './devServer'
+import { execFileSync } from 'node:child_process'
+import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { dirname, join, resolve } from 'node:path'
+import process from 'node:process'
+import { fileURLToPath } from 'node:url'
+import { cleanupOnFailure, finishCleanup } from './cleanup'
+import { startDevServer, stopDevServer } from './devServer'
+import { stopProcess } from './process'
+import { spawnTestProcess } from './processRegistry'
+import { createTestDirectory } from './runDirectory'
+import { getGlobalState } from './server'
+import { initGitRepo } from './worktree'
+
+const HELPERS_DIR = dirname(fileURLToPath(import.meta.url))
+const REPO_ROOT = resolve(HELPERS_DIR, '..', '..', '..', '..')
+const SSHTESTD_NAME = process.platform === 'win32'
+  ? 'sshtestd.exe'
+  : 'sshtestd'
+const SSHTESTD_PATH = join(REPO_ROOT, '.tmp', SSHTESTD_NAME)
+
+interface ReadyPayload {
+  addr: string
+  control_url: string
+  host_key_fingerprint: string
+  key_path: string
+  remote_home: string
+  user: string
+}
+
+export interface SshFixtureHandle extends DevServerHandle {
+  /** Primary SSH config alias pointing at the in-process sshtestd instance. */
+  alias: string
+  /** Secondary SSH config alias pointing at the same sshtestd instance for offline/bridge flows. */
+  secondaryAlias: string
+  /** Initial Ed25519 SHA-256 host key fingerprint reported by sshtestd. */
+  hostKeyFingerprint: string
+  /** Path to the disposable OpenSSH config file (never developer ~/.ssh/config). */
+  sshConfigPath: string
+  /** Path to the disposable OpenSSH known_hosts file (never developer ~/.ssh/known_hosts). */
+  knownHostsPath: string
+  /** Remote HOME directory served by sshtestd. */
+  remoteHome: string
+  /** Initialized Git repository inside remoteHome with committed and modified files. */
+  remoteRepoDir: string
+  /** SSH username configured in sshtestd. */
+  sshUser: string
+  /** Rotate the sshtestd host key via its loopback control endpoint and return the new fingerprint. */
+  rotateHostKey: () => Promise<string>
+  /** Stop the dev server, sshtestd, and delete all disposable directories. */
+  stop: () => Promise<void>
+}
+
+function ensureSshTestDaemonBinary(): string {
+  if (existsSync(SSHTESTD_PATH))
+    return SSHTESTD_PATH
+  mkdirSync(dirname(SSHTESTD_PATH), { recursive: true })
+  execFileSync('go', [
+    'build',
+    '-o',
+    SSHTESTD_PATH,
+    './sshworker/sshtest/cmd/sshtest',
+  ], {
+    cwd: join(REPO_ROOT, 'backend'),
+    stdio: 'pipe',
+  })
+  return SSHTESTD_PATH
+}
+
+function createRemoteGitRepo(remoteHome: string): string {
+  const repoDir = join(remoteHome, 'repo')
+  mkdirSync(repoDir, { recursive: true })
+  initGitRepo(repoDir)
+  writeFileSync(join(repoDir, 'README.md'), '# Remote SSH Repo\n\nCommitted baseline.\n')
+  writeFileSync(join(repoDir, 'notes.txt'), 'original remote line\n')
+  execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'pipe' })
+  execFileSync('git', ['commit', '-m', 'initial commit'], { cwd: repoDir, stdio: 'pipe' })
+  // Leave an unstaged modification so Git status and file diffs show live changes.
+  writeFileSync(join(repoDir, 'notes.txt'), 'original remote line\nmodified on remote ssh host\n')
+  return repoDir
+}
+
+function readReadyLine(proc: ChildProcess): Promise<ReadyPayload> {
+  return new Promise((resolveReady, rejectReady) => {
+    let stdoutBuf = ''
+    let stderrBuf = ''
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+
+    function onStdout(chunk: string) {
+      stdoutBuf += chunk
+      const nl = stdoutBuf.indexOf('\n')
+      if (nl < 0)
+        return
+      const line = stdoutBuf.slice(0, nl).trim()
+      try {
+        const parsed = JSON.parse(line) as ReadyPayload
+        if (!parsed.addr || !parsed.control_url || !parsed.host_key_fingerprint) {
+          finish(new Error(`sshtestd emitted incomplete readiness payload: ${line}`))
+          return
+        }
+        finish(undefined, parsed)
+      }
+      catch (parseErr) {
+        finish(new Error(`sshtestd emitted invalid JSON: ${line}`, { cause: parseErr }))
+      }
+    }
+
+    function onStderr(chunk: string) {
+      stderrBuf += chunk
+    }
+
+    function onError(err: Error) {
+      finish(err)
+    }
+
+    function onExit(code: number | null, signal: NodeJS.Signals | null) {
+      finish(new Error(`sshtestd exited before ready: code=${code ?? 'none'} signal=${signal ?? 'none'}\nstderr: ${stderrBuf}`))
+    }
+
+    function finish(err?: Error, payload?: ReadyPayload) {
+      if (settled)
+        return
+      settled = true
+      if (timer !== undefined)
+        clearTimeout(timer)
+      proc.stdout?.off('data', onStdout)
+      proc.stderr?.off('data', onStderr)
+      proc.off('error', onError)
+      proc.off('exit', onExit)
+      proc.stdout?.resume()
+      proc.stderr?.resume()
+      if (err)
+        rejectReady(err)
+      else
+        resolveReady(payload!)
+    }
+
+    timer = setTimeout(() => {
+      finish(new Error(`sshtestd did not emit readiness JSON within 30s\nstdout: ${stdoutBuf}\nstderr: ${stderrBuf}`))
+    }, 30_000)
+
+    proc.stdout?.setEncoding('utf8').on('data', onStdout)
+    proc.stderr?.setEncoding('utf8').on('data', onStderr)
+    proc.once('error', onError)
+    proc.once('exit', onExit)
+  })
+}
+
+function writeDisposableSshConfig(
+  configPath: string,
+  knownHostsPath: string,
+  ready: ReadyPayload,
+  aliases: readonly string[],
+): void {
+  const sep = ready.addr.lastIndexOf(':')
+  const host = ready.addr.slice(0, sep)
+  const port = ready.addr.slice(sep + 1)
+  const blocks = aliases.map(alias => [
+    `Host ${alias}`,
+    `  HostName ${host}`,
+    `  Port ${port}`,
+    `  User ${ready.user}`,
+    `  IdentityFile "${ready.key_path}"`,
+    '  IdentitiesOnly yes',
+    '  BatchMode yes',
+    '  ControlMaster no',
+    `  UserKnownHostsFile "${knownHostsPath}"`,
+    '',
+  ].join('\n'))
+  writeFileSync(configPath, blocks.join('\n'), { mode: 0o600 })
+}
+
+/**
+ * Start a private in-process OpenSSH server (`sshtestd`) and an isolated
+ * `leapmux daemon dev` Hub pointing exclusively at disposable `ssh_config` and
+ * `known_hosts` files and the pre-built E2E binary (`LEAPMUX_SSH_WORKER_BINARY`).
+ *
+ * Remote exec inherits `agentEnv` (except `HOME`) so remote coding agents talk
+ * solely to the E2E mock model server and never hit external networks.
+ */
+export async function startSshFixture(): Promise<SshFixtureHandle> {
+  const globalState = getGlobalState()
+  const sshtestdBin = ensureSshTestDaemonBinary()
+  const workDir = createTestDirectory('leapmux-ssh-e2e-')
+  const remoteHome = join(workDir, 'remote-home')
+  const sshConfigPath = join(workDir, 'ssh_config')
+  const knownHostsPath = join(workDir, 'known_hosts')
+  const keyOutPath = join(workDir, 'id_ed25519')
+  const envFilePath = join(workDir, 'agent-env.json')
+  const alias = 'gpu-box'
+  const secondaryAlias = 'staging-box'
+
+  let sshtestdProc: ChildProcess | undefined
+  let devServer: DevServerHandle | undefined
+
+  const cleanup = async () => {
+    await finishCleanup([
+      devServer
+        ? stopDevServer(devServer)
+        : Promise.resolve(),
+      sshtestdProc
+        ? stopProcess(sshtestdProc)
+        : Promise.resolve(),
+    ])
+    rmSync(workDir, { recursive: true, force: true })
+  }
+
+  return cleanupOnFailure(async () => {
+    mkdirSync(remoteHome, { recursive: true })
+    const remoteRepoDir = createRemoteGitRepo(remoteHome)
+    writeFileSync(knownHostsPath, '', { mode: 0o600 })
+    if (process.platform !== 'win32')
+      chmodSync(knownHostsPath, 0o600)
+
+    const forwardedEnv: Record<string, string> = {}
+    for (const [k, v] of Object.entries(globalState.agentEnv)) {
+      if (k.toUpperCase() === 'HOME')
+        continue
+      forwardedEnv[k] = v
+    }
+    writeFileSync(envFilePath, JSON.stringify(forwardedEnv, null, 2), { mode: 0o600 })
+
+    sshtestdProc = spawnTestProcess(sshtestdBin, [
+      '--remote-home',
+      remoteHome,
+      '--env-file',
+      envFilePath,
+      '--key-out',
+      keyOutPath,
+      '--user',
+      'testuser',
+    ], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: process.env,
+    })
+
+    const ready = await readReadyLine(sshtestdProc)
+    writeDisposableSshConfig(sshConfigPath, knownHostsPath, ready, [alias, secondaryAlias])
+
+    devServer = await startDevServer({
+      dataDirPrefix: 'leapmux-e2e-ssh-hub',
+      env: {
+        LEAPMUX_SSH_WORKER_BINARY: globalState.binaryPath,
+        LEAPMUX_SSH_CONFIG: sshConfigPath,
+        LEAPMUX_SSH_KNOWN_HOSTS: knownHostsPath,
+      },
+    })
+
+    const rotateHostKey = async (): Promise<string> => {
+      const response = await fetch(`${ready.control_url}/rotate-host-key`, { method: 'POST' })
+      if (!response.ok)
+        throw new Error(`POST /rotate-host-key failed with HTTP ${response.status}: ${await response.text()}`)
+      const body = await response.json() as { host_key_fingerprint?: string }
+      if (!body.host_key_fingerprint)
+        throw new Error('POST /rotate-host-key returned no host_key_fingerprint')
+      return body.host_key_fingerprint
+    }
+
+    return {
+      ...devServer,
+      alias,
+      secondaryAlias,
+      hostKeyFingerprint: ready.host_key_fingerprint,
+      sshConfigPath,
+      knownHostsPath,
+      remoteHome,
+      remoteRepoDir,
+      sshUser: ready.user,
+      rotateHostKey,
+      stop: cleanup,
+    }
+  }, cleanup)
+}

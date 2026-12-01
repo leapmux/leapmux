@@ -20,6 +20,7 @@ type Store interface {
 	Users() UserStore
 	Sessions() SessionStore
 	Workers() WorkerStore
+	SshHosts() SshHostStore
 	RegistrationKeys() RegistrationKeyStore
 	Workspaces() WorkspaceStore
 	WorkspaceTabIndex() WorkspaceTabIndexStore
@@ -1093,6 +1094,26 @@ func ValidateEntity(entity TestEntity) error {
 		return fmt.Errorf("unknown entity %q", entity)
 	}
 	return nil
+}
+
+// SshHostStore persists encrypted managed SSH host configurations and their
+// links to registered Workers.
+type SshHostStore interface {
+	Create(ctx context.Context, p CreateSshHostParams) error
+	GetByID(ctx context.Context, id string) (*SshHost, error)
+	GetByOwnerAndTarget(ctx context.Context, owner userid.UserID, target string) (*SshHost, error)
+	GetByWorkerID(ctx context.Context, workerID string) (*SshHost, error)
+	ListByOwner(ctx context.Context, owner userid.UserID) ([]SshHost, error)
+	// ListAutoConnect returns every auto_connect SSH host whose owner is not
+	// soft-deleted.
+	ListAutoConnect(ctx context.Context) ([]SshHost, error)
+	Update(ctx context.Context, p UpdateSshHostParams) error
+	SetWorkerID(ctx context.Context, id string, workerID *string, connectedAt *time.Time) error
+	// ClearWorkerID clears worker_id on the SSH host linked to workerID and
+	// returns the affected row, or (nil, nil) when no SSH host links to workerID.
+	ClearWorkerID(ctx context.Context, workerID string) (*SshHost, error)
+	Delete(ctx context.Context, id string) error
+	DeleteByOwner(ctx context.Context, owner userid.UserID) error
 }
 
 // TestHelper provides test-only operations for backends. It is not

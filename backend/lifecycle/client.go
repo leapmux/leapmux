@@ -62,6 +62,38 @@ func (c *controlClient) RequestStop(ctx context.Context, req StopRequest) (StopR
 	return resp, err
 }
 
+// RequestReconnect posts an authenticated reconnect wakeup request.
+func (c *controlClient) RequestReconnect(ctx context.Context, req ReconnectRequest) (ReconnectResponse, error) {
+	encoded, err := json.Marshal(req)
+	if err != nil {
+		return ReconnectResponse{}, err
+	}
+	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://leapmux.local"+controlReconnectPath, bytes.NewReader(encoded))
+	if err != nil {
+		return ReconnectResponse{}, err
+	}
+	httpReq.Header.Set("Authorization", "Bearer "+c.token)
+	httpReq.Header.Set("Content-Type", "application/json")
+	resp, err := c.http.Do(httpReq)
+	if err != nil {
+		return ReconnectResponse{}, err
+	}
+	defer func() { _ = resp.Body.Close() }()
+
+	var out ReconnectResponse
+	if resp.StatusCode == http.StatusOK {
+		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
+			return ReconnectResponse{}, err
+		}
+		return out, nil
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&out)
+	if resp.StatusCode == http.StatusConflict && out.AttemptID == req.AttemptID && !out.Accepted && out.Error == ErrInstanceStopping.Error() {
+		return out, ErrInstanceStopping
+	}
+	return out, fmt.Errorf("lifecycle: the control endpoint refused (%d): %s", resp.StatusCode, out.Error)
+}
+
 // do performs one authenticated request against the endpoint.
 func (c *controlClient) do(ctx context.Context, method, path string, body, out any) error {
 	var reader *bytes.Reader
@@ -224,6 +256,24 @@ func RequestStop(ctx context.Context, record RuntimeRecord) (StopResponse, error
 	}
 	defer client.http.CloseIdleConnections()
 	return client.RequestStop(ctx, StopRequest{InstanceID: record.InstanceID, AttemptID: record.AttemptID})
+}
+
+// RequestReconnect asks a running Worker instance to wake its Hub reconnect
+// loop immediately.
+func RequestReconnect(ctx context.Context, record RuntimeRecord) (ReconnectResponse, error) {
+	token, err := ReadControlToken(pathsFor(record.DataDir).ControlToken)
+	if err != nil {
+		return ReconnectResponse{}, fmt.Errorf("read the control token: %w", err)
+	}
+	if token == "" {
+		return ReconnectResponse{}, ErrUnresponsive
+	}
+	client, err := newControlClient(record.ControlURL, token)
+	if err != nil {
+		return ReconnectResponse{}, err
+	}
+	defer client.http.CloseIdleConnections()
+	return client.RequestReconnect(ctx, ReconnectRequest{InstanceID: record.InstanceID, AttemptID: record.AttemptID})
 }
 
 // WaitForRuntimeRelease waits until no process holds the runtime lock of

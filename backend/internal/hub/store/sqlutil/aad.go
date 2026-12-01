@@ -7,7 +7,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/keystore"
 )
 
-// Persistent table AAD constructors (16 tables, 35 columns).
+// Persistent table AAD constructors (17 tables, 36 columns).
 
 // LayoutEventHeadCursorKeyAAD returns the AAD for layout_event_heads.cursor_key.
 func LayoutEventHeadCursorKeyAAD(userID string) []byte {
@@ -194,6 +194,11 @@ func SettingValueAAD(key string) []byte {
 // SettingSecretAAD returns the AAD for hub_settings.secret.
 func SettingSecretAAD(key string) []byte {
 	return keystore.ColumnAAD("hub_settings", "secret", key)
+}
+
+// SshHostConfigPayloadAAD returns the AAD for ssh_hosts.config_payload.
+func SshHostConfigPayloadAAD(hostID string) []byte {
+	return keystore.ColumnAAD("ssh_hosts", "config_payload", hostID)
 }
 
 // Transient table AAD constructors (1 table, 4 columns).

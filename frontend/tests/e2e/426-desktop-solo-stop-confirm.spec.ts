@@ -89,6 +89,7 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: SoloBus
             capabilities: {
               mode: 'tauri-desktop-solo',
               tunnels: true,
+              sshHosts: false,
               appControl: true,
               windowControl: true,
               systemPermissions: true,
@@ -145,6 +146,10 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: SoloBus
           return Promise.resolve()
         case 'list_tunnels':
           return Promise.resolve({ tunnels: [], channelEpoch: 'epoch-1' })
+        case 'list_ssh_hosts':
+          return Promise.resolve({ hosts: [], resetEpoch: 1 })
+        case 'reset_ssh_hosts':
+          return Promise.resolve({ resetEpoch: 2 })
         case 'reset_tunnels':
         case 'set_desktop_behavior':
         case 'save_window_geometry':

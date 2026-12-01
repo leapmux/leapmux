@@ -9,7 +9,7 @@ import { BrowserAuthKind, HeaderValuesSchema, ProxyHttpResponseSchema, RelayClos
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { deferred, settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
-import { decodeProxyResponse as decodeProxyResponseEnvelope, desktopFetch, desktopHub, getCapabilities, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen } from './platformBridge'
+import { decodeProxyResponse as decodeProxyResponseEnvelope, desktopFetch, desktopHub, getCapabilities, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetPlatformRuntimeState, resetSshBridgeStateForTests, restoreWindowGeometry, windowExitFullscreen } from './platformBridge'
 import { TauriRelayWebSocket } from './tauriRelaySocket'
 
 // isMac() in ~/lib/shortcuts/platform caches the UA-detected platform on
@@ -1988,6 +1988,7 @@ describe('getCapabilities', () => {
     expect(getCapabilities()).toEqual({
       mode: 'tauri-desktop-distributed',
       tunnels: false,
+      sshHosts: false,
       appControl: false,
       windowControl: false,
       systemPermissions: false,
@@ -2032,6 +2033,7 @@ describe('platformBridge connectDistributed', () => {
               capabilities: {
                 mode: 'tauri-desktop-distributed',
                 tunnels: false,
+                sshHosts: true,
                 appControl: true,
                 windowControl: true,
                 systemPermissions: true,
@@ -2472,5 +2474,145 @@ describe('parseQuitConfirmEvent', () => {
         ],
       },
     })
+  })
+})
+
+describe('platformBridge Desktop SSH host commands', () => {
+  const makeScope = (userId: string): WorkerTrustScope => ({
+    userId,
+    storageAccount: null,
+    generation: 1,
+    signal: new AbortController().signal,
+  })
+
+  beforeEach(() => {
+    (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
+    resetPlatformRuntimeState()
+    resetSshBridgeStateForTests()
+  })
+
+  afterEach(() => {
+    clearMocks()
+    resetPlatformRuntimeState()
+    resetSshBridgeStateForTests()
+    delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
+  })
+
+  it('skips reset_ssh_hosts when capabilities.sshHosts is false', async () => {
+    const invoked: string[] = []
+    mockIPC((cmd) => {
+      invoked.push(cmd)
+      if (cmd === 'get_runtime_state') {
+        return {
+          shellMode: 'solo',
+          connected: true,
+          hubUrl: '',
+          capabilities: {
+            mode: 'tauri-desktop-solo',
+            tunnels: true,
+            sshHosts: false,
+            appControl: true,
+            windowControl: true,
+            systemPermissions: true,
+            localSolo: true,
+          },
+        }
+      }
+      return undefined
+    })
+
+    await platformBridge.getRuntimeState()
+    await platformBridge.resetSshHosts(makeScope('user-1'))
+    expect(invoked).toEqual(['get_runtime_state'])
+  })
+
+  it('fences create_ssh_host and reset_ssh_hosts on resetEpoch in distributed mode', async () => {
+    const calls: Array<{ cmd: string, args: unknown }> = []
+    let epoch = 1
+    mockIPC((cmd, args) => {
+      calls.push({ cmd, args })
+      if (cmd === 'get_runtime_state') {
+        return {
+          shellMode: 'distributed',
+          connected: true,
+          hubUrl: 'https://hub.example',
+          capabilities: {
+            mode: 'tauri-desktop-distributed',
+            tunnels: true,
+            sshHosts: true,
+            appControl: true,
+            windowControl: true,
+            systemPermissions: true,
+            localSolo: false,
+          },
+        }
+      }
+      if (cmd === 'list_ssh_hosts')
+        return { hosts: [], resetEpoch: epoch }
+      if (cmd === 'create_ssh_host') {
+        return {
+          id: 'ssh-1',
+          workerId: '',
+          config: (args as { config: unknown }).config,
+          status: {
+            state: 1,
+            stage: '',
+            stageDetail: '',
+            progressPercent: -1,
+            errorCode: 0,
+            errorMessage: '',
+            hostKeyType: '',
+            hostKeyFingerprint: '',
+            remoteOs: '',
+            remoteArch: '',
+            remoteHostname: '',
+            remoteWorkerVersion: '',
+            reconnectAttempt: 0,
+            nextRetryAtMs: 0,
+          },
+          createdAtMs: 1000,
+          updatedAtMs: 1000,
+          lastConnectedAtMs: 0,
+        }
+      }
+      if (cmd === 'reset_ssh_hosts') {
+        epoch++
+        return { resetEpoch: epoch }
+      }
+      return undefined
+    })
+
+    const scope = makeScope('user-a')
+    const disposeScope = platformBridge.setTunnelTrustScope(() => scope)
+    try {
+      await platformBridge.getRuntimeState()
+      const created = await platformBridge.createSshHost(scope, {
+        config: {
+          target: 'gpu-box',
+          displayName: 'GPU',
+          user: '',
+          port: 0,
+          identityFile: '',
+          proxyJump: '',
+          remoteDataDir: '',
+          binarySource: 1,
+          transportMode: 1,
+          autoConnect: false,
+          forwardAgent: false,
+          extraSshOptions: [],
+        },
+        connectNow: false,
+        trustHostKey: false,
+        expectedHostKeyFingerprint: '',
+      })
+      expect(created.id).toBe('ssh-1')
+
+      await platformBridge.resetSshHosts(scope)
+      const resetCall = calls.find(c => c.cmd === 'reset_ssh_hosts')
+      expect(resetCall?.args).toEqual({ expectedUserId: 'user-a', resetEpoch: 1 })
+    }
+    finally {
+      disposeScope()
+    }
   })
 })

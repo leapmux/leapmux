@@ -50,6 +50,7 @@ type App struct {
 	config       *DesktopConfig
 	connection   *desktopConnection
 	tunnels      *TunnelManager
+	sshHosts     *DesktopSshManager
 	externalApps *ExternalAppRegistry
 	// startSolo launches the in-process Hub+Worker. A function field (mirroring
 	// TunnelManager.openCh/dial) so tests can block startup and assert
@@ -91,6 +92,7 @@ func NewApp(binaryHash string) *App {
 		ctx:              ctx,
 		cancel:           cancel,
 		tunnels:          NewTunnelManager(),
+		sshHosts:         NewDesktopSshManager(bundledCliPath()),
 		externalApps:     defaultExternalAppRegistry(),
 		binaryHash:       binaryHash,
 		browserAuthClock: quartz.NewReal(),
@@ -98,6 +100,7 @@ func NewApp(binaryHash string) *App {
 	// A mismatch transition stops a tunnel inside the manager; the hint that
 	// tells the webview to re-read the tunnel list rides the app's event sink.
 	app.tunnels.onChanged = app.emitTunnelsChanged
+	app.sshHosts.onChanged = app.emitSshHostsChanged
 	app.startSolo = app.defaultStartSolo
 	app.startup()
 	return app
@@ -110,6 +113,16 @@ func (a *App) emitTunnelsChanged() {
 	a.EmitEvent(&desktoppb.Event{
 		Payload: &desktoppb.Event_TunnelsChanged{
 			TunnelsChanged: &desktoppb.TunnelsChangedEvent{},
+		},
+	})
+}
+
+// emitSshHostsChanged publishes SshHostsChangedEvent so the Distributed-mode
+// webview refreshes its Desktop SSH host list.
+func (a *App) emitSshHostsChanged() {
+	a.EmitEvent(&desktoppb.Event{
+		Payload: &desktoppb.Event_SshHostsChanged{
+			SshHostsChanged: &desktoppb.SshHostsChangedEvent{},
 		},
 	})
 }
@@ -665,8 +678,11 @@ func (a *App) finishDisconnect(connection *desktopConnection) {
 
 	// The transition gate keeps a successor connection from committing while
 	// this cleanup runs. Keep lifecycle readers available while tunnel opens,
-	// listeners, and owned connections finish retiring.
+	// listeners, owned connections, and SSH bridges finish retiring.
 	a.tunnels.CloseAll()
+	if a.sshHosts != nil {
+		a.sshHosts.CloseAll()
+	}
 }
 
 // newConnectionContext derives a connection's lifetime from the App's. It is the
@@ -900,6 +916,9 @@ func (a *App) ConnectDistributed(ctx context.Context, hubURL string) error {
 	// The endpoint the probe already used and already settled the protocol on.
 	proxy := newProxyForEndpoint(hubEndpoint, jar)
 	a.applyProxyToTunnels(proxy)
+	if a.sshHosts != nil {
+		a.sshHosts.SetDistributedProxy(proxy)
+	}
 	a.connection = &desktopConnection{
 		ctx:    connectionCtx,
 		stop:   connectionStop,
@@ -1033,6 +1052,144 @@ func (a *App) ResetTunnels(channelEpoch string) error {
 	defer done()
 	a.tunnels.ResetTunnels(channelEpoch)
 	return nil
+}
+
+func (a *App) ensureSshManager() (*DesktopSshManager, error) {
+	if a.sshHosts == nil {
+		return nil, errors.New("desktop SSH host manager is unavailable")
+	}
+	return a.sshHosts, nil
+}
+
+func (a *App) ListSshHosts(req *desktoppb.ListSshHostsDesktopRequest) (*desktoppb.ListSshHostsDesktopResponse, error) {
+	done, err := a.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	mgr, err := a.ensureSshManager()
+	if err != nil {
+		return nil, err
+	}
+	return mgr.ListSshHosts(req)
+}
+
+func (a *App) CreateSshHost(ctx context.Context, req *desktoppb.CreateSshHostDesktopRequest) (*desktoppb.CreateSshHostDesktopResponse, error) {
+	done, err := a.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	mgr, err := a.ensureSshManager()
+	if err != nil {
+		return nil, err
+	}
+	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
+	defer cancel()
+	return mgr.CreateSshHost(opCtx, req)
+}
+
+func (a *App) UpdateSshHost(ctx context.Context, req *desktoppb.UpdateSshHostDesktopRequest) (*desktoppb.UpdateSshHostDesktopResponse, error) {
+	done, err := a.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	mgr, err := a.ensureSshManager()
+	if err != nil {
+		return nil, err
+	}
+	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
+	defer cancel()
+	return mgr.UpdateSshHost(opCtx, req)
+}
+
+func (a *App) DeleteSshHost(ctx context.Context, req *desktoppb.DeleteSshHostDesktopRequest) (*desktoppb.DeleteSshHostDesktopResponse, error) {
+	done, err := a.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	mgr, err := a.ensureSshManager()
+	if err != nil {
+		return nil, err
+	}
+	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
+	defer cancel()
+	return mgr.DeleteSshHost(opCtx, req)
+}
+
+func (a *App) ConnectSshHost(ctx context.Context, req *desktoppb.ConnectSshHostDesktopRequest) (*desktoppb.ConnectSshHostDesktopResponse, error) {
+	done, err := a.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	mgr, err := a.ensureSshManager()
+	if err != nil {
+		return nil, err
+	}
+	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
+	defer cancel()
+	return mgr.ConnectSshHost(opCtx, req)
+}
+
+func (a *App) DisconnectSshHost(ctx context.Context, req *desktoppb.DisconnectSshHostDesktopRequest) (*desktoppb.DisconnectSshHostDesktopResponse, error) {
+	done, err := a.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	mgr, err := a.ensureSshManager()
+	if err != nil {
+		return nil, err
+	}
+	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
+	defer cancel()
+	return mgr.DisconnectSshHost(opCtx, req)
+}
+
+func (a *App) TestSshHost(ctx context.Context, req *desktoppb.TestSshHostDesktopRequest) (*desktoppb.TestSshHostDesktopResponse, error) {
+	done, err := a.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	mgr, err := a.ensureSshManager()
+	if err != nil {
+		return nil, err
+	}
+	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
+	defer cancel()
+	return mgr.TestSshHost(opCtx, req)
+}
+
+func (a *App) DiscoverSshConfigHosts(ctx context.Context, req *desktoppb.DiscoverSshConfigHostsDesktopRequest) (*desktoppb.DiscoverSshConfigHostsDesktopResponse, error) {
+	done, err := a.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	mgr, err := a.ensureSshManager()
+	if err != nil {
+		return nil, err
+	}
+	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
+	defer cancel()
+	return mgr.DiscoverSshConfigHosts(opCtx, req)
+}
+
+func (a *App) ResetSshHosts(req *desktoppb.ResetSshHostsDesktopRequest) (*desktoppb.ResetSshHostsDesktopResponse, error) {
+	done, err := a.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	mgr, err := a.ensureSshManager()
+	if err != nil {
+		return nil, err
+	}
+	return mgr.ResetSshHosts(req)
 }
 
 // ListExternalApps reports the applications the machine can open a directory

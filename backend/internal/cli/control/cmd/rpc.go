@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"os"
 	"slices"
 	"strings"
 
@@ -50,7 +51,7 @@ func newRPCCommand() *cobra.Command {
 			{Comment: "Send the request that a file holds, and print the response as one JSON envelope.", Command: "leapmux rpc WorkerTerminalService/ListAvailableShells - --worker name:build-box --json < request.json"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			fs.String(workerFlag, "", `the Worker that serves a Worker procedure: an id, a unique id prefix, "name:<name>" or "self"`)
+			fs.String(workerFlag, "", `the Worker that serves a Worker procedure: an id, a unique id prefix, "name:<name>", "ssh:<target>", or "self"`)
 		},
 		Complete: completeProcedures,
 		Run:      runRPC,
@@ -296,15 +297,18 @@ func rpcWorkerInput(inv *cli.Invocation, p rpcProcedure) (string, error) {
 		return "", cli.Usagef("%s runs on the hub, so it takes no --worker", p.name())
 	case p.host == leapmuxv1.ServiceHost_SERVICE_HOST_HUB:
 		return "", nil
-	case !inv.Changed(workerFlag):
-		return "", cli.Usagef("%s runs on a Worker, so it needs --worker", p.name()).
-			WithHint("pass --worker <worker>, or --worker self for the Worker of this tab")
+	case inv.Changed(workerFlag):
+		input := strings.TrimSpace(stringFlag(inv, workerFlag))
+		if input == "" {
+			return "", cli.Usagef("--worker is empty")
+		}
+		return input, nil
+	case hasExplicitWorkerOrSsh(inv) || strings.TrimSpace(os.Getenv(sshEnvVariable)) != "":
+		return "", nil
+	default:
+		return "", cli.Usagef("%s runs on a Worker, so it needs --worker or --ssh", p.name()).
+			WithHint("pass --worker <worker>, --ssh <target>, or --worker self for the Worker of this tab")
 	}
-	input := strings.TrimSpace(stringFlag(inv, workerFlag))
-	if input == "" {
-		return "", cli.Usagef("--worker is empty")
-	}
-	return input, nil
 }
 
 // runRPC calls the procedure with the request, and prints the response.
@@ -363,14 +367,20 @@ func callHubProcedure(ctx context.Context, p control.Peer, proc rpcProcedure, in
 // callWorkerProcedure resolves the Worker workerInput and calls the Worker
 // procedure p on it.
 func callWorkerProcedure(s *session, workerInput string, p rpcProcedure, in, out proto.Message) error {
-	worker, err := s.resolveOne(resolve.KindWorker, workerInput)
-	if err != nil {
+	var workerID string
+	if workerInput == "" && s.sshWorkerID != "" {
+		workerID = s.sshWorkerID
+	} else {
+		worker, err := s.resolveOne(resolve.KindWorker, workerInput)
+		if err != nil {
+			return err
+		}
+		workerID = worker.ID
+	}
+	if err := maybePreflightWorker(s.ctx, s.c, workerID); err != nil {
 		return err
 	}
-	if err := maybePreflightWorker(s.ctx, s.c, worker.ID); err != nil {
-		return err
-	}
-	return callInnerRPC(s.ctx, s.c, worker.ID, p.path, in, out)
+	return callInnerRPC(s.ctx, s.c, workerID, p.path, in, out)
 }
 
 // rpcResponse is the response of `rpc` in protobuf JSON. JSON embeds it as

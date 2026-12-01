@@ -27,6 +27,7 @@ const shellOptions: PillOptions<ShellKind> = [
 
 interface RegisterWorkerDialogProps {
   onClose: () => void
+  onConnectSsh?: () => void
 }
 
 // Cadence (frontend, ms): how often this dialog checks whether the key is
@@ -202,6 +203,18 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
         </Show>
       </section>
       <footer class={actionsFooter}>
+        <Show when={props.onConnectSsh}>
+          {onConnectSsh => (
+            <button
+              type="button"
+              class={`outline ${styles.connectSshLink}`}
+              data-testid="register-worker-connect-ssh"
+              onClick={() => onConnectSsh()()}
+            >
+              Connect over SSH instead...
+            </button>
+          )}
+        </Show>
         <button type="button" class="outline" onClick={() => props.onClose()}>Cancel</button>
 
         <Show when={registrationKey()}>

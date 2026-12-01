@@ -110,6 +110,67 @@ func stopWithRequester(ctx context.Context, role Role, dataDirectory string, req
 	return active, nil
 }
 
+// Reconnect discovers a live Worker instance in dataDirectory via its runtime
+// lock and asks it to wake its Hub reconnect loop immediately.
+//
+// Returns (true, nil) ONLY when RequestReconnect receives an accepted response
+// matching the inspected AttemptID. Returns (false, nil) whenever the runtime
+// lock is not held (including if an exiting instance releases it mid-retry),
+// and returns (false, ErrInstanceStopping) if the instance is already shutting
+// down.
+func Reconnect(ctx context.Context, role Role, dataDirectory string) (bool, error) {
+	return reconnectWithRequester(ctx, role, dataDirectory, RequestReconnect)
+}
+
+func reconnectWithRequester(ctx context.Context, role Role, dataDirectory string, request func(context.Context, RuntimeRecord) (ReconnectResponse, error)) (bool, error) {
+	canonical, err := CanonicalDir(dataDirectory)
+	if err != nil {
+		return false, err
+	}
+	if err := ValidateDirectorySelection(role, canonical); err != nil {
+		return false, err
+	}
+	paths := pathsFor(canonical)
+	expected := NewInstanceID(CurrentAccountID(), role, canonical)
+	ticker := time.NewTicker(100 * time.Millisecond)
+	defer ticker.Stop()
+
+	for {
+		held, err := ProbeRuntimeLock(paths)
+		if err != nil {
+			return false, err
+		}
+		if !held {
+			return false, nil
+		}
+		record, err := ReadRuntimeRecord(paths.RuntimeRecord)
+		if err == nil {
+			if record.InstanceID != expected.String() || record.DataDir != canonical || record.Mode != role {
+				return false, fmt.Errorf("the runtime record belongs to another instance")
+			}
+			response, reqErr := request(ctx, record)
+			if reqErr == nil {
+				if response.Accepted && response.AttemptID == record.AttemptID {
+					return true, nil
+				}
+				return false, fmt.Errorf("the instance refused the reconnect request for this attempt")
+			}
+			if errors.Is(reqErr, ErrInstanceStopping) {
+				return false, ErrInstanceStopping
+			}
+			err = reqErr
+		}
+		if !retryableControlPublication(err) {
+			return false, fmt.Errorf("the instance did not accept the reconnect request: %w", err)
+		}
+		select {
+		case <-ctx.Done():
+			return false, fmt.Errorf("the instance did not accept the reconnect request before its wait ended: %w", errors.Join(ctx.Err(), err))
+		case <-ticker.C:
+		}
+	}
+}
+
 func retryableControlPublication(err error) bool {
 	return errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, ErrUnresponsive)
 }

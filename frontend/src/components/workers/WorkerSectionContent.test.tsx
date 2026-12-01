@@ -8,7 +8,7 @@ import type { TabTunnelView } from '~/stores/tabTunnel.store'
 import type { TunnelStore } from '~/stores/tunnel.store'
 import type { ChannelStatus } from '~/stores/workerChannelStatus.store'
 import { create } from '@bufbuild/protobuf'
-import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { isTunnelAvailable, platformBridge } from '~/api/platformBridge'
@@ -16,6 +16,13 @@ import { actionSlot, actionSlotResting } from '~/components/tree/sidebarActions.
 import * as listStyles from '~/components/workspace/workspaceList.css'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
+import {
+  SshErrorCode,
+  SshHostConfigSchema,
+  SshHostSchema,
+  SshHostState,
+  SshHostStatusSchema,
+} from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createTunnelStore } from '~/stores/tunnel.store'
 import { clippedText } from '~/styles/shared.css'
@@ -915,5 +922,184 @@ describe('WorkerSectionContent tab tunnel rows', () => {
 
     expect(screen.getByTestId('worker-row')).toBeInTheDocument()
     expect(screen.queryByTestId('tab-tunnel-row')).not.toBeInTheDocument()
+  })
+})
+
+describe('WorkerSectionContent ssh hosts unification', () => {
+  it('merges a linked ssh host onto its worker row without creating a duplicate row', () => {
+    const tunnelStore = createTunnelStore(authState.scope!)
+    const linkedHost = create(SshHostSchema, {
+      id: 'ssh-1',
+      workerId: 'w1',
+      config: create(SshHostConfigSchema, {
+        target: '10.0.0.42',
+        displayName: 'gpu-box',
+        user: 'alice',
+        port: 22,
+      }),
+      status: create(SshHostStatusSchema, {
+        state: SshHostState.CONNECTED,
+      }),
+    })
+    const connectingHost = create(SshHostSchema, {
+      id: 'ssh-2',
+      workerId: '',
+      config: create(SshHostConfigSchema, {
+        target: 'staging-ml',
+      }),
+      status: create(SshHostStatusSchema, {
+        state: SshHostState.CONNECTING,
+        stage: 'uploading',
+        stageDetail: 'Uploading LeapMux...',
+        progressPercent: 62,
+      }),
+    })
+    const errorHost = create(SshHostSchema, {
+      id: 'ssh-3',
+      workerId: '',
+      config: create(SshHostConfigSchema, {
+        target: 'prod-bastion',
+      }),
+      status: create(SshHostStatusSchema, {
+        state: SshHostState.ERROR,
+        errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
+        hostKeyType: 'ssh-ed25519',
+        hostKeyFingerprint: 'SHA256:verifyme',
+      }),
+    })
+    const onVerifySshHostKey = vi.fn()
+
+    render(() => (
+      <TunnelProvider store={tunnelStore}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <WorkerSectionContent
+            workers={[
+              makeWorker('w1'),
+            ]}
+            sshHosts={[
+              linkedHost,
+              connectingHost,
+              errorHost,
+            ]}
+            workerInfo={() => ({ ...defaultWorkerInfo, name: 'gpu-box' })}
+            channelStatus={() => 'connected' as ChannelStatus}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+            onVerifySshHostKey={onVerifySshHostKey}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+
+    // Linked SSH host merges onto w1: 1 worker-row + 2 unlinked ssh-host-rows (zero duplicates).
+    expect(screen.getAllByTestId('worker-row')).toHaveLength(1)
+    expect(screen.getAllByTestId('ssh-host-row')).toHaveLength(2)
+    expect(screen.getAllByTestId('worker-ssh-badge')).toHaveLength(3)
+
+    const stages = screen.getAllByTestId('ssh-host-stage').map(el => el.textContent)
+    expect(stages).toEqual([
+      'alice@10.0.0.42:22',
+      'Uploading LeapMux... (62%)',
+      'Unknown host key',
+    ])
+
+    const verifyBtn = screen.getByTestId('ssh-verify-key')
+    fireEvent.click(verifyBtn)
+    expect(onVerifySshHostKey).toHaveBeenCalledExactlyOnceWith(errorHost)
+  })
+
+  it('prefers the linked ssh host display name over the cached remote worker hostname', () => {
+    const tunnelStore = createTunnelStore(authState.scope!)
+    const renamedHost = create(SshHostSchema, {
+      id: 'ssh-renamed',
+      workerId: 'w1',
+      config: create(SshHostConfigSchema, {
+        target: 'gpu-box',
+        displayName: 'GPU Devbox Renamed',
+      }),
+      status: create(SshHostStatusSchema, {
+        state: SshHostState.CONNECTED,
+      }),
+    })
+
+    render(() => (
+      <TunnelProvider store={tunnelStore}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <WorkerSectionContent
+            workers={[
+              makeWorker('w1'),
+            ]}
+            sshHosts={[
+              renamedHost,
+            ]}
+            workerInfo={() => ({ ...defaultWorkerInfo, name: 'remote-hostname' })}
+            channelStatus={() => 'connected' as ChannelStatus}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+
+    expect(screen.getByTestId('worker-name')).toHaveTextContent('GPU Devbox Renamed')
+  })
+
+  it('reactively updates linked ssh host subtitle and Verify key button when status transitions in place', async () => {
+    const tunnelStore = createTunnelStore(authState.scope!)
+    const [hosts, setHosts] = createSignal([
+      create(SshHostSchema, {
+        id: 'ssh-live-1',
+        workerId: 'w1',
+        config: create(SshHostConfigSchema, {
+          target: 'gpu-box',
+          displayName: 'GPU Live',
+        }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.DISCONNECTED,
+        }),
+      }),
+    ])
+
+    render(() => (
+      <TunnelProvider store={tunnelStore}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <WorkerSectionContent
+            workers={[
+              makeWorker('w1'),
+            ]}
+            sshHosts={hosts()}
+            workerInfo={() => ({ ...defaultWorkerInfo, name: 'remote-box' })}
+            channelStatus={() => 'disconnected' as ChannelStatus}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+
+    expect(screen.getByTestId('ssh-host-stage')).toHaveTextContent('SSH disconnected')
+    expect(screen.queryByTestId('ssh-verify-key')).not.toBeInTheDocument()
+
+    setHosts([
+      create(SshHostSchema, {
+        id: 'ssh-live-1',
+        workerId: 'w1',
+        config: create(SshHostConfigSchema, {
+          target: 'gpu-box',
+          displayName: 'GPU Live',
+        }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.ERROR,
+          errorCode: SshErrorCode.HOST_KEY_CHANGED,
+          hostKeyType: 'ssh-ed25519',
+          hostKeyFingerprint: 'SHA256:changed',
+        }),
+      }),
+    ])
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ssh-host-stage')).toHaveTextContent('Host key changed')
+      expect(screen.getByTestId('ssh-verify-key')).toBeInTheDocument()
+    })
   })
 })

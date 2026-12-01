@@ -20,9 +20,10 @@ import (
 // authenticates with the per-run bearer token in control.token; the
 // lifecycle operations never ride the Hub's network listeners.
 const (
-	controlStatusPath = "/v1/status"
-	controlStopPath   = "/v1/stop"
-	// controlMaxBody limits a stop request; anything larger is a
+	controlStatusPath    = "/v1/status"
+	controlStopPath      = "/v1/stop"
+	controlReconnectPath = "/v1/reconnect"
+	// controlMaxBody limits a control request; anything larger is a
 	// refusal before the body is parsed.
 	controlMaxBody = 4 << 10
 )
@@ -40,6 +41,25 @@ type StopRequest struct {
 type StopResponse struct {
 	Accepted  bool   `json:"accepted"`
 	AttemptID string `json:"attempt_id"`
+}
+
+// ReconnectRequest is the body posted to /v1/reconnect.
+type ReconnectRequest struct {
+	InstanceID string `json:"instance_id"`
+	AttemptID  string `json:"attempt_id"`
+}
+
+// ReconnectResponse is the JSON reply from /v1/reconnect.
+type ReconnectResponse struct {
+	Accepted  bool   `json:"accepted"`
+	AttemptID string `json:"attempt_id"`
+	Error     string `json:"error,omitempty"`
+}
+
+// ReconnectRequester is an optional interface implemented by Worker runtimes
+// to wake their Hub reconnect loop immediately.
+type ReconnectRequester interface {
+	RequestReconnect() bool
 }
 
 // controlServer serves the private local control endpoint of one
@@ -91,6 +111,7 @@ func serveControl(record RuntimeRecord, token string, reporter Reporter) (*contr
 	mux := http.NewServeMux()
 	mux.HandleFunc(controlStatusPath, s.handleStatus)
 	mux.HandleFunc(controlStopPath, s.handleStop)
+	mux.HandleFunc(controlReconnectPath, s.handleReconnect)
 	s.httpSrv = &http.Server{Handler: mux, ReadHeaderTimeout: controlReadHeaderTimeout}
 	go func() { _ = s.httpSrv.Serve(ln) }()
 	return s, nil
@@ -145,6 +166,50 @@ func (s *controlServer) handleStop(w http.ResponseWriter, r *http.Request) {
 	// the caller waits for is the same.
 	s.reporter.RequestStop()
 	writeControlJSON(w, http.StatusOK, StopResponse{Accepted: true, AttemptID: req.AttemptID})
+}
+
+// handleReconnect authenticates, validates instance/attempt identity, rejects
+// non-worker roles with 501, rejects stopping workers with 409 (Accepted=false),
+// and wakes a live Worker's Hub reconnect loop immediately.
+func (s *controlServer) handleReconnect(w http.ResponseWriter, r *http.Request) {
+	if !s.authorize(r) {
+		controlRefuse(w, http.StatusUnauthorized, "a valid bearer token is required")
+		return
+	}
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", http.MethodPost)
+		controlRefuse(w, http.StatusMethodNotAllowed, "reconnect requires POST")
+		return
+	}
+	body, err := io.ReadAll(io.LimitReader(r.Body, controlMaxBody+1))
+	if err != nil || len(body) > controlMaxBody {
+		controlRefuse(w, http.StatusBadRequest, "a reconnect request must contain at most 4096 bytes")
+		return
+	}
+	var req ReconnectRequest
+	if err := json.Unmarshal(body, &req); err != nil {
+		controlRefuse(w, http.StatusBadRequest, "a reconnect request must contain one JSON object")
+		return
+	}
+	if req.InstanceID != s.liveID.InstanceID || req.AttemptID != s.liveID.AttemptID {
+		controlRefuse(w, http.StatusConflict,
+			"the request identifies another attempt; the inspected process was replaced")
+		return
+	}
+	requester, ok := s.reporter.(ReconnectRequester)
+	if !ok || s.liveID.Mode != RoleWorker {
+		controlRefuse(w, http.StatusNotImplemented, "reconnect is supported only on worker instances")
+		return
+	}
+	if !requester.RequestReconnect() {
+		writeControlJSON(w, http.StatusConflict, ReconnectResponse{
+			Accepted:  false,
+			AttemptID: req.AttemptID,
+			Error:     ErrInstanceStopping.Error(),
+		})
+		return
+	}
+	writeControlJSON(w, http.StatusOK, ReconnectResponse{Accepted: true, AttemptID: req.AttemptID})
 }
 
 // authorize checks the bearer token in constant time.

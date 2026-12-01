@@ -124,6 +124,10 @@ type RunConfig struct {
 	// this hook, so a launcher can distinguish "registered and ready"
 	// from "registered and connected".
 	OnConnectionState func(state ConnectionState)
+	// ReconnectWake, when non-nil, wakes the Worker's Hub reconnect loop
+	// immediately whenever a signal arrives (e.g. from /v1/reconnect when an
+	// SSH bridge reconnects).
+	ReconnectWake <-chan struct{}
 }
 
 // ConnectionState is one Hub-connection transition a launcher observes.
@@ -429,6 +433,18 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		case <-runReturned:
 		}
 	})
+	if cfg.ReconnectWake != nil {
+		watcher.Go(func() {
+			for {
+				select {
+				case <-cfg.ReconnectWake:
+					client.WakeReconnect()
+				case <-runReturned:
+					return
+				}
+			}
+		})
+	}
 	defer func() {
 		close(runReturned)
 		watcher.Wait()

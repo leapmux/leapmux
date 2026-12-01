@@ -2,6 +2,7 @@ import type { Component } from 'solid-js'
 import type { AddTunnelTarget } from './AddTunnelDialog'
 import type { TunnelConfig, TunnelInfo } from '~/api/platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
+import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { WorkerInfo } from '~/lib/workerInfoCache'
 import type { ChannelStatus } from '~/stores/workerChannelStatus.store'
@@ -20,6 +21,7 @@ import * as listStyles from '~/components/workspace/workspaceList.css'
 import { useAuth } from '~/context/AuthContext'
 import { useTabTunnels } from '~/context/TabTunnelContext'
 import { useTunnel } from '~/context/TunnelContext'
+import { SshErrorCode, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { createTrustScopedConfirm } from '~/hooks/createTrustScopedConfirm'
 import { createTrustScopeGuard } from '~/hooks/createTrustScopeGuard'
 import { formatErrorMessage } from '~/lib/errors'
@@ -28,15 +30,21 @@ import { errorText } from '~/styles/shared.css'
 import { TabTunnelRows } from './TabTunnelRows'
 import { TunnelRow } from './TunnelRow'
 import { verifyWorkerKey, WorkerKeyPinMissingError } from './verifyWorkerKey'
-import { WorkerContextMenu } from './WorkerContextMenu'
+import { formatSshTargetSummary, WorkerContextMenu } from './WorkerContextMenu'
 import * as styles from './workerSection.css'
 
 export interface WorkerSectionContentProps {
   workers: Worker[]
+  sshHosts?: SshHost[]
   workerInfo: (id: string) => WorkerInfo | null
   channelStatus: (id: string) => ChannelStatus
   onAddTunnel: (target: AddTunnelTarget) => void
   onDeregister: (worker: Worker) => void
+  onConnectSshHost?: (host: SshHost) => void
+  onDisconnectSshHost?: (host: SshHost) => void
+  onEditSshHost?: (host: SshHost) => void
+  onRemoveSshHost?: (host: SshHost) => void
+  onVerifySshHostKey?: (host: SshHost) => void
 }
 
 const statusClass: Record<ChannelStatus, string> = {
@@ -54,6 +62,49 @@ type DeleteSelection = { kind: 'one', tunnel: TunnelInfo } | { kind: 'all', work
 interface TunnelReview {
   id: string
   scope: WorkerTrustScope
+}
+
+function isSshHostKeyError(host: SshHost): boolean {
+  const code = host.status?.errorCode
+  return code === SshErrorCode.HOST_KEY_UNKNOWN || code === SshErrorCode.HOST_KEY_CHANGED
+}
+
+function isSshInProgress(host: SshHost): boolean {
+  const state = host.status?.state
+  return state === SshHostState.CONNECTING || state === SshHostState.RECONNECTING
+}
+
+function formatSshSubtitle(host: SshHost): {
+  text: string
+  tone: 'muted' | 'warning' | 'error'
+  showVerifyKey: boolean
+} {
+  const status = host.status
+  const state = status?.state
+  if (state === SshHostState.CONNECTING || state === SshHostState.RECONNECTING) {
+    const base = status?.stageDetail || status?.stage || (state === SshHostState.RECONNECTING
+      ? 'Reconnecting...'
+      : 'Connecting...')
+    const text = status && status.progressPercent > 0 && status.progressPercent < 100 && !base.includes('%')
+      ? `${base} (${status.progressPercent}%)`
+      : base
+    return { text, tone: 'muted', showVerifyKey: false }
+  }
+  if (state === SshHostState.ERROR) {
+    if (status?.errorCode === SshErrorCode.HOST_KEY_UNKNOWN)
+      return { text: 'Unknown host key', tone: 'warning', showVerifyKey: true }
+    if (status?.errorCode === SshErrorCode.HOST_KEY_CHANGED)
+      return { text: 'Host key changed', tone: 'error', showVerifyKey: true }
+    return { text: status?.errorMessage || 'SSH connection error', tone: 'error', showVerifyKey: false }
+  }
+  if (state === SshHostState.CONNECTED) {
+    return {
+      text: formatSshTargetSummary(host),
+      tone: 'muted',
+      showVerifyKey: false,
+    }
+  }
+  return { text: 'SSH disconnected', tone: 'muted', showVerifyKey: false }
 }
 
 /**
@@ -97,6 +148,23 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   const identityIsLive = scopeGuard.isLive
   let reviewLifetime: AbortController | undefined
   onCleanup(() => reviewLifetime?.abort())
+
+  // Join saved SSH hosts onto their linked Workers by `workerId` so an SSH-backed
+  // Worker renders as ONE unified row with zero duplicates.
+  const sshHostByWorkerId = createMemo(() => {
+    const byWorker = new Map<string, SshHost>()
+    for (const host of props.sshHosts ?? []) {
+      if (host.workerId)
+        byWorker.set(host.workerId, host)
+    }
+    return byWorker
+  })
+
+  const workerIdSet = createMemo(() => new Set(props.workers.map(w => w.id)))
+
+  const unlinkedSshHosts = createMemo(() =>
+    (props.sshHosts ?? []).filter(host => !host.workerId || !workerIdSet().has(host.workerId)),
+  )
 
   /** Whether the list still holds the desktop tunnel `id`, stopped by a key mismatch. */
   function isStillMismatched(id: string): boolean {
@@ -186,17 +254,60 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
     }
   }
 
+  function renderSshSubtitle(getHost: () => SshHost) {
+    const info = createMemo(() => formatSshSubtitle(getHost()))
+    const toneClass = () => (info().tone === 'warning'
+      ? styles.sshSubtitleWarning
+      : info().tone === 'error'
+        ? styles.sshSubtitleError
+        : '')
+    return (
+      <div class={styles.sshSubtitle} data-testid="ssh-host-subtitle">
+        <span class={`${styles.sshSubtitleText} ${toneClass()}`} data-testid="ssh-host-stage">
+          {info().text}
+        </span>
+        <Show when={info().showVerifyKey}>
+          <button
+            type="button"
+            class={`outline ${styles.sshInlineAction}`}
+            data-testid="ssh-verify-key"
+            onClick={(e) => {
+              e.stopPropagation()
+              props.onVerifySshHostKey?.(getHost())
+            }}
+          >
+            Verify key
+          </button>
+        </Show>
+      </div>
+    )
+  }
+
   return (
     <div class={styles.workerItems} data-testid="worker-list">
       <Show
-        when={props.workers.length > 0}
+        when={props.workers.length > 0 || unlinkedSshHosts().length > 0}
         fallback={<div class={listStyles.emptySection}>No workers</div>}
       >
         <For each={props.workers}>
           {(worker) => {
             const workerTunnels = () => tunnel.tunnelsForWorker(worker.id)
-            const workerName = createMemo(() => props.workerInfo(worker.id)?.name ?? '\u2014')
+            const linkedSsh = () => sshHostByWorkerId().get(worker.id)
+            const workerName = createMemo(() =>
+              linkedSsh()?.config?.displayName
+              || props.workerInfo(worker.id)?.name
+              || linkedSsh()?.config?.target
+              || '\u2014',
+            )
             const status = () => props.channelStatus(worker.id)
+            const sshBusy = () => {
+              const ssh = linkedSsh()
+              return ssh !== undefined && isSshInProgress(ssh)
+            }
+            const sshWarning = () => {
+              const ssh = linkedSsh()
+              return ssh !== undefined && ssh.status?.state === SshHostState.ERROR && isSshHostKeyError(ssh)
+            }
             // The row element, for its right-click / long-press menu.
             const [rowEl, setRowEl] = createContextMenuAnchor()
             return (
@@ -205,6 +316,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   ref={setRowEl}
                   class={listStyles.item}
                   data-testid="worker-row"
+                  data-ssh-host-id={linkedSsh()?.id}
                   onClick={() => toggleExpanded(worker.id)}
                 >
                   <ChevronRight
@@ -218,25 +330,49 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     class={listStyles.itemTitle}
                     testId="worker-name"
                   />
+                  <Show when={linkedSsh()}>
+                    <span class={styles.sshBadge} data-testid="worker-ssh-badge">SSH</span>
+                  </Show>
                   <div class={sidebarActions}>
                     {/* The dot and the three-dot trigger share one cell: the
                         dot rests at the row's right edge and the trigger takes
                         its place on hover, so the row's width never shifts. */}
                     <div class={actionSlot}>
-                      {/* No tooltip: `actionSlotResting` is `pointer-events:
-                          none`, so a hover on this dot never reaches it. The
-                          accessible name carries the state instead. */}
-                      <StatusDot
-                        class={`${actionSlotResting} ${statusClass[status()]}`}
-                        label={statusLabel[status()]}
-                        status={status()}
-                      />
+                      <Show
+                        when={sshBusy()}
+                        fallback={(
+                          /* No tooltip: `actionSlotResting` is `pointer-events:
+                             none`, so a hover on this dot never reaches it. The
+                             accessible name carries the state instead. */
+                          <StatusDot
+                            class={`${actionSlotResting} ${sshWarning()
+                              ? styles.statusWarning
+                              : statusClass[status()]}`}
+                            label={sshWarning()
+                              ? 'Host key verification required'
+                              : statusLabel[status()]}
+                            status={sshWarning()
+                              ? 'warning'
+                              : status()}
+                          />
+                        )}
+                      >
+                        <span
+                          class={`${actionSlotResting} ${styles.sshSpinnerSlot}`}
+                          role="status"
+                          aria-label="Connecting"
+                          data-status="connecting"
+                        >
+                          <Spinner size="xs" />
+                        </span>
+                      </Show>
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
                         workerInfo={props.workerInfo(worker.id)}
                         autoRegistered={worker.autoRegistered}
                         online={worker.online}
                         hasTunnels={workerTunnels().length > 0}
+                        sshHost={linkedSsh()}
                         onAddTunnel={() => {
                           const scope = auth.workerTrustScope()
                           if (scope.userId && identityIsLive(scope))
@@ -244,10 +380,25 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                         }}
                         onDeleteAllTunnels={() => deletion.open({ kind: 'all', workerId: worker.id })}
                         onDeregister={() => props.onDeregister(worker)}
+                        {...(props.onConnectSshHost !== undefined
+                          ? { onConnectSshHost: props.onConnectSshHost }
+                          : {})}
+                        {...(props.onDisconnectSshHost !== undefined
+                          ? { onDisconnectSshHost: props.onDisconnectSshHost }
+                          : {})}
+                        {...(props.onEditSshHost !== undefined
+                          ? { onEditSshHost: props.onEditSshHost }
+                          : {})}
+                        {...(props.onRemoveSshHost !== undefined
+                          ? { onRemoveSshHost: props.onRemoveSshHost }
+                          : {})}
                       />
                     </div>
                   </div>
                 </div>
+                <Show when={linkedSsh()}>
+                  {host => renderSshSubtitle(host)}
+                </Show>
                 <div class={`${shared.childrenWrapper} ${isExpanded(worker.id)
                   ? shared.childrenWrapperExpanded
                   : ''}`}
@@ -327,6 +478,116 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                     />
                   </div>
                 </div>
+              </>
+            )
+          }}
+        </For>
+
+        <For each={unlinkedSshHosts()}>
+          {(host) => {
+            const label = () => host.config?.displayName || host.config?.target || host.id
+            const inProgress = () => isSshInProgress(host)
+            const isErr = () => host.status?.state === SshHostState.ERROR
+            const isConnected = () => host.status?.state === SshHostState.CONNECTED
+            const [rowEl, setRowEl] = createContextMenuAnchor()
+
+            const dotClass = () => {
+              if (isConnected())
+                return styles.statusConnected
+              if (isErr())
+                return styles.statusWarning
+              return styles.statusDisconnected
+            }
+            const dotLabel = () => {
+              if (isConnected())
+                return 'Connected'
+              if (isErr())
+                return 'Error'
+              return 'Disconnected'
+            }
+            const dotStatus = () => {
+              if (isConnected())
+                return 'connected'
+              if (isErr())
+                return 'error'
+              return 'disconnected'
+            }
+
+            const handleRowClick = () => {
+              if (inProgress())
+                return
+              if (isErr() && isSshHostKeyError(host)) {
+                props.onVerifySshHostKey?.(host)
+                return
+              }
+              if (!isConnected())
+                props.onConnectSshHost?.(host)
+            }
+
+            return (
+              <>
+                <div
+                  ref={setRowEl}
+                  class={listStyles.item}
+                  data-testid="ssh-host-row"
+                  data-ssh-host-id={host.id}
+                  onClick={handleRowClick}
+                >
+                  <ClippedText
+                    text={label()}
+                    class={listStyles.itemTitle}
+                    testId="ssh-host-name"
+                  />
+                  <span class={styles.sshBadge} data-testid="worker-ssh-badge">SSH</span>
+                  <div class={sidebarActions}>
+                    <div class={actionSlot}>
+                      <Show
+                        when={inProgress()}
+                        fallback={(
+                          <StatusDot
+                            class={`${actionSlotResting} ${dotClass()}`}
+                            label={dotLabel()}
+                            status={dotStatus()}
+                          />
+                        )}
+                      >
+                        <span
+                          class={`${actionSlotResting} ${styles.sshSpinnerSlot}`}
+                          role="status"
+                          aria-label="Connecting"
+                          data-status="connecting"
+                        >
+                          <Spinner size="xs" />
+                        </span>
+                      </Show>
+                      <WorkerContextMenu
+                        contextMenuFor={rowEl}
+                        workerInfo={null}
+                        autoRegistered={false}
+                        online={isConnected()}
+                        hasTunnels={false}
+                        hasWorker={false}
+                        sshHost={host}
+                        onAddTunnel={() => {}}
+                        onDeleteAllTunnels={() => {}}
+                        onDeregister={() => {}}
+                        {...(props.onConnectSshHost !== undefined
+                          ? { onConnectSshHost: props.onConnectSshHost }
+                          : {})}
+                        {...(props.onDisconnectSshHost !== undefined
+                          ? { onDisconnectSshHost: props.onDisconnectSshHost }
+                          : {})}
+                        {...(props.onEditSshHost !== undefined
+                          ? { onEditSshHost: props.onEditSshHost }
+                          : {})}
+                        {...(props.onRemoveSshHost !== undefined
+                          ? { onRemoveSshHost: props.onRemoveSshHost }
+                          : {})}
+                      />
+                    </div>
+                  </div>
+                </div>
+                {renderSshSubtitle(() => host)}
               </>
             )
           }}

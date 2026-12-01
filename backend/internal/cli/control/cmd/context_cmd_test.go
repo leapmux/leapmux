@@ -18,8 +18,10 @@ func TestContextUse_InheritsHubFlagAndValidatesStoredCredentials(t *testing.T) {
 		useCmd, _, err := root.Find([]string{"context", "use"})
 		require.NoError(t, err)
 		assert.Nil(t, useCmd.LocalNonPersistentFlags().Lookup("hub"), "context use must inherit persistent --hub instead of shadowing it")
+		assert.Nil(t, useCmd.LocalNonPersistentFlags().Lookup("ssh"), "context use must inherit persistent --ssh instead of shadowing it")
 		assert.NotNil(t, useCmd.Flags().Lookup("hub"))
-		for _, flag := range []string{"hub", "worker", "workspace", "provider"} {
+		assert.NotNil(t, useCmd.Flags().Lookup("ssh"))
+		for _, flag := range []string{"hub", "ssh", "worker", "workspace", "provider"} {
 			_, ok := useCmd.GetFlagCompletionFunc(flag)
 			assert.True(t, ok, "context use must have completion for --%s", flag)
 		}
@@ -87,5 +89,36 @@ func TestContextShow_ReportsAmbientTabAndEnvHubOverrides(t *testing.T) {
 		require.Equal(t, cli.ExitOK, text.Code, text.Stderr)
 		assert.Contains(t, text.Stdout, "LEAPMUX_CONTROL_SOCK")
 		assert.Contains(t, text.Stdout, "LEAPMUX_HUB (https://env.example.test)")
+	})
+
+	t.Run("sets, shows, and clears ssh default and reports LEAPMUX_SSH", func(t *testing.T) {
+		isolateCLIEnv(t)
+
+		// Reject blank --ssh.
+		runControl(t, "context", "use", "--ssh", "   ").requireFailure(t, cli.CodeUsage)
+
+		used := runControl(t, "context", "use", "--ssh", "gpu-box", "--worker", "w-1").Data(t)
+		assert.Equal(t, "gpu-box", used["ssh"])
+		assert.Equal(t, "w-1", used["worker"])
+
+		t.Setenv("LEAPMUX_SSH", "env-box")
+		shown := runControl(t, "context", "show").Data(t)
+		assert.Equal(t, "gpu-box", shown["ssh"])
+		assert.Equal(t, "env-box", shown["env_ssh"])
+
+		text := runControlText(t, "context", "show")
+		require.Equal(t, cli.ExitOK, text.Code, text.Stderr)
+		assert.Contains(t, text.Stdout, "ssh:")
+		assert.Contains(t, text.Stdout, "gpu-box")
+		assert.Contains(t, text.Stdout, "LEAPMUX_SSH (env-box)")
+
+		cleared := runControl(t, "context", "clear", "--field", "ssh").Data(t)
+		assert.NotContains(t, cleared, "ssh")
+		assert.Equal(t, "w-1", cleared["worker"])
+
+		cfg, err := control.LoadContext()
+		require.NoError(t, err)
+		assert.Empty(t, cfg.SSH)
+		assert.Equal(t, "w-1", cfg.Worker)
 	})
 }

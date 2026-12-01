@@ -1,0 +1,129 @@
+syntax = "proto3";
+package leapmux.v1;
+
+import "leapmux/v1/access.proto";
+import "leapmux/v1/ssh_types.proto";
+
+// SshHostService manages SSH-hosted Workers supervised by the Hub.
+// Enabled by default in solo and dev modes; opt-in on standalone multi-user
+// Hubs via --ssh-enabled (where mutating/probing/discovery RPCs also require
+// a Hub administrator). When disabled, all eight mutating and network-probing
+// RPCs return FailedPrecondition so Desktop and CLI clients run SSH locally.
+service SshHostService {
+  option (leapmux.v1.host) = SERVICE_HOST_HUB;
+
+  rpc ListSshHosts(ListSshHostsRequest) returns (ListSshHostsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
+  }
+  rpc GetSshHost(GetSshHostRequest) returns (GetSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
+  }
+  rpc CreateSshHost(CreateSshHostRequest) returns (CreateSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc UpdateSshHost(UpdateSshHostRequest) returns (UpdateSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc DeleteSshHost(DeleteSshHostRequest) returns (DeleteSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc ConnectSshHost(ConnectSshHostRequest) returns (ConnectSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc DisconnectSshHost(DisconnectSshHostRequest) returns (DisconnectSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc TestSshHost(TestSshHostRequest) returns (TestSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc DiscoverSshConfigHosts(DiscoverSshConfigHostsRequest) returns (DiscoverSshConfigHostsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc EnsureSshHost(EnsureSshHostRequest) returns (EnsureSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+}
+
+message ListSshHostsRequest {}
+message ListSshHostsResponse {
+  repeated SshHost hosts = 1;
+}
+
+message GetSshHostRequest {
+  string id = 1;
+}
+message GetSshHostResponse {
+  SshHost host = 1;
+}
+
+message CreateSshHostRequest {
+  SshHostConfig config = 1;
+  bool connect_now = 2;
+  bool trust_host_key = 3;
+  // Required whenever trust_host_key is true (from UI or interactive confirm);
+  // refuses trust with HOST_KEY_CHANGED if the probed server key differs.
+  string expected_host_key_fingerprint = 4;
+}
+message CreateSshHostResponse {
+  SshHost host = 1;
+}
+
+message UpdateSshHostRequest {
+  string id = 1;
+  SshHostConfig config = 2;
+}
+message UpdateSshHostResponse {
+  SshHost host = 1;
+}
+
+message DeleteSshHostRequest {
+  string id = 1;
+  bool deregister_worker = 2;
+  bool stop_remote_worker = 3;
+}
+message DeleteSshHostResponse {}
+
+message ConnectSshHostRequest {
+  string id = 1;
+  bool trust_host_key = 2;
+  bool wait_online = 3;
+  string expected_host_key_fingerprint = 4;
+}
+message ConnectSshHostResponse {
+  SshHost host = 1;
+}
+
+message DisconnectSshHostRequest {
+  string id = 1;
+  bool stop_remote_worker = 2;
+}
+message DisconnectSshHostResponse {
+  SshHost host = 1;
+}
+
+message TestSshHostRequest {
+  SshHostConfig config = 1;
+  bool trust_host_key = 2;
+  string expected_host_key_fingerprint = 3;
+}
+message TestSshHostResponse {
+  SshTestResult result = 1;
+}
+
+message DiscoverSshConfigHostsRequest {}
+message DiscoverSshConfigHostsResponse {
+  repeated SshConfigHost hosts = 1;
+  bool ssh_available = 2;
+  string ssh_version = 3;
+}
+
+message EnsureSshHostRequest {
+  SshHostConfig config = 1;
+  bool trust_host_key = 2;
+  bool wait_online = 3;
+  string expected_host_key_fingerprint = 4;
+}
+message EnsureSshHostResponse {
+  SshHost host = 1;
+  bool created = 2;
+}

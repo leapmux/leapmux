@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -64,11 +65,21 @@ type doctorWorkerCheck struct {
 	Error     string `json:"error,omitempty"`
 }
 
+type doctorSshHostCheck struct {
+	ID       string `json:"id"`
+	Target   string `json:"target"`
+	Name     string `json:"name,omitempty"`
+	State    string `json:"state"`
+	WorkerID string `json:"worker_id,omitempty"`
+	Error    string `json:"error,omitempty"`
+}
+
 type doctorReport struct {
-	CLIVersion string              `json:"cli_version"`
-	Healthy    bool                `json:"healthy"`
-	Checks     []doctorCheck       `json:"checks"`
-	Workers    []doctorWorkerCheck `json:"workers,omitempty"`
+	CLIVersion string               `json:"cli_version"`
+	Healthy    bool                 `json:"healthy"`
+	Checks     []doctorCheck        `json:"checks"`
+	Workers    []doctorWorkerCheck  `json:"workers,omitempty"`
+	SshHosts   []doctorSshHostCheck `json:"ssh_hosts,omitempty"`
 }
 
 func (r doctorReport) RenderText(w io.Writer) error {
@@ -131,6 +142,36 @@ func (r doctorReport) RenderText(w io.Writer) error {
 			}
 		}
 	}
+	if len(r.SshHosts) > 0 {
+		if _, err := fmt.Fprintln(w, "\nSSH hosts:"); err != nil {
+			return err
+		}
+		for _, host := range r.SshHosts {
+			label := host.Name
+			if label == "" {
+				label = host.Target
+			}
+			tag := "[info]"
+			switch host.State {
+			case "connected":
+				tag = "[ok]"
+			case "connecting", "reconnecting":
+				tag = "[warn]"
+			case "error":
+				tag = "[fail]"
+			}
+			detail := host.State
+			if host.Target != "" && host.Target != label {
+				detail = host.Target + "  " + detail
+			}
+			if host.Error != "" {
+				detail += " (" + host.Error + ")"
+			}
+			if _, err := fmt.Fprintf(w, "  %-6s %-18s %s\n", tag, cli.SanitizeSingleLine(label), cli.SanitizeSingleLine(detail)); err != nil {
+				return err
+			}
+		}
+	}
 	return nil
 }
 
@@ -146,8 +187,9 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 		report.Checks = append(report.Checks, chk)
 	}
 
-	// 1. Local daemons (solo, hub, worker, dev).
+	// 1. Local daemons (solo, hub, worker, dev) and OpenSSH client binary.
 	addCheck(checkLocalDaemons(inv.Context))
+	addCheck(checkDoctorOpenSSH(inv.Context))
 
 	// 2. Client / Hub / Auth resolution.
 	c, err := newClient(inv)
@@ -201,6 +243,8 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 		pinsCheck     *doctorCheck
 		workersCheck  doctorCheck
 		workerReports []doctorWorkerCheck
+		sshHostsCheck *doctorCheck
+		sshReports    []doctorSshHostCheck
 		wg            sync.WaitGroup
 	)
 	if hc != nil && isAdmin {
@@ -228,6 +272,11 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 		defer wg.Done()
 		workersCheck, workerReports = checkDoctorWorkers(inv.Context, c)
 	}()
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		sshHostsCheck, sshReports = checkDoctorSshHosts(inv.Context, c)
+	}()
 	wg.Wait()
 
 	if adminNetCheck != nil {
@@ -239,6 +288,10 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 	}
 	addCheck(workersCheck)
 	report.Workers = workerReports
+	if sshHostsCheck != nil {
+		addCheck(*sshHostsCheck)
+	}
+	report.SshHosts = sshReports
 
 	return finishDoctorReport(inv, report)
 }
@@ -563,6 +616,91 @@ func checkDoctorWorkers(ctx context.Context, c control.Peer) (doctorCheck, []doc
 		Status: "ok",
 		Detail: fmt.Sprintf("%d/%d online", onlineCount, len(workers)),
 	}, results
+}
+
+func checkDoctorOpenSSH(ctx context.Context) doctorCheck {
+	sshBin, err := exec.LookPath("ssh")
+	if err != nil {
+		return doctorCheck{
+			Name:   "openssh",
+			Status: "info",
+			Detail: "ssh binary not found in PATH",
+			Fix:    "install OpenSSH to connect to remote SSH hosts",
+		}
+	}
+	vCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	out, _ := exec.CommandContext(vCtx, sshBin, "-V").CombinedOutput()
+	ver := strings.TrimSpace(strings.Split(strings.TrimSpace(string(out)), "\n")[0])
+	if ver == "" {
+		ver = sshBin
+	}
+	return doctorCheck{
+		Name:   "openssh",
+		Status: "ok",
+		Detail: ver,
+	}
+}
+
+func checkDoctorSshHosts(ctx context.Context, c control.Peer) (*doctorCheck, []doctorSshHostCheck) {
+	sshCtx, cancel := context.WithTimeout(ctx, doctorCheckTimeout)
+	defer cancel()
+	var hosts []*leapmuxv1.SshHost
+	var resp leapmuxv1.ListSshHostsResponse
+	if err := hubCallUnary(sshCtx, c, leapmuxv1connect.SshHostServiceListSshHostsProcedure, &leapmuxv1.ListSshHostsRequest{}, &resp); err == nil {
+		hosts = resp.GetHosts()
+	}
+	if len(hosts) == 0 {
+		if hc, ok := c.(*control.HubClient); ok {
+			if st, err := control.DefaultLocalSshHostStore(); err == nil {
+				if localHosts, err := st.List(hc.HubURL, hc.UserID); err == nil {
+					hosts = localHosts
+				}
+			}
+		}
+	}
+	if len(hosts) == 0 {
+		return nil, nil
+	}
+	reports := make([]doctorSshHostCheck, 0, len(hosts))
+	connected := 0
+	errored := 0
+	for _, h := range hosts {
+		st := h.GetStatus()
+		state := sshStateLabel(st.GetState())
+		switch st.GetState() {
+		case leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED:
+			connected++
+		case leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR:
+			errored++
+		case leapmuxv1.SshHostState_SSH_HOST_STATE_UNSPECIFIED,
+			leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED,
+			leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTING,
+			leapmuxv1.SshHostState_SSH_HOST_STATE_RECONNECTING:
+		}
+		reports = append(reports, doctorSshHostCheck{
+			ID:       h.GetId(),
+			Target:   h.GetConfig().GetTarget(),
+			Name:     h.GetConfig().GetDisplayName(),
+			State:    state,
+			WorkerID: h.GetWorkerId(),
+			Error:    st.GetErrorMessage(),
+		})
+	}
+	status := "ok"
+	fix := ""
+	detail := fmt.Sprintf("%d/%d connected", connected, len(hosts))
+	if errored > 0 {
+		status = "warn"
+		detail = fmt.Sprintf("%d/%d connected, %d error", connected, len(hosts), errored)
+		fix = `inspect failing hosts with "leapmux ssh list"`
+	}
+	return &doctorCheck{
+		Name:   "ssh-hosts",
+		Status: status,
+		Detail: detail,
+		Fix:    fix,
+	}, reports
 }
 
 func checkLocalDaemons(ctx context.Context) doctorCheck {

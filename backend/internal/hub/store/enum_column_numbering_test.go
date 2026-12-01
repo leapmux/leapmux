@@ -156,6 +156,18 @@ func enumRangeColumns(t *testing.T) []enumRangeColumn {
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.Sidebar_name),
 			checks:       []string{"CHECK (sidebar BETWEEN 1 AND 2)"},
 		},
+		{
+			column:       "ssh_hosts.binary_source",
+			lastOrdinal:  int32(leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.SshBinarySource_name),
+			checks:       []string{"CHECK (binary_source BETWEEN 1 AND 4)"},
+		},
+		{
+			column:       "ssh_hosts.transport_mode",
+			lastOrdinal:  int32(leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.SshTransportMode_name),
+			checks:       []string{"CHECK (transport_mode BETWEEN 1 AND 3)"},
+		},
 	}
 }
 

@@ -1,0 +1,141 @@
+syntax = "proto3";
+package leapmux.v1;
+
+// Standalone SSH data types shared across Hub ConnectRPC (ssh.proto), Desktop
+// sidecar IPC (desktop/v1/frame.proto), Go, TypeScript, and Rust. Keeping these
+// messages free of access.proto and google.protobuf.Timestamp lets desktop/rust
+// compile them directly alongside build_info.proto without prost-types.
+
+// SshBinarySource controls how the remote Worker binary is obtained.
+// Stored as integer ordinals in ssh_hosts.binary_source (CHECK BETWEEN 1 AND 4).
+enum SshBinarySource {
+  SSH_BINARY_SOURCE_UNSPECIFIED = 0;
+  SSH_BINARY_SOURCE_AUTO = 1;     // Cached -> existing PATH -> upload same-arch -> remote download -> local download+upload
+  SSH_BINARY_SOURCE_UPLOAD = 2;   // Upload local or locally-downloaded binary over SSH stdin (air-gapped remotes)
+  SSH_BINARY_SOURCE_DOWNLOAD = 3; // Download release archive directly on the remote host
+  SSH_BINARY_SOURCE_EXISTING = 4; // Use an already-installed compatible leapmux binary on the remote host only
+}
+
+// SshTransportMode controls how the remote Worker reaches the Hub.
+// Stored as integer ordinals in ssh_hosts.transport_mode (CHECK BETWEEN 1 AND 3).
+enum SshTransportMode {
+  SSH_TRANSPORT_MODE_UNSPECIFIED = 0;
+  SSH_TRANSPORT_MODE_AUTO = 1;   // Prefer SSH stdio bridge unless Hub URL is directly reachable in distributed setups
+  SSH_TRANSPORT_MODE_BRIDGE = 2; // Always multiplex Hub traffic over SSH stdin/stdout (zero open ports)
+  SSH_TRANSPORT_MODE_DIRECT = 3; // Remote Worker dials the Hub URL directly after SSH bootstrap
+}
+
+// SshHostState is the live runtime state of an SSH-hosted Worker connection.
+enum SshHostState {
+  SSH_HOST_STATE_UNSPECIFIED = 0;
+  SSH_HOST_STATE_DISCONNECTED = 1;
+  SSH_HOST_STATE_CONNECTING = 2;
+  SSH_HOST_STATE_CONNECTED = 3;
+  SSH_HOST_STATE_RECONNECTING = 4;
+  SSH_HOST_STATE_ERROR = 5;
+}
+
+// SshErrorCode classifies actionable SSH connection and bootstrap failures.
+enum SshErrorCode {
+  SSH_ERROR_CODE_UNSPECIFIED = 0;
+  SSH_ERROR_CODE_SSH_UNAVAILABLE = 1;
+  SSH_ERROR_CODE_HOST_KEY_UNKNOWN = 2;
+  SSH_ERROR_CODE_HOST_KEY_CHANGED = 3;
+  SSH_ERROR_CODE_AUTH_FAILED = 4;
+  SSH_ERROR_CODE_UNREACHABLE = 5;
+  SSH_ERROR_CODE_UNSUPPORTED_PLATFORM = 6;
+  SSH_ERROR_CODE_REMOTE_NOEXEC = 7;
+  SSH_ERROR_CODE_BINARY_UNAVAILABLE = 8;
+  SSH_ERROR_CODE_REGISTRATION_FAILED = 9;
+  SSH_ERROR_CODE_BRIDGE_DISCONNECTED = 10;
+  SSH_ERROR_CODE_TIMEOUT = 11;
+}
+
+// SshHostConfig holds the user-configured connection and bootstrap settings.
+// Local custom binary upload paths are strictly process-local (LEAPMUX_SSH_WORKER_BINARY
+// or local CLI --worker-binary) and are never accepted in this RPC message.
+message SshHostConfig {
+  // OpenSSH target: config alias ("devbox"), "user@host", "user@host:2222",
+  // "[ipv6]:2222", or "ssh://user@host:2222".
+  string target = 1;
+  // Optional friendly display label (defaults to target).
+  string display_name = 2;
+  // Optional overrides applied on top of ~/.ssh/config resolution.
+  string user = 3;
+  int32 port = 4;
+  string identity_file = 5;
+  string proxy_jump = 6;
+  // Remote directory for Worker state and binary cache
+  // (default "~/.local/share/leapmux/ssh-worker").
+  string remote_data_dir = 7;
+  SshBinarySource binary_source = 8;
+  SshTransportMode transport_mode = 9;
+  // Automatically reconnect when the Hub or Desktop app starts.
+  bool auto_connect = 10;
+  // Opt-in SSH agent forwarding (-o ForwardAgent=yes). Default false.
+  bool forward_agent = 11;
+  // Additional safe OpenSSH -o Key=Value options from a closed allowlist.
+  repeated string extra_ssh_options = 12;
+}
+
+// SshHostStatus carries live runtime status for an SSH host.
+message SshHostStatus {
+  SshHostState state = 1;
+  // Machine-readable progress stage: "probing", "checking_binary",
+  // "uploading_binary", "downloading_binary", "registering",
+  // "starting_worker", "connecting_channel", "ready".
+  string stage = 2;
+  string stage_detail = 3;
+  int32 progress_percent = 4; // 0..100 when uploading or downloading; -1 when indeterminate.
+  SshErrorCode error_code = 5;
+  string error_message = 6;
+  // Populated when error_code is HOST_KEY_UNKNOWN or HOST_KEY_CHANGED.
+  string host_key_type = 7;
+  string host_key_fingerprint = 8;
+  // Resolved remote metadata once probed.
+  string remote_os = 9;
+  string remote_arch = 10;
+  string remote_hostname = 11;
+  string remote_worker_version = 12;
+  int32 reconnect_attempt = 13;
+  int64 next_retry_at_ms = 14;
+}
+
+// SshHost is a saved SSH host record paired with its live status and linked Worker ID.
+message SshHost {
+  string id = 1;
+  SshHostConfig config = 2;
+  string worker_id = 3; // Linked LeapMux Worker ID once registered (empty until first connect).
+  SshHostStatus status = 4;
+  int64 created_at_ms = 5;
+  int64 updated_at_ms = 6;
+  int64 last_connected_at_ms = 7;
+}
+
+// SshConfigHost is a host entry discovered from ~/.ssh/config.
+message SshConfigHost {
+  string alias = 1;
+  string hostname = 2;
+  string user = 3;
+  int32 port = 4;
+  string proxy_jump = 5;
+  string identity_file = 6;
+  bool already_saved = 7;
+  string saved_host_id = 8;
+}
+
+// SshTestResult reports connectivity, host-key status, platform probe, and detected agents.
+message SshTestResult {
+  bool reachable = 1;
+  SshErrorCode error_code = 2;
+  string error_message = 3;
+  string host_key_type = 4;
+  string host_key_fingerprint = 5;
+  string remote_os = 6;
+  string remote_arch = 7;
+  string remote_hostname = 8;
+  string existing_worker_version = 9;
+  string existing_worker_path = 10;
+  repeated string detected_agents = 11; // e.g. ["claude", "codex", "gemini"]
+  int64 latency_ms = 12;
+}

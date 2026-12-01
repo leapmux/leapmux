@@ -883,7 +883,7 @@ func start(ctx context.Context, cfg Config, d deps, prepared *PreparedConfig, ro
 	// The component directories exist durably already: acquisition
 	// created and validated them. NewServer takes the hub lease's
 	// ownership here; its Serve releases it with the store cleanup.
-	server, err := hub.NewServer(hubCfg, hubLease)
+	server, err := hub.NewServer(hubCfg, hubLease, hub.WithLocalWorkerBinary(cfg.ControlCLI))
 	if err != nil {
 		return nil, fmt.Errorf("create hub server: %w", err)
 	}
@@ -1676,7 +1676,7 @@ func defaultExtraFlags() []hubconfig.ExtraFlagDef {
 // and are DB-backed restart-class settings for the rare case it is not.
 func defaultCLIFlags() []string {
 	return []string{
-		"listen", "data-dir", "dev-frontend",
+		"listen", "data-dir", "dev-frontend", "ssh-enabled",
 		"storage-sqlite-max-conns", "storage-sqlite-cache-size", "storage-sqlite-mmap-size",
 		"log-level",
 	}

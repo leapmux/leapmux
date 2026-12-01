@@ -276,6 +276,7 @@ func normalizeMySQLDSN(dsn string) (string, error) {
 func (s *mysqlStore) Users() store.UserStore       { return &userStore{conn: s.conn} }
 func (s *mysqlStore) Sessions() store.SessionStore { return &sessionStore{conn: s.conn} }
 func (s *mysqlStore) Workers() store.WorkerStore   { return &workerStore{conn: s.conn} }
+func (s *mysqlStore) SshHosts() store.SshHostStore { return &sshHostStore{conn: s.conn} }
 func (s *mysqlStore) RegistrationKeys() store.RegistrationKeyStore {
 	return &registrationKeyStore{conn: s.conn}
 }

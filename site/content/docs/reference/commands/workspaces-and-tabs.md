@@ -219,7 +219,7 @@ leapmux workspace apply <file> [flags]
 |---|---|
 | `--workspace string` | apply the template onto this existing workspace instead of creating a new one |
 | `--title string` | override the workspace title from the template |
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;" or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
 | `--dry-run` | validate the template and print the planned layout and tabs without mutating anything |
 
 ```sh
@@ -473,7 +473,7 @@ leapmux tab open-image <agent> <seq> [flags]
 | `--dir string` | working directory context of the tab (default: $LEAPMUX_CONTROL_WORKING_DIR) |
 | `--workspace string` | workspace of the new tab (default: the workspace of this tab); the tab lands on its first tile unless `--tile` says otherwise |
 | `--tile string` | tile of the new tab (default: the tile of this tab) |
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;" or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
 | `--first` | put the new tab first on the destination tile |
 | `--last` | put the new tab last on the destination tile (default) |
 | `--before string` | put the new tab right before this tab |
@@ -587,7 +587,7 @@ leapmux tree [flags]
 | Flag | Description |
 |---|---|
 | `--workspace string` | show only this workspace (an id, a prefix, "title:&lt;title&gt;" or "self") |
-| `--worker string` | show only tabs hosted by this worker (an id, a prefix, "name:&lt;name&gt;" or "self") |
+| `--worker string` | show only tabs hosted by this worker (an id, a prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self") |
 | `--all` | include finished unopened subagents |
 | `--archived` | include archived workspaces |
 | `--flat` | print a flat table of tabs instead of a hierarchy |

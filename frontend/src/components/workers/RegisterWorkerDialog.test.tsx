@@ -399,4 +399,20 @@ describe('RegisterWorkerDialog', () => {
     })
     expect(await screen.findByText(/Sent to me@example.com/)).toBeInTheDocument()
   })
+
+  it('shows the ssh shortcut footer button when onConnectSsh is provided', async () => {
+    const onConnectSsh = vi.fn()
+    render(() => <RegisterWorkerDialog onClose={vi.fn()} onConnectSsh={onConnectSsh} />)
+
+    const btn = await screen.findByTestId('register-worker-connect-ssh')
+    expect(btn).toHaveTextContent('Connect over SSH instead...')
+    fireEvent.click(btn)
+    expect(onConnectSsh).toHaveBeenCalledOnce()
+  })
+
+  it('hides the ssh shortcut footer button when onConnectSsh is omitted', async () => {
+    renderDialog()
+    await screen.findByTestId('registration-command')
+    expect(screen.queryByTestId('register-worker-connect-ssh')).not.toBeInTheDocument()
+  })
 })

@@ -189,6 +189,7 @@ export const AppShell: Component = () => {
       void loadSections()
     },
     onWorkersChanged: workerSection.refetchWorkers,
+    onSshHostsChanged: workerSection.refetchSshHosts,
   })
 
   // Stores for what the CRDT does NOT carry. Tab metadata is keyed by tab id —
@@ -1815,6 +1816,7 @@ export const AppShell: Component = () => {
       return active?.type === TabType.FILE
     },
     get workers() { return workerSection.workers() },
+    get sshHosts() { return workerSection.sshHosts() },
     get localSolo() { return localSolo() },
     workerInfoFn: workerSection.workerInfoFn,
     isWorkerStreamOnline: workerOnline.isOnline,
@@ -1822,6 +1824,12 @@ export const AppShell: Component = () => {
     onAddTunnel: workerSection.openAddTunnel,
     onDeregisterWorker: workerSection.openWorkerSettings,
     onRegisterWorker: workerSection.openRegisterWorker,
+    onConnectSsh: workerSection.openConnectSsh,
+    onConnectSshHost: workerSection.onConnectSshHost,
+    onDisconnectSshHost: workerSection.onDisconnectSshHost,
+    onEditSshHost: workerSection.onEditSshHost,
+    onRemoveSshHost: workerSection.onRemoveSshHost,
+    onVerifySshHostKey: workerSection.onVerifySshHostKey,
     onTabClick: (type: number, id: string) => {
       // Route through the same handler as the TabBar so the sidebar inherits
       // its scroll-state save, batching, background-chat trim, and post-

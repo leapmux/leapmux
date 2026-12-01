@@ -86,6 +86,7 @@ describe('parseConfigReferenceMarkdown', () => {
       'data_dir',
       'dev_frontend',
       'log_level',
+      'ssh_enabled',
     ])
     expect(serverOptions.entries[0].default).toBe('(empty = platform default)')
 

@@ -35,7 +35,7 @@ func newAgentCommand() *cobra.Command {
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("workspace", "", `list only the agents of this workspace (an id, a prefix, "title:<title>" or "self")`)
-				fs.String("worker", "", `list only the agents hosted by this worker (an id, a prefix, "name:<name>" or "self")`)
+				fs.String("worker", "", `list only the agents hosted by this worker (an id, a prefix, "name:<name>", "ssh:<target>", or "self")`)
 				fs.String("state", "", "list only the agents in this activity state")
 				cli.SetEnum(fs, "state", enumTokens(leapmuxv1.AgentActivityState(0))...)
 				fs.String("provider", "", `list only the agents of this provider (such as claude, codex)`)
@@ -861,12 +861,12 @@ func runAgentList(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if inv.Changed("worker") {
-		w, err := s.resolveOne(resolve.KindWorker, stringFlag(inv, "worker"))
+	if s.hasActiveWorkerFilter() {
+		wid, err := s.resolveFilterWorker()
 		if err != nil {
 			return nil, err
 		}
-		tabs = filterTabsByWorker(tabs, w.ID)
+		tabs = filterTabsByWorker(tabs, wid)
 	}
 	details, workerNames := fetchTabDetailsAndWorkers(s.ctx, s.c, tabs, true)
 	parentID := ""
@@ -892,7 +892,7 @@ func runAgentList(inv *cli.Invocation) (any, error) {
 			},
 		}
 		target, err := resolve.Canonical(s.ctx, listing, resolve.KindAgent, parentInput)
-		if err != nil && (inv.Changed("workspace") || inv.Changed("worker")) && cli.FromError(err).Code == cli.CodeNotFound {
+		if err != nil && (inv.Changed("workspace") || s.hasActiveWorkerFilter()) && cli.FromError(err).Code == cli.CodeNotFound {
 			p, fallbackErr := s.resolveTab(resolve.KindAgent, parentInput, resolve.Need{})
 			if fallbackErr != nil {
 				return nil, fallbackErr

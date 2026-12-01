@@ -298,6 +298,80 @@ func TestRegistry_BroadcastWorkersChanged_ReachesEveryWorkerReaderOfTheUser(t *t
 	assert.Zero(t, workersChangedCount(otherUser.snapshot()), "another user's subscriber hears nothing")
 }
 
+func sshHostsChangedCount(events []*leapmuxv1.WatchUserEvent) int {
+	n := 0
+	for _, evt := range events {
+		if evt.GetSshHostsChanged() != nil {
+			n++
+		}
+	}
+	return n
+}
+
+func TestRegistry_BroadcastSshHostsChanged_NeverBootstrapsAndWakesListeners(t *testing.T) {
+	var factoryCalls atomic.Int32
+	journal := newFakeJournal()
+	factory := func(_ context.Context, userID userid.UserID) (*crdt.Manager, error) {
+		factoryCalls.Add(1)
+		mgr := crdt.NewManager(userID, journal, allowAll{}, nil, time.Now)
+		require.NoError(t, mgr.Bootstrap(context.Background()))
+		return mgr, nil
+	}
+	registry := crdt.NewRegistry(factory, nil, crdt.WithManagerIdleTTL(0))
+	t.Cleanup(func() { registry.Shutdown(2 * time.Second) })
+
+	// Broadcast with no loaded manager must not bootstrap one.
+	registry.BroadcastSshHostsChanged("user-unloaded")
+	assert.Zero(t, factoryCalls.Load())
+	registry.BroadcastSshHostsChanged("")
+	assert.Zero(t, factoryCalls.Load())
+
+	var absent *crdt.Registry
+	assert.NotPanics(t, func() { absent.BroadcastSshHostsChanged("user-unloaded") })
+
+	// Lightweight wake channel receives notifications without bootstrapping a manager.
+	wakeCh, release := registry.SshHostInventoryWake("user-wake")
+	require.NotNil(t, wakeCh)
+	defer release()
+
+	registry.BroadcastSshHostsChanged("user-wake")
+	select {
+	case <-wakeCh:
+	default:
+		t.Fatal("expected SshHostInventoryWake channel to signal")
+	}
+	assert.Zero(t, factoryCalls.Load(), "lightweight wake must not bootstrap a CRDT manager")
+
+	// Loaded manager fan-out delivers to worker readers only.
+	mgr1, err := registry.Get(context.Background(), "user-1")
+	require.NoError(t, err)
+	mgr2, err := registry.Get(context.Background(), "user-2")
+	require.NoError(t, err)
+
+	reader := &captureSubscriber{}
+	_, unsubReader := mgr1.Subscribe(&crdt.Subscriber{
+		UserID: "user-1", Filter: crdt.SubscriberFilter{}, MayReadWorkers: true, Send: reader.send,
+	})
+	defer unsubReader()
+
+	nonReader := &captureSubscriber{}
+	_, unsubNonReader := mgr1.Subscribe(&crdt.Subscriber{
+		UserID: "user-1", Filter: crdt.SubscriberFilter{}, MayReadWorkers: false, Send: nonReader.send,
+	})
+	defer unsubNonReader()
+
+	otherUser := &captureSubscriber{}
+	_, unsubOther := mgr2.Subscribe(&crdt.Subscriber{
+		UserID: "user-2", Filter: crdt.SubscriberFilter{}, MayReadWorkers: true, Send: otherUser.send,
+	})
+	defer unsubOther()
+
+	registry.BroadcastSshHostsChanged("user-1")
+	assert.Equal(t, 1, sshHostsChangedCount(reader.snapshot()))
+	assert.Zero(t, sshHostsChangedCount(nonReader.snapshot()))
+	assert.Zero(t, sshHostsChangedCount(otherUser.snapshot()))
+}
+
 // --- Shutdown: concurrent, limited by a deadline, and refused after the latch ---
 
 // registryUserID gives the fixture's user IDs.

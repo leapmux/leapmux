@@ -1380,11 +1380,19 @@ tasks:
       - task: test-backend-no-docker
       - task: test-desktop
 
+  build-sshtestd:
+    internal: true
+    desc: Build the in-process OpenSSH test server used by SSH E2E tests
+    cmds:
+      - mkdir -p .tmp
+      - cd backend && go build -o ../.tmp/sshtestd{{if eq OS "windows"}}.exe{{end}} ./sshworker/sshtest/cmd/sshtest
+
   test-e2e:
     desc: Run E2E tests in isolated shards (--workers=1 for serial execution)
     cmds:
       - task: prepare-frontend
       - task: lint-frontend
+      - task: build-sshtestd
       - cd frontend && bun run test:e2e {{.CLI_ARGS}}
 
   bench-backend:

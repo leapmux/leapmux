@@ -803,4 +803,24 @@ describe('createWorkerDialogContext getHomeDir accessor', () => {
       dispose()
     })
   })
+
+  it('refetches workers and selects the worker connected over ssh', async () => {
+    vi.mocked(workerClient.listWorkers)
+      .mockResolvedValueOnce({ workers: [] } as never)
+      .mockResolvedValueOnce({
+        workers: [
+          { id: 'wrk-ssh-9', online: true },
+        ],
+      } as never)
+    await createRoot(async (dispose) => {
+      const state = createWorkerDialogContext()
+      await settle()
+      expect(state.workerId()).toBe('')
+
+      await state.onSshWorkerConnected('wrk-ssh-9')
+      expect(state.workers().map(w => w.id)).toEqual(['wrk-ssh-9'])
+      expect(state.workerId()).toBe('wrk-ssh-9')
+      dispose()
+    })
+  })
 })

@@ -33,7 +33,7 @@ func newTerminalCommand() *cobra.Command {
 			},
 			Flags: func(fs *pflag.FlagSet) {
 				fs.String("workspace", "", `list only the terminals of this workspace (an id, a prefix, "title:<title>" or "self")`)
-				fs.String("worker", "", `list only the terminals hosted by this worker (an id, a prefix, "name:<name>" or "self")`)
+				fs.String("worker", "", `list only the terminals hosted by this worker (an id, a prefix, "name:<name>", "ssh:<target>", or "self")`)
 				fs.String("state", "", "list only the terminals in this status")
 				cli.SetEnum(fs, "state", enumTokens(leapmuxv1.TerminalStatus(0))...)
 			},
@@ -259,12 +259,12 @@ func runTerminalList(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if inv.Changed("worker") {
-		w, err := s.resolveOne(resolve.KindWorker, stringFlag(inv, "worker"))
+	if s.hasActiveWorkerFilter() {
+		wid, err := s.resolveFilterWorker()
 		if err != nil {
 			return nil, err
 		}
-		tabs = filterTabsByWorker(tabs, w.ID)
+		tabs = filterTabsByWorker(tabs, wid)
 	}
 	details, names := fetchTabDetailsAndWorkers(s.ctx, s.c, tabs, true)
 	rows := make([]terminalListRow, 0, len(tabs))
