@@ -119,8 +119,8 @@ var newlyDelegationReachable = map[string]string{
 	leapmuxv1connect.WorkerManagementServiceListWorkersProcedure:        "worker:read is the scope that opens a channel, which a delegation bearer must do; the listing shares it and no narrower scope splits them",
 	leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure:          "shares worker:read with OpenChannel; see ListWorkers above",
 	leapmuxv1connect.WorkerManagementServiceGetWorkerInventoryProcedure: "reads the atomic version and active worker IDs of the authenticated owner's ListWorkers inventory",
-	leapmuxv1connect.SshHostServiceListSshHostsProcedure:                "read-only SSH host listing sharing worker:read with ListWorkers; mutating/probing SSH RPCs require worker:manage and stay outside the delegation ceiling",
-	leapmuxv1connect.SshHostServiceGetSshHostProcedure:                  "read-only SSH host lookup sharing worker:read with GetWorker; mutating/probing SSH RPCs require worker:manage and stay outside the delegation ceiling",
+	leapmuxv1connect.SshHostServiceListSshHostsProcedure:                "read-only SSH host listing sharing worker:read with ListWorkers; mutating/probing SSH RPCs require worker:admin and stay outside the delegation ceiling",
+	leapmuxv1connect.SshHostServiceGetSshHostProcedure:                  "read-only SSH host lookup sharing worker:read with GetWorker; mutating/probing SSH RPCs require worker:admin and stay outside the delegation ceiling",
 
 	leapmuxv1connect.WorkspaceServiceReadLayoutEventsProcedure: "reads only the authenticated owner's layout journal and validates the signed scope on every resume",
 

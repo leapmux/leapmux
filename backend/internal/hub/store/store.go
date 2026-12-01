@@ -1105,8 +1105,9 @@ type SshHostStore interface {
 	GetByWorkerID(ctx context.Context, workerID string) (*SshHost, error)
 	ListByOwner(ctx context.Context, owner userid.UserID) ([]SshHost, error)
 	// ListAutoConnect returns every auto_connect SSH host whose owner is not
-	// soft-deleted.
-	ListAutoConnect(ctx context.Context) ([]SshHost, error)
+	// soft-deleted. When adminOnly is true, only hosts owned by an active
+	// administrator are returned.
+	ListAutoConnect(ctx context.Context, adminOnly bool) ([]SshHost, error)
 	Update(ctx context.Context, p UpdateSshHostParams) error
 	SetWorkerID(ctx context.Context, id string, workerID *string, connectedAt *time.Time) error
 	// ClearWorkerID clears worker_id on the SSH host linked to workerID and

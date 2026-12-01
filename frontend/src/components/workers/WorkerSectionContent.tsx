@@ -1,5 +1,6 @@
 import type { Component } from 'solid-js'
 import type { AddTunnelTarget } from './AddTunnelDialog'
+import type { SshHostActions } from './sshHostFormat'
 import type { TunnelConfig, TunnelInfo } from '~/api/platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
@@ -10,6 +11,7 @@ import ArrowBigRightDash from 'lucide-solid/icons/arrow-big-right-dash'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ChevronsLeftRightEllipsis from 'lucide-solid/icons/chevrons-left-right-ellipsis'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { sshHostsBackend } from '~/api/sshHosts'
 import { ClippedText } from '~/components/common/ClippedText'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
@@ -27,10 +29,18 @@ import { createTrustScopeGuard } from '~/hooks/createTrustScopeGuard'
 import { formatErrorMessage } from '~/lib/errors'
 import { formatHostPort } from '~/lib/ipAddress'
 import { errorText } from '~/styles/shared.css'
+import {
+  buildSshHostByWorkerId,
+  formatSshProgress,
+  formatSshTargetSummary,
+  isSshHostKeyError,
+  isSshInProgress,
+  sshHostDisplayName,
+} from './sshHostFormat'
 import { TabTunnelRows } from './TabTunnelRows'
 import { TunnelRow } from './TunnelRow'
 import { verifyWorkerKey, WorkerKeyPinMissingError } from './verifyWorkerKey'
-import { formatSshTargetSummary, WorkerContextMenu } from './WorkerContextMenu'
+import { WorkerContextMenu } from './WorkerContextMenu'
 import * as styles from './workerSection.css'
 
 export interface WorkerSectionContentProps {
@@ -40,11 +50,7 @@ export interface WorkerSectionContentProps {
   channelStatus: (id: string) => ChannelStatus
   onAddTunnel: (target: AddTunnelTarget) => void
   onDeregister: (worker: Worker) => void
-  onConnectSshHost?: (host: SshHost) => void
-  onDisconnectSshHost?: (host: SshHost) => void
-  onEditSshHost?: (host: SshHost) => void
-  onRemoveSshHost?: (host: SshHost) => void
-  onVerifySshHostKey?: (host: SshHost) => void
+  sshHostActions?: SshHostActions | undefined
 }
 
 const statusClass: Record<ChannelStatus, string> = {
@@ -64,16 +70,6 @@ interface TunnelReview {
   scope: WorkerTrustScope
 }
 
-function isSshHostKeyError(host: SshHost): boolean {
-  const code = host.status?.errorCode
-  return code === SshErrorCode.HOST_KEY_UNKNOWN || code === SshErrorCode.HOST_KEY_CHANGED
-}
-
-function isSshInProgress(host: SshHost): boolean {
-  const state = host.status?.state
-  return state === SshHostState.CONNECTING || state === SshHostState.RECONNECTING
-}
-
 function formatSshSubtitle(host: SshHost): {
   text: string
   tone: 'muted' | 'warning' | 'error'
@@ -81,14 +77,12 @@ function formatSshSubtitle(host: SshHost): {
 } {
   const status = host.status
   const state = status?.state
-  if (state === SshHostState.CONNECTING || state === SshHostState.RECONNECTING) {
-    const base = status?.stageDetail || status?.stage || (state === SshHostState.RECONNECTING
-      ? 'Reconnecting...'
-      : 'Connecting...')
-    const text = status && status.progressPercent > 0 && status.progressPercent < 100 && !base.includes('%')
-      ? `${base} (${status.progressPercent}%)`
-      : base
-    return { text, tone: 'muted', showVerifyKey: false }
+  if (isSshInProgress(host)) {
+    return {
+      text: formatSshProgress(host),
+      tone: 'muted',
+      showVerifyKey: false,
+    }
   }
   if (state === SshHostState.ERROR) {
     if (status?.errorCode === SshErrorCode.HOST_KEY_UNKNOWN)
@@ -151,14 +145,10 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
 
   // Join saved SSH hosts onto their linked Workers by `workerId` so an SSH-backed
   // Worker renders as ONE unified row with zero duplicates.
-  const sshHostByWorkerId = createMemo(() => {
-    const byWorker = new Map<string, SshHost>()
-    for (const host of props.sshHosts ?? []) {
-      if (host.workerId)
-        byWorker.set(host.workerId, host)
-    }
-    return byWorker
-  })
+  const sshHostByWorkerId = createMemo(() => buildSshHostByWorkerId(props.sshHosts ?? []))
+  const menuSshActions = () => (sshHostsBackend() !== 'unavailable'
+    ? props.sshHostActions
+    : undefined)
 
   const workerIdSet = createMemo(() => new Set(props.workers.map(w => w.id)))
 
@@ -273,7 +263,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
             data-testid="ssh-verify-key"
             onClick={(e) => {
               e.stopPropagation()
-              props.onVerifySshHostKey?.(getHost())
+              props.sshHostActions?.onVerifyKey(getHost())
             }}
           >
             Verify key
@@ -368,30 +358,21 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       </Show>
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
-                        workerInfo={props.workerInfo(worker.id)}
-                        autoRegistered={worker.autoRegistered}
-                        online={worker.online}
-                        hasTunnels={workerTunnels().length > 0}
-                        sshHost={linkedSsh()}
-                        onAddTunnel={() => {
-                          const scope = auth.workerTrustScope()
-                          if (scope.userId && identityIsLive(scope))
-                            props.onAddTunnel({ worker, scope })
+                        worker={{
+                          info: props.workerInfo(worker.id),
+                          autoRegistered: worker.autoRegistered,
+                          online: worker.online,
+                          hasTunnels: workerTunnels().length > 0,
+                          onAddTunnel: () => {
+                            const scope = auth.workerTrustScope()
+                            if (scope.userId && identityIsLive(scope))
+                              props.onAddTunnel({ worker, scope })
+                          },
+                          onDeleteAllTunnels: () => deletion.open({ kind: 'all', workerId: worker.id }),
+                          onDeregister: () => props.onDeregister(worker),
                         }}
-                        onDeleteAllTunnels={() => deletion.open({ kind: 'all', workerId: worker.id })}
-                        onDeregister={() => props.onDeregister(worker)}
-                        {...(props.onConnectSshHost !== undefined
-                          ? { onConnectSshHost: props.onConnectSshHost }
-                          : {})}
-                        {...(props.onDisconnectSshHost !== undefined
-                          ? { onDisconnectSshHost: props.onDisconnectSshHost }
-                          : {})}
-                        {...(props.onEditSshHost !== undefined
-                          ? { onEditSshHost: props.onEditSshHost }
-                          : {})}
-                        {...(props.onRemoveSshHost !== undefined
-                          ? { onRemoveSshHost: props.onRemoveSshHost }
-                          : {})}
+                        sshHost={linkedSsh()}
+                        sshActions={menuSshActions()}
                       />
                     </div>
                   </div>
@@ -485,7 +466,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
 
         <For each={unlinkedSshHosts()}>
           {(host) => {
-            const label = () => host.config?.displayName || host.config?.target || host.id
+            const label = () => sshHostDisplayName(host)
             const inProgress = () => isSshInProgress(host)
             const isErr = () => host.status?.state === SshHostState.ERROR
             const isConnected = () => host.status?.state === SshHostState.CONNECTED
@@ -517,11 +498,11 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
               if (inProgress())
                 return
               if (isErr() && isSshHostKeyError(host)) {
-                props.onVerifySshHostKey?.(host)
+                props.sshHostActions?.onVerifyKey(host)
                 return
               }
               if (!isConnected())
-                props.onConnectSshHost?.(host)
+                props.sshHostActions?.onConnect(host)
             }
 
             return (
@@ -562,27 +543,8 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                       </Show>
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
-                        workerInfo={null}
-                        autoRegistered={false}
-                        online={isConnected()}
-                        hasTunnels={false}
-                        hasWorker={false}
                         sshHost={host}
-                        onAddTunnel={() => {}}
-                        onDeleteAllTunnels={() => {}}
-                        onDeregister={() => {}}
-                        {...(props.onConnectSshHost !== undefined
-                          ? { onConnectSshHost: props.onConnectSshHost }
-                          : {})}
-                        {...(props.onDisconnectSshHost !== undefined
-                          ? { onDisconnectSshHost: props.onDisconnectSshHost }
-                          : {})}
-                        {...(props.onEditSshHost !== undefined
-                          ? { onEditSshHost: props.onEditSshHost }
-                          : {})}
-                        {...(props.onRemoveSshHost !== undefined
-                          ? { onRemoveSshHost: props.onRemoveSshHost }
-                          : {})}
+                        sshActions={menuSshActions()}
                       />
                     </div>
                   </div>

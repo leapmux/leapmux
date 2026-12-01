@@ -11,6 +11,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { createMemo, createSignal, onCleanup, onMount, untrack, useContext } from 'solid-js'
 import { authClient } from '~/api/clients'
 import { platformBridge } from '~/api/platformBridge'
+import { setSshUserIsAdmin } from '~/api/sshHosts'
 import { advanceAuthSessionEpoch, loadTimeouts, setElevationAdoptionOpener, setOnAuthError } from '~/api/transport'
 import { channelManager } from '~/api/workerRpc'
 import { LoginRequestSchema } from '~/generated/proto/leapmux/v1/auth_pb'
@@ -407,6 +408,7 @@ export const AuthProvider: ParentComponent = (props) => {
   const [trustScope, setTrustScopeSignal] = createSignal<WorkerTrustScope>(initialTrustScope)
   const [tunnelResetError, setTunnelResetError] = createSignal<string | null>(null)
   onCleanup(platformBridge.setTunnelTrustScope(() => untrack(trustScope)))
+  onCleanup(() => setSshUserIsAdmin(false))
   onCleanup(platformBridge.onTunnelResetStatusChange((failure) => {
     setTunnelResetError(failure === null
       ? null
@@ -536,6 +538,7 @@ export const AuthProvider: ParentComponent = (props) => {
     }
     if (advanceScope)
       installWorkerTrustScope(nextId, account)
+    setSshUserIsAdmin(Boolean(next && account && next.isAdmin))
     setIdentity(next && account
       ? { user: next, storageAccount: account }
       : null)

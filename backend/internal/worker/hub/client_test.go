@@ -1719,3 +1719,43 @@ func TestConnectWithReconnect_WakeReconnectInterruptsBackoff(t *testing.T) {
 	assert.Equal(t, int32(2), bo.resets.Load())
 	require.NoError(t, requireReceive(t, done, "connectWithReconnect did not return"))
 }
+
+func TestConnectWithReconnect_StaleWakeWhileConnectedPreservesRetryDelay(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	c := newTestClient(t, "http://localhost:0", WithClock(clock))
+	testCtx := testutil.DeadlineContext(t)
+
+	reqNew, reqStop := testutil.NewTimerTraps(t, clock, hubRequestedRetryTimerTag)
+	bo := &trackingBackoff{next: 60 * time.Second}
+	attempts := make(chan int, 4)
+	var count atomic.Int32
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- c.connectWithReconnect(ctx, "tok", func(_ context.Context, _ string) error {
+			n := int(count.Add(1))
+			attempts <- n
+			if n == 1 {
+				// Simulate a live connected stream receiving a stale WakeReconnect,
+				// followed by a Hub shutdown with a 10s retry delay.
+				c.identityReceived.Store(true)
+				c.WakeReconnect()
+				c.identityReceived.Store(false)
+				c.hubRetryDelay.Store(10)
+				return errors.New("hub shutting down")
+			}
+			cancel()
+			return context.Canceled
+		}, bo, time.Hour)
+	}()
+
+	assert.Equal(t, 1, requireReceive(t, attempts, "attempt 1 did not run"))
+	// Stale wake while connected must NOT skip hubRequestedRetryTimerTag.
+	assert.Equal(t, 10*time.Second, testutil.WaitForTimer(t, testCtx, reqNew))
+	testutil.AdvanceAndAwaitStop(t, testCtx, clock, 10*time.Second, reqStop)
+	assert.Equal(t, 2, requireReceive(t, attempts, "attempt 2 did not run after hubRetryDelay"))
+	require.NoError(t, requireReceive(t, done, "connectWithReconnect did not return"))
+}

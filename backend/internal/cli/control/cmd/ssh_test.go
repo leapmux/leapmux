@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/sshworker/sshtest"
 )
 
 type fakeSshHub struct {
@@ -34,8 +37,11 @@ type fakeSshHub struct {
 	testAfterTrustResp  *leapmuxv1.SshTestResult
 	discoverResp        *leapmuxv1.DiscoverSshConfigHostsResponse
 	lastConnectReq      *leapmuxv1.ConnectSshHostRequest
+	lastEnsureReq       *leapmuxv1.EnsureSshHostRequest
 	lastDeleteReq       *leapmuxv1.DeleteSshHostRequest
 	lastDisconnectReq   *leapmuxv1.DisconnectSshHostRequest
+	disconnectCalls     int
+	connectCalls        int
 	lastTestTrustCalled bool
 	lastTestExpectedFP  string
 }
@@ -43,7 +49,11 @@ type fakeSshHub struct {
 func (f *fakeSshHub) GetSystemInfo(_ context.Context, _ *leapmuxv1.GetSystemInfoRequest) (*leapmuxv1.GetSystemInfoResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return &leapmuxv1.GetSystemInfoResponse{SshHostsEnabled: f.sshEnabled}, nil
+	resp := &leapmuxv1.GetSystemInfoResponse{SshHostsEnabled: f.sshEnabled}
+	if f.sshEnabled {
+		resp.SoloAccess = leapmuxv1.SoloAccess_SOLO_ACCESS_CREDENTIAL_FREE
+	}
+	return resp, nil
 }
 
 func (f *fakeSshHub) ListSshHosts(_ context.Context, _ *leapmuxv1.ListSshHostsRequest) (*leapmuxv1.ListSshHostsResponse, error) {
@@ -66,6 +76,7 @@ func (f *fakeSshHub) GetSshHost(_ context.Context, req *leapmuxv1.GetSshHostRequ
 func (f *fakeSshHub) EnsureSshHost(_ context.Context, req *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.lastEnsureReq = req
 	if f.ensureResp != nil {
 		return &leapmuxv1.EnsureSshHostResponse{Host: f.ensureResp}, nil
 	}
@@ -81,6 +92,7 @@ func (f *fakeSshHub) EnsureSshHost(_ context.Context, req *leapmuxv1.EnsureSshHo
 func (f *fakeSshHub) ConnectSshHost(_ context.Context, req *leapmuxv1.ConnectSshHostRequest) (*leapmuxv1.ConnectSshHostResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.connectCalls++
 	f.lastConnectReq = req
 	if f.connectResp != nil {
 		return &leapmuxv1.ConnectSshHostResponse{Host: f.connectResp}, nil
@@ -98,6 +110,7 @@ func (f *fakeSshHub) ConnectSshHost(_ context.Context, req *leapmuxv1.ConnectSsh
 func (f *fakeSshHub) DisconnectSshHost(_ context.Context, req *leapmuxv1.DisconnectSshHostRequest) (*leapmuxv1.DisconnectSshHostResponse, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.disconnectCalls++
 	f.lastDisconnectReq = req
 	return &leapmuxv1.DisconnectSshHostResponse{
 		Host: &leapmuxv1.SshHost{
@@ -315,4 +328,152 @@ func TestSshInsideTabSandboxRefusesAll8NonReadOnlySubcommands(t *testing.T) {
 			assert.Contains(t, failure.Message, "not allowed inside a LeapMux tab")
 		})
 	}
+}
+
+func TestSshTrustHub_NonHostKeyErrorsFailAndAuthFailedSucceeds(t *testing.T) {
+	hub := &fakeSshHub{
+		sshEnabled: true,
+		testResp: &leapmuxv1.SshTestResult{
+			Reachable:    false,
+			ErrorCode:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT,
+			ErrorMessage: "connection timed out",
+		},
+	}
+	hubURL := startFakeSshHub(t, hub)
+
+	// SCAN-2: non-host-key error on initial probe must fail, never report AlreadyTrusted.
+	timeoutFail := runControl(t, "ssh", "trust", "slow-box", "--yes", "--hub", hubURL).requireFailure(t, cli.CodeTimeout)
+	assert.Contains(t, timeoutFail.Message, "timed out")
+
+	// SCAN-2: initial HOST_KEY_UNKNOWN followed by UNREACHABLE after trust must also fail.
+	hub.testResp = &leapmuxv1.SshTestResult{
+		Reachable:          false,
+		ErrorCode:          leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+		HostKeyType:        "ssh-ed25519",
+		HostKeyFingerprint: "SHA256:pinXYZ",
+	}
+	hub.testAfterTrustResp = &leapmuxv1.SshTestResult{
+		Reachable:    false,
+		ErrorCode:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE,
+		ErrorMessage: "connection refused",
+	}
+	runControl(t, "ssh", "trust", "slow-box", "--yes", "--hub", hubURL).requireFailure(t, cli.CodeUnavailable)
+
+	// SCAN-2: AUTH_FAILED after pinning proves the host key was accepted and trusted.
+	hub.testAfterTrustResp = &leapmuxv1.SshTestResult{
+		Reachable:          false,
+		ErrorCode:          leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED,
+		HostKeyType:        "ssh-ed25519",
+		HostKeyFingerprint: "SHA256:pinXYZ",
+	}
+	trusted := runControl(t, "ssh", "trust", "slow-box", "--yes", "--hub", hubURL).Data(t)
+	assert.Equal(t, true, trusted["trusted"])
+	assert.Equal(t, "SHA256:pinXYZ", trusted["fingerprint"])
+}
+
+func TestSshTrustLocal_PinsUnknownHostKeyViaSshtest(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH local trust test runs on Unix")
+	}
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("ssh binary not found in PATH")
+	}
+
+	sshSrv, err := sshtest.New(sshtest.Options{User: "alice"})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sshSrv.Close() })
+	tmpDir := t.TempDir()
+	cfgPath, _, knownHosts, err := sshSrv.WriteSSHConfig(tmpDir, "local-trust-box")
+	require.NoError(t, err)
+
+	hub := &fakeSshHub{sshEnabled: false}
+	hubURL := startFakeSshHub(t, hub)
+	t.Setenv("LEAPMUX_SSH_CONFIG", cfgPath)
+	t.Setenv("LEAPMUX_SSH_KNOWN_HOSTS", knownHosts)
+
+	// SCAN-1: local runSshTrust must pin an unknown host key on first contact.
+	first := runControl(t, "ssh", "trust", "local-trust-box", "--yes", "--hub", hubURL).Data(t)
+	assert.Equal(t, true, first["trusted"])
+	assert.Equal(t, sshSrv.HostKeyFingerprint(), first["fingerprint"])
+
+	// Second call reports already_trusted.
+	second := runControl(t, "ssh", "trust", "local-trust-box", "--yes", "--hub", hubURL).Data(t)
+	assert.Equal(t, true, second["already_trusted"])
+}
+
+func TestSshConnectNoWaitTrustAndReconnectDisconnectsFirst(t *testing.T) {
+	saved := &leapmuxv1.SshHost{
+		Id:       "ssh-conn-1",
+		WorkerId: "wrk-conn-1",
+		Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box"},
+		Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+	}
+	hub := &fakeSshHub{
+		sshEnabled: true,
+		hosts:      []*leapmuxv1.SshHost{saved},
+		testResp: &leapmuxv1.SshTestResult{
+			Reachable:          false,
+			ErrorCode:          leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+			HostKeyType:        "ssh-ed25519",
+			HostKeyFingerprint: "SHA256:pretrust1",
+		},
+		testAfterTrustResp: &leapmuxv1.SshTestResult{
+			Reachable:          true,
+			HostKeyType:        "ssh-ed25519",
+			HostKeyFingerprint: "SHA256:pretrust1",
+		},
+	}
+	hubURL := startFakeSshHub(t, hub)
+
+	// SCAN-21: --trust-host-key with --no-wait must pre-trust and pass expected fingerprint to EnsureSshHost.
+	_ = runControl(t, "ssh", "connect", "new-nowait-box", "--trust-host-key", "--no-wait", "--hub", hubURL).Data(t)
+	require.NotNil(t, hub.lastEnsureReq)
+	assert.True(t, hub.lastEnsureReq.GetTrustHostKey())
+	assert.Equal(t, "SHA256:pretrust1", hub.lastEnsureReq.GetExpectedHostKeyFingerprint())
+	assert.False(t, hub.lastEnsureReq.GetWaitOnline())
+
+	// SCAN-21: ssh reconnect on an already-connected host disconnects first before reconnecting.
+	hub.disconnectCalls = 0
+	hub.connectCalls = 0
+	_ = runControl(t, "ssh", "reconnect", "gpu-box", "--hub", hubURL).Data(t)
+	assert.Equal(t, 1, hub.disconnectCalls)
+	assert.Equal(t, 1, hub.connectCalls)
+}
+
+func TestSshDistributedDisconnectRequiresStopWorkerAndConnectPreservesAuto(t *testing.T) {
+	hub := &fakeSshHub{sshEnabled: false}
+	hubURL := startFakeSshHub(t, hub)
+
+	st, err := control.DefaultLocalSshHostStore()
+	require.NoError(t, err)
+	saved, err := st.Upsert(hubURL, "usr-1", &leapmuxv1.SshHostConfig{
+		Target:        "dist-box",
+		TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
+	})
+	require.NoError(t, err)
+	require.NoError(t, st.SetWorkerID(hubURL, "usr-1", saved.GetId(), "wrk-dist-1"))
+
+	// SWEEP-8: Distributed ssh disconnect without --stop-worker returns actionable usage error.
+	f := runControl(t, "ssh", "disconnect", "dist-box", "--hub", hubURL).requireFailure(t, cli.CodeUsage)
+	assert.Contains(t, strings.Join(f.Hints, " "), "--stop-worker")
+}
+
+func TestHostKeyChangedCLIError_UsesResolvedKnownHostsEntryAndQuotesBrackets(t *testing.T) {
+	t.Parallel()
+
+	errWithEntry := hostKeyChangedCLIError("devbox", "[10.0.0.42]:2222", "ssh-ed25519", "SHA256:abc")
+	var cliErr *cli.Error
+	require.ErrorAs(t, errWithEntry, &cliErr)
+	assert.Equal(t, cli.CodePermissionDenied, cliErr.Code)
+	assert.Contains(t, strings.Join(cliErr.Hints, " "), `ssh-keygen -R '[10.0.0.42]:2222'`)
+
+	errFallback := hostKeyChangedCLIError("alice@10.0.0.42:2222", "", "ssh-ed25519", "SHA256:abc")
+	cliErr = nil
+	require.ErrorAs(t, errFallback, &cliErr)
+	assert.Contains(t, strings.Join(cliErr.Hints, " "), `ssh-keygen -R '[10.0.0.42]:2222'`)
+
+	errDefaultPort := hostKeyChangedCLIError("alice@10.0.0.42:22", "", "ssh-ed25519", "SHA256:abc")
+	cliErr = nil
+	require.ErrorAs(t, errDefaultPort, &cliErr)
+	assert.Contains(t, strings.Join(cliErr.Hints, " "), `ssh-keygen -R 10.0.0.42`)
 }

@@ -11,7 +11,7 @@ import (
 )
 
 func newAgentRecoveriesCommand() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:   "recoveries",
 		Short: "List agents whose input queue is paused waiting for process recovery approval",
 		Examples: []cli.Example{
@@ -26,7 +26,7 @@ func newAgentRecoveriesCommand() *cobra.Command {
 			"provider": completeProviderFlag,
 		},
 		Run: runAgentRecoveries,
-	})
+	}), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow})
 }
 
 type agentRecoveryRow struct {

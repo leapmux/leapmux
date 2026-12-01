@@ -2,6 +2,7 @@ package sshworker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -11,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -184,53 +186,48 @@ func (r *Runner) BuildSSHArgs(cfg *leapmuxv1.SshHostConfig, mode RunMode, tempKn
 
 	// Place LeapMux safety and mode-enforcing options strictly BEFORE
 	// cfg.ExtraSshOptions because OpenSSH uses first-option-wins semantics.
+	if mode != ModeProbeHostKey {
+		if kh := r.effectiveKnownHostsPath(); kh != "" {
+			escaped, escErr := EscapeOpenSSHOptionPath(kh)
+			if escErr != nil {
+				return nil, fmt.Errorf("invalid %s: %w", EnvSSHKnownHosts, escErr)
+			}
+			args = append(args, "-o", "UserKnownHostsFile="+escaped)
+		}
+	}
+
 	switch mode {
 	case ModeExec:
 		args = append(args,
 			"-o", "BatchMode=yes",
 			"-o", "StrictHostKeyChecking=yes",
 		)
-		if kh := r.effectiveKnownHostsPath(); kh != "" {
-			escaped, escErr := EscapeOpenSSHOptionPath(kh)
-			if escErr != nil {
-				return nil, fmt.Errorf("invalid %s: %w", EnvSSHKnownHosts, escErr)
+		// Win32-OpenSSH does not support ControlMaster/ControlPersist multiplexing.
+		if runtime.GOOS != "windows" {
+			ctlPath, ctlErr := r.ControlPath(cfg)
+			if ctlErr != nil {
+				return nil, ctlErr
 			}
-			args = append(args, "-o", "UserKnownHostsFile="+escaped)
-		}
-		ctlPath, ctlErr := r.ControlPath(cfg)
-		if ctlErr != nil {
-			return nil, ctlErr
-		}
-		escapedCtl, escErr := EscapeOpenSSHOptionPath(ctlPath)
-		if escErr != nil {
-			return nil, fmt.Errorf("invalid ControlPath: %w", escErr)
+			escapedCtl, escErr := EscapeOpenSSHOptionPath(ctlPath)
+			if escErr != nil {
+				return nil, fmt.Errorf("invalid ControlPath: %w", escErr)
+			}
+			args = append(args,
+				"-o", "ControlMaster=auto",
+				"-o", "ControlPersist=60",
+				"-o", "ControlPath="+escapedCtl,
+			)
 		}
 		args = append(args,
-			"-o", "ControlMaster=auto",
-			"-o", "ControlPersist=60",
-			"-o", "ControlPath="+escapedCtl,
 			"-o", "ForwardAgent="+boolYesNo(cfg.GetForwardAgent()),
-			"-o", "ServerAliveInterval=15",
-			"-o", "ServerAliveCountMax=3",
 		)
 	case ModeBridge:
 		args = append(args,
 			"-o", "BatchMode=yes",
 			"-o", "StrictHostKeyChecking=yes",
-		)
-		if kh := r.effectiveKnownHostsPath(); kh != "" {
-			escaped, escErr := EscapeOpenSSHOptionPath(kh)
-			if escErr != nil {
-				return nil, fmt.Errorf("invalid %s: %w", EnvSSHKnownHosts, escErr)
-			}
-			args = append(args, "-o", "UserKnownHostsFile="+escaped)
-		}
-		args = append(args,
 			"-o", "ControlMaster=no",
 			"-o", "ControlPath=none",
 			"-o", "ForwardAgent="+boolYesNo(cfg.GetForwardAgent()),
-			"-o", "ServerAliveInterval=15",
-			"-o", "ServerAliveCountMax=3",
 		)
 	case ModeProbeHostKey:
 		escapedTemp, escErr := EscapeOpenSSHOptionPath(tempKnownHostsPath)
@@ -240,7 +237,7 @@ func (r *Runner) BuildSSHArgs(cfg *leapmuxv1.SshHostConfig, mode RunMode, tempKn
 		args = append(args,
 			"-o", "StrictHostKeyChecking=accept-new",
 			"-o", "UserKnownHostsFile="+escapedTemp,
-			"-o", "GlobalKnownHostsFile=/dev/null",
+			"-o", "GlobalKnownHostsFile=none",
 			"-o", "ControlMaster=no",
 			"-o", "ControlPath=none",
 			"-o", "PreferredAuthentications=none",
@@ -254,23 +251,10 @@ func (r *Runner) BuildSSHArgs(cfg *leapmuxv1.SshHostConfig, mode RunMode, tempKn
 			"-o", "ControlPath=none",
 			"-o", "PreferredAuthentications=none",
 			"-o", "BatchMode=yes",
+			"-N",
 		)
-		if kh := r.effectiveKnownHostsPath(); kh != "" {
-			escaped, escErr := EscapeOpenSSHOptionPath(kh)
-			if escErr != nil {
-				return nil, fmt.Errorf("invalid %s: %w", EnvSSHKnownHosts, escErr)
-			}
-			args = append(args, "-o", "UserKnownHostsFile="+escaped)
-		}
-		args = append(args, "-N")
 	case ModeResolveConfig:
-		if kh := r.effectiveKnownHostsPath(); kh != "" {
-			escaped, escErr := EscapeOpenSSHOptionPath(kh)
-			if escErr != nil {
-				return nil, fmt.Errorf("invalid %s: %w", EnvSSHKnownHosts, escErr)
-			}
-			args = append(args, "-o", "UserKnownHostsFile="+escaped)
-		}
+		// UserKnownHostsFile is already added above.
 	}
 
 	if idFile := cfg.GetIdentityFile(); idFile != "" {
@@ -281,6 +265,15 @@ func (r *Runner) BuildSSHArgs(cfg *leapmuxv1.SshHostConfig, mode RunMode, tempKn
 	}
 	for _, opt := range cfg.GetExtraSshOptions() {
 		args = append(args, "-o", opt)
+	}
+	// Place default keepalives AFTER ExtraSshOptions so user-specified
+	// ServerAliveInterval / ServerAliveCountMax win under OpenSSH's
+	// first-option-wins precedence.
+	if mode == ModeExec || mode == ModeBridge {
+		args = append(args,
+			"-o", "ServerAliveInterval=15",
+			"-o", "ServerAliveCountMax=3",
+		)
 	}
 
 	user := parsed.User
@@ -390,12 +383,13 @@ func (p *BridgeProcess) Stderr() string {
 	return p.stderrBuf.String()
 }
 
-// Wait waits for the SSH child process and stderr reader to exit. It is safe
-// to call multiple times or concurrently.
+// Wait waits for the stderr reader to drain and then reaps the SSH child
+// process (obeying os/exec's StderrPipe contract that all reads complete
+// before Cmd.Wait closes the pipe). Safe to call multiple times or concurrently.
 func (p *BridgeProcess) Wait() error {
 	p.waitOnce.Do(func() {
-		p.waitErr = p.Cmd.Wait()
 		p.stderrWG.Wait()
+		p.waitErr = p.Cmd.Wait()
 	})
 	return p.waitErr
 }
@@ -507,6 +501,9 @@ func (r *Runner) StartBridge(ctx context.Context, cfg *leapmuxv1.SshHostConfig, 
 
 // CloseMaster cleanly asks any active OpenSSH ControlMaster for cfg to exit.
 func (r *Runner) CloseMaster(ctx context.Context, cfg *leapmuxv1.SshHostConfig) {
+	if runtime.GOOS == "windows" {
+		return
+	}
 	ctlPath, err := r.ControlPath(cfg)
 	if err != nil {
 		return
@@ -551,6 +548,38 @@ func classifyExecError(stderr string, err error) error {
 	return ClassifyStderr(stderr, err)
 }
 
+// sshFatalTransportTokens lists OpenSSH diagnostic fragments that indicate a
+// transport, KEX, DNS, or forwarding failure rather than host-key verification
+// or authentication progress.
+var sshFatalTransportTokens = []string{
+	"kex_exchange_identification",
+	"ssh_dispatch_run_fatal",
+	"unable to negotiate",
+	"connection closed",
+	"connection reset",
+	"connection refused",
+	"stdio forwarding failed",
+	"could not resolve hostname",
+	"no route to host",
+	"network is unreachable",
+	"banner exchange",
+}
+
+func isHostKeyChangedStderr(lower string) bool {
+	return strings.Contains(lower, "remote host identification has changed") ||
+		strings.Contains(lower, "possible dns spoofing") ||
+		(strings.Contains(lower, "offending ") && strings.Contains(lower, "key in "))
+}
+
+func hasSSHFatalTransportToken(lower string) bool {
+	for _, tok := range sshFatalTransportTokens {
+		if strings.Contains(lower, tok) {
+			return true
+		}
+	}
+	return false
+}
+
 // ClassifyStderr inspects OpenSSH stderr and process errors and returns a
 // structured *SshError with an actionable SshErrorCode.
 func ClassifyStderr(stderr string, cause error) *SshError {
@@ -573,22 +602,20 @@ func ClassifyStderr(stderr string, cause error) *SshError {
 	trimmed := strings.TrimSpace(stderr)
 
 	// Host key changed must take priority over generic host key verification failure.
-	if strings.Contains(lower, "remote host identification has changed") ||
-		strings.Contains(lower, "possible dns spoofing") ||
-		(strings.Contains(lower, "offending ") && strings.Contains(lower, "key in ")) {
+	if isHostKeyChangedStderr(lower) {
 		return &SshError{
 			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
-			Message: nonEmptyOr(trimmed, "Remote SSH host key has changed"),
+			Message: cmp.Or(trimmed, "Remote SSH host key has changed"),
 			Cause:   cause,
 		}
 	}
 	if strings.Contains(lower, "host key verification failed") ||
 		strings.Contains(lower, "are you sure you want to continue connecting") ||
 		(strings.Contains(lower, "no ") && strings.Contains(lower, "host key is known for")) ||
-		strings.Contains(lower, "not found in") {
+		strings.Contains(lower, "key is not known by any other names") {
 		return &SshError{
 			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
-			Message: nonEmptyOr(trimmed, "Remote SSH host key is not trusted"),
+			Message: cmp.Or(trimmed, "Remote SSH host key is not trusted"),
 			Cause:   cause,
 		}
 	}
@@ -598,7 +625,7 @@ func ClassifyStderr(stderr string, cause error) *SshError {
 		strings.Contains(lower, "too many authentication failures") {
 		return &SshError{
 			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED,
-			Message: nonEmptyOr(trimmed, "SSH authentication failed"),
+			Message: cmp.Or(trimmed, "SSH authentication failed"),
 			Cause:   cause,
 		}
 	}
@@ -607,24 +634,14 @@ func ClassifyStderr(stderr string, cause error) *SshError {
 		strings.Contains(lower, "timed out") {
 		return &SshError{
 			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT,
-			Message: nonEmptyOr(trimmed, "SSH connection timed out"),
+			Message: cmp.Or(trimmed, "SSH connection timed out"),
 			Cause:   cause,
 		}
 	}
-	if strings.Contains(lower, "could not resolve hostname") ||
-		strings.Contains(lower, "connection refused") ||
-		strings.Contains(lower, "no route to host") ||
-		strings.Contains(lower, "network is unreachable") ||
-		strings.Contains(lower, "connection closed") ||
-		strings.Contains(lower, "connection reset") ||
-		strings.Contains(lower, "kex_exchange_identification") ||
-		strings.Contains(lower, "ssh_dispatch_run_fatal") ||
-		strings.Contains(lower, "unable to negotiate") ||
-		strings.Contains(lower, "stdio forwarding failed") ||
-		strings.Contains(lower, "banner exchange") {
+	if hasSSHFatalTransportToken(lower) {
 		return &SshError{
 			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE,
-			Message: nonEmptyOr(trimmed, "SSH host is unreachable"),
+			Message: cmp.Or(trimmed, "SSH host is unreachable"),
 			Cause:   cause,
 		}
 	}
@@ -635,14 +652,7 @@ func ClassifyStderr(stderr string, cause error) *SshError {
 	}
 	return &SshError{
 		Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE,
-		Message: nonEmptyOr(msg, "SSH command failed"),
+		Message: cmp.Or(msg, "SSH command failed"),
 		Cause:   cause,
 	}
-}
-
-func nonEmptyOr(s, fallback string) string {
-	if s != "" {
-		return s
-	}
-	return fallback
 }

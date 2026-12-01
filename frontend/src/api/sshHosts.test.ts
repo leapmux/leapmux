@@ -19,6 +19,7 @@ import {
   disconnectSshHost,
   discoverSshConfigHosts,
   listSshHosts,
+  setSshUserIsAdmin,
   sshHostsBackend,
   testSshHost,
   updateSshHost,
@@ -26,6 +27,7 @@ import {
 
 const mocks = vi.hoisted(() => ({
   sshHostsEnabled: false,
+  soloMode: false,
   isTauri: false,
   capSshHosts: false,
   hubList: vi.fn(),
@@ -47,6 +49,7 @@ const mocks = vi.hoisted(() => ({
 }))
 
 vi.mock('~/lib/systemInfo', () => ({
+  isSoloMode: () => mocks.soloMode,
   isSshHostsEnabled: () => mocks.sshHostsEnabled,
 }))
 
@@ -153,11 +156,13 @@ describe('sshHosts API facade', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mocks.sshHostsEnabled = false
+    mocks.soloMode = false
     mocks.isTauri = false
     mocks.capSshHosts = false
+    setSshUserIsAdmin(false)
   })
 
-  it('selects hub, desktop, or unavailable backend from system info and platform capabilities', () => {
+  it('selects hub, desktop, or unavailable backend from system info, admin role, and platform capabilities', () => {
     expect(sshHostsBackend()).toBe('unavailable')
 
     mocks.isTauri = true
@@ -167,12 +172,26 @@ describe('sshHosts API facade', () => {
     mocks.capSshHosts = true
     expect(sshHostsBackend()).toBe('desktop')
 
+    // Multi-user Hub with --ssh-enabled falls back to desktop/unavailable for non-admins.
     mocks.sshHostsEnabled = true
+    expect(sshHostsBackend()).toBe('desktop')
+
+    mocks.isTauri = false
+    expect(sshHostsBackend()).toBe('unavailable')
+
+    // Admin on a multi-user Hub with --ssh-enabled uses Hub SSH.
+    setSshUserIsAdmin(true)
+    expect(sshHostsBackend()).toBe('hub')
+
+    // Solo mode with --ssh-enabled uses Hub SSH without requiring isAdmin.
+    setSshUserIsAdmin(false)
+    mocks.soloMode = true
     expect(sshHostsBackend()).toBe('hub')
   })
 
-  it('routes operations to Hub ConnectRPC with 90s test timeout and async connect', async () => {
+  it('routes operations to Hub ConnectRPC with 90s test timeout, 60s stop-worker timeout, and async connect', async () => {
     mocks.sshHostsEnabled = true
+    mocks.soloMode = true
     const host = sampleHubHost()
     mocks.hubList.mockResolvedValue({
       hosts: [host],
@@ -203,11 +222,28 @@ describe('sshHosts API facade', () => {
       config: { target: 'gpu-box', displayName: 'New' },
     })).toEqual(host)
     await deleteSshHost({ id: 'h1', deregisterWorker: true, stopRemoteWorker: false })
+    expect(mocks.hubDelete).toHaveBeenCalledWith(
+      { id: 'h1', deregisterWorker: true, stopRemoteWorker: false },
+      undefined,
+    )
+
+    await deleteSshHost({ id: 'h1', deregisterWorker: true, stopRemoteWorker: true })
+    expect(mocks.hubDelete).toHaveBeenLastCalledWith(
+      { id: 'h1', deregisterWorker: true, stopRemoteWorker: true },
+      { timeoutMs: 60_000 },
+    )
 
     await connectSshHost({ id: 'h1' })
     expect(mocks.hubConnect).toHaveBeenCalledWith(expect.objectContaining({ id: 'h1', waitOnline: false }))
 
     await disconnectSshHost({ id: 'h1' })
+    expect(mocks.hubDisconnect).toHaveBeenCalledWith({ id: 'h1', stopRemoteWorker: false }, undefined)
+
+    await disconnectSshHost({ id: 'h1', stopRemoteWorker: true })
+    expect(mocks.hubDisconnect).toHaveBeenLastCalledWith(
+      { id: 'h1', stopRemoteWorker: true },
+      { timeoutMs: 60_000 },
+    )
     const res = await testSshHost({
       config: { target: 'gpu-box' },
     })

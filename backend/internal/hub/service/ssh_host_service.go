@@ -21,7 +21,7 @@ import (
 	"github.com/leapmux/leapmux/sshworker"
 )
 
-const bestEffortStopRemoteTimeout = 10 * time.Second
+const stopRemoteWorkerTimeout = 45 * time.Second
 
 // HubSshCallbacks implements sshworker.RegistrationCallbacks against the
 // in-process Hub store, worker manager, and CRDT registry.
@@ -129,7 +129,11 @@ func (c *HubSshCallbacks) WaitWorkerOnline(ctx context.Context, ownerUserID, wor
 		}
 
 		conn, err := c.WorkerMgr.ConnForUser(ctx, userInfo, workerID)
-		if err == nil && conn != nil {
+		if err != nil {
+			release()
+			return err
+		}
+		if conn != nil {
 			release()
 			return nil
 		}
@@ -220,12 +224,13 @@ func (s *SshHostService) HandleWorkerDeregistered(ctx context.Context, workerID,
 }
 
 // StartAutoConnect connects every saved auto_connect SSH host asynchronously
-// after the Hub's bridge listener has started serving.
+// after the Hub's bridge listener has started serving. In multi-user mode,
+// only active administrator accounts are auto-connected.
 func (s *SshHostService) StartAutoConnect(ctx context.Context) {
 	if s == nil || !s.sshEnabled || s.supervisor == nil || s.store == nil {
 		return
 	}
-	hosts, err := s.store.SshHosts().ListAutoConnect(ctx)
+	hosts, err := s.store.SshHosts().ListAutoConnect(ctx, !s.soloMode)
 	if err != nil {
 		return
 	}
@@ -270,8 +275,8 @@ func (s *SshHostService) CreateSshHost(ctx context.Context, req *leapmuxv1.Creat
 	if err != nil {
 		return nil, err
 	}
-	if req.GetTrustHostKey() && strings.TrimSpace(req.GetExpectedHostKeyFingerprint()) == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "expected_host_key_fingerprint is required when trust_host_key is true")
+	if err := sshworker.ValidateTrustHostKey(req.GetTrustHostKey(), req.GetExpectedHostKeyFingerprint()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	cfg, canonicalTarget, err := validateAndNormalizeSshConfig(req.GetConfig())
 	if err != nil {
@@ -334,7 +339,7 @@ func (s *SshHostService) UpdateSshHost(ctx context.Context, req *leapmuxv1.Updat
 	}
 
 	newPayload := protoToPayload(cfg)
-	connChanged := sshConnectionFieldsChanged(existing, newPayload, cfg.BinarySource, cfg.TransportMode)
+	connChanged := sshworker.ConnectionFieldsChanged(payloadToProto(existing), cfg)
 
 	err = s.store.SshHosts().Update(ctx, store.UpdateSshHostParams{
 		ID:              existing.ID,
@@ -388,21 +393,29 @@ func (s *SshHostService) DeleteSshHost(ctx context.Context, req *leapmuxv1.Delet
 	// SSH bridge is still up so the live remote Worker receives Deregister and
 	// clears its remote state.json.
 	if req.GetDeregisterWorker() && host.WorkerID != "" {
-		if n, deregErr := s.store.Workers().Deregister(ctx, store.DeregisterWorkerParams{
+		n, deregErr := s.store.Workers().Deregister(ctx, store.DeregisterWorkerParams{
 			ID:           host.WorkerID,
 			RegisteredBy: user.ID,
-		}); deregErr == nil && n > 0 {
+		})
+		if deregErr != nil {
+			return nil, storeConnectError(deregErr, "deregister linked worker")
+		}
+		if n > 0 {
 			s.workerEffects.Apply(ctx, host.WorkerID, user.ID.String())
 		}
 	}
 
 	if s.supervisor != nil {
-		_ = s.supervisor.Remove(ctx, host.ID)
 		if req.GetStopRemoteWorker() {
-			stopCtx, stopCancel := context.WithTimeout(ctx, bestEffortStopRemoteTimeout)
-			_ = s.supervisor.StopRemoteWorker(stopCtx, s.hostSpec(ctx, host))
+			_ = s.supervisor.Disconnect(ctx, host.ID, false)
+			stopCtx, stopCancel := context.WithTimeout(ctx, stopRemoteWorkerTimeout)
+			stopErr := s.supervisor.StopRemoteWorker(stopCtx, s.hostSpec(ctx, host))
 			stopCancel()
+			if stopErr != nil {
+				return nil, connectErrorForSsh(stopErr)
+			}
 		}
+		_ = s.supervisor.Remove(ctx, host.ID)
 	}
 
 	if err := s.store.SshHosts().Delete(ctx, host.ID); err != nil && !errors.Is(err, store.ErrNotFound) {
@@ -419,8 +432,8 @@ func (s *SshHostService) ConnectSshHost(ctx context.Context, req *leapmuxv1.Conn
 	if err != nil {
 		return nil, err
 	}
-	if req.GetTrustHostKey() && strings.TrimSpace(req.GetExpectedHostKeyFingerprint()) == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "expected_host_key_fingerprint is required when trust_host_key is true")
+	if err := sshworker.ValidateTrustHostKey(req.GetTrustHostKey(), req.GetExpectedHostKeyFingerprint()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	host, err := s.loadOwnedSshHost(ctx, user, req.GetId())
 	if err != nil {
@@ -479,8 +492,8 @@ func (s *SshHostService) TestSshHost(ctx context.Context, req *leapmuxv1.TestSsh
 	if _, err := s.requireSshAccess(ctx); err != nil {
 		return nil, err
 	}
-	if req.GetTrustHostKey() && strings.TrimSpace(req.GetExpectedHostKeyFingerprint()) == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "expected_host_key_fingerprint is required when trust_host_key is true")
+	if err := sshworker.ValidateTrustHostKey(req.GetTrustHostKey(), req.GetExpectedHostKeyFingerprint()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	cfg, _, err := validateAndNormalizeSshConfig(req.GetConfig())
 	if err != nil {
@@ -509,20 +522,12 @@ func (s *SshHostService) DiscoverSshConfigHosts(ctx context.Context, _ *leapmuxv
 	if err != nil {
 		return nil, storeConnectError(err, "list saved ssh hosts")
 	}
-	savedByTarget := make(map[string]string, len(savedRows)*2)
+	savedRefs := make([]sshworker.SavedHostRef, len(savedRows))
 	for i := range savedRows {
 		row := &savedRows[i]
-		savedByTarget[strings.ToLower(strings.TrimSpace(row.Config.Target))] = row.ID
-		if canonical, cErr := sshworker.CanonicalTarget(payloadToProto(row)); cErr == nil {
-			savedByTarget[strings.ToLower(canonical)] = row.ID
-		}
+		savedRefs[i] = sshworker.SavedHostRef{ID: row.ID, Config: payloadToProto(row)}
 	}
-	for _, h := range resp.GetHosts() {
-		if savedID, ok := savedByTarget[strings.ToLower(strings.TrimSpace(h.GetAlias()))]; ok {
-			h.AlreadySaved = true
-			h.SavedHostId = savedID
-		}
-	}
+	sshworker.AnnotateDiscoveredHosts(resp.GetHosts(), savedRefs)
 	return resp, nil
 }
 
@@ -531,8 +536,8 @@ func (s *SshHostService) EnsureSshHost(ctx context.Context, req *leapmuxv1.Ensur
 	if err != nil {
 		return nil, err
 	}
-	if req.GetTrustHostKey() && strings.TrimSpace(req.GetExpectedHostKeyFingerprint()) == "" {
-		return nil, connect.NewError(connect.CodeInvalidArgument, "expected_host_key_fingerprint is required when trust_host_key is true")
+	if err := sshworker.ValidateTrustHostKey(req.GetTrustHostKey(), req.GetExpectedHostKeyFingerprint()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	cfg, canonicalTarget, err := validateAndNormalizeSshConfig(req.GetConfig())
 	if err != nil {
@@ -689,40 +694,14 @@ func (s *SshHostService) hostToProto(row *store.SshHost) *leapmuxv1.SshHost {
 }
 
 func validateAndNormalizeSshConfig(in *leapmuxv1.SshHostConfig) (*leapmuxv1.SshHostConfig, string, error) {
-	if in == nil {
-		return nil, "", connect.NewError(connect.CodeInvalidArgument, "config is required")
-	}
-	cfg := &leapmuxv1.SshHostConfig{
-		Target:          strings.TrimSpace(in.GetTarget()),
-		DisplayName:     strings.TrimSpace(in.GetDisplayName()),
-		User:            strings.TrimSpace(in.GetUser()),
-		Port:            in.GetPort(),
-		IdentityFile:    strings.TrimSpace(in.GetIdentityFile()),
-		ProxyJump:       strings.TrimSpace(in.GetProxyJump()),
-		RemoteDataDir:   strings.TrimSpace(in.GetRemoteDataDir()),
-		BinarySource:    in.GetBinarySource(),
-		TransportMode:   in.GetTransportMode(),
-		AutoConnect:     in.GetAutoConnect(),
-		ForwardAgent:    in.GetForwardAgent(),
-		ExtraSshOptions: slices.Clone(in.GetExtraSshOptions()),
-	}
-	if cfg.BinarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UNSPECIFIED {
-		cfg.BinarySource = leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO
-	}
-	if cfg.TransportMode == leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_UNSPECIFIED {
-		cfg.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO
-	}
-	if err := sshworker.ValidateConfig(cfg); err != nil {
+	cfg, canonicalTarget, err := sshworker.NormalizeAndValidateConfig(in)
+	if err != nil {
 		return nil, "", connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	if cfg.IdentityFile != "" {
 		if err := sshworker.ValidateHubIdentityFile(cfg.IdentityFile); err != nil {
 			return nil, "", connect.NewError(connect.CodeInvalidArgument, err.Error())
 		}
-	}
-	canonicalTarget, err := sshworker.CanonicalTarget(cfg)
-	if err != nil {
-		return nil, "", connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	return cfg, canonicalTarget, nil
 }
@@ -756,24 +735,6 @@ func payloadToProto(row *store.SshHost) *leapmuxv1.SshHostConfig {
 		ForwardAgent:    row.Config.ForwardAgent,
 		ExtraSshOptions: slices.Clone(row.Config.ExtraSshOptions),
 	}
-}
-
-func sshConnectionFieldsChanged(
-	existing *store.SshHost,
-	next store.SshHostConfigPayload,
-	nextBinary leapmuxv1.SshBinarySource,
-	nextTransport leapmuxv1.SshTransportMode,
-) bool {
-	return existing.Config.Target != next.Target ||
-		existing.Config.User != next.User ||
-		existing.Config.Port != next.Port ||
-		existing.Config.IdentityFile != next.IdentityFile ||
-		existing.Config.ProxyJump != next.ProxyJump ||
-		existing.Config.RemoteDataDir != next.RemoteDataDir ||
-		existing.Config.ForwardAgent != next.ForwardAgent ||
-		!slices.Equal(existing.Config.ExtraSshOptions, next.ExtraSshOptions) ||
-		existing.BinarySource != nextBinary ||
-		existing.TransportMode != nextTransport
 }
 
 func connectErrorForSsh(err error) error {

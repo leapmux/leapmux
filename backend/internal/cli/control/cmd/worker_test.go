@@ -799,7 +799,11 @@ type workerWithSshHub struct {
 }
 
 func (h *workerWithSshHub) GetSystemInfo(_ context.Context, _ *leapmuxv1.GetSystemInfoRequest) (*leapmuxv1.GetSystemInfoResponse, error) {
-	return &leapmuxv1.GetSystemInfoResponse{SshHostsEnabled: h.sshEnabled}, nil
+	resp := &leapmuxv1.GetSystemInfoResponse{SshHostsEnabled: h.sshEnabled}
+	if h.sshEnabled {
+		resp.SoloAccess = leapmuxv1.SoloAccess_SOLO_ACCESS_CREDENTIAL_FREE
+	}
+	return resp, nil
 }
 
 func (h *workerWithSshHub) ListWorkers(_ context.Context, _ *leapmuxv1.ListWorkersRequest) (*leapmuxv1.ListWorkersResponse, error) {

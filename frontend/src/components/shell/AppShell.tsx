@@ -1824,12 +1824,7 @@ export const AppShell: Component = () => {
     onAddTunnel: workerSection.openAddTunnel,
     onDeregisterWorker: workerSection.openWorkerSettings,
     onRegisterWorker: workerSection.openRegisterWorker,
-    onConnectSsh: workerSection.openConnectSsh,
-    onConnectSshHost: workerSection.onConnectSshHost,
-    onDisconnectSshHost: workerSection.onDisconnectSshHost,
-    onEditSshHost: workerSection.onEditSshHost,
-    onRemoveSshHost: workerSection.onRemoveSshHost,
-    onVerifySshHostKey: workerSection.onVerifySshHostKey,
+    sshHostActions: workerSection.sshHostActions,
     onTabClick: (type: number, id: string) => {
       // Route through the same handler as the TabBar so the sidebar inherits
       // its scroll-state save, batching, background-chat trim, and post-

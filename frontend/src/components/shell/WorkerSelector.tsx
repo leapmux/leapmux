@@ -2,16 +2,23 @@ import type { Accessor, Component } from 'solid-js'
 import type { LoadingMenuOption } from '~/components/common/LoadingMenu'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
-import { createEffect, createMemo, createSignal, onCleanup, Show } from 'solid-js'
-import { connectSshHost, sshHostsBackend } from '~/api/sshHosts'
+import { createMemo, createSignal, onCleanup, Show } from 'solid-js'
+import { Portal } from 'solid-js/web'
+import { sshHostsBackend } from '~/api/sshHosts'
 import { LabeledField } from '~/components/common/LabeledField'
 import { LoadingMenu } from '~/components/common/LoadingMenu'
 import { RefreshButton } from '~/components/common/RefreshButton'
 import { Spinner } from '~/components/common/Spinner'
+import { createSshConnectController } from '~/components/workers/createSshConnectController'
 import { SshHostDialog } from '~/components/workers/SshHostDialog'
+import {
+  buildSshHostByWorkerId,
+  formatSshTargetSummary,
+  isSshInProgress,
+  sshHostDisplayName,
+} from '~/components/workers/sshHostFormat'
 import { SshHostKeyDialog } from '~/components/workers/SshHostKeyDialog'
-import { formatSshTargetSummary } from '~/components/workers/WorkerContextMenu'
-import { SshErrorCode, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { SshErrorCode } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
@@ -53,11 +60,7 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
   })
 
   const [showSshDialog, setShowSshDialog] = createSignal(false)
-  const [connectingHostId, setConnectingHostId] = createSignal<string | null>(null)
   const [sshError, setSshError] = createSignal<string | null>(null)
-  const [keyDialogHost, setKeyDialogHost] = createSignal<SshHost | null>(null)
-  const [keyDialogBusy, setKeyDialogBusy] = createSignal(false)
-  const [keyDialogError, setKeyDialogError] = createSignal<string | null>(null)
 
   const sshHosts = () => (props.state.sshHosts
     ? props.state.sshHosts()
@@ -67,14 +70,7 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
     ? props.state.sshAvailable()
     : sshHostsBackend() !== 'unavailable')
 
-  const sshHostByWorkerId = createMemo(() => {
-    const byWorker = new Map<string, SshHost>()
-    for (const host of sshHosts()) {
-      if (host.workerId)
-        byWorker.set(host.workerId, host)
-    }
-    return byWorker
-  })
+  const sshHostByWorkerId = createMemo(() => buildSshHostByWorkerId(sshHosts()))
 
   async function selectConnectedWorker(workerId: string): Promise<void> {
     if (disposed || !workerId)
@@ -88,97 +84,23 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
       props.state.setWorkerId(workerId)
   }
 
-  // Watch the SSH host currently being connected from the selector dropdown.
-  createEffect(() => {
-    const hostId = connectingHostId()
-    if (!hostId)
-      return
-    const host = sshHosts().find(h => h.id === hostId) ?? sshHostsStore.hostById(hostId)
-    if (!host)
-      return
-    const state = host.status?.state
-    if (state === SshHostState.CONNECTED && host.workerId) {
-      setConnectingHostId(null)
+  const sshConnect = createSshConnectController({
+    resolveHost: id => sshHosts().find(h => h.id === id) ?? sshHostsStore.hostById(id),
+    requireWorkerId: true,
+    onConnected: (host) => {
       setSshError(null)
-      void selectConnectedWorker(host.workerId)
-      return
-    }
-    if (state === SshHostState.ERROR) {
-      setConnectingHostId(null)
-      const code = host.status?.errorCode
-      if (code === SshErrorCode.HOST_KEY_UNKNOWN || code === SshErrorCode.HOST_KEY_CHANGED) {
-        setKeyDialogError(null)
-        setKeyDialogHost(host)
-      }
-      else {
-        setSshError(host.status?.errorMessage || 'Failed to connect SSH host.')
-      }
-    }
-  })
-
-  async function connectSavedHost(hostId: string, opts?: { trustHostKey?: boolean, expectedHostKeyFingerprint?: string }): Promise<void> {
-    setSshError(null)
-    setConnectingHostId(hostId)
-    try {
-      const updated = await connectSshHost({
-        id: hostId,
-        ...(opts?.trustHostKey !== undefined
-          ? { trustHostKey: opts.trustHostKey }
-          : {}),
-        ...(opts?.expectedHostKeyFingerprint !== undefined
-          ? { expectedHostKeyFingerprint: opts.expectedHostKeyFingerprint }
-          : {}),
-      })
-      if (disposed)
-        return
-      sshHostsStore.upsertHost(updated)
-      const state = updated.status?.state
-      if (state === SshHostState.CONNECTED && updated.workerId) {
-        setConnectingHostId(null)
-        await selectConnectedWorker(updated.workerId)
-        return
-      }
-      if (state === SshHostState.ERROR) {
-        setConnectingHostId(null)
-        const code = updated.status?.errorCode
-        if (code === SshErrorCode.HOST_KEY_UNKNOWN || code === SshErrorCode.HOST_KEY_CHANGED) {
-          setKeyDialogError(null)
-          setKeyDialogHost(updated)
-        }
-        else {
-          setSshError(updated.status?.errorMessage || 'Failed to connect SSH host.')
-        }
-        return
-      }
+      return selectConnectedWorker(host.workerId)
+    },
+    onConnectError: (_host, message) => {
+      setSshError(message)
+    },
+    onRequestError: (err) => {
+      setSshError(formatErrorMessage(err, 'Failed to connect SSH host.'))
+    },
+    onRefetchHosts: () => {
       void sshHostsStore.refetch()
-    }
-    catch (err) {
-      if (!disposed) {
-        setConnectingHostId(null)
-        setSshError(formatErrorMessage(err, 'Failed to connect SSH host.'))
-      }
-    }
-  }
-
-  async function handleTrustHostKey(host: SshHost, fingerprint: string): Promise<void> {
-    setKeyDialogBusy(true)
-    setKeyDialogError(null)
-    try {
-      setKeyDialogHost(null)
-      await connectSavedHost(host.id, {
-        trustHostKey: true,
-        expectedHostKeyFingerprint: fingerprint,
-      })
-    }
-    catch (err) {
-      if (!disposed)
-        setKeyDialogError(formatErrorMessage(err, 'Failed to trust SSH host key.'))
-    }
-    finally {
-      if (!disposed)
-        setKeyDialogBusy(false)
-    }
-  }
+    },
+  })
 
   // Warm the per-worker metadata when the menu OPENS.
   //
@@ -232,10 +154,10 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
 
     const savedOffline = sshHosts().filter(host => !host.workerId || !onlineIds.has(host.workerId))
     for (const host of savedOffline) {
-      const hostLabel = host.config?.displayName || host.config?.target || host.id
-      const isBusy = () => host.id === connectingHostId()
-        || host.status?.state === SshHostState.CONNECTING
-        || host.status?.state === SshHostState.RECONNECTING
+      const hostLabel = sshHostDisplayName(host)
+      const isBusy = () => host.id === sshConnect.startingHostId()
+        || host.id === sshConnect.connectingHostId()
+        || isSshInProgress(host)
       list.push({
         value: `${SSH_CONNECT_PREFIX}${host.id}`,
         label: hostLabel,
@@ -261,7 +183,7 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
   })
 
   const connectingHost = createMemo(() => {
-    const id = connectingHostId()
+    const id = sshConnect.connectingHostId() ?? sshConnect.startingHostId()
     if (!id)
       return undefined
     return sshHosts().find(h => h.id === id) ?? sshHostsStore.hostById(id)
@@ -274,7 +196,8 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
     }
     if (value.startsWith(SSH_CONNECT_PREFIX)) {
       const hostId = value.slice(SSH_CONNECT_PREFIX.length)
-      void connectSavedHost(hostId)
+      setSshError(null)
+      void sshConnect.connect(hostId)
       return
     }
     props.state.setWorkerId(value)
@@ -303,39 +226,43 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
             <div data-testid="worker-selector-ssh-connecting">
               <Spinner size="xs" />
               {' '}
-              {host().status?.stageDetail || host().status?.stage || `Connecting to ${host().config?.displayName || host().config?.target || host().id}...`}
+              {host().status?.stageDetail || host().status?.stage || `Connecting to ${sshHostDisplayName(host())}...`}
             </div>
           )}
         </Show>
       </LabeledField>
 
+      {/* Portal both dialogs out of WorkerDialogShell's <form>/<dialog> so
+          submitting SshHostDialog never bubbles into or nests inside the outer form. */}
       <Show when={showSshDialog()}>
-        <SshHostDialog
-          onConnected={(_host, workerId) => {
-            void selectConnectedWorker(workerId)
-          }}
-          onClose={() => setShowSshDialog(false)}
-        />
+        <Portal>
+          <SshHostDialog
+            onConnected={(_host, workerId) => {
+              void selectConnectedWorker(workerId)
+            }}
+            onClose={() => setShowSshDialog(false)}
+          />
+        </Portal>
       </Show>
 
-      <Show when={keyDialogHost()} keyed>
+      <Show when={sshConnect.keyDialogHost()} keyed>
         {host => (
-          <SshHostKeyDialog
-            mode={host.status?.errorCode === SshErrorCode.HOST_KEY_CHANGED
-              ? 'changed'
-              : 'unknown'}
-            hostLabel={host.config?.displayName || host.config?.target || host.id}
-            hostEndpoint={formatSshTargetSummary(host)}
-            keyType={host.status?.hostKeyType ?? ''}
-            fingerprint={host.status?.hostKeyFingerprint ?? ''}
-            busy={keyDialogBusy()}
-            error={keyDialogError()}
-            onTrust={fp => void handleTrustHostKey(host, fp)}
-            onClose={() => {
-              setKeyDialogHost(null)
-              setKeyDialogError(null)
-            }}
-          />
+          <Portal>
+            <SshHostKeyDialog
+              mode={host.status?.errorCode === SshErrorCode.HOST_KEY_CHANGED
+                ? 'changed'
+                : 'unknown'}
+              hostLabel={sshHostDisplayName(host)}
+              hostEndpoint={formatSshTargetSummary(host)}
+              knownHostsEntry={host.status?.hostKeyKnownHostsEntry ?? ''}
+              keyType={host.status?.hostKeyType ?? ''}
+              fingerprint={host.status?.hostKeyFingerprint ?? ''}
+              busy={sshConnect.keyDialogBusy()}
+              error={sshConnect.keyDialogError()}
+              onTrust={fp => void sshConnect.trustHostKey(host, fp)}
+              onClose={sshConnect.closeKeyDialog}
+            />
+          </Portal>
         )}
       </Show>
     </>

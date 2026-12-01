@@ -437,7 +437,10 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		watcher.Go(func() {
 			for {
 				select {
-				case <-cfg.ReconnectWake:
+				case _, ok := <-cfg.ReconnectWake:
+					if !ok {
+						return
+					}
 					client.WakeReconnect()
 				case <-runReturned:
 					return

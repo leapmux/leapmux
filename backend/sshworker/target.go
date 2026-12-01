@@ -12,11 +12,13 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/util/pathutil"
 )
 
 // DefaultRemoteDataDir is the default remote directory storing SSH Worker
@@ -36,11 +38,12 @@ const EnvSSHWorkerBinary = "LEAPMUX_SSH_WORKER_BINARY"
 // SshError is a structured SSH error carrying an actionable SshErrorCode and
 // optional host-key details.
 type SshError struct {
-	Code               leapmuxv1.SshErrorCode
-	Message            string
-	HostKeyType        string
-	HostKeyFingerprint string
-	Cause              error
+	Code                   leapmuxv1.SshErrorCode
+	Message                string
+	HostKeyType            string
+	HostKeyFingerprint     string
+	HostKeyKnownHostsEntry string
+	Cause                  error
 }
 
 func (e *SshError) Error() string {
@@ -230,17 +233,6 @@ func CanonicalTarget(cfg *leapmuxv1.SshHostConfig) (string, error) {
 	return formatCanonicalTarget(user, parsed.Host, port), nil
 }
 
-// TargetHash returns the 32-byte SHA-256 digest used for encrypted DB indexing
-// and uniqueness without storing plaintext SSH targets.
-func TargetHash(ownerUserID, canonicalTarget string) []byte {
-	h := sha256.New()
-	h.Write([]byte("ssh-target-v1\x00"))
-	h.Write([]byte(ownerUserID))
-	h.Write([]byte{0})
-	h.Write([]byte(canonicalTarget))
-	return h.Sum(nil)
-}
-
 // HubKey returns the collision-free 16-hex-char identifier isolating remote
 // Worker state and bridge sockets per Hub owner and SSH host record.
 func HubKey(ownerUserID, sshHostID string) string {
@@ -254,22 +246,22 @@ func HubKey(ownerUserID, sshHostID string) string {
 
 // allowedExtraSSHOptionKeys is the strict closed allowlist of OpenSSH -o keys
 // permitted in SshHostConfig.extra_ssh_options (lowercase canonical keys).
-var allowedExtraSSHOptionKeys = map[string]string{
-	"connecttimeout":            "ConnectTimeout",
-	"serveraliveinterval":       "ServerAliveInterval",
-	"serveralivecountmax":       "ServerAliveCountMax",
-	"compression":               "Compression",
-	"ipqos":                     "IPQoS",
-	"addressfamily":             "AddressFamily",
-	"identitiesonly":            "IdentitiesOnly",
-	"preferredauthentications":  "PreferredAuthentications",
-	"pubkeyacceptedalgorithms":  "PubkeyAcceptedAlgorithms",
-	"hostkeyalgorithms":         "HostKeyAlgorithms",
-	"ciphers":                   "Ciphers",
-	"macs":                      "MACs",
-	"kexalgorithms":             "KexAlgorithms",
-	"gssapiauthentication":      "GSSAPIAuthentication",
-	"gssapidelegatecredentials": "GSSAPIDelegateCredentials",
+var allowedExtraSSHOptionKeys = map[string]struct{}{
+	"connecttimeout":            {},
+	"serveraliveinterval":       {},
+	"serveralivecountmax":       {},
+	"compression":               {},
+	"ipqos":                     {},
+	"addressfamily":             {},
+	"identitiesonly":            {},
+	"preferredauthentications":  {},
+	"pubkeyacceptedalgorithms":  {},
+	"hostkeyalgorithms":         {},
+	"ciphers":                   {},
+	"macs":                      {},
+	"kexalgorithms":             {},
+	"gssapiauthentication":      {},
+	"gssapidelegatecredentials": {},
 }
 
 // ValidateConfig validates every field of SshHostConfig against OpenSSH option
@@ -283,6 +275,23 @@ func ValidateConfig(cfg *leapmuxv1.SshHostConfig) error {
 	}
 	if port := cfg.GetPort(); port < 0 || port > 65535 {
 		return fmt.Errorf("ssh port %d must be between 0 and 65535", port)
+	}
+	switch cfg.GetBinarySource() {
+	case leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UNSPECIFIED,
+		leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
+		leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UPLOAD,
+		leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD,
+		leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING:
+	default:
+		return fmt.Errorf("invalid ssh binary_source %d", cfg.GetBinarySource())
+	}
+	switch cfg.GetTransportMode() {
+	case leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_UNSPECIFIED,
+		leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
+		leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE,
+		leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT:
+	default:
+		return fmt.Errorf("invalid ssh transport_mode %d", cfg.GetTransportMode())
 	}
 	if user := cfg.GetUser(); user != "" {
 		if err := validateUser(user); err != nil {
@@ -312,9 +321,71 @@ func ValidateConfig(cfg *leapmuxv1.SshHostConfig) error {
 	return nil
 }
 
+// NormalizeAndValidateConfig trims string fields, defaults unspecified
+// BinarySource and TransportMode enums to AUTO, validates the config, and
+// returns the normalized copy alongside its canonical target key.
+func NormalizeAndValidateConfig(in *leapmuxv1.SshHostConfig) (*leapmuxv1.SshHostConfig, string, error) {
+	if in == nil {
+		return nil, "", errors.New("ssh host config is required")
+	}
+	cfg := &leapmuxv1.SshHostConfig{
+		Target:          strings.TrimSpace(in.GetTarget()),
+		DisplayName:     strings.TrimSpace(in.GetDisplayName()),
+		User:            strings.TrimSpace(in.GetUser()),
+		Port:            in.GetPort(),
+		IdentityFile:    strings.TrimSpace(in.GetIdentityFile()),
+		ProxyJump:       strings.TrimSpace(in.GetProxyJump()),
+		RemoteDataDir:   strings.TrimSpace(in.GetRemoteDataDir()),
+		BinarySource:    in.GetBinarySource(),
+		TransportMode:   in.GetTransportMode(),
+		AutoConnect:     in.GetAutoConnect(),
+		ForwardAgent:    in.GetForwardAgent(),
+		ExtraSshOptions: slices.Clone(in.GetExtraSshOptions()),
+	}
+	if cfg.BinarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UNSPECIFIED {
+		cfg.BinarySource = leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO
+	}
+	if cfg.TransportMode == leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_UNSPECIFIED {
+		cfg.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO
+	}
+	if err := ValidateConfig(cfg); err != nil {
+		return nil, "", err
+	}
+	canonical, err := CanonicalTarget(cfg)
+	if err != nil {
+		return nil, "", err
+	}
+	return cfg, canonical, nil
+}
+
+// ConnectionFieldsChanged reports whether any field that affects an active SSH
+// connection or remote Worker bootstrap differs between prev and next
+// (ignoring display-only metadata such as DisplayName and AutoConnect).
+func ConnectionFieldsChanged(prev, next *leapmuxv1.SshHostConfig) bool {
+	return prev.GetTarget() != next.GetTarget() ||
+		prev.GetUser() != next.GetUser() ||
+		prev.GetPort() != next.GetPort() ||
+		prev.GetIdentityFile() != next.GetIdentityFile() ||
+		prev.GetProxyJump() != next.GetProxyJump() ||
+		prev.GetRemoteDataDir() != next.GetRemoteDataDir() ||
+		prev.GetForwardAgent() != next.GetForwardAgent() ||
+		!slices.Equal(prev.GetExtraSshOptions(), next.GetExtraSshOptions()) ||
+		prev.GetBinarySource() != next.GetBinarySource() ||
+		prev.GetTransportMode() != next.GetTransportMode()
+}
+
+// ValidateTrustHostKey enforces that trust_host_key=true always supplies a
+// non-empty expected_host_key_fingerprint.
+func ValidateTrustHostKey(trustHostKey bool, expectedFingerprint string) error {
+	if trustHostKey && strings.TrimSpace(expectedFingerprint) == "" {
+		return errors.New("expected_host_key_fingerprint is required when trust_host_key is true")
+	}
+	return nil
+}
+
 // ValidateHubIdentityFile validates that a Hub-side identity_file path stays
 // inside the Hub OS user's ~/.ssh directory with no ".." traversal or symlink
-// escape.
+// escape (including nested absent paths and dangling symlinks).
 func ValidateHubIdentityFile(path string) error {
 	if path == "" {
 		return nil
@@ -326,15 +397,10 @@ func ValidateHubIdentityFile(path string) error {
 	if err != nil || home == "" {
 		return errors.New("cannot resolve user home directory for identity_file validation")
 	}
-	sshDir := filepath.Clean(filepath.Join(home, ".ssh"))
-	if evalDir, evalErr := filepath.EvalSymlinks(sshDir); evalErr == nil {
-		sshDir = evalDir
-	}
+	sshDir := pathutil.CanonicalizeAbsent(filepath.Join(home, ".ssh"))
 
-	expanded := path
-	if strings.HasPrefix(expanded, "~/") {
-		expanded = filepath.Join(home, expanded[2:])
-	} else if !filepath.IsAbs(expanded) {
+	expanded := pathutil.ExpandHome(path, home)
+	if !filepath.IsAbs(expanded) {
 		return fmt.Errorf("identity_file %q must be an absolute path or start with '~/' inside ~/.ssh", path)
 	}
 
@@ -345,19 +411,49 @@ func ValidateHubIdentityFile(path string) error {
 		}
 	}
 
-	cleaned := filepath.Clean(expanded)
-	resolved := cleaned
-	if evalPath, evalErr := filepath.EvalSymlinks(cleaned); evalErr == nil {
-		resolved = evalPath
-	} else if evalParent, parentErr := filepath.EvalSymlinks(filepath.Dir(cleaned)); parentErr == nil {
-		resolved = filepath.Join(evalParent, filepath.Base(cleaned))
+	resolved, err := resolvePathFollowingDanglingSymlinks(expanded)
+	if err != nil {
+		return fmt.Errorf("validate identity_file %q: %w", path, err)
 	}
 
-	rel, err := filepath.Rel(sshDir, resolved)
-	if err != nil || rel == "." || rel == ".." || strings.HasPrefix(rel, ".."+string(filepath.Separator)) || filepath.IsAbs(rel) {
+	if !pathutil.HasPathPrefix(resolved, sshDir) || pathutil.SamePath(resolved, sshDir) {
 		return fmt.Errorf("identity_file %q must reside inside %s", path, sshDir)
 	}
 	return nil
+}
+
+func resolvePathFollowingDanglingSymlinks(p string) (string, error) {
+	cur := filepath.Clean(p)
+	var tail []string
+	for range 40 {
+		if resolved, err := filepath.EvalSymlinks(cur); err == nil {
+			parts := append([]string{resolved}, tail...)
+			return filepath.Clean(filepath.Join(parts...)), nil
+		} else if !errors.Is(err, os.ErrNotExist) {
+			return "", err
+		}
+		if fi, lErr := os.Lstat(cur); lErr == nil && fi.Mode()&os.ModeSymlink != 0 {
+			linkTarget, rErr := os.Readlink(cur)
+			if rErr != nil {
+				return "", rErr
+			}
+			if !filepath.IsAbs(linkTarget) {
+				linkTarget = filepath.Join(filepath.Dir(cur), linkTarget)
+			}
+			parts := append([]string{linkTarget}, tail...)
+			cur = filepath.Clean(filepath.Join(parts...))
+			tail = nil
+			continue
+		}
+		parent := filepath.Dir(cur)
+		if parent == cur {
+			parts := append([]string{cur}, tail...)
+			return filepath.Clean(filepath.Join(parts...)), nil
+		}
+		tail = append([]string{filepath.Base(cur)}, tail...)
+		cur = parent
+	}
+	return "", errors.New("too many symbolic links while validating identity_file")
 }
 
 func parsePort(s string) (int32, error) {

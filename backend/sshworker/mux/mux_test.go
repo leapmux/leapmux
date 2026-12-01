@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"io"
+	"net"
 	"os"
 	"strings"
 	"sync"
@@ -434,5 +435,124 @@ func TestMuxProtocolErrors(t *testing.T) {
 		_, err := client.Open(ctx)
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "bridge shutting down")
+	})
+
+	t.Run("returns session error on abnormal teardown instead of clean EOF", func(t *testing.T) {
+		client, server := newPipePair(t,
+			Config{KeepaliveInterval: -1, KeepaliveTimeout: -1},
+			Config{KeepaliveInterval: -1, KeepaliveTimeout: -1},
+		)
+		ctx := testutil.DeadlineContext(t)
+		acceptCh := make(chan net.Conn, 1)
+		go func() {
+			c, _ := server.Accept()
+			acceptCh <- c
+		}()
+		cStream, err := client.Open(ctx)
+		require.NoError(t, err)
+		sConn := <-acceptCh
+		require.NotNil(t, sConn)
+		defer func() { _ = sConn.Close() }()
+
+		client.closeWithError(ErrKeepaliveTimeout)
+		buf := make([]byte, 16)
+		_, readErr := cStream.Read(buf)
+		assert.ErrorIs(t, readErr, ErrKeepaliveTimeout)
+	})
+
+	t.Run("enforces expired read deadline even when bytes are buffered", func(t *testing.T) {
+		client, server := newPipePair(t,
+			Config{KeepaliveInterval: -1, KeepaliveTimeout: -1},
+			Config{KeepaliveInterval: -1, KeepaliveTimeout: -1},
+		)
+		ctx := testutil.DeadlineContext(t)
+		acceptCh := make(chan net.Conn, 1)
+		go func() {
+			c, _ := server.Accept()
+			acceptCh <- c
+		}()
+		cStream, err := client.Open(ctx)
+		require.NoError(t, err)
+		st := cStream.(*Stream)
+		sConn := <-acceptCh
+		require.NotNil(t, sConn)
+		defer func() { _ = cStream.Close(); _ = sConn.Close() }()
+
+		_, err = sConn.Write([]byte("buffered-bytes"))
+		require.NoError(t, err)
+		require.Eventually(t, func() bool {
+			st.mu.Lock()
+			defer st.mu.Unlock()
+			return st.readBuf.Len() == len("buffered-bytes")
+		}, 5*time.Second, 5*time.Millisecond)
+
+		require.NoError(t, cStream.SetReadDeadline(time.Unix(1, 0)))
+		buf := make([]byte, 32)
+		n, err := cStream.Read(buf)
+		assert.Zero(t, n)
+		assert.ErrorIs(t, err, os.ErrDeadlineExceeded)
+	})
+
+	t.Run("rejects oversized FrameWindowUpdate delta with ErrProtocol", func(t *testing.T) {
+		var wire bytes.Buffer
+		// Open client-initiated stream 2, then send a 0x80000000 window update.
+		var openHdr [HeaderSize]byte
+		openHdr[0] = ProtocolVersion
+		openHdr[1] = FrameOpen
+		binary.BigEndian.PutUint32(openHdr[3:7], 2)
+		wire.Write(openHdr[:])
+
+		var wuHdr [HeaderSize]byte
+		wuHdr[0] = ProtocolVersion
+		wuHdr[1] = FrameWindowUpdate
+		binary.BigEndian.PutUint32(wuHdr[3:7], 2)
+		binary.BigEndian.PutUint32(wuHdr[7:11], 4)
+		wire.Write(wuHdr[:])
+		var delta [4]byte
+		binary.BigEndian.PutUint32(delta[:], 0x80000000)
+		wire.Write(delta[:])
+
+		sess := New(&wire, io.Discard, Config{IsServer: true, KeepaliveInterval: -1, KeepaliveTimeout: -1})
+		defer sess.Wait()
+		<-sess.Done()
+		assert.ErrorIs(t, sess.Err(), ErrProtocol)
+	})
+
+	t.Run("serializes concurrent Stream.Write and HalfClose without ErrProtocol", func(t *testing.T) {
+		client, server := newPipePair(t,
+			Config{KeepaliveInterval: -1, KeepaliveTimeout: -1},
+			Config{KeepaliveInterval: -1, KeepaliveTimeout: -1},
+		)
+		ctx := testutil.DeadlineContext(t)
+		const iterations = 40
+		for range iterations {
+			acceptCh := make(chan net.Conn, 1)
+			go func() {
+				c, _ := server.Accept()
+				acceptCh <- c
+			}()
+			cStream, err := client.Open(ctx)
+			require.NoError(t, err)
+			sConn := <-acceptCh
+			require.NotNil(t, sConn)
+
+			st := cStream.(*Stream)
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() {
+				defer wg.Done()
+				_, _ = st.Write([]byte("concurrent-write-payload"))
+			}()
+			go func() {
+				defer wg.Done()
+				_ = st.HalfClose()
+			}()
+			wg.Wait()
+
+			_, _ = io.ReadAll(sConn)
+			_ = sConn.Close()
+			_ = cStream.Close()
+		}
+		assert.NoError(t, server.Err(), "concurrent Write and HalfClose must never cause FrameData after FrameHalfClose")
 	})
 }

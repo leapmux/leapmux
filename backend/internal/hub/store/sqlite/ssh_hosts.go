@@ -123,8 +123,16 @@ func (s *sshHostStore) ListByOwner(ctx context.Context, ownerUserID userid.UserI
 	return store.MapSliceErr(rows, s.conn.fromDBSshHost)
 }
 
-func (s *sshHostStore) ListAutoConnect(ctx context.Context) ([]store.SshHost, error) {
-	rows, err := s.conn.q.ListAutoConnectSshHosts(ctx)
+func (s *sshHostStore) ListAutoConnect(ctx context.Context, adminOnly bool) ([]store.SshHost, error) {
+	var (
+		rows []gendb.SshHost
+		err  error
+	)
+	if adminOnly {
+		rows, err = s.conn.q.ListAutoConnectAdminSshHosts(ctx)
+	} else {
+		rows, err = s.conn.q.ListAutoConnectSshHosts(ctx)
+	}
 	if err != nil {
 		return nil, s.conn.queryError(err)
 	}
@@ -136,7 +144,8 @@ func (s *sshHostStore) Update(ctx context.Context, p store.UpdateSshHostParams) 
 	if target == "" {
 		target = p.Config.Target
 	}
-	if p.ID == "" || p.OwnerUserID.IsZero() || target == "" {
+	owner, ok := userid.OwnerFilter(p.OwnerUserID)
+	if p.ID == "" || !ok || target == "" {
 		return store.ErrInvalidArgument
 	}
 	payload, err := sqlutil.SealSshHostConfig(s.conn.ks, p.ID, p.Config)
@@ -150,6 +159,7 @@ func (s *sshHostStore) Update(ctx context.Context, p store.UpdateSshHostParams) 
 		TransportMode: p.TransportMode,
 		AutoConnect:   ptrconv.BoolToInt64(p.AutoConnect),
 		ID:            p.ID,
+		OwnerUserID:   owner,
 	})
 	if err != nil {
 		return s.conn.queryError(err)

@@ -209,8 +209,10 @@ func (c *Client) Clock() quartz.Clock { return c.clock }
 
 // WakeReconnect interrupts any in-progress reconnect backoff or Hub-requested
 // retry delay so the Worker immediately attempts a fresh connection.
+// A wake arriving while the Worker is already admitted on an active Hub stream
+// is ignored so it cannot linger and skip a later retry delay or backoff.
 func (c *Client) WakeReconnect() {
-	if c.reconnectWake == nil {
+	if c.reconnectWake == nil || c.identityReceived.Load() {
 		return
 	}
 	select {
@@ -552,6 +554,11 @@ func (c *Client) handleMessage(msg *leapmuxv1.ConnectResponse) {
 	case *leapmuxv1.ConnectResponse_WorkerIdentity:
 		if c.OnWorkerIdentity == nil || c.OnWorkerIdentity(payload.WorkerIdentity) {
 			c.identityReceived.Store(true)
+			// Discard any reconnect wake queued before the stream was admitted.
+			select {
+			case <-c.reconnectWake:
+			default:
+			}
 			// The accepted identity is the connection transition: the
 			// Hub admitted this worker's hello, keys and all.
 			if c.OnConnectionState != nil {
@@ -640,6 +647,12 @@ func (c *Client) connectWithReconnect(ctx context.Context, authToken string, con
 	// The number of consecutive HTTP 401 upgrade refusals.
 	bareUnauthenticated := 0
 	for {
+		// Drain any stale reconnect wakeup queued before or during the previous
+		// connection so it cannot skip a future hubRetryDelay or backoff wait.
+		select {
+		case <-c.reconnectWake:
+		default:
+		}
 		start := c.clock.Now(hubReconnectTimeTag)
 		err := connectToHub(ctx, authToken)
 		connectionErr := err
@@ -690,8 +703,13 @@ func (c *Client) connectWithReconnect(ctx context.Context, authToken string, con
 
 		// If the Hub sent a shutdown notification with a retry delay,
 		// honour it before reconnecting. Consume the value (swap to 0)
-		// so it only applies once.
+		// so it only applies once, and discard any stale wake queued while
+		// the previous stream was still open.
 		if delay := c.hubRetryDelay.Swap(0); delay > 0 {
+			select {
+			case <-c.reconnectWake:
+			default:
+			}
 			slog.Info("hub requested reconnect delay", "delay_seconds", delay)
 			ok, _ := waitOrWake(ctx, c.clock, time.Duration(delay)*time.Second, hubRequestedRetryTimerTag, c.reconnectWake)
 			if !ok {

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -16,12 +17,14 @@ import (
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/sshworker"
 )
 
 const (
 	defaultSshConnectTimeout = 3 * time.Minute
 	defaultSshTestTimeout    = 90 * time.Second
+	sshStopWorkerTimeout     = 60 * time.Second
 )
 
 func newSshCommand() *cobra.Command {
@@ -240,7 +243,7 @@ func newSshCommand() *cobra.Command {
 		Run:      runSshBridge,
 	})
 
-	grp := cli.Group("ssh", "Connect, inspect, and manage zero-install SSH-hosted Workers",
+	grp := withSshPolicy(cli.Group("ssh", "Connect, inspect, and manage zero-install SSH-hosted Workers",
 		listCmd,
 		getCmd,
 		connectCmd,
@@ -251,7 +254,7 @@ func newSshCommand() *cobra.Command {
 		configGroup,
 		trustCmd,
 		bridgeCmd,
-	)
+	), commandSshPolicy{sshManagement: true})
 	cli.DisallowInheritedFlags(grp, "ssh")
 	return grp
 }
@@ -259,9 +262,8 @@ func newSshCommand() *cobra.Command {
 // rejectSshMutationInsideTab enforces the tab-sandbox boundary on all 8
 // non-read-only `leapmux ssh` subcommands. Only `ssh list` and `ssh get` are
 // permitted inside a LeapMux tab.
-func rejectSshMutationInsideTab(peer control.Peer) error {
-	_, isIPC := peer.(*control.WorkerIPCClient)
-	if inTabEnv() || isIPC {
+func rejectSshMutationInsideTab() error {
+	if inTabEnv() {
 		return cli.Newf(cli.CodePermissionDenied, "this ssh command is not allowed inside a LeapMux tab").
 			WithHint(`run it outside a LeapMux tab; only "leapmux ssh list" and "leapmux ssh get" are available inside a tab`)
 	}
@@ -486,6 +488,33 @@ func parseSshTransportMode(raw string) (leapmuxv1.SshTransportMode, error) {
 	}
 }
 
+func formatSshConfigEndpoint(cfg *leapmuxv1.SshHostConfig) string {
+	raw := strings.TrimSpace(cfg.GetTarget())
+	if parsed, err := sshworker.ParseTarget(raw); err == nil {
+		user := parsed.User
+		if u := strings.TrimSpace(cfg.GetUser()); u != "" {
+			user = u
+		}
+		port := parsed.Port
+		if cfg.GetPort() > 0 {
+			port = cfg.GetPort()
+		}
+		host := parsed.Host
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		out := host
+		if user != "" {
+			out = user + "@" + out
+		}
+		if port > 0 {
+			out = fmt.Sprintf("%s:%d", out, port)
+		}
+		return out
+	}
+	return raw
+}
+
 func sshHostRowOf(h *leapmuxv1.SshHost) sshHostRow {
 	cfg := h.GetConfig()
 	st := h.GetStatus()
@@ -493,13 +522,7 @@ func sshHostRowOf(h *leapmuxv1.SshHost) sshHostRow {
 	if name == "" {
 		name = cfg.GetTarget()
 	}
-	target := cfg.GetTarget()
-	if cfg.GetUser() != "" && !strings.Contains(target, "@") && !strings.HasPrefix(target, "ssh://") {
-		target = cfg.GetUser() + "@" + target
-	}
-	if cfg.GetPort() > 0 && !strings.Contains(target, ":") {
-		target = fmt.Sprintf("%s:%d", target, cfg.GetPort())
-	}
+	target := formatSshConfigEndpoint(cfg)
 	return sshHostRow{
 		ID:                  h.GetId(),
 		Name:                name,
@@ -609,13 +632,40 @@ func promptTrustHostKey(inv *cli.Invocation, label, endpoint, keyType, fingerpri
 	return ans == "y" || ans == "yes", nil
 }
 
-func hostKeyChangedCLIError(target, keyType, fingerprint string) error {
+func sshErrorKnownHostsEntry(err error) string {
+	var se *sshworker.SshError
+	if errors.As(err, &se) {
+		return se.HostKeyKnownHostsEntry
+	}
+	return ""
+}
+
+func formatKnownHostsResetEntry(knownHostsEntry, target string) string {
+	entry := strings.TrimSpace(knownHostsEntry)
+	if entry == "" {
+		if parsed, err := sshworker.ParseTarget(strings.TrimSpace(target)); err == nil {
+			if parsed.Port > 0 && parsed.Port != 22 {
+				entry = fmt.Sprintf("[%s]:%d", parsed.Host, parsed.Port)
+			} else {
+				entry = parsed.Host
+			}
+		} else {
+			entry = strings.TrimSpace(target)
+		}
+	}
+	if entry == "" {
+		return "<host>"
+	}
+	return shellquote.POSIX.Arg(entry)
+}
+
+func hostKeyChangedCLIError(target, knownHostsEntry, keyType, fingerprint string) error {
 	msg := fmt.Sprintf("SSH host key for %q has changed; connection refused", target)
 	if fingerprint != "" {
 		msg += fmt.Sprintf(" (presented %s %s)", keyType, fingerprint)
 	}
 	return cli.Newf(cli.CodePermissionDenied, "%s", msg).
-		WithHint(`verify the server key with its administrator, then reset with "ssh-keygen -R %s"`, target)
+		WithHint(`verify the server key with its administrator, then reset with "ssh-keygen -R %s"`, formatKnownHostsResetEntry(knownHostsEntry, target))
 }
 
 func hostKeyUnknownCLIError(target, keyType, fingerprint string) error {
@@ -625,6 +675,63 @@ func hostKeyUnknownCLIError(target, keyType, fingerprint string) error {
 	}
 	return cli.Newf(cli.CodePermissionDenied, "%s", msg).
 		WithHint(`verify and trust it with "leapmux ssh trust %s" or pass --trust-host-key`, target)
+}
+
+func confirmTrustUnknownHostKey(
+	inv *cli.Invocation,
+	label, endpoint, keyType, fingerprint string,
+	autoTrust bool,
+	nonInteractiveErr error,
+	abortedMsg string,
+) error {
+	if autoTrust {
+		return nil
+	}
+	if !canPromptSshInteractive(inv) {
+		return nonInteractiveErr
+	}
+	if label == "" {
+		label = endpoint
+	}
+	ok, err := promptTrustHostKey(inv, label, endpoint, keyType, fingerprint)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return cli.Newf(cli.CodePermissionDenied, "%s", abortedMsg)
+	}
+	return nil
+}
+
+// preTrustHubHostKey probes the remote host key on the Hub when a caller asks
+// for `--trust-host-key --no-wait` (async connect does not surface
+// HOST_KEY_UNKNOWN synchronously). Returns the verified fingerprint to pass on
+// the async connect request, or empty string when the host key is already trusted.
+func preTrustHubHostKey(
+	ctx context.Context,
+	c *control.HubClient,
+	cfg *leapmuxv1.SshHostConfig,
+) (trust bool, expectedFP string, err error) {
+	resp, err := c.SshHostServiceLong().TestSshHost(ctx, &leapmuxv1.TestSshHostRequest{
+		Config:       cfg,
+		TrustHostKey: false,
+	})
+	if err != nil {
+		return false, "", err
+	}
+	res := resp.GetResult()
+	switch res.GetErrorCode() {
+	case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED:
+		return false, "", hostKeyChangedCLIError(cfg.GetTarget(), res.GetHostKeyKnownHostsEntry(), res.GetHostKeyType(), res.GetHostKeyFingerprint())
+	case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN:
+		fp := res.GetHostKeyFingerprint()
+		if fp == "" {
+			return false, "", hostKeyUnknownCLIError(cfg.GetTarget(), res.GetHostKeyType(), fp)
+		}
+		return true, fp, nil
+	default:
+		return false, "", nil
+	}
 }
 
 // resolveHubOrLocalSshHosts lists SSH hosts from the Hub (when Hub SSH is enabled
@@ -713,19 +820,13 @@ func runSshGet(inv *cli.Invocation) (any, error) {
 	}
 	defer s.Close()
 
-	hosts, hubEnabled, err := listSshHostsForPeer(s.ctx, s.c)
+	hosts, _, err := listSshHostsForPeer(s.ctx, s.c)
 	if err != nil {
 		return nil, err
 	}
 	host, err := resolveSavedSshHost(hosts, ref)
 	if err != nil {
 		return nil, err
-	}
-	if hubEnabled {
-		var resp leapmuxv1.GetSshHostResponse
-		if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.SshHostServiceGetSshHostProcedure, &leapmuxv1.GetSshHostRequest{Id: host.GetId()}, &resp); err == nil && resp.GetHost() != nil {
-			host = resp.GetHost()
-		}
 	}
 	return sshHostRowOf(host), nil
 }
@@ -803,7 +904,7 @@ func buildSshConfigFromFlags(inv *cli.Invocation, target string, base *leapmuxv1
 }
 
 func runSshConnect(inv *cli.Invocation) (any, error) {
-	if err := rejectSshMutationInsideTab(nil); err != nil {
+	if err := rejectSshMutationInsideTab(); err != nil {
 		return nil, err
 	}
 	target, err := requireNonEmptyArg(inv, "target")
@@ -819,14 +920,11 @@ func runSshConnect(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	if err := rejectSshMutationInsideTab(c); err != nil {
-		return nil, err
-	}
 
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
 
-	hubEnabled, err := control.HubSshEnabled(ctx, c)
+	hosts, hubEnabled, err := listSshHostsForPeer(ctx, c)
 	if err != nil {
 		return nil, err
 	}
@@ -837,7 +935,11 @@ func runSshConnect(inv *cli.Invocation) (any, error) {
 			WithHint("set LEAPMUX_SSH_WORKER_BINARY on the Hub process to override the uploaded Worker binary")
 	}
 
-	cfg, err := buildSshConfigFromFlags(inv, target, nil)
+	var baseCfg *leapmuxv1.SshHostConfig
+	if saved, _ := control.ResolveSshHostInSlice(hosts, target); saved != nil {
+		baseCfg = saved.GetConfig()
+	}
+	cfg, err := buildSshConfigFromFlags(inv, target, baseCfg)
 	if err != nil {
 		return nil, err
 	}
@@ -861,14 +963,12 @@ func runSshConnect(inv *cli.Invocation) (any, error) {
 		return nil, cli.Usagef("persistent SSH bridge mode on a Hub with SSH disabled must stay running in the foreground").
 			WithHint(`run "leapmux ssh bridge %s" to hold the SSH bridge open, or pass --transport direct if the remote host can reach the Hub directly`, target)
 	}
-	if cfg.GetTransportMode() == leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO {
-		cfg.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT
-	}
 	host, cleanup, err := connectLocalSshWithPrompt(ctx, inv, mgr, control.LocalConnectOptions{
 		Config:             cfg,
 		OverrideBinaryPath: workerBinary,
 		TrustHostKey:       trustFlag,
 		WaitOnline:         !noWait,
+		ForceDirect:        cfg.GetTransportMode() == leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
 	}, false)
 	if cleanup != nil {
 		_ = cleanup()
@@ -891,9 +991,22 @@ func ensureHubSshHostWithPrompt(
 	trustFlag bool,
 	waitOnline bool,
 ) (*leapmuxv1.SshHost, error) {
+	var (
+		initTrust bool
+		initFP    string
+	)
+	if trustFlag && !waitOnline {
+		var pErr error
+		initTrust, initFP, pErr = preTrustHubHostKey(ctx, c, cfg)
+		if pErr != nil {
+			return nil, pErr
+		}
+	}
 	resp, err := c.SshHostServiceLong().EnsureSshHost(ctx, &leapmuxv1.EnsureSshHostRequest{
-		Config:     cfg,
-		WaitOnline: waitOnline,
+		Config:                     cfg,
+		TrustHostKey:               initTrust,
+		ExpectedHostKeyFingerprint: initFP,
+		WaitOnline:                 waitOnline,
 	})
 	if err != nil {
 		return nil, err
@@ -902,48 +1015,47 @@ func ensureHubSshHostWithPrompt(
 	if host == nil {
 		return nil, errors.New("hub returned an empty SSH host response")
 	}
+	return handleHubConnectResult(ctx, inv, c, host, cfg.GetDisplayName(), cfg.GetTarget(), trustFlag, waitOnline, "host key not trusted; connection aborted")
+}
+
+func handleHubConnectResult(
+	ctx context.Context,
+	inv *cli.Invocation,
+	c *control.HubClient,
+	host *leapmuxv1.SshHost,
+	label, target string,
+	trustFlag, waitOnline bool,
+	abortedMsg string,
+) (*leapmuxv1.SshHost, error) {
 	st := host.GetStatus()
 	switch st.GetErrorCode() {
 	case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED:
-		return nil, hostKeyChangedCLIError(cfg.GetTarget(), st.GetHostKeyType(), st.GetHostKeyFingerprint())
+		return nil, hostKeyChangedCLIError(target, st.GetHostKeyKnownHostsEntry(), st.GetHostKeyType(), st.GetHostKeyFingerprint())
 	case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN:
 		fp := st.GetHostKeyFingerprint()
 		keyType := st.GetHostKeyType()
 		if fp == "" {
-			return nil, hostKeyUnknownCLIError(cfg.GetTarget(), keyType, fp)
+			return nil, hostKeyUnknownCLIError(target, keyType, fp)
 		}
-		approved := trustFlag
-		if !approved {
-			if !canPromptSshInteractive(inv) {
-				return nil, hostKeyUnknownCLIError(cfg.GetTarget(), keyType, fp)
-			}
-			label := cfg.GetDisplayName()
-			if label == "" {
-				label = cfg.GetTarget()
-			}
-			ok, pErr := promptTrustHostKey(inv, label, cfg.GetTarget(), keyType, fp)
-			if pErr != nil {
-				return nil, pErr
-			}
-			if !ok {
-				return nil, cli.Newf(cli.CodePermissionDenied, "host key not trusted; connection aborted")
-			}
-			approved = true
+		if err := confirmTrustUnknownHostKey(
+			inv, label, target, keyType, fp, trustFlag,
+			hostKeyUnknownCLIError(target, keyType, fp),
+			abortedMsg,
+		); err != nil {
+			return nil, err
 		}
-		if approved {
-			retryResp, rErr := c.SshHostServiceLong().ConnectSshHost(ctx, &leapmuxv1.ConnectSshHostRequest{
-				Id:                         host.GetId(),
-				TrustHostKey:               true,
-				ExpectedHostKeyFingerprint: fp,
-				WaitOnline:                 waitOnline,
-			})
-			if rErr != nil {
-				return nil, rErr
-			}
-			host = retryResp.GetHost()
-			if host.GetStatus().GetErrorCode() == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
-				return nil, hostKeyChangedCLIError(cfg.GetTarget(), host.GetStatus().GetHostKeyType(), host.GetStatus().GetHostKeyFingerprint())
-			}
+		retryResp, rErr := c.SshHostServiceLong().ConnectSshHost(ctx, &leapmuxv1.ConnectSshHostRequest{
+			Id:                         host.GetId(),
+			TrustHostKey:               true,
+			ExpectedHostKeyFingerprint: fp,
+			WaitOnline:                 waitOnline,
+		})
+		if rErr != nil {
+			return nil, rErr
+		}
+		host = retryResp.GetHost()
+		if host.GetStatus().GetErrorCode() == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
+			return nil, hostKeyChangedCLIError(target, host.GetStatus().GetHostKeyKnownHostsEntry(), host.GetStatus().GetHostKeyType(), host.GetStatus().GetHostKeyFingerprint())
 		}
 	default:
 	}
@@ -975,7 +1087,7 @@ func connectLocalSshWithPrompt(
 	code := sshworker.ErrorCodeOf(err)
 	st := host.GetStatus()
 	if code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED || st.GetErrorCode() == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
-		return nil, nil, hostKeyChangedCLIError(opts.Config.GetTarget(), st.GetHostKeyType(), st.GetHostKeyFingerprint())
+		return nil, nil, hostKeyChangedCLIError(opts.Config.GetTarget(), cmp.Or(st.GetHostKeyKnownHostsEntry(), sshErrorKnownHostsEntry(err)), st.GetHostKeyType(), st.GetHostKeyFingerprint())
 	}
 	if code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN || st.GetErrorCode() == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN {
 		fp := st.GetHostKeyFingerprint()
@@ -989,22 +1101,12 @@ func connectLocalSshWithPrompt(
 		if fp == "" {
 			return nil, nil, hostKeyUnknownCLIError(opts.Config.GetTarget(), keyType, fp)
 		}
-		approved := opts.TrustHostKey
-		if !approved {
-			if !canPromptSshInteractive(inv) {
-				return nil, nil, hostKeyUnknownCLIError(opts.Config.GetTarget(), keyType, fp)
-			}
-			label := opts.Config.GetDisplayName()
-			if label == "" {
-				label = opts.Config.GetTarget()
-			}
-			ok, pErr := promptTrustHostKey(inv, label, opts.Config.GetTarget(), keyType, fp)
-			if pErr != nil {
-				return nil, nil, pErr
-			}
-			if !ok {
-				return nil, nil, cli.Newf(cli.CodePermissionDenied, "host key not trusted; connection aborted")
-			}
+		if err := confirmTrustUnknownHostKey(
+			inv, opts.Config.GetDisplayName(), opts.Config.GetTarget(), keyType, fp, opts.TrustHostKey,
+			hostKeyUnknownCLIError(opts.Config.GetTarget(), keyType, fp),
+			"host key not trusted; connection aborted",
+		); err != nil {
+			return nil, nil, err
 		}
 		retryOpts := opts
 		retryOpts.TrustHostKey = true
@@ -1012,7 +1114,7 @@ func connectLocalSshWithPrompt(
 		host, cleanup, err = mgr.StartBridge(ctx, retryOpts, forceBridge)
 		if err != nil {
 			if sshworker.ErrorCodeOf(err) == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
-				return nil, nil, hostKeyChangedCLIError(opts.Config.GetTarget(), host.GetStatus().GetHostKeyType(), host.GetStatus().GetHostKeyFingerprint())
+				return nil, nil, hostKeyChangedCLIError(opts.Config.GetTarget(), cmp.Or(host.GetStatus().GetHostKeyKnownHostsEntry(), sshErrorKnownHostsEntry(err)), host.GetStatus().GetHostKeyType(), host.GetStatus().GetHostKeyFingerprint())
 			}
 			return nil, nil, err
 		}
@@ -1022,7 +1124,7 @@ func connectLocalSshWithPrompt(
 }
 
 func runSshDisconnect(inv *cli.Invocation) (any, error) {
-	if err := rejectSshMutationInsideTab(nil); err != nil {
+	if err := rejectSshMutationInsideTab(); err != nil {
 		return nil, err
 	}
 	ref, err := requireNonEmptyArg(inv, "host")
@@ -1034,10 +1136,17 @@ func runSshDisconnect(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	if err := rejectSshMutationInsideTab(c); err != nil {
-		return nil, err
+
+	stopWorker := boolFlag(inv, "stop-worker")
+	var (
+		ctx    context.Context
+		cancel context.CancelFunc
+	)
+	if stopWorker {
+		ctx, cancel = context.WithTimeout(s.ctx, sshStopWorkerTimeout)
+	} else {
+		ctx, cancel = rpcDeadline(s.ctx)
 	}
-	ctx, cancel := rpcDeadline(s.ctx)
 	defer cancel()
 
 	hosts, hubEnabled, err := listSshHostsForPeer(ctx, c)
@@ -1048,7 +1157,6 @@ func runSshDisconnect(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	stopWorker := boolFlag(inv, "stop-worker")
 	if hubEnabled {
 		resp, err := c.SshHostServiceLong().DisconnectSshHost(ctx, &leapmuxv1.DisconnectSshHostRequest{
 			Id:               host.GetId(),
@@ -1060,14 +1168,16 @@ func runSshDisconnect(inv *cli.Invocation) (any, error) {
 		return sshHostRowOf(resp.GetHost()), nil
 	}
 
+	if !stopWorker {
+		return nil, cli.Usagef("this Hub has SSH disabled; there is no persistent Hub-managed SSH bridge to disconnect for %q", host.GetConfig().GetTarget()).
+			WithHint(`stop the foreground "leapmux ssh bridge" process directly, or pass --stop-worker to stop the remote Worker daemon`)
+	}
 	mgr, err := control.NewLocalSshManager(c, nil)
 	if err != nil {
 		return nil, err
 	}
-	if stopWorker {
-		if err := mgr.StopRemoteWorker(ctx, host); err != nil {
-			return nil, err
-		}
+	if err := mgr.StopRemoteWorker(ctx, host); err != nil {
+		return nil, err
 	}
 	host.Status = &leapmuxv1.SshHostStatus{
 		State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED,
@@ -1076,7 +1186,7 @@ func runSshDisconnect(inv *cli.Invocation) (any, error) {
 }
 
 func runSshReconnect(inv *cli.Invocation) (any, error) {
-	if err := rejectSshMutationInsideTab(nil); err != nil {
+	if err := rejectSshMutationInsideTab(); err != nil {
 		return nil, err
 	}
 	ref, err := requireNonEmptyArg(inv, "host")
@@ -1092,9 +1202,6 @@ func runSshReconnect(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	if err := rejectSshMutationInsideTab(c); err != nil {
-		return nil, err
-	}
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
 
@@ -1110,51 +1217,46 @@ func runSshReconnect(inv *cli.Invocation) (any, error) {
 	noWait := boolFlag(inv, "no-wait")
 
 	if hubEnabled {
+		// Force a fresh bridge when already connected/connecting/reconnecting so
+		// `leapmux ssh reconnect` never acts as a silent no-op.
+		state := host.GetStatus().GetState()
+		if state == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED ||
+			state == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTING ||
+			state == leapmuxv1.SshHostState_SSH_HOST_STATE_RECONNECTING {
+			if _, dErr := c.SshHostServiceLong().DisconnectSshHost(ctx, &leapmuxv1.DisconnectSshHostRequest{
+				Id:               host.GetId(),
+				StopRemoteWorker: false,
+			}); dErr != nil {
+				return nil, dErr
+			}
+		}
+		var (
+			initTrust bool
+			initFP    string
+		)
+		if trustFlag && noWait {
+			var pErr error
+			initTrust, initFP, pErr = preTrustHubHostKey(ctx, c, host.GetConfig())
+			if pErr != nil {
+				return nil, pErr
+			}
+		}
 		resp, err := c.SshHostServiceLong().ConnectSshHost(ctx, &leapmuxv1.ConnectSshHostRequest{
-			Id:         host.GetId(),
-			WaitOnline: !noWait,
+			Id:                         host.GetId(),
+			TrustHostKey:               initTrust,
+			ExpectedHostKeyFingerprint: initFP,
+			WaitOnline:                 !noWait,
 		})
 		if err != nil {
 			return nil, err
 		}
-		updated := resp.GetHost()
-		st := updated.GetStatus()
-		switch st.GetErrorCode() {
-		case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED:
-			return nil, hostKeyChangedCLIError(host.GetConfig().GetTarget(), st.GetHostKeyType(), st.GetHostKeyFingerprint())
-		case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN:
-			fp := st.GetHostKeyFingerprint()
-			keyType := st.GetHostKeyType()
-			approved := trustFlag
-			if !approved {
-				if !canPromptSshInteractive(inv) {
-					return nil, hostKeyUnknownCLIError(host.GetConfig().GetTarget(), keyType, fp)
-				}
-				ok, pErr := promptTrustHostKey(inv, host.GetConfig().GetTarget(), host.GetConfig().GetTarget(), keyType, fp)
-				if pErr != nil {
-					return nil, pErr
-				}
-				if !ok {
-					return nil, cli.Newf(cli.CodePermissionDenied, "host key not trusted; reconnection aborted")
-				}
-			}
-			retryResp, rErr := c.SshHostServiceLong().ConnectSshHost(ctx, &leapmuxv1.ConnectSshHostRequest{
-				Id:                         host.GetId(),
-				TrustHostKey:               true,
-				ExpectedHostKeyFingerprint: fp,
-				WaitOnline:                 !noWait,
-			})
-			if rErr != nil {
-				return nil, rErr
-			}
-			updated = retryResp.GetHost()
-			if updated.GetStatus().GetErrorCode() == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
-				return nil, hostKeyChangedCLIError(host.GetConfig().GetTarget(), updated.GetStatus().GetHostKeyType(), updated.GetStatus().GetHostKeyFingerprint())
-			}
-		default:
-		}
-		if !noWait && updated.GetStatus().GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR {
-			return nil, cli.Newf(cli.CodeInternal, "%s", updated.GetStatus().GetErrorMessage())
+		updated, err := handleHubConnectResult(
+			ctx, inv, c, resp.GetHost(),
+			host.GetConfig().GetDisplayName(), host.GetConfig().GetTarget(),
+			trustFlag, !noWait, "host key not trusted; reconnection aborted",
+		)
+		if err != nil {
+			return nil, err
 		}
 		return sshHostRowOf(updated), nil
 	}
@@ -1168,13 +1270,11 @@ func runSshReconnect(inv *cli.Invocation) (any, error) {
 		return nil, cli.Usagef("persistent SSH bridge mode on a Hub with SSH disabled must stay running in the foreground").
 			WithHint(`run "leapmux ssh bridge %s"`, cfg.GetTarget())
 	}
-	if cfg.GetTransportMode() == leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO {
-		cfg.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT
-	}
 	reconnected, cleanup, err := connectLocalSshWithPrompt(ctx, inv, mgr, control.LocalConnectOptions{
 		Config:       cfg,
 		TrustHostKey: trustFlag,
 		WaitOnline:   !noWait,
+		ForceDirect:  cfg.GetTransportMode() == leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
 	}, false)
 	if cleanup != nil {
 		_ = cleanup()
@@ -1186,7 +1286,7 @@ func runSshReconnect(inv *cli.Invocation) (any, error) {
 }
 
 func runSshRemove(inv *cli.Invocation) (any, error) {
-	if err := rejectSshMutationInsideTab(nil); err != nil {
+	if err := rejectSshMutationInsideTab(); err != nil {
 		return nil, err
 	}
 	ref, err := requireNonEmptyArg(inv, "host")
@@ -1198,10 +1298,18 @@ func runSshRemove(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	if err := rejectSshMutationInsideTab(c); err != nil {
-		return nil, err
+
+	deregister := !boolFlag(inv, "keep-worker")
+	stopRemote := boolFlag(inv, "stop-worker")
+	var (
+		ctx    context.Context
+		cancel context.CancelFunc
+	)
+	if stopRemote {
+		ctx, cancel = context.WithTimeout(s.ctx, sshStopWorkerTimeout)
+	} else {
+		ctx, cancel = rpcDeadline(s.ctx)
 	}
-	ctx, cancel := rpcDeadline(s.ctx)
 	defer cancel()
 
 	hosts, hubEnabled, err := listSshHostsForPeer(ctx, c)
@@ -1212,8 +1320,6 @@ func runSshRemove(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	deregister := !boolFlag(inv, "keep-worker")
-	stopRemote := boolFlag(inv, "stop-worker")
 
 	if hubEnabled {
 		if _, err := c.SshHostServiceLong().DeleteSshHost(ctx, &leapmuxv1.DeleteSshHostRequest{
@@ -1241,7 +1347,7 @@ func runSshRemove(inv *cli.Invocation) (any, error) {
 }
 
 func runSshTest(inv *cli.Invocation) (any, error) {
-	if err := rejectSshMutationInsideTab(nil); err != nil {
+	if err := rejectSshMutationInsideTab(); err != nil {
 		return nil, err
 	}
 	target, err := requireNonEmptyArg(inv, "target")
@@ -1257,9 +1363,6 @@ func runSshTest(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	if err := rejectSshMutationInsideTab(c); err != nil {
-		return nil, err
-	}
 	ctx, cancel := context.WithTimeout(s.ctx, timeout)
 	defer cancel()
 
@@ -1310,16 +1413,16 @@ func runSshTest(inv *cli.Invocation) (any, error) {
 }
 
 func runSshConfigList(inv *cli.Invocation) (any, error) {
-	if err := rejectSshMutationInsideTab(nil); err != nil {
+	if err := rejectSshMutationInsideTab(); err != nil {
 		return nil, err
 	}
-	var resp *leapmuxv1.DiscoverSshConfigHostsResponse
+	var (
+		resp       *leapmuxv1.DiscoverSshConfigHostsResponse
+		savedLocal []*leapmuxv1.SshHost
+	)
 	s, c, err := openDirectHubSession(inv)
 	if err == nil {
 		defer s.Close()
-		if tabErr := rejectSshMutationInsideTab(c); tabErr != nil {
-			return nil, tabErr
-		}
 		ctx, cancel := rpcDeadline(s.ctx)
 		defer cancel()
 		if enabled, eErr := control.HubSshEnabled(ctx, c); eErr == nil && enabled {
@@ -1328,6 +1431,12 @@ func runSshConfigList(inv *cli.Invocation) (any, error) {
 				return nil, dErr
 			}
 			resp = hubResp
+		} else if eErr == nil {
+			if mgr, mErr := control.NewLocalSshManager(c, nil); mErr == nil {
+				if localHosts, lErr := mgr.ListSaved(ctx); lErr == nil {
+					savedLocal = localHosts
+				}
+			}
 		}
 	}
 	if resp == nil {
@@ -1336,6 +1445,13 @@ func runSshConfigList(inv *cli.Invocation) (any, error) {
 		localResp, dErr := sshworker.DiscoverSSHConfigHosts(ctx, "")
 		if dErr != nil {
 			return nil, dErr
+		}
+		if len(savedLocal) > 0 {
+			savedRefs := make([]sshworker.SavedHostRef, len(savedLocal))
+			for i, h := range savedLocal {
+				savedRefs[i] = sshworker.SavedHostRef{ID: h.GetId(), Config: h.GetConfig()}
+			}
+			sshworker.AnnotateDiscoveredHosts(localResp.GetHosts(), savedRefs)
 		}
 		resp = localResp
 	}
@@ -1360,8 +1476,35 @@ func runSshConfigList(inv *cli.Invocation) (any, error) {
 	}, nil
 }
 
+func sshTestConfirmsHostKeyTrusted(res *leapmuxv1.SshTestResult) bool {
+	if res == nil {
+		return false
+	}
+	return res.GetReachable() || res.GetErrorCode() == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED
+}
+
+func sshTestFailureCLIError(res *leapmuxv1.SshTestResult, fallback string) error {
+	msg := res.GetErrorMessage()
+	if msg == "" {
+		msg = fallback
+	}
+	code := cli.CodeInternal
+	switch res.GetErrorCode() {
+	case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT:
+		code = cli.CodeTimeout
+	case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE,
+		leapmuxv1.SshErrorCode_SSH_ERROR_CODE_SSH_UNAVAILABLE,
+		leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BRIDGE_DISCONNECTED:
+		code = cli.CodeUnavailable
+	case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED:
+		code = cli.CodePermissionDenied
+	default:
+	}
+	return cli.Newf(code, "%s", msg)
+}
+
 func runSshTrust(inv *cli.Invocation) (any, error) {
-	if err := rejectSshMutationInsideTab(nil); err != nil {
+	if err := rejectSshMutationInsideTab(); err != nil {
 		return nil, err
 	}
 	target, err := requireNonEmptyArg(inv, "target-or-host")
@@ -1378,9 +1521,6 @@ func runSshTrust(inv *cli.Invocation) (any, error) {
 	)
 	if s, hc, sErr := openDirectHubSession(inv); sErr == nil {
 		defer s.Close()
-		if tabErr := rejectSshMutationInsideTab(hc); tabErr != nil {
-			return nil, tabErr
-		}
 		c = hc
 		checkCtx, cancel := rpcDeadline(s.ctx)
 		hosts, enabled, lErr := listSshHostsForPeer(checkCtx, hc)
@@ -1412,25 +1552,20 @@ func runSshTrust(inv *cli.Invocation) (any, error) {
 		res := resp.GetResult()
 		switch res.GetErrorCode() {
 		case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED:
-			return nil, hostKeyChangedCLIError(cfg.GetTarget(), res.GetHostKeyType(), res.GetHostKeyFingerprint())
+			return nil, hostKeyChangedCLIError(cfg.GetTarget(), res.GetHostKeyKnownHostsEntry(), res.GetHostKeyType(), res.GetHostKeyFingerprint())
 		case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN:
 			fp := res.GetHostKeyFingerprint()
 			keyType := res.GetHostKeyType()
 			if fp == "" {
 				return nil, cli.Newf(cli.CodeInternal, "failed to retrieve host key fingerprint for %q", cfg.GetTarget())
 			}
-			if !yesFlag {
-				if !canPromptSshInteractive(inv) {
-					return nil, cli.Usagef("refusing to trust unknown host key non-interactively (key %s %s)", keyType, fp).
-						WithHint("re-run interactively or pass --yes after verifying the fingerprint")
-				}
-				ok, pErr := promptTrustHostKey(inv, cfg.GetTarget(), cfg.GetTarget(), keyType, fp)
-				if pErr != nil {
-					return nil, pErr
-				}
-				if !ok {
-					return nil, cli.Newf(cli.CodePermissionDenied, "host key not trusted")
-				}
+			if err := confirmTrustUnknownHostKey(
+				inv, cfg.GetTarget(), cfg.GetTarget(), keyType, fp, yesFlag,
+				cli.Usagef("refusing to trust unknown host key non-interactively (key %s %s)", keyType, fp).
+					WithHint("re-run interactively or pass --yes after verifying the fingerprint"),
+				"host key not trusted",
+			); err != nil {
+				return nil, err
 			}
 			trustResp, tErr := c.SshHostServiceLong().TestSshHost(ctx, &leapmuxv1.TestSshHostRequest{
 				Config:                     cfg,
@@ -1440,8 +1575,12 @@ func runSshTrust(inv *cli.Invocation) (any, error) {
 			if tErr != nil {
 				return nil, tErr
 			}
-			if trustResp.GetResult().GetErrorCode() == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
-				return nil, hostKeyChangedCLIError(cfg.GetTarget(), trustResp.GetResult().GetHostKeyType(), trustResp.GetResult().GetHostKeyFingerprint())
+			trustRes := trustResp.GetResult()
+			if trustRes.GetErrorCode() == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
+				return nil, hostKeyChangedCLIError(cfg.GetTarget(), trustRes.GetHostKeyKnownHostsEntry(), trustRes.GetHostKeyType(), trustRes.GetHostKeyFingerprint())
+			}
+			if !sshTestConfirmsHostKeyTrusted(trustRes) {
+				return nil, sshTestFailureCLIError(trustRes, fmt.Sprintf("failed to trust host key for %q", cfg.GetTarget()))
 			}
 			return sshTrustResult{
 				Target:      cfg.GetTarget(),
@@ -1451,7 +1590,7 @@ func runSshTrust(inv *cli.Invocation) (any, error) {
 				Trusted:     true,
 			}, nil
 		default:
-			if res.GetReachable() || (res.GetErrorCode() != leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE && res.GetErrorCode() != leapmuxv1.SshErrorCode_SSH_ERROR_CODE_SSH_UNAVAILABLE) {
+			if sshTestConfirmsHostKeyTrusted(res) {
 				return sshTrustResult{
 					Target:         cfg.GetTarget(),
 					Host:           cfg.GetTarget(),
@@ -1461,24 +1600,18 @@ func runSshTrust(inv *cli.Invocation) (any, error) {
 					AlreadyTrusted: true,
 				}, nil
 			}
-			return nil, cli.Newf(cli.CodeInternal, "%s", res.GetErrorMessage())
+			return nil, sshTestFailureCLIError(res, fmt.Sprintf("failed to verify host key for %q", cfg.GetTarget()))
 		}
 	}
 
 	// Local OpenSSH host-key check & trust.
 	runner := &sshworker.Runner{}
 	state, err := sshworker.CheckHostKey(ctx, runner, cfg)
-	if err != nil {
-		if sshworker.ErrorCodeOf(err) == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
-			probe, _ := sshworker.ProbeHostKey(ctx, runner, cfg)
-			return nil, hostKeyChangedCLIError(cfg.GetTarget(), probe.KeyType, probe.Fingerprint)
-		}
-		return nil, err
-	}
 	switch state {
 	case sshworker.HostKeyChanged:
 		probe, _ := sshworker.ProbeHostKey(ctx, runner, cfg)
-		return nil, hostKeyChangedCLIError(cfg.GetTarget(), probe.KeyType, probe.Fingerprint)
+		entry := cmp.Or(sshErrorKnownHostsEntry(err), sshworker.ResolveKnownHostsEntry(ctx, runner, cfg))
+		return nil, hostKeyChangedCLIError(cfg.GetTarget(), entry, probe.KeyType, probe.Fingerprint)
 	case sshworker.HostKeyTrusted:
 		probe, _ := sshworker.ProbeHostKey(ctx, runner, cfg)
 		return sshTrustResult{
@@ -1490,28 +1623,24 @@ func runSshTrust(inv *cli.Invocation) (any, error) {
 			AlreadyTrusted: true,
 		}, nil
 	case sshworker.HostKeyUnknown:
-		probe, err := sshworker.ProbeHostKey(ctx, runner, cfg)
-		if err != nil {
+		probe, pErr := sshworker.ProbeHostKey(ctx, runner, cfg)
+		if pErr != nil {
+			return nil, pErr
+		}
+		if err := confirmTrustUnknownHostKey(
+			inv, cfg.GetTarget(), cfg.GetTarget(), probe.KeyType, probe.Fingerprint, yesFlag,
+			cli.Usagef("refusing to trust unknown host key non-interactively (key %s %s)", probe.KeyType, probe.Fingerprint).
+				WithHint("re-run interactively or pass --yes after verifying the fingerprint"),
+			"host key not trusted",
+		); err != nil {
 			return nil, err
 		}
-		if !yesFlag {
-			if !canPromptSshInteractive(inv) {
-				return nil, cli.Usagef("refusing to trust unknown host key non-interactively (key %s %s)", probe.KeyType, probe.Fingerprint).
-					WithHint("re-run interactively or pass --yes after verifying the fingerprint")
+		if tErr := sshworker.TrustHostKey(ctx, runner, cfg, probe.Fingerprint); tErr != nil {
+			if sshworker.ErrorCodeOf(tErr) == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
+				entry := cmp.Or(sshErrorKnownHostsEntry(tErr), sshworker.ResolveKnownHostsEntry(ctx, runner, cfg))
+				return nil, hostKeyChangedCLIError(cfg.GetTarget(), entry, probe.KeyType, probe.Fingerprint)
 			}
-			ok, pErr := promptTrustHostKey(inv, cfg.GetTarget(), cfg.GetTarget(), probe.KeyType, probe.Fingerprint)
-			if pErr != nil {
-				return nil, pErr
-			}
-			if !ok {
-				return nil, cli.Newf(cli.CodePermissionDenied, "host key not trusted")
-			}
-		}
-		if err := sshworker.TrustHostKey(ctx, runner, cfg, probe.Fingerprint); err != nil {
-			if sshworker.ErrorCodeOf(err) == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
-				return nil, hostKeyChangedCLIError(cfg.GetTarget(), probe.KeyType, probe.Fingerprint)
-			}
-			return nil, err
+			return nil, tErr
 		}
 		return sshTrustResult{
 			Target:      cfg.GetTarget(),
@@ -1521,12 +1650,20 @@ func runSshTrust(inv *cli.Invocation) (any, error) {
 			Trusted:     true,
 		}, nil
 	default:
+		if err != nil {
+			if sshworker.ErrorCodeOf(err) == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
+				probe, _ := sshworker.ProbeHostKey(ctx, runner, cfg)
+				entry := cmp.Or(sshErrorKnownHostsEntry(err), sshworker.ResolveKnownHostsEntry(ctx, runner, cfg))
+				return nil, hostKeyChangedCLIError(cfg.GetTarget(), entry, probe.KeyType, probe.Fingerprint)
+			}
+			return nil, err
+		}
 		return nil, cli.Newf(cli.CodeInternal, "unexpected SSH host key state for %q", cfg.GetTarget())
 	}
 }
 
 func runSshBridge(inv *cli.Invocation) (any, error) {
-	if err := rejectSshMutationInsideTab(nil); err != nil {
+	if err := rejectSshMutationInsideTab(); err != nil {
 		return nil, err
 	}
 	target, err := requireNonEmptyArg(inv, "target")
@@ -1538,9 +1675,6 @@ func runSshBridge(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	if err := rejectSshMutationInsideTab(c); err != nil {
-		return nil, err
-	}
 
 	mgr, err := control.NewLocalSshManager(c, nil)
 	if err != nil {
@@ -1553,7 +1687,7 @@ func runSshBridge(inv *cli.Invocation) (any, error) {
 	}
 
 	var baseCfg *leapmuxv1.SshHostConfig
-	if existing, lErr := mgr.List(s.ctx); lErr == nil {
+	if existing, lErr := mgr.ListSaved(s.ctx); lErr == nil {
 		if saved, _ := control.ResolveSshHostInSlice(existing, target); saved != nil {
 			baseCfg = saved.GetConfig()
 		}
@@ -1642,10 +1776,8 @@ func completeSshTargets(cmd *cobra.Command, toComplete string, includeConfigHost
 	}
 
 	if includeConfigHosts && !inTabEnv() {
-		if disc, err := sshworker.DiscoverSSHConfigHosts(ctx, ""); err == nil {
-			for _, h := range disc.GetHosts() {
-				add(h.GetAlias(), "~/.ssh/config "+h.GetHostname())
-			}
+		for _, alias := range sshworker.DiscoverSSHConfigAliases("", toComplete) {
+			add(alias, "~/.ssh/config")
 		}
 	}
 	return out, cobra.ShellCompDirectiveNoFileComp

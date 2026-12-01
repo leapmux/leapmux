@@ -252,7 +252,7 @@ Hub-side SSH management spawns `ssh` subprocesses on the Hub host using that hos
 - **`solo` and `dev`:** enabled by default (`--ssh-enabled=true`).
 - **`hub` (multi-user):** disabled by default (`--ssh-enabled=false`). Enable it explicitly with `--ssh-enabled=true`, `ssh_enabled: true` in `hub.yaml`, or `LEAPMUX_HUB_SSH_ENABLED=true`.
 
-On a multi-user Hub with `--ssh-enabled=true`, only administrators can call mutating or network SSH RPCs (`CreateSshHost`, `UpdateSshHost`, `DeleteSshHost`, `ConnectSshHost`, `DisconnectSshHost`, `TestSshHost`, `DiscoverSshConfigHosts`, and `TrustSshHostKey`). Non-administrator users on a multi-user Hub can still connect their own SSH hosts locally from **LeapMux Desktop** or from the `leapmux` CLI, where OpenSSH runs on the user's own workstation instead of the shared Hub server.
+On a multi-user Hub with `--ssh-enabled=true`, only administrators can call mutating or network SSH RPCs (`CreateSshHost`, `UpdateSshHost`, `DeleteSshHost`, `ConnectSshHost`, `DisconnectSshHost`, `TestSshHost`, `DiscoverSshConfigHosts`, and `EnsureSshHost`). Non-administrator users on a multi-user Hub can still connect their own SSH hosts locally from **LeapMux Desktop** or from the `leapmux` CLI, where OpenSSH runs on the user's own workstation instead of the shared Hub server.
 
 ## See also
 

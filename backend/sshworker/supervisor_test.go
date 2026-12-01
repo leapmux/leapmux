@@ -24,6 +24,7 @@ import (
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
+	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/sshworker/mux"
 	"github.com/leapmux/leapmux/sshworker/sshtest"
@@ -170,7 +171,17 @@ func TestHelperSupervisorBridge(t *testing.T) {
 	case "bridge_worker_deleted":
 		emitControl(BridgeControlEvent{Event: "registered", WorkerID: "wrk-to-delete", ReusedState: true, UnusedRegistrationKey: true})
 		emitControl(BridgeControlEvent{Event: "worker_started", WorkerID: "wrk-to-delete"})
-		time.Sleep(50 * time.Millisecond)
+		deleteGate := filepath.Join(stateDir, "trigger_worker_deleted")
+		for {
+			if _, err := os.Stat(deleteGate); err == nil {
+				break
+			}
+			select {
+			case <-sess.Done():
+				os.Exit(0)
+			case <-time.After(10 * time.Millisecond):
+			}
+		}
 		emitControl(BridgeControlEvent{Event: "worker_exited", Reason: "worker_deleted", Message: "deleted by hub"})
 		<-sess.Done()
 
@@ -294,7 +305,7 @@ func setupSupervisorHarness(t *testing.T, scenario string, extraEnv map[string]s
 	fakeBin := filepath.Join(fakeBinDir, "leapmux")
 	exe, err := os.Executable()
 	require.NoError(t, err)
-	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"version\" ]; then echo '0.4.0'; exit 0; fi\nexec %s -test.run=^TestHelperSupervisorBridge$\n", shellQuote(exe))
+	script := fmt.Sprintf("#!/bin/sh\nif [ \"$1\" = \"version\" ]; then echo '0.4.0'; exit 0; fi\nexec %s -test.run=^TestHelperSupervisorBridge$\n", shellquote.ForOS("linux").Arg(exe))
 	testutil.WriteExecutable(t, fakeBin, script)
 
 	envMap := map[string]string{
@@ -616,7 +627,7 @@ func TestSupervisorSingleFlightAndWorkerDeleted(t *testing.T) {
 	})
 
 	t.Run("worker_exited with worker_deleted surfaces cleanly and revokes unused key without reconnecting", func(t *testing.T) {
-		srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "bridge_worker_deleted", nil)
+		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "bridge_worker_deleted", nil)
 		cb := newFakeRegCallbacks()
 		cb.existingWorkers["wrk-to-delete"] = true
 
@@ -644,6 +655,7 @@ func TestSupervisorSingleFlightAndWorkerDeleted(t *testing.T) {
 			Config:      cfg,
 		}, ConnectOptions{TrustHostKey: true, ExpectedHostKeyFingerprint: srv.HostKeyFingerprint()})
 		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(filepath.Join(stateDir, "trigger_worker_deleted"), []byte("1"), 0o600))
 
 		select {
 		case st := <-deletedCh:
@@ -752,5 +764,79 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 		raw, err := os.ReadFile(filepath.Join(stateDir, "ephemeral_cleaned"))
 		require.NoError(t, err, "ephemeral _ssh-bridge must finish cleanup before Shutdown escalates to SIGKILL")
 		assert.Equal(t, "ephem-run-42", string(raw))
+	})
+
+	t.Run("joining single-flight Connect with WaitOnline waits even when leader skipped WaitOnline", func(t *testing.T) {
+		gateFile := filepath.Join(t.TempDir(), "release_gate")
+		srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "ok", map[string]string{
+			"LEAPMUX_SUPERVISOR_HELPER_GATE_FILE": gateFile,
+		})
+		cb := newFakeRegCallbacks()
+
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:    runner,
+			Endpoint:  endpoint,
+			Version:   "0.4.0",
+			Callbacks: cb,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		spec := HostSpec{ID: "host-join-wait", OwnerUserID: "usr-1", Config: cfg}
+		// Leader starts async connect without WaitOnline.
+		_, err = sup.Connect(context.Background(), spec, ConnectOptions{
+			TrustHostKey:               true,
+			ExpectedHostKeyFingerprint: srv.HostKeyFingerprint(),
+			Async:                      true,
+			WaitOnline:                 false,
+		})
+		require.NoError(t, err)
+
+		// Joiner requests WaitOnline=true while leader is still connecting.
+		joinDone := make(chan error, 1)
+		go func() {
+			_, joinErr := sup.Connect(context.Background(), spec, ConnectOptions{
+				WaitOnline: true,
+			})
+			joinDone <- joinErr
+		}()
+
+		require.NoError(t, os.WriteFile(gateFile, []byte("go"), 0o600))
+		require.NoError(t, <-joinDone)
+		assert.GreaterOrEqual(t, cb.waitOnlineCalled.Load(), int32(1), "joining caller with WaitOnline=true must wait for Worker readiness")
+	})
+
+	t.Run("rotated host key on ssh config alias populates resolved known_hosts entry in Test and Connect status", func(t *testing.T) {
+		srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "ok", nil)
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:    runner,
+			Endpoint:  endpoint,
+			Version:   "0.4.0",
+			Callbacks: newFakeRegCallbacks(),
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		// Trust the initial host key under the "devbox" SSH config alias.
+		require.NoError(t, TrustHostKey(context.Background(), runner, cfg, srv.HostKeyFingerprint()))
+
+		// Rotate the server key so OpenSSH reports HOST_KEY_CHANGED.
+		_, err = srv.RotateHostKey()
+		require.NoError(t, err)
+
+		wantEntry := fmt.Sprintf("[%s]:%d", srv.Host(), srv.Port())
+		testRes, err := sup.Test(context.Background(), cfg, false, "")
+		require.NoError(t, err)
+		assert.False(t, testRes.GetReachable())
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, testRes.GetErrorCode())
+		assert.Equal(t, wantEntry, testRes.GetHostKeyKnownHostsEntry())
+
+		connRes, connErr := sup.Connect(context.Background(), HostSpec{
+			ID:          "host-rotated-alias",
+			OwnerUserID: "usr-1",
+			Config:      cfg,
+		}, ConnectOptions{})
+		require.Error(t, connErr)
+		assert.Equal(t, wantEntry, connRes.Status.GetHostKeyKnownHostsEntry())
 	})
 }

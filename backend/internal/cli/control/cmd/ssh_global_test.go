@@ -3,11 +3,13 @@ package cmd
 import (
 	"context"
 	"net/http"
+	"strings"
 	"sync/atomic"
 	"testing"
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/spf13/cobra"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -35,7 +37,11 @@ type globalSshTestHub struct {
 }
 
 func (h *globalSshTestHub) GetSystemInfo(_ context.Context, _ *leapmuxv1.GetSystemInfoRequest) (*leapmuxv1.GetSystemInfoResponse, error) {
-	return &leapmuxv1.GetSystemInfoResponse{SshHostsEnabled: h.sshEnabled}, nil
+	resp := &leapmuxv1.GetSystemInfoResponse{SshHostsEnabled: h.sshEnabled}
+	if h.sshEnabled {
+		resp.SoloAccess = leapmuxv1.SoloAccess_SOLO_ACCESS_CREDENTIAL_FREE
+	}
+	return resp, nil
 }
 
 func (h *globalSshTestHub) GetCurrentUser(_ context.Context, _ *leapmuxv1.GetCurrentUserRequest) (*leapmuxv1.GetCurrentUserResponse, error) {
@@ -373,4 +379,189 @@ func TestGlobalSsh_InsideTabResolvesReadOnlyAndNeverCallsEnsure(t *testing.T) {
 	for _, proc := range h.called() {
 		assert.NotEqual(t, leapmuxv1connect.SshHostServiceEnsureSshHostProcedure, proc)
 	}
+}
+
+func TestGlobalSsh_AmbientEnvIsolationRpcPolicyAndFileOpenDir(t *testing.T) {
+	t.Run("ambient LEAPMUX_SSH does not hijack tab list, skill list, or worker rpc", func(t *testing.T) {
+		isolateCLIEnv(t)
+		h := &globalSshTestHub{
+			sshEnabled: true,
+			workers: []*leapmuxv1.Worker{
+				{Id: "wrk-local-1", Online: true},
+				{Id: "wrk-ssh-1", Online: true},
+			},
+			hosts: []*leapmuxv1.SshHost{
+				{
+					Id:       "ssh-1",
+					WorkerId: "wrk-ssh-1",
+					Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box"},
+					Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+				},
+			},
+			tabs: []*leapmuxv1.WorkspaceTab{
+				{
+					WorkspaceId: "ws-1",
+					WorkerId:    "wrk-local-1",
+					Tab:         &leapmuxv1.TabIdent{TabId: "tab-local", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+				},
+				{
+					WorkspaceId: "ws-1",
+					WorkerId:    "wrk-ssh-1",
+					Tab:         &leapmuxv1.TabIdent{TabId: "tab-ssh", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+				},
+			},
+			workspaces: []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}},
+		}
+		hubURL := startGlobalSshTestHub(t, h)
+		t.Setenv("LEAPMUX_SSH", "gpu-box")
+
+		// RIPPLE-6: ambient LEAPMUX_SSH must not filter pure Hub tab list or call EnsureSshHost.
+		tabData := runControl(t, "tab", "list", "--hub", hubURL).Data(t)
+		assert.Len(t, tabData["tabs"].([]any), 2)
+		assert.Zero(t, h.ensureCalls.Load())
+
+		// REMOVALS-1: ambient LEAPMUX_SSH must not switch skill commands into remote mode.
+		root := NewCommand()
+		skillCmd, _, err := root.Find([]string{"skill", "list"})
+		require.NoError(t, err)
+		assert.False(t, isRemoteSkillMode(&cli.Invocation{Command: skillCmd}))
+
+		// REMOVALS-2: ambient LEAPMUX_SSH must not satisfy Worker RPC target requirement.
+		runControl(t, "rpc", "WorkerSystemService/Ping", "--hub", hubURL).requireFailure(t, cli.CodeUsage)
+
+		// RIPPLE-7: --ssh is rejected on Hub procedures.
+		hubRPCFail := runControl(t, "rpc", "WorkspaceService/ListWorkspaces", "--hub", hubURL, "--ssh", "gpu-box").requireFailure(t, cli.CodeUsage)
+		assert.Contains(t, hubRPCFail.Message, "runs on the hub")
+	})
+
+	t.Run("ambient LEAPMUX_SSH with no Hub does not start ephemeral Hub for tab list", func(t *testing.T) {
+		isolateCLIEnv(t)
+		t.Setenv("LEAPMUX_SSH", "gpu-box")
+		// REMOVALS-4: tab list does not use ambient workers so it returns NoHubError (not_logged_in), not standalone SSH error.
+		f := runControl(t, "tab", "list").requireFailure(t, cli.CodeNotLoggedIn)
+		assert.NotContains(t, f.Message, "requires a running Hub when targeting SSH host")
+	})
+
+	t.Run("context.json worker ssh:<target> is recognized by extractSshIntent", func(t *testing.T) {
+		isolateCLIEnv(t)
+		require.NoError(t, control.SaveContext(control.ContextConfig{Worker: "ssh:ctx-box"}))
+		root := NewCommand()
+		cmd, _, err := root.Find([]string{"git", "status"})
+		require.NoError(t, err)
+		intent, err := extractSshIntent(&cli.Invocation{Command: cmd})
+		require.NoError(t, err)
+		assert.Equal(t, "ctx-box", intent.target)
+		assert.False(t, intent.explicit)
+		assert.False(t, intent.overridesTab)
+	})
+
+	t.Run("worker deregister ssh:<target> resolves read-only without calling EnsureSshHost", func(t *testing.T) {
+		isolateCLIEnv(t)
+		h := &globalSshTestHub{
+			sshEnabled: true,
+			hosts: []*leapmuxv1.SshHost{
+				{
+					Id:       "ssh-1",
+					WorkerId: "wrk-ssh-1",
+					Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box"},
+					Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED},
+				},
+			},
+		}
+		hubURL := startGlobalSshTestHub(t, h)
+		// RIPPLE-8: DeregisterWorker is unimplemented on stub, so we reach DeregisterWorker (not EnsureSshHost).
+		_ = runControl(t, "worker", "deregister", "ssh:gpu-box", "--hub", hubURL)
+		assert.Zero(t, h.ensureCalls.Load(), "worker deregister must never call EnsureSshHost")
+	})
+
+	t.Run("commandUsesAmbientWorker and commandAllowsTemporarySsh cover agent sessions and recoveries", func(t *testing.T) {
+		root := NewCommand()
+		for _, path := range [][]string{{"agent", "sessions"}, {"agent", "recoveries"}} {
+			cmd, _, err := root.Find(path)
+			require.NoError(t, err)
+			assert.True(t, commandUsesAmbientWorker(cmd), "ambient worker for %v", path)
+			allowed, _ := commandAllowsTemporarySsh(&cli.Invocation{Command: cmd})
+			assert.True(t, allowed, "temporary SSH for %v", path)
+		}
+		openTabCmd, _, err := root.Find([]string{"agent", "open-tab"})
+		require.NoError(t, err)
+		assert.True(t, commandUsesAmbientWorker(openTabCmd))
+	})
+
+	t.Run("lazy addCleanup on timed child runs on parent Close, not child Close", func(t *testing.T) {
+		var lazyCleaned atomic.Int32
+		parentCtx, parentCancel := context.WithCancel(t.Context())
+		parent := &session{ctx: parentCtx, cancel: parentCancel, located: newLocatedTabCache()}
+		child := parent.timed()
+		child.addCleanup(func() { lazyCleaned.Add(1) })
+		child.Close()
+		assert.Zero(t, lazyCleaned.Load(), "child.Close must not run lazy bridge cleanup")
+		parent.Close()
+		assert.Equal(t, int32(1), lazyCleaned.Load(), "parent.Close must run lazy bridge cleanup once")
+	})
+
+	t.Run("file open does not leak local tab LEAPMUX_CONTROL_WORKING_DIR onto another or SSH Worker", func(t *testing.T) {
+		isolateCLIEnv(t)
+		dispatcher := &creationPublicationDispatcher{}
+		hub := &recordingHub{
+			workers:      workerRows("worker-A", "worker-B"),
+			materialized: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
+		}
+		hubURL := startHubChannelHarness(t, hub, dispatcher).url
+
+		// Targeting another Worker via --worker must not inherit calling tab's working dir.
+		t.Setenv("LEAPMUX_CONTROL_WORKER_ID", "worker-A")
+		t.Setenv("LEAPMUX_CONTROL_WORKING_DIR", "/local/secret/tab/dir")
+		_ = runControl(t, "file", "open", "/remote/app/main.go", "--workspace", "ws-1", "--tile", "root-1", "--worker", "worker-B", "--hub", hubURL).Data(t)
+		calls := dispatcher.recorded()
+		require.Len(t, calls, 1)
+		req := calls[0].in.(*leapmuxv1.RegisterTabPayloadRequest)
+		assert.Empty(t, req.GetPayload().GetWorkingDir(), "local LEAPMUX_CONTROL_WORKING_DIR must not leak to another Worker")
+
+		// An active SSH session must never inherit LEAPMUX_CONTROL_WORKING_DIR even for the same Worker ID.
+		sshSess := &session{sshWorkerID: "worker-A"}
+		assert.Empty(t, sshSess.tabWorkingDir("worker-A"))
+	})
+
+	t.Run("workspace apply consumes ambient worker and every addWorkerFlag leaf declares policy or opt-out", func(t *testing.T) {
+		root := NewCommand()
+		applyCmd, _, err := root.Find([]string{"workspace", "apply"})
+		require.NoError(t, err)
+		assert.True(t, commandUsesAmbientWorker(applyCmd), "workspace apply must consume ambient worker")
+
+		// Leaves that register --worker via addWorkerFlag (carrying leapmux_env_default)
+		// but intentionally do NOT consume an ambient SSH worker target.
+		explicitOptOut := map[string]bool{
+			"agent fork":     true,
+			"agent search":   true,
+			"tab open-image": true,
+		}
+
+		var walk func(cmd *cobra.Command)
+		walk = func(cmd *cobra.Command) {
+			for _, sub := range cmd.Commands() {
+				if sub.HasSubCommands() {
+					walk(sub)
+					continue
+				}
+				if !sub.Runnable() {
+					continue
+				}
+				wf := sub.Flags().Lookup(workerFlag)
+				if wf == nil {
+					continue
+				}
+				if _, hasEnvDefault := wf.Annotations["leapmux_env_default"]; !hasEnvDefault {
+					continue
+				}
+				path := strings.Join(commandPathSegments(sub), " ")
+				if explicitOptOut[path] {
+					assert.False(t, commandUsesAmbientWorker(sub), "opt-out leaf %q must not consume ambient worker", path)
+				} else {
+					assert.True(t, commandUsesAmbientWorker(sub), "addWorkerFlag leaf %q must declare ambientWorker policy or explicit opt-out", path)
+				}
+			}
+		}
+		walk(root)
+	})
 }

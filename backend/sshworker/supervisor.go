@@ -2,6 +2,7 @@ package sshworker
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -9,6 +10,7 @@ import (
 	"io"
 	"math/rand/v2"
 	"net"
+	"os"
 	"runtime"
 	"strings"
 	"sync"
@@ -19,7 +21,9 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/hubtransport"
+	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/sshworker/mux"
+	"github.com/leapmux/leapmux/util/ctxutil"
 )
 
 const (
@@ -152,12 +156,12 @@ type ConnectResult struct {
 }
 
 type connectAttempt struct {
-	done           chan struct{}
-	cancel         context.CancelFunc
-	async          bool
-	waiters        int
-	resultWorkerID string
-	err            error
+	done         chan struct{}
+	cancel       context.CancelFunc
+	async        bool
+	waitedOnline bool
+	waiters      int
+	err          error
 }
 
 type liveBridge struct {
@@ -178,7 +182,9 @@ func (b *liveBridge) close(timeout time.Duration) {
 		}
 		// Close stdin so remote `_ssh-bridge` observes EOF and runs clean
 		// teardown (such as stopping an ephemeral Worker and deleting its temp
-		// directory) before GracefulClose waits and only escalates on timeout.
+		// directory). Wait for mux.Session (reading proc.StdoutPipe) to finish
+		// BEFORE calling proc.Wait() / Cmd.Wait() so os/exec never closes
+		// StdoutPipe/StderrPipe while readers are still draining.
 		if b.proc != nil && b.proc.Stdin != nil {
 			_ = b.proc.Stdin.Close()
 		}
@@ -188,11 +194,30 @@ func (b *liveBridge) close(timeout time.Duration) {
 		if b.proxyDone != nil {
 			<-b.proxyDone
 		}
+		if b.sess != nil {
+			sessDone := make(chan struct{})
+			go func() {
+				defer close(sessDone)
+				b.sess.Wait()
+			}()
+			if b.proc != nil && timeout > 0 {
+				timer := time.NewTimer(timeout)
+				select {
+				case <-sessDone:
+					timer.Stop()
+				case <-timer.C:
+					_ = b.proc.Close()
+					<-sessDone
+				}
+			} else {
+				if b.proc != nil {
+					_ = b.proc.Close()
+				}
+				<-sessDone
+			}
+		}
 		if b.proc != nil {
 			_ = b.proc.GracefulClose(timeout)
-		}
-		if b.sess != nil {
-			b.sess.Wait()
 		}
 	})
 }
@@ -206,6 +231,10 @@ type managedHost struct {
 	live          *liveBridge
 	loopCancel    context.CancelFunc
 	loopDone      chan struct{}
+
+	lastProgressNotify  time.Time
+	lastProgressPercent int32
+	lastProgressStage   string
 
 	explicitDisconnect bool
 	workerDeleted      bool
@@ -273,7 +302,7 @@ func NewSupervisor(cfg SupervisorConfig) (*Supervisor, error) {
 	cmdBuilder := cfg.RemoteCommandBuilder
 	if cmdBuilder == nil {
 		cmdBuilder = func(remoteBinPath string) string {
-			return shellQuote(remoteBinPath) + " _ssh-bridge"
+			return shellquote.ForOS("linux").Arg(remoteBinPath) + " _ssh-bridge"
 		}
 	}
 
@@ -372,7 +401,16 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 		select {
 		case <-existing.done:
 			wID, st, lastMs := s.Snapshot(spec.ID)
-			return ConnectResult{WorkerID: wID, Status: st, LastConnectedAtMs: lastMs}, existing.err
+			res := ConnectResult{WorkerID: wID, Status: st, LastConnectedAtMs: lastMs}
+			if existing.err != nil {
+				return res, existing.err
+			}
+			if opts.WaitOnline && !existing.waitedOnline && s.callbacks != nil && wID != "" {
+				if err := s.callbacks.WaitWorkerOnline(ctx, spec.OwnerUserID, wID); err != nil {
+					return res, err
+				}
+			}
+			return res, nil
 		case <-ctx.Done():
 			s.releaseAttemptWaiter(existing)
 			return snap, ctx.Err()
@@ -392,14 +430,14 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 	h.generation++
 	gen := h.generation
 
-	attemptParent := s.baseCtx
-	attemptCtx, attemptCancel := context.WithCancel(context.WithoutCancel(ctx))
-	stopBaseWatch := context.AfterFunc(attemptParent, attemptCancel)
+	attemptCtx, attemptCancel := ctxutil.WithLinkedCancel(context.WithoutCancel(ctx), s.baseCtx)
+	waitOnline := opts.WaitOnline || opts.Async
 
 	attempt := &connectAttempt{
-		done:   make(chan struct{}),
-		cancel: attemptCancel,
-		async:  opts.Async,
+		done:         make(chan struct{}),
+		cancel:       attemptCancel,
+		async:        opts.Async,
+		waitedOnline: waitOnline,
 	}
 	if !opts.Async {
 		attempt.waiters = 1
@@ -423,7 +461,6 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 
 	go func() {
 		defer s.wg.Done()
-		defer stopBaseWatch()
 		defer attemptCancel()
 		defer close(attempt.done)
 
@@ -437,9 +474,7 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			<-prevLoopDone
 		}
 
-		waitOnline := opts.WaitOnline || opts.Async
 		workerID, bridge, err := s.runConnectAttempt(attemptCtx, specCopy, gen, opts.TrustHostKey, opts.ExpectedHostKeyFingerprint, waitOnline)
-		attempt.resultWorkerID = workerID
 		attempt.err = err
 
 		s.mu.Lock()
@@ -455,21 +490,7 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			// Only write ERROR status if this generation is still current and
 			// the host was not explicitly disconnected.
 			if h.generation == gen && !h.explicitDisconnect {
-				st := cloneStatus(h.status)
-				st.State = leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR
-				st.ErrorCode = ErrorCodeOf(err)
-				st.ErrorMessage = err.Error()
-				st.ProgressPercent = -1
-				var sshErr *SshError
-				if errors.As(err, &sshErr) {
-					if sshErr.HostKeyType != "" {
-						st.HostKeyType = sshErr.HostKeyType
-					}
-					if sshErr.HostKeyFingerprint != "" {
-						st.HostKeyFingerprint = sshErr.HostKeyFingerprint
-					}
-				}
-				h.status = st
+				st := applyErrorStatusLocked(h, err)
 				wID := h.spec.WorkerID
 				lastMs := h.lastConnectedAtMs
 				s.mu.Unlock()
@@ -496,20 +517,10 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			return
 		}
 
-		st := cloneStatus(h.status)
-		st.State = leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED
-		st.Stage = "ready"
-		st.StageDetail = ""
-		st.ProgressPercent = -1
-		st.ErrorCode = leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED
-		st.ErrorMessage = ""
-		st.ReconnectAttempt = 0
-		st.NextRetryAtMs = 0
-		h.status = st
+		st := applyConnectedStatusLocked(h)
 
 		if bridge != nil {
-			loopCtx, loopCancel := context.WithCancel(context.WithoutCancel(ctx))
-			stopLoopBase := context.AfterFunc(s.baseCtx, loopCancel)
+			loopCtx, loopCancel := ctxutil.WithLinkedCancel(context.WithoutCancel(ctx), s.baseCtx)
 			loopDone := make(chan struct{})
 			h.live = bridge
 			h.loopCancel = loopCancel
@@ -521,7 +532,6 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 			s.notifyStatus(finalSpec.OwnerUserID, finalSpec.ID, finalSpec.WorkerID, cloneStatus(st), nowMs)
 			go func() {
 				defer s.wg.Done()
-				defer stopLoopBase()
 				defer loopCancel()
 				defer close(loopDone)
 				s.watchBridgeAndReconnect(loopCtx, h, finalSpec, gen, bridge)
@@ -596,9 +606,15 @@ func (s *Supervisor) DisconnectByOwner(ownerUserID string) {
 	}
 	s.mu.Unlock()
 
+	var wg sync.WaitGroup
 	for _, id := range ids {
-		s.stopHost(id, true)
+		wg.Add(1)
+		go func(hostID string) {
+			defer wg.Done()
+			s.stopHost(hostID, true)
+		}(id)
 	}
+	wg.Wait()
 }
 
 // Remove disconnects any active session for sshHostID and deletes its runtime
@@ -753,15 +769,22 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 	case <-ctx.Done():
 	}
 
-	// Close any ControlMaster sockets best-effort under a short detached timeout.
+	// Close any ControlMaster sockets best-effort concurrently under a short detached timeout.
 	masterTimeout := capTimeout(3 * time.Second)
 	masterCtx, masterCancel := context.WithTimeout(context.Background(), masterTimeout)
 	defer masterCancel()
+	var masterWG sync.WaitGroup
 	for _, hh := range handles {
 		if hh.spec.Config != nil {
-			s.runner.CloseMaster(masterCtx, hh.spec.Config)
+			cfg := hh.spec.Config
+			masterWG.Add(1)
+			go func() {
+				defer masterWG.Done()
+				s.runner.CloseMaster(masterCtx, cfg)
+			}()
 		}
 	}
+	masterWG.Wait()
 	return nil
 }
 
@@ -785,6 +808,7 @@ func (s *Supervisor) Test(ctx context.Context, cfg *leapmuxv1.SshHostConfig, tru
 		if errors.As(err, &sshErr) {
 			res.HostKeyType = sshErr.HostKeyType
 			res.HostKeyFingerprint = sshErr.HostKeyFingerprint
+			res.HostKeyKnownHostsEntry = sshErr.HostKeyKnownHostsEntry
 		}
 		if hkRes.KeyType != "" && res.HostKeyType == "" {
 			res.HostKeyType = hkRes.KeyType
@@ -792,18 +816,28 @@ func (s *Supervisor) Test(ctx context.Context, cfg *leapmuxv1.SshHostConfig, tru
 		if hkRes.Fingerprint != "" && res.HostKeyFingerprint == "" {
 			res.HostKeyFingerprint = hkRes.Fingerprint
 		}
+		if hkRes.KnownHostsEntry != "" && res.HostKeyKnownHostsEntry == "" {
+			res.HostKeyKnownHostsEntry = hkRes.KnownHostsEntry
+		}
 		return res, nil
 	}
 
 	cacheVer := CacheVersion(s.version, s.commit, s.localBinaryPath)
 	probe, err := ProbeRemote(ctx, s.runner, cfg, cacheVer)
 	if err != nil {
-		return &leapmuxv1.SshTestResult{
+		res := &leapmuxv1.SshTestResult{
 			Reachable:    false,
 			ErrorCode:    ErrorCodeOf(err),
 			ErrorMessage: err.Error(),
 			LatencyMs:    s.clock.Now().Sub(start).Milliseconds(),
-		}, nil
+		}
+		var sshErr *SshError
+		if errors.As(err, &sshErr) {
+			res.HostKeyType = sshErr.HostKeyType
+			res.HostKeyFingerprint = sshErr.HostKeyFingerprint
+			res.HostKeyKnownHostsEntry = sshErr.HostKeyKnownHostsEntry
+		}
+		return res, nil
 	}
 
 	existingPath := probe.CachedBinaryPath
@@ -836,9 +870,20 @@ func (s *Supervisor) StopRemoteWorker(ctx context.Context, spec HostSpec) error 
 	if err != nil {
 		return err
 	}
-	remoteBin := probe.CachedBinaryPath
+	remoteBin := ""
+	overridePath := strings.TrimSpace(spec.OverrideBinaryPath)
+	if overridePath == "" {
+		overridePath = strings.TrimSpace(os.Getenv(EnvSSHWorkerBinary))
+	}
+	if overridePath != "" {
+		if sum, hashErr := sha256File(overridePath); hashErr == nil && len(sum) >= 12 {
+			if existing, ok := checkRemoteOverrideHash(ctx, s.runner, spec.Config, effectiveRemoteDataDir(spec.Config), "override-"+sum[:12], sum); ok {
+				remoteBin = existing
+			}
+		}
+	}
 	if remoteBin == "" {
-		remoteBin = probe.ExistingBinaryPath
+		remoteBin = cmp.Or(probe.CachedBinaryPath, probe.FallbackCachedBinaryPath, probe.ExistingBinaryPath, probe.AnyCachedBinaryPath)
 	}
 	if remoteBin == "" {
 		// No remote binary exists, so no remote Worker is installed to stop.
@@ -859,7 +904,7 @@ func (s *Supervisor) StopRemoteWorker(ctx context.Context, spec HostSpec) error 
 	if !reply.OK {
 		return &SshError{
 			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_FAILED,
-			Message: nonEmptyOr(reply.Message, "remote worker stop failed"),
+			Message: cmp.Or(reply.Message, "remote worker stop failed"),
 		}
 	}
 	return nil
@@ -903,6 +948,13 @@ func (s *Supervisor) runConnectAttempt(
 	localBin := ""
 	if s.localBinaryPath != "" && probe.OS == runtime.GOOS && probe.Arch == runtime.GOARCH {
 		localBin = s.localBinaryPath
+	} else if probe.CachedBinaryPath == "" && probe.FallbackCachedBinaryPath != "" {
+		// On cross-platform dev builds without a commit hash, EnsureRemoteBinary
+		// caches under <ver>-local rather than <ver>-<host-sha>. Reuse that cache
+		// entry directly so reconnects do not re-download on every attempt.
+		if CacheVersion(s.version, s.commit, "") != cacheVer {
+			probe.CachedBinaryPath = probe.FallbackCachedBinaryPath
+		}
 	}
 	remoteBin, err := EnsureRemoteBinary(ctx, s.runner, cfg, probe, BootstrapOptions{
 		ExpectedVersion:    s.version,
@@ -988,7 +1040,7 @@ func (s *Supervisor) runConnectAttempt(
 	}
 
 	// 6. Launch `_ssh-bridge` (with at most one stale-state retry if remote
-	// state.json referenced a Worker that no longer exists on this Hub).
+	// state.json referred to a Worker that no longer exists on this Hub).
 	var (
 		reportedWorkerID string
 		live             *liveBridge
@@ -1008,7 +1060,7 @@ func (s *Supervisor) runConnectAttempt(
 				if !reply.OK {
 					startErr = &SshError{
 						Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_FAILED,
-						Message: nonEmptyOr(reply.Message, "remote direct registration failed"),
+						Message: cmp.Or(reply.Message, "remote direct registration failed"),
 					}
 				} else {
 					reportedWorkerID = reply.WorkerID
@@ -1026,7 +1078,7 @@ func (s *Supervisor) runConnectAttempt(
 		}
 
 		// Uniform stale-state check for BOTH bridge and direct modes: even when
-		// spec.WorkerID == "", a reused remote state.json may reference a deleted
+		// spec.WorkerID == "", a reused remote state.json may refer to a deleted
 		// Worker or another user's/host's Worker. Verify BEFORE calling
 		// SetWorkerID or revoking the freshly minted registration key!
 		if reusedState && s.callbacks != nil {
@@ -1194,51 +1246,38 @@ func (s *Supervisor) startBridgeAndAwaitRegistered(
 	}
 
 	// Wait for the "registered" control event.
-	for {
-		select {
-		case ev := <-controlCh:
-			switch ev.Event {
-			case "registered":
-				return live, ev.WorkerID, ev.ReusedState, ev.UnusedRegistrationKey, nil
-			case "error":
-				live.close(s.closeTimeoutFor(env.Ephemeral))
-				return nil, "", false, false, controlEventError(ev)
-			case "worker_exited":
-				live.close(s.closeTimeoutFor(env.Ephemeral))
-				return nil, "", false, false, &SshError{
-					Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_FAILED,
-					Message: nonEmptyOr(ev.Message, fmt.Sprintf("remote worker exited: %s", ev.Reason)),
-				}
-			}
-		case <-sess.Done():
-			live.close(s.closeTimeoutFor(env.Ephemeral))
-			return nil, "", false, false, ClassifyStderr(proc.Stderr(), nonNilErr(sess.Err(), io.EOF))
-		case <-ctx.Done():
-			live.close(s.closeTimeoutFor(env.Ephemeral))
-			return nil, "", false, false, ctx.Err()
-		}
+	ev, waitErr := awaitBridgeControlEvent(ctx, live, "registered")
+	if waitErr != nil {
+		live.close(s.closeTimeoutFor(env.Ephemeral))
+		return nil, "", false, false, waitErr
 	}
+	return live, ev.WorkerID, ev.ReusedState, ev.UnusedRegistrationKey, nil
 }
 
 func awaitWorkerStarted(ctx context.Context, live *liveBridge) error {
+	_, err := awaitBridgeControlEvent(ctx, live, "worker_started")
+	return err
+}
+
+func awaitBridgeControlEvent(ctx context.Context, live *liveBridge, wantEvent string) (BridgeControlEvent, error) {
 	for {
 		select {
 		case ev := <-live.controlCh:
 			switch ev.Event {
-			case "worker_started":
-				return nil
+			case wantEvent:
+				return ev, nil
 			case "error":
-				return controlEventError(ev)
+				return BridgeControlEvent{}, controlEventError(ev)
 			case "worker_exited":
-				return &SshError{
+				return BridgeControlEvent{}, &SshError{
 					Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_FAILED,
-					Message: nonEmptyOr(ev.Message, fmt.Sprintf("remote worker exited: %s", ev.Reason)),
+					Message: cmp.Or(ev.Message, fmt.Sprintf("remote worker exited: %s", ev.Reason)),
 				}
 			}
 		case <-live.sess.Done():
-			return ClassifyStderr(live.proc.Stderr(), nonNilErr(live.sess.Err(), io.EOF))
+			return BridgeControlEvent{}, ClassifyStderr(live.proc.Stderr(), cmp.Or(live.sess.Err(), io.EOF))
 		case <-ctx.Done():
-			return ctx.Err()
+			return BridgeControlEvent{}, ctx.Err()
 		}
 	}
 }
@@ -1421,16 +1460,7 @@ func (s *Supervisor) watchBridgeAndReconnect(
 				nowMs := s.clock.Now().UnixMilli()
 				h.lastConnectedAtMs = nowMs
 				h.live = newBridge
-				st := cloneStatus(h.status)
-				st.State = leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED
-				st.Stage = "ready"
-				st.StageDetail = ""
-				st.ProgressPercent = -1
-				st.ErrorCode = leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED
-				st.ErrorMessage = ""
-				st.ReconnectAttempt = 0
-				st.NextRetryAtMs = 0
-				h.status = st
+				st := applyConnectedStatusLocked(h)
 				wID := h.spec.WorkerID
 				s.mu.Unlock()
 				s.notifyStatus(latestSpec.OwnerUserID, latestSpec.ID, wID, cloneStatus(st), nowMs)
@@ -1449,23 +1479,7 @@ func (s *Supervisor) watchBridgeAndReconnect(
 			if isPermanentReconnectError(code) {
 				s.mu.Lock()
 				if h.generation == gen && !h.explicitDisconnect {
-					st := cloneStatus(h.status)
-					st.State = leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR
-					st.Stage = ""
-					st.ProgressPercent = -1
-					st.ErrorCode = code
-					st.ErrorMessage = recErr.Error()
-					st.NextRetryAtMs = 0
-					var sshErr *SshError
-					if errors.As(recErr, &sshErr) {
-						if sshErr.HostKeyType != "" {
-							st.HostKeyType = sshErr.HostKeyType
-						}
-						if sshErr.HostKeyFingerprint != "" {
-							st.HostKeyFingerprint = sshErr.HostKeyFingerprint
-						}
-					}
-					h.status = st
+					st := applyErrorStatusLocked(h, recErr)
 					wID := h.spec.WorkerID
 					lastMs := h.lastConnectedAtMs
 					s.mu.Unlock()
@@ -1481,21 +1495,62 @@ func (s *Supervisor) watchBridgeAndReconnect(
 	}
 }
 
+func applyConnectedStatusLocked(h *managedHost) *leapmuxv1.SshHostStatus {
+	st := cloneStatus(h.status)
+	st.State = leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED
+	st.Stage = "ready"
+	st.StageDetail = ""
+	st.ProgressPercent = -1
+	st.ErrorCode = leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED
+	st.ErrorMessage = ""
+	st.HostKeyKnownHostsEntry = ""
+	st.ReconnectAttempt = 0
+	st.NextRetryAtMs = 0
+	h.status = st
+	return st
+}
+
+func applyErrorStatusLocked(h *managedHost, err error) *leapmuxv1.SshHostStatus {
+	st := cloneStatus(h.status)
+	st.State = leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR
+	st.Stage = ""
+	st.StageDetail = ""
+	st.ProgressPercent = -1
+	st.ErrorCode = ErrorCodeOf(err)
+	st.ErrorMessage = err.Error()
+	st.HostKeyKnownHostsEntry = ""
+	st.NextRetryAtMs = 0
+	var sshErr *SshError
+	if errors.As(err, &sshErr) {
+		if sshErr.HostKeyType != "" {
+			st.HostKeyType = sshErr.HostKeyType
+		}
+		if sshErr.HostKeyFingerprint != "" {
+			st.HostKeyFingerprint = sshErr.HostKeyFingerprint
+		}
+		if sshErr.HostKeyKnownHostsEntry != "" {
+			st.HostKeyKnownHostsEntry = sshErr.HostKeyKnownHostsEntry
+		}
+	}
+	h.status = st
+	return st
+}
+
 func (s *Supervisor) monitorLiveBridge(ctx context.Context, live *liveBridge) (workerDeletedMsg string, ctxCanceled bool, droppedErr error) {
 	for {
 		select {
 		case ev := <-live.controlCh:
 			if ev.Event == "worker_exited" && ev.Reason == "worker_deleted" {
-				return nonEmptyOr(ev.Message, "remote Worker was deregistered"), false, nil
+				return cmp.Or(ev.Message, "remote Worker was deregistered"), false, nil
 			}
 			if ev.Event == "worker_exited" {
-				return "", false, errors.New(nonEmptyOr(ev.Message, "remote Worker exited"))
+				return "", false, errors.New(cmp.Or(ev.Message, "remote Worker exited"))
 			}
 			if ev.Event == "error" {
 				return "", false, controlEventError(ev)
 			}
 		case <-live.sess.Done():
-			return "", false, nonNilErr(live.sess.Err(), errors.New("SSH bridge closed"))
+			return "", false, cmp.Or(live.sess.Err(), errors.New("SSH bridge closed"))
 		case <-ctx.Done():
 			return "", true, nil
 		}
@@ -1503,6 +1558,48 @@ func (s *Supervisor) monitorLiveBridge(ctx context.Context, live *liveBridge) (w
 }
 
 func (s *Supervisor) verifyHostKey(ctx context.Context, cfg *leapmuxv1.SshHostConfig, trustHostKey bool, expectedFingerprint string) (HostKeyProbe, error) {
+	if trustHostKey {
+		// TrustHostKey acquires the known_hosts lock, checks whether the key is
+		// already trusted or changed, and otherwise probes, verifies the pinned
+		// fingerprint, and writes the entry in one locked flow.
+		if trustErr := TrustHostKey(ctx, s.runner, cfg, expectedFingerprint); trustErr != nil {
+			var sshErr *SshError
+			if errors.As(trustErr, &sshErr) {
+				if sshErr.HostKeyKnownHostsEntry == "" {
+					sshErr.HostKeyKnownHostsEntry = ResolveKnownHostsEntry(ctx, s.runner, cfg)
+				}
+				if sshErr.HostKeyType != "" && sshErr.HostKeyFingerprint != "" {
+					return HostKeyProbe{
+						KeyType:         sshErr.HostKeyType,
+						Fingerprint:     sshErr.HostKeyFingerprint,
+						KnownHostsEntry: sshErr.HostKeyKnownHostsEntry,
+					}, sshErr
+				}
+				probe, _ := ProbeHostKey(ctx, s.runner, cfg)
+				if sshErr.HostKeyType == "" {
+					sshErr.HostKeyType = probe.KeyType
+				}
+				if sshErr.HostKeyFingerprint == "" {
+					sshErr.HostKeyFingerprint = probe.Fingerprint
+				}
+				probe.KnownHostsEntry = sshErr.HostKeyKnownHostsEntry
+				return probe, sshErr
+			}
+			probe, _ := ProbeHostKey(ctx, s.runner, cfg)
+			entry := ResolveKnownHostsEntry(ctx, s.runner, cfg)
+			probe.KnownHostsEntry = entry
+			return probe, &SshError{
+				Code:                   leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+				Message:                trustErr.Error(),
+				HostKeyType:            probe.KeyType,
+				HostKeyFingerprint:     probe.Fingerprint,
+				HostKeyKnownHostsEntry: entry,
+				Cause:                  trustErr,
+			}
+		}
+		return HostKeyProbe{}, nil
+	}
+
 	state, err := CheckHostKey(ctx, s.runner, cfg)
 	if err == nil && state == HostKeyTrusted {
 		return HostKeyProbe{}, nil
@@ -1512,48 +1609,31 @@ func (s *Supervisor) verifyHostKey(ctx context.Context, cfg *leapmuxv1.SshHostCo
 	switch {
 	case state == HostKeyChanged || code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED:
 		probe, _ := ProbeHostKey(ctx, s.runner, cfg)
+		entry := cmp.Or(knownHostsEntryOf(err), ResolveKnownHostsEntry(ctx, s.runner, cfg))
+		probe.KnownHostsEntry = entry
 		return probe, &SshError{
-			Code:               leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
-			Message:            fmt.Sprintf("SSH host key for %q has changed (%s %s); remove the old entry with ssh-keygen -R before connecting", cfg.GetTarget(), probe.KeyType, probe.Fingerprint),
-			HostKeyType:        probe.KeyType,
-			HostKeyFingerprint: probe.Fingerprint,
-			Cause:              err,
+			Code:                   leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
+			Message:                fmt.Sprintf("SSH host key for %q has changed (%s %s); remove the old entry with ssh-keygen -R before connecting", cfg.GetTarget(), probe.KeyType, probe.Fingerprint),
+			HostKeyType:            probe.KeyType,
+			HostKeyFingerprint:     probe.Fingerprint,
+			HostKeyKnownHostsEntry: entry,
+			Cause:                  err,
 		}
 
 	case code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN || (err == nil && state == HostKeyUnknown):
-		if trustHostKey {
-			if trustErr := TrustHostKey(ctx, s.runner, cfg, expectedFingerprint); trustErr != nil {
-				probe, _ := ProbeHostKey(ctx, s.runner, cfg)
-				var sshErr *SshError
-				if errors.As(trustErr, &sshErr) {
-					if sshErr.HostKeyType == "" {
-						sshErr.HostKeyType = probe.KeyType
-					}
-					if sshErr.HostKeyFingerprint == "" {
-						sshErr.HostKeyFingerprint = probe.Fingerprint
-					}
-					return probe, sshErr
-				}
-				return probe, &SshError{
-					Code:               leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
-					Message:            trustErr.Error(),
-					HostKeyType:        probe.KeyType,
-					HostKeyFingerprint: probe.Fingerprint,
-					Cause:              trustErr,
-				}
-			}
-			return HostKeyProbe{}, nil
-		}
 		probe, probeErr := ProbeHostKey(ctx, s.runner, cfg)
 		if probeErr != nil {
 			return HostKeyProbe{}, probeErr
 		}
+		entry := cmp.Or(knownHostsEntryOf(err), ResolveKnownHostsEntry(ctx, s.runner, cfg))
+		probe.KnownHostsEntry = entry
 		return probe, &SshError{
-			Code:               leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
-			Message:            fmt.Sprintf("SSH host key for %q is not in known_hosts (%s %s)", cfg.GetTarget(), probe.KeyType, probe.Fingerprint),
-			HostKeyType:        probe.KeyType,
-			HostKeyFingerprint: probe.Fingerprint,
-			Cause:              err,
+			Code:                   leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+			Message:                fmt.Sprintf("SSH host key for %q is not in known_hosts (%s %s)", cfg.GetTarget(), probe.KeyType, probe.Fingerprint),
+			HostKeyType:            probe.KeyType,
+			HostKeyFingerprint:     probe.Fingerprint,
+			HostKeyKnownHostsEntry: entry,
+			Cause:                  err,
 		}
 
 	default:
@@ -1623,6 +1703,8 @@ func (s *Supervisor) updateHostStage(
 		s.mu.Unlock()
 		return
 	}
+	prevState := h.status.GetState()
+	prevStage := h.status.GetStage()
 	st := cloneStatus(h.status)
 	if st.State != leapmuxv1.SshHostState_SSH_HOST_STATE_RECONNECTING {
 		st.State = leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTING
@@ -1636,9 +1718,31 @@ func (s *Supervisor) updateHostStage(
 	h.status = st
 	wID := h.spec.WorkerID
 	lastMs := h.lastConnectedAtMs
+
+	// Throttle intermediate 1% upload/download progress ticks so status
+	// broadcasts do not flood Hub DB reads or Desktop IPC/ListWorkers refetches.
+	now := s.clock.Now()
+	isProgressOnly := mutate == nil && st.State == prevState && stage == prevStage && percent > 0 && percent < 100
+	shouldNotify := true
+	if isProgressOnly && h.lastProgressStage == stage {
+		delta := percent - h.lastProgressPercent
+		if delta < 0 {
+			delta = -delta
+		}
+		if delta < 5 && now.Sub(h.lastProgressNotify) < 250*time.Millisecond {
+			shouldNotify = false
+		}
+	}
+	if shouldNotify {
+		h.lastProgressNotify = now
+		h.lastProgressPercent = percent
+		h.lastProgressStage = stage
+	}
 	s.mu.Unlock()
 
-	s.notifyStatus(spec.OwnerUserID, spec.ID, wID, cloneStatus(st), lastMs)
+	if shouldNotify {
+		s.notifyStatus(spec.OwnerUserID, spec.ID, wID, cloneStatus(st), lastMs)
+	}
 }
 
 func (s *Supervisor) notifyStatus(ownerUserID, sshHostID, workerID string, status *leapmuxv1.SshHostStatus, lastConnectedAtMs int64) {
@@ -1686,7 +1790,7 @@ func controlEventError(ev BridgeControlEvent) *SshError {
 	}
 	return &SshError{
 		Code:    code,
-		Message: nonEmptyOr(ev.Message, "remote bridge reported an error"),
+		Message: cmp.Or(ev.Message, "remote bridge reported an error"),
 	}
 }
 
@@ -1716,15 +1820,4 @@ func cloneStatus(st *leapmuxv1.SshHostStatus) *leapmuxv1.SshHostStatus {
 		return &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED}
 	}
 	return proto.Clone(st).(*leapmuxv1.SshHostStatus)
-}
-
-func nonNilErr(err, fallback error) error {
-	if err != nil {
-		return err
-	}
-	return fallback
-}
-
-func shellQuote(s string) string {
-	return "'" + strings.ReplaceAll(s, "'", `'"'"'`) + "'"
 }

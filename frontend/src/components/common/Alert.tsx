@@ -6,11 +6,15 @@ export type AlertVariant = 'success' | 'warning' | 'error' | 'danger'
 
 export interface AlertProps {
   /** oat `data-variant`; omitted leaves the attribute off so the default (info) style applies. */
-  variant?: AlertVariant
+  'variant'?: AlertVariant
   /** Bold lead-in rendered before the body (e.g. a category label). */
-  label?: JSX.Element
+  'label'?: JSX.Element
+  /** Optional extra class name applied to the alert container. */
+  'class'?: string
+  /** Optional test identifier forwarded to the alert container. */
+  'data-testid'?: string
   /** Alert body. Rendered as escaped JSX children -- never interpolate untrusted text as HTML. */
-  children?: JSX.Element
+  'children'?: JSX.Element
 }
 
 /**
@@ -21,7 +25,7 @@ export interface AlertProps {
  */
 export function Alert(props: AlertProps): JSX.Element {
   return (
-    <div role="alert" data-variant={props.variant}>
+    <div role="alert" data-variant={props.variant} class={props.class} data-testid={props['data-testid']}>
       <Show when={props.label != null}>
         <strong>{props.label}</strong>
         {' '}

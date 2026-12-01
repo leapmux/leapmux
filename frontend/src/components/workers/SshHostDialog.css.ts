@@ -135,16 +135,10 @@ export const discoveryEmpty = style({
   textAlign: 'center',
 })
 
-export const warningCallout = style({
+export const alertRow = style({
   display: 'flex',
   alignItems: 'flex-start',
   gap: 'var(--space-2)',
-  padding: 'var(--space-3)',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--lm-warning-subtle)',
-  border: '1px solid var(--warning)',
-  color: 'var(--warning-text)',
-  fontSize: 'var(--text-7)',
 })
 
 export const unavailableCallout = style({

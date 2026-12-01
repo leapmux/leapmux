@@ -35,22 +35,24 @@ function renderMenu(opts?: { hasTunnels?: boolean, autoRegistered?: boolean, onl
 
   render(() => (
     <WorkerContextMenu
-      workerInfo={{
-        name: 'test',
-        os: 'linux',
-        arch: 'amd64',
-        homeDir: '/home',
-        version: '1.0',
-        commitHash: '',
-        buildTime: '',
-        updatedAt: Date.now(),
+      worker={{
+        info: {
+          name: 'test',
+          os: 'linux',
+          arch: 'amd64',
+          homeDir: '/home',
+          version: '1.0',
+          commitHash: '',
+          buildTime: '',
+          updatedAt: Date.now(),
+        },
+        autoRegistered: opts?.autoRegistered ?? false,
+        online: opts?.online ?? true,
+        hasTunnels: opts?.hasTunnels ?? false,
+        onAddTunnel,
+        onDeleteAllTunnels,
+        onDeregister,
       }}
-      autoRegistered={opts?.autoRegistered ?? false}
-      online={opts?.online ?? true}
-      hasTunnels={opts?.hasTunnels ?? false}
-      onAddTunnel={onAddTunnel}
-      onDeleteAllTunnels={onDeleteAllTunnels}
-      onDeregister={onDeregister}
     />
   ))
 
@@ -161,26 +163,31 @@ describe('WorkerContextMenu', () => {
       const onRemove = vi.fn()
       render(() => (
         <WorkerContextMenu
-          workerInfo={{
-            name: 'gpu-box',
-            os: 'linux',
-            arch: 'arm64',
-            homeDir: '/home/alice',
-            version: '0.4.0',
-            commitHash: '',
-            buildTime: '',
-            updatedAt: Date.now(),
+          worker={{
+            info: {
+              name: 'gpu-box',
+              os: 'linux',
+              arch: 'arm64',
+              homeDir: '/home/alice',
+              version: '0.4.0',
+              commitHash: '',
+              buildTime: '',
+              updatedAt: Date.now(),
+            },
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onDeregister: vi.fn(),
           }}
-          autoRegistered={false}
-          online
-          hasTunnels={false}
           sshHost={host}
-          onAddTunnel={vi.fn()}
-          onDeleteAllTunnels={vi.fn()}
-          onDeregister={vi.fn()}
-          onDisconnectSshHost={onDisconnect}
-          onEditSshHost={onEdit}
-          onRemoveSshHost={onRemove}
+          sshActions={{
+            onConnect: vi.fn(),
+            onDisconnect,
+            onEdit,
+            onRemove,
+          }}
         />
       ))
       screen.getByRole('button').click()
@@ -200,24 +207,46 @@ describe('WorkerContextMenu', () => {
       expect(onRemove).toHaveBeenCalledExactlyOnceWith(host)
     })
 
+    it('keeps Deregister... accessible on an SSH-linked Worker when SSH management is unavailable', () => {
+      const host = makeSshHost(SshHostState.CONNECTED)
+      const onDeregister = vi.fn()
+      render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: null,
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onDeregister,
+          }}
+          sshHost={host}
+        />
+      ))
+      screen.getByRole('button').click()
+
+      expect(screen.queryByText('Disconnect SSH')).not.toBeInTheDocument()
+      expect(screen.queryByText('Remove SSH host...')).not.toBeInTheDocument()
+      screen.getByText('Deregister...').click()
+      expect(onDeregister).toHaveBeenCalledOnce()
+    })
+
     it.each([
       ['disconnected', SshHostState.DISCONNECTED, 'Connect SSH'],
-      ['errored', SshHostState.ERROR, 'Reconnect SSH'],
+      ['failed', SshHostState.ERROR, 'Reconnect SSH'],
     ])('shows connect action for %s ssh host', (_label, state, expectedLabel) => {
       const host = makeSshHost(state)
       const onConnect = vi.fn()
       render(() => (
         <WorkerContextMenu
-          workerInfo={null}
-          autoRegistered={false}
-          online={false}
-          hasTunnels={false}
-          hasWorker={false}
           sshHost={host}
-          onAddTunnel={vi.fn()}
-          onDeleteAllTunnels={vi.fn()}
-          onDeregister={vi.fn()}
-          onConnectSshHost={onConnect}
+          sshActions={{
+            onConnect,
+            onDisconnect: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+          }}
         />
       ))
       screen.getByRole('button').click()

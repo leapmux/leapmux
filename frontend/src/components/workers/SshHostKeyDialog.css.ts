@@ -16,16 +16,10 @@ export const body = style({
   gap: 'var(--space-3)',
 })
 
-export const dangerCallout = style({
+export const alertRow = style({
   display: 'flex',
   alignItems: 'flex-start',
   gap: 'var(--space-2)',
-  padding: 'var(--space-3)',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--lm-danger-subtle)',
-  border: '1px solid var(--danger)',
-  color: 'var(--danger-text)',
-  fontSize: 'var(--text-7)',
 })
 
 export const detailsList = style({

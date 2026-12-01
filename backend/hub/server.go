@@ -1081,7 +1081,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		SshEnabled:               cfg.EffectiveSshEnabled(),
 		SoloMode:                 cfg.SoloMode,
 		DirectHubURL:             func(context.Context) string { return hubBaseURL() },
-		OverrideBinaryPath:       os.Getenv("LEAPMUX_SSH_WORKER_BINARY"),
+		OverrideBinaryPath:       os.Getenv(sshworker.EnvSSHWorkerBinary),
 		EphemeralRunID:           so.sshEphemeralRunID,
 	})
 	workerEffects.SetSshDeregisterHook(sshHostSvc.HandleWorkerDeregistered)
@@ -1094,7 +1094,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		Lifecycle:     lifecycle,
 		WorkerEffects: workerEffects,
 		Notices:       credentialNotices,
-		OnUserDeletedSsh: func(ownerUserID string) {
+		DisconnectUserSsh: func(ownerUserID string) {
 			if sshSupervisor != nil {
 				sshSupervisor.DisconnectByOwner(ownerUserID)
 			}

@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strings"
 
@@ -34,8 +33,17 @@ import (
 // the Worker read for their own tables too, and the descriptors that the
 // generated package registers give the request and the response types. A
 // procedure that a later version adds is callable with no change here.
+func rpcAllowsTemporarySsh(inv *cli.Invocation) (bool, bool) {
+	if proc, ok := positionalArg(inv, "procedure"); ok {
+		if p, err := lookupProcedure(proc); err == nil && p.host == leapmuxv1.ServiceHost_SERVICE_HOST_WORKER {
+			return true, false
+		}
+	}
+	return false, false
+}
+
 func newRPCCommand() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:              "rpc <procedure> [request]",
 		Short:            "Call one procedure of the hub or of a Worker with a request in protobuf JSON",
 		Mutates:          true,
@@ -55,7 +63,7 @@ func newRPCCommand() *cobra.Command {
 		},
 		Complete: completeProcedures,
 		Run:      runRPC,
-	})
+	}), commandSshPolicy{temporaryCheck: rpcAllowsTemporarySsh})
 }
 
 // rpcLong returns the help of `rpc`. It lists the hub procedures that the
@@ -287,14 +295,16 @@ func rpcRequest(inv *cli.Invocation, p rpcProcedure) (proto.Message, error) {
 	return in, nil
 }
 
-// rpcWorkerInput reads the --worker of a Worker procedure, and refuses it
-// for a hub procedure. A Worker procedure needs the flag, because the call
-// can change state on that Worker: it never defaults to the Worker of the
-// tab that runs the command.
+// rpcWorkerInput reads the --worker or --ssh flag of a Worker procedure, and
+// refuses both for a hub procedure. A Worker procedure needs an explicit flag,
+// because the call can change state on that Worker: it never defaults to the
+// Worker of the tab that runs the command or to ambient $LEAPMUX_SSH.
 func rpcWorkerInput(inv *cli.Invocation, p rpcProcedure) (string, error) {
 	switch {
 	case p.host == leapmuxv1.ServiceHost_SERVICE_HOST_HUB && inv.Changed(workerFlag):
 		return "", cli.Usagef("%s runs on the hub, so it takes no --worker", p.name())
+	case p.host == leapmuxv1.ServiceHost_SERVICE_HOST_HUB && hasExplicitSshFlag(inv):
+		return "", cli.Usagef("%s runs on the hub, so it takes no --ssh", p.name())
 	case p.host == leapmuxv1.ServiceHost_SERVICE_HOST_HUB:
 		return "", nil
 	case inv.Changed(workerFlag):
@@ -303,12 +313,20 @@ func rpcWorkerInput(inv *cli.Invocation, p rpcProcedure) (string, error) {
 			return "", cli.Usagef("--worker is empty")
 		}
 		return input, nil
-	case hasExplicitWorkerOrSsh(inv) || strings.TrimSpace(os.Getenv(sshEnvVariable)) != "":
+	case hasExplicitWorkerOrSsh(inv):
 		return "", nil
 	default:
 		return "", cli.Usagef("%s runs on a Worker, so it needs --worker or --ssh", p.name()).
 			WithHint("pass --worker <worker>, --ssh <target>, or --worker self for the Worker of this tab")
 	}
+}
+
+func hasExplicitSshFlag(inv *cli.Invocation) bool {
+	if inv == nil || inv.Command == nil {
+		return false
+	}
+	_, changed := explicitSsh(inv.Command)
+	return changed
 }
 
 // runRPC calls the procedure with the request, and prints the response.

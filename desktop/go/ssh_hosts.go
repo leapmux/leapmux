@@ -26,13 +26,13 @@ import (
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/version"
 )
 
 const (
 	desktopSshHostFileVersion   = 1
-	desktopSshStopRemoteTimeout = 10 * time.Second
-	desktopSshWaitOnlinePoll    = 250 * time.Millisecond
+	desktopSshStopRemoteTimeout = 45 * time.Second
 )
 
 type persistedSshHostFile struct {
@@ -66,20 +66,20 @@ type persistedSshHost struct {
 	LastConnectedAtMs int64                  `json:"last_connected_at_ms,omitempty"`
 }
 
-type hostCookieCred struct {
-	ownerUserID string
-	header      string
-	origin      string
-	epoch       uint64
+type ownerCookieCred struct {
+	header string
+	origin string
+	epoch  uint64
 }
 
 // DesktopSshManager supervises local SSH Workers against a remote Hub when
 // LeapMux Desktop runs in Distributed mode.
 //
-// Cookie isolation invariant: hub_cookie_header is held strictly in memory for
-// user-authenticated WorkerManagementService RPCs (CreateRegistrationKey,
-// RevokeRegistrationKey, GetWorker, DeregisterWorker) and is NEVER persisted to
-// disk or passed onto sshworker.Supervisor's BridgeProxy transport.
+// Cookie isolation invariant: WorkerManagementService RPCs authenticate using
+// the active HubProxy's session cookie jar (or an explicit same-origin
+// hub_cookie_header override), while sshworker.Supervisor's BridgeProxy uses
+// only proxy.endpoint (zero cookies) so remote SSH Workers never receive any
+// user session cookie.
 type DesktopSshManager struct {
 	mu             sync.Mutex
 	resetEpoch     uint64
@@ -93,28 +93,37 @@ type DesktopSshManager struct {
 	onChanged          func()
 
 	// Active Distributed-mode connection state.
-	proxy      *HubProxy
-	hubOrigin  string
-	endpoint   *hubtransport.Endpoint
-	supervisor *sshworker.Supervisor
+	proxy       *HubProxy
+	hubOrigin   string
+	endpoint    *hubtransport.Endpoint
+	supervisor  *sshworker.Supervisor
+	epochCtx    context.Context
+	epochCancel context.CancelFunc
 
-	// Transient in-memory cookies keyed by sshHostID, scoped to current resetEpoch.
-	// Cleared on disconnect, delete, reset, and connection teardown.
-	hostCookies map[string]hostCookieCred
+	// Optional explicit per-owner cookie overrides (used when a caller supplies
+	// hub_cookie_header directly instead of relying on proxy.jar). Scoped to
+	// current resetEpoch and cleared on every epoch retirement.
+	ownerCookies map[string]ownerCookieCred
 	// In-memory owner lookup for active hosts so callbacks can locate the file.
 	hostOwners map[string]string
+	// Users whose auto_connect hosts have already been launched in this epoch.
+	autoConnectedUsers map[string]struct{}
 }
 
 // NewDesktopSshManager creates a DesktopSshManager with resetEpoch initialized
 // to 1 (0 is always rejected as an uninitialized/invalid epoch).
 func NewDesktopSshManager(localBinaryPath string) *DesktopSshManager {
+	epochCtx, epochCancel := context.WithCancel(context.Background())
 	return &DesktopSshManager{
 		resetEpoch:         1,
 		retiringEpochs:     make(map[uint64]chan struct{}),
 		localBinaryPath:    localBinaryPath,
-		overrideBinaryPath: os.Getenv("LEAPMUX_SSH_WORKER_BINARY"),
-		hostCookies:        make(map[string]hostCookieCred),
+		overrideBinaryPath: os.Getenv(sshworker.EnvSSHWorkerBinary),
+		epochCtx:           epochCtx,
+		epochCancel:        epochCancel,
+		ownerCookies:       make(map[string]ownerCookieCred),
 		hostOwners:         make(map[string]string),
+		autoConnectedUsers: make(map[string]struct{}),
 	}
 }
 
@@ -137,34 +146,49 @@ func sshHostsFilePath(storeDir, hubOrigin, userID string) string {
 // SetDistributedProxy binds the manager to a Distributed-mode HubProxy and
 // retires any previous epoch's bridges.
 func (m *DesktopSshManager) SetDistributedProxy(proxy *HubProxy) {
-	m.rotateConnection(proxy)
+	m.retireEpoch(proxy, false)
+}
+
+// ResetConnectionSession retires the current auth session's SSH bridges after a
+// Distributed sign-in/account switch while keeping the active HubProxy bound.
+func (m *DesktopSshManager) ResetConnectionSession() {
+	m.retireEpoch(nil, true)
+	m.emitChanged()
 }
 
 // CloseAll retires all active SSH bridges, clears transient cookies, and
 // detaches any Distributed HubProxy.
 func (m *DesktopSshManager) CloseAll() {
-	m.rotateConnection(nil)
+	m.retireEpoch(nil, false)
 }
 
-func (m *DesktopSshManager) rotateConnection(proxy *HubProxy) {
+func (m *DesktopSshManager) retireEpoch(nextProxy *HubProxy, keepCurrentProxy bool) uint64 {
 	m.mu.Lock()
 	predecessor := m.latestReset
 	done := make(chan struct{})
 	retiredEpoch := m.resetEpoch
 	m.resetEpoch++
+	newEpoch := m.resetEpoch
 	m.latestReset = done
 	m.retiringEpochs[retiredEpoch] = done
 
 	oldSup := m.supervisor
+	oldCancel := m.epochCancel
 	m.supervisor = nil
-	m.hostCookies = make(map[string]hostCookieCred)
+	m.ownerCookies = make(map[string]ownerCookieCred)
 	m.hostOwners = make(map[string]string)
+	m.autoConnectedUsers = make(map[string]struct{})
+	m.epochCtx, m.epochCancel = context.WithCancel(context.Background())
 
-	if proxy != nil {
-		m.proxy = proxy
-		m.hubOrigin = proxy.baseURL
-		m.endpoint = proxy.endpoint
-		sup, err := m.newSupervisorLocked(proxy.endpoint)
+	targetProxy := nextProxy
+	if keepCurrentProxy {
+		targetProxy = m.proxy
+	}
+	if targetProxy != nil {
+		m.proxy = targetProxy
+		m.hubOrigin = targetProxy.baseURL
+		m.endpoint = targetProxy.endpoint
+		sup, err := m.newSupervisorLocked(targetProxy, newEpoch)
 		if err == nil {
 			m.supervisor = sup
 		}
@@ -175,6 +199,9 @@ func (m *DesktopSshManager) rotateConnection(proxy *HubProxy) {
 	}
 	m.mu.Unlock()
 
+	if oldCancel != nil {
+		oldCancel()
+	}
 	if oldSup != nil {
 		_ = oldSup.Shutdown(context.Background())
 	}
@@ -189,16 +216,18 @@ func (m *DesktopSshManager) rotateConnection(proxy *HubProxy) {
 	}
 	close(done)
 	m.mu.Unlock()
+
+	return newEpoch
 }
 
-func (m *DesktopSshManager) newSupervisorLocked(endpoint *hubtransport.Endpoint) (*sshworker.Supervisor, error) {
+func (m *DesktopSshManager) newSupervisorLocked(proxy *HubProxy, epoch uint64) (*sshworker.Supervisor, error) {
 	return sshworker.NewSupervisor(sshworker.SupervisorConfig{
 		Runner:          m.runner,
 		LocalBinaryPath: m.localBinaryPath,
 		Version:         version.Value,
 		Commit:          version.CommitHash,
-		Endpoint:        endpoint,
-		Callbacks:       &desktopSshCallbacks{mgr: m},
+		Endpoint:        proxy.endpoint,
+		Callbacks:       m.newRegistrationCallbacks(proxy, proxy.baseURL, epoch),
 		OnStatusChange: func(_, _, _ string, _ *leapmuxv1.SshHostStatus, _ int64) {
 			m.emitChanged()
 		},
@@ -218,45 +247,83 @@ func (m *DesktopSshManager) requireDistributedLocked() (*HubProxy, string, *sshw
 	return m.proxy, m.hubOrigin, m.supervisor, nil
 }
 
+func proxyHasSessionCookie(proxy *HubProxy) bool {
+	if proxy == nil || proxy.client == nil || proxy.client.Jar == nil {
+		return false
+	}
+	base, err := proxy.resolvedBase()
+	if err != nil {
+		return false
+	}
+	for _, c := range proxy.client.Jar.Cookies(base) {
+		if strings.TrimSpace(c.Value) != "" {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *DesktopSshManager) validateFencedAuthLocked(
 	authCtx *desktoppb.DesktopSshAuthContext,
 	proxy *HubProxy,
-	requireCookie bool,
-) (string, error) {
+	requireSession bool,
+) (string, string, error) {
 	if authCtx == nil {
-		return "", errors.New("ssh auth context is required")
+		return "", "", errors.New("ssh auth context is required")
 	}
 	expectedUserID := strings.TrimSpace(authCtx.GetExpectedUserId())
 	if expectedUserID == "" {
-		return "", errors.New("expected_user_id is required")
+		return "", "", errors.New("expected_user_id is required")
 	}
 	if authCtx.GetResetEpoch() == 0 {
-		return "", errors.New("reset_epoch must be non-zero")
+		return "", "", errors.New("reset_epoch must be non-zero")
 	}
 	if authCtx.GetResetEpoch() != m.resetEpoch {
-		return "", errors.New("stale reset_epoch: SSH host listing has been reset")
+		return "", "", errors.New("stale reset_epoch: SSH host listing has been reset")
 	}
 
 	cookieHeader := strings.TrimSpace(authCtx.GetHubCookieHeader())
 	cookieOrigin := strings.TrimSpace(authCtx.GetHubCookieOrigin())
 	if (cookieHeader == "") != (cookieOrigin == "") {
-		return "", errors.New("the Hub cookie and its source origin must be supplied together")
-	}
-	if requireCookie && cookieHeader == "" {
-		return "", errors.New("an authenticated Hub session cookie is required for this operation")
+		return "", "", errors.New("the Hub cookie and its source origin must be supplied together")
 	}
 	if cookieHeader != "" {
 		parsedOrigin, err := url.Parse(cookieOrigin)
 		if err != nil || !sameHubOrigin(parsedOrigin, proxy.base) {
-			return "", errors.New("the Hub cookie source does not match the current connection")
+			return "", "", errors.New("the Hub cookie source does not match the current connection")
 		}
 	}
-	return expectedUserID, nil
+	if requireSession && cookieHeader == "" && !proxyHasSessionCookie(proxy) {
+		return "", "", errors.New("an authenticated Hub session cookie is required for this operation")
+	}
+	return expectedUserID, cookieHeader, nil
+}
+
+func (m *DesktopSshManager) recordOwnerAuthLocked(expectedUserID, hostID, cookieHeader, cookieOrigin string) {
+	if cookieHeader != "" {
+		m.ownerCookies[expectedUserID] = ownerCookieCred{
+			header: cookieHeader,
+			origin: cookieOrigin,
+			epoch:  m.resetEpoch,
+		}
+	}
+	m.hostOwners[hostID] = expectedUserID
+}
+
+func findHostByID(hosts []persistedSshHost, id string) int {
+	for i := range hosts {
+		if hosts[i].ID == id {
+			return i
+		}
+	}
+	return -1
 }
 
 // ListSshHosts returns all persisted SSH hosts for (currentHubOrigin, expected_user_id)
 // together with the current monotonic reset_epoch (>= 1).
-// List validates expected_user_id only (never reset_epoch or hub_cookie_origin).
+// List validates expected_user_id only (never reset_epoch or hub_cookie_origin),
+// and triggers persisted auto_connect hosts once per (epoch, user) when the
+// HubProxy carries an authenticated Hub session cookie.
 func (m *DesktopSshManager) ListSshHosts(req *desktoppb.ListSshHostsDesktopRequest) (*desktoppb.ListSshHostsDesktopResponse, error) {
 	expectedUserID := strings.TrimSpace(req.GetAuth().GetExpectedUserId())
 	if expectedUserID == "" {
@@ -264,22 +331,44 @@ func (m *DesktopSshManager) ListSshHosts(req *desktoppb.ListSshHostsDesktopReque
 	}
 
 	m.mu.Lock()
-	_, hubOrigin, sup, err := m.requireDistributedLocked()
+	proxy, hubOrigin, sup, err := m.requireDistributedLocked()
 	if err != nil {
 		m.mu.Unlock()
 		return nil, err
 	}
 	epoch := m.resetEpoch
+	epochCtx := m.epochCtx
 	file, err := m.loadHostsLocked(hubOrigin, expectedUserID)
 	if err != nil {
 		m.mu.Unlock()
 		return nil, err
 	}
+
+	var autoConnectSpecs []sshworker.HostSpec
+	if proxyHasSessionCookie(proxy) {
+		if _, done := m.autoConnectedUsers[expectedUserID]; !done {
+			m.autoConnectedUsers[expectedUserID] = struct{}{}
+			for i := range file.Hosts {
+				rec := &file.Hosts[i]
+				if rec.AutoConnect {
+					m.hostOwners[rec.ID] = expectedUserID
+					autoConnectSpecs = append(autoConnectSpecs, m.hostSpecLocked(expectedUserID, rec, hubOrigin))
+				}
+			}
+		}
+	}
+
 	out := make([]*leapmuxv1.SshHost, 0, len(file.Hosts))
 	for i := range file.Hosts {
 		out = append(out, hostRecordToProto(&file.Hosts[i], sup))
 	}
 	m.mu.Unlock()
+
+	for _, spec := range autoConnectSpecs {
+		_, _ = sup.Connect(epochCtx, spec, sshworker.ConnectOptions{
+			Async: true,
+		})
+	}
 
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].GetCreatedAtMs() != out[j].GetCreatedAtMs() {
@@ -294,13 +383,13 @@ func (m *DesktopSshManager) ListSshHosts(req *desktoppb.ListSshHostsDesktopReque
 }
 
 // CreateSshHost creates and persists an SSH host for the current user and
-// optionally initiates connection immediately (requiring a Hub cookie only when
-// connect_now is true).
+// optionally initiates connection immediately (requiring an authenticated Hub
+// session only when connect_now is true).
 func (m *DesktopSshManager) CreateSshHost(ctx context.Context, req *desktoppb.CreateSshHostDesktopRequest) (*desktoppb.CreateSshHostDesktopResponse, error) {
-	if req.GetTrustHostKey() && strings.TrimSpace(req.GetExpectedHostKeyFingerprint()) == "" {
-		return nil, errors.New("expected_host_key_fingerprint is required when trust_host_key is true")
+	if err := sshworker.ValidateTrustHostKey(req.GetTrustHostKey(), req.GetExpectedHostKeyFingerprint()); err != nil {
+		return nil, err
 	}
-	cfg, canonicalTarget, err := normalizeDesktopSshConfig(req.GetConfig())
+	cfg, canonicalTarget, err := sshworker.NormalizeAndValidateConfig(req.GetConfig())
 	if err != nil {
 		return nil, err
 	}
@@ -311,7 +400,7 @@ func (m *DesktopSshManager) CreateSshHost(ctx context.Context, req *desktoppb.Cr
 		m.mu.Unlock()
 		return nil, err
 	}
-	expectedUserID, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, req.GetConnectNow())
+	expectedUserID, cookieHeader, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, req.GetConnectNow())
 	if err != nil {
 		m.mu.Unlock()
 		return nil, err
@@ -346,13 +435,7 @@ func (m *DesktopSshManager) CreateSshHost(ctx context.Context, req *desktoppb.Cr
 	}
 	var spec sshworker.HostSpec
 	if req.GetConnectNow() {
-		m.hostCookies[rec.ID] = hostCookieCred{
-			ownerUserID: expectedUserID,
-			header:      strings.TrimSpace(req.GetAuth().GetHubCookieHeader()),
-			origin:      strings.TrimSpace(req.GetAuth().GetHubCookieOrigin()),
-			epoch:       m.resetEpoch,
-		}
-		m.hostOwners[rec.ID] = expectedUserID
+		m.recordOwnerAuthLocked(expectedUserID, rec.ID, cookieHeader, strings.TrimSpace(req.GetAuth().GetHubCookieOrigin()))
 		spec = m.hostSpecLocked(expectedUserID, &rec, hubOrigin)
 	}
 	m.mu.Unlock()
@@ -378,15 +461,15 @@ func (m *DesktopSshManager) CreateSshHost(ctx context.Context, req *desktoppb.Cr
 }
 
 // UpdateSshHost updates a saved SSH host. If connection-affecting fields change
-// while the host is live (connected/connecting/reconnecting), it requires a Hub
-// cookie and triggers an async reconnect; otherwise it updates without dropping
-// any active bridge and without requiring a Hub cookie.
+// while the host is live (connected/connecting/reconnecting), it requires an
+// authenticated Hub session and triggers an async reconnect; otherwise it
+// updates without dropping any active bridge.
 func (m *DesktopSshManager) UpdateSshHost(ctx context.Context, req *desktoppb.UpdateSshHostDesktopRequest) (*desktoppb.UpdateSshHostDesktopResponse, error) {
 	hostID := strings.TrimSpace(req.GetId())
 	if hostID == "" {
 		return nil, errors.New("id is required")
 	}
-	cfg, canonicalTarget, err := normalizeDesktopSshConfig(req.GetConfig())
+	cfg, canonicalTarget, err := sshworker.NormalizeAndValidateConfig(req.GetConfig())
 	if err != nil {
 		return nil, err
 	}
@@ -397,8 +480,7 @@ func (m *DesktopSshManager) UpdateSshHost(ctx context.Context, req *desktoppb.Up
 		m.mu.Unlock()
 		return nil, err
 	}
-	// First verify user, epoch, and optional cookie origin before reading state.
-	expectedUserID, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, false)
+	expectedUserID, cookieHeader, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, false)
 	if err != nil {
 		m.mu.Unlock()
 		return nil, err
@@ -427,14 +509,14 @@ func (m *DesktopSshManager) UpdateSshHost(ctx context.Context, req *desktoppb.Up
 
 	existing := file.Hosts[idx]
 	nextCfg := protoToPersistedConfig(cfg)
-	connChanged := desktopConnectionFieldsChanged(&existing, nextCfg, int32(cfg.GetBinarySource()), int32(cfg.GetTransportMode()))
+	connChanged := sshworker.ConnectionFieldsChanged(recordConfigToProto(&existing), cfg)
 
 	liveState := sup.Status(hostID).GetState()
 	needsLiveReconnect := connChanged && (liveState == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED ||
 		liveState == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTING ||
 		liveState == leapmuxv1.SshHostState_SSH_HOST_STATE_RECONNECTING)
 	if needsLiveReconnect {
-		if _, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, true); err != nil {
+		if _, cookieHeader, err = m.validateFencedAuthLocked(req.GetAuth(), proxy, true); err != nil {
 			m.mu.Unlock()
 			return nil, err
 		}
@@ -453,13 +535,7 @@ func (m *DesktopSshManager) UpdateSshHost(ctx context.Context, req *desktoppb.Up
 
 	var spec sshworker.HostSpec
 	if needsLiveReconnect {
-		m.hostCookies[existing.ID] = hostCookieCred{
-			ownerUserID: expectedUserID,
-			header:      strings.TrimSpace(req.GetAuth().GetHubCookieHeader()),
-			origin:      strings.TrimSpace(req.GetAuth().GetHubCookieOrigin()),
-			epoch:       m.resetEpoch,
-		}
-		m.hostOwners[existing.ID] = expectedUserID
+		m.recordOwnerAuthLocked(expectedUserID, existing.ID, cookieHeader, strings.TrimSpace(req.GetAuth().GetHubCookieOrigin()))
 		spec = m.hostSpecLocked(expectedUserID, &existing, hubOrigin)
 	}
 	m.mu.Unlock()
@@ -474,8 +550,8 @@ func (m *DesktopSshManager) UpdateSshHost(ctx context.Context, req *desktoppb.Up
 	}, nil
 }
 
-// DeleteSshHost deletes a saved SSH host. Requires a Hub cookie ONLY when
-// deregister_worker is true so expired cookies never block local removal.
+// DeleteSshHost deletes a saved SSH host. Requires an authenticated Hub session
+// ONLY when deregister_worker is true so expired sessions never block local removal.
 func (m *DesktopSshManager) DeleteSshHost(ctx context.Context, req *desktoppb.DeleteSshHostDesktopRequest) (*desktoppb.DeleteSshHostDesktopResponse, error) {
 	hostID := strings.TrimSpace(req.GetId())
 	if hostID == "" {
@@ -488,7 +564,7 @@ func (m *DesktopSshManager) DeleteSshHost(ctx context.Context, req *desktoppb.De
 		m.mu.Unlock()
 		return nil, err
 	}
-	expectedUserID, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, req.GetDeregisterWorker())
+	expectedUserID, cookieHeader, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, req.GetDeregisterWorker())
 	if err != nil {
 		m.mu.Unlock()
 		return nil, err
@@ -498,53 +574,54 @@ func (m *DesktopSshManager) DeleteSshHost(ctx context.Context, req *desktoppb.De
 		m.mu.Unlock()
 		return nil, err
 	}
-	idx := -1
-	for i := range file.Hosts {
-		if file.Hosts[i].ID == hostID {
-			idx = i
-			break
-		}
-	}
+	idx := findHostByID(file.Hosts, hostID)
 	if idx < 0 {
 		m.mu.Unlock()
 		return nil, errors.New("ssh host not found")
 	}
 	target := file.Hosts[idx]
 	spec := m.hostSpecLocked(expectedUserID, &target, hubOrigin)
-	cookieHeader := strings.TrimSpace(req.GetAuth().GetHubCookieHeader())
 	m.mu.Unlock()
 
 	// Deregister linked Worker FIRST while the bridge is still up so the live
 	// remote Worker receives Deregister and clears its state.json.
 	if req.GetDeregisterWorker() && target.WorkerID != "" {
-		client := newCookieWorkerMgmtClient(proxy, cookieHeader)
-		_, _ = client.DeregisterWorker(ctx, &leapmuxv1.DeregisterWorkerRequest{
+		client := newWorkerMgmtClient(proxy, cookieHeader)
+		if _, deregErr := client.DeregisterWorker(ctx, &leapmuxv1.DeregisterWorkerRequest{
 			WorkerId: target.WorkerID,
-		})
+		}); deregErr != nil && connect.CodeOf(deregErr) != connect.CodeNotFound {
+			return nil, fmt.Errorf("deregister linked worker: %w", deregErr)
+		}
 	}
 
-	_ = sup.Remove(ctx, target.ID)
 	if req.GetStopRemoteWorker() {
+		_ = sup.Disconnect(ctx, target.ID, false)
 		stopCtx, stopCancel := context.WithTimeout(ctx, desktopSshStopRemoteTimeout)
-		_ = sup.StopRemoteWorker(stopCtx, spec)
+		stopErr := sup.StopRemoteWorker(stopCtx, spec)
 		stopCancel()
+		if stopErr != nil {
+			return nil, fmt.Errorf("stop remote worker: %w", stopErr)
+		}
 	}
+	_ = sup.Remove(ctx, target.ID)
 
 	m.mu.Lock()
-	delete(m.hostCookies, target.ID)
 	delete(m.hostOwners, target.ID)
-	if latestFile, loadErr := m.loadHostsLocked(hubOrigin, expectedUserID); loadErr == nil {
-		filtered := make([]persistedSshHost, 0, len(latestFile.Hosts))
-		for i := range latestFile.Hosts {
-			if latestFile.Hosts[i].ID != target.ID {
-				filtered = append(filtered, latestFile.Hosts[i])
-			}
+	latestFile, loadErr := m.loadHostsLocked(hubOrigin, expectedUserID)
+	if loadErr != nil {
+		m.mu.Unlock()
+		return nil, loadErr
+	}
+	filtered := make([]persistedSshHost, 0, len(latestFile.Hosts))
+	for i := range latestFile.Hosts {
+		if latestFile.Hosts[i].ID != target.ID {
+			filtered = append(filtered, latestFile.Hosts[i])
 		}
-		latestFile.Hosts = filtered
-		if saveErr := m.saveHostsLocked(hubOrigin, expectedUserID, latestFile); saveErr != nil {
-			m.mu.Unlock()
-			return nil, saveErr
-		}
+	}
+	latestFile.Hosts = filtered
+	if saveErr := m.saveHostsLocked(hubOrigin, expectedUserID, latestFile); saveErr != nil {
+		m.mu.Unlock()
+		return nil, saveErr
 	}
 	m.mu.Unlock()
 
@@ -559,8 +636,8 @@ func (m *DesktopSshManager) ConnectSshHost(ctx context.Context, req *desktoppb.C
 	if hostID == "" {
 		return nil, errors.New("id is required")
 	}
-	if req.GetTrustHostKey() && strings.TrimSpace(req.GetExpectedHostKeyFingerprint()) == "" {
-		return nil, errors.New("expected_host_key_fingerprint is required when trust_host_key is true")
+	if err := sshworker.ValidateTrustHostKey(req.GetTrustHostKey(), req.GetExpectedHostKeyFingerprint()); err != nil {
+		return nil, err
 	}
 
 	m.mu.Lock()
@@ -569,7 +646,7 @@ func (m *DesktopSshManager) ConnectSshHost(ctx context.Context, req *desktoppb.C
 		m.mu.Unlock()
 		return nil, err
 	}
-	expectedUserID, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, true)
+	expectedUserID, cookieHeader, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, true)
 	if err != nil {
 		m.mu.Unlock()
 		return nil, err
@@ -579,26 +656,14 @@ func (m *DesktopSshManager) ConnectSshHost(ctx context.Context, req *desktoppb.C
 		m.mu.Unlock()
 		return nil, err
 	}
-	var target *persistedSshHost
-	for i := range file.Hosts {
-		if file.Hosts[i].ID == hostID {
-			copyRec := file.Hosts[i]
-			target = &copyRec
-			break
-		}
-	}
-	if target == nil {
+	idx := findHostByID(file.Hosts, hostID)
+	if idx < 0 {
 		m.mu.Unlock()
 		return nil, errors.New("ssh host not found")
 	}
-	m.hostCookies[target.ID] = hostCookieCred{
-		ownerUserID: expectedUserID,
-		header:      strings.TrimSpace(req.GetAuth().GetHubCookieHeader()),
-		origin:      strings.TrimSpace(req.GetAuth().GetHubCookieOrigin()),
-		epoch:       m.resetEpoch,
-	}
-	m.hostOwners[target.ID] = expectedUserID
-	spec := m.hostSpecLocked(expectedUserID, target, hubOrigin)
+	target := file.Hosts[idx]
+	m.recordOwnerAuthLocked(expectedUserID, target.ID, cookieHeader, strings.TrimSpace(req.GetAuth().GetHubCookieOrigin()))
+	spec := m.hostSpecLocked(expectedUserID, &target, hubOrigin)
 	m.mu.Unlock()
 
 	_, connErr := sup.Connect(ctx, spec, sshworker.ConnectOptions{
@@ -616,22 +681,18 @@ func (m *DesktopSshManager) ConnectSshHost(ctx context.Context, req *desktoppb.C
 
 	m.mu.Lock()
 	if reloaded, rErr := m.loadHostsLocked(hubOrigin, expectedUserID); rErr == nil {
-		for i := range reloaded.Hosts {
-			if reloaded.Hosts[i].ID == hostID {
-				copyRec := reloaded.Hosts[i]
-				target = &copyRec
-				break
-			}
+		if rIdx := findHostByID(reloaded.Hosts, hostID); rIdx >= 0 {
+			target = reloaded.Hosts[rIdx]
 		}
 	}
-	protoHost := hostRecordToProto(target, sup)
+	protoHost := hostRecordToProto(&target, sup)
 	m.mu.Unlock()
 
 	return &desktoppb.ConnectSshHostDesktopResponse{Host: protoHost}, nil
 }
 
-// DisconnectSshHost disconnects an active SSH bridge without requiring a Hub
-// cookie so local teardown always succeeds.
+// DisconnectSshHost disconnects an active SSH bridge without requiring an
+// authenticated Hub session so local teardown always succeeds.
 func (m *DesktopSshManager) DisconnectSshHost(ctx context.Context, req *desktoppb.DisconnectSshHostDesktopRequest) (*desktoppb.DisconnectSshHostDesktopResponse, error) {
 	hostID := strings.TrimSpace(req.GetId())
 	if hostID == "" {
@@ -644,7 +705,7 @@ func (m *DesktopSshManager) DisconnectSshHost(ctx context.Context, req *desktopp
 		m.mu.Unlock()
 		return nil, err
 	}
-	expectedUserID, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, false)
+	expectedUserID, _, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, false)
 	if err != nil {
 		m.mu.Unlock()
 		return nil, err
@@ -654,43 +715,39 @@ func (m *DesktopSshManager) DisconnectSshHost(ctx context.Context, req *desktopp
 		m.mu.Unlock()
 		return nil, err
 	}
-	var target *persistedSshHost
-	for i := range file.Hosts {
-		if file.Hosts[i].ID == hostID {
-			copyRec := file.Hosts[i]
-			target = &copyRec
-			break
-		}
-	}
-	if target == nil {
+	idx := findHostByID(file.Hosts, hostID)
+	if idx < 0 {
 		m.mu.Unlock()
 		return nil, errors.New("ssh host not found")
 	}
-	spec := m.hostSpecLocked(expectedUserID, target, hubOrigin)
-	delete(m.hostCookies, target.ID)
+	target := file.Hosts[idx]
+	spec := m.hostSpecLocked(expectedUserID, &target, hubOrigin)
 	m.mu.Unlock()
 
 	if err := sup.Disconnect(ctx, target.ID, false); err != nil {
 		return nil, err
 	}
 	if req.GetStopRemoteWorker() {
-		if err := sup.StopRemoteWorker(ctx, spec); err != nil {
-			return nil, err
+		stopCtx, stopCancel := context.WithTimeout(ctx, desktopSshStopRemoteTimeout)
+		stopErr := sup.StopRemoteWorker(stopCtx, spec)
+		stopCancel()
+		if stopErr != nil {
+			return nil, stopErr
 		}
 	}
 	m.emitChanged()
 	return &desktoppb.DisconnectSshHostDesktopResponse{
-		Host: hostRecordToProto(target, sup),
+		Host: hostRecordToProto(&target, sup),
 	}, nil
 }
 
 // TestSshHost probes SSH connectivity, host-key status, platform metadata, and
-// installed coding agents without requiring a Hub cookie.
+// installed coding agents without requiring a Hub session.
 func (m *DesktopSshManager) TestSshHost(ctx context.Context, req *desktoppb.TestSshHostDesktopRequest) (*desktoppb.TestSshHostDesktopResponse, error) {
-	if req.GetTrustHostKey() && strings.TrimSpace(req.GetExpectedHostKeyFingerprint()) == "" {
-		return nil, errors.New("expected_host_key_fingerprint is required when trust_host_key is true")
+	if err := sshworker.ValidateTrustHostKey(req.GetTrustHostKey(), req.GetExpectedHostKeyFingerprint()); err != nil {
+		return nil, err
 	}
-	cfg, _, err := normalizeDesktopSshConfig(req.GetConfig())
+	cfg, _, err := sshworker.NormalizeAndValidateConfig(req.GetConfig())
 	if err != nil {
 		return nil, err
 	}
@@ -701,7 +758,7 @@ func (m *DesktopSshManager) TestSshHost(ctx context.Context, req *desktoppb.Test
 		m.mu.Unlock()
 		return nil, err
 	}
-	if _, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, false); err != nil {
+	if _, _, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, false); err != nil {
 		m.mu.Unlock()
 		return nil, err
 	}
@@ -716,7 +773,7 @@ func (m *DesktopSshManager) TestSshHost(ctx context.Context, req *desktoppb.Test
 
 // DiscoverSshConfigHosts parses local ~/.ssh/config aliases and marks entries
 // already saved for the current (hubOrigin, expectedUserID) without requiring a
-// Hub cookie.
+// Hub session.
 func (m *DesktopSshManager) DiscoverSshConfigHosts(ctx context.Context, req *desktoppb.DiscoverSshConfigHostsDesktopRequest) (*desktoppb.DiscoverSshConfigHostsDesktopResponse, error) {
 	m.mu.Lock()
 	proxy, hubOrigin, _, err := m.requireDistributedLocked()
@@ -724,7 +781,7 @@ func (m *DesktopSshManager) DiscoverSshConfigHosts(ctx context.Context, req *des
 		m.mu.Unlock()
 		return nil, err
 	}
-	expectedUserID, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, false)
+	expectedUserID, _, err := m.validateFencedAuthLocked(req.GetAuth(), proxy, false)
 	if err != nil {
 		m.mu.Unlock()
 		return nil, err
@@ -739,20 +796,12 @@ func (m *DesktopSshManager) DiscoverSshConfigHosts(ctx context.Context, req *des
 	if err != nil {
 		return nil, err
 	}
-	savedByTarget := make(map[string]string, len(file.Hosts)*2)
+	savedRefs := make([]sshworker.SavedHostRef, len(file.Hosts))
 	for i := range file.Hosts {
 		rec := &file.Hosts[i]
-		savedByTarget[strings.ToLower(strings.TrimSpace(rec.Config.Target))] = rec.ID
-		if canonical, cErr := sshworker.CanonicalTarget(recordConfigToProto(rec)); cErr == nil {
-			savedByTarget[strings.ToLower(canonical)] = rec.ID
-		}
+		savedRefs[i] = sshworker.SavedHostRef{ID: rec.ID, Config: recordConfigToProto(rec)}
 	}
-	for _, h := range resp.GetHosts() {
-		if savedID, ok := savedByTarget[strings.ToLower(strings.TrimSpace(h.GetAlias()))]; ok {
-			h.AlreadySaved = true
-			h.SavedHostId = savedID
-		}
-	}
+	sshworker.AnnotateDiscoveredHosts(resp.GetHosts(), savedRefs)
 	return &desktoppb.DiscoverSshConfigHostsDesktopResponse{
 		Hosts:        resp.GetHosts(),
 		SshAvailable: resp.GetSshAvailable(),
@@ -761,7 +810,7 @@ func (m *DesktopSshManager) DiscoverSshConfigHosts(ctx context.Context, req *des
 }
 
 // ResetSshHosts retires the requested reset_epoch, disconnecting all active
-// bridges and clearing transient cookies without requiring any Hub cookie.
+// bridges and clearing transient cookies without requiring any Hub session.
 // Replays of an already-retired epoch (< currentEpoch) are no-ops that join the
 // prior cleanup so a late reset can never disconnect a successor user's bridges.
 func (m *DesktopSshManager) ResetSshHosts(req *desktoppb.ResetSshHostsDesktopRequest) (*desktoppb.ResetSshHostsDesktopResponse, error) {
@@ -787,44 +836,9 @@ func (m *DesktopSshManager) ResetSshHosts(req *desktoppb.ResetSshHostsDesktopReq
 		m.mu.Unlock()
 		return &desktoppb.ResetSshHostsDesktopResponse{ResetEpoch: latest}, nil
 	}
-
-	// Retire current epoch.
-	predecessor := m.latestReset
-	done := make(chan struct{})
-	m.resetEpoch++
-	newEpoch := m.resetEpoch
-	m.latestReset = done
-	m.retiringEpochs[reqEpoch] = done
-
-	oldSup := m.supervisor
-	m.hostCookies = make(map[string]hostCookieCred)
-	m.hostOwners = make(map[string]string)
-	if m.endpoint != nil {
-		if freshSup, err := m.newSupervisorLocked(m.endpoint); err == nil {
-			m.supervisor = freshSup
-		} else {
-			m.supervisor = nil
-		}
-	} else {
-		m.supervisor = nil
-	}
 	m.mu.Unlock()
 
-	if oldSup != nil {
-		_ = oldSup.Shutdown(context.Background())
-	}
-	if predecessor != nil {
-		<-predecessor
-	}
-
-	m.mu.Lock()
-	delete(m.retiringEpochs, reqEpoch)
-	if m.latestReset == done {
-		m.latestReset = nil
-	}
-	close(done)
-	m.mu.Unlock()
-
+	newEpoch := m.retireEpoch(nil, true)
 	m.emitChanged()
 	return &desktoppb.ResetSshHostsDesktopResponse{ResetEpoch: newEpoch}, nil
 }
@@ -873,7 +887,7 @@ func (m *DesktopSshManager) saveHostsLocked(hubOrigin, userID string, file *pers
 	if err != nil {
 		return err
 	}
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := atomicfile.MkdirAllPrivate(dir); err != nil {
 		return fmt.Errorf("create desktop ssh hosts directory: %w", err)
 	}
 	file.Version = desktopSshHostFileVersion
@@ -884,243 +898,139 @@ func (m *DesktopSshManager) saveHostsLocked(hubOrigin, userID string, file *pers
 		return fmt.Errorf("marshal desktop ssh hosts: %w", err)
 	}
 	path := sshHostsFilePath(dir, hubOrigin, userID)
-	tmp, err := os.CreateTemp(dir, ".hosts-*.tmp")
-	if err != nil {
-		return fmt.Errorf("create temp desktop ssh hosts file: %w", err)
-	}
-	tmpPath := tmp.Name()
-	if err := tmp.Chmod(0o600); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("chmod desktop ssh hosts file: %w", err)
-	}
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		_ = os.Remove(tmpPath)
+	if err := atomicfile.WriteFile(path, data, 0o600); err != nil {
 		return fmt.Errorf("write desktop ssh hosts file: %w", err)
-	}
-	if err := tmp.Close(); err != nil {
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("close desktop ssh hosts file: %w", err)
-	}
-	if err := os.Rename(tmpPath, path); err != nil {
-		_ = os.Remove(tmpPath)
-		return fmt.Errorf("replace desktop ssh hosts file: %w", err)
 	}
 	return nil
 }
 
-// desktopSshCallbacks bridges sshworker.Supervisor lifecycle callbacks to the
-// remote Hub using the transient per-host cookie header via fixedCookieTransport.
-type desktopSshCallbacks struct {
-	mgr *DesktopSshManager
-}
-
-var _ sshworker.RegistrationCallbacks = (*desktopSshCallbacks)(nil)
-
-func (c *desktopSshCallbacks) clientForOwner(ownerUserID, sshHostID string) (leapmuxv1connect.WorkerManagementServiceClient, string, error) {
-	c.mgr.mu.Lock()
-	proxy := c.mgr.proxy
-	hubOrigin := c.mgr.hubOrigin
-	currentEpoch := c.mgr.resetEpoch
-	var cookieHeader string
-	if sshHostID != "" {
-		if cred, ok := c.mgr.hostCookies[sshHostID]; ok && cred.epoch == currentEpoch && cred.ownerUserID == ownerUserID && cred.header != "" {
-			cookieHeader = cred.header
-		}
-	}
-	if cookieHeader == "" && ownerUserID != "" {
-		for _, cred := range c.mgr.hostCookies {
-			if cred.epoch == currentEpoch && cred.ownerUserID == ownerUserID && cred.header != "" {
-				cookieHeader = cred.header
-				break
+// newRegistrationCallbacks builds a shared sshworker.ConnectRegistrationCallbacks
+// pinned to the exact (proxy, hubOrigin, epoch) that created it.
+func (m *DesktopSshManager) newRegistrationCallbacks(proxy *HubProxy, hubOrigin string, epoch uint64) sshworker.RegistrationCallbacks {
+	return sshworker.NewConnectRegistrationCallbacks(sshworker.ConnectRegistrationCallbacksConfig{
+		ClientForOwner: func(ownerUserID string) (leapmuxv1connect.WorkerManagementServiceClient, error) {
+			m.mu.Lock()
+			stale := epoch != 0 && m.resetEpoch != epoch
+			activeProxy := proxy
+			activeOrigin := hubOrigin
+			if activeProxy == nil {
+				activeProxy = m.proxy
+				activeOrigin = m.hubOrigin
 			}
-		}
-	}
-	c.mgr.mu.Unlock()
+			activeEpoch := epoch
+			if activeEpoch == 0 {
+				activeEpoch = m.resetEpoch
+			}
+			var cookieOverride string
+			if ownerUserID != "" {
+				if cred, ok := m.ownerCookies[ownerUserID]; ok && cred.epoch == activeEpoch && cred.header != "" {
+					cookieOverride = cred.header
+				}
+			}
+			m.mu.Unlock()
 
-	if proxy == nil || hubOrigin == "" {
-		return nil, "", errors.New("desktop SSH manager is not connected to a Distributed Hub")
-	}
-	if cookieHeader == "" {
-		return nil, "", errors.New("hub session cookie is unavailable or expired for this SSH host")
-	}
-	return newCookieWorkerMgmtClient(proxy, cookieHeader), hubOrigin, nil
-}
-
-func (c *desktopSshCallbacks) MintRegistrationKey(ctx context.Context, ownerUserID, _ string) (string, string, error) {
-	client, _, err := c.clientForOwner(ownerUserID, "")
-	if err != nil {
-		return "", "", err
-	}
-	resp, err := client.CreateRegistrationKey(ctx, &leapmuxv1.CreateRegistrationKeyRequest{})
-	if err != nil {
-		return "", "", fmt.Errorf("mint registration key on remote Hub: %w", err)
-	}
-	key := resp.GetRegistrationKey()
-	if key == "" {
-		return "", "", errors.New("remote Hub returned an empty registration key")
-	}
-	return key, key, nil
-}
-
-func (c *desktopSshCallbacks) RevokeRegistrationKey(ctx context.Context, ownerUserID, keyID string) error {
-	if keyID == "" {
-		return nil
-	}
-	client, _, err := c.clientForOwner(ownerUserID, "")
-	if err != nil {
-		return nil
-	}
-	_, err = client.RevokeRegistrationKey(ctx, &leapmuxv1.RevokeRegistrationKeyRequest{
-		RegistrationKey: keyID,
+			if stale {
+				return nil, errors.New("stale reset_epoch: SSH host session was reset")
+			}
+			if activeProxy == nil || activeOrigin == "" {
+				return nil, errors.New("desktop SSH manager is not connected to a Distributed Hub")
+			}
+			if cookieOverride == "" && !proxyHasSessionCookie(activeProxy) {
+				return nil, errors.New("hub session cookie is unavailable or expired for this SSH host")
+			}
+			return newWorkerMgmtClient(activeProxy, cookieOverride), nil
+		},
+		IsWorkerLinkedElsewhere: func(_ context.Context, ownerUserID, sshHostID, workerID string) (bool, error) {
+			m.mu.Lock()
+			defer m.mu.Unlock()
+			if epoch != 0 && m.resetEpoch != epoch {
+				return false, errors.New("stale reset_epoch: SSH host session was reset")
+			}
+			activeOrigin := hubOrigin
+			if activeOrigin == "" {
+				activeOrigin = m.hubOrigin
+			}
+			file, loadErr := m.loadHostsLocked(activeOrigin, ownerUserID)
+			if loadErr != nil {
+				return false, loadErr
+			}
+			for i := range file.Hosts {
+				if file.Hosts[i].WorkerID == workerID && file.Hosts[i].ID != sshHostID {
+					return true, nil
+				}
+			}
+			return false, nil
+		},
+		PersistWorkerID: func(_ context.Context, ownerUserID, sshHostID, workerID string) error {
+			m.mu.Lock()
+			if epoch != 0 && m.resetEpoch != epoch {
+				m.mu.Unlock()
+				return nil
+			}
+			activeOrigin := hubOrigin
+			if activeOrigin == "" {
+				activeOrigin = m.hubOrigin
+			}
+			if activeOrigin == "" || (hubOrigin != "" && m.hubOrigin != hubOrigin) {
+				m.mu.Unlock()
+				return nil
+			}
+			if ownerUserID == "" {
+				ownerUserID = m.hostOwners[sshHostID]
+			}
+			if ownerUserID == "" {
+				m.mu.Unlock()
+				return nil
+			}
+			file, err := m.loadHostsLocked(activeOrigin, ownerUserID)
+			if err != nil {
+				m.mu.Unlock()
+				return err
+			}
+			nowMs := time.Now().UTC().UnixMilli()
+			updated := false
+			if idx := findHostByID(file.Hosts, sshHostID); idx >= 0 {
+				file.Hosts[idx].WorkerID = workerID
+				file.Hosts[idx].LastConnectedAtMs = nowMs
+				file.Hosts[idx].UpdatedAtMs = nowMs
+				updated = true
+			}
+			if updated {
+				err = m.saveHostsLocked(activeOrigin, ownerUserID, file)
+			}
+			m.mu.Unlock()
+			if updated && err == nil {
+				m.emitChanged()
+			}
+			return err
+		},
 	})
-	return err
 }
 
-func (c *desktopSshCallbacks) CheckWorkerExists(ctx context.Context, ownerUserID, sshHostID, workerID string) (bool, error) {
-	if workerID == "" {
-		return false, nil
-	}
-	client, hubOrigin, err := c.clientForOwner(ownerUserID, sshHostID)
-	if err != nil {
-		return false, err
-	}
-	resp, err := client.GetWorker(ctx, &leapmuxv1.GetWorkerRequest{WorkerId: workerID})
-	if err != nil {
-		if connect.CodeOf(err) == connect.CodeNotFound {
-			return false, nil
-		}
-		return false, err
-	}
-	if resp.GetWorker() == nil {
-		return false, nil
-	}
-
-	// Refuse reusing a Worker already linked to another saved SSH host.
-	c.mgr.mu.Lock()
-	defer c.mgr.mu.Unlock()
-	file, loadErr := c.mgr.loadHostsLocked(hubOrigin, ownerUserID)
-	if loadErr != nil {
-		return false, loadErr
-	}
-	for i := range file.Hosts {
-		if file.Hosts[i].WorkerID == workerID && file.Hosts[i].ID != sshHostID {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
-func (c *desktopSshCallbacks) SetWorkerID(_ context.Context, ownerUserID, sshHostID, workerID string) error {
-	c.mgr.mu.Lock()
-	hubOrigin := c.mgr.hubOrigin
-	if ownerUserID == "" {
-		ownerUserID = c.mgr.hostOwners[sshHostID]
-	}
-	if hubOrigin == "" || ownerUserID == "" {
-		c.mgr.mu.Unlock()
-		return nil
-	}
-	file, err := c.mgr.loadHostsLocked(hubOrigin, ownerUserID)
-	if err != nil {
-		c.mgr.mu.Unlock()
-		return err
-	}
-	nowMs := time.Now().UTC().UnixMilli()
-	updated := false
-	for i := range file.Hosts {
-		if file.Hosts[i].ID == sshHostID {
-			file.Hosts[i].WorkerID = workerID
-			file.Hosts[i].LastConnectedAtMs = nowMs
-			file.Hosts[i].UpdatedAtMs = nowMs
-			updated = true
-			break
-		}
-	}
-	if updated {
-		err = c.mgr.saveHostsLocked(hubOrigin, ownerUserID, file)
-	}
-	c.mgr.mu.Unlock()
-	if updated && err == nil {
-		c.mgr.emitChanged()
-	}
-	return err
-}
-
-func (c *desktopSshCallbacks) WaitWorkerOnline(ctx context.Context, ownerUserID, workerID string) error {
-	if workerID == "" {
-		return nil
-	}
-	client, _, err := c.clientForOwner(ownerUserID, "")
-	if err != nil {
-		return nil
-	}
-	ticker := time.NewTicker(desktopSshWaitOnlinePoll)
-	defer ticker.Stop()
-
-	for {
-		resp, err := client.GetWorker(ctx, &leapmuxv1.GetWorkerRequest{WorkerId: workerID})
-		if err == nil && resp.GetWorker().GetOnline() {
-			return nil
-		}
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-ticker.C:
-		}
-	}
-}
-
-func newCookieWorkerMgmtClient(proxy *HubProxy, cookieHeader string) leapmuxv1connect.WorkerManagementServiceClient {
+func newWorkerMgmtClient(proxy *HubProxy, cookieOverride string) leapmuxv1connect.WorkerManagementServiceClient {
 	base := proxy.client.Transport
 	if base == nil {
 		base = http.DefaultTransport
 	}
 	httpClient := &http.Client{
-		Transport: fixedCookieTransport{
+		Transport:     base,
+		CheckRedirect: proxy.client.CheckRedirect,
+		Timeout:       hubtransport.DefaultUnaryTimeout,
+	}
+	if cookieOverride != "" {
+		httpClient.Transport = fixedCookieTransport{
 			base:   base,
 			origin: proxy.base,
-			header: cookieHeader,
-		},
+			header: cookieOverride,
+		}
+	} else if proxy.jar != nil {
+		httpClient.Jar = proxy.jar.requestJar(proxy.base)
+	} else {
+		httpClient.Jar = proxy.client.Jar
 	}
 	return leapmuxv1connect.NewWorkerManagementServiceClient(
 		connect.NewClient(connecthttp.NewTransport(httpClient, proxy.baseURL, connecthttp.WithReadMaxBytes(0))),
 	)
-}
-
-func normalizeDesktopSshConfig(in *leapmuxv1.SshHostConfig) (*leapmuxv1.SshHostConfig, string, error) {
-	if in == nil {
-		return nil, "", errors.New("config is required")
-	}
-	cfg := &leapmuxv1.SshHostConfig{
-		Target:          strings.TrimSpace(in.GetTarget()),
-		DisplayName:     strings.TrimSpace(in.GetDisplayName()),
-		User:            strings.TrimSpace(in.GetUser()),
-		Port:            in.GetPort(),
-		IdentityFile:    strings.TrimSpace(in.GetIdentityFile()),
-		ProxyJump:       strings.TrimSpace(in.GetProxyJump()),
-		RemoteDataDir:   strings.TrimSpace(in.GetRemoteDataDir()),
-		BinarySource:    in.GetBinarySource(),
-		TransportMode:   in.GetTransportMode(),
-		AutoConnect:     in.GetAutoConnect(),
-		ForwardAgent:    in.GetForwardAgent(),
-		ExtraSshOptions: slices.Clone(in.GetExtraSshOptions()),
-	}
-	if cfg.BinarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UNSPECIFIED {
-		cfg.BinarySource = leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO
-	}
-	if cfg.TransportMode == leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_UNSPECIFIED {
-		cfg.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO
-	}
-	if err := sshworker.ValidateConfig(cfg); err != nil {
-		return nil, "", err
-	}
-	canonical, err := sshworker.CanonicalTarget(cfg)
-	if err != nil {
-		return nil, "", err
-	}
-	return cfg, canonical, nil
 }
 
 func protoToPersistedConfig(cfg *leapmuxv1.SshHostConfig) persistedSshHostConfig {
@@ -1181,22 +1091,4 @@ func hostRecordToProto(rec *persistedSshHost, sup *sshworker.Supervisor) *leapmu
 		UpdatedAtMs:       rec.UpdatedAtMs,
 		LastConnectedAtMs: lastConnectedAtMs,
 	}
-}
-
-func desktopConnectionFieldsChanged(
-	existing *persistedSshHost,
-	next persistedSshHostConfig,
-	nextBinary int32,
-	nextTransport int32,
-) bool {
-	return existing.Config.Target != next.Target ||
-		existing.Config.User != next.User ||
-		existing.Config.Port != next.Port ||
-		existing.Config.IdentityFile != next.IdentityFile ||
-		existing.Config.ProxyJump != next.ProxyJump ||
-		existing.Config.RemoteDataDir != next.RemoteDataDir ||
-		existing.Config.ForwardAgent != next.ForwardAgent ||
-		!slices.Equal(existing.Config.ExtraSshOptions, next.ExtraSshOptions) ||
-		existing.BinarySource != nextBinary ||
-		existing.TransportMode != nextTransport
 }

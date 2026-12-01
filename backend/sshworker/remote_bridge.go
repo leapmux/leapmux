@@ -21,6 +21,7 @@ import (
 	"connectrpc.com/connect/v2"
 
 	"github.com/leapmux/leapmux/hubtransport"
+	"github.com/leapmux/leapmux/internal/util/backoffutil"
 	"github.com/leapmux/leapmux/internal/util/filelock"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	workerhub "github.com/leapmux/leapmux/internal/worker/hub"
@@ -28,6 +29,8 @@ import (
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/sshworker/mux"
 	"github.com/leapmux/leapmux/util/atomicfile"
+	"github.com/leapmux/leapmux/util/pathutil"
+	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/leapmux/leapmux/util/useronly"
 	"github.com/leapmux/leapmux/util/version"
 )
@@ -113,6 +116,10 @@ type RemoteBridgeOptions struct {
 	// (zero uses mux defaults; negative disables in unit tests).
 	KeepaliveInterval time.Duration
 	KeepaliveTimeout  time.Duration
+
+	// LivenessPollInterval overrides the polling cadence used when watching an
+	// already-running remote Worker's runtime.lock (defaults to 1s).
+	LivenessPollInterval time.Duration
 }
 
 // BridgeSocketPath computes and validates the short 0700 runtime directory and
@@ -176,7 +183,7 @@ func RemoteDataDirPath(env BootstrapEnvelope) (string, error) {
 	if err != nil || home == "" {
 		return "", errors.New("cannot resolve remote HOME directory")
 	}
-	base = expandTilde(base, home)
+	base = pathutil.ExpandHome(base, home)
 	if !filepath.IsAbs(base) {
 		base = filepath.Join(home, base)
 	}
@@ -209,6 +216,17 @@ func RunRemoteBridge(ctx context.Context, stdin io.Reader, stdout io.Writer, opt
 	registerFn := opts.RegisterFunc
 	if registerFn == nil {
 		registerFn = workerhub.Register
+	}
+
+	var stdinCloser io.Closer
+	stdinNonPollableFile := false
+	if f, ok := stdin.(*os.File); ok {
+		stdinCloser = fileReadCloser{f: f}
+		if errors.Is(f.SetReadDeadline(time.Time{}), os.ErrNoDeadline) {
+			stdinNonPollableFile = true
+		}
+	} else if c, ok := stdin.(io.Closer); ok {
+		stdinCloser = c
 	}
 
 	br := bufio.NewReaderSize(stdin, 64*1024)
@@ -268,12 +286,22 @@ func RunRemoteBridge(ctx context.Context, stdin io.Reader, stdout io.Writer, opt
 
 	switch env.TransportMode {
 	case "bridge":
-		return runBridgeMode(ctx, br, stdout, env, canonicalDir, paths, opts, registerFn)
+		return runBridgeMode(ctx, br, stdinCloser, stdinNonPollableFile, stdout, env, canonicalDir, paths, opts, registerFn)
 	case "direct":
 		return runDirectMode(ctx, stdout, env, canonicalDir, paths, opts, registerFn)
 	default:
 		return fmt.Errorf("unsupported transport_mode %q", env.TransportMode)
 	}
+}
+
+// fileReadCloser cancels any pollable pending Read before closing f.
+type fileReadCloser struct {
+	f *os.File
+}
+
+func (c fileReadCloser) Close() error {
+	_ = c.f.SetReadDeadline(time.Unix(1, 0))
+	return c.f.Close()
 }
 
 func writeSingleShotIfNeeded(env BootstrapEnvelope, stdout io.Writer, err error) error {
@@ -341,6 +369,8 @@ func runDirectMode(
 func runBridgeMode(
 	ctx context.Context,
 	stdin io.Reader,
+	stdinCloser io.Closer,
+	stdinNonPollableFile bool,
 	stdout io.Writer,
 	env BootstrapEnvelope,
 	dataDir string,
@@ -374,14 +404,34 @@ func runBridgeMode(
 		return fmt.Errorf("write mux startup metadata: %w", err)
 	}
 
+	// Non-pollable OS files (such as an inherited blocking os.Stdin pipe from
+	// sshd) cannot be unblocked by Close() while readLoop is in syscall.Read;
+	// pass Closer only when closing it can actually unblock the reader.
+	muxCloser := stdinCloser
+	if stdinNonPollableFile {
+		muxCloser = nil
+	}
 	sess := mux.New(stdin, stdout, mux.Config{
 		IsServer:          true,
+		Closer:            muxCloser,
 		KeepaliveInterval: opts.KeepaliveInterval,
 		KeepaliveTimeout:  opts.KeepaliveTimeout,
 	})
 	defer func() {
 		_ = sess.Close()
-		sess.Wait()
+		if !stdinNonPollableFile {
+			sess.Wait()
+			return
+		}
+		waitDone := make(chan struct{})
+		go func() {
+			sess.Wait()
+			close(waitDone)
+		}()
+		select {
+		case <-waitDone:
+		case <-time.After(200 * time.Millisecond):
+		}
 	}()
 
 	// Tie registration, draining-Worker waits, and lock acquisition to mux
@@ -453,7 +503,7 @@ func runBridgeMode(
 	monitorDone := make(chan struct{})
 	go func() {
 		defer close(monitorDone)
-		monitorWorkerLiveness(muxCtx, dataDir, paths, sendEvent)
+		monitorWorkerLiveness(muxCtx, dataDir, paths, opts.LivenessPollInterval, sendEvent)
 	}()
 
 	// Serve muxed streams until stdin EOF (SSH disconnect), keepalive timeout,
@@ -623,7 +673,7 @@ func ensureRemoteRegistration(
 		if stopErr != nil {
 			return nil, false, false, fmt.Errorf("stop worker before stale registration reset: %w", stopErr)
 		}
-		releaseLocks, err := acquireStateLocksForMutation(ctx, dataDir, paths, opts.StopTimeout, false, targetHubURL)
+		releaseLocks, _, err := acquireStateLocks(ctx, nil, dataDir, paths, "", opts.StopTimeout)
 		if err != nil {
 			return nil, false, false, err
 		}
@@ -644,7 +694,7 @@ func ensureRemoteRegistration(
 
 	// Acquire OperationLock -> AcquireDirectory (matching lifecycle_native.go)
 	// with contention retry and peer-reuse re-check.
-	releaseLocks, reused, err := acquireStateLocksOrReuse(ctx, wcfg, dataDir, paths, targetHubURL, opts.StopTimeout)
+	releaseLocks, reused, err := acquireStateLocks(ctx, wcfg, dataDir, paths, targetHubURL, opts.StopTimeout)
 	if err != nil {
 		return nil, false, false, err
 	}
@@ -769,17 +819,21 @@ func shouldReplacePendingRegistration(err error) bool {
 	return ce.Code() == connect.CodeUnauthenticated || ce.Code() == connect.CodeFailedPrecondition
 }
 
-// acquireStateLocksOrReuse acquires OperationLock then AcquireDirectory with
-// capped backoff on ErrOperationInUse and ErrDirectoryInUse, always releasing
-// any held lock before sleeping. On every ErrDirectoryInUse retry it re-checks
-// state.json and ProbeRuntimeLock so:
-//   - If a peer bridge registered and launched a Worker matching targetHubURL,
-//     it returns that state immediately instead of spinning until timeout.
-//   - If a Worker holds the directory with a different HubURL, it stops the
-//     Worker via lifecycle.Stop so HubURL can be updated.
-//   - If state.json is absent while runtime.lock is held (draining Worker
-//     after OnDeregister), it calls Stop / WaitForRuntimeRelease before retrying.
-func acquireStateLocksOrReuse(
+func stopRunningWorkerIfHeld(ctx context.Context, dataDir string, paths lifecycle.Paths, stopTimeout time.Duration) {
+	if held, probeErr := lifecycle.ProbeRuntimeLock(paths); probeErr == nil && held {
+		stopCtx, stopCancel := context.WithTimeout(ctx, stopTimeout)
+		_, _ = lifecycle.Stop(stopCtx, lifecycle.RoleWorker, dataDir)
+		_ = lifecycle.WaitForRuntimeRelease(stopCtx, paths)
+		stopCancel()
+	}
+}
+
+// acquireStateLocks acquires OperationLock then AcquireDirectory with capped
+// backoff on ErrOperationInUse and ErrDirectoryInUse, always releasing any
+// held lock before sleeping. When wcfg != nil and targetHubURL != "", it
+// re-checks state.json before acquiring locks and on ErrDirectoryInUse so a
+// peer bridge that just finished registering is reused immediately.
+func acquireStateLocks(
 	ctx context.Context,
 	wcfg *workerconfig.Config,
 	dataDir string,
@@ -788,30 +842,24 @@ func acquireStateLocksOrReuse(
 	stopTimeout time.Duration,
 ) (release func(), reused *workerconfig.State, err error) {
 	owner := lifecycle.NewDirectoryOwner(lifecycle.RoleWorker, dataDir)
-	backoff := 25 * time.Millisecond
-	const maxBackoff = 500 * time.Millisecond
+	bo := backoffutil.NewBackoff(25*time.Millisecond, 500*time.Millisecond, 0)
+	allowReuse := wcfg != nil && targetHubURL != ""
 
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, nil, err
 		}
 
-		// Inspect current state.json and runtime.lock before acquiring locks.
-		existing, loadErr := wcfg.LoadState()
-		if loadErr != nil {
-			return nil, nil, fmt.Errorf("load state.json: %w", loadErr)
+		if allowReuse {
+			existing, loadErr := wcfg.LoadState()
+			if loadErr != nil {
+				return nil, nil, fmt.Errorf("load state.json: %w", loadErr)
+			}
+			if existing != nil && existing.Registered() && existing.HubURL == targetHubURL {
+				return nil, existing, nil
+			}
 		}
-		if existing != nil && existing.Registered() && existing.HubURL == targetHubURL {
-			return nil, existing, nil
-		}
-		if held, probeErr := lifecycle.ProbeRuntimeLock(paths); probeErr == nil && held {
-			// Either state.json is absent (draining Worker after OnDeregister)
-			// or HubURL changed and requires stopping the running Worker first.
-			stopCtx, stopCancel := context.WithTimeout(ctx, stopTimeout)
-			_, _ = lifecycle.Stop(stopCtx, lifecycle.RoleWorker, dataDir)
-			_ = lifecycle.WaitForRuntimeRelease(stopCtx, paths)
-			stopCancel()
-		}
+		stopRunningWorkerIfHeld(ctx, dataDir, paths, stopTimeout)
 
 		// Always acquire OperationLock BEFORE AcquireDirectory (matching
 		// lifecycle_native.go) and release OperationLock before sleeping on
@@ -819,10 +867,9 @@ func acquireStateLocksOrReuse(
 		opRelease, opErr := lifecycle.OperationLock(dataDir)
 		if opErr != nil {
 			if errors.Is(opErr, lifecycle.ErrOperationInUse) {
-				if !sleepContext(ctx, backoff) {
+				if !sleepContext(ctx, bo.Next()) {
 					return nil, nil, ctx.Err()
 				}
-				backoff = min(backoff*2, maxBackoff)
 				continue
 			}
 			return nil, nil, opErr
@@ -832,23 +879,15 @@ func acquireStateLocksOrReuse(
 		if leaseErr != nil {
 			opRelease()
 			if errors.Is(leaseErr, lifecycle.ErrDirectoryInUse) {
-				// Re-check state.json and runtime.lock immediately: a peer may
-				// have just registered and started the live Worker.
-				if peerState, sErr := wcfg.LoadState(); sErr == nil && peerState != nil && peerState.Registered() && peerState.HubURL == targetHubURL {
-					return nil, peerState, nil
+				if allowReuse {
+					if peerState, sErr := wcfg.LoadState(); sErr == nil && peerState != nil && peerState.Registered() && peerState.HubURL == targetHubURL {
+						return nil, peerState, nil
+					}
+					stopRunningWorkerIfHeld(ctx, dataDir, paths, stopTimeout)
 				}
-				if held, probeErr := lifecycle.ProbeRuntimeLock(paths); probeErr == nil && held {
-					// If state.json is still absent or HubURL differs, stop the
-					// draining/outdated Worker before retrying.
-					stopCtx, stopCancel := context.WithTimeout(ctx, stopTimeout)
-					_, _ = lifecycle.Stop(stopCtx, lifecycle.RoleWorker, dataDir)
-					_ = lifecycle.WaitForRuntimeRelease(stopCtx, paths)
-					stopCancel()
-				}
-				if !sleepContext(ctx, backoff) {
+				if !sleepContext(ctx, bo.Next()) {
 					return nil, nil, ctx.Err()
 				}
-				backoff = min(backoff*2, maxBackoff)
 				continue
 			}
 			return nil, nil, leaseErr
@@ -864,66 +903,8 @@ func acquireStateLocksOrReuse(
 	}
 }
 
-func acquireStateLocksForMutation(
-	ctx context.Context,
-	dataDir string,
-	paths lifecycle.Paths,
-	stopTimeout time.Duration,
-	allowReuse bool,
-	targetHubURL string,
-) (func(), error) {
-	owner := lifecycle.NewDirectoryOwner(lifecycle.RoleWorker, dataDir)
-	backoff := 25 * time.Millisecond
-	const maxBackoff = 500 * time.Millisecond
-	_ = allowReuse
-	_ = targetHubURL
-
-	for {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		if held, probeErr := lifecycle.ProbeRuntimeLock(paths); probeErr == nil && held {
-			stopCtx, stopCancel := context.WithTimeout(ctx, stopTimeout)
-			_, _ = lifecycle.Stop(stopCtx, lifecycle.RoleWorker, dataDir)
-			_ = lifecycle.WaitForRuntimeRelease(stopCtx, paths)
-			stopCancel()
-		}
-		opRelease, opErr := lifecycle.OperationLock(dataDir)
-		if opErr != nil {
-			if errors.Is(opErr, lifecycle.ErrOperationInUse) {
-				if !sleepContext(ctx, backoff) {
-					return nil, ctx.Err()
-				}
-				backoff = min(backoff*2, maxBackoff)
-				continue
-			}
-			return nil, opErr
-		}
-		lease, leaseErr := lifecycle.AcquireDirectory(owner, lifecycle.RoleWorker, dataDir)
-		if leaseErr != nil {
-			opRelease()
-			if errors.Is(leaseErr, lifecycle.ErrDirectoryInUse) {
-				if !sleepContext(ctx, backoff) {
-					return nil, ctx.Err()
-				}
-				backoff = min(backoff*2, maxBackoff)
-				continue
-			}
-			return nil, leaseErr
-		}
-		var once sync.Once
-		return func() {
-			once.Do(func() {
-				_ = lease.Close()
-				opRelease()
-			})
-		}, nil
-	}
-}
-
 func acquireOperationLockWithRetry(ctx context.Context, dataDir string) (func(), error) {
-	backoff := 25 * time.Millisecond
-	const maxBackoff = 500 * time.Millisecond
+	bo := backoffutil.NewBackoff(25*time.Millisecond, 500*time.Millisecond, 0)
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -935,10 +916,9 @@ func acquireOperationLockWithRetry(ctx context.Context, dataDir string) (func(),
 		if !errors.Is(err, lifecycle.ErrOperationInUse) {
 			return nil, err
 		}
-		if !sleepContext(ctx, backoff) {
+		if !sleepContext(ctx, bo.Next()) {
 			return nil, ctx.Err()
 		}
-		backoff = min(backoff*2, maxBackoff)
 	}
 }
 
@@ -1022,7 +1002,7 @@ func wakeOrSpawnDetachedWorker(
 	cmd.Stdin = nil
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
-	cmd.SysProcAttr = detachSysProcAttr()
+	procutil.DetachFromTerminal(cmd)
 
 	if err := cmd.Start(); err != nil {
 		_ = logFile.Close()
@@ -1079,9 +1059,12 @@ func waitForSpawnedWorkerReady(cmd *exec.Cmd, dataDir string, timeout time.Durat
 	}
 }
 
-func monitorWorkerLiveness(ctx context.Context, dataDir string, paths lifecycle.Paths, emit func(BridgeControlEvent)) {
+func monitorWorkerLiveness(ctx context.Context, dataDir string, paths lifecycle.Paths, interval time.Duration, emit func(BridgeControlEvent)) {
+	if interval <= 0 {
+		interval = time.Second
+	}
 	wcfg := &workerconfig.Config{DataDir: dataDir}
-	ticker := time.NewTicker(200 * time.Millisecond)
+	ticker := time.NewTicker(interval)
 	defer ticker.Stop()
 
 	for {

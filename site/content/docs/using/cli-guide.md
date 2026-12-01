@@ -72,7 +72,7 @@ Read-only commands default to `self` inside a tab; mutating commands require an 
 
 Every control command can target a remote Linux or macOS machine over SSH without pre-installing a LeapMux Worker on that machine. See [SSH Hosts](/docs/using/ssh-hosts/) for architecture, host-key verification, and disconnect behavior.
 
-- **Global flag:** Pass `--ssh <target>` to any command (`leapmux file list /srv/app --ssh gpu-box`, `leapmux git status --ssh alice@10.0.0.42`, `leapmux agent open --ssh gpu-box --provider claude --wait`).
+- **Global flag:** Pass `--ssh <target>` to any command (`leapmux file list /srv/app --ssh gpu-box`, `leapmux git status --dir /srv/app --ssh alice@10.0.0.42`, `leapmux agent open --ssh gpu-box --provider claude --wait`).
 - **Worker selector:** Pass `--worker ssh:<target>` or use `ssh:<target>` as a positional Worker argument (`leapmux worker ping ssh:gpu-box`). Passing both `--ssh` and `--worker` with different targets fails with exit code `2`.
 - **Environment and context defaults:** Set `LEAPMUX_SSH=<target>` in your shell or save a default with `leapmux context use --ssh <target>` (`leapmux context clear --field ssh` clears it). An explicit `--worker` overrides an ambient SSH default.
 - **Standalone mode without a Hub:** When no Hub is running, read commands, `file`, `git`, `worktree`, `tunnel`, `skill`, `worker`, `rpc`, and `--wait` invocations (`agent open --wait`, `terminal open --wait`) start a temporary in-process local Hub, run the command against the remote host, and remove the ephemeral remote Worker state when the command exits.

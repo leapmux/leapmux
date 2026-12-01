@@ -47,7 +47,7 @@ export const sshSubtitle = style({
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: 'var(--space-2)',
-  paddingLeft: '22px',
+  paddingLeft: 'var(--space-5)',
   paddingRight: 'var(--space-2)',
   paddingBottom: 'var(--space-1)',
   fontSize: 'var(--text-8)',

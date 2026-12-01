@@ -211,12 +211,19 @@ describe('local link context and directory reveal forwarding', () => {
 
 describe('workers section header actions', () => {
   it('renders both connect ssh and register worker buttons without altering sidebar-register-worker', () => {
-    const onConnectSsh = vi.fn()
+    const onOpenConnect = vi.fn()
     const onRegisterWorker = vi.fn()
     const ctx = context({
       workers: [],
       sshHosts: [],
-      onConnectSsh,
+      sshHostActions: {
+        onOpenConnect,
+        onConnect: vi.fn(),
+        onDisconnect: vi.fn(),
+        onEdit: vi.fn(),
+        onRemove: vi.fn(),
+        onVerifyKey: vi.fn(),
+      },
       onRegisterWorker,
     })
 
@@ -230,7 +237,7 @@ describe('workers section header actions', () => {
 
     sshBtn.click()
     registerBtn.click()
-    expect(onConnectSsh).toHaveBeenCalledOnce()
+    expect(onOpenConnect).toHaveBeenCalledOnce()
     expect(onRegisterWorker).toHaveBeenCalledOnce()
   })
 })

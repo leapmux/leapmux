@@ -112,6 +112,44 @@ func TestBuildSSHArgs(t *testing.T) {
 		}
 		require.Greater(t, prefNoneIdx, 0)
 		require.Greater(t, prefPubIdx, prefNoneIdx)
+		assert.Contains(t, args, "GlobalKnownHostsFile=none")
+		assert.NotContains(t, args, "GlobalKnownHostsFile=/dev/null")
+	})
+
+	t.Run("allows ExtraSshOptions to override default ServerAliveInterval and ServerAliveCountMax", func(t *testing.T) {
+		r := &Runner{ControlDir: t.TempDir()}
+		cfg := &leapmuxv1.SshHostConfig{
+			Target:          "devbox",
+			ExtraSshOptions: []string{"ServerAliveInterval=30", "ServerAliveCountMax=5"},
+		}
+		for _, mode := range []RunMode{ModeExec, ModeBridge} {
+			args, err := r.BuildSSHArgs(cfg, mode, "")
+			require.NoError(t, err)
+			userIntIdx := -1
+			defIntIdx := -1
+			userCntIdx := -1
+			defCntIdx := -1
+			for i, a := range args {
+				switch a {
+				case "ServerAliveInterval=30":
+					userIntIdx = i
+				case "ServerAliveInterval=15":
+					defIntIdx = i
+				case "ServerAliveCountMax=5":
+					userCntIdx = i
+				case "ServerAliveCountMax=3":
+					defCntIdx = i
+				}
+			}
+			require.Greater(t, userIntIdx, 0)
+			if defIntIdx >= 0 {
+				assert.Less(t, userIntIdx, defIntIdx, "user ServerAliveInterval must precede default")
+			}
+			require.Greater(t, userCntIdx, 0)
+			if defCntIdx >= 0 {
+				assert.Less(t, userCntIdx, defCntIdx, "user ServerAliveCountMax must precede default")
+			}
+		}
 	})
 }
 
@@ -145,6 +183,8 @@ func TestClassifyStderr(t *testing.T) {
 		{"changed key", "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED},
 		{"unknown key", "No ED25519 host key is known for devbox and you have requested strict checking.\nHost key verification failed.", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN},
 		{"auth failed", "user@devbox: Permission denied (publickey).", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED},
+		{"keychain passphrase not found", "Passphrase not found in the keychain.\nuser@devbox: Permission denied (publickey).", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED},
+		{"proxycommand helper not found", "kex_exchange_identification: helper not found in PATH", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE},
 		{"unreachable", "ssh: connect to host 10.0.0.9 port 22: Connection refused", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE},
 	}
 	for _, tc := range cases {

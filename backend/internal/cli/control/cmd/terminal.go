@@ -50,7 +50,7 @@ func newTerminalCommand() *cobra.Command {
 			Complete: completeTargets,
 			Run:      runTerminalGet,
 		}),
-		cli.NewLeaf(cli.Leaf{
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:     "open",
 			Mutates: true,
 			Short:   "Open a new terminal in a new tab",
@@ -84,7 +84,7 @@ func newTerminalCommand() *cobra.Command {
 				tabPositionFlagCompletions(),
 			),
 			Run: runTerminalOpen,
-		}),
+		}), commandSshPolicy{ambientWorker: true, temporary: temporarySshRequireWait}),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "send <terminal> [text]",
 			Short:   "Type text into a terminal and press keys, with no Enter added",
@@ -183,7 +183,7 @@ func newTerminalCommand() *cobra.Command {
 			Complete: completeTargets,
 			Run:      runTerminalRestart,
 		}),
-		cli.NewLeaf(cli.Leaf{
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "shells",
 			Short: "List the shells that a worker offers",
 			Examples: []cli.Example{
@@ -191,8 +191,8 @@ func newTerminalCommand() *cobra.Command {
 			},
 			Flags: addWorkerFlag,
 			Run:   runTerminalShells,
-		}),
-		cli.Group("quake", "Show, hide, inspect, read, and drive the quake terminal of a directory",
+		}), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow}),
+		withSshPolicy(cli.Group("quake", "Show, hide, inspect, read, and drive the quake terminal of a directory",
 			newQuakeLeaf("open", "Show the quake terminal", leapmuxv1.QuakePanelAction_QUAKE_PANEL_ACTION_OPEN),
 			newQuakeLeaf("close", "Hide the quake terminal", leapmuxv1.QuakePanelAction_QUAKE_PANEL_ACTION_CLOSE),
 			newQuakeLeaf("toggle", "Show the quake terminal if it is hidden, and hide it otherwise", leapmuxv1.QuakePanelAction_QUAKE_PANEL_ACTION_TOGGLE),
@@ -200,7 +200,7 @@ func newTerminalCommand() *cobra.Command {
 			newQuakeReadLeaf(),
 			newQuakeRunLeaf(),
 			newQuakeSendLeaf(),
-		),
+		), commandSshPolicy{ambientWorker: true}),
 		newTabCloseLeafFor(resolve.KindTerminal),
 		newTabRenameLeafFor(resolve.KindTerminal),
 		newTabRevealLeafFor(resolve.KindTerminal),

@@ -345,7 +345,7 @@ func completionWorkerID(ctx context.Context, cmd *cobra.Command, c control.Peer)
 	if flagChanged(cmd, workerFlag) && intent.target == "" {
 		return s.explicitOrTabWorker()
 	}
-	if intent.target != "" && intent.explicit {
+	if intent.target != "" && intent.overridesTab {
 		wid, rErr := resolveSshWorkerReadOnlyForPeer(ctx, c, intent.target)
 		if rErr != nil {
 			return "", nil

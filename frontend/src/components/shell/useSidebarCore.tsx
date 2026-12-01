@@ -5,6 +5,7 @@ import type { SectionActions } from './sectionUtils'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
+import type { SshHostActions } from '~/components/workers/sshHostFormat'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
@@ -130,12 +131,7 @@ export interface SidebarCommonProps {
   onDeregisterWorker: (worker: Worker) => void
   /** Open the "register a new worker" dialog from the Workers section header. */
   onRegisterWorker: () => void
-  onConnectSsh: () => void
-  onConnectSshHost: (host: SshHost) => void
-  onDisconnectSshHost: (host: SshHost) => void
-  onEditSshHost: (host: SshHost) => void
-  onRemoveSshHost: (host: SshHost) => void
-  onVerifySshHostKey: (host: SshHost) => void
+  sshHostActions: SshHostActions
 
   // Local Markdown links and directory reveal
   directoryReveal?: DirectoryRevealRequest | undefined
@@ -306,12 +302,7 @@ export function useSidebarCore(props: SidebarCommonProps, side: Sidebar) {
     onAddTunnel: props.onAddTunnel,
     onDeregisterWorker: props.onDeregisterWorker,
     onRegisterWorker: props.onRegisterWorker,
-    onConnectSsh: props.onConnectSsh,
-    onConnectSshHost: props.onConnectSshHost,
-    onDisconnectSshHost: props.onDisconnectSshHost,
-    onEditSshHost: props.onEditSshHost,
-    onRemoveSshHost: props.onRemoveSshHost,
-    onVerifySshHostKey: props.onVerifySshHostKey,
+    sshHostActions: props.sshHostActions,
     get directoryReveal() { return props.directoryReveal },
     get onDirectoryRevealHandled() { return props.onDirectoryRevealHandled },
     get onActivateLocalLink() { return props.onActivateLocalLink },

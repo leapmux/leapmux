@@ -8,25 +8,62 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/util/pathutil"
 )
+
+// DetectSSH locates the local OpenSSH client binary and returns its path,
+// first-line version banner, and availability.
+func DetectSSH(ctx context.Context) (sshBin, sshVersion string, available bool) {
+	bin, err := exec.LookPath("ssh")
+	if err != nil {
+		return "", "", false
+	}
+	return bin, detectSSHVersion(ctx, bin), true
+}
+
+// DiscoverSSHConfigAliases returns concrete Host aliases from ~/.ssh/config
+// (or sshConfigPath / LEAPMUX_SSH_CONFIG) filtered by prefix without spawning
+// `ssh -G` subprocesses. Ideal for interactive shell completion.
+func DiscoverSSHConfigAliases(sshConfigPath, prefix string) []string {
+	cfgPath := resolveDiscoveryConfigPath(sshConfigPath)
+	if cfgPath == "" {
+		return nil
+	}
+	if _, statErr := os.Stat(cfgPath); statErr != nil {
+		return nil
+	}
+	homeDir, _ := os.UserHomeDir()
+	all := collectConfigAliases(cfgPath, homeDir)
+	if prefix == "" {
+		return all
+	}
+	lowerPrefix := strings.ToLower(prefix)
+	var filtered []string
+	for _, alias := range all {
+		if strings.HasPrefix(strings.ToLower(alias), lowerPrefix) {
+			filtered = append(filtered, alias)
+		}
+	}
+	return filtered
+}
 
 // DiscoverSSHConfigHosts parses ~/.ssh/config (or sshConfigPath /
 // LEAPMUX_SSH_CONFIG), following Include globs with cycle detection, skips
-// wildcard patterns, and enriches each host entry using `ssh -G`.
+// wildcard patterns, and enriches each host entry concurrently using `ssh -G`.
 //
 // When the OpenSSH `ssh` binary is absent, returns ssh_available=false with a
 // nil error so UI and CLI callers can display clear setup instructions.
 func DiscoverSSHConfigHosts(ctx context.Context, sshConfigPath string) (*leapmuxv1.DiscoverSshConfigHostsResponse, error) {
-	sshBin, err := exec.LookPath("ssh")
-	if err != nil {
+	sshBin, version, ok := DetectSSH(ctx)
+	if !ok {
 		return &leapmuxv1.DiscoverSshConfigHostsResponse{
 			SshAvailable: false,
 		}, nil
 	}
 
-	version := detectSSHVersion(ctx, sshBin)
 	cfgPath := resolveDiscoveryConfigPath(sshConfigPath)
 	resp := &leapmuxv1.DiscoverSshConfigHostsResponse{
 		SshAvailable: true,
@@ -49,28 +86,78 @@ func DiscoverSSHConfigHosts(ctx context.Context, sshConfigPath string) (*leapmux
 		SSHBinary:     sshBin,
 		SSHConfigPath: cfgPath,
 	}
-	hosts := make([]*leapmuxv1.SshConfigHost, 0, len(aliases))
-	for _, alias := range aliases {
-		entry := &leapmuxv1.SshConfigHost{Alias: alias}
-		resolved, gErr := runner.ResolveSSHConfig(ctx, &leapmuxv1.SshHostConfig{Target: alias})
-		if gErr == nil {
-			entry.Hostname = resolved["hostname"]
-			entry.User = resolved["user"]
-			if p, pErr := strconv.Atoi(resolved["port"]); pErr == nil && p > 0 {
-				entry.Port = int32(p)
-			}
-			if pj := resolved["proxyjump"]; pj != "" && !strings.EqualFold(pj, "none") {
-				entry.ProxyJump = pj
-			}
-			if idf := resolved["identityfile"]; idf != "" {
-				// ssh -G prints the first identityfile when parsed with first-wins.
-				entry.IdentityFile = idf
-			}
-		}
-		hosts = append(hosts, entry)
+	hosts := make([]*leapmuxv1.SshConfigHost, len(aliases))
+	workers := min(len(aliases), 8)
+	jobs := make(chan int, len(aliases))
+	for i := range aliases {
+		jobs <- i
 	}
+	close(jobs)
+
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for idx := range jobs {
+				alias := aliases[idx]
+				entry := &leapmuxv1.SshConfigHost{Alias: alias}
+				if ctx.Err() == nil {
+					if resolved, gErr := runner.ResolveSSHConfig(ctx, &leapmuxv1.SshHostConfig{Target: alias}); gErr == nil {
+						entry.Hostname = resolved["hostname"]
+						entry.User = resolved["user"]
+						if p, pErr := strconv.Atoi(resolved["port"]); pErr == nil && p > 0 {
+							entry.Port = int32(p)
+						}
+						if pj := resolved["proxyjump"]; pj != "" && !strings.EqualFold(pj, "none") {
+							entry.ProxyJump = pj
+						}
+						if idf := resolved["identityfile"]; idf != "" {
+							// ssh -G prints the first identityfile when parsed with first-wins.
+							entry.IdentityFile = idf
+						}
+					}
+				}
+				hosts[idx] = entry
+			}
+		}()
+	}
+	wg.Wait()
 	resp.Hosts = hosts
 	return resp, nil
+}
+
+// SavedHostRef pairs a persisted SSH host ID with its config for annotating
+// discovered ~/.ssh/config entries.
+type SavedHostRef struct {
+	ID     string
+	Config *leapmuxv1.SshHostConfig
+}
+
+// AnnotateDiscoveredHosts marks discovered ~/.ssh/config entries whose alias
+// matches a saved host's raw or canonical target.
+func AnnotateDiscoveredHosts(discovered []*leapmuxv1.SshConfigHost, saved []SavedHostRef) {
+	if len(discovered) == 0 || len(saved) == 0 {
+		return
+	}
+	savedByTarget := make(map[string]string, len(saved)*2)
+	for _, s := range saved {
+		if s.Config == nil {
+			continue
+		}
+		if raw := strings.ToLower(strings.TrimSpace(s.Config.GetTarget())); raw != "" {
+			savedByTarget[raw] = s.ID
+		}
+		if canonical, err := CanonicalTarget(s.Config); err == nil {
+			savedByTarget[strings.ToLower(canonical)] = s.ID
+		}
+	}
+	for _, h := range discovered {
+		if savedID, ok := savedByTarget[strings.ToLower(strings.TrimSpace(h.GetAlias()))]; ok {
+			h.AlreadySaved = true
+			h.SavedHostId = savedID
+		}
+	}
 }
 
 func detectSSHVersion(ctx context.Context, sshBin string) string {
@@ -100,15 +187,23 @@ func resolveDiscoveryConfigPath(explicit string) string {
 	return filepath.Join(home, ".ssh", "config")
 }
 
-// collectConfigAliases traverses an OpenSSH config file and its Include globs
-// with cycle detection, returning unique concrete Host aliases in file order.
-func collectConfigAliases(configPath, homeDir string) []string {
+// walkSSHConfigFiles traverses an OpenSSH config file and its Include globs
+// with symlink-aware cycle detection. For each directive line it invokes
+// visit(keyLower, args), which returns (followInclude, stop). When a file
+// starts, onEnterFile (if non-nil) resets per-file section state.
+func walkSSHConfigFiles(
+	configPath, homeDir string,
+	onEnterFile func(),
+	visit func(keyLower string, args []string) (followInclude bool, stop bool),
+) {
 	visited := make(map[string]bool)
-	seen := make(map[string]bool)
-	var aliases []string
+	stopped := false
 
 	var walk func(path string)
 	walk = func(path string) {
+		if stopped {
+			return
+		}
 		canon := canonicalizeConfigPath(path)
 		if visited[canon] {
 			return
@@ -121,31 +216,32 @@ func collectConfigAliases(configPath, homeDir string) []string {
 		}
 		defer func() { _ = f.Close() }()
 
+		if onEnterFile != nil {
+			onEnterFile()
+		}
 		baseDir := filepath.Dir(path)
 		scanner := bufio.NewScanner(f)
 		for scanner.Scan() {
+			if stopped {
+				return
+			}
 			key, args := parseSSHConfigLine(scanner.Text())
 			if key == "" {
 				continue
 			}
-			switch strings.ToLower(key) {
-			case "include":
+			keyLower := strings.ToLower(key)
+			followInclude, stop := visit(keyLower, args)
+			if stop {
+				stopped = true
+				return
+			}
+			if keyLower == "include" && followInclude {
 				for _, pattern := range args {
 					for _, incPath := range expandIncludePattern(pattern, baseDir, homeDir) {
 						walk(incPath)
-					}
-				}
-			case "host":
-				for _, pat := range args {
-					if isWildcardHostPattern(pat) {
-						continue
-					}
-					if _, err := ParseTarget(pat); err != nil {
-						continue
-					}
-					if !seen[pat] {
-						seen[pat] = true
-						aliases = append(aliases, pat)
+						if stopped {
+							return
+						}
 					}
 				}
 			}
@@ -153,6 +249,34 @@ func collectConfigAliases(configPath, homeDir string) []string {
 	}
 
 	walk(configPath)
+}
+
+// collectConfigAliases traverses an OpenSSH config file and its Include globs
+// with cycle detection, returning unique concrete Host aliases in file order.
+func collectConfigAliases(configPath, homeDir string) []string {
+	seen := make(map[string]bool)
+	var aliases []string
+
+	walkSSHConfigFiles(configPath, homeDir, nil, func(keyLower string, args []string) (bool, bool) {
+		switch keyLower {
+		case "include":
+			return true, false
+		case "host":
+			for _, pat := range args {
+				if isWildcardHostPattern(pat) {
+					continue
+				}
+				if _, err := ParseTarget(pat); err != nil {
+					continue
+				}
+				if !seen[pat] {
+					seen[pat] = true
+					aliases = append(aliases, pat)
+				}
+			}
+		}
+		return false, false
+	})
 	return aliases
 }
 
@@ -168,41 +292,18 @@ func extractQuotedUserKnownHostsTokens(configPath, target, homeDir string) ([]st
 	if _, err := os.Stat(configPath); err != nil {
 		return nil, false
 	}
-	visited := make(map[string]bool)
 	var (
 		found   []string
 		matched bool
+		active  = true
 	)
 
-	var walk func(path string, parentActive bool)
-	walk = func(path string, parentActive bool) {
-		if matched {
-			return
-		}
-		canon := canonicalizeConfigPath(path)
-		if visited[canon] {
-			return
-		}
-		visited[canon] = true
-
-		f, err := os.Open(path)
-		if err != nil {
-			return
-		}
-		defer func() { _ = f.Close() }()
-
-		baseDir := filepath.Dir(path)
-		active := parentActive
-		scanner := bufio.NewScanner(f)
-		for scanner.Scan() {
-			if matched {
-				return
-			}
-			key, args := parseSSHConfigLine(scanner.Text())
-			if key == "" {
-				continue
-			}
-			switch strings.ToLower(key) {
+	walkSSHConfigFiles(
+		configPath,
+		homeDir,
+		func() { active = true },
+		func(keyLower string, args []string) (bool, bool) {
+			switch keyLower {
 			case "host":
 				active = matchHostPatterns(args, target)
 			case "match":
@@ -210,25 +311,17 @@ func extractQuotedUserKnownHostsTokens(configPath, target, homeDir string) ([]st
 				// deactivate so we only disambiguate unambiguous Host blocks.
 				active = false
 			case "include":
-				if !active {
-					continue
-				}
-				for _, pattern := range args {
-					for _, incPath := range expandIncludePattern(pattern, baseDir, homeDir) {
-						walk(incPath, true)
-					}
-				}
+				return active, false
 			case "userknownhostsfile":
 				if active && len(args) > 0 {
 					found = append([]string(nil), args...)
 					matched = true
-					return
+					return false, true
 				}
 			}
-		}
-	}
-
-	walk(configPath, true)
+			return false, false
+		},
+	)
 	return found, matched
 }
 
@@ -280,20 +373,15 @@ func sshWildcardMatch(pattern, s string) bool {
 }
 
 func canonicalizeConfigPath(path string) string {
-	if eval, err := filepath.EvalSymlinks(path); err == nil {
-		return eval
-	}
 	if abs, err := filepath.Abs(path); err == nil {
-		return abs
+		return pathutil.Canonicalize(abs)
 	}
-	return filepath.Clean(path)
+	return pathutil.Canonicalize(path)
 }
 
 func expandIncludePattern(pattern, baseDir, homeDir string) []string {
-	p := pattern
-	if strings.HasPrefix(p, "~/") && homeDir != "" {
-		p = filepath.Join(homeDir, p[2:])
-	} else if !filepath.IsAbs(p) {
+	p := pathutil.ExpandHome(pattern, homeDir)
+	if !filepath.IsAbs(p) {
 		// OpenSSH resolves relative Include patterns against ~/.ssh for user
 		// configs, or the including file's directory when using -F.
 		candidate := filepath.Join(baseDir, p)

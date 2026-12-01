@@ -1,7 +1,8 @@
 /// <reference types="vitest/globals" />
 import { fireEvent, render, screen } from '@solidjs/testing-library'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
-import { formatKeygenRemoveCommand, SshHostKeyDialog } from './SshHostKeyDialog'
+import { formatKeygenRemoveCommand } from './sshHostFormat'
+import { SshHostKeyDialog } from './SshHostKeyDialog'
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
@@ -69,5 +70,21 @@ describe('SshHostKeyDialog', () => {
     expect(formatKeygenRemoveCommand('alice@10.0.0.42:2222')).toBe('ssh-keygen -R \'[10.0.0.42]:2222\'')
     expect(formatKeygenRemoveCommand('ssh://bob@[::1]:2200')).toBe('ssh-keygen -R \'[::1]:2200\'')
     expect(formatKeygenRemoveCommand('gpu-box')).toBe('ssh-keygen -R gpu-box')
+  })
+
+  it('prefers backend-resolved knownHostsEntry over config alias in reset command', () => {
+    render(() => (
+      <SshHostKeyDialog
+        mode="changed"
+        hostLabel="devbox"
+        hostEndpoint="devbox"
+        knownHostsEntry="[10.0.0.42]:2222"
+        keyType="ssh-ed25519"
+        fingerprint="SHA256:9zW1vBkT8qM"
+        onClose={() => {}}
+      />
+    ))
+
+    expect(screen.getByTestId('ssh-host-key-reset-command')).toHaveTextContent('ssh-keygen -R \'[10.0.0.42]:2222\'')
   })
 })

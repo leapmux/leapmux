@@ -65,8 +65,9 @@ func newSkillCommand() *cobra.Command {
 	cli.DisallowInheritedFlags(diffCmd, "hub", "ssh")
 	cli.MarkLocalOnly(diffCmd)
 
+	skillRemotePolicy := commandSshPolicy{temporary: temporarySshAllow}
 	cmd := cli.SetAliases(cli.Group("skill", "Inspect and install LeapMux agent skills locally or on a Worker",
-		cli.NewLeaf(cli.Leaf{
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:     "list",
 			Aliases: []string{"ls"},
 			Short:   "List bundled LeapMux agent skills and their install state",
@@ -79,9 +80,9 @@ func newSkillCommand() *cobra.Command {
 				addSkillScopeFlags(fs, listSkillTargetUsage)
 			},
 			Run: runSkillList,
-		}),
+		}), skillRemotePolicy),
 		showCmd,
-		cli.NewLeaf(cli.Leaf{
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "status",
 			Short: "Show installed vs. bundled skill state and Worker auto-sync status",
 			Examples: []cli.Example{
@@ -92,9 +93,9 @@ func newSkillCommand() *cobra.Command {
 				addSkillScopeFlags(fs, listSkillTargetUsage)
 			},
 			Run: runSkillStatus,
-		}),
+		}), skillRemotePolicy),
 		diffCmd,
-		cli.NewLeaf(cli.Leaf{
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:     "install [skill]...",
 			Aliases: []string{"add"},
 			Short:   "Install or refresh LeapMux agent skills locally or on a Worker",
@@ -133,8 +134,8 @@ is passed.`,
 			},
 			Complete: completeSkillNames,
 			Run:      runSkillInstall,
-		}),
-		cli.NewLeaf(cli.Leaf{
+		}), skillRemotePolicy),
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:         "uninstall [skill]...",
 			Aliases:     []string{"rm", "remove"},
 			Short:       "Remove LeapMux-managed agent skills locally or from a Worker",
@@ -154,7 +155,7 @@ is passed.`,
 			},
 			Complete: completeSkillNames,
 			Run:      runSkillUninstall,
-		}),
+		}), skillRemotePolicy),
 	), "skills")
 	cli.MarkLocalUnlessFlags(cmd, workerFlag, "ssh")
 	return cmd
@@ -174,7 +175,7 @@ func addSkillScopeFlags(fs *pflag.FlagSet, targetUsage string) {
 }
 
 func isRemoteSkillMode(inv *cli.Invocation) bool {
-	return hasExplicitWorkerOrSsh(inv) || strings.TrimSpace(os.Getenv(sshEnvVariable)) != ""
+	return hasExplicitWorkerOrSsh(inv)
 }
 
 func completeSkillNames(_ *cobra.Command, _ cli.ArgSpec, prefix string) ([]string, cobra.ShellCompDirective) {

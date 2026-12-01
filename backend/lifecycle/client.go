@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"time"
@@ -64,43 +65,42 @@ func (c *controlClient) RequestStop(ctx context.Context, req StopRequest) (StopR
 
 // RequestReconnect posts an authenticated reconnect wakeup request.
 func (c *controlClient) RequestReconnect(ctx context.Context, req ReconnectRequest) (ReconnectResponse, error) {
-	encoded, err := json.Marshal(req)
-	if err != nil {
-		return ReconnectResponse{}, err
-	}
-	httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://leapmux.local"+controlReconnectPath, bytes.NewReader(encoded))
-	if err != nil {
-		return ReconnectResponse{}, err
-	}
-	httpReq.Header.Set("Authorization", "Bearer "+c.token)
-	httpReq.Header.Set("Content-Type", "application/json")
-	resp, err := c.http.Do(httpReq)
-	if err != nil {
-		return ReconnectResponse{}, err
-	}
-	defer func() { _ = resp.Body.Close() }()
-
 	var out ReconnectResponse
-	if resp.StatusCode == http.StatusOK {
-		if err := json.NewDecoder(resp.Body).Decode(&out); err != nil {
-			return ReconnectResponse{}, err
-		}
+	status, err := c.doStatus(ctx, http.MethodPost, controlReconnectPath, req, &out)
+	if err != nil {
+		return ReconnectResponse{}, err
+	}
+	if status == http.StatusOK {
 		return out, nil
 	}
-	_ = json.NewDecoder(resp.Body).Decode(&out)
-	if resp.StatusCode == http.StatusConflict && out.AttemptID == req.AttemptID && !out.Accepted && out.Error == ErrInstanceStopping.Error() {
+	if status == http.StatusConflict && out.AttemptID == req.AttemptID && !out.Accepted && out.Error == ErrInstanceStopping.Error() {
 		return out, ErrInstanceStopping
 	}
-	return out, fmt.Errorf("lifecycle: the control endpoint refused (%d): %s", resp.StatusCode, out.Error)
+	return out, fmt.Errorf("lifecycle: the control endpoint refused (%d): %s", status, out.Error)
 }
 
-// do performs one authenticated request against the endpoint.
+// do performs one authenticated request against the endpoint, treating any
+// non-200 status as a refusal error.
 func (c *controlClient) do(ctx context.Context, method, path string, body, out any) error {
+	status, err := c.doStatus(ctx, method, path, body, out)
+	if err != nil {
+		return err
+	}
+	if status != http.StatusOK {
+		return fmt.Errorf("lifecycle: the control endpoint refused (%d)", status)
+	}
+	return nil
+}
+
+// doStatus executes one authenticated request, decodes the JSON body into out
+// (or a refusal error message when status != 200 and out is not used for
+// structured non-200 bodies), and returns the HTTP status code.
+func (c *controlClient) doStatus(ctx context.Context, method, path string, body, out any) (int, error) {
 	var reader *bytes.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
-			return err
+			return 0, err
 		}
 		reader = bytes.NewReader(encoded)
 	} else {
@@ -108,7 +108,7 @@ func (c *controlClient) do(ctx context.Context, method, path string, body, out a
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, method, "http://leapmux.local"+path, reader)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+c.token)
 	if body != nil {
@@ -116,17 +116,25 @@ func (c *controlClient) do(ctx context.Context, method, path string, body, out a
 	}
 	resp, err := c.http.Do(httpReq)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
+		rawBody, _ := io.ReadAll(io.LimitReader(resp.Body, controlMaxBody))
+		_ = json.Unmarshal(rawBody, out)
 		var refusal struct {
 			Error string `json:"error"`
 		}
-		_ = json.NewDecoder(resp.Body).Decode(&refusal)
-		return fmt.Errorf("lifecycle: the control endpoint refused (%d): %s", resp.StatusCode, refusal.Error)
+		_ = json.Unmarshal(rawBody, &refusal)
+		if method == http.MethodPost && path == controlReconnectPath {
+			return resp.StatusCode, nil
+		}
+		return resp.StatusCode, fmt.Errorf("lifecycle: the control endpoint refused (%d): %s", resp.StatusCode, refusal.Error)
 	}
-	return json.NewDecoder(resp.Body).Decode(out)
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return resp.StatusCode, err
+	}
+	return resp.StatusCode, nil
 }
 
 // Observe reconciles the evidence about one instance into a Status:
@@ -239,18 +247,22 @@ func unresponsiveStatus(status Status, cause error) (Status, error) {
 	return status, fmt.Errorf("%w: %w", ErrUnresponsive, cause)
 }
 
+func openControlClientForRecord(record RuntimeRecord) (*controlClient, error) {
+	token, err := ReadControlToken(pathsFor(record.DataDir).ControlToken)
+	if err != nil {
+		return nil, fmt.Errorf("read the control token: %w", err)
+	}
+	if token == "" {
+		return nil, ErrUnresponsive
+	}
+	return newControlClient(record.ControlURL, token)
+}
+
 // RequestStop asks the running instance to stop and reports whether the
 // request was accepted. The caller supplies the record it inspected, so
 // the server can detect a client that raced with a replacement.
 func RequestStop(ctx context.Context, record RuntimeRecord) (StopResponse, error) {
-	token, err := ReadControlToken(pathsFor(record.DataDir).ControlToken)
-	if err != nil {
-		return StopResponse{}, fmt.Errorf("read the control token: %w", err)
-	}
-	if token == "" {
-		return StopResponse{}, ErrUnresponsive
-	}
-	client, err := newControlClient(record.ControlURL, token)
+	client, err := openControlClientForRecord(record)
 	if err != nil {
 		return StopResponse{}, err
 	}
@@ -261,14 +273,7 @@ func RequestStop(ctx context.Context, record RuntimeRecord) (StopResponse, error
 // RequestReconnect asks a running Worker instance to wake its Hub reconnect
 // loop immediately.
 func RequestReconnect(ctx context.Context, record RuntimeRecord) (ReconnectResponse, error) {
-	token, err := ReadControlToken(pathsFor(record.DataDir).ControlToken)
-	if err != nil {
-		return ReconnectResponse{}, fmt.Errorf("read the control token: %w", err)
-	}
-	if token == "" {
-		return ReconnectResponse{}, ErrUnresponsive
-	}
-	client, err := newControlClient(record.ControlURL, token)
+	client, err := openControlClientForRecord(record)
 	if err != nil {
 		return ReconnectResponse{}, err
 	}

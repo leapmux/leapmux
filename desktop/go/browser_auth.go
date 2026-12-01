@@ -255,12 +255,16 @@ func (a *App) completeBrowserAuth(c *browserAuthCeremony) (bool, string) {
 
 func (a *App) retireConnectionRelays(connection *desktopConnection) {
 	a.lifecycleMu.Lock()
-	if a.connection == connection {
+	matched := a.connection == connection
+	if matched {
 		_ = closeChannelRelayOn(connection)
 		_ = closeUserEventsRelayOn(connection)
 		a.tunnels.CloseAll()
 	}
 	a.lifecycleMu.Unlock()
+	if matched {
+		a.sshHosts.ResetConnectionSession()
+	}
 }
 
 // awaitBrowserAuth waits for the callback and exchanges its code. Neither

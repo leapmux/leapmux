@@ -152,6 +152,11 @@ func TestValidateConfig(t *testing.T) {
 			assert.Error(t, ValidateConfig(tc.cfg))
 		})
 	}
+
+	assert.Error(t, ValidateConfig(&leapmuxv1.SshHostConfig{Target: "devbox", BinarySource: leapmuxv1.SshBinarySource(99)}))
+	assert.Error(t, ValidateConfig(&leapmuxv1.SshHostConfig{Target: "devbox", BinarySource: leapmuxv1.SshBinarySource(-1)}))
+	assert.Error(t, ValidateConfig(&leapmuxv1.SshHostConfig{Target: "devbox", TransportMode: leapmuxv1.SshTransportMode(99)}))
+	assert.Error(t, ValidateConfig(&leapmuxv1.SshHostConfig{Target: "devbox", TransportMode: leapmuxv1.SshTransportMode(-1)}))
 }
 
 func TestValidateHubIdentityFile(t *testing.T) {
@@ -166,6 +171,10 @@ func TestValidateHubIdentityFile(t *testing.T) {
 	require.NoError(t, os.WriteFile(outsideFile, []byte("secret"), 0o600))
 	escapeLink := filepath.Join(sshDir, "escape_link")
 	require.NoError(t, os.Symlink(outsideFile, escapeLink))
+	escapeDirLink := filepath.Join(sshDir, "escape_dir")
+	require.NoError(t, os.Symlink(home, escapeDirLink))
+	danglingEscapeLink := filepath.Join(sshDir, "dangling_escape")
+	require.NoError(t, os.Symlink(filepath.Join(home, "does_not_exist.key"), danglingEscapeLink))
 
 	assert.NoError(t, ValidateHubIdentityFile(""))
 	assert.NoError(t, ValidateHubIdentityFile("~/.ssh/id_ed25519"))
@@ -174,6 +183,95 @@ func TestValidateHubIdentityFile(t *testing.T) {
 	assert.Error(t, ValidateHubIdentityFile("/etc/passwd"))
 	assert.Error(t, ValidateHubIdentityFile("~/.ssh/../secret.txt"))
 	assert.Error(t, ValidateHubIdentityFile(escapeLink))
+	assert.Error(t, ValidateHubIdentityFile(filepath.Join(escapeDirLink, "nonexistent", "sub", "id_rsa")))
+	assert.Error(t, ValidateHubIdentityFile(danglingEscapeLink))
 	assert.Error(t, ValidateHubIdentityFile("~/.ssh"))
 	assert.Error(t, ValidateHubIdentityFile("relative_key"))
+}
+
+func TestNormalizeAndValidateConfig(t *testing.T) {
+	t.Parallel()
+
+	_, _, err := NormalizeAndValidateConfig(nil)
+	require.ErrorContains(t, err, "ssh host config is required")
+
+	cfg, canon, err := NormalizeAndValidateConfig(&leapmuxv1.SshHostConfig{
+		Target:          "  alice@BOX.EXAMPLE:2222  ",
+		DisplayName:     "  GPU Box  ",
+		User:            "  bob  ",
+		Port:            2200,
+		IdentityFile:    "  ~/.ssh/id_ed25519  ",
+		ProxyJump:       "  bastion  ",
+		RemoteDataDir:   "  ~/.local/share/leapmux/ssh-worker  ",
+		ExtraSshOptions: []string{"ConnectTimeout=15"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "alice@BOX.EXAMPLE:2222", cfg.GetTarget())
+	assert.Equal(t, "GPU Box", cfg.GetDisplayName())
+	assert.Equal(t, "bob", cfg.GetUser())
+	assert.Equal(t, "~/.ssh/id_ed25519", cfg.GetIdentityFile())
+	assert.Equal(t, "bastion", cfg.GetProxyJump())
+	assert.Equal(t, "~/.local/share/leapmux/ssh-worker", cfg.GetRemoteDataDir())
+	assert.Equal(t, leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO, cfg.GetBinarySource())
+	assert.Equal(t, leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO, cfg.GetTransportMode())
+	assert.Equal(t, "bob@box.example:2200", canon)
+
+	// Input slice mutation must not alias the normalized copy.
+	in := &leapmuxv1.SshHostConfig{Target: "devbox", ExtraSshOptions: []string{"ConnectTimeout=10"}}
+	norm, _, err := NormalizeAndValidateConfig(in)
+	require.NoError(t, err)
+	in.ExtraSshOptions[0] = "ConnectTimeout=99"
+	assert.Equal(t, []string{"ConnectTimeout=10"}, norm.GetExtraSshOptions())
+}
+
+func TestConnectionFieldsChanged(t *testing.T) {
+	t.Parallel()
+
+	base := func() *leapmuxv1.SshHostConfig {
+		return &leapmuxv1.SshHostConfig{
+			Target:          "devbox",
+			DisplayName:     "Dev Box",
+			User:            "alice",
+			Port:            2222,
+			IdentityFile:    "~/.ssh/id_ed25519",
+			ProxyJump:       "bastion",
+			RemoteDataDir:   "~/.local/share/leapmux/ssh-worker",
+			BinarySource:    leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
+			TransportMode:   leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
+			AutoConnect:     false,
+			ForwardAgent:    false,
+			ExtraSshOptions: []string{"ConnectTimeout=15"},
+		}
+	}
+
+	// Display-only metadata edits do not trigger reconnect.
+	metaOnly := base()
+	metaOnly.DisplayName = "Renamed Box"
+	metaOnly.AutoConnect = true
+	assert.False(t, ConnectionFieldsChanged(base(), metaOnly))
+
+	mutations := []struct {
+		name   string
+		mutate func(*leapmuxv1.SshHostConfig)
+	}{
+		{"target", func(c *leapmuxv1.SshHostConfig) { c.Target = "prodbox" }},
+		{"user", func(c *leapmuxv1.SshHostConfig) { c.User = "bob" }},
+		{"port", func(c *leapmuxv1.SshHostConfig) { c.Port = 2200 }},
+		{"identity_file", func(c *leapmuxv1.SshHostConfig) { c.IdentityFile = "~/.ssh/other" }},
+		{"proxy_jump", func(c *leapmuxv1.SshHostConfig) { c.ProxyJump = "jump2" }},
+		{"remote_data_dir", func(c *leapmuxv1.SshHostConfig) { c.RemoteDataDir = "/var/tmp/lmx" }},
+		{"forward_agent", func(c *leapmuxv1.SshHostConfig) { c.ForwardAgent = true }},
+		{"extra_ssh_options", func(c *leapmuxv1.SshHostConfig) { c.ExtraSshOptions = []string{"ConnectTimeout=30"} }},
+		{"binary_source", func(c *leapmuxv1.SshHostConfig) { c.BinarySource = leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UPLOAD }},
+		{"transport_mode", func(c *leapmuxv1.SshHostConfig) {
+			c.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE
+		}},
+	}
+	for _, tc := range mutations {
+		t.Run(tc.name, func(t *testing.T) {
+			next := base()
+			tc.mutate(next)
+			assert.True(t, ConnectionFieldsChanged(base(), next))
+		})
+	}
 }

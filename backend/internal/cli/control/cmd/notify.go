@@ -39,7 +39,7 @@ func newNotifyCommand() *cobra.Command {
 }
 
 func newNotifySendLeaf(use, examplePrefix string) *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:     use,
 		Short:   "Show a notification in every LeapMux window that you have open",
 		Long:    notifyLong,
@@ -60,11 +60,11 @@ func newNotifySendLeaf(use, examplePrefix string) *cobra.Command {
 			addWorkerFlag(fs)
 		},
 		Run: runNotify,
-	})
+	}), commandSshPolicy{ambientWorker: true})
 }
 
 func newNotificationCommand() *cobra.Command {
-	return cli.SetAliases(cli.Group("notification", "Send, list and clear recent Worker notifications",
+	return withSshPolicy(cli.SetAliases(cli.Group("notification", "Send, list and clear recent Worker notifications",
 		newNotifySendLeaf("send <title>", "leapmux notification send"),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "list",
@@ -96,7 +96,7 @@ func newNotificationCommand() *cobra.Command {
 			Complete: completeNotifications,
 			Run:      runNotificationClear,
 		}),
-	), "notif")
+	), "notif"), commandSshPolicy{ambientWorker: true})
 }
 
 // notifyResult is the result of `notify`.

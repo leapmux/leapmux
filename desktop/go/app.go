@@ -1061,135 +1061,77 @@ func (a *App) ensureSshManager() (*DesktopSshManager, error) {
 	return a.sshHosts, nil
 }
 
-func (a *App) ListSshHosts(req *desktoppb.ListSshHostsDesktopRequest) (*desktoppb.ListSshHostsDesktopResponse, error) {
+func runSshOp[T any](a *App, ctx context.Context, fn func(context.Context, *DesktopSshManager) (T, error)) (T, error) {
+	var zero T
 	done, err := a.beginOperation()
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
 	defer done()
 	mgr, err := a.ensureSshManager()
 	if err != nil {
-		return nil, err
+		return zero, err
 	}
-	return mgr.ListSshHosts(req)
+	if ctx == nil {
+		return fn(a.ctx, mgr)
+	}
+	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
+	defer cancel()
+	return fn(opCtx, mgr)
+}
+
+func (a *App) ListSshHosts(req *desktoppb.ListSshHostsDesktopRequest) (*desktoppb.ListSshHostsDesktopResponse, error) {
+	return runSshOp(a, nil, func(_ context.Context, mgr *DesktopSshManager) (*desktoppb.ListSshHostsDesktopResponse, error) {
+		return mgr.ListSshHosts(req)
+	})
 }
 
 func (a *App) CreateSshHost(ctx context.Context, req *desktoppb.CreateSshHostDesktopRequest) (*desktoppb.CreateSshHostDesktopResponse, error) {
-	done, err := a.beginOperation()
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	mgr, err := a.ensureSshManager()
-	if err != nil {
-		return nil, err
-	}
-	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
-	defer cancel()
-	return mgr.CreateSshHost(opCtx, req)
+	return runSshOp(a, ctx, func(opCtx context.Context, mgr *DesktopSshManager) (*desktoppb.CreateSshHostDesktopResponse, error) {
+		return mgr.CreateSshHost(opCtx, req)
+	})
 }
 
 func (a *App) UpdateSshHost(ctx context.Context, req *desktoppb.UpdateSshHostDesktopRequest) (*desktoppb.UpdateSshHostDesktopResponse, error) {
-	done, err := a.beginOperation()
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	mgr, err := a.ensureSshManager()
-	if err != nil {
-		return nil, err
-	}
-	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
-	defer cancel()
-	return mgr.UpdateSshHost(opCtx, req)
+	return runSshOp(a, ctx, func(opCtx context.Context, mgr *DesktopSshManager) (*desktoppb.UpdateSshHostDesktopResponse, error) {
+		return mgr.UpdateSshHost(opCtx, req)
+	})
 }
 
 func (a *App) DeleteSshHost(ctx context.Context, req *desktoppb.DeleteSshHostDesktopRequest) (*desktoppb.DeleteSshHostDesktopResponse, error) {
-	done, err := a.beginOperation()
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	mgr, err := a.ensureSshManager()
-	if err != nil {
-		return nil, err
-	}
-	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
-	defer cancel()
-	return mgr.DeleteSshHost(opCtx, req)
+	return runSshOp(a, ctx, func(opCtx context.Context, mgr *DesktopSshManager) (*desktoppb.DeleteSshHostDesktopResponse, error) {
+		return mgr.DeleteSshHost(opCtx, req)
+	})
 }
 
 func (a *App) ConnectSshHost(ctx context.Context, req *desktoppb.ConnectSshHostDesktopRequest) (*desktoppb.ConnectSshHostDesktopResponse, error) {
-	done, err := a.beginOperation()
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	mgr, err := a.ensureSshManager()
-	if err != nil {
-		return nil, err
-	}
-	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
-	defer cancel()
-	return mgr.ConnectSshHost(opCtx, req)
+	return runSshOp(a, ctx, func(opCtx context.Context, mgr *DesktopSshManager) (*desktoppb.ConnectSshHostDesktopResponse, error) {
+		return mgr.ConnectSshHost(opCtx, req)
+	})
 }
 
 func (a *App) DisconnectSshHost(ctx context.Context, req *desktoppb.DisconnectSshHostDesktopRequest) (*desktoppb.DisconnectSshHostDesktopResponse, error) {
-	done, err := a.beginOperation()
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	mgr, err := a.ensureSshManager()
-	if err != nil {
-		return nil, err
-	}
-	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
-	defer cancel()
-	return mgr.DisconnectSshHost(opCtx, req)
+	return runSshOp(a, ctx, func(opCtx context.Context, mgr *DesktopSshManager) (*desktoppb.DisconnectSshHostDesktopResponse, error) {
+		return mgr.DisconnectSshHost(opCtx, req)
+	})
 }
 
 func (a *App) TestSshHost(ctx context.Context, req *desktoppb.TestSshHostDesktopRequest) (*desktoppb.TestSshHostDesktopResponse, error) {
-	done, err := a.beginOperation()
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	mgr, err := a.ensureSshManager()
-	if err != nil {
-		return nil, err
-	}
-	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
-	defer cancel()
-	return mgr.TestSshHost(opCtx, req)
+	return runSshOp(a, ctx, func(opCtx context.Context, mgr *DesktopSshManager) (*desktoppb.TestSshHostDesktopResponse, error) {
+		return mgr.TestSshHost(opCtx, req)
+	})
 }
 
 func (a *App) DiscoverSshConfigHosts(ctx context.Context, req *desktoppb.DiscoverSshConfigHostsDesktopRequest) (*desktoppb.DiscoverSshConfigHostsDesktopResponse, error) {
-	done, err := a.beginOperation()
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	mgr, err := a.ensureSshManager()
-	if err != nil {
-		return nil, err
-	}
-	opCtx, cancel := ctxutil.WithLinkedCancel(a.ctx, ctx)
-	defer cancel()
-	return mgr.DiscoverSshConfigHosts(opCtx, req)
+	return runSshOp(a, ctx, func(opCtx context.Context, mgr *DesktopSshManager) (*desktoppb.DiscoverSshConfigHostsDesktopResponse, error) {
+		return mgr.DiscoverSshConfigHosts(opCtx, req)
+	})
 }
 
 func (a *App) ResetSshHosts(req *desktoppb.ResetSshHostsDesktopRequest) (*desktoppb.ResetSshHostsDesktopResponse, error) {
-	done, err := a.beginOperation()
-	if err != nil {
-		return nil, err
-	}
-	defer done()
-	mgr, err := a.ensureSshManager()
-	if err != nil {
-		return nil, err
-	}
-	return mgr.ResetSshHosts(req)
+	return runSshOp(a, nil, func(_ context.Context, mgr *DesktopSshManager) (*desktoppb.ResetSshHostsDesktopResponse, error) {
+		return mgr.ResetSshHosts(req)
+	})
 }
 
 // ListExternalApps reports the applications the machine can open a directory

@@ -1,4 +1,5 @@
 import type { Component } from 'solid-js'
+import type { SshHostActions } from './sshHostFormat'
 import type { ContextMenuTargetProps } from '~/components/common/DropdownMenu'
 import type { MenuInfoRow } from '~/components/common/MenuInfoRows'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
@@ -12,9 +13,10 @@ import { rowContextMenuTrigger } from '~/components/common/moreHorizontalTrigger
 import { SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { dangerMenuItem } from '~/styles/shared.css'
+import { formatSshTargetSummary, sshHostDisplayName } from './sshHostFormat'
 
-export interface WorkerContextMenuProps extends ContextMenuTargetProps {
-  workerInfo: WorkerInfo | null
+export interface WorkerContextMenuWorker {
+  info: WorkerInfo | null
   // True for the in-process worker the solo launcher auto-registers. The hub
   // refuses to deregister such a worker only while it is connected, because the
   // next start would register a fresh one. A dead-end click stays hidden, and an
@@ -23,29 +25,18 @@ export interface WorkerContextMenuProps extends ContextMenuTargetProps {
   // The hub's last-known liveness of this worker. See `autoRegistered`.
   online: boolean
   hasTunnels: boolean
-  /** False for an SSH host row that has no registered Worker yet. Defaults to true. */
-  hasWorker?: boolean
-  /** Linked SSH host configuration & status when this row is backed by SSH. */
-  sshHost?: SshHost | undefined
   onAddTunnel: () => void
   onDeleteAllTunnels: () => void
   onDeregister: () => void
-  onConnectSshHost?: (host: SshHost) => void
-  onDisconnectSshHost?: (host: SshHost) => void
-  onEditSshHost?: (host: SshHost) => void
-  onRemoveSshHost?: (host: SshHost) => void
 }
 
-export function formatSshTargetSummary(host: SshHost): string {
-  const cfg = host.config
-  if (!cfg)
-    return host.id
-  let target = cfg.target
-  if (cfg.user && !target.includes('@') && !target.startsWith('ssh://'))
-    target = `${cfg.user}@${target}`
-  if (cfg.port > 0 && !target.includes(':'))
-    target = `${target}:${cfg.port}`
-  return target
+export interface WorkerContextMenuProps extends ContextMenuTargetProps {
+  /** Linked registered Worker details and actions; omitted for an unlinked SSH host row. */
+  worker?: WorkerContextMenuWorker | undefined
+  /** Linked SSH host configuration & status when this row is backed by SSH. */
+  sshHost?: SshHost | undefined
+  /** SSH host lifecycle actions; omitted when SSH management is unavailable to the current user. */
+  sshActions?: Pick<SshHostActions, 'onConnect' | 'onDisconnect' | 'onEdit' | 'onRemove'> | undefined
 }
 
 export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
@@ -53,7 +44,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
   // JSX.Element, so the timestamp row carries its own `RelativeTimeAgo` instead
   // of a `kind` discriminator that a second loop had to switch on.
   const infoRows = createMemo((): MenuInfoRow[] => {
-    const info = props.workerInfo
+    const info = props.worker?.info ?? null
     const ssh = props.sshHost
     if (info) {
       let versionText = info.version
@@ -76,7 +67,10 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
     }
     if (ssh) {
       const rows: MenuInfoRow[] = [
-        { label: 'Name:', value: ssh.config?.displayName || ssh.config?.target || ssh.id },
+        {
+          label: 'Name:',
+          value: sshHostDisplayName(ssh),
+        },
         {
           label: 'SSH Target:',
           value: formatSshTargetSummary(ssh),
@@ -95,10 +89,10 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
     return []
   })
 
-  // Built from `workerInfo` (and optional SSH host), never from the displayed rows:
+  // Built from `worker.info` (and optional SSH host), never from the displayed rows:
   // the copy carries `homeDir`, which the menu does not show.
   const infoJson = () => {
-    const info = props.workerInfo
+    const info = props.worker?.info ?? null
     const ssh = props.sshHost
     if (info) {
       return prettifyJson({
@@ -118,7 +112,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
     }
     if (ssh) {
       return prettifyJson({
-        name: ssh.config?.displayName || ssh.config?.target || ssh.id,
+        name: sshHostDisplayName(ssh),
         sshTarget: formatSshTargetSummary(ssh),
         remoteOs: ssh.status?.remoteOs || undefined,
         remoteArch: ssh.status?.remoteArch || undefined,
@@ -138,7 +132,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
     ? 'Reconnect SSH'
     : 'Connect SSH')
 
-  const hasWorker = () => props.hasWorker !== false
+  const canManageSsh = () => Boolean(props.sshHost && props.sshActions)
 
   return (
     <DropdownMenu
@@ -152,7 +146,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
         copyText={infoJson}
         toastMessage="Worker info copied to clipboard"
       />
-      <Show when={props.sshHost}>
+      <Show when={canManageSsh() && props.sshHost}>
         {host => (
           <>
             <hr />
@@ -162,7 +156,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
                 <button
                   role="menuitem"
                   data-testid="worker-menu-connect-ssh"
-                  onClick={() => props.onConnectSshHost?.(host())}
+                  onClick={() => props.sshActions?.onConnect(host())}
                 >
                   {sshConnectLabel()}
                 </button>
@@ -171,7 +165,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
               <button
                 role="menuitem"
                 data-testid="worker-menu-disconnect-ssh"
-                onClick={() => props.onDisconnectSshHost?.(host())}
+                onClick={() => props.sshActions?.onDisconnect(host())}
               >
                 Disconnect SSH
               </button>
@@ -179,32 +173,36 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
             <button
               role="menuitem"
               data-testid="worker-menu-edit-ssh"
-              onClick={() => props.onEditSshHost?.(host())}
+              onClick={() => props.sshActions?.onEdit(host())}
             >
               Edit SSH host...
             </button>
           </>
         )}
       </Show>
-      <Show when={isTunnelAvailable() && hasWorker()}>
-        <Show when={props.sshHost}>
-          <hr />
-        </Show>
-        <button role="menuitem" onClick={() => props.onAddTunnel()}>
-          Add tunnel...
-        </button>
-        <Show when={props.hasTunnels}>
-          <button role="menuitem" class={dangerMenuItem} onClick={() => props.onDeleteAllTunnels()}>
-            Delete all desktop tunnels...
-          </button>
-        </Show>
+      <Show when={isTunnelAvailable() && props.worker}>
+        {worker => (
+          <>
+            <Show when={canManageSsh()}>
+              <hr />
+            </Show>
+            <button role="menuitem" onClick={() => worker().onAddTunnel()}>
+              Add tunnel...
+            </button>
+            <Show when={worker().hasTunnels}>
+              <button role="menuitem" class={dangerMenuItem} onClick={() => worker().onDeleteAllTunnels()}>
+                Delete all desktop tunnels...
+              </button>
+            </Show>
+          </>
+        )}
       </Show>
       <Show
-        when={props.sshHost}
+        when={canManageSsh() && props.sshHost}
         fallback={(
-          <Show when={!props.autoRegistered || !props.online}>
+          <Show when={props.worker && (!props.worker.autoRegistered || !props.worker.online)}>
             <hr />
-            <button role="menuitem" class={dangerMenuItem} onClick={() => props.onDeregister()}>
+            <button role="menuitem" class={dangerMenuItem} onClick={() => props.worker?.onDeregister()}>
               Deregister...
             </button>
           </Show>
@@ -217,7 +215,7 @@ export const WorkerContextMenu: Component<WorkerContextMenuProps> = (props) => {
               role="menuitem"
               class={dangerMenuItem}
               data-testid="worker-menu-remove-ssh"
-              onClick={() => props.onRemoveSshHost?.(host())}
+              onClick={() => props.sshActions?.onRemove(host())}
             >
               Remove SSH host...
             </button>

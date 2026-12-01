@@ -797,6 +797,7 @@ func (h *doctorSshHub) GetSystemInfo(ctx context.Context, req *leapmuxv1.GetSyst
 		return nil, err
 	}
 	resp.SshHostsEnabled = true
+	resp.SoloAccess = leapmuxv1.SoloAccess_SOLO_ACCESS_CREDENTIAL_FREE
 	return resp, nil
 }
 

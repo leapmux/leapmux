@@ -37,7 +37,7 @@ describe('createSshHostsStore', () => {
     apiMocks.backend = 'hub'
   })
 
-  it('stabilizes unchanged host references across refetches and indexes by id and workerId', async () => {
+  it('stabilizes unchanged host references across refetches and indexes by id', async () => {
     const store = createSshHostsStore()
     apiMocks.listSshHosts.mockResolvedValueOnce([
       makeHost('h1', 'w1', SshHostState.CONNECTED, 'ready'),
@@ -45,7 +45,6 @@ describe('createSshHostsStore', () => {
     await store.refetch()
     const firstRef = store.hosts()[0]
     expect(store.hostById('h1')).toBe(firstRef)
-    expect(store.hostByWorkerId('w1')).toBe(firstRef)
 
     // Identical data on a second fetch reuses the exact cached reference.
     apiMocks.listSshHosts.mockResolvedValueOnce([

@@ -55,7 +55,7 @@ into a declarative YAML or JSON template that "workspace apply" can reproduce.`,
 }
 
 func newWorkspaceApplyCommand() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:     "apply <file>",
 		Short:   "Create or update a workspace from a declarative YAML/JSON template",
 		Mutates: true,
@@ -77,7 +77,7 @@ terminal, and file tab in its mapped tile.`,
 			fs.Bool("dry-run", false, "validate the template and print the planned layout and tabs without mutating anything")
 		},
 		Run: runWorkspaceApply,
-	})
+	}), commandSshPolicy{ambientWorker: true})
 }
 
 type workspaceTemplate struct {

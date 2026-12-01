@@ -266,7 +266,7 @@ func TestBinaryProviderHTTPSOnly(t *testing.T) {
 func TestBootstrapWaterfall(t *testing.T) {
 	ctx := context.Background()
 
-	t.Run("OverrideBinaryPath preempts cached and PATH binaries; cached hit; EXISTING hit and miss; gzip and raw upload; UPLOAD skips PATH", func(t *testing.T) {
+	t.Run("exercises override preemption, cache reuse, EXISTING matching, and UPLOAD modes", func(t *testing.T) {
 		srv, runner, cfg := startTrustedSSHTestServer(t, nil)
 
 		// Initial probe on clean remote home.
@@ -328,8 +328,9 @@ func TestBootstrapWaterfall(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, uploadedPath, reused)
 
-		// Install an existing binary at ~/.local/bin/leapmux: EXISTING picks it,
-		// while binary_source=UPLOAD skips PATH and uploads LocalBinaryPath.
+		// Install an existing binary at ~/.local/bin/leapmux: EXISTING accepts
+		// matching versions and rejects incompatible versions, while
+		// binary_source=UPLOAD skips PATH and uploads LocalBinaryPath.
 		localBinDir := filepath.Join(srv.RemoteHome(), ".local", "bin")
 		require.NoError(t, os.MkdirAll(localBinDir, 0o700))
 		existingPath := filepath.Join(localBinDir, "leapmux")
@@ -338,7 +339,16 @@ func TestBootstrapWaterfall(t *testing.T) {
 		probeWithExist := *probe2
 		probeWithExist.CachedBinaryPath = ""
 		probeWithExist.ExistingBinaryPath = existingPath
-		gotExist, err := EnsureRemoteBinary(ctx, runner, cfgExisting, &probeWithExist, BootstrapOptions{ExpectedVersion: "9.9.9"}, nil)
+		probeWithExist.ExistingBinaryVersion = "0.9.0"
+
+		// Incompatible version on PATH is rejected by EXISTING and skipped by AUTO.
+		_, err = EnsureRemoteBinary(ctx, runner, cfgExisting, &probeWithExist, BootstrapOptions{ExpectedVersion: "9.9.9"}, nil)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err))
+
+		// Compatible version on PATH succeeds under EXISTING even when data dir is noexec.
+		probeNoExecExist := probeWithExist
+		probeNoExecExist.HomeNoExec = true
+		gotExist, err := EnsureRemoteBinary(ctx, runner, cfgExisting, &probeNoExecExist, BootstrapOptions{ExpectedVersion: "0.9.0"}, nil)
 		require.NoError(t, err)
 		assert.Equal(t, existingPath, gotExist)
 
@@ -350,6 +360,22 @@ func TestBootstrapWaterfall(t *testing.T) {
 		require.NoError(t, err)
 		assert.NotEqual(t, existingPath, gotUpload)
 		assert.Contains(t, gotUpload, filepath.Join("bin", "9.9.9", "leapmux"))
+
+		// Backslash in remote_data_dir uploads and verifies SHA-256 cleanly (stdin redirection avoids leading `\` escape).
+		cfgBackslash := &leapmuxv1.SshHostConfig{
+			Target:        "bootbox",
+			RemoteDataDir: `~/data\dir`,
+			BinarySource:  leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UPLOAD,
+		}
+		probeBackslash := probeNoPath
+		bsPath, err := EnsureRemoteBinary(ctx, runner, cfgBackslash, &probeBackslash, BootstrapOptions{
+			LocalBinaryPath: localBin,
+			ExpectedVersion: "1.2.5",
+		}, nil)
+		require.NoError(t, err)
+		gotBS, err := os.ReadFile(bsPath)
+		require.NoError(t, err)
+		assert.Equal(t, localBinBytes, gotBS)
 
 		// OverrideBinaryPath preempts BOTH cached and PATH binaries into override-<hash>.
 		overrideBin := filepath.Join(t.TempDir(), "leapmux-override")
@@ -478,6 +504,16 @@ func TestBootstrapWaterfall(t *testing.T) {
 
 		_, err = parseRemoteProbe("LMX_OS=Linux\nLMX_ARCH=amd64\nLMX_WRITABLE=1\nLMX_NOEXEC=1\n")
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REMOTE_NOEXEC, ErrorCodeOf(err))
+
+		probeExistingNoExec, err := parseRemoteProbeForSource("LMX_OS=Linux\nLMX_ARCH=amd64\nLMX_WRITABLE=1\nLMX_NOEXEC=1\n", leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING)
+		require.NoError(t, err)
+		assert.True(t, probeExistingNoExec.HomeNoExec)
+
+		agentsList := probeAgentExecutablesList()
+		assert.Contains(t, agentsList, "claude")
+		assert.Contains(t, agentsList, "kiro-cli-chat")
+		assert.Contains(t, agentsList, "agy")
+		assert.NotContains(t, agentsList, "aider")
 
 		_, err = parseRemoteProbe("LMX_OS=Linux\nLMX_ARCH=amd64\nLMX_WRITABLE=0\nLMX_NOEXEC=0\n")
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE, ErrorCodeOf(err))

@@ -38,9 +38,13 @@ func TestHelperRemoteBridgeWorker(t *testing.T) {
 	if dataDir == "" {
 		return
 	}
-	if delayStr := os.Getenv("LEAPMUX_TEST_BRIDGE_HELPER_DELAY_MS"); delayStr != "" {
-		if ms, err := strconv.Atoi(delayStr); err == nil && ms > 0 {
-			time.Sleep(time.Duration(ms) * time.Millisecond)
+	if gatePath := os.Getenv("LEAPMUX_TEST_BRIDGE_HELPER_GATE_FILE"); gatePath != "" {
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			if _, statErr := os.Stat(gatePath); statErr == nil {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
 		}
 	}
 	rt, err := lifecycle.StartRuntime(lifecycle.RuntimeConfig{
@@ -420,7 +424,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		assert.NoError(t, statPersistent, "persistent hubs/<hub_key>/state.json must stay untouched")
 	})
 
-	t.Run("stdin EOF immediately after Worker spawn still waits for detached lifecycle.Observe(ProcessRunning); mux EOF cancels pending registration; draining Worker without state.json is awaited; overlapping bridges contend cleanly", func(t *testing.T) {
+	t.Run("handles detached startup wait, registration cancel, draining lock, and concurrent bridges", func(t *testing.T) {
 		isolatedRuntimeEnv(t)
 		home := t.TempDir()
 		t.Setenv("HOME", home)
@@ -431,12 +435,13 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
 
 		// A. Stdin EOF immediately after spawn: bridge waits under detached
-		// startupCtx until child (delayed 200ms) finishes StartRuntime.
+		// startupCtx until child is released by gateFile and finishes StartRuntime.
 		hubKeyA := "aaaa111122223333"
 		dirA, err := RemoteDataDirPath(BootstrapEnvelope{HubKey: hubKeyA})
 		require.NoError(t, err)
+		gateFileA := filepath.Join(home, "start_gate_a")
 		spawnStarted := make(chan struct{}, 1)
-		baseCmdA := helperWorkerCommand(t, "LEAPMUX_TEST_BRIDGE_HELPER_DELAY_MS=200")
+		baseCmdA := helperWorkerCommand(t, "LEAPMUX_TEST_BRIDGE_HELPER_GATE_FILE="+gateFileA)
 		wrappedCmdA := func(dd, wn, em, cp string) *exec.Cmd {
 			select {
 			case spawnStarted <- struct{}{}:
@@ -470,9 +475,10 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		// Drain stdout mux frames until EOF.
 		go func() { _, _ = io.Copy(io.Discard, restA) }()
 
-		// Close stdin immediately once spawn begins (before 200ms StartRuntime finishes!).
+		// Close stdin immediately once spawn begins, BEFORE releasing StartRuntime.
 		<-spawnStarted
 		_ = inW.Close()
+		require.NoError(t, os.WriteFile(gateFileA, []byte("go"), 0o600))
 		require.NoError(t, <-doneA)
 
 		// Because bridge waited under detached startupCtx, Observe MUST already
@@ -555,9 +561,15 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		dirD, err := RemoteDataDirPath(BootstrapEnvelope{HubKey: hubKeyD})
 		require.NoError(t, err)
 		var regCalls atomic.Int32
+		regEnteredD := make(chan struct{}, 1)
+		regReleaseD := make(chan struct{})
 		regFuncD := func(_ context.Context, _ *hubtransport.Endpoint, _ workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
 			regCalls.Add(1)
-			time.Sleep(100 * time.Millisecond)
+			select {
+			case regEnteredD <- struct{}{}:
+			default:
+			}
+			<-regReleaseD
 			return &workerhub.RegistrationResult{WorkerID: "wrk-d", AuthToken: "tok-d"}, nil
 		}
 		envD, err := json.Marshal(BootstrapEnvelope{
@@ -587,12 +599,80 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 				}
 			}(i)
 		}
+		<-regEnteredD
+		// Wait until the second goroutine is contending on the operation lock
+		// (observable via OperationLock returning ErrOperationInUse), then release.
+		require.Eventually(t, func() bool {
+			rel, opErr := lifecycle.OperationLock(dirD)
+			if opErr == nil {
+				rel()
+				return false
+			}
+			return errors.Is(opErr, lifecycle.ErrOperationInUse)
+		}, 5*time.Second, 5*time.Millisecond)
+		close(regReleaseD)
 		wg.Wait()
 		require.NoError(t, errs[0])
 		require.NoError(t, errs[1])
 		assert.Equal(t, int32(1), regCalls.Load(), "overlapping bridges must register exactly once")
 		assert.Equal(t, "wrk-d", replies[0].WorkerID)
 		assert.Equal(t, "wrk-d", replies[1].WorkerID)
+
+		// E. Context cancellation exits RunRemoteBridge promptly without deadlocking
+		// in sess.Wait() even while stdin remains open on the peer side.
+		hubKeyE := "eeee111122223333"
+		eInR, eInW := io.Pipe()
+		defer func() { _ = eInW.Close() }()
+		eOutR, eOutW := io.Pipe()
+		eCtx, eCancel := context.WithCancel(context.Background())
+		doneE := make(chan error, 1)
+		go func() {
+			doneE <- RunRemoteBridge(eCtx, eInR, eOutW, RemoteBridgeOptions{
+				WorkerCommand: helperWorkerCommand(t),
+				RegisterFunc: func(_ context.Context, _ *hubtransport.Endpoint, _ workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+					return &workerhub.RegistrationResult{WorkerID: "wrk-e", AuthToken: "tok-e"}, nil
+				},
+				KeepaliveInterval:     -1,
+				KeepaliveTimeout:      -1,
+				StartupObserveTimeout: 10 * time.Second,
+			})
+			_ = eOutW.Close()
+		}()
+		envE, err := json.Marshal(BootstrapEnvelope{HubKey: hubKeyE, RegistrationKey: "k-e", TransportMode: "bridge"})
+		require.NoError(t, err)
+		_, err = eInW.Write(append(envE, '\n'))
+		require.NoError(t, err)
+		_, restE, err := mux.SkipPreamble(eOutR, MuxSentinel, mux.DefaultMaxPreambleBytes)
+		require.NoError(t, err)
+		startedE := make(chan struct{}, 1)
+		clientSessE := mux.New(restE, io.Discard, mux.Config{
+			KeepaliveInterval: -1,
+			KeepaliveTimeout:  -1,
+			OnControl: func(p []byte) {
+				var ev BridgeControlEvent
+				if json.Unmarshal(p, &ev) == nil && ev.Event == "worker_started" {
+					select {
+					case startedE <- struct{}{}:
+					default:
+					}
+				}
+			},
+		})
+		<-startedE
+		// Cancel context WITHOUT closing eInW: RunRemoteBridge must close stdin via mux Closer and return promptly.
+		eCancel()
+		select {
+		case errE := <-doneE:
+			require.NoError(t, errE)
+		case <-time.After(5 * time.Second):
+			t.Fatal("RunRemoteBridge deadlocked on context cancellation while stdin remained open")
+		}
+		_ = clientSessE.Close()
+		clientSessE.Wait()
+		dirE, err := RemoteDataDirPath(BootstrapEnvelope{HubKey: hubKeyE})
+		require.NoError(t, err)
+		_, err = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dirE)
+		require.NoError(t, err)
 		assert.True(t, replies[0].ReusedState != replies[1].ReusedState, "one bridge must register fresh and the peer must reuse state.json")
 		_, err = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dirD)
 		require.NoError(t, err)

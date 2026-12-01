@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -21,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
+	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -257,7 +257,11 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		hubCheck = checkDoctorHubVersion(inv.Context, c)
+		var sysInfo *leapmuxv1.GetSystemInfoResponse
+		hubCheck, sysInfo = checkDoctorHubVersion(inv.Context, c)
+		if sysInfo != nil {
+			sshHostsCheck, sshReports = checkDoctorSshHosts(inv.Context, c, sysInfo, isAdmin)
+		}
 	}()
 	if pinHubURL != "" {
 		wg.Add(1)
@@ -271,11 +275,6 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 	go func() {
 		defer wg.Done()
 		workersCheck, workerReports = checkDoctorWorkers(inv.Context, c)
-	}()
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		sshHostsCheck, sshReports = checkDoctorSshHosts(inv.Context, c)
 	}()
 	wg.Wait()
 
@@ -432,6 +431,9 @@ func checkDoctorAuth(ctx context.Context, hc *control.HubClient) (doctorCheck, b
 		}, false
 	}
 	user := check.Report.GetUser()
+	if hc.UserID == "" && user.GetId() != "" {
+		hc.UserID = user.GetId()
+	}
 	detail := fmt.Sprintf("authenticated as %s (id %s)", user.GetUsername(), cli.ShortID(user.GetId()))
 	status := "ok"
 	fix := ""
@@ -522,7 +524,7 @@ func checkDoctorAdminNetwork(ctx context.Context, hc *control.HubClient) *doctor
 	}
 }
 
-func checkDoctorHubVersion(ctx context.Context, c control.Peer) doctorCheck {
+func checkDoctorHubVersion(ctx context.Context, c control.Peer) (doctorCheck, *leapmuxv1.GetSystemInfoResponse) {
 	hubCtx, cancel := context.WithTimeout(ctx, doctorCheckTimeout)
 	defer cancel()
 	var sysResp leapmuxv1.GetSystemInfoResponse
@@ -532,7 +534,7 @@ func checkDoctorHubVersion(ctx context.Context, c control.Peer) doctorCheck {
 			Status: "fail",
 			Detail: "GetSystemInfo failed: " + err.Error(),
 			Fix:    "verify the Hub is running and reachable",
-		}
+		}, nil
 	}
 	hubBuild := version.FormatBuild(sysResp.GetBuild())
 	if hubBuild != "" && hubBuild != version.Format() {
@@ -541,7 +543,7 @@ func checkDoctorHubVersion(ctx context.Context, c control.Peer) doctorCheck {
 			Status: "warn",
 			Detail: fmt.Sprintf("reachable (build %s; CLI is %s)", hubBuild, version.Format()),
 			Fix:    "upgrade the older binary so CLI and Hub versions match",
-		}
+		}, &sysResp
 	}
 	detail := "reachable"
 	if hubBuild != "" {
@@ -551,7 +553,7 @@ func checkDoctorHubVersion(ctx context.Context, c control.Peer) doctorCheck {
 		Name:   "hub",
 		Status: "ok",
 		Detail: detail,
-	}
+	}, &sysResp
 }
 
 func checkDoctorPins(ctx context.Context, hubURL string) doctorCheck {
@@ -619,8 +621,10 @@ func checkDoctorWorkers(ctx context.Context, c control.Peer) (doctorCheck, []doc
 }
 
 func checkDoctorOpenSSH(ctx context.Context) doctorCheck {
-	sshBin, err := exec.LookPath("ssh")
-	if err != nil {
+	vCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
+	defer cancel()
+	sshBin, ver, available := sshworker.DetectSSH(vCtx)
+	if !available {
 		return doctorCheck{
 			Name:   "openssh",
 			Status: "info",
@@ -628,10 +632,6 @@ func checkDoctorOpenSSH(ctx context.Context) doctorCheck {
 			Fix:    "install OpenSSH to connect to remote SSH hosts",
 		}
 	}
-	vCtx, cancel := context.WithTimeout(ctx, 2*time.Second)
-	defer cancel()
-	out, _ := exec.CommandContext(vCtx, sshBin, "-V").CombinedOutput()
-	ver := strings.TrimSpace(strings.Split(strings.TrimSpace(string(out)), "\n")[0])
 	if ver == "" {
 		ver = sshBin
 	}
@@ -642,29 +642,49 @@ func checkDoctorOpenSSH(ctx context.Context) doctorCheck {
 	}
 }
 
-func checkDoctorSshHosts(ctx context.Context, c control.Peer) (*doctorCheck, []doctorSshHostCheck) {
+func checkDoctorSshHosts(ctx context.Context, c control.Peer, sysInfo *leapmuxv1.GetSystemInfoResponse, isAdmin bool) (*doctorCheck, []doctorSshHostCheck) {
 	sshCtx, cancel := context.WithTimeout(ctx, doctorCheckTimeout)
 	defer cancel()
 	var hosts []*leapmuxv1.SshHost
-	var resp leapmuxv1.ListSshHostsResponse
-	if err := hubCallUnary(sshCtx, c, leapmuxv1connect.SshHostServiceListSshHostsProcedure, &leapmuxv1.ListSshHostsRequest{}, &resp); err == nil {
-		hosts = resp.GetHosts()
-	}
-	if len(hosts) == 0 {
-		if hc, ok := c.(*control.HubClient); ok {
-			if st, err := control.DefaultLocalSshHostStore(); err == nil {
-				if localHosts, err := st.List(hc.HubURL, hc.UserID); err == nil {
-					hosts = localHosts
-				}
-			}
+	switch p := c.(type) {
+	case *control.WorkerIPCClient:
+		if !sysInfo.GetSshHostsEnabled() {
+			return nil, nil
 		}
+		var resp leapmuxv1.ListSshHostsResponse
+		if err := hubCallUnary(sshCtx, p, leapmuxv1connect.SshHostServiceListSshHostsProcedure, &leapmuxv1.ListSshHostsRequest{}, &resp); err != nil {
+			return nil, nil
+		}
+		hosts = resp.GetHosts()
+	case *control.HubClient:
+		hubSshEnabled := sysInfo.GetSshHostsEnabled() &&
+			(sysInfo.GetSoloAccess() != leapmuxv1.SoloAccess_SOLO_ACCESS_UNSPECIFIED || isAdmin)
+		if hubSshEnabled {
+			resp, err := p.SshHostService().ListSshHosts(sshCtx, &leapmuxv1.ListSshHostsRequest{})
+			if err != nil {
+				return nil, nil
+			}
+			hosts = resp.GetHosts()
+		} else {
+			mgr, err := control.NewLocalSshManager(p, nil)
+			if err != nil {
+				return nil, nil
+			}
+			listed, err := mgr.List(sshCtx)
+			if err != nil {
+				return nil, nil
+			}
+			hosts = listed
+		}
+	default:
+		return nil, nil
 	}
 	if len(hosts) == 0 {
 		return nil, nil
 	}
 	reports := make([]doctorSshHostCheck, 0, len(hosts))
 	connected := 0
-	errored := 0
+	failed := 0
 	for _, h := range hosts {
 		st := h.GetStatus()
 		state := sshStateLabel(st.GetState())
@@ -672,7 +692,7 @@ func checkDoctorSshHosts(ctx context.Context, c control.Peer) (*doctorCheck, []d
 		case leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED:
 			connected++
 		case leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR:
-			errored++
+			failed++
 		case leapmuxv1.SshHostState_SSH_HOST_STATE_UNSPECIFIED,
 			leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED,
 			leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTING,
@@ -690,9 +710,9 @@ func checkDoctorSshHosts(ctx context.Context, c control.Peer) (*doctorCheck, []d
 	status := "ok"
 	fix := ""
 	detail := fmt.Sprintf("%d/%d connected", connected, len(hosts))
-	if errored > 0 {
+	if failed > 0 {
 		status = "warn"
-		detail = fmt.Sprintf("%d/%d connected, %d error", connected, len(hosts), errored)
+		detail = fmt.Sprintf("%d/%d connected, %d error", connected, len(hosts), failed)
 		fix = `inspect failing hosts with "leapmux ssh list"`
 	}
 	return &doctorCheck{

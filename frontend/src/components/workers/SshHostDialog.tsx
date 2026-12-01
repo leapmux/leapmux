@@ -16,6 +16,7 @@ import {
   updateSshHost,
 } from '~/api/sshHosts'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
+import { Alert } from '~/components/common/Alert'
 import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
@@ -32,6 +33,14 @@ import { formatErrorMessage } from '~/lib/errors'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './SshHostDialog.css'
+import {
+  formatSshEndpoint,
+  formatSshProgress,
+  formatSshTargetSummary,
+  isSshHostKeyError,
+  isSshInProgress,
+  sshHostDisplayName,
+} from './sshHostFormat'
 import { SshHostKeyDialog } from './SshHostKeyDialog'
 
 export interface SshHostDialogProps {
@@ -47,6 +56,7 @@ interface HostKeyPromptState {
   hostId?: string
   hostLabel: string
   hostEndpoint: string
+  knownHostsEntry?: string
   keyType: string
   fingerprint: string
 }
@@ -82,28 +92,11 @@ function hasNonDefaultAdvanced(host: SshHost | undefined): boolean {
 }
 
 function formatConfigHostEndpoint(host: SshConfigHost): string {
-  const hostPart = host.hostname || host.alias
-  const withUser = host.user
-    ? `${host.user}@${hostPart}`
-    : hostPart
-  return host.port > 0
-    ? `${withUser}:${host.port}`
-    : withUser
-}
-
-function isInProgressState(state: SshHostState | undefined): boolean {
-  return state === SshHostState.CONNECTING
-    || state === SshHostState.RECONNECTING
-}
-
-function formatProgressLabel(host: SshHost | undefined): string {
-  const status = host?.status
-  if (!status)
-    return 'Connecting...'
-  const base = status.stageDetail || status.stage || 'Connecting...'
-  if (status.progressPercent > 0 && status.progressPercent < 100 && !base.includes('%'))
-    return `${base} (${status.progressPercent}%)`
-  return base
+  return formatSshEndpoint({
+    target: host.hostname || host.alias,
+    user: host.user,
+    port: host.port,
+  }, host.alias)
 }
 
 export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
@@ -186,9 +179,14 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     )
   })
 
-  const isConnecting = createMemo(() =>
-    awaitingConnect() && (saving() || isInProgressState(liveHost()?.status?.state)),
-  )
+  const isConnecting = createMemo(() => {
+    if (!awaitingConnect())
+      return false
+    if (saving())
+      return true
+    const host = liveHost()
+    return host !== undefined && isSshInProgress(host)
+  })
 
   const progressPercent = createMemo(() => {
     const raw = liveHost()?.status?.progressPercent ?? 0
@@ -274,15 +272,14 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
   }
 
   function hostEndpointLabel(): string {
-    const rawTarget = target().trim()
-    const rawUser = user().trim()
-    const rawPort = portText().trim()
-    let endpoint = rawTarget
-    if (rawUser && !endpoint.includes('@') && !endpoint.startsWith('ssh://'))
-      endpoint = `${rawUser}@${endpoint}`
-    if (rawPort && !endpoint.includes(':'))
-      endpoint = `${endpoint}:${rawPort}`
-    return endpoint
+    const parsedPort = Number(portText().trim())
+    return formatSshEndpoint({
+      target: target(),
+      user: user(),
+      port: Number.isInteger(parsedPort) && parsedPort > 0
+        ? parsedPort
+        : 0,
+    })
   }
 
   async function runTest(opts?: { trustHostKey?: boolean, expectedHostKeyFingerprint?: string }) {
@@ -317,6 +314,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
             : 'unknown',
           hostLabel: displayName().trim() || config.target,
           hostEndpoint: hostEndpointLabel(),
+          knownHostsEntry: result.hostKeyKnownHostsEntry,
           keyType: result.hostKeyType,
           fingerprint: result.hostKeyFingerprint,
         })
@@ -354,18 +352,19 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
         return
       handledConnectErrorKey = errKey
       setAwaitingConnect(false)
-      if (status?.errorCode === SshErrorCode.HOST_KEY_UNKNOWN || status?.errorCode === SshErrorCode.HOST_KEY_CHANGED) {
+      if (isSshHostKeyError(host)) {
         setKeyPromptError(null)
         setKeyPrompt({
           action: 'connect',
-          mode: status.errorCode === SshErrorCode.HOST_KEY_CHANGED
+          mode: status?.errorCode === SshErrorCode.HOST_KEY_CHANGED
             ? 'changed'
             : 'unknown',
           hostId: host.id,
-          hostLabel: host.config?.displayName || host.config?.target || host.id,
-          hostEndpoint: host.config?.target || hostEndpointLabel(),
-          keyType: status.hostKeyType,
-          fingerprint: status.hostKeyFingerprint,
+          hostLabel: sshHostDisplayName(host),
+          hostEndpoint: formatSshTargetSummary(host) || hostEndpointLabel(),
+          knownHostsEntry: status?.hostKeyKnownHostsEntry ?? '',
+          keyType: status?.hostKeyType ?? '',
+          fingerprint: status?.hostKeyFingerprint ?? '',
         })
       }
       else {
@@ -383,19 +382,14 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     handledConnectErrorKey = ''
     try {
       let host: SshHost
-      const currentId = activeHostId()
-      if (isEdit() && props.existingHost) {
-        host = await updateSshHost({ id: props.existingHost.id, config })
-        sshHostsStore.upsertHost(host)
-        if (connectNow) {
-          host = await connectSshHost({ id: host.id })
-          sshHostsStore.upsertHost(host)
-        }
-      }
-      else if (currentId) {
-        // Re-attempting after an earlier Save & connect created the host (for
-        // example after the user dismissed a host-key prompt and edited config).
-        host = await updateSshHost({ id: currentId, config })
+      // Edit mode updates `props.existingHost`; re-attempting after an earlier
+      // Save & connect created the host (for example after dismissing a host-key
+      // prompt and editing config) updates `activeHostId()`.
+      const existingId = isEdit()
+        ? props.existingHost?.id
+        : activeHostId()
+      if (existingId) {
+        host = await updateSshHost({ id: existingId, config })
         sshHostsStore.upsertHost(host)
         if (connectNow) {
           host = await connectSshHost({ id: host.id })
@@ -476,6 +470,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
 
   const handleSubmit = (e: SubmitEvent) => {
     e.preventDefault()
+    e.stopPropagation()
     if (!saving() && !isConnecting())
       void handleSave(true)
   }
@@ -541,10 +536,12 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                 </div>
 
                 <Show when={!sshAvailable()}>
-                  <div class={styles.warningCallout} role="alert" data-testid="ssh-binary-missing">
-                    <Icon icon={ShieldAlert} size="md" aria-hidden="true" />
-                    <span>OpenSSH (ssh) was not found in PATH. Install OpenSSH before connecting over SSH.</span>
-                  </div>
+                  <Alert variant="warning" data-testid="ssh-binary-missing">
+                    <div class={styles.alertRow}>
+                      <Icon icon={ShieldAlert} size="md" aria-hidden="true" />
+                      <span>OpenSSH (ssh) was not found in PATH. Install OpenSSH before connecting over SSH.</span>
+                    </div>
+                  </Alert>
                 </Show>
 
                 <Show when={discoverError()}>
@@ -833,7 +830,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
               <div class={styles.progressBox} data-testid="ssh-host-progress">
                 <div class={styles.progressHeader}>
                   <Spinner />
-                  <span data-testid="ssh-host-progress-stage">{formatProgressLabel(liveHost())}</span>
+                  <span data-testid="ssh-host-progress-stage">{formatSshProgress(liveHost())}</span>
                 </div>
                 <div class={styles.progressTrack} role="progressbar" aria-valuenow={progressPercent()} aria-valuemin={0} aria-valuemax={100}>
                   <div class={styles.progressFill} style={{ width: `${progressPercent()}%` }} />
@@ -885,6 +882,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
             mode={prompt().mode}
             hostLabel={prompt().hostLabel}
             hostEndpoint={prompt().hostEndpoint}
+            knownHostsEntry={prompt().knownHostsEntry ?? ''}
             keyType={prompt().keyType}
             fingerprint={prompt().fingerprint}
             busy={keyPromptBusy()}

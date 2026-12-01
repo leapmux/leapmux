@@ -161,6 +161,10 @@ func NewBridgeProxy(cfg BridgeProxyConfig) (*BridgeProxy, error) {
 				pr.Out.URL.Scheme = targetURL.Scheme
 				pr.Out.URL.Host = targetURL.Host
 				pr.Out.Host = targetURL.Host
+				if basePath := strings.TrimRight(targetURL.Path, "/"); basePath != "" {
+					pr.Out.URL.Path = basePath + pr.Out.URL.Path
+					pr.Out.URL.RawPath = ""
+				}
 				for _, h := range strippedRequestHeaders {
 					pr.Out.Header.Del(h)
 				}
@@ -267,6 +271,11 @@ func isAllowedBridgeRequest(r *http.Request) bool {
 	_, inHubRPC := hubrpc.Registry[reqPath]
 	_, inExtraBearer := extraBearerRoutes[reqPath]
 	if inHubRPC || inExtraBearer {
+		// Reject hop-by-hop smuggling that asks ReverseProxy to strip
+		// Authorization before forwarding to an upstream local IPC Solo Hub.
+		if httpguts.HeaderValuesContainsToken(r.Header["Connection"], "Authorization") {
+			return false
+		}
 		tok, ok := auth.BearerToken(r.Header.Get("Authorization"))
 		return ok && auth.IsLeapMuxBearer(tok)
 	}

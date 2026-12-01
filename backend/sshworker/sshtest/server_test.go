@@ -2,6 +2,7 @@ package sshtest
 
 import (
 	"os/exec"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -11,6 +12,9 @@ import (
 
 func TestServerExecAndKeyRotation(t *testing.T) {
 	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH sshtest integration test requires POSIX /bin/sh")
+	}
 	if _, err := exec.LookPath("ssh"); err != nil {
 		t.Skip("system ssh binary not available")
 	}

@@ -745,7 +745,7 @@ describe('useWorkerSection', () => {
       const s = mount(() => 'u1')
       await flush()
 
-      s.onRemoveSshHost(targetHost)
+      s.sshHostActions.onRemove(targetHost)
       const hostEl = document.createElement('div')
       document.body.appendChild(hostEl)
       const unmount = render(() => createComponent(s.Dialogs, {}), hostEl)
@@ -815,7 +815,7 @@ describe('useWorkerSection', () => {
       await flush()
 
       // Clicking Connect SSH while the store still holds DISCONNECTED must not clear pendingConnect before CONNECTING arrives.
-      s.onConnectSshHost(disconnectedHost)
+      s.sshHostActions.onConnect(disconnectedHost)
       await flush()
 
       // Simulate the asynchronous sshHostsChanged update arriving with HOST_KEY_CHANGED.
@@ -825,6 +825,62 @@ describe('useWorkerSection', () => {
       expect(hostEl.querySelector('[data-testid="ssh-host-key-dialog"]')).not.toBeNull()
       expect(hostEl.querySelector('[data-testid="ssh-host-key-changed-warning"]')).not.toBeNull()
       expect(hostEl.querySelector('[data-testid="ssh-host-key-trust"]')).toBeNull()
+
+      unmount()
+      hostEl.remove()
+      sshHostsStore.reset()
+      dispose()
+    })
+  })
+
+  it('ignores stale ERROR while reconnecting and closes SSH dialogs on account change', async () => {
+    await createRoot(async (dispose) => {
+      sshHostsStore.reset()
+      mockSshBackend.mockReturnValue('hub')
+      const [userId, setUserId] = createSignal('u1')
+      const staleErrorHost = create(SshHostSchema, {
+        id: 'ssh-stale-1',
+        workerId: 'w1',
+        config: create(SshHostConfigSchema, { target: 'gpu-box', displayName: 'GPU Stale' }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.ERROR,
+          errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
+          hostKeyType: 'ssh-ed25519',
+          hostKeyFingerprint: 'SHA256:stale-key',
+        }),
+      })
+      const connectingHost = create(SshHostSchema, {
+        ...staleErrorHost,
+        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTING }),
+      })
+      mockListSshHosts.mockResolvedValue([staleErrorHost])
+      const connectDeferred = deferred<typeof connectingHost>()
+      mockConnectSshHost.mockReturnValueOnce(connectDeferred.promise)
+
+      const s = mount(userId)
+      const hostEl = document.createElement('div')
+      document.body.appendChild(hostEl)
+      const unmount = render(() => createComponent(s.Dialogs, {}), hostEl)
+      await flush()
+
+      // TRAPS-11: starting reconnect on a host in stale ERROR must not immediately
+      // reopen SshHostKeyDialog before connectSshHost settles.
+      s.sshHostActions.onConnect(staleErrorHost)
+      await flush()
+      expect(hostEl.querySelector('[data-testid="ssh-host-key-dialog"]')).toBeNull()
+
+      connectDeferred.resolve(connectingHost)
+      await flush()
+
+      // Open remove dialog and switch user identity; SWEEP-17 must dismiss all SSH dialogs.
+      s.sshHostActions.onRemove(staleErrorHost)
+      await flush()
+      expect(hostEl.querySelector('[data-testid="remove-ssh-host-dialog"]')).not.toBeNull()
+
+      setUserId('u2')
+      await flush()
+      expect(hostEl.querySelector('[data-testid="remove-ssh-host-dialog"]')).toBeNull()
+      expect(hostEl.querySelector('[data-testid="ssh-host-key-dialog"]')).toBeNull()
 
       unmount()
       hostEl.remove()

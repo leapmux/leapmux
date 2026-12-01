@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"sync/atomic"
@@ -27,6 +28,7 @@ type fakeRemoteWorkerMgmt struct {
 	mintCookies      []string
 	deregisterCalls  []string
 	deregisterCookie []string
+	deregisterErr    error
 	workerOnline     map[string]bool
 	revokedKeys      []string
 }
@@ -83,6 +85,9 @@ func (f *fakeRemoteWorkerMgmt) DeregisterWorker(ctx context.Context, req *leapmu
 	info, _ := connect.CallInfoForServerContext(ctx)
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.deregisterErr != nil {
+		return nil, f.deregisterErr
+	}
 	f.deregisterCalls = append(f.deregisterCalls, req.GetWorkerId())
 	if info != nil {
 		f.deregisterCookie = append(f.deregisterCookie, info.RequestHeader().Get("Cookie"))
@@ -119,7 +124,7 @@ func TestDesktopSshManagerSecurityAndLifecycle(t *testing.T) {
 	srv, mgmt, proxy := startFakeDistributedHub(t)
 
 	mgr := NewDesktopSshManager("")
-	mgr.storeDir = t.TempDir()
+	mgr.storeDir = filepath.Join(t.TempDir(), "ssh-hosts")
 	var changedEvents atomic.Int32
 	mgr.onChanged = func() { changedEvents.Add(1) }
 	t.Cleanup(mgr.CloseAll)
@@ -245,13 +250,12 @@ func TestDesktopSshManagerSecurityAndLifecycle(t *testing.T) {
 
 	// Callback cookie isolation: verify MintRegistrationKey sends the trusted
 	// cookie while the Supervisor's BridgeProxy endpoint carries zero cookies.
-	cb := &desktopSshCallbacks{mgr: mgr}
+	cb := mgr.newRegistrationCallbacks(proxy, srv.URL, epoch)
 	mgr.mu.Lock()
-	mgr.hostCookies[hostID] = hostCookieCred{
-		ownerUserID: "user-a",
-		header:      "leapmux_session=trusted-cookie",
-		origin:      srv.URL,
-		epoch:       epoch,
+	mgr.ownerCookies["user-a"] = ownerCookieCred{
+		header: "leapmux_session=trusted-cookie",
+		origin: srv.URL,
+		epoch:  epoch,
 	}
 	mgr.hostOwners[hostID] = "user-a"
 	mgr.mu.Unlock()
@@ -261,9 +265,16 @@ func TestDesktopSshManagerSecurityAndLifecycle(t *testing.T) {
 	assert.Equal(t, "lmx_reg_test_secret", keyID)
 	assert.Equal(t, "lmx_reg_test_secret", keySecret)
 
-	// User-b cannot reuse user-a's cookie.
+	// User-b cannot reuse user-a's explicit cookie override.
 	_, _, err = cb.MintRegistrationKey(context.Background(), "user-b", "Box B")
 	require.Error(t, err)
+
+	// WaitWorkerOnline returns error (not nil) when cookie is unavailable,
+	// and fails fast on permanent CodeNotFound.
+	require.Error(t, cb.WaitWorkerOnline(context.Background(), "user-b", "wrk-1"))
+	waitErr := cb.WaitWorkerOnline(context.Background(), "user-a", "wrk-missing")
+	require.Error(t, waitErr)
+	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(waitErr))
 
 	mgmt.mu.Lock()
 	require.Equal(t, []string{"leapmux_session=trusted-cookie"}, mgmt.mintCookies)
@@ -311,6 +322,15 @@ func TestDesktopSshManagerSecurityAndLifecycle(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, newEpoch, replayResp.GetResetEpoch())
 
+	// Stale-epoch callback SetWorkerID is ignored and does not mutate persisted state.
+	require.NoError(t, cb.SetWorkerID(context.Background(), "user-a", hostID, "wrk-stale"))
+	listAfterStale, err := mgr.ListSshHosts(&desktoppb.ListSshHostsDesktopRequest{
+		Auth: &desktoppb.DesktopSshAuthContext{ExpectedUserId: "user-a"},
+	})
+	require.NoError(t, err)
+	require.Len(t, listAfterStale.GetHosts(), 1)
+	assert.Equal(t, "wrk-1", listAfterStale.GetHosts()[0].GetWorkerId(), "stale-epoch SetWorkerID must not overwrite worker_id")
+
 	// Stale epoch is refused on mutations.
 	_, err = mgr.DeleteSshHost(context.Background(), &desktoppb.DeleteSshHostDesktopRequest{
 		Auth: &desktoppb.DesktopSshAuthContext{ExpectedUserId: "user-a", ResetEpoch: epoch},
@@ -319,7 +339,7 @@ func TestDesktopSshManagerSecurityAndLifecycle(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "stale reset_epoch")
 
-	// Delete with deregister_worker=true requires valid cookie and calls DeregisterWorker.
+	// Delete with deregister_worker=true fails when neither proxy.jar nor explicit cookie is present.
 	_, err = mgr.DeleteSshHost(context.Background(), &desktoppb.DeleteSshHostDesktopRequest{
 		Auth:             &desktoppb.DesktopSshAuthContext{ExpectedUserId: "user-a", ResetEpoch: newEpoch},
 		Id:               hostID,
@@ -327,12 +347,31 @@ func TestDesktopSshManagerSecurityAndLifecycle(t *testing.T) {
 	})
 	require.Error(t, err)
 
+	// Authenticating via proxy.jar (production Distributed Desktop path) works with zero HubCookieHeader.
+	proxy.client.Jar.SetCookies(proxy.base, []*http.Cookie{{Name: "leapmux_session", Value: "jar-session-tok", Path: "/"}})
+
+	// DeleteSshHost propagates non-NotFound DeregisterWorker errors and preserves the host record.
+	mgmt.mu.Lock()
+	mgmt.deregisterErr = connect.NewError(connect.CodeInternal, "boom")
+	mgmt.mu.Unlock()
 	_, err = mgr.DeleteSshHost(context.Background(), &desktoppb.DeleteSshHostDesktopRequest{
 		Auth: &desktoppb.DesktopSshAuthContext{
-			ExpectedUserId:  "user-a",
-			ResetEpoch:      newEpoch,
-			HubCookieHeader: "leapmux_session=dereg-cookie",
-			HubCookieOrigin: srv.URL,
+			ExpectedUserId: "user-a",
+			ResetEpoch:     newEpoch,
+		},
+		Id:               hostID,
+		DeregisterWorker: true,
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "deregister linked worker")
+	mgmt.mu.Lock()
+	mgmt.deregisterErr = nil
+	mgmt.mu.Unlock()
+
+	_, err = mgr.DeleteSshHost(context.Background(), &desktoppb.DeleteSshHostDesktopRequest{
+		Auth: &desktoppb.DesktopSshAuthContext{
+			ExpectedUserId: "user-a",
+			ResetEpoch:     newEpoch,
 		},
 		Id:               hostID,
 		DeregisterWorker: true,
@@ -341,15 +380,28 @@ func TestDesktopSshManagerSecurityAndLifecycle(t *testing.T) {
 
 	mgmt.mu.Lock()
 	assert.Equal(t, []string{"wrk-1"}, mgmt.deregisterCalls)
-	assert.Equal(t, []string{"leapmux_session=dereg-cookie"}, mgmt.deregisterCookie)
+	assert.Equal(t, []string{"leapmux_session=jar-session-tok"}, mgmt.deregisterCookie)
 	mgmt.mu.Unlock()
+
+	// ResetConnectionSession advances epoch while keeping the Distributed proxy bound,
+	// and ListSshHosts marks autoConnectedUsers when a session cookie is present.
+	mgr.ResetConnectionSession()
+	afterAuthReset, err := mgr.ListSshHosts(&desktoppb.ListSshHostsDesktopRequest{
+		Auth: &desktoppb.DesktopSshAuthContext{ExpectedUserId: "user-a"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, newEpoch+1, afterAuthReset.GetResetEpoch())
+	mgr.mu.Lock()
+	_, autoTriggered := mgr.autoConnectedUsers["user-a"]
+	mgr.mu.Unlock()
+	assert.True(t, autoTriggered, "ListSshHosts must run auto_connect evaluation once per (epoch, user) when authenticated")
 }
 
 func TestAppSshHostsRPCDispatchAndShutdownRefusal(t *testing.T) {
 	_, _, proxy := startFakeDistributedHub(t)
 
 	app := NewApp("test-hash")
-	app.sshHosts.storeDir = t.TempDir()
+	app.sshHosts.storeDir = filepath.Join(t.TempDir(), "ssh-hosts")
 	app.sshHosts.SetDistributedProxy(proxy)
 	t.Cleanup(func() { _ = app.Shutdown() })
 

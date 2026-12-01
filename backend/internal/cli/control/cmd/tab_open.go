@@ -958,11 +958,16 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 	if err := maybePreflightWorker(cc.ctx, cc.c, workerID); err != nil {
 		return nil, err
 	}
-	// --dir defaults to $LEAPMUX_CONTROL_WORKING_DIR, so a `file open` run
-	// from inside an agent or terminal forwards THAT tab's dir -- the same
-	// "the file tab inherits the context it was opened from" the UI path
-	// sends. Run from outside a LeapMux tab it is empty, and the worker
-	// falls back to the file's own directory.
+	// --dir defaults to $LEAPMUX_CONTROL_WORKING_DIR only when targeting the
+	// calling tab's own local Worker, so a `file open` run from inside a local
+	// tab with --ssh never leaks the local tab's working directory onto a
+	// remote SSH host.
+	workingDir := ""
+	if inv.Changed("dir") {
+		workingDir = strings.TrimSpace(stringFlag(inv, "dir"))
+	} else {
+		workingDir = s.tabWorkingDir(workerID)
+	}
 	creation, err := resolveTabCreation(cc.ctx, cc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.Position)
 	if err != nil {
 		return nil, err
@@ -973,7 +978,7 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 	err = withWorkerChannel(cc.ctx, cc.c, workerID, func(w workerCall) error {
 		var regErr error
 		regResp, regErr = registerTabPayload(cc.ctx, w, leapmuxv1.TabType_TAB_TYPE_FILE, creation, &leapmuxv1.TabPayload{
-			WorkingDir: workingDir(inv),
+			WorkingDir: workingDir,
 			Kind: &leapmuxv1.TabPayload_File{
 				File: &leapmuxv1.FileTabPayload{FilePath: filePath},
 			},

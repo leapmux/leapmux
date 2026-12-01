@@ -284,6 +284,7 @@ export interface DesktopSshHostStatus {
   errorMessage: string
   hostKeyType: string
   hostKeyFingerprint: string
+  hostKeyKnownHostsEntry?: string
   remoteOs: string
   remoteArch: string
   remoteHostname: string
@@ -319,6 +320,7 @@ export interface DesktopSshTestResult {
   errorMessage: string
   hostKeyType: string
   hostKeyFingerprint: string
+  hostKeyKnownHostsEntry?: string
   remoteOs: string
   remoteArch: string
   remoteHostname: string
@@ -1263,39 +1265,197 @@ export function observeWindowMode(onChange: (mode: WindowMode) => void): () => v
 
 type TauriInvoke = typeof import('@tauri-apps/api/core')['invoke']
 
-interface TunnelReset {
+interface PendingSidecarReset<TEpoch> {
   outgoingUserId: string
-  channelEpoch: string | undefined
+  epoch: TEpoch | undefined
   attempt: Promise<void>
   failed: boolean
 }
 
-interface ScopedTunnelReads {
+interface ScopedSidecarReads<TList, TEpoch> {
   scope: WorkerTrustScope
-  inFlight: Promise<ListTunnelsResult> | undefined
-  channelEpoch: string | undefined
+  inFlight: Promise<TList> | undefined
+  epoch: TEpoch | undefined
 }
 
-let scopedTunnelReads: ScopedTunnelReads | undefined
-let pendingTunnelReset: TunnelReset | undefined
+interface ScopedSidecarSessionConfig<TList, TEpoch> {
+  isAvailable: () => boolean
+  unavailableMessage: string
+  accountChangedMessage: string
+  resetRetryMessage: string
+  emptyListing: () => TList
+  readNative: (invoke: TauriInvoke, expectedUserId: string) => Promise<TList>
+  epochOf: (listing: TList) => TEpoch
+  invokeReset: (invoke: TauriInvoke, outgoingUserId: string, epoch: TEpoch) => Promise<void>
+  onResetStatusChange?: (failure: unknown | null) => void
+  /**
+   * When true, `list` also retries a previously failed reset (used by SSH hosts,
+   * which have no separate reset-recovery banner and would otherwise stay wedged
+   * after a transient sign-out reset failure). Tunnels keep this false because
+   * `TunnelResetRecovery` surfaces the failed reset with an explicit Retry action.
+   */
+  retryResetOnList?: boolean
+}
+
+async function invokeSidecar<T>(invoke: TauriInvoke, command: string, args: Record<string, unknown>): Promise<T> {
+  try {
+    return await invoke<T>(command, args)
+  }
+  catch (cause) {
+    if (typeof cause === 'string' && cause)
+      throw new Error(cause)
+    throw cause
+  }
+}
+
+function createScopedSidecarSession<TList, TEpoch>(cfg: ScopedSidecarSessionConfig<TList, TEpoch>) {
+  let scopedReads: ScopedSidecarReads<TList, TEpoch> | undefined
+  let pendingReset: PendingSidecarReset<TEpoch> | undefined
+
+  function requireAccount(scope: WorkerTrustScope): string {
+    scope.signal.throwIfAborted()
+    if (!scope.userId || scope !== currentWorkerTrustScope())
+      throw new Error(cfg.accountChangedMessage)
+    return scope.userId
+  }
+
+  async function readScoped(invoke: TauriInvoke, scope: WorkerTrustScope): Promise<TList> {
+    const expectedUserId = requireAccount(scope)
+    const reads = scopedReads?.scope === scope
+      ? scopedReads
+      : (scopedReads = { scope, inFlight: undefined, epoch: undefined })
+    const precedingRead = reads.inFlight
+    // Native epochs are opaque and native handlers can run in a different order
+    // from dispatch. Finish the preceding native read before taking this snapshot.
+    const read = (async () => {
+      if (precedingRead) {
+        await precedingRead.catch(() => undefined)
+        requireAccount(scope)
+      }
+      reads.epoch = undefined
+      return cfg.readNative(invoke, expectedUserId)
+    })()
+    reads.inFlight = read
+
+    let result: TList
+    try {
+      result = await read
+    }
+    finally {
+      if (reads.inFlight === read)
+        reads.inFlight = undefined
+      requireAccount(scope)
+    }
+    reads.epoch = cfg.epochOf(result)
+    return result
+  }
+
+  async function performReset(reset: PendingSidecarReset<TEpoch>): Promise<void> {
+    try {
+      const { invoke } = await loadTauriCore()
+      // This read belongs to the retired account. It bypasses the barrier and
+      // contributes only the epoch to the reset. A retry reuses that epoch.
+      reset.epoch ??= cfg.epochOf(await cfg.readNative(invoke, reset.outgoingUserId))
+      await cfg.invokeReset(invoke, reset.outgoingUserId, reset.epoch)
+      pendingReset = undefined
+      cfg.onResetStatusChange?.(null)
+    }
+    catch (cause) {
+      reset.failed = true
+      const failure = new Error(cfg.resetRetryMessage, { cause })
+      cfg.onResetStatusChange?.(failure)
+      throw failure
+    }
+  }
+
+  async function waitForReset(explicit: boolean): Promise<void> {
+    const reset = pendingReset
+    if (!reset)
+      return
+    if (reset.failed && explicit) {
+      reset.failed = false
+      reset.attempt = performReset(reset)
+    }
+    await reset.attempt
+  }
+
+  async function reset(outgoing: WorkerTrustScope): Promise<void> {
+    if (!cfg.isAvailable() || !outgoing.userId)
+      return
+    // While a reset blocks admission, an intervening identity cannot own a
+    // resource in the successor epoch. Every transition during that wait shares
+    // the original reset and its captured epoch.
+    if (pendingReset) {
+      await waitForReset(false)
+      return
+    }
+    const nextReset: PendingSidecarReset<TEpoch> = {
+      outgoingUserId: outgoing.userId,
+      // An outstanding read can have observed a newer epoch. Take a private
+      // snapshot without waiting for a retired account's list queue.
+      epoch: scopedReads?.scope === outgoing && !scopedReads.inFlight
+        ? scopedReads.epoch
+        : undefined,
+      failed: false,
+      attempt: Promise.resolve(),
+    }
+    scopedReads = undefined
+    pendingReset = nextReset
+    nextReset.attempt = performReset(nextReset)
+    await nextReset.attempt
+  }
+
+  async function list(scope: WorkerTrustScope): Promise<TList> {
+    if (!cfg.isAvailable())
+      return cfg.emptyListing()
+    requireAccount(scope)
+    try {
+      await waitForReset(cfg.retryResetOnList === true)
+      const { invoke } = await loadTauriCore()
+      return await readScoped(invoke, scope)
+    }
+    finally {
+      requireAccount(scope)
+    }
+  }
+
+  async function withScopedListing<T>(
+    scope: WorkerTrustScope,
+    action: (invoke: TauriInvoke, listing: TList, expectedUserId: string) => Promise<T>,
+  ): Promise<T> {
+    if (!cfg.isAvailable())
+      throw new Error(cfg.unavailableMessage)
+    requireAccount(scope)
+    try {
+      await waitForReset(true)
+      const { invoke } = await loadTauriCore()
+      const listing = await readScoped(invoke, scope)
+      const expectedUserId = requireAccount(scope)
+      return await action(invoke, listing, expectedUserId)
+    }
+    finally {
+      requireAccount(scope)
+    }
+  }
+
+  return {
+    requireAccount,
+    reset,
+    retryReset: () => waitForReset(true),
+    list,
+    withScopedListing,
+    clearReads: () => {
+      scopedReads = undefined
+    },
+    resetForTests: () => {
+      scopedReads = undefined
+      pendingReset = undefined
+    },
+  }
+}
+
 let tunnelResetFailure: unknown | null = null
 const tunnelResetListeners = new Set<(failure: unknown | null) => void>()
-
-interface SshHostReset {
-  outgoingUserId: string
-  resetEpoch: number | undefined
-  attempt: Promise<void>
-  failed: boolean
-}
-
-interface ScopedSshReads {
-  scope: WorkerTrustScope
-  inFlight: Promise<ListDesktopSshHostsResult> | undefined
-  resetEpoch: number | undefined
-}
-
-let scopedSshReads: ScopedSshReads | undefined
-let pendingSshReset: SshHostReset | undefined
 
 function deliverTunnelResetStatus(listener: (failure: unknown | null) => void, failure: unknown | null): void {
   try {
@@ -1318,271 +1478,67 @@ function onTunnelResetStatusChange(listener: (failure: unknown | null) => void):
   return () => tunnelResetListeners.delete(listener)
 }
 
+const tunnelSession = createScopedSidecarSession<ListTunnelsResult, string>({
+  isAvailable: () => isTauriApp(),
+  unavailableMessage: 'Desktop tunnels are unavailable in this runtime.',
+  accountChangedMessage: 'The account changed. Open the tunnel action again.',
+  resetRetryMessage: 'Retry the tunnel action to finish the desktop tunnel reset.',
+  emptyListing: () => ({ tunnels: [], channelEpoch: '' }),
+  readNative: async (invoke, expectedUserId) => {
+    const result = await invokeSidecar<ListTunnelsResult>(invoke, 'list_tunnels', { expectedUserId })
+    if (!result?.channelEpoch || !Array.isArray(result.tunnels))
+      throw new Error('Could not read the desktop tunnel session. Try again.')
+    return result
+  },
+  epochOf: listing => listing.channelEpoch,
+  invokeReset: async (invoke, _outgoingUserId, channelEpoch) => {
+    await invokeSidecar<void>(invoke, 'reset_tunnels', { channelEpoch })
+  },
+  onResetStatusChange: publishTunnelResetFailure,
+  retryResetOnList: false,
+})
+
+const sshSession = createScopedSidecarSession<ListDesktopSshHostsResult, number>({
+  isAvailable: () => isTauriApp() && getCapabilities().sshHosts,
+  unavailableMessage: 'Desktop SSH hosts are unavailable in this runtime.',
+  accountChangedMessage: 'The account changed. Open the SSH host action again.',
+  resetRetryMessage: 'Retry the SSH host action to finish the desktop SSH reset.',
+  emptyListing: () => ({ hosts: [], resetEpoch: 0 }),
+  readNative: async (invoke, expectedUserId) => {
+    const result = await invokeSidecar<ListDesktopSshHostsResult>(invoke, 'list_ssh_hosts', { expectedUserId })
+    if (!result || typeof result.resetEpoch !== 'number' || result.resetEpoch < 1 || !Array.isArray(result.hosts))
+      throw new Error('Could not read the desktop SSH host session. Try again.')
+    return result
+  },
+  epochOf: listing => listing.resetEpoch,
+  invokeReset: async (invoke, expectedUserId, resetEpoch) => {
+    await invokeSidecar<ResetDesktopSshHostsResult>(invoke, 'reset_ssh_hosts', {
+      expectedUserId,
+      resetEpoch,
+    })
+  },
+  retryResetOnList: true,
+})
+
 function setTunnelTrustScope(readScope: () => WorkerTrustScope): () => void {
   const dispose = setWorkerTrustScopeReader(readScope)
   return () => {
     dispose()
-    scopedTunnelReads = undefined
-    scopedSshReads = undefined
-  }
-}
-
-function requireTunnelAccount(scope: WorkerTrustScope): string {
-  scope.signal.throwIfAborted()
-  if (!scope.userId || scope !== currentWorkerTrustScope())
-    throw new Error('The account changed. Open the tunnel action again.')
-  return scope.userId
-}
-
-async function invokeTunnel<T>(invoke: TauriInvoke, command: string, args: Record<string, unknown>): Promise<T> {
-  try {
-    return await invoke<T>(command, args)
-  }
-  catch (cause) {
-    if (typeof cause === 'string' && cause)
-      throw new Error(cause)
-    throw cause
-  }
-}
-
-async function readNativeTunnels(invoke: TauriInvoke, expectedUserId: string): Promise<ListTunnelsResult> {
-  const result = await invokeTunnel<ListTunnelsResult>(invoke, 'list_tunnels', { expectedUserId })
-  if (!result?.channelEpoch || !Array.isArray(result.tunnels))
-    throw new Error('Could not read the desktop tunnel session. Try again.')
-  return result
-}
-
-async function readScopedTunnels(invoke: TauriInvoke, scope: WorkerTrustScope): Promise<ListTunnelsResult> {
-  const expectedUserId = requireTunnelAccount(scope)
-  const reads = scopedTunnelReads?.scope === scope
-    ? scopedTunnelReads
-    : (scopedTunnelReads = { scope, inFlight: undefined, channelEpoch: undefined })
-  const precedingRead = reads.inFlight
-  // Native epochs are opaque and native handlers can run in a different order
-  // from dispatch. Finish the preceding native read before taking this snapshot.
-  const read = (async () => {
-    if (precedingRead) {
-      await precedingRead.catch(() => undefined)
-      requireTunnelAccount(scope)
-    }
-    reads.channelEpoch = undefined
-    return readNativeTunnels(invoke, expectedUserId)
-  })()
-  reads.inFlight = read
-
-  let result: ListTunnelsResult
-  try {
-    result = await read
-  }
-  finally {
-    if (reads.inFlight === read)
-      reads.inFlight = undefined
-    requireTunnelAccount(scope)
-  }
-  reads.channelEpoch = result.channelEpoch
-  return result
-}
-
-async function performTunnelReset(reset: TunnelReset): Promise<void> {
-  try {
-    const { invoke } = await loadTauriCore()
-    // This read belongs to the retired account. It bypasses the barrier and
-    // contributes only the epoch to the reset. A retry reuses that epoch.
-    reset.channelEpoch ??= (await readNativeTunnels(invoke, reset.outgoingUserId)).channelEpoch
-    await invokeTunnel<void>(invoke, 'reset_tunnels', { channelEpoch: reset.channelEpoch })
-    pendingTunnelReset = undefined
-    publishTunnelResetFailure(null)
-  }
-  catch (cause) {
-    reset.failed = true
-    const failure = new Error('Retry the tunnel action to finish the desktop tunnel reset.', { cause })
-    publishTunnelResetFailure(failure)
-    throw failure
-  }
-}
-
-async function resetTunnels(outgoing: WorkerTrustScope): Promise<void> {
-  if (!isTauriApp() || !outgoing.userId)
-    return
-  // While a reset blocks admission, an intervening identity cannot own a
-  // tunnel in the successor epoch. Every transition during that wait shares
-  // the original reset and its captured epoch.
-  if (pendingTunnelReset) {
-    await waitForTunnelReset(false)
-    return
-  }
-  const reset: TunnelReset = {
-    outgoingUserId: outgoing.userId,
-    // An outstanding read can have observed a newer epoch. Take a private
-    // snapshot without waiting for a retired account's list queue.
-    channelEpoch: scopedTunnelReads?.scope === outgoing && !scopedTunnelReads.inFlight
-      ? scopedTunnelReads.channelEpoch
-      : undefined,
-    failed: false,
-    attempt: Promise.resolve(),
-  }
-  scopedTunnelReads = undefined
-  pendingTunnelReset = reset
-  reset.attempt = performTunnelReset(reset)
-  await reset.attempt
-}
-
-async function waitForTunnelReset(explicit: boolean): Promise<void> {
-  const reset = pendingTunnelReset
-  if (!reset)
-    return
-  if (reset.failed && explicit) {
-    reset.failed = false
-    reset.attempt = performTunnelReset(reset)
-  }
-  await reset.attempt
-}
-
-async function retryTunnelReset(): Promise<void> {
-  await waitForTunnelReset(true)
-}
-
-async function mutateTunnels<T>(
-  scope: WorkerTrustScope,
-  mutate: (invoke: TauriInvoke, listing: ListTunnelsResult) => Promise<T>,
-): Promise<T> {
-  requireTunnelAccount(scope)
-  try {
-    await waitForTunnelReset(true)
-    const { invoke } = await loadTauriCore()
-    const listing = await readScopedTunnels(invoke, scope)
-    requireTunnelAccount(scope)
-    return await mutate(invoke, listing)
-  }
-  finally {
-    requireTunnelAccount(scope)
+    tunnelSession.clearReads()
+    sshSession.clearReads()
   }
 }
 
 export function resetSshBridgeStateForTests(): void {
-  scopedSshReads = undefined
-  pendingSshReset = undefined
+  sshSession.resetForTests()
 }
 
-function requireSshAccount(scope: WorkerTrustScope): string {
-  scope.signal.throwIfAborted()
-  if (!scope.userId || scope !== currentWorkerTrustScope())
-    throw new Error('The account changed. Open the SSH host action again.')
-  return scope.userId
-}
-
-async function invokeSsh<T>(invoke: TauriInvoke, command: string, args: Record<string, unknown>): Promise<T> {
-  try {
-    return await invoke<T>(command, args)
-  }
-  catch (cause) {
-    if (typeof cause === 'string' && cause)
-      throw new Error(cause)
-    throw cause
-  }
-}
-
-async function readNativeSshHosts(invoke: TauriInvoke, expectedUserId: string): Promise<ListDesktopSshHostsResult> {
-  const result = await invokeSsh<ListDesktopSshHostsResult>(invoke, 'list_ssh_hosts', { expectedUserId })
-  if (!result || typeof result.resetEpoch !== 'number' || result.resetEpoch < 1 || !Array.isArray(result.hosts))
-    throw new Error('Could not read the desktop SSH host session. Try again.')
-  return result
-}
-
-async function readScopedSshHosts(invoke: TauriInvoke, scope: WorkerTrustScope): Promise<ListDesktopSshHostsResult> {
-  const expectedUserId = requireSshAccount(scope)
-  const reads = scopedSshReads?.scope === scope
-    ? scopedSshReads
-    : (scopedSshReads = { scope, inFlight: undefined, resetEpoch: undefined })
-  const precedingRead = reads.inFlight
-  const read = (async () => {
-    if (precedingRead) {
-      await precedingRead.catch(() => undefined)
-      requireSshAccount(scope)
-    }
-    reads.resetEpoch = undefined
-    return readNativeSshHosts(invoke, expectedUserId)
-  })()
-  reads.inFlight = read
-
-  let result: ListDesktopSshHostsResult
-  try {
-    result = await read
-  }
-  finally {
-    if (reads.inFlight === read)
-      reads.inFlight = undefined
-    requireSshAccount(scope)
-  }
-  reads.resetEpoch = result.resetEpoch
-  return result
-}
-
-async function performSshReset(reset: SshHostReset): Promise<void> {
-  try {
-    const { invoke } = await loadTauriCore()
-    reset.resetEpoch ??= (await readNativeSshHosts(invoke, reset.outgoingUserId)).resetEpoch
-    await invokeSsh<ResetDesktopSshHostsResult>(invoke, 'reset_ssh_hosts', {
-      expectedUserId: reset.outgoingUserId,
-      resetEpoch: reset.resetEpoch,
-    })
-    pendingSshReset = undefined
-  }
-  catch (cause) {
-    reset.failed = true
-    throw new Error('Retry the SSH host action to finish the desktop SSH reset.', { cause })
-  }
-}
-
-async function waitForSshReset(explicit: boolean): Promise<void> {
-  const reset = pendingSshReset
-  if (!reset)
-    return
-  if (reset.failed && explicit) {
-    reset.failed = false
-    reset.attempt = performSshReset(reset)
-  }
-  await reset.attempt
-}
-
-async function resetSshHosts(outgoing: WorkerTrustScope): Promise<void> {
-  if (!isTauriApp() || !getCapabilities().sshHosts || !outgoing.userId)
-    return
-  if (pendingSshReset) {
-    await waitForSshReset(false)
-    return
-  }
-  const reset: SshHostReset = {
-    outgoingUserId: outgoing.userId,
-    resetEpoch: scopedSshReads?.scope === outgoing && !scopedSshReads.inFlight
-      ? scopedSshReads.resetEpoch
-      : undefined,
-    failed: false,
-    attempt: Promise.resolve(),
-  }
-  scopedSshReads = undefined
-  pendingSshReset = reset
-  reset.attempt = performSshReset(reset)
-  await reset.attempt
-}
-
-async function withSshEpoch<T>(
+function withSshEpoch<T>(
   scope: WorkerTrustScope,
   action: (invoke: TauriInvoke, expectedUserId: string, resetEpoch: number) => Promise<T>,
 ): Promise<T> {
-  if (!isTauriApp() || !getCapabilities().sshHosts)
-    throw new Error('Desktop SSH hosts are unavailable in this runtime.')
-  requireSshAccount(scope)
-  try {
-    await waitForSshReset(true)
-    const { invoke } = await loadTauriCore()
-    const listing = await readScopedSshHosts(invoke, scope)
-    const expectedUserId = requireSshAccount(scope)
-    return await action(invoke, expectedUserId, listing.resetEpoch)
-  }
-  finally {
-    requireSshAccount(scope)
-  }
+  return sshSession.withScopedListing(scope, (invoke, listing, expectedUserId) =>
+    action(invoke, expectedUserId, listing.resetEpoch))
 }
 
 export const platformBridge = {
@@ -1805,15 +1761,15 @@ export const platformBridge = {
   },
   setTunnelTrustScope,
   onTunnelResetStatusChange,
-  resetTunnels,
-  retryTunnelReset,
+  resetTunnels: (outgoing: WorkerTrustScope) => tunnelSession.reset(outgoing),
+  retryTunnelReset: () => tunnelSession.retryReset(),
   createTunnel(config: TunnelConfig, scope: WorkerTrustScope, resolveTrust: () => Promise<string>): Promise<CreateTunnelResult> {
-    return mutateTunnels(scope, async (invoke, { channelEpoch }) => {
+    return tunnelSession.withScopedListing(scope, async (invoke, { channelEpoch }) => {
       const expectedWorkerKeysHex = await resolveTrust()
-      const expectedUserId = requireTunnelAccount(scope)
+      const expectedUserId = tunnelSession.requireAccount(scope)
       if (!expectedWorkerKeysHex)
         throw new Error('Could not read a verified Worker key. Try again.')
-      return invokeTunnel<CreateTunnelResult>(invoke, 'create_tunnel', {
+      return invokeSidecar<CreateTunnelResult>(invoke, 'create_tunnel', {
         config: {
           ...config,
           expectedWorkerKeysHex,
@@ -1824,52 +1780,32 @@ export const platformBridge = {
     })
   },
   deleteTunnel(tunnelId: string, scope: WorkerTrustScope): Promise<void> {
-    return mutateTunnels(scope, async (invoke, { channelEpoch }) => {
-      await invokeTunnel<void>(invoke, 'delete_tunnel', {
+    return tunnelSession.withScopedListing(scope, async (invoke, { channelEpoch }) => {
+      await invokeSidecar<void>(invoke, 'delete_tunnel', {
         tunnelId,
         channelEpoch,
-        expectedUserId: requireTunnelAccount(scope),
+        expectedUserId: tunnelSession.requireAccount(scope),
       })
     })
   },
   deleteTunnels(workerId: string, scope: WorkerTrustScope): Promise<PromiseSettledResult<void>[]> {
-    return mutateTunnels(scope, (invoke, { tunnels, channelEpoch }) => {
-      const expectedUserId = requireTunnelAccount(scope)
+    return tunnelSession.withScopedListing(scope, (invoke, { tunnels, channelEpoch }) => {
+      const expectedUserId = tunnelSession.requireAccount(scope)
       return Promise.allSettled(tunnels
         .filter(tunnel => tunnel.workerId === workerId)
-        .map(tunnel => invokeTunnel<void>(invoke, 'delete_tunnel', {
+        .map(tunnel => invokeSidecar<void>(invoke, 'delete_tunnel', {
           tunnelId: tunnel.id,
           channelEpoch,
           expectedUserId,
         })))
     })
   },
-  async listTunnels(scope: WorkerTrustScope): Promise<ListTunnelsResult> {
-    if (!isTauriApp())
-      return { tunnels: [], channelEpoch: '' }
-    requireTunnelAccount(scope)
-    try {
-      await waitForTunnelReset(false)
-      const { invoke } = await loadTauriCore()
-      return await readScopedTunnels(invoke, scope)
-    }
-    finally {
-      requireTunnelAccount(scope)
-    }
+  listTunnels(scope: WorkerTrustScope): Promise<ListTunnelsResult> {
+    return tunnelSession.list(scope)
   },
-  resetSshHosts,
-  async listSshHosts(scope: WorkerTrustScope): Promise<ListDesktopSshHostsResult> {
-    if (!isTauriApp() || !getCapabilities().sshHosts)
-      return { hosts: [], resetEpoch: 0 }
-    requireSshAccount(scope)
-    try {
-      await waitForSshReset(false)
-      const { invoke } = await loadTauriCore()
-      return await readScopedSshHosts(invoke, scope)
-    }
-    finally {
-      requireSshAccount(scope)
-    }
+  resetSshHosts: (outgoing: WorkerTrustScope) => sshSession.reset(outgoing),
+  listSshHosts(scope: WorkerTrustScope): Promise<ListDesktopSshHostsResult> {
+    return sshSession.list(scope)
   },
   createSshHost(
     scope: WorkerTrustScope,
@@ -1881,7 +1817,7 @@ export const platformBridge = {
     },
   ): Promise<DesktopSshHost> {
     return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
-      invokeSsh<DesktopSshHost>(invoke, 'create_ssh_host', {
+      invokeSidecar<DesktopSshHost>(invoke, 'create_ssh_host', {
         expectedUserId,
         resetEpoch,
         config: opts.config,
@@ -1898,7 +1834,7 @@ export const platformBridge = {
     },
   ): Promise<DesktopSshHost> {
     return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
-      invokeSsh<DesktopSshHost>(invoke, 'update_ssh_host', {
+      invokeSidecar<DesktopSshHost>(invoke, 'update_ssh_host', {
         expectedUserId,
         resetEpoch,
         id: opts.id,
@@ -1914,7 +1850,7 @@ export const platformBridge = {
     },
   ): Promise<void> {
     return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
-      invokeSsh<void>(invoke, 'delete_ssh_host', {
+      invokeSidecar<void>(invoke, 'delete_ssh_host', {
         expectedUserId,
         resetEpoch,
         id: opts.id,
@@ -1932,7 +1868,7 @@ export const platformBridge = {
     },
   ): Promise<DesktopSshHost> {
     return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
-      invokeSsh<DesktopSshHost>(invoke, 'connect_ssh_host', {
+      invokeSidecar<DesktopSshHost>(invoke, 'connect_ssh_host', {
         expectedUserId,
         resetEpoch,
         id: opts.id,
@@ -1949,7 +1885,7 @@ export const platformBridge = {
     },
   ): Promise<DesktopSshHost> {
     return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
-      invokeSsh<DesktopSshHost>(invoke, 'disconnect_ssh_host', {
+      invokeSidecar<DesktopSshHost>(invoke, 'disconnect_ssh_host', {
         expectedUserId,
         resetEpoch,
         id: opts.id,
@@ -1965,7 +1901,7 @@ export const platformBridge = {
     },
   ): Promise<DesktopSshTestResult> {
     return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
-      invokeSsh<DesktopSshTestResult>(invoke, 'test_ssh_host', {
+      invokeSidecar<DesktopSshTestResult>(invoke, 'test_ssh_host', {
         expectedUserId,
         resetEpoch,
         config: opts.config,
@@ -1975,7 +1911,7 @@ export const platformBridge = {
   },
   discoverSshConfigHosts(scope: WorkerTrustScope): Promise<DiscoverDesktopSshConfigHostsResult> {
     return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
-      invokeSsh<DiscoverDesktopSshConfigHostsResult>(invoke, 'discover_ssh_config_hosts', {
+      invokeSidecar<DiscoverDesktopSshConfigHostsResult>(invoke, 'discover_ssh_config_hosts', {
         expectedUserId,
         resetEpoch,
       }))

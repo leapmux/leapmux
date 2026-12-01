@@ -61,7 +61,7 @@ func newAgentCommand() *cobra.Command {
 			Complete: completeTargets,
 			Run:      runAgentGet,
 		}), "Core"),
-		cli.SetCommandGroup(cli.NewLeaf(cli.Leaf{
+		cli.SetCommandGroup(withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:     "open [prompt]",
 			Mutates: true,
 			Short:   "Start a new agent in a new tab",
@@ -129,7 +129,7 @@ request id and other arguments fails with conflict.`,
 				tabPositionFlagCompletions(),
 			),
 			Run: runAgentOpen,
-		}), "Core"),
+		}), commandSshPolicy{ambientWorker: true, temporary: temporarySshRequireWait}), "Core"),
 		cli.SetCommandGroup(cli.NewLeaf(cli.Leaf{
 			Use:     "send <agent> [text]",
 			Short:   "Send a message to an agent, and optionally wait for its reply",
@@ -498,7 +498,7 @@ A message that another agent sent prints its sender after its source, and
 		cli.SetCommandGroup(newAgentSearchCommand(), "Transcript & Inspection"),
 		cli.SetCommandGroup(newAgentForkCommand(), "Core"),
 		cli.SetCommandGroup(newAgentRequestStatusCommand(), "Transcript & Inspection"),
-		cli.SetCommandGroup(cli.NewLeaf(cli.Leaf{
+		cli.SetCommandGroup(withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "providers",
 			Short: "List the agent providers that a worker offers",
 			Examples: []cli.Example{
@@ -507,7 +507,7 @@ A message that another agent sent prints its sender after its source, and
 			},
 			Flags: addWorkerFlag,
 			Run:   runAgentProviders,
-		}), "Discovery"),
+		}), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow}), "Discovery"),
 		cli.SetCommandGroup(newAgentSessionsCommand(), "Discovery"),
 		cli.SetCommandGroup(newTabCloseLeafFor(resolve.KindAgent), "Core"),
 		cli.SetCommandGroup(newTabRenameLeafFor(resolve.KindAgent), "Core"),

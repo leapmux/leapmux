@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net"
 	"os"
 	"sync"
@@ -30,6 +31,10 @@ const (
 
 	// InitialWindow is the per-stream initial receive credit window in bytes.
 	InitialWindow = 256 * 1024
+
+	// maxSendWindow caps the per-stream flow-control credit to prevent signed
+	// overflow and unbounded outbound queueing.
+	maxSendWindow = 64 * 1024 * 1024
 
 	// windowUpdateThreshold triggers a FrameWindowUpdate after this many bytes
 	// are consumed by the local reader.
@@ -178,14 +183,6 @@ type frame struct {
 	priority  bool
 }
 
-type openWaiter struct {
-	ch chan openResult
-}
-
-type openResult struct {
-	err error
-}
-
 // Session multiplexes bidirectional streams and control frames over a single
 // byte stream. Session satisfies net.Listener.
 type Session struct {
@@ -204,11 +201,13 @@ type Session struct {
 	closeErr    error
 	nextID      uint32
 	streams     map[uint32]*Stream
-	openWaiters map[uint32]*openWaiter
+	openWaiters map[uint32]chan error
 
 	outMu     sync.Mutex
 	hiOut     []frame
+	hiHead    int
 	loOut     []frame
+	loHead    int
 	outNotify chan struct{}
 
 	acceptCh   chan *Stream
@@ -252,7 +251,7 @@ func New(r io.Reader, w io.Writer, cfg Config) *Session {
 		acceptFilter:      cfg.AcceptFilter,
 		nextID:            startID,
 		streams:           make(map[uint32]*Stream),
-		openWaiters:       make(map[uint32]*openWaiter),
+		openWaiters:       make(map[uint32]chan error),
 		outNotify:         make(chan struct{}, 1),
 		acceptCh:          make(chan *Stream, 64),
 		controlCh:         make(chan []byte, 64),
@@ -325,7 +324,7 @@ func (s *Session) Open(ctx context.Context) (net.Conn, error) {
 	id := s.nextID
 	s.nextID += 2
 	st := newStream(s, id)
-	waiter := &openWaiter{ch: make(chan openResult, 1)}
+	waiter := make(chan error, 1)
 	s.streams[id] = st
 	s.openWaiters[id] = waiter
 	s.mu.Unlock()
@@ -340,11 +339,11 @@ func (s *Session) Open(ctx context.Context) (net.Conn, error) {
 	}
 
 	select {
-	case res := <-waiter.ch:
-		if res.err != nil {
+	case err := <-waiter:
+		if err != nil {
 			s.removeStreamAndWaiter(id)
-			st.markClosed(res.err)
-			return nil, res.err
+			st.markClosed(err)
+			return nil, err
 		}
 		return st, nil
 	case <-ctx.Done():
@@ -408,7 +407,7 @@ func (s *Session) closeWithError(cause error) {
 			streams = append(streams, st)
 		}
 		clear(s.streams)
-		waiters := make([]*openWaiter, 0, len(s.openWaiters))
+		waiters := make([]chan error, 0, len(s.openWaiters))
 		for _, w := range s.openWaiters {
 			waiters = append(waiters, w)
 		}
@@ -421,7 +420,7 @@ func (s *Session) closeWithError(cause error) {
 		}
 		for _, w := range waiters {
 			select {
-			case w.ch <- openResult{err: cause}:
+			case w <- cause:
 			default:
 			}
 		}
@@ -479,21 +478,23 @@ func (s *Session) enqueue(f frame) error {
 func (s *Session) popOutbound() (frame, bool) {
 	s.outMu.Lock()
 	defer s.outMu.Unlock()
-	if len(s.hiOut) > 0 {
-		f := s.hiOut[0]
-		s.hiOut[0] = frame{}
-		s.hiOut = s.hiOut[1:]
-		if len(s.hiOut) == 0 {
+	if s.hiHead < len(s.hiOut) {
+		f := s.hiOut[s.hiHead]
+		s.hiOut[s.hiHead] = frame{}
+		s.hiHead++
+		if s.hiHead == len(s.hiOut) {
 			s.hiOut = s.hiOut[:0]
+			s.hiHead = 0
 		}
 		return f, true
 	}
-	if len(s.loOut) > 0 {
-		f := s.loOut[0]
-		s.loOut[0] = frame{}
-		s.loOut = s.loOut[1:]
-		if len(s.loOut) == 0 {
+	if s.loHead < len(s.loOut) {
+		f := s.loOut[s.loHead]
+		s.loOut[s.loHead] = frame{}
+		s.loHead++
+		if s.loHead == len(s.loOut) {
 			s.loOut = s.loOut[:0]
+			s.loHead = 0
 		}
 		return f, true
 	}
@@ -502,10 +503,17 @@ func (s *Session) popOutbound() (frame, bool) {
 
 func (s *Session) writeLoop() {
 	defer s.bgWG.Done()
+	bw := bufio.NewWriterSize(s.w, 64*1024)
 	var hdr [HeaderSize]byte
 	for {
 		f, ok := s.popOutbound()
 		if !ok {
+			if bw.Buffered() > 0 {
+				if err := bw.Flush(); err != nil {
+					s.closeWithError(err)
+					return
+				}
+			}
 			select {
 			case <-s.outNotify:
 				continue
@@ -520,12 +528,12 @@ func (s *Session) writeLoop() {
 		binary.BigEndian.PutUint32(hdr[3:7], f.streamID)
 		binary.BigEndian.PutUint32(hdr[7:11], uint32(len(f.payload)))
 
-		if err := writeAll(s.w, hdr[:]); err != nil {
+		if err := writeAll(bw, hdr[:]); err != nil {
 			s.closeWithError(err)
 			return
 		}
 		if len(f.payload) > 0 {
-			if err := writeAll(s.w, f.payload); err != nil {
+			if err := writeAll(bw, f.payload); err != nil {
 				s.closeWithError(err)
 				return
 			}
@@ -556,6 +564,7 @@ func (s *Session) readLoop() {
 	}()
 
 	var hdr [HeaderSize]byte
+	scratch := make([]byte, MaxPayloadLen)
 	for {
 		if _, err := io.ReadFull(s.r, hdr[:]); err != nil {
 			s.closeWithError(err)
@@ -578,7 +587,7 @@ func (s *Session) readLoop() {
 
 		var payload []byte
 		if payloadLen > 0 {
-			payload = make([]byte, payloadLen)
+			payload = scratch[:payloadLen]
 			if _, err := io.ReadFull(s.r, payload); err != nil {
 				s.closeWithError(err)
 				return
@@ -618,7 +627,7 @@ func (s *Session) dispatchFrame(ft, flags uint8, streamID uint32, payload []byte
 		return s.enqueue(frame{
 			frameType: FramePong,
 			streamID:  0,
-			payload:   payload,
+			payload:   append([]byte(nil), payload...),
 			priority:  true,
 		})
 	case FramePong:
@@ -631,8 +640,9 @@ func (s *Session) dispatchFrame(ft, flags uint8, streamID uint32, payload []byte
 			return fmt.Errorf("%w: FrameControl must use streamID 0", ErrProtocol)
 		}
 		if s.onControl != nil {
+			cp := append([]byte(nil), payload...)
 			select {
-			case s.controlCh <- payload:
+			case s.controlCh <- cp:
 			case <-s.doneCh:
 			}
 		}
@@ -717,18 +727,18 @@ func (s *Session) handleOpenAck(flags uint8, streamID uint32, payload []byte) er
 		// Stream may have been cancelled by ctx.Done before Ack arrived.
 		return nil
 	}
-	var res openResult
+	var openErr error
 	if flags == FlagReject {
 		msg := string(payload)
 		if msg == "" {
 			msg = "remote rejected stream open"
 		}
-		res.err = errors.New(msg)
+		openErr = errors.New(msg)
 	} else if flags != FlagOK {
 		return fmt.Errorf("%w: invalid FrameOpenAck flags 0x%02x", ErrProtocol, flags)
 	}
 	select {
-	case waiter.ch <- res:
+	case waiter <- openErr:
 	default:
 	}
 	return nil
@@ -756,14 +766,16 @@ func (s *Session) handleWindowUpdate(streamID uint32, payload []byte) error {
 	if delta == 0 {
 		return nil
 	}
+	if delta > math.MaxInt32 {
+		return fmt.Errorf("%w: FrameWindowUpdate delta %d exceeds limit", ErrProtocol, delta)
+	}
 	s.mu.Lock()
 	st := s.streams[streamID]
 	s.mu.Unlock()
 	if st == nil {
 		return nil
 	}
-	st.addSendWindow(int(delta))
-	return nil
+	return st.addSendWindow(int(delta))
 }
 
 func (s *Session) handleHalfClose(streamID uint32) error {
@@ -839,6 +851,8 @@ type Stream struct {
 	session *Session
 	id      uint32
 
+	writeMu sync.Mutex
+
 	mu               sync.Mutex
 	readBuf          bytes.Buffer
 	recvWindow       int
@@ -907,11 +921,15 @@ func (st *Stream) deliverData(payload []byte) error {
 	return nil
 }
 
-func (st *Stream) addSendWindow(delta int) {
+func (st *Stream) addSendWindow(delta int) error {
 	st.mu.Lock()
+	defer st.mu.Unlock()
+	if delta <= 0 || int64(st.sendWindow)+int64(delta) > maxSendWindow {
+		return fmt.Errorf("%w: send window overflow on stream %d", ErrProtocol, st.id)
+	}
 	st.sendWindow += delta
 	st.signalWriteLocked()
-	st.mu.Unlock()
+	return nil
 }
 
 func (st *Stream) markRemoteHalfClosed() {
@@ -952,6 +970,12 @@ func (st *Stream) Read(p []byte) (int, error) {
 	}
 	for {
 		st.mu.Lock()
+		dl := st.readDeadline
+		dlCh := st.readDeadlineCh
+		if !dl.IsZero() && !dl.After(st.session.clock.Now()) {
+			st.mu.Unlock()
+			return 0, os.ErrDeadlineExceeded
+		}
 		if st.readBuf.Len() > 0 {
 			n, _ := st.readBuf.Read(p)
 			st.pendingWindow += n
@@ -976,20 +1000,19 @@ func (st *Stream) Read(p []byte) (int, error) {
 			}
 			return n, nil
 		}
+		if st.closeErr != nil && !errors.Is(st.closeErr, io.EOF) {
+			err := st.closeErr
+			st.mu.Unlock()
+			return 0, err
+		}
 		if st.remoteHalfClosed || st.remoteClosed {
 			st.mu.Unlock()
 			return 0, io.EOF
 		}
 		if st.localClosed {
-			err := st.closeErr
 			st.mu.Unlock()
-			if err == nil {
-				err = net.ErrClosed
-			}
-			return 0, err
+			return 0, net.ErrClosed
 		}
-		dl := st.readDeadline
-		dlCh := st.readDeadlineCh
 		st.mu.Unlock()
 
 		var timer *quartz.Timer
@@ -1018,12 +1041,23 @@ func (st *Stream) Read(p []byte) (int, error) {
 			if timer != nil {
 				timer.Stop(StreamReadDeadlineTimerTag)
 			}
-			// Drain any final buffered bytes before reporting EOF/closed.
+			// Drain any final buffered bytes before reporting EOF/closed error.
 			st.mu.Lock()
 			hasData := st.readBuf.Len() > 0
+			closeErr := st.closeErr
+			remoteEnd := st.remoteHalfClosed || st.remoteClosed
 			st.mu.Unlock()
 			if hasData {
 				continue
+			}
+			if closeErr != nil && !errors.Is(closeErr, io.EOF) {
+				return 0, closeErr
+			}
+			if remoteEnd {
+				return 0, io.EOF
+			}
+			if err := st.session.closedError(); err != nil && !errors.Is(err, io.EOF) {
+				return 0, err
 			}
 			return 0, io.EOF
 		}
@@ -1038,10 +1072,12 @@ func (st *Stream) Write(p []byte) (int, error) {
 	}
 	written := 0
 	for written < len(p) {
+		st.writeMu.Lock()
 		st.mu.Lock()
 		if st.localClosed || st.localHalfClosed || st.remoteClosed {
 			err := st.closeErr
 			st.mu.Unlock()
+			st.writeMu.Unlock()
 			if err == nil {
 				err = ErrStreamClosed
 			}
@@ -1051,6 +1087,7 @@ func (st *Stream) Write(p []byte) (int, error) {
 		dlCh := st.writeDeadlineCh
 		if !dl.IsZero() && !dl.After(st.session.clock.Now()) {
 			st.mu.Unlock()
+			st.writeMu.Unlock()
 			return written, os.ErrDeadlineExceeded
 		}
 		if st.sendWindow > 0 {
@@ -1066,18 +1103,21 @@ func (st *Stream) Write(p []byte) (int, error) {
 			copy(chunk, p[written:written+chunkLen])
 			st.mu.Unlock()
 
-			if err := st.session.enqueue(frame{
+			err := st.session.enqueue(frame{
 				frameType: FrameData,
 				streamID:  st.id,
 				payload:   chunk,
 				priority:  false,
-			}); err != nil {
+			})
+			st.writeMu.Unlock()
+			if err != nil {
 				return written, err
 			}
 			written += chunkLen
 			continue
 		}
 		st.mu.Unlock()
+		st.writeMu.Unlock()
 
 		var timer *quartz.Timer
 		var timerC <-chan time.Time
@@ -1114,6 +1154,9 @@ func (st *Stream) Write(p []byte) (int, error) {
 // HalfClose closes the local write direction of the stream while keeping the
 // read direction open until the peer sends FrameHalfClose or FrameClose.
 func (st *Stream) HalfClose() error {
+	st.writeMu.Lock()
+	defer st.writeMu.Unlock()
+
 	st.mu.Lock()
 	if st.localClosed || st.localHalfClosed {
 		st.mu.Unlock()

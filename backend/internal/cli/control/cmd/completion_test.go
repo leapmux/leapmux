@@ -1119,7 +1119,10 @@ type sshCompletionHub struct {
 }
 
 func (h *sshCompletionHub) GetSystemInfo(_ context.Context, _ *leapmuxv1.GetSystemInfoRequest) (*leapmuxv1.GetSystemInfoResponse, error) {
-	return &leapmuxv1.GetSystemInfoResponse{SshHostsEnabled: true}, nil
+	return &leapmuxv1.GetSystemInfoResponse{
+		SshHostsEnabled: true,
+		SoloAccess:      leapmuxv1.SoloAccess_SOLO_ACCESS_CREDENTIAL_FREE,
+	}, nil
 }
 
 func (h *sshCompletionHub) ListSshHosts(_ context.Context, _ *leapmuxv1.ListSshHostsRequest) (*leapmuxv1.ListSshHostsResponse, error) {

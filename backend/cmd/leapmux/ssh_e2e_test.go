@@ -264,6 +264,13 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 	assert.Equal(t, "connected", connData["state"])
 	workerID, _ := connData["worker_id"].(string)
 	require.NotEmpty(t, workerID)
+	removedRemoteWorker := false
+	t.Cleanup(func() {
+		if removedRemoteWorker {
+			return
+		}
+		_, _, _ = runMain(t, []string{"ssh", "remove", alias, "--stop-worker", "--json"}, baseEnv...)
+	})
 
 	// Confirm worker list joins ssh_target cleanly.
 	wkListData := runCLIJSON(t, []string{"worker", "list"}, baseEnv...)
@@ -427,4 +434,5 @@ func TestSshE2E_ZeroInstallBootstrapAllFeaturesAndStandaloneEphemeral(t *testing
 
 	// Cleanly stop the persistent remote SSH Worker before test teardown.
 	_ = runCLIJSON(t, []string{"ssh", "remove", alias, "--stop-worker"}, baseEnv...)
+	removedRemoteWorker = true
 }

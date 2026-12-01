@@ -9,6 +9,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 )
 
 func TestDiscoverSSHConfigHosts(t *testing.T) {
@@ -90,4 +92,28 @@ func TestDiscoverSSHConfigHosts(t *testing.T) {
 		assert.False(t, resp.GetSshAvailable())
 		assert.Empty(t, resp.GetHosts())
 	})
+}
+
+func TestAnnotateDiscoveredHosts(t *testing.T) {
+	t.Parallel()
+
+	discovered := []*leapmuxv1.SshConfigHost{
+		{Alias: "DevBox"},
+		{Alias: "gpu.example"},
+		{Alias: "unsaved"},
+	}
+	saved := []SavedHostRef{
+		{ID: "h-raw", Config: &leapmuxv1.SshHostConfig{Target: "devbox"}},
+		{ID: "h-canon", Config: &leapmuxv1.SshHostConfig{Target: "ssh://GPU.EXAMPLE"}},
+		{ID: "h-nil", Config: nil},
+	}
+
+	AnnotateDiscoveredHosts(discovered, saved)
+
+	assert.True(t, discovered[0].GetAlreadySaved())
+	assert.Equal(t, "h-raw", discovered[0].GetSavedHostId())
+	assert.True(t, discovered[1].GetAlreadySaved())
+	assert.Equal(t, "h-canon", discovered[1].GetSavedHostId())
+	assert.False(t, discovered[2].GetAlreadySaved())
+	assert.Empty(t, discovered[2].GetSavedHostId())
 }

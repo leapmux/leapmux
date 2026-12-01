@@ -87,7 +87,7 @@ Pass `--ssh <target>` or `--worker ssh:<target>` to any control command. LeapMux
 ```bash
 # Inspect files and git status on a remote host
 leapmux file list /srv/app --ssh gpu-box
-leapmux git status /srv/app --ssh gpu-box
+leapmux git status --dir /srv/app --ssh gpu-box
 
 # Launch a coding agent or shell terminal and wait for completion
 leapmux agent open --ssh gpu-box --provider claude --dir /srv/app --message "Summarize failing tests" --wait
@@ -130,7 +130,7 @@ During `connect`, LeapMux probes the remote host over OpenSSH (`uname -s`, `unam
 With `--binary-source=auto` (the default), LeapMux tries these sources in order:
 
 1. **Override binary (`LEAPMUX_SSH_WORKER_BINARY` or CLI `--worker-binary`):** uploads the specified local executable after checking its ELF or Mach-O architecture header against the remote platform.
-2. **Cached remote binary:** reuses an already cached remote binary whose version matches the Hub (non-dev releases only).
+2. **Cached remote binary:** reuses an already cached remote binary whose version matches the Hub.
 3. **Existing binary on remote `PATH`:** reuses a compatible `leapmux` binary already installed on the remote host.
 4. **Same-platform local upload:** if the local host and remote host share the same OS and CPU architecture, uploads the local `leapmux` binary over SSH (`gzip` compressed when available) — working even on air-gapped remote machines with no internet access.
 5. **Verified HTTPS release download:** downloads the matching platform archive from the HTTPS release index, verifies its SHA-256 checksum, and installs it atomically (HTTP URLs are always refused).
@@ -147,7 +147,7 @@ You can override this order with `--binary-source`:
 The remote Worker runs as a detached daemon under `~/.local/share/leapmux/ssh-worker/hubs/<hub-hash>/`. Its agents, terminals, and transcripts live in that remote Worker, independent of the SSH process:
 
 - **Laptop sleep or network drop:** the SSH bridge closes, and the Worker appears offline until LeapMux reconnects the SSH bridge automatically with exponential backoff. Running remote agents and terminals stay alive and re-attach when the bridge returns.
-- **Explicit disconnect:** **Disconnect SSH** (or `leapmux ssh disconnect <host>`) closes the SSH bridge while keeping the remote Worker and its tabs running. Check **Stop remote Worker** (or pass `--stop-worker`) only when you want to terminate the remote Worker daemon and its tabs.
+- **Explicit disconnect:** **Disconnect SSH** (or `leapmux ssh disconnect <host>`) closes the SSH bridge while keeping the remote Worker and its tabs running. To terminate the remote Worker daemon and its tabs, check **Stop remote Worker daemon** in the **Remove SSH host** dialog, or pass `--stop-worker` to `leapmux ssh disconnect` or `leapmux ssh remove`.
 - **Transport modes:**
   - **Auto** (default) — uses the SSH bridge so the remote machine needs zero outbound access to your Hub.
   - **SSH bridge** — forces traffic through the framed OpenSSH stdio bridge (`leapmux _ssh-bridge`).

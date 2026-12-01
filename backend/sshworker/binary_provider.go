@@ -327,33 +327,57 @@ func (p *BinaryProvider) ResolveLocalOrDownload(ctx context.Context, goos, goarc
 		_ = archiveFile.Close()
 		return "", err
 	}
-	binBytes, err := extractLeapmuxFromTarGz(archiveFile)
-	_ = archiveFile.Close()
+	if err := atomicfile.MkdirAllPrivate(targetDir); err != nil {
+		_ = archiveFile.Close()
+		return "", fmt.Errorf("create binary cache dir: %w", err)
+	}
+	stagedFile, err := os.CreateTemp(targetDir, ".leapmux-extract-*")
 	if err != nil {
-		return "", err
+		_ = archiveFile.Close()
+		return "", fmt.Errorf("create staged binary file: %w", err)
+	}
+	stagedBin := stagedFile.Name()
+	cleanupStaged := true
+	defer func() {
+		if cleanupStaged {
+			_ = os.Remove(stagedBin)
+		}
+	}()
+
+	extractErr := extractLeapmuxFromTarGzToWriter(archiveFile, stagedFile, maxExtractedBinaryBytes)
+	closeArchiveErr := archiveFile.Close()
+	closeStagedErr := stagedFile.Close()
+	if extractErr != nil {
+		return "", extractErr
+	}
+	if closeArchiveErr != nil {
+		return "", closeArchiveErr
+	}
+	if closeStagedErr != nil {
+		return "", fmt.Errorf("close staged binary: %w", closeStagedErr)
 	}
 
-	stagedBin := filepath.Join(tmpDir, "leapmux")
-	if err := os.WriteFile(stagedBin, binBytes, 0o600); err != nil {
-		return "", fmt.Errorf("stage extracted binary: %w", err)
-	}
 	if err := ValidateLocalBinaryForTarget(stagedBin, goos, goarch); err != nil {
 		return "", fmt.Errorf("extracted release binary validation failed: %w", err)
 	}
-
-	if err := atomicfile.MkdirAllPrivate(targetDir); err != nil {
-		return "", fmt.Errorf("create binary cache dir: %w", err)
+	if err := os.Chmod(stagedBin, 0o755); err != nil {
+		return "", fmt.Errorf("chmod extracted binary: %w", err)
 	}
-	if err := atomicfile.WriteFile(targetPath, binBytes, 0o755); err != nil {
+	if err := os.Rename(stagedBin, targetPath); err != nil {
 		return "", fmt.Errorf("cache binary at %s: %w", targetPath, err)
 	}
+	cleanupStaged = false
 	return targetPath, nil
 }
 
-func extractLeapmuxFromTarGz(r io.Reader) ([]byte, error) {
+// maxExtractedBinaryBytes caps extracted leapmux executable size at 512 MiB to
+// prevent decompression bombs from exhausting memory or disk.
+const maxExtractedBinaryBytes = 512 * 1024 * 1024
+
+func extractLeapmuxFromTarGzToWriter(r io.Reader, dst io.Writer, maxBytes int64) error {
 	gz, err := gzip.NewReader(r)
 	if err != nil {
-		return nil, fmt.Errorf("open release tar.gz: %w", err)
+		return fmt.Errorf("open release tar.gz: %w", err)
 	}
 	defer func() { _ = gz.Close() }()
 
@@ -364,21 +388,27 @@ func extractLeapmuxFromTarGz(r io.Reader) ([]byte, error) {
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("read release tar: %w", err)
+			return fmt.Errorf("read release tar: %w", err)
 		}
 		if hdr.Typeflag != tar.TypeReg {
 			continue
 		}
 		clean := filepath.Clean(hdr.Name)
 		if filepath.Base(clean) == "leapmux" {
-			data, readErr := io.ReadAll(tr)
-			if readErr != nil {
-				return nil, fmt.Errorf("extract leapmux from tar: %w", readErr)
+			n, copyErr := io.Copy(dst, io.LimitReader(tr, maxBytes+1))
+			if copyErr != nil {
+				return fmt.Errorf("extract leapmux from tar: %w", copyErr)
 			}
-			return data, nil
+			if n > maxBytes {
+				return &SshError{
+					Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
+					Message: fmt.Sprintf("extracted leapmux binary exceeds maximum allowed size (%d bytes)", maxBytes),
+				}
+			}
+			return nil
 		}
 	}
-	return nil, &SshError{
+	return &SshError{
 		Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
 		Message: "release archive does not contain a 'leapmux' executable",
 	}

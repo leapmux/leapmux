@@ -423,15 +423,20 @@ func TestSshHostService_AdminDeleteUserCascadesSshHosts(t *testing.T) {
 	tv, err := auth.NewTokenValidator(st, []byte("pepper-for-admin-delete-test-000"))
 	require.NoError(t, err)
 
-	var disconnectedOwner string
+	var disconnectedOwners []string
 	adminSvc := newAdminUserService(service.AdminUserServiceDeps{
 		Store:     st,
 		Settings:  setMgr,
 		Validator: tv,
-		OnUserDeletedSsh: func(ownerUserID string) {
-			disconnectedOwner = ownerUserID
+		DisconnectUserSsh: func(ownerUserID string) {
+			disconnectedOwners = append(disconnectedOwners, ownerUserID)
 		},
 	})
+
+	// Promote and then demote another admin: demotion must disconnect their SSH bridges.
+	demotee := storetest.SeedUser(t, st, "ssh-demote-target")
+	require.NoError(t, st.Users().UpdateAdmin(ctx, store.UpdateUserAdminParams{ID: admin.ID, IsAdmin: true}))
+	require.NoError(t, st.Users().UpdateAdmin(ctx, store.UpdateUserAdminParams{ID: demotee.ID, IsAdmin: true}))
 
 	adminCtx := auth.WithUser(ctx, &auth.UserInfo{
 		ID:       userid.MustNew(admin.ID),
@@ -439,12 +444,19 @@ func TestSshHostService_AdminDeleteUserCascadesSshHosts(t *testing.T) {
 		IsAdmin:  true,
 		Solo:     true,
 	})
+	_, err = adminSvc.SetUserAdmin(adminCtx, &leapmuxv1.SetUserAdminRequest{
+		User:    service.SelectUserByID(demotee.ID),
+		IsAdmin: false,
+	})
+	require.NoError(t, err)
+	assert.Contains(t, disconnectedOwners, demotee.ID, "demoting an admin must disconnect all SSH bridges they own")
+
 	_, err = adminSvc.DeleteUser(adminCtx, &leapmuxv1.DeleteUserRequest{
 		User: service.SelectUserByID(target.ID),
 	})
 	require.NoError(t, err)
 
-	assert.Equal(t, target.ID, disconnectedOwner, "DeleteUser must disconnect all SSH bridges owned by the deleted user")
+	assert.Contains(t, disconnectedOwners, target.ID, "DeleteUser must disconnect all SSH bridges owned by the deleted user")
 	_, err = st.SshHosts().GetByID(ctx, "host-of-deleted-user")
 	assert.ErrorIs(t, err, store.ErrNotFound, "DeleteUser must delete the user's ssh_hosts rows")
 }
@@ -523,13 +535,24 @@ func TestSshHostService_HubSshCallbacks(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, ok)
 
-	// WaitWorkerOnline cancels cleanly when context expires.
-	waitCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
-	defer cancel()
+	// WaitWorkerOnline returns permanent reach errors immediately (nonexistent/deleted Worker).
 	registry := crdt.NewRegistry(nil, nil)
 	t.Cleanup(func() { registry.Shutdown(time.Second) })
 	cb.Registry = registry
-	err = cb.WaitWorkerOnline(waitCtx, owner.ID, "w-never-online")
+	err = cb.WaitWorkerOnline(ctx, owner.ID, "w-does-not-exist")
+	require.Error(t, err)
+	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(err))
+
+	// WaitWorkerOnline waits until ctx expires for a valid owned offline Worker.
+	require.NoError(t, st.Workers().Create(ctx, store.CreateWorkerParams{
+		ID:            "w-offline-owned",
+		AuthTokenHash: cb.Hasher.Hash("tok-offline-owned"),
+		RegisteredBy:  ownerUID,
+		PublicKeys:    storetest.WorkerKeys(3),
+	}))
+	waitCtx, cancel := context.WithTimeout(ctx, 20*time.Millisecond)
+	defer cancel()
+	err = cb.WaitWorkerOnline(waitCtx, owner.ID, "w-offline-owned")
 	assert.ErrorIs(t, err, context.DeadlineExceeded)
 }
 

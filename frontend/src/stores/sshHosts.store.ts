@@ -1,69 +1,13 @@
-import type { SshHost, SshHostConfig, SshHostStatus } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { equals } from '@bufbuild/protobuf'
 import { createSignal } from 'solid-js'
 import { listSshHosts, sshHostsBackend } from '~/api/sshHosts'
+import { SshHostSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
 
-function sameStringArray(a: readonly string[] | undefined, b: readonly string[] | undefined): boolean {
-  const lhs = a ?? []
-  const rhs = b ?? []
-  if (lhs.length !== rhs.length)
-    return false
-  for (let i = 0; i < lhs.length; i++) {
-    if (lhs[i] !== rhs[i])
-      return false
-  }
-  return true
-}
-
-function sameSshHostConfig(a: SshHostConfig | undefined, b: SshHostConfig | undefined): boolean {
-  if (a === b)
-    return true
-  if (!a || !b)
-    return false
-  return a.target === b.target
-    && a.displayName === b.displayName
-    && a.user === b.user
-    && a.port === b.port
-    && a.identityFile === b.identityFile
-    && a.proxyJump === b.proxyJump
-    && a.remoteDataDir === b.remoteDataDir
-    && a.binarySource === b.binarySource
-    && a.transportMode === b.transportMode
-    && a.autoConnect === b.autoConnect
-    && a.forwardAgent === b.forwardAgent
-    && sameStringArray(a.extraSshOptions, b.extraSshOptions)
-}
-
-function sameSshHostStatus(a: SshHostStatus | undefined, b: SshHostStatus | undefined): boolean {
-  if (a === b)
-    return true
-  if (!a || !b)
-    return false
-  return a.state === b.state
-    && a.stage === b.stage
-    && a.stageDetail === b.stageDetail
-    && a.progressPercent === b.progressPercent
-    && a.errorCode === b.errorCode
-    && a.errorMessage === b.errorMessage
-    && a.hostKeyType === b.hostKeyType
-    && a.hostKeyFingerprint === b.hostKeyFingerprint
-    && a.remoteOs === b.remoteOs
-    && a.remoteArch === b.remoteArch
-    && a.remoteHostname === b.remoteHostname
-    && a.remoteWorkerVersion === b.remoteWorkerVersion
-    && a.reconnectAttempt === b.reconnectAttempt
-    && a.nextRetryAtMs === b.nextRetryAtMs
-}
-
 export function sshHostEquals(a: SshHost, b: SshHost): boolean {
-  return a.id === b.id
-    && a.workerId === b.workerId
-    && a.createdAtMs === b.createdAtMs
-    && a.updatedAtMs === b.updatedAtMs
-    && a.lastConnectedAtMs === b.lastConnectedAtMs
-    && sameSshHostConfig(a.config, b.config)
-    && sameSshHostStatus(a.status, b.status)
+  return equals(SshHostSchema, a, b)
 }
 
 export function createSshHostsStore() {
@@ -145,12 +89,6 @@ export function createSshHostsStore() {
     return hosts().find(h => h.id === id)
   }
 
-  const hostByWorkerId = (workerId: string): SshHost | undefined => {
-    if (!workerId)
-      return undefined
-    return hosts().find(h => h.workerId === workerId)
-  }
-
   const upsertHost = (host: SshHost): void => {
     const prev = hosts()
     const idx = prev.findIndex(h => h.id === host.id)
@@ -182,13 +120,10 @@ export function createSshHostsStore() {
     error,
     refetch,
     hostById,
-    hostByWorkerId,
     upsertHost,
     removeHostLocal,
     reset,
   }
 }
-
-export type SshHostsStore = ReturnType<typeof createSshHostsStore>
 
 export const sshHostsStore = createSshHostsStore()

@@ -99,6 +99,9 @@ message SshHostStatus {
   string remote_worker_version = 12;
   int32 reconnect_attempt = 13;
   int64 next_retry_at_ms = 14;
+  // OpenSSH-resolved known_hosts host token (e.g. "[10.0.0.42]:2222" or HostKeyAlias)
+  // populated on HOST_KEY_UNKNOWN / HOST_KEY_CHANGED so reset hints stay exact for config aliases.
+  string host_key_known_hosts_entry = 15;
 }
 
 // SshHost is a saved SSH host record paired with its live status and linked Worker ID.
@@ -138,4 +141,6 @@ message SshTestResult {
   string existing_worker_path = 10;
   repeated string detected_agents = 11; // e.g. ["claude", "codex", "gemini"]
   int64 latency_ms = 12;
+  // OpenSSH-resolved known_hosts host token populated on HOST_KEY_UNKNOWN / HOST_KEY_CHANGED.
+  string host_key_known_hosts_entry = 13;
 }

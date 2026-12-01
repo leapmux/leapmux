@@ -365,7 +365,7 @@ func scanConditionalFlag(cur *cobra.Command, tok string, unlessFlags []string) (
 // scanSubtreeFlag reports whether flag token tok consumes the next argument as
 // its value on cmd or (when cmd is a group) any of its descendants.
 func scanSubtreeFlag(cmd *cobra.Command, tok string) (consumesNext, known bool) {
-	if consumesNext, known = scanRootFlag(cmd, tok); known {
+	if consumesNext, known, _ = scanRootFlagNames(cmd, tok); known {
 		return consumesNext, true
 	}
 	if !cmd.HasSubCommands() {
@@ -447,15 +447,9 @@ func matchSubcommands(parent *cobra.Command, token string) (*cobra.Command, []*c
 	return nil, matches
 }
 
-// scanRootFlag reports whether flag token a consumes the next argument as its
-// value, and whether cmd knows every flag in the token.
-func scanRootFlag(cmd *cobra.Command, a string) (consumesNext, known bool) {
-	c, k, _ := scanRootFlagNames(cmd, a)
-	return c, k
-}
-
-// scanRootFlagNames extends scanRootFlag by returning the canonical names of
-// the known flags parsed from token a.
+// scanRootFlagNames reports whether flag token a consumes the next argument as
+// its value, whether cmd knows every flag in the token, and the canonical names
+// of the known flags parsed from token a.
 func scanRootFlagNames(cmd *cobra.Command, a string) (consumesNext, known bool, names []string) {
 	cmd.InitDefaultHelpFlag()
 	if long, ok := strings.CutPrefix(a, "--"); ok {

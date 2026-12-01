@@ -27,6 +27,15 @@ WHERE s.auto_connect = TRUE
   AND u.deleted_at IS NULL
 ORDER BY s.created_at ASC, s.id ASC;
 
+-- name: ListAutoConnectAdminSshHosts :many
+SELECT s.*
+FROM ssh_hosts s
+INNER JOIN users u ON u.id = s.owner_user_id
+WHERE s.auto_connect = TRUE
+  AND u.deleted_at IS NULL
+  AND u.is_admin = TRUE
+ORDER BY s.created_at ASC, s.id ASC;
+
 -- name: UpdateSshHost :execrows
 UPDATE ssh_hosts
 SET target_hash = $1,
@@ -35,7 +44,8 @@ SET target_hash = $1,
     transport_mode = $4,
     auto_connect = $5,
     updated_at = NOW()
-WHERE id = $6;
+WHERE id = $6
+  AND owner_user_id = $7;
 
 -- name: SetSshHostWorkerID :execrows
 UPDATE ssh_hosts

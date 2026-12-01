@@ -121,16 +121,26 @@ func (s *Suite) testSshHosts(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, aliceHosts, 2)
 
-		// Soft-delete deletedUser -> ListAutoConnect must exclude deletedUser's
-		// host AND Alice's auto_connect=false host!
+		// Soft-delete deletedUser -> ListAutoConnect(false) excludes deletedUser's
+		// host AND Alice's auto_connect=false host; ListAutoConnect(true) also
+		// excludes non-admin owners.
+		require.NoError(t, st.Users().UpdateAdmin(ctx, store.UpdateUserAdminParams{
+			ID:      alice.ID,
+			IsAdmin: true,
+		}))
 		require.NoError(t, st.Users().Delete(ctx, deletedUser.ID))
-		autoHosts, err := st.SshHosts().ListAutoConnect(ctx)
+		autoHosts, err := st.SshHosts().ListAutoConnect(ctx, false)
 		require.NoError(t, err)
 		autoIDs := make([]string, 0, len(autoHosts))
 		for _, h := range autoHosts {
 			autoIDs = append(autoIDs, h.ID)
 		}
 		assert.ElementsMatch(t, []string{hostA1, hostB1}, autoIDs)
+
+		adminAutoHosts, err := st.SshHosts().ListAutoConnect(ctx, true)
+		require.NoError(t, err)
+		require.Len(t, adminAutoHosts, 1)
+		assert.Equal(t, hostA1, adminAutoHosts[0].ID)
 
 		// SetWorkerID links worker + sets last_connected_at; duplicate worker_id conflicts.
 		connTime := time.Now().UTC().Truncate(time.Millisecond)
@@ -168,6 +178,17 @@ func (s *Suite) testSshHosts(t *testing.T) {
 		unlinked, err := st.SshHosts().ClearWorkerID(ctx, "wrk-not-linked")
 		require.NoError(t, err)
 		assert.Nil(t, unlinked)
+
+		// Cross-owner Update must return ErrNotFound and leave the owner's row untouched.
+		err = st.SshHosts().Update(ctx, store.UpdateSshHostParams{
+			ID:              hostA2,
+			OwnerUserID:     bobUID,
+			CanonicalTarget: "hijacked",
+			Config:          store.SshHostConfigPayload{Target: "hijacked", DisplayName: "Hijacked"},
+			BinarySource:    leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
+			TransportMode:   leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
+		})
+		assert.ErrorIs(t, err, store.ErrNotFound)
 
 		// Update changes encrypted config, target_hash, and enums.
 		require.NoError(t, st.SshHosts().Update(ctx, store.UpdateSshHostParams{

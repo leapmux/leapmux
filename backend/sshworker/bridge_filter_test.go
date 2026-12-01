@@ -434,6 +434,49 @@ func TestBridgeProxyInProcessPipeOverMuxAndHTTPSRemoteHostRewrite(t *testing.T) 
 		assert.Equal(t, "HTTP/1.1", seenWSProt, "WebSocket lane must stay on HTTP/1.1")
 		mu.Unlock()
 	})
+
+	t.Run("blocks Connection: Authorization hop-by-hop header smuggling and preserves Endpoint base path prefix", func(t *testing.T) {
+		var seenAuth, seenPath string
+		upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			seenAuth = r.Header.Get("Authorization")
+			seenPath = r.URL.Path
+			w.WriteHeader(http.StatusOK)
+		}))
+		t.Cleanup(upstream.Close)
+
+		proxy, err := NewBridgeProxy(BridgeProxyConfig{
+			overrideBaseURL:      upstream.URL + "/leapmux",
+			overrideRPCTransport: upstream.Client().Transport,
+			overrideWSTransport:  upstream.Client().Transport,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = proxy.Close() })
+
+		proxySrv := httptest.NewServer(proxy)
+		t.Cleanup(proxySrv.Close)
+
+		// Attempt to strip Authorization via Connection hop-by-hop header must be rejected with 403.
+		reqSmuggle, err := http.NewRequestWithContext(context.Background(), http.MethodPost, proxySrv.URL+leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, nil)
+		require.NoError(t, err)
+		reqSmuggle.Header.Set("Authorization", "Bearer lmx_a01test_secret")
+		reqSmuggle.Header.Set("Connection", "Authorization")
+		resp, err := http.DefaultClient.Do(reqSmuggle)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusForbidden, resp.StatusCode, "Connection: Authorization must be rejected")
+		assert.Empty(t, seenPath, "smuggled request must not reach upstream")
+
+		// Normal bearer request against a subpath-mounted Hub must preserve /leapmux prefix and Authorization header.
+		reqSubpath, err := http.NewRequestWithContext(context.Background(), http.MethodPost, proxySrv.URL+leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, nil)
+		require.NoError(t, err)
+		reqSubpath.Header.Set("Authorization", "Bearer lmx_a01test_secret")
+		resp, err = http.DefaultClient.Do(reqSubpath)
+		require.NoError(t, err)
+		_ = resp.Body.Close()
+		assert.Equal(t, http.StatusOK, resp.StatusCode)
+		assert.Equal(t, "Bearer lmx_a01test_secret", seenAuth)
+		assert.Equal(t, "/leapmux"+leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, seenPath)
+	})
 }
 
 type testChanListener struct {

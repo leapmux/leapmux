@@ -40,9 +40,9 @@ type AdminUserService struct {
 	// workerEffects runs the out-of-database half of a deregistration for
 	// the workers a user deletion tears down.
 	workerEffects *WorkerDeregisterEffects
-	// onUserDeletedSsh tears down any remaining active SSH bridges for the
-	// deleted user AFTER workerEffects.Apply has sent Deregister to live Workers.
-	onUserDeletedSsh func(userID string)
+	// disconnectUserSsh tears down any remaining active SSH bridges for a
+	// deleted or admin-demoted user.
+	disconnectUserSsh func(userID string)
 	// notices owns detached issuance mail and its shutdown join.
 	notices *CredentialNotices
 
@@ -65,9 +65,9 @@ type AdminUserServiceDeps struct {
 	Lifecycle *auth.CredentialLifecycleEffects
 	// WorkerEffects runs the out-of-database half of a deregistration.
 	WorkerEffects *WorkerDeregisterEffects
-	// OnUserDeletedSsh disconnects all active SSH bridges owned by the deleted
-	// user after Deregister notifications have been delivered. Optional.
-	OnUserDeletedSsh func(userID string)
+	// DisconnectUserSsh disconnects all active SSH bridges owned by a deleted
+	// or admin-demoted user. Optional.
+	DisconnectUserSsh func(userID string)
 	// Notices owns detached issuance mail and its shutdown join. Required.
 	Notices *CredentialNotices
 }
@@ -77,13 +77,13 @@ func NewAdminUserService(deps AdminUserServiceDeps) *AdminUserService {
 		panic("admin user service requires credential notices")
 	}
 	return &AdminUserService{
-		set:              deps.Settings,
-		store:            deps.Store,
-		validator:        deps.Validator,
-		lifecycle:        deps.Lifecycle,
-		workerEffects:    deps.WorkerEffects,
-		onUserDeletedSsh: deps.OnUserDeletedSsh,
-		notices:          deps.Notices,
+		set:               deps.Settings,
+		store:             deps.Store,
+		validator:         deps.Validator,
+		lifecycle:         deps.Lifecycle,
+		workerEffects:     deps.WorkerEffects,
+		disconnectUserSsh: deps.DisconnectUserSsh,
+		notices:           deps.Notices,
 	}
 }
 
@@ -667,8 +667,8 @@ func (s *AdminUserService) DeleteUser(ctx context.Context, req *leapmuxv1.Delete
 	for _, workerID := range workerIDs {
 		s.workerEffects.Apply(ctx, workerID, user.ID)
 	}
-	if s.onUserDeletedSsh != nil {
-		s.onUserDeletedSsh(user.ID)
+	if s.disconnectUserSsh != nil {
+		s.disconnectUserSsh(user.ID)
 	}
 	return &leapmuxv1.DeleteUserResponse{}, nil
 }
@@ -762,6 +762,9 @@ func (s *AdminUserService) SetUserAdmin(ctx context.Context, req *leapmuxv1.SetU
 		return nil
 	}, targetUID); err != nil {
 		return nil, err
+	}
+	if user.IsAdmin && !req.GetIsAdmin() && s.disconnectUserSsh != nil {
+		s.disconnectUserSsh(user.ID)
 	}
 	updated, err := s.store.Users().GetByID(ctx, user.ID)
 	if err != nil {

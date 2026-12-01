@@ -2615,4 +2615,55 @@ describe('platformBridge Desktop SSH host commands', () => {
       disposeScope()
     }
   })
+
+  it('retries a failed reset_ssh_hosts on the next listSshHosts instead of wedging forever', async () => {
+    let resetAttempts = 0
+    let epoch = 1
+    mockIPC((cmd) => {
+      if (cmd === 'get_runtime_state') {
+        return {
+          shellMode: 'distributed',
+          connected: true,
+          hubUrl: 'https://hub.example',
+          capabilities: {
+            mode: 'tauri-desktop-distributed',
+            tunnels: true,
+            sshHosts: true,
+            appControl: true,
+            windowControl: true,
+            systemPermissions: true,
+            localSolo: false,
+          },
+        }
+      }
+      if (cmd === 'list_ssh_hosts')
+        return { hosts: [], resetEpoch: epoch }
+      if (cmd === 'reset_ssh_hosts') {
+        resetAttempts++
+        if (resetAttempts === 1)
+          throw new Error('transient sidecar reset failure')
+        epoch++
+        return { resetEpoch: epoch }
+      }
+      return undefined
+    })
+
+    const outgoing = makeScope('user-a')
+    const incoming = makeScope('user-b')
+    let activeScope = outgoing
+    const disposeScope = platformBridge.setTunnelTrustScope(() => activeScope)
+    try {
+      await platformBridge.getRuntimeState()
+      await expect(platformBridge.resetSshHosts(outgoing)).rejects.toThrow(/desktop SSH reset/)
+
+      // Switch to the next account; listSshHosts must retry and clear the failed reset.
+      activeScope = incoming
+      const res = await platformBridge.listSshHosts(incoming)
+      expect(resetAttempts).toBe(2)
+      expect(res.resetEpoch).toBe(2)
+    }
+    finally {
+      disposeScope()
+    }
+  })
 })

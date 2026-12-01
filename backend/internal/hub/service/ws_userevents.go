@@ -959,6 +959,29 @@ func (h *UserEventsHandler) pumpWorkerWakes(
 	defer func() { releaseWorkerWake() }()
 	defer func() { releaseSshHostWake() }()
 
+	deliverWake := func(
+		wake *<-chan struct{},
+		release *func(),
+		rearm func(string) (<-chan struct{}, func()),
+		event *leapmuxv1.WatchUserEvent,
+		label string,
+	) bool {
+		(*release)()
+		if conn.ctx.Err() != nil {
+			return false
+		}
+		*wake, *release = rearm(userID)
+		if *wake == nil {
+			return false
+		}
+		if err := conn.writeProto(event); err != nil {
+			slog.Debug("userevents: write "+label+" failed", "user_id", user.ID, "error", err)
+			conn.cancel()
+			return false
+		}
+		return true
+	}
+
 	for {
 		if workerWake == nil && sshHostWake == nil {
 			return
@@ -967,31 +990,11 @@ func (h *UserEventsHandler) pumpWorkerWakes(
 		case <-conn.ctx.Done():
 			return
 		case <-workerWake:
-			releaseWorkerWake()
-			if conn.ctx.Err() != nil {
-				return
-			}
-			workerWake, releaseWorkerWake = h.registry.WorkerInventoryWake(userID)
-			if workerWake == nil {
-				return
-			}
-			if err := conn.writeProto(workersChangedWatchEvent()); err != nil {
-				slog.Debug("userevents: write workers_changed failed", "user_id", user.ID, "error", err)
-				conn.cancel()
+			if !deliverWake(&workerWake, &releaseWorkerWake, h.registry.WorkerInventoryWake, workersChangedWatchEvent(), "workers_changed") {
 				return
 			}
 		case <-sshHostWake:
-			releaseSshHostWake()
-			if conn.ctx.Err() != nil {
-				return
-			}
-			sshHostWake, releaseSshHostWake = h.registry.SshHostInventoryWake(userID)
-			if sshHostWake == nil {
-				return
-			}
-			if err := conn.writeProto(sshHostsChangedWatchEvent()); err != nil {
-				slog.Debug("userevents: write ssh_hosts_changed failed", "user_id", user.ID, "error", err)
-				conn.cancel()
+			if !deliverWake(&sshHostWake, &releaseSshHostWake, h.registry.SshHostInventoryWake, sshHostsChangedWatchEvent(), "ssh_hosts_changed") {
 				return
 			}
 		}

@@ -241,7 +241,7 @@ CREATE TABLE ssh_hosts (
     CHECK (auto_connect IN (0, 1)),
     UNIQUE KEY uq_ssh_hosts_owner_target_hash (owner_user_id, target_hash),
     UNIQUE KEY uq_ssh_hosts_worker (worker_id),
-    INDEX idx_ssh_hosts_owner (owner_user_id),
+    INDEX idx_ssh_hosts_owner (owner_user_id, created_at, id),
     CONSTRAINT fk_ssh_hosts_owner FOREIGN KEY (owner_user_id) REFERENCES users(id) ON DELETE CASCADE,
     CONSTRAINT fk_ssh_hosts_worker FOREIGN KEY (worker_id) REFERENCES workers(id) ON DELETE SET NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_bin;

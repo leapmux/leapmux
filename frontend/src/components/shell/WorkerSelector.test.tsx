@@ -273,4 +273,75 @@ describe('WorkerSelector', () => {
       infoSpy.mockRestore()
     }
   })
+
+  it('portals SshHostDialog outside an enclosing form and ignores stale ERROR before connectSshHost settles', async () => {
+    const outerSubmit = vi.fn((e: SubmitEvent) => e.preventDefault())
+    const staleErrHost = makeSshHost({
+      id: 'ssh-stale',
+      target: 'stale-box',
+      state: SshHostState.ERROR,
+      errorCode: SshErrorCode.UNREACHABLE,
+    })
+    sshHostsStore.upsertHost(staleErrHost)
+
+    let resolveConnect!: (host: SshHost) => void
+    mockConnect.mockImplementationOnce(() => new Promise<SshHost>((resolve) => {
+      resolveConnect = resolve
+    }))
+
+    const connected = makeSshHost({
+      id: 'ssh-new',
+      target: 'gpu-box',
+      workerId: 'w-gpu',
+      state: SshHostState.CONNECTED,
+    })
+    mockCreate.mockResolvedValueOnce(connected)
+    mockList.mockResolvedValueOnce([connected])
+
+    render(() => (
+      <form data-testid="outer-worker-form" onSubmit={outerSubmit}>
+        <WorkerSelector
+          state={{
+            workerId: () => '',
+            setWorkerId: vi.fn(),
+            workers: () => [],
+            workersRefreshing: () => false,
+            refreshWorkers: vi.fn(),
+            prefetchOnlineWorkerInfos: vi.fn(),
+            sshHosts: sshHostsStore.hosts,
+            sshAvailable: () => true,
+            onSshWorkerConnected: vi.fn(),
+          }}
+        />
+      </form>
+    ))
+
+    // TRAPS-10: selecting a failed host must NOT immediately show its stale error
+    // while connectSshHost is still in flight.
+    openMenu('worker-select-menu')
+    pickMenuValue('worker-select-menu', '__ssh_connect__:ssh-stale')
+    expect(screen.queryByText('Failed to connect SSH host.')).not.toBeInTheDocument()
+
+    resolveConnect(makeSshHost({
+      id: 'ssh-stale',
+      target: 'stale-box',
+      workerId: 'w-stale',
+      state: SshHostState.CONNECTED,
+    }))
+    await waitFor(() => expect(mockConnect).toHaveBeenCalledOnce())
+
+    // RIPPLE-3: SshHostDialog is portaled outside the enclosing <form>, so
+    // submitting it must never trigger outerSubmit.
+    pickMenuValue('worker-select-menu', '__ssh_connect_new__')
+    const sshDialog = await screen.findByTestId('ssh-host-dialog')
+    const outerForm = screen.getByTestId('outer-worker-form')
+    expect(outerForm.contains(sshDialog)).toBe(false)
+
+    fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+      target: { value: 'gpu-box' },
+    })
+    fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+    await waitFor(() => expect(mockCreate).toHaveBeenCalledOnce())
+    expect(outerSubmit).not.toHaveBeenCalled()
+  })
 })

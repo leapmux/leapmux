@@ -27,7 +27,7 @@ func newGitCommand() *cobra.Command {
 		addWorkingDirFlag(fs, "a directory inside the git working tree")
 		addWorkerFlag(fs)
 	}
-	return cli.Group("git", "Read and change the git state of a directory on a worker",
+	return withSshPolicy(cli.Group("git", "Read and change the git state of a directory on a worker",
 		cli.NewLeaf(cli.Leaf{
 			Use:              "status",
 			Short:            "Show the branch and the changed files of a working tree",
@@ -215,7 +215,7 @@ absolute path on the worker; the worker finds its repository.`,
 			},
 			Run: runGitCommit,
 		}),
-	)
+	), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow})
 }
 
 // workingDirEnv returns the spawning tab's working directory as

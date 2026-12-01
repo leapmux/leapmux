@@ -205,7 +205,7 @@ CREATE TABLE ssh_hosts (
     UNIQUE (owner_user_id, target_hash)
 );
 
-CREATE INDEX idx_ssh_hosts_owner ON ssh_hosts (owner_user_id);
+CREATE INDEX idx_ssh_hosts_owner ON ssh_hosts (owner_user_id, created_at, id);
 CREATE UNIQUE INDEX idx_ssh_hosts_worker ON ssh_hosts (worker_id) WHERE worker_id IS NOT NULL;
 
 -- Active worker registration keys.

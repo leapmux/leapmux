@@ -449,6 +449,12 @@ func (s *Server) handleDirectTCPIP(ctx context.Context, newChan ssh.NewChannel) 
 	defer func() { _ = ch.Close() }()
 	go ssh.DiscardRequests(reqs)
 
+	stopClose := context.AfterFunc(ctx, func() {
+		_ = target.Close()
+		_ = ch.Close()
+	})
+	defer stopClose()
+
 	var wg sync.WaitGroup
 	wg.Add(2)
 	go func() {

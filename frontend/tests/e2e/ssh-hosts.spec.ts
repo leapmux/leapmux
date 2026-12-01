@@ -124,7 +124,6 @@ async function selectClaudeProvider(dialog: Locator): Promise<void> {
 
 test.describe('SSH hosts (UI and CLI)', () => {
   test('connects a zero-install SSH host via config discovery, Test connection, and TOFU verification', async ({ page, server }) => {
-    test.slow()
     const workersSection = await openWorkersSidebar(page, server.adminToken)
 
     await page.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
@@ -174,7 +173,6 @@ test.describe('SSH hosts (UI and CLI)', () => {
   })
 
   test('opens Connect SSH host from Register worker dialog and edits display name via context menu', async ({ page, server }) => {
-    test.slow()
     const workersSection = await openWorkersSidebar(page, server.adminToken)
 
     // Open Register worker dialog and follow the SSH shortcut link.
@@ -221,7 +219,6 @@ test.describe('SSH hosts (UI and CLI)', () => {
   })
 
   test('exercises WorkerSelector inline connect and runs remote agent, terminal, file browser, and git status', async ({ page, server, modelScript }) => {
-    test.slow()
     const workersSection = await openWorkersSidebar(page, server.adminToken)
 
     // Connect primary SSH host (trusting the host key for sshtestd).
@@ -307,7 +304,6 @@ test.describe('SSH hosts (UI and CLI)', () => {
   })
 
   test('preserves tabs across SSH disconnect/reconnect, refuses rotated host keys, and removes SSH hosts', async ({ page, server }) => {
-    test.slow()
     const workersSection = await openWorkersSidebar(page, server.adminToken)
 
     await connectSshHostViaDialog(page, workersSection, server.alias, 'GPU Resilient', {
@@ -393,7 +389,6 @@ test.describe('SSH hosts (UI and CLI)', () => {
   })
 
   test('exercises all 10 leapmux ssh CLI leaf commands and global --ssh / --worker ssh: selectors', async ({ server }) => {
-    test.slow()
     const cli = await mintCLITokenForAdmin(server)
     const sshEnv = {
       LEAPMUX_SSH_CONFIG: server.sshConfigPath,

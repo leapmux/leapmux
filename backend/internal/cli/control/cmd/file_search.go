@@ -13,7 +13,7 @@ import (
 )
 
 func newFileSearchCommand() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:     "search <pattern> [path]",
 		Aliases: []string{"grep"},
 		Short:   "Search text files in a directory on a worker over E2EE",
@@ -32,11 +32,11 @@ skipped automatically.`,
 			addWorkerFlag(fs)
 		},
 		Run: runFileSearch,
-	})
+	}), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow})
 }
 
 func newFileGlobCommand() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:     "glob <pattern> [path]",
 		Aliases: []string{"find"},
 		Short:   "List files matching a glob pattern on a worker over E2EE",
@@ -51,7 +51,7 @@ tab) matching <pattern> (supports *, ?, [...], and ** multi-directory globs).`,
 			addWorkerFlag(fs)
 		},
 		Run: runFileGlob,
-	})
+	}), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow})
 }
 
 type fileSearchMatch struct {

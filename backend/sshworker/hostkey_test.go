@@ -2,10 +2,12 @@ package sshworker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +20,9 @@ import (
 )
 
 func TestProbeAndTrustHostKey(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH host-key integration test requires POSIX /bin/sh sshtest server")
+	}
 	if _, err := exec.LookPath("ssh"); err != nil {
 		t.Skip("system ssh binary not available")
 	}
@@ -109,8 +114,18 @@ func TestProbeAndTrustHostKey(t *testing.T) {
 		// TrustHostKey: must still refuse with HOST_KEY_CHANGED without writing!
 		newFP, err := srv.RotateHostKey()
 		require.NoError(t, err)
+		wantEntry := fmt.Sprintf("[%s]:%d", srv.Host(), srv.Port())
+		rotState, rotErr := CheckHostKey(ctx, runner, cfg)
+		assert.Equal(t, HostKeyChanged, rotState)
+		var rotSE *SshError
+		require.ErrorAs(t, rotErr, &rotSE)
+		assert.Equal(t, wantEntry, rotSE.HostKeyKnownHostsEntry)
+
 		err = TrustHostKey(ctx, runner, cfg, newFP)
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, ErrorCodeOf(err))
+		var trustSE *SshError
+		require.ErrorAs(t, err, &trustSE)
+		assert.Equal(t, wantEntry, trustSE.HostKeyKnownHostsEntry)
 		rawAfter, err := os.ReadFile(khPath)
 		require.NoError(t, err)
 		assert.Equal(t, string(raw), string(rawAfter), "rotated key must never overwrite known_hosts")
@@ -294,6 +309,18 @@ func TestResolveKnownHostsPath(t *testing.T) {
 				assert.Contains(t, err.Error(), "disabled")
 			})
 		}
+	})
+
+	t.Run("classifyCheckHostKeyStderr accepts trusted host even when Connection closed follows auth rejection", func(t *testing.T) {
+		stderr := strings.Join([]string{
+			"debug1: Authenticating to 10.0.0.5:22 as 'alice'",
+			"debug1: Host '10.0.0.5' is known and matches the ED25519 host key.",
+			"alice@10.0.0.5: Permission denied (publickey).",
+			"Connection closed by 10.0.0.5 port 22",
+		}, "\n")
+		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.5", "22", "", "10.0.0.5")
+		assert.NoError(t, err)
+		assert.Equal(t, HostKeyTrusted, state)
 	})
 }
 

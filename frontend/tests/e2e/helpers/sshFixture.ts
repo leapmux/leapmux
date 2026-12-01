@@ -1,7 +1,7 @@
 import type { ChildProcess } from 'node:child_process'
 import type { DevServerHandle } from './devServer'
 import { execFileSync } from 'node:child_process'
-import { chmodSync, existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -18,7 +18,6 @@ const REPO_ROOT = resolve(HELPERS_DIR, '..', '..', '..', '..')
 const SSHTESTD_NAME = process.platform === 'win32'
   ? 'sshtestd.exe'
   : 'sshtestd'
-const SSHTESTD_PATH = join(REPO_ROOT, '.tmp', SSHTESTD_NAME)
 
 interface ReadyPayload {
   addr: string
@@ -52,20 +51,67 @@ export interface SshFixtureHandle extends DevServerHandle {
   stop: () => Promise<void>
 }
 
-function ensureSshTestDaemonBinary(): string {
-  if (existsSync(SSHTESTD_PATH))
-    return SSHTESTD_PATH
-  mkdirSync(dirname(SSHTESTD_PATH), { recursive: true })
+function buildSshTestDaemonBinary(workDir: string): string {
+  // Build into a private per-fixture path so parallel Playwright workers never
+  // race on a shared file and Go's build cache always rebuilds after edits
+  // under backend/sshworker/sshtest/.
+  const outPath = join(workDir, SSHTESTD_NAME)
   execFileSync('go', [
     'build',
     '-o',
-    SSHTESTD_PATH,
+    outPath,
     './sshworker/sshtest/cmd/sshtest',
   ], {
     cwd: join(REPO_ROOT, 'backend'),
     stdio: 'pipe',
   })
-  return SSHTESTD_PATH
+  return outPath
+}
+
+function collectRuntimeLockDirs(rootDir: string, maxDepth = 6): string[] {
+  const dirs: string[] = []
+  function walk(dir: string, depth: number): void {
+    if (depth > maxDepth || !existsSync(dir))
+      return
+    let entries
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    }
+    catch {
+      return
+    }
+    for (const entry of entries) {
+      if (entry.isFile() && entry.name === 'runtime.lock') {
+        dirs.push(dir)
+      }
+      else if (entry.isDirectory()) {
+        walk(join(dir, entry.name), depth + 1)
+      }
+    }
+  }
+  walk(rootDir, 0)
+  return dirs
+}
+
+function stopDetachedRemoteWorkers(binaryPath: string, remoteHome: string): void {
+  const leapmuxShareDir = join(remoteHome, '.local', 'share', 'leapmux')
+  for (const dataDir of collectRuntimeLockDirs(leapmuxShareDir)) {
+    try {
+      execFileSync(binaryPath, [
+        'daemon',
+        'worker',
+        'stop',
+        '--data-dir',
+        dataDir,
+      ], {
+        stdio: 'pipe',
+        timeout: 15_000,
+      })
+    }
+    catch {
+      // Best effort: the daemon may already have exited cleanly.
+    }
+  }
 }
 
 function createRemoteGitRepo(remoteHome: string): string {
@@ -182,7 +228,6 @@ function writeDisposableSshConfig(
  */
 export async function startSshFixture(): Promise<SshFixtureHandle> {
   const globalState = getGlobalState()
-  const sshtestdBin = ensureSshTestDaemonBinary()
   const workDir = createTestDirectory('leapmux-ssh-e2e-')
   const remoteHome = join(workDir, 'remote-home')
   const sshConfigPath = join(workDir, 'ssh_config')
@@ -196,6 +241,9 @@ export async function startSshFixture(): Promise<SshFixtureHandle> {
   let devServer: DevServerHandle | undefined
 
   const cleanup = async () => {
+    // Stop any detached remote Workers spawned under remoteHome before deleting
+    // workDir so no orphaned background worker daemons survive test teardown.
+    stopDetachedRemoteWorkers(globalState.binaryPath, remoteHome)
     await finishCleanup([
       devServer
         ? stopDevServer(devServer)
@@ -208,6 +256,7 @@ export async function startSshFixture(): Promise<SshFixtureHandle> {
   }
 
   return cleanupOnFailure(async () => {
+    const sshtestdBin = buildSshTestDaemonBinary(workDir)
     mkdirSync(remoteHome, { recursive: true })
     const remoteRepoDir = createRemoteGitRepo(remoteHome)
     writeFileSync(knownHostsPath, '', { mode: 0o600 })

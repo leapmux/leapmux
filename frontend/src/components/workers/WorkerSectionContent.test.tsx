@@ -985,7 +985,14 @@ describe('WorkerSectionContent ssh hosts unification', () => {
             channelStatus={() => 'connected' as ChannelStatus}
             onAddTunnel={vi.fn()}
             onDeregister={vi.fn()}
-            onVerifySshHostKey={onVerifySshHostKey}
+            sshHostActions={{
+              onOpenConnect: vi.fn(),
+              onConnect: vi.fn(),
+              onDisconnect: vi.fn(),
+              onEdit: vi.fn(),
+              onRemove: vi.fn(),
+              onVerifyKey: onVerifySshHostKey,
+            }}
           />
         </TabTunnelProvider>
       </TunnelProvider>
