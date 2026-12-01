@@ -405,6 +405,35 @@ func sshStateLabel(s leapmuxv1.SshHostState) string {
 	}
 }
 
+func sshStageLabel(s leapmuxv1.SshHostStage) string {
+	switch s {
+	case leapmuxv1.SshHostStage_SSH_HOST_STAGE_UNSPECIFIED:
+		return ""
+	case leapmuxv1.SshHostStage_SSH_HOST_STAGE_PROBING:
+		return "probing"
+	case leapmuxv1.SshHostStage_SSH_HOST_STAGE_CHECKING_BINARY:
+		return "checking_binary"
+	case leapmuxv1.SshHostStage_SSH_HOST_STAGE_UPLOADING_BINARY:
+		return "uploading_binary"
+	case leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY:
+		return "downloading_binary"
+	case leapmuxv1.SshHostStage_SSH_HOST_STAGE_REGISTERING:
+		return "registering"
+	case leapmuxv1.SshHostStage_SSH_HOST_STAGE_STARTING_WORKER:
+		return "starting_worker"
+	case leapmuxv1.SshHostStage_SSH_HOST_STAGE_CONNECTING_CHANNEL:
+		return "connecting_channel"
+	case leapmuxv1.SshHostStage_SSH_HOST_STAGE_READY:
+		return "ready"
+	case leapmuxv1.SshHostStage_SSH_HOST_STAGE_RECONNECTING:
+		return "reconnecting"
+	case leapmuxv1.SshHostStage_SSH_HOST_STAGE_WORKER_DELETED:
+		return "worker_deleted"
+	default:
+		return ""
+	}
+}
+
 func sshErrorCodeLabel(code leapmuxv1.SshErrorCode) string {
 	switch code {
 	case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED:
@@ -529,7 +558,7 @@ func sshHostRowOf(h *leapmuxv1.SshHost) sshHostRow {
 		Target:              target,
 		State:               sshStateLabel(st.GetState()),
 		WorkerID:            h.GetWorkerId(),
-		Stage:               st.GetStage(),
+		Stage:               sshStageLabel(st.GetStage()),
 		StageDetail:         st.GetStageDetail(),
 		ErrorCode:           sshErrorCodeLabel(st.GetErrorCode()),
 		ErrorMessage:        st.GetErrorMessage(),
@@ -703,32 +732,36 @@ func confirmTrustUnknownHostKey(
 	return nil
 }
 
-// preTrustHubHostKey probes the remote host key on the Hub when a caller asks
-// for `--trust-host-key --no-wait` (async connect does not surface
-// HOST_KEY_UNKNOWN synchronously). Returns the verified fingerprint to pass on
-// the async connect request, or empty string when the host key is already trusted.
+// preTrustHubHostKey inspects the remote host key on the Hub without running
+// remote shell commands when a caller asks for `--trust-host-key --no-wait`
+// (async connect does not surface HOST_KEY_UNKNOWN synchronously). Returns the
+// verified fingerprint to pass on the async connect request, or empty string
+// when the host key is already trusted.
 func preTrustHubHostKey(
 	ctx context.Context,
 	c *control.HubClient,
 	cfg *leapmuxv1.SshHostConfig,
 ) (trust bool, expectedFP string, err error) {
-	resp, err := c.SshHostServiceLong().TestSshHost(ctx, &leapmuxv1.TestSshHostRequest{
-		Config:       cfg,
-		TrustHostKey: false,
+	resp, err := c.SshHostServiceLong().TrustSshHostKey(ctx, &leapmuxv1.TrustSshHostKeyRequest{
+		Config: cfg,
+		Trust:  false,
 	})
 	if err != nil {
 		return false, "", err
 	}
 	res := resp.GetResult()
-	switch res.GetErrorCode() {
-	case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED:
+	switch res.GetState() {
+	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED:
 		return false, "", hostKeyChangedCLIError(cfg.GetTarget(), res.GetHostKeyKnownHostsEntry(), res.GetHostKeyType(), res.GetHostKeyFingerprint())
-	case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN:
+	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN:
 		fp := res.GetHostKeyFingerprint()
 		if fp == "" {
 			return false, "", hostKeyUnknownCLIError(cfg.GetTarget(), res.GetHostKeyType(), fp)
 		}
 		return true, fp, nil
+	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED,
+		leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED:
+		return false, "", nil
 	default:
 		return false, "", nil
 	}
@@ -1476,14 +1509,7 @@ func runSshConfigList(inv *cli.Invocation) (any, error) {
 	}, nil
 }
 
-func sshTestConfirmsHostKeyTrusted(res *leapmuxv1.SshTestResult) bool {
-	if res == nil {
-		return false
-	}
-	return res.GetReachable() || res.GetErrorCode() == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED
-}
-
-func sshTestFailureCLIError(res *leapmuxv1.SshTestResult, fallback string) error {
+func sshHostKeyFailureCLIError(res *leapmuxv1.SshHostKeyResult, fallback string) error {
 	msg := res.GetErrorMessage()
 	if msg == "" {
 		msg = fallback
@@ -1513,7 +1539,8 @@ func runSshTrust(inv *cli.Invocation) (any, error) {
 	}
 	yesFlag := boolFlag(inv, "yes")
 
-	// Try to connect to Hub to resolve saved hosts and check ssh_hosts_enabled.
+	// Try to connect to Hub to resolve saved hosts and check whether this
+	// caller manages SSH hosts through the Hub.
 	var (
 		c          *control.HubClient
 		hubEnabled bool
@@ -1541,19 +1568,28 @@ func runSshTrust(inv *cli.Invocation) (any, error) {
 	defer cancel()
 
 	if hubEnabled && c != nil {
-		// Hub-side trust: first check StrictHostKeyChecking=yes via TestSshHost(trust=false).
-		resp, err := c.SshHostServiceLong().TestSshHost(ctx, &leapmuxv1.TestSshHostRequest{
-			Config:       cfg,
-			TrustHostKey: false,
+		// Hub-side trust: inspect host key without running remote shell commands.
+		resp, err := c.SshHostServiceLong().TrustSshHostKey(ctx, &leapmuxv1.TrustSshHostKeyRequest{
+			Config: cfg,
+			Trust:  false,
 		})
 		if err != nil {
 			return nil, err
 		}
 		res := resp.GetResult()
-		switch res.GetErrorCode() {
-		case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED:
+		switch res.GetState() {
+		case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED:
 			return nil, hostKeyChangedCLIError(cfg.GetTarget(), res.GetHostKeyKnownHostsEntry(), res.GetHostKeyType(), res.GetHostKeyFingerprint())
-		case leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN:
+		case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED:
+			return sshTrustResult{
+				Target:         cfg.GetTarget(),
+				Host:           cfg.GetTarget(),
+				KeyType:        res.GetHostKeyType(),
+				Fingerprint:    res.GetHostKeyFingerprint(),
+				Trusted:        true,
+				AlreadyTrusted: true,
+			}, nil
+		case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN:
 			fp := res.GetHostKeyFingerprint()
 			keyType := res.GetHostKeyType()
 			if fp == "" {
@@ -1567,40 +1603,37 @@ func runSshTrust(inv *cli.Invocation) (any, error) {
 			); err != nil {
 				return nil, err
 			}
-			trustResp, tErr := c.SshHostServiceLong().TestSshHost(ctx, &leapmuxv1.TestSshHostRequest{
+			trustResp, tErr := c.SshHostServiceLong().TrustSshHostKey(ctx, &leapmuxv1.TrustSshHostKeyRequest{
 				Config:                     cfg,
-				TrustHostKey:               true,
+				Trust:                      true,
 				ExpectedHostKeyFingerprint: fp,
 			})
 			if tErr != nil {
 				return nil, tErr
 			}
 			trustRes := trustResp.GetResult()
-			if trustRes.GetErrorCode() == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
+			switch trustRes.GetState() {
+			case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED:
 				return nil, hostKeyChangedCLIError(cfg.GetTarget(), trustRes.GetHostKeyKnownHostsEntry(), trustRes.GetHostKeyType(), trustRes.GetHostKeyFingerprint())
-			}
-			if !sshTestConfirmsHostKeyTrusted(trustRes) {
-				return nil, sshTestFailureCLIError(trustRes, fmt.Sprintf("failed to trust host key for %q", cfg.GetTarget()))
-			}
-			return sshTrustResult{
-				Target:      cfg.GetTarget(),
-				Host:        cfg.GetTarget(),
-				KeyType:     keyType,
-				Fingerprint: fp,
-				Trusted:     true,
-			}, nil
-		default:
-			if sshTestConfirmsHostKeyTrusted(res) {
+			case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED:
 				return sshTrustResult{
 					Target:         cfg.GetTarget(),
 					Host:           cfg.GetTarget(),
-					KeyType:        res.GetHostKeyType(),
-					Fingerprint:    res.GetHostKeyFingerprint(),
+					KeyType:        cmp.Or(trustRes.GetHostKeyType(), keyType),
+					Fingerprint:    cmp.Or(trustRes.GetHostKeyFingerprint(), fp),
 					Trusted:        true,
-					AlreadyTrusted: true,
+					AlreadyTrusted: !trustRes.GetNewlyTrusted(),
 				}, nil
+			case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN,
+				leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED:
+				return nil, sshHostKeyFailureCLIError(trustRes, fmt.Sprintf("failed to trust host key for %q", cfg.GetTarget()))
+			default:
+				return nil, sshHostKeyFailureCLIError(trustRes, fmt.Sprintf("failed to trust host key for %q", cfg.GetTarget()))
 			}
-			return nil, sshTestFailureCLIError(res, fmt.Sprintf("failed to verify host key for %q", cfg.GetTarget()))
+		case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED:
+			return nil, sshHostKeyFailureCLIError(res, fmt.Sprintf("failed to verify host key for %q", cfg.GetTarget()))
+		default:
+			return nil, sshHostKeyFailureCLIError(res, fmt.Sprintf("failed to verify host key for %q", cfg.GetTarget()))
 		}
 	}
 

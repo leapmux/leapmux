@@ -11,7 +11,7 @@ import { Code, ConnectError } from '@connectrpc/connect'
 import { createMemo, createSignal, onCleanup, onMount, untrack, useContext } from 'solid-js'
 import { authClient } from '~/api/clients'
 import { platformBridge } from '~/api/platformBridge'
-import { setSshUserIsAdmin } from '~/api/sshHosts'
+import { setHubCanManageSshHosts } from '~/api/sshHosts'
 import { advanceAuthSessionEpoch, loadTimeouts, setElevationAdoptionOpener, setOnAuthError } from '~/api/transport'
 import { channelManager } from '~/api/workerRpc'
 import { LoginRequestSchema } from '~/generated/proto/leapmux/v1/auth_pb'
@@ -142,8 +142,8 @@ export interface AuthState {
   onAccountEnd: (listener: (account: StorageAccount) => void) => () => void
   loading: () => boolean
   error: () => string | null
-  tunnelResetError: () => string | null
-  retryTunnelReset: () => Promise<void>
+  desktopResetError: () => string | null
+  retryDesktopReset: () => Promise<void>
   /**
    * When the hub accepts another request for a verification email; undefined
    * when no cooldown is known.
@@ -406,13 +406,13 @@ export const AuthProvider: ParentComponent = (props) => {
     signal: trustController.signal,
   }
   const [trustScope, setTrustScopeSignal] = createSignal<WorkerTrustScope>(initialTrustScope)
-  const [tunnelResetError, setTunnelResetError] = createSignal<string | null>(null)
+  const [desktopResetError, setDesktopResetError] = createSignal<string | null>(null)
   onCleanup(platformBridge.setTunnelTrustScope(() => untrack(trustScope)))
-  onCleanup(() => setSshUserIsAdmin(false))
-  onCleanup(platformBridge.onTunnelResetStatusChange((failure) => {
-    setTunnelResetError(failure === null
+  onCleanup(() => setHubCanManageSshHosts(false))
+  onCleanup(platformBridge.onDesktopResetStatusChange((failure) => {
+    setDesktopResetError(failure === null
       ? null
-      : formatErrorMessage(failure, 'Desktop tunnel cleanup did not finish.'))
+      : formatErrorMessage(failure, 'Desktop session cleanup did not finish.'))
   }))
 
   /** Abort the live scope's signal. Its decisions are now cancellations. */
@@ -475,7 +475,7 @@ export const AuthProvider: ParentComponent = (props) => {
    * of a User the app cannot key anything by, and it routes to `/login` -- with
    * the fault recorded, because a hub that answers this way has a real bug.
    */
-  const setUser = async (next: User | null, opts: { identityTransition?: boolean } = {}): Promise<boolean> => {
+  const setUser = async (next: User | null, opts: { identityTransition?: boolean, canManageSshHosts?: boolean } = {}): Promise<boolean> => {
     const generation = ++authGeneration
     const outgoingAccount = identity()?.storageAccount ?? null
     if (next && !next.id) {
@@ -538,7 +538,12 @@ export const AuthProvider: ParentComponent = (props) => {
     }
     if (advanceScope)
       installWorkerTrustScope(nextId, account)
-    setSshUserIsAdmin(Boolean(next && account && next.isAdmin))
+    if (!next || !account)
+      setHubCanManageSshHosts(false)
+    else if (opts.canManageSshHosts !== undefined)
+      setHubCanManageSshHosts(opts.canManageSshHosts)
+    else if (advanceScope)
+      setHubCanManageSshHosts(false)
     setIdentity(next && account
       ? { user: next, storageAccount: account }
       : null)
@@ -564,8 +569,8 @@ export const AuthProvider: ParentComponent = (props) => {
     setBootPhase('initializing')
   }
 
-  const retryTunnelReset = async () => {
-    await platformBridge.retryTunnelReset()
+  const retryDesktopReset = async () => {
+    await platformBridge.retryDesktopReset()
   }
 
   /**
@@ -593,7 +598,8 @@ export const AuthProvider: ParentComponent = (props) => {
     // elevation window then mirrors a dead session's deadline onto the live one,
     // which is what makes `/elevate` redirect a visitor it should have prompted.
     // The guard in `readCurrentUser` runs BEFORE the await and cannot see this.
-    if (!await setUser(report?.user ?? null))
+    const canManageSshHosts = Boolean(report?.canManageSshHosts)
+    if (!await setUser(report?.user ?? null, { canManageSshHosts }))
       return false
     setElevationExpiresAt(report?.elevationExpiresAt)
     // The only response the /verify-email page's own bootstrap reads. Seeding
@@ -685,13 +691,13 @@ export const AuthProvider: ParentComponent = (props) => {
    * belongs to nobody in this document, redirects without prompting, and the
    * hub's consent gate then answers with a page that has no way forward.
    */
-  const adoptSignedInUser = async (u: User): Promise<boolean> => {
+  const adoptSignedInUser = async (u: User, canManageSshHosts: boolean): Promise<boolean> => {
     // See `adoptCurrentUser`: nothing below may run for an identity a newer one
     // superseded during the hydration await. A sign-in is an identity
     // transition even when the user id is the one already adopted -- a
     // bookmarked `/login` over a live session starts a NEW lifetime -- so the
     // scope advances and the previous one retires.
-    if (!await setUser(u, { identityTransition: true }))
+    if (!await setUser(u, { identityTransition: true, canManageSshHosts }))
       return false
     setElevationExpiresAt(undefined)
     enterShell()
@@ -780,7 +786,7 @@ export const AuthProvider: ParentComponent = (props) => {
       return 'superseded'
     const verification = report?.emailVerification
     if (report?.user) {
-      const adopted = await adoptSignedInUser(report.user)
+      const adopted = await adoptSignedInUser(report.user, Boolean(report.canManageSshHosts))
       if (!isCurrent(op))
         return 'superseded'
       if (adopted) {
@@ -1142,8 +1148,8 @@ export const AuthProvider: ParentComponent = (props) => {
     onAccountEnd,
     loading,
     error,
-    tunnelResetError,
-    retryTunnelReset,
+    desktopResetError,
+    retryDesktopReset,
     verificationResendAvailableAt,
     elevationExpiresAt,
     elevateWithPassword,

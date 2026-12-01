@@ -48,7 +48,7 @@ func TestBridgeProxyAllowlistAndHeaders(t *testing.T) {
 		mu.Unlock()
 
 		w.Header().Set("Set-Cookie", "leapmux_session=secret; HttpOnly")
-		if isWebSocketUpgrade(r) {
+		if hubtransport.IsWebSocketUpgrade(r) {
 			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 			if err != nil {
 				return
@@ -252,7 +252,7 @@ func TestBridgeProxyInProcessPipeOverMuxAndHTTPSRemoteHostRewrite(t *testing.T) 
 		t.Cleanup(func() { _ = pipeLn.Close() })
 
 		pipeHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			if isWebSocketUpgrade(r) {
+			if hubtransport.IsWebSocketUpgrade(r) {
 				conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 				if err != nil {
 					return
@@ -353,7 +353,7 @@ func TestBridgeProxyInProcessPipeOverMuxAndHTTPSRemoteHostRewrite(t *testing.T) 
 		)
 		tlsSrv := hubtransporttest.NewTLSServer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			mu.Lock()
-			if isWebSocketUpgrade(r) {
+			if hubtransport.IsWebSocketUpgrade(r) {
 				seenWSHost = r.Host
 				seenWSProt = r.Proto
 			} else {
@@ -362,7 +362,7 @@ func TestBridgeProxyInProcessPipeOverMuxAndHTTPSRemoteHostRewrite(t *testing.T) 
 			}
 			mu.Unlock()
 
-			if isWebSocketUpgrade(r) {
+			if hubtransport.IsWebSocketUpgrade(r) {
 				conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{InsecureSkipVerify: true})
 				if err != nil {
 					return

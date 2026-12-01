@@ -7,7 +7,7 @@ import "leapmux/v1/ssh_types.proto";
 // SshHostService manages SSH-hosted Workers supervised by the Hub.
 // Enabled by default in solo and dev modes; opt-in on standalone multi-user
 // Hubs via --ssh-enabled (where mutating/probing/discovery RPCs also require
-// a Hub administrator). When disabled, all eight mutating and network-probing
+// a Hub administrator). When disabled, all nine mutating and network-probing
 // RPCs return FailedPrecondition so Desktop and CLI clients run SSH locally.
 service SshHostService {
   option (leapmux.v1.host) = SERVICE_HOST_HUB;
@@ -34,6 +34,9 @@ service SshHostService {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
   }
   rpc TestSshHost(TestSshHostRequest) returns (TestSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc TrustSshHostKey(TrustSshHostKeyRequest) returns (TrustSshHostKeyResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
   }
   rpc DiscoverSshConfigHosts(DiscoverSshConfigHostsRequest) returns (DiscoverSshConfigHostsResponse) {
@@ -108,6 +111,18 @@ message TestSshHostRequest {
 }
 message TestSshHostResponse {
   SshTestResult result = 1;
+}
+
+message TrustSshHostKeyRequest {
+  SshHostConfig config = 1;
+  // When false, inspects known_hosts and probes the remote host key without writing.
+  // When true, writes the probed key into known_hosts only if its fingerprint matches
+  // expected_host_key_fingerprint and the existing known_hosts state is not CHANGED.
+  bool trust = 2;
+  string expected_host_key_fingerprint = 3;
+}
+message TrustSshHostKeyResponse {
+  SshHostKeyResult result = 1;
 }
 
 message DiscoverSshConfigHostsRequest {}

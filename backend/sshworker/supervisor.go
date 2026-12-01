@@ -234,7 +234,7 @@ type managedHost struct {
 
 	lastProgressNotify  time.Time
 	lastProgressPercent int32
-	lastProgressStage   string
+	lastProgressStage   leapmuxv1.SshHostStage
 
 	explicitDisconnect bool
 	workerDeleted      bool
@@ -445,7 +445,7 @@ func (s *Supervisor) Connect(ctx context.Context, spec HostSpec, opts ConnectOpt
 	h.activeAttempt = attempt
 	h.status = &leapmuxv1.SshHostStatus{
 		State:           leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTING,
-		Stage:           "probing",
+		Stage:           leapmuxv1.SshHostStage_SSH_HOST_STAGE_PROBING,
 		ProgressPercent: -1,
 	}
 	initialSnap := ConnectResult{
@@ -788,6 +788,106 @@ func (s *Supervisor) Shutdown(ctx context.Context) error {
 	return nil
 }
 
+// CheckOrTrustHostKey inspects cfg's host key against known_hosts and, when
+// trust is true, pins it atomically if the probed fingerprint matches
+// expectedFingerprint. Unlike Test, it never runs remote shell commands.
+func (s *Supervisor) CheckOrTrustHostKey(ctx context.Context, cfg *leapmuxv1.SshHostConfig, trust bool, expectedFingerprint string) (*leapmuxv1.SshHostKeyResult, error) {
+	if err := ValidateConfig(cfg); err != nil {
+		return nil, err
+	}
+	if err := ValidateTrustHostKey(trust, expectedFingerprint); err != nil {
+		return nil, err
+	}
+
+	if trust {
+		probe, newlyTrusted, err := trustHostKeyWithResult(ctx, s.runner, cfg, expectedFingerprint)
+		if err == nil {
+			return &leapmuxv1.SshHostKeyResult{
+				State:                  leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED,
+				NewlyTrusted:           newlyTrusted,
+				HostKeyType:            probe.KeyType,
+				HostKeyFingerprint:     probe.Fingerprint,
+				HostKeyKnownHostsEntry: probe.KnownHostsEntry,
+			}, nil
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, err
+		}
+		var sshErr *SshError
+		if errors.As(err, &sshErr) {
+			res := &leapmuxv1.SshHostKeyResult{
+				HostKeyType:            cmp.Or(sshErr.HostKeyType, probe.KeyType),
+				HostKeyFingerprint:     cmp.Or(sshErr.HostKeyFingerprint, probe.Fingerprint),
+				HostKeyKnownHostsEntry: cmp.Or(sshErr.HostKeyKnownHostsEntry, probe.KnownHostsEntry),
+				ErrorCode:              sshErr.Code,
+				ErrorMessage:           sshErr.Error(),
+			}
+			if sshErr.Code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
+				res.State = leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED
+			}
+			return res, nil
+		}
+		return nil, err
+	}
+
+	state, err := CheckHostKey(ctx, s.runner, cfg)
+	if err == nil && state == HostKeyTrusted {
+		probe, _ := ProbeHostKey(ctx, s.runner, cfg)
+		entry := ResolveKnownHostsEntry(ctx, s.runner, cfg)
+		return &leapmuxv1.SshHostKeyResult{
+			State:                  leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED,
+			HostKeyType:            probe.KeyType,
+			HostKeyFingerprint:     probe.Fingerprint,
+			HostKeyKnownHostsEntry: entry,
+		}, nil
+	}
+	if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		return nil, err
+	}
+
+	code := ErrorCodeOf(err)
+	switch {
+	case state == HostKeyChanged || code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED:
+		probe, _ := ProbeHostKey(ctx, s.runner, cfg)
+		entry := cmp.Or(knownHostsEntryOf(err), ResolveKnownHostsEntry(ctx, s.runner, cfg))
+		return &leapmuxv1.SshHostKeyResult{
+			State:                  leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED,
+			HostKeyType:            probe.KeyType,
+			HostKeyFingerprint:     probe.Fingerprint,
+			HostKeyKnownHostsEntry: entry,
+			ErrorCode:              leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
+			ErrorMessage:           fmt.Sprintf("SSH host key for %q has changed (%s %s); remove the old entry with ssh-keygen -R before connecting", cfg.GetTarget(), probe.KeyType, probe.Fingerprint),
+		}, nil
+	case code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN || (err == nil && state == HostKeyUnknown):
+		probe, probeErr := ProbeHostKey(ctx, s.runner, cfg)
+		if probeErr != nil {
+			if errors.Is(probeErr, context.Canceled) || errors.Is(probeErr, context.DeadlineExceeded) {
+				return nil, probeErr
+			}
+			return &leapmuxv1.SshHostKeyResult{
+				State:        leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED,
+				ErrorCode:    ErrorCodeOf(probeErr),
+				ErrorMessage: probeErr.Error(),
+			}, nil
+		}
+		entry := cmp.Or(knownHostsEntryOf(err), ResolveKnownHostsEntry(ctx, s.runner, cfg))
+		return &leapmuxv1.SshHostKeyResult{
+			State:                  leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN,
+			HostKeyType:            probe.KeyType,
+			HostKeyFingerprint:     probe.Fingerprint,
+			HostKeyKnownHostsEntry: entry,
+			ErrorCode:              leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+			ErrorMessage:           fmt.Sprintf("SSH host key for %q is not in known_hosts (%s %s)", cfg.GetTarget(), probe.KeyType, probe.Fingerprint),
+		}, nil
+	default:
+		return &leapmuxv1.SshHostKeyResult{
+			State:        leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED,
+			ErrorCode:    code,
+			ErrorMessage: err.Error(),
+		}, nil
+	}
+}
+
 // Test probes connectivity, host-key status, platform metadata, existing
 // Worker binary, and installed coding agents on cfg.
 func (s *Supervisor) Test(ctx context.Context, cfg *leapmuxv1.SshHostConfig, trustHostKey bool, expectedFingerprint string) (*leapmuxv1.SshTestResult, error) {
@@ -921,19 +1021,19 @@ func (s *Supervisor) runConnectAttempt(
 	cfg := spec.Config
 
 	// 1. Host key verification.
-	s.updateHostStage(spec, gen, "probing", "Verifying SSH host key", -1, nil)
+	s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_PROBING, "Verifying SSH host key", -1, nil)
 	if _, err := s.verifyHostKey(ctx, cfg, trustHostKey, expectedFingerprint); err != nil {
 		return "", nil, err
 	}
 
 	// 2. Remote environment probe.
-	s.updateHostStage(spec, gen, "probing", "Probing remote host", -1, nil)
+	s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_PROBING, "Probing remote host", -1, nil)
 	cacheVer := CacheVersion(s.version, s.commit, s.localBinaryPath)
 	probe, err := ProbeRemote(ctx, s.runner, cfg, cacheVer)
 	if err != nil {
 		return "", nil, err
 	}
-	s.updateHostStage(spec, gen, "checking_binary", "Checking remote LeapMux binary", -1, func(st *leapmuxv1.SshHostStatus) {
+	s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_CHECKING_BINARY, "Checking remote LeapMux binary", -1, func(st *leapmuxv1.SshHostStatus) {
 		st.RemoteOs = probe.OS
 		st.RemoteArch = probe.Arch
 		st.RemoteHostname = probe.Hostname
@@ -962,7 +1062,7 @@ func (s *Supervisor) runConnectAttempt(
 		LocalBinaryPath:    localBin,
 		OverrideBinaryPath: spec.OverrideBinaryPath,
 		BinaryProvider:     s.binaryProvider,
-	}, func(stage, detail string, percent int32) {
+	}, func(stage leapmuxv1.SshHostStage, detail string, percent int32) {
 		s.updateHostStage(spec, gen, stage, detail, percent, nil)
 	})
 	if err != nil {
@@ -980,7 +1080,7 @@ func (s *Supervisor) runConnectAttempt(
 
 	// 5. Up-front stale-registration check when a previously linked WorkerID is
 	// recorded on the host.
-	s.updateHostStage(spec, gen, "registering", "Registering remote Worker", -1, nil)
+	s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_REGISTERING, "Registering remote Worker", -1, nil)
 	resetStale := false
 	if spec.WorkerID != "" && s.callbacks != nil {
 		exists, checkErr := s.callbacks.CheckWorkerExists(ctx, spec.OwnerUserID, spec.ID, spec.WorkerID)
@@ -1128,7 +1228,7 @@ func (s *Supervisor) runConnectAttempt(
 
 	// 7. In bridge mode, wait for `worker_started` control event.
 	if live != nil {
-		s.updateHostStage(spec, gen, "starting_worker", "Starting remote Worker", -1, nil)
+		s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_STARTING_WORKER, "Starting remote Worker", -1, nil)
 		if err := awaitWorkerStarted(ctx, live); err != nil {
 			live.close(s.closeTimeoutFor(live.ephemeral))
 			return "", nil, err
@@ -1138,7 +1238,7 @@ func (s *Supervisor) runConnectAttempt(
 	// 8. Optionally wait for the remote Worker's WebSocket channel to appear
 	// online on the Hub.
 	if waitOnline && s.callbacks != nil && reportedWorkerID != "" {
-		s.updateHostStage(spec, gen, "connecting_channel", "Waiting for Worker channel", -1, nil)
+		s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_CONNECTING_CHANNEL, "Waiting for Worker channel", -1, nil)
 		if err := s.callbacks.WaitWorkerOnline(ctx, spec.OwnerUserID, reportedWorkerID); err != nil {
 			if live != nil {
 				live.close(s.closeTimeoutFor(live.ephemeral))
@@ -1352,7 +1452,7 @@ func (s *Supervisor) watchBridgeAndReconnect(
 			h.spec.WorkerID = ""
 			st := cloneStatus(h.status)
 			st.State = leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED
-			st.Stage = "worker_deleted"
+			st.Stage = leapmuxv1.SshHostStage_SSH_HOST_STAGE_WORKER_DELETED
 			st.StageDetail = workerDeletedMsg
 			st.ProgressPercent = -1
 			st.ErrorCode = leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED
@@ -1376,7 +1476,7 @@ func (s *Supervisor) watchBridgeAndReconnect(
 			if h.generation == gen && !h.explicitDisconnect && !s.draining && !s.shutdown {
 				st := cloneStatus(h.status)
 				st.State = leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED
-				st.Stage = ""
+				st.Stage = leapmuxv1.SshHostStage_SSH_HOST_STAGE_UNSPECIFIED
 				st.ProgressPercent = -1
 				if droppedErr != nil {
 					st.ErrorCode = leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BRIDGE_DISCONNECTED
@@ -1413,7 +1513,7 @@ func (s *Supervisor) watchBridgeAndReconnect(
 			}
 			st := cloneStatus(h.status)
 			st.State = leapmuxv1.SshHostState_SSH_HOST_STATE_RECONNECTING
-			st.Stage = "reconnecting"
+			st.Stage = leapmuxv1.SshHostStage_SSH_HOST_STAGE_RECONNECTING
 			st.StageDetail = fmt.Sprintf("Reconnect attempt %d", attempt)
 			st.ProgressPercent = -1
 			st.ErrorCode = leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BRIDGE_DISCONNECTED
@@ -1498,7 +1598,7 @@ func (s *Supervisor) watchBridgeAndReconnect(
 func applyConnectedStatusLocked(h *managedHost) *leapmuxv1.SshHostStatus {
 	st := cloneStatus(h.status)
 	st.State = leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED
-	st.Stage = "ready"
+	st.Stage = leapmuxv1.SshHostStage_SSH_HOST_STAGE_READY
 	st.StageDetail = ""
 	st.ProgressPercent = -1
 	st.ErrorCode = leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED
@@ -1513,7 +1613,7 @@ func applyConnectedStatusLocked(h *managedHost) *leapmuxv1.SshHostStatus {
 func applyErrorStatusLocked(h *managedHost, err error) *leapmuxv1.SshHostStatus {
 	st := cloneStatus(h.status)
 	st.State = leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR
-	st.Stage = ""
+	st.Stage = leapmuxv1.SshHostStage_SSH_HOST_STAGE_UNSPECIFIED
 	st.StageDetail = ""
 	st.ProgressPercent = -1
 	st.ErrorCode = ErrorCodeOf(err)
@@ -1693,7 +1793,8 @@ func (s *Supervisor) getOrCreateHostLocked(spec HostSpec) *managedHost {
 func (s *Supervisor) updateHostStage(
 	spec HostSpec,
 	gen uint64,
-	stage, detail string,
+	stage leapmuxv1.SshHostStage,
+	detail string,
 	percent int32,
 	mutate func(*leapmuxv1.SshHostStatus),
 ) {

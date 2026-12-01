@@ -295,21 +295,15 @@ func fetchTreeSnapshot(s *session, inv *cli.Invocation, flat bool) (treeSnapshot
 		}
 		return nil
 	})
-	if inv.Changed("worker") {
-		workerInput := stringFlag(inv, "worker")
-		if workerInput == "" {
-			workerInput = resolve.SelfTarget
-		}
+	if s.hasActiveWorkerFilter() {
 		g.Go(func() error {
-			w, err := resolve.Canonical(gctx, s.listing(), resolve.KindWorker, workerInput)
+			wid, err := s.resolveWorkerTargetCtx(gctx, workerTargetFilter)
 			if err != nil {
 				return err
 			}
-			workerFilterID = w.ID
+			workerFilterID = wid
 			return nil
 		})
-	} else if s.hasActiveWorkerFilter() {
-		workerFilterID = s.sshWorkerID
 	}
 	if err := g.Wait(); err != nil {
 		return treeSnapshot{}, err

@@ -482,35 +482,40 @@ func matchesTargetHostKey(targetLower, expectedTargetHost, targetHostname, targe
 //     (preventing TOCTOU MITM swaps between probe and confirmation).
 //  3. Atomic 0600 write to the resolved UserKnownHostsFile.
 func TrustHostKey(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig, expectedFingerprint string) error {
+	_, _, err := trustHostKeyWithResult(ctx, runner, cfg, expectedFingerprint)
+	return err
+}
+
+func trustHostKeyWithResult(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig, expectedFingerprint string) (HostKeyProbe, bool, error) {
 	if runner == nil {
 		runner = &Runner{}
 	}
 	expectedFingerprint = strings.TrimSpace(expectedFingerprint)
 	if expectedFingerprint == "" {
-		return errors.New("expected_host_key_fingerprint is required to trust an SSH host key")
+		return HostKeyProbe{}, false, errors.New("expected_host_key_fingerprint is required to trust an SSH host key")
 	}
 	khPath, err := ResolveKnownHostsPath(ctx, runner, cfg)
 	if err != nil {
-		return err
+		return HostKeyProbe{}, false, err
 	}
 	khDir := filepath.Dir(khPath)
 	if _, statErr := os.Stat(khDir); errors.Is(statErr, os.ErrNotExist) {
 		if err := atomicfile.MkdirAllPrivate(khDir); err != nil {
-			return fmt.Errorf("create known_hosts directory: %w", err)
+			return HostKeyProbe{}, false, fmt.Errorf("create known_hosts directory: %w", err)
 		}
 	} else if statErr != nil {
-		return fmt.Errorf("stat known_hosts directory: %w", statErr)
+		return HostKeyProbe{}, false, fmt.Errorf("stat known_hosts directory: %w", statErr)
 	}
 
 	lockPath := khPath + ".leapmux.lock"
 	lockFile, err := filelock.Open(lockPath, false)
 	if err != nil {
-		return fmt.Errorf("open known_hosts lock %s: %w", lockPath, err)
+		return HostKeyProbe{}, false, fmt.Errorf("open known_hosts lock %s: %w", lockPath, err)
 	}
 	defer func() { _ = lockFile.Close() }()
 
 	if err := filelock.Lock(ctx, lockFile); err != nil {
-		return fmt.Errorf("acquire known_hosts lock: %w", err)
+		return HostKeyProbe{}, false, fmt.Errorf("acquire known_hosts lock: %w", err)
 	}
 	defer func() { _ = filelock.Unlock(lockFile) }()
 
@@ -519,10 +524,13 @@ func TrustHostKey(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostCon
 	state, checkErr := CheckHostKey(ctx, runner, cfg)
 	switch state {
 	case HostKeyTrusted:
-		return nil
+		probe, _ := ProbeHostKey(ctx, runner, cfg)
+		probe.KnownHostsEntry = ResolveKnownHostsEntry(ctx, runner, cfg)
+		return probe, false, nil
 	case HostKeyChanged:
 		probe, pErr := ProbeHostKey(ctx, runner, cfg)
 		entry := cmp.Or(knownHostsEntryOf(checkErr), ResolveKnownHostsEntry(ctx, runner, cfg))
+		probe.KnownHostsEntry = entry
 		se := &SshError{
 			Code:                   leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
 			Message:                "Remote SSH host key has changed and does not match your known_hosts file; refusing to overwrite automatically",
@@ -533,20 +541,21 @@ func TrustHostKey(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostCon
 			se.HostKeyType = probe.KeyType
 			se.HostKeyFingerprint = probe.Fingerprint
 		}
-		return se
+		return probe, false, se
 	case HostKeyUnknown:
 		if checkErr != nil && ErrorCodeOf(checkErr) != leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN {
-			return checkErr
+			return HostKeyProbe{}, false, checkErr
 		}
 	}
 
 	probe, err := ProbeHostKey(ctx, runner, cfg)
 	if err != nil {
-		return err
+		return HostKeyProbe{}, false, err
 	}
+	entry := cmp.Or(knownHostsEntryOf(checkErr), ResolveKnownHostsEntry(ctx, runner, cfg))
+	probe.KnownHostsEntry = entry
 	if probe.Fingerprint != expectedFingerprint {
-		entry := cmp.Or(knownHostsEntryOf(checkErr), ResolveKnownHostsEntry(ctx, runner, cfg))
-		return &SshError{
+		return probe, false, &SshError{
 			Code:                   leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
 			Message:                fmt.Sprintf("SSH host key fingerprint mismatch: expected %s, server presented %s", expectedFingerprint, probe.Fingerprint),
 			HostKeyType:            probe.KeyType,
@@ -557,7 +566,7 @@ func TrustHostKey(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostCon
 
 	existing, readErr := os.ReadFile(khPath)
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
-		return fmt.Errorf("read %s: %w", khPath, readErr)
+		return HostKeyProbe{}, false, fmt.Errorf("read %s: %w", khPath, readErr)
 	}
 	var next bytes.Buffer
 	if len(existing) > 0 {
@@ -570,7 +579,7 @@ func TrustHostKey(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostCon
 	next.WriteByte('\n')
 
 	if err := atomicfile.WriteFile(khPath, next.Bytes(), 0o600); err != nil {
-		return fmt.Errorf("write %s: %w", khPath, err)
+		return HostKeyProbe{}, false, fmt.Errorf("write %s: %w", khPath, err)
 	}
-	return nil
+	return probe, true, nil
 }

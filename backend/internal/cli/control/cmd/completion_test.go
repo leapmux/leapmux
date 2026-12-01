@@ -1111,6 +1111,7 @@ func TestMergeFlagCompletions(t *testing.T) {
 
 type sshCompletionHub struct {
 	leapmuxv1connect.UnimplementedSystemServiceHandler
+	leapmuxv1connect.UnimplementedAuthServiceHandler
 	leapmuxv1connect.UnimplementedSshHostServiceHandler
 	leapmuxv1connect.UnimplementedWorkerManagementServiceHandler
 	hosts        []*leapmuxv1.SshHost
@@ -1122,6 +1123,15 @@ func (h *sshCompletionHub) GetSystemInfo(_ context.Context, _ *leapmuxv1.GetSyst
 	return &leapmuxv1.GetSystemInfoResponse{
 		SshHostsEnabled: true,
 		SoloAccess:      leapmuxv1.SoloAccess_SOLO_ACCESS_CREDENTIAL_FREE,
+	}, nil
+}
+
+func (h *sshCompletionHub) GetCurrentUser(_ context.Context, _ *leapmuxv1.GetCurrentUserRequest) (*leapmuxv1.GetCurrentUserResponse, error) {
+	return &leapmuxv1.GetCurrentUserResponse{
+		SessionReport: &leapmuxv1.SessionReport{
+			User:              &leapmuxv1.User{Id: "u-comp", Username: "alice", IsAdmin: true},
+			CanManageSshHosts: true,
+		},
 	}, nil
 }
 
@@ -1162,6 +1172,7 @@ func TestCompletionWorkerID_SshPrecedenceReadOnlyAndNoLocalLeak(t *testing.T) {
 	mux := http.NewServeMux()
 	cs := connect.NewServer()
 	leapmuxv1connect.RegisterSystemServiceHandler(cs, h)
+	leapmuxv1connect.RegisterAuthServiceHandler(cs, h)
 	leapmuxv1connect.RegisterSshHostServiceHandler(cs, h)
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(cs, h)
 	connecthttp.Mount(mux, cs, connecthttp.WithReadMaxBytes(0))

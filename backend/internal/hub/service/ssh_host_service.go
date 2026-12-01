@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"slices"
 	"strings"
 	"time"
 
@@ -19,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/sshworker/sshconfig"
 )
 
 const stopRemoteWorkerTimeout = 45 * time.Second
@@ -184,8 +184,14 @@ type SshHostService struct {
 
 var _ leapmuxv1connect.SshHostServiceHandler = (*SshHostService)(nil)
 
+// CanUserManageHubSshHosts reports the single Hub rule deciding whether a
+// signed-in account may manage SSH hosts through this Hub.
+func CanUserManageHubSshHosts(sshEnabled, soloMode, isAdmin bool) bool {
+	return sshEnabled && (soloMode || isAdmin)
+}
+
 // NewSshHostService builds the Hub's SshHostService handler.
-// Always mounted on the Hub Connect mux; when SshEnabled is false, all 8
+// Always mounted on the Hub Connect mux; when SshEnabled is false, all 9
 // mutating and network-probing RPCs return CodeFailedPrecondition.
 func NewSshHostService(deps SshHostServiceDeps) *SshHostService {
 	return &SshHostService{
@@ -509,6 +515,27 @@ func (s *SshHostService) TestSshHost(ctx context.Context, req *leapmuxv1.TestSsh
 	return &leapmuxv1.TestSshHostResponse{Result: res}, nil
 }
 
+func (s *SshHostService) TrustSshHostKey(ctx context.Context, req *leapmuxv1.TrustSshHostKeyRequest) (*leapmuxv1.TrustSshHostKeyResponse, error) {
+	if _, err := s.requireSshAccess(ctx); err != nil {
+		return nil, err
+	}
+	if err := sshworker.ValidateTrustHostKey(req.GetTrust(), req.GetExpectedHostKeyFingerprint()); err != nil {
+		return nil, connect.NewError(connect.CodeInvalidArgument, err.Error())
+	}
+	cfg, _, err := validateAndNormalizeSshConfig(req.GetConfig())
+	if err != nil {
+		return nil, err
+	}
+	if s.supervisor == nil {
+		return nil, connect.NewError(connect.CodeFailedPrecondition, "Hub-hosted SSH hosts are disabled on this server")
+	}
+	res, err := s.supervisor.CheckOrTrustHostKey(ctx, cfg, req.GetTrust(), req.GetExpectedHostKeyFingerprint())
+	if err != nil {
+		return nil, connectErrorForSsh(err)
+	}
+	return &leapmuxv1.TrustSshHostKeyResponse{Result: res}, nil
+}
+
 func (s *SshHostService) DiscoverSshConfigHosts(ctx context.Context, _ *leapmuxv1.DiscoverSshConfigHostsRequest) (*leapmuxv1.DiscoverSshConfigHostsResponse, error) {
 	user, err := s.requireSshAccess(ctx)
 	if err != nil {
@@ -699,42 +726,19 @@ func validateAndNormalizeSshConfig(in *leapmuxv1.SshHostConfig) (*leapmuxv1.SshH
 		return nil, "", connect.NewError(connect.CodeInvalidArgument, err.Error())
 	}
 	if cfg.IdentityFile != "" {
-		if err := sshworker.ValidateHubIdentityFile(cfg.IdentityFile); err != nil {
+		if err := sshworker.ValidateConfinedIdentityFile(cfg.IdentityFile); err != nil {
 			return nil, "", connect.NewError(connect.CodeInvalidArgument, err.Error())
 		}
 	}
 	return cfg, canonicalTarget, nil
 }
 
-func protoToPayload(cfg *leapmuxv1.SshHostConfig) store.SshHostConfigPayload {
-	return store.SshHostConfigPayload{
-		Target:          cfg.GetTarget(),
-		DisplayName:     cfg.GetDisplayName(),
-		User:            cfg.GetUser(),
-		Port:            cfg.GetPort(),
-		IdentityFile:    cfg.GetIdentityFile(),
-		ProxyJump:       cfg.GetProxyJump(),
-		RemoteDataDir:   cfg.GetRemoteDataDir(),
-		ForwardAgent:    cfg.GetForwardAgent(),
-		ExtraSshOptions: slices.Clone(cfg.GetExtraSshOptions()),
-	}
+func protoToPayload(cfg *leapmuxv1.SshHostConfig) sshconfig.Payload {
+	return sshconfig.FromProto(cfg)
 }
 
 func payloadToProto(row *store.SshHost) *leapmuxv1.SshHostConfig {
-	return &leapmuxv1.SshHostConfig{
-		Target:          row.Config.Target,
-		DisplayName:     row.Config.DisplayName,
-		User:            row.Config.User,
-		Port:            row.Config.Port,
-		IdentityFile:    row.Config.IdentityFile,
-		ProxyJump:       row.Config.ProxyJump,
-		RemoteDataDir:   row.Config.RemoteDataDir,
-		BinarySource:    row.BinarySource,
-		TransportMode:   row.TransportMode,
-		AutoConnect:     row.AutoConnect,
-		ForwardAgent:    row.Config.ForwardAgent,
-		ExtraSshOptions: slices.Clone(row.Config.ExtraSshOptions),
-	}
+	return row.Config.ToProto(row.BinarySource, row.TransportMode, row.AutoConnect)
 }
 
 func connectErrorForSsh(err error) error {

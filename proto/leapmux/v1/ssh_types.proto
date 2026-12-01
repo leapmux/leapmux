@@ -35,6 +35,29 @@ enum SshHostState {
   SSH_HOST_STATE_ERROR = 5;
 }
 
+// SshHostStage identifies the current progress or lifecycle stage of an SSH host.
+enum SshHostStage {
+  SSH_HOST_STAGE_UNSPECIFIED = 0;
+  SSH_HOST_STAGE_PROBING = 1;
+  SSH_HOST_STAGE_CHECKING_BINARY = 2;
+  SSH_HOST_STAGE_UPLOADING_BINARY = 3;
+  SSH_HOST_STAGE_DOWNLOADING_BINARY = 4;
+  SSH_HOST_STAGE_REGISTERING = 5;
+  SSH_HOST_STAGE_STARTING_WORKER = 6;
+  SSH_HOST_STAGE_CONNECTING_CHANNEL = 7;
+  SSH_HOST_STAGE_READY = 8;
+  SSH_HOST_STAGE_RECONNECTING = 9;
+  SSH_HOST_STAGE_WORKER_DELETED = 10;
+}
+
+// SshHostKeyState reports the host-key verification outcome against known_hosts.
+enum SshHostKeyState {
+  SSH_HOST_KEY_STATE_UNSPECIFIED = 0;
+  SSH_HOST_KEY_STATE_TRUSTED = 1;
+  SSH_HOST_KEY_STATE_UNKNOWN = 2;
+  SSH_HOST_KEY_STATE_CHANGED = 3;
+}
+
 // SshErrorCode classifies actionable SSH connection and bootstrap failures.
 enum SshErrorCode {
   SSH_ERROR_CODE_UNSPECIFIED = 0;
@@ -81,10 +104,7 @@ message SshHostConfig {
 // SshHostStatus carries live runtime status for an SSH host.
 message SshHostStatus {
   SshHostState state = 1;
-  // Machine-readable progress stage: "probing", "checking_binary",
-  // "uploading_binary", "downloading_binary", "registering",
-  // "starting_worker", "connecting_channel", "ready".
-  string stage = 2;
+  SshHostStage stage = 2;
   string stage_detail = 3;
   int32 progress_percent = 4; // 0..100 when uploading or downloading; -1 when indeterminate.
   SshErrorCode error_code = 5;
@@ -143,4 +163,16 @@ message SshTestResult {
   int64 latency_ms = 12;
   // OpenSSH-resolved known_hosts host token populated on HOST_KEY_UNKNOWN / HOST_KEY_CHANGED.
   string host_key_known_hosts_entry = 13;
+}
+
+// SshHostKeyResult reports host-key state and key metadata for an SSH target
+// without running remote shell commands.
+message SshHostKeyResult {
+  SshHostKeyState state = 1;
+  bool newly_trusted = 2;
+  string host_key_type = 3;
+  string host_key_fingerprint = 4;
+  string host_key_known_hosts_entry = 5;
+  SshErrorCode error_code = 6;
+  string error_message = 7;
 }

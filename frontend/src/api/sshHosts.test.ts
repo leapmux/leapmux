@@ -6,6 +6,7 @@ import {
   SshErrorCode,
   SshHostConfigSchema,
   SshHostSchema,
+  SshHostStage,
   SshHostState,
   SshHostStatusSchema,
   SshTestResultSchema,
@@ -19,15 +20,13 @@ import {
   disconnectSshHost,
   discoverSshConfigHosts,
   listSshHosts,
-  setSshUserIsAdmin,
+  setHubCanManageSshHosts,
   sshHostsBackend,
   testSshHost,
   updateSshHost,
 } from './sshHosts'
 
 const mocks = vi.hoisted(() => ({
-  sshHostsEnabled: false,
-  soloMode: false,
   isTauri: false,
   capSshHosts: false,
   hubList: vi.fn(),
@@ -46,11 +45,6 @@ const mocks = vi.hoisted(() => ({
   desktopDisconnect: vi.fn(),
   desktopTest: vi.fn(),
   desktopDiscover: vi.fn(),
-}))
-
-vi.mock('~/lib/systemInfo', () => ({
-  isSoloMode: () => mocks.soloMode,
-  isSshHostsEnabled: () => mocks.sshHostsEnabled,
 }))
 
 vi.mock('./clients', () => ({
@@ -102,7 +96,7 @@ function sampleHubHost(id = 'h1') {
     }),
     status: create(SshHostStatusSchema, {
       state: SshHostState.CONNECTED,
-      stage: 'ready',
+      stage: SshHostStage.READY,
       progressPercent: 100,
       errorCode: SshErrorCode.UNSPECIFIED,
     }),
@@ -113,56 +107,43 @@ function sampleHubHost(id = 'h1') {
 }
 
 function sampleDesktopHost(id = 'dh1') {
-  return {
+  return create(SshHostSchema, {
     id,
     workerId: 'w-desk',
-    config: {
+    config: create(SshHostConfigSchema, {
       target: 'devbox',
       displayName: 'Dev Box',
       user: 'alice',
       port: 2222,
-      identityFile: '',
-      proxyJump: '',
-      remoteDataDir: '',
       binarySource: SshBinarySource.AUTO,
       transportMode: SshTransportMode.BRIDGE,
       autoConnect: true,
-      forwardAgent: false,
-      extraSshOptions: [],
-    },
-    status: {
+    }),
+    status: create(SshHostStatusSchema, {
       state: SshHostState.CONNECTED,
-      stage: 'ready',
-      stageDetail: '',
+      stage: SshHostStage.READY,
       progressPercent: 100,
       errorCode: SshErrorCode.UNSPECIFIED,
-      errorMessage: '',
-      hostKeyType: '',
-      hostKeyFingerprint: '',
       remoteOs: 'linux',
       remoteArch: 'arm64',
       remoteHostname: 'devbox',
       remoteWorkerVersion: '0.4.0',
-      reconnectAttempt: 0,
-      nextRetryAtMs: 0,
-    },
-    createdAtMs: 1000,
-    updatedAtMs: 2000,
-    lastConnectedAtMs: 3000,
-  }
+    }),
+    createdAtMs: 1000n,
+    updatedAtMs: 2000n,
+    lastConnectedAtMs: 3000n,
+  })
 }
 
 describe('sshHosts API facade', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    mocks.sshHostsEnabled = false
-    mocks.soloMode = false
     mocks.isTauri = false
     mocks.capSshHosts = false
-    setSshUserIsAdmin(false)
+    setHubCanManageSshHosts(false)
   })
 
-  it('selects hub, desktop, or unavailable backend from system info, admin role, and platform capabilities', () => {
+  it('selects hub, desktop, or unavailable backend from server session permission and platform capabilities', () => {
     expect(sshHostsBackend()).toBe('unavailable')
 
     mocks.isTauri = true
@@ -172,26 +153,19 @@ describe('sshHosts API facade', () => {
     mocks.capSshHosts = true
     expect(sshHostsBackend()).toBe('desktop')
 
-    // Multi-user Hub with --ssh-enabled falls back to desktop/unavailable for non-admins.
-    mocks.sshHostsEnabled = true
-    expect(sshHostsBackend()).toBe('desktop')
+    // Server-computed canManageSshHosts takes precedence over desktop fallback.
+    setHubCanManageSshHosts(true)
+    expect(sshHostsBackend()).toBe('hub')
 
     mocks.isTauri = false
+    expect(sshHostsBackend()).toBe('hub')
+
+    setHubCanManageSshHosts(false)
     expect(sshHostsBackend()).toBe('unavailable')
-
-    // Admin on a multi-user Hub with --ssh-enabled uses Hub SSH.
-    setSshUserIsAdmin(true)
-    expect(sshHostsBackend()).toBe('hub')
-
-    // Solo mode with --ssh-enabled uses Hub SSH without requiring isAdmin.
-    setSshUserIsAdmin(false)
-    mocks.soloMode = true
-    expect(sshHostsBackend()).toBe('hub')
   })
 
   it('routes operations to Hub ConnectRPC with 90s test timeout, 60s stop-worker timeout, and async connect', async () => {
-    mocks.sshHostsEnabled = true
-    mocks.soloMode = true
+    setHubCanManageSshHosts(true)
     const host = sampleHubHost()
     mocks.hubList.mockResolvedValue({
       hosts: [host],
@@ -255,7 +229,7 @@ describe('sshHosts API facade', () => {
     expect(discovered.hosts).toHaveLength(1)
   })
 
-  it('routes operations to Desktop Tauri bridge and converts wire records to protobuf messages', async () => {
+  it('routes operations to Desktop Tauri bridge with protobuf messages directly', async () => {
     mocks.isTauri = true
     mocks.capSshHosts = true
     const scope = {
@@ -272,20 +246,14 @@ describe('sshHosts API facade', () => {
         resetEpoch: 1,
       })
       mocks.desktopConnect.mockResolvedValue(dh)
-      mocks.desktopTest.mockResolvedValue({
+      mocks.desktopTest.mockResolvedValue(create(SshTestResultSchema, {
         reachable: true,
-        errorCode: 0,
-        errorMessage: '',
-        hostKeyType: '',
-        hostKeyFingerprint: '',
         remoteOs: 'linux',
         remoteArch: 'arm64',
         remoteHostname: 'devbox',
-        existingWorkerVersion: '',
-        existingWorkerPath: '',
         detectedAgents: ['claude'],
-        latencyMs: 42,
-      })
+        latencyMs: 42n,
+      }))
 
       const hosts = await listSshHosts()
       expect(hosts).toHaveLength(1)

@@ -20,6 +20,7 @@ import {
   SshErrorCode,
   SshHostConfigSchema,
   SshHostSchema,
+  SshHostStage,
   SshHostState,
   SshHostStatusSchema,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
@@ -949,7 +950,7 @@ describe('WorkerSectionContent ssh hosts unification', () => {
       }),
       status: create(SshHostStatusSchema, {
         state: SshHostState.CONNECTING,
-        stage: 'uploading',
+        stage: SshHostStage.UPLOADING_BINARY,
         stageDetail: 'Uploading LeapMux...',
         progressPercent: 62,
       }),

@@ -9,6 +9,7 @@ import {
   SshErrorCode,
   SshHostConfigSchema,
   SshHostSchema,
+  SshHostStage,
   SshHostState,
   SshHostStatusSchema,
   SshTestResultSchema,
@@ -50,7 +51,7 @@ function makeHost(overrides: {
   displayName?: string
   workerId?: string
   state?: SshHostState
-  stage?: string
+  stage?: SshHostStage
   stageDetail?: string
   progressPercent?: number
   errorCode?: SshErrorCode
@@ -77,7 +78,7 @@ function makeHost(overrides: {
     }),
     status: create(SshHostStatusSchema, {
       state: overrides.state ?? SshHostState.DISCONNECTED,
-      stage: overrides.stage ?? '',
+      stage: overrides.stage ?? SshHostStage.UNSPECIFIED,
       stageDetail: overrides.stageDetail ?? '',
       progressPercent: overrides.progressPercent ?? 0,
       errorCode: overrides.errorCode ?? SshErrorCode.UNSPECIFIED,
@@ -200,7 +201,7 @@ describe('SshHostDialog', () => {
       id: 'ssh-42',
       target: 'gpu-box',
       state: SshHostState.CONNECTING,
-      stage: 'uploading',
+      stage: SshHostStage.UPLOADING_BINARY,
       stageDetail: 'Uploading LeapMux...',
       progressPercent: 48,
     })

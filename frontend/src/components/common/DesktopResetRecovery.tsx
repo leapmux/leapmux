@@ -2,8 +2,8 @@ import type { Component } from 'solid-js'
 import { createSignal, Show } from 'solid-js'
 import { useAuth } from '~/context/AuthContext'
 
-/** Recovery for an outgoing desktop tunnel epoch whose native reset failed. */
-export const TunnelResetRecovery: Component = () => {
+/** Recovery for an outgoing desktop session whose tunnel or SSH host reset failed. */
+export const DesktopResetRecovery: Component = () => {
   const auth = useAuth()
   const [retrying, setRetrying] = createSignal(false)
 
@@ -12,7 +12,7 @@ export const TunnelResetRecovery: Component = () => {
       return
     setRetrying(true)
     try {
-      await auth.retryTunnelReset?.()
+      await auth.retryDesktopReset?.()
     }
     catch {
       // AuthContext retains the actionable error for this surface.
@@ -23,14 +23,14 @@ export const TunnelResetRecovery: Component = () => {
   }
 
   return (
-    <Show when={auth.tunnelResetError?.()}>
+    <Show when={auth.desktopResetError?.()}>
       {message => (
-        <div role="alert" data-testid="tunnel-reset-recovery">
+        <div role="alert" data-testid="desktop-reset-recovery">
           <p>{message()}</p>
           <button type="button" disabled={retrying()} onClick={() => { void retry() }}>
             {retrying()
               ? 'Retrying...'
-              : 'Retry desktop tunnel cleanup'}
+              : 'Retry desktop cleanup'}
           </button>
         </div>
       )}

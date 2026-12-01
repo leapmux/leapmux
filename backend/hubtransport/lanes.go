@@ -9,7 +9,7 @@ import (
 	"golang.org/x/net/http/httpguts"
 )
 
-// isWebSocketUpgrade reports whether req is a WebSocket handshake.
+// IsWebSocketUpgrade reports whether req is a WebSocket handshake.
 //
 // It repeats net/http's own rule (Request.requiresHTTP1, which net/http uses
 // to keep an upgrade off an HTTP/2 connection) so that the two cannot drift.
@@ -21,7 +21,7 @@ import (
 // branch of Transport.dialConn ignores the connectMethod's onlyH1 field. So an
 // h2c transport carries an upgrade onto an HTTP/2 stream, where it cannot
 // work.
-func isWebSocketUpgrade(req *http.Request) bool {
+func IsWebSocketUpgrade(req *http.Request) bool {
 	return httpguts.HeaderValuesContainsToken(req.Header["Connection"], "Upgrade") &&
 		strings.EqualFold(req.Header.Get("Upgrade"), "websocket")
 }
@@ -67,7 +67,7 @@ func refuse(req *http.Request, err error) error {
 type guardWebSocket struct{ next http.RoundTripper }
 
 func (g guardWebSocket) RoundTrip(req *http.Request) (*http.Response, error) {
-	if isWebSocketUpgrade(req) {
+	if IsWebSocketUpgrade(req) {
 		return nil, refuse(req, fmt.Errorf("%w (requested %s)", ErrWebSocketLane, req.URL.Redacted()))
 	}
 	return g.next.RoundTrip(req)

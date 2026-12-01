@@ -791,6 +791,7 @@ func TestRunWorkerKeyCommands_RejectEmptyKeyBeforeDialing(t *testing.T) {
 type workerWithSshHub struct {
 	leapmuxv1connect.UnimplementedWorkerManagementServiceHandler
 	leapmuxv1connect.UnimplementedSystemServiceHandler
+	leapmuxv1connect.UnimplementedAuthServiceHandler
 	leapmuxv1connect.UnimplementedSshHostServiceHandler
 	workers     []*leapmuxv1.Worker
 	hosts       []*leapmuxv1.SshHost
@@ -804,6 +805,15 @@ func (h *workerWithSshHub) GetSystemInfo(_ context.Context, _ *leapmuxv1.GetSyst
 		resp.SoloAccess = leapmuxv1.SoloAccess_SOLO_ACCESS_CREDENTIAL_FREE
 	}
 	return resp, nil
+}
+
+func (h *workerWithSshHub) GetCurrentUser(_ context.Context, _ *leapmuxv1.GetCurrentUserRequest) (*leapmuxv1.GetCurrentUserResponse, error) {
+	return &leapmuxv1.GetCurrentUserResponse{
+		SessionReport: &leapmuxv1.SessionReport{
+			User:              &leapmuxv1.User{Id: "u-worker-test", Username: "alice", IsAdmin: h.sshEnabled},
+			CanManageSshHosts: h.sshEnabled,
+		},
+	}, nil
 }
 
 func (h *workerWithSshHub) ListWorkers(_ context.Context, _ *leapmuxv1.ListWorkersRequest) (*leapmuxv1.ListWorkersResponse, error) {
@@ -854,6 +864,7 @@ func TestWorkerListAndGet_JoinSshTargetAndResolveSshSelector(t *testing.T) {
 	cs := connect.NewServer()
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(cs, h)
 	leapmuxv1connect.RegisterSystemServiceHandler(cs, h)
+	leapmuxv1connect.RegisterAuthServiceHandler(cs, h)
 	leapmuxv1connect.RegisterSshHostServiceHandler(cs, h)
 	connecthttp.Mount(mux, cs, connecthttp.WithReadMaxBytes(0))
 	srv := hubtransporttest.NewServer(t, mux)

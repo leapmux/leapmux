@@ -383,10 +383,10 @@ func ValidateTrustHostKey(trustHostKey bool, expectedFingerprint string) error {
 	return nil
 }
 
-// ValidateHubIdentityFile validates that a Hub-side identity_file path stays
-// inside the Hub OS user's ~/.ssh directory with no ".." traversal or symlink
+// ValidateConfinedIdentityFile validates that an identity_file path stays
+// inside the OS user's ~/.ssh directory with no ".." traversal or symlink
 // escape (including nested absent paths and dangling symlinks).
-func ValidateHubIdentityFile(path string) error {
+func ValidateConfinedIdentityFile(path string) error {
 	if path == "" {
 		return nil
 	}

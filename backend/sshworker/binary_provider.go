@@ -249,7 +249,7 @@ func (p *BinaryProvider) ResolveLocalOrDownload(ctx context.Context, goos, goarc
 	}
 
 	if onProgress != nil {
-		onProgress("downloading_binary", fmt.Sprintf("Downloading %s locally", entry.Role), 0)
+		onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, fmt.Sprintf("Downloading %s locally", entry.Role), 0)
 	}
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, entry.URL, nil)
@@ -301,7 +301,7 @@ func (p *BinaryProvider) ResolveLocalOrDownload(ctx context.Context, goos, goarc
 				}
 				if pct != lastPct {
 					lastPct = pct
-					onProgress("downloading_binary", fmt.Sprintf("Downloading %s locally", entry.Role), pct)
+					onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, fmt.Sprintf("Downloading %s locally", entry.Role), pct)
 				}
 			}
 		}

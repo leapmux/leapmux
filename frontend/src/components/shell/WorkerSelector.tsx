@@ -13,6 +13,7 @@ import { createSshConnectController } from '~/components/workers/createSshConnec
 import { SshHostDialog } from '~/components/workers/SshHostDialog'
 import {
   buildSshHostByWorkerId,
+  formatSshProgress,
   formatSshTargetSummary,
   isSshInProgress,
   sshHostDisplayName,
@@ -226,7 +227,7 @@ export const WorkerSelector: Component<WorkerSelectorProps> = (props) => {
             <div data-testid="worker-selector-ssh-connecting">
               <Spinner size="xs" />
               {' '}
-              {host().status?.stageDetail || host().status?.stage || `Connecting to ${sshHostDisplayName(host())}...`}
+              {formatSshProgress(host(), `Connecting to ${sshHostDisplayName(host())}...`)}
             </div>
           )}
         </Show>

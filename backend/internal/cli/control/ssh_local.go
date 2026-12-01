@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -22,6 +21,7 @@ import (
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/util/filelock"
 	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/sshworker/sshconfig"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/version"
 )
@@ -33,33 +33,19 @@ const (
 	localSshWorkerPageSize  = 200
 )
 
-// PersistedLocalSshConfig is the JSON configuration stored inside
-// <ConfigDir>/ssh-hosts.json for CLI Distributed SSH hosts.
-type PersistedLocalSshConfig struct {
-	Target          string   `json:"target"`
-	DisplayName     string   `json:"display_name,omitempty"`
-	User            string   `json:"user,omitempty"`
-	Port            int32    `json:"port,omitempty"`
-	IdentityFile    string   `json:"identity_file,omitempty"`
-	ProxyJump       string   `json:"proxy_jump,omitempty"`
-	RemoteDataDir   string   `json:"remote_data_dir,omitempty"`
-	ForwardAgent    bool     `json:"forward_agent,omitempty"`
-	ExtraSshOptions []string `json:"extra_ssh_options,omitempty"`
-}
-
 // PersistedLocalSshHost is one saved SSH host entry in <ConfigDir>/ssh-hosts.json.
 type PersistedLocalSshHost struct {
-	ID              string                  `json:"id"`
-	HubOrigin       string                  `json:"hub_origin,omitempty"`
-	UserID          string                  `json:"user_id,omitempty"`
-	WorkerID        string                  `json:"worker_id,omitempty"`
-	Config          PersistedLocalSshConfig `json:"config"`
-	BinarySource    int32                   `json:"binary_source"`
-	TransportMode   int32                   `json:"transport_mode"`
-	AutoConnect     bool                    `json:"auto_connect,omitempty"`
-	CreatedAtMs     int64                   `json:"created_at_ms"`
-	UpdatedAtMs     int64                   `json:"updated_at_ms"`
-	LastConnectedMs int64                   `json:"last_connected_at_ms,omitempty"`
+	ID              string            `json:"id"`
+	HubOrigin       string            `json:"hub_origin,omitempty"`
+	UserID          string            `json:"user_id,omitempty"`
+	WorkerID        string            `json:"worker_id,omitempty"`
+	Config          sshconfig.Payload `json:"config"`
+	BinarySource    int32             `json:"binary_source"`
+	TransportMode   int32             `json:"transport_mode"`
+	AutoConnect     bool              `json:"auto_connect,omitempty"`
+	CreatedAtMs     int64             `json:"created_at_ms"`
+	UpdatedAtMs     int64             `json:"updated_at_ms"`
+	LastConnectedMs int64             `json:"last_connected_at_ms,omitempty"`
 }
 
 type localSshHostsFile struct {
@@ -167,31 +153,14 @@ func entryMatchesScope(entry PersistedLocalSshHost, doc localSshHostsFile, hubOr
 }
 
 func persistedToProto(entry PersistedLocalSshHost) *leapmuxv1.SshHost {
-	binSrc := leapmuxv1.SshBinarySource(entry.BinarySource)
-	if binSrc == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_UNSPECIFIED {
-		binSrc = leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO
-	}
-	transport := leapmuxv1.SshTransportMode(entry.TransportMode)
-	if transport == leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_UNSPECIFIED {
-		transport = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO
-	}
 	return &leapmuxv1.SshHost{
 		Id:       entry.ID,
 		WorkerId: entry.WorkerID,
-		Config: &leapmuxv1.SshHostConfig{
-			Target:          entry.Config.Target,
-			DisplayName:     entry.Config.DisplayName,
-			User:            entry.Config.User,
-			Port:            entry.Config.Port,
-			IdentityFile:    entry.Config.IdentityFile,
-			ProxyJump:       entry.Config.ProxyJump,
-			RemoteDataDir:   entry.Config.RemoteDataDir,
-			BinarySource:    binSrc,
-			TransportMode:   transport,
-			AutoConnect:     entry.AutoConnect,
-			ForwardAgent:    entry.Config.ForwardAgent,
-			ExtraSshOptions: slices.Clone(entry.Config.ExtraSshOptions),
-		},
+		Config: entry.Config.ToProto(
+			leapmuxv1.SshBinarySource(entry.BinarySource),
+			leapmuxv1.SshTransportMode(entry.TransportMode),
+			entry.AutoConnect,
+		),
 		Status: &leapmuxv1.SshHostStatus{
 			State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED,
 		},
@@ -201,18 +170,8 @@ func persistedToProto(entry PersistedLocalSshHost) *leapmuxv1.SshHost {
 	}
 }
 
-func protoConfigToPersisted(cfg *leapmuxv1.SshHostConfig) (PersistedLocalSshConfig, int32, int32, bool) {
-	return PersistedLocalSshConfig{
-		Target:          cfg.GetTarget(),
-		DisplayName:     cfg.GetDisplayName(),
-		User:            cfg.GetUser(),
-		Port:            cfg.GetPort(),
-		IdentityFile:    cfg.GetIdentityFile(),
-		ProxyJump:       cfg.GetProxyJump(),
-		RemoteDataDir:   cfg.GetRemoteDataDir(),
-		ForwardAgent:    cfg.GetForwardAgent(),
-		ExtraSshOptions: slices.Clone(cfg.GetExtraSshOptions()),
-	}, int32(cfg.GetBinarySource()), int32(cfg.GetTransportMode()), cfg.GetAutoConnect()
+func protoConfigToPersisted(cfg *leapmuxv1.SshHostConfig) (sshconfig.Payload, int32, int32, bool) {
+	return sshconfig.FromProto(cfg), int32(cfg.GetBinarySource()), int32(cfg.GetTransportMode()), cfg.GetAutoConnect()
 }
 
 // List returns every saved SSH host for (hubOrigin, userID). Both hubOrigin
@@ -418,32 +377,21 @@ func ResolveSshHostInSlice(hosts []*leapmuxv1.SshHost, ref string) (*leapmuxv1.S
 }
 
 // HubSshEnabled reports whether the connected Hub runs Hub-side SSH supervision
-// for the authenticated caller. Multi-user Hubs with --ssh-enabled restrict
-// Hub-side SSH management to administrators, so non-admins fall back to local
-// CLI SSH management instead of failing with PermissionDenied.
+// for the authenticated caller, reading the server-computed permission from
+// AuthService.GetCurrentUser in one RPC.
 func HubSshEnabled(ctx context.Context, c *HubClient) (bool, error) {
 	if c == nil {
 		return false, errors.New("hub client is nil")
-	}
-	resp, err := c.SystemService().GetSystemInfo(ctx, &leapmuxv1.GetSystemInfoRequest{})
-	if err != nil {
-		return false, err
-	}
-	if !resp.GetSshHostsEnabled() {
-		return false, nil
-	}
-	if resp.GetSoloAccess() != leapmuxv1.SoloAccess_SOLO_ACCESS_UNSPECIFIED {
-		return true, nil
 	}
 	userResp, err := c.AuthService().GetCurrentUser(ctx, &leapmuxv1.GetCurrentUserRequest{})
 	if err != nil {
 		return false, err
 	}
-	user := userResp.GetSessionReport().GetUser()
-	if user != nil && user.GetId() != "" && c.UserID == "" {
+	report := userResp.GetSessionReport()
+	if user := report.GetUser(); user != nil && user.GetId() != "" && c.UserID == "" {
 		c.UserID = user.GetId()
 	}
-	return user.GetIsAdmin(), nil
+	return report.GetCanManageSshHosts(), nil
 }
 
 // IsWorkerOnline reports whether workerID exists on the Hub and is currently online.
@@ -608,7 +556,7 @@ func (m *LocalSshManager) List(ctx context.Context) ([]*leapmuxv1.SshHost, error
 			if wid := h.GetWorkerId(); wid != "" && onlineMap[wid] {
 				h.Status = &leapmuxv1.SshHostStatus{
 					State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED,
-					Stage: "connected",
+					Stage: leapmuxv1.SshHostStage_SSH_HOST_STAGE_READY,
 				}
 			}
 		}
@@ -622,7 +570,7 @@ func (m *LocalSshManager) List(ctx context.Context) ([]*leapmuxv1.SshHost, error
 		if online, onlineErr := IsWorkerOnline(ctx, m.Client, h.GetWorkerId()); onlineErr == nil && online {
 			h.Status = &leapmuxv1.SshHostStatus{
 				State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED,
-				Stage: "connected",
+				Stage: leapmuxv1.SshHostStage_SSH_HOST_STAGE_READY,
 			}
 		}
 	}
@@ -670,7 +618,7 @@ func (m *LocalSshManager) StartBridge(ctx context.Context, opts LocalConnectOpti
 		if checkErr == nil && online {
 			host.Status = &leapmuxv1.SshHostStatus{
 				State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED,
-				Stage: "connected",
+				Stage: leapmuxv1.SshHostStage_SSH_HOST_STAGE_READY,
 			}
 			return host, func() error { return nil }, nil
 		}

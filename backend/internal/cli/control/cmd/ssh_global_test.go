@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
+	"github.com/leapmux/leapmux/internal/worker/controlenv"
 )
 
 type globalSshTestHub struct {
@@ -47,7 +48,8 @@ func (h *globalSshTestHub) GetSystemInfo(_ context.Context, _ *leapmuxv1.GetSyst
 func (h *globalSshTestHub) GetCurrentUser(_ context.Context, _ *leapmuxv1.GetCurrentUserRequest) (*leapmuxv1.GetCurrentUserResponse, error) {
 	return &leapmuxv1.GetCurrentUserResponse{
 		SessionReport: &leapmuxv1.SessionReport{
-			User: &leapmuxv1.User{Id: "u-ssh-test", Username: "alice"},
+			User:              &leapmuxv1.User{Id: "u-ssh-test", Username: "alice", IsAdmin: h.sshEnabled},
+			CanManageSshHosts: h.sshEnabled,
 		},
 	}, nil
 }
@@ -214,8 +216,8 @@ func TestGlobalSsh_SessionTimedDoesNotCopyCleanupAndDefaultWorkspaceUsesEphemera
 		cancel:               parentCancel,
 		located:              newLocatedTabCache(),
 		sshWorkerID:          "wrk-ephem-1",
-		sshTarget:            "gpu-box",
-		sshExplicit:          true,
+		targetIntent:         workerTargetIntent{source: targetSourceExplicitSshFlag, value: "gpu-box", explicitSshFlag: true},
+		targetIntentSet:      true,
 		ephemeral:            true,
 		ephemeralWorkspaceID: "ws-ephem-42",
 		cleanup:              wrapCleanupOnce(func() error { cleaned.Add(1); return nil }),
@@ -424,7 +426,9 @@ func TestGlobalSsh_AmbientEnvIsolationRpcPolicyAndFileOpenDir(t *testing.T) {
 		root := NewCommand()
 		skillCmd, _, err := root.Find([]string{"skill", "list"})
 		require.NoError(t, err)
-		assert.False(t, isRemoteSkillMode(&cli.Invocation{Command: skillCmd}))
+		remoteSkill, err := skillRemoteMode(&cli.Invocation{Command: skillCmd})
+		require.NoError(t, err)
+		assert.False(t, remoteSkill)
 
 		// REMOVALS-2: ambient LEAPMUX_SSH must not satisfy Worker RPC target requirement.
 		runControl(t, "rpc", "WorkerSystemService/Ping", "--hub", hubURL).requireFailure(t, cli.CodeUsage)
@@ -442,17 +446,46 @@ func TestGlobalSsh_AmbientEnvIsolationRpcPolicyAndFileOpenDir(t *testing.T) {
 		assert.NotContains(t, f.Message, "requires a running Hub when targeting SSH host")
 	})
 
-	t.Run("context.json worker ssh:<target> is recognized by extractSshIntent", func(t *testing.T) {
+	t.Run("extractWorkerTargetIntent enforces unified worker and SSH precedence", func(t *testing.T) {
 		isolateCLIEnv(t)
 		require.NoError(t, control.SaveContext(control.ContextConfig{Worker: "ssh:ctx-box"}))
 		root := NewCommand()
 		cmd, _, err := root.Find([]string{"git", "status"})
 		require.NoError(t, err)
-		intent, err := extractSshIntent(&cli.Invocation{Command: cmd})
+
+		// 1. context.json worker ssh:<target> yields ambient context SSH without overriding tab.
+		intent, err := extractWorkerTargetIntent(&cli.Invocation{Command: cmd})
 		require.NoError(t, err)
-		assert.Equal(t, "ctx-box", intent.target)
-		assert.False(t, intent.explicit)
-		assert.False(t, intent.overridesTab)
+		assert.Equal(t, targetSourceContextSsh, intent.source)
+		assert.Equal(t, "ctx-box", intent.sshTarget())
+		assert.False(t, intent.isExplicit())
+		assert.False(t, intent.overridesTab())
+
+		// 2. Tab worker env beats context.json SSH.
+		t.Setenv(controlenv.WorkerIDVariable, "wrk-tab-1")
+		intent, err = extractWorkerTargetIntent(&cli.Invocation{Command: cmd})
+		require.NoError(t, err)
+		assert.Equal(t, targetSourceTabWorkerEnv, intent.source)
+		assert.Equal(t, "wrk-tab-1", intent.value)
+		assert.False(t, intent.isSSH())
+
+		// 3. $LEAPMUX_SSH beats tab worker env while staying ambient (non-explicit).
+		t.Setenv("LEAPMUX_SSH", "env-box")
+		intent, err = extractWorkerTargetIntent(&cli.Invocation{Command: cmd})
+		require.NoError(t, err)
+		assert.Equal(t, targetSourceEnvSsh, intent.source)
+		assert.Equal(t, "env-box", intent.sshTarget())
+		assert.False(t, intent.isExplicit())
+		assert.True(t, intent.overridesTab())
+
+		// 4. Explicit --worker beats $LEAPMUX_SSH.
+		require.NoError(t, cmd.Flags().Set("worker", "wrk-explicit"))
+		intent, err = extractWorkerTargetIntent(&cli.Invocation{Command: cmd})
+		require.NoError(t, err)
+		assert.Equal(t, targetSourceExplicitWorkerFlag, intent.source)
+		assert.Equal(t, "wrk-explicit", intent.value)
+		assert.True(t, intent.isExplicit())
+		assert.False(t, intent.isSSH())
 	})
 
 	t.Run("worker deregister ssh:<target> resolves read-only without calling EnsureSshHost", func(t *testing.T) {

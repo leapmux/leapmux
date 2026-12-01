@@ -283,7 +283,7 @@ func (s *AuthService) FinishPasskeySignUp(ctx context.Context, req *leapmuxv1.Fi
 			Required:              verificationRequired,
 			EmailSent:             emailSent,
 			NextResendAvailableAt: nextResend,
-		}), elevationTimestamp(session.Elevation)),
+		}), elevationTimestamp(session.Elevation), s.canManageSshHosts(createdUser)),
 	}
 	s.setSessionCookie(ctx, info.ResponseHeader(), session.Token, session.ExpiresAt)
 	return resp, nil

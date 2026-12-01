@@ -1,5 +1,5 @@
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import { SshErrorCode, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { SshErrorCode, SshHostStage, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 
 const SSH_SCHEME_RE = /^ssh:\/\//i
 const HOST_PORT_RE = /^(?:\[([^\]]+)\]|([^:]+)):(\d+)$/
@@ -119,11 +119,31 @@ export function isSshInProgress(host: SshHost): boolean {
   return state === SshHostState.CONNECTING || state === SshHostState.RECONNECTING
 }
 
+const SSH_HOST_STAGE_LABELS: Record<SshHostStage, string> = {
+  [SshHostStage.UNSPECIFIED]: '',
+  [SshHostStage.PROBING]: 'Probing remote host...',
+  [SshHostStage.CHECKING_BINARY]: 'Checking remote LeapMux binary...',
+  [SshHostStage.UPLOADING_BINARY]: 'Uploading LeapMux...',
+  [SshHostStage.DOWNLOADING_BINARY]: 'Downloading LeapMux...',
+  [SshHostStage.REGISTERING]: 'Registering remote worker...',
+  [SshHostStage.STARTING_WORKER]: 'Starting remote worker...',
+  [SshHostStage.CONNECTING_CHANNEL]: 'Connecting to remote worker...',
+  [SshHostStage.READY]: 'Ready',
+  [SshHostStage.RECONNECTING]: 'Reconnecting...',
+  [SshHostStage.WORKER_DELETED]: 'Worker removed',
+}
+
+export function sshHostStageLabel(stage: SshHostStage | undefined): string {
+  if (stage === undefined)
+    return ''
+  return SSH_HOST_STAGE_LABELS[stage] ?? ''
+}
+
 export function formatSshProgress(host: SshHost | undefined, fallback = 'Connecting...'): string {
   const status = host?.status
   if (!status)
     return fallback
-  const base = status.stageDetail || status.stage || (status.state === SshHostState.RECONNECTING
+  const base = status.stageDetail || sshHostStageLabel(status.stage) || (status.state === SshHostState.RECONNECTING
     ? 'Reconnecting...'
     : fallback)
   if (status.progressPercent > 0 && status.progressPercent < 100 && !base.includes('%'))

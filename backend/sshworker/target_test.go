@@ -159,9 +159,10 @@ func TestValidateConfig(t *testing.T) {
 	assert.Error(t, ValidateConfig(&leapmuxv1.SshHostConfig{Target: "devbox", TransportMode: leapmuxv1.SshTransportMode(-1)}))
 }
 
-func TestValidateHubIdentityFile(t *testing.T) {
+func TestValidateConfinedIdentityFile(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
 	sshDir := filepath.Join(home, ".ssh")
 	require.NoError(t, os.MkdirAll(sshDir, 0o700))
 
@@ -176,17 +177,17 @@ func TestValidateHubIdentityFile(t *testing.T) {
 	danglingEscapeLink := filepath.Join(sshDir, "dangling_escape")
 	require.NoError(t, os.Symlink(filepath.Join(home, "does_not_exist.key"), danglingEscapeLink))
 
-	assert.NoError(t, ValidateHubIdentityFile(""))
-	assert.NoError(t, ValidateHubIdentityFile("~/.ssh/id_ed25519"))
-	assert.NoError(t, ValidateHubIdentityFile(keyInSSH))
-	assert.Error(t, ValidateHubIdentityFile(outsideFile))
-	assert.Error(t, ValidateHubIdentityFile("/etc/passwd"))
-	assert.Error(t, ValidateHubIdentityFile("~/.ssh/../secret.txt"))
-	assert.Error(t, ValidateHubIdentityFile(escapeLink))
-	assert.Error(t, ValidateHubIdentityFile(filepath.Join(escapeDirLink, "nonexistent", "sub", "id_rsa")))
-	assert.Error(t, ValidateHubIdentityFile(danglingEscapeLink))
-	assert.Error(t, ValidateHubIdentityFile("~/.ssh"))
-	assert.Error(t, ValidateHubIdentityFile("relative_key"))
+	assert.NoError(t, ValidateConfinedIdentityFile(""))
+	assert.NoError(t, ValidateConfinedIdentityFile("~/.ssh/id_ed25519"))
+	assert.NoError(t, ValidateConfinedIdentityFile(keyInSSH))
+	assert.Error(t, ValidateConfinedIdentityFile(outsideFile))
+	assert.Error(t, ValidateConfinedIdentityFile("/etc/passwd"))
+	assert.Error(t, ValidateConfinedIdentityFile("~/.ssh/../secret.txt"))
+	assert.Error(t, ValidateConfinedIdentityFile(escapeLink))
+	assert.Error(t, ValidateConfinedIdentityFile(filepath.Join(escapeDirLink, "nonexistent", "sub", "id_rsa")))
+	assert.Error(t, ValidateConfinedIdentityFile(danglingEscapeLink))
+	assert.Error(t, ValidateConfinedIdentityFile("~/.ssh"))
+	assert.Error(t, ValidateConfinedIdentityFile("relative_key"))
 }
 
 func TestNormalizeAndValidateConfig(t *testing.T) {

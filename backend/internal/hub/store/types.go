@@ -11,6 +11,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/password"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/workerkeys"
+	"github.com/leapmux/leapmux/sshworker/sshconfig"
 	"github.com/leapmux/leapmux/util/validate"
 )
 
@@ -2105,26 +2106,12 @@ type GetWorkerOwnedTabStateParams struct {
 	WorkerID, TabID string
 }
 
-// SshHostConfigPayload holds the encrypted-at-rest SSH host configuration
-// serialized as JSON inside ssh_hosts.config_payload.
-type SshHostConfigPayload struct {
-	Target          string   `json:"target"`
-	DisplayName     string   `json:"display_name,omitempty"`
-	User            string   `json:"user,omitempty"`
-	Port            int32    `json:"port,omitempty"`
-	IdentityFile    string   `json:"identity_file,omitempty"`
-	ProxyJump       string   `json:"proxy_jump,omitempty"`
-	RemoteDataDir   string   `json:"remote_data_dir,omitempty"`
-	ForwardAgent    bool     `json:"forward_agent,omitempty"`
-	ExtraSshOptions []string `json:"extra_ssh_options,omitempty"`
-}
-
 // SshHost is one persisted SSH host record.
 type SshHost struct {
 	ID              string
 	OwnerUserID     string
 	WorkerID        string
-	Config          SshHostConfigPayload
+	Config          sshconfig.Payload
 	BinarySource    leapmuxv1.SshBinarySource
 	TransportMode   leapmuxv1.SshTransportMode
 	AutoConnect     bool
@@ -2138,7 +2125,7 @@ type CreateSshHostParams struct {
 	ID              string
 	OwnerUserID     userid.UserID
 	CanonicalTarget string
-	Config          SshHostConfigPayload
+	Config          sshconfig.Payload
 	BinarySource    leapmuxv1.SshBinarySource
 	TransportMode   leapmuxv1.SshTransportMode
 	AutoConnect     bool
@@ -2149,7 +2136,7 @@ type UpdateSshHostParams struct {
 	ID              string
 	OwnerUserID     userid.UserID
 	CanonicalTarget string
-	Config          SshHostConfigPayload
+	Config          sshconfig.Payload
 	BinarySource    leapmuxv1.SshBinarySource
 	TransportMode   leapmuxv1.SshTransportMode
 	AutoConnect     bool

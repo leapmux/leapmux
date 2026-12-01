@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -193,4 +194,45 @@ func TestClassifyStderr(t *testing.T) {
 			assert.Equal(t, tc.want, got.Code)
 		})
 	}
+}
+
+func TestBuildSSHArgsConfineIdentityFileToSSHDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	sshDir := filepath.Join(home, ".ssh")
+	require.NoError(t, os.MkdirAll(sshDir, 0o700))
+
+	keyInSSH := filepath.Join(sshDir, "id_work")
+	require.NoError(t, os.WriteFile(keyInSSH, []byte("key"), 0o600))
+	outsideKey := filepath.Join(home, "outside.key")
+	require.NoError(t, os.WriteFile(outsideKey, []byte("secret"), 0o600))
+
+	confined := &Runner{ControlDir: t.TempDir(), ConfineIdentityFileToSSHDir: true}
+	unconfined := &Runner{ControlDir: t.TempDir(), ConfineIdentityFileToSSHDir: false}
+
+	// Valid key inside ~/.ssh succeeds in all execution modes.
+	cfgInSSH := &leapmuxv1.SshHostConfig{Target: "devbox", IdentityFile: keyInSSH}
+	for _, mode := range []RunMode{ModeExec, ModeBridge, ModeCheckHostKey, ModeResolveConfig} {
+		args, err := confined.BuildSSHArgs(cfgInSSH, mode, "")
+		require.NoError(t, err)
+		assert.Contains(t, args, keyInSSH)
+	}
+
+	// Path outside ~/.ssh fails when confined and succeeds when unconfined (CLI).
+	cfgOutside := &leapmuxv1.SshHostConfig{Target: "devbox", IdentityFile: outsideKey}
+	_, err := confined.BuildSSHArgs(cfgOutside, ModeBridge, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must reside inside")
+
+	args, err := unconfined.BuildSSHArgs(cfgOutside, ModeBridge, "")
+	require.NoError(t, err)
+	assert.Contains(t, args, outsideKey)
+
+	// Post-save symlink swap of a previously valid ~/.ssh path is caught at execution time.
+	require.NoError(t, os.Remove(keyInSSH))
+	require.NoError(t, os.Symlink(outsideKey, keyInSSH))
+	_, err = confined.BuildSSHArgs(cfgInSSH, ModeBridge, "")
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must reside inside")
 }

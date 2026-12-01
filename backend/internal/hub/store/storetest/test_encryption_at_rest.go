@@ -16,6 +16,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/sqlutil"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/sshworker/sshconfig"
 )
 
 func setupRotationKeystores(t *testing.T) (ksV1, ksV12, ksV2 *keystore.Keystore) {
@@ -523,7 +524,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 			ID:              sshHostID,
 			OwnerUserID:     uid,
 			CanonicalTarget: sshTargetNeedle,
-			Config: store.SshHostConfigPayload{
+			Config: sshconfig.Payload{
 				Target:        sshTargetNeedle,
 				DisplayName:   "Needle SSH Box",
 				IdentityFile:  "~/.ssh/id_needle_ed25519",
@@ -731,7 +732,7 @@ func (s *Suite) testEncryptionAtRest(t *testing.T) {
 			ID:              sshRotID,
 			OwnerUserID:     uid,
 			CanonicalTarget: "rot-ssh-host.internal",
-			Config: store.SshHostConfigPayload{
+			Config: sshconfig.Payload{
 				Target:      "rot-ssh-host.internal",
 				DisplayName: "Rot SSH Host",
 			},

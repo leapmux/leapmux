@@ -290,16 +290,16 @@ func TestBootstrapWaterfall(t *testing.T) {
 		localBinBytes := hostTargetBinaryBytes(t)
 		require.NoError(t, os.WriteFile(localBin, localBinBytes, 0o600))
 
-		var stages []string
+		var stages []leapmuxv1.SshHostStage
 		uploadedPath, err := EnsureRemoteBinary(ctx, runner, cfg, &probeNoPath, BootstrapOptions{
 			LocalBinaryPath: localBin,
 			ExpectedVersion: "1.2.3",
-		}, func(stage, _ string, _ int32) {
+		}, func(stage leapmuxv1.SshHostStage, _ string, _ int32) {
 			stages = append(stages, stage)
 		})
 		require.NoError(t, err)
 		assert.Contains(t, uploadedPath, filepath.Join("bin", "1.2.3", "leapmux"))
-		assert.Contains(t, stages, "uploading_binary")
+		assert.Contains(t, stages, leapmuxv1.SshHostStage_SSH_HOST_STAGE_UPLOADING_BINARY)
 		gotRemote, err := os.ReadFile(uploadedPath)
 		require.NoError(t, err)
 		assert.Equal(t, localBinBytes, gotRemote)

@@ -801,6 +801,17 @@ func (h *doctorSshHub) GetSystemInfo(ctx context.Context, req *leapmuxv1.GetSyst
 	return resp, nil
 }
 
+func (h *doctorSshHub) GetCurrentUser(ctx context.Context, req *leapmuxv1.GetCurrentUserRequest) (*leapmuxv1.GetCurrentUserResponse, error) {
+	resp, err := h.doctorTestHub.GetCurrentUser(ctx, req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.GetSessionReport() != nil {
+		resp.SessionReport.CanManageSshHosts = true
+	}
+	return resp, nil
+}
+
 func (h *doctorSshHub) ListSshHosts(_ context.Context, _ *leapmuxv1.ListSshHostsRequest) (*leapmuxv1.ListSshHostsResponse, error) {
 	return &leapmuxv1.ListSshHostsResponse{Hosts: h.sshHosts}, nil
 }

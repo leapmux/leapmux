@@ -14,6 +14,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store/storetest"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
+	"github.com/leapmux/leapmux/sshworker/sshconfig"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -339,7 +340,7 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		ID:              sshHostID,
 		OwnerUserID:     userid.MustNew(user.ID),
 		CanonicalTarget: "canon-ssh-host",
-		Config:          store.SshHostConfigPayload{Target: "canon-ssh-host", DisplayName: "Canon SSH"},
+		Config:          sshconfig.Payload{Target: "canon-ssh-host", DisplayName: "Canon SSH"},
 		BinarySource:    leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
 		TransportMode:   leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
 		AutoConnect:     true,
@@ -348,7 +349,7 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		ID:              sshHostID,
 		OwnerUserID:     userid.MustNew(user.ID),
 		CanonicalTarget: "canon-ssh-host",
-		Config:          store.SshHostConfigPayload{Target: "canon-ssh-host", DisplayName: "Canon SSH Updated"},
+		Config:          sshconfig.Payload{Target: "canon-ssh-host", DisplayName: "Canon SSH Updated"},
 		BinarySource:    leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
 		TransportMode:   leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE,
 		AutoConnect:     true,

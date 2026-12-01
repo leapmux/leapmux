@@ -26,6 +26,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/workermgr"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/sshworker/sshconfig"
 )
 
 func sshTestCtx(userID string, isAdmin bool) context.Context {
@@ -124,7 +125,7 @@ func TestSshHostService_DisabledReturnsFailedPreconditionOnMutatingAndProbingRPC
 		ID:              "host-seeded",
 		OwnerUserID:     ownerUID,
 		CanonicalTarget: "box.example",
-		Config:          store.SshHostConfigPayload{Target: "box.example"},
+		Config:          sshconfig.Payload{Target: "box.example"},
 		BinarySource:    leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
 		TransportMode:   leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
 	}))
@@ -160,6 +161,9 @@ func TestSshHostService_DisabledReturnsFailedPreconditionOnMutatingAndProbingRPC
 	_, err = svc.TestSshHost(ctx, &leapmuxv1.TestSshHostRequest{Config: &leapmuxv1.SshHostConfig{Target: "box.example"}})
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 
+	_, err = svc.TrustSshHostKey(ctx, &leapmuxv1.TrustSshHostKeyRequest{Config: &leapmuxv1.SshHostConfig{Target: "box.example"}})
+	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
+
 	_, err = svc.DiscoverSshConfigHosts(ctx, &leapmuxv1.DiscoverSshConfigHostsRequest{})
 	assert.Equal(t, connect.CodeFailedPrecondition, connect.CodeOf(err))
 
@@ -178,7 +182,7 @@ func TestSshHostService_NonAdminRejectedWhenNotSoloMode(t *testing.T) {
 	memberCtx := sshTestCtx(member.ID, false)
 	adminCtx := sshTestCtx(admin.ID, true)
 
-	// Non-admin is denied all 8 mutating and network-probing RPCs.
+	// Non-admin is denied all 9 mutating and network-probing RPCs.
 	_, err := svc.CreateSshHost(memberCtx, &leapmuxv1.CreateSshHostRequest{Config: &leapmuxv1.SshHostConfig{Target: "m.example"}})
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	_, err = svc.UpdateSshHost(memberCtx, &leapmuxv1.UpdateSshHostRequest{Id: "x", Config: &leapmuxv1.SshHostConfig{Target: "m.example"}})
@@ -190,6 +194,8 @@ func TestSshHostService_NonAdminRejectedWhenNotSoloMode(t *testing.T) {
 	_, err = svc.DisconnectSshHost(memberCtx, &leapmuxv1.DisconnectSshHostRequest{Id: "x"})
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	_, err = svc.TestSshHost(memberCtx, &leapmuxv1.TestSshHostRequest{Config: &leapmuxv1.SshHostConfig{Target: "m.example"}})
+	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
+	_, err = svc.TrustSshHostKey(memberCtx, &leapmuxv1.TrustSshHostKeyRequest{Config: &leapmuxv1.SshHostConfig{Target: "m.example"}})
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 	_, err = svc.DiscoverSshConfigHosts(memberCtx, &leapmuxv1.DiscoverSshConfigHostsRequest{})
 	assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
@@ -413,7 +419,7 @@ func TestSshHostService_AdminDeleteUserCascadesSshHosts(t *testing.T) {
 		ID:              "host-of-deleted-user",
 		OwnerUserID:     targetUID,
 		CanonicalTarget: "gone.example",
-		Config:          store.SshHostConfigPayload{Target: "gone.example"},
+		Config:          sshconfig.Payload{Target: "gone.example"},
 		BinarySource:    leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
 		TransportMode:   leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
 	}))
@@ -490,12 +496,12 @@ func TestSshHostService_HubSshCallbacks(t *testing.T) {
 	// Create two hosts and two workers to test CheckWorkerExists boundaries.
 	require.NoError(t, st.SshHosts().Create(ctx, store.CreateSshHostParams{
 		ID: "h1", OwnerUserID: ownerUID, CanonicalTarget: "h1.example",
-		Config:       store.SshHostConfigPayload{Target: "h1.example"},
+		Config:       sshconfig.Payload{Target: "h1.example"},
 		BinarySource: leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO, TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
 	}))
 	require.NoError(t, st.SshHosts().Create(ctx, store.CreateSshHostParams{
 		ID: "h2", OwnerUserID: ownerUID, CanonicalTarget: "h2.example",
-		Config:       store.SshHostConfigPayload{Target: "h2.example"},
+		Config:       sshconfig.Payload{Target: "h2.example"},
 		BinarySource: leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO, TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
 	}))
 	hasher := hubtestutil.TestSecretHasher()
@@ -593,4 +599,77 @@ func TestAuthSystemInfoReportsSshHostsEnabled(t *testing.T) {
 			assert.Equal(t, tc.want, resp.GetSshHostsEnabled())
 		})
 	}
+}
+
+func TestSessionReportCanManageSshHosts(t *testing.T) {
+	t.Parallel()
+
+	st := hubtestutil.OpenTestStore(t)
+	ctx := context.Background()
+	setMgr := settingsregistry.NewManager(st)
+	require.NoError(t, setMgr.Load(ctx))
+	require.NoError(t, st.Users().Create(ctx, store.CreateUserParams{
+		ID:                    "usr-ssh-report-admin",
+		Username:              "ssh-report-admin",
+		PasswordHash:          "hash-admin",
+		DisplayName:           "Admin",
+		Email:                 "ssh-report-admin@example.com",
+		EmailVerified:         true,
+		FirstCredentialExempt: true,
+		IsAdmin:               true,
+	}))
+	admin, err := st.Users().GetByID(ctx, "usr-ssh-report-admin")
+	require.NoError(t, err)
+	member := storetest.SeedUser(t, st, "ssh-report-member")
+
+	boolPtr := func(b bool) *bool { return &b }
+	cases := []struct {
+		name    string
+		cfg     *config.Config
+		userID  string
+		isAdmin bool
+		want    bool
+	}{
+		{name: "solo enabled member", cfg: &config.Config{SoloMode: true}, userID: member.ID, isAdmin: false, want: true},
+		{name: "solo explicitly disabled", cfg: &config.Config{SoloMode: true, SshEnabled: boolPtr(false)}, userID: admin.ID, isAdmin: true, want: false},
+		{name: "multi-user disabled admin", cfg: &config.Config{}, userID: admin.ID, isAdmin: true, want: false},
+		{name: "multi-user enabled admin", cfg: &config.Config{SshEnabled: boolPtr(true)}, userID: admin.ID, isAdmin: true, want: true},
+		{name: "multi-user enabled member", cfg: &config.Config{SshEnabled: boolPtr(true)}, userID: member.ID, isAdmin: false, want: false},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			authSvc := service.NewAuthService(service.AuthServiceDeps{
+				SessionHasher: hubtestutil.TestSecretHasher(),
+				Store:         st,
+				Config:        tc.cfg,
+				Settings:      setMgr,
+				Lifecycle:     auth.NewCredentialLifecycleEffects(nil, nil, nil),
+			})
+			require.NoError(t, authSvc.InitializeAccountState(ctx))
+			resp, err := authSvc.GetCurrentUser(sshTestCtx(tc.userID, tc.isAdmin), &leapmuxv1.GetCurrentUserRequest{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.want, resp.GetSessionReport().GetCanManageSshHosts())
+		})
+	}
+}
+
+func TestSshHostService_TrustSshHostKeyValidation(t *testing.T) {
+	t.Parallel()
+
+	st := hubtestutil.OpenTestStore(t)
+	admin := storetest.SeedUser(t, st, "trust-admin")
+	svc, _ := newTestSshService(t, st, true, true)
+	ctx := sshTestCtx(admin.ID, true)
+
+	_, err := svc.TrustSshHostKey(ctx, &leapmuxv1.TrustSshHostKeyRequest{
+		Config: &leapmuxv1.SshHostConfig{Target: "box.example"},
+		Trust:  true,
+	})
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "trust=true requires expected_host_key_fingerprint")
+
+	_, err = svc.TrustSshHostKey(ctx, &leapmuxv1.TrustSshHostKeyRequest{
+		Config: &leapmuxv1.SshHostConfig{Target: "box.example", IdentityFile: "/etc/passwd"},
+	})
+	assert.Equal(t, connect.CodeInvalidArgument, connect.CodeOf(err), "identity_file outside ~/.ssh is rejected")
 }

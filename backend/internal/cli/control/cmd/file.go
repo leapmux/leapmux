@@ -254,14 +254,25 @@ func (s *session) resolveFileDirArg(inv *cli.Invocation, workerID string) (strin
 }
 
 func (s *session) canUseLocalCwdFallback(inv *cli.Invocation, sameEnvWorker bool) bool {
-	if s.sshWorkerID != "" || (inv != nil && isSshTargetActive(inv.Command)) {
+	if s.isTargetingSsh() {
 		return false
+	}
+	intent, err := s.effectiveTargetIntent()
+	if err != nil {
+		return false
+	}
+	if !s.targetIntentSet && inv != nil {
+		if invIntent, iErr := extractWorkerTargetIntent(inv); iErr != nil || invIntent.isSSH() {
+			return false
+		} else {
+			intent = invIntent
+		}
 	}
 	switch c := s.c.(type) {
 	case *control.WorkerIPCClient:
 		return sameEnvWorker
 	case *control.HubClient:
-		if !locallisten.IsLocal(c.HubURL) || hasExplicitWorkerOrSsh(inv) || !sameEnvWorker {
+		if !locallisten.IsLocal(c.HubURL) || intent.isExplicit() || intent.source == targetSourceContextWorker || !sameEnvWorker {
 			return false
 		}
 		ctxCfg, err := control.LoadContext()

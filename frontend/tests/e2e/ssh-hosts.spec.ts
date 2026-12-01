@@ -4,6 +4,7 @@ import { existsSync, rmSync } from 'node:fs'
 import { join } from 'node:path'
 import process from 'node:process'
 import { expect } from '@playwright/test'
+import { TERMINAL_DISCONNECTED } from '~/stores/tab.types'
 import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { devServerTest } from './dev-server-fixtures'
 import { withCleanup } from './helpers/cleanup'
@@ -24,6 +25,7 @@ import {
   setWorkingDir,
   sidebarSectionHeader,
   submitNewWorkspaceDialog,
+  terminalTabs,
   treeRow,
   waitForAgentIdle,
   waitForAgentStarted,
@@ -349,6 +351,8 @@ test.describe('SSH hosts (UI and CLI)', () => {
       .filter({ hasText: 'GPU Resilient' })
       .first()
     await expect(reconnectedRow.locator('[data-status="connected"]')).toBeVisible()
+    await expect(terminalTabs(page)).not.toHaveAttribute('data-terminal-status', TERMINAL_DISCONNECTED)
+    await waitForTerminalReady(page)
 
     await typeInTerminal(page, 'echo "CHECK:$SSH_SURVIVED_TOKEN"')
     await waitForTerminalText(page, 'CHECK:still_alive_42')

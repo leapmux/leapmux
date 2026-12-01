@@ -74,7 +74,7 @@ vi.mock('~/api/platformBridge', () => ({
   isTauriApp: () => false,
   platformBridge: {
     setTunnelTrustScope: () => () => {},
-    onTunnelResetStatusChange: (listener: (failure: unknown | null) => void) => {
+    onDesktopResetStatusChange: (listener: (failure: unknown | null) => void) => {
       listener(null)
       return () => {}
     },

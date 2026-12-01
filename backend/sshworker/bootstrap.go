@@ -26,7 +26,7 @@ import (
 
 // ProgressFunc receives live progress updates during probing, uploading, or
 // downloading a remote Worker binary.
-type ProgressFunc func(stage, detail string, percent int32)
+type ProgressFunc func(stage leapmuxv1.SshHostStage, detail string, percent int32)
 
 // RemoteProbe holds the platform, environment, and tool discovery returned by
 // ProbeRemote over a single POSIX sh round-trip.
@@ -657,7 +657,7 @@ func uploadBinaryOverSSH(
 	defer func() { _ = rawFile.Close() }()
 
 	if onProgress != nil {
-		onProgress("uploading_binary", fmt.Sprintf("Uploading leapmux (%s/%s)", probe.OS, probe.Arch), 0)
+		onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_UPLOADING_BINARY, fmt.Sprintf("Uploading leapmux (%s/%s)", probe.OS, probe.Arch), 0)
 	}
 
 	randSuffix := randomHexSuffix()
@@ -682,7 +682,7 @@ func uploadBinaryOverSSH(
 		total: info.Size(),
 		onPercent: func(pct int32) {
 			if onProgress != nil {
-				onProgress("uploading_binary", fmt.Sprintf("Uploading leapmux (%s/%s)", probe.OS, probe.Arch), pct)
+				onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_UPLOADING_BINARY, fmt.Sprintf("Uploading leapmux (%s/%s)", probe.OS, probe.Arch), pct)
 			}
 		},
 	}
@@ -717,7 +717,7 @@ func uploadBinaryOverSSH(
 		return "", fmt.Errorf("upload leapmux binary over SSH: %w (stderr: %s)", err, strings.TrimSpace(string(stderr)))
 	}
 	if onProgress != nil {
-		onProgress("uploading_binary", "Upload verified", 100)
+		onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_UPLOADING_BINARY, "Upload verified", 100)
 	}
 	remotePath := strings.TrimSpace(string(stdout))
 	if remotePath == "" {
@@ -743,7 +743,7 @@ func downloadBinaryDirectlyOnRemote(
 		return "", err
 	}
 	if onProgress != nil {
-		onProgress("downloading_binary", fmt.Sprintf("Downloading %s on remote host", entry.Role), -1)
+		onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, fmt.Sprintf("Downloading %s on remote host", entry.Role), -1)
 	}
 
 	randSuffix := randomHexSuffix()
@@ -789,7 +789,7 @@ printf '%%s\n' "$TARGET"
 		return "", errors.New("remote download script returned empty binary path")
 	}
 	if onProgress != nil {
-		onProgress("downloading_binary", "Remote download verified", 100)
+		onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, "Remote download verified", 100)
 	}
 	return remotePath, nil
 }

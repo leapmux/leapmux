@@ -174,8 +174,12 @@ func addSkillScopeFlags(fs *pflag.FlagSet, targetUsage string) {
 	fs.String(workerFlag, "", `the Worker to inspect or manage skills on: an id, a unique id prefix, "name:<name>", "ssh:<target>", or "self"; omit for local machine`)
 }
 
-func isRemoteSkillMode(inv *cli.Invocation) bool {
-	return hasExplicitWorkerOrSsh(inv)
+func skillRemoteMode(inv *cli.Invocation) (bool, error) {
+	intent, err := extractWorkerTargetIntent(inv)
+	if err != nil {
+		return false, err
+	}
+	return intent.isExplicit(), nil
 }
 
 func completeSkillNames(_ *cobra.Command, _ cli.ArgSpec, prefix string) ([]string, cobra.ShellCompDirective) {
@@ -639,7 +643,11 @@ func runSkillShow(inv *cli.Invocation) (any, error) {
 }
 
 func fetchSkillList(inv *cli.Invocation) (skillListResult, error) {
-	if isRemoteSkillMode(inv) {
+	workerMode, err := skillRemoteMode(inv)
+	if err != nil {
+		return skillListResult{}, err
+	}
+	if workerMode {
 		if inv.Changed("scope") {
 			return skillListResult{}, cli.Usagef("--scope applies only to local skill inspection (omit it with --worker or --ssh)")
 		}
@@ -971,7 +979,10 @@ func runSkillInstall(inv *cli.Invocation) (any, error) {
 	if autoChanged && noAutoChanged {
 		return nil, cli.Usagef("--auto-sync and --no-auto-sync exclude each other")
 	}
-	workerMode := isRemoteSkillMode(inv)
+	workerMode, err := skillRemoteMode(inv)
+	if err != nil {
+		return nil, err
+	}
 	if (autoChanged || noAutoChanged) && !workerMode {
 		return nil, cli.Usagef("--auto-sync and --no-auto-sync require --worker or --ssh")
 	}
@@ -1026,7 +1037,10 @@ func runSkillInstall(inv *cli.Invocation) (any, error) {
 }
 
 func runSkillUninstall(inv *cli.Invocation) (any, error) {
-	workerMode := isRemoteSkillMode(inv)
+	workerMode, err := skillRemoteMode(inv)
+	if err != nil {
+		return nil, err
+	}
 	noAutoChanged := inv.Changed("no-auto-sync")
 	if noAutoChanged && !workerMode {
 		return nil, cli.Usagef("--no-auto-sync requires --worker or --ssh")

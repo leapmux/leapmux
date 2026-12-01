@@ -204,9 +204,10 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 	}
 
 	var (
-		hc        *control.HubClient
-		pinHubURL string
-		isAdmin   bool
+		hc                *control.HubClient
+		pinHubURL         string
+		isAdmin           bool
+		canManageSshHosts bool
 	)
 	switch peer := c.(type) {
 	case *control.WorkerIPCClient:
@@ -230,8 +231,9 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 			Status: "ok",
 			Detail: "hub " + hc.HubURL,
 		})
-		authCheck, confirmedAdmin := checkDoctorAuth(inv.Context, hc)
+		authCheck, confirmedAdmin, hubCanManageSsh := checkDoctorAuth(inv.Context, hc)
 		isAdmin = confirmedAdmin
+		canManageSshHosts = hubCanManageSsh
 		addCheck(authCheck)
 	}
 
@@ -260,7 +262,7 @@ func runDoctor(inv *cli.Invocation) (any, error) {
 		var sysInfo *leapmuxv1.GetSystemInfoResponse
 		hubCheck, sysInfo = checkDoctorHubVersion(inv.Context, c)
 		if sysInfo != nil {
-			sshHostsCheck, sshReports = checkDoctorSshHosts(inv.Context, c, sysInfo, isAdmin)
+			sshHostsCheck, sshReports = checkDoctorSshHosts(inv.Context, c, sysInfo, canManageSshHosts)
 		}
 	}()
 	if pinHubURL != "" {
@@ -412,7 +414,7 @@ func doctorHubSourceLabel(source control.HubSource) string {
 	}
 }
 
-func checkDoctorAuth(ctx context.Context, hc *control.HubClient) (doctorCheck, bool) {
+func checkDoctorAuth(ctx context.Context, hc *control.HubClient) (doctorCheck, bool, bool) {
 	check, err := checkHubSession(ctx, hc)
 	if err != nil {
 		return doctorCheck{
@@ -420,7 +422,7 @@ func checkDoctorAuth(ctx context.Context, hc *control.HubClient) (doctorCheck, b
 			Status: "fail",
 			Detail: err.Error(),
 			Fix:    fmt.Sprintf(`run "%s"`, authLoginCommand(hc.HubURL)),
-		}, false
+		}, false, false
 	}
 	if check.Fallback {
 		return doctorCheck{
@@ -428,7 +430,7 @@ func checkDoctorAuth(ctx context.Context, hc *control.HubClient) (doctorCheck, b
 			Status: "warn",
 			Detail: check.Warning,
 			Fix:    fmt.Sprintf(`check that %s is reachable, or run "leapmux auth status --hub %s"`, hc.HubURL, hc.HubURL),
-		}, false
+		}, false, false
 	}
 	user := check.Report.GetUser()
 	if hc.UserID == "" && user.GetId() != "" {
@@ -474,7 +476,7 @@ func checkDoctorAuth(ctx context.Context, hc *control.HubClient) (doctorCheck, b
 		Status: status,
 		Detail: detail,
 		Fix:    fix,
-	}, user.GetIsAdmin()
+	}, user.GetIsAdmin(), check.Report.GetCanManageSshHosts()
 }
 
 func checkDoctorAdminNetwork(ctx context.Context, hc *control.HubClient) *doctorCheck {
@@ -642,7 +644,7 @@ func checkDoctorOpenSSH(ctx context.Context) doctorCheck {
 	}
 }
 
-func checkDoctorSshHosts(ctx context.Context, c control.Peer, sysInfo *leapmuxv1.GetSystemInfoResponse, isAdmin bool) (*doctorCheck, []doctorSshHostCheck) {
+func checkDoctorSshHosts(ctx context.Context, c control.Peer, sysInfo *leapmuxv1.GetSystemInfoResponse, canManageSshHosts bool) (*doctorCheck, []doctorSshHostCheck) {
 	sshCtx, cancel := context.WithTimeout(ctx, doctorCheckTimeout)
 	defer cancel()
 	var hosts []*leapmuxv1.SshHost
@@ -657,9 +659,7 @@ func checkDoctorSshHosts(ctx context.Context, c control.Peer, sysInfo *leapmuxv1
 		}
 		hosts = resp.GetHosts()
 	case *control.HubClient:
-		hubSshEnabled := sysInfo.GetSshHostsEnabled() &&
-			(sysInfo.GetSoloAccess() != leapmuxv1.SoloAccess_SOLO_ACCESS_UNSPECIFIED || isAdmin)
-		if hubSshEnabled {
+		if canManageSshHosts {
 			resp, err := p.SshHostService().ListSshHosts(sshCtx, &leapmuxv1.ListSshHostsRequest{})
 			if err != nil {
 				return nil, nil

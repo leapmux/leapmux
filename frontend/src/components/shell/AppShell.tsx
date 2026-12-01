@@ -28,8 +28,8 @@ import { createAgentComposerActionStateStore } from '~/components/chat/agentComp
 import { pluginFor } from '~/components/chat/providers/registry'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { BootSplash } from '~/components/common/BootSplash'
+import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
 import { showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
-import { TunnelResetRecovery } from '~/components/common/TunnelResetRecovery'
 import { CliPathDialog } from '~/components/desktop/CliPathDialog'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
@@ -2029,7 +2029,7 @@ export const AppShell: Component = () => {
     <AvailableProvidersContext.Provider value={agentOps.providerStore}>
       <TunnelProvider store={workerSection.tunnelStore}>
         <TabTunnelProvider actions={tabTunnelActions}>
-          <TunnelResetRecovery />
+          <DesktopResetRecovery />
           {/*
         Rendered unconditionally. There used to be a "workspace not found" case
         here, for a URL identifying a workspace the user does not own. No URL identifies

@@ -75,7 +75,7 @@ vi.mock('~/api/platformBridge', () => ({
   openExternalUrl: vi.fn(async () => {}),
   platformBridge: {
     setTunnelTrustScope: vi.fn(() => vi.fn()),
-    onTunnelResetStatusChange: vi.fn((listener: (failure: unknown | null) => void) => {
+    onDesktopResetStatusChange: vi.fn((listener: (failure: unknown | null) => void) => {
       listener(null)
       return vi.fn()
     }),

@@ -259,13 +259,16 @@ func inTabEnv() bool {
 // an explicit remote --hub). Targeting a remote Hub never reuses a local
 // tab's working directory.
 func (s *session) tabWorkingDir(workerID string) string {
-	explicitWorker := hasExplicitWorkerOrSsh(s.inv) || s.sshWorkerID != ""
-	if s.sshWorkerID != "" || (s.inv != nil && isSshTargetActive(s.inv.Command)) {
+	if s.isTargetingSsh() {
 		return ""
 	}
+	sameEnvWorker := s.isTargetingTabEnvWorker(workerID)
 	switch c := s.c.(type) {
 	case *control.WorkerIPCClient:
-		return tabWorkingDirForWorker(workerID, explicitWorker)
+		if !sameEnvWorker {
+			return ""
+		}
+		return strings.TrimSpace(workingDirEnv())
 	case *control.HubClient:
 		if !locallisten.IsLocal(c.HubURL) {
 			return ""
@@ -281,7 +284,7 @@ func (s *session) tabWorkingDir(workerID string) string {
 			}
 			return strings.TrimSpace(workingDirEnv())
 		}
-		if !s.canUseLocalCwdFallback(s.inv, !explicitWorker) {
+		if !s.canUseLocalCwdFallback(s.inv, sameEnvWorker) {
 			return ""
 		}
 		return strings.TrimSpace(workingDirEnv())
@@ -302,11 +305,15 @@ func checkGitDirInput(inv *cli.Invocation) error {
 		}
 		return nil
 	}
+	intent, err := extractWorkerTargetIntent(inv)
+	if err != nil {
+		return err
+	}
 	if inv.Command != nil {
 		if hub := explicitHub(inv.Command); hub != "" && !locallisten.IsLocal(hub) {
 			return cli.Usagef("--dir is required (pass --dir <path> or run inside a tab)")
 		}
-		if isSshTargetActive(inv.Command) {
+		if intent.isSSH() {
 			return cli.Usagef("--dir is required when targeting an SSH host")
 		}
 	}
@@ -314,7 +321,7 @@ func checkGitDirInput(inv *cli.Invocation) error {
 	if rawEnv != "" && strings.TrimSpace(rawEnv) == "" {
 		return cli.Usagef("--dir is empty")
 	}
-	if inv.Changed(workerFlag) && strings.TrimSpace(stringFlag(inv, workerFlag)) != "" && !inTabEnv() {
+	if intent.source == targetSourceExplicitWorkerFlag && intent.value != "" && !inTabEnv() {
 		return cli.Usagef("--dir is required when targeting another worker")
 	}
 	return nil
@@ -327,7 +334,7 @@ func (s *session) defaultWorkerDir(workerID string) string {
 	if dir := s.tabWorkingDir(workerID); dir != "" {
 		return dir
 	}
-	if s.canUseLocalCwdFallback(s.inv, isTabEnvWorker(workerID, hasExplicitWorkerOrSsh(s.inv) || s.sshWorkerID != "")) {
+	if s.canUseLocalCwdFallback(s.inv, s.isTargetingTabEnvWorker(workerID)) {
 		if cwd, err := os.Getwd(); err == nil && cwd != "" {
 			return cwd
 		}
@@ -350,7 +357,7 @@ func (s *session) resolveGitDir(workerID string) (string, error) {
 		}
 		return dir, nil
 	}
-	if !isTabEnvWorker(workerID, hasExplicitWorkerOrSsh(s.inv) || s.sshWorkerID != "") {
+	if !s.isTargetingTabEnvWorker(workerID) {
 		return "", cli.Usagef("--dir is required when targeting another worker")
 	}
 	if rawEnv := workingDirEnv(); rawEnv != "" && strings.TrimSpace(rawEnv) == "" {

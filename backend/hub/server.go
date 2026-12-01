@@ -1051,6 +1051,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	if cfg.EffectiveSshEnabled() {
 		var supErr error
 		sshSupervisor, supErr = sshworker.NewSupervisor(sshworker.SupervisorConfig{
+			Runner:          &sshworker.Runner{ConfineIdentityFileToSSHDir: true},
 			LocalBinaryPath: so.localWorkerBinary,
 			Version:         version.Value,
 			Commit:          version.CommitHash,

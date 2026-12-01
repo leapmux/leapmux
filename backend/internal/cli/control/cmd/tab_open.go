@@ -222,15 +222,15 @@ func (s *session) placementWithDefaults(defaults placementDefaults) (placement, 
 	}
 	in := exp.Inputs
 	if !in.ExplicitWorkerID {
-		if s.sshWorkerID != "" {
-			in.WorkerID = s.sshWorkerID
-		} else if envWorker := strings.TrimSpace(os.Getenv(controlenv.WorkerIDVariable)); envWorker != "" {
-			in.WorkerID = envWorker
+		if k, err := s.resolveWorkerTarget(workerTargetExplicitOrTab); err != nil {
+			return placement{}, err
+		} else if k != "" {
+			in.WorkerID = k
 		} else if defaults.WorkerID != "" {
 			in.WorkerID = defaults.WorkerID
 		} else {
 			// Best-effort zero-config default outside a LeapMux tab: context
-			// worker or sole online worker. Leaves WorkerID empty if ambiguous
+			// ssh/worker or sole online worker. Leaves WorkerID empty if ambiguous
 			// so `file open` can still infer the worker from the workspace,
 			// while `agent open` / `terminal open` report the full error via
 			// requireWorker.

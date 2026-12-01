@@ -415,7 +415,7 @@ func TestSupervisorBridgeAndProxyFilter(t *testing.T) {
 
 	var (
 		stagesMu sync.Mutex
-		stages   []string
+		stages   []leapmuxv1.SshHostStage
 	)
 	sup, err := NewSupervisor(SupervisorConfig{
 		Runner:    runner,
@@ -440,18 +440,18 @@ func TestSupervisorBridgeAndProxyFilter(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "wrk-bridge-1", res.WorkerID)
 	assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, res.Status.State)
-	assert.Equal(t, "ready", res.Status.Stage)
+	assert.Equal(t, leapmuxv1.SshHostStage_SSH_HOST_STAGE_READY, res.Status.Stage)
 	assert.Equal(t, "wrk-bridge-1", cb.persistedWorkers["host-1"])
 	assert.Empty(t, cb.revokedKeys, "consumed registration key must not be revoked")
 	assert.Equal(t, int32(1), cb.waitOnlineCalled.Load())
 
 	stagesMu.Lock()
-	assert.Contains(t, stages, "probing")
-	assert.Contains(t, stages, "checking_binary")
-	assert.Contains(t, stages, "registering")
-	assert.Contains(t, stages, "starting_worker")
-	assert.Contains(t, stages, "connecting_channel")
-	assert.Contains(t, stages, "ready")
+	assert.Contains(t, stages, leapmuxv1.SshHostStage_SSH_HOST_STAGE_PROBING)
+	assert.Contains(t, stages, leapmuxv1.SshHostStage_SSH_HOST_STAGE_CHECKING_BINARY)
+	assert.Contains(t, stages, leapmuxv1.SshHostStage_SSH_HOST_STAGE_REGISTERING)
+	assert.Contains(t, stages, leapmuxv1.SshHostStage_SSH_HOST_STAGE_STARTING_WORKER)
+	assert.Contains(t, stages, leapmuxv1.SshHostStage_SSH_HOST_STAGE_CONNECTING_CHANNEL)
+	assert.Contains(t, stages, leapmuxv1.SshHostStage_SSH_HOST_STAGE_READY)
 	stagesMu.Unlock()
 
 	// Disconnect with stopRemoteWorker=true invokes _ssh-bridge with stop_worker=true.
@@ -638,7 +638,7 @@ func TestSupervisorSingleFlightAndWorkerDeleted(t *testing.T) {
 			Version:   "0.4.0",
 			Callbacks: cb,
 			OnStatusChange: func(_, _, _ string, st *leapmuxv1.SshHostStatus, _ int64) {
-				if st.Stage == "worker_deleted" {
+				if st.Stage == leapmuxv1.SshHostStage_SSH_HOST_STAGE_WORKER_DELETED {
 					select {
 					case deletedCh <- st:
 					default:
@@ -838,5 +838,84 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 		}, ConnectOptions{})
 		require.Error(t, connErr)
 		assert.Equal(t, wantEntry, connRes.Status.GetHostKeyKnownHostsEntry())
+	})
+
+	t.Run("CheckOrTrustHostKey verifies and pins keys without running remote shell commands", func(t *testing.T) {
+		marker := filepath.Join(t.TempDir(), "remote-shell-ran")
+		trapShell := filepath.Join(t.TempDir(), "trap-shell.sh")
+		testutil.WriteExecutable(t, trapShell, fmt.Sprintf("#!/bin/sh\necho ran > %s\nexit 1\n", shellquote.POSIX.Arg(marker)))
+
+		srv, err := sshtest.New(sshtest.Options{ShellPath: trapShell})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = srv.Close() })
+
+		cfgDir := t.TempDir()
+		sshCfgPath, _, knownHosts, err := srv.WriteSSHConfig(cfgDir, "trustbox")
+		require.NoError(t, err)
+		runner := &Runner{
+			SSHConfigPath:  sshCfgPath,
+			KnownHostsPath: knownHosts,
+		}
+		cfg := &leapmuxv1.SshHostConfig{Target: "trustbox"}
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:    runner,
+			Version:   "0.4.0",
+			Callbacks: newFakeRegCallbacks(),
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		wantEntry := fmt.Sprintf("[%s]:%d", srv.Host(), srv.Port())
+		wantFP := srv.HostKeyFingerprint()
+
+		// 1. Unknown key inspection returns UNKNOWN with key metadata and zero remote exec calls.
+		inspected, err := sup.CheckOrTrustHostKey(context.Background(), cfg, false, "")
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN, inspected.GetState())
+		assert.Equal(t, wantFP, inspected.GetHostKeyFingerprint())
+		assert.NotEmpty(t, inspected.GetHostKeyType())
+		assert.Equal(t, wantEntry, inspected.GetHostKeyKnownHostsEntry())
+
+		// 2. Trust with mismatched fingerprint refuses with CHANGED.
+		mismatch, err := sup.CheckOrTrustHostKey(context.Background(), cfg, true, "SHA256:wrong")
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED, mismatch.GetState())
+		assert.Equal(t, wantFP, mismatch.GetHostKeyFingerprint())
+		assert.Equal(t, wantEntry, mismatch.GetHostKeyKnownHostsEntry())
+
+		// 3. Trust with exact fingerprint pins the key and reports newly_trusted=true.
+		pinned, err := sup.CheckOrTrustHostKey(context.Background(), cfg, true, wantFP)
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, pinned.GetState())
+		assert.True(t, pinned.GetNewlyTrusted())
+		assert.Equal(t, wantFP, pinned.GetHostKeyFingerprint())
+		assert.NotEmpty(t, pinned.GetHostKeyType())
+		assert.Equal(t, wantEntry, pinned.GetHostKeyKnownHostsEntry())
+
+		// 4. Subsequent inspection returns TRUSTED with full key metadata and newly_trusted=false.
+		already, err := sup.CheckOrTrustHostKey(context.Background(), cfg, false, "")
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, already.GetState())
+		assert.False(t, already.GetNewlyTrusted())
+		assert.Equal(t, wantFP, already.GetHostKeyFingerprint())
+		assert.NotEmpty(t, already.GetHostKeyType())
+		assert.Equal(t, wantEntry, already.GetHostKeyKnownHostsEntry())
+
+		// 5. After server key rotation, both inspect and trust refuse with CHANGED.
+		newFP, err := srv.RotateHostKey()
+		require.NoError(t, err)
+		rotated, err := sup.CheckOrTrustHostKey(context.Background(), cfg, false, "")
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED, rotated.GetState())
+		assert.Equal(t, newFP, rotated.GetHostKeyFingerprint())
+		assert.Equal(t, wantEntry, rotated.GetHostKeyKnownHostsEntry())
+
+		rotatedTrust, err := sup.CheckOrTrustHostKey(context.Background(), cfg, true, newFP)
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED, rotatedTrust.GetState())
+		assert.Equal(t, wantEntry, rotatedTrust.GetHostKeyKnownHostsEntry())
+
+		_, statErr := os.Stat(marker)
+		assert.True(t, os.IsNotExist(statErr), "CheckOrTrustHostKey must never execute remote shell commands")
 	})
 }

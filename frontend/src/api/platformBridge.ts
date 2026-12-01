@@ -1,7 +1,9 @@
+import type { DescMessage, MessageShape } from '@bufbuild/protobuf'
 import type { WorkerTrustScope } from '~/context/AuthContext'
+import type { SshConfigHost, SshHost, SshHostConfig, SshTestResult } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { BuildInfo } from '~/lib/buildEnv'
 import type { TrailingDebounced } from '~/lib/debounce'
-import { fromBinary } from '@bufbuild/protobuf'
+import { fromBinary, toBinary } from '@bufbuild/protobuf'
 import { showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import {
   LAUNCH_VISIBILITY_HIDDEN,
@@ -19,7 +21,20 @@ import {
   WINDOW_MODE_MAXIMIZED,
   WINDOW_MODE_NORMAL,
 } from '~/generated/contracts/desktop'
-import { BrowserAuthKind as ProtoBrowserAuthKind, ProxyHttpResponseSchema, RelayReadResponseSchema } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
+import {
+  ConnectSshHostDesktopResponseSchema,
+  CreateSshHostDesktopResponseSchema,
+  DisconnectSshHostDesktopResponseSchema,
+  DiscoverSshConfigHostsDesktopResponseSchema,
+  ListSshHostsDesktopResponseSchema,
+  BrowserAuthKind as ProtoBrowserAuthKind,
+  ProxyHttpResponseSchema,
+  RelayReadResponseSchema,
+  ResetSshHostsDesktopResponseSchema,
+  TestSshHostDesktopResponseSchema,
+  UpdateSshHostDesktopResponseSchema,
+} from '~/generated/proto/leapmux/desktop/v1/frame_pb'
+import { SshHostConfigSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { arrayBufferToBase64 } from '~/lib/base64'
 import { formatHlcWire } from '~/lib/crdt/hlc'
 import { trailingDebounce } from '~/lib/debounce'
@@ -259,90 +274,17 @@ export interface ListTunnelsResult {
   channelEpoch: string
 }
 
-/** Desktop Distributed SSH host wire shapes mirroring desktop/rust/src/ssh_hosts.rs. */
-export interface DesktopSshHostConfig {
-  target: string
-  displayName: string
-  user: string
-  port: number
-  identityFile: string
-  proxyJump: string
-  remoteDataDir: string
-  binarySource: number
-  transportMode: number
-  autoConnect: boolean
-  forwardAgent: boolean
-  extraSshOptions: string[]
-}
-
-export interface DesktopSshHostStatus {
-  state: number
-  stage: string
-  stageDetail: string
-  progressPercent: number
-  errorCode: number
-  errorMessage: string
-  hostKeyType: string
-  hostKeyFingerprint: string
-  hostKeyKnownHostsEntry?: string
-  remoteOs: string
-  remoteArch: string
-  remoteHostname: string
-  remoteWorkerVersion: string
-  reconnectAttempt: number
-  nextRetryAtMs: number
-}
-
-export interface DesktopSshHost {
-  id: string
-  config: DesktopSshHostConfig
-  workerId: string
-  status: DesktopSshHostStatus
-  createdAtMs: number
-  updatedAtMs: number
-  lastConnectedAtMs: number
-}
-
-export interface DesktopSshConfigHost {
-  alias: string
-  hostname: string
-  user: string
-  port: number
-  proxyJump: string
-  identityFile: string
-  alreadySaved: boolean
-  savedHostId: string
-}
-
-export interface DesktopSshTestResult {
-  reachable: boolean
-  errorCode: number
-  errorMessage: string
-  hostKeyType: string
-  hostKeyFingerprint: string
-  hostKeyKnownHostsEntry?: string
-  remoteOs: string
-  remoteArch: string
-  remoteHostname: string
-  existingWorkerVersion: string
-  existingWorkerPath: string
-  detectedAgents: string[]
-  latencyMs: number
-}
-
+/** Desktop Distributed SSH host listing and its native reset epoch. */
 export interface ListDesktopSshHostsResult {
-  hosts: DesktopSshHost[]
+  hosts: SshHost[]
   resetEpoch: number
 }
 
+/** Desktop Distributed SSH config discovery result. */
 export interface DiscoverDesktopSshConfigHostsResult {
-  hosts: DesktopSshConfigHost[]
+  hosts: SshConfigHost[]
   sshAvailable: boolean
   sshVersion: string
-}
-
-export interface ResetDesktopSshHostsResult {
-  resetEpoch: number
 }
 
 /**
@@ -1288,13 +1230,6 @@ interface ScopedSidecarSessionConfig<TList, TEpoch> {
   epochOf: (listing: TList) => TEpoch
   invokeReset: (invoke: TauriInvoke, outgoingUserId: string, epoch: TEpoch) => Promise<void>
   onResetStatusChange?: (failure: unknown | null) => void
-  /**
-   * When true, `list` also retries a previously failed reset (used by SSH hosts,
-   * which have no separate reset-recovery banner and would otherwise stay wedged
-   * after a transient sign-out reset failure). Tunnels keep this false because
-   * `TunnelResetRecovery` surfaces the failed reset with an explicit Retry action.
-   */
-  retryResetOnList?: boolean
 }
 
 async function invokeSidecar<T>(invoke: TauriInvoke, command: string, args: Record<string, unknown>): Promise<T> {
@@ -1410,7 +1345,7 @@ function createScopedSidecarSession<TList, TEpoch>(cfg: ScopedSidecarSessionConf
       return cfg.emptyListing()
     requireAccount(scope)
     try {
-      await waitForReset(cfg.retryResetOnList === true)
+      await waitForReset(false)
       const { invoke } = await loadTauriCore()
       return await readScoped(invoke, scope)
     }
@@ -1455,27 +1390,82 @@ function createScopedSidecarSession<TList, TEpoch>(cfg: ScopedSidecarSessionConf
 }
 
 let tunnelResetFailure: unknown | null = null
-const tunnelResetListeners = new Set<(failure: unknown | null) => void>()
+let sshResetFailure: unknown | null = null
+const desktopResetListeners = new Set<(failure: unknown | null) => void>()
 
-function deliverTunnelResetStatus(listener: (failure: unknown | null) => void, failure: unknown | null): void {
+function resetFailureMessage(failure: unknown, fallback: string): string {
+  if (failure instanceof Error && failure.message)
+    return failure.message
+  if (typeof failure === 'string' && failure)
+    return failure
+  return fallback
+}
+
+function currentDesktopResetFailure(): unknown | null {
+  if (tunnelResetFailure !== null && sshResetFailure !== null) {
+    return new Error(
+      `${resetFailureMessage(tunnelResetFailure, 'Desktop tunnel cleanup did not finish.')} ${resetFailureMessage(sshResetFailure, 'Desktop SSH cleanup did not finish.')}`,
+    )
+  }
+  return tunnelResetFailure ?? sshResetFailure
+}
+
+function deliverDesktopResetStatus(listener: (failure: unknown | null) => void, failure: unknown | null): void {
   try {
     listener(failure)
   }
   catch (err) {
-    log.warn('desktop tunnel reset status listener failed', err)
+    log.warn('desktop reset status listener failed', err)
   }
 }
 
-function publishTunnelResetFailure(failure: unknown | null): void {
-  tunnelResetFailure = failure
-  for (const listener of tunnelResetListeners)
-    deliverTunnelResetStatus(listener, failure)
+function broadcastDesktopResetStatus(): void {
+  const failure = currentDesktopResetFailure()
+  for (const listener of desktopResetListeners)
+    deliverDesktopResetStatus(listener, failure)
 }
 
-function onTunnelResetStatusChange(listener: (failure: unknown | null) => void): () => void {
-  tunnelResetListeners.add(listener)
-  deliverTunnelResetStatus(listener, tunnelResetFailure)
-  return () => tunnelResetListeners.delete(listener)
+function publishTunnelResetFailure(failure: unknown | null): void {
+  if (tunnelResetFailure === failure)
+    return
+  tunnelResetFailure = failure
+  broadcastDesktopResetStatus()
+}
+
+function publishSshResetFailure(failure: unknown | null): void {
+  if (sshResetFailure === failure)
+    return
+  sshResetFailure = failure
+  broadcastDesktopResetStatus()
+}
+
+function onDesktopResetStatusChange(listener: (failure: unknown | null) => void): () => void {
+  desktopResetListeners.add(listener)
+  deliverDesktopResetStatus(listener, currentDesktopResetFailure())
+  return () => desktopResetListeners.delete(listener)
+}
+
+function decodeIpcProto<Desc extends DescMessage>(schema: Desc, payload: unknown, command: string): MessageShape<Desc> {
+  const bytes = ipcBytes(payload)
+  if (bytes === null)
+    throw new Error(`native command ${command} returned no byte response`)
+  return fromBinary(schema, new Uint8Array(bytes))
+}
+
+function encodeSshHostConfig(config: SshHostConfig): number[] {
+  return Array.from(toBinary(SshHostConfigSchema, config))
+}
+
+function requireProtoField<T>(value: T | undefined, command: string, field: string): T {
+  if (value === undefined)
+    throw new Error(`native command ${command} returned no ${field}`)
+  return value
+}
+
+function parseSshResetEpoch(epoch: bigint): number {
+  if (epoch < 1n || epoch > BigInt(Number.MAX_SAFE_INTEGER))
+    throw new Error('Could not read the desktop SSH host session. Try again.')
+  return Number(epoch)
 }
 
 const tunnelSession = createScopedSidecarSession<ListTunnelsResult, string>({
@@ -1495,7 +1485,6 @@ const tunnelSession = createScopedSidecarSession<ListTunnelsResult, string>({
     await invokeSidecar<void>(invoke, 'reset_tunnels', { channelEpoch })
   },
   onResetStatusChange: publishTunnelResetFailure,
-  retryResetOnList: false,
 })
 
 const sshSession = createScopedSidecarSession<ListDesktopSshHostsResult, number>({
@@ -1505,20 +1494,35 @@ const sshSession = createScopedSidecarSession<ListDesktopSshHostsResult, number>
   resetRetryMessage: 'Retry the SSH host action to finish the desktop SSH reset.',
   emptyListing: () => ({ hosts: [], resetEpoch: 0 }),
   readNative: async (invoke, expectedUserId) => {
-    const result = await invokeSidecar<ListDesktopSshHostsResult>(invoke, 'list_ssh_hosts', { expectedUserId })
-    if (!result || typeof result.resetEpoch !== 'number' || result.resetEpoch < 1 || !Array.isArray(result.hosts))
-      throw new Error('Could not read the desktop SSH host session. Try again.')
-    return result
+    const payload = await invokeSidecar<unknown>(invoke, 'list_ssh_hosts', { expectedUserId })
+    const resp = decodeIpcProto(ListSshHostsDesktopResponseSchema, payload, 'list_ssh_hosts')
+    return {
+      hosts: resp.hosts,
+      resetEpoch: parseSshResetEpoch(resp.resetEpoch),
+    }
   },
   epochOf: listing => listing.resetEpoch,
   invokeReset: async (invoke, expectedUserId, resetEpoch) => {
-    await invokeSidecar<ResetDesktopSshHostsResult>(invoke, 'reset_ssh_hosts', {
+    const payload = await invokeSidecar<unknown>(invoke, 'reset_ssh_hosts', {
       expectedUserId,
       resetEpoch,
     })
+    const resp = decodeIpcProto(ResetSshHostsDesktopResponseSchema, payload, 'reset_ssh_hosts')
+    parseSshResetEpoch(resp.resetEpoch)
   },
-  retryResetOnList: true,
+  onResetStatusChange: publishSshResetFailure,
 })
+
+async function retryDesktopReset(): Promise<void> {
+  const results = await Promise.allSettled([
+    tunnelSession.retryReset(),
+    sshSession.retryReset(),
+  ])
+  for (const result of results) {
+    if (result.status === 'rejected')
+      throw result.reason
+  }
+}
 
 function setTunnelTrustScope(readScope: () => WorkerTrustScope): () => void {
   const dispose = setWorkerTrustScopeReader(readScope)
@@ -1529,8 +1533,14 @@ function setTunnelTrustScope(readScope: () => WorkerTrustScope): () => void {
   }
 }
 
-export function resetSshBridgeStateForTests(): void {
+export function resetDesktopBridgeStateForTests(): void {
+  tunnelSession.resetForTests()
   sshSession.resetForTests()
+  const hadFailure = tunnelResetFailure !== null || sshResetFailure !== null
+  tunnelResetFailure = null
+  sshResetFailure = null
+  if (hadFailure)
+    broadcastDesktopResetStatus()
 }
 
 function withSshEpoch<T>(
@@ -1760,9 +1770,9 @@ export const platformBridge = {
     })
   },
   setTunnelTrustScope,
-  onTunnelResetStatusChange,
+  onDesktopResetStatusChange,
   resetTunnels: (outgoing: WorkerTrustScope) => tunnelSession.reset(outgoing),
-  retryTunnelReset: () => tunnelSession.retryReset(),
+  retryDesktopReset,
   createTunnel(config: TunnelConfig, scope: WorkerTrustScope, resolveTrust: () => Promise<string>): Promise<CreateTunnelResult> {
     return tunnelSession.withScopedListing(scope, async (invoke, { channelEpoch }) => {
       const expectedWorkerKeysHex = await resolveTrust()
@@ -1810,36 +1820,42 @@ export const platformBridge = {
   createSshHost(
     scope: WorkerTrustScope,
     opts: {
-      config: DesktopSshHostConfig
+      config: SshHostConfig
       connectNow: boolean
       trustHostKey: boolean
       expectedHostKeyFingerprint: string
     },
-  ): Promise<DesktopSshHost> {
-    return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
-      invokeSidecar<DesktopSshHost>(invoke, 'create_ssh_host', {
+  ): Promise<SshHost> {
+    return withSshEpoch(scope, async (invoke, expectedUserId, resetEpoch) => {
+      const payload = await invokeSidecar<unknown>(invoke, 'create_ssh_host', {
         expectedUserId,
         resetEpoch,
-        config: opts.config,
+        config: encodeSshHostConfig(opts.config),
         connectNow: opts.connectNow,
         trustHostKey: opts.trustHostKey,
         expectedHostKeyFingerprint: opts.expectedHostKeyFingerprint,
-      }))
+      })
+      const resp = decodeIpcProto(CreateSshHostDesktopResponseSchema, payload, 'create_ssh_host')
+      return requireProtoField(resp.host, 'create_ssh_host', 'host')
+    })
   },
   updateSshHost(
     scope: WorkerTrustScope,
     opts: {
       id: string
-      config: DesktopSshHostConfig
+      config: SshHostConfig
     },
-  ): Promise<DesktopSshHost> {
-    return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
-      invokeSidecar<DesktopSshHost>(invoke, 'update_ssh_host', {
+  ): Promise<SshHost> {
+    return withSshEpoch(scope, async (invoke, expectedUserId, resetEpoch) => {
+      const payload = await invokeSidecar<unknown>(invoke, 'update_ssh_host', {
         expectedUserId,
         resetEpoch,
         id: opts.id,
-        config: opts.config,
-      }))
+        config: encodeSshHostConfig(opts.config),
+      })
+      const resp = decodeIpcProto(UpdateSshHostDesktopResponseSchema, payload, 'update_ssh_host')
+      return requireProtoField(resp.host, 'update_ssh_host', 'host')
+    })
   },
   deleteSshHost(
     scope: WorkerTrustScope,
@@ -1866,16 +1882,19 @@ export const platformBridge = {
       waitOnline: boolean
       expectedHostKeyFingerprint: string
     },
-  ): Promise<DesktopSshHost> {
-    return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
-      invokeSidecar<DesktopSshHost>(invoke, 'connect_ssh_host', {
+  ): Promise<SshHost> {
+    return withSshEpoch(scope, async (invoke, expectedUserId, resetEpoch) => {
+      const payload = await invokeSidecar<unknown>(invoke, 'connect_ssh_host', {
         expectedUserId,
         resetEpoch,
         id: opts.id,
         trustHostKey: opts.trustHostKey,
         waitOnline: opts.waitOnline,
         expectedHostKeyFingerprint: opts.expectedHostKeyFingerprint,
-      }))
+      })
+      const resp = decodeIpcProto(ConnectSshHostDesktopResponseSchema, payload, 'connect_ssh_host')
+      return requireProtoField(resp.host, 'connect_ssh_host', 'host')
+    })
   },
   disconnectSshHost(
     scope: WorkerTrustScope,
@@ -1883,38 +1902,51 @@ export const platformBridge = {
       id: string
       stopRemoteWorker: boolean
     },
-  ): Promise<DesktopSshHost> {
-    return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
-      invokeSidecar<DesktopSshHost>(invoke, 'disconnect_ssh_host', {
+  ): Promise<SshHost> {
+    return withSshEpoch(scope, async (invoke, expectedUserId, resetEpoch) => {
+      const payload = await invokeSidecar<unknown>(invoke, 'disconnect_ssh_host', {
         expectedUserId,
         resetEpoch,
         id: opts.id,
         stopRemoteWorker: opts.stopRemoteWorker,
-      }))
+      })
+      const resp = decodeIpcProto(DisconnectSshHostDesktopResponseSchema, payload, 'disconnect_ssh_host')
+      return requireProtoField(resp.host, 'disconnect_ssh_host', 'host')
+    })
   },
   testSshHost(
     scope: WorkerTrustScope,
     opts: {
-      config: DesktopSshHostConfig
+      config: SshHostConfig
       trustHostKey: boolean
       expectedHostKeyFingerprint: string
     },
-  ): Promise<DesktopSshTestResult> {
-    return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
-      invokeSidecar<DesktopSshTestResult>(invoke, 'test_ssh_host', {
+  ): Promise<SshTestResult> {
+    return withSshEpoch(scope, async (invoke, expectedUserId, resetEpoch) => {
+      const payload = await invokeSidecar<unknown>(invoke, 'test_ssh_host', {
         expectedUserId,
         resetEpoch,
-        config: opts.config,
+        config: encodeSshHostConfig(opts.config),
         trustHostKey: opts.trustHostKey,
         expectedHostKeyFingerprint: opts.expectedHostKeyFingerprint,
-      }))
+      })
+      const resp = decodeIpcProto(TestSshHostDesktopResponseSchema, payload, 'test_ssh_host')
+      return requireProtoField(resp.result, 'test_ssh_host', 'result')
+    })
   },
   discoverSshConfigHosts(scope: WorkerTrustScope): Promise<DiscoverDesktopSshConfigHostsResult> {
-    return withSshEpoch(scope, (invoke, expectedUserId, resetEpoch) =>
-      invokeSidecar<DiscoverDesktopSshConfigHostsResult>(invoke, 'discover_ssh_config_hosts', {
+    return withSshEpoch(scope, async (invoke, expectedUserId, resetEpoch) => {
+      const payload = await invokeSidecar<unknown>(invoke, 'discover_ssh_config_hosts', {
         expectedUserId,
         resetEpoch,
-      }))
+      })
+      const resp = decodeIpcProto(DiscoverSshConfigHostsDesktopResponseSchema, payload, 'discover_ssh_config_hosts')
+      return {
+        hosts: resp.hosts,
+        sshAvailable: resp.sshAvailable,
+        sshVersion: resp.sshVersion,
+      }
+    })
   },
   onSshHostsChanged(callback: () => void): Promise<() => void> {
     if (!isTauriApp() || !getCapabilities().sshHosts)

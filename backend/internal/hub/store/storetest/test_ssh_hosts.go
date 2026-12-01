@@ -11,6 +11,7 @@ import (
 	"github.com/leapmux/leapmux/internal/hub/store"
 	"github.com/leapmux/leapmux/internal/util/id"
 	"github.com/leapmux/leapmux/internal/util/userid"
+	"github.com/leapmux/leapmux/sshworker/sshconfig"
 )
 
 func (s *Suite) testSshHosts(t *testing.T) {
@@ -37,7 +38,7 @@ func (s *Suite) testSshHosts(t *testing.T) {
 			ID:              hostA1,
 			OwnerUserID:     aliceUID,
 			CanonicalTarget: "alice@gpu-box:2222",
-			Config: store.SshHostConfigPayload{
+			Config: sshconfig.Payload{
 				Target:          "gpu-box",
 				DisplayName:     "GPU Box",
 				User:            "alice",
@@ -56,7 +57,7 @@ func (s *Suite) testSshHosts(t *testing.T) {
 			ID:              hostA2,
 			OwnerUserID:     aliceUID,
 			CanonicalTarget: "devbox",
-			Config:          store.SshHostConfigPayload{Target: "devbox", DisplayName: "Dev Box"},
+			Config:          sshconfig.Payload{Target: "devbox", DisplayName: "Dev Box"},
 			BinarySource:    leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
 			TransportMode:   leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
 			AutoConnect:     false,
@@ -65,7 +66,7 @@ func (s *Suite) testSshHosts(t *testing.T) {
 			ID:              hostB1,
 			OwnerUserID:     bobUID,
 			CanonicalTarget: "alice@gpu-box:2222",
-			Config:          store.SshHostConfigPayload{Target: "gpu-box", DisplayName: "Bob GPU"},
+			Config:          sshconfig.Payload{Target: "gpu-box", DisplayName: "Bob GPU"},
 			BinarySource:    leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
 			TransportMode:   leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
 			AutoConnect:     true,
@@ -74,7 +75,7 @@ func (s *Suite) testSshHosts(t *testing.T) {
 			ID:              hostDel,
 			OwnerUserID:     deletedUID,
 			CanonicalTarget: "old-box",
-			Config:          store.SshHostConfigPayload{Target: "old-box"},
+			Config:          sshconfig.Payload{Target: "old-box"},
 			BinarySource:    leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
 			TransportMode:   leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
 			AutoConnect:     true,
@@ -85,7 +86,7 @@ func (s *Suite) testSshHosts(t *testing.T) {
 			ID:              id.Generate(),
 			OwnerUserID:     aliceUID,
 			CanonicalTarget: "alice@gpu-box:2222",
-			Config:          store.SshHostConfigPayload{Target: "gpu-box"},
+			Config:          sshconfig.Payload{Target: "gpu-box"},
 			BinarySource:    leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
 			TransportMode:   leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
 			AutoConnect:     true,
@@ -184,7 +185,7 @@ func (s *Suite) testSshHosts(t *testing.T) {
 			ID:              hostA2,
 			OwnerUserID:     bobUID,
 			CanonicalTarget: "hijacked",
-			Config:          store.SshHostConfigPayload{Target: "hijacked", DisplayName: "Hijacked"},
+			Config:          sshconfig.Payload{Target: "hijacked", DisplayName: "Hijacked"},
 			BinarySource:    leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
 			TransportMode:   leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
 		})
@@ -195,7 +196,7 @@ func (s *Suite) testSshHosts(t *testing.T) {
 			ID:              hostA2,
 			OwnerUserID:     aliceUID,
 			CanonicalTarget: "devbox-v2",
-			Config:          store.SshHostConfigPayload{Target: "devbox-v2", DisplayName: "Dev Box v2"},
+			Config:          sshconfig.Payload{Target: "devbox-v2", DisplayName: "Dev Box v2"},
 			BinarySource:    leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD,
 			TransportMode:   leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT,
 			AutoConnect:     true,
@@ -239,7 +240,7 @@ func (s *Suite) testSshHosts(t *testing.T) {
 		assert.ErrorIs(t, st.SshHosts().Create(ctx, store.CreateSshHostParams{
 			ID:            id.Generate(),
 			OwnerUserID:   zeroUID,
-			Config:        store.SshHostConfigPayload{Target: "box"},
+			Config:        sshconfig.Payload{Target: "box"},
 			BinarySource:  leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
 			TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
 		}), store.ErrInvalidArgument)

@@ -74,10 +74,11 @@ func TestSignInReportOmitsTheUserWhenAProviderOnlyAccountCannotReadItsLinks(t *t
 
 	verification := &leapmuxv1.EmailVerificationStatus{VerificationRequired: true}
 	elevation := timestamppb.Now()
-	report := signInReport(context.Background(), failingLinksStore{st}, user, verification, elevation)
+	report := signInReport(context.Background(), failingLinksStore{st}, user, verification, elevation, true)
 	assert.Nil(t, report.GetUser(), "a projection that failed leaves the user absent")
 	assert.Same(t, verification, report.GetEmailVerification(), "the verification outcome still reaches the client")
 	assert.Same(t, elevation, report.GetElevationExpiresAt(), "the elevation still reaches the client")
+	assert.True(t, report.GetCanManageSshHosts(), "the SSH host management flag still reaches the client")
 }
 
 // An account that holds a password keeps a factor of its own, so the same link
@@ -93,7 +94,7 @@ func TestCompleteUserProtoDegradesTheLinkReadForAnAccountWithAPassword(t *testin
 	assert.Empty(t, userProto.GetOauthProviders())
 	assert.False(t, userProto.GetMayElevateThroughAProvider())
 
-	report := signInReport(context.Background(), failingLinksStore{st}, user, nil, nil)
+	report := signInReport(context.Background(), failingLinksStore{st}, user, nil, nil, false)
 	require.NotNil(t, report.GetUser(), "a degraded projection is still a projection")
 	assert.Nil(t, report.GetElevationExpiresAt(), "a report built with no elevation carries none")
 }
@@ -116,7 +117,7 @@ func TestCompleteUserProtoDegradesWhenThePasskeyCountAlsoFails(t *testing.T) {
 	assert.False(t, userProto.GetMayElevateThroughAProvider(),
 		"an unread count fails closed and offers no provider option")
 
-	report := signInReport(context.Background(), failing, user, nil, nil)
+	report := signInReport(context.Background(), failing, user, nil, nil, false)
 	assert.Equal(t, user.ID, report.GetUser().GetId(), "the sign-in still reports the degraded account")
 }
 
@@ -129,7 +130,7 @@ func TestCompleteUserProtoRefusesARowWithABlankID(t *testing.T) {
 	_, err := completeUserProto(context.Background(), st, &store.User{Username: "blank-id", FirstCredentialExempt: true})
 	require.Error(t, err)
 
-	report := signInReport(context.Background(), st, &store.User{Username: "blank-id", FirstCredentialExempt: true}, nil, nil)
+	report := signInReport(context.Background(), st, &store.User{Username: "blank-id", FirstCredentialExempt: true}, nil, nil, false)
 	assert.Nil(t, report.GetUser(), "a sign-in leaves the user absent rather than report it with no id")
 }
 

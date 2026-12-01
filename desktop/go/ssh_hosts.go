@@ -11,7 +11,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -26,6 +25,7 @@ import (
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/sshworker"
+	"github.com/leapmux/leapmux/sshworker/sshconfig"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/version"
 )
@@ -42,28 +42,16 @@ type persistedSshHostFile struct {
 	Hosts     []persistedSshHost `json:"hosts"`
 }
 
-type persistedSshHostConfig struct {
-	Target          string   `json:"target"`
-	DisplayName     string   `json:"display_name,omitempty"`
-	User            string   `json:"user,omitempty"`
-	Port            int32    `json:"port,omitempty"`
-	IdentityFile    string   `json:"identity_file,omitempty"`
-	ProxyJump       string   `json:"proxy_jump,omitempty"`
-	RemoteDataDir   string   `json:"remote_data_dir,omitempty"`
-	ForwardAgent    bool     `json:"forward_agent,omitempty"`
-	ExtraSshOptions []string `json:"extra_ssh_options,omitempty"`
-}
-
 type persistedSshHost struct {
-	ID                string                 `json:"id"`
-	WorkerID          string                 `json:"worker_id,omitempty"`
-	Config            persistedSshHostConfig `json:"config"`
-	BinarySource      int32                  `json:"binary_source"`
-	TransportMode     int32                  `json:"transport_mode"`
-	AutoConnect       bool                   `json:"auto_connect,omitempty"`
-	CreatedAtMs       int64                  `json:"created_at_ms"`
-	UpdatedAtMs       int64                  `json:"updated_at_ms"`
-	LastConnectedAtMs int64                  `json:"last_connected_at_ms,omitempty"`
+	ID                string            `json:"id"`
+	WorkerID          string            `json:"worker_id,omitempty"`
+	Config            sshconfig.Payload `json:"config"`
+	BinarySource      int32             `json:"binary_source"`
+	TransportMode     int32             `json:"transport_mode"`
+	AutoConnect       bool              `json:"auto_connect,omitempty"`
+	CreatedAtMs       int64             `json:"created_at_ms"`
+	UpdatedAtMs       int64             `json:"updated_at_ms"`
+	LastConnectedAtMs int64             `json:"last_connected_at_ms,omitempty"`
 }
 
 type ownerCookieCred struct {
@@ -119,6 +107,7 @@ func NewDesktopSshManager(localBinaryPath string) *DesktopSshManager {
 		retiringEpochs:     make(map[uint64]chan struct{}),
 		localBinaryPath:    localBinaryPath,
 		overrideBinaryPath: os.Getenv(sshworker.EnvSSHWorkerBinary),
+		runner:             &sshworker.Runner{ConfineIdentityFileToSSHDir: true},
 		epochCtx:           epochCtx,
 		epochCancel:        epochCancel,
 		ownerCookies:       make(map[string]ownerCookieCred),
@@ -382,6 +371,19 @@ func (m *DesktopSshManager) ListSshHosts(req *desktoppb.ListSshHostsDesktopReque
 	}, nil
 }
 
+func validateDesktopSshConfig(in *leapmuxv1.SshHostConfig) (*leapmuxv1.SshHostConfig, string, error) {
+	cfg, canonicalTarget, err := sshworker.NormalizeAndValidateConfig(in)
+	if err != nil {
+		return nil, "", err
+	}
+	if cfg.IdentityFile != "" {
+		if err := sshworker.ValidateConfinedIdentityFile(cfg.IdentityFile); err != nil {
+			return nil, "", err
+		}
+	}
+	return cfg, canonicalTarget, nil
+}
+
 // CreateSshHost creates and persists an SSH host for the current user and
 // optionally initiates connection immediately (requiring an authenticated Hub
 // session only when connect_now is true).
@@ -389,7 +391,7 @@ func (m *DesktopSshManager) CreateSshHost(ctx context.Context, req *desktoppb.Cr
 	if err := sshworker.ValidateTrustHostKey(req.GetTrustHostKey(), req.GetExpectedHostKeyFingerprint()); err != nil {
 		return nil, err
 	}
-	cfg, canonicalTarget, err := sshworker.NormalizeAndValidateConfig(req.GetConfig())
+	cfg, canonicalTarget, err := validateDesktopSshConfig(req.GetConfig())
 	if err != nil {
 		return nil, err
 	}
@@ -469,7 +471,7 @@ func (m *DesktopSshManager) UpdateSshHost(ctx context.Context, req *desktoppb.Up
 	if hostID == "" {
 		return nil, errors.New("id is required")
 	}
-	cfg, canonicalTarget, err := sshworker.NormalizeAndValidateConfig(req.GetConfig())
+	cfg, canonicalTarget, err := validateDesktopSshConfig(req.GetConfig())
 	if err != nil {
 		return nil, err
 	}
@@ -747,7 +749,7 @@ func (m *DesktopSshManager) TestSshHost(ctx context.Context, req *desktoppb.Test
 	if err := sshworker.ValidateTrustHostKey(req.GetTrustHostKey(), req.GetExpectedHostKeyFingerprint()); err != nil {
 		return nil, err
 	}
-	cfg, _, err := sshworker.NormalizeAndValidateConfig(req.GetConfig())
+	cfg, _, err := validateDesktopSshConfig(req.GetConfig())
 	if err != nil {
 		return nil, err
 	}
@@ -1033,35 +1035,16 @@ func newWorkerMgmtClient(proxy *HubProxy, cookieOverride string) leapmuxv1connec
 	)
 }
 
-func protoToPersistedConfig(cfg *leapmuxv1.SshHostConfig) persistedSshHostConfig {
-	return persistedSshHostConfig{
-		Target:          cfg.GetTarget(),
-		DisplayName:     cfg.GetDisplayName(),
-		User:            cfg.GetUser(),
-		Port:            cfg.GetPort(),
-		IdentityFile:    cfg.GetIdentityFile(),
-		ProxyJump:       cfg.GetProxyJump(),
-		RemoteDataDir:   cfg.GetRemoteDataDir(),
-		ForwardAgent:    cfg.GetForwardAgent(),
-		ExtraSshOptions: slices.Clone(cfg.GetExtraSshOptions()),
-	}
+func protoToPersistedConfig(cfg *leapmuxv1.SshHostConfig) sshconfig.Payload {
+	return sshconfig.FromProto(cfg)
 }
 
 func recordConfigToProto(rec *persistedSshHost) *leapmuxv1.SshHostConfig {
-	return &leapmuxv1.SshHostConfig{
-		Target:          rec.Config.Target,
-		DisplayName:     rec.Config.DisplayName,
-		User:            rec.Config.User,
-		Port:            rec.Config.Port,
-		IdentityFile:    rec.Config.IdentityFile,
-		ProxyJump:       rec.Config.ProxyJump,
-		RemoteDataDir:   rec.Config.RemoteDataDir,
-		BinarySource:    leapmuxv1.SshBinarySource(rec.BinarySource),
-		TransportMode:   leapmuxv1.SshTransportMode(rec.TransportMode),
-		AutoConnect:     rec.AutoConnect,
-		ForwardAgent:    rec.Config.ForwardAgent,
-		ExtraSshOptions: slices.Clone(rec.Config.ExtraSshOptions),
-	}
+	return rec.Config.ToProto(
+		leapmuxv1.SshBinarySource(rec.BinarySource),
+		leapmuxv1.SshTransportMode(rec.TransportMode),
+		rec.AutoConnect,
+	)
 }
 
 func hostRecordToProto(rec *persistedSshHost, sup *sshworker.Supervisor) *leapmuxv1.SshHost {

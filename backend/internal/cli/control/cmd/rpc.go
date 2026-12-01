@@ -20,7 +20,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
-	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/hubrpc"
 	"github.com/leapmux/leapmux/internal/rpcaccess"
 )
@@ -295,38 +294,33 @@ func rpcRequest(inv *cli.Invocation, p rpcProcedure) (proto.Message, error) {
 	return in, nil
 }
 
-// rpcWorkerInput reads the --worker or --ssh flag of a Worker procedure, and
-// refuses both for a hub procedure. A Worker procedure needs an explicit flag,
-// because the call can change state on that Worker: it never defaults to the
-// Worker of the tab that runs the command or to ambient $LEAPMUX_SSH.
-func rpcWorkerInput(inv *cli.Invocation, p rpcProcedure) (string, error) {
-	switch {
-	case p.host == leapmuxv1.ServiceHost_SERVICE_HOST_HUB && inv.Changed(workerFlag):
-		return "", cli.Usagef("%s runs on the hub, so it takes no --worker", p.name())
-	case p.host == leapmuxv1.ServiceHost_SERVICE_HOST_HUB && hasExplicitSshFlag(inv):
-		return "", cli.Usagef("%s runs on the hub, so it takes no --ssh", p.name())
-	case p.host == leapmuxv1.ServiceHost_SERVICE_HOST_HUB:
-		return "", nil
-	case inv.Changed(workerFlag):
-		input := strings.TrimSpace(stringFlag(inv, workerFlag))
-		if input == "" {
-			return "", cli.Usagef("--worker is empty")
+// validateRPCWorkerTarget validates the --worker or --ssh flag of a Worker
+// procedure, and refuses both for a hub procedure. A Worker procedure needs an
+// explicit flag, because the call can change state on that Worker: it never
+// defaults to the Worker of the tab that runs the command or to ambient
+// $LEAPMUX_SSH.
+func validateRPCWorkerTarget(inv *cli.Invocation, p rpcProcedure) error {
+	if p.host == leapmuxv1.ServiceHost_SERVICE_HOST_HUB {
+		if inv.Changed(workerFlag) {
+			return cli.Usagef("%s runs on the hub, so it takes no --worker", p.name())
 		}
-		return input, nil
-	case hasExplicitWorkerOrSsh(inv):
-		return "", nil
-	default:
-		return "", cli.Usagef("%s runs on a Worker, so it needs --worker or --ssh", p.name()).
-			WithHint("pass --worker <worker>, --ssh <target>, or --worker self for the Worker of this tab")
+		if _, sshChanged := explicitSsh(inv.Command); sshChanged {
+			return cli.Usagef("%s runs on the hub, so it takes no --ssh", p.name())
+		}
+		return nil
 	}
-}
-
-func hasExplicitSshFlag(inv *cli.Invocation) bool {
-	if inv == nil || inv.Command == nil {
-		return false
+	intent, err := extractWorkerTargetIntent(inv)
+	if err != nil {
+		return err
 	}
-	_, changed := explicitSsh(inv.Command)
-	return changed
+	if intent.explicitWorkerFlag && intent.value == "" {
+		return cli.Usagef("--worker is empty")
+	}
+	if intent.isExplicit() {
+		return nil
+	}
+	return cli.Usagef("%s runs on a Worker, so it needs --worker or --ssh", p.name()).
+		WithHint("pass --worker <worker>, --ssh <target>, or --worker self for the Worker of this tab")
 }
 
 // runRPC calls the procedure with the request, and prints the response.
@@ -335,8 +329,7 @@ func runRPC(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	workerInput, err := rpcWorkerInput(inv, p)
-	if err != nil {
+	if err := validateRPCWorkerTarget(inv, p); err != nil {
 		return nil, err
 	}
 	in, err := rpcRequest(inv, p)
@@ -355,7 +348,7 @@ func runRPC(inv *cli.Invocation) (any, error) {
 	if p.host == leapmuxv1.ServiceHost_SERVICE_HOST_HUB {
 		err = callHubProcedure(s.ctx, s.c, p, in, out)
 	} else {
-		err = callWorkerProcedure(s, workerInput, p, in, out)
+		err = callWorkerProcedure(s, p, in, out)
 	}
 	if err != nil {
 		return nil, err
@@ -382,18 +375,12 @@ func callHubProcedure(ctx context.Context, p control.Peer, proc rpcProcedure, in
 	}
 }
 
-// callWorkerProcedure resolves the Worker workerInput and calls the Worker
+// callWorkerProcedure resolves the explicit Worker target and calls the Worker
 // procedure p on it.
-func callWorkerProcedure(s *session, workerInput string, p rpcProcedure, in, out proto.Message) error {
-	var workerID string
-	if workerInput == "" && s.sshWorkerID != "" {
-		workerID = s.sshWorkerID
-	} else {
-		worker, err := s.resolveOne(resolve.KindWorker, workerInput)
-		if err != nil {
-			return err
-		}
-		workerID = worker.ID
+func callWorkerProcedure(s *session, p rpcProcedure, in, out proto.Message) error {
+	workerID, err := s.resolveWorkerTarget(workerTargetExplicitStrict)
+	if err != nil {
+		return err
 	}
 	if err := maybePreflightWorker(s.ctx, s.c, workerID); err != nil {
 		return err

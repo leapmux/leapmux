@@ -1241,7 +1241,7 @@ fn json_bytes(values: &[serde_json::Value]) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-fn raw_response(bytes: Vec<u8>) -> tauri::ipc::Response {
+pub(crate) fn raw_response(bytes: Vec<u8>) -> tauri::ipc::Response {
     tauri::ipc::Response::new(tauri::ipc::InvokeResponseBody::Raw(bytes))
 }
 

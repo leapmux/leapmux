@@ -58,15 +58,17 @@ func (h *stubSystemHandler) GetSystemInfo(_ context.Context, _ *leapmuxv1.GetSys
 
 type stubAuthHandler struct {
 	leapmuxv1connect.UnimplementedAuthServiceHandler
-	isAdmin bool
-	calls   int
+	isAdmin           bool
+	canManageSshHosts bool
+	calls             int
 }
 
 func (h *stubAuthHandler) GetCurrentUser(_ context.Context, _ *leapmuxv1.GetCurrentUserRequest) (*leapmuxv1.GetCurrentUserResponse, error) {
 	h.calls++
 	return &leapmuxv1.GetCurrentUserResponse{
 		SessionReport: &leapmuxv1.SessionReport{
-			User: &leapmuxv1.User{Id: "usr-1", Username: "alice", IsAdmin: h.isAdmin},
+			User:              &leapmuxv1.User{Id: "usr-1", Username: "alice", IsAdmin: h.isAdmin},
+			CanManageSshHosts: h.canManageSshHosts,
 		},
 	}, nil
 }
@@ -78,10 +80,12 @@ func TestLocalSshManagerDistributedMode(t *testing.T) {
 		onlineWorkers: map[string]bool{"wrk-online": true},
 	}
 	sysHandler := &stubSystemHandler{sshEnabled: false}
+	authHandler := &stubAuthHandler{canManageSshHosts: false}
 
 	rpcServer := connect.NewServer()
 	leapmuxv1connect.RegisterWorkerManagementServiceHandler(rpcServer, workerMgmt)
 	leapmuxv1connect.RegisterSystemServiceHandler(rpcServer, sysHandler)
+	leapmuxv1connect.RegisterAuthServiceHandler(rpcServer, authHandler)
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, rpcServer)
 	srv := httptest.NewServer(mux)
@@ -164,60 +168,31 @@ func TestLocalSshManagerDistributedMode(t *testing.T) {
 	assert.Empty(t, afterRemove)
 }
 
-func TestHubSshEnabled_MultiUserChecksAdminRole(t *testing.T) {
+func TestHubSshEnabled_ReadsSessionReportInOneRPC(t *testing.T) {
 	t.Parallel()
 
-	t.Run("solo hub enables SSH without calling AuthService", func(t *testing.T) {
-		t.Parallel()
-		sysHandler := &stubSystemHandler{
-			sshEnabled: true,
-			soloAccess: leapmuxv1.SoloAccess_SOLO_ACCESS_CREDENTIAL_FREE,
-		}
-		authHandler := &stubAuthHandler{isAdmin: false}
-		rpcServer := connect.NewServer()
-		leapmuxv1connect.RegisterSystemServiceHandler(rpcServer, sysHandler)
-		leapmuxv1connect.RegisterAuthServiceHandler(rpcServer, authHandler)
-		mux := http.NewServeMux()
-		connecthttp.Mount(mux, rpcServer)
-		srv := httptest.NewServer(mux)
-		t.Cleanup(srv.Close)
+	authHandler := &stubAuthHandler{canManageSshHosts: false}
+	rpcServer := connect.NewServer()
+	leapmuxv1connect.RegisterAuthServiceHandler(rpcServer, authHandler)
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpcServer)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
 
-		client, err := newHubClient(srv.URL, &CredentialFile{AccessToken: "tok", UserID: "usr-1"})
-		require.NoError(t, err)
+	client, err := newHubClient(srv.URL, &CredentialFile{AccessToken: "tok"})
+	require.NoError(t, err)
 
-		enabled, err := HubSshEnabled(t.Context(), client)
-		require.NoError(t, err)
-		assert.True(t, enabled)
-		assert.Zero(t, authHandler.calls)
-	})
+	enabled, err := HubSshEnabled(t.Context(), client)
+	require.NoError(t, err)
+	assert.False(t, enabled)
+	assert.Equal(t, 1, authHandler.calls)
+	assert.Equal(t, "usr-1", client.UserID, "HubSshEnabled populates UserID from GetCurrentUser")
 
-	t.Run("multi-user hub enables Hub SSH only for admins", func(t *testing.T) {
-		t.Parallel()
-		sysHandler := &stubSystemHandler{
-			sshEnabled: true,
-			soloAccess: leapmuxv1.SoloAccess_SOLO_ACCESS_UNSPECIFIED,
-		}
-		authHandler := &stubAuthHandler{isAdmin: false}
-		rpcServer := connect.NewServer()
-		leapmuxv1connect.RegisterSystemServiceHandler(rpcServer, sysHandler)
-		leapmuxv1connect.RegisterAuthServiceHandler(rpcServer, authHandler)
-		mux := http.NewServeMux()
-		connecthttp.Mount(mux, rpcServer)
-		srv := httptest.NewServer(mux)
-		t.Cleanup(srv.Close)
-
-		client, err := newHubClient(srv.URL, &CredentialFile{AccessToken: "tok", UserID: "usr-1"})
-		require.NoError(t, err)
-
-		enabled, err := HubSshEnabled(t.Context(), client)
-		require.NoError(t, err)
-		assert.False(t, enabled, "non-admin on multi-user Hub must use local Distributed SSH path")
-
-		authHandler.isAdmin = true
-		enabled, err = HubSshEnabled(t.Context(), client)
-		require.NoError(t, err)
-		assert.True(t, enabled, "admin on multi-user Hub with --ssh-enabled uses Hub SSH")
-	})
+	authHandler.canManageSshHosts = true
+	enabled, err = HubSshEnabled(t.Context(), client)
+	require.NoError(t, err)
+	assert.True(t, enabled)
+	assert.Equal(t, 2, authHandler.calls)
 }
 
 func TestLocalSshHostStore_ScopeValidationTrimAndConcurrency(t *testing.T) {

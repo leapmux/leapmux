@@ -1,30 +1,17 @@
-import type {
-  DesktopSshConfigHost,
-  DesktopSshHost,
-  DesktopSshHostConfig,
-  DesktopSshTestResult,
-} from './platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import type {
   SshConfigHost,
-  SshErrorCode,
   SshHost,
   SshHostConfig,
-  SshHostState,
   SshTestResult,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { create } from '@bufbuild/protobuf'
 import { createSignal } from 'solid-js'
 import {
   SshBinarySource,
-  SshConfigHostSchema,
   SshHostConfigSchema,
-  SshHostSchema,
-  SshHostStatusSchema,
-  SshTestResultSchema,
   SshTransportMode,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
-import { isSoloMode, isSshHostsEnabled } from '~/lib/systemInfo'
 import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
 import { sshHostClient } from './clients'
 import { getCapabilities, isTauriApp, platformBridge } from './platformBridge'
@@ -35,15 +22,14 @@ const SSH_TEST_TIMEOUT_MS = 90_000
 // Stopping a remote Worker drains active agents/shells for up to 35s plus SSH overhead.
 const SSH_STOP_WORKER_TIMEOUT_MS = 60_000
 
-const [sshUserIsAdmin, setSshUserIsAdminSignal] = createSignal(false)
+const [hubCanManageSshHosts, setHubCanManageSshHostsSignal] = createSignal(false)
 
 /**
- * Mirrors the authenticated user's admin role from `AuthContext` so
- * `sshHostsBackend` knows whether Hub-side SSH management is authorized on a
- * multi-user Hub with `--ssh-enabled`.
+ * Mirrors `SessionReport.canManageSshHosts` from `AuthContext` so
+ * `sshHostsBackend` follows the Hub's single authorization decision.
  */
-export function setSshUserIsAdmin(isAdmin: boolean): void {
-  setSshUserIsAdminSignal(isAdmin)
+export function setHubCanManageSshHosts(allowed: boolean): void {
+  setHubCanManageSshHostsSignal(allowed)
 }
 
 const UNAVAILABLE_MESSAGE
@@ -72,27 +58,21 @@ export interface DiscoverSshConfigHostsResult {
 
 /**
  * Selects the active SSH supervision backend for the current runtime:
- * - 'hub': Solo, Dev, or an admin user on a multi-user Hub with --ssh-enabled.
+ * - 'hub': The Hub reported `SessionReport.can_manage_ssh_hosts = true`.
  * - 'desktop': LeapMux Desktop in Distributed mode when Hub-side SSH is disabled
  *   or unavailable to the current user (such as a non-admin on a multi-user Hub).
  * - 'unavailable': Web or mobile browser when Hub-side SSH is unavailable.
  */
 export function sshHostsBackend(): SshHostsBackend {
-  if (isSshHostsEnabled() && (isSoloMode() || sshUserIsAdmin()))
+  if (hubCanManageSshHosts())
     return 'hub'
   if (isTauriApp() && getCapabilities().sshHosts)
     return 'desktop'
   return 'unavailable'
 }
 
-function toBigIntMs(value: number | undefined): bigint {
-  if (typeof value !== 'number' || !Number.isFinite(value))
-    return 0n
-  return BigInt(Math.trunc(value))
-}
-
-function normalizeConfig(input: SshHostConfigInput): DesktopSshHostConfig {
-  return {
+function toProtoConfig(input: SshHostConfigInput): SshHostConfig {
+  return create(SshHostConfigSchema, {
     target: input.target.trim(),
     displayName: (input.displayName ?? '').trim(),
     user: (input.user ?? '').trim(),
@@ -107,96 +87,6 @@ function normalizeConfig(input: SshHostConfigInput): DesktopSshHostConfig {
     extraSshOptions: input.extraSshOptions
       ? [...input.extraSshOptions]
       : [],
-  }
-}
-
-function toProtoConfig(input: SshHostConfigInput): SshHostConfig {
-  const cfg = normalizeConfig(input)
-  return create(SshHostConfigSchema, {
-    target: cfg.target,
-    displayName: cfg.displayName,
-    user: cfg.user,
-    port: cfg.port,
-    identityFile: cfg.identityFile,
-    proxyJump: cfg.proxyJump,
-    remoteDataDir: cfg.remoteDataDir,
-    binarySource: cfg.binarySource as SshBinarySource,
-    transportMode: cfg.transportMode as SshTransportMode,
-    autoConnect: cfg.autoConnect,
-    forwardAgent: cfg.forwardAgent,
-    extraSshOptions: cfg.extraSshOptions,
-  })
-}
-
-function desktopHostToProto(host: DesktopSshHost): SshHost {
-  return create(SshHostSchema, {
-    id: host.id,
-    workerId: host.workerId,
-    config: create(SshHostConfigSchema, {
-      target: host.config.target,
-      displayName: host.config.displayName,
-      user: host.config.user,
-      port: host.config.port,
-      identityFile: host.config.identityFile,
-      proxyJump: host.config.proxyJump,
-      remoteDataDir: host.config.remoteDataDir,
-      binarySource: host.config.binarySource as SshBinarySource,
-      transportMode: host.config.transportMode as SshTransportMode,
-      autoConnect: host.config.autoConnect,
-      forwardAgent: host.config.forwardAgent,
-      extraSshOptions: [...host.config.extraSshOptions],
-    }),
-    status: create(SshHostStatusSchema, {
-      state: host.status.state as SshHostState,
-      stage: host.status.stage,
-      stageDetail: host.status.stageDetail,
-      progressPercent: host.status.progressPercent,
-      errorCode: host.status.errorCode as SshErrorCode,
-      errorMessage: host.status.errorMessage,
-      hostKeyType: host.status.hostKeyType,
-      hostKeyFingerprint: host.status.hostKeyFingerprint,
-      hostKeyKnownHostsEntry: host.status.hostKeyKnownHostsEntry ?? '',
-      remoteOs: host.status.remoteOs,
-      remoteArch: host.status.remoteArch,
-      remoteHostname: host.status.remoteHostname,
-      remoteWorkerVersion: host.status.remoteWorkerVersion,
-      reconnectAttempt: host.status.reconnectAttempt,
-      nextRetryAtMs: toBigIntMs(host.status.nextRetryAtMs),
-    }),
-    createdAtMs: toBigIntMs(host.createdAtMs),
-    updatedAtMs: toBigIntMs(host.updatedAtMs),
-    lastConnectedAtMs: toBigIntMs(host.lastConnectedAtMs),
-  })
-}
-
-function desktopConfigHostToProto(host: DesktopSshConfigHost): SshConfigHost {
-  return create(SshConfigHostSchema, {
-    alias: host.alias,
-    hostname: host.hostname,
-    user: host.user,
-    port: host.port,
-    proxyJump: host.proxyJump,
-    identityFile: host.identityFile,
-    alreadySaved: host.alreadySaved,
-    savedHostId: host.savedHostId,
-  })
-}
-
-function desktopTestResultToProto(res: DesktopSshTestResult): SshTestResult {
-  return create(SshTestResultSchema, {
-    reachable: res.reachable,
-    errorCode: res.errorCode as SshErrorCode,
-    errorMessage: res.errorMessage,
-    hostKeyType: res.hostKeyType,
-    hostKeyFingerprint: res.hostKeyFingerprint,
-    hostKeyKnownHostsEntry: res.hostKeyKnownHostsEntry ?? '',
-    remoteOs: res.remoteOs,
-    remoteArch: res.remoteArch,
-    remoteHostname: res.remoteHostname,
-    existingWorkerVersion: res.existingWorkerVersion,
-    existingWorkerPath: res.existingWorkerPath,
-    detectedAgents: [...res.detectedAgents],
-    latencyMs: toBigIntMs(res.latencyMs),
   })
 }
 
@@ -224,7 +114,7 @@ export async function listSshHosts(): Promise<SshHost[]> {
     if (!scope?.userId)
       return []
     const resp = await platformBridge.listSshHosts(scope)
-    return resp.hosts.map(desktopHostToProto)
+    return resp.hosts
   }
   return []
 }
@@ -249,13 +139,12 @@ export async function createSshHost(params: {
     return requireHost(resp.host, 'CreateSshHost')
   }
   if (backend === 'desktop') {
-    const host = await platformBridge.createSshHost(requireDesktopScope(), {
-      config: normalizeConfig(params.config),
+    return platformBridge.createSshHost(requireDesktopScope(), {
+      config: toProtoConfig(params.config),
       connectNow,
       trustHostKey,
       expectedHostKeyFingerprint,
     })
-    return desktopHostToProto(host)
   }
   throw new Error(UNAVAILABLE_MESSAGE)
 }
@@ -273,11 +162,10 @@ export async function updateSshHost(params: {
     return requireHost(resp.host, 'UpdateSshHost')
   }
   if (backend === 'desktop') {
-    const host = await platformBridge.updateSshHost(requireDesktopScope(), {
+    return platformBridge.updateSshHost(requireDesktopScope(), {
       id: params.id,
-      config: normalizeConfig(params.config),
+      config: toProtoConfig(params.config),
     })
-    return desktopHostToProto(host)
   }
   throw new Error(UNAVAILABLE_MESSAGE)
 }
@@ -334,13 +222,12 @@ export async function connectSshHost(params: {
     return requireHost(resp.host, 'ConnectSshHost')
   }
   if (backend === 'desktop') {
-    const host = await platformBridge.connectSshHost(requireDesktopScope(), {
+    return platformBridge.connectSshHost(requireDesktopScope(), {
       id: params.id,
       trustHostKey,
       waitOnline: false,
       expectedHostKeyFingerprint,
     })
-    return desktopHostToProto(host)
   }
   throw new Error(UNAVAILABLE_MESSAGE)
 }
@@ -364,11 +251,10 @@ export async function disconnectSshHost(params: {
     return requireHost(resp.host, 'DisconnectSshHost')
   }
   if (backend === 'desktop') {
-    const host = await platformBridge.disconnectSshHost(requireDesktopScope(), {
+    return platformBridge.disconnectSshHost(requireDesktopScope(), {
       id: params.id,
       stopRemoteWorker,
     })
-    return desktopHostToProto(host)
   }
   throw new Error(UNAVAILABLE_MESSAGE)
 }
@@ -395,12 +281,11 @@ export async function testSshHost(params: {
     return resp.result
   }
   if (backend === 'desktop') {
-    const res = await platformBridge.testSshHost(requireDesktopScope(), {
-      config: normalizeConfig(params.config),
+    return platformBridge.testSshHost(requireDesktopScope(), {
+      config: toProtoConfig(params.config),
       trustHostKey,
       expectedHostKeyFingerprint,
     })
-    return desktopTestResultToProto(res)
   }
   throw new Error(UNAVAILABLE_MESSAGE)
 }
@@ -415,13 +300,7 @@ export async function discoverSshConfigHosts(): Promise<DiscoverSshConfigHostsRe
       sshVersion: resp.sshVersion,
     }
   }
-  if (backend === 'desktop') {
-    const resp = await platformBridge.discoverSshConfigHosts(requireDesktopScope())
-    return {
-      hosts: resp.hosts.map(desktopConfigHostToProto),
-      sshAvailable: resp.sshAvailable,
-      sshVersion: resp.sshVersion,
-    }
-  }
+  if (backend === 'desktop')
+    return platformBridge.discoverSshConfigHosts(requireDesktopScope())
   throw new Error(UNAVAILABLE_MESSAGE)
 }

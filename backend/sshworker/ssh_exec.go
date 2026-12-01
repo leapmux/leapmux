@@ -50,6 +50,11 @@ type Runner struct {
 	KnownHostsPath string
 	ControlDir     string
 	Env            []string
+	// ConfineIdentityFileToSSHDir rejects identity_file paths that do not
+	// resolve inside ~/.ssh (including post-save symlink swaps) when building
+	// OpenSSH arguments. Enabled on Hub and Desktop Distributed; CLI leaves
+	// this false so --identity accepts arbitrary local paths.
+	ConfineIdentityFileToSSHDir bool
 }
 
 func (r *Runner) sshBin() string {
@@ -258,6 +263,11 @@ func (r *Runner) BuildSSHArgs(cfg *leapmuxv1.SshHostConfig, mode RunMode, tempKn
 	}
 
 	if idFile := cfg.GetIdentityFile(); idFile != "" {
+		if r != nil && r.ConfineIdentityFileToSSHDir {
+			if err := ValidateConfinedIdentityFile(idFile); err != nil {
+				return nil, err
+			}
+		}
 		args = append(args, "-i", idFile)
 	}
 	if pj := cfg.GetProxyJump(); pj != "" {

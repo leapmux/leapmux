@@ -229,7 +229,7 @@ func (p *BridgeProxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "forbidden on SSH worker bridge", http.StatusForbidden)
 		return
 	}
-	if isWebSocketUpgrade(r) {
+	if hubtransport.IsWebSocketUpgrade(r) {
 		p.wsProxy.ServeHTTP(w, r)
 		return
 	}
@@ -281,11 +281,4 @@ func isAllowedBridgeRequest(r *http.Request) bool {
 	}
 
 	return false
-}
-
-// isWebSocketUpgrade matches net/http and hubtransport's exact WebSocket
-// handshake test so upgrade requests always take the HTTP/1.1 lane.
-func isWebSocketUpgrade(req *http.Request) bool {
-	return httpguts.HeaderValuesContainsToken(req.Header["Connection"], "Upgrade") &&
-		strings.EqualFold(req.Header.Get("Upgrade"), "websocket")
 }

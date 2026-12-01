@@ -7,6 +7,7 @@ import (
 
 	"github.com/leapmux/leapmux/internal/hub/keystore"
 	"github.com/leapmux/leapmux/internal/hub/store"
+	"github.com/leapmux/leapmux/sshworker/sshconfig"
 )
 
 // KeyColumnKind identifies the Go scalar type scanned for a primary-key or
@@ -313,7 +314,7 @@ func OpenSettingRow(ks *keystore.Keystore, key string, valCt, secCt keystore.Nul
 
 // SealSshHostConfig serializes and encrypts cfg for ssh_hosts.config_payload
 // bound to hostID via SshHostConfigPayloadAAD.
-func SealSshHostConfig(ks *keystore.Keystore, hostID string, cfg store.SshHostConfigPayload) (keystore.Ciphertext, error) {
+func SealSshHostConfig(ks *keystore.Keystore, hostID string, cfg sshconfig.Payload) (keystore.Ciphertext, error) {
 	raw, err := json.Marshal(cfg)
 	if err != nil {
 		return keystore.Ciphertext{}, fmt.Errorf("marshal ssh host config %q: %w", hostID, err)
@@ -326,14 +327,14 @@ func SealSshHostConfig(ks *keystore.Keystore, hostID string, cfg store.SshHostCo
 }
 
 // OpenSshHostConfig decrypts and deserializes ssh_hosts.config_payload for hostID.
-func OpenSshHostConfig(ks *keystore.Keystore, hostID string, ct keystore.Ciphertext) (store.SshHostConfigPayload, error) {
+func OpenSshHostConfig(ks *keystore.Keystore, hostID string, ct keystore.Ciphertext) (sshconfig.Payload, error) {
 	raw, err := ks.OpenBytes(ct, SshHostConfigPayloadAAD(hostID))
 	if err != nil {
-		return store.SshHostConfigPayload{}, fmt.Errorf("open ssh host config %q: %w", hostID, err)
+		return sshconfig.Payload{}, fmt.Errorf("open ssh host config %q: %w", hostID, err)
 	}
-	var cfg store.SshHostConfigPayload
+	var cfg sshconfig.Payload
 	if err := json.Unmarshal(raw, &cfg); err != nil {
-		return store.SshHostConfigPayload{}, fmt.Errorf("unmarshal ssh host config %q: %w", hostID, err)
+		return sshconfig.Payload{}, fmt.Errorf("unmarshal ssh host config %q: %w", hostID, err)
 	}
 	return cfg, nil
 }

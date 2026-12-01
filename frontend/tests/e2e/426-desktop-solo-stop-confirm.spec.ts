@@ -1,7 +1,9 @@
 import type { Page } from '@playwright/test'
 import type { SoloBusyWork } from '../../src/api/platformBridge'
+import { create, toBinary } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { TAURI_EVENT_APP_CONFIRM_QUIT } from '../../src/generated/contracts/desktop'
+import { ListSshHostsDesktopResponseSchema, ResetSshHostsDesktopResponseSchema } from '../../src/generated/proto/leapmux/desktop/v1/frame_pb'
 import { test } from './fixtures'
 import { createWorkspaceViaAPI, deregisterWorkerViaAPI, openAgentViaAPI } from './helpers/api'
 import { finishCleanup } from './helpers/cleanup'
@@ -57,7 +59,15 @@ const EMPTY_BUSY_WORK: SoloBusyWork = {
  */
 async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: SoloBusyWork) {
   await installDesktopBridgeMock(page)
-  await page.addInitScript(({ quitEvent, initialBusyWork }) => {
+  const listSshHostsBytes = Array.from(toBinary(
+    ListSshHostsDesktopResponseSchema,
+    create(ListSshHostsDesktopResponseSchema, { hosts: [], resetEpoch: 1n }),
+  ))
+  const resetSshHostsBytes = Array.from(toBinary(
+    ResetSshHostsDesktopResponseSchema,
+    create(ResetSshHostsDesktopResponseSchema, { resetEpoch: 2n }),
+  ))
+  await page.addInitScript(({ quitEvent, initialBusyWork, listSshHostsBytes, resetSshHostsBytes }) => {
     const win = window as any
     let connected = true
     let shellMode: 'solo' | 'launcher' = 'solo'
@@ -147,9 +157,9 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: SoloBus
         case 'list_tunnels':
           return Promise.resolve({ tunnels: [], channelEpoch: 'epoch-1' })
         case 'list_ssh_hosts':
-          return Promise.resolve({ hosts: [], resetEpoch: 1 })
+          return Promise.resolve(listSshHostsBytes)
         case 'reset_ssh_hosts':
-          return Promise.resolve({ resetEpoch: 2 })
+          return Promise.resolve(resetSshHostsBytes)
         case 'reset_tunnels':
         case 'set_desktop_behavior':
         case 'save_window_geometry':
@@ -168,6 +178,8 @@ async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: SoloBus
   }, {
     quitEvent: TAURI_EVENT_APP_CONFIRM_QUIT,
     initialBusyWork,
+    listSshHostsBytes,
+    resetSshHostsBytes,
   })
 }
 

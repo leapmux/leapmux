@@ -2,14 +2,40 @@ import type { TunnelConfig } from './platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
-import { create, toBinary } from '@bufbuild/protobuf'
+import { create, fromBinary, toBinary } from '@bufbuild/protobuf'
 import { clearMocks, mockIPC, mockWindows } from '@tauri-apps/api/mocks'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { BrowserAuthKind, HeaderValuesSchema, ProxyHttpResponseSchema, RelayCloseSchema, RelayReadResponseSchema } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
+import {
+  BrowserAuthKind,
+  ConnectSshHostDesktopResponseSchema,
+  CreateSshHostDesktopResponseSchema,
+  DisconnectSshHostDesktopResponseSchema,
+  DiscoverSshConfigHostsDesktopResponseSchema,
+  HeaderValuesSchema,
+  ListSshHostsDesktopResponseSchema,
+  ProxyHttpResponseSchema,
+  RelayCloseSchema,
+  RelayReadResponseSchema,
+  ResetSshHostsDesktopResponseSchema,
+  TestSshHostDesktopResponseSchema,
+  UpdateSshHostDesktopResponseSchema,
+} from '~/generated/proto/leapmux/desktop/v1/frame_pb'
+import {
+  SshBinarySource,
+  SshConfigHostSchema,
+  SshErrorCode,
+  SshHostConfigSchema,
+  SshHostSchema,
+  SshHostStage,
+  SshHostState,
+  SshHostStatusSchema,
+  SshTestResultSchema,
+  SshTransportMode,
+} from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { deferred, settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
-import { decodeProxyResponse as decodeProxyResponseEnvelope, desktopFetch, desktopHub, getCapabilities, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetPlatformRuntimeState, resetSshBridgeStateForTests, restoreWindowGeometry, windowExitFullscreen } from './platformBridge'
+import { decodeProxyResponse as decodeProxyResponseEnvelope, desktopFetch, desktopHub, getCapabilities, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen } from './platformBridge'
 import { TauriRelayWebSocket } from './tauriRelaySocket'
 
 // isMac() in ~/lib/shortcuts/platform caches the UA-detected platform on
@@ -743,11 +769,11 @@ describe('platformBridge tunnel operations', () => {
     const calls: Array<[string, unknown]> = []
     let resets = 0
     const resetStatuses: Array<unknown | null> = []
-    const stopThrowingStatus = platformBridge.onTunnelResetStatusChange((status) => {
+    const stopThrowingStatus = platformBridge.onDesktopResetStatusChange((status) => {
       if (status === null)
         throw new Error('observer failed on reset success')
     })
-    const stopResetStatus = platformBridge.onTunnelResetStatusChange(status => resetStatuses.push(status))
+    const stopResetStatus = platformBridge.onDesktopResetStatusChange(status => resetStatuses.push(status))
     mockIPC((cmd, args) => {
       calls.push([cmd, args])
       switch (cmd) {
@@ -853,7 +879,7 @@ describe('platformBridge tunnel operations', () => {
       cause: expect.objectContaining({ message: 'desktop unavailable' }),
     })
     adopt('successor')
-    await platformBridge.retryTunnelReset()
+    await platformBridge.retryDesktopReset()
     await platformBridge.deleteTunnel('tunnel', scope)
     expect(calls).toEqual([
       [
@@ -2485,16 +2511,44 @@ describe('platformBridge Desktop SSH host commands', () => {
     signal: new AbortController().signal,
   })
 
+  const distributedRuntimeState = {
+    shellMode: 'distributed',
+    connected: true,
+    hubUrl: 'https://hub.example',
+    capabilities: {
+      mode: 'tauri-desktop-distributed',
+      tunnels: true,
+      sshHosts: true,
+      appControl: true,
+      windowControl: true,
+      systemPermissions: true,
+      localSolo: false,
+    },
+  }
+
+  function encodeListSshResponse(hosts: ReturnType<typeof create<typeof SshHostSchema>>[], resetEpoch: bigint): Uint8Array {
+    return toBinary(ListSshHostsDesktopResponseSchema, create(ListSshHostsDesktopResponseSchema, {
+      hosts,
+      resetEpoch,
+    }))
+  }
+
+  function encodeResetSshResponse(resetEpoch: bigint): Uint8Array {
+    return toBinary(ResetSshHostsDesktopResponseSchema, create(ResetSshHostsDesktopResponseSchema, {
+      resetEpoch,
+    }))
+  }
+
   beforeEach(() => {
     (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__ = {}
     resetPlatformRuntimeState()
-    resetSshBridgeStateForTests()
+    resetDesktopBridgeStateForTests()
   })
 
   afterEach(() => {
     clearMocks()
     resetPlatformRuntimeState()
-    resetSshBridgeStateForTests()
+    resetDesktopBridgeStateForTests()
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
   })
 
@@ -2526,58 +2580,81 @@ describe('platformBridge Desktop SSH host commands', () => {
     expect(invoked).toEqual(['get_runtime_state'])
   })
 
-  it('fences create_ssh_host and reset_ssh_hosts on resetEpoch in distributed mode', async () => {
+  it('encodes protobuf SshHostConfig inputs, decodes raw protobuf responses, and fences on resetEpoch', async () => {
     const calls: Array<{ cmd: string, args: unknown }> = []
-    let epoch = 1
+    let epoch = 1n
     mockIPC((cmd, args) => {
       calls.push({ cmd, args })
-      if (cmd === 'get_runtime_state') {
-        return {
-          shellMode: 'distributed',
-          connected: true,
-          hubUrl: 'https://hub.example',
-          capabilities: {
-            mode: 'tauri-desktop-distributed',
-            tunnels: true,
-            sshHosts: true,
-            appControl: true,
-            windowControl: true,
-            systemPermissions: true,
-            localSolo: false,
-          },
-        }
-      }
+      if (cmd === 'get_runtime_state')
+        return distributedRuntimeState
       if (cmd === 'list_ssh_hosts')
-        return { hosts: [], resetEpoch: epoch }
-      if (cmd === 'create_ssh_host') {
-        return {
+        return encodeListSshResponse([], epoch)
+      if (cmd === 'create_ssh_host' || cmd === 'update_ssh_host') {
+        const rawConfig = (args as { config: number[] }).config
+        const decodedConfig = fromBinary(SshHostConfigSchema, new Uint8Array(rawConfig))
+        const host = create(SshHostSchema, {
           id: 'ssh-1',
           workerId: '',
-          config: (args as { config: unknown }).config,
-          status: {
-            state: 1,
-            stage: '',
-            stageDetail: '',
+          config: decodedConfig,
+          status: create(SshHostStatusSchema, {
+            state: SshHostState.DISCONNECTED,
+            stage: SshHostStage.UNSPECIFIED,
             progressPercent: -1,
-            errorCode: 0,
-            errorMessage: '',
-            hostKeyType: '',
-            hostKeyFingerprint: '',
-            remoteOs: '',
-            remoteArch: '',
-            remoteHostname: '',
-            remoteWorkerVersion: '',
-            reconnectAttempt: 0,
-            nextRetryAtMs: 0,
-          },
-          createdAtMs: 1000,
-          updatedAtMs: 1000,
-          lastConnectedAtMs: 0,
-        }
+            errorCode: SshErrorCode.UNSPECIFIED,
+          }),
+          createdAtMs: 1000n,
+          updatedAtMs: 1000n,
+          lastConnectedAtMs: 0n,
+        })
+        return cmd === 'create_ssh_host'
+          ? toBinary(CreateSshHostDesktopResponseSchema, create(CreateSshHostDesktopResponseSchema, { host }))
+          : toBinary(UpdateSshHostDesktopResponseSchema, create(UpdateSshHostDesktopResponseSchema, { host }))
+      }
+      if (cmd === 'connect_ssh_host' || cmd === 'disconnect_ssh_host') {
+        const host = create(SshHostSchema, {
+          id: (args as { id: string }).id,
+          workerId: cmd === 'connect_ssh_host'
+            ? 'wrk-1'
+            : '',
+          status: create(SshHostStatusSchema, {
+            state: cmd === 'connect_ssh_host'
+              ? SshHostState.CONNECTED
+              : SshHostState.DISCONNECTED,
+            stage: cmd === 'connect_ssh_host'
+              ? SshHostStage.READY
+              : SshHostStage.UNSPECIFIED,
+          }),
+        })
+        return cmd === 'connect_ssh_host'
+          ? toBinary(ConnectSshHostDesktopResponseSchema, create(ConnectSshHostDesktopResponseSchema, { host }))
+          : toBinary(DisconnectSshHostDesktopResponseSchema, create(DisconnectSshHostDesktopResponseSchema, { host }))
+      }
+      if (cmd === 'test_ssh_host') {
+        const rawConfig = (args as { config: number[] }).config
+        const decodedConfig = fromBinary(SshHostConfigSchema, new Uint8Array(rawConfig))
+        return toBinary(TestSshHostDesktopResponseSchema, create(TestSshHostDesktopResponseSchema, {
+          result: create(SshTestResultSchema, {
+            reachable: true,
+            remoteHostname: decodedConfig.target,
+            remoteOs: 'linux',
+            remoteArch: 'arm64',
+            detectedAgents: ['claude'],
+            latencyMs: 35n,
+          }),
+        }))
+      }
+      if (cmd === 'discover_ssh_config_hosts') {
+        return toBinary(DiscoverSshConfigHostsDesktopResponseSchema, create(DiscoverSshConfigHostsDesktopResponseSchema, {
+          hosts: [
+            create(SshConfigHostSchema, { alias: 'gpu-box', hostname: '10.0.0.42', port: 22 }),
+          ],
+          sshAvailable: true,
+          sshVersion: 'OpenSSH_9.9',
+        }))
       }
       if (cmd === 'reset_ssh_hosts') {
         epoch++
-        return { resetEpoch: epoch }
+        return encodeResetSshResponse(epoch)
       }
       return undefined
     })
@@ -2586,26 +2663,61 @@ describe('platformBridge Desktop SSH host commands', () => {
     const disposeScope = platformBridge.setTunnelTrustScope(() => scope)
     try {
       await platformBridge.getRuntimeState()
+      const inputConfig = create(SshHostConfigSchema, {
+        target: 'gpu-box',
+        displayName: 'GPU',
+        port: 2222,
+        binarySource: SshBinarySource.AUTO,
+        transportMode: SshTransportMode.BRIDGE,
+        extraSshOptions: ['ServerAliveInterval=30'],
+      })
       const created = await platformBridge.createSshHost(scope, {
-        config: {
-          target: 'gpu-box',
-          displayName: 'GPU',
-          user: '',
-          port: 0,
-          identityFile: '',
-          proxyJump: '',
-          remoteDataDir: '',
-          binarySource: 1,
-          transportMode: 1,
-          autoConnect: false,
-          forwardAgent: false,
-          extraSshOptions: [],
-        },
+        config: inputConfig,
         connectNow: false,
         trustHostKey: false,
         expectedHostKeyFingerprint: '',
       })
       expect(created.id).toBe('ssh-1')
+      expect(created.config?.target).toBe('gpu-box')
+      expect(created.config?.port).toBe(2222)
+      expect(created.config?.extraSshOptions).toEqual(['ServerAliveInterval=30'])
+
+      const createCall = calls.find(c => c.cmd === 'create_ssh_host')
+      expect(Array.isArray((createCall?.args as { config: unknown }).config)).toBe(true)
+
+      const updated = await platformBridge.updateSshHost(scope, {
+        id: 'ssh-1',
+        config: create(SshHostConfigSchema, { target: 'gpu-box', displayName: 'GPU v2' }),
+      })
+      expect(updated.config?.displayName).toBe('GPU v2')
+
+      const connected = await platformBridge.connectSshHost(scope, {
+        id: 'ssh-1',
+        trustHostKey: false,
+        waitOnline: false,
+        expectedHostKeyFingerprint: '',
+      })
+      expect(connected.workerId).toBe('wrk-1')
+      expect(connected.status?.stage).toBe(SshHostStage.READY)
+
+      const disconnected = await platformBridge.disconnectSshHost(scope, {
+        id: 'ssh-1',
+        stopRemoteWorker: false,
+      })
+      expect(disconnected.status?.state).toBe(SshHostState.DISCONNECTED)
+
+      const testResult = await platformBridge.testSshHost(scope, {
+        config: inputConfig,
+        trustHostKey: false,
+        expectedHostKeyFingerprint: '',
+      })
+      expect(testResult.reachable).toBe(true)
+      expect(testResult.remoteHostname).toBe('gpu-box')
+      expect(testResult.latencyMs).toBe(35n)
+
+      const discovered = await platformBridge.discoverSshConfigHosts(scope)
+      expect(discovered.sshAvailable).toBe(true)
+      expect(discovered.hosts.map(h => h.alias)).toEqual(['gpu-box'])
 
       await platformBridge.resetSshHosts(scope)
       const resetCall = calls.find(c => c.cmd === 'reset_ssh_hosts')
@@ -2616,34 +2728,22 @@ describe('platformBridge Desktop SSH host commands', () => {
     }
   })
 
-  it('retries a failed reset_ssh_hosts on the next listSshHosts instead of wedging forever', async () => {
+  it('surfaces failed reset_ssh_hosts via desktop reset listeners and clears on retryDesktopReset', async () => {
     let resetAttempts = 0
-    let epoch = 1
+    let epoch = 1n
+    const statuses: Array<unknown | null> = []
+    const stopStatus = platformBridge.onDesktopResetStatusChange(status => statuses.push(status))
     mockIPC((cmd) => {
-      if (cmd === 'get_runtime_state') {
-        return {
-          shellMode: 'distributed',
-          connected: true,
-          hubUrl: 'https://hub.example',
-          capabilities: {
-            mode: 'tauri-desktop-distributed',
-            tunnels: true,
-            sshHosts: true,
-            appControl: true,
-            windowControl: true,
-            systemPermissions: true,
-            localSolo: false,
-          },
-        }
-      }
+      if (cmd === 'get_runtime_state')
+        return distributedRuntimeState
       if (cmd === 'list_ssh_hosts')
-        return { hosts: [], resetEpoch: epoch }
+        return encodeListSshResponse([], epoch)
       if (cmd === 'reset_ssh_hosts') {
         resetAttempts++
         if (resetAttempts === 1)
           throw new Error('transient sidecar reset failure')
         epoch++
-        return { resetEpoch: epoch }
+        return encodeResetSshResponse(epoch)
       }
       return undefined
     })
@@ -2656,13 +2756,84 @@ describe('platformBridge Desktop SSH host commands', () => {
       await platformBridge.getRuntimeState()
       await expect(platformBridge.resetSshHosts(outgoing)).rejects.toThrow(/desktop SSH reset/)
 
-      // Switch to the next account; listSshHosts must retry and clear the failed reset.
+      // Listing stays fenced until the user triggers retryDesktopReset (or an explicit mutation).
       activeScope = incoming
-      const res = await platformBridge.listSshHosts(incoming)
+      await expect(platformBridge.listSshHosts(incoming)).rejects.toThrow(/desktop SSH reset/)
+      expect(resetAttempts).toBe(1)
+      expect(statuses).toHaveLength(2)
+      expect(statuses[0]).toBeNull()
+      expect(statuses[1]).toBeInstanceOf(Error)
+
+      await platformBridge.retryDesktopReset()
       expect(resetAttempts).toBe(2)
+      expect(statuses).toHaveLength(3)
+      expect(statuses[2]).toBeNull()
+
+      const res = await platformBridge.listSshHosts(incoming)
       expect(res.resetEpoch).toBe(2)
     }
     finally {
+      stopStatus()
+      disposeScope()
+    }
+  })
+
+  it('combines tunnel and ssh reset failures and clears each independently on retryDesktopReset', async () => {
+    let tunnelResets = 0
+    let sshResets = 0
+    let sshEpoch = 1n
+    const statuses: Array<unknown | null> = []
+    const stopStatus = platformBridge.onDesktopResetStatusChange(status => statuses.push(status))
+    mockIPC((cmd) => {
+      if (cmd === 'get_runtime_state')
+        return distributedRuntimeState
+      if (cmd === 'list_tunnels')
+        return { tunnels: [], channelEpoch: 'tunnel-epoch-1' }
+      if (cmd === 'reset_tunnels') {
+        tunnelResets++
+        if (tunnelResets === 1)
+          throw new Error('tunnel reset failed')
+        return undefined
+      }
+      if (cmd === 'list_ssh_hosts')
+        return encodeListSshResponse([], sshEpoch)
+      if (cmd === 'reset_ssh_hosts') {
+        sshResets++
+        if (sshResets <= 2)
+          throw new Error('ssh reset failed')
+        sshEpoch++
+        return encodeResetSshResponse(sshEpoch)
+      }
+      return undefined
+    })
+
+    const outgoing = makeScope('user-a')
+    const disposeScope = platformBridge.setTunnelTrustScope(() => outgoing)
+    try {
+      await platformBridge.getRuntimeState()
+      await expect(platformBridge.resetTunnels(outgoing)).rejects.toThrow(/desktop tunnel reset/)
+      await expect(platformBridge.resetSshHosts(outgoing)).rejects.toThrow(/desktop SSH reset/)
+
+      const combined = statuses.at(-1)
+      expect(combined).toBeInstanceOf(Error)
+      expect((combined as Error).message).toContain('desktop tunnel reset')
+      expect((combined as Error).message).toContain('desktop SSH reset')
+
+      // First retry clears tunnel reset, while SSH reset still fails and stays visible.
+      await expect(platformBridge.retryDesktopReset()).rejects.toThrow(/desktop SSH reset/)
+      const remaining = statuses.at(-1)
+      expect(remaining).toBeInstanceOf(Error)
+      expect((remaining as Error).message).not.toContain('desktop tunnel reset')
+      expect((remaining as Error).message).toContain('desktop SSH reset')
+
+      // Second retry clears the remaining SSH reset failure without re-running tunnel reset.
+      await platformBridge.retryDesktopReset()
+      expect(tunnelResets).toBe(2)
+      expect(sshResets).toBe(3)
+      expect(statuses.at(-1)).toBeNull()
+    }
+    finally {
+      stopStatus()
       disposeScope()
     }
   })

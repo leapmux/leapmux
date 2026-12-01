@@ -142,7 +142,10 @@ func (s *AuthService) loginVerificationOutcome(ctx context.Context, user *store.
 // must report the row that the outcome left, as GetCurrentUser does.
 func (s *AuthService) loginSessionReport(ctx context.Context, user *store.User, elevation auth.Elevation) *leapmuxv1.SessionReport {
 	outcome, wrote := s.loginVerificationOutcome(ctx, user)
-	report := &leapmuxv1.SessionReport{EmailVerification: emailVerificationToProto(outcome)}
+	report := &leapmuxv1.SessionReport{
+		EmailVerification: emailVerificationToProto(outcome),
+		CanManageSshHosts: s.canManageSshHosts(user),
+	}
 	if !elevation.IsZero() {
 		report.ElevationExpiresAt = timestamppb.New(elevation.ExpiresAt)
 	}

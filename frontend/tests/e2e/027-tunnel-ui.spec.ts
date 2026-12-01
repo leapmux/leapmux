@@ -2,10 +2,12 @@ import type { Locator, Page } from '@playwright/test'
 import type { TunnelConfig, TunnelInfo, TunnelKeyMismatch } from '../../src/api/platformBridge'
 import type { StorageAccount } from '../../src/lib/browserStorage'
 import { join } from 'node:path'
+import { create, toBinary } from '@bufbuild/protobuf'
 import { expect } from '@playwright/test'
 import { decodeProxyResponse } from '~/api/platformBridge'
 import { TAURI_EVENT_TUNNELS_CHANGED } from '../../src/generated/contracts/desktop'
 import { MLKEM_PUBLIC_KEY_SIZE, SLHDSA_PUBLIC_KEY_SIZE, X25519_PUBLIC_KEY_SIZE } from '../../src/generated/contracts/wire'
+import { ListSshHostsDesktopResponseSchema, ResetSshHostsDesktopResponseSchema } from '../../src/generated/proto/leapmux/desktop/v1/frame_pb'
 import { accountStorageKey, KEY_KEY_PINS, storageAccountFor } from '../../src/lib/browserStorage'
 import { keyFingerprintHex } from '../../src/lib/fingerprint'
 import { test } from './fixtures'
@@ -71,7 +73,15 @@ function createArguments(page: Page): Promise<NativeCreate[]> {
  */
 async function addTunnelMockInitScript(page: Page, expectedUserId: string) {
   await installDesktopBridgeMock(page)
-  return page.addInitScript(({ expectedKeyHexLength, expectedUserId, tunnelEvent }) => {
+  const listSshHostsBytes = Array.from(toBinary(
+    ListSshHostsDesktopResponseSchema,
+    create(ListSshHostsDesktopResponseSchema, { hosts: [], resetEpoch: 1n }),
+  ))
+  const resetSshHostsBytes = Array.from(toBinary(
+    ResetSshHostsDesktopResponseSchema,
+    create(ResetSshHostsDesktopResponseSchema, { resetEpoch: 2n }),
+  ))
+  return page.addInitScript(({ expectedKeyHexLength, expectedUserId, tunnelEvent, listSshHostsBytes, resetSshHostsBytes }) => {
     const win = window as any
     const tunnels: Array<{ expectedUserId: string, info: TunnelInfo }> = []
     let epochNumber = 1
@@ -140,9 +150,9 @@ async function addTunnelMockInitScript(page: Page, expectedUserId: string) {
           }
           return Promise.resolve()
         case 'list_ssh_hosts':
-          return Promise.resolve({ hosts: [], resetEpoch: 1 })
+          return Promise.resolve(listSshHostsBytes)
         case 'reset_ssh_hosts':
-          return Promise.resolve({ resetEpoch: 2 })
+          return Promise.resolve(resetSshHostsBytes)
         case 'get_runtime_state':
           return Promise.resolve({
             shellMode: 'distributed',
@@ -166,6 +176,8 @@ async function addTunnelMockInitScript(page: Page, expectedUserId: string) {
     expectedKeyHexLength: EXPECTED_KEY_HEX_LENGTH,
     expectedUserId,
     tunnelEvent: TAURI_EVENT_TUNNELS_CHANGED,
+    listSshHostsBytes,
+    resetSshHostsBytes,
   })
 }
 

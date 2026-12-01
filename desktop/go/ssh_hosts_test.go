@@ -558,3 +558,65 @@ func TestAppSshHostsRPCDispatchAndShutdownRefusal(t *testing.T) {
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "shutting down")
 }
+
+func TestDesktopSshManagerConfinesIdentityFileToSSHDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("USERPROFILE", home)
+	sshDir := filepath.Join(home, ".ssh")
+	require.NoError(t, os.MkdirAll(sshDir, 0o700))
+
+	keyInSSH := filepath.Join(sshDir, "id_desktop")
+	require.NoError(t, os.WriteFile(keyInSSH, []byte("key"), 0o600))
+	outsideKey := filepath.Join(home, "outside.key")
+	require.NoError(t, os.WriteFile(outsideKey, []byte("secret"), 0o600))
+
+	_, _, proxy := startFakeDistributedHub(t)
+	mgr := NewDesktopSshManager("")
+	require.NotNil(t, mgr.runner)
+	assert.True(t, mgr.runner.ConfineIdentityFileToSSHDir, "Desktop Distributed runner must enforce execution-time ~/.ssh confinement")
+	mgr.storeDir = filepath.Join(t.TempDir(), "ssh-hosts")
+	t.Cleanup(mgr.CloseAll)
+	mgr.SetDistributedProxy(proxy)
+
+	listResp, err := mgr.ListSshHosts(&desktoppb.ListSshHostsDesktopRequest{
+		Auth: &desktoppb.DesktopSshAuthContext{ExpectedUserId: "user-a"},
+	})
+	require.NoError(t, err)
+	authCtx := &desktoppb.DesktopSshAuthContext{
+		ExpectedUserId: "user-a",
+		ResetEpoch:     listResp.GetResetEpoch(),
+	}
+
+	// CreateSshHost rejects identity_file outside ~/.ssh.
+	_, err = mgr.CreateSshHost(context.Background(), &desktoppb.CreateSshHostDesktopRequest{
+		Auth:   authCtx,
+		Config: &leapmuxv1.SshHostConfig{Target: "box.example", IdentityFile: outsideKey},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must reside inside")
+
+	// CreateSshHost accepts identity_file inside ~/.ssh.
+	created, err := mgr.CreateSshHost(context.Background(), &desktoppb.CreateSshHostDesktopRequest{
+		Auth:   authCtx,
+		Config: &leapmuxv1.SshHostConfig{Target: "box.example", IdentityFile: keyInSSH},
+	})
+	require.NoError(t, err)
+
+	// UpdateSshHost rejects identity_file outside ~/.ssh.
+	_, err = mgr.UpdateSshHost(context.Background(), &desktoppb.UpdateSshHostDesktopRequest{
+		Auth:   authCtx,
+		Id:     created.GetHost().GetId(),
+		Config: &leapmuxv1.SshHostConfig{Target: "box.example", IdentityFile: outsideKey},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must reside inside")
+
+	// TestSshHost rejects identity_file outside ~/.ssh.
+	_, err = mgr.TestSshHost(context.Background(), &desktoppb.TestSshHostDesktopRequest{
+		Auth:   authCtx,
+		Config: &leapmuxv1.SshHostConfig{Target: "box.example", IdentityFile: outsideKey},
+	})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "must reside inside")
+}
