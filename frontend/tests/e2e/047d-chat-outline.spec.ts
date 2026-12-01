@@ -278,11 +278,11 @@ test.describe('chat outline and episode header', () => {
       await expect(prevBtn).toBeEnabled()
       await expect(backBtn).toBeEnabled()
 
-      // Coarse pointers use 36px touch targets inside the taller 44px episode header.
+      // Coarse pointers use 30×28px touch targets inside the 38px episode header.
       const prevBox = await prevBtn.boundingBox()
       expect(prevBox).not.toBeNull()
-      expect(prevBox!.width).toBeGreaterThanOrEqual(35)
-      expect(prevBox!.height).toBeGreaterThanOrEqual(34)
+      expect(prevBox!.width).toBeGreaterThanOrEqual(29)
+      expect(prevBox!.height).toBeGreaterThanOrEqual(26)
 
       await prevBtn.click()
       await expect(visibleOnly(page.locator(EPISODE_HEADER))).toContainText('Alpha')

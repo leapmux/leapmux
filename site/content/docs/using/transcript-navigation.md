@@ -41,6 +41,8 @@ You can jump to any landmark without losing track of where you are in the transc
 4. On a mouse or trackpad, you can also turn the scroll wheel while holding a track press to step one landmark at a time, then release to commit the jump.
 5. To cancel without jumping, drag back onto the viewport thumb (**Stay here**) and release.
 
+{{< screenshot src="transcript-scroll-rail-scrub" alt="Cropped view of the LeapMux scroll rail during an active press-and-scrub showing the rail caret and the floating landmark lens in Fine steps mode" caption="Sliding horizontally away from the scroll rail while scrubbing engages Fine steps mode, pinning the rail caret and slowing movement through dense landmarks." >}}
+
 ### Dragging the thumb
 
 Press and drag the shaded viewport thumb directly to scroll continuously to any position, independent of landmark marks.
@@ -52,7 +54,7 @@ Once a conversation has at least one landmark, an **episode header** appears abo
 On scrollable transcripts, a split navigation pill (`↩` | `↑` | `↓`) sits on the right side of the episode header, aligned directly with the docked Outline panel and landmark lens:
 
 - **`↩` (Go Back in Chat):** Highlights in teal after any landmark jump. Click it (or press `⌥⌘B` / `Ctrl+Alt+B`) to return to your previous scroll position.
-- **`↑` / `↓` (Previous / Next prompt):** Hop one prompt at a time; buttons disable at the first and last prompts, and their tooltips show your active bindings. On touch screens, the pill scales up to `36px` targets for comfortable tapping.
+- **`↑` / `↓` (Previous / Next prompt):** Hop one prompt at a time; buttons disable at the first and last prompts, and their tooltips show your active bindings. On touch screens, the pill scales up to `30×28px` targets inside a `38px` header bar.
 
 {{< screenshot src="transcript-outline-panel" alt="LeapMux chat pane with the docked Outline panel open on the right showing prompt count, All, Needs you, Errors, and Reports filter tabs, prompt search input, an expanded episode with its nested turn entry, and the aligned episode header Back, Previous prompt, and Next prompt pill" caption="The Outline groups landmarks by prompt with filters, live prompt search, and expandable episode entries, aligned directly beneath the episode header Back and prompt-step pill." >}}
 
@@ -61,7 +63,18 @@ Click the episode header — or press `⌥⌘O` / `Ctrl+Alt+O` — to open the *
 - **Filter tabs:** Switch between **All** (episodes grouped by prompt), **Needs you** (finished turns waiting for you, interrupted turns, failed turns, and agent errors), **Errors**, and **Reports** (subagent reports and compactions).
 - **Prompt search:** Type in **Filter prompts** to narrow episodes by prompt text across the full session history.
 - **Expandable episodes:** Under **All**, click the chevron beside any episode to inspect its individual turns, errors, subagent reports, and compactions along a vertical tree guide.
-- **Responsive layout:** On wide panes, the Outline opens as a docked floating panel beside the rail. On narrow screens and phones, it drops down directly below the episode header over a translucent backdrop scrim; tap the scrim to close, or tap any episode to jump and dismiss the sheet automatically.
+
+{{< screenshot src="transcript-outline-filtered" alt="Cropped view of the docked Outline panel filtered to Needs you showing newest-first finished, interrupted, and failed turns aligned beneath the episode header Back and prompt-step pill" caption="Filtering the Outline to Needs you narrows a long transcript to finished, interrupted, and failed turns in newest-first order." >}}
+
+### Touch and mobile layout
+
+On narrow panes and phones, the episode header scales its `[ ↩ | ↑ | ↓ ]` pill to `30×28px` touch targets inside a `38px` bar — matching the mobile tab bar chip height and the **New since** pill while leaving room for the prompt label.
+
+{{< screenshot src="transcript-header-mobile" alt="Cropped mobile view showing the 38px touch episode header with the teal Back button and 30×28px Previous and Next prompt buttons above a scrolled transcript and lit scroll rail" caption="On touch screens, the episode header pill uses 30×28px targets with an active teal Back button after jumping to an earlier turn." >}}
+
+Tapping the episode header drops the full-width **Outline** straight down beneath the header over a translucent backdrop scrim. Tap the scrim (or the header again) to close, or tap any episode to jump and dismiss the sheet automatically.
+
+{{< screenshot src="transcript-outline-mobile" alt="Mobile view of LeapMux with the full-width Outline sheet dropped down directly below the episode header over a translucent backdrop scrim, listing prompts newest first" caption="On phones and narrow panes, the Outline drops down flush beneath the episode header over a tappable scrim." >}}
 
 ## Keyboard stepping and Back
 

@@ -6,12 +6,14 @@ import { OUTLINE_PANEL_MIN_WIDTH_PX } from './outlineModel'
 
 /** Fixed height (px) of the episode header bar above the transcript on fine pointers. */
 const EPISODE_HEADER_HEIGHT_PX = 32
-/** Taller header height (px) on coarse pointers to fit 36px touch navigation buttons. */
-const EPISODE_HEADER_COARSE_HEIGHT_PX = 44
+/** Taller header height (px) on coarse pointers to fit 28px touch controls while staying slimmer than the TabBar. */
+const EPISODE_HEADER_COARSE_HEIGHT_PX = 38
 /** Interactive control height (px) inside the header on fine pointers. */
 const HEADER_CONTROL_PX = 24
-/** Interactive control height (px) inside the header on coarse pointers. */
-const HEADER_CONTROL_COARSE_PX = 36
+/** Interactive control height (px) inside the header on coarse pointers, matching the mobile TabBar chip. */
+const HEADER_CONTROL_COARSE_PX = 28
+/** Segment width (px) of each button in the coarse-pointer navigation pill. */
+const HEADER_STEP_COARSE_WIDTH_PX = 30
 
 export const header = style({
   'display': 'flex',
@@ -231,7 +233,7 @@ export const stepButton = style([
     'transition': 'color var(--transition-fast), background-color var(--transition-fast)',
     '@media': {
       '(pointer: coarse)': {
-        width: `${HEADER_CONTROL_COARSE_PX}px`,
+        width: `${HEADER_STEP_COARSE_WIDTH_PX}px`,
       },
     },
     'selectors': {
