@@ -23,7 +23,7 @@ interface PushBranchButtonProps {
   /**
    * Fresh inspect snapshot. Drives the button label only
    * ("Commit and Push" vs. "Push"). The server-side push always re-probes
-   * dirty-tree and pushStatusForPath — a sibling actor (terminal, IDE)
+   * the dirty tree and push configuration because a terminal or IDE
    * can mutate state between inspect and push, and trusting a cached
    * snapshot there was the source of past bugs.
    */
@@ -33,6 +33,8 @@ interface PushBranchButtonProps {
    * inspect/state so the dialog reflects the post-push status.
    */
   onPushed: () => Promise<void> | void
+  /** Reports a push from dispatch through the post-push refresh. */
+  onPendingChange?: (pending: boolean) => void
   /** Set to true while a sibling action is in flight. */
   disabled?: boolean
 }
@@ -41,20 +43,29 @@ export const PushBranchButton: Component<PushBranchButtonProps> = (props) => {
   // useDialogSubmit owns the spinner + try/catch/finally. The `onError`
   // callback receives the raw `err` so the toast helper can extract its
   // own message — the dialog has no inline error slot for this button.
-  const { submitting, run } = useDialogSubmit({
+  const { submitting, pending, run } = useDialogSubmit({
     onError: err => showWarnToast('Failed to push branch', err),
   })
 
   const handleClick = () => {
+    if (props.disabled)
+      return
     void run(async () => {
-      await workerGit.pushBranch(props.workerId, { workingDir: props.workingDir })
-      await props.onPushed()
-      showInfoToast('Branch pushed successfully')
+      const setPending = props.onPendingChange
+      setPending?.(true)
+      try {
+        await workerGit.pushBranch(props.workerId, { workingDir: props.workingDir })
+        await props.onPushed()
+        showInfoToast('Branch pushed successfully')
+      }
+      finally {
+        setPending?.(false)
+      }
     })
   }
 
   return (
-    <button type="button" onClick={handleClick} disabled={submitting.loading() || props.disabled}>
+    <button type="button" onClick={handleClick} disabled={pending() || props.disabled}>
       {props.gitState?.hasUncommittedChanges ? 'Commit and Push' : 'Push'}
       <Show when={submitting.loading()}><Spinner /></Show>
     </button>

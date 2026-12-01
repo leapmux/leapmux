@@ -116,7 +116,7 @@ func inspectTabsCloseOnChannel(ctx context.Context, w workerCall, refs []crdt.Ta
 }
 
 // inspectTabsCloseDirtyOnChannel inspects all closing tabs on one Worker for
-// uncommitted changes, unpushed commits, or an unpushed local branch. RPC
+// uncommitted changes, unpushed commits, or a missing upstream ref. RPC
 // errors and non-empty error_hint values are returned so callers fail closed.
 func inspectTabsCloseDirtyOnChannel(ctx context.Context, w workerCall, refs []crdt.TabRef) ([]tabBusyReason, error) {
 	if len(refs) == 0 {
@@ -172,17 +172,36 @@ func dirtyCloseReasonsFromInspection(items []*leapmuxv1.TabCloseInspection) ([]t
 }
 
 func dirtyStateParts(gs *leapmuxv1.BranchGitState) []string {
+	if !gs.GetHasUncommittedChanges() && gs.GetUnpushedCommitCount() == 0 && !gs.GetRemoteBranchMissing() {
+		return nil
+	}
 	var parts []string
 	if gs.GetHasUncommittedChanges() {
 		parts = append(parts, "uncommitted changes")
 	}
-	if n := gs.GetUnpushedCommitCount(); n > 0 {
-		parts = append(parts, pluralize(int(n), "unpushed commit"))
+	return append(parts, commitComparisonDetails(gs)...)
+}
+
+func commitComparisonDetails(gs *leapmuxv1.BranchGitState) []string {
+	if gs == nil {
+		return nil
 	}
-	if gs.GetRemoteBranchMissing() && gs.GetUnpushedCommitCount() == 0 {
-		parts = append(parts, "unpushed local branch")
+	var details []string
+	if gs.GetRemoteBranchMissing() {
+		details = append(details, "missing upstream ref")
 	}
-	return parts
+	if gs.UnpushedCommitCount == nil {
+		return append(details, "commit comparison unavailable")
+	}
+	count := int(*gs.UnpushedCommitCount)
+	if gs.GetRemoteBranchMissing() || !gs.GetUpstreamExists() {
+		if count > 0 || gs.GetRemoteBranchMissing() {
+			details = append(details, pluralize(count, "commit")+" absent from fetched origin refs")
+		}
+	} else if count > 0 {
+		details = append(details, pluralize(count, "unpushed commit"))
+	}
+	return details
 }
 
 func formatDirtyCheckoutDetail(branch, pathKey string, parts []string) string {

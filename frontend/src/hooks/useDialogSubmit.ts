@@ -51,11 +51,11 @@ export function useDialogSubmit(options: UseDialogSubmitOptions = {}) {
   // and double-execute side-effectful RPCs (CheckoutBranch,
   // DeleteBranch). The boolean trips before the first awaitable so a
   // synchronous-double-click can't slip both through.
-  let inFlight = false
+  const [pending, setPending] = createSignal(false)
   const run = async (fn: () => Promise<void>): Promise<void> => {
-    if (inFlight)
+    if (pending())
       return
-    inFlight = true
+    setPending(true)
     submitting.start()
     setError(null)
     try {
@@ -69,7 +69,7 @@ export function useDialogSubmit(options: UseDialogSubmitOptions = {}) {
     }
     finally {
       submitting.stop()
-      inFlight = false
+      setPending(false)
     }
   }
 
@@ -95,6 +95,7 @@ export function useDialogSubmit(options: UseDialogSubmitOptions = {}) {
 
   return {
     submitting,
+    pending,
     error,
     setError,
     run,

@@ -400,14 +400,21 @@ export const AgentEditorPanel: Component<AgentEditorPanelProps> = (props) => {
   )
   type ScheduleIdentity = ReturnType<typeof scheduleIdentity>
   const [hydratedScheduleIdentity, setHydratedScheduleIdentity] = createSignal<ScheduleIdentity>()
+  const [scheduleReadFailure, setScheduleReadFailure] = createSignal<{ identity: ScheduleIdentity, cause: unknown }>()
   const scheduleFetch = createGuardedFetch<ScheduleIdentity, void>({
     fetch: ([key]) => hydrateScheduleDraft(key),
     applySuccess: (_result, identity) => setHydratedScheduleIdentity(identity),
-    onError: err => showWarnToast('Could not load the scheduled send draft', err),
+    onError: (cause, identity) => setScheduleReadFailure({ identity, cause }),
   })
   createEffect(on(scheduleIdentity, identity => void scheduleFetch.run(identity)))
-  const scheduleHydrated = () => hydratedScheduleIdentity() === scheduleIdentity()
-    && documentDraftKey() === queueEdit.attachmentDraftKey()
+  const scheduleHydrated = () => {
+    const identity = scheduleIdentity()
+    const failure = scheduleReadFailure()
+    // Retry remounts both the composer and editor, which share this read.
+    if (failure?.identity === identity)
+      throw failure.cause
+    return hydratedScheduleIdentity() === identity && documentDraftKey() === queueEdit.attachmentDraftKey()
+  }
 
   // Restore one lifetime for text and metadata after both reads finish.
   createEffect(on(

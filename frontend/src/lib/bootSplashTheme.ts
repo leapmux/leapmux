@@ -36,6 +36,8 @@ const BOOT_SPLASH_DOM_KEY = 'boot-splash'
 
 /** `data-testid` on both the static splash and the Solid component. */
 export const BOOT_SPLASH_TEST_ID = BOOT_SPLASH_DOM_KEY
+/** An enclosing layout can fit the client splash to its content area. */
+export const BOOT_SPLASH_MIN_HEIGHT = '--boot-splash-min-height'
 
 /**
  * HTML `id` of the STATIC document splash only. Same string as
@@ -398,7 +400,7 @@ body{
 html[${BOOT_SPLASH_PHASE_ATTRIBUTE}]:not([${BOOT_SPLASH_PHASE_ATTRIBUTE}="initializing"]) [data-testid="${testId}"]:not(#${id}){animation:none}
 @keyframes boot-splash-enter{from{opacity:0}to{opacity:1}}
 #${id}{min-height:100%}
-[data-testid="${testId}"]:not(#${id}){min-height:${bodyContentHeight}}
+[data-testid="${testId}"]:not(#${id}){min-height:var(${BOOT_SPLASH_MIN_HEIGHT}, ${bodyContentHeight})}
 @media (prefers-color-scheme: dark){
   #${id},[data-testid="${testId}"]{
     --boot-splash-lo:${darkLo};

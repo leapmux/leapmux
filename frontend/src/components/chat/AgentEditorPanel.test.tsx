@@ -1,4 +1,5 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
+import type { ParentComponent } from 'solid-js'
 import type { AgentEditorPanelProps } from './AgentEditorPanel'
 import type { ControlAnswer, ControlAnswerHandler } from './controls/types'
 import type { PlanDecision } from '~/generated/proto/leapmux/v1/agent_control_pb'
@@ -6,7 +7,7 @@ import type { AgentInfo } from '~/generated/proto/leapmux/v1/agent_pb'
 import type { ControlRequest } from '~/stores/control.store'
 import { create } from '@bufbuild/protobuf'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@solidjs/testing-library'
-import { createSignal, Show } from 'solid-js'
+import { createSignal, ErrorBoundary, Show } from 'solid-js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { compactControl } from '~/components/common/CompactControl.css'
 import { PreferencesProvider } from '~/context/PreferencesContext'
@@ -30,6 +31,7 @@ import { AgentEditorPanel } from './AgentEditorPanel'
 import { clearAttachments, getAttachments, setAttachments } from './attachments'
 import { queueEditDraftKey } from './composer/draftIdentity'
 import { forgetAgentScheduleDrafts } from './composer/scheduleDrafts'
+import * as scheduleDrafts from './composer/scheduleDrafts'
 import { localFieldValueOf } from './composer/scheduleSend'
 import '~/components/chat/providers'
 
@@ -126,7 +128,7 @@ interface RenderPanelOptions {
   onRetryTurn?: AgentEditorPanelProps['onRetryTurn']
 }
 
-function renderPanel(options: RenderPanelOptions = {}) {
+function renderPanel(options: RenderPanelOptions = {}, wrapper?: ParentComponent) {
   const workerId = options.workerId ?? 'w1'
   const repoGitStore = createRepoGitStore()
   const gitTab = { workerId, gitToplevel: WORKTREE_DIR }
@@ -203,7 +205,9 @@ function renderPanel(options: RenderPanelOptions = {}) {
         branchWorkerId={workerId}
       />
     </PreferencesProvider>
-  ))
+  ), wrapper
+    ? { wrapper }
+    : undefined)
 }
 
 /** The fields of a control request: its native payload, and the prompt that the Worker reads from it. */
@@ -2321,6 +2325,25 @@ describe('agent editor panel schedule send', () => {
     })
     fireEvent.click(screen.getByTestId('schedule-send-apply'))
   }
+
+  it('offers retry after a schedule draft read fails', async () => {
+    vi.useRealTimers()
+    using hydrate = vi.spyOn(scheduleDrafts, 'hydrateScheduleDraft')
+      .mockRejectedValueOnce(new Error('Could not load the draft'))
+    renderPanel({}, props => (
+      <ErrorBoundary fallback={(error: Error, reset) => (
+        <button type="button" onClick={reset}>{error.message}</button>
+      )}
+      >
+        {props.children}
+      </ErrorBoundary>
+    ))
+
+    const retry = await screen.findByRole('button', { name: 'Could not load the draft' })
+    fireEvent.click(retry)
+    await waitFor(() => expect(screen.getByTestId('schedule-send-trigger')).toBeEnabled())
+    expect(hydrate).toHaveBeenCalledTimes(2)
+  })
 
   it('renders an unmarked trigger by default and sends immediate input with no schedule', async () => {
     vi.useRealTimers()

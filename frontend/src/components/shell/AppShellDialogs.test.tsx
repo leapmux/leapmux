@@ -219,9 +219,8 @@ function renderDialogs(
     // The delete-branch dialog scans its group for running work. Nothing is
     // running in these cases; DeleteBranchDialog's own suite covers the scan.
     busyProbe: {
-      probe: async () => null,
-      probeMany: async () => [],
-    } as unknown as TabBusyProbe,
+      checkMany: async () => ({ busyTabs: [], errors: [] }),
+    } satisfies Pick<TabBusyProbe, 'checkMany'>,
     activeWorkspace,
     isWorkspaceMutatable: () => opts.mutatable ?? true,
     layoutStore: { placementTileId, firstLeafIdFor } as unknown as ComponentProps<typeof AppShellDialogs>['layoutStore'],

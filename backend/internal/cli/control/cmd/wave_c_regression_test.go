@@ -274,5 +274,5 @@ func TestWorkspaceDeleteDirtyWorktreeGuard(t *testing.T) {
 	assert.Equal(t, cli.CodeTabBusyRefused, e.Code)
 	assert.Contains(t, e.Message, "feature/wip")
 	assert.Contains(t, e.Message, "uncommitted changes")
-	assert.Contains(t, e.Message, "2 unpushed commits")
+	assert.Contains(t, e.Message, "2 commits absent from fetched origin refs")
 }

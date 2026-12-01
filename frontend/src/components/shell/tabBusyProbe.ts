@@ -68,10 +68,8 @@ export interface TabBusyProbeDeps {
  * it: the exact value ignores the settle window, so writing it would drop the
  * spinner early and a resume inside the window broadcasts nothing.
  *
- * FAIL OPEN throughout. A probe that cannot answer reports "not busy" and lets
- * the close proceed, matching what handleTabClose already does for an
- * unreachable worker. The alternative -- refusing a close nobody can confirm --
- * strands a tab the user has no other way to shut.
+ * Ordinary close callers use the available busy reasons. Destructive
+ * worktree actions also need to know whether any Worker failed to answer.
  */
 export function createTabBusyProbe(deps: TabBusyProbeDeps) {
   /**
@@ -104,7 +102,7 @@ export function createTabBusyProbe(deps: TabBusyProbeDeps) {
    * asked a question, but its turn is still in flight and this close kills it
    * along with every background task under it.
    */
-  const agentReasons = async (tabs: readonly Tab[]): Promise<Map<string, TabBusyReason>> => {
+  const agentReasons = async (tabs: readonly Tab[], errors: unknown[]): Promise<Map<string, TabBusyReason>> => {
     const out = new Map<string, TabBusyReason>()
     await Promise.all([
       ...idsByWorker(tabs, guardedAgentTab),
@@ -138,9 +136,8 @@ export function createTabBusyProbe(deps: TabBusyProbeDeps) {
         }
       }
       catch (err) {
-        // Fail open: the close proceeds unwarned rather than being blocked by a
-        // question nobody could answer.
-        log.warn('listAgents failed; closing without a busy check', err)
+        errors.push(err)
+        log.warn('Could not check agent activity', err)
       }
     }))
     return out
@@ -151,7 +148,7 @@ export function createTabBusyProbe(deps: TabBusyProbeDeps) {
    * the answers. One request per WORKER rather than per tab: closing a tile of
    * eight terminals on one machine is one round trip.
    */
-  const terminalReasons = async (tabs: readonly Tab[]): Promise<Map<string, TabBusyReason>> => {
+  const terminalReasons = async (tabs: readonly Tab[], errors: unknown[]): Promise<Map<string, TabBusyReason>> => {
     const out = new Map<string, TabBusyReason>()
     await Promise.all([
       ...idsByWorker(tabs, t => t.type === TabType.TERMINAL),
@@ -169,9 +166,8 @@ export function createTabBusyProbe(deps: TabBusyProbeDeps) {
         }
       }
       catch (err) {
-        // Fail open: the close proceeds unwarned rather than being blocked by a
-        // question nobody could answer.
-        log.warn('inspectTerminalProcesses failed; closing without a busy check', err)
+        errors.push(err)
+        log.warn('Could not check terminal activity', err)
       }
     }))
     return out
@@ -181,12 +177,13 @@ export function createTabBusyProbe(deps: TabBusyProbeDeps) {
    * The whole set at once, for the aggregated prompt a tile/grid/window close
    * shows before it starts closing.
    */
-  const probeMany = async (tabs: readonly Tab[]): Promise<BusyTab[]> => {
+  const checkMany = async (tabs: readonly Tab[]): Promise<TabActivityCheck> => {
+    const errors: unknown[] = []
     // Both kinds concurrently: a tile that mixes them is still one round of
     // requests, not two in sequence.
     const [terminals, agents] = await Promise.all([
-      terminalReasons(tabs),
-      agentReasons(tabs),
+      terminalReasons(tabs, errors),
+      agentReasons(tabs, errors),
     ])
     const out: BusyTab[] = []
     for (const tab of tabs) {
@@ -201,8 +198,11 @@ export function createTabBusyProbe(deps: TabBusyProbeDeps) {
         })
       }
     }
-    return out
+    return { busyTabs: out, errors }
   }
+
+  const probeMany = async (tabs: readonly Tab[]): Promise<BusyTab[]> =>
+    (await checkMany(tabs)).busyTabs
 
   /**
    * One tab, through the same dispatch the bulk probe uses, so the two cannot
@@ -212,7 +212,12 @@ export function createTabBusyProbe(deps: TabBusyProbeDeps) {
   const probe = async (tab: Tab): Promise<TabBusyReason | null> =>
     (await probeMany([tab]))[0]?.reason ?? null
 
-  return { probe, probeMany }
+  return { checkMany, probe, probeMany }
+}
+
+export interface TabActivityCheck {
+  busyTabs: BusyTab[]
+  errors: unknown[]
 }
 
 export type TabBusyProbe = ReturnType<typeof createTabBusyProbe>

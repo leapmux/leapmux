@@ -236,7 +236,7 @@ func TestWorkspaceDeleteDirtyWorktreeGuard_SiblingTabsFastPath(t *testing.T) {
 	assert.Equal(t, cli.CodeTabBusyRefused, e.Code)
 	assert.Contains(t, e.Message, "feature/shared")
 	assert.Contains(t, e.Message, "uncommitted changes")
-	assert.Contains(t, e.Message, "1 unpushed commit")
+	assert.Contains(t, e.Message, "1 commit absent from fetched origin refs")
 }
 
 func TestEventsAccountReplay_AllBacklogCaughtUp(t *testing.T) {

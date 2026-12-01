@@ -1,8 +1,8 @@
 import type { Component } from 'solid-js'
-import type { BusyTab } from '~/components/shell/tabBusyProbe'
+import type { BusyTab, TabActivityCheck } from '~/components/shell/tabBusyProbe'
 import type { InspectBranchDeletionResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { Tab } from '~/stores/tab.types'
-import { createMemo, createSignal, createUniqueId, For, onMount, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, createUniqueId, For, on, Show } from 'solid-js'
 import { workerGit } from '~/api/workerRpc'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
 import { labelRow } from '~/components/common/Dialog.css'
@@ -33,7 +33,7 @@ const log = createLogger('DeleteBranchDialog')
 type ActivityCheck
   = | { status: 'checking' }
     | { status: 'ready', tabs: BusyTab[] }
-    | { status: 'failed', message: string }
+    | { status: 'failed', tabs: BusyTab[], message: string }
 
 function countTabs(tabs: readonly Tab[]): { agents: number, terminals: number, files: number, images: number } {
   let agents = 0
@@ -105,7 +105,7 @@ interface DeleteBranchDialogProps {
    * reason: the user about to delete a worktree is the one who most needs to
    * hear that a process is still writing into it.
    */
-  probeBusy: (tabs: readonly Tab[]) => Promise<BusyTab[]>
+  checkActivity: (tabs: readonly Tab[]) => Promise<TabActivityCheck>
 
   /**
    * Notified after a non-worktree delete with the branch the working
@@ -136,7 +136,9 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   //
   // `error`/`setError` also back the inspect RPC's error sink (see
   // useDeleteBranchInspect's onError below), which runs while open.
-  const { submitting, error, setError, run } = useDialogSubmit({ fallback: 'Delete failed' })
+  const { submitting, pending, error, setError, run } = useDialogSubmit({ fallback: 'Delete failed' })
+  const [pushPending, setPushPending] = createSignal(false)
+  const operationPending = () => pending() || pushPending()
 
   // The inspect RPC fans out path-info + snapshot + branches concurrently
   // inside the worker (errgroup), so one round trip returns everything
@@ -242,45 +244,60 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
     return i?.isWorktree ? i.worktreeRemovalBlockedReason : ''
   })
 
-  // The tab snapshot belongs to this dialog. Publish its activity check as
-  // plain state so the warning can render while either inspection is pending.
+  // Check activity only when the Worker confirms this action stops tabs.
   const [activityCheck, setActivityCheck] = createSignal<ActivityCheck>({ status: 'checking' })
-  const activityFetch = createGuardedFetch<void, BusyTab[]>({
-    fetch: () => props.probeBusy(props.tabs),
-    applySuccess: tabs => setActivityCheck({ status: 'ready', tabs }),
-    onError: (err) => {
-      log.warn('Could not check tab activity', err)
-      const fallback = 'Could not check tab activity'
-      const message = formatErrorMessage(err, fallback) || fallback
-      setActivityCheck({ status: 'failed', message })
+  const reportActivityError = (err: unknown, tabs: BusyTab[]) => {
+    const fallback = 'Could not check tab activity'
+    setActivityCheck({ status: 'failed', tabs, message: formatErrorMessage(err, fallback) || fallback })
+  }
+  const activityFetch = createGuardedFetch<void, TabActivityCheck>({
+    fetch: () => props.checkActivity(props.tabs),
+    applySuccess: ({ busyTabs: tabs, errors }) => {
+      if (errors.length > 0)
+        reportActivityError(errors[0], tabs)
+      else
+        setActivityCheck({ status: 'ready', tabs })
     },
+    onError: err => reportActivityError(err, []),
   })
-  onMount(() => void activityFetch.run())
+  const checkTabActivity = () => {
+    setActivityCheck({ status: 'checking' })
+    void activityFetch.run()
+  }
+  createEffect(on(() => info()?.isWorktree === true, (worktree) => {
+    if (worktree)
+      checkTabActivity()
+    else
+      void activityFetch.run(null)
+  }))
   const busyTabs = () => {
     const check = activityCheck()
-    return check.status === 'ready' && check.tabs.length > 0
+    return info()?.isWorktree && check.status !== 'checking' && check.tabs.length > 0
       ? check.tabs
       : undefined
   }
   const activityError = () => {
     const check = activityCheck()
-    return check.status === 'failed'
+    return info()?.isWorktree && check.status === 'failed'
       ? check.message
       : undefined
+  }
+  const canCloseWorktreeTabs = () => activityCheck().status === 'ready' && !operationPending()
+  const statusMessage = () => {
+    const snapshot = info()
+    if (!snapshot && !error())
+      return 'Inspecting branch state'
+    if (snapshot?.isWorktree && activityCheck().status === 'checking')
+      return 'Checking tab activity'
+    return undefined
   }
 
   const canSubmit = () => {
     const i = info()
-    if (!i)
-      return false
-    if (activityCheck().status !== 'ready')
-      return false
-    // Refuse re-clicks while either delete is in flight (both paths drive
-    // `run`, so the busy overlay is up and a second confirm must no-op).
-    if (submitting.loading())
+    if (!i || operationPending())
       return false
     if (i.isWorktree)
-      return !removalBlockedReason()
+      return canCloseWorktreeTabs() && !removalBlockedReason()
     return !isOnlyBranch() && switchTo() !== ''
   }
 
@@ -294,6 +311,8 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   // only to rank an inspect-time snapshot against a REMOVAL outcome, and a KEEP
   // asks for no removal.
   const handleCloseTabsKeepingWorktree = () => {
+    if (!canCloseWorktreeTabs() || !removalBlockedReason())
+      return
     props.closeWorktreeTabs(props.tabs, WorktreeAction.KEEP, false)
     props.onClose()
   }
@@ -411,7 +430,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
 
   const handleDelete = () => {
     const i = info()
-    if (!i)
+    if (!i || !canSubmit())
       return
     if (i.isWorktree)
       handleWorktreeDelete(i)
@@ -422,11 +441,8 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
   return (
     <WorkerDialogShell
       title={deleteLabel()}
-      // Drives the busy overlay for both delete paths while their `run`
-      // is in flight (worktree: the removal preflight only; branch: the
-      // whole DeleteBranch RPC). The inspect RPC's error sink also
-      // surfaces here.
-      submitting={submitting.loading()}
+      // Keep the modal open through deletion or Push and its refresh.
+      submitting={operationPending()}
       error={error()}
       onClose={props.onClose}
       compact
@@ -438,7 +454,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
               button, which calls `props.onClose()` directly. Without this
               gate the user can dismiss the dialog while DeleteBranch is in
               flight, and a failure then has nowhere to render. */}
-          <button type="button" class="outline" disabled={submitting.loading()} onClick={() => props.onClose()}>
+          <button type="button" class="outline" disabled={operationPending()} onClick={() => props.onClose()}>
             Cancel
           </button>
           {/* The `pushWorkingDir` gate covers the edge where no tab in the
@@ -449,7 +465,8 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
               workingDir={pushWorkingDir}
               gitState={info()?.gitState}
               onPushed={inspect.refresh}
-              disabled={submitting.loading()}
+              onPendingChange={setPushPending}
+              disabled={pending()}
             />
           </Show>
           {/* The escape hatch for a refused removal, and the counterpart of
@@ -459,7 +476,7 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
           <Show when={removalBlockedReason()}>
             <ConfirmButton
               data-variant="danger"
-              disabled={submitting.loading()}
+              disabled={!canCloseWorktreeTabs()}
               onClick={handleCloseTabsKeepingWorktree}
             >
               Close tabs, keep worktree
@@ -534,12 +551,12 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
                 terminals: isOnlyBranch()
                   ? 0
                   : tabCounts.terminals,
-                files: isOnlyBranch()
-                  ? 0
-                  : tabCounts.files,
-                images: isOnlyBranch()
-                  ? 0
-                  : tabCounts.images,
+                files: isWorktree()
+                  ? tabCounts.files
+                  : 0,
+                images: isWorktree()
+                  ? tabCounts.images
+                  : 0,
                 willStop: isWorktree(),
               }}
             />
@@ -627,14 +644,23 @@ export const DeleteBranchDialog: Component<DeleteBranchDialogProps> = (props) =>
           </>
         )}
       </Show>
-      <Show when={!info() && !error()}>
-        <div class={labelRow}>
-          <Spinner />
-          Inspecting branch state
-        </div>
+      <Show when={statusMessage()}>
+        {message => (
+          <div class={labelRow} role="status">
+            <Spinner />
+            {message()}
+          </div>
+        )}
       </Show>
       <Show when={activityError()}>
-        {message => <div class={errorText} role="alert">{message()}</div>}
+        {message => (
+          <div>
+            <div class={errorText} role="alert">{message()}</div>
+            <button type="button" class="outline" disabled={operationPending()} onClick={checkTabActivity}>
+              Retry activity check
+            </button>
+          </div>
+        )}
       </Show>
     </WorkerDialogShell>
   )

@@ -9,8 +9,9 @@ type PreloadableRouteComponent = RouteComponent & {
   preload: () => Promise<{ default: RouteComponent }>
 }
 
-function hasModulePreload(component: RouteComponent): component is PreloadableRouteComponent {
-  return 'preload' in component && typeof component.preload === 'function'
+type SolidStartFileRoute = Omit<RouteDefinition, 'component' | 'children'> & {
+  component?: PreloadableRouteComponent
+  children?: SolidStartFileRoute | SolidStartFileRoute[]
 }
 
 /**
@@ -19,21 +20,12 @@ function hasModulePreload(component: RouteComponent): component is PreloadableRo
  * remove it from the DOM.
  */
 function withModuleLoading(component: PreloadableRouteComponent): RouteComponent {
-  let moduleRequest: Promise<RouteComponent> | undefined
   let loaded: RouteComponent | undefined
 
-  const load = () => {
-    moduleRequest ??= component.preload().then(
-      (module) => {
-        loaded = module.default
-        return loaded
-      },
-      (error: unknown) => {
-        moduleRequest = undefined
-        throw error
-      },
-    )
-    return moduleRequest
+  const load = async () => {
+    if (!loaded)
+      loaded = (await component.preload()).default
+    return loaded
   }
 
   const Route = (props: RouteSectionProps) => {
@@ -71,13 +63,13 @@ function withModuleLoading(component: PreloadableRouteComponent): RouteComponent
   return Object.assign(Route, { preload })
 }
 
-export function fileRoutesWithModuleLoading(routes: readonly RouteDefinition[]): RouteDefinition[] {
+// SolidStart wraps every FileRoutes component in Solid lazy. Its preload
+// already shares the import promise and lets a later call retry a failure.
+export function fileRoutesWithModuleLoading(routes: readonly SolidStartFileRoute[]): RouteDefinition[] {
   return routes.map(({ component, children, ...route }) => ({
     ...route,
     ...(component && {
-      component: hasModulePreload(component)
-        ? withModuleLoading(component)
-        : component,
+      component: withModuleLoading(component),
     }),
     ...(children && {
       children: fileRoutesWithModuleLoading(Array.isArray(children)

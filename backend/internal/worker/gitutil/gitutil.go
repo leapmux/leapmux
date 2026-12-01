@@ -565,11 +565,11 @@ func HasRefs(ctx context.Context, dir string, refs ...string) (map[string]bool, 
 		return nil, runErr
 	}
 	for _, line := range strings.Split(out, "\n") {
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			continue
+		// show-ref uses a single ASCII space. Git ref names can contain
+		// non-ASCII whitespace.
+		if _, ref, ok := strings.Cut(line, " "); ok {
+			found[strings.TrimSuffix(ref, "\r")] = true
 		}
-		found[fields[1]] = true
 	}
 	return found, nil
 }

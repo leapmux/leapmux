@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -74,6 +75,9 @@ func TestHelperGitPushSnapshot(t *testing.T) {
 	checkoutCommand := slices.Index(args, "checkout")
 	restoreFailure := phase == "restore-error" && checkoutCommand >= 0 && checkoutCommand+2 == len(args) && args[checkoutCommand+1] == os.Getenv("LEAPMUX_TEST_ROLLBACK_ORIGINAL_BRANCH")
 	command := exec.Command(os.Getenv("LEAPMUX_TEST_REAL_GIT"), args...)
+	// Restore the path from before the test launcher was added. The Git
+	// executable may itself be a dispatcher that searches PATH.
+	command.Env = envutil.PinEnv(os.Environ(), "PATH="+os.Getenv("LEAPMUX_TEST_REAL_GIT_PATH"))
 	command.Stderr = os.Stderr
 	output, err := command.Output()
 	if err == nil && phase == "snapshot" && slices.Contains(args, "rev-parse") && slices.Contains(args, "--symbolic-full-name") {
@@ -149,6 +153,7 @@ func TestPushBranch_ReloadsCheckoutAfterAcquiringIndexLock(t *testing.T) {
 				quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
 				testutil.WriteExecutable(t, filepath.Join(wrapperDir, "git"), fmt.Sprintf("#!/bin/sh\nexec %s -test.run='^TestHelperGitPushSnapshot$' -- \"$@\"\n", quote(executable)))
 				t.Setenv("LEAPMUX_TEST_REAL_GIT", realGit)
+				t.Setenv("LEAPMUX_TEST_REAL_GIT_PATH", os.Getenv("PATH"))
 				barrierPhase := phase
 				if phase == "root-change" {
 					barrierPhase = "snapshot"

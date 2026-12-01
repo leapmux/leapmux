@@ -103,43 +103,46 @@ export const BranchStatusInfo: Component<BranchStatusInfoProps> = (props) => {
           : {})}
       />
       <Show when={props.branch.gitState}>
-        {gs => (
-          <>
-            <Show when={gs().hasUncommittedChanges}>
-              <div>
-                Uncommitted changes:
-                {' '}
-                <DiffStatsBadge stats={diffStatsFromRepo(gs())} />
-              </div>
-            </Show>
-            <Show when={Math.max(0, gs().unpushedCommitCount ?? 0)}>
-              {count => (
+        {(gs) => {
+          const usesOriginComparison = () => gs().remoteBranchMissing || !gs().upstreamExists
+          return (
+            <>
+              <Show when={gs().hasUncommittedChanges}>
                 <div>
-                  {pluralize(count(), 'commit')}
+                  Uncommitted changes:
                   {' '}
-                  {gs().remoteBranchMissing
-                    ? 'absent from fetched origin branches.'
-                    : 'not pushed.'}
+                  <DiffStatsBadge stats={diffStatsFromRepo(gs())} />
                 </div>
-              )}
-            </Show>
-            <Show when={gs().remoteBranchMissing}>
-              <div>Upstream branch is missing from local tracking refs.</div>
-              <Show when={gs().unpushedCommitCount === 0}>
+              </Show>
+              <Show when={Math.max(0, gs().unpushedCommitCount ?? 0)}>
+                {count => (
+                  <div>
+                    {pluralize(count(), 'commit')}
+                    {' '}
+                    {usesOriginComparison()
+                      ? 'absent from fetched origin branches.'
+                      : 'not pushed.'}
+                  </div>
+                )}
+              </Show>
+              <Show when={gs().remoteBranchMissing}>
+                <div>Upstream branch is missing locally.</div>
+              </Show>
+              <Show when={usesOriginComparison() && gs().unpushedCommitCount === 0}>
                 <div>All commits are reachable from fetched origin branches.</div>
               </Show>
               <Show when={gs().unpushedCommitCount === undefined}>
-                <div>No fetched origin branches are available for comparison.</div>
+                <div>Commit comparison is unavailable.</div>
               </Show>
-            </Show>
-            <Show when={!gs().upstreamExists && gs().canPush}>
-              <div>Branch has no configured upstream.</div>
-            </Show>
-            <Show when={isClean(gs())}>
-              <div>No uncommitted changes or unpushed commits.</div>
-            </Show>
-          </>
-        )}
+              <Show when={!gs().upstreamExists && gs().canPush}>
+                <div>Branch has no configured upstream.</div>
+              </Show>
+              <Show when={isClean(gs())}>
+                <div>No uncommitted changes or unpushed commits.</div>
+              </Show>
+            </>
+          )
+        }}
       </Show>
       <Show when={props.affectedTabs.agents > 0 || props.affectedTabs.terminals > 0 || props.affectedTabs.files > 0 || props.affectedTabs.images > 0}>
         <div>{formatAffectedTabs(props.affectedTabs)}</div>

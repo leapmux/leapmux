@@ -61,6 +61,11 @@ describe('boot splash palette', () => {
 })
 
 describe('bootSplashDocumentCss', () => {
+  it('allows desktop chrome to supply the client splash minimum height', () => {
+    const selector = `[data-testid="${BOOT_SPLASH_TEST_ID}"]:not(#${BOOT_SPLASH_STATIC_ID})`
+    const rule = cssRule(bootSplashDocumentCss(), selector)
+    expect(cssValue(rule, 'min-height')).toMatch(/^var\(--boot-splash-min-height,/)
+  })
   it('sets both text size adjustment properties on the document root', () => {
     const root = cssRule(bootSplashDocumentCss(), 'html')
     expect(cssValue(root, '-webkit-text-size-adjust')).toBe('100%')
@@ -95,7 +100,7 @@ describe('bootSplashDocumentCss', () => {
     // inset is 0. `186-boot-splash-handoff.spec.ts` measures both trees under
     // a real inset; this pins the rule that makes them agree.
     expect(css).toContain(
-      `[data-testid="${BOOT_SPLASH_TEST_ID}"]:not(#${BOOT_SPLASH_STATIC_ID}){min-height:${bodyContentHeight}}`,
+      `[data-testid="${BOOT_SPLASH_TEST_ID}"]:not(#${BOOT_SPLASH_STATIC_ID}){min-height:var(--boot-splash-min-height, ${bodyContentHeight})}`,
     )
     expect(css).not.toContain('min-height:100dvh')
     // Static splash must not pick up the Solid-only viewport floor.
@@ -509,7 +514,7 @@ describe('boot splash lockstep sources', () => {
     )
 
     expect(cssValue(solidSplash, 'min-height')).toBe(
-      `calc(${cssValue(body, 'height')} - ${cssValue(body, 'padding-top')})`,
+      `var(--boot-splash-min-height, calc(${cssValue(body, 'height')} - ${cssValue(body, 'padding-top')}))`,
     )
     // The static tree needs no viewport length: `#app` already IS that box.
     expect(cssValue(cssRule(css, `#${BOOT_SPLASH_STATIC_ID}`), 'min-height')).toBe('100%')

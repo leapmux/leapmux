@@ -878,9 +878,9 @@ func TestDirtyCloseReasonsFromInspection_DeduplicatesAndFormatsEdgeCases(t *test
 	dirty, probeErr := dirtyCloseReasonsFromInspection(items)
 	require.Len(t, dirty, 2)
 	assert.Equal(t, "dirty-dup-1", dirty[0].tabID)
-	assert.Equal(t, "branch feat/a at /repo/wt-a has uncommitted changes and 2 unpushed commits", dirty[0].detail)
+	assert.Equal(t, "branch feat/a at /repo/wt-a has uncommitted changes and missing upstream ref and 2 commits absent from fetched origin refs", dirty[0].detail)
 	assert.Equal(t, "unpushed-branch", dirty[1].tabID)
-	assert.Equal(t, "git checkout at /repo/main has unpushed local branch", dirty[1].detail)
+	assert.Equal(t, "git checkout at /repo/main has missing upstream ref and commit comparison unavailable", dirty[1].detail)
 
 	require.Error(t, probeErr)
 	assert.Equal(t, cli.CodeUnavailable, cli.FromError(probeErr).Code)

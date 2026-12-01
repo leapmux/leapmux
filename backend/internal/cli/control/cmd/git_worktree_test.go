@@ -47,17 +47,18 @@ func TestGitWorktreeBranchRequiresTheSelectedWorkersDirectory(t *testing.T) {
 }
 
 type worktreeTestDispatcher struct {
-	mu             sync.Mutex
-	methods        []string
-	getResp        *leapmuxv1.GetGitWorktreeResponse
-	getReqs        []*leapmuxv1.GetGitWorktreeRequest
-	createReqs     []*leapmuxv1.CreateGitWorktreeRequest
-	removedPaths   []string
-	inspectedPaths []string
-	removalArrived chan struct{}
-	branchArrived  chan struct{}
-	removalErr     string
-	branchErr      string
+	mu              sync.Mutex
+	methods         []string
+	getResp         *leapmuxv1.GetGitWorktreeResponse
+	getReqs         []*leapmuxv1.GetGitWorktreeRequest
+	createReqs      []*leapmuxv1.CreateGitWorktreeRequest
+	removedPaths    []string
+	inspectedPaths  []string
+	removalArrived  chan struct{}
+	branchArrived   chan struct{}
+	removalErr      string
+	branchErr       string
+	inspectionState *leapmuxv1.BranchGitState
 }
 
 func (d *worktreeTestDispatcher) DispatchWith(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
@@ -146,14 +147,66 @@ func (d *worktreeTestDispatcher) DispatchWith(ctx context.Context, _ channel.Cal
 			_ = w.SendError(int32(codes.Internal), d.branchErr)
 			return
 		}
+		state := d.inspectionState
+		if state == nil {
+			state = &leapmuxv1.BranchGitState{HasUncommittedChanges: true, UnpushedCommitCount: proto.Int32(1)}
+		}
 		writeProtoResponse(w, &leapmuxv1.InspectBranchDeletionResponse{
 			IsWorktree:   true,
 			WorktreePath: in.GetPath(),
 			BranchName:   "feat",
-			GitState:     &leapmuxv1.BranchGitState{HasUncommittedChanges: true, UnpushedCommitCount: proto.Int32(1)},
+			GitState:     state,
 		})
 	default:
 		_ = w.SendError(int32(codes.Unimplemented), "unexpected method: "+req.GetMethod())
+	}
+}
+
+func TestGitInspectionPreservesCommitCountPresence(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		count *int32
+	}{
+		{"unavailable", nil},
+		{"verified zero", proto.Int32(0)},
+		{"positive", proto.Int32(2)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dispatcher := &worktreeTestDispatcher{inspectionState: &leapmuxv1.BranchGitState{
+				UnpushedCommitCount: tc.count,
+			}}
+			startSpawnIPC(t, &recordingHub{}, dispatcher)
+			t.Setenv(controlenv.WorkerIDVariable, "worker-A")
+			t.Setenv(controlenv.WorkingDirVariable, "/wt/feat")
+			for _, args := range [][]string{{"git", "branch", "inspect"}, {"worktree", "inspect", "/wt/feat"}} {
+				data := runControl(t, args...).Data(t)
+				if tc.count == nil {
+					assert.NotContains(t, data, "unpushed_commits", args)
+				} else {
+					assert.Equal(t, float64(*tc.count), data["unpushed_commits"], args)
+				}
+			}
+		})
+	}
+}
+
+func TestCloseGitFactsSeparateMissingUpstreamAndCommitCount(t *testing.T) {
+	for _, tc := range []struct {
+		count *int32
+		text  string
+	}{
+		{nil, "commit comparison unavailable"},
+		{proto.Int32(0), "0 commits absent from fetched origin refs"},
+		{proto.Int32(1), "1 commit absent from fetched origin refs"},
+	} {
+		state := &leapmuxv1.BranchGitState{
+			UpstreamExists: true, RemoteBranchMissing: true, UnpushedCommitCount: tc.count,
+		}
+		msg := lastTabPromptMessage(&leapmuxv1.InspectLastTabCloseResponse{GitState: state})
+		assert.Contains(t, msg, "missing upstream ref")
+		assert.Contains(t, msg, tc.text)
+		assert.Contains(t, dirtyStateParts(state), "missing upstream ref")
+		assert.Contains(t, dirtyStateParts(state), tc.text)
 	}
 }
 

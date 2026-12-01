@@ -32,7 +32,7 @@ describe('fileRoutesWithModuleLoading', () => {
         component: lazy(importModule),
       },
     ])
-    render(() => <MemoryRouter>{routes}</MemoryRouter>)
+    const view = render(() => <MemoryRouter>{routes}</MemoryRouter>)
     expect(screen.getByTestId('boot-splash')).toBeInTheDocument()
     expect(screen.queryByRole('heading', { name: 'Workspace' })).toBeNull()
 
@@ -47,6 +47,12 @@ describe('fileRoutesWithModuleLoading', () => {
     activity.resolve('Activity checked')
     expect(await screen.findByText('Activity checked')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Workspace' })).toBe(workspace)
+
+    view.unmount()
+    render(() => <MemoryRouter>{routes}</MemoryRouter>)
+    expect(screen.getByRole('heading', { name: 'Workspace' })).toBeInTheDocument()
+    expect(screen.queryByTestId('boot-splash')).toBeNull()
+    expect(importModule).toHaveBeenCalledOnce()
   })
 
   it('lets the error boundary retry a failed module import', async () => {

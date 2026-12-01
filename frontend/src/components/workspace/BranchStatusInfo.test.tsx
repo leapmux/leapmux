@@ -114,7 +114,7 @@ describe('BranchStatusInfo', () => {
         affectedTabs={affectedTabs()}
       />
     ))
-    expect(screen.getByText('Upstream branch is missing from local tracking refs.')).toBeInTheDocument()
+    expect(screen.getByText('Upstream branch is missing locally.')).toBeInTheDocument()
     expect(screen.getByText('All commits are reachable from fetched origin branches.')).toBeInTheDocument()
     expect(screen.queryByText('No uncommitted changes or unpushed commits.')).toBeNull()
   })
@@ -128,7 +128,7 @@ describe('BranchStatusInfo', () => {
         affectedTabs={affectedTabs()}
       />
     ))
-    expect(screen.getByText('Upstream branch is missing from local tracking refs.')).toBeInTheDocument()
+    expect(screen.getByText('Upstream branch is missing locally.')).toBeInTheDocument()
     expect(screen.getByText('1 commit absent from fetched origin branches.')).toBeInTheDocument()
   })
 
@@ -137,8 +137,8 @@ describe('BranchStatusInfo', () => {
     delete state.unpushedCommitCount
     render(() => <BranchStatusInfo branch={branch({ gitState: state })} affectedTabs={affectedTabs()} />)
 
-    expect(screen.getByText('Upstream branch is missing from local tracking refs.')).toBeInTheDocument()
-    expect(screen.getByText('No fetched origin branches are available for comparison.')).toBeInTheDocument()
+    expect(screen.getByText('Upstream branch is missing locally.')).toBeInTheDocument()
+    expect(screen.getByText('Commit comparison is unavailable.')).toBeInTheDocument()
     expect(screen.queryByText('All commits are reachable from fetched origin branches.')).toBeNull()
     expect(screen.queryByText('No uncommitted changes or unpushed commits.')).toBeNull()
   })
@@ -153,6 +153,22 @@ describe('BranchStatusInfo', () => {
       />
     ))
     expect(screen.getByText('Branch has no configured upstream.')).toBeInTheDocument()
+  })
+
+  it('reports an unavailable commit comparison with no origin or upstream', () => {
+    const state = gitState({ originExists: false, upstreamExists: false, canPush: false })
+    delete state.unpushedCommitCount
+    render(() => <BranchStatusInfo branch={branch({ gitState: state })} affectedTabs={affectedTabs()} />)
+
+    expect(screen.getByText('Commit comparison is unavailable.')).toBeInTheDocument()
+    expect(screen.queryByText('No uncommitted changes or unpushed commits.')).toBeNull()
+  })
+
+  it('uses fetched origin wording for a count without a configured upstream', () => {
+    const state = gitState({ upstreamExists: false, unpushedCommitCount: 2 })
+    render(() => <BranchStatusInfo branch={branch({ gitState: state })} affectedTabs={affectedTabs()} />)
+
+    expect(screen.getByText('2 commits absent from fetched origin branches.')).toBeInTheDocument()
   })
 
   it('omits the unconfigured upstream line when the branch cannot be pushed', () => {

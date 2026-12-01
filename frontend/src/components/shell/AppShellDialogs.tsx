@@ -200,7 +200,7 @@ interface AppShellDialogsProps {
    * group and deletes its working directory, and it runs below `handleTabClose`
    * -- so it is the one close surface nothing else asks on the user's behalf.
    */
-  busyProbe: TabBusyProbe
+  busyProbe: Pick<TabBusyProbe, 'checkMany'>
   layoutStore: ReturnType<typeof createLayoutStore>
   sectionStore: ReturnType<typeof createSectionStore>
   loadWorkspaces: () => Promise<void>
@@ -575,7 +575,7 @@ export const AppShellDialogs: Component<AppShellDialogsProps> = (props) => {
             isWorktree={state.isWorktree}
             tabs={state.tabs}
             closeWorktreeTabs={props.tabOps.closeWorktreeTabsAndReport}
-            probeBusy={props.busyProbe.probeMany}
+            checkActivity={props.busyProbe.checkMany}
             onBranchChanged={newBranch => props.onBranchChanged?.(state, newBranch)}
             onClose={() => props.dialogs.deleteBranch.close()}
           />

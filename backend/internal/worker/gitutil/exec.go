@@ -141,10 +141,24 @@ func finishGitCommand(ctx context.Context, runErr, cleanupErr error, stderr []by
 }
 
 func captureGitCommand(ctx context.Context, args ...string) (stdout, stderr bytes.Buffer, err error) {
+	return captureGitCommandWithStdin(ctx, nil, args...)
+}
+
+func captureGitCommandWithStdin(ctx context.Context, stdin io.Reader, args ...string) (stdout, stderr bytes.Buffer, err error) {
 	cmd := NewGitCmd(ctx, args...)
+	cmd.Stdin = stdin
 	cmd.Stdout, cmd.Stderr = &stdout, &stderr
 	runErr, cleanupErr := runGitCommand(cmd)
 	return stdout, stderr, finishGitCommand(ctx, runErr, cleanupErr, stderr.Bytes())
+}
+
+// OutputWithStdin runs git with input and keeps stderr out of stdout.
+func OutputWithStdin(ctx context.Context, dir string, stdin io.Reader, args ...string) (string, error) {
+	stdout, stderr, err := captureGitCommandWithStdin(ctx, stdin, append([]string{"-C", dir}, args...)...)
+	if err != nil {
+		return "", wrapWithStderr(err, stderr)
+	}
+	return stdout.String(), nil
 }
 
 // Capture returns complete captured streams, including partial bytes on failure.

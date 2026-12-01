@@ -377,6 +377,10 @@ const SUSPENDING_IMPORT_SAMPLES: LintSample[] = [
   { label: 'route data in a hook', file: 'src/hooks/useAvailableShells.ts', source: 'import { createAsync } from \'@solidjs/router\'' },
   { label: 'workspace suspense boundary', file: 'src/app.tsx', source: 'import { Suspense } from \'solid-js\'' },
   { label: 'resource in the storage gateway', file: 'src/lib/idb.ts', source: 'import { createResource } from \'solid-js\'' },
+  { label: 'workspace suspense from solid web', file: 'src/app.tsx', source: 'import { Suspense as Load } from \'solid-js/web\'' },
+  { label: 'dynamic solid import', file: 'src/app.tsx', source: 'void import(\'solid-js\')' },
+  { label: 'dynamic router import', file: 'src/app.tsx', source: 'void import(\'@solidjs/router\')' },
+  { label: 'dynamic solid web in provider', file: 'src/components/chat/providers/auditProbe.tsx', source: 'void import(`solid-js/web`)' },
 ]
 
 const SAMPLES: LintSample[] = [
@@ -477,7 +481,7 @@ describe('no-restricted-syntax keeps the base selectors', () => {
   })
 
   it.each(SUSPENDING_IMPORT_SAMPLES)('rejects a suspending production import: $label', ({ label }) => {
-    expect(ruleIds[label] ?? []).toContain('ts/no-restricted-imports')
+    expect(ruleIds[label] ?? []).toContainEqual(expect.stringMatching(/^(?:ts\/no-restricted-imports|no-restricted-syntax)$/))
   })
 
   it.each(RESTRICTED_ASSERTION_SAMPLES)('rejects an unsafe assertion: $label', ({ label }) => {

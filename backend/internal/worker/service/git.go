@@ -943,12 +943,8 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 		return resp, nil
 	}
 	if pushErr != nil {
-		// Diff succeeded but push status failed (e.g. a flaky origin, a
-		// transient `git config` read). The uncommitted-work signal — the
-		// higher-value part of the dialog — is intact, so do NOT degrade
-		// the close: keep the snapshot and let shouldPrompt reflect
-		// hasChanges. Log the failure and leave the unpushed commit count
-		// absent.
+		// Keep the diff and any verified push facts. Leave the failed
+		// commit count absent.
 		slog.Warn("inspectLastTabClose: push-status probe failed; keeping diff-driven snapshot",
 			"tab_type", tabType, "tab_id", tabID,
 			"commit_dir", tabCtx.commitDir(), "branch", tabCtx.branchName, "error", pushErr)
@@ -1008,9 +1004,12 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 
 	// Non-worktree, last tab on branch: prompt only if the branch has
 	// state the user might lose.
-	if snap.hasChanges || snap.push.hasUnpushedCommits() || snap.push.RemoteMissing {
+	if snap.needsCloseWarning() {
 		resp.Target = leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH
 		resp.ShouldPrompt = true
+	} else if pushErr != nil {
+		resp.ErrorHint = "could not check for unpushed commits before closing the tab" +
+			truncateGitHint(pushErr.Error(), maxDegradedHintDetail)
 	}
 
 	return resp, nil
@@ -1220,7 +1219,7 @@ func (svc *Service) inspectTabsClose(ctx context.Context, tabs []*leapmuxv1.TabI
 				"commit_dir", commitDir, "branch", info.BranchName, "error", snapRes.pushErr)
 		}
 		item.GitState = snapRes.snap.toProto(info.BranchName)
-		if snapRes.snap.hasChanges || snapRes.snap.push.hasUnpushedCommits() || snapRes.snap.push.RemoteMissing {
+		if snapRes.snap.needsCloseWarning() {
 			item.ShouldPrompt = true
 		}
 	}
@@ -1312,6 +1311,7 @@ func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNa
 		info        *gitPathInfo
 		infoErr     error
 		snap        branchSnapshot
+		snapshotErr error
 		branches    []*leapmuxv1.GitBranchEntry
 		branchesErr error
 	)
@@ -1338,6 +1338,7 @@ func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNa
 		branches = b
 		return nil
 	})
+	var hintSnapshotPath string
 	if branchNameHint != "" {
 		// Fast path: the hint lets the snapshot start without waiting
 		// for queryGitPathInfo. If queryGitPathInfo returns a different
@@ -1354,7 +1355,7 @@ func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNa
 		// symlinked ancestor — `/tmp` -> `/private/tmp` on macOS — and
 		// the gate fires every dialog open even when the hint was
 		// correct, doubling open latency.
-		hintSnapshotPath := pathutil.Canonicalize(dirPath)
+		hintSnapshotPath = pathutil.Canonicalize(dirPath)
 		g.Go(func() error {
 			info, infoErr = queryGitPathInfo(gctx, dirPath)
 			// Surface the raw error to the errgroup so a ctx.Canceled
@@ -1366,11 +1367,9 @@ func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNa
 			return infoErr
 		})
 		g.Go(func() error {
-			s, err := gatherBranchSnapshot(gctx, hintSnapshotPath, branchNameHint)
-			if err != nil {
-				return err
-			}
-			snap = s
+			// A stale hint can fail independently of the live checkout.
+			// Keep the path probe running so it can decide which result to use.
+			snap, snapshotErr = gatherBranchSnapshot(gctx, hintSnapshotPath, branchNameHint)
 			return nil
 		})
 	} else {
@@ -1422,13 +1421,11 @@ func (svc *Service) inspectBranchDeletion(ctx context.Context, dirPath, branchNa
 	// discard a usable hint snapshot and trigger another probe.
 	branchName := info.BranchName
 	statsPath := snapshotStatsPath(info, dirPath)
-	hintPath := pathutil.Canonicalize(dirPath)
-	if branchNameHint != "" && (branchNameHint != branchName || statsPath != hintPath) {
-		s, err := gatherBranchSnapshot(ctx, statsPath, branchName)
-		if err != nil {
-			return nil, err
-		}
-		snap = s
+	if branchNameHint != "" && (branchNameHint != branchName || statsPath != hintSnapshotPath) {
+		snap, snapshotErr = gatherBranchSnapshot(ctx, statsPath, branchName)
+	}
+	if snapshotErr != nil {
+		return nil, snapshotErr
 	}
 
 	// Surface the branches error ONLY when the response variant needs
@@ -1706,6 +1703,10 @@ type branchSnapshot struct {
 	push          pushStatus
 }
 
+func (s branchSnapshot) needsCloseWarning() bool {
+	return s.hasChanges || s.push.hasUnpushedCommits() || s.push.RemoteMissing
+}
+
 // maxDegradedHintDetail caps how much of the underlying git error is appended
 // to a degraded-close error_hint. gitutil.Output folds git's entire trimmed
 // stderr into the error string, which for some failures (a corrupt index, a
@@ -1791,8 +1792,7 @@ func gatherBranchSnapshot(ctx context.Context, statsPath, branchName string) (br
 //   - err: non-nil iff DIFF failed — the caller's hard-degrade trigger,
 //     because a failed diff means the uncommitted-work signal itself is
 //     gone and the close must warn. A push-only failure (err == nil,
-//     pushErr != nil) is recoverable: the caller keeps the diff-driven
-//     snapshot and only logs.
+//     pushErr != nil) preserves the diff and any verified push facts.
 //
 // gatherBranchSnapshot (used by inspectBranchDeletion, where a dialog is
 // always shown and real errors stay actionable) keeps the all-or-nothing
@@ -1808,11 +1808,10 @@ func gatherCloseSnapshot(ctx context.Context, statsPath, branchName string) (sna
 	})
 	g.Go(func() error {
 		ps, e := pushStatusForPath(gctx, statsPath, branchName)
+		snap.push = ps
 		if e != nil {
 			pushErr = fmt.Errorf("failed to inspect push status: %w", e)
-			return nil
 		}
-		snap.push = ps
 		return nil
 	})
 	_ = g.Wait()
@@ -2234,7 +2233,7 @@ func (svc *Service) pushBranch(ctx context.Context, workingDir string) error {
 				return wrapGitErr("commit "+wipCommitMessage, stderr, err)
 			}
 		}
-		push, err = resolvePushStatus(ctx, commitDir, tabCtx.branchName)
+		push, err = readPushConfiguration(ctx, commitDir, tabCtx.branchName)
 		return err
 	}); err != nil {
 		return err
@@ -2289,19 +2288,6 @@ func dirtyTreeForPush(ctx context.Context, dir string) (bool, error) {
 		return false, fmt.Errorf("failed to inspect git status: %w", err)
 	}
 	return dirty, nil
-}
-
-// resolvePushStatus returns the push-time snapshot via a fresh
-// pushStatusForPath call. An earlier revision accepted an inspect-time
-// `BranchGitState` hint and copied its `UnpushedCommitCount` onto the
-// live probe — that was easy to call incorrectly: pushStatusForPath already runs the
-// `rev-list --count` fork it was meant to elide, and the user can have
-// a sibling terminal/IDE push commits between inspect and the Push
-// click, so blindly overwriting the live count with the stale hint
-// produced wrong numbers under exactly the multi-actor scenario the
-// hint was supposed to optimise.
-func resolvePushStatus(ctx context.Context, dir, branchName string) (pushStatus, error) {
-	return pushStatusForPath(ctx, dir, branchName)
 }
 
 // userID scopes the FILE-tab working-dir lookup; see getTabWorkingDir.
@@ -2847,20 +2833,20 @@ func (s pushStatus) CanPush(branchName string) bool {
 // without a follow-up fetch, or a `--depth=1` clone with no namespace). So
 // check for origin refs first. Leave the count absent when there are none.
 //
-// Errors propagate rather than degrading to 0: a silent failure would let the
-// dialog claim "no unpushed commits", and would let the orphan GC treat a real
-// git failure as permission to force-remove the directory.
+// Return comparison errors so callers can distinguish a failed check from
+// a verified count of zero.
 func unpushedAgainstOrigin(ctx context.Context, dir string) (*int32, error) {
-	hasOriginRefs, refsErr := gitutil.HasAnyRef(ctx, dir, "refs/remotes/origin/")
+	// Use the same tips to decide whether comparison is possible and to
+	// count commits. Pruning can remove a tracking ref between commands.
+	exclusions, refsErr := gitutil.Output(ctx, dir, "for-each-ref", "--format=^%(objectname)", "refs/remotes/origin/")
 	if refsErr != nil {
 		return nil, fmt.Errorf("git for-each-ref: %w", refsErr)
 	}
-	if !hasOriginRefs {
+	if strings.TrimSpace(exclusions) == "" {
 		return nil, nil
 	}
-	// Scope to origin's refs (the remote we just confirmed exists) so we don't
-	// walk every other remote's fetched refs.
-	out, revErr := gitutil.Output(ctx, dir, "rev-list", "--count", "HEAD", "--not", "--remotes=origin")
+	// Send exclusions on stdin so their number does not limit the argument list.
+	out, revErr := gitutil.OutputWithStdin(ctx, dir, strings.NewReader(exclusions), "rev-list", "--count", "HEAD", "--stdin")
 	if revErr != nil {
 		return nil, fmt.Errorf("git rev-list: %w", revErr)
 	}
@@ -2871,7 +2857,9 @@ func unpushedAgainstOrigin(ctx context.Context, dir string) (*int32, error) {
 	return &count, nil
 }
 
-func pushStatusForPath(ctx context.Context, dir, branchName string) (pushStatus, error) {
+// readPushConfiguration reads the facts needed by a push independently of
+// the commit comparison used by the inspection dialogs.
+func readPushConfiguration(ctx context.Context, dir, branchName string) (pushStatus, error) {
 	var s pushStatus
 
 	// Collapse origin URL + branch.<name>.{remote,merge} into one
@@ -2890,10 +2878,18 @@ func pushStatusForPath(ctx context.Context, dir, branchName string) (pushStatus,
 	if _, ok := cfg["remote.origin.url"]; ok {
 		s.OriginExists = true
 	}
+	s.UpstreamExists = hasBranch &&
+		strings.TrimSpace(cfg["branch."+branchName+".remote"]) != "" &&
+		strings.TrimSpace(cfg["branch."+branchName+".merge"]) != ""
+	return s, nil
+}
 
-	remoteName, remoteOk := cfg["branch."+branchName+".remote"]
-	mergeRef, mergeOk := cfg["branch."+branchName+".merge"]
-	if !hasBranch || !remoteOk || !mergeOk {
+func pushStatusForPath(ctx context.Context, dir, branchName string) (pushStatus, error) {
+	s, err := readPushConfiguration(ctx, dir, branchName)
+	if err != nil {
+		return s, err
+	}
+	if !s.UpstreamExists {
 		// Detached HEAD and branches without an upstream compare HEAD to
 		// the fetched origin refs, if there are any.
 		if s.OriginExists {
@@ -2904,21 +2900,19 @@ func pushStatusForPath(ctx context.Context, dir, branchName string) (pushStatus,
 		return s, nil
 	}
 
-	s.UpstreamExists = true
-	remoteName = strings.TrimSpace(remoteName)
-	mergeRef = strings.TrimSpace(mergeRef)
-	remoteBranch := strings.TrimPrefix(mergeRef, "refs/heads/")
-	if remoteName == "" || remoteBranch == "" {
-		return s, nil
+	upstreamRef, err := configuredUpstreamRef(ctx, dir, branchName)
+	if err != nil {
+		return s, err
 	}
-
-	upstreamRef := "refs/remotes/" + remoteName + "/" + remoteBranch
-	// HasRefs treats a `show-ref` exit-1 ("none of the requested refs exist")
-	// as a non-error empty map; a non-nil error here means git itself failed
-	// to run, in which case we conservatively mark the upstream as missing
-	// rather than silently claim the count is zero.
-	found, err := gitutil.HasRefs(ctx, dir, upstreamRef)
-	if err != nil || !found[upstreamRef] {
+	var exists bool
+	if upstreamRef != "" {
+		found, err := gitutil.HasRefs(ctx, dir, upstreamRef)
+		if err != nil {
+			return s, fmt.Errorf("read upstream ref %s: %w", upstreamRef, err)
+		}
+		exists = found[upstreamRef]
+	}
+	if !exists {
 		s.RemoteMissing = true
 		// The configured upstream is gone (`git fetch --prune` after the remote
 		// branch was deleted or renamed), so `upstreamRef..HEAD` cannot be
@@ -2943,10 +2937,26 @@ func pushStatusForPath(ctx context.Context, dir, branchName string) (pushStatus,
 	return s, nil
 }
 
+func configuredUpstreamRef(ctx context.Context, dir, branchName string) (string, error) {
+	branchRef := "refs/heads/" + branchName
+	out, err := gitutil.Output(ctx, dir, "for-each-ref", "--format=%(refname)%09%(upstream)", "--", branchRef)
+	if err != nil {
+		return "", fmt.Errorf("resolve upstream for %s: %w", branchName, err)
+	}
+	// Git patterns can include slash descendants of a missing source ref.
+	// Match the full local ref and preserve the bytes of the upstream name.
+	for _, line := range strings.Split(out, "\n") {
+		if source, upstream, ok := strings.Cut(line, "\t"); ok && source == branchRef {
+			return strings.TrimSuffix(upstream, "\r"), nil
+		}
+	}
+	return "", nil
+}
+
 // parseRevListCount converts the (trimmed) stdout of `git rev-list --count`
 // into an int32. Returns the parse error on bad input.
 func parseRevListCount(out string) (int32, error) {
-	n, err := strconv.Atoi(strings.TrimSpace(out))
+	n, err := strconv.ParseUint(strings.TrimSpace(out), 10, 31)
 	if err != nil {
 		return 0, err
 	}

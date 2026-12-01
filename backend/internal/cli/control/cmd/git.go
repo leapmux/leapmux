@@ -366,7 +366,7 @@ type gitBranchInspectResult struct {
 	DiffAdded                    int32       `json:"diff_added,omitempty"`
 	DiffDeleted                  int32       `json:"diff_deleted,omitempty"`
 	DiffUntracked                int32       `json:"diff_untracked,omitempty"`
-	UnpushedCommits              int32       `json:"unpushed_commits,omitempty"`
+	UnpushedCommits              *int32      `json:"unpushed_commits,omitempty"`
 	UpstreamExists               bool        `json:"upstream_exists"`
 	OriginExists                 bool        `json:"origin_exists"`
 	CanPush                      bool        `json:"can_push"`
@@ -399,7 +399,7 @@ func runGitBranchInspect(inv *cli.Invocation) (any, error) {
 		DiffAdded:                    gs.GetDiffAdded(),
 		DiffDeleted:                  gs.GetDiffDeleted(),
 		DiffUntracked:                gs.GetDiffUntracked(),
-		UnpushedCommits:              gs.GetUnpushedCommitCount(),
+		UnpushedCommits:              unpushedCommitCount(gs),
 		UpstreamExists:               gs.GetUpstreamExists(),
 		OriginExists:                 gs.GetOriginExists(),
 		CanPush:                      gs.GetCanPush(),
@@ -407,6 +407,13 @@ func runGitBranchInspect(inv *cli.Invocation) (any, error) {
 		ErrorHint:                    resp.GetErrorHint(),
 		SwitchBranches:               branches,
 	}, nil
+}
+
+func unpushedCommitCount(state *leapmuxv1.BranchGitState) *int32 {
+	if state == nil {
+		return nil
+	}
+	return state.UnpushedCommitCount
 }
 
 // gitStatusResult is the result of `git status`.

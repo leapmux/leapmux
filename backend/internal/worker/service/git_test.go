@@ -4651,19 +4651,18 @@ func TestPushStatusForPath_UnpushedScopedToOrigin(t *testing.T) {
 		"unpushed count must be scoped to origin's refs, not every remote")
 }
 
-// pushStatusForPath used to silently swallow `git rev-list --count`
-// errors, leaving Unpushed=0 + OriginExists=true on a real git failure
-// — the dialog would then render "no unpushed commits" over a branch
-// the user could still lose work on. Pin propagation via parseRevListCount:
-// the function unwraps it with a single non-nil-error return, so a bad
-// rev-list payload (which is what a real `fatal:` stderr boils down to
-// when the upstream call returns garbage) must surface as a returned
-// error, not be silently coerced to zero.
-func TestPushStatusForPath_PropagatesRevListParseError(t *testing.T) {
+func TestParseRevListCount(t *testing.T) {
 	t.Parallel()
 
-	_, err := parseRevListCount("not-a-number\n")
-	require.Error(t, err, "parseRevListCount must surface unparseable output rather than coerce to 0")
+	for input, expected := range map[string]int32{"0\n": 0, "1\n": 1, "2147483647\n": 2147483647} {
+		got, err := parseRevListCount(input)
+		require.NoError(t, err)
+		assert.Equal(t, expected, got)
+	}
+	for _, input := range []string{"", "not-a-number", "-1", "+1", "2147483648", "4294967296", "1 2"} {
+		_, err := parseRevListCount(input)
+		assert.Error(t, err, "input %q", input)
+	}
 }
 
 func TestPushStatusForPath_RemoteMissing(t *testing.T) {
@@ -5744,14 +5743,7 @@ func TestReadBatchBlob_FailsOnABrokenAnswer(t *testing.T) {
 	}
 }
 
-// TestResolvePushStatus_CountsLiveUnpushedCommits proves the live
-// rev-list count is the source of truth: two commits added AFTER the
-// hypothetical dialog snapshot show up in the resolved status. Earlier
-// revisions threaded a BranchGitState hint into resolvePushStatus and
-// trusted its stale UnpushedCommitCount; the helper now ignores that
-// hint entirely and re-probes, so this test enforces the post-snapshot
-// commits are reflected without any way for the hint path to mask them.
-func TestResolvePushStatus_CountsLiveUnpushedCommits(t *testing.T) {
+func TestPushStatusForPath_CountsCurrentUnpushedCommits(t *testing.T) {
 	t.Parallel()
 
 	bareDir := filepath.Join(t.TempDir(), "resolve-live.git")
@@ -5770,11 +5762,10 @@ func TestResolvePushStatus_CountsLiveUnpushedCommits(t *testing.T) {
 	run(t, repoDir, "git", "commit", "--allow-empty", "-m", "post-snapshot-1")
 	run(t, repoDir, "git", "commit", "--allow-empty", "-m", "post-snapshot-2")
 
-	got, err := resolvePushStatus(context.Background(), repoDir, "live-wins")
+	got, err := pushStatusForPath(context.Background(), repoDir, "live-wins")
 	require.NoError(t, err)
 	assert.True(t, got.UpstreamExists)
-	assert.Equal(t, proto.Int32(2), got.Unpushed,
-		"resolvePushStatus must return the live rev-list count of unpushed commits")
+	assert.Equal(t, proto.Int32(2), got.Unpushed)
 }
 
 func TestPushBranch_RecreatesUpstream(t *testing.T) {
