@@ -102,7 +102,7 @@ Both the **Delete** dialog and the **Close last tab** dialog display a shared **
 
 - **Worktree branch** or **Branch** with its checkout icon and branch name.
 - **Directory** showing the checkout path on the Worker (abbreviated with `~`).
-- Git state lines as applicable: **Uncommitted changes:** (with a `+N -M *U` diff-stats badge), ***N* commit(s) not pushed.**, **Branch not pushed to remote.**, or **No uncommitted changes or unpushed commits.**
+- Git state includes uncommitted changes, unpushed commits, and upstream status. If the upstream branch is missing from local tracking refs, the dialog also says whether fetched `origin` branches contain the commits.
 - A summary of affected tabs (for example, *2 agents and 1 terminal will be stopped, 1 file will be closed.*).
 
 When a branch has an `origin` remote, a real branch name (not detached `HEAD`), and unsaved work, both dialogs show a push button:

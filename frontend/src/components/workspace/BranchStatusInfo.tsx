@@ -59,10 +59,8 @@ export interface BranchStatusInfoProps {
   affectedTabs: AffectedTabs
 }
 
-// True when nothing needs pushing — no uncommitted changes, no unpushed
-// commits, a tracked upstream that still exists on the remote. Note: not
-// gated by `canPush`; a branch with `canPush=false` but no local work is
-// still "clean" by this definition.
+// A clean checkout has a verified zero count against its upstream and no
+// uncommitted changes.
 function isClean(gs: BranchGitState): boolean {
   return !gs.hasUncommittedChanges
     && gs.unpushedCommitCount === 0
@@ -114,15 +112,28 @@ export const BranchStatusInfo: Component<BranchStatusInfoProps> = (props) => {
                 <DiffStatsBadge stats={diffStatsFromRepo(gs())} />
               </div>
             </Show>
-            <Show when={gs().unpushedCommitCount > 0}>
-              <div>
-                {pluralize(gs().unpushedCommitCount, 'commit')}
-                {' '}
-                not pushed.
-              </div>
+            <Show when={Math.max(0, gs().unpushedCommitCount ?? 0)}>
+              {count => (
+                <div>
+                  {pluralize(count(), 'commit')}
+                  {' '}
+                  {gs().remoteBranchMissing
+                    ? 'absent from fetched origin branches.'
+                    : 'not pushed.'}
+                </div>
+              )}
             </Show>
-            <Show when={gs().remoteBranchMissing || (!gs().upstreamExists && gs().canPush)}>
-              <div>Branch not pushed to remote.</div>
+            <Show when={gs().remoteBranchMissing}>
+              <div>Upstream branch is missing from local tracking refs.</div>
+              <Show when={gs().unpushedCommitCount === 0}>
+                <div>All commits are reachable from fetched origin branches.</div>
+              </Show>
+              <Show when={gs().unpushedCommitCount === undefined}>
+                <div>No fetched origin branches are available for comparison.</div>
+              </Show>
+            </Show>
+            <Show when={!gs().upstreamExists && gs().canPush}>
+              <div>Branch has no configured upstream.</div>
             </Show>
             <Show when={isClean(gs())}>
               <div>No uncommitted changes or unpushed commits.</div>

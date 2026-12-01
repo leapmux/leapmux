@@ -4594,7 +4594,7 @@ func TestPushBranch_BranchNameWithRegexMetachars(t *testing.T) {
 	assert.True(t, status.OriginExists, "origin must be detected")
 	assert.True(t, status.UpstreamExists, "upstream must resolve through escaped regex")
 	assert.False(t, status.RemoteMissing, "remote ref was just pushed")
-	assert.Equal(t, int32(0), status.Unpushed, "branch is fully pushed")
+	assert.Equal(t, proto.Int32(0), status.Unpushed, "branch is fully pushed")
 }
 
 // TestPushStatusForPath_RemoteMissing exercises the gitutil.HasRefs
@@ -4647,7 +4647,7 @@ func TestPushStatusForPath_UnpushedScopedToOrigin(t *testing.T) {
 	// The fix: --remotes=origin counts the commit as unpushed even
 	// though it's reachable on secondary. The old --remotes (no
 	// suffix) would walk secondary too and return 0.
-	assert.Equal(t, int32(1), status.Unpushed,
+	assert.Equal(t, proto.Int32(1), status.Unpushed,
 		"unpushed count must be scoped to origin's refs, not every remote")
 }
 
@@ -4699,7 +4699,7 @@ func TestPushStatusForPath_RemoteMissing(t *testing.T) {
 	//
 	// A pruned upstream must not hide local-only commits from the displayed count.
 	// RemoteMissing also requires the pending-work warning.
-	assert.Equal(t, int32(1), status.Unpushed,
+	assert.Equal(t, proto.Int32(1), status.Unpushed,
 		"with the tracking ref gone, the branch-independent count must still report the commit no origin ref has")
 }
 
@@ -4772,7 +4772,7 @@ func TestBranchSnapshot_ToProto_AllFieldsProjected(t *testing.T) {
 		diffUntracked: 3,
 		hasChanges:    true,
 		push: pushStatus{
-			Unpushed:       5,
+			Unpushed:       proto.Int32(5),
 			UpstreamExists: true,
 			RemoteMissing:  true,
 			OriginExists:   true,
@@ -5773,7 +5773,7 @@ func TestResolvePushStatus_CountsLiveUnpushedCommits(t *testing.T) {
 	got, err := resolvePushStatus(context.Background(), repoDir, "live-wins")
 	require.NoError(t, err)
 	assert.True(t, got.UpstreamExists)
-	assert.Equal(t, int32(2), got.Unpushed,
+	assert.Equal(t, proto.Int32(2), got.Unpushed,
 		"resolvePushStatus must return the live rev-list count of unpushed commits")
 }
 

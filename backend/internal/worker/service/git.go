@@ -947,8 +947,8 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 		// transient `git config` read). The uncommitted-work signal — the
 		// higher-value part of the dialog — is intact, so do NOT degrade
 		// the close: keep the snapshot and let shouldPrompt reflect
-		// hasChanges. Log so the skipped unpushed-commit count is
-		// observable server-side; the dialog simply renders 0 unpushed.
+		// hasChanges. Log the failure and leave the unpushed commit count
+		// absent.
 		slog.Warn("inspectLastTabClose: push-status probe failed; keeping diff-driven snapshot",
 			"tab_type", tabType, "tab_id", tabID,
 			"commit_dir", tabCtx.commitDir(), "branch", tabCtx.branchName, "error", pushErr)
@@ -1008,7 +1008,7 @@ func (svc *Service) inspectLastTabClose(ctx context.Context, tabType leapmuxv1.T
 
 	// Non-worktree, last tab on branch: prompt only if the branch has
 	// state the user might lose.
-	if snap.hasChanges || snap.push.Unpushed > 0 || snap.push.RemoteMissing {
+	if snap.hasChanges || snap.push.hasUnpushedCommits() || snap.push.RemoteMissing {
 		resp.Target = leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH
 		resp.ShouldPrompt = true
 	}
@@ -1220,7 +1220,7 @@ func (svc *Service) inspectTabsClose(ctx context.Context, tabs []*leapmuxv1.TabI
 				"commit_dir", commitDir, "branch", info.BranchName, "error", snapRes.pushErr)
 		}
 		item.GitState = snapRes.snap.toProto(info.BranchName)
-		if snapRes.snap.hasChanges || snapRes.snap.push.Unpushed > 0 || snapRes.snap.push.RemoteMissing {
+		if snapRes.snap.hasChanges || snapRes.snap.push.hasUnpushedCommits() || snapRes.snap.push.RemoteMissing {
 			item.ShouldPrompt = true
 		}
 	}
@@ -2819,10 +2819,15 @@ func parseStatusPorcelainCounts(out string) (untracked int32, hasChanges bool) {
 }
 
 type pushStatus struct {
-	Unpushed       int32
+	// Nil when there are no refs to compare, or when the comparison failed.
+	Unpushed       *int32
 	UpstreamExists bool
 	RemoteMissing  bool
 	OriginExists   bool
+}
+
+func (s pushStatus) hasUnpushedCommits() bool {
+	return s.Unpushed != nil && *s.Unpushed > 0
 }
 
 // CanPush reports whether a branch can be pushed to origin. Detached HEAD and
@@ -2840,31 +2845,30 @@ func (s pushStatus) CanPush(branchName string) bool {
 // nothing, `--not` excludes nothing, and the user sees "<N> commits not pushed"
 // over what is in fact a freshly-added remote (e.g. `git remote add origin URL`
 // without a follow-up fetch, or a `--depth=1` clone with no namespace). So
-// probe origin's refs first and answer 0 when there are none -- "unknown" is
-// closer to truth than "your entire history is unpushed".
+// check for origin refs first. Leave the count absent when there are none.
 //
 // Errors propagate rather than degrading to 0: a silent failure would let the
 // dialog claim "no unpushed commits", and would let the orphan GC treat a real
 // git failure as permission to force-remove the directory.
-func unpushedAgainstOrigin(ctx context.Context, dir string) (int32, error) {
+func unpushedAgainstOrigin(ctx context.Context, dir string) (*int32, error) {
 	hasOriginRefs, refsErr := gitutil.HasAnyRef(ctx, dir, "refs/remotes/origin/")
 	if refsErr != nil {
-		return 0, fmt.Errorf("git for-each-ref: %w", refsErr)
+		return nil, fmt.Errorf("git for-each-ref: %w", refsErr)
 	}
 	if !hasOriginRefs {
-		return 0, nil
+		return nil, nil
 	}
 	// Scope to origin's refs (the remote we just confirmed exists) so we don't
 	// walk every other remote's fetched refs.
 	out, revErr := gitutil.Output(ctx, dir, "rev-list", "--count", "HEAD", "--not", "--remotes=origin")
 	if revErr != nil {
-		return 0, fmt.Errorf("git rev-list: %w", revErr)
+		return nil, fmt.Errorf("git rev-list: %w", revErr)
 	}
 	count, scanErr := parseRevListCount(out)
 	if scanErr != nil {
-		return 0, scanErr
+		return nil, scanErr
 	}
-	return count, nil
+	return &count, nil
 }
 
 func pushStatusForPath(ctx context.Context, dir, branchName string) (pushStatus, error) {
@@ -2887,32 +2891,15 @@ func pushStatusForPath(ctx context.Context, dir, branchName string) (pushStatus,
 		s.OriginExists = true
 	}
 
-	if !hasBranch {
-		// A detached HEAD has no branch.<name>.* config to consult, but "are
-		// there commits no origin ref has" is still answerable from HEAD alone --
-		// and that is the question the unsaved-work guard actually asks. Returning
-		// here with Unpushed left at 0 reported a detached worktree holding
-		// local-only commits as fully pushed, which let the orphan GC
-		// `--force` remove it.
-		if s.OriginExists {
-			count, err := unpushedAgainstOrigin(ctx, dir)
-			if err != nil {
-				return s, err
-			}
-			s.Unpushed = count
-		}
-		return s, nil
-	}
-
 	remoteName, remoteOk := cfg["branch."+branchName+".remote"]
 	mergeRef, mergeOk := cfg["branch."+branchName+".merge"]
-	if !remoteOk || !mergeOk {
+	if !hasBranch || !remoteOk || !mergeOk {
+		// Detached HEAD and branches without an upstream compare HEAD to
+		// the fetched origin refs, if there are any.
 		if s.OriginExists {
 			count, err := unpushedAgainstOrigin(ctx, dir)
-			if err != nil {
-				return s, err
-			}
 			s.Unpushed = count
+			return s, err
 		}
 		return s, nil
 	}
@@ -2937,19 +2924,13 @@ func pushStatusForPath(ctx context.Context, dir, branchName string) (pushStatus,
 		// branch was deleted or renamed), so `upstreamRef..HEAD` cannot be
 		// counted -- but the commits may still be reachable from some OTHER
 		// origin ref. Fall back to the branch-independent count rather than
-		// returning Unpushed=0, which the unsaved-work guard read as "nothing to
-		// lose" and force-removed a branch holding local-only commits.
+		// losing the evidence of commits that no fetched origin ref contains.
 		count, fallbackErr := unpushedAgainstOrigin(ctx, dir)
-		if fallbackErr != nil {
-			return s, fallbackErr
-		}
 		s.Unpushed = count
-		return s, nil
+		return s, fallbackErr
 	}
 
-	// Same swallow-on-error hazard as the no-upstream branch above: a silent
-	// failure here would leave Unpushed=0 + UpstreamExists=true, which the
-	// frontend renders as "no unpushed commits" over a real git failure.
+	// Preserve the distinction between a failed comparison and zero commits.
 	out, revErr := gitutil.Output(ctx, dir, "rev-list", "--count", upstreamRef+"..HEAD")
 	if revErr != nil {
 		return s, fmt.Errorf("git rev-list: %w", revErr)
@@ -2958,7 +2939,7 @@ func pushStatusForPath(ctx context.Context, dir, branchName string) (pushStatus,
 	if scanErr != nil {
 		return s, scanErr
 	}
-	s.Unpushed = count
+	s.Unpushed = &count
 	return s, nil
 }
 

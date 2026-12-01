@@ -557,13 +557,14 @@ describe('LastTabCloseDialog', () => {
     expect(screen.getByText(/3 commits/)).toBeInTheDocument()
   })
 
-  it('shows a "Branch not pushed to remote" line when remoteBranchMissing is true', () => {
+  it('reports a missing upstream separately from reachable commits', () => {
     renderDialog(makeState({
       remoteBranchMissing: true,
       upstreamExists: true,
       canPush: true,
     }))
-    expect(screen.getByText('Branch not pushed to remote.')).toBeInTheDocument()
+    expect(screen.getByText('Upstream branch is missing from local tracking refs.')).toBeInTheDocument()
+    expect(screen.getByText('All commits are reachable from fetched origin branches.')).toBeInTheDocument()
   })
 
   it('shows the "no changes" line when the branch is clean', () => {

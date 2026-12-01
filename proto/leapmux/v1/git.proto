@@ -157,7 +157,8 @@ message BranchGitState {
   int32 diff_added = 1;
   int32 diff_deleted = 2;
   int32 diff_untracked = 3;
-  int32 unpushed_commit_count = 4;
+  // Absent when the worker has no refs it can use to compare commits.
+  optional int32 unpushed_commit_count = 4;
   bool has_uncommitted_changes = 5;
   bool upstream_exists = 6;
   bool remote_branch_missing = 7;

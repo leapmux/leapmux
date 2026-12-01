@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -196,7 +197,7 @@ func (w *siblingDirtyWorktreeWorker) DispatchWith(_ context.Context, _ channel.C
 				WorktreePath: w.dir,
 				GitState: &leapmuxv1.BranchGitState{
 					HasUncommittedChanges: true,
-					UnpushedCommitCount:   1,
+					UnpushedCommitCount:   proto.Int32(1),
 				},
 			})
 		}

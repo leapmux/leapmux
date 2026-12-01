@@ -40,7 +40,7 @@ import {
 } from './helpers/ui'
 import { listAgentsViaAPI, waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
-import { branchExists, createGitRepo, createWorkspaceWithWorktreeViaAPI, expectRepoBranch } from './helpers/worktree'
+import { branchExists, commitFile, createGitRepo, createGitRepoWithRemote, createWorkspaceWithWorktreeViaAPI, expectRepoBranch, git } from './helpers/worktree'
 
 /**
  * ConfirmButton arms on the first click and fires on the second.
@@ -654,6 +654,88 @@ test.describe('Branch context menu', () => {
       expect(branchExists(repoDir, 'delete-branch')).toBe(false)
     }).toPass()
   })
+
+  for (const { worktree, squash, expectedCommitStatus } of [
+    {
+      worktree: false,
+      squash: false,
+      expectedCommitStatus: 'All commits are reachable from fetched origin branches.',
+    },
+    {
+      worktree: true,
+      squash: true,
+      expectedCommitStatus: '1 commit absent from fetched origin branches.',
+    },
+  ]) {
+    test(`shows matching Git status in the delete and close dialogs after a ${squash ? 'squash' : 'fast-forward'} merge`, async ({
+      page,
+      leapmuxServer,
+    }) => {
+      const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+      const repoName = worktree ? 'merged-worktree' : 'merged-main-checkout'
+      const { repoDir, bareDir } = createGitRepoWithRemote(dataDir, repoName)
+      const branch = 'merged-feature'
+      if (!worktree)
+        git(repoDir, ['checkout', '-b', branch])
+      const { workspaceId, worktreeDir } = worktree
+        ? await createWorkspaceWithWorktreeViaAPI(hubUrl, adminToken, workerId, repoName, repoDir, branch)
+        : {
+            ...await createWorkspaceWithAgentsViaAPI(leapmuxServer, repoName, { workingDir: repoDir }),
+            worktreeDir: repoDir,
+          }
+      await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+      commitFile(worktreeDir, 'feature.txt', 'feature\n', 'feature')
+      git(worktreeDir, ['push', '-u', 'origin', branch])
+
+      const upstreamRef = `refs/heads/${branch}`
+      const mainRef = 'refs/heads/main'
+      const featureTip = git(bareDir, ['rev-parse', upstreamRef]).trim()
+      const mainTip = squash
+        ? git(bareDir, [
+            '-c',
+            'user.name=Fixture',
+            '-c',
+            'user.email=fixture@example.test',
+            'commit-tree',
+            `${featureTip}^{tree}`,
+            '-p',
+            mainRef,
+            '-m',
+            'squashed feature',
+          ]).trim()
+        : featureTip
+      git(bareDir, ['update-ref', mainRef, mainTip])
+      git(bareDir, ['update-ref', '-d', upstreamRef])
+      git(repoDir, ['fetch', '--prune', 'origin'])
+
+      await loginViaToken(page, adminToken)
+      await openWorkspace(page, workspaceId)
+      const deleteLabel = worktree ? 'Delete worktree' : 'Delete branch'
+      await clickBranchMenuItem(page, branchGroupRow(workspaceChildren(page, workspaceId)), `${deleteLabel}...`)
+
+      const deleteDialog = page.getByRole('dialog', { name: deleteLabel })
+      const closeDialog = page.getByRole('dialog', { name: 'Close last tab' })
+      const missingUpstream = 'Upstream branch is missing from local tracking refs.'
+      await expect(deleteDialog.getByTestId('working-tree-name')).toHaveText(branch)
+      await expect(deleteDialog.getByText(missingUpstream, { exact: true })).toBeVisible()
+      await expect(deleteDialog.getByText(expectedCommitStatus, { exact: true })).toBeVisible()
+      await expect(deleteDialog.getByRole('button', { name: 'Push', exact: true })).toBeVisible()
+      await deleteDialog.getByRole('button', { name: 'Cancel' }).click()
+      await expect(deleteDialog).toHaveCount(0)
+
+      const tab = agentTabs(page)
+      await expect(tab).toHaveCount(1)
+      await tab.getByTestId('tab-close').dispatchEvent('click')
+      await expect(closeDialog.getByTestId('working-tree-name')).toHaveText(branch)
+      await expect(closeDialog.getByText(missingUpstream, { exact: true })).toBeVisible()
+      await expect(closeDialog.getByText(expectedCommitStatus, { exact: true })).toBeVisible()
+      await expect(closeDialog.getByRole('button', { name: 'Push', exact: true })).toBeVisible()
+      await closeDialog.getByRole('button', { name: 'Cancel' }).click()
+      await expect(closeDialog).toHaveCount(0)
+      await expect(tab).toHaveCount(1)
+      expect(branchExists(repoDir, branch)).toBe(true)
+    })
+  }
 
   test('keeps the worktree delete dialog modal while checking tab activity', async ({ page, leapmuxServer, modelScript }) => {
     test.skip(process.platform === 'win32', 'The Git fixture uses a POSIX executable.')

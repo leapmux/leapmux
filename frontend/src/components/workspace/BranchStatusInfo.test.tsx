@@ -105,19 +105,45 @@ describe('BranchStatusInfo', () => {
     expect(screen.getByText(/not pushed/)).toBeInTheDocument()
   })
 
-  it('shows the "not pushed to remote" line when remoteBranchMissing is true', () => {
+  it('shows the missing upstream and the verified commit result separately', () => {
     render(() => (
       <BranchStatusInfo
         branch={branch({
-          gitState: gitState({ remoteBranchMissing: true, upstreamExists: false }),
+          gitState: gitState({ remoteBranchMissing: true }),
         })}
         affectedTabs={affectedTabs()}
       />
     ))
-    expect(screen.getByText('Branch not pushed to remote.')).toBeInTheDocument()
+    expect(screen.getByText('Upstream branch is missing from local tracking refs.')).toBeInTheDocument()
+    expect(screen.getByText('All commits are reachable from fetched origin branches.')).toBeInTheDocument()
+    expect(screen.queryByText('No uncommitted changes or unpushed commits.')).toBeNull()
   })
 
-  it('shows the "not pushed to remote" line when upstream is missing but canPush is true', () => {
+  it('reports commits absent from fetched origin branches when the upstream is missing', () => {
+    render(() => (
+      <BranchStatusInfo
+        branch={branch({
+          gitState: gitState({ remoteBranchMissing: true, unpushedCommitCount: 1 }),
+        })}
+        affectedTabs={affectedTabs()}
+      />
+    ))
+    expect(screen.getByText('Upstream branch is missing from local tracking refs.')).toBeInTheDocument()
+    expect(screen.getByText('1 commit absent from fetched origin branches.')).toBeInTheDocument()
+  })
+
+  it('reports an unavailable count when the upstream is missing and there are no fetched origin refs', () => {
+    const state = gitState({ remoteBranchMissing: true })
+    delete state.unpushedCommitCount
+    render(() => <BranchStatusInfo branch={branch({ gitState: state })} affectedTabs={affectedTabs()} />)
+
+    expect(screen.getByText('Upstream branch is missing from local tracking refs.')).toBeInTheDocument()
+    expect(screen.getByText('No fetched origin branches are available for comparison.')).toBeInTheDocument()
+    expect(screen.queryByText('All commits are reachable from fetched origin branches.')).toBeNull()
+    expect(screen.queryByText('No uncommitted changes or unpushed commits.')).toBeNull()
+  })
+
+  it('reports an unconfigured upstream when the branch can be pushed', () => {
     render(() => (
       <BranchStatusInfo
         branch={branch({
@@ -126,10 +152,10 @@ describe('BranchStatusInfo', () => {
         affectedTabs={affectedTabs()}
       />
     ))
-    expect(screen.getByText('Branch not pushed to remote.')).toBeInTheDocument()
+    expect(screen.getByText('Branch has no configured upstream.')).toBeInTheDocument()
   })
 
-  it('hides the "not pushed to remote" line when upstream is missing and canPush is false', () => {
+  it('omits the unconfigured upstream line when the branch cannot be pushed', () => {
     render(() => (
       <BranchStatusInfo
         branch={branch({
@@ -138,7 +164,7 @@ describe('BranchStatusInfo', () => {
         affectedTabs={affectedTabs()}
       />
     ))
-    expect(screen.queryByText('Branch not pushed to remote.')).toBeNull()
+    expect(screen.queryByText('Branch has no configured upstream.')).toBeNull()
   })
 
   it('renders the diff badge when there are uncommitted changes', () => {

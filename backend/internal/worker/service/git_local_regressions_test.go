@@ -126,7 +126,7 @@ func TestQueryGitPathInfo_UsesExactLocalBranchUnderRefCollision(t *testing.T) {
 			status, err := pushStatusForPath(t.Context(), dir, info.BranchName)
 			require.NoError(t, err)
 			assert.True(t, status.UpstreamExists)
-			assert.Zero(t, status.Unpushed)
+			assert.Equal(t, proto.Int32(0), status.Unpushed)
 			assert.False(t, status.RemoteMissing)
 		})
 	}
@@ -146,6 +146,87 @@ func TestPushBranch_PreservesUpstreamUnderRefCollision(t *testing.T) {
 	require.NoError(t, svc.pushBranch(t.Context(), dir))
 	assert.Equal(t, "elsewhere", strings.TrimSpace(run(t, dir, "git", "config", "branch.feature/auth.remote")))
 	assert.Equal(t, "refs/heads/feature/auth", strings.TrimSpace(run(t, dir, "git", "config", "branch.feature/auth.merge")))
+}
+
+func TestMergedBranchInspectionParity(t *testing.T) {
+	t.Parallel()
+
+	checkouts := []struct {
+		label    string
+		worktree bool
+	}{
+		{label: "main checkout"},
+		{label: "linked worktree", worktree: true},
+	}
+	merges := []struct {
+		label    string
+		squash   bool
+		unpushed int32
+	}{
+		{label: "fast-forward"},
+		{label: "squash", squash: true, unpushed: 1},
+	}
+	for _, checkout := range checkouts {
+		for _, merge := range merges {
+			t.Run(checkout.label+"/"+merge.label, func(t *testing.T) {
+				svc, _, _ := setupTestService(t)
+				repo := initRepo(t)
+				remote := t.TempDir()
+				initBareRepo(t, remote)
+				run(t, repo, "git", "remote", "add", "origin", remote)
+				run(t, repo, "git", "push", "-u", "origin", "main")
+
+				dir := repo
+				if checkout.worktree {
+					dir = filepath.Join(t.TempDir(), "linked")
+					run(t, repo, "git", "worktree", "add", "-b", "feature", dir)
+				} else {
+					run(t, repo, "git", "checkout", "-b", "feature")
+				}
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "feature.txt"), []byte("feature\n"), 0o644))
+				run(t, dir, "git", "add", "feature.txt")
+				run(t, dir, "git", "commit", "-m", "feature")
+				run(t, dir, "git", "push", "-u", "origin", "feature")
+				createAgentForPath(t, svc, "feature-agent", dir)
+
+				tip := strings.TrimSpace(run(t, remote, "git", "rev-parse", "refs/heads/feature"))
+				if merge.squash {
+					tip = strings.TrimSpace(run(t, remote, "git", "-c", "user.name=Fixture",
+						"-c", "user.email=fixture@example.test", "commit-tree", tip+"^{tree}",
+						"-p", "refs/heads/main", "-m", "squashed feature"))
+				}
+				// Change the bare repository directly so the checkout keeps its
+				// old tracking ref until it prunes.
+				run(t, remote, "git", "update-ref", "refs/heads/main", tip)
+				run(t, remote, "git", "update-ref", "-d", "refs/heads/feature")
+
+				check := func(stage string, missing bool, unpushed *int32) {
+					t.Helper()
+					deletion, err := svc.inspectBranchDeletion(t.Context(), dir, "feature")
+					require.NoError(t, err, stage)
+					close, err := svc.inspectLastTabClose(t.Context(), leapmuxv1.TabType_TAB_TYPE_AGENT, "feature-agent", "user-1")
+					require.NoError(t, err, stage)
+					require.Equal(t, "feature", deletion.GetBranchName(), stage)
+					require.Equal(t, deletion.GetBranchName(), close.GetBranchName(), stage)
+					actual := deletion.GetGitState()
+					require.NotNil(t, actual, stage)
+					require.True(t, proto.Equal(actual, close.GetGitState()), "%s: delete=%v, close=%v", stage, actual, close.GetGitState())
+					assert.True(t, actual.GetUpstreamExists(), stage)
+					assert.Equal(t, missing, actual.GetRemoteBranchMissing(), stage)
+					assert.Equal(t, unpushed, actual.UnpushedCommitCount, stage)
+				}
+
+				check("before fetching", false, proto.Int32(0))
+				run(t, repo, "git", "fetch", "--no-prune", "origin")
+				check("after fetching without pruning", false, proto.Int32(0))
+				run(t, repo, "git", "fetch", "--prune", "origin")
+				check("after pruning", true, proto.Int32(merge.unpushed))
+				run(t, remote, "git", "update-ref", "-d", "refs/heads/main")
+				run(t, repo, "git", "fetch", "--prune", "origin")
+				check("with no fetched origin refs", true, nil)
+			})
+		}
+	}
 }
 
 func TestDetachedGitInspection_DisplaysCommitWithoutOfferingPush(t *testing.T) {
