@@ -1140,3 +1140,126 @@ func TestResolveChildAgents_CrossWorkerUsesSpawnedByAgentIdsWithoutHydratingUnre
 	assert.Empty(t, reqsB[0].GetTabIds(), "remote worker query must use SpawnedByAgentIds only, never TabIds")
 	assert.Equal(t, []string{parentID}, reqsB[0].GetSpawnedByAgentIds())
 }
+
+func TestAgentTreeOverIPC_HidesFinishedUnopenedSubagentsByDefault(t *testing.T) {
+	rootID := fullTestID("ag-root")
+	openDoneID := fullTestID("ag-open")
+	pausedID := fullTestID("ag-pause")
+	runningID := fullTestID("ag-run")
+	hiddenLeafID := fullTestID("ag-hleaf")
+	hiddenSubParentID := fullTestID("ag-hsubp")
+	hiddenSubChildID := fullTestID("ag-hsubc")
+	bridgeDoneID := fullTestID("ag-bridge")
+	spawnedPeerID := fullTestID("ag-peer")
+
+	allAgents := map[string]*leapmuxv1.AgentInfo{
+		rootID: {
+			Id: rootID, Title: "Coordinator",
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+			ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING,
+		},
+		openDoneID: {
+			Id: openDoneID, Title: "Opened Done", ParentAgentId: rootID, RootAgentId: rootID,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+			ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_STOPPED,
+		},
+		pausedID: {
+			Id: pausedID, Title: "Paused Sub", ParentAgentId: rootID, RootAgentId: rootID,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+			ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_PAUSED,
+		},
+		runningID: {
+			Id: runningID, Title: "Running Sub", ParentAgentId: rootID, RootAgentId: rootID,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+			ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_RUNNING,
+		},
+		hiddenLeafID: {
+			Id: hiddenLeafID, Title: "Hidden Leaf", ParentAgentId: rootID, RootAgentId: rootID,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+			ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_SUCCEEDED,
+		},
+		hiddenSubParentID: {
+			Id: hiddenSubParentID, Title: "Hidden Parent", ParentAgentId: rootID, RootAgentId: rootID,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+			ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_FAILED,
+		},
+		hiddenSubChildID: {
+			Id: hiddenSubChildID, Title: "Hidden Child", ParentAgentId: hiddenSubParentID, RootAgentId: rootID,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+			ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_SUCCEEDED,
+		},
+		// Finished unopened subagent that spawned an open peer agent: must stay visible as ancestor.
+		bridgeDoneID: {
+			Id: bridgeDoneID, Title: "Bridge Done", ParentAgentId: rootID, RootAgentId: rootID,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI,
+			ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_SUCCEEDED,
+		},
+		spawnedPeerID: {
+			Id: spawnedPeerID, Title: "Spawned Peer", SpawnedByAgentId: bridgeDoneID,
+			AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX,
+			ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE,
+		},
+	}
+
+	hub := &recordingHub{
+		workers: workerRows("worker-A"),
+		locateTab: &leapmuxv1.WorkspaceTab{
+			Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: rootID},
+			TileId:      "tile-1",
+			WorkerId:    "worker-A",
+			WorkspaceId: "ws-1",
+		},
+		tabs: []*leapmuxv1.WorkspaceTab{
+			{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: rootID}, WorkerId: "worker-A", WorkspaceId: "ws-1"},
+			{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: openDoneID}, WorkerId: "worker-A", WorkspaceId: "ws-1"},
+			{Tab: &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: spawnedPeerID}, WorkerId: "worker-A", WorkspaceId: "ws-1"},
+		},
+	}
+	disp := &codedWorkerDispatcher{fn: func(_ string, body []byte) (proto.Message, error) {
+		var req leapmuxv1.ListAgentsRequest
+		require.NoError(t, proto.Unmarshal(body, &req))
+		return &leapmuxv1.ListAgentsResponse{Agents: matchMockListAgents(allAgents, &req)}, nil
+	}}
+	startSpawnIPC(t, hub, disp)
+
+	// Default hides 3 finished unopened subagents (hiddenLeafID, hiddenSubParentID, hiddenSubChildID).
+	textOut := runControlText(t, "agent", "tree", rootID)
+	require.Equal(t, cli.ExitOK, textOut.Code, textOut.Stderr)
+	assert.Contains(t, textOut.Stdout, `stopped  "Opened Done"`)
+	assert.Contains(t, textOut.Stdout, `paused  "Paused Sub"`)
+	assert.Contains(t, textOut.Stdout, `working  "Running Sub"`)
+	assert.Contains(t, textOut.Stdout, `succeeded  "Bridge Done"`)
+	assert.Contains(t, textOut.Stdout, `"Spawned Peer"`)
+	assert.NotContains(t, textOut.Stdout, `"Hidden Leaf"`)
+	assert.NotContains(t, textOut.Stdout, `"Hidden Parent"`)
+	assert.NotContains(t, textOut.Stdout, `"Hidden Child"`)
+	assert.Contains(t, textOut.Stdout, "Hidden (3 finished subagents; pass --all to show)")
+
+	jsonOut := runControl(t, "agent", "tree", rootID).Data(t)
+	assert.EqualValues(t, 3, jsonOut["hidden_subagents"])
+
+	// --all includes every finished unopened subagent with its real status.
+	allOut := runControlText(t, "agent", "tree", rootID, "--all")
+	require.Equal(t, cli.ExitOK, allOut.Code, allOut.Stderr)
+	assert.Contains(t, allOut.Stdout, `succeeded  "Hidden Leaf"`)
+	assert.Contains(t, allOut.Stdout, `failed  "Hidden Parent"`)
+	assert.Contains(t, allOut.Stdout, `succeeded  "Hidden Child"`)
+	assert.NotContains(t, allOut.Stdout, "Hidden (")
+
+	allJSON := runControl(t, "agent", "tree", rootID, "--all").Data(t)
+	assert.NotContains(t, allJSON, "hidden_subagents")
+
+	// Querying a finished unopened subagent directly keeps it as the root and
+	// still hides its finished unopened children unless --all is passed.
+	hub.locateTab = &leapmuxv1.WorkspaceTab{
+		Tab:         &leapmuxv1.TabIdent{TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TabId: hiddenSubParentID},
+		TileId:      "tile-1",
+		WorkerId:    "worker-A",
+		WorkspaceId: "ws-1",
+	}
+	subRootOut := runControlText(t, "agent", "tree", hiddenSubParentID)
+	require.Equal(t, cli.ExitOK, subRootOut.Code, subRootOut.Stderr)
+	assert.Contains(t, subRootOut.Stdout, `failed  "Hidden Parent"`)
+	assert.NotContains(t, subRootOut.Stdout, `"Hidden Child"`)
+	assert.Contains(t, subRootOut.Stdout, "Hidden (1 finished subagent; pass --all to show)")
+}

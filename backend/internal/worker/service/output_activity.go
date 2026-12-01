@@ -457,6 +457,9 @@ func (h *OutputHandler) CancelHeldSettles() {
 type activityInputs struct {
 	registryWorking bool
 	activeTasks     int32
+	// taskStatus is the canonical background-task status for a virtual child
+	// agent (bgtask.StatusUnspecified for roots or children without a row).
+	taskStatus bgtask.Status
 	// hasOpenSpans is populated under st.mu so it stays atomic with
 	// SettleIdleRootStop resetting spans and rotating st.scope.
 	hasOpenSpans bool
@@ -716,11 +719,13 @@ func (h *OutputHandler) retireActivity(agentID string, st *agentActivity) {
 	}
 }
 
-// AgentActivity is what the Worker knows about one agent's work: the state, and
-// the count that lets a close guard name what it would interrupt.
+// AgentActivity is what the Worker knows about one agent's work: the state,
+// the count that lets a close guard name what it would interrupt, and (for a
+// virtual child agent) the status of its canonical background-task row.
 type AgentActivity struct {
 	State       leapmuxv1.AgentActivityState
 	ActiveTasks int32
+	TaskStatus  bgtask.Status
 }
 
 // Working reports whether a turn or a background task is in flight. The
@@ -823,6 +828,7 @@ func (h *OutputHandler) activitySnapshotFrom(agentID, rootAgentID string, rows [
 		return AgentActivity{
 			State:       leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE,
 			ActiveTasks: in.activeTasks,
+			TaskStatus:  in.taskStatus,
 		}
 	}
 	st := h.activityFor(agentID, rootAgentID)
@@ -833,7 +839,11 @@ func (h *OutputHandler) activitySnapshotFrom(agentID, rootAgentID string, rows [
 		// SettleIdleRootStop resetting spans and rotating st.scope.
 		in.hasOpenSpans = h.hasOpenRootSpans(rootAgentID)
 	}
-	return AgentActivity{State: activityStateLocked(st, in), ActiveTasks: in.activeTasks}
+	return AgentActivity{
+		State:       activityStateLocked(st, in),
+		ActiveTasks: in.activeTasks,
+		TaskStatus:  in.taskStatus,
+	}
 }
 
 // externalActivityInputs gathers everything the derivation needs from outside
@@ -848,7 +858,7 @@ func (h *OutputHandler) externalActivityInputs(agentID, rootAgentID string, rows
 	activity := backgroundTaskActivityFor(rows, childID)
 	// The cap can hide canonical activity while a related outcome remains
 	// visible. Only canonical presence permits skipping the storage fallback.
-	if childID != "" && !hasRegistryRowFor(rows, childID) {
+	if childID != "" && !activity.found {
 		activity = h.storedChildActivity(childID)
 	}
 	if childID == "" {
@@ -861,6 +871,7 @@ func (h *OutputHandler) externalActivityInputs(agentID, rootAgentID string, rows
 	return activityInputs{
 		activeTasks:     activity.activeTasks,
 		registryWorking: activity.working,
+		taskStatus:      activity.taskStatus,
 		processAlive:    h.isProcessRunning(rootAgentID),
 		childID:         childID,
 	}
@@ -970,17 +981,14 @@ func hasRegistryRowFor(rows []bgtask.Item, childAgentID string) bool {
 	if childAgentID == "" {
 		return false
 	}
-	for i := range rows {
-		if rows[i].ChildAgentID == childAgentID && rows[i].Role.IsCanonicalChildActivity() {
-			return true
-		}
-	}
-	return false
+	return backgroundTaskActivityFor(rows, childAgentID).found
 }
 
 type backgroundTaskActivity struct {
 	activeTasks int32
 	working     bool
+	taskStatus  bgtask.Status
+	found       bool
 }
 
 // storedChildActivity reads canonical authority outside the display list.
@@ -1005,11 +1013,27 @@ func (h *OutputHandler) storedChildActivity(childAgentID string) backgroundTaskA
 // Child tabs select only their canonical row; root tabs consider the whole registry.
 func backgroundTaskActivityFor(rows []bgtask.Item, childAgentID string) backgroundTaskActivity {
 	var activity backgroundTaskActivity
-	for _, row := range rows {
-		if !row.Status.IsWorking() {
-			continue
+	if childAgentID != "" {
+		for i := range rows {
+			row := &rows[i]
+			if row.ChildAgentID != childAgentID || !row.Role.IsCanonicalChildActivity() {
+				continue
+			}
+			activity.found = true
+			activity.taskStatus = row.Status
+			if row.Status.IsWorking() {
+				activity.working = true
+				if row.Role.CountsAsTask() {
+					activity.activeTasks = 1
+				}
+			}
+			return activity
 		}
-		if childAgentID != "" && (row.ChildAgentID != childAgentID || !row.Role.IsCanonicalChildActivity()) {
+		return activity
+	}
+	for i := range rows {
+		row := &rows[i]
+		if !row.Status.IsWorking() {
 			continue
 		}
 		activity.working = true

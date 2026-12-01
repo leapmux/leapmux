@@ -80,7 +80,7 @@ func TestAssembleTreeTabs_ThreeLevelSubagentChainsAndFlatTypes(t *testing.T) {
 		},
 	}
 
-	got := assembleTreeTabs(tabs, wdata, agOpenedGrandchild)
+	got := assembleTreeTabs(tabs, wdata, agOpenedGrandchild, false)
 
 	// In ws-1/tile-1, only agRoot is top-level; opened child and opened
 	// grandchild under the unopened middle subagent both nest underneath it.
@@ -267,4 +267,194 @@ func TestCollectFloatingTiles_WalksNestedSubtreeOnce(t *testing.T) {
 	}
 	slices.Sort(keys)
 	assert.Equal(t, []string{"fw-leaf-a", "fw-leaf-b", "fw-split"}, keys)
+}
+
+func TestTreeCommand_HidesFinishedUnopenedSubagentsByDefaultAndShowsTaskStatuses(t *testing.T) {
+	wsID := fullTestID("ws-sub")
+	agRoot := fullTestID("ag-root")
+	agRunning := fullTestID("ag-run")
+	agPaused := fullTestID("ag-pause")
+	agOpenedDone := fullTestID("ag-open")
+	agDoneSucceeded := fullTestID("ag-ok")
+	agDoneFailed := fullTestID("ag-fail")
+	agDoneStopped := fullTestID("ag-stop")
+	agDoneInterrupted := fullTestID("ag-int")
+	agDoneUnknown := fullTestID("ag-unk")
+	agMidDone := fullTestID("ag-mid")
+	agGrandRunning := fullTestID("ag-grun")
+	agDeepDoneParent := fullTestID("ag-dp")
+	agDeepDoneChild := fullTestID("ag-dc")
+
+	state := newStateBuilder().
+		workspace(wsID, "tile-1").
+		leafNode("tile-1", "", "n").
+		st
+	hub := &recordingHub{
+		workspaces: []*leapmuxv1.Workspace{{Id: wsID, Title: "Main"}},
+		sections:   &leapmuxv1.ListSectionsResponse{},
+		tabs: []*leapmuxv1.WorkspaceTab{
+			{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agRoot, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+			{WorkspaceId: wsID, TileId: "tile-1", WorkerId: "worker-A", Tab: &leapmuxv1.TabIdent{TabId: agOpenedDone, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+		},
+		materialized: state,
+	}
+	worker := &phase2bWorkerDispatcher{
+		workerName: "devbox",
+		agents: []*leapmuxv1.AgentInfo{
+			{Id: agRoot, Title: "Lead", AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING},
+			{Id: agRunning, Title: "Active Sub", ParentAgentId: agRoot, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_RUNNING},
+			{Id: agPaused, Title: "Paused Sub", ParentAgentId: agRoot, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_PAUSED},
+			{Id: agOpenedDone, Title: "Opened Done", ParentAgentId: agRoot, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_FAILED},
+			{Id: agDoneSucceeded, Title: "Hidden Succeeded", ParentAgentId: agRoot, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_SUCCEEDED},
+			{Id: agDoneFailed, Title: "Hidden Failed", ParentAgentId: agRoot, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_FAILED},
+			{Id: agDoneStopped, Title: "Hidden Stopped", ParentAgentId: agRoot, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_STOPPED},
+			{Id: agDoneInterrupted, Title: "Hidden Interrupted", ParentAgentId: agRoot, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_INTERRUPTED},
+			{Id: agDoneUnknown, Title: "Hidden Unknown", ParentAgentId: agRoot, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_ENDED_WITH_UNKNOWN_OUTCOME},
+			// Finished unopened intermediate with an active grandchild must stay visible.
+			{Id: agMidDone, Title: "Mid Finished", ParentAgentId: agRoot, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_SUCCEEDED},
+			{Id: agGrandRunning, Title: "Grand Active", ParentAgentId: agMidDone, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_RUNNING},
+			// Finished unopened 2-level subtree with no visible descendant must be hidden (counted as 2).
+			{Id: agDeepDoneParent, Title: "Deep Done Parent", ParentAgentId: agRoot, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_SUCCEEDED},
+			{Id: agDeepDoneChild, Title: "Deep Done Child", ParentAgentId: agDeepDoneParent, AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_SUCCEEDED},
+		},
+	}
+	startSpawnIPC(t, hub, worker)
+
+	// Default tree hides the 7 finished unopened subagents without visible descendants.
+	textOut := runControlText(t, "tree")
+	require.Equal(t, cli.ExitOK, textOut.Code, textOut.Stderr)
+	assert.Contains(t, textOut.Stdout, `"Active Sub"`)
+	assert.Contains(t, textOut.Stdout, `paused  "Paused Sub"`)
+	assert.Contains(t, textOut.Stdout, `failed  "Opened Done"`)
+	assert.Contains(t, textOut.Stdout, `succeeded  "Mid Finished"`)
+	assert.Contains(t, textOut.Stdout, `"Grand Active"`)
+	assert.NotContains(t, textOut.Stdout, `"Hidden Succeeded"`)
+	assert.NotContains(t, textOut.Stdout, `"Hidden Failed"`)
+	assert.NotContains(t, textOut.Stdout, `"Hidden Stopped"`)
+	assert.NotContains(t, textOut.Stdout, `"Hidden Interrupted"`)
+	assert.NotContains(t, textOut.Stdout, `"Hidden Unknown"`)
+	assert.NotContains(t, textOut.Stdout, `"Deep Done Parent"`)
+	assert.NotContains(t, textOut.Stdout, `"Deep Done Child"`)
+	assert.Contains(t, textOut.Stdout, "Hidden (7 finished subagents; pass --all to show)")
+
+	// JSON exposes hidden_subagents and omits hidden nodes.
+	jsonOut := runControl(t, "tree").Data(t)
+	assert.EqualValues(t, 7, jsonOut["hidden_subagents"])
+
+	// Quiet mode omits hidden subagents by default and includes them with --all.
+	qDefault := runControlText(t, "tree", "-q")
+	require.Equal(t, cli.ExitOK, qDefault.Code, qDefault.Stderr)
+	assert.Contains(t, qDefault.Stdout, agRunning)
+	assert.Contains(t, qDefault.Stdout, agPaused)
+	assert.Contains(t, qDefault.Stdout, agOpenedDone)
+	assert.Contains(t, qDefault.Stdout, agMidDone)
+	assert.Contains(t, qDefault.Stdout, agGrandRunning)
+	assert.NotContains(t, qDefault.Stdout, agDoneSucceeded)
+	assert.NotContains(t, qDefault.Stdout, agDeepDoneChild)
+
+	qAll := runControlText(t, "tree", "--all", "-q")
+	require.Equal(t, cli.ExitOK, qAll.Code, qAll.Stderr)
+	assert.Contains(t, qAll.Stdout, agDoneSucceeded)
+	assert.Contains(t, qAll.Stdout, agDeepDoneChild)
+
+	// --flat hides finished unopened subagents by default and includes them with --all.
+	flatDefault := runControl(t, "tree", "--flat").Data(t)["tabs"].([]any)
+	flatDefaultIDs := map[string]string{}
+	for _, item := range flatDefault {
+		m := item.(map[string]any)
+		flatDefaultIDs[m["id"].(string)] = m["state"].(string)
+	}
+	assert.Equal(t, "working", flatDefaultIDs[agRunning])
+	assert.Equal(t, "paused", flatDefaultIDs[agPaused])
+	assert.Equal(t, "failed", flatDefaultIDs[agOpenedDone])
+	assert.Equal(t, "succeeded", flatDefaultIDs[agMidDone])
+	assert.NotContains(t, flatDefaultIDs, agDoneSucceeded)
+	assert.NotContains(t, flatDefaultIDs, agDeepDoneParent)
+
+	flatAll := runControl(t, "tree", "--flat", "--all").Data(t)["tabs"].([]any)
+	flatAllIDs := map[string]string{}
+	for _, item := range flatAll {
+		m := item.(map[string]any)
+		flatAllIDs[m["id"].(string)] = m["state"].(string)
+	}
+	assert.Equal(t, "succeeded", flatAllIDs[agDoneSucceeded])
+	assert.Equal(t, "failed", flatAllIDs[agDoneFailed])
+	assert.Equal(t, "stopped", flatAllIDs[agDoneStopped])
+	assert.Equal(t, "interrupted", flatAllIDs[agDoneInterrupted])
+	assert.Equal(t, "ended_with_unknown_outcome", flatAllIDs[agDoneUnknown])
+
+	// --all shows all finished subagents with their task statuses and no hidden footer.
+	allText := runControlText(t, "tree", "--all")
+	require.Equal(t, cli.ExitOK, allText.Code, allText.Stderr)
+	assert.Contains(t, allText.Stdout, `succeeded  "Hidden Succeeded"`)
+	assert.Contains(t, allText.Stdout, `failed  "Hidden Failed"`)
+	assert.Contains(t, allText.Stdout, `stopped  "Hidden Stopped"`)
+	assert.Contains(t, allText.Stdout, `interrupted  "Hidden Interrupted"`)
+	assert.Contains(t, allText.Stdout, `ended_with_unknown_outcome  "Hidden Unknown"`)
+	assert.Contains(t, allText.Stdout, `"Deep Done Child"`)
+	assert.NotContains(t, allText.Stdout, "Hidden (")
+
+	allJSON := runControl(t, "tree", "--all").Data(t)
+	assert.NotContains(t, allJSON, "hidden_subagents")
+}
+
+func TestAssembleTreeTabs_KeepsSelfTabWhenFinishedUnopened(t *testing.T) {
+	agRoot := fullTestID("ag-root")
+	agSelfDone := fullTestID("ag-self")
+	agOtherDone := fullTestID("ag-other")
+	agCrossWS := fullTestID("ag-cross")
+	agCrossParentDone := fullTestID("ag-cp")
+
+	tabs := []*leapmuxv1.WorkspaceTab{
+		{WorkspaceId: "ws-1", TileId: "tile-1", WorkerId: "w-1", Tab: &leapmuxv1.TabIdent{TabId: agRoot, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+		{WorkspaceId: "ws-2", TileId: "tile-2", WorkerId: "w-1", Tab: &leapmuxv1.TabIdent{TabId: agCrossWS, TabType: leapmuxv1.TabType_TAB_TYPE_AGENT}},
+	}
+	wdata := workerTabData{
+		details: map[string]tabDetail{
+			agRoot: {
+				Title: "Root", State: "working",
+				Agent: &leapmuxv1.AgentInfo{Id: agRoot, Title: "Root", ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_WORKING},
+			},
+			agSelfDone: {
+				Title: "Self Done", State: "idle",
+				Agent: &leapmuxv1.AgentInfo{Id: agSelfDone, Title: "Self Done", ParentAgentId: agRoot, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_SUCCEEDED},
+			},
+			agOtherDone: {
+				Title: "Other Done", State: "idle",
+				Agent: &leapmuxv1.AgentInfo{Id: agOtherDone, Title: "Other Done", ParentAgentId: agRoot, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_SUCCEEDED},
+			},
+			// Finished unopened parent whose only opened child lives in ws-2 (cross-workspace):
+			// the child is NOT nested under it in ws-1, so this finished parent stays hidden.
+			agCrossParentDone: {
+				Title: "Cross Parent Done", State: "idle",
+				Agent: &leapmuxv1.AgentInfo{Id: agCrossParentDone, Title: "Cross Parent Done", ParentAgentId: agRoot, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_STOPPED},
+			},
+			agCrossWS: {
+				Title: "Cross WS Child", State: "idle",
+				Agent: &leapmuxv1.AgentInfo{Id: agCrossWS, Title: "Cross WS Child", ParentAgentId: agCrossParentDone, ActivityState: leapmuxv1.AgentActivityState_AGENT_ACTIVITY_STATE_IDLE, BackgroundTaskStatus: leapmuxv1.BackgroundTaskStatus_BACKGROUND_TASK_STATUS_SUCCEEDED},
+			},
+		},
+		workerNames: map[string]string{"w-1": "devbox"},
+		agentWorker: map[string]string{
+			agRoot:            "w-1",
+			agSelfDone:        "w-1",
+			agOtherDone:       "w-1",
+			agCrossParentDone: "w-1",
+			agCrossWS:         "w-1",
+		},
+	}
+
+	got := assembleTreeTabs(tabs, wdata, agSelfDone, false)
+	root := got.tabsByTile[treeTileKey{wsID: "ws-1", tileID: "tile-1"}][0]
+	require.Len(t, root.Children, 1, "only selfTab should stay visible under root")
+	assert.Equal(t, agSelfDone, root.Children[0].ID)
+	assert.True(t, root.Children[0].Here)
+	assert.Equal(t, "succeeded", root.Children[0].State)
+	assert.Equal(t, 2, got.hiddenSubagents, "both agOtherDone and agCrossParentDone must be counted as hidden")
+
+	// Cross-workspace opened child remains visible as a top-level tab in ws-2.
+	ws2Tabs := got.tabsByTile[treeTileKey{wsID: "ws-2", tileID: "tile-2"}]
+	require.Len(t, ws2Tabs, 1)
+	assert.Equal(t, agCrossWS, ws2Tabs[0].ID)
+	assert.Equal(t, "succeeded", ws2Tabs[0].State)
 }
