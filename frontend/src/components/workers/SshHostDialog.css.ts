@@ -17,7 +17,9 @@ export const dialog = style({
 export const form = style({
   display: 'flex',
   flexDirection: 'column',
+  flexShrink: 0,
   gap: 'var(--space-3)',
+  paddingBlock: 'var(--space-1)',
 })
 
 export const helperText = style({

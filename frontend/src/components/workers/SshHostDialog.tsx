@@ -11,6 +11,7 @@ import CircleCheck from 'lucide-solid/icons/circle-check'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
 import Settings from 'lucide-solid/icons/settings'
 import ShieldAlert from 'lucide-solid/icons/shield-exclamation-point'
+import { generateSlug } from 'random-word-slugs'
 import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { getCapabilities, localWorkerId, platformBridge } from '~/api/platformBridge'
 import {
@@ -28,6 +29,7 @@ import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { LabeledField } from '~/components/common/LabeledField'
 import { PillGroup } from '~/components/common/PillGroup'
+import { RefreshButton } from '~/components/common/RefreshButton'
 import { Spinner } from '~/components/common/Spinner'
 import { openPreferences } from '~/components/shell/UserMenuState'
 import {
@@ -768,6 +770,14 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
       void handleSave(true)
   }
 
+  function regenerateDisplayName() {
+    const current = displayName().trim()
+    let next = generateSlug(2, { format: 'title' })
+    for (let i = 0; i < 8 && next === current; i++)
+      next = generateSlug(2, { format: 'title' })
+    setDisplayName(next)
+  }
+
   const title = () => (isEdit()
     ? 'Edit SSH host'
     : 'Connect SSH host')
@@ -794,44 +804,48 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
         <Show
           when={hasAvailableGateway()}
           fallback={(
-            <div class={styles.form}>
-              <Show when={formError()}>
-                {msg => <div class={errorText} role="alert" data-testid="ssh-host-form-error">{msg()}</div>}
-              </Show>
-              <WorkerSetupPanel
-                purpose="ssh"
-                workers={props.workers ?? []}
-                workersLoaded={props.workersLoaded ?? true}
-                gatewayWorkers={gatewayWorkers()}
-                awaitingLocalWorker={awaitingLocalWorker()}
-                competingGateway={competingGateway()}
-                onUseCompetingGateway={(gw) => {
-                  setAwaitingLocalWorker(false)
-                  setLostGatewayName(null)
-                  setSelectedGatewayId(gw.id)
-                  lastSelectedGatewayName = gw.name
-                  setFormError(null)
-                }}
-                onLocalWorkerEnableRequested={() => {
-                  localWorkerLeftDisabled = false
-                  setAwaitingLocalWorker(true)
-                  setFormError(null)
-                }}
-                onLocalWorkerEnableFailed={() => {
-                  setAwaitingLocalWorker(false)
-                }}
-                {...(props.onRefreshWorkers
-                  ? { onRefreshWorkers: props.onRefreshWorkers }
-                  : {})}
-                {...(props.onRegisterWorker
-                  ? { onRegisterWorker: props.onRegisterWorker }
-                  : {})}
-                onOpenDesktopSettings={() => {
-                  handleClose()
-                  openPreferences('desktop')
-                }}
-                testId="ssh-host-unavailable"
-              />
+            <>
+              <section>
+                <div class={styles.form}>
+                  <Show when={formError()}>
+                    {msg => <div class={errorText} role="alert" data-testid="ssh-host-form-error">{msg()}</div>}
+                  </Show>
+                  <WorkerSetupPanel
+                    purpose="ssh"
+                    workers={props.workers ?? []}
+                    workersLoaded={props.workersLoaded ?? true}
+                    gatewayWorkers={gatewayWorkers()}
+                    awaitingLocalWorker={awaitingLocalWorker()}
+                    competingGateway={competingGateway()}
+                    onUseCompetingGateway={(gw) => {
+                      setAwaitingLocalWorker(false)
+                      setLostGatewayName(null)
+                      setSelectedGatewayId(gw.id)
+                      lastSelectedGatewayName = gw.name
+                      setFormError(null)
+                    }}
+                    onLocalWorkerEnableRequested={() => {
+                      localWorkerLeftDisabled = false
+                      setAwaitingLocalWorker(true)
+                      setFormError(null)
+                    }}
+                    onLocalWorkerEnableFailed={() => {
+                      setAwaitingLocalWorker(false)
+                    }}
+                    {...(props.onRefreshWorkers
+                      ? { onRefreshWorkers: props.onRefreshWorkers }
+                      : {})}
+                    {...(props.onRegisterWorker
+                      ? { onRegisterWorker: props.onRegisterWorker }
+                      : {})}
+                    onOpenDesktopSettings={() => {
+                      handleClose()
+                      openPreferences('desktop')
+                    }}
+                    testId="ssh-host-unavailable"
+                  />
+                </div>
+              </section>
               <footer class={actionsFooter}>
                 <Show when={getCapabilities().localWorker}>
                   <button
@@ -851,408 +865,422 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                   Close
                 </button>
               </footer>
-            </div>
+            </>
           )}
         >
-          <form class={styles.form} onSubmit={handleSubmit}>
-            <Show when={lostGatewayName()}>
-              {name => (
-                <Alert variant="warning" data-testid="ssh-gateway-lost-warning">
-                  {`${name()} went offline. Select another gateway Worker below to continue.`}
-                </Alert>
-              )}
-            </Show>
-            <Show when={!isEdit() && (gatewayWorkers().length > 1 || lostGatewayName() !== null)}>
-              <LabeledField label="Connect via Worker *">
-                <DropdownMenu
-                  class={styles.gatewayMenu}
-                  aria-label="Connect via Worker"
-                  data-testid="ssh-gateway-picker"
-                  trigger={triggerProps => (
-                    <button
-                      type="button"
-                      class={styles.gatewayTrigger}
-                      aria-label="Connect via Worker"
-                      aria-expanded={triggerProps['aria-expanded']}
-                      disabled={saving() || isConnecting() || testing() || activeHostId() !== null}
-                      data-testid="ssh-gateway-picker-trigger"
-                      ref={triggerProps.ref}
-                      onPointerDown={triggerProps.onPointerDown}
-                      onClick={triggerProps.onClick}
-                    >
-                      <span class={styles.gatewayTriggerLabel}>
-                        {activeGateway()
-                          ? formatGatewayOptionLabel(activeGateway()!)
-                          : 'Select a Worker'}
-                      </span>
-                      <ChevronDown size={16} class={fieldTriggerChevron} aria-hidden="true" />
-                    </button>
+          <form onSubmit={handleSubmit}>
+            <section>
+              <div class={styles.form}>
+                <Show when={lostGatewayName()}>
+                  {name => (
+                    <Alert variant="warning" data-testid="ssh-gateway-lost-warning">
+                      {`${name()} went offline. Select another gateway Worker below to continue.`}
+                    </Alert>
                   )}
-                >
-                  <For each={gatewayWorkers()}>
-                    {gw => (
-                      <DropdownMenuCheckableItem
-                        kind="radio"
-                        label={formatGatewayOptionLabel(gw)}
-                        checked={gw.id === activeGatewayId()}
-                        data-testid={`ssh-gateway-option-${gw.id}`}
-                        onSelect={() => {
-                          if (testing() || saving() || isConnecting() || activeHostId() !== null || gw.id === activeGatewayId())
-                            return
-                          cancelPendingTest()
-                          setSelectedGatewayId(gw.id)
-                          lastSelectedGatewayName = gw.name
-                          setLostGatewayName(null)
-                          setTestResult(null)
-                          setTestError(null)
-                          setFormError(null)
-                        }}
-                      />
-                    )}
-                  </For>
-                </DropdownMenu>
-                <div class={styles.helperText}>
-                  Uses ~/.ssh/config and SSH keys on this Worker
-                </div>
-              </LabeledField>
-            </Show>
-
-            <Show when={!isEdit()}>
-              <div class={styles.discoverySection}>
-                <div class={styles.discoveryHeader}>
-                  <span class={styles.discoveryTitle} data-testid="ssh-config-heading">{discoveryHeading()}</span>
-                  <div class={styles.discoveryControls}>
-                    <input
-                      type="text"
-                      class={styles.discoveryFilter}
-                      placeholder="Filter..."
-                      aria-label="Filter SSH config hosts"
-                      data-testid="ssh-config-filter"
-                      value={configFilter()}
-                      onInput={e => setConfigFilter(e.currentTarget.value)}
-                    />
-                    <IconButton
-                      icon={RefreshCw}
-                      size="sm"
-                      title="Refresh SSH config"
-                      data-testid="ssh-config-refresh"
-                      state={discoverLoading()
-                        ? IconButtonState.Loading
-                        : IconButtonState.Enabled}
-                      onClick={() => void loadConfigHosts(activeGatewayId(), { force: true })}
-                    />
-                  </div>
-                </div>
-
-                <Show when={!sshAvailable()}>
-                  <Alert variant="warning" data-testid="ssh-binary-missing">
-                    <div class={styles.alertRow}>
-                      <Icon icon={ShieldAlert} size="md" aria-hidden="true" />
-                      <span>OpenSSH (ssh) was not found in PATH. Install OpenSSH before connecting over SSH.</span>
-                    </div>
-                  </Alert>
                 </Show>
-
-                <Show when={discoverError()}>
-                  {msg => <div class={errorText} role="alert">{msg()}</div>}
-                </Show>
-
-                <Show when={sshAvailable()}>
-                  <div class={styles.discoveryList} data-testid="ssh-config-list">
-                    <Show
-                      when={filteredConfigHosts().length > 0}
-                      fallback={(
-                        <div class={styles.discoveryEmpty}>
-                          {discoverLoading()
-                            ? 'Reading ~/.ssh/config...'
-                            : 'No hosts found in ~/.ssh/config'}
-                        </div>
+                <Show when={!isEdit() && (gatewayWorkers().length > 1 || lostGatewayName() !== null)}>
+                  <LabeledField label="Connect via Worker *">
+                    <DropdownMenu
+                      class={styles.gatewayMenu}
+                      aria-label="Connect via Worker"
+                      data-testid="ssh-gateway-picker"
+                      trigger={triggerProps => (
+                        <button
+                          type="button"
+                          class={styles.gatewayTrigger}
+                          aria-label="Connect via Worker"
+                          aria-expanded={triggerProps['aria-expanded']}
+                          disabled={saving() || isConnecting() || testing() || activeHostId() !== null}
+                          data-testid="ssh-gateway-picker-trigger"
+                          ref={triggerProps.ref}
+                          onPointerDown={triggerProps.onPointerDown}
+                          onClick={triggerProps.onClick}
+                        >
+                          <span class={styles.gatewayTriggerLabel}>
+                            {activeGateway()
+                              ? formatGatewayOptionLabel(activeGateway()!)
+                              : 'Select a Worker'}
+                          </span>
+                          <ChevronDown size={16} class={fieldTriggerChevron} aria-hidden="true" />
+                        </button>
                       )}
                     >
-                      <For each={filteredConfigHosts()}>
-                        {host => (
-                          <button
-                            type="button"
-                            class={styles.discoveryItem}
-                            classList={{
-                              [styles.discoveryItemSelected]: target().trim() === host.alias,
+                      <For each={gatewayWorkers()}>
+                        {gw => (
+                          <DropdownMenuCheckableItem
+                            kind="radio"
+                            label={formatGatewayOptionLabel(gw)}
+                            checked={gw.id === activeGatewayId()}
+                            data-testid={`ssh-gateway-option-${gw.id}`}
+                            onSelect={() => {
+                              if (testing() || saving() || isConnecting() || activeHostId() !== null || gw.id === activeGatewayId())
+                                return
+                              cancelPendingTest()
+                              setSelectedGatewayId(gw.id)
+                              lastSelectedGatewayName = gw.name
+                              setLostGatewayName(null)
+                              setTestResult(null)
+                              setTestError(null)
+                              setFormError(null)
                             }}
-                            data-testid={`ssh-config-host-${host.alias}`}
-                            onClick={() => applyConfigHost(host)}
-                          >
-                            <span class={styles.discoveryAlias}>{host.alias}</span>
-                            <span class={styles.discoveryMeta}>
-                              <span>{formatConfigHostEndpoint(host)}</span>
-                              <Show when={host.proxyJump}>
-                                <span>{`via ${host.proxyJump}`}</span>
-                              </Show>
-                              <Show when={host.alreadySaved}>
-                                <span class={styles.savedBadge}>Saved</span>
-                              </Show>
-                            </span>
-                          </button>
+                          />
                         )}
                       </For>
-                    </Show>
-                  </div>
-                </Show>
-              </div>
-            </Show>
-
-            <LabeledField
-              label="SSH host *"
-              error={targetError()}
-              errorId="ssh-host-target-error"
-            >
-              <input
-                ref={(el) => {
-                  targetInputRef = el
-                }}
-                type="text"
-                aria-label="SSH host"
-                aria-invalid={targetError()
-                  ? 'true'
-                  : undefined}
-                aria-describedby={targetError()
-                  ? 'ssh-host-target-error'
-                  : undefined}
-                placeholder="gpu-box or alice@10.0.0.42:22"
-                data-testid="ssh-host-target-input"
-                value={target()}
-                disabled={saving() || isConnecting()}
-                onInput={(e) => {
-                  setTarget(e.currentTarget.value)
-                  if (targetError())
-                    setTargetError(null)
-                }}
-              />
-              <div class={styles.helperText}>
-                Target alias, user@host[:port], or ssh://user@host[:port]
-              </div>
-            </LabeledField>
-
-            <LabeledField label="Display name (optional)">
-              <input
-                type="text"
-                aria-label="Display name"
-                placeholder="GPU Box"
-                data-testid="ssh-host-display-name-input"
-                value={displayName()}
-                disabled={saving() || isConnecting()}
-                onInput={e => setDisplayName(e.currentTarget.value)}
-              />
-            </LabeledField>
-
-            <button
-              type="button"
-              class={styles.advancedToggle}
-              aria-expanded={advancedOpen()}
-              data-testid="ssh-host-advanced-toggle"
-              onClick={() => setAdvancedOpen(v => !v)}
-            >
-              <Icon
-                icon={ChevronRight}
-                size="xs"
-                class={styles.chevron}
-                classList={{
-                  [styles.chevronOpen]: advancedOpen(),
-                }}
-                aria-hidden="true"
-              />
-              <span>Advanced options</span>
-            </button>
-
-            <Show when={advancedOpen()}>
-              <div class={styles.advancedPanel} data-testid="ssh-host-advanced-panel">
-                <div class={styles.twoColumn}>
-                  <LabeledField label="User">
-                    <input
-                      type="text"
-                      aria-label="SSH user"
-                      placeholder="alice"
-                      data-testid="ssh-host-user-input"
-                      value={user()}
-                      disabled={saving() || isConnecting()}
-                      onInput={e => setUser(e.currentTarget.value)}
-                    />
-                  </LabeledField>
-                  <LabeledField
-                    label="Port"
-                    error={portError()}
-                    errorId="ssh-host-port-error"
-                  >
-                    <input
-                      type="number"
-                      min="1"
-                      max="65535"
-                      aria-label="SSH port"
-                      aria-invalid={portError()
-                        ? 'true'
-                        : undefined}
-                      aria-describedby={portError()
-                        ? 'ssh-host-port-error'
-                        : undefined}
-                      placeholder="22"
-                      data-testid="ssh-host-port-input"
-                      value={portText()}
-                      disabled={saving() || isConnecting()}
-                      onInput={(e) => {
-                        setPortText(e.currentTarget.value)
-                        if (portError())
-                          setPortError(null)
-                      }}
-                    />
-                  </LabeledField>
-                </div>
-
-                <LabeledField label="Identity file">
-                  <input
-                    type="text"
-                    aria-label="Identity file"
-                    placeholder="~/.ssh/id_ed25519"
-                    data-testid="ssh-host-identity-input"
-                    value={identityFile()}
-                    disabled={saving() || isConnecting()}
-                    onInput={e => setIdentityFile(e.currentTarget.value)}
-                  />
-                </LabeledField>
-
-                <LabeledField label="ProxyJump">
-                  <input
-                    type="text"
-                    aria-label="ProxyJump"
-                    placeholder="bastion"
-                    data-testid="ssh-host-proxy-jump-input"
-                    value={proxyJump()}
-                    disabled={saving() || isConnecting()}
-                    onInput={e => setProxyJump(e.currentTarget.value)}
-                  />
-                </LabeledField>
-
-                <LabeledField label="Remote dir">
-                  <input
-                    type="text"
-                    aria-label="Remote dir"
-                    placeholder="~/.local/share/leapmux/ssh-worker"
-                    data-testid="ssh-host-remote-dir-input"
-                    value={remoteDataDir()}
-                    disabled={saving() || isConnecting()}
-                    onInput={e => setRemoteDataDir(e.currentTarget.value)}
-                  />
-                </LabeledField>
-
-                <LabeledField label="Binary source">
-                  <PillGroup
-                    label="Binary source"
-                    options={BINARY_SOURCE_OPTIONS}
-                    selectedKey={binarySource()}
-                    onSelect={setBinarySource}
-                    disabled={saving() || isConnecting()}
-                    small
-                  />
-                </LabeledField>
-
-                <LabeledField label="Transport">
-                  <PillGroup
-                    label="Transport"
-                    options={TRANSPORT_MODE_OPTIONS}
-                    selectedKey={transportMode()}
-                    onSelect={setTransportMode}
-                    disabled={saving() || isConnecting()}
-                    small
-                  />
-                </LabeledField>
-
-                <label class={styles.checkboxRow}>
-                  <input
-                    type="checkbox"
-                    data-testid="ssh-host-auto-connect"
-                    checked={autoConnect()}
-                    disabled={saving() || isConnecting()}
-                    onChange={e => setAutoConnect(e.currentTarget.checked)}
-                  />
-                  <span>Auto-connect when LeapMux starts</span>
-                </label>
-
-                <label class={styles.checkboxRow}>
-                  <input
-                    type="checkbox"
-                    data-testid="ssh-host-forward-agent"
-                    checked={forwardAgent()}
-                    disabled={saving() || isConnecting()}
-                    onChange={e => setForwardAgent(e.currentTarget.checked)}
-                  />
-                  <span>
-                    Forward local SSH agent (agents inherit SSH keys)
-                    <Show when={forwardAgent()}>
-                      <span class={styles.checkboxNote} data-testid="ssh-host-forward-agent-warning">
-                        Remote agents and shells on this host can use your local SSH agent keys while connected.
-                      </span>
-                    </Show>
-                  </span>
-                </label>
-              </div>
-            </Show>
-
-            <div class={styles.testSection}>
-              <div class={styles.testActions}>
-                <button
-                  type="button"
-                  class="outline"
-                  disabled={testing() || saving() || isConnecting() || !activeGatewayId()}
-                  data-testid="ssh-host-test-button"
-                  onClick={() => void runTest()}
-                >
-                  <Show when={testing()}>
-                    <Spinner />
-                  </Show>
-                  Test connection
-                </button>
-              </div>
-
-              <Show when={testResult()}>
-                {res => (
-                  <div class={styles.testSuccess} data-testid="ssh-host-test-result">
-                    <div class={styles.testSuccessHeader}>
-                      <Icon icon={CircleCheck} size="sm" aria-hidden="true" />
-                      <span>
-                        {[
-                          [res().remoteOs, res().remoteArch].filter(Boolean).join(' '),
-                          res().existingWorkerVersion
-                            ? `leapmux ${res().existingWorkerVersion} installed`
-                            : 'leapmux not installed (will bootstrap)',
-                        ].filter(Boolean).join(' \u00B7 ')}
-                      </span>
+                    </DropdownMenu>
+                    <div class={styles.helperText}>
+                      Uses ~/.ssh/config and SSH keys on this Worker
                     </div>
-                    <Show when={res().detectedAgents.length > 0}>
-                      <div class={styles.testAgents} data-testid="ssh-host-detected-agents">
-                        {`Detected agents: ${res().detectedAgents.join(', ')}`}
+                  </LabeledField>
+                </Show>
+
+                <Show when={!isEdit()}>
+                  <div class={styles.discoverySection}>
+                    <div class={styles.discoveryHeader}>
+                      <span class={styles.discoveryTitle} data-testid="ssh-config-heading">{discoveryHeading()}</span>
+                      <div class={styles.discoveryControls}>
+                        <input
+                          type="text"
+                          class={styles.discoveryFilter}
+                          placeholder="Filter..."
+                          aria-label="Filter SSH config hosts"
+                          data-testid="ssh-config-filter"
+                          value={configFilter()}
+                          onInput={e => setConfigFilter(e.currentTarget.value)}
+                        />
+                        <IconButton
+                          icon={RefreshCw}
+                          size="sm"
+                          title="Refresh SSH config"
+                          data-testid="ssh-config-refresh"
+                          state={discoverLoading()
+                            ? IconButtonState.Loading
+                            : IconButtonState.Enabled}
+                          onClick={() => void loadConfigHosts(activeGatewayId(), { force: true })}
+                        />
+                      </div>
+                    </div>
+
+                    <Show when={!sshAvailable()}>
+                      <Alert variant="warning" data-testid="ssh-binary-missing">
+                        <div class={styles.alertRow}>
+                          <Icon icon={ShieldAlert} size="md" aria-hidden="true" />
+                          <span>OpenSSH (ssh) was not found in PATH. Install OpenSSH before connecting over SSH.</span>
+                        </div>
+                      </Alert>
+                    </Show>
+
+                    <Show when={discoverError()}>
+                      {msg => <div class={errorText} role="alert">{msg()}</div>}
+                    </Show>
+
+                    <Show when={sshAvailable()}>
+                      <div class={styles.discoveryList} data-testid="ssh-config-list">
+                        <Show
+                          when={filteredConfigHosts().length > 0}
+                          fallback={(
+                            <div class={styles.discoveryEmpty}>
+                              {discoverLoading()
+                                ? 'Reading ~/.ssh/config...'
+                                : 'No hosts found in ~/.ssh/config'}
+                            </div>
+                          )}
+                        >
+                          <For each={filteredConfigHosts()}>
+                            {host => (
+                              <button
+                                type="button"
+                                class={styles.discoveryItem}
+                                classList={{
+                                  [styles.discoveryItemSelected]: target().trim() === host.alias,
+                                }}
+                                data-testid={`ssh-config-host-${host.alias}`}
+                                onClick={() => applyConfigHost(host)}
+                              >
+                                <span class={styles.discoveryAlias}>{host.alias}</span>
+                                <span class={styles.discoveryMeta}>
+                                  <span>{formatConfigHostEndpoint(host)}</span>
+                                  <Show when={host.proxyJump}>
+                                    <span>{`via ${host.proxyJump}`}</span>
+                                  </Show>
+                                  <Show when={host.alreadySaved}>
+                                    <span class={styles.savedBadge}>Saved</span>
+                                  </Show>
+                                </span>
+                              </button>
+                            )}
+                          </For>
+                        </Show>
                       </div>
                     </Show>
                   </div>
-                )}
-              </Show>
+                </Show>
 
-              <Show when={testError()}>
-                {msg => <div class={errorText} role="alert" data-testid="ssh-host-test-error">{msg()}</div>}
-              </Show>
-            </div>
+                <LabeledField
+                  label="SSH host *"
+                  error={targetError()}
+                  errorId="ssh-host-target-error"
+                >
+                  <input
+                    ref={(el) => {
+                      targetInputRef = el
+                    }}
+                    type="text"
+                    aria-label="SSH host"
+                    aria-invalid={targetError()
+                      ? 'true'
+                      : undefined}
+                    aria-describedby={targetError()
+                      ? 'ssh-host-target-error'
+                      : undefined}
+                    placeholder="gpu-box or alice@10.0.0.42:22"
+                    data-testid="ssh-host-target-input"
+                    value={target()}
+                    disabled={saving() || isConnecting()}
+                    onInput={(e) => {
+                      setTarget(e.currentTarget.value)
+                      if (targetError())
+                        setTargetError(null)
+                    }}
+                  />
+                  <div class={styles.helperText}>
+                    Target alias, user@host[:port], or ssh://user@host[:port]
+                  </div>
+                </LabeledField>
 
-            <Show when={isConnecting()}>
-              <div class={styles.progressBox} data-testid="ssh-host-progress">
-                <div class={styles.progressHeader}>
-                  <Spinner />
-                  <span data-testid="ssh-host-progress-stage">{progressStageText()}</span>
+                <LabeledField
+                  label="Display name (optional)"
+                  actions={(
+                    <RefreshButton
+                      onClick={regenerateDisplayName}
+                      disabled={saving() || isConnecting()}
+                      title="Generate random name"
+                      data-testid="ssh-host-display-name-regenerate"
+                    />
+                  )}
+                >
+                  <input
+                    type="text"
+                    aria-label="Display name"
+                    placeholder="My remote host"
+                    data-testid="ssh-host-display-name-input"
+                    value={displayName()}
+                    disabled={saving() || isConnecting()}
+                    onInput={e => setDisplayName(e.currentTarget.value)}
+                  />
+                </LabeledField>
+
+                <button
+                  type="button"
+                  class={styles.advancedToggle}
+                  aria-expanded={advancedOpen()}
+                  data-testid="ssh-host-advanced-toggle"
+                  onClick={() => setAdvancedOpen(v => !v)}
+                >
+                  <Icon
+                    icon={ChevronRight}
+                    size="xs"
+                    class={styles.chevron}
+                    classList={{
+                      [styles.chevronOpen]: advancedOpen(),
+                    }}
+                    aria-hidden="true"
+                  />
+                  <span>Advanced options</span>
+                </button>
+
+                <Show when={advancedOpen()}>
+                  <div class={styles.advancedPanel} data-testid="ssh-host-advanced-panel">
+                    <div class={styles.twoColumn}>
+                      <LabeledField label="User">
+                        <input
+                          type="text"
+                          aria-label="SSH user"
+                          placeholder="alice"
+                          data-testid="ssh-host-user-input"
+                          value={user()}
+                          disabled={saving() || isConnecting()}
+                          onInput={e => setUser(e.currentTarget.value)}
+                        />
+                      </LabeledField>
+                      <LabeledField
+                        label="Port"
+                        error={portError()}
+                        errorId="ssh-host-port-error"
+                      >
+                        <input
+                          type="number"
+                          min="1"
+                          max="65535"
+                          aria-label="SSH port"
+                          aria-invalid={portError()
+                            ? 'true'
+                            : undefined}
+                          aria-describedby={portError()
+                            ? 'ssh-host-port-error'
+                            : undefined}
+                          placeholder="22"
+                          data-testid="ssh-host-port-input"
+                          value={portText()}
+                          disabled={saving() || isConnecting()}
+                          onInput={(e) => {
+                            setPortText(e.currentTarget.value)
+                            if (portError())
+                              setPortError(null)
+                          }}
+                        />
+                      </LabeledField>
+                    </div>
+
+                    <LabeledField label="Identity file">
+                      <input
+                        type="text"
+                        aria-label="Identity file"
+                        placeholder="~/.ssh/id_ed25519"
+                        data-testid="ssh-host-identity-input"
+                        value={identityFile()}
+                        disabled={saving() || isConnecting()}
+                        onInput={e => setIdentityFile(e.currentTarget.value)}
+                      />
+                    </LabeledField>
+
+                    <LabeledField label="ProxyJump">
+                      <input
+                        type="text"
+                        aria-label="ProxyJump"
+                        placeholder="bastion"
+                        data-testid="ssh-host-proxy-jump-input"
+                        value={proxyJump()}
+                        disabled={saving() || isConnecting()}
+                        onInput={e => setProxyJump(e.currentTarget.value)}
+                      />
+                    </LabeledField>
+
+                    <LabeledField label="Remote dir">
+                      <input
+                        type="text"
+                        aria-label="Remote dir"
+                        placeholder="~/.local/share/leapmux/ssh-worker"
+                        data-testid="ssh-host-remote-dir-input"
+                        value={remoteDataDir()}
+                        disabled={saving() || isConnecting()}
+                        onInput={e => setRemoteDataDir(e.currentTarget.value)}
+                      />
+                    </LabeledField>
+
+                    <LabeledField label="Binary source">
+                      <PillGroup
+                        label="Binary source"
+                        options={BINARY_SOURCE_OPTIONS}
+                        selectedKey={binarySource()}
+                        onSelect={setBinarySource}
+                        disabled={saving() || isConnecting()}
+                        small
+                      />
+                    </LabeledField>
+
+                    <LabeledField label="Transport">
+                      <PillGroup
+                        label="Transport"
+                        options={TRANSPORT_MODE_OPTIONS}
+                        selectedKey={transportMode()}
+                        onSelect={setTransportMode}
+                        disabled={saving() || isConnecting()}
+                        small
+                      />
+                    </LabeledField>
+
+                    <label class={styles.checkboxRow}>
+                      <input
+                        type="checkbox"
+                        data-testid="ssh-host-auto-connect"
+                        checked={autoConnect()}
+                        disabled={saving() || isConnecting()}
+                        onChange={e => setAutoConnect(e.currentTarget.checked)}
+                      />
+                      <span>Auto-connect when LeapMux starts</span>
+                    </label>
+
+                    <label class={styles.checkboxRow}>
+                      <input
+                        type="checkbox"
+                        data-testid="ssh-host-forward-agent"
+                        checked={forwardAgent()}
+                        disabled={saving() || isConnecting()}
+                        onChange={e => setForwardAgent(e.currentTarget.checked)}
+                      />
+                      <span>
+                        Forward local SSH agent (agents inherit SSH keys)
+                        <Show when={forwardAgent()}>
+                          <span class={styles.checkboxNote} data-testid="ssh-host-forward-agent-warning">
+                            Remote agents and shells on this host can use your local SSH agent keys while connected.
+                          </span>
+                        </Show>
+                      </span>
+                    </label>
+                  </div>
+                </Show>
+
+                <div class={styles.testSection}>
+                  <div class={styles.testActions}>
+                    <button
+                      type="button"
+                      class="outline"
+                      disabled={testing() || saving() || isConnecting() || !activeGatewayId()}
+                      data-testid="ssh-host-test-button"
+                      onClick={() => void runTest()}
+                    >
+                      <Show when={testing()}>
+                        <Spinner />
+                      </Show>
+                      Test connection
+                    </button>
+                  </div>
+
+                  <Show when={testResult()}>
+                    {res => (
+                      <div class={styles.testSuccess} data-testid="ssh-host-test-result">
+                        <div class={styles.testSuccessHeader}>
+                          <Icon icon={CircleCheck} size="sm" aria-hidden="true" />
+                          <span>
+                            {[
+                              [res().remoteOs, res().remoteArch].filter(Boolean).join(' '),
+                              res().existingWorkerVersion
+                                ? `leapmux ${res().existingWorkerVersion} installed`
+                                : 'leapmux not installed (will bootstrap)',
+                            ].filter(Boolean).join(' \u00B7 ')}
+                          </span>
+                        </div>
+                        <Show when={res().detectedAgents.length > 0}>
+                          <div class={styles.testAgents} data-testid="ssh-host-detected-agents">
+                            {`Detected agents: ${res().detectedAgents.join(', ')}`}
+                          </div>
+                        </Show>
+                      </div>
+                    )}
+                  </Show>
+
+                  <Show when={testError()}>
+                    {msg => <div class={errorText} role="alert" data-testid="ssh-host-test-error">{msg()}</div>}
+                  </Show>
                 </div>
-                <div class={styles.progressTrack} role="progressbar" aria-valuenow={progressPercent()} aria-valuemin={0} aria-valuemax={100}>
-                  <div class={styles.progressFill} style={{ width: `${progressPercent()}%` }} />
-                </div>
+
+                <Show when={isConnecting()}>
+                  <div class={styles.progressBox} data-testid="ssh-host-progress">
+                    <div class={styles.progressHeader}>
+                      <Spinner />
+                      <span data-testid="ssh-host-progress-stage">{progressStageText()}</span>
+                    </div>
+                    <div class={styles.progressTrack} role="progressbar" aria-valuenow={progressPercent()} aria-valuemin={0} aria-valuemax={100}>
+                      <div class={styles.progressFill} style={{ width: `${progressPercent()}%` }} />
+                    </div>
+                  </div>
+                </Show>
+
+                <Show when={formError()}>
+                  {msg => <div class={errorText} role="alert" data-testid="ssh-host-form-error">{msg()}</div>}
+                </Show>
               </div>
-            </Show>
-
-            <Show when={formError()}>
-              {msg => <div class={errorText} role="alert" data-testid="ssh-host-form-error">{msg()}</div>}
-            </Show>
+            </section>
 
             <footer class={actionsFooter}>
               <button

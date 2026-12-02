@@ -153,7 +153,31 @@ test.describe('SSH hosts (UI and CLI)', () => {
     await expect(dialog.getByTestId(`ssh-config-host-${server.secondaryAlias}`)).toBeVisible()
     await aliasItem.click()
     await expect(dialog.getByTestId('ssh-host-target-input')).toHaveValue(server.alias)
-    await dialog.getByTestId('ssh-host-display-name-input').fill('GPU Box')
+
+    // Display name starts empty with the neutral placeholder and generates a random name on demand.
+    const displayNameInput = dialog.getByTestId('ssh-host-display-name-input')
+    await expect(displayNameInput).toHaveValue('')
+    await expect(displayNameInput).toHaveAttribute('placeholder', 'My remote host')
+    await dialog.getByTestId('ssh-host-display-name-regenerate').click()
+    await expect(displayNameInput).not.toHaveValue('')
+    await displayNameInput.fill('GPU Box')
+
+    // Expanding Advanced options scrolls inside form > section while keeping the footer pinned.
+    await dialog.getByTestId('ssh-host-advanced-toggle').click()
+    await expect(dialog.getByTestId('ssh-host-advanced-panel')).toBeVisible()
+    const scrollMetrics = await dialog.locator('form > section').evaluate((el) => {
+      el.scrollTop = el.scrollHeight
+      return {
+        scrollHeight: el.scrollHeight,
+        clientHeight: el.clientHeight,
+        scrollTop: el.scrollTop,
+      }
+    })
+    expect(scrollMetrics.scrollHeight).toBeGreaterThan(scrollMetrics.clientHeight)
+    expect(scrollMetrics.scrollTop).toBeGreaterThan(0)
+    await expect(dialog.getByTestId('ssh-host-forward-agent')).toBeInViewport()
+    await expect(dialog.getByTestId('ssh-host-save-connect')).toBeInViewport()
+    await dialog.getByTestId('ssh-host-advanced-toggle').click()
 
     // Test connection first: unknown host key opens SshHostKeyDialog in TOFU mode.
     await dialog.getByTestId('ssh-host-test-button').click()

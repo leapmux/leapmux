@@ -1325,4 +1325,53 @@ describe('SshHostDialog', () => {
     expect(await screen.findByTestId('ssh-host-unavailable')).toBeInTheDocument()
     expect(await screen.findByTestId('ssh-host-form-error')).toHaveTextContent('Gateway Worker went offline while connecting.')
   })
+
+  it('wraps form fields and zero-gateway content in a scrollable section with a pinned footer', () => {
+    const withGateway = render(() => (
+      <SshHostDialog gatewayWorkers={SINGLE_GATEWAY} onClose={vi.fn()} />
+    ))
+
+    fireEvent.click(screen.getByTestId('ssh-host-advanced-toggle'))
+    const dialog = screen.getByTestId('ssh-host-dialog')
+    const form = dialog.querySelector('form')!
+    const section = form.querySelector(':scope > section')
+    const footer = form.querySelector(':scope > footer')
+
+    expect(section).not.toBeNull()
+    expect(footer).not.toBeNull()
+    expect(section!.contains(screen.getByTestId('ssh-host-advanced-panel'))).toBe(true)
+    expect(section!.contains(screen.getByTestId('ssh-host-forward-agent'))).toBe(true)
+    expect(footer!.contains(screen.getByTestId('ssh-host-save-connect'))).toBe(true)
+    withGateway.unmount()
+
+    render(() => (
+      <SshHostDialog gatewayWorkers={[]} workers={[]} workersLoaded={true} onClose={vi.fn()} />
+    ))
+    const emptyDialog = screen.getByTestId('ssh-host-dialog')
+    const emptySection = emptyDialog.querySelector('section')
+    const emptyFooter = emptyDialog.querySelector('footer')
+    expect(emptySection).not.toBeNull()
+    expect(emptyFooter).not.toBeNull()
+    expect(emptySection!.contains(screen.getByTestId('ssh-host-unavailable'))).toBe(true)
+    expect(emptyFooter!.parentElement).toBe(emptySection!.parentElement)
+  })
+
+  it('keeps display name empty by default with My remote host placeholder and generates random names on refresh click', () => {
+    render(() => (
+      <SshHostDialog gatewayWorkers={SINGLE_GATEWAY} onClose={vi.fn()} />
+    ))
+
+    const input = screen.getByTestId('ssh-host-display-name-input') as HTMLInputElement
+    expect(input.value).toBe('')
+    expect(input.placeholder).toBe('My remote host')
+
+    const regen = screen.getByTestId('ssh-host-display-name-regenerate')
+    fireEvent.click(regen)
+    const first = input.value
+    expect(first).toMatch(/^[A-Z][a-z]+ [A-Z][a-z]+$/)
+
+    fireEvent.click(regen)
+    expect(input.value).toMatch(/^[A-Z][a-z]+ [A-Z][a-z]+$/)
+    expect(input.value).not.toBe(first)
+  })
 })
