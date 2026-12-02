@@ -2,16 +2,17 @@
 // lives in its own module beside this one (see site/README.md, "Verification"), and this entry runs them all and
 // prints each error.
 
-import { readFileSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import process from 'node:process'
-import { ROOT } from './built-site.mjs'
+import { createSiteRouteIndex, ROOT } from './built-site.mjs'
 import { readCodingAgentMatrix } from './validate-coding-agent-matrix.mjs'
+import { verifySiteMermaidDiagrams } from './verify-site-diagrams.mjs'
 import { codingAgentMatrixDimensions, detailNoteIndex, PROVIDER_COUNT_PAGES, verifyAgentPages, verifyCodingAgentProviderCount, verifyCodingAgentSite, verifyHomePage } from './verify-site-matrix.mjs'
 import { posterPreloadErrors, verifyBuiltSiteArtifacts, verifyInternalAnchors, verifyReverseProxySamples } from './verify-site-pages.mjs'
 import { readReleaseManifest, verifyReleaseLinks } from './verify-site-releases.mjs'
 import { verifySecurityTxt } from './verify-site-security.mjs'
-import { providerIconThemeErrors, verifyCalloutClasses, verifyDarkGrayRamp, verifyDesignTokens, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
+import { providerIconThemeErrors, verifyCalloutClasses, verifyDarkGrayRamp, verifyDesignTokens, verifyDiagramPalette, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
 
 if (import.meta.main) {
   const { features, checklist } = readCodingAgentMatrix()
@@ -39,11 +40,20 @@ if (import.meta.main) {
   errors.push(...verifyThemeColors(publicDir, theme))
   errors.push(...verifySiteGrays(publicDir, theme))
   errors.push(...verifyDesignTokens(publicDir, designTokens))
+  errors.push(...verifyDiagramPalette(publicDir, theme, designTokens))
   errors.push(...verifyDarkGrayRamp(publicDir, theme))
   errors.push(...verifyCalloutClasses(publicDir))
   errors.push(...verifyBuiltSiteArtifacts(publicDir, checklist))
   errors.push(...verifyReverseProxySamples(resolve(ROOT, 'site/content/docs/admin/reverse-proxy')))
-  errors.push(...verifyInternalAnchors(publicDir))
+  const siteIndex = createSiteRouteIndex(publicDir)
+  errors.push(...verifyInternalAnchors(publicDir, { siteIndex }))
+  const diagramMetadataPath = resolve(ROOT, 'site/data/generated/mermaid_diagrams.json')
+  let diagramMetadata = { registeredTypes: [], dimensions: undefined }
+  if (!existsSync(diagramMetadataPath))
+    errors.push('site/data/generated/mermaid_diagrams.json: missing generated Mermaid diagram metadata')
+  else
+    diagramMetadata = JSON.parse(readFileSync(diagramMetadataPath, 'utf8'))
+  errors.push(...await verifySiteMermaidDiagrams(publicDir, { ...diagramMetadata, siteIndex }))
   for (const error of errors)
     console.error(error)
   if (errors.length) {

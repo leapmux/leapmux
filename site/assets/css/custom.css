@@ -5,7 +5,8 @@
   The styles of one page or of one widget live in their own file beside this
   one, and layouts/_partials/custom/head-end.html loads each of them only where
   it applies: home.css, download.css, agents.css, matrix.css, changelog.css,
-  cli-cast.css, and table-filter.css.
+  cli-cast.css, table-filter.css, generated/diagram-palette.css,
+  mermaid-card.css, and panzoom-dialog.css.
 
   Goal: make the site match the look of the app. The app (frontend/) has a
   warm "sand / charcoal" neutral palette, where Hextra has a cool zinc one, and
@@ -529,13 +530,6 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   .content table td:first-child > code:only-child {
     white-space: nowrap;
   }
-}
-
-/* Allow wide Mermaid diagrams to scroll horizontally on narrow screens instead
-   of shrinking labels to illegible sizes. */
-.content .mermaid {
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
 }
 
 /*

@@ -137,4 +137,39 @@ describe('createPersistedArtifact', () => {
     artifact.write(artifact.ns(), 'source', { v: 'html' })
     expect(writes).toHaveLength(0)
   })
+
+  it('supports a custom namespaceKey and optional per-call suffix with stale-read rejection', async () => {
+    let customKey = 'v1|fontA'
+    const queriedNamespaces: string[] = []
+    let release: (value: unknown) => void = () => {}
+    getArtifactMock = (ns) => {
+      queriedNamespaces.push(ns)
+      return new Promise((resolve) => {
+        release = resolve
+      })
+    }
+
+    const { createPersistedArtifact } = await importAdapter()
+    const artifact = createPersistedArtifact<{ v: string }, string>({
+      prefix: 'mmd',
+      maxSourceLength: 1024,
+      namespaceKey: () => customKey,
+      isValid: (stored): stored is { v: string } =>
+        stored !== null && typeof stored === 'object' && typeof (stored as { v?: unknown }).v === 'string',
+      decode: stored => stored.v,
+    })
+
+    expect(artifact.ns()).toBe('mmd@1|v1|fontA')
+    expect(artifact.ns('2026-01-15|-540')).toBe('mmd@1|v1|fontA|2026-01-15|-540')
+
+    const pendingHit = artifact.read('gantt', '2026-01-15|-540')
+    expect(queriedNamespaces).toEqual(['mmd@1|v1|fontA|2026-01-15|-540'])
+    release({ v: '<svg/>' })
+    await expect(pendingHit).resolves.toBe('<svg/>')
+
+    const pendingStale = artifact.read('gantt', '2026-01-15|-540')
+    customKey = 'v1|fontB'
+    release({ v: '<svg>old</svg>' })
+    await expect(pendingStale).resolves.toBeUndefined()
+  })
 })

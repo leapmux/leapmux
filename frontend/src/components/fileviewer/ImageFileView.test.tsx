@@ -29,6 +29,8 @@ describe('ImageFileView', () => {
     const firstBlob = createObjectUrlSpy.mock.calls[0]?.[0] as Blob | undefined
     expect(firstBlob).toBeInstanceOf(Blob)
     expect(firstBlob?.type).toBe('image/png')
+    expect(first.container.querySelector('[role="toolbar"][aria-label="Zoom controls"]')).not.toBeNull()
+    expect(first.container.querySelector('[data-panzoom-surface]')).not.toBeNull()
     first.unmount()
 
     const second = render(() => (
@@ -45,8 +47,8 @@ describe('ImageFileView', () => {
     expect(revokeObjectUrlSpy).toHaveBeenCalledTimes(2)
   })
 
-  it('falls back to the file extension for SVG images', () => {
-    const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"></svg>')
+  it('falls back to the file extension for SVG images and renders them inside an img element via PanZoomImage', () => {
+    const svg = new TextEncoder().encode('<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>')
     const rendered = render(() => (
       <ImageFileView
         content={svg}
@@ -57,6 +59,13 @@ describe('ImageFileView', () => {
     const blob = createObjectUrlSpy.mock.calls[0]?.[0] as Blob | undefined
     expect(blob).toBeInstanceOf(Blob)
     expect(blob?.type).toBe('image/svg+xml')
+    const img = rendered.container.querySelector('[data-panzoom-surface] img')
+    expect(img).not.toBeNull()
+    expect(img?.getAttribute('src')).toBe('blob:test-image-1')
+    // Untrusted disk SVG stays inside <img>, never inline in the panzoom surface.
+    expect(rendered.container.querySelector('[data-panzoom-surface] svg')).toBeNull()
+    expect(rendered.container.querySelector('[role="toolbar"][aria-label="Zoom controls"]')).not.toBeNull()
     rendered.unmount()
+    expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:test-image-1')
   })
 })

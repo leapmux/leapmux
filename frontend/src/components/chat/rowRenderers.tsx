@@ -4,7 +4,7 @@ import type { ChatRow } from './model/row'
 import type { RowRenderContext } from './renderContext'
 import type { ChatRowExtraction } from './rowExtraction'
 import CircleExclamationPoint from 'lucide-solid/icons/circle-exclamation-point'
-import { For } from 'solid-js'
+import { createMemo, For } from 'solid-js'
 import { assertNever } from '~/lib/assertNever'
 import { completionMarker } from './assembledMessage'
 import { MarkdownText } from './MarkdownText'
@@ -19,6 +19,7 @@ import { rowDrawsResult } from './model/derivations'
 import { toolCallStatusOutcome } from './model/toolCallStatus'
 import { flattenNotificationEntries } from './notificationEntries'
 import { renderNotificationBlocks } from './notificationRenderers'
+import { overlayRenderContext, withBlockKeyScope } from './renderContext'
 import { ResultDivider } from './resultDividerRenderers'
 import { SteerNoteMarker } from './results/SteerNoteMarker'
 import { ToolMessage } from './results/ToolMessage'
@@ -31,16 +32,22 @@ import { MarkdownPlanLayout } from './widgets/MarkdownPlanLayout'
 function AssistantSegments(props: { segments: readonly AssistantTextSegment[], context?: RowRenderContext }) {
   return (
     <For each={props.segments}>
-      {(segment) => {
+      {(segment, index) => {
         if (segment.kind === 'text') {
           if (segment.text === '')
             return undefined
+          // Keep segment 0 unprefixed so a mid-turn steer note splitting plain assistant
+          // text into segments preserves stored Mermaid/Carousel UI state for the prefix.
+          const segmentContext = createMemo(() => {
+            const idx = index()
+            return idx === 0
+              ? props.context
+              : withBlockKeyScope(props.context, `seg:${idx}:`)
+          })
           return (
             <MarkdownText
               text={segment.text}
-              {...(props.context !== undefined
-                ? { context: props.context }
-                : {})}
+              context={segmentContext()}
             />
           )
         }
@@ -159,34 +166,7 @@ export function renderRowContent(
  * the getters live but leaves them off any later spread. This does both.
  */
 function withCompletionHeader(context: RowRenderContext | undefined): RowRenderContext {
-  const overlay: RowRenderContext = { completionHeader: true }
-  if (context === undefined)
-    return overlay
-  for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(context))) {
-    if (key === 'completionHeader')
-      continue
-    if (descriptor.get !== undefined || descriptor.set !== undefined) {
-      Object.defineProperty(overlay, key, {
-        ...(descriptor.get !== undefined
-          ? { get: descriptor.get }
-          : {}),
-        ...(descriptor.set !== undefined
-          ? { set: descriptor.set }
-          : {}),
-        enumerable: true,
-        configurable: true,
-      })
-    }
-    else {
-      Object.defineProperty(overlay, key, {
-        value: descriptor.value,
-        writable: true,
-        enumerable: true,
-        configurable: true,
-      })
-    }
-  }
-  return overlay
+  return overlayRenderContext<RowRenderContext>(context, { completionHeader: true })
 }
 
 /**

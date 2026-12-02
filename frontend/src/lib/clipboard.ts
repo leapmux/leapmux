@@ -1,4 +1,5 @@
 import { showWarnToastWithLoggedCause } from '~/components/common/Toast'
+import { copyWithTemporaryTextArea as copyViaTemporaryTextAreaCore } from './clipboardCore'
 import { collectShadowRoots, getSelectionComposedRanges, isShadowRoot } from './shadowDomSelection'
 
 export interface CopyTextOptions {
@@ -98,37 +99,24 @@ function failureMessage(): string {
  * server-side render) or no `execCommand` (jsdom).
  */
 function copyWithTemporaryTextArea(text: string): boolean {
-  if (typeof document === 'undefined' || typeof document.execCommand !== 'function' || !document.body)
-    return false
-
-  const activeElement = document.activeElement
-  const selection = typeof window === 'undefined'
+  const activeElement = typeof document === 'undefined'
     ? null
-    : window.getSelection()
-  const savedRanges = saveSelectionRanges(selection)
+    : document.activeElement
+  const container = activeElement?.closest?.('dialog') ?? (typeof document === 'undefined'
+    ? null
+    : document.body)
 
-  const holder = document.createElement('textarea')
-  holder.value = text
-  holder.readOnly = true
-  holder.setAttribute('aria-hidden', 'true')
-  // Off the screen but still RENDERED. `display: none`, `visibility: hidden`
-  // and a zero size each make the textarea unselectable, and a selection is
-  // the one thing this path needs.
-  holder.style.cssText = 'position:fixed;top:0;left:0;width:1px;height:1px;padding:0;border:0;margin:0;opacity:0'
-  document.body.appendChild(holder)
-
-  try {
-    holder.focus({ preventScroll: true })
-    holder.select()
-    holder.setSelectionRange(0, text.length)
-    return document.execCommand('copy')
-  }
-  catch {
-    return false
-  }
-  finally {
-    restoreAfterFallback(holder, selection, savedRanges, activeElement)
-  }
+  return copyViaTemporaryTextAreaCore(text, {
+    container,
+    restoreFocusTo: activeElement,
+    beforeCopy: () => {
+      const selection = typeof window === 'undefined'
+        ? null
+        : window.getSelection()
+      const savedRanges = saveSelectionRanges(selection)
+      return () => restoreSelection(selection, savedRanges)
+    },
+  })
 }
 
 type SavedSelection
@@ -182,45 +170,24 @@ function saveSelectionRanges(selection: Selection | null): SavedSelection {
   }
 }
 
-/**
- * Undo everything the fallback disturbed: the textarea, the selection, the focus.
- *
- * Guarded as a whole because it runs from a `finally`. An exception raised here
- * would REPLACE the result that the copy already produced, so a write that
- * landed would reach the caller as a thrown error inside a click handler.
- * Removing the textarea comes first and cannot throw, so a refusal further down
- * still cannot leave the element in the document.
- */
-function restoreAfterFallback(
-  holder: HTMLTextAreaElement,
+/** Restore the document or Shadow DOM selection captured before the textarea copy fallback. */
+function restoreSelection(
   selection: Selection | null,
   savedSelection: SavedSelection,
-  activeElement: Element | null,
 ): void {
-  holder.remove()
-  try {
-    if (selection) {
-      if (savedSelection.kind === 'composed' && typeof selection.setBaseAndExtent === 'function') {
-        selection.setBaseAndExtent(
-          savedSelection.startContainer,
-          savedSelection.startOffset,
-          savedSelection.endContainer,
-          savedSelection.endOffset,
-        )
-      }
-      else if (savedSelection.kind === 'ranges') {
-        selection.removeAllRanges()
-        for (const range of savedSelection.ranges)
-          selection.addRange(range)
-      }
-    }
-    // The focus goes back to whatever held it -- the composer, xterm's helper
-    // textarea -- so a copy cannot swallow the next keystroke.
-    if (activeElement instanceof HTMLElement)
-      activeElement.focus({ preventScroll: true })
+  if (!selection)
+    return
+  if (savedSelection.kind === 'composed' && typeof selection.setBaseAndExtent === 'function') {
+    selection.setBaseAndExtent(
+      savedSelection.startContainer,
+      savedSelection.startOffset,
+      savedSelection.endContainer,
+      savedSelection.endOffset,
+    )
   }
-  catch {
-    // The engine refused to take the selection or the focus back. The copy
-    // itself already happened, and there is no second way to ask for either.
+  else if (savedSelection.kind === 'ranges') {
+    selection.removeAllRanges()
+    for (const range of savedSelection.ranges)
+      selection.addRange(range)
   }
 }

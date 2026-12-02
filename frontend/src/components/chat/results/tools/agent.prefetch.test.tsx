@@ -2,7 +2,8 @@ import type { ToolResultRenderContext } from '~/components/chat/renderContext'
 import { render } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { ToolMessage } from '~/components/chat/results/ToolMessage'
-import { _resetMarkdownCache, getCachedMarkdownHtml } from '~/lib/renderMarkdown'
+import { plainRenderedMarkdown } from '~/lib/markdownSegments'
+import { _resetMarkdownCache, getCachedMarkdownDocument } from '~/lib/renderMarkdown'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
 
@@ -27,13 +28,13 @@ describe('agentRenderer', () => {
     renderCollapsedPrompt({})
     await settleWorkerReplies()
 
-    expect(getCachedMarkdownHtml(PROMPT)).toBe('<p>Run the <strong>tests</strong>.</p>')
+    expect(getCachedMarkdownDocument(PROMPT)).toEqual(plainRenderedMarkdown('<p>Run the <strong>tests</strong>.</p>'))
   })
 
   it('prefetches nothing in the hidden premeasure copy of a row', async () => {
     renderCollapsedPrompt({ premeasureMode: true })
     await settleWorkerReplies()
 
-    expect(getCachedMarkdownHtml(PROMPT)).toBeUndefined()
+    expect(getCachedMarkdownDocument(PROMPT)).toBeUndefined()
   })
 })

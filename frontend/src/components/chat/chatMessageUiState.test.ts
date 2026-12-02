@@ -1,4 +1,4 @@
-import { createRoot } from 'solid-js'
+import { createRenderEffect, createRoot } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { capInsertionOrder, createMessageUiState } from './chatMessageUiState'
 import { MESSAGE_UI_KEY } from './messageUiKeys'
@@ -162,5 +162,61 @@ describe('createMessageUiState', () => {
       expect(ui.getMessageUiBool('k1024', KEY)).toBe(true)
       dispose()
     })
+  })
+
+  it('stores per-block string UI state scoped by (messageId, blockKey), isolates reactive updates per message, skips no-ops, and protects mounted ids from eviction', () => {
+    const mounted = new Set<string>(['m-visible'])
+    let m1Reads = 0
+    let m2Reads = 0
+    const { ui, dispose } = createRoot((disposeRoot) => {
+      const store = createMessageUiState({
+        protectedIds: () => mounted,
+      })
+      createRenderEffect(() => {
+        m1Reads += 1
+        void store.getBlockUiState('m1', 'm:0')
+      })
+      createRenderEffect(() => {
+        m2Reads += 1
+        void store.getBlockUiState('m2', 'm:0')
+      })
+      return { ui: store, dispose: disposeRoot }
+    })
+
+    try {
+      expect(ui.getBlockUiState('m1', 'm:0')).toBeUndefined()
+      expect(ui.getUiVersion('m1')).toBe(0)
+      expect(m1Reads).toBe(1)
+      expect(m2Reads).toBe(1)
+
+      // Real change bumps uiVersion and notifies ONLY m1's reactive readers.
+      ui.setBlockUiState('m1', 'm:0', 'source')
+      expect(ui.getBlockUiState('m1', 'm:0')).toBe('source')
+      expect(ui.getBlockUiState('m1', 'm:1')).toBeUndefined()
+      expect(ui.getBlockUiState('m2', 'm:0')).toBeUndefined()
+      expect(ui.getUiVersion('m1')).toBe(1)
+      expect(m1Reads).toBe(2)
+      expect(m2Reads).toBe(1)
+
+      // No-op write does not bump uiVersion or notify readers.
+      ui.setBlockUiState('m1', 'm:0', 'source')
+      expect(ui.getUiVersion('m1')).toBe(1)
+      expect(m1Reads).toBe(2)
+
+      // Changing another block on m1 bumps uiVersion.
+      ui.setBlockUiState('m1', 'c:0', '3')
+      expect(ui.getBlockUiState('m1', 'c:0')).toBe('3')
+      expect(ui.getUiVersion('m1')).toBe(2)
+
+      // Protected visible row survives eviction past MAX_UI_STATE_ENTRIES (1024).
+      ui.setBlockUiState('m-visible', 'c:0', '4')
+      for (let i = 0; i < 1030; i++)
+        ui.setBlockUiState(`off-${i}`, 'c:0', '1')
+      expect(ui.getBlockUiState('m-visible', 'c:0')).toBe('4')
+      expect(ui.getBlockUiState('off-0', 'c:0')).toBeUndefined()
+    }
+    finally {
+      dispose()
+    }
   })
 })

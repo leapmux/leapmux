@@ -2,9 +2,10 @@ import type { JSX } from 'solid-js'
 import type { AgentRequest } from '../../model/tools/agent'
 import type { RequestSideCall, ResolvedCall, ToolKindMeta, ToolKindRenderer, ToolRowView } from './renderer'
 import Bot from 'lucide-solid/icons/bot'
-import { For, Show } from 'solid-js'
+import { createMemo, For, Show } from 'solid-js'
 import { MarkdownPrefetch } from '../../MarkdownText'
 import { MESSAGE_UI_KEY } from '../../messageUiKeys'
+import { withBlockKeyScope } from '../../renderContext'
 import { toolInputText, toolResultPrompt } from '../../toolStyles.css'
 import { AgentResultBody, agentRunStatesOutcome } from '../agentResult'
 import { CollapsibleContent } from '../CollapsibleContent'
@@ -168,14 +169,20 @@ export const agentRenderer: ToolKindRenderer<'agent'> = {
             : null}
         >
           <For each={call.result.agents}>
-            {agent => (
-              <AgentResultBody
-                source={agent}
-                {...(view.context !== undefined
-                  ? { context: view.context }
-                  : {})}
-              />
-            )}
+            {(agent, index) => {
+              const agentContextProps = createMemo(() => {
+                const ctx = withBlockKeyScope(view.context, `agent:${index()}:`)
+                return ctx !== undefined
+                  ? { context: ctx }
+                  : {}
+              })
+              return (
+                <AgentResultBody
+                  source={agent}
+                  {...agentContextProps()}
+                />
+              )
+            }}
           </For>
         </Show>
         <Show when={call.result.launchOutput}>

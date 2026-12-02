@@ -1,15 +1,27 @@
 import type { Theme } from '@pierre/highlights/core'
-import type { Element, ElementContent, Root } from 'hast'
-import type { Root as MdastRoot } from 'mdast'
+import type { Element, ElementContent, Root, RootContent } from 'hast'
+import type { Code, Content, Root as MdastRoot, Parent } from 'mdast'
 import type { Processor } from 'unified'
+import type { VFile } from 'vfile'
+import type {
+  MarkdownCarouselSegment,
+  MarkdownCarouselSlide,
+  MarkdownMermaidSegment,
+  MarkdownSegment,
+  MarkdownSlideSegment,
+  RenderedMarkdown,
+} from './markdownSegments'
 import rehypeStringify from 'rehype-stringify'
 import remarkRehype from 'remark-rehype'
-import { visit } from 'unist-util-visit'
+import { unified } from 'unified'
+import { SKIP, visit } from 'unist-util-visit'
 import { resolveHighlightsLang, tokenizeLines } from './highlightsCore'
 import { isLocalLinkHref, LOCAL_LINK_ATTRIBUTE } from './localLinks'
 import { createMarkdownParser } from './markdownParse'
+import { CAROUSEL_MAX_DEPTH, plainRenderedMarkdown, RICH_SLOT_ATTRIBUTE } from './markdownSegments'
 import { markdownSourceFallbackHtml } from './markdownSourceFallback'
 import { rehypeBlockRemoteImages } from './rehypeBlockRemoteImages'
+import { isCodeFenceClosed, splitCarouselSlides } from './remarkCarousel'
 import { mergeLineTokens, toCachedTokens } from './tokenLines'
 import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkAttribute'
 
@@ -18,7 +30,7 @@ import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkAttribute'
  * the off-thread worker (`markdownWorker.ts`). It emits the themed
  * `pre.highlights` structure that the CSS targets (`markdownContent.css.ts`),
  * with shared `hl-*` classes defining `--hls-light` / `--hls-dark` dual-theme
- * variables. The main thread never parses Markdown (see `requestMarkdownHtml`
+ * variables. The main thread never parses Markdown (see `requestMarkdownDocument`
  * in `renderMarkdown.ts`).
  */
 
@@ -33,16 +45,163 @@ import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkAttribute'
 // up handling mixed-case schemes the same conservative way via different routes.
 const HTTP_URL_RE = /^https?:\/\//
 
+/** Internal HAST property verifying a slot element was created by this render pass. */
+const RICH_SLOT_TOKEN_PROP = 'dataMdRichSlotToken'
+
+type RichSlotRecord
+  = | { kind: 'mermaid', source: string, open: boolean }
+    | { kind: 'carousel', slides: MarkdownCarouselSlide[], open: boolean }
+
+interface RichFileData {
+  carouselDepth?: number
+  richSlotToken?: string
+  richSlotMeta?: Map<string, RichSlotRecord>
+  richSegments?: MarkdownSegment[]
+}
+
+/** Singleton HAST fragment stringifier reused across rich-segment extraction. */
+const hastFragmentStringifier = unified().use(rehypeStringify)
+
+function stringifyHastNodes(nodes: readonly RootContent[]): string {
+  if (nodes.length === 0)
+    return ''
+  return hastFragmentStringifier.stringify({
+    type: 'root',
+    children: nodes as RootContent[],
+  })
+}
+
+let nextSlotTokenId = 0
+
 /**
- * Remark plugin: lower-case fenced-code languages so a mixed-case fence
- * (`JSON`, `Py`) emits a lowercase `language-*` class on `<code>` matching the
- * normalized language passed to `@pierre/highlights`.
+ * Extract a `RenderedMarkdown` document from a completed unified `VFile` (or
+ * plain string returned by a mock processor in unit tests).
  */
-function remarkLowercaseCodeLang() {
-  return (tree: MdastRoot) => {
-    visit(tree, 'code', (node) => {
+function documentFromFile(file: unknown): RenderedMarkdown {
+  if (file !== null && typeof file === 'object' && 'data' in file) {
+    const data = (file as VFile).data as RichFileData | undefined
+    if (Array.isArray(data?.richSegments))
+      return { kind: 'rich', segments: data.richSegments }
+  }
+  return plainRenderedMarkdown(String(file))
+}
+
+function toSlideSegments(doc: RenderedMarkdown): readonly MarkdownSlideSegment[] {
+  if (doc.kind === 'html') {
+    return [
+      { kind: 'html', html: doc.html },
+    ]
+  }
+  const out: MarkdownSlideSegment[] = []
+  for (const segment of doc.segments) {
+    if (segment.kind === 'mermaid') {
+      out.push(segment)
+    }
+    else if (segment.kind === 'html') {
+      if (!segment.nestedSlots) {
+        out.push({ kind: 'html', html: segment.html })
+      }
+      else {
+        const mermaidSlots: Record<string, MarkdownMermaidSegment> = {}
+        let hasSlot = false
+        for (const [slotId, nested] of Object.entries(segment.nestedSlots)) {
+          if (nested.kind === 'mermaid') {
+            mermaidSlots[slotId] = nested
+            hasSlot = true
+          }
+        }
+        out.push(hasSlot
+          ? { kind: 'html', html: segment.html, nestedSlots: mermaidSlots }
+          : { kind: 'html', html: segment.html })
+      }
+    }
+  }
+  return out
+}
+
+function createRichSlotWrapper(slotId: string, token: string, children: Content[]): Content {
+  return {
+    type: 'richBlockSlot',
+    data: {
+      hName: 'div',
+      hProperties: {
+        [RICH_SLOT_ATTRIBUTE]: slotId,
+        [RICH_SLOT_TOKEN_PROP]: token,
+      },
+    },
+    children,
+  } as unknown as Content
+}
+
+/**
+ * Remark plugin: lower-case fenced-code languages (so mixed-case fences such as
+ * `JSON`, `Py`, `MERMAID`, `CAROUSEL` emit lowercase `language-*` classes) and
+ * wrap `mermaid` and top-depth `carousel` fences in uniquely tagged slot
+ * placeholders in a single `code` traversal. `@pierre/highlights` still
+ * highlights Mermaid source in the same pass while each carousel slide renders
+ * recursively in its own isolated reference/footnote scope.
+ */
+function remarkRichBlocks(options: { getProcessor: () => { processSync: (input: { value: string, data: Record<string, unknown> }) => VFile } }) {
+  return (tree: MdastRoot, file: VFile) => {
+    const data = file.data as RichFileData
+    const depth = data.carouselDepth ?? 0
+    const source = String(file.value ?? '')
+    let meta: Map<string, RichSlotRecord> | undefined
+    let token: string | undefined
+
+    const ensureMeta = (): { meta: Map<string, RichSlotRecord>, token: string } => {
+      if (!meta || !token) {
+        meta = new Map<string, RichSlotRecord>()
+        token = `s${++nextSlotTokenId}`
+        data.richSlotMeta = meta
+        data.richSlotToken = token
+      }
+      return { meta, token }
+    }
+
+    visit(tree, 'code', (node: Code, index: number | undefined, parent: Parent | undefined) => {
       if (node.lang)
         node.lang = node.lang.toLowerCase()
+      if (!parent || index === undefined)
+        return undefined
+
+      if (node.lang === 'mermaid') {
+        const state = ensureMeta()
+        const slotId = String(state.meta.size)
+        state.meta.set(slotId, {
+          kind: 'mermaid',
+          source: node.value,
+          open: !isCodeFenceClosed(source, node),
+        })
+        parent.children[index] = createRichSlotWrapper(slotId, state.token, [node])
+        return [SKIP, index + 1]
+      }
+
+      if (node.lang === 'carousel' && depth < CAROUSEL_MAX_DEPTH) {
+        const state = ensureMeta()
+        const slotId = String(state.meta.size)
+        const open = !isCodeFenceClosed(source, node)
+        const rawSlides = splitCarouselSlides(node.value)
+        const processor = options.getProcessor()
+        const slides: MarkdownCarouselSlide[] = rawSlides.map((slideText) => {
+          const slideFile = processor.processSync({
+            value: slideText,
+            data: { carouselDepth: depth + 1 },
+          })
+          return {
+            segments: toSlideSegments(documentFromFile(slideFile)),
+          }
+        })
+        state.meta.set(slotId, {
+          kind: 'carousel',
+          slides,
+          open,
+        })
+        parent.children[index] = createRichSlotWrapper(slotId, state.token, [])
+        return [SKIP, index + 1]
+      }
+
+      return undefined
     })
   }
 }
@@ -219,78 +378,220 @@ function rehypeMarkdownLinks() {
   }
 }
 
+function isHighlightedPre(node: Element): boolean {
+  if (node.tagName !== 'pre')
+    return false
+  const className: unknown = node.properties?.className
+  if (Array.isArray(className))
+    return className.includes('highlights')
+  return typeof className === 'string' && className.split(/\s+/).includes('highlights')
+}
+
+function asOwnedRichSlot(node: RootContent, token: string): Element | undefined {
+  if (
+    node.type === 'element'
+    && node.properties?.[RICH_SLOT_TOKEN_PROP] === token
+    && typeof node.properties?.[RICH_SLOT_ATTRIBUTE] === 'string'
+  ) {
+    return node
+  }
+  return undefined
+}
+
+function stripForgedSlotAttrs(el: Element): void {
+  if (!el.properties)
+    return
+  if (RICH_SLOT_ATTRIBUTE in el.properties)
+    delete el.properties[RICH_SLOT_ATTRIBUTE]
+  if ('dataMdRichSlot' in el.properties)
+    delete el.properties.dataMdRichSlot
+  if (RICH_SLOT_TOKEN_PROP in el.properties)
+    delete el.properties[RICH_SLOT_TOKEN_PROP]
+}
+
 /**
  * Strip native `title` attributes from every surviving element in rendered
  * Markdown so browser-native tooltips never collide with custom tooltips or
  * let untrusted Markdown spoof hover labels (including on inline `data:`/`blob:`
- * images inside links).
+ * images inside links), and strip any forged rich-slot attributes that were not
+ * emitted by the current render pass. Skips descending into `<pre class="highlights">`
+ * subtrees because `rehypeHighlights` builds every child token span from scratch.
  */
 function rehypeStripNativeTitles() {
-  return (tree: Root) => {
+  return (tree: Root, file: VFile) => {
+    const token = (file.data as RichFileData).richSlotToken
     visit(tree, 'element', (node) => {
-      if (node.properties && 'title' in node.properties)
-        delete node.properties.title
+      if (node.properties) {
+        if ('title' in node.properties)
+          delete node.properties.title
+        if (!token || node.properties[RICH_SLOT_TOKEN_PROP] !== token)
+          stripForgedSlotAttrs(node)
+      }
+      if (isHighlightedPre(node))
+        return SKIP
+      return undefined
     })
   }
 }
 
 /**
- * Append the shared security-hardening + stringify tail every markdown pipeline
- * ends with: block remote images, harden links, strip native titles, then stringify.
- * Runs rehypeMarkdownLinks AFTER rehypeBlockRemoteImages so the blocked-image
- * placeholder's `<a href>` is owned by the link-hardening pass.
+ * Rehype plugin attached right before `rehypeStringify`.
  *
- * Centralizing the tail makes remote-image blocking a PROPERTY of any pipeline built
- * here, not a line each pipeline writer must remember: a remote `<img>` is an
- * outbound request the page makes on its own, and agent-written markdown is
- * prompt-injectable, so a render path that forgot the blocker would exfiltrate
- * conversation content and the user's IP. A future third render path cannot forget
- * it as long as it ends with this helper.
+ * No-op for plain Markdown (preserving the single-string fast path; forged slot
+ * attributes were already stripped in `rehypeStripNativeTitles`). When
+ * `remarkRichBlocks` recorded rich blocks on `file.data`, splits top-level
+ * slots into `MarkdownSegment[]`, extracts nested slots inside `<li>` /
+ * `<blockquote>` into `MarkdownHtmlSegment.nestedSlots` with empty slot
+ * element children, stores the result on `file.data.richSegments`, and clears
+ * `tree.children` so `rehypeStringify` does not double-serialize the document.
+ */
+function rehypeCollectRichSegments() {
+  return (tree: Root, file: VFile) => {
+    const data = file.data as RichFileData
+    const meta = data.richSlotMeta
+    const token = data.richSlotToken
+
+    if (!meta || meta.size === 0 || !token)
+      return
+
+    const buildSegment = (slotEl: Element): MarkdownMermaidSegment | MarkdownCarouselSegment => {
+      const slotId = String(slotEl.properties![RICH_SLOT_ATTRIBUTE])
+      const record = meta.get(slotId)!
+      if (record.kind === 'mermaid') {
+        const sourceHtml = stringifyHastNodes(slotEl.children)
+        return {
+          kind: 'mermaid',
+          source: record.source,
+          sourceHtml,
+          open: record.open,
+        }
+      }
+      return {
+        kind: 'carousel',
+        slides: record.slides,
+        open: record.open,
+      }
+    }
+
+    const segments: MarkdownSegment[] = []
+    let pendingNodes: RootContent[] = []
+    let pendingNestedSlots: Record<string, MarkdownMermaidSegment | MarkdownCarouselSegment> = {}
+
+    const flushHtml = () => {
+      if (pendingNodes.length === 0)
+        return
+      const html = stringifyHastNodes(pendingNodes)
+      const hasNested = Object.keys(pendingNestedSlots).length > 0
+      if (html.trim() !== '' || hasNested) {
+        segments.push({
+          kind: 'html',
+          html,
+          ...(hasNested
+            ? { nestedSlots: pendingNestedSlots }
+            : {}),
+        })
+      }
+      pendingNodes = []
+      pendingNestedSlots = {}
+    }
+
+    for (const child of tree.children) {
+      const topSlot = asOwnedRichSlot(child, token)
+      if (topSlot) {
+        flushHtml()
+        segments.push(buildSegment(topSlot))
+        continue
+      }
+
+      visit(child, 'element', (el) => {
+        const nestedSlot = asOwnedRichSlot(el, token)
+        if (nestedSlot) {
+          const slotId = String(nestedSlot.properties![RICH_SLOT_ATTRIBUTE])
+          pendingNestedSlots[slotId] = buildSegment(nestedSlot)
+          // Clear child nodes and internal ownership token so the serialized
+          // HTML holds only an empty `<div data-md-rich-slot="i"></div>` mount
+          // target with no duplicate `<pre>` above the portaled component.
+          nestedSlot.children = []
+          nestedSlot.properties = { [RICH_SLOT_ATTRIBUTE]: slotId }
+          return SKIP
+        }
+        if (isHighlightedPre(el))
+          return SKIP
+        return undefined
+      })
+
+      pendingNodes.push(child)
+    }
+
+    flushHtml()
+    data.richSegments = segments
+    tree.children = []
+  }
+}
+
+/**
+ * Append the shared security-hardening, rich-segment extraction, and stringify
+ * tail every markdown pipeline ends with. Runs rehypeMarkdownLinks AFTER
+ * rehypeBlockRemoteImages so the blocked-image placeholder's `<a href>` is
+ * owned by the link-hardening pass.
+ *
+ * Centralizing the tail makes remote-image blocking a PROPERTY of any pipeline
+ * built here, not a line each pipeline writer must remember: a remote `<img>`
+ * is an outbound request the page makes on its own, and agent-written markdown
+ * is prompt-injectable, so a render path that forgot the blocker would
+ * exfiltrate conversation content and the user's IP. A future third render path
+ * cannot forget it as long as it ends with this helper.
  */
 function withHardeningTail<P extends Processor<any, any, Root, any, any>>(pipeline: P) {
   return pipeline
     .use(rehypeBlockRemoteImages)
     .use(rehypeMarkdownLinks)
     .use(rehypeStripNativeTitles)
+    .use(rehypeCollectRichSegments)
     .use(rehypeStringify)
 }
 
+function buildMarkdownProcessor(themes?: { light: Theme, dark: Theme }) {
+  let processor!: ReturnType<typeof withHardeningTail>
+  const base = createMarkdownParser()
+    .use(remarkRichBlocks, {
+      getProcessor: () => processor,
+    })
+    .use(remarkHtmlAsText)
+    .use(remarkRehype)
+  const highlighted = themes
+    ? base.use(rehypeHighlights, themes)
+    : base
+  processor = withHardeningTail(highlighted)
+  return processor
+}
+
 /**
- * Build the full markdown->HTML processor (remark + GFM + rehype +
- * `@pierre/highlights` + link hardening + remote-image blocking) for one
- * resolved light/dark theme pair.
+ * Build the full markdown->RenderedMarkdown processor (remark + GFM + rich
+ * blocks + rehype + `@pierre/highlights` + link hardening + remote-image
+ * blocking) for one resolved light/dark theme pair.
  *
  * `themes` is closed into the plugin, so a caller that caches a processor must
  * rebuild it when the syntax theme pair changes (see `createPairKeyedCache`).
  */
 export function createMarkdownProcessor(themes: { light: Theme, dark: Theme }) {
-  const base = createMarkdownParser()
-    .use(remarkLowercaseCodeLang)
-    .use(remarkHtmlAsText)
-    .use(remarkRehype)
-    .use(rehypeHighlights, themes)
-  return withHardeningTail(base)
+  return buildMarkdownProcessor(themes)
 }
 
 /**
- * Markdown->HTML processor WITHOUT syntax highlighting: the fallback when the
- * highlighted pipeline throws or `@pierre/highlights` WASM is unavailable.
- * Code blocks render as plain `<pre><code class="language-x">` --
+ * Markdown->RenderedMarkdown processor WITHOUT syntax highlighting: the fallback
+ * when the highlighted pipeline throws or `@pierre/highlights` WASM is
+ * unavailable. Code blocks render as plain `<pre><code class="language-x">` --
  * container-styled but not theme-colored.
  */
-export const plainMarkdownProcessor = withHardeningTail(
-  createMarkdownParser()
-    .use(remarkHtmlAsText)
-    .use(remarkRehype),
-)
+export const plainMarkdownProcessor = buildMarkdownProcessor()
 
 /**
- * The HTML of one body. `parsed` is false when the parser failed and the HTML
- * shows the escaped source (see markdownSourceFallbackHtml). Every processor
- * shares that parser, so another attempt fails the same way.
+ * The rendered document of one body. `parsed` is false when the parser failed
+ * and the document shows the escaped source (see markdownSourceFallbackHtml).
  */
 export interface MarkdownRenderOutput {
-  html: string
+  document: RenderedMarkdown
   parsed: boolean
 }
 
@@ -306,7 +607,7 @@ export interface MarkdownRenderOutput {
 export function renderPlainOrSource(text: string): MarkdownRenderOutput {
   try {
     return {
-      html: String(plainMarkdownProcessor.processSync(text)),
+      document: documentFromFile(plainMarkdownProcessor.processSync(text)),
       parsed: true,
     }
   }
@@ -320,7 +621,7 @@ function sourceAfterParseFailure(text: string, error: unknown): MarkdownRenderOu
   if (import.meta.env.DEV)
     console.warn('[markdownProcessor] Markdown parsing failed; showing the source as plain text:', error)
   return {
-    html: markdownSourceFallbackHtml(text),
+    document: plainRenderedMarkdown(markdownSourceFallbackHtml(text)),
     parsed: false,
   }
 }
@@ -354,7 +655,7 @@ export function renderWithPlainFallback(
 ): MarkdownRenderOutput {
   try {
     return {
-      html: String(processor.processSync(text)),
+      document: documentFromFile(processor.processSync(text)),
       parsed: true,
     }
   }

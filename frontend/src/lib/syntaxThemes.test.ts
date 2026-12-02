@@ -13,7 +13,8 @@ import {
 import nordLightBrighter from '~/lib/syntaxThemes/nord-light-brighter.json'
 import nordLight from '~/lib/syntaxThemes/nord-light.json'
 import tokyoNightDay from '~/lib/syntaxThemes/tokyo-night-day.json'
-import { ALL_VARIANTS, DEFAULT_THEME_ID, paletteColorToHex, themeById, THEMES } from '~/styles/themes'
+import { paletteColorToHex } from '~/styles/colorMath'
+import { ALL_VARIANTS, DEFAULT_THEME_ID, themeById, THEMES } from '~/styles/themes'
 
 const ANSI_SLOTS: readonly [keyof AnsiPalette, string][] = [
   ['black', 'terminal.ansi.black'],

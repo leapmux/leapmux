@@ -22,8 +22,8 @@
   mode, and a token that only the dark palette has gives that variable in
   dark mode only.
 
-  Every value is a hex color, because Mermaid reads some of these variables
-  and it does not parse `rgb(13 148 136)`. layouts/_partials/theme-color.html
+  Every value is a hex color so downstream tools and SVG exporters can consume
+  concrete hex colors without parsing `rgb(13 148 136)`. layouts/_partials/theme-color.html
   converts each value, and the file leaves out a token that the partial
   returns no color for: a color with an alpha part, or a value that refers to
   another variable.
@@ -45,7 +45,7 @@
   {{- errorf "theme-tokens.css: data/theme_default.json (contracts/theme-default.json) has no light and dark palette" -}}
 {{- end -}}
 {{- $dt := hugo.Data.design_tokens -}}
-{{- if not (and $dt $dt.radii $dt.typography $dt.derivedColors $dt.code $dt.scrollbar $dt.focus $dt.motion $dt.shadows) -}}
+{{- if not (and $dt $dt.radii $dt.typography $dt.derivedColors $dt.code $dt.scrollbar $dt.focus $dt.motion $dt.shadows $dt.scrim $dt.richCard) -}}
   {{- errorf "theme-tokens.css: data/design_tokens.json (contracts/design-tokens.json) is missing required design token sections" -}}
 {{- end -}}
 {{- $modes := slice "light" "dark" -}}
@@ -106,8 +106,8 @@
 {{- $dark := index $hex "dark" -}}
 
 {{- /*
-  gray[step] is a mix of two light tokens of the contract, as hex, because
-  Mermaid reads these steps and parses no color-mix(). The ratio is the share
+  gray[step] is a mix of two light tokens of the contract, as hex, so consumers
+  can read concrete values without parsing color-mix(). The ratio is the share
   of the second token. scripts/verify-site-theme.mjs checks that each
   step lies between its two tokens.
 */ -}}
@@ -175,6 +175,10 @@
   --lm-shadow-small: {{ replace $dt.shadows.light.small "--shadow-color" "--lm-shadow-color" }};
   --lm-shadow-medium: {{ replace $dt.shadows.light.medium "--shadow-color" "--lm-shadow-color" }};
   --lm-shadow-large: {{ replace $dt.shadows.light.large "--shadow-color" "--lm-shadow-color" }};
+  --lm-scrim: {{ $dt.scrim.light }};
+  --lm-rich-card-max-height: {{ $dt.richCard.maxStageHeightPx }}px;
+  --lm-floating-toolbar-button: {{ $dt.richCard.floatingToolbarButtonPx }}px;
+  --lm-floating-toolbar-clearance: {{ $dt.richCard.floatingToolbarClearancePx }}px;
   --hx-font-sans: {{ $dt.typography.sansStack }};
 }
 
@@ -192,4 +196,5 @@
   --lm-shadow-small: {{ $dt.shadows.dark.small }};
   --lm-shadow-medium: {{ $dt.shadows.dark.medium }};
   --lm-shadow-large: {{ $dt.shadows.dark.large }};
+  --lm-scrim: {{ $dt.scrim.dark }};
 }

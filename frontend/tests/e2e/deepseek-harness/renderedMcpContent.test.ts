@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { requestMarkdownHtml } from '../../../src/lib/renderMarkdown'
+import { collectRenderedMarkdownHtml } from '../../../src/lib/markdownSegments'
+import { requestMarkdownDocument } from '../../../src/lib/renderMarkdown'
 import { settleWorkerReplies } from '../../../src/test-support/fakeWorker'
 import { deepseekHarnessMcpTextDisplay, deepseekHarnessRenderedMcpContent } from './renderedMcpContent'
 
@@ -11,12 +12,14 @@ const FORMER_PLAIN_DISPLAY_CHARS = 32 * 1024
  * worker answered. The stand-in Worker of the jsdom tests runs the real worker.
  */
 async function renderedMarkdown(text: string): Promise<string> {
-  requestMarkdownHtml(text)
+  requestMarkdownDocument(text)
   await settleWorkerReplies()
-  const html = requestMarkdownHtml(text)
-  if (html === undefined)
+  const doc = requestMarkdownDocument(text)
+  if (doc === undefined)
     throw new Error('the Markdown worker did not answer')
-  return html
+  return doc.kind === 'html'
+    ? doc.html
+    : collectRenderedMarkdownHtml(doc).join('')
 }
 
 afterEach(() => {

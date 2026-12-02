@@ -2,7 +2,7 @@
 
 import { existsSync, readFileSync } from 'node:fs'
 import { relative, resolve } from 'node:path'
-import { elementWithClass, normalizeText, walkFilesByExtension, withDocument } from './built-site.mjs'
+import { createSiteRouteIndex, elementWithClass, normalizeSiteTargetRoute, normalizeText, splitSiteHref, walkFilesByExtension, withDocument } from './built-site.mjs'
 import { downloadExportErrors } from './verify-site-releases.mjs'
 import { externalCdnIntegrityErrors, immutableAssetErrors, thirdPartyStylesheetErrors } from './verify-site-security.mjs'
 
@@ -109,32 +109,37 @@ const EXPECTED_ARTICLE_SECTIONS = [
   { file: 'docs/recipes/parallel-agents/index.html', expected: 'Workflow Recipes' },
 ]
 
-/** Find any second top-level `# <Title>` heading that duplicates the opening H1 outside fenced code blocks. */
-export function findDuplicateTopH1(markdown) {
+/** Visit each Markdown line outside top-level fenced code blocks (CRLF normalized). */
+function forEachUnfencedMarkdownLine(markdown, visit) {
   const lines = markdown.replace(/\r\n/g, '\n').split('\n')
   let fence = null
-  let firstH1 = null
-  const duplicates = []
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]
     const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/)
     if (fenceMatch) {
       const marker = fenceMatch[1]
-      if (!fence) {
+      if (!fence)
         fence = { char: marker[0], length: marker.length }
-      }
-      else if (marker[0] === fence.char && marker.length >= fence.length) {
+      else if (marker[0] === fence.char && marker.length >= fence.length)
         fence = null
-      }
       continue
     }
     if (fence)
       continue
+    visit(line, i, lines)
+  }
+}
 
+/** Find any second top-level `# <Title>` heading that duplicates the opening H1 outside fenced code blocks. */
+export function findDuplicateTopH1(markdown) {
+  let firstH1 = null
+  const duplicates = []
+
+  forEachUnfencedMarkdownLine(markdown, (line, i) => {
     const match = line.match(/^#\s+(\S.*)$/)
     if (!match)
-      continue
+      return
     const heading = match[1].trim()
     if (firstH1 === null) {
       firstH1 = heading
@@ -142,7 +147,7 @@ export function findDuplicateTopH1(markdown) {
     else if (heading === firstH1) {
       duplicates.push({ line: i + 1, heading })
     }
-  }
+  })
   return duplicates
 }
 
@@ -182,41 +187,15 @@ export function verifyReverseProxySamples(reverseProxyDir) {
   return errors
 }
 
-function collectHtmlIds(html) {
-  const ids = new Set()
-  const pattern = /\bid=(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`/]+))/gi
-  let match = pattern.exec(html)
-  while (match !== null) {
-    ids.add(match[1] ?? match[2] ?? match[3])
-    match = pattern.exec(html)
-  }
-  return ids
-}
-
 /** Verify every internal #fragment anchor in built HTML pages resolves to a real target element ID. */
-export function verifyInternalAnchors(publicDir) {
-  const htmlFiles = walkFilesByExtension(publicDir, '.html')
-  const pageIds = new Map()
-  const pageContents = new Map()
-
-  for (const file of htmlFiles) {
-    const rel = relative(publicDir, file).replace(/\\/g, '/')
-    const html = readFileSync(file, 'utf8')
-    if (/<meta\s+http-equiv=["']?refresh["']?\b/i.test(html))
-      continue
-    const route = rel === 'index.html'
-      ? '/'
-      : rel.endsWith('/index.html')
-        ? `/${rel.slice(0, -'index.html'.length)}`
-        : `/${rel}`
-    pageIds.set(route, collectHtmlIds(html))
-    pageContents.set(route, html)
-  }
-
+export function verifyInternalAnchors(publicDir, { siteIndex } = {}) {
+  const index = siteIndex ?? createSiteRouteIndex(publicDir)
   const errors = []
   const anchorTagPattern = /<a\s[^>]*>/gi
   const hrefAttrPattern = /\shref=(?:"([^"]+)"|'([^']+)'|([^\s"'=<>`]+))/i
-  for (const [route, html] of pageContents.entries()) {
+  for (const { route, html, isMetaRefresh } of index.htmlPages) {
+    if (isMetaRefresh)
+      continue
     let tagMatch = anchorTagPattern.exec(html)
     while (tagMatch !== null) {
       const hrefMatch = hrefAttrPattern.exec(tagMatch[0])
@@ -228,28 +207,13 @@ export function verifyInternalAnchors(publicDir) {
         continue
       if (/^(?:https?:|mailto:|tel:|javascript:)/i.test(href))
         continue
-      const [rawPath, rawFragment] = href.split('#', 2)
+      const { rawPath, rawFragment, fragment } = splitSiteHref(href)
       if (!rawFragment)
         continue
-      let fragment = rawFragment
-      try {
-        fragment = decodeURIComponent(rawFragment)
-      }
-      catch {
-        // Keep raw fragment if percent-decoding fails.
-      }
-      let targetRoute = null
-      if (rawPath === '') {
-        targetRoute = route
-      }
-      else if (rawPath.startsWith('/')) {
-        targetRoute = rawPath.endsWith('/') || /\.[a-z0-9]+$/i.test(rawPath)
-          ? rawPath
-          : `${rawPath}/`
-      }
-      if (!targetRoute)
+      if (rawPath !== '' && !rawPath.startsWith('/'))
         continue
-      const ids = pageIds.get(targetRoute)
+      const targetRoute = normalizeSiteTargetRoute(rawPath, route)
+      const ids = index.getPageDomIds(targetRoute)
       if (!ids) {
         errors.push(`${route}: broken internal anchor link ${JSON.stringify(href)} (target page ${targetRoute} not found)`)
       }
@@ -263,28 +227,11 @@ export function verifyInternalAnchors(publicDir) {
 
 /** Find H2 headings immediately followed by another H1/H2 heading or EOF (ignoring fenced code blocks). */
 export function findOrphanH2Headings(markdown) {
-  const lines = markdown.replace(/\r\n/g, '\n').split('\n')
   const orphans = []
-  let fence = null
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]
-    const fenceMatch = line.match(/^\s{0,3}(`{3,}|~{3,})/)
-    if (fenceMatch) {
-      const marker = fenceMatch[1]
-      if (!fence) {
-        fence = { char: marker[0], length: marker.length }
-      }
-      else if (marker[0] === fence.char && marker.length >= fence.length) {
-        fence = null
-      }
-      continue
-    }
-    if (fence)
-      continue
-
+  forEachUnfencedMarkdownLine(markdown, (line, i, lines) => {
     if (!/^##\s+\S/.test(line))
-      continue
+      return
 
     let nextIndex = i + 1
     while (nextIndex < lines.length && lines[nextIndex].trim() === '')
@@ -296,7 +243,7 @@ export function findOrphanH2Headings(markdown) {
         heading: line.trim(),
       })
     }
-  }
+  })
   return orphans
 }
 
@@ -392,6 +339,7 @@ const WIDGET_SCRIPTS = [
   },
   { widget: 'a table filter', markup: /<[^>]*\sdata-table-filter(?=[\s=>])/, script: '/js/table-filter' },
   { widget: 'a direct download link', markup: /<a\s[^>]*\bdata-lm-download-file=/, script: '/js/download' },
+  { widget: 'a Mermaid diagram card', markup: /<[^>]*\sdata-lm-mermaid-card(?=[\s=>])/, script: '/js/generated/mermaid-card' },
 ]
 
 /** One error for each widget that `html` shows without loading its script (see WIDGET_SCRIPTS). */
@@ -574,7 +522,7 @@ export function verifyBuiltSiteArtifacts(publicDir, checklist) {
       errors.push(`${rel}: contains meta-refresh redirect (Hugo alias); the pre-release site must not keep old URLs working`)
     errors.push(...widgetScriptErrors(html, rel))
     errors.push(...unrenderedBacktickErrors(html, rel))
-    // Each page whose theme partial loads an asset from the CDN, such as the Mermaid script of a diagram.
+    // Each page whose theme partial loads an asset from the CDN.
     if (html.includes('https://cdn.jsdelivr.net/'))
       errors.push(...externalCdnIntegrityErrors(html, rel))
     if (elementWithClass('copy-prompt-btn').test(html))

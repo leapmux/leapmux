@@ -20,6 +20,14 @@ export const iconSize = {
 export const headerHeightPx = 34
 export const headerHeight = `${headerHeightPx}px`
 
+// Floating viewer toolbar geometry shared by `PanZoomViewport`, `FileViewer`,
+// `DiffModeToolbar`, and the documentation site's expanded diagram dialog.
+// Control height (`28px`) and top clearance (`button + top offset + bottom gap`,
+// `44px` at 16px root font-size) come from `contracts/design-tokens.json`.
+export const floatingToolbarButtonSize = `${DESIGN_TOKENS.richCard.floatingToolbarButtonPx}px`
+export const floatingToolbarClearance = `calc(${floatingToolbarButtonSize} + var(--space-2) * 2)`
+export const floatingToolbarClearancePx = DESIGN_TOKENS.richCard.floatingToolbarClearancePx
+
 // The body's box, stated once for the TWO stylesheets that paint it: the
 // inline boot stylesheet in `~/lib/bootSplashTheme.ts`, which owns the
 // document until the app bundle lands, and `~/styles/global.css.ts`, which

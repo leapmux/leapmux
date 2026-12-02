@@ -1,10 +1,9 @@
 import { globalStyle, style } from '@vanilla-extract/css'
 import { diffContainer } from '~/components/chat/diff/diffStyles.css'
 import { codeViewContainer } from '~/components/chat/markdownEditor/codeViewStyles.css'
-
-// Floating toolbar clearance: toolbar height (28px) + top offset + bottom gap.
-const toolbarClearance = 'calc(28px + var(--space-2) * 2)'
-export const TOOLBAR_CLEARANCE_PX = 44
+import { codeTypography } from '~/styles/codeBlock'
+import { controlReset } from '~/styles/shared.css'
+import { floatingToolbarButtonSize, floatingToolbarClearance } from '~/styles/tokens'
 
 export const container = style({
   display: 'flex',
@@ -32,7 +31,7 @@ globalStyle(`${content} ${diffContainer}`, {
 
 // Add toolbar clearance to diff views when an outer toolbar is present.
 globalStyle(`${hasFloatingToolbar} ${diffContainer}`, {
-  paddingTop: toolbarClearance,
+  paddingTop: floatingToolbarClearance,
 })
 
 export const statusBar = style({
@@ -57,7 +56,7 @@ export const statusMeta = style({
 })
 
 export const truncationWarning = style({
-  color: 'var(--warning)',
+  color: 'var(--warning-text)',
   whiteSpace: 'nowrap',
 })
 
@@ -75,7 +74,7 @@ export const errorState = style({
   alignItems: 'center',
   justifyContent: 'center',
   height: '100%',
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
   fontSize: 'var(--text-7)',
   padding: 'var(--space-4)',
   textAlign: 'center',
@@ -128,18 +127,20 @@ export const statusBarInteractive = style({
   pointerEvents: 'auto',
 })
 
-export const statusActionButton = style({
-  all: 'unset',
-  cursor: 'pointer',
-  color: 'var(--foreground)',
-  textDecoration: 'underline',
-  selectors: {
-    '&:focus-visible': {
-      outline: '2px solid var(--ring, var(--foreground))',
-      outlineOffset: '2px',
+export const statusActionButton = style([
+  controlReset,
+  {
+    cursor: 'pointer',
+    color: 'var(--foreground)',
+    textDecoration: 'underline',
+    selectors: {
+      '&:focus-visible': {
+        outline: '2px solid var(--ring, var(--foreground))',
+        outlineOffset: '2px',
+      },
     },
   },
-})
+])
 
 export const hexScroll = style({
   height: '100%',
@@ -147,8 +148,7 @@ export const hexScroll = style({
 })
 
 export const hexContainer = style({
-  fontFamily: 'var(--font-mono)',
-  fontVariantLigatures: 'none',
+  ...codeTypography,
   fontSize: 'var(--text-8)',
   lineHeight: 1.5,
   paddingInline: 'var(--space-2)',
@@ -176,20 +176,10 @@ export const textViewContainer = style({
   overflow: 'auto',
 })
 
-// Remove border and margin from code view inside the file viewer, keeping
-// overflow visible so the outer scroll container holds the scrollbar at the edge.
-// Pierre's `--diffs-gap-block` owns vertical padding for both read and diff views.
-globalStyle(`${textViewContainer} ${codeViewContainer}`, {
-  border: 'none',
-  borderRadius: 0,
-  marginTop: 0,
-  overflow: 'visible',
-})
-
 // Add toolbar clearance to code view when an outer toolbar is present
 // (direct child only — excludes text views nested inside toggleViewContainer).
 globalStyle(`${hasFloatingToolbar} > ${textViewContainer} ${codeViewContainer}`, {
-  paddingTop: toolbarClearance,
+  paddingTop: floatingToolbarClearance,
 })
 
 // Container for views that have a render/source toggle (markdown, SVG)
@@ -228,29 +218,31 @@ export const viewToggle = style({
   },
 })
 
-export const viewToggleButton = style({
-  all: 'unset',
-  boxSizing: 'border-box',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  width: '28px',
-  height: '28px',
-  cursor: 'pointer',
-  color: 'var(--muted-foreground)',
-  transition: 'color 0.1s, background-color 0.1s',
-  selectors: {
-    '&:first-child': {
-      borderRadius: 'var(--radius-small) 0 0 var(--radius-small)',
-    },
-    '&:last-child': {
-      borderRadius: '0 var(--radius-small) var(--radius-small) 0',
-    },
-    '&:hover': {
-      color: 'var(--foreground)',
+export const viewToggleButton = style([
+  controlReset,
+  {
+    boxSizing: 'border-box',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    width: floatingToolbarButtonSize,
+    height: floatingToolbarButtonSize,
+    cursor: 'pointer',
+    color: 'var(--muted-foreground)',
+    transition: 'color 0.1s, background-color 0.1s',
+    selectors: {
+      '&:first-child': {
+        borderRadius: 'var(--radius-small) 0 0 var(--radius-small)',
+      },
+      '&:last-child': {
+        borderRadius: '0 var(--radius-small) var(--radius-small) 0',
+      },
+      '&:hover': {
+        color: 'var(--foreground)',
+      },
     },
   },
-})
+])
 
 export const viewToggleActive = style({
   backgroundColor: 'var(--accent)',
@@ -259,7 +251,7 @@ export const viewToggleActive = style({
 
 export const markdownContainer = style({
   boxSizing: 'border-box',
-  padding: `${toolbarClearance} var(--space-4) var(--space-4)`,
+  padding: `${floatingToolbarClearance} var(--space-4) var(--space-4)`,
   overflow: 'auto',
   height: '100%',
 })
@@ -288,9 +280,11 @@ export const splitPaneMarkdown = style({
 
 export const splitPaneSource = style({})
 
-// Remove border and margin from code view inside split panes, keeping overflow
-// visible so the split pane holds the scrollbar at its edge.
-globalStyle(`${splitPane} ${codeViewContainer}`, {
+// Remove border and margin from code view inside the file viewer or a split
+// pane, keeping overflow visible so the outer container holds the scrollbar at
+// its edge. Pierre's `--diffs-gap-block` owns vertical padding for both read
+// and diff views.
+globalStyle(`${textViewContainer} ${codeViewContainer}, ${splitPane} ${codeViewContainer}`, {
   border: 'none',
   borderRadius: 0,
   marginTop: 0,
@@ -299,117 +293,13 @@ globalStyle(`${splitPane} ${codeViewContainer}`, {
 
 // Add toolbar clearance inside toggleViewContainer (ViewToggle always present).
 globalStyle(`${toggleViewContainer} ${splitPaneMarkdown}`, {
-  paddingTop: toolbarClearance,
+  paddingTop: floatingToolbarClearance,
 })
 
 globalStyle(`${toggleViewContainer} ${splitPane} ${codeViewContainer}`, {
-  paddingTop: toolbarClearance,
+  paddingTop: floatingToolbarClearance,
 })
 
 globalStyle(`${toggleViewContainer} > ${textViewContainer} ${codeViewContainer}`, {
-  paddingTop: toolbarClearance,
-})
-
-// Floating toolbar for image zoom controls (top-left)
-export const imageToolbar = style({
-  'position': 'absolute',
-  'top': 'var(--space-2)',
-  'left': 'var(--space-3)',
-  'zIndex': 10,
-  'display': 'flex',
-  'alignItems': 'center',
-  'borderRadius': 'var(--radius-small)',
-  'border': '1px solid var(--border)',
-  'backgroundColor': 'var(--card)',
-  'opacity': 0.8,
-  'transition': 'opacity var(--transition)',
-  ':hover': {
-    opacity: 1,
-  },
-})
-
-export const imageToolbarButton = style({
-  all: 'unset',
-  boxSizing: 'border-box',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  width: '28px',
-  height: '28px',
-  cursor: 'pointer',
-  color: 'var(--muted-foreground)',
-  transition: 'color 0.1s, background-color 0.1s',
-  selectors: {
-    '&:first-child': {
-      borderRadius: 'var(--radius-small) 0 0 var(--radius-small)',
-    },
-    '&:last-child': {
-      borderRadius: '0 var(--radius-small) var(--radius-small) 0',
-    },
-    '&:hover': {
-      color: 'var(--foreground)',
-    },
-  },
-})
-
-export const imageToolbarLabel = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  width: '48px',
-  height: '28px',
-  fontSize: 'var(--text-8)',
-  color: 'var(--muted-foreground)',
-  userSelect: 'none',
-  whiteSpace: 'nowrap',
-})
-
-export const imageToolbarTextButton = style({
-  all: 'unset',
-  boxSizing: 'border-box',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  height: '28px',
-  paddingInline: 'var(--space-1)',
-  cursor: 'pointer',
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-8)',
-  transition: 'color 0.1s, background-color 0.1s',
-  borderRadius: '0 var(--radius-small) var(--radius-small) 0',
-  selectors: {
-    '&:hover': {
-      color: 'var(--foreground)',
-    },
-  },
-})
-
-// Outer wrapper for image render area (toolbar + scroll container)
-export const imageRenderContainer = style({
-  position: 'relative',
-  height: '100%',
-})
-
-// Scrollable wrapper for zoomed images
-export const imageScrollContainer = style({
-  overflow: 'auto',
-  height: '100%',
-})
-
-// Centering wrapper for image (fit and zoomed)
-export const imageZoomWrapper = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  minWidth: '100%',
-  minHeight: '100%',
-  width: 'max-content',
-  padding: `${toolbarClearance} var(--space-4) var(--space-4)`,
-})
-
-// Checkerboard transparency pattern + border for images
-export const imageCheckerboard = style({
-  backgroundImage: 'repeating-conic-gradient(rgba(128,128,128,0.15) 0% 25%, transparent 0% 50%)',
-  backgroundSize: '16px 16px',
-  border: '1px solid var(--border)',
+  paddingTop: floatingToolbarClearance,
 })

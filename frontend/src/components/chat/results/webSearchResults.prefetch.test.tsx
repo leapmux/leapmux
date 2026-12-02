@@ -1,7 +1,8 @@
 import type { ToolResultRenderContext } from '../renderContext'
 import { render } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { _resetMarkdownCache, getCachedMarkdownHtml } from '~/lib/renderMarkdown'
+import { plainRenderedMarkdown } from '~/lib/markdownSegments'
+import { _resetMarkdownCache, getCachedMarkdownDocument } from '~/lib/renderMarkdown'
 import { recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { WebSearchResultsBody } from './webSearchResults'
 
@@ -31,14 +32,14 @@ describe('WebSearchResultsBody', () => {
     renderSummary(COLLAPSED)
     await settleWorkerReplies()
 
-    expect(getCachedMarkdownHtml(SUMMARY)).toBe('<p>The <strong>summary</strong> of the search.</p>')
+    expect(getCachedMarkdownDocument(SUMMARY)).toEqual(plainRenderedMarkdown('<p>The <strong>summary</strong> of the search.</p>'))
   })
 
   it('prefetches nothing in the hidden premeasure copy of a row', async () => {
     renderSummary({ ...COLLAPSED, premeasureMode: true })
     await settleWorkerReplies()
 
-    expect(getCachedMarkdownHtml(SUMMARY)).toBeUndefined()
+    expect(getCachedMarkdownDocument(SUMMARY)).toBeUndefined()
   })
 
   it.each([

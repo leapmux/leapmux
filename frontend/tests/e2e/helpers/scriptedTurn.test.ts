@@ -1,7 +1,7 @@
 import type { Page } from '@playwright/test'
 import type { ModelScript } from './modelScriptFixture'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { ARITHMETIC_TURN, sayExactly, sendScriptedTurn, wholeText } from './scriptedTurn'
+import { ARITHMETIC_TURN, sayExactly, sendScriptedMarkdownTurn, sendScriptedTurn, wholeText } from './scriptedTurn'
 import { expectAssistantAnswer, sendMessage, waitForAgentIdle } from './ui'
 
 vi.mock('./ui', () => ({
@@ -94,6 +94,42 @@ describe('sendScriptedTurn', () => {
     vi.mocked(script.waitForSteps).mockRejectedValue(new Error('The script is incomplete.'))
     await expect(sendScriptedTurn(page, script)).rejects.toThrow('The script is incomplete.')
     expect(expectAssistantAnswer).not.toHaveBeenCalled()
+    expect(waitForAgentIdle).not.toHaveBeenCalled()
+  })
+})
+
+describe('sendScriptedMarkdownTurn', () => {
+  it('queues the markdown answer, sends the marked prompt, waits for that step, and waits for idle without checking verbatim text', async () => {
+    const log: string[] = []
+    vi.mocked(sendMessage).mockImplementation(async (_page, text, entry) => {
+      log.push(`send ${text} as ${entry}`)
+    })
+    vi.mocked(waitForAgentIdle).mockImplementation(async () => {
+      log.push('idle')
+    })
+
+    const step = await sendScriptedMarkdownTurn(page, recordingScript(log, 2), {
+      prompt: 'Render markdown.',
+      answer: 'See [link](./guide.md)',
+      entry: 'insert',
+    })
+    expect(step).toBe(2)
+    expect(log).toEqual([
+      'queue See [link](./guide.md)',
+      'send [marked] Render markdown. as insert',
+      'wait 3',
+      'idle',
+    ])
+    expect(expectAssistantAnswer).not.toHaveBeenCalled()
+  })
+
+  it('refuses an empty answer before queueing anything', async () => {
+    const log: string[] = []
+    await expect(sendScriptedMarkdownTurn(page, recordingScript(log, 0), { prompt: 'Render nothing.', answer: '   ' }))
+      .rejects
+      .toThrow('needs an answer')
+    expect(log).toEqual([])
+    expect(sendMessage).not.toHaveBeenCalled()
     expect(waitForAgentIdle).not.toHaveBeenCalled()
   })
 })

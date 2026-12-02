@@ -3,7 +3,7 @@ import type { RowRenderContext } from './renderContext'
 import { render } from '@solidjs/testing-library'
 import { createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { _resetMarkdownCache, requestMarkdownHtml } from '~/lib/renderMarkdown'
+import { _resetMarkdownCache, requestMarkdownDocument } from '~/lib/renderMarkdown'
 import { holdWorkerReplies } from '~/test-support/fakeWorker'
 import { fillMarkdownRenderGate } from '~/test-support/markdownRenderGate'
 import { renderNotificationBlocks } from './notificationRenderers'
@@ -45,7 +45,7 @@ describe('renderNotificationBlocks', () => {
     const context: RowRenderContext = { readiness, rowOffscreen }
     const { container } = render(() => renderNotificationBlocks([block], context))
     // A body that a reader needs now, which reaches the worker after the slots free.
-    requestMarkdownHtml('A visible body.')
+    requestMarkdownDocument('A visible body.')
 
     expect(readiness.pending()).toBe(true)
     // The row's own skeleton covers the body, so the body draws none of its own.

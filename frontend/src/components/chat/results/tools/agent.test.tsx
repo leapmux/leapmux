@@ -3,8 +3,11 @@ import type { AgentRun } from '~/components/chat/model/tools/agent'
 import type { ToolResultRenderContext } from '~/components/chat/renderContext'
 import { render } from '@solidjs/testing-library'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { createMessageUiState } from '~/components/chat/chatMessageUiState'
 import { ToolMessage } from '~/components/chat/results/ToolMessage'
+import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { checkKindModule } from '~/test-support/kindTestHarness'
+import { assertIsolatedMermaidCards } from '~/test-support/markdownTestHelpers'
 import { elementText } from '~/test-support/messageRenderProbes'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
 import { subagentsFrom } from '../../renderContext'
@@ -145,6 +148,47 @@ describe('agent renderer', () => {
     })
   })
 
+  it('isolates per-block UI state across multiple agent report bodies via blockKeyPrefix', async () => {
+    const uiState = createMessageUiState({
+      protectedIds: () => new Set(),
+    })
+    const diagram = '```mermaid\nflowchart LR\n  AgentA --> AgentB\n```'
+    const call = toolCallFixture('agent', {
+      request: { description: 'Parallel agents', prompt: '' },
+      result: {
+        agents: [
+          {
+            description: 'Agent 1',
+            agentId: 'a1',
+            statusLabel: 'completed',
+            outcome: 'completed',
+            metadata: [],
+            body: diagram,
+          },
+          {
+            description: 'Agent 2',
+            agentId: 'a2',
+            statusLabel: 'completed',
+            outcome: 'completed',
+            metadata: [],
+            body: diagram,
+          },
+        ],
+      },
+    })
+    const { container } = render(() => (
+      <ToolMessage
+        row={toolRow(call, 'result', { request: true })}
+        context={{
+          getBlockUiState: key => uiState.getBlockUiState('agent-msg', key),
+          setBlockUiState: (key, val) => uiState.setBlockUiState('agent-msg', key, val),
+        }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    assertIsolatedMermaidCards(container)
+  })
   checkKindModule({
     kind: 'agent',
     request: { description: 'Fix the build', agentType: 'ci-fix', prompt: 'Run the tests.' },

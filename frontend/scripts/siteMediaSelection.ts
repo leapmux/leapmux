@@ -145,7 +145,7 @@ const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
   'markdown': true,
   'split-diff': true,
   'dialogs': true,
-  'mobile': true,
+  'mobile': false,
   'login': false,
   'input-queue': true,
   'transcript-nav-views': false,

@@ -1,8 +1,10 @@
+import type { MarkdownRenderContext } from './renderContext'
+import type { RenderReadiness } from './renderReadiness'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import { describe, expect, it, vi } from 'vitest'
 import { BackgroundTaskRole } from '~/generated/proto/leapmux/v1/agent_pb'
 import { NO_FILE_IMAGES } from './fileImageResolver'
-import { imageActionsFrom, isDisplayHeld, reviewActionsFrom, shouldPauseSyntaxHighlighting, subagentsFrom } from './renderContext'
+import { imageActionsFrom, isDisplayHeld, reviewActionsFrom, shouldPauseSyntaxHighlighting, subagentsFrom, withBlockKeyScope, withRenderReadiness } from './renderContext'
 
 // The three assemblies are the ONLY way the narrow capabilities are built, so their
 // edge answers are the ones every isolated mount inherits. For the subagent
@@ -219,5 +221,165 @@ describe('isDisplayHeld', () => {
     ],
   ] as const)('does not hold the display with %s', (_label, context) => {
     expect(isDisplayHeld(context)).toBe(false)
+  })
+})
+
+describe('withRenderReadiness', () => {
+  const scopeA: RenderReadiness = {
+    track: vi.fn(),
+    trackReplacing: vi.fn(),
+  }
+  const scopeB: RenderReadiness = {
+    track: vi.fn(),
+    trackReplacing: vi.fn(),
+  }
+
+  it('handles undefined base context with or without a replacement readiness scope', () => {
+    expect(withRenderReadiness(undefined, undefined)).toBeUndefined()
+    expect(withRenderReadiness(undefined, scopeA)).toEqual({ readiness: scopeA })
+  })
+
+  it('preserves own reactive getters without premature evaluation while replacing readiness', () => {
+    let premeasure = false
+    let created = '2026-01-01T00:00:00Z'
+    const premeasureSpy = vi.fn(() => premeasure)
+    const createdSpy = vi.fn(() => created)
+
+    const base: MarkdownRenderContext = {
+      get premeasureMode() { return premeasureSpy() },
+      get createdAt() { return createdSpy() },
+      get readiness() { return scopeA },
+    }
+
+    const overlaid = withRenderReadiness(base, scopeB)
+    // Creation must not evaluate any getter on the base context.
+    expect(premeasureSpy).not.toHaveBeenCalled()
+    expect(createdSpy).not.toHaveBeenCalled()
+
+    expect(overlaid?.readiness).toBe(scopeB)
+    expect(overlaid?.premeasureMode).toBe(false)
+    expect(overlaid?.createdAt).toBe('2026-01-01T00:00:00Z')
+
+    premeasure = true
+    created = '2026-01-02T00:00:00Z'
+    expect(overlaid?.premeasureMode).toBe(true)
+    expect(overlaid?.createdAt).toBe('2026-01-02T00:00:00Z')
+    expect(base.readiness).toBe(scopeA)
+  })
+
+  it('walks the prototype chain to preserve inherited getters from Object.create overlays', () => {
+    let paused = false
+    let created = '2026-05-01T00:00:00Z'
+    const baseSpy = vi.fn(() => created)
+    const base: MarkdownRenderContext = {
+      get createdAt() { return baseSpy() },
+      syntaxHighlightingPaused: () => paused,
+      get readiness() { return scopeA },
+    }
+    // Mirrors createRowBodyContext in toolRowState.ts: Object.create(baseContext).
+    const derived = Object.create(base) as MarkdownRenderContext
+    Object.defineProperty(derived, 'premeasureMode', {
+      get: () => true,
+      enumerable: true,
+      configurable: true,
+    })
+
+    const stripped = withRenderReadiness(derived, undefined)
+    expect(baseSpy).not.toHaveBeenCalled()
+    expect(stripped?.readiness).toBeUndefined()
+    expect(stripped?.premeasureMode).toBe(true)
+    expect(stripped?.createdAt).toBe('2026-05-01T00:00:00Z')
+    expect(stripped?.syntaxHighlightingPaused?.()).toBe(false)
+
+    created = '2026-05-02T00:00:00Z'
+    paused = true
+    expect(stripped?.createdAt).toBe('2026-05-02T00:00:00Z')
+    expect(stripped?.syntaxHighlightingPaused?.()).toBe(true)
+  })
+
+  it('binds getters to the base receiver, forwards live data updates and symbol keys, and skips non-enumerable prototype keys', () => {
+    const sym = Symbol('tag')
+    class CustomContext implements MarkdownRenderContext {
+      [sym] = 'sym-value'
+      createdAt = '2026-05-01T00:00:00Z'
+      #secret = 'live-secret'
+      get premeasureMode(): boolean {
+        return this.#secret === 'premeasure'
+      }
+
+      setSecret(v: string) {
+        this.#secret = v
+      }
+    }
+
+    const base = new CustomContext()
+    const overlaid = withRenderReadiness(base, scopeB) as unknown as Record<PropertyKey, unknown>
+
+    // Getter using private field on `this` must bind `this` to `base`, not throw TypeError.
+    expect(overlaid.premeasureMode).toBe(false)
+    base.setSecret('premeasure')
+    expect(overlaid.premeasureMode).toBe(true)
+
+    // Mutable data property updates live through the overlay.
+    base.createdAt = '2026-06-01T00:00:00Z'
+    expect(overlaid.createdAt).toBe('2026-06-01T00:00:00Z')
+
+    // Symbol keys are preserved.
+    expect(overlaid[sym]).toBe('sym-value')
+
+    // Non-enumerable prototype properties (`constructor`) must not be promoted to own enumerable keys.
+    expect(Object.prototype.propertyIsEnumerable.call(overlaid, 'constructor')).toBe(false)
+  })
+
+  it('preserves own non-enumerable data properties on Object.create contexts like createRowBodyContext', () => {
+    const base: MarkdownRenderContext = { createdAt: '2026-05-01T00:00:00Z' }
+    const getMessageUiState = vi.fn(() => true)
+    const setMessageUiState = vi.fn()
+    const body = Object.create(base) as MarkdownRenderContext & {
+      getMessageUiState?: (key: string) => boolean | undefined
+      setMessageUiState?: (key: string, value: boolean) => void
+    }
+    // Mirrors createRowBodyContext in toolRowState.ts, which defines these via
+    // Object.defineProperties with default `enumerable: false`.
+    Object.defineProperties(body, {
+      getMessageUiState: { value: getMessageUiState },
+      setMessageUiState: { value: setMessageUiState },
+    })
+
+    const overlaid = withRenderReadiness(body, scopeB) as typeof body | undefined
+    expect(overlaid?.getMessageUiState).toBe(getMessageUiState)
+    expect(overlaid?.setMessageUiState).toBe(setMessageUiState)
+    expect(overlaid?.createdAt).toBe('2026-05-01T00:00:00Z')
+
+    // Nested Object.create(body) still preserves inherited non-enumerable properties on plain overlays.
+    const nested = Object.create(body) as typeof body
+    const scoped = withBlockKeyScope(nested, 'extra:')
+    expect(scoped.getMessageUiState).toBe(getMessageUiState)
+    expect(scoped.setMessageUiState).toBe(setMessageUiState)
+    expect(scoped.blockKeyPrefix).toBe('extra:')
+  })
+})
+
+describe('withBlockKeyScope', () => {
+  it('handles undefined context and empty scopes without allocating a new object', () => {
+    expect(withBlockKeyScope(undefined, 'a:')).toBeUndefined()
+    const base: MarkdownRenderContext = { createdAt: '2026-05-01T00:00:00Z' }
+    expect(withBlockKeyScope(base, '')).toBe(base)
+  })
+
+  it('composes nested scopes lazily without evaluating getters on base contexts', () => {
+    const premeasureSpy = vi.fn(() => false)
+    const base: MarkdownRenderContext = {
+      get premeasureMode() { return premeasureSpy() },
+    }
+    const outer = withBlockKeyScope(base, 'extra:')
+    const inner = withBlockKeyScope(outer, 'mcp:0:')
+
+    expect(premeasureSpy).not.toHaveBeenCalled()
+    expect(outer.blockKeyPrefix).toBe('extra:')
+    expect(inner.blockKeyPrefix).toBe('extra:mcp:0:')
+    expect(base.blockKeyPrefix).toBeUndefined()
+    expect(inner.premeasureMode).toBe(false)
+    expect(premeasureSpy).toHaveBeenCalledTimes(1)
   })
 })

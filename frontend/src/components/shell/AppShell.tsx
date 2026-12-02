@@ -30,6 +30,7 @@ import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLab
 import { BootSplash } from '~/components/common/BootSplash'
 import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
 import { showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
+import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
 import { CliPathDialog } from '~/components/desktop/CliPathDialog'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
@@ -1670,7 +1671,6 @@ export const AppShell: Component = () => {
       workerOnline,
     },
     taskScope,
-    confirmLink,
     landmarkLabels,
     ops: { agentOps, termOps },
     clientId: ownClientId,
@@ -1909,7 +1909,6 @@ export const AppShell: Component = () => {
       onContentReady={id => tabMetadata.patch(id, { contentReady: true })}
       tabEditing={() => tabOps.isTabEditing()}
       isWorkerStreamOnline={workerOnline.isOnline}
-      confirmLink={confirmLink}
     />
   )
 
@@ -2013,17 +2012,15 @@ export const AppShell: Component = () => {
   const WorkspaceShellLayer = () => (
     <GridPopoverHostProvider>
       <div style={{
-        '--mono-font-family': preferences.monoFontFamily(),
-        '--ui-font-family': preferences.uiFontFamily(),
-        'position': 'relative',
-        'height': '100%',
-        'width': '100%',
+        position: 'relative',
+        height: '100%',
+        width: '100%',
       }}
       >
         {/* Both layouts sit in the same drag-provider sandwich: the section
-            and tab drag contexts are layout-independent, so the stack lives
-            here once instead of being re-declared and re-fed inside each
-            layout. */}
+              and tab drag contexts are layout-independent, so the stack lives
+              here once instead of being re-declared and re-fed inside each
+              layout. */}
         <SectionDragProvider
           sections={() => sectionStore.state.sections}
           onMoveSection={handleMoveSection}
@@ -2050,88 +2047,90 @@ export const AppShell: Component = () => {
       <WorkerRegistryProvider registry={workerSection.registry}>
         <TunnelProvider store={workerSection.tunnelStore}>
           <TabTunnelProvider actions={tabTunnelActions}>
-            <DesktopResetRecovery />
-            {/*
-        Rendered unconditionally. There used to be a "workspace not found" case
-        here, for a URL identifying a workspace the user does not own. No URL identifies
-        one any more: the active id is either this user's own click on their own
-        sidebar, or a saved id that `resolveActiveWorkspace` has already checked
-        against the loaded list — so the dead-end 404 has no way to be reached,
-        and the missing-workspace case became a fallback instead of a page.
-
-        BootSplash sits as an absolute overlay until `shellReady`, then fades
-        out over the revealed chrome (exit crossfade). The shell mounts
-        underneath (visibility:hidden) so list/CRDT work continues; it becomes
-        visible the moment the fade starts.
-      */}
-            <div class={styles.bootShellHost}>
-              <div
-                class={styles.bootShellContent}
-                data-ready={shellChromeVisible()
-                  ? ''
-                  : undefined}
-                aria-hidden={shellChromeVisible()
-                  ? undefined
-                  : true}
-              >
-                <WorkspaceShellLayer />
-              </div>
-
+            <UntrustedLinkConfirmProvider value={confirmLink}>
+              <DesktopResetRecovery />
               {/*
-          Dialogs sit outside the visibility-hidden shell chrome so a CLI path
-          prompt (or any other dialog) that opens during the boot hold stays
-          visible and usable on top of the splash.
+          Rendered unconditionally. There used to be a "workspace not found" case
+          here, for a URL identifying a workspace the user does not own. No URL identifies
+          one any more: the active id is either this user's own click on their own
+          sidebar, or a saved id that `resolveActiveWorkspace` has already checked
+          against the loaded list — so the dead-end 404 has no way to be reached,
+          and the missing-workspace case became a fallback instead of a page.
+
+          BootSplash sits as an absolute overlay until `shellReady`, then fades
+          out over the revealed chrome (exit crossfade). The shell mounts
+          underneath (visibility:hidden) so list/CRDT work continues; it becomes
+          visible the moment the fade starts.
         */}
-              <tileRenderer.CloseDialogs />
-              <tileRenderer.RecoveryDialog />
-              <tileRenderer.StartupPromptDialog />
-
-              <Show when={cliPathInfo()}>
-                {info => (
-                  <CliPathDialog
-                    status={info()}
-                    onClose={() => setCliPathInfo(null)}
-                  />
-                )}
-              </Show>
-
-              <AppShellDialogs
-                creation={creation}
-                dialogs={dialogs}
-                // The dialog states a refusal in its own slot, in the provider's words, so this
-                // path lets the rejection through rather than reporting it here.
-                onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
-                busyProbe={busyProbe}
-                loadSections={loadSections}
-                onBranchChanged={(repo, newBranch) => handleBranchChanged(
-                  { repoGitStore },
-                  repo,
-                  newBranch,
-                )}
-                activeWorkspace={activeWorkspace}
-                isWorkspaceMutatable={isWorkspaceMutatableById}
-                getCurrentTabContext={getCurrentTabContext}
-                tabOps={tabOps}
-                layoutStore={layoutStore}
-                sectionStore={sectionStore}
-                loadWorkspaces={loadWorkspaces}
-                repoGitStore={repoGitStore}
-              />
-
-              <workerSection.Dialogs />
-
-              <Show when={bootSplashMounted()}>
+              <div class={styles.bootShellHost}>
                 <div
-                  class={styles.bootSplashOverlay}
-                  data-exiting={shellReady()
+                  class={styles.bootShellContent}
+                  data-ready={shellChromeVisible()
                     ? ''
                     : undefined}
-                  aria-hidden={shellReady() || undefined}
+                  aria-hidden={shellChromeVisible()
+                    ? undefined
+                    : true}
                 >
-                  <BootSplash />
+                  <WorkspaceShellLayer />
                 </div>
-              </Show>
-            </div>
+
+                {/*
+            Dialogs sit outside the visibility-hidden shell chrome so a CLI path
+            prompt (or any other dialog) that opens during the boot hold stays
+            visible and usable on top of the splash.
+          */}
+                <tileRenderer.CloseDialogs />
+                <tileRenderer.RecoveryDialog />
+                <tileRenderer.StartupPromptDialog />
+
+                <Show when={cliPathInfo()}>
+                  {info => (
+                    <CliPathDialog
+                      status={info()}
+                      onClose={() => setCliPathInfo(null)}
+                    />
+                  )}
+                </Show>
+
+                <AppShellDialogs
+                  creation={creation}
+                  dialogs={dialogs}
+                  // The dialog states a refusal in its own slot, in the provider's words, so this
+                  // path lets the rejection through rather than reporting it here.
+                  onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
+                  busyProbe={busyProbe}
+                  loadSections={loadSections}
+                  onBranchChanged={(repo, newBranch) => handleBranchChanged(
+                    { repoGitStore },
+                    repo,
+                    newBranch,
+                  )}
+                  activeWorkspace={activeWorkspace}
+                  isWorkspaceMutatable={isWorkspaceMutatableById}
+                  getCurrentTabContext={getCurrentTabContext}
+                  tabOps={tabOps}
+                  layoutStore={layoutStore}
+                  sectionStore={sectionStore}
+                  loadWorkspaces={loadWorkspaces}
+                  repoGitStore={repoGitStore}
+                />
+
+                <workerSection.Dialogs />
+
+                <Show when={bootSplashMounted()}>
+                  <div
+                    class={styles.bootSplashOverlay}
+                    data-exiting={shellReady()
+                      ? ''
+                      : undefined}
+                    aria-hidden={shellReady() || undefined}
+                  >
+                    <BootSplash />
+                  </div>
+                </Show>
+              </div>
+            </UntrustedLinkConfirmProvider>
           </TabTunnelProvider>
         </TunnelProvider>
       </WorkerRegistryProvider>

@@ -48,7 +48,7 @@ export interface CollapsibleContentProps {
   /**
    * The Markdown and ANSI render context. In premeasure mode, the ANSI and JSON
    * kinds skip syntax highlighting work and keep the block layout. The Markdown kind renders in
-   * the worker in every mode; see markdownHtmlForContext.
+   * the worker in every mode; see markdownDocumentForContext.
    */
   context?: MarkdownRenderContext
 }

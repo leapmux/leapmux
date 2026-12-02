@@ -9,8 +9,9 @@ export interface ScriptedTurn {
   /** The prompt. The helper marks it for the script of the test, so the caller passes the plain text. */
   prompt: string
   /**
-   * The answer. It must render as its own text, because the helper finds it in an assistant bubble: plain prose,
-   * with no Markdown syntax that the transcript replaces.
+   * The answer. `sendScriptedTurn` matches it literally in an assistant bubble
+   * (plain prose with no Markdown syntax that the transcript replaces);
+   * `sendScriptedMarkdownTurn` accepts arbitrary Markdown, code blocks, and rich widgets.
    */
   answer: string
   /** How the prompt enters the composer. The default types it. */
@@ -30,15 +31,7 @@ export function sayExactly(text: string): ScriptedTurn {
   return { prompt: `Say exactly: ${text}`, answer: text }
 }
 
-/**
- * Send one scripted chat turn and wait until it ends. Return the step index of the answer in the script.
- *
- * - The answer goes to the end of the ordered queue of the script. The wait is for THAT step, so an earlier turn, or
- *   a later turn that the test queued already, cannot end the wait early or make it wait for the wrong turn.
- * - The answer must reach an assistant bubble as a whole word sequence, so `ok` does not match `tokens` in a status
- *   row. The thinking indicator must then go away, which is the end of the turn in the UI.
- */
-export async function sendScriptedTurn(page: Page, script: ModelScript, turn: ScriptedTurn = ARITHMETIC_TURN): Promise<number> {
+async function dispatchScriptedTurn(page: Page, script: ModelScript, turn: ScriptedTurn): Promise<number> {
   if (turn.answer.trim() === '')
     throw new Error('A scripted turn needs an answer that the transcript can show.')
   const step = await script.queue({
@@ -49,9 +42,35 @@ export async function sendScriptedTurn(page: Page, script: ModelScript, turn: Sc
   })
   await sendMessage(page, script.prompt(turn.prompt), turn.entry)
   await script.waitForSteps(step + 1)
+  return step
+}
+
+/**
+ * Send one scripted chat turn and wait until it ends. Return the step index of the answer in the script.
+ *
+ * - The answer goes to the end of the ordered queue of the script. The wait is for THAT step, so an earlier turn, or
+ *   a later turn that the test queued already, cannot end the wait early or make it wait for the wrong turn.
+ * - The answer must reach an assistant bubble as a whole word sequence, so `ok` does not match `tokens` in a status
+ *   row. The thinking indicator must then go away, which is the end of the turn in the UI.
+ */
+export async function sendScriptedTurn(page: Page, script: ModelScript, turn: ScriptedTurn = ARITHMETIC_TURN): Promise<number> {
+  const step = await dispatchScriptedTurn(page, script, turn)
   await expectAssistantAnswer(page, {
     answer: wholeText(turn.answer),
   })
+  await waitForAgentIdle(page)
+  return step
+}
+
+/**
+ * Send one scripted Markdown chat turn and wait until the agent finishes and goes idle.
+ *
+ * Unlike `sendScriptedTurn`, this omits the literal `wholeText(turn.answer)` assertion
+ * because Markdown syntax renders into HTML, SVG diagrams, and rich widgets rather than
+ * verbatim raw text. Callers assert on the rendered DOM elements directly.
+ */
+export async function sendScriptedMarkdownTurn(page: Page, script: ModelScript, turn: ScriptedTurn): Promise<number> {
+  const step = await dispatchScriptedTurn(page, script, turn)
   await waitForAgentIdle(page)
   return step
 }

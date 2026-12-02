@@ -301,7 +301,6 @@ function renderRenderer(s: RendererSetup, focusedTileId: string, options: Render
       ...(options.onActivateLocalLink
         ? { onActivateLocalLink: options.onActivateLocalLink }
         : {}),
-      confirmLink: async () => false,
       ops: {
         agentOps: {
           providerStore: {

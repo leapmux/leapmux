@@ -65,5 +65,10 @@
   "scrim": {
     "light": "rgb(0 0 0 / 0.28)",
     "dark": "rgb(0 0 0 / 0.50)"
+  },
+  "richCard": {
+    "maxStageHeightPx": 480,
+    "floatingToolbarButtonPx": 28,
+    "floatingToolbarClearancePx": 44
   }
 }

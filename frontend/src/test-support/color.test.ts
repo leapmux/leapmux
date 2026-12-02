@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { colorAlpha, colorDistance, contrast, deltaE, luminance, mixOklab, mixOver, parseColor } from '~/test-support/color'
+import { contrast, cssColor4ToSrgb, formatSrgb, luminance, mixOklab, parseColor } from '~/styles/colorMath'
+import { colorAlpha, colorDistance, deltaE, mixOver } from '~/test-support/color'
 
 /**
  * The palette suites measure THROUGH these functions: `themes.test.ts` checks the
@@ -292,5 +293,70 @@ describe('deltaE', () => {
     // measured as black would clear that floor and prove nothing.
     expect(() => deltaE('var(--fg)', '#ffffff')).toThrow(/cannot measure the difference/)
     expect(() => deltaE('#ffffff', 'color-mix(in srgb, #fff 50%, #000)')).toThrow(/cannot measure the difference/)
+  })
+})
+
+describe('cssColor4ToSrgb', () => {
+  it('converts color(srgb) and color(srgb-linear) values including zero alpha and percentages', () => {
+    expect(cssColor4ToSrgb('color(srgb 0.964706 0.958824 0.947059)')).toBe('#f6f5f2')
+    expect(cssColor4ToSrgb('color(srgb 100% 50% 0%)')).toBe('#ff8000')
+    expect(cssColor4ToSrgb('color(srgb 1 0 0 / 0)')).toBe('rgba(255, 0, 0, 0)')
+    expect(cssColor4ToSrgb('color(srgb 1 0 0 / 50%)')).toBe('rgba(255, 0, 0, 0.5)')
+    expect(cssColor4ToSrgb('color(srgb 1 0 0 / 1.5)')).toBe('#ff0000')
+    expect(cssColor4ToSrgb('color(srgb 1 0 0 / -0.5)')).toBe('rgba(255, 0, 0, 0)')
+    expect(cssColor4ToSrgb('color(srgb 1.5 -0.2 0.5)')).toBe('#ff0080')
+    expect(cssColor4ToSrgb('color(srgb none 1 0)')).toBe('#00ff00')
+    expect(cssColor4ToSrgb('color(srgb-linear 1 0 0)')).toBe('#ff0000')
+    expect(cssColor4ToSrgb('color(srgb-linear 0.215861 0.215861 0.215861)')).toBe('#808080')
+  })
+
+  it('converts oklab and oklch values across angle units and percentages', () => {
+    expect(cssColor4ToSrgb('oklab(0.6 0.1 -0.1)')).toBe('#9f63ba')
+    expect(cssColor4ToSrgb('oklab(0.539974 0.0962086 -0.0928316)')).toBe('#8c53a2')
+    expect(cssColor4ToSrgb('oklab(60% 25% -25%)')).toBe('#9f63ba')
+    expect(cssColor4ToSrgb('oklch(0.7 0.15 150)')).toBe('#4cb86a')
+    expect(cssColor4ToSrgb('oklch(0.7 0.15 150deg)')).toBe('#4cb86a')
+    expect(cssColor4ToSrgb('oklch(0.7 0.15 0.4166667turn)')).toBe('#4cb86a')
+    expect(cssColor4ToSrgb('oklch(0.7 0.15 166.6667grad)')).toBe('#4cb86a')
+    expect(cssColor4ToSrgb(`oklch(0.7 0.15 ${(150 * Math.PI) / 180}rad)`)).toBe('#4cb86a')
+    expect(cssColor4ToSrgb('oklch(0.7 0.15 150 / 0.25)')).toBe('rgba(76, 184, 106, 0.25)')
+    expect(cssColor4ToSrgb('oklch(0.7 -0.15 150)')).toBe(cssColor4ToSrgb('oklch(0.7 0 150)'))
+    expect(cssColor4ToSrgb('oklab(0.5 1e-5 -1e-5)')).toBe('#636363')
+    expect(cssColor4ToSrgb('oklch(0.5 none none)')).toBe('#636363')
+  })
+
+  it('converts space-separated rgb/rgba values with or without slash alpha', () => {
+    expect(cssColor4ToSrgb('rgb(255 0 0 / 50%)')).toBe('rgba(255, 0, 0, 0.5)')
+    expect(cssColor4ToSrgb('rgba(255 0 0 / 0)')).toBe('rgba(255, 0, 0, 0)')
+    expect(cssColor4ToSrgb('rgb(237 235 231)')).toBe('#edebe7')
+    expect(cssColor4ToSrgb('rgb(100% 0% 50%)')).toBe('#ff0080')
+  })
+
+  it('returns undefined for legacy formats and invalid syntax', () => {
+    for (const value of [
+      '#123456',
+      'rgb(128, 0, 128)',
+      'rgba(128, 0, 128, 0.5)',
+      'color(display-p3 1 0 0)',
+      'oklab(0.6 0.1 -0.1 / invalid)',
+      'oklch(0.7 0.15 150px)',
+      'transparent',
+      '',
+    ])
+      expect(cssColor4ToSrgb(value)).toBeUndefined()
+  })
+})
+
+describe('formatSrgb', () => {
+  it('formats opaque channels as zero-padded lowercase hex for undefined or >= 1 alpha', () => {
+    expect(formatSrgb([0, 15, 255], undefined)).toBe('#000fff')
+    expect(formatSrgb([0, 15, 255], 1)).toBe('#000fff')
+    expect(formatSrgb([0, 15, 255], 1.5)).toBe('#000fff')
+  })
+
+  it('formats sub-unit alpha as rgba rounded to four decimal places', () => {
+    expect(formatSrgb([0, 15, 255], 0)).toBe('rgba(0, 15, 255, 0)')
+    expect(formatSrgb([0, 15, 255], 128 / 255)).toBe('rgba(0, 15, 255, 0.502)')
+    expect(formatSrgb([0, 15, 255], 1 / 3)).toBe('rgba(0, 15, 255, 0.3333)')
   })
 })

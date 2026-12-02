@@ -3,6 +3,7 @@ import { createComposedSelectionStub, mountPierreShadow } from '~/test-support/s
 import {
   collectShadowRoots,
   composedContains,
+  resolvedSelectionHasText,
   resolveSelectionInContainer,
   selectionClientRectsInContainer,
   selectionRangesInContainer,
@@ -555,5 +556,63 @@ describe('open Shadow DOM selection helpers', () => {
       + '</div>',
     )
     expect(serializePierreNodeText(root.firstElementChild!)).toBe('\nalpha\n\nbeta')
+  })
+
+  it('skips [data-selection-skip] chrome and [inert] slides while allowing selections inside selectable Mermaid SVGs', () => {
+    const root = mount(
+      '<p>Before</p>'
+      + '<div data-selection-skip="">Diagram Source 1 / 3</div>'
+      + '<div inert="">Hidden slide text</div>'
+      + '<svg data-selectable-svg=""><text>Flow Node</text></svg>'
+      + '<svg><text>Icon Label</text></svg>'
+      + '<p>After</p>',
+    )
+
+    // Serializing across chrome + inert + SVGs excludes chrome, inert slide, and bare icon SVG,
+    // while keeping selectable Mermaid SVG text.
+    const serialized = serializePierreNodeText(root)
+    expect(serialized).toContain('Before')
+    expect(serialized).toContain('Flow Node')
+    expect(serialized).toContain('After')
+    expect(serialized).not.toContain('Diagram Source')
+    expect(serialized).not.toContain('Hidden slide text')
+    expect(serialized).not.toContain('Icon Label')
+
+    // Selection strictly inside <svg data-selectable-svg=""><text>Flow Node</text></svg>
+    // must count as non-whitespace selectable text (for Quote popover & textSelectionActive).
+    const svgText = root.querySelector('svg[data-selectable-svg] text')!.firstChild as Text
+    const svgSel = stubComposedSelection([
+      {
+        startContainer: svgText,
+        startOffset: 0,
+        endContainer: svgText,
+        endOffset: svgText.data.length,
+        collapsed: false,
+      } as StaticRange,
+    ], {
+      anchorNode: svgText,
+      focusNode: svgText,
+      toString: () => 'Flow Node',
+    })
+    const resolvedSvg = resolveSelectionInContainer(svgSel, root)
+    expect(resolvedSelectionHasText(svgSel, resolvedSvg)).toBe(true)
+
+    // Selection strictly inside bare icon <svg> still returns false.
+    const iconText = root.querySelector('svg:not([data-selectable-svg]) text')!.firstChild as Text
+    const iconSel = stubComposedSelection([
+      {
+        startContainer: iconText,
+        startOffset: 0,
+        endContainer: iconText,
+        endOffset: iconText.data.length,
+        collapsed: false,
+      } as StaticRange,
+    ], {
+      anchorNode: iconText,
+      focusNode: iconText,
+      toString: () => 'Icon Label',
+    })
+    const resolvedIcon = resolveSelectionInContainer(iconSel, root)
+    expect(resolvedSelectionHasText(iconSel, resolvedIcon)).toBe(false)
   })
 })

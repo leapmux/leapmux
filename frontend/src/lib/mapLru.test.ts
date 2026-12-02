@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { capMapInsertionOrder, lruGet, lruSet } from './mapLru'
+import { capMapInsertionOrder, createBudgetedLru, lruGet, lruSet } from './mapLru'
 
 describe('capMapInsertionOrder', () => {
   it('returns the same map untouched while within the cap', () => {
@@ -154,5 +154,97 @@ describe('lruSet', () => {
     expect([
       ...map.keys(),
     ]).toEqual(['a', 'c'])
+  })
+})
+
+describe('createBudgetedLru', () => {
+  it('enforces both entry count and running cost caps while re-fronting hits', () => {
+    const cache = createBudgetedLru<string, string>({
+      maxEntries: 3,
+      maxCost: 10,
+      cost: (k, v) => k.length + v.length,
+    })
+
+    cache.set('a', '12') // cost 3, total 3
+    cache.set('b', '34') // cost 3, total 6
+    cache.set('c', '56') // cost 3, total 9
+    expect(cache.size).toBe(3)
+    expect(cache.totalCost).toBe(9)
+
+    // Re-front 'a' via get so 'b' becomes the oldest entry.
+    expect(cache.get('a')).toBe('12')
+    // Non-touching has keeps order unchanged.
+    expect(cache.has('b')).toBe(true)
+    expect(cache.has('missing')).toBe(false)
+
+    // Inserting 'd' (cost 3 -> total 12, size 4) evicts 'b' (oldest), leaving 'c', 'a', 'd'.
+    cache.set('d', '78')
+    expect(cache.size).toBe(3)
+    expect(cache.totalCost).toBe(9)
+    expect(cache.has('b')).toBe(false)
+    expect(cache.has('a')).toBe(true)
+    expect(cache.has('c')).toBe(true)
+    expect(cache.has('d')).toBe(true)
+
+    // Inserting a large entry (cost 8) evicts 'c' and 'a' to satisfy maxCost = 10.
+    cache.set('e', '1234567')
+    expect(cache.has('c')).toBe(false)
+    expect(cache.has('a')).toBe(false)
+    expect(cache.has('d')).toBe(false)
+    expect(cache.has('e')).toBe(true)
+    expect(cache.totalCost).toBe(8)
+  })
+
+  it('never evicts the just-written key even when its own cost exceeds maxCost', () => {
+    const cache = createBudgetedLru<string, string>({
+      maxEntries: 4,
+      maxCost: 5,
+      cost: (k, v) => k.length + v.length,
+    })
+
+    cache.set('a', '1') // cost 2
+    cache.set('huge', '1234567890') // cost 14 > maxCost 5
+    expect(cache.size).toBe(1)
+    expect(cache.has('a')).toBe(false)
+    expect(cache.get('huge')).toBe('1234567890')
+    expect(cache.totalCost).toBe(14)
+  })
+
+  it('updates running cost on overwrite, handles stored undefined values, clamps bad costs, and resets on clear', () => {
+    const cache = createBudgetedLru<string, number | undefined>({
+      maxEntries: 2,
+      maxCost: 100,
+      cost: (_k, v) => v ?? -5,
+    })
+
+    cache.set('u', undefined)
+    expect(cache.has('u')).toBe(true)
+    expect(cache.get('u')).toBeUndefined()
+    expect(cache.totalCost).toBe(0)
+
+    cache.set('x', 20)
+    expect(cache.totalCost).toBe(20)
+    cache.set('x', 5)
+    expect(cache.size).toBe(2)
+    expect(cache.totalCost).toBe(5)
+
+    cache.clear()
+    expect(cache.size).toBe(0)
+    expect(cache.totalCost).toBe(0)
+    expect(cache.has('x')).toBe(false)
+
+    // Non-finite costs clamp to 0 and maxEntries = 1 retains only the newest entry.
+    const single = createBudgetedLru<string, number>({
+      maxEntries: 1,
+      maxCost: 10,
+      cost: (_k, v) => v,
+    })
+    single.set('nan', Number.NaN)
+    expect(single.totalCost).toBe(0)
+    single.set('inf', Number.POSITIVE_INFINITY)
+    expect(single.size).toBe(1)
+    expect(single.has('nan')).toBe(false)
+    expect(single.has('inf')).toBe(true)
+    expect(single.totalCost).toBe(0)
   })
 })

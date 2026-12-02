@@ -65,6 +65,12 @@ function createErrorEvent(error: unknown): Event & WorkerErrorPayload {
   return { type: 'error', error, message } as Event & WorkerErrorPayload
 }
 
+interface RegisteredWorkerListener {
+  listener: WorkerEventListener
+  once: boolean
+  abortCleanup?: (() => void) | undefined
+}
+
 /** A stand-in Worker that records each message that a client posts to it. */
 export class CapturingWorker<Req> {
   onmessage: ((event: WorkerMessage) => void) | null = null
@@ -73,18 +79,44 @@ export class CapturingWorker<Req> {
   messages: Req[] = []
   terminate = vi.fn()
 
-  private readonly listeners = new Map<string, Set<WorkerEventListener>>()
+  private readonly listeners = new Map<string, Map<WorkerEventListener, RegisteredWorkerListener>>()
 
-  addEventListener(type: string, listener: WorkerEventListener | null): void {
+  addEventListener(
+    type: string,
+    listener: WorkerEventListener | null,
+    options?: boolean | AddEventListenerOptions,
+  ): void {
     if (listener == null)
       return
-    getOrCreate(this.listeners, type, () => new Set()).add(listener)
+    const opts = typeof options === 'object' && options !== null
+      ? options
+      : undefined
+    if (opts?.signal?.aborted)
+      return
+    const bucket = getOrCreate(this.listeners, type, () => new Map())
+    if (bucket.has(listener))
+      return
+    const record: RegisteredWorkerListener = {
+      listener,
+      once: opts?.once === true,
+    }
+    if (opts?.signal) {
+      const onAbort = () => this.removeEventListener(type, listener)
+      opts.signal.addEventListener('abort', onAbort, { once: true })
+      record.abortCleanup = () => opts.signal!.removeEventListener('abort', onAbort)
+    }
+    bucket.set(listener, record)
   }
 
   removeEventListener(type: string, listener: WorkerEventListener | null): void {
     if (listener == null)
       return
-    this.listeners.get(type)?.delete(listener)
+    const bucket = this.listeners.get(type)
+    const record = bucket?.get(listener)
+    if (!record)
+      return
+    record.abortCleanup?.()
+    bucket!.delete(listener)
   }
 
   dispatchEvent(event: Event): boolean {
@@ -93,10 +125,13 @@ export class CapturingWorker<Req> {
     else if (event.type === 'error')
       this.onerror?.(event as unknown as Event & WorkerErrorPayload)
 
-    const set = this.listeners.get(event.type)
-    if (set !== undefined) {
-      for (const listener of Array.from(set))
-        invokeListener(listener, event)
+    const bucket = this.listeners.get(event.type)
+    if (bucket !== undefined) {
+      for (const record of Array.from(bucket.values())) {
+        if (record.once)
+          this.removeEventListener(event.type, record.listener)
+        invokeListener(record.listener, event)
+      }
     }
     return true
   }
@@ -156,6 +191,8 @@ const HANDLER_LOADERS = {
     async () => (await import('~/lib/highlightWorker')).answerTokenizeRequest,
   'lib/markdownWorker.ts':
     async () => (await import('~/lib/markdownWorker')).answerMarkdownRequest,
+  'lib/mermaidWorker.ts':
+    async () => (await import('~/lib/mermaidWorker')).answerMermaidRequest,
   'lib/pierreDiffsWorker.ts':
     async () => (await import('~/test-support/pierreDiffsWorkerHandler')).answerPierreDiffsRequest,
 } satisfies Record<string, LoadHandler>
@@ -214,9 +251,15 @@ function loadHandler({ path, load }: WorkerRoute): Promise<AnswerRequest> {
   const loaded = loadedHandlers.get(path)
   if (loaded !== undefined)
     return loaded
-  const handler = load().finally(() => {
-    globalThis.onmessage = windowMessageHandler
-  })
+  const handler = load()
+    .catch((error) => {
+      if (loadedHandlers.get(path) === handler)
+        loadedHandlers.delete(path)
+      throw error
+    })
+    .finally(() => {
+      globalThis.onmessage = windowMessageHandler
+    })
   loadedHandlers.set(path, handler)
   return handler
 }

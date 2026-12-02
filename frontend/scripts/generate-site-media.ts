@@ -14,7 +14,7 @@
  *   task generate-site-media
  */
 
-import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
+import type { Browser, Locator, Page } from '@playwright/test'
 import type { ChildProcess } from 'node:child_process'
 import type { SshTestDaemonHandle } from '../tests/e2e/helpers/sshFixture'
 import type { ScreenshotGroup } from './siteMediaSelection'
@@ -56,7 +56,7 @@ import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { deleteRepositoryGitEnv } from './gitRepositoryEnv'
 import { captureAgentFleetClip, captureInputQueueClip, captureParallelWorktreesClip, captureRemoteWorkersClip, captureTilingFloatingClip, captureTranscriptNavigationClip } from './siteClips'
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
-import { fleetRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
+import { fleetRules, MOBILE_DIFF_TURN, mobileDiffRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
 import { formatMediaTargetList, formatMediaUsage, parseMediaSelection } from './siteMediaSelection'
 import { centerCanvasClip, clampClip, cleanupSshHostsOnGateway, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentSshMediaFixture, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
 
@@ -962,30 +962,91 @@ async function captureInputQueueAndQuestionViews(
 }
 
 async function captureMobileView(
-  authContext: BrowserContext,
-  claudeId: string,
+  browser: Browser,
+  server: { hubUrl: string, adminToken: string, workerId: string },
+  repos: Awaited<ReturnType<typeof createFixtureRepos>>,
   recorded: Record<string, ClipRect>,
 ): Promise<void> {
-  // Mobile layout (390x844 single-column shell).
+  // Mobile layout (390x844 single-column shell) backed by its own isolated
+  // Edit-diff fixture so the phone screenshot shows an inline diff, tool output,
+  // and composer while desktop workspaces show the Mermaid reply instead.
+  const { hubUrl, adminToken, workerId } = server
   const mobileViewport = { width: 390, height: 844 }
-  const mobilePage = await authContext.newPage()
+  const wsMobile = await createWorkspaceViaAPI(hubUrl, adminToken, 'Checkout retry backoff')
+  const adminCookie = parseSessionCookie(adminToken)
+  const mobileCtx = await browser.newContext({
+    baseURL: hubUrl,
+    viewport: VIEWPORT,
+    deviceScaleFactor: 2,
+    colorScheme: 'light',
+  })
+  await usePlainBusyText(mobileCtx)
+  await hideSiteMediaTooltips(mobileCtx)
+  await mobileCtx.addCookies([
+    {
+      name: adminCookie.name,
+      value: adminCookie.value,
+      domain: E2E_BROWSER_HOST,
+      path: '/',
+      httpOnly: true,
+    },
+  ])
+  const mobilePage = await mobileCtx.newPage()
   try {
-    await mobilePage.setViewportSize(mobileViewport)
+    const mobileAgentId = await openAgentViaAPI(
+      server,
+      wsMobile,
+      deliberateWorkingDir(repos.mobileRepo, 'documentation mobile layout screenshot'),
+      {
+        ...agentOpenOptions(AgentProvider.CLAUDE_CODE, {
+          optionValues: { permissionMode: 'default' },
+        }),
+        title: 'Retry jitter',
+      },
+    )
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, wsMobile, 1, 45_000)
+
     await mobilePage.goto('/', { waitUntil: 'domcontentloaded' })
+    const wsRow = mobilePage.locator(`[data-testid="workspace-item-${wsMobile}"]:visible`).first()
+    await wsRow.waitFor({ state: 'visible', timeout: 25_000 })
+    if (await wsRow.getAttribute('data-active') !== 'true')
+      await wsRow.getByTestId('workspace-title').click()
+    const mobileTab = mobilePage.locator(`[data-testid="tab"]${tabIdSelector(mobileAgentId)}:visible`).first()
+    await mobileTab.waitFor({ state: 'visible', timeout: 20_000 })
+    await mobileTab.click()
+
+    await typeComposerAndSend(mobilePage, MOBILE_DIFF_TURN.prompt)
+    const editAllowBtn = await waitForControlAllowButton(mobilePage, 45_000)
+    await editAllowBtn.click()
+    await waitFor('mobile Bash permission prompt visible', async () => {
+      const banner = mobilePage.locator('[data-testid="control-banner"]:visible').first()
+      if (!await banner.isVisible().catch(() => false))
+        return false
+      const text = await banner.textContent()
+      return Boolean(text && text.includes('go test'))
+    }, 45_000)
+    const bashAllowBtn = await waitForControlAllowButton(mobilePage, 15_000)
+    await bashAllowBtn.click()
+    await waitFor('mobile diff turn completed and idle', async () => {
+      const text = await mobilePage.locator('[data-testid="tile"]').first().textContent()
+      if (!text || !text.includes(MOBILE_DIFF_TURN.marker))
+        return false
+      const interruptVisible = await mobilePage.getByRole('button', { name: 'Interrupt' }).first().isVisible().catch(() => false)
+      return !interruptVisible
+    }, 45_000)
+
+    await mobilePage.setViewportSize(mobileViewport)
     await mobilePage.locator('[data-testid="composer-editor"]:visible').first().waitFor({ state: 'visible', timeout: 25_000 })
-    // Ensure Retry jitter tab is shown if multiple tabs exist.
-    const mobileTab = mobilePage.locator(`[data-testid="tab"]${tabIdSelector(claudeId)}:visible`).first()
-    if (await mobileTab.isVisible().catch(() => false))
-      await mobileTab.click()
+    await mobilePage.waitForTimeout(250)
     await waitForTheme(mobilePage, 'light')
-    // The page loaded a moment ago, and the app has not colored the Edit diff of the chat yet.
     await requireSyntaxColors(mobilePage, 'mobile-layout')
     await snap(mobilePage, 'mobile-layout', 'light', { x: 0, y: 0, ...mobileViewport }, recorded)
     await waitForTheme(mobilePage, 'dark')
     await snap(mobilePage, 'mobile-layout', 'dark', { x: 0, y: 0, ...mobileViewport }, recorded)
   }
   finally {
-    await mobilePage.close()
+    await mobileCtx.close()
+    await deleteWorkspaceViaAPI(hubUrl, adminToken, wsMobile)
   }
 }
 
@@ -1894,6 +1955,7 @@ async function main(): Promise<void> {
     await extendMockModelScenario(state.mockModelUrl, AMBIENT_SCENARIO_ID, {
       rules: [
         ...fleetRules(repos),
+        ...mobileDiffRules(repos),
         ...workspaceTabRules(),
         ...transcriptNavRules(repos),
         {
@@ -2037,7 +2099,21 @@ async function main(): Promise<void> {
           },
         },
         {
-          text: 'All retry package tests passed with `-race`.',
+          text: [
+            'All retry package tests passed with `-race`. Here is the updated retry flow:',
+            '',
+            '```mermaid',
+            'sequenceDiagram',
+            '    participant C as Client',
+            '    participant B as Backoff',
+            '    participant G as Gateway',
+            '    C->>G: POST /charge',
+            '    G-->>C: 503 Unavailable',
+            '    C->>B: CalculateBackoff(n)',
+            '    B-->>C: rand(0..ceiling)',
+            '    C->>G: Retry after jitter',
+            '```',
+          ].join('\n'),
           usage: {
             inputTokens: 51400,
             outputTokens: 140,
@@ -2066,6 +2142,10 @@ async function main(): Promise<void> {
           })
         : undefined
       try {
+        if (plan.groups.has('mobile') && browser) {
+          console.log('Capturing mobile layout (light & dark) ...')
+          await captureMobileView(browser, server, repos, recordedClips)
+        }
         if (plan.groups.has('login') && browser) {
           console.log('Capturing login page (light & dark) ...')
           await captureLoginView(browser, state.hubUrl, recordedClips)
@@ -2301,8 +2381,11 @@ async function main(): Promise<void> {
       const bashAllowBtn = await waitForControlAllowButton(page, 15_000)
       await bashAllowBtn.click()
       await waitFor('Claude turn completed after Bash tests', async () => {
-        const text = await page.locator('[data-testid="tile"]').first().textContent()
-        return Boolean(text && text.includes('All retry package tests passed'))
+        const tile0 = page.locator('[data-testid="tile"]').first()
+        const text = await tile0.textContent()
+        if (!text || !text.includes('All retry package tests passed'))
+          return false
+        return (await tile0.locator('[data-mermaid-card] [data-mermaid-block] svg:visible').count()) > 0
       }, 45_000)
 
       console.log('Building 3-pane tiling layout (Agent | File Diff / Terminal) ...')
@@ -2538,7 +2621,7 @@ async function main(): Promise<void> {
 
       if (plan.groups.has('mobile')) {
         console.log('Capturing mobile layout (light & dark) ...')
-        await captureMobileView(context, claudeId, recordedClips)
+        await captureMobileView(browser, server, repos, recordedClips)
       }
       if (plan.groups.has('login')) {
         console.log('Capturing login page (light & dark) ...')

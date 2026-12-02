@@ -19,6 +19,7 @@ import { spinner } from '~/styles/animations.css'
 import { MarkdownText } from './MarkdownText'
 import { autoReview, autoReviewActions, autoReviewHeader, autoReviewHeaderDenied, controlResponseMessage, resultDivider, subagentReport, subagentReportHeader } from './messageStyles.css'
 import { AUTO_REVIEW_APPROVE_LABEL, AUTO_REVIEW_APPROVE_TOOLTIP, AUTO_REVIEW_APPROVED_LABEL } from './notificationEntries'
+import { withBlockKeyScope } from './renderContext'
 
 // The markup half of the notification pipeline. Every decision about WHAT a row says
 // lives in `notificationEntries.ts`; this file decides only how the blocks look.
@@ -93,7 +94,12 @@ function AutoReviewBlock(props: {
         {props.block.title}
       </div>
       <Show when={props.block.rationale}>
-        {rationale => <MarkdownText text={rationale()} context={props.context} />}
+        {rationale => (
+          <MarkdownText
+            text={rationale()}
+            context={props.context}
+          />
+        )}
       </Show>
       <Show when={approved() || (props.block.approvable && props.context?.reviews !== undefined)}>
         <div class={autoReviewActions}>
@@ -140,14 +146,15 @@ export function renderNotificationBlocks(blocks: readonly NotificationBlock[], c
     pendingText = []
   }
 
-  for (const block of blocks) {
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i]!
     if (block.kind === 'text') {
       pendingText.push(block.text)
       continue
     }
     flushPendingText()
     if (block.kind === 'auto-review') {
-      elements.push(<AutoReviewBlock block={block} context={context} />)
+      elements.push(<AutoReviewBlock block={block} context={withBlockKeyScope(context, `notif:${i}:`)} />)
       continue
     }
     if (block.kind === 'subagent-report') {
@@ -167,7 +174,7 @@ export function renderNotificationBlocks(blocks: readonly NotificationBlock[], c
             />
             {`${block.label || 'Subagent'} ${verb}`}
           </div>
-          <MarkdownText text={block.text} context={context} />
+          <MarkdownText text={block.text} context={withBlockKeyScope(context, `notif:${i}:`)} />
         </div>,
       )
       continue

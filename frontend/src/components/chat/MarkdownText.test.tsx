@@ -1,4 +1,3 @@
-import type { MarkdownLocalLinkContextValue } from './markdownLocalLinks'
 import type { RenderReadinessScope } from './renderReadiness'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
@@ -17,7 +16,8 @@ import {
   LOCAL_LINKS_ACTIVE_ATTRIBUTE,
 } from '~/lib/localLinks'
 import { _resetLocalMarkdownImageCacheForTest, acquireLocalMarkdownImage, clearLocalMarkdownImageCache } from '~/lib/localMarkdownImages'
-import { _resetMarkdownCache, getCachedMarkdownHtml, requestMarkdownHtml } from '~/lib/renderMarkdown'
+import { plainRenderedMarkdown } from '~/lib/markdownSegments'
+import { _resetMarkdownCache, getCachedMarkdownDocument, requestMarkdownDocument } from '~/lib/renderMarkdown'
 import { syntaxPairFor } from '~/lib/syntaxThemes'
 import { setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { DEFAULT_THEME_ID } from '~/styles/themes'
@@ -25,12 +25,15 @@ import { deferred } from '~/test-support/async'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { pngBytes } from '~/test-support/imageBytes'
 import { fillMarkdownRenderGate } from '~/test-support/markdownRenderGate'
-import { markdownContent, markdownLinkIconClass } from './markdownEditor/markdownContent.css'
+import { makeLocalLinkContext } from '~/test-support/markdownTestHelpers'
+import { createMessageUiState } from './chatMessageUiState'
+import { markdownContent, markdownHtmlSegment, markdownLinkIconClass } from './markdownEditor/markdownContent.css'
 import { MARKDOWN_LINK_ICON_ATTRIBUTE } from './markdownLinkIcons'
 import { MarkdownLocalLinkProvider } from './markdownLocalLinks'
 import { markdownCacheNamespace } from './markdownRendering'
 import { MarkdownPrefetch, MarkdownText } from './MarkdownText'
 import { createMessageRenderCacheStore, getCachedRenderValueForString } from './messageRenderCache'
+import { withBlockKeyScope } from './renderContext'
 import { createRenderReadinessScope, READINESS_REQUEST_LIMIT_MS } from './renderReadiness'
 import { SKELETON_LINE_PITCH_PX } from './widgets/ChatRowSkeleton'
 
@@ -41,8 +44,8 @@ import { SKELETON_LINE_PITCH_PX } from './widgets/ChatRowSkeleton'
 /** A body whose HTML depends on the syntax theme. */
 const CODE_BODY = '```ts\nconst answer = 42\n```'
 
-/** The HTML of `**x**`, as the Markdown worker renders it. */
-const X_HTML = '<p><strong>x</strong></p>'
+/** The rendered document of `**x**`, as the Markdown worker renders it. */
+const X_DOC = plainRenderedMarkdown('<p><strong>x</strong></p>')
 
 /** Hold the replies of the Markdown worker, so that each body waits until the test releases them. */
 function holdMarkdownRenders() {
@@ -232,7 +235,7 @@ describe('MarkdownText', () => {
   })
 
   it('renders an already-cached body at once and never reports pending', async () => {
-    requestMarkdownHtml('cached')
+    requestMarkdownDocument('cached')
     await settleWorkerReplies()
     createRoot((dispose) => {
       const readiness = createRenderReadinessScope()
@@ -267,7 +270,7 @@ describe('MarkdownText', () => {
     const hold = holdMarkdownRenders()
     const others = Array.from({ length: 5 }, (_, index) => `Another body ${index + 1}.`)
     for (const text of others)
-      requestMarkdownHtml(text)
+      requestMarkdownDocument(text)
     const renderCache = createMessageRenderCacheStore().forRow('row:pending')
     const lookup = vi.spyOn(renderCache, 'get')
     const { container } = render(() => <MarkdownText text="**x**" context={{ renderCache }} />)
@@ -276,18 +279,18 @@ describe('MarkdownText', () => {
     for (let completion = 1; completion <= others.length; completion++)
       await hold.releaseNext()
     for (const text of others)
-      expect(getCachedMarkdownHtml(text)).toBe(`<p>${text}</p>`)
+      expect(getCachedMarkdownDocument(text)).toEqual(plainRenderedMarkdown(`<p>${text}</p>`))
     expect(container.querySelector('[data-testid="markdown-pending"]')).toBeInTheDocument()
     expect(lookup).toHaveBeenCalledTimes(1)
 
-    // The body still lands, and the row keeps its HTML for the next mount.
+    // The body still lands, and the row keeps its rendered document for the next mount.
     await hold.release()
     expect(container.querySelector('p')?.textContent).toBe('x')
     expect(getCachedRenderValueForString(
       { renderCache },
       markdownCacheNamespace(),
       '**x**',
-    )).toBe(X_HTML)
+    )).toEqual(X_DOC)
   })
 
   it('serves the row cache to a new mount without asking the worker', async () => {
@@ -331,12 +334,12 @@ describe('MarkdownPrefetch', () => {
   it('renders nothing and starts a low-priority render of its text', async () => {
     const gate = fillMarkdownRenderGate()
     const { container } = render(() => <MarkdownPrefetch text="collapsed body" />)
-    requestMarkdownHtml('A visible body.')
+    requestMarkdownDocument('A visible body.')
 
     expect(container.childNodes).toHaveLength(0)
     // The worker receives the prefetch after a body that a reader needs now.
     expect(await gate.release()).toEqual(['A visible body.', 'collapsed body'])
-    expect(getCachedMarkdownHtml('collapsed body')).toBe('<p>collapsed body</p>')
+    expect(getCachedMarkdownDocument('collapsed body')).toEqual(plainRenderedMarkdown('<p>collapsed body</p>'))
   })
 
   it('prefetches the new text when the text changes', () => {
@@ -357,7 +360,7 @@ describe('MarkdownPrefetch', () => {
     await settleWorkerReplies()
 
     expect(requested()).toEqual(['collapsed body', 'collapsed body'])
-    expect(getCachedMarkdownHtml('collapsed body')).toBe('<p>collapsed body</p>')
+    expect(getCachedMarkdownDocument('collapsed body')).toEqual(plainRenderedMarkdown('<p>collapsed body</p>'))
   })
 
   it('prefetches in the visible copy of a row', () => {
@@ -374,7 +377,7 @@ describe('MarkdownPrefetch', () => {
     await settleWorkerReplies()
 
     expect(requested()).toEqual([])
-    expect(getCachedMarkdownHtml('collapsed body')).toBeUndefined()
+    expect(getCachedMarkdownDocument('collapsed body')).toBeUndefined()
   })
 })
 
@@ -390,20 +393,6 @@ function makeReadFileResponse(bytes: Uint8Array, totalSize?: bigint) {
     content: bytes,
     totalSize: totalSize ?? BigInt(bytes.length),
   })
-}
-
-function makeLocalLinkContext(
-  overrides: Partial<MarkdownLocalLinkContextValue> = {},
-): MarkdownLocalLinkContextValue {
-  const ctx: MarkdownLocalLinkContextValue = {
-    workerId: 'w-1',
-    baseDir: '/repo/docs',
-    workingDir: '/repo',
-    homeDir: '/home/alice',
-    flavor: 'posix',
-    onActivate: vi.fn(),
-  }
-  return Object.defineProperties(ctx, Object.getOwnPropertyDescriptors(overrides))
 }
 
 describe('MarkdownText local links and images', () => {
@@ -696,7 +685,7 @@ describe('MarkdownText local links and images', () => {
     pre.release()
 
     readFileSpy.mockClear()
-    requestMarkdownHtml('![Cached](./cached.png)')
+    requestMarkdownDocument('![Cached](./cached.png)')
     await settleWorkerReplies()
 
     let everPending = false
@@ -818,7 +807,7 @@ describe('MarkdownText local links and images', () => {
 
     // In-place replacement: pre-render next HTML so the body stays mounted without entering pending.
     const nextText = '[Two](./two.md) ![Second](./second.png)'
-    requestMarkdownHtml(nextText)
+    requestMarkdownDocument(nextText)
     await settleWorkerReplies()
     setText(nextText)
 
@@ -857,7 +846,7 @@ describe('MarkdownText local links and images', () => {
     readFileSpy.mockReturnValueOnce(gate.promise)
 
     const ctx = makeLocalLinkContext()
-    requestMarkdownHtml('[Guide](./guide.md) ![Photo](./photo.png)')
+    requestMarkdownDocument('[Guide](./guide.md) ![Photo](./photo.png)')
     await settleWorkerReplies()
 
     let readiness!: RenderReadinessScope
@@ -911,7 +900,7 @@ describe('MarkdownText local links and images', () => {
 
     // Failing image settles readiness cleanly too.
     readFileSpy.mockResolvedValueOnce(makeReadFileResponse(new Uint8Array(0), 0n))
-    requestMarkdownHtml('![Broken](./broken.png)')
+    requestMarkdownDocument('![Broken](./broken.png)')
     await settleWorkerReplies()
     let failReadiness!: RenderReadinessScope
     const disposeFail = createRoot((dispose) => {
@@ -936,7 +925,7 @@ describe('MarkdownText local links and images', () => {
     // Hung read stops holding readiness after READINESS_REQUEST_LIMIT_MS.
     vi.useFakeTimers()
     readFileSpy.mockReturnValueOnce(new Promise(() => {}))
-    requestMarkdownHtml('![Hung](./hung.png)')
+    requestMarkdownDocument('![Hung](./hung.png)')
     await settleWorkerReplies()
     let hungReadiness!: RenderReadinessScope
     const disposeHung = createRoot((dispose) => {
@@ -971,8 +960,8 @@ describe('MarkdownText local links and images', () => {
 
     const initial = '![Chart](./stream.png)\n\nChunk 1'
     const updated = '![Chart](./stream.png)\n\nChunk 1 and Chunk 2'
-    requestMarkdownHtml(initial)
-    requestMarkdownHtml(updated)
+    requestMarkdownDocument(initial)
+    requestMarkdownDocument(updated)
     await settleWorkerReplies()
 
     const [text, setText] = createSignal(initial)
@@ -1001,7 +990,7 @@ describe('MarkdownText local links and images', () => {
   it('hydrates local links and local images even when mounted into a detached container', async () => {
     readFileSpy.mockResolvedValueOnce(makeReadFileResponse(makePngBytes(30, 15)))
     const md = '[Spec](./spec.md) ![Diagram](./diagram.png)'
-    requestMarkdownHtml(md)
+    requestMarkdownDocument(md)
     await settleWorkerReplies()
 
     const detached = document.createElement('div')
@@ -1326,8 +1315,8 @@ describe('MarkdownText remote link tooltips and link icons', () => {
   it('dismisses an active remote link tooltip when HTML updates in place', async () => {
     const firstMd = '[One](https://one.example/a)'
     const secondMd = '[Two](https://two.example/b)'
-    requestMarkdownHtml(firstMd)
-    requestMarkdownHtml(secondMd)
+    requestMarkdownDocument(firstMd)
+    requestMarkdownDocument(secondMd)
     await settleWorkerReplies()
 
     const [text, setText] = createSignal(firstMd)
@@ -1418,5 +1407,342 @@ describe('MarkdownText remote link tooltips and link icons', () => {
     blockedChip.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: innerBlockedAnchor }))
     vi.advanceTimersByTime(SHOW_DELAY_MS)
     expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('/repo/docs/docs/guide.md')
+  })
+})
+
+describe('MarkdownText rich segments (mermaid and carousel)', () => {
+  beforeEach(() => {
+    _resetMarkdownCache()
+    _resetLocalMarkdownImageCacheForTest()
+  })
+
+  afterEach(() => {
+    dismissActiveTooltip()
+    _resetLocalMarkdownImageCacheForTest()
+    vi.restoreAllMocks()
+  })
+
+  it('keeps plain Markdown on the single-div fast path with no rich segment wrappers', async () => {
+    const { container } = render(() => <MarkdownText text="Plain **bold** text." />)
+    await settleWorkerReplies()
+
+    const root = container.querySelector(`.${markdownContent}`) as HTMLElement
+    expect(root).not.toBeNull()
+    expect(root.querySelector(`.${markdownHtmlSegment}`)).toBeNull()
+    expect(root.querySelector('strong')?.textContent).toBe('bold')
+  })
+
+  it('transitions smoothly from html to rich while streaming and preserves mounted MermaidBlock and CarouselBlock DOM identity', async () => {
+    const [text, setText] = createSignal('Intro paragraph.')
+    const { container } = render(() => (
+      <MarkdownText text={text()} outputPreview />
+    ))
+    await settleWorkerReplies()
+    expect(container.querySelector('[data-tool-output-preview]')).not.toBeNull()
+    expect(container.querySelector('[data-mermaid-card]')).toBeNull()
+
+    const richV1 = [
+      'Intro paragraph.',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  A --> B',
+      '```',
+      '',
+      '````carousel',
+      'Slide 1',
+      '<!-- slide -->',
+      'Slide 2',
+      '````',
+      '',
+      'Tail chunk 1',
+    ].join('\n')
+    setText(richV1)
+    await settleWorkerReplies()
+
+    const root = container.querySelector(`.${markdownContent}`) as HTMLElement
+    expect(root.hasAttribute('data-tool-output-preview')).toBe(true)
+    const mermaidCardBefore = container.querySelector('[data-mermaid-card]')
+    const carouselCardBefore = container.querySelector('[data-carousel-block]')
+    expect(mermaidCardBefore).not.toBeNull()
+    expect(carouselCardBefore).not.toBeNull()
+    expect(container.querySelector('[data-mermaid-block] svg')).not.toBeNull()
+
+    // Streaming prose below top-level rich blocks must keep earlier cards mounted with identical DOM nodes.
+    setText(`${richV1}\n\nTail chunk 2 with more words`)
+    await settleWorkerReplies()
+    expect(container.querySelector('[data-mermaid-card]')).toBe(mermaidCardBefore)
+    expect(container.querySelector('[data-carousel-block]')).toBe(carouselCardBefore)
+  })
+
+  it('propagates live streaming updates into blockquote-nested MermaidBlock without remounting and isolates nested Carousel local links and deferred images from outer HTML behaviors', async () => {
+    const readFileSpy = vi.spyOn(workerFile, 'readFile').mockResolvedValue(makeReadFileResponse(makePngBytes(20, 20)))
+    vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:nested-carousel-img')
+    vi.spyOn(URL, 'revokeObjectURL').mockImplementation(() => {})
+    const onActivate = vi.fn()
+    const localCtx = makeLocalLinkContext({ onActivate })
+
+    const openNested = [
+      '> ```mermaid',
+      '> flowchart LR',
+      '>   X --> Y',
+    ].join('\n')
+    const closedNested = [
+      '> ```mermaid',
+      '> flowchart LR',
+      '>   X --> Y',
+      '> ```',
+    ].join('\n')
+
+    const [mermaidMd, setMermaidMd] = createSignal(openNested)
+    const nestedView = render(() => (
+      <MarkdownLocalLinkProvider value={localCtx}>
+        <MarkdownText text={mermaidMd()} />
+      </MarkdownLocalLinkProvider>
+    ))
+    await settleWorkerReplies()
+
+    const nestedCardBefore = nestedView.container.querySelector('blockquote [data-mermaid-card]')
+    expect(nestedCardBefore).not.toBeNull()
+    expect(nestedView.container.querySelector('blockquote [data-mermaid-block] svg')).toBeNull()
+    expect(nestedView.container.querySelector(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}]`)).not.toBeNull()
+
+    setMermaidMd(closedNested)
+    await settleWorkerReplies()
+    expect(nestedView.container.querySelector('blockquote [data-mermaid-card]')).toBe(nestedCardBefore)
+    expect(nestedView.container.querySelector('blockquote [data-mermaid-block] svg')).not.toBeNull()
+    nestedView.unmount()
+
+    // Blockquote-nested carousel with local link on slide 1 and deferred image on slide 3.
+    const nestedCarouselV1 = [
+      '> ````carousel',
+      '> [Slide Link](./guide.md)',
+      '> <!-- slide -->',
+      '> Slide 2',
+      '> <!-- slide -->',
+      '> ![Deferred](./slide3.png)',
+      '> ````',
+    ].join('\n')
+    const [carouselMd, setCarouselMd] = createSignal(nestedCarouselV1)
+    const nestedCarousel = render(() => (
+      <MarkdownLocalLinkProvider value={localCtx}>
+        <MarkdownText text={carouselMd()} />
+      </MarkdownLocalLinkProvider>
+    ))
+    await settleWorkerReplies()
+
+    // Slide 3 (index 2 > ±1) image must NOT be eagerly hydrated by the outer blockquote HTML segment.
+    expect(readFileSpy).not.toHaveBeenCalled()
+
+    // Clicking local link inside nested carousel must fire onActivate ONCE (never double-fired by outer segment).
+    const slideLink = nestedCarousel.container.querySelector(`blockquote [data-carousel-slide="0"] [${LOCAL_LINK_ATTRIBUTE}="./guide.md"]`) as HTMLElement
+    expect(slideLink).not.toBeNull()
+    fireEvent.click(slideLink)
+    expect(onActivate).toHaveBeenCalledTimes(1)
+    expect(onActivate).toHaveBeenCalledWith('./guide.md')
+
+    // Streaming update remounts the nested portal cleanly without duplicating blocks or link handlers,
+    // and both slot removal and unmount leave zero leaked portals.
+    setCarouselMd(`${nestedCarouselV1}\n\nAfter quote`)
+    await settleWorkerReplies()
+    expect(nestedCarousel.container.querySelectorAll('blockquote [data-carousel-block]')).toHaveLength(1)
+    expect(nestedCarousel.container.textContent).toContain('After quote')
+    expect(readFileSpy).not.toHaveBeenCalled()
+
+    const remountedSlideLink = nestedCarousel.container.querySelector(`blockquote [data-carousel-slide="0"] [${LOCAL_LINK_ATTRIBUTE}="./guide.md"]`) as HTMLElement
+    expect(remountedSlideLink).not.toBeNull()
+    fireEvent.click(remountedSlideLink)
+    expect(onActivate).toHaveBeenCalledTimes(2)
+    expect(onActivate).toHaveBeenLastCalledWith('./guide.md')
+
+    setCarouselMd('Only prose after removal')
+    await settleWorkerReplies()
+    expect(nestedCarousel.container.querySelectorAll('[data-carousel-block]')).toHaveLength(0)
+    expect(document.body.querySelectorAll('[data-carousel-block]')).toHaveLength(0)
+
+    // Re-add then unmount to confirm disposal cleans up active portals as well.
+    setCarouselMd(nestedCarouselV1)
+    await settleWorkerReplies()
+    expect(nestedCarousel.container.querySelectorAll('blockquote [data-carousel-block]')).toHaveLength(1)
+
+    nestedCarousel.unmount()
+    expect(nestedCarousel.container.querySelectorAll('[data-carousel-block]')).toHaveLength(0)
+    expect(document.body.querySelectorAll('[data-carousel-block]')).toHaveLength(0)
+  })
+
+  it('keeps chatMessageUiState isolated across blockKeyPrefix siblings, carousel slides, and nested slots', async () => {
+    const uiState = createMessageUiState({
+      protectedIds: () => new Set(),
+    })
+    const makeCtx = () => ({
+      getBlockUiState: (key: string) => uiState.getBlockUiState('msg-1', key),
+      setBlockUiState: (key: string, val: string) =>
+        uiState.setBlockUiState('msg-1', key, val),
+    })
+    const md = [
+      '```mermaid',
+      'flowchart LR',
+      '  A --> B',
+      '```',
+      '',
+      '> ```mermaid',
+      '> flowchart LR',
+      '>   C --> D',
+      '> ```',
+      '',
+      '````carousel',
+      '```mermaid',
+      'flowchart LR',
+      '  S0A --> S0B',
+      '```',
+      '<!-- slide -->',
+      '```mermaid',
+      'flowchart LR',
+      '  S1A --> S1B',
+      '```',
+      '````',
+    ].join('\n')
+
+    const { container } = render(() => (
+      <div>
+        <div data-testid="body-a">
+          <MarkdownText text={md} context={withBlockKeyScope(makeCtx(), 'a:')} />
+        </div>
+        <div data-testid="body-b">
+          <MarkdownText text={md} context={withBlockKeyScope(makeCtx(), 'b:')} />
+        </div>
+      </div>
+    ))
+    await settleWorkerReplies()
+
+    const bodyA = container.querySelector('[data-testid="body-a"]') as HTMLElement
+    const bodyB = container.querySelector('[data-testid="body-b"]') as HTMLElement
+    expect(bodyA.querySelectorAll('[data-mermaid-block] svg')).toHaveLength(4)
+    expect(bodyB.querySelectorAll('[data-mermaid-block] svg')).toHaveLength(4)
+
+    const aTopSource = Array.from(bodyA.querySelectorAll('[role="radio"]'))
+      .find(el => el.textContent === 'Source') as HTMLElement
+    fireEvent.click(aTopSource)
+
+    // Only top-level Mermaid in body A switched to Source; nested slot, carousel slides, and body B stay on Diagram.
+    expect(bodyA.querySelectorAll('[data-mermaid-block] svg')).toHaveLength(3)
+    expect(bodyA.querySelector('blockquote [data-mermaid-block] svg')).not.toBeNull()
+    expect(bodyA.querySelector('[data-carousel-slide="0"] [data-mermaid-block] svg')).not.toBeNull()
+    expect(bodyA.querySelector('[data-carousel-slide="1"] [data-mermaid-block] svg')).not.toBeNull()
+    expect(bodyB.querySelectorAll('[data-mermaid-block] svg')).toHaveLength(4)
+
+    // Toggling Carousel Slide 0 Mermaid in body A to Source leaves Slide 1 and body B's slides on Diagram.
+    const aSlide0Source = Array.from(bodyA.querySelectorAll('[data-carousel-slide="0"] [role="radio"]'))
+      .find(el => el.textContent === 'Source') as HTMLElement
+    fireEvent.click(aSlide0Source)
+
+    expect(bodyA.querySelector('[data-carousel-slide="0"] [data-mermaid-block] svg')).toBeNull()
+    expect(bodyA.querySelector('[data-carousel-slide="1"] [data-mermaid-block] svg')).not.toBeNull()
+    expect(bodyA.querySelector('blockquote [data-mermaid-block] svg')).not.toBeNull()
+    expect(bodyB.querySelector('[data-carousel-slide="0"] [data-mermaid-block] svg')).not.toBeNull()
+    expect(bodyB.querySelector('[data-carousel-slide="1"] [data-mermaid-block] svg')).not.toBeNull()
+    expect(bodyB.querySelectorAll('[data-mermaid-block] svg')).toHaveLength(4)
+  })
+
+  it('reports replacing readiness while streaming prefix grows and still dispatches when display is held', async () => {
+    const [text, setText] = createSignal('Chunk 1')
+    let scope!: RenderReadinessScope
+    let paused = false
+
+    const { container } = render(() => {
+      scope = createRenderReadinessScope()
+      return (
+        <MarkdownText
+          text={text()}
+          context={{
+            readiness: scope,
+            syntaxHighlightingPaused: () => paused,
+          }}
+        />
+      )
+    })
+    await settleWorkerReplies()
+    expect(scope.pending()).toBe(false)
+    expect(scope.replacing()).toBe(false)
+    expect(scope.measurable()).toBe(true)
+    expect(container.textContent).toContain('Chunk 1')
+
+    // Hold worker replies while streaming extends the prefix during active scroll.
+    paused = true
+    const requested = recordRenderRequests()
+    const hold = holdMarkdownRenders()
+    setText('Chunk 1\n\nChunk 2')
+
+    // Previous DOM stays mounted (not pending), worker render is still dispatched
+    // despite scroll hold, and readiness marks the row replacing so stale height is not committed.
+    expect(requested()).toEqual(['Chunk 1\n\nChunk 2'])
+    expect(scope.pending()).toBe(false)
+    expect(scope.replacing()).toBe(true)
+    expect(scope.measurable()).toBe(false)
+    expect(container.textContent).toContain('Chunk 1')
+
+    hold.release()
+    await settleWorkerReplies()
+    expect(scope.pending()).toBe(false)
+    expect(scope.replacing()).toBe(false)
+    expect(scope.measurable()).toBe(true)
+    expect(container.textContent).toContain('Chunk 2')
+  })
+
+  it('preserves failed local-image error text across streaming chunks, emits data-local-links-active on segments, respects nonInteractive, and keeps nested portal dialogs mounted across streaming updates', async () => {
+    const readFileSpy = vi.spyOn(workerFile, 'readFile').mockRejectedValue(new Error('ENOENT'))
+    const localCtx = makeLocalLinkContext()
+
+    // 1. TRAPS-12 + WRAPPERS-12: failed local-image error text survives a streaming update,
+    // and MarkdownHtmlSegmentView emits data-local-links-active on its host div.
+    const imgV1 = '![Missing](./missing.png)\n\n```mermaid\nflowchart LR\n  A --> B\n```'
+    const imgV2 = `${imgV1}\n\nExtra trailing text`
+    const [imgMd, setImgMd] = createSignal(imgV1)
+    const imgView = render(() => (
+      <MarkdownLocalLinkProvider value={localCtx}>
+        <MarkdownText text={imgMd()} />
+      </MarkdownLocalLinkProvider>
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(imgView.container.querySelector(`.${LOCAL_IMAGE_ERROR_CLASS}`)?.textContent).toBeTruthy()
+    })
+    const segmentDiv = imgView.container.querySelector(`.${markdownHtmlSegment}`) as HTMLElement
+    expect(segmentDiv.hasAttribute(LOCAL_LINKS_ACTIVE_ATTRIBUTE)).toBe(true)
+
+    // Streaming update replaces the segment HTML without losing the stored error text.
+    setImgMd(imgV2)
+    await settleWorkerReplies()
+    expect(imgView.container.querySelector(`.${LOCAL_IMAGE_ERROR_CLASS}`)?.textContent).toBeTruthy()
+    imgView.unmount()
+
+    // 2. WRAPPERS-13: nonInteractive suppresses data-local-links-active, link icons, and E2EE image reads.
+    readFileSpy.mockClear()
+    const nonIntView = render(() => (
+      <MarkdownLocalLinkProvider value={localCtx}>
+        <MarkdownText text="[Spec](./spec.md) [Web](https://example.com) ![Pic](./pic.png)" nonInteractive />
+      </MarkdownLocalLinkProvider>
+    ))
+    await settleWorkerReplies()
+    expect(nonIntView.container.querySelector(`[${LOCAL_LINKS_ACTIVE_ATTRIBUTE}]`)).toBeNull()
+    expect(nonIntView.container.querySelector(`[${MARKDOWN_LINK_ICON_ATTRIBUTE}]`)).toBeNull()
+    expect(readFileSpy).not.toHaveBeenCalled()
+    nonIntView.unmount()
+
+    // 3. WRAPPERS-15: streaming surrounding blockquote text must NOT remount a nested MermaidBlock or close its expanded dialog.
+    const nestedV1 = '> Before\n>\n> ```mermaid\n> flowchart LR\n>   A --> B\n> ```'
+    const nestedV2 = `${nestedV1}\n>\n> After streamed chunk`
+    const [nestedMd, setNestedMd] = createSignal(nestedV1)
+    const nestedView = render(() => <MarkdownText text={nestedMd()} />)
+    await settleWorkerReplies()
+
+    const expandBtn = nestedView.container.querySelector('blockquote button[aria-label="Expand diagram"]') as HTMLButtonElement
+    fireEvent.click(expandBtn)
+    expect(screen.getByTestId('mermaid-expand-dialog')).not.toBeNull()
+
+    setNestedMd(nestedV2)
+    await settleWorkerReplies()
+    expect(screen.getByTestId('mermaid-expand-dialog')).not.toBeNull()
+    nestedView.unmount()
   })
 })

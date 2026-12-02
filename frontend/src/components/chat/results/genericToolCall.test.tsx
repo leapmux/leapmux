@@ -4,6 +4,8 @@ import { createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { assertIsolatedMermaidCards } from '~/test-support/markdownTestHelpers'
+import { createMessageUiState } from '../chatMessageUiState'
 import { mcpToolCallDisplayName, parseMcpContentItem, parseMcpToolName } from '../model/mcpToolCall'
 import { genericResultCollapsible, genericResultCopyable, GenericToolBody } from './genericToolCall'
 
@@ -164,6 +166,32 @@ describe('GenericToolBody', () => {
     // It must not throw.
     const { container } = render(() => <GenericToolBody request={{ args: {} }} result={{ output: 'Saved' } as never} status="completed" />)
     expect(container.textContent).toBe('[no output]')
+  })
+
+  it('scopes blockKeyPrefix per MCP content item so rich blocks keep independent UI state', async () => {
+    const uiState = createMessageUiState({
+      protectedIds: () => new Set(),
+    })
+    const diagram = '```mermaid\nflowchart LR\n  A --> B\n```'
+    const { container } = render(() => (
+      <GenericToolBody
+        request={{ args: {} }}
+        result={{
+          content: [
+            { type: 'text', text: diagram },
+            { type: 'text', text: diagram },
+          ],
+        }}
+        status="completed"
+        context={{
+          getBlockUiState: key => uiState.getBlockUiState('mcp-msg', key),
+          setBlockUiState: (key, val) => uiState.setBlockUiState('mcp-msg', key, val),
+        }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    assertIsolatedMermaidCards(container)
   })
 })
 

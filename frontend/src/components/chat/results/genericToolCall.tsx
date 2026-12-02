@@ -7,6 +7,7 @@ import { createMemo, For, Match, Show, Switch } from 'solid-js'
 import { getToolResultExpanded } from '../messageRenderers'
 import { isFinishedToolCallStatus } from '../model/toolCallStatus'
 import { genericArgsText, unknownContentText } from '../model/tools/generic'
+import { withBlockKeyScope } from '../renderContext'
 import { toolInputSummary, toolMessage, toolResultError, toolResultPrompt } from '../toolStyles.css'
 import { CollapsibleContent } from './CollapsibleContent'
 import { EMPTY_RESULT_NOTICE } from './emptyResultNotice'
@@ -104,28 +105,34 @@ export function McpContentList(props: {
   return (
     // `imageOrdinals` fills every position, so `?? -1` is the type-level guard alone.
     <For each={props.items}>
-      {(item, index) => (
-        <McpContentItemView
-          item={item}
-          imageIndex={imageOrdinals()[index()] ?? -1}
-          {...(props.title !== undefined
-            ? { title: props.title }
-            : {})}
-          {...(props.failed !== undefined
-            ? { failed: props.failed }
-            : {})}
-          {...(props.actions !== undefined
-            ? { actions: props.actions }
-            : {})}
-          {...(props.holdDisplay !== undefined
-            ? { holdDisplay: props.holdDisplay }
-            : {})}
-          {...(props.context !== undefined
-            ? { context: props.context }
-            : {})}
-          expanded={expanded}
-        />
-      )}
+      {(item, index) => {
+        const itemContextProps = createMemo(() => {
+          const ctx = withBlockKeyScope(props.context, `mcp:${index()}:`)
+          return ctx !== undefined
+            ? { context: ctx }
+            : {}
+        })
+        return (
+          <McpContentItemView
+            item={item}
+            imageIndex={imageOrdinals()[index()] ?? -1}
+            {...(props.title !== undefined
+              ? { title: props.title }
+              : {})}
+            {...(props.failed !== undefined
+              ? { failed: props.failed }
+              : {})}
+            {...(props.actions !== undefined
+              ? { actions: props.actions }
+              : {})}
+            {...(props.holdDisplay !== undefined
+              ? { holdDisplay: props.holdDisplay }
+              : {})}
+            {...itemContextProps()}
+            expanded={expanded}
+          />
+        )
+      }}
     </For>
   )
 }

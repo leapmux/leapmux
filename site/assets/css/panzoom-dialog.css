@@ -1,0 +1,224 @@
+/* Native <dialog> PanZoom viewer for expanded Mermaid diagrams. */
+
+dialog.lm-panzoom-dialog {
+  margin: auto;
+  padding: 0;
+  width: min(92vw, 1120px);
+  height: min(86vh, 780px);
+  max-width: 96vw;
+  max-height: 92vh;
+  border: 1px solid var(--lm-theme-border);
+  border-radius: var(--lm-radius-large);
+  background-color: var(--lm-theme-card);
+  color: var(--lm-theme-foreground);
+  box-shadow: var(--lm-shadow-large);
+  overflow: hidden;
+}
+
+dialog.lm-panzoom-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+dialog.lm-panzoom-dialog::backdrop {
+  background: var(--lm-scrim);
+}
+
+.lm-panzoom-dialog-frame {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.lm-panzoom-dialog-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.5rem 0.75rem;
+  border-bottom: 1px solid var(--lm-theme-border);
+  background-color: var(--lm-theme-card);
+  flex-shrink: 0;
+}
+
+.lm-panzoom-dialog-title {
+  font-size: 0.875rem;
+  font-weight: 600;
+  color: var(--lm-theme-foreground);
+  user-select: none;
+}
+
+.lm-panzoom-viewport {
+  position: relative;
+  flex: 1 1 auto;
+  width: 100%;
+  min-height: 0;
+  overflow: hidden;
+  background-color: var(--pele-bg);
+  outline: none;
+}
+
+.lm-panzoom-viewport:focus-visible {
+  outline: 2px solid var(--lm-theme-ring, var(--lm-theme-primary));
+  outline-offset: -2px;
+}
+
+.lm-panzoom-toolbar.panzoom-exclude {
+  position: absolute;
+  top: 0.5rem;
+  left: 0.75rem;
+  z-index: 10;
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid var(--lm-theme-border);
+  border-radius: var(--lm-radius-small);
+  background-color: var(--lm-theme-card);
+  box-shadow: var(--lm-shadow-small);
+  opacity: 0.9;
+  transition: opacity var(--lm-duration-fast) var(--lm-ease-fast);
+}
+
+.lm-panzoom-toolbar.panzoom-exclude:hover,
+.lm-panzoom-toolbar.panzoom-exclude:focus-within {
+  opacity: 1;
+}
+
+.lm-panzoom-dialog-close,
+.lm-panzoom-toolbar-btn,
+.lm-panzoom-toolbar-text-btn {
+  appearance: none;
+  box-sizing: border-box;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  height: var(--lm-floating-toolbar-button);
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--lm-theme-muted-foreground);
+  cursor: pointer;
+  transition: background-color var(--lm-duration-fast) var(--lm-ease-fast),
+    color var(--lm-duration-fast) var(--lm-ease-fast);
+}
+
+.lm-panzoom-dialog-close,
+.lm-panzoom-toolbar-btn {
+  width: var(--lm-floating-toolbar-button);
+}
+
+.lm-panzoom-dialog-close {
+  border-radius: var(--lm-radius-small);
+}
+
+.lm-panzoom-toolbar-text-btn {
+  padding-inline: 0.5rem;
+  font-size: 0.75rem;
+  font-weight: 500;
+}
+
+.lm-panzoom-toolbar-btn:first-child {
+  border-radius: var(--lm-radius-small) 0 0 var(--lm-radius-small);
+}
+
+.lm-panzoom-toolbar-btn:last-child {
+  border-radius: 0 var(--lm-radius-small) var(--lm-radius-small) 0;
+}
+
+.lm-panzoom-dialog-close:hover,
+.lm-panzoom-toolbar-btn:hover,
+.lm-panzoom-toolbar-text-btn:hover {
+  background-color: var(--lm-theme-muted);
+  color: var(--lm-theme-foreground);
+}
+
+.lm-panzoom-toolbar-btn.is-copied {
+  color: var(--lm-success-text);
+}
+
+.lm-panzoom-dialog-close:focus-visible,
+.lm-panzoom-toolbar-btn:focus-visible,
+.lm-panzoom-toolbar-text-btn:focus-visible {
+  outline: 2px solid var(--lm-theme-ring, var(--lm-theme-primary));
+  outline-offset: -2px;
+}
+
+.lm-panzoom-label {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 3rem;
+  height: var(--lm-floating-toolbar-button);
+  padding-inline: 0.25rem;
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+  color: var(--lm-theme-muted-foreground);
+  user-select: none;
+  white-space: nowrap;
+}
+
+.lm-panzoom-divider {
+  width: 1px;
+  height: 1rem;
+  margin-inline: 0.25rem;
+  background-color: var(--lm-theme-border);
+  flex-shrink: 0;
+}
+
+.lm-panzoom-stage {
+  width: 100%;
+  height: 100%;
+  box-sizing: border-box;
+  padding: var(--lm-floating-toolbar-clearance) 1rem 1rem;
+  overflow: hidden;
+}
+
+.lm-panzoom-surface {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.lm-panzoom-surface svg {
+  flex-shrink: 0;
+  max-width: none !important;
+  max-height: none !important;
+}
+
+.lm-panzoom-surface svg text,
+.lm-panzoom-surface svg tspan {
+  user-select: text;
+  cursor: text;
+}
+
+.lm-panzoom-surface svg a {
+  cursor: pointer;
+  text-decoration: none;
+}
+
+.lm-panzoom-surface svg a:focus-visible {
+  outline: 2px solid var(--lm-theme-ring, var(--lm-theme-primary));
+  outline-offset: 2px;
+}
+
+@media (max-width: 639.98px) {
+  dialog.lm-panzoom-dialog {
+    width: 100vw;
+    height: 100dvh;
+    max-width: 100vw;
+    max-height: 100dvh;
+    margin: 0;
+    border: 0;
+    border-radius: 0;
+  }
+
+  .lm-panzoom-toolbar.panzoom-exclude {
+    left: 0.5rem;
+    max-width: calc(100vw - 1rem);
+    overflow-x: auto;
+  }
+}

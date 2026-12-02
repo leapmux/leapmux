@@ -1,11 +1,13 @@
 import type { MessageCompletion } from './assembledMessage'
 import type { ChatRow } from './model/row'
-import { render } from '@solidjs/testing-library'
+import { fireEvent, render } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
 import { ERROR_MARKER, INTERRUPTION_MARKER } from './assembledMessage'
+import { createMessageUiState } from './chatMessageUiState'
 import { failedResult } from './model/toolCall'
 import { renderExtractedRow } from './rowRenderers'
 
@@ -81,6 +83,60 @@ describe('renderExtractedRow', () => {
     // The steer id lives in the chip's tooltip, not in the drawn text.
     expect(text).not.toContain('steer-09dc')
     expect(text).not.toContain(INTERRUPTION_MARKER)
+  })
+
+  it('preserves segment 0 rich-block UI state when a steer note splits assistant text into segments', async () => {
+    const diagram = '```mermaid\nflowchart LR\n  A --> B\n```'
+    const [row, setRow] = createSignal<ChatRow>({
+      kind: 'assistant-text',
+      text: diagram,
+    })
+
+    const { container } = render(() => {
+      const uiState = createMessageUiState({
+        protectedIds: () => new Set<string>(),
+      })
+      const context = {
+        getBlockUiState: (blockKey: string) => uiState.getBlockUiState('msg-1', blockKey),
+        setBlockUiState: (blockKey: string, value: string) => uiState.setBlockUiState('msg-1', blockKey, value),
+      }
+      return (
+        <>
+          {renderExtractedRow({
+            kind: 'row',
+            row: row(),
+            completion: null,
+          }, context)}
+        </>
+      )
+    })
+    await settleWorkerReplies()
+
+    expect(container.querySelectorAll('[data-mermaid-block] svg')).toHaveLength(1)
+    const sourceRadio = Array.from(container.querySelectorAll('[role="radio"]'))
+      .find(el => el.textContent === 'Source') as HTMLElement
+    fireEvent.click(sourceRadio)
+    expect(container.querySelectorAll('[data-mermaid-block] svg')).toHaveLength(0)
+
+    // A mid-turn steer note splits the assistant text into segments; segment 0 must keep its
+    // Source view state while segment 2 stays independent on Diagram.
+    setRow({
+      kind: 'assistant-text',
+      text: `${diagram}\nsteered\n${diagram}`,
+      segments: [
+        { kind: 'text', text: diagram },
+        { kind: 'steer-note', steerId: 'steer-1', note: 'steered' },
+        { kind: 'text', text: diagram },
+      ],
+    })
+    await settleWorkerReplies()
+
+    const cards = container.querySelectorAll('[data-mermaid-card]')
+    expect(cards).toHaveLength(2)
+    expect(cards[0]!.querySelector('[data-mermaid-block] svg')).toBeNull()
+    expect(cards[0]!.querySelector('pre')?.textContent).toContain('A --> B')
+    expect(cards[1]!.querySelector('[data-mermaid-block] svg')).not.toBeNull()
+    expect(container.querySelectorAll('[data-mermaid-block] svg')).toHaveLength(1)
   })
 
   // A divider states the outcome of the turn in its own label. The marker states

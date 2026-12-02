@@ -1,10 +1,13 @@
+import { IDBFactory } from 'fake-indexeddb'
 import { createEffect, createRoot } from 'solid-js'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_THEME_ID } from '~/styles/themes'
-import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { raiseStackOverflowFor } from '~/test-support/markdownParseOverflow'
 import { plainMarkdownProcessor } from './markdownProcessor'
-import { _getMarkdownCacheSize, _resetMarkdownCache, requestMarkdownHtml } from './renderMarkdown'
+import { collectRenderedMarkdownHtml, plainRenderedMarkdown } from './markdownSegments'
+import { _resetArtifactStoreForTest, getArtifact } from './renderArtifactStore'
+import { _getMarkdownCacheSize, _resetMarkdownCache, markdownArtifactNs, requestMarkdownDocument } from './renderMarkdown'
 import { _resetSyntaxStyleClassesForTest } from './syntaxStyleClass'
 import { readInjectedSyntaxRules } from './syntaxStyleClass.testkit'
 import { syntaxPairFor } from './syntaxThemes'
@@ -19,11 +22,16 @@ import { setSyntaxTheme } from './syntaxThemeStore'
 // `renderMarkdown.heldWorker.test.ts`.
 // ---------------------------------------------------------------------------
 
-/** The HTML of `text`, which is pending until the worker that renders it answers. */
+/** The rendered HTML of `text`, which is pending until the worker that renders it answers. */
 async function renderedHtml(text: string): Promise<string | undefined> {
-  expect(requestMarkdownHtml(text)).toBeUndefined()
+  expect(requestMarkdownDocument(text)).toBeUndefined()
   await settleWorkerReplies()
-  return requestMarkdownHtml(text)
+  const doc = requestMarkdownDocument(text)
+  if (doc === undefined)
+    return undefined
+  return doc.kind === 'html'
+    ? doc.html
+    : collectRenderedMarkdownHtml(doc).join('\n')
 }
 
 describe('renderMarkdown shared token-style classes', () => {
@@ -59,21 +67,21 @@ describe('renderMarkdown syntax theme invalidation', () => {
     // Every other mutation of these caches pairs the clear with a version bump.
     // The syntax-theme invalidator did not, and a chat row survived only because
     // its own cache namespace folds in `syntaxThemeGeneration()`. A consumer that
-    // calls requestMarkdownHtml alone depends on the text and on `markdownVersion`
+    // calls requestMarkdownDocument alone depends on the text and on `markdownVersion`
     // and nothing else, so it kept the abandoned theme's baked token colours
     // against a code surface already repainted for the new one.
     const text = '# heading'
     let runs = 0
     const dispose = createRoot((disposeRoot) => {
       createEffect(() => {
-        requestMarkdownHtml(text)
+        requestMarkdownDocument(text)
         runs += 1
       })
       return disposeRoot
     })
     // The render lands first, which re-runs the consumer by itself.
     await settleWorkerReplies()
-    expect(requestMarkdownHtml(text)).toContain('heading')
+    expect(requestMarkdownDocument(text)).toEqual(plainRenderedMarkdown('<h1>heading</h1>'))
     const before = runs
     expect(before).toBeGreaterThan(0)
 
@@ -140,14 +148,14 @@ describe('renderMarkdown cache and gfm', () => {
     expect(_getMarkdownCacheSize()).toBe(0)
     const html1 = await renderedHtml('cached test')
     expect(_getMarkdownCacheSize()).toBe(1)
-    const html2 = requestMarkdownHtml('cached test')
+    const doc2 = requestMarkdownDocument('cached test')
     // Second call must hit the cache -- size stays at 1, not 2.
     expect(_getMarkdownCacheSize()).toBe(1)
-    expect(html1).toBe(html2)
+    expect(doc2).toEqual(plainRenderedMarkdown(html1!))
   })
 
   it('returns an empty body as empty HTML without caching it', () => {
-    expect(requestMarkdownHtml('')).toBe('')
+    expect(requestMarkdownDocument('')).toEqual(plainRenderedMarkdown(''))
     expect(_getMarkdownCacheSize()).toBe(0)
   })
 
@@ -169,5 +177,71 @@ describe('renderMarkdown cache and gfm', () => {
       processSync.mockRestore()
       warn.mockRestore()
     }
+  })
+})
+
+describe('renderMarkdown rich document persistence', () => {
+  beforeEach(() => {
+    _resetMarkdownCache()
+    _resetSyntaxStyleClassesForTest()
+    vi.stubGlobal('indexedDB', new IDBFactory())
+    _resetArtifactStoreForTest()
+  })
+
+  afterEach(() => {
+    _resetArtifactStoreForTest()
+    vi.unstubAllGlobals()
+  })
+
+  it('persists rich documents with syntax styles collected across mermaid sourceHtml and carousel slides, and warm-starts them', async () => {
+    const text = [
+      '```mermaid',
+      'flowchart LR',
+      '  A --> B',
+      '```',
+      '',
+      '````carousel',
+      '```ts',
+      'const slideOne: number = 1',
+      '```',
+      '<!-- slide -->',
+      '```mermaid',
+      'sequenceDiagram',
+      '  Alice->>Bob: Hi',
+      '```',
+      '````',
+    ].join('\n')
+
+    expect(requestMarkdownDocument(text)).toBeUndefined()
+    await vi.waitFor(() => {
+      expect(requestMarkdownDocument(text)?.kind).toBe('rich')
+    })
+    const doc = requestMarkdownDocument(text)!
+    expect(doc.kind).toBe('rich')
+    const allHtml = collectRenderedMarkdownHtml(doc).join('\n')
+    const usedClasses = new Set([
+      ...allHtml.matchAll(/class="(hl-[0-9a-z-]+)"/g),
+    ].map(m => m[1]!))
+    expect(usedClasses.size).toBeGreaterThan(0)
+
+    await vi.waitFor(async () => {
+      const stored = await getArtifact(markdownArtifactNs(), text) as { d: unknown, s: Record<string, string> } | undefined
+      expect(stored?.d).toEqual(doc)
+      for (const cls of usedClasses)
+        expect(stored?.s[cls]).toBeTypeOf('string')
+    })
+
+    // Reload simulation: clear in-memory caches and syntax style sheet, then warm-start from IndexedDB.
+    _resetMarkdownCache()
+    _resetSyntaxStyleClassesForTest()
+    const workerRequests = recordWorkerRequests('lib/markdownWorker.ts')
+    expect(requestMarkdownDocument(text)).toBeUndefined()
+    await vi.waitFor(() => {
+      expect(requestMarkdownDocument(text)).toEqual(doc)
+    })
+    expect(workerRequests).toEqual([])
+    const injected = readInjectedSyntaxRules()
+    for (const cls of usedClasses)
+      expect(injected).toContain(`.${cls}{`)
   })
 })

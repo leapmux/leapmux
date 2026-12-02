@@ -2,11 +2,12 @@ import type { ThemePalette } from '~/styles/themes'
 import { describe, expect, it } from 'vitest'
 
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
+import { contrast, luminance, mixOklab, paletteColorToHex, parseColor } from '~/styles/colorMath'
 import { DIFF_TINT } from '~/styles/diffTint'
-import { ALL_VARIANTS, DEFAULT_THEME_ID, isThemeId, paletteColorToHex, resolveVariant, themeById, themeLabel, THEMES, variantsFor } from '~/styles/themes'
+import { ALL_VARIANTS, DEFAULT_THEME_ID, isThemeId, resolveVariant, themeById, themeLabel, THEMES, variantsFor } from '~/styles/themes'
 import { defaultTheme } from '~/styles/themes/default'
 import { oneTheme } from '~/styles/themes/one'
-import { colorDistance, contrast, luminance, mixOklab, mixOver, parseColor } from '~/test-support/color'
+import { colorDistance, mixOver } from '~/test-support/color'
 
 // These modules have two consumers that cannot check each other: global.css.ts
 // spreads them into the app's theme selectors, and scripts/generate-notice.mjs

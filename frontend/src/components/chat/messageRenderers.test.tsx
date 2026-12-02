@@ -4,8 +4,9 @@ import type { MessageContentRenderContext } from '~/test-support/messageContentR
 import { render } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { AgentProvider, ContentCompression, MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
+import { plainRenderedMarkdown } from '~/lib/markdownSegments'
 import { parseMessageContent } from '~/lib/messageParser'
-import { _resetMarkdownCache, getCachedMarkdownHtml } from '~/lib/renderMarkdown'
+import { _resetMarkdownCache, getCachedMarkdownDocument } from '~/lib/renderMarkdown'
 import { assembledMessageRow } from '~/test-support/assembledMessages'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { renderMessageContent, renderPendingMessageContent } from '~/test-support/messageContentRenderer'
@@ -377,14 +378,14 @@ describe('ThinkingMessage', () => {
     render(() => <ThinkingMessage text="collapsed thought" context={{ expandAgentThoughts: false }} />)
     await settleWorkerReplies()
 
-    expect(getCachedMarkdownHtml('collapsed thought')).toBe('<p>collapsed thought</p>')
+    expect(getCachedMarkdownDocument('collapsed thought')).toEqual(plainRenderedMarkdown('<p>collapsed thought</p>'))
   })
 
   it('prefetches nothing for its collapsed body in the hidden premeasure copy', async () => {
     render(() => <ThinkingMessage text="collapsed thought" context={{ expandAgentThoughts: false, premeasureMode: true }} />)
     await settleWorkerReplies()
 
-    expect(getCachedMarkdownHtml('collapsed thought')).toBeUndefined()
+    expect(getCachedMarkdownDocument('collapsed thought')).toBeUndefined()
   })
 })
 

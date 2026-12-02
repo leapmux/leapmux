@@ -1,4 +1,5 @@
 import { style } from '@vanilla-extract/css'
+import { floatingToolbarButtonSize } from '~/styles/tokens'
 
 // Wrapper positioned absolutely to center the toolbar without affecting layout.
 export const toolbarWrapper = style({
@@ -28,7 +29,7 @@ export const toolbarButton = style({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  height: '28px',
+  height: floatingToolbarButtonSize,
   paddingInline: 'var(--space-2)',
   cursor: 'pointer',
   color: 'var(--muted-foreground)',

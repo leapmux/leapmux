@@ -4,6 +4,7 @@ import { render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { createStore } from 'solid-js/store'
 import { beforeAll, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
+import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
 import { PreferencesProvider } from '~/context/PreferencesContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
@@ -13,11 +14,6 @@ import { webglPool } from '~/lib/webglTerminalPool'
 import { createWorkerOnlineStore } from '~/stores/workerOnline.store'
 import { compositionPreview } from '~/test-support/compositionPreview'
 import { stubMatchMedia } from '~/test-support/matchMediaStub'
-
-// Every render below needs the prop, and none of these suites exercise the
-// link flow -- the prompt and the policy have their own tests. Refusing is
-// the fail-closed default the production fallback uses too.
-const stubConfirmLink = async () => false
 
 const mockCreateTerminalInstance = vi.fn()
 // Overridable only where a test needs to drive the disposal-capture guard; the
@@ -172,7 +168,6 @@ describe('TerminalView', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={[
             { id: 'vis-A', ...baseTab },
             { id: 'hid-B', ...baseTab },
@@ -227,7 +222,6 @@ describe('TerminalView', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={terminals()}
           activeTerminalId="term-1"
           visible
@@ -269,26 +263,36 @@ describe('TerminalView', () => {
       workspaceId: 'ws-1',
       screen: new Uint8Array(),
     } as TerminalTab)
-    const view = (confirmLink: () => Promise<boolean>) => (
-      <PreferencesProvider>
-        <TerminalView
-          isWorkerStreamOnline={() => true}
-          confirmLink={confirmLink}
-          terminals={[
-            tab(),
-          ]}
-          activeTerminalId="term-cached"
-          visible
-          tileFocused={false}
-          onInput={vi.fn()}
-          onResize={vi.fn()}
-          onContentReady={vi.fn()}
-        />
-      </PreferencesProvider>
-    )
+    const view = (confirmLink?: () => Promise<boolean>) => {
+      const Body = () => (
+        <PreferencesProvider>
+          <TerminalView
+            isWorkerStreamOnline={() => true}
+            terminals={[
+              tab(),
+            ]}
+            activeTerminalId="term-cached"
+            visible
+            tileFocused={false}
+            onInput={vi.fn()}
+            onResize={vi.fn()}
+            onContentReady={vi.fn()}
+          />
+        </PreferencesProvider>
+      )
+      return confirmLink === undefined
+        ? <Body />
+        : (
+            <UntrustedLinkConfirmProvider value={confirmLink}>
+              <Body />
+            </UntrustedLinkConfirmProvider>
+          )
+    }
 
-    const first = render(() => view(stubConfirmLink))
+    const first = render(() => view())
     await waitFor(() => expect(setConfirmLink).toHaveBeenCalled())
+    const defaultInstalled = setConfirmLink.mock.calls.at(-1)?.[0] as (r: unknown) => Promise<boolean>
+    expect(await defaultInstalled({})).toBe(false)
     first.unmount()
 
     const second = vi.fn(async () => true)
@@ -296,9 +300,9 @@ describe('TerminalView', () => {
     render(() => view(second))
     await waitFor(() => expect(setConfirmLink).toHaveBeenCalled())
 
-    // The remount installed a prompt, and it routes to the CURRENT props.
+    // The remount installed a prompt, and it routes to the CURRENT provider.
     const installed = setConfirmLink.mock.calls.at(-1)?.[0] as (r: unknown) => Promise<boolean>
-    await installed({})
+    expect(await installed({})).toBe(true)
     expect(second).toHaveBeenCalled()
   })
 
@@ -318,7 +322,6 @@ describe('TerminalView', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={[
             {
               id: 'term-1',
@@ -351,7 +354,6 @@ describe('TerminalView', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={[
             {
               id: 'term-1',
@@ -383,7 +385,6 @@ describe('TerminalView', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={[
             {
               id: 'term-exited-empty',
@@ -422,7 +423,6 @@ describe('TerminalView', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={workerId => workerId !== 'w-offline'}
-          confirmLink={stubConfirmLink}
           terminals={[
             {
               id: 'term-disconnected-empty',
@@ -460,7 +460,6 @@ describe('TerminalView', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => false}
-          confirmLink={stubConfirmLink}
           terminals={[
             {
               id: 'term-starting-offline',
@@ -496,7 +495,6 @@ describe('TerminalView', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={workerOnline.isOnline}
-          confirmLink={stubConfirmLink}
           terminals={[
             {
               id: 'term-back-online',
@@ -554,7 +552,6 @@ describe('TerminalView', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={terminals()}
           activeTerminalId="dispose-test-A"
           visible
@@ -610,7 +607,6 @@ describe('TerminalView', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={[
             { id: 'switch-A', ...baseTab },
             { id: 'switch-B', ...baseTab },
@@ -670,7 +666,6 @@ describe('TerminalView', () => {
         <PreferencesProvider>
           <TerminalView
             isWorkerStreamOnline={() => true}
-            confirmLink={stubConfirmLink}
             terminals={[
               { id: 'theme-A', ...baseTab },
             ]}
@@ -758,7 +753,6 @@ describe('TerminalView', () => {
         <PreferencesProvider>
           <TerminalView
             isWorkerStreamOnline={() => true}
-            confirmLink={stubConfirmLink}
             terminals={[
               { id: 'themed-A', ...baseTab },
             ]}
@@ -771,7 +765,6 @@ describe('TerminalView', () => {
           />
           <TerminalView
             isWorkerStreamOnline={() => true}
-            confirmLink={stubConfirmLink}
             terminals={[
               { id: 'themed-B', ...baseTab },
             ]}
@@ -830,7 +823,6 @@ describe('TerminalView', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={[
             {
               id: 'term-1',
@@ -898,7 +890,6 @@ describe('TerminalView', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={terminals}
           activeTerminalId="term-late-screen"
           visible
@@ -954,7 +945,6 @@ describe('TerminalView', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={terminals}
           activeTerminalId="term-ready-order"
           visible
@@ -994,7 +984,6 @@ describe('TerminalView', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={terminals}
           activeTerminalId="term-no-double-write"
           visible
@@ -1057,7 +1046,6 @@ describe('disposeTerminalInstance scrollback capture', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={[
             {
               id,
@@ -1170,7 +1158,6 @@ describe('TerminalView IME wiring', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={[
             {
               id,
@@ -1370,7 +1357,6 @@ describe('TerminalView focus while a tab is being renamed', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={[
             { id: 'focus-guard', ...baseTab },
           ]}
@@ -1414,7 +1400,6 @@ describe('TerminalView focus while a tab is being renamed', () => {
       <PreferencesProvider>
         <TerminalView
           isWorkerStreamOnline={() => true}
-          confirmLink={stubConfirmLink}
           terminals={[
             { id: 'no-tabbar', ...baseTab },
           ]}
@@ -1467,7 +1452,6 @@ describe('the focused terminal, by id', () => {
           onInput={onInput}
           onResize={vi.fn()}
           onContentReady={vi.fn()}
-          confirmLink={stubConfirmLink}
         />
       </PreferencesProvider>
     ))

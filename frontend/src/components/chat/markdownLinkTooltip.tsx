@@ -9,9 +9,9 @@ export interface MarkdownLinkTooltipOptions {
   enabled: () => boolean
   hasTargets: () => boolean
   localActive: () => boolean
-  resolveTarget: (node: EventTarget | null, root: HTMLElement) => HTMLElement | undefined
-  isLocalTarget: (target: HTMLElement) => boolean
-  getTooltipText: (target: HTMLElement) => string | undefined
+  resolveTarget: (node: EventTarget | null, root: HTMLElement) => Element | undefined
+  isLocalTarget: (target: Element) => boolean
+  getTooltipText: (target: Element) => string | undefined
 }
 
 export interface MarkdownLinkTooltipController {
@@ -50,9 +50,9 @@ export function createMarkdownLinkTooltip(
   const active = () => options.enabled() && options.hasTargets()
 
   let tooltip: AnchoredTooltipHandle | undefined
-  let hoveredTarget: HTMLElement | undefined
-  let focusedTarget: HTMLElement | undefined
-  let shownTarget: HTMLElement | undefined
+  let hoveredTarget: Element | undefined
+  let focusedTarget: Element | undefined
+  let shownTarget: Element | undefined
 
   const syncTooltip = () => {
     const next = hoveredTarget ?? focusedTarget

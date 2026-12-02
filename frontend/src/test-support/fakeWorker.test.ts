@@ -7,8 +7,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { computeDiff } from '~/components/chat/diff/diffSearch'
 import { answerDiffRequest } from '~/components/chat/diff/diffWorker'
 import { requestComputedDiff } from '~/components/chat/diff/diffWorkerClient'
+import { diagramFonts } from '~/lib/diagramFontStore'
 import { tokenizeAsync } from '~/lib/highlightWorkerClient'
 import { renderMarkdownInWorker } from '~/lib/markdownWorkerClient'
+import { renderMermaidInWorker } from '~/lib/mermaidWorkerClient'
 import * as syntaxThemes from '~/lib/syntaxThemes'
 import { syntaxThemePair } from '~/lib/syntaxThemeState'
 import { AnsweringWorker, holdWorkerReplies, installCapturingWorkers, recordWorkerRequests, resetWorkerStandIns, settleWorkerReplies } from './fakeWorker'
@@ -88,7 +90,19 @@ describe('AnsweringWorker', () => {
   it('answers the Markdown client through the real Markdown worker', async () => {
     const result = await renderMarkdownInWorker('# Title', syntaxThemePair())
 
-    expect(result?.html).toContain('<h1>Title</h1>')
+    expect(result?.document).toEqual({ kind: 'html', html: '<h1>Title</h1>' })
+  })
+
+  it('answers the Mermaid client through the real Mermaid worker', async () => {
+    const result = await renderMermaidInWorker(
+      'flowchart LR\n  A[Start] --> B[End]',
+      diagramFonts(),
+      undefined,
+    )
+
+    expect(result.ok).toBe(true)
+    if (result.ok)
+      expect(result.svg).toContain('<svg')
   })
 
   it('answers the token client through the real highlight worker', async () => {
@@ -719,5 +733,31 @@ describe('installCapturingWorkers', () => {
     vi.unstubAllGlobals()
 
     expect(globalThis.Worker).toBe(AnsweringWorker)
+  })
+
+  it('honors once and signal options on addEventListener', () => {
+    installCapturingWorkers<{ id: number }>()
+    const worker = new Worker('file:///any.ts') as unknown as CapturingWorker<{ id: number }>
+
+    const onceListener = vi.fn()
+    worker.addEventListener('message', onceListener, { once: true })
+    worker.reply({ id: 1 })
+    worker.reply({ id: 2 })
+    expect(onceListener).toHaveBeenCalledTimes(1)
+
+    const controller = new AbortController()
+    const signalListener = vi.fn()
+    worker.addEventListener('message', signalListener, { signal: controller.signal })
+    worker.reply({ id: 3 })
+    expect(signalListener).toHaveBeenCalledTimes(1)
+
+    controller.abort()
+    worker.reply({ id: 4 })
+    expect(signalListener).toHaveBeenCalledTimes(1)
+
+    const preAbortedListener = vi.fn()
+    worker.addEventListener('message', preAbortedListener, { signal: controller.signal })
+    worker.reply({ id: 5 })
+    expect(preAbortedListener).not.toHaveBeenCalled()
   })
 })

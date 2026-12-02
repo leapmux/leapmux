@@ -1,4 +1,9 @@
 // Delegated click handler for copy-prompt shortcodes with iOS Safari fallback.
+//
+// layouts/_partials/custom/head-end.html bundles this script with js.Build,
+// which resolves the mounted frontend/src/lib/clipboardCore.ts helper below.
+import { copyWithTemporaryTextArea } from './lib/clipboard-core.ts';
+
 (function () {
   if (window.__lmCopyPromptWired) return;
   window.__lmCopyPromptWired = true;
@@ -23,23 +28,11 @@
   }
 
   function fallbackCopy(text, btn) {
-    const ta = document.createElement('textarea');
-    ta.value = text;
-    ta.setAttribute('readonly', '');
-    ta.style.position = 'fixed';
-    ta.style.top = '0';
-    ta.style.left = '0';
-    ta.style.opacity = '0';
-    document.body.appendChild(ta);
-    ta.focus({ preventScroll: true });
-    ta.select();
-    ta.setSelectionRange(0, text.length);
-    try {
-      if (document.execCommand('copy')) markCopied(btn);
-    } catch {
-      // Ignore copy errors when clipboard permissions are denied.
-    }
-    document.body.removeChild(ta);
+    const copied = copyWithTemporaryTextArea(text, {
+      container: btn.closest('dialog') || document.body,
+      restoreFocusTo: btn,
+    });
+    if (copied) markCopied(btn);
   }
 
   document.addEventListener('click', (event) => {

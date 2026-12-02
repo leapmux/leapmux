@@ -15,7 +15,8 @@
     "focus",
     "motion",
     "shadows",
-    "scrim"
+    "scrim",
+    "richCard"
   ],
   "properties": {
     "_readme": { "type": "string", "minLength": 1 },
@@ -139,6 +140,16 @@
       "properties": {
         "light": { "type": "string", "minLength": 1 },
         "dark": { "type": "string", "minLength": 1 }
+      }
+    },
+    "richCard": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["maxStageHeightPx", "floatingToolbarButtonPx", "floatingToolbarClearancePx"],
+      "properties": {
+        "maxStageHeightPx": { "type": "integer", "minimum": 160, "maximum": 1200 },
+        "floatingToolbarButtonPx": { "type": "integer", "minimum": 20, "maximum": 48 },
+        "floatingToolbarClearancePx": { "type": "integer", "minimum": 24, "maximum": 96 }
       }
     }
   },

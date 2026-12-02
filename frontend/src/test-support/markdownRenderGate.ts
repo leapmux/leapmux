@@ -1,5 +1,5 @@
 import { expect } from 'vitest'
-import { _resetMarkdownCache, requestMarkdownHtml } from '~/lib/renderMarkdown'
+import { _resetMarkdownCache, requestMarkdownDocument } from '~/lib/renderMarkdown'
 import { holdWorkerReplies, recordWorkerRequests } from '~/test-support/fakeWorker'
 
 // ---------------------------------------------------------------------------
@@ -39,7 +39,7 @@ export function fillMarkdownRenderGate(): FilledMarkdownGate {
   const hold = holdWorkerReplies('lib/markdownWorker.ts')
   const requests = recordWorkerRequests('lib/markdownWorker.ts')
   for (const text of SLOT_BODIES)
-    requestMarkdownHtml(text)
+    requestMarkdownDocument(text)
   // Both bodies reach the worker at once, so both slots were free, and now
   // both are taken.
   expect(requests.map(request => request.text)).toEqual(SLOT_BODIES)

@@ -8,7 +8,8 @@
  * paints after hydration.
  */
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
-import { paletteColorToHex, resolveVariant } from '~/styles/themes'
+import { paletteColorToHex } from '~/styles/colorMath'
+import { resolveVariant } from '~/styles/themes'
 import { defaultTheme } from '~/styles/themes/default'
 import { bodyContentHeight, bodyHeight, bodySafeAreaTop } from '~/styles/tokens'
 

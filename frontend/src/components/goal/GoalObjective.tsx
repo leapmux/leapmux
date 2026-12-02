@@ -117,7 +117,7 @@ export const GoalObjective: Component<GoalObjectiveProps> = (props) => {
                     provider so the tooltip never exposes focusable buttons or
                     starts duplicate worker image reads. */}
                 <MarkdownLocalLinkProvider value={undefined}>
-                  <MarkdownText text={props.objective} disableLinkTooltips />
+                  <MarkdownText text={props.objective} disableLinkTooltips nonInteractive />
                 </MarkdownLocalLinkProvider>
               </div>
             )

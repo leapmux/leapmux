@@ -1,10 +1,10 @@
 import type { ITheme } from '@xterm/xterm'
 import type { Component } from 'solid-js'
 import type { TerminalInstance } from '~/lib/terminal'
-import type { UntrustedLinkConfirm } from '~/lib/untrustedLinks'
 import type { TerminalTab } from '~/stores/tab.types'
 import { createEffect, createMemo, For, Match, onCleanup, onMount, Show, Switch } from 'solid-js'
 import { StartupErrorBody, StartupSpinner } from '~/components/common/StartupPanel'
+import { useUntrustedLinkConfirm } from '~/components/common/untrustedLinkConfirm'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TerminalStatus } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { createKeyedRows } from '~/lib/keyedRows'
@@ -52,14 +52,6 @@ interface TerminalViewProps {
   onResize: (id: string, cols: number, rows: number) => void
   /** Called once the terminal has painted any non-whitespace content. */
   onContentReady: (id: string) => void
-  /**
-   * Asks the user before a hyperlink in the terminal opens.
-   *
-   * Threaded from the shell rather than built here, because the prompt it
-   * raises is an app-shell dialog. Each mount hands the current one to the
-   * xterm instance, which is cached and outlives this component.
-   */
-  confirmLink: UntrustedLinkConfirm
   /**
    * Whether these terminals leave their background to the surface behind them.
    * True for the quake panel, whose own background carries the user's opacity.
@@ -412,10 +404,10 @@ interface TerminalContainerProps {
   onInput: (id: string, data: Uint8Array) => void
   onResize: (id: string, cols: number, rows: number) => void
   onContentReady: (id: string) => void
-  confirmLink: UntrustedLinkConfirm
 }
 
 const TerminalContainer: Component<TerminalContainerProps> = (props) => {
+  const confirmLink = useUntrustedLinkConfirm()
   let ref: HTMLDivElement | undefined
 
   onMount(() => {
@@ -444,11 +436,9 @@ const TerminalContainer: Component<TerminalContainerProps> = (props) => {
       instances.set(id, instance)
     }
     // On every mount, and for a cached instance too: the prompt belongs to the
-    // app shell, and this component is the newest thing that can reach a live
-    // one. Tracked, so a shell that hands down a different prompt replaces the
-    // one the cached instance holds. See `TerminalInstance.setConfirmLink`.
-    const mounted = instance
-    createEffect(() => mounted.setConfirmLink(props.confirmLink))
+    // app shell (`UntrustedLinkConfirmProvider`), and this component is the
+    // newest thing that can reach a live one. See `TerminalInstance.setConfirmLink`.
+    instance.setConfirmLink(confirmLink)
 
     // xterm's `Terminal.open()` is idempotent in a way that breaks
     // re-mount: on the second call it sees `this.element` already set and
@@ -894,7 +884,6 @@ export const TerminalView: Component<TerminalViewProps> = (props) => {
                     onInput={props.onInput}
                     onResize={props.onResize}
                     onContentReady={props.onContentReady}
-                    confirmLink={props.confirmLink}
                   />
                 )}
               >

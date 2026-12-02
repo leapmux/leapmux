@@ -1,10 +1,12 @@
-import type { MarkdownBodyHtml } from './markdownRendering'
+import type { MarkdownBodyDocument } from './markdownRendering'
 import type { MarkdownRenderContext } from './renderContext'
+import type { RenderedMarkdown } from '~/lib/markdownSegments'
 import { beforeEach, describe, expect, it } from 'vitest'
-import { _resetMarkdownCache, getCachedMarkdownHtml, requestMarkdownHtml } from '~/lib/renderMarkdown'
+import { plainRenderedMarkdown, renderedMarkdownCharLength } from '~/lib/markdownSegments'
+import { _resetMarkdownCache, getCachedMarkdownDocument, requestMarkdownDocument } from '~/lib/renderMarkdown'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { fillMarkdownRenderGate } from '~/test-support/markdownRenderGate'
-import { markdownCacheNamespace, markdownHtmlForContext, MAX_ROW_CACHED_MARKDOWN_HTML_CHARS, rowCachedMarkdownHtml } from './markdownRendering'
+import { markdownCacheNamespace, markdownDocumentForContext, MAX_ROW_CACHED_MARKDOWN_HTML_CHARS, rowCachedMarkdownDocument } from './markdownRendering'
 import { createMessageRenderCacheStore, getCachedRenderValueForString, setCachedRenderValueForString } from './messageRenderCache'
 
 function rowContext(rowKey: string, extra: Omit<MarkdownRenderContext, 'renderCache'> = {}): MarkdownRenderContext {
@@ -15,16 +17,16 @@ function rowContext(rowKey: string, extra: Omit<MarkdownRenderContext, 'renderCa
 }
 
 /** A body that holds nothing for its text yet. */
-const NOTHING: MarkdownBodyHtml = { displayed: undefined, rowCached: undefined }
+const NOTHING: MarkdownBodyDocument = { displayed: undefined, rowCached: undefined }
 
-/** The HTML of `**x**`, as the Markdown worker renders it. */
-const X_HTML = '<p><strong>x</strong></p>'
+/** The rendered document of `**x**`, as the Markdown worker renders it. */
+const X_DOC = plainRenderedMarkdown('<p><strong>x</strong></p>')
 
-/** Render `text` in the Markdown worker, so that the shared cache holds its HTML, and return that HTML. */
-async function renderedInWorker(text: string): Promise<string | undefined> {
-  requestMarkdownHtml(text)
+/** Render `text` in the Markdown worker, so that the shared cache holds its document, and return that document. */
+async function renderedInWorker(text: string): Promise<RenderedMarkdown | undefined> {
+  requestMarkdownDocument(text)
   await settleWorkerReplies()
-  return getCachedMarkdownHtml(text)
+  return getCachedMarkdownDocument(text)
 }
 
 /** The text of each render that reaches the Markdown worker from now on. */
@@ -41,39 +43,40 @@ function paragraphOfHtmlLength(extra: number): string {
   return 'x'.repeat(MAX_ROW_CACHED_MARKDOWN_HTML_CHARS + extra - '<p></p>'.length)
 }
 
-describe('rowCachedMarkdownHtml', () => {
-  it('returns the HTML that the row holds under the current theme', () => {
+describe('rowCachedMarkdownDocument', () => {
+  it('returns the document that the row holds under the current theme', () => {
     const context = rowContext('row:held')
-    setCachedRenderValueForString(context, markdownCacheNamespace(), '**x**', '<p>row</p>')
-    expect(rowCachedMarkdownHtml('**x**', context)).toBe('<p>row</p>')
+    const doc = plainRenderedMarkdown('<p>row</p>')
+    setCachedRenderValueForString(context, markdownCacheNamespace(), '**x**', doc)
+    expect(rowCachedMarkdownDocument('**x**', context)).toEqual(doc)
   })
 
   it('returns undefined for a text that the row does not hold', () => {
     const context = rowContext('row:other')
-    setCachedRenderValueForString(context, markdownCacheNamespace(), '**x**', '<p>row</p>')
-    expect(rowCachedMarkdownHtml('**y**', context)).toBeUndefined()
+    setCachedRenderValueForString(context, markdownCacheNamespace(), '**x**', plainRenderedMarkdown('<p>row</p>'))
+    expect(rowCachedMarkdownDocument('**y**', context)).toBeUndefined()
   })
 
   it('ignores an entry stored under another namespace', () => {
     const context = rowContext('row:namespace')
-    setCachedRenderValueForString(context, 'markdown-html:another-theme', '**x**', '<p>old theme</p>')
-    expect(rowCachedMarkdownHtml('**x**', context)).toBeUndefined()
+    setCachedRenderValueForString(context, 'markdown-html:another-theme', '**x**', plainRenderedMarkdown('<p>old theme</p>'))
+    expect(rowCachedMarkdownDocument('**x**', context)).toBeUndefined()
   })
 
   it('returns undefined with no render cache', () => {
-    expect(rowCachedMarkdownHtml('**x**', undefined)).toBeUndefined()
-    expect(rowCachedMarkdownHtml('**x**', {})).toBeUndefined()
+    expect(rowCachedMarkdownDocument('**x**', undefined)).toBeUndefined()
+    expect(rowCachedMarkdownDocument('**x**', {})).toBeUndefined()
   })
 })
 
-describe('markdownHtmlForContext', () => {
+describe('markdownDocumentForContext', () => {
   beforeEach(() => {
     _resetMarkdownCache()
   })
 
   it('returns undefined while the worker renders a body that shows nothing yet', () => {
     const requested = recordRenderRequests()
-    expect(markdownHtmlForContext('**x**', rowContext('row:pending'), NOTHING)).toBeUndefined()
+    expect(markdownDocumentForContext('**x**', rowContext('row:pending'), NOTHING)).toBeUndefined()
     expect(requested()).toEqual(['**x**'])
   })
 
@@ -81,10 +84,10 @@ describe('markdownHtmlForContext', () => {
     const requested = recordRenderRequests()
     const context = rowContext('row:premeasure', { premeasureMode: true })
 
-    expect(markdownHtmlForContext('**x**', context, NOTHING)).toBeUndefined()
+    expect(markdownDocumentForContext('**x**', context, NOTHING)).toBeUndefined()
     expect(requested()).toEqual(['**x**'])
     await settleWorkerReplies()
-    expect(markdownHtmlForContext('**x**', context, NOTHING)).toBe(X_HTML)
+    expect(markdownDocumentForContext('**x**', context, NOTHING)).toEqual(X_DOC)
   })
 
   it('passes the row offscreen thunk through as the dispatch priority', async () => {
@@ -93,10 +96,10 @@ describe('markdownHtmlForContext', () => {
     // when the body asks, and offscreen when the gate decides.
     const gate = fillMarkdownRenderGate()
     let offscreen = false
-    markdownHtmlForContext('**x**', rowContext('row:priority', {
+    markdownDocumentForContext('**x**', rowContext('row:priority', {
       rowOffscreen: () => offscreen,
     }), NOTHING)
-    requestMarkdownHtml('A visible body.')
+    requestMarkdownDocument('A visible body.')
     offscreen = true
 
     expect(await gate.release()).toEqual(['A visible body.', '**x**'])
@@ -104,12 +107,12 @@ describe('markdownHtmlForContext', () => {
 
   it('stores a completed render in the row cache', async () => {
     const context = rowContext('row:complete')
-    markdownHtmlForContext('**x**', context, NOTHING)
+    markdownDocumentForContext('**x**', context, NOTHING)
     await settleWorkerReplies()
 
-    expect(markdownHtmlForContext('**x**', context, NOTHING)).toBe(X_HTML)
+    expect(markdownDocumentForContext('**x**', context, NOTHING)).toEqual(X_DOC)
 
-    expect(getCachedRenderValueForString(context, markdownCacheNamespace(), '**x**')).toBe(X_HTML)
+    expect(getCachedRenderValueForString(context, markdownCacheNamespace(), '**x**')).toEqual(X_DOC)
   })
 
   // The shared cache limits the characters that it holds, and the row cache keeps
@@ -120,9 +123,22 @@ describe('markdownHtmlForContext', () => {
     const context = rowContext('row:large')
     const text = paragraphOfHtmlLength(1)
     const large = await renderedInWorker(text)
-    expect(large).toHaveLength(MAX_ROW_CACHED_MARKDOWN_HTML_CHARS + 1)
+    expect(large).toBeDefined()
+    expect(renderedMarkdownCharLength(large!)).toBe(MAX_ROW_CACHED_MARKDOWN_HTML_CHARS + 1)
 
-    expect(markdownHtmlForContext(text, context, NOTHING)).toBe(large)
+    expect(markdownDocumentForContext(text, context, NOTHING)).toEqual(large)
+    expect(getCachedRenderValueForString(context, markdownCacheNamespace(), text)).toBeUndefined()
+  })
+
+  it('keeps a rich document past MAX_ROW_CACHED_MARKDOWN_HTML_CHARS out of the row cache', async () => {
+    const context = rowContext('row:rich-large')
+    const filler = 'x'.repeat(MAX_ROW_CACHED_MARKDOWN_HTML_CHARS)
+    const text = `\`\`\`mermaid\nflowchart LR\n  A --> B\n\`\`\`\n\n${filler}`
+    const large = await renderedInWorker(text)
+    expect(large?.kind).toBe('rich')
+    expect(renderedMarkdownCharLength(large!)).toBeGreaterThan(MAX_ROW_CACHED_MARKDOWN_HTML_CHARS)
+
+    expect(markdownDocumentForContext(text, context, NOTHING)).toEqual(large)
     expect(getCachedRenderValueForString(context, markdownCacheNamespace(), text)).toBeUndefined()
   })
 
@@ -130,17 +146,18 @@ describe('markdownHtmlForContext', () => {
     const context = rowContext('row:at-limit')
     const text = paragraphOfHtmlLength(0)
     const atLimit = await renderedInWorker(text)
-    expect(atLimit).toHaveLength(MAX_ROW_CACHED_MARKDOWN_HTML_CHARS)
+    expect(atLimit).toBeDefined()
+    expect(renderedMarkdownCharLength(atLimit!)).toBe(MAX_ROW_CACHED_MARKDOWN_HTML_CHARS)
 
-    markdownHtmlForContext(text, context, NOTHING)
+    markdownDocumentForContext(text, context, NOTHING)
 
-    expect(getCachedRenderValueForString(context, markdownCacheNamespace(), text)).toBe(atLimit)
+    expect(getCachedRenderValueForString(context, markdownCacheNamespace(), text)).toEqual(atLimit)
   })
 
   it('caches nothing for a pending body', async () => {
     const hold = holdWorkerReplies('lib/markdownWorker.ts')
     const context = rowContext('row:nothing')
-    markdownHtmlForContext('**x**', context, NOTHING)
+    markdownDocumentForContext('**x**', context, NOTHING)
     await settleWorkerReplies()
 
     expect(hold.pending()).toBe(1)
@@ -149,19 +166,21 @@ describe('markdownHtmlForContext', () => {
 
   it('serves the row cache without a request', () => {
     const requested = recordRenderRequests()
-    expect(markdownHtmlForContext('**x**', rowContext('row:cached'), {
+    const rowDoc = plainRenderedMarkdown('<p>row</p>')
+    expect(markdownDocumentForContext('**x**', rowContext('row:cached'), {
       displayed: undefined,
-      rowCached: '<p>row</p>',
-    })).toBe('<p>row</p>')
+      rowCached: rowDoc,
+    })).toEqual(rowDoc)
     expect(requested()).toEqual([])
   })
 
-  it('serves the row cache in place of the old-theme HTML that the body displays', () => {
+  it('serves the row cache in place of the old-theme document that the body displays', () => {
     const requested = recordRenderRequests()
-    expect(markdownHtmlForContext('**x**', rowContext('row:cached-theme'), {
-      displayed: '<p>old theme</p>',
-      rowCached: '<p>row</p>',
-    })).toBe('<p>row</p>')
+    const rowDoc = plainRenderedMarkdown('<p>row</p>')
+    expect(markdownDocumentForContext('**x**', rowContext('row:cached-theme'), {
+      displayed: plainRenderedMarkdown('<p>old theme</p>'),
+      rowCached: rowDoc,
+    })).toEqual(rowDoc)
     expect(requested()).toEqual([])
   })
 
@@ -170,8 +189,8 @@ describe('markdownHtmlForContext', () => {
     await renderedInWorker('**x**')
     const requested = recordRenderRequests()
 
-    expect(markdownHtmlForContext('**x**', context, NOTHING)).toBe(X_HTML)
-    expect(getCachedRenderValueForString(context, markdownCacheNamespace(), '**x**')).toBe(X_HTML)
+    expect(markdownDocumentForContext('**x**', context, NOTHING)).toEqual(X_DOC)
+    expect(getCachedRenderValueForString(context, markdownCacheNamespace(), '**x**')).toEqual(X_DOC)
     expect(requested()).toEqual([])
   })
 
@@ -188,14 +207,15 @@ describe('markdownHtmlForContext', () => {
         syntaxHighlightingPaused: () => true,
       },
     ],
-  ] as const)('keeps the displayed HTML while %s, even when a newer render exists', async (_label, flags) => {
+  ] as const)('keeps the displayed document while %s, even when a newer render exists', async (_label, flags) => {
     await renderedInWorker('**x**')
     const requested = recordRenderRequests()
+    const displayed = plainRenderedMarkdown('<p>displayed</p>')
 
-    expect(markdownHtmlForContext('**x**', rowContext('row:stable', flags), {
-      displayed: '<p>displayed</p>',
-      rowCached: '<p>row</p>',
-    })).toBe('<p>displayed</p>')
+    expect(markdownDocumentForContext('**x**', rowContext('row:stable', flags), {
+      displayed,
+      rowCached: plainRenderedMarkdown('<p>row</p>'),
+    })).toEqual(displayed)
     expect(requested()).toEqual([])
   })
 
@@ -216,35 +236,37 @@ describe('markdownHtmlForContext', () => {
     const requested = recordRenderRequests()
     const context = rowContext('row:first', flags)
 
-    expect(markdownHtmlForContext('**x**', context, NOTHING)).toBeUndefined()
+    expect(markdownDocumentForContext('**x**', context, NOTHING)).toBeUndefined()
     expect(requested()).toEqual(['**x**'])
     await settleWorkerReplies()
-    expect(markdownHtmlForContext('**x**', context, NOTHING)).toBe(X_HTML)
+    expect(markdownDocumentForContext('**x**', context, NOTHING)).toEqual(X_DOC)
   })
 
-  it('keeps the old-theme HTML while the new theme renders, instead of turning pending', () => {
+  it('keeps the old-theme document while the new theme renders, instead of turning pending', () => {
     // A theme change empties the caches and moves the namespace, so the body has
-    // no current-theme HTML. What it displays stays until the new render lands.
+    // no current-theme document. What it displays stays until the new render lands.
     const requested = recordRenderRequests()
-    expect(markdownHtmlForContext('**x**', rowContext('row:theme'), {
-      displayed: '<p>old theme</p>',
+    const oldTheme = plainRenderedMarkdown('<p>old theme</p>')
+    expect(markdownDocumentForContext('**x**', rowContext('row:theme'), {
+      displayed: oldTheme,
       rowCached: undefined,
-    })).toBe('<p>old theme</p>')
+    })).toEqual(oldTheme)
     expect(requested()).toEqual(['**x**'])
   })
 
   it('switches to the new render as soon as it lands', async () => {
     const context = rowContext('row:theme-landed')
-    const body: MarkdownBodyHtml = { displayed: '<p>old theme</p>', rowCached: undefined }
-    expect(markdownHtmlForContext('**x**', context, body)).toBe('<p>old theme</p>')
+    const oldTheme = plainRenderedMarkdown('<p>old theme</p>')
+    const body: MarkdownBodyDocument = { displayed: oldTheme, rowCached: undefined }
+    expect(markdownDocumentForContext('**x**', context, body)).toEqual(oldTheme)
     await settleWorkerReplies()
 
-    expect(markdownHtmlForContext('**x**', context, body)).toBe(X_HTML)
+    expect(markdownDocumentForContext('**x**', context, body)).toEqual(X_DOC)
   })
 
   it('returns undefined with no render context and no render', () => {
     const requested = recordRenderRequests()
-    expect(markdownHtmlForContext('**x**', undefined, NOTHING)).toBeUndefined()
+    expect(markdownDocumentForContext('**x**', undefined, NOTHING)).toBeUndefined()
     expect(requested()).toEqual(['**x**'])
   })
 
@@ -254,10 +276,11 @@ describe('markdownHtmlForContext', () => {
       syntaxHighlightingPaused: () => paused,
     })
     await renderedInWorker('**x**')
-    const body: MarkdownBodyHtml = { displayed: '<p>displayed</p>', rowCached: undefined }
+    const displayed = plainRenderedMarkdown('<p>displayed</p>')
+    const body: MarkdownBodyDocument = { displayed, rowCached: undefined }
 
-    expect(markdownHtmlForContext('**x**', context, body)).toBe('<p>displayed</p>')
+    expect(markdownDocumentForContext('**x**', context, body)).toEqual(displayed)
     paused = false
-    expect(markdownHtmlForContext('**x**', context, body)).toBe(X_HTML)
+    expect(markdownDocumentForContext('**x**', context, body)).toEqual(X_DOC)
   })
 })

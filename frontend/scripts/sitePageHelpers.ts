@@ -123,6 +123,18 @@ export async function settleSyntaxColors(page: Page, capture: string): Promise<v
     console.warn(`  ${capture}: the syntax colors still changed after about 15 s, so the capture can show plain code`)
 }
 
+/** Wait until every visible Mermaid diagram on the page has replaced its pending skeleton with an SVG. */
+export async function settleMermaidCards(page: Page, capture: string): Promise<void> {
+  try {
+    await waitFor(`${capture} Mermaid diagrams rendered`, async () => {
+      return (await page.locator('[data-testid="mermaid-pending"]:visible').count()) === 0
+    }, 15_000, 100)
+  }
+  catch {
+    console.warn(`  ${capture}: a Mermaid diagram is still pending after 15 s`)
+  }
+}
+
 /** Wait for the syntax colors of a code view that the capture is about, and fail without them. */
 export async function requireSyntaxColors(page: Page, capture: string): Promise<void> {
   if (!await waitForSyntaxColors(page, { expectCode: true }))
@@ -155,6 +167,7 @@ export async function snap(
   if (activeSnapFilter && !activeSnapFilter.has(name))
     return
   const outPath = join(OUT_DIR, `${name}-${theme}.png`)
+  await settleMermaidCards(page, `${name}-${theme}`)
   await settleSyntaxColors(page, `${name}-${theme}`)
   await page.screenshot({ path: outPath, clip, animations: 'disabled' })
   if (theme === 'light')

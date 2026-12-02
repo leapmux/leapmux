@@ -24,6 +24,11 @@ disableKinds: ["taxonomy", "term"]
 # CI must check out full history (fetch-depth: 0) for accurate per-file dates.
 enableGitInfo: true
 
+# Keep Hugo from writing an untracked jsconfig.json into site/assets/ when
+# js.Build resolves mounted TypeScript helpers from ../frontend/.
+build:
+  noJSConfigInAssets: true
+
 # Emit /llms.txt, /llms-small.txt, and /llms-full.txt on the home page and a
 # clean Markdown companion (`/docs/.../index.md`) for every documentation page
 # so coding agents and LLM clients can read plain Markdown instead of HTML chrome.
@@ -137,6 +142,9 @@ module:
     # The name that the `leapmux` CLI gives each agent, for the agent pages.
     - source: ../contracts/providers.json
       target: data/provider_contract.json
+    # Shared framework-free clipboard fallback bundled into copy-prompt.js via js.Build.
+    - source: ../frontend/src/lib/clipboardCore.ts
+      target: assets/js/lib/clipboard-core.ts
 
 markup:
   goldmark:

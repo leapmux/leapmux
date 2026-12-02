@@ -67,7 +67,7 @@ export const RUST_SPDX_LICENSE_SOURCES = {
 // ---------------------------------------------------------------------------
 
 /** Names (case-insensitive) that indicate a license file. */
-const LICENSE_NAMES_RE = /^(?:licen[cs]e|copying|notice|unlicense)(?:[-_. ].+)?$/i
+const LICENSE_NAMES_RE = /^(?:(?:mit|apache|bsd|isc|mpl|lgpl|gpl|agpl|cc0)[-_ ])?(?:licen[cs]e|copying|notice|unlicense)(?:[-_. ].+)?$/i
 
 function isStrictlyInside(dir, boundary) {
   const rel = relative(boundary, dir)
@@ -114,7 +114,7 @@ function findLicenseFiles(dir, stopAt = dir) {
  * while strictly inside `stopAt` (`stopAt` exclusive; when `stopAt` equals
  * `dir`, inspects only `dir`). Returns the file path or null.
  */
-function findLicenseFile(dir, stopAt = dir) {
+export function findLicenseFile(dir, stopAt = dir) {
   return findLicenseFiles(dir, stopAt)[0] ?? null
 }
 

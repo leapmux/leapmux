@@ -67,6 +67,117 @@ export interface MarkdownRenderContext {
    * markdown context, and undefined is the live "absent for now" state.
    */
   rowOffscreen?: (() => boolean) | undefined
+  /** ISO timestamp of the owning message (used to anchor relative dates in Gantt diagrams). */
+  createdAt?: string | undefined
+  /** Read a persisted per-block string UI state value (readable in premeasureMode as well). */
+  getBlockUiState?: ((blockKey: string) => string | undefined) | undefined
+  /** Write a persisted per-block string UI state value (undefined in premeasureMode). */
+  setBlockUiState?: ((blockKey: string, value: string) => void) | undefined
+  /** Prefix prepended to per-block UI state keys across sibling Markdown bodies in one row. */
+  blockKeyPrefix?: string | undefined
+}
+
+/**
+ * Overlay own properties from `overrides` onto a descriptor-forwarding copy of
+ * `base`. Walks `base`'s prototype chain up to `Object.prototype` so reactive
+ * getters on both plain contexts and `Object.create(baseContext)` overlays stay
+ * live without premature evaluation, binds every forwarded read/write to `base`,
+ * preserves `Symbol` keys and non-enumerable own/overlay properties (such as
+ * `createRowBodyContext`'s `getMessageUiState`/`setMessageUiState`), and skips
+ * non-enumerable class prototype members such as `constructor`.
+ */
+export function overlayRenderContext<T extends object>(
+  base: T | undefined,
+  overrides: Partial<T>,
+): T {
+  const overlay = {} as T
+  const overrideKeys = new Set<PropertyKey>(Reflect.ownKeys(overrides))
+
+  if (base !== undefined) {
+    const seen = new Set<PropertyKey>(overrideKeys)
+    for (
+      let proto: object | null = base;
+      proto !== null && proto !== Object.prototype;
+      proto = Object.getPrototypeOf(proto) as object | null
+    ) {
+      for (const key of Reflect.ownKeys(proto)) {
+        if (seen.has(key))
+          continue
+        const descriptor = Object.getOwnPropertyDescriptor(proto, key)
+        if (!descriptor)
+          continue
+        const isAccessor = descriptor.get !== undefined || descriptor.set !== undefined
+        const isInheritedClassMember = proto !== base
+          && !descriptor.enumerable
+          && !isAccessor
+          && Object.hasOwn(proto, 'constructor')
+        if (isInheritedClassMember)
+          continue
+        seen.add(key)
+        const canWrite = isAccessor
+          ? descriptor.set !== undefined
+          : descriptor.writable === true
+        Object.defineProperty(overlay, key, {
+          get: () => Reflect.get(base, key, base),
+          ...(canWrite
+            ? {
+                set: (value: unknown) => {
+                  Reflect.set(base, key, value, base)
+                },
+              }
+            : {}),
+          enumerable: descriptor.enumerable || isAccessor,
+          configurable: true,
+        })
+      }
+    }
+  }
+
+  for (const key of overrideKeys) {
+    const descriptor = Object.getOwnPropertyDescriptor(overrides, key)
+    if (descriptor)
+      Object.defineProperty(overlay, key, descriptor)
+  }
+
+  return overlay
+}
+
+/**
+ * Return a descriptor-forwarding copy of `context` whose `readiness` property is
+ * set to `readiness` without evaluating any reactive getter on `context`.
+ */
+export function withRenderReadiness(
+  context: MarkdownRenderContext | undefined,
+  readiness: RenderReadiness | undefined,
+): MarkdownRenderContext | undefined {
+  if (context === undefined && readiness === undefined)
+    return undefined
+  return overlayRenderContext<MarkdownRenderContext>(context, { readiness })
+}
+
+/**
+ * Return a descriptor-forwarding copy of `context` whose `blockKeyPrefix`
+ * composes `scope` onto any outer prefix without evaluating getters on `context`.
+ */
+export function withBlockKeyScope<T extends MarkdownRenderContext>(
+  context: T,
+  scope: string,
+): T
+export function withBlockKeyScope<T extends MarkdownRenderContext>(
+  context: T | undefined,
+  scope: string,
+): T | undefined
+export function withBlockKeyScope<T extends MarkdownRenderContext>(
+  context: T | undefined,
+  scope: string,
+): T | undefined {
+  if (context === undefined || scope === '')
+    return context
+  return overlayRenderContext<T>(context, {
+    get blockKeyPrefix() {
+      return `${context.blockKeyPrefix ?? ''}${scope}`
+    },
+  } as Partial<T>)
 }
 
 /** Return true when a renderer must keep the displayed syntax stable. */
@@ -178,7 +289,6 @@ export interface ToolProgressSource {
 
 /** The capabilities that the common tool-row layout uses. */
 export interface ToolLayoutContext extends MarkdownRenderContext {
-  createdAt?: string
   onCopyJson?: () => void
   jsonCopied?: () => boolean
   spanColor?: number

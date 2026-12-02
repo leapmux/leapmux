@@ -44,13 +44,28 @@ describe('parseMediaSelection', () => {
   })
 
   it('selects self-contained screenshots without requiring main workspace or videoBrowser', () => {
-    const plan = parseMediaSelection(['transcript-scroll-rail-lens', 'site/static/images/docs/login-page-dark.png', 'ssh-host-dialog'])
+    const plan = parseMediaSelection([
+      'transcript-scroll-rail-lens',
+      'site/static/images/docs/login-page-dark.png',
+      'ssh-host-dialog',
+      'mobile-layout',
+    ])
     expect(plan.mode).toBe('run')
     if (plan.mode !== 'run')
       return
     expect(plan.isFiltered).toBe(true)
-    expect([...plan.screenshots].toSorted()).toEqual(['login-page', 'ssh-host-dialog', 'transcript-scroll-rail-lens'])
-    expect([...plan.groups].toSorted()).toEqual(['login', 'ssh-hosts', 'transcript-nav-views'])
+    expect([...plan.screenshots].toSorted()).toEqual([
+      'login-page',
+      'mobile-layout',
+      'ssh-host-dialog',
+      'transcript-scroll-rail-lens',
+    ])
+    expect([...plan.groups].toSorted()).toEqual([
+      'login',
+      'mobile',
+      'ssh-hosts',
+      'transcript-nav-views',
+    ])
     expect(plan.clips).toEqual([])
     expect(plan.needsMainWorkspace).toBe(false)
     expect(plan.needsSshFixture).toBe(true)

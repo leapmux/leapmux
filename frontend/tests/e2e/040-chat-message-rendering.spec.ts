@@ -1,8 +1,8 @@
 import { expect } from '@playwright/test'
 import { test } from './fixtures'
-import { sendScriptedTurn } from './helpers/scriptedTurn'
+import { sendScriptedMarkdownTurn, sendScriptedTurn } from './helpers/scriptedTurn'
 import { COARSE_POINTER_METRICS, touchDown } from './helpers/touch'
-import { assistantBubbles, bandRows, chatScrollContainer, firstAssistantBubble, measureAgainstChatList, measureBubbleEdges, messageContents, readAttached, sendMessage, userBubbles, waitForAgentIdle } from './helpers/ui'
+import { assistantBubbles, bandRows, chatScrollContainer, firstAssistantBubble, measureAgainstChatList, measureBubbleEdges, messageContents, readAttached, userBubbles } from './helpers/ui'
 
 /**
  * Smoke test for end-to-end chat rendering: user input → real LLM response →
@@ -50,10 +50,7 @@ test.describe('Chat Message Rendering', () => {
       '| --- |',
       '| [the table link](https://example.com/table) |',
     ].join('\n')
-    const step = await modelScript.queue({ text: answer })
-    await sendMessage(page, modelScript.prompt('Reply with three links.'))
-    await modelScript.waitForSteps(step + 1)
-    await waitForAgentIdle(page)
+    await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Reply with three links.', answer })
 
     for (const name of ['the paragraph link', 'the list link', 'the table link']) {
       const link = assistantBubbles(page).getByRole('link', { name })
@@ -79,10 +76,7 @@ test.describe('Chat Message Rendering', () => {
     ].join('\n\n')
     // Four times the 32 KB that used to switch a body to plain text.
     expect(answer.length).toBeGreaterThan(128 * 1024)
-    const step = await modelScript.queue({ text: answer })
-    await sendMessage(page, modelScript.prompt('Reply with a large Markdown document.'))
-    await modelScript.waitForSteps(step + 1)
-    await waitForAgentIdle(page)
+    await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Reply with a large Markdown document.', answer })
 
     const content = assistantBubbles(page)
       .filter({ hasText: 'Large reply end' })

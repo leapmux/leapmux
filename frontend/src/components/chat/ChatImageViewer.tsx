@@ -1,10 +1,9 @@
 import type { JSX } from 'solid-js'
 import type { ChatImageResolution } from './chatImageResolve'
 import type { MessageContextResolver } from './messageContextResolver'
-import type { ZoomMode } from '~/components/fileviewer/ImageToolbar'
 import { createEffect, createMemo, createSignal, Match, on, onCleanup, Switch } from 'solid-js'
+import { PanZoomImage } from '~/components/common/PanZoomImage'
 import * as styles from '~/components/fileviewer/FileViewer.css'
-import { ImageRender } from '~/components/fileviewer/ImageFileView'
 import { base64ToUint8Array } from '~/lib/base64'
 import { imageRenderInfo, parseDataImageUrl } from '~/lib/imageBlocks'
 import { resolveChatImage } from './chatImageResolve'
@@ -20,7 +19,7 @@ import { resolveChatImage } from './chatImageResolve'
  * screenshot rides along in a layer that is swept and mirrored for other
  * reasons.
  *
- * Rendering reuses `ImageRender` -- the same pane, toolbar and pinch-zoom the
+ * Rendering reuses `PanZoomImage` -- the same pane, toolbar and pinch-zoom the
  * file viewer uses for an image on disk.
  */
 export function ChatImageViewer(props: {
@@ -33,7 +32,6 @@ export function ChatImageViewer(props: {
   messages: MessageContextResolver | undefined
 }): JSX.Element {
   const [resolution, setResolution] = createSignal<ChatImageResolution>({ status: 'pending' })
-  const [zoom, setZoom] = createSignal<ZoomMode>('fit')
 
   // The tile passes each prop through a getter over the whole image tab, so a
   // patch of the tab notifies every prop, even one whose value it kept. A memo
@@ -50,7 +48,7 @@ export function ChatImageViewer(props: {
   // `await`, and when the message is already in the loaded window it reaches
   // none -- `getLoadedMessageBySeq` walks `messagesByAgent` inside the effect.
   // The effect then re-runs for every row the agent appends, and each re-run
-  // resets the resolution to `pending`: `ImageRender` unmounts, its blob URL is
+  // resets the resolution to `pending`: `PanZoomImage` unmounts, its blob URL is
   // revoked, the pan is lost, and the image decodes again. `on()` runs the body
   // untracked, and the memos above change only with a value, so only a new
   // reference resolves again.
@@ -97,12 +95,10 @@ export function ChatImageViewer(props: {
     <Switch fallback={<div class={styles.loadingState}>Loading image…</div>}>
       <Match when={bytes()}>
         {decoded => (
-          <ImageRender
+          <PanZoomImage
             content={decoded().content}
             mimeType={decoded().mimeType}
             name={imageDescription() || props.title || 'Image'}
-            zoom={zoom()}
-            onZoomChange={setZoom}
           />
         )}
       </Match>

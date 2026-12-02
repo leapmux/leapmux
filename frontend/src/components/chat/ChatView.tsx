@@ -368,7 +368,15 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   // The cap protects the currently-rendered rows (the mounted rows of the height cache)
   // so an on-screen row's choice is never the eviction target. The state is keyed by the
   // message, and a pending row draws its request's message and reads its state.
-  const { getLocalDiffView, setLocalDiffView, getMessageUiBool, setMessageUiBool, getUiVersion } = createMessageUiState({
+  const {
+    getLocalDiffView,
+    setLocalDiffView,
+    getMessageUiBool,
+    setMessageUiBool,
+    getBlockUiState,
+    setBlockUiState,
+    getUiVersion,
+  } = createMessageUiState({
     protectedIds: () => new Set(Array.from(heightCache.mountedIds, messageIdOfRow)),
   })
   const renderCacheStore = createMessageRenderCacheStore()
@@ -869,6 +877,13 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     },
     get setMessageUiState() {
       return (key: MessageUiKey, value: boolean) => setMessageUiBool(entry.message.id, key, value)
+    },
+    get getBlockUiState() {
+      return (blockKey: string) => getBlockUiState(entry.message.id, blockKey)
+    },
+    get setBlockUiState() {
+      return (blockKey: string, value: string) =>
+        setBlockUiState(entry.message.id, blockKey, value)
     },
     get getHeightDebug() {
       return () => virt.heightDebugOfId(entry.rowId)

@@ -1,0 +1,41 @@
+{{- .Page.Store.Set "hasMermaid" true -}}
+{{- $normalized := strings.TrimSpace (replace .Inner "\r\n" "\n") -}}
+{{- $hash := sha256 $normalized -}}
+{{- $dimStyle := "" -}}
+{{- $mermaidData := hugo.Data.generated.mermaid_diagrams -}}
+{{- with $mermaidData -}}
+  {{- with .dimensions -}}
+    {{- with index . $hash -}}
+      {{- $dimStyle = printf "--lm-mermaid-w:%d;--lm-mermaid-h:%d" (int .width) (int .height) -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+{{- $icons := false -}}
+{{- with $mermaidData -}}
+  {{- $icons = .icons -}}
+{{- end -}}
+{{- if not (and $icons $icons.copy $icons.download $icons.expand) -}}
+  {{- errorf "render-codeblock-mermaid.html: missing data/generated/mermaid_diagrams.json icons; run `task prepare-site-diagrams`" -}}
+{{- end -}}
+<figure class="lm-mermaid-card not-prose" data-lm-mermaid-card data-lm-mermaid-state="pending">
+  <div class="lm-mermaid-header" data-pagefind-ignore>
+    <div class="lm-mermaid-segmented" role="radiogroup" aria-label="Diagram view">
+      <button type="button" class="lm-mermaid-segment" role="radio" aria-checked="true" tabindex="0" data-lm-mermaid-view="diagram">Diagram</button>
+      <button type="button" class="lm-mermaid-segment" role="radio" aria-checked="false" tabindex="-1" data-lm-mermaid-view="source">Source</button>
+    </div>
+    <div class="lm-mermaid-actions">
+      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-copy aria-label="Copy source" title="Copy source">
+        {{ $icons.copy | safeHTML }}
+      </button>
+      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-download aria-label="Download SVG" title="Download SVG" hidden>
+        {{ $icons.download | safeHTML }}
+      </button>
+      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-expand aria-label="Expand diagram" title="Expand diagram" hidden>
+        {{ $icons.expand | safeHTML }}
+      </button>
+    </div>
+  </div>
+  <div class="lm-mermaid-stage" data-lm-mermaid-stage data-pagefind-ignore{{ with $dimStyle }} style="{{ . | safeCSS }}"{{ end }}></div>
+  <div class="lm-mermaid-error" data-lm-mermaid-error role="alert" data-pagefind-ignore hidden></div>
+  <div class="lm-mermaid-source" data-lm-mermaid-source><pre data-lm-mermaid-source-text><code>{{ .Inner }}</code></pre></div>
+</figure>

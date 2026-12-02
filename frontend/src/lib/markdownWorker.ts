@@ -1,9 +1,11 @@
+import type { RenderedMarkdown } from './markdownSegments'
 import type { SyntaxThemePair } from './syntaxThemes'
 import { ensureHighlightsWasm, getHighlightsStatus } from './highlightsCore'
 import { createMarkdownProcessor, renderPlainOrSource, renderWithPlainFallback } from './markdownProcessor'
 import { collectNewSyntaxStyles } from './syntaxStyleClass'
 import { loadSyntaxPair } from './syntaxThemes'
 import { createPairKeyedCache } from './syntaxThemeState'
+import { installSerializedWorkerHandler } from './workerMessageQueue'
 
 // ---------------------------------------------------------------------------
 // Markdown render worker
@@ -29,7 +31,7 @@ export interface MarkdownRenderRequest {
 export interface MarkdownRenderResponse {
   type: 'render-result'
   id: number
-  html: string
+  document: RenderedMarkdown
   /**
    * True when this render degraded because WASM fetch or a theme chunk load
    * failed transiently -- NOT when WASM is permanently unavailable (no SIMD or
@@ -37,7 +39,7 @@ export interface MarkdownRenderResponse {
    * retryable render as permanent; a later re-dispatch may highlight it once
    * the load recovers.
    *
-   * Always false when the parser failed and `html` shows the escaped source:
+   * Always false when the parser failed and `document` shows the escaped source:
    * every processor shares that parser, so a re-dispatch would fail the same way.
    */
   retryable: boolean
@@ -45,15 +47,16 @@ export interface MarkdownRenderResponse {
    * className -> CSS declaration for each shared token-style class this worker
    * has minted SINCE ITS LAST RESPONSE (see collectNewSyntaxStyles). The worker
    * has no document to inject rules into, so the main thread must
-   * (ensureSyntaxStyleRules) before the HTML renders, and also when it discards
-   * the HTML, because no later response carries these declarations again.
+   * (ensureSyntaxStyleRules) before the document renders, and also when it
+   * discards the document, because no later response carries these declarations
+   * again.
    *
-   * A DELTA, not the dictionary of `html`. `html` can use a class that an
-   * earlier render of this worker minted, and this omits it. It can also hold a
-   * class that `html` does not use, from a render that fell back to plain
+   * A DELTA, not the dictionary of `document`. `document` can use a class that
+   * an earlier render of this worker minted, and this omits it. It can also hold
+   * a class that `document` does not use, from a render that fell back to plain
    * Markdown after the highlighter minted it. Usually it is empty, because the
    * declarations of a theme saturate after the first few code blocks. A caller
-   * that needs the dictionary of `html` builds it on the main thread (see
+   * that needs the dictionary of `document` builds it on the main thread (see
    * syntaxStylesUsedBy).
    */
   styles: Record<string, string>
@@ -77,7 +80,7 @@ const processorFor = createPairKeyedCache<ReturnType<typeof createMarkdownProces
  * pair of the page.
  */
 export async function answerMarkdownRequest(msg: MarkdownRenderRequest): Promise<MarkdownRenderResponse> {
-  let html: string
+  let document: RenderedMarkdown
   let retryable = false
   try {
     // Keep WASM init inside the try so an unexpected throw still answers with a
@@ -88,7 +91,7 @@ export async function answerMarkdownRequest(msg: MarkdownRenderRequest): Promise
     const ready = await ensureHighlightsWasm()
     if (!ready) {
       const output = renderPlainOrSource(msg.text)
-      html = output.html
+      document = output.document
       // Permanent WASM unavailability (no SIMD or CSP rejection) never recovers,
       // so return `retryable: false` to prevent retry storms. Transient fetch
       // failure (`'failed'`) stays retryable when the body parsed.
@@ -102,7 +105,7 @@ export async function answerMarkdownRequest(msg: MarkdownRenderRequest): Promise
         processorFor(msg.syntax, () => createMarkdownProcessor(themes)),
         msg.text,
       )
-      html = output.html
+      document = output.document
     }
   }
   catch {
@@ -111,45 +114,20 @@ export async function answerMarkdownRequest(msg: MarkdownRenderRequest): Promise
     // A body that shows its source because the parser failed is not retryable:
     // the highlighted processor shares that parser.
     const output = renderPlainOrSource(msg.text)
-    html = output.html
+    document = output.document
     retryable = output.parsed
   }
   return {
     type: 'render-result',
     id: msg.id,
-    html,
+    document,
     retryable,
     styles: collectNewSyntaxStyles(),
   }
 }
 
-/** Render one request and post its reply. */
-async function renderAndReply(msg: MarkdownRenderRequest): Promise<void> {
-  globalThis.postMessage(await answerMarkdownRequest(msg))
-}
-
-/**
- * Settles once the request that arrived last is finished, whether its reply was
- * posted or not. Each request starts only then, so this worker renders one
- * request at a time and answers in arrival order.
- *
- * The client depends on that order. It charges its time budget to the request at
- * the front of its queue (see `createWorkerClient`), so a request must not wait
- * for a theme or WASM load while a later one parses. If it did, the later parse
- * would use up the budget of the earlier request, and the client would fail the
- * earlier request in its place.
- */
-let previousReply: Promise<void> = Promise.resolve()
-
-globalThis.onmessage = (e: MessageEvent<MarkdownRenderRequest>): Promise<void> | undefined => {
-  const msg = e.data
-  if (msg.type !== 'render')
-    return undefined
-  const reply = previousReply.then(() => renderAndReply(msg))
-  // A rejection leaves this request without a reply, but must not stop the
-  // requests behind it.
-  previousReply = reply.catch((error: unknown) => {
-    console.error('[markdownWorker] a render failed before its reply was posted:', error)
-  })
-  return reply
-}
+installSerializedWorkerHandler<MarkdownRenderRequest, MarkdownRenderResponse>(
+  'render',
+  'markdownWorker',
+  answerMarkdownRequest,
+)

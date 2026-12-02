@@ -2,6 +2,7 @@
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
+import { computeDiagramPaletteVars, DIAGRAM_POLARITY_VARS } from '../frontend/src/styles/diagramPaletteCore.ts'
 import { walkFilesByExtension, withDocument } from './built-site.mjs'
 
 /** Check that the built CSS shows one provider icon per slot in both themes. */
@@ -108,7 +109,7 @@ function hexChannels(hex) {
 
 /**
  * Check the gray steps that the site mixes from the contract (SITE_GRAY_STEPS): each `--lm-site-gray-<step>` is one
- * hex color, which Mermaid can read, between its two tokens of `theme`, and `--hx-color-gray-<step>` uses it.
+ * hex color between its two tokens of `theme`, and `--hx-color-gray-<step>` uses it.
  */
 export function verifySiteGrays(publicDir, theme) {
   const stylesheet = mainStylesheet(publicDir)
@@ -218,7 +219,7 @@ export function verifyThemeColors(publicDir, theme) {
       errors.push(`${rel}: the ${mode} inputs of the primary scale are not numbers`)
       continue
     }
-    const expected = [1, 3, 5].map(start => Number.parseInt(primary[mode].slice(start, start + 2), 16))
+    const expected = hexChannels(primary[mode])
     const actual = hslToRgb(hue, saturation / 100, (lightness / 100) * HEXTRA_PRIMARY_600_LIGHTNESS)
     if (actual.some((part, channel) => Math.abs(part - expected[channel]) > 1))
       errors.push(`${rel}: the ${mode} primary scale gives rgb(${actual.join(' ')}) at step 600, expected ${primary[mode]}`)
@@ -231,10 +232,220 @@ function normalizeCssNumber(value) {
   return value.trim().replace(/(^|[\s(/,])\.(\d)/g, '$10.$2')
 }
 
+/** Normalize a CSS scrim `rgb(r g b / a)` literal across minified whitespace and trailing decimal zeros. */
+function normalizeCssColorExpr(value) {
+  return normalizeCssNumber(value)
+    .replace(/\s*\/\s*/g, ' / ')
+    .replace(/\s+/g, ' ')
+    .replace(/(\d\.\d*[1-9])0+(?=[)\s]|$)/g, '$1')
+}
+
+/** Strip CSS block comments outside quoted strings while keeping token separation. */
+function stripCssComments(css) {
+  let out = ''
+  let quote = null
+  for (let i = 0; i < css.length; i++) {
+    const ch = css[i]
+    if (ch === '\\') {
+      out += ch
+      if (i + 1 < css.length)
+        out += css[++i]
+      continue
+    }
+    if (quote) {
+      out += ch
+      if (ch === quote)
+        quote = null
+      continue
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch
+      out += ch
+      continue
+    }
+    if (ch === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2)
+      out += ' '
+      if (end === -1)
+        break
+      i = end + 1
+      continue
+    }
+    out += ch
+  }
+  return out
+}
+
+/** Find the closing `}` matching the `{` at `openIndex`, respecting escapes, nested braces, and quoted strings. */
+function findMatchingBrace(css, openIndex) {
+  let depth = 1
+  let quote = null
+  for (let i = openIndex + 1; i < css.length; i++) {
+    const ch = css[i]
+    if (ch === '\\') {
+      i++
+      continue
+    }
+    if (quote) {
+      if (ch === quote)
+        quote = null
+      continue
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch
+      continue
+    }
+    if (ch === '{') {
+      depth++
+    }
+    else if (ch === '}') {
+      depth--
+      if (depth === 0)
+        return i
+    }
+  }
+  return -1
+}
+
+/** Remove nested `{ ... }` blocks from a rule body, leaving its direct declarations separated by `;`. */
+function stripNestedRuleBlocks(body) {
+  let out = ''
+  let quote = null
+  let stmtStart = 0
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]
+    if (ch === '\\') {
+      i++
+      continue
+    }
+    if (quote) {
+      if (ch === quote)
+        quote = null
+      continue
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch
+      continue
+    }
+    if (ch === ';') {
+      out += body.slice(stmtStart, i + 1)
+      stmtStart = i + 1
+      continue
+    }
+    if (ch === '{') {
+      const closeIndex = findMatchingBrace(body, i)
+      if (closeIndex === -1)
+        break
+      if (out.length > 0 && !out.endsWith(';'))
+        out += ';'
+      i = closeIndex
+      stmtStart = closeIndex + 1
+    }
+  }
+  if (stmtStart < body.length)
+    out += body.slice(stmtStart)
+  return out
+}
+
+/** Split a CSS selector list on top-level commas outside escapes, parentheses, brackets, and quoted strings. */
+function splitSelectorList(prelude) {
+  const selectors = []
+  let start = 0
+  let parenDepth = 0
+  let bracketDepth = 0
+  let quote = null
+  for (let i = 0; i < prelude.length; i++) {
+    const ch = prelude[i]
+    if (ch === '\\') {
+      i++
+      continue
+    }
+    if (quote) {
+      if (ch === quote)
+        quote = null
+      continue
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch
+    }
+    else if (ch === '(') {
+      parenDepth++
+    }
+    else if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1)
+    }
+    else if (ch === '[') {
+      bracketDepth++
+    }
+    else if (ch === ']') {
+      bracketDepth = Math.max(0, bracketDepth - 1)
+    }
+    else if (ch === ',' && parenDepth === 0 && bracketDepth === 0) {
+      selectors.push(prelude.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  selectors.push(prelude.slice(start).trim())
+  return selectors
+}
+
+/** Extract direct declarations from matching `:root` or `.dark` rule blocks, including inside `@layer` wrappers. */
+function extractRuleBlocks(css, selector) {
+  const clean = stripCssComments(css)
+  const collected = []
+
+  const scan = (source) => {
+    let i = 0
+    let quote = null
+    let preludeStart = 0
+    while (i < source.length) {
+      const ch = source[i]
+      if (ch === '\\') {
+        i += 2
+        continue
+      }
+      if (quote) {
+        if (ch === quote)
+          quote = null
+        i++
+        continue
+      }
+      if (ch === '\'' || ch === '"') {
+        quote = ch
+        i++
+        continue
+      }
+      if (ch === ';') {
+        preludeStart = i + 1
+        i++
+        continue
+      }
+      if (ch === '{') {
+        const closeIndex = findMatchingBrace(source, i)
+        if (closeIndex === -1)
+          break
+        const prelude = source.slice(preludeStart, i).trim()
+        const body = source.slice(i + 1, closeIndex)
+        if (/^@layer(?:\s|$)/i.test(prelude))
+          scan(body)
+        else if (!prelude.startsWith('@') && splitSelectorList(prelude).includes(selector))
+          collected.push(stripNestedRuleBlocks(body))
+        i = closeIndex + 1
+        preludeStart = i
+        continue
+      }
+      i++
+    }
+  }
+
+  scan(clean)
+  return collected.join(';')
+}
+
 /**
  * Check that the built site's main stylesheet emits the structural tokens from
  * contracts/design-tokens.json (radii ladder, code wash percentage, scrollbar
- * geometry and thumb alphas).
+ * geometry and thumb alphas, scrim light/dark values, and richCard geometry).
  */
 export function verifyDesignTokens(publicDir, designTokens) {
   const stylesheet = mainStylesheet(publicDir)
@@ -275,6 +486,80 @@ export function verifyDesignTokens(publicDir, designTokens) {
       errors.push(`${rel}: ${property} is ${JSON.stringify(values)}, expected one declaration with alpha ${alpha} from contracts/design-tokens.json`)
   }
 
+  const rootBlocks = extractRuleBlocks(css, ':root')
+  const darkBlocks = extractRuleBlocks(css, '.dark')
+
+  for (const [selector, blocks, expectedRaw] of [
+    [':root', rootBlocks, designTokens.scrim.light],
+    ['.dark', darkBlocks, designTokens.scrim.dark],
+  ]) {
+    const actual = declaredValues(blocks, '--lm-scrim').map(normalizeCssColorExpr)
+    const expected = normalizeCssColorExpr(expectedRaw)
+    if (actual.length !== 1 || actual[0] !== expected)
+      errors.push(`${rel}: ${selector} --lm-scrim is ${JSON.stringify(actual)}, expected [${JSON.stringify(expected)}] from contracts/design-tokens.json`)
+  }
+
+  for (const [property, expected] of [
+    ['--lm-rich-card-max-height', `${designTokens.richCard.maxStageHeightPx}px`],
+    ['--lm-floating-toolbar-button', `${designTokens.richCard.floatingToolbarButtonPx}px`],
+    ['--lm-floating-toolbar-clearance', `${designTokens.richCard.floatingToolbarClearancePx}px`],
+  ]) {
+    const values = declaredValues(rootBlocks, property)
+    if (values.length !== 1 || values[0] !== expected)
+      errors.push(`${rel}: ${property} is ${JSON.stringify(values)}, expected [${JSON.stringify(expected)}] from contracts/design-tokens.json`)
+  }
+
+  return errors
+}
+
+/**
+ * Check that every built `css/page/*diagram-palette*.css` bundle declares the
+ * exact light (`:root`) and dark (`.dark`) `--pele-*` hex colors computed from
+ * `contracts/theme-default.json` and `contracts/design-tokens.json`.
+ */
+export function verifyDiagramPalette(publicDir, theme, designTokens) {
+  const pageCssDir = resolve(publicDir, 'css/page')
+  const names = existsSync(pageCssDir)
+    ? readdirSync(pageCssDir).filter(name => /diagram-palette.*\.css$/.test(name)).sort()
+    : []
+  if (names.length === 0)
+    return ['css/page: found 0 diagram-palette stylesheets, expected at least 1']
+
+  const dangerMix = designTokens.derivedColors.dangerTextForegroundMixPercent
+  const expectedLight = {
+    ...DIAGRAM_POLARITY_VARS,
+    ...computeDiagramPaletteVars({
+      palette: theme.light,
+      terminal: theme.terminal.light,
+      dangerTextForegroundMixPercent: dangerMix,
+    }),
+  }
+  const expectedDark = computeDiagramPaletteVars({
+    palette: theme.dark,
+    terminal: theme.terminal.dark,
+    dangerTextForegroundMixPercent: dangerMix,
+  })
+
+  const errors = []
+  for (const name of names) {
+    const rel = `css/page/${name}`
+    const css = readFileSync(resolve(pageCssDir, name), 'utf8')
+    const rootBlocks = extractRuleBlocks(css, ':root')
+    const darkBlocks = extractRuleBlocks(css, '.dark')
+
+    for (const [selector, blocks, expectedMap] of [
+      [':root', rootBlocks, expectedLight],
+      ['.dark', darkBlocks, expectedDark],
+    ]) {
+      for (const [property, expectedHex] of Object.entries(expectedMap)) {
+        const expected = normalizeHexColor(expectedHex) ?? expectedHex
+        const actual = declaredValues(blocks, property).map(val => normalizeHexColor(val) ?? val)
+        if (actual.length !== 1 || actual[0] !== expected)
+          errors.push(`${rel}: ${selector} ${property} is ${JSON.stringify(actual)}, expected [${JSON.stringify(expected)}]`)
+      }
+    }
+  }
+
   return errors
 }
 
@@ -306,7 +591,7 @@ export function verifyDarkGrayRamp(publicDir, theme) {
     return [stylesheet.error]
   const { rel, css } = stylesheet
   const darkColors = themeColors(theme.dark)
-  const darkBlocks = Array.from(css.matchAll(/(?:^|[}\s])\.dark\s*\{([^}]*)\}/g), match => match[1]).join(';')
+  const darkBlocks = extractRuleBlocks(css, '.dark')
   const errors = []
 
   for (const [step, tokenName] of Object.entries(DARK_GRAY_RAMP)) {

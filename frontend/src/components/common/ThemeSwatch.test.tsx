@@ -2,8 +2,9 @@ import type { ThemeVariant } from '~/styles/themes'
 import { cleanup, render } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it } from 'vitest'
 import { PIP_GRID_COLUMNS, PIP_GRID_PIPS } from '~/components/common/PipGrid'
+import { parseColor } from '~/styles/colorMath'
 import { ALL_VARIANTS, resolveVariant, themeById } from '~/styles/themes'
-import { deltaE, parseColor } from '~/test-support/color'
+import { deltaE } from '~/test-support/color'
 import { SWATCH_TOKENS, ThemeSwatch } from './ThemeSwatch'
 
 afterEach(cleanup)

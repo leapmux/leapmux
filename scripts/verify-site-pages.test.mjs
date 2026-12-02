@@ -3,6 +3,7 @@ import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'bun:test'
+import { createSiteRouteIndex } from './built-site.mjs'
 import { checklist } from './test-support/site-fixtures.mjs'
 import { copyButtonNameErrors, docImageSizeErrors, findDuplicateTopH1, findOrphanH2Headings, listBreakingFenceErrors, posterPreloadErrors, verifyBuiltSiteArtifacts, verifyInternalAnchors, verifyReverseProxySamples, widgetScriptErrors } from './verify-site-pages.mjs'
 
@@ -72,6 +73,56 @@ describe('findOrphanH2Headings', () => {
 
     expect(findOrphanH2Headings(md)).toEqual([])
   })
+
+  it('handles empty input, CRLF, H2-to-H1 boundary, H2 followed by code fence, nested/mismatched fences, and fence indentation boundaries', () => {
+    expect(findOrphanH2Headings('')).toEqual([])
+    expect(findOrphanH2Headings('## Code section\n\n```sh\necho hi\n```\n')).toEqual([])
+    expect(findOrphanH2Headings('## Empty before H1\r\n\r\n# Next H1\r\nBody\r\n')).toEqual([
+      { line: 1, heading: '## Empty before H1' },
+    ])
+
+    // Shorter inner fence (3 inside 4), mismatched fence chars, and 1-3 space indented fences stay fenced.
+    const fenced = [
+      '## Populated',
+      '',
+      '````md',
+      '```',
+      '## Inside four backticks',
+      '## Still inside four backticks',
+      '```',
+      '````',
+      '',
+      '```md',
+      '~~~',
+      '## Inside backticks after tildes',
+      '## Still inside backticks',
+      '```',
+      '',
+      '~~~md',
+      '```',
+      '## Inside tildes after backticks',
+      '## Still inside tildes',
+      '~~~',
+      '',
+      '   ```md',
+      '## Inside 3-space fence',
+      '## Still inside 3-space fence',
+      '   ```',
+    ].join('\n')
+    expect(findOrphanH2Headings(fenced)).toEqual([])
+
+    // 4-space leading indentation does not open a fence, so following orphan H2 headings are flagged.
+    const fourSpaceIndented = [
+      '    ```md',
+      '## Orphan after 4-space line',
+      '',
+      '## Populated after',
+      'Text.',
+    ].join('\n')
+    expect(findOrphanH2Headings(fourSpaceIndented)).toEqual([
+      { line: 2, heading: '## Orphan after 4-space line' },
+    ])
+  })
 })
 
 describe('widgetScriptErrors', () => {
@@ -99,8 +150,14 @@ describe('widgetScriptErrors', () => {
       ['<div class="lm-cli-cast-mount" data-cast="x"></div>', 'a CLI replay, but loads no /js/cli-cast script'],
       ['<div class="lm-table-filter not-prose" data-table-filter></div>', 'a table filter, but loads no /js/table-filter script'],
       ['<a href="x" data-lm-download-file="x.dmg">Download</a>', 'a direct download link, but loads no /js/download script'],
+      ['<figure class="lm-mermaid-card" data-lm-mermaid-card></figure>', 'a Mermaid diagram card, but loads no /js/generated/mermaid-card script'],
     ])
       expect(widgetScriptErrors(markup, 'page.html'), markup).toEqual([`page.html: shows ${message}`])
+
+    expect(widgetScriptErrors(
+      '<figure class="lm-mermaid-card" data-lm-mermaid-card></figure><script defer src="/js/generated/mermaid-card.min.0a1b.js"></script>',
+      'docs/arch/index.html',
+    )).toEqual([])
   })
 
   it('ignores a page that only names a widget in a style or a text', () => {
@@ -810,10 +867,37 @@ describe('table-filter.js behavior', () => {
 
 describe('docs content regression guards', () => {
   it('detects duplicate top-level H1 headings outside code fences', () => {
-    expect(findDuplicateTopH1('# Download LeapMux\n\n# Download LeapMux\n')).toEqual([
+    expect(findDuplicateTopH1('')).toEqual([])
+    expect(findDuplicateTopH1('# First\n\n# Second\n')).toEqual([])
+    expect(findDuplicateTopH1('# Download LeapMux\r\n\r\n# Download LeapMux\r\n')).toEqual([
       { line: 3, heading: 'Download LeapMux' },
     ])
-    expect(findDuplicateTopH1('# Title\n\n```md\n# Title\n```\n\n~~~md\n# Title\n~~~\n')).toEqual([])
+    expect(findDuplicateTopH1([
+      '# Title',
+      '',
+      '````md',
+      '```',
+      '# Title',
+      '```',
+      '````',
+      '',
+      '```md',
+      '~~~',
+      '# Title',
+      '```',
+      '',
+      '~~~md',
+      '```',
+      '# Title',
+      '~~~',
+      '',
+      '   ```md',
+      '# Title',
+      '   ```',
+    ].join('\n'))).toEqual([])
+    expect(findDuplicateTopH1('# Title\n\n    ```md\n# Title\n    ```\n')).toEqual([
+      { line: 4, heading: 'Title' },
+    ])
   })
 
   it('verifies shipped reverse-proxy sample configs strip Forwarded and decode HAProxy /metrics', () => {
@@ -855,6 +939,10 @@ describe('docs content regression guards', () => {
         [
           '<h2 id=ok-anchor>OK</h2>',
           '<a href="/docs/b/#good">ok</a>',
+          '<a href="/docs/b/?tab=cli#good">query</a>',
+          '<a href="/docs/b/#a#b">literal hash ok</a>',
+          '<a href="/docs/b/#good#missing">literal hash bad</a>',
+          '<a href="/docs/b/#phantom">phantom id</a>',
           '<a href="/docs/b/#missing">bad</a>',
           '<a href="/docs/gone/#sec">missing page</a>',
           '<a href="#ok-anchor">self</a>',
@@ -862,10 +950,70 @@ describe('docs content regression guards', () => {
           '<a href="https://example.com/#external">external</a>',
         ].join(''),
       )
-      writeFileSync(join(dir, 'docs/b/index.html'), '<h2 id="good">Good</h2>')
+      writeFileSync(
+        join(dir, 'docs/b/index.html'),
+        '<h2 id="good">Good</h2><h3 id="a#b">Hash</h3><div data-hextra-search-id="phantom"></div><pre><code>id="phantom"</code></pre><script>const s = "id=phantom";</script>',
+      )
       expect(verifyInternalAnchors(dir)).toEqual([
+        '/docs/a/: broken internal anchor link "/docs/b/#good#missing" (missing #good#missing on /docs/b/)',
+        '/docs/a/: broken internal anchor link "/docs/b/#phantom" (missing #phantom on /docs/b/)',
         '/docs/a/: broken internal anchor link "/docs/b/#missing" (missing #missing on /docs/b/)',
         '/docs/a/: broken internal anchor link "/docs/gone/#sec" (target page /docs/gone/ not found)',
+      ])
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('handles shared siteIndex, meta-refresh stubs, missing trailing slashes, relative paths, self anchors, encoded/malformed fragments, quote forms, href-less anchors, and non-HTTP schemes in verifyInternalAnchors', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'leapmux-anchors-edges-'))
+    try {
+      mkdirSync(join(dir, 'docs/a'), { recursive: true })
+      mkdirSync(join(dir, 'docs/b'), { recursive: true })
+      mkdirSync(join(dir, 'docs/redir'), { recursive: true })
+
+      writeFileSync(
+        join(dir, 'docs/redir/index.html'),
+        '<meta http-equiv="refresh" content="0; url=/docs/b/"><a href="/docs/missing/#ignored-from-redir">redirect stub</a><h2 id="stub-id">Stub</h2>',
+      )
+      writeFileSync(
+        join(dir, 'docs/b/index.html'),
+        '<h2 id="good">Good</h2><h2 id="c++">C++</h2><h2 id="100%ZZ">Raw Percent</h2>',
+      )
+      writeFileSync(
+        join(dir, 'docs/a/index.html'),
+        [
+          '<h2 id="self-ok">Self</h2>',
+          '<a id="no-href" class="anchor">No href</a>',
+          '<a href="/docs/b#good">no trailing slash ok</a>',
+          '<a href="/docs/b#missing">no trailing slash missing</a>',
+          '<a href="sub/#sec">relative subpath</a>',
+          '<a href="../b/#sec">relative parent path</a>',
+          '<a href="#missing-self">broken self</a>',
+          '<a href="/docs/b/#c%2B%2B">encoded ok</a>',
+          '<a href="/docs/b/#100%ZZ">malformed existing ok</a>',
+          '<a href="/docs/b/#bad%ZZ">malformed missing</a>',
+          '<a href=\'/docs/b/#good\'>single quoted ok</a>',
+          '<a href=\'/docs/b/#bad-single\'>single quoted bad</a>',
+          '<a href=/docs/b/#good>unquoted ok</a>',
+          '<a href=/docs/b/#bad-unquoted>unquoted bad</a>',
+          '<a href="/docs/redir/#stub-id">meta refresh target</a>',
+          '<a href="mailto:ops@example.com#ignored">mailto</a>',
+          '<a href="tel:+15551234#ignored">tel</a>',
+          '<a href="javascript:void(0)#ignored">js</a>',
+        ].join(''),
+      )
+
+      const siteIndex = createSiteRouteIndex(dir)
+      const errors = verifyInternalAnchors(dir, { siteIndex })
+      expect(errors).toEqual([
+        '/docs/a/: broken internal anchor link "/docs/b#missing" (missing #missing on /docs/b/)',
+        '/docs/a/: broken internal anchor link "#missing-self" (missing #missing-self on /docs/a/)',
+        '/docs/a/: broken internal anchor link "/docs/b/#bad%ZZ" (missing #bad%ZZ on /docs/b/)',
+        '/docs/a/: broken internal anchor link "/docs/b/#bad-single" (missing #bad-single on /docs/b/)',
+        '/docs/a/: broken internal anchor link "/docs/b/#bad-unquoted" (missing #bad-unquoted on /docs/b/)',
+        '/docs/a/: broken internal anchor link "/docs/redir/#stub-id" (target page /docs/redir/ not found)',
       ])
     }
     finally {

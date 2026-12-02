@@ -1,5 +1,3 @@
-import type { Page } from '@playwright/test'
-import type { ModelScript } from './helpers/modelScriptFixture'
 import { Buffer } from 'node:buffer'
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { basename, join } from 'node:path'
@@ -7,14 +5,13 @@ import { expect } from '@playwright/test'
 import { test as base } from './fixtures'
 import { cssAttributeValue } from './helpers/cssAttribute'
 import { createTestDirectory } from './helpers/runDirectory'
+import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import { clearRecordedToasts, expectToastRecorded, getRecordedToasts } from './helpers/toast'
 import {
   agentTabs,
   assistantBubbles,
-  sendMessage,
   sidebarSectionHeader,
   treeRow,
-  waitForAgentIdle,
 } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
@@ -66,27 +63,13 @@ const test = base.extend({
   },
 })
 
-async function runMarkdownReply(
-  page: Page,
-  modelScript: ModelScript,
-  promptLabel: string,
-  markdownReply: string,
-): Promise<void> {
-  const step = await modelScript.queue({ text: markdownReply })
-  await sendMessage(page, modelScript.prompt(promptLabel))
-  await modelScript.waitForSteps(step + 1)
-  await waitForAgentIdle(page)
-}
-
 test.describe('local Markdown links, directory reveal, and inline local images', () => {
   test('opens local file links and line-suffixed links from chat with resolved-path hover tooltip', async ({ page, authenticatedWorkspace, modelScript }) => {
     const workingDir = authenticatedWorkspace.workingDir!
-    await runMarkdownReply(
-      page,
-      modelScript,
-      'Reply with local file links.',
-      'Read [Open guide](./docs/guide.md) or jump to [Line ref](docs/guide.md:2).',
-    )
+    await sendScriptedMarkdownTurn(page, modelScript, {
+      prompt: 'Reply with local file links.',
+      answer: 'Read [Open guide](./docs/guide.md) or jump to [Line ref](docs/guide.md:2).',
+    })
 
     const guideLink = assistantBubbles(page).locator('[data-local-link="./docs/guide.md"]').first()
     const lineRefLink = assistantBubbles(page).locator('[data-local-link="docs/guide.md:2"]').first()
@@ -115,12 +98,10 @@ test.describe('local Markdown links, directory reveal, and inline local images',
 
   test('renders inline local PNG and SVG images in FileViewer and resolves relative file links', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace
-    await runMarkdownReply(
-      page,
-      modelScript,
-      'Link the guide.',
-      'Inspect [Open guide](./docs/guide.md).',
-    )
+    await sendScriptedMarkdownTurn(page, modelScript, {
+      prompt: 'Link the guide.',
+      answer: 'Inspect [Open guide](./docs/guide.md).',
+    })
 
     await assistantBubbles(page).locator('[data-local-link="./docs/guide.md"]').first().click()
     const fileContent = page.locator('[data-testid="file-viewer-content"]:visible').first()
@@ -156,12 +137,10 @@ test.describe('local Markdown links, directory reveal, and inline local images',
 
   test('expands a collapsed sidebar and Files section, focuses the target directory, and pulses the visual cue', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace
-    await runMarkdownReply(
-      page,
-      modelScript,
-      'Link the nested directory.',
-      'Check [Docs folder](./docs/nested) for files.',
-    )
+    await sendScriptedMarkdownTurn(page, modelScript, {
+      prompt: 'Link the nested directory.',
+      answer: 'Check [Docs folder](./docs/nested) for files.',
+    })
 
     // Ensure the Files tree and Goals & To-dos section are ready first (Files is
     // collapsible only when another section is visible in the right sidebar).
@@ -206,12 +185,10 @@ test.describe('local Markdown links, directory reveal, and inline local images',
     const markdownOutsideDest = `<${outsideDir.replace(/\\/g, '%5C').replace(/>/g, '%3E')}>`
     const expectedAttrHref = outsideDir.replace(/\\/g, '%5C').replace(/>/g, '%3E')
     try {
-      await runMarkdownReply(
-        page,
-        modelScript,
-        'Link an outside directory.',
-        `See [Outside dir](${markdownOutsideDest}).`,
-      )
+      await sendScriptedMarkdownTurn(page, modelScript, {
+        prompt: 'Link an outside directory.',
+        answer: `See [Outside dir](${markdownOutsideDest}).`,
+      })
 
       const rootNode = page.locator('[data-testid="tree-root-node"]:visible').first()
       await expect(rootNode).toContainText(basename(workingDir))
@@ -236,12 +213,10 @@ test.describe('local Markdown links, directory reveal, and inline local images',
 
   test('keeps dangerous schemes, UNC paths, and remote file URIs stripped to plain text', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace
-    await runMarkdownReply(
-      page,
-      modelScript,
-      'Reply with dangerous link targets.',
-      'Links: [bad](javascript:alert(1)), [unc](\\\\\\\\evil.example\\\\share\\\\a.txt), and [file-unc](file:////evil.example/share/a.txt).',
-    )
+    await sendScriptedMarkdownTurn(page, modelScript, {
+      prompt: 'Reply with dangerous link targets.',
+      answer: 'Links: [bad](javascript:alert(1)), [unc](\\\\\\\\evil.example\\\\share\\\\a.txt), and [file-unc](file:////evil.example/share/a.txt).',
+    })
 
     const bubble = assistantBubbles(page).filter({ hasText: 'Links:' }).first()
     await expect(bubble).toContainText('bad')
@@ -253,12 +228,10 @@ test.describe('local Markdown links, directory reveal, and inline local images',
 
   test('shows prepended Lucide icons by link kind and a custom hover tooltip for remote links', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace
-    await runMarkdownReply(
-      page,
-      modelScript,
-      'Reply with local and remote links.',
-      '[Guide](./docs/guide.md), [Docs](./docs/), [Arch](./docs/arch.png), and [Example](https://example.com/docs "Ignored")',
-    )
+    await sendScriptedMarkdownTurn(page, modelScript, {
+      prompt: 'Reply with local and remote links.',
+      answer: '[Guide](./docs/guide.md), [Docs](./docs/), [Arch](./docs/arch.png), and [Example](https://example.com/docs "Ignored")',
+    })
 
     const bubble = assistantBubbles(page).filter({ hasText: 'Example' }).first()
     const fileLink = bubble.locator('[data-local-link="./docs/guide.md"]').first()

@@ -12,7 +12,8 @@ import { escapeRegExp } from '../src/lib/regexp'
 import { CLAUDE_SUMMARIZER_PATTERN } from '../tests/e2e/helpers/manualCompaction'
 import { readScenarioStatus } from '../tests/e2e/helpers/mockModelScenario'
 import { AMBIENT_SCENARIO_ID, describeScenarioStatus, lastUserText } from '../tests/e2e/helpers/mockModelScript'
-import { bashToolCall, readToolCall, updateTodosToolCall } from '../tests/e2e/helpers/providerToolCalls'
+import { bashToolCall, editToolCall, readToolCall, updateTodosToolCall } from '../tests/e2e/helpers/providerToolCalls'
+import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET } from './siteFixtures'
 
 /**
  * The agents of the fleet clip. Each one works in its own worktree. `earlier` is a turn that ends
@@ -104,6 +105,90 @@ export const WORKSPACE_TAB_TURNS = {
     marker: 'No code writes',
   },
 } as const
+
+/**
+ * Dedicated Edit-diff and test turn for `mobile-layout`. Keeping this separate
+ * from the main 3-pane workspace lets desktop scenes replace their duplicate
+ * inline diff with a Mermaid diagram while the phone screenshot keeps showing
+ * an inline diff, a tool result, and the message composer.
+ */
+export const MOBILE_DIFF_TURN = {
+  prompt: 'Add full jitter to CalculateBackoff in internal/retry/backoff.go and run the retry tests.',
+  editCallId: 'call_mobile_edit_backoff',
+  testCallId: 'call_mobile_test_retry',
+  answer: 'All retry package tests passed with `-race`.',
+  marker: 'All retry package tests passed',
+} as const
+
+/** Mock model rules answering MOBILE_DIFF_TURN in its isolated mobile fixture repository. */
+export function mobileDiffRules(repos: FixtureRepos): MockModelRule[] {
+  const promptPattern = escapeRegExp(MOBILE_DIFF_TURN.prompt)
+  return [
+    {
+      name: 'mobile-diff-final',
+      when: {
+        userHistory: promptPattern,
+        body: MOBILE_DIFF_TURN.testCallId,
+      },
+      respond: {
+        text: MOBILE_DIFF_TURN.answer,
+        usage: {
+          inputTokens: 51400,
+          outputTokens: 140,
+          cacheReadTokens: 39000,
+          contextWindow: 200000,
+        },
+      },
+    },
+    {
+      name: 'mobile-diff-test',
+      when: {
+        userHistory: promptPattern,
+        body: MOBILE_DIFF_TURN.editCallId,
+      },
+      respond: {
+        text: 'The backoff implementation is updated. Next, I will run the retry package tests with the race detector enabled.',
+        toolCalls: [
+          {
+            ...bashToolCall(AgentProvider.CLAUDE_CODE, MOBILE_DIFF_TURN.testCallId, 'go test -race -v ./internal/retry/...'),
+            arguments: {
+              command: 'go test -race -v ./internal/retry/...',
+              description: 'Run retry package tests with race detector',
+            },
+          },
+        ],
+        usage: {
+          inputTokens: 48200,
+          outputTokens: 290,
+          cacheReadTokens: 36000,
+          contextWindow: 200000,
+        },
+      },
+    },
+    {
+      name: 'mobile-diff-edit',
+      when: {
+        user: promptPattern,
+      },
+      respond: {
+        text: '`CalculateBackoff` currently returns an unjittered exponential delay, which lets retrying clients synchronize after an outage. I will update it to apply full jitter via `math/rand/v2` while preserving the `maxBackoff` cap.',
+        toolCalls: [
+          editToolCall(AgentProvider.CLAUDE_CODE, MOBILE_DIFF_TURN.editCallId, {
+            path: repos.mobileBackoffPath,
+            before: BACKOFF_OLD_SNIPPET,
+            after: BACKOFF_NEW_SNIPPET,
+          }),
+        ],
+        usage: {
+          inputTokens: 42800,
+          outputTokens: 520,
+          cacheReadTokens: 31000,
+          contextWindow: 200000,
+        },
+      },
+    },
+  ]
+}
 
 /** The mock model rules of WORKSPACE_TAB_TURNS. A follow-up rule precedes the rule of its prompt, which its request matches also. */
 export function workspaceTabRules(): MockModelRule[] {

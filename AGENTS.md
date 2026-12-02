@@ -554,8 +554,8 @@ color-mix percents, light/dark shadows, focus halo, and motion).
   settings row headings (`SettingRow`) at `--text-6` (`16px`), and use
   `lucide-solid` icons in UI controls instead of raw emoji.
 - **Website (`site/`) conventions:** consume `--lm-theme-*`, `--lm-radius-*`,
-  `--lm-shadow-*`, and `--lm-duration-*` in page stylesheets and `mermaid.html`
-  instead of hardcoded hexes or cool Tailwind slate grays. Keep Hextra's `.dark`
+  `--lm-shadow-*`, and `--lm-duration-*` in page stylesheets, `mermaid-card.css`,
+  and `panzoom-dialog.css` instead of hardcoded hexes or cool Tailwind slate grays. Keep Hextra's `.dark`
   gray ramp mapped to warm stone tokens (`50–950`, including `500`), keep
   `site/layouts/_shortcodes/callout.html` free of Tailwind `hx:bg-*-100`
   classes, and match or exceed Hextra's unlayered selector specificity when

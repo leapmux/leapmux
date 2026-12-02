@@ -1,9 +1,10 @@
 import type { SaveStreamHandle } from '~/api/platformBridge'
 import type { PathFlavor } from '~/lib/paths'
-import { platformBridge } from '~/api/platformBridge'
+import { isTauriApp, platformBridge } from '~/api/platformBridge'
 import { workerFile } from '~/api/workerRpc'
 import { ownedBytes } from '~/lib/bytes'
 import { basename } from '~/lib/paths'
+import { triggerBlobDownload } from './blobDownload'
 
 // 1 MiB chunks: large enough to keep round-trip count manageable for
 // multi-megabyte files, small enough to stay well under the worker's
@@ -149,21 +150,35 @@ export async function downloadFileFromWorker(
   // spinner reaches 100% for the actual bytes we got.
   if (lastReceived < lastTotalSize)
     emit?.(lastReceived, lastReceived)
-  const url = URL.createObjectURL(new Blob(parts))
-  try {
-    const a = document.createElement('a')
-    a.href = url
-    a.download = basename(filePath, flavor)
-    a.rel = 'noopener'
-    document.body.appendChild(a)
-    a.click()
-    a.remove()
+  triggerBlobDownload(new Blob(parts), basename(filePath, flavor))
+}
+
+/**
+ * Save an in-memory byte buffer as `filename`. Uses `platformBridge.fileSave*`
+ * in the Tauri desktop app (where `<a download>` has no download handler and
+ * `blob:` navigations are blocked), and falls back to `triggerBlobDownload` in
+ * web browsers. Returns the saved file path on desktop or `null` in browsers.
+ */
+export async function saveBytesFile(
+  bytes: Uint8Array,
+  filename: string,
+  mimeType: string,
+): Promise<string | null> {
+  if (!isTauriApp()) {
+    triggerBlobDownload(new Blob([
+      ownedBytes(bytes),
+    ], { type: mimeType }), filename)
+    return null
   }
-  finally {
-    // Revoke after the browser has had a chance to start the download.
-    // 1s is conservative — most browsers latch the bytes synchronously
-    // on `click()`, but `setTimeout` here keeps us safe across engines.
-    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  const handle = await platformBridge.fileSaveOpen(filename)
+  try {
+    await platformBridge.fileSaveWrite(handle.id, ownedBytes(bytes))
+    await platformBridge.fileSaveCommit(handle.id)
+    return handle.path
+  }
+  catch (err) {
+    await platformBridge.fileSaveAbort(handle.id).catch(() => {})
+    throw err
   }
 }
 

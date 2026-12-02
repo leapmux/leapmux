@@ -1,7 +1,9 @@
 import { render } from '@solidjs/testing-library'
 import { describe, expect, it } from 'vitest'
+import { createMessageUiState } from '~/components/chat/chatMessageUiState'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { checkKindModule } from '~/test-support/kindTestHarness'
+import { assertIsolatedMermaidCards } from '~/test-support/markdownTestHelpers'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
 import { ToolMessage } from '../ToolMessage'
 import { questionRenderer } from './question'
@@ -156,5 +158,44 @@ describe('question renderer', () => {
       { question: '' },
     ])).toBe('Question')
     expect(titleOf([])).toBe('Question')
+  })
+
+  it('isolates request and result blockKeyPrefix UI state in a combined question row', async () => {
+    const uiState = createMessageUiState({
+      protectedIds: () => new Set(),
+    })
+    const diagram = '```mermaid\nflowchart LR\n  Ask --> Answer\n```'
+    const call = toolCallFixture('question', {
+      request: {
+        questions: [
+          {
+            header: 'Diagram',
+            question: `Pick option:\n\n${diagram}`,
+            options: [
+              { label: 'Option A' },
+            ],
+          },
+        ],
+      },
+      result: {
+        answers: [
+          { header: 'Diagram', answer: 'Option A' },
+        ],
+        note: diagram,
+      },
+    })
+
+    const { container } = render(() => (
+      <ToolMessage
+        row={toolRow(call)}
+        context={{
+          getBlockUiState: key => uiState.getBlockUiState('q-msg', key),
+          setBlockUiState: (key, val) => uiState.setBlockUiState('q-msg', key, val),
+        }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    assertIsolatedMermaidCards(container)
   })
 })
