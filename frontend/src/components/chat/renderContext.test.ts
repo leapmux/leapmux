@@ -350,6 +350,13 @@ describe('withRenderReadiness', () => {
     expect(overlaid?.getMessageUiState).toBe(getMessageUiState)
     expect(overlaid?.setMessageUiState).toBe(setMessageUiState)
     expect(overlaid?.createdAt).toBe('2026-05-01T00:00:00Z')
+
+    // Nested Object.create(body) still preserves inherited non-enumerable properties on plain overlays.
+    const nested = Object.create(body) as typeof body
+    const scoped = withBlockKeyScope(nested, 'extra:')
+    expect(scoped.getMessageUiState).toBe(getMessageUiState)
+    expect(scoped.setMessageUiState).toBe(setMessageUiState)
+    expect(scoped.blockKeyPrefix).toBe('extra:')
   })
 })
 

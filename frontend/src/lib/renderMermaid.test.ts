@@ -2,7 +2,16 @@ import type { MermaidRenderResult } from '~/lib/mermaidProtocol'
 import { createEffect, createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
-import { diagramFonts, diagramFontsKey, diagramFontsStillCurrent, onDiagramFontChange, resolveUiFontStack, setDiagramFonts } from '~/lib/diagramFontStore'
+import {
+  _registerDiagramFontResetHookForTests,
+  _resetDiagramFontsForTests,
+  diagramFonts,
+  diagramFontsKey,
+  diagramFontsStillCurrent,
+  onDiagramFontChange,
+  resolveUiFontStack,
+  setDiagramFonts,
+} from '~/lib/diagramFontStore'
 import { DEFAULT_MONO_FONT_FAMILY } from '~/lib/fontStack'
 import { applyTheme } from '~/lib/themeStore'
 import { deferred } from '~/test-support/async'
@@ -85,6 +94,21 @@ describe('diagramFontStore', () => {
     setDiagramFonts('"IBM Plex Sans"', '"Fira Code"')
     expect(listener).toHaveBeenCalledTimes(1)
     expect(diagramFonts().mono).toBe('"Fira Code"')
+
+    const resetHook = vi.fn()
+    _registerDiagramFontResetHookForTests(resetHook)
+    const changeSpy = vi.fn()
+    const unsubChange = onDiagramFontChange(changeSpy)
+    try {
+      _resetDiagramFontsForTests()
+      expect(diagramFonts().sans).toBe(DESIGN_TOKENS.typography.sansStack)
+      expect(diagramFonts().mono).toBe(DEFAULT_MONO_FONT_FAMILY)
+      expect(resetHook).toHaveBeenCalledTimes(1)
+      expect(changeSpy).not.toHaveBeenCalled()
+    }
+    finally {
+      unsubChange()
+    }
   })
 })
 

@@ -1,7 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import {
+  clampPanCoords,
   clampZoomScale,
   computeFitScale,
+  effectiveZoomRange,
+  normalizeWheelDelta,
+  wheelZoomScale,
   zoomIn,
   zoomLabel,
   zoomOut,
@@ -136,5 +140,89 @@ describe('clampZoomScale', () => {
     expect(clampZoomScale(0.1, 0.1, 5)).toBe(0.1)
     expect(clampZoomScale(Number.NaN, 0.25, 5)).toBe(0.25)
     expect(clampZoomScale(Number.POSITIVE_INFINITY, 0.25, 5)).toBe(0.25)
+  })
+})
+
+describe('effectiveZoomRange', () => {
+  it('returns default [0.25, 5] when fitScale is absent, non-positive, or non-finite', () => {
+    for (const bad of [
+      undefined,
+      null,
+      0,
+      -0.5,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+    ])
+      expect(effectiveZoomRange(bad)).toEqual({ min: 0.25, max: 5 })
+  })
+
+  it('widens min or max to include valid out-of-range fitScale values', () => {
+    expect(effectiveZoomRange(1)).toEqual({ min: 0.25, max: 5 })
+    expect(effectiveZoomRange(0.08)).toEqual({ min: 0.08, max: 5 })
+    expect(effectiveZoomRange(8)).toEqual({ min: 0.25, max: 8 })
+  })
+})
+
+describe('normalizeWheelDelta', () => {
+  it('normalizes pixel, line, and page wheel modes and guards non-finite deltas', () => {
+    expect(normalizeWheelDelta(100, 0)).toBe(100)
+    expect(normalizeWheelDelta(3, 1)).toBe(48)
+    expect(normalizeWheelDelta(1, 2)).toBe(400)
+    expect(normalizeWheelDelta(1, 2, 600)).toBe(600)
+    expect(normalizeWheelDelta(1, 2, 0)).toBe(400)
+    expect(normalizeWheelDelta(1, 2, -50)).toBe(400)
+    expect(normalizeWheelDelta(Number.NaN, 0)).toBe(0)
+    expect(normalizeWheelDelta(Number.POSITIVE_INFINITY, 1)).toBe(0)
+  })
+})
+
+describe('wheelZoomScale', () => {
+  it('scales symmetrically on discrete mouse-wheel notches, caps extreme deltas, and clamps limits', () => {
+    const down = wheelZoomScale(1, 120, 0)
+    const up = wheelZoomScale(1, -120, 0)
+    expect(down).toBeCloseTo(Math.exp(-120 * 0.0025), 6)
+    expect(down * up).toBeCloseTo(1, 6)
+    expect(down).toBeGreaterThan(0.5)
+
+    // Extreme deltaY caps at 240px per event instead of collapsing straight to minScale.
+    expect(wheelZoomScale(1, 5000, 0)).toBeCloseTo(wheelZoomScale(1, 240, 0), 6)
+    // Line-mode wheel notch (`deltaMode = 1`) scales via line height.
+    expect(wheelZoomScale(1, 3, 1)).toBeCloseTo(wheelZoomScale(1, 48, 0), 6)
+    // Clamps to supplied [minScale, maxScale].
+    expect(wheelZoomScale(0.26, 240, 0, 0.25, 5)).toBe(0.25)
+    expect(wheelZoomScale(4.9, -240, 0, 0.25, 5)).toBe(5)
+  })
+})
+
+describe('clampPanCoords', () => {
+  it('leaves pan untouched for unmeasured viewports, invalid scale, or exhausted padding', () => {
+    const pan = { x: 9999, y: -9999 }
+    expect(clampPanCoords(pan, 1, { w: 400, h: 200 }, null)).toBe(pan)
+    expect(clampPanCoords(pan, 1, { w: 400, h: 200 }, { w: 0, h: 300 })).toBe(pan)
+    expect(clampPanCoords(pan, 0, { w: 400, h: 200 }, { w: 400, h: 300 })).toBe(pan)
+    expect(clampPanCoords(pan, Number.NaN, { w: 400, h: 200 }, { w: 400, h: 300 })).toBe(pan)
+    expect(clampPanCoords(pan, 1, { w: 400, h: 200 }, { w: 30, h: 30 }, 16)).toBe(pan)
+  })
+
+  it('clamps extreme positive and negative pans while keeping content reachable across scales and padding', () => {
+    // Stage is 400x400 after asymmetric padding (432-32, 460-60); content 200x100 at scale 2 -> 400x200.
+    // keepX = min(48, 200, 200) = 48 -> maxPanX = ((400 + 400) / 2 - 48) / 2 = 176.
+    // keepY = min(48, 100, 200) = 48 -> maxPanY = ((400 + 200) / 2 - 48) / 2 = 126.
+    const padding = {
+      top: 44,
+      right: 16,
+      bottom: 16,
+      left: 16,
+    }
+    expect(clampPanCoords({ x: 5000, y: -5000 }, 2, { w: 200, h: 100 }, { w: 432, h: 460 }, padding)).toEqual({
+      x: 176,
+      y: -126,
+    })
+
+    // Null contentSize falls back to stage dimensions; tiny stage clamps keepX/keepY to half dimension.
+    expect(clampPanCoords({ x: 500, y: -500 }, 1, null, { w: 40, h: 40 }, 0)).toEqual({
+      x: 20,
+      y: -20,
+    })
   })
 })

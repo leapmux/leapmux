@@ -302,6 +302,9 @@ describe('cssColor4ToSrgb', () => {
     expect(cssColor4ToSrgb('color(srgb 100% 50% 0%)')).toBe('#ff8000')
     expect(cssColor4ToSrgb('color(srgb 1 0 0 / 0)')).toBe('rgba(255, 0, 0, 0)')
     expect(cssColor4ToSrgb('color(srgb 1 0 0 / 50%)')).toBe('rgba(255, 0, 0, 0.5)')
+    expect(cssColor4ToSrgb('color(srgb 1 0 0 / 1.5)')).toBe('#ff0000')
+    expect(cssColor4ToSrgb('color(srgb 1 0 0 / -0.5)')).toBe('rgba(255, 0, 0, 0)')
+    expect(cssColor4ToSrgb('color(srgb 1.5 -0.2 0.5)')).toBe('#ff0080')
     expect(cssColor4ToSrgb('color(srgb none 1 0)')).toBe('#00ff00')
     expect(cssColor4ToSrgb('color(srgb-linear 1 0 0)')).toBe('#ff0000')
     expect(cssColor4ToSrgb('color(srgb-linear 0.215861 0.215861 0.215861)')).toBe('#808080')
@@ -317,6 +320,8 @@ describe('cssColor4ToSrgb', () => {
     expect(cssColor4ToSrgb('oklch(0.7 0.15 166.6667grad)')).toBe('#4cb86a')
     expect(cssColor4ToSrgb(`oklch(0.7 0.15 ${(150 * Math.PI) / 180}rad)`)).toBe('#4cb86a')
     expect(cssColor4ToSrgb('oklch(0.7 0.15 150 / 0.25)')).toBe('rgba(76, 184, 106, 0.25)')
+    expect(cssColor4ToSrgb('oklch(0.7 -0.15 150)')).toBe(cssColor4ToSrgb('oklch(0.7 0 150)'))
+    expect(cssColor4ToSrgb('oklab(0.5 1e-5 -1e-5)')).toBe('#636363')
     expect(cssColor4ToSrgb('oklch(0.5 none none)')).toBe('#636363')
   })
 

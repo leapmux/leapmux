@@ -232,5 +232,19 @@ describe('createBudgetedLru', () => {
     expect(cache.size).toBe(0)
     expect(cache.totalCost).toBe(0)
     expect(cache.has('x')).toBe(false)
+
+    // Non-finite costs clamp to 0 and maxEntries = 1 retains only the newest entry.
+    const single = createBudgetedLru<string, number>({
+      maxEntries: 1,
+      maxCost: 10,
+      cost: (_k, v) => v,
+    })
+    single.set('nan', Number.NaN)
+    expect(single.totalCost).toBe(0)
+    single.set('inf', Number.POSITIVE_INFINITY)
+    expect(single.size).toBe(1)
+    expect(single.has('nan')).toBe(false)
+    expect(single.has('inf')).toBe(true)
+    expect(single.totalCost).toBe(0)
   })
 })
