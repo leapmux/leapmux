@@ -322,6 +322,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     pageScroll: (direction: -1 | 1) => void
     step: (target: StepTarget, direction: -1 | 1) => void
     toggleOutline: () => void
+    isOutlineOpen: () => boolean
     navigateBack: () => void
     noteReaderInput: () => void
   }>()
@@ -1309,6 +1310,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
                           pageScroll: api.pageScroll,
                           step: api.step,
                           toggleOutline: api.toggleOutline,
+                          isOutlineOpen: api.isOutlineOpen,
                           navigateBack: api.navigateBack,
                           noteReaderInput: api.noteReaderInput,
                         })
@@ -1650,7 +1652,7 @@ export function createTileRenderer(opts: TileRendererOpts) {
     return (
       <MarkdownLocalLinkProvider value={editorLocalLinkContext}>
         <AgentEditorPanel
-          suppressAutoFocus={isTabEditing}
+          suppressAutoFocus={() => isTabEditing() || chatHandlers.get(agentId())?.isOutlineOpen() === true}
           agentId={agentId()}
           inputQueueRevealTime={inputId => agentInputQueueStore.revealTime(agentId(), inputId)}
           actionStateStore={opts.agentComposerActionStates}
@@ -1817,6 +1819,9 @@ export function createTileRenderer(opts: TileRendererOpts) {
     },
     toggleFocusedChatOutline() {
       focusedChatHandler()?.toggleOutline()
+    },
+    isFocusedChatOutlineOpen() {
+      return focusedChatHandler()?.isOutlineOpen() === true
     },
     backFocusedChat() {
       focusedChatHandler()?.navigateBack()

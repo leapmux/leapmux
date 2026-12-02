@@ -2236,6 +2236,7 @@ describe('StartupPromptDialog', () => {
         pageScroll: vi.fn(),
         step,
         toggleOutline,
+        isOutlineOpen: () => false,
         navigateBack,
         noteReaderInput: vi.fn(),
       })
@@ -2357,6 +2358,7 @@ describe('StartupPromptDialog', () => {
         pageScroll: vi.fn(),
         step: vi.fn(),
         toggleOutline: vi.fn(),
+        isOutlineOpen: () => false,
         navigateBack: vi.fn(),
         noteReaderInput,
       })
@@ -2387,6 +2389,7 @@ describe('StartupPromptDialog', () => {
         pageScroll: vi.fn(),
         step: vi.fn(),
         toggleOutline: vi.fn(),
+        isOutlineOpen: () => false,
         navigateBack: vi.fn(),
         noteReaderInput,
       })
@@ -2396,6 +2399,43 @@ describe('StartupPromptDialog', () => {
       expect(deleteSpy).toHaveBeenCalledTimes(1)
       expect(interruptSpy).toHaveBeenCalledTimes(1)
       expect(noteReaderInput).not.toHaveBeenCalled()
+    })
+
+    it('suppresses composer auto-focus while the focused agent outline is open', () => {
+      const s = createSetup()
+      const tileId = s.layoutStore.focusedTileId()!
+      s.addAgent('a1', tileId, 'Agent 1', 'worker-1')
+      s.layoutStore.setFocusedTile(tileId, s.workspaceId)
+      s.selection.setActiveById(TabType.AGENT, 'a1')
+
+      let outlineOpen = false
+      let renderer!: ReturnType<typeof createTileRenderer>
+      chatViewState.suppressScrollApi = true
+      renderRenderer(s, tileId, {
+        withComposer: true,
+        onRenderer: (r) => { renderer = r },
+      })
+
+      chatViewState.props!.onScrollApiReady!({
+        readHistoryIntent: () => undefined,
+        getScrollState: () => undefined,
+        forceScrollToBottom: vi.fn(),
+        pageScroll: vi.fn(),
+        step: vi.fn(),
+        toggleOutline: vi.fn(),
+        isOutlineOpen: () => outlineOpen,
+        navigateBack: vi.fn(),
+        noteReaderInput: vi.fn(),
+      })
+
+      expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
+      expect(renderer.isFocusedChatOutlineOpen()).toBe(false)
+      outlineOpen = true
+      expect(editorPanelState.props!.suppressAutoFocus!()).toBe(true)
+      expect(renderer.isFocusedChatOutlineOpen()).toBe(true)
+      outlineOpen = false
+      expect(editorPanelState.props!.suppressAutoFocus!()).toBe(false)
+      expect(renderer.isFocusedChatOutlineOpen()).toBe(false)
     })
   })
 })

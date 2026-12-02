@@ -1025,11 +1025,16 @@ export const AppShell: Component = () => {
    * Deliberately not `untrack`ed: every caller is an event handler or a
    * `requestAnimationFrame`, so this read is outside a tracked scope already.
    */
+  // Filled in once `tileRenderer` exists, matching `activeQuakeKeyIdRef` above.
+  let isFocusedChatOutlineOpenRef: (() => boolean) | undefined
+
   // A function declaration, not a const: `tabOps` is declared below and this is
   // only ever CALLED from a later event, so hoisting is what lets the guard sit
   // beside the ref it wraps rather than a hundred lines further down.
+  // Checking both tab rename and an open chat outline keeps automatic composer
+  // focus from stealing focus out of either surface.
   function focusEditor(): void {
-    if (tabOps.isTabEditing())
+    if (tabOps.isTabEditing() || isFocusedChatOutlineOpenRef?.())
       return
     focusEditorRef()?.()
   }
@@ -1699,6 +1704,7 @@ export const AppShell: Component = () => {
       isWorkerKnownOnline: workerId => isWorkerKnownOnline(workerSection.workers(), workerId),
     },
   })
+  isFocusedChatOutlineOpenRef = tileRenderer.isFocusedChatOutlineOpen
 
   useChatAutoFocus(() => tileRenderer.focusedAgentId())
 

@@ -9,11 +9,6 @@ export const OUTLINE_PANEL_WIDTH_PX = 340
 
 export type OutlineFilter = 'all' | 'attention' | 'errors' | 'reports'
 
-export interface OutlineCloseOptions {
-  /** Return focus to the episode header toggle after closing. Defaults to true. */
-  restoreFocus?: boolean
-}
-
 export interface SinceCounts {
   turns: number
   errors: number

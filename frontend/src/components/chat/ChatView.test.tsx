@@ -6874,12 +6874,197 @@ describe('chat view virtualized with stubbed deps', () => {
       // Clicking the episode header toggle closes the panel once and does not immediately reopen it.
       api.toggleOutline()
       expect(getByTestId('chat-outline')).toBeTruthy()
-      fireEvent.pointerDown(headerToggle)
+      fireEvent.pointerDown(headerToggle, { button: 0, isPrimary: true })
       headerToggle.focus()
-      fireEvent.pointerUp(headerToggle)
+      fireEvent.pointerUp(headerToggle, { button: 0, isPrimary: true })
       fireEvent.click(headerToggle)
       await Promise.resolve()
       expect(queryByTestId('chat-outline')).toBeNull()
+    })
+
+    it('keeps the outline closed across touch tap delay, Ctrl+click, secondary touch, drag-off, window blur, and pointercancel on the header toggle', async () => {
+      let api!: ChatScrollApi
+      viewportSizeObserverState.width = 720
+      const { getByTestId, queryByTestId } = render(() => (
+        <ChatView
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+          ]}
+          timeline={buildTimeline({
+            landmarks: [
+              lm(1, LandmarkKind.USER_MESSAGE),
+              lm(2, LandmarkKind.TURN_END, MessageCompletion.COMPLETE),
+            ],
+          })}
+          onScrollApiReady={(a) => { api = a }}
+        />
+      ))
+      admitRows()
+
+      const headerToggle = getByTestId('chat-episode-header-toggle')
+      vi.spyOn(headerToggle, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(10, 10, 100, 32),
+      )
+
+      // Touch GestureTap delay: pointerup finishes a task before focusin and click arrive.
+      api.toggleOutline()
+      expect(getByTestId('chat-outline')).toBeTruthy()
+      fireEvent.pointerDown(headerToggle, {
+        button: 0,
+        isPrimary: true,
+        pointerId: 1,
+        pointerType: 'touch',
+        clientX: 20,
+        clientY: 20,
+      })
+      fireEvent.pointerUp(headerToggle, {
+        button: 0,
+        isPrimary: true,
+        pointerId: 1,
+        pointerType: 'touch',
+        clientX: 20,
+        clientY: 20,
+      })
+      await new Promise(resolve => setTimeout(resolve, 0))
+      headerToggle.focus()
+      fireEvent.click(headerToggle)
+      await Promise.resolve()
+      expect(queryByTestId('chat-outline')).toBeNull()
+
+      // Windows/Linux Ctrl+left-click still fires click on the toggle button and must stay closed.
+      api.toggleOutline()
+      expect(getByTestId('chat-outline')).toBeTruthy()
+      fireEvent.pointerDown(headerToggle, {
+        button: 0,
+        isPrimary: true,
+        ctrlKey: true,
+        pointerId: 2,
+        clientX: 20,
+        clientY: 20,
+      })
+      fireEvent.pointerUp(headerToggle, {
+        button: 0,
+        isPrimary: true,
+        ctrlKey: true,
+        pointerId: 2,
+        clientX: 20,
+        clientY: 20,
+      })
+      fireEvent.click(headerToggle, { ctrlKey: true })
+      await Promise.resolve()
+      expect(queryByTestId('chat-outline')).toBeNull()
+
+      // Secondary touch contact on the toggle dismisses immediately.
+      api.toggleOutline()
+      expect(getByTestId('chat-outline')).toBeTruthy()
+      fireEvent.pointerDown(headerToggle, {
+        button: 0,
+        isPrimary: false,
+        pointerId: 3,
+        pointerType: 'touch',
+      })
+      expect(queryByTestId('chat-outline')).toBeNull()
+
+      // Implicit touch capture retargets pointerup to the toggle even after dragging outside its rect.
+      api.toggleOutline()
+      expect(getByTestId('chat-outline')).toBeTruthy()
+      fireEvent.pointerDown(headerToggle, {
+        button: 0,
+        isPrimary: true,
+        pointerId: 4,
+        pointerType: 'touch',
+        clientX: 20,
+        clientY: 20,
+      })
+      fireEvent.pointerUp(headerToggle, {
+        button: 0,
+        isPrimary: true,
+        pointerId: 4,
+        pointerType: 'touch',
+        clientX: 240,
+        clientY: 240,
+      })
+      expect(queryByTestId('chat-outline')).toBeNull()
+      // Keyboard Enter after drag-off still reopens the outline.
+      fireEvent.keyDown(headerToggle, { key: 'Enter' })
+      fireEvent.click(headerToggle)
+      expect(getByTestId('chat-outline')).toBeTruthy()
+
+      // WebKit pointercancel while focus sits on document.body still leaves the outline closed.
+      const input = getByTestId('chat-outline-filter-input') as HTMLInputElement
+      input.blur()
+      fireEvent.pointerDown(headerToggle, {
+        button: 0,
+        isPrimary: true,
+        pointerId: 5,
+        clientX: 20,
+        clientY: 20,
+      })
+      fireEvent.pointerCancel(headerToggle, { pointerId: 5 })
+      expect(queryByTestId('chat-outline')).toBeNull()
+
+      // Window blur during a toggle press clears suppression so a later click inside a reopened outline works.
+      api.toggleOutline()
+      expect(getByTestId('chat-outline')).toBeTruthy()
+      fireEvent.pointerDown(headerToggle, {
+        button: 0,
+        isPrimary: true,
+        pointerId: 6,
+        clientX: 20,
+        clientY: 20,
+      })
+      window.dispatchEvent(new Event('blur'))
+      expect(queryByTestId('chat-outline')).toBeNull()
+      fireEvent.pointerDown(headerToggle, {
+        button: 0,
+        isPrimary: true,
+        pointerId: 7,
+        clientX: 20,
+        clientY: 20,
+      })
+      fireEvent.pointerUp(headerToggle, {
+        button: 0,
+        isPrimary: true,
+        pointerId: 7,
+        clientX: 20,
+        clientY: 20,
+      })
+      fireEvent.click(headerToggle)
+      expect(getByTestId('chat-outline')).toBeTruthy()
+    })
+
+    it('closes the outline without restoring focus when the tab becomes inactive', async () => {
+      let api!: ChatScrollApi
+      const [tabActive, setTabActive] = createSignal(true)
+      viewportSizeObserverState.width = 720
+      const { getByTestId, queryByTestId } = render(() => (
+        <ChatView
+          tabActive={tabActive()}
+          messages={[
+            message('m1', 1),
+            message('m2', 2),
+          ]}
+          timeline={buildTimeline({
+            landmarks: [
+              lm(1, LandmarkKind.USER_MESSAGE),
+              lm(2, LandmarkKind.TURN_END, MessageCompletion.COMPLETE),
+            ],
+          })}
+          onScrollApiReady={(a) => { api = a }}
+        />
+      ))
+      admitRows()
+
+      const headerToggle = getByTestId('chat-episode-header-toggle')
+      const focusSpy = vi.spyOn(headerToggle, 'focus')
+      api.toggleOutline()
+      expect(getByTestId('chat-outline')).toBeTruthy()
+
+      setTabActive(false)
+      await Promise.resolve()
+      expect(queryByTestId('chat-outline')).toBeNull()
+      expect(focusSpy).not.toHaveBeenCalled()
     })
 
     it('lands on the previous prompt via api.step("prompt", -1)', async () => {

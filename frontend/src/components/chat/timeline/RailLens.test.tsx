@@ -3,6 +3,7 @@ import type { RailLensProps } from './RailLens'
 import type { LensRow } from './scrubModel'
 import { cleanup, render } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { localMs } from '~/test-support/localTime'
 import { pointerEvent } from '~/test-support/pointer'
 import { makeTimelineEntry } from '../chatScrollRail.testkit'
 import { formatLandmarkDay } from './landmarkTime'
@@ -10,10 +11,6 @@ import { RailLens } from './RailLens'
 import * as styles from './RailLens.css'
 
 afterEach(cleanup)
-
-function localMs(year: number, month: number, day: number, hour: number, minute: number): number {
-  return new Date(year, month - 1, day, hour, minute, 0, 0).getTime()
-}
 
 function makeEntry(seq: bigint, role: TimelineEntry['role'], atMs: number): TimelineEntry {
   return makeTimelineEntry(seq, role, atMs)

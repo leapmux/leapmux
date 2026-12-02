@@ -142,6 +142,7 @@ export interface ChatScrollApi {
   pageScroll: (direction: -1 | 1) => void
   step: (target: StepTarget, direction: -1 | 1) => void
   toggleOutline: () => void
+  isOutlineOpen: () => boolean
   navigateBack: () => void
   noteReaderInput: () => void
 }
@@ -1139,6 +1140,11 @@ export const ChatView: Component<ChatViewProps> = (props) => {
   })
   computeSeenSeq = timeline.computeSeenSeq
 
+  createEffect(() => {
+    if (props.tabActive === false)
+      timeline.closeOutline({ restoreFocus: false })
+  })
+
   // The states in which the reader waits for staged rows, each as one fixed id while it
   // holds. An id is in the delayed set once its state lasted SKELETON_SHOW_DELAY_MS: most
   // staged rows measure within a few frames, so the delay keeps an indicator from flashing.
@@ -1310,23 +1316,23 @@ export const ChatView: Component<ChatViewProps> = (props) => {
     ]
   }, restickAfterCommit))
 
-  const noteNavigationInput = (closeSheet = false) => {
+  const noteNavigationInput = () => {
     readPosition.noteInput()
     noteRailInput()
-    if (closeSheet && timeline.outlineSheet())
+    if (timeline.outlineSheet())
       timeline.closeOutline()
   }
 
   const episodeHeaderNavigation: EpisodeHeaderNavigation = {
     canGoBack: () => timeline.navigator.canGoBack(),
     onBack: () => {
-      noteNavigationInput(true)
+      noteNavigationInput()
       timeline.navigator.back()
     },
     canStepPreviousPrompt: () => timeline.navigator.canStep('prompt', -1),
     canStepNextPrompt: () => timeline.navigator.canStep('prompt', 1),
     onStepPrompt: (dir) => {
-      noteNavigationInput(true)
+      noteNavigationInput()
       timeline.navigator.step('prompt', dir)
     },
   }
@@ -1344,15 +1350,16 @@ export const ChatView: Component<ChatViewProps> = (props) => {
         scroll.pageScroll(direction)
       },
       step: (target, direction) => {
-        noteNavigationInput(true)
+        noteNavigationInput()
         timeline.navigator.step(target, direction)
       },
       toggleOutline: () => {
         readPosition.noteInput()
         timeline.toggleOutline()
       },
+      isOutlineOpen: () => timeline.loaded() && timeline.outlineOpen(),
       navigateBack: () => {
-        noteNavigationInput(true)
+        noteNavigationInput()
         timeline.navigator.back()
       },
       noteReaderInput: () => {
@@ -1419,12 +1426,12 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                 : undefined}
               outlineOpen={timeline.outlineOpen()}
               outlineId={timeline.outlineId}
-              onToggleOutline={timeline.toggleOutline}
+              onToggleOutline={timeline.handleOutlineToggleClick}
               returnPoint={readPosition.returnPoint()}
               onJumpToReturnPoint={() => {
                 const rp = readPosition.returnPoint()
                 if (rp) {
-                  noteNavigationInput(true)
+                  noteNavigationInput()
                   void timeline.navigator.jumpTo(rp.seq + 1n, {
                     alignOffsetPx: ROW_ALIGN_OFFSET_PX + READ_DIVIDER_GAP_PX,
                     landing: 'at-or-after',
@@ -1830,12 +1837,11 @@ export const ChatView: Component<ChatViewProps> = (props) => {
                 returnPoint={readPosition.returnPoint()}
                 nowMs={timeline.nowMs()}
                 sheet={timeline.outlineSheet()}
-                triggerEl={timeline.episodeHeaderToggleEl}
                 labelFor={seq => props.timeline!.labelFor(seq)}
                 warmLabels={timeline.warmLabels}
                 warmAllPromptLabels={timeline.warmAllPromptLabels}
                 onJump={(seq) => {
-                  noteNavigationInput(true)
+                  noteNavigationInput()
                   void timeline.navigator.jumpTo(seq)
                 }}
                 onClose={timeline.closeOutline}

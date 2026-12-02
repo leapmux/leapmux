@@ -8,10 +8,9 @@ import type { ChatNavigator } from './chatNavigator'
 import type { Episode } from './episodes'
 import type { TimelineEntry } from './landmark'
 import type { LabelRequest } from './landmarkLabels'
-import type { OutlineCloseOptions } from './outlineModel'
 import type { ReturnPoint } from './readPosition'
 import type { ChatTimelineData, Landmark } from '~/stores/chatLandmarks'
-import { createEffect, createMemo, createSignal, createUniqueId, onCleanup, untrack } from 'solid-js'
+import { createEffect, createMemo, createRenderEffect, createSignal, createUniqueId, onCleanup, untrack } from 'solid-js'
 import { largestIndexWhere } from '~/lib/binarySearch'
 import { shallowEqual } from '~/lib/shallowEqual'
 import { ROW_ALIGN_OFFSET_PX } from '../chatLayoutShift'
@@ -27,6 +26,35 @@ import { sameLocalDay } from './landmarkTime'
 import { outlineIsSheet } from './outlineModel'
 
 const EMPTY_LANDMARKS: readonly Landmark[] = []
+
+export interface OutlineCloseOptions {
+  /** Return focus to the episode header toggle after closing. Defaults to true. */
+  restoreFocus?: boolean
+}
+
+export function isEventInside(container: Element | undefined, event: Event): boolean {
+  if (!container)
+    return false
+  if (typeof event.composedPath === 'function' && event.composedPath().includes(container))
+    return true
+  return event.target instanceof Node && container.contains(event.target)
+}
+
+export function isPointerReleaseInside(container: Element | undefined, event: PointerEvent): boolean {
+  if (!container || !isEventInside(container, event))
+    return false
+  const rect = container.getBoundingClientRect()
+  // jsdom reports a zero rect unless mocked; fall back to DOM target containment there.
+  if (rect.width > 0 || rect.height > 0) {
+    return (
+      event.clientX >= rect.left
+      && event.clientX <= rect.right
+      && event.clientY >= rect.top
+      && event.clientY <= rect.bottom
+    )
+  }
+  return true
+}
 
 export interface ChatTimelineSource extends ChatTimelineData {
   labelFor: (seq: bigint) => string | undefined
@@ -83,7 +111,7 @@ export interface ChatTimelineController {
   outlineSheet: Accessor<boolean>
   closeOutline: (options?: OutlineCloseOptions) => void
   toggleOutline: () => void
-  episodeHeaderToggleEl: () => HTMLButtonElement | undefined
+  handleOutlineToggleClick: () => void
   setEpisodeHeaderToggleEl: (el: HTMLButtonElement | undefined) => void
   nowMs: Accessor<number>
   currentEpisode: Accessor<Episode | undefined>
@@ -230,34 +258,124 @@ export function createChatTimeline(deps: CreateChatTimelineDeps): ChatTimelineCo
   }
 
   const outlineId = createUniqueId()
-  const [outlineOpen, setOutlineOpen] = createSignal(false)
+  const [rawOutlineOpen, setRawOutlineOpen] = createSignal(false)
+  const outlineOpen = createMemo(() => loaded() && rawOutlineOpen())
   const outlineSheet = createMemo(() => outlineIsSheet(deps.listWidth()))
   let episodeHeaderToggleEl: HTMLButtonElement | undefined
-
-  const getEpisodeHeaderToggleEl = () => episodeHeaderToggleEl
+  let outlineCloseGeneration = 0
+  let clearToggleClickSuppression: (() => void) | undefined
+  let listeningForTogglePress = false
 
   const setEpisodeHeaderToggleEl = (el: HTMLButtonElement | undefined) => {
     episodeHeaderToggleEl = el
   }
 
-  const closeOutline = (options?: OutlineCloseOptions) => {
-    if (!untrack(outlineOpen))
+  const armToggleClickSuppression = (armingEvent: PointerEvent) => {
+    clearToggleClickSuppression?.()
+    const controller = new AbortController()
+    const pointerId = armingEvent.pointerId
+
+    const clear = () => {
+      controller.abort()
+      if (clearToggleClickSuppression === clear)
+        clearToggleClickSuppression = undefined
+    }
+
+    // A later primary pointerdown starts a new gesture, so an unconsumed click
+    // suppression from an earlier press never blocks a later click or tap.
+    window.addEventListener('pointerdown', (event: PointerEvent) => {
+      if (event === armingEvent || !event.isPrimary)
+        return
+      clear()
+    }, { capture: true, signal: controller.signal })
+
+    window.addEventListener('pointerup', (event: PointerEvent) => {
+      if (event.pointerId !== pointerId)
+        return
+      if (!isPointerReleaseInside(episodeHeaderToggleEl, event))
+        clear()
+    }, { capture: true, signal: controller.signal })
+
+    window.addEventListener('pointercancel', (event: PointerEvent) => {
+      if (event.pointerId !== pointerId)
+        return
+      clear()
+    }, { capture: true, signal: controller.signal })
+
+    window.addEventListener('contextmenu', clear, { capture: true, signal: controller.signal })
+    window.addEventListener('keydown', clear, { capture: true, signal: controller.signal })
+    window.addEventListener('blur', clear, { signal: controller.signal })
+
+    clearToggleClickSuppression = clear
+  }
+
+  const onWindowPointerDown = (event: PointerEvent) => {
+    if (!event.isPrimary || event.button !== 0)
       return
-    setOutlineOpen(false)
+    if (!isEventInside(episodeHeaderToggleEl, event))
+      return
+    // Window capture runs before ChatOutline's document capture closes the
+    // outline on this same pointerdown, so the paired click on the episode
+    // header toggle does not immediately reopen the outline.
+    armToggleClickSuppression(event)
+  }
+
+  const syncTogglePressListener = (open: boolean) => {
+    if (open === listeningForTogglePress)
+      return
+    listeningForTogglePress = open
+    if (open)
+      window.addEventListener('pointerdown', onWindowPointerDown, true)
+    else
+      window.removeEventListener('pointerdown', onWindowPointerDown, true)
+  }
+
+  onCleanup(() => {
+    syncTogglePressListener(false)
+    clearToggleClickSuppression?.()
+  })
+
+  const closeOutline = (options?: OutlineCloseOptions) => {
+    syncTogglePressListener(false)
+    if (!untrack(rawOutlineOpen))
+      return
+    const generation = ++outlineCloseGeneration
+    setRawOutlineOpen(false)
     if (options?.restoreFocus !== false) {
       queueMicrotask(() => {
-        if (!untrack(outlineOpen))
+        if (outlineCloseGeneration === generation && !untrack(outlineOpen))
           episodeHeaderToggleEl?.focus()
       })
     }
   }
 
   const toggleOutline = () => {
-    if (outlineOpen())
+    clearToggleClickSuppression?.()
+    if (outlineOpen()) {
       closeOutline()
-    else
-      setOutlineOpen(true)
+      return
+    }
+    if (!untrack(loaded))
+      return
+    outlineCloseGeneration++
+    setRawOutlineOpen(true)
+    syncTogglePressListener(true)
   }
+
+  const handleOutlineToggleClick = () => {
+    if (clearToggleClickSuppression !== undefined) {
+      clearToggleClickSuppression()
+      return
+    }
+    toggleOutline()
+  }
+
+  createRenderEffect(() => {
+    if (!loaded()) {
+      clearToggleClickSuppression?.()
+      closeOutline({ restoreFocus: false })
+    }
+  })
 
   const [nowMs, setNowMs] = createSignal(Date.now(), { equals: sameLocalDay })
   createEffect(() => {
@@ -355,7 +473,7 @@ export function createChatTimeline(deps: CreateChatTimelineDeps): ChatTimelineCo
     outlineSheet,
     closeOutline,
     toggleOutline,
-    episodeHeaderToggleEl: getEpisodeHeaderToggleEl,
+    handleOutlineToggleClick,
     setEpisodeHeaderToggleEl,
     nowMs,
     currentEpisode,
