@@ -11,15 +11,28 @@ import {
 } from '~/lib/highlightsEngine'
 import { PIERRE_TOKENIZE_MAX_LINE_LENGTH } from '~/lib/pierreConstants'
 import * as realPierreSurface from '~/lib/pierreSurface'
-import { _setPierreSurfaceImporterForTests, _setPierreSurfaceModuleForTests } from '~/lib/pierreSurfaceLoader'
+import {
+  _setPierreSurfaceImporterForTests,
+  _setPierreSurfaceModuleForTests,
+  ensurePierreSurfaceLoaded,
+} from '~/lib/pierreSurfaceLoader'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
+import { extractSelectionMarkdown } from '~/lib/quoteUtils'
+import { serializePierreNodeText } from '~/lib/shadowDomSelection'
 import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { holdPierrePostRender } from '~/test-support/pierrePostRender'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
 import { DiffView, queryDiffChangeElements } from '.'
 import { createRenderReadinessScope } from '../renderReadiness'
 import { DIFF_DRAWN_LINE_LIMIT } from './diffBuilder'
 import { computedPatchDiff, replacedWholeHunks } from './diffCompute'
+import {
+  diffPlainAdded,
+  diffPlainGutterBufferHidden,
+  diffPlainGutterHidden,
+  diffPlainRemoved,
+} from './diffStyles.css'
 
 afterEach(() => {
   vi.unstubAllGlobals()
@@ -718,23 +731,32 @@ describe('DiffView', () => {
       expect(queryAllComposed(container, '[data-expand-button]').length).toBeGreaterThan(0)
     })
 
-    it('holds readiness pending when diff changes in place until Pierre commits the replacement diff', async () => {
+    it('reports replacing readiness without flipping pending when diff changes in place until Pierre commits', async () => {
       const scope = createRenderReadinessScope()
+      let measurableCount = 0
       const [diff, setDiff] = createSignal(patchDiff(hunks))
-      const { container } = render(() => (
-        <DiffView
-          filePath="example.ts"
-          diff={diff()}
-          view="unified"
-          context={{ readiness: scope }}
-        />
-      ))
+      const { container } = render(() => {
+        scope.onMeasurable(() => {
+          measurableCount += 1
+        })
+        return (
+          <DiffView
+            filePath="example.ts"
+            diff={diff()}
+            view="unified"
+            context={{ readiness: scope }}
+          />
+        )
+      })
 
       await settleWorkerReplies()
       await waitFor(() => {
         expect(scope.pending()).toBe(false)
+        expect(scope.replacing()).toBe(false)
+        expect(scope.measurable()).toBe(true)
         expect(queryComposed(container, 'diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
       })
+      const beforeReplaceCount = measurableCount
 
       const held = holdWorkerReplies('lib/pierreDiffsWorker.ts')
       setDiff(patchDiff([
@@ -746,14 +768,19 @@ describe('DiffView', () => {
           lines: ['-const before = 1', '+const replacedInPlace = 999'],
         },
       ]))
-      expect(scope.pending()).toBe(true)
+      expect(scope.pending()).toBe(false)
+      expect(scope.replacing()).toBe(true)
+      expect(scope.measurable()).toBe(false)
 
       await held.release()
       await settleWorkerReplies()
       await waitFor(() => {
         expect(composedTextContent(container)).toContain('const replacedInPlace = 999')
         expect(scope.pending()).toBe(false)
+        expect(scope.replacing()).toBe(false)
+        expect(scope.measurable()).toBe(true)
       })
+      expect(measurableCount).toBeGreaterThan(beforeReplaceCount)
     })
 
     it('skips non-diff metadata lines and strips ANSI escapes in PlainDiffBody', () => {
@@ -962,42 +989,27 @@ describe('DiffView', () => {
     })
 
     it('keeps PlainDiffBody mounted in-flow while PierreDiffBody waits for initial paint', async () => {
-      const heldPaints: Array<() => void> = []
-      _setPierreSurfaceModuleForTests({
-        ...realPierreSurface,
-        createPierreDiffSurface: params => realPierreSurface.createPierreDiffSurface({
-          ...params,
-          onPostRender: (el, inst, phase) => {
-            heldPaints.push(() => params.onPostRender?.(el, inst, phase))
-          },
-        }),
+      const paints = holdPierrePostRender()
+      const { container } = render(() => (
+        <DiffView filePath="cold.ts" diff={patchDiff(hunks)} view="unified" />
+      ))
+      await settleWorkerReplies()
+
+      const host = container.querySelector<HTMLElement>('diffs-container')
+      expect(host).not.toBeNull()
+      expect(paints.pending()).toBeGreaterThanOrEqual(1)
+      expect(host!.getAttribute('aria-hidden')).toBe('true')
+      expect(host!.className).not.toBe('')
+      expect(container.querySelector('[data-plain-diff-type="unified"]')).not.toBeNull()
+      expect(container.querySelector('[data-plain-diff-change="addition"]')?.textContent).toBe('const after = 2')
+
+      paints.release()
+      await waitFor(() => {
+        expect(host!.hasAttribute('aria-hidden')).toBe(false)
+        expect(host!.className).toBe('')
+        expect(container.querySelector('[data-plain-diff-type]')).toBeNull()
+        expect(queryComposed(container, 'pre[data-diff]')).not.toBeNull()
       })
-      try {
-        const { container } = render(() => (
-          <DiffView filePath="cold.ts" diff={patchDiff(hunks)} view="unified" />
-        ))
-        await settleWorkerReplies()
-
-        const host = container.querySelector<HTMLElement>('diffs-container')
-        expect(host).not.toBeNull()
-        expect(heldPaints.length).toBeGreaterThanOrEqual(1)
-        expect(host!.getAttribute('aria-hidden')).toBe('true')
-        expect(host!.className).not.toBe('')
-        expect(container.querySelector('[data-plain-diff-type="unified"]')).not.toBeNull()
-        expect(container.querySelector('[data-plain-diff-change="addition"]')?.textContent).toBe('const after = 2')
-
-        while (heldPaints.length > 0)
-          heldPaints.shift()!()
-        await waitFor(() => {
-          expect(host!.hasAttribute('aria-hidden')).toBe(false)
-          expect(host!.className).toBe('')
-          expect(container.querySelector('[data-plain-diff-type]')).toBeNull()
-          expect(queryComposed(container, 'pre[data-diff]')).not.toBeNull()
-        })
-      }
-      finally {
-        _setPierreSurfaceModuleForTests(realPierreSurface)
-      }
     })
 
     it('mirrors Pierre gutter width, single-line expansion, noEOFCR rows, and long-line cuts in PlainDiffBody', () => {
@@ -1154,60 +1166,418 @@ describe('DiffView', () => {
     })
 
     it('resets pre-paint state when diff clears and repopulates so PlainDiffBody holds layout until the next paint', async () => {
-      let holdNext = false
+      const [diff, setDiff] = createSignal(patchDiff(hunks))
+      const { container } = render(() => (
+        <DiffView filePath="reenter.ts" diff={diff()} view="unified" />
+      ))
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(queryComposed(container, 'pre[data-diff]')).not.toBeNull()
+      })
+      expect(container.querySelector('[data-plain-diff-type]')).toBeNull()
+
+      setDiff(patchDiff([]))
+      expect(container.querySelector('diffs-container')).toBeNull()
+
+      const paints = holdPierrePostRender()
+      setDiff(patchDiff([
+        {
+          oldStart: 1,
+          oldLines: 1,
+          newStart: 1,
+          newLines: 1,
+          lines: ['-old', '+repopulated'],
+        },
+      ]))
+      await settleWorkerReplies()
+
+      const remountedHost = container.querySelector<HTMLElement>('diffs-container')!
+      expect(remountedHost).not.toBeNull()
+      expect(remountedHost.getAttribute('aria-hidden')).toBe('true')
+      expect(container.querySelector('[data-plain-diff-change="addition"]')?.textContent).toBe('repopulated')
+
+      paints.release()
+      await waitFor(() => {
+        expect(remountedHost.hasAttribute('aria-hidden')).toBe(false)
+        expect(container.querySelector('[data-plain-diff-type]')).toBeNull()
+      })
+    })
+
+    it('keeps readiness non-pending when upgrading from visible PlainDiffBody after WASM settles', async () => {
+      _setHighlightsWasmAvailableForTest(false)
+      const scope = createRenderReadinessScope()
+      const pendingHistory: boolean[] = []
+      const { container } = render(() => (
+        <DiffView
+          filePath="upgrade.ts"
+          diff={patchDiff(hunks)}
+          view="unified"
+          context={{ readiness: scope }}
+        />
+      ))
+      pendingHistory.push(scope.pending())
+      expect(scope.pending()).toBe(false)
+      expect(container.querySelector('[data-plain-diff-type="unified"]')).not.toBeNull()
+
+      const paints = holdPierrePostRender()
+      _setHighlightsWasmAvailableForTest(null)
+      await ensureHighlightsWasm()
+      await settleWorkerReplies()
+      // While Pierre awaits its first paint after PlainDiffBody was already shown,
+      // readiness must stay non-pending so VersionDiffView never flashes Loading....
+      pendingHistory.push(scope.pending())
+      expect(scope.pending()).toBe(false)
+      expect(container.querySelector('[data-plain-diff-type="unified"]')).not.toBeNull()
+
+      paints.release()
+      await waitFor(() => {
+        expect(container.querySelector('[data-plain-diff-type]')).toBeNull()
+      })
+      expect(pendingHistory.every(v => v === false)).toBe(true)
+    })
+
+    it('keeps readiness non-pending when upgrading from PlainDiffBody after a chunk-load failure retries and succeeds', async () => {
+      _setPierreSurfaceModuleForTests(undefined)
+      _setPierreSurfaceImporterForTests(() => Promise.reject(new Error('offline')))
+      const scope = createRenderReadinessScope()
+      const { container } = render(() => (
+        <DiffView
+          filePath="chunk-retry.ts"
+          diff={patchDiff(hunks)}
+          view="unified"
+          context={{ readiness: scope }}
+        />
+      ))
+
+      await waitFor(() => {
+        expect(scope.pending()).toBe(false)
+        expect(container.querySelector('[data-plain-diff-type="unified"]')).not.toBeNull()
+      })
+
+      // Simulate a later retry succeeding while Pierre's first paint is still held.
       const heldPaints: Array<() => void> = []
-      _setPierreSurfaceModuleForTests({
+      _setPierreSurfaceImporterForTests(async () => ({
         ...realPierreSurface,
         createPierreDiffSurface: params => realPierreSurface.createPierreDiffSurface({
           ...params,
           onPostRender: (el, inst, phase) => {
-            if (holdNext)
-              heldPaints.push(() => params.onPostRender?.(el, inst, phase))
-            else
-              params.onPostRender?.(el, inst, phase)
+            heldPaints.push(() => params.onPostRender?.(el, inst, phase))
           },
         }),
+      }))
+      await ensurePierreSurfaceLoaded()
+      await settleWorkerReplies()
+
+      expect(scope.pending()).toBe(false)
+      expect(scope.replacing()).toBe(false)
+      expect(container.querySelector('[data-plain-diff-type="unified"]')).not.toBeNull()
+
+      while (heldPaints.length > 0)
+        heldPaints.shift()!()
+      await waitFor(() => {
+        expect(container.querySelector('[data-plain-diff-type]')).toBeNull()
+        expect(queryComposed(container, 'pre[data-diff]')).not.toBeNull()
       })
+      expect(scope.pending()).toBe(false)
+    })
+
+    it('defers pre-paint reveal while selecting and keeps PlainDiffBody visible if initial Pierre paint fails', async () => {
+      const paints = holdPierrePostRender()
+      const [selecting, setSelecting] = createSignal(false)
+      const { container } = render(() => (
+        <DiffView
+          filePath="select.ts"
+          diff={patchDiff(hunks)}
+          view="unified"
+          context={{ textSelectionActive: selecting }}
+        />
+      ))
+      await settleWorkerReplies()
+
+      const host = container.querySelector<HTMLElement>('diffs-container')!
+      expect(host.getAttribute('aria-hidden')).toBe('true')
+      expect(container.querySelector('[data-plain-diff-type="unified"]')).not.toBeNull()
+
+      // A failed paint (renderedTarget() === undefined) must not unmask the broken host.
+      paints.emitError()
+      expect(host.getAttribute('aria-hidden')).toBe('true')
+      expect(container.querySelector('[data-plain-diff-type="unified"]')).not.toBeNull()
+
+      // While selecting, a real paint must wait to unmask until selection clears.
+      setSelecting(true)
+      paints.release()
+      await Promise.resolve()
+      expect(host.getAttribute('aria-hidden')).toBe('true')
+      expect(container.querySelector('[data-plain-diff-type="unified"]')).not.toBeNull()
+
+      setSelecting(false)
+      await waitFor(() => {
+        expect(host.hasAttribute('aria-hidden')).toBe(false)
+        expect(container.querySelector('[data-plain-diff-type]')).toBeNull()
+      })
+    })
+
+    it('reveals Pierre atomically before notifying onMeasurable readiness subscribers', async () => {
+      const paints = holdPierrePostRender()
+      const scope = createRenderReadinessScope()
+      let hostHiddenAtMeasurable: boolean | undefined
+      let plainPresentAtMeasurable: boolean | undefined
+      const { container } = render(() => {
+        scope.onMeasurable(() => {
+          const h = container.querySelector<HTMLElement>('diffs-container')
+          hostHiddenAtMeasurable = h?.hasAttribute('aria-hidden')
+          plainPresentAtMeasurable = container.querySelector('[data-plain-diff-type]') !== null
+        })
+        return (
+          <DiffView
+            filePath="atomic.ts"
+            diff={patchDiff(hunks)}
+            view="unified"
+            context={{ readiness: scope }}
+          />
+        )
+      })
+      await settleWorkerReplies()
+      expect(scope.pending()).toBe(true)
+
+      paints.release()
+      await waitFor(() => {
+        expect(scope.measurable()).toBe(true)
+      })
+      expect(hostHiddenAtMeasurable).toBe(false)
+      expect(plainPresentAtMeasurable).toBe(false)
+    })
+
+    it('keeps PlainDiffBody in-flow for ANSI diffs with escapes until Pierre finishes highlighting', async () => {
+      const esc = String.fromCharCode(27)
+      const warmup = render(() => (
+        <DiffView filePath="warm.ts" diff={patchDiff(hunks)} view="unified" />
+      ))
+      await settleWorkerReplies()
+      warmup.unmount()
+
+      const held = holdWorkerReplies('lib/pierreDiffsWorker.ts')
+      const { container } = render(() => (
+        <DiffView
+          filePath="run.log"
+          diff={patchDiff([
+            {
+              oldStart: 1,
+              oldLines: 1,
+              newStart: 1,
+              newLines: 1,
+              lines: [`-${esc}[31mold${esc}[0m`, `+${esc}[32mnew${esc}[0m`],
+            },
+          ])}
+          view="unified"
+        />
+      ))
+      await waitFor(() => {
+        expect(container.querySelector('diffs-container')).not.toBeNull()
+      })
+      const host = container.querySelector<HTMLElement>('diffs-container')!
+      expect(host.getAttribute('aria-hidden')).toBe('true')
+      expect(container.querySelector('[data-plain-diff-type="unified"]')).not.toBeNull()
+      expect(container.textContent).not.toContain(esc)
+
+      await held.release()
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(host.hasAttribute('aria-hidden')).toBe(false)
+        expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+      })
+      expect(container.querySelector('[data-plain-diff-type]')).toBeNull()
+    })
+
+    it('leaves long diff lines untruncated when Pierre is permanently unavailable', () => {
+      _setHighlightsWasmAvailableForTest(false)
+      const longLine = `HEAD_${'q'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH + 200)}_TAIL`
+      const { container } = render(() => (
+        <DiffView
+          filePath="long.ts"
+          diff={patchDiff([
+            {
+              oldStart: 1,
+              oldLines: 1,
+              newStart: 1,
+              newLines: 1,
+              lines: ['-short', `+${longLine}`],
+            },
+          ])}
+          view="unified"
+        />
+      ))
+      expect(container.querySelector('[data-plain-diff-change="addition"]')?.textContent).toBe(longLine)
+      expect(container.querySelector('[data-plain-diff-change="addition"] [aria-hidden="true"]')).toBeNull()
+    })
+
+    it('quotes and serializes PlainDiffBody without extra blank lines across hidden gutters, empty lines, and noEOFCR', () => {
+      const { container } = render(() => (
+        <DiffView
+          filePath="quote.ts"
+          originalFile={'old\n'}
+          diff={patchDiff([
+            {
+              oldStart: 1,
+              oldLines: 2,
+              newStart: 1,
+              newLines: 3,
+              lines: ['-old', '+alpha', '+', '+beta'],
+            },
+          ])}
+          view="unified"
+          showLineNumbers={false}
+          context={{ premeasureMode: true }}
+        />
+      ))
+      const range = document.createRange()
+      range.selectNodeContents(container)
+      const sel = window.getSelection()!
+      sel.removeAllRanges()
+      sel.addRange(range)
+
+      expect(extractSelectionMarkdown(sel, container)).toBe('old\nalpha\n\nbeta')
+      expect(serializePierreNodeText(container)).toBe('old\nalpha\n\nbeta')
+      sel.removeAllRanges()
+    })
+
+    it('applies distinct buffer-gutter and noEOFCR tint classes in PlainDiffBody', () => {
+      // Hidden-number split diff: code row gutters use `diffPlainGutterHidden`,
+      // empty split buffer side uses `diffPlainGutterBufferHidden` (`border-box`, 4px).
+      const hiddenSplit = render(() => (
+        <DiffView
+          filePath="split-hidden.ts"
+          diff={patchDiff([
+            {
+              oldStart: 1,
+              oldLines: 2,
+              newStart: 1,
+              newLines: 1,
+              lines: ['-del 1', '-del 2', '+add 1'],
+            },
+          ])}
+          view="split"
+          showLineNumbers={false}
+          context={{ premeasureMode: true }}
+        />
+      ))
+      const rows = Array.from(hiddenSplit.container.querySelectorAll('[data-plain-split-row]'))
+      expect(rows).toHaveLength(2)
+      // Row 0 has deletion on left and addition on right -> both gutters are real code gutters.
+      expect(rows[0]!.children[0]!.classList.contains(diffPlainGutterHidden)).toBe(true)
+      expect(rows[0]!.children[2]!.classList.contains(diffPlainGutterHidden)).toBe(true)
+      // Row 1 has deletion on left and buffer on right -> right gutter uses buffer-hidden class.
+      expect(rows[1]!.children[0]!.classList.contains(diffPlainGutterHidden)).toBe(true)
+      expect(rows[1]!.children[2]!.classList.contains(diffPlainGutterBufferHidden)).toBe(true)
+      expect(rows[1]!.children[2]!.classList.contains(diffPlainGutterHidden)).toBe(false)
+      hiddenSplit.unmount()
+
+      // Split diff with deletion-only noEOFCR carries deletion tint (`diffPlainRemoved`) on left.
+      const noEofDeletion = render(() => (
+        <DiffView
+          filePath="eof-del.ts"
+          originalFile="old"
+          diff={patchDiff([
+            {
+              oldStart: 1,
+              oldLines: 1,
+              newStart: 1,
+              newLines: 1,
+              lines: ['-old', '+new'],
+            },
+          ])}
+          view="split"
+          context={{ premeasureMode: true }}
+        />
+      ))
+      const delMarkers = Array.from(noEofDeletion.container.querySelectorAll('[data-no-newline]'))
+      expect(delMarkers).toHaveLength(1)
+      expect(delMarkers[0]!.classList.contains(diffPlainRemoved)).toBe(true)
+      expect(delMarkers[0]!.classList.contains(diffPlainAdded)).toBe(false)
+      noEofDeletion.unmount()
+
+      // Split diff ending on a context line without trailing newline emits neutral markers on both sides.
+      const noEofContext = render(() => (
+        <DiffView
+          filePath="eof-ctx.ts"
+          originalFile={'a\nb'}
+          diff={patchDiff([
+            {
+              oldStart: 1,
+              oldLines: 2,
+              newStart: 1,
+              newLines: 2,
+              lines: ['-a', '+x', ' b'],
+            },
+          ])}
+          view="split"
+          context={{ premeasureMode: true }}
+        />
+      ))
+      const ctxMarkers = Array.from(noEofContext.container.querySelectorAll('[data-no-newline]'))
+      expect(ctxMarkers).toHaveLength(2)
+      expect(ctxMarkers[0]!.classList.contains(diffPlainRemoved)).toBe(false)
+      expect(ctxMarkers[1]!.classList.contains(diffPlainAdded)).toBe(false)
+      noEofContext.unmount()
+    })
+
+    it('skips mounting PlainDiffBody on a warm Pierre mount and keeps Pierre unmounted after clear and repopulate while paused', async () => {
+      const warmup = render(() => (
+        <DiffView filePath="warm.ts" diff={patchDiff(hunks)} view="unified" />
+      ))
+      await settleWorkerReplies()
+      warmup.unmount()
+
+      let sawPlainDiff = false
+      const observer = new MutationObserver((records) => {
+        for (const r of records) {
+          for (const node of r.addedNodes) {
+            if (node instanceof Element && (node.matches('[data-plain-diff-type]') || node.querySelector('[data-plain-diff-type]') !== null))
+              sawPlainDiff = true
+          }
+        }
+      })
+      const hostRoot = document.createElement('div')
+      document.body.appendChild(hostRoot)
+      observer.observe(hostRoot, { childList: true, subtree: true })
       try {
         const [diff, setDiff] = createSignal(patchDiff(hunks))
-        const { container } = render(() => (
-          <DiffView filePath="reenter.ts" diff={diff()} view="unified" />
-        ))
+        const [paused, setPaused] = createSignal(false)
+        const view = render(() => (
+          <DiffView
+            filePath="warm-repop.ts"
+            diff={diff()}
+            view="unified"
+            context={{ syntaxHighlightingPaused: paused }}
+          />
+        ), { container: hostRoot })
         await settleWorkerReplies()
         await waitFor(() => {
-          expect(queryComposed(container, 'pre[data-diff]')).not.toBeNull()
+          expect(view.container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
         })
-        expect(container.querySelector('[data-plain-diff-type]')).toBeNull()
+        expect(sawPlainDiff).toBe(false)
+        expect(view.container.querySelector('[data-plain-diff-type]')).toBeNull()
 
+        // Clearing diff and repopulating while paused must re-hold Pierre unmounted and show PlainDiffBody.
         setDiff(patchDiff([]))
-        expect(container.querySelector('diffs-container')).toBeNull()
-
-        holdNext = true
+        setPaused(true)
         setDiff(patchDiff([
           {
             oldStart: 1,
             oldLines: 1,
             newStart: 1,
             newLines: 1,
-            lines: ['-old', '+repopulated'],
+            lines: ['-before', '+paused again'],
           },
         ]))
         await settleWorkerReplies()
-
-        const remountedHost = container.querySelector<HTMLElement>('diffs-container')!
-        expect(remountedHost).not.toBeNull()
-        expect(remountedHost.getAttribute('aria-hidden')).toBe('true')
-        expect(container.querySelector('[data-plain-diff-change="addition"]')?.textContent).toBe('repopulated')
-
-        while (heldPaints.length > 0)
-          heldPaints.shift()!()
-        await waitFor(() => {
-          expect(remountedHost.hasAttribute('aria-hidden')).toBe(false)
-          expect(container.querySelector('[data-plain-diff-type]')).toBeNull()
-        })
+        expect(view.container.querySelector('diffs-container')).toBeNull()
+        expect(view.container.querySelector('[data-plain-diff-change="addition"]')?.textContent).toBe('paused again')
+        view.unmount()
       }
       finally {
-        _setPierreSurfaceModuleForTests(realPierreSurface)
+        observer.disconnect()
+        hostRoot.remove()
       }
     })
   })

@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page, Route } from '@playwright/test'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
@@ -23,6 +23,12 @@ interface LayoutSnapshot {
   gutterRightEdges: number[]
 }
 
+interface HeightStabilityProbe {
+  minHeight: number
+  maxHeight: number
+  samples: number[]
+}
+
 /**
  * Intercept requests matching `urlPattern` across both the page and its Web
  * Workers so a test can measure an intermediate phase deterministically and
@@ -36,7 +42,7 @@ async function holdNetworkPattern(page: Page, urlPattern: string): Promise<{ rel
   })
   const inFlight = new Set<Promise<void>>()
 
-  const handler = async (route: Parameters<Parameters<Page['route']>[1]>[0]): Promise<void> => {
+  const handler = async (route: Route): Promise<void> => {
     const task = (async () => {
       if (!released)
         await gate
@@ -69,27 +75,29 @@ async function holdHighlightsWasm(page: Page): Promise<{ release: () => Promise<
   return holdNetworkPattern(page, '**/highlights-*.wasm*')
 }
 
+function visibleCodeContainer(page: Page, rootKind: 'read' | 'diff'): Locator {
+  const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
+  return rootKind === 'diff'
+    ? viewer.locator('[data-file-diff]')
+    : viewer.locator('[data-code-view]')
+}
+
+async function waitForSettledLayout(page: Page): Promise<void> {
+  await page.evaluate(() => document.fonts.ready)
+  await settleFrames(page)
+}
+
 /**
  * Measure container dimensions, exact viewport text coordinates of `markerTexts`
  * (piercing open Shadow DOM and token span splits), hunk separator rects, and
- * gutter right edges inside `rootSelector`.
+ * gutter right edges inside the visible container identified by `rootKind`.
  */
 async function measureCodeLayout(
-  page: Page,
+  containerLocator: Locator,
   rootKind: 'read' | 'diff',
   markerTexts: readonly string[],
 ): Promise<LayoutSnapshot> {
-  return page.evaluate(({ kind, markers }) => {
-    const content = document.querySelector<HTMLElement>('[data-testid="file-viewer-content"]')
-    if (!content)
-      throw new Error('Missing visible file-viewer-content')
-
-    const container = kind === 'diff'
-      ? content.querySelector<HTMLElement>('[data-file-diff]')
-      : (content.firstElementChild?.firstElementChild?.firstElementChild as HTMLElement | null)
-    if (!container)
-      throw new Error(`Missing ${kind} container`)
-
+  return containerLocator.evaluate((container, { kind, markers }) => {
     const toRect = (r: DOMRect): RectSummary => ({
       x: r.left,
       y: r.top,
@@ -104,6 +112,8 @@ async function measureCodeLayout(
 
     const walk = (node: Node, inSkippedChrome: boolean): void => {
       if (node instanceof Element) {
+        if (node.getAttribute('aria-hidden') === 'true')
+          return
         const tag = node.tagName.toLowerCase()
         if (tag === 'style' || tag === 'script' || tag === 'svg')
           return
@@ -139,32 +149,42 @@ async function measureCodeLayout(
 
     walk(container, false)
 
-    // Group adjacent text nodes within each line container so a marker split
-    // across multiple syntax-highlighted <span> elements still resolves cleanly.
+    // Group text nodes by line host once in O(N) so each marker lookup scans
+    // line strings linearly even across syntax-highlighted <span> splits.
+    const lineHostOf = (n: Text): Element | null =>
+      n.parentElement?.closest('[data-line], [data-plain-line], [data-line-num], [data-plain-diff-change]') ?? n.parentElement
+
+    interface LineTextGroup {
+      combined: string
+      run: { node: Text, start: number, end: number }[]
+    }
+    const lineGroups: LineTextGroup[] = []
+    let currentHost: Element | null = null
+    let currentGroup: LineTextGroup | null = null
+    for (const n of textNodes) {
+      const host = lineHostOf(n)
+      if (currentGroup === null || host !== currentHost) {
+        currentHost = host
+        currentGroup = { combined: '', run: [] }
+        lineGroups.push(currentGroup)
+      }
+      const start = currentGroup.combined.length
+      currentGroup.combined += n.data
+      currentGroup.run.push({ node: n, start, end: currentGroup.combined.length })
+    }
+
     const findMarkerRect = (needle: string): RectSummary => {
-      for (let i = 0; i < textNodes.length; i++) {
-        let combined = ''
-        const run: { node: Text, start: number, end: number }[] = []
-        const lineHost = textNodes[i]!.parentElement?.closest('[data-line], [data-line-num], [data-plain-diff-change]') ?? textNodes[i]!.parentElement
-        for (let j = i; j < textNodes.length; j++) {
-          const n = textNodes[j]!
-          const host = n.parentElement?.closest('[data-line], [data-line-num], [data-plain-diff-change]') ?? n.parentElement
-          if (j > i && host !== lineHost)
-            break
-          const start = combined.length
-          combined += n.data
-          run.push({ node: n, start, end: combined.length })
-          const idx = combined.indexOf(needle)
-          if (idx !== -1) {
-            const endIdx = idx + needle.length
-            const startSeg = run.find(s => idx >= s.start && idx < s.end)!
-            const endSeg = run.find(s => endIdx > s.start && endIdx <= s.end)!
-            const range = document.createRange()
-            range.setStart(startSeg.node, idx - startSeg.start)
-            range.setEnd(endSeg.node, endIdx - endSeg.start)
-            return toRect(range.getBoundingClientRect())
-          }
-        }
+      for (const group of lineGroups) {
+        const idx = group.combined.indexOf(needle)
+        if (idx === -1)
+          continue
+        const endIdx = idx + needle.length
+        const startSeg = group.run.find(s => idx >= s.start && idx < s.end)!
+        const endSeg = group.run.find(s => endIdx > s.start && endIdx <= s.end)!
+        const range = document.createRange()
+        range.setStart(startSeg.node, idx - startSeg.start)
+        range.setEnd(endSeg.node, endIdx - endSeg.start)
+        return toRect(range.getBoundingClientRect())
       }
       throw new Error(`Marker not found in ${kind} view: ${needle}`)
     }
@@ -194,94 +214,89 @@ async function measureCodeLayout(
 }
 
 /**
- * Start observing the target container's height so any intermediate collapse
- * (such as an empty 0px `<diffs-container>` before Pierre's first paint) or
- * transient height drift is caught.
+ * Start observing the target container (and for diffs, its parent
+ * `VersionDiffView` wrapper) so any intermediate collapse (such as a 0px
+ * `<diffs-container>` or `versionDiffMounting` `"Loading..."` flash) is caught.
  */
-async function startHeightStabilityProbe(page: Page, rootKind: 'read' | 'diff'): Promise<void> {
-  await page.evaluate((kind) => {
-    const content = document.querySelector<HTMLElement>('[data-testid="file-viewer-content"]')!
-    const container = kind === 'diff'
-      ? content.querySelector<HTMLElement>('[data-file-diff]')!
-      : (content.firstElementChild!.firstElementChild!.firstElementChild as HTMLElement)
-    const initial = container.getBoundingClientRect().height
+async function startHeightStabilityProbe(containerLocator: Locator, rootKind: 'read' | 'diff'): Promise<void> {
+  await containerLocator.evaluate((container, kind) => {
+    const w = window as unknown as Record<string, { minHeight: number, maxHeight: number, samples: number[], disconnect: () => void } | undefined>
+    w.__layoutProbe?.disconnect()
+
+    const wrapper = kind === 'diff'
+      ? container.parentElement
+      : null
+    const sampleHeight = (): number => {
+      const containerH = container.getBoundingClientRect().height
+      const wrapperH = wrapper
+        ? wrapper.getBoundingClientRect().height
+        : containerH
+      return Math.min(containerH, wrapperH)
+    }
+    const initial = sampleHeight()
     const state = {
       minHeight: initial,
       maxHeight: initial,
       samples: [initial],
       disconnect: () => {},
     }
-    const observer = new ResizeObserver(() => {
-      const h = container.getBoundingClientRect().height
+    const record = (): void => {
+      const h = sampleHeight()
       state.samples.push(h)
       if (h < state.minHeight)
         state.minHeight = h
       if (h > state.maxHeight)
         state.maxHeight = h
-    })
+    }
+    const observer = new ResizeObserver(record)
     observer.observe(container)
+    if (wrapper)
+      observer.observe(wrapper)
     state.disconnect = () => observer.disconnect()
-    ;(window as unknown as Record<string, unknown>).__layoutProbe = state
+    w.__layoutProbe = state
   }, rootKind)
 }
 
-async function stopHeightStabilityProbe(page: Page): Promise<{ minHeight: number, maxHeight: number, samples: number[] }> {
+async function stopHeightStabilityProbe(page: Page): Promise<HeightStabilityProbe | null> {
   return page.evaluate(() => {
-    const w = window as unknown as Record<string, { minHeight: number, maxHeight: number, samples: number[], disconnect: () => void }>
-    const probe = w.__layoutProbe!
+    const w = window as unknown as Record<string, (HeightStabilityProbe & { disconnect: () => void }) | undefined>
+    const probe = w.__layoutProbe
+    if (!probe)
+      return null
     probe.disconnect()
     delete w.__layoutProbe
     return { minHeight: probe.minHeight, maxHeight: probe.maxHeight, samples: probe.samples }
   })
 }
 
+function expectWithin(actual: number, expected: number, tolerance: number, message: string): void {
+  expect(Math.abs(actual - expected), message).toBeLessThanOrEqual(tolerance)
+}
+
 function expectZeroDrift(
   label: string,
   before: LayoutSnapshot,
   after: LayoutSnapshot,
-  probe: { minHeight: number, maxHeight: number, samples: number[] },
+  probe: HeightStabilityProbe,
 ): void {
   // Layout boxes (container, ResizeObserver min/max, gutters, separators, line y/height)
   // must match identically. Inline text Range x/width allows Blink's 1/64px (0.015625px)
   // LayoutUnit rounding quantum when a single text node splits into inline token <span>s.
   const BOX_TOLERANCE = 0.01
   const INLINE_RUN_QUANTUM = 0.05
-  expect(
-    Math.abs(after.container.width - before.container.width),
-    `${label}: container width drifted (${before.container.width} -> ${after.container.width})`,
-  ).toBeLessThanOrEqual(BOX_TOLERANCE)
-  expect(
-    Math.abs(after.container.height - before.container.height),
-    `${label}: container height drifted (${before.container.height} -> ${after.container.height})`,
-  ).toBeLessThanOrEqual(BOX_TOLERANCE)
-  expect(
-    Math.abs(probe.minHeight - before.container.height),
-    `${label}: container height collapsed or shrank transiently (initial=${before.container.height}, min=${probe.minHeight}, samples=${JSON.stringify(probe.samples)})`,
-  ).toBeLessThanOrEqual(BOX_TOLERANCE)
-  expect(
-    Math.abs(probe.maxHeight - before.container.height),
-    `${label}: container height grew transiently (initial=${before.container.height}, max=${probe.maxHeight}, samples=${JSON.stringify(probe.samples)})`,
-  ).toBeLessThanOrEqual(BOX_TOLERANCE)
+
+  expectWithin(after.container.width, before.container.width, BOX_TOLERANCE, `${label}: container width drifted (${before.container.width} -> ${after.container.width})`)
+  expectWithin(after.container.height, before.container.height, BOX_TOLERANCE, `${label}: container height drifted (${before.container.height} -> ${after.container.height})`)
+  expectWithin(probe.minHeight, before.container.height, BOX_TOLERANCE, `${label}: container height collapsed or shrank transiently (initial=${before.container.height}, min=${probe.minHeight}, samples=${JSON.stringify(probe.samples)})`)
+  expectWithin(probe.maxHeight, before.container.height, BOX_TOLERANCE, `${label}: container height grew transiently (initial=${before.container.height}, max=${probe.maxHeight}, samples=${JSON.stringify(probe.samples)})`)
 
   for (const key of Object.keys(before.markers)) {
     const b = before.markers[key]!
     const a = after.markers[key]!
-    expect(
-      Math.abs(a.x - b.x),
-      `${label}: marker "${key}" x drifted (${b.x} -> ${a.x})`,
-    ).toBeLessThanOrEqual(INLINE_RUN_QUANTUM)
-    expect(
-      Math.abs(a.y - b.y),
-      `${label}: marker "${key}" y drifted (${b.y} -> ${a.y})`,
-    ).toBeLessThanOrEqual(BOX_TOLERANCE)
-    expect(
-      Math.abs(a.width - b.width),
-      `${label}: marker "${key}" width drifted (${b.width} -> ${a.width})`,
-    ).toBeLessThanOrEqual(INLINE_RUN_QUANTUM)
-    expect(
-      Math.abs(a.height - b.height),
-      `${label}: marker "${key}" height drifted (${b.height} -> ${a.height})`,
-    ).toBeLessThanOrEqual(BOX_TOLERANCE)
+    expectWithin(a.x, b.x, INLINE_RUN_QUANTUM, `${label}: marker "${key}" x drifted (${b.x} -> ${a.x})`)
+    expectWithin(a.y, b.y, BOX_TOLERANCE, `${label}: marker "${key}" y drifted (${b.y} -> ${a.y})`)
+    expectWithin(a.width, b.width, INLINE_RUN_QUANTUM, `${label}: marker "${key}" width drifted (${b.width} -> ${a.width})`)
+    expectWithin(a.height, b.height, BOX_TOLERANCE, `${label}: marker "${key}" height drifted (${b.height} -> ${a.height})`)
   }
 
   expect(
@@ -291,14 +306,8 @@ function expectZeroDrift(
   for (let i = 0; i < before.separators.length; i++) {
     const b = before.separators[i]!
     const a = after.separators[i]!
-    expect(
-      Math.abs(a.y - b.y),
-      `${label}: separator[${i}] y drifted (${b.y} -> ${a.y})`,
-    ).toBeLessThanOrEqual(BOX_TOLERANCE)
-    expect(
-      Math.abs(a.height - b.height),
-      `${label}: separator[${i}] height drifted (${b.height} -> ${a.height})`,
-    ).toBeLessThanOrEqual(BOX_TOLERANCE)
+    expectWithin(a.y, b.y, BOX_TOLERANCE, `${label}: separator[${i}] y drifted (${b.y} -> ${a.y})`)
+    expectWithin(a.height, b.height, BOX_TOLERANCE, `${label}: separator[${i}] height drifted (${b.height} -> ${a.height})`)
   }
 
   expect(
@@ -308,14 +317,40 @@ function expectZeroDrift(
   for (let i = 0; i < before.gutterRightEdges.length; i++) {
     const b = before.gutterRightEdges[i]!
     const a = after.gutterRightEdges[i]!
-    expect(
-      Math.abs(a - b),
-      `${label}: gutter[${i}] right edge drifted (${b} -> ${a})`,
-    ).toBeLessThanOrEqual(BOX_TOLERANCE)
+    expectWithin(a, b, BOX_TOLERANCE, `${label}: gutter[${i}] right edge drifted (${b} -> ${a})`)
   }
 }
 
-test.describe('Pierre syntax highlight layout stability', () => {
+async function expectStableHighlightTransition(
+  page: Page,
+  rootKind: 'read' | 'diff',
+  markers: readonly string[],
+  releaseGate: () => Promise<void>,
+  label: string,
+): Promise<{ before: LayoutSnapshot, after: LayoutSnapshot }> {
+  const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
+  const container = visibleCodeContainer(page, rootKind)
+  await waitForSettledLayout(page)
+
+  await startHeightStabilityProbe(container, rootKind)
+  let probe: HeightStabilityProbe | null = null
+  try {
+    const before = await measureCodeLayout(container, rootKind, markers)
+    await releaseGate()
+    await expect(viewer.locator('diffs-container[data-pierre-highlighted="true"]')).toHaveCount(1)
+    await waitForSettledLayout(page)
+    const after = await measureCodeLayout(container, rootKind, markers)
+    probe = await stopHeightStabilityProbe(page)
+    expectZeroDrift(label, before, after, probe!)
+    return { before, after }
+  }
+  finally {
+    if (probe === null)
+      await stopHeightStabilityProbe(page).catch(() => {})
+  }
+}
+
+test.describe('pierre syntax highlight layout stability', () => {
   test('keeps ReadResultView dimensions and code text positions identical from plain to highlighted', async ({ page, leapmuxServer }) => {
     const dir = createTestDirectory('leapmux-pierre-read-drift-')
     const wasm = await holdHighlightsWasm(page)
@@ -343,32 +378,24 @@ test.describe('Pierre syntax highlight layout stability', () => {
       const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
       await expect(viewer).toContainText('MARKER_FINAL')
       await expect(viewer.locator('diffs-container')).toHaveCount(0)
-      await page.evaluate(() => document.fonts.ready)
-      await settleFrames(page)
 
-      const markers = [
-        'MARKER_COMMENT',
-        'computeSampleMetrics',
-        'MARKER_TAB_1',
-        'MARKER_TAB_2',
-        'MARKER_WRAP_TAIL',
-        'MARKER_AFTER_EMPTY',
-        'LONG_LINE_HEAD',
-        'MARKER_AFTER_LONG',
-        'MARKER_FINAL',
-      ]
-      await startHeightStabilityProbe(page, 'read')
-      const before = await measureCodeLayout(page, 'read', markers)
-
-      await wasm.release()
-      await expect(viewer.locator('diffs-container[data-pierre-highlighted="true"]')).toHaveCount(1)
-      await page.evaluate(() => document.fonts.ready)
-      await settleFrames(page)
-
-      const after = await measureCodeLayout(page, 'read', markers)
-      const probe = await stopHeightStabilityProbe(page)
-
-      expectZeroDrift('ReadResultView', before, after, probe)
+      await expectStableHighlightTransition(
+        page,
+        'read',
+        [
+          'MARKER_COMMENT',
+          'computeSampleMetrics',
+          'MARKER_TAB_1',
+          'MARKER_TAB_2',
+          'MARKER_WRAP_TAIL',
+          'MARKER_AFTER_EMPTY',
+          'LONG_LINE_HEAD',
+          'MARKER_AFTER_LONG',
+          'MARKER_FINAL',
+        ],
+        wasm.release,
+        'ReadResultView',
+      )
     }
     finally {
       await wasm.release()
@@ -410,32 +437,24 @@ test.describe('Pierre syntax highlight layout stability', () => {
       const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
       await expect(viewer.locator('[data-file-diff]')).toContainText('MARKER_NEW_28')
       await expect(viewer.locator('diffs-container')).toHaveCount(0)
-      await page.evaluate(() => document.fonts.ready)
-      await settleFrames(page)
 
-      const markers = [
-        'fillerLine01',
-        'MARKER_OLD_5',
-        'MARKER_NEW_5',
-        'MARKER_WRAP_5_NEW',
-        'fillerLine09',
-        'MARKER_OLD_13',
-        'MARKER_LONG_13',
-        'MARKER_OLD_28',
-        'MARKER_NEW_28',
-      ]
-      await startHeightStabilityProbe(page, 'diff')
-      const before = await measureCodeLayout(page, 'diff', markers)
-
-      await wasm.release()
-      await expect(viewer.locator('diffs-container[data-pierre-highlighted="true"]')).toHaveCount(1)
-      await page.evaluate(() => document.fonts.ready)
-      await settleFrames(page)
-
-      const after = await measureCodeLayout(page, 'diff', markers)
-      const probe = await stopHeightStabilityProbe(page)
-
-      expectZeroDrift('DiffView unified', before, after, probe)
+      await expectStableHighlightTransition(
+        page,
+        'diff',
+        [
+          'fillerLine01',
+          'MARKER_OLD_5',
+          'MARKER_NEW_5',
+          'MARKER_WRAP_5_NEW',
+          'fillerLine09',
+          'MARKER_OLD_13',
+          'MARKER_LONG_13',
+          'MARKER_OLD_28',
+          'MARKER_NEW_28',
+        ],
+        wasm.release,
+        'DiffView unified',
+      )
     }
     finally {
       await wasm.release()
@@ -443,7 +462,7 @@ test.describe('Pierre syntax highlight layout stability', () => {
     }
   })
 
-  test('keeps split DiffView dimensions and code text positions identical from plain to highlighted', async ({ page, leapmuxServer }) => {
+  test('keeps split DiffView dimensions, noEOFCR tint, and text positions identical from plain to highlighted', async ({ page, leapmuxServer }) => {
     const dir = createTestDirectory('leapmux-pierre-split-drift-')
     const wasm = await holdHighlightsWasm(page)
     try {
@@ -464,7 +483,7 @@ test.describe('Pierre syntax highlight layout stability', () => {
         ...original.slice(6, 23),
         'const MARKER_EOF_NEW = 240;',
       ]
-      // Omit trailing newline on original so Pierre emits a `noEOFCR` marker row.
+      // Omit trailing newline on original so Pierre emits a deletion `noEOFCR` marker row.
       commitFile(dir, 'split-sample.ts', original.join('\n'), 'initial')
       writeFileSync(join(dir, 'split-sample.ts'), `${updated.join('\n')}\n`)
 
@@ -475,29 +494,38 @@ test.describe('Pierre syntax highlight layout stability', () => {
       const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
       await expect(viewer.locator('[data-file-diff]')).toContainText('MARKER_EOF_NEW')
       await expect(viewer.locator('diffs-container')).toHaveCount(0)
-      await page.evaluate(() => document.fonts.ready)
-      await settleFrames(page)
 
-      const markers = [
-        'MARKER_SPLIT_DEL_1',
-        'MARKER_SPLIT_DEL_2',
-        'MARKER_SPLIT_ADD_1',
-        'splitFiller07',
-        'MARKER_EOF_OLD',
-        'MARKER_EOF_NEW',
-      ]
-      await startHeightStabilityProbe(page, 'diff')
-      const before = await measureCodeLayout(page, 'diff', markers)
+      // Verify plain `[data-no-newline]` carries deletion background tint (matching adjacent deletion line)
+      // and single-line `white-space: pre` before upgrade.
+      const plainNoNewline = await viewer.locator('[data-file-diff]').evaluate((el) => {
+        const noNl = el.querySelector<HTMLElement>('[data-no-newline]')!
+        const del = el.querySelector<HTMLElement>('[data-plain-diff-change="deletion"]')!
+        const noNlStyle = getComputedStyle(noNl)
+        const delStyle = getComputedStyle(del)
+        return {
+          bgMatchesDeletion: noNlStyle.backgroundColor === delStyle.backgroundColor,
+          whiteSpace: noNlStyle.whiteSpace,
+        }
+      })
+      expect(plainNoNewline).toEqual({
+        bgMatchesDeletion: true,
+        whiteSpace: 'pre',
+      })
 
-      await wasm.release()
-      await expect(viewer.locator('diffs-container[data-pierre-highlighted="true"]')).toHaveCount(1)
-      await page.evaluate(() => document.fonts.ready)
-      await settleFrames(page)
-
-      const after = await measureCodeLayout(page, 'diff', markers)
-      const probe = await stopHeightStabilityProbe(page)
-
-      expectZeroDrift('DiffView split', before, after, probe)
+      await expectStableHighlightTransition(
+        page,
+        'diff',
+        [
+          'MARKER_SPLIT_DEL_1',
+          'MARKER_SPLIT_DEL_2',
+          'MARKER_SPLIT_ADD_1',
+          'splitFiller07',
+          'MARKER_EOF_OLD',
+          'MARKER_EOF_NEW',
+        ],
+        wasm.release,
+        'DiffView split',
+      )
     }
     finally {
       await wasm.release()
@@ -530,28 +558,20 @@ test.describe('Pierre syntax highlight layout stability', () => {
       await expect(host).toHaveCount(1)
       await expect(host.locator('[data-line]').first()).toBeVisible()
       await expect(host).not.toHaveAttribute('data-pierre-highlighted', 'true')
-      await page.evaluate(() => document.fonts.ready)
-      await settleFrames(page)
 
-      const markers = [
-        'MARKER_AST_COMMENT',
-        'AstSampleConfig',
-        'enabled',
-        'formatAstSample',
-        'MARKER_AST_WRAP',
-      ]
-      await startHeightStabilityProbe(page, 'read')
-      const before = await measureCodeLayout(page, 'read', markers)
-
-      await workerGate.release()
-      await expect(viewer.locator('diffs-container[data-pierre-highlighted="true"]')).toHaveCount(1)
-      await page.evaluate(() => document.fonts.ready)
-      await settleFrames(page)
-
-      const after = await measureCodeLayout(page, 'read', markers)
-      const probe = await stopHeightStabilityProbe(page)
-
-      expectZeroDrift('Pierre plain AST -> highlighted AST', before, after, probe)
+      await expectStableHighlightTransition(
+        page,
+        'read',
+        [
+          'MARKER_AST_COMMENT',
+          'AstSampleConfig',
+          'enabled',
+          'formatAstSample',
+          'MARKER_AST_WRAP',
+        ],
+        workerGate.release,
+        'Pierre plain AST -> highlighted AST',
+      )
     }
     finally {
       await workerGate.release()
@@ -581,30 +601,82 @@ test.describe('Pierre syntax highlight layout stability', () => {
       const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
       await expect(viewer.locator('[data-file-diff]')).toContainText('MARKER_NEW_END')
       await expect(viewer.locator('diffs-container')).toHaveCount(0)
-      await page.evaluate(() => document.fonts.ready)
-      await settleFrames(page)
 
-      const markers = [
-        'MARKER_NEW_COMMENT',
-        'createGreeting',
-        'MARKER_NEW_WRAP',
-        'MARKER_NEW_END',
-      ]
-      await startHeightStabilityProbe(page, 'diff')
-      const before = await measureCodeLayout(page, 'diff', markers)
-
-      await wasm.release()
-      await expect(viewer.locator('diffs-container[data-pierre-highlighted="true"]')).toHaveCount(1)
-      await page.evaluate(() => document.fonts.ready)
-      await settleFrames(page)
-
-      const after = await measureCodeLayout(page, 'diff', markers)
-      const probe = await stopHeightStabilityProbe(page)
-
-      expectZeroDrift('DiffView new file in split mode', before, after, probe)
+      await expectStableHighlightTransition(
+        page,
+        'diff',
+        [
+          'MARKER_NEW_COMMENT',
+          'createGreeting',
+          'MARKER_NEW_WRAP',
+          'MARKER_NEW_END',
+        ],
+        wasm.release,
+        'DiffView new file in split mode',
+      )
     }
     finally {
       await wasm.release()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('keeps ANSI .log ReadResultView free of raw escapes and layout drift across worker highlight upgrade', async ({ page, leapmuxServer }) => {
+    const dir = createTestDirectory('leapmux-pierre-ansi-drift-')
+    const workerGate = await holdNetworkPattern(page, '**/pierreDiffsWorker*.js*')
+    try {
+      const esc = '\x1B'
+      // Raw length > 1000 with visible length < 1000 exercises raw-length LineCuts parity.
+      const denseAnsi = `${esc}[32m${'seg_'.repeat(3)}${esc}[0m`.repeat(55)
+      const lines = [
+        `${esc}[31mMARKER_ANSI_ERR${esc}[0m failed to bind socket`,
+        `${esc}[33mMARKER_ANSI_WARN${esc}[0m retrying connection with long wrapped message across viewport width MARKER_ANSI_WRAP`,
+        `${denseAnsi}MARKER_ANSI_DENSE_END`,
+        `${esc}[36mMARKER_ANSI_DONE${esc}[0m shutdown complete`,
+      ]
+      writeFileSync(join(dir, 'service.log'), `${lines.join('\n')}\n`)
+
+      await showWorkspaceWithAgents(page, leapmuxServer, 'ANSI Log Drift', { workingDir: dir })
+      await treeRow(page, 'service.log').click()
+
+      const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
+      await expect(viewer).toContainText('MARKER_ANSI_DONE')
+      await expect(viewer.locator('diffs-container[aria-hidden="true"]')).toHaveCount(1)
+
+      // While worker highlight is blocked, PlainReadBody must remain visible with no raw ESC
+      // bytes and the pre-paint <diffs-container> host must stay aria-hidden="true".
+      const preState = await viewer.evaluate((el) => {
+        const host = el.querySelector('diffs-container')
+        const plain = el.querySelector('[data-plain-read-grid]')
+        const visibleText = plain?.textContent ?? ''
+        return {
+          hasPlainGrid: plain !== null,
+          hostAriaHidden: host?.getAttribute('aria-hidden') ?? null,
+          containsRawEsc: visibleText.includes('\x1B'),
+        }
+      })
+      expect(preState).toEqual({
+        hasPlainGrid: true,
+        hostAriaHidden: 'true',
+        containsRawEsc: false,
+      })
+
+      await expectStableHighlightTransition(
+        page,
+        'read',
+        [
+          'MARKER_ANSI_ERR',
+          'MARKER_ANSI_WARN',
+          'MARKER_ANSI_WRAP',
+          'MARKER_ANSI_DENSE_END',
+          'MARKER_ANSI_DONE',
+        ],
+        workerGate.release,
+        'ANSI ReadResultView',
+      )
+    }
+    finally {
+      await workerGate.release()
       rmSync(dir, { recursive: true, force: true })
     }
   })

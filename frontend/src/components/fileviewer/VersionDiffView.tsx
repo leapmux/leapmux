@@ -17,10 +17,11 @@ import { equalVersionsNotice, versionDiffMounting } from './VersionDiffView.css'
  * under it says so. A diff that finds no change states that in place of an empty
  * pane.
  *
- * The diff reports pending to `readiness` until `DiffView`'s first paint
+ * The diff reports `pending` to `readiness` until `DiffView`'s first paint
  * completes, staying invisible until ready so the viewer shows it once at full
- * height. Switching between unified and split updates the `FileDiff` instance
- * in place.
+ * height. In-place diff replacements keep the previous diff visible and report
+ * `replacing`; switching between unified and split updates the `FileDiff`
+ * instance in place.
  */
 export function VersionDiffView(props: {
   shown: ShownVersionDiff

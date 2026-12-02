@@ -76,31 +76,69 @@ function stripUnsupportedAnsiControls(text: string): string {
 
 /** Remove ANSI control escapes while preserving the visible text payload. */
 export function stripAnsi(text: string): string {
-  let result = ''
-  for (let i = 0; i < text.length;) {
-    if (text[i] !== ESC) {
-      result += text[i]
-      i++
-      continue
-    }
+  return stripAnsiPrefix(text, Number.POSITIVE_INFINITY)
+}
 
-    const introducer = text[i + 1]
-    if (introducer === '[') {
-      i = skipCsi(text, i + 2)
-      continue
-    }
-    if (introducer === ']') {
-      i = skipOsc(text, i + 2)
-      continue
-    }
-    if (isSingleCharEscapeFinal(introducer)) {
-      i += 2
-      continue
-    }
-
-    result += text[i]
-    i++
+/**
+ * Remove ANSI control escapes and collect at most `maxLength` visible UTF-16
+ * code units without scanning the remainder of oversized lines.
+ */
+export function stripAnsiPrefix(text: string, maxLength: number): string {
+  if (!(maxLength > 0))
+    return ''
+  const firstEsc = text.indexOf(ESC)
+  if (firstEsc === -1) {
+    return text.length <= maxLength
+      ? text
+      : text.slice(0, maxLength)
   }
+
+  let result = ''
+  let chunkStart = 0
+  let i = firstEsc
+
+  const appendSlice = (end: number): boolean => {
+    if (end <= chunkStart)
+      return false
+    const remaining = maxLength - result.length
+    const sliceLen = end - chunkStart
+    if (sliceLen >= remaining) {
+      result += text.slice(chunkStart, chunkStart + remaining)
+      return true
+    }
+    result += text.slice(chunkStart, end)
+    return false
+  }
+
+  while (i < text.length) {
+    const escIndex = text.indexOf(ESC, i)
+    if (escIndex === -1) {
+      appendSlice(text.length)
+      return result
+    }
+
+    const introducer = text[escIndex + 1]
+    let nextIndex: number | undefined
+    if (introducer === '[')
+      nextIndex = skipCsi(text, escIndex + 2)
+    else if (introducer === ']')
+      nextIndex = skipOsc(text, escIndex + 2)
+    else if (isSingleCharEscapeFinal(introducer))
+      nextIndex = escIndex + 2
+
+    if (nextIndex !== undefined) {
+      if (appendSlice(escIndex))
+        return result
+      chunkStart = nextIndex
+      i = nextIndex
+      continue
+    }
+
+    // Bare ESC without a recognized introducer stays in the current plain chunk.
+    i = escIndex + 1
+  }
+
+  appendSlice(text.length)
   return result
 }
 

@@ -5,14 +5,13 @@
  *
  * Aligns Pierre's host surface, diff row tints, spacing, and wrapping rules
  * with LeapMux's Warm Precision tokens (`--code-*`, `--lm-diffs-bg-*`,
- * `--space-*`) without Pierre's double-mix or two-tone gutter seam.
+ * `--diffs-gap-block`, `--radius-medium`) without Pierre's double-mix or
+ * two-tone gutter seam.
  */
 const PIERRE_SHARED_UNSAFE_CSS = `
 :host {
   --diffs-bg: var(--code-background);
   --diffs-fg: var(--code-foreground);
-  --diffs-gap-block: var(--space-1);
-  --diffs-gap-inline: var(--space-2);
   font-variant-ligatures: none;
 }
 
@@ -32,6 +31,10 @@ const PIERRE_SHARED_UNSAFE_CSS = `
 
 [data-line] {
   overflow-wrap: anywhere;
+}
+
+[data-expand-line] {
+  border-radius: var(--radius-medium);
 }
 `
 
@@ -96,10 +99,29 @@ export const PIERRE_DIFF_UNSAFE_CSS = `${PIERRE_SHARED_UNSAFE_CSS}
   border-left: 2px solid var(--diffs-bg);
 }
 
+[data-separator='line-info'] [data-separator-content] {
+  border-radius: var(--radius-medium);
+}
+
+[data-separator='line-info'][data-expand-index] [data-separator-wrapper] [data-separator-content] {
+  border-top-left-radius: unset;
+  border-bottom-left-radius: unset;
+}
+
+[data-separator='line-info'] [data-separator-wrapper] :is([data-expand-both], [data-expand-down], [data-expand-up]) {
+  border-top-left-radius: var(--radius-medium);
+  border-bottom-left-radius: var(--radius-medium);
+}
+
+[data-additions] [data-gutter] [data-separator='line-info'] [data-separator-wrapper] {
+  border-top-right-radius: var(--radius-medium);
+  border-bottom-right-radius: var(--radius-medium);
+}
+
 [data-unified] [data-gutter] [data-separator='line-info'] [data-separator-wrapper] [data-expand-all-button] {
   border-right: 0;
-  border-top-right-radius: 6px;
-  border-bottom-right-radius: 6px;
+  border-top-right-radius: var(--radius-medium);
+  border-bottom-right-radius: var(--radius-medium);
 }
 
 @media (pointer: fine) {

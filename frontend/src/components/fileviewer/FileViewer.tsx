@@ -718,15 +718,15 @@ export const FileViewer: Component<{
       : { status: 'ready', diff, versions: loaded.versions }
   }, { status: 'none' }, { equals: sameViewerDiff })
   /**
-   * Where the diff view reports that Pierre has not painted the current diff
-   * into Shadow DOM yet. A scroll restore before the first paint (or before a
-   * replacement diff commits) would clamp against stale or empty content.
+   * Where the diff view reports initial mount (`pending`) and in-place diff
+   * replacement (`replacing`). The loading indicator follows `pending`; scroll
+   * restore waits for both so it never clamps against empty or stale content.
    */
   const diffReadiness = createRenderReadinessScope()
   /**
    * Whether the current ref or diff mode has nothing to draw yet: its versions
-   * load, the diff worker computes their diff, or the diff view mounts its lines.
-   * The loading indicator and the scroll restore wait for this one answer.
+   * load, the diff worker computes their diff, or the diff view mounts its
+   * initial paint.
    */
   const gitModePending = () => diffLoading() || viewerDiff().status === 'computing' || diffReadiness.pending()
   /** What diff mode draws once the diff is ready: the diff stops where a read of one version stops. */
@@ -807,12 +807,13 @@ export const FileViewer: Component<{
     () => [
       loading(),
       gitModePending(),
+      diffReadiness.replacing(),
       isDiffMode(),
       shownDiff()?.diff.hunks.length ?? 0,
       fileViewModeValue(),
     ] as const,
-    ([fileLoading, gitPending, diffMode, hunkCount, _fvMode]) => {
-      if (fileLoading || gitPending || !contentRef)
+    ([fileLoading, gitPending, diffReplacing, diffMode, hunkCount, _fvMode]) => {
+      if (fileLoading || gitPending || diffReplacing || !contentRef)
         return
 
       const key = scrollStorageKey()

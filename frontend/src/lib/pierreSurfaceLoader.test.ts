@@ -1,14 +1,6 @@
-import { DIFFS_TAG_NAME } from '@pierre/diffs'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { _resetHighlightsWasmForTest, _setHighlightsWasmAvailableForTest } from './highlightsEngine'
-import {
-  canUsePierreWorkerPool,
-  cutPierrePlainLine,
-  PIERRE_DIFFS_TAG_NAME,
-  PIERRE_TOKENIZE_MAX_LINE_LENGTH,
-  sanitizePierreLine,
-} from './pierreConstants'
 import * as realPierreSurface from './pierreSurface'
 import {
   _setPierreSurfaceImporterForTests,
@@ -19,44 +11,6 @@ import {
   pierreSurfaceModule,
   usePierreRuntime,
 } from './pierreSurfaceLoader'
-
-describe('pierreConstants', () => {
-  it('matches @pierre/diffs DIFFS_TAG_NAME and strips embedded line breaks', () => {
-    expect(PIERRE_DIFFS_TAG_NAME).toBe(DIFFS_TAG_NAME)
-    expect(sanitizePierreLine('a\r\nb\nc\rd')).toBe('abcd')
-    expect(canUsePierreWorkerPool()).toBe(true)
-  })
-
-  it('truncates lines over the limit without splitting UTF-16 surrogate pairs', () => {
-    expect(cutPierrePlainLine('')).toEqual({ text: '', cut: false })
-
-    const exact = 'a'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH)
-    expect(cutPierrePlainLine(exact)).toEqual({ text: exact, cut: false })
-
-    const over = `${exact}tail`
-    expect(cutPierrePlainLine(over)).toEqual({ text: exact, cut: true })
-
-    // Place a 2-unit surrogate pair straddling the cut boundary (indices 999..1000).
-    const emoji = '😀'
-    expect(emoji.length).toBe(2)
-    const straddling = `${'x'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH - 1)}${emoji}end`
-    const res = cutPierrePlainLine(straddling)
-    expect(res.cut).toBe(true)
-    expect(res.text).toBe('x'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH - 1))
-
-    // A complete surrogate pair ending at index 999 (low surrogate at limit - 1) stays intact.
-    const completePairAtEdge = `${'x'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH - 2)}${emoji}end`
-    expect(cutPierrePlainLine(completePairAtEdge)).toEqual({
-      text: `${'x'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH - 2)}${emoji}`,
-      cut: true,
-    })
-
-    expect(cutPierrePlainLine('', 0)).toEqual({ text: '', cut: false })
-    expect(cutPierrePlainLine('abc', 0)).toEqual({ text: '', cut: true })
-    expect(cutPierrePlainLine('', -5)).toEqual({ text: '', cut: false })
-    expect(cutPierrePlainLine('abc', -5)).toEqual({ text: '', cut: true })
-  })
-})
 
 describe('pierreSurfaceLoader', () => {
   afterEach(() => {

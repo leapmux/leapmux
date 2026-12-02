@@ -1,28 +1,22 @@
+import type { StyleRule } from '@vanilla-extract/css'
 import { style } from '@vanilla-extract/css'
-import { codeTypography } from '~/styles/codeBlock'
 import {
-  codeSurface,
+  pierreHostContainerBase,
   pierreHostVars,
-  pierrePrePaintHost,
-  plainCodeContentCell,
-  plainCodeExpandLine,
-  plainCodeGrid,
-  plainCodeGutterCell,
-  plainCodeGutterNumber,
-  plainCodeRow,
-} from '../syntaxTokenColors.css'
+  plainCodeContentBaseRule,
+  plainCodeContentCellRule,
+  plainCodeGridRule,
+  plainCodeGutterBaseRule,
+  plainCodeGutterCellRule,
+} from '../pierrePlainStyles.css'
+import { codeSurface } from '../syntaxTokenColors.css'
 
 // Diff container hosting Pierre `<diffs-container>` (or plain/premeasure fallback).
 // Publishes Warm Precision typography and opaque `--lm-diffs-bg-*` tokens so
 // `PIERRE_DIFF_UNSAFE_CSS` (`~/lib/pierreUnsafeCss.ts`) paints exact
 // `--code-diff-tint` surfaces without Pierre's double-mix or two-tone gutter seams.
 export const diffContainer = style({
-  ...codeTypography,
-  position: 'relative',
-  overflow: 'auto',
-  borderRadius: 'var(--radius-small)',
-  border: '1px solid var(--border)',
-  marginTop: 'var(--space-1)',
+  ...pierreHostContainerBase,
   vars: {
     ...pierreHostVars,
     '--diffs-addition-color-override': 'var(--success)',
@@ -43,49 +37,37 @@ codeSurface(diffContainer, 'page', [])
 // Plain/premeasure fallback grid classes matching Pierre `FileDiff`
 // (`overflow: 'wrap'`, `diffIndicators: 'bars'`, `hunkSeparators: 'line-info'`)
 // so dimensions and text positions never drift when upgrading to Pierre.
-export const diffPlainUnifiedGrid = style(plainCodeGrid)
-
 export const diffPlainSplitGrid = style({
-  display: 'grid',
+  ...plainCodeGridRule,
   gridTemplateColumns: 'repeat(2, minmax(min-content, max-content) 1fr)',
-  paddingBlock: 'var(--space-1)',
-  tabSize: 'var(--diffs-tab-size, 2)',
 })
 
-export const diffPlainRow = style(plainCodeRow)
+export const diffPlainGutter = style(plainCodeGutterCellRule)
 
-export const diffPlainGutter = style(plainCodeGutterCell)
-
-// Mirrors Pierre `[data-disable-line-numbers] [data-column-number]`: retains the
-// 4px change-bar slot and 2px right gap so code text starts at the exact same x.
-export const diffPlainGutterHidden = style({
-  boxSizing: 'content-box',
-  position: 'relative',
+// Shared hidden-number bar-slot base (line numbers disabled). Real code rows use
+// `content-box` (4px bar + 2px right border = 6px, matching Pierre `[data-column-number]`),
+// while buffer rows use `border-box` (4px total, matching Pierre `[data-gutter-buffer]`).
+const hiddenGutterBase: StyleRule = {
+  ...plainCodeGutterBaseRule,
   minWidth: '4px',
   minHeight: '1lh',
-  padding: 0,
-  borderRight: '2px solid var(--code-background)',
-  backgroundColor: 'var(--code-background)',
-  userSelect: 'none',
-})
+  paddingLeft: 0,
+  paddingRight: 0,
+}
 
-export const diffPlainGutterNumber = style(plainCodeGutterNumber)
+export const diffPlainGutterHidden = style(hiddenGutterBase)
 
-// Mirrors Pierre `[data-additions] [data-gutter]` 1px left center-divider border.
-export const diffPlainGutterRightSide = style({
-  borderLeft: '1px solid var(--code-background)',
+export const diffPlainGutterBufferHidden = style({
+  ...hiddenGutterBase,
+  boxSizing: 'border-box',
 })
 
 // Mirrors Pierre `[data-gutter-buffer]` for empty split sides and `noEOFCR` rows.
 export const diffPlainGutterBuffer = style({
-  boxSizing: 'content-box',
-  position: 'relative',
+  ...plainCodeGutterBaseRule,
   paddingLeft: '2ch',
   paddingRight: '1ch',
-  borderRight: '2px solid var(--code-background)',
   minHeight: '1lh',
-  userSelect: 'none',
-  backgroundColor: 'var(--code-background)',
   selectors: {
     '&::before': {
       content: '""',
@@ -95,57 +77,20 @@ export const diffPlainGutterBuffer = style({
   },
 })
 
-export const diffPlainGutterAdded = style({
-  backgroundColor: 'var(--lm-diffs-bg-addition)',
-  color: 'var(--success)',
-  selectors: {
-    '&::before': {
-      content: '""',
-      position: 'absolute',
-      top: 0,
-      left: 0,
-      width: '4px',
-      height: '100%',
-      display: 'block',
-      backgroundColor: 'var(--success)',
-      userSelect: 'none',
-    },
-  },
+export const diffPlainContent = style(plainCodeContentCellRule)
+
+// Mirrors Pierre `[data-no-newline]` row geometry and muted label. Declared
+// before `diffPlainAdded`/`diffPlainRemoved` so tint modifiers win in the cascade,
+// and sets `whiteSpace: 'pre'` + `overflow: 'hidden'` to match Pierre's `<pre>` box.
+export const diffPlainNoNewline = style({
+  ...plainCodeContentBaseRule,
+  whiteSpace: 'pre',
+  overflow: 'hidden',
+  userSelect: 'none',
 })
 
-export const diffPlainGutterRemoved = style({
-  backgroundColor: 'var(--lm-diffs-bg-deletion)',
-  color: 'var(--danger)',
-  selectors: {
-    '&::before': {
-      content: '""',
-      position: 'absolute',
-      top: 0,
-      left: 0,
-      width: '4px',
-      height: '100%',
-      display: 'block',
-      backgroundImage: 'linear-gradient(0deg, var(--lm-diffs-bg-deletion) 50%, var(--danger) 50%)',
-      backgroundRepeat: 'repeat',
-      backgroundSize: '2px 2px',
-      userSelect: 'none',
-    },
-  },
-})
-
-export const diffPlainContent = style(plainCodeContentCell)
-
-// Mirrors Pierre `[data-deletions] [data-content]` 1px right center-divider border.
-export const diffPlainContentLeftSide = style({
-  borderRight: '1px solid var(--code-background)',
-})
-
-export const diffPlainAdded = style({
-  backgroundColor: 'var(--lm-diffs-bg-addition)',
-})
-
-export const diffPlainRemoved = style({
-  backgroundColor: 'var(--lm-diffs-bg-deletion)',
+export const diffPlainNoNewlineText = style({
+  opacity: 0.6,
 })
 
 // Mirrors Pierre `[data-content-buffer]` hatched empty half in split diffs.
@@ -160,27 +105,68 @@ export const diffPlainContentBuffer = style({
   backgroundImage: 'repeating-linear-gradient(-45deg, transparent, transparent calc(3px * 1.414), var(--code-border) calc(3px * 1.414), var(--code-border) calc(4px * 1.414))',
 })
 
-// Mirrors Pierre `[data-no-newline]` row geometry and muted label.
-export const diffPlainNoNewline = style({
-  position: 'relative',
-  minWidth: 0,
-  paddingInline: '1ch',
+// Shared `::before` bar geometry for addition and deletion indicator gutters.
+const gutterChangeBarBase: StyleRule = {
+  content: '""',
+  position: 'absolute',
+  top: 0,
+  left: 0,
+  width: '4px',
+  height: '100%',
+  display: 'block',
   userSelect: 'none',
-  backgroundColor: 'var(--code-background)',
+}
+
+export const diffPlainGutterAdded = style({
+  backgroundColor: 'var(--lm-diffs-bg-addition)',
+  color: 'var(--success)',
+  selectors: {
+    '&::before': {
+      ...gutterChangeBarBase,
+      backgroundColor: 'var(--success)',
+    },
+  },
 })
 
-export const diffPlainNoNewlineText = style({
-  opacity: 0.6,
+export const diffPlainGutterRemoved = style({
+  backgroundColor: 'var(--lm-diffs-bg-deletion)',
+  color: 'var(--danger)',
+  selectors: {
+    '&::before': {
+      ...gutterChangeBarBase,
+      backgroundImage: 'linear-gradient(0deg, var(--lm-diffs-bg-deletion) 50%, var(--danger) 50%)',
+      backgroundRepeat: 'repeat',
+      backgroundSize: '2px 2px',
+    },
+  },
+})
+
+export const diffPlainAdded = style({
+  backgroundColor: 'var(--lm-diffs-bg-addition)',
+})
+
+export const diffPlainRemoved = style({
+  backgroundColor: 'var(--lm-diffs-bg-deletion)',
+})
+
+// Mirrors Pierre `[data-additions] [data-gutter]` 1px left center-divider border.
+export const diffPlainGutterRightSide = style({
+  borderLeft: '1px solid var(--code-background)',
+})
+
+// Mirrors Pierre `[data-deletions] [data-content]` 1px right center-divider border.
+export const diffPlainContentLeftSide = style({
+  borderRight: '1px solid var(--code-background)',
 })
 
 // Mirrors Pierre `[data-separator="line-info"]` height (32px content-box) and
-// block margins (var(--space-1), zeroed at first/last edges).
+// block margins (var(--diffs-gap-block), zeroed at first/last edges).
 export const diffPlainSeparator = style({
   gridColumn: '1 / -1',
   boxSizing: 'content-box',
   height: '32px',
-  marginBlock: 'var(--space-1)',
-  paddingInline: 'var(--space-2)',
+  marginBlock: 'var(--diffs-gap-block)',
+  paddingInline: 'var(--diffs-gap-inline)',
   fontFamily: 'var(--font-sans)',
   userSelect: 'none',
   display: 'flex',
@@ -203,17 +189,13 @@ export const diffPlainSeparatorPill = style({
   display: 'flex',
   alignItems: 'center',
   padding: '0 1ch',
-  borderRadius: '6px',
+  borderRadius: 'var(--radius-medium)',
   backgroundColor: 'var(--code-card)',
   color: 'var(--code-muted-foreground)',
   whiteSpace: 'nowrap',
   overflow: 'hidden',
   textOverflow: 'ellipsis',
 })
-
-export const diffPlainExpandLine = style(plainCodeExpandLine)
-
-export const diffPrePaintHost = style(pierrePrePaintHost)
 
 // Notice above a diff rendered as a whole replacement (`ComputedDiff.wholeReplacement`).
 export const diffReplacementNotice = style({

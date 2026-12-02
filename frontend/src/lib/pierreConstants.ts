@@ -39,15 +39,15 @@ export function sanitizePierreLine(line: string): string {
 
 /**
  * Truncate a single sanitized line at `limit` code units without splitting a
- * UTF-16 surrogate pair, matching `@pierre/diffs`'s `cutLineLength` helper.
+ * UTF-16 surrogate pair, matching `@pierre/diffs`'s `cutLineLength` helper and
+ * its `FileRenderer`/`DiffHunksRenderer` rule that non-positive or `NaN` limits
+ * disable cutting.
  */
 export function cutPierrePlainLine(
   line: string,
   limit: number = PIERRE_TOKENIZE_MAX_LINE_LENGTH,
 ): { text: string, cut: boolean } {
-  if (limit <= 0)
-    return { text: '', cut: line.length > 0 }
-  if (line.length <= limit)
+  if (!(limit > 0) || line.length <= limit)
     return { text: line, cut: false }
   const last = line.charCodeAt(limit - 1)
   const cutAt = last >= 0xD800 && last <= 0xDBFF
@@ -56,5 +56,26 @@ export function cutPierrePlainLine(
   return {
     text: line.slice(0, cutAt),
     cut: true,
+  }
+}
+
+/**
+ * Format a single sanitized plain fallback line (without trailing LF) using
+ * `@pierre/diffs` `LineCuts`-compatible raw-length cutting and optional ANSI
+ * prefix stripping.
+ */
+export function formatPierrePlainLine(
+  rawLine: string,
+  limit: number = PIERRE_TOKENIZE_MAX_LINE_LENGTH,
+  stripPrefix?: (text: string, maxLength: number) => string,
+): { text: string, cut: boolean } {
+  const cutResult = cutPierrePlainLine(rawLine, limit)
+  if (stripPrefix === undefined)
+    return cutResult
+  return {
+    text: cutResult.cut
+      ? stripPrefix(rawLine, cutResult.text.length)
+      : stripPrefix(rawLine, Number.POSITIVE_INFINITY),
+    cut: cutResult.cut,
   }
 }
