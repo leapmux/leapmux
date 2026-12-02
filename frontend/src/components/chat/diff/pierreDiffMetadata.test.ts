@@ -1,9 +1,10 @@
 import type { StructuredPatchHunk } from './diffTypes'
 import { attachResolvedThemes, createHighlighter, renderDiffWithHighlighter } from '@pierre/diffs'
 import { describe, expect, it } from 'vitest'
+import { PIERRE_TOKENIZE_MAX_LINE_LENGTH } from '~/lib/pierreConstants'
 import { loadSyntaxTheme } from '~/lib/syntaxThemes'
 import { replacedWholeHunks } from './diffCompute'
-import { structuredHunksToFileDiffMetadata } from './pierreDiffMetadata'
+import { buildPlainDiffLayout, structuredHunksToFileDiffMetadata } from './pierreDiffMetadata'
 
 async function renderThroughPierre(diff: ReturnType<typeof structuredHunksToFileDiffMetadata>) {
   const hl = await createHighlighter('highlights')
@@ -652,5 +653,565 @@ describe('structuredHunksToFileDiffMetadata', () => {
     const rendered = await renderThroughPierre(meta)
     expect(rendered.code.deletionLines).toHaveLength(6)
     expect(rendered.code.additionLines).toHaveLength(6)
+  })
+})
+
+describe('buildPlainDiffLayout', () => {
+  it('sizes lineNumWidth from totalLines across the whole file and strips diff prefix characters', () => {
+    const origLines = Array.from({ length: 120 }, (_, i) => `const l${i + 1} = ${i + 1}`)
+    const meta = structuredHunksToFileDiffMetadata({
+      hunks: [
+        {
+          oldStart: 4,
+          oldLines: 2,
+          newStart: 4,
+          newLines: 2,
+          lines: [
+            ' const l4 = 4',
+            '-const l5 = 5',
+            '+const l5 = 50',
+          ],
+        },
+      ],
+      unpairedChanges: false,
+      truncated: false,
+      filePath: 'big.ts',
+      originalFile: `${origLines.join('\n')}\n`,
+      resolvedLang: 'typescript',
+    })
+
+    const unified = buildPlainDiffLayout(meta, 'unified', false)
+    expect(unified.isSplit).toBe(false)
+    expect(unified.lineNumWidth).toBe('3ch')
+    expect(unified.items).toEqual([
+      {
+        kind: 'separator',
+        count: 3,
+        first: true,
+        last: false,
+      },
+      {
+        kind: 'unified',
+        cell: {
+          lineNumber: '4',
+          changeKind: undefined,
+          text: 'const l4 = 4',
+          cut: false,
+        },
+      },
+      {
+        kind: 'unified',
+        cell: {
+          lineNumber: '5',
+          changeKind: 'deletion',
+          text: 'const l5 = 5',
+          cut: false,
+        },
+      },
+      {
+        kind: 'unified',
+        cell: {
+          lineNumber: '5',
+          changeKind: 'addition',
+          text: 'const l5 = 50',
+          cut: false,
+        },
+      },
+      {
+        kind: 'separator',
+        count: 115,
+        first: false,
+        last: true,
+      },
+    ])
+  })
+
+  it('auto-expands single-line gaps when full originalFile context is present and keeps separators when partial', () => {
+    const origLines = Array.from({ length: 7 }, (_, i) => `line ${i + 1}`)
+    const hunks: StructuredPatchHunk[] = [
+      {
+        oldStart: 2,
+        oldLines: 1,
+        newStart: 2,
+        newLines: 1,
+        lines: ['-line 2', '+LINE 2'],
+      },
+      {
+        oldStart: 4,
+        oldLines: 1,
+        newStart: 4,
+        newLines: 1,
+        lines: ['-line 4', '+LINE 4'],
+      },
+      {
+        oldStart: 6,
+        oldLines: 1,
+        newStart: 6,
+        newLines: 1,
+        lines: ['-line 6', '+LINE 6'],
+      },
+    ]
+
+    const fullMeta = structuredHunksToFileDiffMetadata({
+      hunks,
+      unpairedChanges: false,
+      truncated: false,
+      originalFile: `${origLines.join('\n')}\n`,
+    })
+    const fullLayout = buildPlainDiffLayout(fullMeta, 'unified', false)
+    // Leading 1-line gap (line 1), interior 1-line gaps (lines 3 & 5), and trailing 1-line gap (line 7) auto-expand.
+    expect(fullLayout.items.filter(item => item.kind === 'separator')).toHaveLength(0)
+    expect(fullLayout.items.map(item => (item.kind === 'unified'
+      ? `${item.cell.lineNumber}:${item.cell.changeKind ?? 'ctx'}:${item.cell.text}`
+      : item.kind))).toEqual([
+      '1:ctx:line 1',
+      '2:deletion:line 2',
+      '2:addition:LINE 2',
+      '3:ctx:line 3',
+      '4:deletion:line 4',
+      '4:addition:LINE 4',
+      '5:ctx:line 5',
+      '6:deletion:line 6',
+      '6:addition:LINE 6',
+      '7:ctx:line 7',
+    ])
+
+    const partialMeta = structuredHunksToFileDiffMetadata({
+      hunks,
+      unpairedChanges: false,
+      truncated: false,
+    })
+    const partialLayout = buildPlainDiffLayout(partialMeta, 'unified', false)
+    expect(partialLayout.items.filter(item => item.kind === 'separator')).toEqual([
+      {
+        kind: 'separator',
+        count: 1,
+        first: true,
+        last: false,
+      },
+      {
+        kind: 'separator',
+        count: 1,
+        first: false,
+        last: false,
+      },
+      {
+        kind: 'separator',
+        count: 1,
+        first: false,
+        last: false,
+      },
+    ])
+  })
+
+  it('matches Pierre split/single column rules for change, new, deleted, and prepended edits', () => {
+    const newMeta = structuredHunksToFileDiffMetadata({
+      hunks: replacedWholeHunks('', 'a\nb\n'),
+      unpairedChanges: false,
+      truncated: false,
+      originalFile: '',
+    })
+    const newSplit = buildPlainDiffLayout(newMeta, 'split', false)
+    expect(newSplit.isSplit).toBe(false)
+    expect(newSplit.items.every(item => item.kind === 'unified')).toBe(true)
+
+    const deletedMeta = structuredHunksToFileDiffMetadata({
+      hunks: replacedWholeHunks('a\nb\n', ''),
+      unpairedChanges: false,
+      truncated: false,
+      originalFile: 'a\nb\n',
+    })
+    const deletedSplit = buildPlainDiffLayout(deletedMeta, 'split', false)
+    expect(deletedSplit.isSplit).toBe(false)
+    expect(deletedSplit.items.every(item => item.kind === 'unified')).toBe(true)
+
+    // Prepending lines to an existing file has type === 'change' so Pierre keeps split mode.
+    const prependedMeta = structuredHunksToFileDiffMetadata({
+      hunks: [
+        {
+          oldStart: 0,
+          oldLines: 0,
+          newStart: 1,
+          newLines: 1,
+          lines: ['+head'],
+        },
+      ],
+      unpairedChanges: false,
+      truncated: false,
+      originalFile: 'existing 1\nexisting 2\n',
+    })
+    const prependedSplit = buildPlainDiffLayout(prependedMeta, 'split', false)
+    expect(prependedSplit.isSplit).toBe(true)
+    expect(prependedSplit.items[0]).toEqual({
+      kind: 'split',
+      left: null,
+      right: {
+        lineNumber: '1',
+        changeKind: 'addition',
+        text: 'head',
+        cut: false,
+      },
+    })
+  })
+
+  it('emits noEOFCR rows matching Pierre in unified and split views', () => {
+    const eofChangeMeta = structuredHunksToFileDiffMetadata({
+      hunks: [
+        {
+          oldStart: 1,
+          oldLines: 2,
+          newStart: 1,
+          newLines: 1,
+          lines: ['-old 1', '-old 2', '+new 1'],
+        },
+      ],
+      unpairedChanges: false,
+      truncated: false,
+      originalFile: 'old 1\nold 2',
+    })
+    const unified = buildPlainDiffLayout(eofChangeMeta, 'unified', false)
+    expect(unified.items).toEqual([
+      {
+        kind: 'unified',
+        cell: {
+          lineNumber: '1',
+          changeKind: 'deletion',
+          text: 'old 1',
+          cut: false,
+        },
+      },
+      {
+        kind: 'unified',
+        cell: {
+          lineNumber: '2',
+          changeKind: 'deletion',
+          text: 'old 2',
+          cut: false,
+        },
+      },
+      { kind: 'no-newline-unified', lineKind: 'deletion' },
+      {
+        kind: 'unified',
+        cell: {
+          lineNumber: '1',
+          changeKind: 'addition',
+          text: 'new 1',
+          cut: false,
+        },
+      },
+    ])
+
+    const split = buildPlainDiffLayout(eofChangeMeta, 'split', false)
+    expect(split.items).toEqual([
+      {
+        kind: 'split',
+        left: {
+          lineNumber: '1',
+          changeKind: 'deletion',
+          text: 'old 1',
+          cut: false,
+        },
+        right: {
+          lineNumber: '1',
+          changeKind: 'addition',
+          text: 'new 1',
+          cut: false,
+        },
+      },
+      {
+        kind: 'split',
+        left: {
+          lineNumber: '2',
+          changeKind: 'deletion',
+          text: 'old 2',
+          cut: false,
+        },
+        right: null,
+      },
+      {
+        kind: 'no-newline-split',
+        left: 'deletion',
+        right: null,
+      },
+    ])
+
+    // Appending after an EOF context line (`[' a', ' b', '+c']` on `'a\nb'`).
+    const appendMeta = structuredHunksToFileDiffMetadata({
+      hunks: [
+        {
+          oldStart: 1,
+          oldLines: 2,
+          newStart: 1,
+          newLines: 3,
+          lines: [' a', ' b', '+c'],
+        },
+      ],
+      unpairedChanges: false,
+      truncated: false,
+      originalFile: 'a\nb',
+    })
+    const appendUnified = buildPlainDiffLayout(appendMeta, 'unified', false)
+    expect(appendUnified.items.some(item => item.kind === 'no-newline-unified')).toBe(false)
+
+    const appendSplit = buildPlainDiffLayout(appendMeta, 'split', false)
+    expect(appendSplit.items.at(-1)).toEqual({
+      kind: 'no-newline-split',
+      left: 'deletion',
+      right: null,
+    })
+  })
+
+  it('truncates lines over PIERRE_TOKENIZE_MAX_LINE_LENGTH and strips ANSI escapes on ansi diffs', () => {
+    const esc = String.fromCharCode(27)
+    const longBody = 'z'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH + 50)
+    const meta = structuredHunksToFileDiffMetadata({
+      hunks: [
+        {
+          oldStart: 1,
+          oldLines: 1,
+          newStart: 1,
+          newLines: 1,
+          lines: [
+            `-${esc}[31m${longBody}${esc}[0m`,
+            `+${esc}[32mshort${esc}[0m`,
+          ],
+        },
+      ],
+      unpairedChanges: false,
+      truncated: false,
+      filePath: 'run.log',
+      resolvedLang: 'ansi',
+    })
+
+    const layout = buildPlainDiffLayout(meta, 'split', true)
+    expect(layout.items).toEqual([
+      {
+        kind: 'split',
+        left: {
+          lineNumber: '1',
+          changeKind: 'deletion',
+          text: 'z'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH),
+          cut: true,
+        },
+        right: null,
+      },
+      {
+        kind: 'split',
+        left: null,
+        right: {
+          lineNumber: '1',
+          changeKind: 'addition',
+          text: 'short',
+          cut: false,
+        },
+      },
+    ])
+  })
+
+  it('returns an empty layout with 1ch gutter width for an empty diff', () => {
+    const emptyMeta = structuredHunksToFileDiffMetadata({
+      hunks: [],
+      unpairedChanges: false,
+      truncated: false,
+    })
+    expect(buildPlainDiffLayout(emptyMeta, 'unified', false)).toEqual({
+      items: [],
+      isSplit: false,
+      lineNumWidth: '1ch',
+    })
+    expect(buildPlainDiffLayout(emptyMeta, 'split', false)).toEqual({
+      items: [],
+      isSplit: true,
+      lineNumWidth: '1ch',
+    })
+  })
+
+  it('emits context and two-sided change noEOFCR rows accurately in unified and split views', () => {
+    // Trailing context block lacking a final newline on both sides.
+    const ctxEofMeta = structuredHunksToFileDiffMetadata({
+      hunks: [
+        {
+          oldStart: 1,
+          oldLines: 2,
+          newStart: 1,
+          newLines: 2,
+          lines: ['-old', '+new', ' tail'],
+        },
+      ],
+      unpairedChanges: false,
+      truncated: false,
+      originalFile: 'old\ntail',
+    })
+    expect(buildPlainDiffLayout(ctxEofMeta, 'unified', false).items.at(-1)).toEqual({
+      kind: 'no-newline-unified',
+      lineKind: 'context',
+    })
+    expect(buildPlainDiffLayout(ctxEofMeta, 'split', false).items.at(-1)).toEqual({
+      kind: 'no-newline-split',
+      left: 'context',
+      right: 'context',
+    })
+
+    // Change block where both deletions and additions lack a final newline.
+    const bothChangeMeta = structuredHunksToFileDiffMetadata({
+      hunks: [
+        {
+          oldStart: 1,
+          oldLines: 1,
+          newStart: 1,
+          newLines: 1,
+          lines: ['-old', '+new'],
+        },
+      ],
+      unpairedChanges: false,
+      truncated: false,
+      originalFile: 'old',
+    })
+    bothChangeMeta.hunks[0]!.noEOFCRAdditions = true
+    expect(buildPlainDiffLayout(bothChangeMeta, 'unified', false).items).toEqual([
+      {
+        kind: 'unified',
+        cell: {
+          lineNumber: '1',
+          changeKind: 'deletion',
+          text: 'old',
+          cut: false,
+        },
+      },
+      { kind: 'no-newline-unified', lineKind: 'deletion' },
+      {
+        kind: 'unified',
+        cell: {
+          lineNumber: '1',
+          changeKind: 'addition',
+          text: 'new',
+          cut: false,
+        },
+      },
+      { kind: 'no-newline-unified', lineKind: 'addition' },
+    ])
+    expect(buildPlainDiffLayout(bothChangeMeta, 'split', false).items.at(-1)).toEqual({
+      kind: 'no-newline-split',
+      left: 'deletion',
+      right: 'addition',
+    })
+  })
+
+  it('auto-expands a 1-line leading gap before pure insertion and pure deletion hunks', () => {
+    const pureInsMeta = structuredHunksToFileDiffMetadata({
+      hunks: [
+        {
+          oldStart: 1,
+          oldLines: 0,
+          newStart: 2,
+          newLines: 1,
+          lines: ['+inserted'],
+        },
+      ],
+      unpairedChanges: false,
+      truncated: false,
+      originalFile: 'line 1\nline 2\n',
+    })
+    const pureInsLayout = buildPlainDiffLayout(pureInsMeta, 'split', false)
+    expect(pureInsLayout.items).toEqual([
+      {
+        kind: 'split',
+        left: {
+          lineNumber: '1',
+          changeKind: undefined,
+          text: 'line 1',
+          cut: false,
+        },
+        right: {
+          lineNumber: '1',
+          changeKind: undefined,
+          text: 'line 1',
+          cut: false,
+        },
+      },
+      {
+        kind: 'split',
+        left: null,
+        right: {
+          lineNumber: '2',
+          changeKind: 'addition',
+          text: 'inserted',
+          cut: false,
+        },
+      },
+      {
+        kind: 'split',
+        left: {
+          lineNumber: '2',
+          changeKind: undefined,
+          text: 'line 2',
+          cut: false,
+        },
+        right: {
+          lineNumber: '3',
+          changeKind: undefined,
+          text: 'line 2',
+          cut: false,
+        },
+      },
+    ])
+
+    const pureDelMeta = structuredHunksToFileDiffMetadata({
+      hunks: [
+        {
+          oldStart: 2,
+          oldLines: 1,
+          newStart: 1,
+          newLines: 0,
+          lines: ['-line 2'],
+        },
+      ],
+      unpairedChanges: false,
+      truncated: false,
+      originalFile: 'line 1\nline 2\nline 3\n',
+    })
+    const pureDelLayout = buildPlainDiffLayout(pureDelMeta, 'split', false)
+    expect(pureDelLayout.items).toEqual([
+      {
+        kind: 'split',
+        left: {
+          lineNumber: '1',
+          changeKind: undefined,
+          text: 'line 1',
+          cut: false,
+        },
+        right: {
+          lineNumber: '1',
+          changeKind: undefined,
+          text: 'line 1',
+          cut: false,
+        },
+      },
+      {
+        kind: 'split',
+        left: {
+          lineNumber: '2',
+          changeKind: 'deletion',
+          text: 'line 2',
+          cut: false,
+        },
+        right: null,
+      },
+      {
+        kind: 'split',
+        left: {
+          lineNumber: '3',
+          changeKind: undefined,
+          text: 'line 3',
+          cut: false,
+        },
+        right: {
+          lineNumber: '2',
+          changeKind: undefined,
+          text: 'line 3',
+          cut: false,
+        },
+      },
+    ])
   })
 })

@@ -8,6 +8,9 @@ import {
   _setHighlightsWasmAvailableForTest,
   ensureHighlightsWasm,
 } from '~/lib/highlightsEngine'
+import { PIERRE_TOKENIZE_MAX_LINE_LENGTH } from '~/lib/pierreConstants'
+import * as realPierreSurface from '~/lib/pierreSurface'
+import { _setPierreSurfaceModuleForTests } from '~/lib/pierreSurfaceLoader'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
@@ -111,10 +114,15 @@ describe('ReadResultView', () => {
 
     expect(container.querySelector('diffs-container')).toBeNull()
     expect(fileRequests()).toHaveLength(0)
-    const rows = [...container.firstElementChild!.children] as HTMLElement[]
-    expect(rows.map(row => row.dataset.lineNum ?? null)).toEqual(['9', null, '120', null])
-    expect(rows.map(row => row.hasAttribute('data-elision-row'))).toEqual([false, true, false, true])
-    expect(rows.map(row => (row.firstElementChild as HTMLElement).style.width)).toEqual(['3ch', '3ch', '3ch', '3ch'])
+    const grid = container.firstElementChild!.firstElementChild as HTMLElement
+    expect(grid.style.getPropertyValue('--diffs-min-number-column-width')).toBe('3ch')
+    const rows = [...grid.children] as HTMLElement[]
+    const gutters = rows.map(row => row.firstElementChild as HTMLElement)
+    const contents = rows.map(row => row.lastElementChild as HTMLElement)
+    expect(gutters.map(el => el.textContent)).toEqual(['9', '', '120', ''])
+    expect(gutters.map(el => el.hasAttribute('data-elision-row'))).toEqual([false, true, false, true])
+    expect(contents.map(el => el.dataset.lineNum ?? null)).toEqual(['9', null, '120', null])
+    expect(contents.map(el => el.hasAttribute('data-elision-row'))).toEqual([false, true, false, true])
   })
 
   it('stamps data-tool-output-preview strictly on shadow [data-line] elements and never on the host', async () => {
@@ -646,9 +654,11 @@ describe('ReadResultView', () => {
         context={{ premeasureMode: true }}
       />
     ))
-    const plainRows = [...premeasured.container.firstElementChild!.children] as HTMLElement[]
-    expect(plainRows.map(row => row.dataset.lineNum ?? null)).toEqual([null, null])
-    expect(plainRows.map(row => (row.firstElementChild as HTMLElement).style.width)).toEqual(['1ch', '1ch'])
+    const plainGrid = premeasured.container.firstElementChild!.firstElementChild as HTMLElement
+    expect(plainGrid.style.getPropertyValue('--diffs-min-number-column-width')).toBe('1ch')
+    const plainContents = Array.from(plainGrid.children, row => row.lastElementChild as HTMLElement)
+    expect(plainContents.map(el => el.dataset.lineNum ?? null)).toEqual([null, null])
+    expect(plainContents.map(el => el.hasAttribute('data-elision-row'))).toEqual([true, true])
     premeasured.unmount()
 
     const mounted = render(() => (
@@ -776,5 +786,136 @@ describe('ReadResultView', () => {
     expect(composedTextContent(oversized.container)).toContain('ok ok')
     expect(composedTextContent(oversized.container)).not.toContain(esc)
     oversized.unmount()
+  })
+
+  it('keeps PlainReadBody mounted in-flow while PierreReadBody waits for initial paint', async () => {
+    const heldPaints: Array<() => void> = []
+    _setPierreSurfaceModuleForTests({
+      ...realPierreSurface,
+      createPierreFileSurface: params => realPierreSurface.createPierreFileSurface({
+        ...params,
+        onPostRender: (el, inst, phase) => {
+          heldPaints.push(() => params.onPostRender?.(el, inst, phase))
+        },
+      }),
+    })
+    try {
+      const { container } = render(() => (
+        <ReadResultView
+          lines={[
+            { num: 1, text: 'const coldPool = 1' },
+            { num: 2, text: 'const secondLine = 2' },
+          ]}
+          filePath="cold.ts"
+        />
+      ))
+      await settleWorkerReplies()
+
+      const host = container.querySelector<HTMLElement>('diffs-container')
+      expect(host).not.toBeNull()
+      expect(heldPaints.length).toBeGreaterThanOrEqual(1)
+      // Before Pierre's first onPostRender settles, the host stays hidden off-flow
+      // while PlainReadBody holds the exact box dimensions and text in-flow.
+      expect(host!.getAttribute('aria-hidden')).toBe('true')
+      expect(host!.className).not.toBe('')
+      expect(container.querySelectorAll('[data-gutter]')).toHaveLength(2)
+      expect(container.querySelector('[data-line-num="1"]')?.textContent).toBe('const coldPool = 1')
+
+      while (heldPaints.length > 0)
+        heldPaints.shift()!()
+      await waitFor(() => {
+        expect(host!.hasAttribute('aria-hidden')).toBe(false)
+        expect(host!.className).toBe('')
+        expect(container.querySelectorAll('[data-gutter]')).toHaveLength(0)
+        expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+      })
+      expect(composedTextContent(container)).toContain('const coldPool = 1')
+    }
+    finally {
+      _setPierreSurfaceModuleForTests(realPierreSurface)
+    }
+  })
+
+  it('sanitizes line breaks, preserves empty-line height placeholder, stamps outputPreview, and cuts overlong lines in PlainReadBody', () => {
+    const longLine = 'a'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH + 40)
+    const { container } = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: 'part1\r\npart2' },
+          { num: 2, text: '' },
+          { num: null, text: '' },
+          { num: 4, text: longLine },
+        ]}
+        filePath="edge.ts"
+        outputPreview
+        context={{ premeasureMode: true }}
+      />
+    ))
+
+    const grid = container.firstElementChild!.firstElementChild as HTMLElement
+    const contents = Array.from(grid.children, row => row.lastElementChild as HTMLElement)
+    expect(contents).toHaveLength(4)
+    expect(contents[0]!.textContent).toBe('part1part2')
+    expect(contents[1]!.textContent).toBe('\n')
+    expect(contents[2]!.textContent).toBe('\n')
+    expect(contents[2]!.hasAttribute('data-elision-row')).toBe(true)
+    expect(contents[3]!.textContent).toBe('a'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH))
+    expect(contents[3]!.querySelector('[aria-hidden="true"]')).not.toBeNull()
+    expect(container.querySelectorAll('[data-tool-output-preview]')).toHaveLength(4)
+    expect(container.querySelectorAll('[data-gutter][data-tool-output-preview]')).toHaveLength(0)
+  })
+
+  it('resets pre-paint state when lines clear and repopulate so PlainReadBody holds layout until the next paint', async () => {
+    let holdNext = false
+    const heldPaints: Array<() => void> = []
+    _setPierreSurfaceModuleForTests({
+      ...realPierreSurface,
+      createPierreFileSurface: params => realPierreSurface.createPierreFileSurface({
+        ...params,
+        onPostRender: (el, inst, phase) => {
+          if (holdNext)
+            heldPaints.push(() => params.onPostRender?.(el, inst, phase))
+          else
+            params.onPostRender?.(el, inst, phase)
+        },
+      }),
+    })
+    try {
+      const [lines, setLines] = createSignal<NumberedFileLine[]>([
+        { num: 1, text: 'const first = 1' },
+      ])
+      const { container } = render(() => <ReadResultView lines={lines()} filePath="reenter.ts" />)
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+      })
+      expect(container.querySelectorAll('[data-gutter]')).toHaveLength(0)
+
+      // Clearing lines tears down Pierre; repopulating while the next paint is held
+      // must keep PlainReadBody in-flow and the new host hidden until onPostRender fires.
+      setLines([])
+      expect(container.querySelector('diffs-container')).toBeNull()
+
+      holdNext = true
+      setLines([
+        { num: 10, text: 'const second = 2' },
+      ])
+      await settleWorkerReplies()
+
+      const remountedHost = container.querySelector<HTMLElement>('diffs-container')!
+      expect(remountedHost).not.toBeNull()
+      expect(remountedHost.getAttribute('aria-hidden')).toBe('true')
+      expect(container.querySelector('[data-line-num="10"]')?.textContent).toBe('const second = 2')
+
+      while (heldPaints.length > 0)
+        heldPaints.shift()!()
+      await waitFor(() => {
+        expect(remountedHost.hasAttribute('aria-hidden')).toBe(false)
+        expect(container.querySelectorAll('[data-gutter]')).toHaveLength(0)
+      })
+    }
+    finally {
+      _setPierreSurfaceModuleForTests(realPierreSurface)
+    }
   })
 })

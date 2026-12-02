@@ -8,61 +8,246 @@ import type {
 import type { Lang } from '@pierre/highlights/core'
 import type { DiffOriginalContext, StructuredPatchHunk } from './diffTypes'
 import type { PierreDiffMetadata } from '~/lib/pierreSurface'
-import { sanitizePierreLine } from '~/lib/pierreConstants'
+import {
+  cutPierrePlainLine,
+  PIERRE_COLLAPSED_CONTEXT_THRESHOLD,
+  sanitizePierreLine,
+} from '~/lib/pierreConstants'
+import { stripAnsi } from '~/lib/renderAnsi'
 import { dualFnv1a32 } from '~/lib/stringDigest'
 
-export interface NormalizedPlainHunk {
-  deletionStart: number
-  deletionCount: number
-  additionStart: number
-  additionCount: number
-  collapsedBefore: number
-  lines: readonly string[]
+export interface PlainDiffCell {
+  lineNumber: string
+  changeKind: 'addition' | 'deletion' | undefined
+  text: string
+  cut: boolean
 }
 
-export interface PlainDiffGapLayout {
-  hunks: NormalizedPlainHunk[]
-  trailingCollapsed: number
+export type PlainDiffNoNewlineKind = 'context' | 'addition' | 'deletion'
+
+export type PlainDiffItem
+  = | { kind: 'separator', count: number, first: boolean, last: boolean }
+    | { kind: 'unified', cell: PlainDiffCell }
+    | { kind: 'split', left: PlainDiffCell | null, right: PlainDiffCell | null }
+    | { kind: 'no-newline-unified', lineKind: PlainDiffNoNewlineKind }
+    | { kind: 'no-newline-split', left: PlainDiffNoNewlineKind | null, right: PlainDiffNoNewlineKind | null }
+
+export interface PlainDiffLayout {
+  items: PlainDiffItem[]
+  isSplit: boolean
+  lineNumWidth: string
 }
 
 /**
- * Normalize hunks and compute collapsed unmodified-line separator counts
- * (leading, inter-hunk, and trailing) using the same boundary rules as
- * {@link structuredHunksToFileDiffMetadata}, so `PlainDiffBody` matches Pierre's
- * gap structure in premeasure and fallback modes.
+ * Project a `@pierre/diffs` `FileDiffMetadata` into plain light-DOM rows using
+ * the exact same column, gutter-width, 1-line gap expansion, `noEOFCR`, and
+ * long-line cut rules as Pierre's `DiffLayout`, so `PlainDiffBody` and
+ * `PierreDiffBody` share one source of truth and identical dimensions.
  */
-export function computePlainDiffGapLayout(
-  hunks: readonly StructuredPatchHunk[],
-  originalFile: string | DiffOriginalContext | undefined,
-  truncated: boolean,
-): PlainDiffGapLayout {
-  const normalized = normalizeHunks(hunks)
-  const orig = normalizeOriginalFile(originalFile)
-  const canUseFull = canUseFullOriginalFile(normalized, orig)
+export function buildPlainDiffLayout(
+  fileDiff: FileDiffMetadata,
+  view: 'unified' | 'split',
+  isAnsi: boolean,
+): PlainDiffLayout {
+  const unified = view === 'unified'
+  const includeAdditions = !unified && fileDiff.type !== 'deleted'
+  const includeDeletions = !unified && fileDiff.type !== 'new'
+  const isSplit = !unified && includeAdditions && includeDeletions
 
-  let lastHunkEnd = 0
-  const built: NormalizedPlainHunk[] = normalized.map((hunk) => {
-    const collapsedBefore = Math.max(
-      getHunkSideStartBoundary(hunk.additionStart, hunk.additionCount) - lastHunkEnd,
-      0,
-    )
-    lastHunkEnd = getHunkSideEndBoundary(hunk.additionStart, hunk.additionCount)
+  const lastHunk = fileDiff.hunks.at(-1)
+  const hunkTotal = lastHunk === undefined
+    ? 0
+    : Math.max(
+        getHunkSideEndBoundary(lastHunk.additionStart, lastHunk.additionCount),
+        getHunkSideEndBoundary(lastHunk.deletionStart, lastHunk.deletionCount),
+      )
+  const totalLines = Math.max(hunkTotal, fileDiff.additionLines.length, fileDiff.deletionLines.length)
+  const lineNumWidth = `${String(totalLines).length}ch`
+
+  const makeCell = (
+    lines: readonly string[],
+    lineIndex: number,
+    lineNumber: number,
+    changeKind: PlainDiffCell['changeKind'],
+  ): PlainDiffCell => {
+    const raw = lines[lineIndex] ?? ''
+    const trimmed = raw.endsWith('\n')
+      ? raw.slice(0, -1)
+      : raw
+    const clean = isAnsi
+      ? stripAnsi(trimmed)
+      : trimmed
+    const { text, cut } = cutPierrePlainLine(clean)
     return {
-      ...hunk,
-      collapsedBefore,
+      lineNumber: String(lineNumber),
+      changeKind,
+      text,
+      cut,
     }
-  })
+  }
 
-  let trailingCollapsed = 0
-  if (canUseFull && !truncated && normalized.length > 0) {
-    const lastHunk = normalized[normalized.length - 1]!
-    const lastOldEnd = getHunkSideEndBoundary(lastHunk.deletionStart, lastHunk.deletionCount)
-    trailingCollapsed = Math.max(orig.lines.length - lastOldEnd, 0)
+  const items: PlainDiffItem[] = []
+  const pushContextRow = (delIndex: number, delNum: number, addIndex: number, addNum: number): void => {
+    if (isSplit) {
+      items.push({
+        kind: 'split',
+        left: makeCell(fileDiff.deletionLines, delIndex, delNum, undefined),
+        right: makeCell(fileDiff.additionLines, addIndex, addNum, undefined),
+      })
+    }
+    else {
+      items.push({
+        kind: 'unified',
+        cell: makeCell(fileDiff.additionLines, addIndex, addNum, undefined),
+      })
+    }
+  }
+
+  let endDelIndex = 0
+  let endAddIndex = 0
+  let endDelNum = 1
+  let endAddNum = 1
+
+  for (let hunkIndex = 0; hunkIndex < fileDiff.hunks.length; hunkIndex++) {
+    const hunk = fileDiff.hunks[hunkIndex]!
+    const delBoundary = getHunkSideStartBoundary(hunk.deletionStart, hunk.deletionCount)
+    const addBoundary = getHunkSideStartBoundary(hunk.additionStart, hunk.additionCount)
+    let delIndex = !fileDiff.isPartial && hunk.deletionCount === 0
+      ? delBoundary
+      : hunk.deletionLineIndex
+    let addIndex = !fileDiff.isPartial && hunk.additionCount === 0
+      ? addBoundary
+      : hunk.additionLineIndex
+    let delNum = delBoundary + 1
+    let addNum = addBoundary + 1
+
+    if (hunk.collapsedBefore > 0) {
+      if (!fileDiff.isPartial && hunk.collapsedBefore <= PIERRE_COLLAPSED_CONTEXT_THRESHOLD) {
+        for (let k = 0; k < hunk.collapsedBefore; k++) {
+          const offset = hunk.collapsedBefore - k
+          pushContextRow(delIndex - offset, delNum - offset, addIndex - offset, addNum - offset)
+        }
+      }
+      else {
+        items.push({
+          kind: 'separator',
+          count: hunk.collapsedBefore,
+          first: hunkIndex === 0,
+          last: false,
+        })
+      }
+    }
+
+    for (let blockIndex = 0; blockIndex < hunk.hunkContent.length; blockIndex++) {
+      const block = hunk.hunkContent[blockIndex]!
+      const isLastBlock = blockIndex === hunk.hunkContent.length - 1
+
+      if (block.type === 'context') {
+        for (let i = 0; i < block.lines; i++)
+          pushContextRow(delIndex + i, delNum + i, addIndex + i, addNum + i)
+        delIndex += block.lines
+        addIndex += block.lines
+        delNum += block.lines
+        addNum += block.lines
+
+        if (isLastBlock && (hunk.noEOFCRDeletions || hunk.noEOFCRAdditions)) {
+          if (isSplit) {
+            items.push({
+              kind: 'no-newline-split',
+              left: hunk.noEOFCRDeletions ? 'context' : null,
+              right: hunk.noEOFCRAdditions ? 'context' : null,
+            })
+          }
+          else {
+            items.push({ kind: 'no-newline-unified', lineKind: 'context' })
+          }
+        }
+      }
+      else {
+        if (!isSplit) {
+          for (let i = 0; i < block.deletions; i++) {
+            items.push({
+              kind: 'unified',
+              cell: makeCell(fileDiff.deletionLines, delIndex + i, delNum + i, 'deletion'),
+            })
+          }
+          if (isLastBlock && block.deletions > 0 && hunk.noEOFCRDeletions)
+            items.push({ kind: 'no-newline-unified', lineKind: 'deletion' })
+
+          for (let i = 0; i < block.additions; i++) {
+            items.push({
+              kind: 'unified',
+              cell: makeCell(fileDiff.additionLines, addIndex + i, addNum + i, 'addition'),
+            })
+          }
+          if (isLastBlock && block.additions > 0 && hunk.noEOFCRAdditions)
+            items.push({ kind: 'no-newline-unified', lineKind: 'addition' })
+        }
+        else {
+          const rows = Math.max(block.deletions, block.additions)
+          for (let i = 0; i < rows; i++) {
+            items.push({
+              kind: 'split',
+              left: i < block.deletions
+                ? makeCell(fileDiff.deletionLines, delIndex + i, delNum + i, 'deletion')
+                : null,
+              right: i < block.additions
+                ? makeCell(fileDiff.additionLines, addIndex + i, addNum + i, 'addition')
+                : null,
+            })
+          }
+          if (isLastBlock && (hunk.noEOFCRDeletions || hunk.noEOFCRAdditions)) {
+            items.push({
+              kind: 'no-newline-split',
+              left: hunk.noEOFCRDeletions ? 'deletion' : null,
+              right: hunk.noEOFCRAdditions ? 'addition' : null,
+            })
+          }
+        }
+        delIndex += block.deletions
+        delNum += block.deletions
+        addIndex += block.additions
+        addNum += block.additions
+      }
+    }
+
+    endDelIndex = delIndex
+    endAddIndex = addIndex
+    endDelNum = delNum
+    endAddNum = addNum
+  }
+
+  if (
+    !fileDiff.isPartial
+    && lastHunk !== undefined
+    && fileDiff.additionLines.length > 0
+    && fileDiff.deletionLines.length > 0
+  ) {
+    const addRemaining = fileDiff.additionLines.length - getHunkSideEndBoundary(lastHunk.additionStart, lastHunk.additionCount)
+    const delRemaining = fileDiff.deletionLines.length - getHunkSideEndBoundary(lastHunk.deletionStart, lastHunk.deletionCount)
+    const trailing = addRemaining > 0 && delRemaining > 0 && addRemaining === delRemaining
+      ? addRemaining
+      : 0
+    if (trailing > 0) {
+      if (trailing <= PIERRE_COLLAPSED_CONTEXT_THRESHOLD) {
+        for (let k = 0; k < trailing; k++)
+          pushContextRow(endDelIndex + k, endDelNum + k, endAddIndex + k, endAddNum + k)
+      }
+      else {
+        items.push({
+          kind: 'separator',
+          count: trailing,
+          first: false,
+          last: true,
+        })
+      }
+    }
   }
 
   return {
-    hunks: built,
-    trailingCollapsed,
+    items,
+    isSplit,
+    lineNumWidth,
   }
 }
 

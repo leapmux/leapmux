@@ -2,7 +2,7 @@ import type { SyntaxThemePair } from './syntaxThemes'
 import { registerCustomTheme } from '@pierre/diffs'
 import { WorkerPoolManager } from '@pierre/diffs/worker'
 import { highlightsStatus } from './highlightsEngine'
-import { canUsePierreWorkerPool } from './pierreConstants'
+import { canUsePierreWorkerPool, PIERRE_TOKENIZE_MAX_LINE_LENGTH } from './pierreConstants'
 import { LOADABLE_SYNTAX_THEMES, loadSyntaxTheme } from './syntaxThemes'
 import { syntaxThemePair } from './syntaxThemeState'
 import { onSyntaxThemeApplied } from './syntaxThemeStore'
@@ -63,6 +63,7 @@ export function getPierreWorkerPool(): WorkerPoolManager | undefined {
       preferredHighlighter: 'highlights',
       preferredDiffLib: '@pierre/patches',
       lineDiffType: 'word-alt',
+      tokenizeMaxLineLength: PIERRE_TOKENIZE_MAX_LINE_LENGTH,
     },
   )
   unsubscribeThemeApplied = onSyntaxThemeApplied(syncPierreWorkerPoolTheme)

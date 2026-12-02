@@ -9,6 +9,7 @@ import {
   _setHighlightsWasmAvailableForTest,
   ensureHighlightsWasm,
 } from '~/lib/highlightsEngine'
+import { PIERRE_TOKENIZE_MAX_LINE_LENGTH } from '~/lib/pierreConstants'
 import * as realPierreSurface from '~/lib/pierreSurface'
 import { _setPierreSurfaceImporterForTests, _setPierreSurfaceModuleForTests } from '~/lib/pierreSurfaceLoader'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
@@ -385,8 +386,8 @@ describe('DiffView', () => {
 
       await settleWorkerReplies()
       expect(container.querySelector('diffs-container')).toBeNull()
-      expect(container.textContent).toContain('-const before = 1')
-      expect(container.textContent).toContain('+const after = 2')
+      expect(container.querySelector('[data-plain-diff-change="deletion"]')?.textContent).toBe('const before = 1')
+      expect(container.querySelector('[data-plain-diff-change="addition"]')?.textContent).toBe('const after = 2')
       expect(Array.from(container.querySelectorAll('[data-gutter]')).map(el => el.textContent)).toEqual(['7', '7', '8'])
       expect(recorded).toHaveLength(0)
 
@@ -394,6 +395,8 @@ describe('DiffView', () => {
         <DiffView filePath="example.ts" diff={patchDiff(offsetHunks)} view="unified" showLineNumbers={false} context={context} />
       ))
       expect(hiddenNumbers.querySelectorAll('[data-gutter]')).toHaveLength(0)
+      // Keeps the bar-indicator gutter slot even when line numbers are hidden so text x matches Pierre.
+      expect(hiddenNumbers.querySelectorAll('[data-plain-diff-type="unified"] [aria-hidden="true"]')).toHaveLength(3)
     })
 
     it('falls back to plain light-DOM rows when WASM is unavailable and upgrades once ready', async () => {
@@ -403,7 +406,7 @@ describe('DiffView', () => {
       ))
 
       expect(container.querySelector('diffs-container')).toBeNull()
-      expect(container.textContent).toContain('-const before = 1')
+      expect(container.querySelector('[data-plain-diff-change="deletion"]')?.textContent).toBe('const before = 1')
       expect(queryDiffChangeElements(container)).toHaveLength(2)
 
       _setHighlightsWasmAvailableForTest(null)
@@ -651,7 +654,7 @@ describe('DiffView', () => {
       ))
 
       expect(container.querySelector('diffs-container')).toBeNull()
-      expect(container.textContent).toContain('-const before = 1')
+      expect(container.querySelector('[data-plain-diff-change="deletion"]')?.textContent).toBe('const before = 1')
       expect(scope.pending()).toBe(false)
       expect(scope.measurable()).toBe(true)
     })
@@ -782,8 +785,8 @@ describe('DiffView', () => {
       expect(Array.from(container.querySelectorAll('[data-gutter]')).map(el => el.textContent)).toEqual(['1', '1', '2'])
       expect(container.textContent).not.toContain('No newline at end of file')
       expect(container.textContent).not.toContain(esc)
-      expect(container.textContent).toContain('-old red')
-      expect(container.textContent).toContain('+new green')
+      expect(container.querySelector('[data-plain-diff-change="deletion"]')?.textContent).toBe('old red')
+      expect(container.querySelector('[data-plain-diff-change="addition"]')?.textContent).toBe('new green')
     })
 
     it('renders split rows in PlainDiffBody when view is split and preserves visual change order', () => {
@@ -808,15 +811,15 @@ describe('DiffView', () => {
       expect(container.querySelector('[data-plain-diff-type="split"]')).not.toBeNull()
       const splitRows = Array.from(container.querySelectorAll('[data-plain-split-row]'))
       expect(splitRows).toHaveLength(2)
-      expect(splitRows[0]!.textContent).toContain('-old 1')
-      expect(splitRows[0]!.textContent).toContain('+new 1')
-      expect(splitRows[1]!.textContent).toContain('-old 2')
-      expect(splitRows[1]!.textContent).toContain('+new 2')
+      expect(splitRows[0]!.querySelector('[data-plain-diff-change="deletion"]')?.textContent).toBe('old 1')
+      expect(splitRows[0]!.querySelector('[data-plain-diff-change="addition"]')?.textContent).toBe('new 1')
+      expect(splitRows[1]!.querySelector('[data-plain-diff-change="deletion"]')?.textContent).toBe('old 2')
+      expect(splitRows[1]!.querySelector('[data-plain-diff-change="addition"]')?.textContent).toBe('new 2')
       expect(queryDiffChangeElements(container).map(el => el.textContent)).toEqual([
-        '1-old 1',
-        '1+new 1',
-        '2-old 2',
-        '2+new 2',
+        'old 1',
+        'new 1',
+        'old 2',
+        'new 2',
       ])
     })
 
@@ -954,8 +957,258 @@ describe('DiffView', () => {
         expect(failedScope.pending()).toBe(false)
       })
       expect(failed.container.querySelector('diffs-container')).toBeNull()
-      expect(failed.container.textContent).toContain('+const after = 2')
+      expect(failed.container.querySelector('[data-plain-diff-change="addition"]')?.textContent).toBe('const after = 2')
       failed.unmount()
+    })
+
+    it('keeps PlainDiffBody mounted in-flow while PierreDiffBody waits for initial paint', async () => {
+      const heldPaints: Array<() => void> = []
+      _setPierreSurfaceModuleForTests({
+        ...realPierreSurface,
+        createPierreDiffSurface: params => realPierreSurface.createPierreDiffSurface({
+          ...params,
+          onPostRender: (el, inst, phase) => {
+            heldPaints.push(() => params.onPostRender?.(el, inst, phase))
+          },
+        }),
+      })
+      try {
+        const { container } = render(() => (
+          <DiffView filePath="cold.ts" diff={patchDiff(hunks)} view="unified" />
+        ))
+        await settleWorkerReplies()
+
+        const host = container.querySelector<HTMLElement>('diffs-container')
+        expect(host).not.toBeNull()
+        expect(heldPaints.length).toBeGreaterThanOrEqual(1)
+        expect(host!.getAttribute('aria-hidden')).toBe('true')
+        expect(host!.className).not.toBe('')
+        expect(container.querySelector('[data-plain-diff-type="unified"]')).not.toBeNull()
+        expect(container.querySelector('[data-plain-diff-change="addition"]')?.textContent).toBe('const after = 2')
+
+        while (heldPaints.length > 0)
+          heldPaints.shift()!()
+        await waitFor(() => {
+          expect(host!.hasAttribute('aria-hidden')).toBe(false)
+          expect(host!.className).toBe('')
+          expect(container.querySelector('[data-plain-diff-type]')).toBeNull()
+          expect(queryComposed(container, 'pre[data-diff]')).not.toBeNull()
+        })
+      }
+      finally {
+        _setPierreSurfaceModuleForTests(realPierreSurface)
+      }
+    })
+
+    it('mirrors Pierre gutter width, single-line expansion, noEOFCR rows, and long-line cuts in PlainDiffBody', () => {
+      const longBody = 'x'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH + 25)
+      const origLines = Array.from({ length: 12 }, (_, i) => `line ${i + 1}`)
+      const eofHunks: StructuredPatchHunk[] = [
+        {
+          oldStart: 2,
+          oldLines: 1,
+          newStart: 2,
+          newLines: 1,
+          lines: [`-${origLines[1]}`, `+${longBody}`],
+        },
+        {
+          oldStart: 12,
+          oldLines: 1,
+          newStart: 12,
+          newLines: 1,
+          lines: ['-line 12', '+LINE 12'],
+        },
+      ]
+      // Omit trailing newline on originalFile so Pierre emits a deletion noEOFCR marker row.
+      const { container } = render(() => (
+        <DiffView
+          filePath="example.ts"
+          originalFile={origLines.join('\n')}
+          diff={patchDiff(eofHunks)}
+          view="split"
+          context={{ premeasureMode: true }}
+        />
+      ))
+
+      const grid = container.querySelector<HTMLElement>('[data-plain-diff-type="split"]')!
+      expect(grid).not.toBeNull()
+      expect(grid.style.getPropertyValue('--diffs-min-number-column-width')).toBe('2ch')
+      // Leading 1-line gap (line 1) auto-expands instead of drawing a separator; interior 9-line gap draws one separator.
+      const separators = Array.from(container.querySelectorAll('[data-plain-diff-separator]'))
+      expect(separators.map(el => el.textContent)).toEqual(['9 unmodified lines'])
+      expect(container.textContent).toContain('line 1')
+      // Overlong added line is cut at PIERRE_TOKENIZE_MAX_LINE_LENGTH with an inline expand marker.
+      const additions = Array.from(container.querySelectorAll('[data-plain-diff-change="addition"]'))
+      expect(additions[0]!.textContent).toBe('x'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH))
+      expect(additions[0]!.querySelector('[aria-hidden="true"]')).not.toBeNull()
+      // Deletion noEOFCR marker row is present.
+      const noNewlines = Array.from(container.querySelectorAll('[data-no-newline]'))
+      expect(noNewlines).toHaveLength(1)
+      expect(noNewlines[0]!.textContent).toBe('No newline at end of file')
+    })
+
+    it('uses single-column layout for new files and split layout for prepended edits in split PlainDiffBody', () => {
+      const created = render(() => (
+        <DiffView
+          filePath="new.ts"
+          originalFile=""
+          diff={patchDiff(replacedWholeHunks('', 'first\nsecond\n'))}
+          view="split"
+          context={{ premeasureMode: true }}
+        />
+      ))
+      expect(created.container.querySelector('[data-plain-diff-type="unified"]')).not.toBeNull()
+      created.unmount()
+
+      const prepended = render(() => (
+        <DiffView
+          filePath="existing.ts"
+          originalFile={'existing 1\nexisting 2\n'}
+          diff={patchDiff([
+            {
+              oldStart: 0,
+              oldLines: 0,
+              newStart: 1,
+              newLines: 1,
+              lines: ['+prepended'],
+            },
+          ])}
+          view="split"
+          context={{ premeasureMode: true }}
+        />
+      ))
+      expect(prepended.container.querySelector('[data-plain-diff-type="split"]')).not.toBeNull()
+      expect(prepended.container.querySelectorAll('[data-plain-split-row]')).toHaveLength(1)
+      prepended.unmount()
+    })
+
+    it('renders unified noEOFCR rows, blank line height placeholders, and hidden-number split bar slots in PlainDiffBody', () => {
+      const unifiedEof = render(() => (
+        <DiffView
+          filePath="eof.ts"
+          originalFile={'old\n'}
+          diff={patchDiff([
+            {
+              oldStart: 1,
+              oldLines: 2,
+              newStart: 1,
+              newLines: 2,
+              lines: ['-old', '+', ' tail'],
+            },
+          ])}
+          view="unified"
+          context={{ premeasureMode: true }}
+        />
+      ))
+      // Blank added line keeps a `'\n'` placeholder so its row does not collapse to 0px.
+      expect(unifiedEof.container.querySelector('[data-plain-diff-change="addition"]')?.textContent).toBe('\n')
+      unifiedEof.unmount()
+
+      const unifiedNoNewline = render(() => (
+        <DiffView
+          filePath="eof.ts"
+          originalFile="old line"
+          diff={patchDiff([
+            {
+              oldStart: 1,
+              oldLines: 1,
+              newStart: 1,
+              newLines: 1,
+              lines: ['-old line', '+new line'],
+            },
+          ])}
+          view="unified"
+          context={{ premeasureMode: true }}
+        />
+      ))
+      const markers = Array.from(unifiedNoNewline.container.querySelectorAll('[data-no-newline]'))
+      expect(markers).toHaveLength(1)
+      expect(markers[0]!.textContent).toBe('No newline at end of file')
+      unifiedNoNewline.unmount()
+
+      // Split mode with showLineNumbers={false} keeps bar gutter slots on both sides and buffer rows without [data-gutter].
+      const hiddenSplit = render(() => (
+        <DiffView
+          filePath="split.ts"
+          diff={patchDiff([
+            {
+              oldStart: 1,
+              oldLines: 2,
+              newStart: 1,
+              newLines: 1,
+              lines: ['-del 1', '-del 2', '+add 1'],
+            },
+          ])}
+          view="split"
+          showLineNumbers={false}
+          context={{ premeasureMode: true }}
+        />
+      ))
+      expect(hiddenSplit.container.querySelectorAll('[data-gutter]')).toHaveLength(0)
+      const splitRows = Array.from(hiddenSplit.container.querySelectorAll('[data-plain-split-row]'))
+      expect(splitRows).toHaveLength(2)
+      // Each split row has 4 grid cells (left gutter, left content, right gutter, right content).
+      expect(splitRows[0]!.children).toHaveLength(4)
+      expect(splitRows[1]!.children).toHaveLength(4)
+      hiddenSplit.unmount()
+    })
+
+    it('resets pre-paint state when diff clears and repopulates so PlainDiffBody holds layout until the next paint', async () => {
+      let holdNext = false
+      const heldPaints: Array<() => void> = []
+      _setPierreSurfaceModuleForTests({
+        ...realPierreSurface,
+        createPierreDiffSurface: params => realPierreSurface.createPierreDiffSurface({
+          ...params,
+          onPostRender: (el, inst, phase) => {
+            if (holdNext)
+              heldPaints.push(() => params.onPostRender?.(el, inst, phase))
+            else
+              params.onPostRender?.(el, inst, phase)
+          },
+        }),
+      })
+      try {
+        const [diff, setDiff] = createSignal(patchDiff(hunks))
+        const { container } = render(() => (
+          <DiffView filePath="reenter.ts" diff={diff()} view="unified" />
+        ))
+        await settleWorkerReplies()
+        await waitFor(() => {
+          expect(queryComposed(container, 'pre[data-diff]')).not.toBeNull()
+        })
+        expect(container.querySelector('[data-plain-diff-type]')).toBeNull()
+
+        setDiff(patchDiff([]))
+        expect(container.querySelector('diffs-container')).toBeNull()
+
+        holdNext = true
+        setDiff(patchDiff([
+          {
+            oldStart: 1,
+            oldLines: 1,
+            newStart: 1,
+            newLines: 1,
+            lines: ['-old', '+repopulated'],
+          },
+        ]))
+        await settleWorkerReplies()
+
+        const remountedHost = container.querySelector<HTMLElement>('diffs-container')!
+        expect(remountedHost).not.toBeNull()
+        expect(remountedHost.getAttribute('aria-hidden')).toBe('true')
+        expect(container.querySelector('[data-plain-diff-change="addition"]')?.textContent).toBe('repopulated')
+
+        while (heldPaints.length > 0)
+          heldPaints.shift()!()
+        await waitFor(() => {
+          expect(remountedHost.hasAttribute('aria-hidden')).toBe(false)
+          expect(container.querySelector('[data-plain-diff-type]')).toBeNull()
+        })
+      }
+      finally {
+        _setPierreSurfaceModuleForTests(realPierreSurface)
+      }
     })
   })
 })

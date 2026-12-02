@@ -1,6 +1,6 @@
 import type { StyleRule } from '@vanilla-extract/css'
 import { globalStyle } from '@vanilla-extract/css'
-import { codeWrap } from '~/styles/codeBlock'
+import { PIERRE_TAB_SIZE } from '~/lib/pierreConstants'
 import { blendedTint, CODE_BORDER_TINT_PERCENT } from '~/styles/codePalette'
 
 /**
@@ -91,26 +91,82 @@ export const pierreHostVars = {
   '--diffs-header-font-family': 'var(--font-sans)',
   '--diffs-font-size': 'var(--text-8)',
   '--diffs-line-height': '1.5',
+  '--diffs-tab-size': String(PIERRE_TAB_SIZE),
   '--diffs-fg-number-override': 'var(--code-muted-foreground)',
 } as const
 
-/** Shared plain/premeasure light-DOM row rules for Read and diff fallbacks. */
-export const plainCodeLine: StyleRule = {
-  ...codeWrap,
-  display: 'flex',
-  padding: '0 var(--space-2)',
+/**
+ * Shared plain/premeasure light-DOM grid rules mirroring `@pierre/diffs`
+ * (`overflow: 'wrap'`) pixel-for-pixel so dimensions and text positions stay
+ * identical when upgrading from plain fallback rows to Shadow DOM Pierre.
+ */
+export const plainCodeGrid: StyleRule = {
+  display: 'grid',
+  gridTemplateColumns: 'minmax(min-content, max-content) 1fr',
+  paddingBlock: 'var(--space-1)',
+  tabSize: 'var(--diffs-tab-size, 2)',
 }
 
-export const plainCodeLineNumber: StyleRule = {
-  display: 'inline-block',
-  flexShrink: 0,
-  userSelect: 'none',
+export const plainCodeRow: StyleRule = {
+  display: 'contents',
+}
+
+export const plainCodeGutterCell: StyleRule = {
+  boxSizing: 'content-box',
+  position: 'relative',
   textAlign: 'right',
-  whiteSpace: 'nowrap',
-  marginRight: 'var(--space-2)',
+  userSelect: 'none',
+  color: 'var(--code-muted-foreground)',
+  paddingLeft: '2ch',
+  paddingRight: '1ch',
+  borderRight: '2px solid var(--code-background)',
+  backgroundColor: 'var(--code-background)',
 }
 
-export const plainCodeContent: StyleRule = {
-  flex: 1,
+export const plainCodeGutterNumber: StyleRule = {
+  display: 'inline-block',
+  position: 'relative',
+  zIndex: 1,
+  minWidth: 'var(--diffs-min-number-column-width, 3ch)',
+  whiteSpace: 'nowrap',
+}
+
+export const plainCodeContentCell: StyleRule = {
+  position: 'relative',
   minWidth: 0,
+  paddingInline: '1ch',
+  whiteSpace: 'pre-wrap',
+  wordBreak: 'break-word',
+  overflowWrap: 'anywhere',
+  backgroundColor: 'var(--code-background)',
+}
+
+/** Inline marker matching Pierre's `[data-expand-line]` button box on lines cut at `PIERRE_TOKENIZE_MAX_LINE_LENGTH`. */
+export const plainCodeExpandLine: StyleRule = {
+  display: 'inline-block',
+  verticalAlign: '-0.1lh',
+  width: '1.1lh',
+  height: '0.6lh',
+  marginInline: '0.5ch',
+  borderRadius: '6px',
+  backgroundColor: 'var(--code-foreground)',
+  opacity: 0.75,
+  userSelect: 'none',
+}
+
+/**
+ * Off-flow host styling while a newly mounted `<diffs-container>` awaits its
+ * first `onPostRender` paint (for example during cold `WorkerPoolManager`
+ * initialization). Keeps the host connected and full-width without taking
+ * vertical space so the plain fallback holds the exact box height until swap.
+ */
+export const pierrePrePaintHost: StyleRule = {
+  position: 'absolute',
+  top: 0,
+  left: 0,
+  right: 0,
+  height: 0,
+  visibility: 'hidden',
+  pointerEvents: 'none',
+  overflow: 'hidden',
 }

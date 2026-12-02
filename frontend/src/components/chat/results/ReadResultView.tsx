@@ -3,18 +3,28 @@ import type { JSX } from 'solid-js'
 import type { NumberedFileLine } from '../model/readFileResult'
 import type { MarkdownRenderContext } from '../renderContext'
 import type { PierreFileContents } from '~/lib/pierreSurface'
-import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { createEffect, createMemo, createRenderEffect, createSignal, For, Show, untrack } from 'solid-js'
 import { highlightsStatus } from '~/lib/highlightsEngine'
 import { guessLanguage } from '~/lib/languageMap'
-import { canUsePierreWorkerPool, PIERRE_DIFFS_TAG_NAME, sanitizePierreLine } from '~/lib/pierreConstants'
+import {
+  canUsePierreWorkerPool,
+  cutPierrePlainLine,
+  PIERRE_DIFFS_TAG_NAME,
+  sanitizePierreLine,
+} from '~/lib/pierreConstants'
 import { pierreSurfaceModule, usePierreRuntime } from '~/lib/pierreSurfaceLoader'
 import { stripAnsi } from '~/lib/renderAnsi'
 import { dualFnv1a32 } from '~/lib/stringDigest'
 import {
   codeViewContainer,
   codeViewContent,
+  codeViewElision,
+  codeViewExpandLine,
   codeViewLine,
   codeViewLineNumber,
+  codeViewLineNumberContent,
+  codeViewPlainGrid,
+  codeViewPrePaintHost,
 } from '../markdownEditor/codeViewStyles.css'
 import { shouldPauseSyntaxHighlighting } from '../renderContext'
 import { LIMITED_TEXT_DISPLAY_NOTICE, limitTextLinesForDisplay } from '../safeTextDisplay'
@@ -116,8 +126,21 @@ function PierreReadBody(props: {
   outputPreview: boolean
   paused: () => boolean
   selecting: () => boolean
+  prePaint: boolean
+  onPainted: () => void
 }): JSX.Element {
   const host = document.createElement(PIERRE_DIFFS_TAG_NAME)
+  createRenderEffect(() => {
+    if (props.prePaint) {
+      host.className = codeViewPrePaintHost
+      host.setAttribute('aria-hidden', 'true')
+    }
+    else {
+      host.className = ''
+      host.removeAttribute('aria-hidden')
+    }
+  })
+
   const metadataByCacheKey = new Map<string, ReadDomMetadata>()
   let lastReconciled: ({ key: string } & ReadDomMetadata) | null = null
 
@@ -148,11 +171,12 @@ function PierreReadBody(props: {
       const meta = renderedKey === props.file.cacheKey
         ? { lines: props.lines, lineNumWidth: props.lineNumWidth, outputPreview: props.outputPreview }
         : metadataByCacheKey.get(renderedKey)
-      if (meta === undefined)
-        return
-      reconcilePierreFileDom(fileContainer, meta.lines, meta.lineNumWidth, meta.outputPreview)
-      lastReconciled = { key: renderedKey, ...meta }
-      rememberMetadata(renderedKey, meta)
+      if (meta !== undefined) {
+        reconcilePierreFileDom(fileContainer, meta.lines, meta.lineNumWidth, meta.outputPreview)
+        lastReconciled = { key: renderedKey, ...meta }
+        rememberMetadata(renderedKey, meta)
+      }
+      props.onPainted()
     },
   })
 
@@ -196,36 +220,57 @@ function PlainReadBody(props: {
   isAnsi: boolean
 }): JSX.Element {
   return (
-    <For each={props.lines}>
-      {line => (
-        <div
-          class={codeViewLine}
-          data-line-num={line.num ?? undefined}
-          data-elision-row={line.num === null
-            ? ''
-            : undefined}
-        >
-          <span
-            class={codeViewLineNumber}
-            data-gutter=""
-            style={{ width: props.lineNumWidth }}
-            data-elision-row={line.num === null
-              ? ''
-              : undefined}
-          >
-            {line.num}
-          </span>
-          <span
-            class={codeViewContent}
-            data-tool-output-preview={props.outputPreview ? '' : undefined}
-          >
-            {props.isAnsi
-              ? stripAnsi(line.text)
-              : line.text}
-          </span>
-        </div>
-      )}
-    </For>
+    <div
+      class={codeViewPlainGrid}
+      style={{ '--diffs-min-number-column-width': props.lineNumWidth }}
+    >
+      <For each={props.lines}>
+        {(line) => {
+          const sanitized = sanitizePierreLine(line.text)
+          const clean = props.isAnsi
+            ? stripAnsi(sanitized)
+            : sanitized
+          const { text, cut } = cutPierrePlainLine(clean)
+          const isElision = line.num === null
+          return (
+            <div class={codeViewLine}>
+              <div
+                class={isElision
+                  ? `${codeViewLineNumber} ${codeViewElision}`
+                  : codeViewLineNumber}
+                data-gutter=""
+                data-elision-row={isElision
+                  ? ''
+                  : undefined}
+              >
+                <span class={codeViewLineNumberContent}>
+                  {isElision
+                    ? ''
+                    : String(line.num)}
+                </span>
+              </div>
+              <div
+                class={isElision
+                  ? `${codeViewContent} ${codeViewElision}`
+                  : codeViewContent}
+                data-line-num={line.num ?? undefined}
+                data-elision-row={isElision
+                  ? ''
+                  : undefined}
+                data-tool-output-preview={props.outputPreview ? '' : undefined}
+              >
+                {text === '' && !cut
+                  ? '\n'
+                  : text}
+                <Show when={cut}>
+                  <span class={codeViewExpandLine} aria-hidden="true" />
+                </Show>
+              </div>
+            </div>
+          )
+        }}
+      </For>
+    </div>
   )
 }
 
@@ -304,20 +349,24 @@ export function ReadResultView(props: {
     }
   })
 
+  const [pierrePainted, setPierrePainted] = createSignal(false)
+  createEffect(() => {
+    if (!showPierre())
+      setPierrePainted(false)
+  })
+
   return (
     <div class={codeViewContainer}>
       <Show when={lines().length > 0}>
-        <Show
-          when={fileContents()}
-          fallback={(
-            <PlainReadBody
-              lines={lines()}
-              lineNumWidth={lineNumWidth()}
-              outputPreview={props.outputPreview === true}
-              isAnsi={isAnsiFile()}
-            />
-          )}
-        >
+        <Show when={!showPierre() || !pierrePainted()}>
+          <PlainReadBody
+            lines={lines()}
+            lineNumWidth={lineNumWidth()}
+            outputPreview={props.outputPreview === true}
+            isAnsi={isAnsiFile()}
+          />
+        </Show>
+        <Show when={fileContents()}>
           {activeFile => (
             <PierreReadBody
               file={activeFile()}
@@ -326,6 +375,8 @@ export function ReadResultView(props: {
               outputPreview={props.outputPreview === true}
               paused={() => shouldPauseSyntaxHighlighting(props.context)}
               selecting={() => props.context?.textSelectionActive?.() === true}
+              prePaint={!pierrePainted()}
+              onPainted={() => setPierrePainted(true)}
             />
           )}
         </Show>
