@@ -1,4 +1,4 @@
-import { clamp } from '~/lib/clamp'
+import { clamp } from '../../lib/clamp'
 
 export type ZoomMode = 'fit' | 'actual' | number
 

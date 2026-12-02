@@ -16,6 +16,8 @@ const scratch = join(root, '.tmp')
 const fixtures = []
 const SQUARE_ICON = 'icons/leapmux-icon-square.svg'
 const APPLE_TOUCH_ICON = 'frontend/public/icons/leapmux-icon-square-apple-touch.png'
+const SITE_MERMAID_SOURCE = 'frontend/src/site/mermaidCard.ts'
+const SITE_MERMAID_BUNDLE = 'site/assets/js/generated/mermaid-card.js'
 const hostPlatform = {
   os: process.platform === 'win32'
     ? 'windows'
@@ -126,6 +128,7 @@ function fixture(platform = hostPlatform) {
     BRANCH: 'main',
     LEAPMUX_DEV: '',
     NODE_ENV: '',
+    FRONTEND_INSTALL_IGNORE_SCRIPTS: '',
     SPINNERS_CACHE_DIR: join(dir, 'spinner-cache'),
   }
   delete config.dotenv
@@ -161,6 +164,11 @@ function fixture(platform = hostPlatform) {
     'build-backend-docker': ['leapmux'],
     // The build also writes Nitro's server bundle inside node_modules, which install-frontend-deps must not claim.
     'build-frontend': ['frontend/.output/public/index.html', 'frontend/.output/public/app.js', 'frontend/node_modules/.nitro/vite/services/ssr/index.js'],
+    'prepare-site-diagrams': [
+      SITE_MERMAID_BUNDLE,
+      'site/assets/css/generated/diagram-palette.css',
+      'site/data/generated/mermaid_diagrams.json',
+    ],
     'site': ['site/public/index.html'],
     // The manifest of the newest releases. The production script reads GitHub, and the fixture
     // writes the release that FIXTURE_RELEASE states, so that a test can publish a new one.
@@ -220,7 +228,8 @@ for (const path of outputs[task] ?? []) {
   const output = resolve(path)
   mkdirSync(dirname(output), { recursive: true })
   const icon = path === ${JSON.stringify(APPLE_TOUCH_ICON)} ? readFileSync(${JSON.stringify(SQUARE_ICON)}, 'utf8') : ''
-  writeFileSync(output, 'generated-' + task + release + icon)
+  const diagram = path === ${JSON.stringify(SITE_MERMAID_BUNDLE)} ? readFileSync(${JSON.stringify(SITE_MERMAID_SOURCE)}, 'utf8') : ''
+  writeFileSync(output, 'generated-' + task + release + icon + diagram)
 }
 `)
   // Keep the helper at the same relative location as the production task.
@@ -234,6 +243,7 @@ for (const path of outputs[task] ?? []) {
     'contracts/wire.json',
     'NOTICE.html',
     'frontend/src/app.ts',
+    SITE_MERMAID_SOURCE,
     'frontend/package.json',
     'frontend/bun.lock',
     'site/package.json',
@@ -649,6 +659,7 @@ describe('task build cache', () => {
     MANIFEST,
     'install-frontend-deps',
     'generate-frontend-icons',
+    'prepare-site-diagrams',
     'validate-json',
     'install-site-deps',
     'site',
@@ -656,12 +667,95 @@ describe('task build cache', () => {
 
   function expectFirstSiteBuild(dir) {
     const executed = run(dir, 'site')
-    // Manifest and icon generation are independent dependencies of the site.
+    // Manifest, icon generation, and diagram preparation are independent dependencies of the site.
     expect(executed.toSorted()).toEqual(FIRST_SITE_BUILD.toSorted())
     expect(executed.indexOf('install-frontend-deps')).toBeLessThan(executed.indexOf('generate-frontend-icons'))
     expect(executed.indexOf('generate-frontend-icons')).toBeLessThan(executed.indexOf('site'))
+    expect(executed.indexOf('install-frontend-deps')).toBeLessThan(executed.indexOf('prepare-site-diagrams'))
+    expect(executed.indexOf('prepare-site-diagrams')).toBeLessThan(executed.indexOf('site'))
     expect(executed.indexOf(MANIFEST)).toBeLessThan(executed.indexOf('site'))
   }
+
+  it('propagates site Mermaid widget edits to prepare-site-diagrams and site without rebuilding build-frontend', () => {
+    const dir = fixture()
+    expectFirstSiteBuild(dir)
+    run(dir, 'build-frontend')
+    expect(run(dir, 'build-frontend')).toEqual([])
+
+    const bundle = join(dir, SITE_MERMAID_BUNDLE)
+    const before = readFileSync(bundle, 'utf8')
+    appendFileSync(join(dir, SITE_MERMAID_SOURCE), '\n// updated widget\n')
+
+    const executed = run(dir, 'site')
+    expect(executed.toSorted()).toEqual([MANIFEST, 'prepare-site-diagrams', 'site'].toSorted())
+    expect(executed.indexOf('prepare-site-diagrams')).toBeLessThan(executed.indexOf('site'))
+    expect(readFileSync(bundle, 'utf8')).not.toBe(before)
+    expect(run(dir, 'build-frontend')).toEqual([])
+    expect(run(dir, 'site')).toEqual([MANIFEST])
+  })
+
+  it('repairs a missing generated Mermaid bundle without rebuilding site when its bytes match', () => {
+    const dir = fixture()
+    expectFirstSiteBuild(dir)
+    const bundle = join(dir, SITE_MERMAID_BUNDLE)
+    const before = readFileSync(bundle, 'utf8')
+    rmSync(bundle)
+
+    expect(run(dir, 'site').toSorted()).toEqual([MANIFEST, 'prepare-site-diagrams'].toSorted())
+    expect(readFileSync(bundle, 'utf8')).toBe(before)
+  })
+
+  it('ignores test-only edits under frontend/src/site for prepare-site-diagrams and site', () => {
+    const dir = fixture()
+    expectFirstSiteBuild(dir)
+    write(dir, 'frontend/src/site/mermaidCard.test.ts', 'test change')
+    expect(run(dir, 'site')).toEqual([MANIFEST])
+  })
+
+  it('clean-site removes only the four generated site directories, keeps tracked siblings, and invalidates the next task site', () => {
+    const production = Bun.YAML.parse(readFileSync(join(root, 'Taskfile.yaml'), 'utf8'))
+    expect(production.tasks.clean.cmds).toContainEqual({ task: 'clean-site' })
+
+    const dir = fixture()
+    const trackedSiblings = [
+      'site/assets/css/custom.css',
+      'site/assets/js/site-media.js',
+      'site/data/home.yaml',
+      'site/content/docs/page.md',
+    ]
+    for (const file of trackedSiblings)
+      write(dir, file, `tracked:${file}`)
+
+    // Run the real clean-site commands from production Taskfile.yaml inside the fixture.
+    // Patch Taskfile.yaml and write tracked siblings BEFORE the first build so clean-site
+    // itself — not the sibling edits — is what invalidates prepare-site-diagrams and site.
+    const taskfilePath = join(dir, 'Taskfile.yaml')
+    const config = Bun.YAML.parse(readFileSync(taskfilePath, 'utf8'))
+    config.tasks['clean-site'].cmds = production.tasks['clean-site'].cmds
+    writeFileSync(taskfilePath, Bun.YAML.stringify(config))
+
+    expectFirstSiteBuild(dir)
+    expect(run(dir, 'site')).toEqual([MANIFEST])
+
+    run(dir, 'clean-site')
+
+    for (const removed of [
+      'site/public',
+      'site/assets/js/generated',
+      'site/assets/css/generated',
+      'site/data/generated',
+    ])
+      expect(existsSync(join(dir, removed)), removed).toBe(false)
+
+    for (const file of trackedSiblings)
+      expect(readFileSync(join(dir, file), 'utf8'), file).toBe(`tracked:${file}`)
+
+    // With .task/ still intact, task site must rebuild both prepare-site-diagrams and site.
+    const rebuilt = run(dir, 'site')
+    expect(rebuilt).toContain('prepare-site-diagrams')
+    expect(rebuilt).toContain('site')
+    expect(rebuilt.indexOf('prepare-site-diagrams')).toBeLessThan(rebuilt.indexOf('site'))
+  })
 
   it('rebuilds the site when the source of the Apple touch icon changes', () => {
     const dir = fixture()

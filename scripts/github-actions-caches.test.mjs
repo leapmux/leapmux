@@ -572,16 +572,50 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
   }
   it('deploys the site with the locked wrangler, installed without install scripts', () => {
     const steps = yaml('.github/workflows/publish-site.yaml').jobs.publish.steps
+    const tasks = yaml('Taskfile.yaml').tasks
     const index = name => steps.findIndex(step => step.name === name)
-    const install = steps[index('Install the locked site tools')]
+    const setupNodeIndex = steps.findIndex(step => String(step.uses).startsWith('actions/setup-node@'))
+    const setupTask = steps[index('Setup Task')]
+    const build = steps[index('Build and validate the documentation site')]
     const deploy = steps[index('Deploy to Cloudflare Workers')]
-    expect(index('Install the locked site tools')).toBeGreaterThan(index('Build site'))
-    expect(index('Generate machine-readable config reference')).toBeGreaterThan(index('Install the locked site tools'))
-    expect(index('Build Pagefind search index')).toBeGreaterThan(index('Generate machine-readable config reference'))
-    expect(index('Deploy to Cloudflare Workers')).toBeGreaterThan(index('Build Pagefind search index'))
-    expect(install).toMatchObject({ 'working-directory': 'site', 'run': 'bun install --frozen-lockfile --ignore-scripts' })
-    expect(steps[index('Generate machine-readable config reference')]).toMatchObject({ run: 'bun scripts/generate-config-reference.mjs' })
-    expect(steps[index('Build Pagefind search index')].run).toContain('rm -f public/pagefind/pagefind-ui.js')
+
+    expect(setupTask).toMatchObject({
+      uses: './.github/actions/setup-cli-tools',
+      with: { tools: 'task' },
+    })
+    expect(index('Setup Task')).toBeGreaterThan(setupNodeIndex)
+    expect(index('Build and validate the documentation site')).toBeGreaterThan(index('Setup Task'))
+    expect(index('Deploy to Cloudflare Workers')).toBeGreaterThan(index('Build and validate the documentation site'))
+    expect(build).toMatchObject({
+      run: 'task site',
+      env: {
+        GITHUB_TOKEN: expression('github.token'),
+        SITE_REQUIRE_RELEASE_MANIFEST: 'true',
+        FRONTEND_INSTALL_IGNORE_SCRIPTS: 'true',
+      },
+    })
+
+    // task site is the single source of truth for building, indexing, and verifying the site.
+    const siteCmds = tasks.site.cmds
+    expect(siteCmds).toContainEqual({ task: 'validate-json' })
+    expect(siteCmds).toContainEqual({ task: 'install-site-deps' })
+    expect(siteCmds).toContain('cd site && GOWORK=off go tool hugo --gc --minify --cleanDestinationDir')
+    expect(siteCmds).toContain('bun scripts/generate-config-reference.mjs')
+    const pagefindCmd = siteCmds.find(cmd => typeof cmd === 'string' && cmd.includes('./node_modules/.bin/pagefind'))
+    expect(pagefindCmd).toBeDefined()
+    for (const selector of [
+      'a[href="#content"]',
+      '.hextra-page-context-menu',
+      '.lm-table-filter',
+      'article > main#content > div:first-child:not(.content)',
+    ])
+      expect(pagefindCmd).toContain(selector)
+    const pruneCmd = siteCmds.find(cmd => typeof cmd === 'string' && cmd.includes('rm -f site/public/pagefind/pagefind-ui.js'))
+    expect(pruneCmd).toBeDefined()
+    expect(siteCmds).toContain('bun scripts/verify-site.mjs')
+    expect(tasks['install-site-deps'].cmds).toContain('cd site && bun install --frozen-lockfile --ignore-scripts')
+    const frontendInstallCmd = tasks['install-frontend-deps'].cmds.find(cmd => typeof cmd === 'string' && cmd.includes('bun install'))
+    expect(frontendInstallCmd).toContain('{{if eq .FRONTEND_INSTALL_IGNORE_SCRIPTS "true"}} --ignore-scripts{{end}}')
     expect(deploy).toMatchObject({ 'working-directory': 'site', 'run': './node_modules/.bin/wrangler deploy' })
     // The site snapshots replace setup-go's combined cache: downloads and
     // build outputs restore separately, a writer builds from an empty build
@@ -612,8 +646,9 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     expect(buildSave.uses).toBe('./.github/actions/save-cache-snapshot')
     expect(buildSave.with).toEqual({ kind: 'site-go', key: buildRestore.with.key })
     expect(buildSave.if).toBe('steps.site-go-restore.outputs.save-required == \'true\'')
-    expect(index('Build site')).toBeGreaterThan(index('Restore the site build outputs'))
-    expect(index('Save the site build outputs snapshot')).toBeGreaterThan(index('Build site'))
+    expect(index('Build and validate the documentation site')).toBeGreaterThan(index('Restore the site build outputs'))
+    expect(index('Save the site build outputs snapshot')).toBeGreaterThan(index('Build and validate the documentation site'))
+    expect(index('Save the site build outputs snapshot')).toBeLessThan(steps.indexOf(deploy))
     // The publish job is the one writer of the processed site images: it passes no fallback,
     // and it saves before the deploy step receives the Cloudflare token.
     const resourcesKey = steps.find(step => step.id === 'site-resources-key')
@@ -628,8 +663,8 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     const resourcesSave = steps.find(step => step.name === 'Save the processed site images snapshot')
     expect(resourcesSave.with).toEqual({ kind: 'site-resources', key: resourcesRestore.with.key })
     expect(resourcesSave.if).toBe('steps.site-resources-restore.outputs.save-required == \'true\'')
-    expect(index('Build site')).toBeGreaterThan(index('Restore the processed site images'))
-    expect(index('Save the processed site images snapshot')).toBeGreaterThan(index('Build site'))
+    expect(index('Build and validate the documentation site')).toBeGreaterThan(index('Restore the processed site images'))
+    expect(index('Save the processed site images snapshot')).toBeGreaterThan(index('Build and validate the documentation site'))
     expect(index('Save the processed site images snapshot')).toBeLessThan(steps.indexOf(deploy))
     expect(deploy.env).toEqual({
       CLOUDFLARE_API_TOKEN: expression('secrets.CLOUDFLARE_API_TOKEN'),
@@ -691,31 +726,43 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
   it('deploys changes to the inputs of the generated Apple touch icon and verifies the built icon', () => {
     const workflow = yaml('.github/workflows/publish-site.yaml')
     const paths = workflow.on.push.paths.map(pattern => new Bun.Glob(pattern))
-    const iconTask = yaml('Taskfile.yaml').tasks['generate-frontend-icons']
+    const tasks = yaml('Taskfile.yaml').tasks
+    const iconTask = tasks['generate-frontend-icons']
     const mount = yaml('site/hugo.yaml').module.mounts.find(mount => mount.target === 'static/apple-touch-icon.png')
     const icon = mount.source.slice(3)
     expect(iconTask.generates).toContain(icon)
-    // The workflow runs the generator directly, so the Task cache helper is not an input.
-    for (const source of iconTask.sources.filter(source => source !== 'scripts/task-state.mjs')) {
+    for (const source of iconTask.sources) {
       const probe = source.replace('/**/*', '/changed.patch')
       expect(paths.some(pattern => pattern.match(probe)), source).toBe(true)
     }
+    for (const requiredPath of [
+      'Taskfile.yaml',
+      'scripts/validate-json.mjs',
+      'scripts/verify-site.mjs',
+      'scripts/built-site.mjs',
+      '.github/actions/setup-cli-tools/action.yaml',
+    ])
+      expect(paths.some(pattern => pattern.match(requiredPath)), requiredPath).toBe(true)
+
+    expect(tasks.site.deps).toContain('generate-frontend-icons')
+    expect(tasks.site.deps).toContain('prepare-site-diagrams')
+    const diagramTask = tasks['prepare-site-diagrams']
+    for (const source of diagramTask.sources) {
+      if (typeof source !== 'string')
+        continue
+      const probe = source
+        .replace('/**/*.md', '/docs/changed.md')
+        .replace('/**/*', '/changed.ts')
+      expect(paths.some(pattern => pattern.match(probe)), source).toBe(true)
+    }
+    expect(raw('scripts/verify-site.mjs')).toContain(icon)
+    expect(raw('scripts/verify-site.mjs')).toContain('apple-touch-icon.png')
     const steps = workflow.jobs.publish.steps
     const names = steps.map(step => step.name)
-    const install = names.indexOf('Install the locked frontend dependencies for icon generation')
-    const generate = names.indexOf('Generate the LeapMux Apple touch icon')
-    const build = names.indexOf('Build site')
-    const verify = names.indexOf('Verify the published Apple touch icon')
-    expect(steps[install]).toMatchObject({
-      'working-directory': 'frontend',
-      'run': 'bun install --frozen-lockfile --ignore-scripts',
-    })
-    expect(steps[generate].run).toContain('frontend/scripts/generate-icons.mjs')
-    expect(steps[verify].run).toBe(`cmp ${icon} site/public/apple-touch-icon.png`)
-    expect(install).toBeLessThan(generate)
-    expect(generate).toBeLessThan(build)
-    expect(build).toBeLessThan(verify)
-    expect(verify).toBeLessThan(names.indexOf('Deploy to Cloudflare Workers'))
+    const build = names.indexOf('Build and validate the documentation site')
+    expect(build).toBeGreaterThan(-1)
+    expect(steps[build].run).toBe('task site')
+    expect(build).toBeLessThan(names.indexOf('Deploy to Cloudflare Workers'))
   })
 
   it('requires the exact main branch before checkout or release writes', () => {

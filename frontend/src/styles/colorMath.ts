@@ -50,6 +50,21 @@ export function rgbToHex([r, g, b]: Rgb): string {
   return `#${[r, g, b].map(c => c.toString(16).padStart(2, '0')).join('')}`
 }
 
+/**
+ * Normalize a palette colour to a `#rrggbb` hex triple.
+ *
+ * The theme catalogue states colours as either hex or space-separated CSS
+ * Color 4 `rgb(r g b)`. Consumers outside CSS (xterm, web-app manifest, and
+ * build-time diagram palette derivation) normalize `rgb(...)` here while
+ * returning already-hex or unrecognized strings unchanged.
+ */
+export function paletteColorToHex(value: string): string {
+  const m = /^rgb\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*\)$/.exec(value.trim())
+  if (!m)
+    return value
+  return `#${m.slice(1).map(n => Number(n).toString(16).padStart(2, '0')).join('')}`
+}
+
 /** Convert one 8-bit sRGB channel (0..255) to linear light (IEC 61966-2-1). */
 export function srgbChannelToLinear(channel: number): number {
   const s = channel / 255

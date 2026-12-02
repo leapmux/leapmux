@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { filterPeleCssValue, filterPeleStyle, sanitizePeleSvg } from './mermaidSanitize'
+import { classifySiteDiagramHref, sanitizePeleSvgForSite } from './mermaidSanitizeCore'
 
 describe('filterPeleCssValue', () => {
   it('accepts safe Pele CSS values, var(--_*) / var(--pele-*), color-mix, and Unicode font names', () => {
@@ -252,5 +253,122 @@ describe('sanitizePeleSvg', () => {
 
     for (const [input, expectedError] of badCases)
       expect(() => sanitizePeleSvg(input), `expected throw for ${input}`).toThrow(expectedError)
+  })
+})
+
+describe('sanitizePeleSvgForSite', () => {
+  it('classifies site-relative and external hrefs strictly and rejects every disallowed href', () => {
+    expect(classifySiteDiagramHref('/docs/reference/troubleshooting/install-and-desktop/')).toEqual({
+      kind: 'site',
+      href: '/docs/reference/troubleshooting/install-and-desktop/',
+    })
+    expect(classifySiteDiagramHref('/docs/admin/configuration/#hub')).toEqual({
+      kind: 'site',
+      href: '/docs/admin/configuration/#hub',
+    })
+    expect(classifySiteDiagramHref('https://example.com/a')).toEqual({
+      kind: 'external',
+      href: 'https://example.com/a',
+    })
+    expect(classifySiteDiagramHref('http://example.com/b')).toEqual({
+      kind: 'external',
+      href: 'http://example.com/b',
+    })
+
+    const rejected = [
+      'HTTPS://example.com/c',
+      'https://',
+      'javascript:alert(1)',
+      'data:text/html,hi',
+      'file:///etc/passwd',
+      '//evil.example/x',
+      '/\\evil.example/x',
+      '../escape',
+      '#local',
+      'relative/path/',
+      'C:/repo/app.ts',
+      '/docs/\x07bad',
+      '',
+      '   ',
+    ]
+    for (const href of rejected)
+      expect(classifySiteDiagramHref(href), `expected null for ${href}`).toBeNull()
+  })
+
+  it('keeps verified site and hardened external <a> anchors while converting all unsafe links to inert <g>', () => {
+    const input = [
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">',
+      '<a href="/docs/reference/troubleshooting/install-and-desktop/"><text x="1" y="1">site-route</text></a>',
+      '<a href="/docs/admin/configuration/#hub"><text x="1" y="2">site-hash</text></a>',
+      '<a href="/docs/a" target="_blank" rel="evil" onclick="alert(1)" data-diagram-link="https://evil.example"><text x="1" y="3">site-strip</text></a>',
+      '<a href="https://example.com/a" target="_self" rel="opener" onclick="alert(2)"><text x="1" y="4">ext-https</text></a>',
+      '<a href="http://example.com/b"><text x="1" y="5">ext-http</text></a>',
+      '<a href="HTTPS://example.com/c"><text x="1" y="6">upper-https</text></a>',
+      '<a href="https://"><text x="1" y="7">empty-host</text></a>',
+      '<a href="javascript:alert(1)"><text x="1" y="8">js</text></a>',
+      '<a href="data:text/html,hi"><text x="1" y="9">data</text></a>',
+      '<a href="file:///etc/passwd"><text x="1" y="10">file</text></a>',
+      '<a href="//evil.example/x"><text x="1" y="11">proto-rel</text></a>',
+      '<a href="/\\evil.example/x"><text x="1" y="12">backslash</text></a>',
+      '<a href="../escape"><text x="1" y="13">dotdot</text></a>',
+      '<a href="#local"><text x="1" y="14">hash-only</text></a>',
+      '<a href="relative/path/"><text x="1" y="15">rel-path</text></a>',
+      '<a href="C:/repo/app.ts"><text x="1" y="16">win-drive</text></a>',
+      '<a href="/docs/&#x07;bad"><text x="1" y="17">ctrl-char</text></a>',
+      '<a href=""><text x="1" y="18">empty-href</text></a>',
+      '<a><text x="1" y="19">no-href</text></a>',
+      '<a xlink:href="https://example.com"><text x="1" y="20">xlink</text></a>',
+      '<g data-diagram-link="https://evil.example" data-diagram-local-link="/etc/passwd"><text x="1" y="21">forged</text></g>',
+      '</svg>',
+    ].join('')
+
+    const out = sanitizePeleSvgForSite(input)
+
+    expect(out).toContain('<a href="/docs/reference/troubleshooting/install-and-desktop/"><text x="1" y="1">site-route</text></a>')
+    expect(out).toContain('<a href="/docs/admin/configuration/#hub"><text x="1" y="2">site-hash</text></a>')
+    expect(out).toContain('<a href="/docs/a"><text x="1" y="3">site-strip</text></a>')
+    expect(out).toContain('<a href="https://example.com/a" target="_blank" rel="noopener noreferrer"><text x="1" y="4">ext-https</text></a>')
+    expect(out).toContain('<a href="http://example.com/b" target="_blank" rel="noopener noreferrer"><text x="1" y="5">ext-http</text></a>')
+
+    const inertCases: Array<[number, string]> = [
+      [6, 'upper-https'],
+      [7, 'empty-host'],
+      [8, 'js'],
+      [9, 'data'],
+      [10, 'file'],
+      [11, 'proto-rel'],
+      [12, 'backslash'],
+      [13, 'dotdot'],
+      [14, 'hash-only'],
+      [15, 'rel-path'],
+      [16, 'win-drive'],
+      [17, 'ctrl-char'],
+      [18, 'empty-href'],
+      [19, 'no-href'],
+      [20, 'xlink'],
+      [21, 'forged'],
+    ]
+    for (const [y, label] of inertCases)
+      expect(out, `expected plain <g> for ${label}`).toContain(`<g><text x="1" y="${y}">${label}</text></g>`)
+
+    expect(out).not.toContain('onclick=')
+    expect(out).not.toContain('data-diagram-link')
+    expect(out).not.toContain('data-diagram-local-link')
+    expect(out).not.toContain('xlink:href')
+    expect(out).not.toContain('rel="evil"')
+    expect(out).not.toContain('rel="opener"')
+    expect(out).not.toContain('target="_self"')
+    expect(out).not.toContain('evil.example')
+    expect(out).not.toContain('javascript:')
+    expect(out).not.toContain('/etc/passwd')
+  })
+
+  it('rejects malformed XML in site mode', () => {
+    expect(() => sanitizePeleSvgForSite('<!-- x --><svg xmlns="http://www.w3.org/2000/svg"/>')).toThrow(
+      /^Malformed XML: disallowed construct "<!"/,
+    )
+    expect(() => sanitizePeleSvgForSite('<svg xmlns="http://www.w3.org/2000/svg"><g></svg>')).toThrow(
+      /^Malformed XML: mismatched closing tag <\/svg> for <g>$/,
+    )
   })
 })

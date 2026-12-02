@@ -10,7 +10,7 @@
 //    -> `"C:/repo/app.ts"`, `"src\notes\test.ts"` -> `"src/notes/test.ts"`)
 //    before Pele's URL sanitizer strips `\r`, `\n`, and `\t` sequences.
 
-import { createMermaidDirectiveRegex, findMermaidFrontmatterRange } from '~/lib/mermaidProtocol'
+import { createMermaidDirectiveRegex, findMermaidFrontmatterRange } from './mermaidProtocol'
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 

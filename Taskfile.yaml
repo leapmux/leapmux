@@ -525,7 +525,7 @@ tasks:
     vars:
       JS_CONTEXT:
         sh: *js_context_command
-      CACHE_CONTEXT: '{{.JS_CONTEXT}}/{{OS}}/{{ARCH}}'
+      CACHE_CONTEXT: '{{.JS_CONTEXT}}/{{OS}}/{{ARCH}}/{{if eq .FRONTEND_INSTALL_IGNORE_SCRIPTS "true"}}ignore-scripts{{else}}scripts{{end}}'
       OUTPUTS: &outputs_install_frontend_deps
         - frontend/node_modules/**/*
         # prepare-dmg-tools owns the native macOS build directory.
@@ -543,7 +543,7 @@ tasks:
     status: *artifact_status
     cmds:
       - *forget_artifacts
-      - cd frontend && bun install --force --frozen-lockfile
+      - cd frontend && bun install --force --frozen-lockfile{{if eq .FRONTEND_INSTALL_IGNORE_SCRIPTS "true"}} --ignore-scripts{{end}}
       - *record_artifacts
 
   prepare-frontend:
@@ -738,6 +738,7 @@ tasks:
       - exclude: frontend/src/**/*.test.*
       - exclude: frontend/src/**/*.testkit.*
       - exclude: frontend/src/test-support/**/*
+      - exclude: frontend/src/site/**/*
       - frontend/patches/**/*
       - frontend/public/**/*
     env:
@@ -1723,14 +1724,12 @@ tasks:
   dev-site:
     desc: Start the documentation site dev server with live reload (http://localhost:1313)
     cmds:
-      # Build once first so Pagefind, /vendor/asciinema-player/*, and
-      # /config-reference.json exist in site/public/ before hugo server
-      # serves from disk (the default in Hugo 0.170+).
+      # Build once first so Pagefind, /vendor/asciinema-player/*, /config-reference.json,
+      # and generated Mermaid assets exist before Hugo serves from disk.
       - task: site
-      # Live-reloading Hugo server via the go tool dependency (see site/go.mod).
-      # GOWORK=off isolates the site module from the root go.work, and hugo
-      # server overrides baseURL with the local address so links work locally.
-      - cd site && GOWORK=off go tool hugo server --buildDrafts --disableFastRender
+      # Live-reloading Hugo server paired with a single-flight watcher that rebuilds
+      # generated Mermaid diagram assets whenever diagram sources change.
+      - bun scripts/dev-site.mjs
 
   build-desktop-sidecar:
     desc: Build desktop sidecar binary
@@ -1928,12 +1927,59 @@ tasks:
     # A read that fails writes a manifest without release data, and the site then links to the release list.
     # The script reads GITHUB_TOKEN or GH_TOKEN, and makes an anonymous read without one.
     cmds:
-      - bun scripts/site-release-manifest.mjs
+      - bun scripts/site-release-manifest.mjs{{if eq .SITE_REQUIRE_RELEASE_MANIFEST "true"}} --require{{end}}
+
+  prepare-site-diagrams:
+    desc: Prepare generated Mermaid diagram palette CSS, dimensions metadata, and browser bundle for the site
+    deps: [install-frontend-deps]
+    sources:
+      - versions.env
+      - scripts/task-state.mjs
+      - scripts/prepare-site-diagrams.mjs
+      - contracts/theme-default.json
+      - contracts/design-tokens.json
+      - frontend/package.json
+      - frontend/bun.lock
+      - frontend/bunfig.toml
+      - frontend/.npmrc
+      - frontend/patches/**/*
+      - frontend/src/site/**/*
+      - exclude: frontend/src/site/**/*.test.*
+      - frontend/src/styles/colorMath.ts
+      - frontend/src/styles/diagramPaletteCore.ts
+      - frontend/src/lib/mermaidProtocol.ts
+      - frontend/src/lib/mermaidPreprocess.ts
+      - frontend/src/lib/mermaidRenderOptions.ts
+      - frontend/src/lib/mermaidSanitizeCore.ts
+      - frontend/src/lib/blobDownload.ts
+      - frontend/src/lib/mermaidSvgExport.ts
+      - frontend/src/lib/clamp.ts
+      - frontend/src/lib/prefersReducedMotion.ts
+      - frontend/src/lib/resizeObserver.ts
+      - frontend/src/lib/animationFrame.ts
+      - frontend/src/lib/textInputBehavior.ts
+      - frontend/src/components/common/panZoomMath.ts
+      - frontend/src/components/common/panZoomController.ts
+      - site/content/**/*.md
+    vars:
+      JS_CONTEXT:
+        sh: *js_context_command
+      CACHE_CONTEXT: '{{.JS_CONTEXT}}'
+      OUTPUTS: &outputs_prepare_site_diagrams
+        - site/assets/js/generated/mermaid-card.js
+        - site/assets/css/generated/diagram-palette.css
+        - site/data/generated/mermaid_diagrams.json
+    generates: *outputs_prepare_site_diagrams
+    status: *artifact_status
+    cmds:
+      - *forget_artifacts
+      - bun scripts/prepare-site-diagrams.mjs
+      - *record_artifacts
 
   site:
     desc: Generate the static documentation web site (Hugo + Hextra)
     # The manifest is a source of this task (site/data/**/*), so a new release makes the site out of date.
-    deps: [generate-site-release-manifest, generate-frontend-icons]
+    deps: [generate-site-release-manifest, generate-frontend-icons, prepare-site-diagrams]
     sources:
       - versions.env
       - scripts/task-state.mjs
@@ -2005,6 +2051,14 @@ tasks:
     cmds:
       - bun frontend/scripts/generate-site-cli-cast.ts
 
+  test-site-e2e:
+    desc: Verify built documentation site Mermaid cards and PanZoom dialogs in headless Chromium
+    deps: [site, install-frontend-deps]
+    cmds:
+      # Run explicitly for browser verification of site/public/. Do not attach to
+      # `task site` or `task test-scripts` so CI and Cloudflare deploys stay Chromium-free.
+      - bun frontend/scripts/verify-site-diagrams.ts
+
   # --- Clean ---
 
   clean:
@@ -2013,8 +2067,17 @@ tasks:
       - task: clean-desktop
       - task: clean-backend
       - task: clean-frontend
+      - task: clean-site
       - rm -f *.log */*.log
       - rm -rf .task/
+
+  clean-site:
+    desc: Remove generated documentation site build artifacts
+    cmds:
+      - rm -rf site/public/
+      - rm -rf site/assets/js/generated/
+      - rm -rf site/assets/css/generated/
+      - rm -rf site/data/generated/
 
   clean-frontend:
     desc: Remove frontend build artifacts

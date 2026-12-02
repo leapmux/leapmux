@@ -2,7 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { contrast, mixOklab } from '~/styles/colorMath'
 import { ANSI_SERIES_SLOTS, DIAGRAM_ROOT_STATIC_VARS, DIAGRAM_SURFACE_VARS, diagramVarsForVariant } from '~/styles/diagramPalette'
-import { ALL_VARIANTS, paletteColorToHex } from '~/styles/themes'
+import { computeDiagramPaletteVars, renderSiteDiagramPaletteCss } from '~/styles/diagramPaletteCore'
+import { ALL_VARIANTS, DEFAULT_THEME_ID, paletteColorToHex, resolveVariant, themeById } from '~/styles/themes'
+import rawDesignTokens from '../../../contracts/design-tokens.json'
+import rawThemeDefault from '../../../contracts/theme-default.json'
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i
 
@@ -88,6 +91,49 @@ describe('diagramPalette', () => {
         expect(contrast(vars[key]!, bg), `${variant.id}: ${key} on --background`).toBeGreaterThanOrEqual(4.5)
         expect(contrast(vars[key]!, card), `${variant.id}: ${key} on --card`).toBeGreaterThanOrEqual(4.5)
       }
+    }
+  })
+
+  it('matches default theme variants and emits valid light and dark site CSS from raw JSON contracts', () => {
+    const dangerMix = rawDesignTokens.derivedColors.dangerTextForegroundMixPercent
+    const lightVars = computeDiagramPaletteVars({
+      palette: rawThemeDefault.light,
+      terminal: rawThemeDefault.terminal.light,
+      dangerTextForegroundMixPercent: dangerMix,
+    })
+    const darkVars = computeDiagramPaletteVars({
+      palette: rawThemeDefault.dark,
+      terminal: rawThemeDefault.terminal.dark,
+      dangerTextForegroundMixPercent: dangerMix,
+    })
+
+    const defaultTheme = themeById(DEFAULT_THEME_ID)
+    expect(lightVars).toEqual(diagramVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')))
+    expect(darkVars).toEqual(diagramVarsForVariant(resolveVariant(defaultTheme, undefined, 'dark')))
+
+    const css = renderSiteDiagramPaletteCss(rawThemeDefault, dangerMix)
+    const rootBlock = /:root\s*\{([^}]*)\}/.exec(css)?.[1]
+    const darkBlock = /\.dark\s*\{([^}]*)\}/.exec(css)?.[1]
+    expect(rootBlock, 'expected :root block').toBeDefined()
+    expect(darkBlock, 'expected .dark block').toBeDefined()
+
+    for (const staticLine of [
+      '--pele-bg: var(--lm-theme-background);',
+      '--pele-fg: var(--lm-theme-foreground);',
+      '--pele-surface: var(--lm-theme-card);',
+      '--pele-surface-alt: var(--lm-theme-muted);',
+      '--pele-font: var(--hx-font-sans);',
+      '--pele-font-mono: var(--hx-font-mono);',
+      '--pele-radius: var(--lm-radius-medium);',
+      '--pele-fg-on-light: #000000;',
+      '--pele-fg-on-dark: #ffffff;',
+    ]) {
+      expect(rootBlock).toContain(staticLine)
+    }
+
+    for (const key of REQUIRED_DERIVED_KEYS) {
+      expect(rootBlock).toContain(`${key}: ${lightVars[key]};`)
+      expect(darkBlock).toContain(`${key}: ${darkVars[key]};`)
     }
   })
 })

@@ -1,0 +1,35 @@
+{{- .Page.Store.Set "hasMermaid" true -}}
+{{- $normalized := strings.TrimSpace (replace .Inner "\r\n" "\n") -}}
+{{- $hash := sha256 $normalized -}}
+{{- $dimStyle := "" -}}
+{{- with hugo.Data.generated -}}
+  {{- with .mermaid_diagrams -}}
+    {{- with .dimensions -}}
+      {{- with index . $hash -}}
+        {{- $dimStyle = printf "--lm-mermaid-w:%d;--lm-mermaid-h:%d" (int .width) (int .height) -}}
+      {{- end -}}
+    {{- end -}}
+  {{- end -}}
+{{- end -}}
+<figure class="lm-mermaid-card" data-lm-mermaid-card data-lm-mermaid-state="pending">
+  <div class="lm-mermaid-header" data-pagefind-ignore>
+    <div class="lm-mermaid-segmented" role="radiogroup" aria-label="Diagram view">
+      <button type="button" class="lm-mermaid-segment" role="radio" aria-checked="true" tabindex="0" data-lm-mermaid-view="diagram">Diagram</button>
+      <button type="button" class="lm-mermaid-segment" role="radio" aria-checked="false" tabindex="-1" data-lm-mermaid-view="source">Source</button>
+    </div>
+    <div class="lm-mermaid-actions">
+      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-copy aria-label="Copy source" title="Copy source">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></svg>
+      </button>
+      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-download aria-label="Download SVG" title="Download SVG" hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" x2="12" y1="15" y2="3"/></svg>
+      </button>
+      <button type="button" class="lm-mermaid-action-btn" data-lm-mermaid-expand aria-label="Expand diagram" title="Expand diagram" hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/></svg>
+      </button>
+    </div>
+  </div>
+  <div class="lm-mermaid-stage" data-lm-mermaid-stage data-pagefind-ignore{{ with $dimStyle }} style="{{ . | safeCSS }}"{{ end }}></div>
+  <div class="lm-mermaid-error" data-lm-mermaid-error role="alert" data-pagefind-ignore hidden></div>
+  <div class="lm-mermaid-source" data-lm-mermaid-source><pre data-lm-mermaid-source-text><code>{{ .Inner }}</code></pre></div>
+</figure>

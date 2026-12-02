@@ -1941,6 +1941,12 @@ export function checkDesignTokens(d) {
   mustBe(d.motion.drawerMs < d.motion.showcaseMs, 'design-tokens.json', 'motion.drawerMs must be less than motion.showcaseMs')
   mustBe(d.motion.showcaseMs < d.motion.longPressMs, 'design-tokens.json', 'motion.showcaseMs must be less than motion.longPressMs')
 
+  mustBe(
+    d.richCard.floatingToolbarClearancePx > d.richCard.floatingToolbarButtonPx,
+    'design-tokens.json',
+    'richCard.floatingToolbarClearancePx must be greater than richCard.floatingToolbarButtonPx',
+  )
+
   for (const section of [
     'radii',
     'typography',

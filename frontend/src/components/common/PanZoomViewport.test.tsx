@@ -698,16 +698,30 @@ describe('PanZoomViewport interaction invariants', () => {
     expect(Math.abs(clamped.x)).toBeLessThan(1000)
     expect(Math.abs(clamped.y)).toBeLessThan(1000)
 
-    // Resizing while in `'actual'` mode must NOT re-fire panzoomzoom.
+    // Resizing while in `'actual'` mode must NOT refit (neither zoom nor reset/change).
     let zoomEvents = 0
+    let resetEvents = 0
+    let changeEvents = 0
     const onZoom = () => {
       zoomEvents += 1
     }
+    const onReset = () => {
+      resetEvents += 1
+    }
+    const onChange = () => {
+      changeEvents += 1
+    }
     surface.addEventListener('panzoomzoom', onZoom)
+    surface.addEventListener('panzoomreset', onReset)
+    surface.addEventListener('panzoomchange', onChange)
     emitResize(viewport, 700, 500)
     await flushAnimationFrames()
     surface.removeEventListener('panzoomzoom', onZoom)
+    surface.removeEventListener('panzoomreset', onReset)
+    surface.removeEventListener('panzoomchange', onChange)
     expect(zoomEvents).toBe(0)
+    expect(resetEvents).toBe(0)
+    expect(changeEvents).toBe(0)
   })
 
   it('dismisses any active anchored tooltip when panning or zooming', async () => {

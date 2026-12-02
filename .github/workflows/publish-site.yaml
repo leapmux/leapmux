@@ -28,9 +28,21 @@ on:
       - "frontend/bunfig.toml"
       - "frontend/.npmrc"
       - "frontend/patches/**"
+      - "frontend/src/site/**"
+      - "frontend/src/styles/colorMath.ts"
+      - "frontend/src/styles/diagramPaletteCore.ts"
+      - "frontend/src/lib/mermaid*.ts"
+      - "frontend/src/lib/blobDownload.ts"
+      - "frontend/src/lib/clamp.ts"
+      - "frontend/src/lib/prefersReducedMotion.ts"
+      - "frontend/src/lib/resizeObserver.ts"
+      - "frontend/src/lib/animationFrame.ts"
+      - "frontend/src/lib/textInputBehavior.ts"
+      - "frontend/src/components/common/panZoom*.ts"
       - "scripts/build-ico.mjs"
       - "scripts/render-icon.mjs"
       - "scripts/icon-corners.mjs"
+      - "scripts/prepare-site-diagrams.mjs"
       - "skills/**"
       - "frontend/tests/e2e/feature-matrix/**"
       - "contracts/design-tokens.json"
@@ -41,8 +53,18 @@ on:
       - "scripts/release-assets.mjs"
       - "scripts/homebrew-tap.mjs"
       - "scripts/github-json.mjs"
+      - "scripts/task-state.mjs"
+      - "scripts/validate-json.mjs"
+      - "scripts/validate-coding-agent-matrix.mjs"
+      - "scripts/matrix-markdown.mjs"
+      - "scripts/verify-site*.mjs"
+      - "scripts/built-site.mjs"
+      - "scripts/download-cli-tools.mjs"
+      - "scripts/cli-tools.sha256"
+      - "Taskfile.yaml"
       - "versions.env"
       - ".github/actions/load-versions/action.yaml"
+      - ".github/actions/setup-cli-tools/action.yaml"
       - ".github/workflows/publish-site.yaml"
   workflow_call:
   workflow_dispatch:
@@ -94,6 +116,11 @@ jobs:
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ env.NODE_VERSION }}
+
+      - name: Setup Task
+        uses: ./.github/actions/setup-cli-tools
+        with:
+          tools: task
 
       - name: Locate the site Go build cache
         run: |
@@ -152,31 +179,18 @@ jobs:
         with:
           bun-version: ${{ env.BUN_VERSION }}
 
-      - name: Install the locked frontend dependencies for icon generation
-        working-directory: frontend
-        run: bun install --frozen-lockfile --ignore-scripts
-
-      - name: Generate the LeapMux Apple touch icon
-        run: NODE_PATH=frontend/node_modules bun frontend/scripts/generate-icons.mjs icons/leapmux-icon.svg icons/leapmux-icon-square.svg frontend/public
-
-      - name: Write the release manifest
-        # site/data/release.json holds the files of the newest release of each channel. Hugo
-        # renders the download links, the `brew` commands, and /releases/<channel>.txt from it.
-        # --require fails the job when the read fails: a site that is published without the
-        # manifest links to the release list only.
+      - name: Build and validate the documentation site
+        # task site owns the full site build: release manifest, icons, Mermaid
+        # diagram preparation, JSON validation, locked site tools, Hugo
+        # --gc --minify --cleanDestinationDir, config reference, Pagefind index
+        # + stock-UI pruning, asciinema-player assets, and verify-site.mjs
+        # (including the Apple touch icon check).
+        # Install scripts stay disabled in the job that holds the Cloudflare token.
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: node scripts/site-release-manifest.mjs --require
-
-      - name: Build site
-        # GOWORK=off isolates the site module from the root go.work (which lists
-        # only ./backend and ./desktop/go). Hugo is a `go tool` dependency in
-        # site/go.mod, so there is nothing extra to install.
-        working-directory: site
-        run: GOWORK=off go tool hugo --gc --minify
-
-      - name: Verify the published Apple touch icon
-        run: cmp frontend/public/icons/leapmux-icon-square-apple-touch.png site/public/apple-touch-icon.png
+          SITE_REQUIRE_RELEASE_MANIFEST: 'true'
+          FRONTEND_INSTALL_IGNORE_SCRIPTS: 'true'
+        run: task site
 
       - name: Save the site build outputs snapshot
         # Saved before the deploy step receives the Cloudflare token, so a
@@ -194,30 +208,6 @@ jobs:
         with:
           kind: site-resources
           key: ${{ steps.site-resources-key.outputs.key }}
-
-      - name: Install the locked site tools
-        # site/bun.lock locks wrangler and pagefind, and the dependency-age job of CI
-        # covers that lockfile. Install scripts stay disabled in the job that
-        # holds the Cloudflare token.
-        working-directory: site
-        run: bun install --frozen-lockfile --ignore-scripts
-
-      - name: Generate machine-readable config reference
-        run: bun scripts/generate-config-reference.mjs
-
-      - name: Build Pagefind search index
-        working-directory: site
-        run: |
-          ./node_modules/.bin/pagefind --site public --output-subdir pagefind --exclude-selectors 'nav,aside,.hextra-toc,.hextra-sidebar-container,.hextra-footer,script,style'
-          rm -f public/pagefind/pagefind-ui.js public/pagefind/pagefind-ui.css public/pagefind/pagefind-component-ui.js public/pagefind/pagefind-component-ui.css public/pagefind/pagefind-modular-ui.js public/pagefind/pagefind-modular-ui.css public/pagefind/pagefind-highlight.js
-
-      - name: Copy locked asciinema-player bundle assets
-        working-directory: site
-        run: |
-          mkdir -p public/vendor/asciinema-player
-          cp node_modules/asciinema-player/dist/bundle/asciinema-player.min.js \
-            node_modules/asciinema-player/dist/bundle/asciinema-player.css \
-            public/vendor/asciinema-player/
 
       - name: Deploy to Cloudflare Workers
         # Run wrangler in site/ so it picks up site/wrangler.jsonc, whose ./public assets

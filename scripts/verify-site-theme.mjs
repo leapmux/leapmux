@@ -2,6 +2,7 @@
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
+import { computeDiagramPaletteVars } from '../frontend/src/styles/diagramPaletteCore.ts'
 import { walkFilesByExtension, withDocument } from './built-site.mjs'
 
 /** Check that the built CSS shows one provider icon per slot in both themes. */
@@ -231,10 +232,24 @@ function normalizeCssNumber(value) {
   return value.trim().replace(/(^|[\s(/,])\.(\d)/g, '$10.$2')
 }
 
+/** Normalize a CSS scrim `rgb(r g b / a)` literal across minified whitespace and trailing decimal zeros. */
+function normalizeCssColorExpr(value) {
+  return normalizeCssNumber(value)
+    .replace(/\s*\/\s*/g, ' / ')
+    .replace(/\s+/g, ' ')
+    .replace(/(\d\.\d*[1-9])0+(?=[)\s]|$)/g, '$1')
+}
+
+/** Extract all declaration bodies from `:root { ... }` or `.dark { ... }` rule blocks. */
+function extractRuleBlocks(css, selector) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  return Array.from(css.matchAll(new RegExp(`(?:^|[}\\s])${escaped}\\s*\\{([^}]*)\\}`, 'g')), match => match[1]).join(';')
+}
+
 /**
  * Check that the built site's main stylesheet emits the structural tokens from
  * contracts/design-tokens.json (radii ladder, code wash percentage, scrollbar
- * geometry and thumb alphas).
+ * geometry and thumb alphas, scrim light/dark values, and richCard geometry).
  */
 export function verifyDesignTokens(publicDir, designTokens) {
   const stylesheet = mainStylesheet(publicDir)
@@ -273,6 +288,81 @@ export function verifyDesignTokens(publicDir, designTokens) {
     const alphaToken = `/ ${alpha})`
     if (values.length !== 1 || !values[0].replace(/\s*\/\s*/, ' / ').includes(alphaToken))
       errors.push(`${rel}: ${property} is ${JSON.stringify(values)}, expected one declaration with alpha ${alpha} from contracts/design-tokens.json`)
+  }
+
+  const rootBlocks = extractRuleBlocks(css, ':root')
+  const darkBlocks = extractRuleBlocks(css, '.dark')
+
+  for (const [selector, blocks, expectedRaw] of [
+    [':root', rootBlocks, designTokens.scrim.light],
+    ['.dark', darkBlocks, designTokens.scrim.dark],
+  ]) {
+    const actual = declaredValues(blocks, '--lm-scrim').map(normalizeCssColorExpr)
+    const expected = normalizeCssColorExpr(expectedRaw)
+    if (actual.length !== 1 || actual[0] !== expected)
+      errors.push(`${rel}: ${selector} --lm-scrim is ${JSON.stringify(actual)}, expected [${JSON.stringify(expected)}] from contracts/design-tokens.json`)
+  }
+
+  for (const [property, expected] of [
+    ['--lm-rich-card-max-height', `${designTokens.richCard.maxStageHeightPx}px`],
+    ['--lm-floating-toolbar-button', `${designTokens.richCard.floatingToolbarButtonPx}px`],
+    ['--lm-floating-toolbar-clearance', `${designTokens.richCard.floatingToolbarClearancePx}px`],
+  ]) {
+    const values = declaredValues(rootBlocks, property)
+    if (values.length !== 1 || values[0] !== expected)
+      errors.push(`${rel}: ${property} is ${JSON.stringify(values)}, expected [${JSON.stringify(expected)}] from contracts/design-tokens.json`)
+  }
+
+  return errors
+}
+
+/**
+ * Check that every built `css/page/*diagram-palette*.css` bundle declares the
+ * exact light (`:root`) and dark (`.dark`) `--pele-*` hex colors computed from
+ * `contracts/theme-default.json` and `contracts/design-tokens.json`.
+ */
+export function verifyDiagramPalette(publicDir, theme, designTokens) {
+  const pageCssDir = resolve(publicDir, 'css/page')
+  const names = existsSync(pageCssDir)
+    ? readdirSync(pageCssDir).filter(name => /diagram-palette.*\.css$/.test(name)).sort()
+    : []
+  if (names.length === 0)
+    return ['css/page: found 0 diagram-palette stylesheets, expected at least 1']
+
+  const dangerMix = designTokens.derivedColors.dangerTextForegroundMixPercent
+  const expectedLight = {
+    '--pele-fg-on-light': '#000000',
+    '--pele-fg-on-dark': '#ffffff',
+    ...computeDiagramPaletteVars({
+      palette: theme.light,
+      terminal: theme.terminal.light,
+      dangerTextForegroundMixPercent: dangerMix,
+    }),
+  }
+  const expectedDark = computeDiagramPaletteVars({
+    palette: theme.dark,
+    terminal: theme.terminal.dark,
+    dangerTextForegroundMixPercent: dangerMix,
+  })
+
+  const errors = []
+  for (const name of names) {
+    const rel = `css/page/${name}`
+    const css = readFileSync(resolve(pageCssDir, name), 'utf8')
+    const rootBlocks = extractRuleBlocks(css, ':root')
+    const darkBlocks = extractRuleBlocks(css, '.dark')
+
+    for (const [selector, blocks, expectedMap] of [
+      [':root', rootBlocks, expectedLight],
+      ['.dark', darkBlocks, expectedDark],
+    ]) {
+      for (const [property, expectedHex] of Object.entries(expectedMap)) {
+        const expected = normalizeHexColor(expectedHex) ?? expectedHex
+        const actual = declaredValues(blocks, property).map(val => normalizeHexColor(val) ?? val)
+        if (actual.length !== 1 || actual[0] !== expected)
+          errors.push(`${rel}: ${selector} ${property} is ${JSON.stringify(actual)}, expected [${JSON.stringify(expected)}]`)
+      }
+    }
   }
 
   return errors

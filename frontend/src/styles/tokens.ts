@@ -21,12 +21,12 @@ export const headerHeightPx = 34
 export const headerHeight = `${headerHeightPx}px`
 
 // Floating viewer toolbar geometry shared by `PanZoomViewport`, `FileViewer`,
-// and `DiffModeToolbar`. Keeping control height (`28px`) and top clearance
-// (`button + top offset + bottom gap`, `44px` at 16px root font-size) in one
-// module keeps SVG render/split views and `HexView` top offsets aligned.
-export const floatingToolbarButtonSize = iconSize.container.lg
+// `DiffModeToolbar`, and the documentation site's expanded diagram dialog.
+// Control height (`28px`) and top clearance (`button + top offset + bottom gap`,
+// `44px` at 16px root font-size) come from `contracts/design-tokens.json`.
+export const floatingToolbarButtonSize = `${DESIGN_TOKENS.richCard.floatingToolbarButtonPx}px`
 export const floatingToolbarClearance = `calc(${floatingToolbarButtonSize} + var(--space-2) * 2)`
-export const floatingToolbarClearancePx = 44
+export const floatingToolbarClearancePx = DESIGN_TOKENS.richCard.floatingToolbarClearancePx
 
 // The body's box, stated once for the TWO stylesheets that paint it: the
 // inline boot stylesheet in `~/lib/bootSplashTheme.ts`, which owns the

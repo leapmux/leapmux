@@ -1,8 +1,9 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
+import { renderSiteDiagramPaletteCss } from '../frontend/src/styles/diagramPaletteCore.ts'
 import { scratchDirectories, writeFiles } from './test-support.mjs'
-import { themeColors, verifyCalloutClasses, verifyDarkGrayRamp, verifyDesignTokens, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
+import { themeColors, verifyCalloutClasses, verifyDarkGrayRamp, verifyDesignTokens, verifyDiagramPalette, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
 
 describe('themeColors', () => {
   it('gives each plain color as hex, under the name that the token stylesheet writes', () => {
@@ -261,18 +262,22 @@ describe('verifyDesignTokens', () => {
     + '--lm-code-wash:color-mix(in srgb,var(--lm-theme-foreground) 6%,transparent);'
     + '--lm-scrollbar-width:8px;--lm-scrollbar-inset:2px;'
     + '--lm-scrollbar:rgb(from var(--lm-theme-muted-foreground) r g b/.35);'
-    + '--lm-scrollbar-hover:rgb(from var(--lm-theme-muted-foreground) r g b/.55)}'
+    + '--lm-scrollbar-hover:rgb(from var(--lm-theme-muted-foreground) r g b/.55);'
+    + '--lm-scrim:rgb(0 0 0 / 0.28);'
+    + '--lm-rich-card-max-height:480px;--lm-floating-toolbar-button:28px;--lm-floating-toolbar-clearance:44px}'
+    + '.dark{--lm-scrim:rgb(0 0 0 / 0.50)}'
   const verify = (css) => {
     const publicDir = scratch.create('design-tokens')
     writeFiles(publicDir, { [FILE]: css })
     return verifyDesignTokens(publicDir, DESIGN_TOKENS)
   }
 
-  it('accepts a stylesheet whose radii, code wash, and scrollbar tokens match contracts/design-tokens.json', () => {
+  it('accepts a stylesheet whose radii, code wash, scrollbar, scrim, and richCard tokens match contracts/design-tokens.json', () => {
     expect(verify(validCss())).toEqual([])
+    expect(verify(validCss().replace('rgb(0 0 0 / 0.50)', 'rgb(0 0 0/.5)'))).toEqual([])
   })
 
-  it('reports drifted radii, stale code wash, or wrong scrollbar geometry and alphas', () => {
+  it('reports drifted radii, stale code wash, wrong scrollbar geometry/alphas, or drifted scrim and richCard tokens', () => {
     expect(verify(validCss().replace('--lm-radius-medium:.25rem', '--lm-radius-medium:.375rem')))
       .toEqual([`${FILE}: --lm-radius-medium is ["0.375rem"], expected ["0.25rem"] from contracts/design-tokens.json`])
     expect(verify(validCss().replace('6%,transparent', '7.5%,transparent')))
@@ -281,6 +286,75 @@ describe('verifyDesignTokens', () => {
       .toEqual([`${FILE}: --lm-scrollbar-width is ["10px"], expected ["8px"]`])
     expect(verify(validCss().replace('/.35)', '/.4)')))
       .toEqual([`${FILE}: --lm-scrollbar is ["rgb(from var(--lm-theme-muted-foreground) r g b/0.4)"], expected one declaration with alpha 0.35 from contracts/design-tokens.json`])
+    expect(verify(validCss().replace('--lm-scrim:rgb(0 0 0 / 0.28)', '--lm-scrim:rgb(0 0 0 / 0.35)')))
+      .toEqual([`${FILE}: :root --lm-scrim is ["rgb(0 0 0 / 0.35)"], expected ["rgb(0 0 0 / 0.28)"] from contracts/design-tokens.json`])
+    expect(verify(validCss().replace('--lm-scrim:rgb(0 0 0 / 0.50)', '--lm-scrim:rgb(0 0 0 / 0.70)')))
+      .toEqual([`${FILE}: .dark --lm-scrim is ["rgb(0 0 0 / 0.7)"], expected ["rgb(0 0 0 / 0.5)"] from contracts/design-tokens.json`])
+    expect(verify(validCss().replace('--lm-rich-card-max-height:480px', '--lm-rich-card-max-height:400px')))
+      .toEqual([`${FILE}: --lm-rich-card-max-height is ["400px"], expected ["480px"] from contracts/design-tokens.json`])
+    expect(verify(validCss().replace('--lm-floating-toolbar-button:28px', '--lm-floating-toolbar-button:32px')))
+      .toEqual([`${FILE}: --lm-floating-toolbar-button is ["32px"], expected ["28px"] from contracts/design-tokens.json`])
+    expect(verify(validCss().replace('--lm-floating-toolbar-clearance:44px', '--lm-floating-toolbar-clearance:40px')))
+      .toEqual([`${FILE}: --lm-floating-toolbar-clearance is ["40px"], expected ["44px"] from contracts/design-tokens.json`])
+  })
+})
+
+describe('verifyDiagramPalette', () => {
+  const scratch = scratchDirectories()
+  afterEach(scratch.cleanup)
+  const THEME = JSON.parse(readFileSync(resolve(import.meta.dirname, '../contracts/theme-default.json'), 'utf8'))
+  const DESIGN_TOKENS = JSON.parse(readFileSync(resolve(import.meta.dirname, '../contracts/design-tokens.json'), 'utf8'))
+  const validPaletteCss = () => renderSiteDiagramPaletteCss(
+    THEME,
+    DESIGN_TOKENS.derivedColors.dangerTextForegroundMixPercent,
+  )
+
+  it('accepts single and multi-bundle diagram-palette stylesheets including minified 3-digit hex values', () => {
+    const minifiedShortHex = validPaletteCss()
+      .replace('#000000', '#000')
+      .replace('#ffffff', '#fff')
+
+    const singleBundleDir = scratch.create('diagram-palette-single-valid')
+    writeFiles(singleBundleDir, {
+      'css/page/diagram-palette-mermaid-card.min.1111.css': minifiedShortHex,
+    })
+    expect(verifyDiagramPalette(singleBundleDir, THEME, DESIGN_TOKENS)).toEqual([])
+
+    const multiBundleDir = scratch.create('diagram-palette-multi-valid')
+    writeFiles(multiBundleDir, {
+      'css/page/diagram-palette-mermaid-card.min.1111.css': minifiedShortHex,
+      'css/page/matrix-diagram-palette-mermaid-card.min.2222.css': validPaletteCss(),
+    })
+    expect(verifyDiagramPalette(multiBundleDir, THEME, DESIGN_TOKENS)).toEqual([])
+  })
+
+  it('fails when zero diagram-palette bundles exist', () => {
+    const publicDir = scratch.create('diagram-palette-empty')
+    writeFiles(publicDir, { 'css/page/home.min.1111.css': ':root{}' })
+    expect(verifyDiagramPalette(publicDir, THEME, DESIGN_TOKENS)).toEqual([
+      'css/page: found 0 diagram-palette stylesheets, expected at least 1',
+    ])
+  })
+
+  it('reports drift in a second bundle and missing .dark declarations', () => {
+    const driftedSecond = validPaletteCss().replace(/(--pele-accent:\s*)#[0-9a-f]{6}/i, '$1#123456')
+    const publicDir = scratch.create('diagram-palette-drift')
+    writeFiles(publicDir, {
+      'css/page/diagram-palette-mermaid-card.min.1111.css': validPaletteCss(),
+      'css/page/matrix-diagram-palette-mermaid-card.min.2222.css': driftedSecond,
+    })
+    const driftErrors = verifyDiagramPalette(publicDir, THEME, DESIGN_TOKENS)
+    expect(driftErrors).toHaveLength(1)
+    expect(driftErrors[0]).toContain('css/page/matrix-diagram-palette-mermaid-card.min.2222.css: :root --pele-accent is ["#123456"]')
+
+    const missingDark = validPaletteCss().replace(/\.dark\s*\{[\s\S]*\}/, '')
+    const missingDir = scratch.create('diagram-palette-missing-dark')
+    writeFiles(missingDir, {
+      'css/page/diagram-palette-mermaid-card.min.1111.css': missingDark,
+    })
+    const darkErrors = verifyDiagramPalette(missingDir, THEME, DESIGN_TOKENS)
+    expect(darkErrors.length).toBeGreaterThan(0)
+    expect(darkErrors.some(err => err.includes('.dark --pele-accent is []'))).toBe(true)
   })
 })
 

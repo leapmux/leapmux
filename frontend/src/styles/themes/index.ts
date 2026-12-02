@@ -23,6 +23,7 @@ import { solarizedTheme } from './solarized'
 import { tokyoNightTheme } from './tokyo-night'
 import { MATCH_UI } from './types'
 
+export { paletteColorToHex } from '../colorMath'
 export type {
   AnsiPalette,
   MatchUi,
@@ -38,7 +39,6 @@ export type {
   ThemeVariant,
   ThemeVariantChoice,
 } from './types'
-export { MATCH_UI } from './types'
 
 /** The theme every fallback resolves to, and the palette `:root` carries. */
 export const DEFAULT_THEME_ID = defaultTheme.id
@@ -177,29 +177,7 @@ export function resolveVariant(
   return fallback
 }
 
-/**
- * A palette colour as a `#rrggbb` hex triple.
- *
- * The catalogue states colour in two forms: the ten adapted themes use hex,
- * and Default uses the space-separated CSS Color 4 form (`rgb(255 254 252)`).
- * CSS reads both, so the difference is invisible in a stylesheet -- but a
- * consumer OUTSIDE CSS does not necessarily read the second one. xterm's
- * `css.toColor` matches a hex literal or a COMMA-separated `rgb()` and falls
- * through to a canvas probe otherwise, and its `parseColor` swallows the throw
- * and substitutes plain black on white; a web-app manifest parser that rejects
- * the form falls back to the browser default. So every consumer that hands a
- * palette colour to something other than CSS normalizes it here.
- *
- * A value already in hex, or in a form this cannot read, is returned unchanged:
- * the ten adapted themes need no conversion, and refusing an unrecognised form
- * would be a worse answer than passing it to a parser that may well accept it.
- */
-export function paletteColorToHex(value: string): string {
-  const m = /^rgb\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*\)$/.exec(value.trim())
-  if (!m)
-    return value
-  return `#${m.slice(1).map(n => Number(n).toString(16).padStart(2, '0')).join('')}`
-}
+export { MATCH_UI } from './types'
 
 /**
  * Which theme supplies a derived surface, and whose variant choice goes with it.

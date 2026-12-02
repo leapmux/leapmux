@@ -71,6 +71,7 @@ const WORKER_ONLY_GROUPS: readonly WorkerOnlyGroup[] = [
       'src/lib/mermaidWorker.ts',
       'src/lib/mermaidPreprocess.ts',
       'src/lib/mermaidSanitize.ts',
+      'src/lib/mermaidSanitizeCore.ts',
     ],
     packages: ['pele'],
   },

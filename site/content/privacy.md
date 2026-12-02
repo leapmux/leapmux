@@ -25,7 +25,7 @@ Cloudflare serves the site. Like every web host, it processes the technical data
 
 ### Diagrams
 
-A documentation page with a diagram loads the Mermaid library from jsDelivr, a public content delivery network, to draw the diagram in your browser. jsDelivr then processes the technical data of that request, such as the IP address and the browser version. The [privacy policy of jsDelivr](https://www.jsdelivr.com/terms/privacy-policy) covers those requests.
+A documentation page with a diagram renders the diagram in your browser using scripts served by this site. Rendering a diagram sends no request to a third-party content delivery network.
 
 ### Usage measurement
 

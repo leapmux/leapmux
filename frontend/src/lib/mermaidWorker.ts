@@ -1,6 +1,7 @@
 import type { MermaidRenderRequest, MermaidRenderResponse } from '~/lib/mermaidProtocol'
 import { forgetTextWidths, PeleError, renderAsync } from 'pele/lazy'
 import { preprocessMermaidSource } from '~/lib/mermaidPreprocess'
+import { APP_MERMAID_LINK_SCHEMES, buildAppPeleRenderOptions, MERMAID_SOURCE_LIMIT } from '~/lib/mermaidRenderOptions'
 import { sanitizePeleSvg } from '~/lib/mermaidSanitize'
 import { installSerializedWorkerHandler } from '~/lib/workerMessageQueue'
 
@@ -13,48 +14,8 @@ import { installSerializedWorkerHandler } from '~/lib/workerMessageQueue'
 // so `createWorkerClient`'s front-request time budget applies accurately.
 // ---------------------------------------------------------------------------
 
-/**
- * URL schemes permitted through Pele's internal link filter.
- *
- * Includes `https`, `http`, `file`, and single ASCII drive letters `a`-`z` so
- * Windows workspace paths (`C:/repo/app.ts`) survive Pele's scheme check and
- * reach `sanitizePeleSvg` + `isLocalLinkHref` for strict verification.
- */
-export const MERMAID_LINK_SCHEMES: readonly string[] = [
-  'https',
-  'http',
-  'file',
-  'a',
-  'b',
-  'c',
-  'd',
-  'e',
-  'f',
-  'g',
-  'h',
-  'i',
-  'j',
-  'k',
-  'l',
-  'm',
-  'n',
-  'o',
-  'p',
-  'q',
-  'r',
-  's',
-  't',
-  'u',
-  'v',
-  'w',
-  'x',
-  'y',
-  'z',
-]
-
-const MERMAID_SOURCE_LIMIT = 50_000
-const MERMAID_MAX_EDGES = 5_000
-const MERMAID_OUTPUT_LIMIT = 200_000
+/** URL schemes permitted through Pele's internal link filter in the app worker. */
+export const MERMAID_LINK_SCHEMES: readonly string[] = APP_MERMAID_LINK_SCHEMES
 
 /**
  * Tracks the last font stack pair measured by Pele so changing UI or monospace
@@ -83,22 +44,13 @@ export async function answerMermaidRequest(msg: MermaidRenderRequest): Promise<M
       forgetTextWidths()
     lastMeasuredFontKey = fontKey
 
-    const rendered = await renderAsync(preprocessed, {
-      images: false,
-      imageSchemes: [],
-      links: true,
-      linkSchemes: [...MERMAID_LINK_SCHEMES],
-      linkRel: 'noopener noreferrer nofollow',
-      responsive: true,
-      limit: MERMAID_SOURCE_LIMIT,
-      maxEdges: MERMAID_MAX_EDGES,
-      outputLimit: MERMAID_OUTPUT_LIMIT,
+    const rendered = await renderAsync(preprocessed, buildAppPeleRenderOptions({
       fontFamily: msg.fontFamily,
       fontFamilyMono: msg.fontFamilyMono,
       ...(msg.nowMs !== undefined
-        ? { now: msg.nowMs }
+        ? { nowMs: msg.nowMs }
         : {}),
-    })
+    }))
 
     let svg: string
     try {

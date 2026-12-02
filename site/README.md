@@ -36,7 +36,9 @@ task generate-site-cli-cast                       # regenerates the live CLI asc
 ```
 
 `task site` installs the locked site tools (`pagefind`, `wrangler`,
-`asciinema-player`), validates the matrix JSON files, runs
+`asciinema-player`), prepares the self-hosted Mermaid diagram assets via
+`task prepare-site-diagrams` (`scripts/prepare-site-diagrams.mjs`), validates
+the matrix JSON files, runs
 `cd site && GOWORK=off go tool hugo --gc --minify --cleanDestinationDir`,
 generates `site/public/config-reference.json`, builds and prunes the Pagefind
 search index, copies the locked `asciinema-player` bundle into
@@ -61,9 +63,11 @@ From the repository root:
 task dev-site        # live-reloading dev server
 ```
 
-That runs `cd site && GOWORK=off go tool hugo server --buildDrafts`. Then open
-<http://localhost:1313>. Edits to `content/`, `hugo.yaml`, or `static/` reload
-automatically.
+That runs `task site` and then `bun scripts/dev-site.mjs`, which starts
+`cd site && GOWORK=off go tool hugo server --buildDrafts --disableFastRender`
+and watches diagram sources from `Taskfile.yaml` to rebuild Mermaid assets live.
+Then open <http://localhost:1313>. Edits to `content/`, `hugo.yaml`, `static/`,
+or shared diagram sources reload automatically.
 
 ## Structure
 
@@ -182,9 +186,12 @@ requested targets regenerate.
 ## Styles and scripts
 
 `assets/css/custom.css` holds the theme and the components that every page can
-use. The styles of one page or of one widget live in their own file beside it.
+use. The styles of one page or of one widget live in their own file beside it
+(including `assets/css/mermaid-card.css`, `assets/css/panzoom-dialog.css`, and
+the generated `assets/css/generated/diagram-palette.css`).
 `layouts/_partials/custom/head-end.html` bundles the files that a page needs,
-and it loads each widget script only where the page shows the widget.
+and it loads each widget script (including `assets/js/generated/mermaid-card.js`)
+only where the page shows the widget.
 
 ## Verification
 
@@ -197,6 +204,8 @@ anchors. Each concern has its own module beside it, with its own test:
 - `verify-site-matrix.mjs`: the feature matrix, the home page, and the agent
   pages
 - `verify-site-pages.mjs`: every built page and Markdown companion
+- `verify-site-diagrams.mjs`: Mermaid diagrams, dimension hints, page asset
+  isolation, and diagram links
 - `verify-site-releases.mjs`: the download links and the release indexes
 - `verify-site-theme.mjs`: the colors against the theme contract
 - `verify-site-security.mjs`: security.txt, the CDN integrity, and the

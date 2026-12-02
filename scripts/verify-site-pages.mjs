@@ -392,6 +392,7 @@ const WIDGET_SCRIPTS = [
   },
   { widget: 'a table filter', markup: /<[^>]*\sdata-table-filter(?=[\s=>])/, script: '/js/table-filter' },
   { widget: 'a direct download link', markup: /<a\s[^>]*\bdata-lm-download-file=/, script: '/js/download' },
+  { widget: 'a Mermaid diagram card', markup: /<[^>]*\sdata-lm-mermaid-card(?=[\s=>])/, script: '/js/generated/mermaid-card' },
 ]
 
 /** One error for each widget that `html` shows without loading its script (see WIDGET_SCRIPTS). */

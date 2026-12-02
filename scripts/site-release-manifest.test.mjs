@@ -1,5 +1,7 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
+import process from 'node:process'
 import { afterEach, describe, expect, it } from 'bun:test'
 import { buildManifest, MANIFEST_SCHEMA_VERSION, parseCliArgs, readManifest, unavailableManifest, writeManifest } from './site-release-manifest.mjs'
 import { scratchDirectories } from './test-support.mjs'
@@ -209,7 +211,9 @@ describe('the build steps that write the manifest', () => {
 
   it('writes the manifest before each build of the site task, and counts it among the sources', () => {
     const tasks = readYaml('Taskfile.yaml').tasks
-    expect(tasks['generate-site-release-manifest'].cmds).toEqual(['bun scripts/site-release-manifest.mjs'])
+    expect(tasks['generate-site-release-manifest'].cmds).toEqual([
+      'bun scripts/site-release-manifest.mjs{{if eq .SITE_REQUIRE_RELEASE_MANIFEST "true"}} --require{{end}}',
+    ])
     // The task has no sources, so it runs each time: the releases are no file.
     expect(tasks['generate-site-release-manifest'].sources).toBeUndefined()
     expect(tasks.site.deps).toContain('generate-site-release-manifest')
@@ -217,15 +221,44 @@ describe('the build steps that write the manifest', () => {
     expect(parseCliArgs([]).outputPath).toBe(join(ROOT, 'site/data/release.json'))
   })
 
+  it('passes --require at runtime only when SITE_REQUIRE_RELEASE_MANIFEST is true', () => {
+    const dir = scratch.create('site-release-manifest-task')
+    const tasks = readYaml('Taskfile.yaml').tasks
+    writeFileSync(join(dir, 'Taskfile.yaml'), Bun.YAML.stringify({
+      version: '3',
+      tasks: { 'generate-site-release-manifest': tasks['generate-site-release-manifest'] },
+    }))
+    mkdirSync(join(dir, 'scripts'), { recursive: true })
+    writeFileSync(
+      join(dir, 'scripts/site-release-manifest.mjs'),
+      `import { writeFileSync } from 'node:fs'; writeFileSync('argv.json', JSON.stringify(process.argv.slice(2)))`,
+    )
+    const baseEnv = { ...process.env }
+    delete baseEnv.SITE_REQUIRE_RELEASE_MANIFEST
+
+    const optionalRun = spawnSync('task', ['generate-site-release-manifest'], { cwd: dir, env: baseEnv, encoding: 'utf8' })
+    expect(optionalRun.status, optionalRun.stdout + optionalRun.stderr).toBe(0)
+    expect(JSON.parse(readFileSync(join(dir, 'argv.json'), 'utf8'))).toEqual([])
+
+    const requiredRun = spawnSync('task', ['generate-site-release-manifest'], {
+      cwd: dir,
+      env: { ...baseEnv, SITE_REQUIRE_RELEASE_MANIFEST: 'true' },
+      encoding: 'utf8',
+    })
+    expect(requiredRun.status, requiredRun.stdout + requiredRun.stderr).toBe(0)
+    expect(JSON.parse(readFileSync(join(dir, 'argv.json'), 'utf8'))).toEqual(['--require'])
+  })
+
   it('requires the manifest in the workflow that publishes the site, before Hugo runs', () => {
     const workflow = readYaml('.github/workflows/publish-site.yaml')
     const steps = workflow.jobs.publish.steps
-    const names = steps.map(step => step.name ?? step.uses)
-    const manifest = steps.find(step => step.name === 'Write the release manifest')
-    expect(manifest.run).toBe('node scripts/site-release-manifest.mjs --require')
-    expect(manifest.env).toEqual({ GITHUB_TOKEN: `\${{ github.token }}` })
-    expect(names.indexOf('Write the release manifest')).toBeLessThan(names.indexOf('Build site'))
-    expect(names.indexOf('Write the release manifest')).toBeGreaterThan(-1)
+    const build = steps.find(step => step.name === 'Build and validate the documentation site')
+    expect(build).toBeDefined()
+    expect(build.run).toBe('task site')
+    expect(build.env).toMatchObject({
+      GITHUB_TOKEN: `\${{ github.token }}`,
+      SITE_REQUIRE_RELEASE_MANIFEST: 'true',
+    })
   })
 
   it('publishes the site when a script that the manifest depends on changes', () => {

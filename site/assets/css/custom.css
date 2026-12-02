@@ -531,13 +531,6 @@ article > main#content > div:first-child:not(.content) > div:last-child {
   }
 }
 
-/* Allow wide Mermaid diagrams to scroll horizontally on narrow screens instead
-   of shrinking labels to illegible sizes. */
-.content .mermaid {
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
 /*
   Documentation screenshots (screenshot shortcode).
   Light and dark variants swap via the root .dark class with zero JavaScript.

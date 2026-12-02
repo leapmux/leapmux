@@ -3006,11 +3006,29 @@ describe('checkScopes / checkTheme / checkValidate', () => {
     const badUnit = structuredClone(shipped)
     badUnit.radii.small = '4vw'
     expectContractError(() => checkDesignTokens(badUnit), 'design-tokens.json: radii.small must be a px, rem, or em length')
+
+    const equalClearance = structuredClone(shipped)
+    equalClearance.richCard.floatingToolbarClearancePx = equalClearance.richCard.floatingToolbarButtonPx
+    expectContractError(
+      () => checkDesignTokens(equalClearance),
+      'design-tokens.json: richCard.floatingToolbarClearancePx must be greater than richCard.floatingToolbarButtonPx',
+    )
+
+    const smallerClearance = structuredClone(shipped)
+    smallerClearance.richCard.floatingToolbarClearancePx = smallerClearance.richCard.floatingToolbarButtonPx - 4
+    expectContractError(
+      () => checkDesignTokens(smallerClearance),
+      'design-tokens.json: richCard.floatingToolbarClearancePx must be greater than richCard.floatingToolbarButtonPx',
+    )
   })
 
   it('emits DESIGN_TOKENS and all seven derived OKLab expressions in emitTsDesignTokens', () => {
     const ts = emitTsDesignTokens(readContract('design-tokens'))
     expect(ts).toContain('export const DESIGN_TOKENS = {')
+    expect(ts).toContain('"richCard": {')
+    expect(ts).toContain('"maxStageHeightPx": 480')
+    expect(ts).toContain('"floatingToolbarButtonPx": 28')
+    expect(ts).toContain('"floatingToolbarClearancePx": 44')
     expect(ts).toContain('export const PRIMARY_HOVER_EXPR = "color-mix(in oklab, var(--primary), var(--foreground) 15%)" as const')
     expect(ts).toContain('export const WARNING_TEXT_EXPR = "color-mix(in oklab, var(--warning), var(--foreground) 45%)" as const')
     expect(ts).toContain('export const SUCCESS_TEXT_EXPR = "color-mix(in oklab, var(--success), var(--foreground) 35%)" as const')

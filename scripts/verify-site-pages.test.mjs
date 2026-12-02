@@ -99,8 +99,14 @@ describe('widgetScriptErrors', () => {
       ['<div class="lm-cli-cast-mount" data-cast="x"></div>', 'a CLI replay, but loads no /js/cli-cast script'],
       ['<div class="lm-table-filter not-prose" data-table-filter></div>', 'a table filter, but loads no /js/table-filter script'],
       ['<a href="x" data-lm-download-file="x.dmg">Download</a>', 'a direct download link, but loads no /js/download script'],
+      ['<figure class="lm-mermaid-card" data-lm-mermaid-card></figure>', 'a Mermaid diagram card, but loads no /js/generated/mermaid-card script'],
     ])
       expect(widgetScriptErrors(markup, 'page.html'), markup).toEqual([`page.html: shows ${message}`])
+
+    expect(widgetScriptErrors(
+      '<figure class="lm-mermaid-card" data-lm-mermaid-card></figure><script defer src="/js/generated/mermaid-card.min.0a1b.js"></script>',
+      'docs/arch/index.html',
+    )).toEqual([])
   })
 
   it('ignores a page that only names a widget in a style or a text', () => {

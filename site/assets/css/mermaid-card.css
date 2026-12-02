@@ -1,0 +1,215 @@
+/* Warm Precision Mermaid diagram card for documentation pages. */
+
+.lm-mermaid-card {
+  margin: 1.5rem 0;
+  border: 1px solid var(--lm-theme-border);
+  border-radius: var(--lm-radius-medium);
+  background-color: var(--lm-theme-card);
+  overflow: hidden;
+}
+
+.lm-mermaid-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  min-height: 2.25rem;
+  padding: 0.25rem 0.5rem;
+  border-bottom: 1px solid var(--lm-theme-border);
+  background-color: var(--lm-theme-card);
+  box-sizing: border-box;
+}
+
+.lm-mermaid-segmented {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.125rem;
+  padding: 0.125rem;
+  border: 1px solid var(--lm-theme-border);
+  border-radius: var(--lm-radius-small);
+  background-color: var(--lm-theme-background);
+}
+
+.lm-mermaid-segment {
+  appearance: none;
+  border: 0;
+  margin: 0;
+  padding: 0.25rem 0.625rem;
+  border-radius: var(--lm-radius-small);
+  background: transparent;
+  color: var(--lm-theme-muted-foreground);
+  font-size: 0.75rem;
+  font-weight: 500;
+  line-height: 1.25;
+  cursor: pointer;
+  transition: background-color var(--lm-duration-fast) var(--lm-ease-fast),
+    color var(--lm-duration-fast) var(--lm-ease-fast);
+}
+
+.lm-mermaid-segment:hover:not([aria-disabled="true"]):not([aria-checked="true"]) {
+  color: var(--lm-theme-foreground);
+  background-color: var(--lm-theme-muted);
+}
+
+.lm-mermaid-segment[aria-checked="true"] {
+  background-color: var(--lm-theme-primary);
+  color: var(--lm-theme-primary-foreground);
+}
+
+.lm-mermaid-segment[aria-disabled="true"] {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.lm-mermaid-segment:focus-visible {
+  outline: 2px solid var(--lm-theme-ring, var(--lm-theme-primary));
+  outline-offset: 1px;
+}
+
+.lm-mermaid-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  flex-shrink: 0;
+}
+
+.lm-mermaid-action-btn {
+  appearance: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--lm-floating-toolbar-button);
+  height: var(--lm-floating-toolbar-button);
+  padding: 0;
+  margin: 0;
+  border: 0;
+  border-radius: var(--lm-radius-small);
+  background: transparent;
+  color: var(--lm-theme-muted-foreground);
+  cursor: pointer;
+  transition: background-color var(--lm-duration-fast) var(--lm-ease-fast),
+    color var(--lm-duration-fast) var(--lm-ease-fast);
+}
+
+.lm-mermaid-action-btn[hidden] {
+  display: none;
+}
+
+.lm-mermaid-action-btn:hover {
+  background-color: var(--lm-theme-muted);
+  color: var(--lm-theme-foreground);
+}
+
+.lm-mermaid-action-btn.is-copied {
+  color: var(--lm-success-text);
+}
+
+.lm-mermaid-action-btn:focus-visible {
+  outline: 2px solid var(--lm-theme-ring, var(--lm-theme-primary));
+  outline-offset: -2px;
+}
+
+.lm-mermaid-stage {
+  display: flex;
+  justify-content: center;
+  align-items: flex-start;
+  padding: 1rem;
+  max-height: var(--lm-rich-card-max-height);
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  background-color: var(--pele-bg);
+  box-sizing: border-box;
+}
+
+.lm-mermaid-stage svg {
+  display: block;
+  max-width: 100%;
+  height: auto;
+}
+
+.lm-mermaid-stage svg text,
+.lm-mermaid-stage svg tspan {
+  user-select: text;
+}
+
+.lm-mermaid-stage svg a {
+  cursor: pointer;
+}
+
+.lm-mermaid-stage svg a:focus-visible {
+  outline: 2px solid var(--lm-theme-ring, var(--lm-theme-primary));
+  outline-offset: 2px;
+}
+
+.lm-mermaid-error {
+  padding: 0.625rem 0.875rem;
+  border-bottom: 1px solid var(--lm-theme-border);
+  border-inline-start: 3px solid var(--lm-theme-danger);
+  background-color: var(--lm-theme-danger-subtle);
+  color: var(--lm-danger-text);
+  font-size: 0.8125rem;
+  line-height: 1.45;
+}
+
+.lm-mermaid-error[hidden] {
+  display: none;
+}
+
+.lm-mermaid-source {
+  overflow: auto;
+}
+
+.lm-mermaid-source pre {
+  margin: 0 !important;
+  padding: 0.875rem 1rem !important;
+  border: 0 !important;
+  border-radius: 0 !important;
+  background-color: var(--lm-code-wash) !important;
+  color: var(--lm-theme-foreground);
+  font-family: var(--hx-font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  overflow-x: auto;
+}
+
+.lm-mermaid-source pre code {
+  padding: 0 !important;
+  border: 0 !important;
+  background: transparent !important;
+  color: inherit;
+  font-size: inherit;
+}
+
+/* No-JS fallback: hide inert controls and empty stage so readers see clean source. */
+html:not(.lm-mermaid-js) .lm-mermaid-header,
+html:not(.lm-mermaid-js) .lm-mermaid-stage {
+  display: none;
+}
+
+html:not(.lm-mermaid-js) .lm-mermaid-source {
+  display: block;
+}
+
+/* JS-enabled state visibility and first-paint aspect-ratio reservation. */
+html.lm-mermaid-js .lm-mermaid-card[data-lm-mermaid-state="pending"] .lm-mermaid-source,
+html.lm-mermaid-js .lm-mermaid-card[data-lm-mermaid-state="diagram"] .lm-mermaid-source {
+  display: none;
+}
+
+html.lm-mermaid-js .lm-mermaid-card[data-lm-mermaid-state="pending"] .lm-mermaid-stage::before {
+  content: "";
+  display: block;
+  width: min(100%, calc(var(--lm-mermaid-w, 0) * 1px));
+  aspect-ratio: var(--lm-mermaid-w, 1) / var(--lm-mermaid-h, 1);
+  max-height: calc(var(--lm-rich-card-max-height) - 2rem);
+}
+
+html.lm-mermaid-js .lm-mermaid-card[data-lm-mermaid-state="source"] .lm-mermaid-stage,
+html.lm-mermaid-js .lm-mermaid-card[data-lm-mermaid-state="error"] .lm-mermaid-stage {
+  display: none;
+}
+
+html.lm-mermaid-js .lm-mermaid-card[data-lm-mermaid-state="source"] .lm-mermaid-source,
+html.lm-mermaid-js .lm-mermaid-card[data-lm-mermaid-state="error"] .lm-mermaid-source {
+  display: block;
+}
