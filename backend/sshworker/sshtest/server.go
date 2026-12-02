@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	"golang.org/x/crypto/ssh"
 )
@@ -58,6 +59,14 @@ type Options struct {
 	DropBeforeAuth bool
 }
 
+// Pacing configures optional artificial delays on test SSH connections and
+// remote exec requests (for example to make demonstration progress bars
+// readable over loopback). Zero values disable pacing.
+type Pacing struct {
+	HandshakeDelay time.Duration
+	ExecDelay      time.Duration
+}
+
 // Server is an in-process SSH server listening on 127.0.0.1:0.
 type Server struct {
 	ln             net.Listener
@@ -74,6 +83,7 @@ type Server struct {
 
 	mu         sync.RWMutex
 	hostSigner ssh.Signer
+	pacing     Pacing
 	closed     bool
 	conns      map[net.Conn]struct{}
 
@@ -254,6 +264,55 @@ func (s *Server) RotateHostKey() (string, error) {
 	return ssh.FingerprintSHA256(signer.PublicKey()), nil
 }
 
+// SetPacing updates the artificial handshake and exec delays for subsequent
+// connections and exec requests. Negative durations are clamped to zero.
+func (s *Server) SetPacing(p Pacing) {
+	if p.HandshakeDelay < 0 {
+		p.HandshakeDelay = 0
+	}
+	if p.ExecDelay < 0 {
+		p.ExecDelay = 0
+	}
+	s.mu.Lock()
+	s.pacing = p
+	s.mu.Unlock()
+}
+
+// Pacing returns the currently configured artificial delays.
+func (s *Server) Pacing() Pacing {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.pacing
+}
+
+// DisconnectAll closes all active client TCP connections (such as persisted
+// OpenSSH ControlMaster sockets) while keeping the listener accepting new ones.
+func (s *Server) DisconnectAll() {
+	s.mu.RLock()
+	conns := make([]net.Conn, 0, len(s.conns))
+	for c := range s.conns {
+		conns = append(conns, c)
+	}
+	s.mu.RUnlock()
+	for _, c := range conns {
+		_ = c.Close()
+	}
+}
+
+func sleepContext(ctx context.Context, d time.Duration) bool {
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-timer.C:
+		return true
+	}
+}
+
 // WriteSSHConfig writes a disposable client private key (0600), empty
 // known_hosts file (0600), and OpenSSH config file (0600) defining alias inside
 // dir.
@@ -372,6 +431,10 @@ func (s *Server) handleConn(rawConn net.Conn) {
 		// mid-handshake transport failure.
 		_, _ = rawConn.Write([]byte("SSH-2.0-sshtest-drop\r\n"))
 		_ = rawConn.Close()
+		return
+	}
+
+	if !sleepContext(s.ctx, s.Pacing().HandshakeDelay) {
 		return
 	}
 
@@ -522,6 +585,10 @@ func (s *Server) handleSession(connCtx context.Context, ch ssh.Channel, reqs <-c
 func (s *Server) runExec(connCtx context.Context, ch ssh.Channel, command string, reqEnv map[string]string) uint32 {
 	cmdCtx, cancel := context.WithCancel(connCtx)
 	defer cancel()
+
+	if !sleepContext(cmdCtx, s.Pacing().ExecDelay) {
+		return 1
+	}
 
 	cmd := exec.CommandContext(cmdCtx, s.shellPath, "-c", command)
 	cmd.Dir = s.remoteHome

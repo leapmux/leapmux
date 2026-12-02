@@ -22,7 +22,7 @@ import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
 import { chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { FLEET_AGENTS, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, WORKSPACE_TAB_TURNS } from './siteFleetScript'
-import { activeTab, cleanupSshHostsOnGateway, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, hideSiteMediaTooltips, lightScrollRail, locatorIsEnabledQuick, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, parseSessionCookie, presentSshMediaFixture, requireBox, requireTileId, resetLeftSidebarScroll, seedTranscriptNavSteps, sendToTile, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, usePlainBusyText, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady, warmSshRemoteBinaryCache } from './sitePageHelpers'
+import { activeTab, cleanupSshHostsOnGateway, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, hideSiteMediaTooltips, lightScrollRail, locatorIsEnabledQuick, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, parseSessionCookie, presentSshMediaFixture, requireBox, requireTileId, resetLeftSidebarScroll, seedTranscriptNavSteps, sendToTile, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, usePlainBusyText, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
 import { SiteVideoRecorder } from './siteVideoRecorder'
 
 /**
@@ -228,7 +228,9 @@ export async function captureAgentFleetClip(
  * WORKSPACE_TAB_TURNS).
  */
 const PARALLEL_WORKTREE_TABS = [
-  { label: 'Token refresh', marker: WORKSPACE_TAB_TURNS.antigravity.marker, dwellMs: 1900 },
+  // Total hold before clicking Webhook HMAC: 350ms + 550ms zoomOut + 1200ms = 2100ms,
+  // matching Webhook HMAC's 2100ms hold before clicking Retry jitter.
+  { label: 'Token refresh', marker: WORKSPACE_TAB_TURNS.antigravity.marker, dwellMs: 1200 },
   { label: 'Webhook HMAC', marker: WORKSPACE_TAB_TURNS.codex.marker, dwellMs: 2100 },
   { label: 'Retry jitter', marker: 'All retry package tests passed', dwellMs: 1500 },
 ] as const
@@ -340,8 +342,8 @@ export async function captureParallelWorktreesClip(
         await recorder.clickLocator(treeLeaf(wsChildren, label))
         await waitForTileAnswer(agentTile, marker)
         if (index === 0) {
-          await recorder.wait(800)
-          await recorder.zoomOut({ transitionMs: 550, settleMs: 350 })
+          await recorder.wait(350)
+          await recorder.zoomOut({ transitionMs: 550, settleMs: 0 })
         }
         await recorder.wait(dwellMs)
       }
@@ -670,13 +672,12 @@ export async function captureRemoteWorkersClip(
   if (!await hasFfmpeg())
     return
 
-  // Pre-warm the remote override binary cache once so both light and dark takes
-  // perform genuine first-contact TOFU verification and Worker registration
-  // without stalling on binary upload.
   await cleanupSshHostsOnGateway(hubUrl, adminToken, gatewayWorkerId, sshDaemon)
-  await warmSshRemoteBinaryCache(hubUrl, adminToken, gatewayWorkerId, sshDaemon, 'ml-train')
 
   for (const theme of ['light', 'dark'] as const) {
+    // Clear any cached remote binary so each take demonstrates a real first-time
+    // zero-install upload and smooth progress-bar progression.
+    sshDaemon.clearRemoteBinaryCache()
     const workDir = join(runDir, `clip-workers-${theme}`)
     const { ctx, page: p } = await openVideoPage(videoBrowser, hubUrl, adminToken, theme)
     let openedRemoteTermId: string | undefined
@@ -744,6 +745,9 @@ export async function captureRemoteWorkersClip(
       })
       await recorder.clickLocator(mlAlias, 320)
       await recorder.wait(900)
+      // Slow down test-only sshtestd handshakes and execs during the SSH connect flow
+      // so the viewer can read every progress stage instead of loopback finishing in a flash.
+      await sshDaemon.setPacing({ handshakeDelayMs: 450, execDelayMs: 650 })
       await recorder.clickLocator(sshDialog.locator('[data-testid="ssh-host-save-connect"]'), 320)
 
       // Beat 4: First-contact OpenSSH TOFU verification — pause after opening, zoom in, dwell so
@@ -772,7 +776,8 @@ export async function captureRemoteWorkersClip(
         transitionMs: 420,
         settleMs: 0,
       })
-      await sshDialog.waitFor({ state: 'hidden', timeout: 30_000 })
+      await sshDialog.waitFor({ state: 'hidden', timeout: 45_000 })
+      await sshDaemon.setPacing({})
       await recorder.wait(450)
 
       // Beat 5: Pan to the Workers sidebar showing ml-train (SSH badge) online beside gpu-devbox.
@@ -948,6 +953,7 @@ export async function captureRemoteWorkersClip(
           await retrySaved
         }
       }
+      await sshDaemon.setPacing({}).catch(() => {})
       await p.close().catch(() => {})
       await ctx.close().catch(() => {})
       await cleanupSshHostsOnGateway(hubUrl, adminToken, gatewayWorkerId, sshDaemon)

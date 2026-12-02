@@ -8,6 +8,13 @@
   read as a product page, so its headings are larger and its media is wider.
 */
 
+/* Clip horizontal shadow bleed from full-bleed showcase stages at the viewport edge
+   without creating a scroll container that would break position: sticky. */
+html,
+body {
+  overflow-x: clip;
+}
+
 .lm-home {
   --lm-home-width: 76rem;
   --lm-section-gap: clamp(4rem, 9vw, 7rem);
@@ -416,14 +423,15 @@
   position: relative;
 }
 
+/* Hidden on viewports narrower than 84rem so the arrows never sit over the video.
+   On wide screens they sit in the blank margins flanking the clip. */
 .lm-scene-nav {
+  display: none;
   position: absolute;
   top: 0;
   bottom: 2.75rem;
   z-index: 4;
-  display: flex;
   align-items: center;
-  width: 4.5rem;
   padding: 0;
   border: 0;
   background: transparent;
@@ -433,15 +441,15 @@
 }
 
 .lm-scene-nav--prev {
-  left: 0;
-  justify-content: flex-start;
-  padding-left: 0.75rem;
+  right: 100%;
+  justify-content: flex-end;
+  padding-right: 1rem;
 }
 
 .lm-scene-nav--next {
-  right: 0;
-  justify-content: flex-end;
-  padding-right: 0.75rem;
+  left: 100%;
+  justify-content: flex-start;
+  padding-left: 1rem;
 }
 
 .lm-scene-nav-icon {
@@ -493,27 +501,11 @@
   outline-offset: 2px;
 }
 
-/* On wide screens place the arrow hit zones in the blank space flanking the clip so hovering
-   either the clip or its left/right blank margin reveals both arrows without covering video UI. */
+/* On wide screens reveal the flanking arrow hit zones in the blank space beside the clip. */
 @media (min-width: 84rem) {
   .lm-scene-nav {
+    display: flex;
     width: clamp(3.75rem, calc((100vw - var(--lm-home-width)) / 2 - 1.5rem), 12rem);
-  }
-
-  .lm-scene-nav--prev {
-    left: auto;
-    right: 100%;
-    justify-content: flex-end;
-    padding-left: 0;
-    padding-right: 1rem;
-  }
-
-  .lm-scene-nav--next {
-    right: auto;
-    left: 100%;
-    justify-content: flex-start;
-    padding-right: 0;
-    padding-left: 1rem;
   }
 }
 
@@ -529,13 +521,19 @@
 
 /* Every panel shares one grid cell, so the stage keeps the height of a clip.
    Allow vertical page scrolling while horizontal swipes slide between scenes.
-   Side/bottom padding preserves the showcase drop shadow while clipping sliding panels. */
+   Generous padding keeps the showcase drop shadow unclipped while clipping sliding panels. */
 .lm-scene-stage {
+  --lm-scene-stage-pad-x: clamp(2.5rem, 6vw, 4.5rem);
+  --lm-scene-stage-pad-top: 1.5rem;
+  --lm-scene-stage-pad-bottom: 4.5rem;
   display: grid;
   touch-action: pan-y;
   overflow: hidden;
-  padding: 0.5rem 1.25rem 3.5rem;
-  margin: -0.5rem -1.25rem -3.5rem;
+  padding: var(--lm-scene-stage-pad-top) var(--lm-scene-stage-pad-x) var(--lm-scene-stage-pad-bottom);
+  margin:
+    calc(-1 * var(--lm-scene-stage-pad-top))
+    calc(-1 * var(--lm-scene-stage-pad-x))
+    calc(-1 * var(--lm-scene-stage-pad-bottom));
 }
 
 .lm-scene-stage > .lm-scene-panel {
@@ -566,22 +564,22 @@
   opacity: 1;
   visibility: visible;
   z-index: 2;
-  transform: translateX(calc(100% + 2.5rem));
+  transform: translateX(calc(100% + 2 * var(--lm-scene-stage-pad-x)));
 }
 
 .lm-scene-stage > .lm-scene-panel.is-entering-prev {
   opacity: 1;
   visibility: visible;
   z-index: 2;
-  transform: translateX(calc(-100% - 2.5rem));
+  transform: translateX(calc(-100% - 2 * var(--lm-scene-stage-pad-x)));
 }
 
 .lm-scene-stage > .lm-scene-panel.is-leaving-to-prev {
-  transform: translateX(calc(-100% - 2.5rem));
+  transform: translateX(calc(-100% - 2 * var(--lm-scene-stage-pad-x)));
 }
 
 .lm-scene-stage > .lm-scene-panel.is-leaving-to-next {
-  transform: translateX(calc(100% + 2.5rem));
+  transform: translateX(calc(100% + 2 * var(--lm-scene-stage-pad-x)));
 }
 
 .lm-scene-stage > .lm-scene-panel.is-sliding {

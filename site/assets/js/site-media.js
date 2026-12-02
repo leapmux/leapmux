@@ -211,7 +211,7 @@ import { chooseClipSource } from './lib/clip-source.mjs';
       const nextBtn = root.querySelector(SCENE_NAV_NEXT);
 
       let autoCycle = tabs.length > 1;
-      const hoveredControls = new Set();
+      let hoveringTabs = false;
       let focused = false;
       let advanceTimer = null;
       let pendingAdvance = false;
@@ -395,14 +395,14 @@ import { chooseClipSource } from './lib/clip-source.mjs';
           pendingAdvance = false;
           return;
         }
-        if (hoveredControls.size > 0 || focused || document.hidden || inViewport.get(root) === false) {
+        if (hoveringTabs || focused || document.hidden || inViewport.get(root) === false) {
           pendingAdvance = true;
           return;
         }
         pendingAdvance = false;
         advanceTimer = setTimeout(() => {
           advanceTimer = null;
-          if (!canAutoCycle() || hoveredControls.size > 0 || focused) {
+          if (!canAutoCycle() || hoveringTabs || focused) {
             pendingAdvance = isAutoCycling();
             return;
           }
@@ -428,7 +428,7 @@ import { chooseClipSource } from './lib/clip-source.mjs';
               clearAdvanceTimer();
               pendingAdvance = true;
             }
-          } else if (pendingAdvance && hoveredControls.size === 0 && !focused) {
+          } else if (pendingAdvance && !hoveringTabs && !focused) {
             scheduleAdvance();
           }
         },
@@ -477,21 +477,21 @@ import { chooseClipSource } from './lib/clip-source.mjs';
         }
       });
 
-      // Pause pending tab switches while the visitor hovers navigation controls or focuses inside scenes.
-      const hoverControlTargets = [tabList, prevBtn, nextBtn].filter(Boolean);
-      hoverControlTargets.forEach((el) => {
-        el.addEventListener('pointerenter', () => {
-          hoveredControls.add(el);
+      // Pause pending tab switches while the visitor hovers the tab bar or focuses inside scenes.
+      // Hovering the flanking prev/next buttons keeps auto-advance running.
+      if (tabList) {
+        tabList.addEventListener('pointerenter', () => {
+          hoveringTabs = true;
           if (advanceTimer !== null) {
             clearAdvanceTimer();
             pendingAdvance = true;
           }
         });
-        el.addEventListener('pointerleave', () => {
-          hoveredControls.delete(el);
-          if (hoveredControls.size === 0 && pendingAdvance) scheduleAdvance();
+        tabList.addEventListener('pointerleave', () => {
+          hoveringTabs = false;
+          if (pendingAdvance) scheduleAdvance();
         });
-      });
+      }
 
       root.addEventListener('focusin', () => {
         focused = true;

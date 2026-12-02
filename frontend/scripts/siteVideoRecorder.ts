@@ -513,9 +513,26 @@ export function buildEncodeArgs(options: EncodeOptions): string[] {
 
 async function installDemoCursor(page: Page): Promise<void> {
   await page.evaluate(() => {
+    interface DemoCursorWindow extends Window {
+      __lmCleanupDemoCursor?: () => void
+      __lmPromoteDemoCursor?: () => void
+      __lmDemoCursorOrigTopLayer?: {
+        showModal?: HTMLDialogElement['showModal']
+        showPopover?: HTMLElement['showPopover']
+        hidePopover?: HTMLElement['hidePopover']
+        togglePopover?: HTMLElement['togglePopover']
+      }
+    }
+
+    const win = window as unknown as DemoCursorWindow
+    win.__lmCleanupDemoCursor?.()
+
     const existing = document.getElementById('__lm_demo_cursor_root')
     if (existing)
       existing.remove()
+    const existingStyle = document.getElementById('__lm_demo_cursor_style')
+    if (existingStyle)
+      existingStyle.remove()
 
     const style = document.createElement('style')
     style.id = '__lm_demo_cursor_style'
@@ -523,30 +540,39 @@ async function installDemoCursor(page: Page): Promise<void> {
       #__lm_demo_cursor_root {
         position: fixed;
         inset: 0;
+        width: 100%;
+        height: 100%;
+        margin: 0;
+        padding: 0;
+        border: 0;
+        background: transparent;
         pointer-events: none;
         z-index: 2147483647;
         overflow: hidden;
+      }
+      #__lm_demo_cursor_root::backdrop {
+        display: none;
       }
       #__lm_demo_cursor {
         position: fixed;
         left: 0;
         top: 0;
-        width: 22px;
-        height: 22px;
+        width: 33px;
+        height: 33px;
         opacity: 0;
         transform: translate3d(-100px, -100px, 0);
-        filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35));
+        filter: drop-shadow(0 3px 6px rgba(0, 0, 0, 0.38));
         transition: opacity 120ms ease-out;
         will-change: transform;
       }
       .__lm_demo_ripple {
         position: fixed;
-        width: 28px;
-        height: 28px;
-        margin-left: -14px;
-        margin-top: -14px;
+        width: 42px;
+        height: 42px;
+        margin-left: -21px;
+        margin-top: -21px;
         border-radius: 9999px;
-        border: 2px solid #2563eb;
+        border: 3px solid #2563eb;
         background: rgba(37, 99, 235, 0.16);
         transform: scale(0.35);
         opacity: 0.95;
@@ -554,12 +580,12 @@ async function installDemoCursor(page: Page): Promise<void> {
       }
       .__lm_demo_wheel {
         position: fixed;
-        width: 22px;
-        height: 22px;
-        margin-left: -11px;
-        margin-top: -11px;
+        width: 33px;
+        height: 33px;
+        margin-left: -16.5px;
+        margin-top: -16.5px;
         border-radius: 9999px;
-        border: 2px solid #0ea5e9;
+        border: 3px solid #0ea5e9;
         background: rgba(14, 165, 233, 0.14);
         transform: scale(0.5);
         opacity: 0.85;
@@ -576,14 +602,76 @@ async function installDemoCursor(page: Page): Promise<void> {
 
     const root = document.createElement('div')
     root.id = '__lm_demo_cursor_root'
+    // Use popover="manual" so the demo cursor renders in the CSS Top Layer
+    // above modal <dialog> elements (including ::backdrop) and popover menus
+    // without dismissing popover="auto" menus or stealing focus.
+    root.setAttribute('popover', 'manual')
 
     const cursor = document.createElement('div')
     cursor.id = '__lm_demo_cursor'
-    cursor.innerHTML = `<svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
-      <path d="M4.5 3.2L19.2 12.1L12.6 13.7L9.3 19.8L4.5 3.2Z" fill="#0f172a" stroke="#ffffff" stroke-width="1.8" stroke-linejoin="round"/>
+    cursor.innerHTML = `<svg width="33" height="33" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+      <path d="M4.5 3.2L19.2 12.1L12.6 13.7L9.3 19.8L4.5 3.2Z" fill="#0f172a" stroke="#ffffff" stroke-width="1.65" stroke-linejoin="round"/>
     </svg>`
     root.appendChild(cursor)
     document.body.appendChild(root)
+
+    if (!win.__lmDemoCursorOrigTopLayer) {
+      const dialogProto = HTMLDialogElement.prototype
+      const htmlProto = HTMLElement.prototype
+      const orig = {
+        showModal: dialogProto.showModal,
+        showPopover: htmlProto.showPopover,
+        hidePopover: htmlProto.hidePopover,
+        togglePopover: htmlProto.togglePopover,
+      }
+      win.__lmDemoCursorOrigTopLayer = orig
+
+      // CSS Top Layer paints in last-opened-on-top order. Re-promote the cursor
+      // overlay whenever another dialog or popover enters the top layer.
+      if (typeof orig.showModal === 'function') {
+        dialogProto.showModal = function showModalWithDemoCursor(this: HTMLDialogElement) {
+          orig.showModal.call(this)
+          win.__lmPromoteDemoCursor?.()
+        }
+      }
+      if (typeof orig.showPopover === 'function') {
+        htmlProto.showPopover = function showPopoverWithDemoCursor(
+          this: HTMLElement,
+          ...args: Parameters<HTMLElement['showPopover']>
+        ) {
+          orig.showPopover.apply(this, args)
+          if (this.id !== '__lm_demo_cursor_root')
+            win.__lmPromoteDemoCursor?.()
+        }
+      }
+      if (typeof orig.togglePopover === 'function') {
+        htmlProto.togglePopover = function togglePopoverWithDemoCursor(
+          this: HTMLElement,
+          ...args: Parameters<HTMLElement['togglePopover']>
+        ) {
+          const result = orig.togglePopover.apply(this, args)
+          if (this.id !== '__lm_demo_cursor_root' && this.matches(':popover-open'))
+            win.__lmPromoteDemoCursor?.()
+          return result
+        }
+      }
+    }
+
+    const origTopLayer = win.__lmDemoCursorOrigTopLayer
+    const promoteToTopLayer = () => {
+      if (!root.isConnected || typeof origTopLayer.showPopover !== 'function')
+        return
+      try {
+        if (root.matches(':popover-open') && typeof origTopLayer.hidePopover === 'function')
+          origTopLayer.hidePopover.call(root)
+        origTopLayer.showPopover.call(root)
+      }
+      catch {
+        // Ignore if the document is mid-teardown or not fully active.
+      }
+    }
+    win.__lmPromoteDemoCursor = promoteToTopLayer
+    promoteToTopLayer()
 
     let lastX = -100
     let lastY = -100
@@ -591,7 +679,7 @@ async function installDemoCursor(page: Page): Promise<void> {
       lastX = x
       lastY = y
       cursor.style.opacity = '1'
-      cursor.style.transform = `translate3d(${x - 3}px, ${y - 2}px, 0)`
+      cursor.style.transform = `translate3d(${x - 6}px, ${y - 4}px, 0)`
     }
     const pulse = (cls: string, x: number, y: number) => {
       const el = document.createElement('div')
@@ -617,11 +705,27 @@ async function installDemoCursor(page: Page): Promise<void> {
       if (x >= 0 && y >= 0)
         pulse('__lm_demo_wheel', x, y)
     }
+    // Also re-promote on native toggle events (for example declarative popovertarget buttons).
+    const onToggle = (e: Event) => {
+      if (e.target !== root && (e as ToggleEvent).newState === 'open')
+        promoteToTopLayer()
+    }
 
     window.addEventListener('pointermove', onMove, { capture: true, passive: true })
     window.addEventListener('mousemove', onMove, { capture: true, passive: true })
     window.addEventListener('mousedown', onDown, { capture: true, passive: true })
     window.addEventListener('wheel', onWheel, { capture: true, passive: true })
+    window.addEventListener('toggle', onToggle, { capture: true, passive: true })
+
+    win.__lmCleanupDemoCursor = () => {
+      window.removeEventListener('pointermove', onMove, { capture: true })
+      window.removeEventListener('mousemove', onMove, { capture: true })
+      window.removeEventListener('mousedown', onDown, { capture: true })
+      window.removeEventListener('wheel', onWheel, { capture: true })
+      window.removeEventListener('toggle', onToggle, { capture: true })
+      if (win.__lmPromoteDemoCursor === promoteToTopLayer)
+        delete win.__lmPromoteDemoCursor
+    }
   })
 }
 

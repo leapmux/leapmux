@@ -125,6 +125,18 @@ describe('test process registry', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it('records a child under an explicit trackDir without using global state', () => {
+    const customDir = join(root, 'custom-run')
+    const { emitter, proc } = createProcessStub()
+    vi.mocked(spawn).mockReturnValue(proc)
+    spawnTestProcess('fixture-child', [], {}, customDir)
+    const file = join(customDir, 'processes', '123')
+    expect(existsSync(file)).toBe(true)
+    expect(existsSync(join(root, 'processes'))).toBe(false)
+    emitter.emit('exit', 0, null)
+    expect(existsSync(file)).toBe(false)
+  })
+
   it('stops a new child if its registry record cannot be written', () => {
     writeFileSync(join(root, 'processes'), 'not a directory')
     const { emitter, proc } = createProcessStub()

@@ -497,12 +497,18 @@ describe('site-media.js scene auto-cycling, progress, arrows, and slide transiti
     }
   })
 
-  it('pauses the advance timer while hovering tabs or arrows and resumes after pointer leave', async () => {
+  it('pauses the advance timer while hovering tabs, but keeps advancing while hovering prev/next buttons', async () => {
     const fx = await createScenesFixture()
     try {
       // Hovering the video itself does not block auto-advance.
       fx.root.dispatchEvent(new fx.window.Event('pointerenter'))
       fx.videos[0].dispatchEvent(new fx.window.Event('ended'))
+      expect(fx.timers.size).toBe(1)
+
+      // Hovering the prev/next arrow buttons keeps the pending advance running.
+      fx.prevBtn.dispatchEvent(new fx.window.Event('pointerenter'))
+      expect(fx.timers.size).toBe(1)
+      fx.nextBtn.dispatchEvent(new fx.window.Event('pointerenter'))
       expect(fx.timers.size).toBe(1)
 
       // Hovering the tab bar pauses a pending advance until pointer leave.
@@ -513,14 +519,18 @@ describe('site-media.js scene auto-cycling, progress, arrows, and slide transiti
       fx.tabList.dispatchEvent(new fx.window.Event('pointerleave'))
       expect(fx.timers.size).toBe(1)
 
-      // Hovering the next arrow also pauses until leave.
-      fx.nextBtn.dispatchEvent(new fx.window.Event('pointerenter'))
-      expect(fx.timers.size).toBe(0)
-      fx.nextBtn.dispatchEvent(new fx.window.Event('pointerleave'))
-      expect(fx.timers.size).toBe(1)
-
+      // Advancing still completes while the pointer remains over the next button.
       fx.runTimers()
       expect(fx.activeKey()).toBe('second')
+      // Finish the slide fallback timer before ending the second clip.
+      fx.runTimers()
+      expect(fx.timers.size).toBe(0)
+
+      // An ended event fired while hovering prev/next also schedules and advances normally.
+      fx.videos[1].dispatchEvent(new fx.window.Event('ended'))
+      expect(fx.timers.size).toBe(1)
+      fx.runTimers()
+      expect(fx.activeKey()).toBe('third')
     }
     finally {
       fx.close()

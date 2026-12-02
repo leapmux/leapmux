@@ -32,25 +32,6 @@ vi.mock('node:child_process', async (importOriginal) => {
     ...actual,
     execFileSync: (file: string, args?: readonly string[]) =>
       execFileSyncMock(file, args),
-    spawn: () => {
-      const proc = new EventEmitter() as EventEmitter & {
-        stdout: PassThrough
-        stderr: PassThrough
-      }
-      proc.stdout = new PassThrough()
-      proc.stderr = new PassThrough()
-      queueMicrotask(() => {
-        proc.stdout.write(`${JSON.stringify({
-          addr: '127.0.0.1:2222',
-          control_url: 'http://127.0.0.1:2223',
-          host_key_fingerprint: 'SHA256:testfp',
-          key_path: join(currentWorkDir, 'id_ed25519'),
-          remote_home: join(currentWorkDir, 'remote-home'),
-          user: 'testuser',
-        })}\n`)
-      })
-      return proc
-    },
   }
 })
 
@@ -77,7 +58,25 @@ vi.mock('./process', () => ({
 }))
 
 vi.mock('./processRegistry', () => ({
-  trackProcess: vi.fn(),
+  spawnTestProcess: () => {
+    const proc = new EventEmitter() as EventEmitter & {
+      stdout: PassThrough
+      stderr: PassThrough
+    }
+    proc.stdout = new PassThrough()
+    proc.stderr = new PassThrough()
+    queueMicrotask(() => {
+      proc.stdout.write(`${JSON.stringify({
+        addr: '127.0.0.1:2222',
+        control_url: 'http://127.0.0.1:2223',
+        host_key_fingerprint: 'SHA256:testfp',
+        key_path: join(currentWorkDir, 'id_ed25519'),
+        remote_home: join(currentWorkDir, 'remote-home'),
+        user: 'testuser',
+      })}\n`)
+    })
+    return proc
+  },
 }))
 
 vi.mock('./runDirectory', () => ({
@@ -95,7 +94,7 @@ vi.mock('./worktree', () => ({
   initGitRepo: () => {},
 }))
 
-const { startSshFixture } = await import('./sshFixture')
+const { startSshFixture, startSshTestDaemon } = await import('./sshFixture')
 
 const roots: string[] = []
 
@@ -105,6 +104,7 @@ afterEach(() => {
   execFileSyncMock.mockClear()
   stopDevServerMock.mockClear()
   stopProcessMock.mockClear()
+  vi.unstubAllGlobals()
   for (const root of roots.splice(0))
     rmSync(root, { recursive: true, force: true })
 })
@@ -151,5 +151,56 @@ describe('startSshFixture', () => {
     await expect(fixture.stop()).rejects.toThrow('Test cleanup failed')
     expect(events).toContain(`stop-remote-worker:${remoteWorkerDir}`)
     expect(existsSync(workDir)).toBe(false)
+  })
+})
+
+describe('startSshTestDaemon', () => {
+  it('posts pacing and disconnect-all control requests and clears cached remote binaries', async () => {
+    const workDir = prepareScratchDir()
+    const fetchMock = vi.fn(async () => new Response('{}', { status: 200 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const daemon = await startSshTestDaemon({
+      workDir,
+      binaryPath: '/fake/leapmux',
+    })
+
+    await daemon.setPacing({ handshakeDelayMs: -10, execDelayMs: 425.6 })
+    expect(fetchMock).toHaveBeenNthCalledWith(1, 'http://127.0.0.1:2223/pacing', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ handshake_delay_ms: 0, exec_delay_ms: 426 }),
+    })
+
+    await daemon.disconnectAll()
+    expect(fetchMock).toHaveBeenNthCalledWith(2, 'http://127.0.0.1:2223/disconnect-all', {
+      method: 'POST',
+    })
+
+    const cachedBinDir = join(daemon.remoteHome, '.local', 'share', 'leapmux', 'ssh-worker', 'bin')
+    mkdirSync(cachedBinDir, { recursive: true })
+    writeFileSync(join(cachedBinDir, 'leapmux'), 'stub')
+    expect(existsSync(cachedBinDir)).toBe(true)
+
+    daemon.clearRemoteBinaryCache()
+    expect(existsSync(cachedBinDir)).toBe(false)
+
+    await daemon.stop()
+  })
+
+  it('throws when pacing or disconnect-all control requests fail', async () => {
+    const workDir = prepareScratchDir()
+    const fetchMock = vi.fn(async () => new Response('bad request', { status: 400 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    const daemon = await startSshTestDaemon({
+      workDir,
+      binaryPath: '/fake/leapmux',
+    })
+
+    await expect(daemon.setPacing({ handshakeDelayMs: 100 })).rejects.toThrow('POST /pacing failed with HTTP 400: bad request')
+    await expect(daemon.disconnectAll()).rejects.toThrow('POST /disconnect-all failed with HTTP 400: bad request')
+
+    await daemon.stop()
   })
 })

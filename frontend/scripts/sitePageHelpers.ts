@@ -20,7 +20,7 @@ import { SshHostService } from '../src/generated/proto/leapmux/v1/ssh_pb'
 import { TabInsertion } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
 import { WorkerPrivateService } from '../src/generated/proto/leapmux/v1/worker_private_pb'
 import { assertNever } from '../src/lib/assertNever'
-import { deregisterWorkerViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI } from '../tests/e2e/helpers/api'
+import { deregisterWorkerViaAPI, getTestChannel, listWorkersViaAPI } from '../tests/e2e/helpers/api'
 import { RAIL, RAIL_DENSITY, RAIL_MARK } from '../tests/e2e/helpers/chatScrollRail'
 import { compactionIndicator, compactionNoticeRows } from '../tests/e2e/helpers/compaction'
 import { chatScrollContainer, composerEditor, interruptButton, queuePauseButton, visibleOnly } from '../tests/e2e/helpers/ui'
@@ -795,7 +795,12 @@ export async function presentSshMediaFixture(
             : defaultHost,
         )
       }
-      for (const selector of ['[data-testid="ssh-host-test-result"]', '[data-testid="ssh-host-key-host"]', '[data-testid="ssh-host-key-dialog"]']) {
+      for (const selector of [
+        '[data-testid="ssh-host-test-result"]',
+        '[data-testid="ssh-host-progress"]',
+        '[data-testid="ssh-host-key-host"]',
+        '[data-testid="ssh-host-key-dialog"]',
+      ]) {
         for (const el of document.querySelectorAll(selector))
           rewriteContainer(el, defaultHost)
       }
@@ -866,39 +871,6 @@ export async function cleanupSshHostsOnGateway(
     }, 15_000)
   }
   sshDaemon.stopDetachedWorkers()
+  await sshDaemon.disconnectAll()
   sshDaemon.resetKnownHosts()
-}
-
-/**
- * Connect and immediately tear down `alias` once so the override binary stays cached under
- * `sshDaemon.remoteHome/.local/share/leapmux/ssh-worker/bin/` while `known_hosts` and the
- * saved SSH host record start clean for the recorded take.
- */
-export async function warmSshRemoteBinaryCache(
-  hubUrl: string,
-  adminToken: string,
-  gatewayWorkerId: string,
-  sshDaemon: SshTestDaemonHandle,
-  alias: string,
-): Promise<void> {
-  const channel = await getTestChannel(hubUrl, adminToken)
-  const registrationKey = await mintRegistrationKeyViaAPI(hubUrl, adminToken)
-  const resp = await channel.callWorker(gatewayWorkerId, SshHostService.method.createSshHost, {
-    config: { target: alias },
-    connectNow: true,
-    options: {
-      trustHostKey: true,
-      expectedHostKeyFingerprint: sshDaemon.hostKeyFingerprint,
-      waitBootstrapped: true,
-      registrationKey,
-    },
-  })
-  const workerId = resp.host?.workerId
-  if (workerId) {
-    await waitFor('warm-up SSH worker online', async () => {
-      const workers = await listWorkersViaAPI(hubUrl, adminToken)
-      return workers.some(w => w.id === workerId && w.online)
-    }, 30_000)
-  }
-  await cleanupSshHostsOnGateway(hubUrl, adminToken, gatewayWorkerId, sshDaemon)
 }

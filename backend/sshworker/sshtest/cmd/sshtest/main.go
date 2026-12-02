@@ -1,6 +1,7 @@
 // Command sshtestd runs an in-process OpenSSH-compatible test server for
-// Playwright E2E tests, printing one JSON readiness line on stdout and exposing
-// a loopback HTTP control endpoint for POST /rotate-host-key.
+// Playwright E2E tests and site media capture, printing one JSON readiness line
+// on stdout and exposing a loopback HTTP control endpoint for
+// POST /rotate-host-key, POST /pacing, and POST /disconnect-all.
 package main
 
 import (
@@ -99,6 +100,35 @@ func run() error {
 		_ = json.NewEncoder(w).Encode(map[string]string{
 			"host_key_fingerprint": fp,
 		})
+	})
+	controlMux.HandleFunc("POST /pacing", func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			HandshakeDelayMs int64 `json:"handshake_delay_ms"`
+			ExecDelayMs      int64 `json:"exec_delay_ms"`
+		}
+		if decErr := json.NewDecoder(r.Body).Decode(&req); decErr != nil {
+			http.Error(w, fmt.Sprintf("invalid pacing JSON: %v", decErr), http.StatusBadRequest)
+			return
+		}
+		if req.HandshakeDelayMs < 0 || req.ExecDelayMs < 0 {
+			http.Error(w, "pacing delays must be non-negative", http.StatusBadRequest)
+			return
+		}
+		srv.SetPacing(sshtest.Pacing{
+			HandshakeDelay: time.Duration(req.HandshakeDelayMs) * time.Millisecond,
+			ExecDelay:      time.Duration(req.ExecDelayMs) * time.Millisecond,
+		})
+		applied := srv.Pacing()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]int64{
+			"handshake_delay_ms": applied.HandshakeDelay.Milliseconds(),
+			"exec_delay_ms":      applied.ExecDelay.Milliseconds(),
+		})
+	})
+	controlMux.HandleFunc("POST /disconnect-all", func(w http.ResponseWriter, _ *http.Request) {
+		srv.DisconnectAll()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]bool{"ok": true})
 	})
 	ctrlSrv := &http.Server{
 		Handler:           controlMux,

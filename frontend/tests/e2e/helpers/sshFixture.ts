@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process'
 import type { DevServerHandle } from './devServer'
-import { execFileSync, spawn } from 'node:child_process'
+import { execFileSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
@@ -11,7 +11,7 @@ import { API_POLL_INTERVAL_MS, getTestChannel } from './api'
 import { cleanupOnFailure, finishCleanup } from './cleanup'
 import { startDevServer, stopDevServer } from './devServer'
 import { stopProcess } from './process'
-import { trackProcess } from './processRegistry'
+import { spawnTestProcess } from './processRegistry'
 import { createTestDirectory } from './runDirectory'
 import { getGlobalState } from './server'
 import { initGitRepo } from './worktree'
@@ -52,6 +52,13 @@ export interface SshTestDaemonOptions {
   cleanShellPrompt?: boolean
 }
 
+export interface SshTestDaemonPacing {
+  /** Artificial delay in ms injected before each SSH handshake. */
+  handshakeDelayMs?: number
+  /** Artificial delay in ms injected before each remote exec starts. */
+  execDelayMs?: number
+}
+
 export interface SshTestDaemonHandle {
   /** Loopback host:port where sshtestd listens. */
   addr: string
@@ -71,6 +78,12 @@ export interface SshTestDaemonHandle {
   workerEnv: Record<string, string>
   /** Rotate the sshtestd host key via its loopback control endpoint and return the new fingerprint. */
   rotateHostKey: () => Promise<string>
+  /** Configure optional test-only SSH handshake/exec pacing via sshtestd's control endpoint. */
+  setPacing: (pacing: SshTestDaemonPacing) => Promise<void>
+  /** Close all active client TCP connections (such as persisted ControlMaster sockets). */
+  disconnectAll: () => Promise<void>
+  /** Remove cached remote LeapMux binaries under remoteHome so the next connect uploads fresh. */
+  clearRemoteBinaryCache: () => void
   /** Truncate the disposable known_hosts file so subsequent connections trigger first-contact TOFU. */
   resetKnownHosts: () => void
   /** Write a disposable OpenSSH config file pointing the given aliases at this sshtestd instance. */
@@ -377,7 +390,7 @@ export async function startSshTestDaemon(options: SshTestDaemonOptions): Promise
     forwardedEnv.ZDOTDIR = remoteHome
     writeFileSync(envFilePath, JSON.stringify(forwardedEnv, null, 2), { mode: 0o600 })
 
-    sshtestdProc = spawn(sshtestdBin, [
+    sshtestdProc = spawnTestProcess(sshtestdBin, [
       '--remote-home',
       remoteHome,
       '--env-file',
@@ -389,8 +402,7 @@ export async function startSshTestDaemon(options: SshTestDaemonOptions): Promise
     ], {
       stdio: ['ignore', 'pipe', 'pipe'],
       env: process.env,
-    })
-    trackProcess(options.trackDir ?? workDir, sshtestdProc)
+    }, options.trackDir ?? workDir)
 
     const ready = await readReadyLine(sshtestdProc)
     writeDisposableSshConfig(sshConfigPath, knownHostsPath, ready, aliases, distinctHostKeyAliases)
@@ -403,6 +415,32 @@ export async function startSshTestDaemon(options: SshTestDaemonOptions): Promise
       if (!body.host_key_fingerprint)
         throw new Error('POST /rotate-host-key returned no host_key_fingerprint')
       return body.host_key_fingerprint
+    }
+
+    const setPacing = async (pacing: SshTestDaemonPacing): Promise<void> => {
+      const response = await fetch(`${ready.control_url}/pacing`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          handshake_delay_ms: Math.max(0, Math.round(pacing.handshakeDelayMs ?? 0)),
+          exec_delay_ms: Math.max(0, Math.round(pacing.execDelayMs ?? 0)),
+        }),
+      })
+      if (!response.ok)
+        throw new Error(`POST /pacing failed with HTTP ${response.status}: ${await response.text()}`)
+    }
+
+    const disconnectAll = async (): Promise<void> => {
+      const response = await fetch(`${ready.control_url}/disconnect-all`, { method: 'POST' })
+      if (!response.ok)
+        throw new Error(`POST /disconnect-all failed with HTTP ${response.status}: ${await response.text()}`)
+    }
+
+    const clearRemoteBinaryCache = (): void => {
+      rmSync(join(remoteHome, '.local', 'share', 'leapmux', 'ssh-worker', 'bin'), {
+        recursive: true,
+        force: true,
+      })
     }
 
     const writeConfigForAliases = (configPath: string, nextAliases: readonly string[]): void => {
@@ -423,6 +461,9 @@ export async function startSshTestDaemon(options: SshTestDaemonOptions): Promise
         LEAPMUX_SSH_KNOWN_HOSTS: knownHostsPath,
       },
       rotateHostKey,
+      setPacing,
+      disconnectAll,
+      clearRemoteBinaryCache,
       resetKnownHosts,
       writeConfigForAliases,
       stopDaemon,

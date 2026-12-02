@@ -7,8 +7,13 @@ import { finishCleanup } from './cleanup'
 import { getGlobalState } from './server'
 
 /** Register each child before returning its handle to a fixture. */
-export function spawnTestProcess(command: string, args: string[], options: SpawnOptions): ChildProcess {
-  const runDir = getGlobalState().tmpDir
+export function spawnTestProcess(
+  command: string,
+  args: string[],
+  options: SpawnOptions,
+  trackDir?: string,
+): ChildProcess {
+  const runDir = trackDir ?? getGlobalState().tmpDir
   const child = spawn(command, args, options)
   try {
     trackProcess(runDir, child)
