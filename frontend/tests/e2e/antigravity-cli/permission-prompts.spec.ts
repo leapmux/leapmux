@@ -8,11 +8,11 @@ import { withCleanup } from '../helpers/cleanup'
 import { cssAttributeValue } from '../helpers/cssAttribute'
 import { watchNativeControls } from '../helpers/nativeControlWatch'
 import { createNativePermissionFileWrite, exerciseNativePermissionDecision, exerciseNativePermissionReason, exerciseNativePermissionWrite, expectDeclinedToolRow, expectDeclinedToolRowAcrossReload, expectSavedRefusalFeedback } from '../helpers/nativePermission'
-import { currentNativeAgent, nativeAgentById } from '../helpers/nativeScenario'
+import { currentNativeAgent, nativeAgentById, selectedAgentTabId } from '../helpers/nativeScenario'
 import { bashToolCall, spawnSubagentToolCall, writeToolCall } from '../helpers/providerToolCalls'
 import { openRunningNativeChild } from '../helpers/runningChildProof'
 import { quotePosixShellArgument, uniqueMarker } from '../helpers/shellArguments'
-import { openChildTabFromRow, requireRegistryRow } from '../helpers/subagentRegistry'
+import { openChildTabFromRow, registryRowChildAgentId, requireRegistryRow } from '../helpers/subagentRegistry'
 import { answerControl, chooseSettingsOption, messageBubbles, openWorkspace, savedControlAnswer, sendMessage, toolCallRow, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
 import { scriptAntigravityWorkflow } from './childScenarios'
 import { antigravityNativeToolResult, antigravityNativeToolResultContent } from './toolResult'
@@ -158,7 +158,11 @@ antigravityTest('approves a native wake-turn command without another user prompt
   })
 })
 
-antigravityTest('answers a permission owned by the native child cascade', async ({ native }) => {
+/**
+ * A child's permission request shows in the parent's tab, so the parent states that its work waits for the user. The
+ * answer reaches the child's cascade.
+ */
+antigravityTest('answers a permission owned by the native child cascade in the parent tab', async ({ native }) => {
   await chooseSettingsOption(native.page, 'permissionMode-default')
   await waitForSettingsIdle(native.page)
   const marker = uniqueMarker()
@@ -192,16 +196,18 @@ antigravityTest('answers a permission owned by the native child cascade', async 
         },
       ],
     })
+    const parent = await currentNativeAgent(native)
     const row = await requireRegistryRow(native.page)
-    const childAgentId = await openChildTabFromRow(native.page, row)
-    const watch = await watchNativeControls(native.leapmuxServer, childAgentId)
+    const childAgentId = await registryRowChildAgentId(row)
+    const watch = await watchNativeControls(native.leapmuxServer, parent.id)
     try {
       const banner = await waitForControlBanner(native.page)
       await expect(banner).toContainText(command)
+      expect(await selectedAgentTabId(native.page), 'the parent tab shows the request').toBe(parent.id)
       const currentChild = await nativeAgentById(native, childAgentId)
-      expect(currentChild?.agentSessionId).toBe(watch.controls().at(-1)?.payload.cascadeId)
+      expect(watch.controls().at(-1)?.payload.cascadeId, 'the request belongs to the child cascade').toBe(currentChild?.agentSessionId)
       await answerControl(native.page, 'allow')
-      await expect.poll(() => watch.controls().at(-1)?.responseState, JSON.stringify(watch.controls(), null, 2)).toBe(ControlResponseState.COMPLETED)
+      await expect.poll(() => watch.controls().at(-1), { message: 'the Worker completes the answered permission' }).toMatchObject({ responseState: ControlResponseState.COMPLETED })
       child = await running
       expect(antigravityNativeToolResult(await child.heldRequest(), callId)).toContain(outputMarker)
     }
@@ -217,10 +223,10 @@ antigravityTest('answers a permission owned by the native child cascade', async 
 })
 
 /**
- * Outside Bypass, the permission of a workflow agent goes to the user, in the tab of that agent. The workflow script
- * asks for its own permission first, in the parent's tab.
+ * Outside Bypass, the permission of a workflow agent goes to the user in the parent's tab, after the permission that
+ * the workflow script asks for itself. The answer reaches the cascade of the workflow agent.
  */
-antigravityTest('answers a command permission owned by a native workflow agent in that agent\'s tab', async ({ native }) => {
+antigravityTest('answers a command permission owned by a native workflow agent in the parent tab', async ({ native }) => {
   const { page, modelScript } = native
   await chooseSettingsOption(page, 'permissionMode-default')
   await waitForSettingsIdle(page)
@@ -238,21 +244,24 @@ antigravityTest('answers a command permission owned by a native workflow agent i
     { text: 'The parent waits for the native workflow.' },
     { text: finalAnswer },
   )
-  await sendMessage(page, modelScript.prompt('Run the native workflow of one agent.'))
-  await waitForControlBanner(page)
-  await answerControl(page, 'allow')
-  const row = await requireRegistryRow(page)
-  await expect(row).toContainText(agent.title)
-  const agentId = await openChildTabFromRow(page, row)
-  const watch = await watchNativeControls(native.leapmuxServer, agentId)
+  const parent = await currentNativeAgent(native)
+  const watch = await watchNativeControls(native.leapmuxServer, parent.id)
+  let row: Awaited<ReturnType<typeof requireRegistryRow>> | undefined
   try {
+    await sendMessage(page, modelScript.prompt('Run the native workflow of one agent.'))
+    await waitForControlBanner(page)
+    await answerControl(page, 'allow')
+    row = await requireRegistryRow(page)
+    await expect(row).toContainText(agent.title)
+    const agentId = await registryRowChildAgentId(row)
     const banner = await waitForControlBanner(page)
     await expect(banner).toContainText(agent.command)
+    expect(await selectedAgentTabId(page), 'the parent tab shows the request').toBe(parent.id)
     const workflowAgent = await nativeAgentById(native, agentId)
     expect(workflowAgent?.agentSessionId, 'the request belongs to the cascade of the workflow agent').toBe(watch.controls().at(-1)?.payload.cascadeId)
     expect((await modelScript.status()).ruleMatches[agent.finishRule] ?? 0, 'the command waits for the answer').toBe(0)
     await answerControl(page, 'allow')
-    await expect.poll(() => watch.controls().at(-1)?.responseState, JSON.stringify(watch.controls(), null, 2)).toBe(ControlResponseState.COMPLETED)
+    await expect.poll(() => watch.controls().at(-1), { message: 'the Worker completes the answered permission' }).toMatchObject({ responseState: ControlResponseState.COMPLETED })
   }
   finally {
     watch.cancel()
@@ -261,7 +270,11 @@ antigravityTest('answers a command permission owned by a native workflow agent i
   const status = await modelScript.status()
   expect(status.ruleMatches[agent.commandRule]).toBe(1)
   expect(status.ruleMatches[agent.finishRule], 'the approved command ran and its output reached the model').toBe(1)
-  await expect(toolCallRow(page, agent.commandCallId)).toContainText(agent.output)
+  if (!row)
+    throw new Error('The workflow agent has no registry row.')
   await expect(row).toHaveAttribute('data-status', 'succeeded')
+  // The agent's own transcript holds the command that the parent tab approved.
+  await openChildTabFromRow(page, row)
+  await expect(toolCallRow(page, agent.commandCallId)).toContainText(agent.output)
   expect(JSON.stringify((await modelScript.requestAt(start + 2)).body), 'the workflow returns the agent result to the parent').toContain(agent.result)
 })

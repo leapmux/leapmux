@@ -1,3 +1,5 @@
+import type { ResolvedCall } from './renderer'
+import type { AgentRun } from '~/components/chat/model/tools/agent'
 import type { ToolResultRenderContext } from '~/components/chat/renderContext'
 import { render } from '@solidjs/testing-library'
 import { beforeAll, describe, expect, it } from 'vitest'
@@ -64,6 +66,83 @@ describe('agent renderer', () => {
 
     expect(container.textContent).toContain('Error')
     expect(container.textContent).not.toContain('Completed')
+  })
+
+  describe('the launch output', () => {
+    const report: AgentRun = {
+      description: 'Fix the build',
+      agentId: 'a1',
+      outcome: 'completed',
+      metadata: [],
+      body: 'Report',
+    }
+
+    it('draws the launch output after the cards, and copies it after the reports', () => {
+      const call = toolCallFixture('agent', {
+        request: { description: 'Run a workflow', prompt: '' },
+        result: {
+          agents: [report],
+          launchOutput: 'LAUNCH_TEXT',
+        },
+      })
+      const { container } = render(() => <ToolMessage row={toolRow(call, 'result', { request: true })} />)
+      const text = container.textContent ?? ''
+      expect(text).toContain('LAUNCH_TEXT')
+      expect(text.indexOf('Fix the build')).toBeLessThan(text.indexOf('LAUNCH_TEXT'))
+      expect(agentRenderer.resultMeta(call as ResolvedCall<'agent'>).copyableContent()).toBe('Report\n\nLAUNCH_TEXT')
+    })
+
+    it('draws no launch block and copies the reports alone for a launch with no text of its own', () => {
+      const call = toolCallFixture('agent', {
+        request: { description: 'Run a workflow', prompt: '' },
+        result: {
+          agents: [report],
+        },
+      })
+      expect(agentRenderer.resultMeta(call as ResolvedCall<'agent'>).copyableContent()).toBe('Report')
+    })
+
+    it('collapses a long launch output', () => {
+      const call = toolCallFixture('agent', {
+        request: { description: 'Run a workflow', prompt: '' },
+        result: {
+          agents: [report],
+          launchOutput: Array.from({ length: 40 }, (_, line) => `line ${line}`).join('\n'),
+        },
+      })
+      expect(agentRenderer.resultMeta(call as ResolvedCall<'agent'>).collapsible).toBe(true)
+    })
+  })
+
+  describe('statesOwnOutcome', () => {
+    const card = (outcome: AgentRun['outcome']): AgentRun => ({
+      description: 'Agent',
+      agentId: 'a1',
+      outcome,
+      metadata: [],
+      body: '',
+    })
+    const call = (status: 'completed' | 'failed', outcome: AgentRun['outcome']) => toolCallFixture('agent', {
+      status,
+      request: { description: 'Run a workflow', prompt: '' },
+      result: {
+        agents: [
+          card(outcome),
+        ],
+      },
+    }) as ResolvedCall<'agent'>
+
+    it('keeps the shared header for a failed call whose cards all ended otherwise', () => {
+      expect(agentRenderer.statesOwnOutcome?.(call('failed', 'completed'))).toBe(false)
+    })
+
+    it('lets the cards state a failed call that a card states as failed', () => {
+      expect(agentRenderer.statesOwnOutcome?.(call('failed', 'failed'))).toBe(true)
+    })
+
+    it('lets the cards state a completed call', () => {
+      expect(agentRenderer.statesOwnOutcome?.(call('completed', 'completed'))).toBe(true)
+    })
   })
 
   checkKindModule({

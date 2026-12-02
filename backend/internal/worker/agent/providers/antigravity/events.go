@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 const (
@@ -288,19 +289,35 @@ type workflowRun struct {
 	Agents []workflowAgentCard
 }
 
-// workflowRun reads the run of a run_workflow step. It reports false for any
-// other step.
+// runsWorkflow reports whether the step runs a workflow script.
+func (step antigravityStep) runsWorkflow() bool {
+	return step.Metadata.ToolCall.Name == contracts.AntigravityToolRunWorkflow
+}
+
+// workflowRun reads the run of a run_workflow step. Any other step states no
+// run.
 //
-// The step states its agents only in its render info, which the language
-// server writes for display. So the reader skips each part that it cannot
-// read, and keeps the rest: a content block of another shape names no agent,
-// and an unreadable description leaves the run without a label.
-func (step antigravityStep) workflowRun() (workflowRun, bool) {
-	if step.Metadata.ToolCall.Name != contracts.AntigravityToolRunWorkflow {
-		return workflowRun{}, false
+// The description is an argument of the call, which the browser reads from the
+// same field. The agents are in the step's render info, which the language
+// server writes for display, so the reader skips each content block that
+// identifies no agent, and reads the fields of a card one at a time: a card
+// whose title has another type still identifies its agent. A payload whose
+// render info has another shape states no agent, and an unreadable description
+// leaves the run without one.
+// testdata/antigravity_workflow_agents_conformance.json holds this reader and
+// the browser's to one rule.
+func (step antigravityStep) workflowRun() workflowRun {
+	if !step.runsWorkflow() {
+		return workflowRun{}
+	}
+	var run workflowRun
+	var args struct {
+		Description string `json:"Description"`
+	}
+	if json.Unmarshal([]byte(step.Metadata.ToolCall.ArgumentsJSON), &args) == nil {
+		run.Description = strings.TrimSpace(args.Description)
 	}
 	var payload struct {
-		Args   json.RawMessage `json:"args"`
 		Result struct {
 			StepRenderInfo struct {
 				ContentBlocks []json.RawMessage `json:"contentBlocks"`
@@ -308,24 +325,22 @@ func (step antigravityStep) workflowRun() (workflowRun, bool) {
 		} `json:"result"`
 	}
 	if len(step.Generic) == 0 || json.Unmarshal(step.Generic, &payload) != nil {
-		return workflowRun{}, true
-	}
-	var run workflowRun
-	var args struct {
-		Description string `json:"Description"`
-	}
-	if json.Unmarshal(payload.Args, &args) == nil {
-		run.Description = args.Description
+		return run
 	}
 	for _, raw := range payload.Result.StepRenderInfo.ContentBlocks {
 		var block struct {
-			Agent *workflowAgentCard `json:"agent"`
+			Agent map[string]json.RawMessage `json:"agent"`
 		}
-		if json.Unmarshal(raw, &block) == nil && block.Agent != nil && block.Agent.ConversationID != "" {
-			run.Agents = append(run.Agents, *block.Agent)
+		if json.Unmarshal(raw, &block) != nil {
+			continue
+		}
+		conversationID, _ := providerkit.RawString(block.Agent["conversationId"])
+		title, _ := providerkit.RawString(block.Agent["title"])
+		if conversationID != "" {
+			run.Agents = append(run.Agents, workflowAgentCard{ConversationID: conversationID, Title: strings.TrimSpace(title)})
 		}
 	}
-	return run, true
+	return run
 }
 
 // permissionInteraction is the permission that a step requests, as the

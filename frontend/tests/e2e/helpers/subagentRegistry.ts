@@ -161,6 +161,16 @@ export async function requireRegistryRow(
  * Read rendered IDs instead of the Hub's optimistic list.
  * A child can appear beside its parent, so its position does not identify it.
  */
+/** Wait until the registry row links a child agent, and return that agent's ID. */
+export async function registryRowChildAgentId(row: Locator): Promise<string> {
+  let childId = ''
+  await expect.poll(async () => {
+    childId = await row.getAttribute('data-child-agent-id') ?? ''
+    return childId
+  }).toMatch(/\S/)
+  return childId
+}
+
 export async function openChildTabFromRow(page: Page, row: Locator): Promise<string> {
   const agentTabs = page.locator(`${AGENT_TAB_SELECTOR}:visible`)
   const tabIds = async () => agentTabs.evaluateAll(tabs => tabs.map(tab => tab.getAttribute('data-tab-id') ?? ''))
@@ -168,11 +178,7 @@ export async function openChildTabFromRow(page: Page, row: Locator): Promise<str
   expect(beforeIds.every(id => id.trim() !== ''), 'every rendered agent tab has an ID').toBe(true)
   const before = new Set(beforeIds)
   expect(before.size, 'rendered agent tab IDs are unique').toBe(beforeIds.length)
-  let childId = ''
-  await expect.poll(async () => {
-    childId = await row.getAttribute('data-child-agent-id') ?? ''
-    return childId
-  }).toMatch(/\S/)
+  const childId = await registryRowChildAgentId(row)
   const expectedIds = [
     ...new Set([...before, childId]),
   ].sort()

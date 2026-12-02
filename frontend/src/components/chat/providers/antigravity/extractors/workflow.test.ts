@@ -1,23 +1,40 @@
 import type { AntigravityStep } from './toolCommon'
+import { readFileSync } from 'node:fs'
+import { dirname, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
+import { antigravityStep } from './toolCommon'
 import { antigravityWorkflowRequest, antigravityWorkflowResult } from './workflow'
 
-function workflowStep(args: Record<string, unknown>, contentBlocks: unknown[] = []): AntigravityStep {
-  return {
+/** A finished `run_workflow` step with the arguments and the rest of its native payload, as the parser reads it. */
+function parsedWorkflowStep(args: Record<string, unknown>, payload: Record<string, unknown>, metadata: Record<string, unknown> = {}): AntigravityStep {
+  const step = antigravityStep({
     type: 'CORTEX_STEP_TYPE_GENERIC',
     status: 'CORTEX_STEP_STATUS_DONE',
-    metadata: {},
-    toolCall: { id: 'workflow-call', name: 'run_workflow' },
-    args,
-    raw: {
-      generic: {
-        args,
-        result: {
-          stepRenderInfo: { contentBlocks },
-        },
+    metadata: {
+      ...metadata,
+      toolCall: {
+        id: 'workflow-call',
+        name: 'run_workflow',
+        argumentsJson: JSON.stringify(args),
       },
     },
-  }
+    ...payload,
+  })
+  if (!step)
+    throw new Error('The workflow step does not parse.')
+  return step
+}
+
+function workflowStep(args: Record<string, unknown>, contentBlocks: unknown[] = [], metadata: Record<string, unknown> = {}): AntigravityStep {
+  return parsedWorkflowStep(args, {
+    generic: {
+      args,
+      result: {
+        stepRenderInfo: { contentBlocks },
+      },
+    },
+  }, metadata)
 }
 
 function card(conversationId: string, title: string): Record<string, unknown> {
@@ -30,7 +47,7 @@ describe('antigravityWorkflowRequest', () => {
   it('reads the goal, and the inline script as preformatted text', () => {
     expect(antigravityWorkflowRequest(workflowStep({ Description: ' Review the change ', Script: 'print(1)', Cwd: '/work' }))).toEqual({
       description: 'Review the change',
-      agentType: 'workflow',
+      agentType: 'Workflow',
       prompt: 'print(1)',
       promptLabel: 'Script',
       promptFormat: 'pre',
@@ -54,9 +71,10 @@ describe('antigravityWorkflowRequest', () => {
     expect(request).not.toHaveProperty('metadata')
   })
 
-  it('names a workflow with no description by its kind', () => {
-    const request = antigravityWorkflowRequest(workflowStep({}))
+  it('names a workflow with no description by its kind, which it then states once', () => {
+    const request = antigravityWorkflowRequest(workflowStep({ Description: '  ' }))
     expect(request.description).toBe('Workflow')
+    expect(request).not.toHaveProperty('agentType')
     expect(request).not.toHaveProperty('metadata')
   })
 })
@@ -105,7 +123,7 @@ describe('antigravityWorkflowResult', () => {
           agentId: 'agent-2',
           outcome: 'completed',
           metadata: [],
-          body: '```json\n{\n  "verdict": "REFUTED"\n}\n```',
+          body: '```json\n{"verdict": "REFUTED"}\n```',
         },
         {
           description: 'Verify G03',
@@ -134,6 +152,7 @@ describe('antigravityWorkflowResult', () => {
           body: '',
         },
       ],
+      launchOutput: log,
     })
   })
 
@@ -171,47 +190,101 @@ describe('antigravityWorkflowResult', () => {
     expect(result?.agents[0]?.outcome).toBe(outcome)
   })
 
-  it('skips every block that names no agent', () => {
-    const step = workflowStep({}, [
-      'not an object',
-      { agent: 'not an object' },
-      {
-        agent: { title: 'No conversation' },
-      },
-      {
-        agent: { conversationId: 7, title: 'Not a string' },
-      },
-      card('agent-1', 'Readable'),
+  it('reads a line by the cascade ID that its own entry states, not by one that another report quotes', () => {
+    const result = antigravityWorkflowResult(workflowStep({}, [
+      card('conv-a', 'A'),
+      card('conv-b', 'B'),
+    ]), [
+      '- [agent:self] A: done (conv-a): "duplicate of (conv-b)"',
+      '- [agent:self] B: error (conv-b): crashed',
+    ].join('\n'))
+    expect(result?.agents.map(agent => [
+      agent.agentId,
+      agent.outcome,
+      agent.body,
+    ])).toEqual([
+      [
+        'conv-a',
+        'completed',
+        'duplicate of (conv-b)',
+      ],
+      [
+        'conv-b',
+        'failed',
+        'crashed',
+      ],
     ])
-    expect(antigravityWorkflowResult(step, '')?.agents.map(agent => agent.agentId)).toEqual(['agent-1'])
+  })
+
+  // A report can span lines, and so can a message that the script logs, whose line format no recording shows. The
+  // reader keeps the first line of a report, and the whole text stays with the launch.
+  it('keeps the first line of a report that spans lines, and the whole text as the launch output', () => {
+    const result = antigravityWorkflowResult(workflowStep({}, [
+      card('conv-a', 'A'),
+      card('conv-b', 'B'),
+    ]), [
+      '- [agent:self] A: done (conv-a): "ok"',
+      '- [agent:self] B: error (conv-b): first',
+      '  second',
+    ].join('\n'))
+    expect(result?.agents[1]?.body).toBe('first')
+    expect(result?.launchOutput).toContain('  second')
+  })
+
+  it('keeps each token of a JSON report, so a large number keeps its digits', () => {
+    const result = antigravityWorkflowResult(workflowStep({}, [
+      card('conv-a', 'A'),
+    ]), '- [agent:self] A: done (conv-a): {"id": 9007199254740993, "2": "b", "1": "a"}')
+    expect(result?.agents[0]?.body).toBe('```json\n{"id": 9007199254740993, "2": "b", "1": "a"}\n```')
   })
 
   it.each([
-    [
-      'no render info',
-      {
-        generic: { result: {} },
-      },
-    ],
-    [
-      'no result',
-      { generic: {} },
-    ],
-    ['no generic payload', {}],
-    [
-      'content blocks that are not a list',
-      {
-        generic: {
-          result: {
-            stepRenderInfo: { contentBlocks: 'none' },
-          },
-        },
-      },
-    ],
-  ])('states no launch for a step with %s', (_name, raw) => {
-    expect(antigravityWorkflowResult({
-      ...workflowStep({}),
-      raw,
-    }, '')).toBeUndefined()
+    ['0', '```json\n0\n```'],
+    ['false', '```json\nfalse\n```'],
+    ['null', ''],
+    ['"  "', ''],
+  ])('formats the report %s as the finish call formats the same value', (report, body) => {
+    const result = antigravityWorkflowResult(workflowStep({}, [
+      card('conv-a', 'A'),
+    ]), `- [agent:self] A: done (conv-a): ${report}`)
+    expect(result?.agents[0]?.body).toBe(body)
+  })
+
+  it('skips the card of the cascade that ran the workflow', () => {
+    const result = antigravityWorkflowResult(workflowStep({}, [
+      card('parent-cascade', 'The workflow itself'),
+      card('conv-a', 'A'),
+    ], {
+      sourceTrajectoryStepInfo: { cascadeId: 'parent-cascade' },
+    }), '')
+    expect(result?.agents.map(agent => agent.agentId)).toEqual(['conv-a'])
+  })
+})
+
+interface WorkflowAgentsCase {
+  why: string
+  generic?: unknown
+  agents: { conversationId: string, title: string }[]
+}
+
+/**
+ * The browser half of `testdata/antigravity_workflow_agents_conformance.json`. The Worker suite replays the same file
+ * against its own reader, so the transcript draws exactly the agents that the Worker opens.
+ */
+describe('antigravity workflow agent conformance', () => {
+  const fixturePath = resolve(dirname(fileURLToPath(import.meta.url)), '../../../../../../../testdata/antigravity_workflow_agents_conformance.json')
+  const fixture = JSON.parse(readFileSync(fixturePath, 'utf8')) as { cases: WorkflowAgentsCase[] }
+
+  // A fixture that loads no case would pass while it asserts nothing.
+  it('loads the shared fixture', () => {
+    expect(fixture.cases.length).toBeGreaterThan(0)
+  })
+
+  it.each(fixture.cases)('$why', (c) => {
+    const result = antigravityWorkflowResult(parsedWorkflowStep({}, 'generic' in c
+      ? { generic: c.generic }
+      : {}), '')
+    expect(result === undefined).toBe(c.agents.length === 0)
+    expect(result?.agents.map(agent => ({ conversationId: agent.registryKey, title: agent.description })) ?? []).toEqual(c.agents)
   })
 })

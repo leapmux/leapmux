@@ -54,9 +54,7 @@ func TestTurnEndCompletion(t *testing.T) {
 			Want: agent.MessageCompletionInterrupted,
 			Run: func(t *testing.T) *agenttest.Sink {
 				a, sink := testAgent(t)
-				feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
-					commandStep(contracts.AntigravityStepStatusCanceled, "run-1"),
-				}))
+				feedUpdate(t, a, commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusCanceled, "run-1"))
 				feedUpdate(t, a, idleAfter(executorTerminationUserCanceled, "run-1"))
 				return sink
 			},

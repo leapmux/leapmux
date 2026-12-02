@@ -622,6 +622,7 @@ describe('codeExecutionToolCall', () => {
     { provider: AgentProvider.LETTA, name: 'Workflow', field: 'script' },
     { provider: AgentProvider.CLAUDE_CODE, name: 'Workflow', field: 'script' },
     { provider: AgentProvider.QODER, name: 'Workflow', field: 'script' },
+    { provider: AgentProvider.ANTIGRAVITY_CLI, name: 'run_workflow', field: 'Script' },
     { provider: AgentProvider.AMP, name: 'code_exec', field: 'code' },
     { provider: AgentProvider.DIRAC, name: 'execute_command', field: 'script' },
     { provider: AgentProvider.REASONIX, name: 'run_script', field: 'script' },

@@ -80,7 +80,9 @@ function rowTitle(item: BackgroundTaskItem): string {
 }
 
 // Clean the group heading without changing the key that groups its rows.
-// The fallback key can contain a newline. The label can contain bidirectional controls.
+// The key that groupBackgroundTasks falls back to, for a group with no label
+// and no workflow row, can contain a newline. The label can contain
+// bidirectional controls.
 // Upsert.Clean already cleans group labels, but this function also accepts an exact native key.
 function groupHeading(label: string): string {
   return cleanName(label)

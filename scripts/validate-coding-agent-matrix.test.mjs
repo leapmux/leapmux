@@ -1477,7 +1477,7 @@ describe('validateCodingAgentMatrix', () => {
           counts[cell.support] += 1
       }
       // A deliberate change of a verdict changes these numbers. Update them with the checklist.
-      expect(counts).toEqual({ 'supported': 1235, 'agent-limit': 453, 'leapmux-limit': 17 })
+      expect(counts).toEqual({ 'supported': 1237, 'agent-limit': 451, 'leapmux-limit': 17 })
       for (const provider of [
         'claude-code',
         'codex',

@@ -217,4 +217,73 @@ describe('AgentResultBody', () => {
       expect(container.textContent).not.toContain('Agent "Verify G01" ')
     })
   })
+  describe('the state of a run', () => {
+    function registryRow(over: Partial<BackgroundTaskItem> = {}): BackgroundTaskItem {
+      return {
+        role: BackgroundTaskRole.CHILD_TASK,
+        rowKey: 'cascade-a',
+        kind: 'subagent',
+        childAgentId: 'child-agent-a',
+        title: 'Registry title',
+        activity: '',
+        status: 'succeeded',
+        ...over,
+      }
+    }
+
+    function run(over: Partial<AgentRun> = {}): AgentRun {
+      return {
+        description: 'Verify G01',
+        registryKey: 'cascade-a',
+        agentId: 'cascade-a',
+        outcome: 'unknown',
+        metadata: [],
+        body: '',
+        ...over,
+      }
+    }
+
+    function renderWithRow(source: AgentRun, row: BackgroundTaskItem) {
+      const subagents = subagentsFrom({
+        backgroundTask: () => row,
+      })
+      return render(() => (
+        <AgentResultBody
+          source={source}
+          {...(subagents !== undefined
+            ? {
+                context: { subagents },
+              }
+            : {})}
+        />
+      ))
+    }
+
+    it('takes the state of its registry row when the provider stated none', () => {
+      const { container } = renderWithRow(run(), registryRow({ status: 'stopped' }))
+      expect(container.textContent).toContain('Agent "Verify G01" stopped')
+    })
+
+    it('states an interrupted registry row in its own word', () => {
+      const { container } = renderWithRow(run(), registryRow({ status: 'interrupted' }))
+      expect(container.textContent).toContain('Agent "Verify G01" interrupted')
+    })
+
+    it('states nothing for a registry row that states no ended or running state', () => {
+      const { container } = renderWithRow(run(), registryRow({ status: 'pending' }))
+      expect(container.textContent).toContain('Agent "Verify G01"')
+      expect(container.textContent).not.toContain('Agent "Verify G01" ')
+    })
+
+    it('keeps the word that the provider stated over the registry row', () => {
+      const { container } = renderWithRow(run({ statusLabel: 'paused' }), registryRow({ status: 'stopped' }))
+      expect(container.textContent).toContain('Agent "Verify G01" paused')
+      expect(container.textContent).not.toContain('stopped')
+    })
+
+    it('keeps the outcome that the provider stated over the registry row', () => {
+      const { container } = renderWithRow(run({ outcome: 'completed' }), registryRow({ status: 'failed' }))
+      expect(container.textContent).toContain('Agent "Verify G01" completed')
+    })
+  })
 })

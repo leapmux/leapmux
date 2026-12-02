@@ -5,7 +5,8 @@ import { useCollapsedLines } from '../useCollapsedLines'
 
 /**
  * Render failure prose and unreadable result text as one collapsible plain-text body.
- * The row owns this fallback because no typed kind can interpret that result.
+ * The row owns this fallback because no typed kind can interpret that result. The agent
+ * kind also draws with it the text that a launch returned beside its agents.
  */
 export function PlainTextResult(props: { text: string, view: ToolRowView }): JSX.Element {
   const collapsed = useCollapsedLines({

@@ -3021,7 +3021,13 @@ const TOOL_VOCABULARY = {
       name: ANTIGRAVITY_TOOL.CallMcpTool,
       arguments: { ServerName: server, ToolName: tool, Arguments: input },
     }),
-    codeExecution: null,
+    // run_workflow runs a Python script. It returns the script's output in the same turn when the script ends within
+    // WaitMsBeforeAsync, which agy caps at 10000 ms; a longer script runs in the background.
+    codeExecution: (id, source) => ({
+      id,
+      name: ANTIGRAVITY_TOOL.RunWorkflow,
+      arguments: { Description: 'Run one script', Script: source, WaitMsBeforeAsync: 10000 },
+    }),
     workflowTools: [ANTIGRAVITY_TOOL.RunWorkflow],
   },
   [AgentProvider.MUSE_CODE]: {

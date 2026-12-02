@@ -12,6 +12,7 @@ import { ENDED_OUTCOME_ICON } from '../endedOutcomeIcon'
 import { ToolMetadata } from '../ToolMetadata'
 import { ToolStatusHeader } from '../ToolStatusHeader'
 import { textNeedsCollapse } from '../useCollapsedLines'
+import { PlainTextResult } from './plainTextResult'
 
 /** The subagent title: what it was asked to do, and the type that was asked. */
 export function renderAgentTitle(description: string, subagentType?: string): JSX.Element | null {
@@ -106,8 +107,11 @@ export const agentRenderer: ToolKindRenderer<'agent'> = {
   // about how the CALL ended. One such card among several leaves the row incomplete,
   // so the shared header states the call's outcome for it. A completed empty result
   // draws its own status below because no agent card can state the outcome.
+  // A failed call whose cards all ended otherwise, such as a workflow whose script raised
+  // after its agents finished, keeps the shared header, so the row still states the failure.
   statesOwnOutcome: call => isEmptyCompletedAgentResult(call)
-    || (call.result.agents.length > 0 && call.result.agents.every(agentRunStatesOutcome)),
+    || (call.result.agents.length > 0 && call.result.agents.every(agentRunStatesOutcome)
+      && (call.status !== 'failed' || call.result.agents.some(agent => agent.outcome === 'failed'))),
   requestExpandUiKey: MESSAGE_UI_KEY.AGENT_PROMPT,
   title(call, context) {
     // The registry title wins when the launch created one task: it says what the
@@ -156,23 +160,28 @@ export const agentRenderer: ToolKindRenderer<'agent'> = {
   withoutTypedResult: () => null,
   result(call: ResolvedCall<'agent'>, view) {
     return (
-      <Show
-        when={call.result.agents.length > 0}
-        fallback={isEmptyCompletedAgentResult(call)
-          ? <ToolStatusHeader icon={ENDED_OUTCOME_ICON.completed} title="Completed" />
-          : null}
-      >
-        <For each={call.result.agents}>
-          {agent => (
-            <AgentResultBody
-              source={agent}
-              {...(view.context !== undefined
-                ? { context: view.context }
-                : {})}
-            />
-          )}
-        </For>
-      </Show>
+      <>
+        <Show
+          when={call.result.agents.length > 0}
+          fallback={isEmptyCompletedAgentResult(call)
+            ? <ToolStatusHeader icon={ENDED_OUTCOME_ICON.completed} title="Completed" />
+            : null}
+        >
+          <For each={call.result.agents}>
+            {agent => (
+              <AgentResultBody
+                source={agent}
+                {...(view.context !== undefined
+                  ? { context: view.context }
+                  : {})}
+              />
+            )}
+          </For>
+        </Show>
+        <Show when={call.result.launchOutput}>
+          {text => <PlainTextResult text={text()} view={view} />}
+        </Show>
+      </>
     )
   },
   requestMeta(call: RequestSideCall<'agent'>): Partial<ToolKindMeta> {
@@ -194,10 +203,15 @@ export const agentRenderer: ToolKindRenderer<'agent'> = {
     }
   },
   resultMeta(call: ResolvedCall<'agent'>): ToolKindMeta {
+    // Copy copies what the row draws, in its order: each report, then the launch's own text.
+    const texts = [
+      ...call.result.agents.map(agent => agent.body),
+      call.result.launchOutput ?? '',
+    ]
     return {
-      collapsible: call.result.agents.some(agent => textNeedsCollapse(agent.body)),
+      collapsible: texts.some(text => textNeedsCollapse(text)),
       hasDiff: false,
-      copyableContent: () => call.result.agents.map(agent => agent.body).filter(Boolean).join('\n\n') || null,
+      copyableContent: () => texts.filter(Boolean).join('\n\n') || null,
     }
   },
 }

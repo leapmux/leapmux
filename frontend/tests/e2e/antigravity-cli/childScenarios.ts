@@ -114,6 +114,8 @@ export interface AntigravityWorkflow {
   description: string
   toolCall: MockModelToolCall
   agents: AntigravityWorkflowAgent[]
+  /** The gate of each agent, in agent order. Empty unless the scenario asks for gates. */
+  gates: readonly string[]
 }
 
 /**
@@ -186,6 +188,9 @@ export async function scriptAntigravityWorkflow(
     description,
     toolCall: antigravityRunWorkflowToolCall(`antigravity-workflow-${marker}`, { description, script, cwd: parent.workingDir }),
     agents,
+    gates: agents.flatMap(agent => agent.gate
+      ? [agent.gate]
+      : []),
   }
 }
 

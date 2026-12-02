@@ -59,7 +59,14 @@ export interface AgentRun {
   bodyLabel?: string
 }
 
-export interface AgentResult { agents: AgentRun[] }
+export interface AgentResult {
+  agents: AgentRun[]
+  /**
+   * The text that the launch itself returned beside the runs of its agents, such as the verdict of a workflow, its log
+   * and what its script printed. It can repeat what a run reports. Absent when the launch returned no text of its own.
+   */
+  launchOutput?: string
+}
 
 /**
  * The word one run's card states, from the provider's own prose or from the outcome.

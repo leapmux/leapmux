@@ -335,6 +335,11 @@ export function sortBackgroundTasks(items: BackgroundTaskItem[]): BackgroundTask
 // groupBackgroundTasks splits sorted items into an ungrouped block first, then
 // one block per group in first-seen order. Used by the sidebar list and the
 // indicator popover.
+//
+// A group's heading is the first label of its rows that states text, whichever
+// row sorts first. A group whose rows state none heads itself "Workflow" when
+// it holds a workflow row, else its key: a provider that leaves the label blank
+// must not show an internal key where a word fits.
 export function groupBackgroundTasks(items: BackgroundTaskItem[]): GroupedBackgroundTasks {
   const ungrouped: BackgroundTaskItem[] = []
   const groups: BackgroundTaskGroup[] = []
@@ -348,9 +353,21 @@ export function groupBackgroundTasks(items: BackgroundTaskItem[]): GroupedBackgr
     if (gi === undefined) {
       gi = groups.length
       indexByKey.set(it.groupKey, gi)
-      groups.push({ key: it.groupKey, label: it.groupLabel || it.groupKey, items: [] })
+      groups.push({ key: it.groupKey, label: '', items: [] })
     }
-    groups[gi]?.items.push(it)
+    const group = groups[gi]
+    if (!group)
+      continue
+    group.items.push(it)
+    if (!group.label && it.groupLabel?.trim())
+      group.label = it.groupLabel
+  }
+  for (const group of groups) {
+    if (!group.label) {
+      group.label = group.items.some(it => it.kind === 'workflow')
+        ? 'Workflow'
+        : group.key
+    }
   }
   return { ungrouped, groups }
 }

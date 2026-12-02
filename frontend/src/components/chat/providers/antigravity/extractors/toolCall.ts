@@ -1,4 +1,4 @@
-import type { ToolCall, ToolCallEnvelope, ToolCallSpecReaderTable, ToolCallSpecVariant, UnparsedToolResult } from '../../../model/toolCall'
+import type { ToolCall, ToolCallEnvelope, ToolCallSpecReaderTable, ToolCallSpecVariant, ToolResult, UnparsedToolResult } from '../../../model/toolCall'
 import type { ToolCallStatus } from '../../../model/toolCallStatus'
 import type { ToolKind } from '../../../model/toolKind'
 import type { ToolRequestByKind, ToolResultByKind } from '../../../model/tools'
@@ -130,16 +130,16 @@ function antigravityRunsWorkflow(step: AntigravityStep): boolean {
 }
 
 /**
- * The agents that a finished launch started.
+ * The agents that a finished launch that did not fail started.
  *
- * `invoke_subagent` states them in its own payload. `run_workflow` states them in its agent cards, and the log in its
- * result states how each one ended. A step that states no agent keeps its native text.
+ * `invoke_subagent` states them in its own payload. A `run_workflow` step with agent cards never reaches here (the
+ * `agent` reader reads its cards in every outcome), so a workflow step here states no agent and keeps its native text.
  */
 function antigravityLaunchResult(facts: AntigravityToolFacts, request: ToolRequestByKind['agent']): ToolResultByKind['agent'] | UnparsedToolResult {
   if (antigravityRunsWorkflow(facts.step)) {
-    return antigravityWorkflowResult(facts.step, facts.text) ?? (facts.text
+    return facts.text
       ? unparsedResult(facts.text)
-      : { agents: [] })
+      : { agents: [] }
   }
   return genericFallback(facts, 'invokeSubagent') ?? antigravityAgentResult(facts.step, request)
 }
@@ -166,15 +166,27 @@ function early<K extends ToolKind>(kind: K, facts: AntigravityToolFacts, request
   return null
 }
 
-function declared<K extends ToolKind>(kind: K): (facts: AntigravityToolFacts) => ToolCallSpecVariant<K> {
+/** The step's native text as an unparsed result, or undefined for a step that states no text. */
+function nativeTextResult(facts: AntigravityToolFacts): UnparsedToolResult | undefined {
+  return facts.text
+    ? unparsedResult(facts.text)
+    : undefined
+}
+
+/**
+ * The reader of a kind whose request the shared table reads. `readResult` reads the result of an answered step that
+ * did not fail, and by default keeps the step's native text.
+ */
+function declared<K extends ToolKind>(
+  kind: K,
+  readResult: (facts: AntigravityToolFacts) => ToolResult<K> | undefined = nativeTextResult,
+): (facts: AntigravityToolFacts) => ToolCallSpecVariant<K> {
   return (facts): ToolCallSpecVariant<K> => {
     const request = requestFor(kind, facts)
     const initial = early(kind, facts, request)
     if (initial)
       return initial
-    const result = facts.text
-      ? unparsedResult(facts.text)
-      : undefined
+    const result = readResult(facts)
     return {
       kind,
       request,
@@ -277,6 +289,20 @@ export const ANTIGRAVITY_TOOL_READERS: ToolCallSpecReaderTable<AntigravityToolFa
   write: fileChangeReader('write'),
   agent: (facts): ToolCallSpecVariant<'agent'> => {
     const request = requestFor('agent', facts)
+    // A finished workflow lists the agents that it launched in every outcome, beside its own text, so each agent stays
+    // reachable from the transcript. A killed workflow ends canceled with its cards and no log, and a failed one keeps
+    // its failure text. The step's lifecycle states how the call ended.
+    const workflow = facts.answered && antigravityRunsWorkflow(facts.step)
+      ? antigravityWorkflowResult(facts.step, facts.text)
+      : undefined
+    if (workflow) {
+      return {
+        kind: 'agent',
+        request,
+        title: request.description,
+        result: workflow,
+      }
+    }
     const initial = early('agent', facts, request)
     if (initial)
       return { ...initial, title: request.description }
@@ -322,20 +348,7 @@ export const ANTIGRAVITY_TOOL_READERS: ToolCallSpecReaderTable<AntigravityToolFa
   delete: declared('delete'),
   move: declared('move'),
   // `finish` is the one Antigravity tool of this kind: a workflow agent reports its result through it.
-  report: (facts): ToolCallSpecVariant<'report'> => {
-    const request = requestFor('report', facts)
-    const initial = early('report', facts, request)
-    if (initial)
-      return initial
-    const result = antigravityFinishReport(facts.args)
-    return {
-      kind: 'report',
-      request,
-      ...(result
-        ? { result }
-        : {}),
-    }
-  },
+  report: declared('report', facts => antigravityFinishReport(facts.args) ?? nativeTextResult(facts)),
   skill: declared('skill'),
   memory: declared('memory'),
   think: declared('think'),
@@ -361,6 +374,7 @@ const STEP_TYPE_KINDS: ReadonlyMap<string, ToolKind> = new Map<string, ToolKind>
   [ANTIGRAVITY_STEP_TYPE.McpTool, 'mcp'],
   [ANTIGRAVITY_STEP_TYPE.InvokeSubagent, 'agent'],
   [ANTIGRAVITY_STEP_TYPE.SearchWeb, 'web_search'],
+  [ANTIGRAVITY_STEP_TYPE.Finish, 'report'],
 ])
 
 function antigravityToolCall(row: AntigravityToolRow): ToolCall {

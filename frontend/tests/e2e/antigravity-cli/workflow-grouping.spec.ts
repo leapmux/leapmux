@@ -1,3 +1,5 @@
+import type { Locator } from '@playwright/test'
+import type { NativeSidebarSnapshot } from '../helpers/nativeSidebarSnapshot'
 import { expect } from '@playwright/test'
 import { BackgroundTaskKind, BackgroundTaskStatus } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { escapeRegExp } from '../../../src/lib/regexp'
@@ -11,6 +13,20 @@ import { backgroundTaskRows, expandBackgroundTasksSection, expectRowBecomesFinal
 import { assistantBubbles, chooseSettingsOption, expectNoControlBanner, sendMessage, toolCallRow, waitForAgentIdle, waitForSettingsIdle } from '../helpers/ui'
 import { exerciseUngroupedNativeChildren, expectRowsInWorkflowGroup } from '../helpers/workflowGrouping'
 import { openAntigravityRunningChild, scriptAntigravityWorkflow } from './childScenarios'
+
+/** Expect `count` agent rows, each with the status. */
+async function expectAgentRowStatuses(rows: Locator, count: number, status: 'running' | 'succeeded' | 'stopped'): Promise<void> {
+  await expect(rows).toHaveCount(count)
+  for (const row of await rows.all())
+    await expect(row).toHaveAttribute('data-status', status)
+}
+
+/** The group of each background task of the snapshot, ordered by task. */
+function groupings(snapshot: NativeSidebarSnapshot): { id: string, groupKey: string, groupLabel: string }[] {
+  return snapshot.backgroundTasks
+    .map(task => ({ id: task.id, groupKey: task.groupKey, groupLabel: task.groupLabel }))
+    .sort((left, right) => left.id.localeCompare(right.id))
+}
 
 antigravityTest('keeps two exact native child UUIDs distinct without an invented workflow group', async ({ native }) => {
   await exerciseUngroupedNativeChildren(native, {
@@ -29,9 +45,7 @@ antigravityTest('runs the agents of a native workflow under its group, with comm
   await waitForSettingsIdle(page)
   const parent = await currentNativeAgent(native)
   const workflow = await scriptAntigravityWorkflow(native, { agentCount: 2, gated: true })
-  const gates = workflow.agents.flatMap(agent => agent.gate
-    ? [agent.gate]
-    : [])
+  const gates = workflow.gates
   const heading = new RegExp(escapeRegExp(workflow.description))
   await withCleanup(async () => {
     const finalAnswer = 'The native workflow finished.'
@@ -53,9 +67,7 @@ antigravityTest('runs the agents of a native workflow under its group, with comm
 
     await expandBackgroundTasksSection(page)
     const agentRows = backgroundTaskRows(page, { kind: 'subagent' })
-    await expect(agentRows).toHaveCount(2)
-    for (const row of await agentRows.all())
-      await expect(row).toHaveAttribute('data-status', 'running')
+    await expectAgentRowStatuses(agentRows, workflow.agents.length, 'running')
     await expectRowsInWorkflowGroup([
       agentRows.nth(0),
       agentRows.nth(1),
@@ -101,9 +113,7 @@ antigravityTest('runs the agents of a native workflow under its group, with comm
       await expandBackgroundTasksSection(page)
       await expectRowBecomesFinal(page, workflowRow)
       await expect(workflowRow).toHaveAttribute('data-status', 'succeeded')
-      await expect(agentRows).toHaveCount(2)
-      for (const row of await agentRows.all())
-        await expect(row).toHaveAttribute('data-status', 'succeeded')
+      await expectAgentRowStatuses(agentRows, workflow.agents.length, 'succeeded')
       await expectRowsInWorkflowGroup([
         agentRows.nth(0),
         agentRows.nth(1),
@@ -114,8 +124,7 @@ antigravityTest('runs the agents of a native workflow under its group, with comm
     await proveFinished()
     await proveLaunchedAgents()
     const restored = await readNativeSidebarSnapshot(native, parent.id)
-    expect(restored.backgroundTasks.map(task => ({ id: task.id, groupKey: task.groupKey, groupLabel: task.groupLabel })).sort((left, right) => left.id.localeCompare(right.id)))
-      .toEqual(running.backgroundTasks.map(task => ({ id: task.id, groupKey: task.groupKey, groupLabel: task.groupLabel })).sort((left, right) => left.id.localeCompare(right.id)))
+    expect(groupings(restored)).toEqual(groupings(running))
 
     // The agent card on the parent's workflow call opens the agent's own tab, which holds its transcript with the
     // output of the command that Bypass approved.
@@ -141,9 +150,7 @@ antigravityTest('stops the agents of a native workflow that the parent kills', a
   const workflow = await scriptAntigravityWorkflow(native, { agentCount: 2, gated: true })
   const killGate = `antigravity-workflow-kill-${uniqueMarker()}`
   const gates = [
-    ...workflow.agents.flatMap(agent => agent.gate
-      ? [agent.gate]
-      : []),
+    ...workflow.gates,
     killGate,
   ]
   await withCleanup(async () => {
@@ -170,21 +177,21 @@ antigravityTest('stops the agents of a native workflow that the parent kills', a
       await modelScript.waitForGate(gate)
     await expandBackgroundTasksSection(page)
     const agentRows = backgroundTaskRows(page, { kind: 'subagent' })
-    await expect(agentRows).toHaveCount(2)
-    for (const row of await agentRows.all())
-      await expect(row).toHaveAttribute('data-status', 'running')
+    await expectAgentRowStatuses(agentRows, workflow.agents.length, 'running')
 
     await modelScript.releaseGate(killGate)
     await modelScript.waitForSteps(start + 3)
     await waitForAgentIdle(page)
     const workflowRow = backgroundTaskRows(page, { kind: 'workflow' }).first()
+    // The killed workflow's call still lists the agents that it had launched.
+    const workflowCall = toolCallRow(page, workflow.toolCall.id)
     const proveStopped = async () => {
       await expandBackgroundTasksSection(page)
       await expectRowBecomesFinal(page, workflowRow)
       await expect(workflowRow).toHaveAttribute('data-status', 'stopped')
-      await expect(agentRows).toHaveCount(2)
-      for (const row of await agentRows.all())
-        await expect(row).toHaveAttribute('data-status', 'stopped')
+      await expectAgentRowStatuses(agentRows, workflow.agents.length, 'stopped')
+      for (const agent of workflow.agents)
+        await expect(workflowCall).toContainText(agent.title)
     }
     await proveStopped()
     const snapshot = await readNativeSidebarSnapshot(native, parent.id)

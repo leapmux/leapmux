@@ -123,7 +123,7 @@ When an agent reports a to-do list or a session goal, the **Goals & To-dos** sid
 
 ### Subagents and Background tasks
 
-When a provider spawns child subagents or background shell tasks, LeapMux lists their live statuses in the **Background tasks** sidebar section and on the thinking-indicator chip. Dynamic workflows group their child subagents under one workflow row. Click any subagent with a transcript to open it in its own tab. You can click it in the sidebar, or click its name on the card that its launch draws in the transcript. Closing that tab leaves the subagent's transcript intact so you can reopen it later.
+When a provider spawns child subagents or background shell tasks, LeapMux lists their live statuses in the **Background tasks** sidebar section and on the thinking-indicator chip. Dynamic workflows group their child subagents under one workflow row. Click any subagent with a transcript in the sidebar to open it in its own tab. When a launch card in the transcript lists the subagent by name, you can also click that name. Closing that tab leaves the subagent's transcript intact so you can reopen it later.
 
 ## Permission and approval prompts
 

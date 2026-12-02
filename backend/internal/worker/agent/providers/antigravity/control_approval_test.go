@@ -2,7 +2,6 @@ package antigravity
 
 import (
 	"encoding/json"
-	"fmt"
 	"net/http"
 	"path/filepath"
 	"sync/atomic"
@@ -18,29 +17,27 @@ import (
 )
 
 // unreadablePermission is a permission whose resource LeapMux cannot read.
-// No permission mode answers it, so it stays a request for the user even in
-// Bypass.
+// Only Bypass answers it without the user.
 const unreadablePermission = `{"permission":{"resource":"a resource that is not an object","actionDescription":"Approve the unreadable resource"}}`
+
+// requestedPermission is the interaction of a step that asks for the
+// permission to do the action on the target.
+func requestedPermission(action, target string) json.RawMessage {
+	// A map of strings always marshals.
+	raw, _ := json.Marshal(map[string]any{"permission": map[string]any{"resource": map[string]any{"action": action, "target": target}}})
+	return raw
+}
 
 func seedApprovalControl(t *testing.T, a *Agent, index int, action, target string) *antigravityControl {
 	t.Helper()
-	interaction, err := json.Marshal(map[string]any{"permission": map[string]any{
-		"resource": map[string]any{"action": action, "target": target}, "actionDescription": "Approve " + target,
-	}})
-	require.NoError(t, err)
-	return seedControl(t, a, index, interaction)
+	return seedControl(t, a, index, requestedPermission(action, target))
 }
 
 // seedControl installs the control of a step at index that waits for an
 // answer to the interaction.
 func seedControl(t *testing.T, a *Agent, index int, interaction json.RawMessage) *antigravityControl {
 	t.Helper()
-	raw, err := json.Marshal(map[string]any{
-		"type": contracts.AntigravityStepTypeGeneric, "status": contracts.AntigravityStepStatusWaiting,
-		"metadata":             map[string]any{"toolCall": map[string]any{"id": fmt.Sprintf("call-%d", index), "name": "run_command"}},
-		"requestedInteraction": interaction,
-	})
-	require.NoError(t, err)
+	raw := waitingStep(string(interaction), 0)
 	step, err := decodeStep(raw)
 	require.NoError(t, err)
 	a.Mu.Lock()
@@ -111,7 +108,7 @@ func TestAntigravityAutomaticApprovalChecksRefusalFreshness(t *testing.T) {
 	for _, mutation := range []string{"pending", "retired", "replaced"} {
 		t.Run(mutation, func(t *testing.T) {
 			a, sink := publicationTestAgent(t, nil)
-			original := seedApprovalControl(t, a, 0, contracts.AntigravityPermissionActionCommand, "original command")
+			original := seedApprovalControl(t, a, 0, contracts.AntigravityPermissionActionWriteFile, filepath.Join(a.workspace, "original.txt"))
 			entered := make(chan struct{}, 1)
 			release, unblock := newTestGate(t)
 			var requests atomic.Int32
@@ -122,13 +119,14 @@ func TestAntigravityAutomaticApprovalChecksRefusalFreshness(t *testing.T) {
 				w.WriteHeader(http.StatusInternalServerError)
 				_, _ = w.Write([]byte("input not registered"))
 			})
-			a.UpdateSettings(optionmap.Map{"permissionMode": contracts.AntigravityModeBypass})
+			a.UpdateSettings(optionmap.Map{"permissionMode": contracts.AntigravityModeAcceptEdits})
 			receiveTestValue(t, entered)
 			var replacement *antigravityControl
 			if mutation != "pending" {
 				a.withdrawInteraction(a.root, 0)
 				if mutation == "replaced" {
-					replacement = seedControl(t, a, 0, json.RawMessage(unreadablePermission))
+					// Accept-edits leaves a command to the user.
+					replacement = seedApprovalControl(t, a, 0, contracts.AntigravityPermissionActionCommand, "replacement command")
 				}
 			}
 			unblock()
@@ -153,11 +151,8 @@ func TestAntigravityAutomaticApprovalChecksRefusalFreshness(t *testing.T) {
 // permission: it answers the permissions that the mode allows, and publishes
 // the rest for the user.
 func TestAntigravityPermissionModeChangesReuseApprovalPolicy(t *testing.T) {
-	permission := func(action, target string) json.RawMessage {
-		raw, err := json.Marshal(map[string]any{"permission": map[string]any{"resource": map[string]any{"action": action, "target": target}}})
-		require.NoError(t, err)
-		return raw
-	}
+	// A workflow script outside a trusted workspace asks for this.
+	unsandboxed := requestedPermission("unsandboxed", "print('workflow')")
 	for _, scenario := range []struct {
 		name        string
 		interaction func(workspace string) json.RawMessage
@@ -167,20 +162,21 @@ func TestAntigravityPermissionModeChangesReuseApprovalPolicy(t *testing.T) {
 		{
 			name: "bypass answers a command",
 			interaction: func(string) json.RawMessage {
-				return permission(contracts.AntigravityPermissionActionCommand, "echo marker")
+				return requestedPermission(contracts.AntigravityPermissionActionCommand, "echo marker")
 			},
 			mode: contracts.AntigravityModeBypass, answered: true,
 		},
 		{
-			// A workflow script outside a trusted workspace asks for this.
 			name:        "bypass answers an unsandboxed run",
-			interaction: func(string) json.RawMessage { return permission("unsandboxed", "print('workflow')") },
+			interaction: func(string) json.RawMessage { return unsandboxed },
 			mode:        contracts.AntigravityModeBypass, answered: true,
 		},
 		{
-			name:        "bypass answers an action that LeapMux has no title for",
-			interaction: func(string) json.RawMessage { return permission("download_url", "https://example.com/archive.zip") },
-			mode:        contracts.AntigravityModeBypass, answered: true,
+			name: "bypass answers an action that LeapMux has no title for",
+			interaction: func(string) json.RawMessage {
+				return requestedPermission("download_url", "https://example.com/archive.zip")
+			},
+			mode: contracts.AntigravityModeBypass, answered: true,
 		},
 		{
 			name:        "bypass answers a permission with no action",
@@ -188,32 +184,44 @@ func TestAntigravityPermissionModeChangesReuseApprovalPolicy(t *testing.T) {
 			mode:        contracts.AntigravityModeBypass, answered: true,
 		},
 		{
-			name:        "bypass leaves an unreadable permission to the user",
+			name:        "bypass answers a permission whose resource LeapMux cannot read",
 			interaction: func(string) json.RawMessage { return json.RawMessage(unreadablePermission) },
-			mode:        contracts.AntigravityModeBypass,
+			mode:        contracts.AntigravityModeBypass, answered: true,
+		},
+		{
+			name: "bypass answers a permission whose target has another shape",
+			interaction: func(string) json.RawMessage {
+				return json.RawMessage(`{"permission":{"resource":{"action":"command","target":{"commandLine":"ls"}}}}`)
+			},
+			mode: contracts.AntigravityModeBypass, answered: true,
+		},
+		{
+			name:        "accept-edits leaves a permission whose resource LeapMux cannot read to the user",
+			interaction: func(string) json.RawMessage { return json.RawMessage(unreadablePermission) },
+			mode:        contracts.AntigravityModeAcceptEdits,
 		},
 		{
 			name: "accept-edits answers a write inside the workspace",
 			interaction: func(workspace string) json.RawMessage {
-				return permission(contracts.AntigravityPermissionActionWriteFile, filepath.Join(workspace, "new.txt"))
+				return requestedPermission(contracts.AntigravityPermissionActionWriteFile, filepath.Join(workspace, "new.txt"))
 			},
 			mode: contracts.AntigravityModeAcceptEdits, answered: true,
 		},
 		{
 			name: "accept-edits leaves a write outside the workspace to the user",
-			interaction: func(string) json.RawMessage {
-				return permission(contracts.AntigravityPermissionActionWriteFile, filepath.Join(t.TempDir(), "outside.txt"))
+			interaction: func(workspace string) json.RawMessage {
+				return requestedPermission(contracts.AntigravityPermissionActionWriteFile, filepath.Join(filepath.Dir(workspace), "outside.txt"))
 			},
 			mode: contracts.AntigravityModeAcceptEdits,
 		},
 		{
 			name:        "accept-edits leaves an unsandboxed run to the user",
-			interaction: func(string) json.RawMessage { return permission("unsandboxed", "print('workflow')") },
+			interaction: func(string) json.RawMessage { return unsandboxed },
 			mode:        contracts.AntigravityModeAcceptEdits,
 		},
 		{
 			name:        "default leaves an unsandboxed run to the user",
-			interaction: func(string) json.RawMessage { return permission("unsandboxed", "print('workflow')") },
+			interaction: func(string) json.RawMessage { return unsandboxed },
 			mode:        contracts.AntigravityModeDefault,
 		},
 	} {
@@ -226,11 +234,6 @@ func TestAntigravityPermissionModeChangesReuseApprovalPolicy(t *testing.T) {
 				_, _ = w.Write([]byte(`{}`))
 			})
 			a.UpdateSettings(optionmap.Map{"permissionMode": scenario.mode})
-			if scenario.mode == contracts.AntigravityModeDefault {
-				// Default is the initial mode, so the switch changes nothing and
-				// queues no approval work. Run the policy as a new step does.
-				a.queuePermissionApprovals()
-			}
 			waitForApprovalWork(t, a)
 			if scenario.answered {
 				assert.Equal(t, int32(1), requests.Load())
@@ -303,8 +306,10 @@ func TestAntigravityAutomaticApprovalDropsAReplacedInteraction(t *testing.T) {
 	a.rpc = rpc
 	a.Mu.Unlock()
 	sink.fail.Store(true)
-	approvable := waitingStep(`{"permission":{"resource":{"action":"command","target":"echo approved"}}}`, 0)
-	manual := waitingStep(unreadablePermission, 0)
+	// Accept-edits answers the write inside the workspace and leaves the
+	// command to the user.
+	approvable := waitingStep(string(requestedPermission(contracts.AntigravityPermissionActionWriteFile, filepath.Join(a.workspace, "approved.txt"))), 0)
+	manual := waitingStep(string(requestedPermission(contracts.AntigravityPermissionActionCommand, "echo manual")), 0)
 	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0, 1}, []json.RawMessage{approvable, manual}))
 	require.Zero(t, sink.PublishedControlCount(), "both publications wait in the output queue")
 	a.Mu.Lock()
@@ -316,7 +321,7 @@ func TestAntigravityAutomaticApprovalDropsAReplacedInteraction(t *testing.T) {
 	var unblock func()
 	sink.release, unblock = newTestGate(t)
 
-	a.UpdateSettings(optionmap.Map{"permissionMode": contracts.AntigravityModeBypass})
+	a.UpdateSettings(optionmap.Map{"permissionMode": contracts.AntigravityModeAcceptEdits})
 	receiveTestValue(t, sink.entered)
 	a.Mu.Lock()
 	claimed := approved.approvalClaimed
@@ -380,8 +385,10 @@ func TestAntigravityPermissionModeRevokesUnclaimedApprovals(t *testing.T) {
 
 func TestAntigravityDowngradeBeforeApprovalDispatch(t *testing.T) {
 	a, sink := publicationTestAgent(t, nil)
-	first := seedApprovalControl(t, a, 0, contracts.AntigravityPermissionActionCommand, "command")
-	second := seedControl(t, a, 1, json.RawMessage(unreadablePermission))
+	// Accept-edits answers the first, a write inside the workspace, and leaves
+	// the second, a command, to the user.
+	first := seedApprovalControl(t, a, 0, contracts.AntigravityPermissionActionWriteFile, filepath.Join(a.workspace, "first.txt"))
+	second := seedApprovalControl(t, a, 1, contracts.AntigravityPermissionActionCommand, "command")
 	sink.entered = make(chan struct{}, 2)
 	var unblock func()
 	sink.release, unblock = newTestGate(t)
@@ -390,7 +397,7 @@ func TestAntigravityDowngradeBeforeApprovalDispatch(t *testing.T) {
 		sent.Add(1)
 		_, _ = w.Write([]byte(`{}`))
 	})
-	a.UpdateSettings(optionmap.Map{agent.OptionIDPermissionMode: contracts.AntigravityModeBypass})
+	a.UpdateSettings(optionmap.Map{agent.OptionIDPermissionMode: contracts.AntigravityModeAcceptEdits})
 	receiveTestValue(t, sink.entered)
 	a.UpdateSettings(optionmap.Map{agent.OptionIDPermissionMode: contracts.AntigravityModeDefault})
 	unblock()

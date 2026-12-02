@@ -291,27 +291,28 @@ func TestAntigravityControlPublicationWithdrawsARequestThatAnUnanswerableInterac
 
 // LeapMux reads an interaction's fields leniently, as ReadControlRequest
 // does. A permission whose resource the approval policy cannot read is the
-// user's to answer, and a question list that holds an element that is no
-// question is still a question. Neither leaves the step waiting with no
-// request.
+// user's to answer outside Bypass, and a question list that holds an element
+// that is no question is still a question, even in Bypass. Neither leaves the
+// step waiting with no request.
 func TestAntigravityControlPublicationPublishesAnInteractionItReadsInPart(t *testing.T) {
 	for name, tc := range map[string]struct {
 		interaction string
+		mode        string
 		question    bool
 	}{
-		"a permission with no readable resource": {interaction: `{"permission":{"resource":"echo marker"}}`},
-		"a question list with a non-question":    {interaction: `{"askQuestion":{"questions":[{"question":"Continue?","options":[]},7]}}`, question: true},
+		"a permission with no readable resource": {interaction: `{"permission":{"resource":"echo marker"}}`, mode: contracts.AntigravityModeDefault},
+		"a question list with a non-question":    {interaction: `{"askQuestion":{"questions":[{"question":"Continue?","options":[]},7]}}`, mode: contracts.AntigravityModeBypass, question: true},
 	} {
 		t.Run(name, func(t *testing.T) {
 			a, sink := publicationTestAgent(t, nil)
 			rpc, server := newRecordedLanguageServer(t)
 			a.Mu.Lock()
 			a.rpc = rpc
-			a.mode = contracts.AntigravityModeBypass
+			a.mode = tc.mode
 			a.Mu.Unlock()
 			feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{waitingStep(tc.interaction, 0)}))
 			waitForApprovalWork(t, a)
-			assert.Empty(t, server.answered(), "the policy approves only a permission that it reads")
+			assert.Empty(t, server.answered(), "no policy of this mode answers the interaction")
 			require.Equal(t, 1, sink.PublishedControlCount())
 			assert.Empty(t, sink.Notifications())
 			prompt := agenttest.ControlPromptOf(antigravityProvider{}, sink.LastPublishedControl().Payload)

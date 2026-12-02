@@ -13,7 +13,7 @@ describe('antigravityFinishReport', () => {
         reasons: ['guarded'],
       },
     })).toEqual({
-      text: '```json\n{\n  "verdict": "REFUTED",\n  "reasons": [\n    "guarded"\n  ]\n}\n```',
+      text: '```json\n{\n    "verdict": "REFUTED",\n    "reasons": ["guarded"]\n}\n```',
       format: 'markdown',
     })
   })

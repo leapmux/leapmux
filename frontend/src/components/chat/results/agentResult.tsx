@@ -1,44 +1,61 @@
 import type { LucideIcon } from 'lucide-solid'
 import type { JSX } from 'solid-js'
 import type { AgentRun, AgentRunStatus } from '../model/tools/agent'
-import type { ToolResultRenderContext } from '../renderContext'
+import type { SubagentNavigation, ToolResultRenderContext } from '../renderContext'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import Bot from 'lucide-solid/icons/bot'
 import { Show } from 'solid-js'
+import { BACKGROUND_TASK_STATUS_TOKEN } from '~/generated/contracts/worker-vocab'
 import { clipFirstLine } from '~/lib/clipFirstLine'
-import { opensSubagentTranscript } from '~/stores/chatBackgroundTasks'
 import { getToolResultExpanded } from '../messageRenderers'
 import { agentRunStatusLabel } from '../model/tools/agent'
-import { toolRecipientLink, toolResultPrompt } from '../toolStyles.css'
+import { toolResultPrompt } from '../toolStyles.css'
 import { CollapsibleContent } from './CollapsibleContent'
 import { ENDED_OUTCOME_ICON } from './endedOutcomeIcon'
+import { SubagentLink } from './SubagentLink'
 import { ToolMetadata } from './ToolMetadata'
 import { ToolStatusHeader } from './ToolStatusHeader'
 import { useCollapsedFlag } from './useCollapsedLines'
 
 /**
- * The description that names a run: its own, else the title of its registry row. It is limited so that the outcome
- * stays visible in the status header.
+ * The description that identifies a run: its own, else the title of its registry row. It is limited so that the
+ * outcome stays visible in the status header.
  */
-function agentRunDescription(source: AgentRun, context?: ToolResultRenderContext): string {
-  return clipFirstLine(source.description || (source.registryKey
-    ? context?.subagents?.row(source.registryKey)?.title ?? ''
-    : ''), 80)
+function agentRunDescription(source: AgentRun, row: BackgroundTaskItem | undefined): string {
+  return clipFirstLine(source.description || (row?.title ?? ''), 80)
 }
 
 /**
- * The registry row whose transcript the card opens, or undefined when the card can open none: the run states no
- * registry key, the registry holds no such row, the row owns no transcript (a shell row, or a subagent whose provider
- * never linked one), or the host supplies no opener.
+ * The state that a registry row gives a run whose provider stated none, in the words of the card. A pending, paused or
+ * unknown row states nothing, as the run itself did not. The table is exhaustive, so a new registry status fails to
+ * compile until it chooses a card state.
  */
-function openableAgentRun(source: AgentRun, context?: ToolResultRenderContext): BackgroundTaskItem | undefined {
-  const navigation = context?.subagents
-  if (!source.registryKey || !navigation?.open)
-    return undefined
-  const item = navigation.row(source.registryKey)
-  return item && opensSubagentTranscript(item)
-    ? item
+const REGISTRY_RUN_STATE: Record<BackgroundTaskItem['status'], Pick<AgentRun, 'outcome' | 'statusLabel'> | undefined> = {
+  [BACKGROUND_TASK_STATUS_TOKEN.Pending]: undefined,
+  [BACKGROUND_TASK_STATUS_TOKEN.Running]: { outcome: 'running' },
+  [BACKGROUND_TASK_STATUS_TOKEN.Paused]: undefined,
+  [BACKGROUND_TASK_STATUS_TOKEN.Succeeded]: { outcome: 'completed' },
+  [BACKGROUND_TASK_STATUS_TOKEN.Failed]: { outcome: 'failed' },
+  [BACKGROUND_TASK_STATUS_TOKEN.Stopped]: { outcome: 'stopped' },
+  [BACKGROUND_TASK_STATUS_TOKEN.Interrupted]: { outcome: 'stopped', statusLabel: 'interrupted' },
+  [BACKGROUND_TASK_STATUS_TOKEN.EndedWithUnknownOutcome]: undefined,
+}
+
+/**
+ * The run as its card states it: the state that the provider stated, else the state of its registry row. The provider
+ * keeps precedence, because its own report can say more than the row, such as a workflow agent that failed its
+ * workflow.
+ */
+function cardRun(source: AgentRun, row: BackgroundTaskItem | undefined): AgentRun {
+  const state = source.outcome === 'unknown' && !source.statusLabel && row
+    ? REGISTRY_RUN_STATE[row.status]
     : undefined
+  return state
+    ? {
+        ...source,
+        ...state,
+      }
+    : source
 }
 
 /**
@@ -46,8 +63,8 @@ function openableAgentRun(source: AgentRun, context?: ToolResultRenderContext): 
  * `SendMessageRecipient` opens the tab of a recipient. Without one, the identity stays plain text rather than posing
  * as a control.
  */
-function AgentRunTitle(props: { source: AgentRun, context?: ToolResultRenderContext }): JSX.Element {
-  const description = () => agentRunDescription(props.source, props.context)
+function AgentRunTitle(props: { source: AgentRun, row: BackgroundTaskItem | undefined, navigation: SubagentNavigation | undefined }): JSX.Element {
+  const description = () => agentRunDescription(props.source, props.row)
   const identity = () => description() || props.source.agentId
   const quote = () => description()
     ? '"'
@@ -58,18 +75,9 @@ function AgentRunTitle(props: { source: AgentRun, context?: ToolResultRenderCont
       Agent
       <Show when={identity()}>
         {` ${quote()}`}
-        <Show when={openableAgentRun(props.source, props.context)} fallback={identity()}>
-          {item => (
-            <button
-              type="button"
-              class={toolRecipientLink}
-              data-testid="agent-run-open"
-              onClick={() => props.context?.subagents?.open?.(item())}
-            >
-              {identity()}
-            </button>
-          )}
-        </Show>
+        <SubagentLink row={props.row} navigation={props.navigation} testId="agent-run-open" fallback={identity()}>
+          {identity()}
+        </SubagentLink>
         {quote()}
       </Show>
       <Show when={status()}>{` ${status()}`}</Show>
@@ -100,18 +108,18 @@ export function AgentResultBody(props: { source: AgentRun, context?: ToolResultR
     text: () => props.source.body,
     expanded: () => getToolResultExpanded(props.context),
   })
-  const icon = () => AGENT_OUTCOME_ICON[props.source.outcome] ?? Bot
+  // The registry row of the run, which a run with no registry key has none of.
+  const row = () => props.source.registryKey
+    ? props.context?.subagents?.row(props.source.registryKey)
+    : undefined
+  // The card states the registry's state for a run whose provider stated none. The shared header still reads the
+  // provider's own state (statesOwnOutcome), so it keeps stating the call's outcome for such a run.
+  const run = () => cardRun(props.source, row())
+  const icon = () => AGENT_OUTCOME_ICON[run().outcome] ?? Bot
   return (
     <ToolStatusHeader
       icon={icon()}
-      title={(
-        <AgentRunTitle
-          source={props.source}
-          {...(props.context !== undefined
-            ? { context: props.context }
-            : {})}
-        />
-      )}
+      title={<AgentRunTitle source={run()} row={row()} navigation={props.context?.subagents} />}
     >
       <ToolMetadata items={props.source.metadata} />
       <Show when={props.source.body}>
