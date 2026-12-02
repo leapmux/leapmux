@@ -49,6 +49,7 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	record.raw = append(json.RawMessage(nil), raw...)
 	record.modelUsage = step.Metadata.ModelUsage
 	record.toolStep = isToolStep(step)
+	record.workflow = step.Metadata.ToolCall.Name == contracts.AntigravityToolRunWorkflow
 	spanID := record.spanID
 	if spanID == "" {
 		spanID = step.Metadata.ToolCall.ID
@@ -62,9 +63,7 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	if step.Type == contracts.AntigravityStepTypePlannerResponse {
 		a.applyPlannerResponse(state, index, step)
 	}
-	if step.Type == contracts.AntigravityStepTypeInvokeSubagent {
-		a.linkSubagentResults(state, index, step)
-	}
+	a.linkChildren(state, index, step)
 	if step.Type == contracts.AntigravityStepTypeErrorMessage && !isOpenStepStatus(step.Status) {
 		a.Mu.Lock()
 		state.heldErrorStep = append(json.RawMessage(nil), raw...)
@@ -371,9 +370,7 @@ func (a *Agent) finalizeStep(state *cascadeState, index int, step antigravitySte
 	if step.Type == contracts.AntigravityStepTypePlannerResponse {
 		state.sink.ReportProgress(agent.CompleteModelProgress(stepMessageKey(state.id, index)))
 	}
-	if step.Type == contracts.AntigravityStepTypeInvokeSubagent {
-		a.linkSubagentResults(state, index, step)
-	}
+	a.linkChildren(state, index, step)
 	for _, background := range a.backgroundForStep(state, index) {
 		a.finishBackgroundStep(state, background, step)
 	}

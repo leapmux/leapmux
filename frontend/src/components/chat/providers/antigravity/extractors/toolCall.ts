@@ -6,7 +6,7 @@ import type { FileChangeResult } from '../../../model/tools/fileChange'
 import type { ToolRequestOverrides } from '../../defaultToolRequests'
 import type { AntigravityStep } from './toolCommon'
 import type { MessageCompletion } from '~/generated/proto/leapmux/v1/agent_pb'
-import { ANTIGRAVITY_STEP_STATUS, ANTIGRAVITY_STEP_TYPE } from '~/generated/contracts/antigravity-protocol'
+import { ANTIGRAVITY_STEP_STATUS, ANTIGRAVITY_STEP_TYPE, ANTIGRAVITY_TOOL } from '~/generated/contracts/antigravity-protocol'
 import { pickObject, pickString } from '~/lib/jsonPick'
 import { createToolCall } from '../../../model/createToolCall'
 import { failedResult, readToolCallSpec, unparsedResult } from '../../../model/toolCall'
@@ -19,8 +19,10 @@ import { antigravityFileChange, antigravityLandedChanges } from './fileEdit'
 import { antigravityMcpRequest, antigravityMcpResult } from './mcp'
 import { antigravityQuestionRequest, antigravityQuestionResult } from './question'
 import { antigravityReadImages, antigravityReadRequest, antigravityReadResult } from './read'
+import { antigravityFinishReport } from './report'
 import { antigravityGenericResult, antigravityStepDeclined, antigravityStepFailed, antigravityStepOpen, antigravityToolName } from './toolCommon'
 import { antigravityWebSearchRequest, antigravityWebSearchResult } from './webSearch'
+import { antigravityWorkflowRequest, antigravityWorkflowResult } from './workflow'
 
 /**
  * One row's own native step.
@@ -97,7 +99,9 @@ export const ANTIGRAVITY_TOOL_REQUEST_OVERRIDES: ToolRequestOverrides<Antigravit
   edit: fileChangeRequest,
   write: fileChangeRequest,
   agent: (_args, facts): ToolRequestByKind['agent'] => {
-    const request = antigravityAgentRequest(facts.step)
+    const request = antigravityRunsWorkflow(facts.step)
+      ? antigravityWorkflowRequest(facts.step)
+      : antigravityAgentRequest(facts.step)
     return {
       ...request,
       ...(facts.registryKey
@@ -118,6 +122,26 @@ export const ANTIGRAVITY_TOOL_REQUEST_OVERRIDES: ToolRequestOverrides<Antigravit
   }),
   question: (_args, facts): ToolRequestByKind['question'] => antigravityQuestionRequest(facts.step),
   web_search: (_args, facts): ToolRequestByKind['web_search'] => antigravityWebSearchRequest(facts.step),
+}
+
+/** Whether the step runs a workflow, which launches its agents through a script rather than one by one. */
+function antigravityRunsWorkflow(step: AntigravityStep): boolean {
+  return antigravityToolName(step) === ANTIGRAVITY_TOOL.RunWorkflow
+}
+
+/**
+ * The agents that a finished launch started.
+ *
+ * `invoke_subagent` states them in its own payload. `run_workflow` states them in its agent cards, and the log in its
+ * result states how each one ended. A step that states no agent keeps its native text.
+ */
+function antigravityLaunchResult(facts: AntigravityToolFacts, request: ToolRequestByKind['agent']): ToolResultByKind['agent'] | UnparsedToolResult {
+  if (antigravityRunsWorkflow(facts.step)) {
+    return antigravityWorkflowResult(facts.step, facts.text) ?? (facts.text
+      ? unparsedResult(facts.text)
+      : { agents: [] })
+  }
+  return genericFallback(facts, 'invokeSubagent') ?? antigravityAgentResult(facts.step, request)
 }
 
 function requestFor<K extends ToolKind>(kind: K, facts: AntigravityToolFacts): ToolRequestByKind[K] {
@@ -260,7 +284,7 @@ export const ANTIGRAVITY_TOOL_READERS: ToolCallSpecReaderTable<AntigravityToolFa
       kind: 'agent',
       request,
       title: request.description,
-      result: genericFallback(facts, 'invokeSubagent') ?? antigravityAgentResult(facts.step, request),
+      result: antigravityLaunchResult(facts, request),
     }
   },
   mcp: structuredReader('mcp', 'mcpTool', antigravityMcpResult),
@@ -297,7 +321,21 @@ export const ANTIGRAVITY_TOOL_READERS: ToolCallSpecReaderTable<AntigravityToolFa
   chart: declared('chart'),
   delete: declared('delete'),
   move: declared('move'),
-  report: declared('report'),
+  // `finish` is the one Antigravity tool of this kind: a workflow agent reports its result through it.
+  report: (facts): ToolCallSpecVariant<'report'> => {
+    const request = requestFor('report', facts)
+    const initial = early('report', facts, request)
+    if (initial)
+      return initial
+    const result = antigravityFinishReport(facts.args)
+    return {
+      kind: 'report',
+      request,
+      ...(result
+        ? { result }
+        : {}),
+    }
+  },
   skill: declared('skill'),
   memory: declared('memory'),
   think: declared('think'),

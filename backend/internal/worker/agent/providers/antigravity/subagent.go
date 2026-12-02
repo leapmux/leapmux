@@ -7,8 +7,10 @@ import (
 	"log/slog"
 	"net/url"
 	"sort"
+	"strconv"
 	"time"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
@@ -47,6 +49,7 @@ func (a *Agent) ensureOneChild(parent *cascadeState, childID string, expectedRec
 		return
 	}
 	role, spawnSpan, stored, idle := record.role, record.spawnSpanID, record.stored, record.idle
+	groupKey, groupLabel := record.groupKey, record.groupLabel
 	a.Mu.Unlock()
 	childAgentID, err := parent.sink.EnsureChildAgent(agent.ChildAgentSpec{
 		RegistryRole: bgtask.RoleChildTask,
@@ -94,6 +97,7 @@ func (a *Agent) ensureOneChild(parent *cascadeState, childID string, expectedRec
 	}
 	providerkit.LogRegistryRefusal("antigravity", "upsert", a.sink.UpsertBackgroundTask(bgtask.Upsert{
 		RowKey: childID, ChildAgentID: childAgentID, Kind: bgtask.KindSubagent,
+		GroupKey: groupKey, GroupLabel: groupLabel,
 		Title: role, Description: role, Status: bgtask.StatusRunning,
 	}))
 	a.Mu.Lock()
@@ -149,8 +153,56 @@ func (a *Agent) startStoredChild(ctx context.Context, state *cascadeState) {
 	}
 }
 
+// linkChildren registers the child cascades that a step started, so
+// ensureChildren opens a child agent, a registry row, and a stream for each.
+// A child cascade must be streamed: the language server asks for each
+// permission of the child in the child's own stream, and a step that waits
+// for an answer nobody gives waits forever.
+func (a *Agent) linkChildren(parent *cascadeState, index int, step antigravityStep) {
+	a.linkSubagentResults(parent, index, step)
+	a.linkWorkflowAgents(parent, index, step)
+}
+
+// workflowGroupKey identifies the registry group of the run_workflow step at
+// stepIndex of a cascade. The workflow's own row reads the step index from
+// its background task, and each agent row reads it from the step, so both
+// derive the same key without waiting for each other.
+func workflowGroupKey(cascadeID string, stepIndex int) string {
+	return "antigravity-workflow:" + cascadeID + ":" + strconv.Itoa(stepIndex)
+}
+
+// linkWorkflowAgents registers the agents of a run_workflow step as children
+// of the cascade that ran the workflow. The step states each agent only in
+// its agent card, and adds a card when the workflow starts the agent, so each
+// frame of the step can add children.
+func (a *Agent) linkWorkflowAgents(parent *cascadeState, index int, step antigravityStep) {
+	run, ok := step.workflowRun()
+	if !ok || len(run.Agents) == 0 {
+		return
+	}
+	groupKey := workflowGroupKey(parent.id, index)
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	for _, card := range run.Agents {
+		if card.ConversationID == parent.id {
+			continue
+		}
+		record := parent.childKeys[card.ConversationID]
+		if record == nil {
+			record = &childKey{}
+			parent.childKeys[card.ConversationID] = record
+		}
+		if card.Title != "" {
+			record.role = card.Title
+		}
+		record.spawnSpanID = step.Metadata.ToolCall.ID
+		record.groupKey = groupKey
+		record.groupLabel = run.Description
+	}
+}
+
 func (a *Agent) linkSubagentResults(parent *cascadeState, index int, step antigravityStep) {
-	if step.Type != "CORTEX_STEP_TYPE_INVOKE_SUBAGENT" {
+	if step.Type != contracts.AntigravityStepTypeInvokeSubagent {
 		return
 	}
 	for position, result := range step.InvokeSubagent.Results {
@@ -254,7 +306,11 @@ func (a *Agent) applyBackgroundTasks(state *cascadeState, patch *backgroundTasks
 					logPath = "//" + parsed.Host + logPath
 				}
 			}
-			slots[slot] = backgroundTask{rowKey: snapshot.TaskSnapshot.TaskID, title: snapshot.TaskSnapshot.Description, description: logPath, stepIndex: snapshot.TaskSnapshot.StepIndex, slot: slot}
+			slots[slot] = backgroundTask{
+				rowKey: snapshot.TaskSnapshot.TaskID, title: snapshot.TaskSnapshot.Description, description: logPath,
+				stepIndex: snapshot.TaskSnapshot.StepIndex, slot: slot,
+				workflow: snapshot.TaskSnapshot.ToolName == contracts.AntigravityToolRunWorkflow,
+			}
 		}
 		for slot := range slots {
 			if slot >= patch.TotalLength {
@@ -281,13 +337,31 @@ func (a *Agent) applyBackgroundTasks(state *cascadeState, patch *backgroundTasks
 		if !a.acceptsCascadeUpdate(state) {
 			return nil
 		}
-		providerkit.LogRegistryRefusal("antigravity", "upsert shell", state.sink.UpsertBackgroundTask(bgtask.Upsert{RowKey: task.rowKey, Kind: bgtask.KindShell, Title: task.title, TitleIsCommand: true, Description: task.description, Status: bgtask.StatusRunning}))
+		providerkit.LogRegistryRefusal("antigravity", "upsert background task", state.sink.UpsertBackgroundTask(task.upsert(state.id)))
 		if !a.acceptsCascadeUpdate(state) {
 			a.queueBackgroundTaskCloses(state, []backgroundTask{task}, bgtask.StatusStopped)
 			return nil
 		}
 	}
 	return a.finishRemovedBackgroundTasks(state, removed)
+}
+
+// upsert returns the running registry row of a background task of the cascade
+// cascadeID. A run_workflow task is a workflow row that heads the group of its
+// agents (linkWorkflowAgents). Any other task runs a shell command, which is
+// its title.
+func (task backgroundTask) upsert(cascadeID string) bgtask.Upsert {
+	if task.workflow {
+		return bgtask.Upsert{
+			RowKey: task.rowKey, Kind: bgtask.KindWorkflow,
+			GroupKey: workflowGroupKey(cascadeID, task.stepIndex), GroupLabel: task.title,
+			Title: task.title, Description: task.description, Status: bgtask.StatusRunning,
+		}
+	}
+	return bgtask.Upsert{
+		RowKey: task.rowKey, Kind: bgtask.KindShell, Title: task.title, TitleIsCommand: true,
+		Description: task.description, Status: bgtask.StatusRunning,
+	}
 }
 
 func (a *Agent) finishRemovedBackgroundTasks(state *cascadeState, tasks []backgroundTask) error {

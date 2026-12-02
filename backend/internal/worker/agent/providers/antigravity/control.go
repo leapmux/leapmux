@@ -432,18 +432,18 @@ func (a *Agent) retireAllInteractions(state *cascadeState) {
 	}
 }
 
-func knownPermissionAction(action string) bool {
-	switch action {
-	case contracts.AntigravityPermissionActionCommand, contracts.AntigravityPermissionActionReadFile,
-		contracts.AntigravityPermissionActionWriteFile, contracts.AntigravityPermissionActionMcp:
-		return true
-	default:
-		return false
-	}
-}
-
+// autoAnswer reports whether the permission mode answers the permission
+// without the user:
+//
+//   - Bypass allows every permission that LeapMux can read, whatever its
+//     action. The language server also asks for actions that LeapMux has no
+//     title for, such as `unsandboxed` for a workflow script outside a
+//     trusted workspace, and a bypass agent must not stop for one.
+//   - Accept-edits allows a file write inside the workspace.
+//
+// A permission that LeapMux cannot read (nil) always goes to the user.
 func (a *Agent) autoAnswer(mode string, permission *permissionInteraction) bool {
-	if permission == nil || !knownPermissionAction(permission.Resource.Action) {
+	if permission == nil {
 		return false
 	}
 	switch mode {

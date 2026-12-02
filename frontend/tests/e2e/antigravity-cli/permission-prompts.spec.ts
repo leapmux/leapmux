@@ -13,7 +13,8 @@ import { bashToolCall, spawnSubagentToolCall, writeToolCall } from '../helpers/p
 import { openRunningNativeChild } from '../helpers/runningChildProof'
 import { quotePosixShellArgument, uniqueMarker } from '../helpers/shellArguments'
 import { openChildTabFromRow, requireRegistryRow } from '../helpers/subagentRegistry'
-import { answerControl, chooseSettingsOption, messageBubbles, openWorkspace, savedControlAnswer, toolCallRow, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
+import { answerControl, chooseSettingsOption, messageBubbles, openWorkspace, savedControlAnswer, sendMessage, toolCallRow, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
+import { scriptAntigravityWorkflow } from './childScenarios'
 import { antigravityNativeToolResult, antigravityNativeToolResultContent } from './toolResult'
 
 antigravityTest('requires a native permission decision before a real file change', async ({ native }) => {
@@ -213,4 +214,54 @@ antigravityTest('answers a permission owned by the native child cascade', async 
     else
       await native.modelScript.releaseGateIfHeld(gate)
   })
+})
+
+/**
+ * Outside Bypass, the permission of a workflow agent goes to the user, in the tab of that agent. The workflow script
+ * asks for its own permission first, in the parent's tab.
+ */
+antigravityTest('answers a command permission owned by a native workflow agent in that agent\'s tab', async ({ native }) => {
+  const { page, modelScript } = native
+  await chooseSettingsOption(page, 'permissionMode-default')
+  await waitForSettingsIdle(page)
+  const workflow = await scriptAntigravityWorkflow(native, { agentCount: 1, gated: false })
+  const agent = workflow.agents[0]
+  if (!agent)
+    throw new Error('The scripted workflow has no agent.')
+  const finalAnswer = 'The native workflow finished after the approved command.'
+  const start = await modelScript.queue(
+    {
+      toolCalls: [
+        workflow.toolCall,
+      ],
+    },
+    { text: 'The parent waits for the native workflow.' },
+    { text: finalAnswer },
+  )
+  await sendMessage(page, modelScript.prompt('Run the native workflow of one agent.'))
+  await waitForControlBanner(page)
+  await answerControl(page, 'allow')
+  const row = await requireRegistryRow(page)
+  await expect(row).toContainText(agent.title)
+  const agentId = await openChildTabFromRow(page, row)
+  const watch = await watchNativeControls(native.leapmuxServer, agentId)
+  try {
+    const banner = await waitForControlBanner(page)
+    await expect(banner).toContainText(agent.command)
+    const workflowAgent = await nativeAgentById(native, agentId)
+    expect(workflowAgent?.agentSessionId, 'the request belongs to the cascade of the workflow agent').toBe(watch.controls().at(-1)?.payload.cascadeId)
+    expect((await modelScript.status()).ruleMatches[agent.finishRule] ?? 0, 'the command waits for the answer').toBe(0)
+    await answerControl(page, 'allow')
+    await expect.poll(() => watch.controls().at(-1)?.responseState, JSON.stringify(watch.controls(), null, 2)).toBe(ControlResponseState.COMPLETED)
+  }
+  finally {
+    watch.cancel()
+  }
+  await modelScript.waitForSteps(start + 3)
+  const status = await modelScript.status()
+  expect(status.ruleMatches[agent.commandRule]).toBe(1)
+  expect(status.ruleMatches[agent.finishRule], 'the approved command ran and its output reached the model').toBe(1)
+  await expect(toolCallRow(page, agent.commandCallId)).toContainText(agent.output)
+  await expect(row).toHaveAttribute('data-status', 'succeeded')
+  expect(JSON.stringify((await modelScript.requestAt(start + 2)).body), 'the workflow returns the agent result to the parent').toContain(agent.result)
 })

@@ -106,6 +106,12 @@ type cascadeState struct {
 
 	// A native /compact input starts progress. Its checkpoint carries the same execution ID.
 	manualCompactionExecutionID *string
+
+	// canceledExecutionID is the execution that the language server reported
+	// canceled (executorTerminationUserCanceled), until the turn that ran it
+	// ends. A runtime cancellation does not pass through interruptCascade, so
+	// the idle frame reads it here (noteRuntimeCancellationLocked).
+	canceledExecutionID string
 }
 
 type cascadeTurnPhase uint8
@@ -134,6 +140,10 @@ type stepState struct {
 	toolStep           bool
 	modelUsage         antigravityModelUsage
 	raw                json.RawMessage
+
+	// workflow marks a run_workflow step. Its later frames state the agents
+	// that the workflow starts, so a reconnect must not skip the step.
+	workflow bool
 }
 
 type childKey struct {
@@ -144,6 +154,12 @@ type childKey struct {
 	refused     bool
 	linked      bool
 	state       *cascadeState
+
+	// groupKey and groupLabel group the registry row of a workflow agent with
+	// the row of its workflow (workflowGroupKey). Both are empty for a
+	// subagent.
+	groupKey   string
+	groupLabel string
 }
 
 type backgroundTask struct {
@@ -152,6 +168,9 @@ type backgroundTask struct {
 	description string
 	stepIndex   int
 	slot        int
+	// workflow marks the background task of a run_workflow step, whose title
+	// is prose and not a command.
+	workflow bool
 }
 
 var (
@@ -364,6 +383,12 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 	if patch.TotalLength > 0 {
 		state.stepCount = patch.TotalLength
 	}
+	if termination, ok := readExecutorTermination(update.ExecutorMetadata); ok {
+		state.canceledExecutionID = ""
+		if termination.Reason == executorTerminationUserCanceled {
+			state.canceledExecutionID = termination.ExecutionID
+		}
+	}
 	for childID, child := range update.Subtrajectories {
 		record := state.childKeys[childID]
 		if record == nil {
@@ -462,6 +487,9 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 		return nil
 	}
 	if update.Status == cascadeStatusIdle {
+		a.Mu.Lock()
+		a.noteRuntimeCancellationLocked(state)
+		a.Mu.Unlock()
 		if err := a.endTurn(state, agent.MessageCompletionComplete); err != nil {
 			return err
 		}
@@ -478,6 +506,32 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 	return nil
 }
 
+// noteRuntimeCancellationLocked marks the turn that ends now as interrupted
+// when the language server canceled the execution that ended the turn. The
+// language server cancels a child itself when the parent kills the workflow
+// that started it, or when a stop of the parent cancels the tree, and the
+// child's row must then close as stopped, not as succeeded.
+//
+// The turn's last step states the execution that ended it. A cancellation of
+// an earlier execution says nothing about how the turn ended: the turn can
+// continue in a new execution after one ended. The caller holds a.Mu.
+func (a *Agent) noteRuntimeCancellationLocked(state *cascadeState) {
+	canceled := state.canceledExecutionID
+	state.canceledExecutionID = ""
+	if canceled == "" {
+		return
+	}
+	last, lastExecution := -1, ""
+	for index := range state.turnSteps {
+		if record := state.steps[index]; record != nil && record.executionID != "" && index > last {
+			last, lastExecution = index, record.executionID
+		}
+	}
+	if lastExecution == canceled {
+		state.interrupted = true
+	}
+}
+
 func (a *Agent) firstOpenIndexLocked(state *cascadeState) int {
 	for index := state.seededCount; ; index++ {
 		step := state.steps[index]
@@ -487,7 +541,10 @@ func (a *Agent) firstOpenIndexLocked(state *cascadeState) int {
 		if step.consumed {
 			continue
 		}
-		if hasBackgroundForStepLocked(state, index) && isOpenStepStatus(step.status) && step.liveOutputAccepted {
+		// A reconnect skips an open background step, because its task reports
+		// its end (finishRemovedBackgroundTasks). A workflow step is the
+		// exception: only its later frames state the agents that it starts.
+		if hasBackgroundForStepLocked(state, index) && isOpenStepStatus(step.status) && step.liveOutputAccepted && !step.workflow {
 			continue
 		}
 		return index

@@ -21,6 +21,11 @@ const (
 
 	antigravityCompactCommand     = "compact"
 	antigravitySystemSlashCommand = "SLASH_COMMAND_TYPE_SYSTEM"
+
+	// executorTerminationUserCanceled is the reason that the language server
+	// states for an execution that it canceled: a stop by the user, a kill of
+	// the workflow that started the cascade, or a stop of the parent's tree.
+	executorTerminationUserCanceled = "EXECUTOR_TERMINATION_REASON_USER_CANCELED"
 )
 
 type agentStateEnvelope struct {
@@ -45,6 +50,34 @@ type agentStateUpdate struct {
 	} `json:"executionStatus"`
 	ContextWindowUsage *contextWindowUsage   `json:"contextWindowUsage"`
 	BackgroundTasks    *backgroundTasksPatch `json:"backgroundTasksUpdate"`
+	// ExecutorMetadata states how the cascade's latest execution ended. It
+	// stays raw because it also carries the whole cascade config, and a field
+	// of another shape must not fail the update (executorTermination).
+	ExecutorMetadata json.RawMessage `json:"executorMetadata"`
+}
+
+// executorTermination is how the language server states that an execution
+// of a cascade ended: the reason, and the execution that it ended.
+type executorTermination struct {
+	Reason      string
+	ExecutionID string
+}
+
+// readExecutorTermination reads the termination out of the executorMetadata
+// of an update. It reports false when the update states none, and when it
+// states one that LeapMux cannot read.
+func readExecutorTermination(raw json.RawMessage) (executorTermination, bool) {
+	if len(raw) == 0 {
+		return executorTermination{}, false
+	}
+	var metadata struct {
+		TerminationReason string `json:"terminationReason"`
+		ExecutionID       string `json:"executionId"`
+	}
+	if json.Unmarshal(raw, &metadata) != nil || metadata.TerminationReason == "" {
+		return executorTermination{}, false
+	}
+	return executorTermination{Reason: metadata.TerminationReason, ExecutionID: metadata.ExecutionID}, true
 }
 
 type trajectoryPatch struct {
@@ -225,10 +258,74 @@ type antigravityStep struct {
 			ConversationID string `json:"conversationId"`
 		} `json:"results"`
 	} `json:"invokeSubagent"`
+	// Generic is the payload of a step in the language server's generic tool
+	// shape (CORTEX_STEP_TYPE_GENERIC). Its fields differ by tool, so it stays
+	// raw, and a reader decodes it only for the tool that it reads
+	// (workflowRun): a strict shape here would fail the decode of every
+	// generic step whose payload differs.
+	Generic      json.RawMessage         `json:"generic"`
 	Error        antigravityErrorDetails `json:"error"`
 	ErrorMessage struct {
 		Error antigravityErrorDetails `json:"error"`
 	} `json:"errorMessage"`
+}
+
+// workflowAgentCard is one agent that a run_workflow step started. Each
+// workflow agent runs in a cascade of its own, and the language server states
+// that cascade only in the agent card of the workflow step: the parent's
+// subtrajectoryUpdates never lists it.
+type workflowAgentCard struct {
+	ConversationID string `json:"conversationId"`
+	Title          string `json:"title"`
+}
+
+// workflowRun is what a run_workflow step states about its run.
+type workflowRun struct {
+	// Description is the one-line goal of the workflow.
+	Description string
+	// Agents are the agents that the workflow started, in the order that it
+	// started them.
+	Agents []workflowAgentCard
+}
+
+// workflowRun reads the run of a run_workflow step. It reports false for any
+// other step.
+//
+// The step states its agents only in its render info, which the language
+// server writes for display. So the reader skips each part that it cannot
+// read, and keeps the rest: a content block of another shape names no agent,
+// and an unreadable description leaves the run without a label.
+func (step antigravityStep) workflowRun() (workflowRun, bool) {
+	if step.Metadata.ToolCall.Name != contracts.AntigravityToolRunWorkflow {
+		return workflowRun{}, false
+	}
+	var payload struct {
+		Args   json.RawMessage `json:"args"`
+		Result struct {
+			StepRenderInfo struct {
+				ContentBlocks []json.RawMessage `json:"contentBlocks"`
+			} `json:"stepRenderInfo"`
+		} `json:"result"`
+	}
+	if len(step.Generic) == 0 || json.Unmarshal(step.Generic, &payload) != nil {
+		return workflowRun{}, true
+	}
+	var run workflowRun
+	var args struct {
+		Description string `json:"Description"`
+	}
+	if json.Unmarshal(payload.Args, &args) == nil {
+		run.Description = args.Description
+	}
+	for _, raw := range payload.Result.StepRenderInfo.ContentBlocks {
+		var block struct {
+			Agent *workflowAgentCard `json:"agent"`
+		}
+		if json.Unmarshal(raw, &block) == nil && block.Agent != nil && block.Agent.ConversationID != "" {
+			run.Agents = append(run.Agents, *block.Agent)
+		}
+	}
+	return run, true
 }
 
 // permissionInteraction is the permission that a step requests, as the

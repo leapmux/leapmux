@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -1106,4 +1108,192 @@ func TestAntigravityInterruptChildIdleAndCancelRollback(t *testing.T) {
 		a2.Mu.Unlock()
 		assert.False(t, interrupted2, "failed active child cancel must roll back child.interrupted")
 	})
+}
+
+// commandStep is a run_command step of the execution executionID.
+func commandStep(status, executionID string) json.RawMessage {
+	return json.RawMessage(fmt.Sprintf(`{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":%q,"metadata":{"executionId":%q,"toolCall":{"id":"command-%s","name":"run_command"}},"runCommand":{"commandLine":"rg -n tabActive"}}`,
+		status, executionID, executionID))
+}
+
+// idleAfter is the idle frame that ends the execution executionID for the
+// reason that the language server states.
+func idleAfter(reason, executionID string) agentStateUpdate {
+	return agentStateUpdate{
+		Status:           cascadeStatusIdle,
+		ExecutorMetadata: json.RawMessage(fmt.Sprintf(`{"terminationReason":%q,"executionId":%q,"lastStepIdx":0}`, reason, executionID)),
+	}
+}
+
+// The language server cancels a child cascade itself when the parent kills
+// the workflow that started it, or when a stop of the parent cancels the
+// tree. The child's row must close as stopped, not as succeeded.
+func TestAntigravityChildCanceledByTheRuntimeClosesAsStopped(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		frames func() []agentStateUpdate
+		status bgtask.Status
+	}{
+		{
+			name: "canceled in the idle frame",
+			frames: func() []agentStateUpdate {
+				return []agentStateUpdate{
+					updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{commandStep(contracts.AntigravityStepStatusWaiting, "run-1")}),
+					func() agentStateUpdate {
+						update := idleAfter(executorTerminationUserCanceled, "run-1")
+						update.MainTrajectory = updateWithSteps("", []int{0}, []json.RawMessage{commandStep(contracts.AntigravityStepStatusCanceled, "run-1")}).MainTrajectory
+						return update
+					}(),
+				}
+			},
+			status: bgtask.StatusStopped,
+		},
+		{
+			name: "canceled before the idle frame",
+			frames: func() []agentStateUpdate {
+				canceled := updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{commandStep(contracts.AntigravityStepStatusCanceled, "run-1")})
+				canceled.ExecutorMetadata = idleAfter(executorTerminationUserCanceled, "run-1").ExecutorMetadata
+				return []agentStateUpdate{
+					updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{commandStep(contracts.AntigravityStepStatusRunning, "run-1")}),
+					canceled,
+					{Status: cascadeStatusIdle},
+				}
+			},
+			status: bgtask.StatusStopped,
+		},
+		{
+			name: "finished normally",
+			frames: func() []agentStateUpdate {
+				return []agentStateUpdate{
+					updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{commandStep(contracts.AntigravityStepStatusDone, "run-1")}),
+					idleAfter("EXECUTOR_TERMINATION_REASON_NO_TOOL_CALL", "run-1"),
+				}
+			},
+			status: bgtask.StatusSucceeded,
+		},
+		{
+			// A cancellation of an earlier execution says nothing about the
+			// turn that ends now.
+			name: "canceled in another execution",
+			frames: func() []agentStateUpdate {
+				return []agentStateUpdate{
+					updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{commandStep(contracts.AntigravityStepStatusDone, "run-2")}),
+					idleAfter(executorTerminationUserCanceled, "run-1"),
+				}
+			},
+			status: bgtask.StatusSucceeded,
+		},
+		{
+			name: "canceled with no execution",
+			frames: func() []agentStateUpdate {
+				return []agentStateUpdate{
+					updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{commandStep(contracts.AntigravityStepStatusDone, "run-1")}),
+					idleAfter(executorTerminationUserCanceled, ""),
+				}
+			},
+			status: bgtask.StatusSucceeded,
+		},
+		{
+			name: "executor metadata that LeapMux cannot read",
+			frames: func() []agentStateUpdate {
+				idle := agentStateUpdate{Status: cascadeStatusIdle, ExecutorMetadata: json.RawMessage(`{"terminationReason":5,"executionId":["run-1"]}`)}
+				return []agentStateUpdate{
+					updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{commandStep(contracts.AntigravityStepStatusDone, "run-1")}),
+					idle,
+				}
+			},
+			status: bgtask.StatusSucceeded,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, sink, child := childLifecycleTestAgent(t)
+			for _, frame := range tc.frames() {
+				require.NoError(t, a.applyUpdate(child, frame, false))
+			}
+			row, ok := sink.BackgroundTask(child.id)
+			require.True(t, ok)
+			assert.Equal(t, tc.status, row.Status)
+			assert.False(t, row.EndedAt.IsZero(), "the idle frame closes the row")
+			a.Mu.Lock()
+			interrupted := child.interrupted
+			a.Mu.Unlock()
+			assert.False(t, interrupted, "the closed turn leaves no interruption behind")
+		})
+	}
+}
+
+// After a canceled turn, a new turn of the child that ends normally closes as
+// succeeded again.
+func TestAntigravityChildTurnAfterACancellationSucceeds(t *testing.T) {
+	a, sink, child := childLifecycleTestAgent(t)
+	require.NoError(t, a.applyUpdate(child, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{commandStep(contracts.AntigravityStepStatusRunning, "run-1")}), false))
+	require.NoError(t, a.applyUpdate(child, idleAfter(executorTerminationUserCanceled, "run-1"), false))
+	row, _ := sink.BackgroundTask(child.id)
+	require.Equal(t, bgtask.StatusStopped, row.Status)
+
+	require.NoError(t, a.applyUpdate(child, updateWithSteps(cascadeStatusRunning, []int{1}, []json.RawMessage{commandStep(contracts.AntigravityStepStatusDone, "run-2")}), false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	row, _ = sink.BackgroundTask(child.id)
+	assert.Equal(t, bgtask.StatusSucceeded, row.Status, "the stale cancellation of run-1 does not reach run-2")
+}
+
+// A turn can continue in a new execution after an earlier one ended, as after
+// a steer. A cancellation of the earlier execution does not mark the turn
+// that the later execution ended.
+func TestAntigravityCancellationOfAnEarlierExecutionOfTheTurnIsIgnored(t *testing.T) {
+	a, sink, child := childLifecycleTestAgent(t)
+	canceled := updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{commandStep(contracts.AntigravityStepStatusCanceled, "run-1")})
+	canceled.ExecutorMetadata = idleAfter(executorTerminationUserCanceled, "run-1").ExecutorMetadata
+	require.NoError(t, a.applyUpdate(child, canceled, false))
+	require.NoError(t, a.applyUpdate(child, updateWithSteps(cascadeStatusRunning, []int{1}, []json.RawMessage{commandStep(contracts.AntigravityStepStatusDone, "run-2")}), false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	row, ok := sink.BackgroundTask(child.id)
+	require.True(t, ok)
+	assert.Equal(t, bgtask.StatusSucceeded, row.Status)
+}
+
+func TestReadExecutorTermination(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want executorTermination
+		ok   bool
+	}{
+		{name: "no metadata", raw: ``},
+		{name: "null metadata", raw: `null`},
+		{name: "no termination yet", raw: `{"numGeneratorInvocations":1,"lastStepIdx":3}`},
+		{name: "a reason of another type", raw: `{"terminationReason":5,"executionId":"run-1"}`},
+		{name: "metadata that is not an object", raw: `"canceled"`},
+		{
+			name: "a canceled execution",
+			raw:  `{"terminationReason":"EXECUTOR_TERMINATION_REASON_USER_CANCELED","executionId":"run-1","cascadeConfig":{"plannerConfig":{}}}`,
+			want: executorTermination{Reason: executorTerminationUserCanceled, ExecutionID: "run-1"},
+			ok:   true,
+		},
+		{
+			name: "a reason with no execution",
+			raw:  `{"terminationReason":"EXECUTOR_TERMINATION_REASON_NO_TOOL_CALL"}`,
+			want: executorTermination{Reason: "EXECUTOR_TERMINATION_REASON_NO_TOOL_CALL"},
+			ok:   true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := readExecutorTermination(json.RawMessage(tc.raw))
+			assert.Equal(t, tc.ok, ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// The latest termination that the language server states wins: a later
+// termination of the same execution for another reason withdraws an earlier
+// cancellation.
+func TestAntigravityLaterTerminationReplacesACancellation(t *testing.T) {
+	a, sink, child := childLifecycleTestAgent(t)
+	require.NoError(t, a.applyUpdate(child, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{commandStep(contracts.AntigravityStepStatusDone, "run-1")}), false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusRunning, ExecutorMetadata: idleAfter(executorTerminationUserCanceled, "run-1").ExecutorMetadata}, false))
+	require.NoError(t, a.applyUpdate(child, idleAfter("EXECUTOR_TERMINATION_REASON_NO_TOOL_CALL", "run-1"), false))
+	row, ok := sink.BackgroundTask(child.id)
+	require.True(t, ok)
+	assert.Equal(t, bgtask.StatusSucceeded, row.Status)
 }

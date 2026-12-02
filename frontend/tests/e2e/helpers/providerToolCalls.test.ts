@@ -12,6 +12,10 @@ import { AgentProvider } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import {
   AMP_SHELL_WAIT_LIMIT_MS,
   ampShellCommandStatusToolCall,
+  ANTIGRAVITY_BACKGROUND_TASK_ID_CAPTURE,
+  antigravityFinishToolCall,
+  antigravityManageTaskToolCall,
+  antigravityRunWorkflowToolCall,
   antigravitySendMessageToolCall,
   askUserQuestionToolCall,
   backgroundBashToolCall,
@@ -793,6 +797,7 @@ describe('WORKFLOW_TOOL_NAMES', () => {
       'CreateWorkflow',
       'SubagentWorkflow',
       'Workflow',
+      'run_workflow',
       'team_run_task',
       'workflow',
     ])
@@ -842,6 +847,10 @@ describe('WORKFLOW_TOOL_NAMES', () => {
     {
       provider: AgentProvider.DEEPSEEK_HARNESS,
       call: codeExecutionToolCall(AgentProvider.DEEPSEEK_HARNESS, 'w', 'return 1'),
+    },
+    {
+      provider: AgentProvider.ANTIGRAVITY_CLI,
+      call: antigravityRunWorkflowToolCall('w', { description: 'Probe', script: 'print(1)', cwd: '/work' }),
     },
   ])('lists the tool of the workflow builder of $provider', ({ provider, call }) => {
     expect(workflowToolNames(provider)).toContain(call.name)
@@ -4551,6 +4560,47 @@ describe('antigravitySendMessageToolCall', () => {
       id: 'message-1',
       name: 'send_message',
       arguments: { Recipient: 'native-conversation', Message: 'Continue' },
+    })
+  })
+})
+
+describe('antigravityRunWorkflowToolCall', () => {
+  it('passes the description, the inline script and the working directory in the native argument names', () => {
+    expect(antigravityRunWorkflowToolCall('workflow-1', { description: 'Review', script: 'print(1)', cwd: '/work' })).toEqual({
+      id: 'workflow-1',
+      name: 'run_workflow',
+      arguments: { Description: 'Review', Script: 'print(1)', Cwd: '/work' },
+    })
+  })
+})
+
+describe('antigravityManageTaskToolCall', () => {
+  it('passes the action and the task in the native argument names', () => {
+    expect(antigravityManageTaskToolCall('kill-1', 'kill', '{{taskId}}')).toEqual({
+      id: 'kill-1',
+      name: 'manage_task',
+      arguments: { Action: 'kill', TaskId: '{{taskId}}' },
+    })
+  })
+})
+
+describe('ANTIGRAVITY_BACKGROUND_TASK_ID_CAPTURE', () => {
+  it('reads the task id out of the native background-task result', () => {
+    const result = 'Tool is running as a background task with task id: 496c12fa-15f5-4494-82de-c60c263c9587/task-2\nTask logs are available at: file:///tmp/task-2.log'
+    expect(new RegExp(ANTIGRAVITY_BACKGROUND_TASK_ID_CAPTURE).exec(result)?.[1]).toBe('496c12fa-15f5-4494-82de-c60c263c9587/task-2')
+  })
+
+  it('reads nothing from a result that states no background task', () => {
+    expect(new RegExp(ANTIGRAVITY_BACKGROUND_TASK_ID_CAPTURE).exec('The workflow finished.')).toBeNull()
+  })
+})
+
+describe('antigravityFinishToolCall', () => {
+  it('returns the result in the native finish argument', () => {
+    expect(antigravityFinishToolCall('finish-1', 'No defect found.')).toEqual({
+      id: 'finish-1',
+      name: 'finish',
+      arguments: { result: 'No defect found.' },
     })
   })
 })

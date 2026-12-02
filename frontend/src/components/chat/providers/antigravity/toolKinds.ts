@@ -13,6 +13,7 @@ export const ANTIGRAVITY_TOOL_KINDS: ReadonlyMap<string, ToolKind> = new Map<str
   ['find_by_name', 'glob'],
   ['list_dir', 'list'],
   [ANTIGRAVITY_TOOL.InvokeSubagent, 'agent'],
+  [ANTIGRAVITY_TOOL.RunWorkflow, 'agent'],
   [ANTIGRAVITY_TOOL.ManageSubagents, 'agents'],
   [ANTIGRAVITY_TOOL.ManageTask, 'task'],
   [ANTIGRAVITY_TOOL.SendMessage, 'message'],
@@ -23,6 +24,7 @@ export const ANTIGRAVITY_TOOL_KINDS: ReadonlyMap<string, ToolKind> = new Map<str
   [ANTIGRAVITY_TOOL.ListResources, 'mcp'],
   [ANTIGRAVITY_TOOL.ReadResource, 'mcp'],
   [ANTIGRAVITY_TOOL.DefineSubagent, 'agents'],
+  [ANTIGRAVITY_TOOL.Finish, 'report'],
 ])
 
 export function antigravityToolKind(toolName: string): ToolKind {

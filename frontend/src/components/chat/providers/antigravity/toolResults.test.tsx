@@ -142,6 +142,143 @@ describe('antigravity tool results', () => {
     expect(icons.some(name => name.includes('lucide-check'))).toBe(false)
   })
 
+  // Every workflow agent ends with this step, in the shape an actual `finish` call stored. A step type that the
+  // contract does not list draws no tool row, and the transcript then shows the raw frame as an unrecognized row.
+  it('reads the finish step of a workflow agent as the report of its result', () => {
+    const call = providerToolCall(AgentProvider.ANTIGRAVITY_CLI, {
+      type: 'CORTEX_STEP_TYPE_FINISH',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: {
+        toolCall: { id: 'workflow-finish', name: 'finish', argumentsJson: '{"result":"No defect found."}' },
+        toolSource: 'CORTEX_COMPONENT_SOURCE_BUILTIN',
+      },
+      finish: {
+        output: { arguments_json: '{"result":"No defect found."}' },
+        outputString: '{"result":"No defect found."}',
+      },
+    })
+    if (!call)
+      throw new Error('The finish step drew no tool row.')
+    expect(call.kind).toBe('report')
+    expect(call.request).toEqual({
+      payload: { result: 'No defect found.' },
+    })
+    expect(call.result).toEqual({ text: 'No defect found.', format: 'markdown' })
+  })
+
+  // The shape of an actual finished workflow step, which states its agents only in its agent cards.
+  it('reads a finished workflow as the agents that its script launched', () => {
+    const call = providerToolCall(AgentProvider.ANTIGRAVITY_CLI, {
+      type: 'CORTEX_STEP_TYPE_GENERIC',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: {
+        toolCall: { id: 'workflow-call', name: 'run_workflow', argumentsJson: '{"Cwd":"/p","Description":"Run 2 agents","Script":"print(1)"}' },
+      },
+      generic: {
+        args: { Cwd: '/p', Description: 'Run 2 agents', Script: 'print(1)' },
+        result: {
+          result: 'Workflow "Run 2 agents" completed.\nLogs:\n- [agent:self] Agent A: done (cascade-a): "Result A"\n- [agent:self] Agent B: error (cascade-b): the agent ended without calling finish',
+          stepRenderInfo: {
+            contentBlocks: [
+              {
+                step: {
+                  renderInfo: {
+                    titleParts: [
+                      { text: 'Workflow script' },
+                    ],
+                  },
+                  status: 'CORTEX_STEP_STATUS_DONE',
+                },
+              },
+              {
+                agent: { conversationId: 'cascade-a', title: 'Agent A', subtitle: 'self' },
+              },
+              {
+                agent: { conversationId: 'cascade-b', title: 'Agent B', subtitle: 'self' },
+              },
+              {
+                step: {
+                  renderInfo: {
+                    contentBlocks: [
+                      {
+                        terminal: { output: 'printed\n' },
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      },
+    })
+    if (call?.kind !== 'agent')
+      throw new Error(`The workflow step drew a ${call?.kind ?? 'missing'} row, not an agent row.`)
+    expect(call.request).toMatchObject({
+      description: 'Run 2 agents',
+      agentType: 'workflow',
+      prompt: 'print(1)',
+      promptLabel: 'Script',
+      promptFormat: 'pre',
+    })
+    if (!call.result || !('agents' in call.result))
+      throw new Error('The workflow step states no launched agents.')
+    expect(call.result.agents.map(agent => [
+      agent.registryKey,
+      agent.description,
+      agent.outcome,
+      agent.body,
+    ])).toEqual([
+      [
+        'cascade-a',
+        'Agent A',
+        'completed',
+        'Result A',
+      ],
+      [
+        'cascade-b',
+        'Agent B',
+        'failed',
+        'the agent ended without calling finish',
+      ],
+    ])
+    const { container } = render(() => <ToolMessage row={toolRow(call, 'result', { request: true })} />)
+    expect(container.textContent).toContain('Agent A')
+    expect(container.textContent).toContain('Agent B')
+  })
+
+  it('keeps the native text of a finished workflow that states no agent', () => {
+    const call = providerToolCall(AgentProvider.ANTIGRAVITY_CLI, {
+      type: 'CORTEX_STEP_TYPE_GENERIC',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: {
+        toolCall: { id: 'workflow-call', name: 'run_workflow', argumentsJson: '{"Description":"Call tools","Script":"print(1)"}' },
+      },
+      generic: {
+        result: { result: 'Workflow "Call tools" completed.\nOutput:\n1' },
+      },
+    })
+    expect(call?.kind).toBe('agent')
+    expect(JSON.stringify(call?.result)).toContain('Workflow \\"Call tools\\" completed.')
+  })
+
+  it('reads a finished workflow that states neither an agent nor text as a launch of no agent', () => {
+    const call = providerToolCall(AgentProvider.ANTIGRAVITY_CLI, {
+      type: 'CORTEX_STEP_TYPE_GENERIC',
+      status: 'CORTEX_STEP_STATUS_DONE',
+      metadata: {
+        toolCall: { id: 'workflow-call', name: 'run_workflow', argumentsJson: '{"Description":"Quiet","Script":"pass"}' },
+      },
+      generic: {
+        result: {
+          stepRenderInfo: { contentBlocks: [] },
+        },
+      },
+    })
+    expect(call?.kind).toBe('agent')
+    expect(call?.result).toEqual({ agents: [] })
+  })
+
   it('reads the native recipient and message arguments', () => {
     const call = providerToolCall(AgentProvider.ANTIGRAVITY_CLI, {
       type: 'CORTEX_STEP_TYPE_GENERIC',

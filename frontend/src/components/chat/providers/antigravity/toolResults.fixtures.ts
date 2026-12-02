@@ -16,6 +16,7 @@ const TYPES = new Map<string, string>([
   [ANTIGRAVITY_TOOL.CallMcpTool, ANTIGRAVITY_STEP_TYPE.McpTool],
   [ANTIGRAVITY_TOOL.ListResources, ANTIGRAVITY_STEP_TYPE.McpTool],
   [ANTIGRAVITY_TOOL.ReadResource, ANTIGRAVITY_STEP_TYPE.McpTool],
+  [ANTIGRAVITY_TOOL.Finish, ANTIGRAVITY_STEP_TYPE.Finish],
 ])
 
 function step(tool: string, status: string, args: Record<string, unknown>, extra: Record<string, unknown>): Record<string, unknown> {
@@ -158,6 +159,32 @@ const ANTIGRAVITY_FIXTURES = {
   [ANTIGRAVITY_TOOL.ListResources]: done(ANTIGRAVITY_TOOL.ListResources, { ServerName: 'probe' }, MCP),
   [ANTIGRAVITY_TOOL.ReadResource]: done(ANTIGRAVITY_TOOL.ReadResource, { ServerName: 'probe', Uri: 'file:///p/a.ts' }, MCP),
   [ANTIGRAVITY_TOOL.DefineSubagent]: done(ANTIGRAVITY_TOOL.DefineSubagent, { Name: 'researcher', Description: 'Research', SystemPrompt: 'Inspect' }, generic('Subagent defined')),
+  // The shape of an actual finished workflow: the log in the result, and one agent card for each agent.
+  [ANTIGRAVITY_TOOL.RunWorkflow]: done(ANTIGRAVITY_TOOL.RunWorkflow, {
+    Cwd: '/p',
+    Description: 'Review the change',
+    Script: 'r = await agent("Review the change.", schema={"type": "string"}, role="Reviewer")\nprint(r)',
+  }, {
+    generic: {
+      result: {
+        result: 'Workflow "Review the change" completed.\nLogs:\n- [agent:self] Reviewer: done (workflow-agent-cascade): "No defect found."',
+        stepRenderInfo: {
+          contentBlocks: [
+            {
+              agent: { conversationId: 'workflow-agent-cascade', title: 'Reviewer', subtitle: 'self' },
+            },
+          ],
+        },
+      },
+    },
+  }),
+  // A workflow agent ends with this step. Its output repeats the arguments, which the report already shows.
+  [ANTIGRAVITY_TOOL.Finish]: done(ANTIGRAVITY_TOOL.Finish, { result: 'No defect found.' }, {
+    finish: {
+      output: { arguments_json: '{"result":"No defect found."}' },
+      outputString: '{"result":"No defect found."}',
+    },
+  }),
 }
 
 function failed(kind: ToolKind, name: string, status: ToolFailureFixture['status'] = 'failed'): ToolFailureFixture {
@@ -200,6 +227,7 @@ export const ANTIGRAVITY_TOOL_RESULTS: ToolResultCheck = {
     failed('trigger', ANTIGRAVITY_TOOL.Schedule),
     failed('question', ANTIGRAVITY_TOOL.AskQuestion),
     failed('mcp', ANTIGRAVITY_TOOL.CallMcpTool),
+    failed('report', ANTIGRAVITY_TOOL.Finish),
   ],
   noFailure: {},
   noResult: {},

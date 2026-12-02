@@ -48,6 +48,20 @@ func TestTurnEndCompletion(t *testing.T) {
 			},
 		},
 		{
+			// The language server cancels the execution itself, with no
+			// LeapMux interrupt, as a stop of the parent's tree does.
+			Name: "runtime-canceled",
+			Want: agent.MessageCompletionInterrupted,
+			Run: func(t *testing.T) *agenttest.Sink {
+				a, sink := testAgent(t)
+				feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{
+					commandStep(contracts.AntigravityStepStatusCanceled, "run-1"),
+				}))
+				feedUpdate(t, a, idleAfter(executorTerminationUserCanceled, "run-1"))
+				return sink
+			},
+		},
+		{
 			Name:           "failed",
 			Want:           agent.MessageCompletionError,
 			WantAgentError: true,

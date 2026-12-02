@@ -93,6 +93,10 @@ func TestAntigravityBackgroundShellStatus(t *testing.T) {
 	row, ok := sink.BackgroundTask("shell")
 	require.True(t, ok)
 	assert.Equal(t, bgtask.StatusRunning, row.Status)
+	assert.Equal(t, bgtask.KindShell, row.Kind)
+	assert.Equal(t, "sleep 1", row.Title)
+	assert.True(t, row.TitleIsCommand, "a shell row's title is its command")
+	assert.Empty(t, row.GroupKey, "a shell task belongs to no workflow group")
 	assert.Equal(t, "/tmp/shell.log", row.Description)
 	step := antigravityStep{Type: contracts.AntigravityStepTypeRunCommand, Status: contracts.AntigravityStepStatusDone}
 	step.RunCommand.ExitCode = 1

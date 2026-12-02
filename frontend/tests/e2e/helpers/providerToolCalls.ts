@@ -3022,7 +3022,7 @@ const TOOL_VOCABULARY = {
       arguments: { ServerName: server, ToolName: tool, Arguments: input },
     }),
     codeExecution: null,
-    workflowTools: null,
+    workflowTools: [ANTIGRAVITY_TOOL.RunWorkflow],
   },
   [AgentProvider.MUSE_CODE]: {
     bash: (id, command) => ({
@@ -4430,6 +4430,45 @@ export function writeAntigravityPlan(path: string, text: string): MockModelToolC
       Overwrite: true,
       ArtifactMetadata: { Summary: 'Implementation plan', UserFacing: true, RequestFeedback: true },
     },
+  }
+}
+
+/**
+ * Run an Antigravity workflow script. Each `agent()` of the script starts a workflow agent in a cascade of its own.
+ * `cwd` sets the working directory of the script.
+ */
+export function antigravityRunWorkflowToolCall(id: string, { description, script, cwd }: { description: string, script: string, cwd: string }): MockModelToolCall {
+  return {
+    id,
+    name: ANTIGRAVITY_TOOL.RunWorkflow,
+    arguments: { Description: description, Script: script, Cwd: cwd },
+  }
+}
+
+/**
+ * Act on an Antigravity background task, such as a running workflow. `taskId` can be a `{{name}}` placeholder that a
+ * step's `captures` fills from the result of the call that started the task.
+ */
+export function antigravityManageTaskToolCall(id: string, action: 'status' | 'list' | 'kill', taskId: string): MockModelToolCall {
+  return {
+    id,
+    name: ANTIGRAVITY_TOOL.ManageTask,
+    arguments: { Action: action, TaskId: taskId },
+  }
+}
+
+/**
+ * The capture that reads the id of the background task that an Antigravity call started, from the result that the
+ * language server returns for it: `Tool is running as a background task with task id: <cascade>/task-<step>`.
+ */
+export const ANTIGRAVITY_BACKGROUND_TASK_ID_CAPTURE = 'background task with task id: (\\S+/task-\\d+)'
+
+/** End an Antigravity workflow agent with its result, which the workflow script receives from `await agent(...)`. */
+export function antigravityFinishToolCall(id: string, result: string): MockModelToolCall {
+  return {
+    id,
+    name: ANTIGRAVITY_TOOL.Finish,
+    arguments: { result },
   }
 }
 
