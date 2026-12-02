@@ -8,7 +8,8 @@ import { createOwnedTimers } from '~/lib/ownedTimers'
 //
 // An asynchronous body can mount before its content exists: a Markdown body
 // renders its HTML in the Markdown worker, an edit diff waits for the diff
-// worker, and a Pierre diff view waits for its initial (or replacement) paint.
+// worker, and a Pierre diff view waits for its initial paint (reporting
+// in-place replacements separately as `replacing`).
 // The row that holds such a body must neither reveal nor commit a height until
 // the body draws its final content: a height measured without the content is
 // wrong, and committing it shifts every row below when the content lands.

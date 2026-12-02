@@ -10,6 +10,7 @@ import {
   _resetHighlightsWasmForTest,
   _setHighlightsWasmAvailableForTest,
 } from './highlightsEngine'
+import { PIERRE_TOKENIZE_MAX_LINE_LENGTH } from './pierreConstants'
 import {
   getPierreWorkerPool,
   resetPierreWorkerPoolForTests,
@@ -51,6 +52,10 @@ describe('pierreWorkerPool', () => {
     expect(pool!.getDiffRenderOptions()).toMatchObject({
       preferredDiffLib: '@pierre/patches',
       lineDiffType: 'word-alt',
+      tokenizeMaxLineLength: PIERRE_TOKENIZE_MAX_LINE_LENGTH,
+    })
+    expect(pool!.getFileRenderOptions()).toMatchObject({
+      tokenizeMaxLineLength: PIERRE_TOKENIZE_MAX_LINE_LENGTH,
     })
     expect(pool!.getStats().configuredWorkers).toBe(1)
     // mainThreadMaxCharacters is omitted (-1), so even 0-char and 1-char files offload to the worker.

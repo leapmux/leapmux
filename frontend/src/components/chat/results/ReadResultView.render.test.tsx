@@ -8,9 +8,13 @@ import {
   _setHighlightsWasmAvailableForTest,
   ensureHighlightsWasm,
 } from '~/lib/highlightsEngine'
+import { PIERRE_TOKENIZE_MAX_LINE_LENGTH } from '~/lib/pierreConstants'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
+import { extractLineRange, extractSelectionMarkdown } from '~/lib/quoteUtils'
+import { serializePierreNodeText } from '~/lib/shadowDomSelection'
 import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { holdPierrePostRender } from '~/test-support/pierrePostRender'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
 import { EXPANDED_TEXT_DISPLAY_CHAR_LIMIT, EXPANDED_TEXT_DISPLAY_LINE_LIMIT } from '../safeTextDisplay'
 import { ReadResultView } from './ReadResultView'
@@ -28,6 +32,18 @@ function recordPierreFileRequests(): () => Array<Extract<WorkerRequest, { type: 
   return () => requests.filter(
     (req): req is Extract<WorkerRequest, { type: 'file' }> => req.type === 'file',
   )
+}
+
+/** Query the rendered `PlainReadBody` grid and its gutter/content cells via semantic attributes. */
+function queryPlainReadGrid(container: HTMLElement) {
+  const grid = container.querySelector<HTMLElement>('[data-plain-read-grid]')!
+  const gutters = [
+    ...grid.querySelectorAll<HTMLElement>('[data-gutter]'),
+  ]
+  const contents = [
+    ...grid.querySelectorAll<HTMLElement>('[data-plain-line]'),
+  ]
+  return { grid, gutters, contents }
 }
 
 describe('ReadResultView', () => {
@@ -111,10 +127,12 @@ describe('ReadResultView', () => {
 
     expect(container.querySelector('diffs-container')).toBeNull()
     expect(fileRequests()).toHaveLength(0)
-    const rows = [...container.firstElementChild!.children] as HTMLElement[]
-    expect(rows.map(row => row.dataset.lineNum ?? null)).toEqual(['9', null, '120', null])
-    expect(rows.map(row => row.hasAttribute('data-elision-row'))).toEqual([false, true, false, true])
-    expect(rows.map(row => (row.firstElementChild as HTMLElement).style.width)).toEqual(['3ch', '3ch', '3ch', '3ch'])
+    const { grid, gutters, contents } = queryPlainReadGrid(container)
+    expect(grid.style.getPropertyValue('--diffs-min-number-column-width')).toBe('3ch')
+    expect(gutters.map(el => el.textContent)).toEqual(['9', '', '120', ''])
+    expect(gutters.map(el => el.hasAttribute('data-elision-row'))).toEqual([false, true, false, true])
+    expect(contents.map(el => el.dataset.lineNum ?? null)).toEqual(['9', null, '120', null])
+    expect(contents.map(el => el.hasAttribute('data-elision-row'))).toEqual([false, true, false, true])
   })
 
   it('stamps data-tool-output-preview strictly on shadow [data-line] elements and never on the host', async () => {
@@ -646,9 +664,10 @@ describe('ReadResultView', () => {
         context={{ premeasureMode: true }}
       />
     ))
-    const plainRows = [...premeasured.container.firstElementChild!.children] as HTMLElement[]
-    expect(plainRows.map(row => row.dataset.lineNum ?? null)).toEqual([null, null])
-    expect(plainRows.map(row => (row.firstElementChild as HTMLElement).style.width)).toEqual(['1ch', '1ch'])
+    const { grid: plainGrid, contents: plainContents } = queryPlainReadGrid(premeasured.container)
+    expect(plainGrid.style.getPropertyValue('--diffs-min-number-column-width')).toBe('1ch')
+    expect(plainContents.map(el => el.dataset.lineNum ?? null)).toEqual([null, null])
+    expect(plainContents.map(el => el.hasAttribute('data-elision-row'))).toEqual([true, true])
     premeasured.unmount()
 
     const mounted = render(() => (
@@ -776,5 +795,334 @@ describe('ReadResultView', () => {
     expect(composedTextContent(oversized.container)).toContain('ok ok')
     expect(composedTextContent(oversized.container)).not.toContain(esc)
     oversized.unmount()
+  })
+
+  it('keeps PlainReadBody mounted in-flow while PierreReadBody waits for initial paint', async () => {
+    const paints = holdPierrePostRender()
+    const { container } = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: 'const coldPool = 1' },
+          { num: 2, text: 'const secondLine = 2' },
+        ]}
+        filePath="cold.ts"
+      />
+    ))
+    await settleWorkerReplies()
+
+    const host = container.querySelector<HTMLElement>('diffs-container')
+    expect(host).not.toBeNull()
+    expect(paints.pending()).toBeGreaterThanOrEqual(1)
+    // Before Pierre's first onPostRender settles, the host stays hidden off-flow
+    // while PlainReadBody holds the exact box dimensions and text in-flow.
+    expect(host!.getAttribute('aria-hidden')).toBe('true')
+    expect(host!.className).not.toBe('')
+    expect(container.querySelectorAll('[data-gutter]')).toHaveLength(2)
+    expect(container.querySelector('[data-line-num="1"]')?.textContent).toBe('const coldPool = 1')
+
+    paints.release()
+    await waitFor(() => {
+      expect(host!.hasAttribute('aria-hidden')).toBe(false)
+      expect(host!.className).toBe('')
+      expect(container.querySelectorAll('[data-gutter]')).toHaveLength(0)
+      expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    expect(composedTextContent(container)).toContain('const coldPool = 1')
+  })
+
+  it('sanitizes line breaks, preserves empty-line height placeholder, stamps outputPreview, and cuts overlong lines in PlainReadBody', () => {
+    const longLine = 'a'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH + 40)
+    const { container } = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: 'part1\r\npart2' },
+          { num: 2, text: '' },
+          { num: null, text: '' },
+          { num: 4, text: longLine },
+        ]}
+        filePath="edge.ts"
+        outputPreview
+        context={{ premeasureMode: true }}
+      />
+    ))
+
+    const { contents } = queryPlainReadGrid(container)
+    expect(contents).toHaveLength(4)
+    expect(contents[0]!.textContent).toBe('part1part2')
+    expect(contents[1]!.textContent).toBe('\n')
+    expect(contents[2]!.textContent).toBe('\n')
+    expect(contents[2]!.hasAttribute('data-elision-row')).toBe(true)
+    expect(contents[3]!.textContent).toBe('a'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH))
+    expect(contents[3]!.querySelector('[aria-hidden="true"]')).not.toBeNull()
+    expect(container.querySelectorAll('[data-tool-output-preview]')).toHaveLength(4)
+    expect(container.querySelectorAll('[data-gutter][data-tool-output-preview]')).toHaveLength(0)
+  })
+
+  it('resets pre-paint state when lines clear and repopulate so PlainReadBody holds layout until the next paint', async () => {
+    const [lines, setLines] = createSignal<NumberedFileLine[]>([
+      { num: 1, text: 'const first = 1' },
+    ])
+    const { container } = render(() => <ReadResultView lines={lines()} filePath="reenter.ts" />)
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    expect(container.querySelectorAll('[data-gutter]')).toHaveLength(0)
+
+    // Clearing lines tears down Pierre; repopulating while the next paint is held
+    // must keep PlainReadBody in-flow and the new host hidden until onPostRender fires.
+    setLines([])
+    expect(container.querySelector('diffs-container')).toBeNull()
+
+    const paints = holdPierrePostRender()
+    setLines([
+      { num: 10, text: 'const second = 2' },
+    ])
+    await settleWorkerReplies()
+
+    const remountedHost = container.querySelector<HTMLElement>('diffs-container')!
+    expect(remountedHost).not.toBeNull()
+    expect(remountedHost.getAttribute('aria-hidden')).toBe('true')
+    expect(container.querySelector('[data-line-num="10"]')?.textContent).toBe('const second = 2')
+
+    paints.release()
+    await waitFor(() => {
+      expect(remountedHost.hasAttribute('aria-hidden')).toBe(false)
+      expect(container.querySelectorAll('[data-gutter]')).toHaveLength(0)
+    })
+  })
+
+  it('updates PlainReadBody ANSI stripping reactively when filePath changes without replacing line objects', () => {
+    const esc = String.fromCharCode(27)
+    const sharedLines: NumberedFileLine[] = [
+      { num: 1, text: `${esc}[31mcolored${esc}[0m` },
+    ]
+    const [filePath, setFilePath] = createSignal('notes.txt')
+    const { container } = render(() => (
+      <ReadResultView lines={sharedLines} filePath={filePath()} context={{ premeasureMode: true }} />
+    ))
+    expect(container.textContent).toContain(`${esc}[31m`)
+
+    setFilePath('notes.log')
+    expect(container.textContent).toContain('colored')
+    expect(container.textContent).not.toContain(esc)
+  })
+
+  it('matches Pierre raw-length ANSI cutting in premeasureMode and leaves long lines untruncated when Pierre is permanently unavailable', () => {
+    const esc = String.fromCharCode(27)
+    const rawOverVisibleUnder = `${esc}[31m${'a'.repeat(10)}${esc}[0m`.repeat(70)
+    const premeasured = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: rawOverVisibleUnder },
+        ]}
+        filePath="run.log"
+        context={{ premeasureMode: true }}
+      />
+    ))
+    expect(premeasured.container.querySelector('[aria-hidden="true"]')).not.toBeNull()
+    premeasured.unmount()
+
+    _setHighlightsWasmAvailableForTest(false)
+    const longLine = `HEAD_${'b'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH + 200)}_TAIL`
+    const fallback = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: longLine },
+        ]}
+        filePath="long.ts"
+      />
+    ))
+    expect(fallback.container.textContent).toContain('_TAIL')
+    expect(fallback.container.querySelector('[aria-hidden="true"]')).toBeNull()
+    fallback.unmount()
+  })
+
+  it('keeps PlainReadBody in-flow for ANSI files with escapes until Pierre finishes highlighting', async () => {
+    const esc = String.fromCharCode(27)
+    // Warm up pool so plain-AST paints immediately while worker highlight is held.
+    const warmup = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: 'const warm = 1' },
+        ]}
+        filePath="warm.ts"
+      />
+    ))
+    await settleWorkerReplies()
+    warmup.unmount()
+
+    const held = holdWorkerReplies('lib/pierreDiffsWorker.ts')
+    const { container } = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: `${esc}[31malert${esc}[0m` },
+        ]}
+        filePath="server.log"
+      />
+    ))
+
+    await waitFor(() => {
+      expect(container.querySelector('diffs-container')).not.toBeNull()
+    })
+    const host = container.querySelector<HTMLElement>('diffs-container')!
+    // While worker highlight is pending, Pierre's plain-AST contains raw ESC bytes;
+    // keep the host hidden off-flow and PlainReadBody visible with stripped text.
+    expect(host.getAttribute('aria-hidden')).toBe('true')
+    expect(container.querySelectorAll('[data-gutter]')).toHaveLength(1)
+    expect(container.textContent).not.toContain(esc)
+
+    await held.release()
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(host.hasAttribute('aria-hidden')).toBe(false)
+      expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    expect(container.querySelectorAll('[data-gutter]')).toHaveLength(0)
+  })
+
+  it('defers pre-paint reveal while selecting or paused and re-holds Pierre after clear and repopulate', async () => {
+    const paints = holdPierrePostRender()
+    const [selecting, setSelecting] = createSignal(false)
+    const [paused, setPaused] = createSignal(false)
+    const [lines, setLines] = createSignal<NumberedFileLine[]>([
+      { num: 1, text: 'const selectable = 1' },
+    ])
+    const { container } = render(() => (
+      <ReadResultView
+        lines={lines()}
+        filePath="select.ts"
+        context={{ textSelectionActive: selecting, syntaxHighlightingPaused: paused }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    const host = container.querySelector<HTMLElement>('diffs-container')!
+    expect(host.getAttribute('aria-hidden')).toBe('true')
+    expect(container.querySelectorAll('[data-gutter]')).toHaveLength(1)
+
+    // User starts selecting in PlainReadBody before Pierre's first paint finishes.
+    setSelecting(true)
+    paints.release()
+    await Promise.resolve()
+
+    // PlainReadBody must remain mounted and host must remain hidden while selecting.
+    expect(host.getAttribute('aria-hidden')).toBe('true')
+    expect(container.querySelectorAll('[data-gutter]')).toHaveLength(1)
+
+    // Releasing selection unmasks the already-painted Pierre host.
+    setSelecting(false)
+    await waitFor(() => {
+      expect(host.hasAttribute('aria-hidden')).toBe(false)
+      expect(container.querySelectorAll('[data-gutter]')).toHaveLength(0)
+    })
+
+    // Clearing lines and repopulating while paused must keep Pierre unmounted.
+    setLines([])
+    setPaused(true)
+    setLines([
+      { num: 2, text: 'const pausedAgain = 2' },
+    ])
+    await settleWorkerReplies()
+    expect(container.querySelector('diffs-container')).toBeNull()
+    expect(container.textContent).toContain('const pausedAgain = 2')
+  })
+
+  it('quotes and serializes PlainReadBody lines without doubling newlines and resolves gutter/row boundaries in extractLineRange', () => {
+    const { container } = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 10, text: 'alpha' },
+          { num: 11, text: '' },
+          { num: 12, text: 'beta' },
+        ]}
+        filePath="quote.ts"
+        context={{ premeasureMode: true }}
+      />
+    ))
+
+    const range = document.createRange()
+    range.selectNodeContents(container)
+    const sel = window.getSelection()!
+    sel.removeAllRanges()
+    sel.addRange(range)
+
+    expect(extractSelectionMarkdown(sel, container)).toBe('alpha\n\nbeta')
+    expect(serializePierreNodeText(container)).toBe('alpha\n\nbeta')
+
+    // Selection starting inside gutter of line 10 and ending at (row 12, offset 1) between gutter and content.
+    const gutters = container.querySelectorAll('[data-gutter]')
+    const rows = Array.from(gutters, g => g.parentElement!)
+    const boundaryRange = document.createRange()
+    boundaryRange.setStart(gutters[0]!, 0)
+    boundaryRange.setEnd(rows[2]!, 1)
+    sel.removeAllRanges()
+    sel.addRange(boundaryRange)
+    expect(extractLineRange(sel, container)).toEqual({ startLine: 10, endLine: 12 })
+    sel.removeAllRanges()
+  })
+
+  it('skips mounting PlainReadBody on a warm Pierre mount and keeps long lines intact when Worker is unavailable', async () => {
+    // Warm up the worker pool and synchronously paint Pierre.
+    const warmup = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: 'const warm = 1' },
+        ]}
+        filePath="warm.ts"
+      />
+    ))
+    await settleWorkerReplies()
+    warmup.unmount()
+
+    let sawPlainGrid = false
+    const observer = new MutationObserver((records) => {
+      for (const r of records) {
+        for (const node of r.addedNodes) {
+          if (node instanceof Element && (node.matches('[data-plain-read-grid]') || node.querySelector('[data-plain-read-grid]') !== null))
+            sawPlainGrid = true
+        }
+      }
+    })
+    const hostRoot = document.createElement('div')
+    document.body.appendChild(hostRoot)
+    observer.observe(hostRoot, { childList: true, subtree: true })
+    try {
+      const warmView = render(() => (
+        <ReadResultView
+          lines={[
+            { num: 1, text: 'const alreadyWarm = true' },
+          ]}
+          filePath="warm2.ts"
+        />
+      ), { container: hostRoot })
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(warmView.container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+      })
+      expect(sawPlainGrid).toBe(false)
+      expect(warmView.container.querySelector('[data-plain-read-grid]')).toBeNull()
+      warmView.unmount()
+    }
+    finally {
+      observer.disconnect()
+      hostRoot.remove()
+    }
+
+    // When Web Workers are unavailable, Pierre cannot run so long lines must stay untruncated.
+    vi.stubGlobal('Worker', undefined)
+    const longLine = `HEAD_${'w'.repeat(PIERRE_TOKENIZE_MAX_LINE_LENGTH + 150)}_TAIL`
+    const noWorker = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: longLine },
+        ]}
+        filePath="noworker.ts"
+      />
+    ))
+    expect(noWorker.container.querySelector('diffs-container')).toBeNull()
+    expect(noWorker.container.querySelector('[data-line-num="1"]')?.textContent).toBe(longLine)
+    expect(noWorker.container.querySelector('[aria-hidden="true"]')).toBeNull()
+    noWorker.unmount()
   })
 })

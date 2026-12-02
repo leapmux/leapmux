@@ -1,33 +1,55 @@
 import type { JSX } from 'solid-js'
 import type { MarkdownRenderContext } from '../renderContext'
 import type { ComputedDiff, WholeReplacementReason } from './diffCompute'
-import type { DiffOriginalContext, StructuredPatchHunk } from './diffTypes'
+import type { DiffOriginalContext } from './diffTypes'
+import type { StructuredHunksToFileDiffParams } from './pierreDiffMetadata'
+import type { PlainDiffLineKind, PlainDiffSlot } from './plainDiffLayout'
 import type { DiffViewPreference } from '~/context/PreferencesContext'
 import type { PierreDiffMetadata } from '~/lib/pierreSurface'
 import { createEffect, createMemo, createSignal, For, Show, untrack } from 'solid-js'
+import { joinClassNames } from '~/lib/classNames'
 import { highlightsStatus } from '~/lib/highlightsEngine'
 import { guessLanguage } from '~/lib/languageMap'
-import { canUsePierreWorkerPool, PIERRE_DIFFS_TAG_NAME } from '~/lib/pierreConstants'
-import { pierreSurfaceLoadStatus, pierreSurfaceModule, usePierreRuntime } from '~/lib/pierreSurfaceLoader'
+import {
+  canUsePierreWorkerPool,
+  PIERRE_COLLAPSED_CONTEXT_THRESHOLD,
+} from '~/lib/pierreConstants'
+import { pierreSurfaceLoadStatus, pierreSurfaceModule } from '~/lib/pierreSurfaceLoader'
 import { pluralize } from '~/lib/plural'
-import { stripAnsi } from '~/lib/renderAnsi'
+import {
+  plainCodeExpandLine,
+  plainCodeGrid,
+  plainCodeGutterNumber,
+  plainCodeRow,
+} from '../pierrePlainStyles.css'
 import { shouldPauseSyntaxHighlighting } from '../renderContext'
-import { useRenderReadiness } from '../renderReadiness'
+import { useRenderReadiness, useReplacingReadiness } from '../renderReadiness'
+import { createPierrePrePaintHost, usePierreSurfaceLifecycle } from '../usePierreSurfaceLifecycle'
 import { limitDiffLines, sameHunks } from './diffBuilder'
 import {
   diffContainer,
   diffPlainAdded,
   diffPlainContent,
-  diffPlainEmpty,
-  diffPlainLine,
-  diffPlainLineNumber,
+  diffPlainContentBuffer,
+  diffPlainContentLeftSide,
+  diffPlainGutter,
+  diffPlainGutterAdded,
+  diffPlainGutterBuffer,
+  diffPlainGutterBufferHidden,
+  diffPlainGutterHidden,
+  diffPlainGutterRemoved,
+  diffPlainGutterRightSide,
+  diffPlainNoNewline,
+  diffPlainNoNewlineText,
   diffPlainRemoved,
   diffPlainSeparator,
-  diffPlainSplitRow,
+  diffPlainSeparatorPill,
+  diffPlainSplitGrid,
   diffReplacementNotice,
   diffTruncationNotice,
 } from './diffStyles.css'
-import { computePlainDiffGapLayout, structuredHunksToFileDiffMetadata } from './pierreDiffMetadata'
+import { structuredHunksToFileDiffMetadata } from './pierreDiffMetadata'
+import { buildPlainDiffLayout, buildPlainDiffLayoutFromHunks } from './plainDiffLayout'
 
 /** What the notice above a whole replacement states, by its reason. */
 const WHOLE_REPLACEMENT_NOTICES: Record<WholeReplacementReason, string> = {
@@ -42,9 +64,12 @@ function PierreDiffBody(props: {
   view: DiffViewPreference
   showLineNumbers: boolean | undefined
   context: MarkdownRenderContext | undefined
-  onPainted: (renderedCacheKey: string | undefined) => void
+  prePaint: boolean
+  onPainted: (renderedCacheKey: string | undefined, highlighted: boolean) => void
+  onInitialRenderSettled: () => void
 }): JSX.Element {
-  const host = document.createElement(PIERRE_DIFFS_TAG_NAME)
+  const host = createPierrePrePaintHost(() => props.prePaint)
+
   const { createPierreDiffSurface } = untrack(pierreSurfaceModule)!
   createPierreDiffSurface({
     container: () => host,
@@ -58,242 +83,261 @@ function PierreDiffBody(props: {
       disableLineNumbers: props.showLineNumbers === false,
       disableFileHeader: true,
       hunkSeparators: 'line-info',
+      collapsedContextThreshold: PIERRE_COLLAPSED_CONTEXT_THRESHOLD,
       expansionLineCount: GAP_EXPAND_STEP,
     }),
     paused: () => shouldPauseSyntaxHighlighting(props.context),
     selecting: () => props.context?.textSelectionActive?.() === true,
-    onPostRender: (_el, inst) => props.onPainted(inst.renderedTarget()?.cacheKey),
+    onPostRender: (el, inst) => props.onPainted(
+      inst.renderedTarget()?.cacheKey,
+      el.getAttribute('data-pierre-highlighted') === 'true',
+    ),
   })
+
+  // Runs right after `createPierreDiffSurface`'s initial effect in the same
+  // synchronous flush: if Pierre did not paint synchronously (cold worker pool
+  // or ANSI awaiting worker highlight), mount `PlainDiffBody` before frame 1.
+  createEffect(() => {
+    props.onInitialRenderSettled()
+  })
+
   return host
 }
 
-interface PlainDiffCell {
-  lineNumber: string
-  changeKind: 'addition' | 'deletion' | undefined
-  text: string
+function diffTintClass(lineKind: PlainDiffLineKind): string | undefined {
+  if (lineKind === 'addition')
+    return diffPlainAdded
+  if (lineKind === 'deletion')
+    return diffPlainRemoved
+  return undefined
 }
 
-type PlainDiffItem
-  = | { kind: 'separator', count: number }
-    | { kind: 'unified', cell: PlainDiffCell }
-    | { kind: 'split', left: PlainDiffCell | null, right: PlainDiffCell | null }
-
-function plainDiffCellClass(changeKind: PlainDiffCell['changeKind']): string {
-  return changeKind === 'addition'
-    ? `${diffPlainLine} ${diffPlainAdded}`
-    : changeKind === 'deletion'
-      ? `${diffPlainLine} ${diffPlainRemoved}`
-      : diffPlainLine
+function gutterClass(lineKind: PlainDiffLineKind, showLineNumbers: boolean, isRight: boolean): string {
+  return joinClassNames(
+    showLineNumbers
+      ? diffPlainGutter
+      : diffPlainGutterHidden,
+    lineKind === 'addition'
+      ? diffPlainGutterAdded
+      : lineKind === 'deletion'
+        ? diffPlainGutterRemoved
+        : undefined,
+    isRight
+      ? diffPlainGutterRightSide
+      : undefined,
+  )
 }
 
-function PlainDiffCellView(props: {
-  cell: PlainDiffCell | null
-  showLineNumbers: boolean
-  lineNumWidth: string
-}): JSX.Element {
-  return (
-    <Show
-      when={props.cell}
-      fallback={<div class={`${diffPlainLine} ${diffPlainEmpty}`} aria-hidden="true" />}
-    >
-      {cell => (
-        <div
-          class={plainDiffCellClass(cell().changeKind)}
-          data-plain-diff-change={cell().changeKind}
-        >
-          <Show when={props.showLineNumbers}>
-            <span
-              class={diffPlainLineNumber}
-              data-gutter=""
-              style={{ 'min-width': props.lineNumWidth }}
-            >
-              {cell().lineNumber}
-            </span>
-          </Show>
-          <span class={diffPlainContent}>{cell().text}</span>
-        </div>
-      )}
-    </Show>
+function bufferGutterClass(
+  lineKind: PlainDiffLineKind | undefined,
+  showLineNumbers: boolean,
+  isRight: boolean,
+): string {
+  return joinClassNames(
+    showLineNumbers
+      ? diffPlainGutterBuffer
+      : diffPlainGutterBufferHidden,
+    lineKind !== undefined
+      ? diffTintClass(lineKind)
+      : undefined,
+    isRight
+      ? diffPlainGutterRightSide
+      : undefined,
+  )
+}
+
+function cellContentClass(base: string, lineKind: PlainDiffLineKind, isLeft: boolean): string {
+  return joinClassNames(
+    base,
+    diffTintClass(lineKind),
+    isLeft
+      ? diffPlainContentLeftSide
+      : undefined,
   )
 }
 
 /**
- * Lightweight plain light-DOM diff rows used during hidden chat premeasurement
- * and when `@pierre/highlights` WASM is loading, transiently failed, or
- * permanently unavailable. Mirrors Pierre's unified/split row geometry and hunk
- * gap separators so premeasure height estimates and fallback views stay accurate.
+ * Render one unified or split half-row slot (`line`, `no-newline`, or `buffer`)
+ * as plain grid cells. Keeps reactivity strictly on `showLineNumbers` so static
+ * immutable `<For>` slot data allocates zero per-cell `<Show>` memos.
+ */
+function renderPlainDiffSlot(
+  slot: PlainDiffSlot,
+  showLineNumbers: () => boolean,
+  side: 'unified' | 'left' | 'right',
+): JSX.Element {
+  const isLeft = side === 'left'
+  const isRight = side === 'right'
+
+  if (slot.kind === 'buffer') {
+    return (
+      <>
+        <div
+          class={bufferGutterClass(undefined, showLineNumbers(), isRight)}
+          aria-hidden="true"
+        />
+        <div
+          class={joinClassNames(diffPlainContentBuffer, isLeft ? diffPlainContentLeftSide : undefined)}
+          aria-hidden="true"
+        />
+      </>
+    )
+  }
+
+  if (slot.kind === 'no-newline') {
+    return (
+      <>
+        <div
+          class={bufferGutterClass(slot.lineKind, showLineNumbers(), isRight)}
+          aria-hidden="true"
+        />
+        <div
+          class={cellContentClass(diffPlainNoNewline, slot.lineKind, isLeft)}
+          data-no-newline=""
+        >
+          <span class={diffPlainNoNewlineText}>No newline at end of file</span>
+        </div>
+      </>
+    )
+  }
+
+  const changeAttr = slot.lineKind === 'context'
+    ? undefined
+    : slot.lineKind
+
+  return (
+    <>
+      {showLineNumbers()
+        ? (
+            <div
+              class={gutterClass(slot.lineKind, true, isRight)}
+              data-gutter=""
+            >
+              <span class={plainCodeGutterNumber}>{slot.lineNumber}</span>
+            </div>
+          )
+        : (
+            <div
+              class={gutterClass(slot.lineKind, false, isRight)}
+              aria-hidden="true"
+            />
+          )}
+      <div
+        class={cellContentClass(diffPlainContent, slot.lineKind, isLeft)}
+        data-plain-line=""
+        data-plain-diff-change={changeAttr}
+      >
+        {slot.text === '' && !slot.cut
+          ? '\n'
+          : slot.text}
+        {slot.cut
+          ? <span class={plainCodeExpandLine} aria-hidden="true" />
+          : null}
+      </div>
+    </>
+  )
+}
+
+function renderSeparatorItem(item: { count: number, first: boolean, last: boolean }): JSX.Element {
+  return (
+    <div
+      class={diffPlainSeparator}
+      data-separator="line-info"
+      data-plain-diff-separator=""
+      data-separator-first={item.first
+        ? ''
+        : undefined}
+      data-separator-last={item.last
+        ? ''
+        : undefined}
+    >
+      <div class={diffPlainSeparatorPill}>
+        {pluralize(item.count, 'unmodified line')}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Lightweight plain light-DOM diff rows used during hidden chat premeasurement,
+ * while Pierre initializes, and when `@pierre/highlights` WASM is unavailable.
+ * Mirrors Pierre's CSS grid geometry, bars, separators, `noEOFCR` markers, and
+ * long-line cuts so dimensions and text positions never drift on upgrade.
  */
 function PlainDiffBody(props: {
-  hunks: readonly StructuredPatchHunk[]
+  fileDiff: PierreDiffMetadata | undefined
+  hunkParams: StructuredHunksToFileDiffParams
   view: DiffViewPreference
-  unpairedChanges: boolean
-  truncated: boolean
-  originalFile: string | DiffOriginalContext | undefined
   showLineNumbers: boolean | undefined
-  isAnsi: boolean
+  cutLongLines: boolean
 }): JSX.Element {
   const showLineNumbers = () => props.showLineNumbers !== false
   const layout = createMemo(() => {
-    const gapLayout = computePlainDiffGapLayout(props.hunks, props.originalFile, props.truncated)
-    const hasDeletions = gapLayout.hunks.some(h => h.deletionCount > 0)
-    const hasAdditions = gapLayout.hunks.some(h => h.additionCount > 0)
-    const isSplit = props.view === 'split' && hasDeletions && hasAdditions
-
-    const items: PlainDiffItem[] = []
-    let maxNum = 0
-    const recordNum = (n: number): string => {
-      if (n > maxNum)
-        maxNum = n
-      return String(n)
-    }
-    const formatText = (rawLine: string, prefix: string): string => (
-      props.isAnsi
-        ? `${prefix}${stripAnsi(rawLine.slice(1))}`
-        : rawLine
-    )
-
-    const flushChanges = (dels: PlainDiffCell[], adds: PlainDiffCell[]): void => {
-      if (dels.length === 0 && adds.length === 0)
-        return
-      if (!isSplit) {
-        for (const cell of dels)
-          items.push({ kind: 'unified', cell })
-        for (const cell of adds)
-          items.push({ kind: 'unified', cell })
-      }
-      else if (props.unpairedChanges) {
-        for (const cell of dels)
-          items.push({ kind: 'split', left: cell, right: null })
-        for (const cell of adds)
-          items.push({ kind: 'split', left: null, right: cell })
-      }
-      else {
-        const count = Math.max(dels.length, adds.length)
-        for (let i = 0; i < count; i++)
-          items.push({ kind: 'split', left: dels[i] ?? null, right: adds[i] ?? null })
-      }
-      dels.length = 0
-      adds.length = 0
-    }
-
-    for (const hunk of gapLayout.hunks) {
-      if (hunk.collapsedBefore > 0)
-        items.push({ kind: 'separator', count: hunk.collapsedBefore })
-
-      let oldLine = hunk.deletionStart
-      let newLine = hunk.additionStart
-      const dels: PlainDiffCell[] = []
-      const adds: PlainDiffCell[] = []
-
-      for (const rawLine of hunk.lines) {
-        const prefix = rawLine[0]
-        if (prefix === '-') {
-          if (adds.length > 0)
-            flushChanges(dels, adds)
-          dels.push({
-            lineNumber: recordNum(oldLine),
-            changeKind: 'deletion',
-            text: formatText(rawLine, '-'),
-          })
-          oldLine += 1
-        }
-        else if (prefix === '+') {
-          adds.push({
-            lineNumber: recordNum(newLine),
-            changeKind: 'addition',
-            text: formatText(rawLine, '+'),
-          })
-          newLine += 1
-        }
-        else if (prefix === ' ') {
-          flushChanges(dels, adds)
-          const text = formatText(rawLine, ' ')
-          if (isSplit) {
-            items.push({
-              kind: 'split',
-              left: {
-                lineNumber: recordNum(oldLine),
-                changeKind: undefined,
-                text,
-              },
-              right: {
-                lineNumber: recordNum(newLine),
-                changeKind: undefined,
-                text,
-              },
-            })
-          }
-          else {
-            items.push({
-              kind: 'unified',
-              cell: {
-                lineNumber: recordNum(newLine),
-                changeKind: undefined,
-                text,
-              },
-            })
-          }
-          oldLine += 1
-          newLine += 1
-        }
-      }
-      flushChanges(dels, adds)
-    }
-
-    if (gapLayout.trailingCollapsed > 0)
-      items.push({ kind: 'separator', count: gapLayout.trailingCollapsed })
-
-    return {
-      items,
-      isSplit,
-      lineNumWidth: `${Math.max(String(maxNum).length, 1)}ch`,
-    }
+    const opts = { cutLongLines: props.cutLongLines }
+    return props.fileDiff !== undefined
+      ? buildPlainDiffLayout(props.fileDiff, props.view, opts)
+      : buildPlainDiffLayoutFromHunks(props.hunkParams, props.view, opts)
   })
 
   return (
-    <div data-plain-diff-type={layout().isSplit
-      ? 'split'
-      : 'unified'}
+    <Show
+      when={layout().mode === 'split'
+        ? layout()
+        : undefined}
+      fallback={(
+        <div
+          class={plainCodeGrid}
+          data-plain-diff-type="unified"
+          style={{ '--diffs-min-number-column-width': layout().lineNumWidth }}
+        >
+          <For each={layout().mode === 'unified'
+            ? (layout() as Extract<ReturnType<typeof layout>, { mode: 'unified' }>).items
+            : []}
+          >
+            {(item) => {
+              if (item.kind === 'separator')
+                return renderSeparatorItem(item)
+              if (item.slot.kind === 'no-newline')
+                return renderPlainDiffSlot(item.slot, showLineNumbers, 'unified')
+              return (
+                <div class={plainCodeRow}>
+                  {renderPlainDiffSlot(item.slot, showLineNumbers, 'unified')}
+                </div>
+              )
+            }}
+          </For>
+        </div>
+      )}
     >
-      <For each={layout().items}>
-        {(item) => {
-          if (item.kind === 'separator') {
-            return (
-              <div
-                class={diffPlainSeparator}
-                data-separator=""
-                data-plain-diff-separator=""
-              >
-                {pluralize(item.count, 'unmodified line')}
-              </div>
-            )
-          }
-          if (item.kind === 'split') {
-            return (
-              <div class={diffPlainSplitRow} data-plain-split-row="">
-                <PlainDiffCellView
-                  cell={item.left}
-                  showLineNumbers={showLineNumbers()}
-                  lineNumWidth={layout().lineNumWidth}
-                />
-                <PlainDiffCellView
-                  cell={item.right}
-                  showLineNumbers={showLineNumbers()}
-                  lineNumWidth={layout().lineNumWidth}
-                />
-              </div>
-            )
-          }
-          return (
-            <PlainDiffCellView
-              cell={item.cell}
-              showLineNumbers={showLineNumbers()}
-              lineNumWidth={layout().lineNumWidth}
-            />
-          )
-        }}
-      </For>
-    </div>
+      {splitLayout => (
+        <div
+          class={diffPlainSplitGrid}
+          data-plain-diff-type="split"
+          style={{ '--diffs-min-number-column-width': splitLayout().lineNumWidth }}
+        >
+          <For each={(splitLayout() as Extract<ReturnType<typeof layout>, { mode: 'split' }>).items}>
+            {(item) => {
+              if (item.kind === 'separator')
+                return renderSeparatorItem(item)
+              if (item.left.kind !== 'line' && item.right.kind !== 'line') {
+                return (
+                  <>
+                    {renderPlainDiffSlot(item.left, showLineNumbers, 'left')}
+                    {renderPlainDiffSlot(item.right, showLineNumbers, 'right')}
+                  </>
+                )
+              }
+              return (
+                <div class={plainCodeRow} data-plain-split-row="">
+                  {renderPlainDiffSlot(item.left, showLineNumbers, 'left')}
+                  {renderPlainDiffSlot(item.right, showLineNumbers, 'right')}
+                </div>
+              )
+            }}
+          </For>
+        </div>
+      )}
+    </Show>
   )
 }
 
@@ -323,72 +367,96 @@ export function DiffView(props: {
   const resolvedLang = createMemo(() => (props.filePath
     ? guessLanguage(props.filePath)
     : undefined))
+  const isAnsi = () => resolvedLang() === 'ansi'
 
-  const isPremeasure = () => props.context?.premeasureMode === true
-  const canEnterPierre = (): boolean =>
-    !isPremeasure()
-    && hasLines()
-    && highlightsStatus() === 'ready'
-    && canUsePierreWorkerPool()
-    && pierreSurfaceModule() !== undefined
-    && !shouldPauseSyntaxHighlighting(props.context)
-    && props.context?.textSelectionActive?.() !== true
-
-  const [hasEnteredPierre, setHasEnteredPierre] = createSignal(untrack(canEnterPierre))
-
-  createEffect(() => {
-    if (!hasEnteredPierre() && canEnterPierre())
-      setHasEnteredPierre(true)
+  // Plain-AST first paint (`forcePlainText: true`) renders raw ANSI escapes, so
+  // ANSI diffs containing ESC bytes wait for `data-pierre-highlighted="true"`.
+  const needsAnsiHighlightBeforeReveal = createMemo(() => {
+    if (!isAnsi())
+      return false
+    return drawnHunks().some(h => h.lines.some(line => line.includes('\x1B')))
   })
 
-  const usePierre = createMemo(() =>
-    hasEnteredPierre()
-    && !isPremeasure()
-    && hasLines()
-    && highlightsStatus() === 'ready'
-    && canUsePierreWorkerPool()
-    && pierreSurfaceModule() !== undefined,
+  const pierre = usePierreSurfaceLifecycle({
+    hasContent: hasLines,
+    context: () => props.context,
+    needsHighlightBeforeReveal: needsAnsiHighlightBeforeReveal,
+  })
+
+  const hunkParams = createMemo((): StructuredHunksToFileDiffParams => ({
+    hunks: drawnHunks(),
+    unpairedChanges: props.diff.wholeReplacement !== null,
+    truncated: truncated(),
+    ...(props.filePath !== undefined
+      ? { filePath: props.filePath }
+      : {}),
+    ...(props.originalFile !== undefined
+      ? { originalFile: props.originalFile }
+      : {}),
+    ...(resolvedLang() !== undefined
+      ? {
+          resolvedLang: resolvedLang()!,
+        }
+      : {}),
+  }))
+
+  // Build full `FileDiffMetadata` (with full-file line arrays and cache key
+  // hashes) only when Pierre is active, avoiding O(file size) work during
+  // `premeasureMode` and permanent fallback.
+  const activePierreDiff = createMemo((): PierreDiffMetadata | undefined => {
+    if (!pierre.active())
+      return undefined
+    return structuredHunksToFileDiffMetadata(hunkParams())
+  })
+
+  const isFallbackSettledTrigger = (): boolean =>
+    highlightsStatus() !== 'ready'
+    || pierre.isHeld()
+    || pierreSurfaceLoadStatus() === 'failed'
+
+  // Latch set once `PlainDiffBody` has settled visibly (while WASM loads,
+  // highlighting is paused/selecting, or chunk loading failed) so a later
+  // plain-to-Pierre upgrade never flips readiness back to pending.
+  const [settledAsPlain, setSettledAsPlain] = createSignal(
+    untrack(() => !pierre.isPremeasure() && hasLines() && !pierre.active() && isFallbackSettledTrigger()),
   )
 
-  usePierreRuntime(() => !isPremeasure() && hasLines())
-
-  const fileDiff = createMemo((): PierreDiffMetadata | undefined => {
-    if (!usePierre())
-      return undefined
-    return structuredHunksToFileDiffMetadata({
-      hunks: drawnHunks(),
-      unpairedChanges: props.diff.wholeReplacement !== null,
-      truncated: truncated(),
-      ...(props.filePath !== undefined
-        ? { filePath: props.filePath }
-        : {}),
-      ...(props.originalFile !== undefined
-        ? { originalFile: props.originalFile }
-        : {}),
-      ...(resolvedLang() !== undefined
-        ? {
-            resolvedLang: resolvedLang()!,
-          }
-        : {}),
-    })
-  })
-
-  const [paintedCacheKey, setPaintedCacheKey] = createSignal<string | undefined>(undefined)
   createEffect(() => {
-    if (!usePierre())
-      setPaintedCacheKey(undefined)
+    if (!hasLines() || pierre.revealed()) {
+      setSettledAsPlain(false)
+      return
+    }
+    if (!pierre.active() && !pierre.isPremeasure() && isFallbackSettledTrigger())
+      setSettledAsPlain(true)
   })
 
-  useRenderReadiness(() => props.context, () => {
-    if (isPremeasure() || !hasLines() || !canUsePierreWorkerPool())
+  const isReadinessPending = (): boolean => {
+    if (pierre.isPremeasure() || !hasLines() || !canUsePierreWorkerPool())
+      return false
+    if (pierre.revealed() || settledAsPlain())
       return false
     if (highlightsStatus() !== 'ready')
       return false
     if (pierreSurfaceModule() === undefined)
       return pierreSurfaceLoadStatus() === 'loading'
-    const active = fileDiff()
-    return active !== undefined && paintedCacheKey() !== active.cacheKey
-  })
+    return activePierreDiff() !== undefined
+  }
+
+  const isReadinessReplacing = (): boolean => {
+    if (pierre.isPremeasure() || !hasLines() || !pierre.revealed())
+      return false
+    const active = activePierreDiff()
+    return active !== undefined && pierre.paintedKey() !== active.cacheKey
+  }
+
+  useRenderReadiness(() => props.context, isReadinessPending)
+  useReplacingReadiness(() => props.context, isReadinessReplacing)
+
+  // Skip mounting `PlainDiffBody` when a readiness scope already conceals the
+  // initial mount behind a loading placeholder, preventing wasted DOM work
+  // and premature plain-DOM matches before Pierre paints.
+  const concealedByReadiness = () => props.context?.readiness !== undefined && isReadinessPending()
+  const showPlainFallback = () => pierre.showPlain() && !concealedByReadiness()
 
   return (
     <>
@@ -400,31 +468,27 @@ export function DiffView(props: {
         )}
       </Show>
       <div class={diffContainer} data-file-diff data-file-path={props.filePath}>
-        <Show when={hasLines()}>
-          <Show
-            when={fileDiff()}
-            fallback={(
-              <PlainDiffBody
-                hunks={drawnHunks()}
-                view={props.view}
-                unpairedChanges={props.diff.wholeReplacement !== null}
-                truncated={truncated()}
-                originalFile={props.originalFile}
-                showLineNumbers={props.showLineNumbers}
-                isAnsi={resolvedLang() === 'ansi'}
-              />
-            )}
-          >
-            {activeDiff => (
-              <PierreDiffBody
-                fileDiff={activeDiff()}
-                view={props.view}
-                showLineNumbers={props.showLineNumbers}
-                context={props.context}
-                onPainted={setPaintedCacheKey}
-              />
-            )}
-          </Show>
+        <Show when={showPlainFallback()}>
+          <PlainDiffBody
+            fileDiff={activePierreDiff()}
+            hunkParams={hunkParams()}
+            view={props.view}
+            showLineNumbers={props.showLineNumbers}
+            cutLongLines={!pierre.unavailable()}
+          />
+        </Show>
+        <Show when={activePierreDiff()}>
+          {activeDiff => (
+            <PierreDiffBody
+              fileDiff={activeDiff()}
+              view={props.view}
+              showLineNumbers={props.showLineNumbers}
+              context={props.context}
+              prePaint={!pierre.revealed()}
+              onPainted={pierre.markPainted}
+              onInitialRenderSettled={pierre.markInitialRenderSettled}
+            />
+          )}
         </Show>
       </div>
       <Show when={drawn().hiddenLines > 0}>

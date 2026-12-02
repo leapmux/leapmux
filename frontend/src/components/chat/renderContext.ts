@@ -41,8 +41,9 @@ export interface MarkdownRenderContext {
    * - An edit diff over two texts (through ToolResultRenderContext) while the
    *   diff worker computes its hunks. A pre-parsed patch answers synchronously
    *   from its own hunks without invoking the diff worker.
-   * - A diff view (DiffView) until Pierre paints the active `FileDiff` into
-   *   Shadow DOM (both on initial mount and on in-place diff replacements).
+   * - A diff view (DiffView) until Pierre completes its initial paint into
+   *   Shadow DOM (in-place diff replacements report `replacing` instead so
+   *   the previous diff stays visible until the replacement commits).
    * - A file image (ImageResultView) while it does not know the height of its
    *   picture: while its size read runs, and while it reads an image whose size no
    *   source gives.

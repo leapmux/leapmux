@@ -1,35 +1,30 @@
 import { style } from '@vanilla-extract/css'
-import { codeTypography } from '~/styles/codeBlock'
 import {
-  codeSurface,
+  pierreHostContainerBase,
   pierreHostVars,
-  plainCodeContent,
-  plainCodeLine,
-  plainCodeLineNumber,
-} from '../syntaxTokenColors.css'
+  plainCodeContentCellRule,
+  plainCodeGutterCellRule,
+} from '../pierrePlainStyles.css'
+import { codeSurface } from '../syntaxTokenColors.css'
 
 // Code view container (used by ReadResultView for single-file source display).
 // Sets inherited Pierre CSS custom properties for Shadow DOM `<diffs-container>`
-// and preserves the plain/premeasure light-DOM row classes below.
+// and anchors off-flow pre-paint hosts while PlainReadBody holds the exact layout.
 export const codeViewContainer = style({
-  ...codeTypography,
-  overflow: 'auto',
-  borderRadius: 'var(--radius-small)',
-  border: '1px solid var(--border)',
-  marginTop: 'var(--space-1)',
+  ...pierreHostContainerBase,
   vars: {
     ...pierreHostVars,
   },
 })
 
-export const codeViewLine = style(plainCodeLine)
+export const codeViewLineNumber = style(plainCodeGutterCellRule)
 
-export const codeViewLineNumber = style({
-  ...plainCodeLineNumber,
-  color: 'var(--faint-foreground)',
+export const codeViewContent = style(plainCodeContentCellRule)
+
+export const codeViewElision = style({
+  color: 'var(--code-muted-foreground)',
+  fontStyle: 'italic',
 })
-
-export const codeViewContent = style(plainCodeContent)
 
 // Shadow DOM host: paints the syntax surface palette; Pierre owns token styles
 // inside `<diffs-container>.shadowRoot`.

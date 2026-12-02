@@ -7,6 +7,7 @@ import {
   selectionClientRectsInContainer,
   selectionRangesInContainer,
   selectionTextInContainer,
+  serializePierreNodeText,
 } from './shadowDomSelection'
 import { selectionInside } from './textSelection'
 
@@ -515,5 +516,44 @@ describe('open Shadow DOM selection helpers', () => {
     ])
 
     expect(selectionTextInContainer(sel, root)).toBe('Before\nRender failed')
+  })
+
+  it('skips aria-hidden pre-paint shadow hosts when collecting shadow roots and expanding selections', () => {
+    const root = mount('<p class="block">Plain visible text</p><div id="prepaint"></div><p class="block">After</p>')
+    const { host } = mountPierreShadow(
+      root.querySelector('#prepaint')!,
+      '<svg></svg><pre></pre>',
+    )
+    host.setAttribute('aria-hidden', 'true')
+
+    expect(collectShadowRoots(root)).toEqual([])
+
+    const range = document.createRange()
+    range.setStart(root.querySelector('p')!.firstChild!, 0)
+    range.setEnd(root.querySelectorAll('p')[1]!.firstChild!, 5)
+    const sel = stubComposedSelection([
+      {
+        startContainer: range.startContainer,
+        startOffset: range.startOffset,
+        endContainer: range.endContainer,
+        endOffset: range.endOffset,
+        collapsed: false,
+      } as StaticRange,
+    ])
+    const resolved = resolveSelectionInContainer(sel, root)
+    expect(resolved.touchesShadow).toBe(false)
+    expect(resolved.ranges).toHaveLength(1)
+  })
+
+  it('preserves leading and interior empty lines when serializing plain code lines and skips aria-hidden chrome', () => {
+    const root = mount(
+      '<div class="grid">'
+      + '<div><div data-gutter=""><span>1</span></div><div data-plain-line="">\n</div></div>'
+      + '<div><div aria-hidden="true"></div><div data-plain-line="">alpha</div></div>'
+      + '<div><div data-gutter=""><span>3</span></div><div data-plain-line="">\n</div></div>'
+      + '<div><div aria-hidden="true"></div><div aria-hidden="true"></div><div data-gutter=""><span>4</span></div><div data-plain-line="">beta</div></div>'
+      + '</div>',
+    )
+    expect(serializePierreNodeText(root.firstElementChild!)).toBe('\nalpha\n\nbeta')
   })
 })

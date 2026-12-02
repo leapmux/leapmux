@@ -1,8 +1,6 @@
-import { DIFFS_TAG_NAME } from '@pierre/diffs'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { _resetHighlightsWasmForTest, _setHighlightsWasmAvailableForTest } from './highlightsEngine'
-import { canUsePierreWorkerPool, PIERRE_DIFFS_TAG_NAME, sanitizePierreLine } from './pierreConstants'
 import * as realPierreSurface from './pierreSurface'
 import {
   _setPierreSurfaceImporterForTests,
@@ -13,14 +11,6 @@ import {
   pierreSurfaceModule,
   usePierreRuntime,
 } from './pierreSurfaceLoader'
-
-describe('pierreConstants', () => {
-  it('matches @pierre/diffs DIFFS_TAG_NAME and strips embedded line breaks', () => {
-    expect(PIERRE_DIFFS_TAG_NAME).toBe(DIFFS_TAG_NAME)
-    expect(sanitizePierreLine('a\r\nb\nc\rd')).toBe('abcd')
-    expect(canUsePierreWorkerPool()).toBe(true)
-  })
-})
 
 describe('pierreSurfaceLoader', () => {
   afterEach(() => {

@@ -176,14 +176,14 @@ export const textViewContainer = style({
   overflow: 'auto',
 })
 
-// Remove border/margin from code view when used inside the file viewer
-// and move padding here so the scrollbar stays at the container edge.
+// Remove border and margin from code view inside the file viewer, keeping
+// overflow visible so the outer scroll container holds the scrollbar at the edge.
+// Pierre's `--diffs-gap-block` owns vertical padding for both read and diff views.
 globalStyle(`${textViewContainer} ${codeViewContainer}`, {
   border: 'none',
   borderRadius: 0,
   marginTop: 0,
   overflow: 'visible',
-  paddingBlock: 'var(--space-2)',
 })
 
 // Add toolbar clearance to code view when an outer toolbar is present
@@ -288,14 +288,13 @@ export const splitPaneMarkdown = style({
 
 export const splitPaneSource = style({})
 
-// Remove border/margin from code view when used inside split pane
-// and move padding here so the scrollbar stays at the pane edge.
+// Remove border and margin from code view inside split panes, keeping overflow
+// visible so the split pane holds the scrollbar at its edge.
 globalStyle(`${splitPane} ${codeViewContainer}`, {
   border: 'none',
   borderRadius: 0,
   marginTop: 0,
   overflow: 'visible',
-  paddingBlock: 'var(--space-2)',
 })
 
 // Add toolbar clearance inside toggleViewContainer (ViewToggle always present).

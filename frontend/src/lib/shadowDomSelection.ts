@@ -9,7 +9,7 @@
  */
 
 /** Elements inside a selection fragment that carry chrome rather than copyable text. */
-export const SKIPPED_SELECTION_SELECTOR = 'style, script, svg, [data-gutter], [data-separator], [data-no-newline]'
+export const SKIPPED_SELECTION_SELECTOR = 'style, script, svg, [data-gutter], [data-separator], [data-no-newline], [aria-hidden="true"]'
 
 const BLOCK_TEXT_TAGS = new Set([
   'ADDRESS',
@@ -109,17 +109,24 @@ export function composedContains(container: Node, node: Node | null): boolean {
 const SKIP_SHADOW_WALK_TAGS = new Set(['SVG', 'STYLE', 'SCRIPT'])
 
 function collectShadowRootsInto(root: ParentNode, out: ShadowRoot[]): void {
-  if (root instanceof Element && root.shadowRoot) {
-    out.push(root.shadowRoot)
-    collectShadowRootsInto(root.shadowRoot, out)
+  if (root instanceof Element) {
+    if (root.getAttribute('aria-hidden') === 'true')
+      return
+    if (root.shadowRoot) {
+      out.push(root.shadowRoot)
+      collectShadowRootsInto(root.shadowRoot, out)
+    }
   }
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_ELEMENT, {
     acceptNode(node) {
       const el = node as Element
-      // Syntax-highlighted `<pre>` trees and SVGs hold thousands of token spans
-      // and never host nested shadow roots; skipping them cuts hot-path walks.
+      // Syntax-highlighted `<pre>` trees, SVGs, and `aria-hidden="true"`
+      // subtrees (including off-flow pre-paint `<diffs-container>` hosts) hold
+      // no selectable nested shadow roots; skipping them avoids splicing hidden
+      // hosts into selections and cuts hot-path walks.
       if (
         SKIP_SHADOW_WALK_TAGS.has(el.tagName)
+        || el.getAttribute('aria-hidden') === 'true'
         || (el.tagName === 'PRE' && (
           el.hasAttribute('data-file')
           || el.hasAttribute('data-diff')
@@ -552,7 +559,7 @@ function appendSerializedText(node: Node, state: { out: string, prevEndedLine: b
       state.prevEndedLine = false
       return
     }
-    if (node.hasAttribute('data-line')) {
+    if (node.hasAttribute('data-line') || node.hasAttribute('data-plain-line')) {
       if (state.prevEndedLine) {
         state.out += '\n'
         state.prevEndedLine = false
@@ -560,7 +567,7 @@ function appendSerializedText(node: Node, state: { out: string, prevEndedLine: b
       const inner = { out: '', prevEndedLine: false }
       for (const child of node.childNodes)
         appendSerializedText(child, inner)
-      // Pierre inserts a single "\n" text node inside empty `[data-line]` divs.
+      // Pierre and plain fallbacks insert a single "\n" text node inside empty line divs.
       const lineText = inner.out.endsWith('\n')
         ? inner.out.slice(0, -1)
         : inner.out

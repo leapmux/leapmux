@@ -21,12 +21,12 @@ import type { StyleRule } from '@vanilla-extract/css'
  * drift (previously each duplicated these four values, and fenced blocks inherited the
  * prose context instead -- larger, at a looser 1.6 line height than the rest).
  */
-export const codeTypography: StyleRule = {
+export const codeTypography = {
   fontFamily: 'var(--font-mono)',
   fontVariantLigatures: 'none',
   fontSize: 'var(--text-8)',
   lineHeight: 1.5,
-}
+} as const satisfies StyleRule
 
 /**
  * Line-wrapping for code surfaces that WRAP rather than scroll: preserve whitespace but

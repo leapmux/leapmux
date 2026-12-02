@@ -1,6 +1,7 @@
 import type { StructuredPatchHunk } from './diffTypes'
 import { attachResolvedThemes, createHighlighter, renderDiffWithHighlighter } from '@pierre/diffs'
 import { describe, expect, it } from 'vitest'
+import { PIERRE_TOKENIZE_MAX_LINE_LENGTH } from '~/lib/pierreConstants'
 import { loadSyntaxTheme } from '~/lib/syntaxThemes'
 import { replacedWholeHunks } from './diffCompute'
 import { structuredHunksToFileDiffMetadata } from './pierreDiffMetadata'
@@ -30,7 +31,7 @@ async function renderThroughPierre(diff: ReturnType<typeof structuredHunksToFile
   return renderDiffWithHighlighter(diff, hl, {
     theme: { light: 'github-light', dark: 'github-dark' },
     useTokenTransformer: false,
-    tokenizeMaxLineLength: 1000,
+    tokenizeMaxLineLength: PIERRE_TOKENIZE_MAX_LINE_LENGTH,
     lineDiffType: 'word-alt',
     preferredDiffLib: '@pierre/patches',
     maxLineDiffLength: 1000,

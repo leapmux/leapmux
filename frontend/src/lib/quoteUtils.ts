@@ -72,9 +72,14 @@ export function extractSelectionMarkdown(
   return parts.join('\n\n')
 }
 
-function isPierreBlockElement(node: Node): boolean {
+function isPierreLineElement(node: Node): boolean {
   return node instanceof Element
-    && (node.hasAttribute('data-line') || node.hasAttribute('data-content') || node.hasAttribute('data-code'))
+    && (node.hasAttribute('data-line') || node.hasAttribute('data-plain-line'))
+}
+
+function isPierreBlockElement(node: Node): boolean {
+  return isPierreLineElement(node)
+    || (node instanceof Element && (node.hasAttribute('data-content') || node.hasAttribute('data-code')))
 }
 
 function childrenToMarkdown(parent: Node): string {
@@ -85,7 +90,7 @@ function childrenToMarkdown(parent: Node): string {
       continue
     if (isPierreBlockElement(child)) {
       const chunk = nodeToMarkdown(child)
-      const isLine = child instanceof Element && child.hasAttribute('data-line')
+      const isLine = isPierreLineElement(child)
       if (!isLine && chunk.length === 0)
         continue
       if (prevWasPierreBlock)
@@ -266,6 +271,11 @@ function findAncestorLineNum(node: Node | null): number | null {
     const num = parseLineNumAttr(el)
     if (num !== null)
       return num
+    if (el.hasAttribute('data-plain-row')) {
+      const rowNum = findBoundaryLineNumInNode(el, 'first')
+      if (rowNum !== null)
+        return rowNum
+    }
     el = el.parentElement
   }
   return null

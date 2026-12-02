@@ -405,4 +405,22 @@ describe('extractLineRange and extractSelectionMarkdown', () => {
       'Before **bold**\n\nconst a = 1\n\nconst b = 2\n\nAfter',
     )
   })
+
+  it('ignores aria-hidden pre-paint diffs-container shadow roots during markdown and line-range extraction', () => {
+    const root = document.createElement('div')
+    root.innerHTML = '<div data-line-num="1"><div data-gutter=""><span>1</span></div><div data-plain-line="">first line</div></div>'
+      + '<div data-line-num="2"><div data-gutter=""><span>2</span></div><div data-plain-line="">second line</div></div>'
+    const { host } = mountPierreShadow(root, '<svg></svg><pre></pre>')
+    host.setAttribute('aria-hidden', 'true')
+    document.body.append(root)
+
+    const range = document.createRange()
+    range.selectNodeContents(root)
+    const selection = window.getSelection()!
+    selection.removeAllRanges()
+    selection.addRange(range)
+
+    expect(extractLineRange(selection, root)).toEqual({ startLine: 1, endLine: 2 })
+    expect(extractSelectionMarkdown(selection, root)).toBe('first line\nsecond line')
+  })
 })

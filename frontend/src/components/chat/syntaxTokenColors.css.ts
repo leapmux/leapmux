@@ -1,6 +1,4 @@
-import type { StyleRule } from '@vanilla-extract/css'
 import { globalStyle } from '@vanilla-extract/css'
-import { codeWrap } from '~/styles/codeBlock'
 import { blendedTint, CODE_BORDER_TINT_PERCENT } from '~/styles/codePalette'
 
 /**
@@ -83,34 +81,4 @@ export function codeSurface(surface: string, kind: CodeSurfaceKind, tokens: { su
         ]
       : [{}]))
   }
-}
-
-/** Shared inherited Pierre Shadow DOM custom properties for code and diff hosts. */
-export const pierreHostVars = {
-  '--diffs-font-family': 'var(--font-mono)',
-  '--diffs-header-font-family': 'var(--font-sans)',
-  '--diffs-font-size': 'var(--text-8)',
-  '--diffs-line-height': '1.5',
-  '--diffs-fg-number-override': 'var(--code-muted-foreground)',
-} as const
-
-/** Shared plain/premeasure light-DOM row rules for Read and diff fallbacks. */
-export const plainCodeLine: StyleRule = {
-  ...codeWrap,
-  display: 'flex',
-  padding: '0 var(--space-2)',
-}
-
-export const plainCodeLineNumber: StyleRule = {
-  display: 'inline-block',
-  flexShrink: 0,
-  userSelect: 'none',
-  textAlign: 'right',
-  whiteSpace: 'nowrap',
-  marginRight: 'var(--space-2)',
-}
-
-export const plainCodeContent: StyleRule = {
-  flex: 1,
-  minWidth: 0,
 }

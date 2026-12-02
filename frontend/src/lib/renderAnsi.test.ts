@@ -1,7 +1,7 @@
 import { createMemo, createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as highlightsEngine from './highlightsEngine'
-import { containsAnsi, escapeHtml, renderAnsi, stripAnsi } from './renderAnsi'
+import { containsAnsi, escapeHtml, renderAnsi, stripAnsi, stripAnsiPrefix } from './renderAnsi'
 import { _resetSyntaxStyleClassesForTest } from './syntaxStyleClass'
 import { readInjectedSyntaxRules } from './syntaxStyleClass.testkit'
 import { syntaxPairFor } from './syntaxThemes'
@@ -235,6 +235,46 @@ describe('stripAnsi', () => {
 
   it('strips OSC controls while preserving surrounding text', () => {
     expect(stripAnsi(`before${ESC}]8;;https://example.com${ESC}\\link${ESC}]8;;${ESC}\\after`)).toBe('beforelinkafter')
+  })
+
+  it('strips BEL-terminated OSC and single-char escapes while preserving bare ESC', () => {
+    expect(stripAnsi(`a${ESC}]0;title\x07b${ESC}Dc${ESC}x`)).toBe(`abc${ESC}x`)
+  })
+})
+
+describe('stripAnsiPrefix', () => {
+  it('returns empty string for empty input and non-positive or NaN limits', () => {
+    expect(stripAnsiPrefix('', 10)).toBe('')
+    expect(stripAnsiPrefix('plain', 0)).toBe('')
+    expect(stripAnsiPrefix('plain', -3)).toBe('')
+    expect(stripAnsiPrefix('plain', Number.NaN)).toBe('')
+    expect(stripAnsiPrefix(`${RED}colored${RESET}`, 0)).toBe('')
+    expect(stripAnsiPrefix(`${RED}colored${RESET}`, -3)).toBe('')
+    expect(stripAnsiPrefix(`${RED}colored${RESET}`, Number.NaN)).toBe('')
+  })
+
+  it('handles no-ESC text under, at, and over maxLength', () => {
+    expect(stripAnsiPrefix('abcdef', 10)).toBe('abcdef')
+    expect(stripAnsiPrefix('abcdef', 6)).toBe('abcdef')
+    expect(stripAnsiPrefix('abcdef', 3)).toBe('abc')
+  })
+
+  it('strips CSI, BEL/ST OSC, and single-char escapes while stopping at maxLength visible code units', () => {
+    const input = `ab${RED}cd${RESET}${ESC}]0;title\x07ef${ESC}]8;;https://example.com${ESC}\\gh${ESC}Dij`
+    expect(stripAnsiPrefix(input, 2)).toBe('ab')
+    expect(stripAnsiPrefix(input, 4)).toBe('abcd')
+    expect(stripAnsiPrefix(input, 7)).toBe('abcdefg')
+    expect(stripAnsiPrefix(input, 100)).toBe('abcdefghij')
+    expect(stripAnsiPrefix(input, Number.POSITIVE_INFINITY)).toBe('abcdefghij')
+  })
+
+  it('preserves bare unrecognized ESC sequences and slices oversized ANSI lines cleanly', () => {
+    expect(stripAnsiPrefix(`a${ESC}xb${RED}cd${RESET}`, 4)).toBe(`a${ESC}xb`)
+    expect(stripAnsiPrefix(`${ESC}[31m`, 5)).toBe('')
+    expect(stripAnsiPrefix(`${ESC}[31`, 5)).toBe('')
+    expect(stripAnsiPrefix(`${ESC}]0;unterminated`, 5)).toBe('')
+    const huge = `${RED}${'x'.repeat(20)}${RESET}`.repeat(10_000)
+    expect(stripAnsiPrefix(huge, 25)).toBe('x'.repeat(25))
   })
 })
 
