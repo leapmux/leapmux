@@ -677,9 +677,11 @@ export async function captureRemoteWorkersClip(
       // Start the pointer inside the left sidebar above Workers so its first move never sweeps
       // across Tile 0's scroll rail at viewport center (which would flash the Hover Lens).
       const recorder = await startClipRecording(p, outputs, theme, workDir, 300, { x: 140, y: 520 })
-      await recorder.wait(800)
+      // Beat 1: Establishing shot of the workspace with outbound gpu-devbox and Local online.
+      await recorder.wait(1300)
 
-      // Beat 2: Zoom onto the Workers section (showing outbound gpu-devbox online) and click Connect SSH host.
+      // Beat 2: Zoom onto the Workers section, pause so the viewer sees gpu-devbox and Local,
+      // then click Connect SSH host.
       const gpuBox = await requireBox(gpuRow, 'gpu-devbox row')
       await recorder.zoomToRect(
         {
@@ -688,34 +690,50 @@ export async function captureRemoteWorkersClip(
           width: Math.max(360, gpuBox.width + 140),
           height: 300,
         },
-        { padding: 32, maxZoom: 1.75, transitionMs: 420 },
+        { padding: 32, maxZoom: 1.7, transitionMs: 550 },
       )
+      await recorder.wait(700)
       const connectSshBtn = p.locator('[data-testid="sidebar-connect-ssh"]:visible').first()
-      await recorder.clickLocator(connectSshBtn)
+      await recorder.clickLocator(connectSshBtn, 320)
 
-      // Beat 3: Pick ml-train from ~/.ssh/config and click Save & connect.
+      // Beat 3: Open Connect SSH host, pause briefly, zoom in, pick ml-train from ~/.ssh/config,
+      // let the viewer see the populated target, and click Save & connect.
       const sshDialog = p.locator('[data-testid="ssh-host-dialog"]').first()
       await sshDialog.waitFor({ state: 'visible', timeout: 10_000 })
       const mlAlias = sshDialog.locator('[data-testid="ssh-config-host-ml-train"]').first()
       await mlAlias.waitFor({ state: 'visible', timeout: 15_000 })
-      const sshDialogBox = await requireBox(sshDialog, 'connect SSH host dialog')
-      await recorder.zoomToRect(sshDialogBox, { padding: 24, maxZoom: 1.45, transitionMs: 420 })
-      await recorder.clickLocator(mlAlias)
       await recorder.wait(450)
-      await recorder.clickLocator(sshDialog.locator('[data-testid="ssh-host-save-connect"]'))
+      const sshDialogBox = await requireBox(sshDialog, 'connect SSH host dialog')
+      await recorder.zoomToRect(sshDialogBox, { padding: 24, maxZoom: 1.38, transitionMs: 550 })
+      await recorder.wait(900)
+      await recorder.clickLocator(mlAlias, 320)
+      await recorder.wait(900)
+      await recorder.clickLocator(sshDialog.locator('[data-testid="ssh-host-save-connect"]'), 320)
 
-      // Beat 4: First-contact OpenSSH TOFU verification — dwell on fingerprint, then click Trust & connect.
+      // Beat 4: First-contact OpenSSH TOFU verification — pause after opening, zoom in, dwell so
+      // the viewer can read the fingerprint, then click Trust & connect.
       const keyDialog = p.locator('[data-testid="ssh-host-key-dialog"]').first()
       await keyDialog.waitFor({ state: 'visible', timeout: 20_000 })
       await keyDialog.locator('[data-testid="ssh-host-key-fingerprint"]').waitFor({ state: 'visible', timeout: 10_000 })
+      await recorder.wait(400)
       const keyDialogBox = await requireBox(keyDialog, 'verify SSH host key dialog')
-      await recorder.zoomToRect(keyDialogBox, { padding: 28, maxZoom: 1.55, transitionMs: 320 })
-      await recorder.wait(1200)
-      await recorder.clickLocator(keyDialog.locator('[data-testid="ssh-host-key-trust"]'))
+      await recorder.zoomToRect(keyDialogBox, { padding: 28, maxZoom: 1.5, transitionMs: 500 })
+      await recorder.wait(1800)
+      await recorder.clickLocator(keyDialog.locator('[data-testid="ssh-host-key-trust"]'), 320)
 
-      // Beat 5: Pan to the Workers sidebar as zero-install bootstrap completes so the viewer watches
-      // ml-train (connected SSH badge) appear alongside outbound gpu-devbox.
+      // Reframe back onto Connect SSH host so its progress bar fills cleanly to 100% ("Connected")
+      // before the dialog closes and we pan to the Workers sidebar.
+      await keyDialog.waitFor({ state: 'hidden', timeout: 10_000 })
+      await recorder.wait(200)
+      const progressDialogBox = await sshDialog.boundingBox().catch(() => null)
+      await recorder.zoomToRect(progressDialogBox ?? sshDialogBox, { padding: 36, maxZoom: 1.32, transitionMs: 420 })
       await sshDialog.waitFor({ state: 'hidden', timeout: 30_000 })
+      await recorder.wait(450)
+
+      // Beat 5: Pan to the Workers sidebar showing ml-train (SSH badge) online beside gpu-devbox.
+      const mlRow = p.locator('[data-testid="worker-row"][data-ssh-host-id]:visible').filter({ hasText: 'ml-train' }).first()
+      await mlRow.waitFor({ state: 'visible', timeout: 25_000 })
+      await mlRow.locator('[data-testid="worker-ssh-badge"]').waitFor({ state: 'visible', timeout: 15_000 })
       await recorder.zoomToRect(
         {
           x: 0,
@@ -723,52 +741,60 @@ export async function captureRemoteWorkersClip(
           width: Math.max(360, gpuBox.width + 140),
           height: 310,
         },
-        { padding: 28, maxZoom: 1.75, transitionMs: 420 },
+        { padding: 28, maxZoom: 1.65, transitionMs: 550 },
       )
-      const mlRow = p.locator('[data-testid="worker-row"][data-ssh-host-id]:visible').filter({ hasText: 'ml-train' }).first()
-      await mlRow.waitFor({ state: 'visible', timeout: 25_000 })
-      await mlRow.locator('[data-testid="worker-ssh-badge"]').waitFor({ state: 'visible', timeout: 15_000 })
-      await recorder.wait(1100)
+      await recorder.wait(1800)
 
-      // Beat 6: Open New terminal, choose ml-train in the Worker selector, open in ml-service, and
-      // run `git status -sb` to prove live execution on the remote SSH Worker.
+      // Beat 6: Zoom back out, open New terminal..., pick ml-train in the Worker selector, set the
+      // tab title to train-shell (distinct from the Worker name), pick ml-service, and run git status -sb.
       const firstTile = p.locator('[data-testid="tile"]').first()
       const tabMoreBtn = firstTile.locator(
         '[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible, [data-testid="collapsed-overflow-button"]:visible',
       ).first()
-      await recorder.zoomOut({ transitionMs: 320 })
-      await recorder.clickLocator(tabMoreBtn)
+      await recorder.zoomOut({ transitionMs: 550 })
+      await recorder.wait(550)
+      await recorder.clickLocator(tabMoreBtn, 320)
       const newTermItem = p.getByRole('menuitem', { name: /New terminal\.\.\./ }).first()
       await newTermItem.waitFor({ state: 'visible', timeout: 10_000 })
-      await recorder.clickLocator(newTermItem)
+      await recorder.wait(650)
+      await recorder.clickLocator(newTermItem, 300)
 
       const termDialog = p.getByRole('dialog').filter({
         has: p.getByTestId('worker-select-menu-trigger'),
       }).first()
       await termDialog.waitFor({ state: 'visible', timeout: 10_000 })
+      await recorder.wait(450)
       const termDialogBox = await requireBox(termDialog, 'new terminal dialog')
-      await recorder.zoomToRect(termDialogBox, { padding: 24, maxZoom: 1.28, transitionMs: 360 })
+      await recorder.zoomToRect(termDialogBox, { padding: 24, maxZoom: 1.25, transitionMs: 550 })
+      await recorder.wait(600)
 
       const workerTrigger = termDialog.getByTestId('worker-select-menu-trigger')
-      await recorder.clickLocator(workerTrigger)
+      await recorder.clickLocator(workerTrigger, 320)
       const mlOption = termDialog.getByTestId('worker-select-menu').getByRole('menuitemradio').filter({ hasText: 'ml-train' }).first()
       await mlOption.waitFor({ state: 'visible', timeout: 10_000 })
-      await recorder.wait(450)
-      await recorder.clickLocator(mlOption)
+      await recorder.wait(900)
+      await recorder.clickLocator(mlOption, 300)
+      await recorder.wait(600)
 
       const titleInput = termDialog.getByTestId('title-input')
-      if (await titleInput.isVisible().catch(() => false))
-        await titleInput.fill('ml-train')
+      if (await titleInput.isVisible().catch(() => false)) {
+        await recorder.clickLocator(titleInput, 280)
+        await recorder.wait(200)
+        await p.keyboard.press(`${MOD_KEY}+a`)
+        await p.keyboard.type('train-shell', { delay: 75 })
+        await recorder.wait(450)
+      }
 
       const homeBtn = termDialog.getByTestId('directory-selector-home')
       await waitFor('ml-train home directory button enabled', async () => {
         return !(await homeBtn.isDisabled().catch(() => true))
       }, 15_000, 150)
-      await recorder.clickLocator(homeBtn)
+      await recorder.clickLocator(homeBtn, 300)
       const mlServiceDir = termDialog.getByText('ml-service', { exact: true }).first()
       await mlServiceDir.waitFor({ state: 'visible', timeout: 15_000 })
       await termDialog.getByText('Loading...').waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-      await recorder.clickLocator(mlServiceDir)
+      await recorder.wait(500)
+      await recorder.clickLocator(mlServiceDir, 300)
       const pathInput = termDialog.getByPlaceholder('Enter path...')
       await waitFor('ml-service selected as working directory', async () => {
         const val = await pathInput.inputValue().catch(() => '')
@@ -777,9 +803,9 @@ export async function captureRemoteWorkersClip(
         await mlServiceDir.click().catch(() => {})
         return false
       }, 10_000, 200)
-      await recorder.wait(250)
+      await recorder.wait(700)
 
-      await recorder.clickLocator(termDialog.getByRole('button', { name: 'Create', exact: true }))
+      await recorder.clickLocator(termDialog.getByRole('button', { name: 'Create', exact: true }), 320)
       await termDialog.waitFor({ state: 'hidden', timeout: 15_000 })
 
       const remotePane = firstTile.locator('[data-terminal-id][data-active="true"]').first()
@@ -806,13 +832,16 @@ export async function captureRemoteWorkersClip(
       catch (err) {
         throw new Error(`Remote ml-train prompt did not appear (termId=${remoteTermId}, text=${JSON.stringify(lastRemoteText.slice(0, 400))})`, { cause: err })
       }
+      await recorder.wait(500)
       const tileBox = await requireBox(firstTile, 'remote terminal tile')
-      await recorder.zoomToRect(tileBox, { padding: 20, maxZoom: 1.4, transitionMs: 360 })
-      await remoteXterm.click({
-        position: { x: 40, y: 40 },
-      })
+      await recorder.zoomToRect(tileBox, { padding: 20, maxZoom: 1.38, transitionMs: 550 })
+      await recorder.wait(650)
+      // Park the cursor cleanly inside the lower area of the terminal so it never covers the prompt or output.
+      await recorder.movePointer(tileBox.x + Math.min(260, tileBox.width * 0.65), tileBox.y + Math.min(210, tileBox.height * 0.45), 14, 280)
       await remotePane.locator('.xterm-helper-textarea').first().focus()
-      await p.keyboard.type('git status -sb', { delay: 32 })
+      await recorder.wait(250)
+      await p.keyboard.type('git status -sb', { delay: 95 })
+      await recorder.wait(350)
       await p.keyboard.press('Enter')
       let lastStatusText = ''
       try {
@@ -824,11 +853,11 @@ export async function captureRemoteWorkersClip(
       catch (err) {
         throw new Error(`Remote git status did not print config.yaml (text=${JSON.stringify(lastStatusText.slice(0, 400))})`, { cause: err })
       }
-      await recorder.wait(1350)
+      await recorder.wait(2200)
 
-      // Beat 7: Pull back to the full workspace before the 1s crossfade back to frame 0.
-      await recorder.zoomOut({ transitionMs: 450 })
-      await recorder.wait(550)
+      // Beat 7: Pull back to the full workspace and hold before the 1s crossfade back to frame 0.
+      await recorder.zoomOut({ transitionMs: 650 })
+      await recorder.wait(1400)
 
       await finishClipRecording(recorder, outputs)
     }

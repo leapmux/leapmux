@@ -11,6 +11,7 @@ import type { SshTestDaemonHandle } from '../tests/e2e/helpers/sshFixture'
 import type { TranscriptNavStep } from './siteFleetScript'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
@@ -735,7 +736,15 @@ export async function presentSshMediaFixture(
     workerNames: readonly string[]
   },
 ): Promise<void> {
-  await page.addInitScript(({ sshAddr, sshUser, displayUser, defaultHost, workerNames }) => {
+  const hostUsername = (() => {
+    try {
+      return userInfo().username
+    }
+    catch {
+      return ''
+    }
+  })()
+  await page.addInitScript(({ sshAddr, sshUser, displayUser, defaultHost, workerNames, hostUsername }) => {
     const platformParen = /^[a-z0-9]+ \((?:arm64|amd64)\)$/
     const platformSlash = /\b(?:darwin\/(?:arm64|amd64)|linux\/arm64)\b/g
     const platformSpace = /\b(?:darwin (?:arm64|amd64)|linux arm64)\b/g
@@ -804,6 +813,16 @@ export async function presentSshMediaFixture(
             rewriteWorkerMetaNode(node as Text, isRemote)
         }
       }
+      if (hostUsername && hostUsername !== displayUser) {
+        for (const rowName of document.querySelectorAll('[data-testid="tree-row-name"]')) {
+          const walker = document.createTreeWalker(rowName, NodeFilter.SHOW_TEXT)
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const val = node.nodeValue ?? ''
+            if (val.includes(hostUsername))
+              node.nodeValue = val.replaceAll(hostUsername, displayUser)
+          }
+        }
+      }
     }
     const observe = () => {
       rewrite()
@@ -813,7 +832,7 @@ export async function presentSshMediaFixture(
       observe()
     else
       document.addEventListener('DOMContentLoaded', observe, { once: true })
-  }, opts)
+  }, { ...opts, hostUsername })
 }
 
 /**
