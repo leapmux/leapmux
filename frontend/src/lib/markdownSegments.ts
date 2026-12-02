@@ -114,8 +114,8 @@ function collectSegmentHtml(segment: MarkdownSegment, out: string[]): void {
 
 /**
  * Collect every HTML fragment inside `doc` (including HTML segments, Mermaid
- * `sourceHtml`, `nestedSlots`, and carousel slides) so Shiki style collection
- * captures every syntax-highlighted class used anywhere in the document.
+ * `sourceHtml`, `nestedSlots`, and carousel slides) so syntax-highlight style
+ * collection captures every token class used anywhere in the document.
  */
 export function collectRenderedMarkdownHtml(doc: RenderedMarkdown): string[] {
   if (doc.kind === 'html') {

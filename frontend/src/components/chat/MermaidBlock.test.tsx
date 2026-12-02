@@ -28,7 +28,7 @@ const FLOWCHART_SOURCE = [
   '  click B "./docs/guide.md"',
 ].join('\n')
 
-const FLOWCHART_SOURCE_HTML = `<pre class="shiki"><code>${FLOWCHART_SOURCE}</code></pre>`
+const FLOWCHART_SOURCE_HTML = `<pre class="highlights"><code>${FLOWCHART_SOURCE}</code></pre>`
 
 describe('resolveSvgCssVariables', () => {
   it('resolves --pele-* and --_* variables, prepends a viewBox backdrop rect, and strips interactive link attributes', () => {

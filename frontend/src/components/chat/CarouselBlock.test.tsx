@@ -49,7 +49,7 @@ function mermaidSlide(source: string): MarkdownCarouselSlide {
       {
         kind: 'mermaid',
         source,
-        sourceHtml: `<pre class="shiki"><code>${source}</code></pre>`,
+        sourceHtml: `<pre class="highlights"><code>${source}</code></pre>`,
         open: false,
       },
     ],

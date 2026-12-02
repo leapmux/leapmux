@@ -28,7 +28,7 @@ describe('markdownSegments', () => {
             0: {
               kind: 'mermaid',
               source: 'flowchart LR\nA-->B',
-              sourceHtml: '<pre class="shiki"><code>flow</code></pre>',
+              sourceHtml: '<pre class="highlights"><code>flow</code></pre>',
               open: false,
             },
           },
@@ -47,7 +47,7 @@ describe('markdownSegments', () => {
                 {
                   kind: 'mermaid',
                   source: 'pie\n"A":1',
-                  sourceHtml: '<pre class="shiki"><code>pie</code></pre>',
+                  sourceHtml: '<pre class="highlights"><code>pie</code></pre>',
                   open: false,
                 },
               ],
@@ -60,17 +60,17 @@ describe('markdownSegments', () => {
     const expectedChars = '<blockquote><div data-md-rich-slot="0"></div></blockquote>'.length
       + '0'.length
       + 'flowchart LR\nA-->B'.length
-      + '<pre class="shiki"><code>flow</code></pre>'.length
+      + '<pre class="highlights"><code>flow</code></pre>'.length
       + '<p>Slide 1</p>'.length
       + 'pie\n"A":1'.length
-      + '<pre class="shiki"><code>pie</code></pre>'.length
+      + '<pre class="highlights"><code>pie</code></pre>'.length
 
     expect(renderedMarkdownCharLength(rich)).toBe(expectedChars)
     expect(collectRenderedMarkdownHtml(rich)).toEqual([
       '<blockquote><div data-md-rich-slot="0"></div></blockquote>',
-      '<pre class="shiki"><code>flow</code></pre>',
+      '<pre class="highlights"><code>flow</code></pre>',
       '<p>Slide 1</p>',
-      '<pre class="shiki"><code>pie</code></pre>',
+      '<pre class="highlights"><code>pie</code></pre>',
     ])
     expect(isValidRenderedMarkdown(rich, expectedChars)).toBe(true)
     expect(isValidRenderedMarkdown(rich, expectedChars - 1)).toBe(false)
