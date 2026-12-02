@@ -9,7 +9,11 @@ import (
 )
 
 func configureSSHCommand(cmd *exec.Cmd) {
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	// Setsid creates a new session and dedicated process group (pgid == pid)
+	// AND detaches any controlling /dev/tty so ProxyJump child `ssh -W`
+	// processes (which do not inherit `-o BatchMode=yes`) fail immediately
+	// instead of blocking on a TTY prompt.
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error {
 		return killSSHProcessGroup(cmd)
 	}

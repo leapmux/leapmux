@@ -160,10 +160,12 @@ The remote Worker runs as a detached daemon under `~/.local/share/leapmux/ssh-wo
 
 ## Host-key verification and security model
 
-LeapMux delegates SSH authentication and host-key checks directly to OpenSSH (`StrictHostKeyChecking=yes` during normal connections):
+LeapMux delegates SSH authentication and host-key verification to OpenSSH under `BatchMode=yes`. It honors `StrictHostKeyChecking` from the gateway Worker's `~/.ssh/config`, while blocking `StrictHostKeyChecking` and `UserKnownHostsFile` overrides in `extra_ssh_options`:
 
-- **Trust on first use (TOFU):** an unknown host key never connects silently. The UI displays the fingerprint in **Verify SSH host key**; the CLI prompts on a TTY or instructs you to run `leapmux ssh trust <target>` (or pass `--trust-host-key` for automated scripts).
-- **Changed host key:** if a host presents a key that differs from `known_hosts`, LeapMux always refuses the connection and shows the exact `ssh-keygen -R` command to inspect and clear the old entry after out-of-band verification. Neither the UI nor `--trust-host-key` bypasses a changed host key.
+- **Default (`ask` / `yes`, Trust on first use):** an unknown host key never connects silently. The UI displays the fingerprint in **Verify SSH host key**; the CLI prompts on a TTY or instructs you to run `leapmux ssh trust <target>` (or pass `--trust-host-key` for automated scripts).
+- **Changed host key (`ask`, `yes`, or `accept-new`):** if a host presents a key that differs from `known_hosts`, LeapMux refuses the connection and shows the exact `ssh-keygen -R` command to inspect and clear the old entry after out-of-band verification. Neither the UI nor `--trust-host-key` bypasses a changed host key.
+- **`StrictHostKeyChecking accept-new`:** when configured in the gateway's `~/.ssh/config`, OpenSSH automatically trusts and records unknown host keys in `known_hosts` while still refusing changed host keys.
+- **`StrictHostKeyChecking no` / `off`:** when configured in the gateway's `~/.ssh/config` (for example, ephemeral cloud hosts paired with `UserKnownHostsFile /dev/null`), LeapMux skips the host-key prompt for that host without weakening strict checking on other hosts or `ProxyJump` hops.
 - **Strict option validation:** LeapMux rejects option injection in targets, usernames, jump hosts, and extra `-o` options. Only safe transport and keepalive OpenSSH options are permitted; command-executing options such as `ProxyCommand`, `LocalCommand`, and `KnownHostsCommand` are always rejected.
 - **Identity file confinement:** Gateway-Worker-supervised SSH connections always restrict custom identity file paths to `~/.ssh` (resolving symlinks before every `ssh` invocation). Local CLI fallback (`ssh bridge` or zero-gateway mode) permits any local identity file path.
 - **Agent forwarding off by default:** LeapMux passes `ForwardAgent=no` unless you explicitly enable **Forward SSH agent** (`--forward-agent`). Enable it only for trusted machines, because remote processes can use your forwarded SSH agent while the bridge is connected.

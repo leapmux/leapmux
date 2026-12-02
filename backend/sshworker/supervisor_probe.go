@@ -133,8 +133,9 @@ func (s *Supervisor) Test(ctx context.Context, cfg *leapmuxv1.SshHostConfig, tru
 	start := s.clock.Now()
 
 	// Only run TrustHostKey ahead of ProbeRemote when the caller explicitly
-	// asks to pin a fingerprint; otherwise ProbeRemote itself enforces
-	// StrictHostKeyChecking=yes and enriches host-key errors in one round-trip.
+	// asks to pin a fingerprint; otherwise ProbeRemote runs under BatchMode=yes
+	// (honoring StrictHostKeyChecking from local SSH config and failing closed
+	// on unknown/changed keys by default) in one round-trip.
 	if trustHostKey {
 		if _, _, err := trustHostKeyWithResult(ctx, s.runner, cfg, expectedFingerprint); err != nil {
 			return sshTestErrorResult(err, s.clock.Now().Sub(start)), nil

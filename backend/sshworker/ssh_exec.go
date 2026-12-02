@@ -42,8 +42,8 @@ const (
 	// ModeProbeHostKey runs a read-only host-key probe writing into an
 	// isolated temp known_hosts file.
 	ModeProbeHostKey
-	// ModeCheckHostKey runs verbose StrictHostKeyChecking=yes host-key
-	// verification against the user's real known_hosts files.
+	// ModeCheckHostKey runs verbose BatchMode=yes host-key verification against
+	// the user's OpenSSH config and known_hosts files.
 	ModeCheckHostKey
 	// ModeResolveConfig runs `ssh -G` to inspect OpenSSH's evaluated config.
 	ModeResolveConfig
@@ -251,9 +251,14 @@ func (r *Runner) BuildSSHArgs(cfg *leapmuxv1.SshHostConfig, mode RunMode, tempKn
 
 	switch mode {
 	case ModeExec:
+		// Omit StrictHostKeyChecking so ~/.ssh/config controls host-key policy
+		// per host (including ProxyJump hops): under BatchMode=yes, OpenSSH
+		// rejects unknown keys when StrictHostKeyChecking is unset (ask) or
+		// yes, while honoring accept-new, no, and off from local SSH config.
+		// ExtraSshOptions still forbids StrictHostKeyChecking and
+		// UserKnownHostsFile so RPC callers cannot weaken verification.
 		args = append(args,
 			"-o", "BatchMode=yes",
-			"-o", "StrictHostKeyChecking=yes",
 		)
 		// Win32-OpenSSH does not support ControlMaster/ControlPersist multiplexing.
 		if runtime.GOOS != "windows" {
@@ -277,7 +282,6 @@ func (r *Runner) BuildSSHArgs(cfg *leapmuxv1.SshHostConfig, mode RunMode, tempKn
 	case ModeBridge:
 		args = append(args,
 			"-o", "BatchMode=yes",
-			"-o", "StrictHostKeyChecking=yes",
 			"-o", "ControlMaster=no",
 			"-o", "ControlPath=none",
 			"-o", "ForwardAgent="+boolYesNo(cfg.GetForwardAgent()),
@@ -299,7 +303,6 @@ func (r *Runner) BuildSSHArgs(cfg *leapmuxv1.SshHostConfig, mode RunMode, tempKn
 		)
 	case ModeCheckHostKey:
 		args = append(args,
-			"-o", "StrictHostKeyChecking=yes",
 			"-o", "ControlMaster=no",
 			"-o", "ControlPath=none",
 			"-o", "PreferredAuthentications=none",
@@ -650,8 +653,24 @@ func ClassifyStderr(stderr string, cause error) *SshError {
 	lower := strings.ToLower(stderr)
 	trimmed := strings.TrimSpace(stderr)
 
+	authFailed := strings.Contains(lower, "permission denied") ||
+		strings.Contains(lower, "authentication failed") ||
+		strings.Contains(lower, "no more authentication methods to try") ||
+		strings.Contains(lower, "too many authentication failures")
+
+	// Under StrictHostKeyChecking no/off with a stale known_hosts entry,
+	// OpenSSH prints the REMOTE HOST IDENTIFICATION HAS CHANGED banner and
+	// "disabled to avoid man-in-the-middle attacks" / "updatehostkeys is
+	// disabled" notices, then proceeds past host-key checking. Treat that
+	// warning as non-fatal when OpenSSH did not abort host-key verification.
+	hostKeyWarningOnly := !strings.Contains(lower, "host key verification failed") &&
+		!strings.Contains(lower, "requested strict checking") &&
+		(authFailed ||
+			strings.Contains(lower, "disabled to avoid man-in-the-middle attacks") ||
+			strings.Contains(lower, "updatehostkeys is disabled"))
+
 	// Host key changed must take priority over generic host key verification failure.
-	if isHostKeyChangedStderr(lower) {
+	if isHostKeyChangedStderr(lower) && !hostKeyWarningOnly {
 		return &SshError{
 			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
 			Message: cmp.Or(trimmed, "Remote SSH host key has changed"),
@@ -665,10 +684,7 @@ func ClassifyStderr(stderr string, cause error) *SshError {
 			Cause:   cause,
 		}
 	}
-	if strings.Contains(lower, "permission denied") ||
-		strings.Contains(lower, "authentication failed") ||
-		strings.Contains(lower, "no more authentication methods to try") ||
-		strings.Contains(lower, "too many authentication failures") {
+	if authFailed {
 		return &SshError{
 			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED,
 			Message: cmp.Or(trimmed, "SSH authentication failed"),

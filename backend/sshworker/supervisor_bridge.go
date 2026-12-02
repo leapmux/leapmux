@@ -190,7 +190,8 @@ func (s *Supervisor) runConnectAttempt(
 	cfg := spec.Config
 
 	// 1. Explicit TOFU host-key pinning when requested; otherwise ProbeRemote
-	// enforces StrictHostKeyChecking=yes and enriches host-key errors in one
+	// runs under BatchMode=yes (honoring StrictHostKeyChecking from local SSH
+	// config and failing closed on unknown/changed keys by default) in one
 	// round-trip without a redundant un-multiplexed CheckHostKey handshake.
 	if opts.TrustHostKey {
 		s.updateHostStage(spec, gen, leapmuxv1.SshHostStage_SSH_HOST_STAGE_PROBING, "Verifying SSH host key", -1, nil)

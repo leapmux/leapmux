@@ -29,6 +29,7 @@ import (
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/sshworker/mux"
+	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
 // TestHelperRemoteBridgeWorker is a real subprocess helper spawned by
@@ -42,7 +43,13 @@ func TestHelperRemoteBridgeWorker(t *testing.T) {
 	if gatePath := os.Getenv("LEAPMUX_TEST_BRIDGE_HELPER_GATE_FILE"); gatePath != "" {
 		deadline := time.Now().Add(10 * time.Second)
 		for time.Now().Before(deadline) {
-			if _, statErr := os.Stat(gatePath); statErr == nil {
+			if raw, readErr := os.ReadFile(gatePath); readErr == nil {
+				if strings.TrimSpace(string(raw)) == "abort" {
+					if exitedPath := os.Getenv("LEAPMUX_TEST_BRIDGE_HELPER_EXIT_FILE"); exitedPath != "" {
+						_ = atomicfile.WriteFile(exitedPath, []byte("aborted"), 0o600)
+					}
+					os.Exit(0)
+				}
 				break
 			}
 			time.Sleep(5 * time.Millisecond)
@@ -1139,10 +1146,12 @@ func TestRemoteBridgeDirectModeDeadlineExceededMapsToTimeout(t *testing.T) {
 
 	t.Run("worker startup observe timeout emits timeout error_code", func(t *testing.T) {
 		isolatedRuntimeEnv(t)
+		gateDir := t.TempDir()
 		home := t.TempDir()
 		t.Setenv("HOME", home)
 
-		neverGate := filepath.Join(home, "never_release_direct_timeout")
+		neverGate := filepath.Join(gateDir, "never_release_direct_timeout")
+		exitedMarker := filepath.Join(gateDir, "helper_exited")
 		env := BootstrapEnvelope{
 			HubKey:          "f1f2f3f4f5f60708",
 			WorkerName:      "direct-start-timeout",
@@ -1155,20 +1164,32 @@ func TestRemoteBridgeDirectModeDeadlineExceededMapsToTimeout(t *testing.T) {
 
 		var out bytes.Buffer
 		runErr := RunRemoteBridge(context.Background(), bytes.NewReader(append(envJSON, '\n')), &out, RemoteBridgeOptions{
-			WorkerCommand: helperWorkerCommand(t, "LEAPMUX_TEST_BRIDGE_HELPER_GATE_FILE="+neverGate),
+			WorkerCommand: helperWorkerCommand(
+				t,
+				"LEAPMUX_TEST_BRIDGE_HELPER_GATE_FILE="+neverGate,
+				"LEAPMUX_TEST_BRIDGE_HELPER_EXIT_FILE="+exitedMarker,
+			),
 			RegisterFunc: func(_ context.Context, _ *hubtransport.Endpoint, _ workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
 				return &workerhub.RegistrationResult{WorkerID: "wrk-direct-timeout", AuthToken: "tok-dt"}, nil
 			},
 			StartupObserveTimeout: 150 * time.Millisecond,
 		})
 		require.ErrorIs(t, runErr, context.DeadlineExceeded)
-		// Clean up the spawned helper worker process if still running.
-		if dataDir, dirErr := RemoteDataDirPath(env); dirErr == nil {
-			t.Cleanup(func() {
-				_ = os.WriteFile(neverGate, []byte("go"), 0o600)
+		// Abort the gated helper before it calls StartRuntime so it exits
+		// cleanly without racing t.TempDir() cleanup or leaking a subprocess.
+		t.Cleanup(func() {
+			_ = atomicfile.WriteFile(neverGate, []byte("abort"), 0o600)
+			deadline := time.Now().Add(5 * time.Second)
+			for time.Now().Before(deadline) {
+				if _, statErr := os.Stat(exitedMarker); statErr == nil {
+					return
+				}
+				time.Sleep(5 * time.Millisecond)
+			}
+			if dataDir, dirErr := RemoteDataDirPath(env); dirErr == nil {
 				_, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dataDir)
-			})
-		}
+			}
+		})
 
 		var reply BridgeSingleShotReply
 		require.NoError(t, json.Unmarshal(bytes.TrimSpace(out.Bytes()), &reply))

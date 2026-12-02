@@ -357,12 +357,61 @@ func knownHostsEntryOf(err error) string {
 	return ""
 }
 
-// CheckHostKey verifies the remote host key strictly against the user's real
-// known_hosts files using `ssh -v -o StrictHostKeyChecking=yes`.
+type hostKeyCheckingPolicy uint8
+
+const (
+	hostKeyCheckingStrict hostKeyCheckingPolicy = iota
+	hostKeyCheckingAcceptNew
+	hostKeyCheckingDisabled
+)
+
+// resolveHostKeyCheckingPolicy parses `ssh -G`'s `stricthostkeychecking` value.
+// OpenSSH 9+ prints "false"/"true" while older builds print "no"/"yes";
+// "off" is an OpenSSH synonym for "no". Unset, "ask", "yes", and "true" stay
+// strict under BatchMode=yes.
+func resolveHostKeyCheckingPolicy(resolved map[string]string) hostKeyCheckingPolicy {
+	switch strings.ToLower(strings.TrimSpace(resolved["stricthostkeychecking"])) {
+	case "no", "off", "false":
+		return hostKeyCheckingDisabled
+	case "accept-new":
+		return hostKeyCheckingAcceptNew
+	default:
+		return hostKeyCheckingStrict
+	}
+}
+
+func buildCheckHostKeyArgs(runner *Runner, cfg *leapmuxv1.SshHostConfig, forceStrict bool) ([]string, error) {
+	args, err := runner.BuildSSHArgs(cfg, ModeCheckHostKey, "")
+	if err != nil {
+		return nil, err
+	}
+	if !forceStrict {
+		return args, nil
+	}
+	// Insert -o StrictHostKeyChecking=yes right after -v (OpenSSH evaluates
+	// all CLI -o flags ahead of -F config files) so explicit fingerprint-pinned
+	// TrustHostKey checks known_hosts strictly before writing.
+	out := make([]string, 0, len(args)+2)
+	if len(args) > 0 && args[0] == "-v" {
+		out = append(out, args[0], "-o", "StrictHostKeyChecking=yes")
+		out = append(out, args[1:]...)
+		return out, nil
+	}
+	out = append(out, "-o", "StrictHostKeyChecking=yes")
+	out = append(out, args...)
+	return out, nil
+}
+
+// CheckHostKey verifies the remote host key against the user's OpenSSH config
+// and known_hosts files using `ssh -v -o BatchMode=yes`.
 //
-// Returns SSH_HOST_KEY_STATE_TRUSTED ONLY when verbose stderr confirms the
-// target host key matched inside the target handshake section AND target
-// authentication progressed with zero transport, KEX, or proxy fatal errors.
+// Honors StrictHostKeyChecking from local SSH config:
+//   - unset / ask / yes: requires an existing known_hosts match inside the
+//     target handshake section (returns UNKNOWN or CHANGED otherwise).
+//   - accept-new: allows OpenSSH to accept and record an unknown host key
+//     while still failing closed with CHANGED if an existing key rotated.
+//   - no / off: accepts the target handshake once target authentication
+//     progresses, without weakening strict ProxyJump hops.
 func CheckHostKey(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig) (leapmuxv1.SshHostKeyState, error) {
 	state, _, err := checkHostKeyDetailed(ctx, runner, cfg)
 	return state, err
@@ -380,6 +429,10 @@ func checkHostKeyDetailed(ctx context.Context, runner *Runner, cfg *leapmuxv1.Ss
 }
 
 func checkHostKeyWithResolved(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig, resolved map[string]string) (leapmuxv1.SshHostKeyState, HostKeyProbe, error) {
+	return checkHostKeyWithPolicy(ctx, runner, cfg, resolved, false)
+}
+
+func checkHostKeyWithPolicy(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig, resolved map[string]string, forceStrict bool) (leapmuxv1.SshHostKeyState, HostKeyProbe, error) {
 	targetHostname := strings.ToLower(strings.TrimSpace(resolved["hostname"]))
 	targetPort := strings.TrimSpace(resolved["port"])
 	if targetPort == "" {
@@ -390,8 +443,12 @@ func checkHostKeyWithResolved(ctx context.Context, runner *Runner, cfg *leapmuxv
 		hostKeyAlias = ""
 	}
 	expectedTargetHost := knownHostsEntryFromResolved(resolved)
+	policy := resolveHostKeyCheckingPolicy(resolved)
+	if forceStrict {
+		policy = hostKeyCheckingStrict
+	}
 
-	args, err := runner.BuildSSHArgs(cfg, ModeCheckHostKey, "")
+	args, err := buildCheckHostKeyArgs(runner, cfg, forceStrict)
 	if err != nil {
 		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, HostKeyProbe{}, err
 	}
@@ -403,8 +460,8 @@ func checkHostKeyWithResolved(ctx context.Context, runner *Runner, cfg *leapmuxv
 		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, HostKeyProbe{KnownHostsEntry: expectedTargetHost}, classifyCommandError(ctx, stderr.String(), runErr, false)
 	}
 	stderrStr := stderr.String()
-	state, checkErr := classifyCheckHostKeyStderr(stderrStr, runErr, targetHostname, targetPort, hostKeyAlias, expectedTargetHost)
-	targetSection := sliceTargetHandshakeSection(stderrStr, targetHostname, targetPort)
+	state, checkErr := classifyCheckHostKeyStderr(stderrStr, runErr, targetHostname, targetPort, hostKeyAlias, expectedTargetHost, policy)
+	targetSection, _ := sliceTargetHandshakeSection(stderrStr, targetHostname, targetPort)
 	keyType, fp := extractServerHostKeyFromStderr(targetSection)
 	probe := HostKeyProbe{
 		KeyType:         keyType,
@@ -431,10 +488,40 @@ func extractServerHostKeyFromStderr(section string) (keyType, fingerprint string
 	return keyType, fingerprint
 }
 
-func classifyCheckHostKeyStderr(stderr string, runErr error, targetHostname, targetPort, hostKeyAlias, expectedTargetHost string) (leapmuxv1.SshHostKeyState, error) {
+func classifyCheckHostKeyStderr(stderr string, runErr error, targetHostname, targetPort, hostKeyAlias, expectedTargetHost string, policy hostKeyCheckingPolicy) (leapmuxv1.SshHostKeyState, error) {
 	lower := strings.ToLower(stderr)
 
-	// Host-key changed always fails closed immediately.
+	// Scope verification to the target handshake section after the target's
+	// "debug1: Authenticating to <hostname>:<port> as " line when present so a
+	// ProxyJump hop cannot spoof a target host-key match or bypass its own
+	// strict checking.
+	targetSection, matchedTargetAuth := sliceTargetHandshakeSection(stderr, targetHostname, targetPort)
+	targetLower := strings.ToLower(targetSection)
+
+	hasFatalTransport := false
+	for _, tok := range sshFatalTransportTokens {
+		if tok == "connection closed" {
+			continue
+		}
+		if strings.Contains(targetLower, tok) {
+			hasFatalTransport = true
+			break
+		}
+	}
+	authProgressed := strings.Contains(targetLower, "no more authentication methods to try.") ||
+		strings.Contains(targetLower, "permission denied (")
+
+	// When the user's local SSH config explicitly disables host-key checking
+	// (StrictHostKeyChecking no/off), treat the target as trusted once OpenSSH
+	// logged "Authenticating to <targetHostname>:<targetPort> as " and reached
+	// target authentication with zero transport errors. Requiring
+	// matchedTargetAuth prevents a failing ProxyJump or ProxyCommand hop from
+	// satisfying this branch before OpenSSH reaches the target.
+	if policy == hostKeyCheckingDisabled && matchedTargetAuth && !hasFatalTransport && authProgressed {
+		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, nil
+	}
+
+	// Host-key changed always fails closed for strict and accept-new policies.
 	if isHostKeyChangedStderr(lower) {
 		se := ClassifyStderr(stderr, runErr)
 		if se != nil && se.HostKeyKnownHostsEntry == "" {
@@ -451,27 +538,17 @@ func classifyCheckHostKeyStderr(stderr string, runErr error, targetHostname, tar
 		}
 	}
 
-	// Scope verification to the target handshake section after the target's
-	// "debug1: Authenticating to <hostname>:<port> as " line when present so a
-	// ProxyJump hop cannot spoof a target host-key match.
-	targetSection := sliceTargetHandshakeSection(stderr, targetHostname, targetPort)
-	targetLower := strings.ToLower(targetSection)
-
 	// Reject hard transport, KEX, DNS, or forwarding failures before accepting
 	// a match, while allowing "connection closed" after target auth rejection
 	// (which some servers and jump hosts emit right after refusing "none" auth).
-	for _, tok := range sshFatalTransportTokens {
-		if tok == "connection closed" {
-			continue
-		}
-		if strings.Contains(targetLower, tok) {
-			return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, ClassifyStderr(stderr, runErr)
-		}
+	if hasFatalTransport {
+		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, ClassifyStderr(stderr, runErr)
 	}
 
 	keyMatched := matchesTargetHostKey(targetLower, expectedTargetHost, targetHostname, targetPort, hostKeyAlias)
-	authProgressed := strings.Contains(targetLower, "no more authentication methods to try.") ||
-		strings.Contains(targetLower, "permission denied (")
+	if !keyMatched && policy == hostKeyCheckingAcceptNew {
+		keyMatched = matchesTargetPermanentlyAdded(targetLower, expectedTargetHost, targetHostname)
+	}
 	if keyMatched && authProgressed {
 		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, nil
 	}
@@ -479,7 +556,17 @@ func classifyCheckHostKeyStderr(stderr string, runErr error, targetHostname, tar
 	return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, ClassifyStderr(stderr, runErr)
 }
 
-func sliceTargetHandshakeSection(stderr, targetHostname, targetPort string) string {
+func matchesTargetPermanentlyAdded(targetLower, expectedTargetHost, targetHostname string) bool {
+	if expectedTargetHost != "" && strings.Contains(targetLower, fmt.Sprintf("permanently added '%s'", strings.ToLower(expectedTargetHost))) {
+		return true
+	}
+	if targetHostname != "" && strings.Contains(targetLower, fmt.Sprintf("permanently added '%s'", strings.ToLower(targetHostname))) {
+		return true
+	}
+	return false
+}
+
+func sliceTargetHandshakeSection(stderr, targetHostname, targetPort string) (string, bool) {
 	lines := strings.Split(stderr, "\n")
 	needle := fmt.Sprintf("authenticating to %s:%s as ", strings.ToLower(targetHostname), targetPort)
 	bracketNeedle := fmt.Sprintf("authenticating to [%s]:%s as ", strings.ToLower(targetHostname), targetPort)
@@ -495,15 +582,15 @@ func sliceTargetHandshakeSection(stderr, targetHostname, targetPort string) stri
 		}
 	}
 	if lastIdx >= 0 {
-		return strings.Join(lines[lastIdx:], "\n")
+		return strings.Join(lines[lastIdx:], "\n"), true
 	}
 	// If OpenSSH logged authentication to another host (such as a ProxyJump hop)
 	// and never reached targetHostname:targetPort, do not let the hop's output
 	// satisfy the target host-key check.
 	if sawAnyAuth {
-		return ""
+		return "", false
 	}
-	return stderr
+	return stderr, false
 }
 
 func matchesTargetHostKey(targetLower, expectedTargetHost, targetHostname, targetPort, hostKeyAlias string) bool {
@@ -564,15 +651,14 @@ func trustHostKeyWithResult(ctx context.Context, runner *Runner, cfg *leapmuxv1.
 	if err != nil {
 		return HostKeyProbe{}, false, err
 	}
-	khPath, err := resolveKnownHostsPathFromResolved(runner, cfg, resolved)
-	if err != nil {
-		return HostKeyProbe{}, false, err
-	}
 	entry := knownHostsEntryFromResolved(resolved)
+	policy := resolveHostKeyCheckingPolicy(resolved)
 
 	// Pre-check against real known_hosts outside the lock: never bypass
-	// HOST_KEY_CHANGED and avoid a second network probe when already trusted.
-	state, checkedProbe, checkErr := checkHostKeyWithResolved(ctx, runner, cfg, resolved)
+	// HOST_KEY_CHANGED, avoid a second network probe when already trusted (or
+	// when StrictHostKeyChecking no/off disables verification), and keep
+	// accept-new strict here so mismatched expectedFingerprint never writes.
+	state, checkedProbe, checkErr := checkHostKeyWithPolicy(ctx, runner, cfg, resolved, policy != hostKeyCheckingDisabled)
 	switch state {
 	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED:
 		_ = fillHostKeyProbeDetails(ctx, runner, cfg, &checkedProbe)
@@ -591,7 +677,7 @@ func trustHostKeyWithResult(ctx context.Context, runner *Runner, cfg *leapmuxv1.
 			Cause:                  checkErr,
 		}
 	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN:
-		// Proceed to ProbeHostKey below to capture the full known_hosts line
+		// Proceed to resolve a writable known_hosts path, probe the full line,
 		// and verify expectedFingerprint.
 	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED:
 		if checkErr != nil {
@@ -601,6 +687,11 @@ func trustHostKeyWithResult(ctx context.Context, runner *Runner, cfg *leapmuxv1.
 			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE,
 			Message: "SSH host-key check completed with unspecified state",
 		}
+	}
+
+	khPath, err := resolveKnownHostsPathFromResolved(runner, cfg, resolved)
+	if err != nil {
+		return HostKeyProbe{}, false, err
 	}
 
 	// Capture the full known_hosts line via ProbeHostKey outside the lock and

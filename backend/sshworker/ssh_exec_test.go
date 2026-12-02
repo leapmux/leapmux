@@ -23,7 +23,7 @@ import (
 func TestBuildSSHArgs(t *testing.T) {
 	t.Parallel()
 
-	t.Run("emits -l, -p, -- host, strict host key, ForwardAgent default off, ControlMaster=no in bridge", func(t *testing.T) {
+	t.Run("emits -l, -p, -- host, BatchMode=yes without overriding StrictHostKeyChecking, ForwardAgent default off, ControlMaster=no in bridge", func(t *testing.T) {
 		r := &Runner{
 			SSHConfigPath:  "/tmp/test_cfg",
 			KnownHostsPath: "/tmp/my dir/known%hosts",
@@ -38,7 +38,7 @@ func TestBuildSSHArgs(t *testing.T) {
 		require.NoError(t, err)
 		joined := strings.Join(execArgs, " ")
 		assert.Contains(t, joined, "-o BatchMode=yes")
-		assert.Contains(t, joined, "-o StrictHostKeyChecking=yes")
+		assert.NotContains(t, joined, "StrictHostKeyChecking=", "ModeExec must not override StrictHostKeyChecking from local SSH config")
 		assert.Contains(t, joined, "-o ForwardAgent=no")
 		assert.Contains(t, joined, "-o ControlMaster=auto")
 		assert.Contains(t, joined, `-o UserKnownHostsFile="/tmp/my dir/known%%hosts"`)
@@ -51,6 +51,8 @@ func TestBuildSSHArgs(t *testing.T) {
 		bridgeArgs, err := r.BuildSSHArgs(cfg, ModeBridge, "")
 		require.NoError(t, err)
 		bridgeJoined := strings.Join(bridgeArgs, " ")
+		assert.Contains(t, bridgeJoined, "-o BatchMode=yes")
+		assert.NotContains(t, bridgeJoined, "StrictHostKeyChecking=", "ModeBridge must not override StrictHostKeyChecking from local SSH config")
 		assert.Contains(t, bridgeJoined, "-o ControlMaster=no")
 		assert.Contains(t, bridgeJoined, "-o ControlPath=none")
 		assert.Contains(t, bridgeJoined, "-o ForwardAgent=yes")
@@ -188,6 +190,8 @@ func TestClassifyStderr(t *testing.T) {
 		{"missing ssh", "", exec.ErrNotFound, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_SSH_UNAVAILABLE},
 		{"deadline", "", context.DeadlineExceeded, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT},
 		{"changed key", "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nHost key verification failed.", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED},
+		{"stale key warning then auth failed under StrictHostKeyChecking no", "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nPassword authentication is disabled to avoid man-in-the-middle attacks.\nuser@devbox: Permission denied (publickey).", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED},
+		{"stale key warning then remote crash under StrictHostKeyChecking no", "@@@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @@@\nPassword authentication is disabled to avoid man-in-the-middle attacks.\nUpdateHostkeys is disabled because the host key is not trusted.\nremote bridge exited unexpectedly", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE},
 		{"unknown key", "No ED25519 host key is known for devbox and you have requested strict checking.\nHost key verification failed.", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN},
 		{"auth failed", "user@devbox: Permission denied (publickey).", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED},
 		{"keychain passphrase not found", "Passphrase not found in the keychain.\nuser@devbox: Permission denied (publickey).", nil, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED},

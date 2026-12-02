@@ -322,14 +322,14 @@ func TestResolveKnownHostsPath(t *testing.T) {
 			"alice@10.0.0.5: Permission denied (publickey).",
 			"Connection closed by 10.0.0.5 port 22",
 		}, "\n")
-		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.5", "22", "", "10.0.0.5")
+		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.5", "22", "", "10.0.0.5", hostKeyCheckingStrict)
 		assert.NoError(t, err)
 		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, state)
 	})
 
 	t.Run("classifyCheckHostKeyStderr returns UNSPECIFIED on Connection refused", func(t *testing.T) {
 		stderr := "ssh: connect to host 10.0.0.9 port 22: Connection refused\n"
-		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.9", "22", "", "10.0.0.9")
+		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.9", "22", "", "10.0.0.9", hostKeyCheckingStrict)
 		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, state)
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE, ErrorCodeOf(err))
 	})
@@ -430,4 +430,295 @@ func TestTrustHostKeyDoesNotHoldFileLockAcrossSSHHandshake(t *testing.T) {
 	rawG, readErr := os.ReadFile(gCountFile)
 	require.NoError(t, readErr)
 	assert.LessOrEqual(t, len(nonEmptyLines(string(rawG))), 1, "TrustHostKey must resolve ssh -G at most once")
+}
+
+func TestStrictHostKeyCheckingConfigPolicies(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH host-key integration test requires POSIX /bin/sh sshtest server")
+	}
+	if _, err := exec.LookPath("ssh"); err != nil {
+		t.Skip("system ssh binary not available")
+	}
+
+	ctx := context.Background()
+
+	writeHostConfig := func(t *testing.T, srv *sshtest.Server, alias, extraDirectives string) (cfgPath, keyPath string) {
+		t.Helper()
+		dir := t.TempDir()
+		keyPath = filepath.Join(dir, "id_ed25519")
+		require.NoError(t, os.WriteFile(keyPath, srv.ClientKeyPEM(), 0o600))
+		cfgPath = filepath.Join(dir, "ssh_config")
+		text := fmt.Sprintf(
+			"Host %s\n"+
+				"  HostName %s\n"+
+				"  Port %d\n"+
+				"  User %s\n"+
+				"  IdentityFile %q\n"+
+				"  IdentitiesOnly yes\n"+
+				"%s",
+			alias, srv.Host(), srv.Port(), srv.User(), keyPath, extraDirectives,
+		)
+		require.NoError(t, os.WriteFile(cfgPath, []byte(text), 0o600))
+		return cfgPath, keyPath
+	}
+
+	for _, directive := range []string{"no", "off"} {
+		t.Run("StrictHostKeyChecking "+directive+" with UserKnownHostsFile /dev/null skips TOFU and survives key rotation", func(t *testing.T) {
+			srv, err := sshtest.New(sshtest.Options{})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = srv.Close() })
+
+			cfgPath, _ := writeHostConfig(t, srv, "awsbox", fmt.Sprintf("  StrictHostKeyChecking %s\n  UserKnownHostsFile /dev/null\n", directive))
+			runner := &Runner{
+				SSHConfigPath: cfgPath,
+				ControlDir:    t.TempDir(),
+			}
+			cfg := &leapmuxv1.SshHostConfig{Target: "awsbox"}
+			t.Cleanup(func() { runner.CloseMaster(ctx, cfg) })
+
+			state, checkErr := CheckHostKey(ctx, runner, cfg)
+			require.NoError(t, checkErr)
+			assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, state)
+
+			// TrustHostKey must not fail on UserKnownHostsFile /dev/null when verification is disabled.
+			require.NoError(t, TrustHostKey(ctx, runner, cfg, srv.HostKeyFingerprint()))
+
+			out, _, execErr := runner.Exec(ctx, cfg, "echo aws-ok", nil)
+			require.NoError(t, execErr)
+			assert.Equal(t, "aws-ok\n", string(out))
+
+			sup, err := NewSupervisor(SupervisorConfig{Runner: runner})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+			res, err := sup.Test(ctx, cfg, false, "")
+			require.NoError(t, err)
+			assert.True(t, res.GetReachable(), "error: %s", res.GetErrorMessage())
+
+			// Rotate the host key (simulating EC2 instance replacement on the same IP/alias).
+			runner.CloseMaster(ctx, cfg)
+			_, err = srv.RotateHostKey()
+			require.NoError(t, err)
+
+			stateAfter, checkErrAfter := CheckHostKey(ctx, runner, cfg)
+			require.NoError(t, checkErrAfter)
+			assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, stateAfter)
+
+			resAfter, err := sup.Test(ctx, cfg, false, "")
+			require.NoError(t, err)
+			assert.True(t, resAfter.GetReachable(), "error: %s", resAfter.GetErrorMessage())
+		})
+	}
+
+	t.Run("StrictHostKeyChecking no succeeds even when known_hosts holds a stale key", func(t *testing.T) {
+		srv, err := sshtest.New(sshtest.Options{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = srv.Close() })
+
+		dir := t.TempDir()
+		khPath := filepath.Join(dir, "known_hosts")
+		require.NoError(t, os.WriteFile(khPath, nil, 0o600))
+		cfgPath, _ := writeHostConfig(t, srv, "ec2stale", fmt.Sprintf("  StrictHostKeyChecking no\n  UserKnownHostsFile %q\n", khPath))
+
+		// Seed known_hosts with the initial key, then rotate the server key.
+		runner := &Runner{SSHConfigPath: cfgPath, ControlDir: t.TempDir()}
+		cfg := &leapmuxv1.SshHostConfig{Target: "ec2stale"}
+		probe, err := ProbeHostKey(ctx, runner, cfg)
+		require.NoError(t, err)
+		require.NoError(t, os.WriteFile(khPath, []byte(probe.KnownHostsLine+"\n"), 0o600))
+
+		_, err = srv.RotateHostKey()
+		require.NoError(t, err)
+
+		state, checkErr := CheckHostKey(ctx, runner, cfg)
+		require.NoError(t, checkErr)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, state)
+
+		out, _, execErr := runner.Exec(ctx, cfg, "echo stale-ok", nil)
+		require.NoError(t, execErr)
+		assert.Equal(t, "stale-ok\n", string(out))
+		t.Cleanup(func() { runner.CloseMaster(ctx, cfg) })
+
+		// If auth fails on a StrictHostKeyChecking no host with a stale known_hosts
+		// entry, ClassifyStderr must report AUTH_FAILED, not HOST_KEY_CHANGED.
+		badCfgPath := filepath.Join(dir, "ssh_config_bad_auth")
+		badCfgText := fmt.Sprintf(
+			"Host ec2stale-badauth\n"+
+				"  HostName %s\n"+
+				"  Port %d\n"+
+				"  User %s\n"+
+				"  IdentitiesOnly yes\n"+
+				"  StrictHostKeyChecking no\n"+
+				"  UserKnownHostsFile %q\n",
+			srv.Host(), srv.Port(), srv.User(), khPath,
+		)
+		require.NoError(t, os.WriteFile(badCfgPath, []byte(badCfgText), 0o600))
+		badRunner := &Runner{SSHConfigPath: badCfgPath, ControlDir: t.TempDir()}
+		_, _, badExecErr := badRunner.Exec(ctx, &leapmuxv1.SshHostConfig{Target: "ec2stale-badauth"}, "echo nope", nil)
+		require.Error(t, badExecErr)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED, ErrorCodeOf(badExecErr))
+	})
+
+	t.Run("StrictHostKeyChecking no on target does not bypass strict ProxyJump hop", func(t *testing.T) {
+		hopSrv, err := sshtest.New(sshtest.Options{AllowDirectTCPForward: true})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = hopSrv.Close() })
+
+		targetSrv, err := sshtest.New(sshtest.Options{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = targetSrv.Close() })
+
+		dir := t.TempDir()
+		hopKey := filepath.Join(dir, "hop_key")
+		targetKey := filepath.Join(dir, "target_key")
+		khPath := filepath.Join(dir, "known_hosts")
+		require.NoError(t, os.WriteFile(hopKey, hopSrv.ClientKeyPEM(), 0o600))
+		require.NoError(t, os.WriteFile(targetKey, targetSrv.ClientKeyPEM(), 0o600))
+		require.NoError(t, os.WriteFile(khPath, nil, 0o600))
+
+		cfgPath := filepath.Join(dir, "ssh_config")
+		cfgText := fmt.Sprintf(
+			"Host bastion\n"+
+				"  HostName %s\n"+
+				"  Port %d\n"+
+				"  User %s\n"+
+				"  IdentityFile %q\n"+
+				"  IdentitiesOnly yes\n"+
+				"  UserKnownHostsFile %q\n"+
+				"Host aws-behind-bastion\n"+
+				"  HostName %s\n"+
+				"  Port %d\n"+
+				"  User %s\n"+
+				"  IdentityFile %q\n"+
+				"  IdentitiesOnly yes\n"+
+				"  ProxyJump bastion\n"+
+				"  StrictHostKeyChecking no\n"+
+				"  UserKnownHostsFile /dev/null\n",
+			hopSrv.Host(), hopSrv.Port(), hopSrv.User(), hopKey, khPath,
+			targetSrv.Host(), targetSrv.Port(), targetSrv.User(), targetKey,
+		)
+		require.NoError(t, os.WriteFile(cfgPath, []byte(cfgText), 0o600))
+
+		runner := &Runner{SSHConfigPath: cfgPath, ControlDir: t.TempDir()}
+		targetCfg := &leapmuxv1.SshHostConfig{Target: "aws-behind-bastion"}
+		t.Cleanup(func() { runner.CloseMaster(ctx, targetCfg) })
+
+		// Untrusted bastion must still fail closed with HOST_KEY_UNKNOWN.
+		state, checkErr := CheckHostKey(ctx, runner, targetCfg)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN, state)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN, ErrorCodeOf(checkErr))
+
+		// Once bastion is trusted, the StrictHostKeyChecking=no target succeeds without trusting target.
+		hopCfg := &leapmuxv1.SshHostConfig{Target: "bastion"}
+		hopProbe, err := ProbeHostKey(ctx, runner, hopCfg)
+		require.NoError(t, err)
+		require.NoError(t, TrustHostKey(ctx, runner, hopCfg, hopProbe.Fingerprint))
+
+		state, checkErr = CheckHostKey(ctx, runner, targetCfg)
+		require.NoError(t, checkErr)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, state)
+
+		out, _, execErr := runner.Exec(ctx, targetCfg, "echo hop-ok", nil)
+		require.NoError(t, execErr)
+		assert.Equal(t, "hop-ok\n", string(out))
+	})
+
+	t.Run("StrictHostKeyChecking accept-new auto-trusts unknown keys, refuses changed keys, and keeps explicit TrustHostKey fingerprint check strict", func(t *testing.T) {
+		srv, err := sshtest.New(sshtest.Options{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = srv.Close() })
+
+		dir := t.TempDir()
+		khPath := filepath.Join(dir, "known_hosts")
+		require.NoError(t, os.WriteFile(khPath, nil, 0o600))
+		cfgPath, _ := writeHostConfig(t, srv, "acceptbox", fmt.Sprintf("  StrictHostKeyChecking accept-new\n  UserKnownHostsFile %q\n", khPath))
+
+		runner := &Runner{SSHConfigPath: cfgPath, ControlDir: t.TempDir()}
+		cfg := &leapmuxv1.SshHostConfig{Target: "acceptbox"}
+		t.Cleanup(func() { runner.CloseMaster(ctx, cfg) })
+
+		// Explicit TrustHostKey with a mismatched fingerprint must STILL fail closed without writing.
+		err = TrustHostKey(ctx, runner, cfg, "SHA256:wrongfingerprint")
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, ErrorCodeOf(err))
+		raw, err := os.ReadFile(khPath)
+		require.NoError(t, err)
+		assert.Empty(t, strings.TrimSpace(string(raw)), "mismatched TrustHostKey must not write known_hosts")
+
+		// CheckHostKey honors accept-new and records the key automatically.
+		state, checkErr := CheckHostKey(ctx, runner, cfg)
+		require.NoError(t, checkErr)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, state)
+		raw, err = os.ReadFile(khPath)
+		require.NoError(t, err)
+		assert.NotEmpty(t, strings.TrimSpace(string(raw)), "accept-new must record key in known_hosts")
+
+		sup, err := NewSupervisor(SupervisorConfig{Runner: runner})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		res, err := sup.Test(ctx, cfg, false, "")
+		require.NoError(t, err)
+		assert.True(t, res.GetReachable(), "error: %s", res.GetErrorMessage())
+
+		// Rotating the host key must STILL fail closed with HOST_KEY_CHANGED under accept-new!
+		runner.CloseMaster(ctx, cfg)
+		_, err = srv.RotateHostKey()
+		require.NoError(t, err)
+
+		rotState, rotErr := CheckHostKey(ctx, runner, cfg)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED, rotState)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, ErrorCodeOf(rotErr))
+
+		resAfter, err := sup.Test(ctx, cfg, false, "")
+		require.NoError(t, err)
+		assert.False(t, resAfter.GetReachable())
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, resAfter.GetErrorCode())
+	})
+
+	t.Run("StrictHostKeyChecking accept-new with UserKnownHostsFile /dev/null connects cleanly", func(t *testing.T) {
+		srv, err := sshtest.New(sshtest.Options{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = srv.Close() })
+
+		cfgPath, _ := writeHostConfig(t, srv, "acceptnull", "  StrictHostKeyChecking accept-new\n  UserKnownHostsFile /dev/null\n")
+		runner := &Runner{SSHConfigPath: cfgPath, ControlDir: t.TempDir()}
+		cfg := &leapmuxv1.SshHostConfig{Target: "acceptnull"}
+		t.Cleanup(func() { runner.CloseMaster(ctx, cfg) })
+
+		state, checkErr := CheckHostKey(ctx, runner, cfg)
+		require.NoError(t, checkErr)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, state)
+
+		sup, err := NewSupervisor(SupervisorConfig{Runner: runner})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		res, err := sup.Test(ctx, cfg, false, "")
+		require.NoError(t, err)
+		assert.True(t, res.GetReachable(), "error: %s", res.GetErrorMessage())
+	})
+
+	for _, directive := range []string{"no", "accept-new"} {
+		t.Run("StrictHostKeyChecking "+directive+" with UserKnownHostsFile none fails closed as OpenSSH does", func(t *testing.T) {
+			srv, err := sshtest.New(sshtest.Options{})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = srv.Close() })
+
+			cfgPath, _ := writeHostConfig(t, srv, "khnone", fmt.Sprintf("  StrictHostKeyChecking %s\n  UserKnownHostsFile none\n", directive))
+			runner := &Runner{SSHConfigPath: cfgPath, ControlDir: t.TempDir()}
+			cfg := &leapmuxv1.SshHostConfig{Target: "khnone"}
+			t.Cleanup(func() { runner.CloseMaster(ctx, cfg) })
+
+			state, checkErr := CheckHostKey(ctx, runner, cfg)
+			assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN, state)
+			assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN, ErrorCodeOf(checkErr))
+		})
+	}
+
+	t.Run("StrictHostKeyChecking no does not treat pre-target auth rejection as trusted", func(t *testing.T) {
+		stderr := "bastion@10.0.0.1: Permission denied (publickey).\n"
+		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.5", "22", "", "10.0.0.5", hostKeyCheckingDisabled)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, state)
+		assert.Error(t, err)
+	})
 }
