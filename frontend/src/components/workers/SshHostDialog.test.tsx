@@ -1398,4 +1398,103 @@ describe('SshHostDialog', () => {
     expect(await screen.findByTestId('ssh-host-key-dialog')).toBeInTheDocument()
     expect(screen.getByTestId('ssh-host-key-trust')).toHaveTextContent('Trust & test')
   })
+
+  it('advances the progress bar monotonically across stages and holds 100% Connected briefly before closing', async () => {
+    const onClose = vi.fn()
+    const onConnected = vi.fn()
+    const [workers, setWorkers] = createSignal([
+      create(WorkerSchema, { id: 'gw-1', online: true }),
+    ])
+    const probing = makeHost({
+      id: 'ssh-progress',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 1n,
+      stage: SshHostStage.PROBING,
+      progressPercent: -1,
+    })
+    const uploading = makeHost({
+      id: 'ssh-progress',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 1n,
+      stage: SshHostStage.UPLOADING_BINARY,
+      stageDetail: 'Uploading LeapMux...',
+      progressPercent: 50,
+    })
+    const starting = makeHost({
+      id: 'ssh-progress',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 1n,
+      stage: SshHostStage.STARTING_WORKER,
+      progressPercent: -1,
+    })
+    const connected = makeHost({
+      id: 'ssh-progress',
+      target: 'gpu-box',
+      workerId: 'wrk-progress',
+      state: SshHostState.CONNECTED,
+      generation: 1n,
+      stage: SshHostStage.READY,
+      progressPercent: -1,
+    })
+    mockCreate.mockImplementationOnce(async () => commitConnect('gw-1', probing, 'rk-progress'))
+    mockGetWorker.mockResolvedValueOnce({
+      worker: create(WorkerSchema, { id: 'wrk-progress', online: false }),
+    })
+    const getHubWorker = vi.fn().mockResolvedValue({
+      worker: { online: false },
+    })
+
+    render(() => (
+      <SshHostDialog
+        gatewayWorkers={SINGLE_GATEWAY}
+        workers={workers()}
+        getHubWorker={getHubWorker}
+        onClose={onClose}
+        onConnected={onConnected}
+      />
+    ))
+
+    fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+      target: { value: 'gpu-box' },
+    })
+    fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+
+    expect(Number((await screen.findByRole('progressbar')).getAttribute('aria-valuenow'))).toBe(18)
+
+    sshHostsStore.upsertHost('gw-1', uploading)
+    await waitFor(() => {
+      expect(Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'))).toBe(49)
+    })
+
+    sshHostsStore.upsertHost('gw-1', starting)
+    await waitFor(() => {
+      expect(Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'))).toBe(76)
+    })
+
+    sshHostsStore.upsertHost('gw-1', connected)
+    await waitFor(() => {
+      expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Waiting for remote Worker to come online...')
+      expect(Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'))).toBe(92)
+    })
+
+    setWorkers([
+      create(WorkerSchema, { id: 'gw-1', online: true }),
+      create(WorkerSchema, { id: 'wrk-progress', online: true }),
+    ])
+
+    await waitFor(() => {
+      expect(onConnected).toHaveBeenCalledExactlyOnceWith({ gatewayWorkerId: 'gw-1', host: connected }, 'wrk-progress')
+      expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Connected')
+      expect(Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'))).toBe(100)
+    })
+    // Still open briefly at 100% before auto-closing.
+    expect(onClose).not.toHaveBeenCalled()
+
+    await waitFor(() => {
+      expect(onClose).toHaveBeenCalledOnce()
+    })
+  })
 })

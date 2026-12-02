@@ -4,6 +4,7 @@ import type { PillOptions } from '~/components/common/pillOptions'
 import type { SshConfigHost, SshHost, SshTestResult } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import type { SshGatewayWorker } from '~/lib/sshGateways'
+import type { SshKeyLifecycleState } from '~/lib/sshKeyLifecycle'
 import type { HubWorkerLookupOptions } from '~/lib/waitForHubWorkerOnline'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -35,6 +36,7 @@ import { openPreferences } from '~/components/shell/UserMenuState'
 import {
   SshBinarySource,
   SshErrorCode,
+  SshHostStage,
   SshTransportMode,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { formatErrorMessage } from '~/lib/errors'
@@ -121,6 +123,45 @@ function formatConfigHostEndpoint(host: SshConfigHost): string {
     user: host.user,
     port: host.port,
   }, host.alias)
+}
+
+const CONNECT_COMPLETE_CLOSE_DELAY_MS = 450
+
+function isVerifiedLifecycleState(state: SshKeyLifecycleState | undefined): boolean {
+  return typeof state === 'object' && state !== null && state.kind === 'verified'
+}
+
+function stageProgressPercent(
+  stage: SshHostStage | undefined,
+  rawPercent: number,
+  lifecycleState: SshKeyLifecycleState | undefined,
+  waitingHubOnline: boolean,
+): number {
+  if (waitingHubOnline)
+    return 92
+  if (lifecycleState === 'verifying' || isVerifiedLifecycleState(lifecycleState))
+    return 88
+  switch (stage) {
+    case SshHostStage.READY:
+      return 86
+    case SshHostStage.CONNECTING_CHANNEL:
+      return 82
+    case SshHostStage.STARTING_WORKER:
+      return 76
+    case SshHostStage.REGISTERING:
+      return 68
+    case SshHostStage.UPLOADING_BINARY:
+    case SshHostStage.DOWNLOADING_BINARY:
+      return rawPercent > 0
+        ? 30 + Math.round((Math.min(100, rawPercent) / 100) * 38)
+        : 40
+    case SshHostStage.CHECKING_BINARY:
+      return 28
+    case SshHostStage.PROBING:
+      return 18
+    default:
+      return 10
+  }
 }
 
 export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
@@ -333,8 +374,24 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     }
   }
 
+  const [connectCompleted, setConnectCompleted] = createSignal(false)
+  const [highWaterProgress, setHighWaterProgress] = createSignal(0)
+  let closeAfterCompleteTimer: ReturnType<typeof setTimeout> | undefined
+  let closed = false
+
+  function clearCloseAfterCompleteTimer(): void {
+    if (closeAfterCompleteTimer !== undefined) {
+      clearTimeout(closeAfterCompleteTimer)
+      closeAfterCompleteTimer = undefined
+    }
+  }
+
   function handleClose(): void {
+    clearCloseAfterCompleteTimer()
     cancelPendingTest()
+    if (closed)
+      return
+    closed = true
     props.onClose()
   }
 
@@ -346,7 +403,16 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
       : {}),
     onConnected: (entry, verifiedWorkerId) => {
       props.onConnected?.(entry, verifiedWorkerId)
-      handleClose()
+      if (disposed || closed)
+        return
+      setHighWaterProgress(100)
+      setConnectCompleted(true)
+      clearCloseAfterCompleteTimer()
+      closeAfterCompleteTimer = setTimeout(() => {
+        closeAfterCompleteTimer = undefined
+        if (!disposed)
+          handleClose()
+      }, CONNECT_COMPLETE_CLOSE_DELAY_MS)
     },
     onConnectError: (_entry, message) => {
       setFormError(message)
@@ -390,6 +456,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
   // Never cancel or revoke registration keys tracked by sshKeyLifecycle.
   onCleanup(() => {
     disposed = true
+    clearCloseAfterCompleteTimer()
     discoverAbort?.abort()
     cancelPendingTest(false)
   })
@@ -430,11 +497,14 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
       state === 'dispatching'
       || state === 'connecting'
       || state === 'verifying'
+      || isVerifiedLifecycleState(state)
       || state === 'retrying'
     )
   })
 
   const progressStageText = createMemo(() => {
+    if (connectCompleted())
+      return 'Connected'
     if (sshConnect.waitingHubOnline())
       return 'Waiting for remote Worker to come online...'
     const connecting = sshConnect.connectingHost()
@@ -448,13 +518,38 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     return formatSshProgress(liveHost())
   })
 
+  const rawStageProgress = createMemo(() => {
+    if (connectCompleted())
+      return 100
+    if (!isConnecting())
+      return 0
+    const connecting = sshConnect.connectingHost()
+    const lifecycleState = connecting
+      ? sshKeyLifecycle.stateOf(connecting.gatewayWorkerId, connecting.hostId)
+      : undefined
+    return stageProgressPercent(
+      liveHost()?.status?.stage,
+      liveHost()?.status?.progressPercent ?? 0,
+      lifecycleState,
+      sshConnect.waitingHubOnline(),
+    )
+  })
+
+  createEffect(() => {
+    const next = rawStageProgress()
+    if (next === 0 && !isConnecting() && !connectCompleted()) {
+      setHighWaterProgress(0)
+      return
+    }
+    setHighWaterProgress(prev => Math.max(prev, next))
+  })
+
   const progressPercent = createMemo(() => {
-    const raw = liveHost()?.status?.progressPercent ?? 0
-    if (raw > 0)
-      return Math.min(100, raw)
-    return isConnecting()
-      ? 15
-      : 0
+    if (connectCompleted())
+      return 100
+    if (!isConnecting())
+      return 0
+    return Math.max(highWaterProgress(), rawStageProgress())
   })
 
   async function loadConfigHosts(gwId: string, opts?: { force?: boolean }) {
@@ -659,6 +754,9 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     cancelPendingTest()
     const seq = ++connectSeq
     sshConnect.cancelPending()
+    clearCloseAfterCompleteTimer()
+    setConnectCompleted(false)
+    setHighWaterProgress(0)
     setSaving(true)
     setFormError(null)
     try {
@@ -732,6 +830,9 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
         throw new Error('Missing SSH host ID for host-key trust retry.')
       const seq = ++connectSeq
       sshConnect.cancelPending()
+      clearCloseAfterCompleteTimer()
+      setConnectCompleted(false)
+      setHighWaterProgress(0)
       const known = knownHubWorkerIds()
       const currentHost = sshHostsStore.hostById(gwId, hostId) ?? lastReturnedHost()
       const updated = await connectSshHost({
@@ -766,7 +867,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
   const handleSubmit = (e: SubmitEvent) => {
     e.preventDefault()
     e.stopPropagation()
-    if (!saving() && !isConnecting())
+    if (!saving() && !isConnecting() && !connectCompleted())
       void handleSave(true)
   }
 
@@ -1225,7 +1326,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                     <button
                       type="button"
                       class="outline"
-                      disabled={testing() || saving() || isConnecting() || !activeGatewayId()}
+                      disabled={testing() || saving() || isConnecting() || connectCompleted() || !activeGatewayId()}
                       data-testid="ssh-host-test-button"
                       onClick={() => void runTest()}
                     >
@@ -1264,10 +1365,12 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                   </Show>
                 </div>
 
-                <Show when={isConnecting()}>
+                <Show when={isConnecting() || connectCompleted()}>
                   <div class={styles.progressBox} data-testid="ssh-host-progress">
                     <div class={styles.progressHeader}>
-                      <Spinner />
+                      <Show when={connectCompleted()} fallback={<Spinner />}>
+                        <Icon icon={CircleCheck} size="sm" aria-hidden="true" />
+                      </Show>
                       <span data-testid="ssh-host-progress-stage">{progressStageText()}</span>
                     </div>
                     <div class={styles.progressTrack} role="progressbar" aria-valuenow={progressPercent()} aria-valuemin={0} aria-valuemax={100}>
@@ -1295,7 +1398,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
               <button
                 type="button"
                 class="outline"
-                disabled={saving() || isConnecting() || !activeGatewayId()}
+                disabled={saving() || isConnecting() || connectCompleted() || !activeGatewayId()}
                 data-testid="ssh-host-save"
                 onClick={() => void handleSave(false)}
               >
@@ -1303,7 +1406,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
               </button>
               <button
                 type="submit"
-                disabled={saving() || isConnecting() || !activeGatewayId()}
+                disabled={saving() || isConnecting() || connectCompleted() || !activeGatewayId()}
                 data-testid="ssh-host-save-connect"
               >
                 <Show when={saving() || isConnecting()}>

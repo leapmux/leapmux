@@ -1389,4 +1389,41 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     ))
     expect(screen.getByTestId('worker-list-local-starting')).toHaveTextContent('Starting local Worker...')
   })
+
+  it('reserves a leading chevron spacer on unlinked ssh-host-row so labels align with worker rows', () => {
+    const tunnelStore = createTunnelStore(authState.scope!)
+    render(() => (
+      <TunnelProvider store={tunnelStore}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <WorkerSectionContent
+            workers={[
+              makeWorker('w-1', 'Local'),
+            ]}
+            sshHosts={[
+              {
+                gatewayWorkerId: 'w-1',
+                host: create(SshHostSchema, {
+                  id: 'ssh-unlinked',
+                  workerId: '',
+                  config: create(SshHostConfigSchema, { target: 'staging-box' }),
+                  status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+                }),
+              },
+            ]}
+            workerInfo={() => defaultWorkerInfo}
+            channelStatus={() => 'connected' as ChannelStatus}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+
+    const sshRow = screen.getByTestId('ssh-host-row')
+    const spacer = sshRow.querySelector('[data-testid="ssh-host-chevron-spacer"]')
+    const nameEl = screen.getByTestId('ssh-host-name')
+    expect(spacer).not.toBeNull()
+    expect(spacer).toHaveAttribute('aria-hidden', 'true')
+    expect(spacer!.nextElementSibling?.contains(nameEl)).toBe(true)
+  })
 })

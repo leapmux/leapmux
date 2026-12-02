@@ -635,6 +635,11 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   data-ssh-host-id={entry().host.id}
                   onClick={handleRowClick}
                 >
+                  <span
+                    class={styles.chevronSpacer}
+                    aria-hidden="true"
+                    data-testid="ssh-host-chevron-spacer"
+                  />
                   <ClippedText
                     text={label()}
                     class={listStyles.itemTitle}

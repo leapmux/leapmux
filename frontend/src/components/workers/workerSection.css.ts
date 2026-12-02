@@ -30,6 +30,11 @@ export const statusWarning = style({
   background: 'var(--warning)',
 })
 
+export const chevronSpacer = style({
+  flexShrink: 0,
+  width: '14px',
+})
+
 export const sshBadge = style({
   flexShrink: 0,
   padding: '0 var(--space-1)',
@@ -47,7 +52,7 @@ export const sshSubtitle = style({
   alignItems: 'center',
   justifyContent: 'space-between',
   gap: 'var(--space-2)',
-  paddingLeft: 'var(--space-5)',
+  paddingLeft: 'calc(var(--space-1) + 14px + var(--space-1))',
   paddingRight: 'var(--space-2)',
   paddingBottom: 'var(--space-1)',
   fontSize: 'var(--text-8)',
