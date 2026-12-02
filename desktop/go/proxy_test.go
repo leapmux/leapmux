@@ -773,3 +773,21 @@ func TestPinRedirectsToOriginAcceptsEquivalentDNSSpellings(t *testing.T) {
 	request.URL.Host = "xn--bcher-kva.example:0444"
 	assert.ErrorContains(t, check(request, nil), "leaves the origin")
 }
+
+func TestPinRedirectsToOriginNormalizesTrailingDotAndIPv6(t *testing.T) {
+	dotCheck := pinRedirectsToOrigin("https://hub.example.")
+	req, err := http.NewRequest(http.MethodGet, "https://hub.example/dashboard", nil)
+	require.NoError(t, err)
+	assert.NoError(t, dotCheck(req, nil))
+
+	ipv6Check := pinRedirectsToOrigin("http://[0:0:0:0:0:0:0:1]:8080")
+	ipv6Req, err := http.NewRequest(http.MethodGet, "http://[::1]:08080/dashboard", nil)
+	require.NoError(t, err)
+	assert.NoError(t, ipv6Check(ipv6Req, nil))
+
+	ipv6Req.URL.Host = "[::2]:8080"
+	assert.ErrorContains(t, ipv6Check(ipv6Req, nil), "leaves the origin")
+
+	emptyHostCheck := pinRedirectsToOrigin("https://.")
+	assert.ErrorContains(t, emptyHostCheck(req, nil), "leaves the origin")
+}

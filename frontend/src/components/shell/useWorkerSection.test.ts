@@ -8,7 +8,7 @@ import { timestampFromMs } from '@bufbuild/protobuf/wkt'
 import { createComponent, createMemo, createRoot, createSignal } from 'solid-js'
 import { render } from 'solid-js/web'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { SshErrorCode, SshHostConfigSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { SshErrorCode, SshHostConfigSchema, SshHostKeyInfoSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createDialogState } from '~/hooks/createDialogState'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
@@ -18,6 +18,11 @@ import { createTunnelStore } from '~/stores/tunnel.store'
 import { deferred } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
 import { useWorkerSection } from './useWorkerSection'
+
+const mockShowWarnToast = vi.fn()
+vi.mock('~/components/common/Toast', () => ({
+  showWarnToast: (...a: unknown[]) => mockShowWarnToast(...a),
+}))
 
 const mockConnectSshHost = vi.fn()
 const mockDeleteSshHost = vi.fn()
@@ -121,6 +126,7 @@ function worker(id: string, online = true) {
 }
 
 beforeEach(() => {
+  mockShowWarnToast.mockReset()
   mockListWorkers.mockReset()
   mockDeleteSshHost.mockReset()
   mockDeleteSshHost.mockResolvedValue(undefined)
@@ -843,8 +849,10 @@ describe('useWorkerSection', () => {
           state: SshHostState.ERROR,
           generation: 2n,
           errorCode: SshErrorCode.HOST_KEY_CHANGED,
-          hostKeyType: 'ssh-ed25519',
-          hostKeyFingerprint: 'SHA256:rotated-key',
+          hostKey: create(SshHostKeyInfoSchema, {
+            keyType: 'ssh-ed25519',
+            fingerprint: 'SHA256:rotated-key',
+          }),
         }),
       })
       sshHostsStore.setGatewayHosts('gw-1', [disconnectedHost])
@@ -892,8 +900,10 @@ describe('useWorkerSection', () => {
           state: SshHostState.ERROR,
           generation: 1n,
           errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
-          hostKeyType: 'ssh-ed25519',
-          hostKeyFingerprint: 'SHA256:stale-key',
+          hostKey: create(SshHostKeyInfoSchema, {
+            keyType: 'ssh-ed25519',
+            fingerprint: 'SHA256:stale-key',
+          }),
         }),
       })
       const connectingHost = create(SshHostSchema, {
@@ -937,6 +947,140 @@ describe('useWorkerSection', () => {
 
       unmount()
       hostEl.remove()
+      sshHostsStore.reset()
+      dispose()
+    })
+  })
+
+  it('ignores deleteSshHost settlement after an account switch without mutating successor state', async () => {
+    await createRoot(async (dispose) => {
+      sshHostsStore.reset()
+      const [userId, setUserId] = createSignal('u1')
+      const deleteGate = deferred<void>()
+      mockDeleteSshHost.mockReturnValueOnce(deleteGate.promise)
+
+      const sharedHost = create(SshHostSchema, {
+        id: 'ssh-rm-race',
+        workerId: 'w1',
+        config: create(SshHostConfigSchema, { target: 'gpu-box', displayName: 'GPU Race' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+      })
+      sshHostsStore.setGatewayHosts('gw-1', [sharedHost])
+
+      const s = mount(userId)
+      const hostEl = document.createElement('div')
+      document.body.appendChild(hostEl)
+      const unmount = render(() => createComponent(s.Dialogs, {}), hostEl)
+      await flush()
+
+      // u1 opens and confirms removal; RPC stays in flight.
+      s.sshHostActions.onRemove({ gatewayWorkerId: 'gw-1', host: sharedHost })
+      await flush()
+      const confirmBtn = hostEl.querySelector<HTMLButtonElement>('[data-testid="confirm-remove-ssh-host"]')!
+      confirmBtn.click()
+      confirmBtn.click()
+      await flush()
+      expect(mockDeleteSshHost).toHaveBeenCalledTimes(1)
+
+      // Account switches to u2 while u1's deleteSshHost is still in flight.
+      setUserId('u2')
+      await flush()
+      sshHostsStore.setGatewayHosts('gw-1', [sharedHost])
+      // u2 opens its own remove dialog.
+      s.sshHostActions.onRemove({ gatewayWorkerId: 'gw-1', host: sharedHost })
+      await flush()
+      expect(hostEl.querySelector('[data-testid="remove-ssh-host-dialog"]')).not.toBeNull()
+
+      // u1's deleteSshHost now resolves; u2's store, workers, and open dialog MUST stay intact.
+      deleteGate.resolve()
+      await flush()
+      expect(sshHostsStore.hostById('gw-1', 'ssh-rm-race')).toBeDefined()
+      expect(s.workers().map(w => w.id)).toEqual(['w1'])
+      expect(hostEl.querySelector('[data-testid="remove-ssh-host-dialog"]')).not.toBeNull()
+
+      // Also verify a rejecting stale delete does not leak an error into u2's dialog.
+      const rejectGate = deferred<void>()
+      mockDeleteSshHost.mockReturnValueOnce(rejectGate.promise)
+      const u2ConfirmBtn = hostEl.querySelector<HTMLButtonElement>('[data-testid="confirm-remove-ssh-host"]')!
+      u2ConfirmBtn.click()
+      u2ConfirmBtn.click()
+      await flush()
+
+      setUserId('u3')
+      await flush()
+      s.sshHostActions.onRemove({ gatewayWorkerId: 'gw-1', host: sharedHost })
+      await flush()
+
+      rejectGate.reject(new Error('u2 delete failed'))
+      await flush()
+      expect(hostEl.querySelector('[data-testid="remove-ssh-host-error"]')).toBeNull()
+
+      unmount()
+      hostEl.remove()
+      sshHostsStore.reset()
+      dispose()
+    })
+  })
+
+  it('surfaces post-dispatch SSH connect failures through showWarnToast', async () => {
+    await createRoot(async (dispose) => {
+      sshHostsStore.reset()
+      mockGetWorker.mockRejectedValueOnce(new Error('Hub verification unavailable'))
+
+      const connectingHost = create(SshHostSchema, {
+        id: 'ssh-toast-1',
+        workerId: '',
+        config: create(SshHostConfigSchema, { target: 'gpu-box', displayName: 'GPU Toast' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTING, generation: 1n }),
+      })
+      const connectedHost = create(SshHostSchema, {
+        ...connectingHost,
+        workerId: 'w-verify-fail',
+        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED, generation: 1n }),
+      })
+      mockConnectSshHost.mockImplementationOnce(async () => {
+        const handle = sshKeyLifecycle.trackAttempt('gw-1', connectingHost.id)
+        sshHostsStore.upsertHost('gw-1', connectingHost)
+        handle?.commit(connectingHost, sshHostsStore.hostById('gw-1', connectingHost.id))
+        return connectingHost
+      })
+
+      const s = mount(() => 'u1')
+      await flush()
+
+      s.sshHostActions.onConnect({ gatewayWorkerId: 'gw-1', host: connectingHost })
+      await flush()
+
+      sshHostsStore.upsertHost('gw-1', connectedHost)
+      await flush()
+
+      expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith(
+        'Failed to connect SSH host "GPU Toast": Hub verification unavailable',
+      )
+
+      // Mid-connect gateway disconnect also surfaces a user-visible warning toast.
+      mockShowWarnToast.mockReset()
+      const dropHost = create(SshHostSchema, {
+        id: 'ssh-toast-drop',
+        workerId: '',
+        config: create(SshHostConfigSchema, { target: 'drop-box', displayName: 'Drop Box' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTING, generation: 1n }),
+      })
+      mockConnectSshHost.mockImplementationOnce(async () => {
+        const handle = sshKeyLifecycle.trackAttempt('gw-1', dropHost.id)
+        sshHostsStore.upsertHost('gw-1', dropHost)
+        handle?.commit(dropHost, sshHostsStore.hostById('gw-1', dropHost.id))
+        return dropHost
+      })
+      s.sshHostActions.onConnect({ gatewayWorkerId: 'gw-1', host: dropHost })
+      await flush()
+      sshHostsStore.removeGateway('gw-1')
+      await flush()
+
+      expect(mockShowWarnToast).toHaveBeenCalledExactlyOnceWith(
+        'Failed to connect SSH host "Drop Box": Gateway Worker went offline while connecting.',
+      )
+
       sshHostsStore.reset()
       dispose()
     })

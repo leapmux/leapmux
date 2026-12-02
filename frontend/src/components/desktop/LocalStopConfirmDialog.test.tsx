@@ -1,11 +1,11 @@
-import type { SoloBusyWork } from '~/api/platformBridge'
+import type { LocalBusyWork } from '~/api/platformBridge'
 import { cleanup, fireEvent, render, screen, within } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { SoloStopConfirmDialog } from './SoloStopConfirmDialog'
+import { LocalStopConfirmDialog } from './LocalStopConfirmDialog'
 
 afterEach(cleanup)
 
-const sampleBusyWork: SoloBusyWork = {
+const sampleBusyWork: LocalBusyWork = {
   agents: [
     {
       tabId: 'agent-1',
@@ -27,10 +27,10 @@ const sampleBusyWork: SoloBusyWork = {
   ],
 }
 
-describe('SoloStopConfirmDialog', () => {
+describe('LocalStopConfirmDialog', () => {
   it('renders quit intent title, lead, and details for busy agents and terminals', () => {
     render(() => (
-      <SoloStopConfirmDialog
+      <LocalStopConfirmDialog
         intent="quit"
         busyWork={sampleBusyWork}
         onConfirm={vi.fn()}
@@ -53,7 +53,7 @@ describe('SoloStopConfirmDialog', () => {
 
   it('renders switch-mode intent wording and falls back to Agent and Terminal for empty titles', () => {
     render(() => (
-      <SoloStopConfirmDialog
+      <LocalStopConfirmDialog
         intent="switch-mode"
         busyWork={{
           agents: [
@@ -90,7 +90,7 @@ describe('SoloStopConfirmDialog', () => {
   })
 
   it('renders stop-worker and logout intent titles, leads, and confirm labels', () => {
-    const singleAgent: SoloBusyWork = {
+    const singleAgent: LocalBusyWork = {
       agents: [
         {
           tabId: 'agent-build',
@@ -103,7 +103,7 @@ describe('SoloStopConfirmDialog', () => {
     }
 
     render(() => (
-      <SoloStopConfirmDialog
+      <LocalStopConfirmDialog
         intent="stop-worker"
         busyWork={singleAgent}
         onConfirm={vi.fn()}
@@ -117,7 +117,7 @@ describe('SoloStopConfirmDialog', () => {
     cleanup()
 
     render(() => (
-      <SoloStopConfirmDialog
+      <LocalStopConfirmDialog
         intent="logout"
         busyWork={singleAgent}
         onConfirm={vi.fn()}
@@ -134,7 +134,7 @@ describe('SoloStopConfirmDialog', () => {
     const onConfirm = vi.fn()
     const onCancel = vi.fn()
     render(() => (
-      <SoloStopConfirmDialog
+      <LocalStopConfirmDialog
         intent="quit"
         busyWork={sampleBusyWork}
         onConfirm={onConfirm}
@@ -155,7 +155,7 @@ describe('SoloStopConfirmDialog', () => {
     const onConfirmSecond = vi.fn()
     const onCancelSecond = vi.fn()
     render(() => (
-      <SoloStopConfirmDialog
+      <LocalStopConfirmDialog
         intent="quit"
         busyWork={sampleBusyWork}
         onConfirm={onConfirmSecond}
@@ -163,7 +163,7 @@ describe('SoloStopConfirmDialog', () => {
       />
     ))
 
-    fireEvent.click(screen.getByTestId('solo-stop-confirm-cancel'))
+    fireEvent.click(screen.getByTestId('local-stop-confirm-cancel'))
     expect(onCancelSecond).toHaveBeenCalledOnce()
     expect(onConfirmSecond).not.toHaveBeenCalled()
   })

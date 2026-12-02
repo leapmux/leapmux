@@ -406,7 +406,7 @@ export const AuthProvider: ParentComponent = (props) => {
   }
   const [trustScope, setTrustScopeSignal] = createSignal<WorkerTrustScope>(initialTrustScope)
   const [desktopResetError, setDesktopResetError] = createSignal<string | null>(null)
-  onCleanup(platformBridge.setTunnelTrustScope(() => untrack(trustScope)))
+  onCleanup(platformBridge.setWorkerTrustScope(() => untrack(trustScope)))
   onCleanup(platformBridge.onDesktopResetStatusChange((failure) => {
     setDesktopResetError(failure === null
       ? null

@@ -3372,15 +3372,15 @@ func TestRecvLoopClosesOnAChangedEnvelope(t *testing.T) {
 
 func TestCallRequest_PreservesExplicitDeadlineAndAppliesFallbackWithoutDeadline(t *testing.T) {
 	t.Run("default fallback timeout is 30s", func(t *testing.T) {
-		ch, _, _, _ := pairedRekeyChannel(t)
-		assert.Equal(t, 30*time.Second, ch.defaultCallTimeout())
+		assert.Equal(t, 30*time.Second, defaultCallRPCTimeout)
 	})
 
 	t.Run("preserves explicit caller deadline longer than fallback timeout", func(t *testing.T) {
 		ch, peer, peerWS, _ := pairedRekeyChannel(t)
-		ch.callTimeout = 20 * time.Millisecond
+		mockClock := testutil.NewQuartzMock(t)
+		ch.callClock = mockClock
 
-		callCtx, cancel := context.WithTimeout(t.Context(), eventWaitLimit)
+		callCtx, cancel := context.WithTimeout(t.Context(), time.Minute)
 		defer cancel()
 
 		type outcome struct {
@@ -3394,14 +3394,16 @@ func TestCallRequest_PreservesExplicitDeadlineAndAppliesFallbackWithoutDeadline(
 		}()
 
 		correlationID, _ := readPeerRequest(t, peer, peerWS)
-		// Wait past the fallback timeout before replying; CallRequest must keep
-		// waiting because callCtx carries an explicit longer deadline.
-		timer := time.NewTimer(80 * time.Millisecond)
-		defer timer.Stop()
+		// Because callCtx already carries an explicit deadline, CallRequest must
+		// not arm the 30s fallback timer at all; advancing the mock clock past
+		// defaultCallRPCTimeout must leave the call waiting for the peer reply.
+		_, armed := mockClock.Peek()
+		assert.False(t, armed, "CallRequest must not arm fallback timer when caller context has a deadline")
+		mockClock.Advance(defaultCallRPCTimeout * 2).MustWait(testutil.DeadlineContext(t))
 		select {
 		case got := <-done:
 			t.Fatalf("CallRequest returned before explicit deadline: resp=%v err=%v", got.resp, got.err)
-		case <-timer.C:
+		default:
 		}
 
 		writePeerMessage(t, peer, peerWS, correlationID, &leapmuxv1.InnerMessage{
@@ -3419,7 +3421,10 @@ func TestCallRequest_PreservesExplicitDeadlineAndAppliesFallbackWithoutDeadline(
 
 	t.Run("applies fallback timeout when caller context has no deadline", func(t *testing.T) {
 		ch, peer, peerWS, _ := pairedRekeyChannel(t)
-		ch.callTimeout = 25 * time.Millisecond
+		mockClock := testutil.NewQuartzMock(t)
+		ch.callClock = mockClock
+		newTimer, stopTimer := testutil.NewTimerTraps(t, mockClock, callRequestTimeoutTag)
+		dctx := testutil.DeadlineContext(t)
 
 		errCh := make(chan error, 1)
 		go func() {
@@ -3427,15 +3432,20 @@ func TestCallRequest_PreservesExplicitDeadlineAndAppliesFallbackWithoutDeadline(
 			errCh <- err
 		}()
 
-		// Consume request and send no reply so the fallback timer fires.
+		// Consume request and wait deterministically for CallRequest to arm its
+		// 30s fallback timer before advancing the mock clock.
 		_, _ = readPeerRequest(t, peer, peerWS)
+		delay := testutil.WaitForTimer(t, dctx, newTimer)
+		assert.Equal(t, defaultCallRPCTimeout, delay)
+
+		testutil.AdvanceAndAwaitStop(t, dctx, mockClock, defaultCallRPCTimeout, stopTimer)
 
 		select {
 		case err := <-errCh:
 			require.Error(t, err)
 			assert.ErrorIs(t, err, context.DeadlineExceeded)
 			assert.Contains(t, err.Error(), "rpc timeout")
-		case <-time.After(eventWaitLimit):
+		case <-dctx.Done():
 			t.Fatal("CallRequest with no deadline did not time out via fallback")
 		}
 	})

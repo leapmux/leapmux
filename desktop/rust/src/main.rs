@@ -529,6 +529,7 @@ struct ShellState {
     hub_url: String,
     local_worker_running: bool,
     local_worker_id: String,
+    local_worker_reset_epoch: u64,
 }
 
 struct SidecarProcess {
@@ -732,6 +733,7 @@ impl DesktopShell {
                     hub_url: String::new(),
                     local_worker_running: false,
                     local_worker_id: String::new(),
+                    local_worker_reset_epoch: 0,
                 }),
             },
             close_in_progress: AtomicBool::new(false),
@@ -798,9 +800,9 @@ impl DesktopShell {
         self.session.has_active_local_worker()
     }
 
-    async fn inspect_local_busy_work_async(&self) -> quit_guard::SoloBusyWork {
+    async fn inspect_local_busy_work_async(&self) -> quit_guard::LocalBusyWork {
         if !self.has_active_local_worker() {
-            return quit_guard::SoloBusyWork::default();
+            return quit_guard::LocalBusyWork::default();
         }
         let response = match tokio::time::timeout(
             quit_guard::BUSY_WORK_INSPECT_TIMEOUT,
@@ -1032,15 +1034,20 @@ fn local_worker_status_response(
     Ok(local_worker_status_from_proto(&status))
 }
 
-fn apply_local_worker_status(state: &Mutex<ShellState>, status: &proto::LocalWorkerStatus) {
+fn apply_local_worker_status(state: &Mutex<ShellState>, status: &proto::LocalWorkerStatus) -> bool {
     let active = local_worker_state_is_active(status.state());
     let mut guard = recover(state);
+    if status.reset_epoch < guard.local_worker_reset_epoch {
+        return false;
+    }
+    guard.local_worker_reset_epoch = status.reset_epoch;
     guard.local_worker_running = active;
     guard.local_worker_id = if active {
         status.worker_id.clone()
     } else {
         String::new()
     };
+    true
 }
 
 // --- Sidecar message handling ---
@@ -1135,11 +1142,14 @@ fn handle_sidecar_event(app_handle: &AppHandle, event: proto::Event) {
         }
         proto::event::Payload::LocalWorkerStatusChanged(evt) => {
             if let Some(status) = evt.status {
-                if let Some(shell) = app_handle.try_state::<Arc<DesktopShell>>() {
-                    apply_local_worker_status(&shell.session.state, &status);
+                let accepted = app_handle
+                    .try_state::<Arc<DesktopShell>>()
+                    .map(|shell| apply_local_worker_status(&shell.session.state, &status))
+                    .unwrap_or(true);
+                if accepted {
+                    let (name, payload) = local_worker_status_changed_event_for_webview(&status);
+                    let _ = app_handle.emit(name, payload);
                 }
-                let (name, payload) = local_worker_status_changed_event_for_webview(&status);
-                let _ = app_handle.emit(name, payload);
             }
         }
     }
@@ -1167,21 +1177,21 @@ fn has_active_local_worker_state(state: &ShellState) -> bool {
             && state.local_worker_running)
 }
 
-fn busy_work_from_response(response: Result<proto::Response, String>) -> quit_guard::SoloBusyWork {
+fn busy_work_from_response(response: Result<proto::Response, String>) -> quit_guard::LocalBusyWork {
     match response.and_then(check_response) {
         Ok(proto::Response {
             result: Some(proto::response::Result::InspectLocalBusyWork(busy)),
             ..
-        }) => quit_guard::SoloBusyWork::from_proto(busy),
+        }) => quit_guard::LocalBusyWork::from_proto(busy),
         Ok(_) => {
             shell_log!(
                 "unexpected sidecar response for inspect_local_busy_work; proceeding fail-open"
             );
-            quit_guard::SoloBusyWork::default()
+            quit_guard::LocalBusyWork::default()
         }
         Err(err) => {
             shell_log!("inspect_local_busy_work failed ({err}); proceeding fail-open");
-            quit_guard::SoloBusyWork::default()
+            quit_guard::LocalBusyWork::default()
         }
     }
 }
@@ -2357,16 +2367,12 @@ async fn reconcile_local_worker(
 #[tauri::command]
 async fn reset_local_worker(
     shell: State<'_, Arc<DesktopShell>>,
-    expected_user_id: String,
     reset_epoch: u64,
 ) -> Result<ResetLocalWorkerResponse, String> {
     let resp = check_response(
         shell
             .send_request_async(proto::request::Method::ResetLocalWorker(
-                proto::ResetLocalWorkerRequest {
-                    expected_user_id,
-                    reset_epoch,
-                },
+                proto::ResetLocalWorkerRequest { reset_epoch },
             ))
             .await?,
     )?;
@@ -2381,7 +2387,7 @@ async fn reset_local_worker(
 #[tauri::command]
 async fn inspect_local_busy_work(
     shell: State<'_, Arc<DesktopShell>>,
-) -> Result<quit_guard::SoloBusyWork, String> {
+) -> Result<quit_guard::LocalBusyWork, String> {
     Ok(shell.inspect_local_busy_work_async().await)
 }
 
@@ -2920,7 +2926,7 @@ enum GuardedExitAction {
 enum InspectOutcome {
     Stale,
     Exit,
-    Present(quit_guard::SoloBusyWork),
+    Present(quit_guard::LocalBusyWork),
 }
 
 fn plan_guarded_exit(
@@ -2947,7 +2953,7 @@ fn complete_guarded_inspect(
     inspect_id: u64,
     has_active_local_worker: bool,
     quit_guard: &quit_guard::QuitGuard,
-    busy: quit_guard::SoloBusyWork,
+    busy: quit_guard::LocalBusyWork,
 ) -> InspectOutcome {
     if !quit_guard.is_inspecting(inspect_id) {
         return InspectOutcome::Stale;
@@ -3026,7 +3032,7 @@ fn dispatch_macos_inspect_outcome(
     outcome: InspectOutcome,
     begin_exit: impl FnOnce() -> bool,
     reply_terminate: impl FnOnce(bool),
-    reply_false_then_present: impl FnOnce(quit_guard::SoloBusyWork),
+    reply_false_then_present: impl FnOnce(quit_guard::LocalBusyWork),
 ) {
     match outcome {
         InspectOutcome::Stale => reply_terminate(false),
@@ -4581,6 +4587,7 @@ mod tests {
             hub_url: String::new(),
             local_worker_running: false,
             local_worker_id: String::new(),
+            local_worker_reset_epoch: 0,
         })
     }
 
@@ -4699,6 +4706,7 @@ mod tests {
                 hub_url: String::new(),
                 local_worker_running: false,
                 local_worker_id: String::new(),
+                local_worker_reset_epoch: 0,
             };
             let json =
                 serde_json::to_value(capabilities_for(&state)).expect("serialize the capabilities");
@@ -4731,6 +4739,7 @@ mod tests {
             hub_url: "https://hub.example".to_string(),
             local_worker_running: true,
             local_worker_id: "wrk-local-1".to_string(),
+            local_worker_reset_epoch: 0,
         };
         let runtime = RuntimeState {
             shell_mode: state.shell_mode,
@@ -4789,6 +4798,83 @@ mod tests {
         }
     }
 
+    #[test]
+    fn apply_local_worker_status_ignores_stale_reset_epoch() {
+        let state = fresh_state();
+
+        let epoch2_disabled = proto::LocalWorkerStatus {
+            enabled: false,
+            state: proto::LocalWorkerState::Disabled as i32,
+            worker_id: String::new(),
+            error_message: String::new(),
+            reset_epoch: 2,
+        };
+        assert!(apply_local_worker_status(&state, &epoch2_disabled));
+
+        // A late epoch-1 CONNECTED frame must not overwrite epoch-2 DISABLED.
+        let stale_epoch1_connected = proto::LocalWorkerStatus {
+            enabled: true,
+            state: proto::LocalWorkerState::Connected as i32,
+            worker_id: "wrk-stale-1".to_string(),
+            error_message: String::new(),
+            reset_epoch: 1,
+        };
+        assert!(!apply_local_worker_status(&state, &stale_epoch1_connected));
+        {
+            let guard = state.lock().unwrap();
+            assert!(
+                !guard.local_worker_running,
+                "stale epoch-1 CONNECTED must not restore local_worker_running"
+            );
+            assert!(
+                guard.local_worker_id.is_empty(),
+                "stale epoch-1 CONNECTED must not restore local_worker_id"
+            );
+            assert_eq!(guard.local_worker_reset_epoch, 2);
+        }
+
+        // Same-epoch transitions remain accepted.
+        let epoch2_connected = proto::LocalWorkerStatus {
+            enabled: true,
+            state: proto::LocalWorkerState::Connected as i32,
+            worker_id: "wrk-epoch-2".to_string(),
+            error_message: String::new(),
+            reset_epoch: 2,
+        };
+        assert!(apply_local_worker_status(&state, &epoch2_connected));
+        {
+            let guard = state.lock().unwrap();
+            assert!(guard.local_worker_running);
+            assert_eq!(guard.local_worker_id, "wrk-epoch-2");
+            assert_eq!(guard.local_worker_reset_epoch, 2);
+        }
+
+        // Advancing epoch is accepted and rejects subsequent lower epochs (including 0).
+        let epoch3_disabled = proto::LocalWorkerStatus {
+            enabled: false,
+            state: proto::LocalWorkerState::Disabled as i32,
+            worker_id: String::new(),
+            error_message: String::new(),
+            reset_epoch: 3,
+        };
+        assert!(apply_local_worker_status(&state, &epoch3_disabled));
+
+        let stale_epoch0_starting = proto::LocalWorkerStatus {
+            enabled: true,
+            state: proto::LocalWorkerState::Starting as i32,
+            worker_id: "wrk-stale-0".to_string(),
+            error_message: String::new(),
+            reset_epoch: 0,
+        };
+        assert!(!apply_local_worker_status(&state, &stale_epoch0_starting));
+        {
+            let guard = state.lock().unwrap();
+            assert!(!guard.local_worker_running);
+            assert!(guard.local_worker_id.is_empty());
+            assert_eq!(guard.local_worker_reset_epoch, 3);
+        }
+    }
+
     fn distributed_sidecar_session(
         local_worker_running: bool,
         local_worker_id: &str,
@@ -4807,6 +4893,7 @@ mod tests {
                 hub_url: "https://hub.example".to_string(),
                 local_worker_running,
                 local_worker_id: local_worker_id.to_string(),
+                local_worker_reset_epoch: 0,
             }),
         };
         (session, writer_rx)
@@ -5991,6 +6078,7 @@ mod tests {
             hub_url: String::new(),
             local_worker_running: false,
             local_worker_id: String::new(),
+            local_worker_reset_epoch: 0,
         }));
         assert!(!has_active_local_worker_state(&ShellState {
             shell_mode: ShellMode::Distributed,
@@ -5998,6 +6086,7 @@ mod tests {
             hub_url: "https://remote.example.com".to_string(),
             local_worker_running: false,
             local_worker_id: String::new(),
+            local_worker_reset_epoch: 0,
         }));
         assert!(has_active_local_worker_state(&ShellState {
             shell_mode: ShellMode::Distributed,
@@ -6005,6 +6094,7 @@ mod tests {
             hub_url: "https://remote.example.com".to_string(),
             local_worker_running: true,
             local_worker_id: "wrk-dist-local".to_string(),
+            local_worker_reset_epoch: 0,
         }));
         assert!(!has_active_local_worker_state(&ShellState {
             shell_mode: ShellMode::Distributed,
@@ -6012,6 +6102,7 @@ mod tests {
             hub_url: "https://remote.example.com".to_string(),
             local_worker_running: true,
             local_worker_id: "wrk-dist-local".to_string(),
+            local_worker_reset_epoch: 0,
         }));
         assert!(!has_active_local_worker_state(&ShellState {
             shell_mode: ShellMode::Solo,
@@ -6019,6 +6110,7 @@ mod tests {
             hub_url: String::new(),
             local_worker_running: false,
             local_worker_id: String::new(),
+            local_worker_reset_epoch: 0,
         }));
         assert!(has_active_local_worker_state(&ShellState {
             shell_mode: ShellMode::Solo,
@@ -6026,6 +6118,7 @@ mod tests {
             hub_url: String::new(),
             local_worker_running: false,
             local_worker_id: String::new(),
+            local_worker_reset_epoch: 0,
         }));
     }
 
@@ -6069,8 +6162,8 @@ mod tests {
     }
 
     #[test]
-    fn solo_busy_work_and_quit_confirm_payload_serialize_to_expected_camel_case_wire_shape() {
-        let busy = quit_guard::SoloBusyWork {
+    fn local_busy_work_and_quit_confirm_payload_serialize_to_expected_camel_case_wire_shape() {
+        let busy = quit_guard::LocalBusyWork {
             agents: vec![quit_guard::BusyAgentWork {
                 tab_id: "agent-1".to_string(),
                 title: "Refactor auth".to_string(),
@@ -6088,7 +6181,7 @@ mod tests {
             }],
         };
 
-        let busy_json = serde_json::to_value(&busy).expect("serialize SoloBusyWork");
+        let busy_json = serde_json::to_value(&busy).expect("serialize LocalBusyWork");
         assert_eq!(
             busy_json,
             json!({
@@ -6135,8 +6228,8 @@ mod tests {
         );
     }
 
-    fn sample_busy_work() -> quit_guard::SoloBusyWork {
-        quit_guard::SoloBusyWork {
+    fn sample_busy_work() -> quit_guard::LocalBusyWork {
+        quit_guard::LocalBusyWork {
             agents: vec![quit_guard::BusyAgentWork {
                 tab_id: "a1".to_string(),
                 title: "Agent".to_string(),
@@ -6164,14 +6257,19 @@ mod tests {
         // Stale inspection after switch_mode (cancel_all) must NOT exit or clobber a newer inspect.
         guard.cancel_all();
         assert_eq!(
-            complete_guarded_inspect(inspect1, false, &guard, quit_guard::SoloBusyWork::default()),
+            complete_guarded_inspect(
+                inspect1,
+                false,
+                &guard,
+                quit_guard::LocalBusyWork::default()
+            ),
             InspectOutcome::Stale
         );
         let GuardedExitAction::Inspect(inspect2) = plan_guarded_exit(true, &guard) else {
             panic!("expected Inspect(2)");
         };
         assert_eq!(
-            complete_guarded_inspect(inspect1, true, &guard, quit_guard::SoloBusyWork::default()),
+            complete_guarded_inspect(inspect1, true, &guard, quit_guard::LocalBusyWork::default()),
             InspectOutcome::Stale
         );
         assert!(
@@ -6190,7 +6288,7 @@ mod tests {
             panic!("expected Inspect(3)");
         };
         assert_eq!(
-            complete_guarded_inspect(inspect3, true, &guard, quit_guard::SoloBusyWork::default()),
+            complete_guarded_inspect(inspect3, true, &guard, quit_guard::LocalBusyWork::default()),
             InspectOutcome::Exit
         );
 
@@ -6232,7 +6330,7 @@ mod tests {
         assert!(guard.claim_exit());
         assert_eq!(plan_guarded_exit(true, &guard), GuardedExitAction::Ignore);
         assert_eq!(
-            complete_guarded_inspect(inspect5, true, &guard, quit_guard::SoloBusyWork::default()),
+            complete_guarded_inspect(inspect5, true, &guard, quit_guard::LocalBusyWork::default()),
             InspectOutcome::Stale
         );
         assert_eq!(

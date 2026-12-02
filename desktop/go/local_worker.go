@@ -22,9 +22,11 @@ import (
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/ctxutil"
+	"github.com/leapmux/leapmux/util/huburl"
 	"github.com/leapmux/leapmux/util/useronly"
 	"github.com/leapmux/leapmux/worker"
 	"github.com/leapmux/leapmux/worker/busywork"
+	"google.golang.org/protobuf/proto"
 )
 
 const (
@@ -74,17 +76,25 @@ type managedEntry struct {
 //   - opMu serializes user/reconcile start and stop operations. SidecarInfo,
 //     InspectBusyWork, GetStatus, OnConnectionState, OnDeregister, and every
 //     reset path NEVER acquire opMu.
-//   - stateMu protects only in-memory epoch, instance, watcher, and status
-//     bookkeeping. It is NEVER held across worker.StartManaged, Stop, Wait,
-//     watcher joins, or Hub RPCs.
+//   - emitMu serializes onStatus delivery outside stateMu so emitted status
+//     frames follow the exact order of stateMu transitions. flushStatuses
+//     acquires emitMu, briefly locks stateMu to dequeue one snapshot, and
+//     releases stateMu before calling onStatus. NEVER acquire emitMu while
+//     holding stateMu.
+//   - stateMu protects only in-memory epoch, instance, watcher, pending status
+//     queue, and status bookkeeping. It is NEVER held across
+//     worker.StartManaged, Stop, Wait, watcher joins, onStatus delivery, or
+//     Hub RPCs.
 type DesktopLocalWorkerManager struct {
-	controlCLI    string
-	workersDir    func() (string, error)
-	startManaged  func(ctx context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error)
-	onStatus      func(*desktoppb.LocalWorkerStatus)
-	onJoinWatcher func()
+	controlCLI        string
+	workersDir        func() (string, error)
+	startManaged      func(ctx context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error)
+	newSnapshotClient func(proxy *HubProxy) (*http.Client, error)
+	onStatus          func(*desktoppb.LocalWorkerStatus)
+	onJoinWatcher     func()
 
-	opMu ctxutil.Mutex
+	opMu   ctxutil.Mutex
+	emitMu ctxutil.Mutex
 
 	stateMu          sync.Mutex
 	distributedProxy *HubProxy
@@ -93,6 +103,7 @@ type DesktopLocalWorkerManager struct {
 	retiringEpochs   map[uint64]chan struct{}
 	activeInstance   *managedEntry
 	activeWatchers   map[*managedEntry]struct{}
+	pendingStatuses  []*desktoppb.LocalWorkerStatus
 
 	enabled         bool
 	state           desktoppb.LocalWorkerState
@@ -112,6 +123,7 @@ func NewDesktopLocalWorkerManager(controlCLI string) *DesktopLocalWorkerManager 
 		startManaged: func(ctx context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
 			return worker.StartManaged(ctx, cfg)
 		},
+		newSnapshotClient: snapshotProxyHTTPClient,
 		currentEpoch: &workerEpoch{
 			id:     1,
 			ctx:    epCtx,
@@ -174,10 +186,41 @@ func writeLocalWorkerPreference(dataDir string, pref localWorkerPreference) erro
 	return nil
 }
 
+type epochProxyAction uint8
+
+const (
+	epochProxyKeep epochProxyAction = iota
+	epochProxyClear
+	epochProxySet
+)
+
+type resetEpochRequest struct {
+	matchEpoch  *uint64
+	matchProxy  *HubProxy
+	proxyAction epochProxyAction
+	nextProxy   *HubProxy
+}
+
 // SetDistributedProxy binds proxy as the current Distributed connection's Hub
 // proxy, retiring any prior epoch cleanly.
 func (m *DesktopLocalWorkerManager) SetDistributedProxy(proxy *HubProxy) {
-	_, _ = m.resetEpoch(nil, nil, false, proxy, true)
+	_, _ = m.resetEpoch(resetEpochRequest{
+		proxyAction: epochProxySet,
+		nextProxy:   proxy,
+	})
+}
+
+// DetachDistributedProxy clears proxy when it is still the active Distributed
+// proxy, rolling back a ConnectDistributed that failed or was cancelled before
+// committing the connection.
+func (m *DesktopLocalWorkerManager) DetachDistributedProxy(proxy *HubProxy) {
+	if proxy == nil {
+		return
+	}
+	_, _ = m.resetEpoch(resetEpochRequest{
+		matchProxy:  proxy,
+		proxyAction: epochProxyClear,
+	})
 }
 
 // ResetConnectionSession retires the current auth session's local Worker only
@@ -187,33 +230,35 @@ func (m *DesktopLocalWorkerManager) ResetConnectionSession(proxy *HubProxy) {
 	if proxy == nil {
 		return
 	}
-	_, _ = m.resetEpoch(nil, proxy, false, nil, false)
+	_, _ = m.resetEpoch(resetEpochRequest{
+		matchProxy:  proxy,
+		proxyAction: epochProxyKeep,
+	})
 }
 
 // CloseAll retires the active local Worker and detaches the Distributed proxy.
 // Called during Phase B teardown of disconnectAndStopLocalRuntime outside
 // App.lifecycleMu.
 func (m *DesktopLocalWorkerManager) CloseAll() {
-	_, _ = m.resetEpoch(nil, nil, true, nil, false)
+	_, _ = m.resetEpoch(resetEpochRequest{
+		proxyAction: epochProxyClear,
+	})
 }
 
 // ResetLocalWorker retires reqEpoch (or idempotently joins retiringEpochs[reqEpoch]
 // when reqEpoch < currentEpoch.id), returning the latest reset epoch without
 // acquiring opMu or checking Hub session cookies.
-func (m *DesktopLocalWorkerManager) ResetLocalWorker(_ string, reqEpoch uint64) (uint64, error) {
-	return m.resetEpoch(&reqEpoch, nil, false, nil, false)
+func (m *DesktopLocalWorkerManager) ResetLocalWorker(reqEpoch uint64) (uint64, error) {
+	return m.resetEpoch(resetEpochRequest{
+		matchEpoch:  &reqEpoch,
+		proxyAction: epochProxyKeep,
+	})
 }
 
-func (m *DesktopLocalWorkerManager) resetEpoch(
-	matchEpoch *uint64,
-	matchProxy *HubProxy,
-	clearProxy bool,
-	nextProxy *HubProxy,
-	setProxy bool,
-) (uint64, error) {
+func (m *DesktopLocalWorkerManager) resetEpoch(req resetEpochRequest) (uint64, error) {
 	m.stateMu.Lock()
-	if matchEpoch != nil {
-		reqEpoch := *matchEpoch
+	if req.matchEpoch != nil {
+		reqEpoch := *req.matchEpoch
 		if reqEpoch == 0 {
 			m.stateMu.Unlock()
 			return 0, errors.New("reset_epoch must be non-zero")
@@ -229,13 +274,14 @@ func (m *DesktopLocalWorkerManager) resetEpoch(
 			if done != nil {
 				<-done
 			}
+			m.flushStatuses()
 			m.stateMu.Lock()
 			latest := m.currentEpoch.id
 			m.stateMu.Unlock()
 			return latest, nil
 		}
 	}
-	if matchProxy != nil && m.distributedProxy != matchProxy {
+	if req.matchProxy != nil && m.distributedProxy != req.matchProxy {
 		latest := m.currentEpoch.id
 		m.stateMu.Unlock()
 		return latest, nil
@@ -255,10 +301,12 @@ func (m *DesktopLocalWorkerManager) resetEpoch(
 	done := make(chan struct{})
 	m.latestReset = done
 	m.retiringEpochs[oldEp.id] = done
-	if setProxy {
-		m.distributedProxy = nextProxy
-	} else if clearProxy {
+	switch req.proxyAction {
+	case epochProxySet:
+		m.distributedProxy = req.nextProxy
+	case epochProxyClear:
 		m.distributedProxy = nil
+	case epochProxyKeep:
 	}
 	if oldEntry != nil {
 		oldEntry.stopRequested.Store(true)
@@ -277,7 +325,6 @@ func (m *DesktopLocalWorkerManager) resetEpoch(
 		<-predecessor
 	}
 
-	var emit *desktoppb.LocalWorkerStatus
 	m.stateMu.Lock()
 	delete(m.retiringEpochs, oldEp.id)
 	if m.latestReset == done {
@@ -293,24 +340,34 @@ func (m *DesktopLocalWorkerManager) resetEpoch(
 		m.statusUserID = ""
 		if prevState != desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED &&
 			prevState != desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_UNSPECIFIED {
-			emit = m.statusSnapshotLocked()
+			m.enqueueStatusLocked(m.statusSnapshotLocked())
 		}
 	}
 	latest := m.currentEpoch.id
 	close(done)
 	m.stateMu.Unlock()
 
-	if emit != nil {
-		m.emitStatus(emit)
-	}
+	m.flushStatuses()
 	return latest, nil
 }
 
 func (m *DesktopLocalWorkerManager) joinActiveWatchers() {
+	m.joinWatchers(func(*managedEntry) bool { return true })
+}
+
+func (m *DesktopLocalWorkerManager) joinActiveWatchersFor(hubOrigin, userID string) {
+	m.joinWatchers(func(w *managedEntry) bool {
+		return w.hubOrigin == hubOrigin && w.userID == userID
+	})
+}
+
+func (m *DesktopLocalWorkerManager) joinWatchers(match func(*managedEntry) bool) {
 	m.stateMu.Lock()
 	watchers := make([]chan struct{}, 0, len(m.activeWatchers))
 	for w := range m.activeWatchers {
-		watchers = append(watchers, w.watcherDone)
+		if match(w) {
+			watchers = append(watchers, w.watcherDone)
+		}
 	}
 	onJoin := m.onJoinWatcher
 	m.stateMu.Unlock()
@@ -377,7 +434,7 @@ func (m *DesktopLocalWorkerManager) GetStatus(proxy *HubProxy, expectedUserID st
 			ResetEpoch: epoch,
 		}, nil
 	}
-	hubOrigin, err := canonicalHubOrigin(proxy.base)
+	hubOrigin, err := huburl.Origin(proxy.base)
 	if err != nil {
 		return nil, err
 	}
@@ -511,24 +568,34 @@ func linkContexts(ctxs ...context.Context) (context.Context, context.CancelFunc)
 	}
 }
 
-func (m *DesktopLocalWorkerManager) runDisable(
+type localWorkerOpScope struct {
+	userID    string
+	hubOrigin string
+	dataDir   string
+	epoch     *workerEpoch
+	ctx       context.Context
+	release   func()
+}
+
+func (m *DesktopLocalWorkerManager) beginAccountOp(
 	requestCtx, connCtx, appCtx context.Context,
 	proxy *HubProxy,
 	expectedUserID string,
 	reqEpoch uint64,
-) (*desktoppb.LocalWorkerStatus, error) {
-	expectedUserID = strings.TrimSpace(expectedUserID)
-	if expectedUserID == "" {
+	requireEndpoint bool,
+) (*localWorkerOpScope, error) {
+	userID := strings.TrimSpace(expectedUserID)
+	if userID == "" {
 		return nil, errors.New("expected_user_id is required")
 	}
-	if proxy == nil || proxy.base == nil {
+	if proxy == nil || proxy.base == nil || (requireEndpoint && proxy.endpoint == nil) {
 		return nil, errors.New("distributed Hub connection is required")
 	}
-	hubOrigin, err := canonicalHubOrigin(proxy.base)
+	hubOrigin, err := huburl.Origin(proxy.base)
 	if err != nil {
 		return nil, err
 	}
-	dataDir, err := m.dataDirFor(hubOrigin, expectedUserID)
+	dataDir, err := m.dataDirFor(hubOrigin, userID)
 	if err != nil {
 		return nil, err
 	}
@@ -537,83 +604,112 @@ func (m *DesktopLocalWorkerManager) runDisable(
 	if err != nil {
 		return nil, err
 	}
-	defer releaseEpoch()
-
 	if err := m.opMu.Lock(opCtx); err != nil {
+		releaseEpoch()
 		return nil, err
 	}
-	defer m.opMu.Unlock()
+	return &localWorkerOpScope{
+		userID:    userID,
+		hubOrigin: hubOrigin,
+		dataDir:   dataDir,
+		epoch:     ep,
+		ctx:       opCtx,
+		release: func() {
+			m.opMu.Unlock()
+			releaseEpoch()
+		},
+	}, nil
+}
+
+func (m *DesktopLocalWorkerManager) runDisable(
+	requestCtx, connCtx, appCtx context.Context,
+	proxy *HubProxy,
+	expectedUserID string,
+	reqEpoch uint64,
+) (*desktoppb.LocalWorkerStatus, error) {
+	op, err := m.beginAccountOp(requestCtx, connCtx, appCtx, proxy, expectedUserID, reqEpoch, false)
+	if err != nil {
+		return nil, err
+	}
+	defer op.release()
 
 	var (
-		toStop       *managedEntry
-		emitStopping *desktoppb.LocalWorkerStatus
+		toStop  *managedEntry
+		flushed bool
 	)
 	m.stateMu.Lock()
-	if m.currentEpoch != ep {
+	if m.currentEpoch != op.epoch {
 		m.stateMu.Unlock()
 		return nil, errors.New("local worker session was reset")
 	}
 	if m.activeInstance != nil &&
-		m.activeInstance.hubOrigin == hubOrigin &&
-		m.activeInstance.userID == expectedUserID {
+		m.activeInstance.hubOrigin == op.hubOrigin &&
+		m.activeInstance.userID == op.userID {
 		toStop = m.activeInstance
 		toStop.stopRequested.Store(true)
 		if m.state != desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STOPPING {
 			m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STOPPING
 			m.errorMessage = ""
-			emitStopping = m.statusSnapshotLocked()
+			m.enqueueStatusLocked(m.statusSnapshotLocked())
+			flushed = true
 		}
 	}
 	m.stateMu.Unlock()
 
-	if emitStopping != nil {
-		m.emitStatus(emitStopping)
+	if flushed {
+		m.flushStatuses()
 	}
 	if toStop != nil && toStop.inst != nil {
 		_ = toStop.inst.Stop()
 	}
-	m.joinActiveWatchers()
+	m.joinActiveWatchersFor(op.hubOrigin, op.userID)
 
 	// Re-check epoch before persisting desktop-worker.json so a reset/account
 	// switch cannot be clobbered by a canceled stop.
 	m.stateMu.Lock()
-	stillCurrent := m.currentEpoch == ep
+	stillCurrent := m.currentEpoch == op.epoch
 	m.stateMu.Unlock()
 	if !stillCurrent {
 		return nil, errors.New("local worker session was reset")
 	}
 
-	if err := writeLocalWorkerPreference(dataDir, localWorkerPreference{
-		HubURL:  hubOrigin,
-		UserID:  expectedUserID,
+	if err := writeLocalWorkerPreference(op.dataDir, localWorkerPreference{
+		HubURL:  op.hubOrigin,
+		UserID:  op.userID,
 		Enabled: false,
 	}); err != nil {
 		return nil, err
 	}
 
-	var emitFinal *desktoppb.LocalWorkerStatus
+	var status *desktoppb.LocalWorkerStatus
 	m.stateMu.Lock()
-	if m.currentEpoch != ep {
+	if m.currentEpoch != op.epoch {
 		m.stateMu.Unlock()
 		return nil, errors.New("local worker session was reset")
 	}
-	prevState := m.state
-	m.enabled = false
-	m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED
-	m.workerID = ""
-	m.errorMessage = ""
-	m.statusHubOrigin = hubOrigin
-	m.statusUserID = expectedUserID
-	status := m.statusSnapshotLocked()
-	if prevState != desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED &&
-		prevState != desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_UNSPECIFIED {
-		emitFinal = status
+	if m.activeInstance == nil {
+		prevState := m.state
+		m.enabled = false
+		m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED
+		m.workerID = ""
+		m.errorMessage = ""
+		m.statusHubOrigin = op.hubOrigin
+		m.statusUserID = op.userID
+		status = m.statusSnapshotLocked()
+		if prevState != desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED &&
+			prevState != desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_UNSPECIFIED {
+			m.enqueueStatusLocked(status)
+		}
+	} else {
+		status = &desktoppb.LocalWorkerStatus{
+			Enabled:    false,
+			State:      desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED,
+			ResetEpoch: m.currentEpoch.id,
+		}
 	}
 	m.stateMu.Unlock()
 
-	if emitFinal != nil {
-		m.emitStatus(emitFinal)
-	}
+	m.flushStatuses()
 	return status, nil
 }
 
@@ -624,66 +720,72 @@ func (m *DesktopLocalWorkerManager) runStartOrReconcile(
 	reqEpoch uint64,
 	persistEnable bool,
 ) (*desktoppb.LocalWorkerStatus, error) {
-	expectedUserID = strings.TrimSpace(expectedUserID)
-	if expectedUserID == "" {
-		return nil, errors.New("expected_user_id is required")
-	}
-	if proxy == nil || proxy.base == nil || proxy.endpoint == nil {
-		return nil, errors.New("distributed Hub connection is required")
-	}
-	hubOrigin, err := canonicalHubOrigin(proxy.base)
+	op, err := m.beginAccountOp(requestCtx, connCtx, appCtx, proxy, expectedUserID, reqEpoch, true)
 	if err != nil {
 		return nil, err
 	}
-	dataDir, err := m.dataDirFor(hubOrigin, expectedUserID)
-	if err != nil {
-		return nil, err
-	}
-
-	ep, opCtx, releaseEpoch, err := m.acquireEpochOp(requestCtx, connCtx, appCtx, reqEpoch)
-	if err != nil {
-		return nil, err
-	}
-	defer releaseEpoch()
-
-	if err := m.opMu.Lock(opCtx); err != nil {
-		return nil, err
-	}
-	defer m.opMu.Unlock()
+	defer op.release()
 
 	// Idempotent fast path: if a healthy local Worker already runs for the same
-	// (hubOrigin, expectedUserID), return its live status without stopping it
-	// or waiting on watcherDone.
+	// (hubOrigin, userID), return its live status without stopping it or
+	// waiting on watcherDone.
+	var (
+		foreign      *managedEntry
+		emitStopping bool
+	)
 	m.stateMu.Lock()
-	if m.currentEpoch != ep {
+	if m.currentEpoch != op.epoch {
 		m.stateMu.Unlock()
 		return nil, errors.New("local worker session was reset")
 	}
 	if m.activeInstance != nil &&
 		!m.activeInstance.deregistered.Load() &&
-		m.activeInstance.hubOrigin == hubOrigin &&
-		m.activeInstance.userID == expectedUserID {
+		m.activeInstance.hubOrigin == op.hubOrigin &&
+		m.activeInstance.userID == op.userID {
 		status := m.statusSnapshotLocked()
 		m.stateMu.Unlock()
 		return status, nil
 	}
-	var foreign *managedEntry
 	if m.activeInstance != nil && !m.activeInstance.deregistered.Load() {
 		foreign = m.activeInstance
 		foreign.stopRequested.Store(true)
+		if m.state != desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STOPPING {
+			m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STOPPING
+			m.errorMessage = ""
+			m.enqueueStatusLocked(m.statusSnapshotLocked())
+			emitStopping = true
+		}
 	}
 	m.stateMu.Unlock()
+
+	if emitStopping {
+		m.flushStatuses()
+	}
+
+	// Stop any mismatched running instance and join every exiting watcher before
+	// reading or mutating desktop-worker.json or calling worker.StartManaged.
+	// Joining exiting watchers first ensures a foreign Worker is never left
+	// running with silenced callbacks and that an exiting OnDeregister watcher
+	// finishes writing Enabled: false before Reconcile reads the preference.
+	if foreign != nil && foreign.inst != nil {
+		_ = foreign.inst.Stop()
+	}
+	m.joinActiveWatchers()
+
+	if err := op.ctx.Err(); err != nil {
+		return nil, err
+	}
 
 	// Reconcile is strictly read-only: stay DISABLED when desktop-worker.json
 	// is absent or disabled.
 	if !persistEnable {
-		pref, exists, readErr := readLocalWorkerPreference(dataDir, hubOrigin, expectedUserID)
+		pref, exists, readErr := readLocalWorkerPreference(op.dataDir, op.hubOrigin, op.userID)
 		if readErr != nil {
 			return nil, readErr
 		}
 		if !exists || !pref.Enabled {
 			m.stateMu.Lock()
-			if m.currentEpoch != ep {
+			if m.currentEpoch != op.epoch {
 				m.stateMu.Unlock()
 				return nil, errors.New("local worker session was reset")
 			}
@@ -691,44 +793,33 @@ func (m *DesktopLocalWorkerManager) runStartOrReconcile(
 			return &desktoppb.LocalWorkerStatus{
 				Enabled:    false,
 				State:      desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED,
-				ResetEpoch: ep.id,
+				ResetEpoch: op.epoch.id,
 			}, nil
 		}
 	}
 
-	// Stop any mismatched running instance and join every exiting watcher before
-	// mutating desktop-worker.json or calling worker.StartManaged.
-	if foreign != nil && foreign.inst != nil {
-		_ = foreign.inst.Stop()
-	}
-	m.joinActiveWatchers()
-
-	if err := opCtx.Err(); err != nil {
-		return nil, err
-	}
-
 	// Snapshot proxy.jar once into an isolated HTTP client and verify
-	// GetCurrentUser == expectedUserID before EVERY start (including warm
-	// restarts reusing state.json).
-	snapshotClient, err := snapshotProxyHTTPClient(proxy)
+	// GetCurrentUser == userID before EVERY start (including warm restarts
+	// reusing state.json).
+	snapshotClient, err := m.snapshotClientFor(proxy)
 	if err != nil {
 		return nil, err
 	}
-	if err := verifySessionUser(opCtx, snapshotClient, proxy.baseURL, expectedUserID); err != nil {
+	if err := verifySessionUser(op.ctx, snapshotClient, proxy.baseURL, op.userID); err != nil {
 		return nil, err
 	}
 
 	m.stateMu.Lock()
-	stillCurrent := m.currentEpoch == ep && m.distributedProxy == proxy
+	stillCurrent := m.currentEpoch == op.epoch && m.distributedProxy == proxy
 	m.stateMu.Unlock()
-	if !stillCurrent || opCtx.Err() != nil {
+	if !stillCurrent || op.ctx.Err() != nil {
 		return nil, errors.New("local worker session changed before startup")
 	}
 
 	if persistEnable {
-		if err := writeLocalWorkerPreference(dataDir, localWorkerPreference{
-			HubURL:  hubOrigin,
-			UserID:  expectedUserID,
+		if err := writeLocalWorkerPreference(op.dataDir, localWorkerPreference{
+			HubURL:  op.hubOrigin,
+			UserID:  op.userID,
 			Enabled: true,
 		}); err != nil {
 			return nil, err
@@ -736,9 +827,8 @@ func (m *DesktopLocalWorkerManager) runStartOrReconcile(
 	}
 
 	// Emit STARTING before calling worker.StartManaged.
-	var emitStarting *desktoppb.LocalWorkerStatus
 	m.stateMu.Lock()
-	if m.currentEpoch != ep {
+	if m.currentEpoch != op.epoch {
 		m.stateMu.Unlock()
 		return nil, errors.New("local worker session was reset")
 	}
@@ -746,25 +836,87 @@ func (m *DesktopLocalWorkerManager) runStartOrReconcile(
 	m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING
 	m.workerID = ""
 	m.errorMessage = ""
-	m.statusHubOrigin = hubOrigin
-	m.statusUserID = expectedUserID
-	emitStarting = m.statusSnapshotLocked()
+	m.statusHubOrigin = op.hubOrigin
+	m.statusUserID = op.userID
+	m.enqueueStatusLocked(m.statusSnapshotLocked())
 	m.stateMu.Unlock()
-	m.emitStatus(emitStarting)
+	m.flushStatuses()
 
 	// Allocate entry BEFORE worker.StartManaged so fast loopback
 	// OnConnectionState and early OnDeregister callbacks record against entry.
 	entry := &managedEntry{
 		proxy:       proxy,
-		hubOrigin:   hubOrigin,
-		userID:      expectedUserID,
-		dataDir:     dataDir,
+		hubOrigin:   op.hubOrigin,
+		userID:      op.userID,
+		dataDir:     op.dataDir,
 		watcherDone: make(chan struct{}),
 	}
 
+	managedCfg := m.buildManagedWorkerConfig(op.dataDir, proxy, snapshotClient, entry)
+	inst, startErr := m.startManaged(op.ctx, managedCfg)
+	if startErr != nil {
+		m.stateMu.Lock()
+		if m.currentEpoch == op.epoch && m.activeInstance == nil {
+			m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR
+			m.workerID = ""
+			m.errorMessage = startErr.Error()
+			m.statusHubOrigin = op.hubOrigin
+			m.statusUserID = op.userID
+			m.enqueueStatusLocked(m.statusSnapshotLocked())
+		}
+		m.stateMu.Unlock()
+		m.flushStatuses()
+		return nil, startErr
+	}
+
+	m.stateMu.Lock()
+	if m.currentEpoch != op.epoch || m.distributedProxy != proxy || connCtx.Err() != nil || appCtx.Err() != nil {
+		entry.stopRequested.Store(true)
+		m.stateMu.Unlock()
+		_ = inst.Stop()
+		_ = inst.Wait()
+		return nil, errors.New("local worker start superseded by session reset")
+	}
+
+	entry.inst = inst
+	m.activeInstance = entry
+	m.activeWatchers[entry] = struct{}{}
+	m.enabled = true
+	m.workerID = inst.WorkerID()
+	m.statusHubOrigin = op.hubOrigin
+	m.statusUserID = op.userID
+	switch {
+	case entry.deregistered.Load():
+		m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STOPPING
+		m.errorMessage = ""
+	case entry.lastConnState != nil:
+		applyLocalWorkerConnStateLocked(m, *entry.lastConnState)
+	default:
+		m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING
+		m.errorMessage = ""
+	}
+	status := m.statusSnapshotLocked()
+	m.enqueueStatusLocked(status)
+	m.stateMu.Unlock()
+
+	// Flush the initial installed status BEFORE starting watchEntry so an
+	// already-deregistered or immediate-exit watcher never emits DISABLED/ERROR
+	// ahead of the initial status event.
+	m.flushStatuses()
+	go m.watchEntry(entry)
+
+	return status, nil
+}
+
+func (m *DesktopLocalWorkerManager) buildManagedWorkerConfig(
+	dataDir string,
+	proxy *HubProxy,
+	snapshotClient *http.Client,
+	entry *managedEntry,
+) worker.ManagedConfig {
 	rpcClient := connect.NewClient(connecthttp.NewTransport(snapshotClient, proxy.baseURL, connecthttp.WithReadMaxBytes(0)))
 	workerMgmtClient := leapmuxv1connect.NewWorkerManagementServiceClient(rpcClient)
-	managedCfg := worker.ManagedConfig{
+	return worker.ManagedConfig{
 		DataDir:     dataDir,
 		HubEndpoint: proxy.endpoint, // Cookie-free endpoint.
 		ControlCLI:  m.controlCLI,
@@ -790,93 +942,39 @@ func (m *DesktopLocalWorkerManager) runStartOrReconcile(
 			return err
 		},
 		OnConnectionState: func(cs worker.ConnectionState) {
-			var emit *desktoppb.LocalWorkerStatus
+			var enqueued bool
 			m.stateMu.Lock()
 			if !entry.stopRequested.Load() && !entry.deregistered.Load() {
 				csCopy := cs
 				entry.lastConnState = &csCopy
 				if m.activeInstance == entry {
 					applyLocalWorkerConnStateLocked(m, csCopy)
-					emit = m.statusSnapshotLocked()
+					m.enqueueStatusLocked(m.statusSnapshotLocked())
+					enqueued = true
 				}
 			}
 			m.stateMu.Unlock()
-			if emit != nil {
-				m.emitStatus(emit)
+			if enqueued {
+				m.flushStatuses()
 			}
 		},
 		OnDeregister: func() error {
-			var emit *desktoppb.LocalWorkerStatus
+			var enqueued bool
 			m.stateMu.Lock()
 			entry.deregistered.Store(true)
 			if m.activeInstance == entry && !entry.stopRequested.Load() {
 				m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STOPPING
 				m.errorMessage = ""
-				emit = m.statusSnapshotLocked()
+				m.enqueueStatusLocked(m.statusSnapshotLocked())
+				enqueued = true
 			}
 			m.stateMu.Unlock()
-			if emit != nil {
-				m.emitStatus(emit)
+			if enqueued {
+				m.flushStatuses()
 			}
 			return nil
 		},
 	}
-
-	inst, startErr := m.startManaged(opCtx, managedCfg)
-	if startErr != nil {
-		var emitErr *desktoppb.LocalWorkerStatus
-		m.stateMu.Lock()
-		if m.currentEpoch == ep && m.activeInstance == nil {
-			m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR
-			m.workerID = ""
-			m.errorMessage = startErr.Error()
-			m.statusHubOrigin = hubOrigin
-			m.statusUserID = expectedUserID
-			emitErr = m.statusSnapshotLocked()
-		}
-		m.stateMu.Unlock()
-		if emitErr != nil {
-			m.emitStatus(emitErr)
-		}
-		return nil, startErr
-	}
-
-	m.stateMu.Lock()
-	if m.currentEpoch != ep || m.distributedProxy != proxy || connCtx.Err() != nil || appCtx.Err() != nil {
-		entry.stopRequested.Store(true)
-		m.stateMu.Unlock()
-		_ = inst.Stop()
-		_ = inst.Wait()
-		return nil, errors.New("local worker start superseded by session reset")
-	}
-
-	entry.inst = inst
-	m.activeInstance = entry
-	m.activeWatchers[entry] = struct{}{}
-	m.enabled = true
-	m.workerID = inst.WorkerID()
-	m.statusHubOrigin = hubOrigin
-	m.statusUserID = expectedUserID
-	switch {
-	case entry.deregistered.Load():
-		m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STOPPING
-		m.errorMessage = ""
-	case entry.lastConnState != nil:
-		applyLocalWorkerConnStateLocked(m, *entry.lastConnState)
-	default:
-		m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING
-		m.errorMessage = ""
-	}
-	status := m.statusSnapshotLocked()
-	m.stateMu.Unlock()
-
-	// Emit the initial installed status BEFORE starting watchEntry so an
-	// already-deregistered or immediate-exit watcher never emits DISABLED/ERROR
-	// ahead of the initial status event.
-	m.emitStatus(status)
-	go m.watchEntry(entry)
-
-	return status, nil
 }
 
 func (m *DesktopLocalWorkerManager) watchEntry(entry *managedEntry) {
@@ -893,36 +991,28 @@ func (m *DesktopLocalWorkerManager) watchEntry(entry *managedEntry) {
 		}
 	}
 
-	var emit *desktoppb.LocalWorkerStatus
 	m.stateMu.Lock()
 	if m.activeInstance == entry {
 		m.activeInstance = nil
 		m.workerID = ""
-		switch {
-		case entry.deregistered.Load():
-			m.enabled = false
-			m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED
-			m.errorMessage = ""
-		case waitErr != nil && !entry.stopRequested.Load():
+		if waitErr != nil && !entry.stopRequested.Load() && !entry.deregistered.Load() {
 			m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_ERROR
 			m.errorMessage = waitErr.Error()
 			m.statusHubOrigin = entry.hubOrigin
 			m.statusUserID = entry.userID
-		default:
+		} else {
 			m.enabled = false
 			m.state = desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED
 			m.errorMessage = ""
 		}
-		emit = m.statusSnapshotLocked()
+		m.enqueueStatusLocked(m.statusSnapshotLocked())
 	}
 	m.stateMu.Unlock()
 
-	// Emit the final status BEFORE removing entry from activeWatchers and
+	// Flush the final status BEFORE removing entry from activeWatchers and
 	// closing watcherDone so any subsequent SetLocalWorkerEnabled(true) joining
 	// activeWatchers observes all cleanup side effects completed.
-	if emit != nil {
-		m.emitStatus(emit)
-	}
+	m.flushStatuses()
 
 	m.stateMu.Lock()
 	delete(m.activeWatchers, entry)
@@ -954,17 +1044,41 @@ func (m *DesktopLocalWorkerManager) statusSnapshotLocked() *desktoppb.LocalWorke
 	}
 }
 
-func (m *DesktopLocalWorkerManager) emitStatus(status *desktoppb.LocalWorkerStatus) {
+func (m *DesktopLocalWorkerManager) enqueueStatusLocked(status *desktoppb.LocalWorkerStatus) {
 	if m.onStatus == nil || status == nil {
 		return
 	}
-	m.onStatus(&desktoppb.LocalWorkerStatus{
-		Enabled:      status.GetEnabled(),
-		State:        status.GetState(),
-		WorkerId:     status.GetWorkerId(),
-		ErrorMessage: status.GetErrorMessage(),
-		ResetEpoch:   status.GetResetEpoch(),
-	})
+	m.pendingStatuses = append(m.pendingStatuses, proto.CloneOf(status))
+}
+
+func (m *DesktopLocalWorkerManager) flushStatuses() {
+	_ = m.emitMu.Lock(context.Background())
+	defer m.emitMu.Unlock()
+	for {
+		m.stateMu.Lock()
+		if len(m.pendingStatuses) == 0 {
+			m.stateMu.Unlock()
+			return
+		}
+		next := m.pendingStatuses[0]
+		m.pendingStatuses[0] = nil
+		m.pendingStatuses = m.pendingStatuses[1:]
+		if len(m.pendingStatuses) == 0 {
+			m.pendingStatuses = nil
+		}
+		onStatus := m.onStatus
+		m.stateMu.Unlock()
+		if onStatus != nil {
+			onStatus(next)
+		}
+	}
+}
+
+func (m *DesktopLocalWorkerManager) snapshotClientFor(proxy *HubProxy) (*http.Client, error) {
+	if m.newSnapshotClient != nil {
+		return m.newSnapshotClient(proxy)
+	}
+	return snapshotProxyHTTPClient(proxy)
 }
 
 func snapshotProxyHTTPClient(proxy *HubProxy) (*http.Client, error) {

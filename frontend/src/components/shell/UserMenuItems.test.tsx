@@ -1,8 +1,8 @@
-import type { SoloBusyWork, SwitchModeStartResult } from '~/api/platformBridge'
-import type { LocalStopPromptIntent } from '~/lib/soloStopConfirm'
+import type { LocalBusyWork, SwitchModeStartResult } from '~/api/platformBridge'
+import type { LocalStopPromptIntent } from '~/lib/localStopConfirm'
 import { cleanup, fireEvent, render, screen } from '@solidjs/testing-library'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { setSoloStopPrompter } from '~/lib/soloStopConfirm'
+import { setLocalStopPrompter } from '~/lib/localStopConfirm'
 import { deferred, settle } from '~/test-support/async'
 import { UserMenuItems } from './UserMenuItems'
 
@@ -23,11 +23,11 @@ const {
 } = vi.hoisted(() => ({
   beginSwitchMode: vi.fn<() => Promise<SwitchModeStartResult>>(),
   cancelSwitchMode: vi.fn<(switchId: number) => Promise<void>>(async () => {}),
-  inspectLocalBusyWork: vi.fn<() => Promise<SoloBusyWork>>(),
+  inspectLocalBusyWork: vi.fn<() => Promise<LocalBusyWork>>(),
   localWorkerCap: { value: false },
   logout: vi.fn<() => Promise<void>>(async () => {}),
   navigate: vi.fn(),
-  prompter: vi.fn<(intent: LocalStopPromptIntent, busy: SoloBusyWork) => Promise<boolean>>(),
+  prompter: vi.fn<(intent: LocalStopPromptIntent, busy: LocalBusyWork) => Promise<boolean>>(),
   resolveSwitchModeConfirmation: vi.fn<(promptId: number, confirm: boolean) => Promise<number | null>>(),
   setShowAboutDialog: vi.fn(),
   openPreferences: vi.fn(),
@@ -36,7 +36,7 @@ const {
   switchMode: vi.fn<(switchId?: number) => Promise<void>>(async () => {}),
 }))
 
-const BUSY_WORK: SoloBusyWork = {
+const BUSY_WORK: LocalBusyWork = {
   agents: [
     {
       tabId: 'agent-1',
@@ -121,7 +121,7 @@ beforeEach(() => {
   resolveSwitchModeConfirmation.mockImplementation(async (_promptId, confirm) => confirm ? 2 : null)
   prompter.mockReset()
   prompter.mockResolvedValue(true)
-  setSoloStopPrompter(prompter)
+  setLocalStopPrompter(prompter)
   setShowAboutDialog.mockClear()
   openPreferences.mockClear()
   switchMode.mockReset()
@@ -130,7 +130,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-  setSoloStopPrompter(null)
+  setLocalStopPrompter(null)
 })
 
 describe('UserMenuItems', () => {

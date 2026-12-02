@@ -31,7 +31,7 @@ export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
     const caps = capabilities()
     if (!caps)
       return false
-    return caps.localSolo || (caps.localWorker && Boolean(localWorkerId()))
+    return caps.localSolo || Boolean(localWorkerId(caps))
   }
 
   const external = useExternalApps(eligible)

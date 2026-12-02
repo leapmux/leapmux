@@ -284,7 +284,7 @@ func (s *session) tabWorkingDir(workerID string) string {
 			}
 			return strings.TrimSpace(workingDirEnv())
 		}
-		if !s.canUseLocalCwdFallback(s.inv, sameEnvWorker) {
+		if !s.canUseLocalCwdFallback(sameEnvWorker) {
 			return ""
 		}
 		return strings.TrimSpace(workingDirEnv())
@@ -334,7 +334,7 @@ func (s *session) defaultWorkerDir(workerID string) string {
 	if dir := s.tabWorkingDir(workerID); dir != "" {
 		return dir
 	}
-	if s.canUseLocalCwdFallback(s.inv, s.isTargetingTabEnvWorker(workerID)) {
+	if s.canUseLocalCwdFallback(s.isTargetingTabEnvWorker(workerID)) {
 		if cwd, err := os.Getwd(); err == nil && cwd != "" {
 			return cwd
 		}

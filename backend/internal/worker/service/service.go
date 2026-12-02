@@ -192,9 +192,20 @@ type Service struct {
 	// SshHostsChanged broadcasts so concurrent supervisor callbacks and CRUD
 	// mutations cannot reorder snapshots and resurrect deleted hosts.
 	sshPublishMu sync.Mutex
+	// sshHostsCache holds decoded ssh_hosts rows per (owner, hub_url) to avoid
+	// repeated SQLite reads and JSON unmarshaling on supervisor progress ticks.
+	sshHostsCache sshHostsCache
+	// sshPublishBatch coalesces overlapping supervisor status callbacks during
+	// multi-step mutations and startup auto-connect batches.
+	sshPublishBatch sshPublishBatcher
 	// sshAutoConnectedOwners records each owner for which ApplyWorkerIdentity
 	// has already started auto_connect SSH hosts.
 	sshAutoConnectedOwners sync.Map
+	// sshAutoConnectGate and sshAutoConnectCtx track and cancel asynchronous
+	// startup auto-connect goroutines so Shutdown drains them before DB close.
+	sshAutoConnectGate   drain.Gate
+	sshAutoConnectCtx    context.Context
+	sshAutoConnectCancel context.CancelFunc
 
 	// Cleanup tracks in-flight close handlers so Shutdown() can wait for
 	// them to finish before DB/data-dir teardown. Close handlers must
@@ -636,6 +647,10 @@ type Config struct {
 	// canonical Hub scope for ssh_hosts SQLite rows and as the SSH bridge
 	// upstream when HubBridgeDial is nil.
 	HubEndpoint *hubtransport.Endpoint
+	// EncryptionMode is the gateway Worker's configured E2EE encryption mode
+	// ("classic" or "post-quantum"), forwarded to remote SSH Workers spawned by
+	// sshSupervisor. Empty defaults to post-quantum.
+	EncryptionMode string
 	// SshEnabled enables Worker-hosted SshHostService supervision.
 	SshEnabled bool
 	// HubBridgeDial, when non-nil, takes precedence over HubEndpoint as the SSH
@@ -722,16 +737,19 @@ func New(cfg Config) *Service {
 	watchers := NewWatcherManager()
 	output := NewOutputHandler(cfg.DB, queries, watchers, cfg.Agents, cfg.WakeLock, cfg.Clock)
 	output.DataDir = cfg.DataDir
+	sshAutoConnectCtx, sshAutoConnectCancel := context.WithCancel(context.Background())
 	svc := &Service{
-		Config:          cfg,
-		Queries:         queries,
-		Watchers:        watchers,
-		Output:          output,
-		AgentStartup:    newAgentStartupRegistry(cfg.Clock),
-		TerminalStartup: newTerminalStartupRegistry(cfg.Clock),
-		QuakeTerminals:  NewQuakeTerminalStore(),
-		PrivateEvents:   NewPrivateEventsBus(),
-		lastBellAt:      make(map[string]time.Time),
+		Config:               cfg,
+		Queries:              queries,
+		Watchers:             watchers,
+		Output:               output,
+		AgentStartup:         newAgentStartupRegistry(cfg.Clock),
+		TerminalStartup:      newTerminalStartupRegistry(cfg.Clock),
+		QuakeTerminals:       NewQuakeTerminalStore(),
+		PrivateEvents:        NewPrivateEventsBus(),
+		sshAutoConnectCtx:    sshAutoConnectCtx,
+		sshAutoConnectCancel: sshAutoConnectCancel,
+		lastBellAt:           make(map[string]time.Time),
 	}
 	watchers.recordTerminalFact = svc.recordTerminalFact
 	watchers.recordAgentFact = svc.recordAgentFact
@@ -1264,6 +1282,7 @@ func (svc *Service) shutdown() {
 	// graceful shutdown never stalls behind an open modal dialog.
 	svc.AgentStartup.cancelPendingPromptsForShutdown()
 	svc.creations.stop()
+	svc.sshAutoConnectGate.Close(svc.sshAutoConnectCancel)
 	if svc.sshSupervisor != nil {
 		svc.sshSupervisor.BeginDrain()
 	}
@@ -1388,6 +1407,10 @@ func (svc *Service) shutdown() {
 		t.Stop()
 	}
 
+	svc.sshAutoConnectGate.Drain(
+		svc.ShutdownDeadline.Cap(sshDrainTimeout),
+		"ssh auto-connect did not finish within the shutdown budget",
+	)
 	if svc.sshSupervisor != nil {
 		sshDrainCtx, cancelSSHDrain := context.WithTimeout(bgCtx(), svc.ShutdownDeadline.Cap(sshDrainTimeout))
 		if err := svc.sshSupervisor.Shutdown(sshDrainCtx); err != nil {

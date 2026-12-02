@@ -52,6 +52,7 @@ type ReconnectRequest struct {
 // ReconnectResponse is the JSON reply from /v1/reconnect.
 type ReconnectResponse struct {
 	Accepted  bool   `json:"accepted"`
+	Stopping  bool   `json:"stopping,omitempty"`
 	AttemptID string `json:"attempt_id"`
 	Error     string `json:"error,omitempty"`
 }
@@ -198,6 +199,7 @@ func (s *controlServer) handleReconnect(w http.ResponseWriter, r *http.Request) 
 	if !requester.RequestReconnect() {
 		writeControlJSON(w, http.StatusConflict, ReconnectResponse{
 			Accepted:  false,
+			Stopping:  true,
 			AttemptID: attemptID,
 			Error:     ErrInstanceStopping.Error(),
 		})

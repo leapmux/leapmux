@@ -1502,4 +1502,141 @@ describe('useWorkerPrivateStreams SSH gateway subscriptions', () => {
       finally { dispose() }
     })
   })
+
+  it('keeps the healthy stream and tab state across startup gateway hydration when SshHostsChanged arrives before or after hydration', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const quakeStore = createTestQuakeStore(stores.view)
+        const sshHosts = createSshHostsStore()
+        // Startup lag: tab streams open before workers()/workerInfoStore populate sshGatewayWorkerIds.
+        const [gateways, setGateways] = createSignal<ReadonlySet<string>>(new Set())
+
+        const publisher = createCanonicalTabPublisher(harness)
+        publisher.publish(TabType.AGENT, 'a1', { workerId: 'w-early' })
+        publisher.publish(TabType.AGENT, 'a2', { workerId: 'w-late' })
+
+        useWorkerPrivateStreams({
+          acceptsEarlyMetadata: () => false,
+          state: () => getCRDTBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore,
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          sshGatewayWorkerIds: gateways,
+          sshHosts,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+
+        const earlyStream = opened.find(s => s.workerId === 'w-early')!
+        const lateStream = opened.find(s => s.workerId === 'w-late')!
+
+        // Both streams already delivered tab state before gateway hydration finishes.
+        const running: TabStatusView = { text: 'Running tests', progressPercent: 50, tone: 'warning' }
+        earlyStream.onTabStatusChanged({ tabId: 'a1', status: running })
+        earlyStream.onTabTunnelsChanged([
+          {
+            sessionId: 'tun-1',
+            tabId: 'a1',
+            tabType: TabType.AGENT,
+            targetWorkerId: 'w-early',
+            targetAddr: '10.0.0.5',
+            targetPort: 5432,
+          },
+        ])
+        lateStream.onTabStatusChanged({ tabId: 'a2', status: running })
+
+        // w-early emits its bootstrap SshHostsChanged BEFORE sshGatewayWorkerIds hydrates.
+        earlyStream.onSshHostsChanged([
+          sampleHost('h-early'),
+        ])
+        expect(sshHosts.hosts()).toEqual([])
+
+        // workerInfoStore hydrates both gateways.
+        setGateways(new Set(['w-early', 'w-late']))
+        await flush()
+
+        // Neither healthy stream was torn down or reopened, and tab statuses/tunnels stayed intact.
+        expect(earlyStream.closed).toBe(false)
+        expect(lateStream.closed).toBe(false)
+        expect(opened).toHaveLength(2)
+        expect(stores.statuses.get('a1')).toEqual(running)
+        expect(stores.statuses.get('a2')).toEqual(running)
+        expect(stores.tunnels.sessionsForTarget('w-early').map(t => t.sessionId)).toEqual(['tun-1'])
+
+        // w-early's buffered bootstrap snapshot applied immediately upon hydration.
+        expect(sshHosts.hosts().map(e => `${e.gatewayWorkerId}:${e.host.id}`)).toEqual(['w-early:h-early'])
+
+        // w-late's bootstrap snapshot lands on the original stream after hydration.
+        lateStream.onSshHostsChanged([
+          sampleHost('h-late'),
+        ])
+        expect(sshHosts.hosts().map(e => `${e.gatewayWorkerId}:${e.host.id}`)).toEqual([
+          'w-early:h-early',
+          'w-late:h-late',
+        ])
+      }
+      finally { dispose() }
+    })
+  })
+
+  it('avoids reopening a departed gateway stream when onSubscribed already delivered a fresh bootstrap before re-entry', async () => {
+    await createRoot(async (dispose) => {
+      try {
+        const harness = installTestBridge({ workspaceId: WS })
+        const stores = createTestTabStores(WS)
+        const quakeStore = createTestQuakeStore(stores.view)
+        const sshHosts = createSshHostsStore()
+        const [gateways, setGateways] = createSignal<ReadonlySet<string>>(new Set(['w-flap']))
+
+        const publisher = createCanonicalTabPublisher(harness)
+        publisher.publish(TabType.AGENT, 'a1', { workerId: 'w-flap' })
+
+        useWorkerPrivateStreams({
+          acceptsEarlyMetadata: () => false,
+          state: () => getCRDTBridge()?.speculativeState() ?? null,
+          view: stores.view,
+          metadata: stores.metadata,
+          quakeStore,
+          tabStatuses: stores.statuses,
+          tabTunnels: stores.tunnels,
+          sshGatewayWorkerIds: gateways,
+          sshHosts,
+          revealTab: () => {},
+          revealWorkspace: () => {},
+        })
+        await flush()
+
+        const stream = opened[0]!
+        stream.onSshHostsChanged([
+          sampleHost('h-old'),
+        ])
+        expect(sshHosts.hosts().map(e => `${e.gatewayWorkerId}:${e.host.id}`)).toEqual(['w-flap:h-old'])
+
+        // Gateway leaves sshGatewayWorkerIds (e.g. offline flap).
+        setGateways(new Set<string>())
+        await flush()
+        expect(sshHosts.hosts()).toEqual([])
+
+        // E2EE reconnects and delivers a fresh bootstrap before Hub refreshes sshGatewayWorkerIds.
+        stream.onSubscribed()
+        stream.onSshHostsChanged([
+          sampleHost('h-reconnected'),
+        ])
+        expect(sshHosts.hosts()).toEqual([])
+
+        // Hub refreshes sshGatewayWorkerIds -> flushes fresh snapshot without reopening stream.
+        setGateways(new Set(['w-flap']))
+        await flush()
+        expect(stream.closed).toBe(false)
+        expect(opened).toHaveLength(1)
+        expect(sshHosts.hosts().map(e => `${e.gatewayWorkerId}:${e.host.id}`)).toEqual(['w-flap:h-reconnected'])
+      }
+      finally { dispose() }
+    })
+  })
 })

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"crypto/rand"
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -461,16 +460,37 @@ func TestMuxProtocolErrors(t *testing.T) {
 	})
 
 	t.Run("propagates FrameOpenAck rejection error string", func(t *testing.T) {
-		client, _ := newPipePair(t,
-			Config{KeepaliveInterval: -1, KeepaliveTimeout: -1},
-			Config{
-				KeepaliveInterval: -1,
-				KeepaliveTimeout:  -1,
-				AcceptFilter: func(uint32) error {
-					return errors.New("bridge shutting down")
-				},
-			},
-		)
+		c2sR, c2sW := io.Pipe()
+		s2cR, s2cW := io.Pipe()
+		client := New(s2cR, c2sW, Config{
+			KeepaliveInterval: -1,
+			KeepaliveTimeout:  -1,
+			Closer:            pipeCloser{closers: []io.Closer{s2cR, c2sW}},
+		})
+		t.Cleanup(func() {
+			_ = client.Close()
+			_ = s2cW.Close()
+			_ = c2sR.Close()
+			client.Wait()
+		})
+
+		go func() {
+			var openHdr [HeaderSize]byte
+			if _, err := io.ReadFull(c2sR, openHdr[:]); err != nil {
+				return
+			}
+			streamID := binary.BigEndian.Uint32(openHdr[3:7])
+			msg := []byte("bridge shutting down")
+			var ackHdr [HeaderSize]byte
+			ackHdr[0] = ProtocolVersion
+			ackHdr[1] = FrameOpenAck
+			ackHdr[2] = FlagReject
+			binary.BigEndian.PutUint32(ackHdr[3:7], streamID)
+			binary.BigEndian.PutUint32(ackHdr[7:11], uint32(len(msg)))
+			_, _ = s2cW.Write(ackHdr[:])
+			_, _ = s2cW.Write(msg)
+		}()
+
 		ctx := testutil.DeadlineContext(t)
 		_, err := client.Open(ctx)
 		require.Error(t, err)
@@ -595,4 +615,93 @@ func TestMuxProtocolErrors(t *testing.T) {
 		}
 		assert.NoError(t, server.Err(), "concurrent Write and HalfClose must never cause FrameData after FrameHalfClose")
 	})
+
+	t.Run("rejects FrameOpen when accept queue is full without stalling readLoop", func(t *testing.T) {
+		ctrlDelivered := make(chan string, 1)
+		client, server := newPipePair(t,
+			Config{KeepaliveInterval: -1, KeepaliveTimeout: -1},
+			Config{
+				KeepaliveInterval: -1,
+				KeepaliveTimeout:  -1,
+				OnControl: func(payload []byte) {
+					ctrlDelivered <- string(payload)
+				},
+			},
+		)
+
+		ctx := testutil.DeadlineContext(t)
+		opened := make([]net.Conn, 0, cap(server.acceptCh))
+		for range cap(server.acceptCh) {
+			c, err := client.Open(ctx)
+			require.NoError(t, err)
+			opened = append(opened, c)
+		}
+		defer func() {
+			for _, c := range opened {
+				_ = c.Close()
+			}
+		}()
+
+		// The next Open exceeds acceptCh capacity and must be rejected cleanly
+		// without wedging server.readLoop.
+		c65, err := client.Open(ctx)
+		if c65 != nil {
+			_ = c65.Close()
+		}
+		require.Error(t, err, "Open beyond accept queue capacity must be rejected")
+		assert.Contains(t, err.Error(), "accept queue full")
+
+		// Server readLoop must remain responsive for FrameControl frames.
+		require.NoError(t, client.SendControl([]byte("still-alive")))
+		select {
+		case got := <-ctrlDelivered:
+			assert.Equal(t, "still-alive", got)
+		case <-ctx.Done():
+			t.Fatal("server readLoop stalled after accept queue filled")
+		}
+	})
+}
+
+func TestMuxOutboundQueueCompactionAndIdleShrink(t *testing.T) {
+	t.Parallel()
+
+	var q frameQueue
+	// Maintain a steady non-empty backlog while pushing and popping thousands
+	// of frames; compaction must keep backing array capacity capped.
+	for i := range 20 {
+		q.push(frame{streamID: uint32(i + 1)})
+	}
+	for i := range 5000 {
+		q.push(frame{streamID: uint32(i + 21)})
+		f, ok := q.pop()
+		require.True(t, ok)
+		assert.Equal(t, uint32(i+1), f.streamID)
+	}
+	assert.LessOrEqual(t, cap(q.items), 256, "sustained traffic must compact frameQueue instead of growing without limit")
+
+	// Grow past maxIdleFrameQueueCap, then drain completely: oversized backing
+	// array must be released.
+	for i := range maxIdleFrameQueueCap * 3 {
+		q.push(frame{streamID: uint32(i + 10000)})
+	}
+	require.Greater(t, cap(q.items), maxIdleFrameQueueCap)
+	for {
+		if _, ok := q.pop(); !ok {
+			break
+		}
+	}
+	assert.Nil(t, q.items, "draining an oversized frameQueue must release its backing array")
+	assert.Zero(t, q.head)
+}
+
+func TestMuxPooledPayloadBufferReuse(t *testing.T) {
+	t.Parallel()
+
+	for _, size := range []int{128, 4 * 1024, 16 * 1024, 32 * 1024, MaxPayloadLen} {
+		bp, slice := borrowPayloadBuf(size)
+		require.NotNil(t, bp)
+		assert.Len(t, slice, size)
+		assert.GreaterOrEqual(t, cap(*bp), size)
+		releasePayloadBuf(bp)
+	}
 }

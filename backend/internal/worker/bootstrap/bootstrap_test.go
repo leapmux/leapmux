@@ -3,6 +3,7 @@ package bootstrap
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"io"
 	"io/fs"
@@ -20,9 +21,11 @@ import (
 	"github.com/coder/quartz"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
 	noiseutil "github.com/leapmux/leapmux/internal/noise"
 	"github.com/leapmux/leapmux/internal/util/periodic"
@@ -39,6 +42,7 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/internal/worker/hub/fakehubtest"
+	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/drain"
 
 	"github.com/leapmux/leapmux/internal/authscope"
@@ -1308,4 +1312,106 @@ func shortWorkerDataDir(t *testing.T) string {
 	canonical, err := filepath.EvalSymlinks(dir)
 	require.NoError(t, err)
 	return canonical
+}
+
+type captureResponseWriter struct {
+	wiringStubWriter
+	mu        sync.Mutex
+	responses []*leapmuxv1.InnerRpcResponse
+	errCode   int32
+	errMsg    string
+}
+
+func (w *captureResponseWriter) SendResponse(resp *leapmuxv1.InnerRpcResponse) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.responses = append(w.responses, resp)
+	return nil
+}
+
+func (w *captureResponseWriter) SendError(code int32, msg string) error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	w.errCode = code
+	w.errMsg = msg
+	return nil
+}
+
+// Not parallel: overrides PATH and LEAPMUX_SSH_* env vars so the wired SSH
+// supervisor invokes the fake ssh executable and captures BootstrapEnvelope.
+func TestWire_ForwardsEncryptionModeToSshSupervisor(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh script")
+	}
+
+	fakeBinDir := t.TempDir()
+	envelopeFile := filepath.Join(t.TempDir(), "envelope.json")
+	fakeSSH := filepath.Join(fakeBinDir, "ssh")
+	script := "#!/bin/sh\n" +
+		"case \"$1\" in\n" +
+		"  -G)\n" +
+		"    printf 'hostname classicbox.internal\\nport 22\\nuser alice\\n'\n" +
+		"    exit 0\n" +
+		"    ;;\n" +
+		"  -v)\n" +
+		"    printf \"debug1: Authenticating to classicbox.internal:22 as 'alice'\\ndebug1: Host 'classicbox.internal' is known and matches the ED25519 host key.\\nPermission denied (publickey).\\n\" >&2\n" +
+		"    exit 255\n" +
+		"    ;;\n" +
+		"esac\n" +
+		"case \" $* \" in\n" +
+		"  *\" -O exit \"*)\n" +
+		"    exit 0\n" +
+		"    ;;\n" +
+		"esac\n" +
+		"case \"$*\" in\n" +
+		"  *_ssh-bridge*)\n" +
+		"    IFS= read -r line\n" +
+		"    printf '%s\\n' \"$line\" > '" + envelopeFile + "'\n" +
+		"    exit 1\n" +
+		"    ;;\n" +
+		"esac\n" +
+		"printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=classicbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.leapmux\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/fake-leapmux\\n'\n" +
+		"exit 0\n"
+	testutil.WriteExecutable(t, fakeSSH, script)
+
+	t.Setenv("PATH", fakeBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv(sshworker.EnvSSHConfig, "")
+	t.Setenv(sshworker.EnvSSHKnownHosts, "")
+	t.Setenv(sshworker.EnvSSHWorkerBinary, "")
+
+	w, _ := wireForTestWith(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, func(p *Params) {
+		p.SshEnabled = true
+		p.SeedRegisteredBy = "user-1"
+	})
+
+	createPayload, err := proto.Marshal(&leapmuxv1.CreateSshHostRequest{
+		Config: &leapmuxv1.SshHostConfig{Target: "classicbox.internal"},
+	})
+	require.NoError(t, err)
+	createW := &captureResponseWriter{}
+	w.dispatcher.DispatchWith(context.Background(), channel.LocalAgentCaller(userid.MustNew("user-1")), &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.SshHostServiceCreateSshHostProcedure,
+		Payload: createPayload,
+	}, createW)
+	require.Zero(t, createW.errCode, "CreateSshHost error: %s", createW.errMsg)
+	var createResp leapmuxv1.CreateSshHostResponse
+	require.NoError(t, proto.Unmarshal(createW.responses[0].GetPayload(), &createResp))
+
+	connPayload, err := proto.Marshal(&leapmuxv1.ConnectSshHostRequest{
+		Id:      createResp.GetHost().GetId(),
+		Options: &leapmuxv1.SshConnectOptions{WaitBootstrapped: true},
+	})
+	require.NoError(t, err)
+	connW := &captureResponseWriter{}
+	w.dispatcher.DispatchWith(context.Background(), channel.LocalAgentCaller(userid.MustNew("user-1")), &leapmuxv1.InnerRpcRequest{
+		Method:  leapmuxv1connect.SshHostServiceConnectSshHostProcedure,
+		Payload: connPayload,
+	}, connW)
+
+	rawEnv, err := os.ReadFile(envelopeFile)
+	require.NoError(t, err, "fake ssh bridge must receive BootstrapEnvelope on stdin")
+	var env sshworker.BootstrapEnvelope
+	require.NoError(t, json.Unmarshal(rawEnv, &env))
+	assert.Equal(t, "classic", env.EncryptionMode,
+		"gateway Worker configured with --encryption-mode classic must forward classic to remote SSH Workers")
 }

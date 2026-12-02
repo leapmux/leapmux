@@ -35,7 +35,9 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
   return {
     ...actual,
     desktopHub: () => null,
-    localWorkerId: () => runtimeLocalWorkerId.value,
+    localWorkerId: (caps: { localWorker?: boolean } | undefined = actual.getCapabilities()) => (caps?.localWorker
+      ? runtimeLocalWorkerId.value
+      : ''),
     getRuntimeState: () => Promise.resolve({
       shellMode: runtimeLocalSolo.value ? 'solo' : 'distributed',
       connected: true,

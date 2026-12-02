@@ -32,7 +32,9 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
     ...actual,
     desktopHub: () => null,
     getRuntimeState: () => runtimeStateMock(),
-    localWorkerId: () => localWorkerIdState.get(),
+    localWorkerId: (caps: { localWorker?: boolean } | undefined = actual.getCapabilities()) => (caps?.localWorker
+      ? localWorkerIdState.get()
+      : ''),
     platformBridge: {
       ...actual.platformBridge,
       listExternalApps: (refresh?: boolean) => listAppsMock(refresh ?? false),

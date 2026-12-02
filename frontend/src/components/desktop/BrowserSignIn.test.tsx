@@ -39,7 +39,7 @@ vi.mock('~/lib/clipboard', () => ({
   copyTextToClipboard: (text: string) => copyTextToClipboard(text),
 }))
 
-vi.mock('~/lib/soloStopConfirm', () => ({
+vi.mock('~/lib/localStopConfirm', () => ({
   requestDesktopSwitchMode: () => mockRequestDesktopSwitchMode(),
 }))
 

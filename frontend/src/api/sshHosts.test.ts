@@ -139,14 +139,17 @@ describe('sshHosts gateway-Worker API', () => {
       gatewayWorkerId: 'gw-1',
       config: { target: 'gpu-box' },
       connectNow: false,
+      trustHostKey: true,
+      expectedHostKeyFingerprint: 'SHA256:ignored-when-not-connecting',
     })
     expect(created.id).toBe('h1')
     expect(mocks.createRegistrationKey).not.toHaveBeenCalled()
     expect(mocks.workerCreate).toHaveBeenCalledWith(
       'gw-1',
-      expect.objectContaining({ connectNow: false, registrationKey: '' }),
+      expect.objectContaining({ connectNow: false }),
       undefined,
     )
+    expect(mocks.workerCreate.mock.calls[0]?.[1]).not.toHaveProperty('options')
 
     await updateSshHost({
       gatewayWorkerId: 'gw-1',
@@ -191,7 +194,21 @@ describe('sshHosts gateway-Worker API', () => {
       gatewayWorkerId: 'gw-1',
       config: { target: 'gpu-box' },
       connectNow: true,
+      trustHostKey: true,
+      expectedHostKeyFingerprint: 'SHA256:create-fp',
     })).rejects.toThrow('ssh target already exists')
+    expect(mocks.workerCreate).toHaveBeenCalledWith(
+      'gw-1',
+      expect.objectContaining({
+        connectNow: true,
+        options: expect.objectContaining({
+          trustHostKey: true,
+          expectedHostKeyFingerprint: 'SHA256:create-fp',
+          registrationKey: 'reg-key-1',
+        }),
+      }),
+      { timeoutMs: 90_000 },
+    )
     expect(mocks.revokeRegistrationKey).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'reg-key-1' })
 
     // Concurrent clearGateway while createSshHost is in flight revokes the freshly minted key and skips trackAttempt.
@@ -231,9 +248,11 @@ describe('sshHosts gateway-Worker API', () => {
       'gw-1',
       expect.objectContaining({
         id: 'h1',
-        waitBootstrapped: false,
-        registrationKey: 'reg-key-1',
-        resetStaleRegistration: false,
+        options: expect.objectContaining({
+          waitBootstrapped: false,
+          registrationKey: 'reg-key-1',
+          resetStaleRegistration: false,
+        }),
       }),
       undefined,
     )
@@ -257,8 +276,10 @@ describe('sshHosts gateway-Worker API', () => {
     expect(mocks.workerConnect).toHaveBeenCalledWith(
       'gw-1',
       expect.objectContaining({
-        registrationKey: 'reg-key-1',
-        resetStaleRegistration: true,
+        options: expect.objectContaining({
+          registrationKey: 'reg-key-1',
+          resetStaleRegistration: true,
+        }),
       }),
       undefined,
     )
@@ -374,8 +395,17 @@ describe('sshHosts gateway-Worker API', () => {
 
   it('revokes freshly minted key and skips connect RPC when cancelHost races internalRetry key minting', async () => {
     const mintDeferred = deferred<{ registrationKey: string, expiresAt: ReturnType<typeof timestampFromDate> }>()
-    const handle = sshKeyLifecycle.trackAttempt('gw-1', 'h-race')!
-    handle.commit(makeHost('h-race', { state: SshHostState.CONNECTING, generation: 1n }))
+    const existing = makeHost('h-race', { workerId: 'wrk-existing', state: SshHostState.DISCONNECTED, generation: 0n })
+    sshHostsStore.setGatewayHosts('gw-1', [existing])
+    mocks.workerConnect.mockResolvedValueOnce({
+      host: makeHost('h-race', { workerId: 'wrk-existing', state: SshHostState.CONNECTING, generation: 1n }),
+    })
+    await connectSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h-race',
+      knownHubWorkerIds: new Set(['wrk-existing']),
+    })
+    mocks.workerConnect.mockClear()
 
     mocks.createRegistrationKey.mockReturnValueOnce(mintDeferred.promise)
     // Trigger REGISTRATION_REQUIRED internal retry while mint is held pending.
@@ -440,5 +470,134 @@ describe('sshHosts gateway-Worker API', () => {
     })
     await pendingDisconnect
     expect(sshHostsStore.hostById('gw-1', 'h-disc')).toBeUndefined()
+  })
+
+  it('coalesces concurrent connectSshHost calls during key minting without minting or revoking a duplicate key', async () => {
+    const mintDeferred = deferred<{ registrationKey: string, expiresAt: ReturnType<typeof timestampFromDate> }>()
+    mocks.createRegistrationKey.mockReturnValueOnce(mintDeferred.promise)
+    const connectDeferred = deferred<{ host: SshHost }>()
+    mocks.workerConnect.mockReturnValueOnce(connectDeferred.promise)
+
+    const p1 = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h-concurrent' })
+    const p2 = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h-concurrent' })
+
+    await vi.waitFor(() => expect(mocks.createRegistrationKey).toHaveBeenCalledTimes(1))
+    expect(mocks.createRegistrationKey).toHaveBeenCalledTimes(1)
+
+    mintDeferred.resolve({
+      registrationKey: 'reg-shared-1',
+      expiresAt: timestampFromDate(new Date(Date.now() + 5 * 60_000)),
+    })
+    await vi.waitFor(() => expect(mocks.workerConnect).toHaveBeenCalledTimes(1))
+
+    const connectingHost = makeHost('h-concurrent', { state: SshHostState.CONNECTING, generation: 1n })
+    connectDeferred.resolve({ host: connectingHost })
+    const [r1, r2] = await Promise.all([p1, p2])
+
+    expect(r1).toBe(connectingHost)
+    expect(r2).toBe(connectingHost)
+    expect(mocks.createRegistrationKey).toHaveBeenCalledTimes(1)
+    expect(mocks.workerConnect).toHaveBeenCalledTimes(1)
+    expect(mocks.revokeRegistrationKey).not.toHaveBeenCalled()
+  })
+
+  it('skips upserting late connectSshHost and updateSshHost replies after deleteSshHost cancels the host', async () => {
+    const existing = makeHost('h-del', { state: SshHostState.DISCONNECTED, generation: 1n })
+    sshHostsStore.setGatewayHosts('gw-1', [existing])
+
+    const connectDeferred = deferred<{ host: SshHost }>()
+    mocks.workerConnect.mockReturnValueOnce(connectDeferred.promise)
+    mocks.workerDelete.mockResolvedValue({})
+
+    const pendingConnect = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h-del' })
+    await vi.waitFor(() => expect(mocks.workerConnect).toHaveBeenCalledTimes(1))
+
+    await deleteSshHost({ gatewayWorkerId: 'gw-1', id: 'h-del', deregisterWorker: false })
+    sshHostsStore.removeHostLocal('gw-1', 'h-del')
+
+    connectDeferred.resolve({
+      host: makeHost('h-del', { state: SshHostState.CONNECTING, generation: 2n }),
+    })
+    await pendingConnect
+    expect(sshHostsStore.hostById('gw-1', 'h-del')).toBeUndefined()
+
+    // Same guard for updateSshHost racing deleteSshHost.
+    sshHostsStore.setGatewayHosts('gw-1', [
+      makeHost('h-del-upd', { state: SshHostState.DISCONNECTED, generation: 1n }),
+    ])
+    const updateDeferred = deferred<{ host: SshHost }>()
+    mocks.workerUpdate.mockReturnValueOnce(updateDeferred.promise)
+
+    const pendingUpdate = updateSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h-del-upd',
+      config: { target: 'gpu-updated' },
+    })
+    await vi.waitFor(() => expect(mocks.workerUpdate).toHaveBeenCalledTimes(1))
+
+    await deleteSshHost({ gatewayWorkerId: 'gw-1', id: 'h-del-upd', deregisterWorker: false })
+    sshHostsStore.removeHostLocal('gw-1', 'h-del-upd')
+
+    updateDeferred.resolve({
+      host: makeHost('h-del-upd', { state: SshHostState.DISCONNECTED, generation: 2n }),
+    })
+    await pendingUpdate
+    expect(sshHostsStore.hostById('gw-1', 'h-del-upd')).toBeUndefined()
+
+    // Same guard for disconnectSshHost racing deleteSshHost.
+    sshHostsStore.setGatewayHosts('gw-1', [
+      makeHost('h-del-disc', { state: SshHostState.CONNECTED, generation: 1n }),
+    ])
+    const disconnectDeferred = deferred<{ host: SshHost }>()
+    mocks.workerDisconnect.mockReturnValueOnce(disconnectDeferred.promise)
+
+    const pendingDisconnect = disconnectSshHost({ gatewayWorkerId: 'gw-1', id: 'h-del-disc' })
+    await vi.waitFor(() => expect(mocks.workerDisconnect).toHaveBeenCalledTimes(1))
+
+    await deleteSshHost({ gatewayWorkerId: 'gw-1', id: 'h-del-disc', deregisterWorker: false })
+    sshHostsStore.removeHostLocal('gw-1', 'h-del-disc')
+
+    disconnectDeferred.resolve({
+      host: makeHost('h-del-disc', { state: SshHostState.DISCONNECTED, generation: 2n }),
+    })
+    await pendingDisconnect
+    expect(sshHostsStore.hostById('gw-1', 'h-del-disc')).toBeUndefined()
+  })
+
+  it('revokes unattached minted key and skips stale RPC when superseded during key minting', async () => {
+    const firstMint = deferred<{ registrationKey: string, expiresAt: ReturnType<typeof timestampFromDate> }>()
+    const secondMint = deferred<{ registrationKey: string, expiresAt: ReturnType<typeof timestampFromDate> }>()
+    mocks.createRegistrationKey
+      .mockReturnValueOnce(firstMint.promise)
+      .mockReturnValueOnce(secondMint.promise)
+    mocks.workerConnect.mockResolvedValueOnce({
+      host: makeHost('h-sup-mint', { state: SshHostState.CONNECTING, generation: 2n }),
+    })
+
+    const first = connectSshHost({ gatewayWorkerId: 'gw-1', id: 'h-sup-mint' })
+    const second = connectSshHost({
+      gatewayWorkerId: 'gw-1',
+      id: 'h-sup-mint',
+      trustHostKey: true,
+      expectedHostKeyFingerprint: 'SHA256:trusted',
+      forceMintKey: true,
+    })
+
+    // Superseding connect mints and dispatches first.
+    secondMint.resolve({
+      registrationKey: 'reg-sup-2',
+      expiresAt: timestampFromDate(new Date(Date.now() + 5 * 60_000)),
+    })
+    const secondHost = await second
+    expect(secondHost.status?.generation).toBe(2n)
+
+    // Displaced first connect's mint resolves late -> must revoke its unused key and never send workerConnect.
+    firstMint.resolve({
+      registrationKey: 'reg-displaced-1',
+      expiresAt: timestampFromDate(new Date(Date.now() + 5 * 60_000)),
+    })
+    await expect(first).rejects.toThrow(/canceled or superseded/)
+    expect(mocks.revokeRegistrationKey).toHaveBeenCalledExactlyOnceWith({ registrationKey: 'reg-displaced-1' })
+    expect(mocks.workerConnect).toHaveBeenCalledTimes(1)
   })
 })

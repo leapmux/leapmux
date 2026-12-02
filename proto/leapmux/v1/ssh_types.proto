@@ -102,6 +102,14 @@ message SshHostConfig {
   repeated string extra_ssh_options = 12;
 }
 
+// SshHostKeyInfo carries a probed SSH server host key and its OpenSSH
+// known_hosts host token (e.g. "[10.0.0.42]:2222" or HostKeyAlias).
+message SshHostKeyInfo {
+  string key_type = 1;
+  string fingerprint = 2;
+  string known_hosts_entry = 3;
+}
+
 // SshHostStatus carries live runtime status for an SSH host.
 message SshHostStatus {
   SshHostState state = 1;
@@ -111,20 +119,16 @@ message SshHostStatus {
   SshErrorCode error_code = 5;
   string error_message = 6;
   // Populated when error_code is HOST_KEY_UNKNOWN or HOST_KEY_CHANGED.
-  string host_key_type = 7;
-  string host_key_fingerprint = 8;
+  SshHostKeyInfo host_key = 7;
   // Resolved remote metadata once probed.
-  string remote_os = 9;
-  string remote_arch = 10;
-  string remote_hostname = 11;
-  string remote_worker_version = 12;
-  int32 reconnect_attempt = 13;
-  int64 next_retry_at_ms = 14;
-  // OpenSSH-resolved known_hosts host token (e.g. "[10.0.0.42]:2222" or HostKeyAlias)
-  // populated on HOST_KEY_UNKNOWN / HOST_KEY_CHANGED so reset hints stay exact for config aliases.
-  string host_key_known_hosts_entry = 15;
+  string remote_os = 8;
+  string remote_arch = 9;
+  string remote_hostname = 10;
+  string remote_worker_version = 11;
+  int32 reconnect_attempt = 12;
+  int64 next_retry_at_ms = 13;
   // Monotonic per-host attempt generation stamped by sshworker.Supervisor.
-  uint64 generation = 16;
+  uint64 generation = 14;
 }
 
 // SshHost is a saved SSH host record paired with its live status and linked Worker ID.
@@ -155,17 +159,14 @@ message SshTestResult {
   bool reachable = 1;
   SshErrorCode error_code = 2;
   string error_message = 3;
-  string host_key_type = 4;
-  string host_key_fingerprint = 5;
-  string remote_os = 6;
-  string remote_arch = 7;
-  string remote_hostname = 8;
-  string existing_worker_version = 9;
-  string existing_worker_path = 10;
-  repeated string detected_agents = 11; // e.g. ["claude", "codex", "gemini"]
-  int64 latency_ms = 12;
-  // OpenSSH-resolved known_hosts host token populated on HOST_KEY_UNKNOWN / HOST_KEY_CHANGED.
-  string host_key_known_hosts_entry = 13;
+  SshHostKeyInfo host_key = 4;
+  string remote_os = 5;
+  string remote_arch = 6;
+  string remote_hostname = 7;
+  string existing_worker_version = 8;
+  string existing_worker_path = 9;
+  repeated string detected_agents = 10; // e.g. ["claude", "codex", "gemini"]
+  int64 latency_ms = 11;
 }
 
 // SshHostKeyResult reports host-key state and key metadata for an SSH target
@@ -173,9 +174,7 @@ message SshTestResult {
 message SshHostKeyResult {
   SshHostKeyState state = 1;
   bool newly_trusted = 2;
-  string host_key_type = 3;
-  string host_key_fingerprint = 4;
-  string host_key_known_hosts_entry = 5;
-  SshErrorCode error_code = 6;
-  string error_message = 7;
+  SshHostKeyInfo host_key = 3;
+  SshErrorCode error_code = 4;
+  string error_message = 5;
 }

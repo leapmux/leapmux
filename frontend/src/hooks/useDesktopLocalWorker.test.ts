@@ -5,6 +5,7 @@ import { createRoot, createSignal } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { deferred, settle } from '~/test-support/async'
+import { captureLoggerOutput } from '~/test-support/loggerCapture'
 import { useDesktopLocalWorker } from './useDesktopLocalWorker'
 
 const DISTRIBUTED_CAPS: PlatformCapabilities = {
@@ -32,7 +33,6 @@ const mockCaps = vi.hoisted(() => ({
 
 const mockReconcile = vi.hoisted(() => vi.fn())
 const mockSetEnabled = vi.hoisted(() => vi.fn())
-const mockOnStatusChanged = vi.hoisted(() => vi.fn())
 
 vi.mock('~/api/platformBridge', () => ({
   isTauriApp: () => mockIsTauri.value,
@@ -40,7 +40,6 @@ vi.mock('~/api/platformBridge', () => ({
   platformBridge: {
     reconcileLocalWorker: (...a: unknown[]) => mockReconcile(...a),
     setLocalWorkerEnabled: (...a: unknown[]) => mockSetEnabled(...a),
-    onLocalWorkerStatusChanged: (...a: unknown[]) => mockOnStatusChanged(...a),
   },
 }))
 
@@ -63,19 +62,10 @@ vi.mock('~/context/AuthContext', () => ({
   }),
 }))
 
-let statusListener: ((status: LocalWorkerStatus) => void) | undefined
-let unlistenMock: ReturnType<typeof vi.fn<() => void>>
-
 beforeEach(() => {
   vi.clearAllMocks()
   mockIsTauri.value = true
   mockCaps.value = { ...DISTRIBUTED_CAPS }
-  statusListener = undefined
-  unlistenMock = vi.fn<() => void>()
-  mockOnStatusChanged.mockImplementation(async (cb: (status: LocalWorkerStatus) => void) => {
-    statusListener = cb
-    return unlistenMock
-  })
   mockReconcile.mockResolvedValue({
     enabled: false,
     state: 'disabled',
@@ -100,7 +90,8 @@ describe('useDesktopLocalWorker', () => {
     authMocks.workerTrustScope = scope
 
     await createRoot(async (dispose) => {
-      const hook = useDesktopLocalWorker()
+      const result = useDesktopLocalWorker()
+      expect(result).toBeUndefined()
       await settle()
       expect(mockReconcile).not.toHaveBeenCalled()
 
@@ -121,7 +112,7 @@ describe('useDesktopLocalWorker', () => {
         state: 'connected',
         workerId: 'wrk-local-1',
         errorMessage: '',
-        resetEpoch: 0,
+        resetEpoch: 1,
       } satisfies LocalWorkerStatus)
       setUser({ id: 'u-1' })
       setScope(adoptedScope)
@@ -129,20 +120,11 @@ describe('useDesktopLocalWorker', () => {
 
       expect(mockReconcile).toHaveBeenCalledExactlyOnceWith(adoptedScope)
       expect(mockSetEnabled).not.toHaveBeenCalled()
-      expect(hook.status()).toEqual({
-        enabled: true,
-        state: 'connected',
-        workerId: 'wrk-local-1',
-        errorMessage: '',
-        resetEpoch: 0,
-      })
-
       dispose()
-      expect(unlistenMock).toHaveBeenCalledOnce()
     })
   })
 
-  it('ignores in-flight reconcileLocalWorker results after WorkerTrustScope.signal aborts', async () => {
+  it('suppresses warnings for in-flight reconcileLocalWorker rejections after WorkerTrustScope.signal aborts', async () => {
     const pending = deferred<LocalWorkerStatus>()
     mockReconcile.mockReturnValueOnce(pending.promise)
 
@@ -158,51 +140,24 @@ describe('useDesktopLocalWorker', () => {
     authMocks.user = user
     authMocks.workerTrustScope = scope
 
-    await createRoot(async (dispose) => {
-      const hook = useDesktopLocalWorker()
-      await settle()
-      expect(mockReconcile).toHaveBeenCalledOnce()
+    const logs = captureLoggerOutput()
+    try {
+      await createRoot(async (dispose) => {
+        useDesktopLocalWorker()
+        await settle()
+        expect(mockReconcile).toHaveBeenCalledOnce()
 
-      abort.abort()
-      pending.resolve({
-        enabled: true,
-        state: 'connected',
-        workerId: 'wrk-stale',
-        errorMessage: '',
-        resetEpoch: 0,
+        abort.abort()
+        pending.reject(new Error('account changed'))
+        await settle()
+
+        expect(logs.messages('warn', 'desktopLocalWorker')).toEqual([])
+        dispose()
       })
-      await settle()
-
-      expect(hook.status()).toBeNull()
-      dispose()
-    })
-  })
-
-  it('updates reactive status on onLocalWorkerStatusChanged events', async () => {
-    authMocks.loading = () => false
-    authMocks.user = () => null
-    authMocks.workerTrustScope = () => ({
-      userId: null,
-      storageAccount: null,
-      generation: 1,
-      signal: new AbortController().signal,
-    })
-
-    await createRoot(async (dispose) => {
-      const hook = useDesktopLocalWorker()
-      await settle()
-
-      const liveStatus: LocalWorkerStatus = {
-        enabled: true,
-        state: 'connected',
-        workerId: 'wrk-live',
-        errorMessage: '',
-        resetEpoch: 0,
-      }
-      statusListener?.(liveStatus)
-      expect(hook.status()).toEqual(liveStatus)
-      dispose()
-    })
+    }
+    finally {
+      logs.restore()
+    }
   })
 
   it('does nothing when capabilities.localWorker is false', async () => {
@@ -217,12 +172,53 @@ describe('useDesktopLocalWorker', () => {
     })
 
     await createRoot(async (dispose) => {
-      const hook = useDesktopLocalWorker()
+      useDesktopLocalWorker()
       await settle()
       expect(mockReconcile).not.toHaveBeenCalled()
-      expect(mockOnStatusChanged).not.toHaveBeenCalled()
-      expect(hook.status()).toBeNull()
       dispose()
     })
+  })
+
+  it('keeps in-flight reconcileLocalWorker active when auth.user refreshes for the same WorkerTrustScope', async () => {
+    const pending = deferred<LocalWorkerStatus>()
+    mockReconcile.mockReturnValueOnce(pending.promise)
+
+    const abort = new AbortController()
+    const removeListenerSpy = vi.spyOn(abort.signal, 'removeEventListener')
+    const [user, setUser] = createSignal<{ id: string } | null>({ id: 'u-1' })
+    const [scope] = createSignal<WorkerTrustScope>({
+      userId: 'u-1',
+      storageAccount: storageAccountFor(TEST_HUB, 'u-1'),
+      generation: 1,
+      signal: abort.signal,
+    })
+    authMocks.loading = () => false
+    authMocks.user = user
+    authMocks.workerTrustScope = scope
+
+    const logs = captureLoggerOutput()
+    try {
+      await createRoot(async (dispose) => {
+        const result = useDesktopLocalWorker()
+        expect(result).toBeUndefined()
+        await settle()
+        expect(mockReconcile).toHaveBeenCalledTimes(1)
+
+        // Refreshing auth.user with a new object for the same scope must NOT run onCleanup or cancel the in-flight reconcile.
+        setUser({ id: 'u-1' })
+        await settle()
+        expect(removeListenerSpy).not.toHaveBeenCalled()
+        expect(mockReconcile).toHaveBeenCalledTimes(1)
+
+        // A real rejection still logs a warning instead of being swallowed as canceled.
+        pending.reject(new Error('sidecar unavailable'))
+        await settle()
+        expect(logs.messages('warn', 'desktopLocalWorker')).toHaveLength(1)
+        dispose()
+      })
+    }
+    finally {
+      logs.restore()
+    }
   })
 })

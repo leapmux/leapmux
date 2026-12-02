@@ -17,9 +17,11 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/filelock"
 	"github.com/leapmux/leapmux/util/atomicfile"
 )
 
@@ -209,7 +211,7 @@ func parseReleaseIndex(text, role string) (ReleaseEntry, error) {
 			return ReleaseEntry{}, fmt.Errorf("release index entry for %s has non-hex SHA-256", role)
 		}
 		size, err := strconv.ParseInt(fields[2], 10, 64)
-		if err != nil || size <= 0 {
+		if err != nil || size <= 0 || size > maxReleaseArchiveBytes {
 			return ReleaseEntry{}, fmt.Errorf("release index entry for %s has invalid size %q", role, fields[2])
 		}
 		archiveURL := fields[3]
@@ -229,6 +231,50 @@ func parseReleaseIndex(text, role string) (ReleaseEntry, error) {
 	}
 }
 
+type binaryCacheLockEntry struct {
+	ch   chan struct{}
+	refs int
+}
+
+var (
+	binaryCacheLocksMu sync.Mutex
+	binaryCacheLocks   = make(map[string]*binaryCacheLockEntry)
+)
+
+func acquireBinaryCacheLock(ctx context.Context, key string) (func(), error) {
+	binaryCacheLocksMu.Lock()
+	entry, ok := binaryCacheLocks[key]
+	if !ok {
+		entry = &binaryCacheLockEntry{ch: make(chan struct{}, 1)}
+		binaryCacheLocks[key] = entry
+	}
+	entry.refs++
+	binaryCacheLocksMu.Unlock()
+
+	releaseRef := func() {
+		binaryCacheLocksMu.Lock()
+		entry.refs--
+		if entry.refs == 0 {
+			delete(binaryCacheLocks, key)
+		}
+		binaryCacheLocksMu.Unlock()
+	}
+
+	select {
+	case entry.ch <- struct{}{}:
+		var once sync.Once
+		return func() {
+			once.Do(func() {
+				<-entry.ch
+				releaseRef()
+			})
+		}, nil
+	case <-ctx.Done():
+		releaseRef()
+		return nil, ctx.Err()
+	}
+}
+
 // ResolveLocalOrDownload resolves a locally cached release binary for
 // (goos, goarch), or downloads, SHA-256 verifies, extracts, and caches it.
 func (p *BinaryProvider) ResolveLocalOrDownload(ctx context.Context, goos, goarch string, onProgress ProgressFunc) (string, error) {
@@ -236,12 +282,42 @@ func (p *BinaryProvider) ResolveLocalOrDownload(ctx context.Context, goos, goarc
 	if err != nil {
 		return "", err
 	}
+	return p.resolveLocalOrDownloadEntry(ctx, goos, goarch, entry, onProgress)
+}
+
+func (p *BinaryProvider) resolveLocalOrDownloadEntry(
+	ctx context.Context,
+	goos, goarch string,
+	entry ReleaseEntry,
+	onProgress ProgressFunc,
+) (string, error) {
+	if entry.Size <= 0 || entry.Size > maxReleaseArchiveBytes {
+		return "", &SshError{
+			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
+			Message: fmt.Sprintf("release archive size %d is outside allowed range (1..%d bytes)", entry.Size, maxReleaseArchiveBytes),
+		}
+	}
 	cacheDir, err := p.effectiveCacheDir()
 	if err != nil {
 		return "", err
 	}
 	targetDir := filepath.Join(cacheDir, entry.Role+"-"+entry.SHA256)
 	targetPath := filepath.Join(targetDir, "leapmux")
+	if info, statErr := os.Stat(targetPath); statErr == nil && !info.IsDir() {
+		if err := ValidateLocalBinaryForTarget(targetPath, goos, goarch); err == nil {
+			return targetPath, nil
+		}
+	}
+
+	// Serialize concurrent cold-cache downloads for the same target path in this
+	// process so only one caller downloads and renames into the cache.
+	releaseMemLock, err := acquireBinaryCacheLock(ctx, filepath.Clean(targetPath))
+	if err != nil {
+		return "", err
+	}
+	defer releaseMemLock()
+
+	// Re-check cache now that we hold the per-target lock.
 	if info, statErr := os.Stat(targetPath); statErr == nil && !info.IsDir() {
 		if err := ValidateLocalBinaryForTarget(targetPath, goos, goarch); err == nil {
 			return targetPath, nil
@@ -264,6 +340,12 @@ func (p *BinaryProvider) ResolveLocalOrDownload(ctx context.Context, goos, goarc
 	if resp.StatusCode != http.StatusOK {
 		return "", fmt.Errorf("download release archive %s: HTTP %d", entry.URL, resp.StatusCode)
 	}
+	if resp.ContentLength > entry.Size {
+		return "", &SshError{
+			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
+			Message: fmt.Sprintf("release archive exceeds declared size (%d > %d bytes)", resp.ContentLength, entry.Size),
+		}
+	}
 
 	tmpDir, err := os.MkdirTemp("", "leapmux-ssh-dl-*")
 	if err != nil {
@@ -278,39 +360,32 @@ func (p *BinaryProvider) ResolveLocalOrDownload(ctx context.Context, goos, goarc
 	}
 
 	hasher := sha256.New()
-	totalSize := entry.Size
-	if resp.ContentLength > 0 {
-		totalSize = resp.ContentLength
+	progressReader := &countingReader{
+		r:     io.LimitReader(resp.Body, entry.Size+1),
+		total: entry.Size,
+		onPercent: func(pct int32) {
+			if onProgress != nil {
+				onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, fmt.Sprintf("Downloading %s locally", entry.Role), pct)
+			}
+		},
 	}
-	var downloaded int64
-	lastPct := int32(-1)
-	buf := make([]byte, 32*1024)
-	for {
-		n, rErr := resp.Body.Read(buf)
-		if n > 0 {
-			if _, wErr := archiveFile.Write(buf[:n]); wErr != nil {
-				_ = archiveFile.Close()
-				return "", fmt.Errorf("write temp archive: %w", wErr)
-			}
-			_, _ = hasher.Write(buf[:n])
-			downloaded += int64(n)
-			if onProgress != nil && totalSize > 0 {
-				pct := int32((downloaded * 100) / totalSize)
-				if pct > 100 {
-					pct = 100
-				}
-				if pct != lastPct {
-					lastPct = pct
-					onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, fmt.Sprintf("Downloading %s locally", entry.Role), pct)
-				}
-			}
+	downloaded, copyErr := io.Copy(io.MultiWriter(archiveFile, hasher), progressReader)
+	if copyErr != nil {
+		_ = archiveFile.Close()
+		return "", fmt.Errorf("read release archive: %w", copyErr)
+	}
+	if downloaded > entry.Size {
+		_ = archiveFile.Close()
+		return "", &SshError{
+			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
+			Message: fmt.Sprintf("release archive exceeds declared size (%d bytes)", entry.Size),
 		}
-		if errors.Is(rErr, io.EOF) {
-			break
-		}
-		if rErr != nil {
-			_ = archiveFile.Close()
-			return "", fmt.Errorf("read release archive: %w", rErr)
+	}
+	if downloaded != entry.Size {
+		_ = archiveFile.Close()
+		return "", &SshError{
+			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
+			Message: fmt.Sprintf("release archive truncated: expected %d bytes, got %d", entry.Size, downloaded),
 		}
 	}
 
@@ -331,6 +406,29 @@ func (p *BinaryProvider) ResolveLocalOrDownload(ctx context.Context, goos, goarc
 		_ = archiveFile.Close()
 		return "", fmt.Errorf("create binary cache dir: %w", err)
 	}
+
+	// Coordinate across processes around staging and renaming into targetDir so
+	// concurrent LeapMux processes never race on os.Rename (notably on Windows).
+	lockPath := filepath.Join(targetDir, ".install.lock")
+	lockFile, err := filelock.Open(lockPath, false)
+	if err != nil {
+		_ = archiveFile.Close()
+		return "", fmt.Errorf("open binary cache lock: %w", err)
+	}
+	defer func() { _ = lockFile.Close() }()
+	if err := filelock.Lock(ctx, lockFile); err != nil {
+		_ = archiveFile.Close()
+		return "", fmt.Errorf("acquire binary cache lock: %w", err)
+	}
+	defer func() { _ = filelock.Unlock(lockFile) }()
+
+	if info, statErr := os.Stat(targetPath); statErr == nil && !info.IsDir() {
+		if err := ValidateLocalBinaryForTarget(targetPath, goos, goarch); err == nil {
+			_ = archiveFile.Close()
+			return targetPath, nil
+		}
+	}
+
 	stagedFile, err := os.CreateTemp(targetDir, ".leapmux-extract-*")
 	if err != nil {
 		_ = archiveFile.Close()
@@ -364,6 +462,11 @@ func (p *BinaryProvider) ResolveLocalOrDownload(ctx context.Context, goos, goarc
 		return "", fmt.Errorf("chmod extracted binary: %w", err)
 	}
 	if err := os.Rename(stagedBin, targetPath); err != nil {
+		// On Windows, a concurrent reader holding targetPath open can reject
+		// os.Rename even after a peer already installed the valid binary.
+		if ValidateLocalBinaryForTarget(targetPath, goos, goarch) == nil {
+			return targetPath, nil
+		}
 		return "", fmt.Errorf("cache binary at %s: %w", targetPath, err)
 	}
 	cleanupStaged = false
@@ -373,6 +476,9 @@ func (p *BinaryProvider) ResolveLocalOrDownload(ctx context.Context, goos, goarc
 // maxExtractedBinaryBytes caps extracted leapmux executable size at 512 MiB to
 // prevent decompression bombs from exhausting memory or disk.
 const maxExtractedBinaryBytes = 512 * 1024 * 1024
+
+// maxReleaseArchiveBytes caps downloaded release tar.gz archives at 512 MiB.
+const maxReleaseArchiveBytes = maxExtractedBinaryBytes
 
 func extractLeapmuxFromTarGzToWriter(r io.Reader, dst io.Writer, maxBytes int64) error {
 	gz, err := gzip.NewReader(r)

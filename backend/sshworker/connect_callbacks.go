@@ -11,6 +11,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/backoffutil"
 )
 
 const (
@@ -37,17 +38,13 @@ const (
 // ConnectRegistrationCallbacksConfig configures a ConnectRegistrationCallbacks
 // adapter backed by a remote Hub's WorkerManagementService.
 type ConnectRegistrationCallbacksConfig struct {
-	// ClientForOwner returns the authenticated WorkerManagementServiceClient
-	// for ownerUserID. Required.
-	ClientForOwner func(ownerUserID string) (leapmuxv1connect.WorkerManagementServiceClient, error)
+	// Client is the authenticated WorkerManagementServiceClient for the Hub.
+	// Required.
+	Client leapmuxv1connect.WorkerManagementServiceClient
 
 	// IsWorkerLinkedElsewhere reports whether workerID is already associated
 	// with a different SSH host record than sshHostID. Optional.
-	IsWorkerLinkedElsewhere func(ctx context.Context, ownerUserID, sshHostID, workerID string) (bool, error)
-
-	// PersistWorkerID stores the association between sshHostID and workerID.
-	// Optional.
-	PersistWorkerID func(ctx context.Context, ownerUserID, sshHostID, workerID string) error
+	IsWorkerLinkedElsewhere func(ctx context.Context, sshHostID, workerID string) (bool, error)
 
 	// WaitOnlineInitialDelay overrides DefaultWaitOnlineInitialDelay.
 	WaitOnlineInitialDelay time.Duration
@@ -63,13 +60,12 @@ type ConnectRegistrationCallbacksConfig struct {
 }
 
 // ConnectRegistrationCallbacks implements RegistrationCallbacks against a
-// remote Hub's ConnectRPC WorkerManagementService. Both Desktop Distributed mode
-// and CLI Distributed mode use it so registration minting, idempotent key
-// revocation, Worker validation, and online-wait backoff stay uniform.
+// remote Hub's ConnectRPC WorkerManagementService for CLI local SSH
+// supervision, handling registration minting, idempotent key revocation,
+// Worker validation, and online-wait backoff.
 type ConnectRegistrationCallbacks struct {
-	clientForOwner          func(ownerUserID string) (leapmuxv1connect.WorkerManagementServiceClient, error)
-	isWorkerLinkedElsewhere func(ctx context.Context, ownerUserID, sshHostID, workerID string) (bool, error)
-	persistWorkerID         func(ctx context.Context, ownerUserID, sshHostID, workerID string) error
+	client                  leapmuxv1connect.WorkerManagementServiceClient
+	isWorkerLinkedElsewhere func(ctx context.Context, sshHostID, workerID string) (bool, error)
 	initialDelay            time.Duration
 	maxDelay                time.Duration
 	maxElapsed              time.Duration
@@ -101,9 +97,8 @@ func NewConnectRegistrationCallbacks(cfg ConnectRegistrationCallbacksConfig) *Co
 		clk = quartz.NewReal()
 	}
 	return &ConnectRegistrationCallbacks{
-		clientForOwner:          cfg.ClientForOwner,
+		client:                  cfg.Client,
 		isWorkerLinkedElsewhere: cfg.IsWorkerLinkedElsewhere,
-		persistWorkerID:         cfg.PersistWorkerID,
 		initialDelay:            initial,
 		maxDelay:                maxDelay,
 		maxElapsed:              maxElapsed,
@@ -111,46 +106,39 @@ func NewConnectRegistrationCallbacks(cfg ConnectRegistrationCallbacksConfig) *Co
 	}
 }
 
-func (c *ConnectRegistrationCallbacks) resolveClient(ownerUserID string) (leapmuxv1connect.WorkerManagementServiceClient, error) {
-	if c == nil || c.clientForOwner == nil {
-		return nil, errors.New("worker management client resolver is not configured")
+func (c *ConnectRegistrationCallbacks) requireClient() (leapmuxv1connect.WorkerManagementServiceClient, error) {
+	if c == nil || c.client == nil {
+		return nil, errors.New("worker management client is not configured")
 	}
-	client, err := c.clientForOwner(ownerUserID)
-	if err != nil {
-		return nil, err
-	}
-	if client == nil {
-		return nil, errors.New("worker management client is nil")
-	}
-	return client, nil
+	return c.client, nil
 }
 
-func (c *ConnectRegistrationCallbacks) MintRegistrationKey(ctx context.Context, ownerUserID, _ string) (string, string, error) {
-	client, err := c.resolveClient(ownerUserID)
+func (c *ConnectRegistrationCallbacks) MintRegistrationKey(ctx context.Context) (string, error) {
+	client, err := c.requireClient()
 	if err != nil {
-		return "", "", err
+		return "", err
 	}
 	resp, err := client.CreateRegistrationKey(ctx, &leapmuxv1.CreateRegistrationKeyRequest{})
 	if err != nil {
-		return "", "", fmt.Errorf("mint registration key on remote Hub: %w", err)
+		return "", fmt.Errorf("mint registration key on remote Hub: %w", err)
 	}
 	key := resp.GetRegistrationKey()
 	if key == "" {
-		return "", "", errors.New("remote Hub returned an empty registration key")
+		return "", errors.New("remote Hub returned an empty registration key")
 	}
-	return key, key, nil
+	return key, nil
 }
 
-func (c *ConnectRegistrationCallbacks) RevokeRegistrationKey(ctx context.Context, ownerUserID, keyID string) error {
-	if keyID == "" {
+func (c *ConnectRegistrationCallbacks) RevokeRegistrationKey(ctx context.Context, registrationKey string) error {
+	if registrationKey == "" {
 		return nil
 	}
-	client, err := c.resolveClient(ownerUserID)
+	client, err := c.requireClient()
 	if err != nil {
 		return err
 	}
 	_, err = client.RevokeRegistrationKey(ctx, &leapmuxv1.RevokeRegistrationKeyRequest{
-		RegistrationKey: keyID,
+		RegistrationKey: registrationKey,
 	})
 	if err != nil && connect.CodeOf(err) == connect.CodeNotFound {
 		return nil
@@ -158,11 +146,11 @@ func (c *ConnectRegistrationCallbacks) RevokeRegistrationKey(ctx context.Context
 	return err
 }
 
-func (c *ConnectRegistrationCallbacks) CheckWorkerExists(ctx context.Context, ownerUserID, sshHostID, workerID string) (bool, error) {
+func (c *ConnectRegistrationCallbacks) CheckWorkerExists(ctx context.Context, sshHostID, workerID string) (bool, error) {
 	if workerID == "" {
 		return false, nil
 	}
-	client, err := c.resolveClient(ownerUserID)
+	client, err := c.requireClient()
 	if err != nil {
 		return false, err
 	}
@@ -177,7 +165,7 @@ func (c *ConnectRegistrationCallbacks) CheckWorkerExists(ctx context.Context, ow
 		return false, nil
 	}
 	if c.isWorkerLinkedElsewhere != nil {
-		linked, err := c.isWorkerLinkedElsewhere(ctx, ownerUserID, sshHostID, workerID)
+		linked, err := c.isWorkerLinkedElsewhere(ctx, sshHostID, workerID)
 		if err != nil {
 			return false, err
 		}
@@ -186,13 +174,6 @@ func (c *ConnectRegistrationCallbacks) CheckWorkerExists(ctx context.Context, ow
 		}
 	}
 	return true, nil
-}
-
-func (c *ConnectRegistrationCallbacks) SetWorkerID(ctx context.Context, ownerUserID, sshHostID, workerID string) error {
-	if c == nil || c.persistWorkerID == nil {
-		return nil
-	}
-	return c.persistWorkerID(ctx, ownerUserID, sshHostID, workerID)
 }
 
 func isPermanentConnectError(err error) bool {
@@ -208,35 +189,51 @@ func isPermanentConnectError(err error) bool {
 	}
 }
 
-func (c *ConnectRegistrationCallbacks) WaitWorkerOnline(ctx context.Context, ownerUserID, workerID string) error {
+func (c *ConnectRegistrationCallbacks) WaitWorkerOnline(ctx context.Context, workerID string) error {
 	if workerID == "" {
 		return nil
 	}
-	client, err := c.resolveClient(ownerUserID)
+	client, err := c.requireClient()
 	if err != nil {
 		return err
 	}
 
-	var deadlineCh <-chan time.Time
+	waitCtx := ctx
 	if c.maxElapsed > 0 {
 		if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+			var cancelWait context.CancelCauseFunc
+			waitCtx, cancelWait = context.WithCancelCause(ctx)
 			deadlineTimer := c.clock.NewTimer(c.maxElapsed, WaitOnlineDeadlineTimerTag)
-			defer deadlineTimer.Stop()
-			deadlineCh = deadlineTimer.C
+			doneWatch := make(chan struct{})
+			go func() {
+				defer close(doneWatch)
+				select {
+				case <-deadlineTimer.C:
+					cancelWait(context.DeadlineExceeded)
+				case <-waitCtx.Done():
+				}
+			}()
+			defer func() {
+				cancelWait(nil)
+				deadlineTimer.Stop()
+				<-doneWatch
+			}()
 		}
 	}
 
-	delay := c.initialDelay
+	retry, err := backoffutil.NewRetry(c.initialDelay, c.maxDelay, 1.5, 0, 0)
+	if err != nil {
+		return err
+	}
 	for {
-		select {
-		case <-ctx.Done():
-			return ctx.Err()
-		case <-deadlineCh:
-			return context.DeadlineExceeded
-		default:
+		if waitCtx.Err() != nil {
+			return context.Cause(waitCtx)
 		}
 
-		resp, err := client.GetWorker(ctx, &leapmuxv1.GetWorkerRequest{WorkerId: workerID})
+		resp, err := client.GetWorker(waitCtx, &leapmuxv1.GetWorkerRequest{WorkerId: workerID})
+		if waitCtx.Err() != nil {
+			return context.Cause(waitCtx)
+		}
 		if err == nil {
 			if resp.GetWorker().GetOnline() {
 				return nil
@@ -245,21 +242,14 @@ func (c *ConnectRegistrationCallbacks) WaitWorkerOnline(ctx context.Context, own
 			return err
 		}
 
+		delay, _ := retry.Peek()
+		retry.Commit()
 		timer := c.clock.NewTimer(delay, WaitOnlinePollTimerTag)
 		select {
-		case <-ctx.Done():
+		case <-waitCtx.Done():
 			timer.Stop()
-			return ctx.Err()
-		case <-deadlineCh:
-			timer.Stop()
-			return context.DeadlineExceeded
+			return context.Cause(waitCtx)
 		case <-timer.C:
 		}
-
-		next := time.Duration(float64(delay) * 1.5)
-		if next > c.maxDelay {
-			next = c.maxDelay
-		}
-		delay = next
 	}
 }

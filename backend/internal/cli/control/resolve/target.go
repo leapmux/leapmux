@@ -187,6 +187,22 @@ const (
 	SshPrefix = "ssh:"
 )
 
+// StripSshPrefix recognizes either an "ssh:<target>" selector or an "ssh://..."
+// URI target. For "ssh://..." (case-insensitive) it preserves the full URI so
+// callers never corrupt it into "//..."; for "ssh:<target>" it strips the
+// "ssh:" prefix and trims surrounding whitespace, returning ("", true) when
+// nothing follows the colon.
+func StripSshPrefix(raw string) (string, bool) {
+	trimmed := strings.TrimSpace(raw)
+	if len(trimmed) >= len("ssh://") && strings.EqualFold(trimmed[:len("ssh://")], "ssh://") {
+		return trimmed, true
+	}
+	if rest, ok := strings.CutPrefix(trimmed, SshPrefix); ok {
+		return strings.TrimSpace(rest), true
+	}
+	return "", false
+}
+
 // MinPrefixLength is the shortest id prefix that a target accepts. A shorter
 // one matches too many ids to be useful.
 const MinPrefixLength = 4
@@ -353,8 +369,8 @@ func Canonical(ctx context.Context, l Listing, kind Kind, input string) (Target,
 		return l.byTitle(ctx, kind, strings.TrimPrefix(selector, titlePrefix))
 	case strings.HasPrefix(selector, namePrefix):
 		return l.byName(ctx, kind, strings.TrimPrefix(selector, namePrefix))
-	case kind == KindWorker && strings.HasPrefix(selector, SshPrefix):
-		target := strings.TrimSpace(strings.TrimPrefix(selector, SshPrefix))
+	case kind == KindWorker && isSshWorkerSelector(selector):
+		target, _ := StripSshPrefix(selector)
 		if target == "" {
 			return Target{}, cli.Usagef(`"ssh:" needs an SSH target after the colon`)
 		}
@@ -491,13 +507,18 @@ func ExplicitID(kind Kind, selector string) string {
 		}
 		return ""
 	}
-	if strings.HasPrefix(input, titlePrefix) || strings.HasPrefix(input, namePrefix) || strings.HasPrefix(input, SshPrefix) {
+	if strings.HasPrefix(input, titlePrefix) || strings.HasPrefix(input, namePrefix) || isSshWorkerSelector(input) {
 		return ""
 	}
 	if isCompleteTargetID(kind, input) {
 		return input
 	}
 	return ""
+}
+
+func isSshWorkerSelector(input string) bool {
+	_, ok := StripSshPrefix(input)
+	return ok
 }
 
 // IsGeneratedID reports whether s has the length and ASCII alphabet of a

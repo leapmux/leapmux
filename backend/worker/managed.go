@@ -10,7 +10,6 @@ import (
 	"sync/atomic"
 	"time"
 
-	"connectrpc.com/connect/v2"
 	"github.com/coder/quartz"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -20,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/lifecycle"
 	"github.com/leapmux/leapmux/util/drain"
+	"github.com/leapmux/leapmux/util/huburl"
 	"github.com/leapmux/leapmux/worker/busywork"
 )
 
@@ -209,6 +209,10 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 
 	readyCh := make(chan struct{})
 	var readyOnce sync.Once
+	// Capture only the fields needed by OnDeregister so the long-lived closure
+	// does not retain ManagedConfig's registration callbacks or *workerconfig.Config.
+	leaseDataDir := wcfg.DataDir
+	onDeregister := cfg.OnDeregister
 	runCfg := RunConfig{
 		HubEndpoint:      cfg.HubEndpoint,
 		Directory:        lease,
@@ -217,6 +221,7 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 		WorkerID:         state.WorkerID,
 		Name:             cfg.Name,
 		EncryptionMode:   encMode,
+		UseLoginShell:    true,
 		SshEnabled:       cfg.SshEnabled,
 		ControlCLI:       cfg.ControlCLI,
 		ShutdownDeadline: shutdownDeadline,
@@ -231,19 +236,20 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 		},
 		OnConnectionState: cfg.OnConnectionState,
 		OnDeregister: func() error {
-			clearErr := workerconfig.ClearRegistration(&workerconfig.Config{DataDir: wcfg.DataDir})
+			clearErr := workerconfig.ClearRegistration(&workerconfig.Config{DataDir: leaseDataDir})
 			var cbErr error
-			if cfg.OnDeregister != nil {
-				cbErr = cfg.OnDeregister()
+			if onDeregister != nil {
+				cbErr = onDeregister()
 			}
 			return errors.Join(clearErr, cbErr)
 		},
 	}
 
 	leaseTransferred = true
+	runFn := deps.run
 	go func() {
 		defer close(inst.runDone)
-		inst.runErr = deps.run(runCtx, runCfg)
+		inst.runErr = runFn(runCtx, runCfg)
 	}()
 
 	if deps.beforeSelect != nil {
@@ -253,9 +259,7 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 	select {
 	case <-readyCh:
 		if err := ctx.Err(); err != nil {
-			inst.shutdownDeadline.Start()
-			inst.cancelRun()
-			<-inst.runDone
+			_ = inst.Stop()
 			return nil, err
 		}
 		return inst, nil
@@ -266,11 +270,21 @@ func startManaged(ctx context.Context, cfg ManagedConfig, deps managedDeps) (*Ma
 		}
 		return nil, errors.New("worker exited before becoming ready")
 	case <-ctx.Done():
-		inst.shutdownDeadline.Start()
-		inst.cancelRun()
-		<-inst.runDone
+		_ = inst.Stop()
 		return nil, ctx.Err()
 	}
+}
+
+type managedRegistrationStore struct {
+	*workerconfig.Config
+	savePending func(wcfg *workerconfig.Config, p *workerconfig.PendingRegistration) error
+}
+
+func (s managedRegistrationStore) SavePendingRegistration(p *workerconfig.PendingRegistration) error {
+	if s.savePending != nil {
+		return s.savePending(s.Config, p)
+	}
+	return s.Config.SavePendingRegistration(p)
 }
 
 func ensureManagedRegistration(
@@ -280,143 +294,37 @@ func ensureManagedRegistration(
 	cfg ManagedConfig,
 	deps managedDeps,
 ) (*workerconfig.State, *noiseutil.CompositeKeypair, error) {
-	// Step 1: Load existing state.json and remove any leftover pending record.
-	state, err := wcfg.LoadState()
-	if err != nil {
-		return nil, nil, fmt.Errorf("load worker state: %w", err)
-	}
-	if state != nil && state.Registered() {
-		if state.HubURL != hubURL {
-			return nil, nil, fmt.Errorf("worker state belongs to Hub %q, expected %q", state.HubURL, hubURL)
-		}
-		ck, keyErr := state.UsableKeypair()
-		if keyErr != nil {
-			return nil, nil, keyErr
-		}
-		if rmErr := wcfg.RemovePendingRegistration(); rmErr != nil {
-			slog.Warn("failed to remove leftover pending registration", "dir", wcfg.DataDir, "error", rmErr)
-		}
-		return state, ck, nil
-	}
-
-	// Step 2 & 3: Recover an interrupted pending-registration.json before minting
-	// a fresh key.
-	pending, err := wcfg.LoadPendingRegistration()
-	if err != nil {
-		return nil, nil, fmt.Errorf("load pending registration: %w", err)
-	}
-	if pending != nil {
-		if pending.HubURL != hubURL {
-			return nil, nil, fmt.Errorf("pending registration belongs to Hub %q, expected %q", pending.HubURL, hubURL)
-		}
-		ck, keyErr := pending.CompositeKeypair()
-		if keyErr != nil {
-			return nil, nil, fmt.Errorf("restore pending keypair: %w", keyErr)
-		}
-		regOpts, optErr := hub.RegistrationOptionsFromKeypair(pending.AttemptID, pending.RegKey, ck)
-		if optErr != nil {
-			return nil, nil, optErr
-		}
-		regOpts.Deadline = deps.registrationDeadline
-
-		res, regErr := deps.register(ctx, cfg.HubEndpoint, regOpts)
-		if regErr == nil {
-			st := &workerconfig.State{
-				HubURL:      hubURL,
-				WorkerID:    res.WorkerID,
-				AuthToken:   res.AuthToken,
-				KeyMaterial: pending.KeyMaterial,
+	res, err := hub.EnsureDurableRegistration(ctx, hub.DurableRegistrationOptions{
+		Config:               wcfg,
+		Store:                managedRegistrationStore{Config: wcfg, savePending: deps.savePending},
+		Endpoint:             cfg.HubEndpoint,
+		TargetHubURL:         hubURL,
+		SameHubURL:           huburl.Same,
+		RequireUsableKeypair: true,
+		AcquireKey: func(acquireCtx context.Context) (string, error) {
+			if cfg.MintRegistrationKey == nil {
+				return "", errors.New("worker: ManagedConfig.MintRegistrationKey is required to register this worker")
 			}
-			if saveErr := wcfg.SaveState(st); saveErr != nil {
-				return nil, nil, fmt.Errorf("save recovered worker state: %w", saveErr)
+			regKey, mintErr := cfg.MintRegistrationKey(acquireCtx)
+			if mintErr != nil {
+				return "", fmt.Errorf("mint registration key: %w", mintErr)
 			}
-			if rmErr := wcfg.RemovePendingRegistration(); rmErr != nil {
-				slog.Warn("failed to remove recovered pending registration", "dir", wcfg.DataDir, "error", rmErr)
+			regKey = strings.TrimSpace(regKey)
+			if regKey == "" {
+				return "", errors.New("mint registration key returned an empty key")
 			}
-			return st, ck, nil
-		}
-		if errors.Is(regErr, hub.ErrRegistrationRefused) {
-			if rmErr := wcfg.RemovePendingRegistration(); rmErr != nil {
-				slog.Warn("failed to remove refused pending registration", "dir", wcfg.DataDir, "error", rmErr)
-			}
-			revokeRegistrationKeyBestEffort(cfg.RevokeRegistrationKey, pending.RegKey, deps.revokeTimeout)
-			code := connect.CodeOf(regErr)
-			if code != connect.CodeUnauthenticated && code != connect.CodeFailedPrecondition {
-				return nil, nil, regErr
-			}
-			// Expired/consumed key or orphaned attempt: fall through to mint fresh.
-		} else {
-			// Retain pending-registration.json and its key so a retry can reclaim
-			// a committed Worker via RecoverRegistration.
-			return nil, nil, regErr
-		}
-	}
-
-	// Step 4: Mint a new registration key, persist pending-registration.json
-	// before calling the Hub, and save state.json on success.
-	if cfg.MintRegistrationKey == nil {
-		return nil, nil, errors.New("worker: ManagedConfig.MintRegistrationKey is required to register this worker")
-	}
-	regKey, err := cfg.MintRegistrationKey(ctx)
+			return regKey, nil
+		},
+		OnRefusedKey: func(_ context.Context, key string, _ error) {
+			revokeRegistrationKeyBestEffort(cfg.RevokeRegistrationKey, key, deps.revokeTimeout)
+		},
+		RegistrationDeadline: deps.registrationDeadline,
+		Register:             deps.register,
+	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("mint registration key: %w", err)
-	}
-	regKey = strings.TrimSpace(regKey)
-	if regKey == "" {
-		return nil, nil, errors.New("mint registration key returned an empty key")
-	}
-
-	attemptID, err := lifecycle.NewAttemptID()
-	if err != nil {
-		revokeRegistrationKeyBestEffort(cfg.RevokeRegistrationKey, regKey, deps.revokeTimeout)
-		return nil, nil, fmt.Errorf("generate registration attempt id: %w", err)
-	}
-	newPending := &workerconfig.PendingRegistration{
-		AttemptID: attemptID,
-		HubURL:    hubURL,
-		RegKey:    regKey,
-	}
-	ck, err := newPending.GenerateKeypair()
-	if err != nil {
-		revokeRegistrationKeyBestEffort(cfg.RevokeRegistrationKey, regKey, deps.revokeTimeout)
-		return nil, nil, fmt.Errorf("generate worker keypair: %w", err)
-	}
-	if err := deps.savePending(wcfg, newPending); err != nil {
-		revokeRegistrationKeyBestEffort(cfg.RevokeRegistrationKey, regKey, deps.revokeTimeout)
-		return nil, nil, fmt.Errorf("save pending registration: %w", err)
-	}
-	regOpts, err := hub.RegistrationOptionsFromKeypair(attemptID, regKey, ck)
-	if err != nil {
-		_ = wcfg.RemovePendingRegistration()
-		revokeRegistrationKeyBestEffort(cfg.RevokeRegistrationKey, regKey, deps.revokeTimeout)
 		return nil, nil, err
 	}
-	regOpts.Deadline = deps.registrationDeadline
-
-	res, regErr := deps.register(ctx, cfg.HubEndpoint, regOpts)
-	if regErr != nil {
-		if errors.Is(regErr, hub.ErrRegistrationRefused) {
-			if rmErr := wcfg.RemovePendingRegistration(); rmErr != nil {
-				slog.Warn("failed to remove refused pending registration", "dir", wcfg.DataDir, "error", rmErr)
-			}
-			revokeRegistrationKeyBestEffort(cfg.RevokeRegistrationKey, regKey, deps.revokeTimeout)
-		}
-		return nil, nil, regErr
-	}
-
-	st := &workerconfig.State{
-		HubURL:      hubURL,
-		WorkerID:    res.WorkerID,
-		AuthToken:   res.AuthToken,
-		KeyMaterial: newPending.KeyMaterial,
-	}
-	if err := wcfg.SaveState(st); err != nil {
-		return nil, nil, fmt.Errorf("save worker state: %w", err)
-	}
-	if rmErr := wcfg.RemovePendingRegistration(); rmErr != nil {
-		slog.Warn("failed to remove completed pending registration", "dir", wcfg.DataDir, "error", rmErr)
-	}
-	return st, ck, nil
+	return res.State, res.CompositeKey, nil
 }
 
 func revokeRegistrationKeyBestEffort(

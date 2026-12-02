@@ -1,0 +1,138 @@
+import type { ManagedSshHost } from '~/api/sshHosts'
+import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
+import type { WorkerInfo } from '~/lib/workerInfoCache'
+import { getCapabilities, localWorkerId } from '~/api/platformBridge'
+import { SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { isLocalWorker } from '~/lib/workerLocality'
+import { workerInfoStore } from '~/stores/workerInfo.store'
+
+/** An online Worker with SSH host management enabled (`sshHostsEnabled === true`). */
+export interface SshGatewayWorker {
+  id: string
+  name: string
+  isLocal?: boolean
+}
+
+/** Resolves a display name for a gateway Worker from `workerInfo`, falling back to its ID. */
+export function resolveGatewayName(
+  gatewayWorkerId: string,
+  workerInfo: (id: string) => WorkerInfo | null,
+): string {
+  return workerInfo(gatewayWorkerId)?.name || gatewayWorkerId
+}
+
+/**
+ * Derives the list of online SSH-capable gateway Workers, placing the local
+ * Worker first when present and preserving relative order otherwise.
+ */
+export function deriveSshGatewayWorkers(
+  workers: readonly Worker[],
+  workerInfo: (id: string) => WorkerInfo | null,
+  locality?: { localSolo?: boolean, localWorkerId?: string },
+): SshGatewayWorker[] {
+  const localSolo = locality?.localSolo ?? false
+  const localId = locality?.localWorkerId ?? ''
+  const local: SshGatewayWorker[] = []
+  const remote: SshGatewayWorker[] = []
+  for (const w of workers) {
+    if (!w.online)
+      continue
+    const info = workerInfo(w.id)
+    if (info?.sshHostsEnabled !== true)
+      continue
+    const isLocal = isLocalWorker(workers, w.id, localSolo, localId)
+    const entry: SshGatewayWorker = {
+      id: w.id,
+      name: info.name || w.id,
+      ...(isLocal
+        ? { isLocal: true }
+        : {}),
+    }
+    if (isLocal)
+      local.push(entry)
+    else
+      remote.push(entry)
+  }
+  return [
+    ...local,
+    ...remote,
+  ]
+}
+
+/**
+ * Derives online SSH-capable gateway Workers using the current platform
+ * capabilities, reactive Distributed `localWorkerId`, and `workerInfoStore`.
+ */
+export function deriveCurrentSshGatewayWorkers(
+  workers: readonly Worker[],
+  workerInfo: (id: string) => WorkerInfo | null = workerInfoStore.workerInfo,
+): SshGatewayWorker[] {
+  const caps = getCapabilities()
+  return deriveSshGatewayWorkers(workers, workerInfo, {
+    localSolo: caps.localSolo,
+    localWorkerId: localWorkerId(caps),
+  })
+}
+
+/**
+ * Returns true when more than one distinct SSH gateway Worker ID exists across
+ * the online gateways and saved SSH host entries.
+ */
+export function hasMultipleSshGateways(
+  gatewayWorkerIds: Iterable<string>,
+  sshHosts: readonly ManagedSshHost[],
+): boolean {
+  const gatewayIds = new Set<string>()
+  for (const id of gatewayWorkerIds) {
+    if (id)
+      gatewayIds.add(id)
+    if (gatewayIds.size > 1)
+      return true
+  }
+  for (const entry of sshHosts) {
+    if (entry.gatewayWorkerId)
+      gatewayIds.add(entry.gatewayWorkerId)
+    if (gatewayIds.size > 1)
+      return true
+  }
+  return false
+}
+
+export function managedSshHostKey(gatewayWorkerId: string, hostId: string): string {
+  return `${encodeURIComponent(gatewayWorkerId)}:${encodeURIComponent(hostId)}`
+}
+
+function sshHostStateRank(host: SshHost): number {
+  const state = host.status?.state
+  if (state === SshHostState.CONNECTED)
+    return 3
+  if (state === SshHostState.CONNECTING || state === SshHostState.RECONNECTING)
+    return 2
+  if (state === SshHostState.ERROR)
+    return 1
+  return 0
+}
+
+function shouldReplaceWorkerHost(existing: ManagedSshHost, candidate: ManagedSshHost): boolean {
+  const candidateRank = sshHostStateRank(candidate.host)
+  const existingRank = sshHostStateRank(existing.host)
+  if (candidateRank !== existingRank)
+    return candidateRank > existingRank
+  if (candidate.gatewayWorkerId !== existing.gatewayWorkerId)
+    return candidate.gatewayWorkerId < existing.gatewayWorkerId
+  return candidate.host.id < existing.host.id
+}
+
+export function buildSshHostByWorkerId(hosts: readonly ManagedSshHost[]): Map<string, ManagedSshHost> {
+  const byWorker = new Map<string, ManagedSshHost>()
+  for (const entry of hosts) {
+    const workerId = entry.host.workerId
+    if (!workerId)
+      continue
+    const existing = byWorker.get(workerId)
+    if (!existing || shouldReplaceWorkerHost(existing, entry))
+      byWorker.set(workerId, entry)
+  }
+  return byWorker
+}

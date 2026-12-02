@@ -2,6 +2,8 @@ package control
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -9,6 +11,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -17,8 +20,11 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/cli"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/sshworker"
 )
 
@@ -63,7 +69,6 @@ func TestLocalSshManagerDistributedMode(t *testing.T) {
 		UserID:      "usr-1",
 	})
 	require.NoError(t, err)
-	require.NotNil(t, client.StreamHTTPClient)
 
 	storePath := filepath.Join(t.TempDir(), "ssh-hosts.json")
 	store := NewLocalSshHostStore(storePath)
@@ -265,8 +270,273 @@ func TestLocalSshManager_RemoveDeregistersBeforeStopRemoteAndWaitFailsFast(t *te
 	waitCtx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	start := time.Now()
-	waitErr := cb.WaitWorkerOnline(waitCtx, "usr-1", "wrk-does-not-exist")
+	waitErr := cb.WaitWorkerOnline(waitCtx, "wrk-does-not-exist")
 	require.Error(t, waitErr)
 	assert.Equal(t, connect.CodeNotFound, connect.CodeOf(waitErr))
 	assert.Less(t, time.Since(start), 2*time.Second, "permanent ConnectRPC error must fail fast")
+}
+
+func TestLocalSshManager_StartBridgeRejectsLocalIPCHubWithoutDialPipe(t *testing.T) {
+	t.Parallel()
+
+	localURL := "unix:" + filepath.Join(t.TempDir(), "solo.sock")
+	client := &HubClient{HubURL: localURL, UserID: "usr-1"}
+	store := NewLocalSshHostStore(filepath.Join(t.TempDir(), "ssh-hosts.json"))
+	mgr, err := NewLocalSshManager(client, store)
+	require.NoError(t, err)
+	mgr.Runner = &sshworker.Runner{SSHBinary: "/nonexistent/leapmux-test-ssh-bin"}
+
+	_, _, err = mgr.StartBridge(t.Context(), LocalConnectOptions{
+		Config: &leapmuxv1.SshHostConfig{
+			Target:        "gpu-box",
+			TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE,
+		},
+	}, true)
+	require.Error(t, err)
+	cliErr := cli.FromError(err)
+	assert.Equal(t, cli.CodeUsage, cliErr.Code, "must fail fast with CodeUsage for local-IPC Hub without DialPipe; got %v", err)
+	assert.Contains(t, cliErr.Message, "local-IPC Hub")
+}
+
+func TestLocalSshManager_ListWithOnlineMapSkipsListWorkers(t *testing.T) {
+	t.Parallel()
+
+	listCalls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		listCalls++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	t.Cleanup(srv.Close)
+
+	client, err := newHubClient(srv.URL, &CredentialFile{AccessToken: "tok", UserID: "usr-1"})
+	require.NoError(t, err)
+	store := NewLocalSshHostStore(filepath.Join(t.TempDir(), "ssh-hosts.json"))
+	host, err := store.Upsert(srv.URL, "usr-1", &leapmuxv1.SshHostConfig{Target: "gpu-box"})
+	require.NoError(t, err)
+	require.NoError(t, store.SetWorkerID(srv.URL, "usr-1", host.GetId(), "wrk-online"))
+
+	mgr, err := NewLocalSshManager(client, store)
+	require.NoError(t, err)
+
+	listed, err := mgr.ListWithOnlineMap(t.Context(), map[string]bool{"wrk-online": true})
+	require.NoError(t, err)
+	require.Len(t, listed, 1)
+	assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, listed[0].GetStatus().GetState())
+	assert.Zero(t, listCalls, "pre-fetched online map must skip ListWorkers and GetWorker RPCs")
+
+	offlineListed, err := mgr.ListWithOnlineMap(t.Context(), map[string]bool{})
+	require.NoError(t, err)
+	require.Len(t, offlineListed, 1)
+	assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED, offlineListed[0].GetStatus().GetState())
+	assert.Zero(t, listCalls, "empty non-nil pre-fetched map must still skip ListWorkers RPCs")
+}
+
+func TestLocalSshManager_StartBridgeTrustHostKeyRefusesChangedWithoutBypass(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh script runs on Unix")
+	}
+	t.Parallel()
+
+	binDir := t.TempDir()
+	sshBin := filepath.Join(binDir, "ssh")
+	script := "#!/bin/sh\n" +
+		"for arg in \"$@\"; do\n" +
+		"  if [ \"$arg\" = \"-G\" ]; then\n" +
+		"    printf 'hostname changed.example\\nport 22\\n'\n" +
+		"    exit 0\n" +
+		"  fi\n" +
+		"done\n" +
+		"echo '@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@' >&2\n" +
+		"echo '@    WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED!     @' >&2\n" +
+		"echo '@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@' >&2\n" +
+		"echo 'Host key verification failed.' >&2\n" +
+		"exit 255\n"
+	testutil.WriteExecutable(t, sshBin, script)
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	t.Cleanup(srv.Close)
+
+	client, err := newHubClient(srv.URL, &CredentialFile{AccessToken: "tok", UserID: "usr-1"})
+	require.NoError(t, err)
+	store := NewLocalSshHostStore(filepath.Join(t.TempDir(), "ssh-hosts.json"))
+	mgr, err := NewLocalSshManager(client, store)
+	require.NoError(t, err)
+	mgr.Runner = &sshworker.Runner{SSHBinary: sshBin}
+
+	host, cleanup, err := mgr.StartBridge(t.Context(), LocalConnectOptions{
+		Config: &leapmuxv1.SshHostConfig{
+			Target:        "changed.example",
+			TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT,
+		},
+		TrustHostKey: true,
+	}, false)
+	if cleanup != nil {
+		_ = cleanup()
+	}
+	require.Error(t, err)
+	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, sshworker.ErrorCodeOf(err))
+	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, host.GetStatus().GetErrorCode())
+}
+
+func TestLocalSshHostStore_PreservesUnixAndHTTPSubpathCase(t *testing.T) {
+	t.Parallel()
+
+	store := NewLocalSshHostStore(filepath.Join(t.TempDir(), "ssh-hosts.json"))
+
+	// Local unix: socket paths are case-sensitive and must stay isolated.
+	upperSock, err := store.Upsert("unix:/tmp/Hub.sock", "usr-1", &leapmuxv1.SshHostConfig{
+		Target:      "gpu-box",
+		DisplayName: "Upper Sock",
+	})
+	require.NoError(t, err)
+	lowerSock, err := store.Upsert("unix:/tmp/hub.sock", "usr-1", &leapmuxv1.SshHostConfig{
+		Target:      "gpu-box",
+		DisplayName: "Lower Sock",
+	})
+	require.NoError(t, err)
+	assert.NotEqual(t, upperSock.GetId(), lowerSock.GetId(), "case-distinct unix socket hubs must not collide")
+
+	upperList, err := store.List("unix:/tmp/Hub.sock", "usr-1")
+	require.NoError(t, err)
+	require.Len(t, upperList, 1)
+	assert.Equal(t, "Upper Sock", upperList[0].GetConfig().GetDisplayName())
+
+	lowerList, err := store.List("unix:/tmp/hub.sock", "usr-1")
+	require.NoError(t, err)
+	require.Len(t, lowerList, 1)
+	assert.Equal(t, "Lower Sock", lowerList[0].GetConfig().GetDisplayName())
+
+	require.NoError(t, store.SetWorkerID("unix:/tmp/Hub.sock", "usr-1", upperSock.GetId(), "wrk-upper"))
+	lowerAfterSet, err := store.List("unix:/tmp/hub.sock", "usr-1")
+	require.NoError(t, err)
+	require.Len(t, lowerAfterSet, 1)
+	assert.Empty(t, lowerAfterSet[0].GetWorkerId())
+
+	// HTTP(S) subpaths are case-sensitive and must stay isolated.
+	upperPath, err := store.Upsert("https://hub.example/App", "usr-1", &leapmuxv1.SshHostConfig{
+		Target:      "gpu-box",
+		DisplayName: "Upper App",
+	})
+	require.NoError(t, err)
+	lowerPath, err := store.Upsert("https://hub.example/app", "usr-1", &leapmuxv1.SshHostConfig{
+		Target:      "gpu-box",
+		DisplayName: "Lower App",
+	})
+	require.NoError(t, err)
+	assert.NotEqual(t, upperPath.GetId(), lowerPath.GetId(), "case-distinct HTTP subpaths must not collide")
+
+	upperPathList, err := store.List("https://hub.example/App", "usr-1")
+	require.NoError(t, err)
+	require.Len(t, upperPathList, 1)
+	assert.Equal(t, "Upper App", upperPathList[0].GetConfig().GetDisplayName())
+
+	lowerPathList, err := store.List("https://hub.example/app", "usr-1")
+	require.NoError(t, err)
+	require.Len(t, lowerPathList, 1)
+	assert.Equal(t, "Lower App", lowerPathList[0].GetConfig().GetDisplayName())
+
+	// Scheme and host remain case-insensitive, and trailing slashes still match.
+	matched, err := store.Upsert("HTTPS://HUB.EXAMPLE/App/", "usr-1", &leapmuxv1.SshHostConfig{
+		Target:      "gpu-box",
+		DisplayName: "Upper App Updated",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, upperPath.GetId(), matched.GetId())
+
+	canonicalList, err := store.List("https://hub.example/App", "usr-1")
+	require.NoError(t, err)
+	require.Len(t, canonicalList, 1)
+	assert.Equal(t, "Upper App Updated", canonicalList[0].GetConfig().GetDisplayName())
+
+	// Deleting one case-distinct socket hub leaves the other intact.
+	_, err = store.Delete("unix:/tmp/Hub.sock", "usr-1", upperSock.GetId())
+	require.NoError(t, err)
+	lowerAfterDelete, err := store.List("unix:/tmp/hub.sock", "usr-1")
+	require.NoError(t, err)
+	require.Len(t, lowerAfterDelete, 1)
+}
+
+type pagedListWorkersStub struct {
+	leapmuxv1connect.UnimplementedWorkerManagementServiceHandler
+	onList func(req *leapmuxv1.ListWorkersRequest) (*leapmuxv1.ListWorkersResponse, error)
+}
+
+func (s *pagedListWorkersStub) ListWorkers(_ context.Context, req *leapmuxv1.ListWorkersRequest) (*leapmuxv1.ListWorkersResponse, error) {
+	return s.onList(req)
+}
+
+func newListWorkersTestClient(t *testing.T, onList func(req *leapmuxv1.ListWorkersRequest) (*leapmuxv1.ListWorkersResponse, error)) *HubClient {
+	t.Helper()
+	rpcServer := connect.NewServer()
+	leapmuxv1connect.RegisterWorkerManagementServiceHandler(rpcServer, &pagedListWorkersStub{onList: onList})
+	mux := http.NewServeMux()
+	connecthttp.Mount(mux, rpcServer)
+	srv := httptest.NewServer(mux)
+	t.Cleanup(srv.Close)
+
+	client, err := newHubClient(srv.URL, &CredentialFile{AccessToken: "tok-1", UserID: "usr-1"})
+	require.NoError(t, err)
+	return client
+}
+
+func TestListWorkersOnlineMap_UsesMaxPageLimitAndGuardsPagination(t *testing.T) {
+	t.Parallel()
+
+	t.Run("requests contracts.MaxPageLimit", func(t *testing.T) {
+		t.Parallel()
+		var gotLimit int32
+		client := newListWorkersTestClient(t, func(req *leapmuxv1.ListWorkersRequest) (*leapmuxv1.ListWorkersResponse, error) {
+			gotLimit = req.GetPage().GetLimit()
+			return &leapmuxv1.ListWorkersResponse{
+				Workers: []*leapmuxv1.Worker{{Id: "wrk-1", Online: true}},
+			}, nil
+		})
+
+		online, err := listWorkersOnlineMap(t.Context(), client)
+		require.NoError(t, err)
+		assert.Equal(t, int32(contracts.MaxPageLimit), gotLimit)
+		assert.Equal(t, map[string]bool{"wrk-1": true}, online)
+	})
+
+	t.Run("stalled cursor returns error at call 2", func(t *testing.T) {
+		t.Parallel()
+		var calls atomic.Int32
+		client := newListWorkersTestClient(t, func(req *leapmuxv1.ListWorkersRequest) (*leapmuxv1.ListWorkersResponse, error) {
+			n := calls.Add(1)
+			if n > 5 {
+				return nil, errors.New("test safety cap exceeded")
+			}
+			return &leapmuxv1.ListWorkersResponse{
+				Workers: []*leapmuxv1.Worker{{Id: fmt.Sprintf("wrk-%d", n), Online: true}},
+				Page:    &leapmuxv1.PageResponse{NextCursor: "stuck-cursor"},
+			}, nil
+		})
+
+		online, err := listWorkersOnlineMap(t.Context(), client)
+		require.Error(t, err)
+		assert.Nil(t, online)
+		assert.Equal(t, int32(2), calls.Load(), "must stop immediately when cursor repeats on call 2")
+	})
+
+	t.Run("runaway pagination stops at localSshMaxListPages", func(t *testing.T) {
+		t.Parallel()
+		var calls atomic.Int32
+		client := newListWorkersTestClient(t, func(req *leapmuxv1.ListWorkersRequest) (*leapmuxv1.ListWorkersResponse, error) {
+			n := calls.Add(1)
+			if int(n) > localSshMaxListPages+5 {
+				return nil, errors.New("test safety cap exceeded")
+			}
+			return &leapmuxv1.ListWorkersResponse{
+				Workers: []*leapmuxv1.Worker{{Id: fmt.Sprintf("wrk-%d", n), Online: true}},
+				Page:    &leapmuxv1.PageResponse{NextCursor: fmt.Sprintf("cur-%d", n)},
+			}, nil
+		})
+
+		online, err := listWorkersOnlineMap(t.Context(), client)
+		require.Error(t, err)
+		assert.Nil(t, online)
+		assert.Equal(t, int32(localSshMaxListPages), calls.Load())
+	})
 }

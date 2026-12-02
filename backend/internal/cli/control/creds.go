@@ -18,6 +18,7 @@ import (
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/util/atomicfile"
+	"github.com/leapmux/leapmux/util/huburl"
 )
 
 // CredentialFile is the per-hub credential payload stored under
@@ -106,61 +107,32 @@ func (c *CredentialFile) ExpiryState(now time.Time) CredentialExpiryState {
 	return st
 }
 
-// CanonicalHubURL returns the normalized form of raw for storage and display.
-// Surrounding whitespace is trimmed. Local IPC URLs (unix:/npipe:) are returned
-// verbatim after trimming because socket paths are case- and slash-sensitive.
-// Parseable URLs with a host have their scheme and host lowercased and trailing
-// slashes stripped from the path; other inputs fall back to stripping trailing
-// slashes.
+// CanonicalHubURL returns the normalized form of raw for storage, display, and
+// comparison via the shared huburl package.
 func CanonicalHubURL(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" || locallisten.IsLocal(trimmed) {
-		return trimmed
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil || u.Host == "" {
-		return strings.TrimRight(trimmed, "/")
-	}
-	u.Scheme = strings.ToLower(u.Scheme)
-	u.Host = strings.ToLower(u.Host)
-	u.Path = strings.TrimRight(u.Path, "/")
-	if u.RawPath != "" {
-		u.RawPath = strings.TrimRight(u.RawPath, "/")
-	}
-	return u.String()
+	return huburl.Canonical(raw)
 }
 
-// SameHubURL reports whether a and b identify the same hub. Remote HTTP(S) URLs
-// compare case-insensitively on scheme and host, ignore trailing path slashes,
-// and match by HubHost key; local IPC socket URLs compare verbatim after
-// trimming whitespace.
+// SameHubURL reports whether a and b identify the same non-empty Hub URL after
+// canonicalization.
 func SameHubURL(a, b string) bool {
-	ca := CanonicalHubURL(a)
-	cb := CanonicalHubURL(b)
-	if ca == "" || cb == "" {
-		return false
-	}
-	if ca == cb {
-		return true
-	}
-	if locallisten.IsLocal(ca) || locallisten.IsLocal(cb) {
-		return false
-	}
-	ha, errA := HubHost(ca)
-	hb, errB := HubHost(cb)
-	return errA == nil && errB == nil && ha == hb
+	return huburl.Same(a, b)
 }
 
-// HubHost extracts a collision-free filesystem key for hubURL, preserving
-// scheme, hostname, port, and any non-root base path.
+// HubHost extracts a collision-free filesystem key for hubURL. It canonicalizes
+// hubURL first so default ports (:80 for http, :443 for https), host case,
+// trailing DNS root dots, and IPv6 spelling map to one credential/TOFU key
+// while preserving scheme, hostname, non-default port, and any non-root base
+// path.
 func HubHost(hubURL string) (string, error) {
-	if locallisten.IsLocal(hubURL) {
+	canonical := CanonicalHubURL(hubURL)
+	if locallisten.IsLocal(canonical) {
 		// Local sockets use the URL verbatim, with non-filename chars
 		// flattened.
-		flat := strings.NewReplacer("/", "_", ":", "_", "\\", "_").Replace(hubURL)
+		flat := strings.NewReplacer("/", "_", ":", "_", "\\", "_").Replace(canonical)
 		return flat, nil
 	}
-	u, err := url.Parse(hubURL)
+	u, err := url.Parse(canonical)
 	if err != nil {
 		return "", fmt.Errorf("parse hub url: %w", err)
 	}

@@ -751,9 +751,7 @@ export const AppShell: Component = () => {
    */
   const desktopCapabilities = useDesktopCapabilities()
   const localSolo = () => desktopCapabilities()?.localSolo ?? false
-  const distributedLocalWorkerId = () => (desktopCapabilities()?.localWorker
-    ? localWorkerId()
-    : '')
+  const distributedLocalWorkerId = () => localWorkerId(desktopCapabilities())
 
   // Whether the active workspace can be mutated.
   //

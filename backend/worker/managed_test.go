@@ -9,6 +9,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"weak"
 
 	"connectrpc.com/connect/v2"
 	"github.com/stretchr/testify/assert"
@@ -110,6 +111,7 @@ func TestStartManaged_FirstRegistrationAndWarmRestart(t *testing.T) {
 	assert.Equal(t, int32(1), mintCalls.Load())
 	assert.Equal(t, "wrk-1", inst.WorkerID())
 	assert.Equal(t, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_POST_QUANTUM, capturedRunCfg.EncryptionMode)
+	assert.True(t, capturedRunCfg.UseLoginShell, "managed Worker must wrap agent launches in the user's login shell")
 	assert.True(t, capturedRunCfg.SshEnabled)
 	assert.Equal(t, "/usr/local/bin/leapmux", capturedRunCfg.ControlCLI)
 
@@ -531,6 +533,127 @@ func TestStartManaged_DeregisterClearsStateAndErrKeysRefusedRetainsState(t *test
 		require.NoError(t, err)
 		require.NotNil(t, st, "ErrKeysRefused must never wipe state.json")
 		assert.Equal(t, "wrk-refused", st.WorkerID)
+		assertLeaseAvailable(t, dataDir)
+	})
+}
+
+func TestStartManaged_OnDeregisterDoesNotRetainRegistrationClosures(t *testing.T) {
+	t.Parallel()
+
+	dataDir := t.TempDir()
+	ep := testHubEndpoint(t, "https://hub.example.test")
+
+	var capturedOnDeregister func() error
+	deps := defaultManagedDeps()
+	deps.register = func(_ context.Context, _ *hubtransport.Endpoint, _ hub.RegistrationOptions) (*hub.RegistrationResult, error) {
+		return &hub.RegistrationResult{WorkerID: "wrk-gc", AuthToken: "tok-gc"}, nil
+	}
+	deps.run = stubManagedRun(func(ctx context.Context, cfg RunConfig) error {
+		capturedOnDeregister = cfg.OnDeregister
+		if cfg.OnReady != nil {
+			cfg.OnReady()
+		}
+		<-ctx.Done()
+		return nil
+	})
+
+	// Build ManagedConfig inside a helper frame so neither this test's stack
+	// frame nor startManaged's retained OnDeregister closure holds the
+	// registration-only sentinel after StartManaged returns.
+	startAndTrack := func() (*ManagedInstance, weak.Pointer[[64]byte]) {
+		sentinel := new([64]byte)
+		sentinel[0] = 42
+		wp := weak.Make(sentinel)
+		inst, err := startManaged(context.Background(), ManagedConfig{
+			DataDir:     dataDir,
+			HubEndpoint: ep,
+			MintRegistrationKey: func(context.Context) (string, error) {
+				if sentinel[0] != 42 {
+					return "", errors.New("unexpected sentinel")
+				}
+				return "reg-key-gc", nil
+			},
+			RevokeRegistrationKey: func(context.Context, string) error {
+				_ = sentinel[0]
+				return nil
+			},
+		}, deps)
+		require.NoError(t, err)
+		return inst, wp
+	}
+
+	inst, wp := startAndTrack()
+	t.Cleanup(func() { _ = inst.Stop() })
+	require.NotNil(t, capturedOnDeregister)
+
+	collected := false
+	for range 10 {
+		runtime.GC()
+		if wp.Value() == nil {
+			collected = true
+			break
+		}
+	}
+	runtime.KeepAlive(capturedOnDeregister)
+	assert.True(t, collected, "runCfg.OnDeregister must not retain ManagedConfig's registration callbacks")
+}
+
+func TestStartManaged_CanonicalHubURLComparison(t *testing.T) {
+	t.Parallel()
+
+	t.Run("reuses saved state across canonically equivalent Hub URLs", func(t *testing.T) {
+		t.Parallel()
+		dataDir := t.TempDir()
+		wcfg := &workerconfig.Config{DataDir: dataDir}
+		saved := &workerconfig.State{
+			HubURL:    "https://hub.example.test/api",
+			WorkerID:  "wrk-canon",
+			AuthToken: "tok-canon",
+		}
+		_, err := saved.GenerateKeypair()
+		require.NoError(t, err)
+		require.NoError(t, wcfg.SaveState(saved))
+
+		ep := testHubEndpoint(t, "HTTPS://HUB.EXAMPLE.TEST:443/api/")
+		deps := defaultManagedDeps()
+		deps.run = stubManagedRun(nil)
+
+		inst, err := startManaged(context.Background(), ManagedConfig{
+			DataDir:     dataDir,
+			HubEndpoint: ep,
+			MintRegistrationKey: func(context.Context) (string, error) {
+				t.Fatal("canonically equivalent Hub URL must reuse saved state without minting")
+				return "", nil
+			},
+		}, deps)
+		require.NoError(t, err)
+		assert.Equal(t, "wrk-canon", inst.WorkerID())
+		require.NoError(t, inst.Stop())
+		assertLeaseAvailable(t, dataDir)
+	})
+
+	t.Run("rejects saved state whose Hub URL subpath differs", func(t *testing.T) {
+		t.Parallel()
+		dataDir := t.TempDir()
+		wcfg := &workerconfig.Config{DataDir: dataDir}
+		saved := &workerconfig.State{
+			HubURL:    "https://hub.example.test/api-a",
+			WorkerID:  "wrk-a",
+			AuthToken: "tok-a",
+		}
+		_, err := saved.GenerateKeypair()
+		require.NoError(t, err)
+		require.NoError(t, wcfg.SaveState(saved))
+
+		ep := testHubEndpoint(t, "https://hub.example.test/api-b")
+		deps := defaultManagedDeps()
+		deps.run = stubManagedRun(nil)
+
+		_, err = startManaged(context.Background(), ManagedConfig{
+			DataDir:     dataDir,
+			HubEndpoint: ep,
+		}, deps)
+		require.ErrorContains(t, err, "belongs to Hub")
 		assertLeaseAvailable(t, dataDir)
 	})
 }

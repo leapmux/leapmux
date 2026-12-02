@@ -615,6 +615,23 @@ func TestConnectDistributedRepeatsTheCurrentCanonicalHub(t *testing.T) {
 	assert.Same(t, connection, app.connection)
 }
 
+func TestConnectDistributedRejectsInvalidHubOrigin(t *testing.T) {
+	setTestHome(t)
+	app := NewApp("")
+	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+
+	for _, raw := range []string{
+		"https://.",
+		"https://-bad.example",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			err := app.ConnectDistributed(t.Context(), raw)
+			require.Error(t, err)
+			assert.ErrorContains(t, err, raw, "error must keep the rejected Hub URL instead of an empty string")
+		})
+	}
+}
+
 // The window mode crosses the wire as the CONTRACT TOKEN, unchanged. There is
 // no enum to bridge and therefore nothing that can rewrite an unrecognized
 // value to a default behind the shell's back -- the shell normalizes once,

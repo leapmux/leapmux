@@ -656,8 +656,7 @@ message ReconcileLocalWorkerResponse {
 }
 
 message ResetLocalWorkerRequest {
-  string expected_user_id = 1;
-  uint64 reset_epoch = 2;
+  uint64 reset_epoch = 1;
 }
 message ResetLocalWorkerResponse {
   uint64 reset_epoch = 1;

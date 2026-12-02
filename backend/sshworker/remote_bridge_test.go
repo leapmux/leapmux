@@ -23,6 +23,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/hubtransport"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	workerconfig "github.com/leapmux/leapmux/internal/worker/config"
 	workerhub "github.com/leapmux/leapmux/internal/worker/hub"
 	"github.com/leapmux/leapmux/lifecycle"
@@ -227,7 +228,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 			HubKey:          hubKey,
 			WorkerName:      "devbox",
 			RegistrationKey: "reg-key-K2",
-			TransportMode:   "bridge",
+			TransportMode:   BridgeTransportBridge,
 		}
 		bridgeDone := make(chan error, 1)
 		go func() {
@@ -267,14 +268,14 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		})
 
 		ev1 := <-eventsCh
-		assert.Equal(t, "registered", ev1.Event)
+		assert.Equal(t, BridgeEventRegistered, ev1.Event)
 		assert.Equal(t, "wrk-recovered", ev1.WorkerID)
 		assert.False(t, ev1.ReusedState)
 		assert.True(t, ev1.UnusedRegistrationKey, "recovering pending K1 must report unused_registration_key=true for K2")
 		assert.Equal(t, []string{"reg-key-K1"}, seenKeys)
 
 		ev2 := <-eventsCh
-		assert.Equal(t, "worker_started", ev2.Event)
+		assert.Equal(t, BridgeEventWorkerStarted, ev2.Event)
 		assert.Equal(t, "wrk-recovered", ev2.WorkerID)
 
 		// Close mux (simulating SSH disconnect): persistent Worker MUST stay alive!
@@ -292,7 +293,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		directEnv := BootstrapEnvelope{
 			HubKey:        hubKey,
 			WorkerName:    "devbox",
-			TransportMode: "direct",
+			TransportMode: BridgeTransportDirect,
 			DirectHubURL:  "https://hub.example.test",
 		}
 		directJSON, err := json.Marshal(directEnv)
@@ -344,7 +345,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 			HubKey:          hubKey,
 			WorkerName:      "devbox",
 			RegistrationKey: "reg-key-K2-fresh",
-			TransportMode:   "direct",
+			TransportMode:   BridgeTransportDirect,
 			DirectHubURL:    "https://hub.example.test",
 		}
 		freshJSON, err := json.Marshal(directFresh)
@@ -370,7 +371,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 			HubKey:          "fedcba9876543210",
 			WorkerName:      "ephem",
 			RegistrationKey: "reg-ephem",
-			TransportMode:   "bridge",
+			TransportMode:   BridgeTransportBridge,
 			Ephemeral:       true,
 			EphemeralRunID:  "run-001",
 		}
@@ -411,8 +412,8 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 				}
 			},
 		})
-		assert.Equal(t, "registered", (<-eEvents).Event)
-		assert.Equal(t, "worker_started", (<-eEvents).Event)
+		assert.Equal(t, BridgeEventRegistered, (<-eEvents).Event)
+		assert.Equal(t, BridgeEventWorkerStarted, (<-eEvents).Event)
 		_ = eClient.Close()
 		_ = eInW.Close()
 		eClient.Wait()
@@ -466,7 +467,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 			_ = outW.Close()
 		}()
 
-		envA, err := json.Marshal(BootstrapEnvelope{HubKey: hubKeyA, RegistrationKey: "k-a", TransportMode: "bridge"})
+		envA, err := json.Marshal(BootstrapEnvelope{HubKey: hubKeyA, RegistrationKey: "k-a", TransportMode: BridgeTransportBridge})
 		require.NoError(t, err)
 		_, err = inW.Write(append(envA, '\n'))
 		require.NoError(t, err)
@@ -510,7 +511,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 			})
 			_ = bOutW.Close()
 		}()
-		envB, err := json.Marshal(BootstrapEnvelope{HubKey: hubKeyB, RegistrationKey: "k-b", TransportMode: "bridge"})
+		envB, err := json.Marshal(BootstrapEnvelope{HubKey: hubKeyB, RegistrationKey: "k-b", TransportMode: BridgeTransportBridge})
 		require.NoError(t, err)
 		_, err = bInW.Write(append(envB, '\n'))
 		require.NoError(t, err)
@@ -530,12 +531,12 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		require.NoError(t, os.MkdirAll(dirC, 0o700))
 		drainingCmd := helperWorkerCommand(t)(dirC, "", "", "")
 		require.NoError(t, drainingCmd.Start())
-		require.NoError(t, waitForSpawnedWorkerReady(drainingCmd, dirC, 10*time.Second))
+		require.NoError(t, waitForSpawnedWorkerReady(drainingCmd, dirC, 10*time.Second, false))
 		// Note: state.json is absent while drainingCmd holds runtime.lock + DirectoryLease!
 		envC, err := json.Marshal(BootstrapEnvelope{
 			HubKey:          hubKeyC,
 			RegistrationKey: "k-c",
-			TransportMode:   "direct",
+			TransportMode:   BridgeTransportDirect,
 			DirectHubURL:    "https://hub.example.test",
 		})
 		require.NoError(t, err)
@@ -575,7 +576,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 		envD, err := json.Marshal(BootstrapEnvelope{
 			HubKey:          hubKeyD,
 			RegistrationKey: "k-d",
-			TransportMode:   "direct",
+			TransportMode:   BridgeTransportDirect,
 			DirectHubURL:    "https://hub.example.test",
 		})
 		require.NoError(t, err)
@@ -638,7 +639,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 			})
 			_ = eOutW.Close()
 		}()
-		envE, err := json.Marshal(BootstrapEnvelope{HubKey: hubKeyE, RegistrationKey: "k-e", TransportMode: "bridge"})
+		envE, err := json.Marshal(BootstrapEnvelope{HubKey: hubKeyE, RegistrationKey: "k-e", TransportMode: BridgeTransportBridge})
 		require.NoError(t, err)
 		_, err = eInW.Write(append(envE, '\n'))
 		require.NoError(t, err)
@@ -650,7 +651,7 @@ func TestRemoteBridgeLifecycle(t *testing.T) {
 			KeepaliveTimeout:  -1,
 			OnControl: func(p []byte) {
 				var ev BridgeControlEvent
-				if json.Unmarshal(p, &ev) == nil && ev.Event == "worker_started" {
+				if json.Unmarshal(p, &ev) == nil && ev.Event == BridgeEventWorkerStarted {
 					select {
 					case startedE <- struct{}{}:
 					default:
@@ -716,14 +717,14 @@ func TestRemoteBridgeWorkerHostedInvariants(t *testing.T) {
 		require.NoError(t, wcfg.SaveState(origState))
 		cmd := helperWorkerCommand(t)(dataDir, "", "", "")
 		require.NoError(t, cmd.Start())
-		require.NoError(t, waitForSpawnedWorkerReady(cmd, dataDir, 10*time.Second))
+		require.NoError(t, waitForSpawnedWorkerReady(cmd, dataDir, 10*time.Second, false))
 		t.Cleanup(func() {
 			_, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dataDir)
 		})
 
 		env := BootstrapEnvelope{
 			HubKey:                 hubKey,
-			TransportMode:          "direct",
+			TransportMode:          BridgeTransportDirect,
 			DirectHubURL:           "https://hub.example.test",
 			ResetStaleRegistration: true,
 			RegistrationKey:        "",
@@ -761,7 +762,7 @@ func TestRemoteBridgeWorkerHostedInvariants(t *testing.T) {
 		// Direct mode: single-shot JSON carries error_code="registration_required".
 		directEnv := BootstrapEnvelope{
 			HubKey:        "1234567890abcdef",
-			TransportMode: "direct",
+			TransportMode: BridgeTransportDirect,
 			DirectHubURL:  "https://hub.example.test",
 		}
 		directJSON, err := json.Marshal(directEnv)
@@ -774,12 +775,12 @@ func TestRemoteBridgeWorkerHostedInvariants(t *testing.T) {
 		var directReply BridgeSingleShotReply
 		require.NoError(t, json.Unmarshal(bytes.TrimSpace(directOut.Bytes()), &directReply))
 		assert.False(t, directReply.OK)
-		assert.Equal(t, "registration_required", directReply.ErrorCode)
+		assert.Equal(t, BridgeErrorRegistrationRequired, directReply.ErrorCode)
 
 		// Bridge mode: control event carries event="error", error_code="registration_required".
 		bridgeEnv := BootstrapEnvelope{
 			HubKey:        "abcdef1234567890",
-			TransportMode: "bridge",
+			TransportMode: BridgeTransportBridge,
 		}
 		inR, inW := io.Pipe()
 		outR, outW := io.Pipe()
@@ -812,11 +813,474 @@ func TestRemoteBridgeWorkerHostedInvariants(t *testing.T) {
 			},
 		})
 		ev := <-eventsCh
-		assert.Equal(t, "error", ev.Event)
-		assert.Equal(t, "registration_required", ev.ErrorCode)
+		assert.Equal(t, BridgeEventError, ev.Event)
+		assert.Equal(t, BridgeErrorRegistrationRequired, ev.ErrorCode)
 		_ = clientMux.Close()
 		_ = inW.Close()
 		clientMux.Wait()
 		require.ErrorIs(t, <-bridgeDone, ErrRegistrationRequired)
+	})
+}
+
+func TestRemoteBridgeTeardownClosesStalledLocalUnixPeers(t *testing.T) {
+	t.Run("normal teardown closes stalled local Unix peer and completes ephemeral cleanup", func(t *testing.T) {
+		isolatedRuntimeEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		shortXDG, err := os.MkdirTemp("/tmp", "lmx-s2a-")
+		require.NoError(t, err)
+		require.NoError(t, os.Chmod(shortXDG, 0o700))
+		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
+
+		env := BootstrapEnvelope{
+			HubKey:          "a1b2c3d4e5f60708",
+			WorkerName:      "stalled-peer",
+			RegistrationKey: "reg-s2a",
+			TransportMode:   BridgeTransportBridge,
+			Ephemeral:       true,
+			EphemeralRunID:  "run-stalled-peer",
+		}
+		ephemDir, err := RemoteDataDirPath(env)
+		require.NoError(t, err)
+
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		done := make(chan error, 1)
+		go func() {
+			done <- RunRemoteBridge(context.Background(), inR, outW, RemoteBridgeOptions{
+				WorkerCommand: helperWorkerCommand(t),
+				RegisterFunc: func(_ context.Context, _ *hubtransport.Endpoint, _ workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+					return &workerhub.RegistrationResult{WorkerID: "wrk-s2a", AuthToken: "tok-s2a"}, nil
+				},
+				KeepaliveInterval:     -1,
+				KeepaliveTimeout:      -1,
+				StartupObserveTimeout: 10 * time.Second,
+			})
+			_ = outW.Close()
+		}()
+
+		envJSON, err := json.Marshal(env)
+		require.NoError(t, err)
+		_, err = inW.Write(append(envJSON, '\n'))
+		require.NoError(t, err)
+
+		metaBytes, restR, err := mux.SkipPreamble(outR, MuxSentinel, mux.DefaultMaxPreambleBytes)
+		require.NoError(t, err)
+		var meta BridgeStartupMeta
+		require.NoError(t, json.Unmarshal(metaBytes, &meta))
+
+		eventsCh := make(chan BridgeControlEvent, 4)
+		clientMux := mux.New(restR, inW, mux.Config{
+			IsServer:          false,
+			KeepaliveInterval: -1,
+			KeepaliveTimeout:  -1,
+			OnControl: func(p []byte) {
+				var ev BridgeControlEvent
+				if json.Unmarshal(p, &ev) == nil {
+					eventsCh <- ev
+				}
+			},
+		})
+		assert.Equal(t, BridgeEventRegistered, (<-eventsCh).Event)
+		assert.Equal(t, BridgeEventWorkerStarted, (<-eventsCh).Event)
+
+		// Dial the local bridge Unix socket and intentionally keep it open
+		// without closing or reading to simulate a stalled local peer.
+		stalledConn, err := net.Dial("unix", meta.BridgeSocket)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = stalledConn.Close() })
+
+		acceptedStream, err := clientMux.Accept()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = acceptedStream.Close() })
+
+		// Fill the local Unix socket buffer while stalledConn never reads so
+		// serveBridgeAcceptLoop's io.Copy(c, stream) blocks inside c.Write.
+		fillPayload := bytes.Repeat([]byte("A"), 128*1024)
+		_, err = acceptedStream.Write(fillPayload)
+		require.NoError(t, err)
+
+		// Close SSH bridge while stalledConn remains open and unread.
+		_ = clientMux.Close()
+		_ = inW.Close()
+
+		testCtx := testutil.DeadlineContext(t)
+		select {
+		case runErr := <-done:
+			require.NoError(t, runErr)
+		case <-testCtx.Done():
+			_ = stalledConn.Close()
+			t.Fatal("RunRemoteBridge deadlocked in acceptWG.Wait while local Unix peer stayed unread")
+		}
+		clientMux.Wait()
+
+		_, statErr := os.Stat(ephemDir)
+		assert.True(t, errors.Is(statErr, os.ErrNotExist), "ephemeral dir must be removed after closing stalled Unix peer")
+	})
+
+	t.Run("setup error cancels muxCtx and closes active Unix peers before acceptWG.Wait", func(t *testing.T) {
+		isolatedRuntimeEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		shortXDG, err := os.MkdirTemp("/tmp", "lmx-s2b-")
+		require.NoError(t, err)
+		require.NoError(t, os.Chmod(shortXDG, 0o700))
+		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
+
+		regEntered := make(chan struct{})
+		releaseReg := make(chan struct{})
+		env := BootstrapEnvelope{
+			HubKey:          "b1b2c3d4e5f60708",
+			WorkerName:      "err-peer",
+			RegistrationKey: "reg-s2b",
+			TransportMode:   BridgeTransportBridge,
+		}
+
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		done := make(chan error, 1)
+		go func() {
+			done <- RunRemoteBridge(context.Background(), inR, outW, RemoteBridgeOptions{
+				WorkerCommand: helperWorkerCommand(t),
+				RegisterFunc: func(_ context.Context, _ *hubtransport.Endpoint, _ workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+					close(regEntered)
+					<-releaseReg
+					return nil, errors.New("simulated registration error")
+				},
+				KeepaliveInterval: -1,
+				KeepaliveTimeout:  -1,
+			})
+			_ = outW.Close()
+		}()
+
+		envJSON, err := json.Marshal(env)
+		require.NoError(t, err)
+		_, err = inW.Write(append(envJSON, '\n'))
+		require.NoError(t, err)
+
+		metaBytes, restR, err := mux.SkipPreamble(outR, MuxSentinel, mux.DefaultMaxPreambleBytes)
+		require.NoError(t, err)
+		var meta BridgeStartupMeta
+		require.NoError(t, json.Unmarshal(metaBytes, &meta))
+
+		clientMux := mux.New(restR, inW, mux.Config{
+			IsServer:          false,
+			KeepaliveInterval: -1,
+			KeepaliveTimeout:  -1,
+		})
+		t.Cleanup(func() {
+			_ = clientMux.Close()
+			_ = inW.Close()
+			clientMux.Wait()
+		})
+
+		<-regEntered
+		stalledConn, err := net.Dial("unix", meta.BridgeSocket)
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = stalledConn.Close() })
+
+		acceptedStream, err := clientMux.Accept()
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = acceptedStream.Close() })
+
+		// Let registration fail while stalledConn is open and clientMux has not closed stdin.
+		close(releaseReg)
+
+		testCtx := testutil.DeadlineContext(t)
+		select {
+		case runErr := <-done:
+			require.ErrorContains(t, runErr, "simulated registration error")
+		case <-testCtx.Done():
+			_ = stalledConn.Close()
+			_ = clientMux.Close()
+			_ = inW.Close()
+			t.Fatal("RunRemoteBridge setup error path deadlocked in acceptWG.Wait before closing sess/muxCtx")
+		}
+	})
+}
+
+func TestRemoteBridgeEphemeralCleansUpOnEarlySetupErrors(t *testing.T) {
+	t.Run("removes ephemeral dir when registration fails", func(t *testing.T) {
+		isolatedRuntimeEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		shortXDG, err := os.MkdirTemp("/tmp", "lmx-s3a-")
+		require.NoError(t, err)
+		require.NoError(t, os.Chmod(shortXDG, 0o700))
+		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
+
+		env := BootstrapEnvelope{
+			HubKey:          "c1c2c3d4e5f60708",
+			WorkerName:      "ephem-reg-fail",
+			RegistrationKey: "reg-s3a",
+			TransportMode:   BridgeTransportBridge,
+			Ephemeral:       true,
+			EphemeralRunID:  "run-reg-fail",
+		}
+		ephemDir, err := RemoteDataDirPath(env)
+		require.NoError(t, err)
+
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		done := make(chan error, 1)
+		go func() {
+			done <- RunRemoteBridge(context.Background(), inR, outW, RemoteBridgeOptions{
+				WorkerCommand: helperWorkerCommand(t),
+				RegisterFunc: func(_ context.Context, _ *hubtransport.Endpoint, _ workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+					return nil, errors.New("registration boom")
+				},
+				KeepaliveInterval: -1,
+				KeepaliveTimeout:  -1,
+			})
+			_ = outW.Close()
+		}()
+
+		envJSON, err := json.Marshal(env)
+		require.NoError(t, err)
+		_, err = inW.Write(append(envJSON, '\n'))
+		require.NoError(t, err)
+		go func() { _, _ = io.Copy(io.Discard, outR) }()
+
+		runErr := <-done
+		_ = inW.Close()
+		require.ErrorContains(t, runErr, "registration boom")
+
+		_, statErr := os.Stat(ephemDir)
+		assert.True(t, errors.Is(statErr, os.ErrNotExist), "ephemeral dir must be removed when registration fails")
+	})
+
+	t.Run("stops timed-out detached worker and removes ephemeral dir when startup observe times out", func(t *testing.T) {
+		isolatedRuntimeEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		shortXDG, err := os.MkdirTemp("/tmp", "lmx-s3b-")
+		require.NoError(t, err)
+		require.NoError(t, os.Chmod(shortXDG, 0o700))
+		t.Cleanup(func() { _ = os.RemoveAll(shortXDG) })
+		t.Setenv("XDG_RUNTIME_DIR", shortXDG)
+
+		neverGate := filepath.Join(home, "never_release_gate")
+		env := BootstrapEnvelope{
+			HubKey:          "d1d2c3d4e5f60708",
+			WorkerName:      "ephem-timeout",
+			RegistrationKey: "reg-s3b",
+			TransportMode:   BridgeTransportBridge,
+			Ephemeral:       true,
+			EphemeralRunID:  "run-spawn-timeout",
+		}
+		ephemDir, err := RemoteDataDirPath(env)
+		require.NoError(t, err)
+
+		inR, inW := io.Pipe()
+		outR, outW := io.Pipe()
+		done := make(chan error, 1)
+		go func() {
+			done <- RunRemoteBridge(context.Background(), inR, outW, RemoteBridgeOptions{
+				WorkerCommand: helperWorkerCommand(t, "LEAPMUX_TEST_BRIDGE_HELPER_GATE_FILE="+neverGate),
+				RegisterFunc: func(_ context.Context, _ *hubtransport.Endpoint, _ workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+					return &workerhub.RegistrationResult{WorkerID: "wrk-s3b", AuthToken: "tok-s3b"}, nil
+				},
+				KeepaliveInterval:     -1,
+				KeepaliveTimeout:      -1,
+				StartupObserveTimeout: 150 * time.Millisecond,
+			})
+			_ = outW.Close()
+		}()
+
+		envJSON, err := json.Marshal(env)
+		require.NoError(t, err)
+		_, err = inW.Write(append(envJSON, '\n'))
+		require.NoError(t, err)
+		go func() { _, _ = io.Copy(io.Discard, outR) }()
+
+		runErr := <-done
+		_ = inW.Close()
+		require.Error(t, runErr)
+		assert.Contains(t, runErr.Error(), "timed out waiting")
+
+		_, statErr := os.Stat(ephemDir)
+		assert.True(t, errors.Is(statErr, os.ErrNotExist), "ephemeral dir must be removed when detached worker startup times out")
+	})
+}
+
+func TestRemoteBridgeDirectModeDeadlineExceededMapsToTimeout(t *testing.T) {
+	t.Run("registration DeadlineExceeded emits timeout error_code", func(t *testing.T) {
+		isolatedRuntimeEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+
+		env := BootstrapEnvelope{
+			HubKey:          "e1e2e3e4e5e60708",
+			WorkerName:      "direct-reg-timeout",
+			RegistrationKey: "reg-timeout",
+			TransportMode:   BridgeTransportDirect,
+			DirectHubURL:    "https://hub.example.test",
+		}
+		envJSON, err := json.Marshal(env)
+		require.NoError(t, err)
+
+		var out bytes.Buffer
+		runErr := RunRemoteBridge(context.Background(), bytes.NewReader(append(envJSON, '\n')), &out, RemoteBridgeOptions{
+			WorkerCommand: helperWorkerCommand(t),
+			RegisterFunc: func(_ context.Context, _ *hubtransport.Endpoint, _ workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+				return nil, fmt.Errorf("hub dial timed out: %w", context.DeadlineExceeded)
+			},
+		})
+		require.ErrorIs(t, runErr, context.DeadlineExceeded)
+
+		var reply BridgeSingleShotReply
+		require.NoError(t, json.Unmarshal(bytes.TrimSpace(out.Bytes()), &reply))
+		assert.False(t, reply.OK)
+		assert.Equal(t, BridgeErrorTimeout, reply.ErrorCode)
+	})
+
+	t.Run("worker startup observe timeout emits timeout error_code", func(t *testing.T) {
+		isolatedRuntimeEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+
+		neverGate := filepath.Join(home, "never_release_direct_timeout")
+		env := BootstrapEnvelope{
+			HubKey:          "f1f2f3f4f5f60708",
+			WorkerName:      "direct-start-timeout",
+			RegistrationKey: "reg-start-timeout",
+			TransportMode:   BridgeTransportDirect,
+			DirectHubURL:    "https://hub.example.test",
+		}
+		envJSON, err := json.Marshal(env)
+		require.NoError(t, err)
+
+		var out bytes.Buffer
+		runErr := RunRemoteBridge(context.Background(), bytes.NewReader(append(envJSON, '\n')), &out, RemoteBridgeOptions{
+			WorkerCommand: helperWorkerCommand(t, "LEAPMUX_TEST_BRIDGE_HELPER_GATE_FILE="+neverGate),
+			RegisterFunc: func(_ context.Context, _ *hubtransport.Endpoint, _ workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+				return &workerhub.RegistrationResult{WorkerID: "wrk-direct-timeout", AuthToken: "tok-dt"}, nil
+			},
+			StartupObserveTimeout: 150 * time.Millisecond,
+		})
+		require.ErrorIs(t, runErr, context.DeadlineExceeded)
+		// Clean up the spawned helper worker process if still running.
+		if dataDir, dirErr := RemoteDataDirPath(env); dirErr == nil {
+			t.Cleanup(func() {
+				_ = os.WriteFile(neverGate, []byte("go"), 0o600)
+				_, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dataDir)
+			})
+		}
+
+		var reply BridgeSingleShotReply
+		require.NoError(t, json.Unmarshal(bytes.TrimSpace(out.Bytes()), &reply))
+		assert.False(t, reply.OK)
+		assert.Equal(t, BridgeErrorTimeout, reply.ErrorCode)
+	})
+}
+
+func TestRemoteBridgePendingRefusalRetentionAndCanonicalHubURL(t *testing.T) {
+	t.Run("non-replaceable refusal retains pending-registration.json without calling fresh registration", func(t *testing.T) {
+		isolatedRuntimeEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+
+		hubKey := "9988776655443322"
+		dataDir, err := RemoteDataDirPath(BootstrapEnvelope{HubKey: hubKey})
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(dataDir, 0o700))
+		wcfg := &workerconfig.Config{DataDir: dataDir}
+
+		attID, err := lifecycle.NewAttemptID()
+		require.NoError(t, err)
+		pending := &workerconfig.PendingRegistration{
+			AttemptID: attID,
+			HubURL:    "unix:/old-bridge.sock",
+			RegKey:    "reg-key-pending",
+		}
+		_, err = pending.GenerateKeypair()
+		require.NoError(t, err)
+		require.NoError(t, wcfg.SavePendingRegistration(pending))
+
+		var calls int
+		env := BootstrapEnvelope{
+			HubKey:          hubKey,
+			WorkerName:      "cap-hit",
+			RegistrationKey: "reg-key-fresh",
+			TransportMode:   BridgeTransportDirect,
+			DirectHubURL:    "https://hub.example.test",
+		}
+		envJSON, err := json.Marshal(env)
+		require.NoError(t, err)
+
+		var out bytes.Buffer
+		runErr := RunRemoteBridge(context.Background(), bytes.NewReader(append(envJSON, '\n')), &out, RemoteBridgeOptions{
+			WorkerCommand: helperWorkerCommand(t),
+			RegisterFunc: func(_ context.Context, _ *hubtransport.Endpoint, opts workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+				calls++
+				assert.Equal(t, "reg-key-pending", opts.RegistrationKey)
+				return nil, fmt.Errorf("%w: %w", workerhub.ErrRegistrationRefused, connect.NewError(connect.CodeResourceExhausted, "worker quota reached"))
+			},
+		})
+		require.ErrorIs(t, runErr, workerhub.ErrRegistrationRefused)
+		assert.Equal(t, 1, calls, "non-replaceable refusal must not fall through to fresh registration")
+
+		retained, loadErr := wcfg.LoadPendingRegistration()
+		require.NoError(t, loadErr)
+		require.NotNil(t, retained, "pending-registration.json must stay on disk for non-replaceable refusals")
+		assert.Equal(t, "reg-key-pending", retained.RegKey)
+	})
+
+	t.Run("canonically equivalent direct Hub URL reuses saved state without restarting running worker", func(t *testing.T) {
+		isolatedRuntimeEnv(t)
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+
+		hubKey := "8877665544332211"
+		dataDir, err := RemoteDataDirPath(BootstrapEnvelope{HubKey: hubKey})
+		require.NoError(t, err)
+		require.NoError(t, os.MkdirAll(dataDir, 0o700))
+		wcfg := &workerconfig.Config{DataDir: dataDir}
+		require.NoError(t, wcfg.SaveState(&workerconfig.State{
+			HubURL:    "https://HUB.EXAMPLE.TEST:443/",
+			WorkerID:  "wrk-canon",
+			AuthToken: "tok-canon",
+		}))
+
+		cmd := helperWorkerCommand(t)(dataDir, "", "", "")
+		require.NoError(t, cmd.Start())
+		require.NoError(t, waitForSpawnedWorkerReady(cmd, dataDir, 10*time.Second, false))
+		t.Cleanup(func() {
+			_, _ = lifecycle.Stop(context.Background(), lifecycle.RoleWorker, dataDir)
+		})
+		origPID := cmd.Process.Pid
+
+		env := BootstrapEnvelope{
+			HubKey:        hubKey,
+			WorkerName:    "canon-box",
+			TransportMode: BridgeTransportDirect,
+			DirectHubURL:  "https://hub.example.test",
+		}
+		envJSON, err := json.Marshal(env)
+		require.NoError(t, err)
+
+		var out bytes.Buffer
+		require.NoError(t, RunRemoteBridge(context.Background(), bytes.NewReader(append(envJSON, '\n')), &out, RemoteBridgeOptions{
+			WorkerCommand: helperWorkerCommand(t),
+			RegisterFunc: func(context.Context, *hubtransport.Endpoint, workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error) {
+				t.Fatal("register must not run when canonically equivalent state exists")
+				return nil, nil
+			},
+			StartupObserveTimeout: 10 * time.Second,
+		}))
+
+		var reply BridgeSingleShotReply
+		require.NoError(t, json.Unmarshal(bytes.TrimSpace(out.Bytes()), &reply))
+		assert.True(t, reply.OK)
+		assert.Equal(t, "wrk-canon", reply.WorkerID)
+		assert.True(t, reply.ReusedState)
+
+		obs, err := lifecycle.Observe(context.Background(), dataDir)
+		require.NoError(t, err)
+		require.NotNil(t, obs.Process.PID)
+		assert.Equal(t, origPID, *obs.Process.PID, "running worker must not be restarted for a canonically equivalent Hub URL")
 	})
 }

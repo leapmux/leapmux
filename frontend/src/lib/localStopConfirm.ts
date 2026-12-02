@@ -1,30 +1,39 @@
-import type { SoloBusyWork } from '~/api/platformBridge'
+import type { LocalBusyWork } from '~/api/platformBridge'
 import { getCapabilities, platformBridge } from '~/api/platformBridge'
 import { createLogger } from '~/lib/logger'
 import { motion } from '~/styles/tokens'
 
-const log = createLogger('soloStopConfirm')
+const log = createLogger('localStopConfirm')
 
-export function isSoloBusyWorkEmpty(busy: SoloBusyWork): boolean {
+export function isLocalBusyWorkEmpty(busy: LocalBusyWork): boolean {
   return busy.agents.length === 0 && busy.terminals.length === 0
 }
 
 export type LocalStopPromptIntent = 'switch-mode' | 'stop-worker' | 'logout'
 
 /** Opens the busy-work confirmation dialog for `intent` and resolves with the user's choice. */
-export type SoloStopPrompter = (intent: LocalStopPromptIntent, busy: SoloBusyWork) => Promise<boolean>
+export type LocalStopPrompter = (intent: LocalStopPromptIntent, busy: LocalBusyWork) => Promise<boolean>
 
-let prompter: SoloStopPrompter | null = null
-let inFlight: Promise<number | null> | null = null
-let switchTransitionInFlight: Promise<void> | null = null
-let stopWorkerConfirmInFlight: Promise<boolean> | null = null
-let logoutConfirmInFlight: Promise<boolean> | null = null
+let prompter: LocalStopPrompter | null = null
 
-export function setSoloStopPrompter(fn: SoloStopPrompter | null): void {
+function singleFlight<T>(run: () => Promise<T>): () => Promise<T> {
+  let inFlight: Promise<T> | null = null
+  return () => {
+    if (inFlight)
+      return inFlight
+    const pending = run().finally(() => {
+      inFlight = null
+    })
+    inFlight = pending
+    return pending
+  }
+}
+
+export function setLocalStopPrompter(fn: LocalStopPrompter | null): void {
   prompter = fn
 }
 
-async function runConfirmSoloSwitchMode(): Promise<number | null> {
+async function runConfirmDesktopSwitchMode(): Promise<number | null> {
   const started = await platformBridge.beginSwitchMode()
   if (started.kind === 'blocked')
     return null
@@ -44,20 +53,12 @@ async function runConfirmSoloSwitchMode(): Promise<number | null> {
   return platformBridge.resolveSwitchModeConfirmation(started.promptId, confirmed)
 }
 
-export function confirmSoloSwitchMode(): Promise<number | null> {
-  if (inFlight)
-    return inFlight
-  const pending = runConfirmSoloSwitchMode().finally(() => {
-    inFlight = null
-  })
-  inFlight = pending
-  return pending
-}
+export const confirmDesktopSwitchMode: () => Promise<number | null> = singleFlight(runConfirmDesktopSwitchMode)
 
 async function runConfirmLocalBusyAction(intent: 'stop-worker' | 'logout'): Promise<boolean> {
   if (!getCapabilities().localWorker)
     return true
-  let busy: SoloBusyWork
+  let busy: LocalBusyWork
   try {
     busy = await platformBridge.inspectLocalBusyWork()
   }
@@ -65,7 +66,7 @@ async function runConfirmLocalBusyAction(intent: 'stop-worker' | 'logout'): Prom
     log.warn(`${intent} busy-work inspection failed; proceeding fail-open`, err)
     return true
   }
-  if (isSoloBusyWorkEmpty(busy))
+  if (isLocalBusyWorkEmpty(busy))
     return true
   const currentPrompter = prompter
   if (!currentPrompter)
@@ -83,32 +84,20 @@ async function runConfirmLocalBusyAction(intent: 'stop-worker' | 'logout'): Prom
  * Inspects Desktop Distributed's local Worker for active agents or terminal
  * processes and prompts before stopping it. Coalesces concurrent calls.
  */
-export function requestStopLocalWorkerConfirm(): Promise<boolean> {
-  if (stopWorkerConfirmInFlight)
-    return stopWorkerConfirmInFlight
-  const pending = runConfirmLocalBusyAction('stop-worker').finally(() => {
-    stopWorkerConfirmInFlight = null
-  })
-  stopWorkerConfirmInFlight = pending
-  return pending
-}
+export const requestStopLocalWorkerConfirm: () => Promise<boolean> = singleFlight(
+  () => runConfirmLocalBusyAction('stop-worker'),
+)
 
 /**
  * Inspects Desktop Distributed's local Worker for active agents or terminal
  * processes and prompts before signing out. Coalesces concurrent calls.
  */
-export function requestLogoutConfirm(): Promise<boolean> {
-  if (logoutConfirmInFlight)
-    return logoutConfirmInFlight
-  const pending = runConfirmLocalBusyAction('logout').finally(() => {
-    logoutConfirmInFlight = null
-  })
-  logoutConfirmInFlight = pending
-  return pending
-}
+export const requestLogoutConfirm: () => Promise<boolean> = singleFlight(
+  () => runConfirmLocalBusyAction('logout'),
+)
 
 async function runDesktopSwitchMode(): Promise<void> {
-  const switchId = await confirmSoloSwitchMode()
+  const switchId = await confirmDesktopSwitchMode()
   if (switchId === null)
     return
 
@@ -149,12 +138,4 @@ async function runDesktopSwitchMode(): Promise<void> {
  * guard so multiple or remounted `UserMenuItems` instances cannot trigger
  * duplicate fade overlays or concurrent `switchMode()` calls.
  */
-export function requestDesktopSwitchMode(): Promise<void> {
-  if (switchTransitionInFlight)
-    return switchTransitionInFlight
-  const pending = runDesktopSwitchMode().finally(() => {
-    switchTransitionInFlight = null
-  })
-  switchTransitionInFlight = pending
-  return pending
-}
+export const requestDesktopSwitchMode: () => Promise<void> = singleFlight(runDesktopSwitchMode)

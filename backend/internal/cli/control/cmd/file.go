@@ -253,20 +253,13 @@ func (s *session) resolveFileDirArg(inv *cli.Invocation, workerID string) (strin
 	return "", cli.Usagef("<path> is required (pass a directory path or run inside a tab)")
 }
 
-func (s *session) canUseLocalCwdFallback(inv *cli.Invocation, sameEnvWorker bool) bool {
-	if s.isTargetingSsh() {
+func (s *session) canUseLocalCwdFallback(sameEnvWorker bool) bool {
+	if s.sshWorkerID != "" {
 		return false
 	}
 	intent, err := s.effectiveTargetIntent()
-	if err != nil {
+	if err != nil || intent.isSSH() {
 		return false
-	}
-	if !s.targetIntentSet && inv != nil {
-		if invIntent, iErr := extractWorkerTargetIntent(inv); iErr != nil || invIntent.isSSH() {
-			return false
-		} else {
-			intent = invIntent
-		}
 	}
 	switch c := s.c.(type) {
 	case *control.WorkerIPCClient:

@@ -2,12 +2,18 @@ import type { Accessor } from 'solid-js'
 import type { ManagedSshHost } from '~/api/sshHosts'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
+import type { SshKeyLifecycleAbortReason } from '~/lib/sshKeyLifecycle'
+import type { HubWorkerLookupOptions } from '~/lib/waitForHubWorkerOnline'
 import { createEffect, createMemo, createSignal, onCleanup, untrack } from 'solid-js'
 import { connectSshHost } from '~/api/sshHosts'
 import { formatErrorMessage } from '~/lib/errors'
+import { createLogger } from '~/lib/logger'
 import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
+import { waitForHubWorkerOnline } from '~/lib/waitForHubWorkerOnline'
 import { sshHostsStore } from '~/stores/sshHosts.store'
-import { isSshHostKeyError, waitForHubWorkerOnline } from './sshHostFormat'
+import { isSshHostKeyError } from './sshHostFormat'
+
+const log = createLogger('sshConnectController')
 
 export interface ActiveSshHostTarget {
   gatewayWorkerId: string
@@ -18,13 +24,21 @@ export interface SshConnectControllerOptions {
   /** Resolves a host by `(gatewayWorkerId, hostId)`. Defaults to `sshHostsStore.hostById`. */
   resolveHost?: (gatewayWorkerId: string, hostId: string) => SshHost | undefined
   /** Reactive Hub worker list for speculative key minting and Hub online detection. */
-  workers?: Accessor<readonly Worker[]>
+  workers?: Accessor<readonly Worker[] | undefined>
   /** Optional injectable Hub worker lookup for tests. Defaults to `workerClient.getWorker`. */
-  getHubWorker?: (workerId: string) => Promise<{ worker?: { online?: boolean } }>
+  getHubWorker?: (workerId: string, opts?: HubWorkerLookupOptions) => Promise<{ worker?: { online?: boolean } }>
   /** Called once the host's remote Worker is verified and online on the Hub. */
   onConnected?: (entry: ManagedSshHost, workerId: string) => void | Promise<void>
   /** Called when the attempt settles in a non-host-key error or the gateway disconnects mid-connect. */
   onConnectError?: (entry: ManagedSshHost, message: string) => void
+  /** Called on `HOST_KEY_UNKNOWN` / `HOST_KEY_CHANGED`. Defaults to opening `keyDialogHost`. */
+  onHostKeyError?: (entry: ManagedSshHost) => void
+  /**
+   * Called when the observed attempt aborts before completion (`gateway_offline`,
+   * `host_removed`, `disconnected`, `canceled`, or `reset`). Defaults to reporting
+   * `gateway_offline` via `onConnectError` and staying silent for other reasons.
+   */
+  onAborted?: (ctx: { entry: ManagedSshHost, reason: SshKeyLifecycleAbortReason }) => void
   /** Called when the `connectSshHost` RPC rejects. */
   onRequestError?: (err: unknown) => void
 }
@@ -37,6 +51,7 @@ export interface SshConnectController {
   keyDialogBusy: Accessor<boolean>
   keyDialogError: Accessor<string | null>
   connect: (entry: ManagedSshHost) => Promise<void>
+  observe: (entry: ManagedSshHost) => void
   trustHostKey: (entry: ManagedSshHost, fingerprint: string) => Promise<void>
   openKeyDialog: (entry: ManagedSshHost) => void
   closeKeyDialog: () => void
@@ -48,7 +63,6 @@ interface ConnectingObservation {
   gatewayWorkerId: string
   hostId: string
   fallbackHost: SshHost
-  startGatewayGen: string
   seq: number
 }
 
@@ -57,19 +71,33 @@ function sameTarget(a: ActiveSshHostTarget | null, b: ActiveSshHostTarget): bool
 }
 
 /**
- * Shared saved-SSH-host connect and TOFU host-key verification controller used
- * by both `WorkerSelector` and `useWorkerSection`.
+ * Shared SSH host connect and TOFU host-key verification controller used by
+ * `SshHostDialog`, `WorkerSelector`, and `useWorkerSection`.
  *
  * Observes app-scoped `sshKeyLifecycle.stateOf(gatewayWorkerId, hostId)` after
- * `connectSshHost` commits. Unmounting or connecting a second host stops only
- * this controller's UI observation and never cancels or revokes keys tracked
- * by `sshKeyLifecycle`.
+ * `connectSshHost` (or `createSshHost({ connectNow: true })`) commits.
+ * Unmounting or connecting a second host stops only this controller's UI
+ * observation and never cancels or revokes keys tracked by `sshKeyLifecycle`.
  */
 export function createSshConnectController(opts: SshConnectControllerOptions = {}): SshConnectController {
   let disposed = false
   let attemptSeq = 0
+  let keyDialogSeq = 0
   let hubWaitAbort: AbortController | undefined
   let hubWaitWake: (() => void) | undefined
+
+  function reportConnectError(entry: ManagedSshHost, message: string): void {
+    if (!opts.onConnectError) {
+      log.warn(message)
+      return
+    }
+    try {
+      opts.onConnectError(entry, message)
+    }
+    catch (err) {
+      log.warn('Failed to report SSH connection error', err)
+    }
+  }
 
   const [startingHost, setStartingHost] = createSignal<ActiveSshHostTarget | null>(null)
   const [observation, setObservation] = createSignal<ConnectingObservation | null>(null)
@@ -133,13 +161,22 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
     if (state === 'idle') {
       abortHubWait()
       setObservation(null)
-      const gatewayWentOffline = sshKeyLifecycle.gatewayGenerationOf(obs.gatewayWorkerId) !== obs.startGatewayGen
-      if (gatewayWentOffline) {
-        const host = resolveHost(obs.gatewayWorkerId, obs.hostId) ?? obs.fallbackHost
-        opts.onConnectError?.(
-          { gatewayWorkerId: obs.gatewayWorkerId, host },
+      return
+    }
+
+    if (state.kind === 'aborted') {
+      abortHubWait()
+      setObservation(null)
+      const host = resolveHost(obs.gatewayWorkerId, obs.hostId) ?? obs.fallbackHost
+      const entry: ManagedSshHost = { gatewayWorkerId: obs.gatewayWorkerId, host }
+      if (opts.onAborted) {
+        untrack(() => opts.onAborted!({ entry, reason: state.reason }))
+      }
+      else if (state.reason === 'gateway_offline') {
+        untrack(() => opts.onConnectError?.(
+          entry,
           'Gateway Worker went offline while connecting.',
-        )
+        ))
       }
       return
     }
@@ -149,14 +186,19 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
       setObservation(null)
       const entry: ManagedSshHost = { gatewayWorkerId: obs.gatewayWorkerId, host: state.host }
       if (!state.errorMessage && isSshHostKeyError(state.host)) {
-        setKeyDialogError(null)
-        setKeyDialogHost(entry)
+        if (opts.onHostKeyError) {
+          untrack(() => opts.onHostKeyError!(entry))
+        }
+        else {
+          setKeyDialogError(null)
+          setKeyDialogHost(entry)
+        }
       }
       else {
-        opts.onConnectError?.(
+        untrack(() => opts.onConnectError?.(
           entry,
           state.errorMessage || state.host.status?.errorMessage || 'Failed to connect SSH host.',
-        )
+        ))
       }
       return
     }
@@ -170,7 +212,7 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
     setWaitingHubWorkerId(verifiedWorkerId)
     void waitForHubWorkerOnline(verifiedWorkerId, {
       signal: abort.signal,
-      isKnownOnline: id => untrack(() => Boolean(opts.workers?.().some(w => w.id === id && w.online))),
+      isKnownOnline: id => Boolean(state.online) || untrack(() => Boolean(opts.workers?.()?.some(w => w.id === id && w.online))),
       ...(opts.getHubWorker
         ? { getWorker: opts.getHubWorker }
         : {}),
@@ -194,10 +236,30 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
       const host = resolveHost(obs.gatewayWorkerId, obs.hostId) ?? obs.fallbackHost
       const entry: ManagedSshHost = { gatewayWorkerId: obs.gatewayWorkerId, host }
       if (!online) {
-        opts.onConnectError?.(entry, 'Remote Worker did not come online on the Hub in time.')
+        reportConnectError(entry, 'Remote Worker did not come online on the Hub in time.')
         return
       }
-      await opts.onConnected?.(entry, verifiedWorkerId)
+      try {
+        await opts.onConnected?.(entry, verifiedWorkerId)
+      }
+      catch (err) {
+        if (!disposed && seq === attemptSeq && !abort.signal.aborted)
+          reportConnectError(entry, formatErrorMessage(err, 'Failed to finalize SSH Worker connection.'))
+      }
+    }).catch((err: unknown) => {
+      if (hubWaitAbort === abort) {
+        hubWaitAbort = undefined
+        hubWaitWake = undefined
+      }
+      if (disposed || seq !== attemptSeq || abort.signal.aborted)
+        return
+      setWaitingHubWorkerId(null)
+      setObservation(null)
+      const host = resolveHost(obs.gatewayWorkerId, obs.hostId) ?? obs.fallbackHost
+      reportConnectError(
+        { gatewayWorkerId: obs.gatewayWorkerId, host },
+        formatErrorMessage(err, 'Failed to finalize SSH Worker connection.'),
+      )
     })
   })
 
@@ -208,14 +270,21 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
     return new Set(list.map(w => w.id))
   }
 
-  async function connect(entry: ManagedSshHost): Promise<void> {
+  async function dispatchConnect(
+    entry: ManagedSshHost,
+    extra: {
+      trustHostKey?: boolean
+      expectedHostKeyFingerprint?: string
+      onSuccess?: () => void
+      onError: (err: unknown) => void
+    },
+  ): Promise<void> {
     const { gatewayWorkerId, host } = entry
     const target: ActiveSshHostTarget = { gatewayWorkerId, hostId: host.id }
     const seq = ++attemptSeq
     abortHubWait()
     setObservation(null)
     setStartingHost(target)
-    const startGatewayGen = sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId)
     try {
       const known = knownHubWorkerIds()
       const updated = await connectSshHost({
@@ -225,83 +294,90 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
         ...(known !== undefined
           ? { knownHubWorkerIds: known }
           : {}),
-      })
-      if (disposed || seq !== attemptSeq)
-        return
-      setObservation({
-        gatewayWorkerId,
-        hostId: host.id,
-        fallbackHost: updated,
-        startGatewayGen,
-        seq,
-      })
-    }
-    catch (err) {
-      if (!disposed && seq === attemptSeq) {
-        abortHubWait()
-        setObservation(null)
-        opts.onRequestError?.(err)
-      }
-    }
-    finally {
-      if (!disposed && sameTarget(startingHost(), target))
-        setStartingHost(null)
-    }
-  }
-
-  async function trustHostKey(entry: ManagedSshHost, fingerprint: string): Promise<void> {
-    const { gatewayWorkerId, host } = entry
-    const target: ActiveSshHostTarget = { gatewayWorkerId, hostId: host.id }
-    const seq = ++attemptSeq
-    setKeyDialogBusy(true)
-    setKeyDialogError(null)
-    abortHubWait()
-    setObservation(null)
-    setStartingHost(target)
-    const startGatewayGen = sshKeyLifecycle.gatewayGenerationOf(gatewayWorkerId)
-    try {
-      const known = knownHubWorkerIds()
-      const updated = await connectSshHost({
-        gatewayWorkerId,
-        id: host.id,
-        host,
-        ...(known !== undefined
-          ? { knownHubWorkerIds: known }
+        ...(extra.trustHostKey !== undefined
+          ? { trustHostKey: extra.trustHostKey }
           : {}),
-        trustHostKey: true,
-        expectedHostKeyFingerprint: fingerprint,
+        ...(extra.expectedHostKeyFingerprint !== undefined
+          ? { expectedHostKeyFingerprint: extra.expectedHostKeyFingerprint }
+          : {}),
       })
       if (disposed || seq !== attemptSeq)
         return
-      setKeyDialogHost(null)
+      extra.onSuccess?.()
       setObservation({
         gatewayWorkerId,
         hostId: host.id,
         fallbackHost: updated,
-        startGatewayGen,
         seq,
       })
     }
     catch (err) {
       if (!disposed && seq === attemptSeq)
-        setKeyDialogError(formatErrorMessage(err, 'Failed to trust SSH host key.'))
+        extra.onError(err)
     }
     finally {
-      if (!disposed) {
+      if (!disposed && seq === attemptSeq && sameTarget(startingHost(), target))
+        setStartingHost(null)
+    }
+  }
+
+  function observe(entry: ManagedSshHost): void {
+    if (disposed)
+      return
+    const seq = ++attemptSeq
+    abortHubWait()
+    setStartingHost(null)
+    setObservation({
+      gatewayWorkerId: entry.gatewayWorkerId,
+      hostId: entry.host.id,
+      fallbackHost: entry.host,
+      seq,
+    })
+  }
+
+  function connect(entry: ManagedSshHost): Promise<void> {
+    return dispatchConnect(entry, {
+      onError: (err) => {
+        abortHubWait()
+        setObservation(null)
+        opts.onRequestError?.(err)
+      },
+    })
+  }
+
+  async function trustHostKey(entry: ManagedSshHost, fingerprint: string): Promise<void> {
+    const dialogSeq = ++keyDialogSeq
+    setKeyDialogBusy(true)
+    setKeyDialogError(null)
+    try {
+      await dispatchConnect(entry, {
+        trustHostKey: true,
+        expectedHostKeyFingerprint: fingerprint,
+        onSuccess: () => {
+          setKeyDialogHost(null)
+        },
+        onError: (err) => {
+          setKeyDialogError(formatErrorMessage(err, 'Failed to trust SSH host key.'))
+        },
+      })
+    }
+    finally {
+      if (!disposed && dialogSeq === keyDialogSeq)
         setKeyDialogBusy(false)
-        if (sameTarget(startingHost(), target))
-          setStartingHost(null)
-      }
     }
   }
 
   function openKeyDialog(entry: ManagedSshHost): void {
+    keyDialogSeq++
+    setKeyDialogBusy(false)
     setKeyDialogError(null)
     setKeyDialogHost(entry)
   }
 
   function closeKeyDialog(): void {
+    keyDialogSeq++
     setKeyDialogHost(null)
+    setKeyDialogBusy(false)
     setKeyDialogError(null)
   }
 
@@ -320,6 +396,7 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
 
   function reset(): void {
     attemptSeq++
+    keyDialogSeq++
     abortHubWait()
     setStartingHost(null)
     setObservation(null)
@@ -336,6 +413,7 @@ export function createSshConnectController(opts: SshConnectControllerOptions = {
     keyDialogBusy,
     keyDialogError,
     connect,
+    observe,
     trustHostKey,
     openKeyDialog,
     closeKeyDialog,

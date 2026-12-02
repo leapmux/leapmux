@@ -27,7 +27,6 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/internal/workerkeys"
 	"github.com/leapmux/leapmux/lifecycle"
-	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/clockjump"
 	"github.com/leapmux/leapmux/util/ctxutil"
 	"github.com/leapmux/leapmux/util/drain"
@@ -179,8 +178,10 @@ type runCleanup struct {
 // a hello that presents others, so a Worker with no usable keypair could never
 // connect. An empty token or Worker id, and an unspecified encryption mode, are
 // refused for ever. So Run states all four as errors instead of starting a
-// process that cannot work. Its two callers always pass them: solo.bringUpLocalWorker, which
-// solo, dev and the desktop app all reach, and the `leapmux worker` command.
+// process that cannot work. Its three callers always pass them:
+// solo.bringUpLocalWorker (which solo, dev, and the desktop app in Solo mode
+// reach), worker.StartManaged (which the desktop app in Distributed mode
+// reaches), and the `leapmux worker` command.
 func Run(ctx context.Context, cfg RunConfig) error {
 	return run(ctx, cfg, runCleanup{closeDatabase: (*sql.DB).Close, closeDirectory: (*lifecycle.DirectoryLease).Close})
 }
@@ -312,17 +313,6 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 	wireCtx, cancelWire := context.WithCancel(ctx)
 	defer cancelWire()
 
-	directHubURL := cfg.DirectHubURL
-	if directHubURL == nil {
-		rawHubURL := hubEndpoint.URL()
-		directHubURL = func(context.Context) string {
-			if sshworker.IsValidDirectHubURL(rawHubURL) {
-				return rawHubURL
-			}
-			return ""
-		}
-	}
-
 	wiring = bootstrap.Wire(bootstrap.Params{
 		Ctx:                  wireCtx,
 		Client:               client,
@@ -346,7 +336,7 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		UseLoginShell:           cfg.UseLoginShell,
 		SshEnabled:              cfg.SshEnabled,
 		HubBridgeDial:           cfg.HubBridgeDial,
-		DirectHubURL:            directHubURL,
+		DirectHubURL:            cfg.DirectHubURL,
 		WakeLock:                wakeLockTracker,
 		ShutdownDeadline:        shutdownDeadline,
 	})

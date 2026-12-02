@@ -17,10 +17,12 @@ import (
 	"github.com/google/uuid"
 	"google.golang.org/protobuf/proto"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
+	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/util/filelock"
+	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/sshworker/sshconfig"
 	"github.com/leapmux/leapmux/util/atomicfile"
@@ -31,7 +33,7 @@ const (
 	localSshHostsFileName       = "ssh-hosts.json"
 	localSshHostsVersion        = 1
 	localSshFileLockTimeout     = 15 * time.Second
-	localSshWorkerPageSize      = 200
+	localSshMaxListPages        = 500
 	localSshShutdownTimeout     = 15 * time.Second
 	ephemeralSshShutdownTimeout = 45 * time.Second
 )
@@ -79,9 +81,6 @@ func DefaultLocalSshHostStore() (*LocalSshHostStore, error) {
 func NewLocalSshHostStore(path string) *LocalSshHostStore {
 	return &LocalSshHostStore{path: path}
 }
-
-// Path returns the on-disk file path.
-func (s *LocalSshHostStore) Path() string { return s.path }
 
 func (s *LocalSshHostStore) withLock(fn func() error) error {
 	s.mu.Lock()
@@ -138,22 +137,18 @@ func (s *LocalSshHostStore) saveLocked(doc localSshHostsFile) error {
 	return atomicfile.WriteFile(s.path, data, 0o600)
 }
 
-func normalizeHubOrigin(origin string) string {
-	return strings.TrimRight(strings.TrimSpace(origin), "/")
-}
-
 func entryMatchesScope(entry PersistedLocalSshHost, doc localSshHostsFile, hubOrigin, userID string) bool {
-	wantHub := normalizeHubOrigin(hubOrigin)
+	wantHub := CanonicalHubURL(hubOrigin)
 	wantUser := strings.TrimSpace(userID)
 	if wantHub == "" || wantUser == "" {
 		return false
 	}
-	entryHub := normalizeHubOrigin(cmp.Or(entry.HubOrigin, doc.HubOrigin))
+	entryHub := CanonicalHubURL(cmp.Or(entry.HubOrigin, doc.HubOrigin))
 	entryUser := strings.TrimSpace(cmp.Or(entry.UserID, doc.UserID))
 	if entryHub == "" || entryUser == "" {
 		return false
 	}
-	return strings.EqualFold(entryHub, wantHub) && entryUser == wantUser
+	return SameHubURL(entryHub, wantHub) && entryUser == wantUser
 }
 
 func persistedToProto(entry PersistedLocalSshHost) *leapmuxv1.SshHost {
@@ -174,14 +169,10 @@ func persistedToProto(entry PersistedLocalSshHost) *leapmuxv1.SshHost {
 	}
 }
 
-func protoConfigToPersisted(cfg *leapmuxv1.SshHostConfig) (sshconfig.Payload, int32, int32, bool) {
-	return sshconfig.FromProto(cfg), int32(cfg.GetBinarySource()), int32(cfg.GetTransportMode()), cfg.GetAutoConnect()
-}
-
 // List returns every saved SSH host for (hubOrigin, userID). Both hubOrigin
 // and userID must be non-empty; empty scope parameters return an empty slice.
 func (s *LocalSshHostStore) List(hubOrigin, userID string) ([]*leapmuxv1.SshHost, error) {
-	if normalizeHubOrigin(hubOrigin) == "" || strings.TrimSpace(userID) == "" {
+	if CanonicalHubURL(hubOrigin) == "" || strings.TrimSpace(userID) == "" {
 		return nil, nil
 	}
 	var out []*leapmuxv1.SshHost
@@ -204,7 +195,7 @@ func (s *LocalSshHostStore) List(hubOrigin, userID string) ([]*leapmuxv1.SshHost
 // Upsert creates or updates a saved SSH host matched by canonical target for
 // (hubOrigin, userID), preserving existing ID and WorkerID on update.
 func (s *LocalSshHostStore) Upsert(hubOrigin, userID string, cfg *leapmuxv1.SshHostConfig) (*leapmuxv1.SshHost, error) {
-	hubOrigin = normalizeHubOrigin(hubOrigin)
+	hubOrigin = CanonicalHubURL(hubOrigin)
 	userID = strings.TrimSpace(userID)
 	if hubOrigin == "" || userID == "" {
 		return nil, errors.New("hubOrigin and userID are required to store a local SSH host")
@@ -221,7 +212,10 @@ func (s *LocalSshHostStore) Upsert(hubOrigin, userID string, cfg *leapmuxv1.SshH
 			return err
 		}
 		now := time.Now().UnixMilli()
-		persistedCfg, binSrc, transport, autoConnect := protoConfigToPersisted(normalized)
+		persistedCfg := sshconfig.FromProto(normalized)
+		binSrc := int32(normalized.GetBinarySource())
+		transport := int32(normalized.GetTransportMode())
+		autoConnect := normalized.GetAutoConnect()
 
 		for i := range doc.Hosts {
 			entry := &doc.Hosts[i]
@@ -269,7 +263,7 @@ func (s *LocalSshHostStore) Upsert(hubOrigin, userID string, cfg *leapmuxv1.SshH
 
 // SetWorkerID updates the linked Worker ID and last_connected_at_ms for id.
 func (s *LocalSshHostStore) SetWorkerID(hubOrigin, userID, id, workerID string) error {
-	hubOrigin = normalizeHubOrigin(hubOrigin)
+	hubOrigin = CanonicalHubURL(hubOrigin)
 	userID = strings.TrimSpace(userID)
 	if hubOrigin == "" || userID == "" {
 		return errors.New("hubOrigin and userID are required to update a local SSH host")
@@ -298,7 +292,7 @@ func (s *LocalSshHostStore) SetWorkerID(hubOrigin, userID, id, workerID string) 
 
 // Delete removes the host matching id for (hubOrigin, userID) and returns it.
 func (s *LocalSshHostStore) Delete(hubOrigin, userID, id string) (*leapmuxv1.SshHost, error) {
-	hubOrigin = normalizeHubOrigin(hubOrigin)
+	hubOrigin = CanonicalHubURL(hubOrigin)
 	userID = strings.TrimSpace(userID)
 	if hubOrigin == "" || userID == "" {
 		return nil, errors.New("hubOrigin and userID are required to delete a local SSH host")
@@ -413,10 +407,10 @@ func IsWorkerOnline(ctx context.Context, c *HubClient, workerID string) (bool, e
 func listWorkersOnlineMap(ctx context.Context, c *HubClient) (map[string]bool, error) {
 	online := make(map[string]bool)
 	cursor := ""
-	for {
+	for range localSshMaxListPages {
 		resp, err := c.WorkerManagementService().ListWorkers(ctx, &leapmuxv1.ListWorkersRequest{
 			Page: &leapmuxv1.PageRequest{
-				Limit:  localSshWorkerPageSize,
+				Limit:  contracts.MaxPageLimit,
 				Cursor: cursor,
 			},
 		})
@@ -428,11 +422,14 @@ func listWorkersOnlineMap(ctx context.Context, c *HubClient) (map[string]bool, e
 		}
 		next := resp.GetPage().GetNextCursor()
 		if next == "" {
-			break
+			return online, nil
+		}
+		if next == cursor {
+			return nil, errors.New("list workers: next-page cursor did not advance")
 		}
 		cursor = next
 	}
-	return online, nil
+	return nil, fmt.Errorf("list workers: pagination exceeded %d pages", localSshMaxListPages)
 }
 
 // LocalSshManager runs sshworker.Supervisor locally inside the CLI process when
@@ -486,10 +483,11 @@ func (m *LocalSshManager) ownerUserID(ctx context.Context) string {
 
 func (m *LocalSshManager) newSupervisor(ctx context.Context, withHubEndpoint bool) (*sshworker.Supervisor, string, func(), error) {
 	var (
-		ownerID  string
-		dialPipe func(context.Context) (net.Conn, error)
-		endpoint *hubtransport.Endpoint
-		cb       sshworker.RegistrationCallbacks
+		ownerID         string
+		dialPipe        func(context.Context) (net.Conn, error)
+		endpoint        *hubtransport.Endpoint
+		cb              sshworker.RegistrationCallbacks
+		persistWorkerID func(context.Context, string, string, string) error
 	)
 	if withHubEndpoint {
 		ownerID = m.ownerUserID(ctx)
@@ -503,6 +501,9 @@ func (m *LocalSshManager) newSupervisor(ctx context.Context, withHubEndpoint boo
 			}
 		}
 		cb = m.newRegistrationCallbacks(ownerID)
+		persistWorkerID = func(_ context.Context, ownerUserID, sshHostID, workerID string) error {
+			return m.Store.SetWorkerID(m.Client.HubURL, cmp.Or(ownerUserID, ownerID), sshHostID, workerID)
+		}
 	}
 	runner := m.Runner
 	if runner == nil {
@@ -517,6 +518,7 @@ func (m *LocalSshManager) newSupervisor(ctx context.Context, withHubEndpoint boo
 		DialPipe:        dialPipe,
 		Endpoint:        endpoint,
 		Callbacks:       cb,
+		PersistWorkerID: persistWorkerID,
 		OnStatusChange: func(_, _, _ string, status *leapmuxv1.SshHostStatus, _ int64) {
 			if m.OnStatusChange != nil && status != nil {
 				m.OnStatusChange(status)
@@ -547,6 +549,13 @@ func (m *LocalSshManager) ListSaved(ctx context.Context) ([]*leapmuxv1.SshHost, 
 // List returns saved Distributed SSH hosts enriched with live Hub Worker online
 // status in one batched ListWorkers pass.
 func (m *LocalSshManager) List(ctx context.Context) ([]*leapmuxv1.SshHost, error) {
+	return m.ListWithOnlineMap(ctx, nil)
+}
+
+// ListWithOnlineMap returns saved Distributed SSH hosts enriched with live Hub
+// Worker online status. When onlineByID is non-nil it reuses that pre-fetched
+// map instead of paginating ListWorkers a second time.
+func (m *LocalSshManager) ListWithOnlineMap(ctx context.Context, onlineByID map[string]bool) ([]*leapmuxv1.SshHost, error) {
 	hosts, err := m.ListSaved(ctx)
 	if err != nil {
 		return nil, err
@@ -561,24 +570,27 @@ func (m *LocalSshManager) List(ctx context.Context) ([]*leapmuxv1.SshHost, error
 	if !needsCheck {
 		return hosts, nil
 	}
-	onlineMap, listErr := listWorkersOnlineMap(ctx, m.Client)
-	if listErr == nil {
-		for _, h := range hosts {
-			if wid := h.GetWorkerId(); wid != "" && onlineMap[wid] {
-				h.Status = &leapmuxv1.SshHostStatus{
-					State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED,
-					Stage: leapmuxv1.SshHostStage_SSH_HOST_STAGE_READY,
+	if onlineByID == nil {
+		var listErr error
+		onlineByID, listErr = listWorkersOnlineMap(ctx, m.Client)
+		if listErr != nil {
+			// Fallback for narrow scopes or minimal test stubs that do not serve ListWorkers.
+			for _, h := range hosts {
+				if h.GetWorkerId() == "" {
+					continue
+				}
+				if online, onlineErr := IsWorkerOnline(ctx, m.Client, h.GetWorkerId()); onlineErr == nil && online {
+					h.Status = &leapmuxv1.SshHostStatus{
+						State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED,
+						Stage: leapmuxv1.SshHostStage_SSH_HOST_STAGE_READY,
+					}
 				}
 			}
+			return hosts, nil
 		}
-		return hosts, nil
 	}
-	// Fallback for narrow scopes or minimal test stubs that do not serve ListWorkers.
 	for _, h := range hosts {
-		if h.GetWorkerId() == "" {
-			continue
-		}
-		if online, onlineErr := IsWorkerOnline(ctx, m.Client, h.GetWorkerId()); onlineErr == nil && online {
+		if wid := h.GetWorkerId(); wid != "" && onlineByID[wid] {
 			h.Status = &leapmuxv1.SshHostStatus{
 				State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED,
 				Stage: leapmuxv1.SshHostStage_SSH_HOST_STAGE_READY,
@@ -634,6 +646,10 @@ func (m *LocalSshManager) StartBridge(ctx context.Context, opts LocalConnectOpti
 			return host, func() error { return nil }, nil
 		}
 	}
+	if m.DialPipe == nil && locallisten.IsLocal(m.Client.HubURL) {
+		return nil, nil, cli.Usagef("local SSH bridge cannot target local-IPC Hub socket %q directly", m.Client.HubURL).
+			WithHint(`use "leapmux ssh connect" through the Solo daemon's built-in gateway Worker, or target a TCP/HTTP(S) Hub with --hub`)
+	}
 	sup, _, closeEndpoint, err := m.newSupervisor(ctx, true)
 	if err != nil {
 		return nil, nil, err
@@ -646,6 +662,68 @@ func (m *LocalSshManager) StartBridge(ctx context.Context, opts LocalConnectOpti
 	if m.DialPipe != nil {
 		directHubURL = ""
 	}
+	connectTrust := opts.TrustHostKey
+	connectFP := strings.TrimSpace(opts.ExpectedHostKeyFingerprint)
+	if connectTrust && connectFP == "" {
+		hkRes, hkErr := sup.CheckOrTrustHostKey(ctx, runCfg, false, "")
+		if hkErr != nil {
+			_ = sup.Shutdown(context.Background())
+			closeEndpoint()
+			return host, nil, hkErr
+		}
+		hk := hkRes.GetHostKey()
+		switch hkRes.GetState() {
+		case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED:
+			connectTrust = false
+		case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED:
+			_ = sup.Shutdown(context.Background())
+			closeEndpoint()
+			host.Status = &leapmuxv1.SshHostStatus{
+				State:        leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR,
+				ErrorCode:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
+				ErrorMessage: hkRes.GetErrorMessage(),
+				HostKey:      proto.CloneOf(hk),
+			}
+			return host, nil, &sshworker.SshError{
+				Code:                   leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
+				Message:                cmp.Or(hkRes.GetErrorMessage(), "Remote SSH host key has changed"),
+				HostKeyType:            hk.GetKeyType(),
+				HostKeyFingerprint:     hk.GetFingerprint(),
+				HostKeyKnownHostsEntry: hk.GetKnownHostsEntry(),
+			}
+		case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN:
+			connectFP = strings.TrimSpace(hk.GetFingerprint())
+			if connectFP == "" {
+				_ = sup.Shutdown(context.Background())
+				closeEndpoint()
+				host.Status = &leapmuxv1.SshHostStatus{
+					State:        leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR,
+					ErrorCode:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+					ErrorMessage: hkRes.GetErrorMessage(),
+					HostKey:      proto.CloneOf(hk),
+				}
+				return host, nil, &sshworker.SshError{
+					Code:        leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+					Message:     cmp.Or(hkRes.GetErrorMessage(), "SSH host key is unknown"),
+					HostKeyType: hk.GetKeyType(),
+				}
+			}
+		default:
+			_ = sup.Shutdown(context.Background())
+			closeEndpoint()
+			code := hkRes.GetErrorCode()
+			if code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED {
+				code = leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE
+			}
+			msg := cmp.Or(hkRes.GetErrorMessage(), "failed to verify SSH host key")
+			host.Status = &leapmuxv1.SshHostStatus{
+				State:        leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR,
+				ErrorCode:    code,
+				ErrorMessage: msg,
+			}
+			return host, nil, &sshworker.SshError{Code: code, Message: msg}
+		}
+	}
 	spec := sshworker.HostSpec{
 		ID:                 host.GetId(),
 		OwnerUserID:        ownerID,
@@ -656,8 +734,8 @@ func (m *LocalSshManager) StartBridge(ctx context.Context, opts LocalConnectOpti
 		EphemeralRunID:     opts.EphemeralRunID,
 	}
 	res, err := sup.Connect(ctx, spec, sshworker.ConnectOptions{
-		TrustHostKey:               opts.TrustHostKey,
-		ExpectedHostKeyFingerprint: opts.ExpectedHostKeyFingerprint,
+		TrustHostKey:               connectTrust,
+		ExpectedHostKeyFingerprint: connectFP,
 		WaitOnline:                 opts.WaitOnline,
 	})
 	if err != nil {
@@ -732,10 +810,8 @@ func (m *LocalSshManager) Remove(ctx context.Context, host *leapmuxv1.SshHost, d
 func (m *LocalSshManager) newRegistrationCallbacks(userID string) sshworker.RegistrationCallbacks {
 	hubOrigin := m.Client.HubURL
 	return sshworker.NewConnectRegistrationCallbacks(sshworker.ConnectRegistrationCallbacksConfig{
-		ClientForOwner: func(string) (leapmuxv1connect.WorkerManagementServiceClient, error) {
-			return m.Client.WorkerManagementService(), nil
-		},
-		IsWorkerLinkedElsewhere: func(_ context.Context, _, sshHostID, workerID string) (bool, error) {
+		Client: m.Client.WorkerManagementService(),
+		IsWorkerLinkedElsewhere: func(_ context.Context, sshHostID, workerID string) (bool, error) {
 			hosts, err := m.Store.List(hubOrigin, userID)
 			if err != nil {
 				return false, err
@@ -746,9 +822,6 @@ func (m *LocalSshManager) newRegistrationCallbacks(userID string) sshworker.Regi
 				}
 			}
 			return false, nil
-		},
-		PersistWorkerID: func(_ context.Context, _, sshHostID, workerID string) error {
-			return m.Store.SetWorkerID(hubOrigin, userID, sshHostID, workerID)
 		},
 	})
 }

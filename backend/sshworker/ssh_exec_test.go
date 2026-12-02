@@ -2,16 +2,22 @@ package sshworker
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 func TestBuildSSHArgs(t *testing.T) {
@@ -235,4 +241,289 @@ func TestBuildSSHArgsConfineIdentityFileToSSHDir(t *testing.T) {
 	_, err = confined.BuildSSHArgs(cfgInSSH, ModeBridge, "")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "must reside inside")
+}
+
+// manualDeadlineContext triggers context.DeadlineExceeded deterministically on
+// cancel() without relying on wall-clock sleep windows.
+type manualDeadlineContext struct {
+	context.Context
+}
+
+func (m manualDeadlineContext) Err() error {
+	if m.Context.Err() != nil {
+		return context.DeadlineExceeded
+	}
+	return nil
+}
+
+func TestRunnerMidFlightContextTimeoutAndCancel(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh script")
+	}
+
+	makeHangingSSH := func(t *testing.T) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		readyFile := filepath.Join(dir, "ready")
+		fakeSSH := filepath.Join(dir, "fake-ssh")
+		// Pass through -G for CheckHostKey's config resolution, hang on real SSH calls.
+		script := fmt.Sprintf("#!/bin/sh\n"+
+			"if [ \"$1\" = \"-G\" ] && [ \"$LEAPMUX_TEST_HANG_ON_G\" != \"1\" ]; then\n"+
+			"  printf 'hostname 10.0.0.5\\nport 22\\nuser alice\\n'\n"+
+			"  exit 0\n"+
+			"fi\n"+
+			"echo ready > %s\n"+
+			"exec sleep 30\n",
+			shellquote.POSIX.Arg(readyFile),
+		)
+		testutil.WriteExecutable(t, fakeSSH, script)
+		return fakeSSH, readyFile
+	}
+
+	waitReady := func(t *testing.T, readyFile string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			_, err := os.Stat(readyFile)
+			return err == nil
+		}, 10*time.Second, 5*time.Millisecond)
+	}
+
+	cfg := &leapmuxv1.SshHostConfig{Target: "devbox"}
+
+	t.Run("Runner.Exec maps mid-flight DeadlineExceeded to TIMEOUT and propagates Canceled", func(t *testing.T) {
+		fakeSSH, ready := makeHangingSSH(t)
+		r := &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()}
+
+		baseCtx, cancel := context.WithCancel(context.Background())
+		dlCtx := manualDeadlineContext{Context: baseCtx}
+		errCh := make(chan error, 1)
+		go func() {
+			_, _, err := r.Exec(dlCtx, cfg, "echo hi", nil)
+			errCh <- err
+		}()
+		waitReady(t, ready)
+		cancel()
+		err := <-errCh
+		require.Error(t, err)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT, ErrorCodeOf(err))
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+
+		// Mid-flight cancel propagates context.Canceled without misclassifying as UNREACHABLE.
+		require.NoError(t, os.Remove(ready))
+		cCtx, cCancel := context.WithCancel(context.Background())
+		go func() {
+			_, _, err := r.Exec(cCtx, cfg, "echo hi", nil)
+			errCh <- err
+		}()
+		waitReady(t, ready)
+		cCancel()
+		err = <-errCh
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED, ErrorCodeOf(err))
+	})
+
+	t.Run("Runner.ResolveSSHConfig maps mid-flight DeadlineExceeded to TIMEOUT and propagates Canceled", func(t *testing.T) {
+		fakeSSH, ready := makeHangingSSH(t)
+		r := &Runner{
+			SSHBinary:  fakeSSH,
+			ControlDir: t.TempDir(),
+			Env:        append(os.Environ(), "LEAPMUX_TEST_HANG_ON_G=1"),
+		}
+
+		baseCtx, cancel := context.WithCancel(context.Background())
+		dlCtx := manualDeadlineContext{Context: baseCtx}
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := r.ResolveSSHConfig(dlCtx, cfg)
+			errCh <- err
+		}()
+		waitReady(t, ready)
+		cancel()
+		err := <-errCh
+		require.Error(t, err)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT, ErrorCodeOf(err))
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+
+		require.NoError(t, os.Remove(ready))
+		cCtx, cCancel := context.WithCancel(context.Background())
+		go func() {
+			_, err := r.ResolveSSHConfig(cCtx, cfg)
+			errCh <- err
+		}()
+		waitReady(t, ready)
+		cCancel()
+		err = <-errCh
+		require.ErrorIs(t, err, context.Canceled)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED, ErrorCodeOf(err))
+	})
+
+	t.Run("ProbeHostKey and CheckHostKey map mid-flight DeadlineExceeded to TIMEOUT and propagate Canceled", func(t *testing.T) {
+		fakeSSH, ready := makeHangingSSH(t)
+		r := &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()}
+
+		// ProbeHostKey deadline.
+		baseCtx, cancel := context.WithCancel(context.Background())
+		dlCtx := manualDeadlineContext{Context: baseCtx}
+		errCh := make(chan error, 1)
+		go func() {
+			_, err := ProbeHostKey(dlCtx, r, cfg)
+			errCh <- err
+		}()
+		waitReady(t, ready)
+		cancel()
+		err := <-errCh
+		require.Error(t, err)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT, ErrorCodeOf(err))
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+
+		// ProbeHostKey cancel.
+		require.NoError(t, os.Remove(ready))
+		cCtx, cCancel := context.WithCancel(context.Background())
+		go func() {
+			_, err := ProbeHostKey(cCtx, r, cfg)
+			errCh <- err
+		}()
+		waitReady(t, ready)
+		cCancel()
+		err = <-errCh
+		require.ErrorIs(t, err, context.Canceled)
+
+		// CheckHostKey deadline.
+		require.NoError(t, os.Remove(ready))
+		baseCtx2, cancel2 := context.WithCancel(context.Background())
+		dlCtx2 := manualDeadlineContext{Context: baseCtx2}
+		go func() {
+			_, err := CheckHostKey(dlCtx2, r, cfg)
+			errCh <- err
+		}()
+		waitReady(t, ready)
+		cancel2()
+		err = <-errCh
+		require.Error(t, err)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT, ErrorCodeOf(err))
+		assert.ErrorIs(t, err, context.DeadlineExceeded)
+
+		// CheckHostKey cancel.
+		require.NoError(t, os.Remove(ready))
+		cCtx2, cCancel2 := context.WithCancel(context.Background())
+		go func() {
+			_, err := CheckHostKey(cCtx2, r, cfg)
+			errCh <- err
+		}()
+		waitReady(t, ready)
+		cCancel2()
+		err = <-errCh
+		require.ErrorIs(t, err, context.Canceled)
+	})
+}
+
+func TestRunnerAndBridgeProcessKillGrandchildrenOnCancelAndClose(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix process-group grandchild isolation test")
+	}
+
+	makeGrandchildSSH := func(t *testing.T) (string, string) {
+		t.Helper()
+		dir := t.TempDir()
+		pidFile := filepath.Join(dir, "grandchild.pid")
+		fakeSSH := filepath.Join(dir, "fake-ssh")
+		// Spawn a background grandchild inheriting stderr, record its PID, and block.
+		script := fmt.Sprintf("#!/bin/sh\n"+
+			"sleep 60 &\n"+
+			"GPID=$!\n"+
+			"echo \"$GPID\" > %s\n"+
+			"wait\n",
+			shellquote.POSIX.Arg(pidFile),
+		)
+		testutil.WriteExecutable(t, fakeSSH, script)
+		t.Cleanup(func() {
+			if raw, err := os.ReadFile(pidFile); err == nil {
+				if pid, convErr := strconv.Atoi(strings.TrimSpace(string(raw))); convErr == nil && pid > 0 {
+					if p, findErr := os.FindProcess(pid); findErr == nil {
+						_ = p.Kill()
+					}
+				}
+			}
+		})
+		return fakeSSH, pidFile
+	}
+
+	waitPID := func(t *testing.T, pidFile string) {
+		t.Helper()
+		require.Eventually(t, func() bool {
+			raw, err := os.ReadFile(pidFile)
+			return err == nil && strings.TrimSpace(string(raw)) != ""
+		}, 10*time.Second, 5*time.Millisecond)
+	}
+
+	cfg := &leapmuxv1.SshHostConfig{Target: "devbox"}
+
+	t.Run("Runner.Exec terminates grandchild holding stderr on ctx cancel", func(t *testing.T) {
+		fakeSSH, pidFile := makeGrandchildSSH(t)
+		r := &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()}
+
+		testCtx := testutil.DeadlineContext(t)
+		ctx, cancel := context.WithCancel(context.Background())
+		done := make(chan error, 1)
+		go func() {
+			_, _, err := r.Exec(ctx, cfg, "noop", nil)
+			done <- err
+		}()
+		waitPID(t, pidFile)
+		cancel()
+
+		select {
+		case err := <-done:
+			require.Error(t, err)
+		case <-testCtx.Done():
+			t.Fatal("Runner.Exec hung waiting on grandchild holding stderr pipe open")
+		}
+	})
+
+	t.Run("BridgeProcess.Close terminates grandchild holding stderr so Wait returns promptly", func(t *testing.T) {
+		fakeSSH, pidFile := makeGrandchildSSH(t)
+		r := &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()}
+
+		testCtx := testutil.DeadlineContext(t)
+		bp, err := r.StartBridge(context.Background(), cfg, "noop")
+		require.NoError(t, err)
+		waitPID(t, pidFile)
+
+		waitDone := make(chan error, 1)
+		go func() {
+			waitDone <- bp.Wait()
+		}()
+		require.NoError(t, bp.Close())
+
+		select {
+		case err := <-waitDone:
+			require.Error(t, err)
+		case <-testCtx.Done():
+			t.Fatal("BridgeProcess.Wait hung waiting on grandchild holding stderr pipe open")
+		}
+	})
+}
+
+func TestRunnerCmdEnvForcesEnglishMessagesAndPreservesCType(t *testing.T) {
+	t.Setenv("LC_ALL", "fr_FR.UTF-8")
+	t.Setenv("LC_CTYPE", "")
+	t.Setenv("LC_MESSAGES", "fr_FR.UTF-8")
+	t.Setenv("LANGUAGE", "fr")
+
+	r := &Runner{}
+	env := r.cmdEnv()
+	require.NotEmpty(t, env)
+
+	envMap := make(map[string]string, len(env))
+	for _, kv := range env {
+		k, v, ok := strings.Cut(kv, "=")
+		if ok {
+			envMap[k] = v
+		}
+	}
+	_, hasLCAll := envMap["LC_ALL"]
+	assert.False(t, hasLCAll, "LC_ALL must be removed so it cannot override LC_MESSAGES=C")
+	assert.Equal(t, "fr_FR.UTF-8", envMap["LC_CTYPE"], "UTF-8 LC_CTYPE from LC_ALL must be preserved")
+	assert.Equal(t, "C", envMap["LC_MESSAGES"])
+	assert.Equal(t, "C", envMap["LANGUAGE"])
 }

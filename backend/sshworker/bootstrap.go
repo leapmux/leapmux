@@ -131,6 +131,22 @@ func remoteDataDirExpr(dir string) string {
 	return sh.Arg(dir)
 }
 
+// posixAwkBytesExpr emits a POSIX sh command substitution that reconstructs s
+// byte-for-byte with LC_ALL=C so GNU gawk in UTF-8 locales outputs exact raw
+// bytes >= 128, while containing zero single quotes, zero backslashes, and zero
+// newlines so non-POSIX login shells (fish, tcsh, csh, nu) pass it verbatim to
+// `/bin/sh -c '...'`.
+func posixAwkBytesExpr(s string) string {
+	var b strings.Builder
+	b.WriteString(`$(LC_ALL=C awk -v f=%c "BEGIN{for(i=1;i<ARGC;i++)printf f,ARGV[i]}"`)
+	for i := 0; i < len(s); i++ {
+		b.WriteByte(' ')
+		b.WriteString(strconv.Itoa(int(s[i])))
+	}
+	b.WriteByte(')')
+	return b.String()
+}
+
 // remoteDataDirUploadExpr returns a POSIX sh expression usable inside a
 // single-quoted `/bin/sh -c '...'` command with ZERO single quotes, ZERO
 // backslashes, and ZERO newlines so non-POSIX login shells (fish, tcsh, csh,
@@ -145,15 +161,7 @@ func remoteDataDirUploadExpr(dir string) string {
 	if isPlainPosixToken(rest) {
 		return prefix + rest
 	}
-	var b strings.Builder
-	b.WriteString(prefix)
-	b.WriteString(`$(awk -v f=%c "BEGIN{for(i=1;i<ARGC;i++)printf f,ARGV[i]}"`)
-	for i := 0; i < len(rest); i++ {
-		b.WriteByte(' ')
-		b.WriteString(strconv.Itoa(int(rest[i])))
-	}
-	b.WriteByte(')')
-	return b.String()
+	return prefix + posixAwkBytesExpr(rest)
 }
 
 func isPlainPosixToken(s string) bool {
@@ -217,7 +225,11 @@ fi`, fileVar, fileVar, missingFallback)
 // executability/writability, existing/cached LeapMux binaries, and coding
 // agents in one POSIX `/bin/sh -s` invocation (safe across bash, zsh, fish,
 // tcsh, csh, and nu login shells).
-func ProbeRemote(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig, cacheVer string) (*RemoteProbe, error) {
+//
+// fallbackCacheVer specifies the cross-platform cache token (such as
+// CacheVersion(ver, commit, "")) checked when cacheVer includes a host-arch
+// binary hash; empty defaults to CacheVersion(version.Value, version.CommitHash, "").
+func ProbeRemote(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig, cacheVer, fallbackCacheVer string) (*RemoteProbe, error) {
 	if runner == nil {
 		runner = &Runner{}
 	}
@@ -228,9 +240,13 @@ func ProbeRemote(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConf
 	if cacheVer == "" {
 		cacheVer = CacheVersion(version.Value, version.CommitHash, "")
 	}
+	if fallbackCacheVer == "" {
+		fallbackCacheVer = CacheVersion(version.Value, version.CommitHash, "")
+	}
 	sh := shellquote.ForOS("linux")
 	dataDirExpr := remoteDataDirExpr(dataDir)
 	cacheVerArg := sh.Arg(cacheVer)
+	fallbackCacheVerArg := sh.Arg(fallbackCacheVer)
 	agentsList := probeAgentExecutablesList()
 
 	script := fmt.Sprintf(`set -u
@@ -244,6 +260,7 @@ fi
 HOST=$(hostname 2>/dev/null || uname -n 2>/dev/null || echo unknown)
 DATA_DIR=%s
 CACHE_VER=%s
+FALLBACK_VER=%s
 printf 'LMX_OS=%%s\n' "$OS"
 printf 'LMX_ARCH=%%s\n' "$ARCH"
 printf 'LMX_HOST=%%s\n' "$HOST"
@@ -280,7 +297,7 @@ if [ -x "$CACHED" ]; then
 else
   printf 'LMX_CACHED=\n'
 fi
-FALLBACK_CACHED="$DATA_DIR/bin/%s/leapmux"
+FALLBACK_CACHED="$DATA_DIR/bin/$FALLBACK_VER/leapmux"
 if [ -x "$FALLBACK_CACHED" ]; then
   printf 'LMX_FALLBACK_CACHED=%%s\n' "$FALLBACK_CACHED"
 else
@@ -312,19 +329,18 @@ for a in %s; do
   fi
 done
 printf 'LMX_AGENTS=%%s\n' "$AGENTS"
-`, dataDirExpr, cacheVerArg, sanitizePathToken(version.Value+"-local"), agentsList)
+`, dataDirExpr, cacheVerArg, fallbackCacheVerArg, agentsList)
 
 	stdout, stderr, err := runner.Exec(ctx, cfg, "/bin/sh -s", strings.NewReader(script))
 	if err != nil {
+		if errors.Is(err, context.Canceled) {
+			return nil, err
+		}
 		// If the host key is unknown or changed, enrich with ProbeHostKey details.
 		var se *SshError
-		if errors.As(err, &se) && (se.Code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN || se.Code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED) {
-			if hk, hkErr := ProbeHostKey(ctx, runner, cfg); hkErr == nil {
-				se.HostKeyType = hk.KeyType
-				se.HostKeyFingerprint = hk.Fingerprint
-			}
-			if se.HostKeyKnownHostsEntry == "" {
-				se.HostKeyKnownHostsEntry = ResolveKnownHostsEntry(ctx, runner, cfg)
+		if errors.As(err, &se) {
+			if se.Code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN || se.Code == leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED {
+				return nil, enrichHostKeyError(ctx, runner, cfg, se)
 			}
 			return nil, se
 		}
@@ -338,11 +354,29 @@ printf 'LMX_AGENTS=%%s\n' "$AGENTS"
 	if err != nil {
 		return nil, err
 	}
+	// On cross-platform dev builds without a commit hash, EnsureRemoteBinary
+	// caches under fallbackCacheVer rather than cacheVer (which hashes the local
+	// host-arch binary). Promote it here so every caller (Test, Connect, status
+	// updates) observes the reusable cached binary consistently.
+	if probe.CachedBinaryPath == "" && probe.FallbackCachedBinaryPath != "" &&
+		fallbackCacheVer != cacheVer &&
+		(probe.OS != runtime.GOOS || probe.Arch != runtime.GOARCH) {
+		probe.CachedBinaryPath = probe.FallbackCachedBinaryPath
+	}
 	return probe, nil
 }
 
-func parseRemoteProbe(output string) (*RemoteProbe, error) {
-	return parseRemoteProbeForSource(output, leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO)
+func enrichHostKeyError(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig, se *SshError) error {
+	if hk, hkErr := ProbeHostKey(ctx, runner, cfg); hkErr == nil {
+		se.HostKeyType = hk.KeyType
+		se.HostKeyFingerprint = hk.Fingerprint
+	} else if errors.Is(hkErr, context.Canceled) || errors.Is(hkErr, context.DeadlineExceeded) {
+		return hkErr
+	}
+	if se.HostKeyKnownHostsEntry == "" {
+		se.HostKeyKnownHostsEntry = ResolveKnownHostsEntry(ctx, runner, cfg)
+	}
+	return se
 }
 
 func parseRemoteProbeForSource(output string, binarySource leapmuxv1.SshBinarySource) (*RemoteProbe, error) {
@@ -547,11 +581,13 @@ func EnsureRemoteBinary(
 	}
 
 	// Step 4: Remote direct HTTPS download when binary_source is AUTO or DOWNLOAD.
+	var prefetchedEntry *ReleaseEntry
 	if binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO || binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD {
-		remotePath, dlErr := downloadBinaryDirectlyOnRemote(ctx, runner, cfg, probe, provider, dataDir, cacheVer, onProgress)
+		remotePath, fetched, dlErr := downloadBinaryDirectlyOnRemote(ctx, runner, cfg, probe, provider, dataDir, cacheVer, onProgress)
 		if dlErr == nil {
 			return remotePath, nil
 		}
+		prefetchedEntry = fetched
 		if binarySource == leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_DOWNLOAD {
 			return "", &SshError{
 				Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_BINARY_UNAVAILABLE,
@@ -564,7 +600,15 @@ func EnsureRemoteBinary(
 	}
 
 	// Step 5: Local download + local cache + SSH stdin upload fallback.
-	localBin, err := provider.ResolveLocalOrDownload(ctx, probe.OS, probe.Arch, onProgress)
+	var (
+		localBin string
+		err      error
+	)
+	if prefetchedEntry != nil {
+		localBin, err = provider.resolveLocalOrDownloadEntry(ctx, probe.OS, probe.Arch, *prefetchedEntry, onProgress)
+	} else {
+		localBin, err = provider.ResolveLocalOrDownload(ctx, probe.OS, probe.Arch, onProgress)
+	}
 	if err != nil {
 		var se *SshError
 		if errors.As(err, &se) {
@@ -734,13 +778,13 @@ func downloadBinaryDirectlyOnRemote(
 	provider *BinaryProvider,
 	dataDir, cacheVer string,
 	onProgress ProgressFunc,
-) (string, error) {
+) (string, *ReleaseEntry, error) {
 	if !probe.HasTar || (!probe.HasCurl && !probe.HasWget) {
-		return "", errors.New("remote host lacks tar or curl/wget for direct download")
+		return "", nil, errors.New("remote host lacks tar or curl/wget for direct download")
 	}
 	entry, err := provider.FetchReleaseEntry(ctx, probe.OS, probe.Arch)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	if onProgress != nil {
 		onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, fmt.Sprintf("Downloading %s on remote host", entry.Role), -1)
@@ -782,16 +826,16 @@ printf '%%s\n' "$TARGET"
 
 	stdout, stderr, err := runner.Exec(ctx, cfg, "/bin/sh -s", strings.NewReader(remoteScript))
 	if err != nil {
-		return "", fmt.Errorf("%w: %s", err, strings.TrimSpace(string(stderr)))
+		return "", &entry, fmt.Errorf("%w: %s", err, strings.TrimSpace(string(stderr)))
 	}
 	remotePath := strings.TrimSpace(string(stdout))
 	if remotePath == "" {
-		return "", errors.New("remote download script returned empty binary path")
+		return "", &entry, errors.New("remote download script returned empty binary path")
 	}
 	if onProgress != nil {
 		onProgress(leapmuxv1.SshHostStage_SSH_HOST_STAGE_DOWNLOADING_BINARY, "Remote download verified", 100)
 	}
-	return remotePath, nil
+	return remotePath, &entry, nil
 }
 
 type sha256CacheEntry struct {

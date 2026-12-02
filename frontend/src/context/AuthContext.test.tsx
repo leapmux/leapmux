@@ -67,7 +67,7 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
-const mockSetTunnelTrustScope = vi.fn<(read: () => WorkerTrustScope) => () => void>(() => () => {})
+const mockSetWorkerTrustScope = vi.fn<(read: () => WorkerTrustScope) => () => void>(() => () => {})
 const mockResetTunnels = vi.fn<(outgoing: WorkerTrustScope) => Promise<void>>().mockResolvedValue(undefined)
 const mockResetLocalWorker = vi.fn<(outgoing: WorkerTrustScope) => Promise<void>>().mockResolvedValue(undefined)
 const mockRetryDesktopReset = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
@@ -95,7 +95,7 @@ vi.mock('~/api/platformBridge', () => ({
   }),
   isTauriApp: () => false,
   platformBridge: {
-    setTunnelTrustScope: (read: () => WorkerTrustScope) => mockSetTunnelTrustScope(read),
+    setWorkerTrustScope: (read: () => WorkerTrustScope) => mockSetWorkerTrustScope(read),
     onDesktopResetStatusChange: (listener: (failure: unknown | null) => void) => {
       mockDesktopResetStatus.listener = listener
       listener(mockDesktopResetStatus.failure)
@@ -1145,7 +1145,7 @@ describe('AuthContext', () => {
 
   it('keeps a held tunnel create valid through same-user refresh and elevation changes', async () => {
     const { platformBridge } = await vi.importActual<typeof import('~/api/platformBridge')>('~/api/platformBridge')
-    mockSetTunnelTrustScope.mockImplementationOnce(platformBridge.setTunnelTrustScope)
+    mockSetWorkerTrustScope.mockImplementationOnce(platformBridge.setWorkerTrustScope)
     const config = {
       workerId: 'worker',
       type: 'port_forward' as const,

@@ -17,7 +17,7 @@ import {
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { deferred, settle } from '~/test-support/async'
 import { captureLoggerOutput } from '~/test-support/loggerCapture'
-import { decodeProxyResponse as decodeProxyResponseEnvelope, desktopFetch, desktopHub, getCapabilities, localWorkerId, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen } from './platformBridge'
+import { decodeProxyResponse as decodeProxyResponseEnvelope, desktopFetch, desktopHub, getCapabilities, localWorkerId, localWorkerStatus, observeWindowMode, openExternalUrl, parseDesktopBehaviorRefusals, parseLaunchVisibility, parseQuitConfirmEvent, parseRelayClosePayload, platformBridge, readClipboardImage, resetDesktopBridgeStateForTests, resetPlatformRuntimeState, restoreWindowGeometry, windowExitFullscreen } from './platformBridge'
 import { TauriRelayWebSocket } from './tauriRelaySocket'
 
 // isMac() in ~/lib/shortcuts/platform caches the UA-detected platform on
@@ -711,7 +711,7 @@ describe('platformBridge tunnel operations', () => {
       signal: account.signal,
       generation: 1,
     }
-    dispose = platformBridge.setTunnelTrustScope(() => scope)
+    dispose = platformBridge.setWorkerTrustScope(() => scope)
   })
 
   afterEach(() => {
@@ -893,7 +893,7 @@ describe('platformBridge tunnel operations', () => {
     const nativeFailure = new Error('native list failed')
     let retireAfterScopeCheck = false
     dispose()
-    dispose = platformBridge.setTunnelTrustScope(() => {
+    dispose = platformBridge.setWorkerTrustScope(() => {
       const checked = scope
       if (retireAfterScopeCheck) {
         retireAfterScopeCheck = false
@@ -2489,7 +2489,7 @@ describe('parseQuitConfirmEvent', () => {
   })
 })
 
-describe('Desktop local Worker', () => {
+describe('desktop local worker', () => {
   const makeScope = (userId: string): WorkerTrustScope => ({
     userId,
     storageAccount: null,
@@ -2538,7 +2538,7 @@ describe('Desktop local Worker', () => {
     delete (window as { __TAURI_INTERNALS__?: unknown }).__TAURI_INTERNALS__
   })
 
-  it('skips local Worker commands in Solo and pending capabilities when capabilities.localWorker is false', async () => {
+  it('skips local Worker commands in Solo mode both before and after getRuntimeState resolves', async () => {
     const invoked: string[] = []
     mockIPC((cmd) => {
       invoked.push(cmd)
@@ -2564,9 +2564,10 @@ describe('Desktop local Worker', () => {
     })
 
     const scope = makeScope('user-1')
-    const disposeScope = platformBridge.setTunnelTrustScope(() => scope)
+    const disposeScope = platformBridge.setWorkerTrustScope(() => scope)
     try {
-      // Pending capabilities before get_runtime_state resolves also keep localWorker false.
+      // With cold runtimeStateCache on desktop, resetLocalWorker resolves runtime state first,
+      // sees Solo (localWorker: false), and skips all local Worker sidecar commands.
       await platformBridge.resetLocalWorker(scope)
       expect(await platformBridge.getLocalWorkerStatus(scope)).toEqual({
         enabled: false,
@@ -2577,7 +2578,7 @@ describe('Desktop local Worker', () => {
       })
       await expect(platformBridge.setLocalWorkerEnabled(scope, true)).rejects.toThrow(/unavailable/)
       await expect(platformBridge.reconcileLocalWorker(scope)).rejects.toThrow(/unavailable/)
-      expect(invoked).toEqual([])
+      expect(invoked.filter(cmd => !cmd.startsWith('plugin:event|'))).toEqual(['get_runtime_state'])
 
       await platformBridge.getRuntimeState()
       await platformBridge.resetLocalWorker(scope)
@@ -2654,10 +2655,11 @@ describe('Desktop local Worker', () => {
     })
 
     const scope = makeScope('user-a')
-    const disposeScope = platformBridge.setTunnelTrustScope(() => scope)
+    const disposeScope = platformBridge.setWorkerTrustScope(() => scope)
     try {
       await platformBridge.getRuntimeState()
       expect(localWorkerId()).toBe('')
+      expect(localWorkerStatus()).toBeNull()
 
       const initial = await platformBridge.getLocalWorkerStatus(scope)
       expect(initial).toEqual(makeStatus({
@@ -2666,6 +2668,7 @@ describe('Desktop local Worker', () => {
         workerId: '',
         resetEpoch: 1,
       }))
+      expect(localWorkerStatus()).toEqual(initial)
 
       const started = await platformBridge.setLocalWorkerEnabled(scope, true)
       expect(started).toEqual(makeStatus({
@@ -2675,6 +2678,9 @@ describe('Desktop local Worker', () => {
         resetEpoch: 1,
       }))
       expect(localWorkerId()).toBe('wrk-local-1')
+      expect(localWorkerId({ localWorker: true })).toBe('wrk-local-1')
+      expect(localWorkerId({ localWorker: false })).toBe('')
+      expect(platformBridge.localWorkerStatus()).toEqual(started)
       expect(calls.find(c => c.cmd === 'set_local_worker_enabled')?.args).toEqual({
         expectedUserId: 'user-a',
         resetEpoch: 1,
@@ -2712,17 +2718,17 @@ describe('Desktop local Worker', () => {
 
       await platformBridge.resetLocalWorker(scope)
       expect(calls.find(c => c.cmd === 'reset_local_worker')?.args).toEqual({
-        expectedUserId: 'user-a',
         resetEpoch: 1,
       })
       expect(localWorkerId()).toBe('')
+      expect(localWorkerStatus()).toBeNull()
     }
     finally {
       disposeScope()
     }
   })
 
-  it('updates reactive localWorkerId on getRuntimeState and onLocalWorkerStatusChanged events', async () => {
+  it('updates reactive localWorkerId and localWorkerStatus on getRuntimeState and status events', async () => {
     mockIPC((cmd) => {
       if (cmd === 'get_runtime_state') {
         return {
@@ -2736,9 +2742,10 @@ describe('Desktop local Worker', () => {
 
     await platformBridge.getRuntimeState()
     expect(localWorkerId()).toBe('wrk-initial')
+    expect(localWorkerStatus()).toBeNull()
 
-    // Background listener installed by getRuntimeState updates localWorkerId
-    // even before any component registers onLocalWorkerStatusChanged.
+    // Background listener installed by getRuntimeState updates both localWorkerId
+    // and localWorkerStatus without requiring a per-component listener.
     await vi.waitFor(async () => {
       await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
         enabled: true,
@@ -2747,41 +2754,73 @@ describe('Desktop local Worker', () => {
         resetEpoch: 2,
       }))
       expect(localWorkerId()).toBe('wrk-bg')
+      expect(localWorkerStatus()?.workerId).toBe('wrk-bg')
     })
 
-    const seen: LocalWorkerStatus[] = []
-    const unlisten = await platformBridge.onLocalWorkerStatusChanged(status => seen.push(status))
+    await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+      enabled: true,
+      state: 'connected',
+      workerId: 'wrk-rotated',
+      resetEpoch: 2,
+    }))
+    await vi.waitFor(() => expect(localWorkerId()).toBe('wrk-rotated'))
+    expect(localWorkerStatus()?.workerId).toBe('wrk-rotated')
+
+    await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+      enabled: false,
+      state: 'disabled',
+      workerId: '',
+      resetEpoch: 3,
+    }))
+    await vi.waitFor(() => expect(localWorkerId()).toBe(''))
+    expect(localWorkerStatus()?.state).toBe('disabled')
+
+    await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+      enabled: true,
+      state: 'error',
+      workerId: 'wrk-stale',
+      errorMessage: 'keys refused',
+      resetEpoch: 3,
+    }))
+    await vi.waitFor(() => expect(localWorkerStatus()?.state).toBe('error'))
+    expect(localWorkerStatus()?.errorMessage).toBe('keys refused')
+    expect(localWorkerId()).toBe('')
+  })
+
+  it('installs the local worker status listener from getLocalWorkerStatus even before getRuntimeState', async () => {
+    mockIPC((cmd) => {
+      if (cmd === 'get_runtime_state')
+        return distributedRuntimeState
+      if (cmd === 'get_local_worker_status') {
+        return makeStatus({
+          enabled: false,
+          state: 'disabled',
+          workerId: '',
+          resetEpoch: 1,
+        })
+      }
+      return undefined
+    }, { shouldMockEvents: true })
+
+    const scope = makeScope('user-a')
+    const disposeScope = platformBridge.setWorkerTrustScope(() => scope)
     try {
-      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
-        enabled: true,
-        state: 'connected',
-        workerId: 'wrk-rotated',
-        resetEpoch: 2,
-      }))
-      await vi.waitFor(() => expect(localWorkerId()).toBe('wrk-rotated'))
-      expect(seen.at(-1)?.workerId).toBe('wrk-rotated')
+      await platformBridge.getLocalWorkerStatus(scope)
+      expect(localWorkerStatus()?.state).toBe('disabled')
 
-      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
-        enabled: false,
-        state: 'disabled',
-        workerId: '',
-        resetEpoch: 3,
-      }))
-      await vi.waitFor(() => expect(localWorkerId()).toBe(''))
-      expect(seen.at(-1)?.state).toBe('disabled')
-
-      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
-        enabled: true,
-        state: 'error',
-        workerId: 'wrk-stale',
-        errorMessage: 'keys refused',
-        resetEpoch: 3,
-      }))
-      await vi.waitFor(() => expect(seen.at(-1)?.state).toBe('error'))
-      expect(localWorkerId()).toBe('')
+      await vi.waitFor(async () => {
+        await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+          enabled: true,
+          state: 'connected',
+          workerId: 'wrk-early-listener',
+          resetEpoch: 1,
+        }))
+        expect(localWorkerStatus()?.workerId).toBe('wrk-early-listener')
+      })
+      expect(localWorkerId()).toBe('wrk-early-listener')
     }
     finally {
-      unlisten()
+      disposeScope()
     }
   })
 
@@ -2808,7 +2847,7 @@ describe('Desktop local Worker', () => {
     const outgoing = makeScope('user-a')
     const incoming = makeScope('user-b')
     let activeScope = outgoing
-    const disposeScope = platformBridge.setTunnelTrustScope(() => activeScope)
+    const disposeScope = platformBridge.setWorkerTrustScope(() => activeScope)
     try {
       await platformBridge.getRuntimeState()
       await expect(platformBridge.resetLocalWorker(outgoing)).rejects.toThrow(/stopping the local Worker/)
@@ -2865,7 +2904,7 @@ describe('Desktop local Worker', () => {
     })
 
     const outgoing = makeScope('user-a')
-    const disposeScope = platformBridge.setTunnelTrustScope(() => outgoing)
+    const disposeScope = platformBridge.setWorkerTrustScope(() => outgoing)
     try {
       await platformBridge.getRuntimeState()
       await expect(platformBridge.resetTunnels(outgoing)).rejects.toThrow(/desktop tunnel reset/)
@@ -2923,7 +2962,7 @@ describe('Desktop local Worker', () => {
     }, { shouldMockEvents: true })
 
     let activeScope = makeScope('user-a')
-    const disposeScope = platformBridge.setTunnelTrustScope(() => activeScope)
+    const disposeScope = platformBridge.setWorkerTrustScope(() => activeScope)
     try {
       await platformBridge.getRuntimeState()
       // Ensure background status listener is attached.
@@ -2990,6 +3029,225 @@ describe('Desktop local Worker', () => {
       expect(localWorkerId()).toBe('')
     }
     finally {
+      disposeScope()
+    }
+  })
+
+  it('ignores out-of-order local worker status events whose resetEpoch is older than the latest accepted epoch', async () => {
+    mockIPC((cmd) => {
+      if (cmd === 'get_runtime_state')
+        return distributedRuntimeState
+      if (cmd === 'get_local_worker_status') {
+        return makeStatus({
+          enabled: true,
+          state: 'connected',
+          workerId: 'wrk-1',
+          resetEpoch: 2,
+        })
+      }
+      if (cmd === 'reset_local_worker')
+        return { resetEpoch: 3 }
+      return undefined
+    }, { shouldMockEvents: true })
+
+    const scope = makeScope('user-a')
+    const disposeScope = platformBridge.setWorkerTrustScope(() => scope)
+    try {
+      await platformBridge.getRuntimeState()
+      // Ensure background status listener is attached before reset advances epoch floor.
+      await vi.waitFor(async () => {
+        await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+          enabled: true,
+          state: 'connected',
+          workerId: 'wrk-1',
+          resetEpoch: 2,
+        }))
+        expect(localWorkerStatus()?.workerId).toBe('wrk-1')
+      })
+
+      await platformBridge.resetLocalWorker(scope)
+      expect(localWorkerId()).toBe('')
+      expect(localWorkerStatus()).toBeNull()
+
+      // Stale event from epoch 2 arrives after reset advanced the floor to epoch 3.
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+        enabled: true,
+        state: 'connected',
+        workerId: 'wrk-stale-epoch',
+        resetEpoch: 2,
+      }))
+      await settle()
+
+      expect(localWorkerId()).toBe('')
+      expect(localWorkerStatus()).toBeNull()
+
+      // Newer event from epoch 3 is accepted.
+      await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+        enabled: true,
+        state: 'connected',
+        workerId: 'wrk-epoch-3',
+        resetEpoch: 3,
+      }))
+      await vi.waitFor(() => expect(localWorkerId()).toBe('wrk-epoch-3'))
+      expect(localWorkerStatus()?.workerId).toBe('wrk-epoch-3')
+    }
+    finally {
+      disposeScope()
+    }
+  })
+
+  it('preserves localWorkerRunning true when a starting status event lands before getRuntimeState resolves', async () => {
+    const runtimeGate = deferred<typeof distributedRuntimeState>()
+    mockIPC((cmd) => {
+      if (cmd === 'get_runtime_state')
+        return runtimeGate.promise
+      return undefined
+    }, { shouldMockEvents: true })
+
+    const pending = platformBridge.getRuntimeState()
+    // Allow background local worker status listener to register, then emit STARTING (workerId is empty).
+    await settle()
+    await emit(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, makeStatus({
+      enabled: true,
+      state: 'starting',
+      workerId: '',
+      resetEpoch: 1,
+    }))
+    await settle()
+
+    runtimeGate.resolve({
+      ...distributedRuntimeState,
+      localWorkerRunning: false,
+      localWorkerId: '',
+    })
+    const state = await pending
+    expect(state.localWorkerRunning).toBe(true)
+    expect(state.localWorkerId).toBe('')
+  })
+
+  it('drops stale in-flight getRuntimeState results after resetPlatformRuntimeState and retries after rejection', async () => {
+    const staleGate = deferred<typeof distributedRuntimeState>()
+    let calls = 0
+    mockIPC((cmd) => {
+      if (cmd === 'get_runtime_state') {
+        calls++
+        if (calls === 1)
+          return staleGate.promise
+        if (calls === 2)
+          return Promise.reject(new Error('sidecar temporarily unavailable'))
+        return {
+          ...distributedRuntimeState,
+          hubUrl: 'https://fresh.example',
+        }
+      }
+      return undefined
+    })
+
+    // 1. Stale in-flight getRuntimeState must not populate runtimeStateCache after reset.
+    const stalePromise = platformBridge.getRuntimeState()
+    await vi.waitFor(() => expect(calls).toBe(1))
+    resetPlatformRuntimeState()
+    staleGate.resolve({
+      ...distributedRuntimeState,
+      hubUrl: 'https://stale.example',
+    })
+    await stalePromise
+    expect(desktopHub()).toBeNull()
+
+    // 2. Rejected getRuntimeState clears runtimeStateFetch so the next call retries and succeeds.
+    await expect(platformBridge.getRuntimeState()).rejects.toThrow('sidecar temporarily unavailable')
+    const fresh = await platformBridge.getRuntimeState()
+    expect(fresh.hubUrl).toBe('https://fresh.example')
+    expect(calls).toBe(3)
+  })
+
+  it('runs resetLocalWorker when runtimeStateCache is cold in Distributed mode and clears failed reset on switchMode', async () => {
+    const invoked: string[] = []
+    let failReset = true
+    const statuses: Array<unknown | null> = []
+    const stopStatus = platformBridge.onDesktopResetStatusChange(status => statuses.push(status))
+    mockIPC((cmd) => {
+      invoked.push(cmd)
+      if (cmd === 'get_runtime_state') {
+        return failReset
+          ? distributedRuntimeState
+          : {
+              shellMode: 'solo',
+              connected: true,
+              hubUrl: '',
+              localWorkerRunning: false,
+              localWorkerId: '',
+              capabilities: {
+                mode: 'tauri-desktop-solo',
+                tunnels: true,
+                localWorker: false,
+                appControl: true,
+                windowControl: true,
+                systemPermissions: true,
+                localSolo: true,
+              },
+            }
+      }
+      if (cmd === 'get_local_worker_status')
+        return makeStatus({ resetEpoch: 1 })
+      if (cmd === 'reset_local_worker') {
+        if (failReset)
+          throw new Error('distributed reset failed')
+        return { resetEpoch: 2 }
+      }
+      if (cmd === 'switch_mode')
+        return undefined
+      return undefined
+    })
+
+    const scope = makeScope('user-a')
+    const disposeScope = platformBridge.setWorkerTrustScope(() => scope)
+    try {
+      // Cold cache (runtimeStateCache is null): resetLocalWorker still resolves runtime state and invokes reset_local_worker.
+      await expect(platformBridge.resetLocalWorker(scope)).rejects.toThrow(/stopping the local Worker/)
+      expect(invoked).toContain('reset_local_worker')
+      expect(statuses.at(-1)).toBeInstanceOf(Error)
+
+      // Switching mode to Solo clears the failed Distributed reset state and error banner.
+      failReset = false
+      await platformBridge.switchMode(1)
+      expect(statuses.at(-1)).toBeNull()
+    }
+    finally {
+      stopStatus()
+      disposeScope()
+    }
+  })
+
+  it('ignores a stale in-flight reset_local_worker rejection after resetPlatformRuntimeState clears the reset', async () => {
+    const resetGate = deferred<unknown>()
+    const statuses: Array<unknown | null> = []
+    const stopStatus = platformBridge.onDesktopResetStatusChange(status => statuses.push(status))
+    mockIPC((cmd) => {
+      if (cmd === 'get_runtime_state')
+        return distributedRuntimeState
+      if (cmd === 'get_local_worker_status')
+        return makeStatus({ resetEpoch: 1 })
+      if (cmd === 'reset_local_worker')
+        return resetGate.promise
+      return undefined
+    })
+
+    const scope = makeScope('user-a')
+    const disposeScope = platformBridge.setWorkerTrustScope(() => scope)
+    try {
+      await platformBridge.getRuntimeState()
+      const pending = platformBridge.resetLocalWorker(scope)
+      await settle()
+
+      resetPlatformRuntimeState()
+      resetGate.reject(new Error('sidecar closed during mode switch'))
+      await pending
+
+      expect(statuses.at(-1)).toBeNull()
+    }
+    finally {
+      stopStatus()
       disposeScope()
     }
   })

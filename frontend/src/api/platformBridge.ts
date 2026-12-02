@@ -28,6 +28,7 @@ import {
 import { arrayBufferToBase64 } from '~/lib/base64'
 import { formatHlcWire } from '~/lib/crdt/hlc'
 import { trailingDebounce } from '~/lib/debounce'
+import { formatErrorMessage } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
 import { isMac } from '~/lib/shortcuts/platform'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
@@ -316,19 +317,19 @@ export interface BusyTerminalWork {
   totalCount: number
 }
 
-export interface SoloBusyWork {
+export interface LocalBusyWork {
   agents: BusyAgentWork[]
   terminals: BusyTerminalWork[]
 }
 
 export interface QuitConfirmEvent {
   promptId: number
-  busyWork: SoloBusyWork
+  busyWork: LocalBusyWork
 }
 
 export type SwitchModeStartResult
   = | { kind: 'proceed', switchId: number }
-    | { kind: 'confirm', promptId: number, busyWork: SoloBusyWork }
+    | { kind: 'confirm', promptId: number, busyWork: LocalBusyWork }
     | { kind: 'blocked' }
 
 function normalizePositiveId(value: unknown): number | null {
@@ -343,7 +344,7 @@ function normalizeStringArray(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === 'string')
 }
 
-function normalizeSoloBusyWork(raw: unknown): SoloBusyWork {
+function normalizeLocalBusyWork(raw: unknown): LocalBusyWork {
   if (typeof raw !== 'object' || raw === null)
     return { agents: [], terminals: [] }
   const record = raw as Record<string, unknown>
@@ -425,7 +426,7 @@ export function parseQuitConfirmEvent(raw: unknown): QuitConfirmEvent | null {
   const rawBusy = record.busyWork as Record<string, unknown>
   if (!Array.isArray(rawBusy.agents) || !Array.isArray(rawBusy.terminals))
     return null
-  const busyWork = normalizeSoloBusyWork(rawBusy)
+  const busyWork = normalizeLocalBusyWork(rawBusy)
   if (busyWork.agents.length === 0 && busyWork.terminals.length === 0)
     return null
   return {
@@ -569,11 +570,15 @@ export function desktopHub(): { kind: 'solo' } | { kind: 'remote', url: string }
   return null
 }
 let runtimeStateFetch: Promise<DesktopRuntimeState> | null = null
+let runtimeStateGen = 0
 let sidecarLogListening = false
 let localWorkerStatusListening = false
 let localWorkerListenerGen = 0
 let localWorkerStatusVersion = 0
+let latestLocalWorkerResetEpoch = 0
+let localWorkerRunningState = false
 const [localWorkerIdSignal, setLocalWorkerIdSignal] = createSignal('')
+const [localWorkerStatusSignal, setLocalWorkerStatusSignal] = createSignal<LocalWorkerStatus | null>(null)
 const mobileUserAgentRegex = /android|iphone|ipad|ipod/i
 const log = createLogger('platformBridge')
 const sidecarLog = createLogger('sidecar')
@@ -622,11 +627,16 @@ function parseLocalWorkerStatus(raw: unknown): LocalWorkerStatus | null {
   }
 }
 
-function applyLocalWorkerStatus(status: LocalWorkerStatus): void {
+function applyLocalWorkerStatus(status: LocalWorkerStatus): boolean {
+  if (status.resetEpoch < latestLocalWorkerResetEpoch)
+    return false
+  latestLocalWorkerResetEpoch = status.resetEpoch
   const active = isActiveLocalWorkerState(status.state)
   const nextId = active ? status.workerId : ''
+  localWorkerRunningState = active
   localWorkerStatusVersion++
   setLocalWorkerIdSignal(nextId)
+  setLocalWorkerStatusSignal(status)
   if (runtimeStateCache) {
     runtimeStateCache = {
       ...runtimeStateCache,
@@ -634,11 +644,16 @@ function applyLocalWorkerStatus(status: LocalWorkerStatus): void {
       localWorkerId: nextId,
     }
   }
+  return true
 }
 
-function clearLocalWorkerRuntimeState(): void {
+function clearLocalWorkerRuntimeState(nextEpoch?: number): void {
+  if (nextEpoch !== undefined && nextEpoch > latestLocalWorkerResetEpoch)
+    latestLocalWorkerResetEpoch = nextEpoch
+  localWorkerRunningState = false
   localWorkerStatusVersion++
   setLocalWorkerIdSignal('')
+  setLocalWorkerStatusSignal(null)
   if (runtimeStateCache) {
     runtimeStateCache = {
       ...runtimeStateCache,
@@ -653,8 +668,22 @@ function clearLocalWorkerRuntimeState(): void {
  * disabled, stopped, or running outside Desktop Distributed mode. Updated on
  * `getRuntimeState()` and every `EVENT_LOCAL_WORKER_STATUS_CHANGED` event.
  */
-export function localWorkerId(): string {
-  return localWorkerIdSignal()
+export function localWorkerId(
+  caps: Pick<PlatformCapabilities, 'localWorker'> | undefined = getCapabilities(),
+): string {
+  return caps?.localWorker
+    ? localWorkerIdSignal()
+    : ''
+}
+
+/**
+ * Reactive status of Desktop Distributed mode's local Worker, or `null` before
+ * the first status read or event arrives (and after a reset). Updated on
+ * `getLocalWorkerStatus`, `setLocalWorkerEnabled`, `reconcileLocalWorker`, and
+ * every `EVENT_LOCAL_WORKER_STATUS_CHANGED` event.
+ */
+export function localWorkerStatus(): LocalWorkerStatus | null {
+  return localWorkerStatusSignal()
 }
 
 function caps(mode: PlatformMode, overrides: Partial<Omit<PlatformCapabilities, 'mode'>> = {}): PlatformCapabilities {
@@ -735,13 +764,6 @@ async function tauriInvoke<T>(
   return invoke<T>(cmd, args, options)
 }
 
-export function resetPlatformRuntimeState(): void {
-  runtimeStateCache = null
-  runtimeStateFetch = null
-  localWorkerStatusVersion++
-  setLocalWorkerIdSignal('')
-}
-
 export function getCapabilities(): PlatformCapabilities {
   if (runtimeStateCache)
     return runtimeStateCache.capabilities
@@ -815,36 +837,40 @@ export async function getRuntimeState(): Promise<DesktopRuntimeState> {
 
   if (runtimeStateCache)
     return runtimeStateCache
-  const fetchVersion = localWorkerStatusVersion
-  runtimeStateFetch ??= tauriInvoke<DesktopRuntimeState>('get_runtime_state')
-    .then((raw) => {
-      const rawId = typeof raw.localWorkerId === 'string'
-        ? raw.localWorkerId
-        : ''
-      const rawRunning = raw.localWorkerRunning ?? Boolean(rawId)
-      const state: DesktopRuntimeState = {
-        ...raw,
-        localWorkerRunning: rawRunning,
-        localWorkerId: rawRunning ? rawId : '',
-      }
-      if (localWorkerStatusVersion === fetchVersion) {
-        setLocalWorkerIdSignal(state.localWorkerId)
-      }
-      else {
-        const liveId = localWorkerIdSignal()
-        state.localWorkerRunning = Boolean(liveId)
-        state.localWorkerId = liveId
-      }
-      runtimeStateCache = state
-      runtimeStateFetch = null
-      return state
-    })
+  if (!runtimeStateFetch) {
+    const fetchGen = runtimeStateGen
+    const fetchVersion = localWorkerStatusVersion
+    const pending = tauriInvoke<DesktopRuntimeState>('get_runtime_state')
+      .then((raw) => {
+        const rawId = typeof raw.localWorkerId === 'string'
+          ? raw.localWorkerId
+          : ''
+        const rawRunning = raw.localWorkerRunning ?? Boolean(rawId)
+        const state: DesktopRuntimeState = {
+          ...raw,
+          localWorkerRunning: rawRunning,
+          localWorkerId: rawRunning ? rawId : '',
+        }
+        if (fetchGen !== runtimeStateGen)
+          return state
+        if (localWorkerStatusVersion === fetchVersion) {
+          localWorkerRunningState = state.localWorkerRunning
+          setLocalWorkerIdSignal(state.localWorkerId)
+        }
+        else {
+          state.localWorkerRunning = localWorkerRunningState
+          state.localWorkerId = localWorkerIdSignal()
+        }
+        runtimeStateCache = state
+        return state
+      })
+      .finally(() => {
+        if (runtimeStateFetch === pending)
+          runtimeStateFetch = null
+      })
+    runtimeStateFetch = pending
+  }
   return runtimeStateFetch
-}
-
-export async function refreshRuntimeState(): Promise<DesktopRuntimeState> {
-  resetPlatformRuntimeState()
-  return getRuntimeState()
 }
 
 /** Minimal shape of the Tauri window needed to derive the display mode. */
@@ -1348,13 +1374,14 @@ interface ScopedSidecarReads<TList, TEpoch> {
 
 interface ScopedSidecarSessionConfig<TList, TEpoch> {
   isAvailable: () => boolean
+  resolveAvailable?: () => Promise<boolean>
   unavailableMessage: string
   accountChangedMessage: string
   resetRetryMessage: string
   emptyListing: () => TList
   readNative: (invoke: TauriInvoke, expectedUserId: string) => Promise<TList>
   epochOf: (listing: TList) => TEpoch
-  invokeReset: (invoke: TauriInvoke, outgoingUserId: string, epoch: TEpoch) => Promise<void>
+  invokeReset: (invoke: TauriInvoke, epoch: TEpoch) => Promise<void>
   onResetStatusChange?: (failure: unknown | null) => void
 }
 
@@ -1413,15 +1440,30 @@ function createScopedSidecarSession<TList, TEpoch>(cfg: ScopedSidecarSessionConf
 
   async function performReset(reset: PendingSidecarReset<TEpoch>): Promise<void> {
     try {
+      if (cfg.resolveAvailable && !(await cfg.resolveAvailable())) {
+        if (pendingReset === reset) {
+          pendingReset = undefined
+          cfg.onResetStatusChange?.(null)
+        }
+        return
+      }
+      if (pendingReset !== reset)
+        return
       const { invoke } = await loadTauriCore()
       // This read belongs to the retired account. It bypasses the barrier and
       // contributes only the epoch to the reset. A retry reuses that epoch.
       reset.epoch ??= cfg.epochOf(await cfg.readNative(invoke, reset.outgoingUserId))
-      await cfg.invokeReset(invoke, reset.outgoingUserId, reset.epoch)
-      pendingReset = undefined
-      cfg.onResetStatusChange?.(null)
+      if (pendingReset !== reset)
+        return
+      await cfg.invokeReset(invoke, reset.epoch)
+      if (pendingReset === reset) {
+        pendingReset = undefined
+        cfg.onResetStatusChange?.(null)
+      }
     }
     catch (cause) {
+      if (pendingReset !== reset)
+        return
       reset.failed = true
       const failure = new Error(cfg.resetRetryMessage, { cause })
       cfg.onResetStatusChange?.(failure)
@@ -1472,6 +1514,9 @@ function createScopedSidecarSession<TList, TEpoch>(cfg: ScopedSidecarSessionConf
     requireAccount(scope)
     try {
       await waitForReset(false)
+      if (cfg.resolveAvailable && !(await cfg.resolveAvailable()))
+        return cfg.emptyListing()
+      requireAccount(scope)
       const { invoke } = await loadTauriCore()
       return await readScoped(invoke, scope)
     }
@@ -1489,6 +1534,9 @@ function createScopedSidecarSession<TList, TEpoch>(cfg: ScopedSidecarSessionConf
     requireAccount(scope)
     try {
       await waitForReset(true)
+      if (cfg.resolveAvailable && !(await cfg.resolveAvailable()))
+        throw new Error(cfg.unavailableMessage)
+      requireAccount(scope)
       const { invoke } = await loadTauriCore()
       const listing = await readScoped(invoke, scope)
       const expectedUserId = requireAccount(scope)
@@ -1497,6 +1545,11 @@ function createScopedSidecarSession<TList, TEpoch>(cfg: ScopedSidecarSessionConf
     finally {
       requireAccount(scope)
     }
+  }
+
+  function clearState(): void {
+    scopedReads = undefined
+    pendingReset = undefined
   }
 
   return {
@@ -1508,10 +1561,8 @@ function createScopedSidecarSession<TList, TEpoch>(cfg: ScopedSidecarSessionConf
     clearReads: () => {
       scopedReads = undefined
     },
-    resetForTests: () => {
-      scopedReads = undefined
-      pendingReset = undefined
-    },
+    clearState,
+    resetForTests: clearState,
   }
 }
 
@@ -1519,18 +1570,10 @@ let tunnelResetFailure: unknown | null = null
 let localWorkerResetFailure: unknown | null = null
 const desktopResetListeners = new Set<(failure: unknown | null) => void>()
 
-function resetFailureMessage(failure: unknown, fallback: string): string {
-  if (failure instanceof Error && failure.message)
-    return failure.message
-  if (typeof failure === 'string' && failure)
-    return failure
-  return fallback
-}
-
 function currentDesktopResetFailure(): unknown | null {
   if (tunnelResetFailure !== null && localWorkerResetFailure !== null) {
     return new Error(
-      `${resetFailureMessage(tunnelResetFailure, 'Desktop tunnel cleanup did not finish.')} ${resetFailureMessage(localWorkerResetFailure, 'Desktop local Worker cleanup did not finish.')}`,
+      `${formatErrorMessage(tunnelResetFailure, 'Desktop tunnel cleanup did not finish.')} ${formatErrorMessage(localWorkerResetFailure, 'Desktop local Worker cleanup did not finish.')}`,
     )
   }
   return tunnelResetFailure ?? localWorkerResetFailure
@@ -1592,14 +1635,20 @@ const tunnelSession = createScopedSidecarSession<ListTunnelsResult, string>({
     return result
   },
   epochOf: listing => listing.channelEpoch,
-  invokeReset: async (invoke, _outgoingUserId, channelEpoch) => {
+  invokeReset: async (invoke, channelEpoch) => {
     await invokeSidecar<void>(invoke, 'reset_tunnels', { channelEpoch })
   },
   onResetStatusChange: publishTunnelResetFailure,
 })
 
 const localWorkerSession = createScopedSidecarSession<LocalWorkerStatus, number>({
-  isAvailable: () => isTauriApp() && getCapabilities().localWorker,
+  isAvailable: () => isTauriApp() && !isMobileViewport() && (runtimeStateCache === null || runtimeStateCache.capabilities.localWorker),
+  resolveAvailable: async () => {
+    if (!isTauriApp() || isMobileViewport())
+      return false
+    const state = runtimeStateCache ?? await getRuntimeState()
+    return state.capabilities.localWorker
+  },
   unavailableMessage: 'Desktop local Worker is unavailable in this runtime.',
   accountChangedMessage: 'The account changed. Open the local Worker action again.',
   resetRetryMessage: 'Retry desktop cleanup to finish stopping the local Worker.',
@@ -1612,19 +1661,41 @@ const localWorkerSession = createScopedSidecarSession<LocalWorkerStatus, number>
     return status
   },
   epochOf: status => status.resetEpoch,
-  invokeReset: async (invoke, expectedUserId, resetEpoch) => {
+  invokeReset: async (invoke, resetEpoch) => {
     const raw = await invokeSidecar<unknown>(invoke, 'reset_local_worker', {
-      expectedUserId,
       resetEpoch,
     })
     const record = typeof raw === 'object' && raw !== null
       ? raw as Record<string, unknown>
       : null
-    parseLocalWorkerResetEpoch(record?.resetEpoch)
-    clearLocalWorkerRuntimeState()
+    const nextEpoch = parseLocalWorkerResetEpoch(record?.resetEpoch)
+    clearLocalWorkerRuntimeState(nextEpoch)
   },
   onResetStatusChange: publishLocalWorkerResetFailure,
 })
+
+async function mutateLocalWorker(
+  scope: WorkerTrustScope,
+  command: 'set_local_worker_enabled' | 'reconcile_local_worker',
+  extraArgs?: Record<string, unknown>,
+): Promise<LocalWorkerStatus> {
+  installLocalWorkerStatusListener()
+  const versionBefore = localWorkerStatusVersion
+  const status = await localWorkerSession.withScopedListing(scope, async (invoke, listing, expectedUserId) => {
+    const raw = await invokeSidecar<unknown>(invoke, command, {
+      expectedUserId,
+      resetEpoch: listing.resetEpoch,
+      ...extraArgs,
+    })
+    const parsed = parseLocalWorkerStatus(raw)
+    if (!parsed)
+      throw new Error('Could not read the desktop local Worker session. Try again.')
+    return parsed
+  })
+  if (localWorkerStatusVersion === versionBefore)
+    applyLocalWorkerStatus(status)
+  return status
+}
 
 async function retryDesktopReset(): Promise<void> {
   const results = await Promise.allSettled([
@@ -1637,7 +1708,7 @@ async function retryDesktopReset(): Promise<void> {
   }
 }
 
-function setTunnelTrustScope(readScope: () => WorkerTrustScope): () => void {
+function setWorkerTrustScope(readScope: () => WorkerTrustScope): () => void {
   const dispose = setWorkerTrustScopeReader(readScope)
   return () => {
     dispose()
@@ -1646,11 +1717,33 @@ function setTunnelTrustScope(readScope: () => WorkerTrustScope): () => void {
   }
 }
 
+export function resetPlatformRuntimeState(): void {
+  runtimeStateGen++
+  runtimeStateCache = null
+  runtimeStateFetch = null
+  latestLocalWorkerResetEpoch = 0
+  localWorkerRunningState = false
+  localWorkerStatusVersion++
+  setLocalWorkerIdSignal('')
+  setLocalWorkerStatusSignal(null)
+  localWorkerSession.clearState()
+  publishLocalWorkerResetFailure(null)
+}
+
+export async function refreshRuntimeState(): Promise<DesktopRuntimeState> {
+  resetPlatformRuntimeState()
+  return getRuntimeState()
+}
+
 export function resetDesktopBridgeStateForTests(): void {
   tunnelSession.resetForTests()
   localWorkerSession.resetForTests()
   localWorkerListenerGen++
   localWorkerStatusListening = false
+  latestLocalWorkerResetEpoch = 0
+  localWorkerRunningState = false
+  setLocalWorkerIdSignal('')
+  setLocalWorkerStatusSignal(null)
   const hadFailure = tunnelResetFailure !== null || localWorkerResetFailure !== null
   tunnelResetFailure = null
   localWorkerResetFailure = null
@@ -1662,6 +1755,7 @@ export const platformBridge = {
   getCapabilities,
   getRuntimeState,
   localWorkerId,
+  localWorkerStatus,
   fileSaveOpen,
   fileSaveOpenDialog,
   fileSaveWrite,
@@ -1877,7 +1971,7 @@ export const platformBridge = {
         callback(parsed)
     })
   },
-  setTunnelTrustScope,
+  setWorkerTrustScope,
   onDesktopResetStatusChange,
   resetTunnels: (outgoing: WorkerTrustScope) => tunnelSession.reset(outgoing),
   retryDesktopReset,
@@ -1923,67 +2017,30 @@ export const platformBridge = {
   },
   resetLocalWorker: (outgoing: WorkerTrustScope) => localWorkerSession.reset(outgoing),
   async getLocalWorkerStatus(scope: WorkerTrustScope): Promise<LocalWorkerStatus> {
+    installLocalWorkerStatusListener()
     const versionBefore = localWorkerStatusVersion
     const status = await localWorkerSession.list(scope)
     if (status.resetEpoch > 0 && localWorkerStatusVersion === versionBefore)
       applyLocalWorkerStatus(status)
     return status
   },
-  async setLocalWorkerEnabled(scope: WorkerTrustScope, enabled: boolean): Promise<LocalWorkerStatus> {
-    const versionBefore = localWorkerStatusVersion
-    const status = await localWorkerSession.withScopedListing(scope, async (invoke, listing, expectedUserId) => {
-      const raw = await invokeSidecar<unknown>(invoke, 'set_local_worker_enabled', {
-        expectedUserId,
-        resetEpoch: listing.resetEpoch,
-        enabled,
-      })
-      const parsed = parseLocalWorkerStatus(raw)
-      if (!parsed)
-        throw new Error('Could not read the desktop local Worker session. Try again.')
-      return parsed
-    })
-    if (localWorkerStatusVersion === versionBefore)
-      applyLocalWorkerStatus(status)
-    return status
+  setLocalWorkerEnabled(scope: WorkerTrustScope, enabled: boolean): Promise<LocalWorkerStatus> {
+    return mutateLocalWorker(scope, 'set_local_worker_enabled', { enabled })
   },
-  async reconcileLocalWorker(scope: WorkerTrustScope): Promise<LocalWorkerStatus> {
-    const versionBefore = localWorkerStatusVersion
-    const status = await localWorkerSession.withScopedListing(scope, async (invoke, listing, expectedUserId) => {
-      const raw = await invokeSidecar<unknown>(invoke, 'reconcile_local_worker', {
-        expectedUserId,
-        resetEpoch: listing.resetEpoch,
-      })
-      const parsed = parseLocalWorkerStatus(raw)
-      if (!parsed)
-        throw new Error('Could not read the desktop local Worker session. Try again.')
-      return parsed
-    })
-    if (localWorkerStatusVersion === versionBefore)
-      applyLocalWorkerStatus(status)
-    return status
+  reconcileLocalWorker(scope: WorkerTrustScope): Promise<LocalWorkerStatus> {
+    return mutateLocalWorker(scope, 'reconcile_local_worker')
   },
-  async inspectLocalBusyWork(): Promise<SoloBusyWork> {
+  async inspectLocalBusyWork(): Promise<LocalBusyWork> {
     if (!isTauriApp())
       return { agents: [], terminals: [] }
     try {
       const raw = await tauriInvoke<unknown>('inspect_local_busy_work')
-      return normalizeSoloBusyWork(raw)
+      return normalizeLocalBusyWork(raw)
     }
     catch (err) {
       log.warn('inspect_local_busy_work failed', err)
       return { agents: [], terminals: [] }
     }
-  },
-  onLocalWorkerStatusChanged(callback: (status: LocalWorkerStatus) => void): Promise<() => void> {
-    if (!isTauriApp() || !getCapabilities().localWorker)
-      return Promise.resolve(() => {})
-    return this.onEvent(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, (raw) => {
-      const status = parseLocalWorkerStatus(raw)
-      if (!status)
-        return
-      applyLocalWorkerStatus(status)
-      callback(status)
-    })
   },
   async listExternalApps(refresh = false): Promise<ExternalApp[]> {
     if (!isTauriApp())

@@ -71,11 +71,10 @@ type HubClient struct {
 	// -- a client built without credentials, or one whose credential file
 	// this client did not read yet -- and an unknown expiry falls through to
 	// the file.
-	accessExpiresAt  time.Time
-	bearerMu         sync.RWMutex
-	HTTPClient       *http.Client
-	StreamHTTPClient *http.Client // Untimed HTTP client for long-running RPCs governed by caller ctx (e.g. SSH bootstrap)
-	WSClient         *http.Client // HTTP/1.1 client for the /ws/channel and /ws/userevents upgrades
+	accessExpiresAt time.Time
+	bearerMu        sync.RWMutex
+	HTTPClient      *http.Client
+	WSClient        *http.Client // HTTP/1.1 client for the /ws/channel and /ws/userevents upgrades
 	// pins is the per-hub TOFU pin store, opened on first use by pinStore.
 	pins             *PinStore
 	pinsOnce         sync.Once
@@ -125,11 +124,12 @@ const noPromptEnv = "LEAPMUX_CONTROL_NO_PROMPT"
 // promptsAllowed reports whether this process may open a prompt that ends
 // only when a person acts on os.Stdin.
 func promptsAllowed() bool {
-	return promptsAllowedFor(os.Stdin)
+	return PromptsAllowedFor(os.Stdin)
 }
 
-// promptsAllowedFor reports whether this process may open a prompt on in.
-func promptsAllowedFor(in *os.File) bool {
+// PromptsAllowedFor reports whether this process may open an interactive
+// prompt on in, honoring LEAPMUX_CONTROL_NO_PROMPT and terminal detection.
+func PromptsAllowedFor(in *os.File) bool {
 	return os.Getenv(noPromptEnv) == "" && cli.IsTerminalFile(in)
 }
 
@@ -270,12 +270,11 @@ func newHubClient(hubURL string, creds *CredentialFile) (*HubClient, error) {
 		return nil, err
 	}
 	c := &HubClient{
-		HubURL:           hubURL,
-		HTTPClient:       endpoint.UnaryClient(hubtransport.DefaultUnaryTimeout),
-		StreamHTTPClient: endpoint.StreamClient(),
-		WSClient:         endpoint.WebSocketClient(),
-		connectURL:       endpoint.BaseURL(),
-		promptAllowed:    promptsAllowed(),
+		HubURL:        hubURL,
+		HTTPClient:    endpoint.UnaryClient(hubtransport.DefaultUnaryTimeout),
+		WSClient:      endpoint.WebSocketClient(),
+		connectURL:    endpoint.BaseURL(),
+		promptAllowed: promptsAllowed(),
 	}
 	if creds != nil {
 		c.bearer = creds.AccessToken
@@ -708,9 +707,4 @@ func (c *HubClient) AdminIdPService() leapmuxv1connect.AdminIdPServiceClient {
 // AdminNetworkService returns a ConnectRPC client for AdminNetworkService.
 func (c *HubClient) AdminNetworkService() leapmuxv1connect.AdminNetworkServiceClient {
 	return leapmuxv1connect.NewAdminNetworkServiceClient(c.newConnectClient(c.HTTPClient))
-}
-
-// SystemService returns a ConnectRPC client for SystemService (GetSystemInfo).
-func (c *HubClient) SystemService() leapmuxv1connect.SystemServiceClient {
-	return leapmuxv1connect.NewSystemServiceClient(c.newConnectClient(c.HTTPClient))
 }

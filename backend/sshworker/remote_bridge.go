@@ -18,8 +18,6 @@ import (
 	"sync"
 	"time"
 
-	"connectrpc.com/connect/v2"
-
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/util/backoffutil"
 	"github.com/leapmux/leapmux/internal/util/filelock"
@@ -29,6 +27,7 @@ import (
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/sshworker/mux"
 	"github.com/leapmux/leapmux/util/atomicfile"
+	"github.com/leapmux/leapmux/util/huburl"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/procutil"
 	"github.com/leapmux/leapmux/util/useronly"
@@ -48,20 +47,58 @@ var ErrRegistrationRequired = errors.New("registration_key is required when stat
 // bridge Unix socket path during atomic bind-and-rename replacement.
 const bridgeTempSuffixBytes = 9
 
+// BridgeTransportMode identifies how the remote Worker reaches the Hub.
+type BridgeTransportMode string
+
+const (
+	BridgeTransportBridge BridgeTransportMode = "bridge"
+	BridgeTransportDirect BridgeTransportMode = "direct"
+)
+
+// BridgeEventType identifies the kind of control event emitted by `_ssh-bridge`.
+type BridgeEventType string
+
+const (
+	BridgeEventRegistered    BridgeEventType = "registered"
+	BridgeEventWorkerStarted BridgeEventType = "worker_started"
+	BridgeEventWorkerExited  BridgeEventType = "worker_exited"
+	BridgeEventError         BridgeEventType = "error"
+)
+
+// BridgeExitReason classifies why a supervised remote Worker exited.
+type BridgeExitReason string
+
+const (
+	BridgeExitReasonExited        BridgeExitReason = "exited"
+	BridgeExitReasonWorkerDeleted BridgeExitReason = "worker_deleted"
+)
+
+// BridgeErrorCode identifies structured error codes reported by `_ssh-bridge`.
+type BridgeErrorCode string
+
+const (
+	BridgeErrorRegistrationRequired BridgeErrorCode = "registration_required"
+	BridgeErrorRegistrationFailed   BridgeErrorCode = "registration_failed"
+	BridgeErrorWorkerStartFailed    BridgeErrorCode = "worker_start_failed"
+	BridgeErrorStopFailed           BridgeErrorCode = "stop_failed"
+	BridgeErrorInvalidRequest       BridgeErrorCode = "invalid_request"
+	BridgeErrorTimeout              BridgeErrorCode = "timeout"
+)
+
 // BootstrapEnvelope is the single JSON line delivered on `_ssh-bridge` stdin
 // carrying private registration secrets and lifecycle directives.
 type BootstrapEnvelope struct {
-	HubKey                 string `json:"hub_key"`
-	WorkerName             string `json:"worker_name"`
-	RegistrationKey        string `json:"registration_key,omitempty"`
-	EncryptionMode         string `json:"encryption_mode,omitempty"`
-	TransportMode          string `json:"transport_mode,omitempty"` // "bridge" | "direct"
-	DirectHubURL           string `json:"direct_hub_url,omitempty"`
-	RemoteDataDir          string `json:"remote_data_dir,omitempty"`
-	Ephemeral              bool   `json:"ephemeral,omitempty"`
-	EphemeralRunID         string `json:"ephemeral_run_id,omitempty"`
-	StopWorker             bool   `json:"stop_worker,omitempty"`
-	ResetStaleRegistration bool   `json:"reset_stale_registration,omitempty"`
+	HubKey                 string              `json:"hub_key"`
+	WorkerName             string              `json:"worker_name"`
+	RegistrationKey        string              `json:"registration_key,omitempty"`
+	EncryptionMode         string              `json:"encryption_mode,omitempty"`
+	TransportMode          BridgeTransportMode `json:"transport_mode,omitempty"`
+	DirectHubURL           string              `json:"direct_hub_url,omitempty"`
+	RemoteDataDir          string              `json:"remote_data_dir,omitempty"`
+	Ephemeral              bool                `json:"ephemeral,omitempty"`
+	EphemeralRunID         string              `json:"ephemeral_run_id,omitempty"`
+	StopWorker             bool                `json:"stop_worker,omitempty"`
+	ResetStaleRegistration bool                `json:"reset_stale_registration,omitempty"`
 }
 
 // BridgeStartupMeta is the JSON object appended after MuxSentinel before
@@ -76,25 +113,35 @@ type BridgeStartupMeta struct {
 // BridgeControlEvent is a JSON payload carried on mux FrameControl (StreamID 0)
 // from `_ssh-bridge` to the local Supervisor.
 type BridgeControlEvent struct {
-	Event                 string `json:"event"` // "registered" | "worker_started" | "worker_exited" | "error"
-	WorkerID              string `json:"worker_id,omitempty"`
-	ReusedState           bool   `json:"reused_state,omitempty"`
-	UnusedRegistrationKey bool   `json:"unused_registration_key,omitempty"`
-	Reason                string `json:"reason,omitempty"`
-	ErrorCode             string `json:"error_code,omitempty"`
-	Message               string `json:"message,omitempty"`
+	Event                 BridgeEventType  `json:"event"`
+	WorkerID              string           `json:"worker_id,omitempty"`
+	ReusedState           bool             `json:"reused_state,omitempty"`
+	UnusedRegistrationKey bool             `json:"unused_registration_key,omitempty"`
+	Reason                BridgeExitReason `json:"reason,omitempty"`
+	ErrorCode             BridgeErrorCode  `json:"error_code,omitempty"`
+	Message               string           `json:"message,omitempty"`
 }
 
 // BridgeSingleShotReply is the single JSON stdout line emitted by `_ssh-bridge`
 // in `stop_worker=true` and `transport_mode="direct"` modes.
 type BridgeSingleShotReply struct {
-	OK                    bool   `json:"ok"`
-	WorkerID              string `json:"worker_id,omitempty"`
-	ReusedState           bool   `json:"reused_state,omitempty"`
-	UnusedRegistrationKey bool   `json:"unused_registration_key,omitempty"`
-	Stopped               bool   `json:"stopped,omitempty"`
-	ErrorCode             string `json:"error_code,omitempty"`
-	Message               string `json:"message,omitempty"`
+	OK                    bool            `json:"ok"`
+	WorkerID              string          `json:"worker_id,omitempty"`
+	ReusedState           bool            `json:"reused_state,omitempty"`
+	UnusedRegistrationKey bool            `json:"unused_registration_key,omitempty"`
+	Stopped               bool            `json:"stopped,omitempty"`
+	ErrorCode             BridgeErrorCode `json:"error_code,omitempty"`
+	Message               string          `json:"message,omitempty"`
+}
+
+func classifyBridgeError(err error, fallback BridgeErrorCode) BridgeErrorCode {
+	if errors.Is(err, ErrRegistrationRequired) {
+		return BridgeErrorRegistrationRequired
+	}
+	if errors.Is(err, context.DeadlineExceeded) {
+		return BridgeErrorTimeout
+	}
+	return fallback
 }
 
 // RemoteBridgeOptions configures RunRemoteBridge (primarily for injecting
@@ -248,7 +295,7 @@ func RunRemoteBridge(ctx context.Context, stdin io.Reader, stdout io.Writer, opt
 		return fmt.Errorf("parse bootstrap envelope: %w", err)
 	}
 	if env.TransportMode == "" {
-		env.TransportMode = "bridge"
+		env.TransportMode = BridgeTransportBridge
 	}
 	if env.EncryptionMode == "" {
 		env.EncryptionMode = "post-quantum"
@@ -261,10 +308,28 @@ func RunRemoteBridge(ctx context.Context, stdin io.Reader, stdout io.Writer, opt
 	if err := atomicfile.MkdirAllPrivate(dataDir); err != nil {
 		return writeSingleShotIfNeeded(env, stdout, fmt.Errorf("create remote data dir %s: %w", dataDir, err))
 	}
+
+	// Defer ephemeral teardown immediately after creating ephemeral/<run-id>
+	// so every early setup error path (socket bind, registration failure,
+	// worker startup timeout) cleans up instead of leaking remote dirs/Workers.
+	cleanupDir := dataDir
+	if env.Ephemeral && !env.StopWorker {
+		defer func() {
+			ephemCtx, ephemCancel := context.WithTimeout(context.Background(), opts.StopTimeout)
+			defer ephemCancel()
+			_, _ = lifecycle.Stop(ephemCtx, lifecycle.RoleWorker, cleanupDir)
+			// Safety guard: only remove paths strictly inside an "ephemeral" parent.
+			if filepath.Base(filepath.Dir(cleanupDir)) == "ephemeral" {
+				_ = os.RemoveAll(cleanupDir)
+			}
+		}()
+	}
+
 	canonicalDir, err := lifecycle.CanonicalDir(dataDir)
 	if err != nil {
 		return writeSingleShotIfNeeded(env, stdout, err)
 	}
+	cleanupDir = canonicalDir
 	paths, err := lifecycle.PathsFor(canonicalDir)
 	if err != nil {
 		return writeSingleShotIfNeeded(env, stdout, err)
@@ -278,7 +343,7 @@ func RunRemoteBridge(ctx context.Context, stdin io.Reader, stdout io.Writer, opt
 		if stopErr != nil {
 			_ = writeSingleShotJSON(stdout, BridgeSingleShotReply{
 				OK:        false,
-				ErrorCode: "stop_failed",
+				ErrorCode: classifyBridgeError(stopErr, BridgeErrorStopFailed),
 				Message:   stopErr.Error(),
 			})
 			return stopErr
@@ -290,13 +355,12 @@ func RunRemoteBridge(ctx context.Context, stdin io.Reader, stdout io.Writer, opt
 	}
 
 	switch env.TransportMode {
-	case "bridge":
+	case BridgeTransportBridge:
 		return runBridgeMode(ctx, br, stdinCloser, stdinNonPollableFile, stdout, env, canonicalDir, paths, opts, registerFn)
-	case "direct":
+	case BridgeTransportDirect:
 		return runDirectMode(ctx, stdout, env, canonicalDir, paths, opts, registerFn)
-	default:
-		return fmt.Errorf("unsupported transport_mode %q", env.TransportMode)
 	}
+	return fmt.Errorf("unsupported transport_mode %q", env.TransportMode)
 }
 
 // fileReadCloser cancels any pollable pending Read before closing f.
@@ -310,10 +374,10 @@ func (c fileReadCloser) Close() error {
 }
 
 func writeSingleShotIfNeeded(env BootstrapEnvelope, stdout io.Writer, err error) error {
-	if env.StopWorker || env.TransportMode == "direct" {
+	if env.StopWorker || env.TransportMode == BridgeTransportDirect {
 		_ = writeSingleShotJSON(stdout, BridgeSingleShotReply{
 			OK:        false,
-			ErrorCode: "invalid_request",
+			ErrorCode: BridgeErrorInvalidRequest,
 			Message:   err.Error(),
 		})
 	}
@@ -340,19 +404,15 @@ func runDirectMode(
 ) error {
 	if strings.TrimSpace(env.DirectHubURL) == "" {
 		err := errors.New("direct_hub_url is required in direct transport mode")
-		_ = writeSingleShotJSON(stdout, BridgeSingleShotReply{OK: false, ErrorCode: "invalid_request", Message: err.Error()})
+		_ = writeSingleShotJSON(stdout, BridgeSingleShotReply{OK: false, ErrorCode: BridgeErrorInvalidRequest, Message: err.Error()})
 		return err
 	}
 
 	state, reusedState, unusedKey, err := ensureRemoteRegistration(ctx, env, dataDir, paths, env.DirectHubURL, opts, registerFn)
 	if err != nil {
-		errCode := "registration_failed"
-		if errors.Is(err, ErrRegistrationRequired) {
-			errCode = "registration_required"
-		}
 		_ = writeSingleShotJSON(stdout, BridgeSingleShotReply{
 			OK:        false,
-			ErrorCode: errCode,
+			ErrorCode: classifyBridgeError(err, BridgeErrorRegistrationFailed),
 			Message:   err.Error(),
 		})
 		return err
@@ -361,7 +421,7 @@ func runDirectMode(
 	if err := wakeOrSpawnDetachedWorker(ctx, env, dataDir, paths, opts); err != nil {
 		_ = writeSingleShotJSON(stdout, BridgeSingleShotReply{
 			OK:        false,
-			ErrorCode: "worker_start_failed",
+			ErrorCode: classifyBridgeError(err, BridgeErrorWorkerStartFailed),
 			Message:   err.Error(),
 		})
 		return err
@@ -464,6 +524,13 @@ func runBridgeMode(
 		serveBridgeAcceptLoop(muxCtx, bridgeLn, sess)
 	}()
 
+	stopAcceptLoop := func() {
+		cancelMux()
+		_ = sess.Close()
+		cleanupSocket()
+		acceptWG.Wait()
+	}
+
 	sendEvent := func(ev BridgeControlEvent) {
 		if payload, mErr := json.Marshal(ev); mErr == nil {
 			_ = sess.SendControl(payload)
@@ -473,22 +540,17 @@ func runBridgeMode(
 	targetHubURL := "unix:" + socketPath
 	state, reusedState, unusedKey, err := ensureRemoteRegistration(muxCtx, env, dataDir, paths, targetHubURL, opts, registerFn)
 	if err != nil {
-		errCode := "registration_failed"
-		if errors.Is(err, ErrRegistrationRequired) {
-			errCode = "registration_required"
-		}
 		sendEvent(BridgeControlEvent{
-			Event:     "error",
-			ErrorCode: errCode,
+			Event:     BridgeEventError,
+			ErrorCode: classifyBridgeError(err, BridgeErrorRegistrationFailed),
 			Message:   err.Error(),
 		})
-		cleanupSocket()
-		acceptWG.Wait()
+		stopAcceptLoop()
 		return err
 	}
 
 	sendEvent(BridgeControlEvent{
-		Event:                 "registered",
+		Event:                 BridgeEventRegistered,
 		WorkerID:              state.WorkerID,
 		ReusedState:           reusedState,
 		UnusedRegistrationKey: unusedKey,
@@ -496,17 +558,16 @@ func runBridgeMode(
 
 	if err := wakeOrSpawnDetachedWorker(muxCtx, env, dataDir, paths, opts); err != nil {
 		sendEvent(BridgeControlEvent{
-			Event:     "error",
-			ErrorCode: "worker_start_failed",
+			Event:     BridgeEventError,
+			ErrorCode: classifyBridgeError(err, BridgeErrorWorkerStartFailed),
 			Message:   err.Error(),
 		})
-		cleanupSocket()
-		acceptWG.Wait()
+		stopAcceptLoop()
 		return err
 	}
 
 	sendEvent(BridgeControlEvent{
-		Event:    "worker_started",
+		Event:    BridgeEventWorkerStarted,
 		WorkerID: state.WorkerID,
 	})
 
@@ -524,24 +585,9 @@ func runBridgeMode(
 	select {
 	case <-sess.Done():
 	case <-ctx.Done():
-		_ = sess.Close()
 	}
-	cancelMux()
-	cleanupSocket()
-	acceptWG.Wait()
+	stopAcceptLoop()
 	<-monitorDone
-
-	// Ephemeral teardown runs under a detached context so SSH disconnect still
-	// drains the ephemeral Worker and deletes ONLY ephemeral/<run-id>.
-	if env.Ephemeral {
-		ephemCtx, ephemCancel := context.WithTimeout(context.Background(), opts.StopTimeout)
-		defer ephemCancel()
-		_, _ = lifecycle.Stop(ephemCtx, lifecycle.RoleWorker, dataDir)
-		// Safety guard: only remove paths strictly inside an "ephemeral" parent.
-		if filepath.Base(filepath.Dir(dataDir)) == "ephemeral" {
-			_ = os.RemoveAll(dataDir)
-		}
-	}
 	return nil
 }
 
@@ -622,18 +668,52 @@ func bindAndSwapBridgeSocket(ctx context.Context, socketDir, socketPath string) 
 }
 
 func serveBridgeAcceptLoop(ctx context.Context, ln net.Listener, sess *mux.Session) {
-	var connWG sync.WaitGroup
-	defer connWG.Wait()
+	var (
+		connWG sync.WaitGroup
+		mu     sync.Mutex
+		closed bool
+		conns  = make(map[net.Conn]struct{})
+	)
+	stopCancel := context.AfterFunc(ctx, func() {
+		mu.Lock()
+		closed = true
+		active := make([]net.Conn, 0, len(conns))
+		for c := range conns {
+			active = append(active, c)
+		}
+		mu.Unlock()
+		for _, c := range active {
+			_ = c.Close()
+		}
+	})
+	defer func() {
+		stopCancel()
+		connWG.Wait()
+	}()
 
 	for {
 		rawConn, err := ln.Accept()
 		if err != nil {
 			return
 		}
+		mu.Lock()
+		if closed {
+			mu.Unlock()
+			_ = rawConn.Close()
+			return
+		}
+		conns[rawConn] = struct{}{}
+		mu.Unlock()
+
 		connWG.Add(1)
 		go func(c net.Conn) {
 			defer connWG.Done()
-			defer func() { _ = c.Close() }()
+			defer func() {
+				mu.Lock()
+				delete(conns, c)
+				mu.Unlock()
+				_ = c.Close()
+			}()
 
 			stream, openErr := sess.Open(ctx)
 			if openErr != nil {
@@ -676,6 +756,7 @@ func ensureRemoteRegistration(
 	registerFn func(context.Context, *hubtransport.Endpoint, workerhub.RegistrationOptions) (*workerhub.RegistrationResult, error),
 ) (state *workerconfig.State, reusedState bool, unusedRegKey bool, err error) {
 	wcfg := &workerconfig.Config{DataDir: dataDir}
+	targetHubURL = strings.TrimSpace(targetHubURL)
 
 	// Explicit stale-registration reset: validate registration_key BEFORE
 	// stopping any running Worker or clearing state.json so a malformed request
@@ -703,7 +784,7 @@ func ensureRemoteRegistration(
 
 	// Fast path: if state.json already exists with the matching HubURL, reuse
 	// it immediately without contending on AcquireDirectory against a live Worker.
-	if existing, loadErr := wcfg.LoadState(); loadErr == nil && existing != nil && existing.Registered() && existing.HubURL == targetHubURL {
+	if existing, loadErr := wcfg.LoadState(); loadErr == nil && existing != nil && existing.Registered() && huburl.Same(existing.HubURL, targetHubURL) {
 		return existing, true, true, nil
 	} else if loadErr != nil {
 		return nil, false, false, fmt.Errorf("load state.json: %w", loadErr)
@@ -720,120 +801,39 @@ func ensureRemoteRegistration(
 	}
 	defer releaseLocks()
 
-	// Re-read state.json after holding both locks so an overlapping peer bridge
-	// that just completed registration is reused instead of creating a duplicate.
-	existing, loadErr := wcfg.LoadState()
-	if loadErr != nil {
-		return nil, false, false, fmt.Errorf("reload state.json under lock: %w", loadErr)
-	}
-	if existing != nil && existing.Registered() {
-		if existing.HubURL != targetHubURL {
-			existing.HubURL = targetHubURL
-			if err := wcfg.SaveState(existing); err != nil {
-				return nil, false, false, fmt.Errorf("update HubURL in state.json: %w", err)
-			}
-		}
-		return existing, true, true, nil
-	}
-
 	endpoint, err := hubtransport.New(targetHubURL)
 	if err != nil {
 		return nil, false, false, fmt.Errorf("build hub endpoint %q: %w", targetHubURL, err)
 	}
 	defer endpoint.CloseIdleConnections()
 
-	// Check for an interrupted pending-registration.json and attempt recovery
-	// with its original AttemptID, RegKey, and keypair first.
-	pending, err := wcfg.LoadPendingRegistration()
-	if err != nil {
-		return nil, false, false, fmt.Errorf("load pending-registration.json: %w", err)
-	}
-	if pending != nil {
-		ck, keyErr := pending.CompositeKeypair()
-		if keyErr != nil {
-			return nil, false, false, fmt.Errorf("restore pending keypair: %w", keyErr)
-		}
-		regOpts, optErr := workerhub.RegistrationOptionsFromKeypair(pending.AttemptID, pending.RegKey, ck)
-		if optErr != nil {
-			return nil, false, false, optErr
-		}
-		res, recErr := registerFn(ctx, endpoint, regOpts)
-		if recErr == nil {
-			st := &workerconfig.State{
-				HubURL:      targetHubURL,
-				WorkerID:    res.WorkerID,
-				AuthToken:   res.AuthToken,
-				KeyMaterial: pending.KeyMaterial,
+	regKey := strings.TrimSpace(env.RegistrationKey)
+	res, err := workerhub.EnsureDurableRegistration(ctx, workerhub.DurableRegistrationOptions{
+		Config:       wcfg,
+		Endpoint:     endpoint,
+		TargetHubURL: targetHubURL,
+		OnExistingStateHubMismatch: func(*workerconfig.State) (workerhub.ExistingStateMismatchAction, error) {
+			return workerhub.ExistingStateMismatchUpdateURL, nil
+		},
+		ValidatePending: func(*workerconfig.PendingRegistration) error {
+			// Bridge socket paths vary across SSH sessions, so pending records
+			// are recovered against the current session's targetHubURL.
+			return nil
+		},
+		RemovePendingOnRefusal: workerhub.IsReplaceablePendingRefusal,
+		AcquireKey: func(context.Context) (string, error) {
+			if regKey == "" {
+				return "", ErrRegistrationRequired
 			}
-			if err := wcfg.SaveState(st); err != nil {
-				return nil, false, false, fmt.Errorf("save recovered state.json: %w", err)
-			}
-			_ = wcfg.RemovePendingRegistration()
-			// Recovered under earlier key K1, so freshly minted envelope key K2 is unused.
-			return st, false, true, nil
-		}
-		// Replace pending-registration.json ONLY on permanent Unauthenticated
-		// or FailedPrecondition (e.g. orphaned Worker deleted on Hub before retry).
-		if shouldReplacePendingRegistration(recErr) {
-			if rmErr := wcfg.RemovePendingRegistration(); rmErr != nil {
-				return nil, false, false, fmt.Errorf("remove obsolete pending-registration.json: %w", rmErr)
-			}
-			pending = nil
-		} else {
-			return nil, false, false, recErr
-		}
-	}
-
-	// Fresh registration using envelope.RegistrationKey.
-	if strings.TrimSpace(env.RegistrationKey) == "" {
-		return nil, false, false, ErrRegistrationRequired
-	}
-	attemptID, err := lifecycle.NewAttemptID()
+			return regKey, nil
+		},
+		Register: registerFn,
+	})
 	if err != nil {
 		return nil, false, false, err
 	}
-	newPending := &workerconfig.PendingRegistration{
-		AttemptID: attemptID,
-		HubURL:    targetHubURL,
-		RegKey:    env.RegistrationKey,
-	}
-	ck, err := newPending.GenerateKeypair()
-	if err != nil {
-		return nil, false, false, fmt.Errorf("generate worker keypair: %w", err)
-	}
-	if err := wcfg.SavePendingRegistration(newPending); err != nil {
-		return nil, false, false, fmt.Errorf("publish pending-registration.json: %w", err)
-	}
-	regOpts, err := workerhub.RegistrationOptionsFromKeypair(attemptID, env.RegistrationKey, ck)
-	if err != nil {
-		return nil, false, false, err
-	}
-	res, err := registerFn(ctx, endpoint, regOpts)
-	if err != nil {
-		return nil, false, false, err
-	}
-	st := &workerconfig.State{
-		HubURL:      targetHubURL,
-		WorkerID:    res.WorkerID,
-		AuthToken:   res.AuthToken,
-		KeyMaterial: newPending.KeyMaterial,
-	}
-	if err := wcfg.SaveState(st); err != nil {
-		return nil, false, false, fmt.Errorf("save state.json: %w", err)
-	}
-	_ = wcfg.RemovePendingRegistration()
-	return st, false, false, nil
-}
-
-func shouldReplacePendingRegistration(err error) bool {
-	if !errors.Is(err, workerhub.ErrRegistrationRefused) {
-		return false
-	}
-	var ce *connect.Error
-	if !errors.As(err, &ce) {
-		return false
-	}
-	return ce.Code() == connect.CodeUnauthenticated || ce.Code() == connect.CodeFailedPrecondition
+	reusedState = res.Outcome == workerhub.DurableOutcomeReusedState || res.Outcome == workerhub.DurableOutcomeFinishedCleanup
+	return res.State, reusedState, res.UnusedSuppliedKey, nil
 }
 
 func stopRunningWorkerIfHeld(ctx context.Context, dataDir string, paths lifecycle.Paths, stopTimeout time.Duration) {
@@ -872,7 +872,7 @@ func acquireStateLocks(
 			if loadErr != nil {
 				return nil, nil, fmt.Errorf("load state.json: %w", loadErr)
 			}
-			if existing != nil && existing.Registered() && existing.HubURL == targetHubURL {
+			if existing != nil && existing.Registered() && huburl.Same(existing.HubURL, targetHubURL) {
 				return nil, existing, nil
 			}
 		}
@@ -897,7 +897,7 @@ func acquireStateLocks(
 			opRelease()
 			if errors.Is(leaseErr, lifecycle.ErrDirectoryInUse) {
 				if allowReuse {
-					if peerState, sErr := wcfg.LoadState(); sErr == nil && peerState != nil && peerState.Registered() && peerState.HubURL == targetHubURL {
+					if peerState, sErr := wcfg.LoadState(); sErr == nil && peerState != nil && peerState.Registered() && huburl.Same(peerState.HubURL, targetHubURL) {
 						return nil, peerState, nil
 					}
 					stopRunningWorkerIfHeld(ctx, dataDir, paths, stopTimeout)
@@ -1023,7 +1023,7 @@ func wakeOrSpawnDetachedWorker(
 	// with matching cmd.Process.Pid under a DETACHED startup context so stdin
 	// EOF cannot abort startup confirmation before control.token, runtime.yaml,
 	// and /v1/status are all published for the new attempt.
-	return waitForSpawnedWorkerReady(cmd, dataDir, opts.StartupObserveTimeout)
+	return waitForSpawnedWorkerReady(cmd, dataDir, opts.StartupObserveTimeout, env.Ephemeral)
 }
 
 func defaultRemoteWorkerArgs(dataDir, encryptionMode, workerConfigPath, workerName string) []string {
@@ -1040,7 +1040,7 @@ func defaultRemoteWorkerArgs(dataDir, encryptionMode, workerConfigPath, workerNa
 	return args
 }
 
-func waitForSpawnedWorkerReady(cmd *exec.Cmd, dataDir string, timeout time.Duration) error {
+func waitForSpawnedWorkerReady(cmd *exec.Cmd, dataDir string, timeout time.Duration, killOnTimeout bool) error {
 	startupCtx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 
@@ -1049,10 +1049,23 @@ func waitForSpawnedWorkerReady(cmd *exec.Cmd, dataDir string, timeout time.Durat
 		exitedCh <- cmd.Wait()
 	}()
 
-	ticker := time.NewTicker(25 * time.Millisecond)
-	defer ticker.Stop()
+	retry, err := backoffutil.NewRetry(25*time.Millisecond, 500*time.Millisecond, 2, 0, 0)
+	if err != nil {
+		return err
+	}
 
 	pid := cmd.Process.Pid
+	killAndReap := func() {
+		if !killOnTimeout {
+			return
+		}
+		_ = cmd.Process.Kill()
+		// Drain cmd.Wait() so the killed child is reaped; the SIGKILL exit error is expected.
+		if waitErr := <-exitedCh; waitErr != nil {
+			_ = waitErr
+		}
+	}
+
 	for {
 		status, obsErr := lifecycle.Observe(startupCtx, dataDir)
 		if obsErr == nil &&
@@ -1065,19 +1078,29 @@ func waitForSpawnedWorkerReady(cmd *exec.Cmd, dataDir string, timeout time.Durat
 		// only surface a fatal exit or timeout.
 		if obsErr != nil && !errors.Is(obsErr, lifecycle.ErrUnresponsive) && !errors.Is(obsErr, os.ErrNotExist) {
 			if startupCtx.Err() != nil {
-				return fmt.Errorf("worker did not reach ProcessRunning within %s: %w", timeout, obsErr)
+				killAndReap()
+				if errors.Is(obsErr, context.DeadlineExceeded) {
+					return fmt.Errorf("worker did not reach ProcessRunning within %s: %w", timeout, obsErr)
+				}
+				return fmt.Errorf("worker did not reach ProcessRunning within %s: %w (%v)", timeout, startupCtx.Err(), obsErr)
 			}
 		}
 
+		delay, _ := retry.Peek()
+		retry.Commit()
+		timer := time.NewTimer(delay)
 		select {
 		case waitErr := <-exitedCh:
+			timer.Stop()
 			if waitErr != nil {
 				return fmt.Errorf("detached worker exited during startup: %w", waitErr)
 			}
 			return errors.New("detached worker exited cleanly during startup before reaching ProcessRunning")
 		case <-startupCtx.Done():
-			return fmt.Errorf("timed out waiting %s for detached worker (pid %d) to reach ProcessRunning", timeout, pid)
-		case <-ticker.C:
+			timer.Stop()
+			killAndReap()
+			return fmt.Errorf("timed out waiting %s for detached worker (pid %d) to reach ProcessRunning: %w", timeout, pid, context.DeadlineExceeded)
+		case <-timer.C:
 		}
 	}
 }
@@ -1100,12 +1123,12 @@ func monitorWorkerLiveness(ctx context.Context, dataDir string, paths lifecycle.
 				continue
 			}
 			if !held {
-				reason := "exited"
+				reason := BridgeExitReasonExited
 				if _, statErr := os.Stat(wcfg.StatePath()); errors.Is(statErr, os.ErrNotExist) {
-					reason = "worker_deleted"
+					reason = BridgeExitReasonWorkerDeleted
 				}
 				emit(BridgeControlEvent{
-					Event:  "worker_exited",
+					Event:  BridgeEventWorkerExited,
 					Reason: reason,
 				})
 				return

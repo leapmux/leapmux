@@ -56,75 +56,65 @@ func (f *fakeWorkerMgmtClient) GetWorker(ctx context.Context, req *leapmuxv1.Get
 	return &leapmuxv1.GetWorkerResponse{Worker: &leapmuxv1.Worker{Id: req.GetWorkerId(), Online: true}}, nil
 }
 
-func TestConnectRegistrationCallbacks_MintRevokeCheckAndPersist(t *testing.T) {
+func TestConnectRegistrationCallbacks_MintRevokeAndCheck(t *testing.T) {
 	t.Parallel()
 
 	client := &fakeWorkerMgmtClient{}
-	var persistedHost, persistedWorker string
 	linkedElsewhere := false
 	var linkErr error
 
 	cb := NewConnectRegistrationCallbacks(ConnectRegistrationCallbacksConfig{
-		ClientForOwner: func(owner string) (leapmuxv1connect.WorkerManagementServiceClient, error) {
-			if owner != "user-1" {
-				return nil, errors.New("unknown owner")
-			}
-			return client, nil
-		},
-		IsWorkerLinkedElsewhere: func(_ context.Context, _, sshHostID, workerID string) (bool, error) {
+		Client: client,
+		IsWorkerLinkedElsewhere: func(_ context.Context, sshHostID, workerID string) (bool, error) {
 			return linkedElsewhere && sshHostID == "host-b" && workerID == "wrk-1", linkErr
-		},
-		PersistWorkerID: func(_ context.Context, _, sshHostID, workerID string) error {
-			persistedHost = sshHostID
-			persistedWorker = workerID
-			return nil
 		},
 	})
 
-	// MintRegistrationKey returns key and rejects empty key or invalid owner.
-	keyID, keySecret, err := cb.MintRegistrationKey(context.Background(), "user-1", "box")
-	require.NoError(t, err)
-	assert.Equal(t, "lmx_reg_123", keyID)
-	assert.Equal(t, "lmx_reg_123", keySecret)
-
-	_, _, err = cb.MintRegistrationKey(context.Background(), "user-2", "box")
+	// Missing client returns a clear error.
+	nilCB := NewConnectRegistrationCallbacks(ConnectRegistrationCallbacksConfig{})
+	_, err := nilCB.MintRegistrationKey(context.Background())
 	require.Error(t, err)
+
+	// MintRegistrationKey returns key and rejects empty key.
+	regKey, err := cb.MintRegistrationKey(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, "lmx_reg_123", regKey)
 
 	client.createFn = func(context.Context, *leapmuxv1.CreateRegistrationKeyRequest) (*leapmuxv1.CreateRegistrationKeyResponse, error) {
 		return &leapmuxv1.CreateRegistrationKeyResponse{RegistrationKey: ""}, nil
 	}
-	_, _, err = cb.MintRegistrationKey(context.Background(), "user-1", "box")
+	_, err = cb.MintRegistrationKey(context.Background())
 	require.Error(t, err)
 
-	// RevokeRegistrationKey ignores empty keyID and treats CodeNotFound as idempotent success.
-	require.NoError(t, cb.RevokeRegistrationKey(context.Background(), "user-1", ""))
+	// RevokeRegistrationKey ignores empty key and treats CodeNotFound as idempotent success.
+	require.NoError(t, cb.RevokeRegistrationKey(context.Background(), ""))
 	client.revokeFn = func(context.Context, *leapmuxv1.RevokeRegistrationKeyRequest) (*leapmuxv1.RevokeRegistrationKeyResponse, error) {
 		return nil, connect.NewError(connect.CodeNotFound, "already gone")
 	}
-	require.NoError(t, cb.RevokeRegistrationKey(context.Background(), "user-1", "lmx_reg_old"))
+	require.NoError(t, cb.RevokeRegistrationKey(context.Background(), "lmx_reg_old"))
 	assert.Equal(t, []string{"lmx_reg_old"}, client.revokedKeys)
 
 	client.revokeFn = func(context.Context, *leapmuxv1.RevokeRegistrationKeyRequest) (*leapmuxv1.RevokeRegistrationKeyResponse, error) {
 		return nil, connect.NewError(connect.CodeUnavailable, "hub unavailable")
 	}
-	require.Error(t, cb.RevokeRegistrationKey(context.Background(), "user-1", "lmx_reg_err"))
+	require.Error(t, cb.RevokeRegistrationKey(context.Background(), "lmx_reg_err"))
 
 	// CheckWorkerExists handles empty ID, CodeNotFound, nil worker, link conflict, and link error.
-	exists, err := cb.CheckWorkerExists(context.Background(), "user-1", "host-a", "")
+	exists, err := cb.CheckWorkerExists(context.Background(), "host-a", "")
 	require.NoError(t, err)
 	assert.False(t, exists)
 
-	exists, err = cb.CheckWorkerExists(context.Background(), "user-1", "host-a", "wrk-1")
+	exists, err = cb.CheckWorkerExists(context.Background(), "host-a", "wrk-1")
 	require.NoError(t, err)
 	assert.True(t, exists)
 
 	linkedElsewhere = true
-	exists, err = cb.CheckWorkerExists(context.Background(), "user-1", "host-b", "wrk-1")
+	exists, err = cb.CheckWorkerExists(context.Background(), "host-b", "wrk-1")
 	require.NoError(t, err)
 	assert.False(t, exists)
 
 	linkErr = errors.New("store read error")
-	_, err = cb.CheckWorkerExists(context.Background(), "user-1", "host-b", "wrk-1")
+	_, err = cb.CheckWorkerExists(context.Background(), "host-b", "wrk-1")
 	require.ErrorContains(t, err, "store read error")
 	linkErr = nil
 	linkedElsewhere = false
@@ -132,21 +122,16 @@ func TestConnectRegistrationCallbacks_MintRevokeCheckAndPersist(t *testing.T) {
 	client.getWorkerFn = func(context.Context, *leapmuxv1.GetWorkerRequest) (*leapmuxv1.GetWorkerResponse, error) {
 		return &leapmuxv1.GetWorkerResponse{Worker: nil}, nil
 	}
-	exists, err = cb.CheckWorkerExists(context.Background(), "user-1", "host-a", "wrk-1")
+	exists, err = cb.CheckWorkerExists(context.Background(), "host-a", "wrk-1")
 	require.NoError(t, err)
 	assert.False(t, exists)
 
 	client.getWorkerFn = func(context.Context, *leapmuxv1.GetWorkerRequest) (*leapmuxv1.GetWorkerResponse, error) {
 		return nil, connect.NewError(connect.CodeNotFound, "missing")
 	}
-	exists, err = cb.CheckWorkerExists(context.Background(), "user-1", "host-a", "wrk-1")
+	exists, err = cb.CheckWorkerExists(context.Background(), "host-a", "wrk-1")
 	require.NoError(t, err)
 	assert.False(t, exists)
-
-	// SetWorkerID delegates to PersistWorkerID.
-	require.NoError(t, cb.SetWorkerID(context.Background(), "user-1", "host-a", "wrk-1"))
-	assert.Equal(t, "host-a", persistedHost)
-	assert.Equal(t, "wrk-1", persistedWorker)
 }
 
 func TestConnectRegistrationCallbacks_WaitWorkerOnlineBackoffPermanentAndDeadline(t *testing.T) {
@@ -176,9 +161,7 @@ func TestConnectRegistrationCallbacks_WaitWorkerOnlineBackoffPermanentAndDeadlin
 		}
 
 		cb := NewConnectRegistrationCallbacks(ConnectRegistrationCallbacksConfig{
-			ClientForOwner: func(string) (leapmuxv1connect.WorkerManagementServiceClient, error) {
-				return client, nil
-			},
+			Client:                 client,
 			WaitOnlineInitialDelay: 200 * time.Millisecond,
 			WaitOnlineMaxDelay:     400 * time.Millisecond,
 			Clock:                  clk,
@@ -188,7 +171,7 @@ func TestConnectRegistrationCallbacks_WaitWorkerOnlineBackoffPermanentAndDeadlin
 
 		errCh := make(chan error, 1)
 		go func() {
-			errCh <- cb.WaitWorkerOnline(ctx, "user-1", "wrk-1")
+			errCh <- cb.WaitWorkerOnline(ctx, "wrk-1")
 		}()
 
 		d1 := testutil.WaitForTimer(t, ctx, pollTrap)
@@ -217,13 +200,11 @@ func TestConnectRegistrationCallbacks_WaitWorkerOnlineBackoffPermanentAndDeadlin
 			},
 		}
 		cb := NewConnectRegistrationCallbacks(ConnectRegistrationCallbacksConfig{
-			ClientForOwner: func(string) (leapmuxv1connect.WorkerManagementServiceClient, error) {
-				return client, nil
-			},
-			Clock: clk,
+			Client: client,
+			Clock:  clk,
 		})
 
-		err := cb.WaitWorkerOnline(context.Background(), "user-1", "wrk-1")
+		err := cb.WaitWorkerOnline(context.Background(), "wrk-1")
 		require.Error(t, err)
 		assert.Equal(t, connect.CodePermissionDenied, connect.CodeOf(err))
 		assert.Len(t, client.getWorkerIDs, 1)
@@ -241,9 +222,7 @@ func TestConnectRegistrationCallbacks_WaitWorkerOnlineBackoffPermanentAndDeadlin
 			},
 		}
 		cb := NewConnectRegistrationCallbacks(ConnectRegistrationCallbacksConfig{
-			ClientForOwner: func(string) (leapmuxv1connect.WorkerManagementServiceClient, error) {
-				return client, nil
-			},
+			Client:                 client,
 			WaitOnlineInitialDelay: 200 * time.Millisecond,
 			WaitOnlineMaxDelay:     2 * time.Second,
 			WaitOnlineMaxElapsed:   450 * time.Millisecond,
@@ -254,7 +233,7 @@ func TestConnectRegistrationCallbacks_WaitWorkerOnlineBackoffPermanentAndDeadlin
 
 		errCh := make(chan error, 1)
 		go func() {
-			errCh <- cb.WaitWorkerOnline(context.Background(), "user-1", "wrk-1")
+			errCh <- cb.WaitWorkerOnline(context.Background(), "wrk-1")
 		}()
 
 		d1 := testutil.WaitForTimer(t, ctx, pollTrap)
@@ -282,16 +261,14 @@ func TestConnectRegistrationCallbacks_WaitWorkerOnlineBackoffPermanentAndDeadlin
 			},
 		}
 		cb := NewConnectRegistrationCallbacks(ConnectRegistrationCallbacksConfig{
-			ClientForOwner: func(string) (leapmuxv1connect.WorkerManagementServiceClient, error) {
-				return client, nil
-			},
-			Clock: clk,
+			Client: client,
+			Clock:  clk,
 		})
 
 		waitCtx, waitCancel := context.WithCancel(context.Background())
 		errCh := make(chan error, 1)
 		go func() {
-			errCh <- cb.WaitWorkerOnline(waitCtx, "user-1", "wrk-1")
+			errCh <- cb.WaitWorkerOnline(waitCtx, "wrk-1")
 		}()
 
 		testCtx := testutil.DeadlineContext(t)
@@ -299,5 +276,60 @@ func TestConnectRegistrationCallbacks_WaitWorkerOnlineBackoffPermanentAndDeadlin
 		waitCancel()
 
 		require.ErrorIs(t, <-errCh, context.Canceled)
+	})
+
+	t.Run("cancels a stalled GetWorker RPC when WaitOnlineMaxElapsed expires", func(t *testing.T) {
+		t.Parallel()
+		clk := testutil.NewQuartzMock(t)
+		deadlineTrap := clk.Trap().NewTimer(WaitOnlineDeadlineTimerTag)
+		defer deadlineTrap.Close()
+
+		rpcEntered := make(chan struct{})
+		rpcCanceled := make(chan error, 1)
+		client := &fakeWorkerMgmtClient{
+			getWorkerFn: func(rpcCtx context.Context, _ *leapmuxv1.GetWorkerRequest) (*leapmuxv1.GetWorkerResponse, error) {
+				close(rpcEntered)
+				<-rpcCtx.Done()
+				rpcCanceled <- rpcCtx.Err()
+				return nil, connect.NewError(connect.CodeCanceled, rpcCtx.Err().Error())
+			},
+		}
+		cb := NewConnectRegistrationCallbacks(ConnectRegistrationCallbacksConfig{
+			Client:                 client,
+			WaitOnlineInitialDelay: 200 * time.Millisecond,
+			WaitOnlineMaxDelay:     2 * time.Second,
+			WaitOnlineMaxElapsed:   450 * time.Millisecond,
+			Clock:                  clk,
+		})
+
+		callCtx, callCancel := context.WithCancel(context.Background())
+		t.Cleanup(callCancel)
+		errCh := make(chan error, 1)
+		go func() {
+			errCh <- cb.WaitWorkerOnline(callCtx, "wrk-1")
+		}()
+
+		testCtx := testutil.DeadlineContext(t)
+		assert.Equal(t, 450*time.Millisecond, testutil.WaitForTimer(t, testCtx, deadlineTrap))
+		select {
+		case <-rpcEntered:
+		case <-testCtx.Done():
+			t.Fatal("GetWorker was not invoked")
+		}
+
+		clk.Advance(450 * time.Millisecond).MustWait(testCtx)
+
+		select {
+		case err := <-errCh:
+			require.ErrorIs(t, err, context.DeadlineExceeded)
+		case <-testCtx.Done():
+			t.Fatal("WaitWorkerOnline did not cancel stalled GetWorker RPC when WaitOnlineMaxElapsed expired")
+		}
+		select {
+		case rpcErr := <-rpcCanceled:
+			require.Error(t, rpcErr)
+		case <-testCtx.Done():
+			t.Fatal("GetWorker RPC context was not canceled")
+		}
 	})
 }

@@ -313,7 +313,7 @@ func validateRPCWorkerTarget(inv *cli.Invocation, p rpcProcedure) error {
 	if err != nil {
 		return err
 	}
-	if intent.explicitWorkerFlag && intent.value == "" {
+	if intent.source == targetSourceExplicitWorkerFlag && intent.value == "" {
 		return cli.Usagef("--worker is empty")
 	}
 	if intent.isExplicit() {

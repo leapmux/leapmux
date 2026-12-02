@@ -21,7 +21,7 @@ import (
 )
 
 func newAgentSearchCommand() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:   "search <query>",
 		Short: "Search agent transcripts locally on workers over E2EE",
 		Long: `Search agent conversation transcripts across one or more workers.
@@ -54,7 +54,7 @@ across every online worker in parallel.`,
 			"provider": completeProviderFlag,
 		},
 		Run: runAgentSearch,
-	})
+	}), commandSshPolicy{temporary: temporarySshAllow})
 }
 
 type agentSearchHit struct {

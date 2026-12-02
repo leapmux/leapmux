@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"io"
 	"math"
-	"net"
 	"net/http"
 	"net/http/cookiejar"
 	"net/url"
@@ -21,7 +20,7 @@ import (
 	"github.com/leapmux/leapmux/hubtransport"
 	tunnelpkg "github.com/leapmux/leapmux/tunnel"
 	"github.com/leapmux/leapmux/util/ctxutil"
-	"golang.org/x/net/idna"
+	"github.com/leapmux/leapmux/util/huburl"
 )
 
 type fixedCookieTransport struct {
@@ -31,7 +30,7 @@ type fixedCookieTransport struct {
 }
 
 func (t fixedCookieTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	if !sameHubOrigin(request.URL, t.origin) {
+	if !huburl.SameOrigin(request.URL, t.origin) {
 		return nil, fmt.Errorf("refuse Hub cookie outside %s", t.origin.Redacted())
 	}
 	cloned := request.Clone(request.Context())
@@ -332,70 +331,6 @@ func (p *HubProxy) requireWSClient(label string) error {
 	return nil
 }
 
-// effectivePort returns u's port, defaulting to the scheme's standard port when
-// none is spelled out. It lets sameHubOrigin treat "hub.example" and
-// "hub.example:443" (https) as the one origin they are.
-func effectivePort(u *url.URL) string {
-	if p := u.Port(); p != "" {
-		port, err := strconv.ParseUint(p, 10, 16)
-		if err == nil && port != 0 {
-			return strconv.FormatUint(port, 10)
-		}
-		return p
-	}
-	switch u.Scheme {
-	case "https", "wss":
-		return "443"
-	case "http", "ws":
-		return "80"
-	default:
-		return ""
-	}
-}
-
-// canonicalHubOrigin returns the one spelling used for identity, redirect
-// checks, and persisted sessions. Network transports already apply IDNA and
-// parse numeric ports, so keeping the configured spelling would give one Hub
-// more than one local identity.
-func canonicalHubOrigin(u *url.URL) (string, error) {
-	if u == nil {
-		return "", errors.New("hub URL is missing")
-	}
-	host := strings.TrimSuffix(u.Hostname(), ".")
-	if ip := net.ParseIP(host); ip != nil {
-		host = ip.String()
-	} else {
-		ascii, err := idna.Lookup.ToASCII(host)
-		if err != nil {
-			return "", fmt.Errorf("normalize Hub host: %w", err)
-		}
-		host = strings.ToLower(ascii)
-	}
-	port := effectivePort(u)
-	if port == "" {
-		return "", fmt.Errorf("hub URL scheme %q has no default port", u.Scheme)
-	}
-	return strings.ToLower(u.Scheme) + "://" + net.JoinHostPort(host, port), nil
-}
-
-// sameHubOrigin reports whether u shares base's origin: same scheme, same
-// hostname, same EFFECTIVE port. It compares Hostname()+effectivePort() rather
-// than the raw Host string so a same-origin URL that names the scheme's default
-// port explicitly ("https://hub.example:443/...") is not mistaken for an
-// off-origin one. This does not weaken the SSRF pin: a different host or a
-// genuinely different (non-default) port still fails, as does an off-scheme move.
-//
-// The hostname compare is case-insensitive: DNS names are case-insensitive, and
-// url.Hostname() preserves whatever case the URL carried, so a hub-side Location
-// that differs only in host casing ("https://Hub.example.com/...") is the SAME
-// origin and must be followed rather than refused as an off-origin bounce. The
-// scheme is already lowercased by url.Parse, so a plain == is correct there.
-func sameHubOrigin(u, base *url.URL) bool {
-	left, leftErr := canonicalHubOrigin(u)
-	right, rightErr := canonicalHubOrigin(base)
-	return leftErr == nil && rightErr == nil && left == right
-}
-
 // pinRedirectsToOrigin returns a CheckRedirect that refuses any redirect whose
 // target leaves baseURL's origin (scheme+host+effective port).
 //
@@ -418,7 +353,7 @@ func pinRedirectsToOrigin(baseURL string) func(*http.Request, []*http.Request) e
 		if len(via) >= 10 {
 			return errors.New("stopped after 10 redirects")
 		}
-		if !sameHubOrigin(req.URL, base) {
+		if !huburl.SameOrigin(req.URL, base) {
 			return fmt.Errorf("refusing hub redirect that leaves the origin, to %q", req.URL.Redacted())
 		}
 		return nil
@@ -456,7 +391,7 @@ func hubRequestURL(base *url.URL, path string) (string, error) {
 		return "", fmt.Errorf("request path must be relative to the hub, got %q", path)
 	}
 	resolved := base.ResolveReference(ref)
-	if !sameHubOrigin(resolved, base) {
+	if !huburl.SameOrigin(resolved, base) {
 		return "", fmt.Errorf("request path must not leave the hub origin, got %q", path)
 	}
 	return resolved.String(), nil

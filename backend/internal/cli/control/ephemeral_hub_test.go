@@ -2,6 +2,7 @@ package control
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"net/http"
@@ -20,6 +21,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/internal/logging"
+	"github.com/leapmux/leapmux/internal/util/tofupins"
 )
 
 func TestStartEphemeralSshHub_LifecycleBridgeDialAndLogLevelRestoration(t *testing.T) {
@@ -50,7 +52,7 @@ func TestStartEphemeralSshHub_LifecycleBridgeDialAndLogLevelRestoration(t *testi
 	}
 
 	// Hub reports credential-free local IPC solo access and serves the created default workspace.
-	sysInfo, err := ephem.Client.SystemService().GetSystemInfo(ctx, &leapmuxv1.GetSystemInfoRequest{})
+	sysInfo, err := leapmuxv1connect.NewSystemServiceClient(ephem.Client.ConnectClient()).GetSystemInfo(ctx, &leapmuxv1.GetSystemInfoRequest{})
 	require.NoError(t, err)
 	assert.Equal(t, leapmuxv1.SoloAccess_SOLO_ACCESS_CREDENTIAL_FREE, sysInfo.GetSoloAccess())
 
@@ -105,4 +107,63 @@ func TestStartEphemeralSshHub_LifecycleBridgeDialAndLogLevelRestoration(t *testi
 	}
 	// Closing again is idempotent.
 	require.NoError(t, ephem.Close())
+}
+
+type idleCloseSpyTransport struct {
+	base   http.RoundTripper
+	closed int
+}
+
+func (s *idleCloseSpyTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	return s.base.RoundTrip(r)
+}
+
+func (s *idleCloseSpyTransport) CloseIdleConnections() {
+	s.closed++
+	if closer, ok := s.base.(interface{ CloseIdleConnections() }); ok {
+		closer.CloseIdleConnections()
+	}
+}
+
+func TestStartEphemeralSshHub_ClosesIdleConnectionsOnClose(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	ephem, err := StartEphemeralSshHub(ctx)
+	require.NoError(t, err)
+
+	httpSpy := &idleCloseSpyTransport{base: ephem.Client.HTTPClient.Transport}
+	wsSpy := &idleCloseSpyTransport{base: ephem.Client.WSClient.Transport}
+	ephem.Client.HTTPClient.Transport = httpSpy
+	ephem.Client.WSClient.Transport = wsSpy
+
+	require.NoError(t, ephem.CloseWithBridge(nil))
+	assert.GreaterOrEqual(t, httpSpy.closed, 1, "HTTPClient.CloseIdleConnections must be called on teardown")
+	assert.GreaterOrEqual(t, wsSpy.closed, 1, "WSClient.CloseIdleConnections must be called on teardown")
+}
+
+func TestStartEphemeralSshHub_PropagatesPinStoreErrorAndCleansUp(t *testing.T) {
+	t.Setenv("LEAPMUX_LOG_LEVEL", "")
+	prevLevel := logging.GetLevel()
+	logging.SetLevel(slog.LevelInfo)
+	t.Cleanup(func() { logging.SetLevel(prevLevel) })
+
+	var capturedDir string
+	origOpen := openEphemeralPins
+	openEphemeralPins = func(opts tofupins.Options) (*tofupins.Store, error) {
+		capturedDir = filepath.Dir(opts.Path)
+		return nil, errors.New("injected pin store open failure")
+	}
+	t.Cleanup(func() { openEphemeralPins = origOpen })
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	ephem, err := StartEphemeralSshHub(ctx)
+	require.ErrorContains(t, err, "injected pin store open failure")
+	assert.Nil(t, ephem)
+	assert.Equal(t, slog.LevelInfo, logging.GetLevel(), "log level must be restored on pin store failure")
+	require.NotEmpty(t, capturedDir)
+	_, statErr := os.Stat(capturedDir)
+	assert.True(t, os.IsNotExist(statErr), "ephemeral temp dir %q must be removed on pin store failure", capturedDir)
 }

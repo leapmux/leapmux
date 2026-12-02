@@ -10,9 +10,8 @@ import (
 	gendb "github.com/leapmux/leapmux/internal/hub/store/sqlite/generated/db"
 	"github.com/leapmux/leapmux/internal/hub/store/sqlutil"
 	"github.com/leapmux/leapmux/internal/util/ptrconv"
+	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
-	sqlite3 "modernc.org/sqlite"
-	sqlitelib "modernc.org/sqlite/lib"
 )
 
 func mapErr(err error) error {
@@ -22,12 +21,8 @@ func mapErr(err error) error {
 	if errors.Is(err, sql.ErrNoRows) {
 		return store.ErrNotFound
 	}
-	var sqliteErr *sqlite3.Error
-	if errors.As(err, &sqliteErr) {
-		code := sqliteErr.Code()
-		if code == sqlitelib.SQLITE_CONSTRAINT_UNIQUE || code == sqlitelib.SQLITE_CONSTRAINT_PRIMARYKEY {
-			return fmt.Errorf("%w: %w", store.ErrConflict, err)
-		}
+	if sqlitedb.IsUniqueConstraint(err) {
+		return fmt.Errorf("%w: %w", store.ErrConflict, err)
 	}
 	return err
 }

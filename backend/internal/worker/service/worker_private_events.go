@@ -76,6 +76,18 @@ func (b *PrivateEventsBus) Stop() {
 	close(b.done)
 }
 
+// HasSubscribers reports whether owner currently has at least one active
+// subscriber on this bus. Publishers that build expensive snapshots can skip
+// that work when no subscriber is listening.
+func (b *PrivateEventsBus) HasSubscribers(owner userid.UserID) bool {
+	if owner.IsZero() {
+		return false
+	}
+	b.mu.RLock()
+	defer b.mu.RUnlock()
+	return !b.closed && len(b.subscribers[owner.String()]) > 0
+}
+
 // publish broadcasts evt to every subscriber owned by owner. An unminted
 // owner reaches nobody: SnapshotAndSubscribe refuses to register one, so no
 // key can exist for it.

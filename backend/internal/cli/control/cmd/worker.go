@@ -8,7 +8,6 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"golang.org/x/sync/errgroup"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
@@ -250,13 +249,14 @@ func localSavedSshTargets(ctx context.Context, peer control.Peer) map[string]str
 // CLI ssh-hosts.json store.
 func probeWorkerNamesAndSshTargets(ctx context.Context, peer control.Peer, workers []*leapmuxv1.Worker) (map[string]string, map[string]string) {
 	names := map[string]string{}
-	var online []*leapmuxv1.Worker
+	hasOnline := false
 	for _, w := range workers {
 		if w.GetOnline() {
-			online = append(online, w)
+			hasOnline = true
+			break
 		}
 	}
-	if len(online) == 0 {
+	if !hasOnline {
 		return names, localSavedSshTargets(ctx, peer)
 	}
 
@@ -266,37 +266,33 @@ func probeWorkerNamesAndSshTargets(ctx context.Context, peer control.Peer, worke
 		gateway  bool
 		hosts    []*leapmuxv1.SshHost
 	}
-	results := make([]probeResult, len(online))
+	results := make([]probeResult, len(workers))
 
-	var g errgroup.Group
-	g.SetLimit(sshGatewayProbeLimit)
-	for i, wk := range online {
-		idx := i
-		w := wk
-		g.Go(func() error {
-			res := probeResult{workerID: w.GetId()}
-			_ = withWorkerChannel(ctx, peer, w.GetId(), func(call workerCall) error {
-				var info leapmuxv1.GetWorkerSystemInfoResponse
-				if err := call.Call(ctx, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, &info); err != nil {
-					return nil
-				}
-				res.name = info.GetName()
-				if info.GetSshHostsEnabled() {
-					res.gateway = true
-					probeCtx, cancel := context.WithTimeout(ctx, sshGatewayProbeTimeout)
-					defer cancel()
-					var listResp leapmuxv1.ListSshHostsResponse
-					if err := call.Call(probeCtx, leapmuxv1connect.SshHostServiceListSshHostsProcedure, &leapmuxv1.ListSshHostsRequest{}, &listResp); err == nil {
-						res.hosts = listResp.GetHosts()
-					}
-				}
-				return nil
-			})
+	probeOnlineWorkers(ctx, peer, workers, workerProbeOptions{
+		limit: sshGatewayProbeLimit,
+	}, func(probeCtx context.Context, idx int, w *leapmuxv1.Worker, call workerCall, openErr error) {
+		res := probeResult{workerID: w.GetId()}
+		if openErr != nil {
 			results[idx] = res
-			return nil
-		})
-	}
-	_ = g.Wait()
+			return
+		}
+		var info leapmuxv1.GetWorkerSystemInfoResponse
+		if err := call.Call(probeCtx, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, &info); err != nil {
+			results[idx] = res
+			return
+		}
+		res.name = info.GetName()
+		if info.GetSshHostsEnabled() {
+			res.gateway = true
+			listCtx, cancel := context.WithTimeout(probeCtx, sshGatewayProbeTimeout)
+			defer cancel()
+			var listResp leapmuxv1.ListSshHostsResponse
+			if err := call.Call(listCtx, leapmuxv1connect.SshHostServiceListSshHostsProcedure, &leapmuxv1.ListSshHostsRequest{}, &listResp); err == nil {
+				res.hosts = listResp.GetHosts()
+			}
+		}
+		results[idx] = res
+	})
 
 	slices.SortFunc(results, func(a, b probeResult) int {
 		return strings.Compare(a.workerID, b.workerID)
@@ -305,6 +301,9 @@ func probeWorkerNamesAndSshTargets(ctx context.Context, peer control.Peer, worke
 	gatewayCount := 0
 	var allHosts []*leapmuxv1.SshHost
 	for _, res := range results {
+		if res.workerID == "" {
+			continue
+		}
 		if res.name != "" {
 			names[res.workerID] = res.name
 		}
@@ -370,18 +369,33 @@ func (s *session) resolveOptionalWorker(arg string) (string, error) {
 	return s.workerScope()
 }
 
+type resolvedWorkerForGet struct {
+	workerID   string
+	worker     *leapmuxv1.Worker
+	name       string
+	nameLoaded bool
+	sshTarget  string
+}
+
 // resolveWorkerForGet resolves the optional [worker] argument and returns any
-// hub worker record, display name, and gateway SSH target map that resolution
-// already fetched, so runWorkerGet avoids redundant RPCs and E2EE handshakes.
-func (s *session) resolveWorkerForGet(arg string) (workerID string, worker *leapmuxv1.Worker, name string, nameQueried bool, sshTargets map[string]string, sshTargetsQueried bool, err error) {
+// hub worker record, display name, and SSH target already learned during
+// resolution, so runWorkerGet avoids redundant RPCs and E2EE handshakes.
+func (s *session) resolveWorkerForGet(arg string) (resolvedWorkerForGet, error) {
 	if strings.TrimSpace(arg) == "" {
-		workerID, err = s.workerScope()
-		return workerID, nil, "", false, nil, false, err
+		workerID, err := s.workerScope()
+		if err != nil {
+			return resolvedWorkerForGet{}, err
+		}
+		return resolvedWorkerForGet{
+			workerID:  workerID,
+			sshTarget: s.resolvedSshTargetFor(workerID),
+		}, nil
 	}
 	var (
 		listedWorkers []*leapmuxv1.Worker
 		fetchedNames  map[string]string
 		queriedNames  map[string]struct{}
+		sshTargets    map[string]string
 	)
 	listing := s.listing()
 	rawWorkers := listing.Workers
@@ -414,21 +428,31 @@ func (s *session) resolveWorkerForGet(arg string) (workerID string, worker *leap
 			fetchedNames[id] = n
 		}
 		sshTargets = targets
-		sshTargetsQueried = true
 		return names
 	}
 	target, err := resolve.Canonical(s.ctx, listing, resolve.KindWorker, arg)
 	if err != nil {
-		return "", nil, "", false, nil, false, err
+		return resolvedWorkerForGet{}, err
 	}
+	var worker *leapmuxv1.Worker
 	for _, w := range listedWorkers {
 		if w.GetId() == target.ID {
 			worker = w
 			break
 		}
 	}
-	_, nameQueried = queriedNames[target.ID]
-	return target.ID, worker, fetchedNames[target.ID], nameQueried, sshTargets, sshTargetsQueried, nil
+	_, nameLoaded := queriedNames[target.ID]
+	sshTarget := sshTargets[target.ID]
+	if sshTarget == "" {
+		sshTarget = s.resolvedSshTargetFor(target.ID)
+	}
+	return resolvedWorkerForGet{
+		workerID:   target.ID,
+		worker:     worker,
+		name:       fetchedNames[target.ID],
+		nameLoaded: nameLoaded,
+		sshTarget:  sshTarget,
+	}, nil
 }
 
 // runWorkerGet prints the hub's row of one worker, which the hub answers
@@ -439,40 +463,23 @@ func runWorkerGet(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	workerID, worker, name, nameQueried, sshTargets, sshTargetsQueried, err := s.resolveWorkerForGet(inv.Arg("worker"))
+	resolved, err := s.resolveWorkerForGet(inv.Arg("worker"))
 	if err != nil {
 		return nil, err
 	}
+	worker := resolved.worker
 	if worker == nil {
 		var resp leapmuxv1.GetWorkerResponse
-		if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure, &leapmuxv1.GetWorkerRequest{WorkerId: workerID}, &resp); err != nil {
+		if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure, &leapmuxv1.GetWorkerRequest{WorkerId: resolved.workerID}, &resp); err != nil {
 			return nil, err
 		}
 		worker = resp.GetWorker()
 	}
-	if !sshTargetsQueried {
-		if workers, listErr := s.listAllWorkersCached(s.ctx); listErr == nil {
-			probedNames, probedTargets := probeWorkerNamesAndSshTargets(s.ctx, s.c, workers)
-			sshTargets = probedTargets
-			if worker.GetOnline() && !nameQueried {
-				name = probedNames[workerID]
-				nameQueried = true
-			}
-		} else {
-			if worker.GetOnline() && !nameQueried {
-				probedNames, probedTargets := probeWorkerNamesAndSshTargets(s.ctx, s.c, []*leapmuxv1.Worker{worker})
-				name = probedNames[workerID]
-				sshTargets = probedTargets
-				nameQueried = true
-			} else {
-				sshTargets = localSavedSshTargets(s.ctx, s.c)
-			}
-		}
+	name := resolved.name
+	if worker.GetOnline() && !resolved.nameLoaded {
+		name = fetchWorkerNames(s.ctx, s.c, []string{resolved.workerID})[resolved.workerID]
 	}
-	if worker.GetOnline() && !nameQueried {
-		name = fetchWorkerNames(s.ctx, s.c, []string{workerID})[workerID]
-	}
-	return workerRowOf(worker, name, sshTargets[workerID]), nil
+	return workerRowOf(worker, name, resolved.sshTarget), nil
 }
 
 // workerInfo is what a worker reports about itself.
@@ -582,10 +589,9 @@ func runWorkerDeregister(inv *cli.Invocation) (any, error) {
 	defer s.Close()
 	workerArg := strings.TrimSpace(inv.Arg("worker"))
 	var workerID string
-	if sshTarget, isSsh := strings.CutPrefix(workerArg, resolve.SshPrefix); isSsh {
+	if sshTarget, isSsh := resolve.StripSshPrefix(workerArg); isSsh {
 		// Resolve saved SSH host read-only so deregistering never dials or
 		// bootstraps the remote host, and works even when the host is offline.
-		sshTarget = strings.TrimSpace(sshTarget)
 		if sshTarget == "" {
 			return nil, cli.Usagef(`"ssh:" needs an SSH target after the colon`)
 		}

@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
+	"runtime"
 	"sync"
 	"testing"
 
@@ -183,7 +185,6 @@ func TestBridgeProxyAllowlistAndHeaders(t *testing.T) {
 			"/leapmux.v1.AuthService/Login",
 			"/leapmux.v1.AuthService/Register",
 			"/leapmux.v1.SshHostService/ListSshHosts",
-			"/leapmux.v1.SshHostService/GetSshHost",
 			"/leapmux.v1.SshHostService/CreateSshHost",
 			"/leapmux.v1.SshHostService/UpdateSshHost",
 			"/leapmux.v1.SshHostService/DeleteSshHost",
@@ -479,6 +480,25 @@ func TestBridgeProxyInProcessPipeOverMuxAndHTTPSRemoteHostRewrite(t *testing.T) 
 		assert.Equal(t, "Bearer lmx_a01test_secret", seenAuth)
 		assert.Equal(t, "/leapmux"+leapmuxv1connect.WorkspaceServiceListWorkspacesProcedure, seenPath)
 	})
+}
+
+func TestBridgeProxyRejectsLocalIPCEndpoint(t *testing.T) {
+	t.Parallel()
+
+	localURL := "unix:" + filepath.Join(t.TempDir(), "solo-hub.sock")
+	if runtime.GOOS == "windows" {
+		localURL = `npipe:\\.\pipe\leapmux-test-bridge-reject`
+	}
+	ep, err := hubtransport.New(localURL)
+	require.NoError(t, err)
+	t.Cleanup(ep.CloseIdleConnections)
+
+	proxy, err := NewBridgeProxy(BridgeProxyConfig{Endpoint: ep})
+	if proxy != nil {
+		_ = proxy.Close()
+	}
+	require.Error(t, err, "BridgeProxy must reject local IPC Endpoint so remote SSH traffic cannot reach localIPC Solo Hub listeners")
+	assert.Contains(t, err.Error(), "local IPC")
 }
 
 type testChanListener struct {

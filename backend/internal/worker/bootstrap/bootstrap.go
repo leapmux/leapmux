@@ -269,17 +269,6 @@ func Wire(p Params) *Wiring {
 		panic(fmt.Sprintf("bootstrap: %v", err))
 	}
 
-	directHubURL := p.DirectHubURL
-	if directHubURL == nil && p.Client != nil && p.Client.Endpoint() != nil {
-		rawHubURL := p.Client.Endpoint().URL()
-		directHubURL = func(context.Context) string {
-			if sshworker.IsValidDirectHubURL(rawHubURL) {
-				return rawHubURL
-			}
-			return ""
-		}
-	}
-
 	svc := service.New(service.Config{
 		CheckNotificationWorkspace: func(ctx context.Context, workspaceID string) error {
 			return p.Client.CheckNotificationWorkspace(ctx, p.AuthToken, workspaceID)
@@ -305,13 +294,14 @@ func Wire(p Params) *Wiring {
 		Name:                p.Name,
 		ControlCLI:          p.ControlCLI,
 		HubEndpoint:         p.Client.Endpoint(),
+		EncryptionMode:      encryptionModeString(p.EncryptionMode),
 		SeedRegisteredBy:    p.SeedRegisteredBy,
 		AgentStartupTimeout: p.AgentStartupTimeout,
 		APITimeout:          p.APITimeout,
 		UseLoginShell:       p.UseLoginShell,
 		SshEnabled:          p.SshEnabled,
 		HubBridgeDial:       p.HubBridgeDial,
-		DirectHubURL:        directHubURL,
+		DirectHubURL:        p.DirectHubURL,
 		WakeLock:            p.WakeLock,
 		MaxMessageSize:      p.MaxMessageSize,
 		ShutdownDeadline:    p.ShutdownDeadline,
@@ -802,4 +792,14 @@ func payloadTabIDsByType(ctx context.Context, queries *db.Queries, owner userid.
 		ids[tabType] = append(ids[tabType], row.TabID)
 	}
 	return ids, nil
+}
+
+// encryptionModeString maps a proto EncryptionMode to the CLI flag value used
+// when spawning remote SSH Workers. Any mode other than classic stays on
+// post-quantum so an unspecified value never downgrades encryption.
+func encryptionModeString(mode leapmuxv1.EncryptionMode) string {
+	if mode == leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC {
+		return "classic"
+	}
+	return sshworker.DefaultEncryptionMode
 }

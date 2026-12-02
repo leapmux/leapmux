@@ -110,6 +110,13 @@ type Client struct {
 	// nothing consumes the owner, so any delivery sets it.
 	identityReceived atomic.Bool
 
+	// streamAdmitted is true while an active Connect stream has received an
+	// accepted WorkerIdentity and has not yet torn down. WakeReconnect checks
+	// this flag (rather than identityReceived, which remains readable after
+	// Connect returns) so reconnect wakes are ignored only while connected and
+	// never dropped after a disconnect.
+	streamAdmitted atomic.Bool
+
 	// hubRetryDelay stores the retry delay (in seconds) requested by the Hub
 	// when it sends a HubShuttingDownNotification. Consumed once by
 	// connectWithReconnect after the connection drops.
@@ -212,7 +219,7 @@ func (c *Client) Clock() quartz.Clock { return c.clock }
 // A wake arriving while the Worker is already admitted on an active Hub stream
 // is ignored so it cannot linger and skip a later retry delay or backoff.
 func (c *Client) WakeReconnect() {
-	if c.reconnectWake == nil || c.identityReceived.Load() {
+	if c.reconnectWake == nil || c.streamAdmitted.Load() {
 		return
 	}
 	select {
@@ -468,6 +475,7 @@ func (c *Client) Connect(ctx context.Context, authToken string) error {
 	c.connCancel = cancelCause
 	c.mu.Unlock()
 	defer func() {
+		c.streamAdmitted.Store(false)
 		c.mu.Lock()
 		w := c.writer
 		c.writer = nil
@@ -554,6 +562,7 @@ func (c *Client) handleMessage(msg *leapmuxv1.ConnectResponse) {
 	case *leapmuxv1.ConnectResponse_WorkerIdentity:
 		if c.OnWorkerIdentity == nil || c.OnWorkerIdentity(payload.WorkerIdentity) {
 			c.identityReceived.Store(true)
+			c.streamAdmitted.Store(true)
 			// Discard any reconnect wake queued before the stream was admitted.
 			select {
 			case <-c.reconnectWake:

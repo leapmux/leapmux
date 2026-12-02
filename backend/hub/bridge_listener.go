@@ -11,10 +11,11 @@ type bridgePipeAddr struct{}
 func (bridgePipeAddr) Network() string { return "ssh-bridge-pipe" }
 func (bridgePipeAddr) String() string  { return "ssh-bridge-pipe" }
 
-// pipeListener is an in-process net.Listener backed by net.Pipe() for the Hub's
-// SSH Worker stdio bridge proxy. It is strictly excluded from Server's localIPC
-// listener set so BaseContext never attaches peer.WithLocalIPC to bridged
-// connections.
+// pipeListener is an in-process net.Listener backed by net.Pipe(), exposed
+// through (*Server).BridgeDial for in-process callers (Solo's local Worker and
+// the CLI's ephemeral Hub) that bridge remote SSH Workers. It is strictly
+// excluded from Server's localIPC listener set so BaseContext never attaches
+// peer.WithLocalIPC to bridged connections.
 type pipeListener struct {
 	acceptCh chan net.Conn
 	closedCh chan struct{}

@@ -456,6 +456,7 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 		Name:                       "display-name",
 		ControlCLI:                 "/usr/local/bin/leapmux",
 		HubEndpoint:                hubEndpoint,
+		EncryptionMode:             "classic",
 		SshEnabled:                 true,
 		HubBridgeDial:              func(context.Context) (net.Conn, error) { return nil, nil },
 		DirectHubURL:               func(context.Context) string { return "https://hub.example.test" },
@@ -497,6 +498,7 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 	assert.Equal(t, "display-name", svc.Name)
 	assert.Equal(t, "/usr/local/bin/leapmux", svc.ControlCLI)
 	assert.Same(t, hubEndpoint, svc.HubEndpoint)
+	assert.Equal(t, "classic", svc.EncryptionMode)
 	assert.True(t, svc.SshEnabled)
 	assert.NotNil(t, svc.HubBridgeDial)
 	assert.NotNil(t, svc.DirectHubURL)

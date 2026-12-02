@@ -46,6 +46,11 @@ vi.mock('~/context/AuthContext', () => ({
   }),
 }))
 
+const mockRequestLogoutConfirm = vi.fn(async () => true)
+vi.mock('~/lib/localStopConfirm', () => ({
+  requestLogoutConfirm: () => mockRequestLogoutConfirm(),
+}))
+
 const assign = vi.fn<(target: string) => void>()
 vi.mock('~/lib/postAuthNavigate', async (importOriginal) => {
   const actual = await importOriginal<typeof import('~/lib/postAuthNavigate')>()
@@ -107,6 +112,8 @@ describe('SignedOutOnly', () => {
     resetSystemInfoMock()
     assign.mockClear()
     mockLogout.mockClear()
+    mockRequestLogoutConfirm.mockReset()
+    mockRequestLogoutConfirm.mockResolvedValue(true)
   })
 
   // THE race the latch exists to remove. Every page under this gate signs
@@ -179,7 +186,24 @@ describe('SignedOutOnly', () => {
     await vi.waitFor(() => {
       expect(screen.getByTestId('credential-form')).toBeInTheDocument()
     })
+    expect(mockRequestLogoutConfirm).toHaveBeenCalledTimes(1)
     expect(mockLogout).toHaveBeenCalledTimes(1)
+  })
+
+  it('aborts sign-out when logout confirmation is declined', async () => {
+    mockRequestLogoutConfirm.mockResolvedValueOnce(false)
+    mockUser.mockReturnValue({ id: 'u-1', username: 'alice' })
+    renderGate('/recover-account/complete?token=abc', 'explain')
+
+    const button = await screen.findByTestId('signed-out-only-sign-out')
+    fireEvent.click(button)
+    await vi.waitFor(() => {
+      expect(mockRequestLogoutConfirm).toHaveBeenCalledTimes(1)
+      expect(button).toBeEnabled()
+    })
+    expect(mockLogout).not.toHaveBeenCalled()
+    expect(screen.getByTestId('signed-out-only-explain')).toBeInTheDocument()
+    expect(screen.queryByTestId('credential-form')).not.toBeInTheDocument()
   })
 
   it('renders the credential form for a visitor who is not signed in', () => {

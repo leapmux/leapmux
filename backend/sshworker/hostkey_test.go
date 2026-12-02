@@ -11,11 +11,15 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/filelock"
+	"github.com/leapmux/leapmux/internal/util/shellquote"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/sshworker/sshtest"
 )
 
@@ -58,7 +62,7 @@ func TestProbeAndTrustHostKey(t *testing.T) {
 
 		// 1. Initial check reports HOST_KEY_UNKNOWN.
 		state, checkErr := CheckHostKey(ctx, runner, cfg)
-		assert.Equal(t, HostKeyUnknown, state)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN, state)
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN, ErrorCodeOf(checkErr))
 
 		// 2. Probe succeeds without hanging even with PreferredAuthentications=publickey.
@@ -108,7 +112,7 @@ func TestProbeAndTrustHostKey(t *testing.T) {
 
 		state, checkErr = CheckHostKey(ctx, runner, cfg)
 		require.NoError(t, checkErr)
-		assert.Equal(t, HostKeyTrusted, state)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, state)
 
 		// 6. Rotate host key and pass the rotated key's OWN fingerprint to
 		// TrustHostKey: must still refuse with HOST_KEY_CHANGED without writing!
@@ -116,7 +120,7 @@ func TestProbeAndTrustHostKey(t *testing.T) {
 		require.NoError(t, err)
 		wantEntry := fmt.Sprintf("[%s]:%d", srv.Host(), srv.Port())
 		rotState, rotErr := CheckHostKey(ctx, runner, cfg)
-		assert.Equal(t, HostKeyChanged, rotState)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED, rotState)
 		var rotSE *SshError
 		require.ErrorAs(t, rotErr, &rotSE)
 		assert.Equal(t, wantEntry, rotSE.HostKeyKnownHostsEntry)
@@ -154,7 +158,7 @@ func TestProbeAndTrustHostKey(t *testing.T) {
 
 		state, checkErr := CheckHostKey(ctx, runner, cfg)
 		require.NoError(t, checkErr)
-		assert.Equal(t, HostKeyTrusted, state)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, state)
 	})
 
 	t.Run("ProxyJump hop succeeds while target drops KEX never returns trusted", func(t *testing.T) {
@@ -200,7 +204,7 @@ func TestProbeAndTrustHostKey(t *testing.T) {
 
 		// Checking behind-hop must NOT be fooled by the jump hop's host-key match!
 		state, checkErr := CheckHostKey(ctx, runner, &leapmuxv1.SshHostConfig{Target: "behind-hop"})
-		assert.NotEqual(t, HostKeyTrusted, state)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, state)
 		assert.Error(t, checkErr)
 	})
 
@@ -222,7 +226,7 @@ func TestProbeAndTrustHostKey(t *testing.T) {
 
 		runner := &Runner{SSHConfigPath: cfgPath, KnownHostsPath: khPath}
 		state, checkErr := CheckHostKey(ctx, runner, &leapmuxv1.SshHostConfig{Target: "target"})
-		assert.NotEqual(t, HostKeyTrusted, state)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, state)
 		assert.Contains(t, []leapmuxv1.SshErrorCode{
 			leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE,
 			leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED,
@@ -320,7 +324,14 @@ func TestResolveKnownHostsPath(t *testing.T) {
 		}, "\n")
 		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.5", "22", "", "10.0.0.5")
 		assert.NoError(t, err)
-		assert.Equal(t, HostKeyTrusted, state)
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, state)
+	})
+
+	t.Run("classifyCheckHostKeyStderr returns UNSPECIFIED on Connection refused", func(t *testing.T) {
+		stderr := "ssh: connect to host 10.0.0.9 port 22: Connection refused\n"
+		state, err := classifyCheckHostKeyStderr(stderr, errors.New("exit status 255"), "10.0.0.9", "22", "", "10.0.0.9")
+		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, state)
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE, ErrorCodeOf(err))
 	})
 }
 
@@ -332,4 +343,91 @@ func nonEmptyLines(s string) []string {
 		}
 	}
 	return out
+}
+
+func TestTrustHostKeyDoesNotHoldFileLockAcrossSSHHandshake(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH host-key lock test requires POSIX shell")
+	}
+	realSSH, err := exec.LookPath("ssh")
+	if err != nil {
+		t.Skip("system ssh binary not available")
+	}
+
+	srv, err := sshtest.New(sshtest.Options{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = srv.Close() })
+
+	dir := t.TempDir()
+	cfgPath, _, khPath, err := srv.WriteSSHConfig(dir, "lockbox")
+	require.NoError(t, err)
+
+	enteredSSH := filepath.Join(dir, "entered_ssh")
+	releaseSSH := filepath.Join(dir, "release_ssh")
+	gCountFile := filepath.Join(dir, "ssh_g_calls")
+	wrapperSSH := filepath.Join(dir, "wrapper-ssh")
+
+	// Wrap real ssh: record ssh -G invocations, and pause on the first -v
+	// handshake until the test proves known_hosts.leapmux.lock is NOT held.
+	script := fmt.Sprintf("#!/bin/sh\n"+
+		"if [ \"$1\" = \"-G\" ]; then\n"+
+		"  echo g >> %s\n"+
+		"fi\n"+
+		"if [ \"$1\" = \"-v\" ] && [ ! -f %s ]; then\n"+
+		"  echo entered > %s\n"+
+		"  while [ ! -f %s ]; do sleep 0.01; done\n"+
+		"fi\n"+
+		"exec %s \"$@\"\n",
+		shellquote.POSIX.Arg(gCountFile),
+		shellquote.POSIX.Arg(releaseSSH),
+		shellquote.POSIX.Arg(enteredSSH),
+		shellquote.POSIX.Arg(releaseSSH),
+		shellquote.POSIX.Arg(realSSH),
+	)
+	testutil.WriteExecutable(t, wrapperSSH, script)
+
+	runner := &Runner{
+		SSHBinary:      wrapperSSH,
+		SSHConfigPath:  cfgPath,
+		KnownHostsPath: khPath,
+	}
+	cfg := &leapmuxv1.SshHostConfig{Target: "lockbox"}
+	wantFP := srv.HostKeyFingerprint()
+
+	trustDone := make(chan error, 1)
+	go func() {
+		trustDone <- TrustHostKey(context.Background(), runner, cfg, wantFP)
+	}()
+	t.Cleanup(func() {
+		_ = os.WriteFile(releaseSSH, []byte("go"), 0o600)
+	})
+
+	// Wait until TrustHostKey is mid-SSH handshake.
+	require.Eventually(t, func() bool {
+		_, statErr := os.Stat(enteredSSH)
+		return statErr == nil
+	}, 10*time.Second, 5*time.Millisecond)
+
+	// Acquire the sibling known_hosts lock while the SSH handshake is running:
+	// this MUST succeed immediately because filelock must NOT span network I/O.
+	lockPath := khPath + ".leapmux.lock"
+	lf, openErr := filelock.Open(lockPath, false)
+	require.NoError(t, openErr)
+	defer func() { _ = lf.Close() }()
+
+	lockCtx, lockCancel := context.WithTimeout(context.Background(), 500*time.Millisecond)
+	defer lockCancel()
+	lockErr := filelock.Lock(lockCtx, lf)
+	if lockErr == nil {
+		_ = filelock.Unlock(lf)
+	}
+	require.NoError(t, os.WriteFile(releaseSSH, []byte("go"), 0o600))
+	require.NoError(t, <-trustDone)
+
+	require.NoError(t, lockErr, "TrustHostKey must not hold known_hosts.leapmux.lock across network SSH handshakes")
+
+	// Verify ssh -G ran at most once during TrustHostKey (not 3 times).
+	rawG, readErr := os.ReadFile(gCountFile)
+	require.NoError(t, readErr)
+	assert.LessOrEqual(t, len(nonEmptyLines(string(rawG))), 1, "TrustHostKey must resolve ssh -G at most once")
 }

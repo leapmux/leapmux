@@ -18,9 +18,16 @@ import (
 	"sync"
 	"time"
 
+	"github.com/coder/quartz"
+
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/locallisten"
 	"github.com/leapmux/leapmux/util/atomicfile"
+)
+
+const (
+	bridgeCloseSessWaitTimerTag = "sshworker.bridge_close_sess_wait"
+	bridgeCloseProcWaitTimerTag = "sshworker.bridge_close_proc_wait"
 )
 
 // RunMode selects which OpenSSH command flags BuildSSHArgs generates.
@@ -52,10 +59,14 @@ type Runner struct {
 	Env            []string
 	// ConfineIdentityFileToSSHDir rejects identity_file paths that do not
 	// resolve inside ~/.ssh (including post-save symlink swaps) when building
-	// OpenSSH arguments. Enabled on Hub and Desktop Distributed; CLI leaves
+	// OpenSSH arguments. Enabled in Worker service supervision; CLI leaves
 	// this false so --identity accepts arbitrary local paths.
 	ConfineIdentityFileToSSHDir bool
 }
+
+// sshCommandWaitDelay limits how long os/exec waits for inherited stdout/stderr
+// pipes to close after an SSH process exits or is killed.
+const sshCommandWaitDelay = 5 * time.Second
 
 func (r *Runner) sshBin() string {
 	if r != nil && r.SSHBinary != "" {
@@ -79,10 +90,47 @@ func (r *Runner) effectiveKnownHostsPath() string {
 }
 
 func (r *Runner) cmdEnv() []string {
+	var base []string
 	if r != nil && len(r.Env) > 0 {
-		return r.Env
+		base = r.Env
+	} else {
+		base = os.Environ()
 	}
-	return nil
+
+	out := make([]string, 0, len(base)+3)
+	var origLCAll string
+	hasLCCType := false
+	for _, entry := range base {
+		k, v, ok := strings.Cut(entry, "=")
+		if !ok {
+			out = append(out, entry)
+			continue
+		}
+		switch strings.ToUpper(k) {
+		case "LC_ALL":
+			origLCAll = v
+			continue
+		case "LC_MESSAGES", "LANGUAGE":
+			continue
+		case "LC_CTYPE":
+			if v != "" {
+				hasLCCType = true
+			}
+		}
+		out = append(out, entry)
+	}
+	if !hasLCCType && origLCAll != "" {
+		out = append(out, "LC_CTYPE="+origLCAll)
+	}
+	out = append(out, "LC_MESSAGES=C", "LANGUAGE=C")
+	return out
+}
+
+func (r *Runner) newSSHCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, r.sshBin(), args...)
+	cmd.Env = r.cmdEnv()
+	configureSSHCommand(cmd)
+	return cmd
 }
 
 // EscapeOpenSSHOptionPath validates and escapes a filesystem path for use in
@@ -319,15 +367,12 @@ func (r *Runner) ResolveSSHConfig(ctx context.Context, cfg *leapmuxv1.SshHostCon
 	if err != nil {
 		return nil, err
 	}
-	cmd := exec.CommandContext(ctx, r.sshBin(), args...)
-	if env := r.cmdEnv(); env != nil {
-		cmd.Env = env
-	}
+	cmd := r.newSSHCommand(ctx, args...)
 	var stdout, stderr bytes.Buffer
 	cmd.Stdout = &stdout
 	cmd.Stderr = &stderr
 	if err := cmd.Run(); err != nil {
-		return nil, ClassifyStderr(stderr.String(), err)
+		return nil, classifyCommandError(ctx, stderr.String(), err, false)
 	}
 
 	out := make(map[string]string)
@@ -357,10 +402,7 @@ func (r *Runner) Exec(ctx context.Context, cfg *leapmuxv1.SshHostConfig, remoteC
 	}
 	args = append(args, remoteCmd)
 
-	cmd := exec.CommandContext(ctx, r.sshBin(), args...)
-	if env := r.cmdEnv(); env != nil {
-		cmd.Env = env
-	}
+	cmd := r.newSSHCommand(ctx, args...)
 	cmd.Stdin = stdin
 	var outBuf, errBuf bytes.Buffer
 	cmd.Stdout = &outBuf
@@ -368,9 +410,35 @@ func (r *Runner) Exec(ctx context.Context, cfg *leapmuxv1.SshHostConfig, remoteC
 
 	runErr := cmd.Run()
 	if runErr != nil {
-		return outBuf.Bytes(), errBuf.Bytes(), classifyExecError(errBuf.String(), runErr)
+		return outBuf.Bytes(), errBuf.Bytes(), classifyCommandError(ctx, errBuf.String(), runErr, true)
 	}
 	return outBuf.Bytes(), errBuf.Bytes(), nil
+}
+
+type cappedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+	max int
+}
+
+func (c *cappedBuffer) Write(p []byte) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.buf.Len() < c.max {
+		rem := c.max - c.buf.Len()
+		chunk := p
+		if len(chunk) > rem {
+			chunk = chunk[:rem]
+		}
+		_, _ = c.buf.Write(chunk)
+	}
+	return len(p), nil
+}
+
+func (c *cappedBuffer) String() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.String()
 }
 
 // BridgeProcess represents a running long-lived SSH bridge child process.
@@ -379,38 +447,31 @@ type BridgeProcess struct {
 	Stdin  io.WriteCloser
 	Stdout io.ReadCloser
 
-	waitOnce  sync.Once
-	waitErr   error
-	stderrMu  sync.Mutex
-	stderrBuf bytes.Buffer
-	stderrWG  sync.WaitGroup
+	waitOnce sync.Once
+	waitErr  error
+	stderr   cappedBuffer
 }
 
 // Stderr returns all captured stderr bytes from the SSH process.
 func (p *BridgeProcess) Stderr() string {
-	p.stderrMu.Lock()
-	defer p.stderrMu.Unlock()
-	return p.stderrBuf.String()
+	return p.stderr.String()
 }
 
-// Wait waits for the stderr reader to drain and then reaps the SSH child
-// process (obeying os/exec's StderrPipe contract that all reads complete
-// before Cmd.Wait closes the pipe). Safe to call multiple times or concurrently.
+// Wait reaps the SSH child process. Safe to call multiple times or concurrently.
 func (p *BridgeProcess) Wait() error {
 	p.waitOnce.Do(func() {
-		p.stderrWG.Wait()
 		p.waitErr = p.Cmd.Wait()
 	})
 	return p.waitErr
 }
 
-// Close closes stdin and kills the SSH process if still running.
+// Close closes stdin and kills the SSH process group if still running.
 func (p *BridgeProcess) Close() error {
 	if p.Stdin != nil {
 		_ = p.Stdin.Close()
 	}
 	if p.Cmd != nil && p.Cmd.Process != nil {
-		_ = p.Cmd.Process.Kill()
+		_ = killSSHProcessGroup(p.Cmd)
 	}
 	return nil
 }
@@ -420,6 +481,10 @@ func (p *BridgeProcess) Close() error {
 // waits up to waitTimeout using an independent timer, and escalates to Kill
 // only if the child does not exit in time.
 func (p *BridgeProcess) GracefulClose(waitTimeout time.Duration) error {
+	return p.gracefulCloseWithClock(waitTimeout, nil)
+}
+
+func (p *BridgeProcess) gracefulCloseWithClock(waitTimeout time.Duration, clk quartz.Clock) error {
 	if p.Stdin != nil {
 		_ = p.Stdin.Close()
 	}
@@ -427,11 +492,14 @@ func (p *BridgeProcess) GracefulClose(waitTimeout time.Duration) error {
 		_ = p.Close()
 		return p.Wait()
 	}
+	if clk == nil {
+		clk = quartz.NewReal()
+	}
 	done := make(chan error, 1)
 	go func() {
 		done <- p.Wait()
 	}()
-	timer := time.NewTimer(waitTimeout)
+	timer := clk.NewTimer(waitTimeout, bridgeCloseProcWaitTimerTag)
 	defer timer.Stop()
 	select {
 	case err := <-done:
@@ -451,10 +519,7 @@ func (r *Runner) StartBridge(ctx context.Context, cfg *leapmuxv1.SshHostConfig, 
 	}
 	args = append(args, remoteCmd)
 
-	cmd := exec.CommandContext(ctx, r.sshBin(), args...)
-	if env := r.cmdEnv(); env != nil {
-		cmd.Env = env
-	}
+	cmd := r.newSSHCommand(ctx, args...)
 	stdinPipe, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("ssh bridge stdin pipe: %w", err)
@@ -464,48 +529,20 @@ func (r *Runner) StartBridge(ctx context.Context, cfg *leapmuxv1.SshHostConfig, 
 		_ = stdinPipe.Close()
 		return nil, fmt.Errorf("ssh bridge stdout pipe: %w", err)
 	}
-	stderrPipe, err := cmd.StderrPipe()
-	if err != nil {
-		_ = stdinPipe.Close()
-		_ = stdoutPipe.Close()
-		return nil, fmt.Errorf("ssh bridge stderr pipe: %w", err)
-	}
-
-	if err := cmd.Start(); err != nil {
-		_ = stdinPipe.Close()
-		_ = stdoutPipe.Close()
-		_ = stderrPipe.Close()
-		return nil, ClassifyStderr("", err)
-	}
 
 	bp := &BridgeProcess{
 		Cmd:    cmd,
 		Stdin:  stdinPipe,
 		Stdout: stdoutPipe,
+		stderr: cappedBuffer{max: 64 * 1024},
 	}
-	bp.stderrWG.Add(1)
-	go func() {
-		defer bp.stderrWG.Done()
-		buf := make([]byte, 4096)
-		for {
-			n, rErr := stderrPipe.Read(buf)
-			if n > 0 {
-				bp.stderrMu.Lock()
-				// Cap retained stderr buffer at 64 KiB.
-				if bp.stderrBuf.Len() < 64*1024 {
-					rem := 64*1024 - bp.stderrBuf.Len()
-					if n > rem {
-						n = rem
-					}
-					_, _ = bp.stderrBuf.Write(buf[:n])
-				}
-				bp.stderrMu.Unlock()
-			}
-			if rErr != nil {
-				return
-			}
-		}
-	}()
+	cmd.Stderr = &bp.stderr
+
+	if err := cmd.Start(); err != nil {
+		_ = stdinPipe.Close()
+		_ = stdoutPipe.Close()
+		return nil, classifyCommandError(ctx, "", err, false)
+	}
 	return bp, nil
 }
 
@@ -534,11 +571,29 @@ func (r *Runner) CloseMaster(ctx context.Context, cfg *leapmuxv1.SshHostConfig) 
 		args = append(args, "-F", cfgPath)
 	}
 	args = append(args, "--", parsed.Host)
-	cmd := exec.CommandContext(ctx, r.sshBin(), args...)
-	if env := r.cmdEnv(); env != nil {
-		cmd.Env = env
-	}
+	cmd := r.newSSHCommand(ctx, args...)
 	_ = cmd.Run()
+}
+
+// classifyCommandError checks ctx.Err() first so mid-flight CommandContext
+// termination returns TIMEOUT on DeadlineExceeded and propagates Canceled
+// cleanly instead of misclassifying the signal-killed *exec.ExitError (-1).
+func classifyCommandError(ctx context.Context, stderr string, err error, allowRemoteExit bool) error {
+	if err == nil {
+		return nil
+	}
+	if ctx != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			if errors.Is(ctxErr, context.DeadlineExceeded) {
+				return ClassifyStderr(stderr, ctxErr)
+			}
+			return ctxErr
+		}
+	}
+	if allowRemoteExit {
+		return classifyExecError(stderr, err)
+	}
+	return ClassifyStderr(stderr, err)
 }
 
 // classifyExecError only maps exit code 255 (OpenSSH transport/auth failure)
@@ -547,6 +602,9 @@ func (r *Runner) CloseMaster(ctx context.Context, cfg *leapmuxv1.SshHostConfig) 
 func classifyExecError(stderr string, err error) error {
 	if err == nil {
 		return nil
+	}
+	if errors.Is(err, context.Canceled) {
+		return err
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, exec.ErrNotFound) {
 		return ClassifyStderr(stderr, err)
@@ -558,36 +616,17 @@ func classifyExecError(stderr string, err error) error {
 	return ClassifyStderr(stderr, err)
 }
 
-// sshFatalTransportTokens lists OpenSSH diagnostic fragments that indicate a
-// transport, KEX, DNS, or forwarding failure rather than host-key verification
-// or authentication progress.
-var sshFatalTransportTokens = []string{
-	"kex_exchange_identification",
-	"ssh_dispatch_run_fatal",
-	"unable to negotiate",
-	"connection closed",
-	"connection reset",
-	"connection refused",
-	"stdio forwarding failed",
-	"could not resolve hostname",
-	"no route to host",
-	"network is unreachable",
-	"banner exchange",
-}
-
 func isHostKeyChangedStderr(lower string) bool {
 	return strings.Contains(lower, "remote host identification has changed") ||
 		strings.Contains(lower, "possible dns spoofing") ||
 		(strings.Contains(lower, "offending ") && strings.Contains(lower, "key in "))
 }
 
-func hasSSHFatalTransportToken(lower string) bool {
-	for _, tok := range sshFatalTransportTokens {
-		if strings.Contains(lower, tok) {
-			return true
-		}
-	}
-	return false
+func isHostKeyUnknownStderr(lower string) bool {
+	return strings.Contains(lower, "host key verification failed") ||
+		strings.Contains(lower, "are you sure you want to continue connecting") ||
+		(strings.Contains(lower, "no ") && strings.Contains(lower, "host key is known for")) ||
+		strings.Contains(lower, "key is not known by any other names")
 }
 
 // ClassifyStderr inspects OpenSSH stderr and process errors and returns a
@@ -619,10 +658,7 @@ func ClassifyStderr(stderr string, cause error) *SshError {
 			Cause:   cause,
 		}
 	}
-	if strings.Contains(lower, "host key verification failed") ||
-		strings.Contains(lower, "are you sure you want to continue connecting") ||
-		(strings.Contains(lower, "no ") && strings.Contains(lower, "host key is known for")) ||
-		strings.Contains(lower, "key is not known by any other names") {
+	if isHostKeyUnknownStderr(lower) {
 		return &SshError{
 			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
 			Message: cmp.Or(trimmed, "Remote SSH host key is not trusted"),
@@ -639,19 +675,10 @@ func ClassifyStderr(stderr string, cause error) *SshError {
 			Cause:   cause,
 		}
 	}
-	if strings.Contains(lower, "connection timed out") ||
-		strings.Contains(lower, "operation timed out") ||
-		strings.Contains(lower, "timed out") {
+	if strings.Contains(lower, "timed out") {
 		return &SshError{
 			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT,
 			Message: cmp.Or(trimmed, "SSH connection timed out"),
-			Cause:   cause,
-		}
-	}
-	if hasSSHFatalTransportToken(lower) {
-		return &SshError{
-			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE,
-			Message: cmp.Or(trimmed, "SSH host is unreachable"),
 			Cause:   cause,
 		}
 	}

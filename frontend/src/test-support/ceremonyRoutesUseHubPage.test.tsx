@@ -74,7 +74,7 @@ vi.mock('~/api/platformBridge', () => ({
   desktopHub: () => ({ kind: 'remote', url: 'https://hub.example' }),
   openExternalUrl: vi.fn(async () => {}),
   platformBridge: {
-    setTunnelTrustScope: vi.fn(() => vi.fn()),
+    setWorkerTrustScope: vi.fn(() => vi.fn()),
     onDesktopResetStatusChange: vi.fn((listener: (failure: unknown | null) => void) => {
       listener(null)
       return vi.fn()

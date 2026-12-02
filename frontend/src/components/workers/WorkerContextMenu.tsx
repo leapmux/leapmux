@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import type { SshHostActions } from './sshHostFormat'
+import type { SshHostActions } from './sshHostActions'
 import type { ManagedSshHost } from '~/api/sshHosts'
 import type { ContextMenuTargetProps } from '~/components/common/DropdownMenu'
 import type { MenuInfoRow } from '~/components/common/MenuInfoRows'

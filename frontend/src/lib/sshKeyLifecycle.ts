@@ -2,10 +2,11 @@ import type { Accessor, Setter } from 'solid-js'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
 import { Code, ConnectError } from '@connectrpc/connect'
-import { createSignal } from 'solid-js'
+import { createSignal, getOwner, onCleanup, untrack } from 'solid-js'
 import { workerClient } from '~/api/clients'
 import { SshErrorCode, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { formatErrorMessage } from '~/lib/errors'
+import { getOrCreate } from '~/lib/getOrCreate'
 
 // Matches RegisterWorkerDialog's 30s cadence. Threshold uses a 10s clock-skew
 // margin below the Hub's 2-minute RegistrationKeyExtendBuffer.
@@ -19,14 +20,22 @@ export interface RegistrationKeyLease {
   expiresAt: number
 }
 
+export type SshKeyLifecycleAbortReason
+  = | 'gateway_offline'
+    | 'host_removed'
+    | 'disconnected'
+    | 'canceled'
+    | 'reset'
+
 export type SshKeyLifecycleState
   = | 'idle'
     | 'dispatching'
     | 'connecting'
     | 'verifying'
     | 'retrying'
-    | { kind: 'verified', workerId: string }
+    | { kind: 'verified', workerId: string, online?: boolean }
     | { kind: 'error', host: SshHost, errorMessage?: string }
+    | { kind: 'aborted', reason: SshKeyLifecycleAbortReason }
 
 export interface ActiveSshAttempt {
   attemptId: number
@@ -38,14 +47,12 @@ export interface ActiveSshAttempt {
 export interface TrackAttemptHandle {
   attemptId: number
   setDispatchPromise: (promise: Promise<SshHost>) => void
+  attachKeyLease: (keyLease: RegistrationKeyLease) => boolean
   commit: (respHost: SshHost, mergedStoreHost?: SshHost) => void
   rollback: () => void
 }
 
-export interface TrackAttemptOptions {
-  internalRetry?: boolean
-  expectedAttemptId?: number
-}
+export type InternalRetryHandle = Omit<TrackAttemptHandle, 'attachKeyLease'>
 
 export interface InternalConnectRetryRequest {
   gatewayWorkerId: string
@@ -59,7 +66,6 @@ export interface InternalConnectRetryRequest {
 export type InternalConnectRunner = (req: InternalConnectRetryRequest) => Promise<SshHost | undefined>
 
 export interface SshKeyLifecycleDeps {
-  createRegistrationKey?: () => Promise<RegistrationKeyLease>
   extendRegistrationKey?: (registrationKey: string) => Promise<number | null>
   revokeRegistrationKey?: (registrationKey: string) => Promise<void>
   getWorker?: (workerId: string) => Promise<unknown>
@@ -67,14 +73,45 @@ export interface SshKeyLifecycleDeps {
   now?: () => number
 }
 
+function parseDateHeader(headers: Headers): number | null {
+  const raw = headers.get('date')
+  if (!raw)
+    return null
+  const parsed = Date.parse(raw)
+  return Number.isFinite(parsed)
+    ? parsed
+    : null
+}
+
+function normalizeServerExpiry(
+  serverExpiresAtMs: number,
+  localSentAtMs: number,
+  serverDateMs: number | null,
+): number {
+  if (serverDateMs !== null) {
+    const ttlMs = Math.max(0, serverExpiresAtMs - serverDateMs)
+    return localSentAtMs + ttlMs
+  }
+  // Without a Hub Date header, cap remaining lifetime at the Hub's
+  // RegistrationKeyTTL so a lagging client clock cannot delay renewal
+  // past Hub expiry.
+  return Math.min(serverExpiresAtMs, localSentAtMs + DEFAULT_REGISTRATION_KEY_TTL_MS)
+}
+
 /** Mint a fresh single-use Hub worker registration key with its expiry timestamp. */
 export async function mintRegistrationKey(): Promise<RegistrationKeyLease> {
-  const resp = await workerClient.createRegistrationKey({})
+  const sentAt = Date.now()
+  let serverDateMs: number | null = null
+  const resp = await workerClient.createRegistrationKey({}, {
+    onHeader(headers) {
+      serverDateMs = parseDateHeader(headers)
+    },
+  })
   if (!resp.registrationKey)
     throw new Error('The Hub did not return a registration key.')
   const expiresAt = resp.expiresAt
-    ? timestampDate(resp.expiresAt).getTime()
-    : Date.now() + DEFAULT_REGISTRATION_KEY_TTL_MS
+    ? normalizeServerExpiry(timestampDate(resp.expiresAt).getTime(), sentAt, serverDateMs)
+    : sentAt + DEFAULT_REGISTRATION_KEY_TTL_MS
   return {
     registrationKey: resp.registrationKey,
     expiresAt,
@@ -83,9 +120,15 @@ export async function mintRegistrationKey(): Promise<RegistrationKeyLease> {
 
 /** Extend a Hub registration key; returns the updated expiry epoch ms or null. */
 export async function extendRegistrationKey(registrationKey: string): Promise<number | null> {
-  const resp = await workerClient.extendRegistrationKey({ registrationKey })
+  const sentAt = Date.now()
+  let serverDateMs: number | null = null
+  const resp = await workerClient.extendRegistrationKey({ registrationKey }, {
+    onHeader(headers) {
+      serverDateMs = parseDateHeader(headers)
+    },
+  })
   return resp.expiresAt
-    ? timestampDate(resp.expiresAt).getTime()
+    ? normalizeServerExpiry(timestampDate(resp.expiresAt).getTime(), sentAt, serverDateMs)
     : null
 }
 
@@ -108,8 +151,45 @@ function isNotFoundError(err: unknown): boolean {
   return err instanceof ConnectError && err.code === Code.NotFound
 }
 
+function isPermanentExtendError(err: unknown): boolean {
+  if (!(err instanceof ConnectError))
+    return false
+  if (err.code === Code.NotFound)
+    return true
+  if (err.code === Code.FailedPrecondition)
+    return !err.rawMessage.toLowerCase().includes('not allowed yet')
+  return false
+}
+
+function isWorkerOnlineResponse(resp: unknown): boolean {
+  if (typeof resp !== 'object' || resp === null)
+    return false
+  const worker = (resp as { worker?: unknown }).worker
+  return typeof worker === 'object' && worker !== null && (worker as { online?: unknown }).online === true
+}
+
+function computeRenewalDeadline(expiresAt: number, observedAt: number): number {
+  if (expiresAt <= 0)
+    return 0
+  return Math.min(expiresAt, observedAt + DEFAULT_REGISTRATION_KEY_TTL_MS)
+}
+
 function entryKey(gatewayWorkerId: string, hostId: string): string {
   return `${gatewayWorkerId}\0${hostId}`
+}
+
+interface StateSlot {
+  read: Accessor<SshKeyLifecycleState>
+  write: Setter<SshKeyLifecycleState>
+  observers: number
+  pendingAbortReads: number
+  pruneScheduled: boolean
+}
+
+function isAbortedState(
+  state: SshKeyLifecycleState,
+): state is { kind: 'aborted', reason: SshKeyLifecycleAbortReason } {
+  return typeof state === 'object' && state.kind === 'aborted'
 }
 
 interface AttemptEntry {
@@ -120,17 +200,20 @@ interface AttemptEntry {
   phase: 'dispatching' | 'connecting' | 'verifying' | 'retrying'
   generation: bigint
   keyLease: RegistrationKeyLease | undefined
+  renewalExpiresAt: number
   /** Prior key held during an in-flight internal retry that minted a replacement key. */
   pendingPrevKey: string | undefined
   internalDispatchToken: number
   timer: ReturnType<typeof setInterval> | undefined
   extending: boolean
   dispatchPromise: Promise<SshHost> | undefined
+  connectRunner: InternalConnectRunner | undefined
   lastHost: SshHost | undefined
   retriedRegistrationRequired: boolean
   retriedStaleState: boolean
   verifying: boolean
   prior: AttemptEntry | undefined
+  deferredOutcome: (() => void) | undefined
   settled: boolean
 }
 
@@ -139,32 +222,75 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
   const revokeKeyFn = deps.revokeRegistrationKey ?? revokeRegistrationKeyBestEffort
   const getWorkerFn = deps.getWorker ?? ((workerId: string) => workerClient.getWorker({ workerId }))
   const nowFn = deps.now ?? (() => Date.now())
-  let connectRunner: InternalConnectRunner | undefined = deps.connectRunner
+  const defaultConnectRunner = deps.connectRunner
 
   const entries = new Map<string, AttemptEntry>()
-  const stateSignals = new Map<string, [Accessor<SshKeyLifecycleState>, Setter<SshKeyLifecycleState>]>()
+  const stateSignals = new Map<string, StateSlot>()
   const gatewayGenerations = new Map<string, number>()
+  const hostGenerations = new Map<string, number>()
   let globalGeneration = 0
   let nextAttemptId = 0
   let nextInternalDispatchToken = 0
 
-  function ensureSignal(key: string): [Accessor<SshKeyLifecycleState>, Setter<SshKeyLifecycleState>] {
-    let pair = stateSignals.get(key)
-    if (!pair) {
-      pair = createSignal<SshKeyLifecycleState>('idle')
-      stateSignals.set(key, pair)
-    }
-    return pair
+  function ensureSignal(key: string): StateSlot {
+    return getOrCreate(stateSignals, key, () => {
+      const [read, write] = createSignal<SshKeyLifecycleState>('idle')
+      return {
+        read,
+        write,
+        observers: 0,
+        pendingAbortReads: 0,
+        pruneScheduled: false,
+      }
+    })
+  }
+
+  function pruneIfUnusedIdle(key: string, slot: StateSlot): void {
+    if (stateSignals.get(key) === slot && slot.observers === 0 && untrack(slot.read) === 'idle' && !entries.has(key))
+      stateSignals.delete(key)
+  }
+
+  function pruneUnusedAbortedNow(key: string, slot: StateSlot): void {
+    if (stateSignals.get(key) !== slot || slot.observers !== 0 || entries.has(key))
+      return
+    if (!isAbortedState(untrack(slot.read)))
+      return
+    slot.pendingAbortReads = 0
+    slot.write(() => 'idle')
+    stateSignals.delete(key)
+  }
+
+  function scheduleAbortedPrune(key: string, slot: StateSlot): void {
+    if (slot.pruneScheduled)
+      return
+    slot.pruneScheduled = true
+    queueMicrotask(() => {
+      slot.pruneScheduled = false
+      pruneUnusedAbortedNow(key, slot)
+    })
   }
 
   function setState(key: string, next: SshKeyLifecycleState): void {
-    const pair = stateSignals.get(key)
-    if (pair) {
-      pair[1](() => next)
+    const slot = stateSignals.get(key)
+    if (slot) {
+      slot.pendingAbortReads = 0
+      slot.write(() => next)
+      if (next === 'idle')
+        pruneIfUnusedIdle(key, slot)
       return
     }
     if (next !== 'idle')
-      ensureSignal(key)[1](() => next)
+      ensureSignal(key).write(() => next)
+  }
+
+  function settleAborted(key: string, reason: SshKeyLifecycleAbortReason, hadActiveEntry: boolean): void {
+    const slot = stateSignals.get(key)
+    if (hadActiveEntry && slot && slot.observers > 0) {
+      slot.pendingAbortReads = slot.observers
+      slot.write(() => ({ kind: 'aborted', reason }))
+      return
+    }
+    setState(key, 'idle')
   }
 
   function stopRenewalTimer(entry: AttemptEntry): void {
@@ -178,13 +304,14 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
     if (entry.settled || entry.extending)
       return
     const lease = entry.keyLease
-    if (!lease || !lease.registrationKey || lease.expiresAt <= 0)
+    if (!lease || !lease.registrationKey || entry.renewalExpiresAt <= 0)
       return
-    const remaining = lease.expiresAt - nowFn()
+    const remaining = entry.renewalExpiresAt - nowFn()
     if (remaining >= SSH_KEY_EXTEND_THRESHOLD_MS)
       return
     entry.extending = true
     const keyAtStart = lease.registrationKey
+    const sentAt = nowFn()
     try {
       const nextExpiresAt = await extendKeyFn(keyAtStart)
       if (!entry.settled && entry.keyLease?.registrationKey === keyAtStart && nextExpiresAt !== null) {
@@ -192,10 +319,12 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
           registrationKey: keyAtStart,
           expiresAt: nextExpiresAt,
         }
+        entry.renewalExpiresAt = computeRenewalDeadline(nextExpiresAt, sentAt)
       }
     }
-    catch {
-      // Transient extension failure; next 30s tick retries.
+    catch (err) {
+      if (!entry.settled && entry.keyLease?.registrationKey === keyAtStart && isPermanentExtendError(err))
+        stopRenewalTimer(entry)
     }
     finally {
       entry.extending = false
@@ -204,7 +333,7 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
 
   function startRenewalTimer(entry: AttemptEntry): void {
     stopRenewalTimer(entry)
-    if (!entry.keyLease || !entry.keyLease.registrationKey || entry.keyLease.expiresAt <= 0)
+    if (!entry.keyLease || !entry.keyLease.registrationKey || entry.renewalExpiresAt <= 0)
       return
     entry.timer = setInterval(() => {
       void tickRenewal(entry)
@@ -219,9 +348,9 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
     void Promise.resolve(revokeKeyFn(registrationKey)).catch(() => {})
   }
 
-  function collectActiveKeys(key: string, skipEntry?: AttemptEntry): Set<string> {
+  function collectKeysFromChain(head: AttemptEntry | undefined, skipEntry?: AttemptEntry): Set<string> {
     const activeKeys = new Set<string>()
-    let cur = entries.get(key)
+    let cur = head
     while (cur) {
       if (cur !== skipEntry && !cur.settled) {
         if (cur.keyLease?.registrationKey)
@@ -234,9 +363,16 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
     return activeKeys
   }
 
+  function collectActiveKeys(key: string, skipEntry?: AttemptEntry): Set<string> {
+    return collectKeysFromChain(entries.get(key), skipEntry)
+  }
+
   function teardownSingle(entry: AttemptEntry, excluded?: ReadonlySet<string>): void {
     entry.settled = true
     entry.dispatchPromise = undefined
+    entry.connectRunner = undefined
+    entry.deferredOutcome = undefined
+    entry.renewalExpiresAt = 0
     stopRenewalTimer(entry)
     const keyToRevoke = entry.keyLease?.registrationKey
     const prevKeyToRevoke = entry.pendingPrevKey
@@ -278,12 +414,14 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
       : { kind: 'error', host })
   }
 
-  function settleVerified(entry: AttemptEntry, workerId: string): void {
+  function settleVerified(entry: AttemptEntry, workerId: string, online = false): void {
     if (entries.get(entry.key) !== entry || entry.settled)
       return
     entries.delete(entry.key)
     teardownChain(entry)
-    setState(entry.key, { kind: 'verified', workerId })
+    setState(entry.key, online
+      ? { kind: 'verified', workerId, online: true }
+      : { kind: 'verified', workerId })
   }
 
   function settleIdle(entry: AttemptEntry): void {
@@ -291,56 +429,106 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
       return
     entries.delete(entry.key)
     teardownChain(entry)
-    setState(entry.key, 'idle')
+    settleAborted(entry.key, 'disconnected', true)
+  }
+
+  function commitEntry(entry: AttemptEntry, respHost: SshHost, mergedStoreHost?: SshHost): void {
+    entry.generation = respHost.status?.generation ?? 0n
+    entry.dispatchPromise = undefined
+    entry.phase = 'connecting'
+    const candidate = mergedStoreHost && (mergedStoreHost.status?.generation ?? 0n) >= entry.generation
+      ? mergedStoreHost
+      : respHost
+    entry.lastHost = candidate
+    setState(entry.key, 'connecting')
+    observeHostUpdate(entry.gatewayWorkerId, candidate)
+  }
+
+  function restoreEntry(key: string, restored: AttemptEntry): void {
+    entries.set(key, restored)
+    if (restored.deferredOutcome) {
+      const runOutcome = restored.deferredOutcome
+      restored.deferredOutcome = undefined
+      runOutcome()
+      return
+    }
+    setState(key, restored.phase)
   }
 
   async function runInternalRetry(entry: AttemptEntry, host: SshHost, req: InternalConnectRetryRequest): Promise<void> {
-    if (!connectRunner) {
+    const runner = entry.connectRunner ?? defaultConnectRunner
+    if (!runner) {
       settleWithError(entry, host, 'SSH reconnect handler is unavailable.')
       return
     }
     try {
-      await connectRunner(req)
+      await runner(req)
     }
     catch (err) {
-      if (entries.get(entry.key) === entry && !entry.settled)
-        settleWithError(entry, host, formatErrorMessage(err))
+      if (entry.settled)
+        return
+      const message = formatErrorMessage(err)
+      if (entries.get(entry.key) === entry) {
+        settleWithError(entry, host, message)
+      }
+      else {
+        entry.deferredOutcome = () => settleWithError(entry, host, message)
+      }
     }
+  }
+
+  function handleVerifyFailure(entry: AttemptEntry, host: SshHost, err: unknown): void {
+    if (entries.get(entry.key) !== entry || entry.settled)
+      return
+    if (isNotFoundError(err) && !entry.retriedStaleState) {
+      entry.retriedStaleState = true
+      entry.verifying = false
+      entry.phase = 'retrying'
+      setState(entry.key, 'retrying')
+      const heldLease = entry.keyLease?.registrationKey
+        ? { ...entry.keyLease }
+        : undefined
+      void runInternalRetry(entry, host, {
+        gatewayWorkerId: entry.gatewayWorkerId,
+        id: entry.hostId,
+        expectedAttemptId: entry.attemptId,
+        resetStaleRegistration: true,
+        ...(heldLease !== undefined
+          ? { registrationKey: heldLease }
+          : {}),
+      })
+      return
+    }
+    const message = isNotFoundError(err)
+      ? 'Remote Worker did not register on the Hub after resetting stale registration.'
+      : formatErrorMessage(err)
+    settleWithError(entry, host, message)
   }
 
   async function verifyConnectedWorker(entry: AttemptEntry, host: SshHost): Promise<void> {
     try {
-      await getWorkerFn(host.workerId)
-      if (entries.get(entry.key) !== entry || entry.settled)
+      const resp = await getWorkerFn(host.workerId)
+      if (entry.settled)
         return
-      settleVerified(entry, host.workerId)
+      const online = isWorkerOnlineResponse(resp)
+      if (entries.get(entry.key) === entry) {
+        settleVerified(entry, host.workerId, online)
+      }
+      else {
+        entry.verifying = false
+        entry.deferredOutcome = () => settleVerified(entry, host.workerId, online)
+      }
     }
     catch (err) {
-      if (entries.get(entry.key) !== entry || entry.settled)
+      if (entry.settled)
         return
-      if (isNotFoundError(err) && !entry.retriedStaleState) {
-        entry.retriedStaleState = true
-        entry.verifying = false
-        entry.phase = 'retrying'
-        setState(entry.key, 'retrying')
-        const heldLease = entry.keyLease?.registrationKey
-          ? { ...entry.keyLease }
-          : undefined
-        void runInternalRetry(entry, host, {
-          gatewayWorkerId: entry.gatewayWorkerId,
-          id: entry.hostId,
-          expectedAttemptId: entry.attemptId,
-          resetStaleRegistration: true,
-          ...(heldLease !== undefined
-            ? { registrationKey: heldLease }
-            : {}),
-        })
-        return
+      if (entries.get(entry.key) === entry) {
+        handleVerifyFailure(entry, host, err)
       }
-      const message = isNotFoundError(err)
-        ? 'Remote Worker did not register on the Hub after resetting stale registration.'
-        : formatErrorMessage(err)
-      settleWithError(entry, host, message)
+      else {
+        entry.verifying = false
+        entry.deferredOutcome = () => handleVerifyFailure(entry, host, err)
+      }
     }
   }
 
@@ -391,103 +579,116 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
       settleIdle(entry)
   }
 
-  function trackAttempt(
+  function trackInternalRetry(
     gatewayWorkerId: string,
     hostId: string,
+    expectedAttemptId: number,
     keyLease?: RegistrationKeyLease,
-    opts?: TrackAttemptOptions,
-  ): TrackAttemptHandle | null {
+  ): InternalRetryHandle | null {
     const key = entryKey(gatewayWorkerId, hostId)
     const normalizedLease = keyLease?.registrationKey
       ? { ...keyLease }
       : undefined
+    const existing = entries.get(key)
+    if (!existing || existing.settled || existing.attemptId !== expectedAttemptId)
+      return null
 
-    if (opts?.internalRetry) {
-      const existing = entries.get(key)
-      if (!existing || existing.settled || existing.attemptId !== opts.expectedAttemptId)
-        return null
+    const prevKeyLease = existing.keyLease
+      ? { ...existing.keyLease }
+      : undefined
+    const prevRenewalExpiresAt = existing.renewalExpiresAt
+    const prevPhase = existing.phase
+    const dispatchToken = ++nextInternalDispatchToken
+    const mintedReplacement = Boolean(
+      normalizedLease?.registrationKey
+      && normalizedLease.registrationKey !== prevKeyLease?.registrationKey,
+    )
 
-      const prevKeyLease = existing.keyLease
-        ? { ...existing.keyLease }
-        : undefined
-      const prevPhase = existing.phase
-      const dispatchToken = ++nextInternalDispatchToken
-      const mintedReplacement = Boolean(
-        normalizedLease?.registrationKey
-        && normalizedLease.registrationKey !== prevKeyLease?.registrationKey,
-      )
-
-      existing.internalDispatchToken = dispatchToken
-      existing.phase = 'dispatching'
-      existing.verifying = false
-      existing.dispatchPromise = undefined
-      if (normalizedLease) {
-        if (mintedReplacement) {
-          // If an earlier un-committed prev key existed, clean it up before replacing.
-          if (existing.pendingPrevKey && existing.pendingPrevKey !== prevKeyLease?.registrationKey)
-            revokeSafely(existing.pendingPrevKey)
-          existing.pendingPrevKey = prevKeyLease?.registrationKey
-          existing.keyLease = normalizedLease
-          startRenewalTimer(existing)
-        }
-        else {
-          existing.keyLease = normalizedLease
-          if (existing.timer === undefined)
-            startRenewalTimer(existing)
-        }
+    existing.internalDispatchToken = dispatchToken
+    existing.phase = 'dispatching'
+    existing.verifying = false
+    existing.dispatchPromise = undefined
+    if (normalizedLease) {
+      if (mintedReplacement) {
+        // If an earlier un-committed prev key existed, clean it up before replacing.
+        if (existing.pendingPrevKey && existing.pendingPrevKey !== prevKeyLease?.registrationKey)
+          revokeSafely(existing.pendingPrevKey)
+        existing.pendingPrevKey = prevKeyLease?.registrationKey
+        existing.keyLease = normalizedLease
+        existing.renewalExpiresAt = computeRenewalDeadline(normalizedLease.expiresAt, nowFn())
+        startRenewalTimer(existing)
       }
-      setState(key, 'retrying')
+      else {
+        existing.keyLease = normalizedLease
+        if (existing.renewalExpiresAt <= 0)
+          existing.renewalExpiresAt = computeRenewalDeadline(normalizedLease.expiresAt, nowFn())
+        else if (normalizedLease.expiresAt > 0 && normalizedLease.expiresAt < existing.renewalExpiresAt)
+          existing.renewalExpiresAt = normalizedLease.expiresAt
+        if (existing.timer === undefined)
+          startRenewalTimer(existing)
+      }
+    }
+    setState(key, 'retrying')
 
-      return {
-        attemptId: existing.attemptId,
-        setDispatchPromise(promise: Promise<SshHost>) {
-          if (entries.get(key) === existing && !existing.settled && existing.internalDispatchToken === dispatchToken)
-            existing.dispatchPromise = promise
-        },
-        commit(respHost: SshHost, mergedStoreHost?: SshHost) {
-          if (entries.get(key) !== existing || existing.settled || existing.internalDispatchToken !== dispatchToken) {
-            if (mintedReplacement && normalizedLease?.registrationKey)
-              revokeSafely(normalizedLease.registrationKey, collectActiveKeys(key))
+    return {
+      attemptId: existing.attemptId,
+      setDispatchPromise(promise: Promise<SshHost>) {
+        if (entries.get(key) === existing && !existing.settled && existing.internalDispatchToken === dispatchToken)
+          existing.dispatchPromise = promise
+      },
+      commit(respHost: SshHost, mergedStoreHost?: SshHost) {
+        if (existing.settled || existing.internalDispatchToken !== dispatchToken) {
+          if (!existing.settled && mintedReplacement && normalizedLease?.registrationKey)
+            revokeSafely(normalizedLease.registrationKey, collectActiveKeys(key))
+          return
+        }
+        const finishCommit = () => {
+          if (entries.get(key) !== existing || existing.settled || existing.internalDispatchToken !== dispatchToken)
             return
-          }
           const obsoletePrevKey = existing.pendingPrevKey
           existing.pendingPrevKey = undefined
           if (obsoletePrevKey && obsoletePrevKey !== existing.keyLease?.registrationKey)
             revokeSafely(obsoletePrevKey)
-
-          existing.generation = respHost.status?.generation ?? 0n
-          existing.dispatchPromise = undefined
-          existing.phase = 'connecting'
-          const candidate = mergedStoreHost && (mergedStoreHost.status?.generation ?? 0n) >= existing.generation
-            ? mergedStoreHost
-            : respHost
-          existing.lastHost = candidate
-          setState(key, 'connecting')
-          observeHostUpdate(gatewayWorkerId, candidate)
-        },
-        rollback() {
-          if (entries.get(key) !== existing || existing.settled || existing.internalDispatchToken !== dispatchToken) {
-            if (mintedReplacement && normalizedLease?.registrationKey)
-              revokeSafely(normalizedLease.registrationKey, collectActiveKeys(key))
-            return
-          }
-          existing.dispatchPromise = undefined
-          existing.pendingPrevKey = undefined
-          if (mintedReplacement) {
-            stopRenewalTimer(existing)
-            const droppedKey = existing.keyLease?.registrationKey
-            existing.keyLease = prevKeyLease
-            if (existing.keyLease)
-              startRenewalTimer(existing)
-            revokeSafely(droppedKey, prevKeyLease?.registrationKey
-              ? new Set([prevKeyLease.registrationKey])
-              : undefined)
-          }
-          existing.phase = prevPhase
-        },
-      }
+          commitEntry(existing, respHost, mergedStoreHost)
+        }
+        if (entries.get(key) !== existing) {
+          existing.deferredOutcome = finishCommit
+          return
+        }
+        finishCommit()
+      },
+      rollback() {
+        if (existing.settled || existing.internalDispatchToken !== dispatchToken) {
+          if (!existing.settled && mintedReplacement && normalizedLease?.registrationKey)
+            revokeSafely(normalizedLease.registrationKey, collectActiveKeys(key))
+          return
+        }
+        existing.dispatchPromise = undefined
+        existing.pendingPrevKey = undefined
+        if (mintedReplacement) {
+          stopRenewalTimer(existing)
+          const droppedKey = existing.keyLease?.registrationKey
+          existing.keyLease = prevKeyLease
+          existing.renewalExpiresAt = prevRenewalExpiresAt
+          if (existing.keyLease)
+            startRenewalTimer(existing)
+          revokeSafely(droppedKey, collectActiveKeys(key))
+        }
+        existing.phase = prevPhase
+      },
     }
+  }
 
+  function trackAttempt(
+    gatewayWorkerId: string,
+    hostId: string,
+    keyLease?: RegistrationKeyLease,
+    connectRunner?: InternalConnectRunner,
+  ): TrackAttemptHandle {
+    const key = entryKey(gatewayWorkerId, hostId)
+    const normalizedLease = keyLease?.registrationKey
+      ? { ...keyLease }
+      : undefined
     const attemptId = ++nextAttemptId
     const prior = entries.get(key)
     const entry: AttemptEntry = {
@@ -498,16 +699,21 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
       phase: 'dispatching',
       generation: 0n,
       keyLease: normalizedLease,
+      renewalExpiresAt: normalizedLease
+        ? computeRenewalDeadline(normalizedLease.expiresAt, nowFn())
+        : 0,
       pendingPrevKey: undefined,
       internalDispatchToken: 0,
       timer: undefined,
       extending: false,
       dispatchPromise: undefined,
+      connectRunner,
       lastHost: prior?.lastHost,
       retriedRegistrationRequired: false,
       retriedStaleState: false,
       verifying: false,
       prior,
+      deferredOutcome: undefined,
       settled: false,
     }
     entries.set(key, entry)
@@ -520,6 +726,16 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
         if (entries.get(key) === entry && !entry.settled)
           entry.dispatchPromise = promise
       },
+      attachKeyLease(lease: RegistrationKeyLease): boolean {
+        if (entries.get(key) !== entry || entry.settled)
+          return false
+        if (!lease.registrationKey)
+          return true
+        entry.keyLease = { ...lease }
+        entry.renewalExpiresAt = computeRenewalDeadline(lease.expiresAt, nowFn())
+        startRenewalTimer(entry)
+        return true
+      },
       commit(respHost: SshHost, mergedStoreHost?: SshHost) {
         if (entries.get(key) !== entry || entry.settled) {
           if (!entry.settled) {
@@ -528,19 +744,49 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
           }
           return
         }
+        const respGen = respHost.status?.generation ?? 0n
+        let joinedPrior: AttemptEntry | undefined
+        if (respGen > 0n) {
+          let scan = entry.prior
+          while (scan) {
+            if (!scan.settled && scan.generation === respGen) {
+              joinedPrior = scan
+              break
+            }
+            scan = scan.prior
+          }
+        }
+        if (joinedPrior) {
+          const excluded = collectKeysFromChain(joinedPrior)
+          let cur: AttemptEntry | undefined = entry
+          while (cur && cur !== joinedPrior) {
+            const next: AttemptEntry | undefined = cur.prior
+            cur.prior = undefined
+            if (!cur.settled) {
+              const k = cur.keyLease?.registrationKey
+              const pk = cur.pendingPrevKey
+              teardownSingle(cur, excluded)
+              if (k)
+                excluded.add(k)
+              if (pk)
+                excluded.add(pk)
+            }
+            cur = next
+          }
+          restoreEntry(key, joinedPrior)
+          if (entries.get(key) === joinedPrior && !joinedPrior.settled) {
+            const candidate = mergedStoreHost && (mergedStoreHost.status?.generation ?? 0n) >= joinedPrior.generation
+              ? mergedStoreHost
+              : respHost
+            joinedPrior.lastHost = candidate
+            observeHostUpdate(gatewayWorkerId, candidate)
+          }
+          return
+        }
         const priorChain = entry.prior
         entry.prior = undefined
         teardownChain(priorChain, entry.keyLease?.registrationKey)
-
-        entry.generation = respHost.status?.generation ?? 0n
-        entry.dispatchPromise = undefined
-        entry.phase = 'connecting'
-        const candidate = mergedStoreHost && (mergedStoreHost.status?.generation ?? 0n) >= entry.generation
-          ? mergedStoreHost
-          : respHost
-        entry.lastHost = candidate
-        setState(key, 'connecting')
-        observeHostUpdate(gatewayWorkerId, candidate)
+        commitEntry(entry, respHost, mergedStoreHost)
       },
       rollback() {
         if (entries.get(key) !== entry || entry.settled) {
@@ -555,22 +801,10 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
           restored = restored.prior
         entry.prior = undefined
 
-        const restoredKeys = new Set<string>()
-        let scan = restored
-        while (scan) {
-          if (!scan.settled) {
-            if (scan.keyLease?.registrationKey)
-              restoredKeys.add(scan.keyLease.registrationKey)
-            if (scan.pendingPrevKey)
-              restoredKeys.add(scan.pendingPrevKey)
-          }
-          scan = scan.prior
-        }
-        teardownSingle(entry, restoredKeys)
+        teardownSingle(entry, collectKeysFromChain(restored))
 
         if (restored) {
-          entries.set(key, restored)
-          setState(key, restored.phase)
+          restoreEntry(key, restored)
         }
         else {
           entries.delete(key)
@@ -601,65 +835,123 @@ export function createSshKeyLifecycle(deps: SshKeyLifecycleDeps = {}) {
     return `${globalGeneration}:${gatewayGenerations.get(gatewayWorkerId) ?? 0}`
   }
 
-  function stateOf(gatewayWorkerId: string, hostId: string): SshKeyLifecycleState {
-    return ensureSignal(entryKey(gatewayWorkerId, hostId))[0]()
+  function hostGenerationOf(gatewayWorkerId: string, hostId: string): string {
+    return `${gatewayGenerationOf(gatewayWorkerId)}:${hostGenerations.get(entryKey(gatewayWorkerId, hostId)) ?? 0}`
   }
 
-  function cancelHost(gatewayWorkerId: string, hostId: string): void {
+  function stateOf(gatewayWorkerId: string, hostId: string): SshKeyLifecycleState {
     const key = entryKey(gatewayWorkerId, hostId)
+    if (getOwner() === null) {
+      const slot = stateSignals.get(key)
+      if (!slot)
+        return 'idle'
+      const state = slot.read()
+      if (slot.observers === 0 && isAbortedState(state))
+        return 'idle'
+      return state
+    }
+    const slot = ensureSignal(key)
+    slot.observers++
+    onCleanup(() => {
+      slot.observers--
+      if (slot.observers === 0) {
+        const current = untrack(slot.read)
+        if (current === 'idle') {
+          pruneIfUnusedIdle(key, slot)
+        }
+        else if (isAbortedState(current)) {
+          if (slot.pendingAbortReads > 0) {
+            // SolidJS runs the previous onCleanup right before re-running the
+            // computation that will read the aborted state. Defer pruning so
+            // the re-run receives the abort reason, while still pruning if the
+            // computation was disposed before re-reading.
+            scheduleAbortedPrune(key, slot)
+          }
+          else {
+            pruneUnusedAbortedNow(key, slot)
+          }
+        }
+      }
+    })
+    const state = slot.read()
+    if (isAbortedState(state) && slot.pendingAbortReads > 0)
+      slot.pendingAbortReads--
+    return state
+  }
+
+  function cancelHost(
+    gatewayWorkerId: string,
+    hostId: string,
+    reason: 'canceled' | 'host_removed' = 'canceled',
+  ): void {
+    const key = entryKey(gatewayWorkerId, hostId)
+    hostGenerations.set(key, (hostGenerations.get(key) ?? 0) + 1)
     const entry = entries.get(key)
     if (entry) {
       entries.delete(key)
       teardownChain(entry)
     }
-    setState(key, 'idle')
+    settleAborted(key, reason, entry !== undefined)
   }
 
   function clearGateway(gatewayWorkerId: string): void {
     gatewayGenerations.set(gatewayWorkerId, (gatewayGenerations.get(gatewayWorkerId) ?? 0) + 1)
+    const prefix = `${gatewayWorkerId}\0`
+    for (const key of [
+      ...hostGenerations.keys(),
+    ]) {
+      if (key.startsWith(prefix))
+        hostGenerations.delete(key)
+    }
+    const abortedKeys = new Set<string>()
     for (const [key, entry] of [
       ...entries.entries(),
     ]) {
       if (entry.gatewayWorkerId === gatewayWorkerId) {
+        abortedKeys.add(key)
         entries.delete(key)
         teardownChain(entry)
       }
     }
-    const prefix = `${gatewayWorkerId}\0`
-    for (const [key, [, set]] of stateSignals.entries()) {
+    for (const key of [
+      ...stateSignals.keys(),
+    ]) {
       if (key.startsWith(prefix))
-        set(() => 'idle')
+        settleAborted(key, 'gateway_offline', abortedKeys.has(key))
     }
   }
 
   function resetAll(): void {
     globalGeneration++
     gatewayGenerations.clear()
+    hostGenerations.clear()
+    const abortedKeys = new Set<string>()
     for (const [key, entry] of [
       ...entries.entries(),
     ]) {
+      abortedKeys.add(key)
       entries.delete(key)
       teardownChain(entry)
     }
-    for (const [, [, set]] of stateSignals.entries())
-      set(() => 'idle')
-  }
-
-  function setConnectRunner(runner: InternalConnectRunner): void {
-    connectRunner = runner
+    for (const key of [
+      ...stateSignals.keys(),
+    ]) {
+      settleAborted(key, 'reset', abortedKeys.has(key))
+    }
   }
 
   return {
     trackAttempt,
+    trackInternalRetry,
     activeAttemptOf,
     isAttemptActive,
     gatewayGenerationOf,
+    hostGenerationOf,
     stateOf,
     observeHostUpdate,
     cancelHost,
     clearGateway,
     resetAll,
-    setConnectRunner,
   }
 }
 

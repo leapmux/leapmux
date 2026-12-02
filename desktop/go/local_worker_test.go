@@ -12,6 +12,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"connectrpc.com/connect/v2"
@@ -22,6 +23,7 @@ import (
 	desktoppb "github.com/leapmux/leapmux/generated/proto/leapmux/desktop/v1"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/util/huburl"
 	"github.com/leapmux/leapmux/worker"
 	"github.com/leapmux/leapmux/worker/busywork"
 )
@@ -173,8 +175,7 @@ type fakeLocalWorkerHub struct {
 	handler *fakeLocalWorkerHubHandler
 }
 
-func newFakeLocalWorkerHub(t *testing.T, userID, cookieToken string) *fakeLocalWorkerHub {
-	t.Helper()
+func newFakeLocalWorkerHubHandler(userID, cookieToken string) (*fakeLocalWorkerHubHandler, http.Handler) {
 	h := &fakeLocalWorkerHubHandler{
 		cookieToUser: map[string]string{cookieToken: userID},
 	}
@@ -193,9 +194,50 @@ func newFakeLocalWorkerHub(t *testing.T, userID, cookieToken string) *fakeLocalW
 		ctx := context.WithValue(r.Context(), testCookieCtxKey{}, r.Header.Get("Cookie"))
 		mux.ServeHTTP(w, r.WithContext(ctx))
 	})
+	return h, wrapped
+}
+
+func newFakeLocalWorkerHub(t *testing.T, userID, cookieToken string) *fakeLocalWorkerHub {
+	t.Helper()
+	h, wrapped := newFakeLocalWorkerHubHandler(userID, cookieToken)
 	srv := httptest.NewServer(wrapped)
 	t.Cleanup(srv.Close)
 	return &fakeLocalWorkerHub{Server: srv, handler: h}
+}
+
+type handlerRoundTripper struct {
+	handler http.Handler
+}
+
+func (rt handlerRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	rt.handler.ServeHTTP(rec, req)
+	return rec.Result(), nil
+}
+
+func newInMemoryDistributedProxy(t *testing.T, app *App, rawURL, userID, cookieToken string) (*HubProxy, *fakeLocalWorkerHubHandler) {
+	t.Helper()
+	h, wrapped := newFakeLocalWorkerHubHandler(userID, cookieToken)
+	proxy := newTestDistributedProxy(t, app, rawURL, cookieToken)
+	app.localWorker.newSnapshotClient = func(p *HubProxy) (*http.Client, error) {
+		client, err := snapshotProxyHTTPClient(p)
+		if err != nil {
+			return nil, err
+		}
+		client.Transport = handlerRoundTripper{handler: wrapped}
+		return client, nil
+	}
+	return proxy, h
+}
+
+func assertLocalWorkerPending[T any](t *testing.T, ch <-chan T, msg string) {
+	t.Helper()
+	synctest.Wait()
+	select {
+	case <-ch:
+		t.Fatal(msg)
+	default:
+	}
 }
 
 func newTestDistributedProxy(t *testing.T, app *App, rawURL, cookieToken string) *HubProxy {
@@ -223,9 +265,9 @@ func TestDesktopLocalWorker_DirectoryIsolationAndReconcileLifecycle(t *testing.T
 	hub2 := newFakeLocalWorkerHub(t, "usr-alice", "tok-alice-2")
 	u1, _ := url.Parse(hub1.URL)
 	u2, _ := url.Parse(hub2.URL)
-	o1, err := canonicalHubOrigin(u1)
+	o1, err := huburl.Origin(u1)
 	require.NoError(t, err)
-	o2, err := canonicalHubOrigin(u2)
+	o2, err := huburl.Origin(u2)
 	require.NoError(t, err)
 
 	// Per-(hubOrigin, userID) directory isolation.
@@ -297,8 +339,7 @@ func TestDesktopLocalWorker_DirectoryIsolationAndReconcileLifecycle(t *testing.T
 	// Reset and then ReconcileLocalWorker auto-starts because desktop-worker.json has enabled:true,
 	// AND re-verifies GetCurrentUser on warm start!
 	resetResp, err := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{
-		ExpectedUserId: "usr-alice",
-		ResetEpoch:     epoch,
+		ResetEpoch: epoch,
 	})
 	require.NoError(t, err)
 	epoch2 := resetResp.GetResetEpoch()
@@ -500,7 +541,7 @@ func TestDesktopLocalWorker_EarlyCallbacksAndDeregisterRace(t *testing.T) {
 		}, 5*time.Second, 10*time.Millisecond)
 
 		u, _ := url.Parse(hubSrv.URL)
-		origin, _ := canonicalHubOrigin(u)
+		origin, _ := huburl.Origin(u)
 		pref, ok, readErr := readLocalWorkerPreference(dataDir, origin, "usr-1")
 		require.NoError(t, readErr)
 		require.True(t, ok)
@@ -647,7 +688,7 @@ func TestDesktopLocalWorker_EarlyCallbacksAndDeregisterRace(t *testing.T) {
 		eventsMu.Unlock()
 
 		u, _ := url.Parse(hubSrv.URL)
-		origin, _ := canonicalHubOrigin(u)
+		origin, _ := huburl.Origin(u)
 		pref, ok, err := readLocalWorkerPreference(dataDir, origin, "usr-1")
 		require.NoError(t, err)
 		require.True(t, ok)
@@ -731,7 +772,7 @@ func TestDesktopLocalWorker_EarlyCallbacksAndDeregisterRace(t *testing.T) {
 
 		// desktop-worker.json stays enabled:true so user can retry or toggle off.
 		u, _ := url.Parse(hubSrv.URL)
-		origin, _ := canonicalHubOrigin(u)
+		origin, _ := huburl.Origin(u)
 		pref, ok, err := readLocalWorkerPreference(dataDir, origin, "usr-1")
 		require.NoError(t, err)
 		require.True(t, ok)
@@ -910,102 +951,103 @@ func TestDesktopLocalWorker_EarlyCallbacksAndDeregisterRace(t *testing.T) {
 }
 
 func TestDesktopLocalWorker_ResetCancelsInFlightWithoutOpMuDeadlockAndFencesEpochs(t *testing.T) {
-	app := NewApp("")
-	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
-
 	workersDir := t.TempDir()
-	app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
-	hubSrv := newFakeLocalWorkerHub(t, "usr-1", "tok-1")
-	newTestDistributedProxy(t, app, hubSrv.URL, "tok-1")
+	synctest.Test(t, func(t *testing.T) {
+		app := NewApp("")
+		t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 
-	enteredStart := make(chan struct{})
-	releaseStartDrain := make(chan struct{})
-	startCanceled := atomic.Bool{}
-	startDrainFinished := atomic.Bool{}
+		app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
+		_, _ = newInMemoryDistributedProxy(t, app, "http://hub.example.test", "usr-1", "tok-1")
 
-	var callNum atomic.Int32
-	app.localWorker.startManaged = func(ctx context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
-		if callNum.Add(1) == 1 {
-			close(enteredStart)
-			<-ctx.Done()
-			startCanceled.Store(true)
-			<-releaseStartDrain
-			startDrainFinished.Store(true)
-			return nil, ctx.Err()
+		enteredStart := make(chan struct{})
+		releaseStartDrain := make(chan struct{})
+		var releaseDrainOnce sync.Once
+		releaseDrain := func() { releaseDrainOnce.Do(func() { close(releaseStartDrain) }) }
+		t.Cleanup(releaseDrain)
+		startCanceled := atomic.Bool{}
+		startDrainFinished := atomic.Bool{}
+
+		var callNum atomic.Int32
+		app.localWorker.startManaged = func(ctx context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+			if callNum.Add(1) == 1 {
+				close(enteredStart)
+				<-ctx.Done()
+				startCanceled.Store(true)
+				<-releaseStartDrain
+				startDrainFinished.Store(true)
+				return nil, ctx.Err()
+			}
+			assert.True(t, startDrainFinished.Load(), "epoch N+1 start must not cut ahead of epoch N in-flight drain")
+			cfg.OnConnectionState(worker.ConnectionState{Connected: true, HubURL: cfg.HubEndpoint.URL()})
+			return newFakeManagedWorker("wrk-epoch-2", busywork.Snapshot{}), nil
 		}
-		assert.True(t, startDrainFinished.Load(), "epoch N+1 start must not cut ahead of epoch N in-flight drain")
-		cfg.OnConnectionState(worker.ConnectionState{Connected: true, HubURL: cfg.HubEndpoint.URL()})
-		return newFakeManagedWorker("wrk-epoch-2", busywork.Snapshot{}), nil
-	}
 
-	stResp, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
-	require.NoError(t, err)
-	epoch1 := stResp.GetStatus().GetResetEpoch()
+		stResp, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
+		require.NoError(t, err)
+		epoch1 := stResp.GetStatus().GetResetEpoch()
 
-	start1Err := make(chan error, 1)
-	go func() {
-		_, sErr := app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
-			ExpectedUserId: "usr-1",
-			ResetEpoch:     epoch1,
-			Enabled:        true,
-		})
-		start1Err <- sErr
-	}()
+		start1Err := make(chan error, 1)
+		go func() {
+			_, sErr := app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
+				ExpectedUserId: "usr-1",
+				ResetEpoch:     epoch1,
+				Enabled:        true,
+			})
+			start1Err <- sErr
+		}()
 
-	<-enteredStart
+		<-enteredStart
 
-	// ResetLocalWorker must cancel oldEp immediately without deadlocking on opMu,
-	// AND must wait on oldEp.inFlight before returning!
-	reset1Done := make(chan uint64, 1)
-	go func() {
-		rResp, rErr := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{
-			ExpectedUserId: "usr-1",
-			ResetEpoch:     epoch1,
-		})
-		require.NoError(t, rErr)
-		reset1Done <- rResp.GetResetEpoch()
-	}()
+		// ResetLocalWorker must cancel oldEp immediately without deadlocking on opMu,
+		// AND must wait on oldEp.inFlight before returning.
+		reset1Done := make(chan uint64, 1)
+		go func() {
+			rResp, rErr := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{
+				ResetEpoch: epoch1,
+			})
+			require.NoError(t, rErr)
+			reset1Done <- rResp.GetResetEpoch()
+		}()
 
-	require.Eventually(t, startCanceled.Load, 5*time.Second, 5*time.Millisecond,
-		"ResetLocalWorker must cancel in-flight StartManaged immediately without waiting on opMu")
+		synctest.Wait()
+		require.True(t, startCanceled.Load(),
+			"ResetLocalWorker must cancel in-flight StartManaged immediately without waiting on opMu")
 
-	// Start an epoch-2 request AND a stale-epoch-1 replay while epoch-1 teardown is still blocked.
-	epoch2 := epoch1 + 1
-	staleReplayDone := make(chan uint64, 1)
-	go func() {
-		rResp, rErr := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{
-			ExpectedUserId: "usr-1",
-			ResetEpoch:     epoch1,
-		})
-		require.NoError(t, rErr)
-		staleReplayDone <- rResp.GetResetEpoch()
-	}()
+		// Start an epoch-2 request AND a stale-epoch-1 replay while epoch-1 teardown is still blocked.
+		epoch2 := epoch1 + 1
+		staleReplayDone := make(chan uint64, 1)
+		go func() {
+			rResp, rErr := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{
+				ResetEpoch: epoch1,
+			})
+			require.NoError(t, rErr)
+			staleReplayDone <- rResp.GetResetEpoch()
+		}()
 
-	start2Done := make(chan *desktoppb.LocalWorkerStatus, 1)
-	go func() {
-		sResp, sErr := app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
-			ExpectedUserId: "usr-1",
-			ResetEpoch:     epoch2,
-			Enabled:        true,
-		})
-		require.NoError(t, sErr)
-		start2Done <- sResp.GetStatus()
-	}()
+		start2Done := make(chan *desktoppb.LocalWorkerStatus, 1)
+		go func() {
+			sResp, sErr := app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
+				ExpectedUserId: "usr-1",
+				ResetEpoch:     epoch2,
+				Enabled:        true,
+			})
+			require.NoError(t, sErr)
+			start2Done <- sResp.GetStatus()
+		}()
 
-	select {
-	case <-reset1Done:
-		t.Fatal("ResetLocalWorker returned before canceled StartManaged finished draining")
-	case <-time.After(30 * time.Millisecond):
-	}
+		assertLocalWorkerPending(t, reset1Done, "ResetLocalWorker returned before canceled StartManaged finished draining")
+		assertLocalWorkerPending(t, staleReplayDone, "stale ResetLocalWorker replay returned before epoch-1 teardown finished")
+		assertLocalWorkerPending(t, start2Done, "epoch-2 SetLocalWorkerEnabled returned before epoch-1 teardown finished")
 
-	close(releaseStartDrain)
+		releaseDrain()
 
-	require.Error(t, <-start1Err)
-	assert.Equal(t, epoch2, <-reset1Done)
-	assert.Equal(t, epoch2, <-staleReplayDone)
-	st2 := <-start2Done
-	assert.Equal(t, "wrk-epoch-2", st2.GetWorkerId())
-	assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_CONNECTED, st2.GetState())
+		require.Error(t, <-start1Err)
+		assert.Equal(t, epoch2, <-reset1Done)
+		assert.Equal(t, epoch2, <-staleReplayDone)
+		st2 := <-start2Done
+		assert.Equal(t, "wrk-epoch-2", st2.GetWorkerId())
+		assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_CONNECTED, st2.GetState())
+	})
 }
 
 func TestDesktopLocalWorker_RetireConnectionRelaysScopedToProxyAndInspectBusyWork(t *testing.T) {
@@ -1150,8 +1192,7 @@ func TestDesktopLocalWorker_GetStatusReportsStartingWhileStartManagedBlocked(t *
 	})
 
 	_, err := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{
-		ExpectedUserId: "usr-alice",
-		ResetEpoch:     epoch1,
+		ResetEpoch: epoch1,
 	})
 	require.NoError(t, err)
 
@@ -1229,8 +1270,7 @@ func TestDesktopLocalWorker_PhaseBAndShutdownCancelInFlightWithoutOpMuDeadlock(t
 		resetDone := make(chan resetResult, 1)
 		go func() {
 			rResp, rErr := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{
-				ExpectedUserId: "usr-1",
-				ResetEpoch:     epoch1,
+				ResetEpoch: epoch1,
 			})
 			resetDone <- resetResult{epoch: rResp.GetResetEpoch(), err: rErr}
 		}()
@@ -1352,105 +1392,85 @@ func TestDesktopLocalWorker_PhaseBAndShutdownCancelInFlightWithoutOpMuDeadlock(t
 	})
 
 	t.Run("disconnectAndStopLocalRuntime cancels blocked StartManaged and waits on oldEp.inFlight", func(t *testing.T) {
-		app := NewApp("")
-		t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
-
 		workersDir := t.TempDir()
-		app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
-		hubSrv := newFakeLocalWorkerHub(t, "usr-1", "tok-1")
-		newTestDistributedProxy(t, app, hubSrv.URL, "tok-1")
-		conn := app.connection
+		synctest.Test(t, func(t *testing.T) {
+			app := NewApp("")
+			t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 
-		enteredStart := make(chan struct{})
-		startCanceled := make(chan struct{})
-		releaseStartDrain := make(chan struct{})
-		var releaseDrainOnce sync.Once
-		releaseDrain := func() { releaseDrainOnce.Do(func() { close(releaseStartDrain) }) }
-		t.Cleanup(releaseDrain)
-		var drainCompleted atomic.Bool
+			app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
+			_, _ = newInMemoryDistributedProxy(t, app, "http://hub.example.test", "usr-1", "tok-1")
+			conn := app.connection
 
-		app.localWorker.startManaged = func(ctx context.Context, _ worker.ManagedConfig) (managedWorkerHandle, error) {
-			close(enteredStart)
-			<-ctx.Done()
-			close(startCanceled)
-			<-releaseStartDrain
-			drainCompleted.Store(true)
-			return nil, ctx.Err()
-		}
+			enteredStart := make(chan struct{})
+			startCanceled := make(chan struct{})
+			releaseStartDrain := make(chan struct{})
+			var releaseDrainOnce sync.Once
+			releaseDrain := func() { releaseDrainOnce.Do(func() { close(releaseStartDrain) }) }
+			t.Cleanup(releaseDrain)
+			var drainCompleted atomic.Bool
 
-		stResp, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
-		require.NoError(t, err)
-		epoch1 := stResp.GetStatus().GetResetEpoch()
+			app.localWorker.startManaged = func(ctx context.Context, _ worker.ManagedConfig) (managedWorkerHandle, error) {
+				close(enteredStart)
+				<-ctx.Done()
+				close(startCanceled)
+				<-releaseStartDrain
+				drainCompleted.Store(true)
+				return nil, ctx.Err()
+			}
 
-		start1Err := make(chan error, 1)
-		go func() {
-			_, sErr := app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
-				ExpectedUserId: "usr-1",
-				ResetEpoch:     epoch1,
-				Enabled:        true,
-			})
-			start1Err <- sErr
-		}()
+			stResp, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
+			require.NoError(t, err)
+			epoch1 := stResp.GetStatus().GetResetEpoch()
 
-		select {
-		case <-enteredStart:
-		case <-time.After(30 * time.Second):
-			t.Fatal("SetLocalWorkerEnabled did not enter startManaged")
-		}
+			start1Err := make(chan error, 1)
+			go func() {
+				_, sErr := app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
+					ExpectedUserId: "usr-1",
+					ResetEpoch:     epoch1,
+					Enabled:        true,
+				})
+				start1Err <- sErr
+			}()
 
-		app.localWorker.stateMu.Lock()
-		assert.Nil(t, app.localWorker.activeInstance)
-		app.localWorker.stateMu.Unlock()
+			<-enteredStart
 
-		disconnectDone := make(chan error, 1)
-		var sawDrainCompleted atomic.Bool
-		go func() {
-			dErr := app.disconnectAndStopLocalRuntime()
-			sawDrainCompleted.Store(drainCompleted.Load())
-			disconnectDone <- dErr
-		}()
+			app.localWorker.stateMu.Lock()
+			assert.Nil(t, app.localWorker.activeInstance)
+			app.localWorker.stateMu.Unlock()
 
-		select {
-		case <-startCanceled:
-		case <-time.After(30 * time.Second):
-			t.Fatal("Phase B teardown did not cancel blocked StartManaged immediately without opMu deadlock")
-		}
+			disconnectDone := make(chan error, 1)
+			var sawDrainCompleted atomic.Bool
+			go func() {
+				dErr := app.disconnectAndStopLocalRuntime()
+				sawDrainCompleted.Store(drainCompleted.Load())
+				disconnectDone <- dErr
+			}()
 
-		// Neither app.ctx nor conn.ctx (canceled only in Phase C) is canceled yet,
-		// proving oldEp.cancel() aborted StartManaged and Phase B is still waiting
-		// on oldEp.inFlight before Phase C runs.
-		assert.NoError(t, app.ctx.Err())
-		assert.NoError(t, conn.ctx.Err())
+			<-startCanceled
 
-		select {
-		case dErr := <-disconnectDone:
-			t.Fatalf("disconnectAndStopLocalRuntime returned before canceled StartManaged finished draining (err=%v)", dErr)
-		case <-time.After(30 * time.Millisecond):
-		}
+			// Neither app.ctx nor conn.ctx (canceled only in Phase C) is canceled yet,
+			// proving oldEp.cancel() aborted StartManaged and Phase B is still waiting
+			// on oldEp.inFlight before Phase C runs.
+			assertLocalWorkerPending(t, disconnectDone,
+				"disconnectAndStopLocalRuntime returned before canceled StartManaged finished draining")
+			assert.NoError(t, app.ctx.Err())
+			assert.NoError(t, conn.ctx.Err())
 
-		releaseDrain()
+			releaseDrain()
 
-		select {
-		case dErr := <-disconnectDone:
-			require.NoError(t, dErr)
-		case <-time.After(30 * time.Second):
-			t.Fatal("disconnectAndStopLocalRuntime did not return after StartManaged finished draining")
-		}
-		assert.True(t, sawDrainCompleted.Load(), "Phase B teardown must wait for oldEp.inFlight before returning")
+			require.NoError(t, <-disconnectDone)
+			assert.True(t, sawDrainCompleted.Load(), "Phase B teardown must wait for oldEp.inFlight before returning")
 
-		select {
-		case sErr := <-start1Err:
+			sErr := <-start1Err
 			require.Error(t, sErr)
 			assert.ErrorIs(t, sErr, context.Canceled)
-		case <-time.After(30 * time.Second):
-			t.Fatal("canceled SetLocalWorkerEnabled did not return")
-		}
-		assert.ErrorIs(t, conn.ctx.Err(), context.Canceled)
+			assert.ErrorIs(t, conn.ctx.Err(), context.Canceled)
 
-		stAfter, err := app.localWorker.GetStatus(nil, "usr-1")
-		require.NoError(t, err)
-		assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED, stAfter.GetState())
-		assert.Greater(t, stAfter.GetResetEpoch(), epoch1)
+			stAfter, err := app.localWorker.GetStatus(nil, "usr-1")
+			require.NoError(t, err)
+			assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED, stAfter.GetState())
+			assert.Greater(t, stAfter.GetResetEpoch(), epoch1)
+		})
 	})
 
 	t.Run("Shutdown cancels blocked GetCurrentUser without opMu deadlock", func(t *testing.T) {
@@ -1527,34 +1547,110 @@ func TestDesktopLocalWorker_PhaseBAndShutdownCancelInFlightWithoutOpMuDeadlock(t
 	})
 
 	t.Run("Shutdown Phase B cancels blocked StartManaged and waits on oldEp.inFlight", func(t *testing.T) {
-		origDrain := operationDrainTimeout
-		operationDrainTimeout = time.Millisecond
-		t.Cleanup(func() { operationDrainTimeout = origDrain })
+		workersDir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			app := NewApp("")
+			t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 
+			app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
+			_, _ = newInMemoryDistributedProxy(t, app, "http://hub.example.test", "usr-1", "tok-1")
+			conn := app.connection
+
+			enteredStart := make(chan struct{})
+			startCanceled := make(chan struct{})
+			releaseStartDrain := make(chan struct{})
+			var releaseDrainOnce sync.Once
+			releaseDrain := func() { releaseDrainOnce.Do(func() { close(releaseStartDrain) }) }
+			t.Cleanup(releaseDrain)
+			var drainCompleted atomic.Bool
+
+			app.localWorker.startManaged = func(ctx context.Context, _ worker.ManagedConfig) (managedWorkerHandle, error) {
+				close(enteredStart)
+				<-ctx.Done()
+				close(startCanceled)
+				<-releaseStartDrain
+				drainCompleted.Store(true)
+				return nil, ctx.Err()
+			}
+
+			stResp, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
+			require.NoError(t, err)
+			epoch1 := stResp.GetStatus().GetResetEpoch()
+
+			start1Err := make(chan error, 1)
+			go func() {
+				_, sErr := app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
+					ExpectedUserId: "usr-1",
+					ResetEpoch:     epoch1,
+					Enabled:        true,
+				})
+				start1Err <- sErr
+			}()
+
+			<-enteredStart
+
+			shutdownDone := make(chan error, 1)
+			var sawDrainCompleted atomic.Bool
+			go func() {
+				shErr := app.Shutdown()
+				sawDrainCompleted.Store(drainCompleted.Load())
+				shutdownDone <- shErr
+			}()
+
+			<-startCanceled
+
+			// Advance synctest's virtual clock past operationDrainTimeout so
+			// Shutdown advances into Phase B's localWorker.CloseAll(), rotates
+			// currentEpoch without deadlocking opMu, and blocks on oldEp.inFlight.
+			time.Sleep(operationDrainTimeout)
+			assertLocalWorkerPending(t, shutdownDone,
+				"Shutdown returned before Phase B oldEp.inFlight finished draining")
+
+			stDuringDrain, err := app.localWorker.GetStatus(nil, "usr-1")
+			require.NoError(t, err)
+			assert.Greater(t, stDuringDrain.GetResetEpoch(), epoch1)
+			assert.NoError(t, conn.ctx.Err(), "Phase C must not cancel conn.ctx before Phase B finishes waiting on oldEp.inFlight")
+
+			releaseDrain()
+
+			require.NoError(t, <-shutdownDone)
+			assert.True(t, sawDrainCompleted.Load(), "Shutdown Phase B must wait for oldEp.inFlight before returning")
+			require.Error(t, <-start1Err)
+			assert.ErrorIs(t, conn.ctx.Err(), context.Canceled)
+		})
+	})
+}
+
+func TestDesktopLocalWorker_PostStartManagedEpochRecheckRollsBackWorker(t *testing.T) {
+	workersDir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
 		app := NewApp("")
 		t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 
-		workersDir := t.TempDir()
 		app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
-		hubSrv := newFakeLocalWorkerHub(t, "usr-1", "tok-1")
-		newTestDistributedProxy(t, app, hubSrv.URL, "tok-1")
-		conn := app.connection
+		_, _ = newInMemoryDistributedProxy(t, app, "http://hub.example.test", "usr-1", "tok-1")
 
 		enteredStart := make(chan struct{})
-		startCanceled := make(chan struct{})
-		releaseStartDrain := make(chan struct{})
-		var releaseDrainOnce sync.Once
-		releaseDrain := func() { releaseDrainOnce.Do(func() { close(releaseStartDrain) }) }
-		t.Cleanup(releaseDrain)
-		var drainCompleted atomic.Bool
+		stopEntered := make(chan struct{})
+		releaseStop := make(chan struct{})
+		var releaseStopOnce sync.Once
+		release := func() { releaseStopOnce.Do(func() { close(releaseStop) }) }
+		t.Cleanup(release)
+
+		liveWorker := newFakeManagedWorker("wrk-superseded", busywork.Snapshot{})
+		var rollbackFinished atomic.Bool
+		liveWorker.onStop = func() {
+			close(stopEntered)
+			<-releaseStop
+			rollbackFinished.Store(true)
+		}
 
 		app.localWorker.startManaged = func(ctx context.Context, _ worker.ManagedConfig) (managedWorkerHandle, error) {
 			close(enteredStart)
+			// Wait for ResetLocalWorker to rotate the epoch, then return a live
+			// worker to exercise the post-StartManaged epoch re-check rollback.
 			<-ctx.Done()
-			close(startCanceled)
-			<-releaseStartDrain
-			drainCompleted.Store(true)
-			return nil, ctx.Err()
+			return liveWorker, nil
 		}
 
 		stResp, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
@@ -1571,172 +1667,764 @@ func TestDesktopLocalWorker_PhaseBAndShutdownCancelInFlightWithoutOpMuDeadlock(t
 			start1Err <- sErr
 		}()
 
-		select {
-		case <-enteredStart:
-		case <-time.After(30 * time.Second):
-			t.Fatal("SetLocalWorkerEnabled did not enter startManaged")
-		}
+		<-enteredStart
 
-		shutdownDone := make(chan error, 1)
-		var sawDrainCompleted atomic.Bool
+		type resetResult struct {
+			epoch uint64
+			err   error
+		}
+		resetDone := make(chan resetResult, 1)
+		var sawRollbackFinished atomic.Bool
 		go func() {
-			shErr := app.Shutdown()
-			sawDrainCompleted.Store(drainCompleted.Load())
-			shutdownDone <- shErr
+			rResp, rErr := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{
+				ResetEpoch: epoch1,
+			})
+			sawRollbackFinished.Store(rollbackFinished.Load())
+			resetDone <- resetResult{epoch: rResp.GetResetEpoch(), err: rErr}
 		}()
 
-		select {
-		case <-startCanceled:
-		case <-time.After(30 * time.Second):
-			t.Fatal("Shutdown did not cancel blocked StartManaged")
-		}
+		<-stopEntered
 
-		// Wait until Shutdown advances past operationDrainTimeout into Phase B's
-		// localWorker.CloseAll(), which rotates currentEpoch under stateMu
-		// without deadlocking opMu and then waits on oldEp.inFlight.
-		require.Eventually(t, func() bool {
-			st, _ := app.localWorker.GetStatus(nil, "usr-1")
-			return st.GetResetEpoch() > epoch1
-		}, 5*time.Second, 5*time.Millisecond)
+		// ResetLocalWorker must remain blocked in oldEp.inFlight.Wait() until the
+		// rollback finishes Stop() and Wait() on the superseded worker.
+		assertLocalWorkerPending(t, resetDone,
+			"ResetLocalWorker returned before post-StartManaged rollback finished")
 
-		assert.NoError(t, conn.ctx.Err(), "Phase C must not cancel conn.ctx before Phase B finishes waiting on oldEp.inFlight")
+		release()
 
-		select {
-		case shErr := <-shutdownDone:
-			t.Fatalf("Shutdown returned before Phase B oldEp.inFlight finished draining (err=%v)", shErr)
-		case <-time.After(30 * time.Millisecond):
-		}
+		require.ErrorContains(t, <-start1Err, "superseded by session reset")
 
-		releaseDrain()
+		res := <-resetDone
+		require.NoError(t, res.err)
+		assert.Equal(t, epoch1+1, res.epoch)
+		assert.True(t, sawRollbackFinished.Load(), "ResetLocalWorker must wait for post-StartManaged rollback via oldEp.inFlight")
 
-		select {
-		case shErr := <-shutdownDone:
-			require.NoError(t, shErr)
-		case <-time.After(30 * time.Second):
-			t.Fatal("Shutdown did not finish after StartManaged drained")
-		}
-		assert.True(t, sawDrainCompleted.Load(), "Shutdown Phase B must wait for oldEp.inFlight before returning")
+		assert.Equal(t, int32(1), liveWorker.stopCalled.Load(), "superseded worker must be stopped")
+		assert.Equal(t, int32(1), liveWorker.waitCalled.Load(), "superseded worker must be joined via Wait")
 
-		select {
-		case sErr := <-start1Err:
-			require.Error(t, sErr)
-		case <-time.After(30 * time.Second):
-			t.Fatal("canceled SetLocalWorkerEnabled did not return")
-		}
-		assert.ErrorIs(t, conn.ctx.Err(), context.Canceled)
+		app.localWorker.stateMu.Lock()
+		assert.Nil(t, app.localWorker.activeInstance)
+		assert.Empty(t, app.localWorker.activeWatchers)
+		app.localWorker.stateMu.Unlock()
+
+		stAfter, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
+		require.NoError(t, err)
+		assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED, stAfter.GetStatus().GetState())
+		assert.Empty(t, stAfter.GetStatus().GetWorkerId())
+		assert.Equal(t, epoch1+1, stAfter.GetStatus().GetResetEpoch())
 	})
 }
 
-func TestDesktopLocalWorker_PostStartManagedEpochRecheckRollsBackWorker(t *testing.T) {
-	app := NewApp("")
-	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+func TestDesktopLocalWorker_ReconcileForeignAccountStopsRunningWorker(t *testing.T) {
+	t.Run("reconcile for disabled account stops foreign worker cleanly", func(t *testing.T) {
+		workersDir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			app := NewApp("")
+			t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+			app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
 
+			const hubURL = "http://hub.example.test"
+			_, _ = newInMemoryDistributedProxy(t, app, hubURL, "usr-alice", "tok-alice")
+
+			var eventsMu sync.Mutex
+			var states []desktoppb.LocalWorkerState
+			app.SetEventSink(func(ev *desktoppb.Event) {
+				if st := ev.GetLocalWorkerStatusChanged().GetStatus(); st != nil {
+					eventsMu.Lock()
+					states = append(states, st.GetState())
+					eventsMu.Unlock()
+				}
+			})
+
+			aliceWorker := newFakeManagedWorker("wrk-alice", busywork.Snapshot{})
+			t.Cleanup(func() { aliceWorker.exitWith(nil) })
+			var aliceDataDir string
+			app.localWorker.startManaged = func(_ context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+				aliceDataDir = cfg.DataDir
+				cfg.OnConnectionState(worker.ConnectionState{Connected: true, HubURL: cfg.HubEndpoint.URL()})
+				return aliceWorker, nil
+			}
+
+			stResp, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-alice"})
+			require.NoError(t, err)
+			epoch := stResp.GetStatus().GetResetEpoch()
+
+			_, err = app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
+				ExpectedUserId: "usr-alice",
+				ResetEpoch:     epoch,
+				Enabled:        true,
+			})
+			require.NoError(t, err)
+
+			eventsMu.Lock()
+			eventsBeforeReconcile := len(states)
+			eventsMu.Unlock()
+
+			// usr-bob has no desktop-worker.json; ReconcileLocalWorker must stop
+			// usr-alice's foreign Worker instead of setting stopRequested without Stop().
+			recResp, err := app.ReconcileLocalWorker(context.Background(), &desktoppb.ReconcileLocalWorkerRequest{
+				ExpectedUserId: "usr-bob",
+				ResetEpoch:     epoch,
+			})
+			require.NoError(t, err)
+			assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED, recResp.GetStatus().GetState())
+			assert.Equal(t, int32(1), aliceWorker.stopCalled.Load(), "foreign worker must be stopped cleanly")
+			assert.Equal(t, int32(1), aliceWorker.waitCalled.Load(), "foreign worker watcher must be joined")
+
+			app.localWorker.stateMu.Lock()
+			assert.Nil(t, app.localWorker.activeInstance, "activeInstance must be cleared after stopping foreign worker")
+			app.localWorker.stateMu.Unlock()
+
+			eventsMu.Lock()
+			assert.Contains(t, states[eventsBeforeReconcile:], desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED)
+			eventsMu.Unlock()
+
+			// usr-alice's persisted preference must stay intact.
+			u, _ := url.Parse(hubURL)
+			origin, _ := huburl.Origin(u)
+			pref, ok, readErr := readLocalWorkerPreference(aliceDataDir, origin, "usr-alice")
+			require.NoError(t, readErr)
+			require.True(t, ok)
+			assert.True(t, pref.Enabled)
+		})
+	})
+
+	t.Run("reconcile with unreadable preference stops foreign worker instead of silencing it", func(t *testing.T) {
+		workersDir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			app := NewApp("")
+			t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+			app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
+
+			const hubURL = "http://hub.example.test"
+			_, _ = newInMemoryDistributedProxy(t, app, hubURL, "usr-alice", "tok-alice")
+
+			aliceWorker := newFakeManagedWorker("wrk-alice-corrupt", busywork.Snapshot{})
+			t.Cleanup(func() { aliceWorker.exitWith(nil) })
+			app.localWorker.startManaged = func(_ context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+				cfg.OnConnectionState(worker.ConnectionState{Connected: true, HubURL: cfg.HubEndpoint.URL()})
+				return aliceWorker, nil
+			}
+
+			stResp, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-alice"})
+			require.NoError(t, err)
+			epoch := stResp.GetStatus().GetResetEpoch()
+
+			_, err = app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
+				ExpectedUserId: "usr-alice",
+				ResetEpoch:     epoch,
+				Enabled:        true,
+			})
+			require.NoError(t, err)
+
+			u, _ := url.Parse(hubURL)
+			origin, _ := huburl.Origin(u)
+			bobDir, err := app.localWorker.dataDirFor(origin, "usr-bob")
+			require.NoError(t, err)
+			require.NoError(t, os.MkdirAll(bobDir, 0o700))
+			require.NoError(t, os.WriteFile(filepath.Join(bobDir, localWorkerPrefFileName), []byte("{corrupt"), 0o600))
+
+			_, err = app.ReconcileLocalWorker(context.Background(), &desktoppb.ReconcileLocalWorkerRequest{
+				ExpectedUserId: "usr-bob",
+				ResetEpoch:     epoch,
+			})
+			require.Error(t, err)
+			assert.Equal(t, int32(1), aliceWorker.stopCalled.Load(), "foreign worker must be stopped even when reading preference fails")
+
+			app.localWorker.stateMu.Lock()
+			assert.Nil(t, app.localWorker.activeInstance)
+			app.localWorker.stateMu.Unlock()
+		})
+	})
+}
+
+func TestDesktopLocalWorker_ReconcileDuringDeregisterDoesNotResurrect(t *testing.T) {
 	workersDir := t.TempDir()
-	app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
-	hubSrv := newFakeLocalWorkerHub(t, "usr-1", "tok-1")
-	newTestDistributedProxy(t, app, hubSrv.URL, "tok-1")
+	synctest.Test(t, func(t *testing.T) {
+		app := NewApp("")
+		t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+		app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
 
-	enteredStart := make(chan struct{})
+		const hubURL = "http://hub.example.test"
+		_, _ = newInMemoryDistributedProxy(t, app, hubURL, "usr-1", "tok-1")
+
+		var firstDereg func() error
+		firstWorker := newFakeManagedWorker("wrk-dereg-reconcile", busywork.Snapshot{})
+		t.Cleanup(func() { firstWorker.exitWith(nil) })
+		var startCount atomic.Int32
+		var dataDir string
+
+		app.localWorker.startManaged = func(_ context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+			dataDir = cfg.DataDir
+			if startCount.Add(1) == 1 {
+				firstDereg = cfg.OnDeregister
+				cfg.OnConnectionState(worker.ConnectionState{Connected: true, HubURL: cfg.HubEndpoint.URL()})
+				return firstWorker, nil
+			}
+			cfg.OnConnectionState(worker.ConnectionState{Connected: true, HubURL: cfg.HubEndpoint.URL()})
+			return newFakeManagedWorker("wrk-resurrected", busywork.Snapshot{}), nil
+		}
+
+		stResp, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
+		require.NoError(t, err)
+		epoch := stResp.GetStatus().GetResetEpoch()
+
+		_, err = app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
+			ExpectedUserId: "usr-1",
+			ResetEpoch:     epoch,
+			Enabled:        true,
+		})
+		require.NoError(t, err)
+
+		// Fire OnDeregister while firstWorker.Wait() is still draining so
+		// watchEntry has NOT written Enabled: false to desktop-worker.json yet.
+		require.NoError(t, firstDereg())
+
+		type recResult struct {
+			status *desktoppb.LocalWorkerStatus
+			err    error
+		}
+		recDone := make(chan recResult, 1)
+		go func() {
+			rResp, rErr := app.ReconcileLocalWorker(context.Background(), &desktoppb.ReconcileLocalWorkerRequest{
+				ExpectedUserId: "usr-1",
+				ResetEpoch:     epoch,
+			})
+			recDone <- recResult{status: rResp.GetStatus(), err: rErr}
+		}()
+
+		assertLocalWorkerPending(t, recDone, "ReconcileLocalWorker must wait for deregistering watcher before reading desktop-worker.json")
+		assert.Equal(t, int32(1), startCount.Load())
+
+		firstWorker.exitWith(nil)
+		res := <-recDone
+		require.NoError(t, res.err)
+		assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED, res.status.GetState())
+		assert.False(t, res.status.GetEnabled())
+		assert.Equal(t, int32(1), startCount.Load(), "ReconcileLocalWorker must not resurrect a deregistered local Worker")
+
+		u, _ := url.Parse(hubURL)
+		origin, _ := huburl.Origin(u)
+		pref, ok, readErr := readLocalWorkerPreference(dataDir, origin, "usr-1")
+		require.NoError(t, readErr)
+		require.True(t, ok)
+		assert.False(t, pref.Enabled)
+	})
+}
+
+func TestConnectDistributed_DoesNotHoldLifecycleMuAcrossSetDistributedProxy(t *testing.T) {
+	setTestHome(t)
+	workersDir := t.TempDir()
+
+	probeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == leapmuxv1connect.SystemServiceGetSystemInfoProcedure {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("{}"))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(probeSrv.Close)
+
+	app := NewApp("")
 	stopEntered := make(chan struct{})
 	releaseStop := make(chan struct{})
 	var releaseStopOnce sync.Once
 	release := func() { releaseStopOnce.Do(func() { close(releaseStop) }) }
-	t.Cleanup(release)
+	t.Cleanup(func() {
+		release()
+		require.NoError(t, app.Shutdown())
+	})
 
-	liveWorker := newFakeManagedWorker("wrk-superseded", busywork.Snapshot{})
-	var rollbackFinished atomic.Bool
-	liveWorker.onStop = func() {
+	app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
+	_, _ = newInMemoryDistributedProxy(t, app, "http://prior-hub.example.test", "usr-1", "tok-1")
+
+	priorWorker := newFakeManagedWorker("wrk-prior", busywork.Snapshot{})
+	priorWorker.onStop = func() {
 		close(stopEntered)
 		<-releaseStop
-		rollbackFinished.Store(true)
 	}
-
-	app.localWorker.startManaged = func(ctx context.Context, _ worker.ManagedConfig) (managedWorkerHandle, error) {
-		close(enteredStart)
-		// Wait for ResetLocalWorker to rotate the epoch, then return a live
-		// worker to exercise the post-StartManaged epoch re-check rollback.
-		<-ctx.Done()
-		return liveWorker, nil
+	app.localWorker.startManaged = func(_ context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+		cfg.OnConnectionState(worker.ConnectionState{Connected: true, HubURL: cfg.HubEndpoint.URL()})
+		return priorWorker, nil
 	}
 
 	stResp, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
 	require.NoError(t, err)
 	epoch1 := stResp.GetStatus().GetResetEpoch()
 
-	start1Err := make(chan error, 1)
-	go func() {
-		_, sErr := app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
-			ExpectedUserId: "usr-1",
-			ResetEpoch:     epoch1,
-			Enabled:        true,
-		})
-		start1Err <- sErr
-	}()
+	_, err = app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
+		ExpectedUserId: "usr-1",
+		ResetEpoch:     epoch1,
+		Enabled:        true,
+	})
+	require.NoError(t, err)
 
-	select {
-	case <-enteredStart:
-	case <-time.After(30 * time.Second):
-		t.Fatal("SetLocalWorkerEnabled did not enter startManaged")
-	}
+	// Return App to launcher state while a concurrent ResetLocalWorker still
+	// holds latestReset waiting on priorWorker.Stop().
+	app.lifecycleMu.Lock()
+	app.connection = nil
+	app.lifecycleMu.Unlock()
 
-	type resetResult struct {
-		epoch uint64
-		err   error
-	}
-	resetDone := make(chan resetResult, 1)
-	var sawRollbackFinished atomic.Bool
+	resetDone := make(chan error, 1)
 	go func() {
-		rResp, rErr := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{
-			ExpectedUserId: "usr-1",
-			ResetEpoch:     epoch1,
+		_, rErr := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{
+			ResetEpoch: epoch1,
 		})
-		sawRollbackFinished.Store(rollbackFinished.Load())
-		resetDone <- resetResult{epoch: rResp.GetResetEpoch(), err: rErr}
+		resetDone <- rErr
 	}()
 
 	select {
 	case <-stopEntered:
 	case <-time.After(30 * time.Second):
-		t.Fatal("post-StartManaged epoch re-check did not call Stop on superseded worker")
+		t.Fatal("ResetLocalWorker did not enter priorWorker.Stop")
 	}
 
-	// ResetLocalWorker must remain blocked in oldEp.inFlight.Wait() until the
-	// rollback finishes Stop() and Wait() on the superseded worker.
-	select {
-	case res := <-resetDone:
-		t.Fatalf("ResetLocalWorker returned before post-StartManaged rollback finished (epoch=%d, err=%v)", res.epoch, res.err)
-	case <-time.After(30 * time.Millisecond):
-	}
+	connectDone := make(chan error, 1)
+	go func() {
+		connectDone <- app.ConnectDistributed(context.Background(), probeSrv.URL)
+	}()
+
+	// Wait until ConnectDistributed advances past probeHub into SetDistributedProxy,
+	// rotating currentEpoch to epoch1+2 and blocking on <-predecessor.
+	require.Eventually(t, func() bool {
+		st, _ := app.localWorker.GetStatus(nil, "usr-1")
+		return st.GetResetEpoch() >= epoch1+2
+	}, 30*time.Second, time.Millisecond)
+
+	// While SetDistributedProxy is waiting on the in-flight ResetLocalWorker,
+	// lifecycleMu must NOT be held.
+	require.True(t, app.lifecycleMu.TryRLock(), "ConnectDistributed must not hold lifecycleMu across SetDistributedProxy")
+	app.lifecycleMu.RUnlock()
+
+	infoDuringWait := app.SidecarInfo()
+	assert.False(t, infoDuringWait.GetConnected())
+	assert.Equal(t, desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_LAUNCHER, infoDuringWait.GetShellMode())
 
 	release()
 
 	select {
-	case sErr := <-start1Err:
-		require.ErrorContains(t, sErr, "superseded by session reset")
+	case rErr := <-resetDone:
+		require.NoError(t, rErr)
 	case <-time.After(30 * time.Second):
-		t.Fatal("superseded SetLocalWorkerEnabled did not return")
+		t.Fatal("ResetLocalWorker did not finish")
 	}
-
 	select {
-	case res := <-resetDone:
-		require.NoError(t, res.err)
-		assert.Equal(t, epoch1+1, res.epoch)
+	case cErr := <-connectDone:
+		require.NoError(t, cErr)
 	case <-time.After(30 * time.Second):
-		t.Fatal("ResetLocalWorker did not return after rollback completed")
+		t.Fatal("ConnectDistributed did not finish")
 	}
-	assert.True(t, sawRollbackFinished.Load(), "ResetLocalWorker must wait for post-StartManaged rollback via oldEp.inFlight")
 
-	assert.Equal(t, int32(1), liveWorker.stopCalled.Load(), "superseded worker must be stopped")
-	assert.Equal(t, int32(1), liveWorker.waitCalled.Load(), "superseded worker must be joined via Wait")
+	infoAfter := app.SidecarInfo()
+	assert.True(t, infoAfter.GetConnected())
+	assert.Equal(t, desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_DISTRIBUTED, infoAfter.GetShellMode())
+
+	app.lifecycleMu.RLock()
+	connProxy := app.connection.proxy
+	app.lifecycleMu.RUnlock()
+	app.localWorker.stateMu.Lock()
+	boundProxy := app.localWorker.distributedProxy
+	app.localWorker.stateMu.Unlock()
+	assert.Same(t, connProxy, boundProxy, "ConnectDistributed must bind the committed proxy on localWorker")
+}
+
+func TestDesktopLocalWorker_StatusEventsAreStrictlyOrdered(t *testing.T) {
+	t.Run("install STARTING always precedes concurrent OnConnectionState CONNECTED", func(t *testing.T) {
+		workersDir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			app := NewApp("")
+			t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+			app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
+
+			const hubURL = "http://hub.example.test"
+			_, _ = newInMemoryDistributedProxy(t, app, hubURL, "usr-1", "tok-1")
+
+			startingInSink := make(chan struct{})
+			releaseStarting := make(chan struct{})
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(releaseStarting) }) }
+			t.Cleanup(release)
+
+			var startingOnce sync.Once
+			var eventsMu sync.Mutex
+			var recorded []*desktoppb.LocalWorkerStatus
+			app.SetEventSink(func(ev *desktoppb.Event) {
+				st := ev.GetLocalWorkerStatusChanged().GetStatus()
+				if st == nil {
+					return
+				}
+				if st.GetState() == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING && st.GetWorkerId() == "wrk-order" {
+					startingOnce.Do(func() {
+						close(startingInSink)
+						<-releaseStarting
+					})
+				}
+				eventsMu.Lock()
+				recorded = append(recorded, st)
+				eventsMu.Unlock()
+			})
+
+			var connCB func(worker.ConnectionState)
+			w := newFakeManagedWorker("wrk-order", busywork.Snapshot{})
+			app.localWorker.startManaged = func(_ context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+				connCB = cfg.OnConnectionState
+				return w, nil
+			}
+
+			stResp, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
+			require.NoError(t, err)
+			epoch := stResp.GetStatus().GetResetEpoch()
+
+			startDone := make(chan error, 1)
+			go func() {
+				_, sErr := app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
+					ExpectedUserId: "usr-1",
+					ResetEpoch:     epoch,
+					Enabled:        true,
+				})
+				startDone <- sErr
+			}()
+
+			<-startingInSink
+
+			connDone := make(chan struct{})
+			go func() {
+				defer close(connDone)
+				connCB(worker.ConnectionState{Connected: true, HubURL: hubURL})
+			}()
+
+			// OnConnectionState must not overtake the earlier STARTING frame.
+			assertLocalWorkerPending(t, connDone, "OnConnectionState overtook earlier STARTING status frame")
+
+			release()
+			require.NoError(t, <-startDone)
+			<-connDone
+
+			eventsMu.Lock()
+			defer eventsMu.Unlock()
+			startingIdx := -1
+			connectedIdx := -1
+			for idx, ev := range recorded {
+				if ev.GetState() == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_STARTING && ev.GetWorkerId() == "wrk-order" {
+					startingIdx = idx
+				}
+				if ev.GetState() == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_CONNECTED && ev.GetWorkerId() == "wrk-order" {
+					connectedIdx = idx
+				}
+			}
+			require.GreaterOrEqual(t, startingIdx, 0)
+			require.Greater(t, connectedIdx, startingIdx, "CONNECTED must be delivered after STARTING")
+		})
+	})
+
+	t.Run("epoch-1 OnConnectionState never arrives after epoch-2 ResetLocalWorker DISABLED", func(t *testing.T) {
+		workersDir := t.TempDir()
+		synctest.Test(t, func(t *testing.T) {
+			app := NewApp("")
+			t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+			app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
+
+			const hubURL = "http://hub.example.test"
+			_, _ = newInMemoryDistributedProxy(t, app, hubURL, "usr-1", "tok-1")
+
+			reconnInSink := make(chan struct{})
+			releaseReconn := make(chan struct{})
+			var releaseOnce sync.Once
+			release := func() { releaseOnce.Do(func() { close(releaseReconn) }) }
+			t.Cleanup(release)
+
+			var reconnOnce sync.Once
+			var eventsMu sync.Mutex
+			var recorded []*desktoppb.LocalWorkerStatus
+			app.SetEventSink(func(ev *desktoppb.Event) {
+				st := ev.GetLocalWorkerStatusChanged().GetStatus()
+				if st == nil {
+					return
+				}
+				if st.GetState() == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_RECONNECTING {
+					reconnOnce.Do(func() {
+						close(reconnInSink)
+						<-releaseReconn
+					})
+				}
+				eventsMu.Lock()
+				recorded = append(recorded, st)
+				eventsMu.Unlock()
+			})
+
+			var connCB func(worker.ConnectionState)
+			w := newFakeManagedWorker("wrk-epoch-order", busywork.Snapshot{})
+			app.localWorker.startManaged = func(_ context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+				connCB = cfg.OnConnectionState
+				cfg.OnConnectionState(worker.ConnectionState{Connected: true, HubURL: cfg.HubEndpoint.URL()})
+				return w, nil
+			}
+
+			stResp, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
+			require.NoError(t, err)
+			epoch1 := stResp.GetStatus().GetResetEpoch()
+
+			_, err = app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
+				ExpectedUserId: "usr-1",
+				ResetEpoch:     epoch1,
+				Enabled:        true,
+			})
+			require.NoError(t, err)
+
+			reconnDone := make(chan struct{})
+			go func() {
+				defer close(reconnDone)
+				connCB(worker.ConnectionState{Connected: false, Err: errors.New("transient drop"), HubURL: hubURL})
+			}()
+
+			<-reconnInSink
+
+			resetDone := make(chan uint64, 1)
+			go func() {
+				rResp, rErr := app.ResetLocalWorker(&desktoppb.ResetLocalWorkerRequest{
+					ResetEpoch: epoch1,
+				})
+				require.NoError(t, rErr)
+				resetDone <- rResp.GetResetEpoch()
+			}()
+
+			// ResetLocalWorker must not overtake the in-flight epoch-1 frame on the wire.
+			assertLocalWorkerPending(t, resetDone, "ResetLocalWorker emitted epoch-2 DISABLED ahead of in-flight epoch-1 OnConnectionState")
+
+			release()
+			<-reconnDone
+			epoch2 := <-resetDone
+			assert.Equal(t, epoch1+1, epoch2)
+
+			eventsMu.Lock()
+			defer eventsMu.Unlock()
+			reconnIdx := -1
+			disabledEpoch2Idx := -1
+			for idx, ev := range recorded {
+				if idx > 0 {
+					assert.GreaterOrEqual(t, ev.GetResetEpoch(), recorded[idx-1].GetResetEpoch(),
+						"emitted status reset_epoch must be monotonically non-decreasing")
+				}
+				if ev.GetState() == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_RECONNECTING && ev.GetResetEpoch() == epoch1 {
+					reconnIdx = idx
+				}
+				if ev.GetState() == desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED && ev.GetResetEpoch() == epoch2 {
+					disabledEpoch2Idx = idx
+				}
+			}
+			require.GreaterOrEqual(t, reconnIdx, 0)
+			require.Greater(t, disabledEpoch2Idx, reconnIdx, "epoch-2 DISABLED must arrive after epoch-1 RECONNECTING")
+		})
+	})
+}
+
+func TestConnectDistributed_RollbackDetachesDistributedProxy(t *testing.T) {
+	makeConfigUnwritable(t)
+
+	probeSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == leapmuxv1connect.SystemServiceGetSystemInfoProcedure {
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte("{}"))
+			return
+		}
+		w.WriteHeader(http.StatusNotFound)
+	}))
+	t.Cleanup(probeSrv.Close)
+
+	app := NewApp("")
+	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+
+	err := app.ConnectDistributed(context.Background(), probeSrv.URL)
+	require.ErrorContains(t, err, "save config")
 
 	app.localWorker.stateMu.Lock()
-	assert.Nil(t, app.localWorker.activeInstance)
-	assert.Empty(t, app.localWorker.activeWatchers)
+	boundProxy := app.localWorker.distributedProxy
 	app.localWorker.stateMu.Unlock()
+	assert.Nil(t, boundProxy, "uncommitted ConnectDistributed must detach distributedProxy")
+}
 
-	stAfter, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
+func TestDesktopLocalWorker_DeregisteredExitWithErrorSettlesDisabled(t *testing.T) {
+	workersDir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		app := NewApp("")
+		t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+		app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
+
+		const hubURL = "http://hub.example.test"
+		_, _ = newInMemoryDistributedProxy(t, app, hubURL, "usr-1", "tok-1")
+
+		var deregCB func() error
+		var dataDir string
+		w := newFakeManagedWorker("wrk-dereg-err", busywork.Snapshot{})
+		app.localWorker.startManaged = func(_ context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+			dataDir = cfg.DataDir
+			deregCB = cfg.OnDeregister
+			cfg.OnConnectionState(worker.ConnectionState{Connected: true, HubURL: cfg.HubEndpoint.URL()})
+			return w, nil
+		}
+
+		stResp, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
+		require.NoError(t, err)
+		_, err = app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
+			ExpectedUserId: "usr-1",
+			ResetEpoch:     stResp.GetStatus().GetResetEpoch(),
+			Enabled:        true,
+		})
+		require.NoError(t, err)
+
+		require.NoError(t, deregCB())
+		w.exitWith(errors.New("worker deregistered by hub"))
+		synctest.Wait()
+
+		stAfter, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-1"})
+		require.NoError(t, err)
+		assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED, stAfter.GetStatus().GetState())
+		assert.False(t, stAfter.GetStatus().GetEnabled())
+		assert.Empty(t, stAfter.GetStatus().GetErrorMessage())
+
+		u, _ := url.Parse(hubURL)
+		origin, _ := huburl.Origin(u)
+		pref, ok, readErr := readLocalWorkerPreference(dataDir, origin, "usr-1")
+		require.NoError(t, readErr)
+		require.True(t, ok)
+		assert.False(t, pref.Enabled)
+	})
+}
+
+func TestDesktopLocalWorker_DisableOtherAccountDoesNotDeadlockOrClobberActiveWorker(t *testing.T) {
+	workersDir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		app := NewApp("")
+		t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+		app.localWorker.workersDir = func() (string, error) { return workersDir, nil }
+
+		const hubURL = "http://hub.example.test"
+		_, _ = newInMemoryDistributedProxy(t, app, hubURL, "usr-alice", "tok-alice")
+
+		aliceWorker := newFakeManagedWorker("wrk-alice-active", busywork.Snapshot{})
+		app.localWorker.startManaged = func(_ context.Context, cfg worker.ManagedConfig) (managedWorkerHandle, error) {
+			cfg.OnConnectionState(worker.ConnectionState{Connected: true, HubURL: cfg.HubEndpoint.URL()})
+			return aliceWorker, nil
+		}
+
+		stResp, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-alice"})
+		require.NoError(t, err)
+		epoch := stResp.GetStatus().GetResetEpoch()
+
+		_, err = app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
+			ExpectedUserId: "usr-alice",
+			ResetEpoch:     epoch,
+			Enabled:        true,
+		})
+		require.NoError(t, err)
+
+		// Disabling usr-bob must not deadlock on usr-alice's active watcher or
+		// clobber usr-alice's active CONNECTED status.
+		disResp, err := app.SetLocalWorkerEnabled(context.Background(), &desktoppb.SetLocalWorkerEnabledRequest{
+			ExpectedUserId: "usr-bob",
+			ResetEpoch:     epoch,
+			Enabled:        false,
+		})
+		require.NoError(t, err)
+		assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED, disResp.GetStatus().GetState())
+		assert.Equal(t, int32(0), aliceWorker.stopCalled.Load())
+
+		aliceAfter, err := app.GetLocalWorkerStatus(&desktoppb.GetLocalWorkerStatusRequest{ExpectedUserId: "usr-alice"})
+		require.NoError(t, err)
+		assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_CONNECTED, aliceAfter.GetStatus().GetState())
+		assert.Equal(t, "wrk-alice-active", aliceAfter.GetStatus().GetWorkerId())
+
+		u, _ := url.Parse(hubURL)
+		origin, _ := huburl.Origin(u)
+		bobDir, err := app.localWorker.dataDirFor(origin, "usr-bob")
+		require.NoError(t, err)
+		pref, ok, readErr := readLocalWorkerPreference(bobDir, origin, "usr-bob")
+		require.NoError(t, readErr)
+		require.True(t, ok)
+		assert.False(t, pref.Enabled)
+	})
+}
+
+func TestDesktopLocalWorker_ResetEpochProxyActionsAndValidation(t *testing.T) {
+	mgr := NewDesktopLocalWorkerManager("")
+	proxyA := &HubProxy{baseURL: "https://hub-a.example.test"}
+	proxyB := &HubProxy{baseURL: "https://hub-b.example.test"}
+
+	snapshot := func() (uint64, *HubProxy) {
+		mgr.stateMu.Lock()
+		defer mgr.stateMu.Unlock()
+		return mgr.currentEpoch.id, mgr.distributedProxy
+	}
+
+	// Initial state: epoch 1, no proxy.
+	epoch, proxy := snapshot()
+	assert.Equal(t, uint64(1), epoch)
+	assert.Nil(t, proxy)
+
+	// ResetLocalWorker rejects 0 and future epochs without rotating.
+	_, err := mgr.ResetLocalWorker(0)
+	require.ErrorContains(t, err, "reset_epoch must be non-zero")
+	_, err = mgr.ResetLocalWorker(epoch + 1)
+	require.ErrorContains(t, err, "ahead of current epoch")
+	curEpoch, curProxy := snapshot()
+	assert.Equal(t, epoch, curEpoch)
+	assert.Nil(t, curProxy)
+
+	// SetDistributedProxy installs proxyA and advances the epoch.
+	mgr.SetDistributedProxy(proxyA)
+	epoch, proxy = snapshot()
+	assert.Equal(t, uint64(2), epoch)
+	assert.Same(t, proxyA, proxy)
+
+	// ResetLocalWorker advances the epoch and keeps proxyA.
+	nextEpoch, err := mgr.ResetLocalWorker(epoch)
 	require.NoError(t, err)
-	assert.Equal(t, desktoppb.LocalWorkerState_LOCAL_WORKER_STATE_DISABLED, stAfter.GetStatus().GetState())
-	assert.Empty(t, stAfter.GetStatus().GetWorkerId())
-	assert.Equal(t, epoch1+1, stAfter.GetStatus().GetResetEpoch())
+	assert.Equal(t, uint64(3), nextEpoch)
+	epoch, proxy = snapshot()
+	assert.Equal(t, uint64(3), epoch)
+	assert.Same(t, proxyA, proxy)
+
+	// Stale ResetLocalWorker replay returns the latest epoch without advancing.
+	replayEpoch, err := mgr.ResetLocalWorker(2)
+	require.NoError(t, err)
+	assert.Equal(t, uint64(3), replayEpoch)
+	epoch, proxy = snapshot()
+	assert.Equal(t, uint64(3), epoch)
+	assert.Same(t, proxyA, proxy)
+
+	// ResetConnectionSession ignores nil and mismatched proxies; matching proxy advances while keeping proxyA.
+	mgr.ResetConnectionSession(nil)
+	mgr.ResetConnectionSession(proxyB)
+	epoch, proxy = snapshot()
+	assert.Equal(t, uint64(3), epoch)
+	assert.Same(t, proxyA, proxy)
+
+	mgr.ResetConnectionSession(proxyA)
+	epoch, proxy = snapshot()
+	assert.Equal(t, uint64(4), epoch)
+	assert.Same(t, proxyA, proxy)
+
+	// DetachDistributedProxy ignores nil and mismatched proxies; matching proxy clears distributedProxy.
+	mgr.DetachDistributedProxy(nil)
+	mgr.DetachDistributedProxy(proxyB)
+	epoch, proxy = snapshot()
+	assert.Equal(t, uint64(4), epoch)
+	assert.Same(t, proxyA, proxy)
+
+	mgr.DetachDistributedProxy(proxyA)
+	epoch, proxy = snapshot()
+	assert.Equal(t, uint64(5), epoch)
+	assert.Nil(t, proxy)
+
+	// SetDistributedProxy followed by CloseAll clears distributedProxy and advances the epoch.
+	mgr.SetDistributedProxy(proxyB)
+	epoch, proxy = snapshot()
+	assert.Equal(t, uint64(6), epoch)
+	assert.Same(t, proxyB, proxy)
+
+	mgr.CloseAll()
+	epoch, proxy = snapshot()
+	assert.Equal(t, uint64(7), epoch)
+	assert.Nil(t, proxy)
 }

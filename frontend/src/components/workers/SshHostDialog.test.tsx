@@ -1,7 +1,7 @@
 /// <reference types="vitest/globals" />
-import type { SshGatewayWorker } from './sshHostFormat'
 import type { DiscoverSshConfigHostsResult, ManagedSshHost } from '~/api/sshHosts'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import type { SshGatewayWorker } from '~/lib/sshGateways'
 import type { InternalConnectRetryRequest, InternalConnectRunner } from '~/lib/sshKeyLifecycle'
 import { create } from '@bufbuild/protobuf'
 import { Code, ConnectError } from '@connectrpc/connect'
@@ -13,6 +13,7 @@ import {
   SshConfigHostSchema,
   SshErrorCode,
   SshHostConfigSchema,
+  SshHostKeyInfoSchema,
   SshHostSchema,
   SshHostStage,
   SshHostState,
@@ -84,14 +85,16 @@ function makeHost(overrides: {
   progressPercent?: number
   errorCode?: SshErrorCode
   errorMessage?: string
-  hostKeyType?: string
-  hostKeyFingerprint?: string
+  keyType?: string
+  fingerprint?: string
+  knownHostsEntry?: string
   transportMode?: SshTransportMode
   binarySource?: SshBinarySource
   forwardAgent?: boolean
   autoConnect?: boolean
   port?: number
 } = {}): SshHost {
+  const hasHostKey = overrides.keyType || overrides.fingerprint || overrides.knownHostsEntry
   return create(SshHostSchema, {
     id: overrides.id ?? 'ssh-1',
     workerId: overrides.workerId ?? '',
@@ -112,8 +115,15 @@ function makeHost(overrides: {
       progressPercent: overrides.progressPercent ?? 0,
       errorCode: overrides.errorCode ?? SshErrorCode.UNSPECIFIED,
       errorMessage: overrides.errorMessage ?? '',
-      hostKeyType: overrides.hostKeyType ?? '',
-      hostKeyFingerprint: overrides.hostKeyFingerprint ?? '',
+      ...(hasHostKey
+        ? {
+            hostKey: create(SshHostKeyInfoSchema, {
+              keyType: overrides.keyType ?? '',
+              fingerprint: overrides.fingerprint ?? '',
+              knownHostsEntry: overrides.knownHostsEntry ?? '',
+            }),
+          }
+        : {}),
     }),
   })
 }
@@ -122,9 +132,9 @@ function commitConnect(gatewayWorkerId: string, host: SshHost, registrationKey?:
   const lease = registrationKey
     ? { registrationKey, expiresAt: Date.now() + 300_000 }
     : undefined
-  const handle = sshKeyLifecycle.trackAttempt(gatewayWorkerId, host.id, lease)
+  const handle = sshKeyLifecycle.trackAttempt(gatewayWorkerId, host.id, lease, req => mockRetryConnect(req))
   sshHostsStore.upsertHost(gatewayWorkerId, host)
-  handle?.commit(host, sshHostsStore.hostById(gatewayWorkerId, host.id))
+  handle.commit(host, sshHostsStore.hostById(gatewayWorkerId, host.id))
   return host
 }
 
@@ -133,7 +143,6 @@ beforeEach(() => {
   sshHostsStore.reset()
   mockRetryConnect.mockReset()
   mockRetryConnect.mockImplementation(unavailableConnectRunner)
-  sshKeyLifecycle.setConnectRunner(req => mockRetryConnect(req))
   mockGetWorker.mockResolvedValue({
     worker: create(WorkerSchema, { id: 'wrk-42', online: true }),
   })
@@ -160,7 +169,6 @@ beforeEach(() => {
 })
 
 afterEach(() => {
-  sshKeyLifecycle.setConnectRunner(unavailableConnectRunner)
   sshHostsStore.reset()
 })
 
@@ -300,8 +308,8 @@ describe('SshHostDialog', () => {
       generation: 1n,
       errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
       errorMessage: 'unknown host key',
-      hostKeyType: 'ssh-ed25519',
-      hostKeyFingerprint: 'SHA256:pin1234',
+      keyType: 'ssh-ed25519',
+      fingerprint: 'SHA256:pin1234',
     })
     const connectingHost = makeHost({
       id: 'ssh-42',
@@ -322,6 +330,9 @@ describe('SshHostDialog', () => {
 
     mockCreate.mockImplementationOnce(async () => commitConnect('gw-1', unknownHost))
     mockConnect.mockImplementationOnce(async () => commitConnect('gw-1', connectingHost, 'rk-42'))
+    mockGetWorker.mockResolvedValueOnce({
+      worker: create(WorkerSchema, { id: 'wrk-42', online: false }),
+    })
 
     const [workers, setWorkers] = createSignal([
       create(WorkerSchema, { id: 'gw-1', online: true }),
@@ -362,7 +373,10 @@ describe('SshHostDialog', () => {
     // Store update arrives -> lifecycle verifies -> dialog starts Hub online wait and stays open until online.
     sshHostsStore.upsertHost('gw-1', connectedHost)
     await waitFor(() => {
-      expect(getHubWorker).toHaveBeenCalledWith('wrk-42')
+      expect(getHubWorker).toHaveBeenCalledWith('wrk-42', expect.objectContaining({
+        signal: expect.any(AbortSignal),
+        timeoutMs: expect.any(Number),
+      }))
     })
     expect(onConnected).not.toHaveBeenCalled()
     expect(onClose).not.toHaveBeenCalled()
@@ -426,6 +440,87 @@ describe('SshHostDialog', () => {
     expect(screen.queryByTestId('ssh-host-progress')).not.toBeInTheDocument()
   })
 
+  it('maps host_removed and disconnected aborts to form errors and stays silent on canceled and reset', async () => {
+    const connecting = makeHost({
+      id: 'ssh-aborts',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 1n,
+    })
+    mockCreate.mockImplementationOnce(async () => {
+      sshHostsStore.setGatewayHosts('gw-1', [connecting])
+      return commitConnect('gw-1', connecting)
+    })
+    mockUpdate.mockImplementation(async () => connecting)
+
+    render(() => <SshHostDialog gatewayWorkers={SINGLE_GATEWAY} onClose={vi.fn()} />)
+
+    fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+      target: { value: 'gpu-box' },
+    })
+    fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+    expect(await screen.findByTestId('ssh-host-progress')).toBeInTheDocument()
+
+    // 1. Remote removal via snapshot reports host_removed message.
+    sshHostsStore.setGatewayHosts('gw-1', [])
+    expect(await screen.findByTestId('ssh-host-form-error')).toHaveTextContent('SSH host was removed before connection completed.')
+    expect(screen.queryByTestId('ssh-host-progress')).not.toBeInTheDocument()
+
+    // 2. DISCONNECTED transition reports disconnected message.
+    const connecting2 = makeHost({
+      id: 'ssh-aborts',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 2n,
+    })
+    mockConnect.mockImplementationOnce(async () => commitConnect('gw-1', connecting2))
+    fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+    expect(await screen.findByTestId('ssh-host-progress')).toBeInTheDocument()
+
+    sshHostsStore.upsertHost('gw-1', makeHost({
+      id: 'ssh-aborts',
+      target: 'gpu-box',
+      state: SshHostState.DISCONNECTED,
+      generation: 2n,
+    }))
+    expect(await screen.findByTestId('ssh-host-form-error')).toHaveTextContent('Connection ended before the remote Worker came online.')
+    expect(screen.queryByTestId('ssh-host-progress')).not.toBeInTheDocument()
+
+    // 3. Explicit cancel clears waiting state silently without setting a form error.
+    const connecting3 = makeHost({
+      id: 'ssh-aborts',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 3n,
+    })
+    mockConnect.mockImplementationOnce(async () => commitConnect('gw-1', connecting3))
+    fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+    expect(await screen.findByTestId('ssh-host-progress')).toBeInTheDocument()
+
+    sshKeyLifecycle.cancelHost('gw-1', 'ssh-aborts')
+    await waitFor(() => {
+      expect(screen.queryByTestId('ssh-host-progress')).not.toBeInTheDocument()
+    })
+    expect(screen.queryByTestId('ssh-host-form-error')).not.toBeInTheDocument()
+
+    // 4. Lifecycle reset (sign-out / account switch) clears waiting state silently.
+    const connecting4 = makeHost({
+      id: 'ssh-aborts',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 4n,
+    })
+    mockConnect.mockImplementationOnce(async () => commitConnect('gw-1', connecting4))
+    fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+    expect(await screen.findByTestId('ssh-host-progress')).toBeInTheDocument()
+
+    sshKeyLifecycle.resetAll()
+    await waitFor(() => {
+      expect(screen.queryByTestId('ssh-host-progress')).not.toBeInTheDocument()
+    })
+    expect(screen.queryByTestId('ssh-host-form-error')).not.toBeInTheDocument()
+  })
+
   it('displays lifecycle errorMessage when Hub GetWorker verification fails with a non-NotFound error', async () => {
     mockGetWorker.mockRejectedValueOnce(new Error('Hub rejected GetWorker'))
     const connecting = makeHost({
@@ -466,11 +561,11 @@ describe('SshHostDialog', () => {
     const retryGate = deferred<void>()
     mockRetryConnect.mockImplementationOnce(async (req: InternalConnectRetryRequest) => {
       await retryGate.promise
-      const retryHandle = sshKeyLifecycle.trackAttempt(
+      const retryHandle = sshKeyLifecycle.trackInternalRetry(
         req.gatewayWorkerId,
         req.id,
+        req.expectedAttemptId,
         { registrationKey: 'rk-dialog-retry', expiresAt: Date.now() + 300_000 },
-        { internalRetry: true, expectedAttemptId: req.expectedAttemptId },
       )!
       const retryConnecting = makeHost({
         id: req.id,
@@ -538,7 +633,7 @@ describe('SshHostDialog', () => {
     expect(await screen.findByTestId('ssh-host-progress')).toBeInTheDocument()
 
     // Superseding trackAttempt enters 'dispatching' while awaitingConnect is active; progress must stay mounted.
-    const supersedingHandle = sshKeyLifecycle.trackAttempt('gw-1', 'ssh-lifecycle')!
+    const supersedingHandle = sshKeyLifecycle.trackAttempt('gw-1', 'ssh-lifecycle', undefined, req => mockRetryConnect(req))
     await flush()
     expect(sshKeyLifecycle.stateOf('gw-1', 'ssh-lifecycle')).toBe('dispatching')
     expect(screen.getByTestId('ssh-host-progress')).toBeInTheDocument()
@@ -595,7 +690,10 @@ describe('SshHostDialog', () => {
       worker: create(WorkerSchema, { id: 'wrk-fresh', online: false }),
     })
     await waitFor(() => {
-      expect(getHubWorker).toHaveBeenCalledExactlyOnceWith('wrk-fresh')
+      expect(getHubWorker).toHaveBeenCalledExactlyOnceWith('wrk-fresh', expect.objectContaining({
+        signal: expect.any(AbortSignal),
+        timeoutMs: expect.any(Number),
+      }))
     })
     expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Waiting for remote Worker to come online...')
     expect(onConnected).not.toHaveBeenCalled()
@@ -667,7 +765,10 @@ describe('SshHostDialog', () => {
 
       expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Waiting for remote Worker to come online...')
       expect(getHubWorker).toHaveBeenCalledTimes(1)
-      expect(getHubWorker).toHaveBeenCalledWith('wrk-slow')
+      expect(getHubWorker).toHaveBeenCalledWith('wrk-slow', expect.objectContaining({
+        signal: expect.any(AbortSignal),
+        timeoutMs: expect.any(Number),
+      }))
 
       // Unrelated workers update within a poll window must not re-invoke getHubWorker.
       setWorkers([
@@ -806,5 +907,169 @@ describe('SshHostDialog', () => {
     await flush()
 
     expect(mockDiscover).toHaveBeenCalledTimes(1)
+  })
+
+  it('disables gateway switching while testing and discards stale testSshHost responses after gateway changes', async () => {
+    const firstTest = deferred<ReturnType<typeof create<typeof SshTestResultSchema>>>()
+    mockTest.mockReturnValueOnce(firstTest.promise)
+
+    const [gateways, setGateways] = createSignal<SshGatewayWorker[]>(TWO_GATEWAYS)
+    render(() => (
+      <SshHostDialog gatewayWorkers={gateways()} onClose={vi.fn()} />
+    ))
+
+    await screen.findByTestId('ssh-config-host-gpu-box')
+    fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+      target: { value: 'gpu-box' },
+    })
+    fireEvent.click(screen.getByTestId('ssh-host-test-button'))
+
+    // Gateway picker must be disabled while testing() is true.
+    expect(screen.getByTestId('ssh-gateway-picker-trigger')).toBeDisabled()
+    // Direct option click while testing must not switch gateways either.
+    fireEvent.click(screen.getByTestId('ssh-gateway-option-gw-2'))
+    expect(screen.getByTestId('ssh-gateway-picker-trigger')).toHaveTextContent('Work MacBook (local)')
+
+    // gw-1 disconnects mid-test so activeGateway shifts to gw-2.
+    setGateways([
+      { id: 'gw-2', name: 'VPC Bastion' },
+    ])
+    await flush()
+    expect(screen.getByTestId('ssh-host-test-button')).toBeEnabled()
+
+    // Stale gw-1 test response carrying HOST_KEY_UNKNOWN must NOT commit keyPrompt, testResult, or testError.
+    firstTest.resolve(create(SshTestResultSchema, {
+      reachable: false,
+      errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
+      errorMessage: 'unknown host key from gw-1',
+      hostKey: create(SshHostKeyInfoSchema, {
+        keyType: 'ssh-ed25519',
+        fingerprint: 'SHA256:stale-gw1',
+      }),
+    }))
+    await flush()
+    await flush()
+
+    expect(screen.queryByTestId('ssh-host-key-dialog')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('ssh-host-test-result')).not.toBeInTheDocument()
+    expect(screen.queryByTestId('ssh-host-test-error')).not.toBeInTheDocument()
+  })
+
+  it('locks the initial selected gateway once gatewayWorkers becomes non-empty so startup reordering does not switch mid-form', async () => {
+    const [gateways, setGateways] = createSignal<SshGatewayWorker[]>([
+      { id: 'gw-2', name: 'VPC Bastion' },
+    ])
+
+    render(() => (
+      <SshHostDialog gatewayWorkers={gateways()} onClose={vi.fn()} />
+    ))
+
+    await waitFor(() => {
+      expect(mockDiscover).toHaveBeenCalledExactlyOnceWith('gw-2', expect.objectContaining({
+        signal: expect.any(AbortSignal),
+      }))
+    })
+    expect(screen.getByTestId('ssh-config-heading')).toHaveTextContent('From ~/.ssh/config (on VPC Bastion)')
+
+    // Local gateway hydrates later and shifts to index 0; dialog must stay on gw-2.
+    setGateways([
+      { id: 'gw-1', name: 'Work MacBook', isLocal: true },
+      { id: 'gw-2', name: 'VPC Bastion' },
+    ])
+    await flush()
+
+    expect(screen.getByTestId('ssh-gateway-picker-trigger')).toHaveTextContent('VPC Bastion')
+    expect(screen.getByTestId('ssh-config-heading')).toHaveTextContent('From ~/.ssh/config (on VPC Bastion)')
+    expect(mockDiscover).toHaveBeenCalledTimes(1)
+  })
+
+  it('caches discovered ssh config hosts per gateway for the dialog session and refreshes on explicit click', async () => {
+    mockDiscover.mockImplementation(async (gwId: string) => ({
+      hosts: [
+        create(SshConfigHostSchema, {
+          alias: gwId === 'gw-1'
+            ? 'mac-host'
+            : 'bastion-host',
+          hostname: gwId === 'gw-1'
+            ? '10.0.0.1'
+            : '10.9.0.1',
+        }),
+      ],
+      sshAvailable: true,
+      sshVersion: 'OpenSSH_9.6',
+    }))
+
+    render(() => (
+      <SshHostDialog gatewayWorkers={TWO_GATEWAYS} onClose={vi.fn()} />
+    ))
+
+    expect(await screen.findByTestId('ssh-config-host-mac-host')).toBeInTheDocument()
+    expect(mockDiscover).toHaveBeenCalledTimes(1)
+
+    // Switch to gw-2 -> fetches once.
+    fireEvent.click(screen.getByTestId('ssh-gateway-picker-trigger'))
+    fireEvent.click(screen.getByTestId('ssh-gateway-option-gw-2'))
+    expect(await screen.findByTestId('ssh-config-host-bastion-host')).toBeInTheDocument()
+    expect(mockDiscover).toHaveBeenCalledTimes(2)
+
+    // Switch back to gw-1 -> served from cache without calling discoverSshConfigHosts again.
+    fireEvent.click(screen.getByTestId('ssh-gateway-picker-trigger'))
+    fireEvent.click(screen.getByTestId('ssh-gateway-option-gw-1'))
+    expect(await screen.findByTestId('ssh-config-host-mac-host')).toBeInTheDocument()
+    expect(mockDiscover).toHaveBeenCalledTimes(2)
+
+    // Explicit refresh bypasses the cache.
+    fireEvent.click(screen.getByTestId('ssh-config-refresh'))
+    await waitFor(() => {
+      expect(mockDiscover).toHaveBeenCalledTimes(3)
+    })
+  })
+
+  it('skips duplicate getHubWorker polling when verifyConnectedWorker already reports online', async () => {
+    const onClose = vi.fn()
+    const onConnected = vi.fn()
+    const connectingHost = makeHost({
+      id: 'ssh-fast',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 1n,
+    })
+    const connectedHost = makeHost({
+      id: 'ssh-fast',
+      target: 'gpu-box',
+      workerId: 'wrk-fast',
+      state: SshHostState.CONNECTED,
+      generation: 1n,
+    })
+    mockCreate.mockImplementationOnce(async () => commitConnect('gw-1', connectingHost, 'rk-fast'))
+    mockGetWorker.mockResolvedValueOnce({
+      worker: create(WorkerSchema, { id: 'wrk-fast', online: true }),
+    })
+    const getHubWorker = vi.fn()
+
+    render(() => (
+      <SshHostDialog
+        gatewayWorkers={SINGLE_GATEWAY}
+        workers={[
+          create(WorkerSchema, { id: 'gw-1', online: true }),
+        ]}
+        getHubWorker={getHubWorker}
+        onClose={onClose}
+        onConnected={onConnected}
+      />
+    ))
+
+    fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+      target: { value: 'gpu-box' },
+    })
+    fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+    await flush()
+
+    sshHostsStore.upsertHost('gw-1', connectedHost)
+    await waitFor(() => {
+      expect(onConnected).toHaveBeenCalledExactlyOnceWith({ gatewayWorkerId: 'gw-1', host: connectedHost }, 'wrk-fast')
+      expect(onClose).toHaveBeenCalledOnce()
+    })
+    expect(getHubWorker).not.toHaveBeenCalled()
   })
 })

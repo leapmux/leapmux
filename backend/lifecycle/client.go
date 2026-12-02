@@ -66,41 +66,45 @@ func (c *controlClient) RequestStop(ctx context.Context, req StopRequest) (StopR
 // RequestReconnect posts an authenticated reconnect wakeup request.
 func (c *controlClient) RequestReconnect(ctx context.Context, req ReconnectRequest) (ReconnectResponse, error) {
 	var out ReconnectResponse
-	status, err := c.doStatus(ctx, http.MethodPost, controlReconnectPath, req, &out)
+	status, refusalMsg, err := c.doStatus(ctx, http.MethodPost, controlReconnectPath, req, &out)
 	if err != nil {
 		return ReconnectResponse{}, err
 	}
 	if status == http.StatusOK {
 		return out, nil
 	}
-	if status == http.StatusConflict && out.AttemptID == req.AttemptID && !out.Accepted && out.Error == ErrInstanceStopping.Error() {
+	if status == http.StatusConflict && out.AttemptID == req.AttemptID && !out.Accepted && out.Stopping {
 		return out, ErrInstanceStopping
 	}
-	return out, fmt.Errorf("lifecycle: the control endpoint refused (%d): %s", status, out.Error)
+	msg := out.Error
+	if msg == "" {
+		msg = refusalMsg
+	}
+	return out, fmt.Errorf("lifecycle: the control endpoint refused (%d): %s", status, msg)
 }
 
 // do performs one authenticated request against the endpoint, treating any
 // non-200 status as a refusal error.
 func (c *controlClient) do(ctx context.Context, method, path string, body, out any) error {
-	status, err := c.doStatus(ctx, method, path, body, out)
+	status, refusalMsg, err := c.doStatus(ctx, method, path, body, out)
 	if err != nil {
 		return err
 	}
 	if status != http.StatusOK {
-		return fmt.Errorf("lifecycle: the control endpoint refused (%d)", status)
+		return fmt.Errorf("lifecycle: the control endpoint refused (%d): %s", status, refusalMsg)
 	}
 	return nil
 }
 
 // doStatus executes one authenticated request, decodes the JSON body into out
-// (or a refusal error message when status != 200 and out is not used for
-// structured non-200 bodies), and returns the HTTP status code.
-func (c *controlClient) doStatus(ctx context.Context, method, path string, body, out any) (int, error) {
+// (and extracts any standard refusal error string on non-200 replies), and
+// returns the HTTP status code.
+func (c *controlClient) doStatus(ctx context.Context, method, path string, body, out any) (int, string, error) {
 	var reader *bytes.Reader
 	if body != nil {
 		encoded, err := json.Marshal(body)
 		if err != nil {
-			return 0, err
+			return 0, "", err
 		}
 		reader = bytes.NewReader(encoded)
 	} else {
@@ -108,7 +112,7 @@ func (c *controlClient) doStatus(ctx context.Context, method, path string, body,
 	}
 	httpReq, err := http.NewRequestWithContext(ctx, method, "http://leapmux.local"+path, reader)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	httpReq.Header.Set("Authorization", "Bearer "+c.token)
 	if body != nil {
@@ -116,7 +120,7 @@ func (c *controlClient) doStatus(ctx context.Context, method, path string, body,
 	}
 	resp, err := c.http.Do(httpReq)
 	if err != nil {
-		return 0, err
+		return 0, "", err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	if resp.StatusCode != http.StatusOK {
@@ -126,15 +130,12 @@ func (c *controlClient) doStatus(ctx context.Context, method, path string, body,
 			Error string `json:"error"`
 		}
 		_ = json.Unmarshal(rawBody, &refusal)
-		if method == http.MethodPost && path == controlReconnectPath {
-			return resp.StatusCode, nil
-		}
-		return resp.StatusCode, fmt.Errorf("lifecycle: the control endpoint refused (%d): %s", resp.StatusCode, refusal.Error)
+		return resp.StatusCode, refusal.Error, nil
 	}
 	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
-		return resp.StatusCode, err
+		return resp.StatusCode, "", err
 	}
-	return resp.StatusCode, nil
+	return resp.StatusCode, "", nil
 }
 
 // Observe reconciles the evidence about one instance into a Status:

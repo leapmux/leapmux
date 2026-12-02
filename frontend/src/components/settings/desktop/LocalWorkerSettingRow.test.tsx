@@ -2,6 +2,7 @@
 import type { LocalWorkerStatus, PlatformCapabilities } from '~/api/platformBridge'
 import type { WorkerTrustScope } from '~/context/AuthContext'
 import { cleanup, fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { storageAccountFor, TEST_HUB } from '~/lib/browserStorage'
 import { deferred, flush } from '~/test-support/async'
@@ -31,23 +32,30 @@ const mockCaps = vi.hoisted(() => ({
 
 const mockGetStatus = vi.hoisted(() => vi.fn())
 const mockSetEnabled = vi.hoisted(() => vi.fn())
-const mockOnStatusChanged = vi.hoisted(() => vi.fn())
 const mockCheckFda = vi.hoisted(() => vi.fn())
 const mockOpenFda = vi.hoisted(() => vi.fn())
 const mockConfirmStop = vi.hoisted(() => vi.fn())
+const mockStatusState = vi.hoisted(() => ({
+  get: (): LocalWorkerStatus | null => null,
+  set: (_next: LocalWorkerStatus | null) => {},
+}))
+
+const [mockStatus, setMockStatus] = createSignal<LocalWorkerStatus | null>(null)
+mockStatusState.get = mockStatus
+mockStatusState.set = setMockStatus
 
 vi.mock('~/api/platformBridge', () => ({
   getCapabilities: () => mockCaps.value,
   platformBridge: {
+    localWorkerStatus: () => mockStatusState.get(),
     getLocalWorkerStatus: (...a: unknown[]) => mockGetStatus(...a),
     setLocalWorkerEnabled: (...a: unknown[]) => mockSetEnabled(...a),
-    onLocalWorkerStatusChanged: (...a: unknown[]) => mockOnStatusChanged(...a),
     checkFullDiskAccess: (...a: unknown[]) => mockCheckFda(...a),
     openFullDiskAccessSettings: (...a: unknown[]) => mockOpenFda(...a),
   },
 }))
 
-vi.mock('~/lib/soloStopConfirm', () => ({
+vi.mock('~/lib/localStopConfirm', () => ({
   requestStopLocalWorkerConfirm: (...a: unknown[]) => mockConfirmStop(...a),
 }))
 
@@ -58,13 +66,9 @@ vi.mock('~/context/AuthContext', () => ({
   }),
 }))
 
-let statusListener: ((status: LocalWorkerStatus) => void) | undefined
-let unlistenMock: ReturnType<typeof vi.fn<() => void>>
-
 beforeEach(() => {
   vi.clearAllMocks()
-  statusListener = undefined
-  unlistenMock = vi.fn<() => void>()
+  setMockStatus(null)
   mockCaps.value = { ...DISTRIBUTED_CAPS }
   currentScope = {
     userId: 'user-1',
@@ -72,16 +76,16 @@ beforeEach(() => {
     generation: 1,
     signal: new AbortController().signal,
   }
-  mockGetStatus.mockResolvedValue({
-    enabled: false,
-    state: 'disabled',
-    workerId: '',
-    errorMessage: '',
-    resetEpoch: 0,
-  } satisfies LocalWorkerStatus)
-  mockOnStatusChanged.mockImplementation(async (cb: (status: LocalWorkerStatus) => void) => {
-    statusListener = cb
-    return unlistenMock
+  mockGetStatus.mockImplementation(async () => {
+    const status: LocalWorkerStatus = {
+      enabled: false,
+      state: 'disabled',
+      workerId: '',
+      errorMessage: '',
+      resetEpoch: 1,
+    }
+    setMockStatus(status)
+    return status
   })
   mockCheckFda.mockResolvedValue(true)
   mockOpenFda.mockResolvedValue(undefined)
@@ -98,17 +102,20 @@ describe('LocalWorkerSettingRow', () => {
     const { container } = render(() => <LocalWorkerSettingRow />)
     expect(container.firstChild).toBeNull()
     expect(mockGetStatus).not.toHaveBeenCalled()
-    expect(mockOnStatusChanged).not.toHaveBeenCalled()
   })
 
-  it('fetches status, toggles ON without busy confirmation, and updates live from status events', async () => {
-    mockSetEnabled.mockResolvedValueOnce({
-      enabled: true,
-      state: 'starting',
-      workerId: '',
-      errorMessage: '',
-      resetEpoch: 0,
-    } satisfies LocalWorkerStatus)
+  it('fetches status, toggles ON without busy confirmation, and updates live from localWorkerStatus signal', async () => {
+    mockSetEnabled.mockImplementationOnce(async () => {
+      const next: LocalWorkerStatus = {
+        enabled: true,
+        state: 'starting',
+        workerId: '',
+        errorMessage: '',
+        resetEpoch: 1,
+      }
+      setMockStatus(next)
+      return next
+    })
 
     render(() => <LocalWorkerSettingRow />)
 
@@ -124,12 +131,12 @@ describe('LocalWorkerSettingRow', () => {
     expect(mockConfirmStop).not.toHaveBeenCalled()
     expect(screen.getByTestId('local-worker-status')).toHaveTextContent('Starting...')
 
-    statusListener?.({
+    setMockStatus({
       enabled: true,
       state: 'connected',
       workerId: 'wrk_01J9',
       errorMessage: '',
-      resetEpoch: 0,
+      resetEpoch: 1,
     })
     await waitFor(() => {
       expect(screen.getByTestId('local-worker-status')).toHaveTextContent('Connected')
@@ -138,13 +145,17 @@ describe('LocalWorkerSettingRow', () => {
   })
 
   it('requires busy-work confirmation before toggling OFF and reverts switch when cancelled', async () => {
-    mockGetStatus.mockResolvedValueOnce({
-      enabled: true,
-      state: 'connected',
-      workerId: 'wrk_01J9',
-      errorMessage: '',
-      resetEpoch: 0,
-    } satisfies LocalWorkerStatus)
+    mockGetStatus.mockImplementationOnce(async () => {
+      const next: LocalWorkerStatus = {
+        enabled: true,
+        state: 'connected',
+        workerId: 'wrk_01J9',
+        errorMessage: '',
+        resetEpoch: 1,
+      }
+      setMockStatus(next)
+      return next
+    })
     mockConfirmStop.mockResolvedValueOnce(false)
 
     render(() => <LocalWorkerSettingRow />)
@@ -160,13 +171,17 @@ describe('LocalWorkerSettingRow', () => {
 
     // Confirm busy confirmation -> stops local Worker.
     mockConfirmStop.mockResolvedValueOnce(true)
-    mockSetEnabled.mockResolvedValueOnce({
-      enabled: false,
-      state: 'disabled',
-      workerId: '',
-      errorMessage: '',
-      resetEpoch: 0,
-    } satisfies LocalWorkerStatus)
+    mockSetEnabled.mockImplementationOnce(async () => {
+      const next: LocalWorkerStatus = {
+        enabled: false,
+        state: 'disabled',
+        workerId: '',
+        errorMessage: '',
+        resetEpoch: 1,
+      }
+      setMockStatus(next)
+      return next
+    })
 
     fireEvent.click(toggle)
     await waitFor(() => {
@@ -185,17 +200,16 @@ describe('LocalWorkerSettingRow', () => {
     expect(mockOpenFda).toHaveBeenCalledOnce()
   })
 
-  it('ignores stale getLocalWorkerStatus and setLocalWorkerEnabled replies after a newer status push event', async () => {
+  it('clears prior errors on live status updates and ignores stale getLocalWorkerStatus rejections', async () => {
     const initialStatus = deferred<LocalWorkerStatus>()
     mockGetStatus.mockReturnValueOnce(initialStatus.promise)
 
     render(() => <LocalWorkerSettingRow />)
 
     const toggle = await screen.findByTestId('local-worker-toggle') as HTMLInputElement
-    await waitFor(() => expect(statusListener).toBeDefined())
 
-    // Live push event reports CONNECTED while initial getLocalWorkerStatus is still pending.
-    statusListener?.({
+    // Live status signal reports CONNECTED while initial getLocalWorkerStatus is still pending.
+    setMockStatus({
       enabled: true,
       state: 'connected',
       workerId: 'wrk_live',
@@ -207,27 +221,19 @@ describe('LocalWorkerSettingRow', () => {
       expect(toggle.checked).toBe(true)
     })
 
-    // Late initial getLocalWorkerStatus resolves with stale STARTING; must not overwrite CONNECTED.
-    initialStatus.resolve({
-      enabled: true,
-      state: 'starting',
-      workerId: '',
-      errorMessage: '',
-      resetEpoch: 1,
-    })
+    // Late initial getLocalWorkerStatus rejects after live status arrived; must not show stale error.
+    initialStatus.reject(new Error('stale read error'))
     await flush()
+    expect(screen.queryByTestId('local-worker-error')).not.toBeInTheDocument()
     expect(screen.getByTestId('local-worker-status')).toHaveTextContent('Connected')
     expect(screen.getByTestId('local-worker-id')).toHaveTextContent('(wrk_live)')
 
-    // Toggle OFF starts pending setLocalWorkerEnabled; while pending, push event reports CONNECTED (or DISABLED).
-    const toggleDeferred = deferred<LocalWorkerStatus>()
-    mockSetEnabled.mockReturnValueOnce(toggleDeferred.promise)
-
+    // Toggle failure displays error, and a subsequent live status update clears it.
+    mockSetEnabled.mockRejectedValueOnce(new Error('sidecar busy'))
     fireEvent.click(toggle)
-    await waitFor(() => expect(mockSetEnabled).toHaveBeenCalledExactlyOnceWith(currentScope, false))
+    expect(await screen.findByTestId('local-worker-error')).toHaveTextContent('sidecar busy')
 
-    // Newer push event arrives while setLocalWorkerEnabled is pending (e.g. re-enabled or deregistered).
-    statusListener?.({
+    setMockStatus({
       enabled: false,
       state: 'disabled',
       workerId: '',
@@ -235,20 +241,9 @@ describe('LocalWorkerSettingRow', () => {
       resetEpoch: 2,
     })
     await waitFor(() => {
+      expect(screen.queryByTestId('local-worker-error')).not.toBeInTheDocument()
       expect(screen.getByTestId('local-worker-status')).toHaveTextContent('Disabled')
       expect(toggle.checked).toBe(false)
     })
-
-    // Stale setLocalWorkerEnabled resolves with an outdated status; must not overwrite DISABLED.
-    toggleDeferred.resolve({
-      enabled: true,
-      state: 'stopping',
-      workerId: 'wrk_live',
-      errorMessage: '',
-      resetEpoch: 1,
-    })
-    await flush()
-    expect(screen.getByTestId('local-worker-status')).toHaveTextContent('Disabled')
-    expect(toggle.checked).toBe(false)
   })
 })

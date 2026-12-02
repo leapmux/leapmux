@@ -170,11 +170,41 @@ type Config struct {
 	// Callbacks must not block waiting on Session.Done because readLoop drains
 	// control callbacks before closing Done on EOF or read error.
 	OnControl func(payload []byte)
+}
 
-	// AcceptFilter optionally inspects incoming FrameOpen requests. Returning a
-	// non-nil error rejects the stream with FrameOpenAck (FlagReject) carrying
-	// err.Error().
-	AcceptFilter func(streamID uint32) error
+const maxIdleFrameQueueCap = 64
+
+var (
+	payloadPool4K  = sync.Pool{New: func() any { b := make([]byte, 4*1024); return &b }}
+	payloadPool32K = sync.Pool{New: func() any { b := make([]byte, 32*1024); return &b }}
+	payloadPool64K = sync.Pool{New: func() any { b := make([]byte, MaxPayloadLen); return &b }}
+)
+
+func borrowPayloadBuf(n int) (*[]byte, []byte) {
+	var bp *[]byte
+	switch {
+	case n <= 4*1024:
+		bp = payloadPool4K.Get().(*[]byte)
+	case n <= 32*1024:
+		bp = payloadPool32K.Get().(*[]byte)
+	default:
+		bp = payloadPool64K.Get().(*[]byte)
+	}
+	return bp, (*bp)[:n]
+}
+
+func releasePayloadBuf(bp *[]byte) {
+	if bp == nil {
+		return
+	}
+	switch cap(*bp) {
+	case 4 * 1024:
+		payloadPool4K.Put(bp)
+	case 32 * 1024:
+		payloadPool32K.Put(bp)
+	case MaxPayloadLen:
+		payloadPool64K.Put(bp)
+	}
 }
 
 type frame struct {
@@ -182,8 +212,52 @@ type frame struct {
 	flags     uint8
 	streamID  uint32
 	payload   []byte
+	pooledBuf *[]byte
 	priority  bool
 	flushed   chan error
+}
+
+type frameQueue struct {
+	items []frame
+	head  int
+}
+
+func (q *frameQueue) push(f frame) {
+	q.items = append(q.items, f)
+}
+
+func (q *frameQueue) pop() (frame, bool) {
+	if q.head >= len(q.items) {
+		return frame{}, false
+	}
+	f := q.items[q.head]
+	q.items[q.head] = frame{}
+	q.head++
+	if q.head == len(q.items) {
+		if cap(q.items) > maxIdleFrameQueueCap {
+			q.items = nil
+		} else {
+			q.items = q.items[:0]
+		}
+		q.head = 0
+	} else if q.head >= maxIdleFrameQueueCap && q.head*2 >= len(q.items) {
+		n := copy(q.items, q.items[q.head:])
+		clear(q.items[n:])
+		q.items = q.items[:n]
+		q.head = 0
+	}
+	return f, true
+}
+
+func (q *frameQueue) drain(release func(frame)) {
+	for q.head < len(q.items) {
+		f := q.items[q.head]
+		q.items[q.head] = frame{}
+		q.head++
+		release(f)
+	}
+	q.items = nil
+	q.head = 0
 }
 
 // Session multiplexes bidirectional streams and control frames over a single
@@ -197,7 +271,6 @@ type Session struct {
 	keepaliveInterval time.Duration
 	keepaliveTimeout  time.Duration
 	onControl         func([]byte)
-	acceptFilter      func(uint32) error
 
 	mu          sync.Mutex
 	closed      bool
@@ -207,10 +280,8 @@ type Session struct {
 	openWaiters map[uint32]chan error
 
 	outMu     sync.Mutex
-	hiOut     []frame
-	hiHead    int
-	loOut     []frame
-	loHead    int
+	hiOut     frameQueue
+	loOut     frameQueue
 	outNotify chan struct{}
 
 	acceptCh   chan *Stream
@@ -251,7 +322,6 @@ func New(r io.Reader, w io.Writer, cfg Config) *Session {
 		keepaliveInterval: interval,
 		keepaliveTimeout:  timeout,
 		onControl:         cfg.OnControl,
-		acceptFilter:      cfg.AcceptFilter,
 		nextID:            startID,
 		streams:           make(map[uint32]*Stream),
 		openWaiters:       make(map[uint32]chan error),
@@ -482,9 +552,9 @@ func (s *Session) enqueue(f frame) error {
 
 	s.outMu.Lock()
 	if f.priority {
-		s.hiOut = append(s.hiOut, f)
+		s.hiOut.push(f)
 	} else {
-		s.loOut = append(s.loOut, f)
+		s.loOut.push(f)
 	}
 	s.outMu.Unlock()
 
@@ -498,31 +568,33 @@ func (s *Session) enqueue(f frame) error {
 func (s *Session) popOutbound() (frame, bool) {
 	s.outMu.Lock()
 	defer s.outMu.Unlock()
-	if s.hiHead < len(s.hiOut) {
-		f := s.hiOut[s.hiHead]
-		s.hiOut[s.hiHead] = frame{}
-		s.hiHead++
-		if s.hiHead == len(s.hiOut) {
-			s.hiOut = s.hiOut[:0]
-			s.hiHead = 0
-		}
+	if f, ok := s.hiOut.pop(); ok {
 		return f, true
 	}
-	if s.loHead < len(s.loOut) {
-		f := s.loOut[s.loHead]
-		s.loOut[s.loHead] = frame{}
-		s.loHead++
-		if s.loHead == len(s.loOut) {
-			s.loOut = s.loOut[:0]
-			s.loHead = 0
+	return s.loOut.pop()
+}
+
+func (s *Session) drainOutbound(cause error) {
+	s.outMu.Lock()
+	defer s.outMu.Unlock()
+	release := func(f frame) {
+		releasePayloadBuf(f.pooledBuf)
+		if f.flushed != nil {
+			select {
+			case f.flushed <- cause:
+			default:
+			}
 		}
-		return f, true
 	}
-	return frame{}, false
+	s.hiOut.drain(release)
+	s.loOut.drain(release)
 }
 
 func (s *Session) writeLoop() {
-	defer s.bgWG.Done()
+	defer func() {
+		s.drainOutbound(s.closedError())
+		s.bgWG.Done()
+	}()
 	bw := bufio.NewWriterSize(s.w, 64*1024)
 	var hdr [HeaderSize]byte
 	for {
@@ -549,6 +621,7 @@ func (s *Session) writeLoop() {
 		binary.BigEndian.PutUint32(hdr[7:11], uint32(len(f.payload)))
 
 		if err := writeAll(bw, hdr[:]); err != nil {
+			releasePayloadBuf(f.pooledBuf)
 			if f.flushed != nil {
 				f.flushed <- err
 			}
@@ -556,13 +629,17 @@ func (s *Session) writeLoop() {
 			return
 		}
 		if len(f.payload) > 0 {
-			if err := writeAll(bw, f.payload); err != nil {
+			err := writeAll(bw, f.payload)
+			releasePayloadBuf(f.pooledBuf)
+			if err != nil {
 				if f.flushed != nil {
 					f.flushed <- err
 				}
 				s.closeWithError(err)
 				return
 			}
+		} else {
+			releasePayloadBuf(f.pooledBuf)
 		}
 		if f.flushed != nil {
 			err := bw.Flush()
@@ -704,21 +781,18 @@ func (s *Session) handleOpen(streamID uint32) error {
 		return fmt.Errorf("%w: FrameOpen wrong parity for streamID %d", ErrProtocol, streamID)
 	}
 
-	if s.acceptFilter != nil {
-		if rejectErr := s.acceptFilter(streamID); rejectErr != nil {
-			msg := []byte(rejectErr.Error())
-			if len(msg) > MaxPayloadLen {
-				msg = msg[:MaxPayloadLen]
-			}
-			_ = s.enqueue(frame{
-				frameType: FrameOpenAck,
-				flags:     FlagReject,
-				streamID:  streamID,
-				payload:   msg,
-				priority:  true,
-			})
-			return nil
-		}
+	// Never block readLoop when Accept() is not draining: readLoop is the sole
+	// producer for acceptCh, so checking capacity before sending FrameOpenAck
+	// guarantees a non-blocking send below and cleanly rejects overflow opens.
+	if len(s.acceptCh) >= cap(s.acceptCh) {
+		_ = s.enqueue(frame{
+			frameType: FrameOpenAck,
+			flags:     FlagReject,
+			streamID:  streamID,
+			payload:   []byte("accept queue full"),
+			priority:  true,
+		})
+		return nil
 	}
 
 	s.mu.Lock()
@@ -741,6 +815,7 @@ func (s *Session) handleOpen(streamID uint32) error {
 		priority:  true,
 	}); err != nil {
 		s.removeStream(streamID)
+		st.markClosed(err)
 		return nil
 	}
 
@@ -749,6 +824,11 @@ func (s *Session) handleOpen(streamID uint32) error {
 	case <-s.doneCh:
 		s.removeStream(streamID)
 		st.markClosed(s.closedError())
+	default:
+		// Defensive fallback: reject cleanly if acceptCh filled unexpectedly.
+		s.removeStream(streamID)
+		st.markClosed(ErrStreamClosed)
+		_ = s.enqueue(frame{frameType: FrameClose, streamID: streamID, priority: true})
 	}
 	return nil
 }
@@ -926,9 +1006,36 @@ func newStream(s *Session, id uint32) *Stream {
 	}
 }
 
-// ID returns the stream's wire identifier.
-func (st *Stream) ID() uint32 {
-	return st.id
+type waitOutcome int
+
+const (
+	waitNotified waitOutcome = iota
+	waitDeadlineExceeded
+	waitSessionClosed
+)
+
+func (st *Stream) waitForSignal(notify <-chan struct{}, dl time.Time, dlCh <-chan struct{}, timerTag string) waitOutcome {
+	var timer *quartz.Timer
+	var timerC <-chan time.Time
+	if !dl.IsZero() {
+		rem := dl.Sub(st.session.clock.Now())
+		if rem <= 0 {
+			return waitDeadlineExceeded
+		}
+		timer = st.session.clock.NewTimer(rem, timerTag)
+		timerC = timer.C
+		defer timer.Stop(timerTag)
+	}
+	select {
+	case <-notify:
+		return waitNotified
+	case <-dlCh:
+		return waitNotified
+	case <-timerC:
+		return waitDeadlineExceeded
+	case <-st.session.doneCh:
+		return waitSessionClosed
+	}
 }
 
 func (st *Stream) signalReadLocked() {
@@ -1057,32 +1164,11 @@ func (st *Stream) Read(p []byte) (int, error) {
 		}
 		st.mu.Unlock()
 
-		var timer *quartz.Timer
-		var timerC <-chan time.Time
-		if !dl.IsZero() {
-			rem := dl.Sub(st.session.clock.Now())
-			if rem <= 0 {
-				return 0, os.ErrDeadlineExceeded
-			}
-			timer = st.session.clock.NewTimer(rem, StreamReadDeadlineTimerTag)
-			timerC = timer.C
-		}
-
-		select {
-		case <-st.readNotify:
-			if timer != nil {
-				timer.Stop(StreamReadDeadlineTimerTag)
-			}
-		case <-dlCh:
-			if timer != nil {
-				timer.Stop(StreamReadDeadlineTimerTag)
-			}
-		case <-timerC:
+		switch st.waitForSignal(st.readNotify, dl, dlCh, StreamReadDeadlineTimerTag) {
+		case waitNotified:
+		case waitDeadlineExceeded:
 			return 0, os.ErrDeadlineExceeded
-		case <-st.session.doneCh:
-			if timer != nil {
-				timer.Stop(StreamReadDeadlineTimerTag)
-			}
+		case waitSessionClosed:
 			// Drain any final buffered bytes before reporting EOF/closed error.
 			st.mu.Lock()
 			hasData := st.readBuf.Len() > 0
@@ -1141,18 +1227,21 @@ func (st *Stream) Write(p []byte) (int, error) {
 				chunkLen = st.sendWindow
 			}
 			st.sendWindow -= chunkLen
-			chunk := make([]byte, chunkLen)
-			copy(chunk, p[written:written+chunkLen])
 			st.mu.Unlock()
+
+			bp, chunk := borrowPayloadBuf(chunkLen)
+			copy(chunk, p[written:written+chunkLen])
 
 			err := st.session.enqueue(frame{
 				frameType: FrameData,
 				streamID:  st.id,
 				payload:   chunk,
+				pooledBuf: bp,
 				priority:  false,
 			})
 			st.writeMu.Unlock()
 			if err != nil {
+				releasePayloadBuf(bp)
 				return written, err
 			}
 			written += chunkLen
@@ -1161,32 +1250,11 @@ func (st *Stream) Write(p []byte) (int, error) {
 		st.mu.Unlock()
 		st.writeMu.Unlock()
 
-		var timer *quartz.Timer
-		var timerC <-chan time.Time
-		if !dl.IsZero() {
-			rem := dl.Sub(st.session.clock.Now())
-			if rem <= 0 {
-				return written, os.ErrDeadlineExceeded
-			}
-			timer = st.session.clock.NewTimer(rem, StreamWriteDeadlineTimerTag)
-			timerC = timer.C
-		}
-
-		select {
-		case <-st.writeNotify:
-			if timer != nil {
-				timer.Stop(StreamWriteDeadlineTimerTag)
-			}
-		case <-dlCh:
-			if timer != nil {
-				timer.Stop(StreamWriteDeadlineTimerTag)
-			}
-		case <-timerC:
+		switch st.waitForSignal(st.writeNotify, dl, dlCh, StreamWriteDeadlineTimerTag) {
+		case waitNotified:
+		case waitDeadlineExceeded:
 			return written, os.ErrDeadlineExceeded
-		case <-st.session.doneCh:
-			if timer != nil {
-				timer.Stop(StreamWriteDeadlineTimerTag)
-			}
+		case waitSessionClosed:
 			return written, st.session.closedError()
 		}
 	}

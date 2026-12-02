@@ -1741,9 +1741,9 @@ func TestConnectWithReconnect_StaleWakeWhileConnectedPreservesRetryDelay(t *test
 			if n == 1 {
 				// Simulate a live connected stream receiving a stale WakeReconnect,
 				// followed by a Hub shutdown with a 10s retry delay.
-				c.identityReceived.Store(true)
+				c.streamAdmitted.Store(true)
 				c.WakeReconnect()
-				c.identityReceived.Store(false)
+				c.streamAdmitted.Store(false)
 				c.hubRetryDelay.Store(10)
 				return errors.New("hub shutting down")
 			}
@@ -1758,4 +1758,63 @@ func TestConnectWithReconnect_StaleWakeWhileConnectedPreservesRetryDelay(t *test
 	testutil.AdvanceAndAwaitStop(t, testCtx, clock, 10*time.Second, reqStop)
 	assert.Equal(t, 2, requireReceive(t, attempts, "attempt 2 did not run after hubRetryDelay"))
 	require.NoError(t, requireReceive(t, done, "connectWithReconnect did not return"))
+}
+
+func TestConnectWithReconnect_WakeReconnectWorksAfterAdmittedStreamDisconnect(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	c := newTestClient(t, "http://127.0.0.1:1", WithClock(clock))
+	testCtx := testutil.DeadlineContext(t)
+
+	boNew, boStop := testutil.NewTimerTraps(t, clock, hubReconnectTimerTag)
+	dials := make(chan int, 4)
+	var dialCount atomic.Int32
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	c.dialStream = func(context.Context, string) (hubStream, error) {
+		n := int(dialCount.Add(1))
+		dials <- n
+		switch n {
+		case 1:
+			// First connection delivers WorkerIdentity (setting identityReceived=true)
+			// and then disconnects.
+			stream := newFakeHubStream(nil, errors.New("bridge dropped"))
+			stream.messages = []*leapmuxv1.ConnectResponse{
+				{Payload: &leapmuxv1.ConnectResponse_WorkerIdentity{WorkerIdentity: &leapmuxv1.WorkerIdentity{RegisteredBy: "owner"}}},
+			}
+			close(stream.receiveOK)
+			return stream, nil
+		case 2:
+			// Second dial fails immediately, parking in reconnect backoff again.
+			return nil, errors.New("temporary dial failure")
+		default:
+			cancel()
+			return nil, context.Canceled
+		}
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- c.ConnectWithReconnect(ctx, "token")
+	}()
+
+	// First dial connects, receives WorkerIdentity, then disconnects into backoff.
+	assert.Equal(t, 1, requireReceive(t, dials, "dial 1 did not run"))
+	testutil.WaitForTimer(t, testCtx, boNew)
+	assert.False(t, c.streamAdmitted.Load(), "streamAdmitted must be cleared when Connect exits")
+
+	// WakeReconnect must interrupt backoff immediately after an admitted stream drops.
+	c.WakeReconnect()
+	boStop.MustWait(testCtx).MustRelease(testCtx)
+
+	// Dial 2 fails before reaching stream setup and enters backoff again.
+	assert.Equal(t, 2, requireReceive(t, dials, "dial 2 did not wake from backoff"))
+	testutil.WaitForTimer(t, testCtx, boNew)
+	c.WakeReconnect()
+	boStop.MustWait(testCtx).MustRelease(testCtx)
+
+	assert.Equal(t, 3, requireReceive(t, dials, "dial 3 did not wake from backoff after failed dial"))
+	require.NoError(t, requireReceive(t, done, "ConnectWithReconnect did not return"))
 }

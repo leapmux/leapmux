@@ -1,13 +1,12 @@
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { equals } from '@bufbuild/protobuf'
 import { createMemo, createSignal, getOwner, onCleanup, onMount } from 'solid-js'
-import { getCapabilities, localWorkerId } from '~/api/platformBridge'
-import { deriveSshGatewayWorkers } from '~/components/workers/sshHostFormat'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { useWorkerHomeDir } from '~/hooks/useWorkerHomeDir'
 import { formatErrorMessage } from '~/lib/errors'
 import { createIdentityCache } from '~/lib/identityCache'
 import { listAllWorkers } from '~/lib/listAllWorkers'
+import { deriveCurrentSshGatewayWorkers } from '~/lib/sshGateways'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { resetOnlinePrefetch, shouldPrefetchOnline, workerInfoStore } from '~/stores/workerInfo.store'
 
@@ -67,6 +66,7 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
     keyOf: w => w.id,
     equals: (cached, fresh) => equals(WorkerSchema, cached, fresh),
   })
+  const [allWorkers, setAllWorkers] = createSignal<Worker[]>([])
   const [workers, setWorkers] = createSignal<Worker[]>([])
   // singleWorkerId seeds workerId synchronously so dialogs locked to a
   // worker render against it from the first paint — no flash of empty
@@ -120,10 +120,12 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
   const fetchWorkers = async () => {
     const gen = ++fetchGen
     try {
-      const workers = await listAllWorkers()
+      const fetched = await listAllWorkers()
       if (disposed || gen !== fetchGen)
         return false
-      const online = workerIdentity.stabilize(workers.filter(b => b.online))
+      const all = workerIdentity.stabilize(fetched)
+      const online = all.filter(b => b.online)
+      setAllWorkers(all)
       setWorkers(online)
       if (online.length > 0 && !workerId()) {
         // Prefer the caller's preselected worker when it's online; fall
@@ -241,21 +243,14 @@ export function createWorkerDialogContext(options: WorkerDialogContextOptions = 
       setWorkerId(connectedWorkerId)
   }
 
-  const sshGatewayWorkers = createMemo(() => {
-    const caps = getCapabilities()
-    return deriveSshGatewayWorkers(workers(), workerInfoStore.workerInfo, {
-      localSolo: caps.localSolo,
-      localWorkerId: caps.localWorker
-        ? localWorkerId()
-        : '',
-    })
-  })
+  const sshGatewayWorkers = createMemo(() => deriveCurrentSshGatewayWorkers(workers()))
 
   return {
     // Worker selection
     workerId,
     setWorkerId,
     workers,
+    allWorkers,
     workersRefreshing,
     refreshWorkers,
     prefetchOnlineWorkerInfos,

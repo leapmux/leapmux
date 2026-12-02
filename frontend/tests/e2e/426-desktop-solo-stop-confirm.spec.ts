@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test'
-import type { LocalWorkerStatus, SoloBusyWork } from '../../src/api/platformBridge'
+import type { LocalBusyWork, LocalWorkerStatus } from '../../src/api/platformBridge'
 import { expect } from '@playwright/test'
 import {
   TAURI_EVENT_APP_CONFIRM_QUIT,
@@ -18,16 +18,16 @@ import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { createGitRepo } from './helpers/worktree'
 
 interface SoloStopHarness {
-  busyWork: SoloBusyWork
+  busyWork: LocalBusyWork
   ackedPromptIds: number[]
   resolutions: Array<{ promptId: number, confirm: boolean }>
   switchModeCalls: number
   externalAppOpens: { appId: string, path: string }[]
-  emitQuitConfirm: (promptId: number, busyWork: SoloBusyWork) => void
-  setBusyWork: (busyWork: SoloBusyWork) => void
+  emitQuitConfirm: (promptId: number, busyWork: LocalBusyWork) => void
+  setBusyWork: (busyWork: LocalBusyWork) => void
 }
 
-const SAMPLE_BUSY_WORK: SoloBusyWork = {
+const SAMPLE_BUSY_WORK: LocalBusyWork = {
   agents: [
     {
       tabId: 'tab-agent-1',
@@ -49,7 +49,7 @@ const SAMPLE_BUSY_WORK: SoloBusyWork = {
   ],
 }
 
-const EMPTY_BUSY_WORK: SoloBusyWork = {
+const EMPTY_BUSY_WORK: LocalBusyWork = {
   agents: [],
   terminals: [],
 }
@@ -58,7 +58,7 @@ const EMPTY_BUSY_WORK: SoloBusyWork = {
  * Installs a mock Tauri Solo-mode bridge before page load so the desktop shell
  * UI, quit-confirmation host, and switch-mode menu item run under Playwright.
  */
-async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: SoloBusyWork) {
+async function addSoloDesktopMockInitScript(page: Page, initialBusyWork: LocalBusyWork) {
   await installDesktopBridgeMock(page)
   await page.addInitScript(({ quitEvent, initialBusyWork }) => {
     const win = window as any
@@ -231,7 +231,7 @@ test('opens the active tab in a local app only for the bundled Worker', async ({
   }
 })
 
-async function emitQuitConfirm(page: Page, promptId: number, busyWork: SoloBusyWork) {
+async function emitQuitConfirm(page: Page, promptId: number, busyWork: LocalBusyWork) {
   await page.evaluate(
     ({ promptId, busyWork }) => {
       const h = (window as unknown as { __soloStopHarness: SoloStopHarness }).__soloStopHarness
@@ -252,7 +252,7 @@ test.describe('desktop Solo stop confirmation', () => {
   test('displays busy agent and terminal details for quit events, ignores Enter, and cancels cleanly', async ({ page }) => {
     await emitQuitConfirm(page, 101, SAMPLE_BUSY_WORK)
 
-    const dialog = page.getByTestId('solo-stop-confirm-dialog')
+    const dialog = page.getByTestId('local-stop-confirm-dialog')
     await expect(dialog).toBeVisible()
     await expect(dialog.getByRole('heading', { name: 'Quit LeapMux' })).toBeVisible()
     await expect(dialog).toContainText('Quitting stops work in 2 tabs:')
@@ -272,7 +272,7 @@ test.describe('desktop Solo stop confirmation', () => {
       switchModeCalls: 0,
     })
 
-    await dialog.getByTestId('solo-stop-confirm-cancel').click()
+    await dialog.getByTestId('local-stop-confirm-cancel').click()
     await expect(dialog).not.toBeVisible()
     expect(await readHarnessState(page)).toEqual({
       ackedPromptIds: [101],
@@ -286,10 +286,10 @@ test.describe('desktop Solo stop confirmation', () => {
   test('requires two clicks on Quit anyway before resolving the quit confirmation as true', async ({ page }) => {
     await emitQuitConfirm(page, 102, SAMPLE_BUSY_WORK)
 
-    const dialog = page.getByTestId('solo-stop-confirm-dialog')
+    const dialog = page.getByTestId('local-stop-confirm-dialog')
     await expect(dialog).toBeVisible()
 
-    const confirmBtn = dialog.getByTestId('solo-stop-confirm-confirm')
+    const confirmBtn = dialog.getByTestId('local-stop-confirm-confirm')
     await expect(confirmBtn).toHaveAccessibleName('Quit anyway')
 
     await confirmBtn.click()
@@ -315,13 +315,13 @@ test.describe('desktop Solo stop confirmation', () => {
     await page.getByTestId('app-menu-trigger').click()
     await page.getByRole('menuitem', { name: 'Switch mode...' }).click()
 
-    const dialog = page.getByTestId('solo-stop-confirm-dialog')
+    const dialog = page.getByTestId('local-stop-confirm-dialog')
     await expect(dialog).toBeVisible()
     await expect(dialog.getByRole('heading', { name: 'Switch mode' })).toBeVisible()
     await expect(dialog).toContainText('Switching mode stops work in 2 tabs:')
 
     // Cancelling leaves no fade overlay and skips switch_mode.
-    await dialog.getByTestId('solo-stop-confirm-cancel').click()
+    await dialog.getByTestId('local-stop-confirm-cancel').click()
     await expect(dialog).not.toBeVisible()
     expect(await page.locator('[style*="2147483647"]').count()).toBe(0)
     expect((await readHarnessState(page)).switchModeCalls).toBe(0)
@@ -331,7 +331,7 @@ test.describe('desktop Solo stop confirmation', () => {
     await page.getByRole('menuitem', { name: 'Switch mode...' }).click()
     await expect(dialog).toBeVisible()
 
-    const confirmBtn = dialog.getByTestId('solo-stop-confirm-confirm')
+    const confirmBtn = dialog.getByTestId('local-stop-confirm-confirm')
     await expect(confirmBtn).toHaveAccessibleName('Switch mode anyway')
     await confirmBtn.click()
     await expect(confirmBtn).toHaveAccessibleName('Confirm?')
@@ -351,7 +351,7 @@ test.describe('desktop Solo stop confirmation', () => {
     await page.getByTestId('app-menu-trigger').click()
     await page.getByRole('menuitem', { name: 'Switch mode...' }).click()
 
-    await expect(page.getByTestId('solo-stop-confirm-dialog')).toHaveCount(0)
+    await expect(page.getByTestId('local-stop-confirm-dialog')).toHaveCount(0)
     await expect.poll(async () => (await readHarnessState(page)).switchModeCalls).toBe(1)
   })
 
@@ -365,12 +365,12 @@ test.describe('desktop Solo stop confirmation', () => {
 
     await emitQuitConfirm(page, 104, SAMPLE_BUSY_WORK)
 
-    const quitDialog = page.getByTestId('solo-stop-confirm-dialog')
+    const quitDialog = page.getByTestId('local-stop-confirm-dialog')
     await expect(quitDialog).toBeVisible()
     await expect(aboutDialog).toHaveAttribute('inert', '')
     await expect(quitDialog).not.toHaveAttribute('inert')
 
-    await quitDialog.getByTestId('solo-stop-confirm-cancel').click()
+    await quitDialog.getByTestId('local-stop-confirm-cancel').click()
     await expect(quitDialog).not.toBeVisible()
     await expect(aboutDialog).not.toHaveAttribute('inert')
 
@@ -382,7 +382,7 @@ test.describe('desktop Solo stop confirmation', () => {
 
 interface DistributedLocalWorkerHarness {
   status: LocalWorkerStatus
-  busyWork: SoloBusyWork
+  busyWork: LocalBusyWork
   reconcileCalls: number
   setEnabledCalls: boolean[]
   resetLocalWorkerCalls: number
@@ -391,13 +391,13 @@ interface DistributedLocalWorkerHarness {
   ackedPromptIds: number[]
   resolutions: Array<{ promptId: number, confirm: boolean }>
   emitLocalWorkerStatus: (next: LocalWorkerStatus) => void
-  emitQuitConfirm: (promptId: number, busyWork: SoloBusyWork) => void
-  setBusyWork: (busyWork: SoloBusyWork) => void
+  emitQuitConfirm: (promptId: number, busyWork: LocalBusyWork) => void
+  setBusyWork: (busyWork: LocalBusyWork) => void
 }
 
 interface DistributedDesktopMockOptions {
   initialStatus?: LocalWorkerStatus
-  initialBusyWork?: SoloBusyWork
+  initialBusyWork?: LocalBusyWork
   fdaGranted?: boolean
   failFirstLocalWorkerReset?: string | null
 }
@@ -618,7 +618,7 @@ async function emitDistributedLocalWorkerStatus(page: Page, status: LocalWorkerS
   }, status)
 }
 
-async function emitDistributedQuitConfirm(page: Page, promptId: number, busyWork: SoloBusyWork) {
+async function emitDistributedQuitConfirm(page: Page, promptId: number, busyWork: LocalBusyWork) {
   await page.evaluate(({ promptId, busyWork }) => {
     const h = (window as unknown as { __distributedHarness: DistributedLocalWorkerHarness }).__distributedHarness
     h.emitQuitConfirm(promptId, busyWork)
@@ -669,13 +669,13 @@ test.describe('desktop Distributed local worker', () => {
     await expect(statusLine).toContainText('Connected')
     await expect(settingRow.getByTestId('local-worker-id')).toContainText(leapmuxServer.workerId)
 
-    // Disabling with active work opens SoloStopConfirmDialog ('stop-worker') and respects Cancel.
+    // Disabling with active work opens LocalStopConfirmDialog ('stop-worker') and respects Cancel.
     await toggle.click()
-    const confirmDialog = page.getByTestId('solo-stop-confirm-dialog')
+    const confirmDialog = page.getByTestId('local-stop-confirm-dialog')
     await expect(confirmDialog).toBeVisible()
     await expect(confirmDialog.getByRole('heading', { name: 'Stop local Worker' })).toBeVisible()
     await expect(confirmDialog).toContainText('Stopping the local Worker stops work in 2 tabs:')
-    await confirmDialog.getByTestId('solo-stop-confirm-cancel').click()
+    await confirmDialog.getByTestId('local-stop-confirm-cancel').click()
     await expect(confirmDialog).not.toBeVisible()
     await expect(toggle).toBeChecked()
     expect((await readDistributedHarnessState(page)).setEnabledCalls).toEqual([true])
@@ -683,7 +683,7 @@ test.describe('desktop Distributed local worker', () => {
     // Two-click confirmation stops the local Worker.
     await toggle.click()
     await expect(confirmDialog).toBeVisible()
-    const confirmBtn = confirmDialog.getByTestId('solo-stop-confirm-confirm')
+    const confirmBtn = confirmDialog.getByTestId('local-stop-confirm-confirm')
     await expect(confirmBtn).toHaveAccessibleName('Stop local Worker anyway')
     await confirmBtn.click()
     await expect(confirmBtn).toHaveAccessibleName('Confirm?')
@@ -760,10 +760,10 @@ test.describe('desktop Distributed local worker', () => {
 
     // 1. Quit confirmation event prompts for the Distributed local Worker's busy work.
     await emitDistributedQuitConfirm(page, 201, SAMPLE_BUSY_WORK)
-    const confirmDialog = page.getByTestId('solo-stop-confirm-dialog')
+    const confirmDialog = page.getByTestId('local-stop-confirm-dialog')
     await expect(confirmDialog).toBeVisible()
     await expect(confirmDialog.getByRole('heading', { name: 'Quit LeapMux' })).toBeVisible()
-    await confirmDialog.getByTestId('solo-stop-confirm-cancel').click()
+    await confirmDialog.getByTestId('local-stop-confirm-cancel').click()
     await expect(confirmDialog).not.toBeVisible()
     expect((await readDistributedHarnessState(page)).resolutions).toEqual([
       { promptId: 201, confirm: false },
@@ -775,7 +775,7 @@ test.describe('desktop Distributed local worker', () => {
     await expect(confirmDialog).toBeVisible()
     await expect(confirmDialog.getByRole('heading', { name: 'Sign out' })).toBeVisible()
     await expect(confirmDialog).toContainText('Signing out stops work in 2 tabs:')
-    await confirmDialog.getByTestId('solo-stop-confirm-cancel').click()
+    await confirmDialog.getByTestId('local-stop-confirm-cancel').click()
     await expect(confirmDialog).not.toBeVisible()
     expect((await readDistributedHarnessState(page)).resetLocalWorkerCalls).toBe(0)
 
@@ -783,7 +783,7 @@ test.describe('desktop Distributed local worker', () => {
     await page.getByTestId('app-menu-trigger').click()
     await page.getByRole('menuitem', { name: 'Log out' }).click()
     await expect(confirmDialog).toBeVisible()
-    const confirmBtn = confirmDialog.getByTestId('solo-stop-confirm-confirm')
+    const confirmBtn = confirmDialog.getByTestId('local-stop-confirm-confirm')
     await expect(confirmBtn).toHaveAccessibleName('Sign out anyway')
     await confirmBtn.click()
     await expect(confirmBtn).toHaveAccessibleName('Confirm?')

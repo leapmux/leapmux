@@ -6,6 +6,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"connectrpc.com/connect/v2"
 	"github.com/spf13/cobra"
@@ -26,7 +27,7 @@ func TestGlobalSsh_FlagConflictsAndPrecedence(t *testing.T) {
 		Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box"},
 		Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
 	})
-	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-ssh-1", Online: false})
+	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-ssh-1", Online: true})
 	h.tabs = []*leapmuxv1.WorkspaceTab{
 		{
 			WorkspaceId: "ws-1",
@@ -117,7 +118,7 @@ func TestGlobalSsh_SessionTimedDoesNotCopyCleanupAndDefaultWorkspaceUsesEphemera
 		cancel:               parentCancel,
 		located:              newLocatedTabCache(),
 		sshWorkerID:          "wrk-ephem-1",
-		targetIntent:         workerTargetIntent{source: targetSourceExplicitSshFlag, value: "gpu-box", explicitSshFlag: true},
+		targetIntent:         workerTargetIntent{source: targetSourceExplicitSshFlag, value: "gpu-box"},
 		targetIntentSet:      true,
 		ephemeral:            true,
 		ephemeralWorkspaceID: "ws-ephem-42",
@@ -239,6 +240,7 @@ func TestGlobalSsh_CommandAllowsTemporarySshMatrix(t *testing.T) {
 	check([]string{"rpc", "WorkerSystemService/Ping"}, true, false)
 	check([]string{"rpc", "WorkspaceService/ListWorkspaces"}, false, false)
 	check([]string{"agent", "providers"}, true, false)
+	check([]string{"agent", "search", "needle"}, true, false)
 	check([]string{"agent", "open"}, false, true)
 	check([]string{"agent", "open", "--wait"}, true, false)
 	check([]string{"terminal", "shells"}, true, false)
@@ -337,13 +339,12 @@ func TestGlobalSsh_AmbientEnvIsolationRpcPolicyAndFileOpenDir(t *testing.T) {
 		cmd, _, err := root.Find([]string{"git", "status"})
 		require.NoError(t, err)
 
-		// 1. context.json worker ssh:<target> yields ambient context SSH without overriding tab.
+		// 1. context.json worker ssh:<target> yields ambient context SSH.
 		intent, err := extractWorkerTargetIntent(&cli.Invocation{Command: cmd})
 		require.NoError(t, err)
 		assert.Equal(t, targetSourceContextSsh, intent.source)
 		assert.Equal(t, "ctx-box", intent.sshTarget())
 		assert.False(t, intent.isExplicit())
-		assert.False(t, intent.overridesTab())
 
 		// 2. Tab worker env beats context.json SSH.
 		t.Setenv(controlenv.WorkerIDVariable, "wrk-tab-1")
@@ -360,7 +361,6 @@ func TestGlobalSsh_AmbientEnvIsolationRpcPolicyAndFileOpenDir(t *testing.T) {
 		assert.Equal(t, targetSourceEnvSsh, intent.source)
 		assert.Equal(t, "env-box", intent.sshTarget())
 		assert.False(t, intent.isExplicit())
-		assert.True(t, intent.overridesTab())
 
 		// 4. Explicit --worker beats $LEAPMUX_SSH.
 		require.NoError(t, cmd.Flags().Set("worker", "wrk-explicit"))
@@ -501,8 +501,8 @@ func TestGlobalSsh_DirectModeStaleConnectedHostTriggersGetWorkerAndResetRecovery
 			}
 			gw := newDefaultGateway("gw-direct-1", "Direct GW", true, saved)
 			gw.onEnsure = func(_ context.Context, req *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error) {
-				assert.NotEmpty(t, req.GetRegistrationKey(), "absent worker_id must speculatively mint a registration key")
-				assert.False(t, req.GetResetStaleRegistration(), "initial EnsureSshHost must not set reset_stale_registration before authoritative GetWorker")
+				assert.NotEmpty(t, req.GetOptions().GetRegistrationKey(), "absent worker_id must speculatively mint a registration key")
+				assert.False(t, req.GetOptions().GetResetStaleRegistration(), "initial EnsureSshHost must not set reset_stale_registration before authoritative GetWorker")
 				return &leapmuxv1.EnsureSshHostResponse{
 					Host: &leapmuxv1.SshHost{
 						Id:       saved.GetId(),
@@ -513,8 +513,8 @@ func TestGlobalSsh_DirectModeStaleConnectedHostTriggersGetWorkerAndResetRecovery
 				}, nil
 			}
 			gw.onConnect = func(_ context.Context, req *leapmuxv1.ConnectSshHostRequest) (*leapmuxv1.ConnectSshHostResponse, error) {
-				assert.True(t, req.GetResetStaleRegistration(), "stale recovery retry must pass reset_stale_registration=true")
-				assert.NotEmpty(t, req.GetRegistrationKey(), "stale recovery retry must carry a registration key")
+				assert.True(t, req.GetOptions().GetResetStaleRegistration(), "stale recovery retry must pass reset_stale_registration=true")
+				assert.NotEmpty(t, req.GetOptions().GetRegistrationKey(), "stale recovery retry must carry a registration key")
 				return &leapmuxv1.ConnectSshHostResponse{
 					Host: &leapmuxv1.SshHost{
 						Id:       req.GetId(),
@@ -562,7 +562,7 @@ func TestGlobalSsh_DirectModeStaleConnectedHostTriggersGetWorkerAndResetRecovery
 			assert.Equal(t, 1, gw.ensureCalls)
 			assert.Equal(t, 1, gw.connectCalls)
 			require.NotNil(t, gw.lastConnectReq)
-			assert.True(t, gw.lastConnectReq.GetResetStaleRegistration())
+			assert.True(t, gw.lastConnectReq.GetOptions().GetResetStaleRegistration())
 			gw.mu.Unlock()
 
 			h.mu.Lock()
@@ -605,5 +605,300 @@ func TestGlobalSsh_DirectModeStaleConnectedHostTriggersGetWorkerAndResetRecovery
 		assert.Zero(t, gw.ensureCalls)
 		assert.Zero(t, gw.connectCalls)
 		gw.mu.Unlock()
+	})
+}
+
+func TestGlobalSsh_ReviewRegressionTests(t *testing.T) {
+	t.Run("SCAN-13 preserves ssh:// URI scheme across --worker, positional arg, context, and deregister", func(t *testing.T) {
+		isolateCLIEnv(t)
+		root := NewCommand()
+		cmd, _, err := root.Find([]string{"tab", "list"})
+		require.NoError(t, err)
+		require.NoError(t, cmd.Flags().Set("worker", "ssh://alice@gpu-box:2222"))
+
+		intent, err := extractWorkerTargetIntent(&cli.Invocation{Command: cmd})
+		require.NoError(t, err)
+		assert.Equal(t, targetSourceExplicitSshFlag, intent.source)
+		assert.Equal(t, "ssh://alice@gpu-box:2222", intent.sshTarget())
+
+		// ssh:ssh://... strips only the outer selector prefix and preserves ssh://...
+		require.NoError(t, cmd.Flags().Set("worker", "ssh:ssh://alice@gpu-box:2222"))
+		intent, err = extractWorkerTargetIntent(&cli.Invocation{Command: cmd})
+		require.NoError(t, err)
+		assert.Equal(t, "ssh://alice@gpu-box:2222", intent.sshTarget())
+
+		// Positional worker argument preserves ssh://...
+		getCmd, _, err := root.Find([]string{"worker", "get"})
+		require.NoError(t, err)
+		posIntent, err := extractWorkerTargetIntent(&cli.Invocation{Command: getCmd, Args: []string{"ssh://alice@gpu-box"}})
+		require.NoError(t, err)
+		assert.Equal(t, targetSourceExplicitSshArg, posIntent.source)
+		assert.Equal(t, "ssh://alice@gpu-box", posIntent.sshTarget())
+
+		// context.json worker preserves ssh://...
+		require.NoError(t, control.SaveContext(control.ContextConfig{Worker: "ssh://alice@gpu-box"}))
+		ctxCmd, _, err := root.Find([]string{"git", "status"})
+		require.NoError(t, err)
+		ctxIntent, err := extractWorkerTargetIntent(&cli.Invocation{Command: ctxCmd})
+		require.NoError(t, err)
+		assert.Equal(t, targetSourceContextSsh, ctxIntent.source)
+		assert.Equal(t, "ssh://alice@gpu-box", ctxIntent.sshTarget())
+
+		// worker deregister ssh://alice@gpu-box resolves saved host without corrupting target to //alice@gpu-box.
+		gw := newDefaultGateway("gw-uri-dereg", "URI Dereg GW", true, &leapmuxv1.SshHost{
+			Id:       "ssh-uri-1",
+			WorkerId: "wrk-uri-1",
+			Config:   &leapmuxv1.SshHostConfig{Target: "alice@gpu-box"},
+			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED},
+		})
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw})
+		deregData := runControl(t, "worker", "deregister", "ssh://alice@gpu-box", "--hub", h.url).Data(t)
+		assert.Equal(t, "wrk-uri-1", deregData["id"])
+	})
+
+	t.Run("SCAN-14 one-off --ssh creates unsaved gateway host with AutoConnect=false", func(t *testing.T) {
+		gw := newDefaultGateway("gw-auto", "Auto GW", true)
+		gw.ensureResp = &leapmuxv1.SshHost{
+			Id:       "ssh-oneoff",
+			WorkerId: "wrk-oneoff",
+			Config:   &leapmuxv1.SshHostConfig{Target: "oneoff-box"},
+			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+		}
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-oneoff", Online: true})
+		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}}
+
+		_ = runControl(t, "tab", "list", "--ssh", "oneoff-box", "--hub", h.url).Data(t)
+		gw.mu.Lock()
+		req := gw.lastEnsureReq
+		gw.mu.Unlock()
+		require.NotNil(t, req)
+		assert.False(t, req.GetConfig().GetAutoConnect(), "one-off --ssh must not persist auto_connect=true")
+	})
+
+	t.Run("REMOVALS-1 workerScope and completionWorkerID fall back to context.json when tab is unlocatable or sock is set alone", func(t *testing.T) {
+		hub := &recordingHub{
+			workers: []*leapmuxv1.Worker{
+				{Id: "worker-ctx", Online: true},
+				{Id: "worker-other", Online: true},
+			},
+			// locateTab is nil, so LocateTab returns ErrTabNotLocatable.
+		}
+		h := startHubChannelHarness(t, hub, &systemInfoDispatcher{info: sampleWorkerSystemInfo()})
+		// Save context AFTER startHubChannelHarness because it calls isolateCLIEnv.
+		require.NoError(t, control.SaveContext(control.ContextConfig{Worker: "worker-ctx"}))
+		c, err := control.NewClient(h.url)
+		require.NoError(t, err)
+		root := NewCommand()
+		cmd, _, err := root.Find([]string{"git", "status"})
+		require.NoError(t, err)
+
+		// Case A: LEAPMUX_CONTROL_TAB_ID set, LocateTab returns NotFound -> falls back to context.json.
+		t.Setenv(controlenv.TabIDVariable, "quake-tab-unlocatable")
+		s := &session{inv: &cli.Invocation{Command: cmd, Context: t.Context()}, c: c, ctx: t.Context(), cancel: func() {}, located: newLocatedTabCache()}
+		wid, err := s.workerScope()
+		require.NoError(t, err)
+		assert.Equal(t, "worker-ctx", wid, "unlocatable tab id must fall back to context.json worker")
+
+		compWID, err := completionWorkerID(t.Context(), cmd, c)
+		require.NoError(t, err)
+		assert.Equal(t, "worker-ctx", compWID, "completion with unlocatable tab id must fall back to context.json worker")
+
+		// Case B: LEAPMUX_CONTROL_SOCK set alone (no WORKER_ID, no TAB_ID) -> falls back to context.json.
+		t.Setenv(controlenv.TabIDVariable, "")
+		t.Setenv(controlenv.SocketVariable, "unix:/tmp/sock-only.sock")
+		s2 := &session{inv: &cli.Invocation{Command: cmd, Context: t.Context()}, c: c, ctx: t.Context(), cancel: func() {}, located: newLocatedTabCache()}
+		wid2, err := s2.workerScope()
+		require.NoError(t, err)
+		assert.Equal(t, "worker-ctx", wid2, "LEAPMUX_CONTROL_SOCK alone must fall back to context.json worker")
+
+		compWID2, err := completionWorkerID(t.Context(), cmd, c)
+		require.NoError(t, err)
+		assert.Equal(t, "worker-ctx", compWID2, "completion with LEAPMUX_CONTROL_SOCK alone must fall back to context.json worker")
+	})
+
+	t.Run("REMOVALS-3 file open preserves literal leading and trailing whitespace in explicit --dir", func(t *testing.T) {
+		isolateCLIEnv(t)
+		dispatcher := &creationPublicationDispatcher{}
+		hub := &recordingHub{
+			workers:      workerRows("worker-A"),
+			materialized: newStateBuilder().workspace("ws-1", "root-1").leafNode("root-1", "", "m").st,
+		}
+		hubURL := startHubChannelHarness(t, hub, dispatcher).url
+
+		const paddedDir = "  /tmp/dir with spaces  "
+		_ = runControl(t, "file", "open", "/tmp/a.txt", "--workspace", "ws-1", "--tile", "root-1", "--worker", "worker-A", "--dir", paddedDir, "--hub", hubURL).Data(t)
+		calls := dispatcher.recorded()
+		require.Len(t, calls, 1)
+		req := calls[0].in.(*leapmuxv1.RegisterTabPayloadRequest)
+		assert.Equal(t, paddedDir, req.GetPayload().GetWorkingDir(), "explicit --dir whitespace must be preserved verbatim")
+	})
+
+	t.Run("RIPPLE-4 offline registered direct-mode SSH Worker triggers reconnect instead of short-circuiting", func(t *testing.T) {
+		saved := &leapmuxv1.SshHost{
+			Id:       "ssh-direct-dead",
+			WorkerId: "wrk-direct-dead",
+			Config: &leapmuxv1.SshHostConfig{
+				Target:        "dead-direct-box",
+				TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT,
+			},
+			Status: &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+		}
+		gw := newDefaultGateway("gw-direct-dead", "Direct Dead GW", true, saved)
+		reconnected := false
+		gw.onEnsure = func(_ context.Context, req *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error) {
+			assert.Empty(t, req.GetOptions().GetRegistrationKey(), "registered offline worker must reconnect keyless first")
+			reconnected = true
+			return &leapmuxv1.EnsureSshHostResponse{
+				Host: &leapmuxv1.SshHost{
+					Id:       saved.GetId(),
+					WorkerId: "wrk-direct-dead",
+					Config:   saved.GetConfig(),
+					Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+				},
+			}, nil
+		}
+		// Worker IS registered on Hub, but currently Online: false.
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-direct-dead", Online: false})
+		h.onGetWorker = func(_ context.Context, req *leapmuxv1.GetWorkerRequest) (*leapmuxv1.GetWorkerResponse, error) {
+			return &leapmuxv1.GetWorkerResponse{
+				Worker: &leapmuxv1.Worker{Id: req.GetWorkerId(), Online: reconnected},
+			}, nil
+		}
+		h.workspaces = []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}}
+
+		_ = runControl(t, "tab", "list", "--ssh", "dead-direct-box", "--hub", h.url).Data(t)
+		gw.mu.Lock()
+		ensureCalls := gw.ensureCalls
+		gw.mu.Unlock()
+		assert.Equal(t, 1, ensureCalls, "offline linked Worker must trigger EnsureSshHost reconnect instead of short-circuiting")
+	})
+
+	t.Run("WRAPPERS-13 session.resolveSshWorker caches lazy resolution and uses sshBootstrapTimeout", func(t *testing.T) {
+		parentCtx, parentCancel := context.WithTimeout(t.Context(), 10*time.Minute)
+		defer parentCancel()
+		rpcCtx, rpcCancel := context.WithCancel(parentCtx)
+		defer rpcCancel()
+
+		gw := newDefaultGateway("gw-lazy", "Lazy GW", true)
+		gw.onEnsure = func(_ context.Context, req *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error) {
+			// Cancel the caller's per-RPC context mid-bootstrap to prove lazy
+			// SSH bootstrap derives its deadline from root inv.Context rather
+			// than being aborted by the 30s rpcDeadline.
+			rpcCancel()
+			<-rpcCtx.Done()
+			return &leapmuxv1.EnsureSshHostResponse{
+				Host: &leapmuxv1.SshHost{
+					Id:       "ssh-lazy-1",
+					WorkerId: "wrk-lazy-1",
+					Config:   req.GetConfig(),
+					Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+				},
+			}, nil
+		}
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-lazy-1", Online: true})
+
+		root := NewCommand()
+		cmd, _, err := root.Find([]string{"tab", "list"})
+		require.NoError(t, err)
+		require.NoError(t, root.PersistentFlags().Set("hub", h.url))
+
+		inv := &cli.Invocation{Command: cmd, Context: parentCtx}
+		s, err := openSession(inv)
+		require.NoError(t, err)
+		defer s.Close()
+
+		wid1, err := s.resolveSshWorker(rpcCtx, "lazy-box")
+		require.NoError(t, err, "canceling per-RPC context mid-bootstrap must not abort lazy SSH bootstrap")
+		assert.Equal(t, "wrk-lazy-1", wid1)
+
+		// Repeated call for the same target (including canonical equivalent) must hit cache.
+		wid2, err := s.resolveSshWorker(s.ctx, "LAZY-BOX")
+		require.NoError(t, err)
+		assert.Equal(t, "wrk-lazy-1", wid2)
+
+		gw.mu.Lock()
+		assert.Equal(t, 1, gw.ensureCalls, "cached lazy SSH target must not re-run EnsureSshHost")
+		gw.mu.Unlock()
+	})
+}
+
+func TestResolveWorkerTargetCtx_PrecedenceAndTabIDFallback(t *testing.T) {
+	h := startSshGatewayHarness(t, nil, &leapmuxv1.Worker{Id: "wrk-sole", Online: true})
+	h.tabs = []*leapmuxv1.WorkspaceTab{
+		{
+			WorkspaceId: "ws-1",
+			WorkerId:    "wrk-tab",
+			Tab:         &leapmuxv1.TabIdent{TabId: "tab-known", TabType: leapmuxv1.TabType_TAB_TYPE_TERMINAL},
+		},
+	}
+
+	openBareSession := func(t *testing.T, intent workerTargetIntent, sshWorkerID string) *session {
+		t.Helper()
+		root := NewCommand()
+		cmd, _, err := root.Find([]string{"tab", "list"})
+		require.NoError(t, err)
+		require.NoError(t, root.PersistentFlags().Set("hub", h.url))
+		inv := &cli.Invocation{Command: cmd, Context: t.Context()}
+		s, err := openSession(inv)
+		require.NoError(t, err)
+		t.Cleanup(s.Close)
+		s.targetIntent = intent
+		s.targetIntentSet = true
+		s.sshWorkerID = sshWorkerID
+		return s
+	}
+
+	t.Run("targetSourceTabIDEnv falls back to sole online Worker without reading s.sshWorkerID", func(t *testing.T) {
+		require.NoError(t, control.ClearContext())
+		s := openBareSession(t, workerTargetIntent{source: targetSourceTabIDEnv, value: "tab-missing"}, "wrk-ssh-pinned")
+
+		wid, err := s.resolveWorkerTargetCtx(s.ctx, workerTargetScope)
+		require.NoError(t, err)
+		assert.Equal(t, "wrk-sole", wid, "unlocatable tab ID fallback must not pick s.sshWorkerID")
+
+		// Contrast: targetSourceNone DOES return s.sshWorkerID.
+		sNone := openBareSession(t, workerTargetIntent{source: targetSourceNone}, "wrk-ssh-pinned")
+		widNone, err := sNone.resolveWorkerTargetCtx(sNone.ctx, workerTargetScope)
+		require.NoError(t, err)
+		assert.Equal(t, "wrk-ssh-pinned", widNone)
+	})
+
+	t.Run("targetSourceTabIDEnv resolves locatable tab and falls back to context worker", func(t *testing.T) {
+		require.NoError(t, control.SaveContext(control.ContextConfig{Worker: "wrk-sole"}))
+		t.Cleanup(func() { _ = control.ClearContext() })
+
+		sKnown := openBareSession(t, workerTargetIntent{source: targetSourceTabIDEnv, value: "tab-known"}, "")
+		wid, err := sKnown.resolveWorkerTargetCtx(sKnown.ctx, workerTargetScope)
+		require.NoError(t, err)
+		assert.Equal(t, "wrk-tab", wid)
+
+		// ExplicitOrTab returns empty string when tab is not locatable, without reading context.json.
+		sMissing := openBareSession(t, workerTargetIntent{source: targetSourceTabIDEnv, value: "tab-missing"}, "")
+		widOrTab, err := sMissing.resolveWorkerTargetCtx(sMissing.ctx, workerTargetExplicitOrTab)
+		require.NoError(t, err)
+		assert.Empty(t, widOrTab)
+
+		// Scope falls back to context.json worker when tab is not locatable.
+		widScope, err := sMissing.resolveWorkerTargetCtx(sMissing.ctx, workerTargetScope)
+		require.NoError(t, err)
+		assert.Equal(t, "wrk-sole", widScope)
+	})
+
+	t.Run("workerTargetExplicitStrict rejects non-explicit sources and unknown mode fails", func(t *testing.T) {
+		s := openBareSession(t, workerTargetIntent{source: targetSourceTabWorkerEnv, value: "wrk-env"}, "")
+		_, err := s.resolveWorkerTargetCtx(s.ctx, workerTargetExplicitStrict)
+		require.Error(t, err)
+		assert.Equal(t, cli.CodeUsage, cli.FromError(err).Code)
+
+		_, err = s.resolveWorkerTargetCtx(s.ctx, workerTargetMode(99))
+		require.Error(t, err)
+		assert.Contains(t, err.Error(), "unknown worker target mode")
+	})
+
+	t.Run("workerTargetCompletion falls back to sole online Worker when context worker is stale", func(t *testing.T) {
+		s := openBareSession(t, workerTargetIntent{source: targetSourceContextWorker, value: "wrk-deleted"}, "")
+		wid, err := s.resolveWorkerTargetCtx(s.ctx, workerTargetCompletion)
+		require.NoError(t, err)
+		assert.Equal(t, "wrk-sole", wid)
 	})
 }

@@ -1,18 +1,18 @@
 import type { Component } from 'solid-js'
-import type { QuitConfirmEvent, SoloBusyWork } from '~/api/platformBridge'
-import type { LocalStopPromptIntent } from '~/lib/soloStopConfirm'
+import type { LocalBusyWork, QuitConfirmEvent } from '~/api/platformBridge'
+import type { LocalStopPromptIntent } from '~/lib/localStopConfirm'
 import { createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { platformBridge } from '~/api/platformBridge'
 import { createModalCover } from '~/components/common/modalCover'
-import { SoloStopConfirmDialog } from '~/components/desktop/SoloStopConfirmDialog'
+import { LocalStopConfirmDialog } from '~/components/desktop/LocalStopConfirmDialog'
+import { setLocalStopPrompter } from '~/lib/localStopConfirm'
 import { createLogger } from '~/lib/logger'
-import { setSoloStopPrompter } from '~/lib/soloStopConfirm'
 
-const log = createLogger('SoloStopConfirmHost')
+const log = createLogger('LocalStopConfirmHost')
 
 type ActivePrompt
-  = | { intent: 'quit', promptId: number, busyWork: SoloBusyWork }
-    | { intent: LocalStopPromptIntent, busyWork: SoloBusyWork, resolve: (confirmed: boolean) => void }
+  = | { intent: 'quit', promptId: number, busyWork: LocalBusyWork }
+    | { intent: LocalStopPromptIntent, busyWork: LocalBusyWork, resolve: (confirmed: boolean) => void }
 
 /**
  * App-root host for local-Worker and Solo-mode busy-work confirmation prompts
@@ -22,7 +22,7 @@ type ActivePrompt
  * Rust are always acknowledged while the webview is alive, and owns modal
  * stacking above any already-open dialog.
  */
-export const SoloStopConfirmHost: Component = () => {
+export const LocalStopConfirmHost: Component = () => {
   const [activePrompt, setActivePrompt] = createSignal<ActivePrompt | null>(null)
 
   const modalCover = createModalCover()
@@ -73,7 +73,7 @@ export const SoloStopConfirmHost: Component = () => {
     const stop = unlisten
     unlisten = null
     stop?.()
-    setSoloStopPrompter(null)
+    setLocalStopPrompter(null)
     const current = untrack(activePrompt)
     if (current)
       settle(current, false)
@@ -81,7 +81,7 @@ export const SoloStopConfirmHost: Component = () => {
 
   onMount(() => {
     window.addEventListener('pagehide', teardown)
-    setSoloStopPrompter((intent, busyWork) => {
+    setLocalStopPrompter((intent, busyWork) => {
       if (disposed || untrack(activePrompt)?.intent === 'quit')
         return Promise.resolve(false)
       return new Promise<boolean>((resolve) => {
@@ -115,7 +115,7 @@ export const SoloStopConfirmHost: Component = () => {
   return (
     <Show keyed when={activePrompt()}>
       {current => (
-        <SoloStopConfirmDialog
+        <LocalStopConfirmDialog
           intent={current.intent}
           busyWork={current.busyWork}
           onConfirm={() => settle(current, true)}

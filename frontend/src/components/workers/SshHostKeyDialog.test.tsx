@@ -1,8 +1,19 @@
 /// <reference types="vitest/globals" />
+import type { ManagedSshHost } from '~/api/sshHosts'
+import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { beforeAll, describe, expect, it, vi } from 'vitest'
+import {
+  SshErrorCode,
+  SshHostConfigSchema,
+  SshHostKeyInfoSchema,
+  SshHostSchema,
+  SshHostState,
+  SshHostStatusSchema,
+} from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { formatKeygenRemoveCommand } from './sshHostFormat'
-import { SshHostKeyDialog } from './SshHostKeyDialog'
+import { SshConnectKeyDialog, SshHostKeyDialog } from './SshHostKeyDialog'
 
 beforeAll(() => {
   HTMLDialogElement.prototype.showModal = vi.fn(function (this: HTMLDialogElement) {
@@ -86,5 +97,87 @@ describe('SshHostKeyDialog', () => {
     ))
 
     expect(screen.getByTestId('ssh-host-key-reset-command')).toHaveTextContent('ssh-keygen -R \'[10.0.0.42]:2222\'')
+  })
+})
+
+describe('SshConnectKeyDialog', () => {
+  it('binds controller hostKey fields and delegates trust and close actions', () => {
+    const entry: ManagedSshHost = {
+      gatewayWorkerId: 'gw-1',
+      host: create(SshHostSchema, {
+        id: 'ssh-1',
+        config: create(SshHostConfigSchema, { target: '10.0.0.42', port: 2222, displayName: 'Dev Box' }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.ERROR,
+          errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
+          hostKey: create(SshHostKeyInfoSchema, {
+            keyType: 'ssh-ed25519',
+            fingerprint: 'SHA256:ctrl-fp',
+            knownHostsEntry: '[10.0.0.42]:2222',
+          }),
+        }),
+      }),
+    }
+    const [host] = createSignal<ManagedSshHost | null>(entry)
+    const trustHostKey = vi.fn(async () => {})
+    const closeKeyDialog = vi.fn()
+
+    render(() => (
+      <SshConnectKeyDialog
+        controller={{
+          keyDialogHost: host,
+          keyDialogBusy: () => false,
+          keyDialogError: () => null,
+          trustHostKey,
+          closeKeyDialog,
+        }}
+      />
+    ))
+
+    expect(screen.getByTestId('ssh-host-key-type')).toHaveTextContent('ssh-ed25519')
+    expect(screen.getByTestId('ssh-host-key-fingerprint')).toHaveTextContent('SHA256:ctrl-fp')
+    fireEvent.click(screen.getByTestId('ssh-host-key-trust'))
+    expect(trustHostKey).toHaveBeenCalledExactlyOnceWith(entry, 'SHA256:ctrl-fp')
+
+    fireEvent.click(screen.getByTestId('ssh-host-key-cancel'))
+    expect(closeKeyDialog).toHaveBeenCalledOnce()
+  })
+
+  it('portals out of the host container when portal is true and renders changed-key warnings', () => {
+    const entry: ManagedSshHost = {
+      gatewayWorkerId: 'gw-1',
+      host: create(SshHostSchema, {
+        id: 'ssh-2',
+        config: create(SshHostConfigSchema, { target: 'prod-box' }),
+        status: create(SshHostStatusSchema, {
+          state: SshHostState.ERROR,
+          errorCode: SshErrorCode.HOST_KEY_CHANGED,
+          hostKey: create(SshHostKeyInfoSchema, {
+            keyType: 'ssh-ed25519',
+            fingerprint: 'SHA256:rotated-fp',
+            knownHostsEntry: 'prod-box',
+          }),
+        }),
+      }),
+    }
+    const [host] = createSignal<ManagedSshHost | null>(entry)
+
+    const { container } = render(() => (
+      <SshConnectKeyDialog
+        portal
+        controller={{
+          keyDialogHost: host,
+          keyDialogBusy: () => false,
+          keyDialogError: () => null,
+          trustHostKey: vi.fn(async () => {}),
+          closeKeyDialog: vi.fn(),
+        }}
+      />
+    ))
+
+    expect(container.querySelector('[data-testid="ssh-host-key-dialog"]')).toBeNull()
+    expect(screen.getByTestId('ssh-host-key-dialog')).toBeInTheDocument()
+    expect(screen.getByTestId('ssh-host-key-changed-warning')).toBeInTheDocument()
+    expect(screen.getByTestId('ssh-host-key-reset-command')).toHaveTextContent('ssh-keygen -R prod-box')
   })
 })

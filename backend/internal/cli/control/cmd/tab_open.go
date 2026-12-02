@@ -112,13 +112,15 @@ func addWorkingDirFlag(fs *pflag.FlagSet, usage string) {
 	cli.SetEnvDefault(fs, "dir", controlenv.WorkingDirVariable)
 }
 
-// workingDir returns --dir, or $LEAPMUX_CONTROL_WORKING_DIR when the
-// command line omits it.
-func workingDir(inv *cli.Invocation) string {
-	if inv.Changed("dir") {
-		return stringFlag(inv, "dir")
+// explicitOrTabWorkingDir returns explicit --dir verbatim (preserving literal
+// leading and trailing whitespace), or $LEAPMUX_CONTROL_WORKING_DIR when
+// targeting the calling tab's own local Worker so a local tab's working
+// directory never leaks onto another or SSH Worker.
+func (s *session) explicitOrTabWorkingDir(workerID string) string {
+	if s.inv != nil && s.inv.Changed("dir") {
+		return stringFlag(s.inv, "dir")
 	}
-	return workingDirEnv()
+	return s.tabWorkingDir(workerID)
 }
 
 // placement is where a creation command puts the new tab.
@@ -222,13 +224,23 @@ func (s *session) placementWithDefaults(defaults placementDefaults) (placement, 
 	}
 	in := exp.Inputs
 	if !in.ExplicitWorkerID {
-		if k, err := s.resolveWorkerTarget(workerTargetExplicitOrTab); err != nil {
-			return placement{}, err
-		} else if k != "" {
-			in.WorkerID = k
-		} else if defaults.WorkerID != "" {
+		ambientAllowed := s.inv != nil && commandUsesAmbientWorker(s.inv.Command)
+		if ambientAllowed {
+			if k, err := s.resolveWorkerTarget(workerTargetExplicitOrTab); err != nil {
+				return placement{}, err
+			} else if k != "" {
+				in.WorkerID = k
+			}
+		}
+		if in.WorkerID == "" && defaults.WorkerID != "" {
 			in.WorkerID = defaults.WorkerID
-		} else {
+		}
+		if in.WorkerID == "" && !ambientAllowed {
+			if envWorker := strings.TrimSpace(os.Getenv(controlenv.WorkerIDVariable)); envWorker != "" {
+				in.WorkerID = envWorker
+			}
+		}
+		if in.WorkerID == "" && ambientAllowed {
 			// Best-effort zero-config default outside a LeapMux tab: context
 			// ssh/worker or sole online worker. Leaves WorkerID empty if ambiguous
 			// so `file open` can still infer the worker from the workspace,
@@ -961,13 +973,8 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 	// --dir defaults to $LEAPMUX_CONTROL_WORKING_DIR only when targeting the
 	// calling tab's own local Worker, so a `file open` run from inside a local
 	// tab with --ssh never leaks the local tab's working directory onto a
-	// remote SSH host.
-	workingDir := ""
-	if inv.Changed("dir") {
-		workingDir = strings.TrimSpace(stringFlag(inv, "dir"))
-	} else {
-		workingDir = s.tabWorkingDir(workerID)
-	}
+	// remote SSH host. Explicit --dir values keep literal whitespace verbatim.
+	workingDir := s.explicitOrTabWorkingDir(workerID)
 	creation, err := resolveTabCreation(cc.ctx, cc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.Position)
 	if err != nil {
 		return nil, err

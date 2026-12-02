@@ -3,15 +3,48 @@ package sshworker
 import (
 	"bufio"
 	"context"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
+	"time"
+
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/util/pathutil"
+)
+
+const (
+	// maxDiscoveredSSHConfigAliases caps the number of Host aliases resolved via
+	// `ssh -G` during DiscoverSSHConfigHosts so large fleet-generated configs do
+	// not trigger unlimited subprocess storms.
+	maxDiscoveredSSHConfigAliases = 200
+
+	sshConfigDiscoverCacheTTL = 30 * time.Second
+	maxDiscoverCacheEntries   = 16
+)
+
+type sshVersionCacheEntry struct {
+	size      int64
+	modTimeNs int64
+	version   string
+}
+
+type sshDiscoverCacheEntry struct {
+	expiresAt time.Time
+	resp      *leapmuxv1.DiscoverSshConfigHostsResponse
+}
+
+var (
+	sshVersionCacheMu sync.Mutex
+	sshVersionCache   = make(map[string]sshVersionCacheEntry)
+
+	sshDiscoverCacheMu sync.Mutex
+	sshDiscoverCache   = make(map[string]sshDiscoverCacheEntry)
 )
 
 // DetectSSH locates the local OpenSSH client binary and returns its path,
@@ -77,9 +110,17 @@ func DiscoverSSHConfigHosts(ctx context.Context, sshConfigPath string) (*leapmux
 	}
 
 	homeDir, _ := os.UserHomeDir()
-	aliases := collectConfigAliases(cfgPath, homeDir)
+	aliases, visitedFiles := collectConfigAliasesWithFiles(cfgPath, homeDir)
 	if len(aliases) == 0 {
 		return resp, nil
+	}
+	if len(aliases) > maxDiscoveredSSHConfigAliases {
+		aliases = aliases[:maxDiscoveredSSHConfigAliases]
+	}
+
+	cacheKey := buildDiscoverCacheKey(sshBin, cfgPath, visitedFiles)
+	if cached, ok := lookupDiscoverCache(cacheKey); ok {
+		return cached, nil
 	}
 
 	runner := &Runner{
@@ -124,6 +165,9 @@ func DiscoverSSHConfigHosts(ctx context.Context, sshConfigPath string) (*leapmux
 	}
 	wg.Wait()
 	resp.Hosts = hosts
+	if ctx.Err() == nil {
+		storeDiscoverCache(cacheKey, resp)
+	}
 	return resp, nil
 }
 
@@ -161,6 +205,23 @@ func AnnotateDiscoveredHosts(discovered []*leapmuxv1.SshConfigHost, saved []Save
 }
 
 func detectSSHVersion(ctx context.Context, sshBin string) string {
+	var (
+		statOK    bool
+		size      int64
+		modTimeNs int64
+	)
+	if info, err := os.Stat(sshBin); err == nil {
+		statOK = true
+		size = info.Size()
+		modTimeNs = info.ModTime().UnixNano()
+		sshVersionCacheMu.Lock()
+		if cached, ok := sshVersionCache[sshBin]; ok && cached.size == size && cached.modTimeNs == modTimeNs {
+			sshVersionCacheMu.Unlock()
+			return cached.version
+		}
+		sshVersionCacheMu.Unlock()
+	}
+
 	cmd := exec.CommandContext(ctx, sshBin, "-V")
 	out, err := cmd.CombinedOutput()
 	if err != nil && len(out) == 0 {
@@ -170,7 +231,64 @@ func detectSSHVersion(ctx context.Context, sshBin string) string {
 	if nl := strings.IndexByte(line, '\n'); nl >= 0 {
 		line = strings.TrimSpace(line[:nl])
 	}
+	if statOK && line != "" {
+		sshVersionCacheMu.Lock()
+		if len(sshVersionCache) >= maxDiscoverCacheEntries {
+			clear(sshVersionCache)
+		}
+		sshVersionCache[sshBin] = sshVersionCacheEntry{
+			size:      size,
+			modTimeNs: modTimeNs,
+			version:   line,
+		}
+		sshVersionCacheMu.Unlock()
+	}
 	return line
+}
+
+func buildDiscoverCacheKey(sshBin, cfgPath string, visitedFiles []string) string {
+	var b strings.Builder
+	b.WriteString(sshBin)
+	if info, err := os.Stat(sshBin); err == nil {
+		fmt.Fprintf(&b, "|%d|%d", info.Size(), info.ModTime().UnixNano())
+	}
+	b.WriteByte('\x00')
+	b.WriteString(cfgPath)
+	for _, path := range visitedFiles {
+		b.WriteByte('\x00')
+		b.WriteString(path)
+		if info, err := os.Stat(path); err == nil {
+			fmt.Fprintf(&b, "|%d|%d", info.Size(), info.ModTime().UnixNano())
+		}
+	}
+	return b.String()
+}
+
+func lookupDiscoverCache(key string) (*leapmuxv1.DiscoverSshConfigHostsResponse, bool) {
+	now := time.Now()
+	sshDiscoverCacheMu.Lock()
+	defer sshDiscoverCacheMu.Unlock()
+	entry, ok := sshDiscoverCache[key]
+	if !ok {
+		return nil, false
+	}
+	if now.After(entry.expiresAt) {
+		delete(sshDiscoverCache, key)
+		return nil, false
+	}
+	return proto.CloneOf(entry.resp), true
+}
+
+func storeDiscoverCache(key string, resp *leapmuxv1.DiscoverSshConfigHostsResponse) {
+	sshDiscoverCacheMu.Lock()
+	defer sshDiscoverCacheMu.Unlock()
+	if len(sshDiscoverCache) >= maxDiscoverCacheEntries {
+		clear(sshDiscoverCache)
+	}
+	sshDiscoverCache[key] = sshDiscoverCacheEntry{
+		expiresAt: time.Now().Add(sshConfigDiscoverCacheTTL),
+		resp:      proto.CloneOf(resp),
+	}
 }
 
 func resolveDiscoveryConfigPath(explicit string) string {
@@ -190,10 +308,11 @@ func resolveDiscoveryConfigPath(explicit string) string {
 // walkSSHConfigFiles traverses an OpenSSH config file and its Include globs
 // with symlink-aware cycle detection. For each directive line it invokes
 // visit(keyLower, args), which returns (followInclude, stop). When a file
-// starts, onEnterFile (if non-nil) resets per-file section state.
+// starts, onEnterFile (if non-nil) receives the canonical file path and returns
+// an optional restore callback run when traversal leaves that file.
 func walkSSHConfigFiles(
 	configPath, homeDir string,
-	onEnterFile func(),
+	onEnterFile func(canonPath string) func(),
 	visit func(keyLower string, args []string) (followInclude bool, stop bool),
 ) {
 	visited := make(map[string]bool)
@@ -217,7 +336,9 @@ func walkSSHConfigFiles(
 		defer func() { _ = f.Close() }()
 
 		if onEnterFile != nil {
-			onEnterFile()
+			if onExit := onEnterFile(canon); onExit != nil {
+				defer onExit()
+			}
 		}
 		baseDir := filepath.Dir(path)
 		scanner := bufio.NewScanner(f)
@@ -254,30 +375,44 @@ func walkSSHConfigFiles(
 // collectConfigAliases traverses an OpenSSH config file and its Include globs
 // with cycle detection, returning unique concrete Host aliases in file order.
 func collectConfigAliases(configPath, homeDir string) []string {
+	aliases, _ := collectConfigAliasesWithFiles(configPath, homeDir)
+	return aliases
+}
+
+func collectConfigAliasesWithFiles(configPath, homeDir string) ([]string, []string) {
 	seen := make(map[string]bool)
 	var aliases []string
+	var visitedFiles []string
 
-	walkSSHConfigFiles(configPath, homeDir, nil, func(keyLower string, args []string) (bool, bool) {
-		switch keyLower {
-		case "include":
-			return true, false
-		case "host":
-			for _, pat := range args {
-				if isWildcardHostPattern(pat) {
-					continue
-				}
-				if _, err := ParseTarget(pat); err != nil {
-					continue
-				}
-				if !seen[pat] {
-					seen[pat] = true
-					aliases = append(aliases, pat)
+	walkSSHConfigFiles(
+		configPath,
+		homeDir,
+		func(canonPath string) func() {
+			visitedFiles = append(visitedFiles, canonPath)
+			return nil
+		},
+		func(keyLower string, args []string) (bool, bool) {
+			switch keyLower {
+			case "include":
+				return true, false
+			case "host":
+				for _, pat := range args {
+					if isWildcardHostPattern(pat) {
+						continue
+					}
+					if _, err := ParseTarget(pat); err != nil {
+						continue
+					}
+					if !seen[pat] {
+						seen[pat] = true
+						aliases = append(aliases, pat)
+					}
 				}
 			}
-		}
-		return false, false
-	})
-	return aliases
+			return false, false
+		},
+	)
+	return aliases, visitedFiles
 }
 
 // extractQuotedUserKnownHostsTokens walks the Include-aware SSH config chain
@@ -301,7 +436,11 @@ func extractQuotedUserKnownHostsTokens(configPath, target, homeDir string) ([]st
 	walkSSHConfigFiles(
 		configPath,
 		homeDir,
-		func() { active = true },
+		func(string) func() {
+			prev := active
+			active = true
+			return func() { active = prev }
+		},
 		func(keyLower string, args []string) (bool, bool) {
 			switch keyLower {
 			case "host":

@@ -823,4 +823,20 @@ describe('createWorkerDialogContext getHomeDir accessor', () => {
       dispose()
     })
   })
+
+  it('preserves offline workers in allWorkers while keeping workers online-only', async () => {
+    vi.mocked(workerClient.listWorkers).mockResolvedValueOnce({
+      workers: [
+        { id: 'w-online', online: true },
+        { id: 'w-offline', online: false },
+      ],
+    } as never)
+    await createRoot(async (dispose) => {
+      const state = createWorkerDialogContext()
+      await settle()
+      expect(state.workers().map(w => w.id)).toEqual(['w-online'])
+      expect(state.allWorkers().map(w => w.id)).toEqual(['w-online', 'w-offline'])
+      dispose()
+    })
+  })
 })

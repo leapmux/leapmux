@@ -1353,4 +1353,51 @@ func TestCanonical_SshWorkerSelector(t *testing.T) {
 		assert.Empty(t, resolve.ExplicitID(resolve.KindWorker, "ssh:gpu-box"))
 		assert.Contains(t, resolve.KindWorker.Help(), `"ssh:<target>"`)
 	})
+
+	t.Run("preserves ssh:// URI scheme instead of stripping ssh: into //host", func(t *testing.T) {
+		for _, tc := range []struct {
+			input      string
+			wantTarget string
+		}{
+			{input: "ssh://alice@gpu-box", wantTarget: "ssh://alice@gpu-box"},
+			{input: "SSH://alice@gpu-box:2222", wantTarget: "SSH://alice@gpu-box:2222"},
+			{input: "ssh:ssh://alice@gpu-box:2222", wantTarget: "ssh://alice@gpu-box:2222"},
+			{input: "ssh:  ssh://alice@gpu-box ", wantTarget: "ssh://alice@gpu-box"},
+		} {
+			f := sampleListing()
+			l := f.listing()
+			var gotTarget string
+			l.ResolveSshWorker = func(_ context.Context, target string) (string, error) {
+				gotTarget = target
+				return "wrk-uri-1", nil
+			}
+			got, err := resolve.Canonical(t.Context(), l, resolve.KindWorker, tc.input)
+			require.NoError(t, err, tc.input)
+			assert.Equal(t, "wrk-uri-1", got.ID, tc.input)
+			assert.Equal(t, tc.wantTarget, gotTarget, tc.input)
+			assert.Zero(t, f.calls, tc.input)
+		}
+	})
+
+	t.Run("StripSshPrefix handles ssh:, ssh://, and non-ssh inputs", func(t *testing.T) {
+		for _, tc := range []struct {
+			raw        string
+			wantTarget string
+			wantOK     bool
+		}{
+			{raw: "ssh:gpu-box", wantTarget: "gpu-box", wantOK: true},
+			{raw: "ssh:  alice@gpu-box  ", wantTarget: "alice@gpu-box", wantOK: true},
+			{raw: "ssh:", wantTarget: "", wantOK: true},
+			{raw: "ssh:   ", wantTarget: "", wantOK: true},
+			{raw: "ssh://alice@gpu-box", wantTarget: "ssh://alice@gpu-box", wantOK: true},
+			{raw: "SSH://alice@gpu-box:2222", wantTarget: "SSH://alice@gpu-box:2222", wantOK: true},
+			{raw: "ssh:ssh://alice@gpu-box", wantTarget: "ssh://alice@gpu-box", wantOK: true},
+			{raw: "worker-1", wantTarget: "", wantOK: false},
+			{raw: "name:gpu-box", wantTarget: "", wantOK: false},
+		} {
+			got, ok := resolve.StripSshPrefix(tc.raw)
+			assert.Equal(t, tc.wantOK, ok, tc.raw)
+			assert.Equal(t, tc.wantTarget, got, tc.raw)
+		}
+	})
 }

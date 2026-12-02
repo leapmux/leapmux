@@ -6,19 +6,37 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"unicode"
 
 	"golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/filelock"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/pathutil"
 )
+
+// sshFatalTransportTokens lists OpenSSH diagnostic fragments that indicate a
+// transport, KEX, DNS, or forwarding failure rather than host-key verification
+// or authentication progress.
+var sshFatalTransportTokens = []string{
+	"kex_exchange_identification",
+	"ssh_dispatch_run_fatal",
+	"unable to negotiate",
+	"connection closed",
+	"connection reset",
+	"connection refused",
+	"stdio forwarding failed",
+	"could not resolve hostname",
+	"no route to host",
+	"network is unreachable",
+	"banner exchange",
+}
 
 // HostKeyProbe holds the host key captured by OpenSSH through the real
 // ProxyJump / ProxyCommand chain.
@@ -29,15 +47,20 @@ type HostKeyProbe struct {
 	KnownHostsEntry string
 }
 
-// HostKeyCheckState describes the result of CheckHostKey against real
-// known_hosts files.
-type HostKeyCheckState int
-
-const (
-	HostKeyTrusted HostKeyCheckState = iota
-	HostKeyUnknown
-	HostKeyChanged
-)
+// fillHostKeyProbeDetails populates probe.KeyType and probe.Fingerprint via
+// ProbeHostKey when either is absent, preserving probe.KnownHostsEntry.
+func fillHostKeyProbeDetails(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig, probe *HostKeyProbe) error {
+	if probe.KeyType != "" && probe.Fingerprint != "" {
+		return nil
+	}
+	probed, err := ProbeHostKey(ctx, runner, cfg)
+	if err != nil {
+		return err
+	}
+	probe.KeyType = probed.KeyType
+	probe.Fingerprint = probed.Fingerprint
+	return nil
+}
 
 // ProbeHostKey invokes system `ssh` through the real config and
 // ProxyJump/ProxyCommand chain with StrictHostKeyChecking=accept-new into an
@@ -62,10 +85,7 @@ func ProbeHostKey(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostCon
 	if err != nil {
 		return HostKeyProbe{}, err
 	}
-	cmd := exec.CommandContext(ctx, runner.sshBin(), args...)
-	if env := runner.cmdEnv(); env != nil {
-		cmd.Env = env
-	}
+	cmd := runner.newSSHCommand(ctx, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
@@ -77,7 +97,10 @@ func ProbeHostKey(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostCon
 	trimmed := bytes.TrimSpace(raw)
 	if len(trimmed) == 0 {
 		if runErr != nil {
-			return HostKeyProbe{}, ClassifyStderr(stderr.String(), runErr)
+			return HostKeyProbe{}, classifyCommandError(ctx, stderr.String(), runErr, false)
+		}
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return HostKeyProbe{}, classifyCommandError(ctx, stderr.String(), ctxErr, false)
 		}
 		return HostKeyProbe{}, &SshError{
 			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE,
@@ -112,6 +135,20 @@ func ResolveKnownHostsPath(ctx context.Context, runner *Runner, cfg *leapmuxv1.S
 	if runner == nil {
 		runner = &Runner{}
 	}
+	if envKH := runner.effectiveKnownHostsPath(); envKH != "" {
+		return resolveKnownHostsPathFromResolved(runner, cfg, nil)
+	}
+	resolved, err := runner.ResolveSSHConfig(ctx, cfg)
+	if err != nil {
+		return "", err
+	}
+	return resolveKnownHostsPathFromResolved(runner, cfg, resolved)
+}
+
+func resolveKnownHostsPathFromResolved(runner *Runner, cfg *leapmuxv1.SshHostConfig, resolved map[string]string) (string, error) {
+	if runner == nil {
+		runner = &Runner{}
+	}
 	homeDir, _ := os.UserHomeDir()
 
 	if envKH := runner.effectiveKnownHostsPath(); envKH != "" {
@@ -121,10 +158,6 @@ func ResolveKnownHostsPath(ctx context.Context, runner *Runner, cfg *leapmuxv1.S
 		return pathutil.ExpandHome(envKH, homeDir), nil
 	}
 
-	resolved, err := runner.ResolveSSHConfig(ctx, cfg)
-	if err != nil {
-		return "", err
-	}
 	raw := strings.TrimSpace(resolved["userknownhostsfile"])
 	if raw == "" {
 		if homeDir == "" {
@@ -327,17 +360,26 @@ func knownHostsEntryOf(err error) string {
 // CheckHostKey verifies the remote host key strictly against the user's real
 // known_hosts files using `ssh -v -o StrictHostKeyChecking=yes`.
 //
-// Returns HostKeyTrusted ONLY when verbose stderr confirms the target host key
-// matched inside the target handshake section AND target authentication
-// progressed with zero transport, KEX, or proxy fatal errors.
-func CheckHostKey(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig) (HostKeyCheckState, error) {
+// Returns SSH_HOST_KEY_STATE_TRUSTED ONLY when verbose stderr confirms the
+// target host key matched inside the target handshake section AND target
+// authentication progressed with zero transport, KEX, or proxy fatal errors.
+func CheckHostKey(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig) (leapmuxv1.SshHostKeyState, error) {
+	state, _, err := checkHostKeyDetailed(ctx, runner, cfg)
+	return state, err
+}
+
+func checkHostKeyDetailed(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig) (leapmuxv1.SshHostKeyState, HostKeyProbe, error) {
 	if runner == nil {
 		runner = &Runner{}
 	}
 	resolved, err := runner.ResolveSSHConfig(ctx, cfg)
 	if err != nil {
-		return HostKeyUnknown, err
+		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, HostKeyProbe{}, err
 	}
+	return checkHostKeyWithResolved(ctx, runner, cfg, resolved)
+}
+
+func checkHostKeyWithResolved(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostConfig, resolved map[string]string) (leapmuxv1.SshHostKeyState, HostKeyProbe, error) {
 	targetHostname := strings.ToLower(strings.TrimSpace(resolved["hostname"]))
 	targetPort := strings.TrimSpace(resolved["port"])
 	if targetPort == "" {
@@ -351,19 +393,45 @@ func CheckHostKey(ctx context.Context, runner *Runner, cfg *leapmuxv1.SshHostCon
 
 	args, err := runner.BuildSSHArgs(cfg, ModeCheckHostKey, "")
 	if err != nil {
-		return HostKeyUnknown, err
+		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, HostKeyProbe{}, err
 	}
-	cmd := exec.CommandContext(ctx, runner.sshBin(), args...)
-	if env := runner.cmdEnv(); env != nil {
-		cmd.Env = env
-	}
+	cmd := runner.newSSHCommand(ctx, args...)
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr
 	runErr := cmd.Run()
-	return classifyCheckHostKeyStderr(stderr.String(), runErr, targetHostname, targetPort, hostKeyAlias, expectedTargetHost)
+	if runErr != nil && ctx.Err() != nil {
+		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, HostKeyProbe{KnownHostsEntry: expectedTargetHost}, classifyCommandError(ctx, stderr.String(), runErr, false)
+	}
+	stderrStr := stderr.String()
+	state, checkErr := classifyCheckHostKeyStderr(stderrStr, runErr, targetHostname, targetPort, hostKeyAlias, expectedTargetHost)
+	targetSection := sliceTargetHandshakeSection(stderrStr, targetHostname, targetPort)
+	keyType, fp := extractServerHostKeyFromStderr(targetSection)
+	probe := HostKeyProbe{
+		KeyType:         keyType,
+		Fingerprint:     fp,
+		KnownHostsEntry: expectedTargetHost,
+	}
+	return state, probe, checkErr
 }
 
-func classifyCheckHostKeyStderr(stderr string, runErr error, targetHostname, targetPort, hostKeyAlias, expectedTargetHost string) (HostKeyCheckState, error) {
+func extractServerHostKeyFromStderr(section string) (keyType, fingerprint string) {
+	for _, line := range strings.Split(section, "\n") {
+		lower := strings.ToLower(line)
+		idx := strings.Index(lower, "server host key:")
+		if idx < 0 {
+			continue
+		}
+		rest := strings.TrimSpace(line[idx+len("server host key:"):])
+		fields := strings.Fields(rest)
+		if len(fields) >= 2 && strings.HasPrefix(fields[1], "SHA256:") {
+			keyType = fields[0]
+			fingerprint = fields[1]
+		}
+	}
+	return keyType, fingerprint
+}
+
+func classifyCheckHostKeyStderr(stderr string, runErr error, targetHostname, targetPort, hostKeyAlias, expectedTargetHost string) (leapmuxv1.SshHostKeyState, error) {
 	lower := strings.ToLower(stderr)
 
 	// Host-key changed always fails closed immediately.
@@ -372,11 +440,10 @@ func classifyCheckHostKeyStderr(stderr string, runErr error, targetHostname, tar
 		if se != nil && se.HostKeyKnownHostsEntry == "" {
 			se.HostKeyKnownHostsEntry = expectedTargetHost
 		}
-		return HostKeyChanged, se
+		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED, se
 	}
-	if strings.Contains(lower, "host key verification failed") ||
-		(strings.Contains(lower, "no ") && strings.Contains(lower, "host key is known for")) {
-		return HostKeyUnknown, &SshError{
+	if isHostKeyUnknownStderr(lower) {
+		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN, &SshError{
 			Code:                   leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
 			Message:                cmp.Or(strings.TrimSpace(stderr), "Remote SSH host key is not trusted"),
 			HostKeyKnownHostsEntry: expectedTargetHost,
@@ -398,7 +465,7 @@ func classifyCheckHostKeyStderr(stderr string, runErr error, targetHostname, tar
 			continue
 		}
 		if strings.Contains(targetLower, tok) {
-			return HostKeyUnknown, ClassifyStderr(stderr, runErr)
+			return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, ClassifyStderr(stderr, runErr)
 		}
 	}
 
@@ -406,14 +473,10 @@ func classifyCheckHostKeyStderr(stderr string, runErr error, targetHostname, tar
 	authProgressed := strings.Contains(targetLower, "no more authentication methods to try.") ||
 		strings.Contains(targetLower, "permission denied (")
 	if keyMatched && authProgressed {
-		return HostKeyTrusted, nil
+		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, nil
 	}
 
-	if strings.Contains(targetLower, "connection closed") {
-		return HostKeyUnknown, ClassifyStderr(stderr, runErr)
-	}
-
-	return HostKeyUnknown, ClassifyStderr(stderr, runErr)
+	return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED, ClassifyStderr(stderr, runErr)
 }
 
 func sliceTargetHandshakeSection(stderr, targetHostname, targetPort string) string {
@@ -494,10 +557,75 @@ func trustHostKeyWithResult(ctx context.Context, runner *Runner, cfg *leapmuxv1.
 	if expectedFingerprint == "" {
 		return HostKeyProbe{}, false, errors.New("expected_host_key_fingerprint is required to trust an SSH host key")
 	}
-	khPath, err := ResolveKnownHostsPath(ctx, runner, cfg)
+
+	// Resolve SSH config once outside the file lock so we never repeat ssh -G
+	// or hold known_hosts.leapmux.lock across network SSH handshakes.
+	resolved, err := runner.ResolveSSHConfig(ctx, cfg)
 	if err != nil {
 		return HostKeyProbe{}, false, err
 	}
+	khPath, err := resolveKnownHostsPathFromResolved(runner, cfg, resolved)
+	if err != nil {
+		return HostKeyProbe{}, false, err
+	}
+	entry := knownHostsEntryFromResolved(resolved)
+
+	// Pre-check against real known_hosts outside the lock: never bypass
+	// HOST_KEY_CHANGED and avoid a second network probe when already trusted.
+	state, checkedProbe, checkErr := checkHostKeyWithResolved(ctx, runner, cfg, resolved)
+	switch state {
+	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED:
+		_ = fillHostKeyProbeDetails(ctx, runner, cfg, &checkedProbe)
+		checkedProbe.KnownHostsEntry = entry
+		return checkedProbe, false, nil
+	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED:
+		_ = fillHostKeyProbeDetails(ctx, runner, cfg, &checkedProbe)
+		entry = cmp.Or(knownHostsEntryOf(checkErr), entry)
+		checkedProbe.KnownHostsEntry = entry
+		return checkedProbe, false, &SshError{
+			Code:                   leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
+			Message:                "Remote SSH host key has changed and does not match your known_hosts file; refusing to overwrite automatically",
+			HostKeyType:            checkedProbe.KeyType,
+			HostKeyFingerprint:     checkedProbe.Fingerprint,
+			HostKeyKnownHostsEntry: entry,
+			Cause:                  checkErr,
+		}
+	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN:
+		// Proceed to ProbeHostKey below to capture the full known_hosts line
+		// and verify expectedFingerprint.
+	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED:
+		if checkErr != nil {
+			return HostKeyProbe{}, false, checkErr
+		}
+		return HostKeyProbe{}, false, &SshError{
+			Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE,
+			Message: "SSH host-key check completed with unspecified state",
+		}
+	}
+
+	// Capture the full known_hosts line via ProbeHostKey outside the lock and
+	// verify the pinned fingerprint before touching the file lock.
+	probe, err := ProbeHostKey(ctx, runner, cfg)
+	if err != nil {
+		return HostKeyProbe{}, false, err
+	}
+	entry = cmp.Or(knownHostsEntryOf(checkErr), entry)
+	probe.KnownHostsEntry = entry
+	if probe.Fingerprint != expectedFingerprint {
+		return probe, false, &SshError{
+			Code:                   leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
+			Message:                fmt.Sprintf("SSH host key fingerprint mismatch: expected %s, server presented %s", expectedFingerprint, probe.Fingerprint),
+			HostKeyType:            probe.KeyType,
+			HostKeyFingerprint:     probe.Fingerprint,
+			HostKeyKnownHostsEntry: entry,
+		}
+	}
+
+	_, _, probePubKey, _, _, parseErr := ssh.ParseKnownHosts([]byte(probe.KnownHostsLine + "\n"))
+	if parseErr != nil {
+		return HostKeyProbe{}, false, fmt.Errorf("parse probed known_hosts entry: %w", parseErr)
+	}
+
 	khDir := filepath.Dir(khPath)
 	if _, statErr := os.Stat(khDir); errors.Is(statErr, os.ErrNotExist) {
 		if err := atomicfile.MkdirAllPrivate(khDir); err != nil {
@@ -507,6 +635,8 @@ func trustHostKeyWithResult(ctx context.Context, runner *Runner, cfg *leapmuxv1.
 		return HostKeyProbe{}, false, fmt.Errorf("stat known_hosts directory: %w", statErr)
 	}
 
+	// Acquire the sibling lock ONLY for the local read-verify-append-write
+	// critical section (zero network SSH I/O while holding the lock).
 	lockPath := khPath + ".leapmux.lock"
 	lockFile, err := filelock.Open(lockPath, false)
 	if err != nil {
@@ -519,55 +649,28 @@ func trustHostKeyWithResult(ctx context.Context, runner *Runner, cfg *leapmuxv1.
 	}
 	defer func() { _ = filelock.Unlock(lockFile) }()
 
-	// Pre-check against real known_hosts: never bypass HOST_KEY_CHANGED and
-	// never duplicate an already-trusted host key.
-	state, checkErr := CheckHostKey(ctx, runner, cfg)
-	switch state {
-	case HostKeyTrusted:
-		probe, _ := ProbeHostKey(ctx, runner, cfg)
-		probe.KnownHostsEntry = ResolveKnownHostsEntry(ctx, runner, cfg)
-		return probe, false, nil
-	case HostKeyChanged:
-		probe, pErr := ProbeHostKey(ctx, runner, cfg)
-		entry := cmp.Or(knownHostsEntryOf(checkErr), ResolveKnownHostsEntry(ctx, runner, cfg))
-		probe.KnownHostsEntry = entry
-		se := &SshError{
-			Code:                   leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
-			Message:                "Remote SSH host key has changed and does not match your known_hosts file; refusing to overwrite automatically",
-			HostKeyKnownHostsEntry: entry,
-			Cause:                  checkErr,
-		}
-		if pErr == nil {
-			se.HostKeyType = probe.KeyType
-			se.HostKeyFingerprint = probe.Fingerprint
-		}
-		return probe, false, se
-	case HostKeyUnknown:
-		if checkErr != nil && ErrorCodeOf(checkErr) != leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN {
-			return HostKeyProbe{}, false, checkErr
-		}
-	}
-
-	probe, err := ProbeHostKey(ctx, runner, cfg)
-	if err != nil {
-		return HostKeyProbe{}, false, err
-	}
-	entry := cmp.Or(knownHostsEntryOf(checkErr), ResolveKnownHostsEntry(ctx, runner, cfg))
-	probe.KnownHostsEntry = entry
-	if probe.Fingerprint != expectedFingerprint {
-		return probe, false, &SshError{
-			Code:                   leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
-			Message:                fmt.Sprintf("SSH host key fingerprint mismatch: expected %s, server presented %s", expectedFingerprint, probe.Fingerprint),
-			HostKeyType:            probe.KeyType,
-			HostKeyFingerprint:     probe.Fingerprint,
-			HostKeyKnownHostsEntry: entry,
-		}
-	}
-
 	existing, readErr := os.ReadFile(khPath)
 	if readErr != nil && !errors.Is(readErr, os.ErrNotExist) {
 		return HostKeyProbe{}, false, fmt.Errorf("read %s: %w", khPath, readErr)
 	}
+
+	// Re-check khPath locally under the lock to catch concurrent writers
+	// (either deduplicating an identical entry or refusing a conflicting key).
+	switch verifyKnownHostsFileUnderLock(khPath, existing, probe.KnownHostsLine, probePubKey, resolved) {
+	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED:
+		return probe, false, nil
+	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED:
+		return probe, false, &SshError{
+			Code:                   leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
+			Message:                "Remote SSH host key has changed and does not match your known_hosts file; refusing to overwrite automatically",
+			HostKeyType:            probe.KeyType,
+			HostKeyFingerprint:     probe.Fingerprint,
+			HostKeyKnownHostsEntry: entry,
+		}
+	case leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN,
+		leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED:
+	}
+
 	var next bytes.Buffer
 	if len(existing) > 0 {
 		next.Write(existing)
@@ -582,4 +685,49 @@ func trustHostKeyWithResult(ctx context.Context, runner *Runner, cfg *leapmuxv1.
 		return HostKeyProbe{}, false, fmt.Errorf("write %s: %w", khPath, err)
 	}
 	return probe, true, nil
+}
+
+func verifyKnownHostsFileUnderLock(khPath string, existing []byte, probeLine string, probePubKey ssh.PublicKey, resolved map[string]string) leapmuxv1.SshHostKeyState {
+	if len(bytes.TrimSpace(existing)) == 0 {
+		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN
+	}
+	targetHostname := strings.ToLower(strings.TrimSpace(resolved["hostname"]))
+	targetPort := strings.TrimSpace(resolved["port"])
+	if targetPort == "" {
+		targetPort = "22"
+	}
+	hostKeyAlias := strings.ToLower(strings.TrimSpace(resolved["hostkeyalias"]))
+	if hostKeyAlias == "none" {
+		hostKeyAlias = ""
+	}
+
+	var addr string
+	if hostKeyAlias != "" {
+		addr = net.JoinHostPort(hostKeyAlias, "22")
+	} else if targetHostname != "" {
+		addr = net.JoinHostPort(targetHostname, targetPort)
+	}
+
+	if cb, err := knownhosts.New(khPath); err == nil && addr != "" {
+		cbErr := cb(addr, &net.TCPAddr{}, probePubKey)
+		if cbErr == nil {
+			return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED
+		}
+		var revErr *knownhosts.RevokedError
+		if errors.As(cbErr, &revErr) {
+			return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED
+		}
+		var keyErr *knownhosts.KeyError
+		if errors.As(cbErr, &keyErr) && len(keyErr.Want) > 0 {
+			return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED
+		}
+		return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN
+	}
+
+	for _, rawLine := range bytes.Split(existing, []byte{'\n'}) {
+		if strings.TrimSpace(string(rawLine)) == probeLine {
+			return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED
+		}
+	}
+	return leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN
 }

@@ -1,6 +1,6 @@
 import type { Component } from 'solid-js'
 import type { AddTunnelTarget } from './AddTunnelDialog'
-import type { SshHostActions } from './sshHostFormat'
+import type { SshHostActions } from './sshHostActions'
 import type { TunnelConfig, TunnelInfo } from '~/api/platformBridge'
 import type { ManagedSshHost } from '~/api/sshHosts'
 import type { WorkerTrustScope } from '~/context/AuthContext'
@@ -11,7 +11,7 @@ import type { ChannelStatus } from '~/stores/workerChannelStatus.store'
 import ArrowBigRightDash from 'lucide-solid/icons/arrow-big-right-dash'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import ChevronsLeftRightEllipsis from 'lucide-solid/icons/chevrons-left-right-ellipsis'
-import { createEffect, createMemo, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { ClippedText } from '~/components/common/ClippedText'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { createContextMenuAnchor } from '~/components/common/DropdownMenu'
@@ -28,14 +28,19 @@ import { createTrustScopedConfirm } from '~/hooks/createTrustScopedConfirm'
 import { createTrustScopeGuard } from '~/hooks/createTrustScopeGuard'
 import { formatErrorMessage } from '~/lib/errors'
 import { formatHostPort } from '~/lib/ipAddress'
-import { errorText } from '~/styles/shared.css'
 import {
   buildSshHostByWorkerId,
+  deriveSshGatewayWorkers,
+  hasMultipleSshGateways,
+  managedSshHostKey,
+  resolveGatewayName,
+} from '~/lib/sshGateways'
+import { errorText } from '~/styles/shared.css'
+import {
   formatSshProgress,
   formatSshTargetSummary,
   isSshHostKeyError,
   isSshInProgress,
-  resolveGatewayName,
   sshHostDisplayName,
 } from './sshHostFormat'
 import { TabTunnelRows } from './TabTunnelRows'
@@ -102,6 +107,29 @@ function formatSshSubtitle(host: SshHost): {
   return { text: 'SSH disconnected', tone: 'muted', showVerifyKey: false }
 }
 
+const SshConnectingSpinner: Component = () => (
+  <span
+    class={`${actionSlotResting} ${styles.sshSpinnerSlot}`}
+    role="status"
+    aria-label="Connecting"
+    data-status="connecting"
+  >
+    <Spinner size="xs" />
+  </span>
+)
+
+function sshHostDotState(state: SshHostState | undefined): {
+  className: string
+  label: string
+  status: string
+} {
+  if (state === SshHostState.CONNECTED)
+    return { className: styles.statusConnected, label: 'Connected', status: 'connected' }
+  if (state === SshHostState.ERROR)
+    return { className: styles.statusWarning, label: 'Error', status: 'error' }
+  return { className: styles.statusDisconnected, label: 'Disconnected', status: 'disconnected' }
+}
+
 /**
  * The config of the tunnel that replaces a stopped one: the same Worker, the
  * same kind, and the same addresses. The explicit pick keeps the row's `id`
@@ -148,24 +176,51 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
   // Worker renders as ONE unified row with zero duplicates.
   const sshHostByWorkerId = createMemo(() => buildSshHostByWorkerId(props.sshHosts ?? []))
 
-  const showGatewayLabel = createMemo(() => {
-    const gatewayIds = new Set<string>()
-    for (const w of props.workers) {
-      if (w.online && props.workerInfo(w.id)?.sshHostsEnabled === true)
-        gatewayIds.add(w.id)
-    }
-    for (const entry of props.sshHosts ?? [])
-      gatewayIds.add(entry.gatewayWorkerId)
-    return gatewayIds.size > 1
-  })
+  const showGatewayLabel = createMemo(() =>
+    hasMultipleSshGateways(
+      deriveSshGatewayWorkers(props.workers, props.workerInfo).map(gw => gw.id),
+      props.sshHosts ?? [],
+    ),
+  )
 
   const gatewayNameFor = (gatewayWorkerId: string): string =>
     resolveGatewayName(gatewayWorkerId, props.workerInfo)
 
-  const workerIdSet = createMemo(() => new Set(props.workers.map(w => w.id)))
+  // Only the winning `(gatewayWorkerId, host.id)` entry attached to each
+  // visible Worker row is excluded from `unlinkedSshHosts`, so a second
+  // gateway's saved SSH host for the same `workerId` remains visible and
+  // manageable.
+  const attachedHostKeys = createMemo(() => {
+    const keys = new Set<string>()
+    const byWorker = sshHostByWorkerId()
+    for (const worker of props.workers) {
+      const winner = byWorker.get(worker.id)
+      if (winner)
+        keys.add(managedSshHostKey(winner.gatewayWorkerId, winner.host.id))
+    }
+    return keys
+  })
 
-  const unlinkedSshHosts = createMemo(() =>
-    (props.sshHosts ?? []).filter(entry => !entry.host.workerId || !workerIdSet().has(entry.host.workerId)),
+  const unlinkedSshHosts = createMemo(() => {
+    const attached = attachedHostKeys()
+    return (props.sshHosts ?? []).filter(
+      entry => !attached.has(managedSshHostKey(entry.gatewayWorkerId, entry.host.id)),
+    )
+  })
+
+  const unlinkedHostByKey = createMemo(() => {
+    const byKey = new Map<string, ManagedSshHost>()
+    for (const entry of unlinkedSshHosts())
+      byKey.set(managedSshHostKey(entry.gatewayWorkerId, entry.host.id), entry)
+    return byKey
+  })
+
+  const unlinkedHostKeys = createMemo(
+    () => unlinkedSshHosts().map(entry => managedSshHostKey(entry.gatewayWorkerId, entry.host.id)),
+    [],
+    {
+      equals: (prev, next) => prev.length === next.length && prev.every((key, i) => key === next[i]),
+    },
   )
 
   /** Whether the list still holds the desktop tunnel `id`, stopped by a key mismatch. */
@@ -368,14 +423,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                           />
                         )}
                       >
-                        <span
-                          class={`${actionSlotResting} ${styles.sshSpinnerSlot}`}
-                          role="status"
-                          aria-label="Connecting"
-                          data-status="connecting"
-                        >
-                          <Spinner size="xs" />
-                        </span>
+                        <SshConnectingSpinner />
                       </Show>
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
@@ -488,45 +536,28 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
           }}
         </For>
 
-        <For each={unlinkedSshHosts()}>
-          {(entry) => {
-            const label = () => sshHostDisplayName(entry.host)
-            const inProgress = () => isSshInProgress(entry.host)
-            const isErr = () => entry.host.status?.state === SshHostState.ERROR
-            const isConnected = () => entry.host.status?.state === SshHostState.CONNECTED
+        <For each={unlinkedHostKeys()}>
+          {(hostKey) => {
+            const currentEntry = createMemo(() => unlinkedHostByKey().get(hostKey))
+            // Keep the last known entry for the single transaction frame in which a
+            // removed key is being torn down so downstream memos never see undefined.
+            const entry = createMemo<ManagedSshHost>(prev => currentEntry() ?? prev!, untrack(currentEntry)!)
+            const label = () => sshHostDisplayName(entry().host)
+            const inProgress = () => isSshInProgress(entry().host)
+            const dot = createMemo(() => sshHostDotState(entry().host.status?.state))
             const [rowEl, setRowEl] = createContextMenuAnchor()
 
-            const dotClass = () => {
-              if (isConnected())
-                return styles.statusConnected
-              if (isErr())
-                return styles.statusWarning
-              return styles.statusDisconnected
-            }
-            const dotLabel = () => {
-              if (isConnected())
-                return 'Connected'
-              if (isErr())
-                return 'Error'
-              return 'Disconnected'
-            }
-            const dotStatus = () => {
-              if (isConnected())
-                return 'connected'
-              if (isErr())
-                return 'error'
-              return 'disconnected'
-            }
-
             const handleRowClick = () => {
-              if (inProgress())
+              const current = entry()
+              if (isSshInProgress(current.host))
                 return
-              if (isErr() && isSshHostKeyError(entry.host)) {
-                props.sshHostActions?.onVerifyKey(entry)
+              const state = current.host.status?.state
+              if (state === SshHostState.ERROR && isSshHostKeyError(current.host)) {
+                props.sshHostActions?.onVerifyKey(current)
                 return
               }
-              if (!isConnected())
-                props.sshHostActions?.onConnect(entry)
+              if (state !== SshHostState.CONNECTED)
+                props.sshHostActions?.onConnect(current)
             }
 
             return (
@@ -535,7 +566,7 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                   ref={setRowEl}
                   class={listStyles.item}
                   data-testid="ssh-host-row"
-                  data-ssh-host-id={entry.host.id}
+                  data-ssh-host-id={entry().host.id}
                   onClick={handleRowClick}
                 >
                   <ClippedText
@@ -550,33 +581,26 @@ export const WorkerSectionContent: Component<WorkerSectionContentProps> = (props
                         when={inProgress()}
                         fallback={(
                           <StatusDot
-                            class={`${actionSlotResting} ${dotClass()}`}
-                            label={dotLabel()}
-                            status={dotStatus()}
+                            class={`${actionSlotResting} ${dot().className}`}
+                            label={dot().label}
+                            status={dot().status}
                           />
                         )}
                       >
-                        <span
-                          class={`${actionSlotResting} ${styles.sshSpinnerSlot}`}
-                          role="status"
-                          aria-label="Connecting"
-                          data-status="connecting"
-                        >
-                          <Spinner size="xs" />
-                        </span>
+                        <SshConnectingSpinner />
                       </Show>
                       <WorkerContextMenu
                         contextMenuFor={rowEl}
-                        sshHost={entry}
+                        sshHost={entry()}
                         gatewayName={showGatewayLabel()
-                          ? gatewayNameFor(entry.gatewayWorkerId)
+                          ? gatewayNameFor(entry().gatewayWorkerId)
                           : undefined}
                         sshActions={props.sshHostActions}
                       />
                     </div>
                   </div>
                 </div>
-                {renderSshSubtitle(() => entry)}
+                {renderSshSubtitle(entry)}
               </>
             )
           }}

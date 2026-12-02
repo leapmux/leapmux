@@ -1594,8 +1594,7 @@ func TestRPCSessionLocalWorkerRoundTrip(t *testing.T) {
 		Id: 106,
 		Method: &desktoppb.Request_ResetLocalWorker{
 			ResetLocalWorker: &desktoppb.ResetLocalWorkerRequest{
-				ExpectedUserId: "usr-rpc-1",
-				ResetEpoch:     epoch,
+				ResetEpoch: epoch,
 			},
 		},
 	}, nil)

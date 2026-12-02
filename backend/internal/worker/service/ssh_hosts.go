@@ -10,25 +10,27 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"net/url"
 	"os"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"google.golang.org/grpc/codes"
-	sqlite3 "modernc.org/sqlite"
-	sqlitelib "modernc.org/sqlite/lib"
+	"google.golang.org/protobuf/proto"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/util/id"
+	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/userid"
 	"github.com/leapmux/leapmux/internal/worker/channel"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/sshworker/sshconfig"
+	"github.com/leapmux/leapmux/util/huburl"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -37,11 +39,132 @@ const (
 	sshDrainTimeout         = 10 * time.Second
 )
 
+type sshHostCacheEntry struct {
+	row    db.SshHost
+	config *leapmuxv1.SshHostConfig
+}
+
+type sshHostCacheKey struct {
+	ownerFilter string
+	hubScope    string
+}
+
+// sshHostsCache holds decoded ssh_hosts rows per (owner, hub_url) so frequent
+// supervisor status and progress callbacks avoid repeated SQLite reads and JSON
+// unmarshaling. Data flows strictly one way from SQLite: every DB write bumps
+// gen and clears the map, and a read whose gen changed during the query never
+// populates a stale snapshot.
+type sshHostsCache struct {
+	mu    sync.Mutex
+	gen   uint64
+	loads atomic.Int64
+	items map[sshHostCacheKey][]sshHostCacheEntry
+}
+
+func (c *sshHostsCache) invalidate() {
+	c.mu.Lock()
+	c.gen++
+	clear(c.items)
+	c.mu.Unlock()
+}
+
+func (c *sshHostsCache) getOrLoad(
+	ctx context.Context,
+	key sshHostCacheKey,
+	loadFn func(context.Context) ([]db.SshHost, error),
+) ([]sshHostCacheEntry, error) {
+	c.mu.Lock()
+	if entries, ok := c.items[key]; ok {
+		c.mu.Unlock()
+		return entries, nil
+	}
+	readGen := c.gen
+	c.mu.Unlock()
+
+	c.loads.Add(1)
+	rows, err := loadFn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	entries := make([]sshHostCacheEntry, len(rows))
+	for i := range rows {
+		entries[i] = sshHostCacheEntry{
+			row:    rows[i],
+			config: sshRowToConfig(&rows[i]),
+		}
+	}
+
+	c.mu.Lock()
+	if c.gen == readGen {
+		if c.items == nil {
+			c.items = make(map[sshHostCacheKey][]sshHostCacheEntry)
+		}
+		c.items[key] = entries
+	}
+	c.mu.Unlock()
+	return entries, nil
+}
+
+// sshPublishBatcher suppresses intermediate supervisor status callbacks for hosts
+// undergoing a multi-step mutation or startup auto-connect batch, coalescing
+// them into a single snapshot broadcast when the batch finishes.
+type sshPublishBatcher struct {
+	mu       sync.Mutex
+	suppress map[string]int
+	dirty    map[string]bool
+}
+
+func (b *sshPublishBatcher) suppressHost(hostID string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.suppress[hostID] > 0 {
+		b.dirty[hostID] = true
+		return true
+	}
+	return false
+}
+
+func (b *sshPublishBatcher) begin(hostIDs ...string) func(forcePublish bool) bool {
+	b.mu.Lock()
+	if b.suppress == nil {
+		b.suppress = make(map[string]int)
+		b.dirty = make(map[string]bool)
+	}
+	for _, hostID := range hostIDs {
+		b.suppress[hostID]++
+	}
+	b.mu.Unlock()
+
+	var doneOnce sync.Once
+	return func(forcePublish bool) bool {
+		shouldPublish := false
+		doneOnce.Do(func() {
+			b.mu.Lock()
+			for _, hostID := range hostIDs {
+				if n := b.suppress[hostID] - 1; n > 0 {
+					b.suppress[hostID] = n
+					if forcePublish {
+						b.dirty[hostID] = true
+					}
+				} else {
+					delete(b.suppress, hostID)
+					wasDirty := b.dirty[hostID]
+					delete(b.dirty, hostID)
+					if forcePublish || wasDirty {
+						shouldPublish = true
+					}
+				}
+			}
+			b.mu.Unlock()
+		})
+		return shouldPublish
+	}
+}
+
 // registerSshHostHandlers registers every SshHostService method behind the
 // worker owner gate and its proto-declared access scope.
 func registerSshHostHandlers(d ownerOnlyRegistrar, svc *Service) {
 	registerOwnerGuarded(d, leapmuxv1connect.SshHostServiceListSshHostsProcedure, dispatchPlain, svc.handleListSshHosts)
-	registerOwnerGuarded(d, leapmuxv1connect.SshHostServiceGetSshHostProcedure, dispatchPlain, svc.handleGetSshHost)
 	registerOwnerGuarded(d, leapmuxv1connect.SshHostServiceCreateSshHostProcedure, dispatchPlain, svc.handleCreateSshHost)
 	registerOwnerGuarded(d, leapmuxv1connect.SshHostServiceUpdateSshHostProcedure, dispatchPlain, svc.handleUpdateSshHost)
 	registerOwnerGuarded(d, leapmuxv1connect.SshHostServiceDeleteSshHostProcedure, dispatchPlain, svc.handleDeleteSshHost)
@@ -70,6 +193,7 @@ func newWorkerSshSupervisor(svc *Service) *sshworker.Supervisor {
 		LocalBinaryPath: svc.ControlCLI,
 		Version:         version.Value,
 		Commit:          version.CommitHash,
+		EncryptionMode:  svc.EncryptionMode,
 		DialPipe:        dialPipe,
 		Endpoint:        endpoint,
 		Clock:           svc.Clock,
@@ -82,51 +206,17 @@ func newWorkerSshSupervisor(svc *Service) *sshworker.Supervisor {
 	return sup
 }
 
-// canonicalHubScopeURL canonicalizes http/https Hub origins and preserves
-// unix:/npipe: Solo endpoints verbatim so Worker SQLite ssh_hosts rows stay
-// isolated per Hub across restarts and URL spelling differences.
-func canonicalHubScopeURL(raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed == "" {
-		return ""
-	}
-	lower := strings.ToLower(trimmed)
-	if strings.HasPrefix(lower, "unix:") || strings.HasPrefix(lower, "npipe:") {
-		return trimmed
-	}
-	u, err := url.Parse(trimmed)
-	if err != nil {
-		return strings.TrimRight(trimmed, "/")
-	}
-	scheme := strings.ToLower(u.Scheme)
-	if (scheme == "http" || scheme == "https") && u.Host != "" {
-		host := strings.ToLower(strings.TrimSuffix(u.Hostname(), "."))
-		if ip := net.ParseIP(host); ip != nil {
-			host = ip.String()
-		}
-		port := u.Port()
-		if (scheme == "http" && port == "80") || (scheme == "https" && port == "443") {
-			port = ""
-		}
-		if port != "" {
-			return scheme + "://" + net.JoinHostPort(host, port)
-		}
-		if strings.Contains(host, ":") {
-			return scheme + "://[" + host + "]"
-		}
-		return scheme + "://" + host
-	}
-	return strings.TrimRight(trimmed, "/")
-}
-
+// sshHubScopeURL returns the canonical Hub scope key for Worker SQLite
+// ssh_hosts isolation. HTTP(S) Hub URLs are canonicalized (preserving subpaths)
+// while unix:/npipe: Solo endpoints stay verbatim.
 func (svc *Service) sshHubScopeURL() string {
 	if svc.HubEndpoint != nil {
-		if scope := canonicalHubScopeURL(svc.HubEndpoint.URL()); scope != "" {
+		if scope := huburl.Canonical(svc.HubEndpoint.URL()); scope != "" {
 			return scope
 		}
 	}
 	if svc.DirectHubURL != nil {
-		if scope := canonicalHubScopeURL(svc.DirectHubURL(context.Background())); scope != "" {
+		if scope := huburl.Canonical(svc.DirectHubURL(context.Background())); scope != "" {
 			return scope
 		}
 	}
@@ -174,7 +264,10 @@ func (svc *Service) persistSshHostWorkerID(ctx context.Context, ownerUserID, ssh
 	if err != nil {
 		return err
 	}
-	svc.publishSshHosts(ctx, owner)
+	svc.sshHostsCache.invalidate()
+	if !svc.sshPublishBatch.suppressHost(sshHostID) {
+		svc.publishSshHosts(ctx, owner)
+	}
 	return nil
 }
 
@@ -196,14 +289,22 @@ func (svc *Service) handleSshStatusChange(ownerUserID, sshHostID, workerID strin
 			}); err != nil {
 				slog.Warn("failed to clear ssh host worker link after remote worker deletion",
 					"ssh_host_id", sshHostID, "error", err)
+			} else {
+				svc.sshHostsCache.invalidate()
 			}
 		}
+	}
+	if svc.sshPublishBatch.suppressHost(sshHostID) {
+		return
 	}
 	svc.publishSshHosts(bgCtx(), owner)
 }
 
-// startSshAutoConnect starts auto_connect SSH hosts once per owner after the
-// Hub identifies this Worker's registrant. Callers must not hold ownerChangeMu.
+// startSshAutoConnect launches auto_connect SSH hosts once per owner on a
+// background goroutine after the Hub identifies this Worker's registrant.
+// Running asynchronously keeps ApplyWorkerIdentity off SQLite and supervisor
+// locks on the Hub WebSocket receive loop; Shutdown drains the goroutine
+// through sshAutoConnectGate before closing the database.
 func (svc *Service) startSshAutoConnect(owner userid.UserID) {
 	if !svc.SshEnabled || svc.sshSupervisor == nil || svc.Queries == nil || svc.shuttingDown.Load() {
 		return
@@ -219,36 +320,89 @@ func (svc *Service) startSshAutoConnect(owner userid.UserID) {
 	if _, loaded := svc.sshAutoConnectedOwners.LoadOrStore(ownerFilter, struct{}{}); loaded {
 		return
 	}
-	ctx := bgCtx()
+	done, admitted := svc.sshAutoConnectGate.Begin(nil)
+	if !admitted {
+		svc.sshAutoConnectedOwners.Delete(ownerFilter)
+		return
+	}
+	ctx := svc.sshAutoConnectCtx
+	if ctx == nil {
+		ctx = bgCtx()
+	}
+	go func() {
+		defer done()
+		svc.runSshAutoConnect(ctx, owner, hubScope)
+	}()
+}
+
+func (svc *Service) runSshAutoConnect(ctx context.Context, owner userid.UserID, hubScope string) {
+	ownerFilter, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return
+	}
 	rows, err := svc.Queries.ListAutoConnectSshHostsByOwnerHub(ctx, db.ListAutoConnectSshHostsByOwnerHubParams{
 		OwnerUserID: ownerFilter,
 		HubUrl:      hubScope,
 	})
 	if err != nil {
-		slog.Warn("failed to list auto-connect ssh hosts", "owner", owner, "error", err)
+		if ctx.Err() == nil {
+			slog.Warn("failed to list auto-connect ssh hosts", "owner", owner, "error", err)
+		}
 		return
 	}
+	if len(rows) == 0 {
+		return
+	}
+	hostIDs := make([]string, len(rows))
 	for i := range rows {
+		hostIDs[i] = rows[i].ID
+	}
+	finishPublish := svc.beginSshPublishBatch(owner, hostIDs...)
+	defer finishPublish(ctx, false)
+
+	for i := range rows {
+		if ctx.Err() != nil || svc.shuttingDown.Load() {
+			return
+		}
 		row := rows[i]
 		if _, err := svc.sshSupervisor.Connect(ctx, svc.sshHostSpec(ctx, &row), sshworker.ConnectOptions{
 			Async: true,
 		}); err != nil {
-			slog.Warn("failed to start auto-connect ssh host",
-				"ssh_host_id", row.ID, "error", err)
+			if !errors.Is(err, sshworker.ErrSupervisorDraining) && ctx.Err() == nil {
+				slog.Warn("failed to start auto-connect ssh host",
+					"ssh_host_id", row.ID, "error", err)
+			}
 		}
 	}
 }
 
-// publishSshHosts reads SQLite rows, overlays live supervisor snapshots, and
-// broadcasts SshHostsChanged under sshPublishMu so overlapping CRUD mutations
-// and supervisor callbacks cannot reorder snapshots and resurrect deleted hosts.
+func (svc *Service) beginSshPublishBatch(owner userid.UserID, hostIDs ...string) func(ctx context.Context, forcePublish bool) {
+	finish := svc.sshPublishBatch.begin(hostIDs...)
+	return func(ctx context.Context, forcePublish bool) {
+		if finish(forcePublish) {
+			svc.publishSshHosts(ctx, owner)
+		}
+	}
+}
+
+// publishSshHosts builds the owner's SSH host list from the decoded row cache,
+// overlays live supervisor snapshots, and broadcasts SshHostsChanged under
+// sshPublishMu so overlapping CRUD mutations and supervisor callbacks cannot
+// reorder snapshots and resurrect deleted hosts. When owner has no active
+// private-event subscribers, it returns immediately without reading SQLite.
 func (svc *Service) publishSshHosts(ctx context.Context, owner userid.UserID) {
-	if svc.PrivateEvents == nil || svc.Queries == nil || owner.IsZero() {
+	if svc.PrivateEvents == nil || svc.Queries == nil || owner.IsZero() || ctx.Err() != nil {
+		return
+	}
+	if !svc.PrivateEvents.HasSubscribers(owner) {
 		return
 	}
 	svc.sshPublishMu.Lock()
 	defer svc.sshPublishMu.Unlock()
-	hosts, err := svc.listSshHostsLocked(ctx, owner)
+	if !svc.PrivateEvents.HasSubscribers(owner) {
+		return
+	}
+	hosts, err := svc.listSshHosts(ctx, owner)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Warn("failed to read ssh hosts for private-event publish", "owner", owner, "error", err)
@@ -268,7 +422,7 @@ func (svc *Service) snapshotSshHostsForPrivateEvents(ctx context.Context, owner 
 	}
 	svc.sshPublishMu.Lock()
 	defer svc.sshPublishMu.Unlock()
-	hosts, err := svc.listSshHostsLocked(ctx, owner)
+	hosts, err := svc.listSshHosts(ctx, owner)
 	if err != nil {
 		if ctx.Err() == nil {
 			slog.Warn("failed to read ssh hosts for private-event bootstrap", "owner", owner, "error", err)
@@ -278,70 +432,96 @@ func (svc *Service) snapshotSshHostsForPrivateEvents(ctx context.Context, owner 
 	return []*leapmuxv1.WorkerPrivateEvent{sshHostsChangedEvent(hosts)}
 }
 
-func (svc *Service) listSshHostsLocked(ctx context.Context, owner userid.UserID) ([]*leapmuxv1.SshHost, error) {
+func (svc *Service) loadCachedSshHosts(ctx context.Context, owner userid.UserID, hubScope string) ([]sshHostCacheEntry, error) {
 	ownerFilter, ok := userid.OwnerFilter(owner)
 	if !ok {
+		return nil, nil
+	}
+	key := sshHostCacheKey{ownerFilter: ownerFilter, hubScope: hubScope}
+	return svc.sshHostsCache.getOrLoad(ctx, key, func(loadCtx context.Context) ([]db.SshHost, error) {
+		return svc.Queries.ListSshHostsByOwnerHub(loadCtx, db.ListSshHostsByOwnerHubParams{
+			OwnerUserID: ownerFilter,
+			HubUrl:      hubScope,
+		})
+	})
+}
+
+func (svc *Service) listSshHosts(ctx context.Context, owner userid.UserID) ([]*leapmuxv1.SshHost, error) {
+	if owner.IsZero() {
 		return nil, nil
 	}
 	hubScope := svc.sshHubScopeURL()
 	if hubScope == "" {
 		return nil, nil
 	}
-	rows, err := svc.Queries.ListSshHostsByOwnerHub(ctx, db.ListSshHostsByOwnerHubParams{
-		OwnerUserID: ownerFilter,
-		HubUrl:      hubScope,
-	})
+	entries, err := svc.loadCachedSshHosts(ctx, owner, hubScope)
 	if err != nil {
 		return nil, err
 	}
-	out := make([]*leapmuxv1.SshHost, 0, len(rows))
-	for i := range rows {
-		out = append(out, svc.sshHostToProto(&rows[i]))
+	out := make([]*leapmuxv1.SshHost, 0, len(entries))
+	for i := range entries {
+		out = append(out, svc.sshHostToProtoWithConfig(&entries[i].row, proto.CloneOf(entries[i].config)))
 	}
 	return out, nil
 }
 
 func (svc *Service) handleListSshHosts(ctx context.Context, caller channel.Caller, _ *leapmuxv1.ListSshHostsRequest, sender channel.ResponseWriter) {
-	ownerFilter, ok := userid.OwnerFilter(caller.UserID)
-	if !ok {
+	if caller.UserID.IsZero() {
 		sendPermissionDenied(sender, workerOwnerDenial)
 		return
 	}
-	hubScope := svc.sshHubScopeURL()
-	if hubScope == "" {
-		sendProtoResponse(sender, &leapmuxv1.ListSshHostsResponse{})
-		return
-	}
-	rows, err := svc.Queries.ListSshHostsByOwnerHub(ctx, db.ListSshHostsByOwnerHubParams{
-		OwnerUserID: ownerFilter,
-		HubUrl:      hubScope,
-	})
+	hosts, err := svc.listSshHosts(ctx, caller.UserID)
 	if err != nil {
 		slog.Error("failed to list ssh hosts", "error", err)
 		sendInternalError(sender, "failed to list ssh hosts")
 		return
 	}
-	out := make([]*leapmuxv1.SshHost, 0, len(rows))
-	for i := range rows {
-		out = append(out, svc.sshHostToProto(&rows[i]))
-	}
-	sendProtoResponse(sender, &leapmuxv1.ListSshHostsResponse{Hosts: out})
+	sendProtoResponse(sender, &leapmuxv1.ListSshHostsResponse{Hosts: hosts})
 }
 
-func (svc *Service) handleGetSshHost(ctx context.Context, caller channel.Caller, req *leapmuxv1.GetSshHostRequest, sender channel.ResponseWriter) {
-	row, ok := svc.loadOwnedSshHost(ctx, caller.UserID, req.GetId(), sender)
-	if !ok {
-		return
+func hasAnySshConnectOption(opts *leapmuxv1.SshConnectOptions) bool {
+	if opts == nil {
+		return false
 	}
-	sendProtoResponse(sender, &leapmuxv1.GetSshHostResponse{Host: svc.sshHostToProto(&row)})
+	return opts.GetTrustHostKey() ||
+		opts.GetExpectedHostKeyFingerprint() != "" ||
+		opts.GetWaitBootstrapped() ||
+		opts.GetRegistrationKey() != "" ||
+		opts.GetResetStaleRegistration()
+}
+
+func parseSshConnectOptions(opts *leapmuxv1.SshConnectOptions, sender channel.ResponseWriter) (sshworker.ConnectOptions, bool) {
+	if err := sshworker.ValidateTrustHostKey(opts.GetTrustHostKey(), opts.GetExpectedHostKeyFingerprint()); err != nil {
+		sendInvalidArgument(sender, err.Error())
+		return sshworker.ConnectOptions{}, false
+	}
+	regKey := strings.TrimSpace(opts.GetRegistrationKey())
+	if opts.GetResetStaleRegistration() && regKey == "" {
+		sendInvalidArgument(sender, "registration_key is required when reset_stale_registration is true")
+		return sshworker.ConnectOptions{}, false
+	}
+	return sshworker.ConnectOptions{
+		TrustHostKey:               opts.GetTrustHostKey(),
+		ExpectedHostKeyFingerprint: opts.GetExpectedHostKeyFingerprint(),
+		RegistrationKey:            regKey,
+		ResetStaleRegistration:     opts.GetResetStaleRegistration(),
+		Async:                      !opts.GetWaitBootstrapped(),
+	}, true
 }
 
 func (svc *Service) handleCreateSshHost(ctx context.Context, caller channel.Caller, req *leapmuxv1.CreateSshHostRequest, sender channel.ResponseWriter) {
 	if !svc.requireSshEnabled(sender) || svc.refuseIfShuttingDown(sender) {
 		return
 	}
-	if err := sshworker.ValidateTrustHostKey(req.GetTrustHostKey(), req.GetExpectedHostKeyFingerprint()); err != nil {
-		sendInvalidArgument(sender, err.Error())
+	var connectOpts sshworker.ConnectOptions
+	if req.GetConnectNow() {
+		var ok bool
+		connectOpts, ok = parseSshConnectOptions(req.GetOptions(), sender)
+		if !ok {
+			return
+		}
+	} else if hasAnySshConnectOption(req.GetOptions()) {
+		sendInvalidArgument(sender, "connect options require connect_now to be true")
 		return
 	}
 	cfg, canonicalTarget, ok := svc.validateAndNormalizeSshConfigForMutation(ctx, req.GetConfig(), sender)
@@ -375,7 +555,7 @@ func (svc *Service) handleCreateSshHost(ctx context.Context, caller channel.Call
 		AutoConnect:   cfg.GetAutoConnect(),
 	})
 	if err != nil {
-		if isSQLiteUniqueConstraint(err) {
+		if sqlitedb.IsUniqueConstraint(err) {
 			_ = sender.SendError(int32(codes.AlreadyExists), fmt.Sprintf("an SSH host for %q already exists", cfg.GetTarget()))
 			return
 		}
@@ -384,21 +564,27 @@ func (svc *Service) handleCreateSshHost(ctx context.Context, caller channel.Call
 		return
 	}
 
-	svc.publishSshHosts(ctx, caller.UserID)
+	svc.sshHostsCache.invalidate()
 
 	if req.GetConnectNow() {
-		if _, connErr := svc.sshSupervisor.Connect(ctx, svc.sshHostSpec(ctx, &row), sshworker.ConnectOptions{
-			TrustHostKey:               req.GetTrustHostKey(),
-			ExpectedHostKeyFingerprint: req.GetExpectedHostKeyFingerprint(),
-			RegistrationKey:            strings.TrimSpace(req.GetRegistrationKey()),
-			Async:                      true,
-		}); connErr != nil {
-			var sshErr *sshworker.SshError
-			if !errors.As(connErr, &sshErr) {
-				sendSshError(sender, connErr)
+		if connectOpts.Async {
+			finishPublish := svc.beginSshPublishBatch(caller.UserID, row.ID)
+			defer finishPublish(bgCtx(), true)
+			if !svc.connectSshHost(ctx, &row, connectOpts, sender) {
 				return
 			}
+			finishPublish(bgCtx(), true)
+		} else {
+			if !svc.connectSshHost(ctx, &row, connectOpts, sender) {
+				svc.publishSshHosts(bgCtx(), caller.UserID)
+				return
+			}
+			if reloaded, reloadErr := svc.getOwnedSshHost(ctx, caller.UserID, row.ID); reloadErr == nil {
+				row = reloaded
+			}
 		}
+	} else {
+		svc.publishSshHosts(ctx, caller.UserID)
 	}
 
 	sendProtoResponse(sender, &leapmuxv1.CreateSshHostResponse{Host: svc.sshHostToProto(&row)})
@@ -433,7 +619,7 @@ func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Call
 	}
 
 	connChanged := sshworker.ConnectionFieldsChanged(sshRowToConfig(&existing), cfg)
-	updated, err := svc.Queries.UpdateSshHostConfig(ctx, db.UpdateSshHostConfigParams{
+	updateParams := db.UpdateSshHostConfigParams{
 		TargetHash:    sshTargetHash(canonicalTarget),
 		ConfigPayload: payloadJSON,
 		BinarySource:  cfg.GetBinarySource(),
@@ -442,13 +628,40 @@ func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Call
 		ID:            existing.ID,
 		OwnerUserID:   ownerFilter,
 		HubUrl:        hubScope,
-	})
+	}
+	var updated db.SshHost
+	if connChanged {
+		tx, txErr := svc.DB.BeginTx(ctx, nil)
+		if txErr != nil {
+			slog.Error("failed to begin ssh host update transaction", "ssh_host_id", existing.ID, "error", txErr)
+			sendInternalError(sender, "failed to update ssh host")
+			return
+		}
+		defer func() { _ = tx.Rollback() }()
+		q := svc.Queries.WithTx(tx)
+		updated, err = q.UpdateSshHostConfig(ctx, updateParams)
+		if err == nil {
+			_, err = q.ClearSshHostWorkerLink(ctx, db.ClearSshHostWorkerLinkParams{
+				ID:          existing.ID,
+				OwnerUserID: ownerFilter,
+				HubUrl:      hubScope,
+			})
+		}
+		if err == nil {
+			err = tx.Commit()
+		}
+		if err == nil {
+			updated.WorkerID = ""
+		}
+	} else {
+		updated, err = svc.Queries.UpdateSshHostConfig(ctx, updateParams)
+	}
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			sendNotFoundError(sender, "ssh host not found")
 			return
 		}
-		if isSQLiteUniqueConstraint(err) {
+		if sqlitedb.IsUniqueConstraint(err) {
 			_ = sender.SendError(int32(codes.AlreadyExists), fmt.Sprintf("an SSH host for %q already exists", cfg.GetTarget()))
 			return
 		}
@@ -456,19 +669,42 @@ func (svc *Service) handleUpdateSshHost(ctx context.Context, caller channel.Call
 		sendInternalError(sender, "failed to update ssh host")
 		return
 	}
+	svc.sshHostsCache.invalidate()
 
 	if connChanged {
+		finishPublish := svc.beginSshPublishBatch(caller.UserID, existing.ID)
+		defer finishPublish(bgCtx(), true)
+
 		st := svc.sshSupervisor.Status(existing.ID)
-		if st.GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED ||
+		wasActive := st.GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED ||
 			st.GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTING ||
-			st.GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_RECONNECTING {
-			_, _ = svc.sshSupervisor.Reconnect(ctx, svc.sshHostSpec(ctx, &updated), sshworker.ConnectOptions{
+			st.GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_RECONNECTING
+		// Remove stops any active bridge or connect attempt and drops the old
+		// supervisor HostSpec (including the previous server's WorkerID) so
+		// neither a disconnected snapshot nor a fresh Connect can retain it.
+		_ = svc.sshSupervisor.Remove(ctx, existing.ID)
+		// Clear worker_id again after Remove joins any in-flight attempt so a
+		// late persistSshHostWorkerID from the stopped attempt cannot survive.
+		if _, clearErr := svc.Queries.ClearSshHostWorkerLink(bgCtx(), db.ClearSshHostWorkerLinkParams{
+			ID:          existing.ID,
+			OwnerUserID: ownerFilter,
+			HubUrl:      hubScope,
+		}); clearErr != nil {
+			slog.Warn("failed to re-clear ssh host worker link after connection change",
+				"ssh_host_id", existing.ID, "error", clearErr)
+		}
+		updated.WorkerID = ""
+		svc.sshHostsCache.invalidate()
+		if wasActive {
+			_, _ = svc.sshSupervisor.Connect(ctx, svc.sshHostSpec(ctx, &updated), sshworker.ConnectOptions{
 				Async: true,
 			})
 		}
+		finishPublish(bgCtx(), true)
+	} else {
+		svc.publishSshHosts(ctx, caller.UserID)
 	}
 
-	svc.publishSshHosts(ctx, caller.UserID)
 	sendProtoResponse(sender, &leapmuxv1.UpdateSshHostResponse{Host: svc.sshHostToProto(&updated)})
 }
 
@@ -490,13 +726,12 @@ func (svc *Service) handleDeleteSshHost(ctx context.Context, caller channel.Call
 		return
 	}
 
+	var finishPublish func(context.Context, bool)
 	if req.GetStopRemoteWorker() {
+		finishPublish = svc.beginSshPublishBatch(caller.UserID, host.ID)
+		defer finishPublish(bgCtx(), false)
 		_ = svc.sshSupervisor.Disconnect(ctx, host.ID, false)
-		stopCtx, stopCancel := context.WithTimeout(ctx, stopRemoteWorkerTimeout)
-		stopErr := svc.sshSupervisor.StopRemoteWorker(stopCtx, svc.sshHostSpec(ctx, &host))
-		stopCancel()
-		if stopErr != nil {
-			sendSshError(sender, stopErr)
+		if !svc.stopRemoteSshWorker(ctx, &host, sender) {
 			return
 		}
 	}
@@ -511,7 +746,12 @@ func (svc *Service) handleDeleteSshHost(ctx context.Context, caller channel.Call
 		sendInternalError(sender, "failed to delete ssh host")
 		return
 	}
-	svc.publishSshHosts(ctx, caller.UserID)
+	svc.sshHostsCache.invalidate()
+	if finishPublish != nil {
+		finishPublish(bgCtx(), true)
+	} else {
+		svc.publishSshHosts(ctx, caller.UserID)
+	}
 	sendProtoResponse(sender, &leapmuxv1.DeleteSshHostResponse{})
 }
 
@@ -519,15 +759,11 @@ func (svc *Service) handleConnectSshHost(ctx context.Context, caller channel.Cal
 	if !svc.requireSshEnabled(sender) || svc.refuseIfShuttingDown(sender) {
 		return
 	}
-	if err := sshworker.ValidateTrustHostKey(req.GetTrustHostKey(), req.GetExpectedHostKeyFingerprint()); err != nil {
-		sendInvalidArgument(sender, err.Error())
+	opts, ok := parseSshConnectOptions(req.GetOptions(), sender)
+	if !ok {
 		return
 	}
-	regKey := strings.TrimSpace(req.GetRegistrationKey())
-	if req.GetResetStaleRegistration() && regKey == "" {
-		sendInvalidArgument(sender, "registration_key is required when reset_stale_registration is true")
-		return
-	}
+	opts.ForceReconnect = req.GetForceReconnect()
 	host, ok := svc.loadOwnedSshHost(ctx, caller.UserID, req.GetId(), sender)
 	if !ok {
 		return
@@ -536,24 +772,14 @@ func (svc *Service) handleConnectSshHost(ctx context.Context, caller channel.Cal
 		return
 	}
 
-	_, connErr := svc.sshSupervisor.Connect(ctx, svc.sshHostSpec(ctx, &host), sshworker.ConnectOptions{
-		TrustHostKey:               req.GetTrustHostKey(),
-		ExpectedHostKeyFingerprint: req.GetExpectedHostKeyFingerprint(),
-		WaitBootstrapped:           req.GetWaitBootstrapped(),
-		RegistrationKey:            regKey,
-		ResetStaleRegistration:     req.GetResetStaleRegistration(),
-		Async:                      !req.GetWaitBootstrapped(),
-	})
-	if connErr != nil {
-		var sshErr *sshworker.SshError
-		if !errors.As(connErr, &sshErr) {
-			sendSshError(sender, connErr)
-			return
-		}
+	if !svc.connectSshHost(ctx, &host, opts, sender) {
+		return
 	}
 
-	if reloaded, ok := svc.reloadOwnedSshHost(ctx, caller.UserID, host.ID); ok {
-		host = reloaded
+	if !opts.Async {
+		if reloaded, err := svc.getOwnedSshHost(ctx, caller.UserID, host.ID); err == nil {
+			host = reloaded
+		}
 	}
 	sendProtoResponse(sender, &leapmuxv1.ConnectSshHostResponse{Host: svc.sshHostToProto(&host)})
 }
@@ -566,20 +792,17 @@ func (svc *Service) handleDisconnectSshHost(ctx context.Context, caller channel.
 	if !ok {
 		return
 	}
+	finishPublish := svc.beginSshPublishBatch(caller.UserID, host.ID)
 	if err := svc.sshSupervisor.Disconnect(ctx, host.ID, false); err != nil {
+		finishPublish(bgCtx(), false)
 		sendSshError(sender, err)
 		return
 	}
-	if req.GetStopRemoteWorker() {
-		stopCtx, stopCancel := context.WithTimeout(ctx, stopRemoteWorkerTimeout)
-		stopErr := svc.sshSupervisor.StopRemoteWorker(stopCtx, svc.sshHostSpec(ctx, &host))
-		stopCancel()
-		if stopErr != nil {
-			sendSshError(sender, stopErr)
-			return
-		}
+	finishPublish(bgCtx(), true)
+
+	if req.GetStopRemoteWorker() && !svc.stopRemoteSshWorker(ctx, &host, sender) {
+		return
 	}
-	svc.publishSshHosts(ctx, caller.UserID)
 	sendProtoResponse(sender, &leapmuxv1.DisconnectSshHostResponse{Host: svc.sshHostToProto(&host)})
 }
 
@@ -633,25 +856,23 @@ func (svc *Service) handleDiscoverSshConfigHosts(ctx context.Context, caller cha
 		sendInternalError(sender, "failed to discover ssh config hosts")
 		return
 	}
-	ownerFilter, ok := userid.OwnerFilter(caller.UserID)
-	if !ok {
+	if caller.UserID.IsZero() {
 		sendPermissionDenied(sender, workerOwnerDenial)
 		return
 	}
 	if hubScope := svc.sshHubScopeURL(); hubScope != "" {
-		savedRows, listErr := svc.Queries.ListSshHostsByOwnerHub(ctx, db.ListSshHostsByOwnerHubParams{
-			OwnerUserID: ownerFilter,
-			HubUrl:      hubScope,
-		})
+		savedEntries, listErr := svc.loadCachedSshHosts(ctx, caller.UserID, hubScope)
 		if listErr != nil {
 			slog.Error("failed to list saved ssh hosts for discovery annotation", "error", listErr)
 			sendInternalError(sender, "failed to list saved ssh hosts")
 			return
 		}
-		savedRefs := make([]sshworker.SavedHostRef, len(savedRows))
-		for i := range savedRows {
-			row := &savedRows[i]
-			savedRefs[i] = sshworker.SavedHostRef{ID: row.ID, Config: sshRowToConfig(row)}
+		savedRefs := make([]sshworker.SavedHostRef, len(savedEntries))
+		for i := range savedEntries {
+			savedRefs[i] = sshworker.SavedHostRef{
+				ID:     savedEntries[i].row.ID,
+				Config: proto.CloneOf(savedEntries[i].config),
+			}
 		}
 		sshworker.AnnotateDiscoveredHosts(resp.GetHosts(), savedRefs)
 	}
@@ -662,13 +883,8 @@ func (svc *Service) handleEnsureSshHost(ctx context.Context, caller channel.Call
 	if !svc.requireSshEnabled(sender) || svc.refuseIfShuttingDown(sender) {
 		return
 	}
-	if err := sshworker.ValidateTrustHostKey(req.GetTrustHostKey(), req.GetExpectedHostKeyFingerprint()); err != nil {
-		sendInvalidArgument(sender, err.Error())
-		return
-	}
-	regKey := strings.TrimSpace(req.GetRegistrationKey())
-	if req.GetResetStaleRegistration() && regKey == "" {
-		sendInvalidArgument(sender, "registration_key is required when reset_stale_registration is true")
+	opts, ok := parseSshConnectOptions(req.GetOptions(), sender)
+	if !ok {
 		return
 	}
 	cfg, canonicalTarget, ok := svc.validateAndNormalizeSshConfigForMutation(ctx, req.GetConfig(), sender)
@@ -718,7 +934,7 @@ func (svc *Service) handleEnsureSshHost(ctx context.Context, caller channel.Call
 			AutoConnect:   cfg.GetAutoConnect(),
 		})
 		if err != nil {
-			if isSQLiteUniqueConstraint(err) {
+			if sqlitedb.IsUniqueConstraint(err) {
 				// Concurrent EnsureSshHost won the race; load the winning row.
 				host, err = svc.Queries.GetSshHostByTargetHash(ctx, db.GetSshHostByTargetHashParams{
 					OwnerUserID: ownerFilter,
@@ -737,37 +953,65 @@ func (svc *Service) handleEnsureSshHost(ctx context.Context, caller channel.Call
 			}
 		} else {
 			created = true
-			svc.publishSshHosts(ctx, caller.UserID)
+			svc.sshHostsCache.invalidate()
 		}
 	}
 
 	if !svc.requireDirectTransportAvailable(ctx, host.TransportMode, sender) {
+		if created {
+			svc.publishSshHosts(bgCtx(), caller.UserID)
+		}
 		return
 	}
 
-	_, connErr := svc.sshSupervisor.Connect(ctx, svc.sshHostSpec(ctx, &host), sshworker.ConnectOptions{
-		TrustHostKey:               req.GetTrustHostKey(),
-		ExpectedHostKeyFingerprint: req.GetExpectedHostKeyFingerprint(),
-		WaitBootstrapped:           req.GetWaitBootstrapped(),
-		RegistrationKey:            regKey,
-		ResetStaleRegistration:     req.GetResetStaleRegistration(),
-		Async:                      !req.GetWaitBootstrapped(),
-	})
-	if connErr != nil {
-		var sshErr *sshworker.SshError
-		if !errors.As(connErr, &sshErr) {
-			sendSshError(sender, connErr)
+	if created && opts.Async {
+		finishPublish := svc.beginSshPublishBatch(caller.UserID, host.ID)
+		defer finishPublish(bgCtx(), true)
+		if !svc.connectSshHost(ctx, &host, opts, sender) {
 			return
 		}
+		finishPublish(bgCtx(), true)
+	} else if !svc.connectSshHost(ctx, &host, opts, sender) {
+		if created {
+			svc.publishSshHosts(bgCtx(), caller.UserID)
+		}
+		return
 	}
 
-	if reloaded, ok := svc.reloadOwnedSshHost(ctx, caller.UserID, host.ID); ok {
-		host = reloaded
+	if !opts.Async {
+		if reloaded, err := svc.getOwnedSshHost(ctx, caller.UserID, host.ID); err == nil {
+			host = reloaded
+		}
 	}
 	sendProtoResponse(sender, &leapmuxv1.EnsureSshHostResponse{
 		Host:    svc.sshHostToProto(&host),
 		Created: created,
 	})
+}
+
+// connectSshHost starts or joins a supervisor Connect call for row. Domain
+// SshErrors are already recorded in the host's status snapshot and returned in
+// the RPC response Host. Non-domain errors (cancellation, draining, internal
+// faults) are sent to sender and return false.
+func (svc *Service) connectSshHost(ctx context.Context, row *db.SshHost, opts sshworker.ConnectOptions, sender channel.ResponseWriter) bool {
+	if _, err := svc.sshSupervisor.Connect(ctx, svc.sshHostSpec(ctx, row), opts); err != nil {
+		var sshErr *sshworker.SshError
+		if !errors.As(err, &sshErr) {
+			sendSshError(sender, err)
+			return false
+		}
+	}
+	return true
+}
+
+func (svc *Service) stopRemoteSshWorker(ctx context.Context, host *db.SshHost, sender channel.ResponseWriter) bool {
+	stopCtx, stopCancel := context.WithTimeout(ctx, stopRemoteWorkerTimeout)
+	defer stopCancel()
+	if err := svc.sshSupervisor.StopRemoteWorker(stopCtx, svc.sshHostSpec(ctx, host)); err != nil {
+		sendSshError(sender, err)
+		return false
+	}
+	return true
 }
 
 func (svc *Service) requireSshEnabled(sender channel.ResponseWriter) bool {
@@ -824,26 +1068,28 @@ func validateSshConfigSyntax(in *leapmuxv1.SshHostConfig, sender channel.Respons
 	return cfg, canonicalTarget, true
 }
 
+func (svc *Service) getOwnedSshHost(ctx context.Context, owner userid.UserID, hostID string) (db.SshHost, error) {
+	ownerFilter, ok := userid.OwnerFilter(owner)
+	if !ok {
+		return db.SshHost{}, sql.ErrNoRows
+	}
+	hubScope := svc.sshHubScopeURL()
+	if hubScope == "" {
+		return db.SshHost{}, sql.ErrNoRows
+	}
+	return svc.Queries.GetSshHostByID(ctx, db.GetSshHostByIDParams{
+		ID:          hostID,
+		OwnerUserID: ownerFilter,
+		HubUrl:      hubScope,
+	})
+}
+
 func (svc *Service) loadOwnedSshHost(ctx context.Context, owner userid.UserID, hostID string, sender channel.ResponseWriter) (db.SshHost, bool) {
 	if strings.TrimSpace(hostID) == "" {
 		sendInvalidArgument(sender, "id is required")
 		return db.SshHost{}, false
 	}
-	ownerFilter, ok := userid.OwnerFilter(owner)
-	if !ok {
-		sendNotFoundError(sender, "ssh host not found")
-		return db.SshHost{}, false
-	}
-	hubScope := svc.sshHubScopeURL()
-	if hubScope == "" {
-		sendNotFoundError(sender, "ssh host not found")
-		return db.SshHost{}, false
-	}
-	row, err := svc.Queries.GetSshHostByID(ctx, db.GetSshHostByIDParams{
-		ID:          hostID,
-		OwnerUserID: ownerFilter,
-		HubUrl:      hubScope,
-	})
+	row, err := svc.getOwnedSshHost(ctx, owner, hostID)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			sendNotFoundError(sender, "ssh host not found")
@@ -851,26 +1097,6 @@ func (svc *Service) loadOwnedSshHost(ctx context.Context, owner userid.UserID, h
 		}
 		slog.Error("failed to get ssh host", "ssh_host_id", hostID, "error", err)
 		sendInternalError(sender, "failed to get ssh host")
-		return db.SshHost{}, false
-	}
-	return row, true
-}
-
-func (svc *Service) reloadOwnedSshHost(ctx context.Context, owner userid.UserID, hostID string) (db.SshHost, bool) {
-	ownerFilter, ok := userid.OwnerFilter(owner)
-	if !ok {
-		return db.SshHost{}, false
-	}
-	hubScope := svc.sshHubScopeURL()
-	if hubScope == "" {
-		return db.SshHost{}, false
-	}
-	row, err := svc.Queries.GetSshHostByID(ctx, db.GetSshHostByIDParams{
-		ID:          hostID,
-		OwnerUserID: ownerFilter,
-		HubUrl:      hubScope,
-	})
-	if err != nil {
 		return db.SshHost{}, false
 	}
 	return row, true
@@ -888,6 +1114,10 @@ func (svc *Service) sshHostSpec(ctx context.Context, row *db.SshHost) sshworker.
 }
 
 func (svc *Service) sshHostToProto(row *db.SshHost) *leapmuxv1.SshHost {
+	return svc.sshHostToProtoWithConfig(row, sshRowToConfig(row))
+}
+
+func (svc *Service) sshHostToProtoWithConfig(row *db.SshHost, cfg *leapmuxv1.SshHostConfig) *leapmuxv1.SshHost {
 	status := &leapmuxv1.SshHostStatus{
 		State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED,
 	}
@@ -912,7 +1142,7 @@ func (svc *Service) sshHostToProto(row *db.SshHost) *leapmuxv1.SshHost {
 	}
 	return &leapmuxv1.SshHost{
 		Id:                row.ID,
-		Config:            sshRowToConfig(row),
+		Config:            cfg,
 		WorkerId:          workerID,
 		Status:            status,
 		CreatedAtMs:       row.CreatedAt.Time.UTC().UnixMilli(),
@@ -940,15 +1170,6 @@ func sshRowToConfig(row *db.SshHost) *leapmuxv1.SshHostConfig {
 		slog.Warn("failed to unmarshal stored ssh host payload", "ssh_host_id", row.ID, "error", err)
 	}
 	return payload.ToProto(row.BinarySource, row.TransportMode, row.AutoConnect)
-}
-
-func isSQLiteUniqueConstraint(err error) bool {
-	var sqliteErr *sqlite3.Error
-	if !errors.As(err, &sqliteErr) {
-		return false
-	}
-	code := sqliteErr.Code()
-	return code == sqlitelib.SQLITE_CONSTRAINT_UNIQUE || code == sqlitelib.SQLITE_CONSTRAINT_PRIMARYKEY
 }
 
 // sendSshError translates an SSH domain or transport error into an inner-RPC

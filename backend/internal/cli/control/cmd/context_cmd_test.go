@@ -91,15 +91,26 @@ func TestContextShow_ReportsAmbientTabAndEnvHubOverrides(t *testing.T) {
 		assert.Contains(t, text.Stdout, "LEAPMUX_HUB (https://env.example.test)")
 	})
 
-	t.Run("sets, shows, and clears ssh default and reports LEAPMUX_SSH", func(t *testing.T) {
+	t.Run("sets, shows, and clears ssh default, enforces mutual exclusivity with worker, and reports LEAPMUX_SSH", func(t *testing.T) {
 		isolateCLIEnv(t)
 
-		// Reject blank --ssh.
+		// Reject blank --ssh and conflicting --ssh + --worker together.
 		runControl(t, "context", "use", "--ssh", "   ").requireFailure(t, cli.CodeUsage)
+		runControl(t, "context", "use", "--ssh", "gpu-box", "--worker", "w-1").requireFailure(t, cli.CodeUsage)
 
-		used := runControl(t, "context", "use", "--ssh", "gpu-box", "--worker", "w-1").Data(t)
-		assert.Equal(t, "gpu-box", used["ssh"])
-		assert.Equal(t, "w-1", used["worker"])
+		// Setting --worker then --ssh clears saved worker.
+		usedWorker := runControl(t, "context", "use", "--worker", "w-1").Data(t)
+		assert.Equal(t, "w-1", usedWorker["worker"])
+		assert.NotContains(t, usedWorker, "ssh")
+
+		usedSsh := runControl(t, "context", "use", "--ssh", "gpu-box").Data(t)
+		assert.Equal(t, "gpu-box", usedSsh["ssh"])
+		assert.NotContains(t, usedSsh, "worker")
+
+		cfg, err := control.LoadContext()
+		require.NoError(t, err)
+		assert.Equal(t, "gpu-box", cfg.SSH)
+		assert.Empty(t, cfg.Worker)
 
 		t.Setenv("LEAPMUX_SSH", "env-box")
 		shown := runControl(t, "context", "show").Data(t)
@@ -112,13 +123,19 @@ func TestContextShow_ReportsAmbientTabAndEnvHubOverrides(t *testing.T) {
 		assert.Contains(t, text.Stdout, "gpu-box")
 		assert.Contains(t, text.Stdout, "LEAPMUX_SSH (env-box)")
 
-		cleared := runControl(t, "context", "clear", "--field", "ssh").Data(t)
-		assert.NotContains(t, cleared, "ssh")
-		assert.Equal(t, "w-1", cleared["worker"])
+		// Setting --worker clears previously saved --ssh so context.ssh cannot shadow it.
+		switchedWorker := runControl(t, "context", "use", "--worker", "w-2").Data(t)
+		assert.Equal(t, "w-2", switchedWorker["worker"])
+		assert.NotContains(t, switchedWorker, "ssh")
 
-		cfg, err := control.LoadContext()
+		cfg, err = control.LoadContext()
 		require.NoError(t, err)
 		assert.Empty(t, cfg.SSH)
-		assert.Equal(t, "w-1", cfg.Worker)
+		assert.Equal(t, "w-2", cfg.Worker)
+
+		// Clearing --field ssh leaves --worker intact when ssh is unset.
+		cleared := runControl(t, "context", "clear", "--field", "ssh").Data(t)
+		assert.NotContains(t, cleared, "ssh")
+		assert.Equal(t, "w-2", cleared["worker"])
 	})
 }

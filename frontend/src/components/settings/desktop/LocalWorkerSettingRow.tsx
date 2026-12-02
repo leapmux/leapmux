@@ -9,7 +9,7 @@ import { Spinner } from '~/components/common/Spinner'
 import { StatusDot } from '~/components/common/StatusDot'
 import { useAuth } from '~/context/AuthContext'
 import { formatErrorMessage } from '~/lib/errors'
-import { requestStopLocalWorkerConfirm } from '~/lib/soloStopConfirm'
+import { requestStopLocalWorkerConfirm } from '~/lib/localStopConfirm'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './LocalWorkerSettingRow.css'
 
@@ -85,30 +85,17 @@ function formatStatusLabel(status: LocalWorkerStatus | null): {
  */
 export const LocalWorkerSettingRow: Component = () => {
   const auth = useAuth()
-  const [status, setStatus] = createSignal<LocalWorkerStatus | null>(null)
+  const status = () => platformBridge.localWorkerStatus()
   const [toggling, setToggling] = createSignal(false)
   const [error, setError] = createSignal<string | null>(null)
   const [fdaGranted, setFdaGranted] = createSignal<boolean | null>(null)
 
   let disposed = false
-  let statusSeq = 0
-  let unlisten: (() => void) | undefined
+  let errorSeq = 0
 
   onMount(() => {
     if (!getCapabilities().localWorker)
       return
-    void platformBridge.onLocalWorkerStatusChanged((next) => {
-      if (!disposed) {
-        statusSeq++
-        setStatus(next)
-        setError(null)
-      }
-    }).then((stop) => {
-      if (disposed)
-        stop()
-      else
-        unlisten = stop
-    }).catch(() => {})
 
     void platformBridge.checkFullDiskAccess()
       .then((granted) => {
@@ -123,7 +110,13 @@ export const LocalWorkerSettingRow: Component = () => {
 
   onCleanup(() => {
     disposed = true
-    unlisten?.()
+  })
+
+  createEffect(() => {
+    if (status() !== null) {
+      errorSeq++
+      setError(null)
+    }
   })
 
   createEffect(() => {
@@ -132,16 +125,15 @@ export const LocalWorkerSettingRow: Component = () => {
     const scope = auth.workerTrustScope()
     if (!scope.userId || scope.signal.aborted)
       return
-    const seq = ++statusSeq
+    const seq = ++errorSeq
     void platformBridge.getLocalWorkerStatus(scope)
-      .then((next) => {
-        if (disposed || seq !== statusSeq || scope.signal.aborted)
+      .then(() => {
+        if (disposed || seq !== errorSeq || scope.signal.aborted)
           return
-        setStatus(next)
         setError(null)
       })
       .catch((err: unknown) => {
-        if (disposed || seq !== statusSeq || scope.signal.aborted)
+        if (disposed || seq !== errorSeq || scope.signal.aborted)
           return
         setError(formatErrorMessage(err, 'Could not read local Worker status.'))
       })
@@ -164,10 +156,7 @@ export const LocalWorkerSettingRow: Component = () => {
         if (!confirmed || disposed || scope.signal.aborted)
           return
       }
-      const seq = ++statusSeq
-      const next = await platformBridge.setLocalWorkerEnabled(scope, nextEnabled)
-      if (!disposed && seq === statusSeq && !scope.signal.aborted)
-        setStatus(next)
+      await platformBridge.setLocalWorkerEnabled(scope, nextEnabled)
     }
     catch (err) {
       if (!disposed && !scope.signal.aborted) {

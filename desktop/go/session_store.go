@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/sessioncookie"
 	"github.com/leapmux/leapmux/util/atomicfile"
 	"github.com/leapmux/leapmux/util/ctxutil"
+	"github.com/leapmux/leapmux/util/huburl"
 	"github.com/leapmux/leapmux/util/useronly"
 )
 
@@ -105,7 +106,7 @@ func openPersistentJar(base *url.URL, dir string) *persistentJar {
 		return j
 	}
 	hubURL, err := url.Parse(sf.HubURL)
-	if err != nil || !sameHubOrigin(hubURL, base) {
+	if err != nil || !huburl.SameOrigin(hubURL, base) {
 		slog.Warn("session jar: session file is for another hub; starting empty", "path", j.path, "hub_url", sf.HubURL)
 		return j
 	}
@@ -149,7 +150,7 @@ func sessionsDir() string {
 // sessionFileName returns a fixed-size file name derived from base's origin.
 // The file stores the complete Hub URL and rejects a digest collision on read.
 func sessionFileName(base *url.URL) string {
-	origin, err := canonicalHubOrigin(base)
+	origin, err := huburl.Origin(base)
 	if err != nil {
 		origin = strings.ToLower(base.String())
 	}
@@ -160,7 +161,7 @@ func sessionFileName(base *url.URL) string {
 // SetCookies forwards to the inner jar and, for the Hub's origin, records each
 // cookie and persists the record when it changed.
 func (j *persistentJar) SetCookies(u *url.URL, cookies []*http.Cookie) {
-	if !sameHubOrigin(u, j.base) {
+	if !huburl.SameOrigin(u, j.base) {
 		j.inner.SetCookies(u, cookies)
 		return
 	}

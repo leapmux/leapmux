@@ -141,6 +141,9 @@ func NewBridgeProxy(cfg BridgeProxyConfig) (*BridgeProxy, error) {
 		ownedTransport = []*http.Transport{h2cTransport, h1Transport}
 
 	case cfg.Endpoint != nil:
+		if locallisten.IsLocal(cfg.Endpoint.URL()) {
+			return nil, fmt.Errorf("bridge proxy: local IPC endpoint %q is not allowed; use DialPipe for in-process Hub bridges", cfg.Endpoint.URL())
+		}
 		u, err := url.Parse(cfg.Endpoint.BaseURL())
 		if err != nil {
 			return nil, fmt.Errorf("bridge proxy: parse endpoint base URL %q: %w", cfg.Endpoint.BaseURL(), err)
@@ -272,7 +275,7 @@ func isAllowedBridgeRequest(r *http.Request) bool {
 	_, inExtraBearer := extraBearerRoutes[reqPath]
 	if inHubRPC || inExtraBearer {
 		// Reject hop-by-hop smuggling that asks ReverseProxy to strip
-		// Authorization before forwarding to an upstream local IPC Solo Hub.
+		// Authorization before forwarding to an upstream Hub.
 		if httpguts.HeaderValuesContainsToken(r.Header["Connection"], "Authorization") {
 			return false
 		}

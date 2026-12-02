@@ -26,6 +26,9 @@ import (
 
 const ephemeralHubShutdownTimeout = 45 * time.Second
 
+// Test seam for deterministic pin-store failure testing.
+var openEphemeralPins = tofupins.Open
+
 // EphemeralSshHub holds a temporary zero-TCP Solo Hub started for one-shot
 // standalone CLI `--ssh` commands when no persistent Hub is reachable.
 // Callers supervise the remote SSH bridge locally via LocalSshManager using
@@ -45,35 +48,9 @@ type EphemeralSshHub struct {
 	removeTmpFn   func()
 }
 
-// StopHub cancels the in-process Hub, waits for it to finish shutting down,
-// and restores the process log level. It leaves TmpDir intact so any local SSH
-// supervisor sharing TmpDir can finish shutting down before RemoveTempDir runs.
-func (e *EphemeralSshHub) StopHub() error {
-	if e == nil {
-		return nil
-	}
-	e.stopHubOnce.Do(func() {
-		if e.stopHubFn != nil {
-			e.stopHubErr = e.stopHubFn()
-		}
-	})
-	return e.stopHubErr
-}
-
-// RemoveTempDir removes TmpDir and its ephemeral database, pins, and host store.
-func (e *EphemeralSshHub) RemoveTempDir() {
-	if e == nil {
-		return
-	}
-	e.removeTmpOnce.Do(func() {
-		if e.removeTmpFn != nil {
-			e.removeTmpFn()
-		}
-	})
-}
-
-// CloseWithBridge stops the ephemeral Hub, runs bridgeCleanup (when non-nil),
-// and removes TmpDir in that exact order.
+// CloseWithBridge stops the ephemeral Hub, closes idle client connections,
+// runs bridgeCleanup (when non-nil), and removes TmpDir in that exact order.
+// Idempotent.
 func (e *EphemeralSshHub) CloseWithBridge(bridgeCleanup func() error) error {
 	if e == nil {
 		if bridgeCleanup != nil {
@@ -81,13 +58,33 @@ func (e *EphemeralSshHub) CloseWithBridge(bridgeCleanup func() error) error {
 		}
 		return nil
 	}
-	hubErr := e.StopHub()
+	e.stopHubOnce.Do(func() {
+		if e.stopHubFn != nil {
+			e.stopHubErr = e.stopHubFn()
+		}
+	})
 	var bridgeErr error
 	if bridgeCleanup != nil {
 		bridgeErr = bridgeCleanup()
 	}
-	e.RemoveTempDir()
-	return errors.Join(hubErr, bridgeErr)
+	e.removeTmpOnce.Do(func() {
+		if e.removeTmpFn != nil {
+			e.removeTmpFn()
+		}
+	})
+	return errors.Join(e.stopHubErr, bridgeErr)
+}
+
+func closeHubClientIdleConnections(hc *HubClient) {
+	if hc == nil {
+		return
+	}
+	if hc.HTTPClient != nil {
+		hc.HTTPClient.CloseIdleConnections()
+	}
+	if hc.WSClient != nil {
+		hc.WSClient.CloseIdleConnections()
+	}
 }
 
 // Close stops the ephemeral Hub and removes TmpDir. Idempotent.
@@ -159,10 +156,12 @@ func StartEphemeralSshHub(ctx context.Context) (*EphemeralSshHub, error) {
 		serveDone <- srv.Serve(serveCtx)
 	}()
 
-	ephem := &EphemeralSshHub{
+	var ephem *EphemeralSshHub
+	ephem = &EphemeralSshHub{
 		TmpDir:     tmpDir,
 		BridgeDial: srv.BridgeDial,
 		stopHubFn: func() error {
+			closeHubClientIdleConnections(ephem.Client)
 			cancelServe()
 			timer := time.NewTimer(ephemeralHubShutdownTimeout)
 			defer timer.Stop()
@@ -175,6 +174,7 @@ func StartEphemeralSshHub(ctx context.Context) (*EphemeralSshHub, error) {
 			case <-timer.C:
 				stopErr = fmt.Errorf("ephemeral SSH Hub shutdown timed out after %s", ephemeralHubShutdownTimeout)
 			}
+			closeHubClientIdleConnections(ephem.Client)
 			restoreLogLevel()
 			return stopErr
 		},
@@ -201,16 +201,20 @@ func StartEphemeralSshHub(ctx context.Context) (*EphemeralSshHub, error) {
 		_ = ephem.Close()
 		return nil, fmt.Errorf("connect to ephemeral SSH Hub: %w", err)
 	}
+	ephem.Client = hc
 
 	// Isolate TOFU worker key pins inside the temporary directory so one-shot
 	// ephemeral runs never pollute the user's persistent pins store.
-	if pinInner, pinErr := tofupins.Open(tofupins.Options{
+	pinInner, pinErr := openEphemeralPins(tofupins.Options{
 		Path:     filepath.Join(tmpDir, "pins.json"),
 		DirMode:  0o700,
 		FileMode: 0o600,
-	}); pinErr == nil {
-		hc.pins = &PinStore{inner: pinInner}
+	})
+	if pinErr != nil {
+		_ = ephem.Close()
+		return nil, fmt.Errorf("open ephemeral TOFU pin store: %w", pinErr)
 	}
+	hc.pins = &PinStore{inner: pinInner}
 
 	wsResp, err := hc.WorkspaceService().CreateWorkspace(ctx, &leapmuxv1.CreateWorkspaceRequest{
 		Title: "Ephemeral SSH",
@@ -220,7 +224,6 @@ func StartEphemeralSshHub(ctx context.Context) (*EphemeralSshHub, error) {
 		return nil, fmt.Errorf("create ephemeral workspace: %w", err)
 	}
 
-	ephem.Client = hc
 	ephem.WorkspaceID = wsResp.GetWorkspaceId()
 	return ephem, nil
 }

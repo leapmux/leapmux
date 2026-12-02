@@ -15,6 +15,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/coder/quartz"
 	"github.com/coder/websocket"
 	"google.golang.org/protobuf/proto"
 
@@ -95,16 +96,20 @@ type Channel struct {
 	// rekeyController for the two-lock invariant that governs its fields.
 	rekey rekeyController
 
-	// callTimeout overrides defaultCallRPCTimeout in unit tests that exercise
-	// CallRequest's no-deadline fallback without waiting 30 seconds.
-	callTimeout time.Duration
+	// callClock supplies the timer for CallRequest's no-deadline fallback.
+	// Production channels leave it nil and use quartz.NewReal(); unit tests
+	// inject a quartz.Mock so fallback timeout tests run deterministically
+	// against the real defaultCallRPCTimeout without sleeps.
+	callClock quartz.Clock
 }
 
-func (ch *Channel) defaultCallTimeout() time.Duration {
-	if ch.callTimeout > 0 {
-		return ch.callTimeout
+const callRequestTimeoutTag = "tunnel.callRequestTimeout"
+
+func (ch *Channel) callTimeoutClock() quartz.Clock {
+	if ch.callClock != nil {
+		return ch.callClock
 	}
-	return defaultCallRPCTimeout
+	return quartz.NewReal()
 }
 
 // (rekeyController, rekeyOutcome, rekeySecrets, and the in-band rekey methods
@@ -803,11 +808,11 @@ func (ch *Channel) CallRequest(ctx context.Context, req *leapmuxv1.InnerRpcReque
 	defer func() {
 		ch.UnregisterPending(reqID)
 	}()
-	waitCtx := ctx
+	var fallbackCh <-chan time.Time
 	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
-		var cancel context.CancelFunc
-		waitCtx, cancel = context.WithTimeout(ctx, ch.defaultCallTimeout())
-		defer cancel()
+		fallbackTimer := ch.callTimeoutClock().NewTimer(defaultCallRPCTimeout, callRequestTimeoutTag)
+		defer fallbackTimer.Stop(callRequestTimeoutTag)
+		fallbackCh = fallbackTimer.C
 	}
 	select {
 	case resp := <-respCh:
@@ -819,11 +824,10 @@ func (ch *Channel) CallRequest(ctx context.Context, req *leapmuxv1.InnerRpcReque
 			return nil, err
 		}
 		return resp, nil
-	case <-waitCtx.Done():
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
-		}
-		return nil, fmt.Errorf("rpc timeout: %w", waitCtx.Err())
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-fallbackCh:
+		return nil, fmt.Errorf("rpc timeout: %w", context.DeadlineExceeded)
 	case <-ch.ctx.Done():
 		return nil, ch.closedErr()
 	}

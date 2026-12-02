@@ -1,13 +1,22 @@
 import type { Component } from 'solid-js'
+import type { SshConnectController } from './createSshConnectController'
+import type { ManagedSshHost } from '~/api/sshHosts'
 import ShieldAlert from 'lucide-solid/icons/shield-exclamation-point'
 import { createMemo, Show } from 'solid-js'
+import { Portal } from 'solid-js/web'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { Alert } from '~/components/common/Alert'
 import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
 import { Spinner } from '~/components/common/Spinner'
+import { SshErrorCode } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { errorText } from '~/styles/shared.css'
-import { formatKeygenRemoveCommand, formatKeygenRemoveEntry } from './sshHostFormat'
+import {
+  formatKeygenRemoveCommand,
+  formatKeygenRemoveEntry,
+  formatSshTargetSummary,
+  sshHostDisplayName,
+} from './sshHostFormat'
 import * as styles from './SshHostKeyDialog.css'
 
 export interface SshHostKeyDialogProps {
@@ -141,5 +150,44 @@ export const SshHostKeyDialog: Component<SshHostKeyDialogProps> = (props) => {
         </Show>
       </footer>
     </Dialog>
+  )
+}
+
+export interface SshConnectKeyDialogProps {
+  controller: Pick<
+    SshConnectController,
+    'keyDialogHost' | 'keyDialogBusy' | 'keyDialogError' | 'trustHostKey' | 'closeKeyDialog'
+  >
+  portal?: boolean
+}
+
+export const SshConnectKeyDialog: Component<SshConnectKeyDialogProps> = (props) => {
+  const renderDialog = (entry: ManagedSshHost) => (
+    <SshHostKeyDialog
+      mode={entry.host.status?.errorCode === SshErrorCode.HOST_KEY_CHANGED
+        ? 'changed'
+        : 'unknown'}
+      hostLabel={sshHostDisplayName(entry.host)}
+      hostEndpoint={formatSshTargetSummary(entry.host)}
+      knownHostsEntry={entry.host.status?.hostKey?.knownHostsEntry ?? ''}
+      keyType={entry.host.status?.hostKey?.keyType ?? ''}
+      fingerprint={entry.host.status?.hostKey?.fingerprint ?? ''}
+      busy={props.controller.keyDialogBusy()}
+      error={props.controller.keyDialogError()}
+      onTrust={fp => void props.controller.trustHostKey(entry, fp)}
+      onClose={() => props.controller.closeKeyDialog()}
+    />
+  )
+
+  return (
+    <Show when={props.controller.keyDialogHost()} keyed>
+      {entry => (
+        <Show when={props.portal} fallback={renderDialog(entry)}>
+          <Portal>
+            {renderDialog(entry)}
+          </Portal>
+        </Show>
+      )}
+    </Show>
   )
 }

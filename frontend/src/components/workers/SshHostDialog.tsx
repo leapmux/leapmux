@@ -1,9 +1,10 @@
 import type { Component } from 'solid-js'
-import type { SshGatewayWorker } from './sshHostFormat'
-import type { ManagedSshHost, SshHostConfigInput } from '~/api/sshHosts'
+import type { DiscoverSshConfigHostsResult, ManagedSshHost, SshHostConfigInput } from '~/api/sshHosts'
 import type { PillOptions } from '~/components/common/pillOptions'
 import type { SshConfigHost, SshHost, SshTestResult } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
+import type { SshGatewayWorker } from '~/lib/sshGateways'
+import type { HubWorkerLookupOptions } from '~/lib/waitForHubWorkerOnline'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
 import CircleCheck from 'lucide-solid/icons/circle-check'
@@ -32,21 +33,19 @@ import {
   SshTransportMode,
 } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { formatErrorMessage } from '~/lib/errors'
+import { deriveCurrentSshGatewayWorkers, resolveGatewayName } from '~/lib/sshGateways'
 import { sshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 import { sshHostsStore } from '~/stores/sshHosts.store'
 import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText, fieldTriggerChevron } from '~/styles/shared.css'
+import { createSshConnectController } from './createSshConnectController'
 import * as styles from './SshHostDialog.css'
 import {
-  deriveSshGatewayWorkers,
   formatGatewayOptionLabel,
   formatSshEndpoint,
   formatSshProgress,
   formatSshTargetSummary,
-  isSshHostKeyError,
-  resolveGatewayName,
   sshHostDisplayName,
-  waitForHubWorkerOnline,
 } from './sshHostFormat'
 import { SshHostKeyDialog } from './SshHostKeyDialog'
 
@@ -57,7 +56,7 @@ export interface SshHostDialogProps {
   /** Known Hub Workers for speculative registration-key minting and Hub online wait. */
   workers?: readonly Worker[]
   /** Optional injectable Hub worker lookup for tests. Defaults to `workerClient.getWorker`. */
-  getHubWorker?: (workerId: string) => Promise<{ worker?: { online?: boolean } }>
+  getHubWorker?: (workerId: string, opts?: HubWorkerLookupOptions) => Promise<{ worker?: { online?: boolean } }>
   onClose: () => void
   onSaved?: (entry: ManagedSshHost) => void
   onConnected?: (entry: ManagedSshHost, workerId: string) => void
@@ -73,14 +72,6 @@ interface HostKeyPromptState {
   knownHostsEntry?: string
   keyType: string
   fingerprint: string
-}
-
-interface AwaitingConnectState {
-  gatewayWorkerId: string
-  hostId: string
-  fallbackHost: SshHost
-  startGatewayGen: string
-  seq: number
 }
 
 const BINARY_SOURCE_OPTIONS: PillOptions<SshBinarySource> = [
@@ -125,9 +116,10 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
   let disposed = false
   let discoverSeq = 0
   let discoverAbort: AbortController | undefined
+  let testSeq = 0
+  let testAbort: AbortController | undefined
   let connectSeq = 0
-  let hubWaitAbort: AbortController | undefined
-  let hubWaitWake: (() => void) | undefined
+  const discoveryCache = new Map<string, DiscoverSshConfigHostsResult>()
 
   const isEdit = () => props.existingHost !== undefined
   const initialEntry = untrack(() => props.existingHost)
@@ -138,11 +130,27 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     if (props.gatewayWorkers !== undefined)
       return props.gatewayWorkers
     if (props.workers !== undefined)
-      return deriveSshGatewayWorkers(props.workers, workerInfoStore.workerInfo)
+      return deriveCurrentSshGatewayWorkers(props.workers)
     return []
   })
 
-  const [selectedGatewayId, setSelectedGatewayId] = createSignal(initialEntry?.gatewayWorkerId ?? '')
+  const [selectedGatewayId, setSelectedGatewayId] = createSignal(
+    initialEntry?.gatewayWorkerId ?? untrack(() => gatewayWorkers()[0]?.id ?? ''),
+  )
+
+  // Lock the initial gateway once `gatewayWorkers()` first becomes non-empty in
+  // create mode so startup reordering (e.g. local Worker hydrating after a remote
+  // gateway) does not flip gateways mid-form or re-trigger config discovery.
+  createEffect(() => {
+    if (isEdit())
+      return
+    const list = gatewayWorkers()
+    if (list.length === 0)
+      return
+    const current = untrack(selectedGatewayId)
+    if (!current || !list.some(gw => gw.id === current))
+      setSelectedGatewayId(list[0]!.id)
+  })
 
   const activeGateway = createMemo<SshGatewayWorker | undefined>(() => {
     const existing = props.existingHost
@@ -202,36 +210,92 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
   const [testError, setTestError] = createSignal<string | null>(null)
   const [saving, setSaving] = createSignal(false)
 
-  // Reactive connection progress tracking via app-scoped sshKeyLifecycle.
+  // Reactive connection progress tracking via shared createSshConnectController.
   const [activeHostId, setActiveHostId] = createSignal<string | null>(initialHost?.id ?? null)
   const [activeHostGatewayId, setActiveHostGatewayId] = createSignal<string>(initialEntry?.gatewayWorkerId ?? '')
   const [lastReturnedHost, setLastReturnedHost] = createSignal<SshHost | undefined>(initialHost)
-  const [awaitingConnect, setAwaitingConnect] = createSignal<AwaitingConnectState | null>(null)
-  const [waitingHubWorkerId, setWaitingHubWorkerId] = createSignal<string | null>(null)
   const [keyPrompt, setKeyPrompt] = createSignal<HostKeyPromptState | null>(null)
   const [keyPromptBusy, setKeyPromptBusy] = createSignal(false)
   const [keyPromptError, setKeyPromptError] = createSignal<string | null>(null)
 
-  const waitingHubOnline = createMemo(() => waitingHubWorkerId() !== null)
-
-  function abortHubWait(): void {
-    hubWaitAbort?.abort()
-    hubWaitAbort = undefined
-    hubWaitWake = undefined
-    setWaitingHubWorkerId(null)
+  function cancelPendingTest(updateSignals = true): void {
+    testSeq++
+    testAbort?.abort()
+    testAbort = undefined
+    if (updateSignals && !disposed) {
+      setTesting(false)
+      if (keyPrompt()?.action === 'test') {
+        setKeyPrompt(null)
+        setKeyPromptError(null)
+      }
+    }
   }
 
-  // Cleanup stops only this modal's UI observers and discovery request.
+  function handleClose(): void {
+    cancelPendingTest()
+    props.onClose()
+  }
+
+  const initialGetHubWorker = untrack(() => props.getHubWorker)
+  const sshConnect = createSshConnectController({
+    workers: () => props.workers,
+    ...(initialGetHubWorker
+      ? { getHubWorker: initialGetHubWorker }
+      : {}),
+    onConnected: (entry, verifiedWorkerId) => {
+      props.onConnected?.(entry, verifiedWorkerId)
+      handleClose()
+    },
+    onConnectError: (_entry, message) => {
+      setFormError(message)
+    },
+    onHostKeyError: (entry) => {
+      const status = entry.host.status
+      setKeyPromptError(null)
+      setKeyPrompt({
+        action: 'connect',
+        mode: status?.errorCode === SshErrorCode.HOST_KEY_CHANGED
+          ? 'changed'
+          : 'unknown',
+        gatewayWorkerId: entry.gatewayWorkerId,
+        hostId: entry.host.id,
+        hostLabel: sshHostDisplayName(entry.host),
+        hostEndpoint: formatSshTargetSummary(entry.host) || hostEndpointLabel(),
+        knownHostsEntry: status?.hostKey?.knownHostsEntry ?? '',
+        keyType: status?.hostKey?.keyType ?? '',
+        fingerprint: status?.hostKey?.fingerprint ?? '',
+      })
+    },
+    onAborted: ({ reason }) => {
+      switch (reason) {
+        case 'gateway_offline':
+          setFormError('Gateway Worker went offline while connecting.')
+          break
+        case 'host_removed':
+          setFormError('SSH host was removed before connection completed.')
+          break
+        case 'disconnected':
+          setFormError('Connection ended before the remote Worker came online.')
+          break
+        case 'canceled':
+        case 'reset':
+          break
+      }
+    },
+  })
+
+  // Cleanup stops only this modal's UI observers and discovery/test requests.
   // Never cancel or revoke registration keys tracked by sshKeyLifecycle.
   onCleanup(() => {
     disposed = true
     discoverAbort?.abort()
-    abortHubWait()
+    cancelPendingTest(false)
   })
 
   const liveHost = createMemo(() => {
-    const id = activeHostId()
-    const gwId = awaitingConnect()?.gatewayWorkerId || activeHostGatewayId() || activeGatewayId()
+    const connecting = sshConnect.connectingHost()
+    const id = connecting?.hostId ?? activeHostId()
+    const gwId = connecting?.gatewayWorkerId || activeHostGatewayId() || activeGatewayId()
     if (id && gwId) {
       const fromStore = sshHostsStore.hostById(gwId, id)
       if (fromStore)
@@ -254,12 +318,12 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
   })
 
   const isConnecting = createMemo(() => {
-    const awaiting = awaitingConnect()
-    if (!awaiting)
+    const connecting = sshConnect.connectingHost()
+    if (!connecting)
       return false
-    if (saving() || waitingHubOnline())
+    if (saving() || sshConnect.waitingHubOnline())
       return true
-    const state = sshKeyLifecycle.stateOf(awaiting.gatewayWorkerId, awaiting.hostId)
+    const state = sshKeyLifecycle.stateOf(connecting.gatewayWorkerId, connecting.hostId)
     return (
       state === 'dispatching'
       || state === 'connecting'
@@ -269,11 +333,11 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
   })
 
   const progressStageText = createMemo(() => {
-    if (waitingHubOnline())
+    if (sshConnect.waitingHubOnline())
       return 'Waiting for remote Worker to come online...'
-    const awaiting = awaitingConnect()
-    if (awaiting) {
-      const state = sshKeyLifecycle.stateOf(awaiting.gatewayWorkerId, awaiting.hostId)
+    const connecting = sshConnect.connectingHost()
+    if (connecting) {
+      const state = sshKeyLifecycle.stateOf(connecting.gatewayWorkerId, connecting.hostId)
       if (state === 'verifying')
         return 'Verifying remote Worker registration...'
       if (state === 'retrying')
@@ -291,19 +355,37 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
       : 0
   })
 
-  async function loadConfigHosts(gwId: string) {
+  async function loadConfigHosts(gwId: string, opts?: { force?: boolean }) {
     if (!gwId)
       return
+    if (!opts?.force) {
+      const cached = discoveryCache.get(gwId)
+      if (cached) {
+        discoverAbort?.abort()
+        discoverAbort = undefined
+        ++discoverSeq
+        setDiscoverLoading(false)
+        setDiscoverError(null)
+        setSshAvailable(cached.sshAvailable)
+        setDiscoveredHosts(cached.hosts)
+        return
+      }
+    }
     discoverAbort?.abort()
     const controller = new AbortController()
     discoverAbort = controller
     const seq = ++discoverSeq
+    if (!opts?.force) {
+      setDiscoveredHosts([])
+      setSshAvailable(true)
+    }
     setDiscoverLoading(true)
     setDiscoverError(null)
     try {
       const res = await discoverSshConfigHosts(gwId, { signal: controller.signal })
       if (disposed || seq !== discoverSeq)
         return
+      discoveryCache.set(gwId, res)
       setSshAvailable(res.sshAvailable)
       setDiscoveredHosts(res.hosts)
     }
@@ -318,6 +400,19 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     }
   }
 
+  // Invalidate any in-flight connection test if the active gateway changes
+  // (e.g. user switch or the selected gateway going offline).
+  let lastActiveGatewayId = untrack(activeGatewayId)
+  createEffect(() => {
+    const gwId = activeGatewayId()
+    if (lastActiveGatewayId && gwId !== lastActiveGatewayId) {
+      cancelPendingTest()
+      setTestResult(null)
+      setTestError(null)
+    }
+    lastActiveGatewayId = gwId
+  })
+
   // Discover ~/.ssh/config in create mode whenever the selected gateway changes.
   createEffect(() => {
     if (isEdit())
@@ -326,114 +421,6 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     if (!gwId)
       return
     void loadConfigHosts(gwId)
-  })
-
-  // Wake any active Hub online wait when the verified Worker reports online.
-  createEffect(() => {
-    const workerId = waitingHubWorkerId()
-    const list = props.workers
-    if (workerId && list?.some(w => w.id === workerId && w.online))
-      hubWaitWake?.()
-  })
-
-  // Observe reactive sshKeyLifecycle state while awaiting connection completion.
-  createEffect(() => {
-    const awaiting = awaitingConnect()
-    if (!awaiting)
-      return
-    const state = sshKeyLifecycle.stateOf(awaiting.gatewayWorkerId, awaiting.hostId)
-    if (
-      state === 'dispatching'
-      || state === 'connecting'
-      || state === 'verifying'
-      || state === 'retrying'
-    ) {
-      return
-    }
-    if (awaiting.seq !== connectSeq)
-      return
-
-    if (state === 'idle') {
-      abortHubWait()
-      setAwaitingConnect(null)
-      const gatewayWentOffline = sshKeyLifecycle.gatewayGenerationOf(awaiting.gatewayWorkerId) !== awaiting.startGatewayGen
-        || (gatewayWorkers().length > 0 && !gatewayWorkers().some(gw => gw.id === awaiting.gatewayWorkerId))
-      if (gatewayWentOffline) {
-        setFormError('Gateway Worker went offline while connecting.')
-      }
-      else if (!sshHostsStore.hostById(awaiting.gatewayWorkerId, awaiting.hostId)) {
-        setFormError('SSH host was removed before connecting.')
-      }
-      else {
-        setFormError('SSH connection was disconnected before completing.')
-      }
-      return
-    }
-
-    if (state.kind === 'error') {
-      abortHubWait()
-      setAwaitingConnect(null)
-      if (!state.errorMessage && isSshHostKeyError(state.host)) {
-        const status = state.host.status
-        setKeyPromptError(null)
-        setKeyPrompt({
-          action: 'connect',
-          mode: status?.errorCode === SshErrorCode.HOST_KEY_CHANGED
-            ? 'changed'
-            : 'unknown',
-          gatewayWorkerId: awaiting.gatewayWorkerId,
-          hostId: state.host.id,
-          hostLabel: sshHostDisplayName(state.host),
-          hostEndpoint: formatSshTargetSummary(state.host) || hostEndpointLabel(),
-          knownHostsEntry: status?.hostKeyKnownHostsEntry ?? '',
-          keyType: status?.hostKeyType ?? '',
-          fingerprint: status?.hostKeyFingerprint ?? '',
-        })
-      }
-      else {
-        setFormError(state.errorMessage || state.host.status?.errorMessage || 'Failed to connect SSH host.')
-      }
-      return
-    }
-
-    // state.kind === 'verified': wait up to 30s for the verified Worker to come online on Hub.
-    const verifiedWorkerId = state.workerId
-    const seq = awaiting.seq
-    abortHubWait()
-    const abort = new AbortController()
-    hubWaitAbort = abort
-    setWaitingHubWorkerId(verifiedWorkerId)
-    void waitForHubWorkerOnline(verifiedWorkerId, {
-      signal: abort.signal,
-      isKnownOnline: id => untrack(() => Boolean(props.workers?.some(w => w.id === id && w.online))),
-      ...(props.getHubWorker
-        ? { getWorker: props.getHubWorker }
-        : {}),
-      registerWake: (wake) => {
-        if (hubWaitAbort === abort)
-          hubWaitWake = wake
-        return () => {
-          if (hubWaitWake === wake)
-            hubWaitWake = undefined
-        }
-      },
-    }).then((online) => {
-      if (hubWaitAbort === abort) {
-        hubWaitAbort = undefined
-        hubWaitWake = undefined
-      }
-      if (disposed || seq !== connectSeq || abort.signal.aborted)
-        return
-      setWaitingHubWorkerId(null)
-      setAwaitingConnect(null)
-      if (!online) {
-        setFormError('Remote Worker did not come online on the Hub in time.')
-        return
-      }
-      const currentHost = sshHostsStore.hostById(awaiting.gatewayWorkerId, awaiting.hostId) ?? awaiting.fallbackHost
-      props.onConnected?.({ gatewayWorkerId: awaiting.gatewayWorkerId, host: currentHost }, verifiedWorkerId)
-      props.onClose()
-    })
   })
 
   function knownHubWorkerIds(): ReadonlySet<string> | undefined {
@@ -507,6 +494,10 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     const config = buildConfig()
     if (!config)
       return
+    testAbort?.abort()
+    const controller = new AbortController()
+    testAbort = controller
+    const seq = ++testSeq
     setTesting(true)
     setTestError(null)
     setTestResult(null)
@@ -521,7 +512,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
           ? { expectedHostKeyFingerprint: opts.expectedHostKeyFingerprint }
           : {}),
       })
-      if (disposed)
+      if (disposed || seq !== testSeq || controller.signal.aborted)
         return
       if (result.reachable) {
         setTestResult(result)
@@ -537,19 +528,21 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
           gatewayWorkerId: gwId,
           hostLabel: displayName().trim() || config.target,
           hostEndpoint: hostEndpointLabel(),
-          knownHostsEntry: result.hostKeyKnownHostsEntry,
-          keyType: result.hostKeyType,
-          fingerprint: result.hostKeyFingerprint,
+          knownHostsEntry: result.hostKey?.knownHostsEntry ?? '',
+          keyType: result.hostKey?.keyType ?? '',
+          fingerprint: result.hostKey?.fingerprint ?? '',
         })
       }
       setTestError(result.errorMessage || 'SSH connection test failed.')
     }
     catch (err) {
-      if (!disposed)
+      if (!disposed && seq === testSeq && !controller.signal.aborted)
         setTestError(formatErrorMessage(err, 'SSH connection test failed.'))
     }
     finally {
-      if (!disposed)
+      if (testAbort === controller)
+        testAbort = undefined
+      if (!disposed && seq === testSeq && !controller.signal.aborted)
         setTesting(false)
     }
   }
@@ -561,12 +554,11 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
     const config = buildConfig()
     if (!config)
       return
+    cancelPendingTest()
     const seq = ++connectSeq
-    abortHubWait()
-    setAwaitingConnect(null)
+    sshConnect.cancelPending()
     setSaving(true)
     setFormError(null)
-    const startGatewayGen = sshKeyLifecycle.gatewayGenerationOf(gwId)
     try {
       let host: SshHost
       // Edit mode updates `props.existingHost`; re-attempting after an earlier
@@ -602,22 +594,15 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
 
       if (!connectNow) {
         props.onSaved?.({ gatewayWorkerId: gwId, host })
-        props.onClose()
+        handleClose()
         return
       }
 
-      setAwaitingConnect({
-        gatewayWorkerId: gwId,
-        hostId: host.id,
-        fallbackHost: host,
-        startGatewayGen,
-        seq,
-      })
+      sshConnect.observe({ gatewayWorkerId: gwId, host })
     }
     catch (err) {
       if (!disposed && seq === connectSeq) {
-        abortHubWait()
-        setAwaitingConnect(null)
+        sshConnect.cancelPending()
         setFormError(formatErrorMessage(err, 'Failed to save SSH host.'))
       }
     }
@@ -644,9 +629,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
       if (!gwId || !hostId)
         throw new Error('Missing SSH host ID for host-key trust retry.')
       const seq = ++connectSeq
-      abortHubWait()
-      setAwaitingConnect(null)
-      const startGatewayGen = sshKeyLifecycle.gatewayGenerationOf(gwId)
+      sshConnect.cancelPending()
       const known = knownHubWorkerIds()
       const currentHost = sshHostsStore.hostById(gwId, hostId) ?? lastReturnedHost()
       const updated = await connectSshHost({
@@ -666,13 +649,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
       setLastReturnedHost(updated)
       setKeyPrompt(null)
       setFormError(null)
-      setAwaitingConnect({
-        gatewayWorkerId: gwId,
-        hostId,
-        fallbackHost: updated,
-        startGatewayGen,
-        seq,
-      })
+      sshConnect.observe({ gatewayWorkerId: gwId, host: updated })
     }
     catch (err) {
       if (!disposed)
@@ -709,7 +686,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
         class={styles.dialog}
         busy={saving()}
         data-testid="ssh-host-dialog"
-        onClose={props.onClose}
+        onClose={handleClose}
       >
         <Show
           when={hasAvailableGateway()}
@@ -724,7 +701,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                 <pre class={styles.commandSnippet}>leapmux ssh bridge &lt;host&gt;</pre>
               </div>
               <footer class={actionsFooter}>
-                <button type="button" class="outline" onClick={() => props.onClose()}>
+                <button type="button" class="outline" onClick={handleClose}>
                   Close
                 </button>
               </footer>
@@ -744,7 +721,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                       class={styles.gatewayTrigger}
                       aria-label="Connect via Worker"
                       aria-expanded={triggerProps['aria-expanded']}
-                      disabled={saving() || isConnecting() || activeHostId() !== null}
+                      disabled={saving() || isConnecting() || testing() || activeHostId() !== null}
                       data-testid="ssh-gateway-picker-trigger"
                       ref={triggerProps.ref}
                       onPointerDown={triggerProps.onPointerDown}
@@ -767,11 +744,10 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                         checked={gw.id === activeGatewayId()}
                         data-testid={`ssh-gateway-option-${gw.id}`}
                         onSelect={() => {
-                          if (gw.id === activeGatewayId())
+                          if (testing() || saving() || isConnecting() || activeHostId() !== null || gw.id === activeGatewayId())
                             return
+                          cancelPendingTest()
                           setSelectedGatewayId(gw.id)
-                          setDiscoveredHosts([])
-                          setSshAvailable(true)
                           setTestResult(null)
                           setTestError(null)
                           setFormError(null)
@@ -808,7 +784,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                       state={discoverLoading()
                         ? IconButtonState.Loading
                         : IconButtonState.Enabled}
-                      onClick={() => void loadConfigHosts(activeGatewayId())}
+                      onClick={() => void loadConfigHosts(activeGatewayId(), { force: true })}
                     />
                   </div>
                 </div>
@@ -1126,7 +1102,7 @@ export const SshHostDialog: Component<SshHostDialogProps> = (props) => {
                 class="outline"
                 disabled={saving()}
                 data-testid="ssh-host-cancel"
-                onClick={() => props.onClose()}
+                onClick={handleClose}
               >
                 Cancel
               </button>

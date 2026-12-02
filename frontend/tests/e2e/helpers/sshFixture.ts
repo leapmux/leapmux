@@ -270,18 +270,28 @@ export async function startSshFixture(): Promise<SshFixtureHandle> {
   let devServer: DevServerHandle | undefined
 
   const cleanup = async () => {
-    // Stop any detached remote Workers spawned under remoteHome before deleting
-    // workDir so no orphaned background worker daemons survive test teardown.
-    stopDetachedRemoteWorkers(globalState.binaryPath, remoteHome)
-    await finishCleanup([
-      devServer
-        ? stopDevServer(devServer)
-        : Promise.resolve(),
-      sshtestdProc
-        ? stopProcess(sshtestdProc)
-        : Promise.resolve(),
-    ])
-    rmSync(workDir, { recursive: true, force: true })
+    // Stop the gateway dev server and sshtestd first so no active reconnect
+    // loop or SSH session can spawn a replacement remote Worker after teardown
+    // stops existing detached Workers. Always stop detached Workers and remove
+    // workDir even if stopping either process fails.
+    try {
+      await finishCleanup([
+        devServer
+          ? stopDevServer(devServer)
+          : Promise.resolve(),
+        sshtestdProc
+          ? stopProcess(sshtestdProc)
+          : Promise.resolve(),
+      ])
+    }
+    finally {
+      try {
+        stopDetachedRemoteWorkers(globalState.binaryPath, remoteHome)
+      }
+      finally {
+        rmSync(workDir, { recursive: true, force: true })
+      }
+    }
   }
 
   return cleanupOnFailure(async () => {

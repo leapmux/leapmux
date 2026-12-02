@@ -190,11 +190,15 @@ func runContextUse(inv *cli.Invocation) (any, error) {
 		}
 		cfg.Hub = canonicalHub
 	}
+	if sshChanged && inv.Changed("worker") {
+		return nil, cli.Usagef("--ssh and --worker cannot be combined")
+	}
 	if sshChanged {
 		if sshVal == "" {
 			return nil, cli.Usagef("--ssh is empty")
 		}
 		cfg.SSH = sshVal
+		cfg.Worker = ""
 	}
 	if inv.Changed("worker") {
 		v := strings.TrimSpace(stringFlag(inv, "worker"))
@@ -202,6 +206,7 @@ func runContextUse(inv *cli.Invocation) (any, error) {
 			return nil, cli.Usagef("--worker is empty")
 		}
 		cfg.Worker = v
+		cfg.SSH = ""
 	}
 	if inv.Changed("workspace") {
 		v := strings.TrimSpace(stringFlag(inv, "workspace"))

@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
@@ -51,6 +53,7 @@ type fakeGatewayWorker struct {
 	// Optional test hooks and gates.
 	hangSysInfoCh chan struct{}
 	onEnsure      func(ctx context.Context, req *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error)
+	onUpdate      func(ctx context.Context, req *leapmuxv1.UpdateSshHostRequest) (*leapmuxv1.UpdateSshHostResponse, error)
 	onConnect     func(ctx context.Context, req *leapmuxv1.ConnectSshHostRequest) (*leapmuxv1.ConnectSshHostResponse, error)
 	onDelete      func(ctx context.Context, req *leapmuxv1.DeleteSshHostRequest) (*leapmuxv1.DeleteSshHostResponse, error)
 
@@ -62,10 +65,12 @@ type fakeGatewayWorker struct {
 	discoverResp     *leapmuxv1.DiscoverSshConfigHostsResponse
 
 	lastEnsureReq       *leapmuxv1.EnsureSshHostRequest
+	lastUpdateReq       *leapmuxv1.UpdateSshHostRequest
 	lastConnectReq      *leapmuxv1.ConnectSshHostRequest
 	lastDeleteReq       *leapmuxv1.DeleteSshHostRequest
 	lastDisconnectReq   *leapmuxv1.DisconnectSshHostRequest
 	ensureCalls         int
+	updateCalls         int
 	connectCalls        int
 	disconnectCalls     int
 	deleteCalls         int
@@ -75,6 +80,10 @@ type fakeGatewayWorker struct {
 }
 
 func (gw *fakeGatewayWorker) buildDispatcher() *channel.Dispatcher {
+	return gw.buildDispatcherWithSysInfo(nil)
+}
+
+func (gw *fakeGatewayWorker) buildDispatcherWithSysInfo(onSysInfo func(ctx context.Context)) *channel.Dispatcher {
 	d := channel.NewDispatcher()
 	d.Handle(leapmuxv1connect.WorkerSystemServicePingProcedure, channel.Registration{},
 		func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
@@ -93,6 +102,9 @@ func (gw *fakeGatewayWorker) buildDispatcher() *channel.Dispatcher {
 					_ = w.SendError(int32(codes.DeadlineExceeded), ctx.Err().Error())
 					return
 				}
+			}
+			if onSysInfo != nil {
+				onSysInfo(ctx)
 			}
 			if info == nil {
 				info = &leapmuxv1.GetWorkerSystemInfoResponse{Build: version.BuildInfoProto()}
@@ -113,23 +125,6 @@ func (gw *fakeGatewayWorker) buildDispatcher() *channel.Dispatcher {
 			hosts := slices.Clone(gw.hosts)
 			gw.mu.Unlock()
 			writeProtoResponse(w, &leapmuxv1.ListSshHostsResponse{Hosts: hosts})
-		})
-	d.Handle(leapmuxv1connect.SshHostServiceGetSshHostProcedure, channel.Registration{},
-		func(_ context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
-			var in leapmuxv1.GetSshHostRequest
-			if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
-				_ = w.SendError(int32(codes.InvalidArgument), err.Error())
-				return
-			}
-			gw.mu.Lock()
-			defer gw.mu.Unlock()
-			for _, h := range gw.hosts {
-				if h.GetId() == in.GetId() {
-					writeProtoResponse(w, &leapmuxv1.GetSshHostResponse{Host: h})
-					return
-				}
-			}
-			_ = w.SendError(int32(codes.NotFound), "ssh host not found")
 		})
 	d.Handle(leapmuxv1connect.SshHostServiceEnsureSshHostProcedure, channel.Registration{},
 		func(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
@@ -165,6 +160,44 @@ func (gw *fakeGatewayWorker) buildDispatcher() *channel.Dispatcher {
 					Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
 				},
 			})
+		})
+	d.Handle(leapmuxv1connect.SshHostServiceUpdateSshHostProcedure, channel.Registration{},
+		func(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+			var in leapmuxv1.UpdateSshHostRequest
+			if err := proto.Unmarshal(req.GetPayload(), &in); err != nil {
+				_ = w.SendError(int32(codes.InvalidArgument), err.Error())
+				return
+			}
+			gw.mu.Lock()
+			gw.updateCalls++
+			gw.lastUpdateReq = &in
+			hook := gw.onUpdate
+			var existingHost *leapmuxv1.SshHost
+			for _, h := range gw.hosts {
+				if h.GetId() == in.GetId() {
+					h.Config = proto.CloneOf(in.GetConfig())
+					existingHost = proto.CloneOf(h)
+					break
+				}
+			}
+			gw.mu.Unlock()
+			if hook != nil {
+				resp, err := hook(ctx, &in)
+				if err != nil {
+					_ = w.SendError(int32(codes.Internal), err.Error())
+					return
+				}
+				writeProtoResponse(w, resp)
+				return
+			}
+			if existingHost == nil {
+				existingHost = &leapmuxv1.SshHost{
+					Id:     in.GetId(),
+					Config: proto.CloneOf(in.GetConfig()),
+					Status: &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED},
+				}
+			}
+			writeProtoResponse(w, &leapmuxv1.UpdateSshHostResponse{Host: existingHost})
 		})
 	d.Handle(leapmuxv1connect.SshHostServiceConnectSshHostProcedure, channel.Registration{},
 		func(ctx context.Context, _ channel.Caller, req *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
@@ -299,44 +332,43 @@ type sshGatewayHarness struct {
 	leapmuxv1connect.UnimplementedWorkspaceServiceHandler
 	leapmuxv1connect.UnimplementedSectionServiceHandler
 
-	url   string
-	ctx   context.Context
-	key   *noiseutil.CompositeKeypair
-	keys  *leapmuxv1.WorkerPublicKeys
-	opens atomic.Int32
+	url              string
+	ctx              context.Context
+	key              *noiseutil.CompositeKeypair
+	keys             *leapmuxv1.WorkerPublicKeys
+	opens            atomic.Int32
+	listWorkersCalls atomic.Int32
 
-	mu           sync.Mutex
-	workers      []*leapmuxv1.Worker
-	gateways     map[string]*fakeGatewayWorker
-	managers     map[string]*channel.Manager
-	relays       map[string]*websocket.Conn
-	channels     map[string]*channel.Manager
-	unbound      map[string]*channel.Manager
-	activeRelays int
-	sweptUnbound int
-	tabs         []*leapmuxv1.WorkspaceTab
-	workspaces   []*leapmuxv1.Workspace
-	extraWorkers []*leapmuxv1.Worker // non-gateway workers (e.g. connected SSH workers)
+	mu             sync.Mutex
+	workers        []*leapmuxv1.Worker
+	gateways       map[string]*fakeGatewayWorker
+	managers       map[string]*channel.Manager
+	relays         map[string]*websocket.Conn
+	channels       map[string]*channel.Manager
+	channelWorkers map[string]string
+	tabs           []*leapmuxv1.WorkspaceTab
+	workspaces     []*leapmuxv1.Workspace
+	extraWorkers   []*leapmuxv1.Worker // non-gateway workers (e.g. connected SSH workers)
 
-	// Optional hooks for testing Hub channel-relay unbind/sweep races.
-	sweepUnboundOnLastRelayClose bool
-	onOpenChannelAfterRegister   func(workerID string)
-	onBeforeGetWorkerHandshake   func(workerID string)
-	onNonGatewaySysInfo          func(workerID string)
-	onRelayClose                 func(activeRemaining int)
+	// Optional hooks for synchronizing parallel worker probes in tests.
+	onBeforeGetWorkerHandshake func(ctx context.Context, workerID string)
+	onSysInfo                  func(ctx context.Context, workerID string)
+	onRelayClose               func(workerID string)
 
 	// Registration key & WorkerManagementService hooks/recordings.
-	nextKeySeq    int
-	mintedKeys    []string
-	extendedKeys  []string
-	revokedKeys   []string
-	deregistered  []string
-	onCreateKey   func(ctx context.Context) (*leapmuxv1.CreateRegistrationKeyResponse, error)
-	onExtendKey   func(ctx context.Context, req *leapmuxv1.ExtendRegistrationKeyRequest) (*leapmuxv1.ExtendRegistrationKeyResponse, error)
-	onRevokeKey   func(ctx context.Context, req *leapmuxv1.RevokeRegistrationKeyRequest) (*leapmuxv1.RevokeRegistrationKeyResponse, error)
-	onGetWorker   func(ctx context.Context, req *leapmuxv1.GetWorkerRequest) (*leapmuxv1.GetWorkerResponse, error)
-	onDeregister  func(ctx context.Context, req *leapmuxv1.DeregisterWorkerRequest) (*leapmuxv1.DeregisterWorkerResponse, error)
-	deregisterErr error
+	nextKeySeq     int
+	mintedKeys     []string
+	extendedKeys   []string
+	revokedKeys    []string
+	deregistered   []string
+	onCreateKey    func(ctx context.Context) (*leapmuxv1.CreateRegistrationKeyResponse, error)
+	onExtendKey    func(ctx context.Context, req *leapmuxv1.ExtendRegistrationKeyRequest) (*leapmuxv1.ExtendRegistrationKeyResponse, error)
+	onRevokeKey    func(ctx context.Context, req *leapmuxv1.RevokeRegistrationKeyRequest) (*leapmuxv1.RevokeRegistrationKeyResponse, error)
+	onGetWorker    func(ctx context.Context, req *leapmuxv1.GetWorkerRequest) (*leapmuxv1.GetWorkerResponse, error)
+	onDeregister   func(ctx context.Context, req *leapmuxv1.DeregisterWorkerRequest) (*leapmuxv1.DeregisterWorkerResponse, error)
+	deregisterErr  error
+	omitDateHeader bool
+	hubDateFn      func() time.Time
 }
 
 func startSshGatewayHarness(t *testing.T, gateways []*fakeGatewayWorker, extraWorkers ...*leapmuxv1.Worker) *sshGatewayHarness {
@@ -349,15 +381,15 @@ func startSshGatewayHarness(t *testing.T, gateways []*fakeGatewayWorker, extraWo
 	require.NoError(t, err)
 
 	h := &sshGatewayHarness{
-		ctx:          t.Context(),
-		key:          key,
-		keys:         keys,
-		gateways:     map[string]*fakeGatewayWorker{},
-		managers:     map[string]*channel.Manager{},
-		relays:       map[string]*websocket.Conn{},
-		channels:     map[string]*channel.Manager{},
-		unbound:      map[string]*channel.Manager{},
-		extraWorkers: extraWorkers,
+		ctx:            t.Context(),
+		key:            key,
+		keys:           keys,
+		gateways:       map[string]*fakeGatewayWorker{},
+		managers:       map[string]*channel.Manager{},
+		relays:         map[string]*websocket.Conn{},
+		channels:       map[string]*channel.Manager{},
+		channelWorkers: map[string]string{},
+		extraWorkers:   extraWorkers,
 	}
 	for _, gw := range gateways {
 		h.workers = append(h.workers, gw.worker)
@@ -388,7 +420,19 @@ func startSshGatewayHarness(t *testing.T, gateways []*fakeGatewayWorker, extraWo
 	mux := http.NewServeMux()
 	connecthttp.Mount(mux, cs, connecthttp.WithReadMaxBytes(0))
 	mux.HandleFunc(contracts.WSRouteChannel, h.relayFrames)
-	srv := hubtransporttest.NewServer(t, mux)
+	rootHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.mu.Lock()
+		omitDate := h.omitDateHeader
+		dateFn := h.hubDateFn
+		h.mu.Unlock()
+		if omitDate {
+			w.Header()["Date"] = nil
+		} else if dateFn != nil {
+			w.Header().Set("Date", dateFn().UTC().Format(http.TimeFormat))
+		}
+		mux.ServeHTTP(w, r)
+	})
+	srv := hubtransporttest.NewServer(t, rootHandler)
 	t.Cleanup(srv.Close)
 	h.url = srv.URL
 
@@ -427,7 +471,14 @@ func (h *sshGatewayHarness) managerForWorker(workerID string) *channel.Manager {
 	}
 	m := channel.NewManager(workerID, h.key, leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC, h.sendToClient, h.trySendToClient, 0, 0)
 	if gw, ok := h.gateways[workerID]; ok {
-		m.SetDispatcher(gw.buildDispatcher())
+		m.SetDispatcher(gw.buildDispatcherWithSysInfo(func(ctx context.Context) {
+			h.mu.Lock()
+			fn := h.onSysInfo
+			h.mu.Unlock()
+			if fn != nil {
+				fn(ctx, workerID)
+			}
+		}))
 	} else {
 		d := channel.NewDispatcher()
 		d.Handle(leapmuxv1connect.WorkerSystemServicePingProcedure, channel.Registration{},
@@ -435,15 +486,18 @@ func (h *sshGatewayHarness) managerForWorker(workerID string) *channel.Manager {
 				writeProtoResponse(w, &leapmuxv1.PingResponse{})
 			})
 		d.Handle(leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, channel.Registration{},
-			func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+			func(ctx context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, w channel.ResponseWriter) {
+				h.mu.Lock()
+				fn := h.onSysInfo
+				h.mu.Unlock()
+				if fn != nil {
+					fn(ctx, workerID)
+				}
 				writeProtoResponse(w, &leapmuxv1.GetWorkerSystemInfoResponse{
 					Name:            workerID,
 					SshHostsEnabled: false,
 					Build:           version.BuildInfoProto(),
 				})
-				if h.onNonGatewaySysInfo != nil {
-					h.onNonGatewaySysInfo(workerID)
-				}
 			})
 		m.SetDispatcher(d)
 	}
@@ -459,41 +513,20 @@ func (h *sshGatewayHarness) relayFrames(w http.ResponseWriter, r *http.Request) 
 	defer func() { _ = ws.CloseNow() }()
 	ws.SetReadLimit(channelwire.WSReadLimit)
 
-	h.mu.Lock()
-	h.activeRelays++
-	h.mu.Unlock()
-
-	var channelID string
-	var manager *channel.Manager
+	var (
+		channelID string
+		workerID  string
+		manager   *channel.Manager
+	)
 	defer func() {
 		if manager != nil {
 			manager.HandleClose(channelID)
 		}
-		var swept []struct {
-			id  string
-			mgr *channel.Manager
-		}
 		h.mu.Lock()
-		h.activeRelays--
-		remaining := h.activeRelays
-		if h.sweepUnboundOnLastRelayClose && remaining == 0 {
-			for id, m := range h.unbound {
-				delete(h.unbound, id)
-				delete(h.channels, id)
-				h.sweptUnbound++
-				swept = append(swept, struct {
-					id  string
-					mgr *channel.Manager
-				}{id: id, mgr: m})
-			}
-		}
 		onClose := h.onRelayClose
 		h.mu.Unlock()
-		for _, item := range swept {
-			item.mgr.HandleClose(item.id)
-		}
-		if onClose != nil {
-			onClose(remaining)
+		if onClose != nil && workerID != "" {
+			onClose(workerID)
 		}
 	}()
 	for {
@@ -505,8 +538,8 @@ func (h *sshGatewayHarness) relayFrames(w http.ResponseWriter, r *http.Request) 
 			channelID = frame.GetChannelId()
 			h.mu.Lock()
 			h.relays[channelID] = ws
-			delete(h.unbound, channelID)
 			manager = h.channels[channelID]
+			workerID = h.channelWorkers[channelID]
 			h.mu.Unlock()
 			if manager == nil {
 				return
@@ -516,12 +549,12 @@ func (h *sshGatewayHarness) relayFrames(w http.ResponseWriter, r *http.Request) 
 	}
 }
 
-func (h *sshGatewayHarness) GetWorkerHandshakeParams(_ context.Context, req *leapmuxv1.GetWorkerHandshakeParamsRequest) (*leapmuxv1.GetWorkerHandshakeParamsResponse, error) {
+func (h *sshGatewayHarness) GetWorkerHandshakeParams(ctx context.Context, req *leapmuxv1.GetWorkerHandshakeParamsRequest) (*leapmuxv1.GetWorkerHandshakeParamsResponse, error) {
 	h.mu.Lock()
 	before := h.onBeforeGetWorkerHandshake
 	h.mu.Unlock()
 	if before != nil {
-		before(req.GetWorkerId())
+		before(ctx, req.GetWorkerId())
 	}
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -551,12 +584,8 @@ func (h *sshGatewayHarness) OpenChannel(_ context.Context, req *leapmuxv1.OpenCh
 	}
 	h.mu.Lock()
 	h.channels[channelID] = manager
-	h.unbound[channelID] = manager
-	after := h.onOpenChannelAfterRegister
+	h.channelWorkers[channelID] = req.GetWorkerId()
 	h.mu.Unlock()
-	if after != nil {
-		after(req.GetWorkerId())
-	}
 	return &leapmuxv1.OpenChannelResponse{
 		ChannelId:        channelID,
 		HandshakePayload: opened.GetHandshakePayload(),
@@ -569,7 +598,7 @@ func (h *sshGatewayHarness) CloseChannel(_ context.Context, req *leapmuxv1.Close
 	h.mu.Lock()
 	manager := h.channels[req.GetChannelId()]
 	delete(h.channels, req.GetChannelId())
-	delete(h.unbound, req.GetChannelId())
+	delete(h.channelWorkers, req.GetChannelId())
 	h.mu.Unlock()
 	if manager != nil {
 		manager.HandleClose(req.GetChannelId())
@@ -590,6 +619,7 @@ func (h *sshGatewayHarness) GetCurrentUser(_ context.Context, _ *leapmuxv1.GetCu
 }
 
 func (h *sshGatewayHarness) ListWorkers(_ context.Context, _ *leapmuxv1.ListWorkersRequest) (*leapmuxv1.ListWorkersResponse, error) {
+	h.listWorkersCalls.Add(1)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return &leapmuxv1.ListWorkersResponse{Workers: slices.Clone(h.workers)}, nil
@@ -686,6 +716,17 @@ func (h *sshGatewayHarness) ListTabs(_ context.Context, _ *leapmuxv1.ListTabsReq
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return &leapmuxv1.ListTabsResponse{Tabs: slices.Clone(h.tabs)}, nil
+}
+
+func (h *sshGatewayHarness) LocateTab(_ context.Context, req *leapmuxv1.LocateTabRequest) (*leapmuxv1.LocateTabResponse, error) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for _, tab := range h.tabs {
+		if tab.GetTab().GetTabId() == req.GetTabId() {
+			return &leapmuxv1.LocateTabResponse{Tab: tab}, nil
+		}
+	}
+	return nil, connect.NewError(connect.CodeNotFound, "tab not found")
 }
 
 func (h *sshGatewayHarness) ListSections(_ context.Context, _ *leapmuxv1.ListSectionsRequest) (*leapmuxv1.ListSectionsResponse, error) {
@@ -816,10 +857,12 @@ func TestSshHostKeyTrustAndChangedRefusal(t *testing.T) {
 		Id:     "ssh-2222",
 		Config: &leapmuxv1.SshHostConfig{Target: "new-box"},
 		Status: &leapmuxv1.SshHostStatus{
-			State:              leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR,
-			ErrorCode:          leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
-			HostKeyType:        "ssh-ed25519",
-			HostKeyFingerprint: "SHA256:pinABC",
+			State:     leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR,
+			ErrorCode: leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+			HostKey: &leapmuxv1.SshHostKeyInfo{
+				KeyType:     "ssh-ed25519",
+				Fingerprint: "SHA256:pinABC",
+			},
 		},
 	}
 	gw.connectResp = &leapmuxv1.SshHost{
@@ -842,17 +885,19 @@ func TestSshHostKeyTrustAndChangedRefusal(t *testing.T) {
 	okData := runControl(t, "ssh", "connect", "new-box", "--trust-host-key", "--hub", h.url).Data(t)
 	assert.Equal(t, "connected", okData["state"])
 	require.NotNil(t, gw.lastConnectReq)
-	assert.True(t, gw.lastConnectReq.GetTrustHostKey())
-	assert.Equal(t, "SHA256:pinABC", gw.lastConnectReq.GetExpectedHostKeyFingerprint())
+	assert.True(t, gw.lastConnectReq.GetOptions().GetTrustHostKey())
+	assert.Equal(t, "SHA256:pinABC", gw.lastConnectReq.GetOptions().GetExpectedHostKeyFingerprint())
 
 	// Changed host key is refused EVEN with --trust-host-key and ssh trust --yes.
 	gw.ensureResp.Status.ErrorCode = leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED
 	gw.trustInspectResp = &leapmuxv1.SshHostKeyResult{
-		State:                  leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED,
-		ErrorCode:              leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
-		HostKeyType:            "ssh-ed25519",
-		HostKeyFingerprint:     "SHA256:evilKEY",
-		HostKeyKnownHostsEntry: "[10.0.0.42]:2222",
+		State:     leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED,
+		ErrorCode: leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED,
+		HostKey: &leapmuxv1.SshHostKeyInfo{
+			KeyType:         "ssh-ed25519",
+			Fingerprint:     "SHA256:evilKEY",
+			KnownHostsEntry: "[10.0.0.42]:2222",
+		},
 	}
 	changedConnect := runControl(t, "ssh", "connect", "new-box", "--trust-host-key", "--hub", h.url).requireFailure(t, cli.CodePermissionDenied)
 	assert.Contains(t, strings.Join(changedConnect.Hints, " "), "ssh-keygen -R")
@@ -862,18 +907,22 @@ func TestSshHostKeyTrustAndChangedRefusal(t *testing.T) {
 
 	// Unknown host key on `ssh trust --yes` pins exact fingerprint via gateway TrustSshHostKey without calling TestSshHost.
 	gw.trustInspectResp = &leapmuxv1.SshHostKeyResult{
-		State:                  leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN,
-		ErrorCode:              leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
-		HostKeyType:            "ssh-ed25519",
-		HostKeyFingerprint:     "SHA256:goodKEY",
-		HostKeyKnownHostsEntry: "new-box",
+		State:     leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN,
+		ErrorCode: leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+		HostKey: &leapmuxv1.SshHostKeyInfo{
+			KeyType:         "ssh-ed25519",
+			Fingerprint:     "SHA256:goodKEY",
+			KnownHostsEntry: "new-box",
+		},
 	}
 	gw.trustWriteResp = &leapmuxv1.SshHostKeyResult{
-		State:                  leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED,
-		NewlyTrusted:           true,
-		HostKeyType:            "ssh-ed25519",
-		HostKeyFingerprint:     "SHA256:goodKEY",
-		HostKeyKnownHostsEntry: "new-box",
+		State:        leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED,
+		NewlyTrusted: true,
+		HostKey: &leapmuxv1.SshHostKeyInfo{
+			KeyType:         "ssh-ed25519",
+			Fingerprint:     "SHA256:goodKEY",
+			KnownHostsEntry: "new-box",
+		},
 	}
 	trustData := runControl(t, "ssh", "trust", "new-box", "--yes", "--hub", h.url).Data(t)
 	assert.Equal(t, true, trustData["trusted"])
@@ -884,11 +933,13 @@ func TestSshHostKeyTrustAndChangedRefusal(t *testing.T) {
 
 	// Already-trusted host key returns full key metadata from TrustSshHostKey.
 	gw.trustInspectResp = &leapmuxv1.SshHostKeyResult{
-		State:                  leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED,
-		NewlyTrusted:           false,
-		HostKeyType:            "ssh-ed25519",
-		HostKeyFingerprint:     "SHA256:goodKEY",
-		HostKeyKnownHostsEntry: "new-box",
+		State:        leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED,
+		NewlyTrusted: false,
+		HostKey: &leapmuxv1.SshHostKeyInfo{
+			KeyType:         "ssh-ed25519",
+			Fingerprint:     "SHA256:goodKEY",
+			KnownHostsEntry: "new-box",
+		},
 	}
 	alreadyData := runControl(t, "ssh", "trust", "new-box", "--yes", "--hub", h.url).Data(t)
 	assert.Equal(t, true, alreadyData["trusted"])
@@ -904,8 +955,8 @@ func TestSshConnect_RegistrationKeyKeepaliveMultiTickAndDeferredRevoke(t *testin
 	t.Cleanup(func() { sshKeyClock = origClock })
 
 	ctx := testutil.DeadlineContext(t)
-	tickerTrap := mockClock.Trap().NewTicker(sshRegKeyKeepaliveTimerTag)
-	t.Cleanup(tickerTrap.Close)
+	timerTrap := mockClock.Trap().NewTimer(sshRegKeyKeepaliveTimerTag)
+	t.Cleanup(timerTrap.Close)
 
 	ensureEntered := make(chan struct{})
 	releaseEnsure := make(chan struct{})
@@ -930,6 +981,7 @@ func TestSshConnect_RegistrationKeyKeepaliveMultiTickAndDeferredRevoke(t *testin
 	}
 
 	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw})
+	h.hubDateFn = func() time.Time { return mockClock.Now() }
 	h.onCreateKey = func(_ context.Context) (*leapmuxv1.CreateRegistrationKeyResponse, error) {
 		return &leapmuxv1.CreateRegistrationKeyResponse{
 			RegistrationKey: "lmx_reg_keepalive_1",
@@ -952,17 +1004,22 @@ func TestSshConnect_RegistrationKeyKeepaliveMultiTickAndDeferredRevoke(t *testin
 		resCh <- cmdResult{out: runControl(t, "ssh", "connect", "slow-upload-box", "--hub", h.url)}
 	}()
 
-	// Wait for ticker registration and EnsureSshHost entry.
-	tickerTrap.MustWait(ctx).MustRelease(ctx)
+	// Wait for the initial keepalive timer and EnsureSshHost entry.
+	timerTrap.MustWait(ctx).MustRelease(ctx)
 	select {
 	case <-ensureEntered:
 	case <-ctx.Done():
 		t.Fatal("timed out waiting for EnsureSshHost")
 	}
 
+	advanceAndWaitNextTimer := func() {
+		mockClock.Advance(30 * time.Second).MustWait(ctx)
+		timerTrap.MustWait(ctx).MustRelease(ctx)
+	}
+
 	// Advance 30s * 6 = 180s (remaining = 120s >= 110s): must NOT extend yet.
 	for range 6 {
-		mockClock.Advance(30 * time.Second).MustWait(ctx)
+		advanceAndWaitNextTimer()
 	}
 	assert.Empty(t, extendedCh, "must not extend while >= 110s remain")
 
@@ -973,10 +1030,13 @@ func TestSshConnect_RegistrationKeyKeepaliveMultiTickAndDeferredRevoke(t *testin
 	case <-ctx.Done():
 		t.Fatal("timed out waiting for first ExtendRegistrationKey")
 	}
+	// Wait until the keeper decodes the response, updates curExpiry, and re-arms
+	// the next timer before advancing the mock clock again.
+	timerTrap.MustWait(ctx).MustRelease(ctx)
 
 	// Advance 30s * 6 = 180s after renewal (remaining = 120s >= 110s): still no second renewal.
 	for range 6 {
-		mockClock.Advance(30 * time.Second).MustWait(ctx)
+		advanceAndWaitNextTimer()
 	}
 	assert.Empty(t, extendedCh, "must update curExpiry after first renewal")
 
@@ -987,6 +1047,7 @@ func TestSshConnect_RegistrationKeyKeepaliveMultiTickAndDeferredRevoke(t *testin
 	case <-ctx.Done():
 		t.Fatal("timed out waiting for second ExtendRegistrationKey")
 	}
+	timerTrap.MustWait(ctx).MustRelease(ctx)
 
 	close(releaseEnsure)
 	res := <-resCh
@@ -1003,14 +1064,13 @@ func TestSshRegKeyKeeper_RetriesOnFailedPreconditionAndStopsOnNotFound(t *testin
 	t.Run("transient FailedPrecondition retries on next tick and keeps extending", func(t *testing.T) {
 		mockClock := testutil.NewQuartzMock(t)
 		ctx := testutil.DeadlineContext(t)
-		tickerTrap := mockClock.Trap().NewTicker(sshRegKeyKeepaliveTimerTag)
-		t.Cleanup(tickerTrap.Close)
 
 		firstFailedCh := make(chan struct{}, 1)
 		extendedCh := make(chan time.Time, 2)
 		var extendAttempts atomic.Int32
 
 		h := startSshGatewayHarness(t, nil)
+		h.hubDateFn = func() time.Time { return mockClock.Now() }
 		h.onCreateKey = func(_ context.Context) (*leapmuxv1.CreateRegistrationKeyResponse, error) {
 			return &leapmuxv1.CreateRegistrationKeyResponse{
 				RegistrationKey: "lmx_reg_skew_1",
@@ -1031,6 +1091,7 @@ func TestSshRegKeyKeeper_RetriesOnFailedPreconditionAndStopsOnNotFound(t *testin
 
 		c, err := control.NewClient(h.url)
 		require.NoError(t, err)
+		timerTrap := mockClock.Trap().NewTimer(sshRegKeyKeepaliveTimerTag)
 		keeper, err := startSshRegKeyKeeper(t.Context(), c, mockClock)
 		require.NoError(t, err)
 		stopped := false
@@ -1039,12 +1100,16 @@ func TestSshRegKeyKeeper_RetriesOnFailedPreconditionAndStopsOnNotFound(t *testin
 				keeper.stop(false)
 			}
 		})
+		// Close timerTrap BEFORE keeper.stop runs (t.Cleanup is LIFO) so a
+		// failing test never deadlocks keeper.stop on an unreleased trap.
+		t.Cleanup(timerTrap.Close)
 
-		tickerTrap.MustWait(ctx).MustRelease(ctx)
+		timerTrap.MustWait(ctx).MustRelease(ctx)
 
 		// Advance 6 * 30s = 180s (remaining = 120s >= 110s): must not call ExtendRegistrationKey yet.
 		for range 6 {
 			mockClock.Advance(30 * time.Second).MustWait(ctx)
+			timerTrap.MustWait(ctx).MustRelease(ctx)
 		}
 		assert.Zero(t, extendAttempts.Load(), "must not extend while >= 110s remain")
 
@@ -1056,6 +1121,7 @@ func TestSshRegKeyKeeper_RetriesOnFailedPreconditionAndStopsOnNotFound(t *testin
 		case <-ctx.Done():
 			t.Fatal("timed out waiting for initial ExtendRegistrationKey attempt")
 		}
+		timerTrap.MustWait(ctx).MustRelease(ctx)
 
 		// Next 30s tick (240s elapsed): must retry instead of stopping the keepalive loop.
 		mockClock.Advance(30 * time.Second).MustWait(ctx)
@@ -1066,6 +1132,7 @@ func TestSshRegKeyKeeper_RetriesOnFailedPreconditionAndStopsOnNotFound(t *testin
 		case <-ctx.Done():
 			t.Fatal("timed out waiting for retry ExtendRegistrationKey after CodeFailedPrecondition")
 		}
+		timerTrap.MustWait(ctx).MustRelease(ctx)
 
 		stopped = true
 		keeper.stop(true)
@@ -1079,8 +1146,7 @@ func TestSshRegKeyKeeper_RetriesOnFailedPreconditionAndStopsOnNotFound(t *testin
 	t.Run("missing expires_at retries after FailedPrecondition and stops on NotFound", func(t *testing.T) {
 		mockClock := testutil.NewQuartzMock(t)
 		ctx := testutil.DeadlineContext(t)
-		tickerTrap := mockClock.Trap().NewTicker(sshRegKeyKeepaliveTimerTag)
-		t.Cleanup(tickerTrap.Close)
+		timerTrap := mockClock.Trap().NewTimer(sshRegKeyKeepaliveTimerTag)
 
 		firstFailedCh := make(chan struct{}, 1)
 		notFoundCh := make(chan struct{}, 1)
@@ -1115,8 +1181,9 @@ func TestSshRegKeyKeeper_RetriesOnFailedPreconditionAndStopsOnNotFound(t *testin
 		keeper, err := startSshRegKeyKeeper(t.Context(), c, mockClock)
 		require.NoError(t, err)
 		t.Cleanup(func() { keeper.stop(false) })
+		t.Cleanup(timerTrap.Close)
 
-		tickerTrap.MustWait(ctx).MustRelease(ctx)
+		timerTrap.MustWait(ctx).MustRelease(ctx)
 
 		// First tick hits CodeFailedPrecondition immediately because ExpiresAt was omitted.
 		mockClock.Advance(30 * time.Second).MustWait(ctx)
@@ -1125,6 +1192,7 @@ func TestSshRegKeyKeeper_RetriesOnFailedPreconditionAndStopsOnNotFound(t *testin
 		case <-ctx.Done():
 			t.Fatal("timed out waiting for initial ExtendRegistrationKey attempt")
 		}
+		timerTrap.MustWait(ctx).MustRelease(ctx)
 
 		// Second tick must still run and reach the NotFound handler before stopping.
 		mockClock.Advance(30 * time.Second).MustWait(ctx)
@@ -1159,7 +1227,7 @@ func TestSshConnect_RegistrationRequiredAndStaleStateRecovery(t *testing.T) {
 		}
 		gw := newDefaultGateway("gw-1", "Gateway 1", true, saved)
 		gw.onEnsure = func(_ context.Context, req *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error) {
-			assert.Empty(t, req.GetRegistrationKey(), "initial call for known worker_id must be keyless")
+			assert.Empty(t, req.GetOptions().GetRegistrationKey(), "initial call for known worker_id must be keyless")
 			return &leapmuxv1.EnsureSshHostResponse{
 				Host: &leapmuxv1.SshHost{
 					Id:     "ssh-regreq",
@@ -1172,8 +1240,8 @@ func TestSshConnect_RegistrationRequiredAndStaleStateRecovery(t *testing.T) {
 			}, nil
 		}
 		gw.onConnect = func(_ context.Context, req *leapmuxv1.ConnectSshHostRequest) (*leapmuxv1.ConnectSshHostResponse, error) {
-			assert.NotEmpty(t, req.GetRegistrationKey(), "retry must carry freshly minted registration key")
-			assert.False(t, req.GetResetStaleRegistration())
+			assert.NotEmpty(t, req.GetOptions().GetRegistrationKey(), "retry must carry freshly minted registration key")
+			assert.False(t, req.GetOptions().GetResetStaleRegistration())
 			return &leapmuxv1.ConnectSshHostResponse{
 				Host: &leapmuxv1.SshHost{
 					Id:       req.GetId(),
@@ -1203,7 +1271,7 @@ func TestSshConnect_RegistrationRequiredAndStaleStateRecovery(t *testing.T) {
 		gw := newDefaultGateway("gw-1", "Gateway 1", true, saved)
 		gw.onEnsure = func(_ context.Context, req *leapmuxv1.EnsureSshHostRequest) (*leapmuxv1.EnsureSshHostResponse, error) {
 			// Known in ListWorkers at start, so EnsureSshHost starts keyless.
-			assert.Empty(t, req.GetRegistrationKey())
+			assert.Empty(t, req.GetOptions().GetRegistrationKey())
 			return &leapmuxv1.EnsureSshHostResponse{
 				Host: &leapmuxv1.SshHost{
 					Id:       "ssh-stale",
@@ -1214,8 +1282,8 @@ func TestSshConnect_RegistrationRequiredAndStaleStateRecovery(t *testing.T) {
 			}, nil
 		}
 		gw.onConnect = func(_ context.Context, req *leapmuxv1.ConnectSshHostRequest) (*leapmuxv1.ConnectSshHostResponse, error) {
-			assert.True(t, req.GetResetStaleRegistration(), "stale retry must pass reset_stale_registration=true")
-			assert.NotEmpty(t, req.GetRegistrationKey(), "stale retry must mint a fresh registration key")
+			assert.True(t, req.GetOptions().GetResetStaleRegistration(), "stale retry must pass reset_stale_registration=true")
+			assert.NotEmpty(t, req.GetOptions().GetRegistrationKey(), "stale retry must mint a fresh registration key")
 			return &leapmuxv1.ConnectSshHostResponse{
 				Host: &leapmuxv1.SshHost{
 					Id:       req.GetId(),
@@ -1416,10 +1484,12 @@ func TestSshTrustGateway_NonHostKeyErrorsFailAndTrustedStateSucceeds(t *testing.
 
 	// Initial HOST_KEY_UNKNOWN followed by UNREACHABLE on write must also fail.
 	gw.trustInspectResp = &leapmuxv1.SshHostKeyResult{
-		State:              leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN,
-		ErrorCode:          leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
-		HostKeyType:        "ssh-ed25519",
-		HostKeyFingerprint: "SHA256:pinXYZ",
+		State:     leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN,
+		ErrorCode: leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+		HostKey: &leapmuxv1.SshHostKeyInfo{
+			KeyType:     "ssh-ed25519",
+			Fingerprint: "SHA256:pinXYZ",
+		},
 	}
 	gw.trustWriteResp = &leapmuxv1.SshHostKeyResult{
 		State:        leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNSPECIFIED,
@@ -1430,10 +1500,12 @@ func TestSshTrustGateway_NonHostKeyErrorsFailAndTrustedStateSucceeds(t *testing.
 
 	// Explicit TRUSTED response after pinning succeeds without relying on AUTH_FAILED heuristics.
 	gw.trustWriteResp = &leapmuxv1.SshHostKeyResult{
-		State:              leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED,
-		NewlyTrusted:       true,
-		HostKeyType:        "ssh-ed25519",
-		HostKeyFingerprint: "SHA256:pinXYZ",
+		State:        leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED,
+		NewlyTrusted: true,
+		HostKey: &leapmuxv1.SshHostKeyInfo{
+			KeyType:     "ssh-ed25519",
+			Fingerprint: "SHA256:pinXYZ",
+		},
 	}
 	trusted := runControl(t, "ssh", "trust", "slow-box", "--yes", "--hub", h.url).Data(t)
 	assert.Equal(t, true, trusted["trusted"])
@@ -1468,7 +1540,7 @@ func TestSshTrustLocal_PinsUnknownHostKeyViaSshtest(t *testing.T) {
 	assert.Equal(t, true, second["already_trusted"])
 }
 
-func TestSshConnectNoWaitTrustAndReconnectDisconnectsFirst(t *testing.T) {
+func TestSshConnectNoWaitTrustAndReconnectForcesReconnect(t *testing.T) {
 	saved := &leapmuxv1.SshHost{
 		Id:       "ssh-conn-1",
 		WorkerId: "wrk-conn-1",
@@ -1477,10 +1549,12 @@ func TestSshConnectNoWaitTrustAndReconnectDisconnectsFirst(t *testing.T) {
 	}
 	gw := newDefaultGateway("gw-nowait", "Gateway NoWait", true, saved)
 	gw.trustInspectResp = &leapmuxv1.SshHostKeyResult{
-		State:              leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN,
-		ErrorCode:          leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
-		HostKeyType:        "ssh-ed25519",
-		HostKeyFingerprint: "SHA256:pretrust1",
+		State:     leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN,
+		ErrorCode: leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+		HostKey: &leapmuxv1.SshHostKeyInfo{
+			KeyType:     "ssh-ed25519",
+			Fingerprint: "SHA256:pretrust1",
+		},
 	}
 	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-conn-1", Online: true})
 
@@ -1488,19 +1562,39 @@ func TestSshConnectNoWaitTrustAndReconnectDisconnectsFirst(t *testing.T) {
 	// and preserves the minted registration key on success so async bootstrap can consume it.
 	_ = runControl(t, "ssh", "connect", "new-nowait-box", "--trust-host-key", "--no-wait", "--hub", h.url).Data(t)
 	require.NotNil(t, gw.lastEnsureReq)
-	assert.True(t, gw.lastEnsureReq.GetTrustHostKey())
-	assert.Equal(t, "SHA256:pretrust1", gw.lastEnsureReq.GetExpectedHostKeyFingerprint())
-	assert.False(t, gw.lastEnsureReq.GetWaitBootstrapped())
-	assert.NotEmpty(t, gw.lastEnsureReq.GetRegistrationKey())
+	assert.True(t, gw.lastEnsureReq.GetOptions().GetTrustHostKey())
+	assert.Equal(t, "SHA256:pretrust1", gw.lastEnsureReq.GetOptions().GetExpectedHostKeyFingerprint())
+	assert.False(t, gw.lastEnsureReq.GetOptions().GetWaitBootstrapped())
+	assert.NotEmpty(t, gw.lastEnsureReq.GetOptions().GetRegistrationKey())
 	assert.Empty(t, h.revokedKeys, "--no-wait success must not revoke the live registration key")
 	assert.Zero(t, gw.testCalls, "preTrustGatewayHostKey must use TrustSshHostKey, never TestSshHost")
 
-	// ssh reconnect on an already-connected host disconnects first before reconnecting.
+	// ssh reconnect uses atomic ForceReconnect on ConnectSshHost instead of DisconnectSshHost + ConnectSshHost.
 	gw.disconnectCalls = 0
 	gw.connectCalls = 0
+	gw.lastConnectReq = nil
 	_ = runControl(t, "ssh", "reconnect", "gpu-box", "--hub", h.url).Data(t)
-	assert.Equal(t, 1, gw.disconnectCalls)
+	assert.Equal(t, 0, gw.disconnectCalls)
 	assert.Equal(t, 1, gw.connectCalls)
+	require.NotNil(t, gw.lastConnectReq)
+	assert.True(t, gw.lastConnectReq.GetForceReconnect())
+}
+
+func TestSshReconnect_StaleDisconnectedStateStillForcesReconnect(t *testing.T) {
+	saved := &leapmuxv1.SshHost{
+		Id:       "ssh-stale-1",
+		WorkerId: "wrk-stale-1",
+		Config:   &leapmuxv1.SshHostConfig{Target: "stale-box"},
+		Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED},
+	}
+	gw := newDefaultGateway("gw-stale-reconn", "Stale Reconn GW", true, saved)
+	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-stale-1", Online: true})
+
+	_ = runControl(t, "ssh", "reconnect", "stale-box", "--hub", h.url).Data(t)
+	assert.Equal(t, 0, gw.disconnectCalls)
+	assert.Equal(t, 1, gw.connectCalls)
+	require.NotNil(t, gw.lastConnectReq)
+	assert.True(t, gw.lastConnectReq.GetForceReconnect(), "reconnect must set ForceReconnect even when ListSshHosts reported DISCONNECTED")
 }
 
 func TestSshZeroGatewayDisconnectRequiresStopWorker(t *testing.T) {
@@ -1540,13 +1634,16 @@ func TestHostKeyChangedCLIError_UsesResolvedKnownHostsEntryAndQuotesBrackets(t *
 	assert.Contains(t, strings.Join(cliErr.Hints, " "), `ssh-keygen -R 10.0.0.42`)
 }
 
-// Regression test for parallel discoverSshGatewaysFull probes racing with the
-// Hub's UnbindUserAndCleanup unbound-channel sweep: when a non-gateway probe
-// finishes and closes its /ws/channel relay while a sibling gateway probe sits
-// between OpenChannel (unbound channel registered) and /ws/channel dial, the
-// closing probe must never drop the user's active relay count to zero and sweep
-// the sibling's channel.
-func TestDiscoverSshGateways_KeepsRelayAnchorAcrossParallelProbes(t *testing.T) {
+// startParallelProbeHarness builds a 4-worker Hub harness (1 online gateway,
+// 2 online non-gateways, 1 offline worker) with deterministic barriers that
+// verify two properties of probeOnlineWorkers:
+//  1. Sibling probes run concurrently (gw-real and wrk-non-gw-2 meet inside
+//     GetWorkerSystemInfo before either returns).
+//  2. The first probe closes its relay immediately on completion instead of
+//     holding an extra anchor relay open until the full probe batch ends.
+func startParallelProbeHarness(t *testing.T) (*sshGatewayHarness, *control.HubClient) {
+	t.Helper()
+
 	gw := newDefaultGateway("gw-real", "Real GW", true, &leapmuxv1.SshHost{
 		Id:       "ssh-1",
 		WorkerId: "wrk-non-gw-1",
@@ -1555,65 +1652,378 @@ func TestDiscoverSshGateways_KeepsRelayAnchorAcrossParallelProbes(t *testing.T) 
 	})
 	nonGw1 := &leapmuxv1.Worker{Id: "wrk-non-gw-1", Online: true}
 	nonGw2 := &leapmuxv1.Worker{Id: "wrk-non-gw-2", Online: true}
+	offline := &leapmuxv1.Worker{Id: "wrk-offline", Online: false}
 
-	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, nonGw1, nonGw2)
-	h.sweepUnboundOnLastRelayClose = true
+	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, nonGw1, nonGw2, offline)
 
-	nonGw1Done := make(chan struct{})
-	var nonGw1Once sync.Once
-	firstRelayClosed := make(chan struct{})
-	var firstCloseOnce sync.Once
-	gwOpenRegistered := make(chan struct{})
-	var gwOpenOnce sync.Once
+	nonGw1Started := make(chan struct{})
+	var nonGw1StartOnce sync.Once
+	nonGw1RelayClosed := make(chan struct{})
+	var nonGw1CloseOnce sync.Once
+	bothSiblingsInFlight := make(chan struct{})
+	var siblingsInFlight atomic.Int32
 
-	h.onNonGatewaySysInfo = func(workerID string) {
+	// Hold gw-real and wrk-non-gw-2 until wrk-non-gw-1 has opened its channel
+	// and entered GetWorkerSystemInfo, so wrk-non-gw-1 is guaranteed to be the
+	// first channel opened.
+	h.onBeforeGetWorkerHandshake = func(ctx context.Context, workerID string) {
+		if workerID == "gw-real" || workerID == "wrk-non-gw-2" {
+			select {
+			case <-nonGw1Started:
+			case <-ctx.Done():
+			}
+		}
+	}
+	h.onSysInfo = func(ctx context.Context, workerID string) {
 		if workerID == "wrk-non-gw-1" {
-			// Ensure gw-real has already registered its unbound channel before
-			// non-gw-1 finishes its probe, then allow non-gw-2 to start.
-			select {
-			case <-gwOpenRegistered:
-			case <-time.After(5 * time.Second):
-			}
-			nonGw1Once.Do(func() { close(nonGw1Done) })
+			nonGw1StartOnce.Do(func() { close(nonGw1Started) })
+			return
 		}
-	}
-	h.onBeforeGetWorkerHandshake = func(workerID string) {
-		if workerID == "wrk-non-gw-2" {
-			// Hold non-gw-2 until non-gw-1 finishes so if non-gw-1 closes its
-			// relay without an anchor, activeRelays drops to 0 and sweeps gw-real.
-			select {
-			case <-nonGw1Done:
-			case <-time.After(5 * time.Second):
+		if workerID == "gw-real" || workerID == "wrk-non-gw-2" {
+			if siblingsInFlight.Add(1) == 2 {
+				close(bothSiblingsInFlight)
 			}
-		}
-	}
-	h.onOpenChannelAfterRegister = func(workerID string) {
-		if workerID == "gw-real" {
-			gwOpenOnce.Do(func() { close(gwOpenRegistered) })
-			// Hold gw-real between OpenChannel and /ws/channel dial until at
-			// least one sibling relay closes.
 			select {
-			case <-firstRelayClosed:
-			case <-time.After(5 * time.Second):
+			case <-bothSiblingsInFlight:
+			case <-ctx.Done():
+				return
+			}
+			// Wait for wrk-non-gw-1's relay to close while sibling probes are
+			// still active; holding an anchor relay would block here until
+			// timeout.
+			select {
+			case <-nonGw1RelayClosed:
+			case <-ctx.Done():
 			}
 		}
 	}
-	h.onRelayClose = func(_ int) {
-		firstCloseOnce.Do(func() { close(firstRelayClosed) })
+	h.onRelayClose = func(workerID string) {
+		if workerID == "wrk-non-gw-1" {
+			nonGw1CloseOnce.Do(func() { close(nonGw1RelayClosed) })
+		}
 	}
 
 	c, err := control.NewClient(h.url)
 	require.NoError(t, err)
+	return h, c
+}
+
+func TestDiscoverSshGateways_ProbesOnlineWorkersInParallel(t *testing.T) {
+	h, c := startParallelProbeHarness(t)
 
 	disc, err := discoverSshGatewaysFull(t.Context(), c, true)
 	require.NoError(t, err)
-	require.Len(t, disc.Gateways, 1, "gateway probe must survive sibling relay closes")
+	require.Len(t, disc.Gateways, 1)
 	assert.Equal(t, "gw-real", disc.Gateways[0].WorkerID)
 	require.Len(t, disc.Hosts, 1)
 	assert.Equal(t, "ssh-1", disc.Hosts[0].Host.GetId())
+	assert.Equal(t, int32(3), h.opens.Load(), "must dial each online worker once and skip offline workers")
+}
 
-	h.mu.Lock()
-	swept := h.sweptUnbound
-	h.mu.Unlock()
-	assert.Equal(t, 0, swept, "parallel probes must keep an active relay anchor so no unbound channel is swept")
+func TestSshConnect_UpdatesExistingGatewayHostOnFlagChange(t *testing.T) {
+	saved := &leapmuxv1.SshHost{
+		Id:       "ssh-existing-1",
+		WorkerId: "wrk-existing-1",
+		Config: &leapmuxv1.SshHostConfig{
+			Target:        "gpu-box",
+			DisplayName:   "GPU Box",
+			User:          "alice",
+			Port:          22,
+			BinarySource:  leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
+			TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
+		},
+		Status: &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED},
+	}
+	gw := newDefaultGateway("gw-upd", "Update GW", true, saved)
+	gw.onConnect = func(_ context.Context, req *leapmuxv1.ConnectSshHostRequest) (*leapmuxv1.ConnectSshHostResponse, error) {
+		gw.mu.Lock()
+		cfg := proto.CloneOf(gw.hosts[0].GetConfig())
+		gw.mu.Unlock()
+		return &leapmuxv1.ConnectSshHostResponse{
+			Host: &leapmuxv1.SshHost{
+				Id:       req.GetId(),
+				WorkerId: "wrk-existing-1",
+				Config:   cfg,
+				Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+			},
+		}, nil
+	}
+	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-existing-1", Online: true})
+
+	// 1. Non-target flag changes (--name, --auto-connect, --proxy-jump, --forward-agent)
+	// must call UpdateSshHost + ConnectSshHost instead of dropping changes in EnsureSshHost.
+	data := runControl(t, "ssh", "connect", "gpu-box",
+		"--name", "GPU Updated",
+		"--proxy-jump", "bastion",
+		"--auto-connect",
+		"--forward-agent",
+		"--hub", h.url,
+	).Data(t)
+	assert.Equal(t, "ssh-existing-1", data["id"])
+	assert.Equal(t, "GPU Updated", data["name"])
+	assert.Equal(t, true, data["auto_connect"])
+	assert.Equal(t, true, data["forward_agent"])
+
+	gw.mu.Lock()
+	assert.Equal(t, 1, gw.updateCalls, "updated non-target flags on existing host must call UpdateSshHost")
+	assert.Zero(t, gw.ensureCalls, "updated existing host must not call EnsureSshHost")
+	assert.Equal(t, 1, gw.connectCalls)
+	require.NotNil(t, gw.lastUpdateReq)
+	assert.Equal(t, "ssh-existing-1", gw.lastUpdateReq.GetId())
+	assert.Equal(t, "GPU Updated", gw.lastUpdateReq.GetConfig().GetDisplayName())
+	assert.Equal(t, "bastion", gw.lastUpdateReq.GetConfig().GetProxyJump())
+	assert.True(t, gw.lastUpdateReq.GetConfig().GetAutoConnect())
+	assert.True(t, gw.lastUpdateReq.GetConfig().GetForwardAgent())
+	gw.mu.Unlock()
+
+	// 2. Target-changing flags (--user, --port) must update the existing host in place
+	// via UpdateSshHost rather than inserting a duplicate row via EnsureSshHost.
+	data2 := runControl(t, "ssh", "connect", "GPU Updated", "--user", "bob", "--port", "2222", "--hub", h.url).Data(t)
+	assert.Equal(t, "ssh-existing-1", data2["id"])
+	assert.Equal(t, "bob@gpu-box:2222", data2["target"])
+
+	gw.mu.Lock()
+	assert.Equal(t, 2, gw.updateCalls, "updated --user/--port on existing host must call UpdateSshHost")
+	assert.Zero(t, gw.ensureCalls, "updated --user/--port must not call EnsureSshHost")
+	assert.Equal(t, 2, gw.connectCalls)
+	assert.Equal(t, "bob", gw.lastUpdateReq.GetConfig().GetUser())
+	assert.Equal(t, int32(2222), gw.lastUpdateReq.GetConfig().GetPort())
+	gw.mu.Unlock()
+}
+
+func TestSshTrustLocal_NonHostKeyErrorFailsWithoutRedundantProbe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX fake ssh script runs on Unix")
+	}
+
+	binDir := t.TempDir()
+	callLog := filepath.Join(t.TempDir(), "ssh-calls.log")
+	script := "#!/bin/sh\n" +
+		"for arg in \"$@\"; do\n" +
+		"  if [ \"$arg\" = \"-G\" ]; then\n" +
+		"    printf 'hostname unreachable.example\\nport 22\\n'\n" +
+		"    exit 0\n" +
+		"  fi\n" +
+		"done\n" +
+		"echo \"$*\" >> " + strconv.Quote(callLog) + "\n" +
+		"echo 'ssh: connect to host unreachable.example port 22: Connection refused' >&2\n" +
+		"exit 255\n"
+	testutil.WriteExecutable(t, filepath.Join(binDir, "ssh"), script)
+
+	h := startSshGatewayHarness(t, nil)
+	t.Setenv("PATH", binDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+
+	f := runControl(t, "ssh", "trust", "unreachable.example", "--yes", "--hub", h.url).requireFailure(t, cli.CodeUnavailable)
+	assert.Contains(t, strings.ToLower(f.Message), "refused")
+
+	logBytes, err := os.ReadFile(callLog)
+	require.NoError(t, err)
+	lines := strings.Split(strings.TrimSpace(string(logBytes)), "\n")
+	assert.Len(t, lines, 1, "non-host-key failure must not trigger a redundant ProbeHostKey SSH connection; calls=%v", lines)
+}
+
+func TestSshRegKeyKeeper_NormalizesHubClockSkew(t *testing.T) {
+	for _, tc := range []struct {
+		name           string
+		hubOffset      time.Duration
+		sendDateHeader bool
+	}{
+		{name: "with Hub Date header when client clock lags 5m behind Hub", hubOffset: 5 * time.Minute, sendDateHeader: true},
+		{name: "without Hub Date header when client clock lags 5m behind Hub", hubOffset: 5 * time.Minute, sendDateHeader: false},
+		{name: "with Hub Date header when client clock leads 5m ahead of Hub", hubOffset: -5 * time.Minute, sendDateHeader: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			mockClock := testutil.NewQuartzMock(t)
+			ctx := testutil.DeadlineContext(t)
+
+			extendedCh := make(chan struct{}, 4)
+			h := startSshGatewayHarness(t, nil)
+			h.omitDateHeader = !tc.sendDateHeader
+			if tc.sendDateHeader {
+				h.hubDateFn = func() time.Time { return mockClock.Now().Add(tc.hubOffset) }
+			}
+			h.onCreateKey = func(_ context.Context) (*leapmuxv1.CreateRegistrationKeyResponse, error) {
+				hubNow := mockClock.Now().Add(tc.hubOffset)
+				return &leapmuxv1.CreateRegistrationKeyResponse{
+					RegistrationKey: "lmx_reg_skew_norm",
+					ExpiresAt:       timestamppb.New(hubNow.Add(5 * time.Minute)),
+				}, nil
+			}
+			h.onExtendKey = func(_ context.Context, _ *leapmuxv1.ExtendRegistrationKeyRequest) (*leapmuxv1.ExtendRegistrationKeyResponse, error) {
+				hubNow := mockClock.Now().Add(tc.hubOffset)
+				extendedCh <- struct{}{}
+				return &leapmuxv1.ExtendRegistrationKeyResponse{
+					ExpiresAt: timestamppb.New(hubNow.Add(5 * time.Minute)),
+				}, nil
+			}
+
+			c, err := control.NewClient(h.url)
+			require.NoError(t, err)
+			timerTrap := mockClock.Trap().NewTimer(sshRegKeyKeepaliveTimerTag)
+			keeper, err := startSshRegKeyKeeper(t.Context(), c, mockClock)
+			require.NoError(t, err)
+			t.Cleanup(func() { keeper.stop(false) })
+			t.Cleanup(timerTrap.Close)
+
+			timerTrap.MustWait(ctx).MustRelease(ctx)
+
+			// Advance 6 * 30s = 180s (Hub remaining = 120s >= 110s): must not extend yet.
+			for range 6 {
+				mockClock.Advance(30 * time.Second).MustWait(ctx)
+				timerTrap.MustWait(ctx).MustRelease(ctx)
+			}
+			assert.Empty(t, extendedCh, "must not extend while >= 110s remain on Hub")
+
+			// 7th tick (210s elapsed, Hub remaining = 90s < 110s): MUST renew before Hub 5m expiry.
+			mockClock.Advance(30 * time.Second).MustWait(ctx)
+			select {
+			case <-extendedCh:
+			case <-ctx.Done():
+				t.Fatal("expected ExtendRegistrationKey at 210s despite clock skew")
+			}
+			timerTrap.MustWait(ctx).MustRelease(ctx)
+		})
+	}
+}
+
+func TestSshBridge_RejectsLocalIPCHubSocket(t *testing.T) {
+	isolateCLIEnv(t)
+	localHub := "unix:" + filepath.Join(t.TempDir(), "solo.sock")
+	f := runControl(t, "ssh", "bridge", "gpu-box", "--hub", localHub).requireFailure(t, cli.CodeUsage)
+	assert.Contains(t, f.Message, "local-IPC Hub")
+}
+
+func TestSshGatewayFlows_ReuseSingleE2EEChannel(t *testing.T) {
+	t.Run("ssh list --via-worker shares one channel for GetWorkerSystemInfo and ListSshHosts", func(t *testing.T) {
+		gw := newDefaultGateway("gw-via-1", "Via GW", true, &leapmuxv1.SshHost{
+			Id:       "ssh-via-1",
+			WorkerId: "wrk-via-1",
+			Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box"},
+			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+		})
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw})
+
+		_ = runControl(t, "ssh", "list", "--via-worker", "gw-via-1", "--hub", h.url).Data(t)
+		assert.Equal(t, int32(1), h.opens.Load(), "--via-worker ssh list must share one E2EE channel")
+	})
+
+	t.Run("ssh reconnect sends ForceReconnect on ConnectSshHost without DisconnectSshHost", func(t *testing.T) {
+		saved := &leapmuxv1.SshHost{
+			Id:       "ssh-reconn-1",
+			WorkerId: "wrk-reconn-1",
+			Config:   &leapmuxv1.SshHostConfig{Target: "gpu-box"},
+			Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+		}
+		gw := newDefaultGateway("gw-reconn-1", "Reconn GW", true, saved)
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-reconn-1", Online: true})
+
+		_ = runControl(t, "ssh", "reconnect", "gpu-box", "--via-worker", "gw-reconn-1", "--hub", h.url).Data(t)
+		assert.Equal(t, 0, gw.disconnectCalls)
+		assert.Equal(t, 1, gw.connectCalls)
+		require.NotNil(t, gw.lastConnectReq)
+		assert.True(t, gw.lastConnectReq.GetForceReconnect())
+		// 1 channel for listManagedSshHosts(--via-worker) + 1 channel for ConnectSshHost = 2 total.
+		assert.Equal(t, int32(2), h.opens.Load(), "ssh reconnect must open one channel to list and one channel to connect")
+	})
+
+	t.Run("ssh trust --yes shares one channel across inspect and trust write", func(t *testing.T) {
+		gw := newDefaultGateway("gw-trust-reuse", "Trust Reuse GW", true)
+		gw.trustInspectResp = &leapmuxv1.SshHostKeyResult{
+			State:     leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN,
+			ErrorCode: leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+			HostKey: &leapmuxv1.SshHostKeyInfo{
+				KeyType:     "ssh-ed25519",
+				Fingerprint: "SHA256:reuseFP",
+			},
+		}
+		gw.trustWriteResp = &leapmuxv1.SshHostKeyResult{
+			State:        leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED,
+			NewlyTrusted: true,
+			HostKey: &leapmuxv1.SshHostKeyInfo{
+				KeyType:     "ssh-ed25519",
+				Fingerprint: "SHA256:reuseFP",
+			},
+		}
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw})
+
+		data := runControl(t, "ssh", "trust", "new-box", "--yes", "--via-worker", "gw-trust-reuse", "--hub", h.url).Data(t)
+		assert.Equal(t, true, data["trusted"])
+		// 1 channel for resolveGatewayForTarget(--via-worker) + 1 shared channel for inspect + trust = 2 total.
+		assert.Equal(t, int32(2), h.opens.Load(), "ssh trust must reuse one E2EE channel across inspect and trust RPCs")
+	})
+}
+
+func TestListManagedSshHosts_ZeroGatewaySkipsDuplicateListWorkers(t *testing.T) {
+	h := startSshGatewayHarness(t, nil, &leapmuxv1.Worker{Id: "wrk-dist-1", Online: true})
+	st, err := control.DefaultLocalSshHostStore()
+	require.NoError(t, err)
+	saved, err := st.Upsert(h.url, hubChannelUser, &leapmuxv1.SshHostConfig{Target: "dist-box"})
+	require.NoError(t, err)
+	require.NoError(t, st.SetWorkerID(h.url, hubChannelUser, saved.GetId(), "wrk-dist-1"))
+
+	data := runControl(t, "ssh", "list", "--hub", h.url).Data(t)
+	hosts := data["hosts"].([]any)
+	require.Len(t, hosts, 1)
+	assert.Equal(t, "connected", hosts[0].(map[string]any)["state"])
+	assert.Equal(t, int32(1), h.listWorkersCalls.Load(), "zero-gateway ssh list must not paginate ListWorkers twice")
+}
+
+func TestCompleteSshTargets_LimitsProbesAndPrioritizesAutoRegistered(t *testing.T) {
+	gwAuto := newDefaultGateway("gw-z-auto", "Auto GW", true, &leapmuxv1.SshHost{
+		Id:       "ssh-auto-1",
+		WorkerId: "wrk-auto-1",
+		Config:   &leapmuxv1.SshHostConfig{Target: "auto-box", DisplayName: "Auto Box"},
+		Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+	})
+	extras := make([]*leapmuxv1.Worker, 0, 10)
+	for i := range 10 {
+		extras = append(extras, &leapmuxv1.Worker{
+			Id:     fmt.Sprintf("wrk-a-%02d", i),
+			Online: true,
+		})
+	}
+	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gwAuto}, extras...)
+
+	root := NewCommand()
+	cmd, _, err := root.Find([]string{"ssh", "get"})
+	require.NoError(t, err)
+	require.NoError(t, root.PersistentFlags().Set("hub", h.url))
+
+	cands, _ := completeSshTargets(cmd, "", false)
+	assert.Contains(t, strings.Join(cands, "\n"), "auto-box")
+	assert.LessOrEqual(t, h.opens.Load(), int32(4), "interactive completion must cap probed Workers instead of dialing all 11")
+}
+
+func TestCanPromptSshInteractive_HonorsFormatStdinAndNoPrompt(t *testing.T) {
+	t.Run("rejects non-text output format", func(t *testing.T) {
+		inv := &cli.Invocation{
+			Printer: &cli.Printer{Format: cli.FormatJSON},
+			Stdin:   strings.NewReader("y\n"),
+		}
+		assert.False(t, canPromptSshInteractive(inv))
+	})
+
+	t.Run("rejects non-file stdin", func(t *testing.T) {
+		inv := &cli.Invocation{
+			Printer: &cli.Printer{Format: cli.FormatText},
+			Stdin:   strings.NewReader("y\n"),
+		}
+		assert.False(t, canPromptSshInteractive(inv))
+	})
+
+	t.Run("rejects when LEAPMUX_CONTROL_NO_PROMPT is set", func(t *testing.T) {
+		t.Setenv("LEAPMUX_CONTROL_NO_PROMPT", "1")
+		r, w, err := os.Pipe()
+		require.NoError(t, err)
+		t.Cleanup(func() {
+			_ = r.Close()
+			_ = w.Close()
+		})
+		inv := &cli.Invocation{
+			Printer: &cli.Printer{Format: cli.FormatText},
+			Stdin:   r,
+		}
+		assert.False(t, canPromptSshInteractive(inv))
+		assert.False(t, control.PromptsAllowedFor(r))
+	})
 }

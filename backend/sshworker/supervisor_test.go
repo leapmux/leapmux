@@ -5,9 +5,11 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -24,6 +26,7 @@ import (
 	"github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
 	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/hubtransport/hubtransporttest"
+	"github.com/leapmux/leapmux/internal/util/backoffutil"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/sshworker/mux"
@@ -71,7 +74,7 @@ func TestHelperSupervisorBridge(t *testing.T) {
 	}
 
 	// Direct mode scenarios.
-	if env.TransportMode == "direct" {
+	if env.TransportMode == BridgeTransportDirect {
 		if scenario == "direct_reg_required" {
 			stateMarker := filepath.Join(stateDir, "remote_state_worker_id")
 			if env.ResetStaleRegistration {
@@ -92,7 +95,7 @@ func TestHelperSupervisorBridge(t *testing.T) {
 			if strings.TrimSpace(env.RegistrationKey) == "" {
 				out, _ := json.Marshal(BridgeSingleShotReply{
 					OK:        false,
-					ErrorCode: "registration_required",
+					ErrorCode: BridgeErrorRegistrationRequired,
 					Message:   "registration_key is required when state.json is absent",
 				})
 				_, _ = os.Stdout.Write(append(out, '\n'))
@@ -171,7 +174,7 @@ func TestHelperSupervisorBridge(t *testing.T) {
 		}
 		respAllowed, err := h1Client.Post("http://localhost"+leapmuxv1connect.WorkerConnectorServiceRegisterProcedure, "application/proto", nil)
 		if err != nil || respAllowed.StatusCode != http.StatusOK {
-			emitControl(BridgeControlEvent{Event: "error", ErrorCode: "registration_failed", Message: fmt.Sprintf("allowed route failed: %v", err)})
+			emitControl(BridgeControlEvent{Event: BridgeEventError, ErrorCode: BridgeErrorRegistrationFailed, Message: fmt.Sprintf("allowed route failed: %v", err)})
 			_ = sess.Close()
 			os.Exit(1)
 		}
@@ -179,23 +182,24 @@ func TestHelperSupervisorBridge(t *testing.T) {
 
 		respBlocked, err := h1Client.Post("http://localhost/leapmux.v1.AuthService/SetInitialSoloPassword", "application/json", nil)
 		if err != nil || respBlocked.StatusCode != http.StatusForbidden {
-			emitControl(BridgeControlEvent{Event: "error", ErrorCode: "registration_failed", Message: "AuthService route was NOT blocked!"})
+			emitControl(BridgeControlEvent{Event: BridgeEventError, ErrorCode: BridgeErrorRegistrationFailed, Message: "AuthService route was NOT blocked!"})
 			_ = sess.Close()
 			os.Exit(1)
 		}
 		_ = respBlocked.Body.Close()
 
-		emitControl(BridgeControlEvent{Event: "registered", WorkerID: "wrk-bridge-1", ReusedState: false, UnusedRegistrationKey: false})
-		emitControl(BridgeControlEvent{Event: "worker_started", WorkerID: "wrk-bridge-1"})
+		emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-bridge-1", ReusedState: false, UnusedRegistrationKey: false})
+		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: "wrk-bridge-1"})
 		<-sess.Done()
 
 	case "bridge_stale_retry":
 		if !env.ResetStaleRegistration {
 			// Emit stale reused worker ID and wait for Supervisor to close us.
-			// Write exit marker right before exiting so #2 can assert #1 exited first!
-			emitControl(BridgeControlEvent{Event: "registered", WorkerID: "wrk-stale-bridge", ReusedState: true, UnusedRegistrationKey: true})
+			// Block exit on a test-controlled gate so the test proves bridge #2
+			// does not launch until bridge #1 exits cleanly.
+			emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-stale-bridge", ReusedState: true, UnusedRegistrationKey: true})
 			<-sess.Done()
-			time.Sleep(80 * time.Millisecond)
+			waitProcessGate(os.Getenv("LEAPMUX_SUPERVISOR_HELPER_CLOSE_GATE_ADDR"))
 			_ = os.WriteFile(filepath.Join(stateDir, "first_exited"), []byte("1"), 0o600)
 			os.Exit(0)
 		}
@@ -204,13 +208,13 @@ func TestHelperSupervisorBridge(t *testing.T) {
 		if firstDone == nil {
 			_ = os.WriteFile(filepath.Join(stateDir, "second_saw_first_exited"), []byte("1"), 0o600)
 		}
-		emitControl(BridgeControlEvent{Event: "registered", WorkerID: "wrk-bridge-fresh", ReusedState: false, UnusedRegistrationKey: false})
-		emitControl(BridgeControlEvent{Event: "worker_started", WorkerID: "wrk-bridge-fresh"})
+		emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-bridge-fresh", ReusedState: false, UnusedRegistrationKey: false})
+		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: "wrk-bridge-fresh"})
 		<-sess.Done()
 
 	case "bridge_worker_deleted":
-		emitControl(BridgeControlEvent{Event: "registered", WorkerID: "wrk-to-delete", ReusedState: true, UnusedRegistrationKey: true})
-		emitControl(BridgeControlEvent{Event: "worker_started", WorkerID: "wrk-to-delete"})
+		emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-to-delete", ReusedState: true, UnusedRegistrationKey: true})
+		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: "wrk-to-delete"})
 		deleteGate := filepath.Join(stateDir, "trigger_worker_deleted")
 		for {
 			if _, err := os.Stat(deleteGate); err == nil {
@@ -222,12 +226,12 @@ func TestHelperSupervisorBridge(t *testing.T) {
 			case <-time.After(10 * time.Millisecond):
 			}
 		}
-		emitControl(BridgeControlEvent{Event: "worker_exited", Reason: "worker_deleted", Message: "deleted by hub"})
+		emitControl(BridgeControlEvent{Event: BridgeEventWorkerExited, Reason: BridgeExitReasonWorkerDeleted, Message: "deleted by hub"})
 		<-sess.Done()
 
 	case "bridge_drop_then_reconnect":
-		emitControl(BridgeControlEvent{Event: "registered", WorkerID: "wrk-reconn", ReusedState: launchNum > 1, UnusedRegistrationKey: launchNum > 1})
-		emitControl(BridgeControlEvent{Event: "worker_started", WorkerID: "wrk-reconn"})
+		emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-reconn", ReusedState: launchNum > 1, UnusedRegistrationKey: launchNum > 1})
+		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: "wrk-reconn"})
 		if launchNum == 1 {
 			// Wait for test trigger file to simulate an unexpected SSH drop.
 			dropFile := filepath.Join(stateDir, "drop_1")
@@ -260,11 +264,12 @@ func TestHelperSupervisorBridge(t *testing.T) {
 		<-sess.Done()
 
 	case "ephemeral_graceful":
-		emitControl(BridgeControlEvent{Event: "registered", WorkerID: "wrk-ephem", ReusedState: false, UnusedRegistrationKey: false})
-		emitControl(BridgeControlEvent{Event: "worker_started", WorkerID: "wrk-ephem"})
+		emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-ephem", ReusedState: false, UnusedRegistrationKey: false})
+		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: "wrk-ephem"})
 		<-sess.Done()
-		// Simulate remote lifecycle.Stop + ephemeral dir deletion after stdin EOF.
-		time.Sleep(150 * time.Millisecond)
+		// Hold exit behind a test-controlled gate after stdin EOF so the test
+		// proves Shutdown waits under its detached timeout before escalating.
+		waitProcessGate(os.Getenv("LEAPMUX_SUPERVISOR_HELPER_CLOSE_GATE_ADDR"))
 		_ = os.WriteFile(filepath.Join(stateDir, "ephemeral_cleaned"), []byte(env.EphemeralRunID), 0o600)
 		os.Exit(0)
 
@@ -272,7 +277,7 @@ func TestHelperSupervisorBridge(t *testing.T) {
 		stateMarker := filepath.Join(stateDir, "remote_state_worker_id")
 		if env.ResetStaleRegistration {
 			if strings.TrimSpace(env.RegistrationKey) == "" {
-				emitControl(BridgeControlEvent{Event: "error", ErrorCode: "registration_failed", Message: "reset requires key"})
+				emitControl(BridgeControlEvent{Event: BridgeEventError, ErrorCode: BridgeErrorRegistrationFailed, Message: "reset requires key"})
 				_ = sess.Close()
 				os.Exit(1)
 			}
@@ -280,18 +285,18 @@ func TestHelperSupervisorBridge(t *testing.T) {
 		}
 		if rawID, readErr := os.ReadFile(stateMarker); readErr == nil && strings.TrimSpace(string(rawID)) != "" {
 			wID := strings.TrimSpace(string(rawID))
-			emitControl(BridgeControlEvent{Event: "registered", WorkerID: wID, ReusedState: true, UnusedRegistrationKey: env.RegistrationKey != ""})
-			emitControl(BridgeControlEvent{Event: "worker_started", WorkerID: wID})
+			emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: wID, ReusedState: true, UnusedRegistrationKey: env.RegistrationKey != ""})
+			emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: wID})
 		} else {
 			if strings.TrimSpace(env.RegistrationKey) == "" {
-				emitControl(BridgeControlEvent{Event: "error", ErrorCode: "registration_required", Message: "registration_key is required when state.json is absent"})
+				emitControl(BridgeControlEvent{Event: BridgeEventError, ErrorCode: BridgeErrorRegistrationRequired, Message: "registration_key is required when state.json is absent"})
 				_ = sess.Close()
 				os.Exit(1)
 			}
 			wID := fmt.Sprintf("wrk-reg-%d", launchNum)
 			_ = os.WriteFile(stateMarker, []byte(wID), 0o600)
-			emitControl(BridgeControlEvent{Event: "registered", WorkerID: wID, ReusedState: false, UnusedRegistrationKey: false})
-			emitControl(BridgeControlEvent{Event: "worker_started", WorkerID: wID})
+			emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: wID, ReusedState: false, UnusedRegistrationKey: false})
+			emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: wID})
 		}
 		dropFile := filepath.Join(stateDir, fmt.Sprintf("drop_%d", launchNum))
 		for {
@@ -315,13 +320,13 @@ func TestHelperSupervisorBridge(t *testing.T) {
 				wID = "wrk-keyed-" + env.RegistrationKey
 			}
 		}
-		emitControl(BridgeControlEvent{Event: "registered", WorkerID: wID, ReusedState: false, UnusedRegistrationKey: false})
-		emitControl(BridgeControlEvent{Event: "worker_started", WorkerID: wID})
+		emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: wID, ReusedState: false, UnusedRegistrationKey: false})
+		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: wID})
 		<-sess.Done()
 
 	default:
-		emitControl(BridgeControlEvent{Event: "registered", WorkerID: "wrk-ok", ReusedState: false, UnusedRegistrationKey: false})
-		emitControl(BridgeControlEvent{Event: "worker_started", WorkerID: "wrk-ok"})
+		emitControl(BridgeControlEvent{Event: BridgeEventRegistered, WorkerID: "wrk-ok", ReusedState: false, UnusedRegistrationKey: false})
+		emitControl(BridgeControlEvent{Event: BridgeEventWorkerStarted, WorkerID: "wrk-ok"})
 		<-sess.Done()
 	}
 	os.Exit(0)
@@ -345,35 +350,34 @@ func newFakeRegCallbacks() *fakeRegCallbacks {
 	}
 }
 
-func (f *fakeRegCallbacks) MintRegistrationKey(_ context.Context, _, _ string) (string, string, error) {
+func (f *fakeRegCallbacks) MintRegistrationKey(_ context.Context) (string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.mintCount++
-	id := fmt.Sprintf("key-%d", f.mintCount)
-	return id, "lmx_reg_secret_" + id, nil
+	return fmt.Sprintf("lmx_reg_secret_key-%d", f.mintCount), nil
 }
 
-func (f *fakeRegCallbacks) RevokeRegistrationKey(_ context.Context, _, keyID string) error {
+func (f *fakeRegCallbacks) RevokeRegistrationKey(_ context.Context, registrationKey string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.revokedKeys = append(f.revokedKeys, keyID)
+	f.revokedKeys = append(f.revokedKeys, registrationKey)
 	return nil
 }
 
-func (f *fakeRegCallbacks) CheckWorkerExists(_ context.Context, _, _, workerID string) (bool, error) {
+func (f *fakeRegCallbacks) CheckWorkerExists(_ context.Context, _, workerID string) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.existingWorkers[workerID], nil
 }
 
-func (f *fakeRegCallbacks) SetWorkerID(_ context.Context, _, sshHostID, workerID string) error {
+func (f *fakeRegCallbacks) persistWorkerID(_ context.Context, _, sshHostID, workerID string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.persistedWorkers[sshHostID] = workerID
 	return nil
 }
 
-func (f *fakeRegCallbacks) WaitWorkerOnline(_ context.Context, _, _ string) error {
+func (f *fakeRegCallbacks) WaitWorkerOnline(_ context.Context, _ string) error {
 	f.waitOnlineCalled.Add(1)
 	return nil
 }
@@ -462,8 +466,8 @@ func TestSupervisorHostKeyTestAndRotation(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, res.Reachable)
 	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN, res.ErrorCode)
-	assert.Equal(t, srv.HostKeyFingerprint(), res.HostKeyFingerprint)
-	assert.NotEmpty(t, res.HostKeyType)
+	assert.Equal(t, srv.HostKeyFingerprint(), res.GetHostKey().GetFingerprint())
+	assert.NotEmpty(t, res.GetHostKey().GetKeyType())
 
 	// 2. Mismatched expected fingerprint is rejected with HOST_KEY_CHANGED (TOCTOU protection).
 	resBad, err := sup.Test(context.Background(), cfg, true, "SHA256:wrongfingerprint")
@@ -486,7 +490,7 @@ func TestSupervisorHostKeyTestAndRotation(t *testing.T) {
 	require.NoError(t, err)
 	assert.False(t, resRot.Reachable)
 	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, resRot.ErrorCode)
-	assert.Equal(t, newFP, resRot.HostKeyFingerprint)
+	assert.Equal(t, newFP, resRot.GetHostKey().GetFingerprint())
 
 	_, connErr := sup.Connect(context.Background(), HostSpec{
 		ID:          "host-rot",
@@ -509,10 +513,11 @@ func TestSupervisorBridgeAndProxyFilter(t *testing.T) {
 		stages   []leapmuxv1.SshHostStage
 	)
 	sup, err := NewSupervisor(SupervisorConfig{
-		Runner:    runner,
-		Endpoint:  endpoint,
-		Version:   "0.4.0",
-		Callbacks: cb,
+		Runner:          runner,
+		Endpoint:        endpoint,
+		Version:         "0.4.0",
+		Callbacks:       cb,
+		PersistWorkerID: cb.persistWorkerID,
 		OnStatusChange: func(_, _, _ string, st *leapmuxv1.SshHostStatus, _ int64) {
 			stagesMu.Lock()
 			stages = append(stages, st.Stage)
@@ -552,32 +557,94 @@ func TestSupervisorBridgeAndProxyFilter(t *testing.T) {
 	assert.NoError(t, err, "stop_worker=true must reach remote _ssh-bridge")
 }
 
+func startProcessGate(t *testing.T) (addr string, entered <-chan struct{}, release func()) {
+	t.Helper()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	enteredCh := make(chan struct{})
+	releaseCh := make(chan struct{})
+	var releaseOnce sync.Once
+	releaseFn := func() {
+		releaseOnce.Do(func() { close(releaseCh) })
+	}
+	t.Cleanup(func() {
+		releaseFn()
+		_ = ln.Close()
+	})
+	go func() {
+		conn, acceptErr := ln.Accept()
+		if acceptErr != nil {
+			return
+		}
+		defer func() { _ = conn.Close() }()
+		close(enteredCh)
+		<-releaseCh
+	}()
+	return ln.Addr().String(), enteredCh, releaseFn
+}
+
+func waitProcessGate(addr string) {
+	if addr == "" {
+		return
+	}
+	conn, err := net.DialTimeout("tcp", addr, 10*time.Second)
+	if err != nil {
+		return
+	}
+	defer func() { _ = conn.Close() }()
+	_, _ = io.Copy(io.Discard, conn)
+}
+
 func TestSupervisorStaleStateRetryBridgeAndDirect(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("OpenSSH shell helper test runs on Unix")
 	}
 
 	t.Run("bridge mode verifies reused_state even when spec.WorkerID is empty, waits for bridge #1 exit, and retries with same key", func(t *testing.T) {
-		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "bridge_stale_retry", nil)
+		ctx := testutil.DeadlineContext(t)
+		gateAddr, enteredClose, releaseClose := startProcessGate(t)
+		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "bridge_stale_retry", map[string]string{
+			"LEAPMUX_SUPERVISOR_HELPER_CLOSE_GATE_ADDR": gateAddr,
+		})
 		cb := newFakeRegCallbacks()
 		// wrk-stale-bridge is NOT in cb.existingWorkers -> CheckWorkerExists returns false!
 
 		sup, err := NewSupervisor(SupervisorConfig{
-			Runner:    runner,
-			Endpoint:  endpoint,
-			Version:   "0.4.0",
-			Callbacks: cb,
+			Runner:          runner,
+			Endpoint:        endpoint,
+			Version:         "0.4.0",
+			Callbacks:       cb,
+			PersistWorkerID: cb.persistWorkerID,
 		})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
-		res, err := sup.Connect(context.Background(), HostSpec{
-			ID:          "host-stale-bridge",
-			OwnerUserID: "usr-1",
-			Config:      cfg,
-			WorkerID:    "", // empty on purpose!
-		}, ConnectOptions{TrustHostKey: true, ExpectedHostKeyFingerprint: srv.HostKeyFingerprint()})
+		resCh := make(chan ConnectResult, 1)
+		errCh := make(chan error, 1)
+		go func() {
+			r, e := sup.Connect(ctx, HostSpec{
+				ID:          "host-stale-bridge",
+				OwnerUserID: "usr-1",
+				Config:      cfg,
+				WorkerID:    "", // empty on purpose!
+			}, ConnectOptions{TrustHostKey: true, ExpectedHostKeyFingerprint: srv.HostKeyFingerprint()})
+			resCh <- r
+			errCh <- e
+		}()
+
+		select {
+		case <-enteredClose:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for bridge #1 to enter close gate")
+		}
+		// While bridge #1 is held at its exit gate, launch #2 must not have started.
+		rawCountDuringClose, err := os.ReadFile(filepath.Join(stateDir, "launch_count"))
 		require.NoError(t, err)
+		assert.Equal(t, "1", strings.TrimSpace(string(rawCountDuringClose)), "_ssh-bridge #2 must not launch before #1 exits")
+
+		releaseClose()
+		require.NoError(t, <-errCh)
+		res := <-resCh
 		assert.Equal(t, "wrk-bridge-fresh", res.WorkerID)
 		assert.Equal(t, "wrk-bridge-fresh", cb.persistedWorkers["host-stale-bridge"])
 		assert.Equal(t, 1, cb.mintCount, "must reuse the same still-valid registration key on retry")
@@ -606,10 +673,11 @@ func TestSupervisorStaleStateRetryBridgeAndDirect(t *testing.T) {
 		cb := newFakeRegCallbacks()
 
 		sup, err := NewSupervisor(SupervisorConfig{
-			Runner:    runner,
-			Endpoint:  endpoint,
-			Version:   "0.4.0",
-			Callbacks: cb,
+			Runner:          runner,
+			Endpoint:        endpoint,
+			Version:         "0.4.0",
+			Callbacks:       cb,
+			PersistWorkerID: cb.persistWorkerID,
 		})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
@@ -630,7 +698,7 @@ func TestSupervisorStaleStateRetryBridgeAndDirect(t *testing.T) {
 		var env2 BootstrapEnvelope
 		require.NoError(t, json.Unmarshal(raw2, &env2))
 		assert.True(t, env2.ResetStaleRegistration)
-		assert.Equal(t, "direct", env2.TransportMode)
+		assert.Equal(t, BridgeTransportDirect, env2.TransportMode)
 	})
 
 	t.Run("passes reset_stale_registration up front when recorded spec.WorkerID no longer exists", func(t *testing.T) {
@@ -638,10 +706,11 @@ func TestSupervisorStaleStateRetryBridgeAndDirect(t *testing.T) {
 		cb := newFakeRegCallbacks()
 
 		sup, err := NewSupervisor(SupervisorConfig{
-			Runner:    runner,
-			Endpoint:  endpoint,
-			Version:   "0.4.0",
-			Callbacks: cb,
+			Runner:          runner,
+			Endpoint:        endpoint,
+			Version:         "0.4.0",
+			Callbacks:       cb,
+			PersistWorkerID: cb.persistWorkerID,
 		})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
@@ -674,10 +743,11 @@ func TestSupervisorSingleFlightAndWorkerDeleted(t *testing.T) {
 		cb := newFakeRegCallbacks()
 
 		sup, err := NewSupervisor(SupervisorConfig{
-			Runner:    runner,
-			Endpoint:  endpoint,
-			Version:   "0.4.0",
-			Callbacks: cb,
+			Runner:          runner,
+			Endpoint:        endpoint,
+			Version:         "0.4.0",
+			Callbacks:       cb,
+			PersistWorkerID: cb.persistWorkerID,
 		})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
@@ -755,7 +825,7 @@ func TestSupervisorSingleFlightAndWorkerDeleted(t *testing.T) {
 		case <-time.After(10 * time.Second):
 			t.Fatal("timed out waiting for worker_deleted status")
 		}
-		assert.Equal(t, []string{"key-1"}, cb.revokedKeys, "unused registration key must be revoked on reused_state")
+		assert.Equal(t, []string{"lmx_reg_secret_key-1"}, cb.revokedKeys, "unused registration key must be revoked on reused_state")
 	})
 }
 
@@ -776,14 +846,16 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 		ctx := testutil.DeadlineContext(t)
 
 		sup, err := NewSupervisor(SupervisorConfig{
-			Runner:      runner,
-			Endpoint:    endpoint,
-			Version:     "0.4.0",
-			Callbacks:   cb,
-			Clock:       clk,
-			RandFloat64: func() float64 { return 0.5 }, // zero jitter: exact 1s, 2s, ...
+			Runner:    runner,
+			Endpoint:  endpoint,
+			Version:   "0.4.0",
+			Callbacks: cb,
+			Clock:     clk,
 		})
 		require.NoError(t, err)
+		sup.newReconnectBackoff = func() *backoffutil.Backoff {
+			return backoffutil.NewBackoff(DefaultReconnectInitialDelay, DefaultReconnectMaxDelay, 0)
+		}
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
 		// Connect host A (will drop & reconnect) and host B (stays up across BeginDrain).
@@ -820,13 +892,15 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 		_, drainErr := sup.Connect(ctx, HostSpec{ID: "host-new", OwnerUserID: "usr-1", Config: cfg}, ConnectOptions{})
 		assert.ErrorIs(t, drainErr, ErrSupervisorDraining)
 
-		// DisconnectByOwner tears down remaining hosts cleanly.
-		sup.DisconnectByOwner("usr-1")
 		require.NoError(t, sup.Shutdown(context.Background()))
 	})
 
 	t.Run("ephemeral Shutdown closes stdin gracefully and waits under a detached timeout even when caller ctx is canceled", func(t *testing.T) {
-		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "ephemeral_graceful", nil)
+		ctx := testutil.DeadlineContext(t)
+		gateAddr, enteredClose, releaseClose := startProcessGate(t)
+		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "ephemeral_graceful", map[string]string{
+			"LEAPMUX_SUPERVISOR_HELPER_CLOSE_GATE_ADDR": gateAddr,
+		})
 		cb := newFakeRegCallbacks()
 
 		sup, err := NewSupervisor(SupervisorConfig{
@@ -838,7 +912,7 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 		})
 		require.NoError(t, err)
 
-		_, err = sup.Connect(context.Background(), HostSpec{
+		_, err = sup.Connect(ctx, HostSpec{
 			ID:             "host-ephem",
 			OwnerUserID:    "usr-1",
 			Config:         cfg,
@@ -850,7 +924,24 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 		// give the ephemeral `_ssh-bridge` time to stop and clean up!
 		canceledCtx, cancel := context.WithCancel(context.Background())
 		cancel()
-		require.NoError(t, sup.Shutdown(canceledCtx))
+		shutdownDone := make(chan error, 1)
+		go func() {
+			shutdownDone <- sup.Shutdown(canceledCtx)
+		}()
+
+		select {
+		case <-enteredClose:
+		case <-ctx.Done():
+			t.Fatal("timed out waiting for ephemeral _ssh-bridge to receive stdin EOF on Shutdown")
+		}
+		select {
+		case err := <-shutdownDone:
+			t.Fatalf("Shutdown returned before ephemeral cleanup finished: %v", err)
+		default:
+		}
+
+		releaseClose()
+		require.NoError(t, <-shutdownDone)
 
 		raw, err := os.ReadFile(filepath.Join(stateDir, "ephemeral_cleaned"))
 		require.NoError(t, err, "ephemeral _ssh-bridge must finish cleanup before Shutdown escalates to SIGKILL")
@@ -865,10 +956,11 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 		cb := newFakeRegCallbacks()
 
 		sup, err := NewSupervisor(SupervisorConfig{
-			Runner:    runner,
-			Endpoint:  endpoint,
-			Version:   "0.4.0",
-			Callbacks: cb,
+			Runner:          runner,
+			Endpoint:        endpoint,
+			Version:         "0.4.0",
+			Callbacks:       cb,
+			PersistWorkerID: cb.persistWorkerID,
 		})
 		require.NoError(t, err)
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
@@ -920,7 +1012,7 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 		require.NoError(t, err)
 		assert.False(t, testRes.GetReachable())
 		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_CHANGED, testRes.GetErrorCode())
-		assert.Equal(t, wantEntry, testRes.GetHostKeyKnownHostsEntry())
+		assert.Equal(t, wantEntry, testRes.GetHostKey().GetKnownHostsEntry())
 
 		connRes, connErr := sup.Connect(context.Background(), HostSpec{
 			ID:          "host-rotated-alias",
@@ -928,7 +1020,7 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 			Config:      cfg,
 		}, ConnectOptions{})
 		require.Error(t, connErr)
-		assert.Equal(t, wantEntry, connRes.Status.GetHostKeyKnownHostsEntry())
+		assert.Equal(t, wantEntry, connRes.Status.GetHostKey().GetKnownHostsEntry())
 	})
 
 	t.Run("CheckOrTrustHostKey verifies and pins keys without running remote shell commands", func(t *testing.T) {
@@ -963,34 +1055,34 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 		inspected, err := sup.CheckOrTrustHostKey(context.Background(), cfg, false, "")
 		require.NoError(t, err)
 		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_UNKNOWN, inspected.GetState())
-		assert.Equal(t, wantFP, inspected.GetHostKeyFingerprint())
-		assert.NotEmpty(t, inspected.GetHostKeyType())
-		assert.Equal(t, wantEntry, inspected.GetHostKeyKnownHostsEntry())
+		assert.Equal(t, wantFP, inspected.GetHostKey().GetFingerprint())
+		assert.NotEmpty(t, inspected.GetHostKey().GetKeyType())
+		assert.Equal(t, wantEntry, inspected.GetHostKey().GetKnownHostsEntry())
 
 		// 2. Trust with mismatched fingerprint refuses with CHANGED.
 		mismatch, err := sup.CheckOrTrustHostKey(context.Background(), cfg, true, "SHA256:wrong")
 		require.NoError(t, err)
 		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED, mismatch.GetState())
-		assert.Equal(t, wantFP, mismatch.GetHostKeyFingerprint())
-		assert.Equal(t, wantEntry, mismatch.GetHostKeyKnownHostsEntry())
+		assert.Equal(t, wantFP, mismatch.GetHostKey().GetFingerprint())
+		assert.Equal(t, wantEntry, mismatch.GetHostKey().GetKnownHostsEntry())
 
 		// 3. Trust with exact fingerprint pins the key and reports newly_trusted=true.
 		pinned, err := sup.CheckOrTrustHostKey(context.Background(), cfg, true, wantFP)
 		require.NoError(t, err)
 		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, pinned.GetState())
 		assert.True(t, pinned.GetNewlyTrusted())
-		assert.Equal(t, wantFP, pinned.GetHostKeyFingerprint())
-		assert.NotEmpty(t, pinned.GetHostKeyType())
-		assert.Equal(t, wantEntry, pinned.GetHostKeyKnownHostsEntry())
+		assert.Equal(t, wantFP, pinned.GetHostKey().GetFingerprint())
+		assert.NotEmpty(t, pinned.GetHostKey().GetKeyType())
+		assert.Equal(t, wantEntry, pinned.GetHostKey().GetKnownHostsEntry())
 
 		// 4. Subsequent inspection returns TRUSTED with full key metadata and newly_trusted=false.
 		already, err := sup.CheckOrTrustHostKey(context.Background(), cfg, false, "")
 		require.NoError(t, err)
 		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_TRUSTED, already.GetState())
 		assert.False(t, already.GetNewlyTrusted())
-		assert.Equal(t, wantFP, already.GetHostKeyFingerprint())
-		assert.NotEmpty(t, already.GetHostKeyType())
-		assert.Equal(t, wantEntry, already.GetHostKeyKnownHostsEntry())
+		assert.Equal(t, wantFP, already.GetHostKey().GetFingerprint())
+		assert.NotEmpty(t, already.GetHostKey().GetKeyType())
+		assert.Equal(t, wantEntry, already.GetHostKey().GetKnownHostsEntry())
 
 		// 5. After server key rotation, both inspect and trust refuse with CHANGED.
 		newFP, err := srv.RotateHostKey()
@@ -998,13 +1090,13 @@ func TestSupervisorReconnectBackoffBeginDrainAndEphemeralShutdown(t *testing.T) 
 		rotated, err := sup.CheckOrTrustHostKey(context.Background(), cfg, false, "")
 		require.NoError(t, err)
 		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED, rotated.GetState())
-		assert.Equal(t, newFP, rotated.GetHostKeyFingerprint())
-		assert.Equal(t, wantEntry, rotated.GetHostKeyKnownHostsEntry())
+		assert.Equal(t, newFP, rotated.GetHostKey().GetFingerprint())
+		assert.Equal(t, wantEntry, rotated.GetHostKey().GetKnownHostsEntry())
 
 		rotatedTrust, err := sup.CheckOrTrustHostKey(context.Background(), cfg, true, newFP)
 		require.NoError(t, err)
 		assert.Equal(t, leapmuxv1.SshHostKeyState_SSH_HOST_KEY_STATE_CHANGED, rotatedTrust.GetState())
-		assert.Equal(t, wantEntry, rotatedTrust.GetHostKeyKnownHostsEntry())
+		assert.Equal(t, wantEntry, rotatedTrust.GetHostKey().GetKnownHostsEntry())
 
 		_, statErr := os.Stat(marker)
 		assert.True(t, os.IsNotExist(statErr), "CheckOrTrustHostKey must never execute remote shell commands")
@@ -1036,9 +1128,6 @@ func TestSupervisorWorkerHostedGenerationAndReconnect(t *testing.T) {
 			Endpoint: endpoint,
 			Version:  "0.4.0",
 			Clock:    clk,
-			RandFloat64: func() float64 {
-				return 0.5
-			},
 			PersistWorkerID: func(_ context.Context, _, _, workerID string) error {
 				mu.Lock()
 				persisted = append(persisted, workerID)
@@ -1052,6 +1141,9 @@ func TestSupervisorWorkerHostedGenerationAndReconnect(t *testing.T) {
 			},
 		})
 		require.NoError(t, err)
+		sup.newReconnectBackoff = func() *backoffutil.Backoff {
+			return backoffutil.NewBackoff(DefaultReconnectInitialDelay, DefaultReconnectMaxDelay, 0)
+		}
 		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
 
 		spec := HostSpec{ID: "host-wh", OwnerUserID: "usr-1", Config: cfg}
@@ -1256,7 +1348,7 @@ func TestSupervisorWorkerHostedGenerationAndReconnect(t *testing.T) {
 		require.NoError(t, err)
 		var env2 BootstrapEnvelope
 		require.NoError(t, json.Unmarshal(rawEnv2, &env2))
-		assert.Equal(t, "direct", env2.TransportMode)
+		assert.Equal(t, BridgeTransportDirect, env2.TransportMode)
 		assert.Empty(t, env2.RegistrationKey)
 		assert.False(t, env2.ResetStaleRegistration)
 
@@ -1858,4 +1950,844 @@ func TestSupervisorSingleFlightSuperseding(t *testing.T) {
 		}
 		mu.Unlock()
 	})
+}
+
+func TestSupervisorReviewBugFixes(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH shell helper test runs on Unix")
+	}
+
+	t.Run("SCAN-6: superseded caller and joined waiters never beat superseder to relaunch weaker attempt", func(t *testing.T) {
+		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "supersede_keyed", map[string]string{
+			"LEAPMUX_SUPERVISOR_HELPER_PER_LAUNCH_GATE": "1",
+		})
+		require.NoError(t, TrustHostKey(context.Background(), runner, cfg, srv.HostKeyFingerprint()))
+
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:   runner,
+			Endpoint: endpoint,
+			Version:  "0.4.0",
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		spec := HostSpec{ID: "host-scan6", OwnerUserID: "usr-1", Config: cfg}
+
+		// Launch synchronous keyless Caller 1 + 12 joined keyless waiters so
+		// attempt #1 completion wakes many weaker callers alongside the 1 superseder.
+		const weakCallers = 13
+		weakRes := make([]ConnectResult, weakCallers)
+		weakErr := make([]error, weakCallers)
+		var weakWG sync.WaitGroup
+		weakWG.Add(1)
+		go func() {
+			defer weakWG.Done()
+			weakRes[0], weakErr[0] = sup.Connect(context.Background(), spec, ConnectOptions{})
+		}()
+		require.Eventually(t, func() bool {
+			_, statErr := os.Stat(filepath.Join(stateDir, "entered_1"))
+			return statErr == nil
+		}, 10*time.Second, 10*time.Millisecond)
+
+		for i := 1; i < weakCallers; i++ {
+			weakWG.Add(1)
+			go func(idx int) {
+				defer weakWG.Done()
+				weakRes[idx], weakErr[idx] = sup.Connect(context.Background(), spec, ConnectOptions{})
+			}(i)
+		}
+		// Wait until all 12 joiners have attached to attempt #1.
+		require.Eventually(t, func() bool {
+			sup.mu.Lock()
+			defer sup.mu.Unlock()
+			h := sup.hosts[spec.ID]
+			return h != nil && h.activeAttempt != nil && h.activeAttempt.waiters == weakCallers
+		}, 10*time.Second, 5*time.Millisecond)
+
+		// Pre-open gates 2..10 so any launch after #1 completes immediately.
+		for k := 2; k <= 10; k++ {
+			require.NoError(t, os.WriteFile(filepath.Join(stateDir, fmt.Sprintf("gate_%d", k)), []byte("go"), 0o600))
+		}
+
+		// Supersede with keyed Caller 2.
+		gen1 := sup.Status(spec.ID).GetGeneration()
+		strongResCh := make(chan ConnectResult, 1)
+		strongErrCh := make(chan error, 1)
+		go func() {
+			r, e := sup.Connect(context.Background(), spec, ConnectOptions{RegistrationKey: "key-scan6"})
+			strongResCh <- r
+			strongErrCh <- e
+		}()
+		require.Eventually(t, func() bool {
+			return sup.Status(spec.ID).GetGeneration() > gen1
+		}, 10*time.Second, 5*time.Millisecond)
+
+		// Release attempt #1: none of the 13 weaker callers may relaunch a weaker attempt!
+		require.NoError(t, os.WriteFile(filepath.Join(stateDir, "gate_1"), []byte("go"), 0o600))
+
+		require.NoError(t, <-strongErrCh)
+		strongRes := <-strongResCh
+		assert.Equal(t, "wrk-keyed-key-scan6", strongRes.WorkerID)
+		assert.Equal(t, uint64(3), strongRes.Status.GetGeneration(), "only attempt #1, supersede, and superseding attempt #2 may advance generation")
+		weakWG.Wait()
+		for i := range weakCallers {
+			require.NoError(t, weakErr[i])
+			assert.Equal(t, "wrk-keyed-key-scan6", weakRes[i].WorkerID)
+		}
+
+		rawCount, err := os.ReadFile(filepath.Join(stateDir, "launch_count"))
+		require.NoError(t, err)
+		assert.Equal(t, "2", strings.TrimSpace(string(rawCount)), "only attempt #1 and the superseding attempt #2 may launch")
+	})
+
+	t.Run("HANDOFF-2: canceled superseder does not overwrite status of removed-and-recreated host at same generation", func(t *testing.T) {
+		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "direct_reg_required", nil)
+		require.NoError(t, TrustHostKey(context.Background(), runner, cfg, srv.HostKeyFingerprint()))
+		cfg.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT
+
+		enteredGate := make(chan struct{})
+		releaseGate := make(chan struct{})
+		var gateTaken atomic.Bool
+		t.Cleanup(func() {
+			select {
+			case <-releaseGate:
+			default:
+				close(releaseGate)
+			}
+		})
+
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:   runner,
+			Endpoint: endpoint,
+			Version:  "0.4.0",
+			OnStatusChange: func(_, hostID, _ string, st *leapmuxv1.SshHostStatus, _ int64) {
+				if hostID == "host-handoff2" && st.GetStage() == leapmuxv1.SshHostStage_SSH_HOST_STAGE_REGISTERING && st.GetGeneration() == 1 {
+					if gateTaken.CompareAndSwap(false, true) {
+						close(enteredGate)
+						<-releaseGate
+					}
+				}
+			},
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		spec := HostSpec{
+			ID:           "host-handoff2",
+			OwnerUserID:  "usr-1",
+			Config:       cfg,
+			DirectHubURL: "https://hub.example.test",
+		}
+		// 1. Old host starts attempt #1 (gen 1), paused at gate.
+		_, err = sup.Connect(context.Background(), spec, ConnectOptions{Async: true})
+		require.NoError(t, err)
+		<-enteredGate
+
+		// 2. Old superseder bumps oldH.generation to 2 (supersedeGen = 2).
+		supCtx, supCancel := context.WithCancel(context.Background())
+		supDone := make(chan error, 1)
+		go func() {
+			_, e := sup.Connect(supCtx, spec, ConnectOptions{RegistrationKey: "key-old"})
+			supDone <- e
+		}()
+		require.Eventually(t, func() bool {
+			return sup.Status(spec.ID).GetGeneration() == 2
+		}, 5*time.Second, 5*time.Millisecond)
+
+		// 3. Remove deletes oldH from s.hosts while old attempt #1 is still blocked on releaseGate.
+		removeDone := make(chan error, 1)
+		go func() {
+			removeDone <- sup.Remove(context.Background(), spec.ID)
+		}()
+		require.Eventually(t, func() bool {
+			return sup.Status(spec.ID).GetGeneration() == 0
+		}, 5*time.Second, 5*time.Millisecond)
+
+		// 4. Recreate the same host ID and advance newH to generation 2 in CONNECTED state!
+		// Attempt 1 fails (missing remote state, gen 1); Attempt 2 succeeds with remote state (gen 2).
+		_, err = sup.Connect(context.Background(), spec, ConnectOptions{})
+		require.Error(t, err)
+		assert.Equal(t, uint64(1), sup.Status(spec.ID).GetGeneration())
+
+		require.NoError(t, os.WriteFile(filepath.Join(stateDir, "remote_state_worker_id"), []byte("wrk-recreated"), 0o600))
+		resNew, err := sup.Connect(context.Background(), spec, ConnectOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, uint64(2), resNew.Status.GetGeneration())
+		assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, resNew.Status.GetState())
+
+		// 5. Cancel the stale superseder from oldH (whose supersedeGen == 2 matches newH.generation!).
+		supCancel()
+		require.ErrorIs(t, <-supDone, context.Canceled)
+		close(releaseGate)
+		require.NoError(t, <-removeDone)
+
+		// Recreated host MUST remain CONNECTED, never overwritten to ERROR!
+		assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, sup.Status(spec.ID).GetState())
+	})
+
+	t.Run("RIPPLE-3: direct-mode Connect re-runs remote bootstrap instead of short-circuiting as CONNECTED", func(t *testing.T) {
+		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "direct_reg_required", nil)
+		require.NoError(t, TrustHostKey(context.Background(), runner, cfg, srv.HostKeyFingerprint()))
+		cfg.TransportMode = leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT
+		require.NoError(t, os.WriteFile(filepath.Join(stateDir, "remote_state_worker_id"), []byte("wrk-direct-1"), 0o600))
+
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:   runner,
+			Endpoint: endpoint,
+			Version:  "0.4.0",
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		spec := HostSpec{
+			ID:           "host-ripple3",
+			OwnerUserID:  "usr-1",
+			Config:       cfg,
+			DirectHubURL: "https://hub.example.test",
+		}
+		res1, err := sup.Connect(context.Background(), spec, ConnectOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, res1.Status.GetState())
+
+		// Second Connect in direct mode must not short-circuit (h.live == nil).
+		res2, err := sup.Connect(context.Background(), spec, ConnectOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, res2.Status.GetState())
+
+		rawCount, err := os.ReadFile(filepath.Join(stateDir, "launch_count"))
+		require.NoError(t, err)
+		assert.Equal(t, "2", strings.TrimSpace(string(rawCount)), "direct-mode Connect must re-verify/wake remote Worker when h.live == nil")
+	})
+
+	t.Run("SWEEP-1: TrustHostKey non-SshError (disabled UserKnownHostsFile) propagates instead of HOST_KEY_UNKNOWN", func(t *testing.T) {
+		srv, _, _, _, endpoint := setupSupervisorHarness(t, "default", nil)
+		dir := t.TempDir()
+		cfgPath, _, _, err := srv.WriteSSHConfig(dir, "nullkhbox")
+		require.NoError(t, err)
+		// Force UserKnownHostsFile /dev/null in ssh_config (and empty KnownHostsPath on Runner).
+		origCfg, err := os.ReadFile(cfgPath)
+		require.NoError(t, err)
+		updatedCfg := "Host nullkhbox\n  UserKnownHostsFile /dev/null\n" + string(origCfg)
+		require.NoError(t, os.WriteFile(cfgPath, []byte(updatedCfg), 0o600))
+
+		runner := &Runner{SSHConfigPath: cfgPath, ControlDir: t.TempDir()}
+		cfg := &leapmuxv1.SshHostConfig{Target: "nullkhbox"}
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:   runner,
+			Endpoint: endpoint,
+			Version:  "0.4.0",
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		res, err := sup.Test(context.Background(), cfg, true, srv.HostKeyFingerprint())
+		require.NoError(t, err)
+		assert.False(t, res.GetReachable())
+		assert.NotEqual(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN, res.GetErrorCode(), "non-SshError trust failure must not masquerade as HOST_KEY_UNKNOWN")
+		assert.Contains(t, res.GetErrorMessage(), "disabled")
+
+		connRes, connErr := sup.Connect(context.Background(), HostSpec{
+			ID:          "host-sweep1",
+			OwnerUserID: "usr-1",
+			Config:      cfg,
+		}, ConnectOptions{TrustHostKey: true, ExpectedHostKeyFingerprint: srv.HostKeyFingerprint()})
+		require.Error(t, connErr)
+		assert.NotEqual(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN, ErrorCodeOf(connErr))
+		assert.NotEqual(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN, connRes.Status.GetErrorCode())
+	})
+
+	t.Run("SWEEP-2: canceled ephemeral startup escalates to kill stalled pre-exec ssh instead of hanging SkipPreamble", func(t *testing.T) {
+		dir := t.TempDir()
+		startedBridge := filepath.Join(dir, "bridge_started")
+		fakeSSH := filepath.Join(dir, "fake-ssh")
+		script := fmt.Sprintf("#!/bin/sh\n"+
+			"case \"$*\" in\n"+
+			"  *_ssh-bridge*)\n"+
+			"    echo started > %s\n"+
+			"    exec sleep 30\n"+
+			"    ;;\n"+
+			"esac\n"+
+			"printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=hangbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.lmx\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/leapmux\\n'\n",
+			shellquote.POSIX.Arg(startedBridge),
+		)
+		testutil.WriteExecutable(t, fakeSSH, script)
+
+		fakeHub := hubtransporttest.NewServer(t, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}))
+		ep, err := hubtransport.New(fakeHub.URL)
+		require.NoError(t, err)
+		t.Cleanup(ep.CloseIdleConnections)
+
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:               &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()},
+			Endpoint:             ep,
+			Version:              "0.4.0",
+			EphemeralStopTimeout: 100 * time.Millisecond,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		deadlineCtx := testutil.DeadlineContext(t)
+		ctx, cancel := context.WithCancel(deadlineCtx)
+		errCh := make(chan error, 1)
+		go func() {
+			_, e := sup.Connect(ctx, HostSpec{
+				ID:             "host-sweep2",
+				OwnerUserID:    "usr-1",
+				Config:         &leapmuxv1.SshHostConfig{Target: "hangbox"},
+				EphemeralRunID: "ephem-hang-1",
+			}, ConnectOptions{})
+			errCh <- e
+		}()
+
+		require.Eventually(t, func() bool {
+			_, statErr := os.Stat(startedBridge)
+			return statErr == nil
+		}, 10*time.Second, 5*time.Millisecond)
+		cancel()
+
+		select {
+		case connErr := <-errCh:
+			require.ErrorIs(t, connErr, context.Canceled)
+		case <-deadlineCtx.Done():
+			t.Fatal("ephemeral Connect hung in SkipPreamble after ctx cancel without escalating to proc.Close")
+		}
+	})
+
+	t.Run("SWEEP-3: default remoteCmdBuilder wraps /bin/sh -c with no quotes, bangs, or backslashes and executes special paths", func(t *testing.T) {
+		sup, err := NewSupervisor(SupervisorConfig{})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		specialDir := filepath.Join(t.TempDir(), "my dir", "it's!here", "데이터")
+		require.NoError(t, os.MkdirAll(specialDir, 0o700))
+		specialBin := filepath.Join(specialDir, "leapmux")
+		testutil.WriteExecutable(t, specialBin, "#!/bin/sh\nprintf 'ARG1=%s\\n' \"$1\"\n")
+
+		remoteCmd := sup.remoteCmdBuilder(specialBin)
+		require.True(t, strings.HasPrefix(remoteCmd, "/bin/sh -c '"), "must wrap through /bin/sh -c '...'; got: %s", remoteCmd)
+		require.True(t, strings.HasSuffix(remoteCmd, "'"))
+		inner := remoteCmd[len("/bin/sh -c '") : len(remoteCmd)-1]
+		assert.NotContains(t, inner, "'", "inner script must contain zero single quotes for nu/fish")
+		assert.NotContains(t, inner, `\`, "inner script must contain zero backslashes for fish")
+		assert.NotContains(t, inner, "!", "inner script must contain zero bangs for csh/tcsh")
+		assert.NotContains(t, inner, "\n")
+
+		cmd := exec.Command("/bin/sh", "-c", remoteCmd)
+		out, err := cmd.Output()
+		require.NoError(t, err)
+		assert.Equal(t, "ARG1=_ssh-bridge\n", string(out))
+	})
+
+	t.Run("EFFICIENCY-4: warm reconnect skips speculative MintRegistrationKey and mints on demand if REGISTRATION_REQUIRED", func(t *testing.T) {
+		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "worker_hosted_lifecycle", nil)
+		require.NoError(t, TrustHostKey(context.Background(), runner, cfg, srv.HostKeyFingerprint()))
+		require.NoError(t, os.WriteFile(filepath.Join(stateDir, "remote_state_worker_id"), []byte("wrk-existing"), 0o600))
+
+		cb := newFakeRegCallbacks()
+		cb.existingWorkers["wrk-existing"] = true
+
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:          runner,
+			Endpoint:        endpoint,
+			Version:         "0.4.0",
+			Callbacks:       cb,
+			PersistWorkerID: cb.persistWorkerID,
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		// 1. Warm connect with known WorkerID: zero MintRegistrationKey / RevokeRegistrationKey RPCs!
+		res, err := sup.Connect(context.Background(), HostSpec{
+			ID:          "host-eff4",
+			OwnerUserID: "usr-1",
+			WorkerID:    "wrk-existing",
+			Config:      cfg,
+		}, ConnectOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, "wrk-existing", res.WorkerID)
+		assert.Equal(t, 0, cb.mintCount, "warm connect with valid WorkerID must not speculatively mint a registration key")
+		assert.Empty(t, cb.revokedKeys)
+
+		// 2. If remote state.json was unexpectedly wiped while WorkerID still exists on Hub,
+		// supervisor retries on REGISTRATION_REQUIRED and mints a key on demand.
+		require.NoError(t, sup.Disconnect(context.Background(), "host-eff4", false))
+		require.NoError(t, os.Remove(filepath.Join(stateDir, "remote_state_worker_id")))
+		res2, err := sup.Connect(context.Background(), HostSpec{
+			ID:          "host-eff4",
+			OwnerUserID: "usr-1",
+			WorkerID:    "wrk-existing",
+			Config:      cfg,
+		}, ConnectOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, "wrk-reg-3", res2.WorkerID)
+		assert.Equal(t, 1, cb.mintCount, "must mint on demand when remote reports REGISTRATION_REQUIRED")
+		assert.Empty(t, cb.revokedKeys)
+	})
+
+	t.Run("EFFICIENCY-7: StopRemoteWorker runs in a single lightweight SSH invocation without full agent probe", func(t *testing.T) {
+		dir := t.TempDir()
+		callsFile := filepath.Join(dir, "calls.log")
+		fakeSSH := filepath.Join(dir, "fake-ssh")
+		script := fmt.Sprintf("#!/bin/sh\n"+
+			"echo call >> %s\n"+
+			"case \"$*\" in\n"+
+			"  *_ssh-bridge*)\n"+
+			"    printf '{\"ok\":true,\"stopped\":true}\\n'\n"+
+			"    exit 0\n"+
+			"    ;;\n"+
+			"esac\n"+
+			"printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=stopbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.lmx\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/leapmux\\n'\n",
+			shellquote.POSIX.Arg(callsFile),
+		)
+		testutil.WriteExecutable(t, fakeSSH, script)
+
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:  &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()},
+			Version: "0.4.0",
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		err = sup.StopRemoteWorker(context.Background(), HostSpec{
+			ID:          "host-eff7",
+			OwnerUserID: "usr-1",
+			Config:      &leapmuxv1.SshHostConfig{Target: "stopbox"},
+		})
+		require.NoError(t, err)
+
+		rawCalls, err := os.ReadFile(callsFile)
+		require.NoError(t, err)
+		assert.Len(t, nonEmptyLines(string(rawCalls)), 1, "StopRemoteWorker must run in a single SSH invocation without ProbeRemote")
+	})
+
+	t.Run("EFFICIENCY-3: Test with trustHostKey=false runs single SSH probe and still enriches unknown/changed host keys", func(t *testing.T) {
+		// 1. Trusted host path: fake ssh records all invocations; Test with
+		// trustHostKey=false must run exactly 1 ssh invocation (no ssh -G or ssh -v pre-check).
+		dir := t.TempDir()
+		argsLog := filepath.Join(dir, "ssh_args.log")
+		fakeSSH := filepath.Join(dir, "fake-ssh")
+		script := fmt.Sprintf("#!/bin/sh\n"+
+			"printf '%%s\\n' \"$*\" >> %s\n"+
+			"printf 'LMX_OS=Linux\\nLMX_ARCH=x86_64\\nLMX_HOST=fastbox\\nLMX_HOME=/tmp\\nLMX_DATA_DIR=/tmp/.lmx\\nLMX_WRITABLE=1\\nLMX_NOEXEC=0\\nLMX_CACHED=/tmp/leapmux\\n'\n",
+			shellquote.POSIX.Arg(argsLog),
+		)
+		testutil.WriteExecutable(t, fakeSSH, script)
+
+		supFast, err := NewSupervisor(SupervisorConfig{
+			Runner:  &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()},
+			Version: "0.4.0",
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = supFast.Shutdown(context.Background()) })
+
+		fastRes, err := supFast.Test(context.Background(), &leapmuxv1.SshHostConfig{Target: "fastbox"}, false, "")
+		require.NoError(t, err)
+		require.True(t, fastRes.GetReachable())
+
+		rawLog, err := os.ReadFile(argsLog)
+		require.NoError(t, err)
+		lines := nonEmptyLines(string(rawLog))
+		require.Len(t, lines, 1, "trusted Test must not run redundant ssh -G / ssh -v pre-checks")
+		assert.NotContains(t, lines[0], " -G ")
+		assert.NotContains(t, lines[0], " -v ")
+
+		// 2. Real sshtest.Server with untrusted host key: Test with trustHostKey=false
+		// still returns HOST_KEY_UNKNOWN with populated fingerprint and key type.
+		srv, runner, cfg, _, endpoint := setupSupervisorHarness(t, "default", nil)
+		supReal, err := NewSupervisor(SupervisorConfig{
+			Runner:   runner,
+			Endpoint: endpoint,
+			Version:  "0.4.0",
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = supReal.Shutdown(context.Background()) })
+
+		unkRes, err := supReal.Test(context.Background(), cfg, false, "")
+		require.NoError(t, err)
+		assert.False(t, unkRes.GetReachable())
+		assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN, unkRes.GetErrorCode())
+		assert.Equal(t, srv.HostKeyFingerprint(), unkRes.GetHostKey().GetFingerprint())
+		assert.NotEmpty(t, unkRes.GetHostKey().GetKeyType())
+	})
+}
+
+func TestLiveBridgeCloseSharesSingleTimeoutBudget(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Unix shell process group test")
+	}
+
+	ctx := testutil.DeadlineContext(t)
+	clk := testutil.NewQuartzMock(t)
+	sessTrap := clk.Trap().NewTimer(bridgeCloseSessWaitTimerTag)
+	defer sessTrap.Close()
+	procTrap := clk.Trap().NewTimer(bridgeCloseProcWaitTimerTag)
+	defer procTrap.Close()
+
+	// Start a real process that ignores stdin EOF so proc.Wait() blocks until
+	// gracefulCloseWithClock escalates to proc.Close().
+	cmd := exec.CommandContext(ctx, "/bin/sh", "-c", "exec sleep 30")
+	configureSSHCommand(cmd)
+	stdinPipe, err := cmd.StdinPipe()
+	require.NoError(t, err)
+	require.NoError(t, cmd.Start())
+	bp := &BridgeProcess{Cmd: cmd, Stdin: stdinPipe}
+	t.Cleanup(func() {
+		_ = bp.Close()
+		_ = bp.Wait()
+	})
+
+	pr, pw := io.Pipe()
+	t.Cleanup(func() {
+		_ = pw.Close()
+		_ = pr.Close()
+	})
+	sess := mux.New(pr, io.Discard, mux.Config{})
+
+	lb := &liveBridge{
+		proc:  bp,
+		sess:  sess,
+		clock: clk,
+	}
+
+	closeDone := make(chan struct{})
+	go func() {
+		defer close(closeDone)
+		lb.close(10 * time.Second)
+	}()
+
+	// Phase 1: sess.Wait() receives the full 10s budget, then consumes 8s before
+	// finishing cleanly when stdout reaches EOF.
+	sessDur := testutil.WaitForTimer(t, ctx, sessTrap)
+	assert.Equal(t, 10*time.Second, sessDur)
+	clk.Advance(8 * time.Second).MustWait(ctx)
+	require.NoError(t, pw.Close())
+
+	// Phase 2: proc.gracefulCloseWithClock must receive ONLY the remaining 2s
+	// of the shared deadline, never a fresh 10s budget.
+	procDur := testutil.WaitForTimer(t, ctx, procTrap)
+	assert.Equal(t, 2*time.Second, procDur, "liveBridge.close must share a single timeout budget across sess.Wait and proc.GracefulClose")
+
+	clk.Advance(2 * time.Second).MustWait(ctx)
+	select {
+	case <-closeDone:
+	case <-ctx.Done():
+		t.Fatal("liveBridge.close did not escalate and return after shared timeout expired")
+	}
+}
+
+func TestApplyErrorStatusLockedClearsStaleHostKey(t *testing.T) {
+	t.Parallel()
+
+	h := &managedHost{
+		status:     &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTING},
+		generation: 1,
+	}
+
+	stHK := applyErrorStatusLocked(h, &SshError{
+		Code:                   leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+		Message:                "unknown host key",
+		HostKeyType:            "ssh-ed25519",
+		HostKeyFingerprint:     "SHA256:testfingerprint",
+		HostKeyKnownHostsEntry: "[127.0.0.1]:2222",
+	})
+	require.NotNil(t, stHK.GetHostKey())
+	assert.Equal(t, "ssh-ed25519", stHK.GetHostKey().GetKeyType())
+	assert.Equal(t, "SHA256:testfingerprint", stHK.GetHostKey().GetFingerprint())
+	assert.Equal(t, "[127.0.0.1]:2222", stHK.GetHostKey().GetKnownHostsEntry())
+
+	// A subsequent non-host-key error must clear HostKey completely so no stale
+	// KeyType or Fingerprint leaks onto the new error status.
+	stAuth := applyErrorStatusLocked(h, &SshError{
+		Code:    leapmuxv1.SshErrorCode_SSH_ERROR_CODE_AUTH_FAILED,
+		Message: "Permission denied",
+	})
+	assert.Nil(t, stAuth.GetHostKey(), "non-host-key error after HOST_KEY_UNKNOWN must clear HostKey to nil")
+
+	// Re-populate HostKey and confirm applyConnectedStatusLocked clears it too.
+	applyErrorStatusLocked(h, &SshError{
+		Code:                   leapmuxv1.SshErrorCode_SSH_ERROR_CODE_HOST_KEY_UNKNOWN,
+		Message:                "unknown host key",
+		HostKeyType:            "ssh-ed25519",
+		HostKeyFingerprint:     "SHA256:testfingerprint",
+		HostKeyKnownHostsEntry: "[127.0.0.1]:2222",
+	})
+	stConn := applyConnectedStatusLocked(h)
+	assert.Nil(t, stConn.GetHostKey(), "CONNECTED status must clear HostKey to nil")
+}
+
+func TestSupervisorReconnectAtomicNoDisconnectedFlash(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("OpenSSH shell helper test runs on Unix")
+	}
+
+	t.Run("Connect ForceReconnect and Reconnect on CONNECTED host advance generation and emit zero DISCONNECTED callbacks", func(t *testing.T) {
+		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "default", nil)
+		require.NoError(t, TrustHostKey(context.Background(), runner, cfg, srv.HostKeyFingerprint()))
+
+		var (
+			mu             sync.Mutex
+			recording      bool
+			recordedStates []leapmuxv1.SshHostState
+		)
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:   runner,
+			Endpoint: endpoint,
+			Version:  "0.4.0",
+			OnStatusChange: func(_, _, _ string, st *leapmuxv1.SshHostStatus, _ int64) {
+				mu.Lock()
+				if recording {
+					recordedStates = append(recordedStates, st.GetState())
+				}
+				mu.Unlock()
+			},
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		ctx := testutil.DeadlineContext(t)
+		spec := HostSpec{ID: "host-reconn-atomic", OwnerUserID: "usr-1", Config: cfg}
+
+		res1, err := sup.Connect(ctx, spec, ConnectOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, res1.Status.GetState())
+		gen1 := res1.Status.GetGeneration()
+
+		// 1. Connect with ForceReconnect=true tears down and launches a fresh bridge with zero DISCONNECTED flash.
+		mu.Lock()
+		recording = true
+		recordedStates = nil
+		mu.Unlock()
+
+		res2, err := sup.Connect(ctx, spec, ConnectOptions{ForceReconnect: true})
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, res2.Status.GetState())
+		gen2 := res2.Status.GetGeneration()
+		assert.Greater(t, gen2, gen1)
+
+		rawCount, err := os.ReadFile(filepath.Join(stateDir, "launch_count"))
+		require.NoError(t, err)
+		assert.Equal(t, "2", strings.TrimSpace(string(rawCount)), "Connect(ForceReconnect:true) must launch a fresh remote bridge")
+
+		mu.Lock()
+		statesForce := append([]leapmuxv1.SshHostState(nil), recordedStates...)
+		recordedStates = nil
+		mu.Unlock()
+		assert.NotContains(t, statesForce, leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED,
+			"Connect(ForceReconnect:true) on CONNECTED host must not emit DISCONNECTED flash")
+
+		// 2. Reconnect delegates to Connect(ForceReconnect:true) with zero DISCONNECTED flash.
+		res3, err := sup.Reconnect(ctx, spec, ConnectOptions{})
+		require.NoError(t, err)
+		assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, res3.Status.GetState())
+		assert.Greater(t, res3.Status.GetGeneration(), gen2)
+
+		rawCount, err = os.ReadFile(filepath.Join(stateDir, "launch_count"))
+		require.NoError(t, err)
+		assert.Equal(t, "3", strings.TrimSpace(string(rawCount)), "Reconnect must launch a fresh remote bridge")
+
+		mu.Lock()
+		statesReconn := append([]leapmuxv1.SshHostState(nil), recordedStates...)
+		mu.Unlock()
+		assert.NotContains(t, statesReconn, leapmuxv1.SshHostState_SSH_HOST_STATE_DISCONNECTED,
+			"Reconnect on CONNECTED host must not emit DISCONNECTED flash")
+	})
+
+	t.Run("two concurrent ForceReconnect calls on a paused CONNECTING attempt converge cleanly without livelock", func(t *testing.T) {
+		srv, runner, cfg, stateDir, endpoint := setupSupervisorHarness(t, "supersede_keyed", map[string]string{
+			"LEAPMUX_SUPERVISOR_HELPER_PER_LAUNCH_GATE": "1",
+		})
+		require.NoError(t, TrustHostKey(context.Background(), runner, cfg, srv.HostKeyFingerprint()))
+
+		sup, err := NewSupervisor(SupervisorConfig{
+			Runner:   runner,
+			Endpoint: endpoint,
+			Version:  "0.4.0",
+		})
+		require.NoError(t, err)
+		t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+		ctx := testutil.DeadlineContext(t)
+		spec := HostSpec{ID: "host-force-concurrent", OwnerUserID: "usr-1", Config: cfg}
+
+		// Start initial attempt #1 paused on gate_1.
+		snap1, err := sup.Connect(ctx, spec, ConnectOptions{Async: true})
+		require.NoError(t, err)
+		gen1 := snap1.Status.GetGeneration()
+		require.Eventually(t, func() bool {
+			_, statErr := os.Stat(filepath.Join(stateDir, "entered_1"))
+			return statErr == nil
+		}, 10*time.Second, 10*time.Millisecond)
+
+		// Pre-open gates 3..10 while keeping gate_1 and gate_2 closed so the second
+		// ForceReconnect caller is guaranteed to supersede the first caller's
+		// replacement attempt (forcing the first caller to re-enter the loop and
+		// converge via forcedOnce).
+		for k := 3; k <= 10; k++ {
+			require.NoError(t, os.WriteFile(filepath.Join(stateDir, fmt.Sprintf("gate_%d", k)), []byte("go"), 0o600))
+		}
+
+		// Launch two concurrent ForceReconnect callers while attempt #1 is blocked on gate_1.
+		const callers = 2
+		results := make([]ConnectResult, callers)
+		errs := make([]error, callers)
+		var wg sync.WaitGroup
+		for i := range callers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				results[idx], errs[idx] = sup.Connect(ctx, spec, ConnectOptions{ForceReconnect: true})
+			}(i)
+		}
+
+		// Wait until the first ForceReconnect caller supersedes attempt #1 (gen >= 2),
+		// then release gate_1 so it launches attempt #2 (gen == 3).
+		require.Eventually(t, func() bool {
+			return sup.Status(spec.ID).GetGeneration() >= gen1+1
+		}, 5*time.Second, 10*time.Millisecond)
+		require.NoError(t, os.WriteFile(filepath.Join(stateDir, "gate_1"), []byte("go"), 0o600))
+
+		// Wait until the second ForceReconnect caller supersedes attempt #2 (gen >= 4),
+		// then release gate_2 so attempt #2 unwinds and both callers converge on attempt #3 (gen == 5).
+		require.Eventually(t, func() bool {
+			return sup.Status(spec.ID).GetGeneration() >= gen1+3
+		}, 10*time.Second, 10*time.Millisecond)
+		require.NoError(t, os.WriteFile(filepath.Join(stateDir, "gate_2"), []byte("go"), 0o600))
+
+		done := make(chan struct{})
+		go func() {
+			wg.Wait()
+			close(done)
+		}()
+		select {
+		case <-done:
+		case <-ctx.Done():
+			t.Fatal("concurrent ForceReconnect callers livelocked instead of converging")
+		}
+
+		for i := range callers {
+			require.NoError(t, errs[i])
+			assert.Equal(t, leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED, results[i].Status.GetState())
+			assert.Equal(t, gen1+4, results[i].Status.GetGeneration(), "both ForceReconnect callers must converge on the same replacement generation")
+		}
+		// At most initial attempt #1 plus one superseding launch per ForceReconnect caller (<= 3).
+		rawCount, err := os.ReadFile(filepath.Join(stateDir, "launch_count"))
+		require.NoError(t, err)
+		launchCount, err := strconv.Atoi(strings.TrimSpace(string(rawCount)))
+		require.NoError(t, err)
+		assert.GreaterOrEqual(t, launchCount, 2)
+		assert.LessOrEqual(t, launchCount, 3, "two concurrent ForceReconnect callers must converge in at most 3 launches without livelock")
+	})
+}
+
+func TestSupervisorTestTrustHostKeyUnreachableSingleProbe(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fake ssh script")
+	}
+
+	dir := t.TempDir()
+	gLog := filepath.Join(dir, "ssh_g.log")
+	otherLog := filepath.Join(dir, "ssh_other.log")
+	khFile := filepath.Join(dir, "known_hosts")
+	fakeSSH := filepath.Join(dir, "fake-ssh")
+	script := fmt.Sprintf("#!/bin/sh\n"+
+		"if [ \"$1\" = \"-G\" ]; then\n"+
+		"  echo g >> %s\n"+
+		"  printf 'hostname 10.0.0.9\\nport 22\\nuserknownhostsfile %s\\n'\n"+
+		"  exit 0\n"+
+		"fi\n"+
+		"echo other >> %s\n"+
+		"echo 'ssh: connect to host 10.0.0.9 port 22: Connection refused' >&2\n"+
+		"exit 255\n",
+		shellquote.POSIX.Arg(gLog),
+		khFile,
+		shellquote.POSIX.Arg(otherLog),
+	)
+	testutil.WriteExecutable(t, fakeSSH, script)
+
+	sup, err := NewSupervisor(SupervisorConfig{
+		Runner:  &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()},
+		Version: "0.4.0",
+	})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+	res, err := sup.Test(context.Background(), &leapmuxv1.SshHostConfig{Target: "10.0.0.9"}, true, "SHA256:any")
+	require.NoError(t, err)
+	assert.False(t, res.GetReachable())
+	assert.Equal(t, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNREACHABLE, res.GetErrorCode())
+
+	rawG, err := os.ReadFile(gLog)
+	require.NoError(t, err)
+	assert.Len(t, nonEmptyLines(string(rawG)), 1, "expected exactly one ssh -G invocation on UNREACHABLE")
+
+	rawOther, err := os.ReadFile(otherLog)
+	require.NoError(t, err)
+	assert.Len(t, nonEmptyLines(string(rawOther)), 1, "expected exactly one non--G ssh invocation on UNREACHABLE (no extra ProbeHostKey)")
+}
+
+func TestBridgeErrorCodeClassification(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		code BridgeErrorCode
+		want leapmuxv1.SshErrorCode
+	}{
+		{BridgeErrorRegistrationRequired, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_REQUIRED},
+		{BridgeErrorRegistrationFailed, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_REGISTRATION_FAILED},
+		{BridgeErrorTimeout, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT},
+		{BridgeErrorWorkerStartFailed, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED},
+		{BridgeErrorStopFailed, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED},
+		{BridgeErrorInvalidRequest, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED},
+		{"", leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED},
+		{BridgeErrorCode("unknown_future_code"), leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED},
+	}
+	for _, tc := range cases {
+		assert.Equal(t, tc.want, bridgeErrorCode(tc.code), "bridgeErrorCode(%q)", tc.code)
+	}
+}
+
+func TestStopRemoteWorkerClassifiesReplyErrorCode(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("POSIX shell fake ssh script")
+	}
+
+	cases := []struct {
+		name      string
+		errorCode BridgeErrorCode
+		wantCode  leapmuxv1.SshErrorCode
+	}{
+		{"stop_failed maps to UNSPECIFIED", BridgeErrorStopFailed, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_UNSPECIFIED},
+		{"timeout maps to TIMEOUT", BridgeErrorTimeout, leapmuxv1.SshErrorCode_SSH_ERROR_CODE_TIMEOUT},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			fakeSSH := filepath.Join(dir, "fake-ssh")
+			replyJSON, err := json.Marshal(BridgeSingleShotReply{
+				OK:        false,
+				ErrorCode: tc.errorCode,
+				Message:   "stop failed: " + string(tc.errorCode),
+			})
+			require.NoError(t, err)
+			script := fmt.Sprintf("#!/bin/sh\nprintf '%%s\\n' %s\nexit 1\n", shellquote.POSIX.Arg(string(replyJSON)))
+			testutil.WriteExecutable(t, fakeSSH, script)
+
+			sup, err := NewSupervisor(SupervisorConfig{
+				Runner:  &Runner{SSHBinary: fakeSSH, ControlDir: t.TempDir()},
+				Version: "0.4.0",
+			})
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = sup.Shutdown(context.Background()) })
+
+			stopErr := sup.StopRemoteWorker(context.Background(), HostSpec{
+				ID:          "host-stop-err",
+				OwnerUserID: "usr-1",
+				Config:      &leapmuxv1.SshHostConfig{Target: "stoperrbox"},
+			})
+			require.Error(t, stopErr)
+			assert.Equal(t, tc.wantCode, ErrorCodeOf(stopErr))
+		})
+	}
 }

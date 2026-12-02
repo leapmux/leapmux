@@ -2,13 +2,20 @@ import type { ManagedSshHost } from '~/api/sshHosts'
 import type { SshHost } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import type { SshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 import { equals } from '@bufbuild/protobuf'
-import { createMemo, createSignal } from 'solid-js'
+import { createMemo, createRoot, createSignal } from 'solid-js'
 import { SshHostSchema, SshHostState } from '~/generated/proto/leapmux/v1/ssh_types_pb'
+import { getOrCreate } from '~/lib/getOrCreate'
 import { createIdentityCache } from '~/lib/identityCache'
 import { sshKeyLifecycle as defaultSshKeyLifecycle } from '~/lib/sshKeyLifecycle'
 
-export function sshHostEquals(a: SshHost, b: SshHost): boolean {
-  return equals(SshHostSchema, a, b)
+function sameHostList(a: readonly ManagedSshHost[] | undefined, b: readonly ManagedSshHost[]): boolean {
+  if (!a || a.length !== b.length)
+    return false
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] !== b[i])
+      return false
+  }
+  return true
 }
 
 export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHostUpdate' | 'cancelHost' | 'clearGateway' | 'resetAll'> = defaultSshKeyLifecycle) {
@@ -17,15 +24,11 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
   const cachesByGateway = new Map<string, ReturnType<typeof createIdentityCache<ManagedSshHost>>>()
 
   function cacheFor(gatewayWorkerId: string) {
-    let cache = cachesByGateway.get(gatewayWorkerId)
-    if (!cache) {
-      cache = createIdentityCache<ManagedSshHost>({
+    return getOrCreate(cachesByGateway, gatewayWorkerId, () =>
+      createIdentityCache<ManagedSshHost>({
         keyOf: entry => entry.host.id,
-        equals: (a, b) => a.gatewayWorkerId === b.gatewayWorkerId && sshHostEquals(a.host, b.host),
-      })
-      cachesByGateway.set(gatewayWorkerId, cache)
-    }
-    return cache
+        equals: (a, b) => a.gatewayWorkerId === b.gatewayWorkerId && equals(SshHostSchema, a.host, b.host),
+      }))
   }
 
   const hosts = createMemo<ManagedSshHost[]>(() => {
@@ -43,7 +46,7 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
     if (prevStreamed) {
       for (const prevId of prevStreamed) {
         if (!nextIds.has(prevId))
-          lifecycle.cancelHost(gatewayWorkerId, prevId)
+          lifecycle.cancelHost(gatewayWorkerId, prevId, 'host_removed')
       }
     }
     streamedHostIdsByGateway.set(gatewayWorkerId, nextIds)
@@ -52,6 +55,8 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
       nextHosts.map(host => ({ gatewayWorkerId, host })),
     )
     setHostsByGateway((prev) => {
+      if (sameHostList(prev.get(gatewayWorkerId), stabilized))
+        return prev
       const next = new Map(prev)
       next.set(gatewayWorkerId, stabilized)
       return next
@@ -93,6 +98,8 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
       : [...currentList, updatedEntry]
     const stabilized = cacheFor(gatewayWorkerId).stabilize(nextList)
     setHostsByGateway((prev) => {
+      if (sameHostList(prev.get(gatewayWorkerId), stabilized))
+        return prev
       const next = new Map(prev)
       next.set(gatewayWorkerId, stabilized)
       return next
@@ -157,4 +164,4 @@ export function createSshHostsStore(lifecycle: Pick<SshKeyLifecycle, 'observeHos
 
 export type SshHostsStore = ReturnType<typeof createSshHostsStore>
 
-export const sshHostsStore: SshHostsStore = createSshHostsStore()
+export const sshHostsStore: SshHostsStore = createRoot(() => createSshHostsStore())

@@ -19,6 +19,7 @@ import { TunnelProvider } from '~/context/TunnelContext'
 import {
   SshErrorCode,
   SshHostConfigSchema,
+  SshHostKeyInfoSchema,
   SshHostSchema,
   SshHostStage,
   SshHostState,
@@ -972,8 +973,10 @@ describe('WorkerSectionContent ssh hosts unification', () => {
         status: create(SshHostStatusSchema, {
           state: SshHostState.ERROR,
           errorCode: SshErrorCode.HOST_KEY_UNKNOWN,
-          hostKeyType: 'ssh-ed25519',
-          hostKeyFingerprint: 'SHA256:verifyme',
+          hostKey: create(SshHostKeyInfoSchema, {
+            keyType: 'ssh-ed25519',
+            fingerprint: 'SHA256:verifyme',
+          }),
         }),
       }),
     }
@@ -1166,8 +1169,10 @@ describe('WorkerSectionContent ssh hosts unification', () => {
           status: create(SshHostStatusSchema, {
             state: SshHostState.ERROR,
             errorCode: SshErrorCode.HOST_KEY_CHANGED,
-            hostKeyType: 'ssh-ed25519',
-            hostKeyFingerprint: 'SHA256:changed',
+            hostKey: create(SshHostKeyInfoSchema, {
+              keyType: 'ssh-ed25519',
+              fingerprint: 'SHA256:changed',
+            }),
           }),
         }),
       },
@@ -1176,6 +1181,134 @@ describe('WorkerSectionContent ssh hosts unification', () => {
     await waitFor(() => {
       expect(screen.getByTestId('ssh-host-stage')).toHaveTextContent('Host key changed')
       expect(screen.getByTestId('ssh-verify-key')).toBeInTheDocument()
+    })
+  })
+
+  it('keeps a second gateway ssh host visible when two gateways point at the same workerId', () => {
+    const tunnelStore = createTunnelStore(authState.scope!)
+    const infoById: Record<string, WorkerInfo> = {
+      'gw-1': { ...defaultWorkerInfo, name: 'Work MacBook', sshHostsEnabled: true },
+      'gw-2': { ...defaultWorkerInfo, name: 'VPC Bastion', sshHostsEnabled: true },
+      'w1': { ...defaultWorkerInfo, name: 'gpu-box', sshHostsEnabled: false },
+    }
+    const primaryHost = {
+      gatewayWorkerId: 'gw-1',
+      host: create(SshHostSchema, {
+        id: 'ssh-primary',
+        workerId: 'w1',
+        config: create(SshHostConfigSchema, { target: '10.0.0.42', displayName: 'GPU Primary' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.CONNECTED }),
+      }),
+    }
+    const secondaryHost = {
+      gatewayWorkerId: 'gw-2',
+      host: create(SshHostSchema, {
+        id: 'ssh-secondary',
+        workerId: 'w1',
+        config: create(SshHostConfigSchema, { target: '10.0.0.42', displayName: 'GPU Secondary' }),
+        status: create(SshHostStatusSchema, { state: SshHostState.DISCONNECTED }),
+      }),
+    }
+
+    render(() => (
+      <TunnelProvider store={tunnelStore}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <WorkerSectionContent
+            workers={[
+              makeWorker('w1'),
+            ]}
+            sshHosts={[primaryHost, secondaryHost]}
+            workerInfo={id => infoById[id] ?? null}
+            channelStatus={() => 'connected' as ChannelStatus}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+
+    // Primary attaches to the Worker row; secondary stays visible as an unlinked SSH row.
+    const workerRow = screen.getByTestId('worker-row')
+    expect(workerRow).toHaveAttribute('data-ssh-host-id', 'ssh-primary')
+    const sshRows = screen.getAllByTestId('ssh-host-row')
+    expect(sshRows).toHaveLength(1)
+    expect(sshRows[0]).toHaveAttribute('data-ssh-host-id', 'ssh-secondary')
+    expect(sshRows[0]).toHaveTextContent('GPU Secondary')
+  })
+
+  it('updates unlinked ssh host rows in place across progress ticks without remounting the row or context menu', async () => {
+    const tunnelStore = createTunnelStore(authState.scope!)
+    const [hosts, setHosts] = createSignal([
+      {
+        gatewayWorkerId: 'gw-1',
+        host: create(SshHostSchema, {
+          id: 'ssh-progress-1',
+          workerId: '',
+          config: create(SshHostConfigSchema, { target: 'gpu-box', displayName: 'GPU Progress' }),
+          status: create(SshHostStatusSchema, {
+            state: SshHostState.CONNECTING,
+            stage: SshHostStage.UPLOADING_BINARY,
+            progressPercent: 15,
+          }),
+        }),
+      },
+    ])
+
+    render(() => (
+      <TunnelProvider store={tunnelStore}>
+        <TabTunnelProvider actions={NO_TAB_TUNNELS}>
+          <WorkerSectionContent
+            workers={[]}
+            sshHosts={hosts()}
+            workerInfo={() => defaultWorkerInfo}
+            channelStatus={() => 'disconnected' as ChannelStatus}
+            onAddTunnel={vi.fn()}
+            onDeregister={vi.fn()}
+            sshHostActions={{
+              onOpenConnect: vi.fn(),
+              onConnect: vi.fn(),
+              onDisconnect: vi.fn(),
+              onEdit: vi.fn(),
+              onRemove: vi.fn(),
+              onVerifyKey: vi.fn(),
+            }}
+          />
+        </TabTunnelProvider>
+      </TunnelProvider>
+    ))
+
+    const rowBefore = screen.getByTestId('ssh-host-row')
+    const menuBefore = rowBefore.querySelector('menu[popover]')
+    expect(menuBefore).not.toBeNull()
+    expect(screen.getByTestId('ssh-host-stage')).toHaveTextContent('Uploading LeapMux... (15%)')
+
+    // Emit a fresh ManagedSshHost reference with updated progressPercent.
+    setHosts([
+      {
+        gatewayWorkerId: 'gw-1',
+        host: create(SshHostSchema, {
+          id: 'ssh-progress-1',
+          workerId: '',
+          config: create(SshHostConfigSchema, { target: 'gpu-box', displayName: 'GPU Progress' }),
+          status: create(SshHostStatusSchema, {
+            state: SshHostState.CONNECTING,
+            stage: SshHostStage.UPLOADING_BINARY,
+            progressPercent: 60,
+          }),
+        }),
+      },
+    ])
+
+    await waitFor(() => {
+      expect(screen.getByTestId('ssh-host-stage')).toHaveTextContent('Uploading LeapMux... (60%)')
+    })
+    expect(screen.getByTestId('ssh-host-row')).toBe(rowBefore)
+    expect(screen.getByTestId('ssh-host-row').querySelector('menu[popover]')).toBe(menuBefore)
+
+    // Removing the row afterwards tears it down cleanly without throwing.
+    setHosts([])
+    await waitFor(() => {
+      expect(screen.queryByTestId('ssh-host-row')).not.toBeInTheDocument()
     })
   })
 })

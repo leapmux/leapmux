@@ -47,12 +47,12 @@ pub(crate) struct BusyTerminalWork {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SoloBusyWork {
+pub(crate) struct LocalBusyWork {
     pub agents: Vec<BusyAgentWork>,
     pub terminals: Vec<BusyTerminalWork>,
 }
 
-impl SoloBusyWork {
+impl LocalBusyWork {
     pub(crate) fn is_empty(&self) -> bool {
         self.agents.is_empty() && self.terminals.is_empty()
     }
@@ -94,7 +94,7 @@ impl SoloBusyWork {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct QuitConfirmPayload {
     pub prompt_id: u64,
-    pub busy_work: SoloBusyWork,
+    pub busy_work: LocalBusyWork,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,7 +130,7 @@ pub(crate) enum BeginSwitchModeResult {
     #[serde(rename_all = "camelCase")]
     Confirm {
         prompt_id: u64,
-        busy_work: SoloBusyWork,
+        busy_work: LocalBusyWork,
     },
     Blocked,
 }
@@ -430,7 +430,7 @@ impl QuitGuard {
         &self,
         inspect_id: u64,
         has_active_local_worker: bool,
-        busy: SoloBusyWork,
+        busy: LocalBusyWork,
     ) -> BeginSwitchModeResult {
         let mut guard = recover(&self.state);
         if !matches!(
@@ -562,7 +562,7 @@ impl QuitGuard {
 }
 
 /// Formats the plain-text summary shown by the native fallback quit dialog.
-pub(crate) fn format_native_quit_message(busy: &SoloBusyWork) -> String {
+pub(crate) fn format_native_quit_message(busy: &LocalBusyWork) -> String {
     fn pluralize<'a>(count: usize, singular: &'a str, plural: &'a str) -> &'a str {
         if count == 1 {
             singular
@@ -653,7 +653,7 @@ pub(crate) fn format_native_quit_message(busy: &SoloBusyWork) -> String {
 pub(crate) fn present_quit_confirmation(
     shell: Arc<DesktopShell>,
     inspect_id: u64,
-    busy: SoloBusyWork,
+    busy: LocalBusyWork,
 ) {
     // Transition first so a concurrent `cancel_all()` or `claim_exit()`
     // prevents revealing the main window mid-transition.
@@ -692,7 +692,7 @@ pub(crate) fn present_quit_confirmation(
     });
 }
 
-fn show_native_quit_fallback(shell: Arc<DesktopShell>, prompt_id: u64, busy: SoloBusyWork) {
+fn show_native_quit_fallback(shell: Arc<DesktopShell>, prompt_id: u64, busy: LocalBusyWork) {
     let message = format_native_quit_message(&busy);
     let callback_shell = shell.clone();
     // Use non-blocking `.show(...)` rather than `.blocking_show()` so the Tokio
@@ -873,7 +873,7 @@ mod tests {
 
     #[test]
     fn quit_guard_coordinates_switch_mode_tokens_and_quit_precedence() {
-        let busy = SoloBusyWork {
+        let busy = LocalBusyWork {
             agents: vec![BusyAgentWork {
                 tab_id: "a1".to_string(),
                 title: "Agent".to_string(),
@@ -1015,11 +1015,11 @@ mod tests {
     }
 
     #[test]
-    fn solo_busy_work_from_proto_and_is_empty() {
-        let empty = SoloBusyWork::from_proto(proto::InspectLocalBusyWorkResponse::default());
+    fn local_busy_work_from_proto_and_is_empty() {
+        let empty = LocalBusyWork::from_proto(proto::InspectLocalBusyWorkResponse::default());
         assert!(empty.is_empty());
 
-        let agent_only = SoloBusyWork::from_proto(proto::InspectLocalBusyWorkResponse {
+        let agent_only = LocalBusyWork::from_proto(proto::InspectLocalBusyWorkResponse {
             agents: vec![proto::BusyAgentWork {
                 tab_id: "agent-1".to_string(),
                 title: "Refactor auth".to_string(),
@@ -1041,7 +1041,7 @@ mod tests {
             vec!["Codebase reviewer".to_string()]
         );
 
-        let terminal_only = SoloBusyWork::from_proto(proto::InspectLocalBusyWorkResponse {
+        let terminal_only = LocalBusyWork::from_proto(proto::InspectLocalBusyWorkResponse {
             agents: vec![],
             terminals: vec![proto::BusyTerminalWork {
                 tab_id: "term-1".to_string(),
@@ -1061,7 +1061,7 @@ mod tests {
         assert_eq!(terminal_only.terminals[0].processes[0].pid, 51234);
         assert_eq!(terminal_only.terminals[0].processes[0].name, "node");
 
-        let mixed = SoloBusyWork::from_proto(proto::InspectLocalBusyWorkResponse {
+        let mixed = LocalBusyWork::from_proto(proto::InspectLocalBusyWorkResponse {
             agents: vec![proto::BusyAgentWork {
                 tab_id: "agent-1".to_string(),
                 title: "Agent A".to_string(),
@@ -1087,7 +1087,7 @@ mod tests {
 
     #[test]
     fn format_native_quit_message_covers_singular_plural_and_overflow() {
-        let single_agent = SoloBusyWork {
+        let single_agent = LocalBusyWork {
             agents: vec![BusyAgentWork {
                 tab_id: "a1".to_string(),
                 title: "Solo agent".to_string(),
@@ -1101,7 +1101,7 @@ mod tests {
             "Quitting stops work in 1 tab:\n\n• Solo agent — agent still working"
         );
 
-        let mixed = SoloBusyWork {
+        let mixed = LocalBusyWork {
             agents: vec![BusyAgentWork {
                 tab_id: "a1".to_string(),
                 title: "Refactor auth".to_string(),

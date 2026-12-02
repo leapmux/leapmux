@@ -842,3 +842,54 @@ func TestDoctor_OpenSSHAndConfiguredSshHosts(t *testing.T) {
 		assert.Contains(t, chk["detail"], "ssh binary not found")
 	})
 }
+
+func TestProbeDoctorWorkers_ProbesOnlineWorkersInParallel(t *testing.T) {
+	h, c := startParallelProbeHarness(t)
+
+	results, gwHosts, gwCount := probeDoctorWorkers(t.Context(), c, h.workers)
+	require.Len(t, results, 4)
+	for _, r := range results {
+		if r.ID == "wrk-offline" {
+			assert.Equal(t, "warn", r.Status)
+			assert.False(t, r.Online)
+			continue
+		}
+		assert.Equal(t, "ok", r.Status, "worker %s probe failed: %s", r.ID, r.Error)
+	}
+	assert.Equal(t, 1, gwCount)
+	require.Len(t, gwHosts, 1)
+	assert.Equal(t, int32(3), h.opens.Load(), "must dial each online worker once and skip offline workers")
+}
+
+func TestDoctor_OpenSSHRunsConcurrentlyWithHubChecks(t *testing.T) {
+	isolateCLIEnv(t)
+
+	sysInfoReached := make(chan struct{})
+	var sysInfoOnce sync.Once
+	origDetect := detectDoctorOpenSSH
+	detectDoctorOpenSSH = func(ctx context.Context) (string, string, bool) {
+		// Blocks until Hub GetSystemInfo starts: proves OpenSSH detection does
+		// not block client setup or the parallel post-auth check group.
+		select {
+		case <-sysInfoReached:
+			return "/usr/bin/ssh", "OpenSSH_9.9", true
+		case <-ctx.Done():
+			return "", "", false
+		}
+	}
+	t.Cleanup(func() { detectDoctorOpenSSH = origDetect })
+
+	h := &doctorTestHub{
+		onGetSystemInfo: func(context.Context) {
+			sysInfoOnce.Do(func() { close(sysInfoReached) })
+		},
+	}
+	srv := startDoctorHubServer(t, h)
+	liveCredentialFor(t, srv.URL)
+
+	data := runControl(t, "doctor", "--hub", srv.URL).Data(t)
+	assert.Equal(t, true, data["healthy"])
+	chk := doctorCheckByName(t, data, "openssh")
+	assert.Equal(t, "ok", chk["status"])
+	assert.Equal(t, "OpenSSH_9.9", chk["detail"])
+}

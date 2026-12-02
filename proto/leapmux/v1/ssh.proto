@@ -15,9 +15,6 @@ service SshHostService {
   rpc ListSshHosts(ListSshHostsRequest) returns (ListSshHostsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
   }
-  rpc GetSshHost(GetSshHostRequest) returns (GetSshHostResponse) {
-    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
-  }
   rpc CreateSshHost(CreateSshHostRequest) returns (CreateSshHostResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
   }
@@ -52,23 +49,31 @@ message ListSshHostsResponse {
   repeated SshHost hosts = 1;
 }
 
-message GetSshHostRequest {
-  string id = 1;
-}
-message GetSshHostResponse {
-  SshHost host = 1;
+// SshConnectOptions carries optional connect directives shared by
+// CreateSshHost (when connect_now is true), ConnectSshHost, and EnsureSshHost.
+message SshConnectOptions {
+  bool trust_host_key = 1;
+  // Required whenever trust_host_key is true (from UI or interactive confirm);
+  // refuses trust with HOST_KEY_CHANGED if the probed server key differs.
+  string expected_host_key_fingerprint = 2;
+  // When true, wait until the remote Worker finishes bootstrap/registration and
+  // reports its worker_id (the caller verifies Hub Worker liveness separately).
+  bool wait_bootstrapped = 3;
+  // Optional client-minted one-time Hub registration key for first bootstrap or
+  // stale-state recovery.
+  string registration_key = 4;
+  // True when the caller verified host.worker_id is absent from Hub and wants
+  // remote state.json replaced using registration_key (rejected unless
+  // registration_key is non-empty).
+  bool reset_stale_registration = 5;
 }
 
 message CreateSshHostRequest {
   SshHostConfig config = 1;
   bool connect_now = 2;
-  bool trust_host_key = 3;
-  // Required whenever trust_host_key is true (from UI or interactive confirm);
-  // refuses trust with HOST_KEY_CHANGED if the probed server key differs.
-  string expected_host_key_fingerprint = 4;
-  // Optional client-minted one-time Hub registration key used when connect_now
-  // is true and the remote host needs registration.
-  string registration_key = 5;
+  // Connect directives honored when connect_now is true. Rejected with
+  // InvalidArgument if non-empty when connect_now is false.
+  SshConnectOptions options = 3;
 }
 message CreateSshHostResponse {
   SshHost host = 1;
@@ -90,18 +95,10 @@ message DeleteSshHostResponse {}
 
 message ConnectSshHostRequest {
   string id = 1;
-  bool trust_host_key = 2;
-  // When true, wait until the remote Worker finishes bootstrap/registration and
-  // reports its worker_id (the caller verifies Hub Worker liveness separately).
-  bool wait_bootstrapped = 3;
-  string expected_host_key_fingerprint = 4;
-  // Optional client-minted one-time Hub registration key for first bootstrap or
-  // stale-state recovery.
-  string registration_key = 5;
-  // True when the caller verified host.worker_id is absent from Hub and wants
-  // remote state.json replaced using registration_key (rejected unless
-  // registration_key is non-empty).
-  bool reset_stale_registration = 6;
+  SshConnectOptions options = 2;
+  // When true, atomically tear down any existing bridge or in-flight connect
+  // attempt (without stopping the remote Worker) and start a fresh connection.
+  bool force_reconnect = 3;
 }
 message ConnectSshHostResponse {
   SshHost host = 1;
@@ -145,11 +142,7 @@ message DiscoverSshConfigHostsResponse {
 
 message EnsureSshHostRequest {
   SshHostConfig config = 1;
-  bool trust_host_key = 2;
-  bool wait_bootstrapped = 3;
-  string expected_host_key_fingerprint = 4;
-  string registration_key = 5;
-  bool reset_stale_registration = 6;
+  SshConnectOptions options = 2;
 }
 message EnsureSshHostResponse {
   SshHost host = 1;

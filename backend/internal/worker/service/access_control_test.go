@@ -562,9 +562,6 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.SshHostServiceListSshHostsProcedure, leapmuxv1connect.SshHostServiceListSshHostsProcedure, func() proto.Message {
 			return &leapmuxv1.ListSshHostsRequest{}
 		}},
-		ownerGuardedProbe{leapmuxv1connect.SshHostServiceGetSshHostProcedure, leapmuxv1connect.SshHostServiceGetSshHostProcedure, func() proto.Message {
-			return &leapmuxv1.GetSshHostRequest{Id: "ssh-1"}
-		}},
 		ownerGuardedProbe{leapmuxv1connect.SshHostServiceCreateSshHostProcedure, leapmuxv1connect.SshHostServiceCreateSshHostProcedure, func() proto.Message {
 			return &leapmuxv1.CreateSshHostRequest{Config: &leapmuxv1.SshHostConfig{Target: "devbox"}}
 		}},

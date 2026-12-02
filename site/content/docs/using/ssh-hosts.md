@@ -39,11 +39,11 @@ If no SSH-capable Worker is online, the dialog shows setup guidance instead of t
 
 When two or more online SSH-capable Workers exist, select which gateway runs OpenSSH in **Connect via Worker**. LeapMux reads OpenSSH config (`~/.ssh/config`, following `Include` directives) on the selected gateway Worker and lists concrete host aliases in **From ~/.ssh/config**. Pick an alias, or type a target directly (`gpu-box`, `alice@10.0.0.42`, `alice@10.0.0.42:2222`, or `ssh://alice@10.0.0.42:2222`).
 
-Expand **Advanced options** to set a custom display name, username, port, identity file, `ProxyJump` hop, remote data directory, binary provisioning source, transport mode (`auto`, `SSH bridge`, or `direct`), auto-connect on startup, or SSH agent forwarding (`ForwardAgent`).
+Set an optional **Display name**, or expand **Advanced options** to configure username, port, identity file, `ProxyJump` hop, remote data directory, binary provisioning source, transport mode (`auto`, `SSH bridge`, or `direct`), auto-connect on startup, or SSH agent forwarding (`ForwardAgent`).
 
 ### Test, verify the host key, and connect
 
-Click **Test connection** to verify SSH reachability, remote OS and architecture, and host-key trust before connecting, or click **Connect** directly.
+Click **Test connection** to verify SSH reachability, remote OS and architecture, and host-key trust before connecting, or click **Save & connect** directly.
 
 On first contact with an unknown host, LeapMux opens the **Verify SSH host key** dialog showing the host, key type, and SHA-256 fingerprint. Confirm the fingerprint against your server and click **Trust & connect** to record the key in the gateway Worker's OpenSSH `known_hosts` file and finish connecting.
 

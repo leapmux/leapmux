@@ -1,5 +1,5 @@
 import type { Component } from 'solid-js'
-import type { SoloBusyWork } from '~/api/platformBridge'
+import type { LocalBusyWork } from '~/api/platformBridge'
 import type { TabBusyReason } from '~/components/shell/tabBusyProbe'
 import { createMemo, For } from 'solid-js'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
@@ -7,11 +7,11 @@ import { TabBusyDetails } from '~/components/shell/TabBusyDetails'
 import { busyGroupList } from '~/components/shell/TabBusyDetails.css'
 import { pluralize } from '~/lib/plural'
 
-export type SoloStopIntent = 'quit' | 'switch-mode' | 'stop-worker' | 'logout'
+export type LocalStopIntent = 'quit' | 'switch-mode' | 'stop-worker' | 'logout'
 
-export interface SoloStopConfirmDialogProps {
-  intent: SoloStopIntent
-  busyWork: SoloBusyWork
+export interface LocalStopConfirmDialogProps {
+  intent: LocalStopIntent
+  busyWork: LocalBusyWork
   onConfirm: () => void
   onCancel: () => void
 }
@@ -21,7 +21,7 @@ interface BusyTabEntry {
   reason: TabBusyReason
 }
 
-export const SoloStopConfirmDialog: Component<SoloStopConfirmDialogProps> = (props) => {
+export const LocalStopConfirmDialog: Component<LocalStopConfirmDialogProps> = (props) => {
   const items = createMemo<BusyTabEntry[]>(() => {
     const out: BusyTabEntry[] = []
     for (const agent of props.busyWork.agents) {
@@ -91,14 +91,14 @@ export const SoloStopConfirmDialog: Component<SoloStopConfirmDialogProps> = (pro
       title={title()}
       confirmLabel={confirmLabel()}
       danger
-      data-testid="solo-stop-confirm-dialog"
-      confirmTestId="solo-stop-confirm-confirm"
-      cancelTestId="solo-stop-confirm-cancel"
+      data-testid="local-stop-confirm-dialog"
+      confirmTestId="local-stop-confirm-confirm"
+      cancelTestId="local-stop-confirm-cancel"
       onConfirm={() => props.onConfirm()}
       onCancel={() => props.onCancel()}
     >
       <p>{lead()}</p>
-      <div class={busyGroupList} data-testid="solo-stop-busy-list">
+      <div class={busyGroupList} data-testid="local-stop-busy-list">
         <For each={items()}>
           {item => (
             <div>

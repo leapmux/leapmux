@@ -275,12 +275,12 @@ leapmux ssh connect <target> [flags]
 | `--identity string` | path to SSH private key file |
 | `--proxy-jump string` | SSH ProxyJump host specification |
 | `--remote-dir string` | remote directory for Worker state and cached binaries |
-| `--binary-source string` | binary provisioning source: auto, upload, download, or existing (one of: auto, upload, download, existing; default: auto) |
+| `--binary-source string` | binary provisioning source: auto, upload, download, existing (one of: auto, upload, download, existing; default: auto) |
 | `--worker-binary string` | local Worker binary to upload (CLI local fallback / ssh bridge only; rejected when routing through a gateway Worker) |
-| `--transport string` | connection transport: auto, bridge, or direct (one of: auto, bridge, direct; default: auto) |
-| `--auto-connect` | automatically reconnect this SSH host when LeapMux starts |
 | `--forward-agent` | forward local SSH agent (-o ForwardAgent=yes; remote agents inherit local SSH keys) |
 | `--ssh-option string` | additional safe OpenSSH -o Key=Value option; repeat for multiple (repeatable) |
+| `--transport string` | connection transport: auto, bridge, direct (one of: auto, bridge, direct; default: auto) |
+| `--auto-connect` | automatically reconnect this SSH host when LeapMux starts |
 | `--no-wait` | start connecting asynchronously without waiting for the Worker to come online |
 | `--timeout duration` | maximum time to wait for SSH bootstrap and Worker startup (default: 3m0s) |
 
@@ -457,7 +457,7 @@ leapmux ssh bridge <target> [flags]
 | `--identity string` | path to SSH private key file |
 | `--proxy-jump string` | SSH ProxyJump host specification |
 | `--remote-dir string` | remote directory for Worker state and cached binaries |
-| `--binary-source string` | binary provisioning source: auto, upload, download, or existing (one of: auto, upload, download, existing; default: auto) |
+| `--binary-source string` | binary provisioning source: auto, upload, download, existing (one of: auto, upload, download, existing; default: auto) |
 | `--worker-binary string` | local Worker binary to upload (overrides same-arch auto-upload) |
 | `--forward-agent` | forward local SSH agent (-o ForwardAgent=yes) |
 | `--ssh-option string` | additional safe OpenSSH -o Key=Value option; repeat for multiple (repeatable) |

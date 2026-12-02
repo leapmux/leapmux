@@ -1,4 +1,5 @@
 import { create } from '@bufbuild/protobuf'
+import { createEffect, createRoot } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   SshHostConfigSchema,
@@ -65,7 +66,7 @@ describe('createSshHostsStore', () => {
     // Empty-array push clears the last deleted host for gw-1 while preserving gw-2.
     store.setGatewayHosts('gw-1', [])
     expect(store.hosts().map(e => `${e.gatewayWorkerId}:${e.host.id}`)).toEqual(['gw-2:h2'])
-    expect(lifecycle.cancelHost).toHaveBeenCalledExactlyOnceWith('gw-1', 'h1')
+    expect(lifecycle.cancelHost).toHaveBeenCalledExactlyOnceWith('gw-1', 'h1', 'host_removed')
   })
 
   it('diffs streamedHostIdsByGateway without canceling newly upserted hosts before their first stream frame', () => {
@@ -81,8 +82,8 @@ describe('createSshHostsStore', () => {
 
     // Pre-create stream frame omits h-new and drops h-old: only h-old is canceled.
     store.setGatewayHosts('gw-1', [])
-    expect(lifecycle.cancelHost).toHaveBeenCalledExactlyOnceWith('gw-1', 'h-old')
-    expect(lifecycle.cancelHost).not.toHaveBeenCalledWith('gw-1', 'h-new')
+    expect(lifecycle.cancelHost).toHaveBeenCalledExactlyOnceWith('gw-1', 'h-old', 'host_removed')
+    expect(lifecycle.cancelHost).not.toHaveBeenCalledWith('gw-1', 'h-new', expect.anything())
   })
 
   it('enforces generation-aware monotonicity in upsertHost and refuses equal-generation CONNECTING downgrades', () => {
@@ -147,5 +148,57 @@ describe('createSshHostsStore', () => {
     store.reset()
     expect(lifecycle.resetAll).toHaveBeenCalledOnce()
     expect(store.hosts()).toEqual([])
+  })
+
+  it('preserves hostsByGateway map identity and skips subscriber recomputation on identical setGatewayHosts and upsertHost', () => {
+    const lifecycle = makeFakeLifecycle()
+    let effectRuns = 0
+    let store!: ReturnType<typeof createSshHostsStore>
+    const dispose = createRoot((d) => {
+      store = createSshHostsStore(lifecycle)
+      createEffect(() => {
+        void store.hosts()
+        effectRuns++
+      })
+      return d
+    })
+    try {
+      expect(effectRuns).toBe(1)
+
+      store.setGatewayHosts('gw-1', [
+        makeHost('h1', 'w1', SshHostState.CONNECTED, 1n),
+      ])
+      expect(effectRuns).toBe(2)
+      const mapAfterFirst = store.hostsByGateway()
+
+      store.setGatewayHosts('gw-1', [
+        makeHost('h1', 'w1', SshHostState.CONNECTED, 1n),
+      ])
+      expect(store.hostsByGateway()).toBe(mapAfterFirst)
+      expect(effectRuns).toBe(2)
+
+      store.upsertHost('gw-1', makeHost('h1', 'w1', SshHostState.CONNECTED, 1n))
+      expect(store.hostsByGateway()).toBe(mapAfterFirst)
+      expect(effectRuns).toBe(2)
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('creates the module singleton sshHostsStore inside a root without unowned-computation warnings', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      vi.resetModules()
+      const mod = await import('./sshHosts.store')
+      expect(mod.sshHostsStore.hosts()).toEqual([])
+      const unownedWarnings = warnSpy.mock.calls.filter(args =>
+        args.some(arg => typeof arg === 'string' && arg.includes('createRoot')),
+      )
+      expect(unownedWarnings).toEqual([])
+    }
+    finally {
+      warnSpy.mockRestore()
+    }
   })
 })

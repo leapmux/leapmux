@@ -7,8 +7,7 @@ import (
 )
 
 // Payload holds the JSON-persisted SSH host configuration fields shared across
-// Hub storage (ssh_hosts.config_payload), CLI local storage, and Desktop
-// Distributed storage.
+// Worker SQLite storage (ssh_hosts.config_payload) and CLI local storage.
 type Payload struct {
 	Target          string   `json:"target"`
 	DisplayName     string   `json:"display_name,omitempty"`

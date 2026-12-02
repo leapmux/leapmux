@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/util/ctxutil"
 	"github.com/leapmux/leapmux/util/drain"
 	"github.com/leapmux/leapmux/util/errwrap"
+	"github.com/leapmux/leapmux/util/huburl"
 	"github.com/leapmux/leapmux/worker/busywork"
 )
 
@@ -865,10 +866,11 @@ func (a *App) ConnectDistributed(ctx context.Context, hubURL string) error {
 	if err != nil {
 		return fmt.Errorf("unsupported Hub URL %q: %w", hubURL, err)
 	}
-	hubURL, err = canonicalHubOrigin(parsedHubURL)
+	canonicalURL, err := huburl.Origin(parsedHubURL)
 	if err != nil {
 		return fmt.Errorf("unsupported Hub URL %q: %w", hubURL, err)
 	}
+	hubURL = canonicalURL
 	a.lifecycleMu.Lock()
 	if connection := a.connection; connection != nil && connection.solo == nil && connection.hubURL == hubURL {
 		a.lifecycleMu.Unlock()
@@ -907,6 +909,25 @@ func (a *App) ConnectDistributed(ctx context.Context, hubURL string) error {
 	}
 	jar := openPersistentJar(base, sessionsDir())
 	releaseSessionFile()
+	if err := probeCtx.Err(); err != nil {
+		return err
+	}
+	// The endpoint the probe already used and already settled the protocol on.
+	proxy := newProxyForEndpoint(hubEndpoint, jar)
+	// Bind proxy outside lifecycleMu: SetDistributedProxy retires any prior
+	// epoch and waits on any in-flight ResetLocalWorker, so holding lifecycleMu
+	// across it would block lifecycle readers. The deferred detach runs AFTER
+	// the inner deferred lifecycleMu.Unlock() (LIFO), so rollback stays outside
+	// lifecycleMu on every return path.
+	if a.localWorker != nil {
+		a.localWorker.SetDistributedProxy(proxy)
+		defer func() {
+			if !endpointAdopted {
+				a.localWorker.DetachDistributedProxy(proxy)
+			}
+		}()
+	}
+
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
 	if err := a.rejectIfCannotConnect(); err != nil {
@@ -928,12 +949,7 @@ func (a *App) ConnectDistributed(ctx context.Context, hubURL string) error {
 	if err := connectionCtx.Err(); err != nil {
 		return a.rollbackDistributed(err, connectionStop)
 	}
-	// The endpoint the probe already used and already settled the protocol on.
-	proxy := newProxyForEndpoint(hubEndpoint, jar)
 	a.applyProxyToTunnels(proxy)
-	if a.localWorker != nil {
-		a.localWorker.SetDistributedProxy(proxy)
-	}
 	a.connection = &desktopConnection{
 		ctx:    connectionCtx,
 		stop:   connectionStop,
@@ -1014,7 +1030,7 @@ func (a *App) CreateTunnel(requestCtx context.Context, config TunnelConfig) (*Tu
 	}
 	if config.HubCookieHeader != "" {
 		cookieOrigin, parseErr := url.Parse(config.HubCookieOrigin)
-		if parseErr != nil || !sameHubOrigin(cookieOrigin, connection.proxy.base) {
+		if parseErr != nil || !huburl.SameOrigin(cookieOrigin, connection.proxy.base) {
 			unlock()
 			return nil, fmt.Errorf("the Hub cookie source does not match the current connection")
 		}
@@ -1199,7 +1215,7 @@ func (a *App) ResetLocalWorker(req *desktoppb.ResetLocalWorkerRequest) (*desktop
 	if err != nil {
 		return nil, err
 	}
-	epoch, err := mgr.ResetLocalWorker(req.GetExpectedUserId(), req.GetResetEpoch())
+	epoch, err := mgr.ResetLocalWorker(req.GetResetEpoch())
 	if err != nil {
 		return nil, err
 	}
