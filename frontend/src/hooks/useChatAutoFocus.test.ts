@@ -181,6 +181,28 @@ describe('useChatAutoFocus', () => {
     cleanup()
   })
 
+  it('leaves the key to the chat outline region and its non-input controls', () => {
+    const { inserted, cleanup } = mount()
+    const section = document.createElement('section')
+    section.setAttribute('role', 'region')
+    section.setAttribute('data-chat-outline', '')
+    section.tabIndex = -1
+    const button = document.createElement('button')
+    section.append(button)
+    document.body.append(section)
+
+    section.focus()
+    expect(document.activeElement).toBe(section)
+    expect(press('a')).toBe(false)
+
+    button.focus()
+    expect(document.activeElement).toBe(button)
+    expect(press('b')).toBe(false)
+
+    expect(inserted).toEqual([])
+    cleanup()
+  })
+
   it('stops inserting once the hook is cleaned up', () => {
     const { inserted, cleanup } = mount()
     cleanup()

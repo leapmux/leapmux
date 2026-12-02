@@ -47,7 +47,7 @@ export function RailLens(props: RailLensProps) {
   const hintText = () =>
     props.state.level === 1
       ? 'Fine steps'
-      : 'Slide away from the rail for fine steps'
+      : 'Drag away from the rail for fine steps'
 
   return (
     <div
@@ -162,11 +162,9 @@ export function RailLens(props: RailLensProps) {
             )
           }}
         </Index>
-        <Show when={props.state.phase === 'press'}>
-          <div class={styles.hint} data-testid="chat-rail-lens-hint">
-            {hintText()}
-          </div>
-        </Show>
+        <div class={styles.hint} data-testid="chat-rail-lens-hint">
+          {hintText()}
+        </div>
       </div>
     </div>
   )

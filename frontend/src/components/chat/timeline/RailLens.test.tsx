@@ -3,6 +3,7 @@ import type { RailLensProps } from './RailLens'
 import type { LensRow } from './scrubModel'
 import { cleanup, render } from '@solidjs/testing-library'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { localMs } from '~/test-support/localTime'
 import { pointerEvent } from '~/test-support/pointer'
 import { makeTimelineEntry } from '../chatScrollRail.testkit'
 import { formatLandmarkDay } from './landmarkTime'
@@ -10,10 +11,6 @@ import { RailLens } from './RailLens'
 import * as styles from './RailLens.css'
 
 afterEach(cleanup)
-
-function localMs(year: number, month: number, day: number, hour: number, minute: number): number {
-  return new Date(year, month - 1, day, hour, minute, 0, 0).getTime()
-}
 
 function makeEntry(seq: bigint, role: TimelineEntry['role'], atMs: number): TimelineEntry {
   return makeTimelineEntry(seq, role, atMs)
@@ -239,7 +236,7 @@ describe('RailLens', () => {
     expect(rows[1]!.querySelector(`.${styles.rowTime}`)).toBeNull()
   })
 
-  it('shows the hint only in phase press with text matching the scrub level', () => {
+  it('shows the fine-step hint in hover and press phases with text matching the scrub level', () => {
     const baseRow = {
       target: { kind: 'origin' as const },
       current: true,
@@ -259,7 +256,7 @@ describe('RailLens', () => {
         position={undefined}
       />
     ))
-    expect(hoverRes.queryByTestId('chat-rail-lens-hint')).toBeNull()
+    expect(hoverRes.getByTestId('chat-rail-lens-hint').textContent).toBe('Drag away from the rail for fine steps')
     hoverRes.unmount()
 
     const press0 = render(() => (
@@ -276,7 +273,7 @@ describe('RailLens', () => {
         position={undefined}
       />
     ))
-    expect(press0.getByTestId('chat-rail-lens-hint').textContent).toBe('Slide away from the rail for fine steps')
+    expect(press0.getByTestId('chat-rail-lens-hint').textContent).toBe('Drag away from the rail for fine steps')
     press0.unmount()
 
     const press1 = render(() => (
@@ -358,7 +355,7 @@ describe('RailLens', () => {
     ])
 
     expect(hoverCtx.getByTestId('chat-rail-lens').classList.contains(styles.lensCardInteractive)).toBe(true)
-    expect(hoverCtx.queryByTestId('chat-rail-lens-hint')).toBeNull()
+    expect(hoverCtx.getByTestId('chat-rail-lens-hint').textContent).toBe('Drag away from the rail for fine steps')
     const hoverRows = hoverCtx.getAllByTestId('chat-rail-lens-row')
     expect(hoverRows[0]!.classList.contains(styles.rowInteractive)).toBe(true)
     expect(hoverRows[1]!.classList.contains(styles.rowInteractive)).toBe(false)

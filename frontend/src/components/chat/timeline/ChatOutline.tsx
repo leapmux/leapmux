@@ -1,3 +1,4 @@
+import type { OutlineCloseOptions } from './createChatTimeline'
 import type { Episode } from './episodes'
 import type { OutlineFilter, OutlineRow } from './outlineModel'
 import type { ReturnPoint } from './readPosition'
@@ -12,6 +13,7 @@ import { IconButton } from '~/components/common/IconButton'
 import { PillGroup } from '~/components/common/PillGroup'
 import { joinClassNames } from '~/lib/classNames'
 import { pluralize } from '~/lib/plural'
+import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { firstNonEmptyLine, formatDuration } from '../rendererUtils'
 import * as styles from './ChatOutline.css'
 import { episodeIndexAt } from './episodes'
@@ -21,6 +23,7 @@ import {
   LANDMARK_PRESENTATION,
 } from './landmarkPresentation'
 import { formatLandmarkTime, formatNewSinceLabel, withDayHeaders } from './landmarkTime'
+import { createOutlineDismiss } from './outlineDismiss'
 import { countSince, outlineRows } from './outlineModel'
 
 export interface ChatOutlineProps {
@@ -36,7 +39,7 @@ export interface ChatOutlineProps {
   /** Fetch the label of every prompt that the cache does not hold. */
   warmAllPromptLabels: () => void
   onJump: (seq: bigint) => void
-  onClose: () => void
+  onClose: (options?: OutlineCloseOptions) => void
 }
 
 const FILTER_OPTIONS: PillOptions<OutlineFilter> = [
@@ -70,14 +73,79 @@ function rowTimestampMs(row: OutlineRow, filter: OutlineFilter): number {
   return 0
 }
 
-function sameStringArray(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length)
+type EpisodeRow = Extract<OutlineRow, { kind: 'episode' }>
+type EntryRow = Extract<OutlineRow, { kind: 'entry' }>
+type SinceRow = Extract<OutlineRow, { kind: 'since' }>
+
+interface EpisodeItem {
+  row: EpisodeRow
+  dayHeader: string | undefined
+}
+
+interface EntryItem {
+  row: EntryRow
+  dayHeader: string | undefined
+}
+
+function sameSinceRow(a: SinceRow | undefined, b: SinceRow | undefined): boolean {
+  if (a === b)
+    return true
+  if (!a || !b)
     return false
-  for (let i = 0; i < a.length; i++) {
-    if (a[i] !== b[i])
-      return false
-  }
-  return true
+  return a.atMs === b.atMs && a.turns === b.turns && a.errors === b.errors
+}
+
+function sameEpisodeItem(a: EpisodeItem | undefined, b: EpisodeItem | undefined): boolean {
+  if (a === b)
+    return true
+  if (!a || !b)
+    return false
+  if (a.dayHeader !== b.dayHeader || a.row.index !== b.row.index || a.row.expanded !== b.row.expanded)
+    return false
+  const epA = a.row.episode
+  const epB = b.row.episode
+  if (epA === epB)
+    return true
+  return (
+    epA.firstSeq === epB.firstSeq
+    && epA.start?.seq === epB.start?.seq
+    && epA.startAtMs === epB.startAtMs
+    && epA.endAtMs === epB.endAtMs
+    && epA.turns === epB.turns
+    && epA.reports === epB.reports
+    && epA.errors === epB.errors
+    && epA.state === epB.state
+    && epA.entries.length === epB.entries.length
+  )
+}
+
+function sameEntryItem(a: EntryItem | undefined, b: EntryItem | undefined): boolean {
+  if (a === b)
+    return true
+  if (!a || !b)
+    return false
+  return (
+    a.dayHeader === b.dayHeader
+    && a.row.entry.seq === b.row.entry.seq
+    && a.row.entry.role === b.row.entry.role
+    && a.row.entry.atMs === b.row.entry.atMs
+  )
+}
+
+function DayHeaderRow(props: { header: string | undefined }) {
+  return (
+    <Show when={props.header}>
+      {header => (
+        <div
+          role="listitem"
+          class={styles.dayHeader}
+          data-testid="chat-outline-day"
+        >
+          {header()}
+        </div>
+      )}
+    </Show>
+  )
 }
 
 function episodeMetaText(episode: Episode, nowMs: number): string {
@@ -113,6 +181,7 @@ export function ChatOutline(props: ChatOutlineProps) {
   const [expanded, setExpanded] = createSignal<ReadonlySet<bigint>>(new Set())
 
   let sectionEl: HTMLElement | undefined
+  let scrimEl: HTMLDivElement | undefined
   let filterInputEl: HTMLInputElement | undefined
   let listEl: HTMLDivElement | undefined
   let observer: IntersectionObserver | undefined
@@ -202,7 +271,7 @@ export function ChatOutline(props: ChatOutlineProps) {
     return { keys, byKey }
   })
 
-  const rowKeys = createMemo(() => decorated().keys, [], { equals: sameStringArray })
+  const rowKeys = createMemo(() => decorated().keys, [], { equals: shallowEqualArrays })
 
   const toggleEpisode = (firstSeq: bigint) => {
     setExpanded((prev) => {
@@ -274,13 +343,13 @@ export function ChatOutline(props: ChatOutlineProps) {
     pendingObserve.length = 0
   })
 
-  const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Escape')
-      return
-    event.stopPropagation()
-    event.preventDefault()
-    props.onClose()
-  }
+  // Instantiate after ChatOutline's own onMount so initial focus and
+  // IntersectionObserver run before document capture listeners attach.
+  const dismiss = createOutlineDismiss({
+    sectionEl: () => sectionEl,
+    scrimEl: () => scrimEl,
+    onClose: (...args) => props.onClose(...args),
+  })
 
   const onFilterInput = (event: InputEvent & { currentTarget: HTMLInputElement }) => {
     setQuery(event.currentTarget.value)
@@ -306,10 +375,19 @@ export function ChatOutline(props: ChatOutlineProps) {
     <>
       <Show when={props.sheet}>
         <div
+          ref={(el) => {
+            scrimEl = el
+            onCleanup(() => {
+              if (scrimEl === el)
+                scrimEl = undefined
+            })
+          }}
           class={styles.sheetScrim}
           data-testid="chat-outline-scrim"
           aria-hidden="true"
-          onClick={() => props.onClose()}
+          // Native click listener avoids Solid document delegation so WebKit treats
+          // the backdrop as directly clickable on the first tap.
+          on:click={dismiss.onScrimClick}
         />
       </Show>
       <section
@@ -317,13 +395,13 @@ export function ChatOutline(props: ChatOutlineProps) {
         id={props.id}
         role="region"
         aria-label="Outline"
-        tabIndex={props.sheet
-          ? -1
-          : undefined}
+        tabIndex={-1}
         class={props.sheet ? styles.sheet : styles.panel}
         data-testid="chat-outline"
+        data-chat-outline=""
         data-layout={props.sheet ? 'sheet' : 'panel'}
-        onKeyDown={onKeyDown}
+        onKeyDown={dismiss.onKeyDown}
+        onFocusOut={dismiss.onFocusOut}
       >
         <div class={styles.header}>
           <div class={styles.headerHeading}>
@@ -368,12 +446,12 @@ export function ChatOutline(props: ChatOutlineProps) {
             <For each={rowKeys()}>
               {(key) => {
                 if (key === 'since') {
-                  const sinceRow = () => {
+                  const sinceRow = createMemo<SinceRow | undefined>(() => {
                     const r = decorated().byKey.get(key)?.row
                     return r?.kind === 'since'
                       ? r
                       : undefined
-                  }
+                  }, undefined, { equals: sameSinceRow })
                   return (
                     <Show when={sinceRow()}>
                       {r => (
@@ -392,39 +470,35 @@ export function ChatOutline(props: ChatOutlineProps) {
                 }
 
                 if (key.startsWith('ep:')) {
-                  const epItem = () => {
+                  const epItem = createMemo<EpisodeItem | undefined>(() => {
                     const d = decorated().byKey.get(key)
                     return d?.row.kind === 'episode'
                       ? { row: d.row, dayHeader: d.dayHeader }
                       : undefined
-                  }
-                  const isCurrent = () => {
+                  }, undefined, { equals: sameEpisodeItem })
+                  const isCurrent = createMemo(() => {
                     const r = epItem()?.row
                     return r !== undefined && r.index === currentEpisodeIndex()
-                  }
-                  const statePres = () => {
+                  })
+                  const statePres = createMemo(() => {
                     const r = epItem()?.row
                     return EPISODE_STATE_PRESENTATION[r ? r.episode.state : 'done']
-                  }
-                  const meta = () => {
+                  })
+                  const meta = createMemo(() => {
                     const r = epItem()?.row
                     return r
                       ? episodeMetaText(r.episode, props.nowMs)
                       : ''
-                  }
+                  })
+                  const labelText = createMemo(() => {
+                    const item = epItem()
+                    return item
+                      ? episodeLabelText(item.row.episode)
+                      : ''
+                  })
                   return (
                     <>
-                      <Show when={epItem()?.dayHeader}>
-                        {header => (
-                          <div
-                            role="listitem"
-                            class={styles.dayHeader}
-                            data-testid="chat-outline-day"
-                          >
-                            {header()}
-                          </div>
-                        )}
-                      </Show>
+                      <DayHeaderRow header={epItem()?.dayHeader} />
                       <div
                         ref={el => observeRow(el, untrack(() => epItem()?.row.episode.start?.seq))}
                         role="listitem"
@@ -471,9 +545,7 @@ export function ChatOutline(props: ChatOutlineProps) {
                               <Icon icon={statePres().icon} size="xs" />
                             </span>
                             <ClippedText
-                              text={epItem()
-                                ? episodeLabelText(epItem()!.row.episode)
-                                : ''}
+                              text={labelText()}
                               class={styles.episodeLabel}
                             />
                           </span>
@@ -486,35 +558,31 @@ export function ChatOutline(props: ChatOutlineProps) {
                   )
                 }
 
-                const enItem = () => {
+                const enItem = createMemo<EntryItem | undefined>(() => {
                   const d = decorated().byKey.get(key)
                   return d?.row.kind === 'entry'
                     ? { row: d.row, dayHeader: d.dayHeader }
                     : undefined
-                }
-                const pres = () => {
+                }, undefined, { equals: sameEntryItem })
+                const pres = createMemo(() => {
                   const r = enItem()?.row
                   return LANDMARK_PRESENTATION[r ? r.entry.role : 'prompt']
-                }
-                const time = () => {
+                })
+                const time = createMemo(() => {
                   const r = enItem()?.row
                   return r
                     ? formatLandmarkTime(r.entry.atMs, props.nowMs)
                     : ''
-                }
+                })
+                const labelText = createMemo(() => {
+                  const item = enItem()
+                  return item
+                    ? entryLabelText(item.row)
+                    : ''
+                })
                 return (
                   <>
-                    <Show when={enItem()?.dayHeader}>
-                      {header => (
-                        <div
-                          role="listitem"
-                          class={styles.dayHeader}
-                          data-testid="chat-outline-day"
-                        >
-                          {header()}
-                        </div>
-                      )}
-                    </Show>
+                    <DayHeaderRow header={enItem()?.dayHeader} />
                     <div
                       ref={el => observeRow(el, untrack(() => enItem()?.row.entry.seq))}
                       role="listitem"
@@ -536,9 +604,7 @@ export function ChatOutline(props: ChatOutlineProps) {
                           <Icon icon={pres().icon} size="xs" />
                         </span>
                         <ClippedText
-                          text={enItem()
-                            ? entryLabelText(enItem()!.row)
-                            : ''}
+                          text={labelText()}
                           class={styles.entryLabel}
                         />
                         <Show when={time()}>

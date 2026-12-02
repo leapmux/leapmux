@@ -46,7 +46,7 @@ function isMeaningfulElement(el: Element | null): boolean {
   if (isTypingElement(el))
     return true
 
-  if (el.closest('dialog[open], [popover]:popover-open, [role="menu"], [role="listbox"], [role="dialog"]'))
+  if (el.closest('dialog[open], [popover]:popover-open, [role="menu"], [role="listbox"], [role="dialog"], [data-chat-outline]'))
     return true
 
   return false

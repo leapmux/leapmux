@@ -8,16 +8,13 @@ import { LandmarkKind, MessageCompletion } from '~/generated/proto/leapmux/v1/ag
 import { WORKSPACE_KEYBINDINGS } from '~/lib/shortcuts/defaults'
 import { shortcutHint } from '~/lib/shortcuts/display'
 import { activateBindings, unbindAll } from '~/lib/shortcuts/keybindings'
+import { localMs } from '~/test-support/localTime'
 import { EpisodeHeader, episodeTurnAt } from './EpisodeHeader'
 import * as styles from './EpisodeHeader.css'
 import { buildEpisodes } from './episodes'
 import { timelineEntries } from './landmark'
 
 afterEach(cleanup)
-
-function localMs(year: number, month: number, day: number, hour: number, minute: number): number {
-  return new Date(year, month - 1, day, hour, minute, 0, 0).getTime()
-}
 
 function lm(seq: number, kind: LandmarkKind, atMs = localMs(2026, 11, 26, 13, 2)): Landmark {
   return {
@@ -82,21 +79,20 @@ describe('EpisodeHeader', () => {
   }
 
   function renderEpisodeHeader(overrides: Partial<EpisodeHeaderProps> = {}) {
-    return render(() => (
-      <EpisodeHeader
-        episode={sampleEpisode()}
-        turn={1}
-        atMs={now}
-        nowMs={now}
-        promptLabel="Test"
-        outlineOpen={false}
-        onToggleOutline={() => {}}
-        returnPoint={undefined}
-        onJumpToReturnPoint={() => {}}
-        onDismissReturnPoint={() => {}}
-        {...overrides}
-      />
-    ))
+    const props: EpisodeHeaderProps = {
+      episode: sampleEpisode(),
+      turn: 1,
+      atMs: now,
+      nowMs: now,
+      promptLabel: 'Test',
+      outlineOpen: false,
+      onToggleOutline: () => {},
+      returnPoint: undefined,
+      onJumpToReturnPoint: () => {},
+      onDismissReturnPoint: () => {},
+      ...overrides,
+    }
+    return render(() => <EpisodeHeader {...props} />)
   }
 
   function expectShortcutTooltip(target: Element, label: string, commandId: string) {
@@ -110,22 +106,11 @@ describe('EpisodeHeader', () => {
   }
 
   it('shows the first line of the prompt label, the turn, and the time', () => {
-    const ep = sampleEpisode()
-    const { getByTestId } = render(() => (
-      <EpisodeHeader
-        episode={ep}
-        turn={2}
-        atMs={now}
-        nowMs={now}
-        promptLabel={'First line prompt\nSecond line ignored'}
-        outlineOpen={false}
-        outlineId="outline-1"
-        onToggleOutline={() => {}}
-        returnPoint={undefined}
-        onJumpToReturnPoint={() => {}}
-        onDismissReturnPoint={() => {}}
-      />
-    ))
+    const { getByTestId } = renderEpisodeHeader({
+      turn: 2,
+      promptLabel: 'First line prompt\nSecond line ignored',
+      outlineId: 'outline-1',
+    })
 
     const toggle = getByTestId('chat-episode-header-toggle')
     expect(toggle.textContent).toContain('First line prompt')
@@ -142,20 +127,10 @@ describe('EpisodeHeader', () => {
       lm(20, LandmarkKind.TURN_END),
     ], false)
     const singleTurnEpisode = buildEpisodes(entries, false)[0]!
-    const { getByTestId } = render(() => (
-      <EpisodeHeader
-        episode={singleTurnEpisode}
-        turn={1}
-        atMs={now}
-        nowMs={now}
-        promptLabel="Single turn prompt"
-        outlineOpen={false}
-        onToggleOutline={() => {}}
-        returnPoint={undefined}
-        onJumpToReturnPoint={() => {}}
-        onDismissReturnPoint={() => {}}
-      />
-    ))
+    const { getByTestId } = renderEpisodeHeader({
+      episode: singleTurnEpisode,
+      promptLabel: 'Single turn prompt',
+    })
 
     const toggle = getByTestId('chat-episode-header-toggle')
     expect(toggle.textContent).toContain('Single turn prompt')
@@ -165,21 +140,11 @@ describe('EpisodeHeader', () => {
   })
 
   it('omits the middot separator when the timestamp is absent on a multi-turn episode', () => {
-    const ep = sampleEpisode()
-    const { getByTestId } = render(() => (
-      <EpisodeHeader
-        episode={ep}
-        turn={2}
-        atMs={0}
-        nowMs={now}
-        promptLabel="Multi turn without time"
-        outlineOpen={false}
-        onToggleOutline={() => {}}
-        returnPoint={undefined}
-        onJumpToReturnPoint={() => {}}
-        onDismissReturnPoint={() => {}}
-      />
-    ))
+    const { getByTestId } = renderEpisodeHeader({
+      turn: 2,
+      atMs: 0,
+      promptLabel: 'Multi turn without time',
+    })
 
     const toggle = getByTestId('chat-episode-header-toggle')
     expect(toggle.textContent).toContain('turn 2 of 3')
@@ -187,22 +152,8 @@ describe('EpisodeHeader', () => {
   })
 
   it('shows the prompt role label while unresolved and for an empty string', () => {
-    const ep = sampleEpisode()
     for (const promptLabel of [undefined, '']) {
-      const view = render(() => (
-        <EpisodeHeader
-          episode={ep}
-          turn={1}
-          atMs={now}
-          nowMs={now}
-          promptLabel={promptLabel}
-          outlineOpen={false}
-          onToggleOutline={() => {}}
-          returnPoint={undefined}
-          onJumpToReturnPoint={() => {}}
-          onDismissReturnPoint={() => {}}
-        />
-      ))
+      const view = renderEpisodeHeader({ promptLabel })
       expect(view.getByTestId('chat-episode-header-toggle').textContent).toContain('Your message')
       view.unmount()
     }
@@ -213,40 +164,19 @@ describe('EpisodeHeader', () => {
       lm(5, LandmarkKind.TURN_END),
     ], false)
     const ep = buildEpisodes(entries, false)[0]!
-    const { getByTestId } = render(() => (
-      <EpisodeHeader
-        episode={ep}
-        turn={1}
-        atMs={now}
-        nowMs={now}
-        promptLabel={undefined}
-        outlineOpen={false}
-        onToggleOutline={() => {}}
-        returnPoint={undefined}
-        onJumpToReturnPoint={() => {}}
-        onDismissReturnPoint={() => {}}
-      />
-    ))
+    const { getByTestId } = renderEpisodeHeader({
+      episode: ep,
+      promptLabel: undefined,
+    })
     expect(getByTestId('chat-episode-header-toggle').textContent).toContain('Before the first prompt')
   })
 
   it('calls onToggleOutline and reflects aria-expanded', () => {
-    const ep = sampleEpisode()
     const onToggleOutline = vi.fn()
-    const { getByTestId } = render(() => (
-      <EpisodeHeader
-        episode={ep}
-        turn={1}
-        atMs={now}
-        nowMs={now}
-        promptLabel="Test"
-        outlineOpen={true}
-        onToggleOutline={onToggleOutline}
-        returnPoint={undefined}
-        onJumpToReturnPoint={() => {}}
-        onDismissReturnPoint={() => {}}
-      />
-    ))
+    const { getByTestId } = renderEpisodeHeader({
+      outlineOpen: true,
+      onToggleOutline,
+    })
     const toggle = getByTestId('chat-episode-header-toggle')
     expect(toggle.getAttribute('aria-expanded')).toBe('true')
     fireEvent.click(toggle)
@@ -254,44 +184,24 @@ describe('EpisodeHeader', () => {
   })
 
   it('renders the return-point pill only when present and wires jump and dismiss handlers', () => {
-    const ep = sampleEpisode()
     const onJump = vi.fn()
     const onDismiss = vi.fn()
 
-    const without = render(() => (
-      <EpisodeHeader
-        episode={ep}
-        turn={1}
-        atMs={now}
-        nowMs={now}
-        promptLabel="Test"
-        outlineOpen={false}
-        onToggleOutline={() => {}}
-        returnPoint={undefined}
-        onJumpToReturnPoint={onJump}
-        onDismissReturnPoint={onDismiss}
-      />
-    ))
+    const without = renderEpisodeHeader({
+      onJumpToReturnPoint: onJump,
+      onDismissReturnPoint: onDismiss,
+    })
     expect(without.queryByTestId('chat-read-marker-pill')).toBeNull()
     without.unmount()
 
-    const withPill = render(() => (
-      <EpisodeHeader
-        episode={ep}
-        turn={1}
-        atMs={now}
-        nowMs={now}
-        promptLabel="Test"
-        outlineOpen={false}
-        onToggleOutline={() => {}}
-        returnPoint={{
-          seq: 20n,
-          atMs: localMs(2026, 11, 26, 13, 2),
-        }}
-        onJumpToReturnPoint={onJump}
-        onDismissReturnPoint={onDismiss}
-      />
-    ))
+    const withPill = renderEpisodeHeader({
+      returnPoint: {
+        seq: 20n,
+        atMs: localMs(2026, 11, 26, 13, 2),
+      },
+      onJumpToReturnPoint: onJump,
+      onDismissReturnPoint: onDismiss,
+    })
     const pill = withPill.getByTestId('chat-read-marker-pill')
     expect(pill.textContent).toContain('New since 13:02')
     fireEvent.click(pill)
@@ -407,5 +317,18 @@ describe('EpisodeHeader', () => {
       unbindAll('workspace')
       vi.useRealTimers()
     }
+  })
+
+  it('passes the toggle element to toggleRef on mount and clears it on unmount', () => {
+    const toggleRef = vi.fn()
+    const view = renderEpisodeHeader({ toggleRef })
+
+    const toggle = view.getByTestId('chat-episode-header-toggle')
+    expect(toggleRef).toHaveBeenCalledTimes(1)
+    expect(toggleRef).toHaveBeenLastCalledWith(toggle)
+
+    view.unmount()
+    expect(toggleRef).toHaveBeenCalledTimes(2)
+    expect(toggleRef).toHaveBeenLastCalledWith(undefined)
   })
 })
