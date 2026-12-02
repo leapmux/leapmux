@@ -73,23 +73,8 @@ func (a *Agent) sendChild(childKey, content string, attachments []*leapmuxv1.Att
 	if state != nil && state.closed && delivery != deliverSteer {
 		done, ctx := state.streamDone, a.streamCtx
 		a.Mu.Unlock()
-		if done != nil {
-			select {
-			case <-done:
-			case <-ctx.Done():
-				return agent.NativeInputReceipt{}, agent.ErrChildRouteNotReady
-			}
-		}
-		a.Mu.Lock()
-		reopen, reopenErr := a.reopenChildLocked(state, done)
-		a.Mu.Unlock()
-		if reopenErr != nil {
-			return agent.NativeInputReceipt{}, reopenErr
-		}
-		if reopen {
-			// Recounting here can classify new native peer work as history.
-			// Startup already established the replay boundary, so reuse it and the acknowledged steps.
-			a.startCascadeWorker(state, a.runCascadeStream)
+		if err := a.reopenClosedChild(ctx, state, done); err != nil {
+			return agent.NativeInputReceipt{}, err
 		}
 	} else {
 		a.Mu.Unlock()
@@ -100,6 +85,31 @@ func (a *Agent) sendChild(childKey, content string, attachments []*leapmuxv1.Att
 		return agent.NativeInputReceipt{}, err
 	}
 	return a.sendToState(state, content, attachments, delivery, false)
+}
+
+// reopenClosedChild restarts the stream of a closed child once done, the
+// child's old stream worker, has ended. ctx is the agent's stream context: a
+// stop of the agent ends the wait with agent.ErrChildRouteNotReady.
+func (a *Agent) reopenClosedChild(ctx context.Context, state *cascadeState, done chan struct{}) error {
+	if done != nil {
+		select {
+		case <-done:
+		case <-ctx.Done():
+			return agent.ErrChildRouteNotReady
+		}
+	}
+	a.Mu.Lock()
+	reopen, err := a.reopenChildLocked(state, done)
+	a.Mu.Unlock()
+	if err != nil {
+		return err
+	}
+	if reopen {
+		// Recounting here can classify new native peer work as history.
+		// Startup already established the replay boundary, so reuse it and the acknowledged steps.
+		a.startCascadeWorker(state, a.runCascadeStream)
+	}
+	return nil
 }
 
 func (a *Agent) reopenChildLocked(state *cascadeState, completed chan struct{}) (bool, error) {

@@ -8,8 +8,10 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
 
 const (
@@ -21,6 +23,11 @@ const (
 
 	antigravityCompactCommand     = "compact"
 	antigravitySystemSlashCommand = "SLASH_COMMAND_TYPE_SYSTEM"
+
+	// executorTerminationUserCanceled is the reason that the language server
+	// states for an execution that it canceled: a stop by the user, a kill of
+	// the workflow that started the cascade, or a stop of the parent's tree.
+	executorTerminationUserCanceled = "EXECUTOR_TERMINATION_REASON_USER_CANCELED"
 )
 
 type agentStateEnvelope struct {
@@ -45,6 +52,34 @@ type agentStateUpdate struct {
 	} `json:"executionStatus"`
 	ContextWindowUsage *contextWindowUsage   `json:"contextWindowUsage"`
 	BackgroundTasks    *backgroundTasksPatch `json:"backgroundTasksUpdate"`
+	// ExecutorMetadata states how the cascade's latest execution ended. It
+	// stays raw because it also carries the whole cascade config, and a field
+	// of another shape must not fail the update (executorTermination).
+	ExecutorMetadata json.RawMessage `json:"executorMetadata"`
+}
+
+// executorTermination is how the language server states that an execution
+// of a cascade ended: the reason, and the execution that it ended.
+type executorTermination struct {
+	Reason      string
+	ExecutionID string
+}
+
+// readExecutorTermination reads the termination out of the executorMetadata
+// of an update. It reports false when the update states none, and when it
+// states one that LeapMux cannot read.
+func readExecutorTermination(raw json.RawMessage) (executorTermination, bool) {
+	if len(raw) == 0 {
+		return executorTermination{}, false
+	}
+	var metadata struct {
+		TerminationReason string `json:"terminationReason"`
+		ExecutionID       string `json:"executionId"`
+	}
+	if json.Unmarshal(raw, &metadata) != nil || metadata.TerminationReason == "" {
+		return executorTermination{}, false
+	}
+	return executorTermination{Reason: metadata.TerminationReason, ExecutionID: metadata.ExecutionID}, true
 }
 
 type trajectoryPatch struct {
@@ -185,6 +220,9 @@ type antigravityStep struct {
 		} `json:"toolCall"`
 		ModelUsage  antigravityModelUsage `json:"modelUsage"`
 		ExecutionID string                `json:"executionId"`
+		// CreatedAt is the time at which the language server created the step,
+		// in RFC 3339.
+		CreatedAt string `json:"createdAt"`
 	} `json:"metadata"`
 	RequestedInteraction json.RawMessage `json:"requestedInteraction"`
 	// The count distinguishes repeated requests of the same step.
@@ -225,10 +263,137 @@ type antigravityStep struct {
 			ConversationID string `json:"conversationId"`
 		} `json:"results"`
 	} `json:"invokeSubagent"`
+	// Generic is the payload of a step in the language server's generic tool
+	// shape (CORTEX_STEP_TYPE_GENERIC). Its fields differ by tool, so it stays
+	// raw, and a reader decodes it only for the tool that it reads
+	// (workflowRun): a strict shape here would fail the decode of every
+	// generic step whose payload differs.
+	Generic      json.RawMessage         `json:"generic"`
 	Error        antigravityErrorDetails `json:"error"`
 	ErrorMessage struct {
 		Error antigravityErrorDetails `json:"error"`
 	} `json:"errorMessage"`
+}
+
+// workflowAgentCard is one agent that a run_workflow step started. Each
+// workflow agent runs in a cascade of its own, and the language server states
+// that cascade only in the agent card of the workflow step: the parent's
+// subtrajectoryUpdates never lists it.
+type workflowAgentCard struct {
+	ConversationID string `json:"conversationId"`
+	Title          string `json:"title"`
+}
+
+// workflowRun is what a run_workflow step states about its run.
+type workflowRun struct {
+	// Description is the one-line goal of the workflow.
+	Description string
+	// Agents are the agents that the workflow started, in the order that it
+	// started them.
+	Agents []workflowAgentCard
+}
+
+// runsWorkflow reports whether the step runs a workflow script.
+func (step antigravityStep) runsWorkflow() bool {
+	return step.Metadata.ToolCall.Name == contracts.AntigravityToolRunWorkflow
+}
+
+// workflowRun reads the run of a run_workflow step. Any other step states no
+// run.
+//
+// The description is an argument of the call, which the browser reads from the
+// same field. The agents are in the step's render info, which the language
+// server writes for display, so the reader skips each content block that
+// identifies no agent, and reads the fields of a card one at a time: a card
+// whose title has another type still identifies its agent. A payload whose
+// render info has another shape states no agent, and an unreadable description
+// leaves the run without one.
+// testdata/antigravity_workflow_agents_conformance.json holds this reader and
+// the browser's to one rule.
+func (step antigravityStep) workflowRun() workflowRun {
+	if !step.runsWorkflow() {
+		return workflowRun{}
+	}
+	var run workflowRun
+	var args struct {
+		Description string `json:"Description"`
+	}
+	if json.Unmarshal([]byte(step.Metadata.ToolCall.ArgumentsJSON), &args) == nil {
+		run.Description = strings.TrimSpace(args.Description)
+	}
+	var payload struct {
+		Result struct {
+			StepRenderInfo struct {
+				ContentBlocks []json.RawMessage `json:"contentBlocks"`
+			} `json:"stepRenderInfo"`
+		} `json:"result"`
+	}
+	if len(step.Generic) == 0 || json.Unmarshal(step.Generic, &payload) != nil {
+		return run
+	}
+	for _, raw := range payload.Result.StepRenderInfo.ContentBlocks {
+		var block struct {
+			Agent map[string]json.RawMessage `json:"agent"`
+		}
+		if json.Unmarshal(raw, &block) != nil {
+			continue
+		}
+		conversationID, _ := providerkit.RawString(block.Agent["conversationId"])
+		title, _ := providerkit.RawString(block.Agent["title"])
+		if conversationID != "" {
+			run.Agents = append(run.Agents, workflowAgentCard{ConversationID: conversationID, Title: strings.TrimSpace(title)})
+		}
+	}
+	return run
+}
+
+// messageRecipient reads the cascade that a send_message step addresses, and
+// the time at which the language server created the step, which precedes the
+// delivery of the message. Any other step addresses no cascade.
+//
+// The call can address the cascade by another name than its ID. A finished
+// step states the cascade that the language server resolved, so that one wins
+// over the argument. A running step states only the argument, which then
+// identifies a cascade only when the model gave its ID.
+func (step antigravityStep) messageRecipient() (recipient string, createdAt time.Time) {
+	if step.Metadata.ToolCall.Name != contracts.AntigravityToolSendMessage {
+		return "", time.Time{}
+	}
+	var payload struct {
+		Result struct {
+			Metadata struct {
+				Recipient json.RawMessage `json:"recipient"`
+			} `json:"metadata"`
+		} `json:"result"`
+	}
+	if len(step.Generic) > 0 && json.Unmarshal(step.Generic, &payload) == nil {
+		recipient, _ = providerkit.RawString(payload.Result.Metadata.Recipient)
+	}
+	if recipient == "" {
+		var args struct {
+			Recipient json.RawMessage `json:"Recipient"`
+		}
+		if json.Unmarshal([]byte(step.Metadata.ToolCall.ArgumentsJSON), &args) == nil {
+			recipient, _ = providerkit.RawString(args.Recipient)
+		}
+	}
+	createdAt, _ = time.Parse(time.RFC3339Nano, step.Metadata.CreatedAt)
+	return recipient, createdAt
+}
+
+// stepCreationTime reads the time at which the language server created a raw
+// step. A step that states no readable time reports false.
+func stepCreationTime(raw json.RawMessage) (time.Time, bool) {
+	var step struct {
+		Metadata struct {
+			CreatedAt string `json:"createdAt"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(raw, &step) != nil || step.Metadata.CreatedAt == "" {
+		return time.Time{}, false
+	}
+	created, err := time.Parse(time.RFC3339Nano, step.Metadata.CreatedAt)
+	return created, err == nil
 }
 
 // permissionInteraction is the permission that a step requests, as the

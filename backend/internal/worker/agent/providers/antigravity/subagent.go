@@ -1,14 +1,19 @@
 package antigravity
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"log/slog"
 	"net/url"
+	"slices"
 	"sort"
+	"strconv"
+	"strings"
 	"time"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
@@ -26,6 +31,11 @@ func (a *Agent) ensureChildren(parent *cascadeState) {
 			records = append(records, pendingChild{id: id, record: record})
 		}
 	}
+	// The registry lists the rows in the order that they open, so open the
+	// children in the order that the cascade registered them.
+	slices.SortFunc(records, func(left, right pendingChild) int {
+		return cmp.Compare(left.record.position, right.record.position)
+	})
 	a.Mu.Unlock()
 	for _, child := range records {
 		a.ensureOneChild(parent, child.id, child.record)
@@ -47,6 +57,7 @@ func (a *Agent) ensureOneChild(parent *cascadeState, childID string, expectedRec
 		return
 	}
 	role, spawnSpan, stored, idle := record.role, record.spawnSpanID, record.stored, record.idle
+	groupKey, groupLabel, revivedAt := record.groupKey, record.groupLabel, record.revivedAt
 	a.Mu.Unlock()
 	childAgentID, err := parent.sink.EnsureChildAgent(agent.ChildAgentSpec{
 		RegistryRole: bgtask.RoleChildTask,
@@ -77,6 +88,7 @@ func (a *Agent) ensureOneChild(parent *cascadeState, childID string, expectedRec
 	state.parent = parent
 	state.childAgentID = childAgentID
 	state.rowOpen = true
+	state.revivedAt = revivedAt
 	a.Mu.Lock()
 	if !a.cascadeCurrentLocked(parent) || parent.closed || parent.childKeys[childID] != record {
 		a.Mu.Unlock()
@@ -94,6 +106,7 @@ func (a *Agent) ensureOneChild(parent *cascadeState, childID string, expectedRec
 	}
 	providerkit.LogRegistryRefusal("antigravity", "upsert", a.sink.UpsertBackgroundTask(bgtask.Upsert{
 		RowKey: childID, ChildAgentID: childAgentID, Kind: bgtask.KindSubagent,
+		GroupKey: groupKey, GroupLabel: groupLabel,
 		Title: role, Description: role, Status: bgtask.StatusRunning,
 	}))
 	a.Mu.Lock()
@@ -113,12 +126,21 @@ func (a *Agent) ensureOneChild(parent *cascadeState, childID string, expectedRec
 	a.startCascadeStream(state)
 }
 
+// startStoredChild streams a child that an earlier process ran, from its
+// replay boundary: the end of its trajectory, or, for a child that a message
+// revived, the first step that the message started (revivalBoundary).
 func (a *Agent) startStoredChild(ctx context.Context, state *cascadeState) {
+	a.Mu.Lock()
+	revivedAt := state.revivedAt
+	a.Mu.Unlock()
 	var err error
 	for attempt := range 3 {
 		var count int
 		attemptCtx, cancel := context.WithTimeout(ctx, a.rpc.timeout)
 		count, err = a.rpc.readStepCount(attemptCtx, state.id)
+		if err == nil && !revivedAt.IsZero() {
+			count, err = a.revivalBoundary(attemptCtx, state.id, count, revivedAt)
+		}
 		cancel()
 		if err == nil {
 			a.Mu.Lock()
@@ -149,25 +171,297 @@ func (a *Agent) startStoredChild(ctx context.Context, state *cascadeState) {
 	}
 }
 
-func (a *Agent) linkSubagentResults(parent *cascadeState, index int, step antigravityStep) {
-	if step.Type != "CORTEX_STEP_TYPE_INVOKE_SUBAGENT" {
+// installRegisteredChild opens a child that the agent's registry links to a
+// transcript but that no stream of this process reported. A workflow agent of
+// a resumed session is such a child: its card is in a step before the replay
+// boundary, and subtrajectoryUpdates never lists it. The child opens as a
+// stored, idle child of the root (adoptRegisteredChild), so ensureOneChild
+// reads its replay boundary and nothing replays.
+func (a *Agent) installRegisteredChild(childKey string) {
+	a.Mu.Lock()
+	root := a.root
+	a.Mu.Unlock()
+	if root == nil {
 		return
 	}
-	for position, result := range step.InvokeSubagent.Results {
-		if result.ConversationID == "" {
+	if record := a.adoptRegisteredChild(root, childKey, time.Time{}); record != nil {
+		a.ensureOneChild(root, childKey, record)
+	}
+}
+
+// adoptRegisteredChild registers childKey as a stored, idle child of parent
+// when the agent's registry links the key to a transcript and no cascade of
+// this process has the key. It returns the record for ensureOneChild, or nil
+// when nothing is to open. A key that the registry does not link to a
+// transcript adopts nothing, so a guessed native ID cannot start a
+// conversation. revivedAt is the creation time of the send_message step that
+// revived the child, or zero (cascadeState.revivedAt).
+//
+// An existing record is never marked stored: it is a live child whose setup
+// failed, and a stored record would skip its history.
+func (a *Agent) adoptRegisteredChild(parent *cascadeState, childKey string, revivedAt time.Time) *childKey {
+	a.Mu.Lock()
+	known := a.cascades[childKey] != nil
+	a.Mu.Unlock()
+	if known {
+		return nil
+	}
+	childAgentID, _, found, err := a.sink.LookupBackgroundTask(childKey)
+	if err != nil || !found || childAgentID == "" {
+		return nil
+	}
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	if !a.cascadeCurrentLocked(parent) || parent.closed || a.cascades[childKey] != nil {
+		return nil
+	}
+	record := parent.childKeys[childKey]
+	if record == nil {
+		if record = parent.childKeyLocked(childKey, ""); record != nil {
+			record.stored, record.idle, record.revivedAt = true, true, revivedAt
+		}
+	}
+	if record == nil || record.state != nil || record.refused {
+		return nil
+	}
+	return record
+}
+
+// linkMessageRecipient opens the child that a send_message step of the
+// cascade wakes, when no stream of this process shows that child. A restart
+// stops every child, and the resumed root's stream lists none of them, so the
+// parent's own message is the one sign that a stored child runs again. A
+// child that nobody streams shows no revived turn, its row stays finished,
+// and its first permission waits for an answer forever, so the child never
+// reports to the parent.
+//
+// A child whose stream the Worker closed reopens it (wakeClosedChild). A
+// recipient that this process never opened opens as a stored child of the
+// cascade from the first step that the message started (revivalBoundary).
+// The registry refuses a recipient that is no child of the cascade
+// (EnsureChildAgent), and a recipient that the registry does not link to a
+// transcript opens nothing (adoptRegisteredChild). applyUpdate's
+// ensureChildren opens the adopted child.
+func (a *Agent) linkMessageRecipient(sender *cascadeState, step antigravityStep) {
+	recipient, createdAt := step.messageRecipient()
+	if recipient == "" || recipient == sender.id {
+		return
+	}
+	a.Mu.Lock()
+	state := a.cascades[recipient]
+	a.Mu.Unlock()
+	if state != nil {
+		a.wakeClosedChild(state)
+		return
+	}
+	if a.adoptRegisteredChild(sender, recipient, createdAt) != nil && createdAt.IsZero() {
+		// Without the time of the call, no step tells the revived turn from
+		// the history, so the child opens at the end of its trajectory and
+		// shows only the steps that the message has not started yet.
+		slog.Warn("antigravity message states no time; the revived child opens at its end", "agent_id", a.AgentID(), "cascade_id", recipient)
+	}
+}
+
+// wakeClosedChild reopens the stream of a closed child that a message
+// revived, as input to the child's tab does (sendChild). The wait for the
+// child's old stream worker runs on a goroutine of the agent's stream group,
+// so the sender's stream never waits for the child's. A child whose stream is
+// open shows the revived turn itself, and the root is no child to wake.
+func (a *Agent) wakeClosedChild(state *cascadeState) {
+	a.Mu.Lock()
+	if state.parent == nil || !state.closed || !a.cascadeCurrentLocked(state) || a.sessionSwitching || a.streamCtx.Err() != nil {
+		a.Mu.Unlock()
+		return
+	}
+	done, ctx, group := state.streamDone, a.streamCtx, a.streamWG
+	group.Add(1)
+	a.Mu.Unlock()
+	go func() {
+		defer group.Done()
+		if err := a.reopenClosedChild(ctx, state, done); err != nil {
+			slog.Debug("antigravity reopen a revived child", "agent_id", a.AgentID(), "cascade_id", state.id, "error", err)
+		}
+	}()
+}
+
+// revivalBoundary returns the index of the first step of the cascade that the
+// language server created at or after since, the creation time of the
+// send_message step that revived the cascade. Every earlier step predates the
+// revival, so the stream of the process that ran it showed it already, and a
+// replay would show it again or end the revived turn with an old error step.
+// count is the step count that the caller read. A step that the message
+// started after that read comes back too, so the boundary can reach past
+// count.
+//
+// The read walks back from count and doubles its reach each time, so a long
+// history costs a read of its last steps only. A step that states no time
+// counts as one that the message started: the stream then replays an old step
+// at worst, while the other choice can hide the step that waits for an
+// answer.
+func (a *Agent) revivalBoundary(ctx context.Context, cascadeID string, count int, since time.Time) (int, error) {
+	for reach := 1; count > 0; reach *= 2 {
+		offset := max(0, count-reach)
+		steps, err := a.rpc.steps(ctx, cascadeID, offset)
+		if err != nil {
+			return 0, err
+		}
+		for position := len(steps) - 1; position >= 0; position-- {
+			if created, ok := stepCreationTime(steps[position]); ok && created.Before(since) {
+				return offset + position + 1, nil
+			}
+		}
+		if offset == 0 {
+			return 0, nil
+		}
+	}
+	return 0, nil
+}
+
+// linkChildren registers the child cascades that a step started, so
+// ensureChildren opens a child agent, a registry row, and a stream for each.
+// A child cascade must be streamed: the language server asks for each
+// permission of the child in the child's own stream, and a step that waits
+// for an answer nobody gives waits forever.
+func (a *Agent) linkChildren(parent *cascadeState, index int, step antigravityStep) {
+	a.linkSubagentResults(parent, index, step)
+	a.linkMessageRecipient(parent, step)
+	a.linkWorkflowAgents(parent, index, step)
+}
+
+// workflowGroupKey identifies the registry group of the run_workflow step at
+// stepIndex of a cascade. The workflow's own row reads the step index from
+// its background task, and each agent row reads it from the step, so both
+// derive the same key without waiting for each other.
+func workflowGroupKey(cascadeID string, stepIndex int) string {
+	return "antigravity-workflow:" + cascadeID + ":" + strconv.Itoa(stepIndex)
+}
+
+// workflowGroupLabel is the heading of a workflow's registry group: the first
+// description that states text, trimmed, or else the word "Workflow", as the
+// browser titles a workflow call with no description.
+func workflowGroupLabel(descriptions ...string) string {
+	for _, description := range descriptions {
+		if label := strings.TrimSpace(description); label != "" {
+			return label
+		}
+	}
+	return "Workflow"
+}
+
+// childKeyLocked returns the record of the child cascade childID, and
+// registers it on first sight with the next position. A non-empty role
+// replaces the record's role. It returns nil for an empty key and for the
+// cascade's own key: a child under the cascade's own key would replace the
+// cascade's state in a.cascades. The caller holds a.Mu.
+func (parent *cascadeState) childKeyLocked(childID, role string) *childKey {
+	if childID == "" || childID == parent.id {
+		return nil
+	}
+	record := parent.childKeys[childID]
+	if record == nil {
+		record = &childKey{position: parent.nextChildPosition}
+		parent.nextChildPosition++
+		parent.childKeys[childID] = record
+	}
+	if role != "" {
+		record.role = role
+	}
+	return record
+}
+
+// linkWorkflowAgents registers the agents of a run_workflow step as children
+// of the cascade that ran the workflow. The step states each agent only in
+// its agent card, and adds a card when the workflow starts the agent, so each
+// frame of the step can add children.
+//
+// An agent row takes the heading of the workflow row when the workflow's
+// background task already states one, so the rows of one group carry one
+// label.
+func (a *Agent) linkWorkflowAgents(parent *cascadeState, index int, step antigravityStep) {
+	run := step.workflowRun()
+	if len(run.Agents) == 0 {
+		return
+	}
+	groupKey := workflowGroupKey(parent.id, index)
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	taskTitle := ""
+	for _, task := range parent.background {
+		if task.workflow && task.stepIndex == index {
+			taskTitle = task.title
+			break
+		}
+	}
+	label := workflowGroupLabel(taskTitle, run.Description)
+	for _, card := range run.Agents {
+		record := parent.childKeyLocked(card.ConversationID, card.Title)
+		if record == nil {
 			continue
 		}
-		a.Mu.Lock()
-		record := parent.childKeys[result.ConversationID]
-		if record == nil {
-			record = &childKey{}
-			parent.childKeys[result.ConversationID] = record
+		record.spawnSpanID = step.Metadata.ToolCall.ID
+		record.groupKey = groupKey
+		record.groupLabel = label
+	}
+}
+
+// retireWorkflowAgents closes the stream of each agent of the run_workflow
+// step at index once the step has finished. agy ends every agent of a
+// workflow when the workflow ends, so nothing wakes such an agent again, and
+// a stream that stayed open held a connection and its workers for the life of
+// the whole agent. An agent that still works retires at its idle frame.
+func (a *Agent) retireWorkflowAgents(parent *cascadeState, index int) {
+	groupKey := workflowGroupKey(parent.id, index)
+	var cancels []context.CancelFunc
+	a.Mu.Lock()
+	for _, record := range parent.childKeys {
+		if record.groupKey == groupKey && record.state != nil {
+			if cancel := record.state.retireLocked(); cancel != nil {
+				cancels = append(cancels, cancel)
+			}
 		}
-		if position < len(step.InvokeSubagent.Subagents) && step.InvokeSubagent.Subagents[position].Role != "" {
-			record.role = step.InvokeSubagent.Subagents[position].Role
+	}
+	a.Mu.Unlock()
+	for _, cancel := range cancels {
+		cancel()
+	}
+}
+
+// retireLocked closes the stream of an idle workflow agent and returns the
+// cancel of its stream worker, or nil when no worker runs. The caller calls it
+// without a.Mu. The cascade stays installed: input to the agent's tab reopens
+// it from its replay boundary (sendChild, reopenChildLocked). An agent that
+// still works, or waits for an answer or a background task, retires at its
+// idle frame instead. The caller holds a.Mu.
+func (state *cascadeState) retireLocked() context.CancelFunc {
+	if state.closed {
+		state.retireAtIdle = false
+		return nil
+	}
+	if state.turnPhase != cascadeTurnIdle || state.sendInFlight || len(state.controls) > 0 || len(state.background) > 0 {
+		state.retireAtIdle = true
+		return nil
+	}
+	state.retireAtIdle = false
+	state.closed = true
+	return state.streamCancel
+}
+
+func (a *Agent) linkSubagentResults(parent *cascadeState, index int, step antigravityStep) {
+	if step.Type != contracts.AntigravityStepTypeInvokeSubagent {
+		return
+	}
+	a.Mu.Lock()
+	defer a.Mu.Unlock()
+	for position, result := range step.InvokeSubagent.Results {
+		role := ""
+		if position < len(step.InvokeSubagent.Subagents) {
+			role = step.InvokeSubagent.Subagents[position].Role
+		}
+		record := parent.childKeyLocked(result.ConversationID, role)
+		if record == nil {
+			continue
 		}
 		record.spawnSpanID = step.Metadata.ToolCall.ID
-		a.Mu.Unlock()
 	}
 }
 
@@ -254,7 +548,11 @@ func (a *Agent) applyBackgroundTasks(state *cascadeState, patch *backgroundTasks
 					logPath = "//" + parsed.Host + logPath
 				}
 			}
-			slots[slot] = backgroundTask{rowKey: snapshot.TaskSnapshot.TaskID, title: snapshot.TaskSnapshot.Description, description: logPath, stepIndex: snapshot.TaskSnapshot.StepIndex, slot: slot}
+			slots[slot] = backgroundTask{
+				rowKey: snapshot.TaskSnapshot.TaskID, title: snapshot.TaskSnapshot.Description, description: logPath,
+				stepIndex: snapshot.TaskSnapshot.StepIndex, slot: slot,
+				workflow: snapshot.TaskSnapshot.ToolName == contracts.AntigravityToolRunWorkflow,
+			}
 		}
 		for slot := range slots {
 			if slot >= patch.TotalLength {
@@ -281,13 +579,32 @@ func (a *Agent) applyBackgroundTasks(state *cascadeState, patch *backgroundTasks
 		if !a.acceptsCascadeUpdate(state) {
 			return nil
 		}
-		providerkit.LogRegistryRefusal("antigravity", "upsert shell", state.sink.UpsertBackgroundTask(bgtask.Upsert{RowKey: task.rowKey, Kind: bgtask.KindShell, Title: task.title, TitleIsCommand: true, Description: task.description, Status: bgtask.StatusRunning}))
+		providerkit.LogRegistryRefusal("antigravity", "upsert background task", state.sink.UpsertBackgroundTask(task.upsert(state.id)))
 		if !a.acceptsCascadeUpdate(state) {
 			a.queueBackgroundTaskCloses(state, []backgroundTask{task}, bgtask.StatusStopped)
 			return nil
 		}
 	}
 	return a.finishRemovedBackgroundTasks(state, removed)
+}
+
+// upsert returns the running registry row of a background task of the cascade
+// cascadeID. A run_workflow task is a workflow row that heads the group of its
+// agents (linkWorkflowAgents). Any other task runs a shell command, which is
+// its title.
+func (task backgroundTask) upsert(cascadeID string) bgtask.Upsert {
+	if task.workflow {
+		label := workflowGroupLabel(task.title)
+		return bgtask.Upsert{
+			RowKey: task.rowKey, Kind: bgtask.KindWorkflow,
+			GroupKey: workflowGroupKey(cascadeID, task.stepIndex), GroupLabel: label,
+			Title: label, Description: task.description, Status: bgtask.StatusRunning,
+		}
+	}
+	return bgtask.Upsert{
+		RowKey: task.rowKey, Kind: bgtask.KindShell, Title: task.title, TitleIsCommand: true,
+		Description: task.description, Status: bgtask.StatusRunning,
+	}
 }
 
 func (a *Agent) finishRemovedBackgroundTasks(state *cascadeState, tasks []backgroundTask) error {
@@ -346,6 +663,19 @@ func hasBackgroundForStepLocked(state *cascadeState, index int) bool {
 	return false
 }
 
+// backgroundTaskCoversStepLocked reports whether a background task of the
+// step at index reports the step's end, so a reconnect need not follow the
+// step. A run_workflow task does not cover its step: only the step's later
+// frames state the agents that the workflow starts.
+func backgroundTaskCoversStepLocked(state *cascadeState, index int) bool {
+	for _, task := range state.background {
+		if task.stepIndex == index && !task.workflow {
+			return true
+		}
+	}
+	return false
+}
+
 func (a *Agent) backgroundForStep(state *cascadeState, index int) []backgroundTask {
 	a.Mu.Lock()
 	var tasks []backgroundTask
@@ -364,9 +694,9 @@ func (a *Agent) backgroundForStep(state *cascadeState, index int) []backgroundTa
 func (a *Agent) finishBackgroundStep(state *cascadeState, task backgroundTask, step antigravityStep) {
 	status := bgtask.StatusSucceeded
 	switch {
-	case step.Status == "CORTEX_STEP_STATUS_CANCELED":
+	case step.Status == contracts.AntigravityStepStatusCanceled:
 		status = bgtask.StatusStopped
-	case step.Status == "CORTEX_STEP_STATUS_ERROR" || step.RunCommand.ExitCode != 0:
+	case step.Status == contracts.AntigravityStepStatusError || step.RunCommand.ExitCode != 0:
 		status = bgtask.StatusFailed
 	}
 	a.queueBackgroundTaskCloses(state, []backgroundTask{task}, status)

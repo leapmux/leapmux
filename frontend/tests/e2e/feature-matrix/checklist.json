@@ -9821,11 +9821,11 @@
         "verified": true
       },
       "antigravity-cli": {
-        "support": "agent-limit",
-        "userNote": "The language-server stream has no workflow group model.",
-        "detailNote": "The language-server stream has no workflow group model. The Antigravity spec confirms that LeapMux exposes no corresponding feature.",
+        "support": "supported",
+        "userNote": "The Background tasks sidebar shows each agent of a run_workflow run as its own row, grouped under the workflow's description with the run itself.",
+        "detailNote": "Antigravity states each agent of a run_workflow run only in an agent card of the run_workflow step. The Worker opens a child agent, a registry row and a stream for each card, under the antigravity-workflow:<cascade>:<step> group of the run's own Workflow row (subagent.go linkWorkflowAgents). The Antigravity spec runs two workflow agents in Bypass, proves the group across a reload, and kills a workflow to prove that its rows close as stopped.",
         "spec": "frontend/tests/e2e/antigravity-cli/workflow-grouping.spec.ts",
-        "audit": "covered-negative",
+        "audit": "covered",
         "verified": true,
         "testStatus": "passed"
       }
@@ -15441,11 +15441,11 @@
         "verified": true
       },
       "antigravity-cli": {
-        "support": "agent-limit",
-        "userNote": "Antigravity has no separate code-execution tool or runtime result.",
-        "detailNote": "Antigravity has no separate code-execution tool or runtime result. The Antigravity spec confirms that LeapMux exposes no corresponding feature.",
+        "support": "supported",
+        "userNote": "Antigravity runs a Python script that the model writes through its run_workflow tool, and returns what the script prints or the error that stopped it. A script can start agents, and can call tools through call_tool when the call needs no new approval.",
+        "detailNote": "The run_workflow tool runs a Python script (agy's run-workflow skill): print output and the error of an uncaught exception come back in the tool result, and a call with WaitMsBeforeAsync up to 10000 returns within the same turn. The script calls tools through call_tool, which refuses a call that needs a new approval. The Antigravity spec runs an output script and a failing script through run_workflow in Bypass, and checks the native result, the transcript row and both across a reload.",
         "spec": "frontend/tests/e2e/antigravity-cli/code-execution.spec.ts",
-        "audit": "covered-negative",
+        "audit": "covered",
         "verified": true,
         "testStatus": "passed"
       }

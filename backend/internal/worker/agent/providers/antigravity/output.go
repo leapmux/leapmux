@@ -49,6 +49,7 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	record.raw = append(json.RawMessage(nil), raw...)
 	record.modelUsage = step.Metadata.ModelUsage
 	record.toolStep = isToolStep(step)
+	record.finish = step.Type == contracts.AntigravityStepTypeFinish
 	spanID := record.spanID
 	if spanID == "" {
 		spanID = step.Metadata.ToolCall.ID
@@ -62,8 +63,9 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	if step.Type == contracts.AntigravityStepTypePlannerResponse {
 		a.applyPlannerResponse(state, index, step)
 	}
-	if step.Type == contracts.AntigravityStepTypeInvokeSubagent {
-		a.linkSubagentResults(state, index, step)
+	a.linkChildren(state, index, step)
+	if step.runsWorkflow() && !isOpenStepStatus(step.Status) {
+		a.retireWorkflowAgents(state, index)
 	}
 	if step.Type == contracts.AntigravityStepTypeErrorMessage && !isOpenStepStatus(step.Status) {
 		a.Mu.Lock()
@@ -371,9 +373,6 @@ func (a *Agent) finalizeStep(state *cascadeState, index int, step antigravitySte
 	if step.Type == contracts.AntigravityStepTypePlannerResponse {
 		state.sink.ReportProgress(agent.CompleteModelProgress(stepMessageKey(state.id, index)))
 	}
-	if step.Type == contracts.AntigravityStepTypeInvokeSubagent {
-		a.linkSubagentResults(state, index, step)
-	}
 	for _, background := range a.backgroundForStep(state, index) {
 		a.finishBackgroundStep(state, background, step)
 	}
@@ -516,6 +515,60 @@ func (a *Agent) publishContextUsage(state *cascadeState, usage *contextWindowUsa
 	state.sink.BroadcastSessionInfo(map[string]any{contracts.SessionInfoKeyContextUsage: values})
 }
 
+// turnEndLocked decides how the cascade's turn ended. An interrupt by LeapMux
+// or a cancellation by the language server ends it interrupted, and the
+// second result reports that. Otherwise an error step that the turn held ends
+// it with an error, and so does a workflow agent's turn that the workflow
+// started and that ended without a call of finish (missedFinishLocked). Any
+// other turn ends with the completion of the caller. The caller holds a.Mu.
+func (state *cascadeState) turnEndLocked(completion agent.MessageCompletion) (agent.MessageCompletion, bool) {
+	switch {
+	case state.interrupted || state.runtimeCanceledLocked():
+		return agent.MessageCompletionInterrupted, true
+	case len(state.heldErrorStep) > 0:
+		return agent.MessageCompletionError, false
+	case completion == agent.MessageCompletionComplete && state.missedFinishLocked():
+		return agent.MessageCompletionError, false
+	default:
+		return completion, false
+	}
+}
+
+// missedFinishLocked reports whether the cascade is a workflow agent whose
+// turn the workflow started and that ended with no finish step. agy fails such
+// an agent: it asks the agent three times to call finish, then ends the turn
+// with no error step, and the workflow states the agent as failed. A turn
+// that answers the user's own input to the agent's tab needs no finish. The
+// caller holds a.Mu.
+func (state *cascadeState) missedFinishLocked() bool {
+	if state.parent == nil || len(state.inputReplies) > 0 {
+		return false
+	}
+	record := state.parent.childKeys[state.id]
+	if record == nil || record.groupKey == "" {
+		return false
+	}
+	for index := range state.turnSteps {
+		if step := state.steps[index]; step != nil && step.finish {
+			return false
+		}
+	}
+	return true
+}
+
+// childRowStatus is the final status of a child's registry row whose turn
+// ended with the completion.
+func childRowStatus(completion agent.MessageCompletion) bgtask.Status {
+	switch completion {
+	case agent.MessageCompletionInterrupted:
+		return bgtask.StatusStopped
+	case agent.MessageCompletionError:
+		return bgtask.StatusFailed
+	case agent.MessageCompletionComplete, agent.MessageCompletionFinished:
+	}
+	return bgtask.StatusSucceeded
+}
+
 func (a *Agent) endTurn(state *cascadeState, completion agent.MessageCompletion) error {
 	return a.endTurnWithTeardown(state, completion, false)
 }
@@ -529,12 +582,7 @@ func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.Messag
 		return nil
 	}
 	state.turnPhase = cascadeTurnFinalizing
-	interrupted := state.interrupted
-	if interrupted {
-		completion = agent.MessageCompletionInterrupted
-	} else if len(state.heldErrorStep) > 0 {
-		completion = agent.MessageCompletionError
-	}
+	completion, interrupted := state.turnEndLocked(completion)
 	heldErrorStep := append(json.RawMessage(nil), state.heldErrorStep...)
 	a.Mu.Unlock()
 	defer func() {
@@ -585,15 +633,7 @@ func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.Messag
 	}
 	a.endManualCompaction(state, compactionOutcome)
 	if state.parent != nil {
-		status := bgtask.StatusSucceeded
-		switch completion {
-		case agent.MessageCompletionInterrupted:
-			status = bgtask.StatusStopped
-		case agent.MessageCompletionError:
-			status = bgtask.StatusFailed
-		case agent.MessageCompletionComplete, agent.MessageCompletionFinished:
-		}
-		a.closeChildRow(state, status)
+		a.closeChildRow(state, childRowStatus(completion))
 	} else if !a.IsDiscardingOutput() {
 		frame := a.turnEndFrame(state, completion)
 		if err := state.sink.PersistTurnEnd(frame, agent.SpanInfo{}); !agent.OutputRetained(err) {
@@ -626,6 +666,7 @@ func (a *Agent) endTurnWithTeardown(state *cascadeState, completion agent.Messag
 	state.turnPhase = cascadeTurnIdle
 	state.sendInFlight = false
 	state.interrupted = false
+	state.canceledExecutionID = ""
 	state.heldErrorStep = nil
 	state.retryPending = false
 	seq := a.NextTurnSeq()
@@ -813,15 +854,8 @@ func (a *Agent) closeIdleChildOnUpdate(state *cascadeState) error {
 		a.Mu.Unlock()
 		return nil
 	}
-	status := bgtask.StatusSucceeded
-	completion := agent.MessageCompletionComplete
-	if state.interrupted {
-		status = bgtask.StatusStopped
-		completion = agent.MessageCompletionInterrupted
-	} else if len(state.heldErrorStep) > 0 {
-		status = bgtask.StatusFailed
-		completion = agent.MessageCompletionError
-	}
+	completion, _ := state.turnEndLocked(agent.MessageCompletionComplete)
+	status := childRowStatus(completion)
 	heldErrorStep := append(json.RawMessage(nil), state.heldErrorStep...)
 	a.Mu.Unlock()
 	if !a.IsDiscardingOutput() && len(heldErrorStep) > 0 {
@@ -844,6 +878,7 @@ func (a *Agent) closeIdleChildOnUpdate(state *cascadeState) error {
 		state.heldErrorStep = nil
 		state.retryPending = false
 		state.interrupted = false
+		state.canceledExecutionID = ""
 	}
 	a.Mu.Unlock()
 	return nil

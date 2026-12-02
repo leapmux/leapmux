@@ -48,7 +48,8 @@ type antigravityControl struct {
 	completedInteractions int
 	// permission is the requested permission that the automatic approval
 	// policy reads. It is nil for a question, and for a permission whose
-	// resource LeapMux cannot read, which only the user answers.
+	// resource LeapMux cannot read: only Bypass answers that one without the
+	// user (autoAnswer).
 	permission       *permissionInteraction
 	approvalClaimed  bool
 	published        bool
@@ -98,8 +99,8 @@ func newInteractionControl(cascadeID, trajectoryID string, index int, step antig
 	}
 	if kind == antigravityControlPermission {
 		// The prompt reads a permission leniently (ReadControlRequest), so a
-		// permission that the policy cannot read is still published, for the
-		// user to answer.
+		// permission that the policy cannot read is still published for the
+		// user, unless Bypass answers it.
 		var interaction struct {
 			Permission *permissionInteraction `json:"permission"`
 		}
@@ -246,8 +247,25 @@ func (a *Agent) stepControlLocked(state *cascadeState, trajectoryID string, step
 // current. Publication and steer-input binding run as separate queued writes
 // so a transient binding failure retries only the binding and never republishes
 // or drops cancellation of an already-published control.
+// controlOwner is the cascade whose tab holds the control requests of the
+// cascade: the top of its cascade tree, which is the parent's tab. A child's
+// request in its own tab gave the parent no sign that the child waits for the
+// user, so a workflow that waited on one looked hung. Claude Code shows a
+// subagent's request in the parent's tab too. The request takes the owner's
+// session, because the Worker refuses an answer to a request of another
+// session than the agent's own. The answer still reaches the child: the
+// request's payload states the child's cascade (executeControlReply).
+func (state *cascadeState) controlOwner() *cascadeState {
+	for state.parent != nil {
+		state = state.parent
+	}
+	return state
+}
+
 func (a *Agent) publishControl(state *cascadeState, control *antigravityControl) {
-	queue := state.sink.OutputQueue()
+	owner := state.controlOwner()
+	sink := owner.sink
+	queue := sink.OutputQueue()
 	a.Mu.Lock()
 	if !a.controlCurrentLocked(state, control) {
 		a.Mu.Unlock()
@@ -267,37 +285,40 @@ func (a *Agent) publishControl(state *cascadeState, control *antigravityControl)
 		return
 	}
 	request := agent.ControlRequest{
-		RequestID: control.requestID, InstanceID: control.instanceID, Payload: control.payload, AgentSessionID: control.cascadeID,
-		NativeTurnID: control.executionID,
+		RequestID: control.requestID, InstanceID: control.instanceID, Payload: control.payload, AgentSessionID: owner.id,
 	}
-	owner := agent.NewOutputOwner()
+	if owner == state {
+		// A child's execution is no turn of the tab that holds its request.
+		request.NativeTurnID = control.executionID
+	}
+	publicationOwner := agent.NewOutputOwner()
 	bindOwner := agent.NewOutputOwner()
-	control.publicationOwner = owner
+	control.publicationOwner = publicationOwner
 	control.steerOwner = bindOwner
 	tickets := queue.Append(
 		agent.OutputWrite{
-			Owner: owner, ScopeID: request.RequestID, RetainedBytes: len(request.Payload), Label: "publish the Antigravity control request",
+			Owner: publicationOwner, ScopeID: request.RequestID, RetainedBytes: len(request.Payload), Label: "publish the Antigravity control request",
 			Run: func() error {
 				a.Mu.Lock()
 				current := a.controlCurrentLocked(state, control)
 				a.Mu.Unlock()
 				if !current {
-					a.finishControlPublication(control, owner, false)
+					a.finishControlPublication(control, publicationOwner, false)
 					return nil
 				}
-				if err := state.sink.PublishControlRequest(request); err != nil {
+				if err := sink.PublishControlRequest(request); err != nil {
 					return err
 				}
 				a.Mu.Lock()
 				current = a.controlCurrentLocked(state, control)
-				if control.publicationOwner == owner {
+				if control.publicationOwner == publicationOwner {
 					control.publicationOwner = nil
 					control.publication = nil
 					control.published = current
 				}
 				a.Mu.Unlock()
 				if !current {
-					state.sink.CancelControlRequestInstance(request.RequestID, request.InstanceID)
+					sink.CancelControlRequestInstance(request.RequestID, request.InstanceID)
 				}
 				return nil
 			},
@@ -327,7 +348,7 @@ func (a *Agent) publishControl(state *cascadeState, control *antigravityControl)
 // The stream can deliver a control before the echo it follows. Refresh
 // its binding in the same output queue that publishes the control.
 func (a *Agent) refreshSteerControlInputs(state *cascadeState, executionID string) {
-	queue := state.sink.OutputQueue()
+	queue := state.controlOwner().sink.OutputQueue()
 	a.Mu.Lock()
 	var updates []agent.OutputWrite
 	for _, control := range state.controls {
@@ -347,7 +368,15 @@ func (a *Agent) refreshSteerControlInputs(state *cascadeState, executionID strin
 
 // setSteerControlInputs runs in the control's output queue. The stored
 // request instance limits the binding to this publication.
+//
+// A child's control binds no steer. Its request is in the parent's tab
+// (controlOwner), and the Worker reads a binding only for the inputs of the
+// agent whose tab holds the request, while a steer of the child is an input of
+// the child.
 func (a *Agent) setSteerControlInputs(state *cascadeState, control *antigravityControl, refresh bool) error {
+	if state.parent != nil {
+		return nil
+	}
 	a.Mu.Lock()
 	if !control.published || control.executionID == "" || !a.controlCurrentLocked(state, control) {
 		a.Mu.Unlock()
@@ -403,7 +432,7 @@ func (a *Agent) retireControl(state *cascadeState, control *antigravityControl) 
 		steerBinding.Queue().ClearOwner(steerOwner)
 	}
 	if published {
-		state.sink.CancelControlRequestInstance(control.requestID, control.instanceID)
+		state.controlOwner().sink.CancelControlRequestInstance(control.requestID, control.instanceID)
 	}
 }
 
@@ -432,25 +461,24 @@ func (a *Agent) retireAllInteractions(state *cascadeState) {
 	}
 }
 
-func knownPermissionAction(action string) bool {
-	switch action {
-	case contracts.AntigravityPermissionActionCommand, contracts.AntigravityPermissionActionReadFile,
-		contracts.AntigravityPermissionActionWriteFile, contracts.AntigravityPermissionActionMcp:
-		return true
-	default:
-		return false
-	}
-}
-
+// autoAnswer reports whether the permission mode answers a requested
+// permission without the user. The caller has already established that the
+// interaction is a permission.
+//
+//   - Bypass allows every permission, whatever its action and whatever the
+//     shape of its resource. The answer reads no field of the permission. The
+//     language server also asks for actions that LeapMux has no title for,
+//     such as `unsandboxed` for a workflow script outside a trusted workspace,
+//     and a bypass agent must not stop for one.
+//   - Accept-edits allows a file write inside the workspace. A permission
+//     whose resource LeapMux cannot read (nil) goes to the user.
 func (a *Agent) autoAnswer(mode string, permission *permissionInteraction) bool {
-	if permission == nil || !knownPermissionAction(permission.Resource.Action) {
-		return false
-	}
 	switch mode {
 	case contracts.AntigravityModeBypass:
 		return true
 	case contracts.AntigravityModeAcceptEdits:
-		return permission.Resource.Action == contracts.AntigravityPermissionActionWriteFile && pathWithinWorkspace(a.workspace, permission.Resource.Target)
+		return permission != nil && permission.Resource.Action == contracts.AntigravityPermissionActionWriteFile &&
+			pathWithinWorkspace(a.workspace, permission.Resource.Target)
 	default:
 		return false
 	}

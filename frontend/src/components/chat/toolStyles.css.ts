@@ -417,20 +417,23 @@ export const toolImageRow = style({
   marginBottom: 'var(--space-1)',
 })
 
-// The SendMessage card's recipient, when it resolves to a subagent tab.
+// A link to a subagent's tab inside a one-line tool header. `SubagentLink`
+// (./results/SubagentLink.tsx) is its one user: it draws the recipient of a
+// SendMessage card and the identity of an agent card, when the registry row
+// owns a transcript.
 //
 // `controlReset`, because Oat's base layer paints every `button` as a solid
 // primary pill -- inline-flex, 8px/16px padding, a border and a radius -- and a
 // class that sets only colour leaves all of it standing. Without the reset the
-// recipient rendered as a filled button inside the one-line tool header, and the
-// row changed height the moment the registry hydrated and turned the plain span
-// into that button.
+// link rendered as a filled button inside the one-line tool header, and the row
+// changed height the moment the registry hydrated and turned the plain span into
+// that button.
 //
 // That reset is LAYERED, so it cannot erase the clipping that `clippedText`
 // declares, or the colours below. A bare `{ all: 'unset' }` in this list could:
 // it ties with `clippedText` on specificity and wins whenever the bundler emits
-// `~/styles/shared.css.ts` first, and the recipient then wraps instead of ending
-// in an ellipsis.
+// `~/styles/shared.css.ts` first, and the link then wraps instead of ending in an
+// ellipsis.
 export const toolRecipientLink = style([
   controlReset,
   clippedText,

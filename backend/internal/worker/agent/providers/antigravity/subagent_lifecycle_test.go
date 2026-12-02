@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"sync"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -514,12 +516,7 @@ func TestAntigravityClearTimeoutCompensatesRetiredSetup(t *testing.T) {
 			}
 			t.Cleanup(func() {
 				unblock()
-				a.Mu.Lock()
-				cancel, group := a.streamCancel, a.streamWG
-				a.Mu.Unlock()
-				cancel()
-				group.Wait()
-				oldGroup.Wait()
+				stopTestStreams(a, oldGroup)
 			})
 			a.startCascadeWorker(retired, work)
 			receiveTestValue(t, entered)
@@ -663,14 +660,7 @@ func TestAntigravityClearClosesRemovedShellDuringReconciliation(t *testing.T) {
 		}
 	})
 	oldGroup := a.streamWG
-	t.Cleanup(func() {
-		a.Mu.Lock()
-		cancel, group := a.streamCancel, a.streamWG
-		a.Mu.Unlock()
-		cancel()
-		group.Wait()
-		oldGroup.Wait()
-	})
+	t.Cleanup(func() { stopTestStreams(a, oldGroup) })
 	retired := a.root
 	require.NoError(t, sink.UpsertBackgroundTask(bgtask.Upsert{RowKey: "removed-shell", Kind: bgtask.KindShell, Status: bgtask.StatusRunning}))
 	retired.background["removed-shell"] = backgroundTask{rowKey: "removed-shell", stepIndex: 2, slot: 0}
@@ -813,14 +803,7 @@ func installClearTestRPC(t *testing.T, a *Agent) (chan string, chan struct{}) {
 		}
 	})
 	oldGroup := a.streamWG
-	t.Cleanup(func() {
-		a.Mu.Lock()
-		cancel, group := a.streamCancel, a.streamWG
-		a.Mu.Unlock()
-		cancel()
-		group.Wait()
-		oldGroup.Wait()
-	})
+	t.Cleanup(func() { stopTestStreams(a, oldGroup) })
 	return canceled, opened
 }
 func TestAntigravityClearCancelsAcceptedInputBeforeRunning(t *testing.T) {
@@ -1106,4 +1089,325 @@ func TestAntigravityInterruptChildIdleAndCancelRollback(t *testing.T) {
 		a2.Mu.Unlock()
 		assert.False(t, interrupted2, "failed active child cancel must roll back child.interrupted")
 	})
+}
+
+// commandStep is a run_command step of the execution executionID.
+func commandStep(status, executionID string) json.RawMessage {
+	return json.RawMessage(fmt.Sprintf(`{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":%q,"metadata":{"executionId":%q,"toolCall":{"id":"command-%s","name":"run_command"}},"runCommand":{"commandLine":"rg -n tabActive"}}`,
+		status, executionID, executionID))
+}
+
+// commandUpdate is a frame of the cascade status that states one command step
+// at index, in the step status, of the execution executionID.
+func commandUpdate(cascadeStatus string, index int, stepStatus, executionID string) agentStateUpdate {
+	return updateWithSteps(cascadeStatus, []int{index}, []json.RawMessage{commandStep(stepStatus, executionID)})
+}
+
+// terminationMetadata is the executor metadata that states the end of the
+// execution executionID for the reason that the language server states.
+func terminationMetadata(reason, executionID string) json.RawMessage {
+	return json.RawMessage(fmt.Sprintf(`{"terminationReason":%q,"executionId":%q,"lastStepIdx":0}`, reason, executionID))
+}
+
+// idleAfter is the idle frame that ends the execution executionID for the
+// reason that the language server states.
+func idleAfter(reason, executionID string) agentStateUpdate {
+	return agentStateUpdate{Status: cascadeStatusIdle, ExecutorMetadata: terminationMetadata(reason, executionID)}
+}
+
+// The language server cancels a child cascade itself when the parent kills
+// the workflow that started it, or when a stop of the parent cancels the
+// tree. The child's row must close as stopped, not as succeeded.
+func TestAntigravityChildCanceledByTheRuntimeClosesAsStopped(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		frames func() []agentStateUpdate
+		status bgtask.Status
+	}{
+		{
+			name: "canceled in the idle frame",
+			frames: func() []agentStateUpdate {
+				return []agentStateUpdate{
+					commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusWaiting, "run-1"),
+					func() agentStateUpdate {
+						update := idleAfter(executorTerminationUserCanceled, "run-1")
+						update.MainTrajectory = commandUpdate("", 0, contracts.AntigravityStepStatusCanceled, "run-1").MainTrajectory
+						return update
+					}(),
+				}
+			},
+			status: bgtask.StatusStopped,
+		},
+		{
+			name: "canceled before the idle frame",
+			frames: func() []agentStateUpdate {
+				canceled := commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusCanceled, "run-1")
+				canceled.ExecutorMetadata = terminationMetadata(executorTerminationUserCanceled, "run-1")
+				return []agentStateUpdate{
+					commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusRunning, "run-1"),
+					canceled,
+					{Status: cascadeStatusIdle},
+				}
+			},
+			status: bgtask.StatusStopped,
+		},
+		{
+			name: "finished normally",
+			frames: func() []agentStateUpdate {
+				return []agentStateUpdate{
+					commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusDone, "run-1"),
+					idleAfter("EXECUTOR_TERMINATION_REASON_NO_TOOL_CALL", "run-1"),
+				}
+			},
+			status: bgtask.StatusSucceeded,
+		},
+		{
+			// A cancellation of an earlier execution says nothing about the
+			// turn that ends now.
+			name: "canceled in another execution",
+			frames: func() []agentStateUpdate {
+				return []agentStateUpdate{
+					commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusDone, "run-2"),
+					idleAfter(executorTerminationUserCanceled, "run-1"),
+				}
+			},
+			status: bgtask.StatusSucceeded,
+		},
+		{
+			name: "canceled with no execution",
+			frames: func() []agentStateUpdate {
+				return []agentStateUpdate{
+					commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusDone, "run-1"),
+					idleAfter(executorTerminationUserCanceled, ""),
+				}
+			},
+			status: bgtask.StatusSucceeded,
+		},
+		{
+			name: "executor metadata that LeapMux cannot read",
+			frames: func() []agentStateUpdate {
+				idle := agentStateUpdate{Status: cascadeStatusIdle, ExecutorMetadata: json.RawMessage(`{"terminationReason":5,"executionId":["run-1"]}`)}
+				return []agentStateUpdate{
+					commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusDone, "run-1"),
+					idle,
+				}
+			},
+			status: bgtask.StatusSucceeded,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, sink, child := childLifecycleTestAgent(t)
+			for _, frame := range tc.frames() {
+				require.NoError(t, a.applyUpdate(child, frame, false))
+			}
+			row, ok := sink.BackgroundTask(child.id)
+			require.True(t, ok)
+			assert.Equal(t, tc.status, row.Status)
+			assert.False(t, row.EndedAt.IsZero(), "the idle frame closes the row")
+			a.Mu.Lock()
+			interrupted := child.interrupted
+			a.Mu.Unlock()
+			assert.False(t, interrupted, "the closed turn leaves no interruption behind")
+		})
+	}
+}
+
+// After a canceled turn, a new turn of the child that ends normally closes as
+// succeeded again.
+func TestAntigravityChildTurnAfterACancellationSucceeds(t *testing.T) {
+	a, sink, child := childLifecycleTestAgent(t)
+	require.NoError(t, a.applyUpdate(child, commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusRunning, "run-1"), false))
+	require.NoError(t, a.applyUpdate(child, idleAfter(executorTerminationUserCanceled, "run-1"), false))
+	row, _ := sink.BackgroundTask(child.id)
+	require.Equal(t, bgtask.StatusStopped, row.Status)
+
+	require.NoError(t, a.applyUpdate(child, commandUpdate(cascadeStatusRunning, 1, contracts.AntigravityStepStatusDone, "run-2"), false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	row, _ = sink.BackgroundTask(child.id)
+	assert.Equal(t, bgtask.StatusSucceeded, row.Status, "the stale cancellation of run-1 does not reach run-2")
+}
+
+// A turn can continue in a new execution after an earlier one ended, as after
+// a steer. A cancellation of the earlier execution does not mark the turn
+// that the later execution ended.
+func TestAntigravityCancellationOfAnEarlierExecutionOfTheTurnIsIgnored(t *testing.T) {
+	a, sink, child := childLifecycleTestAgent(t)
+	canceled := commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusCanceled, "run-1")
+	canceled.ExecutorMetadata = terminationMetadata(executorTerminationUserCanceled, "run-1")
+	require.NoError(t, a.applyUpdate(child, canceled, false))
+	require.NoError(t, a.applyUpdate(child, commandUpdate(cascadeStatusRunning, 1, contracts.AntigravityStepStatusDone, "run-2"), false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusIdle}, false))
+	row, ok := sink.BackgroundTask(child.id)
+	require.True(t, ok)
+	assert.Equal(t, bgtask.StatusSucceeded, row.Status)
+}
+
+func TestReadExecutorTermination(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		raw  string
+		want executorTermination
+		ok   bool
+	}{
+		{name: "no metadata", raw: ``},
+		{name: "null metadata", raw: `null`},
+		{name: "no termination yet", raw: `{"numGeneratorInvocations":1,"lastStepIdx":3}`},
+		{name: "a reason of another type", raw: `{"terminationReason":5,"executionId":"run-1"}`},
+		{name: "metadata that is not an object", raw: `"canceled"`},
+		{
+			name: "a canceled execution",
+			raw:  `{"terminationReason":"EXECUTOR_TERMINATION_REASON_USER_CANCELED","executionId":"run-1","cascadeConfig":{"plannerConfig":{}}}`,
+			want: executorTermination{Reason: executorTerminationUserCanceled, ExecutionID: "run-1"},
+			ok:   true,
+		},
+		{
+			name: "a reason with no execution",
+			raw:  `{"terminationReason":"EXECUTOR_TERMINATION_REASON_NO_TOOL_CALL"}`,
+			want: executorTermination{Reason: "EXECUTOR_TERMINATION_REASON_NO_TOOL_CALL"},
+			ok:   true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, ok := readExecutorTermination(json.RawMessage(tc.raw))
+			assert.Equal(t, tc.ok, ok)
+			assert.Equal(t, tc.want, got)
+		})
+	}
+}
+
+// The latest termination that the language server states wins: a later
+// termination of the same execution for another reason withdraws an earlier
+// cancellation.
+func TestAntigravityLaterTerminationReplacesACancellation(t *testing.T) {
+	a, sink, child := childLifecycleTestAgent(t)
+	require.NoError(t, a.applyUpdate(child, commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusDone, "run-1"), false))
+	require.NoError(t, a.applyUpdate(child, agentStateUpdate{Status: cascadeStatusRunning, ExecutorMetadata: terminationMetadata(executorTerminationUserCanceled, "run-1")}, false))
+	require.NoError(t, a.applyUpdate(child, idleAfter("EXECUTOR_TERMINATION_REASON_NO_TOOL_CALL", "run-1"), false))
+	row, ok := sink.BackgroundTask(child.id)
+	require.True(t, ok)
+	assert.Equal(t, bgtask.StatusSucceeded, row.Status)
+}
+
+// The language server repeats the executor metadata of the latest execution
+// on later frames, such as the full state that a reconnect sends. A repeated
+// cancellation of a turn that already ended must not mark a step that the
+// cascade persists while it is idle.
+func TestAntigravityRepeatedCancellationLeavesNoInterruptionBehind(t *testing.T) {
+	a, sink, child := childLifecycleTestAgent(t)
+	require.NoError(t, a.applyUpdate(child, commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusRunning, "run-1"), false))
+	require.NoError(t, a.applyUpdate(child, idleAfter(executorTerminationUserCanceled, "run-1"), false))
+	row, ok := sink.BackgroundTask(child.id)
+	require.True(t, ok)
+	require.Equal(t, bgtask.StatusStopped, row.Status)
+
+	require.NoError(t, a.applyUpdate(child, idleAfter(executorTerminationUserCanceled, "run-1"), false))
+	require.NoError(t, a.applyUpdate(child, commandUpdate("", 1, contracts.AntigravityStepStatusDone, "run-1"), false))
+	a.Mu.Lock()
+	interrupted := child.interrupted
+	a.Mu.Unlock()
+	assert.False(t, interrupted, "an idle cascade holds no interruption")
+	message, ok := messageWithKey(sink.Child(child.childAgentID), stepMessageKey(child.id, 1))
+	require.True(t, ok, "the step that finished while idle is persisted")
+	assert.Equal(t, agent.MessageCompletionComplete, message.Completion)
+}
+
+// A root whose last turn the language server canceled can still finish a
+// background step while it is idle. A repeated cancellation frame must not
+// mark that step as interrupted.
+func TestAntigravityRepeatedCancellationLeavesABackgroundStepComplete(t *testing.T) {
+	a, sink := testAgent(t)
+	running := commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusRunning, "run-1")
+	running.BackgroundTasks = shellTaskPatch(t, "cascade/task-0", 0)
+	feedUpdate(t, a, running)
+	feedUpdate(t, a, idleAfter(executorTerminationUserCanceled, "run-1"))
+	feedUpdate(t, a, idleAfter(executorTerminationUserCanceled, "run-1"))
+	finished := commandUpdate("", 0, contracts.AntigravityStepStatusDone, "run-1")
+	finished.BackgroundTasks = &backgroundTasksPatch{TotalLength: 0}
+	feedUpdate(t, a, finished)
+	message, ok := messageWithKey(sink, stepMessageKey("cascade", 0))
+	require.True(t, ok, "the finished background step is persisted")
+	assert.Equal(t, agent.MessageCompletionComplete, message.Completion)
+}
+
+// A turn can end canceled before the language server states any step of the
+// canceled execution, as when the parent kills a workflow whose agent has not
+// started its first step yet. No step contradicts the cancellation, so the
+// child's row closes as stopped.
+func TestAntigravityCancellationWithoutAStepOfTheExecutionClosesAsStopped(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		frames func(child *cascadeState) []agentStateUpdate
+	}{
+		{
+			name: "no step in the turn",
+			frames: func(*cascadeState) []agentStateUpdate {
+				return []agentStateUpdate{{Status: cascadeStatusRunning}, idleAfter(executorTerminationUserCanceled, "run-1")}
+			},
+		},
+		{
+			name: "every step below the resume point",
+			frames: func(child *cascadeState) []agentStateUpdate {
+				child.seededCount = 1
+				return []agentStateUpdate{
+					commandUpdate(cascadeStatusRunning, 0, contracts.AntigravityStepStatusRunning, "run-1"),
+					idleAfter(executorTerminationUserCanceled, "run-1"),
+				}
+			},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, sink, child := childLifecycleTestAgent(t)
+			for _, frame := range tc.frames(child) {
+				require.NoError(t, a.applyUpdate(child, frame, false))
+			}
+			row, ok := sink.BackgroundTask(child.id)
+			require.True(t, ok)
+			assert.Equal(t, bgtask.StatusStopped, row.Status)
+		})
+	}
+}
+
+// messageWithKey returns the last message that the sink recorded for the
+// idempotency key.
+func messageWithKey(sink *agenttest.Sink, key string) (agenttest.Message, bool) {
+	messages := sink.Messages()
+	for index := len(messages) - 1; index >= 0; index-- {
+		if messages[index].IdempotencyKey == key {
+			return messages[index], true
+		}
+	}
+	return agenttest.Message{}, false
+}
+
+// shellTaskPatch is a background-task patch that lists one run_command task
+// of the step at stepIndex.
+func shellTaskPatch(t *testing.T, taskID string, stepIndex int) *backgroundTasksPatch {
+	t.Helper()
+	raw, err := json.Marshal(map[string]any{
+		"indices": []int{0}, "totalLength": 1,
+		"backgroundTasks": []any{map[string]any{"taskSnapshot": map[string]any{
+			"taskId": taskID, "toolName": contracts.AntigravityToolRunCommand, "description": "sleep 30",
+			"stepIndex": stepIndex, "logUri": "file:///tmp/" + stepMessageKey("task", stepIndex) + ".log",
+		}}},
+	})
+	require.NoError(t, err)
+	var patch backgroundTasksPatch
+	require.NoError(t, json.Unmarshal(raw, &patch))
+	return &patch
+}
+
+// stopTestStreams ends the agent's current streams and waits for them, and
+// then waits for each stream group that the agent retired before. Register it
+// after the test language server (testAntigravityRPC): cleanups run last
+// first, and the server's close waits for each stream handler that is still
+// open.
+func stopTestStreams(a *Agent, retired ...*sync.WaitGroup) {
+	a.Mu.Lock()
+	cancel, group := a.streamCancel, a.streamWG
+	a.Mu.Unlock()
+	cancel()
+	group.Wait()
+	for _, wait := range retired {
+		wait.Wait()
+	}
 }

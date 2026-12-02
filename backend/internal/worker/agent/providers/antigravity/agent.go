@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"maps"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -106,6 +108,29 @@ type cascadeState struct {
 
 	// A native /compact input starts progress. Its checkpoint carries the same execution ID.
 	manualCompactionExecutionID *string
+
+	// canceledExecutionID is the execution that the language server reported
+	// canceled (executorTerminationUserCanceled). A runtime cancellation does
+	// not pass through interruptCascade, so the end of the turn reads it here
+	// (runtimeCanceledLocked). The turn end and each idle frame clear it, so a
+	// later frame that repeats the same metadata cannot mark a later step.
+	canceledExecutionID string
+	// nextChildPosition is the position of the next child that the cascade
+	// registers (childKeyLocked).
+	nextChildPosition int
+	// streamCancel ends the stream worker of the cascade alone
+	// (startCascadeWorker), so a workflow agent's stream can close while the
+	// rest of the agent streams on (retireLocked).
+	streamCancel context.CancelFunc
+	// retireAtIdle marks a workflow agent whose workflow ended while the agent
+	// still worked. Its idle frame retires it (retireLocked).
+	retireAtIdle bool
+	// revivedAt is the time at which the language server created the
+	// send_message step that revived this stored child (linkMessageRecipient).
+	// The child's stream starts at the first step that the language server
+	// created at or after it (revivalBoundary). It is zero for every other
+	// cascade.
+	revivedAt time.Time
 }
 
 type cascadeTurnPhase uint8
@@ -134,6 +159,8 @@ type stepState struct {
 	toolStep           bool
 	modelUsage         antigravityModelUsage
 	raw                json.RawMessage
+	// finish marks the step that ends a workflow agent with its report.
+	finish bool
 }
 
 type childKey struct {
@@ -144,6 +171,19 @@ type childKey struct {
 	refused     bool
 	linked      bool
 	state       *cascadeState
+
+	// groupKey and groupLabel group the registry row of a workflow agent with
+	// the row of its workflow (workflowGroupKey). Both are empty for a
+	// subagent.
+	groupKey   string
+	groupLabel string
+	// position is the order in which the cascade first registered the child.
+	// ensureChildren opens children in this order, so the registry lists the
+	// agents of a workflow in the order of its cards.
+	position int
+	// revivedAt is the creation time of the send_message step that revived a
+	// stored child. ensureOneChild hands it to the child's cascade.
+	revivedAt time.Time
 }
 
 type backgroundTask struct {
@@ -152,6 +192,9 @@ type backgroundTask struct {
 	description string
 	stepIndex   int
 	slot        int
+	// workflow marks the background task of a run_workflow step, whose title
+	// is prose and not a command.
+	workflow bool
 }
 
 var (
@@ -244,12 +287,15 @@ func (a *Agent) startCascadeWorker(state *cascadeState, work func(context.Contex
 	}
 	done := make(chan struct{})
 	state.streamDone = done
-	ctx, group := a.streamCtx, a.streamWG
+	ctx, cancel := context.WithCancel(a.streamCtx)
+	state.streamCancel = cancel
+	group := a.streamWG
 	group.Add(1)
 	a.Mu.Unlock()
 	go func() {
 		defer group.Done()
 		defer close(done)
+		defer cancel()
 		work(ctx, state)
 	}()
 	return true
@@ -347,6 +393,9 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 	state.updateMu.Lock()
 	defer state.updateMu.Unlock()
 	queue := a.sink.OutputQueue()
+	// The metadata can carry the whole cascade config, so it is read before
+	// the agent-wide lock.
+	termination, terminated := readExecutorTermination(update.ExecutorMetadata)
 	a.Mu.Lock()
 	if a.IsDiscardingOutput() || a.cascades[state.id] != state || state.generation != a.generation || state.closed {
 		a.Mu.Unlock()
@@ -354,6 +403,10 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 	}
 	firstEver := !state.seenUpdate
 	state.seenUpdate = true
+	// The first frame of a revived child starts at its revival boundary, so
+	// each step in it belongs to the turn that the message started, even when
+	// the turn ended before the stream opened (revivalBoundary).
+	revivedFrame := firstEver && !state.revivedAt.IsZero()
 	if update.TrajectoryID != "" {
 		if update.TrajectoryID != state.trajectoryID {
 			state.stepCount = 0
@@ -364,14 +417,17 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 	if patch.TotalLength > 0 {
 		state.stepCount = patch.TotalLength
 	}
-	for childID, child := range update.Subtrajectories {
-		record := state.childKeys[childID]
-		if record == nil {
-			record = &childKey{}
-			state.childKeys[childID] = record
+	if terminated {
+		state.canceledExecutionID = ""
+		if termination.Reason == executorTerminationUserCanceled {
+			state.canceledExecutionID = termination.ExecutionID
 		}
-		if child.Metadata.SubagentSpec.Role != "" {
-			record.role = child.Metadata.SubagentSpec.Role
+	}
+	for _, childID := range slices.Sorted(maps.Keys(update.Subtrajectories)) {
+		child := update.Subtrajectories[childID]
+		record := state.childKeyLocked(childID, child.Metadata.SubagentSpec.Role)
+		if record == nil {
+			continue
 		}
 		if firstEver && state.stored {
 			record.stored = true
@@ -425,7 +481,7 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 		}
 		a.Mu.Unlock()
 		step, err := decodeStep(raw)
-		if isNew && (state.parent == nil || (update.Status != "" && update.Status != cascadeStatusIdle) || (update.Status == "" && err == nil && isOpenStepStatus(step.Status))) {
+		if isNew && (state.parent == nil || revivedFrame || (update.Status != "" && update.Status != cascadeStatusIdle) || (update.Status == "" && err == nil && isOpenStepStatus(step.Status))) {
 			a.beginTurn(state)
 		}
 		if !a.acceptsCascadeUpdate(state) {
@@ -468,6 +524,19 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 		if err := a.closeIdleChildOnUpdate(state); err != nil {
 			return err
 		}
+		// The idle frame ends whatever execution its metadata states. A later
+		// frame that repeats the metadata must not mark a step that the idle
+		// cascade persists, such as the end of a background task.
+		a.Mu.Lock()
+		state.canceledExecutionID = ""
+		var retire context.CancelFunc
+		if state.retireAtIdle {
+			retire = state.retireLocked()
+		}
+		a.Mu.Unlock()
+		if retire != nil {
+			retire()
+		}
 	}
 	a.ensureChildren(state)
 	a.Mu.Lock()
@@ -476,6 +545,30 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 	}
 	a.Mu.Unlock()
 	return nil
+}
+
+// runtimeCanceledLocked reports whether the language server canceled the
+// execution that ended the cascade's turn. The language server cancels a
+// child itself when the parent kills the workflow that started it, or when a
+// stop of the parent cancels the tree, and the child's row must then close as
+// stopped, not as succeeded.
+//
+// The turn's last step states the execution that ended it. A cancellation of
+// an earlier execution says nothing about how the turn ended: the turn can
+// continue in a new execution after one ended. A turn with no step of any
+// execution has nothing that contradicts the cancellation, as when the parent
+// kills a workflow before its agent states a step. The caller holds a.Mu.
+func (state *cascadeState) runtimeCanceledLocked() bool {
+	if state.canceledExecutionID == "" {
+		return false
+	}
+	last, lastExecution := -1, ""
+	for index := range state.turnSteps {
+		if record := state.steps[index]; record != nil && record.executionID != "" && index > last {
+			last, lastExecution = index, record.executionID
+		}
+	}
+	return lastExecution == "" || lastExecution == state.canceledExecutionID
 }
 
 func (a *Agent) firstOpenIndexLocked(state *cascadeState) int {
@@ -487,7 +580,9 @@ func (a *Agent) firstOpenIndexLocked(state *cascadeState) int {
 		if step.consumed {
 			continue
 		}
-		if hasBackgroundForStepLocked(state, index) && isOpenStepStatus(step.status) && step.liveOutputAccepted {
+		// A reconnect skips an open background step, because its task reports
+		// its end (finishRemovedBackgroundTasks).
+		if backgroundTaskCoversStepLocked(state, index) && isOpenStepStatus(step.status) && step.liveOutputAccepted {
 			continue
 		}
 		return index
@@ -580,6 +675,7 @@ func (a *Agent) HandleOutput(content []byte) {
 }
 
 func (a *Agent) childState(childKey string) (*cascadeState, error) {
+	a.installRegisteredChild(childKey)
 	a.Mu.Lock()
 	state := a.cascades[childKey]
 	if !a.cascadeCurrentLocked(state) {

@@ -155,6 +155,42 @@ describe('groupBackgroundTasks', () => {
     expect(grouped.groups.map(g => g.key)).toEqual(['g1', 'g2'])
     expect(grouped.groups[0]?.items.map(i => i.rowKey)).toEqual(['g1a', 'g1b'])
   })
+
+  it('takes the label of a later row when the first row has none', () => {
+    const grouped = groupBackgroundTasks([
+      item({ rowKey: 'agent', groupKey: 'g1' }),
+      item({
+        rowKey: 'run',
+        kind: 'workflow',
+        groupKey: 'g1',
+        groupLabel: 'One',
+      }),
+    ])
+    expect(grouped.groups[0]?.label).toBe('One')
+  })
+
+  it('treats a label of only spaces as no label', () => {
+    const grouped = groupBackgroundTasks([
+      item({ rowKey: 'agent', groupKey: 'g1', groupLabel: '  ' }),
+      item({ rowKey: 'other', groupKey: 'g1', groupLabel: 'Other' }),
+    ])
+    expect(grouped.groups[0]?.label).toBe('Other')
+  })
+
+  it('heads an unlabeled workflow group as Workflow', () => {
+    const grouped = groupBackgroundTasks([
+      item({ rowKey: 'agent', groupKey: 'session/invocation-group/0123abcd' }),
+      item({ rowKey: 'run', kind: 'workflow', groupKey: 'session/invocation-group/0123abcd' }),
+    ])
+    expect(grouped.groups[0]?.label).toBe('Workflow')
+  })
+
+  it('keeps the key for an unlabeled group with no workflow row', () => {
+    const grouped = groupBackgroundTasks([
+      item({ rowKey: 'agent', groupKey: 'team-1' }),
+    ])
+    expect(grouped.groups[0]?.label).toBe('team-1')
+  })
 })
 
 describe('backgroundTaskEndLabel', () => {

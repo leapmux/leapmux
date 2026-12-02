@@ -1,3 +1,4 @@
+import type { MockModelToolCall } from '../helpers/mockModelScript'
 import type { ManagedNativeScenarioContext } from '../helpers/nativeScenario'
 import type { RunningNativeChild } from '../helpers/runningChildProof'
 import { writeFileSync } from 'node:fs'
@@ -6,9 +7,9 @@ import { expect } from '@playwright/test'
 import { isObject, pickObject, pickString } from '../../../src/lib/jsonPick'
 import { nativeMessageBody, readNativeMessageSnapshot } from '../helpers/nativeMessages'
 import { currentNativeAgent, nativeAgentById } from '../helpers/nativeScenario'
-import { readToolCall, spawnSubagentToolCall } from '../helpers/providerToolCalls'
+import { antigravityFinishToolCall, antigravityRunWorkflowToolCall, bashToolCall, readToolCall, spawnSubagentToolCall } from '../helpers/providerToolCalls'
 import { openRunningNativeChild } from '../helpers/runningChildProof'
-import { uniqueMarker } from '../helpers/shellArguments'
+import { printfMarkerCommand, uniqueMarker } from '../helpers/shellArguments'
 import { openChildTabFromRow } from '../helpers/subagentRegistry'
 import { chooseSettingsOption, messageContents, toolCallRow, waitForSettingsIdle } from '../helpers/ui'
 import { antigravityNativeToolResult } from './toolResult'
@@ -21,6 +22,8 @@ export interface AntigravityRunningChild extends RunningNativeChild {
   readCallId: string
   finalReply: string
   nativeChildId: string
+  /** The gate that holds the final reply of the child until `finish` releases it. */
+  gate: string
 }
 
 /** Hold a real native child after its Read while its complete source records exist. */
@@ -86,6 +89,111 @@ export async function openAntigravityRunningChild(context: ManagedNativeScenario
     readCallId,
     finalReply,
     nativeChildId: info.providerChildKey,
+    gate,
+  }
+}
+
+/** One agent of {@link scriptAntigravityWorkflow}: what it runs, and the rules that answer its two model turns. */
+export interface AntigravityWorkflowAgent {
+  /** The role of the agent, which titles its card and its registry row. */
+  title: string
+  prompt: string
+  commandCallId: string
+  command: string
+  /** What the command prints. Only a command that ran puts it in a model request. */
+  output: string
+  /** The rule that answers the first turn with the command. */
+  commandRule: string
+  /** The rule that answers the turn that holds the command output with `finish`. */
+  finishRule: string
+  /** What the agent returns to the workflow script through `finish`. */
+  result: string
+  /** The gate that holds the first answer, when the scenario asks for gates. */
+  gate?: string
+}
+
+/** A scripted Antigravity workflow: the parent's `run_workflow` call and the agents that its script starts. */
+export interface AntigravityWorkflow {
+  description: string
+  toolCall: MockModelToolCall
+  agents: AntigravityWorkflowAgent[]
+  /** The gate of each agent, in agent order. Empty unless the scenario asks for gates. */
+  gates: readonly string[]
+}
+
+/**
+ * Script a `run_workflow` whose script starts `agentCount` agents in parallel and prints their results.
+ *
+ * Each agent runs in a cascade of its own. Its first turn runs one shell command, which needs a permission because
+ * LeapMux turns automatic command execution off. Its next turn holds the command output and calls `finish`, so the
+ * finish rule answers only after the permission was answered and the command ran. With `gated`, a gate holds the
+ * first answer of each agent, so a test can inspect the running workflow before any command runs.
+ */
+export async function scriptAntigravityWorkflow(
+  context: ManagedNativeScenarioContext,
+  options: { agentCount: number, gated: boolean },
+): Promise<AntigravityWorkflow> {
+  if (!Number.isSafeInteger(options.agentCount) || options.agentCount < 1)
+    throw new Error('A scripted workflow starts one or more agents.')
+  const parent = await currentNativeAgent(context)
+  const marker = uniqueMarker()
+  const agents = Array.from({ length: options.agentCount }, (_, index): AntigravityWorkflowAgent => {
+    const outputPrefix = `WORKFLOWOUT${index}${marker}`
+    return {
+      title: `Workflow agent ${index} ${marker}`,
+      prompt: context.modelScript.prompt(`WORKFLOWAGENT${index}${marker}: run your command, then finish.`),
+      commandCallId: `antigravity-workflow-command-${index}-${marker}`,
+      // printf joins the prefix and the value, so the output appears in no request before the command runs.
+      command: printfMarkerCommand(outputPrefix, 7),
+      output: `${outputPrefix}7`,
+      commandRule: `workflow agent ${index} runs its command`,
+      finishRule: `workflow agent ${index} finishes`,
+      result: `WORKFLOWRESULT${index}${marker}`,
+      ...(options.gated
+        ? { gate: `antigravity-workflow-agent-${index}-${marker}` }
+        : {}),
+    }
+  })
+  await context.modelScript.rule(...agents.flatMap((agent, index) => [
+    {
+      name: agent.commandRule,
+      when: { user: `WORKFLOWAGENT${index}${marker}` },
+      respond: {
+        toolCalls: [
+          bashToolCall(context.provider, agent.commandCallId, agent.command),
+        ],
+        ...(agent.gate
+          ? { gate: agent.gate }
+          : {}),
+      },
+      once: true,
+    },
+    {
+      name: agent.finishRule,
+      priority: 'high' as const,
+      when: { body: agent.output },
+      respond: {
+        toolCalls: [
+          antigravityFinishToolCall(`antigravity-workflow-finish-${index}-${marker}`, agent.result),
+        ],
+      },
+      once: true,
+    },
+  ]))
+  const description = `Run ${options.agentCount} workflow agents ${marker}`
+  const script = [
+    `PROMPTS = ${JSON.stringify(agents.map(agent => agent.prompt))}`,
+    `ROLES = ${JSON.stringify(agents.map(agent => agent.title))}`,
+    `results = await parallel(list(range(${options.agentCount})), lambda i: agent(PROMPTS[i], schema={"type": "string"}, role=ROLES[i]))`,
+    `print("WORKFLOW RESULTS", results)`,
+  ].join('\n')
+  return {
+    description,
+    toolCall: antigravityRunWorkflowToolCall(`antigravity-workflow-${marker}`, { description, script, cwd: parent.workingDir }),
+    agents,
+    gates: agents.flatMap(agent => agent.gate
+      ? [agent.gate]
+      : []),
   }
 }
 

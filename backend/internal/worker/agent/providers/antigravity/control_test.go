@@ -63,7 +63,9 @@ func TestAntigravityAutoAnswerModes(t *testing.T) {
 		permission.Resource.Target = tc.target
 		assert.Equal(t, tc.want, a.autoAnswer(tc.mode, permission), "%s %s %s", tc.mode, tc.action, tc.target)
 	}
-	assert.False(t, a.autoAnswer(contracts.AntigravityModeBypass, nil), "nil permission must not be auto-answered in bypass mode")
+	assert.True(t, a.autoAnswer(contracts.AntigravityModeBypass, nil), "bypass answers a permission whose resource LeapMux cannot read")
+	assert.False(t, a.autoAnswer(contracts.AntigravityModeAcceptEdits, nil), "accept-edits leaves a permission whose resource LeapMux cannot read to the user")
+	assert.False(t, a.autoAnswer(contracts.AntigravityModeDefault, nil), "default leaves every permission to the user")
 }
 
 func TestAntigravityAcceptEditsRefusesSymlinkEscape(t *testing.T) {

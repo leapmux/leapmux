@@ -1,18 +1,35 @@
-import { expect } from '@playwright/test'
 import { antigravityTest } from '../antigravity-fixtures'
-import { expectNativeCodeExecutionAbsent } from '../helpers/nativeCodeExecution'
-import { sendNativeAnswer } from '../helpers/nativeConversation'
-import { nativeModelToolNames } from '../helpers/nativeScenario'
-import { exerciseAntigravityShellToolExecution } from './shellScenarios'
+import { exerciseNativeCodeExecution, nativeCodeExecutionSchema } from '../helpers/nativeCodeExecution'
+import { expandNativeResultView } from '../helpers/nativeResultView'
+import { chooseSettingsOption, toolCallRow, waitForSettingsIdle } from '../helpers/ui'
 
-antigravityTest('excludes a native script executor while a real shell command still executes', async ({ native }) => {
-  const catalog = await sendNativeAnswer(native, 'Return the native executor catalog.', 'The native executor catalog reached the mock.')
-  expect(nativeModelToolNames(catalog)).toContain('run_command')
-  expectNativeCodeExecutionAbsent(catalog, [
-    'codemode',
-    'execute_code',
-    'run_code',
-    'execute_script',
-  ])
-  await exerciseAntigravityShellToolExecution(native)
+/**
+ * Antigravity runs a Python script that the model writes through run_workflow, and returns what the script prints, or
+ * the error that stopped it. Bypass answers the permission that a workflow script asks for to run unsandboxed.
+ */
+antigravityTest('runs a native Python workflow script and keeps its output and its error after a reload', async ({ native }) => {
+  await exerciseNativeCodeExecution(native, {
+    prepare: async () => {
+      await chooseSettingsOption(native.page, 'permissionMode-bypass')
+      await waitForSettingsIdle(native.page)
+    },
+    scripts: marker => [
+      {
+        label: 'output',
+        source: `print(${JSON.stringify(marker)} + str(40 + 2))`,
+        expected: `${marker}42`,
+        failed: false,
+      },
+      {
+        label: 'failure',
+        source: `raise RuntimeError(${JSON.stringify(marker)} + str(70 + 7))`,
+        expected: `${marker}77`,
+        failed: true,
+      },
+    ],
+    catalogProof: (request) => { nativeCodeExecutionSchema(request, 'run_workflow', { Script: 'string' }) },
+    // The result states its start, its end and its verdict before the output, so the output is past the lines that a
+    // collapsed row shows.
+    prepareResultView: rowId => expandNativeResultView(toolCallRow(native.page, rowId)),
+  })
 })
