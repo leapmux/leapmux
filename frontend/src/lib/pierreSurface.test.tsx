@@ -627,4 +627,48 @@ describe('pierreSurface', () => {
 
     dispose()
   })
+
+  it('aligns inner expand-line and hunk-separator corner radii to --radius-small across unified, split, and multi-button layouts', () => {
+    const fileHost = createHost()
+    const diffHost = createHost()
+    let fileHandle: ReturnType<typeof createPierreFileSurface> | undefined
+    let diffHandle: ReturnType<typeof createPierreDiffSurface> | undefined
+
+    const dispose = createRoot((d) => {
+      fileHandle = createPierreFileSurface({
+        container: () => fileHost,
+        file: () => makeFile({ cacheKey: 'file:radii:v1' }),
+        options: () => ({ disableFileHeader: true, overflow: 'wrap' }),
+      })
+      diffHandle = createPierreDiffSurface({
+        container: () => diffHost,
+        fileDiff: () => makeDiff({ cacheKey: 'diff:radii:v1' }),
+        options: () => ({ disableFileHeader: true, overflow: 'wrap' }),
+      })
+      return d
+    })
+
+    const fileCss = fileHandle!.instance()!.options.unsafeCSS ?? ''
+    const diffCss = diffHandle!.instance()!.options.unsafeCSS ?? ''
+
+    for (const css of [fileCss, diffCss]) {
+      expect(css).toMatch(/\[data-expand-line\]\s*\{[^}]*border-radius:\s*var\(--radius-small\);/)
+      expect(css).not.toContain('--radius-medium')
+    }
+
+    // Unified and split content caps: split keeps only left radii on [data-separator-content].
+    expect(diffCss).toMatch(/\[data-gutter\]\s+\[data-separator='line-info'\]\s+\[data-separator-content\]\s*\{[^}]*border-top-left-radius:\s*var\(--radius-small\);[^}]*border-bottom-left-radius:\s*var\(--radius-small\);/)
+    expect(diffCss).toMatch(/\[data-unified\]\s+\[data-separator='line-info'\]\s+\[data-separator-wrapper\]\s+\[data-separator-content\]\s*\{[^}]*border-radius:\s*var\(--radius-small\);/)
+
+    // Split right endcap covers both scroll ([data-gutter]) and wrap ([data-content]) modes.
+    expect(diffCss).toContain('[data-additions] [data-gutter] [data-separator=\'line-info\'] [data-separator-wrapper]')
+    expect(diffCss).toContain('[data-overflow=\'wrap\'] [data-additions] [data-content] [data-separator=\'line-info\'] [data-separator-wrapper]')
+
+    // Multi-button corner seams: side-by-side default unsets [data-expand-down], and fine-pointer stacks split top/bottom.
+    expect(diffCss).toMatch(/\[data-separator='line-info'\]\s+\[data-separator-wrapper\]\[data-separator-multi-button\]\s+\[data-expand-down\]\s*\{[^}]*border-top-left-radius:\s*unset;[^}]*border-bottom-left-radius:\s*unset;/)
+    expect(diffCss).toMatch(/@media\s*\(pointer:\s*fine\)\s*\{[\s\S]*\[data-separator='line-info'\]\s+\[data-separator-wrapper\]\[data-separator-multi-button\]\s+\[data-expand-up\]\s*\{[^}]*border-top-left-radius:\s*var\(--radius-small\);[^}]*border-bottom-left-radius:\s*unset;/)
+    expect(diffCss).toMatch(/@media\s*\(pointer:\s*fine\)\s*\{[\s\S]*\[data-separator='line-info'\]\s+\[data-separator-wrapper\]\[data-separator-multi-button\]\s+\[data-expand-down\]\s*\{[^}]*border-top-left-radius:\s*unset;[^}]*border-bottom-left-radius:\s*var\(--radius-small\);/)
+
+    dispose()
+  })
 })

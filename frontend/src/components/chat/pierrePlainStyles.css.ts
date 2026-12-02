@@ -10,7 +10,7 @@ export const pierreHostVars = {
   '--diffs-font-size': codeTypography.fontSize,
   '--diffs-line-height': String(codeTypography.lineHeight),
   '--diffs-tab-size': String(PIERRE_TAB_SIZE),
-  '--diffs-gap-block': 'var(--space-1)',
+  '--diffs-gap-block': 'var(--space-2)',
   '--diffs-gap-inline': 'var(--space-2)',
   '--diffs-fg-number-override': 'var(--code-muted-foreground)',
 } as const
@@ -20,7 +20,7 @@ export const pierreHostContainerBase: StyleRule = {
   ...codeTypography,
   position: 'relative',
   overflow: 'auto',
-  borderRadius: 'var(--radius-small)',
+  borderRadius: 'var(--radius-medium)',
   border: '1px solid var(--border)',
   marginTop: 'var(--space-1)',
 }
@@ -98,7 +98,7 @@ export const plainCodeExpandLine = style({
   width: '1.1lh',
   height: '0.6lh',
   marginInline: '0.5ch',
-  borderRadius: 'var(--radius-medium)',
+  borderRadius: 'var(--radius-small)',
   backgroundColor: 'var(--code-foreground)',
   opacity: 0.75,
   userSelect: 'none',

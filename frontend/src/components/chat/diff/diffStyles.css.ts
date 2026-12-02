@@ -189,7 +189,7 @@ export const diffPlainSeparatorPill = style({
   display: 'flex',
   alignItems: 'center',
   padding: '0 1ch',
-  borderRadius: 'var(--radius-medium)',
+  borderRadius: 'var(--radius-small)',
   backgroundColor: 'var(--code-card)',
   color: 'var(--code-muted-foreground)',
   whiteSpace: 'nowrap',

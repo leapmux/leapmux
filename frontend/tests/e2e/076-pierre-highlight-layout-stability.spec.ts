@@ -2,10 +2,14 @@ import type { Locator, Page, Route } from '@playwright/test'
 import { rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { AgentProvider } from '../../src/generated/proto/leapmux/v1/agent_pb'
 import { test } from './fixtures'
+import { createWorkspaceViaAPI, openAgentViaAPI } from './helpers/api'
 import { settleFrames } from './helpers/frames'
+import { editToolCall, readToolCall } from './helpers/providerToolCalls'
 import { createTestDirectory } from './helpers/runDirectory'
-import { openFileInDiffMode, treeRow } from './helpers/ui'
+import { composerEditor, loginViaToken, messageBubbles, openFileInDiffMode, openWorkspace, readAttached, sendMessage, treeRow, waitForAgentIdle } from './helpers/ui'
+import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 import { showWorkspaceWithAgents } from './helpers/workspace'
 import { commitFile, initGitRepo } from './helpers/worktree'
 
@@ -396,6 +400,30 @@ test.describe('pierre syntax highlight layout stability', () => {
         wasm.release,
         'ReadResultView',
       )
+
+      const readStyle = await viewer.locator('[data-code-view]').evaluate((el) => {
+        const containerStyle = getComputedStyle(el)
+        const shadow = el.querySelector('diffs-container')?.shadowRoot
+        const code = shadow?.querySelector<HTMLElement>('[data-code]')
+        const expandLine = shadow?.querySelector<HTMLElement>('[data-expand-line]')
+        const codeStyle = code
+          ? getComputedStyle(code)
+          : null
+        return {
+          containerPaddingBottom: containerStyle.paddingBottom,
+          codePaddingTop: codeStyle?.paddingTop ?? null,
+          codePaddingBottom: codeStyle?.paddingBottom ?? null,
+          expandLineRadius: expandLine
+            ? getComputedStyle(expandLine).borderRadius
+            : null,
+        }
+      })
+      expect(readStyle).toEqual({
+        containerPaddingBottom: '0px',
+        codePaddingTop: '8px',
+        codePaddingBottom: '8px',
+        expandLineRadius: '2px',
+      })
     }
     finally {
       await wasm.release()
@@ -408,25 +436,26 @@ test.describe('pierre syntax highlight layout stability', () => {
     const wasm = await holdHighlightsWasm(page)
     try {
       initGitRepo(dir)
-      // 35 lines with edits at lines 5, 13, and 28 create:
+      // 42 lines with edits at lines 5, 13, and 35 create:
       // - 1-line leading gap (line 1, auto-expanded by collapsedContextThreshold: 1)
       // - 1-line interior gap (line 9, auto-expanded)
-      // - 8-line interior gap (lines 17..24, separator) and 4-line trailing gap (lines 32..35, separator)
+      // - 15-line interior gap (lines 17..31, chunked multi-button separator with "Expand all")
+      // - 4-line trailing gap (lines 39..42, single-button trailing separator)
       // - an overlong >1000-char line cut by Pierre LineCuts / cutPierrePlainLine
-      const original = Array.from({ length: 35 }, (_, i) => {
+      const original = Array.from({ length: 42 }, (_, i) => {
         const n = i + 1
         if (n === 5)
           return '\tconst MARKER_OLD_5 = "original line five with enough words to test wrapping across a typical viewport width MARKER_WRAP_5";'
         if (n === 13)
           return '\tconst MARKER_OLD_13 = "original line thirteen";'
-        if (n === 28)
-          return '\t\tconst MARKER_OLD_28 = "original line twenty eight";'
+        if (n === 35)
+          return '\t\tconst MARKER_OLD_35 = "original line thirty five";'
         return `const fillerLine${String(n).padStart(2, '0')} = ${n};`
       })
       const updated = [...original]
       updated[4] = '\tconst MARKER_NEW_5 = "updated line five with enough words to test wrapping across a typical viewport width MARKER_WRAP_5_NEW";'
       updated[12] = `\tconst MARKER_LONG_13 = "${'token_segment_'.repeat(85)}";`
-      updated[27] = '\t\tconst MARKER_NEW_28 = "updated line twenty eight";'
+      updated[34] = '\t\tconst MARKER_NEW_35 = "updated line thirty five";'
 
       commitFile(dir, 'diff-sample.ts', `${original.join('\n')}\n`, 'initial')
       writeFileSync(join(dir, 'diff-sample.ts'), `${updated.join('\n')}\n`)
@@ -435,7 +464,7 @@ test.describe('pierre syntax highlight layout stability', () => {
       await openFileInDiffMode(page, 'changed', 'diff-sample.ts')
 
       const viewer = page.locator('[data-testid="file-viewer-content"]:visible')
-      await expect(viewer.locator('[data-file-diff]')).toContainText('MARKER_NEW_28')
+      await expect(viewer.locator('[data-file-diff]')).toContainText('MARKER_NEW_35')
       await expect(viewer.locator('diffs-container')).toHaveCount(0)
 
       await expectStableHighlightTransition(
@@ -449,12 +478,65 @@ test.describe('pierre syntax highlight layout stability', () => {
           'fillerLine09',
           'MARKER_OLD_13',
           'MARKER_LONG_13',
-          'MARKER_OLD_28',
-          'MARKER_NEW_28',
+          'MARKER_OLD_35',
+          'MARKER_NEW_35',
         ],
         wasm.release,
         'DiffView unified',
       )
+
+      const unifiedStyle = await viewer.locator('[data-file-diff]').evaluate((el) => {
+        const shadow = el.querySelector('diffs-container')?.shadowRoot
+        const code = shadow?.querySelector<HTMLElement>('[data-code]')
+        const expandLine = shadow?.querySelector<HTMLElement>('[data-expand-line]')
+        const multiWrap = shadow?.querySelector<HTMLElement>('[data-gutter] [data-separator="line-info"] [data-separator-wrapper][data-separator-multi-button]')
+        const singleWrap = shadow?.querySelector<HTMLElement>('[data-gutter] [data-separator="line-info"] [data-separator-wrapper]:not([data-separator-multi-button])')
+        const corners = (node: HTMLElement | null | undefined) => {
+          if (!node)
+            return null
+          const s = getComputedStyle(node)
+          return [
+            s.borderTopLeftRadius,
+            s.borderTopRightRadius,
+            s.borderBottomRightRadius,
+            s.borderBottomLeftRadius,
+          ]
+        }
+        const codeStyle = code
+          ? getComputedStyle(code)
+          : null
+        const multiStyle = multiWrap
+          ? getComputedStyle(multiWrap)
+          : null
+        return {
+          codePaddingTop: codeStyle?.paddingTop ?? null,
+          codePaddingBottom: codeStyle?.paddingBottom ?? null,
+          separatorPaddingLeft: multiStyle?.paddingLeft ?? null,
+          separatorPaddingRight: multiStyle?.paddingRight ?? null,
+          expandLineRadius: expandLine
+            ? getComputedStyle(expandLine).borderRadius
+            : null,
+          multiUpCorners: corners(multiWrap?.querySelector<HTMLElement>('[data-expand-up]')),
+          multiDownCorners: corners(multiWrap?.querySelector<HTMLElement>('[data-expand-down]')),
+          multiContentCorners: corners(multiWrap?.querySelector<HTMLElement>('[data-separator-content]')),
+          multiExpandAllCorners: corners(multiWrap?.querySelector<HTMLElement>('[data-expand-all-button]')),
+          singleBtnCorners: corners(singleWrap?.querySelector<HTMLElement>('[data-expand-up]')),
+          singleContentCorners: corners(singleWrap?.querySelector<HTMLElement>('[data-separator-content]')),
+        }
+      })
+      expect(unifiedStyle).toEqual({
+        codePaddingTop: '8px',
+        codePaddingBottom: '8px',
+        separatorPaddingLeft: '8px',
+        separatorPaddingRight: '8px',
+        expandLineRadius: '2px',
+        multiUpCorners: ['2px', '0px', '0px', '0px'],
+        multiDownCorners: ['0px', '0px', '0px', '2px'],
+        multiContentCorners: ['0px', '0px', '0px', '0px'],
+        multiExpandAllCorners: ['0px', '2px', '2px', '0px'],
+        singleBtnCorners: ['2px', '0px', '0px', '2px'],
+        singleContentCorners: ['0px', '2px', '2px', '0px'],
+      })
     }
     finally {
       await wasm.release()
@@ -526,6 +608,37 @@ test.describe('pierre syntax highlight layout stability', () => {
         wasm.release,
         'DiffView split',
       )
+
+      const splitStyle = await viewer.locator('[data-file-diff]').evaluate((el) => {
+        const shadow = el.querySelector('diffs-container')?.shadowRoot
+        const leftWrap = shadow?.querySelector<HTMLElement>('[data-deletions] [data-gutter] [data-separator="line-info"] [data-separator-wrapper]')
+        const leftContent = leftWrap?.querySelector<HTMLElement>('[data-separator-content]')
+        const rightEndcap = shadow?.querySelector<HTMLElement>('[data-overflow="wrap"] [data-additions] [data-content] [data-separator="line-info"] [data-separator-wrapper]')
+        const leftContentStyle = leftContent
+          ? getComputedStyle(leftContent)
+          : null
+        const rightEndcapStyle = rightEndcap
+          ? getComputedStyle(rightEndcap)
+          : null
+        return {
+          leftPaddingLeft: leftWrap
+            ? getComputedStyle(leftWrap).paddingLeft
+            : null,
+          leftContentRightCorners: leftContentStyle
+            ? [leftContentStyle.borderTopRightRadius, leftContentStyle.borderBottomRightRadius]
+            : null,
+          rightMarginRight: rightEndcapStyle?.marginRight ?? null,
+          rightEndcapCorners: rightEndcapStyle
+            ? [rightEndcapStyle.borderTopRightRadius, rightEndcapStyle.borderBottomRightRadius]
+            : null,
+        }
+      })
+      expect(splitStyle).toEqual({
+        leftPaddingLeft: '8px',
+        leftContentRightCorners: ['0px', '0px'],
+        rightMarginRight: '8px',
+        rightEndcapCorners: ['2px', '2px'],
+      })
     }
     finally {
       await wasm.release()
@@ -677,6 +790,116 @@ test.describe('pierre syntax highlight layout stability', () => {
     }
     finally {
       await workerGate.release()
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  test('applies 4px outer corners, 2px inner expand controls, and symmetric 8px padding on chat diff and read views', async ({ page, leapmuxServer, modelScript }) => {
+    const dir = createTestDirectory('leapmux-pierre-chat-geometry-')
+    try {
+      const samplePath = join(dir, 'geometry.ts')
+      const lines = Array.from({ length: 14 }, (_, i) => `export const line${i + 1} = ${i + 1}`)
+      lines[1] = 'export const oldGeometryValue = 1'
+      writeFileSync(samplePath, `${lines.join('\n')}\n`)
+
+      const workspaceId = await createWorkspaceViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, 'Chat Geometry')
+      await openAgentViaAPI(leapmuxServer, workspaceId, dir, {
+        optionValues: { permissionMode: 'bypassPermissions' },
+      })
+      await waitForAgentStartupViaAPI(leapmuxServer.hubUrl, leapmuxServer.adminToken, leapmuxServer.workerId, workspaceId)
+      await loginViaToken(page, leapmuxServer.adminToken)
+      await openWorkspace(page, workspaceId)
+
+      await expect(composerEditor(page)).toBeVisible()
+
+      await modelScript.queue({
+        toolCalls: [
+          readToolCall(AgentProvider.CLAUDE_CODE, 'chat-geom-read', samplePath),
+          editToolCall(AgentProvider.CLAUDE_CODE, 'chat-geom-edit', {
+            path: samplePath,
+            before: 'export const oldGeometryValue = 1',
+            after: 'export const newGeometryValue = 2',
+          }),
+        ],
+      })
+      const done = await modelScript.queue({ text: 'Read and edited geometry.ts.' })
+      await sendMessage(page, modelScript.prompt('Read and edit geometry.ts.'))
+      await modelScript.waitForSteps(done + 1)
+      await waitForAgentIdle(page)
+
+      const readPanel = messageBubbles(page).locator('[data-code-view]:visible').first()
+      const diffPanel = messageBubbles(page).locator('[data-file-diff]:visible').first()
+      await expect(readPanel.locator('diffs-container[data-pierre-highlighted="true"]')).toHaveCount(1)
+      await expect(diffPanel.locator('diffs-container[data-pierre-highlighted="true"]')).toHaveCount(1)
+
+      const chatReadGeometry = await readAttached(readPanel, 'chat ReadResultView geometry', (nodes) => {
+        const el = nodes.find(node => node.isConnected)
+        if (!el)
+          return null
+        const outer = getComputedStyle(el)
+        const code = el.querySelector('diffs-container')?.shadowRoot?.querySelector<HTMLElement>('[data-code]')
+        const codeStyle = code
+          ? getComputedStyle(code)
+          : null
+        return {
+          outerRadius: outer.borderRadius,
+          codePaddingTop: codeStyle?.paddingTop ?? null,
+          codePaddingBottom: codeStyle?.paddingBottom ?? null,
+        }
+      })
+      expect(chatReadGeometry).toEqual({
+        outerRadius: '4px',
+        codePaddingTop: '8px',
+        codePaddingBottom: '8px',
+      })
+
+      const chatDiffGeometry = await readAttached(diffPanel, 'chat DiffView geometry', (nodes) => {
+        const el = nodes.find(node => node.isConnected)
+        if (!el)
+          return null
+        const outer = getComputedStyle(el)
+        const shadow = el.querySelector('diffs-container')?.shadowRoot
+        const code = shadow?.querySelector<HTMLElement>('[data-code]')
+        const sepWrap = shadow?.querySelector<HTMLElement>('[data-gutter] [data-separator="line-info"] [data-separator-wrapper]')
+        const sepBtn = sepWrap?.querySelector<HTMLElement>('[data-expand-button]')
+        const sepContent = sepWrap?.querySelector<HTMLElement>('[data-separator-content]')
+        const codeStyle = code
+          ? getComputedStyle(code)
+          : null
+        const wrapStyle = sepWrap
+          ? getComputedStyle(sepWrap)
+          : null
+        const btnStyle = sepBtn
+          ? getComputedStyle(sepBtn)
+          : null
+        const contentStyle = sepContent
+          ? getComputedStyle(sepContent)
+          : null
+        return {
+          outerRadius: outer.borderRadius,
+          codePaddingTop: codeStyle?.paddingTop ?? null,
+          codePaddingBottom: codeStyle?.paddingBottom ?? null,
+          sepPaddingLeft: wrapStyle?.paddingLeft ?? null,
+          sepPaddingRight: wrapStyle?.paddingRight ?? null,
+          sepBtnLeftCorners: btnStyle
+            ? [btnStyle.borderTopLeftRadius, btnStyle.borderBottomLeftRadius]
+            : null,
+          sepContentRightCorners: contentStyle
+            ? [contentStyle.borderTopRightRadius, contentStyle.borderBottomRightRadius]
+            : null,
+        }
+      })
+      expect(chatDiffGeometry).toEqual({
+        outerRadius: '4px',
+        codePaddingTop: '8px',
+        codePaddingBottom: '8px',
+        sepPaddingLeft: '8px',
+        sepPaddingRight: '8px',
+        sepBtnLeftCorners: ['2px', '2px'],
+        sepContentRightCorners: ['2px', '2px'],
+      })
+    }
+    finally {
       rmSync(dir, { recursive: true, force: true })
     }
   })
