@@ -8,6 +8,7 @@ import { CollapsibleContent } from '~/components/chat/results/CollapsibleContent
 import * as safeTextDisplay from '~/components/chat/safeTextDisplay'
 import { toolResultContentAnsi, toolResultContentPre } from '~/components/chat/toolStyles.css'
 import { _resetHighlightsWasmForTest, _setHighlightsWasmAvailableForTest, highlightsStatus } from '~/lib/highlightsEngine'
+import { plainRenderedMarkdown } from '~/lib/markdownSegments'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 
 describe('CollapsibleContent', () => {
@@ -19,7 +20,7 @@ describe('CollapsibleContent', () => {
   })
 
   it.each(['pre', 'ansi-or-pre', 'json'] as const)('does not render unused Markdown for kind="%s"', (kind) => {
-    const renderMarkdown = vi.spyOn(markdownRendering, 'markdownHtmlForContext').mockReturnValue('<p>unused</p>')
+    const renderMarkdown = vi.spyOn(markdownRendering, 'markdownDocumentForContext').mockReturnValue(plainRenderedMarkdown('<p>unused</p>'))
     const text = `${'minified'.repeat(1_000)}\nsecond line`
 
     render(() => (

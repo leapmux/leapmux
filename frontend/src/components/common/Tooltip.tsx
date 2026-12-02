@@ -826,19 +826,19 @@ export interface AnchoredTooltipOptions {
 
 export interface AnchoredTooltipHandle {
   /** Anchor the tooltip to `target` with static text or a reactive text accessor. */
-  show: (target: HTMLElement, text: string | (() => string | undefined)) => void
+  show: (target: Element, text: string | (() => string | undefined)) => void
   /** Hide after HIDE_DELAY_MS; calling `show` on the same target before it elapses cancels the hide. */
   hide: () => void
   /** Hide immediately, clearing timers, listeners, active anchor, and `aria-describedby`. */
   dismiss: () => void
   /** Currently active or hiding anchor element, or undefined when dismissed. */
-  activeTarget: () => HTMLElement | undefined
+  activeTarget: () => Element | undefined
   /** Top-layer popover portal rendered while visible. */
   Popover: () => JSX.Element
 }
 
 interface AnchoredState {
-  target: HTMLElement
+  target: Element
   getText: () => string | undefined
 }
 
@@ -860,7 +860,7 @@ export function createAnchoredTooltip(options?: AnchoredTooltipOptions): Anchore
   let tooltipEl: HTMLDivElement | undefined
   let hiding = false
   let pointerMoveListening = false
-  let describedTarget: HTMLElement | undefined
+  let describedTarget: Element | undefined
   let originalDescribedBy: string | null = null
 
   const detachDescribedBy = () => {
@@ -874,7 +874,7 @@ export function createAnchoredTooltip(options?: AnchoredTooltipOptions): Anchore
     originalDescribedBy = null
   }
 
-  const attachDescribedBy = (target: HTMLElement) => {
+  const attachDescribedBy = (target: Element) => {
     if (describedTarget === target)
       return
     detachDescribedBy()
@@ -973,7 +973,7 @@ export function createAnchoredTooltip(options?: AnchoredTooltipOptions): Anchore
     onCleanup(unsubscribe)
   })
 
-  const show = (target: HTMLElement, text: string | (() => string | undefined)) => {
+  const show = (target: Element, text: string | (() => string | undefined)) => {
     if (!target.isConnected) {
       dismiss()
       return

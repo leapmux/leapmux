@@ -22,6 +22,16 @@ export const markdownContent = style({
   wordBreak: 'break-word',
 })
 
+export const markdownHtmlSegment = style({})
+
+globalStyle(`${markdownHtmlSegment}:first-child > :first-child`, {
+  marginTop: 0,
+})
+
+globalStyle(`${markdownHtmlSegment}:last-child > :last-child`, {
+  marginBottom: 0,
+})
+
 // Oat underlines a link only inside `p`, `blockquote` and `figcaption`.
 // Markdown renders a tight list item, a table cell and a heading with no `<p>`,
 // so a link there would show as colored text alone, unlike the same link one

@@ -209,6 +209,7 @@ export function ToolMessage(props: { row: ToolCallRow, header?: ToolCall | undef
             items={call().extraContent!}
             indexOffset={resultImages(call()).length}
             title={toolCallDisplayName(call())}
+            blockKeyPrefix="extra:"
             {...(props.context?.images !== undefined
               ? { actions: props.context?.images }
               : {})}

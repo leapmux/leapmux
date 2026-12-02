@@ -67,6 +67,7 @@ const AUTO_REVIEW_ICONS: Record<AutoReviewOutcome, typeof Shield> = {
 function AutoReviewBlock(props: {
   block: Extract<NotificationBlock, { kind: 'auto-review' }>
   context: RowRenderContext | undefined
+  blockKeyPrefix?: string
 }): JSXElement {
   const [approval, setApproval] = createSignal<'idle' | 'pending' | 'approved'>('idle')
   const approved = () => props.block.approved || approval() === 'approved'
@@ -93,7 +94,15 @@ function AutoReviewBlock(props: {
         {props.block.title}
       </div>
       <Show when={props.block.rationale}>
-        {rationale => <MarkdownText text={rationale()} context={props.context} />}
+        {rationale => (
+          <MarkdownText
+            text={rationale()}
+            context={props.context}
+            {...(props.blockKeyPrefix !== undefined
+              ? { blockKeyPrefix: props.blockKeyPrefix }
+              : {})}
+          />
+        )}
       </Show>
       <Show when={approved() || (props.block.approvable && props.context?.reviews !== undefined)}>
         <div class={autoReviewActions}>
@@ -140,14 +149,15 @@ export function renderNotificationBlocks(blocks: readonly NotificationBlock[], c
     pendingText = []
   }
 
-  for (const block of blocks) {
+  for (let i = 0; i < blocks.length; i++) {
+    const block = blocks[i]!
     if (block.kind === 'text') {
       pendingText.push(block.text)
       continue
     }
     flushPendingText()
     if (block.kind === 'auto-review') {
-      elements.push(<AutoReviewBlock block={block} context={context} />)
+      elements.push(<AutoReviewBlock block={block} context={context} blockKeyPrefix={`notif:${i}:`} />)
       continue
     }
     if (block.kind === 'subagent-report') {
@@ -167,7 +177,7 @@ export function renderNotificationBlocks(blocks: readonly NotificationBlock[], c
             />
             {`${block.label || 'Subagent'} ${verb}`}
           </div>
-          <MarkdownText text={block.text} context={context} />
+          <MarkdownText text={block.text} context={context} blockKeyPrefix={`notif:${i}:`} />
         </div>,
       )
       continue

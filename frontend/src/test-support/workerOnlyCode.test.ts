@@ -56,8 +56,23 @@ const WORKER_ONLY_GROUPS: readonly WorkerOnlyGroup[] = [
     // thread keeps only the stringifier, which escapes the source fallback
     // (markdownSourceFallback.ts) and parses nothing.
     name: 'the Markdown HTML pipeline',
-    modules: ['src/lib/markdownProcessor.ts'],
+    modules: [
+      'src/lib/markdownProcessor.ts',
+      'src/lib/remarkCarousel.ts',
+    ],
     packages: ['remark-rehype'],
+  },
+  {
+    // The Mermaid worker preprocesses, renders through pele/lazy, and sanitizes
+    // diagram SVGs off the main thread. Main-thread callers import only the
+    // leaf mermaidProtocol.ts types/constants and the worker client.
+    name: 'the Mermaid diagram pipeline',
+    modules: [
+      'src/lib/mermaidWorker.ts',
+      'src/lib/mermaidPreprocess.ts',
+      'src/lib/mermaidSanitize.ts',
+    ],
+    packages: ['pele'],
   },
 ]
 
@@ -152,9 +167,9 @@ describe('the worker bundles', () => {
 
     expect(worker.modules.has('src/components/chat/diff/diffSearch.ts')).toBe(true)
   })
-
   it.each([
     'src/lib/markdownWorker.ts',
+    'src/lib/mermaidWorker.ts',
     'src/lib/highlightWorker.ts',
     'src/lib/pierreDiffsWorker.ts',
   ])('keeps solid-js and UI theme stores out of %s', (entry) => {
@@ -167,5 +182,16 @@ describe('the worker bundles', () => {
     expect(solidImports).toEqual([])
     expect(worker.modules.has('src/lib/themeStore.ts')).toBe(false)
     expect(worker.modules.has('src/lib/syntaxThemeStore.ts')).toBe(false)
+  })
+
+  it('reach preprocess and sanitize, and neither the client nor cache, from the Mermaid worker', () => {
+    const worker = closureOf([
+      join(srcRoot, 'lib', 'mermaidWorker.ts'),
+    ])
+
+    expect(worker.modules.has('src/lib/mermaidPreprocess.ts')).toBe(true)
+    expect(worker.modules.has('src/lib/mermaidSanitize.ts')).toBe(true)
+    expect(worker.modules.has('src/lib/mermaidWorkerClient.ts')).toBe(false)
+    expect(worker.modules.has('src/lib/renderMermaid.ts')).toBe(false)
   })
 })

@@ -31,13 +31,14 @@ import { MarkdownPlanLayout } from './widgets/MarkdownPlanLayout'
 function AssistantSegments(props: { segments: readonly AssistantTextSegment[], context?: RowRenderContext }) {
   return (
     <For each={props.segments}>
-      {(segment) => {
+      {(segment, index) => {
         if (segment.kind === 'text') {
           if (segment.text === '')
             return undefined
           return (
             <MarkdownText
               text={segment.text}
+              blockKeyPrefix={`seg:${index()}:`}
               {...(props.context !== undefined
                 ? { context: props.context }
                 : {})}

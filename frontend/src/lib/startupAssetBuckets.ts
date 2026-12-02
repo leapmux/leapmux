@@ -53,15 +53,17 @@ export function classifyStartupUrl(url: string): StartupBucket {
     return 'route_app'
 
   // Worker entry chunks are `highlightWorker-<hash>.js`,
-  // `pierreDiffsWorker-<hash>.js`, `markdownWorker-<hash>.js`, and `.wasm`
-  // binaries (plus `wasm-<hash>.js` helpers). The main-thread bridges
-  // (`highlightWorkerClient-<hash>.js`, `pierreSurface-<hash>.js`,
+  // `pierreDiffsWorker-<hash>.js`, `markdownWorker-<hash>.js`,
+  // `mermaidWorker-<hash>.js`, and `.wasm` binaries (plus `wasm-<hash>.js`
+  // helpers). The main-thread bridges (`highlightWorkerClient-<hash>.js`,
+  // `mermaidWorkerClient-<hash>.js`, `pierreSurface-<hash>.js`,
   // `pierreWorkerPool-<hash>.js`) stay in `critical_modules` — a
-  // `startsWith('highlightWorker')` check would steal them.
+  // `startsWith('...Worker')` check would steal them.
   if (
     /^highlightWorker-[\w-]+\.js$/.test(base)
     || /^pierreDiffsWorker-[\w-]+\.js$/.test(base)
     || /^markdownWorker-[\w-]+\.js$/.test(base)
+    || /^mermaidWorker-[\w-]+\.js$/.test(base)
     || base.endsWith('.wasm')
     || base.startsWith('wasm-')
   ) {

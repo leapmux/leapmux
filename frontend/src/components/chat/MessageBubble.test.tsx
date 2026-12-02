@@ -652,6 +652,8 @@ describe('unsupported_provider rendering', () => {
 
     expect(bubble).toHaveTextContent('Unsupported agent provider: Unknown (0)')
     expect(bubble).not.toHaveTextContent('Turn ended (1.1s)')
+    const banner = bubble.firstElementChild as HTMLElement
+    expect(banner.style.color).toBe('var(--danger-text)')
   })
 
   it('labels an UNSPECIFIED-source message as "unknown" rather than masquerading as agent', () => {
@@ -1461,6 +1463,30 @@ describe('MessageBubble copy buttons', () => {
     })
   })
 
+  it('skips injecting a copy button into a pre inside [data-no-code-copy] while still injecting ordinary pre blocks', async () => {
+    await withControlledCopyCallbacks(async (callbacks) => {
+      render(() => (
+        <PreferencesProvider>
+          <MessageBubble message={codeBlocksMessage(1)} />
+        </PreferencesProvider>
+      ))
+      await settleWorkerReplies()
+      const content = screen.getByTestId('message-content')
+      const wrapper = document.createElement('div')
+      wrapper.setAttribute('data-no-code-copy', '')
+      const skippedPre = document.createElement('pre')
+      skippedPre.innerHTML = '<code>graph LR\n  A --> B</code>'
+      wrapper.appendChild(skippedPre)
+      content.appendChild(wrapper)
+
+      expect(callbacks.deliverMutations(content)).toBeGreaterThan(0)
+      runIdleUntilDone(callbacks)
+
+      expect(skippedPre.querySelector('.copy-code-button')).toBeNull()
+      expect(buttonCount(content)).toBe(1)
+    })
+  })
+
   it('keeps the injected copy button mounted when a sibling local Markdown image hydrates', async () => {
     _resetLocalMarkdownImageCacheForTest()
     const bytes = Uint8Array.from(atob(pngBase64(16, 16)), ch => ch.charCodeAt(0))
@@ -1535,6 +1561,60 @@ describe('MessageBubble copy buttons', () => {
       _resetLocalMarkdownImageCacheForTest()
       vi.restoreAllMocks()
     }
+  })
+
+  it('skips Mermaid Source [data-no-code-copy] while still injecting copy buttons onto Carousel slide code blocks', async () => {
+    await withControlledCopyCallbacks(async (callbacks) => {
+      const text = [
+        '```mermaid',
+        'flowchart LR',
+        '  A --> B',
+        '```',
+        '',
+        '````carousel',
+        '```ts',
+        'export const slideOne = 1',
+        '```',
+        '<!-- slide -->',
+        'Slide two prose',
+        '````',
+      ].join('\n')
+      const message = makeMsg({
+        source: MessageSource.AGENT,
+        content: rawContent({
+          type: 'assistant',
+          message: {
+            content: [
+              { type: 'text', text },
+            ],
+          },
+        }),
+      })
+
+      render(() => (
+        <PreferencesProvider>
+          <MessageBubble message={message} />
+        </PreferencesProvider>
+      ))
+      await settleWorkerReplies()
+
+      const content = screen.getByTestId('message-content')
+      // Switch Mermaid block to Source view so its `<pre>` mounts inside `[data-no-code-copy]`.
+      const sourceRadio = Array.from(content.querySelectorAll('[role="radio"]'))
+        .find(el => el.textContent === 'Source') as HTMLElement
+      expect(sourceRadio).toBeDefined()
+      fireEvent.click(sourceRadio)
+
+      callbacks.deliverMutations(content)
+      runIdleUntilDone(callbacks)
+
+      const mermaidPre = content.querySelector('[data-mermaid-card] [data-no-code-copy] pre')
+      const carouselPre = content.querySelector('[data-carousel-slide="0"] pre')
+      expect(mermaidPre).not.toBeNull()
+      expect(carouselPre).not.toBeNull()
+      expect(mermaidPre?.querySelector('.copy-code-button')).toBeNull()
+      expect(carouselPre?.querySelector('.copy-code-button')).not.toBeNull()
+    })
   })
 })
 

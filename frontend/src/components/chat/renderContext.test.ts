@@ -1,8 +1,10 @@
+import type { MarkdownRenderContext } from './renderContext'
+import type { RenderReadiness } from './renderReadiness'
 import type { BackgroundTaskItem } from '~/stores/chatBackgroundTasks'
 import { describe, expect, it, vi } from 'vitest'
 import { BackgroundTaskRole } from '~/generated/proto/leapmux/v1/agent_pb'
 import { NO_FILE_IMAGES } from './fileImageResolver'
-import { imageActionsFrom, isDisplayHeld, reviewActionsFrom, shouldPauseSyntaxHighlighting, subagentsFrom } from './renderContext'
+import { imageActionsFrom, isDisplayHeld, reviewActionsFrom, shouldPauseSyntaxHighlighting, subagentsFrom, withRenderReadiness } from './renderContext'
 
 // The three assemblies are the ONLY way the narrow capabilities are built, so their
 // edge answers are the ones every isolated mount inherits. For the subagent
@@ -219,5 +221,79 @@ describe('isDisplayHeld', () => {
     ],
   ] as const)('does not hold the display with %s', (_label, context) => {
     expect(isDisplayHeld(context)).toBe(false)
+  })
+})
+
+describe('withRenderReadiness', () => {
+  const scopeA: RenderReadiness = {
+    track: vi.fn(),
+    trackReplacing: vi.fn(),
+  }
+  const scopeB: RenderReadiness = {
+    track: vi.fn(),
+    trackReplacing: vi.fn(),
+  }
+
+  it('handles undefined base context with or without a replacement readiness scope', () => {
+    expect(withRenderReadiness(undefined, undefined)).toBeUndefined()
+    expect(withRenderReadiness(undefined, scopeA)).toEqual({ readiness: scopeA })
+  })
+
+  it('preserves own reactive getters without premature evaluation while replacing readiness', () => {
+    let premeasure = false
+    let created = '2026-01-01T00:00:00Z'
+    const premeasureSpy = vi.fn(() => premeasure)
+    const createdSpy = vi.fn(() => created)
+
+    const base: MarkdownRenderContext = {
+      get premeasureMode() { return premeasureSpy() },
+      get createdAt() { return createdSpy() },
+      get readiness() { return scopeA },
+    }
+
+    const overlaid = withRenderReadiness(base, scopeB)
+    // Creation must not evaluate any getter on the base context.
+    expect(premeasureSpy).not.toHaveBeenCalled()
+    expect(createdSpy).not.toHaveBeenCalled()
+
+    expect(overlaid?.readiness).toBe(scopeB)
+    expect(overlaid?.premeasureMode).toBe(false)
+    expect(overlaid?.createdAt).toBe('2026-01-01T00:00:00Z')
+
+    premeasure = true
+    created = '2026-01-02T00:00:00Z'
+    expect(overlaid?.premeasureMode).toBe(true)
+    expect(overlaid?.createdAt).toBe('2026-01-02T00:00:00Z')
+    expect(base.readiness).toBe(scopeA)
+  })
+
+  it('walks the prototype chain to preserve inherited getters from Object.create overlays', () => {
+    let paused = false
+    let created = '2026-05-01T00:00:00Z'
+    const baseSpy = vi.fn(() => created)
+    const base: MarkdownRenderContext = {
+      get createdAt() { return baseSpy() },
+      syntaxHighlightingPaused: () => paused,
+      get readiness() { return scopeA },
+    }
+    // Mirrors createRowBodyContext in toolRowState.ts: Object.create(baseContext).
+    const derived = Object.create(base) as MarkdownRenderContext
+    Object.defineProperty(derived, 'premeasureMode', {
+      get: () => true,
+      enumerable: true,
+      configurable: true,
+    })
+
+    const stripped = withRenderReadiness(derived, undefined)
+    expect(baseSpy).not.toHaveBeenCalled()
+    expect(stripped?.readiness).toBeUndefined()
+    expect(stripped?.premeasureMode).toBe(true)
+    expect(stripped?.createdAt).toBe('2026-05-01T00:00:00Z')
+    expect(stripped?.syntaxHighlightingPaused?.()).toBe(false)
+
+    created = '2026-05-02T00:00:00Z'
+    paused = true
+    expect(stripped?.createdAt).toBe('2026-05-02T00:00:00Z')
+    expect(stripped?.syntaxHighlightingPaused?.()).toBe(true)
   })
 })

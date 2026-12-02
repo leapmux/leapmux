@@ -28,27 +28,29 @@ import { syntaxThemeKey } from './syntaxThemeState'
  * one of the two callers had already forgotten it.
  */
 export interface PersistedArtifact<S, R> {
-  /** The namespace for the pair that is live NOW. Capture at dispatch. */
-  ns: () => string
+  /** The namespace for the key that is live NOW (plus optional per-call suffix). Capture at dispatch. */
+  ns: (suffix?: string) => string
   /**
    * Look up an artifact. Returns undefined SYNCHRONOUSLY when the store cannot
    * serve here (no indexedDB, oversized source), so a caller keeps its
    * same-frame dispatch timing rather than paying an async hop for nothing.
    *
    * It answers a MISS when the namespace moved while the lookup was in flight,
-   * so a caller may treat whatever it resolves to as belonging to the theme
-   * that is showing now.
+   * so a caller may treat whatever it resolves to as belonging to the key
+   * that is live now.
    */
-  read: (source: string) => Promise<R | undefined> | undefined
+  read: (source: string, suffix?: string) => Promise<R | undefined> | undefined
   /** Store an artifact under the namespace its value was produced for. */
   write: (ns: string, source: string, value: S) => void
 }
 
 export interface PersistedArtifactOptions<S, R> {
-  /** Short namespace prefix, e.g. `tok` or `md`. */
+  /** Short namespace prefix, e.g. `tok`, `md`, or `mmd`. */
   prefix: string
   /** One pathological body must not dominate the store: the key embeds the source. */
   maxSourceLength: number
+  /** Key folded into the namespace after version; defaults to `syntaxThemeKey`. */
+  namespaceKey?: () => string
   /** Narrow whatever the store returned; anything else is treated as a miss. */
   isValid: (stored: unknown) => stored is S
   /** Map a valid stored value to what the caller wants, or undefined to miss. */
@@ -58,26 +60,30 @@ export interface PersistedArtifactOptions<S, R> {
 export function createPersistedArtifact<S, R>(
   opts: PersistedArtifactOptions<S, R>,
 ): PersistedArtifact<S, R> {
-  // The namespace folds in the cache version AND the theme names: a persisted
-  // artifact outlives the bundle that produced it, so a wire-shape or
-  // theme-contract change must ORPHAN the old entries rather than serve them.
-  // Orphaned entries are never looked up again and the store's TTL sweep
-  // collects them, so nothing has to delete them.
-  const ns = (): string => `${opts.prefix}@${RENDER_ARTIFACT_CACHE_VERSION}|${syntaxThemeKey()}`
+  // The namespace folds in the cache version AND the live key (and optional
+  // per-call suffix): a persisted artifact outlives the bundle that produced
+  // it, so a wire-shape or key change must ORPHAN the old entries rather than
+  // serve them. Orphaned entries are never looked up again and the store's TTL
+  // sweep collects them, so nothing has to delete them.
+  const baseKey = opts.namespaceKey ?? syntaxThemeKey
+  const ns = (suffix?: string): string =>
+    `${opts.prefix}@${RENDER_ARTIFACT_CACHE_VERSION}|${baseKey()}${suffix
+      ? `|${suffix}`
+      : ''}`
 
   return {
     ns,
-    read: (source) => {
+    read: (source, suffix) => {
       if (!isArtifactStoreAvailable() || source.length > opts.maxSourceLength)
         return undefined
       // The namespace this lookup asks under, held so the answer can be tested
       // against the one that is live when it arrives.
-      const asked = ns()
+      const asked = ns(suffix)
       return getArtifact<unknown>(asked, source).then((stored) => {
-        // The theme moved during the round trip. This value carries the
-        // abandoned theme's baked colours, so it is a miss: the caller
-        // re-derives under the pair that is showing now.
-        if (ns() !== asked)
+        // The key moved during the round trip. This value carries the
+        // abandoned key's output, so it is a miss: the caller re-derives under
+        // the key that is live now.
+        if (ns(suffix) !== asked)
           return undefined
         if (!opts.isValid(stored))
           return undefined

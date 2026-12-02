@@ -337,7 +337,7 @@ describe('pi read on an image', () => {
 // ---------------------------------------------------------------------------
 
 describe('shared image guardrails', () => {
-  // SVG DRAWS. Every consumer mounts through `ImageRender`, which builds a blob
+  // SVG DRAWS. Every consumer mounts through `PanZoomImage`, which builds a blob
   // URL for an `<img>`, and an `<img>` renders SVG in secure static mode: no
   // script, no external fetch. The file viewer already drew on-disk SVGs the
   // same way, so refusing an agent's cost the diagram and bought nothing.

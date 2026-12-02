@@ -267,5 +267,36 @@ describe('GoalObjective', () => {
       vi.advanceTimersByTime(SHOW_DELAY_MS)
       expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('https://example.com/spec')
     })
+
+    it('renders Mermaid and Carousel objectives nonInteractive without toolbars inside the hover tooltip', async () => {
+      const objective = [
+        '```mermaid',
+        'flowchart LR',
+        '  GoalA --> GoalB',
+        '```',
+        '',
+        '````carousel',
+        'Slide 1',
+        '<!-- slide -->',
+        'Slide 2',
+        '````',
+      ].join('\n')
+      const { getByTestId } = render(() => <GoalObjective objective={objective} />)
+      await settleWorkerReplies()
+
+      const box = getByTestId('goal-objective')
+      statesLayout(box, 200, 84)
+      triggerResizeObserversSync()
+
+      fireEvent.mouseEnter(box)
+      vi.advanceTimersByTime(HOVER_DELAY_MS)
+      await settleWorkerReplies()
+
+      const tip = screen.getByRole('tooltip', { hidden: true })
+      expect(tip.querySelector('[data-mermaid-card]')).not.toBeNull()
+      expect(tip.querySelector('[data-carousel-block]')).not.toBeNull()
+      expect(tip.querySelectorAll('button')).toHaveLength(0)
+      expect(tip.querySelector('[role="radiogroup"]')).toBeNull()
+    })
   })
 })

@@ -138,6 +138,7 @@ export default defineConfig({
       'dexie',
       // UI / misc
       '@knadh/oat/oat.min.js',
+      '@panzoom/panzoom',
       '@tauri-apps/api/core',
       '@tauri-apps/api/dpi',
       '@tauri-apps/api/event',

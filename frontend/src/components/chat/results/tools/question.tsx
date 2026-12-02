@@ -51,6 +51,7 @@ export const questionRenderer: ToolKindRenderer<'question'> = {
             kind="markdown-tool-result"
             text={text()}
             isCollapsed={false}
+            blockKeyPrefix="q-req:"
             {...(view.context !== undefined
               ? { context: view.context }
               : {})}
@@ -69,6 +70,7 @@ export const questionRenderer: ToolKindRenderer<'question'> = {
             kind="markdown-tool-result"
             text={answers()}
             isCollapsed={false}
+            blockKeyPrefix="q-res:"
             {...(view.context !== undefined
               ? { context: view.context }
               : {})}

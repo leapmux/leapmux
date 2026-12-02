@@ -48,9 +48,11 @@ export interface CollapsibleContentProps {
   /**
    * The Markdown and ANSI render context. In premeasure mode, the ANSI and JSON
    * kinds skip syntax highlighting work and keep the block layout. The Markdown kind renders in
-   * the worker in every mode; see markdownHtmlForContext.
+   * the worker in every mode; see markdownDocumentForContext.
    */
   context?: MarkdownRenderContext
+  /** Prefix disambiguating per-block UI state keys across sibling Markdown bodies in one row. */
+  blockKeyPrefix?: string
 }
 
 /** The kinds that limit their display text; see limitTextForDisplay. */
@@ -78,6 +80,9 @@ export function CollapsibleContent(props: CollapsibleContentProps): JSX.Element 
           class={`${toolResultContent}${collapsedClassFor(props.isCollapsed)}`}
           outputPreview={props.outputPreview === true}
           context={props.context}
+          {...(props.blockKeyPrefix !== undefined
+            ? { blockKeyPrefix: props.blockKeyPrefix }
+            : {})}
         />
       </Match>
       <Match when={props.kind !== 'markdown-tool-result'

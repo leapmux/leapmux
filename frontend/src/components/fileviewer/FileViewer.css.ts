@@ -57,7 +57,7 @@ export const statusMeta = style({
 })
 
 export const truncationWarning = style({
-  color: 'var(--warning)',
+  color: 'var(--warning-text)',
   whiteSpace: 'nowrap',
 })
 
@@ -75,7 +75,7 @@ export const errorState = style({
   alignItems: 'center',
   justifyContent: 'center',
   height: '100%',
-  color: 'var(--danger)',
+  color: 'var(--danger-text)',
   fontSize: 'var(--text-7)',
   padding: 'var(--space-4)',
   textAlign: 'center',
@@ -308,108 +308,4 @@ globalStyle(`${toggleViewContainer} ${splitPane} ${codeViewContainer}`, {
 
 globalStyle(`${toggleViewContainer} > ${textViewContainer} ${codeViewContainer}`, {
   paddingTop: toolbarClearance,
-})
-
-// Floating toolbar for image zoom controls (top-left)
-export const imageToolbar = style({
-  'position': 'absolute',
-  'top': 'var(--space-2)',
-  'left': 'var(--space-3)',
-  'zIndex': 10,
-  'display': 'flex',
-  'alignItems': 'center',
-  'borderRadius': 'var(--radius-small)',
-  'border': '1px solid var(--border)',
-  'backgroundColor': 'var(--card)',
-  'opacity': 0.8,
-  'transition': 'opacity var(--transition)',
-  ':hover': {
-    opacity: 1,
-  },
-})
-
-export const imageToolbarButton = style({
-  all: 'unset',
-  boxSizing: 'border-box',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  width: '28px',
-  height: '28px',
-  cursor: 'pointer',
-  color: 'var(--muted-foreground)',
-  transition: 'color 0.1s, background-color 0.1s',
-  selectors: {
-    '&:first-child': {
-      borderRadius: 'var(--radius-small) 0 0 var(--radius-small)',
-    },
-    '&:last-child': {
-      borderRadius: '0 var(--radius-small) var(--radius-small) 0',
-    },
-    '&:hover': {
-      color: 'var(--foreground)',
-    },
-  },
-})
-
-export const imageToolbarLabel = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  width: '48px',
-  height: '28px',
-  fontSize: 'var(--text-8)',
-  color: 'var(--muted-foreground)',
-  userSelect: 'none',
-  whiteSpace: 'nowrap',
-})
-
-export const imageToolbarTextButton = style({
-  all: 'unset',
-  boxSizing: 'border-box',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  height: '28px',
-  paddingInline: 'var(--space-1)',
-  cursor: 'pointer',
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-8)',
-  transition: 'color 0.1s, background-color 0.1s',
-  borderRadius: '0 var(--radius-small) var(--radius-small) 0',
-  selectors: {
-    '&:hover': {
-      color: 'var(--foreground)',
-    },
-  },
-})
-
-// Outer wrapper for image render area (toolbar + scroll container)
-export const imageRenderContainer = style({
-  position: 'relative',
-  height: '100%',
-})
-
-// Scrollable wrapper for zoomed images
-export const imageScrollContainer = style({
-  overflow: 'auto',
-  height: '100%',
-})
-
-// Centering wrapper for image (fit and zoomed)
-export const imageZoomWrapper = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  minWidth: '100%',
-  minHeight: '100%',
-  width: 'max-content',
-  padding: `${toolbarClearance} var(--space-4) var(--space-4)`,
-})
-
-// Checkerboard transparency pattern + border for images
-export const imageCheckerboard = style({
-  backgroundImage: 'repeating-conic-gradient(rgba(128,128,128,0.15) 0% 25%, transparent 0% 50%)',
-  backgroundSize: '16px 16px',
-  border: '1px solid var(--border)',
 })

@@ -17,6 +17,7 @@ import {
   createOverrideTracker,
   createRustSpdxResolver,
   depHeading,
+  findLicenseFile,
   headingText,
   listOverrideNames,
   normalizeLicenseText,
@@ -616,7 +617,6 @@ describe('noticeThemeCss', () => {
     expect(() => noticeThemeCss(broken, designTokens)).toThrow('missing-light')
   })
 })
-
 describe('readCombinedLicenseFiles', () => {
   let root
 
@@ -666,5 +666,33 @@ describe('readCombinedLicenseFiles', () => {
 
     expect(readCombinedLicenseFiles(noLicPkg, nodeModules)).toBeNull()
     expect(readCombinedLicenseFiles(siblingDir, nodeModules)).toBeNull()
+  })
+})
+
+describe('license file discovery', () => {
+  it('discovers SPDX-prefixed license filenames alongside standard LICENSE files', () => {
+    const root = mkdtempSync(join(tmpdir(), 'generate-notice-license-'))
+    try {
+      const spdxDir = join(root, 'panzoom')
+      mkdirSync(spdxDir)
+      const spdxLicense = join(spdxDir, 'MIT-License.txt')
+      writeFileSync(spdxLicense, 'MIT License\n')
+
+      const standardDir = join(root, 'pele')
+      mkdirSync(standardDir)
+      const standardLicense = join(standardDir, 'LICENSE')
+      writeFileSync(standardLicense, 'MIT License\n')
+
+      const emptyDir = join(root, 'readme-only')
+      mkdirSync(emptyDir)
+      writeFileSync(join(emptyDir, 'README.md'), '# Readme\n')
+
+      expect(findLicenseFile(spdxDir, root)).toBe(spdxLicense)
+      expect(findLicenseFile(standardDir, root)).toBe(standardLicense)
+      expect(findLicenseFile(emptyDir, root)).toBeNull()
+    }
+    finally {
+      rmSync(root, { recursive: true, force: true })
+    }
   })
 })

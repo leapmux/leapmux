@@ -71,13 +71,15 @@ export interface MessageUiState {
   /** A per-message boolean UI flag (expand/collapse toggles), or undefined for the renderer default. */
   getMessageUiBool: (messageId: string, key: MessageUiKey) => boolean | undefined
   setMessageUiBool: (messageId: string, key: MessageUiKey, value: boolean) => void
+  /** A per-block string UI state value (such as Mermaid display mode or Carousel slide index). */
+  getBlockUiState: (messageId: string, blockKey: string) => string | undefined
+  setBlockUiState: (messageId: string, blockKey: string, value: string, opts?: { affectsHeight?: boolean }) => void
   /**
-   * A per-message version that bumps on every real UI-state change (a diff-view or
-   * boolean-flag toggle that actually changed a value). Read REACTIVELY: ChatView
-   * folds it into the virtualizer's per-row height key so a toggle on an
-   * OFF-SCREEN (premeasured) row invalidates its cached DOM height instead of
-   * leaving the offset map stale until the row re-mounts. Starts at 0 for an
-   * untouched row.
+   * A per-message version that bumps on every real height-affecting UI-state
+   * change. Read REACTIVELY: ChatView folds it into the virtualizer's per-row
+   * height key so a toggle on an OFF-SCREEN (premeasured) row invalidates its
+   * cached DOM height instead of leaving the offset map stale until the row
+   * re-mounts. Starts at 0 for an untouched row.
    */
   getUiVersion: (messageId: string) => number
 }
@@ -99,6 +101,7 @@ export interface CreateMessageUiStateOptions {
 export function createMessageUiState(opts: CreateMessageUiStateOptions): MessageUiState {
   const [diffViewOverrides, setDiffViewOverrides] = createSignal<Map<string, 'unified' | 'split'>>(new Map())
   const [messageUiState, setMessageUiState] = createSignal<Map<string, Map<string, boolean>>>(new Map())
+  const [blockUiState, setBlockUiStateMap] = createSignal<Map<string, Map<string, string>>>(new Map())
   // Per-id change counter (see getUiVersion). Capped + protected like the state maps
   // so it can't grow without bound; a touched row's version aging out under the cap
   // is harmless (it only affects an OFF-SCREEN measured height, which re-measures on
@@ -118,20 +121,19 @@ export function createMessageUiState(opts: CreateMessageUiStateOptions): Message
   const getUiVersion = (messageId: string): number => uiVersions().get(messageId) ?? 0
 
   /**
-   * The optimistic-set ceremony both setters share: skip the clone (and the
+   * The optimistic-set ceremony shared by all setters: skip the clone (and the
    * consumer notification) when `isUnchanged`, otherwise clone, write the
-   * `buildValue` result at the MRU end + cap, and bump the UI version exactly once.
-   * Centralizing it keeps the two setters from drifting on the no-op-skip OR the
-   * version bump -- both load-bearing reactive correctness (a missed skip notifies
-   * consumers on a no-op; a missed bump leaves the height key of an off-screen row as
-   * it is, so the row keeps the height that it had before the change). Closes over
-   * `protect` and `bumpUiVersion`.
+   * `buildValue` result at the MRU end + cap, and bump the UI version when
+   * `bumpVersion` is true. Centralizing it keeps the setters from drifting on
+   * the no-op-skip OR the version bump. Closes over `protect` and
+   * `bumpUiVersion`.
    */
   const setIfChanged = <V>(
     setSignal: Setter<Map<string, V>>,
     messageId: string,
     isUnchanged: (prev: Map<string, V>) => boolean,
     buildValue: (prev: Map<string, V>) => V,
+    bumpVersion = true,
   ) => {
     let changed = false
     setSignal((prev) => {
@@ -141,7 +143,7 @@ export function createMessageUiState(opts: CreateMessageUiStateOptions): Message
       const next = new Map(prev)
       return touchAndCap(next, messageId, buildValue(prev), protect())
     })
-    if (changed)
+    if (changed && bumpVersion)
       bumpUiVersion(messageId)
   }
 
@@ -168,11 +170,33 @@ export function createMessageUiState(opts: CreateMessageUiStateOptions): Message
       },
     )
 
+  const getBlockUiState = (messageId: string, blockKey: string): string | undefined =>
+    blockUiState().get(messageId)?.get(blockKey)
+  const setBlockUiState = (
+    messageId: string,
+    blockKey: string,
+    value: string,
+    stateOpts?: { affectsHeight?: boolean },
+  ) =>
+    setIfChanged(
+      setBlockUiStateMap,
+      messageId,
+      prev => prev.get(messageId)?.get(blockKey) === value,
+      (prev) => {
+        const current = new Map(prev.get(messageId) ?? [])
+        current.set(blockKey, value)
+        return current
+      },
+      stateOpts?.affectsHeight !== false,
+    )
+
   return {
     getLocalDiffView,
     setLocalDiffView,
     getMessageUiBool,
     setMessageUiBool,
+    getBlockUiState,
+    setBlockUiState,
     getUiVersion,
   }
 }

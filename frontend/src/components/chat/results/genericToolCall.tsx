@@ -62,7 +62,7 @@ export function genericResultCollapsible(result: GenericToolResult, argsJson: st
     .some(text => text !== undefined && textNeedsCollapse(text))
 }
 
-function McpTextView(props: { outputPreview?: boolean, text: string, markdown?: boolean, expanded: () => boolean, context?: ToolResultRenderContext }): JSX.Element {
+function McpTextView(props: { outputPreview?: boolean, text: string, markdown?: boolean, expanded: () => boolean, context?: ToolResultRenderContext, blockKeyPrefix?: string }): JSX.Element {
   const collapsed = useCollapsedLines({
     text: () => props.text,
     expanded: () => props.expanded(),
@@ -76,6 +76,9 @@ function McpTextView(props: { outputPreview?: boolean, text: string, markdown?: 
       isCollapsed={collapsed.isCollapsed()}
       {...(props.context !== undefined
         ? { context: props.context }
+        : {})}
+      {...(props.blockKeyPrefix !== undefined
+        ? { blockKeyPrefix: props.blockKeyPrefix }
         : {})}
     />
   )
@@ -91,6 +94,7 @@ export function McpContentList(props: {
   holdDisplay?: () => boolean
   context?: ToolResultRenderContext
   expanded?: () => boolean
+  blockKeyPrefix?: string
 }): JSX.Element {
   const expanded = () => props.expanded?.() ?? getToolResultExpanded(props.context)
   // Count images independently from the text blocks between them.
@@ -108,6 +112,7 @@ export function McpContentList(props: {
         <McpContentItemView
           item={item}
           imageIndex={imageOrdinals()[index()] ?? -1}
+          blockKeyPrefix={`${props.blockKeyPrefix ?? 'mcp:'}${index()}:`}
           {...(props.title !== undefined
             ? { title: props.title }
             : {})}
@@ -228,7 +233,7 @@ export function GenericToolBody(props: {
   )
 }
 
-function McpContentItemView(props: { item: McpContentItem, imageIndex?: number, title?: string, failed?: boolean, actions?: ImageRenderActions, holdDisplay?: () => boolean, context?: ToolResultRenderContext, expanded: () => boolean }): JSX.Element {
+function McpContentItemView(props: { item: McpContentItem, imageIndex?: number, title?: string, failed?: boolean, actions?: ImageRenderActions, holdDisplay?: () => boolean, context?: ToolResultRenderContext, expanded: () => boolean, blockKeyPrefix?: string }): JSX.Element {
   return (
     <Switch>
       <Match when={props.item.type === 'text'
@@ -243,6 +248,9 @@ function McpContentItemView(props: { item: McpContentItem, imageIndex?: number, 
             expanded={props.expanded}
             {...(props.context !== undefined
               ? { context: props.context }
+              : {})}
+            {...(props.blockKeyPrefix !== undefined
+              ? { blockKeyPrefix: props.blockKeyPrefix }
               : {})}
           />
         )}

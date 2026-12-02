@@ -1,9 +1,11 @@
 import type { ResolvedCall } from './renderer'
 import type { AgentRun } from '~/components/chat/model/tools/agent'
 import type { ToolResultRenderContext } from '~/components/chat/renderContext'
-import { render } from '@solidjs/testing-library'
+import { fireEvent, render } from '@solidjs/testing-library'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { createMessageUiState } from '~/components/chat/chatMessageUiState'
 import { ToolMessage } from '~/components/chat/results/ToolMessage'
+import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { checkKindModule } from '~/test-support/kindTestHarness'
 import { elementText } from '~/test-support/messageRenderProbes'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
@@ -145,6 +147,54 @@ describe('agent renderer', () => {
     })
   })
 
+  it('isolates per-block UI state across multiple agent report bodies via blockKeyPrefix', async () => {
+    const uiState = createMessageUiState({
+      protectedIds: () => new Set(),
+    })
+    const diagram = '```mermaid\nflowchart LR\n  AgentA --> AgentB\n```'
+    const call = toolCallFixture('agent', {
+      request: { description: 'Parallel agents', prompt: '' },
+      result: {
+        agents: [
+          {
+            description: 'Agent 1',
+            agentId: 'a1',
+            statusLabel: 'completed',
+            outcome: 'completed',
+            metadata: [],
+            body: diagram,
+          },
+          {
+            description: 'Agent 2',
+            agentId: 'a2',
+            statusLabel: 'completed',
+            outcome: 'completed',
+            metadata: [],
+            body: diagram,
+          },
+        ],
+      },
+    })
+    const { container } = render(() => (
+      <ToolMessage
+        row={toolRow(call, 'result', { request: true })}
+        context={{
+          getBlockUiState: key => uiState.getBlockUiState('agent-msg', key),
+          setBlockUiState: (key, val, opts) => uiState.setBlockUiState('agent-msg', key, val, opts),
+        }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    const cards = container.querySelectorAll('[data-mermaid-card]')
+    expect(cards).toHaveLength(2)
+    const firstSource = Array.from(cards[0]!.querySelectorAll('[role="radio"]'))
+      .find(el => el.textContent === 'Source') as HTMLElement
+    fireEvent.click(firstSource)
+
+    expect(cards[0]!.querySelector('[data-mermaid-block] svg')).toBeNull()
+    expect(cards[1]!.querySelector('[data-mermaid-block] svg')).not.toBeNull()
+  })
   checkKindModule({
     kind: 'agent',
     request: { description: 'Fix the build', agentType: 'ci-fix', prompt: 'Run the tests.' },

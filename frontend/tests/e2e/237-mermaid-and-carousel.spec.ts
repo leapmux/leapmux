@@ -1,0 +1,399 @@
+import type { Page } from '@playwright/test'
+import type { ModelScript } from './helpers/modelScriptFixture'
+import { Buffer } from 'node:buffer'
+import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { expect } from '@playwright/test'
+import { test as base } from './fixtures'
+import { createTestDirectory } from './helpers/runDirectory'
+import {
+  agentTabs,
+  assistantBubbles,
+  readAttached,
+  sendMessage,
+  waitForAgentIdle,
+} from './helpers/ui'
+import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
+
+/** Valid 1x1 PNG so Chromium decodes it with naturalWidth === 1. */
+const TINY_PNG_BYTES = Buffer.from(
+  'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=',
+  'base64',
+)
+
+const TINY_SVG_SOURCE = '<svg xmlns="http://www.w3.org/2000/svg" width="32" height="32"><rect width="32" height="32" fill="#3b82f6"/></svg>'
+
+const test = base.extend({
+  // eslint-disable-next-line no-empty-pattern -- Playwright requires a destructuring pattern for the fixture argument
+  agentWorkingDir: async ({}, use) => {
+    const dir = realpathSync(createTestDirectory('mermaid-carousel-repo-'))
+    mkdirSync(join(dir, 'docs'), { recursive: true })
+    writeFileSync(
+      join(dir, 'docs', 'guide.md'),
+      '# Local Guide Heading\n\nGuide body marker.\n',
+    )
+    writeFileSync(join(dir, 'docs', 'arch.png'), TINY_PNG_BYTES)
+    writeFileSync(join(dir, 'docs', 'icon.svg'), TINY_SVG_SOURCE)
+    try {
+      await use(dir)
+    }
+    finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  },
+  authenticatedWorkspace: async ({ authenticatedWorkspace, leapmuxServer }, use) => {
+    const { hubUrl, adminToken, workerId } = leapmuxServer
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, authenticatedWorkspace.workspaceId)
+    await use(authenticatedWorkspace)
+  },
+})
+
+interface PageSecurityMonitors {
+  evilRequests: string[]
+  consoleErrors: string[]
+  pageErrors: string[]
+  readCspViolations: () => Promise<string[]>
+}
+
+async function installSecurityMonitors(page: Page): Promise<PageSecurityMonitors> {
+  const evilRequests: string[] = []
+  const consoleErrors: string[] = []
+  const pageErrors: string[] = []
+
+  page.on('request', (req) => {
+    if (req.url().includes('evil.example'))
+      evilRequests.push(req.url())
+  })
+  page.on('console', (msg) => {
+    if (msg.type() === 'error')
+      consoleErrors.push(msg.text())
+  })
+  page.on('pageerror', (err) => {
+    pageErrors.push(err.message)
+  })
+
+  await page.evaluate(() => {
+    const w = window as unknown as { __e2eCspViolations?: string[] }
+    w.__e2eCspViolations = []
+    document.addEventListener('securitypolicyviolation', (event) => {
+      w.__e2eCspViolations!.push(`${event.violatedDirective}: ${event.blockedURI}`)
+    })
+  })
+
+  return {
+    evilRequests,
+    consoleErrors,
+    pageErrors,
+    readCspViolations: () =>
+      page.evaluate(() => {
+        const w = window as unknown as { __e2eCspViolations?: string[] }
+        return w.__e2eCspViolations ?? []
+      }),
+  }
+}
+
+async function runMarkdownReply(
+  page: Page,
+  modelScript: ModelScript,
+  promptLabel: string,
+  markdownReply: string,
+): Promise<void> {
+  const step = await modelScript.queue({ text: markdownReply })
+  await sendMessage(page, modelScript.prompt(promptLabel))
+  await modelScript.waitForSteps(step + 1)
+  await waitForAgentIdle(page)
+}
+
+test.describe('Mermaid diagrams, Carousel blocks, and PanZoom image viewing', () => {
+  test('renders Mermaid diagrams with theme palette, source toggle, external/local links, expand pan/zoom + text selection, and zero exfiltration', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    const monitors = await installSecurityMonitors(page)
+
+    const reply = [
+      'Mermaid verification reply:',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  A@{ img: "https://evil.example/leak.png", label: "x" } --> B[Open Docs]',
+      '  B --> C[Local Guide]',
+      '  C --> D[Blocked JS]',
+      '  classDef accent fill:#2563eb,stroke:#1d4ed8,color:#ffffff',
+      '  class B accent',
+      '  click B "https://example.com/docs"',
+      '  click C "./docs/guide.md"',
+      '  click D "javascript:alert(1)"',
+      '```',
+      '',
+      '```mermaid',
+      '%%{init: {"themeVariables": {"pie1": "#ff0000"}}}%%',
+      'pie title Budget',
+      '  "Compute" : 60',
+      '  "Storage" : 40',
+      '```',
+      '',
+      '```mermaid',
+      'classDiagram',
+      '  class A',
+      '  class B',
+      '  A --> B',
+      '  style A fill:url(https://evil.example/p.svg)',
+      '  style B fill:var(--page-secret)',
+      '```',
+    ].join('\n')
+
+    await runMarkdownReply(page, modelScript, 'Render Mermaid diagrams.', reply)
+
+    const bubble = assistantBubbles(page).filter({ hasText: 'Mermaid verification reply:' }).first()
+    const cards = bubble.locator('[data-mermaid-card]')
+    const svgs = bubble.locator('[data-mermaid-block] svg')
+    await expect(cards).toHaveCount(3)
+    await expect(svgs).toHaveCount(3)
+    await expect(svgs.nth(0)).toBeVisible()
+    await expect(svgs.nth(1)).toBeVisible()
+    await expect(svgs.nth(2)).toBeVisible()
+
+    // Zero <image> elements, zero url(...), zero var(--page-secret), and theme --pele-series-1 preserved.
+    await expect(bubble.locator('[data-mermaid-block] svg image')).toHaveCount(0)
+    const svgCheck = await readAttached(svgs, 'mermaid SVGs', (els) => {
+      const connected = els.filter(el => el.isConnected)
+      if (connected.length < 3)
+        return null
+      const htmls = connected.map(el => el.outerHTML)
+      const pieSeries1 = getComputedStyle(connected[1]!).getPropertyValue('--pele-series-1').trim()
+      return {
+        hasUrl: htmls.some(h => h.includes('url(')),
+        hasPageSecret: htmls.some(h => h.includes('--page-secret')),
+        hasPieOverride: htmls.some(h => h.toLowerCase().includes('#ff0000')),
+        pieSeries1,
+      }
+    })
+    expect(svgCheck.hasUrl).toBe(false)
+    expect(svgCheck.hasPageSecret).toBe(false)
+    expect(svgCheck.hasPieOverride).toBe(false)
+    expect(svgCheck.pieSeries1).not.toBe('')
+    expect(svgCheck.pieSeries1.toLowerCase()).not.toBe('#ff0000')
+    expect(svgCheck.pieSeries1.toLowerCase()).not.toBe('rgb(255, 0, 0)')
+
+    // Diagram | Source toggle switches cleanly with no duplicate injected copy button.
+    const firstCard = cards.nth(0)
+    await firstCard.getByRole('radio', { name: 'Source' }).click()
+    await expect(firstCard.locator('[data-no-code-copy] pre')).toBeVisible()
+    await expect(firstCard.locator('[data-no-code-copy] .copy-code-button')).toHaveCount(0)
+    await firstCard.getByRole('radio', { name: 'Diagram' }).click()
+    await expect(firstCard.locator('[data-mermaid-block] svg')).toBeVisible()
+
+    // javascript: node has no link role or data-diagram-* attribute.
+    const blockedNodeHasLink = await readAttached(
+      firstCard.locator('[data-mermaid-block] svg'),
+      'blocked javascript node',
+      (els) => {
+        const svg = els.find(el => el.isConnected)
+        if (!svg)
+          return null
+        const textEl = Array.from(svg.querySelectorAll('text')).find(t => t.textContent?.includes('Blocked JS'))
+        if (!textEl)
+          return null
+        return Boolean(textEl.closest('[role="link"], [data-diagram-link], [data-diagram-local-link]'))
+      },
+    )
+    expect(blockedNodeHasLink).toBe(false)
+
+    // Clicking local diagram link opens docs/guide.md in FileViewer.
+    const localNode = firstCard.locator('[data-diagram-local-link="./docs/guide.md"]').first()
+    await expect(localNode).toBeVisible()
+    await localNode.click()
+    const fileContent = page.locator('[data-testid="file-viewer-content"]:visible').first()
+    await expect(fileContent.getByRole('heading', { level: 1, name: 'Local Guide Heading' })).toBeVisible()
+
+    // Return to agent tab and click external diagram link -> UntrustedLinkDialog appears.
+    await agentTabs(page).first().click()
+    const extNode = firstCard.locator('[data-diagram-link="https://example.com/docs"]').first()
+    await expect(extNode).toBeVisible()
+    await extNode.click()
+    const untrustedDialog = page.getByTestId('untrusted-link-dialog')
+    await expect(untrustedDialog).toBeVisible()
+    await expect(untrustedDialog.getByTestId('untrusted-link-target')).toHaveText('https://example.com/docs')
+    await untrustedDialog.getByTestId('untrusted-link-cancel').click()
+    await expect(untrustedDialog).toBeHidden()
+
+    // Expand button opens <Dialog huge> with PanZoomViewport:
+    // dragging across SVG <text> selects text without panning; dragging background pans.
+    await firstCard.getByRole('button', { name: 'Expand diagram' }).click()
+    const expandDialog = page.getByTestId('mermaid-expand-dialog')
+    await expect(expandDialog).toBeVisible()
+    const surface = expandDialog.locator('[data-panzoom-surface]')
+    await expect(surface.locator('[data-mermaid-block] svg')).toBeVisible()
+
+    const transformBeforeTextDrag = await surface.evaluate(el => (el as HTMLElement).style.transform)
+    const labelBox = await surface.locator('[data-mermaid-block] svg text').filter({ hasText: 'Open Docs' }).first().boundingBox()
+    expect(labelBox).not.toBeNull()
+    await page.mouse.move(labelBox!.x + 2, labelBox!.y + labelBox!.height / 2)
+    await page.mouse.down()
+    await page.mouse.move(labelBox!.x + labelBox!.width - 2, labelBox!.y + labelBox!.height / 2, { steps: 6 })
+    await page.mouse.up()
+
+    const transformAfterTextDrag = await surface.evaluate(el => (el as HTMLElement).style.transform)
+    const selectedText = await page.evaluate(() => window.getSelection()?.toString() ?? '')
+    expect(transformAfterTextDrag).toBe(transformBeforeTextDrag)
+    expect(selectedText.length).toBeGreaterThan(0)
+
+    // Clear selection and drag the background viewport to pan.
+    await page.evaluate(() => window.getSelection()?.removeAllRanges())
+    const viewportBox = await surface.locator('..').boundingBox()
+    expect(viewportBox).not.toBeNull()
+    const bgX = viewportBox!.x + 24
+    const bgY = viewportBox!.y + viewportBox!.height - 24
+    await page.mouse.move(bgX, bgY)
+    await page.mouse.down()
+    await page.mouse.move(bgX + 80, bgY - 40, { steps: 6 })
+    await page.mouse.up()
+
+    const transformAfterPan = await surface.evaluate(el => (el as HTMLElement).style.transform)
+    expect(transformAfterPan).not.toBe(transformAfterTextDrag)
+
+    await expandDialog.getByRole('button', { name: 'Close' }).click()
+    await expect(expandDialog).toBeHidden()
+
+    expect(monitors.evilRequests).toEqual([])
+    expect(await monitors.readCspViolations()).toEqual([])
+    expect(monitors.consoleErrors).toEqual([])
+    expect(monitors.pageErrors).toEqual([])
+  })
+
+  test('navigates Carousel slides with inert off-screen slides, literal fenced slide comments, local images, nested Mermaid, and expanded full-deck search', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    const monitors = await installSecurityMonitors(page)
+
+    const reply = [
+      'Carousel verification reply:',
+      '',
+      '````carousel',
+      '![Architecture](./docs/arch.png)',
+      '<!-- slide -->',
+      '```ts',
+      '/*',
+      '<!-- slide -->',
+      '*/',
+      'export const intact = true',
+      '```',
+      '<!-- slide -->',
+      'UNIQUE_SLIDE_THREE_MARKER',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  SlideThreeStart --> SlideThreeEnd',
+      '```',
+      '````',
+    ].join('\n')
+
+    await runMarkdownReply(page, modelScript, 'Render Carousel deck.', reply)
+
+    const bubble = assistantBubbles(page).filter({ hasText: 'Carousel verification reply:' }).first()
+    const carousel = bubble.locator('[data-carousel-block]').first()
+    await expect(carousel).toBeVisible()
+    await expect(carousel).toContainText('1 / 3')
+
+    const slide0 = carousel.locator('[data-carousel-slide="0"]')
+    const slide1 = carousel.locator('[data-carousel-slide="1"]')
+    const slide2 = carousel.locator('[data-carousel-slide="2"]')
+
+    // Slide 1 hydrates local image visibly while Slides 2 and 3 carry inert.
+    const slide0Img = slide0.locator('[data-local-image="./docs/arch.png"] img')
+    await expect(slide0Img).toBeVisible()
+    await expect(slide0Img).toHaveAttribute('src', /^blob:/u)
+    await expect.poll(() =>
+      readAttached(slide0Img, 'slide 1 image naturalWidth', (els) => {
+        const img = els.find(el => el.isConnected) as HTMLImageElement | undefined
+        return img ? img.naturalWidth : null
+      }),
+    ).toBeGreaterThan(0)
+    await expect(slide0).not.toHaveAttribute('inert')
+    await expect(slide1).toHaveAttribute('inert', '')
+    await expect(slide2).toHaveAttribute('inert', '')
+
+    // Next advances to 2 / 3 with literal <!-- slide --> preserved inside TypeScript block.
+    await carousel.getByRole('button', { name: 'Next slide' }).click()
+    await expect(carousel).toContainText('2 / 3')
+    await expect(slide0).toHaveAttribute('inert', '')
+    await expect(slide1).not.toHaveAttribute('inert')
+    await expect(slide1).toContainText('<!-- slide -->')
+    await expect(slide1).toContainText('export const intact = true')
+
+    // Expand opens full-deck search dialog; searching UNIQUE_SLIDE_THREE_MARKER filters to 1 of 3 slides.
+    await carousel.getByRole('button', { name: 'Expand slides' }).click()
+    const dialog = page.getByTestId('carousel-expand-dialog')
+    await expect(dialog).toBeVisible()
+    await expect(dialog).toContainText('3 of 3 slides')
+
+    await dialog.getByPlaceholder('Search slides…').fill('UNIQUE_SLIDE_THREE_MARKER')
+    await expect(dialog).toContainText('1 of 3 slides')
+
+    // Clicking "Go to slide" closes the dialog and jumps inline carousel to 3 / 3 with rendered Mermaid SVG.
+    await dialog.getByRole('button', { name: 'Go to slide' }).click()
+    await expect(dialog).toBeHidden()
+    await expect(carousel).toContainText('3 / 3')
+    await expect(slide2).not.toHaveAttribute('inert')
+    await expect(slide2.locator('[data-mermaid-block] svg')).toBeVisible()
+
+    expect(monitors.evilRequests).toEqual([])
+    expect(await monitors.readCspViolations()).toEqual([])
+    expect(monitors.consoleErrors).toEqual([])
+    expect(monitors.pageErrors).toEqual([])
+  })
+
+  test('renders PNG and SVG files in FileViewer through PanZoomViewport with zoom toolbar and img-isolated SVG', async ({ page, authenticatedWorkspace, modelScript }) => {
+    void authenticatedWorkspace
+    const monitors = await installSecurityMonitors(page)
+
+    await runMarkdownReply(
+      page,
+      modelScript,
+      'Link image files.',
+      'Open [PNG image](./docs/arch.png) and [SVG image](./docs/icon.svg).',
+    )
+
+    const bubble = assistantBubbles(page).filter({ hasText: 'PNG image' }).first()
+    await bubble.locator('[data-local-link="./docs/arch.png"]').first().click()
+
+    const viewer = page.locator('[data-testid="file-viewer-content"]:visible').first()
+    const surface = viewer.locator('[data-panzoom-surface]')
+    const zoomLabelEl = viewer.getByTestId('panzoom-label')
+    const pngImg = surface.locator('img')
+    await expect(pngImg).toBeVisible()
+    await expect(pngImg).toHaveAttribute('src', /^blob:/u)
+    await expect(zoomLabelEl).toBeVisible()
+    const fitLabel = (await zoomLabelEl.textContent())?.trim() ?? ''
+    expect(fitLabel).not.toBe('')
+
+    await viewer.getByRole('button', { name: 'Actual size (100%)' }).click()
+    await expect(zoomLabelEl).toHaveText('100%')
+    const transform100 = await surface.evaluate(el => (el as HTMLElement).style.transform)
+
+    await viewer.getByRole('button', { name: 'Zoom in' }).click()
+    await expect(zoomLabelEl).toHaveText('125%')
+    const transform125 = await surface.evaluate(el => (el as HTMLElement).style.transform)
+    expect(transform125).not.toBe(transform100)
+
+    await viewer.getByRole('button', { name: 'Zoom out' }).click()
+    await expect(zoomLabelEl).toHaveText('100%')
+
+    await viewer.getByRole('button', { name: 'Fit to view' }).click()
+    await expect(zoomLabelEl).toHaveText(fitLabel)
+
+    // Open ./docs/icon.svg -> must stay isolated inside <img src="blob:..."> with zero inline <svg> in surface.
+    await agentTabs(page).first().click()
+    await bubble.locator('[data-local-link="./docs/icon.svg"]').first().click()
+
+    const svgViewer = page.locator('[data-testid="file-viewer-content"]:visible').first()
+    const svgSurface = svgViewer.locator('[data-panzoom-surface]')
+    const svgImg = svgSurface.locator('img')
+    await expect(svgImg).toBeVisible()
+    await expect(svgImg).toHaveAttribute('src', /^blob:/u)
+    await expect(svgSurface.locator('svg')).toHaveCount(0)
+
+    expect(monitors.evilRequests).toEqual([])
+    expect(await monitors.readCspViolations()).toEqual([])
+    expect(monitors.consoleErrors).toEqual([])
+    expect(monitors.pageErrors).toEqual([])
+  })
+})

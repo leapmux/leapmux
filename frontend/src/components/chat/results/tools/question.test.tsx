@@ -1,5 +1,6 @@
-import { render } from '@solidjs/testing-library'
+import { fireEvent, render } from '@solidjs/testing-library'
 import { describe, expect, it } from 'vitest'
+import { createMessageUiState } from '~/components/chat/chatMessageUiState'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { checkKindModule } from '~/test-support/kindTestHarness'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
@@ -156,5 +157,51 @@ describe('question renderer', () => {
       { question: '' },
     ])).toBe('Question')
     expect(titleOf([])).toBe('Question')
+  })
+
+  it('isolates request and result blockKeyPrefix UI state in a combined question row', async () => {
+    const uiState = createMessageUiState({
+      protectedIds: () => new Set(),
+    })
+    const diagram = '```mermaid\nflowchart LR\n  Ask --> Answer\n```'
+    const call = toolCallFixture('question', {
+      request: {
+        questions: [
+          {
+            header: 'Diagram',
+            question: `Pick option:\n\n${diagram}`,
+            options: [
+              { label: 'Option A' },
+            ],
+          },
+        ],
+      },
+      result: {
+        answers: [
+          { header: 'Diagram', answer: 'Option A' },
+        ],
+        note: diagram,
+      },
+    })
+
+    const { container } = render(() => (
+      <ToolMessage
+        row={toolRow(call)}
+        context={{
+          getBlockUiState: key => uiState.getBlockUiState('q-msg', key),
+          setBlockUiState: (key, val, opts) => uiState.setBlockUiState('q-msg', key, val, opts),
+        }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    const cards = container.querySelectorAll('[data-mermaid-card]')
+    expect(cards).toHaveLength(2)
+    const reqSource = Array.from(cards[0]!.querySelectorAll('[role="radio"]'))
+      .find(el => el.textContent === 'Source') as HTMLElement
+    fireEvent.click(reqSource)
+
+    expect(cards[0]!.querySelector('[data-mermaid-block] svg')).toBeNull()
+    expect(cards[1]!.querySelector('[data-mermaid-block] svg')).not.toBeNull()
   })
 })

@@ -67,8 +67,10 @@ type StoredRow = [id: string, digest: string, height: number]
  *    measured from the wrong block can have the same row key as the corrected body.
  * 9: Antigravity changes span columns, question answers, and diff hunks.
  *    These rows can change height while their stored content stays identical.
+ * 10: Markdown renders `mermaid` and `carousel` blocks as interactive rich
+ *     segments with distinct layout heights from plain `<pre><code>` blocks.
  */
-export const STORED_ROW_HEIGHTS_VERSION = 9
+export const STORED_ROW_HEIGHTS_VERSION = 10
 
 interface StoredRowHeights {
   v: typeof STORED_ROW_HEIGHTS_VERSION

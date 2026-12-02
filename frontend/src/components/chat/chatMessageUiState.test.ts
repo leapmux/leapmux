@@ -163,4 +163,45 @@ describe('createMessageUiState', () => {
       dispose()
     })
   })
+
+  it('stores per-block string UI state scoped by (messageId, blockKey), skips no-ops, respects affectsHeight, and protects mounted ids from eviction', () => {
+    createRoot((dispose) => {
+      const mounted = new Set<string>(['m-visible'])
+      const ui = createMessageUiState({
+        protectedIds: () => mounted,
+      })
+
+      expect(ui.getBlockUiState('m1', 'm:0')).toBeUndefined()
+      expect(ui.getUiVersion('m1')).toBe(0)
+
+      // Default affectsHeight (true) bumps uiVersion on real change.
+      ui.setBlockUiState('m1', 'm:0', 'source')
+      expect(ui.getBlockUiState('m1', 'm:0')).toBe('source')
+      expect(ui.getBlockUiState('m1', 'm:1')).toBeUndefined()
+      expect(ui.getBlockUiState('m2', 'm:0')).toBeUndefined()
+      expect(ui.getUiVersion('m1')).toBe(1)
+
+      // No-op write does not bump uiVersion.
+      ui.setBlockUiState('m1', 'm:0', 'source')
+      expect(ui.getUiVersion('m1')).toBe(1)
+
+      // affectsHeight: false updates stored value without bumping uiVersion.
+      ui.setBlockUiState('m1', 'c:0', '2', { affectsHeight: false })
+      expect(ui.getBlockUiState('m1', 'c:0')).toBe('2')
+      expect(ui.getUiVersion('m1')).toBe(1)
+
+      // affectsHeight: true bumps uiVersion.
+      ui.setBlockUiState('m1', 'c:0', '3', { affectsHeight: true })
+      expect(ui.getBlockUiState('m1', 'c:0')).toBe('3')
+      expect(ui.getUiVersion('m1')).toBe(2)
+
+      // Protected visible row survives eviction past MAX_UI_STATE_ENTRIES (1024).
+      ui.setBlockUiState('m-visible', 'c:0', '4')
+      for (let i = 0; i < 1030; i++)
+        ui.setBlockUiState(`off-${i}`, 'c:0', '1')
+      expect(ui.getBlockUiState('m-visible', 'c:0')).toBe('4')
+      expect(ui.getBlockUiState('off-0', 'c:0')).toBeUndefined()
+      dispose()
+    })
+  })
 })

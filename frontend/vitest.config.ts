@@ -146,6 +146,15 @@ export default defineConfig({
           // Install IDBKeyRange before Dexie and the file's broadcast bus before storage.
           setupFiles: ['./vitest.idbKeyRange.ts', './vitest.broadcastChannel.ts', './vitest.setup.ts'],
           sequence: { setupFiles: 'list' },
+          // @panzoom/panzoom@4.6.2 declares "type": "module" alongside a UMD "main"
+          // (dist/panzoom.js) and an ESM "module" (dist/panzoom.es.js) with no
+          // "exports" map. Inlining lets Vite resolve its ESM "module" entry just
+          // as dev and production builds do.
+          server: {
+            deps: {
+              inline: ['@panzoom/panzoom'],
+            },
+          },
         },
       },
     ],

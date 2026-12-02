@@ -9,6 +9,7 @@ import { answerDiffRequest } from '~/components/chat/diff/diffWorker'
 import { requestComputedDiff } from '~/components/chat/diff/diffWorkerClient'
 import { tokenizeAsync } from '~/lib/highlightWorkerClient'
 import { renderMarkdownInWorker } from '~/lib/markdownWorkerClient'
+import { renderMermaidInWorker } from '~/lib/mermaidWorkerClient'
 import * as syntaxThemes from '~/lib/syntaxThemes'
 import { syntaxThemePair } from '~/lib/syntaxThemeState'
 import { AnsweringWorker, holdWorkerReplies, installCapturingWorkers, recordWorkerRequests, resetWorkerStandIns, settleWorkerReplies } from './fakeWorker'
@@ -88,7 +89,19 @@ describe('AnsweringWorker', () => {
   it('answers the Markdown client through the real Markdown worker', async () => {
     const result = await renderMarkdownInWorker('# Title', syntaxThemePair())
 
-    expect(result?.html).toContain('<h1>Title</h1>')
+    expect(result?.document).toEqual({ kind: 'html', html: '<h1>Title</h1>' })
+  })
+
+  it('answers the Mermaid client through the real Mermaid worker', async () => {
+    const result = await renderMermaidInWorker(
+      'flowchart LR\n  A[Start] --> B[End]',
+      { sans: 'Inter, sans-serif', mono: 'monospace' },
+      undefined,
+    )
+
+    expect(result.ok).toBe(true)
+    if (result.ok)
+      expect(result.svg).toContain('<svg')
   })
 
   it('answers the token client through the real highlight worker', async () => {

@@ -1,4 +1,5 @@
 import type { Theme } from '@pierre/highlights/core'
+import type { MarkdownRenderOutput } from '~/lib/markdownProcessor'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   _resetHighlightsWasmForTest,
@@ -7,15 +8,24 @@ import {
 } from '~/lib/highlightsEngine'
 import { LOCAL_IMAGE_ATTRIBUTE, LOCAL_IMAGE_CLASS, LOCAL_LINK_ATTRIBUTE } from '~/lib/localLinks'
 import { createMarkdownProcessor, plainMarkdownProcessor, renderPlainOrSource, renderWithPlainFallback } from '~/lib/markdownProcessor'
+import { plainRenderedMarkdown, RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
 import { MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE, MARKDOWN_SOURCE_FALLBACK_NOTICE } from '~/lib/markdownSourceFallback'
 import { BLOCKED_IMAGE_CHIP_TEXT } from '~/lib/rehypeBlockRemoteImages'
 import { _collectSyntaxStylesForTest } from '~/lib/syntaxStyleClass'
 import { loadSyntaxPair, loadSyntaxTheme, syntaxPairFor } from '~/lib/syntaxThemes'
 import { syntaxThemePair } from '~/lib/syntaxThemeState'
 import { DEFAULT_THEME_ID } from '~/styles/themes'
+import { raiseStackOverflowFor } from '~/test-support/markdownParseOverflow'
 import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkAttribute'
 
 type Processor = Parameters<typeof renderWithPlainFallback>[0]
+
+function expectHtmlDoc(output: MarkdownRenderOutput): string {
+  expect(output.document.kind).toBe('html')
+  return output.document.kind === 'html'
+    ? output.document.html
+    : ''
+}
 
 // Every processor exported here must apply the same hardening tail: the
 // highlighted one feeds the worker, and the plain one feeds the failure
@@ -47,7 +57,10 @@ describe('renderWithPlainFallback', () => {
     const ok = {
       processSync: (t: string) => `<pre class="highlights">${t}</pre>`,
     } as unknown as Processor
-    expect(renderWithPlainFallback(ok, 'const x = 1')).toEqual({ html: '<pre class="highlights">const x = 1</pre>', parsed: true })
+    expect(renderWithPlainFallback(ok, 'const x = 1')).toEqual({
+      document: plainRenderedMarkdown('<pre class="highlights">const x = 1</pre>'),
+      parsed: true,
+    })
   })
 
   it('degrades to a plain (un-highlighted) render, parsed, when the processor throws', () => {
@@ -56,11 +69,12 @@ describe('renderWithPlainFallback', () => {
         throw new Error('highlighter boom')
       },
     } as unknown as Processor
-    const { html, parsed } = renderWithPlainFallback(throwing, '```js\nconst x = 1\n```')
+    const output = renderWithPlainFallback(throwing, '```js\nconst x = 1\n```')
+    const html = expectHtmlDoc(output)
     expect(html).toContain('const x = 1')
     expect(html).not.toContain('class="highlights')
     // The plain processor parsed the body, so a retry with the highlighter may color it.
-    expect(parsed).toBe(true)
+    expect(output.parsed).toBe(true)
   })
 
   it('warns in development when it falls back', () => {
@@ -87,7 +101,6 @@ describe('renderWithPlainFallback', () => {
   })
 
   it('shows the escaped source at once when the parse overflows the stack, with no second parse', () => {
-    // The plain processor shares the parser, so a retry would overflow the same way.
     const plain = vi.spyOn(plainMarkdownProcessor, 'processSync')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
@@ -97,13 +110,14 @@ describe('renderWithPlainFallback', () => {
         },
       } as unknown as Processor
 
-      const { html, parsed } = renderWithPlainFallback(overflowing, '> > deep <b>raw</b>')
+      const output = renderWithPlainFallback(overflowing, '> > deep <b>raw</b>')
+      const html = expectHtmlDoc(output)
 
       expect(html).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
       expect(html).toContain(MARKDOWN_SOURCE_FALLBACK_NOTICE)
       expect(html).not.toContain('<b>')
       expect(plain).not.toHaveBeenCalled()
-      expect(parsed).toBe(false)
+      expect(output.parsed).toBe(false)
     }
     finally {
       plain.mockRestore()
@@ -112,8 +126,6 @@ describe('renderWithPlainFallback', () => {
   })
 
   it('shows the escaped source at once when SpiderMonkey reports the overflow, with no second parse', () => {
-    // Firefox throws an InternalError, "too much recursion", where V8 and
-    // JavaScriptCore throw a RangeError.
     const plain = vi.spyOn(plainMarkdownProcessor, 'processSync')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
@@ -125,11 +137,12 @@ describe('renderWithPlainFallback', () => {
         },
       } as unknown as Processor
 
-      const { html, parsed } = renderWithPlainFallback(overflowing, '> > deep')
+      const output = renderWithPlainFallback(overflowing, '> > deep')
+      const html = expectHtmlDoc(output)
 
       expect(html).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
       expect(plain).not.toHaveBeenCalled()
-      expect(parsed).toBe(false)
+      expect(output.parsed).toBe(false)
     }
     finally {
       plain.mockRestore()
@@ -147,11 +160,12 @@ describe('renderWithPlainFallback', () => {
         },
       } as unknown as Processor
 
-      const { html, parsed } = renderWithPlainFallback(overflowing, '> > deep')
+      const output = renderWithPlainFallback(overflowing, '> > deep')
+      const html = expectHtmlDoc(output)
 
       expect(html).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
       expect(plain).not.toHaveBeenCalled()
-      expect(parsed).toBe(false)
+      expect(output.parsed).toBe(false)
     }
     finally {
       plain.mockRestore()
@@ -160,9 +174,6 @@ describe('renderWithPlainFallback', () => {
   })
 
   it('renders plain Markdown for a RangeError that is not a stack overflow', () => {
-    // The highlighted pipeline can exceed the longest string on a huge body
-    // ("Invalid string length"). The plain processor makes no token spans, so it
-    // can still render the body.
     const plain = vi.spyOn(plainMarkdownProcessor, 'processSync')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
@@ -172,12 +183,13 @@ describe('renderWithPlainFallback', () => {
         },
       } as unknown as Processor
 
-      const { html, parsed } = renderWithPlainFallback(failing, '# heading')
+      const output = renderWithPlainFallback(failing, '# heading')
+      const html = expectHtmlDoc(output)
 
       expect(html).toContain('<h1>heading</h1>')
       expect(html).not.toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
       expect(plain).toHaveBeenCalledOnce()
-      expect(parsed).toBe(true)
+      expect(output.parsed).toBe(true)
     }
     finally {
       plain.mockRestore()
@@ -185,8 +197,6 @@ describe('renderWithPlainFallback', () => {
     }
   })
 
-  // The overflow test reads the name and the message, so it must not take every
-  // RangeError or InternalError, nor a value that only looks like one, for an overflow.
   it.each([
     [
       'an InternalError that is not an overflow',
@@ -214,12 +224,13 @@ describe('renderWithPlainFallback', () => {
         },
       } as unknown as Processor
 
-      const { html, parsed } = renderWithPlainFallback(failing, '# heading')
+      const output = renderWithPlainFallback(failing, '# heading')
+      const html = expectHtmlDoc(output)
 
       expect(html).toContain('<h1>heading</h1>')
       expect(html).not.toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
       expect(plain).toHaveBeenCalledOnce()
-      expect(parsed).toBe(true)
+      expect(output.parsed).toBe(true)
     }
     finally {
       plain.mockRestore()
@@ -263,13 +274,14 @@ describe('renderWithPlainFallback', () => {
         },
       } as unknown as Processor
 
-      const { html, parsed } = renderWithPlainFallback(throwing, '# heading')
+      const output = renderWithPlainFallback(throwing, '# heading')
+      const html = expectHtmlDoc(output)
 
       expect(html).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
       expect(html).toContain('# heading')
       expect(html).not.toContain('<h1>')
       expect(plain).toHaveBeenCalledOnce()
-      expect(parsed).toBe(false)
+      expect(output.parsed).toBe(false)
     }
     finally {
       plain.mockRestore()
@@ -296,11 +308,28 @@ describe('renderWithPlainFallback', () => {
 
 describe('renderPlainOrSource', () => {
   it('renders plain Markdown without syntax highlighting, parsed', () => {
-    const { html, parsed } = renderPlainOrSource('# heading\n\n```js\nconst x = 1\n```')
+    const output = renderPlainOrSource('# heading\n\n```js\nconst x = 1\n```')
+    const html = expectHtmlDoc(output)
     expect(html).toContain('<h1>heading</h1>')
     expect(html).toContain('language-js')
     expect(html).not.toContain('class="highlights')
-    expect(parsed).toBe(true)
+    expect(output.parsed).toBe(true)
+  })
+
+  it('lowercases uppercase fence languages on the plain processor', () => {
+    const html = String(plainMarkdownProcessor.processSync('```TS\nconst x = 1\n```'))
+    expect(html).toContain('class="language-ts"')
+    expect(html).not.toContain('class="language-TS"')
+
+    const mermaidOut = renderPlainOrSource('```MERMAID\nflowchart LR\n  A --> B\n```')
+    expect(mermaidOut.document.kind).toBe('rich')
+    if (mermaidOut.document.kind === 'rich')
+      expect(mermaidOut.document.segments[0]?.kind).toBe('mermaid')
+
+    const carouselOut = renderPlainOrSource('````CAROUSEL\nSlide 1\n````')
+    expect(carouselOut.document.kind).toBe('rich')
+    if (carouselOut.document.kind === 'rich')
+      expect(carouselOut.document.segments[0]?.kind).toBe('carousel')
   })
 
   it('shows the escaped source when the parser throws, and never throws itself', () => {
@@ -309,12 +338,16 @@ describe('renderPlainOrSource', () => {
     })
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
-      let output = { html: '', parsed: true }
+      let output: MarkdownRenderOutput = {
+        document: plainRenderedMarkdown(''),
+        parsed: true,
+      }
       expect(() => {
         output = renderPlainOrSource('<script>alert(1)</script>')
       }).not.toThrow()
-      expect(output.html).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
-      expect(output.html).not.toContain('<script>')
+      const html = expectHtmlDoc(output)
+      expect(html).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
+      expect(html).not.toContain('<script>')
       expect(output.parsed).toBe(false)
     }
     finally {
@@ -335,7 +368,7 @@ describe('createMarkdownProcessor with @pierre/highlights', () => {
     const processor = createMarkdownProcessor(themes)
 
     const md = '```python\nprint(1)\n```\n\n```not-a-language\nstill shown\n```'
-    const { html } = renderWithPlainFallback(processor, md)
+    const html = expectHtmlDoc(renderWithPlainFallback(processor, md))
 
     expect(html).toContain('class="highlights"')
     expect(html).toContain('class="language-python"')
@@ -358,7 +391,7 @@ describe('createMarkdownProcessor with @pierre/highlights', () => {
     const processor = createMarkdownProcessor(themes)
 
     const md = '> ```python\n> print(1)\n> ```'
-    const { html } = renderWithPlainFallback(processor, md)
+    const html = expectHtmlDoc(renderWithPlainFallback(processor, md))
 
     expect(html).toContain('class="highlights"')
     expect(html).toContain('class="language-python"')
@@ -372,7 +405,7 @@ describe('createMarkdownProcessor with @pierre/highlights', () => {
     const processor = createMarkdownProcessor(themes)
     const md = `\`\`\`ansi\n${ESC}[32mgreen${ESC}[0m plain\n\`\`\``
 
-    const { html } = renderWithPlainFallback(processor, md)
+    const html = expectHtmlDoc(renderWithPlainFallback(processor, md))
 
     expect(html).toContain('class="highlights"')
     expect(html).toContain('class="language-ansi"')
@@ -390,7 +423,7 @@ describe('createMarkdownProcessor with @pierre/highlights', () => {
     const processor = createMarkdownProcessor(themes)
 
     const md = '```Python\nprint(1)\n```'
-    const { html } = renderWithPlainFallback(processor, md)
+    const html = expectHtmlDoc(renderWithPlainFallback(processor, md))
 
     expect(html).toContain('class="highlights"')
     expect(html).toContain('class="language-python"')
@@ -549,7 +582,7 @@ describe('remote-image blocking in both processors', () => {
         throw new Error('highlighter boom')
       },
     } as unknown as Processor
-    const { html } = renderWithPlainFallback(throwing, '![diagram](https://evil.example/x.png)')
+    const html = expectHtmlDoc(renderWithPlainFallback(throwing, '![diagram](https://evil.example/x.png)'))
     expect(html).not.toContain('<img')
     expect(html).toContain(BLOCKED_IMAGE_CHIP_TEXT)
   })
@@ -666,6 +699,269 @@ describe('link hardening in both processors', () => {
       const html = render('plain text with no link at all')
       expect(html, name).toContain('plain text with no link at all')
       expect(html, name).not.toContain('<a')
+    }
+  })
+})
+
+describe('rich blocks (mermaid and carousel)', () => {
+  let sharedRichProcessors: Promise<Array<readonly [string, (md: string) => MarkdownRenderOutput]>> | null = null
+
+  function richProcessors(): Promise<Array<readonly [string, (md: string) => MarkdownRenderOutput]>> {
+    sharedRichProcessors ??= (async () => {
+      await ensureHighlightsWasm()
+      const themes = await loadSyntaxPair(syntaxThemePair())
+      const highlighted = createMarkdownProcessor(themes)
+      return [
+        [
+          'createMarkdownProcessor',
+          (md: string) => renderWithPlainFallback(highlighted, md),
+        ] as const,
+        [
+          'plainMarkdownProcessor',
+          (md: string) => renderPlainOrSource(md),
+        ] as const,
+      ]
+    })()
+    return sharedRichProcessors
+  }
+
+  it('keeps the fast path for plain Markdown and splits top-level mermaid and carousel blocks into typed segments', async () => {
+    for (const [name, run] of await richProcessors()) {
+      const plain = run('# Hello\n\nPlain prose.')
+      expect(plain.document, name).toEqual(plainRenderedMarkdown('<h1>Hello</h1>\n<p>Plain prose.</p>'))
+
+      const md = [
+        'Intro paragraph.',
+        '',
+        '```mermaid',
+        'flowchart LR',
+        '  A --> B',
+        '```',
+        '',
+        '````carousel',
+        'Slide 1 prose',
+        '<!-- slide -->',
+        '```mermaid',
+        'pie',
+        '  "A": 50',
+        '```',
+        '````',
+        '',
+        'Outro paragraph.',
+      ].join('\n')
+
+      const out = run(md)
+      expect(out.parsed, name).toBe(true)
+      expect(out.document.kind, name).toBe('rich')
+      if (out.document.kind !== 'rich')
+        continue
+
+      const segs = out.document.segments
+      expect(segs.map(s => s.kind), name).toEqual(['html', 'mermaid', 'carousel', 'html'])
+
+      const mermaidSeg = segs[1]!
+      expect(mermaidSeg.kind).toBe('mermaid')
+      if (mermaidSeg.kind === 'mermaid') {
+        expect(mermaidSeg.source).toBe('flowchart LR\n  A --> B')
+        expect(mermaidSeg.open).toBe(false)
+        expect(mermaidSeg.sourceHtml).toContain('<pre')
+        if (name === 'createMarkdownProcessor')
+          expect(mermaidSeg.sourceHtml).toContain('class="highlights"')
+      }
+
+      const carouselSeg = segs[2]!
+      expect(carouselSeg.kind).toBe('carousel')
+      if (carouselSeg.kind === 'carousel') {
+        expect(carouselSeg.open).toBe(false)
+        expect(carouselSeg.slides).toHaveLength(2)
+        expect(carouselSeg.slides[0]!.segments).toEqual([
+          { kind: 'html', html: '<p>Slide 1 prose</p>' },
+        ])
+        expect(carouselSeg.slides[1]!.segments[0]?.kind).toBe('mermaid')
+      }
+    }
+  })
+
+  it('marks unclosed streaming mermaid and carousel fences open: true', async () => {
+    for (const [name, run] of await richProcessors()) {
+      const openMermaid = run('```mermaid\nflowchart LR\n  A --> B')
+      expect(openMermaid.document.kind, name).toBe('rich')
+      if (openMermaid.document.kind === 'rich') {
+        const seg = openMermaid.document.segments[0]
+        expect(seg?.kind === 'mermaid' && seg.open, name).toBe(true)
+      }
+
+      const openCarousel = run('````carousel\nSlide 1\n<!-- slide -->\nSlide 2')
+      expect(openCarousel.document.kind, name).toBe('rich')
+      if (openCarousel.document.kind === 'rich') {
+        const seg = openCarousel.document.segments[0]
+        expect(seg?.kind === 'carousel' && seg.open, name).toBe(true)
+      }
+    }
+  })
+
+  it('resolves document-level link references and footnotes across mermaid/carousel boundaries while isolating definitions across carousel slides', async () => {
+    const md = [
+      'Read [the spec][spec] and note[^doc].',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  A --> B',
+      '```',
+      '',
+      '````carousel',
+      'Slide one [ref][1]',
+      '',
+      '[1]: https://slide-one.example',
+      '<!-- slide -->',
+      'Slide two [ref][1]',
+      '',
+      '[1]: https://slide-two.example',
+      '````',
+      '',
+      '[spec]: https://spec.example',
+      '[^doc]: Top-level footnote.',
+    ].join('\n')
+
+    for (const [name, run] of await richProcessors()) {
+      const out = run(md)
+      expect(out.document.kind, name).toBe('rich')
+      if (out.document.kind !== 'rich')
+        continue
+      const [firstHtml, , carouselSeg, tailHtml] = out.document.segments
+      expect(firstHtml?.kind === 'html' && firstHtml.html, name).toContain('href="https://spec.example"')
+      expect(tailHtml?.kind === 'html' && tailHtml.html, name).toContain('Top-level footnote.')
+      expect(carouselSeg?.kind).toBe('carousel')
+      if (carouselSeg?.kind === 'carousel') {
+        const s0 = carouselSeg.slides[0]!.segments[0]
+        const s1 = carouselSeg.slides[1]!.segments[0]
+        expect(s0?.kind === 'html' && s0.html, name).toContain('href="https://slide-one.example"')
+        expect(s0?.kind === 'html' && s0.html, name).not.toContain('slide-two.example')
+        expect(s1?.kind === 'html' && s1.html, name).toContain('href="https://slide-two.example"')
+        expect(s1?.kind === 'html' && s1.html, name).not.toContain('slide-one.example')
+      }
+    }
+  })
+
+  it('caps carousel nesting at depth 1 and runs the full security hardening tail inside every slide', async () => {
+    const md = [
+      '`````carousel',
+      '![leak](https://evil.example/a.png)',
+      '[ext](https://example.com "Spoof")',
+      '[js](javascript:alert(1))',
+      '<img src="https://evil.example/raw.png">',
+      '<!-- slide -->',
+      '````carousel',
+      'Nested slide',
+      '````',
+      '`````',
+    ].join('\n')
+
+    for (const [name, run] of await richProcessors()) {
+      const out = run(md)
+      expect(out.document.kind, name).toBe('rich')
+      if (out.document.kind !== 'rich')
+        continue
+      const carousel = out.document.segments[0]
+      expect(carousel?.kind).toBe('carousel')
+      if (carousel?.kind !== 'carousel')
+        continue
+
+      const slide0 = carousel.slides[0]!.segments[0]
+      expect(slide0?.kind).toBe('html')
+      if (slide0?.kind === 'html') {
+        expect(slide0.html, name).not.toContain('<img')
+        expect(slide0.html, name).toContain(BLOCKED_IMAGE_CHIP_TEXT)
+        expect(slide0.html, name).toContain('rel="noopener noreferrer nofollow"')
+        expect(slide0.html, name).not.toContain('title=')
+        expect(slide0.html, name).not.toContain('javascript:')
+        expect(slide0.html, name).toContain('&#x3C;img')
+      }
+
+      // Inner carousel stays plain code HTML rather than recursing to depth 2.
+      const slide1 = carousel.slides[1]!.segments[0]
+      expect(slide1?.kind, name).toBe('html')
+      if (slide1?.kind === 'html')
+        expect(slide1.html, name).toContain('Nested slide')
+    }
+  })
+
+  it('extracts nested mermaid and carousel blocks inside blockquotes/lists into empty nestedSlots and strips forged data-md-rich-slot attributes', async () => {
+    const md = [
+      '> ```mermaid',
+      '> flowchart LR',
+      '>   A --> B',
+      '> ```',
+      '',
+      '- ````carousel',
+      '  Slide A',
+      '  ````',
+      '',
+      `<div ${RICH_SLOT_ATTRIBUTE}="0">forged</div>`,
+    ].join('\n')
+
+    for (const [name, run] of await richProcessors()) {
+      const out = run(md)
+      expect(out.document.kind, name).toBe('rich')
+      if (out.document.kind !== 'rich')
+        continue
+      expect(out.document.segments).toHaveLength(1)
+      const htmlSeg = out.document.segments[0]!
+      expect(htmlSeg.kind).toBe('html')
+      if (htmlSeg.kind !== 'html')
+        continue
+
+      // Empty slot elements (no duplicate <pre> inside the placeholder div).
+      expect(htmlSeg.html, name).toContain(`<div ${RICH_SLOT_ATTRIBUTE}="0"></div>`)
+      expect(htmlSeg.html, name).toContain(`<div ${RICH_SLOT_ATTRIBUTE}="1"></div>`)
+      expect(htmlSeg.html, name).not.toContain('<pre')
+      // Raw HTML forged slot is escaped as text, never an element.
+      expect(htmlSeg.html, name).toContain(`&#x3C;div ${RICH_SLOT_ATTRIBUTE}="0">forged`)
+
+      expect(htmlSeg.nestedSlots?.['0']?.kind).toBe('mermaid')
+      expect(htmlSeg.nestedSlots?.['1']?.kind).toBe('carousel')
+    }
+  })
+
+  it('degrades a stack overflow inside a carousel slide to escaped source (parsed: false) with no second parse', () => {
+    const slidePayload = 'deep slide content'
+    const fullDoc = `\`\`\`\`carousel\n${slidePayload}\n\`\`\`\``
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const prototype = Object.getPrototypeOf(plainMarkdownProcessor) as {
+      processSync: (value: unknown) => unknown
+    }
+    const origProcessSync = prototype.processSync
+    const spy = vi.spyOn(prototype, 'processSync').mockImplementation(function (this: unknown, input: unknown) {
+      if (typeof input === 'object' && input !== null && (input as { value?: unknown }).value === slidePayload)
+        throw new RangeError('Maximum call stack size exceeded')
+      return origProcessSync.call(this, input)
+    })
+    try {
+      const out = renderWithPlainFallback(plainMarkdownProcessor as unknown as Processor, fullDoc)
+      expect(out.parsed).toBe(false)
+      const html = expectHtmlDoc(out)
+      expect(html).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
+      expect(html).toContain(slidePayload)
+      // Top-level call + 1 recursive slide call; no fallback second top-level parse.
+      expect(spy).toHaveBeenCalledTimes(2)
+    }
+    finally {
+      spy.mockRestore()
+      warn.mockRestore()
+    }
+
+    // Top-level raiseStackOverflowFor compatibility still holds.
+    const warn2 = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const overflowSpy = raiseStackOverflowFor(plainMarkdownProcessor, fullDoc)
+    try {
+      const out = renderWithPlainFallback(plainMarkdownProcessor as unknown as Processor, fullDoc)
+      expect(out.parsed).toBe(false)
+      expect(expectHtmlDoc(out)).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
+      expect(overflowSpy).toHaveBeenCalledTimes(1)
+    }
+    finally {
+      overflowSpy.mockRestore()
+      warn2.mockRestore()
     }
   })
 })

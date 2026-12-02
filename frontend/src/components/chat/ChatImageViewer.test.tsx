@@ -154,6 +154,9 @@ describe('ChatImageViewer', () => {
     // this component owns and revokes, not as a megabyte-long attribute.
     expect(img.getAttribute('src')).toMatch(/^blob:/)
     expect(img.getAttribute('alt')).toBe('screenshot')
+    // Rendered inside the shared PanZoomImage / PanZoomToolbar viewport.
+    expect(container.querySelector('[role="toolbar"][aria-label="Zoom controls"]')).not.toBeNull()
+    expect(container.querySelector('[data-panzoom-surface] img')).toBe(img)
     // The message was already in the window, so nothing was fetched.
     expect(fetchMessage).not.toHaveBeenCalled()
   })

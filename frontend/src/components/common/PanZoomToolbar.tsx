@@ -1,0 +1,72 @@
+import type { JSX } from 'solid-js'
+import type { ZoomMode } from './panZoomMath'
+import Maximize2 from 'lucide-solid/icons/maximize-2'
+import ZoomIn from 'lucide-solid/icons/zoom-in'
+import ZoomOut from 'lucide-solid/icons/zoom-out'
+import { Show } from 'solid-js'
+import { Icon } from '~/components/common/Icon'
+import { Tooltip } from '~/components/common/Tooltip'
+import { zoomIn, zoomLabel, zoomOut } from './panZoomMath'
+import * as styles from './PanZoomViewport.css'
+
+export interface PanZoomToolbarProps {
+  zoom: ZoomMode
+  fitScale?: number | null | undefined
+  onZoomChange: (mode: ZoomMode) => void
+  extraActions?: JSX.Element | undefined
+}
+
+/**
+ * Floating Warm Precision toolbar for {@link PanZoomViewport}: zoom out,
+ * percentage readout, zoom in, fit to view, actual size (100%), and optional
+ * caller-supplied actions separated by a hairline divider.
+ */
+export function PanZoomToolbar(props: PanZoomToolbarProps): JSX.Element {
+  return (
+    <div class={`${styles.toolbar} ${styles.PANZOOM_EXCLUDE_CLASS}`} role="toolbar" aria-label="Zoom controls">
+      <Tooltip text="Zoom out" ariaLabel>
+        <button
+          type="button"
+          class={styles.toolbarButton}
+          onClick={() => props.onZoomChange(zoomOut(props.zoom, props.fitScale))}
+        >
+          <Icon icon={ZoomOut} size="sm" />
+        </button>
+      </Tooltip>
+      <span class={styles.toolbarLabel} data-testid="panzoom-label">
+        {zoomLabel(props.zoom, props.fitScale)}
+      </span>
+      <Tooltip text="Zoom in" ariaLabel>
+        <button
+          type="button"
+          class={styles.toolbarButton}
+          onClick={() => props.onZoomChange(zoomIn(props.zoom, props.fitScale))}
+        >
+          <Icon icon={ZoomIn} size="sm" />
+        </button>
+      </Tooltip>
+      <Tooltip text="Fit to view" ariaLabel>
+        <button
+          type="button"
+          class={styles.toolbarButton}
+          onClick={() => props.onZoomChange('fit')}
+        >
+          <Icon icon={Maximize2} size="sm" />
+        </button>
+      </Tooltip>
+      <Tooltip text="Actual size (100%)" ariaLabel>
+        <button
+          type="button"
+          class={styles.toolbarTextButton}
+          onClick={() => props.onZoomChange('actual')}
+        >
+          100%
+        </button>
+      </Tooltip>
+      <Show when={props.extraActions !== undefined}>
+        <span class={styles.toolbarDivider} aria-hidden="true" />
+        <div class={styles.toolbarExtra}>{props.extraActions}</div>
+      </Show>
+    </div>
+  )
+}

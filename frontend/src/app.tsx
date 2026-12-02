@@ -22,6 +22,7 @@ import { useDesktopLocalWorker } from '~/hooks/useDesktopLocalWorker'
 import { useDesktopWindowBehavior } from '~/hooks/useDesktopWindowBehavior'
 import { usePreferencesForIdentity } from '~/hooks/usePreferencesForIdentity'
 import { flushStorageWrites, initStorageCleanup } from '~/lib/browserStorage'
+import { setDiagramFonts } from '~/lib/diagramFontStore'
 import { createLogger } from '~/lib/logger'
 import { resolveSyntaxSelection, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { disableTextSubstitutions } from '~/lib/textInputBehavior'
@@ -71,6 +72,10 @@ const PreferencesApplier: ParentComponent = (props) => {
   // point at which the app knows one.
   createEffect(() => {
     applyTheme(preferences.theme())
+  })
+
+  createEffect(() => {
+    setDiagramFonts(preferences.uiFontFamily(), preferences.monoFontFamily())
   })
 
   // The syntax theme, which CSS alone cannot apply: syntax tokens carry per-theme

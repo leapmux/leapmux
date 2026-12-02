@@ -1,6 +1,13 @@
+import type { RenderedMarkdown } from './markdownSegments'
 import type { MarkdownRenderResult } from './markdownWorkerClient'
 import type { WorkerDemand } from './workerDemand'
 import { capMapInsertionOrder, lruGet, lruSet } from '~/lib/mapLru'
+import {
+  collectRenderedMarkdownHtml,
+  isValidRenderedMarkdown,
+  plainRenderedMarkdown,
+  renderedMarkdownCharLength,
+} from './markdownSegments'
 import { markdownSourceFallbackHtml } from './markdownSourceFallback'
 import { renderMarkdownInWorker } from './markdownWorkerClient'
 import { createPersistedArtifact } from './persistedArtifact'
@@ -20,8 +27,8 @@ const CACHE_MAX_SIZE = 1024
 /**
  * The most characters (UTF-16 code units, as `String.length` counts them) that
  * the cached entries hold together, counting the source text (the key) and the
- * HTML (the value) of each entry. Write every entry through cacheMarkdownHtml,
- * which keeps this limit.
+ * rendered document (the value) of each entry. Write every entry through
+ * cacheMarkdownDocument, which keeps this limit.
  *
  * The entry count alone does not limit memory, because a body of any size
  * reaches this cache. A highlighted render measured about 9 times the length of
@@ -32,11 +39,13 @@ const CACHE_MAX_SIZE = 1024
  */
 export const MARKDOWN_CACHE_MAX_CHARS = 32 * 1024 * 1024
 
-const markdownCache = new Map<string, string>()
+const markdownCache = new Map<string, RenderedMarkdown>()
+
+const EMPTY_RENDERED_MARKDOWN: RenderedMarkdown = plainRenderedMarkdown('')
 
 // Bumped whenever an async worker render completes and fills the cache, so a
-// consumer that called requestMarkdownHtml in a reactive context (every chat call
-// site does, via a memo) re-renders and picks up the HTML it was waiting for.
+// consumer that called requestMarkdownDocument in a reactive context (every chat call
+// site does, via a memo) re-renders and picks up the document it was waiting for.
 // Module-level so all markdown consumers share one invalidation; the memo equality
 // check means only the bodies whose HTML actually changed touch the DOM. A burst of
 // completions (a screenful of bodies finishing within a tick) bumps it once.
@@ -76,15 +85,15 @@ const PERSIST_MAX_HTML_LENGTH = 512 * 1024
  * session must re-inject the rules before the class names mean anything.
  */
 interface PersistedMarkdownArtifact {
-  h: string
+  d: RenderedMarkdown
   s: Record<string, string>
 }
 
 function isPersistedMarkdownArtifact(value: unknown): value is PersistedMarkdownArtifact {
   if (value === null || typeof value !== 'object' || Array.isArray(value))
     return false
-  const { h, s } = value as { h?: unknown, s?: unknown }
-  if (typeof h !== 'string' || h.length > PERSIST_MAX_HTML_LENGTH)
+  const { d, s } = value as { d?: unknown, s?: unknown }
+  if (!isValidRenderedMarkdown(d, PERSIST_MAX_HTML_LENGTH))
     return false
   if (s === null || typeof s !== 'object' || Array.isArray(s))
     return false
@@ -96,7 +105,7 @@ const markdownArtifact = createPersistedArtifact<PersistedMarkdownArtifact, Mark
   prefix: 'md',
   maxSourceLength: PERSIST_MAX_TEXT_LENGTH,
   isValid: isPersistedMarkdownArtifact,
-  decode: value => ({ html: value.h, retryable: false, styles: value.s }),
+  decode: value => ({ document: value.d, retryable: false, styles: value.s }),
 })
 
 export const markdownArtifactNs = markdownArtifact.ns
@@ -153,8 +162,8 @@ export function _getMarkdownCacheSize(): number {
 /** The characters that the cached entries hold together (see MARKDOWN_CACHE_MAX_CHARS). */
 function markdownCacheChars(): number {
   let chars = 0
-  for (const [text, html] of markdownCache)
-    chars += text.length + html.length
+  for (const [text, doc] of markdownCache)
+    chars += text.length + renderedMarkdownCharLength(doc)
   return chars
 }
 
@@ -164,31 +173,25 @@ export function _getMarkdownCacheChars(): number {
 }
 
 /**
- * Cache `html` as the final render of `text`, at the most-recently-used end. Then
+ * Cache `doc` as the final render of `text`, at the most-recently-used end. Then
  * evict the least-recently-used entries until the cache keeps both of its limits.
- *
- * It never evicts the entry that it just wrote, even when that entry alone holds
- * more than MARKDOWN_CACHE_MAX_CHARS. A consumer waits for it and reads it after
- * the version bump. A miss there would dispatch the body again, and again after
- * each reply.
  */
-function cacheMarkdownHtml(text: string, html: string): void {
-  lruSet(markdownCache, text, html, CACHE_MAX_SIZE)
+function cacheMarkdownDocument(text: string, doc: RenderedMarkdown): void {
+  lruSet(markdownCache, text, doc, CACHE_MAX_SIZE)
   let chars = markdownCacheChars()
-  for (const [cachedText, cachedHtml] of markdownCache) {
+  for (const [cachedText, cachedDoc] of markdownCache) {
     if (chars <= MARKDOWN_CACHE_MAX_CHARS || cachedText === text)
       break
     markdownCache.delete(cachedText)
-    chars -= cachedText.length + cachedHtml.length
+    chars -= cachedText.length + renderedMarkdownCharLength(cachedDoc)
   }
 }
 
 /**
- * Return completed markdown HTML from the shared cache without subscribing to
- * worker-completion invalidations or dispatching a render. Selection-preserving
- * chat renders use this to keep already-displayed DOM stable.
+ * Return completed rendered Markdown from the shared cache without subscribing to
+ * worker-completion invalidations or dispatching a render.
  */
-export function getCachedMarkdownHtml(text: string): string | undefined {
+export function getCachedMarkdownDocument(text: string): RenderedMarkdown | undefined {
   return lruGet(markdownCache, text) // hit re-fronts to MRU end
 }
 
@@ -263,24 +266,15 @@ function ensureRender(text: string): WorkerDemand {
     // the escaped source rather than parse on the main thread, and cache it, so the
     // body does not re-dispatch to a broken worker, or tie up a fresh one again,
     // forever.
-    cacheMarkdownHtml(text, result?.html ?? markdownSourceFallbackHtml(text))
+    cacheMarkdownDocument(text, result?.document ?? plainRenderedMarkdown(markdownSourceFallbackHtml(text)))
     markdownVersion.bump()
   }
-  // Persist only a CLEAN highlighted render for the reload warm-start: a retryable
-  // degrade or a crash (null) is not a durable result. The HTML length is checked
-  // HERE rather than inside the shared helper: it limits the VALUE, and only this
-  // consumer has one whose size is worth limiting apart from its key.
-  //
-  // Store the declaration of every token-style class that the HTML uses, not the
-  // reply's own: a reply carries only the declarations that its worker minted for
-  // the first time. A render whose dictionary this thread cannot complete is not
-  // persisted, because a reload could not colour its tokens.
   const persist = (result: MarkdownRenderResult | null): void => {
-    if (result === null || result.retryable || result.html.length > PERSIST_MAX_HTML_LENGTH)
+    if (result === null || result.retryable || renderedMarkdownCharLength(result.document) > PERSIST_MAX_HTML_LENGTH)
       return
-    const styles = syntaxStylesUsedBy(result.html)
+    const styles = syntaxStylesUsedBy(collectRenderedMarkdownHtml(result.document).join('\n'))
     if (styles !== undefined)
-      markdownArtifact.write(dispatchNs, text, { h: result.html, s: styles })
+      markdownArtifact.write(dispatchNs, text, { d: result.document, s: styles })
   }
   // The `Promise` constructor turns a synchronous throw of the worker bridge into a
   // rejection, so every failure takes one path: the `catch`, which shows the source.
@@ -336,10 +330,10 @@ function ensureRender(text: string): WorkerDemand {
  * band pass it so viewport rows render first (see createWorkerPriorityGate). A
  * caller that passes none raises the body to full priority.
  */
-export function requestMarkdownHtml(text: string, isLowPriority?: () => boolean): string | undefined {
+export function requestMarkdownDocument(text: string, isLowPriority?: () => boolean): RenderedMarkdown | undefined {
   // An empty body renders to nothing, so it needs no worker round trip.
   if (text === '')
-    return ''
+    return EMPTY_RENDERED_MARKDOWN
 
   // Subscribe to the version signal so an async worker completion re-renders this
   // (reactive) caller. Read BEFORE the cache lookup so the dependency is always
@@ -356,11 +350,11 @@ export function requestMarkdownHtml(text: string, isLowPriority?: () => boolean)
 
 /**
  * Start rendering `text` at low priority, so a body that mounts later -- the body
- * of a collapsed section, when the reader expands it -- finds its HTML cached.
+ * of a collapsed section, when the reader expands it -- finds its document cached.
  * Subscribes to nothing and returns nothing. A consumer that requests the same
  * body before it lands raises its priority (see createWorkerDemand).
  */
-export function prefetchMarkdownHtml(text: string): void {
+export function prefetchMarkdownDocument(text: string): void {
   if (text === '' || markdownCache.has(text))
     return
   ensureRender(text)

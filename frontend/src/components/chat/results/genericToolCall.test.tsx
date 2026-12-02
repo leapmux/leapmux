@@ -1,9 +1,10 @@
 import type { GenericToolResult } from '../model/tools/generic'
-import { render } from '@solidjs/testing-library'
+import { fireEvent, render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { createMessageUiState } from '../chatMessageUiState'
 import { mcpToolCallDisplayName, parseMcpContentItem, parseMcpToolName } from '../model/mcpToolCall'
 import { genericResultCollapsible, genericResultCopyable, GenericToolBody } from './genericToolCall'
 
@@ -164,6 +165,39 @@ describe('GenericToolBody', () => {
     // It must not throw.
     const { container } = render(() => <GenericToolBody request={{ args: {} }} result={{ output: 'Saved' } as never} status="completed" />)
     expect(container.textContent).toBe('[no output]')
+  })
+
+  it('scopes blockKeyPrefix per MCP content item so rich blocks keep independent UI state', async () => {
+    const uiState = createMessageUiState({
+      protectedIds: () => new Set(),
+    })
+    const diagram = '```mermaid\nflowchart LR\n  A --> B\n```'
+    const { container } = render(() => (
+      <GenericToolBody
+        request={{ args: {} }}
+        result={{
+          content: [
+            { type: 'text', text: diagram },
+            { type: 'text', text: diagram },
+          ],
+        }}
+        status="completed"
+        context={{
+          getBlockUiState: key => uiState.getBlockUiState('mcp-msg', key),
+          setBlockUiState: (key, val, opts) => uiState.setBlockUiState('mcp-msg', key, val, opts),
+        }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    const cards = container.querySelectorAll('[data-mermaid-card]')
+    expect(cards).toHaveLength(2)
+    const firstSource = Array.from(cards[0]!.querySelectorAll('[role="radio"]'))
+      .find(el => el.textContent === 'Source') as HTMLElement
+    fireEvent.click(firstSource)
+
+    expect(cards[0]!.querySelector('[data-mermaid-block] svg')).toBeNull()
+    expect(cards[1]!.querySelector('[data-mermaid-block] svg')).not.toBeNull()
   })
 })
 

@@ -168,9 +168,10 @@ export const agentRenderer: ToolKindRenderer<'agent'> = {
             : null}
         >
           <For each={call.result.agents}>
-            {agent => (
+            {(agent, index) => (
               <AgentResultBody
                 source={agent}
+                blockKeyPrefix={`agent:${index()}:`}
                 {...(view.context !== undefined
                   ? { context: view.context }
                   : {})}

@@ -34,7 +34,7 @@ import { fnv1a32Hex } from './stringDigest'
  *
  * Bump for:
  * - Persisted value SHAPE changes — a consumer's stored value layout (e.g.
- *   the markdown artifact's {h, s} record, the interned token wire shape),
+ *   the markdown artifact's {d, s} record, the interned token wire shape),
  *   where old values fail or, worse, PASS the new read validation wrongly.
  * - Rendered-markup CONTRACT changes — markdown pipeline/plugin/sanitizer
  *   output, the shared style-class naming scheme or canonical declaration
@@ -57,7 +57,7 @@ import { fnv1a32Hex } from './stringDigest'
  *   merging): old artifacts still render correctly, just less optimally.
  *   Bumping anyway is a judgment call to re-render the population uniformly.
  */
-export const RENDER_ARTIFACT_CACHE_VERSION = 5
+export const RENDER_ARTIFACT_CACHE_VERSION = 6
 
 /** Entries older than this are dropped by the sweep (TTL since last use). */
 export const ARTIFACT_TTL_MS = 7 * 24 * 60 * 60 * 1000

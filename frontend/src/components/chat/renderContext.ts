@@ -67,6 +67,70 @@ export interface MarkdownRenderContext {
    * markdown context, and undefined is the live "absent for now" state.
    */
   rowOffscreen?: (() => boolean) | undefined
+  /** ISO timestamp of the owning message (used to anchor relative dates in Gantt diagrams). */
+  createdAt?: string | undefined
+  /** Read a persisted per-block string UI state value (readable in premeasureMode as well). */
+  getBlockUiState?: ((blockKey: string) => string | undefined) | undefined
+  /** Write a persisted per-block string UI state value (undefined in premeasureMode). */
+  setBlockUiState?: ((blockKey: string, value: string, opts?: { affectsHeight?: boolean }) => void) | undefined
+}
+
+/**
+ * Return a descriptor-forwarding copy of `context` whose `readiness` property is
+ * set to `readiness`. Walks the prototype chain up to `Object.prototype` so
+ * reactive getters on both plain contexts and `Object.create(baseContext)`
+ * overlays remain live without premature evaluation.
+ */
+export function withRenderReadiness(
+  context: MarkdownRenderContext | undefined,
+  readiness: RenderReadiness | undefined,
+): MarkdownRenderContext | undefined {
+  if (context === undefined) {
+    return readiness === undefined
+      ? undefined
+      : { readiness }
+  }
+
+  const overlay: MarkdownRenderContext = {}
+  const seen = new Set<string>(['readiness'])
+  for (
+    let proto: object | null = context;
+    proto !== null && proto !== Object.prototype;
+    proto = Object.getPrototypeOf(proto) as object | null
+  ) {
+    for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(proto))) {
+      if (seen.has(key))
+        continue
+      seen.add(key)
+      if (descriptor.get !== undefined || descriptor.set !== undefined) {
+        Object.defineProperty(overlay, key, {
+          ...(descriptor.get !== undefined
+            ? { get: descriptor.get }
+            : {}),
+          ...(descriptor.set !== undefined
+            ? { set: descriptor.set }
+            : {}),
+          enumerable: true,
+          configurable: true,
+        })
+      }
+      else {
+        Object.defineProperty(overlay, key, {
+          value: descriptor.value,
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        })
+      }
+    }
+  }
+  Object.defineProperty(overlay, 'readiness', {
+    value: readiness,
+    writable: true,
+    enumerable: true,
+    configurable: true,
+  })
+  return overlay
 }
 
 /** Return true when a renderer must keep the displayed syntax stable. */
@@ -178,7 +242,6 @@ export interface ToolProgressSource {
 
 /** The capabilities that the common tool-row layout uses. */
 export interface ToolLayoutContext extends MarkdownRenderContext {
-  createdAt?: string
   onCopyJson?: () => void
   jsonCopied?: () => boolean
   spanColor?: number

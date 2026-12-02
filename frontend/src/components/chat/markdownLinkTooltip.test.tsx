@@ -123,4 +123,97 @@ describe('createMarkdownLinkTooltip', () => {
     controller.dismiss()
     expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
   })
+
+  it('supports delegated hover and focus tooltips on SVGElement <g> diagram links', () => {
+    vi.useFakeTimers()
+    const [localActive, setLocalActive] = createSignal(true)
+    const svgMarkup = '<svg><g data-diagram-link="https://example.com/docs" tabindex="0"><text>Docs</text></g><g data-diagram-local-link="./guide.md" tabindex="0"><text>Guide</text></g></svg>'
+    const [bodyEl, setBodyEl] = createSignal<HTMLDivElement | undefined>(undefined)
+
+    const resolveTarget = (node: EventTarget | null, root: HTMLElement): Element | undefined => {
+      if (!(node instanceof Node))
+        return undefined
+      const el = node instanceof Element
+        ? node
+        : node.parentElement
+      if (!el || !root.contains(el))
+        return undefined
+      const ext = el.closest('[data-diagram-link]')
+      if (ext && root.contains(ext))
+        return ext
+      if (!localActive())
+        return undefined
+      const loc = el.closest('[data-diagram-local-link]')
+      return loc && root.contains(loc)
+        ? loc
+        : undefined
+    }
+
+    const { container } = render(() => {
+      const controller = createMarkdownLinkTooltip({
+        bodyEl,
+        html: () => svgMarkup,
+        enabled: () => true,
+        hasTargets: () => true,
+        localActive,
+        resolveTarget,
+        isLocalTarget: target => target.hasAttribute('data-diagram-local-link'),
+        getTooltipText: target =>
+          target.getAttribute('data-diagram-link')
+          ?? `/repo/${target.getAttribute('data-diagram-local-link')}`,
+      })
+      return (
+        <>
+          <div
+            ref={(el) => {
+              el.innerHTML = svgMarkup
+              setBodyEl(el)
+            }}
+            onPointerOver={controller.onPointerOver}
+            onPointerOut={controller.onPointerOut}
+            onFocusIn={controller.onFocusIn}
+            onFocusOut={controller.onFocusOut}
+          />
+          <controller.Popover />
+        </>
+      )
+    })
+
+    const body = container.firstElementChild as HTMLDivElement
+    const extGroup = body.querySelector('[data-diagram-link]')!
+    const localGroup = body.querySelector('[data-diagram-local-link]')!
+
+    // Delegated focusin/focusout tooltips on external and local SVG <g> links.
+    fireEvent.focusIn(extGroup)
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    const extFocusTip = screen.getByRole('tooltip', { hidden: true })
+    expect(extFocusTip).toHaveTextContent('https://example.com/docs')
+    expect(extGroup).toHaveAttribute('aria-describedby', extFocusTip.id)
+
+    fireEvent.focusOut(extGroup, { relatedTarget: body })
+    vi.advanceTimersByTime(HIDE_DELAY_MS)
+    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+    expect(extGroup).not.toHaveAttribute('aria-describedby')
+
+    fireEvent.focusIn(localGroup)
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('/repo/./guide.md')
+
+    fireEvent.focusOut(localGroup, { relatedTarget: body })
+    vi.advanceTimersByTime(HIDE_DELAY_MS)
+    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+
+    // Delegated pointerover tooltips on external and local SVG <g> links.
+    extGroup.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: body }))
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('https://example.com/docs')
+
+    localGroup.dispatchEvent(new PointerEvent('pointerover', { bubbles: true, pointerType: 'mouse', relatedTarget: extGroup }))
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+    expect(screen.getByRole('tooltip', { hidden: true })).toHaveTextContent('/repo/./guide.md')
+
+    // Deactivating local links dismisses the SVG local tooltip synchronously.
+    setLocalActive(false)
+    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+  })
 })

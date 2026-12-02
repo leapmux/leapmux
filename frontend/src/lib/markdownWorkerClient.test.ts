@@ -2,6 +2,7 @@ import type { MarkdownRenderRequest } from './markdownWorker'
 import type { CapturingWorker } from '~/test-support/fakeWorker'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { installCapturingWorkers } from '~/test-support/fakeWorker'
+import { plainRenderedMarkdown } from './markdownSegments'
 
 /**
  * Any pair, made current in each fresh module (see importClient). These tests are
@@ -32,7 +33,7 @@ function captured<T>(list: readonly T[], index: number): T {
 function answer(worker: CapturingWorker<MarkdownRenderRequest>, index: number, html: string, styles: Record<string, string> = {}): void {
   worker.reply({
     id: captured(worker.messages, index).id,
-    html,
+    document: plainRenderedMarkdown(html),
     retryable: false,
     styles,
   })
@@ -74,7 +75,11 @@ describe('markdownWorkerClient', () => {
 
     expect(worker.terminate).not.toHaveBeenCalled()
     answer(worker, 0, '<p>first</p>')
-    await expect(first).resolves.toEqual({ html: '<p>first</p>', retryable: false, styles: {} })
+    await expect(first).resolves.toEqual({
+      document: plainRenderedMarkdown('<p>first</p>'),
+      retryable: false,
+      styles: {},
+    })
   })
 
   it('ignores a stale error event from a replaced worker', async () => {
@@ -96,7 +101,7 @@ describe('markdownWorkerClient', () => {
 
     answer(captured(workers, 1), 0, '<p>second</p>', { 'hl-x-1': '--hls-light:#abc' })
     await expect(second).resolves.toEqual({
-      html: '<p>second</p>',
+      document: plainRenderedMarkdown('<p>second</p>'),
       retryable: false,
       styles: { 'hl-x-1': '--hls-light:#abc' },
     })
@@ -151,7 +156,11 @@ describe('markdownWorkerClient', () => {
       expect(worker.messages.map(m => m.text)).toEqual(['a', 'b', 'd'])
       expect(captured(worker.messages, 2).syntax).toBe(otherPair)
       answer(worker, 2, '<p>d</p>')
-      await expect(next).resolves.toEqual({ html: '<p>d</p>', retryable: false, styles: {} })
+      await expect(next).resolves.toEqual({
+        document: plainRenderedMarkdown('<p>d</p>'),
+        retryable: false,
+        styles: {},
+      })
     })
 
     // The message is built from the pair that the caller captured with the
@@ -210,7 +219,11 @@ describe('markdownWorkerClient', () => {
         const fresh = captured(workers, 1)
         expect(fresh.messages.map(m => m.text)).toEqual(['behind'])
         answer(fresh, 0, '<p>behind</p>')
-        await expect(behind).resolves.toEqual({ html: '<p>behind</p>', retryable: false, styles: {} })
+        await expect(behind).resolves.toEqual({
+          document: plainRenderedMarkdown('<p>behind</p>'),
+          retryable: false,
+          styles: {},
+        })
       }
       finally {
         vi.useRealTimers()
@@ -266,7 +279,11 @@ describe('markdownWorkerClient', () => {
 
       // The small body completes while every large body is still pending.
       answer(smallWorker, 0, '<p>small body</p>')
-      await expect(small).resolves.toEqual({ html: '<p>small body</p>', retryable: false, styles: {} })
+      await expect(small).resolves.toEqual({
+        document: plainRenderedMarkdown('<p>small body</p>'),
+        retryable: false,
+        styles: {},
+      })
       expect(largeSettled).toBe(0)
     })
   })
@@ -277,8 +294,16 @@ describe('markdownWorkerClient', () => {
 
     const pending = renderMarkdownInWorker('text', PAIR)
     const { id } = captured(captured(workers, 0).messages, 0)
-    captured(workers, 0).reply({ id, html: '<p>text</p>', retryable: false })
-    await expect(pending).resolves.toEqual({ html: '<p>text</p>', retryable: false, styles: {} })
+    captured(workers, 0).reply({
+      id,
+      document: plainRenderedMarkdown('<p>text</p>'),
+      retryable: false,
+    })
+    await expect(pending).resolves.toEqual({
+      document: plainRenderedMarkdown('<p>text</p>'),
+      retryable: false,
+      styles: {},
+    })
   })
 
   it('injects worker-returned syntax style deltas at the client boundary even when callers ignore the result', async () => {

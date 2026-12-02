@@ -103,6 +103,9 @@ function injectCopyButton(pre: HTMLPreElement): (() => void) | undefined {
   // Skip highlighted <pre> inside tool messages — copy is handled by ToolHeaderActions.
   if (pre.closest('[data-tool-message]'))
     return undefined
+  // Skip code blocks owned by rich components that supply their own Copy control (e.g. MermaidBlock Source view).
+  if (pre.closest('[data-no-code-copy]'))
+    return undefined
   // The raw hidden-message JSON needs no guard here: it now renders as token <span>s
   // (JsonHighlightHtml), not a <pre>, so the querySelectorAll('pre') sweep never sees
   // it. Copy for that block is handled by the row's ToolHeaderActions.
@@ -218,6 +221,10 @@ export interface MessageBubbleHost {
   getMessageUiState?: ((key: MessageUiKey) => boolean | undefined) | undefined
   /** Stable per-message UI state setter for remount-sensitive renderers. */
   setMessageUiState?: ((key: MessageUiKey, value: boolean) => void) | undefined
+  /** Stable per-block string UI state getter for rich markdown blocks. */
+  getBlockUiState?: ((blockKey: string) => string | undefined) | undefined
+  /** Stable per-block string UI state setter for rich markdown blocks. */
+  setBlockUiState?: ((blockKey: string, value: string, opts?: { affectsHeight?: boolean }) => void) | undefined
   /** Debug: this row's measured DOM height, for the raw-JSON surface. */
   getHeightDebug?: (() => { measured?: number }) | undefined
   /** Per-row/content-version cache for pure renderer derivations shared across hidden + visible mounts. */
@@ -640,6 +647,8 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
     get spanColor() { return props.message.spanColor },
     get getMessageUiState() { return props.host?.getMessageUiState },
     get setMessageUiState() { return props.premeasureMode ? undefined : props.host?.setMessageUiState },
+    get getBlockUiState() { return props.host?.getBlockUiState },
+    get setBlockUiState() { return props.premeasureMode ? undefined : props.host?.setBlockUiState },
     get premeasureMode() { return props.premeasureMode === true },
     get rowOffscreen() { return props.host?.rowOffscreen },
     get readiness() { return props.readiness },
@@ -729,7 +738,7 @@ export const MessageBubble: Component<MessageBubbleProps> = (props) => {
   // JSON for debugging -- a visible misconfiguration, not a silent mis-render.
   const renderUnsupportedProvider = () => (
     <>
-      <div style={{ color: 'var(--danger)' }}>
+      <div style={{ color: 'var(--danger-text)' }}>
         {`Unsupported agent provider: ${agentProviderLabel(props.message.agentProvider)} (${props.message.agentProvider}) -- cannot render this message.`}
       </div>
       {rawJsonBlock()}

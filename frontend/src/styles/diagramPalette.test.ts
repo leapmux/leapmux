@@ -1,0 +1,85 @@
+import { describe, expect, it } from 'vitest'
+import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
+import { contrast, mixOklab } from '~/styles/colorMath'
+import { ANSI_SERIES_SLOTS, DIAGRAM_STATIC_VARS, diagramVarsForVariant } from '~/styles/diagramPalette'
+import { ALL_VARIANTS, paletteColorToHex } from '~/styles/themes'
+
+const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i
+
+const REQUIRED_STATIC_KEYS = [
+  '--pele-bg',
+  '--pele-fg',
+  '--pele-surface',
+  '--pele-surface-alt',
+  '--pele-font',
+  '--pele-font-mono',
+  '--pele-radius',
+  '--pele-fg-on-light',
+  '--pele-fg-on-dark',
+] as const
+
+const REQUIRED_DERIVED_KEYS = [
+  '--pele-muted',
+  '--pele-line',
+  '--pele-border',
+  '--pele-accent',
+  '--pele-critical',
+  '--pele-error',
+  '--pele-series-1',
+  '--pele-series-2',
+  '--pele-series-3',
+  '--pele-series-4',
+  '--pele-series-5',
+  '--pele-series-6',
+  '--pele-series-7',
+  '--pele-series-8',
+] as const
+
+describe('diagramPalette', () => {
+  it('declares every static Pele token and eight ANSI series slots', () => {
+    expect(ANSI_SERIES_SLOTS).toHaveLength(8)
+    for (const key of REQUIRED_STATIC_KEYS)
+      expect(DIAGRAM_STATIC_VARS[key], `missing static token ${key}`).toBeTruthy()
+  })
+
+  it('meets contrast floors and emits concrete hex values across all 31 variants', () => {
+    expect(ALL_VARIANTS.length).toBe(31)
+
+    for (const variant of ALL_VARIANTS) {
+      const vars = diagramVarsForVariant(variant)
+      const bg = paletteColorToHex(variant.palette['--background']!)
+      const fg = paletteColorToHex(variant.palette['--foreground']!)
+      const card = paletteColorToHex(variant.palette['--card']!)
+      const mutedSurface = paletteColorToHex(variant.palette['--muted']!)
+      const danger = paletteColorToHex(variant.palette['--danger']!)
+
+      for (const key of REQUIRED_DERIVED_KEYS) {
+        expect(vars[key], `${variant.id}: ${key} must be a 6-digit hex color`).toMatch(HEX_COLOR_RE)
+      }
+
+      for (const token of ['--pele-muted', '--pele-line'] as const) {
+        expect(contrast(vars[token]!, bg), `${variant.id}: ${token} on --background`).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(vars[token]!, card), `${variant.id}: ${token} on --card`).toBeGreaterThanOrEqual(4.5)
+      }
+
+      for (const [surfaceName, surface] of [
+        ['--background', bg],
+        ['--card', card],
+        ['--muted', mutedSurface],
+      ] as const) {
+        expect(contrast(vars['--pele-border']!, surface), `${variant.id}: --pele-border on ${surfaceName}`).toBeGreaterThanOrEqual(3.0)
+      }
+
+      expect(contrast(vars['--pele-accent']!, bg), `${variant.id}: --pele-accent on --background`).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(vars['--pele-critical']!, bg), `${variant.id}: --pele-critical on --background`).toBeGreaterThanOrEqual(4.5)
+
+      const expectedError = mixOklab(danger, fg, DESIGN_TOKENS.derivedColors.dangerTextForegroundMixPercent)
+      expect(vars['--pele-error'], `${variant.id}: --pele-error`).toBe(expectedError)
+
+      for (let i = 1; i <= 8; i++) {
+        const key = `--pele-series-${i}`
+        expect(contrast(vars[key]!, bg), `${variant.id}: ${key} on --background`).toBeGreaterThanOrEqual(4.5)
+      }
+    }
+  })
+})

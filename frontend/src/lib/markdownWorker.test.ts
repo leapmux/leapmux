@@ -1,3 +1,4 @@
+import type { RenderedMarkdown } from './markdownSegments'
 import type { MarkdownRenderRequest, MarkdownRenderResponse } from './markdownWorker'
 import type { SyntaxThemePair } from './syntaxThemes'
 import { readFileSync } from 'node:fs'
@@ -10,6 +11,13 @@ import { syntaxThemePair } from './syntaxThemeState'
 
 const require = createRequire(import.meta.url)
 const WASM_BYTES = readFileSync(require.resolve('@pierre/highlights/highlights.wasm'))
+
+function expectHtmlDoc(doc: RenderedMarkdown | undefined): string {
+  expect(doc?.kind).toBe('html')
+  return doc?.kind === 'html'
+    ? doc.html
+    : ''
+}
 
 // A body whose processing raises the RangeError of a stack overflow (see the test).
 const OVERFLOWING_SOURCE = '> overflowing <b>deep</b>'
@@ -118,7 +126,7 @@ describe('markdownWorker', () => {
 
     expect(responses).toHaveLength(1)
     expect(responses[0]).toMatchObject({ type: 'render-result', id: 3, retryable: false })
-    expect(responses[0]?.html).toContain('<h1>Title</h1>')
+    expect(expectHtmlDoc(responses[0]?.document)).toContain('<h1>Title</h1>')
   })
 
   it('answers a body that overflows the parser with its escaped source, processing it once', async () => {
@@ -131,8 +139,10 @@ describe('markdownWorker', () => {
 
     expect(responses).toHaveLength(1)
     expect(responses[0]).toMatchObject({ type: 'render-result', id: 7, retryable: false })
-    expect(responses[0]?.html).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
-    expect(responses[0]?.html).not.toContain('<b>')
+    const html = expectHtmlDoc(responses[0]?.document)
+    expect(html).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
+    expect(html).not.toContain('<b>')
+    // The plain processor shares the parser, so a second pass could only fail again.
     expect(processSync.mock.calls.filter(([value]) => value === OVERFLOWING_SOURCE)).toHaveLength(1)
   })
 
@@ -149,7 +159,7 @@ describe('markdownWorker', () => {
 
     expect(responses).toHaveLength(1)
     expect(responses[0]).toMatchObject({ type: 'render-result', id: 9, retryable: false })
-    expect(responses[0]?.html).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
+    expect(expectHtmlDoc(responses[0]?.document)).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
   })
 
   it('answers with the escaped source, not retryable, when a theme load fails and the parser overflows', async () => {
@@ -164,7 +174,7 @@ describe('markdownWorker', () => {
 
     expect(responses).toHaveLength(1)
     expect(responses[0]).toMatchObject({ type: 'render-result', id: 12, retryable: false })
-    expect(responses[0]?.html).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
+    expect(expectHtmlDoc(responses[0]?.document)).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
   })
 
   it('answers, retryable, when a theme load fails transiently and the body parses', async () => {
@@ -175,8 +185,9 @@ describe('markdownWorker', () => {
 
     expect(responses).toHaveLength(1)
     expect(responses[0]).toMatchObject({ type: 'render-result', id: 13, retryable: true })
-    expect(responses[0]?.html).toContain('<strong>bold</strong>')
-    expect(responses[0]?.html).not.toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
+    const html = expectHtmlDoc(responses[0]?.document)
+    expect(html).toContain('<strong>bold</strong>')
+    expect(html).not.toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
   })
 
   it('renders plain Markdown, retryable, when WASM fetch fails transiently and recovers immediately on retry', async () => {
@@ -196,14 +207,14 @@ describe('markdownWorker', () => {
     await handle(renderRequest(11, '```ts\nconst x = 1\n```'))
     expect(getHighlightsStatus()).toBe('failed')
     expect(responses[0]).toMatchObject({ type: 'render-result', id: 11, retryable: true })
-    expect(responses[0]?.html).not.toContain('class="highlights"')
+    expect(expectHtmlDoc(responses[0]?.document)).not.toContain('class="highlights"')
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
     // Retry immediately with zero elapsed time: worker init must bypass the 5s UI cooldown.
     await handle(renderRequest(12, '```ts\nconst x = 1\n```'))
     expect(getHighlightsStatus()).toBe('ready')
     expect(responses[1]).toMatchObject({ type: 'render-result', id: 12, retryable: false })
-    expect(responses[1]?.html).toContain('class="highlights"')
+    expect(expectHtmlDoc(responses[1]?.document)).toContain('class="highlights"')
     expect(fetchMock).toHaveBeenCalledTimes(2)
   })
 
@@ -214,7 +225,8 @@ describe('markdownWorker', () => {
 
     await handle(renderRequest(19, '```ts\nconst x = 1\n```'))
     expect(responses[0]).toMatchObject({ type: 'render-result', id: 19, retryable: false })
-    expect(responses[0]?.html).toContain('class="highlights"')
+    const firstHtml = expectHtmlDoc(responses[0]?.document)
+    expect(firstHtml).toContain('class="highlights"')
 
     const firstStyles = responses[0]!.styles
     const firstEntries = Object.entries(firstStyles)
@@ -222,17 +234,17 @@ describe('markdownWorker', () => {
     for (const [className, decl] of firstEntries) {
       expect(isSyntaxStyleClassName(className)).toBe(true)
       expect(decl).toContain('--hls-')
-      expect(responses[0]?.html).toContain(`class="${className}"`)
+      expect(firstHtml).toContain(`class="${className}"`)
     }
 
     await handle(renderRequest(20, '```ts\nconst x = 1\n```'))
     expect(responses[1]).toMatchObject({ type: 'render-result', id: 20, retryable: false })
-    expect(responses[1]?.html).toBe(responses[0]?.html)
+    expect(expectHtmlDoc(responses[1]?.document)).toBe(firstHtml)
     expect(responses[1]?.styles).toEqual({})
 
     await handle(renderRequest(21, '```ts\n// comment only\n```'))
     expect(responses[2]).toMatchObject({ type: 'render-result', id: 21, retryable: false })
-    expect(responses[2]?.html).toContain('class="highlights"')
+    expect(expectHtmlDoc(responses[2]?.document)).toContain('class="highlights"')
     const thirdEntries = Object.entries(responses[2]!.styles)
     expect(thirdEntries.length).toBeGreaterThan(0)
     for (const [className, decl] of thirdEntries) {
@@ -250,8 +262,9 @@ describe('markdownWorker', () => {
 
     expect(responses).toHaveLength(1)
     expect(responses[0]).toMatchObject({ type: 'render-result', id: 17, retryable: false })
-    expect(responses[0]?.html).toContain('<strong>bold</strong>')
-    expect(responses[0]?.html).not.toContain('class="highlights"')
+    const html = expectHtmlDoc(responses[0]?.document)
+    expect(html).toContain('<strong>bold</strong>')
+    expect(html).not.toContain('class="highlights"')
   })
 
   it('renders plain Markdown, retryable, when WASM init throws unexpectedly', async () => {
@@ -261,7 +274,7 @@ describe('markdownWorker', () => {
     await handle(renderRequest(18, '**bold**'))
 
     expect(responses[0]).toMatchObject({ type: 'render-result', id: 18, retryable: true })
-    expect(responses[0]?.html).toContain('<strong>bold</strong>')
+    expect(expectHtmlDoc(responses[0]?.document)).toContain('<strong>bold</strong>')
   })
 
   it('answers requests in arrival order while the first one waits for its theme pair', async () => {
@@ -286,8 +299,8 @@ describe('markdownWorker', () => {
     await Promise.all([first, second])
 
     expect(responses.map(response => response.id)).toEqual([1, 2])
-    expect(responses[0]?.html).toContain('class="highlights"')
-    expect(responses[1]?.html).toContain('a body with no fence')
+    expect(expectHtmlDoc(responses[0]?.document)).toContain('class="highlights"')
+    expect(expectHtmlDoc(responses[1]?.document)).toContain('a body with no fence')
   })
 
   it('answers the requests behind one whose reply cannot be posted', async () => {
@@ -321,7 +334,7 @@ describe('markdownWorker', () => {
     expect(isolatePair()).toBe(before)
     expect(responses).toHaveLength(1)
     expect(responses[0]).toMatchObject({ type: 'render-result', id: 14, retryable: false })
-    expect(responses[0]?.html).toContain('class="highlights"')
+    expect(expectHtmlDoc(responses[0]?.document)).toContain('class="highlights"')
   })
 
   it('ignores a message that is not a render request', async () => {
@@ -338,5 +351,37 @@ describe('markdownWorker', () => {
 
     expect(responses.map(response => response.id)).toEqual([16])
     expect(isolatePair()).toBe(before)
+  })
+
+  it('renders rich mermaid and carousel segments inside the worker response document', async () => {
+    const { handle, responses } = await loadWorker()
+
+    const richMarkdown = [
+      'Intro',
+      '',
+      '```mermaid',
+      'flowchart LR',
+      '  A --> B',
+      '```',
+      '',
+      '````carousel',
+      'Slide 1',
+      '<!-- slide -->',
+      'Slide 2',
+      '````',
+    ].join('\n')
+
+    await handle(renderRequest(17, richMarkdown))
+
+    expect(responses).toHaveLength(1)
+    const doc = responses[0]?.document
+    expect(doc?.kind).toBe('rich')
+    if (doc?.kind === 'rich') {
+      expect(doc.segments.map(segment => segment.kind)).toEqual(['html', 'mermaid', 'carousel'])
+      const carousel = doc.segments[2]
+      expect(carousel?.kind === 'carousel'
+        ? carousel.slides
+        : []).toHaveLength(2)
+    }
   })
 })

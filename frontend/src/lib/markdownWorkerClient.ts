@@ -1,3 +1,4 @@
+import type { RenderedMarkdown } from './markdownSegments'
 import type { MarkdownRenderRequest, MarkdownRenderResponse } from './markdownWorker'
 import type { SyntaxThemePair } from './syntaxThemes'
 import { ensureSyntaxStyleRules } from './syntaxStyleClass'
@@ -26,7 +27,7 @@ import { createWorkerPriorityGate } from './workerPriorityGate'
  * never sends them again (see syntaxStyleClass).
  */
 export interface MarkdownRenderResult {
-  html: string
+  document: RenderedMarkdown
   retryable: boolean
   styles: Record<string, string>
 }
@@ -81,7 +82,7 @@ function createRenderClient() {
       ensureSyntaxStyleRules(styles)
       return {
         id: data.id,
-        value: { html: data.html, retryable: data.retryable ?? false, styles },
+        value: { document: data.document, retryable: data.retryable ?? false, styles },
       }
     },
     failureValue: null,

@@ -30,6 +30,7 @@ import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLab
 import { BootSplash } from '~/components/common/BootSplash'
 import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
 import { showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
+import { UntrustedLinkConfirmProvider } from '~/components/common/untrustedLinkConfirm'
 import { CliPathDialog } from '~/components/desktop/CliPathDialog'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
@@ -2011,38 +2012,40 @@ export const AppShell: Component = () => {
   )
 
   const WorkspaceShellLayer = () => (
-    <GridPopoverHostProvider>
-      <div style={{
-        '--mono-font-family': preferences.monoFontFamily(),
-        '--ui-font-family': preferences.uiFontFamily(),
-        'position': 'relative',
-        'height': '100%',
-        'width': '100%',
-      }}
-      >
-        {/* Both layouts sit in the same drag-provider sandwich: the section
-            and tab drag contexts are layout-independent, so the stack lives
-            here once instead of being re-declared and re-fed inside each
-            layout. */}
-        <SectionDragProvider
-          sections={() => sectionStore.state.sections}
-          onMoveSection={handleMoveSection}
-          onMoveSectionServer={handleMoveSectionServer}
+    <UntrustedLinkConfirmProvider value={confirmLink}>
+      <GridPopoverHostProvider>
+        <div style={{
+          '--mono-font-family': preferences.monoFontFamily(),
+          '--ui-font-family': preferences.uiFontFamily(),
+          'position': 'relative',
+          'height': '100%',
+          'width': '100%',
+        }}
         >
-          <TabDragProvider
-            onIntraTileReorder={tileDrag.handleIntraTileReorder}
-            onCrossTileMove={tileDrag.handleCrossTileMove}
-            onCrossWorkspaceMove={handleCrossWorkspaceMove}
-            lookupTileIdForTab={tileDrag.lookupTileIdForTab}
-            renderDragOverlay={tileDrag.renderDragOverlay}
+          {/* Both layouts sit in the same drag-provider sandwich: the section
+              and tab drag contexts are layout-independent, so the stack lives
+              here once instead of being re-declared and re-fed inside each
+              layout. */}
+          <SectionDragProvider
+            sections={() => sectionStore.state.sections}
+            onMoveSection={handleMoveSection}
+            onMoveSectionServer={handleMoveSectionServer}
           >
-            <Show when={!isMobileLayout()} fallback={<MobileShellLayer />}>
-              <DesktopShellLayer />
-            </Show>
-          </TabDragProvider>
-        </SectionDragProvider>
-      </div>
-    </GridPopoverHostProvider>
+            <TabDragProvider
+              onIntraTileReorder={tileDrag.handleIntraTileReorder}
+              onCrossTileMove={tileDrag.handleCrossTileMove}
+              onCrossWorkspaceMove={handleCrossWorkspaceMove}
+              lookupTileIdForTab={tileDrag.lookupTileIdForTab}
+              renderDragOverlay={tileDrag.renderDragOverlay}
+            >
+              <Show when={!isMobileLayout()} fallback={<MobileShellLayer />}>
+                <DesktopShellLayer />
+              </Show>
+            </TabDragProvider>
+          </SectionDragProvider>
+        </div>
+      </GridPopoverHostProvider>
+    </UntrustedLinkConfirmProvider>
   )
 
   return (

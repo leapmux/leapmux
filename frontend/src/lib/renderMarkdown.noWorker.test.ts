@@ -14,18 +14,22 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-describe('requestMarkdownHtml', () => {
+describe('requestMarkdownDocument', () => {
   it('shows the escaped source where no Worker exists, as for a worker that cannot start', async () => {
     vi.stubGlobal('Worker', undefined)
     vi.resetModules()
-    const { requestMarkdownHtml } = await import('./renderMarkdown')
+    const { requestMarkdownDocument } = await import('./renderMarkdown')
     const text = 'a **bold** body'
 
     // The main thread never parses Markdown, even where no worker can.
-    expect(requestMarkdownHtml(text)).toBeUndefined()
+    expect(requestMarkdownDocument(text)).toBeUndefined()
     await settle()
 
-    const html = requestMarkdownHtml(text)
+    const doc = requestMarkdownDocument(text)
+    expect(doc?.kind).toBe('html')
+    const html = doc?.kind === 'html'
+      ? doc.html
+      : ''
     expect(html).toContain(MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE)
     expect(html).toContain('a **bold** body')
     expect(html).not.toContain('<strong>')

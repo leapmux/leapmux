@@ -1312,4 +1312,26 @@ describe('createAnchoredTooltip', () => {
     tip.dismiss()
     expect(vv.listenerCount('resize')).toBe(0)
   })
+
+  it('anchors tooltips onto SVGElement targets such as <g>, sets aria-describedby, and dismisses on click', () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    const group = document.createElementNS('http://www.w3.org/2000/svg', 'g')
+    group.setAttribute('data-diagram-link', 'https://example.com')
+    svg.appendChild(group)
+    document.body.appendChild(svg)
+    onTestFinished(() => svg.remove())
+
+    const { tip } = mountTooltip()
+    tip.show(group, 'https://example.com')
+    expect(tip.activeTarget()).toBe(group)
+    vi.advanceTimersByTime(SHOW_DELAY_MS)
+
+    const popover = screen.getByRole('tooltip', { hidden: true })
+    expect(popover).toHaveTextContent('https://example.com')
+    expect(group.getAttribute('aria-describedby')).toBe(popover.id)
+
+    fireEvent.click(group)
+    expect(screen.queryByRole('tooltip', { hidden: true })).toBeNull()
+    expect(group.getAttribute('aria-describedby')).toBeNull()
+  })
 })

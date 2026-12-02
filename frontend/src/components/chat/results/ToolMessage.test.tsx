@@ -7,6 +7,7 @@ import type { ToolProgressEntry } from '~/stores/chatToolProgress'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createMessageUiState } from '~/components/chat/chatMessageUiState'
 import { MESSAGE_UI_KEY } from '~/components/chat/messageUiKeys'
 import { failedResult } from '~/components/chat/model/toolCall'
 import { createRenderReadinessScope } from '~/components/chat/renderReadiness'
@@ -724,6 +725,42 @@ describe('the result side of a paired tool span (ToolMessage)', () => {
       expect(opened.map(index => afterReload[index]?.data))
         .toEqual(imagesForRow(row).map(source => source.data))
     }
+  })
+
+  it('isolates extraContent blockKeyPrefix from the primary result body UI state', async () => {
+    const uiState = createMessageUiState({
+      protectedIds: () => new Set(),
+    })
+    const diagram = '```mermaid\nflowchart LR\n  Primary --> Extra\n```'
+    const extraCall = toolCallFixture('mcp', {
+      result: {
+        content: [
+          { type: 'text', text: diagram },
+        ],
+      },
+      extraContent: [
+        { type: 'text', text: diagram },
+      ],
+    })
+    const { container } = render(() => (
+      <ToolMessage
+        row={toolRow(extraCall, 'result', { request: true })}
+        context={{
+          getBlockUiState: key => uiState.getBlockUiState('tool-extra', key),
+          setBlockUiState: (key, val, opts) => uiState.setBlockUiState('tool-extra', key, val, opts),
+        }}
+      />
+    ))
+    await settleWorkerReplies()
+
+    const cards = container.querySelectorAll('[data-mermaid-card]')
+    expect(cards).toHaveLength(2)
+    const primarySource = Array.from(cards[0]!.querySelectorAll('[role="radio"]'))
+      .find(el => el.textContent === 'Source') as HTMLElement
+    fireEvent.click(primarySource)
+
+    expect(cards[0]!.querySelector('[data-mermaid-block] svg')).toBeNull()
+    expect(cards[1]!.querySelector('[data-mermaid-block] svg')).not.toBeNull()
   })
 })
 

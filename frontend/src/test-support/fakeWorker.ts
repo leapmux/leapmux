@@ -156,6 +156,8 @@ const HANDLER_LOADERS = {
     async () => (await import('~/lib/highlightWorker')).answerTokenizeRequest,
   'lib/markdownWorker.ts':
     async () => (await import('~/lib/markdownWorker')).answerMarkdownRequest,
+  'lib/mermaidWorker.ts':
+    async () => (await import('~/lib/mermaidWorker')).answerMermaidRequest,
   'lib/pierreDiffsWorker.ts':
     async () => (await import('~/test-support/pierreDiffsWorkerHandler')).answerPierreDiffsRequest,
 } satisfies Record<string, LoadHandler>

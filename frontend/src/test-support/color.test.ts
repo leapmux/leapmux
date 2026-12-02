@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { colorAlpha, colorDistance, contrast, deltaE, luminance, mixOklab, mixOver, parseColor } from '~/test-support/color'
+import { contrast, luminance, mixOklab, parseColor } from '~/styles/colorMath'
+import { colorAlpha, colorDistance, deltaE, mixOver } from '~/test-support/color'
 
 /**
  * The palette suites measure THROUGH these functions: `themes.test.ts` checks the
