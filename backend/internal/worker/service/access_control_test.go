@@ -412,6 +412,9 @@ var ownerGuardedProbes = func() []ownerGuardedProbe {
 		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, leapmuxv1connect.WorkerAgentServiceListAgentsProcedure, func() proto.Message {
 			return &leapmuxv1.ListAgentsRequest{TabIds: []string{"agent-1"}}
 		}},
+		ownerGuardedProbe{leapmuxv1connect.WorkerAgentServiceInspectAgentActivityProcedure, leapmuxv1connect.WorkerAgentServiceInspectAgentActivityProcedure, func() proto.Message {
+			return &leapmuxv1.InspectAgentActivityRequest{TabIds: []string{"agent-1"}}
+		}},
 		ownerGuardedProbe{leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure, leapmuxv1connect.WorkerTerminalServiceListTerminalsProcedure, func() proto.Message {
 			return &leapmuxv1.ListTerminalsRequest{TabIds: []string{"term-1"}}
 		}},

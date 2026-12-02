@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -196,7 +197,7 @@ func (w *siblingDirtyWorktreeWorker) DispatchWith(_ context.Context, _ channel.C
 				WorktreePath: w.dir,
 				GitState: &leapmuxv1.BranchGitState{
 					HasUncommittedChanges: true,
-					UnpushedCommitCount:   1,
+					Comparison:            fixtureCommitComparison(fetchedOriginComparison, proto.Int32(1)),
 				},
 			})
 		}
@@ -235,7 +236,7 @@ func TestWorkspaceDeleteDirtyWorktreeGuard_SiblingTabsFastPath(t *testing.T) {
 	assert.Equal(t, cli.CodeTabBusyRefused, e.Code)
 	assert.Contains(t, e.Message, "feature/shared")
 	assert.Contains(t, e.Message, "uncommitted changes")
-	assert.Contains(t, e.Message, "1 unpushed commit")
+	assert.Contains(t, e.Message, "1 commit absent from fetched origin refs")
 }
 
 func TestEventsAccountReplay_AllBacklogCaughtUp(t *testing.T) {

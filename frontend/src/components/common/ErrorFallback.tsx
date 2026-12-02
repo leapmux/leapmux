@@ -1,9 +1,8 @@
 import type { Component } from 'solid-js'
-import { createEffect, createSignal, on } from 'solid-js'
 import { showInfoToast } from '~/components/common/Toast'
+import { useResolvedStack } from '~/hooks/useResolvedStack'
 import { copyTextToClipboard } from '~/lib/clipboard'
 import { formatErrorMessage } from '~/lib/errors'
-import { resolveStack } from '~/lib/resolveStack'
 import * as styles from './ErrorFallback.css'
 
 export interface ErrorFallbackProps {
@@ -34,42 +33,9 @@ export interface ErrorFallbackProps {
  * which also threw away the auth session and every bit of shell state.
  */
 export const ErrorFallback: Component<ErrorFallbackProps> = (props) => {
-  const rawStack = () => (props.error instanceof Error
+  const stack = useResolvedStack(() => props.error instanceof Error
     ? props.error.stack
-    : undefined) ?? ''
-  const [resolved, setResolved] = createSignal<string>()
-
-  // A plain signal, deliberately NOT `createResource`.
-  //
-  // Two ways a resource takes this screen down, and it is the one screen whose
-  // entire job is to stay up:
-  //
-  //   - Reading a PENDING resource during render registers with the nearest
-  //     enclosing `<Suspense>`. The route-scoped boundary sits inside one that
-  //     has no `fallback`, and a suspended Suspense with no fallback renders
-  //     NOTHING -- so the error, the stack and "Try again" would all be a blank
-  //     page for as long as the source maps take to fetch and parse. The
-  //     app-level boundary escaped this only by sitting outside every Suspense.
-  //   - Reading a REJECTED resource re-throws, every time, so a source map that
-  //     fails to load would throw out of the render below.
-  //
-  // Neither hazard exists through a signal: the raw stack paints immediately
-  // and the symbolicated one swaps in if and when it arrives.
-  //
-  // The generation counter is what keeps a second error from having its stack
-  // overwritten by a slower resolution of the first. Counted rather than
-  // re-reading `rawStack()`, so the async callback holds no reactive read.
-  let generation = 0
-  createEffect(on(rawStack, (stack) => {
-    const mine = ++generation
-    setResolved(undefined)
-    if (!stack)
-      return
-    void resolveStack(stack).then(
-      text => generation === mine && setResolved(text),
-      () => {},
-    )
-  }))
+    : undefined)
 
   // `formatErrorMessage` returns `Error.message` verbatim, and an EMPTY one is a
   // deliberate part of its contract (`errors.test.ts` pins it): a handler that
@@ -78,7 +44,7 @@ export const ErrorFallback: Component<ErrorFallbackProps> = (props) => {
   // leave the <pre> holding `"\n\n"`, i.e. the boundary's entire payload gone.
   // Substituted here rather than by widening the shared helper.
   const message = () => formatErrorMessage(props.error) || 'Unknown error'
-  const displayText = () => `${message()}\n\n${resolved() ?? rawStack()}`
+  const displayText = () => `${message()}\n\n${stack() ?? ''}`
 
   const handleCopy = async () => {
     if (await copyTextToClipboard(displayText()))

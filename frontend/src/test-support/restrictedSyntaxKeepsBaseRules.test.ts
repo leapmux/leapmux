@@ -371,7 +371,20 @@ function selectorsFor(entry: unknown): string[] {
     .filter((selector): selector is string => typeof selector === 'string')
 }
 
+const SUSPENDING_IMPORT_SAMPLES: LintSample[] = [
+  { label: 'resource in the app', file: 'src/app.tsx', source: 'import { createResource as fetchData } from \'solid-js\'' },
+  { label: 'resource through the Solid namespace', file: 'src/hooks/useAvailableShells.ts', source: 'import * as solid from \'solid-js\'' },
+  { label: 'route data in a hook', file: 'src/hooks/useAvailableShells.ts', source: 'import { createAsync } from \'@solidjs/router\'' },
+  { label: 'workspace suspense boundary', file: 'src/app.tsx', source: 'import { Suspense } from \'solid-js\'' },
+  { label: 'resource in the storage gateway', file: 'src/lib/idb.ts', source: 'import { createResource } from \'solid-js\'' },
+  { label: 'workspace suspense from solid web', file: 'src/app.tsx', source: 'import { Suspense as Load } from \'solid-js/web\'' },
+  { label: 'dynamic solid import', file: 'src/app.tsx', source: 'void import(\'solid-js\')' },
+  { label: 'dynamic router import', file: 'src/app.tsx', source: 'void import(\'@solidjs/router\')' },
+  { label: 'dynamic solid web in provider', file: 'src/components/chat/providers/auditProbe.tsx', source: 'void import(`solid-js/web`)' },
+]
+
 const SAMPLES: LintSample[] = [
+  ...SUSPENDING_IMPORT_SAMPLES,
   ...RESTRICTED_IMPORT_SAMPLES,
   ...RESTRICTED_ASSERTION_SAMPLES,
   ...PROVIDER_DECISION_SAMPLES,
@@ -465,6 +478,10 @@ describe('no-restricted-syntax keeps the base selectors', () => {
 
   it.each(RESTRICTED_IMPORT_SAMPLES)('rejects every layer import form: $label', ({ label }) => {
     expect(ruleIds[label] ?? []).toContainEqual(expect.stringMatching(/^(?:chat-pipeline\/layer-imports|no-restricted-syntax|ts\/no-restricted-imports)$/))
+  })
+
+  it.each(SUSPENDING_IMPORT_SAMPLES)('rejects a suspending production import: $label', ({ label }) => {
+    expect(ruleIds[label] ?? []).toContainEqual(expect.stringMatching(/^(?:ts\/no-restricted-imports|no-restricted-syntax)$/))
   })
 
   it.each(RESTRICTED_ASSERTION_SAMPLES)('rejects an unsafe assertion: $label', ({ label }) => {

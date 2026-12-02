@@ -288,6 +288,37 @@ func registerAgentHandlers(d ownerOnlyRegistrar, svc *Service) {
 		})
 	})
 
+	registerOwnerGuarded(d, leapmuxv1connect.WorkerAgentServiceInspectAgentActivityProcedure, dispatchPlain,
+		func(ctx context.Context, _ channel.Caller, r *leapmuxv1.InspectAgentActivityRequest, sender channel.ResponseWriter) {
+			ids := deduplicateNonEmpty(r.GetTabIds())
+			if len(ids) == 0 {
+				sendProtoResponse(sender, &leapmuxv1.InspectAgentActivityResponse{})
+				return
+			}
+			rows, err := svc.Queries.ListAgentsByIDs(ctx, ids)
+			if err != nil {
+				slog.Error("failed to read agents for activity inspection", "error", err)
+				sendInternalError(sender, "could not inspect agent activity")
+				return
+			}
+			found := make(map[string]bool, len(rows))
+			activity := make([]*leapmuxv1.AgentActivityInspection, 0, len(rows))
+			for _, row := range rows {
+				root := row.ID
+				if row.ParentAgentID.Valid {
+					root = svc.rootAgentIDFor(ctx, row.ID)
+				}
+				exact, published := svc.Output.agentActivityForReply(ctx, row.ID, root)
+				found[row.ID] = true
+				activity = append(activity, &leapmuxv1.AgentActivityInspection{
+					TabId: row.ID, ActivityState: exact.State, PublishedActivityState: published,
+				})
+			}
+			sendProtoResponse(sender, &leapmuxv1.InspectAgentActivityResponse{
+				Agents: activity, Verdicts: tabHydrationVerdicts(ids, found),
+			})
+		})
+
 	// ListAgentMessages is a synchronous read-only paginated handler: the
 	// response shape is the only side effect, so the inbound dispatcher
 	// ctx is threaded through every DB read. A mid-call client disconnect
@@ -1776,16 +1807,15 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 	}
 
 	// The hydration path of the activity state AgentActivityChanged pushes. A
-	// tab watching in NOTIFY mode gets no catch-up replay at all, so a list read
-	// is the only place it can learn the current value -- and the close guards
-	// in the browser and the CLI both start from a list read.
+	// tab watching in NOTIFY mode gets no catch-up replay, so the record
+	// includes the current value.
 	//
 	// ONE snapshot, which is what AgentActivitySnapshot returns both values for.
 	// Asking separately read the registry twice for every row of the reply, and
 	// the two reads were not atomic: a subagent finishing between them shipped
 	// WORKING with active_background_tasks=0, and the CLI then refused the close
 	// naming work its own count said was not there.
-	activity := svc.Output.AgentActivitySnapshot(a.ID, info.RootAgentId)
+	activity, published := svc.Output.agentActivityForReply(bgCtx(), a.ID, info.RootAgentId)
 	info.ActivityState, info.ActiveBackgroundTasks = activity.State, activity.ActiveTasks
 	if a.ParentAgentID.Valid {
 		info.BackgroundTaskStatus = leapmuxv1.BackgroundTaskStatus(activity.TaskStatus)
@@ -1794,7 +1824,7 @@ func (svc *Service) agentToProto(a *db.Agent, live agentLiveness, gs *leapmuxv1.
 	// exact state above; a client that CACHES the pushed state seeds its display
 	// from this one, or its cache and the next broadcast disagree. See
 	// AgentInfo.published_activity_state.
-	info.PublishedActivityState = svc.Output.AgentActivityPublished(a.ID, info.RootAgentId)
+	info.PublishedActivityState = published
 
 	if a.ClosedAt.Valid {
 		info.ClosedAt = timefmt.Format(a.ClosedAt.Time)

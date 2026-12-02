@@ -515,7 +515,8 @@ func TestLastTabPromptMessage_WorktreeWithDirty(t *testing.T) {
 			DiffAdded:             3,
 			DiffDeleted:           1,
 			DiffUntracked:         2,
-			UnpushedCommitCount:   2,
+			Comparison:            fixtureCommitComparison(upstreamComparison, proto.Int32(2)),
+			UpstreamExists:        true,
 		},
 	}))
 	msg := env.Error["message"]
@@ -532,7 +533,7 @@ func TestLastTabPromptMessage_BranchUnpushedSingular(t *testing.T) {
 	env := failureOf(t, lastTabPromptError(&leapmuxv1.InspectLastTabCloseResponse{
 		Target:     leapmuxv1.LastTabCloseTarget_LAST_TAB_CLOSE_TARGET_BRANCH,
 		BranchName: "feat-x",
-		GitState:   &leapmuxv1.BranchGitState{UnpushedCommitCount: 1},
+		GitState:   &leapmuxv1.BranchGitState{Comparison: fixtureCommitComparison(upstreamComparison, proto.Int32(1)), UpstreamExists: true},
 	}))
 	msg := env.Error["message"]
 	assert.Contains(t, msg, "feat-x")

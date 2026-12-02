@@ -65,6 +65,7 @@ func startRollbackNativeControl(t *testing.T, svc *Service, rollback rollbackBra
 	require.NoError(t, listener.SetDeadline(time.Now().Add(30*time.Second)))
 	marker := filepath.Join(wrapperDir, "captured")
 	t.Setenv("LEAPMUX_TEST_REAL_GIT", realGit)
+	t.Setenv("LEAPMUX_TEST_REAL_GIT_PATH", os.Getenv("PATH"))
 	t.Setenv("LEAPMUX_TEST_PUSH_BARRIER_PHASE", phase)
 	t.Setenv("LEAPMUX_TEST_PUSH_SNAPSHOT_ADDRESS", listener.Addr().String())
 	t.Setenv("LEAPMUX_TEST_PUSH_SNAPSHOT_MARKER", marker)

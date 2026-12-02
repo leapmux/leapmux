@@ -1,8 +1,9 @@
-import type { BranchGitState } from '~/generated/proto/leapmux/v1/git_pb'
+import type { BranchGitFixture } from '~/test-support/gitBranchFixtures'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { splitBranchGitFixture } from '~/test-support/gitBranchFixtures'
 import { PushBranchButton } from './PushBranchButton'
 
 vi.mock('~/api/workerRpc', () => ({
@@ -16,20 +17,8 @@ vi.mock('~/components/common/Toast', () => ({
   showWarnToast: vi.fn(),
 }))
 
-function gitState(overrides: Partial<BranchGitState> = {}): BranchGitState {
-  return {
-    $typeName: 'leapmux.v1.BranchGitState',
-    diffAdded: 0,
-    diffDeleted: 0,
-    diffUntracked: 0,
-    unpushedCommitCount: 0,
-    hasUncommittedChanges: false,
-    upstreamExists: true,
-    remoteBranchMissing: false,
-    originExists: true,
-    canPush: true,
-    ...overrides,
-  } as BranchGitState
+function gitState(overrides: BranchGitFixture = {}) {
+  return splitBranchGitFixture({ canPush: true, ...overrides }).gitState
 }
 
 beforeEach(() => {

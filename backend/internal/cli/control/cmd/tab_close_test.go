@@ -657,7 +657,7 @@ func TestRunTabClose_MultiTabPreflightsDirtyWorktreeBeforeClosingFirstTab(t *tes
 					GitState: &leapmuxv1.BranchGitState{
 						HasUncommittedChanges: true,
 						DiffAdded:             3,
-						UnpushedCommitCount:   1,
+						Comparison:            fixtureCommitComparison(upstreamComparison, proto.Int32(1)),
 					},
 				},
 			},

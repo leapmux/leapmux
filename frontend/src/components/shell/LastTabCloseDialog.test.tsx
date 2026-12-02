@@ -1,6 +1,7 @@
 /// <reference types="vitest/globals" />
 import type { LastTabCloseChoice, LastTabConfirmState } from './LastTabCloseDialog'
 import type { InspectLastTabCloseResponse } from '~/generated/proto/leapmux/v1/git_pb'
+import type { BranchGitFixture } from '~/test-support/gitBranchFixtures'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
@@ -10,6 +11,8 @@ import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { LastTabCloseTarget } from '~/generated/proto/leapmux/v1/git_pb'
 import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
 import { workerInfoStore } from '~/stores/workerInfo.store'
+import { deferred } from '~/test-support/async'
+import { splitBranchGitFixture } from '~/test-support/gitBranchFixtures'
 import { LastTabCloseDialog } from './LastTabCloseDialog'
 
 vi.mock('~/api/workerRpc', () => ({
@@ -34,32 +37,8 @@ vi.mock('~/stores/workerInfo.store', () => ({
   },
 }))
 
-type GitStateFlat = Partial<{
-  diffAdded: number
-  diffDeleted: number
-  diffUntracked: number
-  unpushedCommitCount: number
-  hasUncommittedChanges: boolean
-  upstreamExists: boolean
-  remoteBranchMissing: boolean
-  originExists: boolean
-  canPush: boolean
-}>
-
-function makeState(overrides: Partial<LastTabConfirmState> & GitStateFlat = {}): LastTabConfirmState {
-  const {
-    diffAdded = 0,
-    diffDeleted = 0,
-    diffUntracked = 0,
-    unpushedCommitCount = 0,
-    hasUncommittedChanges = false,
-    upstreamExists = true,
-    remoteBranchMissing = false,
-    originExists = true,
-    canPush = false,
-    gitState,
-    ...rest
-  } = overrides
+function makeState(overrides: Partial<LastTabConfirmState> & BranchGitFixture = {}): LastTabConfirmState {
+  const { gitState: defaultGitState, rest: { gitState, ...rest } } = splitBranchGitFixture(overrides)
   return {
     $typeName: 'leapmux.v1.InspectLastTabCloseResponse',
     target: LastTabCloseTarget.BRANCH,
@@ -72,18 +51,7 @@ function makeState(overrides: Partial<LastTabConfirmState> & GitStateFlat = {}):
     // shape every response that git does not refuse carries.
     worktreeRemovalBlockedReason: '',
     branchName: 'feature',
-    gitState: gitState ?? ({
-      $typeName: 'leapmux.v1.BranchGitState',
-      diffAdded,
-      diffDeleted,
-      diffUntracked,
-      unpushedCommitCount,
-      hasUncommittedChanges,
-      upstreamExists,
-      remoteBranchMissing,
-      originExists,
-      canPush,
-    } as LastTabConfirmState['gitState']),
+    gitState: gitState ?? defaultGitState,
     workerId: 'w1',
     tabId: 't1',
     tabType: TabType.AGENT,
@@ -489,6 +457,29 @@ describe('LastTabCloseDialog', () => {
     })
   })
 
+  it('disables closing until Push and its refresh have settled', async () => {
+    const push = deferred<Awaited<ReturnType<typeof workerGit.pushBranch>>>()
+    const refresh = deferred<InspectLastTabCloseResponse>()
+    const state = makeState({ target: LastTabCloseTarget.WORKTREE, canPush: true, unpushedCommitCount: 1 })
+    vi.mocked(workerGit.pushBranch).mockReturnValueOnce(push.promise)
+    vi.mocked(workerGit.inspectLastTabClose).mockReturnValueOnce(refresh.promise)
+    renderDialog(state)
+
+    fireEvent.click(screen.getByRole('button', { name: /^Push$/ }))
+    const removal = screen.getByRole('button', { name: 'Delete worktree' })
+    const close = screen.getByRole('button', { name: 'Close anyway' })
+    expect(removal).toBeDisabled()
+    expect(close).toBeDisabled()
+    push.resolve({ $typeName: 'leapmux.v1.PushBranchResponse' })
+    await waitFor(() => expect(workerGit.inspectLastTabClose).toHaveBeenCalled())
+    expect(removal).toBeDisabled()
+    expect(close).toBeDisabled()
+    expect(state.resolve).not.toHaveBeenCalled()
+    refresh.resolve(state)
+    await waitFor(() => expect(removal).toBeEnabled())
+    expect(close).toBeEnabled()
+  })
+
   it('does not throw when Push completes and onStatusRefreshed is not provided', async () => {
     // onStatusRefreshed is optional — the legacy call shape (without it)
     // must still complete a Push cleanly. Guards against a future
@@ -557,18 +548,19 @@ describe('LastTabCloseDialog', () => {
     expect(screen.getByText(/3 commits/)).toBeInTheDocument()
   })
 
-  it('shows a "Branch not pushed to remote" line when remoteBranchMissing is true', () => {
+  it('reports a missing upstream separately from reachable commits', () => {
     renderDialog(makeState({
       remoteBranchMissing: true,
       upstreamExists: true,
       canPush: true,
     }))
-    expect(screen.getByText('Branch not pushed to remote.')).toBeInTheDocument()
+    expect(screen.getByText('Upstream branch is missing locally.')).toBeInTheDocument()
+    expect(screen.getByText('All commits are reachable from fetched origin branches.')).toBeInTheDocument()
   })
 
   it('shows the "no changes" line when the branch is clean', () => {
     renderDialog(makeState())
-    expect(screen.getByText('No uncommitted changes or unpushed commits.')).toBeInTheDocument()
+    expect(screen.getByText('No uncommitted changes or commits ahead of the upstream.')).toBeInTheDocument()
   })
 
   /**

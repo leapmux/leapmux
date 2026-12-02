@@ -2090,7 +2090,7 @@ func TestPushBranch_StaleDirtyHintOnCleanTreeDoesNotCreateEmptyCommit(t *testing
 
 // TestPushBranch_NoUpstreamSetsUpstreamArg verifies that pushing a new
 // local branch with no upstream adds `-u origin <branch>` to the push
-// args. The live pushStatusForPath probe discovers UpstreamExists=false
+// args. The push configuration read discovers UpstreamExists=false
 // from `git config branch.<X>.{remote,merge}`; without this branch in
 // pushBranch the new branch has no upstream configuration.
 func TestPushBranch_NoUpstreamSetsUpstreamArg(t *testing.T) {
@@ -2104,7 +2104,7 @@ func TestPushBranch_NoUpstreamSetsUpstreamArg(t *testing.T) {
 	repoDir := initRepo(t)
 	run(t, repoDir, "git", "remote", "add", "origin", bareDir)
 	run(t, repoDir, "git", "push", "-u", "origin", "HEAD")
-	// New local branch with no upstream — pushStatusForPath probes
+	// New local branch with no upstream. The configuration read checks
 	// `git config branch.<X>.{remote,merge}`, observes the missing keys,
 	// returns UpstreamExists=false, and pushBranch appends -u origin
 	// <branch> on that signal.
@@ -2205,24 +2205,25 @@ func TestUserOwnsLiveTabInDir(t *testing.T) {
 	assert.False(t, owns, "a dir only another user has a tab in is not pushable")
 }
 
-// TestPushBranch_NoOriginRejectsBeforeAttempting verifies that a repo
-// without a configured origin remote is rejected with the "no origin"
-// error before pushBranch ever shells out a `git push`.
-func TestPushBranch_NoOriginRejectsBeforeAttempting(t *testing.T) {
+func TestPushBranch_NoOriginPreservesHeadAndIndex(t *testing.T) {
 	t.Parallel()
 
 	svc, _, _ := setupTestService(t)
-	// No bare remote — repo really has no origin. pushStatusForPath
-	// observes the missing remote.origin.url config and pushBranch
-	// rejects without touching the network.
 	repoDir := initRepo(t)
 	run(t, repoDir, "git", "checkout", "-b", "no-origin")
-	run(t, repoDir, "git", "commit", "--allow-empty", "-m", "feature init")
-	createAgentForPath(t, svc, "agent-no-origin", repoDir)
+	file := filepath.Join(repoDir, "changes.txt")
+	require.NoError(t, os.WriteFile(file, []byte("staged\n"), 0o600))
+	run(t, repoDir, "git", "add", "changes.txt")
+	require.NoError(t, os.WriteFile(file, []byte("staged and unstaged\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(repoDir, "untracked.txt"), []byte("untracked\n"), 0o600))
+	head := run(t, repoDir, "git", "rev-parse", "HEAD")
+	index := run(t, repoDir, "git", "ls-files", "--stage")
+	status := run(t, repoDir, "git", "status", "--porcelain")
 
-	err := svc.pushBranch(context.Background(), repoDir)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "remote origin does not exist")
+	require.ErrorContains(t, svc.pushBranch(t.Context(), repoDir), "remote origin does not exist")
+	assert.Equal(t, head, run(t, repoDir, "git", "rev-parse", "HEAD"))
+	assert.Equal(t, index, run(t, repoDir, "git", "ls-files", "--stage"))
+	assert.Equal(t, status, run(t, repoDir, "git", "status", "--porcelain"))
 }
 
 // TestListGitBranches_LocalAndRemote walks a repo with a mix of local
@@ -2349,7 +2350,7 @@ func TestInspectBranchDeletion_NonWorktreeClean(t *testing.T) {
 	assert.False(t, resp.GetIsWorktree())
 	assert.Empty(t, resp.GetWorktreePath())
 	assert.False(t, resp.GetGitState().GetHasUncommittedChanges())
-	assert.Equal(t, int32(0), resp.GetGitState().GetUnpushedCommitCount())
+	assert.Equal(t, int32(0), resp.GetGitState().GetComparison().GetAheadCount())
 	assert.NotEmpty(t, resp.GetBranchName())
 	// The non-worktree path returns the picker list inline so the dialog
 	// can render without a second list-branches RPC. The list includes
@@ -3007,7 +3008,7 @@ func TestInspectBranchDeletion_UnpushedCommits(t *testing.T) {
 	require.NoError(t, err)
 	assert.True(t, resp.GetGitState().GetCanPush())
 	assert.True(t, resp.GetGitState().GetUpstreamExists())
-	assert.Equal(t, int32(2), resp.GetGitState().GetUnpushedCommitCount())
+	assert.Equal(t, int32(2), resp.GetGitState().GetComparison().GetAheadCount())
 }
 
 func TestInspectBranchDeletion_NotAGitRepo(t *testing.T) {
@@ -3211,7 +3212,7 @@ func TestInspectBranchDeletion_HintAndNoHintAgreeOnSameRepo(t *testing.T) {
 	assert.Equal(t, wNo.GetDiffDeleted(), wHint.GetDiffDeleted())
 	assert.Equal(t, wNo.GetDiffUntracked(), wHint.GetDiffUntracked())
 	assert.Equal(t, wNo.GetHasUncommittedChanges(), wHint.GetHasUncommittedChanges())
-	assert.Equal(t, wNo.GetUnpushedCommitCount(), wHint.GetUnpushedCommitCount())
+	assert.Equal(t, wNo.GetComparison().GetAheadCount(), wHint.GetComparison().GetAheadCount())
 	assert.Equal(t, wNo.GetUpstreamExists(), wHint.GetUpstreamExists())
 	assert.Equal(t, wNo.GetRemoteBranchMissing(), wHint.GetRemoteBranchMissing())
 	assert.Equal(t, wNo.GetOriginExists(), wHint.GetOriginExists())
@@ -4594,7 +4595,7 @@ func TestPushBranch_BranchNameWithRegexMetachars(t *testing.T) {
 	assert.True(t, status.OriginExists, "origin must be detected")
 	assert.True(t, status.UpstreamExists, "upstream must resolve through escaped regex")
 	assert.False(t, status.RemoteMissing, "remote ref was just pushed")
-	assert.Equal(t, int32(0), status.Unpushed, "branch is fully pushed")
+	assert.Equal(t, proto.Int32(0), comparisonCount(status.Comparison), "branch is fully pushed")
 }
 
 // TestPushStatusForPath_RemoteMissing exercises the gitutil.HasRefs
@@ -4647,23 +4648,22 @@ func TestPushStatusForPath_UnpushedScopedToOrigin(t *testing.T) {
 	// The fix: --remotes=origin counts the commit as unpushed even
 	// though it's reachable on secondary. The old --remotes (no
 	// suffix) would walk secondary too and return 0.
-	assert.Equal(t, int32(1), status.Unpushed,
+	assert.Equal(t, proto.Int32(1), comparisonCount(status.Comparison),
 		"unpushed count must be scoped to origin's refs, not every remote")
 }
 
-// pushStatusForPath used to silently swallow `git rev-list --count`
-// errors, leaving Unpushed=0 + OriginExists=true on a real git failure
-// — the dialog would then render "no unpushed commits" over a branch
-// the user could still lose work on. Pin propagation via parseRevListCount:
-// the function unwraps it with a single non-nil-error return, so a bad
-// rev-list payload (which is what a real `fatal:` stderr boils down to
-// when the upstream call returns garbage) must surface as a returned
-// error, not be silently coerced to zero.
-func TestPushStatusForPath_PropagatesRevListParseError(t *testing.T) {
+func TestParseRevListCount(t *testing.T) {
 	t.Parallel()
 
-	_, err := parseRevListCount("not-a-number\n")
-	require.Error(t, err, "parseRevListCount must surface unparseable output rather than coerce to 0")
+	for input, expected := range map[string]int32{"0\n": 0, "1\n": 1, "2147483647\n": 2147483647} {
+		got, err := parseRevListCount(input)
+		require.NoError(t, err)
+		assert.Equal(t, expected, got)
+	}
+	for _, input := range []string{"", "not-a-number", "-1", "+1", "2147483648", "4294967296", "1 2"} {
+		_, err := parseRevListCount(input)
+		assert.Error(t, err, "input %q", input)
+	}
 }
 
 func TestPushStatusForPath_RemoteMissing(t *testing.T) {
@@ -4699,7 +4699,7 @@ func TestPushStatusForPath_RemoteMissing(t *testing.T) {
 	//
 	// A pruned upstream must not hide local-only commits from the displayed count.
 	// RemoteMissing also requires the pending-work warning.
-	assert.Equal(t, int32(1), status.Unpushed,
+	assert.Equal(t, proto.Int32(1), comparisonCount(status.Comparison),
 		"with the tracking ref gone, the branch-independent count must still report the commit no origin ref has")
 }
 
@@ -4760,7 +4760,7 @@ func TestReadGitConfigRegexp_PreservesValuesWithNewline(t *testing.T) {
 }
 
 // branchSnapshot.toProto projects every field straight through. The
-// test pins all nine slots so a refactor that renames a field or swaps
+// test pins the fields so a refactor that renames a field or swaps
 // two assignments fails loudly instead of silently mismatching the
 // proto schema.
 func TestBranchSnapshot_ToProto_AllFieldsProjected(t *testing.T) {
@@ -4772,7 +4772,14 @@ func TestBranchSnapshot_ToProto_AllFieldsProjected(t *testing.T) {
 		diffUntracked: 3,
 		hasChanges:    true,
 		push: pushStatus{
-			Unpushed:       5,
+			Comparison: &leapmuxv1.GitCommitComparison{
+				Basis:  leapmuxv1.GitCommitComparisonBasis_GIT_COMMIT_COMPARISON_BASIS_FETCHED_ORIGIN,
+				Result: &leapmuxv1.GitCommitComparison_AheadCount{AheadCount: 5},
+			},
+			Publication: &leapmuxv1.GitPublication{
+				DestinationRef: "refs/heads/feature",
+				State:          leapmuxv1.GitPublicationState_GIT_PUBLICATION_STATE_DIFFERENT,
+			},
 			UpstreamExists: true,
 			RemoteMissing:  true,
 			OriginExists:   true,
@@ -4783,7 +4790,8 @@ func TestBranchSnapshot_ToProto_AllFieldsProjected(t *testing.T) {
 	assert.Equal(t, int32(7), gs.GetDiffDeleted())
 	assert.Equal(t, int32(3), gs.GetDiffUntracked())
 	assert.True(t, gs.GetHasUncommittedChanges())
-	assert.Equal(t, int32(5), gs.GetUnpushedCommitCount())
+	assert.Same(t, snap.push.Comparison, gs.GetComparison())
+	assert.Same(t, snap.push.Publication, gs.GetPublication())
 	assert.True(t, gs.GetUpstreamExists())
 	assert.True(t, gs.GetRemoteBranchMissing())
 	assert.True(t, gs.GetOriginExists())
@@ -5744,14 +5752,7 @@ func TestReadBatchBlob_FailsOnABrokenAnswer(t *testing.T) {
 	}
 }
 
-// TestResolvePushStatus_CountsLiveUnpushedCommits proves the live
-// rev-list count is the source of truth: two commits added AFTER the
-// hypothetical dialog snapshot show up in the resolved status. Earlier
-// revisions threaded a BranchGitState hint into resolvePushStatus and
-// trusted its stale UnpushedCommitCount; the helper now ignores that
-// hint entirely and re-probes, so this test enforces the post-snapshot
-// commits are reflected without any way for the hint path to mask them.
-func TestResolvePushStatus_CountsLiveUnpushedCommits(t *testing.T) {
+func TestPushStatusForPath_CountsCurrentUnpushedCommits(t *testing.T) {
 	t.Parallel()
 
 	bareDir := filepath.Join(t.TempDir(), "resolve-live.git")
@@ -5770,11 +5771,10 @@ func TestResolvePushStatus_CountsLiveUnpushedCommits(t *testing.T) {
 	run(t, repoDir, "git", "commit", "--allow-empty", "-m", "post-snapshot-1")
 	run(t, repoDir, "git", "commit", "--allow-empty", "-m", "post-snapshot-2")
 
-	got, err := resolvePushStatus(context.Background(), repoDir, "live-wins")
+	got, err := pushStatusForPath(context.Background(), repoDir, "live-wins")
 	require.NoError(t, err)
 	assert.True(t, got.UpstreamExists)
-	assert.Equal(t, int32(2), got.Unpushed,
-		"resolvePushStatus must return the live rev-list count of unpushed commits")
+	assert.Equal(t, proto.Int32(2), comparisonCount(got.Comparison))
 }
 
 func TestPushBranch_RecreatesUpstream(t *testing.T) {
@@ -7380,9 +7380,10 @@ func TestCreatedBranchRollbackPreservesAnotherActorsCommittedProgress(t *testing
 	require.NoError(t, err)
 	require.NotNil(t, result.Rollback.CreatedBranch)
 	initial := strings.TrimSpace(run(t, repo, "git", "rev-parse", "HEAD"))
+	run(t, repo, "git", "remote", "add", "origin", filepath.Join(t.TempDir(), "missing.git"))
 	require.NoError(t, os.WriteFile(filepath.Join(repo, "other-actor.txt"), []byte("preserve this work\n"), 0o600))
 	err = svc.pushBranch(t.Context(), repo)
-	require.ErrorContains(t, err, "remote origin does not exist")
+	require.ErrorContains(t, err, "push: ")
 	progressed := strings.TrimSpace(run(t, repo, "git", "rev-parse", "HEAD"))
 	require.NotEqual(t, initial, progressed)
 	require.Equal(t, "preserve this work\n", run(t, repo, "git", "show", progressed+":other-actor.txt"))

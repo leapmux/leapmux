@@ -1,23 +1,14 @@
 import type { AffectedTabs, BranchSnapshot } from './BranchStatusInfo'
-import type { BranchGitState } from '~/generated/proto/leapmux/v1/git_pb'
+import type { BranchGitFixture } from '~/test-support/gitBranchFixtures'
+import { create } from '@bufbuild/protobuf'
 import { render, screen } from '@solidjs/testing-library'
 import { describe, expect, it } from 'vitest'
+import { GitCommitComparisonBasis, GitCommitComparisonFailure, GitCommitComparisonSchema, GitPublicationSchema, GitPublicationState } from '~/generated/proto/leapmux/v1/git_pb'
+import { splitBranchGitFixture } from '~/test-support/gitBranchFixtures'
 import { BranchStatusInfo, hasPushableWork } from './BranchStatusInfo'
 
-function gitState(overrides: Partial<BranchGitState> = {}): BranchGitState {
-  return {
-    $typeName: 'leapmux.v1.BranchGitState',
-    diffAdded: 0,
-    diffDeleted: 0,
-    diffUntracked: 0,
-    hasUncommittedChanges: false,
-    unpushedCommitCount: 0,
-    upstreamExists: true,
-    remoteBranchMissing: false,
-    originExists: true,
-    canPush: true,
-    ...overrides,
-  } as BranchGitState
+function gitState(overrides: BranchGitFixture = {}) {
+  return splitBranchGitFixture({ canPush: true, ...overrides }).gitState
 }
 
 function branch(overrides: Partial<BranchSnapshot> = {}): BranchSnapshot {
@@ -89,7 +80,7 @@ describe('BranchStatusInfo', () => {
 
   it('shows clean message when nothing to lose', () => {
     render(() => <BranchStatusInfo branch={branch()} affectedTabs={affectedTabs()} />)
-    expect(screen.getByText(/No uncommitted changes or unpushed commits/)).toBeInTheDocument()
+    expect(screen.getByText(/No uncommitted changes or commits ahead of the upstream/)).toBeInTheDocument()
   })
 
   it('shows unpushed commit count', () => {
@@ -105,19 +96,50 @@ describe('BranchStatusInfo', () => {
     expect(screen.getByText(/not pushed/)).toBeInTheDocument()
   })
 
-  it('shows the "not pushed to remote" line when remoteBranchMissing is true', () => {
+  it('shows the missing upstream and the verified commit result separately', () => {
     render(() => (
       <BranchStatusInfo
         branch={branch({
-          gitState: gitState({ remoteBranchMissing: true, upstreamExists: false }),
+          gitState: gitState({ remoteBranchMissing: true }),
         })}
         affectedTabs={affectedTabs()}
       />
     ))
-    expect(screen.getByText('Branch not pushed to remote.')).toBeInTheDocument()
+    expect(screen.getByText('Upstream branch is missing locally.')).toBeInTheDocument()
+    expect(screen.getByText('All commits are reachable from fetched origin branches.')).toBeInTheDocument()
+    expect(screen.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
   })
 
-  it('shows the "not pushed to remote" line when upstream is missing but canPush is true', () => {
+  it('reports commits absent from fetched origin branches when the upstream is missing', () => {
+    render(() => (
+      <BranchStatusInfo
+        branch={branch({
+          gitState: gitState({ remoteBranchMissing: true, unpushedCommitCount: 1 }),
+        })}
+        affectedTabs={affectedTabs()}
+      />
+    ))
+    expect(screen.getByText('Upstream branch is missing locally.')).toBeInTheDocument()
+    expect(screen.getByText('1 commit absent from fetched origin branches.')).toBeInTheDocument()
+  })
+
+  it('reports an unavailable count when the upstream is missing and there are no fetched origin refs', () => {
+    const state = gitState({
+      remoteBranchMissing: true,
+      comparison: create(GitCommitComparisonSchema, {
+        basis: GitCommitComparisonBasis.FETCHED_ORIGIN,
+        result: { case: 'unavailable', value: GitCommitComparisonFailure.NO_FETCHED_ORIGIN_REFS },
+      }),
+    })
+    render(() => <BranchStatusInfo branch={branch({ gitState: state })} affectedTabs={affectedTabs()} />)
+
+    expect(screen.getByText('Upstream branch is missing locally.')).toBeInTheDocument()
+    expect(screen.getByText('Commit comparison is unavailable because no origin branches are fetched.')).toBeInTheDocument()
+    expect(screen.queryByText('All commits are reachable from fetched origin branches.')).toBeNull()
+    expect(screen.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
+  })
+
+  it('reports an unconfigured upstream when the branch can be pushed', () => {
     render(() => (
       <BranchStatusInfo
         branch={branch({
@@ -126,10 +148,33 @@ describe('BranchStatusInfo', () => {
         affectedTabs={affectedTabs()}
       />
     ))
-    expect(screen.getByText('Branch not pushed to remote.')).toBeInTheDocument()
+    expect(screen.getByText('Branch has no configured upstream.')).toBeInTheDocument()
   })
 
-  it('hides the "not pushed to remote" line when upstream is missing and canPush is false', () => {
+  it('reports an unavailable commit comparison with no origin or upstream', () => {
+    const state = gitState({
+      originExists: false,
+      upstreamExists: false,
+      canPush: false,
+      comparison: create(GitCommitComparisonSchema, {
+        basis: GitCommitComparisonBasis.FETCHED_ORIGIN,
+        result: { case: 'unavailable', value: GitCommitComparisonFailure.NO_ORIGIN },
+      }),
+    })
+    render(() => <BranchStatusInfo branch={branch({ gitState: state })} affectedTabs={affectedTabs()} />)
+
+    expect(screen.getByText('Commit comparison is unavailable because origin is not configured.')).toBeInTheDocument()
+    expect(screen.queryByText('No uncommitted changes or commits ahead of the upstream.')).toBeNull()
+  })
+
+  it('uses fetched origin wording for a count without a configured upstream', () => {
+    const state = gitState({ upstreamExists: false, unpushedCommitCount: 2 })
+    render(() => <BranchStatusInfo branch={branch({ gitState: state })} affectedTabs={affectedTabs()} />)
+
+    expect(screen.getByText('2 commits absent from fetched origin branches.')).toBeInTheDocument()
+  })
+
+  it('omits the unconfigured upstream line when the branch cannot be pushed', () => {
     render(() => (
       <BranchStatusInfo
         branch={branch({
@@ -138,7 +183,7 @@ describe('BranchStatusInfo', () => {
         affectedTabs={affectedTabs()}
       />
     ))
-    expect(screen.queryByText('Branch not pushed to remote.')).toBeNull()
+    expect(screen.queryByText('Branch has no configured upstream.')).toBeNull()
   })
 
   it('renders the diff badge when there are uncommitted changes', () => {
@@ -167,7 +212,7 @@ describe('BranchStatusInfo', () => {
         affectedTabs={affectedTabs()}
       />
     ))
-    expect(screen.queryByText(/No uncommitted changes or unpushed commits/)).toBeNull()
+    expect(screen.queryByText(/No uncommitted changes or commits ahead of the upstream/)).toBeNull()
   })
 
   it('formats affected tabs with both kinds present', () => {
@@ -253,7 +298,7 @@ describe('BranchStatusInfo', () => {
         affectedTabs={affectedTabs()}
       />
     ))
-    expect(screen.queryByText(/No uncommitted changes or unpushed commits/)).toBeNull()
+    expect(screen.queryByText(/No uncommitted changes or commits ahead of the upstream/)).toBeNull()
     expect(screen.queryByText(/Uncommitted changes:/)).toBeNull()
   })
 })
@@ -272,9 +317,25 @@ describe('hasPushableWork', () => {
   })
 
   it('returns false for a clean tree against an existing upstream', () => {
-    // Mirrors the "No uncommitted changes or unpushed commits." condition
+    // Mirrors the "No uncommitted changes or commits ahead of the upstream." condition
     // in BranchStatusInfo — when that line shows, the button is a no-op.
     expect(hasPushableWork(gitState())).toBe(false)
+  })
+
+  it('offers Push when the publication destination is missing even if the upstream is current', () => {
+    const publication = create(GitPublicationSchema, {
+      destinationRef: 'refs/heads/published',
+      state: GitPublicationState.NOT_FETCHED,
+    })
+    expect(hasPushableWork(gitState({ publication }))).toBe(true)
+  })
+
+  it('hides Push when the publication destination is current even if the upstream is behind', () => {
+    const publication = create(GitPublicationSchema, {
+      destinationRef: 'refs/heads/published',
+      state: GitPublicationState.UP_TO_DATE,
+    })
+    expect(hasPushableWork(gitState({ publication, unpushedCommitCount: 2 }))).toBe(false)
   })
 
   it('returns true when there are uncommitted changes', () => {

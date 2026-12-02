@@ -35,7 +35,7 @@ describe('minifyInlineCss', () => {
     // The spaces around `-` are the assertion. Comma spacing is lightningcss's
     // own business, so the pattern tolerates it either way.
     expect(minified).toMatch(
-      /min-height:calc\(var\(--vvh,\s?100dvh\) - env\(safe-area-inset-top,\s?0px\)\)/,
+      /min-height:var\(--boot-splash-min-height,\s?calc\(var\(--vvh,\s?100dvh\) - env\(safe-area-inset-top,\s?0px\)\)\)/,
     )
   })
 

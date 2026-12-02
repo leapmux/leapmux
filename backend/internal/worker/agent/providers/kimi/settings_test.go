@@ -3,6 +3,7 @@ package kimi
 import (
 	"encoding/json"
 	"fmt"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -18,6 +19,12 @@ import (
 func TestKimiReadsStatusFromNativeSubscription(t *testing.T) {
 	t.Parallel()
 	fake, server := newFakeKap(t)
+	sendInitialUsage := make(chan struct{})
+	releaseInitialUsage := sync.OnceFunc(func() { close(sendInitialUsage) })
+	defer releaseInitialUsage()
+	fake.mu.Lock()
+	fake.beforeInitialUsage = func() { <-sendInitialUsage }
+	fake.mu.Unlock()
 	fake.store("session_1", fakeKapSession{Model: "kimi-k2", Thinking: "high", Permission: "auto", PlanMode: true, Busy: true})
 	fake.reply("GET "+kimiSessionPath("session_1", "/status"), fakeKapReply{HTTPStatus: 404, Msg: "the status route does not exist"})
 	a, err := connectOffline(t, server.URL, fakeKapToken)
@@ -30,8 +37,13 @@ func TestKimiReadsStatusFromNativeSubscription(t *testing.T) {
 	assert.Equal(t, "high", status.ThinkingLevel)
 	assert.Equal(t, "auto", status.Permission)
 	assert.True(t, status.PlanMode)
-	// Agent state can precede usage after the subscription response. A later
-	// usage frame updates the same subscription without requiring another one.
+	require.False(t, status.HasContextUsage, "agent state can arrive before usage")
+	releaseInitialUsage()
+	_, err = a.stream.waitSessionStatus(ctx, "session_1", func(value kimiStatus) bool {
+		return value.HasContextUsage
+	})
+	require.NoError(t, err, "the initial usage snapshot must reach the client")
+
 	fake.push(t, map[string]any{
 		"type": "usage", "session_id": "session_1", "agent_id": "main",
 		"context_tokens": 0, "max_context_tokens": 4096,

@@ -525,7 +525,7 @@ func runWorkspaceDelete(inv *cli.Invocation) (any, error) {
 			return nil, err
 		}
 		wsTabs := liveTabsOfWorkspace(cc.bs.State, target.ID)
-		if err := guardBulkCloseTabs(cc, wsTabs, false); err != nil {
+		if err := guardBulkCloseTabs(inv.Printer, cc, wsTabs, false); err != nil {
 			return nil, err
 		}
 	}

@@ -56,11 +56,43 @@ const LINE_START_WHITESPACE_RESTRICTED_SYNTAX = {
 const BASE_RESTRICTED_SYNTAX = [...ANTFU_RESTRICTED_SYNTAX, DOM_TITLE_RESTRICTED_SYNTAX, LINE_START_WHITESPACE_RESTRICTED_SYNTAX]
 
 /**
- * The Dexie import ban the storage block puts on all of `src/`, factored for
- * the same reason: the chat layer blocks below restate `ts/no-restricted-imports`
- * for their trees and must keep it.
+ * Production code uses plain state for loading. The route module loader
+ * owns the startup fallback and never suspends a mounted view.
  */
+const SUSPENDING_IMPORT_PATHS = [
+  {
+    name: 'solid-js',
+    importNames: [
+      'createResource',
+      'lazy',
+      'Suspense',
+      'SuspenseList',
+    ],
+    message: 'Use signal-backed loading. Keep module loading outside the mounted view.',
+  },
+  {
+    name: '@solidjs/router',
+    importNames: ['createAsync', 'createAsyncStore'],
+    message: 'Use signal-backed loading for route data.',
+  },
+  {
+    name: 'solid-js/web',
+    importNames: ['Suspense', 'SuspenseList'],
+    message: 'Keep module loading outside the mounted view.',
+  },
+] as const
+
+// A dynamic import exposes the whole module and bypasses the static rule.
+const SUSPENDING_DYNAMIC_IMPORTS = SUSPENDING_IMPORT_PATHS.flatMap(({ name, message }) => [
+  { selector: `ImportExpression[source.type="Literal"][source.value=${JSON.stringify(name)}]`, message },
+  {
+    selector: `ImportExpression[source.expressions.length=0] > TemplateLiteral > TemplateElement[value.cooked=${JSON.stringify(name)}]`,
+    message,
+  },
+])
+
 const BASE_RESTRICTED_IMPORT_PATHS = [
+  ...SUSPENDING_IMPORT_PATHS,
   {
     name: 'dexie',
     message: 'Open IndexedDB through ~/lib/idb (createIdbConnection).',
@@ -113,6 +145,7 @@ export default antfu({
           'src/components/chat/auditProbe.ts',
           'src/components/chat/model/auditProbe.ts',
           'src/components/chat/providers/auditProbe.ts',
+          'src/components/chat/providers/auditProbe.tsx',
           'src/components/chat/providers/probe/plugin.ts',
           'src/components/chat/providers/probe/registerProbeProvider.ts',
           'src/components/chat/results/auditProbe.ts',
@@ -203,7 +236,12 @@ export default antfu({
   rules: {
     'no-restricted-globals': 'off',
     'no-restricted-properties': 'off',
-    'ts/no-restricted-imports': 'off',
+    'ts/no-restricted-imports': [
+      'error',
+      {
+        paths: [...SUSPENDING_IMPORT_PATHS],
+      },
+    ],
   },
 }, {
   // `title` on a DOM element is banned. Use `<Tooltip>` (or a component that
@@ -240,6 +278,16 @@ export default antfu({
     'no-restricted-syntax': ['error', ...BASE_RESTRICTED_SYNTAX],
   },
 }, {
+  files: ['src/**/*.ts', 'src/**/*.tsx'],
+  ignores: ['src/**/*.test.ts', 'src/**/*.test.tsx'],
+  rules: {
+    'no-restricted-syntax': [
+      'error',
+      ...BASE_RESTRICTED_SYNTAX,
+      ...SUSPENDING_DYNAMIC_IMPORTS,
+    ],
+  },
+}, {
   // LAYER 1 DRAWS NOTHING. A provider plugin reads one agent's wire format and
   // returns the provider-neutral model; `../results/` is what turns that model
   // into markup. A plugin that renders puts one provider's shapes behind a
@@ -273,6 +321,7 @@ export default antfu({
     'no-restricted-syntax': [
       'error',
       ...BASE_RESTRICTED_SYNTAX,
+      ...SUSPENDING_DYNAMIC_IMPORTS,
       {
         selector: 'JSXElement',
         message: 'Layer 1 draws nothing. A provider plugin returns the provider-neutral model from `../model/`, and `../results/` renders it. A control request needs no markup here either: the Worker reads it into the neutral prompt that `../controls/` draws.',

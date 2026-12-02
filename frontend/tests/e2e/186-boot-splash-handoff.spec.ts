@@ -8,6 +8,7 @@ import {
   BOOT_SPLASH_ICON_HEIGHT,
   BOOT_SPLASH_ICON_WIDTH,
   BOOT_SPLASH_LABEL,
+  BOOT_SPLASH_MIN_HEIGHT,
   BOOT_SPLASH_PHASES,
   BOOT_SPLASH_SHELL_ATTRIBUTE,
   BOOT_SPLASH_SHELL_PHASES,
@@ -338,6 +339,26 @@ test.describe('boot splash geometry under a safe-area inset', () => {
 
     expect(box.appHeight).toBe(VIEWPORT.height - IPHONE_PORTRAIT.top)
     expect(box.splashHeight).toBe(box.appHeight)
+  })
+
+  test('fits the client splash to a desktop titlebar scroller', async ({ page }) => {
+    await page.setContent(`
+      <style>
+        ${bootSplashDocumentCss()}
+        #app { display: flex; flex-direction: column; }
+        header { flex: 0 0 34px; }
+        main { flex: 1; min-height: 0; overflow: auto; ${BOOT_SPLASH_MIN_HEIGHT}: 100%; }
+      </style>
+      <div id="app"><header></header><main>${TREES.solid}</main></div>
+    `)
+    const sizes = await page.locator('main').evaluate(element => ({
+      content: element.clientHeight,
+      scroll: element.scrollHeight,
+      splash: element.firstElementChild?.getBoundingClientRect().height,
+    }))
+    expect(sizes.content).toBeGreaterThan(0)
+    expect(sizes.scroll).toBe(sizes.content)
+    expect(sizes.splash).toBe(sizes.content)
   })
 
   // The third nesting the same rule has to serve, and the one that outlives the

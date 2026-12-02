@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -113,6 +114,8 @@ func TestQueryGitPathInfo_UsesExactLocalBranchUnderRefCollision(t *testing.T) {
 				run(t, dir, "git", "update-ref", "refs/heads/heads/feature/auth", head)
 			}
 			run(t, dir, "git", "config", "remote.origin.url", "unused")
+			run(t, dir, "git", "config", "remote.elsewhere.url", "unused")
+			run(t, dir, "git", "config", "remote.elsewhere.fetch", "+refs/heads/*:refs/remotes/elsewhere/*")
 			run(t, dir, "git", "config", "branch.feature/auth.remote", "elsewhere")
 			run(t, dir, "git", "config", "branch.feature/auth.merge", "refs/heads/auth")
 			run(t, dir, "git", "update-ref", "refs/remotes/elsewhere/auth", head)
@@ -126,7 +129,7 @@ func TestQueryGitPathInfo_UsesExactLocalBranchUnderRefCollision(t *testing.T) {
 			status, err := pushStatusForPath(t.Context(), dir, info.BranchName)
 			require.NoError(t, err)
 			assert.True(t, status.UpstreamExists)
-			assert.Zero(t, status.Unpushed)
+			assert.Equal(t, proto.Int32(0), comparisonCount(status.Comparison))
 			assert.False(t, status.RemoteMissing)
 		})
 	}
@@ -146,6 +149,335 @@ func TestPushBranch_PreservesUpstreamUnderRefCollision(t *testing.T) {
 	require.NoError(t, svc.pushBranch(t.Context(), dir))
 	assert.Equal(t, "elsewhere", strings.TrimSpace(run(t, dir, "git", "config", "branch.feature/auth.remote")))
 	assert.Equal(t, "refs/heads/feature/auth", strings.TrimSpace(run(t, dir, "git", "config", "branch.feature/auth.merge")))
+}
+
+func TestMergedBranchInspectionParity(t *testing.T) {
+	t.Parallel()
+
+	checkouts := []struct {
+		label    string
+		worktree bool
+	}{
+		{label: "main checkout"},
+		{label: "linked worktree", worktree: true},
+	}
+	merges := []struct {
+		label    string
+		squash   bool
+		unpushed int32
+	}{
+		{label: "fast-forward"},
+		{label: "squash", squash: true, unpushed: 1},
+	}
+	for _, checkout := range checkouts {
+		for _, merge := range merges {
+			t.Run(checkout.label+"/"+merge.label, func(t *testing.T) {
+				svc, _, _ := setupTestService(t)
+				repo := initRepo(t)
+				remote := t.TempDir()
+				initBareRepo(t, remote)
+				run(t, repo, "git", "remote", "add", "origin", remote)
+				run(t, repo, "git", "push", "-u", "origin", "main")
+
+				dir := repo
+				if checkout.worktree {
+					dir = filepath.Join(t.TempDir(), "linked")
+					run(t, repo, "git", "worktree", "add", "-b", "feature", dir)
+				} else {
+					run(t, repo, "git", "checkout", "-b", "feature")
+				}
+				require.NoError(t, os.WriteFile(filepath.Join(dir, "feature.txt"), []byte("feature\n"), 0o644))
+				run(t, dir, "git", "add", "feature.txt")
+				run(t, dir, "git", "commit", "-m", "feature")
+				run(t, dir, "git", "push", "-u", "origin", "feature")
+				createAgentForPath(t, svc, "feature-agent", dir)
+
+				tip := strings.TrimSpace(run(t, remote, "git", "rev-parse", "refs/heads/feature"))
+				if merge.squash {
+					tip = strings.TrimSpace(run(t, remote, "git", "-c", "user.name=Fixture",
+						"-c", "user.email=fixture@example.test", "commit-tree", tip+"^{tree}",
+						"-p", "refs/heads/main", "-m", "squashed feature"))
+				}
+				// Change the bare repository directly so the checkout keeps its
+				// old tracking ref until it prunes.
+				run(t, remote, "git", "update-ref", "refs/heads/main", tip)
+				run(t, remote, "git", "update-ref", "-d", "refs/heads/feature")
+
+				check := func(stage string, missing bool, unpushed *int32) {
+					t.Helper()
+					deletion, err := svc.inspectBranchDeletion(t.Context(), dir, "feature")
+					require.NoError(t, err, stage)
+					close, err := svc.inspectLastTabClose(t.Context(), leapmuxv1.TabType_TAB_TYPE_AGENT, "feature-agent", "user-1")
+					require.NoError(t, err, stage)
+					require.Equal(t, "feature", deletion.GetBranchName(), stage)
+					require.Equal(t, deletion.GetBranchName(), close.GetBranchName(), stage)
+					actual := deletion.GetGitState()
+					require.NotNil(t, actual, stage)
+					require.True(t, proto.Equal(actual, close.GetGitState()), "%s: delete=%v, close=%v", stage, actual, close.GetGitState())
+					assert.True(t, actual.GetUpstreamExists(), stage)
+					assert.Equal(t, missing, actual.GetRemoteBranchMissing(), stage)
+					assert.Equal(t, unpushed, comparisonCount(actual.GetComparison()), stage)
+				}
+
+				check("before fetching", false, proto.Int32(0))
+				run(t, repo, "git", "fetch", "--no-prune", "origin")
+				check("after fetching without pruning", false, proto.Int32(0))
+				run(t, repo, "git", "fetch", "--prune", "origin")
+				check("after pruning", true, proto.Int32(merge.unpushed))
+				run(t, remote, "git", "update-ref", "-d", "refs/heads/main")
+				run(t, repo, "git", "fetch", "--prune", "origin")
+				check("with no fetched origin refs", true, nil)
+			})
+		}
+	}
+}
+
+func TestPushStatusForPath_UsesGitResolvedUpstream(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name, remote, upstream string
+	}{
+		{"custom fetch mapping", "fork", "refs/custom/fork/topic\u00a0review"},
+		{"local upstream", ".", "refs/heads/topic"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := initRepo(t)
+			base := strings.TrimSpace(run(t, dir, "git", "rev-parse", "HEAD"))
+			run(t, dir, "git", "commit", "--allow-empty", "-m", "local")
+			run(t, dir, "git", "config", "remote.origin.url", "unused")
+			run(t, dir, "git", "config", "remote.fork.url", "unused")
+			run(t, dir, "git", "config", "remote.fork.fetch", "+refs/heads/*:refs/custom/fork/*")
+			run(t, dir, "git", "config", "branch.main.remote", tc.remote)
+			targetName := tc.upstream[strings.LastIndex(tc.upstream, "/")+1:]
+			run(t, dir, "git", "config", "branch.main.merge", "refs/heads/"+targetName)
+			run(t, dir, "git", "update-ref", tc.upstream, base)
+			run(t, dir, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+
+			status, err := pushStatusForPath(t.Context(), dir, "main")
+			require.NoError(t, err)
+			assert.True(t, status.UpstreamExists)
+			assert.False(t, status.RemoteMissing)
+			assert.Equal(t, proto.Int32(1), comparisonCount(status.Comparison))
+
+			run(t, dir, "git", "update-ref", "-d", tc.upstream)
+			status, err = pushStatusForPath(t.Context(), dir, "main")
+			require.NoError(t, err)
+			assert.True(t, status.RemoteMissing)
+			assert.Equal(t, proto.Int32(0), comparisonCount(status.Comparison))
+		})
+	}
+}
+
+func TestInspectBranchDeletion_DiscardsFailureFromStaleBranchHint(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	dir := initRepo(t)
+	for _, remote := range []string{"origin", "fork"} {
+		run(t, dir, "git", "config", "remote."+remote+".url", "unused")
+		run(t, dir, "git", "config", "remote."+remote+".fetch", "+refs/heads/*:refs/remotes/"+remote+"/*")
+	}
+	run(t, dir, "git", "config", "branch.main.remote", "fork")
+	run(t, dir, "git", "config", "branch.main.merge", "refs/heads/main")
+	run(t, dir, "git", "update-ref", "refs/remotes/fork/main", "HEAD")
+	run(t, dir, "git", "branch", "stale")
+	run(t, dir, "git", "config", "branch.stale.remote", "origin")
+	run(t, dir, "git", "config", "branch.stale.merge", "refs/heads/stale")
+	head := strings.TrimSpace(run(t, dir, "git", "rev-parse", "HEAD"))
+	broken := filepath.Join(dir, ".git", "refs", "remotes", "origin", "stale")
+	require.NoError(t, os.MkdirAll(filepath.Dir(broken), 0o755))
+	require.NoError(t, os.WriteFile(broken, []byte(strings.Repeat("1", len(head))+"\n"), 0o644))
+	// Origin has a healthy comparison ref even though the requested
+	// upstream cannot be read. This fails the lookup itself.
+	run(t, dir, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+	bad, err := pushStatusForPath(t.Context(), dir, "stale")
+	assert.ErrorContains(t, err, "upstream")
+	assert.False(t, bad.RemoteMissing)
+	assert.Nil(t, comparisonCount(bad.Comparison))
+
+	withoutHint, err := svc.inspectBranchDeletion(t.Context(), dir, "")
+	require.NoError(t, err)
+	require.Equal(t, "main", withoutHint.GetBranchName())
+	require.Equal(t, proto.Int32(0), comparisonCount(withoutHint.GetGitState().GetComparison()))
+	withHint, err := svc.inspectBranchDeletion(t.Context(), dir, "stale")
+	require.NoError(t, err)
+	assert.True(t, proto.Equal(withoutHint, withHint))
+}
+
+func TestCloseInspection_PreservesPushConfigurationWhenCountFails(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	dir := initRepo(t)
+	run(t, dir, "git", "config", "remote.origin.url", "unused")
+	run(t, dir, "git", "config", "remote.origin.fetch", "+refs/heads/*:refs/remotes/origin/*")
+	run(t, dir, "git", "config", "branch.main.remote", "origin")
+	run(t, dir, "git", "config", "branch.main.merge", "refs/heads/main")
+	run(t, dir, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+	tree := strings.TrimSpace(run(t, dir, "git", "rev-parse", "HEAD^{tree}"))
+	commitFile := filepath.Join(t.TempDir(), "commit")
+	rawCommit := "tree " + tree + "\nparent " + strings.Repeat("1", len(tree)) +
+		"\nauthor Fixture <fixture@example.test> 1 +0000\ncommitter Fixture <fixture@example.test> 1 +0000\n\nfixture\n"
+	require.NoError(t, os.WriteFile(commitFile, []byte(rawCommit), 0o644))
+	brokenHead := strings.TrimSpace(run(t, dir, "git", "hash-object", "-t", "commit", "-w", commitFile))
+	run(t, dir, "git", "update-ref", "refs/heads/main", brokenHead)
+	createAgentForPath(t, svc, "feature-agent", dir)
+
+	close, err := svc.inspectLastTabClose(t.Context(), leapmuxv1.TabType_TAB_TYPE_AGENT, "feature-agent", "user-1")
+	require.NoError(t, err)
+	assert.False(t, close.GetShouldPrompt())
+	assert.Contains(t, close.GetErrorHint(), "unpushed commits")
+	tabs := []*leapmuxv1.TabIdent{agentTabIdent("feature-agent")}
+	bulk, err := svc.inspectTabsClose(t.Context(), tabs, "user-1")
+	require.NoError(t, err)
+	require.Len(t, bulk.GetItems(), 1)
+	assert.False(t, bulk.GetItems()[0].GetShouldPrompt())
+	assert.Empty(t, bulk.GetItems()[0].GetErrorHint(), "the advisory does not refuse closing")
+	assert.Contains(t, bulk.GetItems()[0].GetAdvisoryHint(), "could not check for unpushed commits")
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "dirty.txt"), []byte("dirty\n"), 0o644))
+	close, err = svc.inspectLastTabClose(t.Context(), leapmuxv1.TabType_TAB_TYPE_AGENT, "feature-agent", "user-1")
+	require.NoError(t, err)
+	bulk, err = svc.inspectTabsClose(t.Context(), tabs, "user-1")
+	require.NoError(t, err)
+	require.Len(t, bulk.GetItems(), 1)
+	assert.True(t, close.GetShouldPrompt())
+	assert.True(t, bulk.GetItems()[0].GetShouldPrompt())
+	assert.Empty(t, close.GetErrorHint())
+	deletion, err := svc.inspectBranchDeletion(t.Context(), dir, "main")
+	require.NoError(t, err)
+	for _, state := range []*leapmuxv1.BranchGitState{close.GetGitState(), bulk.GetItems()[0].GetGitState(), deletion.GetGitState()} {
+		require.NotNil(t, state)
+		assert.True(t, state.GetHasUncommittedChanges())
+		assert.True(t, state.GetOriginExists())
+		assert.True(t, state.GetUpstreamExists())
+		assert.True(t, state.GetCanPush())
+		assert.False(t, state.GetRemoteBranchMissing())
+		assert.Nil(t, comparisonCount(state.GetComparison()))
+		assert.Equal(t, leapmuxv1.GitCommitComparisonBasis_GIT_COMMIT_COMPARISON_BASIS_UPSTREAM, state.GetComparison().GetBasis())
+		assert.Equal(t, leapmuxv1.GitCommitComparisonFailure_GIT_COMMIT_COMPARISON_FAILURE_HISTORY, state.GetComparison().GetUnavailable())
+	}
+}
+
+func comparisonCount(comparison *leapmuxv1.GitCommitComparison) *int32 {
+	if count, ok := comparison.GetResult().(*leapmuxv1.GitCommitComparison_AheadCount); ok {
+		return &count.AheadCount
+	}
+	return nil
+}
+
+func TestBranchInspectionReportsConfiguredPublicationDestination(t *testing.T) {
+	t.Parallel()
+
+	svc, _, _ := setupTestService(t)
+	dir := initRepo(t)
+	remote := t.TempDir()
+	initBareRepo(t, remote)
+	run(t, dir, "git", "remote", "add", "origin", remote)
+	run(t, dir, "git", "push", "origin", "HEAD:refs/heads/review")
+	run(t, dir, "git", "checkout", "-b", "feature")
+	run(t, dir, "git", "branch", "--set-upstream-to=origin/review")
+	run(t, dir, "git", "config", "--add", "remote.origin.push", "refs/heads/feature:refs/heads/published")
+
+	before, err := svc.inspectBranchDeletion(t.Context(), dir, "feature")
+	require.NoError(t, err)
+	assert.Equal(t, "refs/heads/published", before.GetGitState().GetPublication().GetDestinationRef())
+	assert.Equal(t, leapmuxv1.GitPublicationState_GIT_PUBLICATION_STATE_NOT_FETCHED, before.GetGitState().GetPublication().GetState())
+	assert.Equal(t, proto.Int32(0), comparisonCount(before.GetGitState().GetComparison()))
+	require.NoError(t, svc.pushBranch(t.Context(), dir))
+	assert.Equal(t, run(t, dir, "git", "rev-parse", "HEAD"), run(t, remote, "git", "rev-parse", "refs/heads/published"))
+
+	after, err := svc.inspectBranchDeletion(t.Context(), dir, "feature")
+	require.NoError(t, err)
+	assert.Equal(t, "refs/heads/published", after.GetGitState().GetPublication().GetDestinationRef())
+	assert.Equal(t, leapmuxv1.GitPublicationState_GIT_PUBLICATION_STATE_UP_TO_DATE, after.GetGitState().GetPublication().GetState())
+}
+
+func TestPublicationUsesNativePushDestinationAndConfiguredFetchMapping(t *testing.T) {
+	t.Parallel()
+
+	svc, _, _ := setupTestService(t)
+	dir := initRepo(t)
+	remote := t.TempDir()
+	initBareRepo(t, remote)
+	run(t, dir, "git", "remote", "add", "origin", remote)
+	run(t, dir, "git", "config", "remote.origin.fetch", "+refs/heads/*:refs/snapshots/origin/*")
+	run(t, dir, "git", "push", "origin", "HEAD:refs/heads/review")
+	run(t, dir, "git", "checkout", "-b", "feature")
+	run(t, dir, "git", "config", "branch.feature.remote", "origin")
+	run(t, dir, "git", "config", "branch.feature.merge", "refs/heads/review")
+	run(t, dir, "git", "config", "push.default", "upstream")
+
+	publication := inspectGitPublication(t.Context(), dir, "feature")
+	assert.Equal(t, "refs/heads/review", publication.GetDestinationRef())
+	assert.Equal(t, leapmuxv1.GitPublicationState_GIT_PUBLICATION_STATE_UP_TO_DATE, publication.GetState())
+
+	run(t, dir, "git", "config", "remote.origin.push", "+refs/heads/*:refs/heads/publish-*")
+	publication = inspectGitPublication(t.Context(), dir, "feature")
+	assert.Equal(t, "refs/heads/publish-feature", publication.GetDestinationRef())
+	assert.Equal(t, leapmuxv1.GitPublicationState_GIT_PUBLICATION_STATE_NOT_FETCHED, publication.GetState())
+	require.NoError(t, svc.pushBranch(t.Context(), dir))
+	assert.Equal(t, run(t, dir, "git", "rev-parse", "HEAD"), run(t, remote, "git", "rev-parse", "refs/heads/publish-feature"))
+
+	run(t, dir, "git", "commit", "--allow-empty", "-m", "local work")
+	assert.Equal(t, leapmuxv1.GitPublicationState_GIT_PUBLICATION_STATE_DIFFERENT, inspectGitPublication(t.Context(), dir, "feature").GetState())
+	run(t, dir, "git", "remote", "set-url", "--push", "origin", filepath.Join(t.TempDir(), "different.git"))
+	publication = inspectGitPublication(t.Context(), dir, "feature")
+	assert.Equal(t, "refs/heads/publish-feature", publication.GetDestinationRef())
+	assert.Equal(t, leapmuxv1.GitPublicationState_GIT_PUBLICATION_STATE_UNAVAILABLE, publication.GetState())
+}
+
+func TestUnpushedAgainstOrigin_UsesTipsObservedBeforePrune(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("The Git launcher is a POSIX script")
+	}
+	dir := initRepo(t)
+	run(t, dir, "git", "config", "remote.origin.url", "unused")
+	run(t, dir, "git", "update-ref", "refs/remotes/origin/main", "HEAD")
+	run(t, dir, "git", "commit", "--allow-empty", "-m", "local")
+	t.Setenv("LEAPMUX_TEST_ORIGINAL_GIT_PATH", os.Getenv("PATH"))
+	putGitLauncherOnPath(t, `#!/bin/sh
+export PATH="$LEAPMUX_TEST_ORIGINAL_GIT_PATH"
+case " $* " in
+  *" for-each-ref "*" refs/remotes/origin/ "*)
+    captured=$("$REAL_GIT" "$@") || exit $?
+    if [ -n "$captured" ]; then
+      "$REAL_GIT" update-ref -d refs/remotes/origin/main || exit $?
+      printf '%s\n' "$captured"
+    fi
+    ;;
+  *) exec "$REAL_GIT" "$@" ;;
+esac
+`)
+	// The launcher deletes the observed ref before the comparison starts.
+	t.Chdir(dir)
+	status, err := pushStatusForPath(t.Context(), dir, "main")
+	require.NoError(t, err)
+	assert.Equal(t, proto.Int32(1), comparisonCount(status.Comparison))
+	again, err := pushStatusForPath(t.Context(), dir, "main")
+	require.NoError(t, err)
+	assert.Equal(t, leapmuxv1.GitCommitComparisonFailure_GIT_COMMIT_COMPARISON_FAILURE_NO_FETCHED_ORIGIN_REFS, again.Comparison.GetUnavailable())
+}
+
+func TestPushBranch_DoesNotRequireCommitComparison(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("The Git launcher is a POSIX script")
+	}
+	svc, _, _ := setupTestService(t)
+	dir := initRepo(t)
+	remote := t.TempDir()
+	initBareRepo(t, remote)
+	run(t, dir, "git", "remote", "add", "origin", remote)
+	run(t, dir, "git", "push", "-u", "origin", "main")
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "dirty.txt"), []byte("dirty\n"), 0o644))
+	t.Setenv("LEAPMUX_TEST_ORIGINAL_GIT_PATH", os.Getenv("PATH"))
+	putGitLauncherOnPath(t, `#!/bin/sh
+export PATH="$LEAPMUX_TEST_ORIGINAL_GIT_PATH"
+case " $* " in
+  *" rev-list --count "*) echo "comparison unavailable" >&2; exit 23 ;;
+  *) exec "$REAL_GIT" "$@" ;;
+esac
+`)
+	require.NoError(t, svc.pushBranch(t.Context(), dir))
+	assert.Equal(t, run(t, dir, "git", "rev-parse", "HEAD"), run(t, remote, "git", "rev-parse", "refs/heads/main"))
 }
 
 func TestDetachedGitInspection_DisplaysCommitWithoutOfferingPush(t *testing.T) {
@@ -175,7 +507,7 @@ func TestDetachedGitInspection_DisplaysCommitWithoutOfferingPush(t *testing.T) {
 				require.NoError(t, err)
 				assert.Equal(t, fullSHA[:7], resp.GetBranchName())
 				require.NotNil(t, resp.GetGitState())
-				assert.Equal(t, int32(1), resp.GetGitState().GetUnpushedCommitCount())
+				assert.Equal(t, int32(1), resp.GetGitState().GetComparison().GetAheadCount())
 				assert.False(t, resp.GetGitState().GetCanPush())
 			}
 			createAgentForPath(t, svc, "detached-agent", dir)
@@ -183,7 +515,7 @@ func TestDetachedGitInspection_DisplaysCommitWithoutOfferingPush(t *testing.T) {
 			require.NoError(t, err)
 			assert.Equal(t, fullSHA[:7], resp.GetBranchName())
 			require.NotNil(t, resp.GetGitState())
-			assert.Equal(t, int32(1), resp.GetGitState().GetUnpushedCommitCount())
+			assert.Equal(t, int32(1), resp.GetGitState().GetComparison().GetAheadCount())
 			assert.False(t, resp.GetGitState().GetCanPush())
 			if !worktree {
 				createAgentForPath(t, svc, "detached-sibling", dir)

@@ -4,6 +4,7 @@ import { existsSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { TabType, WorktreeAction } from '../../src/generated/proto/leapmux/v1/common_pb'
+import { GitCommitComparisonBasis, GitCommitComparisonFailure } from '../../src/generated/proto/leapmux/v1/git_pb'
 import { TabInsertion } from '../../src/generated/proto/leapmux/v1/tab_creation_pb'
 import {
   WorkerTerminalService,
@@ -247,7 +248,8 @@ test.describe('Worktree Lifecycle', () => {
 
     expect(inspect.shouldPrompt).toBe(true)
     expect(inspect.canPush).toBe(false)
-    expect(inspect.unpushedCommitCount).toBe(0)
+    expect(inspect.comparison?.basis).toBe(GitCommitComparisonBasis.FETCHED_ORIGIN)
+    expect(inspect.comparison?.result).toEqual({ case: 'unavailable', value: GitCommitComparisonFailure.NO_ORIGIN })
     expect(existsSync(worktreeDir)).toBe(true)
 
     await closeAgentViaAPI(hubUrl, adminToken, workerId, agent.id)

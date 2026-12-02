@@ -1,4 +1,5 @@
 import type { JsonValue } from '@bufbuild/protobuf'
+import type { GitCommitComparison } from '../../../src/generated/proto/leapmux/v1/git_pb'
 import type { AgentServer } from './api'
 import type { ManagedNativeScenarioContext } from './nativeScenario'
 import { fromJson } from '@bufbuild/protobuf'
@@ -428,7 +429,7 @@ export async function inspectLastTabCloseViaAPI(
   branchName: string
   canPush: boolean
   hasUncommittedChanges: boolean
-  unpushedCommitCount: number
+  comparison: GitCommitComparison | undefined
   remoteBranchMissing: boolean
 }> {
   const channel = await getTestChannel(hubUrl, token)
@@ -448,7 +449,7 @@ export async function inspectLastTabCloseViaAPI(
     branchName: resp.branchName,
     canPush: gs?.canPush ?? false,
     hasUncommittedChanges: gs?.hasUncommittedChanges ?? false,
-    unpushedCommitCount: gs?.unpushedCommitCount ?? 0,
+    comparison: gs?.comparison,
     remoteBranchMissing: gs?.remoteBranchMissing ?? false,
   }
 }

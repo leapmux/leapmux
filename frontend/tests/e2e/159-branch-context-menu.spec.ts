@@ -1,4 +1,4 @@
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import { delimiter, join } from 'node:path'
@@ -15,6 +15,7 @@ import { createTestDirectory } from './helpers/runDirectory'
 import { createServerOutput } from './helpers/serverOutput'
 import { quotePosixShellArgument } from './helpers/shellArguments'
 import { getRecordedToasts } from './helpers/toast'
+import { RELEASE_POLL_MS, waitForFileSignal } from './helpers/toolOutputControl'
 import {
   agentTabs,
   archiveWorkspaceViaUI,
@@ -39,7 +40,7 @@ import {
 } from './helpers/ui'
 import { listAgentsViaAPI, waitForAgentStartupViaAPI, waitForWorkerAgentsClosed } from './helpers/workerTabs'
 import { createWorkspaceWithAgentsViaAPI } from './helpers/workspace'
-import { branchExists, createGitRepo, createWorkspaceWithWorktreeViaAPI, expectRepoBranch } from './helpers/worktree'
+import { branchExists, commitFile, createGitRepo, createGitRepoWithRemote, createWorkspaceWithWorktreeViaAPI, expectRepoBranch, git } from './helpers/worktree'
 
 /**
  * ConfirmButton arms on the first click and fires on the second.
@@ -652,6 +653,243 @@ test.describe('Branch context menu', () => {
       expect(existsSync(worktreeDir)).toBe(false)
       expect(branchExists(repoDir, 'delete-branch')).toBe(false)
     }).toPass()
+  })
+
+  for (const { worktree, squash, expectedCommitStatus } of [
+    {
+      worktree: false,
+      squash: false,
+      expectedCommitStatus: 'All commits are reachable from fetched origin branches.',
+    },
+    {
+      worktree: true,
+      squash: true,
+      expectedCommitStatus: '1 commit absent from fetched origin branches.',
+    },
+  ]) {
+    test(`shows matching Git status in the delete and close dialogs after a ${squash ? 'squash' : 'fast-forward'} merge`, async ({
+      page,
+      leapmuxServer,
+    }) => {
+      const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+      const repoName = worktree ? 'merged-worktree' : 'merged-main-checkout'
+      const { repoDir, bareDir } = createGitRepoWithRemote(dataDir, repoName)
+      const branch = 'merged-feature'
+      if (!worktree)
+        git(repoDir, ['checkout', '-b', branch])
+      const { workspaceId, worktreeDir } = worktree
+        ? await createWorkspaceWithWorktreeViaAPI(hubUrl, adminToken, workerId, repoName, repoDir, branch)
+        : {
+            ...await createWorkspaceWithAgentsViaAPI(leapmuxServer, repoName, { workingDir: repoDir }),
+            worktreeDir: repoDir,
+          }
+      await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+      commitFile(worktreeDir, 'feature.txt', 'feature\n', 'feature')
+      git(worktreeDir, ['push', '-u', 'origin', branch])
+
+      const upstreamRef = `refs/heads/${branch}`
+      const mainRef = 'refs/heads/main'
+      const featureTip = git(bareDir, ['rev-parse', upstreamRef]).trim()
+      const mainTip = squash
+        ? git(bareDir, [
+            '-c',
+            'user.name=Fixture',
+            '-c',
+            'user.email=fixture@example.test',
+            'commit-tree',
+            `${featureTip}^{tree}`,
+            '-p',
+            mainRef,
+            '-m',
+            'squashed feature',
+          ]).trim()
+        : featureTip
+      git(bareDir, ['update-ref', mainRef, mainTip])
+      git(bareDir, ['update-ref', '-d', upstreamRef])
+      git(repoDir, ['fetch', '--prune', 'origin'])
+
+      await loginViaToken(page, adminToken)
+      await openWorkspace(page, workspaceId)
+      const deleteLabel = worktree ? 'Delete worktree' : 'Delete branch'
+      await clickBranchMenuItem(page, branchGroupRow(workspaceChildren(page, workspaceId)), `${deleteLabel}...`)
+
+      const deleteDialog = page.getByRole('dialog', { name: deleteLabel })
+      const closeDialog = page.getByRole('dialog', { name: 'Close last tab' })
+      const expectBranchStatus = async (dialog: Locator) => {
+        await expect(dialog.getByTestId('working-tree-name')).toHaveText(branch)
+        await expect(dialog.getByText('Upstream branch is missing locally.', { exact: true })).toBeVisible()
+        await expect(dialog.getByText(expectedCommitStatus, { exact: true })).toBeVisible()
+        await expect(dialog.getByRole('button', { name: 'Push', exact: true })).toBeVisible()
+      }
+      await expectBranchStatus(deleteDialog)
+      await deleteDialog.getByRole('button', { name: 'Cancel' }).click()
+      await expect(deleteDialog).toHaveCount(0)
+
+      const tab = agentTabs(page)
+      await expect(tab).toHaveCount(1)
+      await tab.getByTestId('tab-close').dispatchEvent('click')
+      await expectBranchStatus(closeDialog)
+      await closeDialog.getByRole('button', { name: 'Cancel' }).click()
+      await expect(closeDialog).toHaveCount(0)
+      await expect(tab).toHaveCount(1)
+      expect(branchExists(repoDir, branch)).toBe(true)
+    })
+  }
+
+  test('checks worktree tab activity while Git status is blocked', async ({ page, leapmuxServer, modelScript }) => {
+    test.skip(process.platform === 'win32', 'The Git fixture uses a POSIX executable.')
+    const { hubUrl, adminToken, dataDir, agentEnv } = leapmuxServer
+    const root = createTestDirectory('branch-delete-activity-')
+    const binDir = join(root, 'bin')
+    const heldCheckout = join(root, 'held-checkout')
+    const released = join(root, 'git-status-released')
+    const workerPath = agentEnv.PATH ?? process.env.PATH ?? ''
+    const realGit = requireBinary('git', 'The activity check fixture runs Git.', {
+      ...process.env,
+      PATH: workerPath,
+    })
+    mkdirSync(binDir)
+    // ListAgents asks for porcelain v2 with branch metadata. Branch inspection
+    // uses plain porcelain, so only a general agent list would block here.
+    writeFileSync(join(binDir, 'git'), [
+      '#!/bin/sh',
+      'hold_activity_probe() {',
+      '  while [ "$1" = "-c" ]; do shift 2; done',
+      `  if [ "$1" = "-C" ] && [ "$3" = "status" ] && [ "$4" = "--porcelain=v2" ] && [ -f ${quotePosixShellArgument(heldCheckout)} ] && [ "$2" = "$(cat ${quotePosixShellArgument(heldCheckout)})" ]; then`,
+      `    while [ ! -f ${quotePosixShellArgument(released)} ]; do sleep ${RELEASE_POLL_MS / 1000}; done`,
+      '  fi',
+      '}',
+      'hold_activity_probe "$@"',
+      `export PATH=${quotePosixShellArgument(workerPath)}`,
+      `exec ${quotePosixShellArgument(realGit)} "$@"`,
+      '',
+    ].join('\n'), { mode: 0o755 })
+    const worker = await spawnRegisteredWorker({ hubUrl, adminToken }, {
+      name: 'Branch Delete Activity Worker',
+      dataDir: join(root, 'worker'),
+      env: {
+        ...agentEnv,
+        PATH: [binDir, workerPath].join(delimiter),
+      },
+      output: createServerOutput(),
+    })
+
+    const gate = 'finish-turn-after-delete-activity-check'
+    await withCleanup(async () => {
+      const repoDir = createGitRepo(dataDir, 'branch-delete-activity-repo')
+      const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(
+        hubUrl,
+        adminToken,
+        worker.workerId,
+        'Branch Delete Activity WS',
+        repoDir,
+        'busy-worktree',
+      )
+      await waitForAgentStartupViaAPI(hubUrl, adminToken, worker.workerId, workspaceId)
+      await loginViaToken(page, adminToken)
+      await openWorkspace(page, workspaceId)
+      await waitForAgentStarted(page)
+
+      await modelScript.queue({ text: 'The turn finished.', gate })
+      await sendMessage(page, modelScript.prompt('Keep this turn active during the activity check.'))
+      await modelScript.waitForGate(gate)
+      writeFileSync(heldCheckout, realpathSync(worktreeDir))
+
+      const workspace = workspaceRow(page, workspaceId)
+      await workspace.evaluate(el => el.setAttribute('data-observed-workspace', ''))
+      await clickBranchMenuItem(page, branchGroupRow(workspaceChildren(page, workspaceId)), 'Delete worktree...')
+
+      const modal = page.locator('dialog:modal').filter({
+        has: page.getByRole('heading', { name: 'Delete worktree' }),
+      })
+      const deleteButton = modal.getByRole('button', { name: 'Delete worktree' })
+      await expect(modal.getByTestId('working-tree-rows')).toBeVisible()
+      await expect(page.getByTestId('boot-splash')).toHaveCount(0)
+      await expect(workspace).toHaveAttribute('data-observed-workspace', '')
+      await modal.evaluate(el => el.setAttribute('data-observed-modal', ''))
+
+      await expect(modal.getByTestId('branch-delete-busy')).toContainText('This agent is still working.')
+      await expect(deleteButton).toBeEnabled()
+      writeFileSync(released, '')
+      await expect(modal.getByRole('status')).toHaveCount(0)
+      await expect(modal).toHaveAttribute('data-observed-modal', '')
+      await expect(workspace).toHaveAttribute('data-observed-workspace', '')
+      await modal.getByRole('button', { name: 'Cancel' }).click()
+      await expect(modal).toHaveCount(0)
+      expect(existsSync(worktreeDir)).toBe(true)
+
+      await modelScript.releaseGate(gate)
+      await waitForAgentIdle(page)
+    }, async () => {
+      writeFileSync(released, '')
+      await withCleanup(
+        () => modelScript.releaseGateIfHeld(gate),
+        () => finishCleanup([
+          stopProcess(worker.proc),
+          deregisterWorkerViaAPI(hubUrl, adminToken, worker.workerId),
+        ]),
+      )
+    })
+  })
+
+  test('keeps worktree deletion unavailable while Git is pushing', async ({ page, leapmuxServer }) => {
+    test.skip(process.platform === 'win32', 'The Git hook uses a POSIX executable.')
+    const { hubUrl, adminToken, workerId, dataDir } = leapmuxServer
+    const { repoDir, bareDir } = createGitRepoWithRemote(dataDir, 'push-before-worktree-delete')
+    const branch = 'publish-first'
+    const { workspaceId, worktreeDir } = await createWorkspaceWithWorktreeViaAPI(
+      hubUrl,
+      adminToken,
+      workerId,
+      'Push Before Delete',
+      repoDir,
+      branch,
+    )
+    await waitForAgentStartupViaAPI(hubUrl, adminToken, workerId, workspaceId)
+    commitFile(worktreeDir, 'feature.txt', 'feature\n', 'feature')
+    git(worktreeDir, [
+      'push',
+      '-u',
+      'origin',
+      'HEAD:refs/heads/review-copy',
+    ])
+    git(repoDir, [
+      'config',
+      '--add',
+      'remote.origin.push',
+      `refs/heads/${branch}:refs/heads/published-copy`,
+    ])
+    const hookDir = createTestDirectory('hold-worktree-push-')
+    const started = join(hookDir, 'started')
+    const release = join(hookDir, 'release')
+    writeFileSync(join(hookDir, 'pre-push'), [
+      '#!/bin/sh',
+      `touch ${quotePosixShellArgument(started)}`,
+      `while [ ! -f ${quotePosixShellArgument(release)} ]; do sleep ${RELEASE_POLL_MS / 1000}; done`,
+      '',
+    ].join('\n'), { mode: 0o755 })
+    git(repoDir, ['config', 'core.hooksPath', hookDir])
+    await loginViaToken(page, adminToken)
+    await openWorkspace(page, workspaceId)
+    await clickBranchMenuItem(page, branchGroupRow(workspaceChildren(page, workspaceId)), 'Delete worktree...')
+    const dialog = page.getByRole('dialog', { name: 'Delete worktree' })
+    const remove = dialog.getByRole('button', { name: 'Delete worktree' })
+    await expect(remove).toBeEnabled()
+    await expect(dialog.getByText('Push targets origin/published-copy. Its tip has not been fetched.')).toBeVisible()
+    await dialog.getByRole('button', { name: 'Push', exact: true }).click()
+    try {
+      await waitForFileSignal(started)
+      await expect(remove).toBeDisabled()
+    }
+    finally {
+      writeFileSync(release, '')
+    }
+    await expect(remove).toBeEnabled()
+    await expect(dialog.getByRole('button', { name: 'Push', exact: true })).toHaveCount(0)
+    expect(git(bareDir, ['rev-parse', 'refs/heads/published-copy'])).toBe(git(worktreeDir, ['rev-parse', 'HEAD']))
+    expect(git(worktreeDir, ['rev-parse', '--abbrev-ref', '@{upstream}']).trim()).toBe('origin/review-copy')
+    await dialog.getByRole('button', { name: 'Cancel' }).click()
+    await expect(dialog).toHaveCount(0)
   })
 
   test('delete branch (worktree variant) refuses a locked worktree before the user can arm Delete', async ({

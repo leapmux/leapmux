@@ -74,7 +74,7 @@ interface UseTabOperationsOpts {
    */
   workerOnlineState: (workerId: string) => boolean | undefined
   /** Answers "would closing this tab interrupt running work". */
-  busyProbe: TabBusyProbe
+  busyProbe: Pick<TabBusyProbe, 'probe' | 'probeMany'>
 }
 
 export function useTabOperations(opts: UseTabOperationsOpts) {

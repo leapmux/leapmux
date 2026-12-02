@@ -34,9 +34,10 @@ symref)
         *" symbolic-ref --quiet HEAD "*) printf 'symbolic-ref read refused\n' >&2; exit 128 ;;
     esac ;;
 esac
-exec "$LEAPMUX_TEST_NATIVE_GIT" "$@"
+PATH="$LEAPMUX_TEST_REAL_GIT_PATH" exec "$LEAPMUX_TEST_NATIVE_GIT" "$@"
 `)
 	t.Setenv("LEAPMUX_TEST_NATIVE_GIT", realGit)
+	t.Setenv("LEAPMUX_TEST_REAL_GIT_PATH", os.Getenv("PATH"))
 	t.Setenv("LEAPMUX_TEST_GIT_FAILURE", mode)
 	t.Setenv("PATH", directory+string(os.PathListSeparator)+os.Getenv("PATH"))
 }

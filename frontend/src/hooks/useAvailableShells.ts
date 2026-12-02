@@ -31,10 +31,7 @@ interface UseAvailableShellsResult {
  * Reactive wrapper around the listAvailableShells worker RPC plus a
  * user-override slot.
  *
- * Implemented with plain signals + an effect rather than
- * `createResource` — the router's Suspense boundary unmounts the entire
- * route while a resource is loading, flashing blank under any dialog
- * that reads it during initial fetch.
+ * A dialog can read the shell list while the first request is pending.
  *
  * - `workerId` says WHICH worker; `enabled` says whether to ask. The hook
  *   fetches the first time `enabled` is true for a worker and re-fetches on

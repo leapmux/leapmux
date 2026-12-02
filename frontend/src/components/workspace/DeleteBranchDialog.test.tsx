@@ -1,19 +1,26 @@
-import type { BusyTab } from '~/components/shell/tabBusyProbe'
 /// <reference types="vitest/globals" />
+import type { ParentComponent } from 'solid-js'
+import type { BusyTab } from '~/components/shell/tabBusyProbe'
 import type { DeleteBranchResponse, GitBranchEntry, InspectBranchDeletionResponse, InspectWorktreeRemovalResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { Tab } from '~/stores/tab.types'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { Suspense } from 'solid-js'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
-import { workerGit } from '~/api/workerRpc'
+import { workerGit, workerTerminal } from '~/api/workerRpc'
 import { showInfoToast, showWarnToast } from '~/components/common/Toast'
+import { createTabBusyProbe } from '~/components/shell/tabBusyProbe'
 import { TabType, WorktreeAction } from '~/generated/proto/leapmux/v1/common_pb'
-import { TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { InspectTerminalProcessesResponseSchema, TerminalProcessSchema } from '~/generated/proto/leapmux/v1/terminal_pb'
+import { deferred } from '~/test-support/async'
 import { makeInspectResp, makeWorktreeRemovalResp } from '~/test-support/gitBranchFixtures'
 import { menuOptionValues, pickMenuValue } from '~/test-support/menu'
 import { DeleteBranchDialog } from './DeleteBranchDialog'
 
 vi.mock('~/api/workerRpc', () => ({
+  workerTerminal: {
+    inspectTerminalProcesses: vi.fn(),
+  },
   workerGit: {
     inspectBranchDeletion: vi.fn(),
     inspectWorktreeRemoval: vi.fn(),
@@ -73,7 +80,7 @@ function makeCloseWorktreeTabs() {
   return vi.fn()
 }
 
-function renderDialog(props: Partial<Parameters<typeof DeleteBranchDialog>[0]> = {}) {
+function renderDialog(props: Partial<Parameters<typeof DeleteBranchDialog>[0]> = {}, wrapper?: ParentComponent) {
   const tabs = props.tabs ?? [
     makeAgentTab('a1'),
   ]
@@ -88,14 +95,16 @@ function renderDialog(props: Partial<Parameters<typeof DeleteBranchDialog>[0]> =
     tabs,
     closeWorktreeTabs: makeCloseWorktreeTabs(),
     // Nothing running, unless a case says otherwise.
-    probeBusy: async () => [],
+    checkActivity: async () => ({ busyTabs: [], errors: [] }),
     onClose: vi.fn(),
   }
   const merged = {
     ...defaults,
     ...props,
   }
-  render(() => <DeleteBranchDialog {...merged} />)
+  render(() => <DeleteBranchDialog {...merged} />, wrapper
+    ? { wrapper }
+    : undefined)
   return merged
 }
 
@@ -244,19 +253,22 @@ describe('DeleteBranchDialog', () => {
     const busyTab = makeTerminalTab('t-busy')
     renderDialog({
       tabs: [busyTab],
-      probeBusy: async () => [
-        {
-          tab: busyTab,
-          title: 'dev server',
-          reason: {
-            kind: 'terminal-processes',
-            processes: [
-              create(TerminalProcessSchema, { pid: 51234, name: 'node' }),
-            ],
-            totalCount: 1,
+      checkActivity: async () => ({
+        errors: [],
+        busyTabs: [
+          {
+            tab: busyTab,
+            title: 'dev server',
+            reason: {
+              kind: 'terminal-processes',
+              processes: [
+                create(TerminalProcessSchema, { pid: 51234, name: 'node' }),
+              ],
+              totalCount: 1,
+            },
           },
-        },
-      ],
+        ],
+      }),
     })
 
     await waitFor(() => expect(screen.getByTestId('branch-delete-busy')).toBeInTheDocument())
@@ -264,25 +276,127 @@ describe('DeleteBranchDialog', () => {
     expect(screen.getByText('node (pid 51234)')).toBeInTheDocument()
   })
 
-  it('keeps Delete disabled until the busy scan answers', async () => {
-    // Confirming before the warning lands is the one order that makes the
-    // warning useless, and this dialog destroys a directory.
+  it('keeps the same dialog open and Delete disabled while the activity check runs', async () => {
+    const inspection = deferred<InspectBranchDeletionResponse>()
+    const activity = deferred<BusyTab[]>()
+    vi.mocked(workerGit.inspectBranchDeletion).mockReturnValue(inspection.promise)
+    const tab = makeAgentTab('busy-agent')
+    renderDialog({
+      isWorktree: true,
+      tabs: [tab],
+      checkActivity: async () => ({ busyTabs: await activity.promise, errors: [] }),
+    }, props => <Suspense fallback={<p>Loading the workspace</p>}>{props.children}</Suspense>)
+
+    const dialog = screen.getByRole('dialog', { name: 'Delete worktree' })
+    expect(screen.getByText('Inspecting branch state')).toBeInTheDocument()
+    inspection.resolve(makeInspectResp({ isWorktree: true, worktreePath: '/wt' }))
+    await inspection.promise
+    expect(screen.queryByText('Loading the workspace')).toBeNull()
+    expect(screen.getByTestId('working-tree-rows')).toBeInTheDocument()
+    expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBe(dialog)
+    expect(deleteButton()).toBeDisabled()
+    expect(screen.getByRole('status')).toHaveTextContent('Checking tab activity')
+
+    activity.resolve([
+      {
+        tab,
+        title: 'Busy agent',
+        reason: { kind: 'agent-work', activeBackgroundTasks: [], activeChildAgents: [] },
+      },
+    ])
+    await waitFor(() => expect(deleteButton()).toBeEnabled())
+    expect(screen.getByTestId('branch-delete-busy')).toHaveTextContent('Busy agent')
+    expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBe(dialog)
+    expect(screen.queryByRole('status')).toBeNull()
+  })
+
+  it('keeps Delete disabled when a Worker activity RPC fails', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp({ isWorktree: true }))
+    vi.mocked(workerTerminal.inspectTerminalProcesses).mockRejectedValueOnce(new Error('Terminal scan failed'))
+    const { closeWorktreeTabs } = renderDialog({
+      tabs: [
+        makeTerminalTab('terminal'),
+      ],
+      checkActivity: createTabBusyProbe({
+        tasksFor: () => [],
+        seedActivity: vi.fn(),
+      }).checkMany,
+    })
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Terminal scan failed')
+    expect(deleteButton()).toBeDisabled()
+    expect(closeWorktreeTabs).not.toHaveBeenCalled()
+    vi.mocked(workerTerminal.inspectTerminalProcesses).mockResolvedValueOnce(create(InspectTerminalProcessesResponseSchema))
+    fireEvent.click(screen.getByRole('button', { name: 'Retry activity check' }))
+    await waitFor(() => expect(deleteButton()).toBeEnabled())
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  it('keeps the worktree and its tabs while the activity check is pending', async () => {
+    const activity = deferred<BusyTab[]>()
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp({
+      isWorktree: true,
+      worktreeRemovalBlockedReason: 'Worktree is locked',
+    }))
+    const { closeWorktreeTabs } = renderDialog({
+      checkActivity: async () => ({ busyTabs: await activity.promise, errors: [] }),
+    })
+    const keep = await screen.findByRole('button', { name: 'Close tabs, keep worktree' })
+    expect(keep).toBeDisabled()
+    expect(closeWorktreeTabs).not.toHaveBeenCalled()
+    activity.resolve([])
+    await waitFor(() => expect(keep).toBeEnabled())
+  })
+
+  it('leaves tabs running during in-place branch deletion without asking for activity', async () => {
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(makeInspectResp())
+    const checkActivity = vi.fn(async () => ({ busyTabs: [], errors: [] }))
+    renderDialog({
+      isWorktree: true,
+      tabs: [
+        makeAgentTab('a1'),
+        makeFileTab('f1'),
+      ],
+      checkActivity,
+    })
+
+    expect(await screen.findByText('1 agent will keep running.')).toBeInTheDocument()
+    expect(checkActivity).not.toHaveBeenCalled()
+    expect(screen.queryByText(/file will be closed/)).toBeNull()
+  })
+
+  it('disables worktree deletion until Push and its refresh have settled', async () => {
+    const push = deferred<Awaited<ReturnType<typeof workerGit.pushBranch>>>()
+    const refresh = deferred<InspectBranchDeletionResponse>()
+    const info = makeInspectResp({ isWorktree: true, canPush: true, unpushedCommitCount: 1 })
+    vi.mocked(workerGit.pushBranch).mockReturnValueOnce(push.promise)
+    vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValueOnce(info).mockReturnValueOnce(refresh.promise)
+    const { closeWorktreeTabs } = renderDialog()
+    await waitFor(() => expect(deleteButton()).toBeEnabled())
+
+    fireEvent.click(screen.getByRole('button', { name: 'Push' }))
+    expect(deleteButton()).toBeDisabled()
+    push.resolve({ $typeName: 'leapmux.v1.PushBranchResponse' })
+    await waitFor(() => expect(workerGit.inspectBranchDeletion).toHaveBeenCalledTimes(2))
+    expect(deleteButton()).toBeDisabled()
+    expect(closeWorktreeTabs).not.toHaveBeenCalled()
+    refresh.resolve(info)
+    await waitFor(() => expect(deleteButton()).toBeEnabled())
+  })
+
+  it('reports a failed activity check inside the dialog and keeps Delete disabled', async () => {
     vi.mocked(workerGit.inspectBranchDeletion).mockResolvedValue(
       makeInspectResp({ isWorktree: true, worktreePath: '/wt' }),
     )
-    let release: (v: BusyTab[]) => void = () => {}
-    const pending = new Promise<BusyTab[]>((resolve) => {
-      release = resolve
-    })
-    renderDialog({
-      probeBusy: () => pending,
+    const { closeWorktreeTabs } = renderDialog({
+      isWorktree: true,
+      checkActivity: async () => { throw new Error('Activity check failed') },
     })
 
-    await waitFor(() => expect(deleteButton()).toBeInTheDocument())
+    expect(await screen.findByRole('alert')).toHaveTextContent('Activity check failed')
+    expect(screen.getByRole('dialog', { name: 'Delete worktree' })).toBeInTheDocument()
     expect(deleteButton()).toBeDisabled()
-
-    release([])
-    await waitFor(() => expect(deleteButton()).toBeEnabled())
+    expect(closeWorktreeTabs).not.toHaveBeenCalled()
   })
 
   it('worktree variant hands the whole tab group off with REMOVE', async () => {
@@ -890,7 +1004,7 @@ describe('DeleteBranchDialog', () => {
     )
     renderDialog()
     await waitFor(() => expect(screen.getByText(/Switch this working directory to:/)).toBeInTheDocument())
-    expect(screen.getByText(/No uncommitted changes or unpushed commits/)).toBeInTheDocument()
+    expect(screen.getByText(/No uncommitted changes or commits ahead of the upstream/)).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: /Commit and Push/ })).toBeNull()
     expect(screen.queryByRole('button', { name: 'Push' })).toBeNull()
   })
@@ -1264,7 +1378,7 @@ describe('DeleteBranchDialog', () => {
     // BranchStatusInfo renders when neither uncommitted nor unpushed
     // remain — so its presence implies the refreshed gitState flowed
     // through.
-    await waitFor(() => expect(screen.getByText(/No uncommitted changes or unpushed commits/)).toBeInTheDocument())
+    await waitFor(() => expect(screen.getByText(/No uncommitted changes or commits ahead of the upstream/)).toBeInTheDocument())
     expect(screen.queryByText(/2 commits not pushed/)).toBeNull()
     // The Push button disappears too (canPush flipped to false), which
     // the footer's `info()?.gitState?.canPush` already read reactively

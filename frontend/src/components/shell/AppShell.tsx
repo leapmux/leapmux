@@ -20,8 +20,8 @@ import type { SavedViewportScroll } from '~/stores/chatTypes'
 import type { Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { useLocation, useSearchParams } from '@solidjs/router'
-import { batch, createEffect, createMemo, createResource, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
-import { getRuntimeState, isTauriApp, platformBridge } from '~/api/platformBridge'
+import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
+import { isTauriApp, platformBridge } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerFile } from '~/api/workerRpc'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
@@ -47,6 +47,7 @@ import { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { useChatAutoFocus } from '~/hooks/useChatAutoFocus'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
+import { useLocalSolo } from '~/hooks/useLocalSolo'
 import { useShortcuts } from '~/hooks/useShortcuts'
 import { useVisualViewportInset } from '~/hooks/useVisualViewportInset'
 import { useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
@@ -67,6 +68,7 @@ import { isMac } from '~/lib/shortcuts/platform'
 import { printConsoleBanner } from '~/lib/systemInfo'
 import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
 import { isWorkerKnownOnline, onlineWorkerIdSet, workerOnlineState } from '~/lib/workerLiveness'
+import { isLocalWorker } from '~/lib/workerLocality'
 import { createAgentActivityStore } from '~/stores/agentActivity.store'
 import { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
 import { createAgentSessionStore } from '~/stores/agentSession.store'
@@ -725,31 +727,14 @@ export const AppShell: Component = () => {
   /**
    * Whether the desktop shell runs its own bundled sidecar.
    *
-   * One resource for the whole SIDEBAR, which mounts a workspace row menu per
-   * row and would otherwise ask per menu. Each menu pairs it with the worker's
-   * own `autoRegistered` flag through `isLocalWorker`.
-   *
-   * `OpenInAppButton` keeps its own resource: it sits outside this tree, it
-   * holds no worker, and `localSolo` alone is the whole gate it needs -- see
-   * the note there.
+   * Every sidebar menu pairs this capability with its own worker's
+   * `autoRegistered` flag through `isLocalWorker`.
    *
    * Asked of the Rust shell rather than derived from the URL: under
    * `task dev-desktop` the webview points at http://localhost:4328, so a URL
    * check misclassifies a solo run as non-solo.
    */
-  // The rejection is CAUGHT rather than left to the resource. Solid re-throws a
-  // rejected resource from the accessor, `platformBridge` caches the rejected
-  // promise for the life of the page, and `localSolo` is read from every
-  // workspace row menu -- so one failed IPC call would replace the whole shell
-  // with the route's error boundary. Not knowing whether this is a solo desktop
-  // means treating it as not one, which hides two menu items.
-  const [runtimeState] = createResource(async () =>
-    getRuntimeState().catch((err: unknown) => {
-      log.warn('get_runtime_state failed; treating this as a non-solo shell', err)
-      return undefined
-    }),
-  )
-  const localSolo = () => runtimeState()?.capabilities.localSolo ?? false
+  const localSolo = useLocalSolo()
 
   // Whether the active workspace can be mutated.
   //
@@ -833,6 +818,12 @@ export const AppShell: Component = () => {
       : ''
   })
   const activeWorkingDir = createMemo(() => getCurrentTabContext().workingDir)
+  const getLocalActiveWorkingDir = () => {
+    const { workingDir, workerId } = getCurrentTabContext()
+    return workingDir && isLocalWorker(workerSection.workers(), workerId, localSolo())
+      ? workingDir
+      : undefined
+  }
   const activeTabFilePath = createMemo(() => {
     const tab = activeTab()
     return tab?.type === TabType.FILE
@@ -1762,7 +1753,7 @@ export const AppShell: Component = () => {
     toggleFocusedChatOutline: tileRenderer.toggleFocusedChatOutline,
     backFocusedChat: tileRenderer.backFocusedChat,
     writeToFocusedTerminal,
-    getCurrentTabContext,
+    getLocalActiveWorkingDir,
     customKeybindings: preferences.customKeybindings,
     preferredExternalAppId: preferences.preferredExternalAppId,
     setPreferredExternalAppId: preferences.setPreferredExternalAppId,
@@ -1947,7 +1938,7 @@ export const AppShell: Component = () => {
         onToggleRightSidebar={() => toggleRightSidebarRef()?.()}
         leftSidebarVisible={leftSidebarVisible()}
         rightSidebarVisible={rightSidebarVisible()}
-        activeWorkingDir={() => getCurrentTabContext().workingDir || undefined}
+        localWorkingDir={getLocalActiveWorkingDir}
       />
       <div class={titlebarStyles.titlebarContent}>
         <DesktopLayout

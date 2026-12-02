@@ -122,7 +122,9 @@ type fakeKap struct {
 	// Nil accepts known sessions and returns SESSION_NOT_FOUND for the rest.
 	subscribeCodeFor func(sub fakeKapSubscribe) int
 	// beforeReplay pauses an accepted subscription before native state and replay.
-	beforeReplay       func(fakeKapSubscribe)
+	beforeReplay func(fakeKapSubscribe)
+	// beforeInitialUsage runs after the main agent state and before its usage.
+	beforeInitialUsage func()
 	beforeConversation func(fakeKapSubscribe, string)
 	taskCommands       []fakeKimiTaskCommand
 	taskCommandFor     func(fakeKimiTaskCommand) (int, string)
@@ -650,6 +652,7 @@ func (f *fakeKap) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 			f.subscribes = append(f.subscribes, sub)
 			subscribeCodeFor := f.subscribeCodeFor
 			beforeReplay := f.beforeReplay
+			beforeInitialUsage := f.beforeInitialUsage
 			beforeConversation := f.beforeConversation
 			f.mu.Unlock()
 			code := f.defaultSubscribeCode(sub)
@@ -703,6 +706,9 @@ func (f *fakeKap) serveWebSocket(w http.ResponseWriter, r *http.Request) {
 								if agentID != kimiMainAgentID && fields["type"] == contracts.KimiEventAgent {
 									fields["status"] = "idle"
 									fields["compacting"] = false
+								}
+								if beforeInitialUsage != nil && agentID == kimiMainAgentID && fields["type"] == contracts.KimiEventUsage {
+									beforeInitialUsage()
 								}
 								_ = wrapped.write(ctx, fields)
 							}

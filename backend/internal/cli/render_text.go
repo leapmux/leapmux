@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"reflect"
@@ -119,17 +120,41 @@ func renderTSV(w io.Writer, v any, opts tableOptions) error {
 		if listField, ok := primaryListField(n); ok {
 			return writeTSVList(w, listField.value, opts)
 		}
-		if len(opts.fields) > 0 {
-			n = filterObjectFields(n, fieldSet(opts.fields))
-		}
-		for _, f := range n.fields {
-			if _, err := fmt.Fprintf(w, "%s\t%s\n", SanitizeSingleLine(f.key), SanitizeSingleLine(inlineValue(f.value))); err != nil {
-				return err
-			}
-		}
-		return nil
+		return writeTSVRecord(w, n, opts.fields)
 	}
 	return nil
+}
+
+func writeTSVRecord(w io.Writer, n node, fields []string) error {
+	if len(fields) > 0 {
+		n = filterObjectFields(n, fieldSet(fields))
+	}
+	for _, f := range n.fields {
+		if _, err := fmt.Fprintf(w, "%s\t%s\n", SanitizeSingleLine(f.key), SanitizeSingleLine(inlineValue(f.value))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// writeStructuredTSVRecord keeps nested lists and objects in one cell as JSON.
+// The ordered node supplies the same field order and scalar text as normal TSV.
+func writeStructuredTSVRecord(w io.Writer, v any, fields []string) error {
+	record := toNode(reflect.ValueOf(v))
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return err
+	}
+	var encoded map[string]json.RawMessage
+	if err := json.Unmarshal(raw, &encoded); err != nil {
+		return err
+	}
+	for i, field := range record.fields {
+		if field.value.kind == nodeObject || field.value.kind == nodeList {
+			record.fields[i].value = node{kind: nodeScalar, scalar: string(encoded[field.key])}
+		}
+	}
+	return writeTSVRecord(w, record, fields)
 }
 
 // renderTSVEvent writes a single stream event as one TSV row.

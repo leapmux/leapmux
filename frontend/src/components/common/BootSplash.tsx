@@ -106,7 +106,7 @@ export const BootSplashProgress: Component = () => (
 )
 
 /**
- * First-paint and Suspense chrome while the CSR graph loads.
+ * Client loading screen for route modules and app startup.
  *
  * Copy and test id come from `~/lib/bootSplashTheme`. Visual styles come from
  * `bootSplashDocumentCss()` in the document `<head>` (selectors on

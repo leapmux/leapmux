@@ -102,15 +102,16 @@ Both the **Delete** dialog and the **Close last tab** dialog display a shared **
 
 - **Worktree branch** or **Branch** with its checkout icon and branch name.
 - **Directory** showing the checkout path on the Worker (abbreviated with `~`).
-- Git state lines as applicable: **Uncommitted changes:** (with a `+N -M *U` diff-stats badge), ***N* commit(s) not pushed.**, **Branch not pushed to remote.**, or **No uncommitted changes or unpushed commits.**
+- Git state shows uncommitted changes and whether commits are ahead of the upstream or absent from fetched `origin` branches. If the Worker cannot compare commits, the dialog explains why.
+- Push status identifies the destination on `origin` and compares its fetched tip with the local branch. The configured upstream can point to a different ref.
 - A summary of affected tabs (for example, *2 agents and 1 terminal will be stopped, 1 file will be closed.*).
 
-When a branch has an `origin` remote, a real branch name (not detached `HEAD`), and unsaved work, both dialogs show a push button:
+Both dialogs can offer Push for an attached branch with an `origin` remote.
 
 | Branch state | Button | What it runs |
 | --- | --- | --- |
 | Uncommitted changes | **Commit and Push** | Stages all changes (`git add -A`), creates a `WIP` commit, and pushes (`git push -u origin <branch>` if no upstream exists). |
-| Clean tree with unpushed commits or no remote branch | **Push** | Pushes the branch (setting upstream if needed). |
+| Clean tree whose fetched destination differs, is missing, or is unknown | **Push** | Pushes the branch, setting its upstream if needed. |
 
 Pushes time out after 60 seconds. Use **Commit and Push** as a quick checkpoint before deleting a branch or closing its last tab; you can amend or squash the `WIP` commit later.
 

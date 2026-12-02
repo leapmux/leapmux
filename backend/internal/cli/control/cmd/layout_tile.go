@@ -199,7 +199,7 @@ func runTileClose(inv *cli.Invocation) (any, error) {
 		// Running work and dirty git checkouts, for the same reason and in the
 		// same place. Skipped for --with-tabs=move as well: migrating a tab
 		// keeps its agent, PTY, and worktree tabs alive.
-		if err := guardBulkCloseTabs(cc, tabsAffected, allowBusy); err != nil {
+		if err := guardBulkCloseTabs(inv.Printer, cc, tabsAffected, allowBusy); err != nil {
 			return nil, err
 		}
 	}
@@ -754,7 +754,7 @@ func runTileRemoveGrid(inv *cli.Invocation) (any, error) {
 		if err := guardLayoutClose("grid "+gridID, tabsInSubtree, allowSelf); err != nil {
 			return nil, err
 		}
-		if err := guardBulkCloseTabs(cc, tabsInSubtree, allowBusy); err != nil {
+		if err := guardBulkCloseTabs(inv.Printer, cc, tabsInSubtree, allowBusy); err != nil {
 			return nil, err
 		}
 	}

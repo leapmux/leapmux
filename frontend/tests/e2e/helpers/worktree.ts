@@ -8,7 +8,7 @@ import { createWorkspaceViaAPI, openAgentViaAPI } from './api'
 /**
  * Run one git command in `cwd` with no shell, so a path or a name reaches git as one argument.
  */
-function git(cwd: string, args: string[]): string {
+export function git(cwd: string, args: string[]): string {
   return execFileSync('git', args, { cwd, encoding: 'utf8' })
 }
 

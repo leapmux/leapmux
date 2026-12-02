@@ -69,7 +69,7 @@ func TestInspectTabsClose_DirtyWorktreeAllSiblingsClosingPrompts(t *testing.T) {
 		gs := item.GetGitState()
 		require.NotNil(t, gs)
 		assert.True(t, gs.GetHasUncommittedChanges())
-		assert.Equal(t, int32(1), gs.GetUnpushedCommitCount())
+		assert.Equal(t, int32(1), gs.GetComparison().GetAheadCount())
 		assert.True(t, gs.GetRemoteBranchMissing(), "deleted remote tracking branch must report RemoteBranchMissing")
 		assert.True(t, gs.GetCanPush())
 	}
@@ -194,7 +194,7 @@ func TestInspectTabsClose_CleanCheckoutDoesNotPrompt(t *testing.T) {
 	assert.Empty(t, mainItem.GetErrorHint())
 	require.NotNil(t, mainItem.GetGitState())
 	assert.False(t, mainItem.GetGitState().GetHasUncommittedChanges())
-	assert.Zero(t, mainItem.GetGitState().GetUnpushedCommitCount())
+	assert.Zero(t, mainItem.GetGitState().GetComparison().GetAheadCount())
 	assert.False(t, mainItem.GetGitState().GetRemoteBranchMissing())
 
 	wtItem := resp.GetItems()[1]
@@ -203,7 +203,7 @@ func TestInspectTabsClose_CleanCheckoutDoesNotPrompt(t *testing.T) {
 	assert.Empty(t, wtItem.GetErrorHint())
 	require.NotNil(t, wtItem.GetGitState())
 	assert.False(t, wtItem.GetGitState().GetHasUncommittedChanges())
-	assert.Zero(t, wtItem.GetGitState().GetUnpushedCommitCount())
+	assert.Zero(t, wtItem.GetGitState().GetComparison().GetAheadCount())
 	assert.False(t, wtItem.GetGitState().GetRemoteBranchMissing())
 
 	nonGitItem := resp.GetItems()[2]

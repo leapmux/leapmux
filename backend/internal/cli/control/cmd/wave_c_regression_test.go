@@ -242,7 +242,7 @@ func (w *dirtyWorktreeWorker) DispatchWith(_ context.Context, _ channel.Caller, 
 					WorktreePath: "/repo/wt-wip",
 					GitState: &leapmuxv1.BranchGitState{
 						HasUncommittedChanges: w.uncommitted,
-						UnpushedCommitCount:   2,
+						Comparison:            fixtureCommitComparison(fetchedOriginComparison, proto.Int32(2)),
 					},
 				},
 			},
@@ -274,5 +274,5 @@ func TestWorkspaceDeleteDirtyWorktreeGuard(t *testing.T) {
 	assert.Equal(t, cli.CodeTabBusyRefused, e.Code)
 	assert.Contains(t, e.Message, "feature/wip")
 	assert.Contains(t, e.Message, "uncommitted changes")
-	assert.Contains(t, e.Message, "2 unpushed commits")
+	assert.Contains(t, e.Message, "2 commits absent from fetched origin refs")
 }

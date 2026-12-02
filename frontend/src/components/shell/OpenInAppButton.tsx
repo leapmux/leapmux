@@ -1,20 +1,20 @@
 import type { Component } from 'solid-js'
 import ChevronDown from 'lucide-solid/icons/chevron-down'
 import RefreshCw from 'lucide-solid/icons/refresh-cw'
-import { createResource, createSignal, Show } from 'solid-js'
-import { getRuntimeState } from '~/api/platformBridge'
+import { createSignal, Show } from 'solid-js'
 import { DropdownMenu } from '~/components/common/DropdownMenu'
 import { ExternalAppIcon } from '~/components/common/ExternalAppIcons'
 import { ExternalAppMenuItems } from '~/components/common/ExternalAppMenuItems'
 import { Tooltip } from '~/components/common/Tooltip'
 import { useExternalApps } from '~/hooks/useExternalApps'
+import { useLocalSolo } from '~/hooks/useLocalSolo'
 import { shortcutHint } from '~/lib/shortcuts/display'
 import { spinner } from '~/styles/animations.css'
 import * as styles from './OpenInAppButton.css'
 
 interface OpenInAppButtonProps {
-  /** Active tab's working directory, reactively read. */
-  workingDir: () => string | undefined
+  /** Active tab's directory when its Worker is local. */
+  localWorkingDir: () => string | undefined
 }
 
 export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
@@ -23,26 +23,15 @@ export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
   // wrongly classify a solo run as non-solo. The runtime state's `localSolo`
   // capability flag reflects the actual sidecar shell mode.
   //
-  // `localSolo` ALONE, deliberately -- not `~/lib/workerLocality`'s
-  // `isLocalWorker`, which additionally requires the worker to be the bundled
-  // auto-registered one. This component takes a `workingDir` and no
-  // `workerId`, so it has no worker to ask about; the directory it opens is
-  // whatever the active tab reports. A surface that DOES hold a worker id (the
-  // sidebar's repository blocks) must use `isLocalWorker`, because a solo
-  // desktop can also hold registrations for remote machines.
-  // Caught for the same reason AppShell catches it: Solid re-throws a rejected
-  // resource from the accessor, and `platformBridge` caches the rejected
-  // promise, so one failed IPC call would take out every render that reads it.
-  const [runtimeState] = createResource(async () =>
-    getRuntimeState().catch(() => undefined),
-  )
-  const eligible = () => runtimeState()?.capabilities.localSolo ?? false
+  // This capability enables local app discovery. AppShell supplies the
+  // directory only when the active tab belongs to the bundled Worker.
+  const eligible = useLocalSolo()
 
   const external = useExternalApps(eligible)
   const [menuOpen, setMenuOpen] = createSignal(false)
 
   const launch = (id: string) => {
-    const dir = props.workingDir()
+    const dir = props.localWorkingDir()
     if (dir)
       external.launch(id, dir)
   }
@@ -69,7 +58,7 @@ export const OpenInAppButton: Component<OpenInAppButtonProps> = (props) => {
   // Stay rendered while refreshing so the chevron's spinner can run even if
   // the freshly-fetched application list is momentarily empty.
   const visible = () =>
-    eligible() && !!props.workingDir() && (external.apps().length > 0 || external.refreshing())
+    eligible() && !!props.localWorkingDir() && (external.apps().length > 0 || external.refreshing())
 
   // Position the popover relative to the whole split-button container, not
   // the chevron alone. Anchoring to the chevron (which is small and lives

@@ -187,14 +187,8 @@ func projectValueFields(v any, fields []string) any {
 }
 
 func projectValueFieldsWithSet(v any, want map[string]bool) any {
-	raw, err := json.Marshal(v)
-	if err != nil {
-		return v
-	}
-	dec := json.NewDecoder(bytes.NewReader(raw))
-	dec.UseNumber()
-	var decoded any
-	if err := dec.Decode(&decoded); err != nil {
+	decoded, ok := decodeForProjection(v)
+	if !ok {
 		return v
 	}
 	switch val := decoded.(type) {
@@ -205,6 +199,31 @@ func projectValueFieldsWithSet(v any, want map[string]bool) any {
 	default:
 		return v
 	}
+}
+
+func projectRecordFields(v any, fields []string) any {
+	if len(fields) == 0 {
+		return v
+	}
+	decoded, _ := decodeForProjection(v)
+	if record, ok := decoded.(map[string]any); ok {
+		return filterMap(record, fieldSet(fields))
+	}
+	return v
+}
+
+func decodeForProjection(v any) (any, bool) {
+	raw, err := json.Marshal(v)
+	if err != nil {
+		return nil, false
+	}
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.UseNumber()
+	var decoded any
+	if err := dec.Decode(&decoded); err != nil {
+		return nil, false
+	}
+	return decoded, true
 }
 
 func projectJSONList(list []any, want map[string]bool) []any {

@@ -107,7 +107,7 @@ These bindings apply only in **LeapMux Desktop**:
 | Actual Size | `⌘0` or `⌘Num0` | `Ctrl+0` or `Ctrl+Num0` | Resets desktop zoom to 100%. |
 | Quit Application | `⌘Q` | `Ctrl+Q` | Works on every desktop screen. |
 
-In **LeapMux Desktop** solo mode, `⇧⌘E` / `Ctrl+Shift+E` (or the **Open in …** title-bar button) launches your preferred local editor or OS file manager for the active tab's directory. Use the chevron beside the button to switch detected editors or click **Refresh app list**. Workspace, repository, and branch menus in the left sidebar expose the same **Reveal in file manager** and **Open in …** actions.
+In **LeapMux Desktop** solo mode, `⇧⌘E` / `Ctrl+Shift+E` (or the **Open in …** title-bar button) opens the active tab's directory in your preferred editor or file manager when the tab belongs to the bundled Worker. Use the chevron beside the button to switch detected editors or click **Refresh app list**. Workspace, repository, and branch menus in the left sidebar expose the same **Reveal in file manager** and **Open in …** actions.
 
 ## Chat editor keys
 

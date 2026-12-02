@@ -50,6 +50,9 @@ service WorkerAgentService {
   rpc ListAgents(ListAgentsRequest) returns (ListAgentsResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
+  rpc InspectAgentActivity(InspectAgentActivityRequest) returns (InspectAgentActivityResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
+  }
   rpc ListAgentMessages(ListAgentMessagesRequest) returns (ListAgentMessagesResponse) {
     option (leapmux.v1.access) = { scope: SCOPE_AGENT_READ };
   }
@@ -339,6 +342,23 @@ message ListAgentsResponse {
   // One entry per REQUESTED tab_id, so the caller can tell an omission
   // that is transient from one that is permanent. Empty when the request
   // listed no tab_ids (the list-everything form).
+  repeated TabHydrationVerdict verdicts = 2;
+}
+
+// Read activity for the requested open agent tabs. This does not inspect Git
+// or hydrate the rest of the agent record.
+message InspectAgentActivityRequest {
+  repeated string tab_ids = 1;
+}
+
+message AgentActivityInspection {
+  string tab_id = 1;
+  AgentActivityState activity_state = 2; // Exact state for close decisions.
+  AgentActivityState published_activity_state = 3; // State for the display cache.
+}
+
+message InspectAgentActivityResponse {
+  repeated AgentActivityInspection agents = 1;
   repeated TabHydrationVerdict verdicts = 2;
 }
 

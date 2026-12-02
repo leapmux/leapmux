@@ -16,10 +16,35 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/internal/util/envutil"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+func TestPushBranchHonorsAnUpstreamSetByTheCommitHook(t *testing.T) {
+	t.Parallel()
+	svc, _, _ := setupTestService(t)
+	dir := initRepo(t)
+	remote := t.TempDir()
+	initBareRepo(t, remote)
+	run(t, dir, "git", "remote", "add", "origin", remote)
+	run(t, dir, "git", "config", "push.default", "simple")
+	run(t, dir, "git", "push", "origin", "HEAD:refs/heads/review")
+	run(t, dir, "git", "checkout", "-b", "feature")
+	hooks := t.TempDir()
+	run(t, dir, "git", "config", "core.hooksPath", hooks)
+	testutil.WriteExecutable(t, filepath.Join(hooks, "post-commit"), `#!/bin/sh
+set -e
+git config branch.feature.remote origin
+git config branch.feature.merge refs/heads/review
+`)
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "work.txt"), []byte("local work\n"), 0o600))
+
+	require.NoError(t, svc.pushBranch(t.Context(), dir))
+	assert.Equal(t, "origin/review", strings.TrimSpace(run(t, dir, "git", "rev-parse", "--abbrev-ref", "@{upstream}")))
+	assert.Equal(t, run(t, dir, "git", "rev-parse", "HEAD"), run(t, remote, "git", "rev-parse", "refs/heads/feature"))
+}
 
 // TestHelperGitPushSnapshot runs real Git and pauses the selected phase.
 // Metadata snapshots pause after the final HEAD probe, once all independent
@@ -74,6 +99,9 @@ func TestHelperGitPushSnapshot(t *testing.T) {
 	checkoutCommand := slices.Index(args, "checkout")
 	restoreFailure := phase == "restore-error" && checkoutCommand >= 0 && checkoutCommand+2 == len(args) && args[checkoutCommand+1] == os.Getenv("LEAPMUX_TEST_ROLLBACK_ORIGINAL_BRANCH")
 	command := exec.Command(os.Getenv("LEAPMUX_TEST_REAL_GIT"), args...)
+	// Restore the path from before the test launcher was added. The Git
+	// executable may itself be a dispatcher that searches PATH.
+	command.Env = envutil.PinEnv(os.Environ(), "PATH="+os.Getenv("LEAPMUX_TEST_REAL_GIT_PATH"))
 	command.Stderr = os.Stderr
 	output, err := command.Output()
 	if err == nil && phase == "snapshot" && slices.Contains(args, "rev-parse") && slices.Contains(args, "--symbolic-full-name") {
@@ -149,6 +177,7 @@ func TestPushBranch_ReloadsCheckoutAfterAcquiringIndexLock(t *testing.T) {
 				quote := func(value string) string { return "'" + strings.ReplaceAll(value, "'", "'\"'\"'") + "'" }
 				testutil.WriteExecutable(t, filepath.Join(wrapperDir, "git"), fmt.Sprintf("#!/bin/sh\nexec %s -test.run='^TestHelperGitPushSnapshot$' -- \"$@\"\n", quote(executable)))
 				t.Setenv("LEAPMUX_TEST_REAL_GIT", realGit)
+				t.Setenv("LEAPMUX_TEST_REAL_GIT_PATH", os.Getenv("PATH"))
 				barrierPhase := phase
 				if phase == "root-change" {
 					barrierPhase = "snapshot"

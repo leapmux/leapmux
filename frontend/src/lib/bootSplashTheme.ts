@@ -2,7 +2,7 @@
  * Colours, copy, document CSS, the blocking boot scripts, the boot-phase
  * checklist, and the client-side removal of the static splash. Shared by
  * `entry-server.tsx`, `entry-client.tsx`, and `BootSplash` so the static HTML
- * Go serves and the Solid Suspense/AuthGuard chrome cannot drift.
+ * Go serves and the client loading screens stay in sync.
  *
  * Palette comes from Default theme so the splash matches what `themeStore`
  * paints after hydration.
@@ -36,12 +36,14 @@ const BOOT_SPLASH_DOM_KEY = 'boot-splash'
 
 /** `data-testid` on both the static splash and the Solid component. */
 export const BOOT_SPLASH_TEST_ID = BOOT_SPLASH_DOM_KEY
+/** An enclosing layout can fit the client splash to its content area. */
+export const BOOT_SPLASH_MIN_HEIGHT = '--boot-splash-min-height'
 
 /**
  * HTML `id` of the STATIC document splash only. Same string as
  * {@link BOOT_SPLASH_TEST_ID}. The boot-failure watchdog treats this node's
- * removal as "the client mounted", even when Suspense/AuthGuard still show a
- * splash that keeps only `data-testid`.
+ * removal as "the client mounted". A client loading screen has only
+ * `data-testid` and can remain visible after mount.
  */
 export const BOOT_SPLASH_STATIC_ID = BOOT_SPLASH_DOM_KEY
 
@@ -201,8 +203,9 @@ export const BOOT_SPLASH_RELOAD_LABEL = 'Reload'
 /**
  * How long the static `#boot-splash` may remain before the watchdog treats
  * boot as failed. The client entry removes that node right after `mount()`
- * (see {@link removeStaticBootSplash}); Suspense/AuthGuard splash uses
- * `data-testid` only, so a slow auth bootstrap does not trip this.
+ * (see {@link removeStaticBootSplash}). Client loading screens have only
+ * `data-testid`, so the watchdog does not treat a slow auth bootstrap as a
+ * failed client mount.
  *
  * Generous on purpose: mobile LTE cold start still finishes well under this,
  * and a tight budget would flash the failure panel on a working but slow path.
@@ -311,8 +314,8 @@ function bootProgressPhaseCss(): string {
  * Sizing is split on purpose, and both branches resolve to the SAME box:
  * - `#boot-splash` is a child of `#app`, so `min-height: 100%` already states
  *   the body's content box.
- * - `[data-testid]:not(#boot-splash)` (Solid Suspense/AuthGuard, and AppShell's
- *   overlay) cannot count on a definite-height ancestor, so it states a
+ * - `[data-testid]:not(#boot-splash)` (the client loading screens) cannot count
+ *   on a definite-height ancestor, so it states a
  *   viewport length instead — `bodyContentHeight`, which is the same box
  *   written the long way. A bare `100dvh` there is the bug this split exists
  *   to prevent: the body reserves `env(safe-area-inset-top)` under
@@ -397,7 +400,7 @@ body{
 html[${BOOT_SPLASH_PHASE_ATTRIBUTE}]:not([${BOOT_SPLASH_PHASE_ATTRIBUTE}="initializing"]) [data-testid="${testId}"]:not(#${id}){animation:none}
 @keyframes boot-splash-enter{from{opacity:0}to{opacity:1}}
 #${id}{min-height:100%}
-[data-testid="${testId}"]:not(#${id}){min-height:${bodyContentHeight}}
+[data-testid="${testId}"]:not(#${id}){min-height:var(${BOOT_SPLASH_MIN_HEIGHT}, ${bodyContentHeight})}
 @media (prefers-color-scheme: dark){
   #${id},[data-testid="${testId}"]{
     --boot-splash-lo:${darkLo};
@@ -551,8 +554,8 @@ export function bootPhaseScript(): string {
  * Success signal: the static node `#boot-splash` is gone. The client entry
  * removes it right after `mount()` (see {@link removeStaticBootSplash}). A
  * MutationObserver finishes the watchdog then (clears the timer and removes
- * the capture listener). The Suspense/AuthGuard `BootSplash` keeps only
- * `data-testid`, so a long auth bootstrap does not look like a failed boot.
+ * the capture listener). Client loading screens have only `data-testid`,
+ * so the watchdog leaves them visible as long as their phase needs them.
  */
 export function bootFailureWatchdogScript(): string {
   const id = BOOT_SPLASH_STATIC_ID

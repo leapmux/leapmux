@@ -101,15 +101,15 @@ beforeEach(() => {
   initialMode.value = 'normal'
 })
 
-function renderTitlebar(activeWorkingDir?: () => string | undefined) {
+function renderTitlebar(localWorkingDir?: () => string | undefined) {
   return render(withPreferences(() => (
     <CustomTitlebar
       onToggleLeftSidebar={() => {}}
       onToggleRightSidebar={() => {}}
       leftSidebarVisible
       rightSidebarVisible
-      {...(activeWorkingDir !== undefined
-        ? { activeWorkingDir }
+      {...(localWorkingDir !== undefined
+        ? { localWorkingDir }
         : {})}
     />
   )))

@@ -592,14 +592,18 @@ func (b *Base) sendOwnedPromptDetachedLocked(sessionID string, target *acpTransc
 }
 
 func (b *Base) finishUnsentPrompt(sessionID string) {
-	b.sessionUpdates.mu.Lock()
-	turn := b.detachRootPrompt(true)
-	b.sessionUpdates.mu.Unlock()
-	b.finishRootSnapshot(turn, agent.MessageCompletionError, agent.MessageCompletionError, RootTranscriptPromptNotSent, nil)
+	b.finishUnsentPromptTranscript()
 	// This request never ran. Do not ask the provider for another continuation
 	// of the same failed write. A queued native turn still keeps its ownership.
 	if b.handoffQueuedAgentTurn(sessionID) {
 		return
 	}
 	b.clearActivePromptForSession(sessionID)
+}
+
+func (b *Base) finishUnsentPromptTranscript() {
+	b.sessionUpdates.mu.Lock()
+	turn := b.detachRootPrompt(true)
+	b.sessionUpdates.mu.Unlock()
+	b.finishRootSnapshot(turn, agent.MessageCompletionError, agent.MessageCompletionError, RootTranscriptPromptNotSent, nil)
 }

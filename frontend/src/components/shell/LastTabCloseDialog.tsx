@@ -3,7 +3,7 @@ import type { TabBusyReason } from './tabBusyProbe'
 import type { TabType as TabTypeT } from '~/generated/proto/leapmux/v1/common_pb'
 import type { InspectLastTabCloseResponse } from '~/generated/proto/leapmux/v1/git_pb'
 import type { PathFlavor } from '~/lib/paths'
-import { createMemo, createUniqueId, Show } from 'solid-js'
+import { createMemo, createSignal, createUniqueId, Show } from 'solid-js'
 import { workerGit } from '~/api/workerRpc'
 import { actionsFooter } from '~/components/common/actionsFooter.css'
 import { ConfirmButton } from '~/components/common/ConfirmButton'
@@ -76,6 +76,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
   const blockedReasonId = `last-tab-blocked-reason-${createUniqueId()}`
 
   const isWorktree = () => props.state.target === LastTabCloseTarget.WORKTREE
+  const [pushPending, setPushPending] = createSignal(false)
 
   // One predicate for the Delete button and for the notice that explains why it
   // is unavailable, THROUGH `isWorktree()` like every other site. Reading the
@@ -108,6 +109,8 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
   }
 
   const handleCancel = () => {
+    if (pushPending())
+      return
     props.state.resolve('cancel')
     props.onDismiss()
   }
@@ -139,16 +142,20 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
   }
 
   const handleScheduleDelete = () => {
+    if (pushPending() || removalBlockedReason())
+      return
     props.state.resolve('schedule-delete')
     props.onDismiss()
   }
   const handleCloseAnyway = () => {
+    if (pushPending())
+      return
     props.state.resolve('close-anyway')
     props.onDismiss()
   }
 
   return (
-    <Dialog title="Close last tab" onClose={handleCancel}>
+    <Dialog title="Close last tab" onClose={handleCancel} busy={pushPending()}>
       <section>
         {/* The lead sentence states WHICH KIND of checkout this is about and
             nothing else. The rows below name it and give its directory, so an
@@ -224,7 +231,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
         </Show>
       </section>
       <footer class={actionsFooter}>
-        <button type="button" class="outline" onClick={handleCancel}>
+        <button type="button" class="outline" onClick={handleCancel} disabled={pushPending()}>
           Cancel
         </button>
         <Show when={hasPushableWork(props.state.gitState)}>
@@ -236,6 +243,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
             workingDir={props.state.workingDir}
             gitState={props.state.gitState}
             onPushed={refreshStatus}
+            onPendingChange={setPushPending}
           />
         </Show>
         <Show when={isWorktree()}>
@@ -255,7 +263,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
               rather than twice. */}
           <ConfirmButton
             data-variant="danger"
-            disabled={Boolean(removalBlockedReason())}
+            disabled={pushPending() || Boolean(removalBlockedReason())}
             {...(removalBlockedReason() !== ''
               ? {
                   blocked: {
@@ -269,7 +277,7 @@ export const LastTabCloseDialog: Component<LastTabCloseDialogProps> = (props) =>
             Delete worktree
           </ConfirmButton>
         </Show>
-        <ConfirmButton data-variant="danger" onClick={handleCloseAnyway}>
+        <ConfirmButton data-variant="danger" onClick={handleCloseAnyway} disabled={pushPending()}>
           Close anyway
         </ConfirmButton>
       </footer>

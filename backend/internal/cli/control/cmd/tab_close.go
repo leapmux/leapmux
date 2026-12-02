@@ -591,12 +591,7 @@ func lastTabPromptMessage(r *leapmuxv1.InspectLastTabCloseResponse) string {
 	if gs.GetHasUncommittedChanges() {
 		details = append(details, fmt.Sprintf("%d added / %d deleted / %d untracked", gs.GetDiffAdded(), gs.GetDiffDeleted(), gs.GetDiffUntracked()))
 	}
-	if n := gs.GetUnpushedCommitCount(); n > 0 {
-		details = append(details, pluralize(int(n), "unpushed commit"))
-	}
-	if gs.GetRemoteBranchMissing() {
-		details = append(details, "branch not pushed to remote")
-	}
+	details = append(details, commitComparisonDetails(gs)...)
 	if len(details) > 0 {
 		b.WriteString(" (")
 		b.WriteString(strings.Join(details, ", "))
