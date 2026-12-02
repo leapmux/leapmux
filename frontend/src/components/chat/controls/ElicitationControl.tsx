@@ -6,7 +6,7 @@ import { createMemo, createSignal, createUniqueId, For, Match, Show, Switch } fr
 import { LoadingMenu } from '~/components/common/LoadingMenu'
 import { isPillOptions } from '~/components/common/pillOptions'
 import { MCP_ELICITATION_ACTION, MCP_ELICITATION_MODE } from '~/generated/contracts/mcp-elicitation'
-import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkClicks'
+import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import * as styles from '../ControlRequestBanner.css'
 import { MarkdownText } from '../MarkdownText'
 import { elicitationDecision } from './controlDecision'

@@ -13,7 +13,7 @@ import { _collectSyntaxStylesForTest } from '~/lib/syntaxStyleClass'
 import { loadSyntaxPair, loadSyntaxTheme, syntaxPairFor } from '~/lib/syntaxThemes'
 import { syntaxThemePair } from '~/lib/syntaxThemeState'
 import { DEFAULT_THEME_ID } from '~/styles/themes'
-import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkClicks'
+import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkAttribute'
 
 type Processor = Parameters<typeof renderWithPlainFallback>[0]
 

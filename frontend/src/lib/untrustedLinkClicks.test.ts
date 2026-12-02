@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { interceptUntrustedLinkClicks, UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkClicks'
+import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkAttribute'
+import { interceptUntrustedLinkClicks } from './untrustedLinkClicks'
 
 const openExternalUrl = vi.hoisted(() => vi.fn(async (_url: string) => {}))
 vi.mock('~/api/platformBridge', () => ({

@@ -2,7 +2,7 @@ import type { JSX } from 'solid-js'
 import type { ToolRowView } from './renderer'
 import { For } from 'solid-js'
 import { relativizePath } from '~/lib/paths'
-import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkClicks'
+import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import { toolInputCode, toolInputPath, toolInputSummary, toolInputText } from '../../toolStyles.css'
 
 export function renderReadTitle(path?: string, offset?: number, limit?: number, cwd?: string, homeDir?: string): JSX.Element | null {

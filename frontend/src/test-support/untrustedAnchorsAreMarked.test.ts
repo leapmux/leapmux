@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkClicks'
+import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import { collectFiles, frontendRoot, posixRelative } from '~/test-support/sourceTree'
 
 /*
