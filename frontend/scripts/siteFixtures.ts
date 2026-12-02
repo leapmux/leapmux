@@ -14,7 +14,9 @@ export interface FixtureRepos {
   wtWebhookSigs: string
   wtTokenRace: string
   telemetryRepo: string
+  mobileRepo: string
   backoffPath: string
+  mobileBackoffPath: string
   webhookPath: string
   readmePath: string
 }
@@ -291,13 +293,28 @@ export function createFixtureRepos(runDir: string): FixtureRepos {
     'package store\n\nconst (\n\tJournalMode     = "WAL"\n\tBusyTimeoutMS   = 5000\n\tSynchronousMode = "NORMAL"\n)\n',
   )
 
+  // Dedicated repository for the self-contained mobile-layout screenshot so its
+  // inline-diff turn stays independent from the main workspace's Mermaid reply.
+  const mobileRepo = join(runDir, 'repos', 'mobile', 'payments-api')
+  mkdirSync(mobileRepo, { recursive: true })
+  initGitRepo(mobileRepo)
+  fixtureGit(mobileRepo, 'remote', 'add', 'origin', 'https://github.com/acme/payments-api.git')
+  writeFile(join(mobileRepo, 'go.mod'), 'module acme.dev/payments\n\ngo 1.24\n')
+  writeFile(join(mobileRepo, 'internal/retry/backoff.go'), BACKOFF_BEFORE)
+  writeFile(join(mobileRepo, 'internal/retry/backoff_test.go'), BACKOFF_TEST)
+  fixtureGit(mobileRepo, 'add', '.')
+  fixtureGit(mobileRepo, 'commit', '-m', 'feat(retry): add exponential backoff helper')
+  fixtureGit(mobileRepo, 'checkout', '-b', 'feat/retry-jitter')
+
   return {
     paymentsMain,
     wtRetryJitter,
     wtWebhookSigs,
     wtTokenRace,
     telemetryRepo,
+    mobileRepo,
     backoffPath: join(wtRetryJitter, 'internal/retry/backoff.go'),
+    mobileBackoffPath: join(mobileRepo, 'internal/retry/backoff.go'),
     webhookPath: join(wtRetryJitter, 'internal/handler/webhook.go'),
     readmePath: join(wtRetryJitter, 'README.md'),
   }
