@@ -57,7 +57,7 @@ func (a *Agent) ensureOneChild(parent *cascadeState, childID string, expectedRec
 		return
 	}
 	role, spawnSpan, stored, idle := record.role, record.spawnSpanID, record.stored, record.idle
-	groupKey, groupLabel := record.groupKey, record.groupLabel
+	groupKey, groupLabel, revivedAt := record.groupKey, record.groupLabel, record.revivedAt
 	a.Mu.Unlock()
 	childAgentID, err := parent.sink.EnsureChildAgent(agent.ChildAgentSpec{
 		RegistryRole: bgtask.RoleChildTask,
@@ -88,6 +88,7 @@ func (a *Agent) ensureOneChild(parent *cascadeState, childID string, expectedRec
 	state.parent = parent
 	state.childAgentID = childAgentID
 	state.rowOpen = true
+	state.revivedAt = revivedAt
 	a.Mu.Lock()
 	if !a.cascadeCurrentLocked(parent) || parent.closed || parent.childKeys[childID] != record {
 		a.Mu.Unlock()
@@ -125,12 +126,21 @@ func (a *Agent) ensureOneChild(parent *cascadeState, childID string, expectedRec
 	a.startCascadeStream(state)
 }
 
+// startStoredChild streams a child that an earlier process ran, from its
+// replay boundary: the end of its trajectory, or, for a child that a message
+// revived, the first step that the message started (revivalBoundary).
 func (a *Agent) startStoredChild(ctx context.Context, state *cascadeState) {
+	a.Mu.Lock()
+	revivedAt := state.revivedAt
+	a.Mu.Unlock()
 	var err error
 	for attempt := range 3 {
 		var count int
 		attemptCtx, cancel := context.WithTimeout(ctx, a.rpc.timeout)
 		count, err = a.rpc.readStepCount(attemptCtx, state.id)
+		if err == nil && !revivedAt.IsZero() {
+			count, err = a.revivalBoundary(attemptCtx, state.id, count, revivedAt)
+		}
 		cancel()
 		if err == nil {
 			a.Mu.Lock()
@@ -164,41 +174,147 @@ func (a *Agent) startStoredChild(ctx context.Context, state *cascadeState) {
 // installRegisteredChild opens a child that the agent's registry links to a
 // transcript but that no stream of this process reported. A workflow agent of
 // a resumed session is such a child: its card is in a step before the replay
-// boundary, and subtrajectoryUpdates never lists it. A new record opens as a
-// stored, idle child of the root, so ensureOneChild reads its replay boundary
-// and nothing replays. A key that the registry does not link to a transcript
-// opens nothing, so a guessed native ID cannot start a conversation.
+// boundary, and subtrajectoryUpdates never lists it. The child opens as a
+// stored, idle child of the root (adoptRegisteredChild), so ensureOneChild
+// reads its replay boundary and nothing replays.
+func (a *Agent) installRegisteredChild(childKey string) {
+	a.Mu.Lock()
+	root := a.root
+	a.Mu.Unlock()
+	if root == nil {
+		return
+	}
+	if record := a.adoptRegisteredChild(root, childKey, time.Time{}); record != nil {
+		a.ensureOneChild(root, childKey, record)
+	}
+}
+
+// adoptRegisteredChild registers childKey as a stored, idle child of parent
+// when the agent's registry links the key to a transcript and no cascade of
+// this process has the key. It returns the record for ensureOneChild, or nil
+// when nothing is to open. A key that the registry does not link to a
+// transcript adopts nothing, so a guessed native ID cannot start a
+// conversation. revivedAt is the creation time of the send_message step that
+// revived the child, or zero (cascadeState.revivedAt).
 //
 // An existing record is never marked stored: it is a live child whose setup
 // failed, and a stored record would skip its history.
-func (a *Agent) installRegisteredChild(childKey string) {
+func (a *Agent) adoptRegisteredChild(parent *cascadeState, childKey string, revivedAt time.Time) *childKey {
 	a.Mu.Lock()
-	root, known := a.root, a.cascades[childKey] != nil
+	known := a.cascades[childKey] != nil
 	a.Mu.Unlock()
-	if known || root == nil {
-		return
+	if known {
+		return nil
 	}
 	childAgentID, _, found, err := a.sink.LookupBackgroundTask(childKey)
 	if err != nil || !found || childAgentID == "" {
-		return
+		return nil
 	}
 	a.Mu.Lock()
-	if !a.cascadeCurrentLocked(root) || root.closed || a.cascades[childKey] != nil {
-		a.Mu.Unlock()
-		return
+	defer a.Mu.Unlock()
+	if !a.cascadeCurrentLocked(parent) || parent.closed || a.cascades[childKey] != nil {
+		return nil
 	}
-	record := root.childKeys[childKey]
+	record := parent.childKeys[childKey]
 	if record == nil {
-		if record = root.childKeyLocked(childKey, ""); record != nil {
-			record.stored, record.idle = true, true
+		if record = parent.childKeyLocked(childKey, ""); record != nil {
+			record.stored, record.idle, record.revivedAt = true, true, revivedAt
 		}
 	}
 	if record == nil || record.state != nil || record.refused {
+		return nil
+	}
+	return record
+}
+
+// linkMessageRecipient opens the child that a send_message step of the
+// cascade wakes, when no stream of this process shows that child. A restart
+// stops every child, and the resumed root's stream lists none of them, so the
+// parent's own message is the one sign that a stored child runs again. A
+// child that nobody streams shows no revived turn, its row stays finished,
+// and its first permission waits for an answer forever, so the child never
+// reports to the parent.
+//
+// A child whose stream the Worker closed reopens it (wakeClosedChild). A
+// recipient that this process never opened opens as a stored child of the
+// cascade from the first step that the message started (revivalBoundary).
+// The registry refuses a recipient that is no child of the cascade
+// (EnsureChildAgent), and a recipient that the registry does not link to a
+// transcript opens nothing (adoptRegisteredChild). applyUpdate's
+// ensureChildren opens the adopted child.
+func (a *Agent) linkMessageRecipient(sender *cascadeState, step antigravityStep) {
+	recipient, createdAt := step.messageRecipient()
+	if recipient == "" || recipient == sender.id {
+		return
+	}
+	a.Mu.Lock()
+	state := a.cascades[recipient]
+	a.Mu.Unlock()
+	if state != nil {
+		a.wakeClosedChild(state)
+		return
+	}
+	if a.adoptRegisteredChild(sender, recipient, createdAt) != nil && createdAt.IsZero() {
+		// Without the time of the call, no step tells the revived turn from
+		// the history, so the child opens at the end of its trajectory and
+		// shows only the steps that the message has not started yet.
+		slog.Warn("antigravity message states no time; the revived child opens at its end", "agent_id", a.AgentID(), "cascade_id", recipient)
+	}
+}
+
+// wakeClosedChild reopens the stream of a closed child that a message
+// revived, as input to the child's tab does (sendChild). The wait for the
+// child's old stream worker runs on a goroutine of the agent's stream group,
+// so the sender's stream never waits for the child's. A child whose stream is
+// open shows the revived turn itself, and the root is no child to wake.
+func (a *Agent) wakeClosedChild(state *cascadeState) {
+	a.Mu.Lock()
+	if state.parent == nil || !state.closed || !a.cascadeCurrentLocked(state) || a.sessionSwitching || a.streamCtx.Err() != nil {
 		a.Mu.Unlock()
 		return
 	}
+	done, ctx, group := state.streamDone, a.streamCtx, a.streamWG
+	group.Add(1)
 	a.Mu.Unlock()
-	a.ensureOneChild(root, childKey, record)
+	go func() {
+		defer group.Done()
+		if err := a.reopenClosedChild(ctx, state, done); err != nil {
+			slog.Debug("antigravity reopen a revived child", "agent_id", a.AgentID(), "cascade_id", state.id, "error", err)
+		}
+	}()
+}
+
+// revivalBoundary returns the index of the first step of the cascade that the
+// language server created at or after since, the creation time of the
+// send_message step that revived the cascade. Every earlier step predates the
+// revival, so the stream of the process that ran it showed it already, and a
+// replay would show it again or end the revived turn with an old error step.
+// count is the step count that the caller read. A step that the message
+// started after that read comes back too, so the boundary can reach past
+// count.
+//
+// The read walks back from count and doubles its reach each time, so a long
+// history costs a read of its last steps only. A step that states no time
+// counts as one that the message started: the stream then replays an old step
+// at worst, while the other choice can hide the step that waits for an
+// answer.
+func (a *Agent) revivalBoundary(ctx context.Context, cascadeID string, count int, since time.Time) (int, error) {
+	for reach := 1; count > 0; reach *= 2 {
+		offset := max(0, count-reach)
+		steps, err := a.rpc.steps(ctx, cascadeID, offset)
+		if err != nil {
+			return 0, err
+		}
+		for position := len(steps) - 1; position >= 0; position-- {
+			if created, ok := stepCreationTime(steps[position]); ok && created.Before(since) {
+				return offset + position + 1, nil
+			}
+		}
+		if offset == 0 {
+			return 0, nil
+		}
+	}
+	return 0, nil
 }
 
 // linkChildren registers the child cascades that a step started, so
@@ -208,6 +324,7 @@ func (a *Agent) installRegisteredChild(childKey string) {
 // for an answer nobody gives waits forever.
 func (a *Agent) linkChildren(parent *cascadeState, index int, step antigravityStep) {
 	a.linkSubagentResults(parent, index, step)
+	a.linkMessageRecipient(parent, step)
 	a.linkWorkflowAgents(parent, index, step)
 }
 

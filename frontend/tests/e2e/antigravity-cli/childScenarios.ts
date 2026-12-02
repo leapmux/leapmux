@@ -22,6 +22,8 @@ export interface AntigravityRunningChild extends RunningNativeChild {
   readCallId: string
   finalReply: string
   nativeChildId: string
+  /** The gate that holds the final reply of the child until `finish` releases it. */
+  gate: string
 }
 
 /** Hold a real native child after its Read while its complete source records exist. */
@@ -87,6 +89,7 @@ export async function openAntigravityRunningChild(context: ManagedNativeScenario
     readCallId,
     finalReply,
     nativeChildId: info.providerChildKey,
+    gate,
   }
 }
 

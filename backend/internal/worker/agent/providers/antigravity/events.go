@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -219,6 +220,9 @@ type antigravityStep struct {
 		} `json:"toolCall"`
 		ModelUsage  antigravityModelUsage `json:"modelUsage"`
 		ExecutionID string                `json:"executionId"`
+		// CreatedAt is the time at which the language server created the step,
+		// in RFC 3339.
+		CreatedAt string `json:"createdAt"`
 	} `json:"metadata"`
 	RequestedInteraction json.RawMessage `json:"requestedInteraction"`
 	// The count distinguishes repeated requests of the same step.
@@ -341,6 +345,55 @@ func (step antigravityStep) workflowRun() workflowRun {
 		}
 	}
 	return run
+}
+
+// messageRecipient reads the cascade that a send_message step addresses, and
+// the time at which the language server created the step, which precedes the
+// delivery of the message. Any other step addresses no cascade.
+//
+// The call can address the cascade by another name than its ID. A finished
+// step states the cascade that the language server resolved, so that one wins
+// over the argument. A running step states only the argument, which then
+// identifies a cascade only when the model gave its ID.
+func (step antigravityStep) messageRecipient() (recipient string, createdAt time.Time) {
+	if step.Metadata.ToolCall.Name != contracts.AntigravityToolSendMessage {
+		return "", time.Time{}
+	}
+	var payload struct {
+		Result struct {
+			Metadata struct {
+				Recipient json.RawMessage `json:"recipient"`
+			} `json:"metadata"`
+		} `json:"result"`
+	}
+	if len(step.Generic) > 0 && json.Unmarshal(step.Generic, &payload) == nil {
+		recipient, _ = providerkit.RawString(payload.Result.Metadata.Recipient)
+	}
+	if recipient == "" {
+		var args struct {
+			Recipient json.RawMessage `json:"Recipient"`
+		}
+		if json.Unmarshal([]byte(step.Metadata.ToolCall.ArgumentsJSON), &args) == nil {
+			recipient, _ = providerkit.RawString(args.Recipient)
+		}
+	}
+	createdAt, _ = time.Parse(time.RFC3339Nano, step.Metadata.CreatedAt)
+	return recipient, createdAt
+}
+
+// stepCreationTime reads the time at which the language server created a raw
+// step. A step that states no readable time reports false.
+func stepCreationTime(raw json.RawMessage) (time.Time, bool) {
+	var step struct {
+		Metadata struct {
+			CreatedAt string `json:"createdAt"`
+		} `json:"metadata"`
+	}
+	if json.Unmarshal(raw, &step) != nil || step.Metadata.CreatedAt == "" {
+		return time.Time{}, false
+	}
+	created, err := time.Parse(time.RFC3339Nano, step.Metadata.CreatedAt)
+	return created, err == nil
 }
 
 // permissionInteraction is the permission that a step requests, as the

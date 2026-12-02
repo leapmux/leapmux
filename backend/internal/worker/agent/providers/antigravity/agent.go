@@ -125,6 +125,12 @@ type cascadeState struct {
 	// retireAtIdle marks a workflow agent whose workflow ended while the agent
 	// still worked. Its idle frame retires it (retireLocked).
 	retireAtIdle bool
+	// revivedAt is the time at which the language server created the
+	// send_message step that revived this stored child (linkMessageRecipient).
+	// The child's stream starts at the first step that the language server
+	// created at or after it (revivalBoundary). It is zero for every other
+	// cascade.
+	revivedAt time.Time
 }
 
 type cascadeTurnPhase uint8
@@ -175,6 +181,9 @@ type childKey struct {
 	// ensureChildren opens children in this order, so the registry lists the
 	// agents of a workflow in the order of its cards.
 	position int
+	// revivedAt is the creation time of the send_message step that revived a
+	// stored child. ensureOneChild hands it to the child's cascade.
+	revivedAt time.Time
 }
 
 type backgroundTask struct {
@@ -394,6 +403,10 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 	}
 	firstEver := !state.seenUpdate
 	state.seenUpdate = true
+	// The first frame of a revived child starts at its revival boundary, so
+	// each step in it belongs to the turn that the message started, even when
+	// the turn ended before the stream opened (revivalBoundary).
+	revivedFrame := firstEver && !state.revivedAt.IsZero()
 	if update.TrajectoryID != "" {
 		if update.TrajectoryID != state.trajectoryID {
 			state.stepCount = 0
@@ -468,7 +481,7 @@ func (a *Agent) applyUpdate(state *cascadeState, update agentStateUpdate, firstO
 		}
 		a.Mu.Unlock()
 		step, err := decodeStep(raw)
-		if isNew && (state.parent == nil || (update.Status != "" && update.Status != cascadeStatusIdle) || (update.Status == "" && err == nil && isOpenStepStatus(step.Status))) {
+		if isNew && (state.parent == nil || revivedFrame || (update.Status != "" && update.Status != cascadeStatusIdle) || (update.Status == "" && err == nil && isOpenStepStatus(step.Status))) {
 			a.beginTurn(state)
 		}
 		if !a.acceptsCascadeUpdate(state) {
