@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/shellquote"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -19,6 +20,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/agentdir/agentdirtest"
 	"github.com/leapmux/leapmux/internal/worker/agent/internal/launch"
+	"github.com/leapmux/leapmux/internal/worker/controlenv"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -127,4 +129,96 @@ func TestAntigravityBootstrapFailureDoesNotSuggestClearingSavedSession(t *testin
 	require.Nil(t, started)
 	require.ErrorContains(t, err, "Native catalog unavailable")
 	assert.NotContains(t, err.Error(), "send /clear")
+}
+
+const launchEnvCapturePeer = "LEAPMUX_TEST_AGY_ENV_CAPTURE"
+
+type capturedLaunchEnv struct {
+	Values  map[string]string `json:"values"`
+	Present map[string]bool   `json:"present"`
+}
+
+func TestAntigravityLaunchEnvPeer(t *testing.T) {
+	capturePath := os.Getenv(launchEnvCapturePeer)
+	if capturePath == "" {
+		return
+	}
+	keys := []string{
+		"LEAPMUX_WORKER",
+		"GIT_OPTIONAL_LOCKS",
+		"LEAPMUX_CONTROL_SOCK",
+		controlenv.CLIVariable,
+		"LEAPMUX_CONTROL_STALE",
+		"CLAUDE_CODE_SESSION_ID",
+		contracts.EnvAgentHelper,
+		"PATH",
+	}
+	record := capturedLaunchEnv{
+		Values:  make(map[string]string, len(keys)),
+		Present: make(map[string]bool, len(keys)),
+	}
+	for _, key := range keys {
+		value, ok := os.LookupEnv(key)
+		record.Present[key] = ok
+		if ok {
+			record.Values[key] = value
+		}
+	}
+	data, err := json.Marshal(record)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(capturePath, data, 0o600))
+	os.Exit(1)
+}
+
+func TestAntigravityStartFinalizesAgentEnvironment(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("uses an isolated POSIX executable")
+	}
+	dir := t.TempDir()
+	cliDir := filepath.Join(t.TempDir(), "worker-cli")
+	require.NoError(t, os.MkdirAll(cliDir, 0o755))
+	capturePath := filepath.Join(t.TempDir(), "captured-env.json")
+
+	executable, err := os.Executable()
+	require.NoError(t, err)
+	testutil.WriteExecutable(t, filepath.Join(dir, "agy"), "#!/bin/sh\n"+
+		launchEnvCapturePeer+"="+shellquote.POSIX.Quote(capturePath)+
+		" exec "+shellquote.POSIX.Quote(executable)+" -test.run=^TestAntigravityLaunchEnvPeer$ -- \"$@\"\n")
+
+	t.Setenv("PATH", dir)
+	t.Setenv("LEAPMUX_WORKER", "0")
+	t.Setenv("LEAPMUX_CONTROL_STALE", "stale-from-parent")
+	t.Setenv("CLAUDE_CODE_SESSION_ID", "parent-session")
+	t.Setenv(contracts.EnvAgentHelper, "/stale/helper")
+
+	controlCLI := filepath.Join(cliDir, "leapmux")
+	opts := agent.Options{
+		AgentID: "antigravity-env", WorkingDir: dir, HomeDir: dir, Shell: "/bin/sh",
+		StartupTimeout: 30 * time.Second, APITimeout: 30 * time.Second,
+		AgentDirs: agentdirtest.NewDirs(t, []agentdir.Spec{{Prefix: "antigravity"}}),
+		ExtraEnv: []string{
+			"LEAPMUX_CONTROL_SOCK=unix:/fresh/antigravity.sock",
+			controlenv.CLIVariable + "=" + controlCLI,
+		},
+	}
+
+	started, err := Start(testutil.DeadlineContext(t), opts, agent.NewProviderServices(&agenttest.Sink{}))
+	require.Nil(t, started)
+	require.Error(t, err)
+
+	raw, err := os.ReadFile(capturePath)
+	require.NoError(t, err, "fake agy must run and record its environment")
+	var captured capturedLaunchEnv
+	require.NoError(t, json.Unmarshal(raw, &captured))
+
+	assert.Equal(t, "1", captured.Values["LEAPMUX_WORKER"], "LEAPMUX_WORKER=1 must be pinned")
+	assert.Equal(t, "0", captured.Values["GIT_OPTIONAL_LOCKS"], "GIT_OPTIONAL_LOCKS=0 must be pinned")
+	assert.Equal(t, "unix:/fresh/antigravity.sock", captured.Values["LEAPMUX_CONTROL_SOCK"], "fresh ExtraEnv must reach agy")
+	assert.Equal(t, controlCLI, captured.Values[controlenv.CLIVariable], "LEAPMUX_CONTROL_CLI must reach agy")
+	assert.False(t, captured.Present["LEAPMUX_CONTROL_STALE"], "inherited LEAPMUX_CONTROL_* must be stripped")
+	assert.False(t, captured.Present["CLAUDE_CODE_SESSION_ID"], "inherited harness identity must be scrubbed")
+	assert.False(t, captured.Present[contracts.EnvAgentHelper], "inherited helper variable must be scrubbed")
+	pathEntries := filepath.SplitList(captured.Values["PATH"])
+	require.NotEmpty(t, pathEntries)
+	assert.Equal(t, cliDir, pathEntries[0], "the Worker's CLI directory must lead PATH")
 }
