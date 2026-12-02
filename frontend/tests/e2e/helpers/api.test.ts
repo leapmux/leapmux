@@ -2,7 +2,7 @@ import type { DescMethod, JsonValue } from '@bufbuild/protobuf'
 import type { ChannelTransport } from '../../../src/lib/channel'
 import { create, fromJson } from '@bufbuild/protobuf'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { ELEVATION_REQUIRED_HEADER } from '~/generated/contracts/headers'
+import { ELEVATION_REQUIRED_HEADER, SESSION_COOKIE_NAME } from '~/generated/contracts/headers'
 import { MAX_PAGE_LIMIT } from '~/generated/contracts/pagination'
 import { AdminSettingsService } from '~/generated/proto/leapmux/v1/admin_pb'
 import { AgentProvider, OpenAgentRequestSchema, WorkerAgentService } from '~/generated/proto/leapmux/v1/agent_pb'
@@ -998,14 +998,14 @@ function hubAnswer(method: DescMethod, json: JsonValue): Response {
 describe('callHub', () => {
   it('posts the JSON body with the session cookie and returns the JSON answer', async () => {
     const requests = recordedRequests(() => Response.json({ workspaceId: 'ws-9' }))
-    await expect(callHub(hubUrl, 'WorkspaceService/CreateWorkspace', { title: 'Docs' }, { cookie: 'leapmux-session=s1', operation: 'unit' }))
+    await expect(callHub(hubUrl, 'WorkspaceService/CreateWorkspace', { title: 'Docs' }, { cookie: `${SESSION_COOKIE_NAME}=s1`, operation: 'unit' }))
       .resolves
       .toEqual({ workspaceId: 'ws-9' })
     expect(requests).toEqual([
       {
         url: `${hubUrl}/leapmux.v1.WorkspaceService/CreateWorkspace`,
         method: 'WorkspaceService/CreateWorkspace',
-        headers: { 'Content-Type': 'application/json', 'Cookie': 'leapmux-session=s1' },
+        headers: { 'Content-Type': 'application/json', 'Cookie': `${SESSION_COOKIE_NAME}=s1` },
         body: { title: 'Docs' },
       },
     ])
@@ -1104,9 +1104,9 @@ describe('attemptLoginViaAPI', () => {
 describe('loginViaAPI', () => {
   it('returns the session cookie of an accepted sign-in', async () => {
     recordedRequests(() => new Response('{}', {
-      headers: { 'Set-Cookie': 'leapmux-session=abc; Path=/; HttpOnly' },
+      headers: { 'Set-Cookie': `${SESSION_COOKIE_NAME}=abc; Path=/; HttpOnly` },
     }))
-    await expect(loginViaAPI(hubUrl, 'alice', 'secret')).resolves.toBe('leapmux-session=abc')
+    await expect(loginViaAPI(hubUrl, 'alice', 'secret')).resolves.toBe(`${SESSION_COOKIE_NAME}=abc`)
   })
 
   it('states the hub reason of a refused sign-in', async () => {
@@ -1118,9 +1118,9 @@ describe('loginViaAPI', () => {
 describe('freshAdminSessionViaAPI', () => {
   it('signs in as the test administrator and drops the sign-in window', async () => {
     const requests = recordedRequests(() => new Response('{}', {
-      headers: { 'Set-Cookie': 'leapmux-session=fresh; Path=/' },
+      headers: { 'Set-Cookie': `${SESSION_COOKIE_NAME}=fresh; Path=/` },
     }))
-    await expect(freshAdminSessionViaAPI(hubUrl)).resolves.toBe('leapmux-session=fresh')
+    await expect(freshAdminSessionViaAPI(hubUrl)).resolves.toBe(`${SESSION_COOKIE_NAME}=fresh`)
     expect(requests.map(request => [request.method, request.body])).toEqual([
       [
         'AuthService/Login',
@@ -1142,10 +1142,10 @@ describe('elevatedAdminSessionViaAPI', () => {
   it('signs in as the test administrator, then elevates that new session with the password', async () => {
     const requests = recordedRequests(method => method === 'AuthService/Login'
       ? new Response('{}', {
-          headers: { 'Set-Cookie': 'leapmux-session=own; Path=/' },
+          headers: { 'Set-Cookie': `${SESSION_COOKIE_NAME}=own; Path=/` },
         })
       : Response.json({}))
-    await expect(elevatedAdminSessionViaAPI(hubUrl)).resolves.toBe('leapmux-session=own')
+    await expect(elevatedAdminSessionViaAPI(hubUrl)).resolves.toBe(`${SESSION_COOKIE_NAME}=own`)
     expect(requests.map(request => [request.method, request.headers.Cookie, request.body])).toEqual([
       [
         'AuthService/Login',
@@ -1158,7 +1158,7 @@ describe('elevatedAdminSessionViaAPI', () => {
       ],
       [
         'UserService/ElevateSession',
-        'leapmux-session=own',
+        `${SESSION_COOKIE_NAME}=own`,
         { currentPassword: TEST_ADMIN_PASSWORD },
       ],
     ])
@@ -1167,7 +1167,7 @@ describe('elevatedAdminSessionViaAPI', () => {
   it('returns no session when the elevation is refused', async () => {
     recordedRequests(method => method === 'AuthService/Login'
       ? new Response('{}', {
-          headers: { 'Set-Cookie': 'leapmux-session=own; Path=/' },
+          headers: { 'Set-Cookie': `${SESSION_COOKIE_NAME}=own; Path=/` },
         })
       : new Response('{"code":"permission_denied"}', { status: 403 }))
     await expect(elevatedAdminSessionViaAPI(hubUrl)).rejects.toThrow('elevateSessionViaAPI failed')
@@ -1177,15 +1177,15 @@ describe('elevatedAdminSessionViaAPI', () => {
 describe('logoutViaAPI', () => {
   it('ends the session of the cookie', async () => {
     const requests = recordedRequests(() => Response.json({}))
-    await logoutViaAPI(hubUrl, 'leapmux-session=s2')
+    await logoutViaAPI(hubUrl, `${SESSION_COOKIE_NAME}=s2`)
     expect(requests.map(request => [request.method, request.headers.Cookie])).toEqual([
-      ['AuthService/Logout', 'leapmux-session=s2'],
+      ['AuthService/Logout', `${SESSION_COOKIE_NAME}=s2`],
     ])
   })
 
   it('throws for a refused logout', async () => {
     recordedRequests(() => new Response('gone', { status: 500 }))
-    await expect(logoutViaAPI(hubUrl, 'leapmux-session=s2')).rejects.toThrow('logoutViaAPI failed: AuthService/Logout returned HTTP 500: gone')
+    await expect(logoutViaAPI(hubUrl, `${SESSION_COOKIE_NAME}=s2`)).rejects.toThrow('logoutViaAPI failed: AuthService/Logout returned HTTP 500: gone')
   })
 })
 
@@ -1202,9 +1202,9 @@ describe('getCurrentUser', () => {
     const requests = recordedRequests(() => hubAnswer(AuthService.method.getCurrentUser, {
       sessionReport: { user },
     }))
-    await expect(getCurrentUser(hubUrl, 'leapmux-session=s1')).resolves.toEqual(user)
+    await expect(getCurrentUser(hubUrl, `${SESSION_COOKIE_NAME}=s1`)).resolves.toEqual(user)
     expectHubRequest(requests[0], AuthService.method.getCurrentUser)
-    expect(requests[0]?.headers.Cookie).toBe('leapmux-session=s1')
+    expect(requests[0]?.headers.Cookie).toBe(`${SESSION_COOKIE_NAME}=s1`)
   })
 
   it.each([
@@ -1226,9 +1226,9 @@ describe('getCurrentUser', () => {
 describe('signUpViaAPI', () => {
   it('sends the solved captcha as one proof beside the account fields, and returns the session cookie', async () => {
     const requests = recordedRequests(() => new Response('{}', {
-      headers: { 'Set-Cookie': 'leapmux-session=new; Path=/; HttpOnly' },
+      headers: { 'Set-Cookie': `${SESSION_COOKIE_NAME}=new; Path=/; HttpOnly` },
     }))
-    await expect(signUpViaAPI(hubUrl, 'bob', 'secret', 'Bob', 'bob@test.local')).resolves.toBe('leapmux-session=new')
+    await expect(signUpViaAPI(hubUrl, 'bob', 'secret', 'Bob', 'bob@test.local')).resolves.toBe(`${SESSION_COOKIE_NAME}=new`)
     expect(requests).toHaveLength(1)
     expectHubRequest(requests[0], AuthService.method.signUp)
     expect(requests[0]?.body).toEqual({
@@ -1245,14 +1245,14 @@ describe('signUpViaAPI', () => {
 describe('verifyEmailViaAPI', () => {
   it('sends the verification token and the solved captcha proof with the session cookie', async () => {
     const requests = recordedRequests(() => Response.json({}))
-    await verifyEmailViaAPI(hubUrl, 'leapmux-session=s3', 'token-1')
+    await verifyEmailViaAPI(hubUrl, `${SESSION_COOKIE_NAME}=s3`, 'token-1')
     expect(requests).toHaveLength(1)
     expectHubRequest(requests[0], UserService.method.verifyEmail)
     expect(requests[0]?.body).toEqual({
       verificationToken: 'token-1',
       captcha: { payload: 'solved-captcha', honeypot: '' },
     })
-    expect(requests[0]?.headers.Cookie).toBe('leapmux-session=s3')
+    expect(requests[0]?.headers.Cookie).toBe(`${SESSION_COOKIE_NAME}=s3`)
   })
 })
 

@@ -2,6 +2,7 @@ import { mkdirSync, mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { PassThrough } from 'node:stream'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { SESSION_COOKIE_NAME } from '~/generated/contracts/headers'
 import { createProcessStub } from '~/test-support/childProcess'
 import { startMultiWorkerHarness } from './multiWorker'
 import { spawnTestProcess } from './processRegistry'
@@ -108,7 +109,7 @@ beforeEach(() => {
     switch (method) {
       case 'GetAltchaChallenge': return Response.json({})
       case 'SignUp': return new Response('{}', {
-        headers: { 'Set-Cookie': 'leapmux-session=session; HttpOnly' },
+        headers: { 'Set-Cookie': `${SESSION_COOKIE_NAME}=session; HttpOnly` },
       })
       case 'GetCurrentUser': return Response.json({
         sessionReport: {

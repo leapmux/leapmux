@@ -251,16 +251,45 @@ export const HEADERS_TS_NAMES = {
   credentialRejected: 'CREDENTIAL_REJECTED_HEADER',
 }
 
+/** Session cookie spelling -> the Go constant the Hub and the desktop sidecar read. */
+export const SESSION_COOKIE_GO_NAMES = {
+  plain: 'SessionCookieName',
+  secure: 'SecureSessionCookieName',
+}
+
+/** Session cookie spelling -> the TS constant the E2E helpers read. */
+export const SESSION_COOKIE_TS_NAMES = {
+  plain: 'SESSION_COOKIE_NAME',
+  secure: 'SECURE_SESSION_COOKIE_NAME',
+}
+
 export function checkHeaders(h) {
+  const { sessionCookies, ...headers } = h
   for (const key of Object.keys(HEADERS_GO_NAMES)) {
-    const value = h[key]
+    const value = headers[key]
     mustBe(value != null, 'headers.json', `${key} is missing from headers.json`)
     mustBe(/^Leapmux-[A-Za-z-]+$/.test(value), 'headers.json', `${key} must be a Leapmux-Namespaced-Header token (got ${JSON.stringify(value)})`)
   }
-  checkTableCoverage('headers.json', 'headers', Object.keys(h), [
+  checkTableCoverage('headers.json', 'headers', Object.keys(headers), [
     ['HEADERS_GO_NAMES', HEADERS_GO_NAMES],
     ['HEADERS_TS_NAMES', HEADERS_TS_NAMES],
   ])
+  mustBe(
+    sessionCookies && typeof sessionCookies === 'object' && !Array.isArray(sessionCookies),
+    'headers.json',
+    'sessionCookies must be an object',
+  )
+  checkTableCoverage('headers.json', 'sessionCookies', Object.keys(sessionCookies), [
+    ['SESSION_COOKIE_GO_NAMES', SESSION_COOKIE_GO_NAMES],
+    ['SESSION_COOKIE_TS_NAMES', SESSION_COOKIE_TS_NAMES],
+  ])
+  // A browser accepts a __Host- cookie only with Secure, Path=/ and no Domain,
+  // so the TLS spelling is the plain name with that prefix and nothing else.
+  mustBe(
+    sessionCookies.secure === `__Host-${sessionCookies.plain}`,
+    'headers.json',
+    `sessionCookies.secure must be "__Host-" plus sessionCookies.plain (got ${JSON.stringify(sessionCookies.secure)})`,
+  )
   return {}
 }
 
@@ -2483,11 +2512,6 @@ export const DESKTOP_RS_EVENT_NAMES = {
   sshAuthStateChanged: 'EVENT_SSH_AUTH_STATE_CHANGED',
 }
 
-export const DESKTOP_GO_SESSION_COOKIE_NAMES = {
-  plain: 'SessionCookieName',
-  secure: 'SecureSessionCookieName',
-}
-
 // Tauri events whose only Rust emission sites sit inside
 // #[cfg(target_os = "macos")] code (the native app menu; Linux and Windows
 // render the menu in the webview). Their consts carry a non-macOS
@@ -2701,9 +2725,6 @@ export function checkDesktop(d) {
     ['DESKTOP_RS_EVENT_NAMES', DESKTOP_RS_EVENT_NAMES],
     ['DESKTOP_TS_EVENT_NAMES', DESKTOP_TS_EVENT_NAMES],
   ])
-  checkTableCoverage('desktop.json', 'sessionCookies', Object.keys(d.sessionCookies), [
-    ['DESKTOP_GO_SESSION_COOKIE_NAMES', DESKTOP_GO_SESSION_COOKIE_NAMES],
-  ])
   mustBe(
     d.ipcHeaders && typeof d.ipcHeaders === 'object' && !Array.isArray(d.ipcHeaders),
     'desktop.json',
@@ -2780,13 +2801,6 @@ const (
 ${goConstBlock(Object.keys(DESKTOP_GO_ENV_NAMES).map(k => ({
   name: DESKTOP_GO_ENV_NAMES[k],
   value: jsonString(d.envVars[k]),
-})))}
-)
-
-const (
-${goConstBlock(Object.keys(DESKTOP_GO_SESSION_COOKIE_NAMES).map(k => ({
-  name: DESKTOP_GO_SESSION_COOKIE_NAMES[k],
-  value: jsonString(d.sessionCookies[k]),
 })))}
 )
 
@@ -8061,6 +8075,15 @@ ${goConstBlock(Object.keys(HEADERS_GO_NAMES).map(k => ({
   value: jsonString(h[k]),
 })))}
 )
+
+// The Hub session cookie: the plain name without TLS, the __Host- name with
+// TLS. The Hub sets it, and the desktop sidecar filters its jar by it.
+const (
+${goConstBlock(Object.keys(SESSION_COOKIE_GO_NAMES).map(k => ({
+  name: SESSION_COOKIE_GO_NAMES[k],
+  value: jsonString(h.sessionCookies[k]),
+})))}
+)
 `
 }
 
@@ -8068,7 +8091,10 @@ export function emitTsHeaders(h) {
   const lines = Object.keys(HEADERS_TS_NAMES)
     .map(k => `export const ${HEADERS_TS_NAMES[k]} = ${jsonString(h[k])} as const\n`)
     .join('')
-  return `${TS_HEADER('headers.json')}\n// HTTP headers the hub sets and the browser reads (fetch lowercases them).\n${lines}`
+  const cookies = Object.keys(SESSION_COOKIE_TS_NAMES)
+    .map(k => `export const ${SESSION_COOKIE_TS_NAMES[k]} = ${jsonString(h.sessionCookies[k])} as const\n`)
+    .join('')
+  return `${TS_HEADER('headers.json')}\n// HTTP headers the hub sets and the browser reads (fetch lowercases them).\n${lines}\n// The Hub session cookie: the plain name without TLS, the __Host- name with TLS.\n${cookies}`
 }
 
 export function emitGoListen(l) {

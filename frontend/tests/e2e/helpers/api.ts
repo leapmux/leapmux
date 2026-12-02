@@ -12,6 +12,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { create, fromJson } from '@bufbuild/protobuf'
 import { OPTION_ID_MODEL } from '../../../src/components/chat/settingsGroups'
+import { SESSION_COOKIE_NAME } from '../../../src/generated/contracts/headers'
 import { MAX_PAGE_LIMIT } from '../../../src/generated/contracts/pagination'
 import { AgentForkSourceSchema, AgentProvider, WorkerAgentService } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { TabType } from '../../../src/generated/proto/leapmux/v1/common_pb'
@@ -72,9 +73,6 @@ export const TEST_ADMIN_PASSWORD = 'admin123'
 export const TEST_ADMIN_DISPLAY_NAME = 'Admin'
 
 // ---- Cookie helpers ----
-
-/** The name of the hub's session cookie. `readSessionCookie` in `ui.ts` reads it from here. */
-export const SESSION_COOKIE_NAME = 'leapmux-session'
 
 /**
  * Extract the session cookie value from a Set-Cookie header.
