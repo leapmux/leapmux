@@ -1,10 +1,11 @@
-import { cssColor4ToSrgb, rgbToHex } from '../styles/colorMath'
+import { cssColor4ToSrgb, formatSrgb } from '../styles/colorMath'
 import { triggerBlobDownload } from './blobDownload'
 import { DIAGRAM_LINK_ATTRIBUTE, DIAGRAM_LOCAL_LINK_ATTRIBUTE } from './mermaidProtocol'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
 const XMLNS_NS = 'http://www.w3.org/2000/xmlns/'
-const SVG_MIME_TYPE = 'image/svg+xml;charset=utf-8'
+export const SVG_MIME_TYPE = 'image/svg+xml;charset=utf-8'
+const DIAGRAM_LINK_ACTIVE_ATTRIBUTE = 'data-diagram-link-active'
 const COLOR_PROPS = new Set([
   'fill',
   'stroke',
@@ -19,17 +20,30 @@ const SKIP_VAR_ATTRS = new Set([
   'target',
   'rel',
 ])
+const VAR_FN_RE = /var\(/i
 const LIVE_COMPUTED_COLOR_FN_RE = /(?:color-mix|light-dark|hwb)\(/i
 const CSS_COLOR4_FN_RE = /(?:oklab|oklch|lab|lch|color)\(/i
 const RGB_SPACE_RE = /^rgba?\(\s*[^\s,/)]+\s+[^\s,/)]+\s+[^\s,/)]+(?:\s*\/\s*[^\s)]+)?\s*\)$/i
+const ABSOLUTE_SVG_LENGTH_RE = /^\s*(\d+(?:\.\d+)?|\.\d+)(?:px)?\s*$/i
 const MAX_VAR_RESOLVE_DEPTH = 8
 
 let colorProbeCtx: CanvasRenderingContext2D | null | undefined
 
+/** Find the next case-insensitive `var(` occurrence starting at `start`. */
+function indexOfVarFn(value: string, start: number): number {
+  const re = /var\(/gi
+  re.lastIndex = start
+  const match = re.exec(value)
+  return match
+    ? match.index
+    : -1
+}
+
 /**
  * Fallback sRGB rasterization for CSS Color 4 formats not handled directly by
- * `cssColor4ToSrgb` (such as `lab()`, `lch()`, and `color(display-p3 ...)`).
- * Returns `undefined` when Canvas 2D is unavailable or `value` is not a valid color.
+ * `cssColor4ToSrgb` (such as `lab()`, `lch()`, `hwb()`, `color-mix()`, and
+ * `color(display-p3 ...)`). Returns `undefined` when Canvas 2D is unavailable
+ * or `value` is not a valid color.
  */
 function canvasColorToSrgb(value: string): string | undefined {
   if (colorProbeCtx === undefined) {
@@ -57,13 +71,36 @@ function canvasColorToSrgb(value: string): string | undefined {
     const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
     if (r === undefined || g === undefined || b === undefined || a === undefined)
       return undefined
-    if (a === 255)
-      return rgbToHex([r, g, b])
-    const alpha = Math.round((a / 255) * 10000) / 10000
-    return `rgba(${r}, ${g}, ${b}, ${alpha})`
+    return formatSrgb([r, g, b], a / 255)
   }
   catch {
     return undefined
+  }
+}
+
+/**
+ * Resolve a live CSS color expression (such as `color-mix(...)`, `light-dark(...)`,
+ * or `hwb(...)`) against `container`'s active `color-scheme` and custom-property
+ * scope using a temporary hidden probe element.
+ */
+function probeColorInContainer(value: string, container: Element | null): string | undefined {
+  const parent = container ?? document.body
+  if (!parent)
+    return undefined
+  const probe = document.createElement('span')
+  probe.style.display = 'none'
+  probe.style.color = value
+  if (!probe.style.color)
+    return undefined
+  parent.appendChild(probe)
+  try {
+    const computed = getComputedStyle(probe).color.trim()
+    if (!computed || VAR_FN_RE.test(computed) || LIVE_COMPUTED_COLOR_FN_RE.test(computed))
+      return undefined
+    return computed
+  }
+  finally {
+    probe.remove()
   }
 }
 
@@ -145,13 +182,13 @@ function resolveCssVarExpressions(
   rootComputed: CSSStyleDeclaration,
   depth = 0,
 ): string {
-  if (!value.includes('var(') || depth >= MAX_VAR_RESOLVE_DEPTH)
+  if (!VAR_FN_RE.test(value) || depth >= MAX_VAR_RESOLVE_DEPTH)
     return value
 
   let result = ''
   let i = 0
   while (i < value.length) {
-    const varIdx = value.indexOf('var(', i)
+    const varIdx = indexOfVarFn(value, i)
     if (varIdx === -1) {
       result += value.slice(i)
       break
@@ -208,21 +245,41 @@ function resolveCssPropertyValue(
   rawVal: string,
   elComputed: CSSStyleDeclaration,
   rootComputed: CSSStyleDeclaration,
+  opts?: { allowLiveComputedProp?: boolean, probeContainer?: Element | null },
 ): string {
   let resolved = resolveCssVarExpressions(rawVal, elComputed, rootComputed)
   if (!COLOR_PROPS.has(propLower))
     return resolved
   if (LIVE_COMPUTED_COLOR_FN_RE.test(resolved)) {
-    const computedProp = propLower === 'background'
-      ? 'background-color'
-      : propLower
-    const liveProp = elComputed.getPropertyValue(computedProp).trim()
-    if (liveProp && !liveProp.includes('var(') && !LIVE_COMPUTED_COLOR_FN_RE.test(liveProp))
-      resolved = liveProp
+    if (opts?.allowLiveComputedProp !== false) {
+      const computedProp = propLower === 'background'
+        ? 'background-color'
+        : propLower
+      const liveProp = elComputed.getPropertyValue(computedProp).trim()
+      if (liveProp && !VAR_FN_RE.test(liveProp) && !LIVE_COMPUTED_COLOR_FN_RE.test(liveProp))
+        resolved = liveProp
+    }
+    else {
+      const probed = probeColorInContainer(resolved, opts?.probeContainer ?? null)
+      if (probed)
+        resolved = probed
+    }
   }
-  if (CSS_COLOR4_FN_RE.test(resolved) || RGB_SPACE_RE.test(resolved))
+  if (CSS_COLOR4_FN_RE.test(resolved) || RGB_SPACE_RE.test(resolved) || LIVE_COMPUTED_COLOR_FN_RE.test(resolved))
     resolved = cssColor4ToSrgb(resolved) ?? canvasColorToSrgb(resolved) ?? resolved
   return resolved
+}
+
+function parseAbsoluteSvgLength(raw: string | null): number | null {
+  if (!raw)
+    return null
+  const match = ABSOLUTE_SVG_LENGTH_RE.exec(raw)
+  if (!match)
+    return null
+  const value = Number(match[1])
+  return Number.isFinite(value) && value > 0
+    ? value
+    : null
 }
 
 function parseViewBox(svgEl: SVGSVGElement): { x: number, y: number, w: number, h: number } | null {
@@ -238,9 +295,9 @@ function parseViewBox(svgEl: SVGSVGElement): { x: number, y: number, w: number, 
       }
     }
   }
-  const w = Number.parseFloat(svgEl.getAttribute('width') ?? '')
-  const h = Number.parseFloat(svgEl.getAttribute('height') ?? '')
-  if (Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0)
+  const w = parseAbsoluteSvgLength(svgEl.getAttribute('width'))
+  const h = parseAbsoluteSvgLength(svgEl.getAttribute('height'))
+  if (w !== null && h !== null)
     return { x: 0, y: 0, w, h }
   return null
 }
@@ -250,9 +307,9 @@ function parseViewBox(svgEl: SVGSVGElement): { x: number, y: number, w: number, 
  * and `--_*` CSS custom property and browser-computed color function in inline
  * styles and presentation attributes to concrete computed values (leaving
  * `href`, `target`, `rel`, `aria-*`, and `data-*` attributes untouched), strips
- * interactive diagram-link attributes while preserving the root `<svg>` role,
- * and prepends a `viewBox`-sized backdrop `<rect>` so dark-theme exports stay
- * legible in external viewers.
+ * interactive diagram-link attributes while preserving the root `<svg>` role
+ * and unrelated inner semantic roles, and prepends a `viewBox`-sized backdrop
+ * `<rect>` so dark-theme exports stay legible in external viewers.
  */
 export function resolveSvgCssVariables(svgEl: SVGSVGElement): string {
   const clone = svgEl.cloneNode(true) as SVGSVGElement
@@ -275,13 +332,19 @@ export function resolveSvgCssVariables(svgEl: SVGSVGElement): string {
       ? rootComputed
       : getComputedStyle(liveEl)
 
-    cloneEl.removeAttribute(DIAGRAM_LINK_ATTRIBUTE)
-    cloneEl.removeAttribute(DIAGRAM_LOCAL_LINK_ATTRIBUTE)
-    // Preserve document-level accessibility role on the root `<svg>`; strip
-    // interactive `role="link"` / `tabindex` only from inner diagram wrappers.
-    if (i > 0)
-      cloneEl.removeAttribute('role')
-    cloneEl.removeAttribute('tabindex')
+    // Strip interactive wrapper attributes only from elements carrying
+    // app-injected diagram-link markers, leaving unrelated semantic roles
+    // (such as `role="group"` or `role="graphics-document document"`) intact.
+    const isDiagramLink = cloneEl.hasAttribute(DIAGRAM_LINK_ATTRIBUTE)
+      || cloneEl.hasAttribute(DIAGRAM_LOCAL_LINK_ATTRIBUTE)
+    if (isDiagramLink) {
+      cloneEl.removeAttribute(DIAGRAM_LINK_ATTRIBUTE)
+      cloneEl.removeAttribute(DIAGRAM_LOCAL_LINK_ATTRIBUTE)
+      cloneEl.removeAttribute(DIAGRAM_LINK_ACTIVE_ATTRIBUTE)
+      if (i > 0)
+        cloneEl.removeAttribute('role')
+      cloneEl.removeAttribute('tabindex')
+    }
 
     const styleAttr = cloneEl.getAttribute('style')
     if (styleAttr) {
@@ -304,7 +367,7 @@ export function resolveSvgCssVariables(svgEl: SVGSVGElement): string {
       const lowerName = name.toLowerCase()
       if (SKIP_VAR_ATTRS.has(lowerName) || lowerName.startsWith('aria-') || lowerName.startsWith('data-'))
         continue
-      const needsVar = attrVal.includes('var(')
+      const needsVar = VAR_FN_RE.test(attrVal)
       const needsComputedColor = COLOR_PROPS.has(lowerName)
         && (LIVE_COMPUTED_COLOR_FN_RE.test(attrVal) || CSS_COLOR4_FN_RE.test(attrVal) || RGB_SPACE_RE.test(attrVal))
       if (!needsVar && !needsComputedColor)
@@ -328,6 +391,7 @@ export function resolveSvgCssVariables(svgEl: SVGSVGElement): string {
     'var(--pele-bg, var(--lm-theme-card, var(--card, #ffffff)))',
     rootComputed,
     rootComputed,
+    { allowLiveComputedProp: false, probeContainer: svgEl.parentElement },
   ).trim() || '#ffffff'
   const box = parseViewBox(clone)
   if (box) {
@@ -370,25 +434,31 @@ export function resolveSvgMarkupCssVariables(
   }
 }
 
+export type ResolvedSvgSource
+  = | { svgEl: SVGSVGElement | null | undefined, svgMarkup?: string | undefined, hostParent?: HTMLElement | undefined }
+    | { svgEl?: SVGSVGElement | null | undefined, svgMarkup: string | undefined, hostParent?: HTMLElement | undefined }
+
 /**
- * Trigger a browser Blob download of `svgEl` as a standalone resolved `.svg` file.
+ * Resolve a live mounted `<svg>` when available, otherwise stage serialized
+ * sanitized SVG markup off-screen inside `hostParent` so scoped `[data-theme]`
+ * custom properties resolve identically. Returns `null` if neither yields an
+ * `<svg>`.
  */
-export function downloadResolvedSvgBlob(svgEl: SVGSVGElement, filename = 'diagram.svg'): void {
-  const svgString = resolveSvgCssVariables(svgEl)
-  triggerBlobDownload(new Blob([svgString], { type: SVG_MIME_TYPE }), filename)
+export function resolveSvgForExport(source: ResolvedSvgSource): string | null {
+  if (source.svgEl)
+    return resolveSvgCssVariables(source.svgEl)
+  if (source.svgMarkup !== undefined)
+    return resolveSvgMarkupCssVariables(source.svgMarkup, source.hostParent)
+  return null
 }
 
 /**
- * Stage serialized sanitized SVG markup off-screen inside `hostParent` and
- * trigger a browser Blob download of the resolved `.svg` file. No-ops cleanly
- * when `svgMarkup` contains no `<svg>`.
+ * Trigger a browser Blob download of a live `<svg>` or off-screen SVG markup
+ * as a standalone resolved `.svg` file. No-ops cleanly when `source` yields no
+ * `<svg>`.
  */
-export function downloadResolvedSvgMarkupBlob(
-  svgMarkup: string,
-  hostParent: HTMLElement | undefined,
-  filename = 'diagram.svg',
-): void {
-  const svgString = resolveSvgMarkupCssVariables(svgMarkup, hostParent)
+export function downloadResolvedSvgBlob(source: ResolvedSvgSource, filename = 'diagram.svg'): void {
+  const svgString = resolveSvgForExport(source)
   if (svgString === null)
     return
   triggerBlobDownload(new Blob([svgString], { type: SVG_MIME_TYPE }), filename)

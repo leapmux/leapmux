@@ -50,34 +50,6 @@ dialog.lm-panzoom-dialog::backdrop {
   user-select: none;
 }
 
-.lm-panzoom-dialog-close {
-  appearance: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: var(--lm-floating-toolbar-button);
-  height: var(--lm-floating-toolbar-button);
-  padding: 0;
-  margin: 0;
-  border: 0;
-  border-radius: var(--lm-radius-small);
-  background: transparent;
-  color: var(--lm-theme-muted-foreground);
-  cursor: pointer;
-  transition: background-color var(--lm-duration-fast) var(--lm-ease-fast),
-    color var(--lm-duration-fast) var(--lm-ease-fast);
-}
-
-.lm-panzoom-dialog-close:hover {
-  background-color: var(--lm-theme-muted);
-  color: var(--lm-theme-foreground);
-}
-
-.lm-panzoom-dialog-close:focus-visible {
-  outline: 2px solid var(--lm-theme-ring, var(--lm-theme-primary));
-  outline-offset: -2px;
-}
-
 .lm-panzoom-viewport {
   position: relative;
   flex: 1 1 auto;
@@ -113,6 +85,7 @@ dialog.lm-panzoom-dialog::backdrop {
   opacity: 1;
 }
 
+.lm-panzoom-dialog-close,
 .lm-panzoom-toolbar-btn,
 .lm-panzoom-toolbar-text-btn {
   appearance: none;
@@ -131,8 +104,13 @@ dialog.lm-panzoom-dialog::backdrop {
     color var(--lm-duration-fast) var(--lm-ease-fast);
 }
 
+.lm-panzoom-dialog-close,
 .lm-panzoom-toolbar-btn {
   width: var(--lm-floating-toolbar-button);
+}
+
+.lm-panzoom-dialog-close {
+  border-radius: var(--lm-radius-small);
 }
 
 .lm-panzoom-toolbar-text-btn {
@@ -149,6 +127,7 @@ dialog.lm-panzoom-dialog::backdrop {
   border-radius: 0 var(--lm-radius-small) var(--lm-radius-small) 0;
 }
 
+.lm-panzoom-dialog-close:hover,
 .lm-panzoom-toolbar-btn:hover,
 .lm-panzoom-toolbar-text-btn:hover {
   background-color: var(--lm-theme-muted);
@@ -159,6 +138,7 @@ dialog.lm-panzoom-dialog::backdrop {
   color: var(--lm-success-text);
 }
 
+.lm-panzoom-dialog-close:focus-visible,
 .lm-panzoom-toolbar-btn:focus-visible,
 .lm-panzoom-toolbar-text-btn:focus-visible {
   outline: 2px solid var(--lm-theme-ring, var(--lm-theme-primary));
@@ -217,6 +197,7 @@ dialog.lm-panzoom-dialog::backdrop {
 
 .lm-panzoom-surface svg a {
   cursor: pointer;
+  text-decoration: none;
 }
 
 .lm-panzoom-surface svg a:focus-visible {

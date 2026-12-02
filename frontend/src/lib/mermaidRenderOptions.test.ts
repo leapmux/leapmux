@@ -21,6 +21,7 @@ describe('mermaidRenderOptions', () => {
     expect(opts.links).toBe(true)
     expect(opts.linkSchemes).toEqual(['https', 'http'])
     expect(opts.linkSchemes).toEqual([...SITE_MERMAID_LINK_SCHEMES])
+    expect(opts.linkRel).toBe('noopener noreferrer')
     expect(opts.responsive).toBe(true)
     expect(opts.limit).toBe(MERMAID_SOURCE_LIMIT)
     expect(opts.maxEdges).toBe(MERMAID_MAX_EDGES)
@@ -43,6 +44,7 @@ describe('mermaidRenderOptions', () => {
     expect(withoutClock.linkSchemes).toEqual([...APP_MERMAID_LINK_SCHEMES])
     expect(withoutClock.linkSchemes).toContain('file')
     expect(withoutClock.linkSchemes).toContain('c')
+    expect(withoutClock.linkRel).toBe('noopener noreferrer nofollow')
     expect(withoutClock.limit).toBe(MERMAID_SOURCE_LIMIT)
     expect(withoutClock.maxEdges).toBe(MERMAID_MAX_EDGES)
     expect(withoutClock.outputLimit).toBe(MERMAID_OUTPUT_LIMIT)
@@ -54,5 +56,18 @@ describe('mermaidRenderOptions', () => {
       nowMs: 1_700_000_000_000,
     })
     expect(withClock.now).toBe(1_700_000_000_000)
+
+    const withZeroClock = buildAppPeleRenderOptions({ nowMs: 0 })
+    expect(withZeroClock.now).toBe(0)
+  })
+
+  it('omits optional fontFamily and fontFamilyMono keys when absent', () => {
+    const siteOpts = buildSitePeleRenderOptions({})
+    expect('fontFamily' in siteOpts).toBe(false)
+    expect('fontFamilyMono' in siteOpts).toBe(false)
+
+    const appOpts = buildAppPeleRenderOptions({})
+    expect('fontFamily' in appOpts).toBe(false)
+    expect('fontFamilyMono' in appOpts).toBe(false)
   })
 })

@@ -832,46 +832,52 @@ function sanitizeAttribute(tag: string, attr: string, rawVal: string): string | 
   return validator?.(rawVal)
 }
 
+function resolveAnchorElement(
+  rawHref: string | undefined,
+  options: SanitizePeleSvgOptions,
+): { tag: 'a' | 'g', attrs: Array<[string, string]> } {
+  if (options.linkMode === 'site') {
+    const classified = rawHref !== undefined
+      ? classifySiteDiagramHref(rawHref)
+      : null
+    if (classified === null)
+      return { tag: 'g', attrs: [] }
+    const attrs: Array<[string, string]> = [
+      ['href', classified.href],
+    ]
+    if (classified.kind === 'external')
+      attrs.push(['target', '_blank'], ['rel', 'noopener noreferrer'])
+    return { tag: 'a', attrs }
+  }
+  const verified = rawHref !== undefined
+    ? classifyAppDiagramLinkHref(rawHref, options.isLocalLink)
+    : undefined
+  return {
+    tag: 'g',
+    attrs: verified !== undefined
+      ? [verified]
+      : [],
+  }
+}
+
 function sanitizeElement(
   node: XmlElementNode,
   isRoot: boolean,
   options: SanitizePeleSvgOptions,
 ): XmlElementNode | null {
-  let targetTag = node.tag
-  const verifiedLinkAttrs: Array<[string, string]> = []
-  let allowSiteAnchor = false
+  let targetTag: string
+  let verifiedLinkAttrs: Array<[string, string]> = []
 
   if (node.tag === 'a') {
-    const rawHref = node.attrs.get('href')
-    if (options.linkMode === 'site') {
-      const classified = rawHref !== undefined
-        ? classifySiteDiagramHref(rawHref)
-        : null
-      if (classified !== null) {
-        targetTag = 'a'
-        allowSiteAnchor = true
-        verifiedLinkAttrs.push(['href', classified.href])
-        if (classified.kind === 'external') {
-          verifiedLinkAttrs.push(['target', '_blank'])
-          verifiedLinkAttrs.push(['rel', 'noopener noreferrer'])
-        }
-      }
-      else {
-        targetTag = 'g'
-      }
-    }
-    else {
-      targetTag = 'g'
-      if (rawHref !== undefined) {
-        const verified = classifyAppDiagramLinkHref(rawHref, options.isLocalLink)
-        if (verified !== undefined)
-          verifiedLinkAttrs.push(verified)
-      }
-    }
+    const resolved = resolveAnchorElement(node.attrs.get('href'), options)
+    targetTag = resolved.tag
+    verifiedLinkAttrs = resolved.attrs
   }
-
-  if (!allowSiteAnchor && !ALLOWED_ELEMENTS.has(targetTag))
-    return null
+  else {
+    if (!ALLOWED_ELEMENTS.has(node.tag))
+      return null
+    targetTag = node.tag
+  }
 
   const cleanAttrs = new Map<string, string>()
   for (const [attr, val] of node.attrs) {

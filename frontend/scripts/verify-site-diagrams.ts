@@ -6,14 +6,18 @@
  * `127.0.0.1` HTTP server with zero external network requests.
  */
 
-import type { Browser, BrowserContext, Download, Page, Route } from '@playwright/test'
+import type { Browser, BrowserContext, Download, Locator, Page, Route } from '@playwright/test'
 import type { IncomingMessage, Server, ServerResponse } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs'
+import type { ParsedTransform } from '../src/test-support/panZoom'
+import { ok as assert } from 'node:assert/strict'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { createRequire } from 'node:module'
 import { extname, join, relative, resolve, sep } from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { parseTransformString } from '../src/test-support/panZoom'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright-core') as typeof import('@playwright/test')
@@ -28,6 +32,10 @@ const INTERACTIVE_ROUTES = [
   '/docs/admin/cryptography/',
   '/docs/reference/troubleshooting/',
 ] as const
+
+const WIDE_DIAGRAM_ROUTE = '/docs/using/coding-agents/'
+const TROUBLESHOOTING_ROUTE = '/docs/reference/troubleshooting/'
+const MAX_CONCURRENT_CHECKS = 4
 
 const VIEWPORTS = [
   { name: 'desktop', width: 1280, height: 800 },
@@ -45,9 +53,12 @@ const STAGE_RESERVATION_REL_TOLERANCE = 0.12
 // Tolerance for comparing measured stage height against the CSS aspect-ratio
 // and max-height formula (subpixel layout rounding only).
 const STAGE_FORMULA_TOLERANCE_PX = 2
-// Wait past microtasks, animation frames, and any debounced theme observer
-// (the old jsDelivr loader used 150 ms) to catch delayed re-renders.
+// Observation window past microtasks, animation frames, and any debounced theme
+// observer (the old jsDelivr loader used 150 ms) to verify no delayed re-render fires.
 const THEME_TOGGLE_SETTLE_MS = 250
+const TRANSFORM_WAIT_TIMEOUT_MS = 5_000
+const WIDE_DIAGRAM_MIN_WIDTH_RATIO = 0.72
+const WIDE_DIAGRAM_MIN_WIDTH_CAP_PX = 640
 
 const MIME_TYPES: Readonly<Record<string, string>> = {
   '.html': 'text/html; charset=utf-8',
@@ -69,9 +80,16 @@ const MIME_TYPES: Readonly<Record<string, string>> = {
   '.wasm': 'application/wasm',
 }
 
-function assert(condition: unknown, message: string): asserts condition {
-  if (!condition)
-    throw new Error(message)
+async function runPool<T>(items: readonly T[], concurrency: number, worker: (item: T) => Promise<void>): Promise<void> {
+  let cursor = 0
+  const workerCount = Math.min(concurrency, items.length)
+  const workers = Array.from({ length: workerCount }, async () => {
+    while (cursor < items.length) {
+      const index = cursor++
+      await worker(items[index]!)
+    }
+  })
+  await Promise.all(workers)
 }
 
 function walkHtmlFiles(dir: string, out: string[] = []): string[] {
@@ -103,7 +121,7 @@ function findMermaidRoutes(publicDir: string): Array<{ route: string, cardCount:
   return routes
 }
 
-function resolveStaticFile(publicDir: string, rawPathname: string): { status: number, filePath?: string, contentType?: string } {
+async function resolveStaticFile(publicDir: string, rawPathname: string): Promise<{ status: number, filePath?: string, contentType?: string }> {
   const resolvedRoot = resolve(publicDir)
   let pathname: string
   try {
@@ -116,10 +134,18 @@ function resolveStaticFile(publicDir: string, rawPathname: string): { status: nu
   let candidate = resolve(resolvedRoot, relativePath)
   if (candidate !== resolvedRoot && !candidate.startsWith(`${resolvedRoot}${sep}`))
     return { status: 403 }
-  if (existsSync(candidate) && statSync(candidate).isDirectory())
-    candidate = join(candidate, 'index.html')
-  if (!existsSync(candidate) || !statSync(candidate).isFile())
+  try {
+    let info = await stat(candidate)
+    if (info.isDirectory()) {
+      candidate = join(candidate, 'index.html')
+      info = await stat(candidate)
+    }
+    if (!info.isFile())
+      return { status: 404 }
+  }
+  catch {
     return { status: 404 }
+  }
   return {
     status: 200,
     filePath: candidate,
@@ -128,18 +154,26 @@ function resolveStaticFile(publicDir: string, rawPathname: string): { status: nu
 }
 
 function startStaticSiteServer(publicDir: string): Promise<{ server: Server, baseUrl: string }> {
-  const server = createServer((req: IncomingMessage, res: ServerResponse) => {
-    const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
-    const resolved = resolveStaticFile(publicDir, reqUrl.pathname)
-    if (resolved.status !== 200 || !resolved.filePath) {
-      res.writeHead(resolved.status)
-      res.end(resolved.status === 404
-        ? 'Not Found'
-        : 'Error')
-      return
+  const server = createServer(async (req: IncomingMessage, res: ServerResponse) => {
+    try {
+      const reqUrl = new URL(req.url ?? '/', 'http://127.0.0.1')
+      const resolved = await resolveStaticFile(publicDir, reqUrl.pathname)
+      if (resolved.status !== 200 || !resolved.filePath) {
+        res.writeHead(resolved.status)
+        res.end(resolved.status === 404
+          ? 'Not Found'
+          : 'Error')
+        return
+      }
+      const body = await readFile(resolved.filePath)
+      res.writeHead(200, { 'Content-Type': resolved.contentType! })
+      res.end(body)
     }
-    res.writeHead(200, { 'Content-Type': resolved.contentType! })
-    res.end(readFileSync(resolved.filePath))
+    catch {
+      if (!res.headersSent)
+        res.writeHead(500)
+      res.end('Internal Server Error')
+    }
   })
 
   return new Promise((resolveServer, rejectServer) => {
@@ -211,12 +245,12 @@ async function createIsolatedContext(
     }
     if (url.startsWith('https://leapmux.dev/')) {
       const parsed = new URL(url)
-      const resolved = resolveStaticFile(PUBLIC_DIR, parsed.pathname)
+      const resolved = await resolveStaticFile(PUBLIC_DIR, parsed.pathname)
       if (resolved.status === 200 && resolved.filePath) {
         await route.fulfill({
           status: 200,
           contentType: resolved.contentType!,
-          body: readFileSync(resolved.filePath),
+          body: await readFile(resolved.filePath),
         })
         return
       }
@@ -298,6 +332,23 @@ async function waitForAllCardsRendered(page: Page, expectedCount: number, contex
 
 async function checkSvgOverflows(page: Page): Promise<string[]> {
   return page.evaluate(() => {
+    const specs = [
+      {
+        groupSelector: '.pele-edge-label',
+        shapeSelector: 'rect',
+        tolerance: 1.5,
+        kind: 'edge label',
+        targetName: 'backdrop',
+      },
+      {
+        groupSelector: '.pele-node',
+        shapeSelector: 'rect, polygon, circle, ellipse, path',
+        tolerance: 2,
+        kind: 'node',
+        targetName: 'node shape',
+      },
+    ] as const
+
     const issues: string[] = []
     const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-lm-mermaid-card]'))
     cards.forEach((card, cardIndex) => {
@@ -312,53 +363,30 @@ async function checkSvgOverflows(page: Page): Promise<string[]> {
         return
       }
 
-      // Check every Pele edge-label backdrop rect against its sibling text.
-      const edgeLabels = Array.from(svg.querySelectorAll<SVGGElement>('.pele-edge-label'))
-      edgeLabels.forEach((group, labelIdx) => {
-        const rect = group.querySelector<SVGRectElement>('rect')
-        const texts = Array.from(group.querySelectorAll<SVGTextElement>('text'))
-        if (!rect || texts.length === 0)
-          return
-        const box = rect.getBoundingClientRect()
-        if (box.width <= 0 || box.height <= 0)
-          return
-        for (const text of texts) {
-          const tb = text.getBoundingClientRect()
-          if (tb.width <= 0 || tb.height <= 0)
-            continue
-          const overflowX = Math.max(box.left - tb.left, tb.right - box.right)
-          const overflowY = Math.max(box.top - tb.top, tb.bottom - box.bottom)
-          if (overflowX > 1.5 || overflowY > 1.5) {
-            issues.push(
-              `card #${cardIndex + 1} edge label #${labelIdx + 1} (${JSON.stringify(text.textContent?.trim() ?? '')}): overflows backdrop by (${overflowX.toFixed(1)}px, ${overflowY.toFixed(1)}px)`,
-            )
+      for (const spec of specs) {
+        const groups = Array.from(svg.querySelectorAll<SVGGElement>(spec.groupSelector))
+        groups.forEach((group, groupIdx) => {
+          const shape = group.querySelector<SVGGraphicsElement>(spec.shapeSelector)
+          const texts = Array.from(group.querySelectorAll<SVGTextElement>('text'))
+          if (!shape || texts.length === 0)
+            return
+          const box = shape.getBoundingClientRect()
+          if (box.width <= 0 || box.height <= 0)
+            return
+          for (const text of texts) {
+            const tb = text.getBoundingClientRect()
+            if (tb.width <= 0 || tb.height <= 0)
+              continue
+            const overflowX = Math.max(box.left - tb.left, tb.right - box.right)
+            const overflowY = Math.max(box.top - tb.top, tb.bottom - box.bottom)
+            if (overflowX > spec.tolerance || overflowY > spec.tolerance) {
+              issues.push(
+                `card #${cardIndex + 1} ${spec.kind} #${groupIdx + 1} (${JSON.stringify(text.textContent?.trim() ?? '')}): overflows ${spec.targetName} by (${overflowX.toFixed(1)}px, ${overflowY.toFixed(1)}px)`,
+              )
+            }
           }
-        }
-      })
-
-      // Check every Pele node rect/polygon/circle/ellipse shape against its label text.
-      const nodes = Array.from(svg.querySelectorAll<SVGGElement>('.pele-node'))
-      nodes.forEach((group, nodeIdx) => {
-        const shape = group.querySelector<SVGGraphicsElement>('rect, polygon, circle, ellipse, path')
-        const texts = Array.from(group.querySelectorAll<SVGTextElement>('text'))
-        if (!shape || texts.length === 0)
-          return
-        const box = shape.getBoundingClientRect()
-        if (box.width <= 0 || box.height <= 0)
-          return
-        for (const text of texts) {
-          const tb = text.getBoundingClientRect()
-          if (tb.width <= 0 || tb.height <= 0)
-            continue
-          const overflowX = Math.max(box.left - tb.left, tb.right - box.right)
-          const overflowY = Math.max(box.top - tb.top, tb.bottom - box.bottom)
-          if (overflowX > 2 || overflowY > 2) {
-            issues.push(
-              `card #${cardIndex + 1} node #${nodeIdx + 1} (${JSON.stringify(text.textContent?.trim() ?? '')}): overflows node shape by (${overflowX.toFixed(1)}px, ${overflowY.toFixed(1)}px)`,
-            )
-          }
-        }
-      })
+        })
+      }
     })
     return issues
   })
@@ -372,7 +400,7 @@ function parseXmlAttr(attrs: string, name: string): string | null {
 async function verifyDownloadedSvg(download: Download, label: string): Promise<void> {
   const path = await download.path()
   assert(path, `${label}: download did not produce a file path`)
-  const content = readFileSync(path, 'utf8')
+  const content = await readFile(path, 'utf8')
   assert(content.includes('<svg'), `${label}: downloaded file does not contain <svg`)
   assert((content.match(/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g) ?? []).length === 1, `${label}: expected single SVG xmlns`)
   assert(!content.includes('var(--pele-'), `${label}: downloaded SVG still contains unresolved var(--pele-*)`)
@@ -406,31 +434,78 @@ async function verifyDownloadedSvg(download: Download, label: string): Promise<v
   )
 }
 
+async function clickAndVerifySvgDownload(page: Page, trigger: Locator, label: string): Promise<void> {
+  const [download] = await Promise.all([
+    page.waitForEvent('download'),
+    trigger.click(),
+  ])
+  await verifyDownloadedSvg(download, label)
+}
+
+async function assertExpandFocusRestored(page: Page, label: string, triggerName: string): Promise<void> {
+  const restored = await page.evaluate(() => document.activeElement?.hasAttribute('data-lm-mermaid-expand') === true)
+  assert(restored, `${label}: closing dialog via ${triggerName} did not restore focus to Expand button`)
+}
+
+async function readSurfaceTransform(dialog: Locator): Promise<ParsedTransform | null> {
+  const raw = await dialog.locator('[data-lm-panzoom-surface]').evaluate(el => (el as HTMLElement).style.transform)
+  if (!raw)
+    return null
+  try {
+    return parseTransformString(raw)
+  }
+  catch {
+    return null
+  }
+}
+
+async function waitForSurfaceTransform(
+  page: Page,
+  dialog: Locator,
+  predicate: (transform: ParsedTransform) => boolean,
+  label: string,
+): Promise<ParsedTransform> {
+  const deadline = Date.now() + TRANSFORM_WAIT_TIMEOUT_MS
+  let latest: ParsedTransform | null = null
+  while (true) {
+    latest = await readSurfaceTransform(dialog)
+    if (latest !== null && predicate(latest))
+      return latest
+    if (Date.now() >= deadline)
+      throw new Error(`${label}: surface transform did not settle (last: ${JSON.stringify(latest)})`)
+    await page.evaluate(() => new Promise<void>(resolveFrame => requestAnimationFrame(() => resolveFrame())))
+  }
+}
+
 async function verifyAllMermaidPages(
   browser: Browser,
   baseUrl: string,
   mermaidRoutes: ReadonlyArray<{ route: string, cardCount: number }>,
 ): Promise<void> {
-  for (const theme of THEMES) {
+  await Promise.all(THEMES.map(async (theme) => {
     const context = await createIsolatedContext(browser, { width: 1280, height: 800, theme })
     try {
-      const page = await context.newPage()
-      for (const { route, cardCount } of mermaidRoutes) {
-        const label = `${route} [desktop/${theme}]`
-        const tracker = attachPageTrackers(page)
-        await page.goto(`${baseUrl}${route}`, { waitUntil: 'networkidle' })
-        await applyThemeClass(page, theme)
-        await waitForAllCardsRendered(page, cardCount, label)
-        const overflows = await checkSvgOverflows(page)
-        assert(overflows.length === 0, `${label}: SVG label overflows detected:\n  - ${overflows.join('\n  - ')}`)
-        assertCleanTracker(tracker, label)
-        page.removeAllListeners()
-      }
+      await runPool(mermaidRoutes, Math.max(1, Math.floor(MAX_CONCURRENT_CHECKS / THEMES.length)), async ({ route, cardCount }) => {
+        const page = await context.newPage()
+        try {
+          const label = `${route} [desktop/${theme}]`
+          const tracker = attachPageTrackers(page)
+          await page.goto(`${baseUrl}${route}`, { waitUntil: 'networkidle' })
+          await applyThemeClass(page, theme)
+          await waitForAllCardsRendered(page, cardCount, label)
+          const overflows = await checkSvgOverflows(page)
+          assert(overflows.length === 0, `${label}: SVG label overflows detected:\n  - ${overflows.join('\n  - ')}`)
+          assertCleanTracker(tracker, label)
+        }
+        finally {
+          await page.close()
+        }
+      })
     }
     finally {
       await context.close()
     }
-  }
+  }))
 }
 
 interface PendingStageMeasurement {
@@ -547,6 +622,275 @@ async function loadPageAndMeasurePendingStages(
   return { pendingSnapshot, mermaidScriptRequested }
 }
 
+async function verifyStageReservationAndCls(
+  page: Page,
+  pendingSnapshot: PendingPageSnapshot,
+  mermaidScriptRequested: boolean,
+  cardCount: number,
+  label: string,
+): Promise<void> {
+  // Let Chromium paint the rendered SVGs so PerformanceObserver records any layout shifts.
+  await page.evaluate(() => new Promise<void>((resolveFrame) => {
+    requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame()))
+  }))
+
+  const renderedMetrics = await page.evaluate(() => {
+    const cls = (window as unknown as { __lmClsScore?: number }).__lmClsScore ?? 0
+    const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-lm-mermaid-card]'))
+    const stages = cards.map((card) => {
+      const stage = card.querySelector<HTMLElement>('[data-lm-mermaid-stage]')
+      const svg = stage?.querySelector<SVGSVGElement>('svg')
+      if (!stage || !svg) {
+        return {
+          stageHeight: 0,
+          svgHeight: 0,
+          paddingY: 0,
+          maxHeight: Number.NaN,
+        }
+      }
+      const cs = getComputedStyle(stage)
+      const paddingTop = Number.parseFloat(cs.paddingTop) || 0
+      const paddingBottom = Number.parseFloat(cs.paddingBottom) || 0
+      return {
+        stageHeight: stage.getBoundingClientRect().height,
+        svgHeight: svg.getBoundingClientRect().height,
+        paddingY: paddingTop + paddingBottom,
+        maxHeight: Number.parseFloat(cs.maxHeight),
+      }
+    })
+    return { cls, stages }
+  })
+
+  assert(mermaidScriptRequested, `${label}: expected page to request /js/generated/mermaid-card*.js`)
+  assert(pendingSnapshot.hasJsClass, `${label}: html missing lm-mermaid-js class before mermaid-card.js ran`)
+  assert(
+    pendingSnapshot.stages.length === cardCount && renderedMetrics.stages.length === cardCount,
+    `${label}: Mermaid card count changed between pending (${pendingSnapshot.stages.length}) and rendered (${renderedMetrics.stages.length})`,
+  )
+
+  for (let i = 0; i < cardCount; i++) {
+    const cardLabel = `${label} card #${i + 1}`
+    const pending = pendingSnapshot.stages[i]!
+    const rendered = renderedMetrics.stages[i]!
+
+    assert(pending.state === 'pending', `${cardLabel}: expected initial state "pending", got ${JSON.stringify(pending.state)}`)
+    assert(pending.childElementCount === 0, `${cardLabel}: stage had ${pending.childElementCount} children before mermaid-card.js ran`)
+    assert(pending.hintW !== null && pending.hintH !== null, `${cardLabel}: missing --lm-mermaid-w/--lm-mermaid-h inline hints`)
+    assert(
+      Number.isFinite(pending.maxHeight) && pending.maxHeight > pending.paddingY,
+      `${cardLabel}: invalid pending stage max-height (${pending.maxHeight})`,
+    )
+    assert(
+      pending.stageHeight > pending.paddingY,
+      `${cardLabel}: pending stage collapsed to padding-only height (${pending.stageHeight.toFixed(2)}px <= ${pending.paddingY.toFixed(2)}px)`,
+    )
+
+    const minFloor = Math.min(pending.hintW * WIDE_DIAGRAM_MIN_WIDTH_RATIO, WIDE_DIAGRAM_MIN_WIDTH_CAP_PX)
+    const spacerWidth = Math.max(Math.min(pending.contentWidth, pending.hintW), minFloor)
+    const expectedPendingHeight = Math.min(
+      spacerWidth * (pending.hintH / pending.hintW) + pending.paddingY,
+      pending.maxHeight,
+    )
+    const formulaDiff = Math.abs(pending.stageHeight - expectedPendingHeight)
+    assert(
+      formulaDiff <= STAGE_FORMULA_TOLERANCE_PX,
+      `${cardLabel}: pending stage height (${pending.stageHeight.toFixed(2)}px) diverged from CSS aspect-ratio reservation (${expectedPendingHeight.toFixed(2)}px, diff ${formulaDiff.toFixed(2)}px)`,
+    )
+
+    assert(
+      Number.isFinite(rendered.maxHeight) && rendered.maxHeight > rendered.paddingY,
+      `${cardLabel}: invalid rendered stage max-height (${rendered.maxHeight})`,
+    )
+    const expectedRenderedStageHeight = Math.min(rendered.svgHeight + rendered.paddingY, rendered.maxHeight)
+    const renderedFormulaDiff = Math.abs(rendered.stageHeight - expectedRenderedStageHeight)
+    assert(
+      renderedFormulaDiff <= STAGE_FORMULA_TOLERANCE_PX,
+      `${cardLabel}: rendered stage height (${rendered.stageHeight.toFixed(2)}px) diverged from clamped <svg> height (${expectedRenderedStageHeight.toFixed(2)}px)`,
+    )
+
+    const heightDiff = Math.abs(pending.stageHeight - rendered.stageHeight)
+    const maxAllowedDiff = Math.max(STAGE_RESERVATION_ABS_TOLERANCE_PX, rendered.stageHeight * STAGE_RESERVATION_REL_TOLERANCE)
+    assert(
+      heightDiff <= maxAllowedDiff,
+      `${cardLabel}: pre-render stage height (${pending.stageHeight.toFixed(2)}px) did not match rendered stage height (${rendered.stageHeight.toFixed(2)}px, svg ${rendered.svgHeight.toFixed(2)}px, diff ${heightDiff.toFixed(2)}px > ${maxAllowedDiff.toFixed(2)}px)`,
+    )
+  }
+  assert(renderedMetrics.cls < 0.1, `${label}: CLS too high (${renderedMetrics.cls.toFixed(4)})`)
+}
+
+async function verifyThemeTogglePreservesSvgs(page: Page, cardCount: number, label: string): Promise<void> {
+  const themeToggleStart = await page.evaluate(() => {
+    const svgs = Array.from(document.querySelectorAll<SVGSVGElement>('[data-lm-mermaid-stage] svg'))
+    const allHaveChildren = svgs.every(svg => svg.firstElementChild !== null)
+    svgs.forEach((svg, idx) => {
+      const markedSvg = svg as SVGSVGElement & { __lmSvgMarker?: string }
+      markedSvg.__lmSvgMarker = `svg-${idx}`
+      const firstChild = svg.firstElementChild as (Element & { __lmSvgChildMarker?: string }) | null
+      if (firstChild)
+        firstChild.__lmSvgChildMarker = `child-${idx}`
+    })
+    const originalDark = document.documentElement.classList.contains('dark')
+    const beforeBg = getComputedStyle(document.documentElement).getPropertyValue('--pele-bg').trim()
+    const beforeFg = getComputedStyle(document.documentElement).getPropertyValue('--pele-fg').trim()
+    document.documentElement.classList.toggle('dark', !originalDark)
+    const afterBg = getComputedStyle(document.documentElement).getPropertyValue('--pele-bg').trim()
+    const afterFg = getComputedStyle(document.documentElement).getPropertyValue('--pele-fg').trim()
+    return {
+      svgCount: svgs.length,
+      allHaveChildren,
+      originalDark,
+      beforeBg,
+      afterBg,
+      beforeFg,
+      afterFg,
+    }
+  })
+
+  assert(
+    themeToggleStart.svgCount === cardCount,
+    `${label}: expected ${cardCount} rendered SVGs for theme toggle check, found ${themeToggleStart.svgCount}`,
+  )
+  assert(themeToggleStart.allHaveChildren, `${label}: rendered <svg> had no child elements before theme toggle`)
+  assert(
+    themeToggleStart.beforeBg.length > 0 && themeToggleStart.afterBg.length > 0 && themeToggleStart.beforeBg !== themeToggleStart.afterBg,
+    `${label}: --pele-bg did not change immediately on theme toggle (${themeToggleStart.beforeBg} -> ${themeToggleStart.afterBg})`,
+  )
+  assert(
+    themeToggleStart.beforeFg.length > 0 && themeToggleStart.afterFg.length > 0 && themeToggleStart.beforeFg !== themeToggleStart.afterFg,
+    `${label}: --pele-fg did not change immediately on theme toggle (${themeToggleStart.beforeFg} -> ${themeToggleStart.afterFg})`,
+  )
+
+  // Keep `.dark` toggled past microtasks and any debounced observer window before verifying node identity.
+  await page.waitForTimeout(THEME_TOGGLE_SETTLE_MS)
+
+  const themeToggleSettled = await page.evaluate((originalDark) => {
+    const svgs = Array.from(document.querySelectorAll<SVGSVGElement>('[data-lm-mermaid-stage] svg'))
+    const preservedAll = svgs.every((svg, idx) => {
+      const sameSvg = (svg as SVGSVGElement & { __lmSvgMarker?: string }).__lmSvgMarker === `svg-${idx}`
+      const sameFirstChild = (svg.firstElementChild as (Element & { __lmSvgChildMarker?: string }) | null)?.__lmSvgChildMarker === `child-${idx}`
+      return sameSvg && sameFirstChild
+    })
+    const settledBg = getComputedStyle(document.documentElement).getPropertyValue('--pele-bg').trim()
+    const settledFg = getComputedStyle(document.documentElement).getPropertyValue('--pele-fg').trim()
+    document.documentElement.classList.toggle('dark', originalDark)
+    const restoredBg = getComputedStyle(document.documentElement).getPropertyValue('--pele-bg').trim()
+    const restoredFg = getComputedStyle(document.documentElement).getPropertyValue('--pele-fg').trim()
+    return {
+      svgCount: svgs.length,
+      preservedAll,
+      settledBg,
+      settledFg,
+      restoredBg,
+      restoredFg,
+    }
+  }, themeToggleStart.originalDark)
+
+  assert(
+    themeToggleSettled.svgCount === cardCount && themeToggleSettled.preservedAll,
+    `${label}: theme toggle destroyed or re-rendered <svg> after ${THEME_TOGGLE_SETTLE_MS}ms`,
+  )
+  assert(
+    themeToggleSettled.settledBg === themeToggleStart.afterBg && themeToggleSettled.settledFg === themeToggleStart.afterFg,
+    `${label}: --pele-bg/--pele-fg drifted while theme stayed toggled`,
+  )
+  assert(
+    themeToggleSettled.restoredBg === themeToggleStart.beforeBg && themeToggleSettled.restoredFg === themeToggleStart.beforeFg,
+    `${label}: --pele-bg/--pele-fg did not restore after toggling theme back`,
+  )
+}
+
+async function verifyCardControlsAndProseIsolation(page: Page, firstCard: Locator, label: string): Promise<string> {
+  const hasNotProse = await firstCard.evaluate(el => el.classList.contains('not-prose'))
+  assert(hasNotProse, `${label}: Mermaid card figure must carry not-prose to block Hextra prose leakage`)
+
+  const rawSource = (await firstCard.locator('[data-lm-mermaid-source-text]').textContent()) ?? ''
+  assert(rawSource.trim().length > 0, `${label}: empty card source`)
+
+  await firstCard.locator('[data-lm-mermaid-copy]').click()
+  const copied = await page.evaluate(() => (window as unknown as { __lmLastCopied?: string }).__lmLastCopied ?? '')
+  assert(copied === rawSource, `${label}: inline Copy did not copy raw Mermaid source`)
+
+  await clickAndVerifySvgDownload(page, firstCard.locator('[data-lm-mermaid-download]'), `${label} inline diagram download`)
+
+  await firstCard.locator('[data-lm-mermaid-view="source"]').click()
+  assert(await firstCard.getAttribute('data-lm-mermaid-state') === 'source', `${label}: failed to switch to Source view`)
+  assert(await firstCard.locator('[data-lm-mermaid-source]').isVisible(), `${label}: Source panel not visible`)
+  assert(!(await firstCard.locator('[data-lm-mermaid-stage]').isVisible()), `${label}: Stage should hide in Source view`)
+  const preFontWeight = await firstCard.locator('.lm-mermaid-source pre').evaluate(el => getComputedStyle(el).fontWeight)
+  assert(preFontWeight === '400', `${label}: Source <pre> font-weight leaked prose style (got ${preFontWeight})`)
+
+  await clickAndVerifySvgDownload(page, firstCard.locator('[data-lm-mermaid-download]'), `${label} source-view download`)
+
+  await firstCard.locator('[data-lm-mermaid-view="diagram"]').click()
+  assert(await firstCard.getAttribute('data-lm-mermaid-state') === 'diagram', `${label}: failed to switch back to Diagram view`)
+
+  return rawSource
+}
+
+async function verifyDialogPanZoom(page: Page, firstCard: Locator, rawSource: string, label: string): Promise<void> {
+  const expandBtn = firstCard.locator('[data-lm-mermaid-expand]')
+  await expandBtn.click()
+  const dialog = page.locator('dialog.lm-panzoom-dialog')
+  await dialog.waitFor({ state: 'visible' })
+  const isModal = await dialog.evaluate(el => el.matches(':modal'))
+  assert(isModal, `${label}: expanded dialog is not modal`)
+
+  await dialog.locator('[data-lm-panzoom-actual]').click()
+  const atActual = await waitForSurfaceTransform(page, dialog, t => Math.abs(t.scale - 1) < 0.001, `${label}: 100% scale`)
+  assert(await dialog.locator('[data-lm-panzoom-label]').textContent() === '100%', `${label}: 100% button did not set label to 100%`)
+
+  await dialog.locator('[data-lm-panzoom-in]').click()
+  const afterIn = await waitForSurfaceTransform(page, dialog, t => t.scale > atActual.scale + 0.1, `${label}: Zoom in`)
+
+  await dialog.locator('[data-lm-panzoom-out]').click()
+  await waitForSurfaceTransform(page, dialog, t => t.scale < afterIn.scale - 0.1, `${label}: Zoom out`)
+
+  // Wheel pan and Ctrl+wheel zoom on the viewport.
+  const vpBox = await dialog.locator('[data-lm-panzoom-viewport]').boundingBox()
+  assert(vpBox !== null && vpBox.width > 0 && vpBox.height > 0, `${label}: dialog viewport has no box`)
+  await page.mouse.move(vpBox.x + vpBox.width / 2, vpBox.y + vpBox.height / 2)
+  const beforePan = await readSurfaceTransform(dialog)
+  assert(beforePan !== null, `${label}: missing surface transform before wheel pan`)
+  await page.mouse.wheel(40, 30)
+  const afterPan = await waitForSurfaceTransform(
+    page,
+    dialog,
+    t => t.x !== beforePan.x || t.y !== beforePan.y,
+    `${label}: wheel pan`,
+  )
+
+  await page.keyboard.down('Control')
+  await page.mouse.wheel(0, -100)
+  await page.keyboard.up('Control')
+  await waitForSurfaceTransform(page, dialog, t => t.scale > afterPan.scale + 0.005, `${label}: Ctrl+wheel zoom`)
+
+  // Fit button recenters pan to (0, 0).
+  await dialog.locator('[data-lm-panzoom-fit]').click()
+  await waitForSurfaceTransform(page, dialog, t => Math.abs(t.x) < 1 && Math.abs(t.y) < 1, `${label}: Fit recenter`)
+
+  // Dialog Copy & Download.
+  await page.evaluate(() => {
+    ;(window as unknown as { __lmLastCopied?: string }).__lmLastCopied = ''
+  })
+  await dialog.locator('[data-lm-panzoom-copy]').click()
+  const dialogCopied = await page.evaluate(() => (window as unknown as { __lmLastCopied?: string }).__lmLastCopied ?? '')
+  assert(dialogCopied === rawSource, `${label}: dialog Copy did not copy raw Mermaid source`)
+
+  await clickAndVerifySvgDownload(page, dialog.locator('[data-lm-panzoom-download]'), `${label} dialog SVG download`)
+
+  // Close via [X] restores focus to Expand button.
+  await dialog.locator('[data-lm-panzoom-close]').click()
+  await dialog.waitFor({ state: 'hidden' })
+  await assertExpandFocusRestored(page, label, '[X]')
+
+  // Re-open and close via Escape restores focus to Expand button.
+  await expandBtn.click()
+  await dialog.waitFor({ state: 'visible' })
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'hidden' })
+  await assertExpandFocusRestored(page, label, 'Escape')
+}
+
 async function verifyInteractivePage(
   browser: Browser,
   baseUrl: string,
@@ -571,326 +915,133 @@ async function verifyInteractivePage(
     assert(cardCount > 0, `${label}: expected at least one Mermaid card`)
     await waitForAllCardsRendered(page, cardCount, label)
 
-    // Let Chromium paint the rendered SVGs so PerformanceObserver records any layout shifts.
-    await page.evaluate(() => new Promise<void>((resolveFrame) => {
-      requestAnimationFrame(() => requestAnimationFrame(() => resolveFrame()))
-    }))
+    await verifyStageReservationAndCls(page, pendingSnapshot, mermaidScriptRequested, cardCount, label)
+    await verifyThemeTogglePreservesSvgs(page, cardCount, label)
 
-    // 1. Pre-render stage height reservation & low CLS.
-    const renderedMetrics = await page.evaluate(() => {
-      const cls = (window as unknown as { __lmClsScore?: number }).__lmClsScore ?? 0
-      const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-lm-mermaid-card]'))
-      const stages = cards.map((card) => {
-        const stage = card.querySelector<HTMLElement>('[data-lm-mermaid-stage]')
-        const svg = stage?.querySelector<SVGSVGElement>('svg')
-        if (!stage || !svg) {
-          return {
-            stageHeight: 0,
-            svgHeight: 0,
-            paddingY: 0,
-            maxHeight: Number.NaN,
-          }
-        }
-        const cs = getComputedStyle(stage)
-        const paddingTop = Number.parseFloat(cs.paddingTop) || 0
-        const paddingBottom = Number.parseFloat(cs.paddingBottom) || 0
-        return {
-          stageHeight: stage.getBoundingClientRect().height,
-          svgHeight: svg.getBoundingClientRect().height,
-          paddingY: paddingTop + paddingBottom,
-          maxHeight: Number.parseFloat(cs.maxHeight),
-        }
-      })
-      return { cls, stages }
-    })
-    assert(mermaidScriptRequested, `${label}: expected page to request /js/generated/mermaid-card*.js`)
-    assert(pendingSnapshot.hasJsClass, `${label}: html missing lm-mermaid-js class before mermaid-card.js ran`)
-    assert(
-      pendingSnapshot.stages.length === cardCount && renderedMetrics.stages.length === cardCount,
-      `${label}: Mermaid card count changed between pending (${pendingSnapshot.stages.length}) and rendered (${renderedMetrics.stages.length})`,
-    )
-    for (let i = 0; i < cardCount; i++) {
-      const cardLabel = `${label} card #${i + 1}`
-      const pending = pendingSnapshot.stages[i]!
-      const rendered = renderedMetrics.stages[i]!
-
-      assert(pending.state === 'pending', `${cardLabel}: expected initial state "pending", got ${JSON.stringify(pending.state)}`)
-      assert(pending.childElementCount === 0, `${cardLabel}: stage had ${pending.childElementCount} children before mermaid-card.js ran`)
-      assert(pending.hintW !== null && pending.hintH !== null, `${cardLabel}: missing --lm-mermaid-w/--lm-mermaid-h inline hints`)
-      assert(
-        Number.isFinite(pending.maxHeight) && pending.maxHeight > pending.paddingY,
-        `${cardLabel}: invalid pending stage max-height (${pending.maxHeight})`,
-      )
-      assert(
-        pending.stageHeight > pending.paddingY,
-        `${cardLabel}: pending stage collapsed to padding-only height (${pending.stageHeight.toFixed(2)}px <= ${pending.paddingY.toFixed(2)}px)`,
-      )
-
-      const spacerWidth = Math.min(pending.contentWidth, pending.hintW)
-      const expectedPendingHeight = Math.min(
-        spacerWidth * (pending.hintH / pending.hintW) + pending.paddingY,
-        pending.maxHeight,
-      )
-      const formulaDiff = Math.abs(pending.stageHeight - expectedPendingHeight)
-      assert(
-        formulaDiff <= STAGE_FORMULA_TOLERANCE_PX,
-        `${cardLabel}: pending stage height (${pending.stageHeight.toFixed(2)}px) diverged from CSS aspect-ratio reservation (${expectedPendingHeight.toFixed(2)}px, diff ${formulaDiff.toFixed(2)}px)`,
-      )
-
-      assert(
-        Number.isFinite(rendered.maxHeight) && rendered.maxHeight > rendered.paddingY,
-        `${cardLabel}: invalid rendered stage max-height (${rendered.maxHeight})`,
-      )
-      const expectedRenderedStageHeight = Math.min(rendered.svgHeight + rendered.paddingY, rendered.maxHeight)
-      const renderedFormulaDiff = Math.abs(rendered.stageHeight - expectedRenderedStageHeight)
-      assert(
-        renderedFormulaDiff <= STAGE_FORMULA_TOLERANCE_PX,
-        `${cardLabel}: rendered stage height (${rendered.stageHeight.toFixed(2)}px) diverged from clamped <svg> height (${expectedRenderedStageHeight.toFixed(2)}px)`,
-      )
-
-      const heightDiff = Math.abs(pending.stageHeight - rendered.stageHeight)
-      const maxAllowedDiff = Math.max(STAGE_RESERVATION_ABS_TOLERANCE_PX, rendered.stageHeight * STAGE_RESERVATION_REL_TOLERANCE)
-      assert(
-        heightDiff <= maxAllowedDiff,
-        `${cardLabel}: pre-render stage height (${pending.stageHeight.toFixed(2)}px) did not match rendered stage height (${rendered.stageHeight.toFixed(2)}px, svg ${rendered.svgHeight.toFixed(2)}px, diff ${heightDiff.toFixed(2)}px > ${maxAllowedDiff.toFixed(2)}px)`,
-      )
-    }
-    assert(renderedMetrics.cls < 0.1, `${label}: CLS too high (${renderedMetrics.cls.toFixed(4)})`)
-
-    // 2. Light/dark theme toggle updates --pele-bg / --pele-fg immediately without destroying or re-rendering <svg>.
-    const themeToggleStart = await page.evaluate(() => {
-      const svgs = Array.from(document.querySelectorAll<SVGSVGElement>('[data-lm-mermaid-stage] svg'))
-      const allHaveChildren = svgs.every(svg => svg.firstElementChild !== null)
-      svgs.forEach((svg, idx) => {
-        const markedSvg = svg as SVGSVGElement & { __lmSvgMarker?: string }
-        markedSvg.__lmSvgMarker = `svg-${idx}`
-        const firstChild = svg.firstElementChild as (Element & { __lmSvgChildMarker?: string }) | null
-        if (firstChild)
-          firstChild.__lmSvgChildMarker = `child-${idx}`
-      })
-      const originalDark = document.documentElement.classList.contains('dark')
-      const beforeBg = getComputedStyle(document.documentElement).getPropertyValue('--pele-bg').trim()
-      const beforeFg = getComputedStyle(document.documentElement).getPropertyValue('--pele-fg').trim()
-      document.documentElement.classList.toggle('dark', !originalDark)
-      const afterBg = getComputedStyle(document.documentElement).getPropertyValue('--pele-bg').trim()
-      const afterFg = getComputedStyle(document.documentElement).getPropertyValue('--pele-fg').trim()
-      return {
-        svgCount: svgs.length,
-        allHaveChildren,
-        originalDark,
-        beforeBg,
-        afterBg,
-        beforeFg,
-        afterFg,
-      }
-    })
-    assert(
-      themeToggleStart.svgCount === cardCount,
-      `${label}: expected ${cardCount} rendered SVGs for theme toggle check, found ${themeToggleStart.svgCount}`,
-    )
-    assert(themeToggleStart.allHaveChildren, `${label}: rendered <svg> had no child elements before theme toggle`)
-    assert(
-      themeToggleStart.beforeBg.length > 0 && themeToggleStart.afterBg.length > 0 && themeToggleStart.beforeBg !== themeToggleStart.afterBg,
-      `${label}: --pele-bg did not change immediately on theme toggle (${themeToggleStart.beforeBg} -> ${themeToggleStart.afterBg})`,
-    )
-    assert(
-      themeToggleStart.beforeFg.length > 0 && themeToggleStart.afterFg.length > 0 && themeToggleStart.beforeFg !== themeToggleStart.afterFg,
-      `${label}: --pele-fg did not change immediately on theme toggle (${themeToggleStart.beforeFg} -> ${themeToggleStart.afterFg})`,
-    )
-
-    // Keep `.dark` toggled past microtasks and any debounced observer window before verifying node identity.
-    await page.waitForTimeout(THEME_TOGGLE_SETTLE_MS)
-
-    const themeToggleSettled = await page.evaluate((originalDark) => {
-      const svgs = Array.from(document.querySelectorAll<SVGSVGElement>('[data-lm-mermaid-stage] svg'))
-      const preservedAll = svgs.every((svg, idx) => {
-        const sameSvg = (svg as SVGSVGElement & { __lmSvgMarker?: string }).__lmSvgMarker === `svg-${idx}`
-        const sameFirstChild = (svg.firstElementChild as (Element & { __lmSvgChildMarker?: string }) | null)?.__lmSvgChildMarker === `child-${idx}`
-        return sameSvg && sameFirstChild
-      })
-      const settledBg = getComputedStyle(document.documentElement).getPropertyValue('--pele-bg').trim()
-      const settledFg = getComputedStyle(document.documentElement).getPropertyValue('--pele-fg').trim()
-      document.documentElement.classList.toggle('dark', originalDark)
-      const restoredBg = getComputedStyle(document.documentElement).getPropertyValue('--pele-bg').trim()
-      const restoredFg = getComputedStyle(document.documentElement).getPropertyValue('--pele-fg').trim()
-      return {
-        svgCount: svgs.length,
-        preservedAll,
-        settledBg,
-        settledFg,
-        restoredBg,
-        restoredFg,
-      }
-    }, themeToggleStart.originalDark)
-    assert(
-      themeToggleSettled.svgCount === cardCount && themeToggleSettled.preservedAll,
-      `${label}: theme toggle destroyed or re-rendered <svg> after ${THEME_TOGGLE_SETTLE_MS}ms`,
-    )
-    assert(
-      themeToggleSettled.settledBg === themeToggleStart.afterBg && themeToggleSettled.settledFg === themeToggleStart.afterFg,
-      `${label}: --pele-bg/--pele-fg drifted while theme stayed toggled`,
-    )
-    assert(
-      themeToggleSettled.restoredBg === themeToggleStart.beforeBg && themeToggleSettled.restoredFg === themeToggleStart.beforeFg,
-      `${label}: --pele-bg/--pele-fg did not restore after toggling theme back`,
-    )
-
-    // 3. Diagram/Source toggle + Copy source + Download SVG (Diagram & Source).
     const firstCard = page.locator('[data-lm-mermaid-card]').first()
-    const rawSource = (await firstCard.locator('[data-lm-mermaid-source-text]').textContent()) ?? ''
-    assert(rawSource.trim().length > 0, `${label}: empty card source`)
-
-    await firstCard.locator('[data-lm-mermaid-copy]').click()
-    const copied = await page.evaluate(() => (window as unknown as { __lmLastCopied?: string }).__lmLastCopied ?? '')
-    assert(copied === rawSource, `${label}: inline Copy did not copy raw Mermaid source`)
-
-    const [inlineDownload] = await Promise.all([
-      page.waitForEvent('download'),
-      firstCard.locator('[data-lm-mermaid-download]').click(),
-    ])
-    await verifyDownloadedSvg(inlineDownload, `${label} inline diagram download`)
-
-    await firstCard.locator('[data-lm-mermaid-view="source"]').click()
-    assert(await firstCard.getAttribute('data-lm-mermaid-state') === 'source', `${label}: failed to switch to Source view`)
-    assert(await firstCard.locator('[data-lm-mermaid-source]').isVisible(), `${label}: Source panel not visible`)
-    assert(!(await firstCard.locator('[data-lm-mermaid-stage]').isVisible()), `${label}: Stage should hide in Source view`)
-
-    const [sourceDownload] = await Promise.all([
-      page.waitForEvent('download'),
-      firstCard.locator('[data-lm-mermaid-download]').click(),
-    ])
-    await verifyDownloadedSvg(sourceDownload, `${label} source-view download`)
-
-    await firstCard.locator('[data-lm-mermaid-view="diagram"]').click()
-    assert(await firstCard.getAttribute('data-lm-mermaid-state') === 'diagram', `${label}: failed to switch back to Diagram view`)
-
-    // 4. Expand <dialog> + PanZoom zoom-in/out/wheel pan/Ctrl+wheel/Fit/100%/Copy/Download/[X]/Escape.
-    const expandBtn = firstCard.locator('[data-lm-mermaid-expand]')
-    await expandBtn.click()
-    const dialog = page.locator('dialog.lm-panzoom-dialog')
-    await dialog.waitFor({ state: 'visible' })
-    const isModal = await dialog.evaluate(el => el.matches(':modal'))
-    assert(isModal, `${label}: expanded dialog is not modal`)
-
-    const getTransform = () => dialog.locator('[data-lm-panzoom-surface]').evaluate((el) => {
-      const m = /scale\(([^)]+)\)\s*translate\(([^,\s]+)px(?:,\s*([^)\s]+)px)?\)/.exec((el as HTMLElement).style.transform)
-      return m
-        ? {
-            scale: Number(m[1]),
-            x: Number(m[2]),
-            y: m[3] !== undefined
-              ? Number(m[3])
-              : 0,
-          }
-        : null
-    })
-
-    await dialog.locator('[data-lm-panzoom-actual]').click()
-    await page.waitForTimeout(260)
-    assert(await dialog.locator('[data-lm-panzoom-label]').textContent() === '100%', `${label}: 100% button did not set label to 100%`)
-    const atActual = await getTransform()
-    assert(atActual !== null && Math.abs(atActual.scale - 1) < 0.05, `${label}: 100% scale expected ~1, got ${JSON.stringify(atActual)}`)
-
-    await dialog.locator('[data-lm-panzoom-in]').click()
-    await page.waitForTimeout(260)
-    const afterIn = await getTransform()
-    assert(afterIn !== null && afterIn.scale > atActual.scale, `${label}: Zoom in did not increase scale`)
-
-    await dialog.locator('[data-lm-panzoom-out]').click()
-    await page.waitForTimeout(260)
-    const afterOut = await getTransform()
-    assert(afterOut !== null && afterOut.scale < afterIn.scale, `${label}: Zoom out did not decrease scale`)
-
-    // Wheel pan and Ctrl+wheel zoom on the viewport.
-    const vpBox = await dialog.locator('[data-lm-panzoom-viewport]').boundingBox()
-    assert(vpBox !== null && vpBox.width > 0 && vpBox.height > 0, `${label}: dialog viewport has no box`)
-    const cx = vpBox.x + vpBox.width / 2
-    const cy = vpBox.y + vpBox.height / 2
-    await page.mouse.move(cx, cy)
-    const beforePan = await getTransform()
-    await page.mouse.wheel(40, 30)
-    await page.waitForTimeout(100)
-    const afterPan = await getTransform()
-    assert(
-      beforePan !== null && afterPan !== null && (afterPan.x !== beforePan.x || afterPan.y !== beforePan.y),
-      `${label}: wheel pan did not move surface (${JSON.stringify(beforePan)} -> ${JSON.stringify(afterPan)})`,
-    )
-
-    await page.keyboard.down('Control')
-    await page.mouse.wheel(0, -100)
-    await page.keyboard.up('Control')
-    await page.waitForTimeout(100)
-    const afterCtrlWheel = await getTransform()
-    assert(
-      afterCtrlWheel !== null && afterCtrlWheel.scale > afterPan.scale,
-      `${label}: Ctrl+wheel did not zoom in (${afterPan.scale} -> ${afterCtrlWheel?.scale})`,
-    )
-
-    // Fit button recenters pan to (0, 0).
-    await dialog.locator('[data-lm-panzoom-fit]').click()
-    await page.waitForTimeout(260)
-    const afterFit = await getTransform()
-    assert(
-      afterFit !== null && Math.abs(afterFit.x) < 1 && Math.abs(afterFit.y) < 1,
-      `${label}: Fit button did not recenter pan (${JSON.stringify(afterFit)})`,
-    )
-
-    // Dialog Copy & Download.
-    await page.evaluate(() => {
-      ;(window as unknown as { __lmLastCopied?: string }).__lmLastCopied = ''
-    })
-    await dialog.locator('[data-lm-panzoom-copy]').click()
-    const dialogCopied = await page.evaluate(() => (window as unknown as { __lmLastCopied?: string }).__lmLastCopied ?? '')
-    assert(dialogCopied === rawSource, `${label}: dialog Copy did not copy raw Mermaid source`)
-
-    const [dialogDownload] = await Promise.all([
-      page.waitForEvent('download'),
-      dialog.locator('[data-lm-panzoom-download]').click(),
-    ])
-    await verifyDownloadedSvg(dialogDownload, `${label} dialog SVG download`)
-
-    // Close via [X] restores focus to Expand button.
-    await dialog.locator('[data-lm-panzoom-close]').click()
-    await dialog.waitFor({ state: 'hidden' })
-    const focusAfterCloseBtn = await page.evaluate(() => document.activeElement?.hasAttribute('data-lm-mermaid-expand') === true)
-    assert(focusAfterCloseBtn, `${label}: closing dialog via [X] did not restore focus to Expand button`)
-
-    // Re-open and close via Escape restores focus to Expand button.
-    await expandBtn.click()
-    await dialog.waitFor({ state: 'visible' })
-    await page.keyboard.press('Escape')
-    await dialog.waitFor({ state: 'hidden' })
-    const focusAfterEscape = await page.evaluate(() => document.activeElement?.hasAttribute('data-lm-mermaid-expand') === true)
-    assert(focusAfterEscape, `${label}: closing dialog via Escape did not restore focus to Expand button`)
-
-    // 5. On troubleshooting page, verify clicking diagram /docs/... link navigates in both inline card and expanded dialog.
-    if (route === '/docs/reference/troubleshooting/') {
-      const inlineLink = firstCard.locator('[data-lm-mermaid-stage] svg a[href^="/docs/reference/troubleshooting/"]').first()
-      const expectedHref = await inlineLink.getAttribute('href')
-      assert(expectedHref, `${label}: missing /docs/reference/troubleshooting/ link in inline diagram`)
-      await Promise.all([
-        page.waitForURL(url => url.pathname === expectedHref, { waitUntil: 'networkidle' }),
-        inlineLink.click(),
-      ])
-
-      await page.goto(`${baseUrl}${route}`, { waitUntil: 'networkidle' })
-      await applyThemeClass(page, theme)
-      await waitForAllCardsRendered(page, cardCount, `${label} (return)`)
-      await page.locator('[data-lm-mermaid-card]').first().locator('[data-lm-mermaid-expand]').click()
-      await dialog.waitFor({ state: 'visible' })
-      const dialogLink = dialog.locator('[data-lm-panzoom-surface] svg a[href^="/docs/reference/troubleshooting/"]').first()
-      const dialogHref = await dialogLink.getAttribute('href')
-      assert(dialogHref, `${label}: missing /docs/reference/troubleshooting/ link inside expanded dialog`)
-      await Promise.all([
-        page.waitForURL(url => url.pathname === dialogHref, { waitUntil: 'networkidle' }),
-        dialogLink.click(),
-      ])
-    }
+    const rawSource = await verifyCardControlsAndProseIsolation(page, firstCard, label)
+    await verifyDialogPanZoom(page, firstCard, rawSource, label)
 
     assertCleanTracker(tracker, label)
   }
   finally {
     await context.close()
+  }
+}
+
+async function clickDiagramLinkAndVerifyNavigation(page: Page, link: Locator, baseUrl: string, label: string): Promise<void> {
+  const expectedHref = await link.getAttribute('href')
+  assert(expectedHref, `${label}: missing /docs/reference/troubleshooting/ link`)
+  const expectedUrl = new URL(expectedHref, baseUrl)
+  await Promise.all([
+    page.waitForURL(
+      url => url.pathname === expectedUrl.pathname && url.search === expectedUrl.search && url.hash === expectedUrl.hash,
+      { waitUntil: 'networkidle' },
+    ),
+    link.click(),
+  ])
+}
+
+async function verifyTroubleshootingDiagramLinks(browser: Browser, baseUrl: string): Promise<void> {
+  const label = `${TROUBLESHOOTING_ROUTE} [links]`
+  const context = await createIsolatedContext(browser, { width: 1280, height: 800, theme: 'light' })
+  try {
+    const page = await context.newPage()
+    const tracker = attachPageTrackers(page)
+
+    await page.goto(`${baseUrl}${TROUBLESHOOTING_ROUTE}`, { waitUntil: 'networkidle' })
+    const cardCount = await page.locator('[data-lm-mermaid-card]').count()
+    assert(cardCount > 0, `${label}: expected at least one Mermaid card`)
+    await waitForAllCardsRendered(page, cardCount, label)
+
+    const firstCard = page.locator('[data-lm-mermaid-card]').first()
+    const inlineLink = firstCard.locator('[data-lm-mermaid-stage] svg a[href^="/docs/reference/troubleshooting/"]').first()
+    const inlineDecoration = await inlineLink.evaluate(el => getComputedStyle(el).textDecorationLine)
+    assert(inlineDecoration === 'none', `${label}: inline SVG link inherited prose underline (got ${inlineDecoration})`)
+    await clickDiagramLinkAndVerifyNavigation(page, inlineLink, baseUrl, `${label} inline`)
+
+    await page.goto(`${baseUrl}${TROUBLESHOOTING_ROUTE}`, { waitUntil: 'networkidle' })
+    await waitForAllCardsRendered(page, cardCount, `${label} (return)`)
+    const dialog = page.locator('dialog.lm-panzoom-dialog')
+    await page.locator('[data-lm-mermaid-card]').first().locator('[data-lm-mermaid-expand]').click()
+    await dialog.waitFor({ state: 'visible' })
+    const dialogLink = dialog.locator('[data-lm-panzoom-surface] svg a[href^="/docs/reference/troubleshooting/"]').first()
+    const dialogDecoration = await dialogLink.evaluate(el => getComputedStyle(el).textDecorationLine)
+    assert(dialogDecoration === 'none', `${label}: dialog SVG link inherited prose underline (got ${dialogDecoration})`)
+    await clickDiagramLinkAndVerifyNavigation(page, dialogLink, baseUrl, `${label} dialog`)
+
+    assertCleanTracker(tracker, label)
+  }
+  finally {
+    await context.close()
+  }
+}
+
+async function verifyWideMobileDiagramScroll(browser: Browser, baseUrl: string): Promise<void> {
+  const label = `${WIDE_DIAGRAM_ROUTE} [mobile-wide-scroll]`
+  const context = await createIsolatedContext(browser, { width: 390, height: 844, theme: 'light' })
+  try {
+    const page = await context.newPage()
+    const tracker = attachPageTrackers(page)
+    await page.goto(`${baseUrl}${WIDE_DIAGRAM_ROUTE}`, { waitUntil: 'networkidle' })
+    const cardCount = await page.locator('[data-lm-mermaid-card]').count()
+    assert(cardCount > 0, `${label}: expected Mermaid cards`)
+    await waitForAllCardsRendered(page, cardCount, label)
+
+    const metrics = await page.evaluate(() => {
+      const stages = Array.from(document.querySelectorAll<HTMLElement>('[data-lm-mermaid-stage]')).map((stage) => {
+        const svg = stage.querySelector<SVGSVGElement>('svg')
+        return {
+          minW: stage.style.getPropertyValue('--lm-mermaid-min-w').trim(),
+          scrollWidth: stage.scrollWidth,
+          clientWidth: stage.clientWidth,
+          svgWidth: svg?.getBoundingClientRect().width ?? 0,
+        }
+      })
+      return {
+        docOverflow: document.documentElement.scrollWidth - window.innerWidth,
+        stages,
+      }
+    })
+
+    assert(metrics.docOverflow <= 1, `${label}: wide diagram caused document-level horizontal overflow (${metrics.docOverflow}px)`)
+    const wideStages = metrics.stages.filter(s => s.minW.length > 0)
+    assert(wideStages.length > 0, `${label}: expected at least one wide diagram with --lm-mermaid-min-w`)
+    for (const stage of wideStages) {
+      assert(
+        stage.scrollWidth > stage.clientWidth && stage.svgWidth > stage.clientWidth,
+        `${label}: wide diagram did not preserve legible horizontal scroll on 390px viewport (${JSON.stringify(stage)})`,
+      )
+    }
+    assertCleanTracker(tracker, label)
+  }
+  finally {
+    await context.close()
+  }
+}
+
+async function verifySourceFallbackState(page: Page, contextLabel: string): Promise<void> {
+  const fallbackState = await page.evaluate(() => {
+    const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-lm-mermaid-card]'))
+    return {
+      hasJsClass: document.documentElement.classList.contains('lm-mermaid-js'),
+      cardCount: cards.length,
+      cards: cards.map(card => ({
+        headerDisplay: getComputedStyle(card.querySelector('.lm-mermaid-header')!).display,
+        stageDisplay: getComputedStyle(card.querySelector('.lm-mermaid-stage')!).display,
+        sourceDisplay: getComputedStyle(card.querySelector('.lm-mermaid-source')!).display,
+        sourceTextLength: (card.querySelector('[data-lm-mermaid-source-text]')?.textContent ?? '').trim().length,
+      })),
+    }
+  })
+
+  assert(!fallbackState.hasJsClass, `${contextLabel}: html should not carry lm-mermaid-js`)
+  assert(fallbackState.cardCount > 0, `${contextLabel}: expected Mermaid cards`)
+  for (const [idx, card] of fallbackState.cards.entries()) {
+    assert(card.headerDisplay === 'none', `${contextLabel} card #${idx + 1}: header should be hidden`)
+    assert(card.stageDisplay === 'none', `${contextLabel} card #${idx + 1}: stage should be hidden`)
+    assert(card.sourceDisplay !== 'none', `${contextLabel} card #${idx + 1}: source should be visible`)
+    assert(card.sourceTextLength > 0, `${contextLabel} card #${idx + 1}: source text should be non-empty`)
   }
 }
 
@@ -905,30 +1056,30 @@ async function verifyNoJsFallback(browser: Browser, baseUrl: string): Promise<vo
     const page = await context.newPage()
     const tracker = attachPageTrackers(page)
     await page.goto(`${baseUrl}/docs/reference/oauth-api/`, { waitUntil: 'networkidle' })
-
-    const fallbackState = await page.evaluate(() => {
-      const cards = Array.from(document.querySelectorAll<HTMLElement>('[data-lm-mermaid-card]'))
-      return {
-        hasJsClass: document.documentElement.classList.contains('lm-mermaid-js'),
-        cardCount: cards.length,
-        cards: cards.map(card => ({
-          headerDisplay: getComputedStyle(card.querySelector('.lm-mermaid-header')!).display,
-          stageDisplay: getComputedStyle(card.querySelector('.lm-mermaid-stage')!).display,
-          sourceDisplay: getComputedStyle(card.querySelector('.lm-mermaid-source')!).display,
-          sourceTextLength: (card.querySelector('[data-lm-mermaid-source-text]')?.textContent ?? '').trim().length,
-        })),
-      }
-    })
-
-    assert(!fallbackState.hasJsClass, 'no-JS check: html should not carry lm-mermaid-js')
-    assert(fallbackState.cardCount > 0, 'no-JS check: expected Mermaid cards on /docs/reference/oauth-api/')
-    for (const [idx, card] of fallbackState.cards.entries()) {
-      assert(card.headerDisplay === 'none', `no-JS card #${idx + 1}: header should be hidden`)
-      assert(card.stageDisplay === 'none', `no-JS card #${idx + 1}: stage should be hidden`)
-      assert(card.sourceDisplay !== 'none', `no-JS card #${idx + 1}: source should be visible`)
-      assert(card.sourceTextLength > 0, `no-JS card #${idx + 1}: source text should be non-empty`)
-    }
+    await verifySourceFallbackState(page, 'no-JS /docs/reference/oauth-api/')
     assertCleanTracker(tracker, 'no-JS /docs/reference/oauth-api/')
+  }
+  finally {
+    await context.close()
+  }
+}
+
+async function verifyBrokenScriptFallback(browser: Browser, baseUrl: string): Promise<void> {
+  const context = await createIsolatedContext(browser, {
+    width: 1280,
+    height: 800,
+    theme: 'light',
+  })
+  try {
+    const page = await context.newPage()
+    const pageErrors: string[] = []
+    page.on('pageerror', (err) => {
+      pageErrors.push(err.message)
+    })
+    await page.route('**/js/generated/mermaid-card*', route => route.fulfill({ status: 500, body: 'Internal Server Error' }))
+    await page.goto(`${baseUrl}/docs/reference/oauth-api/`, { waitUntil: 'networkidle' })
+    await verifySourceFallbackState(page, 'broken-script /docs/reference/oauth-api/')
+    assert(pageErrors.length === 0, `broken-script /docs/reference/oauth-api/: uncaught page errors: ${pageErrors.join(', ')}`)
   }
   finally {
     await context.close()
@@ -980,17 +1131,26 @@ async function main(): Promise<void> {
   try {
     browser = await chromium.launch({ headless: true })
     await verifyAllMermaidPages(browser, baseUrl, mermaidRoutes)
+
+    const interactiveTasks: Array<() => Promise<void>> = []
     for (const route of INTERACTIVE_ROUTES) {
       for (const viewport of VIEWPORTS) {
         for (const theme of THEMES)
-          await verifyInteractivePage(browser, baseUrl, route, viewport, theme)
+          interactiveTasks.push(() => verifyInteractivePage(browser!, baseUrl, route, viewport, theme))
       }
     }
-    await verifyNoJsFallback(browser, baseUrl)
-    await verifyNonMermaidHomePage(browser, baseUrl)
+    interactiveTasks.push(
+      () => verifyTroubleshootingDiagramLinks(browser!, baseUrl),
+      () => verifyWideMobileDiagramScroll(browser!, baseUrl),
+      () => verifyNoJsFallback(browser!, baseUrl),
+      () => verifyBrokenScriptFallback(browser!, baseUrl),
+      () => verifyNonMermaidHomePage(browser!, baseUrl),
+    )
+
+    await runPool(interactiveTasks, MAX_CONCURRENT_CHECKS, task => task())
 
     console.log(
-      `Verified ${mermaidRoutes.length} Mermaid docs pages (${totalDiagrams} diagrams, 0 label overflows), ${INTERACTIVE_ROUTES.length} interactive pages across desktop/mobile light/dark, no-JS fallback, and clean home page isolation.`,
+      `Verified ${mermaidRoutes.length} Mermaid docs pages (${totalDiagrams} diagrams, 0 label overflows), ${INTERACTIVE_ROUTES.length} interactive pages across desktop/mobile light/dark, troubleshooting diagram links, wide mobile scroll, no-JS & failed-script fallbacks, and clean home page isolation.`,
     )
   }
   finally {

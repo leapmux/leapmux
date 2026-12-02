@@ -61,14 +61,16 @@ export interface SitePeleRenderOptionsInput {
   fontFamilyMono?: string | undefined
 }
 
-/** Build Pele render options for the SolidJS app's Mermaid render worker. */
-export function buildAppPeleRenderOptions(input: AppPeleRenderOptionsInput): RenderOptions {
+function buildPeleRenderOptions(
+  input: { fontFamily?: string | undefined, fontFamilyMono?: string | undefined, nowMs?: number | undefined },
+  policy: { linkSchemes: readonly string[], linkRel: string },
+): RenderOptions {
   return {
     images: false,
     imageSchemes: [],
     links: true,
-    linkSchemes: [...APP_MERMAID_LINK_SCHEMES],
-    linkRel: 'noopener noreferrer nofollow',
+    linkSchemes: [...policy.linkSchemes],
+    linkRel: policy.linkRel,
     responsive: true,
     limit: MERMAID_SOURCE_LIMIT,
     maxEdges: MERMAID_MAX_EDGES,
@@ -85,23 +87,18 @@ export function buildAppPeleRenderOptions(input: AppPeleRenderOptionsInput): Ren
   }
 }
 
+/** Build Pele render options for the SolidJS app's Mermaid render worker. */
+export function buildAppPeleRenderOptions(input: AppPeleRenderOptionsInput): RenderOptions {
+  return buildPeleRenderOptions(input, {
+    linkSchemes: APP_MERMAID_LINK_SCHEMES,
+    linkRel: 'noopener noreferrer nofollow',
+  })
+}
+
 /** Build Pele render options for the documentation site's diagrams. */
 export function buildSitePeleRenderOptions(input: SitePeleRenderOptionsInput): RenderOptions {
-  return {
-    images: false,
-    imageSchemes: [],
-    links: true,
-    linkSchemes: [...SITE_MERMAID_LINK_SCHEMES],
+  return buildPeleRenderOptions(input, {
+    linkSchemes: SITE_MERMAID_LINK_SCHEMES,
     linkRel: 'noopener noreferrer',
-    responsive: true,
-    limit: MERMAID_SOURCE_LIMIT,
-    maxEdges: MERMAID_MAX_EDGES,
-    outputLimit: MERMAID_OUTPUT_LIMIT,
-    ...(input.fontFamily !== undefined
-      ? { fontFamily: input.fontFamily }
-      : {}),
-    ...(input.fontFamilyMono !== undefined
-      ? { fontFamilyMono: input.fontFamilyMono }
-      : {}),
-  }
+  })
 }

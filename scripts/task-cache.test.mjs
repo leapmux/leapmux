@@ -712,7 +712,36 @@ describe('task build cache', () => {
     expect(run(dir, 'site')).toEqual([MANIFEST])
   })
 
-  it('clean-site removes only the four generated site directories, keeps tracked siblings, and invalidates the next task site', () => {
+  it('invalidates prepare-site-diagrams and site on clipboardCore.ts edits even with identical diagram bytes, and invalidates prepare-site-diagrams on rovingFocus.ts and shallowEqual.ts edits', () => {
+    const dir = fixture()
+    write(dir, 'frontend/src/lib/clipboardCore.ts', 'export const copy = 1\n')
+    write(dir, 'frontend/src/lib/rovingFocus.ts', 'export const focus = 1\n')
+    write(dir, 'frontend/src/lib/shallowEqual.ts', 'export const equal = 1\n')
+    expectFirstSiteBuild(dir)
+    expect(run(dir, 'site')).toEqual([MANIFEST])
+
+    // Editing clipboardCore.ts leaves fixture prepare-site-diagrams bytes identical, yet both prepare-site-diagrams and site must run.
+    const bundle = join(dir, SITE_MERMAID_BUNDLE)
+    const bundleBefore = readFileSync(bundle, 'utf8')
+    write(dir, 'frontend/src/lib/clipboardCore.ts', 'export const copy = 2\n')
+    const afterClipboard = run(dir, 'site')
+    expect(afterClipboard.toSorted()).toEqual([MANIFEST, 'prepare-site-diagrams', 'site'].toSorted())
+    expect(afterClipboard.indexOf('prepare-site-diagrams')).toBeLessThan(afterClipboard.indexOf('site'))
+    expect(readFileSync(bundle, 'utf8')).toBe(bundleBefore)
+    expect(run(dir, 'site')).toEqual([MANIFEST])
+
+    // Editing rovingFocus.ts invalidates prepare-site-diagrams.
+    write(dir, 'frontend/src/lib/rovingFocus.ts', 'export const focus = 2\n')
+    expect(run(dir, 'site').toSorted()).toEqual([MANIFEST, 'prepare-site-diagrams'].toSorted())
+    expect(run(dir, 'site')).toEqual([MANIFEST])
+
+    // Editing shallowEqual.ts invalidates prepare-site-diagrams.
+    write(dir, 'frontend/src/lib/shallowEqual.ts', 'export const equal = 2\n')
+    expect(run(dir, 'site').toSorted()).toEqual([MANIFEST, 'prepare-site-diagrams'].toSorted())
+    expect(run(dir, 'site')).toEqual([MANIFEST])
+  })
+
+  it('removes only the four generated site directories via clean-site, keeps tracked siblings, and invalidates the next task site', () => {
     const production = Bun.YAML.parse(readFileSync(join(root, 'Taskfile.yaml'), 'utf8'))
     expect(production.tasks.clean.cmds).toContainEqual({ task: 'clean-site' })
 

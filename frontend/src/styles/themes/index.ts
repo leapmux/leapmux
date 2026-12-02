@@ -7,7 +7,8 @@
 // `themeById` answers for a name this build does not carry.
 //
 // See ./types.ts for the token roles, the contrast floors, and why every file
-// in this directory is plain data with no imports from outside it.
+// in this directory is plain data with no imports from outside it (except
+// `default.ts`, which imports generated theme-default contract values).
 
 import type { ResolvedThemeMode, ThemeDefinition, ThemeVariant, ThemeVariantChoice } from './types'
 import { ayuTheme } from './ayu'
@@ -23,7 +24,6 @@ import { solarizedTheme } from './solarized'
 import { tokyoNightTheme } from './tokyo-night'
 import { MATCH_UI } from './types'
 
-export { paletteColorToHex } from '../colorMath'
 export type {
   AnsiPalette,
   MatchUi,

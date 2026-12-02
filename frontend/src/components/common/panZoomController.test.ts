@@ -1,10 +1,12 @@
+import type { PanzoomEventDetail } from '@panzoom/panzoom'
 import type { PanZoomControllerOptions } from './panZoomController'
 import type { Size2D, ZoomMode } from './panZoomMath'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as reducedMotion from '~/lib/prefersReducedMotion'
+import { flushAnimationFrames, parseTransform } from '~/test-support/panZoom'
 import { pointerEvent, stubBoundingRect } from '~/test-support/pointer'
 import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
-import { createPanZoomController } from './panZoomController'
+import { createPanZoomController, PANZOOM_EXCLUDE_CLASS } from './panZoomController'
 
 const DEFAULT_PADDING = {
   top: 44,
@@ -13,30 +15,11 @@ const DEFAULT_PADDING = {
   left: 16,
 }
 
-async function flushAnimationFrames(): Promise<void> {
-  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-}
-
-function parseTransform(el: HTMLElement): { scale: number, x: number, y: number } {
-  const raw = el.style.transform
-  const m = /scale\(([^)]+)\)\s*translate\(([^,\s]+)px(?:,\s*([^)\s]+)px)?\)/.exec(raw)
-  if (!m)
-    throw new Error(`unexpected transform: "${raw}"`)
-  return {
-    scale: Number(m[1]),
-    x: Number(m[2]),
-    y: m[3] !== undefined
-      ? Number(m[3])
-      : 0,
-  }
-}
-
 function mountStage() {
   const host = document.createElement('div')
   const viewportEl = document.createElement('div')
   const toolbarEl = document.createElement('div')
-  toolbarEl.className = 'panzoom-exclude'
+  toolbarEl.className = PANZOOM_EXCLUDE_CLASS
   const stageEl = document.createElement('div')
   const surfaceEl = document.createElement('div')
   stageEl.appendChild(surfaceEl)
@@ -67,7 +50,7 @@ describe('createPanZoomController', () => {
     vi.restoreAllMocks()
   })
 
-  it('snaps without animation on initial mount, handles zero/null/non-zero content sizes, refresh(), ResizeObserver, and no-op setZoom repeats', async () => {
+  it('snaps without animation on initial mount, handles zero/null/non-zero content sizes, ResizeObserver, and no-op setZoom repeats', async () => {
     installControllableResizeObserver()
     const { viewportEl, stageEl, surfaceEl } = mountStage()
     stubBoundingRect(viewportEl, 432, 460)
@@ -77,7 +60,7 @@ describe('createPanZoomController', () => {
       viewportEl,
       stageEl,
       surfaceEl,
-      excludeClass: 'panzoom-exclude',
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
       defaultViewportPadding: DEFAULT_PADDING,
       contentSize: { w: 0, h: 0 },
       onFitScaleChange,
@@ -142,10 +125,10 @@ describe('createPanZoomController', () => {
     expect(controller.getFitScale()).toBeCloseTo(1, 4)
     expect(parseTransform(surfaceEl).scale).toBeCloseTo(1, 4)
 
-    // refresh() picks up newly measured stage padding and viewport size.
+    // ResizeObserver picks up newly measured stage padding and viewport size.
     stageEl.style.padding = '80px 40px 20px 40px'
     stubBoundingRect(viewportEl, 480, 500)
-    controller.refresh()
+    triggerResizeObserverForSync(viewportEl)
     await flushAnimationFrames()
     expect(controller.getFitScale()).toBeCloseTo(0.5, 4)
     expect(parseTransform(surfaceEl).scale).toBeCloseTo(0.5, 4)
@@ -177,7 +160,7 @@ describe('createPanZoomController', () => {
       viewportEl,
       stageEl,
       surfaceEl,
-      excludeClass: 'panzoom-exclude',
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
       defaultViewportPadding: DEFAULT_PADDING,
       contentSize: { w: 200, h: 100 },
     })
@@ -186,7 +169,6 @@ describe('createPanZoomController', () => {
       controller.setZoom('actual')
       controller.setContentSize(null)
       controller.setAllowTextSelection(true)
-      controller.refresh()
       controller.destroy()
     }).not.toThrow()
     expect(controller.getZoom()).toBe('actual')
@@ -210,7 +192,7 @@ describe('createPanZoomController', () => {
       viewportEl,
       stageEl,
       surfaceEl,
-      excludeClass: 'panzoom-exclude',
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
       defaultViewportPadding: DEFAULT_PADDING,
       contentSize: { w: 400, h: 200 },
       getControlledZoom: () => controlledZoom,
@@ -373,7 +355,7 @@ describe('createPanZoomController', () => {
       viewportEl,
       stageEl,
       surfaceEl,
-      excludeClass: 'panzoom-exclude',
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
       defaultViewportPadding: DEFAULT_PADDING,
       initialZoom: 'actual',
       allowTextSelection: true,
@@ -470,7 +452,7 @@ describe('createPanZoomController', () => {
       stageEl,
       surfaceEl,
       keyboardTargetEl: host,
-      excludeClass: 'panzoom-exclude',
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
       defaultViewportPadding: DEFAULT_PADDING,
       initialZoom: 'actual',
       contentSize: { w: 400, h: 200 } satisfies Size2D,
@@ -542,5 +524,503 @@ describe('createPanZoomController', () => {
     expect(removeDocSpy).toHaveBeenCalledWith('pointerup', expect.any(Function))
     expect(removeDocSpy).toHaveBeenCalledWith('pointerleave', expect.any(Function))
     expect(removeDocSpy).toHaveBeenCalledWith('pointercancel', expect.any(Function))
+  })
+
+  it('ignores 0x0 ResizeObserver hidden deliveries, ignores sub-epsilon fit jitter, and matches content-box sizing', async () => {
+    installControllableResizeObserver()
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    viewportEl.style.padding = '10px 20px'
+    viewportEl.style.border = '2px solid transparent'
+    // Border-box 476x484 with 20px horizontal padding + 2px border each side = 432x460 content-box.
+    stubBoundingRect(viewportEl, 476, 484)
+    const onFitScaleChange = vi.fn()
+
+    const controller = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      contentSize: { w: 800, h: 400 },
+      onFitScaleChange,
+    })
+    await flushAnimationFrames()
+    // Content-box 432x460 minus stage padding (32, 60) = 400x400 -> fitScale = 0.5.
+    expect(controller.getFitScale()).toBeCloseTo(0.5, 4)
+    expect(onFitScaleChange).toHaveBeenCalledTimes(1)
+    expect(onFitScaleChange).toHaveBeenCalledWith(0.5)
+
+    // Pan away from origin before hidden 0x0 ResizeObserver delivery.
+    viewportEl.dispatchEvent(new WheelEvent('wheel', {
+      deltaX: 40,
+      deltaY: 20,
+      bubbles: true,
+      cancelable: true,
+    }))
+    await flushAnimationFrames()
+    const panned = parseTransform(surfaceEl)
+    expect(panned.x).not.toBe(0)
+
+    // Hidden element delivers 0x0 contentRect: must NOT reset fitScale or pan.
+    stubBoundingRect(viewportEl, 0, 0)
+    triggerResizeObserverForSync(viewportEl)
+    await flushAnimationFrames()
+    expect(controller.getFitScale()).toBeCloseTo(0.5, 4)
+    expect(parseTransform(surfaceEl)).toEqual(panned)
+    expect(onFitScaleChange).toHaveBeenCalledTimes(1)
+
+    // Sub-epsilon resize mismatch must NOT recenter pan or fire onFitScaleChange.
+    stubBoundingRect(viewportEl, 432.00001, 460)
+    triggerResizeObserverForSync(viewportEl)
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl)).toEqual(panned)
+    expect(onFitScaleChange).toHaveBeenCalledTimes(1)
+
+    controller.destroy()
+  })
+
+  it('restores controlled zoom after a rejected wheel gesture and avoids NaN pan when stage padding exhausts stage dimensions', async () => {
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    stubBoundingRect(viewportEl, 500, 400)
+    stubBoundingRect(stageEl, 500, 400)
+    stubBoundingRect(surfaceEl, 500, 400)
+
+    const controlledZoom: ZoomMode = 'actual'
+    const controller = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      contentSize: { w: 400, h: 200 },
+      getControlledZoom: () => controlledZoom,
+      onZoomChange: () => {},
+    })
+    await flushAnimationFrames()
+
+    // Rejected Ctrl+wheel mutates Panzoom directly; explicit setZoom('actual') must restore scale 1.
+    viewportEl.dispatchEvent(new WheelEvent('wheel', {
+      ctrlKey: true,
+      deltaY: -80,
+      deltaMode: 0,
+      clientX: 250,
+      clientY: 200,
+      bubbles: true,
+      cancelable: true,
+    }))
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl).scale).toBeGreaterThan(1.1)
+
+    controller.setZoom('actual')
+    await flushAnimationFrames()
+    expect(parseTransform(surfaceEl).scale).toBeCloseTo(1, 4)
+    expect(surfaceEl.style.transition).not.toBe('none')
+
+    // Stage shrunk below its padding (padding 44+16=60px height): Ctrl+wheel must not produce NaN pan.
+    stageEl.style.padding = '44px 16px 16px 16px'
+    stubBoundingRect(stageEl, 200, 60)
+    viewportEl.dispatchEvent(new WheelEvent('wheel', {
+      ctrlKey: true,
+      deltaY: -40,
+      deltaMode: 0,
+      clientX: 100,
+      clientY: 30,
+      bubbles: true,
+      cancelable: true,
+    }))
+    await flushAnimationFrames()
+    const tinyTransform = parseTransform(surfaceEl)
+    expect(Number.isFinite(tinyTransform.scale)).toBe(true)
+    expect(Number.isFinite(tinyTransform.x)).toBe(true)
+    expect(Number.isFinite(tinyTransform.y)).toBe(true)
+    expect(tinyTransform.scale).toBeGreaterThan(1)
+
+    controller.destroy()
+  })
+
+  it('silences Panzoom constructor timer writes and events when destroyed before timers settle', () => {
+    vi.useFakeTimers()
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    stubBoundingRect(viewportEl, 500, 400)
+    stubBoundingRect(stageEl, 500, 400)
+    stubBoundingRect(surfaceEl, 500, 400)
+
+    const eventsAfterDestroy: string[] = []
+    const controller = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      initialZoom: 2,
+      allowTextSelection: false,
+      contentSize: { w: 400, h: 200 },
+    })
+
+    // Destroy synchronously while constructor/initial-zoom timers are still pending.
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    controller.destroy()
+    expect(surfaceEl.style.transform).toBe('')
+    expect(surfaceEl.style.transition).toBe('')
+    expect(viewportEl.style.userSelect).toBe('')
+    expect(stageEl.style.userSelect).toBe('')
+    expect(surfaceEl.style.userSelect).toBe('')
+
+    const record = (e: Event) => eventsAfterDestroy.push(e.type)
+    surfaceEl.addEventListener('panzoompan', record)
+    surfaceEl.addEventListener('panzoomzoom', record)
+    surfaceEl.addEventListener('panzoomchange', record)
+
+    vi.runAllTimers()
+    surfaceEl.removeEventListener('panzoompan', record)
+    surfaceEl.removeEventListener('panzoomzoom', record)
+    surfaceEl.removeEventListener('panzoomchange', record)
+
+    expect(surfaceEl.style.transform).toBe('')
+    expect(surfaceEl.style.transition).toBe('')
+    expect(eventsAfterDestroy).toEqual([])
+  })
+
+  it('clears transform, transition, and userSelect across viewport, stage, and surface when destroyed after a settled frame', () => {
+    vi.useFakeTimers()
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    stubBoundingRect(viewportEl, 500, 400)
+    stubBoundingRect(stageEl, 500, 400)
+    stubBoundingRect(surfaceEl, 500, 400)
+
+    const controller = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      initialZoom: 2,
+      allowTextSelection: false,
+      contentSize: { w: 400, h: 200 },
+    })
+    vi.runAllTimers()
+    expect(surfaceEl.style.transform).not.toBe('')
+    expect(surfaceEl.style.transition).not.toBe('')
+    expect(viewportEl.style.userSelect).toBe('none')
+    expect(stageEl.style.userSelect).toBe('none')
+    expect(surfaceEl.style.userSelect).toBe('none')
+
+    controller.destroy()
+    expect(surfaceEl.style.transform).toBe('')
+    expect(surfaceEl.style.transition).toBe('')
+    expect(viewportEl.style.userSelect).toBe('')
+    expect(stageEl.style.userSelect).toBe('')
+    expect(surfaceEl.style.userSelect).toBe('')
+  })
+
+  it('prevents a sequentially destroyed controller from clobbering a newer controller mounted on the same surfaceEl', () => {
+    vi.useFakeTimers()
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    stubBoundingRect(viewportEl, 500, 400)
+    stubBoundingRect(stageEl, 500, 400)
+    stubBoundingRect(surfaceEl, 500, 400)
+
+    const controllerA = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      initialZoom: 3,
+      contentSize: { w: 400, h: 200 },
+    })
+    expect(vi.getTimerCount()).toBeGreaterThan(0)
+    controllerA.destroy()
+
+    const observedEvents: Array<{ type: string, scale: number }> = []
+    const record = (e: Event) => {
+      observedEvents.push({
+        type: e.type,
+        scale: (e as CustomEvent<PanzoomEventDetail>).detail.scale,
+      })
+    }
+    surfaceEl.addEventListener('panzoompan', record)
+    surfaceEl.addEventListener('panzoomzoom', record)
+    surfaceEl.addEventListener('panzoomchange', record)
+
+    const controllerB = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      initialZoom: 2,
+      contentSize: { w: 400, h: 200 },
+    })
+    vi.runAllTimers()
+    surfaceEl.removeEventListener('panzoompan', record)
+    surfaceEl.removeEventListener('panzoomzoom', record)
+    surfaceEl.removeEventListener('panzoomchange', record)
+
+    expect(parseTransform(surfaceEl).scale).toBe(2)
+    expect(observedEvents.filter(e => e.scale === 3)).toEqual([])
+    controllerB.destroy()
+  })
+
+  it('preserves the newer activeSurfaceTokens entry on overlapping mount so a destroyed controller does not clear transition', () => {
+    vi.useFakeTimers()
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    stubBoundingRect(viewportEl, 500, 400)
+    stubBoundingRect(stageEl, 500, 400)
+    stubBoundingRect(surfaceEl, 500, 400)
+
+    // Pan overlapA so its constructor setTimeout queues a late rAF after overlapB settles.
+    const overlapA = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      initialZoom: 3,
+      contentSize: { w: 400, h: 200 },
+    })
+    viewportEl.dispatchEvent(new WheelEvent('wheel', {
+      deltaX: 40,
+      deltaY: 0,
+      bubbles: true,
+      cancelable: true,
+    }))
+    const overlapB = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      initialZoom: 2,
+      contentSize: { w: 400, h: 200 },
+    })
+    overlapA.destroy()
+    vi.runAllTimers()
+
+    expect(parseTransform(surfaceEl).scale).toBe(2)
+    expect(surfaceEl.style.transition).not.toBe('')
+    overlapB.destroy()
+  })
+
+  it('keeps click suppressed across delayed compatibility click after touch drag and expires suppression after 400ms', async () => {
+    vi.useFakeTimers()
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    const clickable = document.createElement('button')
+    const onClick = vi.fn()
+    clickable.addEventListener('click', onClick)
+    surfaceEl.appendChild(clickable)
+
+    const controller = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      initialZoom: 'actual',
+      contentSize: { w: 400, h: 200 },
+    })
+
+    clickable.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', x: 10, y: 10 }))
+    document.dispatchEvent(pointerEvent('pointermove', { pointerType: 'touch', x: 40, y: 10 }))
+    document.dispatchEvent(pointerEvent('pointerup', { pointerType: 'touch', x: 40, y: 10 }))
+
+    // Delayed compatibility click arriving 50ms after pointerup must still be suppressed.
+    vi.advanceTimersByTime(50)
+    const suppressedClick = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })
+    clickable.dispatchEvent(suppressedClick)
+    expect(suppressedClick.defaultPrevented).toBe(true)
+    expect(onClick).not.toHaveBeenCalled()
+
+    // After 400ms (CLICK_SUPPRESS_TIMEOUT_MS), a click without a new pointerdown is delivered.
+    clickable.dispatchEvent(pointerEvent('pointerdown', { pointerType: 'touch', x: 10, y: 10 }))
+    document.dispatchEvent(pointerEvent('pointermove', { pointerType: 'touch', x: 40, y: 10 }))
+    document.dispatchEvent(pointerEvent('pointerup', { pointerType: 'touch', x: 40, y: 10 }))
+
+    vi.advanceTimersByTime(400)
+    const deliveredClick = new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 })
+    clickable.dispatchEvent(deliveredClick)
+    expect(deliveredClick.defaultPrevented).toBe(false)
+    expect(onClick).toHaveBeenCalledTimes(1)
+
+    controller.destroy()
+  })
+
+  it('keeps fitScale null when viewport border and padding exhaust the bounding box', () => {
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    viewportEl.style.padding = '16px'
+    viewportEl.style.border = '4px solid transparent'
+    stubBoundingRect(viewportEl, 40, 40)
+    const onFitScaleChange = vi.fn()
+
+    const controller = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      contentSize: { w: 200, h: 100 },
+      onFitScaleChange,
+    })
+
+    expect(controller.getFitScale()).toBeNull()
+    expect(onFitScaleChange).toHaveBeenCalledTimes(1)
+    expect(onFitScaleChange).toHaveBeenCalledWith(null)
+    controller.destroy()
+  })
+
+  it('treats method calls, duplicate destroy(), and ResizeObserver deliveries after destroy() as no-ops', async () => {
+    installControllableResizeObserver()
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    stubBoundingRect(viewportEl, 432, 460)
+    const onFitScaleChange = vi.fn()
+    const onZoomChange = vi.fn()
+
+    const controller = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      contentSize: { w: 800, h: 400 },
+      onFitScaleChange,
+      onZoomChange,
+    })
+    await flushAnimationFrames()
+
+    controller.destroy()
+    onFitScaleChange.mockClear()
+    onZoomChange.mockClear()
+
+    expect(() => {
+      controller.setZoom('actual')
+      controller.setZoom(2)
+      controller.setContentSize({ w: 200, h: 200 })
+      controller.setAllowTextSelection(false)
+      controller.setAllowTextSelection(true)
+      controller.destroy()
+      stubBoundingRect(viewportEl, 832, 460)
+      triggerResizeObserverForSync(viewportEl)
+    }).not.toThrow()
+    await flushAnimationFrames()
+
+    expect(onFitScaleChange).not.toHaveBeenCalled()
+    expect(onZoomChange).not.toHaveBeenCalled()
+    expect(surfaceEl.style.transform).toBe('')
+    expect(surfaceEl.style.transition).toBe('')
+    expect(viewportEl.style.userSelect).toBe('')
+    expect(stageEl.style.userSelect).toBe('')
+    expect(surfaceEl.style.userSelect).toBe('')
+  })
+
+  it('ignores plain wheel and Ctrl+wheel events targeting .panzoom-exclude controls', async () => {
+    const { viewportEl, toolbarEl, stageEl, surfaceEl } = mountStage()
+    const toolbarButton = document.createElement('button')
+    toolbarEl.appendChild(toolbarButton)
+    stubBoundingRect(viewportEl, 500, 400)
+    stubBoundingRect(stageEl, 500, 400)
+    stubBoundingRect(surfaceEl, 500, 400)
+
+    const onInteract = vi.fn()
+    const onZoomChange = vi.fn()
+    const controller = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      initialZoom: 'actual',
+      contentSize: { w: 400, h: 200 },
+      onInteract,
+      onZoomChange,
+    })
+    await flushAnimationFrames()
+    const initialTransform = parseTransform(surfaceEl)
+
+    const plainWheel = new WheelEvent('wheel', {
+      deltaX: 40,
+      deltaY: 20,
+      bubbles: true,
+      cancelable: true,
+    })
+    toolbarEl.dispatchEvent(plainWheel)
+    expect(plainWheel.defaultPrevented).toBe(false)
+
+    const ctrlWheel = new WheelEvent('wheel', {
+      ctrlKey: true,
+      deltaY: -80,
+      bubbles: true,
+      cancelable: true,
+    })
+    toolbarButton.dispatchEvent(ctrlWheel)
+    expect(ctrlWheel.defaultPrevented).toBe(false)
+
+    await flushAnimationFrames()
+    expect(onInteract).not.toHaveBeenCalled()
+    expect(onZoomChange).not.toHaveBeenCalled()
+    expect(parseTransform(surfaceEl)).toEqual(initialTransform)
+    controller.destroy()
+  })
+
+  it('ignores Ctrl/Meta/Alt modified key shortcuts and pans vertically on ArrowUp and ArrowDown', async () => {
+    const { viewportEl, stageEl, surfaceEl } = mountStage()
+    stubBoundingRect(viewportEl, 500, 400)
+    stubBoundingRect(stageEl, 500, 400)
+    stubBoundingRect(surfaceEl, 500, 400)
+
+    const onInteract = vi.fn()
+    const onZoomChange = vi.fn()
+    const controller = createPanZoomController({
+      viewportEl,
+      stageEl,
+      surfaceEl,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
+      defaultViewportPadding: DEFAULT_PADDING,
+      initialZoom: 'actual',
+      contentSize: { w: 400, h: 200 },
+      onInteract,
+      onZoomChange,
+    })
+    await flushAnimationFrames()
+
+    for (const init of [
+      { key: '=', ctrlKey: true },
+      { key: '-', metaKey: true },
+      { key: '0', altKey: true },
+    ]) {
+      const ev = new KeyboardEvent('keydown', {
+        ...init,
+        bubbles: true,
+        cancelable: true,
+      })
+      viewportEl.dispatchEvent(ev)
+      expect(ev.defaultPrevented).toBe(false)
+    }
+    expect(controller.getZoom()).toBe('actual')
+    expect(onInteract).not.toHaveBeenCalled()
+    expect(onZoomChange).not.toHaveBeenCalled()
+
+    const beforeArrows = parseTransform(surfaceEl)
+    const upEvent = new KeyboardEvent('keydown', {
+      key: 'ArrowUp',
+      bubbles: true,
+      cancelable: true,
+    })
+    viewportEl.dispatchEvent(upEvent)
+    await flushAnimationFrames()
+    expect(upEvent.defaultPrevented).toBe(true)
+    const afterUp = parseTransform(surfaceEl)
+    expect(afterUp.y).toBeGreaterThan(beforeArrows.y)
+
+    const downEvent = new KeyboardEvent('keydown', {
+      key: 'ArrowDown',
+      bubbles: true,
+      cancelable: true,
+    })
+    viewportEl.dispatchEvent(downEvent)
+    await flushAnimationFrames()
+    expect(downEvent.defaultPrevented).toBe(true)
+    expect(parseTransform(surfaceEl).y).toBeLessThan(afterUp.y)
+
+    controller.destroy()
   })
 })

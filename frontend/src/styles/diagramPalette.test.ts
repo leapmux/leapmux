@@ -1,9 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
-import { contrast, mixOklab } from '~/styles/colorMath'
-import { ANSI_SERIES_SLOTS, DIAGRAM_ROOT_STATIC_VARS, DIAGRAM_SURFACE_VARS, diagramVarsForVariant } from '~/styles/diagramPalette'
-import { computeDiagramPaletteVars, renderSiteDiagramPaletteCss } from '~/styles/diagramPaletteCore'
-import { ALL_VARIANTS, DEFAULT_THEME_ID, paletteColorToHex, resolveVariant, themeById } from '~/styles/themes'
+import { contrast, mixOklab, paletteColorToHex } from '~/styles/colorMath'
+import { DIAGRAM_ROOT_STATIC_VARS, DIAGRAM_SURFACE_VARS, diagramVarsForVariant } from '~/styles/diagramPalette'
+import { ANSI_SERIES_SLOTS, computeDiagramPaletteVars, DIAGRAM_POLARITY_VARS } from '~/styles/diagramPaletteCore'
+import { ALL_VARIANTS, DEFAULT_THEME_ID, resolveVariant, themeById } from '~/styles/themes'
 import rawDesignTokens from '../../../contracts/design-tokens.json'
 import rawThemeDefault from '../../../contracts/theme-default.json'
 
@@ -94,7 +94,7 @@ describe('diagramPalette', () => {
     }
   })
 
-  it('matches default theme variants and emits valid light and dark site CSS from raw JSON contracts', () => {
+  it('matches default theme variants from raw JSON contracts and exports shared polarity anchors', () => {
     const dangerMix = rawDesignTokens.derivedColors.dangerTextForegroundMixPercent
     const lightVars = computeDiagramPaletteVars({
       palette: rawThemeDefault.light,
@@ -110,30 +110,9 @@ describe('diagramPalette', () => {
     const defaultTheme = themeById(DEFAULT_THEME_ID)
     expect(lightVars).toEqual(diagramVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')))
     expect(darkVars).toEqual(diagramVarsForVariant(resolveVariant(defaultTheme, undefined, 'dark')))
-
-    const css = renderSiteDiagramPaletteCss(rawThemeDefault, dangerMix)
-    const rootBlock = /:root\s*\{([^}]*)\}/.exec(css)?.[1]
-    const darkBlock = /\.dark\s*\{([^}]*)\}/.exec(css)?.[1]
-    expect(rootBlock, 'expected :root block').toBeDefined()
-    expect(darkBlock, 'expected .dark block').toBeDefined()
-
-    for (const staticLine of [
-      '--pele-bg: var(--lm-theme-background);',
-      '--pele-fg: var(--lm-theme-foreground);',
-      '--pele-surface: var(--lm-theme-card);',
-      '--pele-surface-alt: var(--lm-theme-muted);',
-      '--pele-font: var(--hx-font-sans);',
-      '--pele-font-mono: var(--hx-font-mono);',
-      '--pele-radius: var(--lm-radius-medium);',
-      '--pele-fg-on-light: #000000;',
-      '--pele-fg-on-dark: #ffffff;',
-    ]) {
-      expect(rootBlock).toContain(staticLine)
-    }
-
-    for (const key of REQUIRED_DERIVED_KEYS) {
-      expect(rootBlock).toContain(`${key}: ${lightVars[key]};`)
-      expect(darkBlock).toContain(`${key}: ${darkVars[key]};`)
-    }
+    expect(DIAGRAM_POLARITY_VARS['--pele-fg-on-light']).toBe('#000000')
+    expect(DIAGRAM_POLARITY_VARS['--pele-fg-on-dark']).toBe('#ffffff')
+    expect(DIAGRAM_ROOT_STATIC_VARS['--pele-fg-on-light']).toBe('#000000')
+    expect(DIAGRAM_ROOT_STATIC_VARS['--pele-fg-on-dark']).toBe('#ffffff')
   })
 })

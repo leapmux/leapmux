@@ -34,9 +34,29 @@ export interface ZoomRange {
   max: number
 }
 
+function isPositiveFinite(value: number | null | undefined): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0
+}
+
+function resolvePaddingAxes(padding: ViewportPadding | number): { padX: number, padY: number } {
+  if (typeof padding === 'number') {
+    const pad = Number.isFinite(padding)
+      ? padding * 2
+      : 0
+    return { padX: pad, padY: pad }
+  }
+  const padX = Number.isFinite(padding.left) && Number.isFinite(padding.right)
+    ? padding.left + padding.right
+    : 0
+  const padY = Number.isFinite(padding.top) && Number.isFinite(padding.bottom)
+    ? padding.top + padding.bottom
+    : 0
+  return { padX, padY }
+}
+
 /** Return the active `[min, max]` zoom limits, widened to include `fitScale` when valid. */
 export function effectiveZoomRange(fitScale?: number | null): ZoomRange {
-  if (fitScale == null || !Number.isFinite(fitScale) || fitScale <= 0)
+  if (!isPositiveFinite(fitScale))
     return { min: ZOOM_MIN, max: ZOOM_MAX }
   return {
     min: Math.min(ZOOM_MIN, fitScale),
@@ -56,24 +76,31 @@ export function clampZoomScale(scale: number, minScale = ZOOM_MIN, maxScale = ZO
 /** Format the active zoom mode for the toolbar percentage readout. */
 export function zoomLabel(mode: ZoomMode, fitScale?: number | null): string {
   if (mode === 'fit') {
-    if (fitScale != null)
+    if (isPositiveFinite(fitScale))
       return `${Number.parseFloat((fitScale * 100).toFixed(1))}%`
     return 'Fit'
   }
   if (mode === 'actual')
     return '100%'
+  if (!Number.isFinite(mode))
+    return 'Fit'
   return `${Math.round(mode * 100)}%`
 }
 
 function stepZoom(current: ZoomMode, delta: number, fitScale?: number | null): ZoomMode {
-  const scale = current === 'fit'
-    ? (fitScale ?? 1)
+  const rawScale = current === 'fit'
+    ? (isPositiveFinite(fitScale)
+        ? fitScale
+        : 1)
     : current === 'actual'
       ? 1
       : current
+  const scale = Number.isFinite(rawScale)
+    ? rawScale
+    : 1
   const { min, max } = effectiveZoomRange(fitScale)
   const next = Math.round((scale + delta) * 100) / 100
-  return clamp(next, min, max)
+  return clampZoomScale(next, min, max)
 }
 
 /** Step zoom up by `ZOOM_STEP`, rounding away binary float drift. */
@@ -93,7 +120,7 @@ export function normalizeWheelDelta(delta: number, deltaMode: number, pageSize?:
   if (deltaMode === 1)
     return delta * WHEEL_LINE_HEIGHT_PX
   if (deltaMode === 2) {
-    return delta * (pageSize && pageSize > 0
+    return delta * (isPositiveFinite(pageSize)
       ? pageSize
       : WHEEL_DEFAULT_PAGE_PX)
   }
@@ -130,22 +157,17 @@ export function clampPanCoords(
   viewportSize: Size2D | null | undefined,
   padding: ViewportPadding | number = 0,
 ): Point2D {
-  if (!viewportSize || viewportSize.w <= 0 || viewportSize.h <= 0 || !Number.isFinite(scale) || scale <= 0)
+  if (!viewportSize || !isPositiveFinite(viewportSize.w) || !isPositiveFinite(viewportSize.h) || !isPositiveFinite(scale))
     return pan
-  const padX = typeof padding === 'number'
-    ? padding * 2
-    : padding.left + padding.right
-  const padY = typeof padding === 'number'
-    ? padding * 2
-    : padding.top + padding.bottom
+  const { padX, padY } = resolvePaddingAxes(padding)
   const stageW = Math.max(0, viewportSize.w - padX)
   const stageH = Math.max(0, viewportSize.h - padY)
   if (stageW <= 0 || stageH <= 0)
     return pan
-  const contentW = contentSize && contentSize.w > 0
+  const contentW = contentSize && isPositiveFinite(contentSize.w)
     ? contentSize.w
     : stageW
-  const contentH = contentSize && contentSize.h > 0
+  const contentH = contentSize && isPositiveFinite(contentSize.h)
     ? contentSize.h
     : stageH
   const scaledW = contentW * scale
@@ -155,8 +177,12 @@ export function clampPanCoords(
   const maxPanX = Math.max(0, (stageW + scaledW) / 2 - keepX) / scale
   const maxPanY = Math.max(0, (stageH + scaledH) / 2 - keepY) / scale
   return {
-    x: clamp(pan.x, -maxPanX, maxPanX),
-    y: clamp(pan.y, -maxPanY, maxPanY),
+    x: Number.isNaN(pan.x)
+      ? 0
+      : clamp(pan.x, -maxPanX, maxPanX),
+    y: Number.isNaN(pan.y)
+      ? 0
+      : clamp(pan.y, -maxPanY, maxPanY),
   }
 }
 
@@ -168,17 +194,21 @@ export function computeFitScale(
 ): number | null {
   if (!contentSize || !viewportSize)
     return null
-  if (contentSize.w <= 0 || contentSize.h <= 0 || viewportSize.w <= 0 || viewportSize.h <= 0)
+  if (
+    !isPositiveFinite(contentSize.w)
+    || !isPositiveFinite(contentSize.h)
+    || !isPositiveFinite(viewportSize.w)
+    || !isPositiveFinite(viewportSize.h)
+  ) {
     return null
-  const padX = typeof padding === 'number'
-    ? padding * 2
-    : padding.left + padding.right
-  const padY = typeof padding === 'number'
-    ? padding * 2
-    : padding.top + padding.bottom
+  }
+  const { padX, padY } = resolvePaddingAxes(padding)
   const availW = viewportSize.w - padX
   const availH = viewportSize.h - padY
-  if (availW <= 0 || availH <= 0)
+  if (!isPositiveFinite(availW) || !isPositiveFinite(availH))
     return null
-  return Math.min(availW / contentSize.w, availH / contentSize.h)
+  const fit = Math.min(availW / contentSize.w, availH / contentSize.h)
+  return isPositiveFinite(fit)
+    ? fit
+    : null
 }

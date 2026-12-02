@@ -7,8 +7,6 @@
 import { isLocalLinkHref } from '~/lib/localLinks'
 import { sanitizePeleSvgCore } from './mermaidSanitizeCore'
 
-export { filterPeleCssValue, filterPeleStyle } from './mermaidSanitizeCore'
-
 /**
  * Parse and strictly sanitize a Pele-rendered SVG string for the app.
  * Throws if `rawSvg` violates the strict XML subset.

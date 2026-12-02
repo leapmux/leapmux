@@ -14,51 +14,16 @@ import { fileURLToPath } from 'node:url'
 const SCRIPT_DIR = dirname(fileURLToPath(import.meta.url))
 export const DEFAULT_REPO_ROOT = resolve(SCRIPT_DIR, '..')
 const DEFAULT_DEBOUNCE_MS = 150
-const GENERATED_SEGMENT_RE = /(?:^|\/)generated(?:\/|$)/
 
 function normalizePosix(pathValue) {
   return pathValue.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+$/, '')
-}
-
-function globToRegExp(pattern) {
-  const normalized = normalizePosix(pattern)
-  let regex = '^'
-  for (let i = 0; i < normalized.length; i++) {
-    const ch = normalized[i]
-    if (ch === '*') {
-      if (normalized[i + 1] === '*') {
-        if (normalized[i + 2] === '/') {
-          regex += '(?:.*/)?'
-          i += 2
-        }
-        else {
-          regex += '.*'
-          i += 1
-        }
-      }
-      else {
-        regex += '[^/]*'
-      }
-    }
-    else if (ch === '?') {
-      regex += '[^/]'
-    }
-    else if ('\\^$.|+()[]{}'.includes(ch)) {
-      regex += `\\${ch}`
-    }
-    else {
-      regex += ch
-    }
-  }
-  regex += '$'
-  return new RegExp(regex)
 }
 
 function deriveWatchEntry(pattern) {
   const normalized = normalizePosix(pattern)
   const recursive = normalized.includes('**')
   const segments = normalized.split('/')
-  const wildcardIdx = segments.findIndex(seg => /[*?[]/.test(seg))
+  const wildcardIdx = segments.findIndex(seg => /[*?[{]/.test(seg))
   if (wildcardIdx === -1) {
     const dir = posix.dirname(normalized)
     return {
@@ -81,28 +46,40 @@ function deriveWatchEntry(pattern) {
  * Parse `Taskfile.yaml`'s `tasks['prepare-site-diagrams'].sources` into
  * per-directory `{ dir, recursive }` watch specs (ensuring single-file entries
  * such as `versions.env` watch `.` non-recursively) plus a path matcher that
- * honors exclusions and always ignores `generated/` outputs.
+ * honors exclusions and task `generates` outputs (and their atomic `.tmp` siblings).
  */
 export function readDiagramWatchSpec(taskfilePath = resolve(DEFAULT_REPO_ROOT, 'Taskfile.yaml')) {
   const parsed = Bun.YAML.parse(readFileSync(taskfilePath, 'utf8'))
-  const rawSources = parsed?.tasks?.['prepare-site-diagrams']?.sources
+  const taskDef = parsed?.tasks?.['prepare-site-diagrams']
+  const rawSources = taskDef?.sources
   if (!Array.isArray(rawSources) || rawSources.length === 0)
     throw new Error(`${taskfilePath}: missing tasks['prepare-site-diagrams'].sources`)
 
-  const includeRegexes = []
-  const excludeRegexes = []
+  const includeGlobs = []
+  const excludeGlobs = []
   const watchByDir = new Map()
 
   for (const entry of rawSources) {
     if (typeof entry === 'string') {
-      includeRegexes.push(globToRegExp(entry))
+      includeGlobs.push(new Bun.Glob(normalizePosix(entry)))
       const { dir, recursive } = deriveWatchEntry(entry)
       const prev = watchByDir.get(dir)
       if (prev === undefined || (!prev && recursive))
         watchByDir.set(dir, recursive)
     }
     else if (entry && typeof entry === 'object' && typeof entry.exclude === 'string') {
-      excludeRegexes.push(globToRegExp(entry.exclude))
+      excludeGlobs.push(new Bun.Glob(normalizePosix(entry.exclude)))
+    }
+  }
+
+  const rawGenerates = taskDef?.generates
+  if (Array.isArray(rawGenerates)) {
+    for (const entry of rawGenerates) {
+      if (typeof entry === 'string') {
+        const normalizedGen = normalizePosix(entry)
+        excludeGlobs.push(new Bun.Glob(normalizedGen))
+        excludeGlobs.push(new Bun.Glob(`${normalizedGen}.*.tmp`))
+      }
     }
   }
 
@@ -114,11 +91,11 @@ export function readDiagramWatchSpec(taskfilePath = resolve(DEFAULT_REPO_ROOT, '
 
   const matchesPath = (relPath) => {
     const normalized = normalizePosix(relPath)
-    if (!normalized || GENERATED_SEGMENT_RE.test(normalized))
+    if (!normalized)
       return false
-    if (excludeRegexes.some(re => re.test(normalized)))
+    if (excludeGlobs.some(glob => glob.match(normalized)))
       return false
-    return includeRegexes.some(re => re.test(normalized))
+    return includeGlobs.some(glob => glob.match(normalized))
   }
 
   return { watches, matchesPath }
@@ -129,19 +106,28 @@ export function readDiagramWatchSpec(taskfilePath = resolve(DEFAULT_REPO_ROOT, '
  * `stop()`. Coalesces bursts into one run, queues at most one follow-up run
  * while another run is in flight, and prevents post-stop launches.
  */
-export function createRebuildQueue(runRebuild, onError, debounceMs = DEFAULT_DEBOUNCE_MS) {
+export function createRebuildQueue(runRebuild, onError, debounceMs = DEFAULT_DEBOUNCE_MS, timers = {}) {
+  const setTimeoutFn = timers.setTimeout ?? setTimeout
+  const clearTimeoutFn = timers.clearTimeout ?? clearTimeout
   let timerId = null
   let running = false
   let pending = false
   let stopped = false
-  let activeRun = null
+  const idleWaiters = []
+
+  const settleIdleWaiters = () => {
+    if (running || pending || timerId !== null)
+      return
+    while (idleWaiters.length > 0)
+      idleWaiters.shift()()
+  }
 
   const kick = () => {
     if (stopped || running)
       return
     running = true
     pending = false
-    activeRun = Promise.resolve()
+    Promise.resolve()
       .then(() => runRebuild())
       .catch((err) => {
         if (!stopped)
@@ -149,10 +135,12 @@ export function createRebuildQueue(runRebuild, onError, debounceMs = DEFAULT_DEB
       })
       .finally(() => {
         running = false
-        activeRun = null
         if (!stopped && pending) {
           pending = false
           kick()
+        }
+        else {
+          settleIdleWaiters()
         }
       })
   }
@@ -165,11 +153,13 @@ export function createRebuildQueue(runRebuild, onError, debounceMs = DEFAULT_DEB
       return
     }
     if (timerId !== null)
-      clearTimeout(timerId)
-    timerId = setTimeout(() => {
+      clearTimeoutFn(timerId)
+    timerId = setTimeoutFn(() => {
       timerId = null
       if (!stopped)
         kick()
+      else
+        settleIdleWaiters()
     }, debounceMs)
   }
 
@@ -177,16 +167,25 @@ export function createRebuildQueue(runRebuild, onError, debounceMs = DEFAULT_DEB
     stopped = true
     pending = false
     if (timerId !== null) {
-      clearTimeout(timerId)
+      clearTimeoutFn(timerId)
       timerId = null
     }
+    settleIdleWaiters()
+  }
+
+  const waitForIdle = () => {
+    if (!running && !pending && timerId === null)
+      return Promise.resolve()
+    return new Promise((resolveIdle) => {
+      idleWaiters.push(resolveIdle)
+    })
   }
 
   return {
     schedule,
     stop,
     isRunning: () => running,
-    waitForIdle: () => activeRun ?? Promise.resolve(),
+    waitForIdle,
   }
 }
 
@@ -209,11 +208,26 @@ export function runDevSite(options = {}) {
   const spawnFn = options.spawnFn ?? spawn
   const logger = options.logger ?? console
   const processRef = options.processRef ?? process
+  const timers = {
+    setTimeout: options.setTimeoutFn,
+    clearTimeout: options.clearTimeoutFn,
+  }
 
   const spec = readDiagramWatchSpec(taskfilePath)
   const watchers = []
   let activeRebuildChild = null
   let shuttingDown = false
+
+  const closeWatchers = () => {
+    for (const watcher of watchers) {
+      try {
+        watcher.close()
+      }
+      catch {
+        // Ignore already-closed watchers during shutdown.
+      }
+    }
+  }
 
   const queue = createRebuildQueue(
     () => new Promise((resolveRun, rejectRun) => {
@@ -259,22 +273,38 @@ export function runDevSite(options = {}) {
         : String(err)}`)
     },
     debounceMs,
+    timers,
   )
 
-  for (const { dir, recursive } of spec.watches) {
-    const absDir = resolve(repoRoot, dir)
-    if (!existsFn(absDir))
-      continue
-    const watcher = watchFn(absDir, { recursive }, (_eventType, filename) => {
-      if (!filename)
-        return
-      const relPath = dir === '.'
-        ? normalizePosix(String(filename))
-        : normalizePosix(`${dir}/${String(filename)}`)
-      if (spec.matchesPath(relPath))
-        queue.schedule()
-    })
-    watchers.push(watcher)
+  try {
+    for (const { dir, recursive } of spec.watches) {
+      const absDir = resolve(repoRoot, dir)
+      if (!existsFn(absDir))
+        continue
+      const watcher = watchFn(absDir, { recursive }, (_eventType, filename) => {
+        if (!filename) {
+          queue.schedule()
+          return
+        }
+        const relPath = dir === '.'
+          ? normalizePosix(String(filename))
+          : normalizePosix(`${dir}/${String(filename)}`)
+        if (spec.matchesPath(relPath))
+          queue.schedule()
+      })
+      watcher?.on?.('error', (err) => {
+        if (!shuttingDown) {
+          logger.error(`[dev-site] File watcher error on ${dir}: ${err instanceof Error
+            ? err.message
+            : String(err)}`)
+        }
+      })
+      watchers.push(watcher)
+    }
+  }
+  catch (err) {
+    closeWatchers()
+    throw err
   }
 
   const hugoChild = spawnFn(
@@ -293,21 +323,12 @@ export function runDevSite(options = {}) {
     },
   )
 
-  let cleanedUp = false
   const teardown = (signal) => {
-    if (cleanedUp)
+    if (shuttingDown)
       return
-    cleanedUp = true
     shuttingDown = true
     queue.stop()
-    for (const watcher of watchers) {
-      try {
-        watcher.close()
-      }
-      catch {
-        // Ignore already-closed watchers during shutdown.
-      }
-    }
+    closeWatchers()
     if (activeRebuildChild) {
       try {
         activeRebuildChild.kill('SIGTERM')

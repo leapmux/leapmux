@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { blendedCodeTint, blendedTint, CODE_BLOCK_TINT_PERCENT, CODE_BORDER_TINT_PERCENT, CODE_CARD_TINT_PERCENT, opaqueCodeTint } from '~/styles/codePalette'
-import { contrast } from '~/styles/colorMath'
-import { ALL_VARIANTS, paletteColorToHex } from '~/styles/themes'
+import { contrast, paletteColorToHex } from '~/styles/colorMath'
+import { ALL_VARIANTS } from '~/styles/themes'
 import { mixOver } from '~/test-support/color'
 
 // The fields a code surface paints are DERIVED, so nothing in the catalogue

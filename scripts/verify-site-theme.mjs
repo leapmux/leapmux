@@ -2,7 +2,7 @@
 
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { join, relative, resolve } from 'node:path'
-import { computeDiagramPaletteVars } from '../frontend/src/styles/diagramPaletteCore.ts'
+import { computeDiagramPaletteVars, DIAGRAM_POLARITY_VARS } from '../frontend/src/styles/diagramPaletteCore.ts'
 import { walkFilesByExtension, withDocument } from './built-site.mjs'
 
 /** Check that the built CSS shows one provider icon per slot in both themes. */
@@ -109,7 +109,7 @@ function hexChannels(hex) {
 
 /**
  * Check the gray steps that the site mixes from the contract (SITE_GRAY_STEPS): each `--lm-site-gray-<step>` is one
- * hex color, which Mermaid can read, between its two tokens of `theme`, and `--hx-color-gray-<step>` uses it.
+ * hex color between its two tokens of `theme`, and `--hx-color-gray-<step>` uses it.
  */
 export function verifySiteGrays(publicDir, theme) {
   const stylesheet = mainStylesheet(publicDir)
@@ -219,7 +219,7 @@ export function verifyThemeColors(publicDir, theme) {
       errors.push(`${rel}: the ${mode} inputs of the primary scale are not numbers`)
       continue
     }
-    const expected = [1, 3, 5].map(start => Number.parseInt(primary[mode].slice(start, start + 2), 16))
+    const expected = hexChannels(primary[mode])
     const actual = hslToRgb(hue, saturation / 100, (lightness / 100) * HEXTRA_PRIMARY_600_LIGHTNESS)
     if (actual.some((part, channel) => Math.abs(part - expected[channel]) > 1))
       errors.push(`${rel}: the ${mode} primary scale gives rgb(${actual.join(' ')}) at step 600, expected ${primary[mode]}`)
@@ -240,10 +240,206 @@ function normalizeCssColorExpr(value) {
     .replace(/(\d\.\d*[1-9])0+(?=[)\s]|$)/g, '$1')
 }
 
-/** Extract all declaration bodies from `:root { ... }` or `.dark { ... }` rule blocks. */
+/** Strip CSS block comments outside quoted strings while keeping token separation. */
+function stripCssComments(css) {
+  let out = ''
+  let quote = null
+  for (let i = 0; i < css.length; i++) {
+    const ch = css[i]
+    if (ch === '\\') {
+      out += ch
+      if (i + 1 < css.length)
+        out += css[++i]
+      continue
+    }
+    if (quote) {
+      out += ch
+      if (ch === quote)
+        quote = null
+      continue
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch
+      out += ch
+      continue
+    }
+    if (ch === '/' && css[i + 1] === '*') {
+      const end = css.indexOf('*/', i + 2)
+      out += ' '
+      if (end === -1)
+        break
+      i = end + 1
+      continue
+    }
+    out += ch
+  }
+  return out
+}
+
+/** Find the closing `}` matching the `{` at `openIndex`, respecting escapes, nested braces, and quoted strings. */
+function findMatchingBrace(css, openIndex) {
+  let depth = 1
+  let quote = null
+  for (let i = openIndex + 1; i < css.length; i++) {
+    const ch = css[i]
+    if (ch === '\\') {
+      i++
+      continue
+    }
+    if (quote) {
+      if (ch === quote)
+        quote = null
+      continue
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch
+      continue
+    }
+    if (ch === '{') {
+      depth++
+    }
+    else if (ch === '}') {
+      depth--
+      if (depth === 0)
+        return i
+    }
+  }
+  return -1
+}
+
+/** Remove nested `{ ... }` blocks from a rule body, leaving its direct declarations separated by `;`. */
+function stripNestedRuleBlocks(body) {
+  let out = ''
+  let quote = null
+  let stmtStart = 0
+  for (let i = 0; i < body.length; i++) {
+    const ch = body[i]
+    if (ch === '\\') {
+      i++
+      continue
+    }
+    if (quote) {
+      if (ch === quote)
+        quote = null
+      continue
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch
+      continue
+    }
+    if (ch === ';') {
+      out += body.slice(stmtStart, i + 1)
+      stmtStart = i + 1
+      continue
+    }
+    if (ch === '{') {
+      const closeIndex = findMatchingBrace(body, i)
+      if (closeIndex === -1)
+        break
+      if (out.length > 0 && !out.endsWith(';'))
+        out += ';'
+      i = closeIndex
+      stmtStart = closeIndex + 1
+    }
+  }
+  if (stmtStart < body.length)
+    out += body.slice(stmtStart)
+  return out
+}
+
+/** Split a CSS selector list on top-level commas outside escapes, parentheses, brackets, and quoted strings. */
+function splitSelectorList(prelude) {
+  const selectors = []
+  let start = 0
+  let parenDepth = 0
+  let bracketDepth = 0
+  let quote = null
+  for (let i = 0; i < prelude.length; i++) {
+    const ch = prelude[i]
+    if (ch === '\\') {
+      i++
+      continue
+    }
+    if (quote) {
+      if (ch === quote)
+        quote = null
+      continue
+    }
+    if (ch === '\'' || ch === '"') {
+      quote = ch
+    }
+    else if (ch === '(') {
+      parenDepth++
+    }
+    else if (ch === ')') {
+      parenDepth = Math.max(0, parenDepth - 1)
+    }
+    else if (ch === '[') {
+      bracketDepth++
+    }
+    else if (ch === ']') {
+      bracketDepth = Math.max(0, bracketDepth - 1)
+    }
+    else if (ch === ',' && parenDepth === 0 && bracketDepth === 0) {
+      selectors.push(prelude.slice(start, i).trim())
+      start = i + 1
+    }
+  }
+  selectors.push(prelude.slice(start).trim())
+  return selectors
+}
+
+/** Extract direct declarations from matching `:root` or `.dark` rule blocks, including inside `@layer` wrappers. */
 function extractRuleBlocks(css, selector) {
-  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
-  return Array.from(css.matchAll(new RegExp(`(?:^|[}\\s])${escaped}\\s*\\{([^}]*)\\}`, 'g')), match => match[1]).join(';')
+  const clean = stripCssComments(css)
+  const collected = []
+
+  const scan = (source) => {
+    let i = 0
+    let quote = null
+    let preludeStart = 0
+    while (i < source.length) {
+      const ch = source[i]
+      if (ch === '\\') {
+        i += 2
+        continue
+      }
+      if (quote) {
+        if (ch === quote)
+          quote = null
+        i++
+        continue
+      }
+      if (ch === '\'' || ch === '"') {
+        quote = ch
+        i++
+        continue
+      }
+      if (ch === ';') {
+        preludeStart = i + 1
+        i++
+        continue
+      }
+      if (ch === '{') {
+        const closeIndex = findMatchingBrace(source, i)
+        if (closeIndex === -1)
+          break
+        const prelude = source.slice(preludeStart, i).trim()
+        const body = source.slice(i + 1, closeIndex)
+        if (/^@layer(?:\s|$)/i.test(prelude))
+          scan(body)
+        else if (!prelude.startsWith('@') && splitSelectorList(prelude).includes(selector))
+          collected.push(stripNestedRuleBlocks(body))
+        i = closeIndex + 1
+        preludeStart = i
+        continue
+      }
+      i++
+    }
+  }
+
+  scan(clean)
+  return collected.join(';')
 }
 
 /**
@@ -331,8 +527,7 @@ export function verifyDiagramPalette(publicDir, theme, designTokens) {
 
   const dangerMix = designTokens.derivedColors.dangerTextForegroundMixPercent
   const expectedLight = {
-    '--pele-fg-on-light': '#000000',
-    '--pele-fg-on-dark': '#ffffff',
+    ...DIAGRAM_POLARITY_VARS,
     ...computeDiagramPaletteVars({
       palette: theme.light,
       terminal: theme.terminal.light,
@@ -396,7 +591,7 @@ export function verifyDarkGrayRamp(publicDir, theme) {
     return [stylesheet.error]
   const { rel, css } = stylesheet
   const darkColors = themeColors(theme.dark)
-  const darkBlocks = Array.from(css.matchAll(/(?:^|[}\s])\.dark\s*\{([^}]*)\}/g), match => match[1]).join(';')
+  const darkBlocks = extractRuleBlocks(css, '.dark')
   const errors = []
 
   for (const [step, tokenName] of Object.entries(DARK_GRAY_RAMP)) {

@@ -1,6 +1,7 @@
-// Worker-side Mermaid source preprocessor.
+// Shared Mermaid source preprocessor for the app worker, site browser card
+// runtime, and site build/verification scripts.
 //
-// Runs before `pele/lazy`'s `renderAsync()` to enforce two policies:
+// Runs before Pele's `render()` / `renderAsync()` to enforce two policies:
 // 1. Strip author chart-series palette overrides (`themeVariables` pie/git/
 //    cScale/venn/xyChart.plotColorPalette) across both `%%{init:...}%%`
 //    directives and YAML frontmatter, while keeping layout options and

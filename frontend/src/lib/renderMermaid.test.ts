@@ -96,7 +96,7 @@ describe('diagramFontStore', () => {
     expect(diagramFonts().mono).toBe('"Fira Code"')
 
     const resetHook = vi.fn()
-    _registerDiagramFontResetHookForTests(resetHook)
+    const unregisterResetHook = _registerDiagramFontResetHookForTests(resetHook)
     const changeSpy = vi.fn()
     const unsubChange = onDiagramFontChange(changeSpy)
     try {
@@ -107,8 +107,12 @@ describe('diagramFontStore', () => {
       expect(changeSpy).not.toHaveBeenCalled()
     }
     finally {
+      unregisterResetHook()
       unsubChange()
     }
+    // After teardown, subsequent resets must not invoke the unregistered hook.
+    _resetDiagramFontsForTests()
+    expect(resetHook).toHaveBeenCalledTimes(1)
   })
 })
 

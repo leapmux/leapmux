@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { filterPeleCssValue, filterPeleStyle, sanitizePeleSvg } from './mermaidSanitize'
-import { classifySiteDiagramHref, sanitizePeleSvgForSite } from './mermaidSanitizeCore'
+import { sanitizePeleSvg } from './mermaidSanitize'
+import { classifySiteDiagramHref, filterPeleCssValue, filterPeleStyle, sanitizePeleSvgForSite } from './mermaidSanitizeCore'
 
 describe('filterPeleCssValue', () => {
   it('accepts safe Pele CSS values, var(--_*) / var(--pele-*), color-mix, and Unicode font names', () => {

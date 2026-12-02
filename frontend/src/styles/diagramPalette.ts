@@ -7,9 +7,7 @@
 
 import type { ThemeVariant } from '~/styles/themes'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
-import { computeDiagramPaletteVars } from './diagramPaletteCore'
-
-export { ANSI_SERIES_SLOTS } from './diagramPaletteCore'
+import { computeDiagramPaletteVars, DIAGRAM_POLARITY_VARS } from './diagramPaletteCore'
 
 /**
  * Palette-indirected Pele surface and foreground tokens repeated on every
@@ -31,8 +29,7 @@ export const DIAGRAM_ROOT_STATIC_VARS = {
   '--pele-font': 'var(--font-sans)',
   '--pele-font-mono': 'var(--font-mono)',
   '--pele-radius': 'var(--radius-medium)',
-  '--pele-fg-on-light': '#000000',
-  '--pele-fg-on-dark': '#ffffff',
+  ...DIAGRAM_POLARITY_VARS,
 } as const
 
 /** Compute concrete per-variant `--pele-*` hex colors for one theme variant. */

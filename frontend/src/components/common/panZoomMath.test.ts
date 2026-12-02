@@ -52,6 +52,15 @@ describe('zoomLabel', () => {
     expect(zoomLabel('actual', 0.5)).toBe('100%')
     expect(zoomLabel(1.5, 0.5)).toBe('150%')
   })
+
+  it('falls back safely when fitScale or numeric mode is non-finite or non-positive', () => {
+    expect(zoomLabel('fit', Number.NaN)).toBe('Fit')
+    expect(zoomLabel('fit', Number.POSITIVE_INFINITY)).toBe('Fit')
+    expect(zoomLabel('fit', 0)).toBe('Fit')
+    expect(zoomLabel('fit', -0.5)).toBe('Fit')
+    expect(zoomLabel(Number.NaN)).toBe('Fit')
+    expect(zoomLabel(Number.POSITIVE_INFINITY)).toBe('Fit')
+  })
 })
 
 describe('zoomIn', () => {
@@ -80,6 +89,16 @@ describe('zoomIn', () => {
     expect(zoomIn(4.9)).toBe(5)
     expect(zoomIn(6, 8)).toBe(6.25)
     expect(zoomIn(7.9, 8)).toBe(8)
+  })
+
+  it('guards non-finite or non-positive fitScale and non-finite numeric scales', () => {
+    expect(zoomIn('fit', 0)).toBe(1.25)
+    expect(zoomIn('fit', -0.5)).toBe(1.25)
+    expect(zoomIn('fit', Number.NaN)).toBe(1.25)
+    expect(zoomIn('fit', Number.POSITIVE_INFINITY)).toBe(1.25)
+    expect(zoomIn(Number.NaN)).toBe(1.25)
+    expect(zoomOut('fit', Number.NaN)).toBe(0.75)
+    expect(zoomOut(Number.NaN)).toBe(0.75)
   })
 })
 
@@ -118,6 +137,10 @@ describe('computeFitScale', () => {
     expect(computeFitScale({ w: 100, h: -1 }, { w: 800, h: 600 })).toBeNull()
     expect(computeFitScale({ w: 100, h: 100 }, { w: 0, h: 600 })).toBeNull()
     expect(computeFitScale({ w: 100, h: 100 }, { w: 30, h: 30 }, 16)).toBeNull()
+    expect(computeFitScale({ w: Number.NaN, h: 100 }, { w: 400, h: 300 })).toBeNull()
+    expect(computeFitScale({ w: Number.POSITIVE_INFINITY, h: Number.POSITIVE_INFINITY }, { w: 400, h: 300 })).toBeNull()
+    expect(computeFitScale({ w: 100, h: 100 }, { w: Number.NaN, h: 300 })).toBeNull()
+    expect(computeFitScale({ w: 100, h: 100 }, { w: Number.POSITIVE_INFINITY, h: 300 })).toBeNull()
   })
 
   it('computes the uniform fit scale including values below 0.25 for large images', () => {
@@ -129,6 +152,36 @@ describe('computeFitScale', () => {
     }))
       .toBeCloseTo(0.2, 6)
     expect(computeFitScale({ w: 400, h: 800 }, { w: 400, h: 400 }, 0)).toBe(0.5)
+  })
+
+  it('treats non-finite numeric or per-axis padding edges as zero on the affected axis', () => {
+    for (const badPadding of [
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    ])
+      expect(computeFitScale({ w: 200, h: 100 }, { w: 400, h: 200 }, badPadding)).toBe(2)
+
+    // Non-finite right edge zeros padX (availW = 400) while keeping finite padY = 20 (availH = 180).
+    expect(computeFitScale({ w: 200, h: 100 }, { w: 400, h: 200 }, {
+      top: 10,
+      right: Number.NaN,
+      bottom: 10,
+      left: 10,
+    })).toBeCloseTo(1.8, 6)
+
+    // Non-finite top edge zeros padY (availH = 200) while keeping finite padX = 32 (availW = 368).
+    expect(computeFitScale({ w: 200, h: 100 }, { w: 400, h: 200 }, {
+      top: Number.POSITIVE_INFINITY,
+      right: 16,
+      bottom: 16,
+      left: 16,
+    })).toBeCloseTo(1.84, 6)
+  })
+
+  it('returns null when scale division overflows to Infinity or underflows to zero', () => {
+    expect(computeFitScale({ w: 1e-308, h: 1e-308 }, { w: 1e308, h: 1e308 })).toBeNull()
+    expect(computeFitScale({ w: 1e308, h: 1e308 }, { w: 1e-308, h: 1e-308 })).toBeNull()
   })
 })
 
@@ -173,6 +226,8 @@ describe('normalizeWheelDelta', () => {
     expect(normalizeWheelDelta(1, 2, -50)).toBe(400)
     expect(normalizeWheelDelta(Number.NaN, 0)).toBe(0)
     expect(normalizeWheelDelta(Number.POSITIVE_INFINITY, 1)).toBe(0)
+    expect(normalizeWheelDelta(1, 2, Number.POSITIVE_INFINITY)).toBe(400)
+    expect(normalizeWheelDelta(1, 2, Number.NaN)).toBe(400)
   })
 })
 
@@ -200,7 +255,9 @@ describe('clampPanCoords', () => {
     expect(clampPanCoords(pan, 1, { w: 400, h: 200 }, null)).toBe(pan)
     expect(clampPanCoords(pan, 1, { w: 400, h: 200 }, { w: 0, h: 300 })).toBe(pan)
     expect(clampPanCoords(pan, 0, { w: 400, h: 200 }, { w: 400, h: 300 })).toBe(pan)
+    expect(clampPanCoords(pan, -1, { w: 400, h: 200 }, { w: 400, h: 300 })).toBe(pan)
     expect(clampPanCoords(pan, Number.NaN, { w: 400, h: 200 }, { w: 400, h: 300 })).toBe(pan)
+    expect(clampPanCoords(pan, Number.POSITIVE_INFINITY, { w: 400, h: 200 }, { w: 400, h: 300 })).toBe(pan)
     expect(clampPanCoords(pan, 1, { w: 400, h: 200 }, { w: 30, h: 30 }, 16)).toBe(pan)
   })
 
@@ -223,6 +280,65 @@ describe('clampPanCoords', () => {
     expect(clampPanCoords({ x: 500, y: -500 }, 1, null, { w: 40, h: 40 }, 0)).toEqual({
       x: 20,
       y: -20,
+    })
+
+    // Non-finite pan coordinates recover to 0 (NaN) or clamp to limits (Infinity), and non-finite viewport leaves pan untouched.
+    expect(clampPanCoords({ x: Number.NaN, y: Number.POSITIVE_INFINITY }, 1, { w: 200, h: 100 }, { w: 400, h: 400 }, 0)).toEqual({
+      x: 0,
+      y: 202,
+    })
+    expect(clampPanCoords({ x: Number.NEGATIVE_INFINITY, y: Number.NaN }, 1, { w: 200, h: 100 }, { w: 400, h: 400 }, 0)).toEqual({
+      x: -252,
+      y: 0,
+    })
+    const finitePan = { x: 50, y: -50 }
+    expect(clampPanCoords(finitePan, 1, { w: 200, h: 100 }, { w: Number.NaN, h: 400 }, 0)).toBe(finitePan)
+  })
+
+  it('handles non-finite padding and per-axis invalid content sizes safely', () => {
+    for (const badPadding of [
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    ]) {
+      expect(clampPanCoords({ x: 5000, y: -5000 }, 1, { w: 200, h: 100 }, { w: 400, h: 400 }, badPadding)).toEqual({
+        x: 252,
+        y: -202,
+      })
+    }
+
+    expect(clampPanCoords({ x: 5000, y: -5000 }, 1, { w: 200, h: 100 }, { w: 400, h: 400 }, {
+      top: 10,
+      right: Number.NaN,
+      bottom: 10,
+      left: 10,
+    })).toEqual({
+      x: 252,
+      y: -192,
+    })
+
+    expect(clampPanCoords({ x: 5000, y: -5000 }, 1, { w: 200, h: 100 }, { w: 400, h: 400 }, {
+      top: Number.POSITIVE_INFINITY,
+      right: 16,
+      bottom: 16,
+      left: 16,
+    })).toEqual({
+      x: 236,
+      y: -202,
+    })
+
+    // Per-axis non-finite or non-positive contentSize falls back to stage dimension on the invalid axis only.
+    expect(clampPanCoords({ x: 5000, y: -5000 }, 1, { w: Number.NaN, h: 100 }, { w: 400, h: 400 }, 0)).toEqual({
+      x: 352,
+      y: -202,
+    })
+    expect(clampPanCoords({ x: 5000, y: -5000 }, 1, { w: 0, h: -10 }, { w: 400, h: 400 }, 0)).toEqual({
+      x: 352,
+      y: -352,
+    })
+    expect(clampPanCoords({ x: 5000, y: -5000 }, 1, { w: Number.POSITIVE_INFINITY, h: 100 }, { w: 400, h: 400 }, 0)).toEqual({
+      x: 352,
+      y: -202,
     })
   })
 })

@@ -1,33 +1,15 @@
+import type { ResolvedSvgSource } from '~/lib/mermaidSvgExport'
 import { saveBytesFile } from '~/lib/fileDownload'
-import { resolveSvgCssVariables, resolveSvgMarkupCssVariables } from '~/lib/mermaidSvgExport'
-
-export { resolveSvgCssVariables } from '~/lib/mermaidSvgExport'
-
-const SVG_MIME_TYPE = 'image/svg+xml;charset=utf-8'
+import { resolveSvgForExport, SVG_MIME_TYPE } from '~/lib/mermaidSvgExport'
 
 /**
- * Trigger a download/save of `svgEl` as a standalone resolved `.svg` file.
- * Routes through `platformBridge.fileSave*` in the Tauri desktop app and
- * safe Blob download (with 1-second revocation delay) in browsers.
+ * Trigger a download/save of a live `<svg>` or serialized SVG markup as a
+ * standalone resolved `.svg` file. Routes through `platformBridge.fileSave*`
+ * in the Tauri desktop app and safe Blob download (with 1-second revocation
+ * delay) in browsers. No-ops cleanly when `source` yields no `<svg>`.
  */
-export function downloadMermaidSvg(svgEl: SVGSVGElement, filename = 'diagram.svg'): void {
-  const svgString = resolveSvgCssVariables(svgEl)
-  const bytes = new TextEncoder().encode(svgString)
-  void saveBytesFile(bytes, filename, SVG_MIME_TYPE).catch(() => {})
-}
-
-/**
- * Stage serialized sanitized SVG markup off-screen inside `hostParent` (so
- * subtree `[data-theme]` custom properties inherit cleanly) and download the
- * resolved `.svg` file. Used when downloading while the diagram card is in
- * Source view and no live `<svg>` is mounted.
- */
-export function downloadMermaidSvgMarkup(
-  svgMarkup: string,
-  hostParent: HTMLElement | undefined,
-  filename = 'diagram.svg',
-): void {
-  const svgString = resolveSvgMarkupCssVariables(svgMarkup, hostParent)
+export function downloadMermaidSvg(source: ResolvedSvgSource, filename = 'diagram.svg'): void {
+  const svgString = resolveSvgForExport(source)
   if (svgString === null)
     return
   const bytes = new TextEncoder().encode(svgString)

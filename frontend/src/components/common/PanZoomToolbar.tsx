@@ -6,6 +6,7 @@ import ZoomOut from 'lucide-solid/icons/zoom-out'
 import { Show } from 'solid-js'
 import { Icon } from '~/components/common/Icon'
 import { Tooltip } from '~/components/common/Tooltip'
+import { PANZOOM_EXCLUDE_CLASS } from './panZoomController'
 import { zoomIn, zoomLabel, zoomOut } from './panZoomMath'
 import * as styles from './PanZoomViewport.css'
 
@@ -23,7 +24,7 @@ export interface PanZoomToolbarProps {
  */
 export function PanZoomToolbar(props: PanZoomToolbarProps): JSX.Element {
   return (
-    <div class={`${styles.toolbar} ${styles.PANZOOM_EXCLUDE_CLASS}`} role="toolbar" aria-label="Zoom controls">
+    <div class={`${styles.toolbar} ${PANZOOM_EXCLUDE_CLASS}`} role="toolbar" aria-label="Zoom controls">
       <Tooltip text="Zoom out" ariaLabel>
         <button
           type="button"

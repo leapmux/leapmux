@@ -4,33 +4,13 @@ import { createSignal, untrack } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as reducedMotion from '~/lib/prefersReducedMotion'
 import { pngBytes } from '~/test-support/imageBytes'
+import { flushAnimationFrames, parseTransform } from '~/test-support/panZoom'
 import { pointerEvent, stubBoundingRect } from '~/test-support/pointer'
 import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
 import { PanZoomImage } from './PanZoomImage'
 import { PanZoomViewport } from './PanZoomViewport'
 import * as styles from './PanZoomViewport.css'
 import * as tooltipModule from './Tooltip'
-
-/** Flush two animation frames so Panzoom's rAF transform writes settle. */
-async function flushAnimationFrames(): Promise<void> {
-  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-  await new Promise<void>(resolve => requestAnimationFrame(() => resolve()))
-}
-
-/** Parse `scale(s) translate(xpx[, ypx])` from Panzoom's inline transform (CSSOM omits trailing `, 0px`). */
-function parseTransform(el: HTMLElement): { scale: number, x: number, y: number } {
-  const raw = el.style.transform
-  const m = /scale\(([^)]+)\)\s*translate\(([^,\s]+)px(?:,\s*([^)\s]+)px)?\)/.exec(raw)
-  if (!m)
-    throw new Error(`unexpected transform: "${raw}"`)
-  return {
-    scale: Number(m[1]),
-    x: Number(m[2]),
-    y: m[3] !== undefined
-      ? Number(m[3])
-      : 0,
-  }
-}
 
 function emitResize(el: HTMLElement, width: number, height: number): void {
   stubBoundingRect(el, width, height)
@@ -136,6 +116,7 @@ describe('PanZoomViewport', () => {
   })
 
   it('resets pan to (0, 0) and scale to 1 when Fit or 0 is activated with contentSize === null', async () => {
+    const dismissSpy = vi.spyOn(tooltipModule, 'dismissActiveTooltip')
     const [zoom, setZoom] = createSignal<ZoomMode>('fit')
     const { container } = render(() => (
       <PanZoomViewport contentSize={null} zoom={zoom()} onZoomChange={setZoom}>
@@ -156,6 +137,88 @@ describe('PanZoomViewport', () => {
     fireEvent.keyDown(viewport, { key: '0' })
     await flushAnimationFrames()
     expect(parseTransform(surface)).toEqual({ scale: 1, x: 0, y: 0 })
+
+    // Pan away a second time while still in 'fit' mode, then click the toolbar Fit button.
+    fireEvent.wheel(viewport, { deltaX: -50, deltaY: 30 })
+    await flushAnimationFrames()
+    expect(parseTransform(surface).x).not.toBe(0)
+
+    dismissSpy.mockClear()
+    fireEvent.click(container.querySelector('button[aria-label="Fit to view"]')!)
+    await flushAnimationFrames()
+    expect(parseTransform(surface)).toEqual({ scale: 1, x: 0, y: 0 })
+    expect(dismissSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it('handles Ctrl+wheel and keyboard shortcuts in uncontrolled mode without a zoom prop', async () => {
+    installControllableResizeObserver()
+    const onZoomChange = vi.fn()
+    const { container } = render(() => (
+      <PanZoomViewport contentSize={{ w: 400, h: 200 }} onZoomChange={onZoomChange}>
+        <div>Uncontrolled content</div>
+      </PanZoomViewport>
+    ))
+
+    const viewport = container.firstElementChild as HTMLElement
+    const stage = container.querySelector('[data-panzoom-stage]') as HTMLElement
+    const surface = container.querySelector('[data-panzoom-surface]') as HTMLElement
+    // 232x260 minus default padding (32 horizontal, 60 vertical) = 200x200 -> fitScale = 0.5 (50%).
+    stubBoundingRect(stage, 232, 260)
+    stubBoundingRect(surface, 232, 260)
+    emitResize(viewport, 232, 260)
+    await flushAnimationFrames()
+
+    expect(container.querySelector('[data-testid="panzoom-label"]')?.textContent).toBe('50%')
+    expect(parseTransform(surface).scale).toBeCloseTo(0.5, 4)
+
+    let panzoomZoomCount = 0
+    const countPanzoomZoom = () => {
+      panzoomZoomCount += 1
+    }
+    surface.addEventListener('panzoomzoom', countPanzoomZoom)
+
+    fireEvent.wheel(viewport, {
+      ctrlKey: true,
+      deltaY: -40,
+      deltaMode: 0,
+      clientX: 116,
+      clientY: 130,
+    })
+    await flushAnimationFrames()
+    surface.removeEventListener('panzoomzoom', countPanzoomZoom)
+
+    const expectedWheelScale = 0.5 * Math.exp(40 * 0.0025)
+    expect(panzoomZoomCount).toBe(1)
+    expect(surface.style.transition).toBe('none')
+    expect(parseTransform(surface).scale).toBeCloseTo(expectedWheelScale, 4)
+    expect(container.querySelector('[data-testid="panzoom-label"]')?.textContent).toBe(`${Math.round(expectedWheelScale * 100)}%`)
+    expect(onZoomChange).toHaveBeenCalledTimes(1)
+    expect(onZoomChange.mock.calls[0]![0]).toBeCloseTo(expectedWheelScale, 4)
+
+    onZoomChange.mockClear()
+    fireEvent.keyDown(viewport, { key: '1' })
+    await flushAnimationFrames()
+    expect(parseTransform(surface).scale).toBeCloseTo(1, 4)
+    expect(container.querySelector('[data-testid="panzoom-label"]')?.textContent).toBe('100%')
+    expect(onZoomChange).toHaveBeenLastCalledWith('actual')
+
+    fireEvent.keyDown(viewport, { key: '+' })
+    await flushAnimationFrames()
+    expect(parseTransform(surface).scale).toBeCloseTo(1.25, 4)
+    expect(container.querySelector('[data-testid="panzoom-label"]')?.textContent).toBe('125%')
+    expect(onZoomChange).toHaveBeenLastCalledWith(1.25)
+
+    fireEvent.keyDown(viewport, { key: '-' })
+    await flushAnimationFrames()
+    expect(parseTransform(surface).scale).toBeCloseTo(1, 4)
+    expect(container.querySelector('[data-testid="panzoom-label"]')?.textContent).toBe('100%')
+    expect(onZoomChange).toHaveBeenLastCalledWith(1)
+
+    fireEvent.keyDown(viewport, { key: '0' })
+    await flushAnimationFrames()
+    expect(parseTransform(surface).scale).toBeCloseTo(0.5, 4)
+    expect(container.querySelector('[data-testid="panzoom-label"]')?.textContent).toBe('50%')
+    expect(onZoomChange).toHaveBeenLastCalledWith('fit')
   })
 
   it('handles ctrl/meta wheel zoom (including 0x0 rect fallback without NaN), plain wheel pan, and keyboard shortcuts', async () => {

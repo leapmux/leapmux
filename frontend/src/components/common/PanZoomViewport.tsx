@@ -1,10 +1,10 @@
 import type { JSX } from 'solid-js'
 import type { PanZoomController } from './panZoomController'
 import type { Size2D, ViewportPadding, ZoomMode } from './panZoomMath'
-import { createEffect, createSignal, onCleanup, onMount } from 'solid-js'
+import { createEffect, createSignal, onCleanup, onMount, untrack } from 'solid-js'
 import { joinClassNames } from '~/lib/classNames'
 import { floatingToolbarClearancePx } from '~/styles/tokens'
-import { createPanZoomController } from './panZoomController'
+import { createPanZoomController, PANZOOM_EXCLUDE_CLASS } from './panZoomController'
 import { PanZoomToolbar } from './PanZoomToolbar'
 import * as styles from './PanZoomViewport.css'
 import { dismissActiveTooltip } from './Tooltip'
@@ -64,11 +64,11 @@ export function PanZoomViewport(props: PanZoomViewportProps): JSX.Element {
       viewportEl,
       stageEl,
       surfaceEl,
-      excludeClass: styles.PANZOOM_EXCLUDE_CLASS,
+      excludeClass: PANZOOM_EXCLUDE_CLASS,
       defaultViewportPadding: DEFAULT_VIEWPORT_PADDING,
       allowTextSelection: props.allowTextSelection,
       initialZoom: activeZoom(),
-      getControlledZoom: () => props.zoom,
+      getControlledZoom: () => untrack(activeZoom),
       contentSize: props.contentSize,
       onZoomChange: handleControllerZoomChange,
       onFitScaleChange: setFitScale,

@@ -1,11 +1,12 @@
-// Shared colour maths: parse a palette token's colour, blend in OKLab, and
-// measure WCAG 2.x contrast.
+// Shared colour maths: parse a palette token's colour, blend in OKLab, convert
+// CSS Color 4 strings to sRGB, and measure WCAG 2.x contrast.
 //
-// Used at build time by vanilla-extract stylesheets (`~/styles/diagramPalette`)
-// and by the palette verification test suites (`themes.test.ts`,
-// `codePalette.test.ts`, `diagramPalette.test.ts`, `ThemeSwatch.test.tsx`).
-// Pure TypeScript with zero browser, DOM, or SolidJS imports so Node build
-// evaluation runs cleanly.
+// Used by build-time stylesheets and Bun site scripts (`diagramPaletteCore.ts`,
+// `prepare-site-diagrams.mjs`, `verify-site-theme.mjs`), browser runtime paths
+// (`mermaidSvgExport.ts`, `bootSplashTheme.ts`, `syntaxThemes.ts`, `terminal.ts`),
+// and palette verification tests.
+// Pure TypeScript with zero browser, DOM, or SolidJS imports so Node, Bun, and
+// browser bundles all evaluate it cleanly.
 
 /** One colour as 8-bit sRGB channels. */
 export type Rgb = [number, number, number]
@@ -62,7 +63,11 @@ export function paletteColorToHex(value: string): string {
   const m = /^rgb\(\s*(\d+)[\s,]+(\d+)[\s,]+(\d+)\s*\)$/.exec(value.trim())
   if (!m)
     return value
-  return `#${m.slice(1).map(n => Number(n).toString(16).padStart(2, '0')).join('')}`
+  return rgbToHex([
+    Number(m[1]),
+    Number(m[2]),
+    Number(m[3]),
+  ])
 }
 
 /** Convert one 8-bit sRGB channel (0..255) to linear light (IEC 61966-2-1). */
@@ -164,7 +169,8 @@ function parseCssAngleRadians(token: string): number | undefined {
     : (deg * Math.PI) / 180
 }
 
-function formatSrgb(rgb: Rgb, alpha: number | undefined): string {
+/** Format an 8-bit RGB triple with optional alpha as `#rrggbb` or rounded `rgba(r, g, b, a)`. */
+export function formatSrgb(rgb: Rgb, alpha: number | undefined): string {
   if (alpha === undefined || alpha >= 1)
     return rgbToHex(rgb)
   const roundedAlpha = Math.round(alpha * 10000) / 10000

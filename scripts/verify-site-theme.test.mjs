@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { afterEach, describe, expect, it } from 'bun:test'
-import { renderSiteDiagramPaletteCss } from '../frontend/src/styles/diagramPaletteCore.ts'
+import { renderSiteDiagramPaletteCss } from './prepare-site-diagrams.mjs'
 import { scratchDirectories, writeFiles } from './test-support.mjs'
 import { themeColors, verifyCalloutClasses, verifyDarkGrayRamp, verifyDesignTokens, verifyDiagramPalette, verifySiteGrays, verifyThemeColors } from './verify-site-theme.mjs'
 
@@ -277,6 +277,24 @@ describe('verifyDesignTokens', () => {
     expect(verify(validCss().replace('rgb(0 0 0 / 0.50)', 'rgb(0 0 0/.5)'))).toEqual([])
   })
 
+  it('extracts :root and .dark blocks preceded by comments, escaped Tailwind selectors, inside @layer wrappers, or containing nested rules', () => {
+    const wrappedCss = [
+      '.hx\\:before\\:content-\\[\\"\\]:before{--tw-content:"\\""}',
+      '@layer base{/*!comment*/:root{',
+      '  @supports (color: oklch(0 0 0)){--unused:1}',
+      '  --lm-radius-small:.125rem;--lm-radius-medium:.25rem;--lm-radius-large:.5rem;--lm-radius-showcase:.75rem;--lm-radius-full:9999px;',
+      '  --lm-code-wash:color-mix(in srgb,var(--lm-theme-foreground) 6%,transparent);',
+      '  --lm-scrollbar-width:8px;--lm-scrollbar-inset:2px;',
+      '  --lm-scrollbar:rgb(from var(--lm-theme-muted-foreground) r g b/.35);',
+      '  --lm-scrollbar-hover:rgb(from var(--lm-theme-muted-foreground) r g b/.55);',
+      '  --lm-scrim:rgb(0 0 0 / 0.28);',
+      '  --lm-rich-card-max-height:480px;--lm-floating-toolbar-button:28px;--lm-floating-toolbar-clearance:44px;',
+      '}}',
+      '/*!dark*/.dark{&:hover{color:red}--lm-scrim:rgb(0 0 0 / 0.50)}',
+    ].join('')
+    expect(verify(wrappedCss)).toEqual([])
+  })
+
   it('reports drifted radii, stale code wash, wrong scrollbar geometry/alphas, or drifted scrim and richCard tokens', () => {
     expect(verify(validCss().replace('--lm-radius-medium:.25rem', '--lm-radius-medium:.375rem')))
       .toEqual([`${FILE}: --lm-radius-medium is ["0.375rem"], expected ["0.25rem"] from contracts/design-tokens.json`])
@@ -284,8 +302,12 @@ describe('verifyDesignTokens', () => {
       .toEqual([`${FILE}: --lm-code-wash is ["color-mix(in srgb,var(--lm-theme-foreground) 7.5%,transparent)"], expected one declaration using 6% from contracts/design-tokens.json`])
     expect(verify(validCss().replace('--lm-scrollbar-width:8px', '--lm-scrollbar-width:10px')))
       .toEqual([`${FILE}: --lm-scrollbar-width is ["10px"], expected ["8px"]`])
+    expect(verify(validCss().replace('--lm-scrollbar-inset:2px', '--lm-scrollbar-inset:4px')))
+      .toEqual([`${FILE}: --lm-scrollbar-inset is ["4px"], expected ["2px"]`])
     expect(verify(validCss().replace('/.35)', '/.4)')))
       .toEqual([`${FILE}: --lm-scrollbar is ["rgb(from var(--lm-theme-muted-foreground) r g b/0.4)"], expected one declaration with alpha 0.35 from contracts/design-tokens.json`])
+    expect(verify(validCss().replace('/.55)', '/.65)')))
+      .toEqual([`${FILE}: --lm-scrollbar-hover is ["rgb(from var(--lm-theme-muted-foreground) r g b/0.65)"], expected one declaration with alpha 0.55 from contracts/design-tokens.json`])
     expect(verify(validCss().replace('--lm-scrim:rgb(0 0 0 / 0.28)', '--lm-scrim:rgb(0 0 0 / 0.35)')))
       .toEqual([`${FILE}: :root --lm-scrim is ["rgb(0 0 0 / 0.35)"], expected ["rgb(0 0 0 / 0.28)"] from contracts/design-tokens.json`])
     expect(verify(validCss().replace('--lm-scrim:rgb(0 0 0 / 0.50)', '--lm-scrim:rgb(0 0 0 / 0.70)')))
@@ -296,6 +318,92 @@ describe('verifyDesignTokens', () => {
       .toEqual([`${FILE}: --lm-floating-toolbar-button is ["32px"], expected ["28px"] from contracts/design-tokens.json`])
     expect(verify(validCss().replace('--lm-floating-toolbar-clearance:44px', '--lm-floating-toolbar-clearance:40px')))
       .toEqual([`${FILE}: --lm-floating-toolbar-clearance is ["40px"], expected ["44px"] from contracts/design-tokens.json`])
+    expect(verifyDesignTokens(scratch.create('design-tokens-missing'), DESIGN_TOKENS))
+      .toEqual(['css/compiled: found 0 main stylesheets, expected 1'])
+  })
+
+  it('isolates nested rule blocks, quoted braces/semicolons/escapes, comments inside strings, and unterminated comments', () => {
+    const rootCore = validCss().slice(':root{'.length, validCss().indexOf('}.dark{'))
+
+    // Checked var inside &:hover beside outer var must not leak; quoted {, }, ;, \", \', and /* inside strings stay intact.
+    const rootWithNesting = rootCore.replace(
+      '--lm-scrim:',
+      '--lm-dq:"a { b } ; \\"/* not a comment";'
+      + '--lm-sq:\'c { d } ; \\\'/* still not a comment\';'
+      + '&:hover{content:"} \\"still nested\\"";--lm-scrim:rgb(0 0 0 / 0.99)}'
+      + '--lm-scrim:',
+    )
+    const complexCss = [
+      `:root{${rootWithNesting}}`,
+      '.dark{&:hover{--lm-scrim:rgb(0 0 0 / 0.99)}--lm-scrim:rgb(0 0 0 / 0.50)}',
+      '/* unterminated trailing comment .dark{--lm-scrim:rgb(0 0 0 / 0.99)}',
+    ].join('')
+    expect(verify(complexCss)).toEqual([])
+
+    // Checked var ONLY inside &:hover must fail with actual: [].
+    const hoverOnlyDark = `:root{${rootCore}}.dark{&:hover{--lm-scrim:rgb(0 0 0 / 0.50)}}`
+    expect(verify(hoverOnlyDark)).toEqual([
+      `${FILE}: .dark --lm-scrim is [], expected ["rgb(0 0 0 / 0.5)"] from contracts/design-tokens.json`,
+    ])
+
+    // Unterminated /* before .dark comments out .dark to EOF.
+    const commentedOutDark = `:root{${rootCore}}/* unterminated .dark{--lm-scrim:rgb(0 0 0 / 0.50)}`
+    expect(verify(commentedOutDark)).toEqual([
+      `${FILE}: .dark --lm-scrim is [], expected ["rgb(0 0 0 / 0.5)"] from contracts/design-tokens.json`,
+    ])
+  })
+
+  it('splits selector lists accurately, handles @layer and top-level at-rules, merges multiple blocks without trailing semicolons, and terminates on truncated braces', () => {
+    const rootWithoutRichCard = ':root{'
+      + '--lm-radius-small:.125rem;--lm-radius-medium:.25rem;--lm-radius-large:.5rem;--lm-radius-showcase:.75rem;--lm-radius-full:9999px;'
+      + '--lm-code-wash:color-mix(in srgb,var(--lm-theme-foreground) 6%,transparent);'
+      + '--lm-scrollbar-width:8px;--lm-scrollbar-inset:2px;'
+      + '--lm-scrollbar:rgb(from var(--lm-theme-muted-foreground) r g b/.35);'
+      + '--lm-scrollbar-hover:rgb(from var(--lm-theme-muted-foreground) r g b/.55);'
+      + '--lm-scrim:rgb(0 0 0 / 0.28)}'
+    const rootRichCard = '--lm-rich-card-max-height:480px;--lm-floating-toolbar-button:28px;--lm-floating-toolbar-clearance:44px'
+
+    // Selector lists, semicolon-terminated at-rules, nested/anonymous @layer, non-@layer at-rule skipping,
+    // multiple blocks without trailing semicolons, and truncated trailing block.
+    const richCss = [
+      '@charset "UTF-8";@layer theme, base;',
+      '@layer outer{@layer inner{html, :root{',
+      rootWithoutRichCard.slice(':root{'.length, -1),
+      '}}}',
+      `@layer{:root{${rootRichCard}}}`,
+      ':where(.a, .b), .dark, [data-theme="dark"]{--lm-scrim:rgb(0 0 0 / 0.50)}',
+      ':is(.a, .dark){--lm-scrim:rgb(0 0 0 / 0.99)}',
+      ':where(.a, .dark){--lm-scrim:rgb(0 0 0 / 0.99)}',
+      '[data-x="a,.dark"]{--lm-scrim:rgb(0 0 0 / 0.99)}',
+      '.dark-mode, .foo .dark, .dark:hover, :root.dark{--lm-scrim:rgb(0 0 0 / 0.99)}',
+      '@media print{.dark{--lm-scrim:rgb(0 0 0 / 0.99)}}',
+      '@supports (display: grid){:root{--lm-scrim:rgb(0 0 0 / 0.99)}}',
+      '.truncated{--lm-scrim:rgb(0 0 0 / 0.99',
+    ].join('')
+    expect(verify(richCss)).toEqual([])
+
+    // Non-exact selectors, commas inside pseudo/attribute selectors, and non-@layer at-rules must not satisfy .dark.
+    const falseDarkOnly = [
+      `${rootWithoutRichCard}:root{${rootRichCard}}`,
+      ':is(.a, .dark){--lm-scrim:rgb(0 0 0 / 0.50)}',
+      ':where(.a, .dark){--lm-scrim:rgb(0 0 0 / 0.50)}',
+      '[data-x="a,.dark"]{--lm-scrim:rgb(0 0 0 / 0.50)}',
+      '.dark-mode{--lm-scrim:rgb(0 0 0 / 0.50)}',
+      '.foo .dark{--lm-scrim:rgb(0 0 0 / 0.50)}',
+      '.dark:hover{--lm-scrim:rgb(0 0 0 / 0.50)}',
+      ':root.dark{--lm-scrim:rgb(0 0 0 / 0.50)}',
+      '@media print{.dark{--lm-scrim:rgb(0 0 0 / 0.50)}}',
+      '@supports (display: grid){.dark{--lm-scrim:rgb(0 0 0 / 0.50)}}',
+    ].join('')
+    expect(verify(falseDarkOnly)).toEqual([
+      `${FILE}: .dark --lm-scrim is [], expected ["rgb(0 0 0 / 0.5)"] from contracts/design-tokens.json`,
+    ])
+
+    // Unclosed nested brace inside a matching block terminates cleanly without throwing.
+    const unclosedNested = `${rootWithoutRichCard}:root{${rootRichCard}}.dark{--lm-scrim:rgb(0 0 0 / 0.50);&:hover{color:red`
+    expect(verify(unclosedNested)).toEqual([
+      `${FILE}: .dark --lm-scrim is [], expected ["rgb(0 0 0 / 0.5)"] from contracts/design-tokens.json`,
+    ])
   })
 })
 
@@ -356,6 +464,34 @@ describe('verifyDiagramPalette', () => {
     expect(darkErrors.length).toBeGreaterThan(0)
     expect(darkErrors.some(err => err.includes('.dark --pele-accent is []'))).toBe(true)
   })
+
+  it('reports missing css/page directory, drifted or missing polarity vars, and duplicate --pele-* declarations', () => {
+    const missingPageDir = scratch.create('diagram-palette-no-dir')
+    expect(verifyDiagramPalette(missingPageDir, THEME, DESIGN_TOKENS)).toEqual([
+      'css/page: found 0 diagram-palette stylesheets, expected at least 1',
+    ])
+
+    const driftedPolarity = validPaletteCss()
+      .replace('--pele-fg-on-light: #000000;', '--pele-fg-on-light: #111111;')
+      .replace('  --pele-fg-on-dark: #ffffff;\n', '')
+    const polarityDir = scratch.create('diagram-palette-polarity')
+    writeFiles(polarityDir, {
+      'css/page/diagram-palette.min.1111.css': driftedPolarity,
+    })
+    expect(verifyDiagramPalette(polarityDir, THEME, DESIGN_TOKENS)).toEqual([
+      'css/page/diagram-palette.min.1111.css: :root --pele-fg-on-light is ["#111111"], expected ["#000000"]',
+      'css/page/diagram-palette.min.1111.css: :root --pele-fg-on-dark is [], expected ["#ffffff"]',
+    ])
+
+    const duplicateAccent = `${validPaletteCss()}\n:root { --pele-accent: #123456; }\n`
+    const duplicateDir = scratch.create('diagram-palette-duplicate')
+    writeFiles(duplicateDir, {
+      'css/page/diagram-palette.min.2222.css': duplicateAccent,
+    })
+    const duplicateErrors = verifyDiagramPalette(duplicateDir, THEME, DESIGN_TOKENS)
+    expect(duplicateErrors).toHaveLength(1)
+    expect(duplicateErrors[0]).toMatch(/^css\/page\/diagram-palette\.min\.2222\.css: :root --pele-accent is \["#[0-9a-f]{6}","#123456"\], expected \["#[0-9a-f]{6}"\]$/)
+  })
 })
 
 describe('verifyDarkGrayRamp', () => {
@@ -389,6 +525,32 @@ describe('verifyDarkGrayRamp', () => {
   it('reports any gray step missing from .dark, including step 500', () => {
     expect(verify(validDarkCss().replace('--hx-color-gray-500:var(--lm-theme-dark-muted-foreground);', '')))
       .toEqual([`${FILE}: .dark does not map --hx-color-gray-500 to var(--lm-theme-dark-muted-foreground) (found [])`])
+  })
+
+  it('accepts .dark inside @layer base with nested rules and split blocks, and rejects :root-only gray-500, missing contract tokens, and missing main stylesheet', () => {
+    const layeredNested = `@layer base{${validDarkCss().replace('.dark{', '.dark{&:hover{--hx-color-gray-500:#000}')}}`
+    expect(verify(layeredNested)).toEqual([])
+
+    // Split across two .dark blocks without trailing semicolons.
+    const splitDark = validDarkCss().replace(';--hx-color-gray-500:', '}.dark{--hx-color-gray-500:')
+    expect(verify(splitDark)).toEqual([])
+
+    // Step 500 declared only in :root must fail verifyDarkGrayRamp.
+    const rootOnly500 = `:root{--hx-color-gray-500:var(--lm-theme-dark-muted-foreground)}${validDarkCss().replace('--hx-color-gray-500:var(--lm-theme-dark-muted-foreground);', '')}`
+    expect(verify(rootOnly500)).toEqual([
+      `${FILE}: .dark does not map --hx-color-gray-500 to var(--lm-theme-dark-muted-foreground) (found [])`,
+    ])
+
+    // Missing dark token in contract is reported.
+    const { '--border': _border, ...darkWithoutBorder } = THEME.dark
+    expect(verify(validDarkCss(), { ...THEME, dark: darkWithoutBorder })).toEqual([
+      `${FILE}: contracts/theme-default.json dark palette is missing plain token --border needed for --hx-color-gray-700`,
+    ])
+
+    // Missing main stylesheet is reported.
+    expect(verifyDarkGrayRamp(scratch.create('dark-gray-ramp-missing'), THEME)).toEqual([
+      'css/compiled: found 0 main stylesheets, expected 1',
+    ])
   })
 })
 

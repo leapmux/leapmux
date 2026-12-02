@@ -22,7 +22,7 @@ import { createDelegatedLinkHandlers, localLinkPathOptions } from './markdownHtm
 import { createMarkdownLinkTooltip } from './markdownLinkTooltip'
 import { MarkdownLocalLinkProvider, useMarkdownLocalLinks, withMarkdownLocalLinkBeforeActivate } from './markdownLocalLinks'
 import * as styles from './MermaidBlock.css'
-import { downloadMermaidSvg, downloadMermaidSvgMarkup } from './mermaidExport'
+import { downloadMermaidSvg } from './mermaidExport'
 import { useRenderReadiness, useReplacingReadiness } from './renderReadiness'
 import * as cardStyles from './richMarkdownCard.css'
 import { SkeletonLines } from './widgets/ChatRowSkeleton'
@@ -369,14 +369,11 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
     : source()))
 
   const handleDownload = () => {
-    const svgEl = dialogSvgEl ?? inlineSvgEl
-    if (svgEl) {
-      downloadMermaidSvg(svgEl)
-      return
-    }
-    const ok = okResult()
-    if (ok)
-      downloadMermaidSvgMarkup(ok.svg, cardEl)
+    downloadMermaidSvg({
+      svgEl: dialogSvgEl ?? inlineSvgEl,
+      svgMarkup: okResult()?.svg,
+      hostParent: cardEl,
+    })
   }
 
   const openExpanded = () => setExpanded(true)

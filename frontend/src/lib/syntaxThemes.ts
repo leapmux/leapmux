@@ -2,7 +2,8 @@ import type { Theme, ThemeStyle, ThemeSyntaxSettings } from '@pierre/highlights/
 import type { AnsiPalette } from '~/styles/themes'
 import githubDark from '@pierre/highlights/themes/github-dark'
 import githubLight from '@pierre/highlights/themes/github-light'
-import { ALL_VARIANTS, DEFAULT_THEME_ID, paletteColorToHex, resolveVariant, themeById } from '~/styles/themes'
+import { paletteColorToHex } from '~/styles/colorMath'
+import { ALL_VARIANTS, DEFAULT_THEME_ID, resolveVariant, themeById } from '~/styles/themes'
 
 /**
  * Loading and harmonizing the Zed themes the catalogue specifies.

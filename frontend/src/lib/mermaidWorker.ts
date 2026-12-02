@@ -1,7 +1,7 @@
 import type { MermaidRenderRequest, MermaidRenderResponse } from '~/lib/mermaidProtocol'
 import { forgetTextWidths, PeleError, renderAsync } from 'pele/lazy'
 import { preprocessMermaidSource } from '~/lib/mermaidPreprocess'
-import { APP_MERMAID_LINK_SCHEMES, buildAppPeleRenderOptions, MERMAID_SOURCE_LIMIT } from '~/lib/mermaidRenderOptions'
+import { buildAppPeleRenderOptions, MERMAID_SOURCE_LIMIT } from '~/lib/mermaidRenderOptions'
 import { sanitizePeleSvg } from '~/lib/mermaidSanitize'
 import { installSerializedWorkerHandler } from '~/lib/workerMessageQueue'
 
@@ -13,9 +13,6 @@ import { installSerializedWorkerHandler } from '~/lib/workerMessageQueue'
 // allowlist sanitization off the main thread, answering strictly in post order
 // so `createWorkerClient`'s front-request time budget applies accurately.
 // ---------------------------------------------------------------------------
-
-/** URL schemes permitted through Pele's internal link filter in the app worker. */
-export const MERMAID_LINK_SCHEMES: readonly string[] = APP_MERMAID_LINK_SCHEMES
 
 /**
  * Tracks the last font stack pair measured by Pele so changing UI or monospace

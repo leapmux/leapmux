@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { contrast, cssColor4ToSrgb, luminance, mixOklab, parseColor } from '~/styles/colorMath'
+import { contrast, cssColor4ToSrgb, formatSrgb, luminance, mixOklab, parseColor } from '~/styles/colorMath'
 import { colorAlpha, colorDistance, deltaE, mixOver } from '~/test-support/color'
 
 /**
@@ -344,5 +344,19 @@ describe('cssColor4ToSrgb', () => {
       '',
     ])
       expect(cssColor4ToSrgb(value)).toBeUndefined()
+  })
+})
+
+describe('formatSrgb', () => {
+  it('formats opaque channels as zero-padded lowercase hex for undefined or >= 1 alpha', () => {
+    expect(formatSrgb([0, 15, 255], undefined)).toBe('#000fff')
+    expect(formatSrgb([0, 15, 255], 1)).toBe('#000fff')
+    expect(formatSrgb([0, 15, 255], 1.5)).toBe('#000fff')
+  })
+
+  it('formats sub-unit alpha as rgba rounded to four decimal places', () => {
+    expect(formatSrgb([0, 15, 255], 0)).toBe('rgba(0, 15, 255, 0)')
+    expect(formatSrgb([0, 15, 255], 128 / 255)).toBe('rgba(0, 15, 255, 0.502)')
+    expect(formatSrgb([0, 15, 255], 1 / 3)).toBe('rgba(0, 15, 255, 0.3333)')
   })
 })

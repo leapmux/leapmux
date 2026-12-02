@@ -1952,11 +1952,14 @@ tasks:
       - frontend/src/lib/mermaidRenderOptions.ts
       - frontend/src/lib/mermaidSanitizeCore.ts
       - frontend/src/lib/blobDownload.ts
+      - frontend/src/lib/clipboardCore.ts
       - frontend/src/lib/mermaidSvgExport.ts
       - frontend/src/lib/clamp.ts
       - frontend/src/lib/prefersReducedMotion.ts
       - frontend/src/lib/resizeObserver.ts
       - frontend/src/lib/animationFrame.ts
+      - frontend/src/lib/rovingFocus.ts
+      - frontend/src/lib/shallowEqual.ts
       - frontend/src/lib/textInputBehavior.ts
       - frontend/src/components/common/panZoomMath.ts
       - frontend/src/components/common/panZoomController.ts
@@ -1997,6 +2000,7 @@ tasks:
       - site/assets/**/*
       - site/i18n/**/*
       - frontend/public/icons/leapmux-icon-square-apple-touch.png
+      - frontend/src/lib/clipboardCore.ts
       - icons/agents/**/*
       - skills/**/*
       - frontend/tests/e2e/feature-matrix/**/*

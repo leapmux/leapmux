@@ -6,8 +6,6 @@ import { ownedBytes } from '~/lib/bytes'
 import { basename } from '~/lib/paths'
 import { triggerBlobDownload } from './blobDownload'
 
-export { triggerBlobDownload } from './blobDownload'
-
 // 1 MiB chunks: large enough to keep round-trip count manageable for
 // multi-megabyte files, small enough to stay well under the worker's
 // max-message ceiling and to bound the IPC clone peak when each chunk

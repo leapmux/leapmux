@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { paletteColorToHex, resolveVariant } from '~/styles/themes'
+import { paletteColorToHex } from '~/styles/colorMath'
+import { resolveVariant } from '~/styles/themes'
 import { defaultTheme } from '~/styles/themes/default'
 
 /**

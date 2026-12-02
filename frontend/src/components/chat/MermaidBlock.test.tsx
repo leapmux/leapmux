@@ -12,13 +12,16 @@ import * as clipboard from '~/lib/clipboard'
 import { setDiagramFonts } from '~/lib/diagramFontStore'
 import { DEFAULT_MONO_FONT_FAMILY } from '~/lib/fontStack'
 import { DIAGRAM_LINK_ATTRIBUTE, DIAGRAM_LOCAL_LINK_ATTRIBUTE } from '~/lib/mermaidProtocol'
+import { resolveSvgCssVariables } from '~/lib/mermaidSvgExport'
 import { _resetMermaidCache, requestMermaidSvg } from '~/lib/renderMermaid'
+import { motion } from '~/styles/tokens'
+import { spyOnBlobDownloads } from '~/test-support/blobDownload'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { makeLocalLinkContext } from '~/test-support/markdownTestHelpers'
 import { extractStyleCallBlock } from '~/test-support/styleSource'
 import { MarkdownLocalLinkProvider } from './markdownLocalLinks'
 import { MermaidBlock } from './MermaidBlock'
-import { resolveSvgCssVariables } from './mermaidExport'
+import * as mermaidExport from './mermaidExport'
 import { createRenderReadinessScope } from './renderReadiness'
 
 const FLOWCHART_SOURCE = [
@@ -420,6 +423,14 @@ describe('MermaidBlock', () => {
     expect(container.querySelector('[data-no-code-copy] pre')).not.toBeNull()
     expect(container.querySelector('[data-mermaid-block] svg')).toBeNull()
 
+    // Download SVG while in Source view resolves from cached markup off-screen.
+    fireEvent.click(container.querySelector('button[aria-label="Download SVG"]')!)
+    expect(createUrlSpy).toHaveBeenCalledTimes(2)
+    expect(anchorClickSpy).toHaveBeenCalledTimes(2)
+    const sourceBlob = createUrlSpy.mock.calls[1]?.[0] as Blob
+    expect(sourceBlob.type).toBe('image/svg+xml;charset=utf-8')
+    expect(await sourceBlob.text()).toContain('<svg')
+
     fireEvent.click(screen.getByRole('radio', { name: 'Diagram' }))
     expect(setBlockUiState).toHaveBeenCalledWith('m:toggle', 'diagram')
     expect(container.querySelector('[data-mermaid-block] svg')).not.toBeNull()
@@ -666,5 +677,48 @@ describe('MermaidBlock', () => {
 
     setOpen(false)
     expect(screen.queryByTestId('mermaid-expand-dialog')).toBeNull()
+  })
+
+  it('downloads from dialogSvgEl while expanded and falls back to inlineSvgEl after closing the dialog', async () => {
+    const blobSpy = spyOnBlobDownloads('blob:mermaid-dialog-export-')
+    const downloadSpy = vi.spyOn(mermaidExport, 'downloadMermaidSvg')
+
+    const { container } = render(() => (
+      <MermaidBlock
+        source={FLOWCHART_SOURCE}
+        sourceHtml={FLOWCHART_SOURCE_HTML}
+        open={false}
+        blockKey="m:dialog-download"
+      />
+    ))
+    await settleWorkerReplies()
+
+    const inlineSvg = container.querySelector('[data-mermaid-block] svg') as SVGSVGElement
+    expect(inlineSvg).not.toBeNull()
+
+    fireEvent.click(container.querySelector('button[aria-label="Expand diagram"]')!)
+    const dialog = screen.getByTestId('mermaid-expand-dialog')
+    const dialogSvg = dialog.querySelector('[data-panzoom-surface] [data-mermaid-block] svg') as SVGSVGElement
+    expect(dialogSvg).not.toBeNull()
+    expect(dialogSvg).not.toBe(inlineSvg)
+
+    fireEvent.click(dialog.querySelector('button[aria-label="Download SVG"]')!)
+    expect(downloadSpy).toHaveBeenCalledTimes(1)
+    expect(downloadSpy.mock.calls[0]![0].svgEl).toBe(dialogSvg)
+    expect(blobSpy.blobs).toHaveLength(1)
+    expect(blobSpy.blobs[0]!.type).toBe('image/svg+xml;charset=utf-8')
+    expect(await blobSpy.blobs[0]!.text()).toContain('<svg')
+
+    vi.useFakeTimers()
+    fireEvent.click(dialog.querySelector('button[aria-label="Close"]')!)
+    vi.advanceTimersByTime(motion.fast)
+    vi.useRealTimers()
+    expect(screen.queryByTestId('mermaid-expand-dialog')).toBeNull()
+
+    fireEvent.click(container.querySelector('button[aria-label="Download SVG"]')!)
+    expect(downloadSpy).toHaveBeenCalledTimes(2)
+    expect(downloadSpy.mock.calls[1]![0].svgEl).toBe(inlineSvg)
+    expect(blobSpy.blobs).toHaveLength(2)
+    expect(await blobSpy.blobs[1]!.text()).toContain('<svg')
   })
 })

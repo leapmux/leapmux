@@ -116,9 +116,9 @@
   {{- $platform := resources.Get "js/platform-attribute.js" | js.Build (dict "format" "iife" "minify" true "targetPath" "js/platform-attribute.js") -}}
 <script>{{ $platform.Content | safeJS }}</script>
 {{- end -}}
-{{- /* Mark JS availability before first paint so Mermaid cards reserve stage height with zero no-JS flash. */ -}}
+{{- /* Mark JS availability before first paint so Mermaid cards reserve stage height with zero no-JS flash; fall back to source if the deferred bundle fails to boot before DOMContentLoaded. */ -}}
 {{- if $hasMermaid -}}
-<script>document.documentElement.classList.add('lm-mermaid-js')</script>
+<script>document.documentElement.classList.add('lm-mermaid-js');document.addEventListener('DOMContentLoaded',function(){if(!window.__lmMermaidCardsWired)document.documentElement.classList.remove('lm-mermaid-js')},{once:true})</script>
 {{- end -}}
 
 {{- /* Load each widget script once in <head> (HTML only, so none reaches RSS or Markdown). */ -}}
@@ -128,7 +128,7 @@
   (dict "asset" "js/cli-cast.js" "needed" $hasCliCast)
   (dict "asset" "js/download.js" "needed" $offersDownload)
   (dict "asset" "js/table-filter.js" "needed" (.HasShortcode "table-filter"))
-  (dict "asset" "js/copy-prompt.js" "needed" $hasCopyPrompt)
+  (dict "asset" "js/copy-prompt.js" "needed" $hasCopyPrompt "bundle" true)
   (dict "asset" "js/generated/mermaid-card.js" "needed" $hasMermaid)
 -}}
 {{- range $widgetScripts -}}

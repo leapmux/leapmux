@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
-import { delimiter, join, posix, resolve } from 'node:path'
+import { delimiter, join, posix, relative, resolve } from 'node:path'
 import process from 'node:process'
 import { pathToFileURL } from 'node:url'
 import { afterEach, describe, expect, it } from 'bun:test'
@@ -597,12 +597,23 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
 
     // task site is the single source of truth for building, indexing, and verifying the site.
     const siteCmds = tasks.site.cmds
-    expect(siteCmds).toContainEqual({ task: 'validate-json' })
-    expect(siteCmds).toContainEqual({ task: 'install-site-deps' })
-    expect(siteCmds).toContain('cd site && GOWORK=off go tool hugo --gc --minify --cleanDestinationDir')
-    expect(siteCmds).toContain('bun scripts/generate-config-reference.mjs')
-    const pagefindCmd = siteCmds.find(cmd => typeof cmd === 'string' && cmd.includes('./node_modules/.bin/pagefind'))
-    expect(pagefindCmd).toBeDefined()
+    const validateIndex = siteCmds.findIndex(cmd => cmd?.task === 'validate-json')
+    const installSiteIndex = siteCmds.findIndex(cmd => cmd?.task === 'install-site-deps')
+    const hugoIndex = siteCmds.indexOf('cd site && GOWORK=off go tool hugo --gc --minify --cleanDestinationDir')
+    const configRefIndex = siteCmds.indexOf('bun scripts/generate-config-reference.mjs')
+    const pagefindIndex = siteCmds.findIndex(cmd => typeof cmd === 'string' && cmd.includes('./node_modules/.bin/pagefind'))
+    const pruneIndex = siteCmds.findIndex(cmd => typeof cmd === 'string' && cmd.includes('rm -f site/public/pagefind/pagefind-ui.js'))
+    const asciinemaMkdirIndex = siteCmds.indexOf('mkdir -p site/public/vendor/asciinema-player')
+    const asciinemaCopyIndex = siteCmds.findIndex(cmd => typeof cmd === 'string' && cmd.includes('cp site/node_modules/asciinema-player/dist/bundle/asciinema-player.min.js'))
+    const verifyIndex = siteCmds.indexOf('bun scripts/verify-site.mjs')
+
+    expect(validateIndex).toBeGreaterThanOrEqual(0)
+    expect(installSiteIndex).toBeGreaterThanOrEqual(0)
+    expect(hugoIndex).toBeGreaterThan(validateIndex)
+    expect(hugoIndex).toBeGreaterThan(installSiteIndex)
+    expect(configRefIndex).toBeGreaterThan(hugoIndex)
+    expect(pagefindIndex).toBeGreaterThan(hugoIndex)
+    const pagefindCmd = siteCmds[pagefindIndex]
     for (const selector of [
       'a[href="#content"]',
       '.hextra-page-context-menu',
@@ -610,9 +621,12 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
       'article > main#content > div:first-child:not(.content)',
     ])
       expect(pagefindCmd).toContain(selector)
-    const pruneCmd = siteCmds.find(cmd => typeof cmd === 'string' && cmd.includes('rm -f site/public/pagefind/pagefind-ui.js'))
-    expect(pruneCmd).toBeDefined()
-    expect(siteCmds).toContain('bun scripts/verify-site.mjs')
+    expect(pruneIndex).toBeGreaterThan(pagefindIndex)
+    expect(asciinemaMkdirIndex).toBeGreaterThan(hugoIndex)
+    expect(asciinemaCopyIndex).toBeGreaterThan(asciinemaMkdirIndex)
+    expect(verifyIndex).toBeGreaterThan(configRefIndex)
+    expect(verifyIndex).toBeGreaterThan(pruneIndex)
+    expect(verifyIndex).toBeGreaterThan(asciinemaCopyIndex)
     expect(tasks['install-site-deps'].cmds).toContain('cd site && bun install --frozen-lockfile --ignore-scripts')
     const frontendInstallCmd = tasks['install-frontend-deps'].cmds.find(cmd => typeof cmd === 'string' && cmd.includes('bun install'))
     expect(frontendInstallCmd).toContain('{{if eq .FRONTEND_INSTALL_IGNORE_SCRIPTS "true"}} --ignore-scripts{{end}}')
@@ -675,6 +689,105 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
     expect(JSON.parse(raw('site/package.json')).devDependencies.wrangler).toMatch(/^\d+\.\d+\.\d+$/)
   })
 
+  it('covers every transitive site Mermaid module in prepare-site-diagrams.sources and every site task input in publish-site.yaml', async () => {
+    const tasks = yaml('Taskfile.yaml').tasks
+    const publishPaths = yaml('.github/workflows/publish-site.yaml').on.push.paths
+    const publishGlobs = publishPaths.map(pattern => new Bun.Glob(pattern))
+
+    // 1. Trace the real local import graph of prepare-site-diagrams.mjs and mermaidCard.ts.
+    const [scriptBuild, cardBuild] = await Promise.all([
+      Bun.build({
+        entrypoints: [
+          resolve(root, 'scripts/prepare-site-diagrams.mjs'),
+        ],
+        target: 'bun',
+        metafile: true,
+        write: false,
+      }),
+      Bun.build({
+        entrypoints: [
+          resolve(root, 'frontend/src/site/mermaidCard.ts'),
+        ],
+        target: 'browser',
+        metafile: true,
+        write: false,
+      }),
+    ])
+    const transitiveInputs = new Set()
+    for (const built of [scriptBuild, cardBuild]) {
+      expect(built.success, built.logs.map(l => l.message).join('\n')).toBe(true)
+      for (const inputPath of Object.keys(built.metafile.inputs)) {
+        const rel = relative(root, resolve(root, inputPath)).replace(/\\/g, '/')
+        if (!rel.startsWith('..') && !rel.includes('node_modules/'))
+          transitiveInputs.add(rel)
+      }
+    }
+    expect(transitiveInputs.size).toBeGreaterThan(0)
+
+    const prepSources = tasks['prepare-site-diagrams'].sources
+    const prepIncludes = prepSources.filter(entry => typeof entry === 'string').map(pattern => new Bun.Glob(pattern))
+    const prepExcludes = prepSources
+      .filter(entry => entry && typeof entry === 'object' && typeof entry.exclude === 'string')
+      .map(entry => new Bun.Glob(entry.exclude))
+    const matchesPrepareSource = path =>
+      prepIncludes.some(glob => glob.match(path)) && !prepExcludes.some(glob => glob.match(path))
+
+    const missingInTask = [...transitiveInputs].sort().filter(path => !matchesPrepareSource(path))
+    expect(missingInTask).toEqual([])
+
+    const missingInputsInWorkflow = [...transitiveInputs].sort().filter(path => !publishGlobs.some(glob => glob.match(path)))
+    expect(missingInputsInWorkflow).toEqual([])
+
+    // 2. Walk the transitive closure of site-producing tasks and verify publish-site.yaml paths cover every non-generated source.
+    // validate-json validates repo-wide backend/testdata JSON outside the site; install-frontend-deps's site-relevant
+    // manifests (package.json, bun.lock, bunfig.toml, .npmrc, patches) are declared on prepare-site-diagrams and generate-frontend-icons.
+    const nonSiteSubtasks = new Set(['validate-json', 'install-frontend-deps'])
+    const visited = new Set()
+    const generatedGlobs = []
+    const siteSources = new Set()
+    const walkSiteTasks = (taskName) => {
+      if (visited.has(taskName) || nonSiteSubtasks.has(taskName) || !tasks[taskName])
+        return
+      visited.add(taskName)
+      const taskDef = tasks[taskName]
+      for (const gen of taskDef.generates ?? []) {
+        if (typeof gen === 'string')
+          generatedGlobs.push(new Bun.Glob(gen))
+      }
+      for (const src of taskDef.sources ?? []) {
+        if (typeof src === 'string')
+          siteSources.add(src)
+      }
+      for (const dep of taskDef.deps ?? []) {
+        walkSiteTasks(typeof dep === 'string'
+          ? dep
+          : dep.task)
+      }
+      for (const cmd of taskDef.cmds ?? []) {
+        if (cmd && typeof cmd === 'object' && typeof cmd.task === 'string')
+          walkSiteTasks(cmd.task)
+      }
+    }
+    walkSiteTasks('site')
+
+    const toProbePath = pattern =>
+      pattern
+        .replace(/\*\*\/\*\.\*/g, 'sub/file.txt')
+        .replace(/\*\*\/\*(\.[a-z0-9]+)/gi, 'sub/file$1')
+        .replace(/\*\*\/\*/g, 'sub/file')
+        .replace(/\*/g, 'x')
+
+    const missingInWorkflow = []
+    for (const src of [...siteSources].sort()) {
+      const probe = toProbePath(src)
+      if (generatedGlobs.some(glob => glob.match(probe)))
+        continue
+      if (!publishGlobs.some(glob => glob.match(probe)))
+        missingInWorkflow.push(src)
+    }
+    expect(missingInWorkflow).toEqual([])
+  })
+
   // CI reads the snapshot that the site publish job writes, and never saves one, so the
   // publish job stays the one writer of the kind.
   it('restores the processed site images as a reader before CI builds the site', () => {
@@ -705,18 +818,27 @@ describe('cache and pin invariants of the GitHub Actions workflows', () => {
   it('deploys changes to every tracked external Hugo mount and the tool versions', () => {
     const paths = yaml('.github/workflows/publish-site.yaml').on.push.paths
     const matches = file => paths.some(pattern => new Bun.Glob(pattern).match(file))
-    const generatedIcons = yaml('Taskfile.yaml').tasks['generate-frontend-icons'].generates
+    const tasks = yaml('Taskfile.yaml').tasks
+    const generatedIcons = tasks['generate-frontend-icons'].generates
+    const siteSourceGlobs = tasks.site.sources
+      .filter(entry => typeof entry === 'string')
+      .map(pattern => new Bun.Glob(pattern))
+    const matchesSiteSource = file => siteSourceGlobs.some(glob => glob.match(file))
+    let checkedExternalMounts = 0
     for (const mount of yaml('site/hugo.yaml').module.mounts) {
       if (!mount.source.startsWith('../'))
         continue
       const target = mount.source.slice(3)
       if (generatedIcons.includes(target))
         continue
+      checkedExternalMounts += 1
       const probe = statSync(resolve(root, target)).isDirectory()
         ? `${target}/changed.json`
         : target
       expect(matches(probe), target).toBe(true)
+      expect(matchesSiteSource(probe), `Taskfile tasks.site.sources: ${target}`).toBe(true)
     }
+    expect(checkedExternalMounts).toBeGreaterThan(0)
     expect(matches('versions.env')).toBe(true)
     expect(matches('scripts/generate-config-reference.mjs')).toBe(true)
     expect(matches('site/content/docs/using/coding-agents.md')).toBe(true)

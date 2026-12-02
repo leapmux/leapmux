@@ -78,11 +78,16 @@ export function onDiagramFontChange(invalidate: () => void): () => void {
 
 /**
  * Register a test-only teardown hook run by `_resetDiagramFontsForTests`.
- * Lets `vitest.setup.ts` clear dependent Mermaid render caches between tests
- * without statically importing `renderMermaid.ts` ahead of per-file `vi.mock`.
+ * Returns an unregister callback so tests that register temporary spies can
+ * clean them up. Lets `vitest.setup.ts` clear dependent Mermaid render caches
+ * between tests without statically importing `renderMermaid.ts` ahead of
+ * per-file `vi.mock`.
  */
-export function _registerDiagramFontResetHookForTests(reset: () => void): void {
+export function _registerDiagramFontResetHookForTests(reset: () => void): () => void {
   testResetHooks.add(reset)
+  return () => {
+    testResetHooks.delete(reset)
+  }
 }
 
 /** Reset the active font stacks and registered render caches between tests without bumping signals. */

@@ -2,9 +2,6 @@ import { globalStyle, style } from '@vanilla-extract/css'
 import { controlReset } from '~/styles/shared.css'
 import { floatingToolbarButtonSize, floatingToolbarClearance } from '~/styles/tokens'
 
-/** Class name excluded from Panzoom pointer panning (toolbar controls and interactive overlays). */
-export const PANZOOM_EXCLUDE_CLASS = 'panzoom-exclude'
-
 export const viewport = style({
   position: 'relative',
   width: '100%',

@@ -49,6 +49,7 @@ afterEach(() => {
   else
     Reflect.deleteProperty(window, 'isSecureContext')
   document.body.replaceChildren()
+  vi.restoreAllMocks()
 })
 
 describe('copyTextToClipboard', () => {
@@ -296,6 +297,39 @@ describe('copyTextToClipboard', () => {
       await expect(copyTextToClipboard('hello')).resolves.toBe(true)
 
       expect(document.querySelector('textarea')).toBeNull()
+    })
+
+    it('mounts the temporary textarea inside an enclosing open dialog and restores focus to its trigger', async () => {
+      stubClipboard(undefined)
+      const dialog = document.createElement('dialog')
+      dialog.setAttribute('open', '')
+      const button = document.createElement('button')
+      dialog.appendChild(button)
+      document.body.appendChild(dialog)
+      button.focus()
+
+      let observedParent: Element | null = null
+      let observedValue: string | null = null
+      Object.defineProperty(document, 'execCommand', {
+        configurable: true,
+        value: vi.fn((command: string) => {
+          if (command !== 'copy')
+            return false
+          const active = document.activeElement as HTMLTextAreaElement
+          observedParent = active.parentElement
+          observedValue = active.value
+          return true
+        }),
+      })
+
+      await expect(copyTextToClipboard('inside dialog')).resolves.toBe(true)
+
+      expect(observedParent).toBe(dialog)
+      expect(observedParent).not.toBe(document.body)
+      expect(observedValue).toBe('inside dialog')
+      expect(dialog.querySelector('textarea')).toBeNull()
+      expect(document.querySelector('textarea')).toBeNull()
+      expect(document.activeElement).toBe(button)
     })
   })
 

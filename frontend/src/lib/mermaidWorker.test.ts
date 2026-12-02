@@ -1,8 +1,9 @@
 import type { MermaidRenderRequest, MermaidRenderResponse } from '~/lib/mermaidProtocol'
 import { PeleError } from 'pele/lazy'
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { APP_MERMAID_LINK_SCHEMES } from '~/lib/mermaidRenderOptions'
 import * as sanitizeMod from '~/lib/mermaidSanitize'
-import { answerMermaidRequest, MERMAID_LINK_SCHEMES } from '~/lib/mermaidWorker'
+import { answerMermaidRequest } from '~/lib/mermaidWorker'
 import { deferred, settle } from '~/test-support/async'
 
 const renderAsyncMock = vi.hoisted(() => vi.fn())
@@ -62,13 +63,13 @@ afterEach(() => {
 })
 
 describe('mermaidWorker', () => {
-  it('exposes https, http, file, and ASCII drive letters in MERMAID_LINK_SCHEMES', () => {
-    expect(MERMAID_LINK_SCHEMES).toContain('https')
-    expect(MERMAID_LINK_SCHEMES).toContain('http')
-    expect(MERMAID_LINK_SCHEMES).toContain('file')
-    expect(MERMAID_LINK_SCHEMES).toContain('c')
-    expect(MERMAID_LINK_SCHEMES).not.toContain('javascript')
-    expect(MERMAID_LINK_SCHEMES).not.toContain('data')
+  it('exposes https, http, file, and ASCII drive letters in APP_MERMAID_LINK_SCHEMES', () => {
+    expect(APP_MERMAID_LINK_SCHEMES).toContain('https')
+    expect(APP_MERMAID_LINK_SCHEMES).toContain('http')
+    expect(APP_MERMAID_LINK_SCHEMES).toContain('file')
+    expect(APP_MERMAID_LINK_SCHEMES).toContain('c')
+    expect(APP_MERMAID_LINK_SCHEMES).not.toContain('javascript')
+    expect(APP_MERMAID_LINK_SCHEMES).not.toContain('data')
   })
 
   it('renders all major Mermaid diagram types into clean sanitized SVG with zero forbidden markup', async () => {
