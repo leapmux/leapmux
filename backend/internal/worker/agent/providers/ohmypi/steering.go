@@ -79,7 +79,7 @@ func (a *Agent) resolveUnreadOMPSteer(id string, outcome agent.SteerOutcome) {
 // matched a tracked identified steer.
 func (a *Agent) observeOMPUserMessage(inputID string) bool {
 	a.Mu.Lock()
-	sessionID := a.sessionHandleLocked()
+	sessionID := a.sessionIdentityLocked()
 	reply := a.replyOutputLocked()
 	var finished *ompReplyPrompt
 	if reply != nil && reply.completedAnswer() {
@@ -87,19 +87,15 @@ func (a *Agent) observeOMPUserMessage(inputID string) bool {
 		reply = nil
 	}
 	steer, found := a.identifiedSteers[inputID]
-	found = found && (steer.Receipt.SessionID == sessionID || (a.sessionID != "" && steer.Receipt.SessionID == a.sessionID))
+	found = found && steer.Receipt.SessionID == sessionID
 	if found {
 		delete(a.identifiedSteers, inputID)
 		if reply == nil {
-			if sessionID != "" {
-				steer.Receipt.SessionID = sessionID
-			}
 			reply = newOMPReplyPrompt(steer.Receipt)
 			a.registerReplyPromptLocked(reply)
 			a.replyOutput = reply
 		} else {
 			reply.appendInput(inputID)
-			steer.Receipt.SessionID = reply.receipt.SessionID
 		}
 		reply.steered = true
 		reply.stop = ""

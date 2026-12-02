@@ -1490,5 +1490,6 @@ func TestCodebuddyIdleInterruptSerializedAgainstHandleOutput(t *testing.T) {
 	blocking.mu.Unlock()
 
 	assert.False(t, synthetic, "serialized idle Interrupt must not emit a duplicate synthetic closing row after native tool_result")
-	assert.Equal(t, []string{"native_persist_done", "close_span", "reset_spans"}, events)
+	assert.Equal(t, []string{"native_persist_done", "reset_spans"}, events)
+	assert.Equal(t, []string{"t-race"}, sink.ClosedSpans())
 }

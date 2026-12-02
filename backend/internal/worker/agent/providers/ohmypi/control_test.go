@@ -778,3 +778,32 @@ func TestDialogHeaderDeadline(t *testing.T) {
 		assert.Equal(t, tc.want, dialogHeader{Timeout: tc.timeout}.deadline(), tc.timeout)
 	}
 }
+
+func TestOhMyPiApprovalControlRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unique approval match sets SpanID", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.emit(
+			`{"type":"tool_execution_start","toolCallId":"omp-1","toolName":"bash","args":{"command":"ls"}}`,
+			frameApprovalDialog,
+		)
+		controls := r.sink.PublishedControls()
+		require.Len(t, controls, 1)
+		assert.Equal(t, "omp-1", controls[0].SpanID)
+	})
+
+	t.Run("ambiguous approval match leaves SpanID empty", func(t *testing.T) {
+		t.Parallel()
+		r := newRig(t)
+		r.emit(
+			`{"type":"tool_execution_start","toolCallId":"omp-1","toolName":"bash","args":{"command":"ls"}}`,
+			`{"type":"tool_execution_start","toolCallId":"omp-2","toolName":"bash","args":{"command":"pwd"}}`,
+			frameApprovalDialog,
+		)
+		controls := r.sink.PublishedControls()
+		require.Len(t, controls, 1)
+		assert.Empty(t, controls[0].SpanID)
+	})
+}

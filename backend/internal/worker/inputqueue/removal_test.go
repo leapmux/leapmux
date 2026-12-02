@@ -175,7 +175,7 @@ func TestStoreDeleteMovesTheReceiptToRemovedTable(t *testing.T) {
 	// Seed a reserved sequence in ephemeral state and a source payload in SQLite.
 	store.ephemeralMu.Lock()
 	ephem := store.ephemeral["agent-1"]
-	ephem.setReservedSeq(input.ID, 7)
+	ephem.setReservedRow(input.ID, 7, "")
 	store.ephemeral["agent-1"] = ephem
 	store.ephemeralMu.Unlock()
 	_, err = database.ExecContext(ctx, `UPDATE agent_input_queue_items SET source_payload = X'0102' WHERE id = ?`, input.ID)

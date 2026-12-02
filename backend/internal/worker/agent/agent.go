@@ -5,13 +5,18 @@ import (
 	"encoding/json"
 	"errors"
 	"reflect"
+	"slices"
 	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	"github.com/leapmux/leapmux/internal/worker/spantrack"
 	"github.com/leapmux/leapmux/internal/worker/todoevents"
 )
+
+// SpanOpen describes one span opened alongside a persisted message.
+type SpanOpen = spantrack.SpanOpen
 
 // SpanInfo groups span-related metadata for a persisted message.
 type SpanInfo struct {
@@ -20,13 +25,65 @@ type SpanInfo struct {
 	SpanID          string
 	SpanType        string
 	SpanColor       int32
+	Opening         bool
 	Closing         bool
+	ExtraOpens      []SpanOpen
+	ExtraCloses     []string
 	// NoSpan marks a row that carries a SpanID but deliberately owns no span --
 	// a subagent spawn. Its SpanColor of 0 is the ANSWER, not a gap to fill, so
 	// the persist path must not substitute the connector's color for it. Without
 	// this the spawn card takes a rail color that matches no rail anywhere,
 	// whenever its ParentSpanID happens to identify a span that is still open.
 	NoSpan bool
+}
+
+// Clone returns a shallow copy of s with cloned ExtraOpens and ExtraCloses slices
+// so deferred capture and queue writes remain immutable if callers reuse buffers.
+func (s SpanInfo) Clone() SpanInfo {
+	s.ExtraOpens = slices.Clone(s.ExtraOpens)
+	s.ExtraCloses = slices.Clone(s.ExtraCloses)
+	return s
+}
+
+// IsZero reports whether every field of s is unset.
+func (s SpanInfo) IsZero() bool {
+	return s.ParentSpanID == "" &&
+		s.ConnectorSpanID == "" &&
+		s.SpanID == "" &&
+		s.SpanType == "" &&
+		s.SpanColor == 0 &&
+		!s.Opening &&
+		!s.Closing &&
+		!s.NoSpan &&
+		len(s.ExtraOpens) == 0 &&
+		len(s.ExtraCloses) == 0
+}
+
+// Transition builds the atomic SpanTracker transition carried by s.
+func (s SpanInfo) Transition() spantrack.SpanTransition {
+	var transition spantrack.SpanTransition
+	if s.Opening && !s.NoSpan && s.SpanID != "" {
+		transition.Open = append(transition.Open, spantrack.SpanOpen{
+			SpanID:       s.SpanID,
+			ParentSpanID: s.ParentSpanID,
+			SpanType:     s.SpanType,
+			Color:        s.SpanColor,
+		})
+	}
+	for _, open := range s.ExtraOpens {
+		if open.SpanID != "" {
+			transition.Open = append(transition.Open, open)
+		}
+	}
+	if s.Closing && !s.NoSpan && s.SpanID != "" {
+		transition.Close = append(transition.Close, s.SpanID)
+	}
+	for _, spanID := range s.ExtraCloses {
+		if spanID != "" {
+			transition.Close = append(transition.Close, spanID)
+		}
+	}
+	return transition
 }
 
 // AutoRetryLease keeps a provider owner current through one queue mutation.
@@ -152,6 +209,10 @@ type MessageContent struct {
 	// SupplementRead retains native lookup inputs for this exact captured row.
 	// It returns data only and must not mutate the current provider session.
 	SupplementRead CapturedMessageSupplement
+	// AuthorityOnly requests capture of live ownership metadata without snapshotting
+	// span lines or reading provider supplements. Callers that only check Publication
+	// authority set this to avoid wasted snapshot marshaling.
+	AuthorityOnly bool
 }
 
 type CapturedMessageSupplement interface {
@@ -209,6 +270,9 @@ type TranscriptServices interface {
 	// A supplied publication keeps its original owner.
 	CaptureMessage(content MessageContent, span SpanInfo) MessageContent
 	// TranscriptScopeFor plans independent span geometry under the capture's original authority.
+	// When the capture still owns the sink's live SpanTracker, the scope starts seeded with a
+	// clone of the live active spans, colors, types, and parent ancestry; an expired capture
+	// starts with an empty tracker.
 	TranscriptScopeFor(CapturedTranscript) (TranscriptScope, error)
 	// HistoricalTranscriptScopeFor preserves the captured destination and native session,
 	// including an empty session, with independent spans and permanently historical authority.
@@ -399,6 +463,9 @@ type ControlRequest struct {
 	InstanceID string
 	Payload    []byte
 	SourceSeq  int64
+	// SpanID identifies the open tool span that owns this control request, or
+	// "" when the request has no active tool span on the publishing sink.
+	SpanID string
 	// NonBlocking marks a request that the agent does not wait for.
 	NonBlocking bool
 }
@@ -422,6 +489,12 @@ type SessionServices interface {
 	// The broadcast then identifies the same session as the child's rows.
 	MessageSessionID() string
 	UpdateSessionID(sessionID string)
+	// UpdateSessionHandle updates the mutable resume handle (for example, a
+	// relocated Pi or Oh My Pi session file path) without changing the immutable
+	// agent_session_id, starting a new lifetime, invalidating in-flight
+	// captures, rebinding spans, clearing session info, or retiring pending
+	// controls.
+	UpdateSessionHandle(handle string)
 	// BindChildSessionID records a child's first native session. It is
 	// idempotent for that session and refuses to replace a different one.
 	BindChildSessionID(sessionID string) error
@@ -858,9 +931,11 @@ type OutputEffectServices interface {
 	// OutputQueue returns the lifetime owner of this transcript's pending writes.
 	// It invokes no provider, persistence, progress, or transport callback.
 	OutputQueue() *OutputQueue
-	// CaptureSteerReport retains the original publisher and span context. A failed effect can be retried.
+	// CaptureSteerReport retains the original publisher so a failed effect can be retried.
+	// Span lines are snapshotted live inside the input-queue SQLite transaction when the report executes.
 	CaptureSteerReport(count int, outcome SteerOutcome) func() error
-	// CaptureSteerResolution retains the same context for a report about one dispatch.
+	// CaptureSteerResolution retains the original publisher for a report about one dispatch.
+	// Span lines are snapshotted live inside the input-queue SQLite transaction when the resolution executes.
 	CaptureSteerResolution(resolution SteerResolution) func() error
 	// CaptureBackgroundTaskExit retains the original physical registry owner and exit decision.
 	// A nil operation means that no process-exit registry write is admitted.
@@ -940,7 +1015,8 @@ func (p providerServices) directForQueue(queue *OutputQueue) (ProviderServices, 
 		p.BackgroundTaskServices != inner {
 		return p, false
 	}
-	return directForQueue(queue, inner), true
+	direct, _ := directForQueue(queue, inner)
+	return direct, true
 }
 
 // NewProviderServices composes one implementation into opaque provider facets.

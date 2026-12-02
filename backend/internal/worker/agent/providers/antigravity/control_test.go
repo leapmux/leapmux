@@ -10,11 +10,13 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -176,7 +178,7 @@ func TestAntigravityPermissionPublishesAndWithdraws(t *testing.T) {
 	step, err := decodeStep(raw)
 	require.NoError(t, err)
 	a.root.steps[0] = &stepState{status: contracts.AntigravityStepStatusWaiting, raw: raw}
-	a.registerInteraction(a.root, 0, step)
+	a.registerInteraction(a.root, 0, step, step.Metadata.ToolCall.ID)
 	require.Equal(t, 1, sink.PublishedControlCount())
 	request := sink.LastPublishedControl()
 	assert.Equal(t, "cascade", request.AgentSessionID)
@@ -192,7 +194,7 @@ func TestAntigravityPermissionPublishesAndWithdraws(t *testing.T) {
 func TestNewInteractionControlBuildsOnlyAnAnswerableRequest(t *testing.T) {
 	step, err := decodeStep(waitingInteractionStep("permission"))
 	require.NoError(t, err)
-	control, err := newInteractionControl("cascade", "trajectory", 3, step)
+	control, err := newInteractionControl("cascade", "trajectory", 3, step, "")
 	require.NoError(t, err)
 	address, err := antigravityAddressOf(control.requestID)
 	require.NoError(t, err)
@@ -213,7 +215,7 @@ func TestNewInteractionControlBuildsOnlyAnAnswerableRequest(t *testing.T) {
 		"a colon in the trajectory":            {cascadeID: "cascade", trajectoryID: "traj:ectory", step: step, reason: `"antigravity:cascade:traj:ectory:3"`},
 		"an interaction LeapMux cannot answer": {cascadeID: "cascade", trajectoryID: "trajectory", step: unknown, reason: "browserAction"},
 	} {
-		_, err := newInteractionControl(tc.cascadeID, tc.trajectoryID, 3, tc.step)
+		_, err := newInteractionControl(tc.cascadeID, tc.trajectoryID, 3, tc.step, "")
 		assert.ErrorContains(t, err, tc.reason, name)
 	}
 }
@@ -528,7 +530,7 @@ func TestAntigravityRepeatedWaitingFrameAfterModeDowngradePublishesControl(t *te
 	raw := waitingInteractionStep("permission")
 	step, err := decodeStep(raw)
 	require.NoError(t, err)
-	control, err := newInteractionControl(a.root.id, a.root.trajectoryID, 0, step)
+	control, err := newInteractionControl(a.root.id, a.root.trajectoryID, 0, step, "")
 	require.NoError(t, err)
 	// Seed an unclaimed, unpublished control as if registered under Bypass before claim, then downgrade to Default.
 	a.Mu.Lock()
@@ -560,7 +562,7 @@ func TestAntigravityRetireControlClearsPendingPublicationAndSteerBindingOwners(t
 		permission := json.RawMessage(`{"type":"CORTEX_STEP_TYPE_GENERIC","status":"CORTEX_STEP_STATUS_WAITING","metadata":{"executionId":"execution"},"requestedInteraction":{"permission":{"resource":{"action":"command","target":"printf ready"}}}}`)
 		step, err := decodeStep(permission)
 		require.NoError(t, err)
-		a.registerInteraction(a.root, 2, step)
+		a.registerInteraction(a.root, 2, step, "")
 		require.Equal(t, int32(1), spy.publishCount.Load())
 		require.True(t, sink.OutputQueue().HasPending())
 
@@ -574,7 +576,7 @@ func TestAntigravityRetireControlClearsPendingPublicationAndSteerBindingOwners(t
 		sink.fail.Store(true)
 		step, err := decodeStep(waitingInteractionStep("permission"))
 		require.NoError(t, err)
-		a.registerInteraction(a.root, 0, step)
+		a.registerInteraction(a.root, 0, step, step.Metadata.ToolCall.ID)
 		require.Zero(t, sink.PublishedControlCount())
 		require.True(t, sink.OutputQueue().HasPending())
 
@@ -604,7 +606,7 @@ func TestAntigravityRetireControlClearsPendingPublicationAndSteerBindingOwners(t
 
 		done := make(chan struct{})
 		go func() {
-			a.registerInteraction(a.root, 2, step)
+			a.registerInteraction(a.root, 2, step, "")
 			close(done)
 		}()
 		receiveTestValue(t, entered)
@@ -782,4 +784,90 @@ func TestAntigravityExecuteControlReplyValidationAndStepZero(t *testing.T) {
 		require.NoError(t, err)
 		require.Len(t, requests("HandleCascadeUserInteraction"), 1)
 	})
+}
+
+type chronologicalControlOrderSink struct {
+	agent.ProviderServices
+	mu     sync.Mutex
+	events []string
+}
+
+func (s *chronologicalControlOrderSink) record(event string) {
+	s.mu.Lock()
+	s.events = append(s.events, event)
+	s.mu.Unlock()
+}
+
+func (s *chronologicalControlOrderSink) snapshot() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return append([]string(nil), s.events...)
+}
+
+func (s *chronologicalControlOrderSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
+	s.record("persist:" + span.SpanID)
+	err := s.ProviderServices.PersistMessage(source, content, span)
+	if err == nil && span.Opening && !span.NoSpan && span.SpanID != "" {
+		s.record("open:" + span.SpanID)
+	}
+	return err
+}
+
+func (s *chronologicalControlOrderSink) OpenSpan(spanID, parentSpanID string) {
+	s.record("open:" + spanID)
+	s.ProviderServices.OpenSpan(spanID, parentSpanID)
+}
+
+func (s *chronologicalControlOrderSink) PublishControlRequest(request agent.ControlRequest) error {
+	s.record("publish:" + request.RequestID)
+	return s.ProviderServices.PublishControlRequest(request)
+}
+
+func TestAntigravityInitialWaitingStepOpensSpanBeforePublishingControl(t *testing.T) {
+	a, sink := publicationTestAgent(t, nil)
+	var recorder *chronologicalControlOrderSink
+	a.root.sink = agent.DecorateProviderServices(a.root.sink, func(direct agent.ProviderServices) agent.ProviderServices {
+		recorder = &chronologicalControlOrderSink{ProviderServices: direct}
+		return recorder
+	})
+
+	raw := waitingInteractionStep("permission")
+	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{raw}))
+
+	require.Equal(t, 1, sink.PublishedControlCount())
+	published := sink.LastPublishedControl()
+	assert.Equal(t, []string{
+		"persist:waiting-call",
+		"open:waiting-call",
+		"publish:" + published.RequestID,
+	}, recorder.snapshot(), "an initially WAITING tool step must persist and open its span before publishing its control request")
+}
+
+func TestAntigravityControlRequestUsesLatchedSpanID(t *testing.T) {
+	a, sink := publicationTestAgent(t, nil)
+
+	// Frame 1: RUNNING with empty ToolCall.ID latches fallback span ID "antigravity-step-0".
+	frame1, err := json.Marshal(map[string]any{
+		"type":     contracts.AntigravityStepTypeGeneric,
+		"status":   contracts.AntigravityStepStatusRunning,
+		"metadata": map[string]any{"toolCall": map[string]any{"id": "", "name": "run_command"}},
+	})
+	require.NoError(t, err)
+	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{frame1}))
+
+	// Frame 2: WAITING arrives with a late ToolCall.ID; ControlRequest.SpanID must use latched
+	// "antigravity-step-0" while keeping payload request.tool_use_id as "late-id".
+	frame2, err := json.Marshal(map[string]any{
+		"type":                 contracts.AntigravityStepTypeGeneric,
+		"status":               contracts.AntigravityStepStatusWaiting,
+		"metadata":             map[string]any{"toolCall": map[string]any{"id": "late-id", "name": "run_command"}},
+		"requestedInteraction": map[string]any{"permission": map[string]any{"resource": map[string]any{"action": "command", "target": "echo hi"}}},
+	})
+	require.NoError(t, err)
+	feedUpdate(t, a, updateWithSteps(cascadeStatusRunning, []int{0}, []json.RawMessage{frame2}))
+
+	require.Equal(t, 1, sink.PublishedControlCount())
+	published := sink.LastPublishedControl()
+	assert.Equal(t, "antigravity-step-0", published.SpanID)
+	assert.Equal(t, "late-id", agent.ControlToolUseID(published.Payload))
 }

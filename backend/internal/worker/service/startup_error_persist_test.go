@@ -227,6 +227,8 @@ func TestListAgents_ReportsStartupFailedFromDBColumnAfterRegistryWipe(t *testing
 	require.NotEmpty(t, agentID)
 
 	waitForStartupFailure(t, svc, agentID)
+	// Wait for runAgentStartup's deferred finishEntry before replacing the registry.
+	svc.AgentStartup.WaitForInFlight()
 
 	// Simulate worker restart: wipe the in-memory registry while the DB
 	// column remains populated.
@@ -306,6 +308,8 @@ func TestWatchEvents_CatchUpBroadcastsStartupFailedFromDBColumn(t *testing.T) {
 	agentID := resp.GetAgent().GetId()
 	require.NotEmpty(t, agentID)
 	waitForStartupFailure(t, svc, agentID)
+	// Wait for runAgentStartup's deferred finishEntry before replacing the registry.
+	svc.AgentStartup.WaitForInFlight()
 
 	// Simulate worker restart: wipe the in-memory registry.
 	svc.AgentStartup = newAgentStartupRegistry(testutil.NewQuartzMock(t))

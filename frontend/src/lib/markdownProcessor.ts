@@ -11,7 +11,7 @@ import { createMarkdownParser } from './markdownParse'
 import { markdownSourceFallbackHtml } from './markdownSourceFallback'
 import { rehypeBlockRemoteImages } from './rehypeBlockRemoteImages'
 import { mergeLineTokens, toCachedTokens } from './tokenLines'
-import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkClicks'
+import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkAttribute'
 
 /**
  * The remark+rehype+`@pierre/highlights` markdown pipeline configuration of

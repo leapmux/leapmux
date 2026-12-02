@@ -654,9 +654,9 @@ func TestQuestionWithNoIDPublishesNothing(t *testing.T) {
 func TestATurnEndRetiresOnlyTheCardsOfItsTurn(t *testing.T) {
 	t.Parallel()
 	a, sink := newTestAgent(t, nil)
-	require.True(t, a.publishControl("approval:mine", testTurnID, []byte(`{}`), "mine"))
-	require.True(t, a.publishControl("approval:turnless", "", []byte(`{}`), "turnless"))
-	require.True(t, a.publishControl("approval:theirs", "turn_other", []byte(`{}`), "theirs"))
+	require.True(t, a.publishControl("approval:mine", testTurnID, []byte(`{}`), "mine", ""))
+	require.True(t, a.publishControl("approval:turnless", "", []byte(`{}`), "turnless", ""))
+	require.True(t, a.publishControl("approval:theirs", "turn_other", []byte(`{}`), "theirs", ""))
 
 	a.withdrawControlsOfTurn(testTurnID)
 	assert.ElementsMatch(t, []string{"approval:mine", "approval:turnless"}, sink.CanceledControls())
@@ -755,4 +755,15 @@ func TestQuestionDeclineUsesHeaderQuestionsAndRejectsWrongTool(t *testing.T) {
 	res = agenttest.ResolveAnswer(codewhaleProvider{}, wrongTool, "user_input:q1", agent.ControlAnswer{Content: deny})
 	assert.True(t, res.Withhold)
 	assert.EqualError(t, res.Refusal(), agent.RefusalUnreadableRequest)
+}
+
+func TestCodewhaleControlRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	a, sink := settledAgent(t, newFakeRuntime(t))
+	a.HandleOutput(approvalEvent(1, "ap-1", "cw-1", contracts.CodewhaleToolBash))
+	a.HandleOutput(userInputEvent(2, "cw-q1"))
+	published := sink.PublishedControls()
+	require.Len(t, published, 2)
+	assert.Equal(t, "cw-1", published[0].SpanID)
+	assert.Equal(t, "cw-q1", published[1].SpanID)
 }

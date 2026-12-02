@@ -310,7 +310,7 @@ func TestOMPSteerEchoSurvivesSessionFileTransitionAndDecrementsPendingSteers(t *
 	resolutions := r.sink.SteerResolutions()
 	require.Len(t, resolutions, 1, "steer echo must match after lazy sessionFile transition")
 	assert.Equal(t, agent.SteerOutcomeEchoed, resolutions[0].Outcome)
-	assert.Equal(t, "/s/sess-lazy.jsonl", resolutions[0].Receipt.SessionID, "matched steer receipt must adopt the transitioned sessionFile")
+	assert.Equal(t, "sess-lazy", resolutions[0].Receipt.SessionID, "matched steer receipt keeps the immutable session ID")
 	r.agent.Mu.Lock()
 	pending := r.agent.turn.pendingSteers
 	r.agent.Mu.Unlock()
@@ -524,4 +524,33 @@ func TestOMPRetireOpenRepliesDeterministicOrderAndIdempotent(t *testing.T) {
 	// Second call must be a no-op.
 	r.agent.retireOpenReplies(agent.SteerOutcomeDropped)
 	assert.Len(t, recorder.events, 6, "second retireOpenReplies must be idempotent")
+}
+
+func TestOMPReplyBindingSurvivesSessionHandleRelocation(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.agent.Mu.Lock()
+	r.agent.sessionID = "sess-reloc"
+	r.agent.sessionFile = "/orig/sess-reloc.jsonl"
+	r.agent.Mu.Unlock()
+
+	receipt := agent.NativeInputReceipt{SessionID: "sess-reloc", InputID: "prompt-1", TurnID: "prompt-1"}
+	r.agent.registerReplyPrompt(receipt)
+	r.agent.Mu.Lock()
+	r.agent.replyAwaiting = r.agent.replyPrompts[receipt.InputID]
+	r.agent.startReplyOutputLocked()
+	// Simulate same-session file relocation via applySessionIdentityLocked.
+	r.agent.applySessionIdentityLocked("sess-reloc", "/moved/sess-reloc.jsonl")
+	active := r.agent.replyOutputLocked()
+	r.agent.Mu.Unlock()
+
+	require.NotNil(t, active, "replyOutputLocked must keep matching active reply across same-session handle relocation")
+	assert.Equal(t, receipt, active.receipt)
+
+	// Switching to a distinct session ID must NOT match the old session's reply.
+	r.agent.Mu.Lock()
+	r.agent.applySessionIdentityLocked("sess-other", "/other/sess-other.jsonl")
+	afterSwitch := r.agent.replyOutputLocked()
+	r.agent.Mu.Unlock()
+	assert.Nil(t, afterSwitch, "replyOutputLocked must stop matching after switching to a different session")
 }

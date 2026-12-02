@@ -711,9 +711,6 @@ func (a *Agent) persistParsedNativeToolFrame(target agent.ProviderServices, chil
 			}); err != nil {
 				slog.Error("Persist Qoder tool result", "agent_id", a.AgentID(), "tool_call_id", block.CallID, "error", err)
 			}
-			if !spawns {
-				target.CloseSpan(block.CallID)
-			}
 		}
 	}
 	return stored, opened

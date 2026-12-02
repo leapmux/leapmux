@@ -360,7 +360,7 @@ func TestStoreAcceptEchoedSteersRecordsTheSender(t *testing.T) {
 	require.NoError(t, err)
 	_, err = store.HoldForEcho(t.Context(), *prepared)
 	require.NoError(t, err)
-	rows, _, _, err := store.AcceptEchoedSteers(t.Context(), "agent-1", 1, "[]", "")
+	rows, _, _, err := store.AcceptEchoedSteers(t.Context(), "agent-1", 1, "")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 	assert.Equal(t, "sender-tab", decodeAgentMessageSender(t, rows[0]).GetTabId())

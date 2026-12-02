@@ -229,7 +229,7 @@ func TestObserveOMPUserMessageBoundaries(t *testing.T) {
 		assert.True(t, stillTracked)
 	})
 
-	t.Run("session-handle alignment when replyOutput is active", func(t *testing.T) {
+	t.Run("session identity stays aligned when replyOutput is active across file moves", func(t *testing.T) {
 		t.Parallel()
 		r := newRig(t)
 		r.agent.Mu.Lock()
@@ -241,7 +241,10 @@ func TestObserveOMPUserMessageBoundaries(t *testing.T) {
 		require.NoError(t, err)
 		r.emit(`{"type":"agent_start"}`)
 
-		// Register steer under a.sessionID (pre-transition handle) while replyOutput uses sessionFile.
+		r.agent.Mu.Lock()
+		r.agent.sessionFile = "/s/relocated.jsonl"
+		r.agent.Mu.Unlock()
+
 		r.agent.registerOMPSteer(agent.SteerResolution{
 			InputID:   "steer-align",
 			AttemptID: "att-align",
@@ -253,7 +256,7 @@ func TestObserveOMPUserMessageBoundaries(t *testing.T) {
 			InputID:   "steer-align",
 			AttemptID: "att-align",
 			Outcome:   agent.SteerOutcomeEchoed,
-			Receipt:   agent.NativeInputReceipt{SessionID: "/s/active.jsonl", InputID: "k-align", TurnID: lead.TurnID},
+			Receipt:   agent.NativeInputReceipt{SessionID: "active-id", InputID: "k-align", TurnID: lead.TurnID},
 		}}, r.sink.SteerResolutions())
 	})
 

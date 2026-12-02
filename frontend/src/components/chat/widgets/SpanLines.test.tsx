@@ -3,7 +3,8 @@ import type { SpanLine } from '~/components/chat/widgets/SpanLines'
 import { render } from '@solidjs/testing-library'
 import { describe, expect, it } from 'vitest'
 import { SpanLineGapBridges } from '~/components/chat/widgets/SpanLineGapBridges'
-import { bodySpanKey, shouldConnectSpanLineTop, SpanLines } from '~/components/chat/widgets/SpanLines'
+import { bodySpanKey, shouldConnectSpanLineTop, spanColorKey, SpanLines } from '~/components/chat/widgets/SpanLines'
+import { spanLineActivePassthrough, spanLineColors, spanLineConnector, spanPassthroughColors } from '~/components/chat/widgets/SpanLines.css'
 import { COL_SPACING, LINE_THICKNESS, NO_SPAN_MARGIN, ROW_BLEED_LEFT_VAR, rowBleedLeftStyle, spanColumnCenterX, spanLinesReservedWidth } from '~/components/chat/widgets/SpanLines.geometry'
 
 describe('SpanLines', () => {
@@ -261,6 +262,104 @@ describe('SpanLines', () => {
       { span_id: 'span-parent', color: 1, type: 'active' },
       previousToolBodyKey,
     )).toBe(false)
+  })
+
+  it('renders a connector and active passthrough for a control response and bridges parallel spans continuously', () => {
+    const entries: SpanBridgeEntry[] = [
+      {
+        rowId: 't0',
+        openingSpanId: 's0',
+        message: { spanColor: 1 },
+        parsedSpanLines: [],
+      },
+      {
+        rowId: 't1',
+        openingSpanId: 's1',
+        message: { spanColor: 2 },
+        parsedSpanLines: [
+          { span_id: 's0', color: 1, type: 'active' },
+        ],
+      },
+      {
+        rowId: 'cr',
+        message: {},
+        parsedSpanLines: [
+          { span_id: 's0', color: 1, type: 'connector' },
+          {
+            span_id: 's1',
+            color: 2,
+            type: 'active_passthrough',
+            passthrough_color: 1,
+          },
+        ],
+      },
+      {
+        rowId: 'r0',
+        message: { spanColor: 1 },
+        parsedSpanLines: [
+          { span_id: 's0', color: 1, type: 'connector_end' },
+          {
+            span_id: 's1',
+            color: 2,
+            type: 'active_passthrough',
+            passthrough_color: 1,
+          },
+        ],
+      },
+      {
+        rowId: 'next',
+        message: {},
+        parsedSpanLines: [
+          null,
+          { span_id: 's1', color: 2, type: 'active' },
+        ],
+      },
+    ]
+
+    const controlLines = entries[2]!.parsedSpanLines
+    const { container: linesContainer } = render(() => <SpanLines lines={controlLines} />)
+    const linesWrapper = linesContainer.firstElementChild as HTMLElement
+    expect(linesWrapper).toBeInTheDocument()
+    expect(linesWrapper.children).toHaveLength(2)
+    const col0 = linesWrapper.children[0] as HTMLElement
+    const col1 = linesWrapper.children[1] as HTMLElement
+    expect(col0).toHaveAttribute('data-span-line-column', '0')
+    expect(col0.className).toContain(spanLineConnector)
+    expect(col0.className).toContain(spanLineColors[spanColorKey(1)]!)
+    expect(col1).toHaveAttribute('data-span-line-column', '1')
+    expect(col1.className).toContain(spanLineActivePassthrough)
+    expect(col1.className).toContain(spanLineColors[spanColorKey(2)]!)
+    expect(col1.className).toContain(spanPassthroughColors[spanColorKey(1)]!)
+
+    const tops: Record<string, number> = {
+      t0: 0,
+      t1: 40,
+      cr: 80,
+      r0: 120,
+      next: 160,
+    }
+    const { container: bridgeContainer } = render(() => (
+      <SpanLineGapBridges
+        entries={entries}
+        precedingEntry={undefined}
+        topOf={id => tops[id] ?? 0}
+        hiddenOf={() => false}
+        gapAboveOf={() => 8}
+      />
+    ))
+
+    const segmentsFor = (rowId: string): string[] => {
+      const anchor = bridgeContainer.querySelector(`[data-span-gap-bridges-for="${rowId}"]`)
+      if (!anchor)
+        return []
+      return [...anchor.children].map(el => el.getAttribute('data-span-gap-bridge-segment') ?? '')
+    }
+
+    expect(segmentsFor('t0')).toEqual([])
+    expect(segmentsFor('t1')).toEqual(['0'])
+    expect(segmentsFor('cr')).toEqual(['0', '1'])
+    expect(segmentsFor('r0')).toEqual(['0', '1'])
+    expect(segmentsFor('next')).toEqual(['1'])
   })
 })
 

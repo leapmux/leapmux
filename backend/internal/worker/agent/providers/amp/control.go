@@ -77,6 +77,7 @@ func (a *Agent) decidePermission(ctx context.Context, request helperRequest) hel
 		InstanceID:     instanceID,
 		Payload:        payload,
 		SourceSeq:      sourceSeq,
+		SpanID:         toolUseID,
 	}
 	if err := a.sink.PublishControlRequest(control); err != nil {
 		a.bridge.unregister(requestID)
@@ -156,7 +157,7 @@ func (a *Agent) claimToolCall(tool string, input json.RawMessage) string {
 	defer a.mu.Unlock()
 	var oldest *openTool
 	for _, candidate := range a.tools {
-		if candidate.matched || candidate.name != tool || !agent.JSONCanonicalEqual(candidate.input, input) {
+		if !candidate.opened || candidate.matched || candidate.name != tool || !agent.JSONCanonicalEqual(candidate.input, input) {
 			continue
 		}
 		if oldest == nil || candidate.order < oldest.order {

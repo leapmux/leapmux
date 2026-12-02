@@ -32,6 +32,7 @@ func (*acpInputProofRecorder) Finish(RootTranscriptCompletion) error { return ni
 type acpInputProofPosition struct{ writer agent.TranscriptServices }
 
 func (position acpInputProofPosition) Writer() agent.TranscriptServices { return position.writer }
+func (acpInputProofPosition) Spans() agent.SpanServices                 { return nil }
 func (acpInputProofPosition) Complete()                                 {}
 
 func TestRootInputProofUsesTheFinalSerializedPromptParams(t *testing.T) {

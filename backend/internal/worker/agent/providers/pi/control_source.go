@@ -74,15 +74,17 @@ func (a *Agent) matchPiQuestionDialog(raw []byte) *piQuestionSource {
 	return source
 }
 
-// piControlSourceSeq uses an explicit question match or the only active tool.
+// piControlSource uses an explicit question match or the only active tool.
 // Renderers validate that tool's input before they recover omitted dialog details.
-func (a *Agent) piControlSourceSeq(match *piQuestionSource) int64 {
+// It returns the matched tool call's span ID whenever uniquely matched, even if
+// ReadToolRequest returns nil, and returns (0, "") when ambiguous or absent.
+func (a *Agent) piControlSource(match *piQuestionSource) (int64, string) {
 	a.Mu.Lock()
 	callID := ""
 	if match != nil {
 		if match.Key.Generation != a.questionGeneration {
 			a.Mu.Unlock()
-			return 0
+			return 0, ""
 		}
 		callID = match.Key.ToolCallID
 	} else {
@@ -92,7 +94,7 @@ func (a *Agent) piControlSourceSeq(match *piQuestionSource) int64 {
 			}
 			if callID != "" {
 				a.Mu.Unlock()
-				return 0
+				return 0, ""
 			}
 			callID = id
 		}
@@ -100,7 +102,7 @@ func (a *Agent) piControlSourceSeq(match *piQuestionSource) int64 {
 	tool := a.toolStates[callID]
 	if tool == nil || (match != nil && tool.Order != match.Key.ToolOrder) {
 		a.Mu.Unlock()
-		return 0
+		return 0, ""
 	}
 	generation, order, toolName := a.questionGeneration, tool.Order, tool.ToolName
 	args := append(json.RawMessage(nil), tool.Args...)
@@ -108,30 +110,33 @@ func (a *Agent) piControlSourceSeq(match *piQuestionSource) int64 {
 	stored, err := a.sink.ReadToolRequest(callID)
 	if err != nil {
 		slog.Warn("read pi control source", "agent_id", a.AgentID(), "tool_call_id", callID, "error", err)
-		return 0
+		return 0, callID
 	}
 	if stored == nil {
-		return 0
+		return 0, callID
 	}
 	var source struct {
 		Type string `json:"type"`
 		piToolExecutionEnvelope
 	}
 	if json.Unmarshal(stored.Content.Original, &source) != nil || source.Type != contracts.PiEventToolExecutionStart || source.ToolCallID != callID || source.ToolName != toolName {
-		return 0
+		return 0, callID
 	}
 	sourceArgs := source.Args
 	if len(sourceArgs) == 0 {
 		sourceArgs = source.Input
 	}
 	if !bytes.Equal(sourceArgs, args) {
-		return 0
+		return 0, callID
 	}
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
 	current := a.toolStates[callID]
-	if generation != a.questionGeneration || current == nil || current.Order != order || !bytes.Equal(current.Args, args) {
-		return 0
+	if generation != a.questionGeneration || current == nil || current.Order != order {
+		return 0, ""
 	}
-	return stored.Seq
+	if !bytes.Equal(current.Args, args) {
+		return 0, callID
+	}
+	return stored.Seq, callID
 }

@@ -283,16 +283,22 @@ func (c *conversation) persistIncompleteTools(tools []acpIncompleteTool, complet
 func (c *conversation) persistIncompleteTool(tool acpIncompleteTool, completion agent.MessageCompletion) {
 	defer tool.admission.release()
 
+	spans := tool.admission.spans(c.sink())
+	retained := false
 	if tool.encodeErr != nil {
 		slog.Warn("marshal incomplete acp tool", "agent_id", c.b.AgentID(), "tool_call_id", tool.toolCallID, "error", tool.encodeErr)
 	} else {
 		content := c.b.acpMessageContent(tool.original, tool.content)
 		content.Completion = completion
-		if err := c.persistClosingToolTo(tool.admission.transcript(c.sink()), tool.toolCallID, content); err != nil {
+		err := c.persistClosingToolTo(tool.admission.transcript(c.sink()), spans, tool.toolCallID, content)
+		if err != nil {
 			slog.Error("persist incomplete acp tool", "agent_id", c.b.AgentID(), "tool_call_id", tool.toolCallID, "error", err)
 		}
+		retained = agent.OutputRetained(err)
 	}
-	c.sink().CloseSpan(tool.toolCallID)
+	if !retained {
+		spans.CloseSpan(tool.toolCallID)
+	}
 	c.completeToolOutput(tool.toolCallID)
 	if tool.rowKey != "" {
 		if c.b.childIdentityRefused(tool.rowKey) {
@@ -317,9 +323,8 @@ func (c *conversation) persistIncompleteTool(tool acpIncompleteTool, completion 
 // default and the Closing span shape, so a change to either now lands in one place.
 // Each caller keeps its own error message, and its own order for completeTool, the span
 // close and the background-task close, because the two sites do not agree on that order.
-func (c *conversation) persistClosingToolTo(writer agent.TranscriptServices, toolCallID string, content agent.MessageContent) error {
-	sink := c.sink()
-	spanType := sink.GetSpanType(toolCallID)
+func (c *conversation) persistClosingToolTo(writer agent.TranscriptServices, spans agent.SpanServices, toolCallID string, content agent.MessageContent) error {
+	spanType := spans.GetSpanType(toolCallID)
 	if spanType == "" {
 		spanType = contracts.ACPUpdateToolCall
 	}
@@ -376,7 +381,7 @@ func (c *conversation) handleToolCall(update json.RawMessage) {
 		if c.b.hooks.SubagentFromToolCall != nil {
 			obs = c.b.hooks.SubagentFromToolCall(tc)
 		}
-		opened := sink.GetSpanType(tc.ToolCallID) != ""
+		opened := admission.spans(sink).GetSpanType(tc.ToolCallID) != ""
 		c.completeToolOutput(tc.ToolCallID)
 		finalObs := obs
 		if finalObs != nil && !finalObs.CloseRow && !finalObs.KeepOpen && !finalObs.Status.IsFinished() {
@@ -394,12 +399,9 @@ func (c *conversation) handleToolCall(update json.RawMessage) {
 		}
 		c.applySubagentObservation(finalObs)
 		if err := writer.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: update}, agent.SpanInfo{
-			SpanID: tc.ToolCallID, SpanType: spanType, Closing: true,
+			SpanID: tc.ToolCallID, SpanType: spanType, Closing: true, NoSpan: !opened,
 		}); err != nil {
 			slog.Error("persist final acp tool_call", "agent_id", c.b.AgentID(), "kind", tc.Kind, "status", tc.Status, "error", err)
-		}
-		if opened {
-			sink.CloseSpan(tc.ToolCallID)
 		}
 		return
 	}
@@ -417,7 +419,7 @@ func (c *conversation) handleToolCall(update json.RawMessage) {
 	// every concurrent tool one column right.
 	spawns := ObservationIsSpawn(obs)
 	receipt := agent.NewTranscriptWriteReceipt()
-	services := acpTranscriptSpanServices{TranscriptServices: writer, SpanServices: sink}
+	services := acpTranscriptSpanServices{TranscriptServices: writer, SpanServices: admission.spans(sink)}
 	if err := providerkit.OpenToolSpan(services, agent.MessageContent{Original: update, WriteReceipt: receipt}, tc.ToolCallID, spanType, spawns); err != nil && !agent.OutputRetained(err) {
 		slog.Error("persist acp tool_call", "agent_id", c.b.AgentID(), "kind", tc.Kind, "error", err)
 	} else {
@@ -536,7 +538,7 @@ func (c *conversation) handleToolCallUpdate(update json.RawMessage) {
 			// mutex and re-scan the active set to remove a span that is already
 			// gone, for the whole subagent run.
 			if !StatusIsFinal(tcu.Status) && ObservationIsSpawn(obs) &&
-				c.out.markSpanReleased(tcu.ToolCallID) {
+				!admission.usesCustomSpans() && c.out.markSpanReleased(tcu.ToolCallID) {
 				sink.CloseSpan(tcu.ToolCallID)
 			}
 		}
@@ -573,10 +575,10 @@ func (c *conversation) handleToolCallUpdate(update json.RawMessage) {
 		if c.b.acpInterruptRequested() {
 			content.Completion = agent.MessageCompletionInterrupted
 		}
-		if err := c.persistClosingToolTo(writer, tcu.ToolCallID, content); err != nil {
+		spans := admission.spans(sink)
+		if err := c.persistClosingToolTo(writer, spans, tcu.ToolCallID, content); err != nil {
 			slog.Error("persist acp tool_call_update", "agent_id", c.b.AgentID(), "status", tcu.Status, "error", err)
 		}
-		sink.CloseSpan(tcu.ToolCallID)
 	}
 }
 

@@ -3,11 +3,23 @@ package acp
 import (
 	"encoding/json"
 	"log/slog"
+	"slices"
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 )
+
+// ToolCallIDSpanForMethods returns a ControlRequestSpanID hook that reads the
+// params.toolCallId field for any of the listed JSON-RPC methods.
+func ToolCallIDSpanForMethods(methods ...string) func(*providerkit.ParsedLine) string {
+	return func(line *providerkit.ParsedLine) string {
+		if slices.Contains(methods, line.Method) {
+			return providerkit.StringField(line.Params, "toolCallId")
+		}
+		return ""
+	}
+}
 
 // WithOptionValue claims approvals while the effective option retains its value.
 // The callback must not wait for delivery or acquire the settings lock again.
@@ -83,20 +95,25 @@ func (b *Base) PublishSessionControlRequest(line *providerkit.ParsedLine, cancel
 	if b.hooks.ControlRequestObserver != nil {
 		b.hooks.ControlRequestObserver(sessionID, line)
 	}
+	var spanID string
+	if b.hooks.ControlRequestSpanID != nil {
+		spanID = b.hooks.ControlRequestSpanID(line)
+	}
+	if spanID == "" && line.Method == acpMethodSessionRequestPermission {
+		spanID = permissionParamsToolSpanID(line.Params)
+	}
 	var answer any
 	if line.Method == acpMethodSessionRequestPermission && b.hooks.WithBypassPermission != nil &&
 		b.hooks.PermissionAllowsBypass != nil && b.hooks.PermissionAllowsBypass(line) {
 		answer = permissionApprovalAnswer(line.Params)
 	}
+	request := providerkit.ControlRequestPublication{
+		Owner: owner, Content: line.Raw, SpanID: spanID, CancelAnswer: cancelAnswer, ApproveAnswer: answer,
+	}
 	if answer == nil {
-		publication := b.PublishControlRequest(sink, providerkit.ControlRequestPublication{
-			Owner: owner, Content: line.Raw, CancelAnswer: cancelAnswer,
-		})
+		publication := b.PublishControlRequest(sink, request)
 		b.bindURLElicitation(line, publication)
 		return
-	}
-	request := providerkit.ControlRequestPublication{
-		Owner: owner, Content: line.Raw, CancelAnswer: cancelAnswer, ApproveAnswer: answer,
 	}
 	queued := false
 	b.hooks.WithBypassPermission(func() {
@@ -108,6 +125,18 @@ func (b *Base) PublishSessionControlRequest(line *providerkit.ParsedLine, cancel
 	publication := b.PublishControlRequest(sink, request)
 	// A mode change can finish between the first check and request registration.
 	b.hooks.WithBypassPermission(func() { b.ApproveOutstandingControlRequest(publication) })
+}
+
+func permissionParamsToolSpanID(params json.RawMessage) string {
+	var request struct {
+		ToolCall struct {
+			ToolCallID string `json:"toolCallId"`
+		} `json:"toolCall"`
+	}
+	if json.Unmarshal(params, &request) != nil {
+		return ""
+	}
+	return request.ToolCall.ToolCallID
 }
 
 // permissionApprovalAnswer selects one offered approval without granting a lasting rule.

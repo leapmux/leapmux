@@ -95,7 +95,10 @@ func (a *Agent) refreshStateAfter(command string, timeout time.Duration) {
 			"agent_id", a.AgentID(), "after", command, "error", err)
 		return
 	}
-	a.applyStateResponse(stateRaw)
+	a.sessionMu.Lock()
+	update := a.applyStateResponse(stateRaw)
+	update.publish(a.sink)
+	a.sessionMu.Unlock()
 }
 
 // OptionGroups returns the model group and the thinking-level (effort) group

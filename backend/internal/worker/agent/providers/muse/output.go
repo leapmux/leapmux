@@ -255,15 +255,14 @@ func (a *Agent) handleItem(raw, params []byte, state *sessionState) {
 	}
 	if tool {
 		if open && !finished {
-			if a.persistItem(state, existing, false) && current {
-				state.sink.OpenSpan(item.Item.ID, "")
-				state.sink.SetSpanType(item.Item.ID, item.Item.Tool)
-			}
+			a.persistItem(state, existing, current, false)
 		}
 		if finished {
-			a.persistItem(state, existing, true)
+			persisted := a.persistItem(state, existing, false, true)
 			if current {
-				state.sink.CloseSpan(item.Item.ID)
+				if !persisted {
+					state.sink.CloseSpan(item.Item.ID)
+				}
 				state.sink.ReportProgress(agent.CompleteOutputProgress(item.Item.ID))
 			}
 		}
@@ -307,7 +306,7 @@ func (a *Agent) handleItem(raw, params []byte, state *sessionState) {
 			}
 		}
 	} else if finished && !museSilentItem(item.Item) {
-		a.persistItem(state, existing, false)
+		a.persistItem(state, existing, false, false)
 	}
 	if item.Item.Kind == contracts.MuseItemKindAgentMessage || item.Item.Kind == contracts.MuseItemKindReasoning {
 		if finished {
@@ -363,7 +362,7 @@ func museSilentItem(item nativeItem) bool {
 		item.Kind == contracts.MuseItemKindHookRun && item.Status == contracts.MuseItemStatusCompleted
 }
 
-func (a *Agent) persistItem(state *sessionState, item *itemState, closing bool) bool {
+func (a *Agent) persistItem(state *sessionState, item *itemState, opening, closing bool) bool {
 	a.stateMu.Lock()
 	if len(item.raw) == 0 {
 		a.stateMu.Unlock()
@@ -379,7 +378,11 @@ func (a *Agent) persistItem(state *sessionState, item *itemState, closing bool) 
 	a.stateMu.Unlock()
 	span := agent.SpanInfo{}
 	if params.Item.Kind == contracts.MuseItemKindToolCall || params.Item.Kind == contracts.MuseItemKindUserShell {
-		span = agent.SpanInfo{SpanID: params.Item.ID, SpanType: params.Item.Tool, Closing: closing}
+		var color int32
+		if opening {
+			color = state.sink.ReserveSpanColor(params.Item.ID, "")
+		}
+		span = agent.SpanInfo{SpanID: params.Item.ID, SpanType: params.Item.Tool, SpanColor: color, Opening: opening, Closing: closing}
 	}
 	source := leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT
 	content := museItemMessageContent(raw, params)

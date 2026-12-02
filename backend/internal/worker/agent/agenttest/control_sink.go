@@ -17,6 +17,7 @@ type ControlRequestRecord struct {
 	InstanceID     string
 	Payload        []byte
 	SourceSeq      int64
+	SpanID         string
 	// NonBlocking mirrors agent.ControlRequest.NonBlocking: true for a request
 	// the agent does not wait for.
 	NonBlocking bool
@@ -58,6 +59,7 @@ func (s *ControlSink) PublishControlRequest(request agent.ControlRequest) error 
 		InstanceID:     request.InstanceID,
 		Payload:        append([]byte(nil), request.Payload...),
 		SourceSeq:      request.SourceSeq,
+		SpanID:         request.SpanID,
 		NonBlocking:    request.NonBlocking,
 	})
 	return nil

@@ -126,6 +126,7 @@ type kimiControlOrderEvent struct {
 	kind       string
 	requestID  string
 	instanceID string
+	spanID     string
 	inputIDs   []string
 }
 
@@ -142,6 +143,7 @@ func (s *kimiControlOrderSink) PublishControlRequest(request agent.ControlReques
 		kind:       "publish",
 		requestID:  request.RequestID,
 		instanceID: request.InstanceID,
+		spanID:     request.SpanID,
 		inputIDs:   append([]string(nil), request.NativeInputIDs...),
 	})
 	hook := s.onPublish
@@ -295,7 +297,8 @@ func TestKimiControlPublicationCarriesKnownNativeInputIDsAndOrdersUpdates(t *tes
 		rig.conversationFrame(t, `{"type":"item.ended","turn_id":"t0","item":{"type":"assistant_message","item_id":"msg-1","step_index":1,"status":"ended","outcome":"completed","created_at":"2026-11-18T00:00:00Z","text":"hi there"}}`)
 		events := sink.snapshotEvents()
 		require.Len(t, events, 2)
-		assert.Equal(t, "set_inputs", events[1].kind)
+		assert.Equal(t, "publish", events[1].kind)
+		assert.Equal(t, kimiToolRequestSpanID("session_1", kimiMainAgentID, "t0", "call-1"), events[1].spanID)
 		assert.Equal(t, []string{sub.id}, events[1].inputIDs)
 	})
 
@@ -492,8 +495,10 @@ func TestKimiDuplicateControlInteractionFillsOrConflictsToolCallID(t *testing.T)
 	events := sink.snapshotEvents()
 	require.Len(t, events, 3)
 	assert.Equal(t, "publish", events[0].kind)
+	assert.Empty(t, events[0].spanID)
 	assert.Empty(t, events[0].inputIDs)
-	assert.Equal(t, "set_inputs", events[1].kind)
+	assert.Equal(t, "publish", events[1].kind)
+	assert.Equal(t, kimiToolRequestSpanID("session_1", kimiMainAgentID, "t0", "call-1"), events[1].spanID)
 	assert.Equal(t, []string{sub.id}, events[1].inputIDs)
 	assert.Equal(t, "set_inputs", events[2].kind)
 	assert.Empty(t, events[2].inputIDs)

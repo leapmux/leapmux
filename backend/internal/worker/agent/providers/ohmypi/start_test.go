@@ -94,7 +94,8 @@ func TestHandshake(t *testing.T) {
 	defer r.agent.Mu.Unlock()
 	assert.Equal(t, "medium", r.agent.thinkingLevel)
 	assert.Equal(t, "medium", r.agent.effectiveThinking)
-	assert.Equal(t, "/sessions/s2.jsonl", r.agent.sessionHandleLocked())
+	assert.Equal(t, "s2", r.agent.sessionIdentityLocked())
+	assert.Equal(t, "/sessions/s2.jsonl", r.agent.sessionFile)
 	assert.Len(t, r.agent.availableModels, 2)
 	assert.Equal(t, 67108864, r.agent.chunks.limit, "the ready frame sets the reassembly limit")
 }

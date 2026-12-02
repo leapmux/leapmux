@@ -26,6 +26,31 @@ type ActiveSpan struct {
 	Column     int
 }
 
+// SpanOpen describes one span to open as part of a SpanTransition.
+type SpanOpen struct {
+	SpanID       string
+	ParentSpanID string
+	SpanType     string
+	Color        int32
+}
+
+// SpanTransition describes span opens and closes applied atomically at commit.
+type SpanTransition struct {
+	Open  []SpanOpen
+	Close []string
+}
+
+// IsZero reports whether the transition contains no opens and no closes.
+func (st SpanTransition) IsZero() bool {
+	return len(st.Open) == 0 && len(st.Close) == 0
+}
+
+// CommitResult reports active-set empty-edge transitions caused by Commit.
+type CommitResult struct {
+	BecameActive bool
+	BecameEmpty  bool
+}
+
 // SpanLineType describes how the frontend should render a span line column.
 type SpanLineType string
 
@@ -85,6 +110,22 @@ func (t *SpanTracker) Freeze() *FrozenSpanTracker {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	return &FrozenSpanTracker{tracker: SpanTracker{spans: slices.Clone(t.spans), parentMap: maps.Clone(t.parentMap)}}
+}
+
+// Clone returns an independent deep copy of the tracker's active spans, span
+// types, parent ancestry, and color deck so a scoped planner can derive
+// geometry from live state without sharing locks, pending reservations, or RNG.
+func (t *SpanTracker) Clone() *SpanTracker {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return &SpanTracker{
+		spans:           slices.Clone(t.spans),
+		spanTypes:       maps.Clone(t.spanTypes),
+		closedSpanTypes: slices.Clone(t.closedSpanTypes),
+		parentMap:       maps.Clone(t.parentMap),
+		closedParents:   slices.Clone(t.closedParents),
+		deck:            slices.Clone(t.deck),
+	}
 }
 
 func (tracker *FrozenSpanTracker) Snapshot(parentSpanID, connectorSpanID string, closing bool) (int32, string, int32) {
@@ -273,46 +314,69 @@ func (t *SpanTracker) chooseColor(parentSpanID string, newColumn int) int {
 	return candidates[t.randIntn(len(candidates))]
 }
 
-// OpenSpan registers a new subagent span and returns true when the active set
-// transitions from empty to non-empty.
-func (t *SpanTracker) OpenSpan(spanID, parentSpanID string) bool {
-	t.mu.Lock()
-	defer t.mu.Unlock()
+// openSpanLocked opens one span while t.mu is held and reports whether the
+// active set transitioned from empty to non-empty.
+func (t *SpanTracker) openSpanLocked(open SpanOpen) bool {
+	if open.SpanID == "" {
+		return false
+	}
+	if open.SpanType != "" {
+		if t.spanTypes == nil {
+			t.spanTypes = make(map[string]string)
+		}
+		t.spanTypes[open.SpanID] = open.SpanType
+	}
+	if t.hasSpanLocked(open.SpanID) {
+		if t.pending != nil && t.pending.spanID == open.SpanID {
+			t.pending = nil
+		}
+		return false
+	}
 
 	wasEmpty := len(t.spans) == 0
 
 	// Active spans leave the closed-entry FIFO queues so they never consume cap slots.
 	t.closedSpanTypes = slices.DeleteFunc(t.closedSpanTypes, func(id string) bool {
-		return id == spanID
+		return id == open.SpanID
 	})
 	t.closedParents = slices.DeleteFunc(t.closedParents, func(id string) bool {
-		return id == spanID
+		return id == open.SpanID
 	})
 
 	// Record parentage (persists after close for ancestry lookups up to the cap).
 	if t.parentMap == nil {
 		t.parentMap = make(map[string]string)
 	}
-	t.parentMap[spanID] = parentSpanID
+	t.parentMap[open.SpanID] = open.ParentSpanID
 
-	column := t.resolveColumn(parentSpanID)
+	column := t.resolveColumn(open.ParentSpanID)
 
-	// Honor a pending reservation for this exact span so the persisted
-	// span_color matches the rendered span color.
+	// Honor a pending reservation, then an explicit palette color, then chooseColor.
 	var color int
-	if t.pending != nil && t.pending.spanID == spanID {
+	switch {
+	case t.pending != nil && t.pending.spanID == open.SpanID:
 		color = t.pending.color
 		t.pending = nil
-	} else {
-		color = t.chooseColor(parentSpanID, column)
+	case open.Color >= 1 && int(open.Color) <= spanPaletteSize:
+		color = int(open.Color)
+	default:
+		color = t.chooseColor(open.ParentSpanID, column)
 	}
 
 	t.spans = append(t.spans, ActiveSpan{
-		SpanID:     spanID,
+		SpanID:     open.SpanID,
 		ColorIndex: color,
 		Column:     column,
 	})
 	return wasEmpty && len(t.spans) > 0
+}
+
+// OpenSpan registers a new subagent span and returns true when the active set
+// transitions from empty to non-empty.
+func (t *SpanTracker) OpenSpan(spanID, parentSpanID string) bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.openSpanLocked(SpanOpen{SpanID: spanID, ParentSpanID: parentSpanID})
 }
 
 // depthOf returns the nesting depth for a span by walking the parentMap.
@@ -448,10 +512,12 @@ func (t *SpanTracker) recordClosedSpanTypeLocked(spanID string) {
 	t.closedSpanTypes = slices.Delete(t.closedSpanTypes, 0, excess)
 }
 
-// removeSpanLocked drops a span from the active set, freeing its column and
-// its color. The recorded span type stays until Reset or FIFO eviction past
-// maxClosedSpanTypes. Must be called with t.mu held.
-func (t *SpanTracker) removeSpanLocked(spanID string) {
+// closeSpanLocked removes one span while t.mu is held, freeing its column and
+// its color, and reports whether the active set transitioned from non-empty to
+// empty. The recorded span type stays until Reset or FIFO eviction past
+// maxClosedSpanTypes.
+func (t *SpanTracker) closeSpanLocked(spanID string) bool {
+	wasNonEmpty := len(t.spans) > 0
 	t.spans = slices.DeleteFunc(t.spans, func(s ActiveSpan) bool {
 		return s.SpanID == spanID
 	})
@@ -467,6 +533,7 @@ func (t *SpanTracker) removeSpanLocked(spanID string) {
 		t.recordClosedParentLocked(spanID)
 	}
 	t.recordClosedSpanTypeLocked(spanID)
+	return wasNonEmpty && len(t.spans) == 0
 }
 
 // CloseSpan removes a span, freeing its column and its color, and returns true
@@ -486,10 +553,65 @@ func (t *SpanTracker) removeSpanLocked(spanID string) {
 func (t *SpanTracker) CloseSpan(spanID string) bool {
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.closeSpanLocked(spanID)
+}
 
-	wasNonEmpty := len(t.spans) > 0
-	t.removeSpanLocked(spanID)
-	return wasNonEmpty && len(t.spans) == 0
+// SnapshotRequest specifies the parameters for computing a row's span geometry
+// inside CommitWithSnapshot without releasing t.mu before the commit completes.
+type SnapshotRequest struct {
+	ParentSpanID    string
+	ConnectorSpanID string
+	Closing         bool
+}
+
+// CommitWithSnapshot holds t.mu across optional snapshotting, commit, and
+// transition so no concurrent OpenSpan, CloseSpan, or Reset can interleave
+// between reading span geometry and applying transition. Callers must already
+// hold SQLite's write lock and must never acquire outer service or queue locks
+// inside commit.
+func (t *SpanTracker) CommitWithSnapshot(
+	transition SpanTransition,
+	req *SnapshotRequest,
+	commit func(depth int32, spanLines string, connectorColor int32) error,
+) (CommitResult, error) {
+	if t == nil {
+		return CommitResult{}, commit(0, "[]", 0)
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+
+	var (
+		depth          int32
+		spanLines      string
+		connectorColor int32
+	)
+	if req != nil {
+		depth, spanLines, connectorColor = t.snapshotLocked(req.ParentSpanID, req.ConnectorSpanID, req.Closing)
+	}
+	if err := commit(depth, spanLines, connectorColor); err != nil {
+		return CommitResult{}, err
+	}
+	if transition.IsZero() {
+		return CommitResult{}, nil
+	}
+	wasEmpty := len(t.spans) == 0
+	for _, open := range transition.Open {
+		t.openSpanLocked(open)
+	}
+	for _, spanID := range transition.Close {
+		t.closeSpanLocked(spanID)
+	}
+	return CommitResult{
+		BecameActive: wasEmpty && len(t.spans) > 0,
+		BecameEmpty:  !wasEmpty && len(t.spans) == 0,
+	}, nil
+}
+
+// Commit runs commit while holding t.mu and applies transition only when commit
+// succeeds. Callers must already hold SQLite's write lock before calling Commit
+// and must never acquire outer service or queue locks inside commit.
+func (t *SpanTracker) Commit(transition SpanTransition, commit func() error) (CommitResult, error) {
+	return t.CommitWithSnapshot(transition, nil, func(int32, string, int32) error { return commit() })
 }
 
 // HasActiveSpans reports whether at least one span is open without allocating.
@@ -592,9 +714,13 @@ func (t *SpanTracker) ReserveSpanColor(spanID, parentSpanID string) int32 {
 // This avoids the TOCTOU risk of calling DepthFor and SpanLines separately,
 // and reduces mutex acquisitions.
 func (t *SpanTracker) Snapshot(parentSpanID, connectorSpanID string, closing bool) (depth int32, spanLines string, connectorColorOut int32) {
-	connectorColorOut = 0 // no connector found
 	t.mu.Lock()
 	defer t.mu.Unlock()
+	return t.snapshotLocked(parentSpanID, connectorSpanID, closing)
+}
+
+func (t *SpanTracker) snapshotLocked(parentSpanID, connectorSpanID string, closing bool) (depth int32, spanLines string, connectorColorOut int32) {
+	connectorColorOut = 0 // no connector found
 
 	// Span lines serialization.
 	if len(t.spans) == 0 {

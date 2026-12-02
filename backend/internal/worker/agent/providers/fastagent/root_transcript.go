@@ -26,7 +26,12 @@ const (
 	rootRecordNotification
 	rootRecordWorkerNotification
 	rootRecordTurnEnd
+	rootRecordTurnEndUnpublished
 )
+
+func (k rootRecordKind) isTurnEnd() bool {
+	return k == rootRecordTurnEnd || k == rootRecordTurnEndUnpublished
+}
 
 // Planned records retain immutable native bytes. One scope captures the selected
 // representation in local order after every admission has completed.
@@ -57,12 +62,6 @@ type rootJournalEntry struct {
 	memory   *rootRecord
 }
 
-type fastagentOpenSpan struct {
-	spanID       string
-	parentSpanID string
-	spanType     string
-}
-
 type rootTranscriptGroup struct {
 	mu                      sync.Mutex
 	owner                   *Agent
@@ -75,7 +74,6 @@ type rootTranscriptGroup struct {
 	eligible, sealed        bool
 	overlap                 bool
 	epoch                   uint64
-	sessionEpoch            uint64
 	nextPosition            uint64
 	openPositions           int
 	maxRecords              int
@@ -88,7 +86,6 @@ type rootTranscriptGroup struct {
 	prepare                 sync.Once
 	prepareErr, baselineErr error
 	scope                   agent.TranscriptScope
-	openSpans               []fastagentOpenSpan
 	anchor                  agent.CapturedTranscript
 	before                  *fastagentRootReceipt
 	captureID               string
@@ -96,6 +93,8 @@ type rootTranscriptGroup struct {
 	inputDigest             [32]byte
 	inputErr                error
 	replyProved             bool
+	// mu protects bufferedSpanTypes so buffered tool spans never mutate the live tracker.
+	bufferedSpanTypes map[string]string
 }
 type rootTranscript struct {
 	group   *rootTranscriptGroup
@@ -124,18 +123,13 @@ func (a *Agent) openRootTranscript(start acp.RootTranscriptStart, delegate agent
 		panic(fmt.Sprintf("reserve the Fast Agent root transcript: %v", err))
 	}
 	a.rootMu.Lock()
-	if a.rootSession != "" && a.rootSession != start.SessionID {
-		a.rootSessionEpoch++
-		a.openRootSpans = nil
-	}
 	fresh := a.rootFresh && (a.rootSession == "" || a.rootSession == start.SessionID)
 	a.rootSession = start.SessionID
 	a.rootEpoch++
 	epoch := a.rootEpoch
-	sessionEpoch := a.rootSessionEpoch
 	a.rootFresh = false
 	a.rootMu.Unlock()
-	group := &rootTranscriptGroup{owner: a, delegate: delegate, batch: batch, start: start, fresh: fresh, logical: 1, maxRecords: fastagentRootElementLimit, epoch: epoch, sessionEpoch: sessionEpoch, eligible: !start.AgentInitiated, pending: make(map[*agent.TranscriptWriteReceipt]*rootJournalEntry)}
+	group := &rootTranscriptGroup{owner: a, delegate: delegate, batch: batch, start: start, fresh: fresh, logical: 1, maxRecords: fastagentRootElementLimit, epoch: epoch, eligible: !start.AgentInitiated, pending: make(map[*agent.TranscriptWriteReceipt]*rootJournalEntry)}
 	return &rootTranscript{group: group}
 }
 
@@ -144,7 +138,10 @@ func (root *rootTranscript) Prepare() error {
 	group.prepare.Do(func() {
 		group.captureID = uuid.NewString()
 		group.anchor = agent.CaptureTranscript(group.delegate, agent.MessageContent{AgentSessionID: group.start.SessionID}, agent.SpanInfo{})
-		group.scope, group.prepareErr = group.delegate.TranscriptScopeFor(group.anchor)
+		// Probe scope availability early so refusal aborts before journal setup,
+		// but defer live-seeded scope creation to OutputQueue drain so earlier turns
+		// and off-turn tool completions have already committed to the live tracker.
+		_, group.prepareErr = group.delegate.TranscriptScopeFor(group.anchor)
 		if group.prepareErr != nil {
 			return
 		}
@@ -241,6 +238,9 @@ func (root *rootTranscript) Reserve() acp.RootTranscriptCapture {
 	return position
 }
 func (position *rootCapturePosition) Writer() agent.TranscriptServices { return position }
+func (position *rootCapturePosition) Spans() agent.SpanServices {
+	return fastagentBufferedSpanServices{group: position.group}
+}
 func (position *rootCapturePosition) Complete() {
 	position.once.Do(func() {
 		position.group.mu.Lock()
@@ -248,6 +248,42 @@ func (position *rootCapturePosition) Complete() {
 		position.group.openPositions--
 		position.group.mu.Unlock()
 	})
+}
+
+type fastagentBufferedSpanServices struct {
+	group *rootTranscriptGroup
+}
+
+func (fastagentBufferedSpanServices) OpenSpan(string, string)               {}
+func (fastagentBufferedSpanServices) CloseSpan(string)                      {}
+func (fastagentBufferedSpanServices) ResetSpans()                           {}
+func (fastagentBufferedSpanServices) ReserveSpanColor(string, string) int32 { return 0 }
+
+func (s fastagentBufferedSpanServices) SetSpanType(spanID, spanType string) {
+	if spanID == "" || s.group == nil {
+		return
+	}
+	s.group.mu.Lock()
+	if s.group.bufferedSpanTypes == nil {
+		s.group.bufferedSpanTypes = make(map[string]string)
+	}
+	s.group.bufferedSpanTypes[spanID] = spanType
+	s.group.mu.Unlock()
+}
+
+func (s fastagentBufferedSpanServices) GetSpanType(spanID string) string {
+	if spanID != "" && s.group != nil {
+		s.group.mu.Lock()
+		spanType, ok := s.group.bufferedSpanTypes[spanID]
+		s.group.mu.Unlock()
+		if ok {
+			return spanType
+		}
+	}
+	if s.group == nil || s.group.delegate == nil {
+		return ""
+	}
+	return s.group.delegate.GetSpanType(spanID)
 }
 func (position *rootCapturePosition) OutputQueue() *agent.OutputQueue {
 	return agent.OutputQueueFor(position.group.delegate)
@@ -304,11 +340,11 @@ func (position *rootCapturePosition) append(kind rootRecordKind, source leapmuxv
 	entry := &rootJournalEntry{order: position.order, row: position.rows, root: position.root, kind: kind, receipt: content.WriteReceipt}
 	position.rows++
 	group.entries = append(group.entries, entry)
-	if receipt := group.start.InputReceipt; kind == rootRecordTurnEnd && receipt.TurnID != "" &&
+	if receipt := group.start.InputReceipt; kind.isTurnEnd() && receipt.TurnID != "" &&
 		content.NativeTurnID == receipt.TurnID && content.NativeInputID == receipt.InputID && content.InputTurnOutcome != 0 {
 		group.replyProved = true
 	}
-	if kind != rootRecordMessage && kind != rootRecordTurnEnd {
+	if kind != rootRecordMessage && !kind.isTurnEnd() {
 		group.eligible = false
 	}
 	group.mu.Unlock()
@@ -364,6 +400,12 @@ func (position *rootCapturePosition) PersistWorkerNotification(content agent.Mes
 }
 func (position *rootCapturePosition) PersistTurnEnd(content agent.MessageContent, span agent.SpanInfo) error {
 	return position.append(rootRecordTurnEnd, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span)
+}
+func (position *rootCapturePosition) PersistTurnEndUnpublished(content agent.MessageContent, span agent.SpanInfo) error {
+	return position.append(rootRecordTurnEndUnpublished, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span)
+}
+func (position *rootCapturePosition) RetractMessagesByIdempotencyKey(agent.MessageContent, []string) error {
+	return errors.New("the Fast Agent buffered transcript cannot retract unpersisted messages")
 }
 
 func (position *rootCapturePosition) ReadPendingToolRequest(receipt *agent.TranscriptWriteReceipt) (acp.PendingToolRequest, bool, error) {
@@ -562,7 +604,7 @@ func (group *rootTranscriptGroup) publish(live []*rootJournalEntry, eligible boo
 					}
 					if archiveErr == nil {
 						for _, entry := range live {
-							if entry.kind == rootRecordTurnEnd {
+							if entry.kind.isTurnEnd() {
 								candidate = append(candidate, entry)
 							}
 						}
@@ -612,7 +654,7 @@ func (group *rootTranscriptGroup) publish(live []*rootJournalEntry, eligible boo
 			}
 			index := len(selected)
 			for i := len(selected) - 1; i >= 0; i-- {
-				if selected[i].kind == rootRecordTurnEnd {
+				if selected[i].kind.isTurnEnd() {
 					index = i
 					break
 				}
@@ -663,54 +705,6 @@ func (group *rootTranscriptGroup) abort(err error) {
 	})
 }
 
-func (group *rootTranscriptGroup) recordOpenSpan(id, parent, spanType string) {
-	if id == "" {
-		return
-	}
-	for i := range group.openSpans {
-		if group.openSpans[i].spanID == id {
-			group.openSpans[i].parentSpanID = parent
-			group.openSpans[i].spanType = spanType
-			return
-		}
-	}
-	group.openSpans = append(group.openSpans, fastagentOpenSpan{
-		spanID:       id,
-		parentSpanID: parent,
-		spanType:     spanType,
-	})
-}
-
-func (group *rootTranscriptGroup) recordCloseSpan(id string) {
-	if id == "" {
-		return
-	}
-	group.openSpans = slices.DeleteFunc(group.openSpans, func(open fastagentOpenSpan) bool {
-		return open.spanID == id
-	})
-}
-
-func (group *rootTranscriptGroup) ownsCurrentSessionLocked() bool {
-	return group.owner.rootSession == group.start.SessionID && group.owner.rootSessionEpoch == group.sessionEpoch
-}
-
-func (group *rootTranscriptGroup) removeOpenRootSpanIfCurrent(id string) bool {
-	if id == "" {
-		return false
-	}
-	a := group.owner
-	a.rootMu.Lock()
-	defer a.rootMu.Unlock()
-	if !group.ownsCurrentSessionLocked() {
-		return false
-	}
-	before := len(a.openRootSpans)
-	a.openRootSpans = slices.DeleteFunc(a.openRootSpans, func(open fastagentOpenSpan) bool {
-		return open.spanID == id
-	})
-	return len(a.openRootSpans) != before
-}
-
 func (group *rootTranscriptGroup) captureOne(record *rootRecord, resetOnTurnEnd bool) (agent.CapturedTranscriptOperation, error) {
 	if group.scope == nil {
 		var err error
@@ -722,7 +716,8 @@ func (group *rootTranscriptGroup) captureOne(record *rootRecord, resetOnTurnEnd 
 	scope := group.scope
 	span := record.span
 	opening := record.kind == rootRecordMessage && span.SpanID != "" && !span.Closing
-	if opening && !span.NoSpan {
+	span.Opening = opening && !span.NoSpan
+	if span.Opening {
 		span.SpanColor = scope.ReserveSpanColor(span.SpanID, span.ParentSpanID)
 	}
 	captured, err := scope.CaptureTranscript(record.content, span)
@@ -739,6 +734,8 @@ func (group *rootTranscriptGroup) captureOne(record *rootRecord, resetOnTurnEnd 
 		operation = captured.WorkerNotificationOperation()
 	case rootRecordTurnEnd:
 		operation = captured.TurnEndOperation()
+	case rootRecordTurnEndUnpublished:
+		operation = captured.TurnEndUnpublishedOperation()
 	default:
 		return agent.CapturedTranscriptOperation{}, errors.New("the Fast Agent buffered operation is invalid")
 	}
@@ -746,19 +743,13 @@ func (group *rootTranscriptGroup) captureOne(record *rootRecord, resetOnTurnEnd 
 		scope.SetSpanType(span.SpanID, span.SpanType)
 		if !span.NoSpan {
 			scope.OpenSpan(span.SpanID, span.ParentSpanID)
-			group.recordOpenSpan(span.SpanID, span.ParentSpanID, span.SpanType)
 		}
 	}
 	if span.Closing {
 		scope.CloseSpan(span.SpanID)
-		group.recordCloseSpan(span.SpanID)
-		if group.removeOpenRootSpanIfCurrent(span.SpanID) {
-			group.delegate.CloseSpan(span.SpanID)
-		}
 	}
-	if record.kind == rootRecordTurnEnd && resetOnTurnEnd {
+	if record.kind.isTurnEnd() && resetOnTurnEnd {
 		scope.ResetSpans()
-		group.openSpans = nil
 	}
 	return operation, nil
 }
@@ -768,149 +759,41 @@ type rootTranscriptStream struct {
 	entries    []*rootJournalEntry
 	index      int
 	current    *rootRecord
-	seeded     bool
 	discarded  bool
 	completion agent.MessageCompletion
 }
 
-func (stream *rootTranscriptStream) next() (agent.CapturedTranscriptOperation, bool, error) {
-	if !stream.seeded {
-		a := stream.group.owner
-		// TODO(https://github.com/leapmux/leapmux/issues/699): Seed live span geometry in TranscriptScopeFor so Fast-Agent and Kimi keep cross-turn colors without shadow open-span slices.
-		a.rootMu.Lock()
-		var prior []fastagentOpenSpan
-		if stream.group.ownsCurrentSessionLocked() {
-			prior = slices.Clone(a.openRootSpans)
-		}
-		a.rootMu.Unlock()
-		live := make([]fastagentOpenSpan, 0, len(prior))
-		var stale []fastagentOpenSpan
-		var staleIDs map[string]struct{}
-		for _, open := range prior {
-			if a.HasOpenRootTool(open.spanID) {
-				live = append(live, open)
-			} else {
-				stale = append(stale, open)
-				if staleIDs == nil {
-					staleIDs = make(map[string]struct{})
-				}
-				staleIDs[open.spanID] = struct{}{}
-			}
-		}
-		if len(staleIDs) > 0 {
-			a.rootMu.Lock()
-			current := stream.group.ownsCurrentSessionLocked()
-			if current {
-				a.openRootSpans = slices.DeleteFunc(a.openRootSpans, func(open fastagentOpenSpan) bool {
-					_, drop := staleIDs[open.spanID]
-					return drop
-				})
-			}
-			a.rootMu.Unlock()
-			if current {
-				for _, open := range stale {
-					stream.group.delegate.CloseSpan(open.spanID)
-				}
-			}
-		}
-		if !stream.discarded && len(stream.entries) > 0 {
-			if stream.group.scope == nil {
-				scope, err := stream.group.delegate.TranscriptScopeFor(stream.group.anchor)
-				if err != nil {
-					return agent.CapturedTranscriptOperation{}, false, err
-				}
-				stream.group.scope = scope
-			}
-			for _, open := range live {
-				stream.group.scope.SetSpanType(open.spanID, open.spanType)
-				stream.group.scope.OpenSpan(open.spanID, open.parentSpanID)
-			}
-		}
-		stream.group.openSpans = live
-		stream.seeded = true
-	}
-	if stream.index == len(stream.entries) {
-		if stream.group.journal != nil {
-			stream.group.mu.Lock()
-			failed := stream.group.fatalErr != nil
-			stream.group.mu.Unlock()
-			var err error
-			if failed {
-				err = stream.group.journal.Retain()
-			} else {
-				err = stream.group.journal.Cleanup()
-			}
-			if err != nil {
-				return agent.CapturedTranscriptOperation{}, false, err
-			}
-		}
-		a := stream.group.owner
-		if stream.completion == agent.MessageCompletionInterrupted || stream.discarded {
-			a.rootMu.Lock()
-			current := stream.group.ownsCurrentSessionLocked()
-			var prior []fastagentOpenSpan
-			if current {
-				prior = slices.Clone(a.openRootSpans)
-			}
-			a.rootMu.Unlock()
-			if current {
-				var toClose []fastagentOpenSpan
-				var closedIDs map[string]struct{}
-				for _, open := range prior {
-					if !a.HasOpenRootTool(open.spanID) {
-						toClose = append(toClose, open)
-						if closedIDs == nil {
-							closedIDs = make(map[string]struct{})
-						}
-						closedIDs[open.spanID] = struct{}{}
-					}
-				}
-				if len(closedIDs) > 0 {
-					a.rootMu.Lock()
-					current = stream.group.ownsCurrentSessionLocked()
-					if current {
-						a.openRootSpans = slices.DeleteFunc(a.openRootSpans, func(open fastagentOpenSpan) bool {
-							_, drop := closedIDs[open.spanID]
-							return drop
-						})
-					}
-					a.rootMu.Unlock()
-					if current {
-						for _, open := range toClose {
-							stream.group.delegate.CloseSpan(open.spanID)
-						}
-					}
-				}
-			}
-		} else {
-			surviving := make([]fastagentOpenSpan, 0, len(stream.group.openSpans))
-			survivingIDs := make(map[string]struct{}, len(stream.group.openSpans))
-			for _, open := range stream.group.openSpans {
-				if a.HasOpenRootTool(open.spanID) {
-					surviving = append(surviving, open)
-					survivingIDs[open.spanID] = struct{}{}
-				}
-			}
-			a.rootMu.Lock()
-			current := stream.group.ownsCurrentSessionLocked()
-			var prior []fastagentOpenSpan
-			if current {
-				prior = a.openRootSpans
-				a.openRootSpans = surviving
-			}
-			a.rootMu.Unlock()
-			if current {
-				for _, old := range prior {
-					if _, kept := survivingIDs[old.spanID]; !kept && !a.HasOpenRootTool(old.spanID) {
-						stream.group.delegate.CloseSpan(old.spanID)
-					}
-				}
-			}
-		}
+func (stream *rootTranscriptStream) resetOnTurnEnd() bool {
+	return stream.completion == agent.MessageCompletionInterrupted || stream.discarded
+}
+
+func (stream *rootTranscriptStream) finish() error {
+	if stream.group.journal != nil {
 		stream.group.mu.Lock()
-		stream.group.entries = nil
+		failed := stream.group.fatalErr != nil
 		stream.group.mu.Unlock()
-		stream.entries = nil
+		var err error
+		if failed {
+			err = stream.group.journal.Retain()
+		} else {
+			err = stream.group.journal.Cleanup()
+		}
+		if err != nil {
+			return err
+		}
+	}
+	stream.group.mu.Lock()
+	stream.group.entries = nil
+	stream.group.mu.Unlock()
+	stream.entries = nil
+	return nil
+}
+
+func (stream *rootTranscriptStream) next() (agent.CapturedTranscriptOperation, bool, error) {
+	if stream.index == len(stream.entries) {
+		if err := stream.finish(); err != nil {
+			return agent.CapturedTranscriptOperation{}, false, err
+		}
 		return agent.CapturedTranscriptOperation{}, true, nil
 	}
 	if stream.current == nil {
@@ -920,8 +803,7 @@ func (stream *rootTranscriptStream) next() (agent.CapturedTranscriptOperation, b
 		}
 		stream.current = record
 	}
-	resetOnTurnEnd := stream.completion == agent.MessageCompletionInterrupted || stream.discarded
-	operation, err := stream.group.captureOne(stream.current, resetOnTurnEnd)
+	operation, err := stream.group.captureOne(stream.current, stream.resetOnTurnEnd())
 	if err != nil {
 		return agent.CapturedTranscriptOperation{}, false, err
 	}

@@ -3,7 +3,9 @@ package kimi
 import (
 	"encoding/json"
 	"errors"
+	"runtime"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -11,6 +13,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 )
@@ -710,5 +713,282 @@ func TestKimiControlWithdrawalsScopeToInstanceID(t *testing.T) {
 			{requestID: "a_req", instanceID: "inst-a"},
 			{requestID: "b_req", instanceID: "inst-b"},
 		}, scoped)
+	})
+}
+
+func TestKimiControlRequestPropagatesExactSpanID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("main agent active turn with empty and non-empty replyInputs", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiConversationRig(t)
+		rig.startPublicTurn(t, kimiMainAgentID, "t0", 0)
+		rig.conversationFrame(t, `{"type":"item.started","turn_id":"t0","item":{"type":"tool_call","item_id":"call_1","step_index":1,"name":"Bash","status":"running","stage":"executing","created_at":"2026-11-18T00:00:00Z","started_at":"2026-11-18T00:00:00Z","input":{"command":"pwd"}}}`)
+		awaitKimiTestOutput(t, rig.agent.sink)
+
+		wantKey := kimiConversationRecordView{
+			record: contracts.KimiConversationRecord{
+				Type:      contracts.KimiConversationRecordKindItem,
+				SessionID: rig.sessionID(),
+				AgentID:   kimiMainAgentID,
+				TurnID:    "t0",
+				Role:      contracts.KimiConversationRecordRoleRequest,
+			},
+			item: &kimiConversationItem{ItemID: "call_1"},
+		}.key()
+
+		// Case 1: empty replyInputs still populates SpanID before slices.Equal early continue.
+		evEmpty := approvalEvent("apr_empty", map[string]any{"kind": "command", "command": "pwd"})
+		evEmpty["session_id"] = rig.sessionID()
+		evEmpty["tool_call_id"] = "call_1"
+		rawEmpty, err := json.Marshal(evEmpty)
+		require.NoError(t, err)
+		rig.agent.dispatchMu.Lock()
+		rig.agent.handleInteraction(rawEmpty)
+		rig.agent.finishDispatch()
+		awaitKimiTestOutput(t, rig.agent.sink)
+		rig.agent.Mu.Lock()
+		emptyProof := rig.agent.controls["apr_empty"].nativeInputs.Load()
+		rig.agent.Mu.Unlock()
+		assert.Nil(t, emptyProof)
+
+		// Case 2: non-empty replyInputs populates both SpanID and nativeInputs.
+		rig.conversationFrame(t, `{"type":"item.started","turn_id":"t0","item":{"type":"tool_call","item_id":"call_2","step_index":2,"name":"Bash","status":"running","stage":"executing","created_at":"2026-11-18T00:00:00Z","started_at":"2026-11-18T00:00:00Z","input":{"command":"ls"}}}`)
+		rig.agent.dispatchMu.Lock()
+		mainRun := rig.agent.run(kimiMainAgentID)
+		pub := mainRun.conversation.turns["t0"]
+		require.NotNil(t, pub)
+		if mainRun.conversation.document.turns["t0"].items["in_item_1"] == nil {
+			var step0 int64
+			mainRun.conversation.document.turns["t0"].items["in_item_1"] = &kimiConversationItemState{
+				identity: kimiConversationItemIdentity{kind: contracts.KimiConversationItemKindUserMessage, stepIndex: &step0},
+			}
+		}
+		if pub.replyInputs == nil {
+			pub.replyInputs = make(map[string]*kimiPromptSubmission)
+		}
+		pub.replyInputs["input-1"] = &kimiPromptSubmission{
+			id: "input-1", sessionID: rig.sessionID(), receiver: kimiMainAgentID, turnID: "t0", itemID: "in_item_1", consumingOpener: true,
+		}
+		evNonEmpty := approvalEvent("apr_inputs", map[string]any{"kind": "command", "command": "ls"})
+		evNonEmpty["session_id"] = rig.sessionID()
+		evNonEmpty["tool_call_id"] = "call_2"
+		rawNonEmpty, err := json.Marshal(evNonEmpty)
+		require.NoError(t, err)
+		rig.agent.handleInteraction(rawNonEmpty)
+		rig.agent.finishDispatch()
+		awaitKimiTestOutput(t, rig.agent.sink)
+
+		wantKey2 := kimiConversationRecordView{
+			record: contracts.KimiConversationRecord{
+				Type:      contracts.KimiConversationRecordKindItem,
+				SessionID: rig.sessionID(),
+				AgentID:   kimiMainAgentID,
+				TurnID:    "t0",
+				Role:      contracts.KimiConversationRecordRoleRequest,
+			},
+			item: &kimiConversationItem{ItemID: "call_2"},
+		}.key()
+
+		published := rig.sink.PublishedControls()
+		require.Len(t, published, 2)
+		assert.Equal(t, wantKey, published[0].SpanID)
+		assert.Equal(t, wantKey2, published[1].SpanID)
+		rig.agent.Mu.Lock()
+		nonEmptyProof := rig.agent.controls["apr_inputs"].nativeInputs.Load()
+		rig.agent.Mu.Unlock()
+		require.NotNil(t, nonEmptyProof)
+		assert.Equal(t, []string{"input-1"}, nonEmptyProof.InputIDs)
+	})
+
+	t.Run("child and ambiguous tool calls yield empty SpanID and concurrent refresh stays race-free", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiConversationRig(t)
+		rig.startPublicTurn(t, kimiMainAgentID, "t0", 0)
+		rig.conversationFrame(t, `{"type":"item.started","turn_id":"t0","item":{"type":"tool_call","item_id":"ambig","step_index":1,"name":"Bash","status":"running","stage":"executing","created_at":"2026-11-18T00:00:00Z","started_at":"2026-11-18T00:00:00Z","input":{}}}`)
+		rig.startPublicTurn(t, kimiMainAgentID, "t1", 1)
+		rig.conversationFrame(t, `{"type":"item.started","turn_id":"t1","item":{"type":"tool_call","item_id":"ambig","step_index":1,"name":"Bash","status":"running","stage":"executing","created_at":"2026-11-18T00:00:00Z","started_at":"2026-11-18T00:00:00Z","input":{}}}`)
+		rig.conversationFrame(t, `{"type":"item.started","turn_id":"t1","item":{"type":"tool_call","item_id":"unique_t1","step_index":2,"name":"Bash","status":"running","stage":"executing","created_at":"2026-11-18T00:00:00Z","started_at":"2026-11-18T00:00:00Z","input":{}}}`)
+		awaitKimiTestOutput(t, rig.agent.sink)
+
+		// Child agent interaction must leave SpanID empty.
+		childEv := approvalEvent("apr_child", map[string]any{"kind": "command", "command": "ls"})
+		childEv["session_id"] = rig.sessionID()
+		childEv["agent_id"] = "sub_agent_1"
+		childEv["tool_call_id"] = "unique_t1"
+		rawChild, err := json.Marshal(childEv)
+		require.NoError(t, err)
+
+		// Ambiguous tool_call_id across two turns must leave SpanID empty.
+		ambigEv := approvalEvent("apr_ambig", map[string]any{"kind": "command", "command": "ls"})
+		ambigEv["session_id"] = rig.sessionID()
+		ambigEv["tool_call_id"] = "ambig"
+		rawAmbig, err := json.Marshal(ambigEv)
+		require.NoError(t, err)
+
+		rig.agent.dispatchMu.Lock()
+		rig.agent.handleInteraction(rawChild)
+		rig.agent.handleInteraction(rawAmbig)
+		rig.agent.finishDispatch()
+		awaitKimiTestOutput(t, rig.agent.sink)
+
+		published := rig.sink.PublishedControls()
+		require.Len(t, published, 2)
+		assert.Empty(t, published[0].SpanID)
+		assert.Empty(t, published[1].SpanID)
+
+		// Emit running assistant text so flushConversationControlText returns afterText == true
+		// and queues publishRegisteredControl onto the root OutputQueue.
+		rig.conversationFrame(t, `{"type":"item.started","turn_id":"t1","item":{"type":"assistant_message","item_id":"msg_t1","step_index":3,"status":"running","created_at":"2026-11-18T00:00:00Z","text":"Running tool."}}`)
+		queue := agent.OutputQueueFor(rig.agent.sink)
+		require.NotNil(t, queue)
+		var releaseQueue atomic.Bool
+		queue.Append(agent.OutputWrite{
+			Owner: agent.NewOutputOwner(),
+			Label: "hold before apr_race publish",
+			Run: func() error {
+				if !releaseQueue.Load() {
+					return agent.ErrOutputInFlight
+				}
+				return nil
+			},
+		})
+
+		uniqueEv := approvalEvent("apr_race", map[string]any{"kind": "command", "command": "pwd"})
+		uniqueEv["session_id"] = rig.sessionID()
+		uniqueEv["tool_call_id"] = "unique_t1"
+		rawUnique, err := json.Marshal(uniqueEv)
+		require.NoError(t, err)
+		rig.agent.dispatchMu.Lock()
+		rig.agent.handleInteraction(rawUnique)
+		rig.agent.finishDispatch()
+		require.Len(t, rig.sink.PublishedControls(), 2, "apr_race must wait behind the held OutputQueue write")
+
+		// Concurrent OutputQueue flush publishing apr_race while refreshExactControls updates spanID under dispatchMu.
+		started := make(chan struct{})
+		done := make(chan struct{})
+		var stopOnce sync.Once
+		stopRefresh := func() { stopOnce.Do(func() { close(done) }) }
+		var wg sync.WaitGroup
+		wg.Add(1)
+		defer func() {
+			stopRefresh()
+			wg.Wait()
+		}()
+		go func() {
+			defer wg.Done()
+			close(started)
+			for i := 0; ; i++ {
+				rig.agent.dispatchMu.Lock()
+				rig.agent.refreshExactControls(rig.agent.run(kimiMainAgentID))
+				rig.agent.dispatchMu.Unlock()
+				runtime.Gosched()
+				if i >= 50 {
+					select {
+					case <-done:
+						return
+					default:
+					}
+				}
+			}
+		}()
+		<-started
+		releaseQueue.Store(true)
+		ctx := testutil.DeadlineContext(t)
+		for rig.sink.PublishedControlCount() < 3 {
+			require.NoError(t, ctx.Err(), "apr_race must publish via OutputQueue flush")
+			require.NoError(t, agent.FlushPendingOutput(rig.agent.sink))
+			runtime.Gosched()
+		}
+		stopRefresh()
+		wg.Wait()
+		awaitKimiTestOutput(t, rig.agent.sink)
+
+		wantUniqueKey := kimiToolRequestSpanID(rig.sessionID(), kimiMainAgentID, "t1", "unique_t1")
+		published = rig.sink.PublishedControls()
+		require.Len(t, published, 3)
+		assert.Equal(t, wantUniqueKey, published[2].SpanID)
+	})
+}
+
+func TestDeepReviewKimiRegressions(t *testing.T) {
+	t.Parallel()
+
+	t.Run("refreshExactControls republishes late-resolved SpanID for already published control", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiConversationRig(t)
+		rig.startPublicTurn(t, kimiMainAgentID, "t-late", 0)
+		awaitKimiTestOutput(t, rig.agent.sink)
+
+		// Approval arrives BEFORE the tool call appears in the conversation document, so initial SpanID is empty.
+		lateEv := approvalEvent("apr_late", map[string]any{"kind": "command", "command": "pwd"})
+		lateEv["session_id"] = rig.sessionID()
+		lateEv["tool_call_id"] = "call_late"
+		rawLate, err := json.Marshal(lateEv)
+		require.NoError(t, err)
+		rig.agent.dispatchMu.Lock()
+		rig.agent.handleInteraction(rawLate)
+		rig.agent.finishDispatch()
+		awaitKimiTestOutput(t, rig.agent.sink)
+
+		published := rig.sink.PublishedControls()
+		require.Len(t, published, 1)
+		assert.Empty(t, published[0].SpanID)
+
+		// Now the tool call arrives in the conversation document; refreshExactControls must update the published SpanID.
+		rig.conversationFrame(t, `{"type":"item.started","turn_id":"t-late","item":{"type":"tool_call","item_id":"call_late","step_index":1,"name":"Shell","status":"running","stage":"executing","created_at":"2026-11-18T00:00:00Z","started_at":"2026-11-18T00:00:00Z","input":{}}}`)
+		awaitKimiTestOutput(t, rig.agent.sink)
+
+		wantSpanID := kimiConversationRecordView{
+			record: contracts.KimiConversationRecord{
+				Type: contracts.KimiConversationRecordKindItem, SessionID: rig.sessionID(), AgentID: kimiMainAgentID,
+				TurnID: "t-late", Role: contracts.KimiConversationRecordRoleRequest,
+			},
+			item: &kimiConversationItem{ItemID: "call_late"},
+		}.key()
+		published = rig.sink.PublishedControls()
+		require.GreaterOrEqual(t, len(published), 2, "late-resolved SpanID must trigger control re-publication")
+		assert.Equal(t, wantSpanID, published[len(published)-1].SpanID)
+	})
+
+	t.Run("kimiLeasedChildServices routes PersistWorkerNotification through capture", func(t *testing.T) {
+		t.Parallel()
+		raw := &agenttest.Sink{}
+		var captured atomic.Int32
+		leased := &kimiLeasedChildServices{
+			ProviderServices: agent.NewProviderServices(raw),
+			capture: func(content agent.MessageContent, span agent.SpanInfo) agent.MessageContent {
+				captured.Add(1)
+				return raw.CaptureMessage(content, span)
+			},
+		}
+		_, err := leased.PersistWorkerNotification(agent.MessageContent{Original: []byte(`{"type":"notice"}`)})
+		require.NoError(t, err)
+		assert.Equal(t, int32(1), captured.Load(), "PersistWorkerNotification must capture through child lease")
+	})
+
+	t.Run("Kimi live span update does not retry failed head write on OutputQueue", func(t *testing.T) {
+		t.Parallel()
+		rig := newKimiConversationRig(t)
+		rig.startPublicTurn(t, kimiMainAgentID, "t-q", 0)
+		awaitKimiTestOutput(t, rig.agent.sink)
+
+		queue := agent.OutputQueueFor(rig.agent.sink)
+		require.NotNil(t, queue)
+		var headCalls atomic.Int32
+		queue.Append(agent.OutputWrite{
+			Label: "failing head",
+			Run: func() error {
+				headCalls.Add(1)
+				return assert.AnError
+			},
+		})
+		require.ErrorIs(t, queue.Flush(), assert.AnError)
+		require.Equal(t, int32(1), headCalls.Load())
+		headCalls.Store(0)
+
+		rig.conversationFrame(t, `{"type":"item.started","turn_id":"t-q","item":{"type":"tool_call","item_id":"call_q","step_index":1,"name":"Shell","status":"running","stage":"executing","created_at":"2026-11-18T00:00:00Z","started_at":"2026-11-18T00:00:00Z","input":{}}}`)
+		// batch.Prepare flushes once to retain the item; commitConversationBatchState must NOT trigger a second flush.
+		assert.Equal(t, int32(1), headCalls.Load(), "Kimi live span update must not flush/retry a failed head write")
 	})
 }

@@ -127,7 +127,7 @@ func (svc *Service) resolveControlInput(item inputqueue.DispatchItem, currentAge
 }
 
 func (input controlInput) validateSession(current db.Agent) error {
-	if input.source != nil && (input.sessionID() == "" || input.sessionID() != current.AgentSessionID) {
+	if input.source != nil && (input.sessionID() == "" || current.AgentSessionID != input.sessionID()) {
 		return fmt.Errorf("%w: the original provider session is no longer active", agent.ErrInputSessionChanged)
 	}
 	return nil
@@ -147,29 +147,30 @@ func (svc *Service) sendResolvedInput(agentID string, input controlInput, attach
 	if input.source == nil {
 		return svc.Agents.SendInput(agentID, input.text, attachments)
 	}
-	provider, err := svc.controlInputProvider(agentID, input)
+	provider, sessionID, err := svc.controlInputProvider(agentID, input)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	return agent.SendInputToSession(provider, input.sessionID(), input.text, attachments)
+	return agent.SendInputToSession(provider, sessionID, input.text, attachments)
 }
 
-// steerResolvedInput retains the validated provider and the question's session.
-// input supplies the session, and request is the steer that the provider reads.
+// steerResolvedInput retains the validated provider and the live session handle.
+// input supplies the source session to validate, and request is the steer that the provider reads.
 func (svc *Service) steerResolvedInput(agentID string, input controlInput, request agent.SteerRequest) (agent.NativeInputReceipt, error) {
 	if input.source == nil {
 		return svc.Agents.SteerInput(agentID, request)
 	}
-	provider, err := svc.controlInputProvider(agentID, input)
+	provider, sessionID, err := svc.controlInputProvider(agentID, input)
 	if err != nil {
 		return agent.NativeInputReceipt{}, err
 	}
-	return agent.SteerInputToSession(provider, input.sessionID(), request)
+	return agent.SteerInputToSession(provider, sessionID, request)
 }
 
-// controlInputProvider validates the source while it retains the current provider.
+// controlInputProvider validates the source while it retains the current provider
+// and returns the live session handle that matched the source.
 // Delivery releases the lifecycle lock before it waits for the provider.
-func (svc *Service) controlInputProvider(agentID string, input controlInput) (agent.Agent, error) {
+func (svc *Service) controlInputProvider(agentID string, input controlInput) (agent.Agent, string, error) {
 	provider, release := svc.Agents.LockProvider(agentID)
 	defer release()
 	// A store fault can recover. A different source session cannot recover.
@@ -178,10 +179,10 @@ func (svc *Service) controlInputProvider(agentID string, input controlInput) (ag
 		err = input.validateSession(current)
 	}
 	if err != nil {
-		return nil, err
+		return nil, "", err
 	}
 	if provider == nil {
-		return nil, agent.ErrAgentNotFound
+		return nil, "", agent.ErrAgentNotFound
 	}
-	return provider, nil
+	return provider, current.AgentSessionID, nil
 }

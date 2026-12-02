@@ -56,7 +56,7 @@ func moveInputTo(t *testing.T, store *Store, inputID string, place inputPlace) {
 		require.NotNil(t, prepared)
 		_, err = store.HoldForEcho(ctx, *prepared)
 		require.NoError(t, err)
-		accepted, _, _, err := store.AcceptEchoedSteers(ctx, "agent-1", 1, "", "")
+		accepted, _, _, err := store.AcceptEchoedSteers(ctx, "agent-1", 1, "")
 		require.NoError(t, err)
 		require.Len(t, accepted, 1)
 		require.Equal(t, inputID, accepted[0].ID)
@@ -394,7 +394,7 @@ func TestInsertInputTranscriptRefusesAnItemWithoutItsRequestKey(t *testing.T) {
 		}},
 		Text: "hi",
 	}
-	_, err = insertInputTranscript(t.Context(), tx, item, nil, 1, DispatchResult{})
+	_, err = insertInputTranscript(t.Context(), tx, item, nil, 1, "[]", DispatchResult{})
 	require.ErrorContains(t, err, "the input keyless holds no idempotency key")
 	var rows int
 	require.NoError(t, tx.QueryRowContext(t.Context(), `SELECT COUNT(*) FROM messages WHERE id = 'keyless'`).Scan(&rows))

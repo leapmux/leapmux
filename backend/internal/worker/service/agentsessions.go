@@ -3,7 +3,6 @@ package service
 import (
 	"context"
 	"log/slog"
-	"slices"
 	"strings"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -113,21 +112,6 @@ func (svc *Service) readProviderSessions(ctx context.Context, provider leapmuxv1
 	return sessions
 }
 
-// workerRowsAsSessions projects the worker's own records into the shape the
-// provider readers already return, so the merge below has ONE record type and
-// therefore one loop rather than two that can drift apart.
-func workerRowsAsSessions(rows []db.ListSessionsForResumeRow) []agent.StoredSession {
-	out := make([]agent.StoredSession, 0, len(rows))
-	for i := range rows {
-		out = append(out, agent.StoredSession{
-			Handle:    rows[i].AgentSessionID,
-			Title:     rows[i].Title,
-			UpdatedAt: rows[i].LastActivity.Time,
-		})
-	}
-	return out
-}
-
 // mergeSessionSummaries combines the worker's own records with the provider
 // store's into the response list.
 //
@@ -151,20 +135,56 @@ func workerRowsAsSessions(rows []db.ListSessionsForResumeRow) []agent.StoredSess
 // the SAME agent.SortAndCapSessions the provider readers use, so the response
 // cannot order its rows by a different rule than the records arrived in.
 func mergeSessionSummaries(rows []db.ListSessionsForResumeRow, stored []agent.StoredSession, limit int) []*leapmuxv1.AgentSessionSummary {
-	open := make(map[string]struct{}, len(rows))
+	open := make(map[string]struct{}, len(rows)*2)
 	for i := range rows {
 		if rows[i].ClosedAt.Valid {
 			continue
 		}
-		if handle := strings.TrimSpace(rows[i].AgentSessionID); handle != "" {
+		if id := strings.TrimSpace(rows[i].AgentSessionID); id != "" {
+			open[id] = struct{}{}
+		}
+		if handle := strings.TrimSpace(rows[i].ResumeHandle); handle != "" {
 			open[handle] = struct{}{}
 		}
 	}
 
-	candidates := slices.Concat(workerRowsAsSessions(rows), stored)
-	merged := make([]agent.StoredSession, 0, len(candidates))
-	seen := make(map[string]struct{}, len(candidates))
-	for _, candidate := range candidates {
+	merged := make([]agent.StoredSession, 0, len(rows)+len(stored))
+	seen := make(map[string]struct{}, len(rows)*2+len(stored))
+	for i := range rows {
+		sessionID := strings.TrimSpace(rows[i].AgentSessionID)
+		resumeHandle := strings.TrimSpace(rows[i].ResumeHandle)
+		handle := resumeHandle
+		if handle == "" {
+			handle = sessionID
+		}
+		if handle == "" {
+			continue
+		}
+		if _, live := open[handle]; live {
+			continue
+		}
+		if sessionID != "" {
+			if _, live := open[sessionID]; live {
+				continue
+			}
+		}
+		if _, dup := seen[handle]; dup {
+			continue
+		}
+		if sessionID != "" {
+			if _, dup := seen[sessionID]; dup {
+				continue
+			}
+			seen[sessionID] = struct{}{}
+		}
+		seen[handle] = struct{}{}
+		merged = append(merged, agent.StoredSession{
+			Handle:    handle,
+			Title:     rows[i].Title,
+			UpdatedAt: rows[i].LastActivity.Time,
+		})
+	}
+	for _, candidate := range stored {
 		handle := strings.TrimSpace(candidate.Handle)
 		if handle == "" {
 			continue

@@ -28,6 +28,11 @@ import (
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
+type reservedMessageSlot struct {
+	seq       int64
+	spanLines string
+}
+
 type agentEphemeralState struct {
 	restarting                  bool
 	activeTurnSteerable         bool
@@ -35,21 +40,21 @@ type agentEphemeralState struct {
 	bypassBackgroundWorkInputID string
 	editItemID                  string
 	editOwner                   string
-	reservedSeqs                map[string]int64
+	reservedRows                map[string]reservedMessageSlot
 }
 
 func (e agentEphemeralState) isZero() bool {
 	return !e.restarting && !e.activeTurnSteerable && e.activeInputID == "" &&
 		e.bypassBackgroundWorkInputID == "" && e.editItemID == "" && e.editOwner == "" &&
-		len(e.reservedSeqs) == 0
+		len(e.reservedRows) == 0
 }
 
 func (e agentEphemeralState) clone() agentEphemeralState {
 	cloned := e
-	if len(e.reservedSeqs) > 0 {
-		cloned.reservedSeqs = maps.Clone(e.reservedSeqs)
+	if len(e.reservedRows) > 0 {
+		cloned.reservedRows = maps.Clone(e.reservedRows)
 	} else {
-		cloned.reservedSeqs = nil
+		cloned.reservedRows = nil
 	}
 	return cloned
 }
@@ -63,25 +68,32 @@ func (e *agentEphemeralState) editOwnerOf(itemID string) string {
 
 func (e *agentEphemeralState) reservedSeqOf(itemID string) int64 {
 	if e != nil {
-		return e.reservedSeqs[itemID]
+		return e.reservedRows[itemID].seq
 	}
 	return 0
 }
 
-func (e *agentEphemeralState) setReservedSeq(itemID string, seq int64) {
+func (e *agentEphemeralState) reservedSpanLinesOf(itemID string) string {
+	if e != nil {
+		return e.reservedRows[itemID].spanLines
+	}
+	return ""
+}
+
+func (e *agentEphemeralState) setReservedRow(itemID string, seq int64, spanLines string) {
 	if seq <= 0 {
-		if e.reservedSeqs != nil {
-			delete(e.reservedSeqs, itemID)
-			if len(e.reservedSeqs) == 0 {
-				e.reservedSeqs = nil
+		if e.reservedRows != nil {
+			delete(e.reservedRows, itemID)
+			if len(e.reservedRows) == 0 {
+				e.reservedRows = nil
 			}
 		}
 		return
 	}
-	if e.reservedSeqs == nil {
-		e.reservedSeqs = make(map[string]int64)
+	if e.reservedRows == nil {
+		e.reservedRows = make(map[string]reservedMessageSlot)
 	}
-	e.reservedSeqs[itemID] = seq
+	e.reservedRows[itemID] = reservedMessageSlot{seq: seq, spanLines: spanLines}
 }
 
 func (e *agentEphemeralState) clearEditIf(itemID string) {
@@ -93,7 +105,7 @@ func (e *agentEphemeralState) clearEditIf(itemID string) {
 
 func (e *agentEphemeralState) clearItem(itemID string) {
 	e.clearEditIf(itemID)
-	e.setReservedSeq(itemID, 0)
+	e.setReservedRow(itemID, 0, "")
 	if e.bypassBackgroundWorkInputID == itemID {
 		e.bypassBackgroundWorkInputID = ""
 	}
@@ -120,6 +132,10 @@ type Store struct {
 	// active registration rather than stale rows from prior registrations.
 	creationScopeMu sync.RWMutex
 	creationScope   func() (userID, workerID string, ok bool)
+	// spanLinesMu guards spanLinesSnapshot, which reads live passthrough span
+	// geometry inside the SQLite write transaction that reserves or commits a row.
+	spanLinesMu       sync.RWMutex
+	spanLinesSnapshot func(agentID string) string
 	// beforeAcceptWrite runs inside Accept, after every read and before the first
 	// write. TESTS ONLY, and nil everywhere else: a second connection tries to
 	// write here to prove Accept already owns write intent.
@@ -192,6 +208,28 @@ func (s *Store) SetCreationScope(fn func() (userID, workerID string, ok bool)) {
 	s.creationScopeMu.Lock()
 	s.creationScope = fn
 	s.creationScopeMu.Unlock()
+}
+
+// SetSpanLinesSnapshot configures the callback that captures live passthrough
+// span lines inside SQLite write transactions.
+func (s *Store) SetSpanLinesSnapshot(fn func(agentID string) string) {
+	s.spanLinesMu.Lock()
+	s.spanLinesSnapshot = fn
+	s.spanLinesMu.Unlock()
+}
+
+func (s *Store) snapshotSpanLines(agentID string) string {
+	s.spanLinesMu.RLock()
+	fn := s.spanLinesSnapshot
+	s.spanLinesMu.RUnlock()
+	if fn == nil {
+		return "[]"
+	}
+	lines := fn(agentID)
+	if lines == "" {
+		return "[]"
+	}
+	return lines
 }
 
 func (s *Store) currentCreationScope() creationOwnerScope {
@@ -1748,7 +1786,9 @@ func (q *queueTx) reservePreparedItem(
 		return nil, Snapshot{}, err
 	}
 	var reservedSeq int64
+	var reservedSpanLines string
 	var steerAttemptID string
+	needsContextPrep := !requireActive && item.requiresContextReplacement()
 	// A row held for the provider's echo reserves no sequence: the echo's
 	// accept reserves one, in order with every other echoed row. Only a
 	// steered dispatch holds its row (requireActive), so an ordinary dispatch
@@ -1756,10 +1796,16 @@ func (q *queueTx) reservePreparedItem(
 	// A control reply's row is LeapMux's own record and never waits for an
 	// echo -- the answer text, not the provider's repetition of it, is the
 	// row -- so a control reply reserves like any ordinary dispatch.
-	if !rowAtEcho || !requireActive || controlReplyKind(item.Kind) {
+	// An item that replaces the provider context holds off reserving its
+	// sequence and passthrough span lines until PrepareContext finishes and
+	// ReservePrepared claims the post-clear slot.
+	if needsContextPrep {
+		// Deferred to ReservePrepared after Dispatcher.PrepareContext completes.
+	} else if !rowAtEcho || !requireActive || controlReplyKind(item.Kind) {
 		if reservedSeq, err = reserveMessageSeq(ctx, q.tx, q.agentID); err != nil {
 			return nil, Snapshot{}, err
 		}
+		reservedSpanLines = q.store.snapshotSpanLines(q.agentID)
 	} else {
 		steerAttemptID = id.Generate()
 	}
@@ -1775,7 +1821,7 @@ func (q *queueTx) reservePreparedItem(
 	if n, _ := result.RowsAffected(); n != 1 {
 		return nil, Snapshot{}, ErrConflict
 	}
-	q.staged.setReservedSeq(item.ID, reservedSeq)
+	q.staged.setReservedRow(item.ID, reservedSeq, reservedSpanLines)
 	if err := placeDispatchedItem(ctx, q.tx, q.agentID, item.ID, ordering); err != nil {
 		return nil, Snapshot{}, err
 	}
@@ -1814,9 +1860,42 @@ func (q *queueTx) reservePreparedItem(
 		return nil, Snapshot{}, err
 	}
 	return &PreparedDispatch{
-		Item:        DispatchItem{StoredItem: item, Attachments: attachments, SteerAttemptID: steerAttemptID},
-		ReservedSeq: reservedSeq, Steering: requireActive,
+		Item:                    DispatchItem{StoredItem: item, Attachments: attachments, SteerAttemptID: steerAttemptID},
+		ReservedSeq:             reservedSeq,
+		Steering:                requireActive,
+		NeedsContextPreparation: needsContextPrep,
 	}, snapshot, nil
+}
+
+// ReservePrepared claims the transcript sequence and live passthrough span
+// lines for a DISPATCHING item whose reservation was deferred until after
+// context replacement completed.
+func (s *Store) ReservePrepared(ctx context.Context, prepared PreparedDispatch) (PreparedDispatch, error) {
+	q, err := s.beginTx(ctx, prepared.Item.AgentID)
+	if err != nil {
+		return PreparedDispatch{}, err
+	}
+	defer q.rollback()
+	item, _, found, err := getItemWithEphemeral(ctx, q.tx, prepared.Item.AgentID, prepared.Item.ID, false, &q.staged)
+	if err != nil {
+		return PreparedDispatch{}, err
+	}
+	if !found || item.State != leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING || item.ReservedSeq != 0 {
+		return PreparedDispatch{}, ErrConflict
+	}
+	seq, err := reserveMessageSeq(ctx, q.tx, q.agentID)
+	if err != nil {
+		return PreparedDispatch{}, err
+	}
+	spanLines := q.store.snapshotSpanLines(q.agentID)
+	q.staged.setReservedRow(item.ID, seq, spanLines)
+	if err := q.store.commitEphemeral(q.tx, q.agentID, q.staged); err != nil {
+		return PreparedDispatch{}, err
+	}
+	prepared.ReservedSeq = seq
+	prepared.Item.ReservedSeq = seq
+	prepared.NeedsContextPreparation = false
+	return prepared, nil
 }
 
 // RequeuePrepared returns a prepared item to the queue. The steer path uses it,
@@ -1876,7 +1955,7 @@ func (s *Store) requeuePrepared(ctx context.Context, agentID, inputID string, di
 	if n, _ := result.RowsAffected(); n != 1 {
 		return Snapshot{}, ErrConflict
 	}
-	q.staged.setReservedSeq(inputID, 0)
+	q.staged.setReservedRow(inputID, 0, "")
 	switch disposition {
 	case requeueNativeTurn:
 		if q.staged.activeInputID == inputID {
@@ -1934,7 +2013,7 @@ func (s *Store) RequeueAndPause(ctx context.Context, agentID, inputID string, di
 	if changed != 1 {
 		return Snapshot{}, ErrConflict
 	}
-	q.staged.setReservedSeq(inputID, 0)
+	q.staged.setReservedRow(inputID, 0, "")
 	ownsTurn := q.staged.activeInputID == inputID
 	if ownsTurn {
 		q.staged.activeTurnSteerable = false
@@ -1991,7 +2070,8 @@ func (s *Store) Accept(ctx context.Context, prepared PreparedDispatch, result Di
 	if s.beforeAcceptWrite != nil {
 		s.beforeAcceptWrite()
 	}
-	accepted, err := insertInputTranscript(ctx, q.tx, item, attachments, seq, result)
+	spanLines := q.staged.reservedSpanLinesOf(item.ID)
+	accepted, err := insertInputTranscript(ctx, q.tx, item, attachments, seq, spanLines, result)
 	if err != nil {
 		return AcceptedTranscript{}, Snapshot{}, err
 	}
@@ -2048,7 +2128,7 @@ func (s *Store) Accept(ctx context.Context, prepared PreparedDispatch, result Di
 // rows of a retry carry the same supplement. The row takes over the idempotency key that
 // the queue row stored at the enqueue, which an edit of the item did not change, so a
 // retry of the request that queued the item still matches the row.
-func insertInputTranscript(ctx context.Context, tx *sql.Tx, item StoredItem, attachments []Attachment, seq int64, result DispatchResult) (AcceptedTranscript, error) {
+func insertInputTranscript(ctx context.Context, tx *sql.Tx, item StoredItem, attachments []Attachment, seq int64, spanLines string, result DispatchResult) (AcceptedTranscript, error) {
 	if item.idempotencyKey == "" {
 		// The schema requires the key on every queue row, so only an item that
 		// no queue row supplied lacks it.
@@ -2084,7 +2164,6 @@ func insertInputTranscript(ctx context.Context, tx *sql.Tx, item StoredItem, att
 	} else if controlReplyKind(item.Kind) {
 		landmark = leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE
 	}
-	spanLines := result.SpanLines
 	if spanLines == "" {
 		spanLines = "[]"
 	}
@@ -2238,7 +2317,7 @@ func pendingSteerIDs(ctx context.Context, tx db.DBTX, agentID string, count int,
 
 // AcceptEchoedSteers writes the oldest echoed steers in one transaction.
 // The Boolean reports whether the transaction accepted the in-flight steer also.
-func (s *Store) AcceptEchoedSteers(ctx context.Context, agentID string, count int, spanLines, inFlightID string) ([]AcceptedTranscript, bool, Snapshot, error) {
+func (s *Store) AcceptEchoedSteers(ctx context.Context, agentID string, count int, inFlightID string) ([]AcceptedTranscript, bool, Snapshot, error) {
 	q, err := s.beginStateTx(ctx, agentID)
 	if err != nil {
 		return nil, false, Snapshot{}, err
@@ -2252,9 +2331,13 @@ func (s *Store) AcceptEchoedSteers(ctx context.Context, agentID string, count in
 	if err != nil {
 		return nil, false, Snapshot{}, err
 	}
+	var spanLines string
+	if len(ids) > 0 {
+		spanLines = s.snapshotSpanLines(agentID)
+	}
 	var accepted []AcceptedTranscript
 	for _, id := range ids {
-		row, err := acceptEchoedSteer(ctx, q.tx, agentID, id, DispatchResult{SpanLines: spanLines}, &q.staged)
+		row, err := acceptEchoedSteer(ctx, q.tx, agentID, id, spanLines, DispatchResult{}, &q.staged)
 		if err != nil {
 			return nil, false, Snapshot{}, err
 		}
@@ -2272,7 +2355,7 @@ func (s *Store) AcceptEchoedSteers(ctx context.Context, agentID string, count in
 	return accepted, acceptedInFlight, snapshot, nil
 }
 
-func acceptEchoedSteer(ctx context.Context, tx *sql.Tx, agentID, inputID string, result DispatchResult, staged *agentEphemeralState) (AcceptedTranscript, error) {
+func acceptEchoedSteer(ctx context.Context, tx *sql.Tx, agentID, inputID, spanLines string, result DispatchResult, staged *agentEphemeralState) (AcceptedTranscript, error) {
 	item, attachments, found, err := getItemWithEphemeral(ctx, tx, agentID, inputID, true, staged)
 	if err != nil {
 		return AcceptedTranscript{}, err
@@ -2284,7 +2367,7 @@ func acceptEchoedSteer(ctx context.Context, tx *sql.Tx, agentID, inputID string,
 	if err != nil {
 		return AcceptedTranscript{}, err
 	}
-	row, err := insertInputTranscript(ctx, tx, item, attachments, seq, result)
+	row, err := insertInputTranscript(ctx, tx, item, attachments, seq, spanLines, result)
 	if err != nil {
 		return AcceptedTranscript{}, err
 	}
@@ -2335,7 +2418,7 @@ func requeueSteerIDs(ctx context.Context, tx db.DBTX, agentID string, ids []stri
 			return err
 		}
 		if staged != nil {
-			staged.setReservedSeq(id, 0)
+			staged.setReservedRow(id, 0, "")
 		}
 	}
 	remaining := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return absorbed[id] })
@@ -2434,7 +2517,7 @@ func markSteerIDsUncertain(ctx context.Context, tx *sql.Tx, agentID string, ids 
 			return err
 		}
 		if staged != nil {
-			staged.setReservedSeq(id, 0)
+			staged.setReservedRow(id, 0, "")
 		}
 	}
 	if err := placeResolvedSteers(ctx, tx, agentID, ids); err != nil {
@@ -2482,7 +2565,7 @@ func (s *Store) FailDispatch(ctx context.Context, agentID, inputID string, deliv
 	if changed != 1 {
 		return Snapshot{}, ErrConflict
 	}
-	q.staged.setReservedSeq(inputID, 0)
+	q.staged.setReservedRow(inputID, 0, "")
 	if err := replacePauseAndEndTurn(ctx, q.tx, agentID, reason, pauseOwnerDelivery, &q.staged, q.now); err != nil {
 		return Snapshot{}, err
 	}
@@ -2733,7 +2816,7 @@ func (s *Store) Retry(ctx context.Context, agentID, inputID string, confirmUncer
 	if _, err := q.tx.ExecContext(ctx, `UPDATE agent_input_queue_items SET state = ?, error = '', updated_at = ? WHERE agent_id = ? AND id = ?`, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_QUEUED, timefmt.Format(q.now), agentID, inputID); err != nil {
 		return Snapshot{}, err
 	}
-	q.staged.setReservedSeq(inputID, 0)
+	q.staged.setReservedRow(inputID, 0, "")
 	q.staged.activeTurnSteerable = false
 	q.staged.activeInputID = ""
 	q.staged.bypassBackgroundWorkInputID = ""

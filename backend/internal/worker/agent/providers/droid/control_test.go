@@ -3,11 +3,13 @@ package droid
 import (
 	"context"
 	"encoding/json"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
@@ -152,4 +154,85 @@ func TestControlRequestKeyBoundaryInputs(t *testing.T) {
 	key, ok := provider.ControlRequestKey([]byte(`{"requestId":"droid-perm-1"}`), "")
 	assert.True(t, ok)
 	assert.Equal(t, "droid-perm-1", key)
+}
+
+type droidOrderRecordingSink struct {
+	*agenttest.Sink
+	mu     sync.Mutex
+	events []string
+}
+
+func (s *droidOrderRecordingSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
+	if err := s.Sink.PersistMessage(source, content, span); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.events = append(s.events, "message:"+span.SpanID)
+	s.mu.Unlock()
+	return nil
+}
+
+func (s *droidOrderRecordingSink) PublishControlRequest(req agent.ControlRequest) error {
+	if err := s.Sink.PublishControlRequest(req); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	s.events = append(s.events, "control:"+req.RequestID+":"+req.SpanID)
+	s.mu.Unlock()
+	return nil
+}
+
+func TestDroidControlRequestsPropagateSpanIDAndAskUserFlushesToolFirst(t *testing.T) {
+	t.Parallel()
+	base := &agenttest.Sink{}
+	rec := &droidOrderRecordingSink{Sink: base}
+	processDone := make(chan struct{})
+	a := &Agent{
+		Process: providerkit.NewProcessFrom(providerkit.ProcessConfig{
+			AgentID: "droid-control-span-test", Stdin: &bufferStdin{}, Ctx: context.Background(), ProcessDone: processDone,
+		}),
+		sink:      agent.NewProviderServices(rec),
+		sessionID: "main-session",
+	}
+	t.Cleanup(func() {
+		close(processDone)
+		a.Process.Stop()
+	})
+
+	// 1. Permission request flushes buffered tool_call and publishes droid-tool-<id>.
+	a.HandleOutput(droidAuditNotification(t, "main-session", []byte(`{"type":"tool_call","toolUse":{"type":"tool_use","id":"dr-1","name":"Execute","input":{"command":"ls"}}}`)))
+	permEnv := newDroidEnvelope(droidTypeRequest)
+	permEnv.ID = "rpc-perm-1"
+	permEnv.Method = droidMethodRequestPermission
+	var err error
+	permEnv.Params, err = json.Marshal(map[string]any{
+		"toolUses": []map[string]any{
+			{"toolUse": map[string]any{"type": "tool_use", "id": "dr-1", "name": "Execute", "input": map[string]any{"command": "ls"}}, "confirmationType": "exec"},
+		},
+		"options": []map[string]any{{"label": "Allow", "value": "proceed_once"}},
+	})
+	require.NoError(t, err)
+	a.handleServerRequest(nil, &permEnv)
+
+	// 2. AskUser flushes its buffered tool_call before publishing its control request with droid-tool-<id>.
+	a.HandleOutput(droidAuditNotification(t, "main-session", []byte(`{"type":"tool_call","toolUse":{"type":"tool_use","id":"dr-2","name":"AskUser","input":{}}}`)))
+	askEnv := newDroidEnvelope(droidTypeRequest)
+	askEnv.ID = "rpc-ask-2"
+	askEnv.Method = droidMethodAskUser
+	askEnv.Params, err = json.Marshal(map[string]any{
+		"toolCallId": "dr-2",
+		"questions":  []map[string]any{{"index": 1, "question": "Proceed?", "options": []string{"Yes", "No"}}},
+	})
+	require.NoError(t, err)
+	a.handleServerRequest(nil, &askEnv)
+
+	rec.mu.Lock()
+	events := append([]string(nil), rec.events...)
+	rec.mu.Unlock()
+	assert.Equal(t, []string{
+		"message:droid-tool-dr-1",
+		"control:droid-perm-dr-1:droid-tool-dr-1",
+		"message:droid-tool-dr-2",
+		"control:droid-ask-dr-2:droid-tool-dr-2",
+	}, events)
 }

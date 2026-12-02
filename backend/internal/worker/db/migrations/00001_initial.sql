@@ -24,6 +24,10 @@ CREATE TABLE agents (
     -- layers away.
     title_auto_generated INTEGER NOT NULL DEFAULT 1,
     agent_session_id TEXT NOT NULL DEFAULT '',
+    -- Mutable resume handle for providers whose resumable handle can move
+    -- within one immutable native session (for example, Pi and Oh My Pi
+    -- session file paths). Empty means resume uses agent_session_id directly.
+    resume_handle    TEXT NOT NULL DEFAULT '',
     -- A selected native handle stays here during startup. It is not a
     -- confirmed session ID, so the picker uses it only to exclude an open
     -- handle. The provider's session update clears it atomically.
@@ -125,11 +129,18 @@ CREATE UNIQUE INDEX idx_agents_open_native_owner
       COALESCE(NULLIF(agent_session_id,''), NULLIF(pending_resume_session_id,'')))
     WHERE closed_at IS NULL AND parent_agent_id IS NULL
       AND (agent_session_id <> '' OR pending_resume_session_id <> '');
+CREATE UNIQUE INDEX idx_agents_open_resume_handle
+    ON agents(agent_provider, resume_handle)
+    WHERE closed_at IS NULL AND parent_agent_id IS NULL
+      AND resume_handle <> '';
 -- Finds the newest closed Worker tree with retained messages for a native
 -- session before OpenAgent copies its transcripts into the new tree.
 CREATE INDEX idx_agents_closed_native_session
     ON agents(agent_provider, working_dir, agent_session_id, closed_at DESC)
     WHERE closed_at IS NOT NULL AND agent_session_id <> '' AND parent_agent_id IS NULL;
+CREATE INDEX idx_agents_closed_resume_handle
+    ON agents(agent_provider, working_dir, resume_handle, closed_at DESC)
+    WHERE closed_at IS NOT NULL AND resume_handle <> '' AND parent_agent_id IS NULL;
 -- Serves the agents branch of tab_locations, which the quake reference count
 -- reads on every agent close and every reconcile pass. The pair index above
 -- cannot serve that lookup because working_dir is not its first column in the index. It scanned the
@@ -504,6 +515,7 @@ CREATE TABLE control_requests (
     request_id  TEXT NOT NULL,
     payload     BLOB NOT NULL,
     source_seq  INTEGER NOT NULL DEFAULT 0 CHECK (source_seq >= 0),
+    span_id     TEXT NOT NULL DEFAULT '',
     -- Each request instance has a claim token. Identical pending announcements keep the token.
     -- A changed payload or a new request after deletion gets a fresh token.
     -- The frontend echoes the token so the worker can deduplicate answers per instance.
@@ -537,6 +549,11 @@ CREATE TABLE control_response_payloads (
     plan_approval_settings BLOB NOT NULL DEFAULT X'',
     execution_session_id TEXT NOT NULL DEFAULT '',
     source_seq INTEGER NOT NULL DEFAULT 0 CHECK (source_seq >= 0),
+    -- Reserved transcript sequence and snapshotted span_lines captured atomically
+    -- before provider delivery when the answer writes a transcript row.
+    -- reserved_seq = 0 means no transcript row was pre-reserved.
+    reserved_seq INTEGER NOT NULL DEFAULT 0 CHECK (reserved_seq >= 0),
+    span_lines TEXT NOT NULL DEFAULT '[]' CHECK (span_lines <> ''),
     -- The input that finalization queues after the answer: its text, and its
     -- AgentInputKind ordinal. 0 means "no follow-up input" -- a real state, like
     -- agents.goal_status -- and the tie CHECK makes it hold exactly when the text is
@@ -556,7 +573,8 @@ CREATE TABLE control_response_payloads (
     -- the decision instead of the provider's answer bytes.
     decision BLOB NOT NULL DEFAULT X'',
     FOREIGN KEY (delivery_id, kind) REFERENCES control_deliveries(id, kind) ON DELETE CASCADE,
-    CHECK ((follow_up_kind = 0) = (follow_up = ''))
+    CHECK ((follow_up_kind = 0) = (follow_up = '')),
+    CHECK (reserved_seq > 0 OR span_lines = '[]')
 );
 CREATE INDEX idx_control_response_input ON control_response_payloads(input_id)
 WHERE input_id <> '';
@@ -577,8 +595,8 @@ CREATE VIEW control_response_answers AS
 SELECT d.id AS delivery_id, d.agent_id, d.operation_id AS request_id,
     d.instance_id AS claim_token, d.state, p.request_payload, p.response_content,
     p.resolved_content, p.plan_approval_settings, p.execution_session_id,
-    p.source_seq, p.follow_up, p.follow_up_kind, p.agent_session_id, a.agent_provider,
-    p.input_id, p.non_blocking, p.decision
+    p.source_seq, p.reserved_seq, p.span_lines, p.follow_up, p.follow_up_kind,
+    p.agent_session_id, a.agent_provider, p.input_id, p.non_blocking, p.decision
 FROM control_deliveries d
 JOIN control_response_payloads p ON p.delivery_id = d.id
 JOIN agents a ON a.id = d.agent_id;
@@ -1015,6 +1033,8 @@ DROP TABLE IF EXISTS semantic_event_journal;
 DROP TABLE IF EXISTS tab_creations;
 DROP VIEW IF EXISTS tab_locations;
 DROP TABLE IF EXISTS agent_background_tasks;
+DROP INDEX IF EXISTS idx_agents_closed_resume_handle;
+DROP INDEX IF EXISTS idx_agents_open_resume_handle;
 DROP INDEX IF EXISTS idx_agents_spawn_span;
 DROP INDEX IF EXISTS idx_agents_provisional_spawn;
 DROP INDEX IF EXISTS idx_agents_spawned_by;

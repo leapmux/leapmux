@@ -39,10 +39,14 @@ func (s zcodeProgressSink) CaptureMessage(content agent.MessageContent, span age
 	if content.Publication != nil {
 		return content.Clone()
 	}
-	if s.source.Publication != nil {
+	if s.source.Publication != nil && span.IsZero() {
 		content = content.Clone()
 		content.AgentSessionID, content.Publication = s.source.AgentSessionID, s.source.Publication
 	} else {
+		if s.source.AgentSessionID != "" && content.AgentSessionID == "" {
+			content = content.Clone()
+			content.AgentSessionID = s.source.AgentSessionID
+		}
 		content = s.ProviderServices.CaptureMessage(content, span)
 	}
 	if content.Publication != nil {

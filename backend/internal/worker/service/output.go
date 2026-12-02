@@ -57,23 +57,48 @@ const (
 )
 
 // resolveConnectorSpanID determines which span a message should visually
-// connect to. For span closers (tool_result), the span is already open so
-// we connect to it directly. For span openers (tool_use) and other messages,
-// the span isn't open yet so we connect to the parent span instead.
-func resolveConnectorSpanID(spanID, connectorSpanID, parentSpanID string, closing bool) string {
-	if connectorSpanID != "" {
-		return connectorSpanID
+// connect to. Explicit overrides win, then span closers connect to their own
+// open span, then span openers connect to their parent without self-connecting,
+// and other messages connect to their parent or own span.
+func resolveConnectorSpanID(span agent.SpanInfo) string {
+	if span.ConnectorSpanID != "" {
+		return span.ConnectorSpanID
 	}
-	// For span closers (tool_result), the span is already open.
-	if closing && spanID != "" {
-		return spanID
+	if span.Closing && span.SpanID != "" {
+		return span.SpanID
 	}
-	// For span openers (tool_use) and other messages, connect to the parent.
-	if parentSpanID != "" {
-		return parentSpanID
+	if span.Opening {
+		return span.ParentSpanID
 	}
-	return spanID
+	if span.ParentSpanID != "" {
+		return span.ParentSpanID
+	}
+	return span.SpanID
 }
+
+func resolveSpanColor(span agent.SpanInfo, connectorColor int32) int32 {
+	// Resolve span color: if the span is already active (e.g. tool_result
+	// inside an open span), use the connector color from the snapshot.
+	//
+	// NoSpan opts out. A row that owns no span reports color 0 as its answer,
+	// so filling it from the connector would tint a subagent spawn card with a
+	// color no rail anywhere draws.
+	if span.SpanID == "" {
+		return 0
+	}
+	if span.SpanColor == 0 && connectorColor > 0 && !span.NoSpan {
+		return connectorColor
+	}
+	return span.SpanColor
+}
+
+func snapshotSpanGeometry(tracker spanSnapshotter, span agent.SpanInfo) (depth, spanColor int32, spanLines string) {
+	connector := resolveConnectorSpanID(span)
+	depth, spanLines, connectorColor := tracker.Snapshot(span.ParentSpanID, connector, span.Closing)
+	return depth, resolveSpanColor(span, connectorColor), spanLines
+}
+
+var errDuplicateMessageRow = errors.New("duplicate message row")
 
 // --- Notification threading ---
 
@@ -343,8 +368,8 @@ type OutputHandler struct {
 	// SetRequeueDroppedInputFunc in service.New. nil in a test that builds an
 	// OutputHandler directly, where RequeueDroppedInput then refuses.
 	requeueDroppedInput func(agentID string, dropped agent.SteerRequest) (bool, error)
-	steersEchoed        func(agentID string, count int, spanLines string) error
-	resolveSteer        func(agentID string, resolution agent.SteerResolution, spanLines string) (bool, error)
+	steersEchoed        func(agentID string, count int) error
+	resolveSteer        func(agentID string, resolution agent.SteerResolution) (bool, error)
 	steersDropped       func(agentID string, count int) error
 	steersUncertain     func(agentID string, count int) error
 
@@ -430,13 +455,7 @@ func (h *OutputHandler) ResetSpanTracker(agentID string) {
 	var publish bool
 	if value, found := h.rootSinks.Load(agentID); found {
 		sink := value.(*agentOutputSink)
-		if sink.usesLifetimeSpanTracker() {
-			publish = sink.rebindSpanTrackerLocked()
-		} else {
-			sink.clearPermissionChecks()
-			publish = sink.currentSpanTracker().Reset()
-			h.trackers.reset(agentID)
-		}
+		publish = sink.rebindSpanTrackerLocked()
 	} else if h.trackers != nil {
 		if tracker, kind, ok := h.trackers.get(agentID); ok {
 			publish = tracker.Reset() && kind == spanTrackerRoot
@@ -550,7 +569,7 @@ func (h *OutputHandler) SetRequeueDroppedInputFunc(fn func(agentID string, dropp
 }
 
 // SetSteerEchoFuncs connects provider reports to the queue before output processing starts.
-func (h *OutputHandler) SetSteerEchoFuncs(echoed func(agentID string, count int, spanLines string) error, dropped, uncertain func(agentID string, count int) error) {
+func (h *OutputHandler) SetSteerEchoFuncs(echoed func(agentID string, count int) error, dropped, uncertain func(agentID string, count int) error) {
 	h.steersEchoed, h.steersDropped, h.steersUncertain = echoed, dropped, uncertain
 }
 
@@ -768,18 +787,36 @@ func (h *OutputHandler) ListControlRequests(ctx context.Context, agentID string)
 
 // claimControlResponseAnswer reserves one request instance before delivery.
 // A database failure must prevent delivery because the worker cannot establish ownership.
-func (h *OutputHandler) claimControlResponseAnswer(params db.StoreControlResponseAnswerParams) (string, error) {
+func (h *OutputHandler) claimControlResponseAnswer(
+	params db.StoreControlResponseAnswerParams,
+	reserveTranscriptRow bool,
+	connectorSpanID string,
+) (string, error) {
 	_, _, release := h.lockControlMutation(params.AgentID, "")
 	defer release()
 	identity := controlDeliveryIdentity{
 		agentID: params.AgentID, kind: leapmuxv1.ControlDeliveryKind_CONTROL_DELIVERY_KIND_CONTROL_RESPONSE,
 		operationID: params.RequestID, instanceID: params.ClaimToken,
 	}
-	if !params.NonBlocking {
-		if !h.controls.hasBlockingSnapshot(params.AgentID, params.RequestID, params.ClaimToken, params.AgentSessionID, params.RequestPayload) {
-			return "", nil
+	reserveRow := func(queries *db.Queries) (int64, string, error) {
+		if !reserveTranscriptRow {
+			return 0, "[]", nil
 		}
-		return reserveControlDelivery(h.db, identity, func(queries *db.Queries, deliveryID string) (int64, error) {
+		seq, err := queries.ReserveAgentMessageSeq(bgCtx(), params.AgentID)
+		if err != nil {
+			return 0, "", err
+		}
+		return seq, h.snapshotSpanLines(params.AgentID, connectorSpanID), nil
+	}
+	if !params.NonBlocking && !h.controls.hasBlockingSnapshot(params.AgentID, params.RequestID, params.ClaimToken, params.AgentSessionID, params.RequestPayload) {
+		return "", nil
+	}
+	return reserveControlDelivery(h.db, identity, func(queries *db.Queries, deliveryID string) (int64, error) {
+		reservedSeq, spanLines, err := reserveRow(queries)
+		if err != nil {
+			return 0, err
+		}
+		if !params.NonBlocking {
 			return queries.StoreBlockingControlResponseAnswer(bgCtx(), db.StoreBlockingControlResponseAnswerParams{
 				DeliveryID:           deliveryID,
 				RequestPayload:       params.RequestPayload,
@@ -793,11 +830,13 @@ func (h *OutputHandler) claimControlResponseAnswer(params db.StoreControlRespons
 				AgentSessionID:       params.AgentSessionID,
 				InputID:              params.InputID,
 				Decision:             params.Decision,
+				ReservedSeq:          reservedSeq,
+				SpanLines:            spanLines,
 			})
-		})
-	}
-	return reserveControlDelivery(h.db, identity, func(queries *db.Queries, deliveryID string) (int64, error) {
+		}
 		params.DeliveryID = deliveryID
+		params.ReservedSeq = reservedSeq
+		params.SpanLines = spanLines
 		return queries.StoreControlResponseAnswer(bgCtx(), params)
 	})
 }
@@ -1073,13 +1112,17 @@ func (h *OutputHandler) trackerForSnapshot(agentID string) *SpanTracker {
 	return &SpanTracker{}
 }
 
-// snapshotPassthroughSpanLines returns the JSON-encoded span lines for a
-// root-level message that is not part of any span (e.g. a user-typed input
-// while a subagent runs). Active spans render as vertical passthrough
-// bars so the surrounding span columns remain visually unbroken across the
-// row. Returns "[]" when no spans are active.
-func (h *OutputHandler) snapshotPassthroughSpanLines(agentID string) string {
-	_, lines, _ := h.trackerForSnapshot(agentID).Snapshot("", "", false)
+// snapshotSpanLines returns the JSON-encoded span lines for a root-level
+// message outside the provider's own span tree. When connectorSpanID matches an
+// active span, that column renders a horizontal branch while active columns to
+// its right carry passthrough connectors. Returns "[]" silently when no tracker
+// is registered or no spans are active.
+func (h *OutputHandler) snapshotSpanLines(agentID, connectorSpanID string) string {
+	tracker, _, ok := h.trackers.get(agentID)
+	if !ok || tracker == nil {
+		return "[]"
+	}
+	_, lines, _ := tracker.Snapshot("", connectorSpanID, false)
 	return lines
 }
 
@@ -1102,7 +1145,7 @@ func (h *OutputHandler) NewRootSink(agentID string, agentProvider leapmuxv1.Agen
 		h: h, agentID: agentID, rootAgentID: agentID,
 		agentProvider: agentProvider, plugin: h.agents.Registry().Plugin(agentProvider),
 		outputGeneration: gen,
-		messageSession:   &nativeSessionFact{id: sessionID},
+		messageSession:   newNativeSessionFact(sessionID),
 	}
 	s.spanTracker.Store(h.trackers.replace(agentID, spanTrackerRoot))
 	s.progress = newGenerationProgressPublisher(&h.progressPublishers, func(info map[string]interface{}) {
@@ -1303,10 +1346,13 @@ func (s *agentOutputSink) PersistMessage(source leapmuxv1.MessageSource, content
 	mutation := s.h.transcriptMutationMutex(s.rootAgentID)
 	mutation.RLock()
 	result, err := s.h.persistPreparedMessage(s.agentID, s.agentProvider, source, s.scopeMessage(content), span, s.currentSpanTracker(), todoEvent)
-	if err == nil && span.Closing && span.SpanID != "" && content.WriteReceipt.ClaimOutputCompletion() {
-		owner.dropOutputTail(span.SpanID)
+	if err == nil && len(result.closedSpanIDs) > 0 && content.WriteReceipt.ClaimOutputCompletion() {
+		for _, spanID := range result.closedSpanIDs {
+			owner.dropOutputTail(spanID)
+		}
 	}
 	mutation.RUnlock()
+	s.finishSpanTransition(result)
 	logTodoPersistenceFailure(s.agentID, span.SpanType, result.todoError)
 	s.h.watcher.DrainAgentEvents(s.agentID)
 	return err
@@ -1363,6 +1409,7 @@ func (s *agentOutputSink) persistTurnEnd(content agent.MessageContent, span agen
 	defer func() {
 		s.turnEndMu.Unlock()
 		mutation.RUnlock()
+		s.finishSpanTransition(result)
 		logTodoPersistenceFailure(s.agentID, span.SpanType, result.todoError)
 		s.h.watcher.DrainAgentEvents(s.agentID)
 		// Counted like every other deferred refresh: Shutdown's
@@ -1393,6 +1440,11 @@ func (s *agentOutputSink) persistTurnEnd(content agent.MessageContent, span agen
 	result, err = s.h.persistPreparedMessage(s.agentID, s.agentProvider, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, span, s.currentSpanTracker(), todoEvent)
 	if err != nil {
 		return err
+	}
+	if len(result.closedSpanIDs) > 0 && content.WriteReceipt.ClaimOutputCompletion() {
+		for _, spanID := range result.closedSpanIDs {
+			owner.dropOutputTail(spanID)
+		}
 	}
 	if content.IdempotencyKey != "" {
 		rows, err := s.h.queries.ClaimAgentTurnEnd(bgCtx(), db.ClaimAgentTurnEndParams{
@@ -1529,7 +1581,8 @@ func (s *agentOutputSink) reportSteers(count int, outcome agent.SteerOutcome) {
 	}
 }
 
-// CaptureSteerReport keeps the echo's span context and original process publisher.
+// CaptureSteerReport keeps the original process publisher while inputqueue
+// snapshots live span lines inside its commit transaction.
 // A native session replacement keeps the publisher. A new process must not resolve the old process's steers.
 func (s *agentOutputSink) CaptureSteerReport(count int, outcome agent.SteerOutcome) func() error {
 	if count <= 0 {
@@ -1539,7 +1592,6 @@ func (s *agentOutputSink) CaptureSteerReport(count int, outcome agent.SteerOutco
 		slog.Debug("ignore child steer report", "agent_id", s.agentID, "outcome", outcome, "count", count)
 		return func() error { return nil }
 	}
-	spanLines := s.h.snapshotPassthroughSpanLines(s.agentID)
 	return func() error {
 		if !s.registeredCurrent() {
 			return nil
@@ -1549,7 +1601,7 @@ func (s *agentOutputSink) CaptureSteerReport(count int, outcome agent.SteerOutco
 			if s.h.steersEchoed == nil {
 				return errors.New("the steer echo has no queue callback")
 			}
-			return s.h.steersEchoed(s.agentID, count, spanLines)
+			return s.h.steersEchoed(s.agentID, count)
 		case agent.SteerOutcomeDropped:
 			if s.h.steersDropped == nil {
 				return errors.New("the dropped steer has no queue callback")
@@ -1567,7 +1619,6 @@ func (s *agentOutputSink) CaptureSteerReport(count int, outcome agent.SteerOutco
 }
 
 func (s *agentOutputSink) CaptureSteerResolution(resolution agent.SteerResolution) func() error {
-	spanLines := s.h.snapshotPassthroughSpanLines(s.agentID)
 	return func() error {
 		if !s.registeredCurrent() {
 			return nil
@@ -1575,7 +1626,7 @@ func (s *agentOutputSink) CaptureSteerResolution(resolution agent.SteerResolutio
 		if s.h.resolveSteer == nil {
 			return errors.New("the steer resolution has no queue callback")
 		}
-		matched, err := s.h.resolveSteer(s.agentID, resolution, spanLines)
+		matched, err := s.h.resolveSteer(s.agentID, resolution)
 		if err == nil && matched && resolution.Outcome == agent.SteerOutcomeDropped {
 			s.PersistLeapMuxNotification(map[string]interface{}{
 				contracts.NotificationFieldType: contracts.NotificationTypeInputRequeued,
@@ -1603,11 +1654,6 @@ func (s *agentOutputSink) PersistNotification(source leapmuxv1.MessageSource, co
 	}
 	mode := notificationModeForType(notificationTypeOf(content.Original), notificationThreaded)
 	return s.h.writeNotification(s.agentID, s.agentProvider, s.plugin, source, content, mode)
-}
-
-// TODO(https://github.com/leapmux/leapmux/issues/698): Unify lifetime span-tracker rebinding across all providers and remove this Claude-only branch.
-func (s *agentOutputSink) usesLifetimeSpanTracker() bool {
-	return s.agentProvider == leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE
 }
 
 func (s *agentOutputSink) currentSpanTracker() *SpanTracker {
@@ -1647,6 +1693,22 @@ func (s *agentOutputSink) rebindSpanTrackerLocked() bool {
 func (s *agentOutputSink) rebindSpanTracker() {
 	if s.rebindSpanTrackerLocked() {
 		s.h.publishSpanActivity(s.agentID, settleImmediate)
+	}
+}
+
+func (s *agentOutputSink) finishSpanTransition(result messagePersistenceResult) {
+	if s == nil {
+		return
+	}
+	for _, spanID := range result.closedSpanIDs {
+		s.deletePermissionChecksForSpan(spanID)
+	}
+	if s.root == nil && s.registeredCurrent() {
+		if result.spanCommit.BecameActive {
+			s.h.publishSpanActivity(s.agentID, settleImmediate)
+		} else if result.spanCommit.BecameEmpty {
+			s.h.publishSpanActivity(s.agentID, settleHeld)
+		}
 	}
 }
 
@@ -1764,6 +1826,7 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 	}
 	var storedClaimToken string
 	var storedSourceSeq int64
+	var storedSpanID string
 	var storedSessionID string
 	var isNewClaim bool
 	if !request.NonBlocking {
@@ -1822,6 +1885,7 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 			Payload:        payload,
 			ClaimToken:     claimToken,
 			SourceSeq:      request.SourceSeq,
+			SpanID:         request.SpanID,
 			CreatedAt:      nowMillis(),
 			publisher:      s,
 		})
@@ -1838,6 +1902,7 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 		enqueueReplacedClaimCancellation(&publication, s.h, s.agentID, requestID, deletedSQLRow, deletedSQL.ClaimToken, stored.ClaimToken)
 		storedClaimToken = stored.ClaimToken
 		storedSourceSeq = stored.SourceSeq
+		storedSpanID = stored.SpanID
 		storedSessionID = stored.AgentSessionID
 		isNewClaim = !hasCurrent || current.ClaimToken != stored.ClaimToken
 		st.mu.Lock()
@@ -1877,6 +1942,7 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 			Payload:        payload,
 			ClaimToken:     claimToken,
 			SourceSeq:      request.SourceSeq,
+			SpanID:         request.SpanID,
 		})
 		if err != nil {
 			return fmt.Errorf("store control request: %w", err)
@@ -1904,10 +1970,12 @@ func (s *agentOutputSink) PublishControlRequest(request agent.ControlRequest) er
 		}
 		storedClaimToken = stored.ClaimToken
 		storedSourceSeq = stored.SourceSeq
+		storedSpanID = stored.SpanID
 		storedSessionID = stored.AgentSessionID
 		isNewClaim = !hasCurrent || current.ClaimToken != stored.ClaimToken
 	}
 	request.SourceSeq = storedSourceSeq
+	request.SpanID = storedSpanID
 	request.AgentSessionID = storedSessionID
 	if request.NativeTurnID != "" || len(request.NativeInputIDs) > 0 {
 		s.h.enqueueInputReplyChanged(s.agentID)
@@ -1974,6 +2042,7 @@ func (s *agentOutputSink) restoreDeletedNonBlockingControl(row db.ControlRequest
 		Payload:        row.Payload,
 		ClaimToken:     row.ClaimToken,
 		SourceSeq:      row.SourceSeq,
+		SpanID:         row.SpanID,
 	})
 	if err != nil {
 		return fmt.Errorf("restore non-blocking control request after ownership loss: %w", err)
@@ -2031,6 +2100,54 @@ func (s *agentOutputSink) MessageSessionID() string {
 
 func (s *agentOutputSink) UpdateSessionID(sessionID string) {
 	_ = s.updateSessionID(sessionID, updateNativeSession)
+}
+
+func (s *agentOutputSink) UpdateSessionHandle(handle string) {
+	if handle == "" {
+		return
+	}
+	mutation := s.h.transcriptMutationMutex(s.rootAgentID)
+	mutation.Lock()
+	var failureMessage string
+	var failure error
+	var broadcast bool
+	defer func() {
+		mutation.Unlock()
+		if failure != nil {
+			slog.Error(failureMessage, "agent_id", s.agentID, "error", failure)
+			return
+		}
+		if broadcast && s.h.watcher != nil {
+			s.h.watcher.BroadcastAgentEvent(s.agentID, &leapmuxv1.AgentEvent{
+				AgentId: s.agentID,
+				Event: &leapmuxv1.AgentEvent_StatusChange{
+					StatusChange: &leapmuxv1.AgentStatusChange{
+						AgentProvider: s.agentProvider,
+						ResumeHandle:  handle,
+					},
+				},
+			})
+		}
+	}()
+	if !s.registeredCurrent() {
+		return
+	}
+	existingAgent, err := s.h.queries.GetAgentByID(bgCtx(), s.agentID)
+	if err != nil {
+		failureMessage, failure = "failed to fetch agent for session handle comparison", err
+		return
+	}
+	if existingAgent.ResumeHandle == handle {
+		return
+	}
+	if err := s.h.queries.UpdateAgentSessionHandle(bgCtx(), db.UpdateAgentSessionHandleParams{
+		ResumeHandle: handle,
+		ID:           s.agentID,
+	}); err != nil {
+		failureMessage, failure = "failed to store agent session handle", err
+		return
+	}
+	broadcast = true
 }
 
 func (s *agentOutputSink) AdoptNativeSession(sessionID string) {
@@ -2096,10 +2213,14 @@ func (s *agentOutputSink) updateSessionID(sessionID string, update nativeSession
 	activity := s.h.activityFor(s.agentID, s.rootAgentID)
 	activity.mu.Lock()
 	s.messageSessionMu.Lock()
-	nativeSessionChanged := newLifetime || s.messageSession == nil || s.messageSession.id != sessionID
+	previousSessionID := ""
+	if s.messageSession != nil {
+		previousSessionID = s.messageSession.id
+	}
+	nativeSessionChanged := newLifetime || s.messageSession == nil || previousSessionID != sessionID
 	if nativeSessionChanged {
-		s.messageSession = &nativeSessionFact{id: sessionID}
-		if s.usesLifetimeSpanTracker() {
+		s.messageSession = newNativeSessionFact(sessionID)
+		if !bindChild && (newLifetime || previousSessionID != "") {
 			s.rebindSpanTracker()
 		}
 	}
@@ -2568,8 +2689,7 @@ func (h *OutputHandler) clearNotifThread(agentID string, owner *transcriptOwner)
 	h.lastNotifThread.Delete(agentID)
 }
 
-// createMessageRow persists a chat-message row, refusing invalid boundary values.
-func createMessageRow(ctx context.Context, q *db.Queries, params db.CreateMessageParams) (int64, error) {
+func validateMessageRowParams(params *db.CreateMessageParams) error {
 	// An EMPTY supplement carries no compression, and NONE is what an empty
 	// blob is. The column says the same thing with DEFAULT 1, but the generated
 	// INSERT binds every column, so no caller ever reaches that default. A
@@ -2580,16 +2700,34 @@ func createMessageRow(ctx context.Context, q *db.Queries, params db.CreateMessag
 		params.SupplementalContentCompression = leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE
 	}
 	if params.Source < leapmuxv1.MessageSource_MESSAGE_SOURCE_USER || params.Source > leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX {
-		return 0, fmt.Errorf("message %q has an unknown source %d", params.ID, params.Source)
+		return fmt.Errorf("message %q has an unknown source %d", params.ID, params.Source)
 	}
 	if params.AssembledKind != nil && (*params.AssembledKind < leapmuxv1.AssembledMessageKind_ASSEMBLED_MESSAGE_KIND_TEXT || *params.AssembledKind > leapmuxv1.AssembledMessageKind_ASSEMBLED_MESSAGE_KIND_PLAN) {
-		return 0, fmt.Errorf("message %q has an unknown assembled kind %d", params.ID, *params.AssembledKind)
+		return fmt.Errorf("message %q has an unknown assembled kind %d", params.ID, *params.AssembledKind)
 	}
 	if params.Completion != nil && (*params.Completion < leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_UNSPECIFIED ||
 		*params.Completion > leapmuxv1.MessageCompletion_MESSAGE_COMPLETION_FINISHED) {
-		return 0, fmt.Errorf("refusing to persist message %q with unknown completion %d", params.ID, *params.Completion)
+		return fmt.Errorf("refusing to persist message %q with unknown completion %d", params.ID, *params.Completion)
+	}
+	return nil
+}
+
+// createMessageRow persists a chat-message row, refusing invalid boundary values.
+func createMessageRow(ctx context.Context, q *db.Queries, params db.CreateMessageParams) (int64, error) {
+	if err := validateMessageRowParams(&params); err != nil {
+		return 0, err
 	}
 	return q.CreateMessage(ctx, params)
+}
+
+// createMessageRowAtSeq persists a chat-message row at a pre-reserved sequence
+// number, refusing invalid boundary values.
+func createMessageRowAtSeq(ctx context.Context, q *db.Queries, params db.CreateMessageParams, seq int64) (int64, error) {
+	if seq <= 0 {
+		return 0, fmt.Errorf("message %q has a non-positive reserved sequence %d", params.ID, seq)
+	}
+	params.Seq = seq
+	return createMessageRow(ctx, q, params)
 }
 
 // messageWrite retains prepared database and event fields until the write commits.
@@ -2599,8 +2737,26 @@ type messageWrite struct {
 	owner   *transcriptOwner
 }
 
-// prepareMessage keeps one field mapping for ordinary writes and transactional writes.
-func (h *OutputHandler) prepareMessage(agentID string, agentProvider leapmuxv1.AgentProvider, source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo, tracker *SpanTracker) messageWrite {
+func (w *messageWrite) setSpanGeometry(depth, spanColor int32, spanLines string) {
+	w.params.Depth = int64(depth)
+	w.params.SpanColor = int64(spanColor)
+	w.params.SpanLines = spanLines
+	w.message.Depth = depth
+	w.message.SpanColor = spanColor
+	w.message.SpanLines = spanLines
+}
+
+// prepareMessageWithSpanLines compresses and packages one message row using
+// caller-supplied span geometry without touching SpanTracker.
+func (h *OutputHandler) prepareMessageWithSpanLines(
+	agentID string,
+	agentProvider leapmuxv1.AgentProvider,
+	source leapmuxv1.MessageSource,
+	content agent.MessageContent,
+	span agent.SpanInfo,
+	depth, spanColor int32,
+	spanLines string,
+) messageWrite {
 	if content.AgentSessionID == "" && content.Publication == nil {
 		content.AgentSessionID = h.messageSessionID(agentID)
 	}
@@ -2611,30 +2767,6 @@ func (h *OutputHandler) prepareMessage(agentID string, agentProvider leapmuxv1.A
 	var owner *transcriptOwner
 	if content.Publication != nil {
 		owner, _ = content.Publication.Owner().(*transcriptOwner)
-	}
-	var depth, connectorColor int32
-	var spanLines string
-	if owner != nil {
-		span = owner.span
-		depth, spanLines, connectorColor = owner.depth, owner.spanLines, owner.spanColor
-	} else {
-		if tracker == nil {
-			// Read-only snapshots resolve the active tracker without creating one.
-			tracker = h.trackerForSnapshot(agentID)
-		}
-		connector := resolveConnectorSpanID(span.SpanID, span.ConnectorSpanID, span.ParentSpanID, span.Closing)
-		depth, spanLines, connectorColor = tracker.Snapshot(span.ParentSpanID, connector, span.Closing)
-	}
-
-	// Resolve span color: if the span is already active (e.g. tool_result
-	// inside an open span), use the connector color from the snapshot.
-	//
-	// NoSpan opts out. A row that owns no span reports color 0 as its answer,
-	// so filling it from the connector would tint a subagent spawn card with a
-	// color no rail anywhere draws.
-	spanColor := span.SpanColor
-	if span.SpanID != "" && spanColor == 0 && connectorColor > 0 && !span.NoSpan {
-		spanColor = connectorColor
 	}
 
 	msgID := id.Generate()
@@ -2724,15 +2856,19 @@ func (h *OutputHandler) persistAndEnqueue(agentID string, agentProvider leapmuxv
 	if err != nil {
 		return err
 	}
+	var sink *agentOutputSink
 	rootID := h.resolveRoot(agentID, "")
 	if content.Publication != nil {
-		rootID = content.Publication.Owner().(*transcriptOwner).sink.rootAgentID
+		owner := content.Publication.Owner().(*transcriptOwner)
+		sink = owner.sink
+		rootID = owner.sink.rootAgentID
 	}
 	mutation := h.transcriptMutationMutex(rootID)
 	mutation.RLock()
 	var result messagePersistenceResult
 	defer func() {
 		mutation.RUnlock()
+		sink.finishSpanTransition(result)
 		logTodoPersistenceFailure(agentID, span.SpanType, result.todoError)
 	}()
 	result, err = h.persistPreparedMessage(agentID, agentProvider, source, content, span, tracker, event)
@@ -2787,8 +2923,128 @@ func cloneValuePointer[T any](pointer *T) *T {
 	return &value
 }
 
-// messagePersistenceResult retains a post-commit failure until the admission lease releases.
-type messagePersistenceResult struct{ todoError error }
+// messagePersistenceResult retains post-commit work until the admission lease releases.
+type messagePersistenceResult struct {
+	todoError     error
+	spanCommit    spantrack.CommitResult
+	closedSpanIDs []string
+}
+
+func (h *OutputHandler) persistMessageRow(
+	ctx context.Context,
+	agentID string,
+	agentProvider leapmuxv1.AgentProvider,
+	source leapmuxv1.MessageSource,
+	content agent.MessageContent,
+	span agent.SpanInfo,
+	tracker *SpanTracker,
+) (messageWrite, int64, bool, messagePersistenceResult, error) {
+	if h.db == nil {
+		return messageWrite{}, 0, false, messagePersistenceResult{}, errors.New("the output handler has no database")
+	}
+	var owner *transcriptOwner
+	if content.Publication != nil {
+		owner, _ = content.Publication.Owner().(*transcriptOwner)
+	}
+	effectiveSpan := span
+	if owner != nil {
+		effectiveSpan = owner.span
+	}
+	liveTracker := tracker
+	if liveTracker == nil {
+		if owner != nil && owner.sink != nil {
+			liveTracker = owner.sink.currentSpanTracker()
+		} else {
+			liveTracker = h.trackerForSnapshot(agentID)
+		}
+	}
+	liveCurrent := owner == nil || owner.ownsLiveSpans(liveTracker)
+	recomputeSnapshot := liveTracker != nil && liveCurrent && (owner == nil || owner.captureMode.usesLiveSpanSnapshot())
+
+	var transition spantrack.SpanTransition
+	if liveCurrent && liveTracker != nil {
+		transition = effectiveSpan.Transition()
+	}
+
+	var depth, spanColor int32
+	spanLines := "[]"
+	if !recomputeSnapshot {
+		if owner != nil {
+			depth, spanColor, spanLines = owner.depth, owner.spanColor, owner.spanLines
+			if spanLines == "" {
+				spanLines = "[]"
+			}
+		} else if liveTracker != nil {
+			depth, spanColor, spanLines = snapshotSpanGeometry(liveTracker, effectiveSpan)
+		}
+	}
+	write := h.prepareMessageWithSpanLines(agentID, agentProvider, source, content, effectiveSpan, depth, spanColor, spanLines)
+
+	if !recomputeSnapshot && transition.IsZero() {
+		seq, err := createMessageRow(ctx, h.queries, write.params)
+		if errors.Is(err, sql.ErrNoRows) && content.IdempotencyKey != "" {
+			return messageWrite{}, 0, false, messagePersistenceResult{}, nil
+		}
+		if err != nil {
+			return messageWrite{}, 0, false, messagePersistenceResult{}, err
+		}
+		// Retired frame-authority owners (such as a superseded Claude session
+		// draining buffered output) commit row-coupled transitions onto their
+		// own retired SpanTracker without touching the active live tracker.
+		if owner != nil && owner.frameAuthority && owner.tracker != nil && !liveCurrent {
+			if owner.tracker != liveTracker || owner.sink == nil || !owner.sink.registeredCurrent() || owner.sink.turnPublisherSink().processOutputRetired.Load() {
+				if retiredTransition := effectiveSpan.Transition(); !retiredTransition.IsZero() {
+					_, _ = owner.tracker.Commit(retiredTransition, func() error { return nil })
+				}
+			}
+		}
+		return write, seq, true, messagePersistenceResult{}, nil
+	}
+
+	tx, err := h.db.BeginTx(ctx, nil)
+	if err != nil {
+		return messageWrite{}, 0, false, messagePersistenceResult{}, err
+	}
+	defer func() { _ = tx.Rollback() }()
+
+	var req *spantrack.SnapshotRequest
+	if recomputeSnapshot {
+		req = &spantrack.SnapshotRequest{
+			ParentSpanID:    effectiveSpan.ParentSpanID,
+			ConnectorSpanID: resolveConnectorSpanID(effectiveSpan),
+			Closing:         effectiveSpan.Closing,
+		}
+	}
+	var (
+		seq       int64
+		duplicate bool
+	)
+	commitResult, err := liveTracker.CommitWithSnapshot(transition, req, func(depth int32, spanLines string, connectorColor int32) error {
+		if recomputeSnapshot {
+			write.setSpanGeometry(depth, resolveSpanColor(effectiveSpan, connectorColor), spanLines)
+		}
+		var insertErr error
+		seq, insertErr = createMessageRow(ctx, h.queries.WithTx(tx), write.params)
+		if errors.Is(insertErr, sql.ErrNoRows) && content.IdempotencyKey != "" {
+			duplicate = true
+			return errDuplicateMessageRow
+		}
+		if insertErr != nil {
+			return insertErr
+		}
+		return tx.Commit()
+	})
+	if duplicate {
+		return messageWrite{}, 0, false, messagePersistenceResult{}, nil
+	}
+	if err != nil {
+		return messageWrite{}, 0, false, messagePersistenceResult{}, err
+	}
+	return write, seq, true, messagePersistenceResult{
+		spanCommit:    commitResult,
+		closedSpanIDs: transition.Close,
+	}, nil
+}
 
 func logTodoPersistenceFailure(agentID, spanType string, err error) {
 	if err != nil {
@@ -2801,18 +3057,14 @@ func (h *OutputHandler) persistPreparedMessage(agentID string, agentProvider lea
 	if event != nil && (content.Publication == nil || content.Publication.Owner().IsCurrent()) {
 		return h.persistMessageWithTodoEvent(agentID, agentProvider, source, content, span, tracker, *event)
 	}
-	write := h.prepareMessage(agentID, agentProvider, source, content, span, tracker)
-	seq, err := createMessageRow(bgCtx(), h.queries, write.params)
-	if errors.Is(err, sql.ErrNoRows) && content.IdempotencyKey != "" {
-		return messagePersistenceResult{}, nil
-	}
-	if err != nil {
+	write, seq, inserted, result, err := h.persistMessageRow(bgCtx(), agentID, agentProvider, source, content, span, tracker)
+	if err != nil || !inserted {
 		return messagePersistenceResult{}, err
 	}
 	content.WriteReceipt.RecordStoredMessage(seq)
 	content.WriteReceipt.RecordStoredWrite(true)
 	h.publishMessageWrite(write, seq)
-	return messagePersistenceResult{}, nil
+	return result, nil
 }
 
 // publishMessageWrite runs only after the database commits the message.
@@ -2900,13 +3152,8 @@ func (h *OutputHandler) persistMessageWithTodoEvent(
 		}
 	}
 
-	write := h.prepareMessage(agentID, agentProvider, source, content, span, tracker)
-	seq, err := createMessageRow(ctx, h.queries, write.params)
-	if errors.Is(err, sql.ErrNoRows) && content.IdempotencyKey != "" {
-		cache.Mu.Unlock()
-		return messagePersistenceResult{}, nil
-	}
-	if err != nil {
+	write, seq, inserted, result, err := h.persistMessageRow(ctx, agentID, agentProvider, source, content, span, tracker)
+	if err != nil || !inserted {
 		cache.Mu.Unlock()
 		return messagePersistenceResult{}, err
 	}
@@ -2926,12 +3173,13 @@ func (h *OutputHandler) persistMessageWithTodoEvent(
 	content.WriteReceipt.RecordStoredWrite(true)
 	h.publishMessageWrite(write, seq)
 	if todoErr != nil {
-		return messagePersistenceResult{todoError: todoErr}, nil
+		result.todoError = todoErr
+		return result, nil
 	}
 	if mutated {
 		h.enqueueTodoChange(agentID, items)
 	}
-	return messagePersistenceResult{}, nil
+	return result, nil
 }
 
 func withTodoSnapshot(content agent.MessageContent, item todoevents.Item) (agent.MessageContent, error) {

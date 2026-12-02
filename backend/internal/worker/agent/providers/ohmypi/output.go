@@ -968,7 +968,6 @@ func (a *Agent) handleToolEnd(c *conversation, raw []byte) {
 	}); err != nil {
 		slog.Error("omp persist tool_execution_end", "agent_id", a.AgentID(), "error", err)
 	}
-	c.sink.CloseSpan(env.ToolCallID)
 
 	switch env.ToolName {
 	case contracts.OhMyPiToolAsk:
@@ -1038,12 +1037,15 @@ func (a *Agent) persistIncompleteTools(c *conversation, completion agent.Message
 			slog.Warn("omp encode incomplete tool", "agent_id", a.AgentID(), "tool_call_id", id, "error", err)
 			continue
 		}
-		if err := c.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+		err = c.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
 			Original: tool.StartFrame, Supplemental: supplement, Completion: completion,
-		}, agent.SpanInfo{SpanID: id, SpanType: tool.ToolName, Closing: true}); err != nil {
+		}, agent.SpanInfo{SpanID: id, SpanType: tool.ToolName, Closing: true})
+		if err != nil {
 			slog.Error("omp persist incomplete tool", "agent_id", a.AgentID(), "tool_call_id", id, "error", err)
 		}
-		c.sink.CloseSpan(id)
+		if !agent.OutputRetained(err) {
+			c.sink.CloseSpan(id)
+		}
 	}
 }
 

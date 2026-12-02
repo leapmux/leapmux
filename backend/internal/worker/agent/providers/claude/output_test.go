@@ -2415,19 +2415,18 @@ func TestHandleOutput_SubagentResultRoutesAsChildTurnEnd(t *testing.T) {
 	assert.Equal(t, bgtask.StatusSucceeded, tasks[0].Status, "subagent result closes the registry row")
 }
 
-// claudeSpanForEnvelope resolves envelope spans for both transcripts.
+// claudeSpanInfoFor resolves envelope spans for both transcripts.
 // An envelope without a tool block attaches to no span, including these cases:
 //   - Plain assistant text.
 //   - A result.
 //   - An unknown type.
-func TestClaudeSpanForEnvelope(t *testing.T) {
+func TestClaudeSpanInfoFor(t *testing.T) {
 	t.Parallel()
 
-	spanTypeFor := func(id string) string {
-		if id == "tu-known" {
-			return "Read"
-		}
-		return ""
+	newSink := func() *agenttest.Sink {
+		s := &agenttest.Sink{}
+		s.SetSpanType("tu-known", "Read")
+		return s
 	}
 	parse := func(t *testing.T, raw string) *messageEnvelope {
 		t.Helper()
@@ -2436,32 +2435,40 @@ func TestClaudeSpanForEnvelope(t *testing.T) {
 		return &env
 	}
 
-	t.Run("assistant takes the first tool_use", func(t *testing.T) {
+	t.Run("assistant takes the first tool_use and records remaining in ExtraOpens", func(t *testing.T) {
 		env := parse(t, `{"message":{"content":[
 			{"type":"text","text":"hi"},
 			{"type":"tool_use","id":"tu-a","name":"Read"},
+			{"type":"tool_use","id":"tu-b","name":"Bash"},
 			{"type":"tool_use","id":"tu-b","name":"Bash"}
 		]}}`)
-		id, typ, closing := claudeSpanForEnvelope(claudeMsgTypeAssistant, env, spanTypeFor)
-		assert.Equal(t, "tu-a", id, "the FIRST tool_use decides the row's span")
-		assert.Equal(t, "Read", typ)
-		assert.False(t, closing)
+		info := claudeSpanInfoFor(newSink(), claudeMsgTypeAssistant, env, "parent-1")
+		assert.Equal(t, "tu-a", info.SpanID, "the FIRST tool_use decides the row's span")
+		assert.Equal(t, "Read", info.SpanType)
+		assert.True(t, info.Opening)
+		assert.False(t, info.Closing)
+		assert.Equal(t, []agent.SpanOpen{{SpanID: "tu-b", ParentSpanID: "parent-1", SpanType: "Bash"}}, info.ExtraOpens)
 	})
 
-	t.Run("user takes the first tool_result and looks its type up", func(t *testing.T) {
-		env := parse(t, `{"message":{"content":[{"type":"tool_result","tool_use_id":"tu-known"}]}}`)
-		id, typ, closing := claudeSpanForEnvelope(claudeMsgTypeUser, env, spanTypeFor)
-		assert.Equal(t, "tu-known", id)
-		assert.Equal(t, "Read", typ, "the type comes from the transcript's own tracker")
-		assert.True(t, closing, "a tool_result closes its span")
+	t.Run("user takes the first tool_result and records remaining in ExtraCloses", func(t *testing.T) {
+		env := parse(t, `{"message":{"content":[
+			{"type":"tool_result","tool_use_id":"tu-known"},
+			{"type":"tool_result","tool_use_id":"tu-other"},
+			{"type":"tool_result","tool_use_id":"tu-other"}
+		]}}`)
+		info := claudeSpanInfoFor(newSink(), claudeMsgTypeUser, env, "")
+		assert.Equal(t, "tu-known", info.SpanID)
+		assert.Equal(t, "Read", info.SpanType, "the type comes from the transcript's own tracker")
+		assert.True(t, info.Closing, "a tool_result closes its span")
+		assert.Equal(t, []string{"tu-other"}, info.ExtraCloses)
 	})
 
 	t.Run("an unknown tool_use_id yields a blank type, not a guess", func(t *testing.T) {
 		env := parse(t, `{"message":{"content":[{"type":"tool_result","tool_use_id":"tu-gone"}]}}`)
-		id, typ, closing := claudeSpanForEnvelope(claudeMsgTypeUser, env, spanTypeFor)
-		assert.Equal(t, "tu-gone", id)
-		assert.Empty(t, typ)
-		assert.True(t, closing)
+		info := claudeSpanInfoFor(newSink(), claudeMsgTypeUser, env, "")
+		assert.Equal(t, "tu-gone", info.SpanID)
+		assert.Empty(t, info.SpanType)
+		assert.True(t, info.Closing)
 	})
 
 	t.Run("no tool block means no span", func(t *testing.T) {
@@ -2476,19 +2483,21 @@ func TestClaudeSpanForEnvelope(t *testing.T) {
 				if name == "blank result id" {
 					msgType = claudeMsgTypeUser
 				}
-				id, typ, closing := claudeSpanForEnvelope(msgType, parse(t, raw), spanTypeFor)
-				assert.Empty(t, id)
-				assert.Empty(t, typ)
-				assert.False(t, closing)
+				info := claudeSpanInfoFor(newSink(), msgType, parse(t, raw), "")
+				assert.Empty(t, info.SpanID)
+				assert.Empty(t, info.SpanType)
+				assert.False(t, info.Opening)
+				assert.False(t, info.Closing)
 			})
 		}
 	})
 
 	t.Run("a result envelope belongs to no span", func(t *testing.T) {
 		env := parse(t, `{"message":{"content":[{"type":"tool_use","id":"tu-a","name":"Read"}]}}`)
-		id, _, closing := claudeSpanForEnvelope(claudeMsgTypeResult, env, spanTypeFor)
-		assert.Empty(t, id, "a turn-end envelope is not a tool row")
-		assert.False(t, closing)
+		info := claudeSpanInfoFor(newSink(), claudeMsgTypeResult, env, "")
+		assert.Empty(t, info.SpanID, "a turn-end envelope is not a tool row")
+		assert.False(t, info.Opening)
+		assert.False(t, info.Closing)
 	})
 }
 
@@ -3935,4 +3944,51 @@ func (s *claudeChildCloseOrderSink) ChildSink(childID string) agent.ProviderServ
 		s.onChildSink(childID)
 	}
 	return s.ProviderServices.ChildSink(childID)
+}
+
+func TestClaudeSpanInfoForMixedSpawnAndMultiToolEnvelope(t *testing.T) {
+	t.Parallel()
+
+	sink := &agenttest.Sink{}
+
+	var mixedSpawnEnv messageEnvelope
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"assistant","message":{"content":[`+
+		`{"type":"tool_use","id":"spawn-1","name":"Agent","input":{}},`+
+		`{"type":"tool_use","id":"bash-1","name":"Bash","input":{}},`+
+		`{"type":"tool_use","id":"bash-1","name":"Bash","input":{}}`+
+		`]}}`), &mixedSpawnEnv))
+	mixed := claudeSpanInfoFor(sink, claudeMsgTypeAssistant, &mixedSpawnEnv, "parent-1")
+	assert.Equal(t, "spawn-1", mixed.SpanID)
+	assert.True(t, mixed.NoSpan)
+	assert.False(t, mixed.Opening)
+	assert.Zero(t, mixed.SpanColor)
+	assert.Equal(t, []agent.SpanOpen{{SpanID: "bash-1", ParentSpanID: "parent-1", SpanType: "Bash"}}, mixed.ExtraOpens)
+	assert.Empty(t, mixed.ExtraCloses)
+
+	var multiToolEnv messageEnvelope
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"assistant","message":{"content":[`+
+		`{"type":"tool_use","id":"r-1","name":"Read","input":{}},`+
+		`{"type":"tool_use","id":"b-1","name":"Bash","input":{}},`+
+		`{"type":"tool_use","id":"b-1","name":"Bash","input":{}}`+
+		`]}}`), &multiToolEnv))
+	multi := claudeSpanInfoFor(sink, claudeMsgTypeAssistant, &multiToolEnv, "")
+	assert.Equal(t, "r-1", multi.SpanID)
+	assert.True(t, multi.Opening)
+	assert.False(t, multi.NoSpan)
+	assert.Positive(t, multi.SpanColor)
+	assert.Equal(t, []agent.SpanOpen{{SpanID: "b-1", SpanType: "Bash"}}, multi.ExtraOpens)
+	assert.Empty(t, multi.ExtraCloses)
+
+	var multiResultEnv messageEnvelope
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"user","message":{"content":[`+
+		`{"type":"tool_result","tool_use_id":"r-1","content":"ok"},`+
+		`{"type":"tool_result","tool_use_id":"b-1","content":"ok"},`+
+		`{"type":"tool_result","tool_use_id":"b-1","content":"dup"}`+
+		`]}}`), &multiResultEnv))
+	closed := claudeSpanInfoFor(sink, claudeMsgTypeUser, &multiResultEnv, "")
+	assert.Equal(t, "r-1", closed.SpanID)
+	assert.True(t, closed.Closing)
+	assert.False(t, closed.Opening)
+	assert.Empty(t, closed.ExtraOpens)
+	assert.Equal(t, []string{"b-1"}, closed.ExtraCloses)
 }

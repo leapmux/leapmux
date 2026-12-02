@@ -154,6 +154,21 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 			},
 		},
 		{
+			name:  "HasOpenAgentForNativeSessionByResumeHandle",
+			index: "idx_agents_open_resume_handle",
+			seek:  "SEARCH a USING INDEX idx_agents_open_resume_handle",
+			run: func(t *testing.T) {
+				open, err := q.HasOpenAgentForNativeSession(t.Context(),
+					queries.HasOpenAgentForNativeSessionParams{
+						AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
+						SessionID:     "/sessions/s1.jsonl",
+						TargetAgentID: "target",
+					})
+				require.NoError(t, err)
+				assert.False(t, open)
+			},
+		},
+		{
 			name:  "FindClosedAgentWithTranscriptForNativeSession",
 			index: "idx_agents_closed_native_session",
 			seek:  "SEARCH a USING INDEX idx_agents_closed_native_session",
@@ -163,6 +178,20 @@ func TestQueriesRepeatTheirPartialIndexPredicate(t *testing.T) {
 						AgentProvider:  leapmuxv1.AgentProvider_AGENT_PROVIDER_DIRAC,
 						WorkingDir:     "/work/project",
 						AgentSessionID: "native-session",
+					})
+				require.ErrorIs(t, err, sql.ErrNoRows)
+			},
+		},
+		{
+			name:  "FindClosedAgentWithTranscriptForNativeSessionByResumeHandle",
+			index: "idx_agents_closed_resume_handle",
+			seek:  "SEARCH a USING INDEX idx_agents_closed_resume_handle",
+			run: func(t *testing.T) {
+				_, err := q.FindClosedAgentWithTranscriptForNativeSession(t.Context(),
+					queries.FindClosedAgentWithTranscriptForNativeSessionParams{
+						AgentProvider:  leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
+						WorkingDir:     "/work/project",
+						AgentSessionID: "/sessions/s1.jsonl",
 					})
 				require.ErrorIs(t, err, sql.ErrNoRows)
 			},

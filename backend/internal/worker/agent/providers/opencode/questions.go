@@ -768,6 +768,7 @@ func (q *openCodeQuestions) publish(ctx context.Context, properties json.RawMess
 		SessionID string `json:"sessionID"`
 		Tool      struct {
 			MessageID string `json:"messageID"`
+			CallID    string `json:"callID"`
 		} `json:"tool"`
 	}
 	if err := json.Unmarshal(properties, &question); err != nil || question.ID == "" {
@@ -829,6 +830,7 @@ func (q *openCodeQuestions) publish(ctx context.Context, properties json.RawMess
 		Payload:        payload,
 		AgentSessionID: question.SessionID,
 		NativeTurnID:   nativeTurnID,
+		SpanID:         question.Tool.CallID,
 	}); err != nil {
 		q.forgetIf(requestID, pending)
 		q.rejectUnpublished(ctx, question.ID, requestID, err)

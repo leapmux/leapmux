@@ -485,7 +485,7 @@ func TestFinalizeControlResponseRetainsBlockingRequestOnCommitFailure(t *testing
 		RequestPayload:  stored.Payload,
 		ResponseContent: response,
 		ResolvedContent: response,
-	})
+	}, true, "")
 	require.NoError(t, err)
 	require.NotEmpty(t, deliveryID)
 	_, err = svc.Queries.SetControlDeliveryState(t.Context(), db.SetControlDeliveryStateParams{

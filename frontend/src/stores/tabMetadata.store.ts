@@ -90,6 +90,7 @@ export interface AgentMeta {
   agentProvider?: AgentProvider | undefined
   agentStatus?: AgentStatus | undefined
   agentSessionId?: string | undefined
+  resumeHandle?: string | undefined
   optionValues?: Record<string, string> | undefined
   optionGroups?: AvailableOptionGroup[] | undefined
   /**

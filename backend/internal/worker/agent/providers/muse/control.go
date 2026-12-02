@@ -21,6 +21,7 @@ import (
 type controlParams struct {
 	SessionID   string          `json:"sessionId"`
 	TurnID      string          `json:"turnId"`
+	ItemID      string          `json:"itemId"`
 	ApprovalID  string          `json:"approvalId"`
 	UserInputID string          `json:"userInputId"`
 	Requirement json.RawMessage `json:"currentRequirementId"`
@@ -31,6 +32,7 @@ type controlParams struct {
 type controlState struct {
 	key             string
 	fingerprint     [32]byte
+	spanID          string
 	published       bool
 	responding      bool
 	automaticFailed bool
@@ -54,6 +56,7 @@ type controlRecord struct {
 	state            *sessionState
 	sessionID        string
 	turnID           string
+	spanID           string
 	nativeID         string
 	key              string
 	fingerprint      [32]byte
@@ -137,12 +140,19 @@ func (a *Agent) publishControl(line *providerkit.ParsedLine) {
 		a.stateMu.Unlock()
 		return
 	}
+	spanID := params.ItemID
+	if spanID == "" {
+		spanID = previous.spanID
+	}
 	a.stateMu.Unlock()
+	if spanID == "" {
+		spanID = a.queuedControlSpanID(state, nativeID)
+	}
 	var automaticReply map[string]any
 	if validControlRequestMethod(line.Method, params) {
 		automaticReply = onceApprovalReply(params)
 	}
-	a.enqueueControl(&controlRecord{kind: controlPublish, state: state, sessionID: params.SessionID, turnID: params.TurnID, nativeID: nativeID, key: key,
+	a.enqueueControl(&controlRecord{kind: controlPublish, state: state, sessionID: params.SessionID, turnID: params.TurnID, spanID: spanID, nativeID: nativeID, key: key,
 		fingerprint: fingerprint, raw: slices.Clone(line.Raw), automaticReply: automaticReply, publicationReady: make(chan struct{})})
 }
 
@@ -174,6 +184,18 @@ func (a *Agent) queuedControlKey(state *sessionState, nativeID string) string {
 		record := a.controlQueue[index]
 		if record.kind == controlPublish && record.state == state && record.nativeID == nativeID {
 			return record.key
+		}
+	}
+	return ""
+}
+
+func (a *Agent) queuedControlSpanID(state *sessionState, nativeID string) string {
+	a.controlMu.Lock()
+	defer a.controlMu.Unlock()
+	for index := len(a.controlQueue) - 1; index >= 0; index-- {
+		record := a.controlQueue[index]
+		if record.kind == controlPublish && record.state == state && record.nativeID == nativeID && record.spanID != "" {
+			return record.spanID
 		}
 	}
 	return ""
@@ -284,7 +306,7 @@ func (a *Agent) applyControlRecord(record *controlRecord) bool {
 		if a.installControlPublication(record, false) {
 			return true
 		}
-		request := agent.ControlRequest{AgentSessionID: record.sessionID, NativeTurnID: record.turnID, RequestID: record.key, Payload: slices.Clone(record.raw)}
+		request := agent.ControlRequest{AgentSessionID: record.sessionID, NativeTurnID: record.turnID, RequestID: record.key, SpanID: record.spanID, Payload: slices.Clone(record.raw)}
 		if err := record.state.sink.PublishControlRequest(request); err != nil {
 			if a.installControlPublication(record, false) {
 				return true
@@ -320,7 +342,10 @@ func (a *Agent) installControlPublication(record *controlRecord, published bool)
 	if record.state.controls == nil {
 		record.state.controls = make(map[string]controlState)
 	}
-	next := controlState{key: record.key, fingerprint: record.fingerprint, published: published, automaticReply: record.automaticReply}
+	next := controlState{key: record.key, fingerprint: record.fingerprint, spanID: record.spanID, published: published, automaticReply: record.automaticReply}
+	if next.spanID == "" {
+		next.spanID = previous.spanID
+	}
 	if !published {
 		next.raw = slices.Clone(record.raw)
 	}

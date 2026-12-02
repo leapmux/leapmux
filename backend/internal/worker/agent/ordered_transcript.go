@@ -210,6 +210,7 @@ func PersistTranscriptBatch(writer TranscriptServices, messages []TranscriptMess
 	messages = slices.Clone(messages)
 	for i := range messages {
 		messages[i].Content = messages[i].Content.Clone()
+		messages[i].Span = messages[i].Span.Clone()
 	}
 	for _, message := range messages {
 		if err := validateOrderedContent(message.Source, message.Content); err != nil {
@@ -562,8 +563,16 @@ func OutputQueueFor(writer TranscriptServices) *OutputQueue {
 		return value.transcript.queue
 	case orderedTranscript:
 		return value.queue
-	case providerServices:
+	case modelProgressResetTranscript:
 		return OutputQueueFor(value.TranscriptServices)
+	case providerServices:
+		if queue := OutputQueueFor(value.TranscriptServices); queue != nil {
+			return queue
+		}
+		if value.OutputEffectServices != nil {
+			return value.OutputQueue()
+		}
+		return nil
 	default:
 		if owner, ok := writer.(interface{ OutputQueue() *OutputQueue }); ok {
 			return owner.OutputQueue()
@@ -573,7 +582,8 @@ func OutputQueueFor(writer TranscriptServices) *OutputQueue {
 }
 
 // RetainSteerResolution orders the input row between the native output that
-// preceded and followed the echo. Retries keep the original publisher and span context.
+// preceded and followed the echo. Retries keep the original publisher, and
+// span lines are snapshotted live inside the input-queue SQLite transaction.
 func RetainSteerResolution(writer ProviderServices, resolution SteerResolution) error {
 	run := writer.CaptureSteerResolution(resolution)
 	if queue := OutputQueueFor(writer); queue != nil {
@@ -587,12 +597,14 @@ func RetainSteerResolution(writer ProviderServices, resolution SteerResolution) 
 func DirectTranscript(writer TranscriptServices) TranscriptServices {
 	switch value := writer.(type) {
 	case *orderedProviderServices:
-		return directForQueue(nil, value.ProviderServices)
+		direct, _ := directForQueue(nil, value.ProviderServices)
+		return direct
 	case orderedTranscript:
 		return value.TranscriptServices
 	default:
 		if services, ok := writer.(ProviderServices); ok {
-			return directForQueue(nil, services)
+			direct, _ := directForQueue(nil, services)
+			return direct
 		}
 		return writer
 	}
@@ -602,34 +614,39 @@ type directForQueueProvider interface {
 	DirectProviderServicesForQueue(queue *OutputQueue) (ProviderServices, bool)
 }
 
-func directForQueue(queue *OutputQueue, services ProviderServices) ProviderServices {
+func directForQueue(queue *OutputQueue, services ProviderServices) (ProviderServices, bool) {
+	unwrappedAny := false
 	for {
 		if ordered, ok := services.(*orderedProviderServices); ok {
 			if queue != nil && ordered.transcript.queue != queue && ordered.transcript.queue.HasPending() {
 				panic("cannot replace an output queue while it owns pending writes")
 			}
 			services = ordered.ProviderServices
+			unwrappedAny = true
 			continue
 		}
 		if composed, ok := services.(providerServices); ok {
 			if next, unwrapped := composed.directForQueue(queue); unwrapped && next != nil {
 				services = next
+				unwrappedAny = true
 				continue
 			}
 		}
 		if provider, ok := services.(directForQueueProvider); ok {
 			if next, unwrapped := provider.DirectProviderServicesForQueue(queue); unwrapped && next != nil {
 				services = next
+				unwrappedAny = true
 				continue
 			}
 		}
-		return services
+		return services, unwrappedAny
 	}
 }
 
 // DirectProviderServices exposes provider effects when a sequence already owns their order.
 func DirectProviderServices(services ProviderServices) ProviderServices {
-	return directForQueue(nil, services)
+	direct, _ := directForQueue(nil, services)
+	return direct
 }
 
 // DecorateProviderServices wraps inner with wrap while keeping any outer
@@ -640,7 +657,7 @@ func DecorateProviderServices(inner ProviderServices, wrap func(direct ProviderS
 		return inner
 	}
 	if queue := OutputQueueFor(inner); queue != nil {
-		if direct := directForQueue(queue, inner); direct != inner {
+		if direct, unwrapped := directForQueue(queue, inner); unwrapped {
 			return NewOrderedProviderServices(queue, wrap(direct))
 		}
 	}
@@ -789,7 +806,8 @@ type orderedProviderServices struct {
 }
 
 // NewOrderedProviderServices orders transcript writes and their dependent lifecycle effects.
-// Live progress and span tracking remain immediate. CaptureTranscript keeps each row's original span snapshot.
+// OpenSpan, CloseSpan, and ResetSpans follow transcript submission order.
+// Live progress, span types, and color reservations remain immediate.
 func NewOrderedProviderServices(queue *OutputQueue, inner ProviderServices) ProviderServices {
 	if queue == nil {
 		queue = &OutputQueue{}
@@ -797,7 +815,7 @@ func NewOrderedProviderServices(queue *OutputQueue, inner ProviderServices) Prov
 	if existing, ok := inner.(*orderedProviderServices); ok && existing.transcript.queue == queue {
 		return existing
 	}
-	inner = directForQueue(queue, inner)
+	inner, _ = directForQueue(queue, inner)
 	return &orderedProviderServices{ProviderServices: inner, transcript: orderedTranscript{TranscriptServices: inner, queue: queue}}
 }
 
@@ -841,8 +859,22 @@ func (services *orderedProviderServices) submitEffect(label string, effect func(
 	}
 }
 
+func isSpanOwnerCurrent(captured MessageContent) bool {
+	if captured.Publication == nil {
+		return true
+	}
+	owner := captured.Publication.Owner()
+	if owner == nil {
+		return true
+	}
+	if spanOwner, ok := owner.(interface{ IsSpanCurrent() bool }); ok {
+		return spanOwner.IsSpanCurrent()
+	}
+	return owner.IsSessionCurrent()
+}
+
 func (services *orderedProviderServices) after(label string, effect func()) {
-	captured := services.CaptureMessage(MessageContent{}, SpanInfo{})
+	captured := services.CaptureMessage(MessageContent{AuthorityOnly: true}, SpanInfo{})
 	err := services.transcript.submit(label, func() error {
 		if captured.Publication == nil || captured.Publication.Owner().IsCurrent() {
 			effect()
@@ -851,6 +883,34 @@ func (services *orderedProviderServices) after(label string, effect func()) {
 	})
 	if err != nil && !errors.Is(err, ErrOutputInFlight) {
 		slog.Error("retain dependent output effect", "effect", label, "error", err)
+	}
+}
+
+func (services *orderedProviderServices) afterSpan(label string, effect func()) {
+	captured := services.CaptureMessage(MessageContent{AuthorityOnly: true}, SpanInfo{})
+	services.transcript.queue.RunOrAppendDeferred(nil, label, func() {
+		if isSpanOwnerCurrent(captured) {
+			effect()
+		}
+	})
+}
+
+func (services *orderedProviderServices) OpenSpan(spanID, parentSpanID string) {
+	services.afterSpan("open span", func() { services.ProviderServices.OpenSpan(spanID, parentSpanID) })
+}
+
+func (services *orderedProviderServices) CloseSpan(spanID string) {
+	services.afterSpan("close span", func() { services.ProviderServices.CloseSpan(spanID) })
+}
+
+func (services *orderedProviderServices) ResetSpans() {
+	services.afterSpan("reset spans", func() { services.ProviderServices.ResetSpans() })
+}
+
+func (services *orderedProviderServices) SetSpanType(spanID, spanType string) {
+	services.ProviderServices.SetSpanType(spanID, spanType)
+	if services.transcript.queue.HasPending() {
+		services.afterSpan("set span type", func() { services.ProviderServices.SetSpanType(spanID, spanType) })
 	}
 }
 

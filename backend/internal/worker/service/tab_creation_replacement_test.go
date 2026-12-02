@@ -136,8 +136,10 @@ func TestCreationReplacement_AgentEntryPointsWaitForTheOriginalCheckpoint(t *tes
 					item.PrepareContext = true
 					item.TargetMode = "acceptEdits"
 					require.NoError(t, dbtest.StoreControlResponse(h.ctx, svc.DB, db.ControlResponseAnswer{AgentID: id, RequestID: "approval", ClaimToken: "claim", State: storedStateCompleted, InputID: item.ID, AgentSessionID: "original-session", PlanApprovalSettings: []byte(`{"permissionMode":"acceptEdits","clearContext":true}`)}))
+					h.callers.Go(func() { done <- (&agentInputQueueAdapter{svc: svc}).PrepareContext(item) })
+				} else {
+					h.callers.Go(func() { _, err := (&agentInputQueueAdapter{svc: svc}).Dispatch(item); done <- err })
 				}
-				h.callers.Go(func() { _, err := (&agentInputQueueAdapter{svc: svc}).Dispatch(item); done <- err })
 			}
 			h.awaitReplacementRead(t)
 			assert.Equal(t, int32(1), starts.Load())

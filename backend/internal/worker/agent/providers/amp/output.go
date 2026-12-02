@@ -443,9 +443,6 @@ func (a *Agent) openToolCall(block ampBlock, content agent.MessageContent) {
 	a.tools[block.ID] = tool
 	a.mu.Unlock()
 	a.bumpExportGen()
-	// A permission request can arrive before the agent reads this line. The
-	// request waits for the call to appear.
-	a.bridge.noteToolCall()
 
 	if tool.subagent {
 		a.openSubagentRow(tool)
@@ -453,6 +450,12 @@ func (a *Agent) openToolCall(block ampBlock, content agent.MessageContent) {
 	if err := providerkit.OpenToolSpan(a.sink, content, block.ID, block.Name, false); err != nil {
 		slog.Error("amp persist tool call", "agent_id", a.agentID, "tool", block.Name, "error", err)
 	}
+	// Mark opened and wake waiting permission requests after OpenToolSpan
+	// completes (even on persistence error, so a waiting request never starves).
+	a.mu.Lock()
+	tool.opened = true
+	a.mu.Unlock()
+	a.bridge.noteToolCall()
 }
 
 // closeToolCall persists one tool result and closes its span.
@@ -484,7 +487,6 @@ func (a *Agent) closeToolCall(block ampBlock, row []byte) {
 	}); err != nil {
 		slog.Error("amp persist tool result", "agent_id", a.agentID, "tool", name, "error", err)
 	}
-	a.sink.CloseSpan(block.ToolUseID)
 	if tool == nil {
 		return
 	}
@@ -600,15 +602,20 @@ func (a *Agent) takeOpenToolsLocked() []*openTool {
 // call did not finish, so the transcript never holds a line Amp did not print.
 func (a *Agent) closeIncompleteTools(open []*openTool, completion agent.MessageCompletion) {
 	for _, tool := range open {
+		retained := false
 		if !a.discarding() {
-			if err := a.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+			err := a.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
 				Original:   tool.row,
 				Completion: completion,
-			}, agent.SpanInfo{SpanID: tool.id, SpanType: tool.name, Closing: true}); err != nil {
+			}, agent.SpanInfo{SpanID: tool.id, SpanType: tool.name, Closing: true})
+			if err != nil {
 				slog.Error("amp persist incomplete tool", "agent_id", a.agentID, "tool", tool.name, "error", err)
 			}
+			retained = agent.OutputRetained(err)
 		}
-		a.sink.CloseSpan(tool.id)
+		if !retained {
+			a.sink.CloseSpan(tool.id)
+		}
 		if tool.subagent {
 			a.closeSubagentRow(tool.id, agent.IncompleteTaskStatus(completion))
 		}

@@ -10,6 +10,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"github.com/leapmux/leapmux/internal/util/testutil"
 )
 
 // pausedCapturedBatch holds the actual reservation callback after it observes
@@ -271,4 +273,144 @@ func (queueReservationTranscript) ReserveTranscriptOutput(queue *OutputQueue, wr
 
 func (queueReservationTranscript) ValidateTranscriptOutput(ticket *OutputTicket) error {
 	return ValidateTranscriptOutputTicket(ticket)
+}
+
+func TestOutputQueueDeferredWakeResumesTheCurrentDrainer(t *testing.T) {
+	t.Parallel()
+	t.Run("deferred write retries once when owner signals readiness", func(t *testing.T) {
+		t.Parallel()
+		var queue OutputQueue
+		owner := NewOutputOwner()
+		lockHeld := atomic.Bool{}
+		lockHeld.Store(true)
+		entered, release := make(chan struct{}), make(chan struct{})
+		resume := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(resume)
+		var attempts atomic.Int32
+		ticket := queue.Append(OutputWrite{
+			Owner: owner,
+			Label: "write deferred behind provider lock",
+			Run: func() error {
+				n := attempts.Add(1)
+				if n > 2 {
+					return errors.New("the queue repeated a deferred write without another wake")
+				}
+				if lockHeld.Load() {
+					if n == 1 {
+						close(entered)
+						<-release
+					}
+					return ErrOutputDeferred
+				}
+				return nil
+			},
+		})[0]
+		done := make(chan error, 1)
+		go func() { done <- queue.Flush() }()
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("the deferred write callback did not start")
+		}
+		// Release the provider lock and wake the owner while the drainer is still returning its lock error.
+		lockHeld.Store(false)
+		require.ErrorIs(t, queue.FlushOwnerAfterReady(owner), ErrOutputInFlight)
+		resume()
+		select {
+		case err := <-done:
+			require.NoError(t, err)
+		case <-ctx.Done():
+			t.Fatal("the output drainer did not finish after release")
+		}
+		assert.EqualValues(t, 2, attempts.Load())
+		assert.True(t, ticket.Done())
+		assert.False(t, queue.HasPending())
+	})
+
+	t.Run("non-deferred storage error does not retry on owner wake", func(t *testing.T) {
+		t.Parallel()
+		var queue OutputQueue
+		owner := NewOutputOwner()
+		entered, release := make(chan struct{}), make(chan struct{})
+		resume := sync.OnceFunc(func() { close(release) })
+		t.Cleanup(resume)
+		var attempts atomic.Int32
+		ticket := queue.Append(OutputWrite{
+			Owner: owner,
+			Label: "storage write fails",
+			Run: func() error {
+				if attempts.Add(1) == 1 {
+					close(entered)
+					<-release
+				}
+				return assert.AnError
+			},
+		})[0]
+		done := make(chan error, 1)
+		go func() { done <- queue.Flush() }()
+		ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
+		defer cancel()
+		select {
+		case <-entered:
+		case <-ctx.Done():
+			t.Fatal("the failing write callback did not start")
+		}
+		require.ErrorIs(t, queue.FlushOwnerAfterReady(owner), ErrOutputInFlight)
+		resume()
+		select {
+		case err := <-done:
+			require.ErrorIs(t, err, assert.AnError)
+		case <-ctx.Done():
+			t.Fatal("the output drainer did not finish after release")
+		}
+		assert.EqualValues(t, 1, attempts.Load())
+		assert.False(t, ticket.Done())
+		assert.True(t, queue.HasPending())
+	})
+
+	t.Run("uncontested deferred write schedules the retry timer", func(t *testing.T) {
+		t.Parallel()
+		var queue OutputQueue
+		clock := testutil.NewQuartzMock(t)
+		ctx := testutil.DeadlineContext(t)
+		trap := clock.Trap().NewTimer(OutputRetryTimerTag)
+		t.Cleanup(trap.Close)
+		t.Cleanup(queue.StopRetries)
+		queue.ConfigureRetry(ctx, clock, nil)
+
+		var attempts atomic.Int32
+		ticket := queue.Append(OutputWrite{
+			Owner: NewOutputOwner(),
+			Label: "deferred write retries on timer",
+			Run: func() error {
+				if attempts.Add(1) == 1 {
+					return ErrOutputDeferred
+				}
+				return nil
+			},
+		})[0]
+
+		require.ErrorIs(t, queue.Flush(), ErrOutputDeferred)
+		assert.False(t, ticket.Done())
+		assert.True(t, queue.HasPending())
+		assert.Equal(t, outputRetryDelay, testutil.WaitForTimer(t, ctx, trap))
+		clock.Advance(outputRetryDelay).MustWait(ctx)
+		require.NoError(t, queue.WaitForAdmittedWrites(ctx))
+		assert.EqualValues(t, 2, attempts.Load())
+		assert.True(t, ticket.Done())
+		assert.False(t, queue.HasPending())
+	})
+
+	t.Run("RunOrAppendDeferred ignores nil callback", func(t *testing.T) {
+		t.Parallel()
+		var queue OutputQueue
+		queue.RunOrAppendDeferred(NewOutputOwner(), "noop", nil)
+		assert.False(t, queue.HasPending())
+		var ran bool
+		queue.RunOrAppendDeferred(NewOutputOwner(), "follow-up", func() { ran = true })
+		assert.True(t, ran)
+		assert.False(t, queue.HasPending())
+	})
 }

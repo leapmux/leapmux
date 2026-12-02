@@ -36,6 +36,7 @@ type antigravityControl struct {
 	cascadeID    string
 	trajectoryID string
 	executionID  string
+	spanID       string
 	stepIndex    int
 	kind         antigravityControlKind
 	// payload is the request that the Worker stores and shows.
@@ -63,7 +64,7 @@ type antigravityControl struct {
 // a waiting step requests. It fails for an interaction that LeapMux cannot
 // answer, and for a step whose trajectory the cascade's stream has not
 // stated yet, because an answer must state that trajectory.
-func newInteractionControl(cascadeID, trajectoryID string, index int, step antigravityStep) (*antigravityControl, error) {
+func newInteractionControl(cascadeID, trajectoryID string, index int, step antigravityStep, spanID string) (*antigravityControl, error) {
 	kind, err := interactionKind(step.RequestedInteraction)
 	if err != nil {
 		return nil, err
@@ -93,8 +94,8 @@ func newInteractionControl(cascadeID, trajectoryID string, index int, step antig
 	}
 	control := &antigravityControl{
 		requestID: address.requestID(), instanceID: id.Generate(), cascadeID: cascadeID, trajectoryID: trajectoryID,
-		executionID: step.Metadata.ExecutionID,
-		stepIndex:   index, kind: kind, payload: payload,
+		executionID: step.Metadata.ExecutionID, spanID: spanID,
+		stepIndex: index, kind: kind, payload: payload,
 		interaction: step.RequestedInteraction, completedInteractions: len(step.CompletedInteractions),
 	}
 	if kind == antigravityControlPermission {
@@ -130,7 +131,7 @@ func (c *antigravityControl) matchesStep(trajectoryID string, index int, step an
 // A repeated frame of a registered interaction retries what its control has
 // not done yet. Any other interaction replaces the step's control, because the
 // language server no longer waits for an answer to the earlier one.
-func (a *Agent) registerInteraction(state *cascadeState, index int, step antigravityStep) {
+func (a *Agent) registerInteraction(state *cascadeState, index int, step antigravityStep, spanID string) {
 	a.Mu.Lock()
 	trajectoryID := state.trajectoryID
 	existing := state.controls[index]
@@ -162,7 +163,7 @@ func (a *Agent) registerInteraction(state *cascadeState, index int, step antigra
 		mode = a.mode
 		a.Mu.Unlock()
 		if control == nil || control.trajectoryID != trajectoryID {
-			control, err = newInteractionControl(state.id, trajectoryID, index, step)
+			control, err = newInteractionControl(state.id, trajectoryID, index, step, spanID)
 			if err != nil {
 				a.refuseInteraction(state, index, err)
 				return
@@ -288,8 +289,10 @@ func (a *Agent) publishControl(state *cascadeState, control *antigravityControl)
 		RequestID: control.requestID, InstanceID: control.instanceID, Payload: control.payload, AgentSessionID: owner.id,
 	}
 	if owner == state {
-		// A child's execution is no turn of the tab that holds its request.
+		// A child's execution and spans belong to the child cascade, not the
+		// tab that holds its request.
 		request.NativeTurnID = control.executionID
+		request.SpanID = control.spanID
 	}
 	publicationOwner := agent.NewOutputOwner()
 	bindOwner := agent.NewOutputOwner()

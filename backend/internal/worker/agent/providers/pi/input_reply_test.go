@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
@@ -674,5 +675,64 @@ func TestPiToolExecutionPlanCompleteGating(t *testing.T) {
 		assert.Equal(t, map[agent.NativeInputReceipt]leapmuxv1.AgentInputTurnOutcome{
 			receipt: leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_UNPROVED,
 		}, base.NativeReplyRetirements())
+	})
+}
+
+func TestPiReplyAndStateRefreshHandleSessionRelocation(t *testing.T) {
+	t.Parallel()
+
+	t.Run("reply run stays matched and completes after same-session handle relocation", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{}
+		a := newPiAgentWithSink(agent.NewProviderServices(sink))
+		a.sessionID = "sess-reloc"
+		a.sessionFile = "/orig/sess-reloc.jsonl"
+		setPiReplyWriter(t, a, func(id string) { a.HandleOutput(piReplyResponse(id, "started")) })
+		receipt, err := a.SendInput("Keep reply across move", nil)
+		require.NoError(t, err)
+		a.HandleOutput([]byte(`{"type":"agent_start"}`))
+
+		// Move session file under the same session ID mid-turn.
+		a.goal.publishMu.Lock()
+		a.Mu.Lock()
+		a.applyPiSessionIdentityLocked("sess-reloc", "/moved/sess-reloc.jsonl")
+		a.Mu.Unlock()
+		a.goal.publishMu.Unlock()
+
+		a.HandleOutput([]byte(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"Done"}]}}`))
+		a.HandleOutput(piSuccessfulReplyEnd)
+		a.HandleOutput([]byte(`{"type":"agent_settled"}`))
+
+		assert.Empty(t, sink.NativeReplyRetirements(), "relocated handle must not retire active reply as UNPROVED")
+		require.Len(t, sink.NativeReplyTurns(), 1)
+		assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED, sink.NativeReplyTurns()[0].Outcome)
+		assert.Equal(t, receipt.TurnID, sink.NativeReplyTurns()[0].TurnID)
+	})
+
+	t.Run("refreshStateAfter publishes moved session handle to sink", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{}
+		a := newPiAgentWithSink(agent.NewProviderServices(sink))
+		a.sessionID = "sess-1"
+		a.sessionFile = "/orig/sess-1.jsonl"
+		sink.UpdateSessionID("sess-1")
+		sink.UpdateSessionHandle("/orig/sess-1.jsonl")
+		setPiInterruptWriter(a, func(data []byte) (int, error) {
+			var command struct {
+				ID   string `json:"id"`
+				Type string `json:"type"`
+			}
+			if err := json.Unmarshal(data, &command); err != nil {
+				return 0, err
+			}
+			if command.Type == CommandGetState {
+				a.HandleOutput([]byte(fmt.Sprintf(`{"type":"response","id":%q,"command":"get_state","success":true,"data":{"sessionId":"sess-1","sessionFile":"/moved/sess-1.jsonl"}}`, command.ID)))
+			}
+			return len(data), nil
+		})
+
+		a.refreshStateAfter(CommandSetModel, time.Second)
+		assert.Equal(t, "sess-1", sink.MessageSessionID(), "refreshStateAfter must keep immutable session ID unchanged")
+		assert.Equal(t, "/moved/sess-1.jsonl", sink.LastResumeHandle(), "refreshStateAfter must publish relocated session handle")
 	})
 }

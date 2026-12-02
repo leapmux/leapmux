@@ -139,3 +139,22 @@ func TestBypassApprovesPendingAndLaterNativeTools(t *testing.T) {
 	}, 30*time.Second, time.Millisecond)
 	assert.Equal(t, 2, sink.PublishedControlCount(), "the later tool needs no manual card")
 }
+
+func TestDeepseekHarnessControlRequestsPropagateSpanID(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.ControlSink{}
+	a := newOfflineAgentServing(t, agent.NewProviderServices(sink), nil)
+
+	approvalReq := []byte(`{"toolName":"Bash","callId":"ds-1","reason":"run"}`)
+	approvalRaw := []byte(`{"type":"waterfall","event":"` + contracts.DeepseekHarnessControlEventApproval + `","eventId":"ev-1","agentId":"native-root","request":` + string(approvalReq) + `}`)
+	require.NoError(t, a.publishNativeControl(contracts.DeepseekHarnessControlEventApproval, "ev-1", "native-root", approvalReq, approvalRaw))
+
+	questionReq := []byte(`{"wait":{"callId":"ds-2"},"questions":[{"id":"q1","question":"Continue?","options":[{"label":"Yes"}]}]}`)
+	questionRaw := []byte(`{"type":"waterfall","event":"` + contracts.DeepseekHarnessControlEventUserQuestions + `","eventId":"ev-2","agentId":"native-root","request":` + string(questionReq) + `}`)
+	require.NoError(t, a.publishNativeControl(contracts.DeepseekHarnessControlEventUserQuestions, "ev-2", "native-root", questionReq, questionRaw))
+
+	published := sink.PublishedControls()
+	require.Len(t, published, 2)
+	assert.Equal(t, "ds-1", published[0].SpanID)
+	assert.Equal(t, "ds-2", published[1].SpanID)
+}

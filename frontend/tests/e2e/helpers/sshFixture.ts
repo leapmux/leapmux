@@ -75,6 +75,8 @@ export interface SshTestDaemonHandle {
   resetKnownHosts: () => void
   /** Write a disposable OpenSSH config file pointing the given aliases at this sshtestd instance. */
   writeConfigForAliases: (configPath: string, aliases: readonly string[]) => void
+  /** Stop sshtestd without stopping detached remote Workers yet. */
+  stopDaemon: () => Promise<void>
   /** Stop any detached remote Worker daemons spawned inside remoteHome. */
   stopDetachedWorkers: () => void
   /** Stop sshtestd and any detached remote Workers (does not delete workDir). */
@@ -334,10 +336,14 @@ export async function startSshTestDaemon(options: SshTestDaemonOptions): Promise
     stopDetachedRemoteWorkers(options.binaryPath, remoteHome)
   }
 
+  const stopDaemon = async () => {
+    if (sshtestdProc)
+      await stopProcess(sshtestdProc)
+  }
+
   const stop = async () => {
     try {
-      if (sshtestdProc)
-        await stopProcess(sshtestdProc)
+      await stopDaemon()
     }
     finally {
       stopDetachedWorkers()
@@ -419,6 +425,7 @@ export async function startSshTestDaemon(options: SshTestDaemonOptions): Promise
       rotateHostKey,
       resetKnownHosts,
       writeConfigForAliases,
+      stopDaemon,
       stopDetachedWorkers,
       stop,
     }
@@ -453,12 +460,17 @@ export async function startSshFixture(): Promise<SshFixtureHandle> {
           ? stopDevServer(devServer)
           : Promise.resolve(),
         daemon
-          ? daemon.stop()
+          ? daemon.stopDaemon()
           : Promise.resolve(),
       ])
     }
     finally {
-      rmSync(workDir, { recursive: true, force: true })
+      try {
+        daemon?.stopDetachedWorkers()
+      }
+      finally {
+        rmSync(workDir, { recursive: true, force: true })
+      }
     }
   }
 

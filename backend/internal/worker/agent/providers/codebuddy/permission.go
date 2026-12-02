@@ -14,6 +14,7 @@ import (
 
 type nativeControl struct {
 	payload         []byte
+	toolUseID       string
 	inputReceipt    agent.NativeInputReceipt
 	automaticReply  []byte
 	rootPermission  bool
@@ -41,7 +42,7 @@ func (a *Agent) handleInboundControlRequest(raw []byte) {
 	if json.Unmarshal(envelope.Request, &request) != nil {
 		return
 	}
-	record := &nativeControl{payload: append([]byte(nil), raw...), publicationDone: make(chan struct{})}
+	record := &nativeControl{payload: append([]byte(nil), raw...), toolUseID: request.ToolUseID, publicationDone: make(chan struct{})}
 	a.mu.Lock()
 	_, ownTool := a.turnToolCalls[request.ToolUseID]
 	record.rootPermission = request.Subtype == contracts.CodebuddyControlRequestSubtypeCanUseTool && request.AgentID == "" && ownTool
@@ -83,7 +84,7 @@ func (a *Agent) canBypassControlLocked(record *nativeControl) bool {
 
 func (a *Agent) publishRegisteredControl(id string, record *nativeControl) {
 	err := a.sink.PublishControlRequest(agent.ControlRequest{
-		RequestID: id, Payload: record.payload,
+		RequestID: id, Payload: record.payload, SpanID: record.toolUseID,
 		AgentSessionID: record.inputReceipt.SessionID, NativeTurnID: record.inputReceipt.TurnID,
 	})
 	a.mu.Lock()

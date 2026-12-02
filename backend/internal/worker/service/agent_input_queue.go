@@ -180,9 +180,36 @@ func (svc *Service) queueChildRouteRow(childAgentID string) (db.AgentBackgroundT
 	return row, nil
 }
 
+func (a *agentInputQueueAdapter) PrepareContext(item inputqueue.DispatchItem) error {
+	if item.Kind != leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION || !item.PrepareContext {
+		return nil
+	}
+	svc := a.svc
+	dbAgent, err := svc.queueAgentRow(item.AgentID)
+	if err != nil {
+		return err
+	}
+	resolvedInput, err := svc.resolveControlInput(item, dbAgent)
+	if err != nil {
+		return classifyQueueDeliveryError(err)
+	}
+	if svc.agentStartupFailed(&dbAgent) {
+		return errAgentStartupFailed
+	}
+	if _, err := svc.Agents.Registry().NormalizeAttachments(dbAgent.AgentProvider, providerAttachments(item.Attachments)); err != nil {
+		return err
+	}
+	if dbAgent.ParentAgentID.Valid {
+		return fmt.Errorf("subagent accepts only messages")
+	}
+	if err := svc.prepareApprovedPlanContext(item, &resolvedInput); err != nil {
+		return classifyQueueDeliveryError(err)
+	}
+	return nil
+}
+
 func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqueue.DispatchResult, error) {
 	svc := a.svc
-	spanLines := svc.Output.snapshotPassthroughSpanLines(item.AgentID)
 	dbAgent, err := svc.queueAgentRow(item.AgentID)
 	if err != nil {
 		return inputqueue.DispatchResult{}, err
@@ -228,7 +255,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
 		return inputqueue.DispatchResult{
-			StartsTurn: result.StartsTurn, TurnSteerable: a.SupportsSteering(item.AgentID), SpanLines: spanLines, NativeReceipt: result.NativeReceipt,
+			StartsTurn: result.StartsTurn, TurnSteerable: a.SupportsSteering(item.AgentID), NativeReceipt: result.NativeReceipt,
 		}, nil
 	}
 
@@ -266,7 +293,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 		if err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
-		return inputqueue.DispatchResult{StartsTurn: false, SpanLines: spanLines, AfterAccept: afterAccept}, nil
+		return inputqueue.DispatchResult{StartsTurn: false, AfterAccept: afterAccept}, nil
 	case leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_COMPACT_CONTEXT:
 		if err := ensureRunning(); err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
@@ -279,13 +306,8 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 		if err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
-		return inputqueue.DispatchResult{StartsTurn: true, TurnSteerable: a.SupportsSteering(item.AgentID), SpanLines: spanLines, NativeReceipt: receipt}, nil
+		return inputqueue.DispatchResult{StartsTurn: true, TurnSteerable: a.SupportsSteering(item.AgentID), NativeReceipt: receipt}, nil
 	case leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION:
-		if item.PrepareContext {
-			if err := svc.prepareApprovedPlanContext(item, &resolvedInput); err != nil {
-				return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
-			}
-		}
 		if err := ensureRunning(); err != nil {
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
@@ -299,8 +321,8 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
 		return inputqueue.DispatchResult{
-			StartsTurn: true, TurnSteerable: a.SupportsSteering(item.AgentID),
-			SpanLines:     svc.Output.snapshotPassthroughSpanLines(item.AgentID),
+			StartsTurn:    true,
+			TurnSteerable: a.SupportsSteering(item.AgentID),
 			NativeReceipt: receipt,
 		}, nil
 	default:
@@ -312,7 +334,7 @@ func (a *agentInputQueueAdapter) Dispatch(item inputqueue.DispatchItem) (inputqu
 			return inputqueue.DispatchResult{}, classifyQueueDeliveryError(err)
 		}
 		return inputqueue.DispatchResult{
-			StartsTurn: true, TurnSteerable: a.SupportsSteering(item.AgentID), SpanLines: spanLines,
+			StartsTurn: true, TurnSteerable: a.SupportsSteering(item.AgentID),
 			SupplementalContent: resolvedInput.supplementalContent,
 			NativeReceipt:       receipt,
 		}, nil
@@ -441,7 +463,6 @@ func (a *agentInputQueueAdapter) Steer(item inputqueue.DispatchItem) (inputqueue
 	}
 	return inputqueue.DispatchResult{
 		StartsTurn:          true,
-		SpanLines:           a.svc.Output.snapshotPassthroughSpanLines(item.AgentID),
 		SupplementalContent: resolvedInput.supplementalContent,
 		NativeReceipt:       receipt,
 	}, classifyQueueSteerError(err)

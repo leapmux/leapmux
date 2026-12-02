@@ -29,7 +29,7 @@ const piPlugin: ProviderPlugin = {
   session: {
     contextUsageFromMessage: piContextUsageFromMessage,
     compactionBoundaryFromMessage: piCompactionBoundary,
-    // Pi's agentSessionId is a .jsonl session-file path, so the UI shortens it for
+    // Pi's resume handle is a .jsonl session-file path, so the UI shortens it for
     // display and labels the copy action "session file path".
     sessionIdIsFilePath: true,
     validateResumeHandle: piValidateResumeHandle,

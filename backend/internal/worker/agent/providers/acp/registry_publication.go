@@ -11,7 +11,18 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 )
 
-var errRegistryPublicationLocked = errors.New("an ACP publication lock still owns the registry write")
+var errRegistryPublicationLocked = fmt.Errorf("an ACP publication lock still owns the registry write: %w", agent.ErrOutputDeferred)
+
+func (b *Base) registryOutputOwner() *agent.OutputOwner {
+	if owner := b.registryOwner.Load(); owner != nil {
+		return owner
+	}
+	owner := agent.NewOutputOwner()
+	if b.registryOwner.CompareAndSwap(nil, owner) {
+		return owner
+	}
+	return b.registryOwner.Load()
+}
 
 // ApplyRegistryObservation retains a registry-only observation in the root output queue.
 // A nil error transfers publication ownership to the queue, including after storage refusal.
@@ -130,7 +141,11 @@ func (c *conversation) applyRegistryObservation(observation *SubagentObservation
 func (c *conversation) appendRegistryWrites(queue *agent.OutputQueue, writes []agent.OutputWrite, intent func()) {
 	ready := &atomic.Bool{}
 	b, output, sourceMutex := c.b, c.out, c.publicationMutex
+	owner := b.registryOutputOwner()
 	for i := range writes {
+		if writes[i].Owner == nil {
+			writes[i].Owner = owner
+		}
 		run := writes[i].Run
 		writes[i].Run = func() error {
 			if !ready.Load() {
@@ -190,7 +205,18 @@ func (b *Base) FlushRegistryObservations() {
 	if b.sink == nil {
 		return
 	}
-	if err := agent.FlushPendingOutput(b.sink); err != nil && !errors.Is(err, errRegistryPublicationLocked) {
+	var err error
+	if queue := agent.OutputQueueFor(b.sink); queue != nil {
+		if owner := b.registryOwner.Load(); owner != nil {
+			err = queue.FlushOwnerAfterReady(owner)
+		}
+		if err == nil && queue.HasPending() {
+			err = queue.Flush()
+		}
+	} else {
+		err = agent.FlushPendingOutput(b.sink)
+	}
+	if err != nil && !errors.Is(err, agent.ErrOutputInFlight) && !errors.Is(err, errRegistryPublicationLocked) {
 		slog.Warn("publish retained ACP registry output", "provider", b.ProviderName(), "error", err)
 	}
 }

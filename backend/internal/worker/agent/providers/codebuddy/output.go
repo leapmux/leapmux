@@ -827,15 +827,59 @@ func (a *Agent) persistRaw(raw []byte) {
 		}
 	}
 	info := agent.SpanInfo{}
+	type codebuddyToolOp struct {
+		id      string
+		name    string
+		closing bool
+	}
+	var toolOps []codebuddyToolOp
 	if decoded {
+		var seenSpan map[string]struct{}
 		for _, block := range frame.Message.Content {
-			if frame.Type == contracts.CodebuddyFrameKindAssistant && block.Type == "tool_use" && strings.TrimSpace(block.ID) != "" && block.Name != "" {
-				info = agent.SpanInfo{SpanID: block.ID, SpanType: block.Name, ParentSpanID: frame.ParentToolUseID, SpanColor: a.sink.ReserveSpanColor(block.ID, frame.ParentToolUseID)}
-				break
-			}
-			if frame.Type == contracts.CodebuddyFrameKindUser && block.Type == "tool_result" && strings.TrimSpace(block.ToolUseID) != "" {
-				info = agent.SpanInfo{SpanID: block.ToolUseID, SpanType: a.sink.GetSpanType(block.ToolUseID), ParentSpanID: frame.ParentToolUseID, Closing: true}
-				break
+			switch {
+			case frame.Type == contracts.CodebuddyFrameKindAssistant && block.Type == "tool_use" && strings.TrimSpace(block.ID) != "" && block.Name != "":
+				if seenSpan == nil {
+					seenSpan = make(map[string]struct{})
+				}
+				if _, duplicate := seenSpan[block.ID]; duplicate {
+					continue
+				}
+				seenSpan[block.ID] = struct{}{}
+				toolOps = append(toolOps, codebuddyToolOp{id: block.ID, name: block.Name})
+				if info.SpanID == "" {
+					info = agent.SpanInfo{
+						SpanID:       block.ID,
+						SpanType:     block.Name,
+						ParentSpanID: frame.ParentToolUseID,
+						SpanColor:    a.sink.ReserveSpanColor(block.ID, frame.ParentToolUseID),
+						Opening:      true,
+					}
+				} else {
+					info.ExtraOpens = append(info.ExtraOpens, agent.SpanOpen{
+						SpanID:       block.ID,
+						ParentSpanID: frame.ParentToolUseID,
+						SpanType:     block.Name,
+					})
+				}
+			case frame.Type == contracts.CodebuddyFrameKindUser && block.Type == "tool_result" && strings.TrimSpace(block.ToolUseID) != "":
+				if seenSpan == nil {
+					seenSpan = make(map[string]struct{})
+				}
+				if _, duplicate := seenSpan[block.ToolUseID]; duplicate {
+					continue
+				}
+				seenSpan[block.ToolUseID] = struct{}{}
+				toolOps = append(toolOps, codebuddyToolOp{id: block.ToolUseID, closing: true})
+				if info.SpanID == "" {
+					info = agent.SpanInfo{
+						SpanID:       block.ToolUseID,
+						SpanType:     a.sink.GetSpanType(block.ToolUseID),
+						ParentSpanID: frame.ParentToolUseID,
+						Closing:      true,
+					}
+				} else {
+					info.ExtraCloses = append(info.ExtraCloses, block.ToolUseID)
+				}
 			}
 		}
 	}
@@ -858,36 +902,23 @@ func (a *Agent) persistRaw(raw []byte) {
 		slog.Debug("codebuddy: persist message", "agent_id", a.AgentID(), "error", err)
 		return
 	}
-	if !decoded {
+	if len(toolOps) == 0 {
 		return
 	}
-	seen := make(map[string]struct{})
 	var clonedRaw []byte
-	for _, block := range frame.Message.Content {
-		if frame.Type == contracts.CodebuddyFrameKindAssistant && block.Type == "tool_use" && strings.TrimSpace(block.ID) != "" && block.Name != "" {
-			if _, duplicate := seen[block.ID]; duplicate {
-				continue
-			}
-			seen[block.ID] = struct{}{}
+	for _, op := range toolOps {
+		if !op.closing {
 			if clonedRaw == nil {
 				clonedRaw = bytes.Clone(raw)
 			}
-			a.sink.SetSpanType(block.ID, block.Name)
-			a.sink.OpenSpan(block.ID, frame.ParentToolUseID)
 			a.mu.Lock()
-			a.openTools.Open(block.ID, block.Name, false, clonedRaw)
+			a.openTools.Open(op.id, op.name, false, clonedRaw)
 			a.mu.Unlock()
+			continue
 		}
-		if frame.Type == contracts.CodebuddyFrameKindUser && block.Type == "tool_result" && strings.TrimSpace(block.ToolUseID) != "" {
-			if _, duplicate := seen[block.ToolUseID]; duplicate {
-				continue
-			}
-			seen[block.ToolUseID] = struct{}{}
-			a.sink.CloseSpan(block.ToolUseID)
-			a.mu.Lock()
-			a.openTools.CompleteNative(block.ToolUseID)
-			a.mu.Unlock()
-		}
+		a.mu.Lock()
+		a.openTools.CompleteNative(op.id)
+		a.mu.Unlock()
 	}
 }
 

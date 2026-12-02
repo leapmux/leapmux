@@ -384,9 +384,18 @@ func (h *OutputHandler) writeNotificationLocked(agentID string, provider leapmux
 		}
 	}
 	stale := owner != nil && !owner.IsCurrent()
-	lines := h.snapshotPassthroughSpanLines(agentID)
+	var lines string
 	if owner != nil {
-		lines = owner.passthroughLines
+		liveTracker := owner.sink.currentSpanTracker()
+		if !owner.usesLiveSpanSnapshot(liveTracker) {
+			lines = owner.passthroughLines
+		} else if liveTracker != nil {
+			_, lines, _ = liveTracker.Snapshot("", "", false)
+		} else {
+			lines = "[]"
+		}
+	} else {
+		lines = h.snapshotSpanLines(agentID, "")
 	}
 	write, err := h.storePreparedNotification(queries, notificationStoreInput{
 		agentID:    agentID,

@@ -32,6 +32,25 @@ vi.mock('node:child_process', async (importOriginal) => {
     ...actual,
     execFileSync: (file: string, args?: readonly string[]) =>
       execFileSyncMock(file, args),
+    spawn: () => {
+      const proc = new EventEmitter() as EventEmitter & {
+        stdout: PassThrough
+        stderr: PassThrough
+      }
+      proc.stdout = new PassThrough()
+      proc.stderr = new PassThrough()
+      queueMicrotask(() => {
+        proc.stdout.write(`${JSON.stringify({
+          addr: '127.0.0.1:2222',
+          control_url: 'http://127.0.0.1:2223',
+          host_key_fingerprint: 'SHA256:testfp',
+          key_path: join(currentWorkDir, 'id_ed25519'),
+          remote_home: join(currentWorkDir, 'remote-home'),
+          user: 'testuser',
+        })}\n`)
+      })
+      return proc
+    },
   }
 })
 
@@ -58,25 +77,7 @@ vi.mock('./process', () => ({
 }))
 
 vi.mock('./processRegistry', () => ({
-  spawnTestProcess: () => {
-    const proc = new EventEmitter() as EventEmitter & {
-      stdout: PassThrough
-      stderr: PassThrough
-    }
-    proc.stdout = new PassThrough()
-    proc.stderr = new PassThrough()
-    queueMicrotask(() => {
-      proc.stdout.write(`${JSON.stringify({
-        addr: '127.0.0.1:2222',
-        control_url: 'http://127.0.0.1:2223',
-        host_key_fingerprint: 'SHA256:testfp',
-        key_path: join(currentWorkDir, 'id_ed25519'),
-        remote_home: join(currentWorkDir, 'remote-home'),
-        user: 'testuser',
-      })}\n`)
-    })
-    return proc
-  },
+  trackProcess: vi.fn(),
 }))
 
 vi.mock('./runDirectory', () => ({

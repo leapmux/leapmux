@@ -150,15 +150,20 @@ func (a *Agent) recordCodexReplyEnd(threadID, turnID string, retained bool) {
 	}
 }
 
-func (a *Agent) codexControlRequestOwner(params json.RawMessage) providerkit.ControlRequestOwner {
-	var owner struct {
+func (a *Agent) codexControlRequestMetadata(params json.RawMessage) (providerkit.ControlRequestOwner, string) {
+	var meta struct {
 		ThreadID string `json:"threadId"`
 		TurnID   string `json:"turnId"`
+		ItemID   string `json:"itemId"`
 	}
-	if json.Unmarshal(params, &owner) != nil || owner.ThreadID == "" || owner.TurnID == "" || !a.isMainThreadID(owner.ThreadID) {
-		return providerkit.ControlRequestOwner{}
+	if json.Unmarshal(params, &meta) != nil {
+		return providerkit.ControlRequestOwner{}, ""
 	}
-	return providerkit.ControlRequestOwner{SessionID: owner.ThreadID, TurnID: owner.TurnID}
+	var owner providerkit.ControlRequestOwner
+	if meta.ThreadID != "" && meta.TurnID != "" && a.isMainThreadID(meta.ThreadID) {
+		owner = providerkit.ControlRequestOwner{SessionID: meta.ThreadID, TurnID: meta.TurnID}
+	}
+	return owner, meta.ItemID
 }
 
 func (a *Agent) retireCodexInputReplies(threadID string) {

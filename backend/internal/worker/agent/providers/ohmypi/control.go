@@ -165,10 +165,12 @@ func (a *Agent) publishRegisteredDialog(pending *pendingDialog) {
 	}
 	a.Mu.Unlock()
 	a.dialogDeadlines.Arm(a.Clock(), head.ID, head.deadline(), func() { a.withdrawDialog(head.ID) })
+	sourceSeq, spanID := a.approvalSource(head)
 	err := a.sink.PublishControlRequest(agent.ControlRequest{
 		RequestID:      head.ID,
 		Payload:        pending.raw,
-		SourceSeq:      a.approvalSourceSeq(head),
+		SourceSeq:      sourceSeq,
+		SpanID:         spanID,
 		AgentSessionID: pending.replyReceipt.SessionID,
 		NativeTurnID:   pending.replyReceipt.TurnID,
 	})
@@ -347,18 +349,20 @@ func (a *Agent) withdrawDialog(targetID string) {
 	a.sink.CancelControlRequest(targetID)
 }
 
-// approvalSourceSeq returns the transcript row of the tool call a tool approval
-// dialog asks about, or 0.
+// approvalSource returns the transcript row sequence and span ID of the tool
+// call a tool approval dialog asks about. It returns (0, callID) when the call
+// matches uniquely but ReadToolRequest fails or returns nil, and (0, "") when
+// absent or ambiguous.
 //
 // omp's approval dialog states the tool NAME in its title ("Allow tool: bash") and
 // no call id. omp sends it after the call's tool_execution_start, so the call is
 // one of the calls in progress: when exactly one call of that name runs, it is the
 // one, and the control request carries its row so the prompt can show the call's
 // arguments (approvalArgs). With two or more, no row is stated rather than a wrong one.
-func (a *Agent) approvalSourceSeq(head dialogHeader) int64 {
+func (a *Agent) approvalSource(head dialogHeader) (int64, string) {
 	name := head.approvalTool()
 	if name == "" {
-		return 0
+		return 0, ""
 	}
 	a.Mu.Lock()
 	root := a.rootConversationLocked()
@@ -369,23 +373,23 @@ func (a *Agent) approvalSourceSeq(head dialogHeader) int64 {
 		}
 		if callID != "" {
 			a.Mu.Unlock()
-			return 0
+			return 0, ""
 		}
 		callID = id
 	}
 	a.Mu.Unlock()
 	if callID == "" {
-		return 0
+		return 0, ""
 	}
 	stored, err := a.sink.ReadToolRequest(callID)
 	if err != nil {
 		slog.Warn("omp read the approval's tool call", "agent_id", a.AgentID(), "tool_call_id", callID, "error", err)
-		return 0
+		return 0, callID
 	}
 	if stored == nil {
-		return 0
+		return 0, callID
 	}
-	return stored.Seq
+	return stored.Seq, callID
 }
 
 // SendRawInput writes one answer to omp.

@@ -2,14 +2,18 @@ import { Buffer } from 'node:buffer'
 import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
+import { LandmarkKind, MessageSource } from '../../../src/generated/proto/leapmux/v1/agent_pb'
 import { claudeTest } from '../claude-fixtures'
 import { mintCLITokenForAdmin, runCLI } from '../helpers/cli'
+import { cssAttributeValue } from '../helpers/cssAttribute'
+import { readNativeMessageSnapshot } from '../helpers/nativeMessages'
 import { exerciseNativePermissionDecision, exerciseNativePermissionReason, exerciseRememberedAllow, expectSavedRefusalFeedback } from '../helpers/nativePermission'
+import { currentNativeAgent } from '../helpers/nativeScenario'
 import { nativeToolResult } from '../helpers/nativeToolResult'
 import { bashToolCall } from '../helpers/providerToolCalls'
 import { createTestDirectory } from '../helpers/runDirectory'
 import { quotePosixShellArgument } from '../helpers/shellArguments'
-import { chooseSettingsOption, savedControlAnswer, sendMessage, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
+import { chatScrollContainer, chooseSettingsOption, savedControlAnswer, sendMessage, waitForControlBanner, waitForSettingsIdle } from '../helpers/ui'
 
 for (const decision of ['allow', 'deny'] as const) {
   claudeTest(`returns the actual native ${decision} decision before a protected file changes`, async ({ native }) => {
@@ -33,10 +37,55 @@ for (const decision of ['allow', 'deny'] as const) {
           expect(existsSync(file)).toBe(false)
         }
       },
-      // The saved answer states the option that the decision chose.
-      viewProof: () => expect(savedControlAnswer(native.page)).toHaveText(decision === 'allow'
-        ? 'Allow once'
-        : 'Deny'),
+      // The saved answer states the option that the decision chose, connects
+      // to the requesting tool's open span, and sits before its closing result.
+      viewProof: async () => {
+        await expect(savedControlAnswer(native.page)).toHaveText(decision === 'allow'
+          ? 'Allow once'
+          : 'Deny')
+        const agent = await currentNativeAgent(native)
+        const snapshot = await readNativeMessageSnapshot(native, agent.id)
+        const controlResponses = snapshot.messages.filter(
+          message => message.source === MessageSource.USER && message.landmarkKind === LandmarkKind.CONTROL_RESPONSE,
+        )
+        expect(controlResponses).toHaveLength(1)
+        const [controlResponse] = controlResponses
+        if (!controlResponse)
+          throw new Error('The Worker stored no control response row.')
+        const closingResults = snapshot.messages.filter((message) => {
+          if (message.spanId !== callId || !message.spanLines)
+            return false
+          const parsed = JSON.parse(message.spanLines) as Array<{ span_id?: string, type?: string } | null>
+          return parsed.some(line => line?.span_id === callId && line?.type === 'connector_end')
+        })
+        expect(closingResults).toHaveLength(1)
+        const [closingResult] = closingResults
+        if (!closingResult)
+          throw new Error('The Worker stored no closing tool_result row.')
+
+        expect(controlResponse.spanId).toBe('')
+        expect(controlResponse.parentSpanId).toBe('')
+        expect(controlResponse.depth).toBe(0)
+        expect(controlResponse.spanColor).toBe(0)
+        expect(controlResponse.seq).toBeLessThan(closingResult.seq)
+        const controlSpanLines = JSON.parse(controlResponse.spanLines) as Array<{ span_id?: string, color?: number, type?: string } | null>
+        expect(controlSpanLines[0]).toMatchObject({ span_id: callId, type: 'connector' })
+
+        const chat = chatScrollContainer(native.page)
+        const controlRow = chat.locator(`[data-chat-row-id="${cssAttributeValue(controlResponse.id)}"]:visible`)
+        await expect(controlRow.locator('[data-span-line-column="0"]')).toBeVisible()
+        await expect(chat.locator(`[data-span-gap-bridges-for="${cssAttributeValue(controlResponse.id)}"] [data-span-gap-bridge-segment="0"]`)).toBeVisible()
+
+        const trailingMessages = snapshot.messages.filter(message => message.seq > closingResult.seq)
+        expect(trailingMessages.length).toBeGreaterThan(0)
+        const trailingRowSelectors = trailingMessages
+          .map(trailing => `[data-chat-row-id="${cssAttributeValue(trailing.id)}"]:visible`)
+          .join(', ')
+        await expect(chat.locator(trailingRowSelectors).first()).toBeVisible()
+        for (const trailing of trailingMessages) {
+          await expect(chat.locator(`[data-span-gap-bridges-for="${cssAttributeValue(trailing.id)}"] [data-span-gap-bridge-segment="0"]`)).toHaveCount(0)
+        }
+      },
     })
   })
 }

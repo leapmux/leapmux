@@ -835,7 +835,7 @@ func (w *qoderNotifyWriter) Close() error { return nil }
 
 func TestQoderIdleInterruptSerializedAgainstHandleOutput(t *testing.T) {
 	t.Parallel()
-	a, _, _ := newGoalAgent(t)
+	a, sink, _ := newGoalAgent(t)
 	writer := &qoderNotifyWriter{written: make(chan struct{})}
 	a.SetStdinForTest(writer)
 
@@ -879,7 +879,8 @@ func TestQoderIdleInterruptSerializedAgainstHandleOutput(t *testing.T) {
 	blocking.mu.Lock()
 	events := append([]string(nil), blocking.events...)
 	blocking.mu.Unlock()
-	assert.Equal(t, []string{"native_persist_done", "close_span", "reset_spans"}, events)
+	assert.Equal(t, []string{"native_persist_done", "reset_spans"}, events)
+	assert.Equal(t, []string{"call-race"}, sink.ClosedSpans())
 }
 
 type qoderCloseOrderSink struct {
@@ -930,4 +931,14 @@ func TestQoderFinishStreamClosesWorkflowsInDeterministicOrder(t *testing.T) {
 	got := append([]string(nil), recorder.closedTasks...)
 	recorder.mu.Unlock()
 	assert.Equal(t, expected, got)
+}
+
+func TestQoderInboundControlRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.ControlSink{}
+	a := newOfflineAgentWithRuntime(t, &sink.Sink, testutil.NewQuartzMock(t), make(chan struct{}))
+	a.sink = agent.NewModelProgressResetSink(agent.NewProviderServices(sink))
+	a.HandleOutput([]byte(`{"type":"control_request","request_id":"req-qd","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"qd-1","input":{"command":"pwd"}}}`))
+	require.Equal(t, 1, sink.PublishedControlCount())
+	assert.Equal(t, "qd-1", sink.LastPublishedControl().SpanID)
 }

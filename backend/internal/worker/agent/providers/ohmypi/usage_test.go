@@ -7,6 +7,7 @@ import (
 
 	"github.com/leapmux/leapmux/generated/contracts"
 	"github.com/leapmux/leapmux/internal/util/testutil"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -141,7 +142,8 @@ func TestSessionStatsOfANewSessionResetTheUsage(t *testing.T) {
 	r.emit(assistantWithUsage(`{"input":3000,"output":10,"cacheRead":0,"cacheWrite":0,"cost":{"total":0.1}}`))
 	r.agent.applySessionStats(sessionStatsFor("s-new", 0, 50), 0, sessionID)
 
-	assert.Equal(t, "/sessions/2026-09-23T18-11-57-284Z_s-new.jsonl", r.sink.LastSessionID(), "an extension replaced the session")
+	assert.Equal(t, "s-new", r.sink.LastSessionID(), "an extension replaced the session")
+	assert.Equal(t, "/sessions/2026-09-23T18-11-57-284Z_s-new.jsonl", r.sink.LastResumeHandle())
 	info := r.sink.LastSessionInfo()
 	_, hasCost := info[contracts.SessionInfoKeyTotalCostUsd]
 	assert.False(t, hasCost, "the new session's usage starts over")
@@ -157,7 +159,8 @@ func TestSessionStatsWithANewFileKeepTheUsage(t *testing.T) {
 	stats.SessionFile = "/elsewhere/moved.jsonl"
 	r.agent.applySessionStats(stats, 0, sessionID)
 
-	assert.Equal(t, "/elsewhere/moved.jsonl", r.sink.LastSessionID(), "the resume handle follows the file")
+	assert.Equal(t, "/elsewhere/moved.jsonl", r.sink.LastResumeHandle(), "the resume handle follows the file")
+	assert.Zero(t, r.sink.SessionIDCount(), "same-session file relocation does not replace session ID")
 	info := r.sink.LastSessionInfo()
 	assert.InDelta(t, 0.1, info[contracts.SessionInfoKeyTotalCostUsd], 1e-9, "the same session keeps its usage")
 	assert.Equal(t, int64(3000), info[contracts.SessionInfoKeyContextUsage].(map[string]any)[contracts.ContextUsageFieldInputTokens])
@@ -300,4 +303,39 @@ func TestTheSessionStatsReadWaitsAtMostItsLimit(t *testing.T) {
 			assert.Zero(t, r.sink.SessionInfoCount(), "a read that timed out changes nothing")
 		})
 	}
+}
+
+func TestOhMyPiSessionStatsHandleUpdatePreservesOpenSpans(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	initialID := r.agent.sessionID
+	r.sink.UpdateSessionID(initialID)
+	r.sink.UpdateSessionHandle(r.agent.sessionFile)
+	r.sink.OpenSpan("tool-1", "")
+
+	// Same sessionID with a relocated sessionFile updates resume handle and preserves open tool spans.
+	r.agent.applySessionStats(sessionStats{
+		SessionID:   initialID,
+		SessionFile: "/sessions/moved-same.jsonl",
+	}, 0, initialID)
+	assert.Equal(t, initialID, r.sink.LastSessionID())
+	assert.Equal(t, "/sessions/moved-same.jsonl", r.sink.LastResumeHandle())
+	assert.Equal(t, []agenttest.SpanOpen{{SpanID: "tool-1"}}, r.probeOpenSpans())
+
+	// New sessionID replaces the session and resets open tool spans.
+	r.agent.applySessionStats(sessionStats{
+		SessionID:   "session-2",
+		SessionFile: "/sessions/session-2.jsonl",
+	}, 0, initialID)
+	assert.Equal(t, "session-2", r.sink.LastSessionID())
+	assert.Equal(t, "/sessions/session-2.jsonl", r.sink.LastResumeHandle())
+	assert.Empty(t, r.probeOpenSpans())
+
+	// Stale file-only stats (empty SessionID) from the replaced session are dropped.
+	r.agent.applySessionStats(sessionStats{
+		SessionID:   "",
+		SessionFile: "/sessions/stale-old.jsonl",
+	}, 0, initialID)
+	assert.Equal(t, "session-2", r.sink.LastSessionID())
+	assert.Equal(t, "/sessions/session-2.jsonl", r.sink.LastResumeHandle())
 }

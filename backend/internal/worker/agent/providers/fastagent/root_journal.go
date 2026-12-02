@@ -125,7 +125,7 @@ func (journal *rootJournal) Read(name string) (*rootRecord, error) {
 	if _, err := decoder.Token(); err != io.EOF {
 		return nil, errors.New("the Fast Agent buffer contains trailing data")
 	}
-	if document.Kind > rootRecordTurnEnd {
+	if document.Kind > rootRecordTurnEndUnpublished {
 		return nil, errors.New("the Fast Agent buffered operation is invalid")
 	}
 	source := leapmuxv1.MessageSource(document.Source)
@@ -135,7 +135,7 @@ func (journal *rootJournal) Read(name string) (*rootRecord, error) {
 	if document.Kind == rootRecordWorkerNotification && source != leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX {
 		return nil, errors.New("the Fast Agent worker notification has an invalid source")
 	}
-	if document.Kind == rootRecordTurnEnd && source != leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT {
+	if document.Kind.isTurnEnd() && source != leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT {
 		return nil, errors.New("the Fast Agent divider has an invalid source")
 	}
 	content := document.Content

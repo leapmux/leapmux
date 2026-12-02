@@ -394,6 +394,7 @@ type recordingRootCapture struct {
 }
 
 func (c recordingRootCapture) Writer() agent.TranscriptServices { return c.writer }
+func (c recordingRootCapture) Spans() agent.SpanServices        { return nil }
 func (c recordingRootCapture) Complete()                        {}
 
 func TestACPDiscardModeSuppressesProgressOnPromptResponseAndDroppedQueuedTurn(t *testing.T) {

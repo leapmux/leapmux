@@ -113,7 +113,7 @@ func (a *Agent) onControlRequest(scope *runtimeScope, subagentID string, body []
 	if err != nil {
 		return
 	}
-	a.registerPermission(requestID, payloadBytes, req.ToolName != "", a.inputPermissionTurnID(scope, subagentID, req.ToolCallID))
+	a.registerPermission(requestID, payloadBytes, req.ToolName != "", a.inputPermissionTurnID(scope, subagentID, req.ToolCallID), lettaToolSpanID(req.ToolCallID))
 }
 
 // lettaQuestionRequestID is the request id of the question that one call posts.
@@ -172,6 +172,7 @@ func (a *Agent) postQuestionRequest(tool *lettaTool, delta *lettaDelta) {
 		AgentSessionID: a.lettaSession(),
 		RequestID:      requestID,
 		Payload:        payloadBytes,
+		SpanID:         tool.spanID,
 	}); err != nil {
 		slog.Debug("letta: publish question failed", "agent_id", a.AgentID(), "error", err)
 	}

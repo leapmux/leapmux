@@ -170,9 +170,10 @@ func (a *Agent) handleEvent(raw []byte) {
 		a.TurnToolUses++
 		a.Mu.Unlock()
 		a.retryResolution.Resolve(commandCodeWorkerNotifications{a: a})
-		a.persist(raw, agent.SpanInfo{SpanID: event.ToolCallID, SpanType: event.ToolName})
-		a.sink.OpenSpan(event.ToolCallID, "")
-		a.sink.SetSpanType(event.ToolCallID, event.ToolName)
+		a.flushPendingRunError()
+		if err := providerkit.OpenToolSpan(a.sink, a.messageContent(raw), event.ToolCallID, event.ToolName, false); err != nil {
+			slog.Warn("persist a Command Code message", "agent_id", a.AgentID(), "error", err)
+		}
 	case contracts.CommandCodeEventToolUpdate:
 		if event.ToolCallID == "" {
 			return
@@ -293,7 +294,6 @@ func (a *Agent) finishTool(raw []byte, event nativeEvent) {
 	}
 	opening := entry.Data
 	a.persist(raw, agent.SpanInfo{SpanID: event.ToolCallID, SpanType: opening.name, Closing: true})
-	a.sink.CloseSpan(event.ToolCallID)
 	a.sink.ReportProgress(agent.CompleteOutputProgress(event.ToolCallID))
 	a.finishChildTool(event, opening)
 }

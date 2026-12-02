@@ -40,6 +40,9 @@ type RootTranscriptCompletion struct {
 
 type RootTranscriptCapture interface {
 	Writer() agent.TranscriptServices
+	// Spans returns the span services for buffered writes on this capture.
+	// Returning nil inherits the live fallback span services.
+	Spans() agent.SpanServices
 	Complete()
 }
 
@@ -161,6 +164,19 @@ func (admission *acpTranscriptAdmission) captured() bool {
 	return admission != nil && admission.capture != nil
 }
 
+func (admission *acpTranscriptAdmission) usesCustomSpans() bool {
+	return admission.captured() && admission.capture.Spans() != nil
+}
+
+func (admission *acpTranscriptAdmission) spans(fallback agent.SpanServices) agent.SpanServices {
+	if admission.captured() {
+		if custom := admission.capture.Spans(); custom != nil {
+			return custom
+		}
+	}
+	return fallback
+}
+
 func (admission *acpTranscriptAdmission) tagReply(content agent.MessageContent) agent.MessageContent {
 	if admission != nil && admission.receipt.TurnID != "" {
 		return tagInputReply(content, admission.receipt, admission.shared)
@@ -226,6 +242,7 @@ type acpTranscriptSpanServices struct {
 	agent.TranscriptServices
 	agent.SpanServices
 }
+
 type rootTranscriptCallbacks struct {
 	mu      sync.Mutex
 	closing bool

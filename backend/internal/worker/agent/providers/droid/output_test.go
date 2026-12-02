@@ -447,8 +447,9 @@ func TestToolCallStoresOneRowWithTheFinalInput(t *testing.T) {
 				a.HandleOutput(droidAuditNotification(t, "", last))
 			}
 			assert.Empty(t, sink.Messages(), "streamed input is not a completed tool request")
-			assert.Len(t, sink.OpenSpans(), 1)
+			assert.Empty(t, sink.OpenSpans())
 			a.HandleOutput(droidAuditNotification(t, "", []byte(boundary)))
+			assert.Len(t, sink.OpenSpans(), 1)
 			var calls []agenttest.Message
 			for _, row := range sink.Messages() {
 				var header struct {
@@ -673,7 +674,8 @@ func TestRetractionDropsAPendingToolCall(t *testing.T) {
 	for _, row := range sink.Messages() {
 		assert.NotContains(t, string(row.Content), "failed-tool")
 	}
-	assert.Contains(t, sink.ClosedSpans(), "droid-tool-failed-tool")
+	assert.Empty(t, sink.OpenSpans())
+	assert.Empty(t, sink.ClosedSpans())
 }
 
 func TestUserOnlyNoticePersists(t *testing.T) {
@@ -1085,4 +1087,15 @@ func TestDroidBackgroundProcessesChangedSortsEvictionsAndReleasesDispatchMu(t *t
 		droidBackgroundProcessRowPrefix + "proc-b",
 		droidBackgroundProcessRowPrefix + "proc-c",
 	}, probe.closedKeys, "evicted background processes must close in deterministic sorted order")
+}
+
+func TestDroidToolResultEmptyToolUseIDLeavesSpanUnset(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newSteerAgent(t)
+	a.HandleOutput(droidAuditNotification(t, "main-session", []byte(`{"type":"tool_result","content":"orphan","isError":false}`)))
+	rows := sink.Messages()
+	require.Len(t, rows, 1)
+	assert.Empty(t, rows[0].SpanID)
+	assert.False(t, rows[0].Closing)
+	assert.Empty(t, sink.ClosedSpans())
 }

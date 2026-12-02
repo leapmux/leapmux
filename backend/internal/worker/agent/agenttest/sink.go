@@ -59,6 +59,7 @@ type Sink struct {
 	progress           []agent.ProgressUpdate
 	progressCount      agent.ProgressCounter
 	sessionIDs         []string
+	resumeHandles      []string
 	sessionFact        atomic.Pointer[testSessionFact]
 	sessionObservation *sinkSessionObservationWriter
 	transcriptScope    *testTranscriptScope
@@ -221,7 +222,10 @@ type Message struct {
 	ConnectorSpanID string
 	SpanID          string
 	SpanType        string
+	Opening         bool
 	Closing         bool
+	ExtraOpens      []agent.SpanOpen
+	ExtraCloses     []string
 	SpanColor       int32
 	LandmarkKind    leapmuxv1.LandmarkKind
 	// NoSpan mirrors SpanInfo.NoSpan.
@@ -305,16 +309,31 @@ func (s *Sink) persistMessageLocked(source leapmuxv1.MessageSource, content agen
 			s.messageKeys[identity] = len(s.messages)
 		}
 	}
-	spans := s.liveSpansLocked()
-	if owner != nil {
+	currentSessionID := s.currentSessionIDLocked()
+	liveCurrent := owner == nil && (currentSessionID == "" || content.AgentSessionID == "" || content.AgentSessionID == currentSessionID) ||
+		owner != nil && owner.spanCurrentLocked()
+	var spans []SpanOpen
+	if liveCurrent && (owner == nil || owner.captureMode.usesLiveSpanSnapshot()) {
+		spans = s.liveSpansLocked()
+	} else if owner != nil {
 		spans = slices.Clone(owner.spans)
 	}
 	s.messages = append(s.messages, Message{Source: source, AgentSessionID: identity.sessionID, IdempotencyKey: identity.key, Content: append([]byte(nil), content.Original...), SupplementalContent: append([]byte(nil), content.Supplemental...),
 		NativeInputID: content.NativeInputID, NativeTurnID: content.NativeTurnID, InputTurnOutcome: content.InputTurnOutcome,
 		stored:   s.PersistErr == nil,
-		Metadata: append([]byte(nil), content.Metadata...), Completion: content.Completion, ParentSpanID: span.ParentSpanID, ConnectorSpanID: span.ConnectorSpanID, SpanID: span.SpanID, SpanType: span.SpanType, Closing: span.Closing, SpanColor: span.SpanColor, LandmarkKind: content.LandmarkKind, NoSpan: span.NoSpan, TurnEnd: turnEnd, SpansOpenAtPersist: spans,
+		Metadata: append([]byte(nil), content.Metadata...), Completion: content.Completion, ParentSpanID: span.ParentSpanID, ConnectorSpanID: span.ConnectorSpanID, SpanID: span.SpanID, SpanType: span.SpanType, Opening: span.Opening, Closing: span.Closing, ExtraOpens: slices.Clone(span.ExtraOpens), ExtraCloses: slices.Clone(span.ExtraCloses), SpanColor: span.SpanColor, LandmarkKind: content.LandmarkKind, NoSpan: span.NoSpan, TurnEnd: turnEnd, SpansOpenAtPersist: spans,
 		TranscriptOnly: owner != nil && !owner.currentLocked()})
 	if s.PersistErr == nil {
+		if liveCurrent {
+			transition := span.Transition()
+			if !transition.IsZero() {
+				_, _ = s.tracker.Commit(transition, func() error { return nil })
+				for _, open := range transition.Open {
+					s.openSpans = append(s.openSpans, SpanOpen{SpanID: open.SpanID, ParentSpanID: open.ParentSpanID})
+				}
+				s.closedSpans = append(s.closedSpans, transition.Close...)
+			}
+		}
 		content.WriteReceipt.RecordStoredMessage(int64(len(s.messages)))
 		content.WriteReceipt.RecordStoredWrite(true)
 	}
@@ -1065,6 +1084,15 @@ func (s *Sink) UpdateSessionID(sessionID string) {
 	s.updateSessionID(sessionID, false)
 }
 
+func (s *Sink) UpdateSessionHandle(handle string) {
+	if handle == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.resumeHandles = append(s.resumeHandles, handle)
+}
+
 func (s *Sink) BindChildSessionID(sessionID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1078,7 +1106,7 @@ func (s *Sink) BindChildSessionID(sessionID string) error {
 		return nil
 	}
 	s.sessionIDs = append(s.sessionIDs, sessionID)
-	s.sessionFact.Store(&testSessionFact{id: sessionID})
+	s.sessionFact.Store(newTestSessionFact(sessionID))
 	return nil
 }
 
@@ -1092,7 +1120,10 @@ func (s *Sink) updateSessionID(sessionID string, newLifetime bool) {
 	s.sessionIDs = append(s.sessionIDs, sessionID)
 	session := s.sessionFact.Load()
 	if newLifetime || session == nil || session.id != sessionID {
-		s.sessionFact.Store(&testSessionFact{id: sessionID})
+		s.sessionFact.Store(newTestSessionFact(sessionID))
+	}
+	if newLifetime || (session != nil && session.id != "" && session.id != sessionID) {
+		s.tracker.Reset()
 	}
 }
 func (s *Sink) UpdatePermissionMode(mode string) {
@@ -2092,17 +2123,37 @@ func (s *Sink) Messages() []Message {
 		message.Content = slices.Clone(message.Content)
 		message.SupplementalContent = slices.Clone(message.SupplementalContent)
 		message.Metadata = slices.Clone(message.Metadata)
+		message.ExtraOpens = slices.Clone(message.ExtraOpens)
+		message.ExtraCloses = slices.Clone(message.ExtraCloses)
 		message.SpansOpenAtPersist = slices.Clone(message.SpansOpenAtPersist)
 		messages[index] = message
 	}
 	return messages
 }
 
-// SessionIDCount returns the number of UpdateSessionID calls.
+// SessionIDCount returns the number of recorded session ID updates, including
+// UpdateSessionID, BindChildSessionID, and AdoptNativeSession calls.
 func (s *Sink) SessionIDCount() int {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	return len(s.sessionIDs)
+}
+
+// ResumeHandles returns every handle recorded by UpdateSessionHandle in order.
+func (s *Sink) ResumeHandles() []string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.resumeHandles)
+}
+
+// LastResumeHandle returns the most recently recorded resume handle, or "".
+func (s *Sink) LastResumeHandle() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if len(s.resumeHandles) == 0 {
+		return ""
+	}
+	return s.resumeHandles[len(s.resumeHandles)-1]
 }
 
 // MessageSessionID is the session this sink stamps on the rows it writes.
@@ -2292,6 +2343,7 @@ func (nop) CancelControlRequest(string)                       {}
 func (nop) CancelControlRequestInstance(string, string)       {}
 func (nop) MessageSessionID() string                          { return "" }
 func (nop) UpdateSessionID(string)                            {}
+func (nop) UpdateSessionHandle(string)                        {}
 func (nop) BindChildSessionID(string) error                   { return nil }
 func (nop) AdoptNativeSession(string)                         {}
 func (nop) UpdatePermissionMode(string)                       {}

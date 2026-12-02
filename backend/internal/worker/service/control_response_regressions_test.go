@@ -80,7 +80,7 @@ func TestAnswerControl_RecoversDeliveredRecordingAfterRequestDisappears(t *testi
 		RequestPayload:  stored.Payload,
 		ResponseContent: respContent,
 		ResolvedContent: respContent,
-	})
+	}, true, "")
 	require.NoError(t, err)
 	require.NotEmpty(t, deliveryID)
 	require.NoError(t, setControlDeliveryState(svc.Queries, deliveryID, storedStatePending, storedStateDelivered))

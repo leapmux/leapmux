@@ -286,9 +286,10 @@ export interface ProviderSessionCapability {
   contextBufferPct?: number
 
   /**
-   * True when this provider's `agentSessionId` is a session FILE PATH rather
-   * than an opaque id, so the UI shortens it to a basename for display and
-   * labels the copy action "session file path". Pi uses session files.
+   * True when this provider's displayed session handle (`resumeHandle` when
+   * present, else `agentSessionId`) is a session FILE PATH rather than an
+   * opaque id, so the UI shortens it to a basename for display and labels the
+   * copy action "session file path". Pi and Oh My Pi use session files.
    *
    * This is a DISPLAY fact. What the resume field will ACCEPT is
    * {@link validateResumeHandle}, because a provider that reports a path may

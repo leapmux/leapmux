@@ -467,7 +467,7 @@ func (a *Agent) onWorkingStateChanged(payload []byte, target droidOutputTarget) 
 	}
 }
 
-// onCreateMessage records a new message and opens a span for it.
+// onCreateMessage records a new message envelope without opening a span.
 func (a *Agent) onCreateMessage(payload []byte, target droidOutputTarget) {
 	var n struct {
 		Type      string          `json:"type"`
@@ -572,7 +572,6 @@ func (a *Agent) onAssistantMessageRetracted(payload []byte, target droidOutputTa
 	}
 	for id, tool := range target.state.tools {
 		if tool.pendingRow != nil {
-			target.sink.CloseSpan(tool.spanID)
 			delete(target.state.tools, id)
 			delete(a.childSpawns, droidSpawnKey(sessionID, id))
 		}
@@ -754,7 +753,14 @@ type droidToolUse struct {
 	Input json.RawMessage `json:"input"`
 }
 
-// onToolCall opens a tool span and returns any Task({resume}) spawn awaiting an archive probe.
+func droidToolSpanID(toolID string) string {
+	if toolID == "" {
+		return ""
+	}
+	return "droid-tool-" + toolID
+}
+
+// onToolCall records a tool call for flush at the next boundary and returns any Task({resume}) spawn awaiting an archive probe.
 func (a *Agent) onToolCall(payload []byte, target droidOutputTarget) (string, string) {
 	var n struct {
 		Type    string       `json:"type"`
@@ -775,10 +781,9 @@ func (a *Agent) onToolCall(payload []byte, target droidOutputTarget) (string, st
 	tool := target.state.tools[n.ToolUse.ID]
 	if tool == nil {
 		target.state.nextToolOrder++
-		tool = &droidTool{id: n.ToolUse.ID, spanID: "droid-tool-" + n.ToolUse.ID, order: target.state.nextToolOrder, pendingRow: slices.Clone(payload)}
+		tool = &droidTool{id: n.ToolUse.ID, spanID: droidToolSpanID(n.ToolUse.ID), order: target.state.nextToolOrder, pendingRow: slices.Clone(payload)}
 		target.state.tools[n.ToolUse.ID] = tool
 		target.state.closedSpans.Reopen(tool.spanID)
-		target.sink.OpenSpan(tool.spanID, "")
 	} else if tool.pendingRow != nil {
 		tool.pendingRow = slices.Clone(payload)
 	}
@@ -798,7 +803,8 @@ func (a *Agent) flushPendingToolCall(target droidOutputTarget, toolUseID string)
 	if tool == nil || tool.pendingRow == nil {
 		return
 	}
-	a.persistRow(tool.pendingRow, agent.SpanInfo{SpanID: tool.spanID, SpanType: tool.name}, target)
+	color := target.sink.ReserveSpanColor(tool.spanID, "")
+	a.persistRow(tool.pendingRow, agent.SpanInfo{SpanID: tool.spanID, SpanType: tool.name, SpanColor: color, Opening: true}, target)
 	tool.pendingRow = nil
 }
 
@@ -830,7 +836,7 @@ func (a *Agent) onToolProgressUpdate(payload []byte, target droidOutputTarget) {
 	if notification.ToolUseID == "" {
 		return
 	}
-	scope := "droid-tool-" + notification.ToolUseID
+	scope := droidToolSpanID(notification.ToolUseID)
 	if target.state.closedSpans.WasClosed(scope) {
 		return
 	}
@@ -861,13 +867,17 @@ func (a *Agent) onToolResult(payload []byte, target droidOutputTarget) {
 	if err := json.Unmarshal(payload, &n); err != nil {
 		return
 	}
+	if n.ToolUseID == "" {
+		a.persistRow(payload, agent.SpanInfo{}, target)
+		return
+	}
 	if target.childSessionID == "" && n.MessageID != "" {
 		if reply := a.droidReplyOwningTool(n.ToolUseID); reply != nil {
 			reply.messageIDs[n.MessageID] = true
 		}
 	}
-	spanID := "droid-tool-" + n.ToolUseID
-	if n.ToolUseID != "" && target.state.closedSpans.WasClosed(spanID) {
+	spanID := droidToolSpanID(n.ToolUseID)
+	if target.state.closedSpans.WasClosed(spanID) {
 		return
 	}
 	a.flushPendingToolCall(target, n.ToolUseID)
@@ -885,10 +895,7 @@ func (a *Agent) onToolResult(payload []byte, target droidOutputTarget) {
 		delete(a.childSpawns, droidSpawnKey(sessionID, n.ToolUseID))
 	}
 	a.persistRow(payload, agent.SpanInfo{SpanID: spanID, Closing: true}, target)
-	if n.ToolUseID != "" {
-		target.sink.ReportProgress(agent.CompleteOutputProgress(spanID))
-	}
-	target.sink.CloseSpan(spanID)
+	target.sink.ReportProgress(agent.CompleteOutputProgress(spanID))
 }
 
 // closeOpenTools flushes any pending opening rows first, closes all open tools
@@ -912,6 +919,7 @@ func (a *Agent) closeOpenTools(target droidOutputTarget, completion agent.Messag
 		})
 		for _, tool := range open {
 			target.state.closedSpans.MarkClosed(tool.spanID)
+			enqueued := false
 			if !discarding {
 				closingPayload, err := json.Marshal(map[string]any{
 					"type":      contracts.DroidToolNotificationToolResult,
@@ -927,10 +935,13 @@ func (a *Agent) closeOpenTools(target droidOutputTarget, completion agent.Messag
 						SpanType: tool.name,
 						Closing:  true,
 					}, droidOutputMessage)
+					enqueued = true
 				}
 			}
 			target.sink.ReportProgress(agent.CompleteOutputProgress(tool.spanID))
-			target.sink.CloseSpan(tool.spanID)
+			if !enqueued {
+				target.sink.CloseSpan(tool.spanID)
+			}
 		}
 		clear(target.state.tools)
 	}

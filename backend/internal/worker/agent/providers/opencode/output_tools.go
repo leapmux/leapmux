@@ -165,7 +165,6 @@ func (s *openCodeToolStreams) closeTool(tool *openCodeToolState, raw []byte, com
 			s.closed(tool)
 		}
 		s.count++
-		s.sink.CloseSpan(tool.spanID)
 		s.sink.ReportProgress(agent.CompleteOutputProgress(tool.spanID))
 		tool.start = nil
 		tool.called = nil

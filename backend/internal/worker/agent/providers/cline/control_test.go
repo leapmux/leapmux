@@ -811,3 +811,21 @@ func TestClineQuestionAnswerEdgeCases(t *testing.T) {
 		})
 	}
 }
+
+func TestClineControlRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	ap := approval("ap-span", contracts.ClineToolRunCommands)
+	ap["toolCallId"] = "cl-1"
+	r.feed(t, contracts.ClineEventApprovalRequested, ap)
+
+	capReq := question(r, "cap-span")
+	capPayload := capReq["payload"].(map[string]any)
+	capPayload["context"].(map[string]any)["toolCallId"] = "cl-1"
+	r.feed(t, contracts.ClineEventCapabilityRequested, capReq)
+
+	published := r.sink.PublishedControls()
+	require.Len(t, published, 2)
+	assert.Equal(t, "cl-1", published[0].SpanID)
+	assert.Equal(t, "cl-1", published[1].SpanID)
+}

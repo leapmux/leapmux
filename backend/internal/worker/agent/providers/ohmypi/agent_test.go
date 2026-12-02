@@ -66,13 +66,13 @@ func TestSendInputForSessionRejectsMissingAndReplacedSessions(t *testing.T) {
 	agenttest.AssertRejectsMissingAndReplacedSessions(t, r.agent)
 	assert.Empty(t, r.commandsOfType(CommandPrompt))
 
-	// The current session is the session FILE, the handle the agent reports.
+	// The current session identity is the immutable session ID.
 	r.agent.Mu.Lock()
-	handle := r.agent.sessionHandleLocked()
+	sessionID := r.agent.sessionIdentityLocked()
 	r.agent.Mu.Unlock()
-	receipt, err := r.agent.SendInputForSession(handle, "for this session", nil)
+	receipt, err := r.agent.SendInputForSession(sessionID, "for this session", nil)
 	require.NoError(t, err)
-	assert.Equal(t, handle, receipt.SessionID)
+	assert.Equal(t, sessionID, receipt.SessionID)
 	assert.NotEmpty(t, receipt.InputID)
 	assert.Len(t, r.commandsOfType(CommandPrompt), 1)
 }
@@ -871,7 +871,7 @@ func TestSendIdentifiedSteerLockedPaths(t *testing.T) {
 		cmds := r.waitForCommand(CommandPrompt, 1)
 		require.Len(t, cmds, 1)
 		expectedReceipt := agent.NativeInputReceipt{
-			SessionID: r.agent.sessionFile,
+			SessionID: r.agent.sessionID,
 			InputID:   cmds[0].ID,
 			TurnID:    cmds[0].ID,
 		}

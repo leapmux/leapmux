@@ -935,10 +935,9 @@ func TestCleanupChildAgent_PrunesGrandchildFromIntermediateParent(t *testing.T) 
 
 // TestTrackerForSnapshot_ReadOnlyNoSeed verifies trackerForSnapshot resolves
 // an existing tracker WITHOUT seeding one for an unknown agent. This is the
-// contract the persistAndBroadcast nil-fallback and snapshotPassthroughSpanLines
-// rely on: creating an entry here would mask a missing-sink bug, so an unknown
-// agent gets a fallback empty tracker (rendering "[]") and the registry stays
-// untouched.
+// contract the persistAndBroadcast nil-fallback relies on: creating an entry
+// here would mask a missing-sink bug, so an unknown agent gets a fallback empty
+// tracker (rendering "[]") and the registry stays untouched.
 func TestTrackerForSnapshot_ReadOnlyNoSeed(t *testing.T) {
 	t.Parallel()
 

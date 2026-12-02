@@ -157,3 +157,12 @@ func TestCodebuddyTurnEndWithdrawsPublishedRootPermissionsOnly(t *testing.T) {
 	require.Len(t, a.controls, 1)
 	assert.Contains(t, a.controls, "child")
 }
+
+func TestCodebuddyControlRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := permissionFixture(t)
+	request := bytes.ReplaceAll(canUseTool("cb-req"), []byte(`"tool_use_id":"waiting-control"`), []byte(`"tool_use_id":"cb-1"`))
+	a.HandleOutput(request)
+	require.Equal(t, 1, sink.PublishedControlCount())
+	assert.Equal(t, "cb-1", sink.LastPublishedControl().SpanID)
+}

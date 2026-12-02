@@ -38,7 +38,7 @@ func (a *Agent) sendPiReplyPrompt(sessionID string, payload map[string]any) (age
 	id := "leapmux-prompt-" + uuid.NewString()
 	receipt := agent.NativeInputReceipt{SessionID: sessionID, InputID: id, TurnID: id}
 	a.Mu.Lock()
-	if a.sessionHandleLocked() != sessionID {
+	if a.sessionIdentityLocked() != sessionID {
 		a.Mu.Unlock()
 		return agent.NativeInputReceipt{}, agent.ErrInputSessionChanged
 	}
@@ -99,7 +99,7 @@ func (a *Agent) handlePiReplyResponse(line *providerkit.ParsedLine) bool {
 	}
 	a.replyPending = agent.NativeInputReceipt{}
 	admitted := err == nil && disposition == "started" && !a.currentTurnActive &&
-		a.replyRun == nil && a.sessionHandleLocked() == receipt.SessionID
+		a.replyRun == nil && receipt.SessionID == a.sessionIdentityLocked()
 	if admitted {
 		a.replyRun = newPiReplyRun(receipt, false)
 	}
@@ -132,7 +132,7 @@ func (a *Agent) handlePiReplyResponse(line *providerkit.ParsedLine) bool {
 
 // Caller holds Mu. A session switch cannot transfer reply ownership.
 func (a *Agent) piReplyRunLocked() *piReplyRun {
-	if run := a.replyRun; run != nil && run.started && run.receipt.SessionID == a.sessionHandleLocked() {
+	if run := a.replyRun; run != nil && run.started && run.receipt.SessionID == a.sessionIdentityLocked() {
 		return run
 	}
 	return nil

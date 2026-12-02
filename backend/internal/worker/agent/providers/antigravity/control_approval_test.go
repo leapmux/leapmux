@@ -42,7 +42,7 @@ func seedControl(t *testing.T, a *Agent, index int, interaction json.RawMessage)
 	require.NoError(t, err)
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
-	control, err := newInteractionControl(a.root.id, a.root.trajectoryID, index, step)
+	control, err := newInteractionControl(a.root.id, a.root.trajectoryID, index, step, step.Metadata.ToolCall.ID)
 	require.NoError(t, err)
 	a.root.controls[index] = control
 	a.root.steps[index] = &stepState{status: contracts.AntigravityStepStatusWaiting, raw: raw}

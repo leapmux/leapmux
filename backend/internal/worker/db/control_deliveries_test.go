@@ -10,6 +10,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/db"
 	"github.com/leapmux/leapmux/internal/worker/db/dbtest"
 	gendb "github.com/leapmux/leapmux/internal/worker/generated/db"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -99,4 +100,106 @@ func TestControlResponseAnswerReportsItsAgentsProvider(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, leapmuxv1.AgentProvider_AGENT_PROVIDER_CODEX, answer.AgentProvider)
 	require.Equal(t, []byte(`{"allow":true}`), answer.Decision)
+}
+
+func TestControlRequestPersistsSpanIDAndPreservesOnSameInstance(t *testing.T) {
+	t.Parallel()
+
+	sqlDB, err := db.Open(":memory:", sqlitedb.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	ctx := t.Context()
+	require.NoError(t, db.Migrate(ctx, sqlDB))
+	q := gendb.New(sqlDB)
+	require.NoError(t, q.CreateAgent(ctx, gendb.CreateAgentParams{
+		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+	}))
+
+	payload := []byte(`{"request_id":"req-1"}`)
+	first, err := q.StoreControlRequest(ctx, gendb.StoreControlRequestParams{
+		AgentID: "agent-1", AgentSessionID: "sess-1", RequestID: "req-1",
+		Payload: payload, ClaimToken: "claim-1", SourceSeq: 3, SpanID: "call-1",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "call-1", first.SpanID)
+
+	second, err := q.StoreControlRequest(ctx, gendb.StoreControlRequestParams{
+		AgentID: "agent-1", AgentSessionID: "sess-1", RequestID: "req-1",
+		Payload: payload, ClaimToken: "claim-1", SourceSeq: 0, SpanID: "",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "call-1", second.SpanID, "same-instance re-announcement with empty SpanID must preserve stored SpanID")
+	assert.Equal(t, int64(3), second.SourceSeq)
+
+	third, err := q.StoreControlRequest(ctx, gendb.StoreControlRequestParams{
+		AgentID: "agent-1", AgentSessionID: "sess-1", RequestID: "req-1",
+		Payload: payload, ClaimToken: "claim-2", SourceSeq: 4, SpanID: "call-2",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "call-2", third.SpanID, "a new claim token must replace SpanID")
+}
+
+func TestControlResponsePayloadCheckRejectsInvalidReservedSeqOrSpanLines(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	sqlDB, q := openMigratedWorkerDB(t)
+	require.NoError(t, q.CreateAgent(ctx, gendb.CreateAgentParams{
+		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+	}))
+
+	claimDelivery := func(deliveryID, requestID string) {
+		t.Helper()
+		_, err := q.ClaimControlDelivery(ctx, gendb.ClaimControlDeliveryParams{
+			ID: deliveryID, AgentID: "agent-1",
+			Kind:        leapmuxv1.ControlDeliveryKind_CONTROL_DELIVERY_KIND_CONTROL_RESPONSE,
+			OperationID: requestID, InstanceID: "claim-1",
+			State: leapmuxv1.ControlDeliveryState_CONTROL_DELIVERY_STATE_PENDING,
+		})
+		require.NoError(t, err)
+	}
+
+	for _, tc := range []struct {
+		name        string
+		deliveryID  string
+		reservedSeq int64
+		spanLines   string
+	}{
+		{name: "negative reserved_seq", deliveryID: "bad-neg", reservedSeq: -1, spanLines: "[]"},
+		{name: "empty span_lines", deliveryID: "bad-empty", reservedSeq: 1, spanLines: ""},
+		{name: "non-empty span_lines with reserved_seq 0", deliveryID: "bad-unreserved", reservedSeq: 0, spanLines: `[{"span_id":"s1"}]`},
+	} {
+		claimDelivery(tc.deliveryID, tc.deliveryID)
+		_, err := sqlDB.ExecContext(ctx,
+			`INSERT INTO control_response_payloads (delivery_id, reserved_seq, span_lines) VALUES (?, ?, ?)`,
+			tc.deliveryID, tc.reservedSeq, tc.spanLines,
+		)
+		require.ErrorContains(t, err, "CHECK constraint failed", tc.name)
+	}
+
+	claimDelivery("good-zero", "req-zero")
+	_, err := sqlDB.ExecContext(ctx,
+		`INSERT INTO control_response_payloads (delivery_id, reserved_seq, span_lines) VALUES ('good-zero', 0, '[]')`,
+	)
+	require.NoError(t, err)
+	ansZero, err := q.GetControlResponseAnswer(ctx, gendb.GetControlResponseAnswerParams{
+		AgentID: "agent-1", RequestID: "req-zero", ClaimToken: "claim-1",
+	})
+	require.NoError(t, err)
+	assert.Zero(t, ansZero.ReservedSeq)
+	assert.Equal(t, "[]", ansZero.SpanLines)
+
+	const connectorJSON = `[{"span_id":"s1","color":1,"type":"connector"}]`
+	claimDelivery("good-reserved", "req-reserved")
+	_, err = sqlDB.ExecContext(ctx,
+		`INSERT INTO control_response_payloads (delivery_id, reserved_seq, span_lines) VALUES ('good-reserved', 5, ?)`,
+		connectorJSON,
+	)
+	require.NoError(t, err)
+	ansReserved, err := q.GetControlResponseAnswer(ctx, gendb.GetControlResponseAnswerParams{
+		AgentID: "agent-1", RequestID: "req-reserved", ClaimToken: "claim-1",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(5), ansReserved.ReservedSeq)
+	assert.Equal(t, connectorJSON, ansReserved.SpanLines)
 }

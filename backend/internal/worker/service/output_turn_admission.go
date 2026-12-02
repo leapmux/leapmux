@@ -44,7 +44,7 @@ func (admission *providerTurnAdmission) currentLocked(exactSequence bool) bool {
 	}
 	current, exists := admission.sink.h.activity.Load(admission.sink.agentID)
 	if !exists || current != admission.activity || admission.activity.scope != admission.scope ||
-		admission.sink.currentMessageSessionFact() != admission.session || !admission.sink.ownsControlPublisher() {
+		!admission.sink.currentMessageSessionFact().sameLifetime(admission.session) || !admission.sink.ownsControlPublisher() {
 		return false
 	}
 	sequence := admission.activity.turnSeq

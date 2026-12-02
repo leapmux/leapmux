@@ -165,14 +165,17 @@ func (a *Agent) persistMatchingCodexTools(match func(itemID string, tool *codexI
 		// The row is the agent's own item/started frame. The output arrived as a run of
 		// delta events, so the joined text is recovered provider data and rides beside
 		// the frame rather than inside it.
-		if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
+		err = sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{
 			Original: tool.params, Supplemental: supplement, Completion: retainedCompletion,
 		}, agent.SpanInfo{
 			SpanID: itemID, SpanType: tool.itemType, Closing: true,
-		}); err != nil {
+		})
+		if err != nil {
 			slog.Error("persist incomplete codex tool", "agent_id", a.AgentID(), "item_id", itemID, "error", err)
 		}
-		sink.CloseSpan(itemID)
+		if !agent.OutputRetained(err) {
+			sink.CloseSpan(itemID)
+		}
 		sink.ReportProgress(agent.CompleteOutputProgress(itemID))
 	}
 	return len(itemIDs)

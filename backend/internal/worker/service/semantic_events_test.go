@@ -702,7 +702,7 @@ func TestClosedAgentDoesNotRetryAnUnprovedControlDelivery(t *testing.T) {
 				AgentID: agentID, RequestID: requestID, ClaimToken: request.ClaimToken,
 				RequestPayload: request.Payload, AgentSessionID: request.AgentSessionID,
 				ResolvedContent: []byte{}, ResponseContent: []byte(`{"id":"jsonrpc:1","result":{"decision":"accept"}}`),
-			})
+			}, false, "")
 			require.NoError(t, err)
 			require.NotEmpty(t, delivery)
 			if tc.delivery == storedStateUncertain {

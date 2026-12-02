@@ -2497,3 +2497,23 @@ func TestZCodeControlIngress_AnswersAnUnreadySessionWithoutPublishing(t *testing
 		})
 	}
 }
+
+func TestZCodePermissionRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.ControlSink{}
+	a := newZCodeTestAgent(t, agent.NewProviderServices(sink))
+	a.Mu.Lock()
+	a.sessionID = "sess-1"
+	turn := &zcodeTurnState{
+		id: "turn-1",
+		invocationsByNativeID: map[string]map[string]*zcodeToolInvocation{
+			"zc-1": {"": {spanID: "zcode-tool:zc-1", nativeCallID: "zc-1", sessionID: "sess-1"}},
+		},
+	}
+	a.turns = map[string]*zcodeTurnState{"turn-1": turn}
+	a.Mu.Unlock()
+
+	a.HandleOutput(zcodeRequestLine(t, 1, contracts.ZCodeMethodRequestPermission, `{"requestId":"req-zc","sessionId":"sess-1","turnId":"turn-1","toolCallId":"zc-1","toolName":"Bash","input":{"command":"ls"}}`))
+	require.Equal(t, 1, sink.PublishedControlCount())
+	assert.Equal(t, "zcode-tool:zc-1", sink.LastPublishedControl().SpanID)
+}

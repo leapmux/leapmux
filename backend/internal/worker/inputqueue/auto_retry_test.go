@@ -395,7 +395,7 @@ func TestAutoRetrySteeredAtTheEchoKeepsItsSource(t *testing.T) {
 	require.NotNil(t, prepared)
 	_, err = store.HoldForEcho(t.Context(), *prepared)
 	require.NoError(t, err)
-	rows, _, _, err := store.AcceptEchoedSteers(t.Context(), "agent-1", 1, "[]", "")
+	rows, _, _, err := store.AcceptEchoedSteers(t.Context(), "agent-1", 1, "")
 	require.NoError(t, err)
 	require.Len(t, rows, 1)
 

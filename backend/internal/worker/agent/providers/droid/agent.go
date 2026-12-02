@@ -195,6 +195,7 @@ type droidPendingControl struct {
 	rpcID           string
 	sessionID       string
 	nativeTurnID    string
+	spanID          string
 	root            bool
 	payload         []byte
 	automaticReply  []byte

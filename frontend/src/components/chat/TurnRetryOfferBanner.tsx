@@ -7,7 +7,7 @@ import { OPTION_ID_MODEL, optionGroup } from '~/components/chat/settingsGroups'
 import { ConfirmDialog } from '~/components/common/ConfirmDialog'
 import { Icon } from '~/components/common/Icon'
 import { getCachedSettingsLabel } from '~/lib/settingsLabelCache'
-import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkClicks'
+import { UNTRUSTED_LINK_ATTRIBUTE } from '~/lib/untrustedLinkAttribute'
 import { srOnly } from '~/styles/shared.css'
 import * as styles from './TurnRetryOfferBanner.css'
 

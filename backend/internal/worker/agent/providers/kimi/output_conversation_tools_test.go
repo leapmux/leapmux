@@ -5,7 +5,9 @@ import (
 	"testing"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -116,4 +118,26 @@ func TestKimiPublicToolWithoutItemIDDoesNotOpenASpan(t *testing.T) {
 	assert.Empty(t, rig.sink.Messages())
 	assert.Empty(t, rig.sink.ClosedSpans())
 	assert.True(t, rig.agent.PublishTurnActive().Active)
+}
+
+func TestKimiSingleBatchOpenClosePreservesColorAndDoesNotReopen(t *testing.T) {
+	t.Parallel()
+	rig := newKimiConversationRig(t)
+	rig.startPublicTurn(t, kimiMainAgentID, "t0", 0)
+	rig.conversationFrame(t, `{"type":"item.ended","turn_id":"t0","item":{"type":"tool_call","item_id":"call_1","step_index":1,"name":"Read","status":"ended","outcome":"completed","created_at":"2026-11-18T00:00:00Z","started_at":"2026-11-18T00:00:00Z","input":{"path":"a.go"},"output":"done"}}`)
+	rig.endPublicTurn(t, kimiMainAgentID, "t0", 0, "completed")
+	awaitKimiTestOutput(t, rig.agent.sink)
+
+	rows := rig.sink.Messages()
+	require.Len(t, rows, 3)
+	assert.True(t, rows[0].Opening)
+	assert.Positive(t, rows[0].SpanColor)
+	assert.True(t, rows[1].Closing)
+	assert.Zero(t, rows[1].SpanColor, "closing row must leave color 0 so service inherits the open connector color")
+	assert.Equal(t, []agenttest.SpanOpen{{SpanID: rows[0].SpanID}}, rig.sink.OpenSpans())
+
+	require.NoError(t, rig.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":true}`)}, agent.SpanInfo{}))
+	allRows := rig.sink.Messages()
+	require.Len(t, allRows, 4)
+	assert.Empty(t, allRows[3].SpansOpenAtPersist)
 }

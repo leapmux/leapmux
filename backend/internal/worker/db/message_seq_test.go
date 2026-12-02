@@ -3,13 +3,14 @@ package db_test
 import (
 	"math"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
-	"github.com/leapmux/leapmux/internal/util/sqlitedb"
-	workerdb "github.com/leapmux/leapmux/internal/worker/db"
+	"github.com/leapmux/leapmux/internal/util/sqltime"
+	gendb "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
 // The CHECK failure that SQLite reports for messages.seq. It holds the
@@ -29,12 +30,7 @@ const messageSeqCheckFailure = "CHECK constraint failed: seq >= 1"
 func TestMessageSeqColumnRefusesSequencesBelowOne(t *testing.T) {
 	t.Parallel()
 
-	connection, err := workerdb.Open(":memory:", sqlitedb.Config{})
-	require.NoError(t, err)
-	t.Cleanup(func() { assert.NoError(t, connection.Close()) })
-	require.NoError(t, workerdb.Migrate(t.Context(), connection))
-	_, err = connection.ExecContext(t.Context(), `INSERT INTO agents (id) VALUES ('agent-1')`)
-	require.NoError(t, err)
+	connection, _ := openMigratedWorkerDB(t, "agent-1")
 
 	insert := func(id string, seq int64) error {
 		_, err := connection.ExecContext(t.Context(), `
@@ -55,7 +51,7 @@ func TestMessageSeqColumnRefusesSequencesBelowOne(t *testing.T) {
 
 	// UpdateNotificationThread moves the sequence of a stored row, so the
 	// CHECK must cover an update also.
-	_, err = connection.ExecContext(t.Context(), `UPDATE messages SET seq = 0 WHERE id = 'first'`)
+	_, err := connection.ExecContext(t.Context(), `UPDATE messages SET seq = 0 WHERE id = 'first'`)
 	assert.ErrorContains(t, err, messageSeqCheckFailure, "an update to sequence 0 must be refused")
 
 	// The refused writes stored nothing, and their insert trigger did not
@@ -75,4 +71,62 @@ func TestMessageSeqColumnRefusesSequencesBelowOne(t *testing.T) {
 	require.NoError(t, connection.QueryRowContext(t.Context(),
 		`SELECT message_seq_hwm FROM agents WHERE id = 'agent-1'`).Scan(&highWater))
 	assert.Equal(t, int64(1), highWater)
+}
+
+func TestCreateMessageInsertsAtReservedPosition(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	_, q := openMigratedWorkerDB(t)
+	require.NoError(t, q.CreateAgent(ctx, gendb.CreateAgentParams{
+		ID: "agent-1", WorkingDir: t.TempDir(), AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+	}))
+
+	reservedSeq, err := q.ReserveAgentMessageSeq(ctx, "agent-1")
+	require.NoError(t, err)
+	require.Equal(t, int64(1), reservedSeq)
+
+	laterSeq, err := q.CreateMessage(ctx, gendb.CreateMessageParams{
+		ID:                             "msg-2",
+		AgentID:                        "agent-1",
+		Source:                         leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+		Content:                        []byte(`{"text":"later"}`),
+		ContentCompression:             leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		SupplementalContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		SpanLines:                      "[]",
+		CreatedAt:                      sqltime.NewSQLiteTime(time.Now().UTC()),
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(2), laterSeq)
+
+	insertedSeq, err := q.CreateMessage(ctx, gendb.CreateMessageParams{
+		ID:                             "msg-1",
+		AgentID:                        "agent-1",
+		Seq:                            reservedSeq,
+		Source:                         leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
+		Content:                        []byte(`{"text":"reserved"}`),
+		ContentCompression:             leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		SupplementalContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		SpanLines:                      `[{"span_id":"s0","color":1,"type":"connector"}]`,
+		CreatedAt:                      sqltime.NewSQLiteTime(time.Now().UTC()),
+	})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), insertedSeq)
+
+	agentRow, err := q.GetAgentByID(ctx, "agent-1")
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), agentRow.MessageSeqHwm, "inserting at an earlier reserved seq must not lower message_seq_hwm")
+
+	_, err = q.CreateMessage(ctx, gendb.CreateMessageParams{
+		ID:                             "msg-dup",
+		AgentID:                        "agent-1",
+		Seq:                            reservedSeq,
+		Source:                         leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
+		Content:                        []byte(`{"text":"dup"}`),
+		ContentCompression:             leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		SupplementalContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		SpanLines:                      "[]",
+		CreatedAt:                      sqltime.NewSQLiteTime(time.Now().UTC()),
+	})
+	require.ErrorContains(t, err, "UNIQUE constraint failed")
 }

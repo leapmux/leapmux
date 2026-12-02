@@ -128,7 +128,7 @@ func (a *Agent) canBypassControlLocked(record *claudePendingControl) bool {
 
 func (a *Agent) publishRegisteredControl(requestID string, record *claudePendingControl, replacedInstanceID string) {
 	err := a.sink.PublishControlRequest(agent.ControlRequest{
-		RequestID: requestID, InstanceID: record.instanceID, AgentSessionID: record.sessionID, NativeTurnID: record.nativeTurnID, Payload: record.payload,
+		RequestID: requestID, InstanceID: record.instanceID, AgentSessionID: record.sessionID, NativeTurnID: record.nativeTurnID, Payload: record.payload, SpanID: record.toolUseID,
 	})
 	a.Mu.Lock()
 	current := a.incomingControls[requestID] == record

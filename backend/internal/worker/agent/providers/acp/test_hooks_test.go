@@ -5,6 +5,7 @@ import (
 	"sync"
 	"testing"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
@@ -13,12 +14,20 @@ import (
 )
 
 type registryFlushSink struct {
-	*agenttest.Sink
+	agent.ProviderServices
 	onCloseSpan func()
 }
 
+func (sink *registryFlushSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
+	err := sink.ProviderServices.PersistMessage(source, content, span)
+	if span.Closing && sink.onCloseSpan != nil {
+		sink.onCloseSpan()
+	}
+	return err
+}
+
 func (sink *registryFlushSink) CloseSpan(spanID string) {
-	sink.Sink.CloseSpan(spanID)
+	sink.ProviderServices.CloseSpan(spanID)
 	if sink.onCloseSpan != nil {
 		sink.onCloseSpan()
 	}
@@ -32,11 +41,12 @@ func TestACPUpdateTestHookFlushesDeferredRegistryWrites(t *testing.T) {
 	} {
 		t.Run(status, func(t *testing.T) {
 			t.Parallel()
-			sink := &registryFlushSink{Sink: &agenttest.Sink{}}
-			services := agent.NewProviderServices(sink)
+			base := &agenttest.Sink{}
+			services := agent.NewProviderServices(base)
 			queue := agent.OutputQueueFor(services)
 			require.NotNil(t, queue)
-			b := &Base{sink: agent.NewOrderedProviderServices(queue, services), sessionID: "session-1"}
+			hookSink := &registryFlushSink{ProviderServices: agent.NewOrderedProviderServices(queue, services)}
+			b := &Base{sink: hookSink, sessionID: "session-1"}
 			b.hooks.SubagentFromToolCall = func(call ToolCallEnvelope) *SubagentObservation {
 				return &SubagentObservation{
 					RowKey: call.ToolCallID, ChildAgentKey: call.ToolCallID,
@@ -44,7 +54,7 @@ func TestACPUpdateTestHookFlushesDeferredRegistryWrites(t *testing.T) {
 				}
 			}
 			b.HandleUpdateForTest(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"task","title":"spawn","status":"pending","kind":"other"}`))
-			opened, found := sink.BackgroundTask("task")
+			opened, found := base.BackgroundTask("task")
 			require.True(t, found)
 			require.Equal(t, bgtask.StatusRunning, opened.Status)
 
@@ -52,7 +62,7 @@ func TestACPUpdateTestHookFlushesDeferredRegistryWrites(t *testing.T) {
 			release := sync.OnceFunc(b.optionWriteMu.Unlock)
 			t.Cleanup(release)
 			deferredAtRelease := false
-			sink.onCloseSpan = func() {
+			hookSink.onCloseSpan = func() {
 				deferredAtRelease = queue.HasPending()
 				release()
 			}
@@ -67,11 +77,11 @@ func TestACPUpdateTestHookFlushesDeferredRegistryWrites(t *testing.T) {
 			b.HandleUpdateForTest(final)
 
 			require.True(t, deferredAtRelease, "the publication lock must defer the close during dispatch")
-			finished, found := sink.BackgroundTask("task")
+			finished, found := base.BackgroundTask("task")
 			require.True(t, found)
 			assert.Equal(t, want, finished.Status, "the post-dispatch flush must close the row after the lock is released")
 			assert.False(t, queue.HasPending(), "the final update must not need another native frame")
-			assert.Len(t, sink.Messages(), 2, "the retained native result must follow its registry close exactly once")
+			assert.Len(t, base.Messages(), 2, "the retained native result must follow its registry close exactly once")
 		})
 	}
 }

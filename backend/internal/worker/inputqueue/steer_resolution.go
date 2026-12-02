@@ -20,7 +20,7 @@ type resolvedSteer struct {
 
 // resolveSteer matches a native report against the reservation that sent it.
 // Reports for a removed input or a previous attempt have no effect.
-func (s *Store) resolveSteer(ctx context.Context, agentID string, report agent.SteerResolution, spanLines, inFlightID string) (resolvedSteer, error) {
+func (s *Store) resolveSteer(ctx context.Context, agentID string, report agent.SteerResolution, inFlightID string) (resolvedSteer, error) {
 	if !validateIdentity(report.InputID) || report.AttemptID == "" {
 		return resolvedSteer{}, fmt.Errorf("the steer report requires an input and dispatch identity")
 	}
@@ -60,8 +60,9 @@ func (s *Store) resolveSteer(ctx context.Context, agentID string, report agent.S
 	}
 	result := resolvedSteer{matched: true, inFlight: inFlight}
 	if report.Outcome == agent.SteerOutcomeEchoed {
-		result.accepted, err = acceptEchoedSteer(ctx, q.tx, agentID, report.InputID, DispatchResult{
-			SpanLines: spanLines, NativeReceipt: report.Receipt,
+		spanLines := s.snapshotSpanLines(agentID)
+		result.accepted, err = acceptEchoedSteer(ctx, q.tx, agentID, report.InputID, spanLines, DispatchResult{
+			NativeReceipt: report.Receipt,
 		}, &q.staged)
 		if err != nil {
 			return resolvedSteer{}, err
@@ -88,7 +89,7 @@ func (s *Store) resolveSteer(ctx context.Context, agentID string, report agent.S
 
 // ResolveSteer applies the reported outcome, even if the provider reports it
 // before returning from the dispatch call.
-func (m *Manager) ResolveSteer(ctx context.Context, agentID string, report agent.SteerResolution, spanLines string) (bool, error) {
+func (m *Manager) ResolveSteer(ctx context.Context, agentID string, report agent.SteerResolution) (bool, error) {
 	if !m.beginActivity() {
 		return false, ErrManagerStopped
 	}
@@ -103,7 +104,7 @@ func (m *Manager) ResolveSteer(ctx context.Context, agentID string, report agent
 	if c.echoSteer != nil && c.echoSteer.outcome == agent.SteerOutcomePending {
 		inFlightID = c.echoSteer.inputID
 	}
-	result, err := m.store.resolveSteer(ctx, agentID, report, spanLines, inFlightID)
+	result, err := m.store.resolveSteer(ctx, agentID, report, inFlightID)
 	if err == nil && result.matched {
 		if result.inFlight {
 			c.echoSteer.outcome = report.Outcome

@@ -23,6 +23,7 @@ type blockingControlRecord struct {
 	RequestID      string
 	Payload        []byte
 	SourceSeq      int64
+	SpanID         string
 	ClaimToken     string
 	CreatedAt      time.Time
 	publisher      any
@@ -39,6 +40,7 @@ func (r blockingControlRecord) toStored() storedControlRequest {
 		RequestID:      r.RequestID,
 		Payload:        r.Payload,
 		SourceSeq:      r.SourceSeq,
+		SpanID:         r.SpanID,
 		ClaimToken:     r.ClaimToken,
 		NonBlocking:    false,
 		CreatedAt:      r.CreatedAt,
@@ -52,6 +54,7 @@ func storedControlFromDB(row db.ControlRequest) storedControlRequest {
 		RequestID:      row.RequestID,
 		Payload:        row.Payload,
 		SourceSeq:      row.SourceSeq,
+		SpanID:         row.SpanID,
 		ClaimToken:     row.ClaimToken,
 		NonBlocking:    true,
 		CreatedAt:      row.CreatedAt.Time,
@@ -78,6 +81,7 @@ type storedControlRequest struct {
 	RequestID      string
 	Payload        []byte
 	SourceSeq      int64
+	SpanID         string
 	ClaimToken     string
 	NonBlocking    bool
 	CreatedAt      time.Time
@@ -88,6 +92,7 @@ func (r storedControlRequest) controlRequest() agent.ControlRequest {
 		RequestID:      r.RequestID,
 		Payload:        r.Payload,
 		SourceSeq:      r.SourceSeq,
+		SpanID:         r.SpanID,
 		AgentSessionID: r.AgentSessionID,
 		NonBlocking:    r.NonBlocking,
 	}
@@ -201,6 +206,9 @@ func (s *controlRequestStore) upsertBlocking(rec blockingControlRecord) blocking
 		sameInstance := existing.matchesSnapshot(rec.ClaimToken, rec.AgentSessionID, rec.Payload)
 		if sameInstance && existing.SourceSeq > 0 {
 			rec.SourceSeq = existing.SourceSeq
+		}
+		if sameInstance && rec.SpanID == "" && existing.SpanID != "" {
+			rec.SpanID = existing.SpanID
 		}
 		if sameInstance && len(rec.NativeInputIDs) == 0 && len(existing.NativeInputIDs) > 0 {
 			rec.NativeInputIDs = slices.Clone(existing.NativeInputIDs)

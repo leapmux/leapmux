@@ -1006,7 +1006,6 @@ func (a *Agent) persistChildBlock(sink agent.ProviderServices, child *codewhaleC
 			agent.SpanInfo{SpanID: block.ToolUseID, SpanType: entry.SpanType, Closing: true}); err != nil {
 			slog.Warn("codewhale persist a child tool result", "agent_id", a.AgentID(), "child", child.agentID, "error", err)
 		}
-		sink.CloseSpan(block.ToolUseID)
 		return
 	}
 	if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{}); err != nil {

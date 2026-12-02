@@ -71,6 +71,7 @@ func (sink *Sink) acquireChildSink(childID string) (agent.ChildSinkLease, func()
 			}
 			owner := *lifetime.frozen
 			owner.spans = slices.Clone(owner.spans)
+			owner.captureMode = testCaptureFrozen
 			if content.AgentSessionID == "" {
 				content.AgentSessionID = owner.key.sessionID
 			}
@@ -96,7 +97,7 @@ func (sink *Sink) acquireChildSink(childID string) (agent.ChildSinkLease, func()
 			lifetime.frozen = child.captureMessageLocked(agent.MessageContent{}).Publication.Owner().(*testTranscriptOwner)
 			lifetime.closed = true
 			child.transcriptScope = &testTranscriptScope{}
-			child.sessionFact.Store(&testSessionFact{id: child.currentSessionIDLocked()})
+			child.sessionFact.Store(newTestSessionFact(child.currentSessionIDLocked()))
 			return true
 		},
 	}, prepare

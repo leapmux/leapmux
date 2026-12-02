@@ -510,7 +510,7 @@ func NewModelProgressResetSink(inner ProviderServices) ProviderServices {
 		return nil
 	}
 	queue := OutputQueueFor(inner)
-	inner = directForQueue(queue, inner)
+	inner, _ = directForQueue(queue, inner)
 	if existing, ok := inner.(providerServices); ok {
 		if _, already := existing.TranscriptServices.(modelProgressResetTranscript); already {
 			return NewOrderedProviderServices(queue, inner)

@@ -606,7 +606,7 @@ func TestPriorityEchoBatchKeepsIdentityAndOrderWithScheduledItems(t *testing.T) 
 	}
 	enqueueAt(t, store, "future", scheduled(t, time.Hour), leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE)
 
-	rows, _, snapshot, err := store.AcceptEchoedSteers(ctx, "agent-1", 2, "[]", "")
+	rows, _, snapshot, err := store.AcceptEchoedSteers(ctx, "agent-1", 2, "")
 	require.NoError(t, err)
 	require.Len(t, rows, 2)
 	assert.Equal(t, "echo-one", rows[0].ID)

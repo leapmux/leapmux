@@ -196,6 +196,8 @@ func (a *Agent) recordPiAssistantUsage(usage piAssistantUsage, contextUsage map[
 }
 
 func (a *Agent) applyPiSessionStats(stats piSessionStats, generation uint64, expectedSessionID string) (piUsageSnapshot, bool) {
+	a.sessionMu.Lock()
+	defer a.sessionMu.Unlock()
 	a.goal.publishMu.Lock()
 	defer a.goal.publishMu.Unlock()
 	a.Mu.Lock()
@@ -211,8 +213,7 @@ func (a *Agent) applyPiSessionStats(stats piSessionStats, generation uint64, exp
 		a.Mu.Unlock()
 		return piUsageSnapshot{}, false
 	}
-	changed := a.applyPiSessionIdentityLocked(stats.SessionID, stats.SessionFile)
-	handle := a.sessionHandleLocked()
+	update := a.applyPiSessionIdentityLocked(stats.SessionID, stats.SessionFile)
 	snap := piSnapshotFromStats(stats)
 	if newSession {
 		// The replacement session's snapshot supersedes counters from the old session.
@@ -225,8 +226,8 @@ func (a *Agent) applyPiSessionStats(stats piSessionStats, generation uint64, exp
 		a.latestContextUsage = maps.Clone(snap.ContextUsage)
 	}
 	a.Mu.Unlock()
-	if changed {
-		a.sink.UpdateSessionID(handle)
+	if update.changed() {
+		update.publish(a.sink)
 		// An extension can replace the session without a worker new_session request,
 		// and the replacement can load a different extension set.
 		go a.refreshPiGoalControl()

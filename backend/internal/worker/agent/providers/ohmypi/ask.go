@@ -142,6 +142,7 @@ func (a *Agent) routeAskDialog(head dialogHeader) bool {
 			ID:        head.ID,
 			Questions: call.questions,
 		}
+		toolCallID := call.toolCallID
 		var receipt agent.NativeInputReceipt
 		if reply := a.replyOutputLocked(); reply != nil {
 			receipt = reply.receipt
@@ -158,7 +159,7 @@ func (a *Agent) routeAskDialog(head dialogHeader) bool {
 			return false
 		}
 		if err := a.sink.PublishControlRequest(agent.ControlRequest{
-			AgentSessionID: receipt.SessionID, NativeTurnID: receipt.TurnID, RequestID: head.ID, Payload: payload,
+			AgentSessionID: receipt.SessionID, NativeTurnID: receipt.TurnID, RequestID: head.ID, Payload: payload, SpanID: toolCallID,
 		}); err != nil {
 			slog.Error("omp publish question request", "agent_id", a.AgentID(), "request_id", head.ID, "error", err)
 			a.cancelDialog(head.ID)

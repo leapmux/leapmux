@@ -990,3 +990,16 @@ func TestQuestionAnswerMatchesJavaScriptWhitespace(t *testing.T) {
 	_, err = lettaQuestionNotification([]byte(bomDirect))
 	assert.Error(t, err, "lettaQuestionNotification must reject a U+FEFF-only answer")
 }
+
+func TestLettaControlRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	a, sink := questionAgent(t)
+	a.HandleOutput(permissionFrame("perm-lt-1", contracts.LettaToolBash, "lt-1"))
+	for _, frame := range receiptFrames() {
+		a.HandleOutput([]byte(strings.ReplaceAll(frame, "ask-1", "lt-2")))
+	}
+	published := sink.PublishedControls()
+	require.Len(t, published, 2)
+	assert.Equal(t, "letta-tool-lt-1", published[0].SpanID)
+	assert.Equal(t, "letta-tool-lt-2", published[1].SpanID)
+}

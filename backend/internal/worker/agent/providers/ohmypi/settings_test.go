@@ -8,6 +8,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -596,8 +597,9 @@ func TestAModelChangeThatReportsANewSessionMovesTheHandle(t *testing.T) {
 		return &rigReply{Data: json.RawMessage(`{"model":{"id":"mock-model","provider":"mock"},"thinkingLevel":"high","sessionId":"s-new","sessionFile":"/sessions/s-new.jsonl"}`)}
 	})
 	r.emit(`{"type":"model_changed"}`)
-	waitFor(t, func() bool { return r.sink.SessionIDCount() > 0 })
-	assert.Equal(t, "/sessions/s-new.jsonl", r.sink.LastSessionID())
+	waitFor(t, func() bool { return r.sink.SessionIDCount() > 0 && r.sink.LastResumeHandle() != "" })
+	assert.Equal(t, "s-new", r.sink.LastSessionID())
+	assert.Equal(t, "/sessions/s-new.jsonl", r.sink.LastResumeHandle())
 	assert.Zero(t, r.sink.SettingsRefreshCount(), "the model and the level did not move")
 }
 
@@ -713,4 +715,25 @@ func TestRestoredPrimaryClearsTheFallback(t *testing.T) {
 	// A later explicit selection of the former fallback must become the primary.
 	r.agent.applyRefreshedState(json.RawMessage(`{"model":{"provider":"mock","id":"fallback"}}`))
 	assert.Equal(t, "mock/fallback", r.sink.LastSettingsRefresh().Model)
+}
+
+func TestOhMyPiRefreshedStateHandleUpdatePreservesOpenSpans(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	initialID := r.agent.sessionID
+	r.sink.UpdateSessionID(initialID)
+	r.sink.UpdateSessionHandle(r.agent.sessionFile)
+	r.sink.OpenSpan("tool-1", "")
+
+	// Same sessionID with a relocated sessionFile updates resume handle and preserves open tool spans.
+	r.agent.applyRefreshedState(json.RawMessage(`{"sessionId":"` + initialID + `","sessionFile":"/sessions/moved-state.jsonl"}`))
+	assert.Equal(t, initialID, r.sink.LastSessionID())
+	assert.Equal(t, "/sessions/moved-state.jsonl", r.sink.LastResumeHandle())
+	assert.Equal(t, []agenttest.SpanOpen{{SpanID: "tool-1"}}, r.probeOpenSpans())
+
+	// New sessionID replaces the session and resets open tool spans.
+	r.agent.applyRefreshedState(json.RawMessage(`{"sessionId":"session-2","sessionFile":"/sessions/session-2.jsonl"}`))
+	assert.Equal(t, "session-2", r.sink.LastSessionID())
+	assert.Equal(t, "/sessions/session-2.jsonl", r.sink.LastResumeHandle())
+	assert.Empty(t, r.probeOpenSpans())
 }

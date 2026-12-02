@@ -15,32 +15,46 @@ SELECT EXISTS (
     AND a.closed_at IS NULL
     AND a.parent_agent_id IS NULL
     AND (a.agent_session_id <> '' OR a.pending_resume_session_id <> '')
+  UNION ALL
+  SELECT 1 FROM agents AS a
+  WHERE a.agent_provider = sqlc.arg(agent_provider)
+    AND a.resume_handle = sqlc.arg(session_id)
+    AND a.resume_handle <> ''
+    AND a.id <> sqlc.arg(target_agent_id)
+    AND a.closed_at IS NULL
+    AND a.parent_agent_id IS NULL
 ) AS is_open;
 
 -- FindClosedAgentWithTranscriptForNativeSession links a selected native
 -- session to the newest closed Worker tree that holds messages or eviction
 -- receipts. A descendant can hold the only surviving transcript data.
 -- name: FindClosedAgentWithTranscriptForNativeSession :one
-WITH RECURSIVE tree(root_id, id) AS (
-  SELECT candidate.id, candidate.id FROM agents AS candidate
-  WHERE candidate.agent_provider = sqlc.arg(agent_provider)
-    AND candidate.working_dir = sqlc.arg(working_dir)
-    AND candidate.agent_session_id = sqlc.arg(agent_session_id)
-    AND candidate.agent_session_id <> ''
-    AND candidate.closed_at IS NOT NULL
-    AND candidate.parent_agent_id IS NULL
+WITH RECURSIVE matched(id) AS (
+  SELECT a.id FROM agents AS a
+  WHERE a.agent_provider = sqlc.arg(agent_provider)
+    AND a.working_dir = sqlc.arg(working_dir)
+    AND a.agent_session_id = sqlc.arg(agent_session_id)
+    AND a.agent_session_id <> ''
+    AND a.closed_at IS NOT NULL
+    AND a.parent_agent_id IS NULL
+  UNION
+  SELECT a.id FROM agents AS a
+  WHERE a.agent_provider = sqlc.arg(agent_provider)
+    AND a.working_dir = sqlc.arg(working_dir)
+    AND a.resume_handle = sqlc.arg(agent_session_id)
+    AND a.resume_handle <> ''
+    AND a.closed_at IS NOT NULL
+    AND a.parent_agent_id IS NULL
+),
+tree(root_id, id) AS (
+  SELECT matched.id, matched.id FROM matched
   UNION ALL
   SELECT tree.root_id, child.id FROM agents AS child
   JOIN tree ON child.parent_agent_id = tree.id
 )
-SELECT a.id FROM agents AS a
-WHERE a.agent_provider = sqlc.arg(agent_provider)
-  AND a.working_dir = sqlc.arg(working_dir)
-  AND a.agent_session_id = sqlc.arg(agent_session_id)
-  AND a.agent_session_id <> ''
-  AND a.closed_at IS NOT NULL
-  AND a.parent_agent_id IS NULL
-  AND (
+SELECT a.id FROM matched
+JOIN agents AS a ON a.id = matched.id
+WHERE (
     EXISTS (SELECT 1 FROM messages AS m JOIN tree ON tree.id = m.agent_id WHERE tree.root_id = a.id)
     OR EXISTS (SELECT 1 FROM agent_message_retractions AS r JOIN tree ON tree.id = r.agent_id WHERE tree.root_id = a.id)
   )
@@ -113,7 +127,19 @@ SET read_seq = MAX(read_seq, MIN(CAST(sqlc.arg(seq) AS INTEGER), message_seq_hwm
 WHERE id = sqlc.arg(id);
 
 -- name: UpdateAgentSessionID :exec
-UPDATE agents SET agent_session_id = ?, pending_resume_session_id = '', session_start_seq = (SELECT COALESCE(MAX(m.seq), 0) FROM messages m WHERE m.agent_id = agents.id) WHERE agents.id = ?;
+UPDATE agents
+SET agent_session_id = sqlc.arg(agent_session_id),
+    resume_handle = CASE WHEN agent_session_id = sqlc.arg(agent_session_id) AND sqlc.arg(agent_session_id) <> '' THEN resume_handle ELSE '' END,
+    pending_resume_session_id = '',
+    session_start_seq = (SELECT COALESCE(MAX(m.seq), 0) FROM messages m WHERE m.agent_id = agents.id)
+WHERE agents.id = sqlc.arg(id);
+
+-- UpdateAgentSessionHandle updates only the mutable resume handle for the
+-- current native session, leaving agent_session_id and session_start_seq
+-- unchanged so transcript joins and HasUserMessages stay intact across
+-- session-file relocations and restarts.
+-- name: UpdateAgentSessionHandle :exec
+UPDATE agents SET resume_handle = sqlc.arg(resume_handle), pending_resume_session_id = '' WHERE agents.id = sqlc.arg(id);
 
 -- name: BindChildSessionID :execrows
 UPDATE agents SET agent_session_id = sqlc.arg(agent_session_id)
@@ -243,11 +269,11 @@ UPDATE agents SET workspace_archived = sqlc.arg(workspace_archived)
 WHERE id = sqlc.arg(id) AND closed_at IS NULL
   AND workspace_archived <> sqlc.arg(workspace_archived);
 
--- GetAgentForInactiveBroadcast reads the three columns broadcastAgentInactive
+-- GetAgentForInactiveBroadcast reads the narrow columns broadcastAgentInactive
 -- needs. GetAgentByID would answer the same question, and it reads the options
 -- and option_groups TEXT columns that this caller never looks at.
 -- name: GetAgentForInactiveBroadcast :one
-SELECT id, agent_session_id, agent_provider FROM agents WHERE id = ?;
+SELECT id, agent_session_id, resume_handle, agent_provider FROM agents WHERE id = ?;
 
 -- name: UpdateAgentPlan :exec
 UPDATE agents SET plan_file_path = ?, plan_title = ? WHERE id = ?;
@@ -488,6 +514,7 @@ WHERE closed_at IS NULL AND parent_agent_id IS NULL AND workspace_archived = 0;
 -- first message-less row.
 -- name: ListSessionsForResume :many
 SELECT CAST(CASE WHEN a.agent_session_id <> '' THEN a.agent_session_id ELSE a.pending_resume_session_id END AS TEXT) AS agent_session_id,
+       a.resume_handle,
        a.title,
        a.closed_at,
        COALESCE(
@@ -497,7 +524,7 @@ SELECT CAST(CASE WHEN a.agent_session_id <> '' THEN a.agent_session_id ELSE a.pe
 FROM agents a
 WHERE a.agent_provider = ?
   AND (a.working_dir = ? OR a.closed_at IS NULL)
-  AND (a.agent_session_id <> '' OR (a.closed_at IS NULL AND a.pending_resume_session_id <> ''))
+  AND (a.agent_session_id <> '' OR a.resume_handle <> '' OR (a.closed_at IS NULL AND a.pending_resume_session_id <> ''))
   AND a.parent_agent_id IS NULL
 ORDER BY last_activity DESC;
 

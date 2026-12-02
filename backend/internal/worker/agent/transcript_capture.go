@@ -72,7 +72,7 @@ func (operation CapturedTranscriptOperation) WithSupplementalContent(supplementa
 	if _, err := EncodeMessageSupplement(content); err != nil {
 		return CapturedTranscriptOperation{}, err
 	}
-	next := &capturedTranscriptWrite{writer: state.writer, content: content, span: state.span,
+	next := &capturedTranscriptWrite{writer: state.writer, content: content, span: state.span.Clone(),
 		operation: operation.operation, source: operation.source}
 	state.superseded = true
 	return CapturedTranscriptOperation{captured: CapturedTranscript{write: next}, operation: operation.operation, source: operation.source}, nil
@@ -212,7 +212,7 @@ func captureTranscriptWithReceipt(writer TranscriptServices, content MessageCont
 
 // frozenTranscript owns content that already carries its capture-time publication and receipt.
 func frozenTranscript(writer TranscriptServices, content MessageContent, span SpanInfo) CapturedTranscript {
-	return CapturedTranscript{write: &capturedTranscriptWrite{writer: writer, content: content, span: span}}
+	return CapturedTranscript{write: &capturedTranscriptWrite{writer: writer, content: content, span: span.Clone()}}
 }
 
 func (write CapturedTranscript) PersistMessage(source leapmuxv1.MessageSource) error {

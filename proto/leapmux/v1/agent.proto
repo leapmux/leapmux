@@ -501,6 +501,10 @@ message AgentInfo {
   // non-empty), read from its owning root's agent_background_tasks registry.
   // UNSPECIFIED for root agents or children with no recorded canonical task row.
   BackgroundTaskStatus background_task_status = 28;
+  // Mutable resume handle for providers whose resumable handle moves within an
+  // immutable agent_session_id (for example, Pi and Oh My Pi session file paths).
+  // Empty when agent_session_id itself is the resume handle.
+  string resume_handle = 29;
 }
 
 // AgentStartupPrompt describes a one-time user confirmation that a provider
@@ -1002,6 +1006,8 @@ message AgentStatusChange {
   // Populated while status=AGENT_STATUS_STARTING and the provider waits for
   // user confirmation. Unset clears any previously displayed prompt.
   AgentStartupPrompt startup_prompt = 9;
+  // See AgentInfo.resume_handle.
+  string resume_handle = 10;
 }
 
 // AgentGitStatus was replaced by GitRepoStatus in leapmux/v1/common.proto.

@@ -1321,10 +1321,13 @@ func (a *Agent) persistIncompleteZCodeToolsFor(owner *zcodeTurnState, completion
 	for _, close := range pending {
 		spanID := close.invocation.spanID
 		sink := a.zcodeSinkForToolCall(spanID)
-		if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: close.frame, Metadata: close.metadata, Completion: completion}, agent.SpanInfo{SpanID: spanID, SpanType: close.payload.ToolName, Closing: true}); err != nil {
+		err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: close.frame, Metadata: close.metadata, Completion: completion}, agent.SpanInfo{SpanID: spanID, SpanType: close.payload.ToolName, Closing: true})
+		if err != nil {
 			slog.Error("persist incomplete zcode tool", "agent_id", a.AgentID(), "tool_call_id", close.payload.ToolCallID, "error", err)
 		}
-		sink.CloseSpan(spanID)
+		if !agent.OutputRetained(err) {
+			sink.CloseSpan(spanID)
+		}
 		a.ClearCumulativeOutput(spanID)
 		sink.ReportProgress(agent.CompleteOutputProgress(spanID))
 		a.applyZCodeSubagentEnd(close.payload, &zcodeRecoveredClose{status: agent.IncompleteTaskStatus(completion)})

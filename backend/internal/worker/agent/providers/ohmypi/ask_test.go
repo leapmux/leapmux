@@ -730,3 +730,12 @@ func TestNewAskPlanValidationAndJavaScriptWhitespace(t *testing.T) {
 		require.ErrorContains(t, err, "a question the form did not ask")
 	})
 }
+
+func TestOhMyPiRouteAskDialogPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	r.emit(askCallMessage("omp-ask-1", singleAskArgs), askStart("omp-ask-1"), singleAskDialog)
+	controls := r.sink.PublishedControls()
+	require.Len(t, controls, 1)
+	assert.Equal(t, "omp-ask-1", controls[0].SpanID)
+}

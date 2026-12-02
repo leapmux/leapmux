@@ -206,7 +206,6 @@ func (a *Agent) retryFinalizations(state *sessionState) {
 				}
 			}
 			if message.span.Closing {
-				state.sink.CloseSpan(message.span.SpanID)
 				state.sink.ReportProgress(agent.CompleteOutputProgress(message.span.SpanID))
 			}
 			turn.messages[0] = pendingMessage{}
@@ -275,19 +274,24 @@ func (a *Agent) closeIdleOpenTools(state *sessionState, completion agent.Message
 	defer a.dispatcher.finalizationMu.Unlock()
 	discarding := a.IsDiscardingOutput()
 	for _, entry := range open {
+		retained := false
 		if !discarding && len(entry.raw) > 0 {
 			content := museItemMessageContent(entry.raw, entry.params)
 			content.Completion = completion
 			content.IdempotencyKey = "muse:retained:idle:" + entry.params.Item.ID
 			content.WriteReceipt = agent.NewTranscriptWriteReceipt()
-			if err := state.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{
+			err := state.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{
 				SpanID: entry.params.Item.ID, SpanType: entry.params.Item.Tool, Closing: true,
-			}); err != nil {
+			})
+			if err != nil {
 				slog.Warn("persist Muse idle interrupted tool", "item", entry.params.Item.ID, "error", err)
 			}
+			retained = agent.OutputRetained(err)
 		}
 		state.sink.ReportProgress(agent.CompleteOutputProgress(entry.params.Item.ID))
-		state.sink.CloseSpan(entry.params.Item.ID)
+		if !retained {
+			state.sink.CloseSpan(entry.params.Item.ID)
+		}
 	}
 	providerkit.ResetSpansAndProgress(state.sink)
 }

@@ -76,21 +76,28 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	if !a.acceptsCascadeUpdate(state) {
 		return nil
 	}
-	if step.Status == contracts.AntigravityStepStatusWaiting {
-		a.registerInteraction(state, index, step)
-	} else if previousStatus == contracts.AntigravityStepStatusWaiting {
-		a.withdrawInteraction(state, index)
-	}
 	if isOpenStepStatus(step.Status) {
+		interactionSpanID := ""
 		if isToolStep(step) {
 			if err := a.persistLiveStep(state, index, raw, spanID); err != nil {
 				return err
 			}
+			interactionSpanID = spanID
+		}
+		if step.Status == contracts.AntigravityStepStatusWaiting {
+			a.registerInteraction(state, index, step, interactionSpanID)
+		} else if previousStatus == contracts.AntigravityStepStatusWaiting {
+			a.withdrawInteraction(state, index)
+		}
+		if interactionSpanID != "" {
 			if output := step.RunCommand.CombinedOutput.Full; output != "" {
 				state.sink.ReportProgress(agent.OutputTailProgress(spanID, output, false))
 			}
 		}
 		return nil
+	}
+	if previousStatus == contracts.AntigravityStepStatusWaiting {
+		a.withdrawInteraction(state, index)
 	}
 	return a.persistStep(state, index, step, raw)
 }
@@ -119,7 +126,6 @@ func (a *Agent) persistLiveStep(state *cascadeState, index int, raw json.RawMess
 		Original: cleaned, AgentSessionID: state.id, IdempotencyKey: stepMessageKey(state.id, index) + ":live",
 	}, spanID, contracts.AntigravityFrameStep, false)
 	if !agent.OutputRetained(err) {
-		state.sink.CloseSpan(spanID)
 		a.Mu.Lock()
 		record.liveOutputAccepted = false
 		a.Mu.Unlock()
@@ -367,7 +373,6 @@ func persistCascadeNotification(state *cascadeState, fields map[string]string) {
 func (a *Agent) finalizeStep(state *cascadeState, index int, step antigravityStep, spanID string) {
 	a.consumeStep(state, index)
 	if spanID != "" {
-		state.sink.CloseSpan(spanID)
 		state.sink.ReportProgress(agent.CompleteOutputProgress(spanID))
 	}
 	if step.Type == contracts.AntigravityStepTypePlannerResponse {

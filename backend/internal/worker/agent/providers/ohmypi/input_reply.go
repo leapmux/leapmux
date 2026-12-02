@@ -82,7 +82,7 @@ func (a *Agent) observeReplyAdmission(receipt agent.NativeInputReceipt, raw []by
 	}
 	a.Mu.Lock()
 	reply := a.replyPrompts[receipt.InputID]
-	if reply == nil || a.sessionHandleLocked() != receipt.SessionID {
+	if reply == nil || receipt.SessionID != a.sessionIdentityLocked() {
 		a.Mu.Unlock()
 		return
 	}
@@ -118,7 +118,7 @@ func (a *Agent) startReplyOutputLocked() {
 
 // Caller holds Mu.
 func (a *Agent) replyOutputLocked() *ompReplyPrompt {
-	if reply := a.replyOutput; reply != nil && reply.receipt.SessionID == a.sessionHandleLocked() {
+	if reply := a.replyOutput; reply != nil && reply.receipt.SessionID == a.sessionIdentityLocked() {
 		return reply
 	}
 	return nil

@@ -1,8 +1,11 @@
 -- name: CreateMessage :one
--- seq is allocated from the agent's monotonic high-water (message_seq_hwm + 1),
--- NOT MAX(live seq) + 1, so a deleted tail seq is never reused. The agent row is
--- guaranteed to exist (messages.agent_id REFERENCES agents); the COALESCE is a
--- defensive fallback. A trigger advances message_seq_hwm after the insert.
+-- When seq is 0, seq is allocated from the agent's monotonic high-water
+-- (message_seq_hwm + 1), NOT MAX(live seq) + 1, so a deleted tail seq is never
+-- reused. When seq is non-zero, the row is inserted at that caller-reserved
+-- sequence (from ReserveAgentMessageSeq); negative values fail CHECK (seq >= 1).
+-- The agent row is guaranteed to exist (messages.agent_id REFERENCES agents);
+-- the COALESCE is a defensive fallback. A trigger advances message_seq_hwm
+-- after the insert.
 --
 -- The WHERE NOT EXISTS skips a key that a retraction receipt retains: the row
 -- was evicted and a replayed frame must never reinsert it at a fresh sequence.
@@ -14,7 +17,10 @@ INSERT INTO messages (id, agent_id, seq, agent_session_id, native_input_id, nati
 SELECT
   sqlc.arg(id),
   sqlc.arg(agent_id),
-  (COALESCE((SELECT a.message_seq_hwm FROM agents a WHERE a.id = sqlc.arg(agent_id)), 0) + 1),
+  CASE
+    WHEN CAST(sqlc.arg(seq) AS INTEGER) <> 0 THEN CAST(sqlc.arg(seq) AS INTEGER)
+    ELSE (COALESCE((SELECT a.message_seq_hwm FROM agents a WHERE a.id = sqlc.arg(agent_id)), 0) + 1)
+  END,
   sqlc.arg(agent_session_id),
   sqlc.arg(native_input_id),
   sqlc.arg(native_turn_id),

@@ -111,6 +111,11 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 			a.observeControlRequest(sessionID, line)
 			a.observeGrokSteerControl(sessionID)
 		},
+		ControlRequestSpanID: acp.ToolCallIDSpanForMethods(
+			contracts.GrokMethodAskUserQuestion,
+			contracts.GrokMethodExitPlanMode,
+			contracts.GrokMethodMcpElicit,
+		),
 		ControlOwner: a.grokControlOwner,
 		// Folder trust is Grok's one request with no cancel answer, and it asks
 		// about the repository rather than the turn. See grokControlCancelAnswer.

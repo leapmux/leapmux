@@ -259,6 +259,14 @@ func (s *qoderOrderRecordingSink) recorded() []string {
 	return append([]string(nil), s.events...)
 }
 
+func (s *qoderOrderRecordingSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
+	err := s.ProviderServices.PersistMessage(source, content, span)
+	if err == nil && span.Closing && !span.NoSpan && span.SpanID != "" {
+		s.record("close_span:" + span.SpanID)
+	}
+	return err
+}
+
 func (s *qoderOrderRecordingSink) PersistTurnEnd(content agent.MessageContent, span agent.SpanInfo) error {
 	s.record("turn_end")
 	return s.ProviderServices.PersistTurnEnd(content, span)

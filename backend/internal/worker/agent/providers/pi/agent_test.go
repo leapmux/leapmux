@@ -942,7 +942,7 @@ func TestPi_ClearContext_RoundtripsNewSessionAndGetState(t *testing.T) {
 	rig.agent.latestContextUsage = map[string]any{"input_tokens": int64(100)}
 	id, clearErr := rig.agent.ClearContext()
 	assert.NoError(t, clearErr, "ClearContext should report success")
-	assert.Equal(t, "/tmp/pi-new.jsonl", id, "returns the new sessionFile path")
+	assert.Equal(t, "new-sess", id, "returns the new immutable session ID")
 
 	// Confirm both RPCs were issued in order.
 	reqs := rig.requests()
@@ -950,9 +950,10 @@ func TestPi_ClearContext_RoundtripsNewSessionAndGetState(t *testing.T) {
 	assert.Equal(t, "new_session", reqs[0].Type)
 	assert.Equal(t, "get_state", reqs[1].Type)
 
-	// Local state was refreshed and the sink saw the new session id.
+	// Local state was refreshed and the sink saw both the new session ID and resume handle.
 	rig.agent.Mu.Lock()
 	defer rig.agent.Mu.Unlock()
+	assert.Equal(t, "new-sess", rig.agent.sessionID)
 	assert.Equal(t, "/tmp/pi-new.jsonl", rig.agent.sessionFile)
 	assert.False(t, rig.agent.currentTurnActive, "ClearContext clears the turn flag")
 	// agent_start only takes a mark when none is held, so a mark left behind by
@@ -961,7 +962,8 @@ func TestPi_ClearContext_RoundtripsNewSessionAndGetState(t *testing.T) {
 	assert.False(t, rig.agent.sessionCostKnown, "ClearContext resets Pi usage state")
 	assert.Equal(t, 0.0, rig.agent.sessionCostUsd)
 	assert.Nil(t, rig.agent.latestContextUsage)
-	assert.Contains(t, sink.SessionIDs(), "/tmp/pi-new.jsonl")
+	assert.Contains(t, sink.SessionIDs(), "new-sess")
+	assert.Contains(t, sink.ResumeHandles(), "/tmp/pi-new.jsonl")
 }
 
 func TestPiClearContextPreservesTheSessionWhenCancelled(t *testing.T) {
@@ -1003,10 +1005,13 @@ func TestPiAgentStartRecoversAnExtensionSessionReplacement(t *testing.T) {
 		return json.RawMessage(`{"sessionId":"new-session","sessionFile":"/project/new-session.jsonl","cost":2}`), true, ""
 	})
 	rig.agent.HandleOutput([]byte(`{"type":"agent_start"}`))
-	require.Eventually(t, func() bool { return sink.LastSessionID() == "/project/new-session.jsonl" }, time.Second, time.Millisecond)
+	require.Eventually(t, func() bool {
+		return sink.LastSessionID() == "new-session" && sink.LastResumeHandle() == "/project/new-session.jsonl"
+	}, time.Second, time.Millisecond)
 	rig.agent.Mu.Lock()
 	defer rig.agent.Mu.Unlock()
 	assert.Equal(t, "new-session", rig.agent.sessionID)
+	assert.Equal(t, "/project/new-session.jsonl", rig.agent.sessionFile)
 	assert.True(t, rig.agent.currentTurnActive)
 }
 
@@ -1022,7 +1027,8 @@ func TestPiSessionStatsRecoverTheNativeSessionIdentity(t *testing.T) {
 	})
 	_, ok := rig.agent.refreshPiSessionStats(time.Second)
 	require.True(t, ok)
-	assert.Equal(t, "/project/new-session.jsonl", sink.LastSessionID())
+	assert.Equal(t, "new-session", sink.LastSessionID())
+	assert.Equal(t, "/project/new-session.jsonl", sink.LastResumeHandle())
 	rig.agent.Mu.Lock()
 	defer rig.agent.Mu.Unlock()
 	assert.Equal(t, "new-session", rig.agent.sessionID)
@@ -1422,19 +1428,28 @@ func TestPiSessionIdentityReplacesTheFileWhenTheIDChanges(t *testing.T) {
 	defer a.Mu.Unlock()
 	// A reply that states a NEW id and no file must not retain the old path: the
 	// worker would persist a resume handle for the session Pi replaced.
-	assert.True(t, a.applyPiSessionIdentityLocked("new", ""))
+	update := a.applyPiSessionIdentityLocked("new", "")
+	assert.True(t, update.changed())
+	assert.True(t, update.sessionChanged)
+	assert.True(t, update.handleChanged)
 	assert.Equal(t, "new", a.sessionID)
 	assert.Empty(t, a.sessionFile)
-	assert.Equal(t, "new", a.sessionHandleLocked())
-	// A reply for the SAME session that adds a path adopts it.
-	assert.True(t, a.applyPiSessionIdentityLocked("new", "/project/new.jsonl"))
+	assert.Equal(t, "new", a.sessionIdentityLocked())
+	// A reply for the SAME session that adds a path adopts it without replacing session identity.
+	update = a.applyPiSessionIdentityLocked("new", "/project/new.jsonl")
+	assert.True(t, update.changed())
+	assert.False(t, update.sessionChanged)
+	assert.True(t, update.handleChanged)
 	assert.Equal(t, "/project/new.jsonl", a.sessionFile)
 	// A reply that states a path alone adopts it and keeps the id.
-	assert.True(t, a.applyPiSessionIdentityLocked("", "/project/newer.jsonl"))
+	update = a.applyPiSessionIdentityLocked("", "/project/newer.jsonl")
+	assert.True(t, update.changed())
+	assert.False(t, update.sessionChanged)
+	assert.True(t, update.handleChanged)
 	assert.Equal(t, "new", a.sessionID)
 	assert.Equal(t, "/project/newer.jsonl", a.sessionFile)
 	// A reply that repeats what the agent holds changes nothing.
-	assert.False(t, a.applyPiSessionIdentityLocked("new", "/project/newer.jsonl"))
+	assert.False(t, a.applyPiSessionIdentityLocked("new", "/project/newer.jsonl").changed())
 	assert.Equal(t, "/project/newer.jsonl", a.sessionFile)
 }
 
@@ -1721,4 +1736,43 @@ func TestPiCompactAndExtensionCommandLifecycle(t *testing.T) {
 		require.ErrorContains(t, err, "extension failed")
 		assert.Equal(t, []bool{false}, sink.TurnActives())
 	})
+}
+
+func TestPiSessionStatsHandleUpdatePreservesOpenSpans(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	a := newPiAgentWithSink(agent.NewProviderServices(sink))
+	a.Mu.Lock()
+	a.sessionID = "session-1"
+	a.sessionFile = "/sessions/session-1.jsonl"
+	a.Mu.Unlock()
+	sink.UpdateSessionID("session-1")
+	sink.UpdateSessionHandle("/sessions/session-1.jsonl")
+	sink.OpenSpan("tool-1", "")
+
+	// Same sessionID with a relocated sessionFile updates resumeHandle and preserves open tool spans.
+	_, applied := a.applyPiSessionStats(piSessionStats{
+		SessionID:   "session-1",
+		SessionFile: "/sessions/moved-session-1.jsonl",
+	}, 0, "session-1")
+	require.True(t, applied)
+	assert.Equal(t, "session-1", sink.LastSessionID())
+	assert.Equal(t, "/sessions/moved-session-1.jsonl", sink.LastResumeHandle())
+	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":1}`)}, agent.SpanInfo{}))
+	msgs := sink.Messages()
+	require.Len(t, msgs, 1)
+	assert.Equal(t, []agenttest.SpanOpen{{SpanID: "tool-1"}}, msgs[0].SpansOpenAtPersist)
+
+	// New sessionID replaces the session and resets open tool spans.
+	_, applied = a.applyPiSessionStats(piSessionStats{
+		SessionID:   "session-2",
+		SessionFile: "/sessions/session-2.jsonl",
+	}, 0, "session-1")
+	require.True(t, applied)
+	assert.Equal(t, "session-2", sink.LastSessionID())
+	assert.Equal(t, "/sessions/session-2.jsonl", sink.LastResumeHandle())
+	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":2}`)}, agent.SpanInfo{}))
+	msgs = sink.Messages()
+	require.Len(t, msgs, 2)
+	assert.Empty(t, msgs[1].SpansOpenAtPersist)
 }

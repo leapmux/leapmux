@@ -692,3 +692,27 @@ func TestGrokCompleteToolOutputWithEmptySessionClearsUnboundCheck(t *testing.T) 
 	assert.False(t, childPresent, "completing tool output on an unbound sink must clear its pending permission check")
 	assert.True(t, rootPresent, "bound root session's permission check with the same toolCallID must remain open")
 }
+
+func TestGrokControlRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	for _, method := range []string{
+		contracts.GrokMethodAskUserQuestion,
+		contracts.GrokMethodExitPlanMode,
+		contracts.GrokMethodMcpElicit,
+	} {
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+			a, sink, _ := newGrokAgent(t, agent.Options{}, nil)
+			a.HandleOutput(frame(t, map[string]any{
+				"id":     1,
+				"method": method,
+				"params": map[string]any{
+					"sessionId":  grokTestSession,
+					"toolCallId": "grok-1",
+				},
+			}))
+			require.Equal(t, 1, sink.PublishedControlCount())
+			assert.Equal(t, "grok-1", sink.LastPublishedControl().SpanID)
+		})
+	}
+}

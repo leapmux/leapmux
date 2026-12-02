@@ -60,9 +60,10 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 				// needs no model-specific lifecycle overrides.
 				ModelSetter: a.setCursorModel,
 				// Native model parameters are separate selectors. Keep the model's supplied display name.
-				ModelDecorator: func(m *agent.ModelInfo, _ json.RawMessage) { decorateCursorModel(m) },
-				ModeChannel:    acp.ModeChannelPermissionMode,
-				ExtraMethod:    a.handleExtraMethod,
+				ModelDecorator:       func(m *agent.ModelInfo, _ json.RawMessage) { decorateCursorModel(m) },
+				ModeChannel:          acp.ModeChannelPermissionMode,
+				ExtraMethod:          a.handleExtraMethod,
+				ControlRequestSpanID: cursorControlRequestSpanID,
 				// Cursor's Task tool supplies the prompt. Its local store supplies the
 				// report that ACP omits. The tool-call id links both to one child.
 				SubagentFromToolCall:       a.spawnObservation,
@@ -78,3 +79,8 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		},
 	})
 }
+
+var cursorControlRequestSpanID = acp.ToolCallIDSpanForMethods(
+	contracts.CursorMethodAskQuestion,
+	contracts.CursorMethodCreatePlan,
+)

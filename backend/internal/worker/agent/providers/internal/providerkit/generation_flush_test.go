@@ -2,6 +2,7 @@ package providerkit
 
 import (
 	"errors"
+	"reflect"
 	"testing"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -28,7 +29,7 @@ func (s *generationFlushSink) CaptureMessage(content agent.MessageContent, _ age
 }
 
 func (s *generationFlushSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
-	if source != leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT || span != (agent.SpanInfo{}) {
+	if source != leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT || !reflect.DeepEqual(span, agent.SpanInfo{}) {
 		return errors.New("invalid generation row")
 	}
 	if s.failAt > 0 && len(s.rows)+1 == s.failAt {

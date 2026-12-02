@@ -88,17 +88,28 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 			return err
 		}
 	}
-	var write *messageWrite
+	var baseWrite *messageWrite
 	if plan.needsTranscriptRow() {
+		if answer.ReservedSeq <= 0 {
+			return fmt.Errorf("control response %q has a non-positive reserved sequence %d", answer.RequestID, answer.ReservedSeq)
+		}
 		prompt := controlRequestPrompt(svc.Queries, svc.Agents.Registry().Plugin(provider), agentID, plan.requestMeta.controlRequest())
 		content, err := controlResponseMessageContent(plan, prompt)
 		if err != nil {
 			return err
 		}
 		content.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE
-		prepared := svc.Output.prepareMessage(agentID, provider, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, content,
-			agent.SpanInfo{}, nil)
-		write = &prepared
+		prepared := svc.Output.prepareMessageWithSpanLines(
+			agentID,
+			provider,
+			leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
+			content,
+			agent.SpanInfo{},
+			0,
+			0,
+			answer.SpanLines,
+		)
+		baseWrite = &prepared
 	}
 	st, _, release := svc.Output.lockControlMutation(agentID, "")
 	publication := controlPublication{}
@@ -110,11 +121,13 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	var write *messageWrite
 	var seq int64
 	var removedRequestID string
 	apply := func(tx *sql.Tx) error {
 		seq = 0
 		removedRequestID = ""
+		write = nil
 		queries := svc.Queries.WithTx(tx)
 		completed, err := completeControlDelivery(ctx, queries, answer.DeliveryID)
 		if err != nil {
@@ -123,11 +136,12 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 		if !completed {
 			return errControlResponseAlreadyFinalized
 		}
-		if write != nil {
-			seq, err = createMessageRow(ctx, queries, write.params)
+		if baseWrite != nil {
+			seq, err = createMessageRowAtSeq(ctx, queries, baseWrite.params, answer.ReservedSeq)
 			if err != nil {
 				return err
 			}
+			write = baseWrite
 		}
 		if !answer.NonBlocking {
 			return nil

@@ -183,6 +183,9 @@ type openTool struct {
 	row      []byte
 	order    uint64
 	subagent bool
+	// opened is true once OpenToolSpan returns, so a concurrent permission
+	// request waits until the opening row persists and opens its span.
+	opened bool
 	// matched is true once a permission request claimed this call. A second
 	// request for an identical call then takes the next one.
 	matched bool

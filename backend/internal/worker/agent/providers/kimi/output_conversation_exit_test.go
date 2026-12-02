@@ -490,7 +490,6 @@ func TestKimiFailedCaptureOrStaleSessionDoesNotMutateLiveSpans(t *testing.T) {
 		rig.conversationFrame(t, `{"type":"item.ended","turn_id":"t0","item":{"type":"tool_call","item_id":"call-fail","step_index":1,"name":"Bash","status":"ended","outcome":"completed","created_at":"2026-11-18T00:00:00Z","started_at":"2026-11-18T00:00:00Z","input":{"command":"echo hi"},"output":"hi"}}`)
 		awaitKimiTestOutput(t, rig.agent.sink)
 
-		assert.Empty(t, conv.openLiveSpans, "failed capture must not mutate run.conversation.openLiveSpans")
 		assert.Empty(t, rig.sink.OpenSpans(), "failed capture must not open phantom live spans on the sink")
 		assert.Empty(t, rig.sink.ClosedSpans(), "failed capture must not close spans on the sink")
 	})
@@ -549,7 +548,7 @@ func TestKimiCloseOpenToolsAcrossTurnsPreservesStateOnPersistFailure(t *testing.
 
 	assert.NotContains(t, pub.results, "call-retry", "failed persist must not mark tool as closed in publication.results")
 	assert.Zero(t, failingScope.resets, "failed persist must not reset publication.scope")
-	assert.NotEmpty(t, run.conversation.openLiveSpans, "failed persist must not clear openLiveSpans")
+	assert.Empty(t, rig.sink.ClosedSpans(), "failed persist must not close the live span")
 
 	// Restore working scope: a later retry or exit must now persist the closing row.
 	pub.scope = realScope
@@ -557,7 +556,7 @@ func TestKimiCloseOpenToolsAcrossTurnsPreservesStateOnPersistFailure(t *testing.
 	awaitKimiTestOutput(t, rig.agent.sink)
 
 	assert.Contains(t, pub.results, "call-retry")
-	assert.Empty(t, run.conversation.openLiveSpans)
+	assert.Contains(t, rig.sink.ClosedSpans(), spanID)
 	var foundClosing bool
 	for _, row := range rig.sink.Messages() {
 		if row.Closing && row.SpanID == spanID {

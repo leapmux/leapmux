@@ -18,6 +18,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"github.com/leapmux/leapmux/generated/contracts"
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
@@ -1114,4 +1115,125 @@ func TestPermissionBridgeCapsUnauthenticatedConnections(t *testing.T) {
 	require.Eventually(t, func() bool { return trackedConns(bridge) == maxUnauthenticatedConns }, 30*time.Second, time.Millisecond)
 	awaitEOF(t, dialBridge(t, bridge))
 	assert.Equal(t, maxUnauthenticatedConns, trackedConns(bridge))
+}
+
+type blockingPersistSink struct {
+	agent.ProviderServices
+	entered chan struct{}
+	release <-chan struct{}
+	once    sync.Once
+}
+
+func (s *blockingPersistSink) PersistMessage(source leapmuxv1.MessageSource, content agent.MessageContent, span agent.SpanInfo) error {
+	s.once.Do(func() {
+		close(s.entered)
+		<-s.release
+	})
+	return s.ProviderServices.PersistMessage(source, content, span)
+}
+
+func TestAmpPermissionWaitsUntilOpenToolSpanFinishes(t *testing.T) {
+	t.Parallel()
+
+	h := newHarness(t)
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var releaseOnce sync.Once
+	unblock := func() { releaseOnce.Do(func() { close(release) }) }
+	defer unblock()
+
+	h.agent.sink = &blockingPersistSink{
+		ProviderServices: h.agent.sink,
+		entered:          entered,
+		release:          release,
+	}
+
+	raw := json.RawMessage(shellInput)
+	block := ampBlock{
+		Type:  contracts.AmpBlockTypeToolUse,
+		ID:    "TU-block",
+		Name:  "shell_command",
+		Input: raw,
+	}
+	openDone := make(chan struct{})
+	defer func() {
+		unblock()
+		<-openDone
+	}()
+	go func() {
+		defer close(openDone)
+		h.agent.openToolCall(block, agent.MessageContent{Original: []byte(`{"type":"assistant"}`)})
+	}()
+
+	ctx, cancelMatch := context.WithCancel(testutil.DeadlineContext(t))
+	defer cancelMatch()
+	select {
+	case <-entered:
+	case <-ctx.Done():
+		t.Fatal("openToolCall did not enter PersistMessage")
+	}
+
+	trap := h.clock.Trap().NewTimer("amp", "permission-match")
+	defer trap.Close()
+
+	type matchResult struct {
+		toolUseID string
+		sourceSeq int64
+	}
+	matched := make(chan matchResult, 1)
+	matchDone := make(chan struct{})
+	defer func() {
+		cancelMatch()
+		<-matchDone
+	}()
+	go func() {
+		defer close(matchDone)
+		id, seq := h.agent.matchToolCall(ctx, "shell_command", raw)
+		matched <- matchResult{toolUseID: id, sourceSeq: seq}
+	}()
+
+	// matchToolCall must block waiting on toolCallSignal while PersistMessage is still in flight.
+	call := trap.MustWait(ctx)
+	call.MustRelease(ctx)
+	select {
+	case res := <-matched:
+		t.Fatalf("matchToolCall returned %+v before OpenToolSpan finished persisting", res)
+	default:
+	}
+
+	unblock()
+	select {
+	case <-openDone:
+	case <-ctx.Done():
+		t.Fatal("openToolCall did not finish after unblock")
+	}
+	select {
+	case res := <-matched:
+		assert.Equal(t, "TU-block", res.toolUseID)
+		assert.Positive(t, res.sourceSeq, "sourceSeq must reflect the persisted opening tool row")
+	case <-ctx.Done():
+		t.Fatal("matchToolCall did not return after OpenToolSpan finished")
+	}
+}
+
+func TestAmpDecidePermissionPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	h := newHarness(t)
+	h.agent.permissionMode = contracts.AmpPermissionModeAsk
+	raw := json.RawMessage(`{"cmd":"ls"}`)
+	h.agent.openToolCall(ampBlock{Type: contracts.AmpBlockTypeToolUse, ID: "amp-1", Name: "shell_command", Input: raw}, agent.MessageContent{Original: []byte(`{"type":"assistant"}`)})
+
+	ctx, cancel := context.WithCancel(testutil.DeadlineContext(t))
+	done := make(chan helperDecision, 1)
+	defer func() {
+		cancel()
+		<-done
+	}()
+	go func() {
+		done <- h.agent.decidePermission(ctx, helperRequest{Tool: "shell_command", Input: raw})
+	}()
+
+	require.Eventually(t, func() bool { return h.sink.PublishedControlCount() == 1 }, 30*time.Second, time.Millisecond)
+	published := h.sink.LastPublishedControl()
+	assert.Equal(t, "amp-1", published.SpanID)
 }

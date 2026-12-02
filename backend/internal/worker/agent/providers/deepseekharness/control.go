@@ -367,7 +367,7 @@ func (a *Agent) publishRegisteredControl(id string, control *nativeControl) erro
 	a.Mu.Unlock()
 	err := control.sink.PublishControlRequest(agent.ControlRequest{
 		AgentSessionID: control.agentID, RequestID: id, InstanceID: control.instanceID,
-		Payload: control.payload, NativeInputIDs: inputIDs,
+		Payload: control.payload, NativeInputIDs: inputIDs, SpanID: control.replyCallID,
 	})
 	a.Mu.Lock()
 	current := a.controls[id] == control

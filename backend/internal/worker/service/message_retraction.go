@@ -102,10 +102,10 @@ func (s *agentOutputSink) retractionAuthorityLocked(owner *transcriptOwner) bool
 	if !s.registeredCurrent() {
 		return false
 	}
-	if s.currentMessageSessionFact() != owner.session {
+	if !s.currentMessageSessionFact().sameLifetime(owner.session) {
 		return false
 	}
-	if s.turnPublisherSink().currentMessageSessionFact() != owner.publisherSession {
+	if !s.turnPublisherSink().currentMessageSessionFact().sameLifetime(owner.publisherSession) {
 		return false
 	}
 	if s.childLifetime != owner.childLease || owner.sessionID != owner.session.id {

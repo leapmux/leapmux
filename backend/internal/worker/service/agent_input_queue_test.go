@@ -5,6 +5,7 @@ import (
 
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -24,6 +25,7 @@ import (
 	"github.com/leapmux/leapmux/generated/contracts"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/msgcodec"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/timefmt"
@@ -1664,9 +1666,9 @@ func (r *controlRequestRecorder) requests() []agent.ControlRequest {
 // startSilentAgent is startEchoAgent with a mock that writes nothing back. A
 // case that reads the derived activity state needs it; see claudetest.StartSilent
 // for the artifact the echo leaves behind.
-func startSilentAgent(t *testing.T, svc *Service, agentID string) {
+func startSilentAgent(t *testing.T, svc *Service, agentID string) agent.ProviderServices {
 	t.Helper()
-	startMockAgent(t, svc, agentID, startWith(svc.Agents, claudetest.StartSilent))
+	return startMockAgent(t, svc, agentID, startWith(svc.Agents, claudetest.StartSilent))
 }
 
 func startMockAgent(
@@ -1674,9 +1676,9 @@ func startMockAgent(
 	svc *Service,
 	agentID string,
 	start func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error),
-) {
+) agent.ProviderServices {
 	t.Helper()
-	startMockAgentWrappingSink(t, svc, agentID, start, nil)
+	return startMockAgentWrappingSink(t, svc, agentID, start, nil)
 }
 
 // startMockAgentWrappingSink is startMockAgent with the sink passed through
@@ -1687,7 +1689,7 @@ func startMockAgentWrappingSink(
 	agentID string,
 	start func(context.Context, agent.Options, agent.ProviderServices) (map[string]string, error),
 	wrap func(agent.ProviderServices) agent.ProviderServices,
-) {
+) agent.ProviderServices {
 	t.Helper()
 	workingDir := t.TempDir()
 	require.NoError(t, svc.Queries.CreateAgent(context.Background(), db.CreateAgentParams{
@@ -1703,6 +1705,7 @@ func startMockAgentWrappingSink(
 	}, sink)
 	require.NoError(t, err)
 	t.Cleanup(func() { svc.Agents.StopAndWaitAgent(agentID) })
+	return sink
 }
 
 // requireInterruptReachedAgent waits until the agent process echoed an
@@ -2384,7 +2387,7 @@ func TestOrderedSteerEchoKeepsTheSpansAtTheEcho(t *testing.T) {
 	svc, sink := newSteerEchoServiceFixture(t)
 	sink.ReserveSpanColor("before", "")
 	sink.OpenSpan("before", "")
-	expected := svc.Output.snapshotPassthroughSpanLines("agent-1")
+	expected := svc.Output.snapshotSpanLines("agent-1", "")
 	var queue agent.OutputQueue
 	unavailable := true
 	queue.Append(agent.OutputWrite{Label: "store unavailable", Run: func() error {
@@ -2395,9 +2398,9 @@ func TestOrderedSteerEchoKeepsTheSpansAtTheEcho(t *testing.T) {
 	}})
 	ordered := agent.NewOrderedProviderServices(&queue, sink)
 	ordered.ReportSteersEchoed(1)
-	sink.CloseSpan("before")
-	sink.ReserveSpanColor("after", "")
-	sink.OpenSpan("after", "")
+	ordered.CloseSpan("before")
+	ordered.ReserveSpanColor("after", "")
+	ordered.OpenSpan("after", "")
 	unavailable = false
 	require.NoError(t, queue.Flush())
 	rows, err := svc.Queries.ListAllMessagesByAgentID(t.Context(), db.ListAllMessagesByAgentIDParams{AgentID: "agent-1"})
@@ -2977,4 +2980,672 @@ func TestAgentInputQueueBackgroundWorkRetiredChildAndProcessExitWakeUp(t *testin
 		require.NoError(t, svc.DB.QueryRowContext(ctx, `SELECT COUNT(*) FROM messages WHERE agent_id = 'agent-1' AND id = 'exit-msg'`).Scan(&msgCount))
 		assert.Equal(t, 1, msgCount)
 	})
+}
+
+type dispatchingHookWriter struct {
+	*testResponseWriter
+	onDispatching func() error
+	triggered     atomic.Bool
+	mu            sync.Mutex
+	hookErr       error
+}
+
+func (w *dispatchingHookWriter) recordErr(err error) {
+	if err == nil {
+		return
+	}
+	w.mu.Lock()
+	if w.hookErr == nil {
+		w.hookErr = err
+	}
+	w.mu.Unlock()
+}
+
+func (w *dispatchingHookWriter) err() error {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.hookErr
+}
+
+func (w *dispatchingHookWriter) SendStream(m *leapmuxv1.InnerStreamMessage) error {
+	err := w.testResponseWriter.SendStream(m)
+	if err != nil {
+		return err
+	}
+	var resp leapmuxv1.WatchEventsResponse
+	if unmarshalErr := proto.Unmarshal(m.GetPayload(), &resp); unmarshalErr != nil {
+		w.recordErr(unmarshalErr)
+		return nil
+	}
+	if changed := resp.GetAgentEvent().GetInputQueueChanged(); changed != nil {
+		for _, item := range changed.GetSnapshot().GetItems() {
+			if item.GetState() == leapmuxv1.AgentInputState_AGENT_INPUT_STATE_DISPATCHING && w.triggered.CompareAndSwap(false, true) && w.onDispatching != nil {
+				w.recordErr(w.onDispatching())
+			}
+		}
+	}
+	return nil
+}
+
+func TestAtomicCloseSpanPreventsOrphanedBarOnQueuedInput(t *testing.T) {
+	t.Parallel()
+
+	t.Run("queued input keeps spans active at PrepareDispatch when s0 closes before Dispatch", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		svc, _, _ := setupTestService(t)
+		rawSink := startSilentAgent(t, svc, "agent-1")
+		sink := agent.NewModelProgressResetSink(rawSink)
+
+		c0 := sink.ReserveSpanColor("s0", "")
+		require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"assistant","id":"open-s0"}`)}, agent.SpanInfo{SpanID: "s0", SpanColor: c0}))
+		sink.OpenSpan("s0", "")
+		c1 := sink.ReserveSpanColor("s1", "")
+		require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"assistant","id":"open-s1"}`)}, agent.SpanInfo{SpanID: "s1", SpanColor: c1}))
+		sink.OpenSpan("s1", "")
+
+		// Hook the synchronous QueueChanged broadcast emitted immediately after PrepareDispatch reserves seq
+		// and before agentInputQueueAdapter.Dispatch snapshots spans.
+		hook := &dispatchingHookWriter{
+			testResponseWriter: &testResponseWriter{channelID: "dispatch-hook"},
+			onDispatching: func() error {
+				if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"user","id":"close-s0"}`)}, agent.SpanInfo{SpanID: "s0", Closing: true}); err != nil {
+					return err
+				}
+				sink.CloseSpan("s0")
+				return nil
+			},
+		}
+		registerAgentWatch(svc, hook.channelID, "agent-1", leapmuxv1.WatchMode_WATCH_MODE_FULL, hook)
+
+		_, err := svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{
+			ID:      "queued-1",
+			AgentID: "agent-1",
+			Text:    "hello while s0 and s1 open",
+			Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+		})
+		require.NoError(t, err)
+
+		require.Eventually(t, func() bool {
+			snap, snapErr := svc.InputQueue.Snapshot(ctx, "agent-1")
+			return snapErr == nil && len(snap.Items) == 0
+		}, inputQueueWait, 10*time.Millisecond)
+		require.NoError(t, hook.err())
+		require.True(t, hook.triggered.Load(), "dispatch hook must have closed s0 between PrepareDispatch and Dispatch")
+
+		rows, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: "agent-1"})
+		require.NoError(t, err)
+		var inputRow, closeRow *db.Message
+		for i := range rows {
+			row := &rows[i]
+			if row.ID == "queued-1" {
+				inputRow = row
+			} else if row.SpanID == "s0" && strings.Contains(row.SpanLines, string(SpanLineConnectorEnd)) {
+				closeRow = row
+			}
+		}
+		require.NotNil(t, inputRow)
+		require.NotNil(t, closeRow)
+		require.Less(t, inputRow.Seq, closeRow.Seq, "queued input's reserved seq precedes s0's closing row")
+
+		parsed := parseSpanLinesJSON(t, inputRow.SpanLines)
+		require.Len(t, parsed, 2)
+		require.NotNil(t, parsed[0], "queued input must retain s0 matching its earlier reserved seq")
+		assert.Equal(t, "s0", parsed[0].SpanID)
+		assert.Equal(t, SpanLineActive, parsed[0].Type)
+		require.NotNil(t, parsed[1])
+		assert.Equal(t, "s1", parsed[1].SpanID)
+		assert.Equal(t, SpanLineActive, parsed[1].Type)
+	})
+
+	t.Run("queued closing row before ReportSteersEchoed leaves no orphaned bar on echoed steer", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		svc, sink := newSteerEchoServiceFixture(t)
+
+		c0 := sink.ReserveSpanColor("s0", "")
+		require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"assistant","id":"open-s0"}`)}, agent.SpanInfo{SpanID: "s0", SpanColor: c0}))
+		sink.OpenSpan("s0", "")
+		c1 := sink.ReserveSpanColor("s1", "")
+		require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"assistant","id":"open-s1"}`)}, agent.SpanInfo{SpanID: "s1", SpanColor: c1}))
+		sink.OpenSpan("s1", "")
+
+		var queue agent.OutputQueue
+		unavailable := true
+		queue.Append(agent.OutputWrite{Label: "store unavailable", Run: func() error {
+			if unavailable {
+				return assert.AnError
+			}
+			return nil
+		}})
+		ordered := agent.NewOrderedProviderServices(&queue, sink)
+		err := ordered.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"user","id":"close-s0"}`)}, agent.SpanInfo{SpanID: "s0", Closing: true})
+		require.True(t, agent.OutputRetained(err))
+		ordered.ReportSteersEchoed(1)
+
+		unavailable = false
+		require.NoError(t, queue.Flush())
+
+		rows, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: "agent-1"})
+		require.NoError(t, err)
+		var closeRow, steerRow *db.Message
+		for i := range rows {
+			row := &rows[i]
+			if row.SpanID == "s0" && strings.Contains(row.SpanLines, string(SpanLineConnectorEnd)) {
+				closeRow = row
+			} else if row.ID == "steer-1" {
+				steerRow = row
+			}
+		}
+		require.NotNil(t, closeRow)
+		require.NotNil(t, steerRow)
+		assert.Equal(t, closeRow.Seq+1, steerRow.Seq)
+
+		parsed := parseSpanLinesJSON(t, steerRow.SpanLines)
+		require.Len(t, parsed, 2)
+		assert.Nil(t, parsed[0], "echoed steer after s0 closing row must not retain orphaned s0 bar")
+		require.NotNil(t, parsed[1])
+		assert.Equal(t, "s1", parsed[1].SpanID)
+		assert.Equal(t, SpanLineActive, parsed[1].Type)
+	})
+}
+
+type planClearTestAgent struct {
+	agenttest.IdleAgent
+	newSessionID string
+}
+
+func (a *planClearTestAgent) ClearContext() (string, error) {
+	return a.newSessionID, nil
+}
+
+func (*planClearTestAgent) SendInputForSession(string, string, []*leapmuxv1.Attachment) (agent.NativeInputReceipt, error) {
+	return agent.NativeInputReceipt{}, nil
+}
+
+func TestPlanExecutionPrepareContextKeepsEmptySpanLines(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, rawSink, _ := newTestAgentSink(t, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{
+		ID:             "agent-1",
+		AgentSessionID: "session-1",
+	}))
+	sink := agent.NewModelProgressResetSink(rawSink)
+	svc.Agents.PutAgentForTest("agent-1", &planClearTestAgent{newSessionID: "session-2"})
+	require.NoError(t, dbtest.StoreControlResponse(ctx, svc.DB, db.ControlResponseAnswer{
+		AgentID:        "agent-1",
+		RequestID:      "plan-req",
+		ClaimToken:     "plan-claim",
+		State:          storedStateCompleted,
+		AgentSessionID: "session-1",
+		InputID:        "plan-exec-1",
+	}))
+
+	// Open s0 so PrepareDispatch snapshots a non-empty span_lines slot.
+	openTestToolSpan(t, sink, "s0", "", []byte(`{"type":"assistant","id":"open-s0"}`))
+
+	_, err := svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{
+		ID:             "plan-exec-1",
+		AgentID:        "agent-1",
+		Text:           "Execute approved plan",
+		Kind:           leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION,
+		PrepareContext: true,
+	})
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		snap, snapErr := svc.InputQueue.Snapshot(ctx, "agent-1")
+		return snapErr == nil && len(snap.Items) == 0
+	}, inputQueueWait, 10*time.Millisecond)
+
+	rows, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: "agent-1"})
+	require.NoError(t, err)
+	var planRow, contextClearedRow, planExecRow *db.Message
+	for i := range rows {
+		if rows[i].ID == "plan-exec-1" {
+			planRow = &rows[i]
+		}
+		if rows[i].Source == leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX {
+			raw, decErr := msgcodec.Decompress(rows[i].Content, rows[i].ContentCompression)
+			require.NoError(t, decErr)
+			if strings.Contains(string(raw), `"type":"context_cleared"`) {
+				contextClearedRow = &rows[i]
+			}
+			if strings.Contains(string(raw), `"type":"plan_execution"`) {
+				planExecRow = &rows[i]
+			}
+		}
+	}
+	require.NotNil(t, planRow)
+	require.NotNil(t, contextClearedRow)
+	require.NotNil(t, planExecRow)
+	assert.Equal(t, "[]", planRow.SpanLines, "PLAN_EXECUTION with PrepareContext must clear spans to [] instead of reusing pre-clear reserved span_lines")
+	assert.Greater(t, planRow.Seq, contextClearedRow.Seq, "PLAN_EXECUTION row must come after context_cleared")
+	assert.Greater(t, planRow.Seq, planExecRow.Seq, "PLAN_EXECUTION row must come after plan_execution notification")
+	assert.Equal(t, planExecRow.Seq+1, planRow.Seq, "two-phase reservation must leave no unused sequence gap")
+}
+
+func TestPlanExecutionPrepareContextRestartKeepsSeqOrderAndHasUserMessages(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, rawSink, _ := newTestAgentSink(t, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{
+		ID:             "agent-1",
+		AgentSessionID: "session-1",
+	}))
+	sink := agent.NewModelProgressResetSink(rawSink)
+	// No ClearContext support on the running process forces restartPlanContextLocked.
+	svc.Agents.PutAgentForTest("agent-1", &planClearUnsupportedTestAgent{})
+	svc.startAgentFn = func(startCtx context.Context, options agent.Options, newSink agent.ProviderServices) (map[string]string, error) {
+		newSink.UpdateSessionID("session-2")
+		svc.Agents.PutAgentForTest("agent-1", &planClearTestAgent{newSessionID: "session-3"})
+		return map[string]string{}, nil
+	}
+	require.NoError(t, dbtest.StoreControlResponse(ctx, svc.DB, db.ControlResponseAnswer{
+		AgentID:        "agent-1",
+		RequestID:      "plan-req-restart",
+		ClaimToken:     "plan-claim-restart",
+		State:          storedStateCompleted,
+		AgentSessionID: "session-1",
+		InputID:        "plan-exec-restart",
+	}))
+
+	openTestToolSpan(t, sink, "s0", "", []byte(`{"type":"assistant","id":"open-s0"}`))
+
+	_, err := svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{
+		ID:             "plan-exec-restart",
+		AgentID:        "agent-1",
+		Text:           "Execute approved plan after restart",
+		Kind:           leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION,
+		PrepareContext: true,
+	})
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		snap, snapErr := svc.InputQueue.Snapshot(ctx, "agent-1")
+		return snapErr == nil && len(snap.Items) == 0
+	}, inputQueueWait, 10*time.Millisecond)
+
+	rows, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: "agent-1"})
+	require.NoError(t, err)
+	var planRow, contextClearedRow, planExecRow *db.Message
+	for i := range rows {
+		if rows[i].ID == "plan-exec-restart" {
+			planRow = &rows[i]
+		}
+		if rows[i].Source == leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX {
+			raw, decErr := msgcodec.Decompress(rows[i].Content, rows[i].ContentCompression)
+			require.NoError(t, decErr)
+			if strings.Contains(string(raw), `"type":"context_cleared"`) {
+				contextClearedRow = &rows[i]
+			}
+			if strings.Contains(string(raw), `"type":"plan_execution"`) {
+				planExecRow = &rows[i]
+			}
+		}
+	}
+	require.NotNil(t, planRow)
+	require.NotNil(t, contextClearedRow)
+	require.NotNil(t, planExecRow)
+	assert.Equal(t, "[]", planRow.SpanLines)
+	assert.Greater(t, planRow.Seq, contextClearedRow.Seq, "restarted PLAN_EXECUTION row must come after context_cleared")
+	assert.Greater(t, planRow.Seq, planExecRow.Seq, "restarted PLAN_EXECUTION row must come after plan_execution notification")
+
+	agentRow, err := svc.Queries.GetAgentByID(ctx, "agent-1")
+	require.NoError(t, err)
+	assert.Greater(t, planRow.Seq, agentRow.SessionStartSeq, "PLAN_EXECUTION row must sit after session_start_seq")
+	hasUser, err := svc.Queries.HasUserMessages(ctx, "agent-1")
+	require.NoError(t, err)
+	assert.True(t, hasUser, "HasUserMessages must be true after restarted PLAN_EXECUTION")
+}
+
+type planClearUnsupportedTestAgent struct {
+	agenttest.IdleAgent
+}
+
+func (*planClearUnsupportedTestAgent) ClearContext() (string, error) {
+	return "", agent.ErrContextClearUnsupported
+}
+
+func TestPlanExecutionPrepareContextRetryPreservesNewSessionSpans(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, rawSink, _ := newTestAgentSink(t, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{
+		ID:             "agent-1",
+		AgentSessionID: "session-2",
+	}))
+	sink := agent.NewModelProgressResetSink(rawSink)
+	sink.UpdateSessionID("session-2")
+	svc.Agents.PutAgentForTest("agent-1", &planClearTestAgent{newSessionID: "session-3"})
+	require.NoError(t, dbtest.StoreControlResponse(ctx, svc.DB, db.ControlResponseAnswer{
+		AgentID:            "agent-1",
+		RequestID:          "plan-req-retry",
+		ClaimToken:         "plan-claim-retry",
+		State:              storedStateCompleted,
+		AgentSessionID:     "session-1",
+		ExecutionSessionID: "session-2",
+		InputID:            "plan-exec-retry",
+	}))
+
+	// Open a span on the already-prepared execution session; retrying PrepareContext must keep it.
+	openTestToolSpan(t, sink, "s-exec", "", []byte(`{"type":"assistant","id":"open-exec"}`))
+
+	_, err := svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{
+		ID:             "plan-exec-retry",
+		AgentID:        "agent-1",
+		Text:           "Retry execute approved plan",
+		Kind:           leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_PLAN_EXECUTION,
+		PrepareContext: true,
+	})
+	require.NoError(t, err)
+
+	require.Eventually(t, func() bool {
+		snap, snapErr := svc.InputQueue.Snapshot(ctx, "agent-1")
+		return snapErr == nil && len(snap.Items) == 0
+	}, inputQueueWait, 10*time.Millisecond)
+
+	rows, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: "agent-1"})
+	require.NoError(t, err)
+	var planRow *db.Message
+	for i := range rows {
+		if rows[i].ID == "plan-exec-retry" {
+			planRow = &rows[i]
+			break
+		}
+	}
+	require.NotNil(t, planRow)
+	parsed := parseSpanLinesJSON(t, planRow.SpanLines)
+	require.Len(t, parsed, 1)
+	require.NotNil(t, parsed[0])
+	assert.Equal(t, "s-exec", parsed[0].SpanID, "retry after ExecutionSessionID is already set must keep live span_lines instead of wiping to []")
+}
+
+func TestDirectReportSteersAndCaptureSteerResolutionSnapshotInTx(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, sink := newSteerEchoServiceFixture(t)
+
+	// Capture resolution BEFORE s0 opens, then open s0 before invoking the captured callback.
+	var attemptID string
+	require.NoError(t, svc.DB.QueryRowContext(ctx,
+		"SELECT steer_attempt_id FROM agent_input_queue_items WHERE agent_id = ? AND id = ?", "agent-1", "steer-1").Scan(&attemptID))
+	require.NotEmpty(t, attemptID)
+	resolveFn := sink.CaptureSteerResolution(agent.SteerResolution{
+		InputID:   "steer-1",
+		AttemptID: attemptID,
+		Outcome:   agent.SteerOutcomeEchoed,
+		Receipt:   agent.NativeInputReceipt{SessionID: "session-1", InputID: "in-1", TurnID: "turn-1"},
+	})
+
+	c0 := sink.ReserveSpanColor("s0", "")
+	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"assistant","id":"open-s0"}`)}, agent.SpanInfo{SpanID: "s0", Opening: true, SpanColor: c0}))
+	sink.OpenSpan("s0", "")
+
+	require.NoError(t, resolveFn())
+
+	// Enqueue and steer a second item, close s0, and invoke direct ReportSteersEchoed(1).
+	_, err := svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{
+		ID:      "steer-2",
+		AgentID: "agent-1",
+		Text:    "Second steer",
+		Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+	})
+	require.NoError(t, err)
+	_, err = svc.InputQueue.Steer(ctx, "agent-1", "steer-2")
+	require.NoError(t, err)
+
+	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"user","id":"close-s0"}`)}, agent.SpanInfo{SpanID: "s0", Closing: true}))
+	sink.CloseSpan("s0")
+	sink.ReportSteersEchoed(1)
+
+	rows, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: "agent-1"})
+	require.NoError(t, err)
+	byID := make(map[string]db.Message, len(rows))
+	for _, r := range rows {
+		byID[r.ID] = r
+	}
+	steer1, ok := byID["steer-1"]
+	require.True(t, ok)
+	parsed1 := parseSpanLinesJSON(t, steer1.SpanLines)
+	require.Len(t, parsed1, 1)
+	require.NotNil(t, parsed1[0])
+	assert.Equal(t, "s0", parsed1[0].SpanID)
+	assert.Equal(t, SpanLineActive, parsed1[0].Type)
+
+	steer2, ok := byID["steer-2"]
+	require.True(t, ok)
+	assert.Equal(t, "[]", steer2.SpanLines)
+}
+
+func TestAllFourWritersAtomicSpanInvariant(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, _, _ := setupTestService(t)
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+		ID:            "agent-1",
+		WorkingDir:    t.TempDir(),
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+	}))
+	require.NoError(t, svc.Queries.UpdateAgentSessionID(ctx, db.UpdateAgentSessionIDParams{
+		ID:             "agent-1",
+		AgentSessionID: "sess-1",
+	}))
+	rawSink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	sink := agent.NewModelProgressResetSink(rawSink)
+	ordered := agent.NewOrderedProviderServices(rawSink.OutputQueue(), sink)
+	svc.Agents.PutAgentForTest("agent-1", &echoSinkAgent{})
+
+	dbAgent, err := svc.Queries.GetAgentByID(ctx, "agent-1")
+	require.NoError(t, err)
+
+	const iterations = 50
+	type publishedControl struct {
+		reqID      string
+		claimToken string
+	}
+	controlsCh := make(chan publishedControl, iterations)
+
+	var wg sync.WaitGroup
+
+	// Writer 1: Provider messages opening and closing spans, publishing controls on open spans.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		defer close(controlsCh)
+		for i := range iterations {
+			spanID := fmt.Sprintf("span-%d", i)
+			reqID := fmt.Sprintf("req-%d", i)
+			c := ordered.ReserveSpanColor(spanID, "")
+			openPayload, marshalErr := json.Marshal(map[string]any{"type": "assistant", "id": "open-" + spanID})
+			assert.NoError(t, marshalErr)
+			if persistErr := ordered.PersistMessage(
+				leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+				agent.MessageContent{Original: openPayload},
+				agent.SpanInfo{SpanID: spanID, Opening: true, SpanColor: c},
+			); persistErr != nil && !agent.OutputRetained(persistErr) {
+				assert.NoError(t, persistErr)
+			}
+			ordered.OpenSpan(spanID, "")
+
+			ctrlPayload, marshalErr := json.Marshal(map[string]any{
+				"type":       "control_request",
+				"request_id": reqID,
+				"request":    map[string]any{"tool_name": "Bash", "tool_use_id": spanID},
+			})
+			assert.NoError(t, marshalErr)
+			assert.NoError(t, sink.PublishControlRequest(agent.ControlRequest{
+				RequestID: reqID,
+				Payload:   ctrlPayload,
+				SpanID:    spanID,
+			}))
+			if stored, found, lookupErr := svc.Output.LookupControlRequest(ctx, "agent-1", reqID); assert.NoError(t, lookupErr) && found {
+				controlsCh <- publishedControl{reqID: reqID, claimToken: stored.ClaimToken}
+			}
+
+			closePayload, marshalErr := json.Marshal(map[string]any{"type": "user", "id": "close-" + spanID})
+			assert.NoError(t, marshalErr)
+			if persistErr := ordered.PersistMessage(
+				leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+				agent.MessageContent{Original: closePayload},
+				agent.SpanInfo{SpanID: spanID, Closing: true},
+			); persistErr != nil && !agent.OutputRetained(persistErr) {
+				assert.NoError(t, persistErr)
+			}
+			ordered.CloseSpan(spanID)
+		}
+	}()
+
+	// Writer 2: Control responses answering blocking controls concurrently with span closes.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for ctrl := range controlsCh {
+			respContent, marshalErr := json.Marshal(map[string]any{
+				"type": "control_response",
+				"response": map[string]any{
+					"subtype":    "success",
+					"request_id": ctrl.reqID,
+					"response":   map[string]any{"behavior": "allow"},
+				},
+			})
+			assert.NoError(t, marshalErr)
+			assert.NoError(t, svc.processControlAnswer(dbAgent, workerAnswer{
+				claimToken: ctrl.claimToken,
+				content:    respContent,
+			}))
+		}
+	}()
+
+	// Writer 3: Standalone and threaded notifications through NewModelProgressResetSink.
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range iterations {
+			notifType := "context_cleared"
+			if i%2 == 0 {
+				notifType = "subagent_report"
+			}
+			notifPayload, marshalErr := json.Marshal(map[string]any{"type": notifType, "seq_hint": i})
+			assert.NoError(t, marshalErr)
+			if _, notifErr := sink.PersistNotification(
+				leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX,
+				agent.MessageContent{Original: notifPayload},
+			); notifErr != nil && !agent.OutputRetained(notifErr) {
+				assert.NoError(t, notifErr)
+			}
+		}
+	}()
+
+	// Writer 4: Queued inputs (PrepareDispatch + Accept) and echoed steers (AcceptEchoedSteers).
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for i := range iterations {
+			if i%2 == 0 {
+				_, endErr := svc.InputQueue.TurnEnded(ctx, "agent-1")
+				assert.NoError(t, endErr)
+				itemID := fmt.Sprintf("queued-%d", i)
+				_, enqErr := svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{
+					ID:      itemID,
+					AgentID: "agent-1",
+					Text:    "queued " + itemID,
+					Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+				})
+				assert.NoError(t, enqErr)
+				assert.Eventually(t, func() bool {
+					snap, snapErr := svc.InputQueue.Snapshot(ctx, "agent-1")
+					return snapErr == nil && len(snap.Items) == 0
+				}, inputQueueWait, 2*time.Millisecond)
+			} else {
+				_, startErr := svc.InputQueue.TurnStarted(ctx, "agent-1", true)
+				assert.NoError(t, startErr)
+				itemID := fmt.Sprintf("steer-%d", i)
+				_, enqErr := svc.InputQueue.Enqueue(ctx, inputqueue.NewItem{
+					ID:      itemID,
+					AgentID: "agent-1",
+					Text:    "steer " + itemID,
+					Kind:    leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE,
+				})
+				assert.NoError(t, enqErr)
+				_, steerErr := svc.InputQueue.Steer(ctx, "agent-1", itemID)
+				assert.NoError(t, steerErr)
+				sink.ReportSteersEchoed(1)
+				_, endErr := svc.InputQueue.TurnEnded(ctx, "agent-1")
+				assert.NoError(t, endErr)
+			}
+		}
+	}()
+
+	wg.Wait()
+	require.NoError(t, rawSink.OutputQueue().Flush())
+
+	rows, err := svc.Queries.ListAllMessagesByAgentID(ctx, db.ListAllMessagesByAgentIDParams{AgentID: "agent-1"})
+	require.NoError(t, err)
+
+	openSeq := make(map[string]int64, iterations)
+	closeSeq := make(map[string]int64, iterations)
+	var notifCount, standaloneNotifCount, threadedNotifCount, totalUserSource int
+	for _, r := range rows {
+		switch r.Source {
+		case leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX:
+			notifCount++
+			raw, decompErr := msgcodec.Decompress(r.Content, r.ContentCompression)
+			require.NoError(t, decompErr)
+			wrapper, unwrapErr := unwrapNotifContent(raw)
+			require.NoError(t, unwrapErr)
+			for _, msg := range wrapper.Messages {
+				switch notificationTypeOf(msg) {
+				case contracts.NotificationTypeSubagentReport:
+					standaloneNotifCount++
+				case "context_cleared":
+					threadedNotifCount++
+				}
+			}
+		case leapmuxv1.MessageSource_MESSAGE_SOURCE_USER:
+			totalUserSource++
+		case leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, leapmuxv1.MessageSource_MESSAGE_SOURCE_UNSPECIFIED:
+		}
+		if r.SpanID == "" {
+			continue
+		}
+		if strings.Contains(string(r.Content), `"open-`+r.SpanID+`"`) {
+			openSeq[r.SpanID] = r.Seq
+		} else if strings.Contains(string(r.Content), `"close-`+r.SpanID+`"`) {
+			closeSeq[r.SpanID] = r.Seq
+		}
+	}
+
+	controlRespCount := len(controlResponseRows(rows))
+	userCount := totalUserSource - controlRespCount
+	require.Len(t, openSeq, iterations)
+	require.Len(t, closeSeq, iterations)
+	assert.Equal(t, iterations, controlRespCount, "all control responses must persist")
+	assert.GreaterOrEqual(t, notifCount, iterations/2, "standalone notification rows must persist")
+	assert.Equal(t, iterations/2, standaloneNotifCount, "all standalone subagent_report notifications must persist")
+	assert.Equal(t, iterations/2, threadedNotifCount, "all threaded context_cleared notifications must persist")
+	assert.Equal(t, iterations, userCount, "all queued inputs and echoed steers must persist")
+
+	for spanID, oSeq := range openSeq {
+		cSeq, ok := closeSeq[spanID]
+		require.True(t, ok, "span %s must have a closing row", spanID)
+		require.Less(t, oSeq, cSeq, "span %s must open before closing", spanID)
+	}
+
+	// Core atomic invariant: for every persisted row M and every span S in M.SpanLines,
+	// openSeq(S) < seq(M) <= closeSeq(S) (no orphaned bar after close and no premature bar before open).
+	for _, r := range rows {
+		entries := parseSpanLinesJSON(t, r.SpanLines)
+		for _, entry := range entries {
+			if entry == nil {
+				continue
+			}
+			oSeq, hasOpen := openSeq[entry.SpanID]
+			cSeq, hasClose := closeSeq[entry.SpanID]
+			require.True(t, hasOpen && hasClose, "row seq=%d refers to unknown span %s", r.Seq, entry.SpanID)
+			assert.Greater(t, r.Seq, oSeq, "row seq=%d (source=%v, id=%s) carries span %s before openSeq=%d", r.Seq, r.Source, r.ID, entry.SpanID, oSeq)
+			assert.LessOrEqual(t, r.Seq, cSeq, "row seq=%d (source=%v, id=%s) carries orphaned span %s after closeSeq=%d", r.Seq, r.Source, r.ID, entry.SpanID, cSeq)
+		}
+	}
 }

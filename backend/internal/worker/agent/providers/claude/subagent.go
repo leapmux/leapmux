@@ -1030,13 +1030,12 @@ func (a *Agent) persistClaudeChildFrame(sequence agent.TranscriptSequence, frame
 					if clonedRaw == nil {
 						clonedRaw = bytes.Clone(frame.content.Original)
 					}
-					frame.spans.OpenSpan(block.ID, spawnSpanID)
 					a.openTools.open(childID, block.ID, block.Name, spawnSpanID, frame.content.AgentSessionID, clonedRaw)
 				}
 			}
 		}
 	case claudeMsgTypeUser:
-		claudeCloseToolResultSpans(frame.spans, env, func(id string) {
+		claudeForEachToolResultID(env, func(id string) {
 			a.openTools.completeNative(childID, id)
 		})
 	case claudeMsgTypeResult:
