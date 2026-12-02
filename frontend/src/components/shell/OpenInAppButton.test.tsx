@@ -153,7 +153,7 @@ describe('open in app button', () => {
 
     // Active tab on a remote Worker supplies no localWorkingDir and stays hidden.
     setMockLocalWorkerId('dist-local')
-    const remote = renderButton(undefined)
+    const remote = renderButtonNoDir()
     await new Promise(r => setTimeout(r, 0))
     expect(remote.container.querySelector('[data-testid="open-in-app"]')).toBeNull()
   })
