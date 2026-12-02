@@ -491,19 +491,27 @@ func (brokenStdin) Close() error              { return nil }
 func TestFollowUpPrompt_AFailedSendEndsTheTurnAndStatesTheFailure(t *testing.T) {
 	t.Parallel()
 	b, sink := newACPTurnBase(t, brokenStdin{})
+	t.Cleanup(b.rootCallbacks.wait)
+	gate := newACPLifecycleGate(t)
+	b.sink = &followUpFailureGateSink{ProviderServices: agent.NewProviderServices(sink), gate: gate}
 	b.hooks.FollowUpPrompt = func(string, bool) (string, []*leapmuxv1.Attachment, bool) { return "lost", nil, true }
 	require.True(t, b.BeginAgentTurn())
 
 	b.EndAgentTurn(json.RawMessage(agentTurnEndFrame))
 
-	// The follow-up prompt goes out on its own goroutine, so its failure lands
-	// after EndAgentTurn returns.
-	testutil.RequireEventually(t, func() bool { return !b.PromptActive() }, "a follow-up that never started leaves the agent idle")
-	last, _ := sink.LastTurnActive()
-	assert.False(t, last)
+	waitACPLifecycleSignal(t, gate.entered, "the failed follow-up did not reach notification publication")
+	assert.True(t, b.PromptActive(), "the failed follow-up owns the turn until it reports the failure")
+	assert.Equal(t, []bool{true}, sink.TurnActives(), "idle must not reach the input queue before the notice")
+	assert.Empty(t, sink.LeapMuxNotifications(), "the sink still holds the notice")
+
+	gate.open()
+	b.rootCallbacks.wait()
+	assert.False(t, b.PromptActive(), "a follow-up that never started leaves the agent idle")
+	assert.Equal(t, []bool{true, false}, sink.TurnActives())
 	notifications := sink.LeapMuxNotifications()
 	require.Len(t, notifications, 1, "the reader learns that the message never reached the agent")
 	assert.Equal(t, contracts.NotificationTypeAgentError, notifications[0][contracts.NotificationFieldType])
+	assert.Contains(t, notifications[0][contracts.NotificationFieldError], io.ErrClosedPipe.Error())
 }
 
 func TestSteersByOwnRoute_TheTurnIsSteerable(t *testing.T) {

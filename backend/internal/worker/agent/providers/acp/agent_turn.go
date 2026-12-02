@@ -507,19 +507,20 @@ func (b *Base) continueWithPromptForBatch(sessionID, content string, attachments
 	b.rootTarget, b.promptTarget = target, target
 	b.turnMu.Unlock()
 	b.persistUnownedText(turn)
-	if err := target.prepare(); err != nil {
-		b.finishUnsentPrompt(sessionID)
+	err := target.prepare()
+	if err == nil {
+		if b.hooks.PromptPrepared != nil {
+			b.hooks.PromptPrepared()
+		}
+		_, err = b.sendOwnedPromptDetachedLocked(sessionID, target, content, attachments, releaseOperation)
+	}
+	if err != nil {
+		// Release the transcript here and keep the turn active until
+		// reportFollowUpFailure submits the notice. Idle lets the input
+		// queue attempt another prompt.
+		b.finishUnsentPromptTranscript()
 		return err
 	}
-	if b.hooks.PromptPrepared != nil {
-		b.hooks.PromptPrepared()
-	}
-	_, err := b.sendOwnedPromptDetachedLocked(sessionID, target, content, attachments, releaseOperation)
-	if err != nil {
-		b.finishUnsentPrompt(sessionID)
-	}
-	if err == nil {
-		transferred = true
-	}
-	return err
+	transferred = true
+	return nil
 }
