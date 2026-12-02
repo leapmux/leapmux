@@ -44,6 +44,7 @@ func Start(ctx context.Context, opts agent.Options, sink agent.ProviderServices)
 		cancel()
 		return nil, err
 	}
+	prepared.Cmd.Env = providerkit.FinalizeAgentEnv(prepared.Cmd.Environ(), opts)
 
 	pipes, err := providerkit.SetupLaunchPipes(prepared, cancel)
 	if err != nil {
