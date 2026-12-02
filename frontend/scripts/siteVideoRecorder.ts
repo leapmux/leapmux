@@ -41,6 +41,19 @@ export interface CameraKeyframe {
   frame: CameraFrame
 }
 
+/** Default smooth camera pan/zoom transition duration in milliseconds. */
+export const DEFAULT_ZOOM_TRANSITION_MS = 550
+/**
+ * Default pause after a camera transition finishes before returning to the
+ * caller, so CDP screencast frames settle and the viewer sees the framed
+ * target before the pointer moves or clicks.
+ */
+export const DEFAULT_ZOOM_SETTLE_MS = 350
+/** Default pointer glide duration for moves, hovers, and clicks. */
+export const DEFAULT_POINTER_GLIDE_MS = 300
+/** Default pause after the pointer lands on a target and before clicking. */
+export const DEFAULT_PRE_CLICK_PAUSE_MS = 100
+
 export interface ZoomOptions {
   /** Margin in CSS pixels around the target box (default: 56). */
   padding?: number
@@ -48,10 +61,28 @@ export interface ZoomOptions {
   maxZoom?: number
   /** Lower limit on zoom factor (default: 1.0). */
   minZoom?: number
-  /** Smooth pan/zoom transition duration in milliseconds (default: 450). */
+  /** Smooth pan/zoom transition duration in milliseconds (default: 550). */
   transitionMs?: number
-  /** Wait for the transition duration before returning (default: true). */
+  /**
+   * Pause after the transition finishes before returning when
+   * `waitForTransition` is true (default: 350). Pass 0 to return immediately
+   * when the transition ends.
+   */
+  settleMs?: number
+  /** Wait for the transition and settle pause before returning (default: true). */
   waitForTransition?: boolean
+}
+
+/** Resolve camera transition and caller wait durations from `ZoomOptions`. */
+export function resolveZoomWaitMs(
+  options: Pick<ZoomOptions, 'transitionMs' | 'settleMs' | 'waitForTransition'> = {},
+): { transitionMs: number, waitMs: number } {
+  const transitionMs = Math.max(0, options.transitionMs ?? DEFAULT_ZOOM_TRANSITION_MS)
+  const settleMs = Math.max(0, options.settleMs ?? DEFAULT_ZOOM_SETTLE_MS)
+  const waitMs = (options.waitForTransition ?? true)
+    ? transitionMs + settleMs
+    : 0
+  return { transitionMs, waitMs }
 }
 
 /**
@@ -733,11 +764,11 @@ export class SiteVideoRecorder {
 
   /** Smoothly transition camera to focus on a CSS-coordinate rectangle. */
   async zoomToRect(target: Rect, options: ZoomOptions = {}): Promise<void> {
-    const transitionMs = Math.max(0, options.transitionMs ?? 450)
+    const { transitionMs, waitMs } = resolveZoomWaitMs(options)
     const nextFrame = computeTargetCameraFrame(this.viewport, target, options)
     this.pushCameraTransition(nextFrame, transitionMs)
-    if (options.waitForTransition ?? true)
-      await this.wait(transitionMs)
+    if (waitMs > 0)
+      await this.wait(waitMs)
   }
 
   /** Smoothly transition camera to focus on a visible Playwright locator. */
@@ -749,15 +780,15 @@ export class SiteVideoRecorder {
   }
 
   /** Smoothly zoom back out to the full 1.0x viewport. */
-  async zoomOut(options: Pick<ZoomOptions, 'transitionMs' | 'waitForTransition'> = {}): Promise<void> {
-    const transitionMs = Math.max(0, options.transitionMs ?? 450)
+  async zoomOut(options: Pick<ZoomOptions, 'transitionMs' | 'settleMs' | 'waitForTransition'> = {}): Promise<void> {
+    const { transitionMs, waitMs } = resolveZoomWaitMs(options)
     this.pushCameraTransition(fullCameraFrame(this.viewport), transitionMs)
-    if (options.waitForTransition ?? true)
-      await this.wait(transitionMs)
+    if (waitMs > 0)
+      await this.wait(waitMs)
   }
 
   /** Move the pointer smoothly from its previous position to `(x, y)`. */
-  async movePointer(x: number, y: number, steps = 12, durationMs = 200): Promise<void> {
+  async movePointer(x: number, y: number, steps = 14, durationMs = DEFAULT_POINTER_GLIDE_MS): Promise<void> {
     const startX = this.pointerX
     const startY = this.pointerY
     const count = Math.max(1, steps)
@@ -775,17 +806,17 @@ export class SiteVideoRecorder {
   }
 
   /** Glide pointer smoothly to the center of `locator` and hover it. */
-  async hoverLocator(locator: Locator, durationMs = 200): Promise<void> {
+  async hoverLocator(locator: Locator, durationMs = DEFAULT_POINTER_GLIDE_MS): Promise<void> {
     const box = await locator.boundingBox()
     if (!box || box.width <= 0 || box.height <= 0) {
       await locator.hover()
       return
     }
-    await this.movePointer(box.x + box.width / 2, box.y + box.height / 2, 12, durationMs)
+    await this.movePointer(box.x + box.width / 2, box.y + box.height / 2, 14, durationMs)
   }
 
   /** Glide pointer smoothly to the center of `locator`, pause briefly, and click. */
-  async clickLocator(locator: Locator, durationMs = 200): Promise<void> {
+  async clickLocator(locator: Locator, durationMs = DEFAULT_POINTER_GLIDE_MS): Promise<void> {
     const box = await locator.boundingBox()
     if (!box || box.width <= 0 || box.height <= 0) {
       await locator.click()
@@ -793,17 +824,18 @@ export class SiteVideoRecorder {
     }
     const cx = box.x + box.width / 2
     const cy = box.y + box.height / 2
-    await this.movePointer(cx, cy, 12, durationMs)
-    await this.wait(70)
+    await this.movePointer(cx, cy, 14, durationMs)
+    await this.wait(DEFAULT_PRE_CLICK_PAUSE_MS)
     await this.page.mouse.click(cx, cy)
   }
 
   /** Glide pointer to `(fromX, fromY)` and drag smoothly to `(toX, toY)`. */
-  async drag(fromX: number, fromY: number, toX: number, toY: number, durationMs = 360): Promise<void> {
-    await this.movePointer(fromX, fromY, 10, 180)
-    await this.wait(60)
+  async drag(fromX: number, fromY: number, toX: number, toY: number, durationMs = 480): Promise<void> {
+    await this.movePointer(fromX, fromY, 12, 260)
+    await this.wait(120)
     await this.page.mouse.down()
-    await this.movePointer(toX, toY, 18, durationMs)
+    await this.movePointer(toX, toY, 20, durationMs)
+    await this.wait(120)
     await this.page.mouse.up()
   }
 
