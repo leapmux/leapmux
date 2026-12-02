@@ -174,9 +174,10 @@ func TestCodexRawExecRetriesOnlyFailedPersistence(t *testing.T) {
 			} else {
 				require.Empty(t, sink.Messages())
 			}
+			require.Empty(t, sink.ClosedSpans())
+			handleCodexOutput(a, providerkit.ParseLine(output))
+			handleCodexOutput(a, providerkit.ParseLine(output))
 			require.Equal(t, []string{"raw-exec-call"}, sink.ClosedSpans())
-			handleCodexOutput(a, providerkit.ParseLine(output))
-			handleCodexOutput(a, providerkit.ParseLine(output))
 			require.Len(t, sink.Messages(), 2)
 			assert.Equal(t, 1, a.TurnToolUses)
 			assert.Equal(t, sink.Messages()[0].SpanColor, sink.Messages()[1].SpanColor)
@@ -581,6 +582,8 @@ func TestCodexRawExecPreservesSpanGeometry(t *testing.T) {
 	handleCodexOutput(a, providerkit.ParseLine(output))
 	rows := sink.Messages()
 	require.Len(t, rows, 2)
+	require.True(t, rows[0].Opening)
+	require.False(t, rows[1].Opening)
 	require.Empty(t, rows[0].SpansOpenAtPersist)
 	require.Equal(t, []agenttest.SpanOpen{{SpanID: "raw-exec-call"}}, rows[1].SpansOpenAtPersist)
 	require.Positive(t, rows[0].SpanColor)
@@ -848,7 +851,13 @@ func TestCodexRawExecReleasesFailedPairAtTurnEnd(t *testing.T) {
 	require.Len(t, sink.Messages(), 1)
 	require.Equal(t, 1, sink.failures)
 	require.NoError(t, sink.Sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agentapi.MessageContent{Original: []byte(`{}`)}, agentapi.SpanInfo{}))
-	require.Empty(t, sink.Messages()[1].SpansOpenAtPersist)
+	require.Equal(t, []agenttest.SpanOpen{{SpanID: "raw-exec-call"}}, sink.Messages()[1].SpansOpenAtPersist)
+	sink.failures = 0
+	require.NoError(t, agentapi.FlushPendingOutput(a.sink))
+	require.Len(t, sink.Messages(), 3)
+	require.True(t, sink.Messages()[2].Closing)
+	require.NoError(t, sink.Sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agentapi.MessageContent{Original: []byte(`{}`)}, agentapi.SpanInfo{}))
+	require.Empty(t, sink.Messages()[3].SpansOpenAtPersist)
 }
 
 func TestCodexRawExecSerializesConcurrentRequests(t *testing.T) {

@@ -1722,3 +1722,39 @@ func TestPiCompactAndExtensionCommandLifecycle(t *testing.T) {
 		assert.Equal(t, []bool{false}, sink.TurnActives())
 	})
 }
+
+func TestPiSessionStatsHandleUpdatePreservesOpenSpans(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.Sink{}
+	a := newPiAgentWithSink(agent.NewProviderServices(sink))
+	a.Mu.Lock()
+	a.sessionID = "session-1"
+	a.sessionFile = "/sessions/session-1.jsonl"
+	a.Mu.Unlock()
+	sink.UpdateSessionID("/sessions/session-1.jsonl")
+	sink.OpenSpan("tool-1", "")
+
+	// Same sessionID with a relocated sessionFile preserves open tool spans.
+	_, applied := a.applyPiSessionStats(piSessionStats{
+		SessionID:   "session-1",
+		SessionFile: "/sessions/moved-session-1.jsonl",
+	}, 0, "session-1")
+	require.True(t, applied)
+	assert.Equal(t, "/sessions/moved-session-1.jsonl", sink.LastSessionID())
+	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":1}`)}, agent.SpanInfo{}))
+	msgs := sink.Messages()
+	require.Len(t, msgs, 1)
+	assert.Equal(t, []agenttest.SpanOpen{{SpanID: "tool-1"}}, msgs[0].SpansOpenAtPersist)
+
+	// New sessionID replaces the session and resets open tool spans.
+	_, applied = a.applyPiSessionStats(piSessionStats{
+		SessionID:   "session-2",
+		SessionFile: "/sessions/session-2.jsonl",
+	}, 0, "session-1")
+	require.True(t, applied)
+	assert.Equal(t, "/sessions/session-2.jsonl", sink.LastSessionID())
+	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":2}`)}, agent.SpanInfo{}))
+	msgs = sink.Messages()
+	require.Len(t, msgs, 2)
+	assert.Empty(t, msgs[1].SpansOpenAtPersist)
+}

@@ -24,6 +24,7 @@ type pendingControl struct {
 	sessionID       string
 	ownerSessionID  string
 	nativeTurnID    string
+	spanID          string
 	instanceID      string
 	automaticReply  json.RawMessage
 	ready           bool

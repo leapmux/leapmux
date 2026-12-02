@@ -783,3 +783,97 @@ func TestPersistPreparedMessageResetsModelProgressThroughWrapper(t *testing.T) {
 	assert.Equal(t, 3, sink.preparedCalls)
 	assert.Zero(t, sink.ProgressSnapshot().ThinkingTokens)
 }
+
+func TestOrderedProviderServicesOrdersSpanMutationsBehindQueuedWrites(t *testing.T) {
+	t.Parallel()
+
+	t.Run("executes deferred span mutations in FIFO order on Flush without retrying failed head", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{}
+		sink.UpdateSessionID("initial")
+		var queue agent.OutputQueue
+		blocked := true
+		headAttempts := 0
+		queue.Append(agent.OutputWrite{Label: "block", Run: func() error {
+			headAttempts++
+			if blocked {
+				return assert.AnError
+			}
+			return nil
+		}})
+		ordered := agent.NewOrderedProviderServices(&queue, agent.NewProviderServices(sink))
+
+		err := ordered.PersistMessage(
+			leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+			agent.MessageContent{Original: []byte(`{"tool":"s1"}`)},
+			agent.SpanInfo{SpanID: "s1", Opening: true},
+		)
+		require.True(t, agent.OutputRetained(err))
+		require.Equal(t, 1, headAttempts)
+		ordered.OpenSpan("s1", "")
+		ordered.CloseSpan("s1")
+		ordered.ResetSpans()
+
+		assert.Equal(t, 1, headAttempts, "deferred span mutations must not trigger an unsolicited retry of a failed head write")
+		assert.Empty(t, sink.OpenSpans())
+		assert.Empty(t, sink.ClosedSpans())
+		assert.Zero(t, sink.ResetSpanCount())
+
+		blocked = false
+		require.NoError(t, queue.Flush())
+
+		assert.Equal(t, 2, headAttempts)
+		assert.Equal(t, []agenttest.SpanOpen{{SpanID: "s1"}}, sink.OpenSpans())
+		assert.Equal(t, []string{"s1"}, sink.ClosedSpans())
+		assert.Equal(t, 1, sink.ResetSpanCount())
+	})
+
+	t.Run("executes span mutations immediately when OutputQueue is idle", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{}
+		var queue agent.OutputQueue
+		ordered := agent.NewOrderedProviderServices(&queue, agent.NewProviderServices(sink))
+
+		ordered.OpenSpan("s1", "")
+		ordered.CloseSpan("s1")
+		ordered.ResetSpans()
+
+		assert.False(t, queue.HasPending())
+		assert.Equal(t, []agenttest.SpanOpen{{SpanID: "s1"}}, sink.OpenSpans())
+		assert.Equal(t, []string{"s1"}, sink.ClosedSpans())
+		assert.Equal(t, 1, sink.ResetSpanCount())
+	})
+
+	t.Run("drops deferred span mutations when session is replaced before Flush", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{}
+		sink.UpdateSessionID("initial")
+		var queue agent.OutputQueue
+		blocked := true
+		queue.Append(agent.OutputWrite{Label: "block", Run: func() error {
+			if blocked {
+				return assert.AnError
+			}
+			return nil
+		}})
+		ordered := agent.NewOrderedProviderServices(&queue, agent.NewProviderServices(sink))
+
+		err := ordered.PersistMessage(
+			leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+			agent.MessageContent{Original: []byte(`{"tool":"s1"}`)},
+			agent.SpanInfo{SpanID: "s1", Opening: true},
+		)
+		require.True(t, agent.OutputRetained(err))
+		ordered.OpenSpan("s1", "")
+		ordered.CloseSpan("s1")
+		ordered.ResetSpans()
+
+		sink.UpdateSessionID("replacement")
+		blocked = false
+		require.NoError(t, queue.Flush())
+
+		assert.Empty(t, sink.OpenSpans())
+		assert.Empty(t, sink.ClosedSpans())
+		assert.Zero(t, sink.ResetSpanCount())
+	})
+}

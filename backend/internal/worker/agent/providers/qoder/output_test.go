@@ -931,3 +931,13 @@ func TestQoderFinishStreamClosesWorkflowsInDeterministicOrder(t *testing.T) {
 	recorder.mu.Unlock()
 	assert.Equal(t, expected, got)
 }
+
+func TestQoderInboundControlRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.ControlSink{}
+	a := newOfflineAgentWithRuntime(t, &sink.Sink, testutil.NewQuartzMock(t), make(chan struct{}))
+	a.sink = agent.NewModelProgressResetSink(agent.NewProviderServices(sink))
+	a.HandleOutput([]byte(`{"type":"control_request","request_id":"req-qd","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"qd-1","input":{"command":"pwd"}}}`))
+	require.Equal(t, 1, sink.PublishedControlCount())
+	assert.Equal(t, "qd-1", sink.LastPublishedControl().SpanID)
+}

@@ -780,3 +780,20 @@ func TestOpenCodeControlsOwnerRetirementWithdrawsALatePublicationOnce(t *testing
 	controls.close()
 	assert.Equal(t, []string{openCodeControlKey("form", "ses_1", "frm_1")}, sink.CanceledControls())
 }
+
+func TestOpenCodeControlsPropagateSpanIDForPermissionAndQuestion(t *testing.T) {
+	t.Parallel()
+	rpc := openCodeTestRPC(t, func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusInternalServerError) })
+	controls, err := newOpenCodeControls(t.Context(), rpc, func() {})
+	require.NoError(t, err)
+	t.Cleanup(controls.close)
+	sink := &agenttest.ControlSink{}
+	owner := testControlOwner(sink)
+	require.NoError(t, controls.publishPermission(owner, json.RawMessage(`{"id":"per_span","sessionID":"ses_1","action":"shell","resources":[],"source":{"type":"tool","messageID":"msg_1","id":"prt-1"}}`)))
+	require.NoError(t, controls.publishForm(owner, json.RawMessage(`{"id":"frm_span","sessionID":"ses_1","title":"Choose","metadata":{"kind":"question","tool":{"messageID":"msg_1","id":"prt-1"}},"fields":[{"key":"answer","type":"string"}]}`)))
+	want := openCodeToolSpanID("msg_1", "prt-1")
+	published := sink.PublishedControls()
+	require.Len(t, published, 2)
+	assert.Equal(t, want, published[0].SpanID)
+	assert.Equal(t, want, published[1].SpanID)
+}

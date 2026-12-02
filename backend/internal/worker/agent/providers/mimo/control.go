@@ -368,7 +368,10 @@ func (a *Agent) publishControl(requestID string, control *mimoControl) {
 
 func (a *Agent) publishRegisteredControl(requestID string, control *mimoControl) {
 	sink := a.controlSink(control)
-	err := sink.PublishControlRequest(agent.ControlRequest{AgentSessionID: control.sessionID, RequestID: requestID, InstanceID: control.instanceID, Payload: control.payload})
+	err := sink.PublishControlRequest(agent.ControlRequest{
+		AgentSessionID: control.sessionID, RequestID: requestID, InstanceID: control.instanceID, Payload: control.payload,
+		SpanID: agent.ControlToolUseID(control.payload),
+	})
 	a.Mu.Lock()
 	current := a.controls[requestID] == control
 	if err == nil && !control.answered {

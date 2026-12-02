@@ -43,7 +43,7 @@ func OpenToolSpanWithParent(sink ToolSpanServices, content agent.MessageContent,
 		spanColor = sink.ReserveSpanColor(spanID, parentSpanID)
 	}
 	err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{
-		SpanID: spanID, SpanType: spanType, ParentSpanID: parentSpanID, SpanColor: spanColor, NoSpan: spawns,
+		SpanID: spanID, SpanType: spanType, ParentSpanID: parentSpanID, SpanColor: spanColor, Opening: !spawns, NoSpan: spawns,
 	})
 	sink.SetSpanType(spanID, spanType)
 	if !spawns {

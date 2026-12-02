@@ -221,7 +221,10 @@ type Message struct {
 	ConnectorSpanID string
 	SpanID          string
 	SpanType        string
+	Opening         bool
 	Closing         bool
+	ExtraOpens      []agent.SpanOpen
+	ExtraCloses     []string
 	SpanColor       int32
 	LandmarkKind    leapmuxv1.LandmarkKind
 	// NoSpan mirrors SpanInfo.NoSpan.
@@ -305,20 +308,55 @@ func (s *Sink) persistMessageLocked(source leapmuxv1.MessageSource, content agen
 			s.messageKeys[identity] = len(s.messages)
 		}
 	}
-	spans := s.liveSpansLocked()
-	if owner != nil {
+	liveCurrent := owner == nil || (!owner.historical && !owner.frozen && owner.currentLocked())
+	var spans []SpanOpen
+	if liveCurrent && (owner == nil || !owner.precomputedSpans) {
+		spans = s.liveSpansLocked()
+	} else {
 		spans = slices.Clone(owner.spans)
 	}
 	s.messages = append(s.messages, Message{Source: source, AgentSessionID: identity.sessionID, IdempotencyKey: identity.key, Content: append([]byte(nil), content.Original...), SupplementalContent: append([]byte(nil), content.Supplemental...),
 		NativeInputID: content.NativeInputID, NativeTurnID: content.NativeTurnID, InputTurnOutcome: content.InputTurnOutcome,
 		stored:   s.PersistErr == nil,
-		Metadata: append([]byte(nil), content.Metadata...), Completion: content.Completion, ParentSpanID: span.ParentSpanID, ConnectorSpanID: span.ConnectorSpanID, SpanID: span.SpanID, SpanType: span.SpanType, Closing: span.Closing, SpanColor: span.SpanColor, LandmarkKind: content.LandmarkKind, NoSpan: span.NoSpan, TurnEnd: turnEnd, SpansOpenAtPersist: spans,
+		Metadata: append([]byte(nil), content.Metadata...), Completion: content.Completion, ParentSpanID: span.ParentSpanID, ConnectorSpanID: span.ConnectorSpanID, SpanID: span.SpanID, SpanType: span.SpanType, Opening: span.Opening, Closing: span.Closing, ExtraOpens: slices.Clone(span.ExtraOpens), ExtraCloses: slices.Clone(span.ExtraCloses), SpanColor: span.SpanColor, LandmarkKind: content.LandmarkKind, NoSpan: span.NoSpan, TurnEnd: turnEnd, SpansOpenAtPersist: spans,
 		TranscriptOnly: owner != nil && !owner.currentLocked()})
 	if s.PersistErr == nil {
+		if liveCurrent {
+			transition := testSpanTransitionFor(span)
+			if !transition.IsZero() {
+				_, _ = s.tracker.Commit(transition, func() error { return nil })
+			}
+		}
 		content.WriteReceipt.RecordStoredMessage(int64(len(s.messages)))
 		content.WriteReceipt.RecordStoredWrite(true)
 	}
 	return s.PersistErr
+}
+
+func testSpanTransitionFor(span agent.SpanInfo) spantrack.SpanTransition {
+	var transition spantrack.SpanTransition
+	if span.Opening && !span.NoSpan && span.SpanID != "" {
+		transition.Open = append(transition.Open, spantrack.SpanOpen{
+			SpanID:       span.SpanID,
+			ParentSpanID: span.ParentSpanID,
+			SpanType:     span.SpanType,
+			Color:        span.SpanColor,
+		})
+	}
+	for _, extra := range span.ExtraOpens {
+		if extra.SpanID != "" {
+			transition.Open = append(transition.Open, extra)
+		}
+	}
+	if span.Closing && span.SpanID != "" {
+		transition.Close = append(transition.Close, span.SpanID)
+	}
+	for _, closeID := range span.ExtraCloses {
+		if closeID != "" {
+			transition.Close = append(transition.Close, closeID)
+		}
+	}
+	return transition
 }
 
 func (s *Sink) capturedOwnerLocked(content agent.MessageContent) (*testTranscriptOwner, error) {
@@ -1065,6 +1103,23 @@ func (s *Sink) UpdateSessionID(sessionID string) {
 	s.updateSessionID(sessionID, false)
 }
 
+func (s *Sink) UpdateSessionHandle(handle string) {
+	if handle == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.sessionIDs = append(s.sessionIDs, handle)
+	session := s.sessionFact.Load()
+	if session == nil {
+		s.sessionFact.Store(newTestSessionFact(handle))
+		return
+	}
+	if session.id != handle {
+		s.sessionFact.Store(session.withHandle(handle))
+	}
+}
+
 func (s *Sink) BindChildSessionID(sessionID string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -1078,7 +1133,7 @@ func (s *Sink) BindChildSessionID(sessionID string) error {
 		return nil
 	}
 	s.sessionIDs = append(s.sessionIDs, sessionID)
-	s.sessionFact.Store(&testSessionFact{id: sessionID})
+	s.sessionFact.Store(newTestSessionFact(sessionID))
 	return nil
 }
 
@@ -1092,7 +1147,10 @@ func (s *Sink) updateSessionID(sessionID string, newLifetime bool) {
 	s.sessionIDs = append(s.sessionIDs, sessionID)
 	session := s.sessionFact.Load()
 	if newLifetime || session == nil || session.id != sessionID {
-		s.sessionFact.Store(&testSessionFact{id: sessionID})
+		s.sessionFact.Store(newTestSessionFact(sessionID))
+	}
+	if newLifetime || (session != nil && session.id != "" && session.id != sessionID) {
+		s.tracker.Reset()
 	}
 }
 func (s *Sink) UpdatePermissionMode(mode string) {
@@ -2092,6 +2150,8 @@ func (s *Sink) Messages() []Message {
 		message.Content = slices.Clone(message.Content)
 		message.SupplementalContent = slices.Clone(message.SupplementalContent)
 		message.Metadata = slices.Clone(message.Metadata)
+		message.ExtraOpens = slices.Clone(message.ExtraOpens)
+		message.ExtraCloses = slices.Clone(message.ExtraCloses)
 		message.SpansOpenAtPersist = slices.Clone(message.SpansOpenAtPersist)
 		messages[index] = message
 	}
@@ -2292,6 +2352,7 @@ func (nop) CancelControlRequest(string)                       {}
 func (nop) CancelControlRequestInstance(string, string)       {}
 func (nop) MessageSessionID() string                          { return "" }
 func (nop) UpdateSessionID(string)                            {}
+func (nop) UpdateSessionHandle(string)                        {}
 func (nop) BindChildSessionID(string) error                   { return nil }
 func (nop) AdoptNativeSession(string)                         {}
 func (nop) UpdatePermissionMode(string)                       {}

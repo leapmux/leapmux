@@ -504,6 +504,7 @@ CREATE TABLE control_requests (
     request_id  TEXT NOT NULL,
     payload     BLOB NOT NULL,
     source_seq  INTEGER NOT NULL DEFAULT 0 CHECK (source_seq >= 0),
+    span_id     TEXT NOT NULL DEFAULT '',
     -- Each request instance has a claim token. Identical pending announcements keep the token.
     -- A changed payload or a new request after deletion gets a fresh token.
     -- The frontend echoes the token so the worker can deduplicate answers per instance.
@@ -537,6 +538,11 @@ CREATE TABLE control_response_payloads (
     plan_approval_settings BLOB NOT NULL DEFAULT X'',
     execution_session_id TEXT NOT NULL DEFAULT '',
     source_seq INTEGER NOT NULL DEFAULT 0 CHECK (source_seq >= 0),
+    -- Reserved transcript sequence and snapshotted span_lines captured atomically
+    -- before provider delivery when the answer writes a transcript row.
+    -- reserved_seq = 0 means no transcript row was pre-reserved.
+    reserved_seq INTEGER NOT NULL DEFAULT 0 CHECK (reserved_seq >= 0),
+    span_lines TEXT NOT NULL DEFAULT '[]' CHECK (span_lines <> ''),
     -- The input that finalization queues after the answer: its text, and its
     -- AgentInputKind ordinal. 0 means "no follow-up input" -- a real state, like
     -- agents.goal_status -- and the tie CHECK makes it hold exactly when the text is
@@ -556,7 +562,8 @@ CREATE TABLE control_response_payloads (
     -- the decision instead of the provider's answer bytes.
     decision BLOB NOT NULL DEFAULT X'',
     FOREIGN KEY (delivery_id, kind) REFERENCES control_deliveries(id, kind) ON DELETE CASCADE,
-    CHECK ((follow_up_kind = 0) = (follow_up = ''))
+    CHECK ((follow_up_kind = 0) = (follow_up = '')),
+    CHECK (reserved_seq > 0 OR span_lines = '[]')
 );
 CREATE INDEX idx_control_response_input ON control_response_payloads(input_id)
 WHERE input_id <> '';
@@ -577,8 +584,8 @@ CREATE VIEW control_response_answers AS
 SELECT d.id AS delivery_id, d.agent_id, d.operation_id AS request_id,
     d.instance_id AS claim_token, d.state, p.request_payload, p.response_content,
     p.resolved_content, p.plan_approval_settings, p.execution_session_id,
-    p.source_seq, p.follow_up, p.follow_up_kind, p.agent_session_id, a.agent_provider,
-    p.input_id, p.non_blocking, p.decision
+    p.source_seq, p.reserved_seq, p.span_lines, p.follow_up, p.follow_up_kind,
+    p.agent_session_id, a.agent_provider, p.input_id, p.non_blocking, p.decision
 FROM control_deliveries d
 JOIN control_response_payloads p ON p.delivery_id = d.id
 JOIN agents a ON a.id = d.agent_id;

@@ -83,6 +83,13 @@ func (b *Base) PublishSessionControlRequest(line *providerkit.ParsedLine, cancel
 	if b.hooks.ControlRequestObserver != nil {
 		b.hooks.ControlRequestObserver(sessionID, line)
 	}
+	var spanID string
+	if b.hooks.ControlRequestSpanID != nil {
+		spanID = b.hooks.ControlRequestSpanID(line)
+	}
+	if spanID == "" && line.Method == acpMethodSessionRequestPermission {
+		spanID = permissionToolSpanID(line.Raw)
+	}
 	var answer any
 	if line.Method == acpMethodSessionRequestPermission && b.hooks.WithBypassPermission != nil &&
 		b.hooks.PermissionAllowsBypass != nil && b.hooks.PermissionAllowsBypass(line) {
@@ -90,13 +97,13 @@ func (b *Base) PublishSessionControlRequest(line *providerkit.ParsedLine, cancel
 	}
 	if answer == nil {
 		publication := b.PublishControlRequest(sink, providerkit.ControlRequestPublication{
-			Owner: owner, Content: line.Raw, CancelAnswer: cancelAnswer,
+			Owner: owner, Content: line.Raw, SpanID: spanID, CancelAnswer: cancelAnswer,
 		})
 		b.bindURLElicitation(line, publication)
 		return
 	}
 	request := providerkit.ControlRequestPublication{
-		Owner: owner, Content: line.Raw, CancelAnswer: cancelAnswer, ApproveAnswer: answer,
+		Owner: owner, Content: line.Raw, SpanID: spanID, CancelAnswer: cancelAnswer, ApproveAnswer: answer,
 	}
 	queued := false
 	b.hooks.WithBypassPermission(func() {

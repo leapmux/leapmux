@@ -22,7 +22,7 @@ func TestControlResponseReservationRequiresTheCurrentRequestInstance(t *testing.
 	})
 	deliveryID, err := svc.Output.claimControlResponseAnswer(db.StoreControlResponseAnswerParams{
 		AgentID: "agent-1", RequestID: "request", ClaimToken: "old-claim", RequestPayload: []byte(`{"id":"request"}`),
-	})
+	}, false, "")
 	require.NoError(t, err)
 	require.Empty(t, deliveryID, "an earlier metadata read must not reserve a replaced request")
 }
@@ -133,7 +133,7 @@ func TestClaimControlResponseAnswerRejectsDatabaseFailure(t *testing.T) {
 	require.NoError(t, err)
 	deliveryID, err := svc.Output.claimControlResponseAnswer(db.StoreControlResponseAnswerParams{
 		AgentID: "agent-1", RequestID: "req-1", ClaimToken: "tokA", RequestPayload: []byte(`{}`),
-	})
+	}, false, "")
 	require.ErrorContains(t, err, "reservation unavailable")
 	require.Empty(t, deliveryID, "a failed reservation must not permit delivery")
 }
@@ -193,7 +193,7 @@ func TestClaimControlResponseAnswerAndCancelSerializeUnderRace(t *testing.T) {
 			_, claimErr = svc.Output.claimControlResponseAnswer(db.StoreControlResponseAnswerParams{
 				AgentID: "agent-1", RequestID: "req-race", ClaimToken: token,
 				RequestPayload: []byte(`{}`), ResponseContent: []byte(`{}`), ResolvedContent: []byte(`{}`),
-			})
+			}, false, "")
 		}()
 		go func() {
 			defer wg.Done()
@@ -210,7 +210,43 @@ func claimControlResponseForTest(t *testing.T, output *OutputHandler, agentID, r
 	t.Helper()
 	deliveryID, err := output.claimControlResponseAnswer(db.StoreControlResponseAnswerParams{
 		AgentID: agentID, RequestID: requestID, ClaimToken: claimToken, RequestPayload: []byte(requestPayload),
-	})
+	}, false, "")
 	require.NoError(t, err)
 	return deliveryID != ""
+}
+
+func TestClaimControlResponseAnswerRollsBackSeqOnConflict(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, _, _ := setupTestService(t)
+	createClaimTestAgent(t, svc, "agent-1")
+	_, err := svc.Queries.StoreControlRequest(ctx, db.StoreControlRequestParams{
+		AgentID:        "agent-1",
+		AgentSessionID: "sess-1",
+		RequestID:      "req-nb",
+		Payload:        []byte(`{"question":"original"}`),
+		ClaimToken:     "tok-1",
+		SpanID:         "s0",
+	})
+	require.NoError(t, err)
+
+	var beforeHWM int64
+	require.NoError(t, svc.DB.QueryRowContext(ctx, `SELECT message_seq_hwm FROM agents WHERE id = ?`, "agent-1").Scan(&beforeHWM))
+
+	deliveryID, err := svc.Output.claimControlResponseAnswer(db.StoreControlResponseAnswerParams{
+		AgentID:         "agent-1",
+		RequestID:       "req-nb",
+		ClaimToken:      "tok-1",
+		AgentSessionID:  "sess-1",
+		RequestPayload:  []byte(`{"question":"stale-mismatched"}`),
+		ResponseContent: []byte(`{"answer":"yes"}`),
+		ResolvedContent: []byte(`{"answer":"yes"}`),
+		NonBlocking:     true,
+	}, true, "s0")
+	require.NoError(t, err)
+	assert.Empty(t, deliveryID, "mismatched request payload must not claim delivery")
+
+	var afterHWM int64
+	require.NoError(t, svc.DB.QueryRowContext(ctx, `SELECT message_seq_hwm FROM agents WHERE id = ?`, "agent-1").Scan(&afterHWM))
+	assert.Equal(t, beforeHWM, afterHWM, "rolled-back claim must restore agents.message_seq_hwm")
 }

@@ -65,3 +65,61 @@ func TestWithOptionValueClaimsUnderTheSettingsLock(t *testing.T) {
 	b.WithOptionValue(agent.OptionIDPermissionMode, "ask", claim)
 	assert.Equal(t, 2, count)
 }
+
+func newACPControlTestBase(t *testing.T) (*Base, *agenttest.ControlSink) {
+	t.Helper()
+	b, _ := newACPTurnBase(t, &agenttest.Stdin{})
+	sink := &agenttest.ControlSink{}
+	b.sink = agent.NewProviderServices(sink)
+	return b, sink
+}
+
+func TestPublishSessionControlRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("non-bypassed permission uses toolCallId", func(t *testing.T) {
+		t.Parallel()
+		b, sink := newACPControlTestBase(t)
+		frame := []byte(`{"jsonrpc":"2.0","id":1,"method":"session/request_permission","params":{"sessionId":"session-1","toolCall":{"toolCallId":"acp-call-1"},"options":[{"optionId":"allow","kind":"allow_once"}]}}`)
+		b.PublishSessionControlRequest(providerkit.ParseLine(frame), acpPermissionCancelAnswer())
+		require.Equal(t, 1, sink.PublishedControlCount())
+		assert.Equal(t, "acp-call-1", sink.LastPublishedControl().SpanID)
+	})
+
+	t.Run("bypass-eligible permission falling back to manual keeps toolCallId", func(t *testing.T) {
+		t.Parallel()
+		b, sink := newACPControlTestBase(t)
+		// WithBypassPermission never invokes claim, so ApproveUnpublishedControlRequest does not queue
+		// and PublishSessionControlRequest falls through to PublishControlRequest on the answer != nil branch.
+		b.hooks.WithBypassPermission = func(func()) {}
+		b.hooks.PermissionAllowsBypass = func(*providerkit.ParsedLine) bool { return true }
+		frame := []byte(`{"jsonrpc":"2.0","id":2,"method":"session/request_permission","params":{"sessionId":"session-1","toolCall":{"toolCallId":"acp-call-2"},"options":[{"optionId":"allow","kind":"allow_once"}]}}`)
+		b.PublishSessionControlRequest(providerkit.ParseLine(frame), acpPermissionCancelAnswer())
+		require.Equal(t, 1, sink.PublishedControlCount())
+		assert.Equal(t, "acp-call-2", sink.LastPublishedControl().SpanID)
+	})
+
+	t.Run("elicitation without hook carries empty SpanID", func(t *testing.T) {
+		t.Parallel()
+		b, sink := newACPControlTestBase(t)
+		frame := []byte(`{"jsonrpc":"2.0","id":3,"method":"elicitation/create","params":{"sessionId":"session-1","message":"Provide token"}}`)
+		b.PublishSessionControlRequest(providerkit.ParseLine(frame), providerkit.MCPElicitationCancelAnswer())
+		require.Equal(t, 1, sink.PublishedControlCount())
+		assert.Empty(t, sink.LastPublishedControl().SpanID)
+	})
+
+	t.Run("custom method uses Hooks.ControlRequestSpanID", func(t *testing.T) {
+		t.Parallel()
+		b, sink := newACPControlTestBase(t)
+		b.hooks.ControlRequestSpanID = func(line *providerkit.ParsedLine) string {
+			if line.Method == "custom/ask" {
+				return providerkit.StringField(line.Params, "toolCallId")
+			}
+			return ""
+		}
+		frame := []byte(`{"jsonrpc":"2.0","id":4,"method":"custom/ask","params":{"sessionId":"session-1","toolCallId":"custom-span-4"}}`)
+		b.PublishSessionControlRequest(providerkit.ParseLine(frame), nil)
+		require.Equal(t, 1, sink.PublishedControlCount())
+		assert.Equal(t, "custom-span-4", sink.LastPublishedControl().SpanID)
+	})
+}

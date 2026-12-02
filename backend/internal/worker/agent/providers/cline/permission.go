@@ -51,7 +51,7 @@ func (a *Agent) canApproveControlLocked(control *pendingControl) bool {
 
 func (a *Agent) publishRegisteredControl(requestID string, control *pendingControl) {
 	err := a.sink.PublishControlRequest(agent.ControlRequest{AgentSessionID: control.sessionID, NativeTurnID: control.nativeTurnID, RequestID: requestID,
-		InstanceID: control.instanceID, Payload: control.payload, SourceSeq: control.sourceSeq})
+		InstanceID: control.instanceID, Payload: control.payload, SourceSeq: control.sourceSeq, SpanID: control.toolCallID})
 	a.Mu.Lock()
 	current := a.controls[requestID] == control
 	if err == nil && !control.answered {

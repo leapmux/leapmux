@@ -99,7 +99,7 @@ func TestControlAnswerCannotClaimOrDeliverAChangedRequestSnapshot(t *testing.T) 
 	claim, err := svc.Output.claimControlResponseAnswer(db.StoreControlResponseAnswerParams{
 		AgentID: agentID, RequestID: requestID, ClaimToken: row.ClaimToken,
 		RequestPayload: row.Payload, ResponseContent: []byte(rawClaudeAllow), AgentSessionID: row.AgentSessionID,
-	})
+	}, false, "")
 	require.NoError(t, err)
 	assert.Empty(t, claim, "the reservation must match the request payload")
 	require.ErrorIs(t, svc.executeControlResponse(agentID, dbAgent, plan), agent.ErrControlInstanceReplaced)
@@ -108,7 +108,7 @@ func TestControlAnswerCannotClaimOrDeliverAChangedRequestSnapshot(t *testing.T) 
 	claim, err = svc.Output.claimControlResponseAnswer(db.StoreControlResponseAnswerParams{
 		AgentID: agentID, RequestID: requestID, ClaimToken: row.ClaimToken,
 		RequestPayload: newPayload, ResponseContent: []byte(rawClaudeAllow), AgentSessionID: row.AgentSessionID,
-	})
+	}, false, "")
 	require.NoError(t, err)
 	assert.NotEmpty(t, claim, "the stale claim must leave the new snapshot available")
 }

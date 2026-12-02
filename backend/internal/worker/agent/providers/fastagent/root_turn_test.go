@@ -116,3 +116,143 @@ func TestFastagentRootTurnKeepsTheCompleteNativeConversationOrder(t *testing.T) 
 	assert.Equal(t, receipt.TurnID, rows[6].NativeTurnID)
 	assert.Equal(t, leapmuxv1.AgentInputTurnOutcome_AGENT_INPUT_TURN_OUTCOME_COMPLETED, rows[6].InputTurnOutcome)
 }
+
+func TestFastagentSingleTurnOpenCloseDoesNotReopenOnLiveTracker(t *testing.T) {
+	runTurn := func(t *testing.T, updates []string, writeArchive bool, onBeforeReply func(t *testing.T, sink *rootTurnObserver)) (*Agent, *rootTurnObserver) {
+		t.Helper()
+		home, cwd := t.TempDir(), t.TempDir()
+		beforeReply, allowReply := make(chan struct{}), make(chan struct{})
+		var release sync.Once
+		allow := func() { release.Do(func() { close(allowReply) }) }
+		t.Cleanup(allow)
+		ready := make(chan *Agent, 1)
+		a, _ := acptest.NewAgentForRPCWithRequestResponder(t, func() *Agent {
+			return &Agent{home: home, workingDir: cwd, nativeCommands: true, bypassPermissions: true}
+		}, func(a *Agent) *acp.Base { return &a.Base }, func(request agenttest.RecordedRequest) agenttest.RPCReply {
+			if request.Method != acp.MethodSessionPrompt {
+				return agenttest.RPCReply{Result: json.RawMessage("{}")}
+			}
+			current := <-ready
+			for _, update := range updates {
+				packet, err := json.Marshal(map[string]any{
+					"jsonrpc": "2.0",
+					"method":  "session/update",
+					"params":  map[string]any{"sessionId": "session-1", "update": json.RawMessage(update)},
+				})
+				require.NoError(t, err)
+				current.HandleOutput(packet)
+			}
+			if writeArchive {
+				directory := writeFastagentRootArchive(t, home, "session-1", cwd, nil)
+				history := `{"messages":[` +
+					`{"role":"user","content":[{"type":"text","text":"Run tool."}]},` +
+					`{"role":"assistant","timestamp":"2026-10-26T00:00:00Z","tool_calls":{"native-tool-1":{"method":"tools/call","params":{"name":"bash","arguments":{"command":"echo hi"}}}},"stop_reason":"toolUse"},` +
+					`{"role":"user","tool_results":{"native-tool-1":{"content":[{"type":"text","text":"hi"}],"isError":false}}},` +
+					`{"role":"assistant","content":[{"type":"text","text":"Done."}],"stop_reason":"endTurn"}` +
+					`]}`
+				require.NoError(t, os.WriteFile(filepath.Join(directory, "history_agent.json"), []byte(history), 0o600))
+			}
+			close(beforeReply)
+			<-allowReply
+			return agenttest.RPCReply{Result: json.RawMessage(`{"stopReason":"end_turn"}`)}
+		})
+		sink := &rootTurnObserver{Sink: &agenttest.Sink{}, ended: make(chan struct{})}
+		sink.UpdateSessionID("session-1")
+		services := agent.NewOrderedProviderServices(sink.OutputQueue(), agent.NewProviderServices(sink))
+		a.SetSinkForTest(services)
+		*a.HooksForTest() = a.hooks("", services)
+		a.ObserveCurrentMode("agent")
+		a.WireTurnActiveForTest()
+		require.NoError(t, a.initializeRootArchive(false))
+		ready <- a
+		_, err := a.SendInput("Run tool.", nil)
+		require.NoError(t, err)
+		ctx := testutil.DeadlineContext(t)
+		select {
+		case <-beforeReply:
+		case <-ctx.Done():
+			t.Fatal("the native peer did not finish its root updates")
+		}
+		if onBeforeReply != nil {
+			onBeforeReply(t, sink)
+		}
+		allow()
+		select {
+		case <-sink.ended:
+		case <-ctx.Done():
+			t.Fatal("the completed root turn did not release its transcript")
+		}
+		return a, sink
+	}
+
+	for _, tc := range []struct {
+		name         string
+		writeArchive bool
+	}{
+		{name: "live fallback", writeArchive: false},
+		{name: "archive backed", writeArchive: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a, sink := runTurn(t, []string{
+				`{"sessionUpdate":"tool_call","toolCallId":"tool-1","title":"bash","kind":"execute","status":"in_progress"}`,
+				`{"sessionUpdate":"tool_call_update","toolCallId":"tool-1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"hi"}}]}`,
+			}, tc.writeArchive, nil)
+
+			var openingRow, closingRow *agenttest.Message
+			for i := range sink.Messages() {
+				msg := sink.Messages()[i]
+				if msg.SpanID == "" {
+					continue
+				}
+				if !msg.Closing && openingRow == nil {
+					openingRow = &msg
+				} else if msg.Closing && closingRow == nil {
+					closingRow = &msg
+				}
+			}
+			require.NotNil(t, openingRow, "expected opening tool row")
+			require.NotNil(t, closingRow, "expected closing tool row")
+			if tc.writeArchive {
+				assert.NotEqual(t, "tool-1", openingRow.SpanID, "archive-backed turn should use archive-derived span ID")
+				assert.Contains(t, string(openingRow.Content), `"tools/call"`)
+			} else {
+				assert.Equal(t, "tool-1", openingRow.SpanID)
+			}
+			assert.Equal(t, openingRow.SpanID, closingRow.SpanID)
+			assert.True(t, openingRow.Opening)
+			assert.True(t, closingRow.Closing)
+			assert.NotContains(t, sink.OpenSpans(), agenttest.SpanOpen{SpanID: "tool-1"})
+			assert.NotContains(t, sink.OpenSpans(), agenttest.SpanOpen{SpanID: openingRow.SpanID})
+			assert.Empty(t, sink.ReservedColorSpans())
+
+			require.NoError(t, a.Sink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":true}`)}, agent.SpanInfo{}))
+			rows := sink.Messages()
+			assert.Empty(t, rows[len(rows)-1].SpansOpenAtPersist)
+		})
+	}
+
+	t.Run("surviving tool mirrors onto liveTracker only at EOF", func(t *testing.T) {
+		a, sink := runTurn(t, []string{
+			`{"sessionUpdate":"tool_call","toolCallId":"bg-survive","title":"bash","kind":"execute","status":"in_progress"}`,
+		}, false, func(t *testing.T, sink *rootTurnObserver) {
+			assert.Empty(t, sink.OpenSpans())
+			assert.Empty(t, sink.ReservedColorSpans())
+		})
+
+		var openingRow *agenttest.Message
+		for i := range sink.Messages() {
+			msg := sink.Messages()[i]
+			if msg.SpanID == "bg-survive" && !msg.Closing {
+				openingRow = &msg
+				break
+			}
+		}
+		require.NotNil(t, openingRow)
+		assert.True(t, openingRow.Opening)
+		assert.Contains(t, sink.OpenSpans(), agenttest.SpanOpen{SpanID: "bg-survive"})
+
+		require.NoError(t, a.Sink().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":true}`)}, agent.SpanInfo{}))
+		rows := sink.Messages()
+		assert.Equal(t, []agenttest.SpanOpen{{SpanID: "bg-survive"}}, rows[len(rows)-1].SpansOpenAtPersist)
+	})
+}

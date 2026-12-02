@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"errors"
+	"slices"
 	"sync"
 	"sync/atomic"
 
@@ -12,9 +13,38 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/agent"
 )
 
+// nativeSessionLifetime uses a non-zero field so each allocation has a distinct
+// address instead of aliasing Go's runtime.zerobase.
+type nativeSessionLifetime struct{ marker byte }
+
 // nativeSessionFact is the sink's sole native-session identity.
-// A changed session receives a new fact. A repeated session keeps its fact.
-type nativeSessionFact struct{ id string }
+// A changed session receives a new fact and lifetime. A same-session handle
+// update preserves lifetime and records prior handles.
+type nativeSessionFact struct {
+	id           string
+	lifetime     *nativeSessionLifetime
+	priorHandles []string
+}
+
+func newNativeSessionFact(id string) *nativeSessionFact {
+	return &nativeSessionFact{id: id, lifetime: &nativeSessionLifetime{marker: 1}}
+}
+
+func (f *nativeSessionFact) sameLifetime(other *nativeSessionFact) bool {
+	return f != nil && other != nil && f.lifetime != nil && f.lifetime == other.lifetime
+}
+
+func (f *nativeSessionFact) withHandle(handle string) *nativeSessionFact {
+	prior := slices.Clone(f.priorHandles)
+	if f.id != "" && !slices.Contains(prior, f.id) {
+		prior = append(prior, f.id)
+	}
+	return &nativeSessionFact{id: handle, lifetime: f.lifetime, priorHandles: prior}
+}
+
+func (f *nativeSessionFact) hasHandle(id string) bool {
+	return f != nil && (f.id == id || slices.Contains(f.priorHandles, id))
+}
 
 type transcriptOwnerKey struct {
 	sink      *agentOutputSink
@@ -30,10 +60,12 @@ type transcriptOwner struct {
 	scope    *activityScope
 	session  *nativeSessionFact
 	// Each child capture retains the exact lease that owned its output.
-	childLease      *childSinkLifetime
-	activationLease *childSinkLifetime
-	frameAuthority  bool
-	historical      bool
+	childLease       *childSinkLifetime
+	activationLease  *childSinkLifetime
+	frameAuthority   bool
+	historical       bool
+	precomputedSpans bool
+	frozen           bool
 	// publisherSession protects state admission without changing transcript activity.
 	publisherSession *nativeSessionFact
 	sessionID        string
@@ -90,7 +122,7 @@ func (owner *transcriptOwner) currentLocked() bool {
 func (owner *transcriptOwner) frameSessionCurrentLocked() bool {
 	publisher := owner.sink.turnPublisherSink()
 	return !publisher.processOutputRetired.Load() && owner.sink.childLifetime == owner.childLease &&
-		publisher.currentMessageSessionFact() == owner.publisherSession &&
+		publisher.currentMessageSessionFact().sameLifetime(owner.publisherSession) &&
 		owner.sink.currentSpanTracker() == owner.tracker
 }
 
@@ -108,7 +140,7 @@ func (owner *transcriptOwner) sessionCurrentLocked() bool {
 	if !exists || current != owner.activity {
 		return false
 	}
-	if !owner.sink.ownsControlPublisher() || owner.session == nil || owner.sink.currentMessageSessionFact() != owner.session || owner.session.id != owner.sessionID {
+	if !owner.sink.ownsControlPublisher() || owner.session == nil || !owner.sink.currentMessageSessionFact().sameLifetime(owner.session) || owner.session.id != owner.sessionID {
 		return false
 	}
 	rootProgress := owner.sink.turnPublisherSink().progress

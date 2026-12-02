@@ -52,7 +52,7 @@ func (a *Agent) canBypassControlLocked(record *droidPendingControl) bool {
 func (a *Agent) publishRegisteredControl(record *droidPendingControl) {
 	err := a.sink.PublishControlRequest(agent.ControlRequest{
 		AgentSessionID: record.sessionID, NativeTurnID: record.nativeTurnID,
-		RequestID: record.requestID, InstanceID: record.instanceID, Payload: record.payload,
+		RequestID: record.requestID, InstanceID: record.instanceID, Payload: record.payload, SpanID: record.spanID,
 	})
 	a.Mu.Lock()
 	current := a.controls[record.requestID] == record

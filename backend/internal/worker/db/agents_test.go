@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/sqltime"
 	workerdb "github.com/leapmux/leapmux/internal/worker/db"
@@ -63,4 +64,48 @@ func TestAdvanceAgentReadPosition(t *testing.T) {
 	})
 	require.NoError(t, err)
 	assert.Equal(t, int64(0), rows)
+}
+
+func TestUpdateAgentSessionHandlePreservesSessionStartSeq(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	connection, err := workerdb.Open(":memory:", sqlitedb.Config{})
+	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, connection.Close()) })
+	require.NoError(t, workerdb.Migrate(ctx, connection))
+
+	q := queries.New(connection)
+	require.NoError(t, q.CreateAgent(ctx, queries.CreateAgentParams{
+		ID:                     "agent-1",
+		WorkingDir:             t.TempDir(),
+		AgentProvider:          leapmuxv1.AgentProvider_AGENT_PROVIDER_PI,
+		PendingResumeSessionID: "pending",
+	}))
+	_, err = q.CreateMessage(ctx, queries.CreateMessageParams{
+		ID:                             "user-1",
+		AgentID:                        "agent-1",
+		Source:                         leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
+		Content:                        []byte(`{"content":"hi"}`),
+		ContentCompression:             leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		SupplementalContentCompression: leapmuxv1.ContentCompression_CONTENT_COMPRESSION_NONE,
+		SpanLines:                      "[]",
+		CreatedAt:                      sqltime.NewSQLiteTime(time.Now().UTC()),
+	})
+	require.NoError(t, err)
+
+	require.NoError(t, q.UpdateAgentSessionHandle(ctx, queries.UpdateAgentSessionHandleParams{
+		AgentSessionID: "/moved/s1.jsonl",
+		ID:             "agent-1",
+	}))
+
+	agentRow, err := q.GetAgentByID(ctx, "agent-1")
+	require.NoError(t, err)
+	assert.Equal(t, "/moved/s1.jsonl", agentRow.AgentSessionID)
+	assert.Empty(t, agentRow.PendingResumeSessionID)
+	assert.Zero(t, agentRow.SessionStartSeq, "UpdateAgentSessionHandle must not advance session_start_seq")
+
+	hasUser, err := q.HasUserMessages(ctx, "agent-1")
+	require.NoError(t, err)
+	assert.True(t, hasUser, "HasUserMessages must stay true after a handle-only update")
 }

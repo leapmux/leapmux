@@ -160,7 +160,7 @@ func TestControlPublicationWatcherCanPublishAnotherRequestSynchronously(t *testi
 					AgentID: agentID, RequestID: original.RequestID, ClaimToken: original.ClaimToken,
 					AgentSessionID: original.AgentSessionID,
 					RequestPayload: original.Payload, ResponseContent: response, ResolvedContent: response,
-				})
+				}, false, "")
 				require.NoError(t, err)
 				require.NotEmpty(t, deliveryID)
 				recorded, lookupErr := svc.Queries.GetControlResponseAnswer(ctx, db.GetControlResponseAnswerParams{AgentID: agentID, RequestID: original.RequestID, ClaimToken: original.ClaimToken})
@@ -1402,7 +1402,7 @@ func TestResetAgentActivityPreservesBlockingControlPayload(t *testing.T) {
 	deliveryID, err := svc.Output.claimControlResponseAnswer(db.StoreControlResponseAnswerParams{
 		AgentID: "agent-1", RequestID: "req-live", ClaimToken: after.ClaimToken,
 		RequestPayload: after.Payload, ResponseContent: []byte(`{}`), ResolvedContent: []byte(`{}`),
-	})
+	}, false, "")
 	require.NoError(t, err)
 	assert.NotEmpty(t, deliveryID)
 }
@@ -1851,4 +1851,60 @@ func TestPublishControlRequest_BlockingPathErrors(t *testing.T) {
 		_, stored := svc.Output.controls.getBlocking("agent-1", "req-restore-fail")
 		assert.False(t, stored)
 	})
+}
+
+func TestControlStorePreservesSpanIDAcrossUpsertAndRestore(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	svc, _, _ := setupTestService(t)
+	createClaimTestAgent(t, svc, "agent-1")
+	_ = newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	sink := requireRootOutputSink(t, svc.Output, "agent-1")
+
+	// Blocking upsert preserves non-empty SpanID when a same-instance update omits it.
+	first := svc.Output.controls.upsertBlocking(blockingControlRecord{
+		AgentID:        "agent-1",
+		AgentSessionID: "sess-1",
+		RequestID:      "req-block",
+		Payload:        []byte(`{"id":"req-block"}`),
+		ClaimToken:     "tok-block",
+		SpanID:         "s0",
+	})
+	assert.Equal(t, "s0", first.SpanID)
+	reannounced := svc.Output.controls.upsertBlocking(blockingControlRecord{
+		AgentID:        "agent-1",
+		AgentSessionID: "sess-1",
+		RequestID:      "req-block",
+		Payload:        []byte(`{"id":"req-block"}`),
+		ClaimToken:     "tok-block",
+		SpanID:         "",
+	})
+	assert.Equal(t, "s0", reannounced.SpanID)
+	storedBlocking, ok := svc.Output.controls.getBlocking("agent-1", "req-block")
+	require.True(t, ok)
+	assert.Equal(t, "s0", storedBlocking.SpanID)
+
+	// Non-blocking restoreDeletedNonBlockingControl preserves row.SpanID.
+	storedRow, err := svc.Queries.StoreControlRequest(ctx, db.StoreControlRequestParams{
+		AgentID:        "agent-1",
+		AgentSessionID: "sess-1",
+		RequestID:      "req-nb",
+		Payload:        []byte(`{"question":"keep span"}`),
+		ClaimToken:     "tok-nb",
+		SourceSeq:      3,
+		SpanID:         "s1",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, "s1", storedRow.SpanID)
+	deleted, err := svc.Queries.DeleteControlRequestInstance(ctx, db.DeleteControlRequestInstanceParams{
+		AgentID:    "agent-1",
+		RequestID:  "req-nb",
+		ClaimToken: "tok-nb",
+	})
+	require.NoError(t, err)
+	require.NoError(t, sink.restoreDeletedNonBlockingControl(deleted))
+	restored, found, err := svc.Output.LookupControlRequest(ctx, "agent-1", "req-nb")
+	require.NoError(t, err)
+	require.True(t, found)
+	assert.Equal(t, "s1", restored.SpanID)
 }

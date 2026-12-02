@@ -327,3 +327,14 @@ func TestClaudeControlReplacementDuringPublicationWaitReportsReplaced(t *testing
 	require.ErrorIs(t, <-done, agent.ErrControlInstanceReplaced)
 	assert.Empty(t, peer.String())
 }
+
+func TestClaudeControlRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newPermissionAgent(t, false)
+	a.HandleOutput([]byte(`{"type":"control_request","request_id":"req-tool","request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"tu-1","input":{"command":"pwd"}}}`))
+	a.HandleOutput([]byte(`{"type":"control_request","request_id":"req-elicit","request":{"subtype":"elicitation","mcp_server_name":"srv","elicitation_id":"el-1","message":"Provide key"}}`))
+	published := sink.PublishedControls()
+	require.Len(t, published, 2)
+	assert.Equal(t, "tu-1", published[0].SpanID)
+	assert.Empty(t, published[1].SpanID)
+}

@@ -226,6 +226,16 @@ type acpTranscriptSpanServices struct {
 	agent.TranscriptServices
 	agent.SpanServices
 }
+
+type acpBufferedSpanServices struct {
+	agent.SpanServices
+}
+
+func (acpBufferedSpanServices) OpenSpan(string, string)               {}
+func (acpBufferedSpanServices) CloseSpan(string)                      {}
+func (acpBufferedSpanServices) ResetSpans()                           {}
+func (acpBufferedSpanServices) ReserveSpanColor(string, string) int32 { return 0 }
+
 type rootTranscriptCallbacks struct {
 	mu      sync.Mutex
 	closing bool

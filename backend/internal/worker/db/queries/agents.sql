@@ -115,6 +115,12 @@ WHERE id = sqlc.arg(id);
 -- name: UpdateAgentSessionID :exec
 UPDATE agents SET agent_session_id = ?, pending_resume_session_id = '', session_start_seq = (SELECT COALESCE(MAX(m.seq), 0) FROM messages m WHERE m.agent_id = agents.id) WHERE agents.id = ?;
 
+-- UpdateAgentSessionHandle updates the persisted resume handle for the current
+-- native session without advancing session_start_seq, so HasUserMessages stays
+-- true across restarts when a provider relocates a session file.
+-- name: UpdateAgentSessionHandle :exec
+UPDATE agents SET agent_session_id = ?, pending_resume_session_id = '' WHERE agents.id = ?;
+
 -- name: BindChildSessionID :execrows
 UPDATE agents SET agent_session_id = sqlc.arg(agent_session_id)
 WHERE agents.id = sqlc.arg(id) AND parent_agent_id IS NOT NULL AND agent_session_id = '' AND closed_at IS NULL;

@@ -3,12 +3,15 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/providers/claude"
 	db "github.com/leapmux/leapmux/internal/worker/generated/db"
 )
 
@@ -146,4 +149,150 @@ func TestPersistNotification_StandaloneEmptyTracker(t *testing.T) {
 	require.Len(t, rows, 1)
 	assert.Equal(t, "[]", rows[0].SpanLines)
 	assert.Equal(t, "[]", broadcastSpanLinesByID(t, w, rows[0].ID))
+}
+
+type classifyHookPlugin struct {
+	agent.Provider
+	onFirstClassify func()
+	calls           atomic.Int32
+}
+
+func (p *classifyHookPlugin) Classify(raw json.RawMessage) agent.NotificationClassification {
+	if p.calls.Add(1) == 1 && p.onFirstClassify != nil {
+		p.onFirstClassify()
+	}
+	return p.Provider.Classify(raw)
+}
+
+func TestAtomicCloseSpanPreventsOrphanedBarOnNotification(t *testing.T) {
+	t.Parallel()
+
+	t.Run("standalone notification after closing PersistMessage without trailing CloseSpan", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		svc, _, w := setupTestService(t)
+		rawSink := setupAgentWithWatcher(t, svc, w, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+		sink := agent.NewModelProgressResetSink(rawSink)
+
+		c0 := sink.ReserveSpanColor("s0", "")
+		require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"assistant","id":"open-s0"}`)}, agent.SpanInfo{SpanID: "s0", SpanColor: c0}))
+		sink.OpenSpan("s0", "")
+		c1 := sink.ReserveSpanColor("s1", "")
+		require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"assistant","id":"open-s1"}`)}, agent.SpanInfo{SpanID: "s1", SpanColor: c1}))
+		sink.OpenSpan("s1", "")
+
+		// Commit s0's closing row without calling trailing CloseSpan("s0").
+		require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"user","id":"close-s0"}`)}, agent.SpanInfo{SpanID: "s0", Closing: true}))
+
+		// Persist a standalone notification (subagent_report uses standalone mode).
+		notif, err := json.Marshal(map[string]any{"type": "subagent_report", "summary": "done"})
+		require.NoError(t, err)
+		persistNotif(t, sink, leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX, notif)
+
+		rows, err := svc.Queries.ListMessagesByAgentID(ctx, db.ListMessagesByAgentIDParams{AgentID: "agent-1", Seq: 0, Limit: 20})
+		require.NoError(t, err)
+		require.Len(t, rows, 4)
+		notifRow := rows[len(rows)-1]
+		assert.Equal(t, leapmuxv1.MessageSource_MESSAGE_SOURCE_LEAPMUX, notifRow.Source)
+
+		parsed := parseSpanLinesJSON(t, notifRow.SpanLines)
+		require.Len(t, parsed, 2)
+		assert.Nil(t, parsed[0], "closed span s0 must not appear as an orphaned bar on the notification")
+		require.NotNil(t, parsed[1])
+		assert.Equal(t, "s1", parsed[1].SpanID)
+		assert.Equal(t, SpanLineActive, parsed[1].Type)
+	})
+
+	t.Run("threaded notification retried via errNotificationPreparationChanged after s0 closes", func(t *testing.T) {
+		t.Parallel()
+		ctx := t.Context()
+		svc, _, w := setupTestService(t)
+		rawSink := setupAgentWithWatcher(t, svc, w, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+		sink := agent.NewModelProgressResetSink(rawSink)
+
+		c0 := sink.ReserveSpanColor("s0", "")
+		require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"assistant","id":"open-s0"}`)}, agent.SpanInfo{SpanID: "s0", SpanColor: c0}))
+		sink.OpenSpan("s0", "")
+		c1 := sink.ReserveSpanColor("s1", "")
+		require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"assistant","id":"open-s1"}`)}, agent.SpanInfo{SpanID: "s1", SpanColor: c1}))
+		sink.OpenSpan("s1", "")
+
+		first := []byte(`{"type":"system","subtype":"api_retry","attempt":1}`)
+		persistNotif(t, sink, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, first)
+
+		// During prepareNotification (after readNotificationParent released SQLite and
+		// after owner.passthroughLines was captured, before writeNotificationLocked
+		// enters BEGIN IMMEDIATE), close s0 so writeNotificationLocked detects
+		// errNotificationPreparationChanged and retries.
+		directSink := agent.DirectProviderServices(rawSink)
+		hook := &classifyHookPlugin{
+			Provider: claude.Registration().Plugin,
+			onFirstClassify: func() {
+				require.NoError(t, directSink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"type":"user","id":"close-s0"}`)}, agent.SpanInfo{SpanID: "s0", Closing: true}))
+			},
+		}
+
+		second := []byte(`{"type":"system","subtype":"api_retry","attempt":2}`)
+		_, err := svc.Output.persistNotificationThreaded(
+			"agent-1",
+			leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+			hook,
+			leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT,
+			agent.MessageContent{Original: second},
+		)
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, hook.calls.Load(), int32(2), "notification must have retried after errNotificationPreparationChanged")
+
+		rows, err := svc.Queries.ListMessagesByAgentID(ctx, db.ListMessagesByAgentIDParams{AgentID: "agent-1", Seq: 0, Limit: 20})
+		require.NoError(t, err)
+		require.GreaterOrEqual(t, len(rows), 2)
+		notifRow := rows[len(rows)-1]
+		assert.Equal(t, leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, notifRow.Source)
+
+		parsed := parseSpanLinesJSON(t, notifRow.SpanLines)
+		require.Len(t, parsed, 2)
+		assert.Nil(t, parsed[0], "retried notification must drop closed span s0 instead of reusing stale owner.passthroughLines")
+		require.NotNil(t, parsed[1])
+		assert.Equal(t, "s1", parsed[1].SpanID)
+		assert.Equal(t, SpanLineActive, parsed[1].Type)
+	})
+}
+
+func TestPersistNotificationPrecomputedScopeKeepsFrozenSpanLines(t *testing.T) {
+	t.Parallel()
+
+	ctx := t.Context()
+	svc, _, _ := setupTestService(t)
+	require.NoError(t, svc.Queries.CreateAgent(ctx, db.CreateAgentParams{
+		ID:            "agent-1",
+		WorkingDir:    t.TempDir(),
+		AgentProvider: leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE,
+	}))
+	rawSink := newTestRootOutputSink(t, svc.Output, "agent-1", leapmuxv1.AgentProvider_AGENT_PROVIDER_CLAUDE_CODE)
+	rawSink.UpdateSessionID("sess-1")
+
+	anchor := agent.CaptureTranscript(rawSink, agent.MessageContent{AgentSessionID: "sess-1"}, agent.SpanInfo{})
+	scope, err := rawSink.TranscriptScopeFor(anchor)
+	require.NoError(t, err)
+	scope.OpenSpan("archive-1", "")
+
+	captured, err := scope.CaptureTranscript(
+		agent.MessageContent{Original: []byte(`{"type":"system","subtype":"api_retry","attempt":1}`)},
+		agent.SpanInfo{},
+	)
+	require.NoError(t, err)
+
+	// Open a different live span before committing the captured notification.
+	rawSink.OpenSpan("live-1", "")
+	_, err = captured.PersistNotification(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT)
+	require.NoError(t, err)
+
+	rows, err := svc.Queries.ListMessagesByAgentID(ctx, db.ListMessagesByAgentIDParams{AgentID: "agent-1", Seq: 0, Limit: 10})
+	require.NoError(t, err)
+	require.Len(t, rows, 1)
+	parsed := parseSpanLinesJSON(t, rows[0].SpanLines)
+	require.Len(t, parsed, 1)
+	require.NotNil(t, parsed[0])
+	assert.Equal(t, "archive-1", parsed[0].SpanID, "precomputed scope notification must keep frozen scope span lines")
+	assert.Equal(t, SpanLineActive, parsed[0].Type)
 }

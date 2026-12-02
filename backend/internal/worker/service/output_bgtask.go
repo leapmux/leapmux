@@ -1280,7 +1280,7 @@ func (s *agentOutputSink) rawChildSinkLocked(childAgentID string) (*agentOutputS
 		outputGeneration: s.outputGeneration,
 		agentProvider:    s.agentProvider,
 		plugin:           s.plugin,
-		messageSession:   &nativeSessionFact{},
+		messageSession:   newNativeSessionFact(""),
 	}
 	child.spanTracker.Store(tracker)
 	var restoreErr error

@@ -677,18 +677,63 @@ func claudeSpanForEnvelope(msgType string, env *messageEnvelope, spanTypeFor fun
 func claudeSpanInfoFor(sink agent.SpanServices, msgType string, env *messageEnvelope, parentSpanID string) agent.SpanInfo {
 	spanID, spanType, closing := claudeSpanForEnvelope(msgType, env, sink.GetSpanType)
 	spawns := spanID != "" && claudeToolSpawnsSubagent(spanType)
+	opening := msgType == claudeMsgTypeAssistant && spanID != "" && !spawns
 
 	var spanColor int32
-	if msgType == claudeMsgTypeAssistant && spanID != "" && !spawns {
+	if opening {
 		spanColor = sink.ReserveSpanColor(spanID, parentSpanID)
+	}
+	var extraOpens []agent.SpanOpen
+	var extraCloses []string
+	switch msgType {
+	case claudeMsgTypeAssistant:
+		seen := make(map[string]struct{})
+		if opening {
+			seen[spanID] = struct{}{}
+		}
+		for _, block := range env.ContentBlocks() {
+			if block.Type != "tool_use" || block.ID == "" || claudeToolSpawnsSubagent(block.Name) {
+				continue
+			}
+			if block.ID == spanID && !spawns {
+				continue
+			}
+			if _, duplicate := seen[block.ID]; duplicate {
+				continue
+			}
+			seen[block.ID] = struct{}{}
+			extraOpens = append(extraOpens, agent.SpanOpen{
+				SpanID:       block.ID,
+				ParentSpanID: parentSpanID,
+				SpanType:     block.Name,
+			})
+		}
+	case claudeMsgTypeUser:
+		seen := make(map[string]struct{})
+		if spanID != "" {
+			seen[spanID] = struct{}{}
+		}
+		for _, block := range env.ContentBlocks() {
+			if block.Type != "tool_result" || block.ToolUseID == "" || block.ToolUseID == spanID {
+				continue
+			}
+			if _, duplicate := seen[block.ToolUseID]; duplicate {
+				continue
+			}
+			seen[block.ToolUseID] = struct{}{}
+			extraCloses = append(extraCloses, block.ToolUseID)
+		}
 	}
 	return agent.SpanInfo{
 		ParentSpanID: parentSpanID,
 		SpanID:       spanID,
 		SpanType:     spanType,
 		SpanColor:    spanColor,
+		Opening:      opening,
 		Closing:      closing,
 		NoSpan:       spawns,
+		ExtraOpens:   extraOpens,
+		ExtraCloses:  extraCloses,
 	}
 }
 

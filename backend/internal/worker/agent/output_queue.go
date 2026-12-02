@@ -73,6 +73,34 @@ func (queue *OutputQueue) Append(writes ...OutputWrite) []*OutputTicket {
 	return tickets
 }
 
+// enqueueDeferred appends a span mutation behind any pending work and flushes
+// only when the queue was idle, so trailing span mutations never trigger an
+// unsolicited retry of a failed head write. When the queue was idle,
+// runImmediate executes directly under queue serialization; when queued behind
+// pending work, runDeferred runs on flush.
+func (queue *OutputQueue) enqueueDeferred(label string, runImmediate, runDeferred func()) {
+	queue.mu.Lock()
+	alreadyPending := queue.running || len(queue.pending) > 0
+	run := runImmediate
+	if alreadyPending {
+		run = runDeferred
+	}
+	ticket := &OutputTicket{write: OutputWrite{
+		Label: label,
+		Run: func() error {
+			run()
+			return nil
+		},
+	}}
+	ticket.queue.Store(queue)
+	queue.pending = append(queue.pending, ticket)
+	queue.mu.Unlock()
+	if alreadyPending {
+		return
+	}
+	_ = queue.Flush()
+}
+
 // FlushAfterReady publishes one readiness transition before attempting a flush.
 // Call it once after publishing each ticket's prepared data, without holding provider locks.
 // Only the current head can wake an existing drainer that observed unready data.

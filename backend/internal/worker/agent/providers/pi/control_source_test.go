@@ -106,7 +106,62 @@ func TestPiControlSourceRejectsAmbiguousAndChangedTools(t *testing.T) {
 			case "changed arguments":
 				a.toolStates["mcp"].Args = json.RawMessage(`{"different":true}`)
 			}
-			assert.Zero(t, a.piControlSourceSeq(nil))
+			seq, spanID := a.piControlSourceSeq(nil)
+			assert.Zero(t, seq)
+			if change == "changed arguments" {
+				assert.Equal(t, "mcp", spanID)
+			} else {
+				assert.Empty(t, spanID)
+			}
 		})
 	}
+}
+
+type piNilToolRequestSink struct {
+	*agenttest.ControlSink
+}
+
+func (piNilToolRequestSink) ReadToolRequest(string) (*agent.StoredMessage, error) {
+	return nil, nil
+}
+
+func TestPiControlSourceReturnsSpanIDForUniqueAndEmptyForAmbiguous(t *testing.T) {
+	t.Parallel()
+
+	t.Run("unique matched tool with stored row returns seq and spanID", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.ControlSink{}
+		a := newPiAgentWithSink(agent.NewProviderServices(sink))
+		handlePiOutput(a, providerkit.ParseLine([]byte(`{"type":"tool_execution_start","toolCallId":"pi-1","toolName":"bash","args":{"cmd":"ls"}}`)))
+		seq, spanID := a.piControlSourceSeq(nil)
+		assert.Equal(t, int64(1), seq)
+		assert.Equal(t, "pi-1", spanID)
+
+		// Also verify handlePiExtensionUIRequest forwards SpanID on published control.
+		a.handlePiExtensionUIRequest([]byte(`{"type":"extension_ui_request","id":"dlg-1","method":"confirm","title":"Allow?"}`))
+		require.Equal(t, 1, sink.PublishedControlCount())
+		assert.Equal(t, "pi-1", sink.LastPublishedControl().SpanID)
+		assert.Equal(t, int64(1), sink.LastPublishedControl().SourceSeq)
+	})
+
+	t.Run("unique matched tool returns spanID even when ReadToolRequest returns nil", func(t *testing.T) {
+		t.Parallel()
+		sink := piNilToolRequestSink{ControlSink: &agenttest.ControlSink{}}
+		a := newPiAgentWithSink(agent.NewProviderServices(sink))
+		handlePiOutput(a, providerkit.ParseLine([]byte(`{"type":"tool_execution_start","toolCallId":"pi-1","toolName":"bash","args":{"cmd":"ls"}}`)))
+		seq, spanID := a.piControlSourceSeq(nil)
+		assert.Zero(t, seq)
+		assert.Equal(t, "pi-1", spanID)
+	})
+
+	t.Run("ambiguous two-tool match returns zero and empty spanID", func(t *testing.T) {
+		t.Parallel()
+		sink := &agenttest.Sink{}
+		a := newPiAgentWithSink(agent.NewProviderServices(sink))
+		handlePiOutput(a, providerkit.ParseLine([]byte(`{"type":"tool_execution_start","toolCallId":"pi-1","toolName":"bash","args":{}}`)))
+		handlePiOutput(a, providerkit.ParseLine([]byte(`{"type":"tool_execution_start","toolCallId":"pi-2","toolName":"read","args":{}}`)))
+		seq, spanID := a.piControlSourceSeq(nil)
+		assert.Zero(t, seq)
+		assert.Empty(t, spanID)
+	})
 }

@@ -778,6 +778,9 @@ func New(cfg Config) *Service {
 		}
 		return owner, svc.WorkerID, true
 	})
+	queueStore.SetSpanLinesSnapshot(func(agentID string) string {
+		return svc.Output.snapshotSpanLines(agentID, "")
+	})
 	svc.InputQueue = inputqueue.NewManager(queueStore, queueAdapter, queueAdapter)
 	svc.Output.SetQueueHeadDispatchFunc(svc.queueHeadDispatch)
 	svc.Output.SetInputProcessStateFunc(func(agentID string) {

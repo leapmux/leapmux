@@ -55,6 +55,7 @@ type codewhalePendingControl struct {
 	turnID          string
 	threadID        string
 	approvalID      string
+	spanID          string
 	payload         []byte
 	ready           bool
 	published       bool
@@ -169,7 +170,7 @@ func (a *Agent) handleApprovalRequired(env codewhaleEnvelope) {
 		a.denyUnpublishedApproval(approvalID)
 		return
 	}
-	if !a.publishControl(requestID, env.TurnID, content, approvalID) {
+	if !a.publishControl(requestID, env.TurnID, content, approvalID, payload.ToolCallID) {
 		a.denyUnpublishedApproval(approvalID)
 	}
 }
@@ -249,7 +250,7 @@ func (a *Agent) handleUserInputRequired(env codewhaleEnvelope) {
 		a.declineUnpublishedQuestion(inputID, payload.Request)
 		return
 	}
-	if !a.publishControl(requestID, env.TurnID, content, "") {
+	if !a.publishControl(requestID, env.TurnID, content, "", inputID) {
 		a.declineUnpublishedQuestion(inputID, payload.Request)
 	}
 }
@@ -365,7 +366,7 @@ func declinedAnswersForQuestions(questions []questionRecord, text string) []user
 // publishControl stores and broadcasts one control request, and reports whether
 // it did. A request already published keeps its card: the stream can deliver an
 // event twice across a reconnect.
-func (a *Agent) publishControl(requestID, turnID string, payload []byte, approvalID string) bool {
+func (a *Agent) publishControl(requestID, turnID string, payload []byte, approvalID, spanID string) bool {
 	a.Mu.Lock()
 	if _, pending := a.controls[requestID]; pending {
 		a.Mu.Unlock()
@@ -375,7 +376,7 @@ func (a *Agent) publishControl(requestID, turnID string, payload []byte, approva
 		a.controls = make(map[string]*codewhalePendingControl)
 	}
 	bypass := approvalID != "" && a.settings.posture == contracts.CodewhalePostureFullAccess && !a.StoppedLocked()
-	control := &codewhalePendingControl{turnID: turnID, threadID: a.threadID, approvalID: approvalID,
+	control := &codewhalePendingControl{turnID: turnID, threadID: a.threadID, approvalID: approvalID, spanID: spanID,
 		payload: append([]byte(nil), payload...), ready: bypass, publicationDone: make(chan struct{})}
 	a.controls[requestID] = control
 	a.Mu.Unlock()
@@ -402,6 +403,7 @@ func (a *Agent) publishRegisteredControl(requestID string, control *codewhalePen
 		Payload:        control.payload,
 		AgentSessionID: control.threadID,
 		NativeTurnID:   control.turnID,
+		SpanID:         control.spanID,
 	})
 	a.Mu.Lock()
 	control.ready, control.published = true, err == nil

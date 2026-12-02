@@ -129,7 +129,15 @@ func (a *Agent) configure(opts agent.Options) acp.Hooks {
 		SubagentFromToolCall:       a.subagentFromToolCall,
 		SubagentFromToolCallUpdate: a.subagentFromToolCallUpdate,
 		ControlRequestObserver:     a.observeControlRequest,
-		ToolOutputComplete:         func(_ string, toolCallID string) { a.forgetToolOutput(toolCallID) },
+		ControlRequestSpanID: func(line *providerkit.ParsedLine) string {
+			switch line.Method {
+			case contracts.KiroMethodUserInput, contracts.KiroMethodMcpElicitation:
+				return providerkit.StringField(line.Params, "toolCallId")
+			default:
+				return ""
+			}
+		},
+		ToolOutputComplete: func(_ string, toolCallID string) { a.forgetToolOutput(toolCallID) },
 		// Kiro steers through `_session/steer`, which its initialize response
 		// does not advertise.
 		SteersByOwnRoute:   true,

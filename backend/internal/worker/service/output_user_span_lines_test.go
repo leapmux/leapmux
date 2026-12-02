@@ -3,6 +3,9 @@ package service
 import (
 	"context"
 	"encoding/json"
+	"io"
+	"log/slog"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -84,7 +87,7 @@ func TestSnapshotPassthroughSpanLines_EmptyTracker(t *testing.T) {
 	t.Parallel()
 
 	h := NewOutputHandler(nil, nil, NewWatcherManager(), agent.NewManager(testRegistry, nil), nil, nil)
-	assert.Equal(t, "[]", h.snapshotPassthroughSpanLines("agent-1"))
+	assert.Equal(t, "[]", h.snapshotSpanLines("agent-1", ""))
 }
 
 func TestSnapshotPassthroughSpanLines_SingleOpenSpan(t *testing.T) {
@@ -93,7 +96,7 @@ func TestSnapshotPassthroughSpanLines_SingleOpenSpan(t *testing.T) {
 	h := NewOutputHandler(nil, nil, NewWatcherManager(), agent.NewManager(testRegistry, nil), nil, nil)
 	h.rootTracker("agent-1").OpenSpan("span-A", "")
 
-	parsed := parseSpanLinesJSON(t, h.snapshotPassthroughSpanLines("agent-1"))
+	parsed := parseSpanLinesJSON(t, h.snapshotSpanLines("agent-1", ""))
 	require.Len(t, parsed, 1)
 	require.NotNil(t, parsed[0])
 	assert.Equal(t, "span-A", parsed[0].SpanID)
@@ -108,7 +111,7 @@ func TestSnapshotPassthroughSpanLines_NestedSpans(t *testing.T) {
 	h.rootTracker("agent-1").OpenSpan("span-A", "")
 	h.rootTracker("agent-1").OpenSpan("span-B", "span-A")
 
-	parsed := parseSpanLinesJSON(t, h.snapshotPassthroughSpanLines("agent-1"))
+	parsed := parseSpanLinesJSON(t, h.snapshotSpanLines("agent-1", ""))
 	require.Len(t, parsed, 2)
 	for _, line := range parsed {
 		require.NotNil(t, line)
@@ -125,5 +128,32 @@ func TestSnapshotPassthroughSpanLines_PerAgentIsolation(t *testing.T) {
 	h.rootTracker("agent-1").OpenSpan("span-A", "")
 
 	// Other agents must see an empty snapshot — span trackers are per-agent.
-	assert.Equal(t, "[]", h.snapshotPassthroughSpanLines("agent-2"))
+	assert.Equal(t, "[]", h.snapshotSpanLines("agent-2", ""))
+}
+
+// TestSnapshotSpanLinesMissingTrackerIsSilent mutates the process-global slog
+// default, so it runs without t.Parallel.
+func TestSnapshotSpanLinesMissingTrackerIsSilent(t *testing.T) {
+	var mu sync.Mutex
+	var warnings []string
+	previous := slog.Default()
+	slog.SetDefault(slog.New(controlFailureLogObserver{
+		Handler: slog.NewTextHandler(io.Discard, nil),
+		observe: func(record slog.Record) {
+			if record.Level >= slog.LevelWarn {
+				mu.Lock()
+				warnings = append(warnings, record.Message)
+				mu.Unlock()
+			}
+		},
+	}))
+	defer slog.SetDefault(previous)
+
+	h := NewOutputHandler(nil, nil, NewWatcherManager(), agent.NewManager(testRegistry, nil), nil, nil)
+	assert.Equal(t, "[]", h.snapshotSpanLines("unknown-agent", "s0"))
+	_, _, exists := h.trackers.get("unknown-agent")
+	assert.False(t, exists, "missing-tracker snapshot must not create a tracker entry")
+	mu.Lock()
+	assert.Empty(t, warnings, "missing-tracker snapshot must not log a warning")
+	mu.Unlock()
 }

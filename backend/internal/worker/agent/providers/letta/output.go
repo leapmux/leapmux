@@ -477,9 +477,10 @@ func (a *Agent) onToolStart(payload []byte, delta *lettaDelta, target agent.Prov
 	if previous != nil && previous.runID != delta.RunID {
 		target.ReportProgress(agent.ResetOutputProgress(spanID))
 	}
-	target.OpenSpan(spanID, "")
+	color := target.ReserveSpanColor(spanID, "")
+	a.persistRowTo(target, payload, agent.SpanInfo{SpanID: spanID, SpanType: delta.ToolName, SpanColor: color, Opening: true})
 	target.SetSpanType(spanID, delta.ToolName)
-	a.persistRowTo(target, payload, agent.SpanInfo{SpanID: spanID, SpanType: delta.ToolName})
+	target.OpenSpan(spanID, "")
 }
 
 // onToolReturn stores native progress or an actual result.

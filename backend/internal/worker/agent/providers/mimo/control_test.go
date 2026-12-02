@@ -889,3 +889,28 @@ func TestMiMoReplacedControlCancelsOldInstanceOnBypassAndPublishFailure(t *testi
 		assert.Contains(t, sink.CanceledControls(), permissionRequestPrefix+"per_fail")
 	})
 }
+
+func TestMiMoControlRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.ControlSink{}
+	a, _ := newTestAgent(t, agent.NewProviderServices(sink))
+	a.Mu.Lock()
+	if a.tools == nil {
+		a.tools = make(map[string]*mimoToolCall)
+	}
+	a.tools["prt-m1"] = &mimoToolCall{
+		name: "bash", actorID: mainActorID, callID: "call-1", messageID: "msg_1", sessionID: testSessionID,
+	}
+	a.Mu.Unlock()
+
+	feed(a, permissionAskedEvent(t, "per_span", testSessionID, "msg_1"))
+	feed(a, eventJSON(t, contracts.OpenCodeEventQuestionAsked, map[string]any{
+		"id": "que_span", "sessionID": testSessionID,
+		"questions": []any{map[string]any{"question": "Proceed?", "header": "Confirm", "options": []any{map[string]any{"label": "Yes"}}}},
+		"tool":      map[string]any{"messageID": "msg_1", "callID": "call-1"},
+	}))
+	published := sink.PublishedControls()
+	require.Len(t, published, 2)
+	assert.Equal(t, "prt-m1", published[0].SpanID)
+	assert.Equal(t, "prt-m1", published[1].SpanID)
+}

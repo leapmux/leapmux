@@ -712,3 +712,27 @@ func TestDiscardOutputAdvancesCursorWithoutPersistingSessionEvents(t *testing.T)
 	assert.Equal(t, int64(5), stream.lastSeq)
 	assert.Empty(t, sink.Messages())
 }
+
+func TestDeepseekHarnessToolCallReservesColorBeforeOpenAndClosingUsesConnectorColor(t *testing.T) {
+	t.Parallel()
+
+	sink := &agenttest.Sink{}
+	a := newOfflineAgent(t, sink)
+	stream := a.streams["root"]
+
+	require.NoError(t, a.handleSessionEvent(stream, []byte(`{"type":"tool/call","seq":1,"time":1000,"data":{"turn":1,"callId":"call-1","name":"Bash","arguments":"{}"}}`)))
+	require.NoError(t, a.handleSessionEvent(stream, []byte(`{"type":"tool/result","seq":2,"time":1001,"data":{"turn":1,"message":{"toolCallId":"call-1","isError":false,"content":[{"type":"text","text":"done"}]}}}`)))
+
+	messages := sink.Messages()
+	require.Len(t, messages, 2)
+	opening, closing := messages[0], messages[1]
+
+	assert.True(t, opening.Opening)
+	assert.Empty(t, opening.SpansOpenAtPersist, "tool/call must persist before its span opens so it does not self-connect")
+	assert.Positive(t, opening.SpanColor, "tool/call must reserve a non-zero color before persisting")
+	assert.Equal(t, []string{"call-1"}, sink.ReservedColorSpans(), "only the opening tool/call should reserve a color, not the closing tool/result")
+
+	assert.True(t, closing.Closing)
+	assert.Zero(t, closing.SpanColor, "closing tool/result must leave SpanColor 0 so the service inherits the open connector color")
+	assert.Equal(t, []agenttest.SpanOpen{{SpanID: "call-1"}}, closing.SpansOpenAtPersist)
+}

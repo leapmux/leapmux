@@ -670,3 +670,17 @@ func TestCursorReportRefusedBeforeAdmissionKeepsItsState(t *testing.T) {
 	assert.Equal(t, "Unadmitted report", a.taskReports["task-call"].report)
 	a.Mu.Unlock()
 }
+
+func TestCursorControlRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	for _, method := range []string{contracts.CursorMethodAskQuestion, contracts.CursorMethodCreatePlan} {
+		t.Run(method, func(t *testing.T) {
+			t.Parallel()
+			sink := &agenttest.ControlSink{}
+			a := newCursorAgentWithSink(agent.NewProviderServices(sink))
+			a.HandleOutput([]byte(`{"jsonrpc":"2.0","id":1,"method":"` + method + `","params":{"sessionId":"test-session","toolCallId":"cur-1"}}`))
+			require.Equal(t, 1, sink.PublishedControlCount())
+			assert.Equal(t, "cur-1", sink.LastPublishedControl().SpanID)
+		})
+	}
+}

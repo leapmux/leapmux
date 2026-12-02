@@ -292,7 +292,9 @@ func (c *conversation) persistIncompleteTool(tool acpIncompleteTool, completion 
 			slog.Error("persist incomplete acp tool", "agent_id", c.b.AgentID(), "tool_call_id", tool.toolCallID, "error", err)
 		}
 	}
-	c.sink().CloseSpan(tool.toolCallID)
+	if !tool.admission.captured() {
+		c.sink().CloseSpan(tool.toolCallID)
+	}
 	c.completeToolOutput(tool.toolCallID)
 	if tool.rowKey != "" {
 		if c.b.childIdentityRefused(tool.rowKey) {
@@ -398,7 +400,7 @@ func (c *conversation) handleToolCall(update json.RawMessage) {
 		}); err != nil {
 			slog.Error("persist final acp tool_call", "agent_id", c.b.AgentID(), "kind", tc.Kind, "status", tc.Status, "error", err)
 		}
-		if opened {
+		if opened && !admission.captured() {
 			sink.CloseSpan(tc.ToolCallID)
 		}
 		return
@@ -417,7 +419,11 @@ func (c *conversation) handleToolCall(update json.RawMessage) {
 	// every concurrent tool one column right.
 	spawns := ObservationIsSpawn(obs)
 	receipt := agent.NewTranscriptWriteReceipt()
-	services := acpTranscriptSpanServices{TranscriptServices: writer, SpanServices: sink}
+	var spanServices agent.SpanServices = sink
+	if admission.captured() {
+		spanServices = acpBufferedSpanServices{SpanServices: sink}
+	}
+	services := acpTranscriptSpanServices{TranscriptServices: writer, SpanServices: spanServices}
 	if err := providerkit.OpenToolSpan(services, agent.MessageContent{Original: update, WriteReceipt: receipt}, tc.ToolCallID, spanType, spawns); err != nil && !agent.OutputRetained(err) {
 		slog.Error("persist acp tool_call", "agent_id", c.b.AgentID(), "kind", tc.Kind, "error", err)
 	} else {
@@ -536,7 +542,7 @@ func (c *conversation) handleToolCallUpdate(update json.RawMessage) {
 			// mutex and re-scan the active set to remove a span that is already
 			// gone, for the whole subagent run.
 			if !StatusIsFinal(tcu.Status) && ObservationIsSpawn(obs) &&
-				c.out.markSpanReleased(tcu.ToolCallID) {
+				c.out.markSpanReleased(tcu.ToolCallID) && !admission.captured() {
 				sink.CloseSpan(tcu.ToolCallID)
 			}
 		}
@@ -576,7 +582,9 @@ func (c *conversation) handleToolCallUpdate(update json.RawMessage) {
 		if err := c.persistClosingToolTo(writer, tcu.ToolCallID, content); err != nil {
 			slog.Error("persist acp tool_call_update", "agent_id", c.b.AgentID(), "status", tcu.Status, "error", err)
 		}
-		sink.CloseSpan(tcu.ToolCallID)
+		if !admission.captured() {
+			sink.CloseSpan(tcu.ToolCallID)
+		}
 	}
 }
 

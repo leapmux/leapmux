@@ -711,23 +711,29 @@ func (group *rootTranscriptGroup) removeOpenRootSpanIfCurrent(id string) bool {
 	return len(a.openRootSpans) != before
 }
 
-func (group *rootTranscriptGroup) captureOne(record *rootRecord, resetOnTurnEnd bool) (agent.CapturedTranscriptOperation, error) {
+type fastagentCapturedSpan struct {
+	opened *fastagentOpenSpan
+	closed string
+}
+
+func (group *rootTranscriptGroup) captureOne(record *rootRecord, resetOnTurnEnd bool) (agent.CapturedTranscriptOperation, fastagentCapturedSpan, error) {
 	if group.scope == nil {
 		var err error
 		group.scope, err = group.delegate.TranscriptScopeFor(group.anchor)
 		if err != nil {
-			return agent.CapturedTranscriptOperation{}, err
+			return agent.CapturedTranscriptOperation{}, fastagentCapturedSpan{}, err
 		}
 	}
 	scope := group.scope
 	span := record.span
 	opening := record.kind == rootRecordMessage && span.SpanID != "" && !span.Closing
-	if opening && !span.NoSpan {
+	span.Opening = opening && !span.NoSpan
+	if span.Opening {
 		span.SpanColor = scope.ReserveSpanColor(span.SpanID, span.ParentSpanID)
 	}
 	captured, err := scope.CaptureTranscript(record.content, span)
 	if err != nil {
-		return agent.CapturedTranscriptOperation{}, err
+		return agent.CapturedTranscriptOperation{}, fastagentCapturedSpan{}, err
 	}
 	var operation agent.CapturedTranscriptOperation
 	switch record.kind {
@@ -740,40 +746,57 @@ func (group *rootTranscriptGroup) captureOne(record *rootRecord, resetOnTurnEnd 
 	case rootRecordTurnEnd:
 		operation = captured.TurnEndOperation()
 	default:
-		return agent.CapturedTranscriptOperation{}, errors.New("the Fast Agent buffered operation is invalid")
+		return agent.CapturedTranscriptOperation{}, fastagentCapturedSpan{}, errors.New("the Fast Agent buffered operation is invalid")
 	}
+	var delta fastagentCapturedSpan
 	if opening {
 		scope.SetSpanType(span.SpanID, span.SpanType)
 		if !span.NoSpan {
 			scope.OpenSpan(span.SpanID, span.ParentSpanID)
 			group.recordOpenSpan(span.SpanID, span.ParentSpanID, span.SpanType)
+			delta.opened = &fastagentOpenSpan{spanID: span.SpanID, parentSpanID: span.ParentSpanID, spanType: span.SpanType}
 		}
 	}
 	if span.Closing {
 		scope.CloseSpan(span.SpanID)
 		group.recordCloseSpan(span.SpanID)
-		if group.removeOpenRootSpanIfCurrent(span.SpanID) {
-			group.delegate.CloseSpan(span.SpanID)
+		if span.SpanID != "" {
+			delta.closed = span.SpanID
 		}
 	}
 	if record.kind == rootRecordTurnEnd && resetOnTurnEnd {
 		scope.ResetSpans()
 		group.openSpans = nil
 	}
-	return operation, nil
+	return operation, delta, nil
 }
 
 type rootTranscriptStream struct {
-	group      *rootTranscriptGroup
-	entries    []*rootJournalEntry
-	index      int
-	current    *rootRecord
-	seeded     bool
-	discarded  bool
-	completion agent.MessageCompletion
+	group              *rootTranscriptGroup
+	entries            []*rootJournalEntry
+	index              int
+	current            *rootRecord
+	seeded             bool
+	discarded          bool
+	completion         agent.MessageCompletion
+	pendingCloseSpanID string
+	openedInTurn       []fastagentOpenSpan
 }
 
 func (stream *rootTranscriptStream) next() (agent.CapturedTranscriptOperation, bool, error) {
+	anchorContent := stream.group.anchor.FrozenContent()
+	direct := agent.DirectProviderServices(stream.group.delegate)
+	spans := agent.TranscriptFrameSpans(anchorContent, direct)
+	if spans == nil {
+		spans = direct
+	}
+	if stream.pendingCloseSpanID != "" {
+		id := stream.pendingCloseSpanID
+		stream.pendingCloseSpanID = ""
+		if stream.group.removeOpenRootSpanIfCurrent(id) && agent.TranscriptFrameIsCurrent(anchorContent) {
+			spans.CloseSpan(id)
+		}
+	}
 	if !stream.seeded {
 		a := stream.group.owner
 		// TODO(https://github.com/leapmux/leapmux/issues/699): Seed live span geometry in TranscriptScopeFor so Fast-Agent and Kimi keep cross-turn colors without shadow open-span slices.
@@ -807,9 +830,9 @@ func (stream *rootTranscriptStream) next() (agent.CapturedTranscriptOperation, b
 				})
 			}
 			a.rootMu.Unlock()
-			if current {
+			if current && agent.TranscriptFrameIsCurrent(anchorContent) {
 				for _, open := range stale {
-					stream.group.delegate.CloseSpan(open.spanID)
+					spans.CloseSpan(open.spanID)
 				}
 			}
 		}
@@ -854,30 +877,65 @@ func (stream *rootTranscriptStream) next() (agent.CapturedTranscriptOperation, b
 			}
 			a.rootMu.Unlock()
 			if current {
-				var toClose []fastagentOpenSpan
-				var closedIDs map[string]struct{}
+				var toClose []string
+				closedIDs := make(map[string]struct{})
+				addClose := func(id string) {
+					if id == "" {
+						return
+					}
+					if _, exists := closedIDs[id]; exists {
+						return
+					}
+					closedIDs[id] = struct{}{}
+					toClose = append(toClose, id)
+				}
 				for _, open := range prior {
 					if !a.HasOpenRootTool(open.spanID) {
-						toClose = append(toClose, open)
-						if closedIDs == nil {
-							closedIDs = make(map[string]struct{})
-						}
-						closedIDs[open.spanID] = struct{}{}
+						addClose(open.spanID)
 					}
 				}
-				if len(closedIDs) > 0 {
+				var openedSurviving []fastagentOpenSpan
+				for _, open := range stream.openedInTurn {
+					if a.HasOpenRootTool(open.spanID) {
+						openedSurviving = append(openedSurviving, open)
+					} else {
+						addClose(open.spanID)
+					}
+				}
+				var newlyAdded []fastagentOpenSpan
+				if len(closedIDs) > 0 || len(openedSurviving) > 0 {
 					a.rootMu.Lock()
 					current = stream.group.ownsCurrentSessionLocked()
 					if current {
-						a.openRootSpans = slices.DeleteFunc(a.openRootSpans, func(open fastagentOpenSpan) bool {
-							_, drop := closedIDs[open.spanID]
-							return drop
-						})
+						if len(closedIDs) > 0 {
+							a.openRootSpans = slices.DeleteFunc(a.openRootSpans, func(open fastagentOpenSpan) bool {
+								_, drop := closedIDs[open.spanID]
+								return drop
+							})
+						}
+						if len(openedSurviving) > 0 {
+							existing := make(map[string]struct{}, len(a.openRootSpans))
+							for _, open := range a.openRootSpans {
+								existing[open.spanID] = struct{}{}
+							}
+							for _, open := range openedSurviving {
+								if _, exists := existing[open.spanID]; exists {
+									continue
+								}
+								existing[open.spanID] = struct{}{}
+								a.openRootSpans = append(a.openRootSpans, open)
+								newlyAdded = append(newlyAdded, open)
+							}
+						}
 					}
 					a.rootMu.Unlock()
-					if current {
-						for _, open := range toClose {
-							stream.group.delegate.CloseSpan(open.spanID)
+					if current && agent.TranscriptFrameIsCurrent(anchorContent) {
+						for _, id := range toClose {
+							spans.CloseSpan(id)
+						}
+						for _, open := range newlyAdded {
+							spans.SetSpanType(open.spanID, open.spanType)
+							spans.OpenSpan(open.spanID, open.parentSpanID)
 						}
 					}
 				}
@@ -885,10 +943,13 @@ func (stream *rootTranscriptStream) next() (agent.CapturedTranscriptOperation, b
 		} else {
 			surviving := make([]fastagentOpenSpan, 0, len(stream.group.openSpans))
 			survivingIDs := make(map[string]struct{}, len(stream.group.openSpans))
+			var nonSurvivingTurn []string
 			for _, open := range stream.group.openSpans {
 				if a.HasOpenRootTool(open.spanID) {
 					surviving = append(surviving, open)
 					survivingIDs[open.spanID] = struct{}{}
+				} else if open.spanID != "" {
+					nonSurvivingTurn = append(nonSurvivingTurn, open.spanID)
 				}
 			}
 			a.rootMu.Lock()
@@ -899,10 +960,28 @@ func (stream *rootTranscriptStream) next() (agent.CapturedTranscriptOperation, b
 				a.openRootSpans = surviving
 			}
 			a.rootMu.Unlock()
-			if current {
+			if current && agent.TranscriptFrameIsCurrent(anchorContent) {
+				priorIDs := make(map[string]struct{}, len(prior))
+				closedIDs := make(map[string]struct{})
 				for _, old := range prior {
+					priorIDs[old.spanID] = struct{}{}
 					if _, kept := survivingIDs[old.spanID]; !kept && !a.HasOpenRootTool(old.spanID) {
-						stream.group.delegate.CloseSpan(old.spanID)
+						if _, dup := closedIDs[old.spanID]; !dup {
+							closedIDs[old.spanID] = struct{}{}
+							spans.CloseSpan(old.spanID)
+						}
+					}
+				}
+				for _, id := range nonSurvivingTurn {
+					if _, dup := closedIDs[id]; !dup {
+						closedIDs[id] = struct{}{}
+						spans.CloseSpan(id)
+					}
+				}
+				for _, open := range surviving {
+					if _, existed := priorIDs[open.spanID]; !existed {
+						spans.SetSpanType(open.spanID, open.spanType)
+						spans.OpenSpan(open.spanID, open.parentSpanID)
 					}
 				}
 			}
@@ -921,9 +1000,28 @@ func (stream *rootTranscriptStream) next() (agent.CapturedTranscriptOperation, b
 		stream.current = record
 	}
 	resetOnTurnEnd := stream.completion == agent.MessageCompletionInterrupted || stream.discarded
-	operation, err := stream.group.captureOne(stream.current, resetOnTurnEnd)
+	operation, delta, err := stream.group.captureOne(stream.current, resetOnTurnEnd)
 	if err != nil {
 		return agent.CapturedTranscriptOperation{}, false, err
+	}
+	if delta.opened != nil {
+		replaced := false
+		for i := range stream.openedInTurn {
+			if stream.openedInTurn[i].spanID == delta.opened.spanID {
+				stream.openedInTurn[i] = *delta.opened
+				replaced = true
+				break
+			}
+		}
+		if !replaced {
+			stream.openedInTurn = append(stream.openedInTurn, *delta.opened)
+		}
+	}
+	if delta.closed != "" {
+		stream.openedInTurn = slices.DeleteFunc(stream.openedInTurn, func(open fastagentOpenSpan) bool {
+			return open.spanID == delta.closed
+		})
+		stream.pendingCloseSpanID = delta.closed
 	}
 	stream.current = nil
 	stream.index++

@@ -881,3 +881,18 @@ func BenchmarkCodexOrdinaryQuestionDetection(b *testing.B) {
 		a.publishAsyncQuestions(sink, event)
 	}
 }
+
+func TestCodexPublishApprovalRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newCodexControlAgent(t)
+
+	// Non-approvable branch: tool/requestUserInput.
+	a.publishApprovalRequest(providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","id":1,"method":"`+contracts.CodexMethodToolRequestUserInput+`","params":{"threadId":"main-thread","itemId":"item-1","questions":[]}}`)), nil)
+	// Approvable branch: item/commandExecution/requestApproval (manual mode, not bypass).
+	a.publishApprovalRequest(providerkit.ParseLine([]byte(`{"jsonrpc":"2.0","id":2,"method":"`+contracts.CodexMethodCommandExecutionRequestApproval+`","params":{"threadId":"main-thread","itemId":"item-1","command":"ls"}}`)), map[string]any{"decision": "decline"})
+
+	published := sink.PublishedControls()
+	require.Len(t, published, 2)
+	assert.Equal(t, "item-1", published[0].SpanID)
+	assert.Equal(t, "item-1", published[1].SpanID)
+}

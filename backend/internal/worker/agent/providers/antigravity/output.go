@@ -76,21 +76,30 @@ func (a *Agent) applyStep(state *cascadeState, index int, step antigravityStep, 
 	if !a.acceptsCascadeUpdate(state) {
 		return nil
 	}
-	if step.Status == contracts.AntigravityStepStatusWaiting {
-		a.registerInteraction(state, index, step)
-	} else if previousStatus == contracts.AntigravityStepStatusWaiting {
-		a.withdrawInteraction(state, index)
-	}
 	if isOpenStepStatus(step.Status) {
 		if isToolStep(step) {
 			if err := a.persistLiveStep(state, index, raw, spanID); err != nil {
 				return err
 			}
+			if step.Status == contracts.AntigravityStepStatusWaiting {
+				a.registerInteraction(state, index, step, spanID)
+			} else if previousStatus == contracts.AntigravityStepStatusWaiting {
+				a.withdrawInteraction(state, index)
+			}
 			if output := step.RunCommand.CombinedOutput.Full; output != "" {
 				state.sink.ReportProgress(agent.OutputTailProgress(spanID, output, false))
 			}
+			return nil
+		}
+		if step.Status == contracts.AntigravityStepStatusWaiting {
+			a.registerInteraction(state, index, step, "")
+		} else if previousStatus == contracts.AntigravityStepStatusWaiting {
+			a.withdrawInteraction(state, index)
 		}
 		return nil
+	}
+	if previousStatus == contracts.AntigravityStepStatusWaiting {
+		a.withdrawInteraction(state, index)
 	}
 	return a.persistStep(state, index, step, raw)
 }

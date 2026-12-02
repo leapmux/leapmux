@@ -56,6 +56,7 @@ func (scope *sinkTranscriptScope) CaptureTranscript(content agent.MessageContent
 	}
 	owner := *scope.anchor
 	owner.spans = openSpanSnapshot(&scope.tracker)
+	owner.precomputedSpans = true
 	content = content.Clone()
 	content.AgentSessionID = owner.key.sessionID
 	content.Publication = &owner

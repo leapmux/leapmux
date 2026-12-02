@@ -24,6 +24,7 @@ func (a *Agent) refreshExactControls(run *kimiRun) {
 		if control.agentID != kimiMainAgentID {
 			continue
 		}
+		control.spanID = exactControlSpanID(run.conversation, control)
 		inputs := exactControlInputs(run.conversation, control)
 		previous := control.nativeInputs.Load()
 		if previous == nil && len(inputs) == 0 || previous != nil && slices.Equal(previous.InputIDs, inputs) {
@@ -84,6 +85,27 @@ func (a *Agent) applyExactControlInputs(control *kimiPendingControl) {
 		return
 	}
 	control.appliedInputs = proof
+}
+
+func exactControlSpanID(output *kimiConversationOutput, control *kimiPendingControl) string {
+	if output == nil || control.sessionID != output.document.sessionID ||
+		control.toolCallID == "" || control.toolIdentityConflict {
+		return ""
+	}
+	owningTurn := exactControlToolTurn(output.document, control.toolCallID)
+	if owningTurn == nil {
+		return ""
+	}
+	return kimiConversationRecordView{
+		record: contracts.KimiConversationRecord{
+			Type:      contracts.KimiConversationRecordKindItem,
+			SessionID: control.sessionID,
+			AgentID:   control.agentID,
+			TurnID:    owningTurn.header.TurnID,
+			Role:      contracts.KimiConversationRecordRoleRequest,
+		},
+		item: &kimiConversationItem{ItemID: control.toolCallID},
+	}.key()
 }
 
 func exactControlInputs(output *kimiConversationOutput, control *kimiPendingControl) []string {

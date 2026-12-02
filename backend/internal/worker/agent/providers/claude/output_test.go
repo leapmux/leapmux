@@ -3936,3 +3936,50 @@ func (s *claudeChildCloseOrderSink) ChildSink(childID string) agent.ProviderServ
 	}
 	return s.ProviderServices.ChildSink(childID)
 }
+
+func TestClaudeSpanInfoForMixedSpawnAndMultiToolEnvelope(t *testing.T) {
+	t.Parallel()
+
+	sink := &agenttest.Sink{}
+
+	var mixedSpawnEnv messageEnvelope
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"assistant","message":{"content":[`+
+		`{"type":"tool_use","id":"spawn-1","name":"Agent","input":{}},`+
+		`{"type":"tool_use","id":"bash-1","name":"Bash","input":{}},`+
+		`{"type":"tool_use","id":"bash-1","name":"Bash","input":{}}`+
+		`]}}`), &mixedSpawnEnv))
+	mixed := claudeSpanInfoFor(sink, claudeMsgTypeAssistant, &mixedSpawnEnv, "parent-1")
+	assert.Equal(t, "spawn-1", mixed.SpanID)
+	assert.True(t, mixed.NoSpan)
+	assert.False(t, mixed.Opening)
+	assert.Zero(t, mixed.SpanColor)
+	assert.Equal(t, []agent.SpanOpen{{SpanID: "bash-1", ParentSpanID: "parent-1", SpanType: "Bash"}}, mixed.ExtraOpens)
+	assert.Empty(t, mixed.ExtraCloses)
+
+	var multiToolEnv messageEnvelope
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"assistant","message":{"content":[`+
+		`{"type":"tool_use","id":"r-1","name":"Read","input":{}},`+
+		`{"type":"tool_use","id":"b-1","name":"Bash","input":{}},`+
+		`{"type":"tool_use","id":"b-1","name":"Bash","input":{}}`+
+		`]}}`), &multiToolEnv))
+	multi := claudeSpanInfoFor(sink, claudeMsgTypeAssistant, &multiToolEnv, "")
+	assert.Equal(t, "r-1", multi.SpanID)
+	assert.True(t, multi.Opening)
+	assert.False(t, multi.NoSpan)
+	assert.Positive(t, multi.SpanColor)
+	assert.Equal(t, []agent.SpanOpen{{SpanID: "b-1", SpanType: "Bash"}}, multi.ExtraOpens)
+	assert.Empty(t, multi.ExtraCloses)
+
+	var multiResultEnv messageEnvelope
+	require.NoError(t, json.Unmarshal([]byte(`{"type":"user","message":{"content":[`+
+		`{"type":"tool_result","tool_use_id":"r-1","content":"ok"},`+
+		`{"type":"tool_result","tool_use_id":"b-1","content":"ok"},`+
+		`{"type":"tool_result","tool_use_id":"b-1","content":"dup"}`+
+		`]}}`), &multiResultEnv))
+	closed := claudeSpanInfoFor(sink, claudeMsgTypeUser, &multiResultEnv, "")
+	assert.Equal(t, "r-1", closed.SpanID)
+	assert.True(t, closed.Closing)
+	assert.False(t, closed.Opening)
+	assert.Empty(t, closed.ExtraOpens)
+	assert.Equal(t, []string{"b-1"}, closed.ExtraCloses)
+}

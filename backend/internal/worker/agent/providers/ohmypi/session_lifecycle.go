@@ -73,13 +73,18 @@ type sessionState struct {
 // resolved, and the reader chose omp's own default rather than that level. omp
 // states no level for a model that does not reason, which runs "off".
 func (a *Agent) applyState(raw json.RawMessage) bool {
+	changed, _, _, _ := a.applyStateDetails(raw)
+	return changed
+}
+
+func (a *Agent) applyStateDetails(raw json.RawMessage) (identityChanged, sessionReplaced, hadSession bool, handle string) {
 	if len(raw) == 0 {
-		return false
+		return false, false, false, ""
 	}
 	var state sessionState
 	if err := json.Unmarshal(raw, &state); err != nil {
 		slog.Warn("omp get_state decode failed", "agent_id", a.AgentID(), "error", err)
-		return false
+		return false, false, false, ""
 	}
 	a.Mu.Lock()
 	defer a.Mu.Unlock()
@@ -100,7 +105,11 @@ func (a *Agent) applyState(raw json.RawMessage) bool {
 			a.thinkingLevel = level
 		}
 	}
-	return a.applySessionIdentityLocked(state.SessionID, state.SessionFile)
+	hadSession = a.sessionID != ""
+	sessionReplaced = state.SessionID != "" && state.SessionID != a.sessionID
+	identityChanged = a.applySessionIdentityLocked(state.SessionID, state.SessionFile)
+	handle = a.sessionHandleLocked()
+	return identityChanged, sessionReplaced, hadSession, handle
 }
 
 // applySessionIdentityLocked records the session id and file. The caller holds

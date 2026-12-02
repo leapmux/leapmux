@@ -55,6 +55,7 @@ func newCursorAgentWithSink(sink agent.ProviderServices) *Agent {
 	a.HooksForTest().ModelIDNormalizer = normalizeCursorModelID
 	a.HooksForTest().ModeChannel = acp.ModeChannelPermissionMode
 	a.HooksForTest().ExtraMethod = a.handleExtraMethod
+	a.HooksForTest().ControlRequestSpanID = cursorControlRequestSpanID
 	a.SetSinkForTest(agent.NewModelProgressResetSink(a.Sink()))
 	return a
 }

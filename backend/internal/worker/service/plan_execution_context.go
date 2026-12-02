@@ -22,7 +22,7 @@ func (svc *Service) prepareApprovedPlanContext(item inputqueue.DispatchItem, inp
 	if err != nil {
 		return err
 	}
-	if err := input.validateSession(current); err != nil {
+	if err := input.validateSession(svc.Output, current); err != nil {
 		return err
 	}
 	if input.source == nil {
@@ -81,7 +81,7 @@ func (svc *Service) confirmPreparedPlanSettings(item inputqueue.DispatchItem, in
 	if err != nil {
 		return err
 	}
-	if err := input.validateSession(current); err != nil {
+	if err := input.validateSession(svc.Output, current); err != nil {
 		return err
 	}
 	if item.TargetMode == "" {

@@ -31,7 +31,7 @@ func (source nativeSessionSource) currentLocked() bool {
 	if !source.sink.registeredCurrent() || source.sink.turnPublisherSink() != source.publisher {
 		return false
 	}
-	if source.sink.currentMessageSessionFact() != source.session || source.publisher.currentMessageSessionFact() != source.publisherSession {
+	if !source.sink.currentMessageSessionFact().sameLifetime(source.session) || !source.publisher.currentMessageSessionFact().sameLifetime(source.publisherSession) {
 		return false
 	}
 	return source.observation == nil || source.sink.sessionObservation == source.observation

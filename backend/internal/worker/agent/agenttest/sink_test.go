@@ -1512,3 +1512,42 @@ func TestSink_RefusedTurnEndsConcurrentChildCreation(t *testing.T) {
 	}()
 	wg.Wait()
 }
+
+func TestSinkUpdateSessionHandlePreservesLifetimeAndSpans(t *testing.T) {
+	t.Parallel()
+
+	sink := &Sink{}
+	sink.UpdateSessionID("s1")
+	sink.OpenSpan("span-1", "")
+	captured := sink.CaptureMessage(agent.MessageContent{Original: []byte(`{"id":"c1"}`)}, agent.SpanInfo{})
+	require.NotNil(t, captured.Publication)
+
+	// Same-session resume-handle update keeps lifetime and open spans intact.
+	sink.UpdateSessionHandle("/moved/s1.jsonl")
+	assert.True(t, captured.Publication.Owner().IsCurrent(), "UpdateSessionHandle must preserve the current session lifetime")
+	assert.Equal(t, "/moved/s1.jsonl", sink.LastSessionID())
+	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":"after-handle"}`)}, agent.SpanInfo{}))
+	msgs := sink.Messages()
+	require.Len(t, msgs, 1)
+	assert.Equal(t, []SpanOpen{{SpanID: "span-1"}}, msgs[0].SpansOpenAtPersist)
+
+	// UpdateSessionID with a replacement ID starts a new lifetime and resets tracker without bumping ResetSpanCount.
+	sink.UpdateSessionID("s2")
+	assert.False(t, captured.Publication.Owner().IsCurrent())
+	assert.Zero(t, sink.ResetSpanCount())
+	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":"after-replace"}`)}, agent.SpanInfo{}))
+	msgs = sink.Messages()
+	require.Len(t, msgs, 2)
+	assert.Empty(t, msgs[1].SpansOpenAtPersist)
+
+	// AdoptNativeSession with the same ID starts a new lifetime and resets tracker without bumping ResetSpanCount.
+	sink.OpenSpan("span-2", "")
+	captured2 := sink.CaptureMessage(agent.MessageContent{Original: []byte(`{"id":"c2"}`)}, agent.SpanInfo{})
+	sink.AdoptNativeSession("s2")
+	assert.False(t, captured2.Publication.Owner().IsCurrent())
+	assert.Zero(t, sink.ResetSpanCount())
+	require.NoError(t, sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":"after-adopt"}`)}, agent.SpanInfo{}))
+	msgs = sink.Messages()
+	require.Len(t, msgs, 3)
+	assert.Empty(t, msgs[2].SpansOpenAtPersist)
+}

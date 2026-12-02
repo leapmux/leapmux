@@ -80,6 +80,7 @@ type copilotPendingControl struct {
 	// the same request ID replaces the pending control, and the replacement
 	// gets a new instance.
 	instanceID      string
+	spanID          string
 	payload         []byte
 	data            json.RawMessage
 	ready           chan struct{}
@@ -208,12 +209,20 @@ func (a *Agent) handleNativeControlEvent(raw []byte, event copilotEvent) (bool, 
 		return true, ""
 	}
 	var data struct {
-		RequestID      string `json:"requestId"`
-		ResolvedByHook bool   `json:"resolvedByHook"`
+		RequestID         string `json:"requestId"`
+		ResolvedByHook    bool   `json:"resolvedByHook"`
+		ToolCallID        string `json:"toolCallId"`
+		PermissionRequest struct {
+			ToolCallID string `json:"toolCallId"`
+		} `json:"permissionRequest"`
 	}
 	if err := json.Unmarshal(event.Data, &data); err != nil || data.RequestID == "" {
 		slog.Warn("Read Copilot control request", "event", event.Type, "error", err)
 		return true, ""
+	}
+	spanID := data.PermissionRequest.ToolCallID
+	if spanID == "" {
+		spanID = data.ToolCallID
 	}
 	sessionID := a.currentNativeSessionID()
 	identifier := copilotControlID(sessionID, spec.kind, data.RequestID)
@@ -238,7 +247,7 @@ func (a *Agent) handleNativeControlEvent(raw []byte, event copilotEvent) (bool, 
 		a.nextControlOrder++
 		pending = &copilotPendingControl{
 			order: a.nextControlOrder,
-			spec:  *spec, sink: sink, nativeAgentID: nativeAgentID, sessionID: sessionID, nativeRequestID: data.RequestID, instanceID: id.Generate(),
+			spec:  *spec, sink: sink, nativeAgentID: nativeAgentID, sessionID: sessionID, nativeRequestID: data.RequestID, instanceID: id.Generate(), spanID: spanID,
 			payload: append([]byte(nil), raw...), data: append(json.RawMessage(nil), event.Data...),
 			ready: make(chan struct{}),
 		}
@@ -293,7 +302,7 @@ func (a *Agent) controlSink(pending *copilotPendingControl) agent.ProviderServic
 // keeps its card.
 func (a *Agent) publishNativeControl(identifier string, pending *copilotPendingControl) error {
 	sink := a.controlSink(pending)
-	err := sink.PublishControlRequest(agent.ControlRequest{RequestID: identifier, InstanceID: pending.instanceID, Payload: pending.payload, AgentSessionID: pending.sessionID})
+	err := sink.PublishControlRequest(agent.ControlRequest{RequestID: identifier, InstanceID: pending.instanceID, Payload: pending.payload, AgentSessionID: pending.sessionID, SpanID: pending.spanID})
 	if err != nil {
 		return err
 	}

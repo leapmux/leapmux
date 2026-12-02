@@ -443,9 +443,6 @@ func (a *Agent) openToolCall(block ampBlock, content agent.MessageContent) {
 	a.tools[block.ID] = tool
 	a.mu.Unlock()
 	a.bumpExportGen()
-	// A permission request can arrive before the agent reads this line. The
-	// request waits for the call to appear.
-	a.bridge.noteToolCall()
 
 	if tool.subagent {
 		a.openSubagentRow(tool)
@@ -453,6 +450,12 @@ func (a *Agent) openToolCall(block ampBlock, content agent.MessageContent) {
 	if err := providerkit.OpenToolSpan(a.sink, content, block.ID, block.Name, false); err != nil {
 		slog.Error("amp persist tool call", "agent_id", a.agentID, "tool", block.Name, "error", err)
 	}
+	// Mark opened and wake waiting permission callbacks after OpenToolSpan
+	// completes (even on persistence error, so a waiting callback never starves).
+	a.mu.Lock()
+	tool.opened = true
+	a.mu.Unlock()
+	a.bridge.noteToolCall()
 }
 
 // closeToolCall persists one tool result and closes its span.

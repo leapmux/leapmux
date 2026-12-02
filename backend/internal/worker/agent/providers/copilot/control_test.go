@@ -2,6 +2,7 @@ package copilot
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -16,6 +17,7 @@ import (
 	agentapi "github.com/leapmux/leapmux/internal/worker/agent"
 	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/leapmux/leapmux/internal/worker/agent/providers/internal/providerkit"
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -550,4 +552,29 @@ func TestCopilotAnswerControlReturnsReplacedWhenSupersededDuringWait(t *testing.
 	a.sessionMu.RUnlock()
 	require.ErrorIs(t, err, agentapi.ErrControlInstanceReplaced,
 		"answering a control superseded during wait must return ErrControlInstanceReplaced")
+}
+
+func TestCopilotNativeControlEventPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.ControlSink{}
+	a := newCopilotControlAgent(agentapi.NewProviderServices(sink))
+
+	nestedRaw := []byte(`{"jsonrpc":"2.0","method":"session.event","params":{"sessionId":"session","event":{"type":"permission.requested","data":{"requestId":"r-1","permissionRequest":{"toolCallId":"cop-1"}}}}}`)
+	handled, _ := a.handleNativeControlEvent(nestedRaw, copilotEvent{
+		Type: contracts.CopilotEventPermissionRequested,
+		Data: json.RawMessage(`{"requestId":"r-1","permissionRequest":{"toolCallId":"cop-1"}}`),
+	})
+	require.True(t, handled)
+
+	topLevelRaw := []byte(`{"jsonrpc":"2.0","method":"session.event","params":{"sessionId":"session","event":{"type":"permission.requested","data":{"requestId":"r-2","toolCallId":"cop-2"}}}}`)
+	handled, _ = a.handleNativeControlEvent(topLevelRaw, copilotEvent{
+		Type: contracts.CopilotEventPermissionRequested,
+		Data: json.RawMessage(`{"requestId":"r-2","toolCallId":"cop-2"}`),
+	})
+	require.True(t, handled)
+
+	published := sink.PublishedControls()
+	require.Len(t, published, 2)
+	assert.Equal(t, "cop-1", published[0].SpanID)
+	assert.Equal(t, "cop-2", published[1].SpanID)
 }

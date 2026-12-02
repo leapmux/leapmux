@@ -35,6 +35,7 @@ type openCodePendingControl struct {
 	instanceID         string
 	kind               string
 	sourceMessageID    string
+	spanID             string
 	payload            []byte
 	order              uint64
 	publishing         bool
@@ -117,12 +118,13 @@ func (r *openCodeControls) publishPermission(owner openCodeControlOwner, raw jso
 		return errors.New("the OpenCode permission belongs to another owner")
 	}
 	header := map[string]any{"tool_name": permission.Action}
-	var sourceMessageID string
+	var sourceMessageID, spanID string
 	if permission.Source != nil && permission.Source.MessageID != "" {
-		header["tool_use_id"] = openCodeToolSpanID(permission.Source.MessageID, permission.Source.ID)
+		spanID = openCodeToolSpanID(permission.Source.MessageID, permission.Source.ID)
+		header["tool_use_id"] = spanID
 		sourceMessageID = permission.Source.MessageID
 	}
-	return r.register(owner, permission.ID, "permission", sourceMessageID, contracts.OpenCodeNativeEventPermissionAsked, raw, header)
+	return r.register(owner, permission.ID, "permission", sourceMessageID, spanID, contracts.OpenCodeNativeEventPermissionAsked, raw, header)
 }
 
 func (r *openCodeControls) publishForm(owner openCodeControlOwner, raw json.RawMessage) error {
@@ -153,19 +155,20 @@ func (r *openCodeControls) publishForm(owner openCodeControlOwner, raw json.RawM
 		toolName = "form"
 	}
 	header := map[string]any{"tool_name": toolName}
-	var sourceMessageID string
+	var sourceMessageID, spanID string
 	if metadata.Tool != nil && metadata.Tool.MessageID != "" {
-		header["tool_use_id"] = openCodeToolSpanID(metadata.Tool.MessageID, metadata.Tool.ID)
+		spanID = openCodeToolSpanID(metadata.Tool.MessageID, metadata.Tool.ID)
+		header["tool_use_id"] = spanID
 		sourceMessageID = metadata.Tool.MessageID
 	}
 	data, err := json.Marshal(map[string]json.RawMessage{"form": raw})
 	if err != nil {
 		return err
 	}
-	return r.register(owner, form.ID, "form", sourceMessageID, contracts.OpenCodeNativeEventFormCreated, data, header)
+	return r.register(owner, form.ID, "form", sourceMessageID, spanID, contracts.OpenCodeNativeEventFormCreated, data, header)
 }
 
-func (r *openCodeControls) register(owner openCodeControlOwner, nativeID, kind, sourceMessageID, eventType string, data json.RawMessage, header map[string]any) error {
+func (r *openCodeControls) register(owner openCodeControlOwner, nativeID, kind, sourceMessageID, spanID, eventType string, data json.RawMessage, header map[string]any) error {
 	if owner.sink == nil || owner.current == nil || owner.sessionID == "" {
 		return errors.New("the OpenCode control has no publication owner")
 	}
@@ -200,7 +203,7 @@ func (r *openCodeControls) register(owner openCodeControlOwner, nativeID, kind, 
 		replaced = previous
 	}
 	r.nextOrder++
-	record := &openCodePendingControl{owner: owner, requestID: key, nativeID: nativeID, instanceID: id.Generate(), kind: kind, sourceMessageID: sourceMessageID, payload: payload, order: r.nextOrder}
+	record := &openCodePendingControl{owner: owner, requestID: key, nativeID: nativeID, instanceID: id.Generate(), kind: kind, sourceMessageID: sourceMessageID, spanID: spanID, payload: payload, order: r.nextOrder}
 	r.pending[key] = record
 	automatic := r.autoApprove && kind == "permission"
 	replacedPublished := replaced != nil && replaced.published
@@ -230,6 +233,7 @@ func (r *openCodeControls) publish(record *openCodePendingControl) error {
 		RequestID:      record.requestID,
 		InstanceID:     record.instanceID,
 		Payload:        record.payload,
+		SpanID:         record.spanID,
 	})
 	r.mu.Lock()
 	record.publishing = false
@@ -471,7 +475,7 @@ func (r *openCodeControls) reconcilePending(kind, sessionID string) error {
 			if record.uncertain {
 				replacement := &openCodePendingControl{
 					owner: record.owner, requestID: record.requestID, nativeID: record.nativeID,
-					instanceID: id.Generate(), kind: record.kind, payload: record.payload,
+					instanceID: id.Generate(), kind: record.kind, spanID: record.spanID, payload: record.payload,
 					order: record.order, automaticAttempted: record.automaticAttempted,
 				}
 				r.pending[record.requestID] = replacement

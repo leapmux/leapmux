@@ -337,12 +337,13 @@ func codexIsToolCallApprovalElicitation(params json.RawMessage) bool {
 // between the two reads still answers the request.
 func (a *Agent) publishApprovalRequest(line *providerkit.ParsedLine, cancelAnswer any) {
 	owner := a.codexControlRequestOwner(line.Params)
+	spanID := providerkit.StringField(line.Params, "itemId")
 	answer, approvable := codexStandingApprovalAnswer(line.Raw)
 	if !approvable {
-		a.PublishControlRequest(a.sink, providerkit.ControlRequestPublication{Content: line.Raw, CancelAnswer: cancelAnswer, Owner: owner})
+		a.PublishControlRequest(a.sink, providerkit.ControlRequestPublication{Content: line.Raw, SpanID: spanID, CancelAnswer: cancelAnswer, Owner: owner})
 		return
 	}
-	request := providerkit.ControlRequestPublication{Content: line.Raw, CancelAnswer: cancelAnswer, ApproveAnswer: answer, Owner: owner}
+	request := providerkit.ControlRequestPublication{Content: line.Raw, SpanID: spanID, CancelAnswer: cancelAnswer, ApproveAnswer: answer, Owner: owner}
 	a.Mu.Lock()
 	queued := a.bypassActiveLocked() && a.ApproveUnpublishedControlRequest(a.sink, request)
 	a.Mu.Unlock()

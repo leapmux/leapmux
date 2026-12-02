@@ -793,9 +793,10 @@ func (a *Agent) captureConversationBatch(run *kimiRun, publication *kimiConversa
 			}
 		}
 		span := projection.span
-		if span.SpanID != "" && !span.NoSpan {
+		if span.SpanID != "" && !span.NoSpan && !span.Closing {
 			span.SpanColor = publication.scope.ReserveSpanColor(span.SpanID, "")
 		}
+		span.Opening = !publication.historical && run.agentID == kimiMainAgentID && !span.Closing && !span.NoSpan && span.SpanID != ""
 		capture, captureErr := publication.scope.CaptureTranscript(contents[index], span)
 		if captureErr != nil {
 			rollbackScope()
@@ -843,6 +844,8 @@ func (a *Agent) captureConversationBatch(run *kimiRun, publication *kimiConversa
 
 func (a *Agent) commitConversationBatchState(run *kimiRun, turn *kimiConversationTurnState, publication *kimiConversationTurnOutput, frame kimiConversationFrame, selection kimiConversationSelection, plan kimiConversationBatchPlan, spanChanges []kimiScopeSpanChange, turnEndPayload []byte) {
 	if !publication.historical {
+		var closedInBatch map[string]struct{}
+		var liveChanges []kimiScopeSpanChange
 		for _, change := range spanChanges {
 			if change.closing {
 				if change.alreadyClosed {
@@ -850,8 +853,12 @@ func (a *Agent) commitConversationBatchState(run *kimiRun, turn *kimiConversatio
 				}
 				if !change.noSpan {
 					run.conversation.removeOpenLiveSpan(change.spanID)
-					if run.agentID == kimiMainAgentID && publication.sessionCurrent() {
-						publication.writer.CloseSpan(change.spanID)
+					if run.agentID == kimiMainAgentID {
+						if closedInBatch == nil {
+							closedInBatch = make(map[string]struct{})
+						}
+						closedInBatch[change.spanID] = struct{}{}
+						liveChanges = append(liveChanges, change)
 					}
 				}
 				if publication.progress != nil {
@@ -860,11 +867,34 @@ func (a *Agent) commitConversationBatchState(run *kimiRun, turn *kimiConversatio
 				}
 			} else if !change.noSpan {
 				run.conversation.recordOpenLiveSpan(change.spanID, "", change.spanType)
-				if run.agentID == kimiMainAgentID && publication.sessionCurrent() {
-					publication.writer.OpenSpan(change.spanID, "")
-					publication.writer.SetSpanType(change.spanID, change.spanType)
+				if run.agentID == kimiMainAgentID {
+					liveChanges = append(liveChanges, change)
 				}
 			}
+		}
+		if len(liveChanges) > 0 {
+			queue := publication.writer.OutputQueue()
+			queue.Append(agent.OutputWrite{
+				Owner: agent.NewOutputOwner(),
+				Label: "update Kimi live spans",
+				Run: func() error {
+					if !publication.sessionCurrent() {
+						return nil
+					}
+					for _, change := range liveChanges {
+						if change.closing {
+							publication.writer.CloseSpan(change.spanID)
+							continue
+						}
+						publication.writer.SetSpanType(change.spanID, change.spanType)
+						if _, closed := closedInBatch[change.spanID]; !closed {
+							publication.writer.OpenSpan(change.spanID, "")
+						}
+					}
+					return nil
+				},
+			})
+			_ = queue.Flush()
 		}
 	}
 	for _, id := range plan.requested {

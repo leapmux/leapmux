@@ -167,11 +167,17 @@ func (a *Agent) applySessionEvent(stream *sessionStream, event sessionEvent, raw
 			a.retryResolution.Resolve(sink)
 		}
 		stream.closedSpans.Reopen(call.ID)
-		sink.OpenSpan(call.ID, "")
-		sink.SetSpanType(call.ID, call.Name)
-		if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{SpanID: call.ID, SpanType: call.Name, SpanColor: sink.ReserveSpanColor(call.ID, "")}); !agent.OutputRetained(err) {
+		color := sink.ReserveSpanColor(call.ID, "")
+		if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{
+			SpanID:    call.ID,
+			SpanType:  call.Name,
+			SpanColor: color,
+			Opening:   true,
+		}); !agent.OutputRetained(err) {
 			return err
 		}
+		sink.SetSpanType(call.ID, call.Name)
+		sink.OpenSpan(call.ID, "")
 		a.recordReplyToolCall(stream.sessionID, call.ID, call.Turn)
 		stream.tools++
 		stream.pendingOrder = append(stream.pendingOrder, call.ID)
@@ -195,7 +201,7 @@ func (a *Agent) applySessionEvent(stream *sessionStream, event sessionEvent, raw
 			completion = agent.MessageCompletionError
 		}
 		content.Completion = completion
-		err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{SpanID: id, SpanType: sink.GetSpanType(id), SpanColor: sink.ReserveSpanColor(id, ""), Closing: true})
+		err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{SpanID: id, SpanType: sink.GetSpanType(id), Closing: true})
 		if !agent.OutputRetained(err) {
 			return err
 		}
@@ -599,7 +605,7 @@ func (a *Agent) finishPendingTools(stream *sessionStream, completion agent.Messa
 				return fmt.Errorf("DeepSeek Harness pending tool has no native sequence")
 			}
 			content := agent.MessageContent{Original: raw, AgentSessionID: stream.sessionID, Completion: completion, IdempotencyKey: fmt.Sprintf("session-event:%d:retained-close", *event.Seq)}
-			if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{SpanID: id, SpanType: sink.GetSpanType(id), SpanColor: sink.ReserveSpanColor(id, ""), Closing: true}); !agent.OutputRetained(err) {
+			if err := sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, content, agent.SpanInfo{SpanID: id, SpanType: sink.GetSpanType(id), Closing: true}); !agent.OutputRetained(err) {
 				return err
 			}
 		}

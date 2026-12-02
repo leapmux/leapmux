@@ -170,7 +170,8 @@ func (a *Agent) handleEvent(raw []byte) {
 		a.TurnToolUses++
 		a.Mu.Unlock()
 		a.retryResolution.Resolve(commandCodeWorkerNotifications{a: a})
-		a.persist(raw, agent.SpanInfo{SpanID: event.ToolCallID, SpanType: event.ToolName})
+		color := a.sink.ReserveSpanColor(event.ToolCallID, "")
+		a.persist(raw, agent.SpanInfo{SpanID: event.ToolCallID, SpanType: event.ToolName, SpanColor: color, Opening: true})
 		a.sink.OpenSpan(event.ToolCallID, "")
 		a.sink.SetSpanType(event.ToolCallID, event.ToolName)
 	case contracts.CommandCodeEventToolUpdate:

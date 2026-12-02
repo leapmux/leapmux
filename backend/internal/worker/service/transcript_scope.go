@@ -36,6 +36,7 @@ func (sink *agentOutputSink) HistoricalTranscriptScopeFor(captured agent.Capture
 	var empty SpanTracker
 	historical := owner.withSpanSnapshot(&empty, agent.SpanInfo{})
 	historical.historical = true
+	historical.precomputedSpans = true
 	owner.activity.mu.Lock()
 	historical.scope = &activityScope{publisher: owner.scope.publisher}
 	owner.activity.mu.Unlock()
@@ -70,7 +71,9 @@ func (scope *capturedTranscriptScope) CaptureTranscript(content agent.MessageCon
 	}
 	content = content.Clone()
 	content.AgentSessionID = scope.anchor.sessionID
-	content.Publication = &transcriptPublication{owner: scope.anchor.withSpanSnapshot(scope.tracker, span)}
+	capturedOwner := scope.anchor.withSpanSnapshot(scope.tracker, span)
+	capturedOwner.precomputedSpans = true
+	content.Publication = &transcriptPublication{owner: capturedOwner}
 	var captured agent.CapturedTranscript
 	if content.WriteReceipt != nil {
 		var captureErr error

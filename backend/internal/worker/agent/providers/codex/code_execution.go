@@ -754,19 +754,19 @@ func (a *Agent) persistCodexRawExecution(key codexRawExecutionKey, call *codexRa
 	if agent.OutputQueueFor(sink) == nil {
 		sink = agent.NewOrderedProviderServices(a.generationBuffer.OutputQueue(), sink)
 	}
-	defer sink.CloseSpan(key.callID)
 	call.color = sink.ReserveSpanColor(key.callID, "")
-	opening := agent.SpanInfo{SpanID: key.callID, SpanType: contracts.CodexRawToolExec, SpanColor: call.color}
+	opening := agent.SpanInfo{SpanID: key.callID, SpanType: contracts.CodexRawToolExec, SpanColor: call.color, Opening: true}
 	request := sink.CaptureMessage(call.request, opening)
 	sink.SetSpanType(key.callID, contracts.CodexRawToolExec)
-	sink.OpenSpan(key.callID, "")
 	closing := opening
+	closing.Opening = false
 	closing.Closing = true
 	output := sink.CaptureMessage(call.output, closing)
 	err := agent.PersistTranscriptBatch(sink, []agent.TranscriptMessage{
 		{Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, Content: request, Span: opening},
 		{Source: leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, Content: output, Span: closing},
 	})
+	sink.CloseSpan(key.callID)
 	if err != nil {
 		slog.Error("persist the Codex execution pair", "agent_id", a.AgentID(), "call_id", key.callID, "error", err)
 		if !agent.OutputRetained(err) {

@@ -218,14 +218,17 @@ func (a *Agent) refreshSessionStatsAsync() {
 // context usage, which the message already updated. A response for a session the
 // agent left is dropped whole.
 func (a *Agent) applySessionStats(stats sessionStats, generation uint64, sessionID string) {
+	a.sessionMu.Lock()
 	a.Mu.Lock()
-	if a.StoppedLocked() || a.IsDiscardingOutput() || (stats.SessionID != "" && stats.SessionID != a.sessionID && a.sessionID != sessionID) {
+	if a.StoppedLocked() || a.IsDiscardingOutput() || (a.sessionID != sessionID && (stats.SessionID == "" || stats.SessionID != a.sessionID)) {
 		a.Mu.Unlock()
+		a.sessionMu.Unlock()
 		return
 	}
 	// A new session id is a new session: an extension replaced it, and its usage
 	// starts over. A new file for the same id is the same session, and keeps its
 	// usage; only the resume handle moves.
+	hadSession := a.sessionID != ""
 	sessionReplaced := stats.SessionID != "" && stats.SessionID != a.sessionID
 	identityChanged := a.applySessionIdentityLocked(stats.SessionID, stats.SessionFile)
 	if sessionReplaced {
@@ -251,8 +254,13 @@ func (a *Agent) applySessionStats(stats sessionStats, generation uint64, session
 	handle := a.sessionHandleLocked()
 	a.Mu.Unlock()
 	if identityChanged {
-		a.sink.UpdateSessionID(handle)
+		if sessionReplaced || !hadSession {
+			a.sink.UpdateSessionID(handle)
+		} else {
+			a.sink.UpdateSessionHandle(handle)
+		}
 	}
+	a.sessionMu.Unlock()
 	if info := snap.sessionInfo(); len(info) > 0 {
 		a.sink.BroadcastSessionInfo(info)
 	}

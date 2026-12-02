@@ -53,9 +53,12 @@ type kimiPendingControl struct {
 	agentID              string
 	toolCallID           string
 	toolIdentityConflict bool
-	nativeInputs         atomic.Pointer[agent.NativeControlInputs]
-	inputsMu             sync.Mutex
-	appliedInputs        *agent.NativeControlInputs
+	// spanID is the SHA-256 request record key computed under dispatchMu and
+	// read under a.Mu during publishRegisteredControl.
+	spanID        string
+	nativeInputs  atomic.Pointer[agent.NativeControlInputs]
+	inputsMu      sync.Mutex
+	appliedInputs *agent.NativeControlInputs
 	// answered is set once LeapMux delivered an answer, so the server's
 	// resolution that follows does not withdraw a request the user answered.
 	answered        bool
@@ -246,6 +249,7 @@ func (a *Agent) publishRegisteredControl(requestID string, pending *kimiPendingC
 		a.Mu.Unlock()
 		return
 	}
+	spanID := pending.spanID
 	a.Mu.Unlock()
 	publishedProof := pending.nativeInputs.Load()
 	var nativeInputIDs []string
@@ -254,7 +258,7 @@ func (a *Agent) publishRegisteredControl(requestID string, pending *kimiPendingC
 	}
 	err := a.sink.PublishControlRequest(agent.ControlRequest{
 		RequestID: requestID, Payload: pending.payload, AgentSessionID: pending.sessionID,
-		InstanceID: pending.instanceID, NativeInputIDs: nativeInputIDs,
+		InstanceID: pending.instanceID, NativeInputIDs: nativeInputIDs, SpanID: spanID,
 	})
 	a.Mu.Lock()
 	pending.ready, pending.published = true, err == nil

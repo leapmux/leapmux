@@ -10,8 +10,12 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
+	"github.com/leapmux/leapmux/internal/worker/spantrack"
 	"github.com/leapmux/leapmux/internal/worker/todoevents"
 )
+
+// SpanOpen describes one span opened alongside a persisted message.
+type SpanOpen = spantrack.SpanOpen
 
 // SpanInfo groups span-related metadata for a persisted message.
 type SpanInfo struct {
@@ -20,7 +24,10 @@ type SpanInfo struct {
 	SpanID          string
 	SpanType        string
 	SpanColor       int32
+	Opening         bool
 	Closing         bool
+	ExtraOpens      []SpanOpen
+	ExtraCloses     []string
 	// NoSpan marks a row that carries a SpanID but deliberately owns no span --
 	// a subagent spawn. Its SpanColor of 0 is the ANSWER, not a gap to fill, so
 	// the persist path must not substitute the connector's color for it. Without
@@ -399,6 +406,9 @@ type ControlRequest struct {
 	InstanceID string
 	Payload    []byte
 	SourceSeq  int64
+	// SpanID identifies the open tool span that owns this control request, or
+	// "" when the request has no active tool span on the publishing sink.
+	SpanID string
 	// NonBlocking marks a request that the agent does not wait for.
 	NonBlocking bool
 }
@@ -422,6 +432,11 @@ type SessionServices interface {
 	// The broadcast then identifies the same session as the child's rows.
 	MessageSessionID() string
 	UpdateSessionID(sessionID string)
+	// UpdateSessionHandle updates the persisted resume handle for the current
+	// native session lifetime without starting a new lifetime, invalidating
+	// in-flight captures, rebinding spans, clearing session info, or retiring
+	// pending controls.
+	UpdateSessionHandle(handle string)
 	// BindChildSessionID records a child's first native session. It is
 	// idempotent for that session and refuses to replace a different one.
 	BindChildSessionID(sessionID string) error

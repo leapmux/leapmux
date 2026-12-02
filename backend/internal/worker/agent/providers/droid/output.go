@@ -572,7 +572,6 @@ func (a *Agent) onAssistantMessageRetracted(payload []byte, target droidOutputTa
 	}
 	for id, tool := range target.state.tools {
 		if tool.pendingRow != nil {
-			target.sink.CloseSpan(tool.spanID)
 			delete(target.state.tools, id)
 			delete(a.childSpawns, droidSpawnKey(sessionID, id))
 		}
@@ -754,7 +753,7 @@ type droidToolUse struct {
 	Input json.RawMessage `json:"input"`
 }
 
-// onToolCall opens a tool span and returns any Task({resume}) spawn awaiting an archive probe.
+// onToolCall records a tool call for flush at the next boundary and returns any Task({resume}) spawn awaiting an archive probe.
 func (a *Agent) onToolCall(payload []byte, target droidOutputTarget) (string, string) {
 	var n struct {
 		Type    string       `json:"type"`
@@ -778,7 +777,6 @@ func (a *Agent) onToolCall(payload []byte, target droidOutputTarget) (string, st
 		tool = &droidTool{id: n.ToolUse.ID, spanID: "droid-tool-" + n.ToolUse.ID, order: target.state.nextToolOrder, pendingRow: slices.Clone(payload)}
 		target.state.tools[n.ToolUse.ID] = tool
 		target.state.closedSpans.Reopen(tool.spanID)
-		target.sink.OpenSpan(tool.spanID, "")
 	} else if tool.pendingRow != nil {
 		tool.pendingRow = slices.Clone(payload)
 	}
@@ -798,7 +796,9 @@ func (a *Agent) flushPendingToolCall(target droidOutputTarget, toolUseID string)
 	if tool == nil || tool.pendingRow == nil {
 		return
 	}
-	a.persistRow(tool.pendingRow, agent.SpanInfo{SpanID: tool.spanID, SpanType: tool.name}, target)
+	color := target.sink.ReserveSpanColor(tool.spanID, "")
+	a.persistRow(tool.pendingRow, agent.SpanInfo{SpanID: tool.spanID, SpanType: tool.name, SpanColor: color, Opening: true}, target)
+	target.sink.OpenSpan(tool.spanID, "")
 	tool.pendingRow = nil
 }
 

@@ -535,6 +535,39 @@ func TestFastagentInterruptedAndDiscardedTurnResetSpans(t *testing.T) {
 		assert.Zero(t, remaining)
 		assert.Contains(t, sink.TurnLifecycle(), "reset_spans")
 	})
+
+	t.Run("interrupted turn preserves surviving tool opened during the turn", func(t *testing.T) {
+		a, sink := newFastagentRootSubject(t)
+		root1 := openRootFixture(t, a)
+		a.HandleToolCallForTest(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"bg-int","kind":"execute","title":"Run"}`))
+		pos1 := root1.Reserve()
+		require.NoError(t, pos1.Writer().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"tool":"open-int"}`)}, agent.SpanInfo{SpanID: "bg-int", SpanType: "execute"}))
+		pos1.Complete()
+		require.NoError(t, root1.Finish(acp.RootTranscriptCompletion{Reason: acp.RootTranscriptPromptEnded, Completion: agent.MessageCompletionInterrupted}))
+		a.rootArchiveWG.Wait()
+
+		a.rootMu.Lock()
+		remaining := append([]fastagentOpenSpan(nil), a.openRootSpans...)
+		a.rootMu.Unlock()
+		require.Len(t, remaining, 1)
+		assert.Equal(t, "bg-int", remaining[0].spanID)
+
+		root2 := openRootFixture(t, a)
+		pos2 := root2.Reserve()
+		require.NoError(t, pos2.Writer().PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"turn2":"after-interrupt"}`)}, agent.SpanInfo{}))
+		pos2.Complete()
+		finishRootFixture(t, a, root2)
+
+		var turn2Msg agenttest.Message
+		for _, msg := range sink.Messages() {
+			if strings.Contains(string(msg.Content), `"turn2":"after-interrupt"`) {
+				turn2Msg = msg
+				break
+			}
+		}
+		require.NotEmpty(t, turn2Msg.Content)
+		assert.Equal(t, []agenttest.SpanOpen{{SpanID: "bg-int"}}, turn2Msg.SpansOpenAtPersist)
+	})
 }
 
 func TestFastagentTurn2SeedingPrunesStaleOpenRootSpans(t *testing.T) {
@@ -618,16 +651,17 @@ func TestFastagentAsyncStreamEOFAfterClearProviderStateDoesNotMutateNewSession(t
 	// Clear provider state and start a new session with its own open span while root1's async stream is still pending.
 	a.clearProviderState()
 	a.SetSessionIDForTest("session-2")
+	sink.AdoptNativeSession("session-2")
 	require.NoError(t, a.initializeRootArchive(false))
 	a.HandleToolCallForTest(json.RawMessage(`{"sessionUpdate":"tool_call","toolCallId":"bg-new","kind":"execute","title":"New"}`))
 	a.rootMu.Lock()
 	a.openRootSpans = []fastagentOpenSpan{{spanID: "bg-new", spanType: "execute"}}
 	a.rootMu.Unlock()
 	closedBefore := len(sink.ClosedSpans())
-	openedBefore := len(sink.OpenSpans())
 
 	gate.Discard()
 	a.rootArchiveWG.Wait()
+	require.NoError(t, sink.OutputQueue().Flush())
 
 	a.rootMu.Lock()
 	remaining := append([]fastagentOpenSpan(nil), a.openRootSpans...)
@@ -635,7 +669,7 @@ func TestFastagentAsyncStreamEOFAfterClearProviderStateDoesNotMutateNewSession(t
 	require.Len(t, remaining, 1, "stale async EOF must not overwrite the new session's openRootSpans")
 	assert.Equal(t, "bg-new", remaining[0].spanID)
 	assert.Equal(t, closedBefore, len(sink.ClosedSpans()), "stale async EOF must not close spans on delegate after clearProviderState")
-	assert.Equal(t, openedBefore, len(sink.OpenSpans()), "stale async EOF must not open spans on delegate after clearProviderState")
+	assert.Equal(t, []agenttest.SpanOpen{{SpanID: "bg-new"}}, sink.OpenSpans(), "stale async EOF must not open spans on delegate after clearProviderState")
 }
 
 func TestFastagentIdleInterruptClearsOpenRootSpansWithoutIncompleteTools(t *testing.T) {

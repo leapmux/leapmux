@@ -181,7 +181,7 @@ func (a *Agent) handleInboundControlRequest(raw []byte) {
 		slog.Warn("qoder: malformed control_request", "agent_id", a.AgentID(), "error", err)
 		return
 	}
-	control := agent.ControlRequest{RequestID: envelope.RequestID, Payload: raw}
+	control := agent.ControlRequest{RequestID: envelope.RequestID, Payload: raw, SpanID: agent.ControlToolUseID(raw)}
 	a.scopeInputControl(&control, envelope)
 	if err := a.sink.PublishControlRequest(control); err != nil {
 		slog.Error("qoder: publish control request", "agent_id", a.AgentID(), "request_id", envelope.RequestID, "error", err)

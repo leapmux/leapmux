@@ -144,7 +144,9 @@ type nativeItemCaptureSink struct {
 }
 
 func (s *nativeItemCaptureSink) CaptureMessage(content agent.MessageContent, span agent.SpanInfo) agent.MessageContent {
-	s.captures++
+	if len(content.Original) > 0 {
+		s.captures++
+	}
 	return s.Sink.CaptureMessage(content, span)
 }
 

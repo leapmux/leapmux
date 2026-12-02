@@ -69,7 +69,7 @@ func (b *JSONRPCProcess) ApproveUnpublishedControlRequest(sink agent.ControlServ
 	}
 	record := b.registerControl(identity, &outstandingControlRequest{
 		sink: sink, payload: request.Content, sessionID: request.Owner.SessionID, nativeTurnID: request.Owner.TurnID, nativeInputIDs: request.Owner.InputIDs,
-		cancelAnswer: request.CancelAnswer, approveAnswer: request.ApproveAnswer, pending: true, publishOnFailure: true,
+		spanID: request.SpanID, cancelAnswer: request.CancelAnswer, approveAnswer: request.ApproveAnswer, pending: true, publishOnFailure: true,
 	})
 	if record == nil {
 		return false

@@ -1301,9 +1301,10 @@ func (a *Agent) handlePiExtensionUIRequest(raw []byte) {
 		// that the reader sends at once finds it to disarm.
 		a.dialogDeadlines.Arm(a.Clock(), head.ID, head.deadline(), func() { a.withdrawTimedOutPiDialog(head.ID) })
 		receipt := a.piReplyControlReceipt()
+		sourceSeq, spanID := a.piControlSourceSeq(question)
 		if err := a.sink.PublishControlRequest(agent.ControlRequest{
 			AgentSessionID: receipt.SessionID, NativeTurnID: receipt.TurnID, RequestID: head.ID,
-			Payload: raw, SourceSeq: a.piControlSourceSeq(question),
+			Payload: raw, SourceSeq: sourceSeq, SpanID: spanID,
 		}); err != nil {
 			a.dialogDeadlines.Disarm(head.ID)
 			a.forgetOpenDialog(head.ID)

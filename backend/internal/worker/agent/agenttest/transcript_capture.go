@@ -72,7 +72,27 @@ func (nopSessionObservationWriter) PersistSettingsRefresh(optionmap.Map)        
 func (nopSessionObservationWriter) PublishSessionInfo(map[string]interface{}) bool { return false }
 func (nopSessionObservationWriter) Retire()                                        {}
 
-type testSessionFact struct{ id string }
+// testSessionLifetime uses a non-zero field so each allocation has a distinct
+// address instead of aliasing Go's runtime.zerobase.
+type testSessionLifetime struct{ marker byte }
+
+type testSessionFact struct {
+	id       string
+	lifetime *testSessionLifetime
+}
+
+func newTestSessionFact(id string) *testSessionFact {
+	return &testSessionFact{id: id, lifetime: &testSessionLifetime{marker: 1}}
+}
+
+func (f *testSessionFact) sameLifetime(other *testSessionFact) bool {
+	return f != nil && other != nil && f.lifetime != nil && f.lifetime == other.lifetime
+}
+
+func (f *testSessionFact) withHandle(handle string) *testSessionFact {
+	return &testSessionFact{id: handle, lifetime: f.lifetime}
+}
+
 type testTranscriptScope struct{ active bool }
 type testTranscriptKey struct {
 	session   *testSessionFact
@@ -83,6 +103,8 @@ type testTranscriptOwner struct {
 	childLease       *testChildSinkLifetime
 	activationLease  *testChildSinkLifetime
 	historical       bool
+	precomputedSpans bool
+	frozen           bool
 	publisherSession *testSessionFact
 	sink             *Sink
 	key              testTranscriptKey
@@ -102,13 +124,13 @@ func (sink *Sink) CaptureMessage(content agent.MessageContent, _ agent.SpanInfo)
 func (sink *Sink) captureMessageLocked(content agent.MessageContent) agent.MessageContent {
 	session := sink.sessionFact.Load()
 	if session == nil {
-		sink.sessionFact.CompareAndSwap(nil, &testSessionFact{})
+		sink.sessionFact.CompareAndSwap(nil, newTestSessionFact(""))
 		session = sink.sessionFact.Load()
 	}
 	publisher := sink.registry()
 	publisherSession := publisher.sessionFact.Load()
 	if publisherSession == nil {
-		publisher.sessionFact.CompareAndSwap(nil, &testSessionFact{})
+		publisher.sessionFact.CompareAndSwap(nil, newTestSessionFact(""))
 		publisherSession = publisher.sessionFact.Load()
 	}
 	if sink.transcriptScope == nil {
@@ -134,11 +156,11 @@ func (owner *testTranscriptOwner) currentLocked() bool {
 }
 
 func (owner *testTranscriptOwner) currentSessionLocked() bool {
-	return owner.key.session != nil && owner.sink.sessionFact.Load() == owner.key.session && owner.key.sessionID == owner.key.session.id
+	return owner.key.session != nil && owner.sink.sessionFact.Load().sameLifetime(owner.key.session) && owner.key.sessionID == owner.key.session.id
 }
 
 func (owner *testTranscriptOwner) currentNativeStateSourceLocked() bool {
-	return owner.currentSessionLocked() && owner.publisherSession != nil && owner.sink.registry().sessionFact.Load() == owner.publisherSession
+	return owner.currentSessionLocked() && owner.publisherSession != nil && owner.sink.registry().sessionFact.Load().sameLifetime(owner.publisherSession)
 }
 
 func (owner *testTranscriptOwner) Owner() agent.TranscriptOwner { return owner }

@@ -88,7 +88,7 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 			return err
 		}
 	}
-	var write *messageWrite
+	var baseWrite *messageWrite
 	if plan.needsTranscriptRow() {
 		prompt := controlRequestPrompt(svc.Queries, svc.Agents.Registry().Plugin(provider), agentID, plan.requestMeta.controlRequest())
 		content, err := controlResponseMessageContent(plan, prompt)
@@ -96,9 +96,17 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 			return err
 		}
 		content.LandmarkKind = leapmuxv1.LandmarkKind_LANDMARK_KIND_CONTROL_RESPONSE
-		prepared := svc.Output.prepareMessage(agentID, provider, leapmuxv1.MessageSource_MESSAGE_SOURCE_USER, content,
-			agent.SpanInfo{}, nil)
-		write = &prepared
+		prepared := svc.Output.prepareMessageWithSpanLines(
+			agentID,
+			provider,
+			leapmuxv1.MessageSource_MESSAGE_SOURCE_USER,
+			content,
+			agent.SpanInfo{},
+			0,
+			0,
+			"[]",
+		)
+		baseWrite = &prepared
 	}
 	st, _, release := svc.Output.lockControlMutation(agentID, "")
 	publication := controlPublication{}
@@ -110,11 +118,13 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 	if err := ctx.Err(); err != nil {
 		return err
 	}
+	var write *messageWrite
 	var seq int64
 	var removedRequestID string
 	apply := func(tx *sql.Tx) error {
 		seq = 0
 		removedRequestID = ""
+		write = nil
 		queries := svc.Queries.WithTx(tx)
 		completed, err := completeControlDelivery(ctx, queries, answer.DeliveryID)
 		if err != nil {
@@ -123,11 +133,27 @@ func (svc *Service) finalizeControlResponse(ctx context.Context, answer db.Contr
 		if !completed {
 			return errControlResponseAlreadyFinalized
 		}
-		if write != nil {
-			seq, err = createMessageRow(ctx, queries, write.params)
+		if baseWrite != nil {
+			prepared := *baseWrite
+			prepared.message = proto.CloneOf(baseWrite.message)
+			if answer.ReservedSeq > 0 {
+				spanLines := answer.SpanLines
+				if spanLines == "" {
+					spanLines = "[]"
+				}
+				prepared.params.SpanLines = spanLines
+				prepared.message.SpanLines = spanLines
+				seq, err = createMessageRowAtSeq(ctx, queries, prepared.params, answer.ReservedSeq)
+			} else {
+				spanLines := svc.Output.snapshotSpanLines(answer.AgentID, "")
+				prepared.params.SpanLines = spanLines
+				prepared.message.SpanLines = spanLines
+				seq, err = createMessageRow(ctx, queries, prepared.params)
+			}
 			if err != nil {
 				return err
 			}
+			write = &prepared
 		}
 		if !answer.NonBlocking {
 			return nil
@@ -234,7 +260,7 @@ func (svc *Service) recordControlResponsePlanMode(ctx context.Context, agentID s
 	if err != nil {
 		return err
 	}
-	if current.ClosedAt.Valid || current.AgentProvider != provider || current.AgentSessionID != plan.requestMeta.AgentSessionID {
+	if current.ClosedAt.Valid || current.AgentProvider != provider || !svc.Output.matchesCurrentSessionHandle(agentID, current.AgentSessionID, plan.requestMeta.AgentSessionID) {
 		return nil
 	}
 	plugin := svc.Agents.Registry().Plugin(provider)

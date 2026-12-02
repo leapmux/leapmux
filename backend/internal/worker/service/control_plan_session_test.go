@@ -143,7 +143,7 @@ func TestNativePlanRecordingDoesNotChangeAReplacementSession(t *testing.T) {
 		RequestPayload:  pending.Payload,
 		ResponseContent: response, ResolvedContent: response,
 		PlanApprovalSettings: []byte(`{"permissionMode":"bypassPermissions","clearContext":false}`),
-	})
+	}, false, "")
 	require.NoError(t, err)
 	require.NotEmpty(t, deliveryID)
 	recorded, lookupErr := svc.Queries.GetControlResponseAnswer(t.Context(), db.GetControlResponseAnswerParams{AgentID: "agent-1", RequestID: "plan", ClaimToken: "claim"})

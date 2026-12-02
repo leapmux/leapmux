@@ -29,6 +29,7 @@ type controlResponseRequestMetadata struct {
 	Exists         bool
 	ClaimToken     string
 	SourceSeq      int64
+	SpanID         string
 	NonBlocking    bool
 }
 
@@ -116,6 +117,7 @@ func storedControlRequestMetadata(request storedControlRequest) controlResponseR
 		ClaimToken:     request.ClaimToken,
 		AgentSessionID: request.AgentSessionID,
 		SourceSeq:      request.SourceSeq,
+		SpanID:         request.SpanID,
 		NonBlocking:    request.NonBlocking,
 		Exists:         true,
 	})
@@ -126,6 +128,7 @@ func (m controlResponseRequestMetadata) controlRequest() agent.ControlRequest {
 		RequestID:      m.RequestID,
 		Payload:        m.Payload,
 		SourceSeq:      m.SourceSeq,
+		SpanID:         m.SpanID,
 		AgentSessionID: m.AgentSessionID,
 		NonBlocking:    m.NonBlocking,
 	}
@@ -353,7 +356,7 @@ func (svc *Service) processControlAnswer(dbAgent db.Agent, chosen workerAnswer) 
 		AgentSessionID:       plan.requestMeta.AgentSessionID,
 		InputID:              controlResponseQueueID(agentID, plan),
 		Decision:             storedDecision,
-	})
+	}, plan.needsTranscriptRow(), plan.requestMeta.SpanID)
 	if err != nil {
 		return fmt.Errorf("reserve the control response: %w", err)
 	}

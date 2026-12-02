@@ -828,14 +828,44 @@ func (a *Agent) persistRaw(raw []byte) {
 	}
 	info := agent.SpanInfo{}
 	if decoded {
+		seenSpan := make(map[string]struct{})
 		for _, block := range frame.Message.Content {
 			if frame.Type == contracts.CodebuddyFrameKindAssistant && block.Type == "tool_use" && strings.TrimSpace(block.ID) != "" && block.Name != "" {
-				info = agent.SpanInfo{SpanID: block.ID, SpanType: block.Name, ParentSpanID: frame.ParentToolUseID, SpanColor: a.sink.ReserveSpanColor(block.ID, frame.ParentToolUseID)}
-				break
+				if _, duplicate := seenSpan[block.ID]; duplicate {
+					continue
+				}
+				seenSpan[block.ID] = struct{}{}
+				if info.SpanID == "" {
+					info = agent.SpanInfo{
+						SpanID:       block.ID,
+						SpanType:     block.Name,
+						ParentSpanID: frame.ParentToolUseID,
+						SpanColor:    a.sink.ReserveSpanColor(block.ID, frame.ParentToolUseID),
+						Opening:      true,
+					}
+				} else {
+					info.ExtraOpens = append(info.ExtraOpens, agent.SpanOpen{
+						SpanID:       block.ID,
+						ParentSpanID: frame.ParentToolUseID,
+						SpanType:     block.Name,
+					})
+				}
 			}
 			if frame.Type == contracts.CodebuddyFrameKindUser && block.Type == "tool_result" && strings.TrimSpace(block.ToolUseID) != "" {
-				info = agent.SpanInfo{SpanID: block.ToolUseID, SpanType: a.sink.GetSpanType(block.ToolUseID), ParentSpanID: frame.ParentToolUseID, Closing: true}
-				break
+				if _, duplicate := seenSpan[block.ToolUseID]; duplicate {
+					continue
+				}
+				seenSpan[block.ToolUseID] = struct{}{}
+				if info.SpanID == "" {
+					info = agent.SpanInfo{
+						SpanID:       block.ToolUseID,
+						SpanType:     a.sink.GetSpanType(block.ToolUseID),
+						ParentSpanID: frame.ParentToolUseID,
+						Closing:      true,
+					}
+				} else {
+					info.ExtraCloses = append(info.ExtraCloses, block.ToolUseID)
+				}
 			}
 		}
 	}

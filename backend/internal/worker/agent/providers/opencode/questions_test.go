@@ -766,3 +766,20 @@ func TestOpenCodeQuestionID(t *testing.T) {
 		assert.Empty(t, id, name)
 	}
 }
+
+func TestOpenCodeQuestions_PropagatesSpanIDFromToolCallID(t *testing.T) {
+	t.Parallel()
+	sink := &agenttest.ControlSink{}
+	q := &openCodeQuestions{}
+	q.Configure(sink)
+
+	reqWithTool := q.publish(t.Context(), json.RawMessage(`{"id":"que_tool","sessionID":"ses_1","tool":{"messageID":"msg_1","callID":"kilo-1"},"questions":[]}`))
+	require.Equal(t, "opencode-question:que_tool", reqWithTool)
+	reqWithoutTool := q.publish(t.Context(), json.RawMessage(`{"id":"que_notool","sessionID":"ses_1","questions":[]}`))
+	require.Equal(t, "opencode-question:que_notool", reqWithoutTool)
+
+	published := sink.PublishedControls()
+	require.Len(t, published, 2)
+	assert.Equal(t, "kilo-1", published[0].SpanID)
+	assert.Empty(t, published[1].SpanID)
+}

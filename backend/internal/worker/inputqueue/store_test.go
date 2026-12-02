@@ -3780,13 +3780,13 @@ func TestStoreFailDispatchClearsReservedSeq(t *testing.T) {
 	prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
 	require.NoError(t, err)
 	require.NotNil(t, prepared)
-	require.Positive(t, store.ephemeralForTest("agent-1").reservedSeqs["item-1"])
+	require.Positive(t, store.ephemeralForTest("agent-1").reservedRows["item-1"].seq)
 
 	snapshot, err := store.FailDispatch(ctx, "agent-1", "item-1", errors.New("boom"), false)
 	require.NoError(t, err)
 	require.Len(t, snapshot.Items, 1)
 	assert.Equal(t, leapmuxv1.AgentInputState_AGENT_INPUT_STATE_FAILED, snapshot.Items[0].State)
-	assert.Zero(t, store.ephemeralForTest("agent-1").reservedSeqs["item-1"])
+	assert.Zero(t, store.ephemeralForTest("agent-1").reservedRows["item-1"].seq)
 }
 
 func TestStoreFinishPlannedRestartClearsStaleTurnFieldsWhenPauseUnchanged(t *testing.T) {
@@ -3891,7 +3891,7 @@ func TestStoreClearEphemeralStateOnRetireAgent(t *testing.T) {
 	store.setBypassForTest("agent-1", "in-1")
 	store.ephemeralMu.Lock()
 	state := store.ephemeral["agent-1"].clone()
-	state.setReservedSeq("in-1", 7)
+	state.setReservedRow("in-1", 7, "")
 	store.ephemeral["agent-1"] = state
 	store.ephemeralMu.Unlock()
 
@@ -3938,7 +3938,7 @@ func TestStoreFreshInstanceAfterRestartStartsWithCleanEphemeralState(t *testing.
 	assert.False(t, ephem.restarting)
 	assert.Empty(t, ephem.editItemID)
 	assert.Empty(t, ephem.bypassBackgroundWorkInputID)
-	assert.Empty(t, ephem.reservedSeqs)
+	assert.Empty(t, ephem.reservedRows)
 }
 
 func (s *Store) getItem(ctx context.Context, tx gendb.DBTX, agentID, inputID string, loadAttachments bool) (StoredItem, []Attachment, bool, error) {
@@ -4438,4 +4438,121 @@ func TestStoreRecoverAtomicBeforeRecover(t *testing.T) {
 		assert.Equal(t, beforeEphem1, store.ephemeralForTest("agent-1"))
 		assert.Equal(t, beforeEphem2, store.ephemeralForTest("agent-2"))
 	})
+}
+
+func TestStoreSpanLinesSnapshotHooks(t *testing.T) {
+	t.Parallel()
+
+	t.Run("nil callback falls back to empty JSON array", func(t *testing.T) {
+		t.Parallel()
+		database, store := newStoreFixture(t)
+		ctx := t.Context()
+
+		_, err := store.Enqueue(ctx, NewItem{
+			ID: "in-nil", AgentID: "agent-1",
+			Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "hello",
+		})
+		require.NoError(t, err)
+		prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
+		require.NoError(t, err)
+		require.NotNil(t, prepared)
+		accepted, _, err := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true})
+		require.NoError(t, err)
+		assert.Equal(t, "[]", accepted.SpanLines)
+		assert.Equal(t, "[]", readMessageSpanLines(t, database, "in-nil"))
+	})
+
+	t.Run("PrepareDispatch snapshot is retained for Accept unless overridden", func(t *testing.T) {
+		t.Parallel()
+		database, store := newStoreFixture(t)
+		ctx := t.Context()
+
+		current := `[{"span_id":"s0","color":1,"type":"active"}]`
+		store.SetSpanLinesSnapshot(func(string) string { return current })
+
+		_, err := store.Enqueue(ctx, NewItem{
+			ID: "in-keep", AgentID: "agent-1",
+			Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "first",
+		})
+		require.NoError(t, err)
+		prepared, _, err := store.PrepareDispatch(ctx, "agent-1", false)
+		require.NoError(t, err)
+		require.NotNil(t, prepared)
+
+		// Change live spans before Accept; empty DispatchResult.SpanLines keeps reservation-time s0.
+		current = `[{"span_id":"s1","color":2,"type":"active"}]`
+		accepted, _, err := store.Accept(ctx, *prepared, DispatchResult{StartsTurn: true})
+		require.NoError(t, err)
+		assert.Equal(t, `[{"span_id":"s0","color":1,"type":"active"}]`, accepted.SpanLines)
+		assert.Equal(t, `[{"span_id":"s0","color":1,"type":"active"}]`, readMessageSpanLines(t, database, "in-keep"))
+
+		// Explicit DispatchResult.SpanLines overrides the reservation-time snapshot.
+		_, _, err = store.TurnEnded(ctx, "agent-1", false)
+		require.NoError(t, err)
+		_, err = store.Enqueue(ctx, NewItem{
+			ID: "in-override", AgentID: "agent-1",
+			Kind: leapmuxv1.AgentInputKind_AGENT_INPUT_KIND_USER_MESSAGE, Text: "second",
+		})
+		require.NoError(t, err)
+		prepared2, _, err := store.PrepareDispatch(ctx, "agent-1", false)
+		require.NoError(t, err)
+		require.NotNil(t, prepared2)
+		accepted2, _, err := store.Accept(ctx, *prepared2, DispatchResult{StartsTurn: true, SpanLines: "[]"})
+		require.NoError(t, err)
+		assert.Equal(t, "[]", accepted2.SpanLines)
+		assert.Equal(t, "[]", readMessageSpanLines(t, database, "in-override"))
+	})
+
+	t.Run("AcceptEchoedSteers and resolveSteer snapshot inside tx when spanLines is empty and honor explicit value", func(t *testing.T) {
+		t.Parallel()
+		database, store := newStoreFixture(t)
+		ctx := t.Context()
+
+		current := `[{"span_id":"live-echo","color":1,"type":"active"}]`
+		store.SetSpanLinesSnapshot(func(string) string { return current })
+
+		attempts := make(map[string]string)
+		for _, id := range []string{"steer-auto", "steer-explicit", "steer-res-auto", "steer-res-explicit"} {
+			prep := prepareEchoSteer(t, store, id)
+			attempts[id] = prep.Item.SteerAttemptID
+			_, err := store.HoldForEcho(ctx, prep)
+			require.NoError(t, err)
+		}
+
+		rows, _, _, err := store.AcceptEchoedSteers(ctx, "agent-1", 1, "", "")
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, current, rows[0].SpanLines)
+		assert.Equal(t, current, readMessageSpanLines(t, database, "steer-auto"))
+
+		explicit := `[{"span_id":"explicit","color":3,"type":"active"}]`
+		rows, _, _, err = store.AcceptEchoedSteers(ctx, "agent-1", 1, explicit, "")
+		require.NoError(t, err)
+		require.Len(t, rows, 1)
+		assert.Equal(t, explicit, rows[0].SpanLines)
+		assert.Equal(t, explicit, readMessageSpanLines(t, database, "steer-explicit"))
+
+		resAuto, err := store.resolveSteer(ctx, "agent-1", agent.SteerResolution{
+			InputID: "steer-res-auto", AttemptID: attempts["steer-res-auto"], Outcome: agent.SteerOutcomeEchoed,
+		}, "", "")
+		require.NoError(t, err)
+		require.True(t, resAuto.matched)
+		assert.Equal(t, current, resAuto.accepted.SpanLines)
+		assert.Equal(t, current, readMessageSpanLines(t, database, "steer-res-auto"))
+
+		resExplicit, err := store.resolveSteer(ctx, "agent-1", agent.SteerResolution{
+			InputID: "steer-res-explicit", AttemptID: attempts["steer-res-explicit"], Outcome: agent.SteerOutcomeEchoed,
+		}, explicit, "")
+		require.NoError(t, err)
+		require.True(t, resExplicit.matched)
+		assert.Equal(t, explicit, resExplicit.accepted.SpanLines)
+		assert.Equal(t, explicit, readMessageSpanLines(t, database, "steer-res-explicit"))
+	})
+}
+
+func readMessageSpanLines(t *testing.T, database *sql.DB, messageID string) string {
+	t.Helper()
+	var spanLines string
+	require.NoError(t, database.QueryRowContext(t.Context(), `SELECT span_lines FROM messages WHERE id = ?`, messageID).Scan(&spanLines))
+	return spanLines
 }

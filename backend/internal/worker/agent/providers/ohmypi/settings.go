@@ -360,15 +360,16 @@ func (a *Agent) applyRefreshedState(raw json.RawMessage) {
 	prevModel, prevEffort := a.model, a.thinkingLevel
 	prevFastMode := a.fastMode
 	a.Mu.Unlock()
-	identityChanged := a.applyState(raw)
+	identityChanged, sessionReplaced, hadSession, handle := a.applyStateDetails(raw)
 	a.publishSettings(func() bool {
 		return a.model != prevModel || a.thinkingLevel != prevEffort || a.fastMode != prevFastMode
 	})
 	if identityChanged {
-		a.Mu.Lock()
-		handle := a.sessionHandleLocked()
-		a.Mu.Unlock()
-		a.sink.UpdateSessionID(handle)
+		if sessionReplaced || !hadSession {
+			a.sink.UpdateSessionID(handle)
+		} else {
+			a.sink.UpdateSessionHandle(handle)
+		}
 	}
 }
 

@@ -211,6 +211,7 @@ func (a *Agent) applyPiSessionStats(stats piSessionStats, generation uint64, exp
 		a.Mu.Unlock()
 		return piUsageSnapshot{}, false
 	}
+	hadSession := a.sessionID != ""
 	changed := a.applyPiSessionIdentityLocked(stats.SessionID, stats.SessionFile)
 	handle := a.sessionHandleLocked()
 	snap := piSnapshotFromStats(stats)
@@ -226,7 +227,11 @@ func (a *Agent) applyPiSessionStats(stats piSessionStats, generation uint64, exp
 	}
 	a.Mu.Unlock()
 	if changed {
-		a.sink.UpdateSessionID(handle)
+		if newSession || !hadSession {
+			a.sink.UpdateSessionID(handle)
+		} else {
+			a.sink.UpdateSessionHandle(handle)
+		}
 		// An extension can replace the session without a worker new_session request,
 		// and the replacement can load a different extension set.
 		go a.refreshPiGoalControl()

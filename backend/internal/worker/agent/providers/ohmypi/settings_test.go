@@ -8,6 +8,7 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/util/optionmap"
 	"github.com/leapmux/leapmux/internal/worker/agent"
+	"github.com/leapmux/leapmux/internal/worker/agent/agenttest"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -713,4 +714,28 @@ func TestRestoredPrimaryClearsTheFallback(t *testing.T) {
 	// A later explicit selection of the former fallback must become the primary.
 	r.agent.applyRefreshedState(json.RawMessage(`{"model":{"provider":"mock","id":"fallback"}}`))
 	assert.Equal(t, "mock/fallback", r.sink.LastSettingsRefresh().Model)
+}
+
+func TestOhMyPiRefreshedStateHandleUpdatePreservesOpenSpans(t *testing.T) {
+	t.Parallel()
+	r := newRig(t)
+	initialID := r.agent.sessionID
+	r.sink.UpdateSessionID(r.agent.sessionFile)
+	r.sink.OpenSpan("tool-1", "")
+
+	// Same sessionID with a relocated sessionFile preserves open tool spans.
+	r.agent.applyRefreshedState(json.RawMessage(`{"sessionId":"` + initialID + `","sessionFile":"/sessions/moved-state.jsonl"}`))
+	assert.Equal(t, "/sessions/moved-state.jsonl", r.sink.LastSessionID())
+	require.NoError(t, r.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":1}`)}, agent.SpanInfo{}))
+	msgs := r.sink.Messages()
+	require.Len(t, msgs, 1)
+	assert.Equal(t, []agenttest.SpanOpen{{SpanID: "tool-1"}}, msgs[0].SpansOpenAtPersist)
+
+	// New sessionID replaces the session and resets open tool spans.
+	r.agent.applyRefreshedState(json.RawMessage(`{"sessionId":"session-2","sessionFile":"/sessions/session-2.jsonl"}`))
+	assert.Equal(t, "/sessions/session-2.jsonl", r.sink.LastSessionID())
+	require.NoError(t, r.sink.PersistMessage(leapmuxv1.MessageSource_MESSAGE_SOURCE_AGENT, agent.MessageContent{Original: []byte(`{"probe":2}`)}, agent.SpanInfo{}))
+	msgs = r.sink.Messages()
+	require.Len(t, msgs, 2)
+	assert.Empty(t, msgs[1].SpansOpenAtPersist)
 }

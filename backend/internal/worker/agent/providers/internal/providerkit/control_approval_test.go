@@ -260,3 +260,35 @@ func TestControlApprovalPreservesSortedOrderBeforeLaterFrames(t *testing.T) {
 		assert.Contains(t, lines[i], `"id":`+id)
 	}
 }
+
+func TestControlPublicationAndFallbackPreserveSpanID(t *testing.T) {
+	t.Parallel()
+
+	t.Run("PublishControlRequest forwards SpanID", func(t *testing.T) {
+		t.Parallel()
+		base := &JSONRPCProcess{Process: Process{stdin: agenttest.NopStdin(&agenttest.Stdin{})}}
+		sink := &agenttest.ControlSink{}
+		pub := base.PublishControlRequest(sink, ControlRequestPublication{
+			Content: []byte(`{"id":1,"method":"approve"}`),
+			SpanID:  "call-1",
+		})
+		require.NotEmpty(t, pub.RequestID)
+		require.Equal(t, 1, sink.PublishedControlCount())
+		assert.Equal(t, "call-1", sink.LastPublishedControl().SpanID)
+	})
+
+	t.Run("ApproveUnpublishedControlRequest fallback preserves SpanID", func(t *testing.T) {
+		t.Parallel()
+		// A zero-byte error from stdin fails delivery with certainty (not ErrDeliveryUncertain),
+		// causing completeControlApproval to fall back to publishRegisteredControl.
+		base := &JSONRPCProcess{Process: Process{stdin: partialStdinWriter{written: 0, err: errors.New("write refused")}}}
+		sink := &agenttest.ControlSink{}
+		require.True(t, base.ApproveUnpublishedControlRequest(sink, ControlRequestPublication{
+			Content:       []byte(`{"id":2,"method":"approve"}`),
+			SpanID:        "call-1",
+			ApproveAnswer: map[string]any{"decision": "accept"},
+		}))
+		require.Eventually(t, func() bool { return sink.PublishedControlCount() == 1 }, 30*time.Second, time.Millisecond)
+		assert.Equal(t, "call-1", sink.LastPublishedControl().SpanID)
+	})
+}

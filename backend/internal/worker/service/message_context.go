@@ -58,7 +58,7 @@ func (s *agentOutputSink) restoreMessageSession() error {
 	if err != nil {
 		return err
 	}
-	s.messageSession = &nativeSessionFact{id: row.AgentSessionID}
+	s.messageSession = newNativeSessionFact(row.AgentSessionID)
 	return nil
 }
 
@@ -70,7 +70,7 @@ func (s *agentOutputSink) currentMessageSessionFact() *nativeSessionFact {
 	s.messageSessionMu.Lock()
 	defer s.messageSessionMu.Unlock()
 	if s.messageSession == nil {
-		s.messageSession = &nativeSessionFact{}
+		s.messageSession = newNativeSessionFact("")
 	}
 	return s.messageSession
 }

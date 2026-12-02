@@ -789,7 +789,8 @@ type orderedProviderServices struct {
 }
 
 // NewOrderedProviderServices orders transcript writes and their dependent lifecycle effects.
-// Live progress and span tracking remain immediate. CaptureTranscript keeps each row's original span snapshot.
+// OpenSpan, CloseSpan, and ResetSpans follow transcript submission order.
+// Live progress, span types, and color reservations remain immediate.
 func NewOrderedProviderServices(queue *OutputQueue, inner ProviderServices) ProviderServices {
 	if queue == nil {
 		queue = &OutputQueue{}
@@ -852,6 +853,27 @@ func (services *orderedProviderServices) after(label string, effect func()) {
 	if err != nil && !errors.Is(err, ErrOutputInFlight) {
 		slog.Error("retain dependent output effect", "effect", label, "error", err)
 	}
+}
+
+func (services *orderedProviderServices) afterSpan(label string, effect func()) {
+	captured := services.CaptureMessage(MessageContent{}, SpanInfo{})
+	services.transcript.queue.enqueueDeferred(label, effect, func() {
+		if captured.Publication == nil || captured.Publication.Owner().IsCurrent() {
+			effect()
+		}
+	})
+}
+
+func (services *orderedProviderServices) OpenSpan(spanID, parentSpanID string) {
+	services.afterSpan("open span", func() { services.ProviderServices.OpenSpan(spanID, parentSpanID) })
+}
+
+func (services *orderedProviderServices) CloseSpan(spanID string) {
+	services.afterSpan("close span", func() { services.ProviderServices.CloseSpan(spanID) })
+}
+
+func (services *orderedProviderServices) ResetSpans() {
+	services.afterSpan("reset spans", func() { services.ProviderServices.ResetSpans() })
 }
 
 func (services *orderedProviderServices) SetTurnState(state TurnState, seq uint64) {

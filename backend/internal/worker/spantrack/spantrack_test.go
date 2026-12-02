@@ -2,6 +2,7 @@ package spantrack
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -1251,6 +1252,33 @@ func TestSpanTrackerEdgeTransitions(t *testing.T) {
 	assert.False(t, tracker.Reset(), "second Reset must not report change")
 }
 
+func TestOpenSpanIsIdempotentForAlreadyActiveSpan(t *testing.T) {
+	t.Parallel()
+
+	tracker := &SpanTracker{}
+	tracker.ReserveSpanColor("s1", "")
+	assert.True(t, tracker.OpenSpan("s1", ""))
+	tracker.ReserveSpanColor("s1", "")
+	assert.False(t, tracker.OpenSpan("s1", ""))
+
+	active := tracker.ActiveSpans()
+	require.Len(t, active, 1, "re-opening an active span must not append a duplicate column")
+	assert.Equal(t, "s1", active[0].SpanID)
+	assert.Equal(t, 0, active[0].Column)
+	assert.Nil(t, tracker.pending, "re-opening an active span must clear its matching pending color reservation")
+
+	_, lines, _ := tracker.Snapshot("", "s1", false)
+	var parsed []*SpanLine
+	require.NoError(t, json.Unmarshal([]byte(lines), &parsed))
+	require.Len(t, parsed, 1)
+	require.NotNil(t, parsed[0])
+	assert.Equal(t, "s1", parsed[0].SpanID)
+	assert.Equal(t, SpanLineConnector, parsed[0].Type)
+
+	assert.True(t, tracker.CloseSpan("s1"), "one CloseSpan must close the single active span")
+	assert.Empty(t, tracker.ActiveSpans())
+}
+
 func TestSpanTrackerCapsParentMapWhileActiveSpanRemainsOpen(t *testing.T) {
 	t.Parallel()
 
@@ -1302,4 +1330,83 @@ func TestSpanTrackerCapsSetSpanTypeOnlyEntries(t *testing.T) {
 	}
 	assert.LessOrEqual(t, len(tracker.spanTypes), maxClosedSpanTypes+2)
 	assert.LessOrEqual(t, len(tracker.closedSpanTypes), maxClosedSpanTypes)
+}
+
+func TestSpanTrackerCommitAppliesTransitionsOnlyOnSuccess(t *testing.T) {
+	t.Parallel()
+
+	tracker := &SpanTracker{}
+	commitErr := errors.New("commit failed")
+
+	// 1. Failed commit must not mutate spans, spanTypes, parentMap, or pending.
+	res, err := tracker.Commit(SpanTransition{
+		Open: []SpanOpen{{SpanID: "s1", SpanType: "bash", Color: 3}},
+	}, func() error { return commitErr })
+	require.ErrorIs(t, err, commitErr)
+	assert.Equal(t, CommitResult{}, res)
+	assert.False(t, tracker.HasSpan("s1"))
+	assert.Empty(t, tracker.GetSpanType("s1"))
+
+	// 2. Successful commit ignores empty SpanID, honors Color and SpanType, and opens multiple spans.
+	res, err = tracker.Commit(SpanTransition{
+		Open: []SpanOpen{
+			{SpanID: "", SpanType: "ignored"},
+			{SpanID: "s1", SpanType: "bash", Color: 3},
+			{SpanID: "s2"},
+		},
+	}, func() error { return nil })
+	require.NoError(t, err)
+	assert.Equal(t, CommitResult{BecameActive: true, BecameEmpty: false}, res)
+	assert.Equal(t, "bash", tracker.GetSpanType("s1"))
+	active := tracker.ActiveSpans()
+	require.Len(t, active, 2)
+	assert.Equal(t, "s1", active[0].SpanID)
+	assert.Equal(t, 3, active[0].ColorIndex)
+	assert.Equal(t, "s2", active[1].SpanID)
+
+	// 3. Empty SpanTransition returns zero CommitResult and leaves active spans unchanged.
+	assert.True(t, (SpanTransition{}).IsZero())
+	res, err = tracker.Commit(SpanTransition{}, func() error { return nil })
+	require.NoError(t, err)
+	assert.Equal(t, CommitResult{}, res)
+	assert.Len(t, tracker.ActiveSpans(), 2)
+
+	// 4. Combined Open and Close in one Commit.
+	res, err = tracker.Commit(SpanTransition{
+		Open:  []SpanOpen{{SpanID: "s3"}},
+		Close: []string{"s1"},
+	}, func() error { return nil })
+	require.NoError(t, err)
+	assert.Equal(t, CommitResult{BecameActive: false, BecameEmpty: false}, res)
+	assert.False(t, tracker.HasSpan("s1"))
+	assert.True(t, tracker.HasSpan("s2"))
+	assert.True(t, tracker.HasSpan("s3"))
+
+	// 5. Closing all remaining spans blocks a concurrent Snapshot until the transition finishes.
+	committed := make(chan struct{})
+	snapshotLines := make(chan string, 1)
+	go func() {
+		<-committed
+		_, lines, _ := tracker.Snapshot("", "", false)
+		snapshotLines <- lines
+	}()
+	res, err = tracker.Commit(SpanTransition{
+		Close: []string{"s2", "s3"},
+	}, func() error {
+		close(committed)
+		return nil
+	})
+	require.NoError(t, err)
+	assert.Equal(t, CommitResult{BecameActive: false, BecameEmpty: true}, res)
+	assert.Empty(t, tracker.ActiveSpans())
+	assert.Equal(t, "[]", <-snapshotLines)
+
+	// 6. Nil *SpanTracker forwards commit and returns zero CommitResult.
+	var nilTracker *SpanTracker
+	res, err = nilTracker.Commit(SpanTransition{Open: []SpanOpen{{SpanID: "x"}}}, func() error { return nil })
+	require.NoError(t, err)
+	assert.Equal(t, CommitResult{}, res)
+	res, err = nilTracker.Commit(SpanTransition{Open: []SpanOpen{{SpanID: "x"}}}, func() error { return commitErr })
+	require.ErrorIs(t, err, commitErr)
+	assert.Equal(t, CommitResult{}, res)
 }

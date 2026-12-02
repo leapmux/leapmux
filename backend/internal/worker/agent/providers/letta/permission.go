@@ -17,6 +17,7 @@ import (
 type lettaPendingPermission struct {
 	scope             runtimeScope
 	nativeTurnID      string
+	spanID            string
 	payload           []byte
 	bypassable        bool
 	ready             bool
@@ -35,7 +36,7 @@ type lettaPermissionDelivery struct {
 	waiter *runtimeWaiter
 }
 
-func (a *Agent) registerPermission(requestID string, payload []byte, bypassable bool, nativeTurnID string) {
+func (a *Agent) registerPermission(requestID string, payload []byte, bypassable bool, nativeTurnID, spanID string) {
 	a.Mu.Lock()
 	if a.StoppedLocked() || a.permissions[requestID] != nil {
 		a.Mu.Unlock()
@@ -46,7 +47,7 @@ func (a *Agent) registerPermission(requestID string, payload []byte, bypassable 
 	}
 	scope := runtimeScope{AgentID: a.agentID, ConversationID: a.conversationID}
 	bypass := bypassable && a.settings.permissionMode == contracts.LettaModeUnrestricted && scope.AgentID != "" && scope.ConversationID != ""
-	pending := &lettaPendingPermission{scope: scope, nativeTurnID: nativeTurnID, payload: payload, bypassable: bypassable, ready: bypass, publicationDone: make(chan struct{})}
+	pending := &lettaPendingPermission{scope: scope, nativeTurnID: nativeTurnID, spanID: spanID, payload: payload, bypassable: bypassable, ready: bypass, publicationDone: make(chan struct{})}
 	a.permissions[requestID] = pending
 	a.Mu.Unlock()
 	if bypass {
@@ -68,7 +69,7 @@ func (a *Agent) publishPermission(requestID string, pending *lettaPendingPermiss
 	}
 	a.Mu.Unlock()
 	err := a.sink.PublishControlRequest(agent.ControlRequest{
-		AgentSessionID: pending.scope.ConversationID, NativeTurnID: pending.nativeTurnID, RequestID: requestID, Payload: pending.payload,
+		AgentSessionID: pending.scope.ConversationID, NativeTurnID: pending.nativeTurnID, RequestID: requestID, Payload: pending.payload, SpanID: pending.spanID,
 	})
 	a.Mu.Lock()
 	pending.ready, pending.published, pending.publicationFailed = true, err == nil, err != nil

@@ -150,6 +150,11 @@ type Hooks struct {
 	// protocol's cancel notification, records what identifies it here.
 	// SessionID identifies the transcript that owns the request.
 	ControlRequestObserver func(sessionID string, line *providerkit.ParsedLine)
+	// ControlRequestSpanID returns the open tool span ID associated with a
+	// provider-specific control request method, or "" when the method has none.
+	// When empty on session/request_permission, Base falls back to
+	// permissionToolSpanID(line.Raw).
+	ControlRequestSpanID func(line *providerkit.ParsedLine) string
 	// AnswerlessControlsOutliveTurns states that each control request which the
 	// provider publishes with no cancel answer asks about the session or the
 	// process, not about the running turn. A stop and a context clear then

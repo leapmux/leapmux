@@ -367,3 +367,14 @@ func TestKiroWithdrawalAnswersEachOpenDialog(t *testing.T) {
 	assert.JSONEq(t, `{"action":"cancel"}`, answers["22"])
 	assert.Len(t, sink.CanceledControls(), 2, "every card retires")
 }
+
+func TestKiroControlRequestPropagatesSpanID(t *testing.T) {
+	t.Parallel()
+	a, sink, _ := newKiroAgent(t, agent.Options{}, nil)
+	a.HandleOutput(userInputRequest(t, 31, "kiro-1"))
+	a.HandleOutput(elicitationRequest(t, 32, "kiro-1"))
+	published := sink.PublishedControls()
+	require.Len(t, published, 2)
+	assert.Equal(t, "kiro-1", published[0].SpanID)
+	assert.Equal(t, "kiro-1", published[1].SpanID)
+}

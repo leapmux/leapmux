@@ -296,6 +296,9 @@ type directTranscriptSession struct {
 func (d directTranscriptSession) UpdateSessionID(sessionID string) {
 	d.transcript.UpdateSessionID(sessionID)
 }
+func (d directTranscriptSession) UpdateSessionHandle(handle string) {
+	d.transcript.UpdateSessionHandle(handle)
+}
 func (d directTranscriptSession) BindChildSessionID(sessionID string) error {
 	return d.transcript.BindChildSessionID(sessionID)
 }
@@ -673,6 +676,11 @@ func (s *Transcript) PendingSpanIDsForTest() []string {
 // reports the session of those rows, and this wrapper needs no override.
 func (s *Transcript) UpdateSessionID(sessionID string) {
 	s.ProviderServices.UpdateSessionID(sessionID)
+	s.adoptMessageSession()
+}
+
+func (s *Transcript) UpdateSessionHandle(handle string) {
+	s.ProviderServices.UpdateSessionHandle(handle)
 	s.adoptMessageSession()
 }
 
