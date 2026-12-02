@@ -65,6 +65,7 @@ vi.mock('~/api/platformBridge', () => ({
   getCapabilities: () => ({
     mode: 'web',
     tunnels: false,
+    localWorker: false,
     appControl: false,
     windowControl: false,
     systemPermissions: false,
@@ -72,12 +73,13 @@ vi.mock('~/api/platformBridge', () => ({
   }),
   isTauriApp: () => false,
   platformBridge: {
-    setTunnelTrustScope: () => () => {},
-    onTunnelResetStatusChange: (listener: (failure: unknown | null) => void) => {
+    setWorkerTrustScope: () => () => {},
+    onDesktopResetStatusChange: (listener: (failure: unknown | null) => void) => {
       listener(null)
       return () => {}
     },
     resetTunnels: vi.fn().mockResolvedValue(undefined),
+    resetLocalWorker: vi.fn().mockResolvedValue(undefined),
   },
 }))
 

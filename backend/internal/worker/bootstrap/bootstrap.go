@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +40,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/internal/workerkeys"
+	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/drain"
 )
 
@@ -99,6 +101,9 @@ type Params struct {
 	// back from there. It never limits a spawn the user asked for.
 	AgentStartupConcurrency int
 	UseLoginShell           bool
+	SshEnabled              bool
+	HubBridgeDial           func(context.Context) (net.Conn, error)
+	DirectHubURL            func(context.Context) string
 	WakeLock                *wakelock.ActivityTracker
 	// ShutdownDeadline ends every wait of Shutdown and WaitHandlers; see
 	// lifecycle.ShutdownDrainTimeout. worker.Run creates it and starts it
@@ -287,10 +292,16 @@ func Wire(p Params) *Wiring {
 		DataDir:             p.DataDir,
 		WorkerID:            p.WorkerID,
 		Name:                p.Name,
+		ControlCLI:          p.ControlCLI,
+		HubEndpoint:         p.Client.Endpoint(),
+		EncryptionMode:      encryptionModeString(p.EncryptionMode),
 		SeedRegisteredBy:    p.SeedRegisteredBy,
 		AgentStartupTimeout: p.AgentStartupTimeout,
 		APITimeout:          p.APITimeout,
 		UseLoginShell:       p.UseLoginShell,
+		SshEnabled:          p.SshEnabled,
+		HubBridgeDial:       p.HubBridgeDial,
+		DirectHubURL:        p.DirectHubURL,
 		WakeLock:            p.WakeLock,
 		MaxMessageSize:      p.MaxMessageSize,
 		ShutdownDeadline:    p.ShutdownDeadline,
@@ -781,4 +792,14 @@ func payloadTabIDsByType(ctx context.Context, queries *db.Queries, owner userid.
 		ids[tabType] = append(ids[tabType], row.TabID)
 	}
 	return ids, nil
+}
+
+// encryptionModeString maps a proto EncryptionMode to the CLI flag value used
+// when spawning remote SSH Workers. Any mode other than classic stays on
+// post-quantum so an unspecified value never downgrades encryption.
+func encryptionModeString(mode leapmuxv1.EncryptionMode) string {
+	if mode == leapmuxv1.EncryptionMode_ENCRYPTION_MODE_CLASSIC {
+		return "classic"
+	}
+	return sshworker.DefaultEncryptionMode
 }

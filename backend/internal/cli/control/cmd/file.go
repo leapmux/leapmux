@@ -23,8 +23,9 @@ import (
 var readLimitUsage = fmt.Sprintf("the most bytes to read (0 reads the default of %d KiB)", contracts.FileReadLimitBytes/1024)
 
 func newFileCommand() *cobra.Command {
+	fileReadPolicy := commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow}
 	return cli.Group("file", "List, read, search, glob, and open files on a worker",
-		cli.NewLeaf(cli.Leaf{
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:     "list [path]",
 			Aliases: []string{"ls"},
 			Short:   "List a directory (default: the working directory of this tab)",
@@ -40,8 +41,8 @@ func newFileCommand() *cobra.Command {
 				addWorkerFlag(fs)
 			},
 			Run: runFileList,
-		}),
-		cli.NewLeaf(cli.Leaf{
+		}), fileReadPolicy),
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:              "read <path>",
 			Aliases:          []string{"cat"},
 			Short:            "Print a file",
@@ -56,8 +57,8 @@ func newFileCommand() *cobra.Command {
 				addWorkerFlag(fs)
 			},
 			Run: runFileRead,
-		}),
-		cli.NewLeaf(cli.Leaf{
+		}), fileReadPolicy),
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "stat <path>",
 			Short: "Show a file's size, time and permissions",
 			Examples: []cli.Example{
@@ -65,8 +66,8 @@ func newFileCommand() *cobra.Command {
 			},
 			Flags: addWorkerFlag,
 			Run:   runFileStat,
-		}),
-		cli.NewLeaf(cli.Leaf{
+		}), fileReadPolicy),
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "roots",
 			Short: "List the filesystem roots of a worker",
 			Examples: []cli.Example{
@@ -74,8 +75,8 @@ func newFileCommand() *cobra.Command {
 			},
 			Flags: addWorkerFlag,
 			Run:   runFileRoots,
-		}),
-		cli.NewLeaf(cli.Leaf{
+		}), fileReadPolicy),
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:     "open <path>",
 			Mutates: true,
 			Short:   "Open a file in a new tab",
@@ -98,7 +99,7 @@ func newFileCommand() *cobra.Command {
 			},
 			FlagComplete: tabPositionFlagCompletions(),
 			Run:          runFileOpen,
-		}),
+		}), commandSshPolicy{ambientWorker: true}),
 		cli.NewLeaf(cli.Leaf{
 			Use:     "set <tab>",
 			Short:   "Change a file tab's display mode, view mode, or diff base",
@@ -252,16 +253,23 @@ func (s *session) resolveFileDirArg(inv *cli.Invocation, workerID string) (strin
 	return "", cli.Usagef("<path> is required (pass a directory path or run inside a tab)")
 }
 
-func (s *session) canUseLocalCwdFallback(inv *cli.Invocation, sameEnvWorker bool) bool {
+func (s *session) canUseLocalCwdFallback(sameEnvWorker bool) bool {
+	if s.sshWorkerID != "" {
+		return false
+	}
+	intent, err := s.effectiveTargetIntent()
+	if err != nil || intent.isSSH() {
+		return false
+	}
 	switch c := s.c.(type) {
 	case *control.WorkerIPCClient:
 		return sameEnvWorker
 	case *control.HubClient:
-		if !locallisten.IsLocal(c.HubURL) || inv.Changed(workerFlag) || !sameEnvWorker {
+		if !locallisten.IsLocal(c.HubURL) || intent.isExplicit() || intent.source == targetSourceContextWorker || !sameEnvWorker {
 			return false
 		}
 		ctxCfg, err := control.LoadContext()
-		if err != nil || strings.TrimSpace(ctxCfg.Worker) != "" {
+		if err != nil || strings.TrimSpace(ctxCfg.Worker) != "" || strings.TrimSpace(ctxCfg.SSH) != "" {
 			return false
 		}
 		return true

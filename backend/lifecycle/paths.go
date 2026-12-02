@@ -48,6 +48,16 @@ type Paths struct {
 	Logs            string
 }
 
+// PathsFor resolves dataDirectory to its canonical form and returns the
+// lifecycle resource paths beneath it.
+func PathsFor(dataDirectory string) (Paths, error) {
+	canonical, err := CanonicalDir(dataDirectory)
+	if err != nil {
+		return Paths{}, err
+	}
+	return pathsFor(canonical), nil
+}
+
 // pathsFor identifies the lifecycle resources of one canonical data
 // directory.
 func pathsFor(canonicalDataDir string) Paths {

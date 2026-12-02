@@ -1,8 +1,11 @@
+import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { create } from '@bufbuild/protobuf'
 import { timestampFromMs } from '@bufbuild/protobuf/wkt'
-import { createRoot } from 'solid-js'
+import { createComponent, createRoot, createSignal } from 'solid-js'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerClient } from '~/api/clients'
+import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createWorkerDialogContext } from '~/hooks/createWorkerDialogContext'
 import { settle } from '~/test-support/async'
@@ -800,6 +803,84 @@ describe('createWorkerDialogContext getHomeDir accessor', () => {
       expect(workerClient.listWorkers).not.toHaveBeenCalled()
       // workerId did not drift to 'leaked'.
       expect(state.workerId()).toBe('')
+      dispose()
+    })
+  })
+
+  it('refetches workers and selects the worker connected over ssh', async () => {
+    vi.mocked(workerClient.listWorkers)
+      .mockResolvedValueOnce({ workers: [] } as never)
+      .mockResolvedValueOnce({
+        workers: [
+          { id: 'wrk-ssh-9', online: true },
+        ],
+      } as never)
+    await createRoot(async (dispose) => {
+      const state = createWorkerDialogContext()
+      await settle()
+      expect(state.workerId()).toBe('')
+
+      await state.onSshWorkerConnected('wrk-ssh-9')
+      expect(state.workers().map(w => w.id)).toEqual(['wrk-ssh-9'])
+      expect(state.workerId()).toBe('wrk-ssh-9')
+      dispose()
+    })
+  })
+
+  it('preserves offline workers in allWorkers while keeping workers online-only', async () => {
+    vi.mocked(workerClient.listWorkers).mockResolvedValueOnce({
+      workers: [
+        { id: 'w-online', online: true },
+        { id: 'w-offline', online: false },
+      ],
+    } as never)
+    await createRoot(async (dispose) => {
+      const state = createWorkerDialogContext()
+      await settle()
+      expect(state.workers().map(w => w.id)).toEqual(['w-online'])
+      expect(state.allWorkers().map(w => w.id)).toEqual(['w-online', 'w-offline'])
+      dispose()
+    })
+  })
+
+  it('tracks live updates from WorkerRegistryProvider without standalone listWorkers calls', async () => {
+    const [workers, setWorkers] = createSignal<Worker[]>([])
+    const [loaded] = createSignal(true)
+    const refetch = vi.fn().mockResolvedValue(undefined)
+    const registry: WorkerRegistry = {
+      workers,
+      sshGatewayWorkers: () => [],
+      loaded,
+      error: () => null,
+      refetch,
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+
+    let state!: ReturnType<typeof createWorkerDialogContext>
+    await createRoot(async (dispose) => {
+      createComponent(WorkerRegistryProvider, {
+        registry,
+        get children() {
+          state = createWorkerDialogContext()
+          return null
+        },
+      })
+      await settle()
+      expect(workerClient.listWorkers).not.toHaveBeenCalled()
+      expect(state.workersLoaded()).toBe(true)
+      expect(state.workers()).toEqual([])
+      expect(state.workerId()).toBe('')
+
+      setWorkers([
+        create(WorkerSchema, { id: 'w-live', online: true }),
+      ])
+      await settle()
+      expect(state.workers().map(w => w.id)).toEqual(['w-live'])
+      expect(state.workerId()).toBe('w-live')
+
+      await state.refreshWorkers()
+      expect(refetch).toHaveBeenCalledOnce()
       dispose()
     })
   })

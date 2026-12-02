@@ -36,6 +36,10 @@ message GetWorkerSystemInfoResponse {
   string arch = 3;
   string home_dir = 4;
   BuildInfo build = 5; // the worker's build
+  // Whether this Worker supervises SSH hosts (SshHostService enabled).
+  bool ssh_hosts_enabled = 6;
+  // Whether an OpenSSH client executable was found on PATH at probe time.
+  bool ssh_available = 7;
 }
 
 message GetWorkerSkillsRequest {}

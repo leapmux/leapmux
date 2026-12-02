@@ -21,15 +21,15 @@ import type { Tab } from '~/stores/tab.types'
 import type { TabView } from '~/stores/tabView'
 import { useLocation, useSearchParams } from '@solidjs/router'
 import { batch, createEffect, createMemo, createSignal, on, onCleanup, onMount, Show } from 'solid-js'
-import { isTauriApp, platformBridge } from '~/api/platformBridge'
+import { isTauriApp, localWorkerId, platformBridge } from '~/api/platformBridge'
 import { workspaceBootstrapTimeoutMs } from '~/api/transport'
 import { workerFile } from '~/api/workerRpc'
 import { createAgentComposerActionStateStore } from '~/components/chat/agentComposerActionState'
 import { pluginFor } from '~/components/chat/providers/registry'
 import { createLandmarkLabelCache } from '~/components/chat/timeline/landmarkLabels'
 import { BootSplash } from '~/components/common/BootSplash'
+import { DesktopResetRecovery } from '~/components/common/DesktopResetRecovery'
 import { showWarnToast, showWarnToastWithLoggedCause } from '~/components/common/Toast'
-import { TunnelResetRecovery } from '~/components/common/TunnelResetRecovery'
 import { CliPathDialog } from '~/components/desktop/CliPathDialog'
 import { isWorkspaceMutatable } from '~/components/shell/sectionUtils'
 import { focusedTerminalId, setTerminalScreenSink, writeToFocusedTerminal } from '~/components/terminal/TerminalView'
@@ -38,6 +38,7 @@ import { useAuth } from '~/context/AuthContext'
 import { usePreferences } from '~/context/PreferencesContext'
 import { TabTunnelProvider } from '~/context/TabTunnelContext'
 import { TunnelProvider } from '~/context/TunnelContext'
+import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { useWorkspace } from '~/context/WorkspaceContext'
 import { TabType } from '~/generated/proto/leapmux/v1/common_pb'
 import { SectionType, Sidebar } from '~/generated/proto/leapmux/v1/section_pb'
@@ -47,7 +48,7 @@ import { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import { AvailableProvidersContext } from '~/hooks/useAvailableProviders'
 import { useChatAutoFocus } from '~/hooks/useChatAutoFocus'
 import { useIsMobileLayout } from '~/hooks/useIsMobileLayout'
-import { useLocalSolo } from '~/hooks/useLocalSolo'
+import { useDesktopCapabilities } from '~/hooks/useLocalSolo'
 import { useShortcuts } from '~/hooks/useShortcuts'
 import { useVisualViewportInset } from '~/hooks/useVisualViewportInset'
 import { useWorkspaceConnection } from '~/hooks/useWorkspaceConnection'
@@ -64,6 +65,7 @@ import { parentDirectory } from '~/lib/paths'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createActiveClientStore } from '~/lib/presence/activeClient'
 import { claimPresenceWhenReady, mountPresenceHeartbeat } from '~/lib/presence/heartbeat'
+import { sameKeys } from '~/lib/sameKeys'
 import { isMac } from '~/lib/shortcuts/platform'
 import { printConsoleBanner } from '~/lib/systemInfo'
 import { interceptUntrustedLinkClicks } from '~/lib/untrustedLinkClicks'
@@ -82,6 +84,7 @@ import { createQuakeTerminalStore, quakeKeyForTab, quakeKeyId } from '~/stores/q
 import { focusedRepoKeyFromTab, gitStatusProbePath } from '~/stores/repoGit'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 import { createSectionStore } from '~/stores/section.store'
+import { sshHostsStore } from '~/stores/sshHosts.store'
 import { agentTabToInfo, isSubagentTab, isTabReadyForGitStatus, mruSteerableAgentTab, rootAgentIdFor, tabKey } from '~/stores/tab.helpers'
 import { createTabMetadataStore, useMetadataSweep } from '~/stores/tabMetadata.store'
 import { createTabSelectionStore, useSelectionSweep } from '~/stores/tabSelection.store'
@@ -188,7 +191,9 @@ export const AppShell: Component = () => {
       void loadWorkspaces()
       void loadSections()
     },
-    onWorkersChanged: workerSection.refetchWorkers,
+    onWorkersChanged: () => {
+      void workerSection.refetchWorkers()
+    },
   })
 
   // Stores for what the CRDT does NOT carry. Tab metadata is keyed by tab id —
@@ -442,10 +447,20 @@ export const AppShell: Component = () => {
     focusEditor,
   })
 
-  // One WatchWorkerPrivateEvents subscription per worker hosting a tab
-  // anywhere in the account -- the Worker stores no workspace id, so there
-  // is no narrower key. Drives the file-tab path cache and mirrors rename /
-  // register / revoke events into the local stores.
+  const sshGatewayWorkerIds = createMemo<Set<string>>(() => {
+    const online = onlineWorkerIdSet(workerSection.workers())
+    const ids = new Set<string>()
+    for (const id of online) {
+      if (workerInfoStore.workerInfo(id)?.sshHostsEnabled === true)
+        ids.add(id)
+    }
+    return ids
+  }, new Set(), { equals: sameKeys })
+
+  // One WatchWorkerPrivateEvents subscription per worker hosting a tab or
+  // supervising SSH hosts anywhere in the account -- the Worker stores no
+  // workspace id, so there is no narrower key. Drives the file-tab path cache,
+  // gateway SSH host snapshots, and rename / register / revoke events.
   // See useWorkerPrivateStreams for the per-worker open/close logic.
   useWorkerPrivateStreams({
     acceptsEarlyMetadata: creation.acceptsEarlyMetadata,
@@ -455,6 +470,8 @@ export const AppShell: Component = () => {
     quakeStore,
     tabStatuses,
     tabTunnels,
+    sshGatewayWorkerIds,
+    sshHosts: sshHostsStore,
     // A hoisted function declaration: the tab operations it calls exist only
     // further down, and a reveal arrives from an event, after they do.
     revealTab,
@@ -725,16 +742,19 @@ export const AppShell: Component = () => {
   }
 
   /**
-   * Whether the desktop shell runs its own bundled sidecar.
+   * Desktop runtime locality capabilities.
    *
-   * Every sidebar menu pairs this capability with its own worker's
-   * `autoRegistered` flag through `isLocalWorker`.
+   * Every sidebar menu and local-app surface pairs `localSolo` with the
+   * worker's `autoRegistered` flag and the reactive Distributed `localWorkerId`
+   * through `isLocalWorker`.
    *
    * Asked of the Rust shell rather than derived from the URL: under
    * `task dev-desktop` the webview points at http://localhost:4328, so a URL
    * check misclassifies a solo run as non-solo.
    */
-  const localSolo = useLocalSolo()
+  const desktopCapabilities = useDesktopCapabilities()
+  const localSolo = () => desktopCapabilities()?.localSolo ?? false
+  const distributedLocalWorkerId = () => localWorkerId(desktopCapabilities())
 
   // Whether the active workspace can be mutated.
   //
@@ -820,7 +840,7 @@ export const AppShell: Component = () => {
   const activeWorkingDir = createMemo(() => getCurrentTabContext().workingDir)
   const getLocalActiveWorkingDir = () => {
     const { workingDir, workerId } = getCurrentTabContext()
-    return workingDir && isLocalWorker(workerSection.workers(), workerId, localSolo())
+    return workingDir && isLocalWorker(workerSection.workers(), workerId, localSolo(), distributedLocalWorkerId())
       ? workingDir
       : undefined
   }
@@ -1815,13 +1835,16 @@ export const AppShell: Component = () => {
       return active?.type === TabType.FILE
     },
     get workers() { return workerSection.workers() },
+    get sshHosts() { return workerSection.sshHosts() },
     get localSolo() { return localSolo() },
+    get localWorkerId() { return distributedLocalWorkerId() },
     workerInfoFn: workerSection.workerInfoFn,
     isWorkerStreamOnline: workerOnline.isOnline,
     channelStatusFn: workerSection.channelStatusFn,
     onAddTunnel: workerSection.openAddTunnel,
     onDeregisterWorker: workerSection.openWorkerSettings,
     onRegisterWorker: workerSection.openRegisterWorker,
+    sshHostActions: workerSection.sshHostActions,
     onTabClick: (type: number, id: string) => {
       // Route through the same handler as the TabBar so the sidebar inherits
       // its scroll-state save, batching, background-chat trim, and post-
@@ -2024,10 +2047,11 @@ export const AppShell: Component = () => {
 
   return (
     <AvailableProvidersContext.Provider value={agentOps.providerStore}>
-      <TunnelProvider store={workerSection.tunnelStore}>
-        <TabTunnelProvider actions={tabTunnelActions}>
-          <TunnelResetRecovery />
-          {/*
+      <WorkerRegistryProvider registry={workerSection.registry}>
+        <TunnelProvider store={workerSection.tunnelStore}>
+          <TabTunnelProvider actions={tabTunnelActions}>
+            <DesktopResetRecovery />
+            {/*
         Rendered unconditionally. There used to be a "workspace not found" case
         here, for a URL identifying a workspace the user does not own. No URL identifies
         one any more: the active id is either this user's own click on their own
@@ -2040,76 +2064,77 @@ export const AppShell: Component = () => {
         underneath (visibility:hidden) so list/CRDT work continues; it becomes
         visible the moment the fade starts.
       */}
-          <div class={styles.bootShellHost}>
-            <div
-              class={styles.bootShellContent}
-              data-ready={shellChromeVisible()
-                ? ''
-                : undefined}
-              aria-hidden={shellChromeVisible()
-                ? undefined
-                : true}
-            >
-              <WorkspaceShellLayer />
-            </div>
+            <div class={styles.bootShellHost}>
+              <div
+                class={styles.bootShellContent}
+                data-ready={shellChromeVisible()
+                  ? ''
+                  : undefined}
+                aria-hidden={shellChromeVisible()
+                  ? undefined
+                  : true}
+              >
+                <WorkspaceShellLayer />
+              </div>
 
-            {/*
+              {/*
           Dialogs sit outside the visibility-hidden shell chrome so a CLI path
           prompt (or any other dialog) that opens during the boot hold stays
           visible and usable on top of the splash.
         */}
-            <tileRenderer.CloseDialogs />
-            <tileRenderer.RecoveryDialog />
-            <tileRenderer.StartupPromptDialog />
+              <tileRenderer.CloseDialogs />
+              <tileRenderer.RecoveryDialog />
+              <tileRenderer.StartupPromptDialog />
 
-            <Show when={cliPathInfo()}>
-              {info => (
-                <CliPathDialog
-                  status={info()}
-                  onClose={() => setCliPathInfo(null)}
-                />
-              )}
-            </Show>
+              <Show when={cliPathInfo()}>
+                {info => (
+                  <CliPathDialog
+                    status={info()}
+                    onClose={() => setCliPathInfo(null)}
+                  />
+                )}
+              </Show>
 
-            <AppShellDialogs
-              creation={creation}
-              dialogs={dialogs}
-              // The dialog states a refusal in its own slot, in the provider's words, so this
-              // path lets the rejection through rather than reporting it here.
-              onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
-              busyProbe={busyProbe}
-              loadSections={loadSections}
-              onBranchChanged={(repo, newBranch) => handleBranchChanged(
-                { repoGitStore },
-                repo,
-                newBranch,
-              )}
-              activeWorkspace={activeWorkspace}
-              isWorkspaceMutatable={isWorkspaceMutatableById}
-              getCurrentTabContext={getCurrentTabContext}
-              tabOps={tabOps}
-              layoutStore={layoutStore}
-              sectionStore={sectionStore}
-              loadWorkspaces={loadWorkspaces}
-              repoGitStore={repoGitStore}
-            />
+              <AppShellDialogs
+                creation={creation}
+                dialogs={dialogs}
+                // The dialog states a refusal in its own slot, in the provider's words, so this
+                // path lets the rejection through rather than reporting it here.
+                onSetGoal={(agentId, objective) => agentOps.updateGoal(agentId, 'set', objective)}
+                busyProbe={busyProbe}
+                loadSections={loadSections}
+                onBranchChanged={(repo, newBranch) => handleBranchChanged(
+                  { repoGitStore },
+                  repo,
+                  newBranch,
+                )}
+                activeWorkspace={activeWorkspace}
+                isWorkspaceMutatable={isWorkspaceMutatableById}
+                getCurrentTabContext={getCurrentTabContext}
+                tabOps={tabOps}
+                layoutStore={layoutStore}
+                sectionStore={sectionStore}
+                loadWorkspaces={loadWorkspaces}
+                repoGitStore={repoGitStore}
+              />
 
-            <workerSection.Dialogs />
+              <workerSection.Dialogs />
 
-            <Show when={bootSplashMounted()}>
-              <div
-                class={styles.bootSplashOverlay}
-                data-exiting={shellReady()
-                  ? ''
-                  : undefined}
-                aria-hidden={shellReady() || undefined}
-              >
-                <BootSplash />
-              </div>
-            </Show>
-          </div>
-        </TabTunnelProvider>
-      </TunnelProvider>
+              <Show when={bootSplashMounted()}>
+                <div
+                  class={styles.bootSplashOverlay}
+                  data-exiting={shellReady()
+                    ? ''
+                    : undefined}
+                  aria-hidden={shellReady() || undefined}
+                >
+                  <BootSplash />
+                </div>
+              </Show>
+            </div>
+          </TabTunnelProvider>
+        </TunnelProvider>
+      </WorkerRegistryProvider>
     </AvailableProvidersContext.Provider>
   )
 }

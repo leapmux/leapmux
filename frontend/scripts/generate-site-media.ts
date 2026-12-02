@@ -16,11 +16,12 @@
 
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
 import type { ChildProcess } from 'node:child_process'
+import type { SshTestDaemonHandle } from '../tests/e2e/helpers/sshFixture'
 import type { ScreenshotGroup } from './siteMediaSelection'
 import type { ClipRect } from './sitePageHelpers'
 import { spawn } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
-import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
 import process from 'node:process'
@@ -35,6 +36,7 @@ import { closeTestChannels, createWorkspaceViaAPI, deleteWorkspaceViaAPI, elevat
 import { EPISODE_HEADER, EPISODE_HEADER_BACK, EPISODE_HEADER_TOGGLE, OUTLINE, OUTLINE_CLOSE, OUTLINE_EPISODE, OUTLINE_EPISODE_TOGGLE, READ_DIVIDER, READ_MARKER_PILL } from '../tests/e2e/helpers/chatOutline'
 import { LENS, LENS_CURRENT_ROW, LENS_HINT, RAIL_CARET, RAIL_MARK, RAIL_READ_LINE, THUMB } from '../tests/e2e/helpers/chatScrollRail'
 import { finishCleanup } from '../tests/e2e/helpers/cleanup'
+import { installDesktopBridgeMock } from '../tests/e2e/helpers/desktopProxyMock'
 import { E2E_BROWSER_HOST } from '../tests/e2e/helpers/hubTransport'
 import { extendMockModelScenario } from '../tests/e2e/helpers/mockModelScenario'
 import { AMBIENT_SCENARIO_ID } from '../tests/e2e/helpers/mockModelScript'
@@ -44,6 +46,7 @@ import { trackProcess } from '../tests/e2e/helpers/processRegistry'
 import { askUserQuestionToolCall, bashToolCall, editToolCall, readToolCall, updateTodosToolCall } from '../tests/e2e/helpers/providerToolCalls'
 import { deliberateWorkingDir } from '../tests/e2e/helpers/providerWorkingDir'
 import { hubSpawnEnv } from '../tests/e2e/helpers/server'
+import { startSshTestDaemon, waitForWorkerSshEnabled } from '../tests/e2e/helpers/sshFixture'
 import { readEntry, writeEntry } from '../tests/e2e/helpers/storage'
 import { startSuiteServer } from '../tests/e2e/helpers/suiteServer'
 import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
@@ -55,7 +58,7 @@ import { captureAgentFleetClip, captureInputQueueClip, captureParallelWorktreesC
 import { BACKOFF_NEW_SNIPPET, BACKOFF_OLD_SNIPPET, createFixtureRepos } from './siteFixtures'
 import { fleetRules, printModelRequests, TRANSCRIPT_NAV_NEW_TURN, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, transcriptNavRules, WORKSPACE_TAB_TURNS, workspaceTabRules } from './siteFleetScript'
 import { formatMediaTargetList, formatMediaUsage, parseMediaSelection } from './siteMediaSelection'
-import { centerCanvasClip, clampClip, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
+import { centerCanvasClip, clampClip, cleanupSshHostsOnGateway, closeQuakeTerminal, composer, dragPointer, execFileAsync, fillSuggestedTitle, futureLocalDateTime, getActiveTerminalText, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, padClip, parseSessionCookie, prepareActiveInputQueue, presentSshMediaFixture, presentWorkerAsLinuxHost, requireBox, requireSyntaxColors, requireTileId, resetLeftSidebarScroll, ROOT, runTabTurn, seedTranscriptNavSteps, sendTerminalLine, setSiteMediaSnapFilter, snap, typeComposerAndSend, unionRects, usePlainBusyText, VIEWPORT, waitFor, waitForControlAllowButton, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
 
 const require = createRequire(import.meta.url)
 const { chromium } = require('playwright-core') as typeof import('@playwright/test')
@@ -74,7 +77,11 @@ async function startSecondWorker(
   mkdirSync(dataDir, { recursive: true })
   const before = new Set((await listWorkersViaAPI(hubUrl, adminToken)).map(w => w.id))
   const regKey = await mintRegistrationKeyViaAPI(hubUrl, adminToken)
-  const env = hubSpawnEnv({ ...agentEnv, LEAPMUX_WORKER_NAME: 'gpu-devbox' })
+  const env = hubSpawnEnv({
+    ...agentEnv,
+    LEAPMUX_WORKER_NAME: 'gpu-devbox',
+    LEAPMUX_WORKER_SSH_ENABLED: 'false',
+  })
 
   await execFileAsync(BINARY_PATH, [
     'daemon',
@@ -1197,6 +1204,346 @@ async function captureSecurityAndLauncherViews(
   }
 }
 
+async function captureSshHostViews(
+  browser: Browser,
+  hubUrl: string,
+  adminToken: string,
+  newuserToken: string,
+  gatewayWorkerId: string,
+  sshDaemon: SshTestDaemonHandle,
+  recorded: Record<string, ClipRect>,
+): Promise<void> {
+  await cleanupSshHostsOnGateway(hubUrl, adminToken, gatewayWorkerId, sshDaemon)
+
+  const adminCookie = parseSessionCookie(adminToken)
+  const sshCtx = await browser.newContext({
+    baseURL: hubUrl,
+    viewport: VIEWPORT,
+    deviceScaleFactor: 2,
+    colorScheme: 'light',
+  })
+  await hideSiteMediaTooltips(sshCtx)
+  await sshCtx.addCookies([
+    {
+      name: adminCookie.name,
+      value: adminCookie.value,
+      domain: E2E_BROWSER_HOST,
+      path: '/',
+      httpOnly: true,
+    },
+  ])
+
+  const measurePaddedClip = async (
+    locator: ReturnType<Page['locator']>,
+    name: string,
+    padX: number,
+    padY: number,
+    viewport: { width: number, height: number },
+  ): Promise<ClipRect> => {
+    const box = await requireBox(locator, name)
+    return clampClip({
+      x: Math.max(0, box.x - padX),
+      y: Math.max(0, box.y - padY),
+      width: box.width + padX * 2,
+      height: box.height + padY * 2,
+    }, viewport)
+  }
+
+  try {
+    const p = await sshCtx.newPage()
+    await presentSshMediaFixture(p, {
+      sshAddr: sshDaemon.addr,
+      sshUser: sshDaemon.sshUser,
+      displayUser: 'dev',
+      defaultHost: 'ml-train.internal',
+      workerNames: ['gpu-devbox', 'ml-train', 'staging-box'],
+    })
+    await p.goto('/', { waitUntil: 'domcontentloaded' })
+
+    const workersHeader = p.locator('[data-testid="section-header-workers"]:visible').first()
+    await workersHeader.waitFor({ state: 'visible', timeout: 25_000 })
+    if (await workersHeader.evaluate(el => el.hasAttribute('data-closed')))
+      await workersHeader.locator('> [role="button"]').click()
+    await p.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'gpu-devbox' }).first().waitFor({ state: 'visible', timeout: 20_000 })
+
+    // 1. Connect SSH host dialog with ~/.ssh/config discovery and green Test connection result
+    //    (fresh unsaved ml-train alias; Trust & test verifies key without leaving a Saved badge).
+    await p.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
+    const sshDialog = p.locator('[data-testid="ssh-host-dialog"]').first()
+    await sshDialog.waitFor({ state: 'visible', timeout: 10_000 })
+    await sshDialog.locator('[data-testid="ssh-config-host-ml-train"]').waitFor({ state: 'visible', timeout: 15_000 })
+    await sshDialog.locator('[data-testid="ssh-config-host-ml-train"]').click()
+    await sshDialog.locator('[data-testid="ssh-host-test-button"]').click()
+    const keyDialog = p.locator('[data-testid="ssh-host-key-dialog"]').first()
+    await keyDialog.waitFor({ state: 'visible', timeout: 20_000 })
+    await keyDialog.locator('[data-testid="ssh-host-key-trust"]').click()
+    await sshDialog.locator('[data-testid="ssh-host-test-result"]').waitFor({ state: 'visible', timeout: 20_000 })
+    await waitForTheme(p, 'light')
+    const sshDialogClip = await measurePaddedClip(sshDialog, 'ssh-host-dialog', 40, 32, VIEWPORT)
+    await snap(p, 'ssh-host-dialog', 'light', sshDialogClip, recorded)
+    await waitForTheme(p, 'dark')
+    await snap(p, 'ssh-host-dialog', 'dark', sshDialogClip, recorded)
+    await waitForTheme(p, 'light')
+
+    // Connect ml-train right from the dialog (its host key is already trusted from Trust & test).
+    await sshDialog.locator('[data-testid="ssh-host-save-connect"]').click()
+    await sshDialog.waitFor({ state: 'hidden', timeout: 30_000 })
+    const mlRow = p.locator('[data-testid="worker-row"][data-ssh-host-id]:visible').filter({ hasText: 'ml-train' }).first()
+    await mlRow.waitFor({ state: 'visible', timeout: 25_000 })
+    await mlRow.locator('[data-testid="worker-ssh-badge"]').waitFor({ state: 'visible', timeout: 15_000 })
+
+    // 2. Verify SSH host key (first-contact TOFU) on staging-box (distinct HostKeyAlias so its key
+    //    is genuinely unknown). Capture light & dark, then cancel so staging-box stays in
+    //    Unknown host key state with an inline Verify key button in the sidebar.
+    await p.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
+    await sshDialog.waitFor({ state: 'visible', timeout: 10_000 })
+    await sshDialog.locator('[data-testid="ssh-config-host-staging-box"]').waitFor({ state: 'visible', timeout: 15_000 })
+    await sshDialog.locator('[data-testid="ssh-config-host-staging-box"]').click()
+    await sshDialog.locator('[data-testid="ssh-host-save-connect"]').click()
+    await keyDialog.waitFor({ state: 'visible', timeout: 20_000 })
+    await keyDialog.locator('[data-testid="ssh-host-key-fingerprint"]').waitFor({ state: 'visible', timeout: 10_000 })
+    await waitForTheme(p, 'light')
+    const keyVerifyClip = await measurePaddedClip(keyDialog, 'ssh-host-key-verify', 40, 32, VIEWPORT)
+    await snap(p, 'ssh-host-key-verify', 'light', keyVerifyClip, recorded)
+    await waitForTheme(p, 'dark')
+    await snap(p, 'ssh-host-key-verify', 'dark', keyVerifyClip, recorded)
+    await waitForTheme(p, 'light')
+    await keyDialog.locator('[data-testid="ssh-host-key-cancel"]').click()
+    await sshDialog.locator('[data-testid="ssh-host-cancel"]').click()
+    await sshDialog.waitFor({ state: 'hidden', timeout: 5_000 })
+
+    const stagingRow = p.locator('[data-testid="ssh-host-row"][data-ssh-host-id]:visible').filter({ hasText: 'staging-box' }).first()
+    await stagingRow.waitFor({ state: 'visible', timeout: 15_000 })
+    const verifyKeyBtn = p.getByRole('button', { name: 'Verify key' }).first()
+    await verifyKeyBtn.waitFor({ state: 'visible', timeout: 15_000 })
+
+    // 3. Workers sidebar showing Local, outbound gpu-devbox, connected ml-train (SSH), and staging-box (Verify key).
+    // Collapse workspace sections above Workers so all rows and the Verify key button fit without vertical clipping.
+    const collapsedAbove: string[] = []
+    for (const sectionId of ['section-header-workspaces_in_progress', 'section-header-workspaces_archived']) {
+      const hdr = p.locator(`[data-testid="${sectionId}"]:visible`).first()
+      if (await hdr.isVisible().catch(() => false)) {
+        const isClosed = await hdr.evaluate(el => el.hasAttribute('data-closed')).catch(() => true)
+        if (!isClosed) {
+          await hdr.locator('> [role="button"]').click()
+          collapsedAbove.push(sectionId)
+        }
+      }
+    }
+    await p.waitForTimeout(200)
+    await waitForTheme(p, 'light')
+    const headerBox = await requireBox(workersHeader, 'workers section header')
+    const stagingBox = await requireBox(stagingRow, 'staging-box row')
+    const verifyKeyBox = await requireBox(verifyKeyBtn, 'verify key button')
+    const bottomEdge = Math.max(stagingBox.y + stagingBox.height, verifyKeyBox.y + verifyKeyBox.height)
+    const sidebarClip = clampClip({
+      x: 0,
+      y: Math.max(0, headerBox.y - 2),
+      width: Math.max(headerBox.width, stagingBox.width) + 4,
+      height: bottomEdge - headerBox.y + 20,
+    }, VIEWPORT)
+    await snap(p, 'workers-sidebar-ssh', 'light', sidebarClip, recorded)
+    await waitForTheme(p, 'dark')
+    await snap(p, 'workers-sidebar-ssh', 'dark', sidebarClip, recorded)
+    await waitForTheme(p, 'light')
+    for (const sectionId of collapsedAbove) {
+      const hdr = p.locator(`[data-testid="${sectionId}"]:visible`).first()
+      if (await hdr.isVisible().catch(() => false))
+        await hdr.locator('> [role="button"]').click()
+    }
+
+    // 4. Worker selector showing online Workers (including SSH badge), SAVED SSH HOSTS inline Connect, and + Connect SSH host...
+    const emptyCreateBtn = p.getByRole('button', { name: 'Create a new workspace...' }).first()
+    if (await emptyCreateBtn.isVisible().catch(() => false)) {
+      await emptyCreateBtn.click()
+    }
+    else {
+      const wsSectionMenu = p.locator('[data-testid="sidebar-section-menu-workspaces_in_progress"]:visible').first()
+      await wsSectionMenu.click()
+      const newWsItem = p.locator('[data-testid="sidebar-new-workspace"]:visible').first()
+      await newWsItem.waitFor({ state: 'visible', timeout: 10_000 })
+      await newWsItem.click()
+    }
+    const wsDialog = p.getByRole('dialog').filter({
+      has: p.getByTestId('worker-select-menu-trigger'),
+    }).first()
+    await wsDialog.waitFor({ state: 'visible', timeout: 10_000 })
+    await wsDialog.getByTestId('worker-select-menu-trigger').click()
+    const workerMenu = wsDialog.getByTestId('worker-select-menu')
+    await workerMenu.waitFor({ state: 'visible', timeout: 10_000 })
+    await workerMenu.getByText('staging-box').first().waitFor({ state: 'visible', timeout: 10_000 })
+
+    await waitForTheme(p, 'light')
+    const wsDialogBox = await requireBox(wsDialog, 'new workspace dialog for worker selector')
+    const menuBox = await requireBox(workerMenu, 'worker selector menu')
+    const selectorUnion = unionRects(
+      {
+        x: wsDialogBox.x,
+        y: wsDialogBox.y,
+        width: wsDialogBox.width,
+        height: Math.min(wsDialogBox.height, 260),
+      },
+      menuBox,
+    )
+    const selectorClip = clampClip(padClip(selectorUnion, 28, 24), VIEWPORT)
+    await snap(p, 'worker-selector-ssh', 'light', selectorClip, recorded)
+    await waitForTheme(p, 'dark')
+    await snap(p, 'worker-selector-ssh', 'dark', selectorClip, recorded)
+    await waitForTheme(p, 'light')
+    await p.keyboard.press('Escape')
+    await p.keyboard.press('Escape')
+    await wsDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+
+    // 5. SSH host key changed refusal dialog (disconnect ml-train, rotate sshtestd key, reconnect).
+    await mlRow.hover()
+    await mlRow.locator('[aria-expanded]').first().click()
+    await p.locator('[data-testid="worker-menu-disconnect-ssh"]').first().click()
+    await p.getByText('SSH disconnected').first().waitFor({ state: 'visible', timeout: 15_000 })
+
+    await sshDaemon.rotateHostKey()
+    await mlRow.hover()
+    await mlRow.locator('[aria-expanded]').first().click()
+    await p.getByRole('menuitem', { name: /Connect SSH|Reconnect SSH/ }).first().click()
+    await keyDialog.locator('[data-testid="ssh-host-key-changed-warning"]').waitFor({ state: 'visible', timeout: 20_000 })
+    await waitForTheme(p, 'light')
+    const keyChangedClip = await measurePaddedClip(keyDialog, 'ssh-host-key-changed', 40, 32, VIEWPORT)
+    await snap(p, 'ssh-host-key-changed', 'light', keyChangedClip, recorded)
+    await waitForTheme(p, 'dark')
+    await snap(p, 'ssh-host-key-changed', 'dark', keyChangedClip, recorded)
+    await waitForTheme(p, 'light')
+    await keyDialog.locator('[data-testid="ssh-host-key-close"]').click()
+    await keyDialog.waitFor({ state: 'hidden', timeout: 5_000 })
+  }
+  finally {
+    await sshCtx.close()
+    await cleanupSshHostsOnGateway(hubUrl, adminToken, gatewayWorkerId, sshDaemon)
+  }
+
+  // 6. Desktop Distributed zero-gateway setup panel (real zero-Worker account + Desktop bridge mock).
+  const desktopViewport = { width: 1120, height: 760 }
+  const newuserCookie = parseSessionCookie(newuserToken)
+  const desktopCtx = await browser.newContext({
+    baseURL: hubUrl,
+    viewport: desktopViewport,
+    deviceScaleFactor: 2,
+    colorScheme: 'light',
+  })
+  await hideSiteMediaTooltips(desktopCtx)
+  await desktopCtx.addCookies([
+    {
+      name: newuserCookie.name,
+      value: newuserCookie.value,
+      domain: E2E_BROWSER_HOST,
+      path: '/',
+      httpOnly: true,
+    },
+  ])
+  try {
+    const dp = await desktopCtx.newPage()
+    await installDesktopBridgeMock(dp)
+    await dp.addInitScript(() => {
+      const win = window as unknown as {
+        __TAURI_INVOKE__: (cmd: string, args?: Record<string, unknown>) => Promise<unknown>
+      }
+      const status = {
+        enabled: false,
+        state: 'disabled',
+        workerId: '',
+        errorMessage: '',
+        resetEpoch: 1,
+      }
+      win.__TAURI_INVOKE__ = (cmd) => {
+        switch (cmd) {
+          case 'get_runtime_state':
+            return Promise.resolve({
+              shellMode: 'distributed',
+              connected: true,
+              hubUrl: 'https://leapmux.example.com',
+              localWorkerRunning: false,
+              localWorkerId: '',
+              capabilities: {
+                mode: 'tauri-desktop-distributed',
+                tunnels: true,
+                localWorker: true,
+                appControl: true,
+                windowControl: true,
+                systemPermissions: true,
+                localSolo: false,
+              },
+            })
+          case 'get_startup_info':
+            return Promise.resolve({
+              config: {
+                mode: 'distributed',
+                hub_url: 'https://leapmux.example.com',
+                window_width: 1120,
+                window_height: 760,
+                window_mode: 'normal',
+              },
+              build_info: {
+                version: '0.4.0',
+                commit_hash: 'docs',
+                commit_time: '2026-01-01T00:00:00Z',
+                build_time: '2026-01-01T00:00:00Z',
+                branch: 'main',
+              },
+              launch_visibility: 'normal',
+            })
+          case 'get_local_worker_status':
+          case 'reconcile_local_worker':
+            return Promise.resolve({ ...status })
+          case 'check_full_disk_access':
+            return Promise.resolve(true)
+          case 'list_tunnels':
+            return Promise.resolve({ tunnels: [], channelEpoch: 'epoch-1' })
+          case 'list_external_apps':
+            return Promise.resolve([])
+          default:
+            return Promise.resolve(null)
+        }
+      }
+      const rewriteHubHost = () => {
+        const localHost = window.location.host
+        if (!localHost)
+          return
+        for (const el of document.querySelectorAll('[data-testid="local-worker-consent-copy"]')) {
+          const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT)
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const val = node.nodeValue ?? ''
+            if (val.includes(localHost))
+              node.nodeValue = val.replaceAll(localHost, 'leapmux.example.com')
+          }
+        }
+      }
+      const observeHubHost = () => {
+        rewriteHubHost()
+        new MutationObserver(rewriteHubHost).observe(document.body, { childList: true, subtree: true, characterData: true })
+      }
+      if (document.body)
+        observeHubHost()
+      else
+        document.addEventListener('DOMContentLoaded', observeHubHost, { once: true })
+    })
+    await dp.goto('/', { waitUntil: 'domcontentloaded' })
+    const desktopWorkersHeader = dp.locator('[data-testid="section-header-workers"]:visible').first()
+    await desktopWorkersHeader.waitFor({ state: 'visible', timeout: 25_000 })
+    if (await desktopWorkersHeader.evaluate(el => el.hasAttribute('data-closed')))
+      await desktopWorkersHeader.locator('> [role="button"]').click()
+    await dp.locator('[data-testid="sidebar-connect-ssh"]:visible').first().click()
+    const setupDialog = dp.locator('[data-testid="ssh-host-dialog"]').first()
+    await setupDialog.waitFor({ state: 'visible', timeout: 10_000 })
+    await setupDialog.locator('[data-testid="ssh-host-unavailable"]').waitFor({ state: 'visible', timeout: 15_000 })
+    await waitForTheme(dp, 'light')
+    const setupClip = await measurePaddedClip(setupDialog, 'ssh-setup-desktop', 40, 32, desktopViewport)
+    await snap(dp, 'ssh-setup-desktop', 'light', setupClip, recorded)
+    await waitForTheme(dp, 'dark')
+    await snap(dp, 'ssh-setup-desktop', 'dark', setupClip, recorded)
+  }
+  finally {
+    await desktopCtx.close()
+  }
+}
+
 async function captureTranscriptNavigationViews(
   browser: Browser,
   server: { hubUrl: string, adminToken: string, workerId: string },
@@ -1483,6 +1830,7 @@ async function main(): Promise<void> {
   const runDir = mkdtempSync(join(realpathSync('/tmp'), 'lm-docs-'))
   let secondWorker: ChildProcess | undefined
   let suiteStop: (() => Promise<void>) | undefined
+  let sshDaemon: SshTestDaemonHandle | undefined
   let hubUrlForCleanup: string | undefined
   let mockModelUrl: string | undefined
   const recordedClips: Record<string, ClipRect> = {}
@@ -1491,16 +1839,51 @@ async function main(): Promise<void> {
     console.log(`Creating deterministic fixture repos in ${runDir} ...`)
     const repos = createFixtureRepos(runDir)
 
+    // Isolate the bundled Local Worker from the developer's real ~/.ssh/config and
+    // ~/.ssh/known_hosts on every media run; when SSH media is selected, startSshTestDaemon
+    // populates these exact disposable files with the in-process sshtestd aliases.
+    const sshWorkDir = join(runDir, 'ssh-fixture')
+    mkdirSync(sshWorkDir, { recursive: true })
+    const sshConfigPath = join(sshWorkDir, 'ssh_config')
+    const sshKnownHostsPath = join(sshWorkDir, 'known_hosts')
+    writeFileSync(sshConfigPath, '', { mode: 0o600 })
+    writeFileSync(sshKnownHostsPath, '', { mode: 0o600 })
+    if (process.platform !== 'win32') {
+      chmodSync(sshConfigPath, 0o600)
+      chmodSync(sshKnownHostsPath, 0o600)
+    }
+
     console.log('Starting real LeapMux Hub + Worker + mock model server ...')
     const suite = await startSuiteServer({
       binaryPath: BINARY_PATH,
       tmpDir: runDir,
       runRoot: runDir,
+      env: {
+        LEAPMUX_SSH_WORKER_BINARY: BINARY_PATH,
+        LEAPMUX_SSH_CONFIG: sshConfigPath,
+        LEAPMUX_SSH_KNOWN_HOSTS: sshKnownHostsPath,
+      },
     })
     suiteStop = suite.stop
     const { state } = suite
     hubUrlForCleanup = state.hubUrl
     mockModelUrl = state.mockModelUrl
+
+    if (plan.needsSshFixture) {
+      console.log('Starting in-process OpenSSH test daemon (sshtestd) ...')
+      sshDaemon = await startSshTestDaemon({
+        workDir: sshWorkDir,
+        trackDir: runDir,
+        binaryPath: BINARY_PATH,
+        agentEnv: state.agentEnv,
+        user: 'dev',
+        aliases: ['ml-train', 'staging-box'],
+        distinctHostKeyAliases: true,
+        repoName: 'ml-service',
+        cleanShellPrompt: true,
+      })
+      await waitForWorkerSshEnabled(state.hubUrl, state.adminToken, state.workerId)
+    }
 
     console.log('Registering second online Worker (gpu-devbox) ...')
     const gpuWorker = await startSecondWorker(runDir, state.hubUrl, state.adminToken, state.agentEnv)
@@ -1690,6 +2073,18 @@ async function main(): Promise<void> {
         if (plan.groups.has('transcript-nav-views') && browser) {
           console.log('Capturing transcript navigation screenshots (light & dark) ...')
           await captureTranscriptNavigationViews(browser, server, repos, recordedClips)
+        }
+        if (plan.groups.has('ssh-hosts') && browser && sshDaemon) {
+          console.log('Capturing SSH host screenshots (light & dark) ...')
+          await captureSshHostViews(
+            browser,
+            state.hubUrl,
+            state.adminToken,
+            state.newuserToken,
+            state.workerId,
+            sshDaemon,
+            recordedClips,
+          )
         }
         if (hasSecurityOrLauncher && browser) {
           console.log('Capturing OAuth consent / Desktop Launcher views (light & dark) ...')
@@ -2094,6 +2489,19 @@ async function main(): Promise<void> {
         )
       }
 
+      if (plan.groups.has('ssh-hosts') && sshDaemon) {
+        console.log('Capturing SSH host screenshots (light & dark) ...')
+        await captureSshHostViews(
+          browser,
+          state.hubUrl,
+          state.adminToken,
+          state.newuserToken,
+          state.workerId,
+          sshDaemon,
+          recordedClips,
+        )
+      }
+
       if (videoBrowser) {
         if (hasClip('fleet')) {
           console.log('Capturing agent fleet clips (light & dark) ...')
@@ -2107,9 +2515,17 @@ async function main(): Promise<void> {
           console.log('Capturing tiling/floating workflow clips (light & dark) ...')
           await captureTilingFloatingClip(videoBrowser, state.hubUrl, state.adminToken, state.workerId, repos, runDir)
         }
-        if (hasClip('workers')) {
-          console.log('Capturing remote-worker workflow clips (light & dark) ...')
-          await captureRemoteWorkersClip(videoBrowser, state.hubUrl, state.adminToken, wsMain, runDir)
+        if (hasClip('workers') && sshDaemon) {
+          console.log('Capturing remote-worker & SSH workflow clips (light & dark) ...')
+          await captureRemoteWorkersClip(
+            videoBrowser,
+            state.hubUrl,
+            state.adminToken,
+            state.workerId,
+            wsMain,
+            sshDaemon,
+            runDir,
+          )
         }
       }
 
@@ -2212,6 +2628,8 @@ async function main(): Promise<void> {
         ? suiteStop()
         : Promise.resolve(),
     ])
+    if (sshDaemon)
+      await sshDaemon.stop().catch(() => {})
     rmSync(runDir, { recursive: true, force: true })
   }
 }

@@ -972,7 +972,40 @@ CREATE TABLE semantic_event_entries (
 );
 CREATE INDEX semantic_event_age_idx ON semantic_event_entries (observed_unix_millis, tab_type, tab_id, sequence);
 
+-- Saved SSH hosts supervised by this Worker. Scoped by (owner_user_id, hub_url)
+-- so re-registering the same Worker data directory under another user or Hub
+-- never exposes or reconnects a previous owner's SSH hosts.
+-- binary_source (1..4) and transport_mode (1..3) store SshBinarySource and
+-- SshTransportMode proto ordinals; enum_column_numbering_test.go pins both ranges.
+CREATE TABLE ssh_hosts (
+    id                TEXT PRIMARY KEY NOT NULL CHECK (id <> ''),
+    owner_user_id     TEXT NOT NULL CHECK (owner_user_id <> ''),
+    hub_url           TEXT NOT NULL CHECK (hub_url <> ''),
+    target_hash       TEXT NOT NULL CHECK (target_hash <> ''),
+    config_payload    TEXT NOT NULL CHECK (config_payload <> ''),
+    binary_source     INTEGER NOT NULL DEFAULT 1
+                      CHECK (typeof(binary_source) = 'integer')
+                      CHECK (binary_source BETWEEN 1 AND 4),
+    transport_mode    INTEGER NOT NULL DEFAULT 1
+                      CHECK (typeof(transport_mode) = 'integer')
+                      CHECK (transport_mode BETWEEN 1 AND 3),
+    auto_connect      INTEGER NOT NULL DEFAULT 0 CHECK (auto_connect IN (0, 1)),
+    worker_id         TEXT NOT NULL DEFAULT '',
+    created_at        DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    updated_at        DATETIME NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ', 'now')),
+    last_connected_at DATETIME,
+    UNIQUE (owner_user_id, hub_url, target_hash)
+);
+CREATE INDEX idx_ssh_hosts_owner_hub
+    ON ssh_hosts(owner_user_id, hub_url, created_at);
+-- Partial index enforces unique non-empty worker_id per (owner_user_id, hub_url);
+-- queries filtering by worker_id repeat `AND worker_id <> ''` (pinned by partial_index_test.go).
+CREATE UNIQUE INDEX idx_ssh_hosts_worker
+    ON ssh_hosts(owner_user_id, hub_url, worker_id)
+    WHERE worker_id <> '';
+
 -- +goose Down
+DROP TABLE IF EXISTS ssh_hosts;
 DROP TRIGGER IF EXISTS semantic_event_agent_closed;
 DROP TRIGGER IF EXISTS semantic_event_terminal_closed;
 DROP TABLE IF EXISTS semantic_event_entries;

@@ -221,11 +221,12 @@ func sendHostedTabError(sender channel.ResponseWriter, tabID string, err error) 
 // WatchWorkerPrivateEvents sends before any live event: one
 // TabPayloadRegistered for each payload row of owner, then one
 // TabStatusChanged for each of owner's tabs whose status is set, then one
-// TabTunnelsChanged when owner has an open tab tunnel session.
+// TabTunnelsChanged when owner has an open tab tunnel session, then one
+// SshHostsChanged when SSH supervision is enabled on this Worker.
 //
-// A failed payload read still sends the statuses and the tunnel sessions. They
-// live in memory, and a busy database must not hide them; the payloads arrive
-// again on the next subscription, as before.
+// A failed payload read still sends the statuses, tunnel sessions, and SSH
+// hosts. A failed SSH host read omits SshHostsChanged rather than emitting an
+// empty list that would clear the client's cached inventory.
 func (svc *Service) privateEventsSnapshot(ctx context.Context, owner userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
 	payloads, err := svc.TabPayloads.SnapshotForOwner(ctx, owner)
 	if err != nil {
@@ -236,5 +237,6 @@ func (svc *Service) privateEventsSnapshot(ctx context.Context, owner userid.User
 		payloads = nil
 	}
 	events := append(payloads, svc.TabStatuses.snapshotFor(owner)...)
-	return append(events, svc.TabTunnels.snapshotFor(owner)...)
+	events = append(events, svc.TabTunnels.snapshotFor(owner)...)
+	return append(events, svc.snapshotSshHostsForPrivateEvents(ctx, owner)...)
 }

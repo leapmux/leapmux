@@ -1,0 +1,150 @@
+syntax = "proto3";
+package leapmux.v1;
+
+import "leapmux/v1/access.proto";
+import "leapmux/v1/ssh_types.proto";
+
+// SshHostService manages SSH-hosted Workers supervised by a gateway Worker
+// inside an E2EE channel. Enabled by default on standalone, Solo/Dev, and
+// Desktop local Workers (disabled by default on SSH-bootstrapped remote Workers
+// via --ssh-enabled=false). When disabled, all mutating, probing, and discovery
+// RPCs return FailedPrecondition.
+service SshHostService {
+  option (leapmux.v1.host) = SERVICE_HOST_WORKER;
+
+  rpc ListSshHosts(ListSshHostsRequest) returns (ListSshHostsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_READ };
+  }
+  rpc CreateSshHost(CreateSshHostRequest) returns (CreateSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc UpdateSshHost(UpdateSshHostRequest) returns (UpdateSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc DeleteSshHost(DeleteSshHostRequest) returns (DeleteSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc ConnectSshHost(ConnectSshHostRequest) returns (ConnectSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc DisconnectSshHost(DisconnectSshHostRequest) returns (DisconnectSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc TestSshHost(TestSshHostRequest) returns (TestSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc TrustSshHostKey(TrustSshHostKeyRequest) returns (TrustSshHostKeyResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc DiscoverSshConfigHosts(DiscoverSshConfigHostsRequest) returns (DiscoverSshConfigHostsResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+  rpc EnsureSshHost(EnsureSshHostRequest) returns (EnsureSshHostResponse) {
+    option (leapmux.v1.access) = { scope: SCOPE_WORKER_ADMIN };
+  }
+}
+
+message ListSshHostsRequest {}
+message ListSshHostsResponse {
+  repeated SshHost hosts = 1;
+}
+
+// SshConnectOptions carries optional connect directives shared by
+// CreateSshHost (when connect_now is true), ConnectSshHost, and EnsureSshHost.
+message SshConnectOptions {
+  bool trust_host_key = 1;
+  // Required whenever trust_host_key is true (from UI or interactive confirm);
+  // refuses trust with HOST_KEY_CHANGED if the probed server key differs.
+  string expected_host_key_fingerprint = 2;
+  // When true, wait until the remote Worker finishes bootstrap/registration and
+  // reports its worker_id (the caller verifies Hub Worker liveness separately).
+  bool wait_bootstrapped = 3;
+  // Optional client-minted one-time Hub registration key for first bootstrap or
+  // stale-state recovery.
+  string registration_key = 4;
+  // True when the caller verified host.worker_id is absent from Hub and wants
+  // remote state.json replaced using registration_key (rejected unless
+  // registration_key is non-empty).
+  bool reset_stale_registration = 5;
+}
+
+message CreateSshHostRequest {
+  SshHostConfig config = 1;
+  bool connect_now = 2;
+  // Connect directives honored when connect_now is true. Rejected with
+  // InvalidArgument if non-empty when connect_now is false.
+  SshConnectOptions options = 3;
+}
+message CreateSshHostResponse {
+  SshHost host = 1;
+}
+
+message UpdateSshHostRequest {
+  string id = 1;
+  SshHostConfig config = 2;
+}
+message UpdateSshHostResponse {
+  SshHost host = 1;
+}
+
+message DeleteSshHostRequest {
+  string id = 1;
+  bool stop_remote_worker = 2;
+}
+message DeleteSshHostResponse {}
+
+message ConnectSshHostRequest {
+  string id = 1;
+  SshConnectOptions options = 2;
+  // When true, atomically tear down any existing bridge or in-flight connect
+  // attempt (without stopping the remote Worker) and start a fresh connection.
+  bool force_reconnect = 3;
+}
+message ConnectSshHostResponse {
+  SshHost host = 1;
+}
+
+message DisconnectSshHostRequest {
+  string id = 1;
+  bool stop_remote_worker = 2;
+}
+message DisconnectSshHostResponse {
+  SshHost host = 1;
+}
+
+message TestSshHostRequest {
+  SshHostConfig config = 1;
+  bool trust_host_key = 2;
+  string expected_host_key_fingerprint = 3;
+}
+message TestSshHostResponse {
+  SshTestResult result = 1;
+}
+
+message TrustSshHostKeyRequest {
+  SshHostConfig config = 1;
+  // When false, inspects known_hosts and probes the remote host key without writing.
+  // When true, writes the probed key into known_hosts only if its fingerprint matches
+  // expected_host_key_fingerprint and the existing known_hosts state is not CHANGED.
+  bool trust = 2;
+  string expected_host_key_fingerprint = 3;
+}
+message TrustSshHostKeyResponse {
+  SshHostKeyResult result = 1;
+}
+
+message DiscoverSshConfigHostsRequest {}
+message DiscoverSshConfigHostsResponse {
+  repeated SshConfigHost hosts = 1;
+  bool ssh_available = 2;
+  string ssh_version = 3;
+}
+
+message EnsureSshHostRequest {
+  SshHostConfig config = 1;
+  SshConnectOptions options = 2;
+}
+message EnsureSshHostResponse {
+  SshHost host = 1;
+  bool created = 2;
+}

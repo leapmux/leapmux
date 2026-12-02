@@ -721,17 +721,61 @@ func (s *RPCSession) handleRequest(ctx context.Context, req *desktoppb.Request, 
 	case *desktoppb.Request_CancelProxyHttp:
 		s.writeErrOrOK(id, s.proxyRequests.cancel(m.CancelProxyHttp.GetRequestId()))
 
-	case *desktoppb.Request_InspectSoloBusyWork:
-		busy, err := s.app.InspectSoloBusyWork(ctx)
+	case *desktoppb.Request_InspectLocalBusyWork:
+		busy, err := s.app.InspectLocalBusyWork(ctx)
 		if err != nil {
 			s.writeError(id, err)
 			return
 		}
 		s.writeResponse(&desktoppb.Response{
 			Id: id,
-			Result: &desktoppb.Response_InspectSoloBusyWork{
-				InspectSoloBusyWork: busyWorkToProto(busy),
+			Result: &desktoppb.Response_InspectLocalBusyWork{
+				InspectLocalBusyWork: busyWorkToProto(busy),
 			},
+		})
+
+	case *desktoppb.Request_GetLocalWorkerStatus:
+		resp, err := s.app.GetLocalWorkerStatus(m.GetLocalWorkerStatus)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_GetLocalWorkerStatus{GetLocalWorkerStatus: resp},
+		})
+
+	case *desktoppb.Request_SetLocalWorkerEnabled:
+		resp, err := s.app.SetLocalWorkerEnabled(ctx, m.SetLocalWorkerEnabled)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_SetLocalWorkerEnabled{SetLocalWorkerEnabled: resp},
+		})
+
+	case *desktoppb.Request_ReconcileLocalWorker:
+		resp, err := s.app.ReconcileLocalWorker(ctx, m.ReconcileLocalWorker)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_ReconcileLocalWorker{ReconcileLocalWorker: resp},
+		})
+
+	case *desktoppb.Request_ResetLocalWorker:
+		resp, err := s.app.ResetLocalWorker(m.ResetLocalWorker)
+		if err != nil {
+			s.writeError(id, err)
+			return
+		}
+		s.writeResponse(&desktoppb.Response{
+			Id:     id,
+			Result: &desktoppb.Response_ResetLocalWorker{ResetLocalWorker: resp},
 		})
 
 	default:
@@ -822,7 +866,7 @@ func tunnelKeyMismatchToProto(m *TunnelKeyMismatch) *desktoppb.TunnelWorkerKeyMi
 	}
 }
 
-func busyWorkToProto(busy busywork.Snapshot) *desktoppb.InspectSoloBusyWorkResponse {
+func busyWorkToProto(busy busywork.Snapshot) *desktoppb.InspectLocalBusyWorkResponse {
 	agents := make([]*desktoppb.BusyAgentWork, len(busy.Agents))
 	for i, a := range busy.Agents {
 		agents[i] = &desktoppb.BusyAgentWork{
@@ -848,7 +892,7 @@ func busyWorkToProto(busy busywork.Snapshot) *desktoppb.InspectSoloBusyWorkRespo
 			TotalCount: t.TotalCount,
 		}
 	}
-	return &desktoppb.InspectSoloBusyWorkResponse{
+	return &desktoppb.InspectLocalBusyWorkResponse{
 		Agents:    agents,
 		Terminals: terminals,
 	}

@@ -124,11 +124,12 @@ const noPromptEnv = "LEAPMUX_CONTROL_NO_PROMPT"
 // promptsAllowed reports whether this process may open a prompt that ends
 // only when a person acts on os.Stdin.
 func promptsAllowed() bool {
-	return promptsAllowedFor(os.Stdin)
+	return PromptsAllowedFor(os.Stdin)
 }
 
-// promptsAllowedFor reports whether this process may open a prompt on in.
-func promptsAllowedFor(in *os.File) bool {
+// PromptsAllowedFor reports whether this process may open an interactive
+// prompt on in, honoring LEAPMUX_CONTROL_NO_PROMPT and terminal detection.
+func PromptsAllowedFor(in *os.File) bool {
 	return os.Getenv(noPromptEnv) == "" && cli.IsTerminalFile(in)
 }
 

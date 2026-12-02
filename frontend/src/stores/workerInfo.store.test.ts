@@ -89,6 +89,27 @@ describe('workerInfoStore', () => {
     })
   })
 
+  it('hydrates sshHostsEnabled and sshAvailable from GetWorkerSystemInfoResponse', async () => {
+    await createRoot(async (dispose) => {
+      const id = uniqueWorkerId()
+      mockGetWorkerSystemInfo.mockResolvedValueOnce(makeRespFor(id, {
+        sshHostsEnabled: true,
+        sshAvailable: true,
+      }))
+
+      const store = createWorkerInfoStore()
+      const info = await store.fetchWorkerInfo(id)
+
+      expect(info?.sshHostsEnabled).toBe(true)
+      expect(info?.sshAvailable).toBe(true)
+      expect(store.workerInfo(id)?.sshHostsEnabled).toBe(true)
+      expect(store.workerInfo(id)?.sshAvailable).toBe(true)
+      expect((await getWorkerInfo(id))?.sshHostsEnabled).toBe(true)
+      expect((await getWorkerInfo(id))?.sshAvailable).toBe(true)
+      dispose()
+    })
+  })
+
   it('stores an empty build when the reply has no build message', async () => {
     await createRoot(async (dispose) => {
       const id = uniqueWorkerId()
@@ -645,5 +666,56 @@ describe('workerInfo feeds a projection that can tell a change happened', () => 
       ).toBe(false)
       dispose()
     })
+  })
+
+  it('refreshes freshness TTL on an expired equal refetch without notifying subscribers or repeating RPCs', async () => {
+    let now = Date.parse('2026-12-01T00:00:00Z')
+    const nowSpy = vi.spyOn(Date, 'now').mockImplementation(() => now)
+    try {
+      await createRoot(async (dispose) => {
+        const id = uniqueWorkerId()
+        const payload = makeRespFor(id, { sshHostsEnabled: true, sshAvailable: true })
+        mockGetWorkerSystemInfo
+          .mockResolvedValueOnce(payload)
+          .mockResolvedValueOnce(payload)
+          .mockResolvedValueOnce(makeRespFor(id, { sshHostsEnabled: false, sshAvailable: true }))
+
+        const store = createWorkerInfoStore()
+        await store.fetchWorkerInfo(id)
+        expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(1)
+
+        let notifications = 0
+        createEffect(() => {
+          void store.workerInfo(id)
+          notifications++
+        })
+        expect(notifications).toBe(1)
+
+        // Advance past FRESH_TTL_MS (60s) and refetch identical payload.
+        now += 65_000
+        await store.fetchWorkerInfo(id)
+        expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(2)
+        // Identical system info must not re-notify reactive subscribers.
+        expect(notifications).toBe(1)
+
+        // Subsequent fetch 1s later must hit the refreshed freshness window instead of firing a 3rd RPC.
+        now += 1_000
+        await store.fetchWorkerInfo(id)
+        expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(2)
+
+        // After another TTL expiration, a capability change (sshHostsEnabled: true -> false) updates and notifies.
+        now += 65_000
+        const updated = await store.fetchWorkerInfo(id)
+        expect(mockGetWorkerSystemInfo).toHaveBeenCalledTimes(3)
+        expect(updated?.sshHostsEnabled).toBe(false)
+        expect(store.workerInfo(id)?.sshHostsEnabled).toBe(false)
+        expect(notifications).toBe(2)
+
+        dispose()
+      })
+    }
+    finally {
+      nowSpy.mockRestore()
+    }
   })
 })

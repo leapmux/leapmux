@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,8 +20,9 @@ import (
 const pinOpTimeout = 10 * time.Second
 
 func newWorkerCommand() *cobra.Command {
+	workerReadPolicy := commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow}
 	return cli.SetAliases(cli.Group("worker", "List workers, read what they report, and register new ones",
-		cli.NewLeaf(cli.Leaf{
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:     "list",
 			Aliases: []string{"ls"},
 			Short:   "List your workers with their names",
@@ -28,8 +30,8 @@ func newWorkerCommand() *cobra.Command {
 				{Command: "leapmux worker list"},
 			},
 			Run: runWorkerList,
-		}),
-		cli.NewLeaf(cli.Leaf{
+		}), commandSshPolicy{temporary: temporarySshAllow}),
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "get [worker]",
 			Short: "Show what the hub knows about a worker (default: the worker of this tab)",
 			Examples: []cli.Example{
@@ -38,8 +40,8 @@ func newWorkerCommand() *cobra.Command {
 			},
 			Complete: completeTargets,
 			Run:      runWorkerGet,
-		}),
-		cli.NewLeaf(cli.Leaf{
+		}), workerReadPolicy),
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "info [worker]",
 			Short: "Show what an online worker reports about itself: name, OS, home and build",
 			Examples: []cli.Example{
@@ -47,8 +49,8 @@ func newWorkerCommand() *cobra.Command {
 			},
 			Complete: completeTargets,
 			Run:      runWorkerInfo,
-		}),
-		cli.NewLeaf(cli.Leaf{
+		}), workerReadPolicy),
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "ping [worker]",
 			Short: "Measure end-to-end encrypted round-trip latency to an online worker",
 			Examples: []cli.Example{
@@ -57,7 +59,7 @@ func newWorkerCommand() *cobra.Command {
 			},
 			Complete: completeTargets,
 			Run:      runWorkerPing,
-		}),
+		}), workerReadPolicy),
 		cli.NewLeaf(cli.Leaf{
 			Use:         "deregister <worker>",
 			Aliases:     []string{"rm"},
@@ -159,6 +161,7 @@ type workerRow struct {
 	// reports nothing, so its name is empty.
 	Name         string `json:"name,omitempty" table:"NAME"`
 	Online       bool   `json:"online" table:"ONLINE,state"`
+	SshTarget    string `json:"ssh_target,omitempty" table:"SSH TARGET"`
 	LastSeenAt   string `json:"last_seen_at,omitempty" table:"LAST SEEN,dim"`
 	CreatedAt    string `json:"created_at,omitempty"`
 	RegisteredBy string `json:"registered_by,omitempty"`
@@ -167,11 +170,12 @@ type workerRow struct {
 	AutoRegistered bool `json:"auto_registered"`
 }
 
-func workerRowOf(w *leapmuxv1.Worker, name string) workerRow {
+func workerRowOf(w *leapmuxv1.Worker, name, sshTarget string) workerRow {
 	return workerRow{
 		ID:             w.GetId(),
 		Name:           name,
 		Online:         w.GetOnline(),
+		SshTarget:      sshTarget,
 		LastSeenAt:     formatTime(w.GetLastSeenAt()),
 		CreatedAt:      formatTime(w.GetCreatedAt()),
 		RegisteredBy:   w.GetRegisteredBy(),
@@ -182,6 +186,136 @@ func workerRowOf(w *leapmuxv1.Worker, name string) workerRow {
 // workerList is the result of `worker list`.
 type workerList struct {
 	Workers []workerRow `json:"workers"`
+}
+
+func (l workerList) DefaultHiddenColumns() []string {
+	for _, w := range l.Workers {
+		if w.SshTarget != "" {
+			return nil
+		}
+	}
+	return []string{"ssh_target"}
+}
+
+func sshHostStateRank(state leapmuxv1.SshHostState) int {
+	switch state {
+	case leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED:
+		return 3
+	case leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTING, leapmuxv1.SshHostState_SSH_HOST_STATE_RECONNECTING:
+		return 2
+	default:
+		return 1
+	}
+}
+
+func indexSshTargetsByWorkerID(hosts []*leapmuxv1.SshHost) map[string]string {
+	targets := make(map[string]string, len(hosts))
+	ranks := make(map[string]int, len(hosts))
+	for _, h := range hosts {
+		wid := strings.TrimSpace(h.GetWorkerId())
+		t := strings.TrimSpace(h.GetConfig().GetTarget())
+		if wid == "" || t == "" {
+			continue
+		}
+		rank := sshHostStateRank(h.GetStatus().GetState())
+		if prev, exists := ranks[wid]; !exists || rank > prev {
+			targets[wid] = t
+			ranks[wid] = rank
+		}
+	}
+	return targets
+}
+
+func localSavedSshTargets(ctx context.Context, peer control.Peer) map[string]string {
+	hc, ok := peer.(*control.HubClient)
+	if !ok {
+		return map[string]string{}
+	}
+	mgr, err := control.NewLocalSshManager(hc, nil)
+	if err != nil {
+		return map[string]string{}
+	}
+	localHosts, err := mgr.ListSaved(ctx)
+	if err != nil {
+		return map[string]string{}
+	}
+	return indexSshTargetsByWorkerID(localHosts)
+}
+
+// probeWorkerNamesAndSshTargets probes online Workers once per Worker over a
+// shared E2EE channel to collect both display names (GetWorkerSystemInfo) and
+// linked SSH host targets (SshHostService.ListSshHosts on SSH-capable gateways).
+// When zero online SSH gateways respond, a HubClient falls back to the local
+// CLI ssh-hosts.json store.
+func probeWorkerNamesAndSshTargets(ctx context.Context, peer control.Peer, workers []*leapmuxv1.Worker) (map[string]string, map[string]string) {
+	names := map[string]string{}
+	hasOnline := false
+	for _, w := range workers {
+		if w.GetOnline() {
+			hasOnline = true
+			break
+		}
+	}
+	if !hasOnline {
+		return names, localSavedSshTargets(ctx, peer)
+	}
+
+	type probeResult struct {
+		workerID string
+		name     string
+		gateway  bool
+		hosts    []*leapmuxv1.SshHost
+	}
+	results := make([]probeResult, len(workers))
+
+	probeOnlineWorkers(ctx, peer, workers, workerProbeOptions{
+		limit: sshGatewayProbeLimit,
+	}, func(probeCtx context.Context, idx int, w *leapmuxv1.Worker, call workerCall, openErr error) {
+		res := probeResult{workerID: w.GetId()}
+		if openErr != nil {
+			results[idx] = res
+			return
+		}
+		var info leapmuxv1.GetWorkerSystemInfoResponse
+		if err := call.Call(probeCtx, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, &info); err != nil {
+			results[idx] = res
+			return
+		}
+		res.name = info.GetName()
+		if info.GetSshHostsEnabled() {
+			res.gateway = true
+			listCtx, cancel := context.WithTimeout(probeCtx, sshGatewayProbeTimeout)
+			defer cancel()
+			var listResp leapmuxv1.ListSshHostsResponse
+			if err := call.Call(listCtx, leapmuxv1connect.SshHostServiceListSshHostsProcedure, &leapmuxv1.ListSshHostsRequest{}, &listResp); err == nil {
+				res.hosts = listResp.GetHosts()
+			}
+		}
+		results[idx] = res
+	})
+
+	slices.SortFunc(results, func(a, b probeResult) int {
+		return strings.Compare(a.workerID, b.workerID)
+	})
+
+	gatewayCount := 0
+	var allHosts []*leapmuxv1.SshHost
+	for _, res := range results {
+		if res.workerID == "" {
+			continue
+		}
+		if res.name != "" {
+			names[res.workerID] = res.name
+		}
+		if res.gateway {
+			gatewayCount++
+			allHosts = append(allHosts, res.hosts...)
+		}
+	}
+	if gatewayCount > 0 {
+		return names, indexSshTargetsByWorkerID(allHosts)
+	}
+	return names, localSavedSshTargets(ctx, peer)
 }
 
 // runWorkerList prints EVERY worker the caller owns, with the name that
@@ -197,10 +331,16 @@ func runWorkerList(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	names := s.listing().WorkerNames(s.ctx, workers)
+	var (
+		names      map[string]string
+		sshTargets map[string]string
+	)
+	if len(workers) > 0 {
+		names, sshTargets = probeWorkerNamesAndSshTargets(s.ctx, s.c, workers)
+	}
 	rows := make([]workerRow, 0, len(workers))
 	for _, w := range workers {
-		rows = append(rows, workerRowOf(w, names[w.GetId()]))
+		rows = append(rows, workerRowOf(w, names[w.GetId()], sshTargets[w.GetId()]))
 	}
 	return workerList{Workers: rows}, nil
 }
@@ -229,18 +369,33 @@ func (s *session) resolveOptionalWorker(arg string) (string, error) {
 	return s.workerScope()
 }
 
+type resolvedWorkerForGet struct {
+	workerID   string
+	worker     *leapmuxv1.Worker
+	name       string
+	nameLoaded bool
+	sshTarget  string
+}
+
 // resolveWorkerForGet resolves the optional [worker] argument and returns any
-// hub worker record and display name that resolution already fetched, so
-// runWorkerGet avoids redundant GetWorker and GetWorkerSystemInfo RPCs.
-func (s *session) resolveWorkerForGet(arg string) (workerID string, worker *leapmuxv1.Worker, name string, nameQueried bool, err error) {
+// hub worker record, display name, and SSH target already learned during
+// resolution, so runWorkerGet avoids redundant RPCs and E2EE handshakes.
+func (s *session) resolveWorkerForGet(arg string) (resolvedWorkerForGet, error) {
 	if strings.TrimSpace(arg) == "" {
-		workerID, err = s.workerScope()
-		return workerID, nil, "", false, err
+		workerID, err := s.workerScope()
+		if err != nil {
+			return resolvedWorkerForGet{}, err
+		}
+		return resolvedWorkerForGet{
+			workerID:  workerID,
+			sshTarget: s.resolvedSshTargetFor(workerID),
+		}, nil
 	}
 	var (
 		listedWorkers []*leapmuxv1.Worker
 		fetchedNames  map[string]string
 		queriedNames  map[string]struct{}
+		sshTargets    map[string]string
 	)
 	listing := s.listing()
 	rawWorkers := listing.Workers
@@ -260,9 +415,8 @@ func (s *session) resolveWorkerForGet(arg string) (workerID string, worker *leap
 			return workers, listErr
 		}
 	}
-	rawNames := listing.WorkerNames
 	listing.WorkerNames = func(ctx context.Context, workers []*leapmuxv1.Worker) map[string]string {
-		names := rawNames(ctx, workers)
+		names, targets := probeWorkerNamesAndSshTargets(ctx, s.c, workers)
 		if fetchedNames == nil {
 			fetchedNames = map[string]string{}
 			queriedNames = map[string]struct{}{}
@@ -273,20 +427,32 @@ func (s *session) resolveWorkerForGet(arg string) (workerID string, worker *leap
 		for id, n := range names {
 			fetchedNames[id] = n
 		}
+		sshTargets = targets
 		return names
 	}
 	target, err := resolve.Canonical(s.ctx, listing, resolve.KindWorker, arg)
 	if err != nil {
-		return "", nil, "", false, err
+		return resolvedWorkerForGet{}, err
 	}
+	var worker *leapmuxv1.Worker
 	for _, w := range listedWorkers {
 		if w.GetId() == target.ID {
 			worker = w
 			break
 		}
 	}
-	_, nameQueried = queriedNames[target.ID]
-	return target.ID, worker, fetchedNames[target.ID], nameQueried, nil
+	_, nameLoaded := queriedNames[target.ID]
+	sshTarget := sshTargets[target.ID]
+	if sshTarget == "" {
+		sshTarget = s.resolvedSshTargetFor(target.ID)
+	}
+	return resolvedWorkerForGet{
+		workerID:   target.ID,
+		worker:     worker,
+		name:       fetchedNames[target.ID],
+		nameLoaded: nameLoaded,
+		sshTarget:  sshTarget,
+	}, nil
 }
 
 // runWorkerGet prints the hub's row of one worker, which the hub answers
@@ -297,21 +463,23 @@ func runWorkerGet(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	workerID, worker, name, nameQueried, err := s.resolveWorkerForGet(inv.Arg("worker"))
+	resolved, err := s.resolveWorkerForGet(inv.Arg("worker"))
 	if err != nil {
 		return nil, err
 	}
+	worker := resolved.worker
 	if worker == nil {
 		var resp leapmuxv1.GetWorkerResponse
-		if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure, &leapmuxv1.GetWorkerRequest{WorkerId: workerID}, &resp); err != nil {
+		if err := hubCallUnary(s.ctx, s.c, leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure, &leapmuxv1.GetWorkerRequest{WorkerId: resolved.workerID}, &resp); err != nil {
 			return nil, err
 		}
 		worker = resp.GetWorker()
 	}
-	if worker.GetOnline() && !nameQueried {
-		name = fetchWorkerNames(s.ctx, s.c, []string{workerID})[workerID]
+	name := resolved.name
+	if worker.GetOnline() && !resolved.nameLoaded {
+		name = fetchWorkerNames(s.ctx, s.c, []string{resolved.workerID})[resolved.workerID]
 	}
-	return workerRowOf(worker, name), nil
+	return workerRowOf(worker, name, resolved.sshTarget), nil
 }
 
 // workerInfo is what a worker reports about itself.
@@ -419,17 +587,41 @@ func runWorkerDeregister(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	defer s.Close()
-	target, err := s.resolveOne(resolve.KindWorker, inv.Arg("worker"))
-	if err != nil {
-		return nil, err
+	workerArg := strings.TrimSpace(inv.Arg("worker"))
+	var workerID string
+	if sshTarget, isSsh := resolve.StripSshPrefix(workerArg); isSsh {
+		// Resolve saved SSH host read-only so deregistering never dials or
+		// bootstraps the remote host, and works even when the host is offline.
+		if sshTarget == "" {
+			return nil, cli.Usagef(`"ssh:" needs an SSH target after the colon`)
+		}
+		viaRef, viaChanged := explicitViaWorker(inv.Command)
+		entries, _, _, lErr := listManagedSshHosts(s.ctx, c, viaRef, viaChanged)
+		if lErr != nil {
+			return nil, lErr
+		}
+		entry, rErr := resolveManagedSshHost(entries, sshTarget)
+		if rErr != nil {
+			return nil, rErr
+		}
+		workerID = strings.TrimSpace(entry.Host.GetWorkerId())
+		if workerID == "" {
+			return nil, cli.Newf(cli.CodeNotFound, "SSH host %q has no registered Worker", sshTarget)
+		}
+	} else {
+		target, rErr := s.resolveOne(resolve.KindWorker, workerArg)
+		if rErr != nil {
+			return nil, rErr
+		}
+		workerID = target.ID
 	}
-	if _, err := c.WorkerManagementService().DeregisterWorker(s.ctx, &leapmuxv1.DeregisterWorkerRequest{WorkerId: target.ID}); err != nil {
+	if _, err := c.WorkerManagementService().DeregisterWorker(s.ctx, &leapmuxv1.DeregisterWorkerRequest{WorkerId: workerID}); err != nil {
 		return nil, err
 	}
 	return struct {
 		ID           string `json:"id"`
 		Deregistered bool   `json:"deregistered"`
-	}{ID: target.ID, Deregistered: true}, nil
+	}{ID: workerID, Deregistered: true}, nil
 }
 
 func runWorkerKeyExtend(inv *cli.Invocation) (any, error) {

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -23,6 +24,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/util/sqlitedb"
 	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/internal/util/userid"
@@ -438,6 +440,10 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 
 	sqlDB := newServiceTestDB(t)
 
+	hubEndpoint, err := hubtransport.New("https://hub.example.test")
+	require.NoError(t, err)
+	t.Cleanup(hubEndpoint.CloseIdleConnections)
+
 	cfg := Config{
 		Channels:                   channel.NewManager("worker-test", nil, 0, nil, nil, 0, 0),
 		Send:                       func(*leapmuxv1.ConnectRequest) error { return nil },
@@ -448,6 +454,12 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 		DataDir:                    "/data/x",
 		WorkerID:                   "worker-1",
 		Name:                       "display-name",
+		ControlCLI:                 "/usr/local/bin/leapmux",
+		HubEndpoint:                hubEndpoint,
+		EncryptionMode:             "classic",
+		SshEnabled:                 true,
+		HubBridgeDial:              func(context.Context) (net.Conn, error) { return nil, nil },
+		DirectHubURL:               func(context.Context) string { return "https://hub.example.test" },
 		SeedRegisteredBy:           "user-1",
 		AgentStartupTimeout:        11 * time.Second,
 		APITimeout:                 7 * time.Second,
@@ -471,6 +483,7 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 	}
 
 	svc := New(cfg)
+	t.Cleanup(svc.Shutdown)
 
 	assert.Same(t, sqlDB, svc.DB)
 	assert.Same(t, cfg.Agents, svc.Agents)
@@ -483,6 +496,13 @@ func TestNew_CarriesEveryConfigField(t *testing.T) {
 	assert.Equal(t, "/data/x", svc.DataDir)
 	assert.Equal(t, "worker-1", svc.WorkerID)
 	assert.Equal(t, "display-name", svc.Name)
+	assert.Equal(t, "/usr/local/bin/leapmux", svc.ControlCLI)
+	assert.Same(t, hubEndpoint, svc.HubEndpoint)
+	assert.Equal(t, "classic", svc.EncryptionMode)
+	assert.True(t, svc.SshEnabled)
+	assert.NotNil(t, svc.HubBridgeDial)
+	assert.NotNil(t, svc.DirectHubURL)
+	assert.NotNil(t, svc.sshSupervisor)
 	assert.Equal(t, 11*time.Second, svc.AgentStartupTimeout)
 	assert.Equal(t, 7*time.Second, svc.APITimeout)
 	assert.True(t, svc.UseLoginShell)

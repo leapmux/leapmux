@@ -410,16 +410,17 @@ func TestLocalOnlyCommandsExistInRootTree(t *testing.T) {
 	t.Parallel()
 	root := newRootCommand(testCLIRunners(t))
 	wantLocal := map[string]bool{
-		"daemon":     true,
-		"up":         true,
-		"down":       true,
-		"recover":    true,
-		"context":    true,
-		"guide":      true,
-		"version":    true,
-		"commands":   true,
-		"completion": true,
-		"help":       true,
+		"_ssh-bridge": true,
+		"daemon":      true,
+		"up":          true,
+		"down":        true,
+		"recover":     true,
+		"context":     true,
+		"guide":       true,
+		"version":     true,
+		"commands":    true,
+		"completion":  true,
+		"help":        true,
 	}
 	seenLocal := map[string]bool{}
 	for _, child := range root.Commands() {
@@ -433,7 +434,7 @@ func TestLocalOnlyCommandsExistInRootTree(t *testing.T) {
 	// Subcommand-level declarative metadata drives handoff without hardcoded names.
 	skillCmd, _, err := root.Find([]string{"skill"})
 	require.NoError(t, err)
-	assert.Equal(t, []string{"worker"}, cli.LocalUnlessFlags(skillCmd))
+	assert.Equal(t, []string{"worker", "ssh"}, cli.LocalUnlessFlags(skillCmd))
 	for _, subName := range []string{"show", "diff"} {
 		sub, _, findErr := root.Find([]string{"skill", subName})
 		require.NoError(t, findErr)
@@ -570,6 +571,9 @@ func TestControlHandoffOptOutAndSubcommandAwareLocalOnly(t *testing.T) {
 			{"help", "skill"},
 			{"help", "skill", "install"},
 			{"help", "skill", "install", "--worker", "self"},
+			{"--ssh", "gpu-box", "skill", "show", "leapmux"},
+			{"--ssh", "gpu-box", "skill", "diff"},
+			{"help", "skill", "list", "--ssh", "gpu-box"},
 			{"auth", "list"},
 			{"auth", "ls"},
 			{"auth", "use", "https://hub.example"},
@@ -608,6 +612,11 @@ func TestControlHandoffOptOutAndSubcommandAwareLocalOnly(t *testing.T) {
 			{"skill", "status", "--worker", "self"},
 			{"skill", "st", "--worker", "self"},
 			{"skill", "uninstall", "--all", "--worker", "self"},
+			{"skill", "list", "--ssh", "gpu-box"},
+			{"--ssh", "gpu-box", "skill", "list"},
+			{"--ssh=gpu-box", "skill", "status"},
+			{"ssh", "list"},
+			{"ssh", "get", "gpu-box"},
 			{"auth"},
 			{"auth", "status"},
 			{"auth", "--hub", "https://hub.example", "status"},
@@ -646,13 +655,16 @@ func TestControlHandoffOptOutAndSubcommandAwareLocalOnly(t *testing.T) {
 			top := &cobra.Command{Use: "plugin"}
 			top.AddCommand(mid)
 			root := &cobra.Command{Use: "leapmux"}
+			root.PersistentFlags().String("remote", "", "")
 			root.AddCommand(top)
 			return root
 		}
 		ho := controlHandoff{root: buildTree}
 		assert.False(t, ho.actsOnControl([]string{"plugin", "catalog", "sync"}))
 		assert.True(t, ho.actsOnControl([]string{"plugin", "catalog", "sync", "--remote", "w1"}))
+		assert.True(t, ho.actsOnControl([]string{"--remote", "w1", "plugin", "catalog", "sync"}))
 		assert.False(t, ho.actsOnControl([]string{"plugin", "catalog", "inspect", "--remote", "w1"}))
+		assert.False(t, ho.actsOnControl([]string{"--remote", "w1", "plugin", "catalog", "inspect"}))
 		assert.False(t, ho.actsOnControl([]string{"plugin", "catalog", "--target", "--remote", "sync"}))
 		assert.False(t, ho.actsOnControl([]string{"plugin", "--help"}))
 		assert.False(t, ho.actsOnControl([]string{"help", "plugin", "catalog", "sync", "--remote", "w1"}))

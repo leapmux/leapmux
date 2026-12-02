@@ -220,47 +220,12 @@ func CeilingFor(kind BearerKind) authscope.ScopeSet {
 		// place that narrows it.
 		return authscope.EveryGrantableScope()
 	case BearerKindDelegation:
-		return delegationCeiling
+		// Single source of truth in internal/authscope so Hub delegation
+		// bearers and Worker local IPC share one ceiling. See
+		// delegation_procedures_test.go for the pinned Hub procedure surface.
+		return authscope.DelegationCeiling()
 	}
 	// An unknown kind reaches nothing. ParseBearer rejects one before this is
 	// called, so the branch is defence in depth.
 	return authscope.ScopeSet{}
 }
-
-// delegationCeiling is what a worker-minted delegation bearer may reach,
-// however wide the credential that spawned it was.
-//
-// It carries the guarantee the deleted delegationAllowedProcedures allowlist
-// used to carry: a bearer minted for a process that reads UNTRUSTED INPUT --
-// a coding agent acting on a prompt -- can never administer the hub, never
-// touch the account's own profile or credentials, and never administer the
-// account's workers. What it keeps from that allowlist is the hub surface:
-// reading and writing the layout document, reading workspaces and tabs, and
-// opening a channel to a worker.
-//
-// The terminal, file, git, agent and tunnel families widen it for the OTHER
-// door this credential opens: the cross-worker channel. A sibling worker's
-// dispatcher authenticates that channel with this bearer and restricts every
-// inner method to the scope it declares, so a ceiling without them broke
-// every cross-worker inner call -- a spawned agent could no longer close a
-// tab, read a file or push a branch on another worker, exactly the surface
-// the delegation path exists to serve. No hub Connect procedure declares any
-// of those scopes (only a HUB method derives a scope in procedureScopes), so
-// they widen no hub reach. The families that DO widen it -- worker:read and
-// workspace:write, which reach the worker-management and workspace verbs --
-// are recorded in delegation_procedures_test.go's newlyDelegationReachable
-// table: the test pins the delegation surface as the old allowlist PLUS that
-// recorded widening, and nothing else.
-var delegationCeiling = authscope.MustNew(
-	leapmuxv1.Scope_SCOPE_WORKSPACE_READ,
-	leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE,
-	leapmuxv1.Scope_SCOPE_WORKER_READ,
-	leapmuxv1.Scope_SCOPE_AGENT_READ,
-	leapmuxv1.Scope_SCOPE_AGENT_WRITE,
-	leapmuxv1.Scope_SCOPE_TERMINAL_READ,
-	leapmuxv1.Scope_SCOPE_TERMINAL_WRITE,
-	leapmuxv1.Scope_SCOPE_FILE_READ,
-	leapmuxv1.Scope_SCOPE_GIT_READ,
-	leapmuxv1.Scope_SCOPE_GIT_WRITE,
-	leapmuxv1.Scope_SCOPE_TUNNEL_OPEN,
-)

@@ -441,3 +441,57 @@ func TestPrivateEventsBus_StopRacesSubscribeAndPublish(t *testing.T) {
 		return nil
 	}))
 }
+
+func TestPrivateEventsBus_HasSubscribers(t *testing.T) {
+	t.Parallel()
+
+	bus := service.NewPrivateEventsBus()
+	alice := userid.MustNew("alice")
+	bob := userid.MustNew("bob")
+
+	assert.False(t, bus.HasSubscribers(userid.UserID{}), "zero owner never has subscribers")
+	assert.False(t, bus.HasSubscribers(alice), "unsubscribed owner reports false")
+
+	ctx, cancel := context.WithCancel(context.Background())
+	ready := make(chan struct{})
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_ = bus.SnapshotAndSubscribe(ctx, alice,
+			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+				close(ready)
+				return nil
+			},
+			func(*leapmuxv1.WorkerPrivateEvent) error { return nil },
+		)
+	}()
+	<-ready
+
+	assert.True(t, bus.HasSubscribers(alice), "active subscriber reports true for its owner")
+	assert.False(t, bus.HasSubscribers(bob), "active subscriber does not report true for another owner")
+
+	cancel()
+	<-done
+	assert.False(t, bus.HasSubscribers(alice), "canceled subscriber removes owner entry")
+
+	// After Stop, HasSubscribers reports false even while a subscriber's loop is tearing down.
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	ready2 := make(chan struct{})
+	done2 := make(chan struct{})
+	go func() {
+		defer close(done2)
+		_ = bus.SnapshotAndSubscribe(ctx2, alice,
+			func(userid.UserID) []*leapmuxv1.WorkerPrivateEvent {
+				close(ready2)
+				return nil
+			},
+			func(*leapmuxv1.WorkerPrivateEvent) error { return nil },
+		)
+	}()
+	<-ready2
+	assert.True(t, bus.HasSubscribers(alice))
+	bus.Stop()
+	assert.False(t, bus.HasSubscribers(alice), "stopped bus reports false")
+	<-done2
+}

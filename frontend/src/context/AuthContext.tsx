@@ -23,6 +23,7 @@ import { hubOrigin } from '~/lib/hubSite'
 import { createLogger } from '~/lib/logger'
 import { isAutoAuthenticated, isPasswordSetupGate, loadSystemInfo } from '~/lib/systemInfo'
 import { authenticateForChallenge, passkeyErrorMessage } from '~/lib/webauthn'
+import { sshHostsStore } from '~/stores/sshHosts.store'
 
 const log = createLogger('auth')
 
@@ -140,8 +141,8 @@ export interface AuthState {
   onAccountEnd: (listener: (account: StorageAccount) => void) => () => void
   loading: () => boolean
   error: () => string | null
-  tunnelResetError: () => string | null
-  retryTunnelReset: () => Promise<void>
+  desktopResetError: () => string | null
+  retryDesktopReset: () => Promise<void>
   /**
    * When the hub accepts another request for a verification email; undefined
    * when no cooldown is known.
@@ -404,12 +405,12 @@ export const AuthProvider: ParentComponent = (props) => {
     signal: trustController.signal,
   }
   const [trustScope, setTrustScopeSignal] = createSignal<WorkerTrustScope>(initialTrustScope)
-  const [tunnelResetError, setTunnelResetError] = createSignal<string | null>(null)
-  onCleanup(platformBridge.setTunnelTrustScope(() => untrack(trustScope)))
-  onCleanup(platformBridge.onTunnelResetStatusChange((failure) => {
-    setTunnelResetError(failure === null
+  const [desktopResetError, setDesktopResetError] = createSignal<string | null>(null)
+  onCleanup(platformBridge.setWorkerTrustScope(() => untrack(trustScope)))
+  onCleanup(platformBridge.onDesktopResetStatusChange((failure) => {
+    setDesktopResetError(failure === null
       ? null
-      : formatErrorMessage(failure, 'Desktop tunnel cleanup did not finish.'))
+      : formatErrorMessage(failure, 'Desktop session cleanup did not finish.'))
   }))
 
   /** Abort the live scope's signal. Its decisions are now cancellations. */
@@ -506,12 +507,17 @@ export const AuthProvider: ParentComponent = (props) => {
     if (advanceScope) {
       const outgoing = trustScope()
       if (outgoing.userId) {
-        // Install the native reset barrier before any successor can list or
-        // mutate tunnels. Auth can still finish if the sidecar refuses reset.
+        // Install the native reset barriers before any successor can list or
+        // mutate tunnels or the Desktop local Worker. Auth can still finish if
+        // the sidecar refuses reset.
         void platformBridge.resetTunnels(outgoing).catch((err: unknown) => {
           log.warn('Failed to reset desktop tunnels on identity change', err)
         })
+        void platformBridge.resetLocalWorker(outgoing).catch((err: unknown) => {
+          log.warn('Failed to reset desktop local Worker on identity change', err)
+        })
       }
+      sshHostsStore.reset()
       retireWorkerTrustScope()
       if (outgoing.userId)
         channelManager.closeAll()
@@ -555,8 +561,8 @@ export const AuthProvider: ParentComponent = (props) => {
     setBootPhase('initializing')
   }
 
-  const retryTunnelReset = async () => {
-    await platformBridge.retryTunnelReset()
+  const retryDesktopReset = async () => {
+    await platformBridge.retryDesktopReset()
   }
 
   /**
@@ -1133,8 +1139,8 @@ export const AuthProvider: ParentComponent = (props) => {
     onAccountEnd,
     loading,
     error,
-    tunnelResetError,
-    retryTunnelReset,
+    desktopResetError,
+    retryDesktopReset,
     verificationResendAvailableAt,
     elevationExpiresAt,
     elevateWithPassword,

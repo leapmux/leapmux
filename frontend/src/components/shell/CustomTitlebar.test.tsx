@@ -11,10 +11,11 @@ import { CustomTitlebar } from './CustomTitlebar'
 
 // Hoisted so the vi.mock factories below can close over them — vi.mock
 // runs above any top-level `const` in the file.
-const { initialMode, setShowAboutDialog, runtimeLocalSolo, detectedApps } = vi.hoisted(() => ({
+const { initialMode, setShowAboutDialog, runtimeLocalSolo, runtimeLocalWorkerId, detectedApps } = vi.hoisted(() => ({
   initialMode: { value: 'normal' as WindowMode },
   setShowAboutDialog: vi.fn(),
   runtimeLocalSolo: { value: false },
+  runtimeLocalWorkerId: { value: '' },
   detectedApps: { value: [] as ExternalApp[] },
 }))
 
@@ -34,13 +35,19 @@ vi.mock('~/api/platformBridge', async (importOriginal) => {
   return {
     ...actual,
     desktopHub: () => null,
+    localWorkerId: (caps: { localWorker?: boolean } | undefined = actual.getCapabilities()) => (caps?.localWorker
+      ? runtimeLocalWorkerId.value
+      : ''),
     getRuntimeState: () => Promise.resolve({
       shellMode: runtimeLocalSolo.value ? 'solo' : 'distributed',
       connected: true,
       hubUrl: '',
+      localWorkerRunning: Boolean(runtimeLocalWorkerId.value),
+      localWorkerId: runtimeLocalWorkerId.value,
       capabilities: {
         mode: runtimeLocalSolo.value ? 'tauri-desktop-solo' : 'tauri-desktop-distributed',
         tunnels: true,
+        localWorker: !runtimeLocalSolo.value,
         appControl: true,
         windowControl: true,
         systemPermissions: true,
@@ -280,6 +287,7 @@ describe('CustomTitlebar minimal variant', () => {
 describe('CustomTitlebar open-in-app slot', () => {
   beforeEach(() => {
     runtimeLocalSolo.value = false
+    runtimeLocalWorkerId.value = ''
     detectedApps.value = []
     localStorageClearForTests()
   })
@@ -306,5 +314,21 @@ describe('CustomTitlebar open-in-app slot', () => {
     // Render order: open-in-app first, then the left-sidebar toggle.
     const cmp = button.compareDocumentPosition(sidebarToggle!)
     expect(cmp & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+  })
+
+  it('shows the open-in-app button for Distributed local Worker tabs and hides it when localWorkingDir is absent', async () => {
+    runtimeLocalSolo.value = false
+    runtimeLocalWorkerId.value = 'dist-local'
+    detectedApps.value = [
+      editorApp('vscode', 'Visual Studio Code'),
+    ]
+
+    const local = renderTitlebar(() => '/home/u/proj')
+    await screen.findByTestId('open-in-app')
+    local.unmount()
+
+    const remote = renderTitlebar(() => undefined)
+    await new Promise(r => setTimeout(r, 0))
+    expect(remote.container.querySelector('[data-testid="open-in-app"]')).toBeNull()
   })
 })

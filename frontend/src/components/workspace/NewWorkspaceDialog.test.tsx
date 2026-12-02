@@ -1,13 +1,20 @@
 import type { WorkspaceStartPoint } from './workspaceStartPoint'
 import type { WorkspaceCreationSubmission } from '~/components/shell/useTabCreation'
+import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
 import { generateSlug } from 'random-word-slugs'
+import { createSignal } from 'solid-js'
 import { beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit } from '~/api/workerRpc'
+import { tall as tallClass, wide as wideClass } from '~/components/common/Dialog.css'
 import { RESUME_SESSION_LABEL } from '~/components/shell/resumeSession'
+import { setupDialog } from '~/components/shell/WorkerCreationDialogShell.css'
+import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { AgentProvider } from '~/generated/proto/leapmux/v1/agent_pb'
 import { ListGitBranchesResponseSchema, ListGitWorktreesResponseSchema } from '~/generated/proto/leapmux/v1/git_pb'
+import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { GitMode } from '~/hooks/useGitModeState'
 import { localStorageClearForTests, localStorageSet, PREFIX_WORKSPACE_GIT_MODE, setStorageAccountForTests } from '~/lib/browserStorage'
 import { createRepoGitStore } from '~/stores/repoGit.store'
@@ -515,5 +522,44 @@ describe('NewWorkspaceDialog', () => {
       await waitFor(() => expect(mockCreate).toHaveBeenCalledOnce())
       expect(readStickyGitMode(gitModeStickyKey(WORKER_ID, WORKING_DIR))).toBeUndefined()
     })
+  })
+
+  it('uses compact worker setup sizing when zero workers are online and expands when one connects', async () => {
+    const [workers, setWorkers] = createSignal<Worker[]>([])
+    const registry: WorkerRegistry = {
+      workers,
+      sshGatewayWorkers: () => [],
+      loaded: () => true,
+      error: () => null,
+      refetch: vi.fn().mockResolvedValue(undefined),
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+
+    render(withPreferences(() => (
+      <WorkerRegistryProvider registry={registry}>
+        <NewWorkspaceDialog
+          onCreate={mockCreate}
+          onClose={vi.fn()}
+          startPoint={{ kind: 'directory' }}
+          repoGitStore={createRepoGitStore()}
+        />
+      </WorkerRegistryProvider>
+    )))
+
+    const dialog = document.querySelector('dialog')!
+    expect(dialog.classList.contains(setupDialog)).toBe(true)
+    expect(dialog.classList.contains(tallClass)).toBe(false)
+    expect(dialog.classList.contains(wideClass)).toBe(false)
+    expect(screen.getByTestId('worker-setup-panel')).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Create' })).not.toBeInTheDocument()
+
+    setWorkers([
+      create(WorkerSchema, { id: WORKER_ID, online: true }),
+    ])
+    expect(await screen.findByRole('button', { name: 'Create' })).toBeInTheDocument()
+    expect(dialog.classList.contains(setupDialog)).toBe(false)
+    expect(dialog.classList.contains(tallClass)).toBe(true)
+    expect(dialog.classList.contains(wideClass)).toBe(true)
   })
 })

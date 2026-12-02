@@ -43,7 +43,7 @@ func newSkillCommand() *cobra.Command {
 		Complete: completeSkillNames,
 		Run:      runSkillShow,
 	})
-	cli.DisallowInheritedFlags(showCmd, "hub")
+	cli.DisallowInheritedFlags(showCmd, "hub", "ssh", "via-worker")
 	cli.MarkLocalOnly(showCmd)
 
 	diffCmd := cli.NewLeaf(cli.Leaf{
@@ -62,11 +62,12 @@ func newSkillCommand() *cobra.Command {
 		Complete: completeSkillNames,
 		Run:      runSkillDiff,
 	})
-	cli.DisallowInheritedFlags(diffCmd, "hub")
+	cli.DisallowInheritedFlags(diffCmd, "hub", "ssh", "via-worker")
 	cli.MarkLocalOnly(diffCmd)
 
+	skillRemotePolicy := commandSshPolicy{temporary: temporarySshAllow}
 	cmd := cli.SetAliases(cli.Group("skill", "Inspect and install LeapMux agent skills locally or on a Worker",
-		cli.NewLeaf(cli.Leaf{
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:     "list",
 			Aliases: []string{"ls"},
 			Short:   "List bundled LeapMux agent skills and their install state",
@@ -79,9 +80,9 @@ func newSkillCommand() *cobra.Command {
 				addSkillScopeFlags(fs, listSkillTargetUsage)
 			},
 			Run: runSkillList,
-		}),
+		}), skillRemotePolicy),
 		showCmd,
-		cli.NewLeaf(cli.Leaf{
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:   "status",
 			Short: "Show installed vs. bundled skill state and Worker auto-sync status",
 			Examples: []cli.Example{
@@ -92,9 +93,9 @@ func newSkillCommand() *cobra.Command {
 				addSkillScopeFlags(fs, listSkillTargetUsage)
 			},
 			Run: runSkillStatus,
-		}),
+		}), skillRemotePolicy),
 		diffCmd,
-		cli.NewLeaf(cli.Leaf{
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:     "install [skill]...",
 			Aliases: []string{"add"},
 			Short:   "Install or refresh LeapMux agent skills locally or on a Worker",
@@ -133,8 +134,8 @@ is passed.`,
 			},
 			Complete: completeSkillNames,
 			Run:      runSkillInstall,
-		}),
-		cli.NewLeaf(cli.Leaf{
+		}), skillRemotePolicy),
+		withSshPolicy(cli.NewLeaf(cli.Leaf{
 			Use:         "uninstall [skill]...",
 			Aliases:     []string{"rm", "remove"},
 			Short:       "Remove LeapMux-managed agent skills locally or from a Worker",
@@ -154,9 +155,9 @@ is passed.`,
 			},
 			Complete: completeSkillNames,
 			Run:      runSkillUninstall,
-		}),
+		}), skillRemotePolicy),
 	), "skills")
-	cli.MarkLocalUnlessFlags(cmd, workerFlag)
+	cli.MarkLocalUnlessFlags(cmd, workerFlag, "ssh")
 	return cmd
 }
 
@@ -169,8 +170,16 @@ func addLocalSkillScopeFlags(fs *pflag.FlagSet, targetUsage string) {
 func addSkillScopeFlags(fs *pflag.FlagSet, targetUsage string) {
 	addLocalSkillScopeFlags(fs, targetUsage)
 	// Register --worker without an environment default so commands inside a
-	// LeapMux tab default to the local machine unless the caller passes --worker.
-	fs.String(workerFlag, "", `the Worker to inspect or manage skills on: an id, a unique id prefix, "name:<name>" or "self"; omit for local machine`)
+	// LeapMux tab default to the local machine unless the caller passes --worker or --ssh.
+	fs.String(workerFlag, "", `the Worker to inspect or manage skills on: an id, a unique id prefix, "name:<name>", "ssh:<target>", or "self"; omit for local machine`)
+}
+
+func skillRemoteMode(inv *cli.Invocation) (bool, error) {
+	intent, err := extractWorkerTargetIntent(inv)
+	if err != nil {
+		return false, err
+	}
+	return intent.isExplicit(), nil
 }
 
 func completeSkillNames(_ *cobra.Command, _ cli.ArgSpec, prefix string) ([]string, cobra.ShellCompDirective) {
@@ -634,12 +643,16 @@ func runSkillShow(inv *cli.Invocation) (any, error) {
 }
 
 func fetchSkillList(inv *cli.Invocation) (skillListResult, error) {
-	if inv.Changed(workerFlag) {
+	workerMode, err := skillRemoteMode(inv)
+	if err != nil {
+		return skillListResult{}, err
+	}
+	if workerMode {
 		if inv.Changed("scope") {
-			return skillListResult{}, cli.Usagef("--scope applies only to local skill inspection (omit it with --worker)")
+			return skillListResult{}, cli.Usagef("--scope applies only to local skill inspection (omit it with --worker or --ssh)")
 		}
 		if inv.Changed("target") {
-			return skillListResult{}, cli.Usagef("--target applies only to local skill inspection (omit it with --worker)")
+			return skillListResult{}, cli.Usagef("--target applies only to local skill inspection (omit it with --worker or --ssh)")
 		}
 		s, err := openSession(inv)
 		if err != nil {
@@ -660,7 +673,10 @@ func fetchSkillList(inv *cli.Invocation) (skillListResult, error) {
 		return skillListResultFromProto(workerID, &resp), nil
 	}
 	if inv.Changed("hub") {
-		return skillListResult{}, cli.Usagef("--hub requires --worker")
+		return skillListResult{}, cli.Usagef("--hub requires --worker or --ssh")
+	}
+	if inv.Changed(viaWorkerFlag) {
+		return skillListResult{}, cli.Usagef("--via-worker requires --worker or --ssh")
 	}
 	targets := inv.StringArray("target")
 	scope, dirs, normTargets, err := resolveLocalSkillTargets(inv, targets, "")
@@ -966,12 +982,18 @@ func runSkillInstall(inv *cli.Invocation) (any, error) {
 	if autoChanged && noAutoChanged {
 		return nil, cli.Usagef("--auto-sync and --no-auto-sync exclude each other")
 	}
-	workerMode := inv.Changed(workerFlag)
+	workerMode, err := skillRemoteMode(inv)
+	if err != nil {
+		return nil, err
+	}
 	if (autoChanged || noAutoChanged) && !workerMode {
-		return nil, cli.Usagef("--auto-sync and --no-auto-sync require --worker")
+		return nil, cli.Usagef("--auto-sync and --no-auto-sync require --worker or --ssh")
 	}
 	if !workerMode && inv.Changed("hub") {
-		return nil, cli.Usagef("--hub requires --worker")
+		return nil, cli.Usagef("--hub requires --worker or --ssh")
+	}
+	if !workerMode && inv.Changed(viaWorkerFlag) {
+		return nil, cli.Usagef("--via-worker requires --worker or --ssh")
 	}
 
 	var autoSyncPtr *bool
@@ -984,7 +1006,7 @@ func runSkillInstall(inv *cli.Invocation) (any, error) {
 
 	if workerMode {
 		if inv.Changed("scope") {
-			return nil, cli.Usagef("--scope applies only to local installation (omit it with --worker)")
+			return nil, cli.Usagef("--scope applies only to local installation (omit it with --worker or --ssh)")
 		}
 		all, rawNames, err := parseRemoteSkillNames(inv)
 		if err != nil {
@@ -1021,13 +1043,19 @@ func runSkillInstall(inv *cli.Invocation) (any, error) {
 }
 
 func runSkillUninstall(inv *cli.Invocation) (any, error) {
-	workerMode := inv.Changed(workerFlag)
+	workerMode, err := skillRemoteMode(inv)
+	if err != nil {
+		return nil, err
+	}
 	noAutoChanged := inv.Changed("no-auto-sync")
 	if noAutoChanged && !workerMode {
-		return nil, cli.Usagef("--no-auto-sync requires --worker")
+		return nil, cli.Usagef("--no-auto-sync requires --worker or --ssh")
 	}
 	if !workerMode && inv.Changed("hub") {
-		return nil, cli.Usagef("--hub requires --worker")
+		return nil, cli.Usagef("--hub requires --worker or --ssh")
+	}
+	if !workerMode && inv.Changed(viaWorkerFlag) {
+		return nil, cli.Usagef("--via-worker requires --worker or --ssh")
 	}
 	var autoSyncPtr *bool
 	if noAutoChanged {
@@ -1037,7 +1065,7 @@ func runSkillUninstall(inv *cli.Invocation) (any, error) {
 
 	if workerMode {
 		if inv.Changed("scope") {
-			return nil, cli.Usagef("--scope applies only to local uninstallation (omit it with --worker)")
+			return nil, cli.Usagef("--scope applies only to local uninstallation (omit it with --worker or --ssh)")
 		}
 		all, rawNames, err := parseRemoteSkillNames(inv)
 		if err != nil {

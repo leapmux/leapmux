@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/coder/quartz"
 	"github.com/leapmux/leapmux/channelwire"
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
+	"github.com/leapmux/leapmux/hubtransport"
 	"github.com/leapmux/leapmux/internal/worker/bgtask"
 
 	"github.com/leapmux/leapmux/internal/util/optionids"
@@ -36,6 +38,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/leapmux/leapmux/internal/worker/wakelock"
 	"github.com/leapmux/leapmux/lifecycle"
+	"github.com/leapmux/leapmux/sshworker"
 	"github.com/leapmux/leapmux/util/drain"
 	"github.com/leapmux/leapmux/util/pathutil"
 	"github.com/leapmux/leapmux/util/validate"
@@ -181,6 +184,28 @@ type Service struct {
 	// TabTunnels holds the tunnel sessions that the processes of this worker's
 	// tabs hold open, in memory. Always non-nil after New.
 	TabTunnels *TabTunnelStore
+
+	// sshSupervisor supervises remote SSH Workers when SshEnabled is true.
+	// Nil when SshEnabled is false.
+	sshSupervisor *sshworker.Supervisor
+	// sshPublishMu serializes SQLite ssh_hosts reads, live status overlays, and
+	// SshHostsChanged broadcasts so concurrent supervisor callbacks and CRUD
+	// mutations cannot reorder snapshots and resurrect deleted hosts.
+	sshPublishMu sync.Mutex
+	// sshHostsCache holds decoded ssh_hosts rows per (owner, hub_url) to avoid
+	// repeated SQLite reads and JSON unmarshaling on supervisor progress ticks.
+	sshHostsCache sshHostsCache
+	// sshPublishBatch coalesces overlapping supervisor status callbacks during
+	// multi-step mutations and startup auto-connect batches.
+	sshPublishBatch sshPublishBatcher
+	// sshAutoConnectedOwners records each owner for which ApplyWorkerIdentity
+	// has already started auto_connect SSH hosts.
+	sshAutoConnectedOwners sync.Map
+	// sshAutoConnectGate and sshAutoConnectCtx track and cancel asynchronous
+	// startup auto-connect goroutines so Shutdown drains them before DB close.
+	sshAutoConnectGate   drain.Gate
+	sshAutoConnectCtx    context.Context
+	sshAutoConnectCancel context.CancelFunc
 
 	// Cleanup tracks in-flight close handlers so Shutdown() can wait for
 	// them to finish before DB/data-dir teardown. Close handlers must
@@ -615,6 +640,24 @@ type Config struct {
 	// Optional.
 	WorkerID string // This worker's ID (set after registration)
 	Name     string // Worker display name (from LEAPMUX_WORKER_NAME, defaults to hostname)
+	// ControlCLI is the absolute path of the leapmux binary used for control IPC
+	// links and local-binary SSH provisioning (never falls back to os.Executable).
+	ControlCLI string
+	// HubEndpoint is the Worker's Hub transport endpoint. Used to derive the
+	// canonical Hub scope for ssh_hosts SQLite rows and as the SSH bridge
+	// upstream when HubBridgeDial is nil.
+	HubEndpoint *hubtransport.Endpoint
+	// EncryptionMode is the gateway Worker's configured E2EE encryption mode
+	// ("classic" or "post-quantum"), forwarded to remote SSH Workers spawned by
+	// sshSupervisor. Empty defaults to post-quantum.
+	EncryptionMode string
+	// SshEnabled enables Worker-hosted SshHostService supervision.
+	SshEnabled bool
+	// HubBridgeDial, when non-nil, takes precedence over HubEndpoint as the SSH
+	// bridge proxy upstream so Solo Workers never dial local IPC.
+	HubBridgeDial func(context.Context) (net.Conn, error)
+	// DirectHubURL supplies the HTTP(S) Hub URL used for SSH_TRANSPORT_MODE_DIRECT.
+	DirectHubURL func(context.Context) string
 	// SeedRegisteredBy seeds the worker owner. The Hub is the authority
 	// and re-delivers it on every Connect, so an entry point that expects
 	// the Hub to supply it leaves this empty (see ApplyWorkerIdentity).
@@ -694,16 +737,19 @@ func New(cfg Config) *Service {
 	watchers := NewWatcherManager()
 	output := NewOutputHandler(cfg.DB, queries, watchers, cfg.Agents, cfg.WakeLock, cfg.Clock)
 	output.DataDir = cfg.DataDir
+	sshAutoConnectCtx, sshAutoConnectCancel := context.WithCancel(context.Background())
 	svc := &Service{
-		Config:          cfg,
-		Queries:         queries,
-		Watchers:        watchers,
-		Output:          output,
-		AgentStartup:    newAgentStartupRegistry(cfg.Clock),
-		TerminalStartup: newTerminalStartupRegistry(cfg.Clock),
-		QuakeTerminals:  NewQuakeTerminalStore(),
-		PrivateEvents:   NewPrivateEventsBus(),
-		lastBellAt:      make(map[string]time.Time),
+		Config:               cfg,
+		Queries:              queries,
+		Watchers:             watchers,
+		Output:               output,
+		AgentStartup:         newAgentStartupRegistry(cfg.Clock),
+		TerminalStartup:      newTerminalStartupRegistry(cfg.Clock),
+		QuakeTerminals:       NewQuakeTerminalStore(),
+		PrivateEvents:        NewPrivateEventsBus(),
+		sshAutoConnectCtx:    sshAutoConnectCtx,
+		sshAutoConnectCancel: sshAutoConnectCancel,
+		lastBellAt:           make(map[string]time.Time),
 	}
 	watchers.recordTerminalFact = svc.recordTerminalFact
 	watchers.recordAgentFact = svc.recordAgentFact
@@ -716,6 +762,9 @@ func New(cfg Config) *Service {
 	svc.TabPayloads = NewTabPayloadStore(svc.Queries, svc.PrivateEvents, &svc.worktreeLifecycle)
 	svc.TabStatuses = NewTabStatusStore(svc.PrivateEvents)
 	svc.TabTunnels = NewTabTunnelStore(svc.PrivateEvents)
+	if cfg.SshEnabled {
+		svc.sshSupervisor = newWorkerSshSupervisor(svc)
+	}
 	queueAdapter := &agentInputQueueAdapter{svc: svc}
 	svc.creations = newTabCreationCoordinator(svc)
 	queueStore := inputqueue.NewStore(cfg.DB, cfg.Clock)
@@ -1233,6 +1282,10 @@ func (svc *Service) shutdown() {
 	// graceful shutdown never stalls behind an open modal dialog.
 	svc.AgentStartup.cancelPendingPromptsForShutdown()
 	svc.creations.stop()
+	svc.sshAutoConnectGate.Close(svc.sshAutoConnectCancel)
+	if svc.sshSupervisor != nil {
+		svc.sshSupervisor.BeginDrain()
+	}
 
 	// Stop the background loops before the drains below: the orphan reconciler,
 	// the boot-time agent resume sweep and the periodic retention and sweep loops.
@@ -1352,6 +1405,18 @@ func (svc *Service) shutdown() {
 	// count tidy for an orderly shutdown and for tests that call Shutdown.
 	if t := svc.tunnels.Load(); t != nil {
 		t.Stop()
+	}
+
+	svc.sshAutoConnectGate.Drain(
+		svc.ShutdownDeadline.Cap(sshDrainTimeout),
+		"ssh auto-connect did not finish within the shutdown budget",
+	)
+	if svc.sshSupervisor != nil {
+		sshDrainCtx, cancelSSHDrain := context.WithTimeout(bgCtx(), svc.ShutdownDeadline.Cap(sshDrainTimeout))
+		if err := svc.sshSupervisor.Shutdown(sshDrainCtx); err != nil {
+			slog.Warn("ssh supervisor shutdown did not finish within the shutdown budget", "error", err)
+		}
+		cancelSSHDrain()
 	}
 
 	// Signal private-event subscribers whose transport contexts remain live.
@@ -1695,6 +1760,7 @@ func (svc *Service) ApplyWorkerIdentity(identity *leapmuxv1.WorkerIdentity) Iden
 	svc.owner.Store(next)
 	svc.ownerChangeMu.Unlock()
 	svc.bindSemanticEvents()
+	svc.startSshAutoConnect(uid)
 	return outcome
 }
 
@@ -1816,6 +1882,7 @@ func registerAllWithGuards(d *channel.Dispatcher, svc *Service) map[string]metho
 	registerWorkerPrivateCommandHandlers(ownerOnly, svc)
 	registerCleanupHandlers(ownerOnly, svc)
 	registerSysInfoHandlers(ownerOnly, svc)
+	registerSshHostHandlers(ownerOnly, svc)
 	tunnels := registerTunnelHandlers(ownerOnly)
 	// Swap in the new manager and Stop the prior one it displaced. A
 	// re-registration (a future reconnect flow, or a test re-running RegisterAll

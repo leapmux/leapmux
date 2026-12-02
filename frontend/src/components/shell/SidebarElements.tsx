@@ -4,8 +4,10 @@ import type { mruAgentEditorDeps } from './mruAgentEditorDeps'
 import type { SectionActions } from './sectionUtils'
 import type { TabContext } from './tabContext'
 import type { useTerminalOperations } from './useTerminalOperations'
+import type { ManagedSshHost } from '~/api/sshHosts'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
+import type { SshHostActions } from '~/components/workers/sshHostActions'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
@@ -77,11 +79,17 @@ export interface SidebarElementsOpts {
   activeTabReady: boolean
   // Worker section
   workers: Worker[]
+  sshHosts: ManagedSshHost[]
   /**
    * Whether the desktop shell runs its own bundled sidecar. See
    * `~/lib/workerLocality`.
    */
   localSolo: boolean
+  /**
+   * Reactive ID of Desktop Distributed mode's running local Worker, or empty.
+   * See `~/lib/workerLocality`.
+   */
+  localWorkerId: string
   workerInfoFn: (id: string) => WorkerInfo | null
   /** See `WorkspaceTabTreeProps.isWorkerStreamOnline`. */
   isWorkerStreamOnline: (workerId: string) => boolean
@@ -89,6 +97,7 @@ export interface SidebarElementsOpts {
   onAddTunnel: (target: AddTunnelTarget) => void
   onDeregisterWorker: (worker: Worker) => void
   onRegisterWorker: () => void
+  sshHostActions: SshHostActions
   onTabClick: (type: number, id: string) => void
   tabItemOps?: TabItemOps
   /** Tile ids in top-left-first traversal order for `workspaceId`. */

@@ -17,6 +17,8 @@ export interface WorkerInfo {
   version: string
   commitHash: string
   buildTime: string
+  sshHostsEnabled?: boolean
+  sshAvailable?: boolean
   updatedAt: number // Date.now()
 }
 

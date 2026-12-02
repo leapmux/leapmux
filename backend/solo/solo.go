@@ -1286,6 +1286,9 @@ func bringUpLocalWorker(ctx context.Context, p workerBringUp) error {
 			AgentStartupConcurrency: p.hubCfg.ExtraInt("agent_startup_concurrency", 0),
 			EncryptionMode:          workerconfig.ParseEncryptionMode(p.hubCfg.ExtraString("encryption_mode", "")),
 			UseLoginShell:           p.hubCfg.ExtraBool("use_login_shell", true),
+			SshEnabled:              true,
+			HubBridgeDial:           p.server.BridgeDial,
+			DirectHubURL:            func(context.Context) string { return p.server.AdvertisedNetworkURL() },
 			ControlCLI:              p.controlCLI,
 			RegisteredBy:            state.RegisteredBy,
 		})

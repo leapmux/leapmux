@@ -74,8 +74,8 @@ vi.mock('~/api/platformBridge', () => ({
   desktopHub: () => ({ kind: 'remote', url: 'https://hub.example' }),
   openExternalUrl: vi.fn(async () => {}),
   platformBridge: {
-    setTunnelTrustScope: vi.fn(() => vi.fn()),
-    onTunnelResetStatusChange: vi.fn((listener: (failure: unknown | null) => void) => {
+    setWorkerTrustScope: vi.fn(() => vi.fn()),
+    onDesktopResetStatusChange: vi.fn((listener: (failure: unknown | null) => void) => {
       listener(null)
       return vi.fn()
     }),
@@ -83,6 +83,7 @@ vi.mock('~/api/platformBridge', () => ({
     cancelBrowserAuth: vi.fn(),
     switchMode: vi.fn(),
     resetTunnels: vi.fn(async () => {}),
+    resetLocalWorker: vi.fn(async () => {}),
     onEvent: vi.fn(async () => vi.fn(() => {})),
   },
 }))

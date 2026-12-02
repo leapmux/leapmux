@@ -21,7 +21,7 @@ import (
 )
 
 func newAgentSearchCommand() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:   "search <query>",
 		Short: "Search agent transcripts locally on workers over E2EE",
 		Long: `Search agent conversation transcripts across one or more workers.
@@ -54,7 +54,7 @@ across every online worker in parallel.`,
 			"provider": completeProviderFlag,
 		},
 		Run: runAgentSearch,
-	})
+	}), commandSshPolicy{temporary: temporarySshAllow})
 }
 
 type agentSearchHit struct {
@@ -138,12 +138,12 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		if inv.Changed(workerFlag) {
-			w, err := s.resolveOne(resolve.KindWorker, stringFlag(inv, workerFlag))
+		if s.hasActiveWorkerFilter() {
+			wid, err := s.resolveFilterWorker()
 			if err != nil {
 				return nil, err
 			}
-			if got.WorkerID != w.ID {
+			if got.WorkerID != wid {
 				return agentSearchResult{Query: query, Hits: []agentSearchHit{}}, nil
 			}
 		}
@@ -154,12 +154,12 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 			return nil, err
 		}
 		filterWorker := ""
-		if inv.Changed(workerFlag) {
-			w, err := s.resolveOne(resolve.KindWorker, stringFlag(inv, workerFlag))
+		if s.hasActiveWorkerFilter() {
+			wid, err := s.resolveFilterWorker()
 			if err != nil {
 				return nil, err
 			}
-			filterWorker = w.ID
+			filterWorker = wid
 		}
 		for _, t := range tabs {
 			wid := t.GetWorkerId()
@@ -168,7 +168,7 @@ func runAgentSearch(inv *cli.Invocation) (any, error) {
 			}
 			targets[wid] = append(targets[wid], t.GetTab().GetTabId())
 		}
-	case inv.Changed(workerFlag):
+	case s.hasActiveWorkerFilter():
 		wid, err := s.workerScope()
 		if err != nil {
 			return nil, err

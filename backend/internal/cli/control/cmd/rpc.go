@@ -20,7 +20,6 @@ import (
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	"github.com/leapmux/leapmux/internal/cli"
 	"github.com/leapmux/leapmux/internal/cli/control"
-	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/hubrpc"
 	"github.com/leapmux/leapmux/internal/rpcaccess"
 )
@@ -33,8 +32,17 @@ import (
 // the Worker read for their own tables too, and the descriptors that the
 // generated package registers give the request and the response types. A
 // procedure that a later version adds is callable with no change here.
+func rpcAllowsTemporarySsh(inv *cli.Invocation) (bool, bool) {
+	if proc, ok := positionalArg(inv, "procedure"); ok {
+		if p, err := lookupProcedure(proc); err == nil && p.host == leapmuxv1.ServiceHost_SERVICE_HOST_WORKER {
+			return true, false
+		}
+	}
+	return false, false
+}
+
 func newRPCCommand() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:              "rpc <procedure> [request]",
 		Short:            "Call one procedure of the hub or of a Worker with a request in protobuf JSON",
 		Mutates:          true,
@@ -50,11 +58,11 @@ func newRPCCommand() *cobra.Command {
 			{Comment: "Send the request that a file holds, and print the response as one JSON envelope.", Command: "leapmux rpc WorkerTerminalService/ListAvailableShells - --worker name:build-box --json < request.json"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
-			fs.String(workerFlag, "", `the Worker that serves a Worker procedure: an id, a unique id prefix, "name:<name>" or "self"`)
+			fs.String(workerFlag, "", `the Worker that serves a Worker procedure: an id, a unique id prefix, "name:<name>", "ssh:<target>", or "self"`)
 		},
 		Complete: completeProcedures,
 		Run:      runRPC,
-	})
+	}), commandSshPolicy{temporaryCheck: rpcAllowsTemporarySsh})
 }
 
 // rpcLong returns the help of `rpc`. It lists the hub procedures that the
@@ -286,25 +294,33 @@ func rpcRequest(inv *cli.Invocation, p rpcProcedure) (proto.Message, error) {
 	return in, nil
 }
 
-// rpcWorkerInput reads the --worker of a Worker procedure, and refuses it
-// for a hub procedure. A Worker procedure needs the flag, because the call
-// can change state on that Worker: it never defaults to the Worker of the
-// tab that runs the command.
-func rpcWorkerInput(inv *cli.Invocation, p rpcProcedure) (string, error) {
-	switch {
-	case p.host == leapmuxv1.ServiceHost_SERVICE_HOST_HUB && inv.Changed(workerFlag):
-		return "", cli.Usagef("%s runs on the hub, so it takes no --worker", p.name())
-	case p.host == leapmuxv1.ServiceHost_SERVICE_HOST_HUB:
-		return "", nil
-	case !inv.Changed(workerFlag):
-		return "", cli.Usagef("%s runs on a Worker, so it needs --worker", p.name()).
-			WithHint("pass --worker <worker>, or --worker self for the Worker of this tab")
+// validateRPCWorkerTarget validates the --worker or --ssh flag of a Worker
+// procedure, and refuses both for a hub procedure. A Worker procedure needs an
+// explicit flag, because the call can change state on that Worker: it never
+// defaults to the Worker of the tab that runs the command or to ambient
+// $LEAPMUX_SSH.
+func validateRPCWorkerTarget(inv *cli.Invocation, p rpcProcedure) error {
+	if p.host == leapmuxv1.ServiceHost_SERVICE_HOST_HUB {
+		if inv.Changed(workerFlag) {
+			return cli.Usagef("%s runs on the hub, so it takes no --worker", p.name())
+		}
+		if _, sshChanged := explicitSsh(inv.Command); sshChanged {
+			return cli.Usagef("%s runs on the hub, so it takes no --ssh", p.name())
+		}
+		return nil
 	}
-	input := strings.TrimSpace(stringFlag(inv, workerFlag))
-	if input == "" {
-		return "", cli.Usagef("--worker is empty")
+	intent, err := extractWorkerTargetIntent(inv)
+	if err != nil {
+		return err
 	}
-	return input, nil
+	if intent.source == targetSourceExplicitWorkerFlag && intent.value == "" {
+		return cli.Usagef("--worker is empty")
+	}
+	if intent.isExplicit() {
+		return nil
+	}
+	return cli.Usagef("%s runs on a Worker, so it needs --worker or --ssh", p.name()).
+		WithHint("pass --worker <worker>, --ssh <target>, or --worker self for the Worker of this tab")
 }
 
 // runRPC calls the procedure with the request, and prints the response.
@@ -313,8 +329,7 @@ func runRPC(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	workerInput, err := rpcWorkerInput(inv, p)
-	if err != nil {
+	if err := validateRPCWorkerTarget(inv, p); err != nil {
 		return nil, err
 	}
 	in, err := rpcRequest(inv, p)
@@ -333,7 +348,7 @@ func runRPC(inv *cli.Invocation) (any, error) {
 	if p.host == leapmuxv1.ServiceHost_SERVICE_HOST_HUB {
 		err = callHubProcedure(s.ctx, s.c, p, in, out)
 	} else {
-		err = callWorkerProcedure(s, workerInput, p, in, out)
+		err = callWorkerProcedure(s, p, in, out)
 	}
 	if err != nil {
 		return nil, err
@@ -360,17 +375,17 @@ func callHubProcedure(ctx context.Context, p control.Peer, proc rpcProcedure, in
 	}
 }
 
-// callWorkerProcedure resolves the Worker workerInput and calls the Worker
+// callWorkerProcedure resolves the explicit Worker target and calls the Worker
 // procedure p on it.
-func callWorkerProcedure(s *session, workerInput string, p rpcProcedure, in, out proto.Message) error {
-	worker, err := s.resolveOne(resolve.KindWorker, workerInput)
+func callWorkerProcedure(s *session, p rpcProcedure, in, out proto.Message) error {
+	workerID, err := s.resolveWorkerTarget(workerTargetExplicitStrict)
 	if err != nil {
 		return err
 	}
-	if err := maybePreflightWorker(s.ctx, s.c, worker.ID); err != nil {
+	if err := maybePreflightWorker(s.ctx, s.c, workerID); err != nil {
 		return err
 	}
-	return callInnerRPC(s.ctx, s.c, worker.ID, p.path, in, out)
+	return callInnerRPC(s.ctx, s.c, workerID, p.path, in, out)
 }
 
 // rpcResponse is the response of `rpc` in protobuf JSON. JSON embeds it as

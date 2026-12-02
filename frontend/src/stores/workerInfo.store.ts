@@ -93,6 +93,9 @@ export function createWorkerInfoStore(): WorkerInfoStore {
    * disk carries the stamp of the fetch that wrote it.
    */
   const [infoByWorker, setInfoByWorker] = createStore<Record<string, WorkerInfo>>({})
+  // Latest confirmed fetch timestamp per worker, stored outside Solid's reactive
+  // proxy so equal TTL refetches refresh freshness without notifying readers.
+  const freshnessByWorker = new Map<string, number>()
   // Workers whose read is in flight, so a column of rows asking for the same
   // id in one render issues ONE read rather than one each.
   const reading = new Set<string>()
@@ -104,6 +107,7 @@ export function createWorkerInfoStore(): WorkerInfoStore {
   // `reconcile` drops every key and notifies the readers of each, which is what
   // makes a still-mounted consumer re-ask rather than sit on a stale row.
   onStorageAccountChange(() => {
+    freshnessByWorker.clear()
     setInfoByWorker(reconcile({}))
   })
 
@@ -146,8 +150,10 @@ export function createWorkerInfoStore(): WorkerInfoStore {
         // fetch, or another consumer's read. `updatedAt` ranks them, so the
         // comparison no longer depends on knowing which cache each came from.
         const current = untrack(() => infoByWorker[workerId])
-        if (current && current.updatedAt >= fromStorage.updatedAt)
+        const currentUpdatedAt = Math.max(current?.updatedAt ?? 0, freshnessByWorker.get(workerId) ?? 0)
+        if (current && currentUpdatedAt >= fromStorage.updatedAt)
           return
+        freshnessByWorker.set(workerId, fromStorage.updatedAt)
         setInfoByWorker(workerId, fromStorage)
       })
       // A failed read is a MISS, which this store already has an answer for.
@@ -193,13 +199,18 @@ export function createWorkerInfoStore(): WorkerInfoStore {
     // `fetchWorkerInfo`) from subscribing here — only the call sites that
     // explicitly read `workerInfo(id)` should subscribe.
     const inMem = untrack(() => snapshot(workerId))
-    if (inMem && Date.now() - inMem.updatedAt < FRESH_TTL_MS)
-      return inMem
+    const inMemUpdatedAt = Math.max(inMem?.updatedAt ?? 0, freshnessByWorker.get(workerId) ?? 0)
+    if (inMem && Date.now() - inMemUpdatedAt < FRESH_TTL_MS) {
+      return inMem.updatedAt === inMemUpdatedAt
+        ? inMem
+        : { ...inMem, updatedAt: inMemUpdatedAt }
+    }
     // This one AWAITS the persisted read rather than starting it and moving
     // on: it is already an async function, and its answer decides whether to
     // spend a worker round trip.
     const cached = inMem ?? await getWorkerInfo(workerId)
     if (cached && Date.now() - cached.updatedAt < FRESH_TTL_MS) {
+      freshnessByWorker.set(workerId, cached.updatedAt)
       setInfoByWorker(workerId, cached)
       return cached
     }
@@ -218,6 +229,8 @@ export function createWorkerInfoStore(): WorkerInfoStore {
           version: resp.build?.version ?? '',
           commitHash: resp.build?.commitHash ?? '',
           buildTime: resp.build?.buildTime ?? '',
+          sshHostsEnabled: resp.sshHostsEnabled,
+          sshAvailable: resp.sshAvailable,
           updatedAt: Date.now(),
         }
         setWorkerInfo(workerId, next)
@@ -228,6 +241,7 @@ export function createWorkerInfoStore(): WorkerInfoStore {
       }
     })
     if (info) {
+      freshnessByWorker.set(workerId, info.updatedAt)
       // `updatedAt` alone is not a change worth notifying about: a re-fetch that
       // confirms the same system info would otherwise re-run every reader of
       // this worker on the TTL cadence, for a stamp nothing displays.

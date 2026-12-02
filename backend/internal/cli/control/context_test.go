@@ -25,6 +25,7 @@ func TestContextConfig_LoadSaveClear(t *testing.T) {
 	want := control.ContextConfig{
 		Hub:       "https://hub.example.com",
 		Worker:    "build-box",
+		SSH:       "gpu-box",
 		Workspace: "Release 1.4",
 		Provider:  "claude",
 	}
@@ -223,6 +224,7 @@ func TestContextConfig_TrimsWhitespaceDeletesWhenEmptyAndSweepsTempFiles(t *test
 	require.NoError(t, control.SaveContext(control.ContextConfig{
 		Hub:       "  https://hub.example.com  ",
 		Worker:    "  w-1\n",
+		SSH:       "  alice@gpu-box  ",
 		Workspace: "\tws-1 ",
 		Provider:  " claude ",
 	}))
@@ -231,6 +233,7 @@ func TestContextConfig_TrimsWhitespaceDeletesWhenEmptyAndSweepsTempFiles(t *test
 	assert.Equal(t, control.ContextConfig{
 		Hub:       "https://hub.example.com",
 		Worker:    "w-1",
+		SSH:       "alice@gpu-box",
 		Workspace: "ws-1",
 		Provider:  "claude",
 	}, got)
@@ -238,15 +241,18 @@ func TestContextConfig_TrimsWhitespaceDeletesWhenEmptyAndSweepsTempFiles(t *test
 	// LoadContext also trims whitespace from hand-edited JSON.
 	ctxPath, err := control.ContextPath()
 	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(ctxPath, []byte(`{"hub":"  https://edited.example  ","worker":" box "}`), 0o600))
+	require.NoError(t, os.WriteFile(ctxPath, []byte(`{"hub":"  https://edited.example  ","worker":" box ","ssh":"  devbox\n"}`), 0o600))
 	got, err = control.LoadContext()
 	require.NoError(t, err)
-	assert.Equal(t, control.ContextConfig{Hub: "https://edited.example", Worker: "box"}, got)
+	assert.Equal(t, control.ContextConfig{Hub: "https://edited.example", Worker: "box", SSH: "devbox"}, got)
+
+	// A context holding only SSH is non-empty.
+	assert.False(t, (control.ContextConfig{SSH: "devbox"}).IsEmpty())
 
 	// Saving all-whitespace fields removes context.json and sweeps interrupted temp files.
 	tmpCopy := ctxPath + ".tmp1234"
 	require.NoError(t, os.WriteFile(tmpCopy, []byte(`{"hub":"partial"}`), 0o600))
-	require.NoError(t, control.SaveContext(control.ContextConfig{Hub: "   ", Worker: "\t"}))
+	require.NoError(t, control.SaveContext(control.ContextConfig{Hub: "   ", Worker: "\t", SSH: " \n "}))
 	_, statErr := os.Stat(ctxPath)
 	assert.True(t, os.IsNotExist(statErr), "saving an empty context must remove context.json")
 	_, tmpErr := os.Stat(tmpCopy)
@@ -471,9 +477,14 @@ func TestCanonicalHubURL(t *testing.T) {
 		{name: "empty", in: "", want: ""},
 		{name: "whitespace only", in: "  \t\n ", want: ""},
 		{name: "lowercase scheme and host and strip root slash", in: "  HTTPS://HUB.EXAMPLE.COM/  ", want: "https://hub.example.com"},
+		{name: "strip default http port 80", in: "http://HUB.EXAMPLE.COM:80/", want: "http://hub.example.com"},
+		{name: "strip default https port 443", in: "https://HUB.EXAMPLE.COM:443/App/", want: "https://hub.example.com/App"},
+		{name: "preserve non-default port 443 on http", in: "http://hub.example.com:443/", want: "http://hub.example.com:443"},
+		{name: "strip trailing dns root dot", in: "https://HUB.EXAMPLE.COM./", want: "https://hub.example.com"},
 		{name: "strip multiple trailing slashes on base path", in: "https://HUB.EXAMPLE.COM:8443/App///", want: "https://hub.example.com:8443/App"},
 		{name: "percent-encoded path with trailing slashes preserves raw path", in: "https://HUB.EXAMPLE.COM/team%2Fdev///", want: "https://hub.example.com/team%2Fdev"},
-		{name: "ipv6 literal host lowercased", in: "HTTP://[2001:DB8::1]:8080/", want: "http://[2001:db8::1]:8080"},
+		{name: "ipv6 literal host lowercased and normalized", in: "HTTP://[2001:0DB8::1]:8080/", want: "http://[2001:db8::1]:8080"},
+		{name: "ipv6 literal strips default https port 443", in: "https://[2001:0DB8::1]:443/", want: "https://[2001:db8::1]"},
 		{name: "unix socket preserves case and path", in: "  unix:/tmp/MyHub/Hub.sock  ", want: "unix:/tmp/MyHub/Hub.sock"},
 		{name: "npipe preserves case and slashes", in: "  npipe://./pipe/LeapMux-Hub  ", want: "npipe://./pipe/LeapMux-Hub"},
 		{name: "hostless string falls back to trimming trailing slashes", in: "hub.example///", want: "hub.example"},
@@ -498,8 +509,12 @@ func TestSameHubURL(t *testing.T) {
 		{name: "scheme case and surrounding whitespace", a: "  HTTPS://HUB.EXAMPLE///  ", b: "https://hub.example", want: true},
 		{name: "base path trailing slash", a: "https://hub.example/base/", b: "https://hub.example/base", want: true},
 		{name: "different schemes stay distinct", a: "http://hub.example", b: "https://hub.example", want: false},
-		{name: "explicit http port 80 stays distinct", a: "http://hub.example:80", b: "http://hub.example", want: false},
-		{name: "explicit https port 443 stays distinct", a: "https://hub.example:443", b: "https://hub.example", want: false},
+		{name: "explicit default http port 80 matches implicit", a: "http://hub.example:80", b: "http://hub.example", want: true},
+		{name: "explicit default https port 443 matches implicit", a: "https://hub.example:443", b: "https://hub.example", want: true},
+		{name: "non-default port 80 on https stays distinct", a: "https://hub.example:80", b: "https://hub.example", want: false},
+		{name: "non-default port 443 on http stays distinct", a: "http://hub.example:443", b: "http://hub.example", want: false},
+		{name: "trailing dns root dot matches", a: "https://hub.example./", b: "https://hub.example", want: true},
+		{name: "ipv6 canonical forms match", a: "https://[2001:0DB8::1]:443/", b: "https://[2001:db8::1]", want: true},
 		{name: "different ports stay distinct", a: "https://hub.example:8443", b: "https://hub.example:9443", want: false},
 		{name: "different paths stay distinct", a: "https://hub.example/a", b: "https://hub.example/b", want: false},
 		{name: "path case stays distinct", a: "https://hub.example/App", b: "https://hub.example/app", want: false},

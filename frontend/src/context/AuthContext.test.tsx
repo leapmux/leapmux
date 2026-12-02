@@ -67,10 +67,11 @@ vi.mock('~/api/workerRpc', () => ({
   },
 }))
 
-const mockSetTunnelTrustScope = vi.fn<(read: () => WorkerTrustScope) => () => void>(() => () => {})
+const mockSetWorkerTrustScope = vi.fn<(read: () => WorkerTrustScope) => () => void>(() => () => {})
 const mockResetTunnels = vi.fn<(outgoing: WorkerTrustScope) => Promise<void>>().mockResolvedValue(undefined)
-const mockRetryTunnelReset = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
-const mockTunnelResetStatus = vi.hoisted(() => ({
+const mockResetLocalWorker = vi.fn<(outgoing: WorkerTrustScope) => Promise<void>>().mockResolvedValue(undefined)
+const mockRetryDesktopReset = vi.fn<() => Promise<void>>().mockResolvedValue(undefined)
+const mockDesktopResetStatus = vi.hoisted(() => ({
   failure: null as unknown | null,
   listener: undefined as undefined | ((failure: unknown | null) => void),
 }))
@@ -86,6 +87,7 @@ vi.mock('~/api/platformBridge', () => ({
   getCapabilities: () => ({
     mode: 'web',
     tunnels: false,
+    localWorker: false,
     appControl: false,
     windowControl: false,
     systemPermissions: false,
@@ -93,36 +95,46 @@ vi.mock('~/api/platformBridge', () => ({
   }),
   isTauriApp: () => false,
   platformBridge: {
-    setTunnelTrustScope: (read: () => WorkerTrustScope) => mockSetTunnelTrustScope(read),
-    onTunnelResetStatusChange: (listener: (failure: unknown | null) => void) => {
-      mockTunnelResetStatus.listener = listener
-      listener(mockTunnelResetStatus.failure)
+    setWorkerTrustScope: (read: () => WorkerTrustScope) => mockSetWorkerTrustScope(read),
+    onDesktopResetStatusChange: (listener: (failure: unknown | null) => void) => {
+      mockDesktopResetStatus.listener = listener
+      listener(mockDesktopResetStatus.failure)
       return () => {
-        if (mockTunnelResetStatus.listener === listener)
-          mockTunnelResetStatus.listener = undefined
+        if (mockDesktopResetStatus.listener === listener)
+          mockDesktopResetStatus.listener = undefined
       }
     },
     resetTunnels: async (outgoing: WorkerTrustScope) => {
       try {
         await mockResetTunnels(outgoing)
-        mockTunnelResetStatus.failure = null
-        mockTunnelResetStatus.listener?.(null)
+        mockDesktopResetStatus.failure = null
+        mockDesktopResetStatus.listener?.(null)
       }
       catch (err) {
-        mockTunnelResetStatus.failure = err
-        mockTunnelResetStatus.listener?.(err)
+        mockDesktopResetStatus.failure = err
+        mockDesktopResetStatus.listener?.(err)
         throw err
       }
     },
-    retryTunnelReset: async () => {
+    resetLocalWorker: async (outgoing: WorkerTrustScope) => {
       try {
-        await mockRetryTunnelReset()
-        mockTunnelResetStatus.failure = null
-        mockTunnelResetStatus.listener?.(null)
+        await mockResetLocalWorker(outgoing)
       }
       catch (err) {
-        mockTunnelResetStatus.failure = err
-        mockTunnelResetStatus.listener?.(err)
+        mockDesktopResetStatus.failure = err
+        mockDesktopResetStatus.listener?.(err)
+        throw err
+      }
+    },
+    retryDesktopReset: async () => {
+      try {
+        await mockRetryDesktopReset()
+        mockDesktopResetStatus.failure = null
+        mockDesktopResetStatus.listener?.(null)
+      }
+      catch (err) {
+        mockDesktopResetStatus.failure = err
+        mockDesktopResetStatus.listener?.(err)
         throw err
       }
     },
@@ -256,8 +268,9 @@ describe('AuthContext', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     mockResetTunnels.mockReset().mockResolvedValue(undefined)
-    mockRetryTunnelReset.mockReset().mockResolvedValue(undefined)
-    mockTunnelResetStatus.failure = null
+    mockResetLocalWorker.mockReset().mockResolvedValue(undefined)
+    mockRetryDesktopReset.mockReset().mockResolvedValue(undefined)
+    mockDesktopResetStatus.failure = null
     mockLoadSystemInfo.mockResolvedValue(undefined)
     mockPasswordSetupGate.mockReturnValue(false)
   })
@@ -1132,7 +1145,7 @@ describe('AuthContext', () => {
 
   it('keeps a held tunnel create valid through same-user refresh and elevation changes', async () => {
     const { platformBridge } = await vi.importActual<typeof import('~/api/platformBridge')>('~/api/platformBridge')
-    mockSetTunnelTrustScope.mockImplementationOnce(platformBridge.setTunnelTrustScope)
+    mockSetWorkerTrustScope.mockImplementationOnce(platformBridge.setWorkerTrustScope)
     const config = {
       workerId: 'worker',
       type: 'port_forward' as const,
@@ -1207,10 +1220,30 @@ describe('AuthContext', () => {
     await settle()
 
     expect(screen.getByTestId('authenticated')).toHaveTextContent('no')
-    expect(auth().tunnelResetError()).toContain('sidecar gone')
-    await auth().retryTunnelReset()
-    expect(mockRetryTunnelReset).toHaveBeenCalledOnce()
-    expect(auth().tunnelResetError()).toBeNull()
+    expect(auth().desktopResetError()).toContain('sidecar gone')
+    await auth().retryDesktopReset()
+    expect(mockRetryDesktopReset).toHaveBeenCalledOnce()
+    expect(auth().desktopResetError()).toBeNull()
+  })
+
+  it('surfaces a sidecar local-worker reset failure on logout and clears it on retryDesktopReset', async () => {
+    mockGetCurrentUser.mockResolvedValue({
+      sessionReport: {
+        user: { id: 'u1', username: 'alice', isAdmin: false },
+      },
+    })
+    const { auth } = renderWithAuthCapture()
+    await vi.waitFor(() => expect(screen.getByTestId('username')).toHaveTextContent('alice'))
+    mockResetLocalWorker.mockReset().mockRejectedValueOnce(new Error('local worker sidecar gone')).mockResolvedValue(undefined)
+
+    await auth().logout()
+    await settle()
+
+    expect(screen.getByTestId('authenticated')).toHaveTextContent('no')
+    expect(auth().desktopResetError()).toContain('local worker sidecar gone')
+    await auth().retryDesktopReset()
+    expect(mockRetryDesktopReset).toHaveBeenCalledOnce()
+    expect(auth().desktopResetError()).toBeNull()
   })
 
   describe('workerTrustScope', () => {

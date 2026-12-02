@@ -157,12 +157,12 @@ func runTabList(inv *cli.Invocation) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if inv.Changed("worker") {
-		w, err := s.resolveOne(resolve.KindWorker, stringFlag(inv, "worker"))
+	if s.hasActiveWorkerFilter() {
+		wid, err := s.resolveFilterWorker()
 		if err != nil {
 			return nil, err
 		}
-		tabs = filterTabsByWorker(tabs, w.ID)
+		tabs = filterTabsByWorker(tabs, wid)
 	}
 	rows := s.tabRows(tabs)
 	if state := strings.TrimSpace(stringFlag(inv, "state")); state != "" {

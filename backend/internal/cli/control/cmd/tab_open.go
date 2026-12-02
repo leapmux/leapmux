@@ -112,13 +112,15 @@ func addWorkingDirFlag(fs *pflag.FlagSet, usage string) {
 	cli.SetEnvDefault(fs, "dir", controlenv.WorkingDirVariable)
 }
 
-// workingDir returns --dir, or $LEAPMUX_CONTROL_WORKING_DIR when the
-// command line omits it.
-func workingDir(inv *cli.Invocation) string {
-	if inv.Changed("dir") {
-		return stringFlag(inv, "dir")
+// explicitOrTabWorkingDir returns explicit --dir verbatim (preserving literal
+// leading and trailing whitespace), or $LEAPMUX_CONTROL_WORKING_DIR when
+// targeting the calling tab's own local Worker so a local tab's working
+// directory never leaks onto another or SSH Worker.
+func (s *session) explicitOrTabWorkingDir(workerID string) string {
+	if s.inv != nil && s.inv.Changed("dir") {
+		return stringFlag(s.inv, "dir")
 	}
-	return workingDirEnv()
+	return s.tabWorkingDir(workerID)
 }
 
 // placement is where a creation command puts the new tab.
@@ -186,7 +188,7 @@ func (s *session) resolveExplicitPlacement() (explicitPlacement, error) {
 		}
 		out.Inputs.WorkspaceID, out.Inputs.ExplicitWorkspaceID = w.ID, true
 	}
-	if s.inv.Changed(workerFlag) {
+	if s.hasActiveWorkerFilter() {
 		k, err := s.workerScope()
 		if err != nil {
 			return explicitPlacement{}, err
@@ -222,13 +224,25 @@ func (s *session) placementWithDefaults(defaults placementDefaults) (placement, 
 	}
 	in := exp.Inputs
 	if !in.ExplicitWorkerID {
-		if envWorker := strings.TrimSpace(os.Getenv(controlenv.WorkerIDVariable)); envWorker != "" {
-			in.WorkerID = envWorker
-		} else if defaults.WorkerID != "" {
+		ambientAllowed := s.inv != nil && commandUsesAmbientWorker(s.inv.Command)
+		if ambientAllowed {
+			if k, err := s.resolveWorkerTarget(workerTargetExplicitOrTab); err != nil {
+				return placement{}, err
+			} else if k != "" {
+				in.WorkerID = k
+			}
+		}
+		if in.WorkerID == "" && defaults.WorkerID != "" {
 			in.WorkerID = defaults.WorkerID
-		} else {
+		}
+		if in.WorkerID == "" && !ambientAllowed {
+			if envWorker := strings.TrimSpace(os.Getenv(controlenv.WorkerIDVariable)); envWorker != "" {
+				in.WorkerID = envWorker
+			}
+		}
+		if in.WorkerID == "" && ambientAllowed {
 			// Best-effort zero-config default outside a LeapMux tab: context
-			// worker or sole online worker. Leaves WorkerID empty if ambiguous
+			// ssh/worker or sole online worker. Leaves WorkerID empty if ambiguous
 			// so `file open` can still infer the worker from the workspace,
 			// while `agent open` / `terminal open` report the full error via
 			// requireWorker.
@@ -560,6 +574,12 @@ func prepareSpawnSession(inv *cli.Invocation, wait bool, setup *leapmuxv1.GitSet
 		dir = stringFlag(inv, "dir")
 	} else {
 		dir = callSession.defaultWorkerDir(p.WorkerID)
+		if dir == "" && callSession.ephemeral {
+			var infoResp leapmuxv1.GetWorkerSystemInfoResponse
+			if infoErr := callInnerRPC(callSession.ctx, callSession.c, p.WorkerID, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, &infoResp); infoErr == nil {
+				dir = strings.TrimSpace(infoResp.GetHomeDir())
+			}
+		}
 	}
 	if selector := setup.GetUseWorktree(); selector != nil {
 		dir, err = callSession.worktreeRepoDir(p.WorkerID, selector)
@@ -950,11 +970,11 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 	if err := maybePreflightWorker(cc.ctx, cc.c, workerID); err != nil {
 		return nil, err
 	}
-	// --dir defaults to $LEAPMUX_CONTROL_WORKING_DIR, so a `file open` run
-	// from inside an agent or terminal forwards THAT tab's dir -- the same
-	// "the file tab inherits the context it was opened from" the UI path
-	// sends. Run from outside a LeapMux tab it is empty, and the worker
-	// falls back to the file's own directory.
+	// --dir defaults to $LEAPMUX_CONTROL_WORKING_DIR only when targeting the
+	// calling tab's own local Worker, so a `file open` run from inside a local
+	// tab with --ssh never leaks the local tab's working directory onto a
+	// remote SSH host. Explicit --dir values keep literal whitespace verbatim.
+	workingDir := s.explicitOrTabWorkingDir(workerID)
 	creation, err := resolveTabCreation(cc.ctx, cc.c, id.Generate(), p.WorkspaceID, resolvedTileID, p.Position)
 	if err != nil {
 		return nil, err
@@ -965,7 +985,7 @@ func runFileOpen(inv *cli.Invocation) (any, error) {
 	err = withWorkerChannel(cc.ctx, cc.c, workerID, func(w workerCall) error {
 		var regErr error
 		regResp, regErr = registerTabPayload(cc.ctx, w, leapmuxv1.TabType_TAB_TYPE_FILE, creation, &leapmuxv1.TabPayload{
-			WorkingDir: workingDir(inv),
+			WorkingDir: workingDir,
 			Kind: &leapmuxv1.TabPayload_File{
 				File: &leapmuxv1.FileTabPayload{FilePath: filePath},
 			},

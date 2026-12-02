@@ -1,6 +1,6 @@
 ---
 title: "Workers & Events"
-description: "Reference for leapmux worker, tunnel, events, notify, and notification commands."
+description: "Reference for leapmux worker, ssh, tunnel, events, notify, and notification commands."
 type: docs
 weight: 6
 ---
@@ -17,8 +17,10 @@ These selectors and flags repeat across commands on this page.
 
 | Selector / Flag | Description |
 |---|---|
-| `<worker>` | A worker id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "name:&lt;name&gt;" or a bare case-insensitive worker name, or "self" for the worker of the tab that runs this command. |
-| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;" or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
+| `<worker>` | A worker id, a unique prefix of 4 or more characters of one, "id:&lt;id&gt;" for an id or id prefix, "name:&lt;name&gt;" or a bare case-insensitive worker name, "ssh:&lt;target&gt;" for an SSH host, or "self" for the worker of the tab that runs this command. |
+| `<host>` | SSH host ID, unique ID prefix, display name, or target |
+| `--trust-host-key` | trust an unknown host key on first contact (never bypasses a changed host key) |
+| `--worker string` | worker: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" (default: $LEAPMUX_CONTROL_WORKER_ID) |
 
 ## `leapmux worker`
 
@@ -216,6 +218,255 @@ leapmux worker pins remove <worker> [flags]
 ```sh
 # Forget the key of a worker that was reinstalled.
 leapmux worker pins remove 5f2c9a1d
+```
+
+## `leapmux ssh`
+
+Connect, inspect, and manage zero-install SSH-hosted Workers.
+
+### `leapmux ssh list`
+
+List configured SSH hosts and their connection state.
+
+_Aliases: `ls`._
+
+```text
+leapmux ssh list [flags]
+```
+
+```sh
+leapmux ssh list
+leapmux ssh list --json
+```
+
+### `leapmux ssh get`
+
+Show configuration and live status for one SSH host.
+
+```text
+leapmux ssh get <host> [flags]
+```
+
+_Common: `<host>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux ssh get gpu-box
+```
+
+### `leapmux ssh connect`
+
+Connect an SSH host as a LeapMux Worker (bootstraps automatically when needed).
+
+_Mutates state._
+
+```text
+leapmux ssh connect <target> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<target>` | SSH config alias, user@host[:port], or ssh://user@host[:port] |
+
+| Flag | Description |
+|---|---|
+| `--name string` | optional display name for the SSH host and Worker |
+| `--user string` | override SSH username |
+| `--port int` | override SSH port (1-65535) |
+| `--identity string` | path to SSH private key file |
+| `--proxy-jump string` | SSH ProxyJump host specification |
+| `--remote-dir string` | remote directory for Worker state and cached binaries |
+| `--binary-source string` | binary provisioning source: auto, upload, download, existing (one of: auto, upload, download, existing; default: auto) |
+| `--worker-binary string` | local Worker binary to upload (CLI local fallback / ssh bridge only; rejected when routing through a gateway Worker) |
+| `--forward-agent` | forward local SSH agent (-o ForwardAgent=yes; remote agents inherit local SSH keys) |
+| `--ssh-option string` | additional safe OpenSSH -o Key=Value option; repeat for multiple (repeatable) |
+| `--transport string` | connection transport: auto, bridge, direct (one of: auto, bridge, direct; default: auto) |
+| `--auto-connect` | automatically reconnect this SSH host when LeapMux starts |
+| `--no-wait` | start connecting asynchronously without waiting for the Worker to come online |
+| `--timeout duration` | maximum time to wait for SSH bootstrap and Worker startup (default: 3m0s) |
+
+_Common: `--trust-host-key` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux ssh connect gpu-box
+
+# Connect with an explicit display name and jump host.
+leapmux ssh connect alice@10.0.0.42 --name gpu-box --proxy-jump bastion
+
+# Trust an unknown host key non-interactively on first contact.
+leapmux ssh connect gpu-box --trust-host-key
+```
+
+### `leapmux ssh disconnect`
+
+Disconnect an SSH host bridge (remote Worker tabs survive unless `--stop-worker` is set).
+
+_Mutates state._
+
+```text
+leapmux ssh disconnect <host> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--stop-worker` | stop the remote Worker daemon (ends remote agents and terminals) |
+
+_Common: `<host>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux ssh disconnect gpu-box
+
+# Also stop the remote Worker daemon.
+leapmux ssh disconnect gpu-box --stop-worker
+```
+
+### `leapmux ssh reconnect`
+
+Reconnect a saved SSH host.
+
+_Mutates state._
+
+```text
+leapmux ssh reconnect <host> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--no-wait` | start reconnecting asynchronously without waiting for the Worker to come online |
+| `--timeout duration` | maximum time to wait for SSH reconnection (default: 3m0s) |
+
+_Common: `<host>`, `--trust-host-key` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux ssh reconnect gpu-box
+```
+
+### `leapmux ssh remove`
+
+Remove a saved SSH host and deregister its linked Worker by default.
+
+_Aliases: `rm` · Mutates state._
+
+```text
+leapmux ssh remove <host> [flags]
+```
+
+| Flag | Description |
+|---|---|
+| `--keep-worker` | keep the linked LeapMux Worker registration on the Hub |
+| `--stop-worker` | stop the remote Worker daemon before removing |
+
+_Common: `<host>` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux ssh remove gpu-box
+
+# Remove the SSH host entry while keeping the registered Worker.
+leapmux ssh remove gpu-box --keep-worker
+```
+
+### `leapmux ssh test`
+
+Test SSH connectivity, host key status, remote platform, and detected agents.
+
+```text
+leapmux ssh test <target> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<target>` | saved SSH host or raw SSH target (alias, user@host[:port], or ssh://...) |
+
+| Flag | Description |
+|---|---|
+| `--user string` | override SSH username |
+| `--port int` | override SSH port (1-65535) |
+| `--identity string` | path to SSH private key file |
+| `--proxy-jump string` | SSH ProxyJump host specification |
+| `--timeout duration` | maximum time to wait for the SSH probe (default: 1m30s) |
+
+_Common: `--trust-host-key` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux ssh test gpu-box
+leapmux ssh test alice@10.0.0.42:2222 --json
+```
+
+### `leapmux ssh config`
+
+Inspect hosts discovered from ~/.ssh/config.
+
+#### `leapmux ssh config list`
+
+List hosts discovered from ~/.ssh/config.
+
+_Aliases: `ls`._
+
+```text
+leapmux ssh config list [flags]
+```
+
+```sh
+leapmux ssh config list
+```
+
+### `leapmux ssh trust`
+
+Verify and trust an unknown SSH host key in known_hosts (refuses changed keys).
+
+_Mutates state._
+
+```text
+leapmux ssh trust <target-or-host> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<target-or-host>` | saved SSH host or raw SSH target |
+
+| Flag | Description |
+|---|---|
+| `--user string` | override SSH username |
+| `--port int` | override SSH port (1-65535) |
+| `--identity string` | path to SSH private key file |
+| `--proxy-jump string` | SSH ProxyJump host specification |
+| `--yes` | skip interactive confirmation prompt for an unknown host key |
+
+```sh
+leapmux ssh trust gpu-box
+leapmux ssh trust gpu-box --yes
+```
+
+### `leapmux ssh bridge`
+
+Run a foreground SSH bridge for a Distributed Hub (exits cleanly on Ctrl-C).
+
+_Mutates state._
+
+```text
+leapmux ssh bridge <target> [flags]
+```
+
+| Argument | Description |
+|---|---|
+| `<target>` | SSH config alias, user@host[:port], or ssh://user@host[:port] |
+
+| Flag | Description |
+|---|---|
+| `--user string` | override SSH username |
+| `--port int` | override SSH port (1-65535) |
+| `--identity string` | path to SSH private key file |
+| `--proxy-jump string` | SSH ProxyJump host specification |
+| `--remote-dir string` | remote directory for Worker state and cached binaries |
+| `--binary-source string` | binary provisioning source: auto, upload, download, existing (one of: auto, upload, download, existing; default: auto) |
+| `--worker-binary string` | local Worker binary to upload (overrides same-arch auto-upload) |
+| `--forward-agent` | forward local SSH agent (-o ForwardAgent=yes) |
+| `--ssh-option string` | additional safe OpenSSH -o Key=Value option; repeat for multiple (repeatable) |
+
+_Common: `--trust-host-key` (see [common arguments and flags](#common-arguments-and-flags))._
+
+```sh
+leapmux ssh bridge gpu-box
+leapmux ssh bridge alice@10.0.0.42 --proxy-jump bastion
 ```
 
 ## `leapmux tunnel`

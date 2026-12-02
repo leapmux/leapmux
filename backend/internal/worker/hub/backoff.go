@@ -39,12 +39,22 @@ func newDefaultBackoff() *backoffutil.Backoff {
 // so every retry would hold its timer until then. The tag identifies which wait
 // it is, so a test traps one loop's timer without catching the other's.
 func waitOrCancel(ctx context.Context, clock quartz.Clock, d time.Duration, tag string) bool {
+	ok, _ := waitOrWake(ctx, clock, d, tag, nil)
+	return ok
+}
+
+// waitOrWake waits d on clock unless ctx ends first or wake fires. Returns
+// (false, false) when ctx ended, (true, true) when wake fired, and
+// (true, false) when the timer elapsed.
+func waitOrWake(ctx context.Context, clock quartz.Clock, d time.Duration, tag string, wake <-chan struct{}) (ok, woken bool) {
 	timer := clock.NewTimer(d, tag)
 	defer timer.Stop(tag)
 	select {
 	case <-ctx.Done():
-		return false
+		return false, false
+	case <-wake:
+		return true, true
 	case <-timer.C:
-		return true
+		return true, false
 	}
 }

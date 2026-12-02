@@ -13,30 +13,30 @@ Start with this decision tree to pick the deployment mode that fits your setup t
 
 ```mermaid
 flowchart TD
-  Q1{"One machine or remote machines?"}
-  Q2{"Desktop app or browser / headless?"}
-  Q3{"Single developer or team?"}
+  Q1{"Single developer or team / cross-device sync?"}
+  Q2{"Can your workstation SSH to remote machines?"}
+  Q3{"Desktop app or background daemon?"}
 
-  M1["Solo Desktop (LeapMux Desktop)"]
-  M2["Solo Daemon (leapmux up)"]
-  M3["Distributed Hub + Remote Workers"]
-  M4["Multi-User Distributed Hub + Workers"]
+  M1["Solo Desktop (local + SSH-hosted remote machines)"]
+  M2["Solo Daemon: leapmux up (local + SSH-hosted remote machines)"]
+  M3["Distributed Hub + Standalone Workers (behind NAT, 0 inbound ports)"]
+  M4["Distributed Hub + Standalone and SSH-Hosted Workers"]
 
-  Q1 -->|"One machine"| Q2
-  Q1 -->|"Remote machines / NAT"| Q3
-  Q2 -->|"Desktop app"| M1
-  Q2 -->|"Browser or background service"| M2
-  Q3 -->|"Solo"| M3
-  Q3 -->|"Multi-user"| M4
+  Q1 -->|"Single developer, personal use"| Q2
+  Q2 -->|"Yes, or local only"| Q3
+  Q2 -->|"No (devbox behind NAT, no SSH, or Windows)"| M3
+  Q3 -->|"Desktop app"| M1
+  Q3 -->|"Browser or CLI service"| M2
+  Q1 -->|"Team, multi-device sync, or central Hub"| M4
 ```
 
 ### Deployment modes compared
 
 | Mode | Best for | Processes | Network & ports | Login |
 | --- | --- | --- | --- | --- |
-| **Solo Desktop** | One developer on macOS, Linux, or Windows | Bundled Hub + Worker inside **LeapMux Desktop** | Local inter-process communication (IPC) only; no TCP port opened by default | None (local OS user trust) |
-| **Solo Daemon** (`leapmux up`) | One developer using a browser, CLI, or persistent local service | One `leapmux daemon solo` process (Hub + Worker) | Loopback `127.0.0.1:4327` plus local IPC | First browser visit sets the `solo` password |
-| **Distributed (Hub + Workers)** | Remote Linux/GPU devboxes behind firewalls, or a team sharing one Hub | One Hub (`daemon hub`) + one or more Workers (`daemon worker`) | Hub listens on `:4327` behind an HTTPS reverse proxy; Workers open zero inbound ports | Passwords, passkeys, OAuth/OIDC, API tokens |
+| **Solo Desktop** | One developer on macOS, Linux, or Windows — local repos plus reachable [SSH hosts](/docs/using/ssh-hosts/) | Bundled Hub + Worker inside **LeapMux Desktop** | Local inter-process communication (IPC) only; no TCP port opened by default | None (local OS user trust) |
+| **Solo Daemon** (`leapmux up`) | One developer using a browser, CLI, or persistent local service (local + SSH hosts) | One `leapmux daemon solo` process (Hub + Worker) | Loopback `127.0.0.1:4327` plus local IPC | First browser visit sets the `solo` password |
+| **Distributed (Hub + Workers)** | Remote Linux/GPU/Windows devboxes behind NAT, cross-device sync, or a team sharing one Hub | One Hub (`daemon hub`) + standalone Workers (`daemon worker`), opt-in Desktop local Worker, and/or SSH-hosted Workers | Hub listens on `:4327` behind an HTTPS reverse proxy; standalone Workers open zero inbound ports | Passwords, passkeys, OAuth/OIDC, API tokens |
 | **Dev** (`leapmux daemon dev`) | All-in-one Docker or remote single-host testing | One process (Hub + Worker) | All interfaces (`:4327`) | Full authentication bootstrapped via `/setup` |
 
 Notes on Solo Desktop:
@@ -59,23 +59,45 @@ The **Hub** and the **Worker** are roles of one Go binary (`leapmux`). The **Fro
 
 The Hub relays encrypted traffic and cannot read agent chats, terminal output, or files. A compromised Hub still controls identity and could serve modified browser client code unless you run the desktop app (which ships its own Frontend) or pin trusted origins. See [Security & Authentication](/docs/admin/security-and-auth/).
 
-## How outbound Workers work
+### Kinds of Workers
 
-In Distributed mode — whether one developer with two remote devboxes or a fifty-person team — every Worker **dials out** to the Hub over a persistent WebSocket and reconnects automatically after network drops. Nothing connects inbound to a Worker, so devboxes behind home routers, corporate firewalls, or network address translation (NAT) gateways need zero open inbound ports.
+Every Worker runs the same execution engine, but Workers differ in how they start and whether they can act as an **SSH gateway Worker** (a role that runs OpenSSH on your behalf using that machine's `~/.ssh/config` and keys):
+
+| Worker kind | Where it runs | How it joins | Can act as an SSH gateway? | Lifetime |
+| --- | --- | --- | --- | --- |
+| **Bundled local Worker** | Inside `solo` or `dev` | Auto-registered on startup | Always on | Matches Desktop Solo or `leapmux up` |
+| **Desktop local Worker** | Inside **LeapMux Desktop** (Distributed mode) | Opt-in toggle (**Preferences → Desktop** or inline from zero-Worker dialogs) | Always on | Runs while Desktop is open and signed in |
+| **Standalone Worker** | Any Linux, macOS, or Windows host (`leapmux daemon worker`) | Single-use registration key | On by default (`--ssh-enabled=true`); configurable | Persistent OS service (login or boot) |
+| **SSH-hosted Worker** | Remote `linux/amd64`, `linux/arm64`, or `darwin/arm64` host | Bootstrapped over OpenSSH by a gateway Worker or CLI | Always off (`--ssh-enabled=false`) | Detached daemon on remote host; bridged reachability follows its gateway |
+| **Ephemeral CLI Worker** | Remote SSH host (`leapmux ... --ssh` without a Hub) | Temporary in-process local Hub | Always off | Removed automatically when the CLI command exits |
+
+## Two ways to attach a remote machine
+
+LeapMux supports two remote-execution patterns — pick the one that fits your network:
+
+| Criterion | SSH-hosted Worker ([SSH Hosts](/docs/using/ssh-hosts/)) | Standalone outbound Worker ([Remote Devbox](/docs/recipes/remote-devbox/)) |
+| --- | --- | --- |
+| **Pre-install on remote host** | None — LeapMux uploads or downloads itself over SSH | Install `leapmux`, register once, and start the service |
+| **Network requirement** | Your gateway Worker (or CLI) can reach the remote host over SSH | Remote machine dials out to your Hub over HTTPS/WebSocket — **zero open inbound ports** |
+| **Works with Solo mode?** | Yes (Desktop Solo and `leapmux up`) | Needs a network-reachable Hub (Distributed or exposed Hub) |
+| **Supported remote OS** | `linux/amd64`, `linux/arm64`, `darwin/arm64` | Linux, macOS (Apple Silicon and Intel), Windows |
+| **Stays reachable when your laptop sleeps?** | Only with **Direct** transport to a remote Hub | Yes (runs as an independent OS service) |
+
+In the standalone outbound model — whether one developer with two devboxes behind NAT or a fifty-person team — every Worker **dials out** to the Hub over a persistent WebSocket and reconnects automatically after network drops:
 
 ```mermaid
 flowchart LR
   FE["Frontend (Desktop App or Browser)"]
   Hub["Hub (HTTPS Reverse Proxy + :4327)"]
-  W1["Worker 1 (Laptop or Devbox, 0 inbound ports)"]
-  W2["Worker N (GPU Box, 0 inbound ports)"]
+  W1["Standalone Worker 1 (Laptop or Devbox, 0 inbound ports)"]
+  W2["Standalone Worker N (GPU Box, 0 inbound ports)"]
 
   FE <-->|"HTTPS / WebSocket"| Hub
   Hub <-->|"Outbound WebSocket (Worker initiates)"| W1
   Hub <-->|"Outbound WebSocket (Worker initiates)"| W2
 ```
 
-When you open a tab, you choose which Worker hosts it so filesystem and git operations stay local to that machine. You can even register your laptop alongside a remote GPU server on the same Hub and tile local and remote tabs in one workspace. A tab can run only while its hosting Worker is online.
+When you open a tab, you choose which Worker hosts it so filesystem and git operations stay local to that machine. You can mix local, standalone outbound, and SSH-hosted Workers on the same Hub and tile their tabs side by side in one workspace. A tab can run only while its hosting Worker is online.
 
 ## The object hierarchy
 

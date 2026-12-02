@@ -418,7 +418,7 @@ func runAgentTree(inv *cli.Invocation) (any, error) {
 // --- agent open-tab ---
 
 func newAgentOpenTabCommand() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:     "open-tab <subagent>",
 		Short:   "Open or revive a subagent's transcript as a tab in a workspace",
 		Mutates: true,
@@ -433,7 +433,7 @@ func newAgentOpenTabCommand() *cobra.Command {
 			addWorkerFlag(fs)
 		},
 		Run: runAgentOpenTab,
-	})
+	}), commandSshPolicy{ambientWorker: true})
 }
 
 type agentOpenTabResult struct {
@@ -616,7 +616,7 @@ func resolveSubagentTarget(s *session, raw string) (string, string, bool, error)
 	}
 	tabs := filterTabsByType(allTabs, leapmuxv1.TabType_TAB_TYPE_AGENT)
 	var explicitWorker string
-	if s.inv.Changed(workerFlag) {
+	if s.hasActiveWorkerFilter() {
 		wk, err := s.workerScope()
 		if err != nil {
 			return "", "", false, err

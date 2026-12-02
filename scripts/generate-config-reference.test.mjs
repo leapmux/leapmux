@@ -106,6 +106,8 @@ describe('parseConfigReferenceMarkdown', () => {
       'timeout-and-limit-options',
       'worker-sqlite-options',
     ])
+    const workerOptions = workerSection.groups.find(group => group.id === 'worker-options')
+    expect(workerOptions.entries.map(entry => entry.config_key)).toContain('ssh_enabled')
 
     const storageSection = data.sections.find(section => section.id === 'storage-backends')
     expect(storageSection.groups.map(group => group.id)).toEqual([

@@ -86,3 +86,13 @@ export function workerRegistrationCommands({ hubUrl, registrationKey, shell }: C
     start: 'leapmux daemon worker start',
   }
 }
+
+/**
+ * Build a shell-safe `leapmux auth login --hub ...` command for CLI sign-in
+ * instructions, returning null when hubUrl contains unsafe control characters.
+ */
+export function cliAuthLoginCommand(hubUrl: string): string | null {
+  if (!isSafeArgument(hubUrl))
+    return null
+  return `leapmux auth login --hub ${posixQuote(hubUrl)}`
+}

@@ -1,5 +1,6 @@
 import type { CategoryId, SentinelShape, SettingBinding, SettingControl, SettingScope } from '../types'
 import type { DualPreference, PreferencesState } from '~/context/PreferencesContext'
+import { getCapabilities } from '~/api/platformBridge'
 import {
   START_MINIMIZED_MINIMIZED,
   START_MINIMIZED_WINDOW,
@@ -586,6 +587,25 @@ export const browserSettings: BrowserSettingDecl[] = [
   // visible rows). The dependent rows use `hiddenWhen` rather than a disabled
   // control: without it a user turns the tray off, still sees "when you close
   // the window", picks Quit, and nothing changes.
+  {
+    id: 'desktop.localWorker',
+    category: 'desktop',
+    label: 'Run local Worker on this device',
+    help: 'Run a local LeapMux Worker on this computer for local workspaces, agents, terminals, and SSH host connections.',
+    keywords: [
+      'local worker',
+      'worker',
+      'ssh',
+      'gateway',
+      'distributed',
+      'this device',
+    ],
+    scope: 'browser',
+    control: { kind: 'custom', id: 'desktopLocalWorker' },
+    sentinel: 'default-off',
+    hidden: () => !getCapabilities().localWorker,
+    bind: () => CUSTOM_EDITOR_OWNS_ITS_VALUE,
+  },
   {
     id: 'desktop.trayEnabled',
     protoKey: 'tray_enabled',

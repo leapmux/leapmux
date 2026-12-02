@@ -1,6 +1,8 @@
 package service
 
 import (
+	"path/filepath"
+	"runtime"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -9,6 +11,7 @@ import (
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
 	leapmuxv1connect "github.com/leapmux/leapmux/generated/proto/leapmux/v1/leapmuxv1connect"
+	"github.com/leapmux/leapmux/internal/util/testutil"
 	"github.com/leapmux/leapmux/util/version"
 )
 
@@ -46,4 +49,70 @@ func TestGetWorkerSystemInfoReportsTheConfiguredHomeDir(t *testing.T) {
 	var resp leapmuxv1.GetWorkerSystemInfoResponse
 	require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
 	assert.Equal(t, svc.HomeDir, resp.GetHomeDir())
+}
+
+// GetWorkerSystemInfo reports SshHostsEnabled from service config and
+// SshAvailable from PATH lookup. Not parallel because it mutates PATH.
+func TestGetWorkerSystemInfoReportsSshCapabilities(t *testing.T) {
+	emptyBinDir := t.TempDir()
+	withSSHBinDir := t.TempDir()
+	sshName := "ssh"
+	sshContent := "#!/bin/sh\nexit 0\n"
+	if runtime.GOOS == "windows" {
+		sshName = "ssh.exe"
+		sshContent = "dummy"
+	}
+	testutil.WriteExecutable(t, filepath.Join(withSSHBinDir, sshName), sshContent)
+
+	for _, tc := range []struct {
+		name           string
+		sshEnabled     bool
+		pathDir        string
+		wantSshEnabled bool
+		wantSshAvail   bool
+	}{
+		{
+			name:           "enabled with ssh on PATH",
+			sshEnabled:     true,
+			pathDir:        withSSHBinDir,
+			wantSshEnabled: true,
+			wantSshAvail:   true,
+		},
+		{
+			name:           "enabled without ssh on PATH",
+			sshEnabled:     true,
+			pathDir:        emptyBinDir,
+			wantSshEnabled: true,
+			wantSshAvail:   false,
+		},
+		{
+			name:           "disabled with ssh on PATH",
+			sshEnabled:     false,
+			pathDir:        withSSHBinDir,
+			wantSshEnabled: false,
+			wantSshAvail:   true,
+		},
+		{
+			name:           "disabled without ssh on PATH",
+			sshEnabled:     false,
+			pathDir:        emptyBinDir,
+			wantSshEnabled: false,
+			wantSshAvail:   false,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("PATH", tc.pathDir)
+			svc, d, w := setupTestService(t)
+			svc.SshEnabled = tc.sshEnabled
+
+			dispatch(d, leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, &leapmuxv1.GetWorkerSystemInfoRequest{}, w)
+			require.Empty(t, w.errors)
+			require.Len(t, w.responses, 1)
+
+			var resp leapmuxv1.GetWorkerSystemInfoResponse
+			require.NoError(t, proto.Unmarshal(w.responses[0].GetPayload(), &resp))
+			assert.Equal(t, tc.wantSshEnabled, resp.GetSshHostsEnabled())
+			assert.Equal(t, tc.wantSshAvail, resp.GetSshAvailable())
+		})
+	}
 }

@@ -912,7 +912,7 @@ func (h *UserEventsHandler) serveLightweightWebSocket(w http.ResponseWriter, r *
 	var initialWorkerWake <-chan struct{}
 	releaseInitialWorkerWake := func() {}
 	if req.wantWorkers && h.registry != nil {
-		// Capture the wake channel before accepting the WebSocket so a
+		// Capture wake channel before accepting the WebSocket so a
 		// BroadcastWorkersChanged firing right after HTTP 101 cannot be missed.
 		initialWorkerWake, releaseInitialWorkerWake = h.registry.WorkerInventoryWake(userID)
 		defer releaseInitialWorkerWake()
@@ -957,19 +957,19 @@ func (h *UserEventsHandler) pumpWorkerWakes(
 		case <-conn.ctx.Done():
 			return
 		case <-workerWake:
-		}
-		releaseWorkerWake()
-		if conn.ctx.Err() != nil {
-			return
-		}
-		workerWake, releaseWorkerWake = h.registry.WorkerInventoryWake(userID)
-		if workerWake == nil {
-			return
-		}
-		if err := conn.writeProto(workersChangedWatchEvent()); err != nil {
-			slog.Debug("userevents: write workers_changed failed", "user_id", user.ID, "error", err)
-			conn.cancel()
-			return
+			releaseWorkerWake()
+			if conn.ctx.Err() != nil {
+				return
+			}
+			workerWake, releaseWorkerWake = h.registry.WorkerInventoryWake(userID)
+			if workerWake == nil {
+				return
+			}
+			if err := conn.writeProto(workersChangedWatchEvent()); err != nil {
+				slog.Debug("userevents: write workers_changed failed", "user_id", user.ID, "error", err)
+				conn.cancel()
+				return
+			}
 		}
 	}
 }

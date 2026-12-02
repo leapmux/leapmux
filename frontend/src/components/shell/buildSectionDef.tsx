@@ -3,9 +3,11 @@ import type { SidebarSectionDef } from './CollapsibleSidebar'
 import type { LocalLinkActivationSource } from './localLinkActivation'
 import type { SectionActions } from './sectionUtils'
 import type { WorkspaceOperations } from './useWorkspaceOperations'
+import type { ManagedSshHost } from '~/api/sshHosts'
 import type { DirectoryRevealRequest } from '~/components/tree/directoryReveal'
 import type { FilesSectionHandle } from '~/components/tree/FilesSection'
 import type { AddTunnelTarget } from '~/components/workers/AddTunnelDialog'
+import type { SshHostActions } from '~/components/workers/sshHostActions'
 import type { BranchRefActions } from '~/components/workspace/branchActions'
 import type { WorkspaceStartActions } from '~/components/workspace/workspaceStartActions'
 import type { WorkspaceStartPoint } from '~/components/workspace/workspaceStartPoint'
@@ -23,6 +25,7 @@ import type { TabSelectionStore } from '~/stores/tabSelection.store'
 import type { TabView } from '~/stores/tabView'
 import type { ChannelStatus } from '~/stores/workerChannelStatus.store'
 import Plus from 'lucide-solid/icons/plus'
+import Terminal from 'lucide-solid/icons/terminal'
 import { Show } from 'solid-js'
 import { BackgroundTaskPanel } from '~/components/backgroundtasks/BackgroundTaskPanel'
 import { createMarkdownLocalLinkContext, MarkdownLocalLinkProvider } from '~/components/chat/markdownLocalLinks'
@@ -135,12 +138,18 @@ export interface SectionDefContext {
 
   // Workers section
   workers: Worker[]
+  sshHosts: ManagedSshHost[]
   /**
    * Whether the desktop shell runs its own bundled sidecar. Half of the
    * "is this worker local" test; the other half is the worker's own
    * `autoRegistered` flag. See `~/lib/workerLocality`.
    */
   localSolo: boolean
+  /**
+   * Reactive ID of Desktop Distributed mode's running local Worker, or empty.
+   * See `~/lib/workerLocality`.
+   */
+  localWorkerId: string
   workerInfoFn: (id: string) => WorkerInfo | null
   /** See `WorkspaceTabTreeProps.isWorkerStreamOnline`. */
   isWorkerStreamOnline: (workerId: string) => boolean
@@ -148,6 +157,7 @@ export interface SectionDefContext {
   onAddTunnel: (target: AddTunnelTarget) => void
   onDeregisterWorker: (worker: Worker) => void
   onRegisterWorker: () => void
+  sshHostActions: SshHostActions
 
   // Local Markdown links and directory reveal
   directoryReveal: DirectoryRevealRequest | undefined
@@ -296,7 +306,7 @@ export function buildSectionDef(
           // Derived here, beside the liveness predicate and exactly the same
           // way: one line off `ctx.workers` and one flag, rather than a prop
           // threaded down the whole sidebar chain.
-          isLocalWorkerFn={workerId => isLocalWorker(ctx.workers, workerId, ctx.localSolo)}
+          isLocalWorkerFn={workerId => isLocalWorker(ctx.workers, workerId, ctx.localSolo, ctx.localWorkerId)}
           isWorkerStreamOnline={ctx.isWorkerStreamOnline}
           {...(ctx.workspaceStartActions !== undefined
             ? { startActions: ctx.workspaceStartActions }
@@ -487,26 +497,43 @@ export function buildSectionDef(
         : {}),
       testId: `section-header-${sectionTypeTestId(sectionType)}`,
       headerActions: () => (
-        <IconButton
-          icon={Plus}
-          iconSize="sm"
-          size="md"
-          title="Register worker"
-          data-testid="sidebar-register-worker"
-          onClick={(e) => {
-            e.stopPropagation()
-            e.preventDefault()
-            ctx.onRegisterWorker()
-          }}
-        />
+        <>
+          <IconButton
+            icon={Terminal}
+            iconSize="sm"
+            size="md"
+            title="Connect SSH host"
+            data-testid="sidebar-connect-ssh"
+            onClick={(e) => {
+              e.stopPropagation()
+              e.preventDefault()
+              ctx.sshHostActions.onOpenConnect()
+            }}
+          />
+          <IconButton
+            icon={Plus}
+            iconSize="sm"
+            size="md"
+            title="Register worker"
+            data-testid="sidebar-register-worker"
+            onClick={(e) => {
+              e.stopPropagation()
+              e.preventDefault()
+              ctx.onRegisterWorker()
+            }}
+          />
+        </>
       ),
       content: () => (
         <WorkerSectionContent
           workers={ctx.workers}
+          sshHosts={ctx.sshHosts}
           workerInfo={ctx.workerInfoFn}
           channelStatus={ctx.channelStatusFn}
           onAddTunnel={ctx.onAddTunnel}
           onDeregister={ctx.onDeregisterWorker}
+          onRegisterWorker={ctx.onRegisterWorker}
+          sshHostActions={ctx.sshHostActions}
         />
       ),
     }

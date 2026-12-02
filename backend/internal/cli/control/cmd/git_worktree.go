@@ -22,7 +22,7 @@ func newWorktreeCommand() *cobra.Command {
 		addWorkingDirFlag(fs, "a directory inside the git working tree")
 		addWorkerFlag(fs)
 	}
-	return cli.SetAliases(cli.Group("worktree", "List, inspect, create, and remove git worktrees on a worker",
+	return withSshPolicy(cli.SetAliases(cli.Group("worktree", "List, inspect, create, and remove git worktrees on a worker",
 		cli.NewLeaf(cli.Leaf{
 			Use:     "list",
 			Aliases: []string{"ls"},
@@ -99,7 +99,7 @@ tab's checkout.`,
 			},
 			Flags: workingDirFlags,
 			Run:   runGitWorktreeInspect,
-		})), "wt")
+		})), "wt"), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow})
 }
 
 // gitWorktreeList is the result of `worktree list`.

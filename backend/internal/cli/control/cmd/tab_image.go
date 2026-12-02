@@ -109,7 +109,7 @@ func runTabOpenImage(inv *cli.Invocation) (any, error) {
 		return nil, err
 	}
 	payload := &leapmuxv1.TabPayload{
-		WorkingDir: workingDir(inv),
+		WorkingDir: s.explicitOrTabWorkingDir(workerID),
 		Kind: &leapmuxv1.TabPayload_Image{
 			Image: &leapmuxv1.ImageTabPayload{
 				AgentId:    agentTarget.ID,

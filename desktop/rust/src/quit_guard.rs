@@ -47,17 +47,17 @@ pub(crate) struct BusyTerminalWork {
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct SoloBusyWork {
+pub(crate) struct LocalBusyWork {
     pub agents: Vec<BusyAgentWork>,
     pub terminals: Vec<BusyTerminalWork>,
 }
 
-impl SoloBusyWork {
+impl LocalBusyWork {
     pub(crate) fn is_empty(&self) -> bool {
         self.agents.is_empty() && self.terminals.is_empty()
     }
 
-    pub(crate) fn from_proto(resp: proto::InspectSoloBusyWorkResponse) -> Self {
+    pub(crate) fn from_proto(resp: proto::InspectLocalBusyWorkResponse) -> Self {
         Self {
             agents: resp
                 .agents
@@ -94,7 +94,7 @@ impl SoloBusyWork {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct QuitConfirmPayload {
     pub prompt_id: u64,
-    pub busy_work: SoloBusyWork,
+    pub busy_work: LocalBusyWork,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -130,7 +130,7 @@ pub(crate) enum BeginSwitchModeResult {
     #[serde(rename_all = "camelCase")]
     Confirm {
         prompt_id: u64,
-        busy_work: SoloBusyWork,
+        busy_work: LocalBusyWork,
     },
     Blocked,
 }
@@ -374,13 +374,14 @@ impl QuitGuard {
         })
     }
 
-    /// Starts a coordinated Switch Mode check. In connected Solo mode, claims
-    /// an inspection slot; otherwise issues an immediate switch token.
-    pub(crate) fn begin_switch_inspect(&self, is_solo_connected: bool) -> SwitchInspectStart {
+    /// Starts a coordinated Switch Mode check. While a local Worker is active
+    /// (Solo connected or Distributed with a running local Worker), claims an
+    /// inspection slot; otherwise issues an immediate switch token.
+    pub(crate) fn begin_switch_inspect(&self, has_active_local_worker: bool) -> SwitchInspectStart {
         let mut guard = recover(&self.state);
         match *guard {
             QuitGuardState::Idle => {
-                if is_solo_connected {
+                if has_active_local_worker {
                     let inspect_id = self.next_inspect_id.fetch_add(1, Ordering::Relaxed);
                     *guard = QuitGuardState::Inspecting {
                         inspect_id,
@@ -423,12 +424,13 @@ impl QuitGuard {
     }
 
     /// Completes a Switch Mode busy-work inspection, either issuing a switch
-    /// token immediately (idle or disconnected) or opening a Switch Mode prompt.
+    /// token immediately (idle or no active local Worker) or opening a Switch
+    /// Mode prompt.
     pub(crate) fn complete_switch_inspect(
         &self,
         inspect_id: u64,
-        is_solo_connected: bool,
-        busy: SoloBusyWork,
+        has_active_local_worker: bool,
+        busy: LocalBusyWork,
     ) -> BeginSwitchModeResult {
         let mut guard = recover(&self.state);
         if !matches!(
@@ -440,7 +442,7 @@ impl QuitGuard {
         ) {
             return BeginSwitchModeResult::Blocked;
         }
-        if !is_solo_connected || busy.is_empty() {
+        if !has_active_local_worker || busy.is_empty() {
             let switch_id = self.next_switch_id.fetch_add(1, Ordering::Relaxed);
             *guard = QuitGuardState::Switching { switch_id };
             return BeginSwitchModeResult::Proceed { switch_id };
@@ -493,14 +495,14 @@ impl QuitGuard {
         }
     }
 
-    /// Validates that `switch_mode` is allowed to run. In connected Solo mode,
-    /// requires the active `switch_id` token issued by `begin_switch_mode` or
-    /// `resolve_switch_mode_confirmation`. Outside Solo mode, accepts either a
-    /// matching token or an unguarded `None` while `Idle` (e.g. launcher or
-    /// distributed sign-in screens) and claims a temporary `Switching` token.
+    /// Validates that `switch_mode` is allowed to run. While a local Worker is
+    /// active, requires the active `switch_id` token issued by
+    /// `begin_switch_mode` or `resolve_switch_mode_confirmation`. Otherwise,
+    /// accepts either a matching token or an unguarded `None` while `Idle` and
+    /// claims a temporary `Switching` token.
     pub(crate) fn enter_switch_mode(
         &self,
-        is_solo_connected: bool,
+        has_active_local_worker: bool,
         switch_id: Option<u64>,
     ) -> Result<u64, String> {
         let mut guard = recover(&self.state);
@@ -516,8 +518,11 @@ impl QuitGuard {
             }
             return Err("switch mode is not authorized".to_string());
         }
-        if is_solo_connected {
-            return Err("switch mode requires busy-work confirmation in Solo mode".to_string());
+        if has_active_local_worker {
+            return Err(
+                "switch mode requires busy-work confirmation while a local Worker is active"
+                    .to_string(),
+            );
         }
         if matches!(*guard, QuitGuardState::Idle) {
             let token = self.next_switch_id.fetch_add(1, Ordering::Relaxed);
@@ -557,7 +562,7 @@ impl QuitGuard {
 }
 
 /// Formats the plain-text summary shown by the native fallback quit dialog.
-pub(crate) fn format_native_quit_message(busy: &SoloBusyWork) -> String {
+pub(crate) fn format_native_quit_message(busy: &LocalBusyWork) -> String {
     fn pluralize<'a>(count: usize, singular: &'a str, plural: &'a str) -> &'a str {
         if count == 1 {
             singular
@@ -648,7 +653,7 @@ pub(crate) fn format_native_quit_message(busy: &SoloBusyWork) -> String {
 pub(crate) fn present_quit_confirmation(
     shell: Arc<DesktopShell>,
     inspect_id: u64,
-    busy: SoloBusyWork,
+    busy: LocalBusyWork,
 ) {
     // Transition first so a concurrent `cancel_all()` or `claim_exit()`
     // prevents revealing the main window mid-transition.
@@ -687,7 +692,7 @@ pub(crate) fn present_quit_confirmation(
     });
 }
 
-fn show_native_quit_fallback(shell: Arc<DesktopShell>, prompt_id: u64, busy: SoloBusyWork) {
+fn show_native_quit_fallback(shell: Arc<DesktopShell>, prompt_id: u64, busy: LocalBusyWork) {
     let message = format_native_quit_message(&busy);
     let callback_shell = shell.clone();
     // Use non-blocking `.show(...)` rather than `.blocking_show()` so the Tokio
@@ -868,7 +873,7 @@ mod tests {
 
     #[test]
     fn quit_guard_coordinates_switch_mode_tokens_and_quit_precedence() {
-        let busy = SoloBusyWork {
+        let busy = LocalBusyWork {
             agents: vec![BusyAgentWork {
                 tab_id: "a1".to_string(),
                 title: "Agent".to_string(),
@@ -897,8 +902,14 @@ mod tests {
         assert!(guard.enter_switch_mode(false, None).is_err());
         guard.finish_switch(sw_unprompted);
 
-        // 2. Solo connected rejects unguarded switch_mode(None).
-        assert!(guard.enter_switch_mode(true, None).is_err());
+        // 2. Active local Worker rejects unguarded switch_mode(None).
+        let unguarded_err = guard
+            .enter_switch_mode(true, None)
+            .expect_err("active local Worker must require switch token");
+        assert_eq!(
+            unguarded_err,
+            "switch mode requires busy-work confirmation while a local Worker is active"
+        );
 
         // 3. Solo connected -> Inspect -> Confirm -> Resolve(true) -> Switching -> finish_switch.
         let SwitchInspectStart::Inspect(insp1) = guard.begin_switch_inspect(true) else {
@@ -1004,11 +1015,11 @@ mod tests {
     }
 
     #[test]
-    fn solo_busy_work_from_proto_and_is_empty() {
-        let empty = SoloBusyWork::from_proto(proto::InspectSoloBusyWorkResponse::default());
+    fn local_busy_work_from_proto_and_is_empty() {
+        let empty = LocalBusyWork::from_proto(proto::InspectLocalBusyWorkResponse::default());
         assert!(empty.is_empty());
 
-        let agent_only = SoloBusyWork::from_proto(proto::InspectSoloBusyWorkResponse {
+        let agent_only = LocalBusyWork::from_proto(proto::InspectLocalBusyWorkResponse {
             agents: vec![proto::BusyAgentWork {
                 tab_id: "agent-1".to_string(),
                 title: "Refactor auth".to_string(),
@@ -1030,7 +1041,7 @@ mod tests {
             vec!["Codebase reviewer".to_string()]
         );
 
-        let terminal_only = SoloBusyWork::from_proto(proto::InspectSoloBusyWorkResponse {
+        let terminal_only = LocalBusyWork::from_proto(proto::InspectLocalBusyWorkResponse {
             agents: vec![],
             terminals: vec![proto::BusyTerminalWork {
                 tab_id: "term-1".to_string(),
@@ -1050,7 +1061,7 @@ mod tests {
         assert_eq!(terminal_only.terminals[0].processes[0].pid, 51234);
         assert_eq!(terminal_only.terminals[0].processes[0].name, "node");
 
-        let mixed = SoloBusyWork::from_proto(proto::InspectSoloBusyWorkResponse {
+        let mixed = LocalBusyWork::from_proto(proto::InspectLocalBusyWorkResponse {
             agents: vec![proto::BusyAgentWork {
                 tab_id: "agent-1".to_string(),
                 title: "Agent A".to_string(),
@@ -1076,7 +1087,7 @@ mod tests {
 
     #[test]
     fn format_native_quit_message_covers_singular_plural_and_overflow() {
-        let single_agent = SoloBusyWork {
+        let single_agent = LocalBusyWork {
             agents: vec![BusyAgentWork {
                 tab_id: "a1".to_string(),
                 title: "Solo agent".to_string(),
@@ -1090,7 +1101,7 @@ mod tests {
             "Quitting stops work in 1 tab:\n\n• Solo agent — agent still working"
         );
 
-        let mixed = SoloBusyWork {
+        let mixed = LocalBusyWork {
             agents: vec![BusyAgentWork {
                 tab_id: "a1".to_string(),
                 title: "Refactor auth".to_string(),

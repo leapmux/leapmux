@@ -38,6 +38,30 @@ func TestHubHost_DistinguishesSchemeAndBasePath(t *testing.T) {
 	pathHost, err := HubHost("https://hub.example.com/team-a")
 	require.NoError(t, err)
 	assert.NotEqual(t, rootHost, pathHost, "distinct base paths must not share a credential file")
+
+	// Default ports, host case, trailing DNS root dot, and IPv6 spelling must
+	// share one credential/TOFU key, while non-default ports stay distinct.
+	httpsDefaultPort, err := HubHost("https://hub.example.com:443/")
+	require.NoError(t, err)
+	assert.Equal(t, httpsHost, httpsDefaultPort, "https://host:443 must share a key with https://host")
+
+	httpDefaultPort, err := HubHost("http://hub.example.com:80/")
+	require.NoError(t, err)
+	assert.Equal(t, httpHost, httpDefaultPort, "http://host:80 must share a key with http://host")
+
+	trailingDotHost, err := HubHost("https://HUB.EXAMPLE.COM./")
+	require.NoError(t, err)
+	assert.Equal(t, httpsHost, trailingDotHost, "trailing DNS dot and host case must share a key")
+
+	httpsPort80, err := HubHost("https://hub.example.com:80")
+	require.NoError(t, err)
+	assert.NotEqual(t, httpsHost, httpsPort80, "non-default port 80 on https must not share a key")
+
+	ipv6Expanded, err := HubHost("https://[2001:0DB8::1]:443/")
+	require.NoError(t, err)
+	ipv6Compact, err := HubHost("https://[2001:db8::1]")
+	require.NoError(t, err)
+	assert.Equal(t, ipv6Compact, ipv6Expanded, "canonical IPv6 spellings with default port must share a key")
 }
 
 // B07: OpenUserEvents must work over a unix:/npipe: Hub socket URL via

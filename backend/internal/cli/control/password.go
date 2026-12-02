@@ -30,7 +30,7 @@ func isInteractive() bool {
 //
 // PromptPassword REFUSES a process that may not prompt, rather than reading
 // from it: a password piped in is a password in a shell history, a script, or a
-// process listing. Both refusals go through promptsAllowedFor, so one variable
+// process listing. Both refusals go through PromptsAllowedFor, so one variable
 // answers for every prompt this CLI can open -- a caller that states "I am a
 // script" must not then be asked to type a secret.
 //
@@ -51,7 +51,7 @@ func promptPassword(ctx context.Context, prompt string, in *os.File, errOut io.W
 	if errOut == nil {
 		errOut = os.Stderr
 	}
-	if !promptsAllowedFor(in) {
+	if !PromptsAllowedFor(in) {
 		return "", cli.Usagef("--password is required (%s)", noPromptReason())
 	}
 	terminal, err := procutil.DuplicateFile(in)

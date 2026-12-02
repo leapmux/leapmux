@@ -102,7 +102,10 @@ func TestRunWorkerListReadsEveryPage(t *testing.T) {
 		ids = append(ids, row["id"])
 	}
 	assert.Equal(t, []any{"worker-A", "worker-B", "worker-C"}, ids)
-	assert.Equal(t, []string{leapmuxv1connect.WorkerManagementServiceListWorkersProcedure, leapmuxv1connect.WorkerManagementServiceListWorkersProcedure}, hub.called())
+	assert.Equal(t, []string{
+		leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
+		leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
+	}, hub.called())
 	// An omitted limit resolves to the hub's small default page, which costs
 	// ten times the requests for the same listing.
 	assert.Equal(t, []int32{listPageSize, listPageSize}, hub.requestedWorkerPageLimits(),
@@ -194,8 +197,10 @@ func TestRunWorkerGetPrintsTheWorkerRow(t *testing.T) {
 		"auto_registered": false,
 		"created_at":      timefmt.Format(created),
 	}, env.Data)
-	assert.Equal(t, []string{leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure}, hub.called(),
-		"an offline worker is not asked for its name")
+	assert.Equal(t, []string{
+		leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure,
+	}, hub.called(),
+		"an offline worker is not asked for its name or probed via ListWorkers")
 }
 
 // TestWorkerRowOfPrintsInstantsAsStrings pins the worker JSON shape. Each
@@ -210,7 +215,7 @@ func TestWorkerRowOfPrintsInstantsAsStrings(t *testing.T) {
 		CreatedAt:      timestamppb.New(created),
 		RegisteredBy:   "u-1",
 		AutoRegistered: true,
-	}, "build-box"))
+	}, "build-box", ""))
 	assert.Equal(t, map[string]any{
 		"id":              "worker-A",
 		"name":            "build-box",
@@ -221,9 +226,10 @@ func TestWorkerRowOfPrintsInstantsAsStrings(t *testing.T) {
 	}, row)
 
 	seen := created.Add(time.Minute)
-	row = jsonMap(t, workerRowOf(&leapmuxv1.Worker{Id: "worker-B", CreatedAt: timestamppb.New(created), LastSeenAt: timestamppb.New(seen)}, ""))
+	row = jsonMap(t, workerRowOf(&leapmuxv1.Worker{Id: "worker-B", CreatedAt: timestamppb.New(created), LastSeenAt: timestamppb.New(seen)}, "", "alice@gpu-box"))
 	assert.Equal(t, timefmt.Format(seen), row["last_seen_at"])
 	assert.Equal(t, false, row["online"], "an offline worker still prints its online flag")
+	assert.Equal(t, "alice@gpu-box", row["ssh_target"])
 	assert.NotContains(t, row, "name", "a worker that reported no name prints none")
 }
 
@@ -236,7 +242,7 @@ func TestWorkerRowOf_CarriesEveryFieldOfWorker(t *testing.T) {
 	assertRowMapperCarriesEveryField(t, rowMapper{
 		name:   "workerRowOf",
 		msg:    worker,
-		render: func() any { return workerRowOf(worker, "") },
+		render: func() any { return workerRowOf(worker, "", "") },
 		keys: map[string]string{
 			"id":              "id",
 			"online":          "online",
@@ -660,8 +666,10 @@ func TestRunWorkerGet_ReusesResolvedWorkerAndName(t *testing.T) {
 		data := runControl(t, "worker", "get", "--hub", h.url, "worker-pref").Data(t)
 		assert.Equal(t, "worker-prefix-1", data["id"])
 		assert.Equal(t, "build-box", data["name"])
-		assert.Equal(t, []string{leapmuxv1connect.WorkerManagementServiceListWorkersProcedure}, hub.called(),
-			"prefix resolution already loaded the worker row; GetWorker must not run")
+		assert.Equal(t, []string{
+			leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
+		}, hub.called(),
+			"prefix resolution already loaded the worker row; GetWorker and extra ListWorkers must not run")
 		assert.Equal(t, []string{leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure}, disp.called())
 		assert.Equal(t, 1, h.channelOpens())
 	})
@@ -678,7 +686,9 @@ func TestRunWorkerGet_ReusesResolvedWorkerAndName(t *testing.T) {
 		assert.Equal(t, "worker-off-1", data["id"])
 		assert.Equal(t, false, data["online"])
 		assert.NotContains(t, data, "name")
-		assert.Equal(t, []string{leapmuxv1connect.WorkerManagementServiceListWorkersProcedure}, hub.called())
+		assert.Equal(t, []string{
+			leapmuxv1connect.WorkerManagementServiceListWorkersProcedure,
+		}, hub.called())
 		assert.Empty(t, disp.called())
 		assert.Equal(t, 0, h.channelOpens())
 	})
@@ -696,9 +706,29 @@ func TestRunWorkerGet_ReusesResolvedWorkerAndName(t *testing.T) {
 		assert.Equal(t, "worker-scoped-1", data["id"])
 		assert.Equal(t, "build-box", data["name"])
 		assert.Equal(t, true, data["online"])
-		assert.Equal(t, []string{leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure}, hub.called())
+		assert.Equal(t, []string{
+			leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure,
+		}, hub.called())
 		assert.Equal(t, []string{leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure}, disp.called())
 		assert.Equal(t, 1, h.channelOpens())
+	})
+
+	t.Run("exact offline worker id opens zero E2EE channels even when sibling workers are online", func(t *testing.T) {
+		disp := &systemInfoDispatcher{info: sampleWorkerSystemInfo()}
+		offlineID := fullTestID("worker-off")
+		hub := &recordingHub{workers: []*leapmuxv1.Worker{
+			{Id: offlineID, Online: false},
+			{Id: fullTestID("worker-on1"), Online: true},
+			{Id: fullTestID("worker-on2"), Online: true},
+		}}
+		h := startHubChannelHarness(t, hub, disp)
+
+		data := runControl(t, "worker", "get", "--hub", h.url, offlineID).Data(t)
+		assert.Equal(t, offlineID, data["id"])
+		assert.Equal(t, false, data["online"])
+		assert.Equal(t, []string{leapmuxv1connect.WorkerManagementServiceGetWorkerProcedure}, hub.called())
+		assert.Empty(t, disp.called())
+		assert.Equal(t, 0, h.channelOpens())
 	})
 }
 
@@ -778,4 +808,50 @@ func TestRunWorkerKeyCommands_RejectEmptyKeyBeforeDialing(t *testing.T) {
 			assert.Contains(t, f.Message, "<key> is empty")
 		})
 	}
+}
+
+func TestWorkerListAndGet_JoinSshTargetAndResolveSshSelector(t *testing.T) {
+	gw := newDefaultGateway("wrk-local-1", "Local GW", true, &leapmuxv1.SshHost{
+		Id:       "ssh-host-1",
+		WorkerId: "wrk-ssh-99",
+		Config:   &leapmuxv1.SshHostConfig{Target: "alice@gpu-box", DisplayName: "GPU Box"},
+		Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+	})
+	h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw}, &leapmuxv1.Worker{Id: "wrk-ssh-99", Online: false})
+
+	// worker list joins ssh_target from gateway Worker ListSshHosts.
+	listData := runControl(t, "worker", "list", "--hub", h.url).Data(t)
+	workers := listData["workers"].([]any)
+	require.Len(t, workers, 2)
+	assert.NotContains(t, workers[0].(map[string]any), "ssh_target")
+	assert.Equal(t, "alice@gpu-box", workers[1].(map[string]any)["ssh_target"])
+
+	// Text output shows the SSH TARGET column when at least one worker has an SSH target.
+	textOut := runControlText(t, "worker", "list", "--hub", h.url)
+	require.Equal(t, cli.ExitOK, textOut.Code, textOut.Stderr)
+	assert.Contains(t, textOut.Stdout, "SSH TARGET")
+	assert.Contains(t, textOut.Stdout, "alice@gpu-box")
+
+	// Mark the SSH worker online before worker get ssh:<target> so session
+	// resolution short-circuits without reconnecting (RIPPLE-4).
+	h.mu.Lock()
+	h.workers[1].Online = true
+	h.mu.Unlock()
+
+	// worker get resolves positional ssh:<target> and joins ssh_target.
+	got := runControl(t, "worker", "get", "ssh:alice@gpu-box", "--hub", h.url).Data(t)
+	assert.Equal(t, "wrk-ssh-99", got["id"])
+	assert.Equal(t, "alice@gpu-box", got["ssh_target"])
+}
+
+func TestProbeWorkerNamesAndSshTargets_ProbesOnlineWorkersInParallel(t *testing.T) {
+	h, c := startParallelProbeHarness(t)
+
+	names, targets := probeWorkerNamesAndSshTargets(t.Context(), c, h.workers)
+	assert.Equal(t, "Real GW", names["gw-real"])
+	assert.Equal(t, "wrk-non-gw-1", names["wrk-non-gw-1"])
+	assert.Equal(t, "wrk-non-gw-2", names["wrk-non-gw-2"])
+	assert.NotContains(t, names, "wrk-offline")
+	assert.Equal(t, "gpu-box", targets["wrk-non-gw-1"])
+	assert.Equal(t, int32(3), h.opens.Load(), "must dial each online worker once and skip offline workers")
 }

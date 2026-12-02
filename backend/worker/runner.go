@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"path/filepath"
 	"sync"
@@ -66,6 +67,16 @@ type RunConfig struct {
 	AgentStartupConcurrency int
 	EncryptionMode          leapmuxv1.EncryptionMode // Encryption mode (classic, post-quantum)
 	UseLoginShell           bool                     // Wrap claude invocation in user's login shell
+	// SshEnabled enables Worker-hosted SshHostService supervision.
+	SshEnabled bool
+	// HubBridgeDial, when non-nil, dials the Hub's non-IPC bridge listener for
+	// SSH bridge proxying (used by Solo mode so local Workers never tunnel SSH
+	// over peer.IsLocalIPC == true).
+	HubBridgeDial func(context.Context) (net.Conn, error)
+	// DirectHubURL, when non-nil, supplies the HTTP(S) Hub URL that remote SSH
+	// Workers use in SSH_TRANSPORT_MODE_DIRECT. When nil, defaults to the
+	// configured Hub endpoint URL when it parses as http or https with a host.
+	DirectHubURL func(context.Context) string
 	// ControlCLI is the absolute path of the program that serves
 	// `leapmux control` for this worker. Every process that the worker spawns
 	// with remote control receives a link to it in LEAPMUX_CONTROL_CLI, and the
@@ -124,6 +135,10 @@ type RunConfig struct {
 	// this hook, so a launcher can distinguish "registered and ready"
 	// from "registered and connected".
 	OnConnectionState func(state ConnectionState)
+	// ReconnectWake, when non-nil, wakes the Worker's Hub reconnect loop
+	// immediately whenever a signal arrives (e.g. from /v1/reconnect when an
+	// SSH bridge reconnects).
+	ReconnectWake <-chan struct{}
 }
 
 // ConnectionState is one Hub-connection transition a launcher observes.
@@ -163,8 +178,10 @@ type runCleanup struct {
 // a hello that presents others, so a Worker with no usable keypair could never
 // connect. An empty token or Worker id, and an unspecified encryption mode, are
 // refused for ever. So Run states all four as errors instead of starting a
-// process that cannot work. Its two callers always pass them: solo.bringUpLocalWorker, which
-// solo, dev and the desktop app all reach, and the `leapmux worker` command.
+// process that cannot work. Its three callers always pass them:
+// solo.bringUpLocalWorker (which solo, dev, and the desktop app in Solo mode
+// reach), worker.StartManaged (which the desktop app in Distributed mode
+// reaches), and the `leapmux worker` command.
 func Run(ctx context.Context, cfg RunConfig) error {
 	return run(ctx, cfg, runCleanup{closeDatabase: (*sql.DB).Close, closeDirectory: (*lifecycle.DirectoryLease).Close})
 }
@@ -317,6 +334,9 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		// machine's core count.
 		AgentStartupConcurrency: cfg.AgentStartupConcurrency,
 		UseLoginShell:           cfg.UseLoginShell,
+		SshEnabled:              cfg.SshEnabled,
+		HubBridgeDial:           cfg.HubBridgeDial,
+		DirectHubURL:            cfg.DirectHubURL,
 		WakeLock:                wakeLockTracker,
 		ShutdownDeadline:        shutdownDeadline,
 	})
@@ -429,6 +449,21 @@ func run(ctx context.Context, cfg RunConfig, cleanup runCleanup) (result error) 
 		case <-runReturned:
 		}
 	})
+	if cfg.ReconnectWake != nil {
+		watcher.Go(func() {
+			for {
+				select {
+				case _, ok := <-cfg.ReconnectWake:
+					if !ok {
+						return
+					}
+					client.WakeReconnect()
+				case <-runReturned:
+					return
+				}
+			}
+		})
+	}
 	defer func() {
 		close(runReturned)
 		watcher.Wait()

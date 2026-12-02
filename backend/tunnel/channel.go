@@ -15,6 +15,7 @@ import (
 
 	"connectrpc.com/connect/v2"
 	"connectrpc.com/connect/v2/connecthttp"
+	"github.com/coder/quartz"
 	"github.com/coder/websocket"
 	"google.golang.org/protobuf/proto"
 
@@ -37,6 +38,10 @@ const sessionVerifyTimeout = contracts.SessionVerifyTimeout
 // The channel retires if a frame cannot finish writing within this limit.
 // The budget belongs to the transport and also applies to rekey frames.
 const channelFrameWriteTimeout = 10 * time.Second
+
+// defaultCallRPCTimeout is the fallback response timeout applied by CallRequest
+// when the caller passes a context with no deadline.
+const defaultCallRPCTimeout = 30 * time.Second
 
 // Channel manages a single E2EE channel from the desktop app to a Worker
 // via the Hub's WebSocket relay.
@@ -90,6 +95,21 @@ type Channel struct {
 	// multi-waiter broadcast, policy fields, watchdog disarm signal). See
 	// rekeyController for the two-lock invariant that governs its fields.
 	rekey rekeyController
+
+	// callClock supplies the timer for CallRequest's no-deadline fallback.
+	// Production channels leave it nil and use quartz.NewReal(); unit tests
+	// inject a quartz.Mock so fallback timeout tests run deterministically
+	// against the real defaultCallRPCTimeout without sleeps.
+	callClock quartz.Clock
+}
+
+const callRequestTimeoutTag = "tunnel.callRequestTimeout"
+
+func (ch *Channel) callTimeoutClock() quartz.Clock {
+	if ch.callClock != nil {
+		return ch.callClock
+	}
+	return quartz.NewReal()
 }
 
 // (rekeyController, rekeyOutcome, rekeySecrets, and the in-band rekey methods
@@ -762,10 +782,12 @@ func (ch *Channel) CloseDone() <-chan struct{} {
 // reads the worker's code with errors.As instead of parsing the message.
 //
 // Worst-case latency is the in-band rekey RTT (up to sessionVerifyTimeout)
-// plus the 30s response wait below, because SendRPCNoWait may block on
-// ensureRekeyed before this timer starts. Callers with tighter budgets should
-// set ctx accordingly; a cancelled ctx no longer tears down the shared channel
-// mid-rekey (the Ack wait is bound to the channel lifetime + Ack timer).
+// plus the response wait below, because SendRPCNoWait may block on
+// ensureRekeyed before the wait starts. CallRequest preserves an explicit
+// caller deadline (including budgets longer than 30s, such as SSH bootstrap)
+// and applies defaultCallRPCTimeout (30s) only when ctx has no deadline. A
+// cancelled ctx no longer tears down the shared channel mid-rekey (the Ack wait
+// relies on the channel lifetime and Ack timer).
 func (ch *Channel) CallRPC(ctx context.Context, method string, payload []byte) (*leapmuxv1.InnerRpcResponse, error) {
 	return ch.CallRequest(ctx, &leapmuxv1.InnerRpcRequest{Method: method, Payload: payload})
 }
@@ -786,8 +808,12 @@ func (ch *Channel) CallRequest(ctx context.Context, req *leapmuxv1.InnerRpcReque
 	defer func() {
 		ch.UnregisterPending(reqID)
 	}()
-	waitCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
-	defer cancel()
+	var fallbackCh <-chan time.Time
+	if _, hasDeadline := ctx.Deadline(); !hasDeadline {
+		fallbackTimer := ch.callTimeoutClock().NewTimer(defaultCallRPCTimeout, callRequestTimeoutTag)
+		defer fallbackTimer.Stop(callRequestTimeoutTag)
+		fallbackCh = fallbackTimer.C
+	}
 	select {
 	case resp := <-respCh:
 		// No closed/nil arm: respCh is never closed and recvLoop never delivers nil
@@ -798,11 +824,10 @@ func (ch *Channel) CallRequest(ctx context.Context, req *leapmuxv1.InnerRpcReque
 			return nil, err
 		}
 		return resp, nil
-	case <-waitCtx.Done():
-		if ctxErr := ctx.Err(); ctxErr != nil {
-			return nil, ctxErr
-		}
-		return nil, fmt.Errorf("rpc timeout: %w", waitCtx.Err())
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case <-fallbackCh:
+		return nil, fmt.Errorf("rpc timeout: %w", context.DeadlineExceeded)
 	case <-ch.ctx.Done():
 		return nil, ch.closedErr()
 	}

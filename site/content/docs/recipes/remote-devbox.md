@@ -5,13 +5,18 @@ type: docs
 weight: 3
 ---
 
-A remote Linux workstation or GPU box often sits behind a home router, corporate firewall, or cloud network address translation (NAT) gateway with no public IP. In LeapMux, Workers always **dial out** to the Hub over one persistent WebSocket, so you open **zero inbound ports** on the devbox.
+A remote Linux workstation or GPU box often sits behind a home router, corporate firewall, or cloud network address translation (NAT) gateway with no public IP. In LeapMux, standalone Workers always **dial out** to the Hub over one persistent WebSocket, so you open **zero inbound ports** on the devbox.
+
+| Can you reach the devbox over SSH? | Recommended path |
+| --- | --- |
+| **Yes** (Linux `amd64`/`arm64` or Apple Silicon macOS) | Skip manual installation and follow [SSH Hosts](/docs/using/ssh-hosts/) — LeapMux installs and connects a remote Worker automatically over SSH (works in Desktop Solo and Distributed mode). |
+| **No** (behind NAT with no inbound SSH, Windows host, or must stay online independently of your laptop) | Follow the standalone Worker registration steps below. |
 
 ```mermaid
 flowchart LR
   Laptop["Laptop (Desktop App or Browser)"]
   Hub["LeapMux Hub (HTTPS Reverse Proxy + :4327)"]
-  Devbox["Remote Linux / GPU Devbox (Worker, 0 inbound ports)"]
+  Devbox["Remote Linux / GPU Devbox (Standalone Worker, 0 inbound ports)"]
 
   Laptop <-->|"HTTPS / WebSocket"| Hub
   Hub <-->|"Outbound WebSocket (Worker initiates)"| Devbox

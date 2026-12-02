@@ -105,6 +105,7 @@ type Config struct {
 	LogLevel                string `koanf:"log_level" json:"log_level"`
 	EncryptionMode          string `koanf:"encryption_mode" json:"encryption_mode"`
 	UseLoginShell           bool   `koanf:"use_login_shell" json:"use_login_shell"`
+	SshEnabled              bool   `koanf:"ssh_enabled" json:"ssh_enabled"`
 }
 
 // EncryptionModeProto returns the protobuf EncryptionMode value.
@@ -332,6 +333,7 @@ var workerFlagDefs = []flagDef{
 	{name: "log-level", koanfKey: "log_level", group: "Worker options", usage: "log level (debug, info, warn, error)", value: defaultLogLevel},
 	{name: "encryption-mode", koanfKey: "encryption_mode", group: "Worker options", usage: "encryption mode (classic, post-quantum)", value: "post-quantum"},
 	{name: "use-login-shell", koanfKey: "use_login_shell", group: "Worker options", usage: "wrap each agent invocation in the user's login shell", value: true},
+	{name: "ssh-enabled", koanfKey: "ssh_enabled", group: "Worker options", usage: "allow this Worker to supervise remote SSH hosts", value: true},
 	{name: "max-incomplete-chunked", koanfKey: "max_incomplete_chunked", group: "Timeout and limit options", usage: fmt.Sprintf("maximum in-flight chunked sequences per channel (0 = %d)", contracts.DefaultMaxIncompleteChunked), value: 0},
 	{name: "max-message-size", koanfKey: "max_message_size", group: "Timeout and limit options", usage: "maximum application payload size in bytes (0 = 16 MiB default); reassembled ceiling is this plus 64 KiB headroom", value: 0},
 	{name: "agent-startup-timeout", koanfKey: "agent_startup_timeout", group: "Timeout and limit options", usage: "agent startup timeout; " + internalconfig.UnitSyntax, value: DefaultAgentStartupTimeout},

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -292,4 +293,58 @@ func TestHubDeletionClearsAllRegistrationMaterial(t *testing.T) {
 			assert.NotEqual(t, state.WorkerID, replacement.WorkerID)
 		})
 	}
+}
+
+func TestRegisterPendingRemovalFailureInstructsCleanupRerun(t *testing.T) {
+	env := startRegisterEnv(t)
+	dataDir := t.TempDir()
+	args := []string{"--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir}
+	failure := errors.New("pending unlink denied")
+
+	err := runWorkerRegisterWithFiles(t.Context(), args, func(cfg *config.Config) workerRegistrationFiles {
+		return pendingRemovalRefusal{cfg, failure}
+	})
+	require.ErrorIs(t, err, failure)
+	assert.ErrorContains(t, err, "could not be removed")
+	assert.ErrorContains(t, err, "leapmux daemon worker register")
+
+	cfg := workerConfigOf(t, dataDir)
+	state, loadErr := cfg.LoadState()
+	require.NoError(t, loadErr)
+	require.True(t, state.Registered())
+	assert.FileExists(t, cfg.PendingPath())
+	assert.EqualValues(t, 1, env.registerCalls.Load())
+
+	// Rerunning finishes pending cleanup without calling the Hub again.
+	require.NoError(t, runWorkerRegister(args))
+	assert.NoFileExists(t, cfg.PendingPath())
+	assert.EqualValues(t, 1, env.registerCalls.Load())
+}
+
+func TestRegisterRecoversPendingWithCanonicalHubURL(t *testing.T) {
+	env := startRegisterEnv(t)
+	dataDir := t.TempDir()
+	cfg := workerConfigOf(t, dataDir)
+	require.NoError(t, cfg.Validate())
+
+	pending := &config.PendingRegistration{
+		AttemptID: "c9a0425886d148f68a8f94716ed47a78",
+		HubURL:    strings.ToUpper(env.url) + "/",
+		RegKey:    env.key,
+	}
+	_, err := pending.GenerateKeypair()
+	require.NoError(t, err)
+	require.NoError(t, cfg.SavePendingRegistration(pending))
+
+	require.NoError(t, runWorkerRegister([]string{"--hub", env.url, "--registration-key", env.key, "--data-dir", dataDir}))
+
+	state, err := cfg.LoadState()
+	require.NoError(t, err)
+	require.True(t, state.Registered())
+	assert.Equal(t, env.url, state.HubURL)
+	assert.NoFileExists(t, cfg.PendingPath())
+
+	row, err := env.store.Workers().GetByRegistrationAttemptID(t.Context(), pending.AttemptID)
+	require.NoError(t, err)
+	assert.Equal(t, state.WorkerID, row.ID)
 }

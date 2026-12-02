@@ -15,6 +15,7 @@ vi.mock('~/api/platformBridge', () => ({
   getCapabilities: () => ({
     mode: 'tauri-desktop-solo',
     tunnels: true,
+    localWorker: false,
     appControl: true,
     windowControl: true,
     systemPermissions: true,

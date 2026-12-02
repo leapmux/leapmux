@@ -10,6 +10,7 @@ import (
 	"net"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -300,6 +301,10 @@ type Server struct {
 	listenerErrs    chan error
 	localLns        []net.Listener
 	localListenURLs []string
+	// bridgeListener is the in-process net.Pipe listener for SSH Worker stdio
+	// bridges. It is strictly excluded from localIPC so bridged requests never
+	// receive peer.WithLocalIPC.
+	bridgeListener *pipeListener
 	// statePath is the state file NewServer wrote; every teardown that
 	// releases the listeners removes it again.
 	statePath      string
@@ -1009,6 +1014,9 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 	adminSettingsSvc := service.NewAdminSettingsService(setMgr, cfg, st)
 	leapmuxv1connect.RegisterAdminSettingsServiceHandler(connectServer, adminSettingsSvc)
 
+	bridgeListener := newPipeListener()
+	acquired.bridgeListener = bridgeListener
+
 	adminUserSvc := service.NewAdminUserService(service.AdminUserServiceDeps{
 		Store:         st,
 		Settings:      setMgr,
@@ -1252,6 +1260,7 @@ func NewServer(cfg *config.Config, directory *lifecycle.DirectoryLease, opts ...
 		listenerErrs:      listenerErrs,
 		localLns:          localLns,
 		localListenURLs:   localListenURLs,
+		bridgeListener:    bridgeListener,
 		statePath:         statePath,
 		cancelHandlers:    cancelHandlers,
 		shutdownCh:        shutdownCh,
@@ -1313,6 +1322,34 @@ func (s *Server) AccessURL() string {
 	return logging.AccessURL(
 		settings.KeyPublicURL.Of(s.settings.Snapshot(context.Background())),
 		s.PrimaryListenAddr())
+}
+
+// BridgeDial opens an in-process connection to the Hub's non-IPC bridge
+// listener. Accepted connections never carry peer.WithLocalIPC, so Solo
+// Workers can tunnel remote SSH traffic through it without local-IPC trust.
+func (s *Server) BridgeDial(ctx context.Context) (net.Conn, error) {
+	if s == nil || s.bridgeListener == nil {
+		return nil, net.ErrClosed
+	}
+	return s.bridgeListener.Dial(ctx)
+}
+
+// AdvertisedNetworkURL returns the HTTP(S) base URL at which remote Workers can
+// reach this Hub directly, or "" when public_url is unset and no TCP listener
+// is bound (never returning a hostless "http://" or "https://").
+func (s *Server) AdvertisedNetworkURL() string {
+	if s == nil || s.settings == nil {
+		return ""
+	}
+	snap := s.settings.Snapshot(context.Background())
+	if pub := strings.TrimSpace(settings.KeyPublicURL.Of(snap)); pub != "" {
+		return pub
+	}
+	listen := strings.TrimSpace(s.PrimaryListenAddr())
+	if listen == "" {
+		return ""
+	}
+	return settings.BaseURL(snap, listen)
 }
 
 // HasNonLoopbackAddress reports whether the hub answers on an address another
@@ -1539,10 +1576,11 @@ func (s *Server) Serve(ctx context.Context) error {
 		if errors.Is(serveCtx.Err(), context.Canceled) && errwrap.IsCancellationWith(err, sqlitedb.IsInterruption) {
 			primary = nil
 		}
+		initLocalLns := append(append([]net.Listener(nil), s.localLns...), s.bridgeListener)
 		return serverTeardownErrors{
 			primary:        primary,
 			tcpListener:    s.listeners.Close(),
-			localListener:  closeServerListeners(s.localLns),
+			localListener:  closeServerListeners(initLocalLns),
 			stateFile:      removeStateFile(s.statePath),
 			httpClose:      s.server.Close(),
 			watcherClose:   watcherCloseErr,
@@ -1654,6 +1692,9 @@ func (s *Server) Serve(ctx context.Context) error {
 		for _, ln := range s.localLns {
 			locallisten.CloseAccepted(ln)
 		}
+		if s.bridgeListener != nil {
+			s.bridgeListener.CloseAccepted()
+		}
 		// CloseAccepted reached the sockets net/http lost with the hijack.
 		// Cancel what remains -- a handler admitted before the gate closed
 		// can still hold a lease, because bind derives from r.Context(),
@@ -1682,9 +1723,16 @@ func (s *Server) Serve(ctx context.Context) error {
 	// still lands on localErrCh, so the first fault tears the hub down and the
 	// drain below gathers the rest.
 	s.listeners.Serve()
-	localErrCh := make(chan error, len(s.localLns))
+	localTotal := len(s.localLns)
+	if s.bridgeListener != nil {
+		localTotal++
+	}
+	localErrCh := make(chan error, localTotal)
 	for _, ln := range s.localLns {
 		go func(ln net.Listener) { localErrCh <- s.server.Serve(ln) }(ln)
+	}
+	if s.bridgeListener != nil {
+		go func(ln net.Listener) { localErrCh <- s.server.Serve(ln) }(s.bridgeListener)
 	}
 
 	if bound := s.listeners.Bound(); len(bound) > 0 {
@@ -1725,7 +1773,7 @@ func (s *Server) Serve(ctx context.Context) error {
 	// Shutdown closes every listener. Drain their results before releasing
 	// the store so no handler can race a closed database. The select above
 	// consumed at most one local result; the rest are read here.
-	for localsHeard < len(s.localLns) {
+	for localsHeard < localTotal {
 		recordLocalResult(<-localErrCh)
 	}
 	// The set's goroutines end when Shutdown closes their listeners; Close
@@ -1894,9 +1942,10 @@ type acquiredResources struct {
 	// tcpLns are the base listeners BEFORE the listener set exists to own them.
 	// NewServer clears them and sets listeners at the handover, so the two are
 	// never both populated and a socket is never closed twice.
-	tcpLns    []net.Listener
-	listeners *listenerSet
-	localLns  []net.Listener
+	tcpLns         []net.Listener
+	listeners      *listenerSet
+	localLns       []net.Listener
+	bridgeListener *pipeListener
 	// statePath is the state file this construction wrote, empty until it did.
 	// A construction that never wrote removes nothing: see removeStateFile.
 	statePath      string
@@ -1914,7 +1963,7 @@ type acquiredResources struct {
 // close releases the acquired resources, joining the primary construction
 // error with every cleanup error.
 //
-// Order mirrors reverse acquisition: the two subsystems that hold goroutines and
+// Order mirrors reverse acquisition: the subsystems that hold goroutines and
 // live state come down before the store they read through, which comes down before
 // the listeners.
 func (r acquiredResources) close(primary error) error {
@@ -1930,10 +1979,14 @@ func (r acquiredResources) close(primary error) error {
 	if r.cancelServing != nil {
 		r.cancelServing()
 	}
+	allLocalLns := append([]net.Listener(nil), r.localLns...)
+	if r.bridgeListener != nil {
+		allLocalLns = append(allLocalLns, r.bridgeListener)
+	}
 	return serverTeardownErrors{
 		primary:       primary,
 		storeClose:    closeStore(r.store),
-		localListener: closeServerListeners(r.localLns),
+		localListener: closeServerListeners(allLocalLns),
 		stateFile:     removeStateFile(r.statePath),
 		tcpListener:   errors.Join(closeServerListeners(r.tcpLns), closeListenerSet(r.listeners)),
 		// The lease releases after the storage it guards closed.

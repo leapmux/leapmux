@@ -3819,6 +3819,7 @@ describe('checkWorkerVocab / checkDesktop', () => {
     menuShowAbout: 'm:a',
     menuShowPreferences: 'm:p',
     tunnelsChanged: 't:c',
+    localWorkerStatusChanged: 'l:w',
     appConfirmQuit: 'a:q',
   })
 

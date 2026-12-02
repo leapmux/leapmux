@@ -24,6 +24,7 @@ vi.mock('~/api/platformBridge', () => ({
   getCapabilities: () => ({
     mode: 'web',
     tunnels: false,
+    localWorker: false,
     appControl: false,
     windowControl: false,
     systemPermissions: false,

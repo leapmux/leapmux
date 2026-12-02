@@ -13,6 +13,16 @@ const captured = vi.hoisted(() => ({
   todosMounts: 0,
   localLinkCtx: undefined as MarkdownLocalLinkContextValue | undefined,
   filesProps: undefined as FilesSectionProps | undefined,
+  isLocalWorkerFn: undefined as ((workerId: string) => boolean) | undefined,
+}))
+
+vi.mock('~/components/workspace/WorkspaceSectionContent', () => ({
+  WorkspaceSectionContent: (props: { isLocalWorkerFn?: (workerId: string) => boolean }) => {
+    captured.isLocalWorkerFn = props.isLocalWorkerFn
+    const el = document.createElement('div')
+    el.dataset.testid = 'mock-workspace-section'
+    return el
+  },
 }))
 
 vi.mock('~/components/todo/GoalsAndTodos', () => ({
@@ -206,5 +216,87 @@ describe('local link context and directory reveal forwarding', () => {
 
     setReveal({ path: '/repo/src', nonce: 4 })
     expect(captured.filesProps?.directoryReveal).toEqual({ path: '/repo/src', nonce: 4 })
+  })
+})
+
+describe('workers section header actions', () => {
+  it('renders both connect ssh and register worker buttons without altering sidebar-register-worker', () => {
+    const onOpenConnect = vi.fn()
+    const onRegisterWorker = vi.fn()
+    const ctx = context({
+      workers: [],
+      sshHosts: [],
+      sshHostActions: {
+        onOpenConnect,
+        onConnect: vi.fn(),
+        onDisconnect: vi.fn(),
+        onEdit: vi.fn(),
+        onRemove: vi.fn(),
+        onVerifyKey: vi.fn(),
+      },
+      onRegisterWorker,
+    })
+
+    const definition = buildSectionDef(sectionOf(SectionType.WORKERS, 'Workers'), ctx)
+    const { getByTestId } = render(() => definition.headerActions?.())
+
+    const sshBtn = getByTestId('sidebar-connect-ssh')
+    const registerBtn = getByTestId('sidebar-register-worker')
+    expect(sshBtn).toBeInTheDocument()
+    expect(registerBtn).toBeInTheDocument()
+
+    sshBtn.click()
+    registerBtn.click()
+    expect(onOpenConnect).toHaveBeenCalledOnce()
+    expect(onRegisterWorker).toHaveBeenCalledOnce()
+  })
+
+  it('threads reactive localWorkerId into WorkspaceSectionContent isLocalWorkerFn', () => {
+    captured.isLocalWorkerFn = undefined
+    const [localId, setLocalId] = createSignal('')
+    const section = sectionOf(SectionType.WORKSPACES_IN_PROGRESS, 'Workspaces')
+    const ctx = context({
+      sectionStore: {
+        state: {
+          sections: [section],
+        },
+      } as unknown as SectionDefContext['sectionStore'],
+      getWorkspacesForGroup: () => [],
+      activeWorkspaceId: null,
+      wsOps: {
+        startRename: vi.fn(),
+        moveWorkspace: vi.fn(),
+        archiveWorkspace: vi.fn(),
+        unarchiveWorkspace: vi.fn(),
+        deleteWorkspace: vi.fn(),
+        isWorkspaceArchived: () => false,
+        renamingWorkspaceId: () => null,
+        renameValue: () => '',
+        onRenameInput: vi.fn(),
+        commitRename: vi.fn(),
+        cancelRename: vi.fn(),
+        isWorkspaceLoading: () => false,
+      } as unknown as SectionDefContext['wsOps'],
+      workers: [
+        { id: 'dist-local', autoRegistered: false } as SectionDefContext['workers'][number],
+        { id: 'remote-1', autoRegistered: false } as SectionDefContext['workers'][number],
+      ],
+      localSolo: false,
+      get localWorkerId() { return localId() },
+    })
+
+    const definition = buildSectionDef(section, ctx)
+    render(() => definition.content())
+
+    expect(captured.isLocalWorkerFn).toBeTypeOf('function')
+    expect(captured.isLocalWorkerFn!('dist-local')).toBe(false)
+    expect(captured.isLocalWorkerFn!('remote-1')).toBe(false)
+
+    setLocalId('dist-local')
+    expect(captured.isLocalWorkerFn!('dist-local')).toBe(true)
+    expect(captured.isLocalWorkerFn!('remote-1')).toBe(false)
+
+    setLocalId('')
+    expect(captured.isLocalWorkerFn!('dist-local')).toBe(false)
   })
 })

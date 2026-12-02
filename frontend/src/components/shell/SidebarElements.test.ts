@@ -71,6 +71,7 @@ const STATIC_PASSTHROUGHS = new Set([
   'onAddTunnel',
   'onDeregisterWorker',
   'onRegisterWorker',
+  'sshHostActions',
   'onTabClick',
   'getTileOrderForWorkspace',
   'tabItemOps',
@@ -153,6 +154,10 @@ function trackedOpts() {
       reads.push('workers')
       return []
     },
+    get sshHosts() {
+      reads.push('sshHosts')
+      return []
+    },
     // Counted, because it is REACTIVE: it comes from a `createResource` over
     // the desktop shell's runtime state, so an eager read here would put the
     // whole sidebar back on the remount-per-change path.
@@ -160,11 +165,23 @@ function trackedOpts() {
       reads.push('localSolo')
       return false
     },
+    get localWorkerId() {
+      reads.push('localWorkerId')
+      return ''
+    },
     workerInfoFn: () => undefined,
     channelStatusFn: () => undefined,
     onAddTunnel: noop,
     onDeregisterWorker: noop,
     onRegisterWorker: noop,
+    sshHostActions: {
+      onOpenConnect: noop,
+      onConnect: noop,
+      onDisconnect: noop,
+      onEdit: noop,
+      onRemove: noop,
+      onVerifyKey: noop,
+    },
     onTabClick: noop,
     getTileOrderForWorkspace: () => [],
     // A real bundle, not omitted: the pass-through assertion below compares
@@ -252,6 +269,9 @@ describe('buildCommonSidebarProps', () => {
 
     expect(props.workspaces).toEqual([])
     expect(reads).toEqual(['getCurrentTabContext', 'workspaces'])
+
+    expect(props.sshHosts).toEqual([])
+    expect(reads).toEqual(['getCurrentTabContext', 'workspaces', 'sshHosts'])
   })
 
   it('re-reads the tab context on every access rather than snapshotting it', () => {

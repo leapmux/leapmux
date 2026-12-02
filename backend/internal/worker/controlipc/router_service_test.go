@@ -22,6 +22,7 @@ import (
 	"github.com/leapmux/leapmux/internal/worker/terminal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 )
 
@@ -172,4 +173,66 @@ func TestRouterRealWatchReplacementPreservesItsNewOwner(t *testing.T) {
 		_, active = router.StreamCancellers.Load("replacement")
 		assert.False(t, active)
 	})
+}
+
+func TestRouter_SshHostService_EnforcesLocalCallerCeiling(t *testing.T) {
+	_, _, router := newRouterService(t)
+
+	for _, tc := range []struct {
+		name  string
+		tabID string
+	}{
+		{name: "tab_token", tabID: "router-tab"},
+		{name: "quake_terminal_token", tabID: ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tok := controlipc.TokenInfo{
+				UserID:   router.UserID,
+				WorkerID: router.WorkerID,
+				TabID:    tc.tabID,
+			}
+
+			// ListSshHosts requires SCOPE_WORKER_READ, which is within the local IPC ceiling.
+			listPayload, err := proto.Marshal(&leapmuxv1.ListSshHostsRequest{})
+			require.NoError(t, err)
+			listResp, err := router.CallInner(t.Context(), tok, "worker."+leapmuxv1connect.SshHostServiceListSshHostsProcedure, listPayload, "")
+			require.NoError(t, err)
+			require.Nil(t, listResp.GetError(), "ListSshHosts must succeed through local IPC")
+			var decoded leapmuxv1.ListSshHostsResponse
+			require.NoError(t, proto.Unmarshal(listResp.GetPayload(), &decoded))
+			assert.Empty(t, decoded.GetHosts())
+
+			// Every SCOPE_WORKER_ADMIN SSH RPC must be refused with PermissionDenied.
+			for _, denied := range []struct {
+				name      string
+				procedure string
+				msg       proto.Message
+			}{
+				{
+					name:      "CreateSshHost",
+					procedure: leapmuxv1connect.SshHostServiceCreateSshHostProcedure,
+					msg:       &leapmuxv1.CreateSshHostRequest{Config: &leapmuxv1.SshHostConfig{Target: "devbox"}},
+				},
+				{
+					name:      "ConnectSshHost",
+					procedure: leapmuxv1connect.SshHostServiceConnectSshHostProcedure,
+					msg:       &leapmuxv1.ConnectSshHostRequest{Id: "ssh-1"},
+				},
+				{
+					name:      "TestSshHost",
+					procedure: leapmuxv1connect.SshHostServiceTestSshHostProcedure,
+					msg:       &leapmuxv1.TestSshHostRequest{Config: &leapmuxv1.SshHostConfig{Target: "devbox"}},
+				},
+			} {
+				t.Run(denied.name, func(t *testing.T) {
+					body, err := proto.Marshal(denied.msg)
+					require.NoError(t, err)
+					resp, err := router.CallInner(t.Context(), tok, "worker."+denied.procedure, body, "")
+					require.NoError(t, err)
+					require.NotNil(t, resp.GetError(), "%s must be denied through local IPC", denied.name)
+					assert.Equal(t, int32(codes.PermissionDenied), resp.GetError().GetCode())
+				})
+			}
+		})
+	}
 }

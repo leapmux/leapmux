@@ -208,6 +208,29 @@ func TestAllDatetimeColumnsStoreCanonicalLayout(t *testing.T) {
 		State: int64(leapmuxv1.TabCreationState_TAB_CREATION_STATE_PENDING),
 	}))
 
+	// ssh_hosts: created_at/updated_at use column DEFAULT / strftime, and
+	// last_connected_at is Go-bound via sqltime.SQLiteNullTimeOf on worker link update.
+	_, err = queries.CreateSshHost(ctx, gendb.CreateSshHostParams{
+		ID:            "ssh-1",
+		OwnerUserID:   "user-1",
+		HubUrl:        "https://hub.example.test",
+		TargetHash:    "hash-1",
+		ConfigPayload: `{"target":"devbox"}`,
+		BinarySource:  leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
+		TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
+		AutoConnect:   false,
+	})
+	require.NoError(t, err)
+	updatedSshRows, err := queries.UpdateSshHostWorkerLink(ctx, gendb.UpdateSshHostWorkerLinkParams{
+		WorkerID:        "wrk-ssh-1",
+		LastConnectedAt: sqltime.SQLiteNullTimeOf(now),
+		ID:              "ssh-1",
+		OwnerUserID:     "user-1",
+		HubUrl:          "https://hub.example.test",
+	})
+	require.NoError(t, err)
+	require.Equal(t, int64(1), updatedSshRows)
+
 	offenders, columns, err := sqlitedb.FindNonCanonicalDatetimes(ctx, sqlDB, "goose_db_version")
 	require.NoError(t, err)
 	require.NotEmpty(t, columns, "walk discovered no DATETIME columns; the discovery query is broken")

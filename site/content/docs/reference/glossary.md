@@ -53,6 +53,10 @@ The Hub page displayed when an app requests access. It shows the app's name, war
 
 A credential a Worker mints for an agent or terminal running inside one of its tabs so that process can call `leapmux` without a login. It acts as the Worker owner, reaches only that owner's Workers, and cannot elevate. It expires {{< duration access-token >}} after its mint or its last renewal. The Worker renews it in place, with the same secret, for as long as a process in one of its tabs uses it, and revokes it when the last tab that uses it closes. See [Security & Authentication](/docs/admin/security-and-auth/).
 
+### Desktop local Worker
+
+An opt-in Worker embedded inside **LeapMux Desktop** in Distributed mode (**Preferences → Desktop → Run local Worker on this device**, or enabled inline from zero-Worker dialogs). It runs for your signed-in account in an isolated per-Hub, per-user directory, always enables SSH gateway support, and stops when you turn it off, sign out, or quit Desktop. See [Settings & Preferences](/docs/using/settings/#desktop) and [SSH Hosts](/docs/using/ssh-hosts/).
+
 ### Distributed mode
 
 Running the Hub and one or more Workers as separate processes — typically the Hub on a shared server and Workers on developer machines — instead of a single all-in-one `solo` process. Traffic between clients and Workers is end-to-end encrypted while the Hub relays ciphertext. Contrast with **solo mode**. See [Running LeapMux](/docs/admin/running-leapmux/) and [Security & Authentication](/docs/admin/security-and-auth/).
@@ -74,6 +78,10 @@ A tab popped out of the main tiled layout into a movable, resizable overlay with
 The web interface — running in your browser or bundled inside LeapMux Desktop — that renders workspaces, tiling layouts, agent chats, terminals, and the file browser. Workers hold authoritative agent and terminal state while the browser caches rendered messages locally in IndexedDB. One of the three core components alongside the **Hub** and **Worker**. See [Concepts & Topologies](/docs/getting-started/concepts/).
 
 ## G
+
+### Gateway Worker
+
+Any online SSH-capable Worker (such as your bundled Solo Worker, Desktop local Worker, or a standalone Worker with `--ssh-enabled=true`) that runs OpenSSH on your behalf using its `~/.ssh/config` and SSH keys, stores your saved SSH host records in its local `worker.db`, and supervises SSH bridges to remote hosts. See [SSH Hosts](/docs/using/ssh-hosts/).
 
 ### Grid
 
@@ -141,7 +149,19 @@ An OS background service entry (launchd on macOS, systemd on Linux, or Task Sche
 
 ### Solo mode
 
-The single-user mode (`leapmux up` or `leapmux daemon solo start`) that runs a Hub and a Worker in one process for one account (`solo`). Local IPC requires no credential, while TCP requires first-password setup and login thereafter. Contrast with **distributed mode**. See [Running LeapMux](/docs/admin/running-leapmux/) and [Security & Authentication](/docs/admin/security-and-auth/).
+The single-user mode (`leapmux up` or `leapmux daemon solo start`) that runs a Hub and a Worker in one process for one account (`solo`). Local IPC requires no credential, while TCP requires first-password setup and login thereafter. Its bundled Worker supports connecting reachable remote machines over SSH. Contrast with **distributed mode**. See [Running LeapMux](/docs/admin/running-leapmux/) and [SSH Hosts](/docs/using/ssh-hosts/).
+
+### SSH bridge
+
+LeapMux's internal OpenSSH stdio transport that relays an **SSH-hosted Worker**'s Hub connection back through its **gateway Worker** (or a foreground `leapmux ssh bridge` CLI process) so the remote machine needs zero outbound access to the Hub. Distinct from a **Worker TCP tunnel** (`leapmux tunnel forward|connect` or Desktop **Add tunnel...**), which carries user TCP traffic inside an existing encrypted Worker channel. See [SSH Hosts](/docs/using/ssh-hosts/).
+
+### SSH host
+
+A reachable Linux (`amd64`/`arm64`) or Apple Silicon macOS (`arm64`) machine configured in LeapMux for zero-preinstall connection over OpenSSH, or its saved configuration record on a gateway Worker or local CLI. See [SSH Hosts](/docs/using/ssh-hosts/).
+
+### SSH-hosted Worker
+
+A detached LeapMux Worker automatically provisioned and started on a remote host over OpenSSH. It registers with the Hub like any other Worker, runs with `--ssh-enabled=false` (never acting as a recursive gateway), and keeps agents and terminals alive on the remote host across SSH disconnects. See [SSH Hosts](/docs/using/ssh-hosts/).
 
 ### Steering
 
@@ -176,19 +196,18 @@ A rectangular pane in a workspace's recursive tiling layout. A **leaf** tile sho
 
 ### TOFU (trust on first use)
 
-The key-pinning mechanism protecting Worker identity. On first connection to a Worker, the client stores the Worker's static public key and rejects any later handshake presenting a different key:
+The key-pinning model used in two separate layers of LeapMux:
 
-- **Browser:** opens the **"Worker public key changed"** dialog showing 4-word fingerprints so you can **Reject** or **Accept** after out-of-band verification.
-- **CLI and cross-Worker:** abort automatically until you inspect and clear the stale pin.
-- **Desktop tunnels:** verify through the account's browser pin and stop with both fingerprints if a key changes on reconnect.
+- **Worker `Noise_NK` TOFU:** On first encrypted connection to a Worker, each client stores that Worker's static public key and rejects any later handshake presenting a different key (**"Worker public key changed"** with 4-word fingerprints in the browser; hard abort in the CLI and Desktop tunnels).
+- **OpenSSH host-key TOFU (SSH hosts):** On first SSH contact, the gateway Worker prompts **Verify SSH host key** with the remote server's `SHA256:` fingerprint before recording it in `known_hosts`, and refuses changed keys (**"SSH host key changed"**) until you verify out of band and clear the old entry on the gateway with `ssh-keygen -R`.
 
-See [Managing Workers](/docs/admin/managing-workers/) and [Security & Authentication](/docs/admin/security-and-auth/).
+See [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning) and [Security & Authentication](/docs/admin/security-and-auth/#ssh-hosts-and-gateways).
 
 ## W
 
 ### Worker
 
-A long-running daemon (`leapmux daemon worker start`) on a developer machine that hosts coding agents, terminals, and file access. Workers connect outbound to a Hub (requiring no inbound ports), register with a single-use registration key, and keep agent and terminal state in their own local SQLite database. See [Managing Workers](/docs/admin/managing-workers/) and [Running LeapMux](/docs/admin/running-leapmux/).
+The execution process on a machine holding your repositories that hosts coding agents, terminals, file browsing, and git operations, keeping agent transcripts and terminal state in its local SQLite database. Workers run as a bundled Solo/Dev Worker, a **Desktop local Worker**, a standalone outbound service (`leapmux daemon worker start`, requiring zero open inbound ports), or an **SSH-hosted Worker** provisioned automatically over OpenSSH. See [Concepts & Topologies](/docs/getting-started/concepts/#kinds-of-workers), [SSH Hosts](/docs/using/ssh-hosts/), and [Managing Workers](/docs/admin/managing-workers/).
 
 ### Workspace
 

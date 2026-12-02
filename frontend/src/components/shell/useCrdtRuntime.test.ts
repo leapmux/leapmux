@@ -47,7 +47,7 @@ const userEventsSpy = vi.hoisted(() => ({
   // runtime chose. The hook itself already carries the close reason to here;
   // what is worth pinning is that this end reads it.
   onFatalClose: null as null | ((info: { code: number, reason: string }) => void),
-  // Captured so a test can fire the two list-change events the hook reports.
+  // Captured so a test can fire the list-change events the hook reports.
   onWorkersChanged: null as null | (() => void),
   onWorkspaceLifecycleChanged: null as null | (() => void),
   // Captured so a test can assert WHICH identity the runtime hands the hook.
@@ -1095,7 +1095,10 @@ describe('useCrdtRuntime worker list changes', () => {
     vi.restoreAllMocks()
   })
 
-  function mountWithCallbacks(callbacks: { onWorkersChanged: () => void, onWorkspaceLifecycleChanged: () => void }) {
+  function mountWithCallbacks(callbacks: {
+    onWorkersChanged: () => void
+    onWorkspaceLifecycleChanged: () => void
+  }) {
     let dispose = () => {}
     createRoot((d) => {
       dispose = d

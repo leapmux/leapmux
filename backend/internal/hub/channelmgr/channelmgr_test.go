@@ -637,7 +637,7 @@ func TestUnregister_CloseNotification_NoConnID(t *testing.T) {
 	assert.Len(t, received, 0)
 }
 
-func TestUnbindUserAndCleanup_RemovesBoundAndUnboundChannels(t *testing.T) {
+func TestUnbindUserAndCleanup_RemovesBoundAndPreservesUnboundChannels(t *testing.T) {
 	m := New(0)
 
 	m.BindUser("u1", "conn1", noopSender, nil)
@@ -650,27 +650,38 @@ func TestUnbindUserAndCleanup_RemovesBoundAndUnboundChannels(t *testing.T) {
 
 	removed := m.UnbindUserAndCleanup("u1", "conn1")
 
-	assert.Len(t, removed, 2)
-	closedIDs := map[string]bool{}
-	for _, cc := range removed {
-		closedIDs[cc.ChannelID] = true
-		assert.Equal(t, "w1", cc.WorkerID)
-	}
-	assert.True(t, closedIDs["ch_bound"])
-	assert.True(t, closedIDs["ch_unbound"])
+	require.Len(t, removed, 1)
+	assert.Equal(t, "ch_bound", removed[0].ChannelID)
+	assert.Equal(t, "w1", removed[0].WorkerID)
 	assert.True(t, boundCancelled)
-	assert.True(t, unboundCancelled)
+	assert.False(t, unboundCancelled, "unbound channel must survive relay unbind")
 	assert.False(t, m.Exists("ch_bound"))
-	assert.False(t, m.Exists("ch_unbound"))
+	assert.True(t, m.Exists("ch_unbound"))
 	assert.True(t, m.Exists("ch_other_user"))
+
+	// An empty connID must also never match unbound channels (ConnID == "").
+	assert.Empty(t, m.UnbindUserAndCleanup("u1", ""))
+	assert.True(t, m.Exists("ch_unbound"))
+
+	// ScheduleUnboundExpiry still owns reaping the surviving unbound channel.
+	expired := make(chan ClosedChannel, 1)
+	require.True(t, m.ScheduleUnboundExpiry("ch_unbound", 0, func(cc ClosedChannel) {
+		expired <- cc
+	}))
+	select {
+	case cc := <-expired:
+		assert.Equal(t, "ch_unbound", cc.ChannelID)
+		assert.Equal(t, "w1", cc.WorkerID)
+	case <-time.After(5 * time.Second):
+		t.Fatal("ScheduleUnboundExpiry did not reap surviving unbound channel")
+	}
+	assert.True(t, unboundCancelled)
+	assert.False(t, m.Exists("ch_unbound"))
 }
 
 // TestUnbindUserAndCleanup_PreservesUnboundChannelsWhenAnotherConnExists
-// guards the race that surfaces during a desktop dev refresh: the OLD
-// relay's defer must not sweep unbound channels if a NEW relay session has
-// already bound for the same user. Without atomic unbind+cleanup the OLD
-// session would observe `noConns=true` between separate calls and wipe
-// channels that the NEW session is about to use.
+// verifies that disconnecting an older relay removes only channels bound to
+// that relay and leaves unbound channels intact while another relay is active.
 func TestUnbindUserAndCleanup_PreservesUnboundChannelsWhenAnotherConnExists(t *testing.T) {
 	m := New(0)
 
@@ -695,9 +706,9 @@ func TestUnbindUserAndCleanup_UnknownConn(t *testing.T) {
 
 	removed := m.UnbindUserAndCleanup("u1", "never-bound")
 
-	// No conn for user → unbound channel is swept.
-	assert.Len(t, removed, 1)
-	assert.Equal(t, "ch1", removed[0].ChannelID)
+	// Unbound channels are not tied to an unrelated relay disconnect.
+	assert.Empty(t, removed)
+	assert.True(t, m.Exists("ch1"))
 }
 
 func TestUnbindUserAndCleanup_CallsConnCancel(t *testing.T) {
@@ -710,18 +721,9 @@ func TestUnbindUserAndCleanup_CallsConnCancel(t *testing.T) {
 	assert.True(t, cancelled)
 }
 
-// TestUnbindUserAndCleanup_RaceWithConcurrentBind exercises the race window
-// that motivated the atomic implementation. The "new" relay's BindUser+
-// Register sequence races with the "old" relay's cleanup. Whichever
-// finishes first must produce a consistent post-state:
-//   - If "new" wins: noConns observed as false, the new channel survives.
-//   - If "old" wins: noConns observed as true, no new channel exists yet.
-//
-// A non-atomic implementation can interleave a BindUser+Register between
-// its own UnbindUser and unbound sweep, observing noConns=true while the
-// new channel is already present — and wipe it. With the atomic version,
-// either the new conn is present at sweep time or the new channel hasn't
-// been registered yet, so the new channel always survives.
+// TestUnbindUserAndCleanup_RaceWithConcurrentBind verifies that an old relay's
+// UnbindUserAndCleanup racing with a new relay's BindUser and Register leaves
+// the new unbound channel intact under every interleaving.
 func TestUnbindUserAndCleanup_RaceWithConcurrentBind(t *testing.T) {
 	const iterations = 5000
 
@@ -1764,10 +1766,9 @@ func TestUseAuthorizedChannel_SteadyStateRejectPreservesConnID(t *testing.T) {
 	assert.Equal(t, "conn1", got.ConnID, "steady-state reject must not clear the binding")
 }
 
-// TestUseAuthorizedChannel_RefuseBindWhenTargetConnGone: if the bind target is
-// no longer a registered user conn (Unbind finished before bind — same outcome
-// as an RUnlock→Lock gap), refuse rather than attaching a dead ConnID while
-// another user conn kept the unbound-channel sweep from closing ch1.
+// TestUseAuthorizedChannel_RefuseBindWhenTargetConnGone verifies that binding
+// refuses a target connID that has already been unbound rather than attaching
+// a dead ConnID to a surviving unbound channel.
 func TestUseAuthorizedChannel_RefuseBindWhenTargetConnGone(t *testing.T) {
 	m := New(0)
 	m.RegisterWithAuthInfo("ch1", "w1", "u1", AuthInfo{}, nil)
@@ -1775,7 +1776,7 @@ func TestUseAuthorizedChannel_RefuseBindWhenTargetConnGone(t *testing.T) {
 	m.BindUser("u1", "conn-alive", noopSender, nil)
 
 	closed := m.UnbindUserAndCleanup("u1", "conn-dead")
-	assert.Empty(t, closed, "alive conn must keep the unbound channel out of the sweep")
+	assert.Empty(t, closed, "unrelated relay unbind must leave the unbound channel open")
 
 	_, ok, err := m.UseAuthorizedChannel("ch1", "conn-dead",
 		func(ChannelInfo) bool { return true },

@@ -1,7 +1,8 @@
 import type { ParentComponent } from 'solid-js'
 import { useNavigate, useSearchParams } from '@solidjs/router'
-import { createEffect, createSignal, Show } from 'solid-js'
+import { createEffect, createSignal, onCleanup, Show } from 'solid-js'
 import { useAuth } from '~/context/AuthContext'
+import { requestLogoutConfirm } from '~/lib/localStopConfirm'
 import { postAuthNavigate } from '~/lib/postAuthNavigate'
 import { stringParam } from '~/lib/searchParam'
 import { isAutoAuthenticated, isPasswordSetupGate } from '~/lib/systemInfo'
@@ -129,18 +130,28 @@ export const SignedOutOnly: ParentComponent<{
   })
 
   const [signingOut, setSigningOut] = createSignal(false)
+  let disposed = false
+  onCleanup(() => {
+    disposed = true
+  })
 
   const signOut = () => {
+    if (signingOut())
+      return
     setSigningOut(true)
     void (async () => {
       try {
+        const confirmed = await requestLogoutConfirm()
+        if (!confirmed)
+          return
         // The latch is NOT re-armed. auth.logout() does not navigate and this
         // route sits outside AuthGuard, so clearing the user re-renders the
         // form at the same address -- with the token still in it, unspent.
         await auth.logout()
       }
       finally {
-        setSigningOut(false)
+        if (!disposed)
+          setSigningOut(false)
       }
     })()
   }

@@ -4,6 +4,7 @@
  */
 
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
+import type { SshTestDaemonHandle } from '../tests/e2e/helpers/sshFixture'
 import type { FixtureRepos } from './siteFixtures'
 import type { ClipRect } from './sitePageHelpers'
 import type { RecorderOutputs } from './siteVideoRecorder'
@@ -21,7 +22,7 @@ import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
 import { chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { FLEET_AGENTS, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, WORKSPACE_TAB_TURNS } from './siteFleetScript'
-import { activeTab, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, parseSessionCookie, presentWorkerAsLinuxHost, requireBox, requireTileId, resetLeftSidebarScroll, seedTranscriptNavSteps, sendToTile, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, usePlainBusyText, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
+import { activeTab, cleanupSshHostsOnGateway, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, hideSiteMediaTooltips, lightScrollRail, locatorIsEnabledQuick, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, parseSessionCookie, presentSshMediaFixture, requireBox, requireTileId, resetLeftSidebarScroll, seedTranscriptNavSteps, sendToTile, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, usePlainBusyText, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady, warmSshRemoteBinaryCache } from './sitePageHelpers'
 import { SiteVideoRecorder } from './siteVideoRecorder'
 
 /**
@@ -181,7 +182,7 @@ export async function captureAgentFleetClip(
 
       const outputs = clipOutputs('agent-fleet', theme)
       const recorder = await startClipRecording(p, outputs, theme, workDir, 450)
-      await recorder.wait(700)
+      await recorder.wait(1100)
 
       // Type one prompt for each agent: a click on the tab of the agent, then the prompt in the
       // composer. The first agent has the focus from frame 0 on. Each agent starts while the next
@@ -189,12 +190,14 @@ export async function captureAgentFleetClip(
       for (const [index, agent] of FLEET_AGENTS.entries()) {
         if (index > 0) {
           await recorder.clickLocator(activeTab(tiles.nth(index)))
+          await recorder.wait(250)
           await recorder.clickLocator(composer(p))
+          await recorder.wait(200)
         }
-        await p.keyboard.type(agent.prompt, { delay: 16 })
-        await recorder.wait(220)
+        await p.keyboard.type(agent.prompt, { delay: 48 })
+        await recorder.wait(450)
         await p.keyboard.press(`${MOD_KEY}+Enter`)
-        await recorder.wait(320)
+        await recorder.wait(650)
       }
       await waitFor('every agent of the fleet answered and is idle', async () => {
         for (const [index, agent] of FLEET_AGENTS.entries()) {
@@ -203,7 +206,7 @@ export async function captureAgentFleetClip(
         }
         return true
       }, 60_000, 200)
-      await recorder.wait(1400)
+      await recorder.wait(2200)
       // Each pane follows its own output. A pane that left the bottom of its conversation shows
       // the "Scroll to bottom" button and hides the end of its answer, which is a defect of the app.
       if (await p.getByRole('button', { name: 'Scroll to bottom' }).count() > 0)
@@ -225,9 +228,9 @@ export async function captureAgentFleetClip(
  * WORKSPACE_TAB_TURNS).
  */
 const PARALLEL_WORKTREE_TABS = [
-  { label: 'Token refresh', marker: WORKSPACE_TAB_TURNS.antigravity.marker, dwellMs: 1400 },
-  { label: 'Webhook HMAC', marker: WORKSPACE_TAB_TURNS.codex.marker, dwellMs: 1600 },
-  { label: 'Retry jitter', marker: 'All retry package tests passed', dwellMs: 900 },
+  { label: 'Token refresh', marker: WORKSPACE_TAB_TURNS.antigravity.marker, dwellMs: 1900 },
+  { label: 'Webhook HMAC', marker: WORKSPACE_TAB_TURNS.codex.marker, dwellMs: 2100 },
+  { label: 'Retry jitter', marker: 'All retry package tests passed', dwellMs: 1500 },
 ] as const
 
 /** The leaf of the sidebar tree that opens the tab with this title. */
@@ -280,7 +283,7 @@ export async function captureParallelWorktreesClip(
       // so frame 0 has no loading screen.
       const outputs = clipOutputs('parallel-worktrees', theme)
       const recorder = await startClipRecording(p, outputs, theme, workDir, 300)
-      await recorder.wait(650)
+      await recorder.wait(1100)
 
       // Zoom onto Tile 1's diff viewer and toggle Split -> Unified diff mode.
       const tile1 = p.locator('[data-testid="tile"]').nth(1)
@@ -295,13 +298,18 @@ export async function captureParallelWorktreesClip(
               width: tile1Box.width,
               height: Math.min(tile1Box.height, 420),
             },
-            { padding: 36, maxZoom: 1.65, transitionMs: 450 },
+            {
+              padding: 36,
+              maxZoom: 1.65,
+              transitionMs: 550,
+              settleMs: 500,
+            },
           )
         }
         await recorder.clickLocator(diffToolbar.getByText('Split', { exact: true }))
-        await recorder.wait(950)
+        await recorder.wait(1500)
         await recorder.clickLocator(diffToolbar.getByText('Unified', { exact: true }))
-        await recorder.wait(550)
+        await recorder.wait(1100)
       }
 
       // Pan from the diff to the worktree tree of the left sidebar. The pan shows the viewer that
@@ -317,7 +325,12 @@ export async function captureParallelWorktreesClip(
             width: Math.min(CLIP_VIEWPORT.width, treeFocus.width + 260),
             height: treeFocus.height + 120,
           },
-          { padding: 32, maxZoom: 1.65, transitionMs: 650 },
+          {
+            padding: 32,
+            maxZoom: 1.65,
+            transitionMs: 650,
+            settleMs: 550,
+          },
         )
       }
       // Switch to each worktree's tab from the tree. The first switch happens in the tree view, and
@@ -327,17 +340,17 @@ export async function captureParallelWorktreesClip(
         await recorder.clickLocator(treeLeaf(wsChildren, label))
         await waitForTileAnswer(agentTile, marker)
         if (index === 0) {
-          await recorder.wait(500)
-          await recorder.zoomOut({ transitionMs: 450 })
+          await recorder.wait(800)
+          await recorder.zoomOut({ transitionMs: 550, settleMs: 350 })
         }
         await recorder.wait(dwellMs)
       }
 
       // Reveal the Quake terminal across the full workspace, then dismiss it.
       await p.keyboard.press('Control+Backquote')
-      await recorder.wait(1100)
+      await recorder.wait(1800)
       await p.keyboard.press('Control+Backquote')
-      await recorder.wait(650)
+      await recorder.wait(1100)
 
       await finishClipRecording(recorder, outputs)
       await p.close()
@@ -418,7 +431,7 @@ export async function captureTilingFloatingClip(
       // holding a single settled agent tab (zero loading screen).
       const outputs = clipOutputs('tiling-floating-layout', theme)
       const recorder = await startClipRecording(p, outputs, theme, workDir, 450)
-      await recorder.wait(750)
+      await recorder.wait(1100)
 
       // Step 1: Zoom to the tile header controls and split into two side-by-side tiles.
       const tile0 = p.locator('[data-testid="tile"]').nth(0)
@@ -432,7 +445,12 @@ export async function captureTilingFloatingClip(
           width: 300,
           height: 240,
         },
-        { padding: 40, maxZoom: 1.75, transitionMs: 450 },
+        {
+          padding: 40,
+          maxZoom: 1.75,
+          transitionMs: 550,
+          settleMs: 450,
+        },
       )
       const splitSaved = waitForLayoutSaved(p)
       await recorder.clickLocator(splitVerticalBtn)
@@ -442,7 +460,7 @@ export async function captureTilingFloatingClip(
       const rightTile = p.locator('[data-testid="tile"]').nth(1)
       await openFileTabInTile(channel, workerId, wsTiling, await requireTileId(rightTile, 'right tile'), wtRetryJitter, tileFiles[0]!)
       await rightTile.locator('[data-testid="tab"]:visible').first().waitFor({ state: 'visible', timeout: 15_000 })
-      await recorder.wait(350)
+      await recorder.wait(850)
 
       // Step 2: Stay zoomed in, pan to the Make grid button of the right tile, pick 2x2, and
       // click to create the real 2x2 grid before zooming out.
@@ -456,21 +474,27 @@ export async function captureTilingFloatingClip(
           width: 300,
           height: 280,
         },
-        { padding: 40, maxZoom: 1.75, transitionMs: 320 },
+        {
+          padding: 40,
+          maxZoom: 1.75,
+          transitionMs: 480,
+          settleMs: 450,
+        },
       )
       await recorder.clickLocator(makeGridBtn)
       const gridPopover = p.locator('[data-testid="grid-size-popover"]:visible').first()
       await gridPopover.waitFor({ state: 'visible', timeout: 8_000 })
-      await recorder.hoverLocator(gridPopover.locator('[data-testid="grid-size-cell-0-0"]'), 150)
-      await recorder.wait(160)
-      await recorder.hoverLocator(gridPopover.locator('[data-testid="grid-size-cell-0-1"]'), 150)
-      await recorder.wait(160)
+      await recorder.wait(350)
+      await recorder.hoverLocator(gridPopover.locator('[data-testid="grid-size-cell-0-0"]'), 240)
+      await recorder.wait(280)
+      await recorder.hoverLocator(gridPopover.locator('[data-testid="grid-size-cell-0-1"]'), 240)
+      await recorder.wait(280)
       const cell2x2 = gridPopover.locator('[data-testid="grid-size-cell-1-1"]')
-      await recorder.hoverLocator(cell2x2, 170)
-      await recorder.wait(450)
+      await recorder.hoverLocator(cell2x2, 260)
+      await recorder.wait(700)
 
       const gridSaved = waitForLayoutSaved(p)
-      await recorder.clickLocator(cell2x2, 100)
+      await recorder.clickLocator(cell2x2, 180)
       await gridPopover.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
       await waitFor('left tile plus 2x2 right grid (5 tiles total)', async () => (await p.locator('[data-testid="tile"]').count()) === 5, 10_000)
       await gridSaved
@@ -492,9 +516,9 @@ export async function captureTilingFloatingClip(
         }
         return true
       }, 15_000, 100)
-      await recorder.wait(200)
-      await recorder.zoomOut({ transitionMs: 480 })
-      await recorder.wait(1100)
+      await recorder.wait(650)
+      await recorder.zoomOut({ transitionMs: 550, settleMs: 350 })
+      await recorder.wait(1500)
 
       // Step 3: Zoom to the left agent tile's Pop out button and pop the agent tab out.
       const agentTile = p.locator('[data-testid="tile"]').filter({
@@ -510,16 +534,20 @@ export async function captureTilingFloatingClip(
           width: 280,
           height: 180,
         },
-        { padding: 48, maxZoom: 1.7, transitionMs: 450 },
+        {
+          padding: 48,
+          maxZoom: 1.7,
+          transitionMs: 550,
+          settleMs: 450,
+        },
       )
       const popSaved = waitForLayoutSaved(p)
       await recorder.clickLocator(popOutBtn)
       const floatWin = p.locator('[data-testid="floating-window"]').first()
       await floatWin.waitFor({ state: 'visible', timeout: 10_000 })
       await popSaved
-      await recorder.wait(250)
-      await recorder.zoomOut({ transitionMs: 450 })
-      await recorder.wait(350)
+      await recorder.wait(650)
+      await recorder.zoomOut({ transitionMs: 550, settleMs: 650 })
 
       // Drag the floating agent window slightly toward the left-center so the
       // right column of the 2x2 grid stays clearly visible, then lower its
@@ -532,26 +560,27 @@ export async function captureTilingFloatingClip(
         titleBox.y + titleBox.height / 2,
         Math.max(360, titleBox.x + titleBox.width / 2 - 40),
         Math.min(CLIP_VIEWPORT.height - 200, titleBox.y + titleBox.height / 2 + 55),
-        380,
+        520,
       )
       await moveSaved
-      await recorder.wait(250)
+      await recorder.wait(600)
 
       const movedTitleBox = await requireBox(titleBar, 'moved floating agent titlebar')
-      await recorder.movePointer(movedTitleBox.x + movedTitleBox.width / 2, movedTitleBox.y + movedTitleBox.height / 2, 8, 140)
+      await recorder.movePointer(movedTitleBox.x + movedTitleBox.width / 2, movedTitleBox.y + movedTitleBox.height / 2, 12, 260)
+      await recorder.wait(250)
       const opacitySaved = waitForLayoutSaved(p)
       // Lower opacity to 65% (7 wheel-down ticks at 5% each) so the 2x2 grid behind the
       // translucent floating window is unmistakably visible while chat text stays legible.
       for (let i = 0; i < 7; i++) {
         await p.mouse.wheel(0, 120)
-        await recorder.wait(100)
+        await recorder.wait(140)
       }
       await waitFor('floating window opacity lowered to ~65%', async () => {
         const opacity = await floatWin.evaluate(el => Number.parseFloat(getComputedStyle(el).opacity || '1'))
         return opacity <= 0.67 && opacity >= 0.58
       }, 10_000)
       await opacitySaved
-      await recorder.wait(850)
+      await recorder.wait(1400)
 
       // Step 4: Drag the agent tab out of the floating window into the top-right
       // cell of the 2x2 grid so it docks cleanly into the main area and the
@@ -591,14 +620,14 @@ export async function captureTilingFloatingClip(
       const dropY = targetTabBarBox.y + targetTabBarBox.height / 2
 
       const dockSaved = waitForLayoutSaved(p)
-      await recorder.movePointer(dragStartX, dragStartY, 10, 180)
-      await recorder.wait(80)
+      await recorder.movePointer(dragStartX, dragStartY, 12, 280)
+      await recorder.wait(200)
       await p.mouse.down()
       // Move past GuardedPointerSensor's 10px activation distance first, then glide
       // smoothly to the top-right grid tile's tab bar.
-      await recorder.movePointer(dragStartX + 18, dragStartY - 8, 6, 120)
-      await recorder.movePointer(dropX, dropY, 20, 480)
-      await recorder.wait(220)
+      await recorder.movePointer(dragStartX + 18, dragStartY - 8, 8, 180)
+      await recorder.movePointer(dropX, dropY, 24, 650)
+      await recorder.wait(350)
       await p.mouse.up()
       await dockSaved
 
@@ -617,7 +646,7 @@ export async function captureTilingFloatingClip(
         const inFloat = await docked.evaluate(el => Boolean(el.closest('[data-testid="floating-window"]'))).catch(() => true)
         return !inFloat
       }, 10_000)
-      await recorder.wait(950)
+      await recorder.wait(1600)
 
       await finishClipRecording(recorder, outputs)
       await p.close()
@@ -633,90 +662,295 @@ export async function captureRemoteWorkersClip(
   videoBrowser: Browser,
   hubUrl: string,
   adminToken: string,
+  gatewayWorkerId: string,
   wsMain: string,
+  sshDaemon: SshTestDaemonHandle,
   runDir: string,
 ): Promise<void> {
   if (!await hasFfmpeg())
     return
+
+  // Pre-warm the remote override binary cache once so both light and dark takes
+  // perform genuine first-contact TOFU verification and Worker registration
+  // without stalling on binary upload.
+  await cleanupSshHostsOnGateway(hubUrl, adminToken, gatewayWorkerId, sshDaemon)
+  await warmSshRemoteBinaryCache(hubUrl, adminToken, gatewayWorkerId, sshDaemon, 'ml-train')
+
   for (const theme of ['light', 'dark'] as const) {
     const workDir = join(runDir, `clip-workers-${theme}`)
     const { ctx, page: p } = await openVideoPage(videoBrowser, hubUrl, adminToken, theme)
+    let openedRemoteTermId: string | undefined
     try {
-      await installRegisterWorkerRoutes(p)
-      await presentWorkerAsLinuxHost(p, 'gpu-devbox')
+      await presentSshMediaFixture(p, {
+        sshAddr: sshDaemon.addr,
+        sshUser: sshDaemon.sshUser,
+        displayUser: 'dev',
+        defaultHost: 'ml-train.internal',
+        workerNames: ['gpu-devbox', 'ml-train'],
+      })
       await p.goto('/', { waitUntil: 'domcontentloaded' })
       const mainRow = p.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first()
       await mainRow.waitFor({ state: 'visible', timeout: 25_000 })
       if (await mainRow.getAttribute('data-active') !== 'true')
         await mainRow.getByTestId('workspace-title').click()
+
+      const workersHeader = p.locator('[data-testid="section-header-workers"]:visible').first()
+      await workersHeader.waitFor({ state: 'visible', timeout: 15_000 })
+      if (await workersHeader.evaluate(el => el.hasAttribute('data-closed')))
+        await workersHeader.locator('> [role="button"]').click()
       const gpuRow = p.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'gpu-devbox' }).first()
       await gpuRow.waitFor({ state: 'visible', timeout: 20_000 })
 
-      const outputs = clipOutputs('remote-workers-tunnels', theme)
+      const outputs = clipOutputs('remote-workers-ssh', theme)
       // Start the pointer inside the left sidebar above Workers so its first move never sweeps
       // across Tile 0's scroll rail at viewport center (which would flash the Hover Lens).
       const recorder = await startClipRecording(p, outputs, theme, workDir, 300, { x: 140, y: 520 })
-      await recorder.wait(600)
+      // Beat 1: Establishing shot of the workspace with outbound gpu-devbox and Local online.
+      await recorder.wait(1300)
 
-      // Zoom onto the Workers sidebar and open the gpu-devbox context menu.
+      // Beat 2: Zoom onto the Workers section, pause so the viewer sees gpu-devbox and Local,
+      // then click Connect SSH host.
       const gpuBox = await requireBox(gpuRow, 'gpu-devbox row')
       await recorder.zoomToRect(
         {
           x: 0,
-          y: Math.max(0, gpuBox.y - 90),
+          y: Math.max(0, gpuBox.y - 96),
           width: Math.max(360, gpuBox.width + 140),
           height: 300,
         },
-        { padding: 36, maxZoom: 1.75, transitionMs: 450 },
+        {
+          padding: 32,
+          maxZoom: 1.7,
+          transitionMs: 550,
+          settleMs: 700,
+        },
       )
-      await recorder.hoverLocator(gpuRow)
-      await recorder.clickLocator(gpuRow.locator('[aria-expanded]').first())
-      await p.getByRole('menuitem', { name: 'Deregister...', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
-      // Long enough to read the four facts of the Worker at the top of the menu.
-      await recorder.wait(1600)
-      await p.keyboard.press('Escape')
-      await recorder.wait(400)
+      const connectSshBtn = p.locator('[data-testid="sidebar-connect-ssh"]:visible').first()
+      await recorder.clickLocator(connectSshBtn, 320)
 
-      // Open the Register worker dialog and pan to its title, its POSIX/PowerShell toggle, and
-      // its registration commands (cropping the bottom button row so the commands are large and
-      // legible).
-      await recorder.clickLocator(p.locator('[data-testid="sidebar-register-worker"]:visible').first())
-      const regDialog = p.getByRole('dialog', { name: 'Register worker' })
-      await regDialog.waitFor({ state: 'visible', timeout: 10_000 })
-      await regDialog.getByTestId('registration-command').waitFor({ state: 'visible', timeout: 10_000 })
-      const regDialogBox = await requireBox(regDialog, 'register worker dialog')
+      // Beat 3: Open Connect SSH host, pause briefly, zoom in, pick ml-train from ~/.ssh/config,
+      // let the viewer see the populated target, and click Save & connect.
+      const sshDialog = p.locator('[data-testid="ssh-host-dialog"]').first()
+      await sshDialog.waitFor({ state: 'visible', timeout: 10_000 })
+      const mlAlias = sshDialog.locator('[data-testid="ssh-config-host-ml-train"]').first()
+      await mlAlias.waitFor({ state: 'visible', timeout: 15_000 })
+      await recorder.wait(450)
+      const sshDialogBox = await requireBox(sshDialog, 'connect SSH host dialog')
+      await recorder.zoomToRect(sshDialogBox, {
+        padding: 24,
+        maxZoom: 1.38,
+        transitionMs: 550,
+        settleMs: 900,
+      })
+      await recorder.clickLocator(mlAlias, 320)
+      await recorder.wait(900)
+      await recorder.clickLocator(sshDialog.locator('[data-testid="ssh-host-save-connect"]'), 320)
+
+      // Beat 4: First-contact OpenSSH TOFU verification — pause after opening, zoom in, dwell so
+      // the viewer can read the fingerprint, then click Trust & connect.
+      const keyDialog = p.locator('[data-testid="ssh-host-key-dialog"]').first()
+      await keyDialog.waitFor({ state: 'visible', timeout: 20_000 })
+      await keyDialog.locator('[data-testid="ssh-host-key-fingerprint"]').waitFor({ state: 'visible', timeout: 10_000 })
+      await recorder.wait(400)
+      const keyDialogBox = await requireBox(keyDialog, 'verify SSH host key dialog')
+      await recorder.zoomToRect(keyDialogBox, {
+        padding: 28,
+        maxZoom: 1.5,
+        transitionMs: 500,
+        settleMs: 1800,
+      })
+      await recorder.clickLocator(keyDialog.locator('[data-testid="ssh-host-key-trust"]'), 320)
+
+      // Reframe back onto Connect SSH host so its progress bar fills cleanly to 100% ("Connected")
+      // before the dialog closes and we pan to the Workers sidebar.
+      await keyDialog.waitFor({ state: 'hidden', timeout: 10_000 })
+      await recorder.wait(200)
+      const progressDialogBox = await sshDialog.boundingBox().catch(() => null)
+      await recorder.zoomToRect(progressDialogBox ?? sshDialogBox, {
+        padding: 36,
+        maxZoom: 1.32,
+        transitionMs: 420,
+        settleMs: 0,
+      })
+      await sshDialog.waitFor({ state: 'hidden', timeout: 30_000 })
+      await recorder.wait(450)
+
+      // Beat 5: Pan to the Workers sidebar showing ml-train (SSH badge) online beside gpu-devbox.
+      const mlRow = p.locator('[data-testid="worker-row"][data-ssh-host-id]:visible').filter({ hasText: 'ml-train' }).first()
+      await mlRow.waitFor({ state: 'visible', timeout: 25_000 })
+      await mlRow.locator('[data-testid="worker-ssh-badge"]').waitFor({ state: 'visible', timeout: 15_000 })
       await recorder.zoomToRect(
         {
-          x: regDialogBox.x + 12,
-          y: regDialogBox.y + 8,
-          width: regDialogBox.width - 24,
-          height: Math.round(regDialogBox.height * 0.68),
+          x: 0,
+          y: Math.max(0, gpuBox.y - 120),
+          width: Math.max(360, gpuBox.width + 140),
+          height: 310,
         },
-        { padding: 20, maxZoom: 1.65, transitionMs: 480 },
+        {
+          padding: 28,
+          maxZoom: 1.65,
+          transitionMs: 550,
+          settleMs: 1800,
+        },
       )
+
+      // Beat 6: Zoom back out, open New terminal..., pick ml-train in the Worker selector, set the
+      // tab title to train-shell (distinct from the Worker name), pick ml-service, and run git status -sb.
+      const firstTile = p.locator('[data-testid="tile"]').first()
+      const tabMoreBtn = firstTile.locator(
+        '[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible, [data-testid="collapsed-overflow-button"]:visible',
+      ).first()
+      await recorder.zoomOut({ transitionMs: 550, settleMs: 550 })
+      await recorder.clickLocator(tabMoreBtn, 320)
+      const newTermItem = p.getByRole('menuitem', { name: /New terminal\.\.\./ }).first()
+      await newTermItem.waitFor({ state: 'visible', timeout: 10_000 })
+      await recorder.wait(650)
+      await recorder.clickLocator(newTermItem, 300)
+
+      const termDialog = p.getByRole('dialog').filter({
+        has: p.getByTestId('worker-select-menu-trigger'),
+      }).first()
+      await termDialog.waitFor({ state: 'visible', timeout: 10_000 })
+      await recorder.wait(450)
+      const termDialogBox = await requireBox(termDialog, 'new terminal dialog')
+      await recorder.zoomToRect(termDialogBox, {
+        padding: 24,
+        maxZoom: 1.25,
+        transitionMs: 550,
+        settleMs: 600,
+      })
+
+      const workerTrigger = termDialog.getByTestId('worker-select-menu-trigger')
+      await recorder.clickLocator(workerTrigger, 320)
+      const mlOption = termDialog.getByTestId('worker-select-menu').getByRole('menuitemradio').filter({ hasText: 'ml-train' }).first()
+      await mlOption.waitFor({ state: 'visible', timeout: 10_000 })
       await recorder.wait(900)
+      await recorder.clickLocator(mlOption, 300)
+      await recorder.wait(600)
 
-      const psTab = regDialog.getByRole('radio', { name: 'PowerShell' })
-      if (await psTab.isVisible().catch(() => false)) {
-        await recorder.clickLocator(psTab)
-        await recorder.wait(950)
-      }
-      const posixTab = regDialog.getByRole('radio', { name: 'POSIX' })
-      if (await posixTab.isVisible().catch(() => false)) {
-        await recorder.clickLocator(posixTab)
-        await recorder.wait(650)
+      const titleInput = termDialog.getByTestId('title-input')
+      if (await titleInput.isVisible().catch(() => false)) {
+        await recorder.clickLocator(titleInput, 280)
+        await recorder.wait(200)
+        await p.keyboard.press(`${MOD_KEY}+a`)
+        await p.keyboard.type('train-shell', { delay: 75 })
+        await recorder.wait(450)
       }
 
-      await recorder.clickLocator(regDialog.getByRole('button', { name: 'Close', exact: true }))
-      await regDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-      await recorder.zoomOut({ transitionMs: 450 })
-      await recorder.wait(550)
+      const homeBtn = termDialog.getByTestId('directory-selector-home')
+      await waitFor('ml-train home directory button enabled', async () => {
+        return !(await homeBtn.isDisabled().catch(() => true))
+      }, 15_000, 150)
+      await recorder.clickLocator(homeBtn, 300)
+      const mlServiceDir = termDialog.getByText('ml-service', { exact: true }).first()
+      await mlServiceDir.waitFor({ state: 'visible', timeout: 15_000 })
+      await termDialog.getByText('Loading...').waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+      await recorder.wait(500)
+      await recorder.clickLocator(mlServiceDir, 300)
+      const pathInput = termDialog.getByPlaceholder('Enter path...')
+      await waitFor('ml-service selected as working directory', async () => {
+        const val = await pathInput.inputValue().catch(() => '')
+        if (val.includes('ml-service'))
+          return true
+        await mlServiceDir.click().catch(() => {})
+        return false
+      }, 10_000, 200)
+      await recorder.wait(700)
+
+      await recorder.clickLocator(termDialog.getByRole('button', { name: 'Create', exact: true }), 320)
+      await termDialog.waitFor({ state: 'hidden', timeout: 15_000 })
+
+      const remotePane = firstTile.locator('[data-terminal-id][data-active="true"]').first()
+      await remotePane.waitFor({ state: 'visible', timeout: 15_000 })
+      const remoteTermId = await remotePane.getAttribute('data-terminal-id')
+      if (!remoteTermId)
+        throw new Error('Remote terminal pane missing data-terminal-id')
+      openedRemoteTermId = remoteTermId
+      const remoteXterm = remotePane.locator('.xterm').first()
+      await remoteXterm.waitFor({ state: 'visible', timeout: 15_000 })
+      const readRemoteTerminalText = () => p.evaluate((id) => {
+        const win = window as unknown as { __getTerminalTextById?: (termId: string) => string }
+        if (typeof win.__getTerminalTextById === 'function')
+          return win.__getTerminalTextById(id)
+        return document.querySelector(`[data-terminal-id="${id}"] .xterm-rows`)?.textContent ?? ''
+      }, remoteTermId)
+      let lastRemoteText = ''
+      try {
+        await waitFor('remote ml-train shell prompt ready', async () => {
+          lastRemoteText = await readRemoteTerminalText()
+          return lastRemoteText.includes('dev@ml-train ml-service')
+        }, 20_000, 150)
+      }
+      catch (err) {
+        throw new Error(`Remote ml-train prompt did not appear (termId=${remoteTermId}, text=${JSON.stringify(lastRemoteText.slice(0, 400))})`, { cause: err })
+      }
+      await recorder.wait(500)
+      const tileBox = await requireBox(firstTile, 'remote terminal tile')
+      await recorder.zoomToRect(tileBox, {
+        padding: 20,
+        maxZoom: 1.38,
+        transitionMs: 550,
+        settleMs: 650,
+      })
+      // Park the cursor cleanly inside the lower area of the terminal so it never covers the prompt or output.
+      await recorder.movePointer(tileBox.x + Math.min(260, tileBox.width * 0.65), tileBox.y + Math.min(210, tileBox.height * 0.45), 14, 280)
+      await remotePane.locator('.xterm-helper-textarea').first().focus()
+      await recorder.wait(250)
+      await p.keyboard.type('git status -sb', { delay: 95 })
+      await recorder.wait(350)
+      await p.keyboard.press('Enter')
+      let lastStatusText = ''
+      try {
+        await waitFor('remote git status shows config.yaml', async () => {
+          lastStatusText = await readRemoteTerminalText()
+          return lastStatusText.includes('config.yaml')
+        }, 15_000, 150)
+      }
+      catch (err) {
+        throw new Error(`Remote git status did not print config.yaml (text=${JSON.stringify(lastStatusText.slice(0, 400))})`, { cause: err })
+      }
+      await recorder.wait(2200)
+
+      // Beat 7: Pull back to the full workspace and hold before the 1s crossfade back to frame 0.
+      await recorder.zoomOut({ transitionMs: 650, settleMs: 1400 })
 
       await finishClipRecording(recorder, outputs)
-      await p.close()
     }
     finally {
-      await ctx.close()
+      if (openedRemoteTermId) {
+        const remoteTab = p.locator(`[data-testid="tab"]${tabIdSelector(openedRemoteTermId)}`).first()
+        if ((await remoteTab.count()) > 0) {
+          const layoutSaved = waitForLayoutSaved(p)
+          const tabClose = remoteTab.locator('[data-testid="tab-close"]').first()
+          await tabClose.evaluate((el: HTMLElement) => el.click())
+          const confirmDialog = p.locator('dialog[open]').first()
+          if (await confirmDialog.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true, () => false)) {
+            const busyBtn = confirmDialog.locator('[data-testid="busy-tab-close-confirm"]')
+            if (await busyBtn.isVisible().catch(() => false)) {
+              await busyBtn.click()
+            }
+            else {
+              // LastTabCloseDialog uses a two-step ConfirmButton: click once to arm, once to confirm.
+              const closeAnyway = confirmDialog.locator('button[data-variant="danger"]').last()
+              await closeAnyway.click()
+              await p.waitForTimeout(100)
+              if (await confirmDialog.isVisible().catch(() => false))
+                await closeAnyway.click()
+            }
+          }
+          await remoteTab.waitFor({ state: 'detached', timeout: 10_000 })
+          await layoutSaved
+        }
+        const retryTab = p.locator('[data-testid="tile"]').first().locator('[data-testid="tab"]').filter({ hasText: 'Retry jitter' }).first()
+        if ((await retryTab.count()) > 0 && (await retryTab.getAttribute('aria-selected')) !== 'true') {
+          const retrySaved = waitForLayoutSaved(p)
+          await retryTab.evaluate((el: HTMLElement) => el.click())
+          await retrySaved
+        }
+      }
+      await p.close().catch(() => {})
+      await ctx.close().catch(() => {})
+      await cleanupSshHostsOnGateway(hubUrl, adminToken, gatewayWorkerId, sshDaemon)
     }
   }
 }
@@ -754,7 +988,7 @@ export async function captureInputQueueClip(
 
       const outputs = clipOutputs('input-queue-steering', theme)
       const recorder = await startClipRecording(p, outputs, theme, workDir, 300)
-      await recorder.wait(600)
+      await recorder.wait(1100)
 
       // Smoothly zoom onto the input queue and composer area at the bottom of the agent pane.
       const editor = composer(p)
@@ -769,16 +1003,21 @@ export async function captureInputQueueClip(
             width: focusRect.width,
             height: focusRect.height + 80,
           },
-          { padding: 48, maxZoom: 1.55, transitionMs: 450 },
+          {
+            padding: 48,
+            maxZoom: 1.55,
+            transitionMs: 550,
+            settleMs: 500,
+          },
         )
       }
 
       const pauseBtn = p.locator('[data-testid="queue-pause-button"]:visible').first()
       if (await pauseBtn.isVisible().catch(() => false)) {
         await recorder.clickLocator(pauseBtn)
-        await recorder.wait(850)
+        await recorder.wait(1200)
         await recorder.clickLocator(pauseBtn)
-        await recorder.wait(650)
+        await recorder.wait(900)
       }
       const scheduleTrigger = p.locator('[data-testid="schedule-send-trigger"]:visible').first()
       if (await scheduleTrigger.isVisible().catch(() => false)) {
@@ -787,23 +1026,35 @@ export async function captureInputQueueClip(
         // view to hold the queue, the composer, and the whole popover.
         const schedulePopover = p.locator('[data-testid="schedule-send-popover"]:visible').first()
         const popoverBox = await schedulePopover.waitFor({ state: 'visible', timeout: 10_000 }).then(() => schedulePopover.boundingBox(), () => null)
+        await recorder.wait(300)
         const queueNow = await queueRoot.boundingBox()
         const editorNow = await editor.boundingBox()
-        if (popoverBox && queueNow && editorNow)
-          await recorder.zoomToRect(unionRects(unionRects(queueNow, editorNow), popoverBox), { padding: 40, maxZoom: 1.55, transitionMs: 300 })
-        await recorder.wait(1050)
+        if (popoverBox && queueNow && editorNow) {
+          await recorder.zoomToRect(unionRects(unionRects(queueNow, editorNow), popoverBox), {
+            padding: 40,
+            maxZoom: 1.55,
+            transitionMs: 450,
+            settleMs: 1400,
+          })
+        }
         await p.keyboard.press('Escape')
-        await recorder.wait(500)
+        await recorder.wait(750)
       }
       await recorder.clickLocator(editor)
-      await p.keyboard.type(QUEUE_CLIP_PROMPT, { delay: 22 })
-      await recorder.wait(550)
+      await recorder.wait(250)
+      await p.keyboard.type(QUEUE_CLIP_PROMPT, { delay: 52 })
+      await recorder.wait(750)
       await p.keyboard.press(`${MOD_KEY}+Enter`)
       const addedRow = queuedInputRow(p, QUEUE_CLIP_PROMPT).filter({ visible: true }).first()
       await addedRow.waitFor({ state: 'visible', timeout: 10_000 })
+      await recorder.wait(300)
       // The queue grew by one row. Keep the queue and the composer in the view.
-      await recorder.zoomToRect(unionRects(await requireBox(queueRoot, 'agent input queue'), await requireBox(editor, 'composer')), { padding: 40, maxZoom: 1.55, transitionMs: 300 })
-      await recorder.wait(500)
+      await recorder.zoomToRect(unionRects(await requireBox(queueRoot, 'agent input queue'), await requireBox(editor, 'composer')), {
+        padding: 40,
+        maxZoom: 1.55,
+        transitionMs: 420,
+        settleMs: 750,
+      })
 
       // Move the new prompt ahead of the README prompt, then edit it. Both steps change only the
       // prompt that this take added, so deleting that prompt below restores the queue of the next take.
@@ -812,10 +1063,10 @@ export async function captureInputQueueClip(
         const text = await queueRoot.textContent() ?? ''
         return text.includes(QUEUE_CLIP_PROMPT) && text.indexOf(QUEUE_CLIP_PROMPT) < text.indexOf('README.md')
       }, 10_000)
-      await recorder.wait(900)
+      await recorder.wait(1300)
       await recorder.clickLocator(addedRow.getByRole('button', { name: 'Edit', exact: true }))
       await waitFor('the edit loads the prompt into the composer', async () => (await editor.textContent() ?? '').includes(QUEUE_CLIP_PROMPT), 10_000)
-      await recorder.wait(450)
+      await recorder.wait(750)
       // `End` reaches the end of a visual line only, and the prompt can wrap. The editor reads a
       // caret that the DOM selection sets.
       await editor.evaluate((element) => {
@@ -827,14 +1078,13 @@ export async function captureInputQueueClip(
         selection?.removeAllRanges()
         selection?.addRange(range)
       })
-      await p.keyboard.type(QUEUE_CLIP_EDIT, { delay: 22 })
-      await recorder.wait(500)
+      await p.keyboard.type(QUEUE_CLIP_EDIT, { delay: 52 })
+      await recorder.wait(750)
       await p.keyboard.press(`${MOD_KEY}+Enter`)
       await waitFor('the edited prompt in the queue', async () => (await queueRoot.textContent() ?? '').includes(QUEUE_CLIP_EDIT.trim()), 10_000)
-      await recorder.wait(1000)
+      await recorder.wait(1500)
 
-      await recorder.zoomOut({ transitionMs: 450 })
-      await recorder.wait(550)
+      await recorder.zoomOut({ transitionMs: 550, settleMs: 1100 })
 
       await finishClipRecording(recorder, outputs)
 
@@ -916,13 +1166,14 @@ export async function captureTranscriptNavigationClip(
           viewport: CLIP_VIEWPORT,
           scaleFactor: 2,
         })
-        await recorder.wait(450)
+        await recorder.wait(1000)
 
         // 1. Hover the first reader mark on the rail to open the clickable landmark lens.
         const firstReaderMark = visibleOnly(p.locator(`${RAIL_MARK}[data-lane="reader"]`)).first()
-        await recorder.hoverLocator(firstReaderMark, 260)
+        await recorder.hoverLocator(firstReaderMark, 320)
         const lens = visibleOnly(p.locator(LENS))
         await lens.waitFor({ state: 'visible', timeout: 10_000 })
+        await recorder.wait(400)
 
         // Zoom smoothly onto the upper-right region (EpisodeHeader, landmark lens, and scroll rail).
         const lensBox = await requireBox(lens, 'rail landmark lens')
@@ -942,42 +1193,46 @@ export async function captureTranscriptNavigationClip(
             height: 80,
           },
         )
-        await recorder.zoomToRect(lensRegion, { padding: 36, maxZoom: 1.45, transitionMs: 420 })
-        await recorder.wait(650)
+        await recorder.zoomToRect(lensRegion, {
+          padding: 36,
+          maxZoom: 1.45,
+          transitionMs: 550,
+          settleMs: 750,
+        })
 
         // 2. Glide across the hover bridge onto the landmark lens, step two landmarks by wheel, and click.
         const lensBoxNow = await requireBox(lens, 'rail landmark lens after zoom')
-        await recorder.movePointer(lensBoxNow.x + lensBoxNow.width * 0.65, lensBoxNow.y + lensBoxNow.height * 0.45, 8, 110)
-        await recorder.wait(320)
+        await recorder.movePointer(lensBoxNow.x + lensBoxNow.width * 0.65, lensBoxNow.y + lensBoxNow.height * 0.45, 10, 180)
+        await recorder.wait(450)
         await p.mouse.wheel(0, 120)
-        await recorder.wait(580)
+        await recorder.wait(850)
         await p.mouse.wheel(0, 120)
-        await recorder.wait(650)
+        await recorder.wait(950)
 
         const currentLensRow = visibleOnly(p.locator(LENS_CURRENT_ROW)).first()
-        await recorder.clickLocator(currentLensRow, 180)
+        await recorder.clickLocator(currentLensRow, 260)
         const headerBackBtn = visibleOnly(p.locator(EPISODE_HEADER_BACK))
         await waitFor('episode header Back button enabled', () => locatorIsEnabledQuick(headerBackBtn), 10_000)
-        await recorder.wait(550)
+        await recorder.wait(900)
 
         // 3. Step between prompts using the docked EpisodeHeader previous/next buttons while zoomed in.
         const headerPrevBtn = visibleOnly(p.locator(EPISODE_HEADER_PREVIOUS_PROMPT))
         const headerNextBtn = visibleOnly(p.locator(EPISODE_HEADER_NEXT_PROMPT))
-        await recorder.clickLocator(headerPrevBtn, 220)
-        await recorder.wait(600)
-        await recorder.clickLocator(headerNextBtn, 180)
-        await recorder.wait(500)
-        await recorder.clickLocator(headerNextBtn, 140)
-        await recorder.wait(600)
+        await recorder.clickLocator(headerPrevBtn, 280)
+        await recorder.wait(900)
+        await recorder.clickLocator(headerNextBtn, 260)
+        await recorder.wait(800)
+        await recorder.clickLocator(headerNextBtn, 240)
+        await recorder.wait(950)
 
         // 4. Zoom back out briefly, open the docked Outline panel, and zoom onto the Outline UI
         //    so the filter pills, search input, and expanded episode tree are easy to read.
-        await recorder.zoomOut({ transitionMs: 420 })
-        await recorder.wait(220)
+        await recorder.zoomOut({ transitionMs: 550, settleMs: 500 })
 
-        await recorder.clickLocator(visibleOnly(p.locator(EPISODE_HEADER_TOGGLE)), 220)
+        await recorder.clickLocator(visibleOnly(p.locator(EPISODE_HEADER_TOGGLE)), 280)
         const outline = visibleOnly(p.locator(OUTLINE))
         await outline.waitFor({ state: 'visible', timeout: 10_000 })
+        await recorder.wait(400)
         const outlineBox = await requireBox(outline, 'docked outline panel')
         const headerBoxForOutline = await requireBox(visibleOnly(p.locator(EPISODE_HEADER)), 'episode header for outline zoom')
         const outlineRegion = unionRects(outlineBox, {
@@ -986,39 +1241,44 @@ export async function captureTranscriptNavigationClip(
           width: outlineBox.width + 180,
           height: outlineBox.y + outlineBox.height - headerBoxForOutline.y + 24,
         })
-        await recorder.zoomToRect(outlineRegion, { padding: 32, maxZoom: 1.65, transitionMs: 420 })
-        await recorder.wait(450)
+        await recorder.zoomToRect(outlineRegion, {
+          padding: 32,
+          maxZoom: 1.65,
+          transitionMs: 550,
+          settleMs: 600,
+        })
 
         // Expand the first episode to show the vertical tree guide and nested turn entry.
         const firstToggle = outline.locator(OUTLINE_EPISODE_TOGGLE).first()
-        await recorder.clickLocator(firstToggle, 200)
-        await recorder.wait(850)
+        await recorder.clickLocator(firstToggle, 280)
+        await recorder.wait(1200)
 
         // Switch to the "Needs you" filter pill, then back to "All" and live-filter by prompt text.
-        await recorder.clickLocator(outline.getByRole('radio', { name: 'Needs you' }), 200)
-        await recorder.wait(850)
-        await recorder.clickLocator(outline.getByRole('radio', { name: 'All' }), 180)
-        await recorder.wait(350)
+        await recorder.clickLocator(outline.getByRole('radio', { name: 'Needs you' }), 280)
+        await recorder.wait(1200)
+        await recorder.clickLocator(outline.getByRole('radio', { name: 'All' }), 260)
+        await recorder.wait(650)
 
         const filterInput = outline.locator(OUTLINE_FILTER_INPUT)
-        await recorder.clickLocator(filterInput, 180)
-        await p.keyboard.type('webhook', { delay: 42 })
+        await recorder.clickLocator(filterInput, 260)
+        await recorder.wait(250)
+        await p.keyboard.type('webhook', { delay: 85 })
         await waitFor('outline filtered to webhook episode', async () => {
           return (await outline.locator(OUTLINE_EPISODE).count()) === 1
         }, 10_000)
-        await recorder.wait(750)
+        await recorder.wait(1200)
 
         // Jump to the filtered episode, close the outline, zoom out, and return via the header Back button.
-        await recorder.clickLocator(outline.locator(OUTLINE_EPISODE).first(), 200)
-        await recorder.wait(450)
-        await recorder.clickLocator(outline.locator(OUTLINE_CLOSE), 200)
+        await recorder.clickLocator(outline.locator(OUTLINE_EPISODE).first(), 280)
+        await recorder.wait(850)
+        await recorder.clickLocator(outline.locator(OUTLINE_CLOSE), 280)
         await outline.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
-        await recorder.zoomOut({ transitionMs: 420 })
         await recorder.wait(300)
+        await recorder.zoomOut({ transitionMs: 550, settleMs: 550 })
 
-        await recorder.clickLocator(headerBackBtn, 240)
+        await recorder.clickLocator(headerBackBtn, 300)
         await waitFor('episode header Back button disabled after returning', async () => !(await locatorIsEnabledQuick(headerBackBtn)), 10_000)
-        await recorder.wait(950)
+        await recorder.wait(1500)
 
         await finishClipRecording(recorder, outputs)
         await p.close()

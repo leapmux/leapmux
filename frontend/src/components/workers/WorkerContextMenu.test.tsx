@@ -1,6 +1,8 @@
 /// <reference types="vitest/globals" />
+import { create } from '@bufbuild/protobuf'
 import { render, screen, waitFor } from '@solidjs/testing-library'
 import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
+import { SshHostConfigSchema, SshHostSchema, SshHostState, SshHostStatusSchema } from '~/generated/proto/leapmux/v1/ssh_types_pb'
 import { WorkerContextMenu } from './WorkerContextMenu'
 
 const showInfoToast = vi.hoisted(() => vi.fn())
@@ -33,22 +35,24 @@ function renderMenu(opts?: { hasTunnels?: boolean, autoRegistered?: boolean, onl
 
   render(() => (
     <WorkerContextMenu
-      workerInfo={{
-        name: 'test',
-        os: 'linux',
-        arch: 'amd64',
-        homeDir: '/home',
-        version: '1.0',
-        commitHash: '',
-        buildTime: '',
-        updatedAt: Date.now(),
+      worker={{
+        info: {
+          name: 'test',
+          os: 'linux',
+          arch: 'amd64',
+          homeDir: '/home',
+          version: '1.0',
+          commitHash: '',
+          buildTime: '',
+          updatedAt: Date.now(),
+        },
+        autoRegistered: opts?.autoRegistered ?? false,
+        online: opts?.online ?? true,
+        hasTunnels: opts?.hasTunnels ?? false,
+        onAddTunnel,
+        onDeleteAllTunnels,
+        onDeregister,
       }}
-      autoRegistered={opts?.autoRegistered ?? false}
-      online={opts?.online ?? true}
-      hasTunnels={opts?.hasTunnels ?? false}
-      onAddTunnel={onAddTunnel}
-      onDeleteAllTunnels={onDeleteAllTunnels}
-      onDeregister={onDeregister}
     />
   ))
 
@@ -75,12 +79,21 @@ describe('WorkerContextMenu', () => {
     expect(screen.queryByText('Add tunnel...')).not.toBeInTheDocument()
   })
 
-  it('"add tunnel..." visible when tunnels are available', async () => {
+  it('"add tunnel..." visible when tunnels are available and worker is online', async () => {
     const { isTunnelAvailable } = await import('~/api/platformBridge')
     vi.mocked(isTunnelAvailable).mockReturnValue(true)
 
-    renderMenu()
+    renderMenu({ online: true })
     expect(screen.getByText('Add tunnel...')).toBeInTheDocument()
+  })
+
+  it('"add tunnel..." hidden when worker is offline while keeping delete-all for existing tunnels', async () => {
+    const { isTunnelAvailable } = await import('~/api/platformBridge')
+    vi.mocked(isTunnelAvailable).mockReturnValue(true)
+
+    renderMenu({ online: false, hasTunnels: true })
+    expect(screen.queryByText('Add tunnel...')).not.toBeInTheDocument()
+    expect(screen.getByText('Delete all desktop tunnels...')).toBeInTheDocument()
   })
 
   it('clicking "add tunnel..." calls onAddTunnel', async () => {
@@ -134,6 +147,170 @@ describe('WorkerContextMenu', () => {
 
       await waitFor(() => expect(copyTextToClipboard).toHaveBeenCalled())
       expect(showInfoToast).not.toHaveBeenCalled()
+    })
+  })
+
+  describe('ssh host actions', () => {
+    function makeSshHost(state: SshHostState, gatewayWorkerId = 'gw-1') {
+      return {
+        gatewayWorkerId,
+        host: create(SshHostSchema, {
+          id: 'ssh-1',
+          workerId: 'w-1',
+          config: create(SshHostConfigSchema, {
+            target: 'gpu-box',
+            displayName: 'GPU Box',
+            user: 'alice',
+            port: 2222,
+          }),
+          status: create(SshHostStatusSchema, { state }),
+        }),
+      }
+    }
+
+    it('shows ssh target, disconnect, edit, and remove actions when connected', () => {
+      const entry = makeSshHost(SshHostState.CONNECTED)
+      const onDisconnect = vi.fn()
+      const onEdit = vi.fn()
+      const onRemove = vi.fn()
+      render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: {
+              name: 'gpu-box',
+              os: 'linux',
+              arch: 'arm64',
+              homeDir: '/home/alice',
+              version: '0.4.0',
+              commitHash: '',
+              buildTime: '',
+              updatedAt: Date.now(),
+            },
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onDeregister: vi.fn(),
+          }}
+          sshHost={entry}
+          sshActions={{
+            onConnect: vi.fn(),
+            onDisconnect,
+            onEdit,
+            onRemove,
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+
+      expect(screen.getByText('alice@gpu-box:2222')).toBeInTheDocument()
+      expect(screen.getByText('GPU Box')).toBeInTheDocument()
+      expect(screen.queryByText('Gateway:')).not.toBeInTheDocument()
+      expect(screen.getByText('Disconnect SSH')).toBeInTheDocument()
+      expect(screen.getByText('Edit SSH host...')).toBeInTheDocument()
+      expect(screen.getByText('Remove SSH host...')).toBeInTheDocument()
+      expect(screen.queryByText('Deregister...')).not.toBeInTheDocument()
+
+      screen.getByText('Disconnect SSH').click()
+      screen.getByText('Edit SSH host...').click()
+      screen.getByText('Remove SSH host...').click()
+      expect(onDisconnect).toHaveBeenCalledExactlyOnceWith(entry)
+      expect(onEdit).toHaveBeenCalledExactlyOnceWith(entry)
+      expect(onRemove).toHaveBeenCalledExactlyOnceWith(entry)
+    })
+
+    it('shows Gateway row and includes gateway in copied JSON when gatewayName is supplied', async () => {
+      const entry = makeSshHost(SshHostState.CONNECTED, 'gw-bastion')
+      render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: {
+              name: 'gpu-box',
+              os: 'linux',
+              arch: 'arm64',
+              homeDir: '/home/alice',
+              version: '0.4.0',
+              commitHash: '',
+              buildTime: '',
+              updatedAt: Date.now(),
+            },
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onDeregister: vi.fn(),
+          }}
+          sshHost={entry}
+          gatewayName="VPC Bastion"
+          sshActions={{
+            onConnect: vi.fn(),
+            onDisconnect: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+
+      expect(screen.getByText('Gateway:')).toBeInTheDocument()
+      expect(screen.getByText('VPC Bastion')).toBeInTheDocument()
+
+      screen.getByText('VPC Bastion').click()
+      await waitFor(() => expect(copyTextToClipboard).toHaveBeenCalled())
+      const copied = JSON.parse(copyTextToClipboard.mock.calls[0]![0]) as Record<string, unknown>
+      expect(copied.gateway).toBe('VPC Bastion')
+      expect(copied.sshTarget).toBe('alice@gpu-box:2222')
+    })
+
+    it('keeps Deregister... accessible on an SSH-linked Worker when SSH management is unavailable', () => {
+      const entry = makeSshHost(SshHostState.CONNECTED)
+      const onDeregister = vi.fn()
+      render(() => (
+        <WorkerContextMenu
+          worker={{
+            info: null,
+            autoRegistered: false,
+            online: true,
+            hasTunnels: false,
+            onAddTunnel: vi.fn(),
+            onDeleteAllTunnels: vi.fn(),
+            onDeregister,
+          }}
+          sshHost={entry}
+        />
+      ))
+      screen.getByRole('button').click()
+
+      expect(screen.queryByText('Disconnect SSH')).not.toBeInTheDocument()
+      expect(screen.queryByText('Remove SSH host...')).not.toBeInTheDocument()
+      screen.getByText('Deregister...').click()
+      expect(onDeregister).toHaveBeenCalledOnce()
+    })
+
+    it.each([
+      ['disconnected', SshHostState.DISCONNECTED, 'Connect SSH'],
+      ['failed', SshHostState.ERROR, 'Reconnect SSH'],
+    ])('shows connect action for %s ssh host', (_label, state, expectedLabel) => {
+      const entry = makeSshHost(state)
+      const onConnect = vi.fn()
+      render(() => (
+        <WorkerContextMenu
+          sshHost={entry}
+          sshActions={{
+            onConnect,
+            onDisconnect: vi.fn(),
+            onEdit: vi.fn(),
+            onRemove: vi.fn(),
+          }}
+        />
+      ))
+      screen.getByRole('button').click()
+
+      expect(screen.getByText(expectedLabel)).toBeInTheDocument()
+      screen.getByText(expectedLabel).click()
+      expect(onConnect).toHaveBeenCalledExactlyOnceWith(entry)
     })
   })
 })

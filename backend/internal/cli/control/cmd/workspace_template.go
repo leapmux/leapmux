@@ -55,7 +55,7 @@ into a declarative YAML or JSON template that "workspace apply" can reproduce.`,
 }
 
 func newWorkspaceApplyCommand() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:     "apply <file>",
 		Short:   "Create or update a workspace from a declarative YAML/JSON template",
 		Mutates: true,
@@ -77,7 +77,7 @@ terminal, and file tab in its mapped tile.`,
 			fs.Bool("dry-run", false, "validate the template and print the planned layout and tabs without mutating anything")
 		},
 		Run: runWorkspaceApply,
-	})
+	}), commandSshPolicy{ambientWorker: true})
 }
 
 type workspaceTemplate struct {
@@ -631,7 +631,8 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 
 	// Resolve default worker override (or fallback when tabs omit worker_id).
 	defaultWorkerID := ""
-	if inv.Changed(workerFlag) {
+	explicitWorkerOverride := s.hasActiveWorkerFilter()
+	if explicitWorkerOverride {
 		defaultWorkerID, err = s.workerScope()
 		if err != nil {
 			return nil, err
@@ -644,7 +645,7 @@ func runWorkspaceApply(inv *cli.Invocation) (any, error) {
 	resolvedTabWorkers := make([]string, len(tmpl.Tabs))
 	for i, tab := range tmpl.Tabs {
 		wid := tab.WorkerID
-		if inv.Changed(workerFlag) || wid == "" {
+		if explicitWorkerOverride || wid == "" {
 			wid = defaultWorkerID
 		}
 		if wid == "" {

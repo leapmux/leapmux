@@ -103,19 +103,21 @@ func NewCaller(userID userid.UserID, scopes authscope.ScopeSet) Caller {
 	return Caller{UserID: userID, Scopes: scopes}
 }
 
-// LocalAgentCaller is the caller for the Worker's own local IPC socket.
-//
-// It states an UNSCOPED grant explicitly, and it is the only site that has one.
-// The socket is reachable by a process on the machine running as the worker's
-// own user, which is already the authority every scope subdivides -- there is
-// nothing for a scope to subtract there, and the credential model does not
-// reach that far.
-//
-// Spelling it out rather than leaving the zero value is what keeps every OTHER
-// construction fail-closed: a path that forgets to fill Scopes reaches nothing,
-// because "no limit" is a value somebody wrote rather than a default.
+// LocalAgentCaller builds an unscoped Caller for trusted owner contexts (such
+// as service unit tests that exercise full owner authority). Same-Worker local
+// IPC from tab and quake-terminal processes uses LocalIPCCaller instead so
+// untrusted agent processes cannot reach SCOPE_WORKER_ADMIN procedures.
 func LocalAgentCaller(userID userid.UserID) Caller {
 	return Caller{UserID: userID, Scopes: authscope.UnscopedGrant()}
+}
+
+// LocalIPCCaller builds the Caller for requests arriving over the Worker's
+// local control IPC socket (tab agents, terminal tabs, and quake terminals).
+// Its scope set matches authscope.DelegationCeiling(), keeping same-Worker
+// local IPC consistent with cross-Worker delegation and refusing
+// SCOPE_WORKER_ADMIN procedures (such as mutating SSH host management).
+func LocalIPCCaller(userID userid.UserID) Caller {
+	return Caller{UserID: userID, Scopes: authscope.DelegationCeiling()}
 }
 
 // Allows reports whether this caller's grant reaches one scope.

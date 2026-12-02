@@ -193,6 +193,11 @@ func TestPrivateEventVisibleCoversEveryEventKind(t *testing.T) {
 				{SessionId: "s1", TabId: "a1", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT, TargetAddr: "10.0.0.5", TargetPort: 5432},
 			}},
 		}},
+		"ssh_hosts_changed": {Event: &leapmuxv1.WorkerPrivateEvent_SshHostsChanged{
+			SshHostsChanged: &leapmuxv1.SshHostsChanged{Hosts: []*leapmuxv1.SshHost{
+				{Id: "ssh-1", Config: &leapmuxv1.SshHostConfig{Target: "devbox"}},
+			}},
+		}},
 	}
 	owner := userid.MustNew("u1")
 	callers := map[string]channel.Caller{
@@ -226,6 +231,24 @@ func TestPrivateEventVisibleRefusesAnEventWithoutAKind(t *testing.T) {
 
 	everyScope := channel.LocalAgentCaller(userid.MustNew("u1"))
 	assert.False(t, privateEventVisible(everyScope, &leapmuxv1.WorkerPrivateEvent{}))
+}
+
+func TestPrivateEventVisibleRequiresWorkerReadForSshHostsChanged(t *testing.T) {
+	t.Parallel()
+
+	owner := userid.MustNew("u1")
+	evt := &leapmuxv1.WorkerPrivateEvent{Event: &leapmuxv1.WorkerPrivateEvent_SshHostsChanged{
+		SshHostsChanged: &leapmuxv1.SshHostsChanged{Hosts: []*leapmuxv1.SshHost{
+			{Id: "ssh-1", Config: &leapmuxv1.SshHostConfig{Target: "devbox"}},
+		}},
+	}}
+
+	assert.True(t, privateEventVisible(channel.NewCaller(owner, mustScopes("worker:read")), evt),
+		"a worker:read caller sees SshHostsChanged")
+	assert.False(t, privateEventVisible(channel.NewCaller(owner, mustScopes("workspace:read")), evt),
+		"workspace:read does not imply worker:read and must not see SshHostsChanged")
+	assert.False(t, privateEventVisible(channel.NewCaller(owner, authscope.ScopeSet{}), evt),
+		"an empty grant must not see SshHostsChanged")
 }
 
 // filePayloadFor builds a FILE payload from a POSIX-style path literal.

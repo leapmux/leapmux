@@ -346,6 +346,7 @@ enum ShellMode {
 struct PlatformCapabilities {
     mode: PlatformMode,
     tunnels: bool,
+    local_worker: bool,
     app_control: bool,
     window_control: bool,
     system_permissions: bool,
@@ -358,7 +359,25 @@ struct RuntimeState {
     shell_mode: ShellMode,
     connected: bool,
     hub_url: String,
+    local_worker_running: bool,
+    local_worker_id: String,
     capabilities: PlatformCapabilities,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LocalWorkerStatusResponse {
+    enabled: bool,
+    state: &'static str,
+    worker_id: String,
+    error_message: String,
+    reset_epoch: u64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct ResetLocalWorkerResponse {
+    reset_epoch: u64,
 }
 
 /// NOTE: no `serde(rename_all)`. This struct goes to the webview as
@@ -459,7 +478,7 @@ struct TunnelConfigInput {
 /// Locks a mutex, recovering transparently from poisoning.
 ///
 /// This is the single policy for the shallow bookkeeping locks in the crate --
-/// `PendingMap`, `DesktopShell.state`, `QuitGuard.state`,
+/// `PendingMap`, `SidecarSession.state`, `QuitGuard.state`,
 /// `SaveStreamRegistry.handles`, `RawInvokeRegistry.cache`, and
 /// `RelayChannelSlot.receivers` -- all of which guard nothing more than
 /// HashMap ops, state transitions, field assignment, or `Arc::clone`. A panic
@@ -496,7 +515,7 @@ fn recover<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 static POISON_WARNED: AtomicBool = AtomicBool::new(false);
 
 type PendingResponse = oneshot::Sender<Result<proto::Response, String>>;
-// Every production lock on this map (and on DesktopShell.state /
+// Every production lock on this map (and on SidecarSession.state /
 // SaveStreamRegistry.handles below) goes through `recover()` above, which
 // returns a poisoned guard instead of panicking on re-entry. Sound here because
 // every critical section is a shallow map/field op. See
@@ -508,6 +527,9 @@ struct ShellState {
     shell_mode: ShellMode,
     connected: bool,
     hub_url: String,
+    local_worker_running: bool,
+    local_worker_id: String,
+    local_worker_reset_epoch: u64,
 }
 
 struct SidecarProcess {
@@ -517,16 +539,20 @@ struct SidecarProcess {
     next_id: AtomicU64,
 }
 
-struct DesktopShell {
-    app_handle: AppHandle,
+struct SidecarSession {
     sidecar: SidecarProcess,
-    close_in_progress: AtomicBool,
-    quit_guard: quit_guard::QuitGuard,
-    webview_zoom: AtomicU64,
     // Locks recover from poisoning rather than wedging shell state; see the
     // `recover` helper and PendingMap comment above, and
     // https://github.com/leapmux/leapmux/issues/277.
     state: Mutex<ShellState>,
+}
+
+struct DesktopShell {
+    app_handle: AppHandle,
+    session: SidecarSession,
+    close_in_progress: AtomicBool,
+    quit_guard: quit_guard::QuitGuard,
+    webview_zoom: AtomicU64,
 }
 
 #[cfg(windows)]
@@ -583,6 +609,101 @@ fn start_sidecar_writer_thread(
     tx
 }
 
+impl SidecarSession {
+    async fn send_request_async(
+        &self,
+        method: proto::request::Method,
+    ) -> Result<proto::Response, String> {
+        send_sidecar_request(&self.sidecar, method).await
+    }
+
+    fn runtime_state(&self) -> RuntimeState {
+        let state = recover(&self.state).clone();
+        RuntimeState {
+            shell_mode: state.shell_mode,
+            connected: state.connected,
+            hub_url: state.hub_url.clone(),
+            local_worker_running: state.local_worker_running,
+            local_worker_id: state.local_worker_id.clone(),
+            capabilities: capabilities_for(&state),
+        }
+    }
+
+    fn has_active_local_worker(&self) -> bool {
+        let state = recover(&self.state);
+        has_active_local_worker_state(&state)
+    }
+
+    // Do not call `apply_local_worker_status` from these async command
+    // responses: the sidecar reader thread applies wire-ordered
+    // `LocalWorkerStatusChangedEvent` frames synchronously, so mutating
+    // `self.state` after `.await` lets a stale response overwrite a newer
+    // event.
+    async fn get_local_worker_status(
+        &self,
+        expected_user_id: String,
+    ) -> Result<LocalWorkerStatusResponse, String> {
+        let resp = check_response(
+            self.send_request_async(proto::request::Method::GetLocalWorkerStatus(
+                proto::GetLocalWorkerStatusRequest { expected_user_id },
+            ))
+            .await?,
+        )?;
+        match resp.result {
+            Some(proto::response::Result::GetLocalWorkerStatus(r)) => {
+                local_worker_status_response(r.status, "get_local_worker_status")
+            }
+            _ => Err("unexpected response for get_local_worker_status".to_string()),
+        }
+    }
+
+    async fn set_local_worker_enabled(
+        &self,
+        expected_user_id: String,
+        reset_epoch: u64,
+        enabled: bool,
+    ) -> Result<LocalWorkerStatusResponse, String> {
+        let resp = check_response(
+            self.send_request_async(proto::request::Method::SetLocalWorkerEnabled(
+                proto::SetLocalWorkerEnabledRequest {
+                    expected_user_id,
+                    reset_epoch,
+                    enabled,
+                },
+            ))
+            .await?,
+        )?;
+        match resp.result {
+            Some(proto::response::Result::SetLocalWorkerEnabled(r)) => {
+                local_worker_status_response(r.status, "set_local_worker_enabled")
+            }
+            _ => Err("unexpected response for set_local_worker_enabled".to_string()),
+        }
+    }
+
+    async fn reconcile_local_worker(
+        &self,
+        expected_user_id: String,
+        reset_epoch: u64,
+    ) -> Result<LocalWorkerStatusResponse, String> {
+        let resp = check_response(
+            self.send_request_async(proto::request::Method::ReconcileLocalWorker(
+                proto::ReconcileLocalWorkerRequest {
+                    expected_user_id,
+                    reset_epoch,
+                },
+            ))
+            .await?,
+        )?;
+        match resp.result {
+            Some(proto::response::Result::ReconcileLocalWorker(r)) => {
+                local_worker_status_response(r.status, "reconcile_local_worker")
+            }
+            _ => Err("unexpected response for reconcile_local_worker".to_string()),
+        }
+    }
+}
+
 impl DesktopShell {
     /// Spawn the sidecar and open the session, WITHOUT the first handshake.
     ///
@@ -599,20 +720,25 @@ impl DesktopShell {
 
         let shell = Self {
             app_handle,
-            sidecar: SidecarProcess {
-                _child: bootstrap.child,
-                writer_tx,
-                pending,
-                next_id: AtomicU64::new(1),
+            session: SidecarSession {
+                sidecar: SidecarProcess {
+                    _child: bootstrap.child,
+                    writer_tx,
+                    pending,
+                    next_id: AtomicU64::new(1),
+                },
+                state: Mutex::new(ShellState {
+                    shell_mode: ShellMode::Launcher,
+                    connected: false,
+                    hub_url: String::new(),
+                    local_worker_running: false,
+                    local_worker_id: String::new(),
+                    local_worker_reset_epoch: 0,
+                }),
             },
             close_in_progress: AtomicBool::new(false),
             quit_guard: quit_guard::QuitGuard::default(),
             webview_zoom: AtomicU64::new(1.0f64.to_bits()),
-            state: Mutex::new(ShellState {
-                shell_mode: ShellMode::Launcher,
-                connected: false,
-                hub_url: String::new(),
-            }),
         };
 
         Ok(shell)
@@ -648,7 +774,7 @@ impl DesktopShell {
         &self,
         method: proto::request::Method,
     ) -> Result<proto::Response, String> {
-        send_sidecar_request(&self.sidecar, method).await
+        self.session.send_request_async(method).await
     }
 
     async fn request_shutdown_async(&self) {
@@ -662,40 +788,33 @@ impl DesktopShell {
     async fn refresh_state_from_sidecar(&self) -> Result<(), String> {
         let resp = check_response(self.send_request_async(get_sidecar_info_request()).await?)?;
         let info = sidecar_info_from_response(resp, "get_sidecar_info")?;
-        apply_sidecar_info(&self.state, info);
+        apply_sidecar_info(&self.session.state, info);
         Ok(())
     }
 
     fn runtime_state(&self) -> RuntimeState {
-        let state = recover(&self.state).clone();
-        RuntimeState {
-            shell_mode: state.shell_mode,
-            connected: state.connected,
-            hub_url: state.hub_url.clone(),
-            capabilities: capabilities_for(&state),
-        }
+        self.session.runtime_state()
     }
 
-    fn is_solo_connected(&self) -> bool {
-        let state = recover(&self.state);
-        is_solo_connected_state(&state)
+    fn has_active_local_worker(&self) -> bool {
+        self.session.has_active_local_worker()
     }
 
-    async fn inspect_solo_busy_work_async(&self) -> quit_guard::SoloBusyWork {
-        if !self.is_solo_connected() {
-            return quit_guard::SoloBusyWork::default();
+    async fn inspect_local_busy_work_async(&self) -> quit_guard::LocalBusyWork {
+        if !self.has_active_local_worker() {
+            return quit_guard::LocalBusyWork::default();
         }
         let response = match tokio::time::timeout(
             quit_guard::BUSY_WORK_INSPECT_TIMEOUT,
-            self.send_request_async(proto::request::Method::InspectSoloBusyWork(
-                proto::InspectSoloBusyWorkRequest {},
+            self.send_request_async(proto::request::Method::InspectLocalBusyWork(
+                proto::InspectLocalBusyWorkRequest {},
             )),
         )
         .await
         {
             Ok(result) => result,
             Err(_) => Err(format!(
-                "inspect_solo_busy_work timed out after {:?}",
+                "inspect_local_busy_work timed out after {:?}",
                 quit_guard::BUSY_WORK_INSPECT_TIMEOUT
             )),
         };
@@ -775,9 +894,9 @@ impl DesktopShell {
 // the solo Hub's DB lease, inviting a doomed reconnect loop. The bounded
 // exceptions are the initial handshake (SIDECAR_INITIAL_HANDSHAKE_TIMEOUT,
 // where the peer has not yet proven live), Shutdown (request_shutdown_async,
-// where the caller is about to exit regardless), and Solo busy-work inspection
-// (inspect_solo_busy_work_async with BUSY_WORK_INSPECT_TIMEOUT, which fails
-// open so a wedged sidecar cannot block quitting or switching mode).
+// where the caller is about to exit regardless), and local Worker busy-work
+// inspection (inspect_local_busy_work_async with BUSY_WORK_INSPECT_TIMEOUT,
+// which fails open so a wedged sidecar cannot block quitting or switching mode).
 // `proxy_http` in particular must stay unbounded here: it carries Hub RPCs
 // whose own server-side budgets (agent startup, worktree creation) are the
 // real timeouts.
@@ -872,24 +991,85 @@ fn apply_sidecar_info(state: &Mutex<ShellState>, info: proto::SidecarInfo) {
     guard.shell_mode = shell_mode;
     guard.connected = info.connected;
     guard.hub_url = info.hub_url;
+    guard.local_worker_running = info.local_worker_running;
+    guard.local_worker_id = info.local_worker_id;
+}
+
+fn local_worker_state_is_active(state: proto::LocalWorkerState) -> bool {
+    matches!(
+        state,
+        proto::LocalWorkerState::Starting
+            | proto::LocalWorkerState::Connected
+            | proto::LocalWorkerState::Reconnecting
+            | proto::LocalWorkerState::Stopping
+    )
+}
+
+fn local_worker_state_token(state: proto::LocalWorkerState) -> &'static str {
+    match state {
+        proto::LocalWorkerState::Starting => "starting",
+        proto::LocalWorkerState::Connected => "connected",
+        proto::LocalWorkerState::Reconnecting => "reconnecting",
+        proto::LocalWorkerState::Stopping => "stopping",
+        proto::LocalWorkerState::Error => "error",
+        proto::LocalWorkerState::Disabled | proto::LocalWorkerState::Unspecified => "disabled",
+    }
+}
+
+fn local_worker_status_from_proto(status: &proto::LocalWorkerStatus) -> LocalWorkerStatusResponse {
+    LocalWorkerStatusResponse {
+        enabled: status.enabled,
+        state: local_worker_state_token(status.state()),
+        worker_id: status.worker_id.clone(),
+        error_message: status.error_message.clone(),
+        reset_epoch: status.reset_epoch,
+    }
+}
+
+fn local_worker_status_response(
+    status: Option<proto::LocalWorkerStatus>,
+    context: &str,
+) -> Result<LocalWorkerStatusResponse, String> {
+    let status = status.ok_or_else(|| format!("{context} response missing status"))?;
+    Ok(local_worker_status_from_proto(&status))
+}
+
+fn apply_local_worker_status(state: &Mutex<ShellState>, status: &proto::LocalWorkerStatus) -> bool {
+    let active = local_worker_state_is_active(status.state());
+    let mut guard = recover(state);
+    if status.reset_epoch < guard.local_worker_reset_epoch {
+        return false;
+    }
+    guard.local_worker_reset_epoch = status.reset_epoch;
+    guard.local_worker_running = active;
+    guard.local_worker_id = if active {
+        status.worker_id.clone()
+    } else {
+        String::new()
+    };
+    true
 }
 
 // --- Sidecar message handling ---
+
+fn resolve_sidecar_response(pending: &PendingMap, resp: proto::Response) {
+    let id = resp.id;
+    let tx = recover(pending).remove(&id);
+    if let Some(tx) = tx {
+        if resp.error.is_empty() {
+            let _ = tx.send(Ok(resp));
+        } else {
+            let _ = tx.send(Err(resp.error));
+        }
+    }
+}
 
 fn handle_sidecar_frame(app_handle: &AppHandle, pending: &PendingMap, frame: proto::Frame) {
     let Some(message) = frame.message else { return };
 
     match message {
         proto::frame::Message::Response(resp) => {
-            let id = resp.id;
-            let tx = recover(pending).remove(&id);
-            if let Some(tx) = tx {
-                if resp.error.is_empty() {
-                    let _ = tx.send(Ok(resp));
-                } else {
-                    let _ = tx.send(Err(resp.error));
-                }
-            }
+            resolve_sidecar_response(pending, resp);
         }
         proto::frame::Message::Event(event) => {
             handle_sidecar_event(app_handle, event);
@@ -960,6 +1140,18 @@ fn handle_sidecar_event(app_handle: &AppHandle, event: proto::Event) {
             let (name, payload) = tunnels_changed_event_for_webview();
             let _ = app_handle.emit(name, payload);
         }
+        proto::event::Payload::LocalWorkerStatusChanged(evt) => {
+            if let Some(status) = evt.status {
+                let accepted = app_handle
+                    .try_state::<Arc<DesktopShell>>()
+                    .map(|shell| apply_local_worker_status(&shell.session.state, &status))
+                    .unwrap_or(true);
+                if accepted {
+                    let (name, payload) = local_worker_status_changed_event_for_webview(&status);
+                    let _ = app_handle.emit(name, payload);
+                }
+            }
+        }
     }
 }
 
@@ -967,27 +1159,39 @@ fn tunnels_changed_event_for_webview() -> (&'static str, serde_json::Value) {
     (contracts_generated::EVENT_TUNNELS_CHANGED, json!(null))
 }
 
-// --- Static helpers ---
-
-fn is_solo_connected_state(state: &ShellState) -> bool {
-    state.shell_mode == ShellMode::Solo && state.connected
+fn local_worker_status_changed_event_for_webview(
+    status: &proto::LocalWorkerStatus,
+) -> (&'static str, LocalWorkerStatusResponse) {
+    (
+        contracts_generated::EVENT_LOCAL_WORKER_STATUS_CHANGED,
+        local_worker_status_from_proto(status),
+    )
 }
 
-fn busy_work_from_response(response: Result<proto::Response, String>) -> quit_guard::SoloBusyWork {
+// --- Static helpers ---
+
+fn has_active_local_worker_state(state: &ShellState) -> bool {
+    (state.shell_mode == ShellMode::Solo && state.connected)
+        || (state.shell_mode == ShellMode::Distributed
+            && state.connected
+            && state.local_worker_running)
+}
+
+fn busy_work_from_response(response: Result<proto::Response, String>) -> quit_guard::LocalBusyWork {
     match response.and_then(check_response) {
         Ok(proto::Response {
-            result: Some(proto::response::Result::InspectSoloBusyWork(busy)),
+            result: Some(proto::response::Result::InspectLocalBusyWork(busy)),
             ..
-        }) => quit_guard::SoloBusyWork::from_proto(busy),
+        }) => quit_guard::LocalBusyWork::from_proto(busy),
         Ok(_) => {
             shell_log!(
-                "unexpected sidecar response for inspect_solo_busy_work; proceeding fail-open"
+                "unexpected sidecar response for inspect_local_busy_work; proceeding fail-open"
             );
-            quit_guard::SoloBusyWork::default()
+            quit_guard::LocalBusyWork::default()
         }
         Err(err) => {
-            shell_log!("inspect_solo_busy_work failed ({err}); proceeding fail-open");
-            quit_guard::SoloBusyWork::default()
+            shell_log!("inspect_local_busy_work failed ({err}); proceeding fail-open");
+            quit_guard::LocalBusyWork::default()
         }
     }
 }
@@ -1000,6 +1204,7 @@ fn capabilities_for(state: &ShellState) -> PlatformCapabilities {
         ShellMode::Solo | ShellMode::Launcher => PlatformCapabilities {
             mode: PlatformMode::TauriDesktopSolo,
             tunnels: true,
+            local_worker: false,
             app_control: true,
             window_control: true,
             system_permissions: true,
@@ -1008,6 +1213,7 @@ fn capabilities_for(state: &ShellState) -> PlatformCapabilities {
         ShellMode::Distributed => PlatformCapabilities {
             mode: PlatformMode::TauriDesktopDistributed,
             tunnels: true,
+            local_worker: state.connected,
             app_control: true,
             window_control: true,
             system_permissions: true,
@@ -1175,7 +1381,7 @@ async fn connect_solo(shell: State<'_, Arc<DesktopShell>>) -> Result<(), String>
             .await?,
     )?;
     let info = sidecar_info_from_response(resp, "connect_solo")?;
-    apply_sidecar_info(&shell.state, info);
+    apply_sidecar_info(&shell.session.state, info);
     Ok(())
 }
 
@@ -1195,7 +1401,7 @@ async fn connect_distributed(
             .await?,
     )?;
     let info = sidecar_info_from_response(resp, "connect_distributed")?;
-    apply_sidecar_info(&shell.state, info);
+    apply_sidecar_info(&shell.session.state, info);
     Ok(())
 }
 
@@ -1223,7 +1429,7 @@ fn json_bytes(values: &[serde_json::Value]) -> Result<Vec<u8>, String> {
         .collect()
 }
 
-fn raw_response(bytes: Vec<u8>) -> tauri::ipc::Response {
+pub(crate) fn raw_response(bytes: Vec<u8>) -> tauri::ipc::Response {
     tauri::ipc::Response::new(tauri::ipc::InvokeResponseBody::Raw(bytes))
 }
 
@@ -2123,6 +2329,69 @@ impl Drop for SwitchInspectGuard {
 }
 
 #[tauri::command]
+async fn get_local_worker_status(
+    shell: State<'_, Arc<DesktopShell>>,
+    expected_user_id: String,
+) -> Result<LocalWorkerStatusResponse, String> {
+    shell
+        .session
+        .get_local_worker_status(expected_user_id)
+        .await
+}
+
+#[tauri::command]
+async fn set_local_worker_enabled(
+    shell: State<'_, Arc<DesktopShell>>,
+    expected_user_id: String,
+    reset_epoch: u64,
+    enabled: bool,
+) -> Result<LocalWorkerStatusResponse, String> {
+    shell
+        .session
+        .set_local_worker_enabled(expected_user_id, reset_epoch, enabled)
+        .await
+}
+
+#[tauri::command]
+async fn reconcile_local_worker(
+    shell: State<'_, Arc<DesktopShell>>,
+    expected_user_id: String,
+    reset_epoch: u64,
+) -> Result<LocalWorkerStatusResponse, String> {
+    shell
+        .session
+        .reconcile_local_worker(expected_user_id, reset_epoch)
+        .await
+}
+
+#[tauri::command]
+async fn reset_local_worker(
+    shell: State<'_, Arc<DesktopShell>>,
+    reset_epoch: u64,
+) -> Result<ResetLocalWorkerResponse, String> {
+    let resp = check_response(
+        shell
+            .send_request_async(proto::request::Method::ResetLocalWorker(
+                proto::ResetLocalWorkerRequest { reset_epoch },
+            ))
+            .await?,
+    )?;
+    match resp.result {
+        Some(proto::response::Result::ResetLocalWorker(r)) => Ok(ResetLocalWorkerResponse {
+            reset_epoch: r.reset_epoch,
+        }),
+        _ => Err("unexpected response for reset_local_worker".to_string()),
+    }
+}
+
+#[tauri::command]
+async fn inspect_local_busy_work(
+    shell: State<'_, Arc<DesktopShell>>,
+) -> Result<quit_guard::LocalBusyWork, String> {
+    Ok(shell.inspect_local_busy_work_async().await)
+}
+
+#[tauri::command]
 async fn switch_mode(
     shell: State<'_, Arc<DesktopShell>>,
     window: WebviewWindow,
@@ -2130,7 +2399,7 @@ async fn switch_mode(
 ) -> Result<(), String> {
     let active_switch_id = shell
         .quit_guard
-        .enter_switch_mode(shell.is_solo_connected(), switch_id)?;
+        .enter_switch_mode(shell.has_active_local_worker(), switch_id)?;
     let _switch_guard = SwitchModeGuard {
         shell: shell.inner().clone(),
         switch_id: active_switch_id,
@@ -2142,7 +2411,7 @@ async fn switch_mode(
         ))
         .await?;
     let (info, cleanup_errors) = lifecycle_from_response(response)?;
-    apply_sidecar_info(&shell.state, info);
+    apply_sidecar_info(&shell.session.state, info);
     shell.quit_guard.cancel_all();
 
     let window_url = window
@@ -2395,7 +2664,7 @@ async fn begin_switch_mode(
 ) -> Result<quit_guard::BeginSwitchModeResult, String> {
     match shell
         .quit_guard
-        .begin_switch_inspect(shell.is_solo_connected())
+        .begin_switch_inspect(shell.has_active_local_worker())
     {
         quit_guard::SwitchInspectStart::Proceed(switch_id) => {
             Ok(quit_guard::BeginSwitchModeResult::Proceed { switch_id })
@@ -2410,11 +2679,11 @@ async fn begin_switch_mode(
                 shell: shell.inner().clone(),
                 inspect_id: Some(inspect_id),
             };
-            let busy = shell.inspect_solo_busy_work_async().await;
+            let busy = shell.inspect_local_busy_work_async().await;
             inspect_guard.inspect_id = None;
             Ok(shell.quit_guard.complete_switch_inspect(
                 inspect_id,
-                shell.is_solo_connected(),
+                shell.has_active_local_worker(),
                 busy,
             ))
         }
@@ -2657,17 +2926,17 @@ enum GuardedExitAction {
 enum InspectOutcome {
     Stale,
     Exit,
-    Present(quit_guard::SoloBusyWork),
+    Present(quit_guard::LocalBusyWork),
 }
 
 fn plan_guarded_exit(
-    is_solo_connected: bool,
+    has_active_local_worker: bool,
     quit_guard: &quit_guard::QuitGuard,
 ) -> GuardedExitAction {
     if quit_guard.is_exiting() {
         return GuardedExitAction::Ignore;
     }
-    if !is_solo_connected {
+    if !has_active_local_worker {
         return GuardedExitAction::ExitImmediately;
     }
     match quit_guard.begin_inspect() {
@@ -2682,14 +2951,14 @@ fn plan_guarded_exit(
 
 fn complete_guarded_inspect(
     inspect_id: u64,
-    is_solo_connected: bool,
+    has_active_local_worker: bool,
     quit_guard: &quit_guard::QuitGuard,
-    busy: quit_guard::SoloBusyWork,
+    busy: quit_guard::LocalBusyWork,
 ) -> InspectOutcome {
     if !quit_guard.is_inspecting(inspect_id) {
         return InspectOutcome::Stale;
     }
-    if !is_solo_connected || busy.is_empty() {
+    if !has_active_local_worker || busy.is_empty() {
         if quit_guard.finish_inspect_idle(inspect_id) {
             return InspectOutcome::Exit;
         }
@@ -2702,17 +2971,17 @@ fn request_guarded_exit_with(
     shell: Arc<DesktopShell>,
     on_exit: impl FnOnce(Arc<DesktopShell>) + Send + 'static,
 ) {
-    match plan_guarded_exit(shell.is_solo_connected(), &shell.quit_guard) {
+    match plan_guarded_exit(shell.has_active_local_worker(), &shell.quit_guard) {
         GuardedExitAction::Ignore => {}
         GuardedExitAction::ExitImmediately => on_exit(shell),
         GuardedExitAction::ShowExistingPrompt => tray::show_main_window(&shell.app_handle),
         GuardedExitAction::Inspect(inspect_id) => {
             tauri::async_runtime::spawn(async move {
-                let busy = shell.inspect_solo_busy_work_async().await;
-                let is_solo_connected = shell.is_solo_connected();
+                let busy = shell.inspect_local_busy_work_async().await;
+                let has_active_local_worker = shell.has_active_local_worker();
                 match complete_guarded_inspect(
                     inspect_id,
-                    is_solo_connected,
+                    has_active_local_worker,
                     &shell.quit_guard,
                     busy,
                 ) {
@@ -2763,7 +3032,7 @@ fn dispatch_macos_inspect_outcome(
     outcome: InspectOutcome,
     begin_exit: impl FnOnce() -> bool,
     reply_terminate: impl FnOnce(bool),
-    reply_false_then_present: impl FnOnce(quit_guard::SoloBusyWork),
+    reply_false_then_present: impl FnOnce(quit_guard::LocalBusyWork),
 ) {
     match outcome {
         InspectOutcome::Stale => reply_terminate(false),
@@ -2785,7 +3054,7 @@ fn dispatch_macos_inspect_outcome(
 pub(crate) fn handle_macos_terminate(
     shell: Arc<DesktopShell>,
 ) -> terminate_macos::TerminateDecision {
-    match plan_guarded_exit(shell.is_solo_connected(), &shell.quit_guard) {
+    match plan_guarded_exit(shell.has_active_local_worker(), &shell.quit_guard) {
         GuardedExitAction::Ignore => terminate_macos::TerminateDecision::Cancel,
         GuardedExitAction::ExitImmediately => {
             if begin_app_exit(shell, |app| terminate_macos::reply_to_terminate(app, true)) {
@@ -2805,11 +3074,11 @@ pub(crate) fn handle_macos_terminate(
                     guard_shell.quit_guard.finish_inspect_idle(inspect_id);
                     terminate_macos::reply_to_terminate(&guard_shell.app_handle, false);
                 });
-                let busy = shell.inspect_solo_busy_work_async().await;
-                let is_solo_connected = shell.is_solo_connected();
+                let busy = shell.inspect_local_busy_work_async().await;
+                let has_active_local_worker = shell.has_active_local_worker();
                 let outcome = complete_guarded_inspect(
                     inspect_id,
-                    is_solo_connected,
+                    has_active_local_worker,
                     &shell.quit_guard,
                     busy,
                 );
@@ -3251,6 +3520,11 @@ fn main() {
             delete_tunnel,
             reset_tunnels,
             list_tunnels,
+            get_local_worker_status,
+            set_local_worker_enabled,
+            reconcile_local_worker,
+            reset_local_worker,
+            inspect_local_busy_work,
             list_external_apps,
             open_in_external_app,
             file_save_open,
@@ -3342,6 +3616,7 @@ mod tests {
         defuse_final_path, is_partial_name, open_unique_tmp, resolve_save_as_final, tmp_path_for,
         SaveStreamRegistry, SAVE_DEFUSE_SUFFIX, SAVE_TMP_SUFFIX,
     };
+    use std::future::Future;
     use std::io;
     use std::sync::atomic::AtomicU64;
 
@@ -4300,6 +4575,8 @@ mod tests {
             shell_mode: mode as i32,
             connected,
             hub_url: hub_url.to_string(),
+            local_worker_running: false,
+            local_worker_id: String::new(),
         }
     }
 
@@ -4308,6 +4585,9 @@ mod tests {
             shell_mode: ShellMode::Launcher,
             connected: false,
             hub_url: String::new(),
+            local_worker_running: false,
+            local_worker_id: String::new(),
+            local_worker_reset_epoch: 0,
         })
     }
 
@@ -4414,15 +4694,19 @@ mod tests {
     // no transport field for the webview to read.
     #[test]
     fn capabilities_of_each_mode_carry_no_transport_field() {
-        for (shell_mode, local_solo) in [
-            (ShellMode::Launcher, true),
-            (ShellMode::Solo, true),
-            (ShellMode::Distributed, false),
+        for (shell_mode, connected, local_solo, local_worker) in [
+            (ShellMode::Launcher, false, true, false),
+            (ShellMode::Solo, true, true, false),
+            (ShellMode::Distributed, false, false, false),
+            (ShellMode::Distributed, true, false, true),
         ] {
             let state = ShellState {
                 shell_mode,
-                connected: false,
+                connected,
                 hub_url: String::new(),
+                local_worker_running: false,
+                local_worker_id: String::new(),
+                local_worker_reset_epoch: 0,
             };
             let json =
                 serde_json::to_value(capabilities_for(&state)).expect("serialize the capabilities");
@@ -4430,12 +4714,428 @@ mod tests {
                 json.get("hubTransport").is_none(),
                 "{shell_mode:?}: the transport must not be reported"
             );
+            assert!(
+                json.get("sshHosts").is_none(),
+                "{shell_mode:?}: sshHosts capability has been removed"
+            );
             assert_eq!(
                 json.get("localSolo"),
                 Some(&serde_json::Value::Bool(local_solo)),
                 "{shell_mode:?}: local_solo is true for solo and launcher only"
             );
+            assert_eq!(
+                json.get("localWorker"),
+                Some(&serde_json::Value::Bool(local_worker)),
+                "{shell_mode:?} connected={connected}: local_worker is true for connected distributed only"
+            );
         }
+    }
+
+    #[test]
+    fn runtime_state_serializes_local_worker_fields_and_capabilities() {
+        let state = ShellState {
+            shell_mode: ShellMode::Distributed,
+            connected: true,
+            hub_url: "https://hub.example".to_string(),
+            local_worker_running: true,
+            local_worker_id: "wrk-local-1".to_string(),
+            local_worker_reset_epoch: 0,
+        };
+        let runtime = RuntimeState {
+            shell_mode: state.shell_mode,
+            connected: state.connected,
+            hub_url: state.hub_url.clone(),
+            local_worker_running: state.local_worker_running,
+            local_worker_id: state.local_worker_id.clone(),
+            capabilities: capabilities_for(&state),
+        };
+        let val = serde_json::to_value(&runtime).expect("serialize RuntimeState");
+        assert_eq!(val["localWorkerRunning"], json!(true));
+        assert_eq!(val["localWorkerId"], json!("wrk-local-1"));
+        assert_eq!(val["capabilities"]["localWorker"], json!(true));
+    }
+
+    #[test]
+    fn local_worker_status_changed_event_uses_contract_name_and_updates_shell_state() {
+        let state = fresh_state();
+        for (proto_state, want_running, want_token) in [
+            (proto::LocalWorkerState::Unspecified, false, "disabled"),
+            (proto::LocalWorkerState::Disabled, false, "disabled"),
+            (proto::LocalWorkerState::Starting, true, "starting"),
+            (proto::LocalWorkerState::Connected, true, "connected"),
+            (proto::LocalWorkerState::Reconnecting, true, "reconnecting"),
+            (proto::LocalWorkerState::Stopping, true, "stopping"),
+            (proto::LocalWorkerState::Error, false, "error"),
+        ] {
+            let status = proto::LocalWorkerStatus {
+                enabled: want_running,
+                state: proto_state as i32,
+                worker_id: "wrk-local-42".to_string(),
+                error_message: if proto_state == proto::LocalWorkerState::Error {
+                    "key refused".to_string()
+                } else {
+                    String::new()
+                },
+                reset_epoch: 7,
+            };
+            apply_local_worker_status(&state, &status);
+            let guard = state.lock().unwrap();
+            assert_eq!(
+                guard.local_worker_running, want_running,
+                "state {proto_state:?}"
+            );
+            assert_eq!(
+                guard.local_worker_id,
+                if want_running { "wrk-local-42" } else { "" },
+                "worker_id for state {proto_state:?}"
+            );
+            drop(guard);
+
+            let (name, payload) = local_worker_status_changed_event_for_webview(&status);
+            assert_eq!(name, contracts_generated::EVENT_LOCAL_WORKER_STATUS_CHANGED);
+            assert_eq!(payload.state, want_token);
+            assert_eq!(payload.reset_epoch, 7);
+        }
+    }
+
+    #[test]
+    fn apply_local_worker_status_ignores_stale_reset_epoch() {
+        let state = fresh_state();
+
+        let epoch2_disabled = proto::LocalWorkerStatus {
+            enabled: false,
+            state: proto::LocalWorkerState::Disabled as i32,
+            worker_id: String::new(),
+            error_message: String::new(),
+            reset_epoch: 2,
+        };
+        assert!(apply_local_worker_status(&state, &epoch2_disabled));
+
+        // A late epoch-1 CONNECTED frame must not overwrite epoch-2 DISABLED.
+        let stale_epoch1_connected = proto::LocalWorkerStatus {
+            enabled: true,
+            state: proto::LocalWorkerState::Connected as i32,
+            worker_id: "wrk-stale-1".to_string(),
+            error_message: String::new(),
+            reset_epoch: 1,
+        };
+        assert!(!apply_local_worker_status(&state, &stale_epoch1_connected));
+        {
+            let guard = state.lock().unwrap();
+            assert!(
+                !guard.local_worker_running,
+                "stale epoch-1 CONNECTED must not restore local_worker_running"
+            );
+            assert!(
+                guard.local_worker_id.is_empty(),
+                "stale epoch-1 CONNECTED must not restore local_worker_id"
+            );
+            assert_eq!(guard.local_worker_reset_epoch, 2);
+        }
+
+        // Same-epoch transitions remain accepted.
+        let epoch2_connected = proto::LocalWorkerStatus {
+            enabled: true,
+            state: proto::LocalWorkerState::Connected as i32,
+            worker_id: "wrk-epoch-2".to_string(),
+            error_message: String::new(),
+            reset_epoch: 2,
+        };
+        assert!(apply_local_worker_status(&state, &epoch2_connected));
+        {
+            let guard = state.lock().unwrap();
+            assert!(guard.local_worker_running);
+            assert_eq!(guard.local_worker_id, "wrk-epoch-2");
+            assert_eq!(guard.local_worker_reset_epoch, 2);
+        }
+
+        // Advancing epoch is accepted and rejects subsequent lower epochs (including 0).
+        let epoch3_disabled = proto::LocalWorkerStatus {
+            enabled: false,
+            state: proto::LocalWorkerState::Disabled as i32,
+            worker_id: String::new(),
+            error_message: String::new(),
+            reset_epoch: 3,
+        };
+        assert!(apply_local_worker_status(&state, &epoch3_disabled));
+
+        let stale_epoch0_starting = proto::LocalWorkerStatus {
+            enabled: true,
+            state: proto::LocalWorkerState::Starting as i32,
+            worker_id: "wrk-stale-0".to_string(),
+            error_message: String::new(),
+            reset_epoch: 0,
+        };
+        assert!(!apply_local_worker_status(&state, &stale_epoch0_starting));
+        {
+            let guard = state.lock().unwrap();
+            assert!(!guard.local_worker_running);
+            assert!(guard.local_worker_id.is_empty());
+            assert_eq!(guard.local_worker_reset_epoch, 3);
+        }
+    }
+
+    fn distributed_sidecar_session(
+        local_worker_running: bool,
+        local_worker_id: &str,
+    ) -> (SidecarSession, mpsc::UnboundedReceiver<proto::Frame>) {
+        let (writer_tx, writer_rx) = mpsc::unbounded_channel();
+        let session = SidecarSession {
+            sidecar: SidecarProcess {
+                _child: None,
+                writer_tx,
+                pending: Arc::new(Mutex::new(HashMap::new())),
+                next_id: AtomicU64::new(1),
+            },
+            state: Mutex::new(ShellState {
+                shell_mode: ShellMode::Distributed,
+                connected: true,
+                hub_url: "https://hub.example".to_string(),
+                local_worker_running,
+                local_worker_id: local_worker_id.to_string(),
+                local_worker_reset_epoch: 0,
+            }),
+        };
+        (session, writer_rx)
+    }
+
+    fn take_request_id(writer_rx: &mut mpsc::UnboundedReceiver<proto::Frame>) -> u64 {
+        let frame = writer_rx
+            .try_recv()
+            .expect("command must write a request frame before suspending");
+        match frame.message {
+            Some(proto::frame::Message::Request(req)) => req.id,
+            other => panic!("expected request frame, got {other:?}"),
+        }
+    }
+
+    // Reproduces the stale-response race between async local Worker commands
+    // and wire-ordered LocalWorkerStatusChangedEvent frames. The sidecar reader
+    // thread resolves the command's oneshot from Frame 1 and synchronously
+    // processes a newer DISABLED event from Frame 2 before the Tokio task
+    // resumes after `.await`. Resuming the command must not restore the stale
+    // running flag or dead worker_id in ShellState.
+    #[test]
+    fn local_worker_commands_do_not_overwrite_newer_disabled_status_event() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("current-thread runtime");
+
+        let stale_connected = proto::LocalWorkerStatus {
+            enabled: true,
+            state: proto::LocalWorkerState::Connected as i32,
+            worker_id: "wrk-live".to_string(),
+            error_message: String::new(),
+            reset_epoch: 1,
+        };
+        let newer_disabled = proto::LocalWorkerStatus {
+            enabled: false,
+            state: proto::LocalWorkerState::Disabled as i32,
+            worker_id: String::new(),
+            error_message: String::new(),
+            reset_epoch: 2,
+        };
+
+        runtime.block_on(async {
+            for case in [
+                "get_local_worker_status",
+                "set_local_worker_enabled",
+                "reconcile_local_worker",
+            ] {
+                let (session, mut writer_rx) = distributed_sidecar_session(true, "wrk-live");
+                let fut = async {
+                    match case {
+                        "get_local_worker_status" => {
+                            session.get_local_worker_status("usr-1".to_string()).await
+                        }
+                        "set_local_worker_enabled" => {
+                            session
+                                .set_local_worker_enabled("usr-1".to_string(), 1, true)
+                                .await
+                        }
+                        "reconcile_local_worker" => {
+                            session.reconcile_local_worker("usr-1".to_string(), 1).await
+                        }
+                        _ => unreachable!(),
+                    }
+                };
+                let mut fut = std::pin::pin!(fut);
+
+                // Poll once so the command sends its request and suspends at `.await`.
+                let initial =
+                    std::future::poll_fn(|cx| std::task::Poll::Ready(fut.as_mut().poll(cx))).await;
+                assert!(
+                    initial.is_pending(),
+                    "{case}: command must suspend while awaiting sidecar response"
+                );
+                let req_id = take_request_id(&mut writer_rx);
+
+                // Reader thread receives Frame 1 (response) then Frame 2 (newer DISABLED event)
+                // before the Tokio command task resumes.
+                let result = match case {
+                    "get_local_worker_status" => proto::response::Result::GetLocalWorkerStatus(
+                        proto::GetLocalWorkerStatusResponse {
+                            status: Some(stale_connected.clone()),
+                        },
+                    ),
+                    "set_local_worker_enabled" => proto::response::Result::SetLocalWorkerEnabled(
+                        proto::SetLocalWorkerEnabledResponse {
+                            status: Some(stale_connected.clone()),
+                        },
+                    ),
+                    "reconcile_local_worker" => proto::response::Result::ReconcileLocalWorker(
+                        proto::ReconcileLocalWorkerResponse {
+                            status: Some(stale_connected.clone()),
+                        },
+                    ),
+                    _ => unreachable!(),
+                };
+                resolve_sidecar_response(
+                    &session.sidecar.pending,
+                    proto::Response {
+                        id: req_id,
+                        error: String::new(),
+                        result: Some(result),
+                    },
+                );
+                apply_local_worker_status(&session.state, &newer_disabled);
+
+                let before_resume = session.runtime_state();
+                assert!(
+                    !before_resume.local_worker_running,
+                    "{case}: DISABLED event must clear local_worker_running"
+                );
+                assert!(
+                    before_resume.local_worker_id.is_empty(),
+                    "{case}: DISABLED event must clear local_worker_id"
+                );
+                assert!(
+                    !session.has_active_local_worker(),
+                    "{case}: QuitGuard view must treat stopped Worker as inactive"
+                );
+
+                // Now let the suspended command task resume after `.await`.
+                let resp = fut.await.expect("command returns its RPC response");
+                assert!(resp.enabled, "{case}: RPC payload retains enabled");
+                assert_eq!(resp.state, "connected", "{case}: RPC payload retains state");
+                assert_eq!(
+                    resp.worker_id, "wrk-live",
+                    "{case}: RPC payload retains worker_id"
+                );
+                assert_eq!(resp.reset_epoch, 1, "{case}: RPC payload retains epoch");
+
+                let after_resume = session.runtime_state();
+                assert!(
+                    !after_resume.local_worker_running,
+                    "{case}: stale async response must not restore local_worker_running"
+                );
+                assert!(
+                    after_resume.local_worker_id.is_empty(),
+                    "{case}: stale async response must not restore dead local_worker_id"
+                );
+                assert!(
+                    !session.has_active_local_worker(),
+                    "{case}: stale async response must not re-enable QuitGuard"
+                );
+            }
+        });
+    }
+
+    #[test]
+    fn local_worker_commands_validate_response_errors_without_mutating_shell_state() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .expect("current-thread runtime");
+
+        runtime.block_on(async {
+            for case in [
+                "get_local_worker_status",
+                "set_local_worker_enabled",
+                "reconcile_local_worker",
+            ] {
+                let expected_missing = format!("{case} response missing status");
+                let expected_unexpected = format!("unexpected response for {case}");
+
+                let error_cases = [
+                    (
+                        proto::Response {
+                            id: 0,
+                            error: String::new(),
+                            result: Some(match case {
+                                "get_local_worker_status" => {
+                                    proto::response::Result::GetLocalWorkerStatus(
+                                        proto::GetLocalWorkerStatusResponse { status: None },
+                                    )
+                                }
+                                "set_local_worker_enabled" => {
+                                    proto::response::Result::SetLocalWorkerEnabled(
+                                        proto::SetLocalWorkerEnabledResponse { status: None },
+                                    )
+                                }
+                                "reconcile_local_worker" => {
+                                    proto::response::Result::ReconcileLocalWorker(
+                                        proto::ReconcileLocalWorkerResponse { status: None },
+                                    )
+                                }
+                                _ => unreachable!(),
+                            }),
+                        },
+                        expected_missing.as_str(),
+                    ),
+                    (
+                        proto::Response {
+                            id: 0,
+                            error: String::new(),
+                            result: Some(proto::response::Result::BoolValue(proto::BoolValue {
+                                value: true,
+                            })),
+                        },
+                        expected_unexpected.as_str(),
+                    ),
+                    (
+                        proto::Response {
+                            id: 0,
+                            error: "stale reset_epoch".to_string(),
+                            result: None,
+                        },
+                        "stale reset_epoch",
+                    ),
+                ];
+
+                for (mut response, expected_err) in error_cases {
+                    let (session, mut writer_rx) = distributed_sidecar_session(true, "wrk-live");
+                    let fut = async {
+                        match case {
+                            "get_local_worker_status" => {
+                                session.get_local_worker_status("usr-1".to_string()).await
+                            }
+                            "set_local_worker_enabled" => {
+                                session
+                                    .set_local_worker_enabled("usr-1".to_string(), 1, false)
+                                    .await
+                            }
+                            "reconcile_local_worker" => {
+                                session.reconcile_local_worker("usr-1".to_string(), 1).await
+                            }
+                            _ => unreachable!(),
+                        }
+                    };
+                    let mut fut = std::pin::pin!(fut);
+                    let initial =
+                        std::future::poll_fn(|cx| std::task::Poll::Ready(fut.as_mut().poll(cx)))
+                            .await;
+                    assert!(initial.is_pending());
+                    response.id = take_request_id(&mut writer_rx);
+                    resolve_sidecar_response(&session.sidecar.pending, response);
+
+                    let err = fut.await.expect_err("invalid response must return Err");
+                    assert_eq!(err, expected_err, "{case}");
+                    let after = session.runtime_state();
+                    assert!(after.local_worker_running);
+                    assert_eq!(after.local_worker_id, "wrk-live");
+                }
+            }
+        });
     }
 
     #[test]
@@ -5371,26 +6071,54 @@ mod tests {
     }
 
     #[test]
-    fn is_solo_connected_state_requires_solo_mode_and_connected() {
-        assert!(!is_solo_connected_state(&ShellState {
+    fn has_active_local_worker_state_covers_solo_and_distributed_local_worker() {
+        assert!(!has_active_local_worker_state(&ShellState {
             shell_mode: ShellMode::Launcher,
             connected: false,
             hub_url: String::new(),
+            local_worker_running: false,
+            local_worker_id: String::new(),
+            local_worker_reset_epoch: 0,
         }));
-        assert!(!is_solo_connected_state(&ShellState {
+        assert!(!has_active_local_worker_state(&ShellState {
             shell_mode: ShellMode::Distributed,
             connected: true,
             hub_url: "https://remote.example.com".to_string(),
+            local_worker_running: false,
+            local_worker_id: String::new(),
+            local_worker_reset_epoch: 0,
         }));
-        assert!(!is_solo_connected_state(&ShellState {
+        assert!(has_active_local_worker_state(&ShellState {
+            shell_mode: ShellMode::Distributed,
+            connected: true,
+            hub_url: "https://remote.example.com".to_string(),
+            local_worker_running: true,
+            local_worker_id: "wrk-dist-local".to_string(),
+            local_worker_reset_epoch: 0,
+        }));
+        assert!(!has_active_local_worker_state(&ShellState {
+            shell_mode: ShellMode::Distributed,
+            connected: false,
+            hub_url: "https://remote.example.com".to_string(),
+            local_worker_running: true,
+            local_worker_id: "wrk-dist-local".to_string(),
+            local_worker_reset_epoch: 0,
+        }));
+        assert!(!has_active_local_worker_state(&ShellState {
             shell_mode: ShellMode::Solo,
             connected: false,
             hub_url: String::new(),
+            local_worker_running: false,
+            local_worker_id: String::new(),
+            local_worker_reset_epoch: 0,
         }));
-        assert!(is_solo_connected_state(&ShellState {
+        assert!(has_active_local_worker_state(&ShellState {
             shell_mode: ShellMode::Solo,
             connected: true,
             hub_url: String::new(),
+            local_worker_running: false,
+            local_worker_id: String::new(),
+            local_worker_reset_epoch: 0,
         }));
     }
 
@@ -5399,8 +6127,8 @@ mod tests {
         let matching = busy_work_from_response(Ok(proto::Response {
             id: 1,
             error: String::new(),
-            result: Some(proto::response::Result::InspectSoloBusyWork(
-                proto::InspectSoloBusyWorkResponse {
+            result: Some(proto::response::Result::InspectLocalBusyWork(
+                proto::InspectLocalBusyWorkResponse {
                     agents: vec![proto::BusyAgentWork {
                         tab_id: "agent-1".to_string(),
                         title: "Refactor auth".to_string(),
@@ -5434,8 +6162,8 @@ mod tests {
     }
 
     #[test]
-    fn solo_busy_work_and_quit_confirm_payload_serialize_to_expected_camel_case_wire_shape() {
-        let busy = quit_guard::SoloBusyWork {
+    fn local_busy_work_and_quit_confirm_payload_serialize_to_expected_camel_case_wire_shape() {
+        let busy = quit_guard::LocalBusyWork {
             agents: vec![quit_guard::BusyAgentWork {
                 tab_id: "agent-1".to_string(),
                 title: "Refactor auth".to_string(),
@@ -5453,7 +6181,7 @@ mod tests {
             }],
         };
 
-        let busy_json = serde_json::to_value(&busy).expect("serialize SoloBusyWork");
+        let busy_json = serde_json::to_value(&busy).expect("serialize LocalBusyWork");
         assert_eq!(
             busy_json,
             json!({
@@ -5500,8 +6228,8 @@ mod tests {
         );
     }
 
-    fn sample_busy_work() -> quit_guard::SoloBusyWork {
-        quit_guard::SoloBusyWork {
+    fn sample_busy_work() -> quit_guard::LocalBusyWork {
+        quit_guard::LocalBusyWork {
             agents: vec![quit_guard::BusyAgentWork {
                 tab_id: "a1".to_string(),
                 title: "Agent".to_string(),
@@ -5529,14 +6257,19 @@ mod tests {
         // Stale inspection after switch_mode (cancel_all) must NOT exit or clobber a newer inspect.
         guard.cancel_all();
         assert_eq!(
-            complete_guarded_inspect(inspect1, false, &guard, quit_guard::SoloBusyWork::default()),
+            complete_guarded_inspect(
+                inspect1,
+                false,
+                &guard,
+                quit_guard::LocalBusyWork::default()
+            ),
             InspectOutcome::Stale
         );
         let GuardedExitAction::Inspect(inspect2) = plan_guarded_exit(true, &guard) else {
             panic!("expected Inspect(2)");
         };
         assert_eq!(
-            complete_guarded_inspect(inspect1, true, &guard, quit_guard::SoloBusyWork::default()),
+            complete_guarded_inspect(inspect1, true, &guard, quit_guard::LocalBusyWork::default()),
             InspectOutcome::Stale
         );
         assert!(
@@ -5555,7 +6288,7 @@ mod tests {
             panic!("expected Inspect(3)");
         };
         assert_eq!(
-            complete_guarded_inspect(inspect3, true, &guard, quit_guard::SoloBusyWork::default()),
+            complete_guarded_inspect(inspect3, true, &guard, quit_guard::LocalBusyWork::default()),
             InspectOutcome::Exit
         );
 
@@ -5597,7 +6330,7 @@ mod tests {
         assert!(guard.claim_exit());
         assert_eq!(plan_guarded_exit(true, &guard), GuardedExitAction::Ignore);
         assert_eq!(
-            complete_guarded_inspect(inspect5, true, &guard, quit_guard::SoloBusyWork::default()),
+            complete_guarded_inspect(inspect5, true, &guard, quit_guard::LocalBusyWork::default()),
             InspectOutcome::Stale
         );
         assert_eq!(
@@ -5734,8 +6467,8 @@ mod tests {
                 Duration::from_millis(10),
                 send_sidecar_request(
                     &sidecar,
-                    proto::request::Method::InspectSoloBusyWork(
-                        proto::InspectSoloBusyWorkRequest {},
+                    proto::request::Method::InspectLocalBusyWork(
+                        proto::InspectLocalBusyWorkRequest {},
                     ),
                 ),
             )

@@ -738,18 +738,17 @@ func tokenIdentitySegment(info TokenInfo) string {
 
 // caller is the identity AND authority every LOCAL dispatch runs under.
 //
-// It is UNSCOPED, and this is the one site that legitimately is: the socket is
-// reachable by a process on this machine running as the worker's own user,
-// which is already the authority every scope subdivides. Saying so explicitly
-// rather than leaving the zero value is what keeps every other construction
-// fail-closed -- see channel.LocalAgentCaller.
+// It narrows the local IPC grant to authscope.DelegationCeiling() via
+// channel.LocalIPCCaller so processes running inside agent tabs, terminal tabs,
+// or quake terminals (where TabID is empty) have the same ceiling on this
+// Worker as on sibling Workers and cannot call SCOPE_WORKER_ADMIN procedures.
 //
 // The caller also carries the tab of the token that made the call, so a
 // handler can stamp it as provenance (see channel.Caller.SourceTabID). The
 // token store, not the request, supplies it, so a process cannot claim
 // another tab.
 func (r *Router) caller(info TokenInfo) channel.Caller {
-	c := channel.LocalAgentCaller(r.UserID)
+	c := channel.LocalIPCCaller(r.UserID)
 	c.SourceTabID = info.TabID
 	return c
 }

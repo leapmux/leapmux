@@ -77,6 +77,8 @@ func integerEnumColumns() []integerEnumColumn {
 		{"semantic_event_tails.tab_type", "UPDATE semantic_event_tails SET tab_type = ? WHERE tab_id = 'enum-tail-only'", "SELECT typeof(tab_type), tab_type FROM semantic_event_tails WHERE tab_id = 'enum-tail-only'", 1, 2, nil, false},
 		// CHECK ties gap_reason IS NULL to length(fact) > 0, so update both from ?1.
 		{"semantic_event_entries.gap_reason", "UPDATE semantic_event_entries SET gap_reason = ?1, fact = CASE WHEN ?1 IS NULL THEN X'01' ELSE X'' END", "SELECT typeof(gap_reason), gap_reason FROM semantic_event_entries", 2, 3, nil, true},
+		{"ssh_hosts.binary_source", "UPDATE ssh_hosts SET binary_source = ?", "SELECT typeof(binary_source), binary_source FROM ssh_hosts", 1, 4, nil, false},
+		{"ssh_hosts.transport_mode", "UPDATE ssh_hosts SET transport_mode = ?", "SELECT typeof(transport_mode), transport_mode FROM ssh_hosts", 1, 3, nil, false},
 	}
 }
 
@@ -102,6 +104,7 @@ func integerEnumStore(t *testing.T) *sql.DB {
 		"INSERT INTO semantic_event_tails (tab_type, tab_id, tab_stream_id, high_sequence, floor_sequence, last_observed_unix_millis) VALUES (1, 'enum-tab', 'enum-stream', 1, 0, 1)",
 		"INSERT INTO semantic_event_tails (tab_type, tab_id, tab_stream_id, high_sequence, floor_sequence, last_observed_unix_millis) VALUES (1, 'enum-tail-only', 'enum-stream-only', 0, 0, 1)",
 		"INSERT INTO semantic_event_entries (tab_type, tab_id, sequence, feed_sequence, observed_unix_millis, fact, gap_reason) VALUES (1, 'enum-tab', 1, 1, 1, X'', 2)",
+		"INSERT INTO ssh_hosts (id, owner_user_id, hub_url, target_hash, config_payload) VALUES ('enum-ssh', 'enum-user', 'https://hub.example', 'hash-1', '{}')",
 	} {
 		_, err := store.ExecContext(t.Context(), statement)
 		require.NoError(t, err)
@@ -546,6 +549,18 @@ func TestEnumColumnChecksMatchTheirProtoRanges(t *testing.T) {
 			check:        "CHECK (agent_provider BETWEEN 1 AND 31)",
 			lastAccepted: int32(leapmuxv1.AgentProvider_AGENT_PROVIDER_ANTIGRAVITY_CLI),
 			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.AgentProvider_name),
+		},
+		{
+			column:       "ssh_hosts.binary_source",
+			check:        "CHECK (binary_source BETWEEN 1 AND 4)",
+			lastAccepted: int32(leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_EXISTING),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.SshBinarySource_name),
+		},
+		{
+			column:       "ssh_hosts.transport_mode",
+			check:        "CHECK (transport_mode BETWEEN 1 AND 3)",
+			lastAccepted: int32(leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT),
+			lastDeclared: lastDeclaredOrdinal(t, leapmuxv1.SshTransportMode_name),
 		},
 	} {
 		t.Run(c.column, func(t *testing.T) {

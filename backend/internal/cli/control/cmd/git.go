@@ -27,7 +27,7 @@ func newGitCommand() *cobra.Command {
 		addWorkingDirFlag(fs, "a directory inside the git working tree")
 		addWorkerFlag(fs)
 	}
-	return cli.Group("git", "Read and change the git state of a directory on a worker",
+	return withSshPolicy(cli.Group("git", "Read and change the git state of a directory on a worker",
 		cli.NewLeaf(cli.Leaf{
 			Use:              "status",
 			Short:            "Show the branch and the changed files of a working tree",
@@ -215,7 +215,7 @@ absolute path on the worker; the worker finds its repository.`,
 			},
 			Run: runGitCommit,
 		}),
-	)
+	), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow})
 }
 
 // workingDirEnv returns the spawning tab's working directory as
@@ -259,10 +259,16 @@ func inTabEnv() bool {
 // an explicit remote --hub). Targeting a remote Hub never reuses a local
 // tab's working directory.
 func (s *session) tabWorkingDir(workerID string) string {
-	explicitWorker := s.inv.Changed(workerFlag)
+	if s.isTargetingSsh() {
+		return ""
+	}
+	sameEnvWorker := s.isTargetingTabEnvWorker(workerID)
 	switch c := s.c.(type) {
 	case *control.WorkerIPCClient:
-		return tabWorkingDirForWorker(workerID, explicitWorker)
+		if !sameEnvWorker {
+			return ""
+		}
+		return strings.TrimSpace(workingDirEnv())
 	case *control.HubClient:
 		if !locallisten.IsLocal(c.HubURL) {
 			return ""
@@ -278,7 +284,7 @@ func (s *session) tabWorkingDir(workerID string) string {
 			}
 			return strings.TrimSpace(workingDirEnv())
 		}
-		if !s.canUseLocalCwdFallback(s.inv, !explicitWorker) {
+		if !s.canUseLocalCwdFallback(sameEnvWorker) {
 			return ""
 		}
 		return strings.TrimSpace(workingDirEnv())
@@ -289,9 +295,9 @@ func (s *session) tabWorkingDir(workerID string) string {
 
 // checkGitDirInput validates --dir before opening a session. An explicit blank
 // --dir, a whitespace-only $LEAPMUX_CONTROL_WORKING_DIR, an explicit remote
-// --hub without --dir, or an explicit --worker outside a tab without --dir all
-// fail before dialing. Otherwise, an omitted --dir resolves after opening the
-// session.
+// --hub without --dir, an active SSH target without --dir, or an explicit
+// --worker outside a tab without --dir all fail before dialing. Otherwise, an
+// omitted --dir resolves after opening the session.
 func checkGitDirInput(inv *cli.Invocation) error {
 	if inv.Changed("dir") {
 		if strings.TrimSpace(stringFlag(inv, "dir")) == "" {
@@ -299,16 +305,23 @@ func checkGitDirInput(inv *cli.Invocation) error {
 		}
 		return nil
 	}
+	intent, err := extractWorkerTargetIntent(inv)
+	if err != nil {
+		return err
+	}
 	if inv.Command != nil {
 		if hub := explicitHub(inv.Command); hub != "" && !locallisten.IsLocal(hub) {
 			return cli.Usagef("--dir is required (pass --dir <path> or run inside a tab)")
+		}
+		if intent.isSSH() {
+			return cli.Usagef("--dir is required when targeting an SSH host")
 		}
 	}
 	rawEnv := workingDirEnv()
 	if rawEnv != "" && strings.TrimSpace(rawEnv) == "" {
 		return cli.Usagef("--dir is empty")
 	}
-	if inv.Changed(workerFlag) && strings.TrimSpace(stringFlag(inv, workerFlag)) != "" && !inTabEnv() {
+	if intent.source == targetSourceExplicitWorkerFlag && intent.value != "" && !inTabEnv() {
 		return cli.Usagef("--dir is required when targeting another worker")
 	}
 	return nil
@@ -321,7 +334,7 @@ func (s *session) defaultWorkerDir(workerID string) string {
 	if dir := s.tabWorkingDir(workerID); dir != "" {
 		return dir
 	}
-	if s.canUseLocalCwdFallback(s.inv, isTabEnvWorker(workerID, s.inv.Changed(workerFlag))) {
+	if s.canUseLocalCwdFallback(s.isTargetingTabEnvWorker(workerID)) {
 		if cwd, err := os.Getwd(); err == nil && cwd != "" {
 			return cwd
 		}
@@ -344,7 +357,7 @@ func (s *session) resolveGitDir(workerID string) (string, error) {
 		}
 		return dir, nil
 	}
-	if !isTabEnvWorker(workerID, s.inv.Changed(workerFlag)) {
+	if !s.isTargetingTabEnvWorker(workerID) {
 		return "", cli.Usagef("--dir is required when targeting another worker")
 	}
 	if rawEnv := workingDirEnv(); rawEnv != "" && strings.TrimSpace(rawEnv) == "" {

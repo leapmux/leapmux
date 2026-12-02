@@ -9,7 +9,7 @@ import { renderErrorFallback } from '~/components/common/ErrorFallback'
 import { SetupGate } from '~/components/common/SetupGate'
 import { SignInRecoveryGate } from '~/components/common/SignInRecoveryGate'
 import { LauncherView } from '~/components/desktop/LauncherView'
-import { SoloStopConfirmHost } from '~/components/desktop/SoloStopConfirmHost'
+import { LocalStopConfirmHost } from '~/components/desktop/LocalStopConfirmHost'
 import { AboutDialog } from '~/components/shell/AboutDialog'
 import { DesktopMinimalChrome, DesktopRouteChrome } from '~/components/shell/DesktopChrome'
 import { UserMenuDialogs } from '~/components/shell/UserMenu'
@@ -18,6 +18,7 @@ import { AuthProvider } from '~/context/AuthContext'
 import { PreferencesProvider, usePreferences } from '~/context/PreferencesContext'
 import { TAURI_EVENT_MENU_SHOW_ABOUT, TAURI_EVENT_MENU_SHOW_PREFERENCES } from '~/generated/contracts/desktop'
 import { useCoreShortcuts } from '~/hooks/useCoreShortcuts'
+import { useDesktopLocalWorker } from '~/hooks/useDesktopLocalWorker'
 import { useDesktopWindowBehavior } from '~/hooks/useDesktopWindowBehavior'
 import { usePreferencesForIdentity } from '~/hooks/usePreferencesForIdentity'
 import { flushStorageWrites, initStorageCleanup } from '~/lib/browserStorage'
@@ -58,6 +59,10 @@ const PreferencesApplier: ParentComponent = (props) => {
   // Keep the desktop shell's tray, window and login-item behaviour in step
   // with the resolved preferences. A no-op in a browser.
   useDesktopWindowBehavior()
+
+  // Reconcile Desktop Distributed mode's opt-in local Worker once the user
+  // account is adopted. A no-op in Solo mode and web browsers.
+  useDesktopLocalWorker()
 
   // Push the resolved theme into the store that owns the live palette, so a
   // value arriving from either tier repaints. Until this runs, ~/lib/themeStore
@@ -288,7 +293,7 @@ export default function App() {
         <Show when={showAboutDialog()}>
           <AboutDialog onClose={() => setShowAboutDialog(false)} />
         </Show>
-        <SoloStopConfirmHost />
+        <LocalStopConfirmHost />
       </div>
     </ErrorBoundary>
   )

@@ -206,7 +206,7 @@ export const DirectorySelector: Component<DirectorySelectorProps> = (props) => {
         when={props.state.workerId()}
         fallback={(
           <div class={treeContainer}>
-            <div class={`${treeContainerFill} ${emptyState}`}>No workers online. Connect a worker to browse directories.</div>
+            <div class={`${treeContainerFill} ${emptyState}`}>Select a Worker to browse directories.</div>
           </div>
         )}
       >

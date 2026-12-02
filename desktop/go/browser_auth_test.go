@@ -913,7 +913,7 @@ func TestBrowserAuthDisconnectDuringTheWait(t *testing.T) {
 
 	id, authorizeURL, err := app.StartBrowserAuth(desktoppb.BrowserAuthKind_BROWSER_AUTH_KIND_SIGN_IN)
 	require.NoError(t, err)
-	require.NoError(t, app.disconnectAndStopSolo())
+	require.NoError(t, app.disconnectAndStopLocalRuntime())
 
 	resp, err := browserCallback(t, authorizeURL, browserCallbackQuery(t, authorizeURL, "the-code"))
 	require.Error(t, err, "the listener is closed")

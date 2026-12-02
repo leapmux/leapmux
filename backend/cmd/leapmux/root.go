@@ -40,10 +40,11 @@ Drive workspaces, agents, terminals, files, and layouts directly with
 		newCompletionCommand(root),
 	}
 	for _, c := range localCmds {
-		cli.DisallowInheritedFlags(c, "hub")
+		cli.DisallowInheritedFlags(c, "hub", "ssh", "via-worker")
 		cli.MarkLocalOnly(c)
 	}
 	root.AddCommand(localCmds...)
+	root.AddCommand(newSshBridgeCommand())
 	assignRootCommandGroups(root)
 	for _, child := range root.Commands() {
 		switch child.Name() {
@@ -76,6 +77,7 @@ func assignRootCommandGroups(root *cobra.Command) {
 		"window":       "Layout & Windows",
 		"layout":       "Layout & Windows",
 		"worker":       "Fleet & Auth",
+		"ssh":          "Fleet & Auth",
 		"tunnel":       "Fleet & Auth",
 		"whoami":       "Fleet & Auth",
 		"auth":         "Fleet & Auth",

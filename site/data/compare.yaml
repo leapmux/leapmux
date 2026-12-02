@@ -82,7 +82,7 @@ rows:
     cmux: "SSH, or paid Cloud VMs of the vendor"
     t3-code: "A server on your machine, reached over the local network, Tailscale, SSH, or the T3 Connect tunnel"
     paseo: "A daemon on your machine, reached directly, over SSH, or through an end-to-end encrypted relay"
-    leapmux: "**Self-hosted outbound Worker** (`leapmux daemon worker`) — zero inbound ports, end-to-end encrypted"
+    leapmux: "**Zero-install SSH hosts** (from Solo or any gateway Worker) and **self-hosted outbound Workers** (`leapmux daemon worker`, zero inbound ports) — both end-to-end encrypted"
   - concept: "Platforms"
     tmux: "Any Unix terminal"
     orca: "Desktop"

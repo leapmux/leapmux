@@ -386,3 +386,13 @@ func TestNotGrantedDenial(t *testing.T) {
 	assert.Equal(t, "this app was not granted the admin:read permission",
 		authscope.NotGrantedDenial(leapmuxv1.Scope_SCOPE_ADMIN_READ))
 }
+
+func TestDelegationCeilingExcludesWorkerAdmin(t *testing.T) {
+	ceiling := authscope.DelegationCeiling()
+	assert.False(t, ceiling.IsUnscoped())
+	assert.True(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_WORKER_READ))
+	assert.False(t, ceiling.Allows(leapmuxv1.Scope_SCOPE_WORKER_ADMIN))
+	for _, adminScope := range authscope.AdminScopes() {
+		assert.Falsef(t, ceiling.Allows(adminScope), "delegation ceiling must exclude %s", adminScope)
+	}
+}

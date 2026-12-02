@@ -2,6 +2,7 @@ package service
 
 import (
 	"context"
+	"os/exec"
 	"runtime"
 
 	leapmuxv1 "github.com/leapmux/leapmux/generated/proto/leapmux/v1"
@@ -12,6 +13,7 @@ import (
 
 func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 	d.Register(leapmuxv1connect.WorkerSystemServiceGetWorkerSystemInfoProcedure, func(_ context.Context, _ channel.Caller, _ *leapmuxv1.InnerRpcRequest, sender channel.ResponseWriter) {
+		_, sshErr := exec.LookPath("ssh")
 		sendProtoResponse(sender, &leapmuxv1.GetWorkerSystemInfoResponse{
 			Name: svc.Name,
 			Os:   runtime.GOOS,
@@ -21,7 +23,9 @@ func registerSysInfoHandlers(d ownerOnlyRegistrar, svc *Service) {
 			// with it. Empty when the entry point configured none.
 			HomeDir: svc.HomeDir,
 			// The same message the hub reports, commit time included.
-			Build: version.BuildInfoProto(),
+			Build:           version.BuildInfoProto(),
+			SshHostsEnabled: svc.SshEnabled,
+			SshAvailable:    sshErr == nil,
 		})
 	})
 	registerSkillsHandlers(d, svc)

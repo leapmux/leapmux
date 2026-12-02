@@ -2,7 +2,7 @@
 title: "Keyboard Shortcuts"
 description: "Default keyboard shortcuts for workspaces, tabs, splits, terminals, and coding agents in LeapMux, plus account-synced customization in Preferences."
 type: docs
-weight: 10
+weight: 11
 ---
 
 You can open agents and terminals, switch tabs, split panes, toggle the Quake terminal, and steer the agent input queue without leaving the keyboard. Every workspace shortcut can be remapped in **Preferences → Keyboard Shortcuts**, and custom bindings sync automatically across your devices.

@@ -5,8 +5,11 @@ import {
   buildVideoFilterGraph,
   buildZoompanExpressions,
   computeTargetCameraFrame,
+  DEFAULT_ZOOM_SETTLE_MS,
+  DEFAULT_ZOOM_TRANSITION_MS,
   evaluateCameraAt,
   fullCameraFrame,
+  resolveZoomWaitMs,
 } from './siteVideoRecorder'
 
 const VIEWPORT = { width: 1280, height: 800 }
@@ -276,5 +279,32 @@ describe('buildEncodeArgs', () => {
     expect(args).not.toContain('/work/frame_00000.png')
     expect(args).not.toContain('-loop')
     expect(valueAfter(args, '-t')).toBe('9.500')
+  })
+})
+
+describe('resolveZoomWaitMs', () => {
+  it('adds the default settle pause after the camera transition', () => {
+    expect(resolveZoomWaitMs()).toEqual({
+      transitionMs: DEFAULT_ZOOM_TRANSITION_MS,
+      waitMs: DEFAULT_ZOOM_TRANSITION_MS + DEFAULT_ZOOM_SETTLE_MS,
+    })
+  })
+
+  it('honors explicit transitionMs and settleMs, clamping negative values to zero', () => {
+    expect(resolveZoomWaitMs({ transitionMs: 600, settleMs: 0 })).toEqual({
+      transitionMs: 600,
+      waitMs: 600,
+    })
+    expect(resolveZoomWaitMs({ transitionMs: -100, settleMs: -50 })).toEqual({
+      transitionMs: 0,
+      waitMs: 0,
+    })
+  })
+
+  it('returns zero waitMs when waitForTransition is false', () => {
+    expect(resolveZoomWaitMs({ transitionMs: 500, settleMs: 400, waitForTransition: false })).toEqual({
+      transitionMs: 500,
+      waitMs: 0,
+    })
   })
 })

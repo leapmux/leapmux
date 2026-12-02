@@ -59,55 +59,122 @@ func Stop(ctx context.Context, role Role, dataDirectory string) (bool, error) {
 }
 
 func stopWithRequester(ctx context.Context, role Role, dataDirectory string, request func(context.Context, RuntimeRecord) (StopResponse, error)) (bool, error) {
-	canonical, err := CanonicalDir(dataDirectory)
+	var response StopResponse
+	var record RuntimeRecord
+	paths, responded, wasActive, err := requestRunningInstance(ctx, role, dataDirectory, "stop", func(r RuntimeRecord) error {
+		resp, reqErr := request(ctx, r)
+		if reqErr != nil {
+			return reqErr
+		}
+		record = r
+		response = resp
+		return nil
+	})
 	if err != nil {
+		return wasActive, err
+	}
+	if !responded {
+		return wasActive, nil
+	}
+	if !response.Accepted || response.AttemptID != record.AttemptID {
+		return true, fmt.Errorf("the instance refused the stop request for this attempt")
+	}
+	if err := WaitForRuntimeRelease(ctx, paths); err != nil {
+		return true, fmt.Errorf("shutdown could not be confirmed: %w", err)
+	}
+	return true, nil
+}
+
+// Reconnect discovers a live Worker instance in dataDirectory via its runtime
+// lock and asks it to wake its Hub reconnect loop immediately.
+//
+// Returns (true, nil) ONLY when RequestReconnect receives an accepted response
+// matching the inspected AttemptID. Returns (false, nil) whenever the runtime
+// lock is not held (including if an exiting instance releases it mid-retry),
+// and returns (false, ErrInstanceStopping) if the instance is already shutting
+// down.
+func Reconnect(ctx context.Context, role Role, dataDirectory string) (bool, error) {
+	return reconnectWithRequester(ctx, role, dataDirectory, RequestReconnect)
+}
+
+func reconnectWithRequester(ctx context.Context, role Role, dataDirectory string, request func(context.Context, RuntimeRecord) (ReconnectResponse, error)) (bool, error) {
+	var response ReconnectResponse
+	var record RuntimeRecord
+	_, responded, _, err := requestRunningInstance(ctx, role, dataDirectory, "reconnect", func(r RuntimeRecord) error {
+		resp, reqErr := request(ctx, r)
+		if reqErr != nil {
+			return reqErr
+		}
+		record = r
+		response = resp
+		return nil
+	})
+	if err != nil || !responded {
 		return false, err
 	}
+	if response.Accepted && response.AttemptID == record.AttemptID {
+		return true, nil
+	}
+	return false, fmt.Errorf("the instance refused the reconnect request for this attempt")
+}
+
+// requestRunningInstance probes the runtime lock, reads and verifies the
+// runtime record against expected identity, and calls send with retry across
+// retryable control-endpoint publication errors.
+//
+// responded is true only when send returned nil. wasActive records whether the
+// runtime lock was observed held during at least one iteration.
+func requestRunningInstance(
+	ctx context.Context,
+	role Role,
+	dataDirectory string,
+	action string,
+	send func(RuntimeRecord) error,
+) (Paths, bool, bool, error) {
+	canonical, err := CanonicalDir(dataDirectory)
+	if err != nil {
+		return Paths{}, false, false, err
+	}
 	if err := ValidateDirectorySelection(role, canonical); err != nil {
-		return false, err
+		return Paths{}, false, false, err
 	}
 	paths := pathsFor(canonical)
 	expected := NewInstanceID(CurrentAccountID(), role, canonical)
 	ticker := time.NewTicker(100 * time.Millisecond)
 	defer ticker.Stop()
-	var record RuntimeRecord
-	var response StopResponse
-	active := false
+	wasActive := false
+
 	for {
 		held, err := ProbeRuntimeLock(paths)
 		if err != nil {
-			return active, err
+			return paths, false, wasActive, err
 		}
 		if !held {
-			return active, nil
+			return paths, false, wasActive, nil
 		}
-		active = true
-		record, err = ReadRuntimeRecord(paths.RuntimeRecord)
+		wasActive = true
+		record, err := ReadRuntimeRecord(paths.RuntimeRecord)
 		if err == nil {
 			if record.InstanceID != expected.String() || record.DataDir != canonical || record.Mode != role {
-				return active, fmt.Errorf("the runtime record belongs to another instance")
+				return paths, false, wasActive, fmt.Errorf("the runtime record belongs to another instance")
 			}
-			response, err = request(ctx, record)
+			err = send(record)
 			if err == nil {
-				break
+				return paths, true, true, nil
+			}
+			if errors.Is(err, ErrInstanceStopping) {
+				return paths, false, false, ErrInstanceStopping
 			}
 		}
 		if !retryableControlPublication(err) {
-			return active, fmt.Errorf("the instance did not accept the stop request: %w", err)
+			return paths, false, wasActive, fmt.Errorf("the instance did not accept the %s request: %w", action, err)
 		}
 		select {
 		case <-ctx.Done():
-			return active, fmt.Errorf("the instance did not accept the stop request before its wait ended: %w", errors.Join(ctx.Err(), err))
+			return paths, false, wasActive, fmt.Errorf("the instance did not accept the %s request before its wait ended: %w", action, errors.Join(ctx.Err(), err))
 		case <-ticker.C:
 		}
 	}
-	if !response.Accepted || response.AttemptID != record.AttemptID {
-		return active, fmt.Errorf("the instance refused the stop request for this attempt")
-	}
-	if err := WaitForRuntimeRelease(ctx, paths); err != nil {
-		return active, fmt.Errorf("shutdown could not be confirmed: %w", err)
-	}
-	return active, nil
 }
 
 func retryableControlPublication(err error) bool {

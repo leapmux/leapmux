@@ -13,6 +13,10 @@ export const authFooter = style({
   fontSize: 'var(--text-8)',
 })
 
+export const resetRecovery = style({
+  marginBottom: 'var(--space-4)',
+})
+
 export const verificationMessage = style({
   padding: 'var(--space-4) 0',
 })

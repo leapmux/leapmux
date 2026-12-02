@@ -7,7 +7,7 @@ export interface ModalCover {
 
 /**
  * Tracks dialogs covered by an app-root modal host (`ElevationPromptHost`,
- * `SoloStopConfirmHost`).
+ * `LocalStopConfirmHost`).
  *
  * Call `cover()` BEFORE rendering the host's own `<dialog>` so the query
  * captures only dialogs beneath this prompt, and never this host's own dialog.

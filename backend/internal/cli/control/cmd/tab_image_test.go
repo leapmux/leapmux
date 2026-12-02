@@ -108,3 +108,53 @@ func TestTabOpenImage_FocusSharesSingleWorkerChannel(t *testing.T) {
 	assert.Equal(t, data["id"], w.reveals[0])
 	assert.Equal(t, 1, h.channelOpens(), "RegisterTabPayload and RevealTab must share one E2EE channel")
 }
+
+func TestTabOpenImage_AmbientSshDoesNotHijackAndLocalDirDoesNotLeak(t *testing.T) {
+	state := newStateBuilder().
+		workspace("ws-1", "root-1").
+		leafNode("root-1", "", "n").
+		tabAt("agent-2", "root-1", "n", leapmuxv1.TabType_TAB_TYPE_AGENT).
+		st
+
+	t.Run("ambient LEAPMUX_SSH does not hijack placementWithDefaults on tab open-image", func(t *testing.T) {
+		hub := &recordingHub{
+			workspaces:   []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}},
+			workers:      workerRows("worker-A"),
+			locateTab:    agentTab(),
+			materialized: state,
+		}
+		w := &imageOpenWorker{}
+		h := startHubChannelHarness(t, hub, w)
+		// Ambient SSH points to an unreachable host; tab open-image opts out of
+		// ambientWorker and must register directly on agentTarget.WorkerID.
+		t.Setenv("LEAPMUX_SSH", "unreachable-ambient-box")
+
+		data := runControl(t, "tab", "open-image", "agent-2", "42", "--hub", h.url).Data(t)
+		assert.Equal(t, "worker-A", data["worker_id"])
+		require.Len(t, w.register, 1)
+	})
+
+	t.Run("local tab LEAPMUX_CONTROL_WORKING_DIR does not leak onto another Worker", func(t *testing.T) {
+		remoteAgentTab := &leapmuxv1.WorkspaceTab{
+			WorkspaceId: "ws-1",
+			TileId:      "root-1",
+			WorkerId:    "worker-remote",
+			Tab:         &leapmuxv1.TabIdent{TabId: "agent-2", TabType: leapmuxv1.TabType_TAB_TYPE_AGENT},
+		}
+		hub := &recordingHub{
+			workspaces:   []*leapmuxv1.Workspace{{Id: "ws-1", Title: "Main"}},
+			workers:      workerRows("worker-local", "worker-remote"),
+			locateTab:    remoteAgentTab,
+			materialized: state,
+		}
+		w := &imageOpenWorker{}
+		h := startHubChannelHarness(t, hub, w)
+		t.Setenv("LEAPMUX_CONTROL_WORKER_ID", "worker-local")
+		t.Setenv("LEAPMUX_CONTROL_WORKING_DIR", "/local/secret/dir")
+
+		data := runControl(t, "tab", "open-image", "agent-2", "42", "--hub", h.url).Data(t)
+		assert.Equal(t, "worker-remote", data["worker_id"])
+		require.Len(t, w.register, 1)
+		assert.Empty(t, w.register[0].GetPayload().GetWorkingDir(), "local LEAPMUX_CONTROL_WORKING_DIR must not leak onto remote agent worker")
+	})
+}

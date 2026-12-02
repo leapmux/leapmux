@@ -19,6 +19,7 @@ import (
 	"github.com/leapmux/leapmux/util/ctxutil"
 	"github.com/leapmux/leapmux/util/drain"
 	"github.com/leapmux/leapmux/util/errwrap"
+	"github.com/leapmux/leapmux/util/huburl"
 	"github.com/leapmux/leapmux/worker/busywork"
 )
 
@@ -50,6 +51,7 @@ type App struct {
 	config       *DesktopConfig
 	connection   *desktopConnection
 	tunnels      *TunnelManager
+	localWorker  *DesktopLocalWorkerManager
 	externalApps *ExternalAppRegistry
 	// startSolo launches the in-process Hub+Worker. A function field (mirroring
 	// TunnelManager.openCh/dial) so tests can block startup and assert
@@ -91,6 +93,7 @@ func NewApp(binaryHash string) *App {
 		ctx:              ctx,
 		cancel:           cancel,
 		tunnels:          NewTunnelManager(),
+		localWorker:      NewDesktopLocalWorkerManager(bundledCliPath()),
 		externalApps:     defaultExternalAppRegistry(),
 		binaryHash:       binaryHash,
 		browserAuthClock: quartz.NewReal(),
@@ -98,6 +101,7 @@ func NewApp(binaryHash string) *App {
 	// A mismatch transition stops a tunnel inside the manager; the hint that
 	// tells the webview to re-read the tunnel list rides the app's event sink.
 	app.tunnels.onChanged = app.emitTunnelsChanged
+	app.localWorker.onStatus = app.emitLocalWorkerStatusChanged
 	app.startSolo = app.defaultStartSolo
 	app.startup()
 	return app
@@ -110,6 +114,21 @@ func (a *App) emitTunnelsChanged() {
 	a.EmitEvent(&desktoppb.Event{
 		Payload: &desktoppb.Event_TunnelsChanged{
 			TunnelsChanged: &desktoppb.TunnelsChangedEvent{},
+		},
+	})
+}
+
+// emitLocalWorkerStatusChanged publishes LocalWorkerStatusChangedEvent so the
+// Distributed-mode webview and Tauri shell observe local Worker state transitions.
+func (a *App) emitLocalWorkerStatusChanged(status *desktoppb.LocalWorkerStatus) {
+	if status == nil {
+		return
+	}
+	a.EmitEvent(&desktoppb.Event{
+		Payload: &desktoppb.Event_LocalWorkerStatusChanged{
+			LocalWorkerStatusChanged: &desktoppb.LocalWorkerStatusChangedEvent{
+				Status: status,
+			},
 		},
 	})
 }
@@ -148,7 +167,7 @@ func (a *App) Shutdown() error {
 		} else {
 			slog.Warn("desktop sidecar: transition gate not acquired during shutdown; tearing down without it")
 		}
-		a.shutdownErr = errors.Join(a.shutdownErr, a.disconnectAndStopSolo())
+		a.shutdownErr = errors.Join(a.shutdownErr, a.disconnectAndStopLocalRuntime())
 	})
 	return a.shutdownErr
 }
@@ -158,7 +177,7 @@ func (a *App) Shutdown() error {
 // straggler that ignores a.ctx (a non-cancellable application launch or
 // filesystem scan) is abandoned after the timeout; those operations touch only
 // their own subsystem (the app registry, OS settings), never the connection state
-// disconnectAndStopSolo destroys, so proceeding is safe.
+// disconnectAndStopLocalRuntime destroys, so proceeding is safe.
 func (a *App) drainOperations(timeout time.Duration) {
 	a.ops.Drain(timeout,
 		"desktop sidecar: operation drain timed out during shutdown; abandoning in-flight operations")
@@ -379,21 +398,28 @@ func (a *App) SidecarInfo() *desktoppb.SidecarInfo {
 	mode := desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_LAUNCHER
 	connection := a.connection
 	connected := connection != nil
+	var localWorkerRunning bool
+	var localWorkerID string
 	if connected {
 		if connection.solo != nil {
 			mode = desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_SOLO
 		} else {
 			mode = desktoppb.SidecarShellMode_SIDECAR_SHELL_MODE_DISTRIBUTED
+			if a.localWorker != nil {
+				localWorkerRunning, localWorkerID = a.localWorker.RunningInfo()
+			}
 		}
 	}
 
 	return &desktoppb.SidecarInfo{
-		ProtocolVersion: protocolVersion,
-		BinaryHash:      a.binaryHash,
-		Pid:             int64(os.Getpid()),
-		ShellMode:       mode,
-		Connected:       connected,
-		HubUrl:          connectionHubURL(connection),
+		ProtocolVersion:    protocolVersion,
+		BinaryHash:         a.binaryHash,
+		Pid:                int64(os.Getpid()),
+		ShellMode:          mode,
+		Connected:          connected,
+		HubUrl:             connectionHubURL(connection),
+		LocalWorkerRunning: localWorkerRunning,
+		LocalWorkerId:      localWorkerID,
 	}
 }
 
@@ -548,28 +574,30 @@ func (a *App) SwitchMode() (lifecycleOutcome, error) {
 	if err := a.updateConfig(clearDesktopMode); err != nil {
 		return lifecycleOutcome{}, fmt.Errorf("save cleared desktop mode: %w", err)
 	}
-	if stopErr := a.disconnectAndStopSolo(); stopErr != nil {
-		return lifecycleOutcome{cleanupErrors: []error{fmt.Errorf("stop solo mode: %w", stopErr)}}, nil
+	if stopErr := a.disconnectAndStopLocalRuntime(); stopErr != nil {
+		return lifecycleOutcome{cleanupErrors: []error{fmt.Errorf("stop local runtime: %w", stopErr)}}, nil
 	}
 	return lifecycleOutcome{}, nil
 }
 
-// disconnectAndStopSolo tears the current connection down in the order the
-// Worker's last frames need, and returns any error stopping the solo runtime.
+// disconnectAndStopLocalRuntime tears the current connection down in the order
+// the Worker's last frames need, and returns any error stopping the solo
+// runtime.
 //
 // The Worker's shutdown ends with a broadcast the frontend has to receive -- the
 // terminal "[Worker disconnected - Press Enter to restart]" notice -- and that
 // broadcast travels Worker -> Hub -> channel relay -> webview. So the relays
-// cannot be part of the same breath that stops the Hub: closing them first, as
-// this used to, guaranteed the notice was written to a transport that no longer
-// had a far end. Hence three phases rather than two:
+// cannot be part of the same breath that stops the Hub or the Distributed local
+// Worker: closing them first guaranteed the notice was written to a transport
+// that no longer had a far end. Hence three phases rather than two:
 //
 //	A. under the lock: CLAIM the connection and drop IDLE proxy connections
-//	B. outside the lock: stop the solo runtime (Worker drains, then the Hub)
+//	B. outside the lock: stop the solo runtime (Worker drains, then the Hub) and
+//	   reset any active Distributed local Worker
 //	C. under the lock: end the connection's lifetime, close the relays and tunnels
 //
-// B stays outside lifecycleMu because it blocks for the Hub's full graceful
-// shutdown, and holding the write lock across it would wedge every
+// B stays outside lifecycleMu because it blocks for graceful shutdown, and
+// holding the write lock across it would wedge every
 // SidecarInfo/ProxyHTTP/SendChannelMessage reader for that window.
 //
 // What makes the ordering real is WHERE the connection context is cancelled, not
@@ -577,7 +605,7 @@ func (a *App) SwitchMode() (lifecycleOutcome, error) {
 // cancelling it force-closed the very read loop phase B was waiting to let the
 // farewell through. That cancel is phase C's job now, and connectionCtx is
 // detached from a.ctx so Shutdown's own cancel cannot do it early either.
-func (a *App) disconnectAndStopSolo() error {
+func (a *App) disconnectAndStopLocalRuntime() error {
 	connection, finish := a.beginDisconnect()
 	// Phase C runs on every path out, including a panic in stopSolo: phase A has
 	// already claimed the connection, so nothing else will ever finish it.
@@ -590,10 +618,14 @@ func (a *App) disconnectAndStopSolo() error {
 	// Not skipped on error: a solo runtime that failed to stop still leaves
 	// relays and tunnels pointing at a Hub that is going away, and callers
 	// (Shutdown, SwitchMode) rely on the connection being gone either way.
-	return stopSolo(runtime)
+	soloErr := stopSolo(runtime)
+	if a.localWorker != nil {
+		a.localWorker.CloseAll()
+	}
+	return soloErr
 }
 
-// beginDisconnect is phase A of the teardown (see disconnectAndStopSolo):
+// beginDisconnect is phase A of the teardown (see disconnectAndStopLocalRuntime):
 // everything that must happen BEFORE the Hub stops. It returns the claimed
 // connection and the finisher that runs phase C.
 //
@@ -633,7 +665,7 @@ func (a *App) beginDisconnect() (*desktopConnection, func()) {
 	return connection, finish
 }
 
-// finishDisconnect is phase C of the teardown (see disconnectAndStopSolo): the
+// finishDisconnect is phase C of the teardown (see disconnectAndStopLocalRuntime): the
 // connection's lifetime and its transports, now that the Hub they carried has
 // stopped and there is nothing left to deliver.
 func (a *App) finishDisconnect(connection *desktopConnection) {
@@ -834,10 +866,11 @@ func (a *App) ConnectDistributed(ctx context.Context, hubURL string) error {
 	if err != nil {
 		return fmt.Errorf("unsupported Hub URL %q: %w", hubURL, err)
 	}
-	hubURL, err = canonicalHubOrigin(parsedHubURL)
+	canonicalURL, err := huburl.Origin(parsedHubURL)
 	if err != nil {
 		return fmt.Errorf("unsupported Hub URL %q: %w", hubURL, err)
 	}
+	hubURL = canonicalURL
 	a.lifecycleMu.Lock()
 	if connection := a.connection; connection != nil && connection.solo == nil && connection.hubURL == hubURL {
 		a.lifecycleMu.Unlock()
@@ -876,6 +909,25 @@ func (a *App) ConnectDistributed(ctx context.Context, hubURL string) error {
 	}
 	jar := openPersistentJar(base, sessionsDir())
 	releaseSessionFile()
+	if err := probeCtx.Err(); err != nil {
+		return err
+	}
+	// The endpoint the probe already used and already settled the protocol on.
+	proxy := newProxyForEndpoint(hubEndpoint, jar)
+	// Bind proxy outside lifecycleMu: SetDistributedProxy retires any prior
+	// epoch and waits on any in-flight ResetLocalWorker, so holding lifecycleMu
+	// across it would block lifecycle readers. The deferred detach runs AFTER
+	// the inner deferred lifecycleMu.Unlock() (LIFO), so rollback stays outside
+	// lifecycleMu on every return path.
+	if a.localWorker != nil {
+		a.localWorker.SetDistributedProxy(proxy)
+		defer func() {
+			if !endpointAdopted {
+				a.localWorker.DetachDistributedProxy(proxy)
+			}
+		}()
+	}
+
 	a.lifecycleMu.Lock()
 	defer a.lifecycleMu.Unlock()
 	if err := a.rejectIfCannotConnect(); err != nil {
@@ -897,8 +949,6 @@ func (a *App) ConnectDistributed(ctx context.Context, hubURL string) error {
 	if err := connectionCtx.Err(); err != nil {
 		return a.rollbackDistributed(err, connectionStop)
 	}
-	// The endpoint the probe already used and already settled the protocol on.
-	proxy := newProxyForEndpoint(hubEndpoint, jar)
 	a.applyProxyToTunnels(proxy)
 	a.connection = &desktopConnection{
 		ctx:    connectionCtx,
@@ -910,11 +960,12 @@ func (a *App) ConnectDistributed(ctx context.Context, hubURL string) error {
 	return nil
 }
 
-// InspectSoloBusyWork inspects the embedded local solo Worker for active work.
-// Non-solo connections return an empty snapshot with nil error. It releases
-// lifecycleMu before calling the inspector so SwitchMode or Shutdown cannot
-// deadlock behind a terminal process scan.
-func (a *App) InspectSoloBusyWork(requestCtx context.Context) (busywork.Snapshot, error) {
+// InspectLocalBusyWork inspects the embedded Solo Worker or the opt-in
+// Distributed local Worker for active work. Disconnected (launcher) mode or
+// Distributed mode without a running local Worker returns an empty snapshot
+// with nil error. It releases lifecycleMu before calling the inspector so
+// SwitchMode or Shutdown cannot deadlock behind a terminal process scan.
+func (a *App) InspectLocalBusyWork(requestCtx context.Context) (busywork.Snapshot, error) {
 	done, err := a.beginOperation()
 	if err != nil {
 		return busywork.Snapshot{}, err
@@ -926,17 +977,28 @@ func (a *App) InspectSoloBusyWork(requestCtx context.Context) (busywork.Snapshot
 		return busywork.Snapshot{}, err
 	}
 	connection := a.connection
-	if connection == nil || connection.solo == nil || connection.solo.instance == nil {
+	if connection == nil {
 		unlock()
 		return busywork.Snapshot{}, nil
 	}
-	instance := connection.solo.instance
 	lifetimeCtx := connection.ctx
+	var soloInst soloInstance
+	if connection.solo != nil {
+		soloInst = connection.solo.instance
+	}
+	localWorker := a.localWorker
+	isDistributed := connection.solo == nil
 	unlock()
 
 	operationCtx, cancelOperation := ctxutil.WithLinkedCancel(lifetimeCtx, requestCtx)
 	defer cancelOperation()
-	return instance.InspectBusyWork(operationCtx), nil
+	if soloInst != nil {
+		return soloInst.InspectBusyWork(operationCtx), nil
+	}
+	if isDistributed && localWorker != nil {
+		return localWorker.InspectBusyWork(operationCtx), nil
+	}
+	return busywork.Snapshot{}, nil
 }
 
 func (a *App) CreateTunnel(requestCtx context.Context, config TunnelConfig) (*TunnelInfo, error) {
@@ -968,7 +1030,7 @@ func (a *App) CreateTunnel(requestCtx context.Context, config TunnelConfig) (*Tu
 	}
 	if config.HubCookieHeader != "" {
 		cookieOrigin, parseErr := url.Parse(config.HubCookieOrigin)
-		if parseErr != nil || !sameHubOrigin(cookieOrigin, connection.proxy.base) {
+		if parseErr != nil || !huburl.SameOrigin(cookieOrigin, connection.proxy.base) {
 			unlock()
 			return nil, fmt.Errorf("the Hub cookie source does not match the current connection")
 		}
@@ -1033,6 +1095,131 @@ func (a *App) ResetTunnels(channelEpoch string) error {
 	defer done()
 	a.tunnels.ResetTunnels(channelEpoch)
 	return nil
+}
+
+func (a *App) ensureLocalWorkerManager() (*DesktopLocalWorkerManager, error) {
+	if a.localWorker == nil {
+		return nil, errors.New("desktop local worker manager is unavailable")
+	}
+	return a.localWorker, nil
+}
+
+func (a *App) snapshotDistributedConnection() (*desktopConnection, error) {
+	unlock, err := a.acquireLifecycleRLock()
+	if err != nil {
+		return nil, err
+	}
+	connection := a.connection
+	unlock()
+	if connection == nil || connection.solo != nil {
+		return nil, errors.New("local Worker controls require a Distributed Hub connection")
+	}
+	return connection, nil
+}
+
+// GetLocalWorkerStatus reports the current opt-in state and runtime status of
+// the Distributed local Worker for expected_user_id without acquiring opMu or
+// checking Hub session cookies.
+func (a *App) GetLocalWorkerStatus(req *desktoppb.GetLocalWorkerStatusRequest) (*desktoppb.GetLocalWorkerStatusResponse, error) {
+	mgr, err := a.ensureLocalWorkerManager()
+	if err != nil {
+		return nil, err
+	}
+	unlock, err := a.acquireLifecycleRLock()
+	if err != nil {
+		return nil, err
+	}
+	connection := a.connection
+	unlock()
+	var proxy *HubProxy
+	if connection != nil && connection.solo == nil {
+		proxy = connection.proxy
+	}
+	status, err := mgr.GetStatus(proxy, req.GetExpectedUserId())
+	if err != nil {
+		return nil, err
+	}
+	return &desktoppb.GetLocalWorkerStatusResponse{Status: status}, nil
+}
+
+// SetLocalWorkerEnabled persists the per-account local Worker opt-in and starts
+// or stops the Distributed local Worker.
+func (a *App) SetLocalWorkerEnabled(ctx context.Context, req *desktoppb.SetLocalWorkerEnabledRequest) (*desktoppb.SetLocalWorkerEnabledResponse, error) {
+	done, err := a.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	mgr, err := a.ensureLocalWorkerManager()
+	if err != nil {
+		return nil, err
+	}
+	connection, err := a.snapshotDistributedConnection()
+	if err != nil {
+		return nil, err
+	}
+	status, err := mgr.SetLocalWorkerEnabled(
+		ctx,
+		connection.ctx,
+		a.ctx,
+		connection.proxy,
+		req.GetExpectedUserId(),
+		req.GetResetEpoch(),
+		req.GetEnabled(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &desktoppb.SetLocalWorkerEnabledResponse{Status: status}, nil
+}
+
+// ReconcileLocalWorker reads desktop-worker.json without writing it and starts
+// the Distributed local Worker only when the user previously opted in.
+func (a *App) ReconcileLocalWorker(ctx context.Context, req *desktoppb.ReconcileLocalWorkerRequest) (*desktoppb.ReconcileLocalWorkerResponse, error) {
+	done, err := a.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	mgr, err := a.ensureLocalWorkerManager()
+	if err != nil {
+		return nil, err
+	}
+	connection, err := a.snapshotDistributedConnection()
+	if err != nil {
+		return nil, err
+	}
+	status, err := mgr.ReconcileLocalWorker(
+		ctx,
+		connection.ctx,
+		a.ctx,
+		connection.proxy,
+		req.GetExpectedUserId(),
+		req.GetResetEpoch(),
+	)
+	if err != nil {
+		return nil, err
+	}
+	return &desktoppb.ReconcileLocalWorkerResponse{Status: status}, nil
+}
+
+// ResetLocalWorker retires the requested epoch and stops any active Distributed
+// local Worker without acquiring opMu or checking Hub session cookies.
+func (a *App) ResetLocalWorker(req *desktoppb.ResetLocalWorkerRequest) (*desktoppb.ResetLocalWorkerResponse, error) {
+	done, err := a.beginOperation()
+	if err != nil {
+		return nil, err
+	}
+	defer done()
+	mgr, err := a.ensureLocalWorkerManager()
+	if err != nil {
+		return nil, err
+	}
+	epoch, err := mgr.ResetLocalWorker(req.GetResetEpoch())
+	if err != nil {
+		return nil, err
+	}
+	return &desktoppb.ResetLocalWorkerResponse{ResetEpoch: epoch}, nil
 }
 
 // ListExternalApps reports the applications the machine can open a directory

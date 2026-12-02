@@ -469,12 +469,12 @@ func TestDisconnectClaimsTheConnectionSoOnlyOneTeardownStopsSolo(t *testing.T) {
 		// Bounded so a regression fails the assertion instead of recursing until
 		// the stack blows.
 		if reentries.Add(1) == 1 {
-			nestedErr = app.disconnectAndStopSolo()
+			nestedErr = app.disconnectAndStopLocalRuntime()
 		}
 	}
 	installTestConnection(app, nil, solo, "")
 
-	require.NoError(t, app.disconnectAndStopSolo())
+	require.NoError(t, app.disconnectAndStopLocalRuntime())
 	require.NoError(t, nestedErr)
 
 	assert.Equal(t, int32(1), stops.Load(),
@@ -613,6 +613,23 @@ func TestConnectDistributedRepeatsTheCurrentCanonicalHub(t *testing.T) {
 	require.NoError(t, app.ConnectDistributed(t.Context(), server.URL))
 
 	assert.Same(t, connection, app.connection)
+}
+
+func TestConnectDistributedRejectsInvalidHubOrigin(t *testing.T) {
+	setTestHome(t)
+	app := NewApp("")
+	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
+
+	for _, raw := range []string{
+		"https://.",
+		"https://-bad.example",
+	} {
+		t.Run(raw, func(t *testing.T) {
+			err := app.ConnectDistributed(t.Context(), raw)
+			require.Error(t, err)
+			assert.ErrorContains(t, err, raw, "error must keep the rejected Hub URL instead of an empty string")
+		})
+	}
 }
 
 // The window mode crosses the wire as the CONTRACT TOKEN, unchanged. There is
@@ -986,24 +1003,24 @@ func TestSetDesktopBehaviorMapsEachFieldToItsOwnSetting(t *testing.T) {
 	assert.Equal(t, contracts.StartMinimizedMinimized, proto.StartMinimized)
 }
 
-func TestAppInspectSoloBusyWork_LauncherAndDistributedModes(t *testing.T) {
+func TestAppInspectLocalBusyWork_LauncherAndDistributedModes(t *testing.T) {
 	app := NewApp("")
 	t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
 
 	// Disconnected (launcher) mode returns empty snapshot with nil error.
-	got, err := app.InspectSoloBusyWork(context.Background())
+	got, err := app.InspectLocalBusyWork(context.Background())
 	require.NoError(t, err)
 	assert.Zero(t, got)
 
-	// Distributed mode (connection.solo == nil) returns empty snapshot with nil error.
+	// Distributed mode without a running local Worker returns empty snapshot with nil error.
 	installTestConnection(app, nil, nil, "https://remote.example.com")
 
-	got, err = app.InspectSoloBusyWork(context.Background())
+	got, err = app.InspectLocalBusyWork(context.Background())
 	require.NoError(t, err)
 	assert.Zero(t, got)
 }
 
-func TestAppInspectSoloBusyWork_SoloForwardsSnapshotLinksCancelAndReleasesLifecycleLock(t *testing.T) {
+func TestAppInspectLocalBusyWork_SoloForwardsSnapshotLinksCancelAndReleasesLifecycleLock(t *testing.T) {
 	t.Run("forwards snapshot and releases lifecycleMu during scan", func(t *testing.T) {
 		app := NewApp("")
 		t.Cleanup(func() { require.NoError(t, app.Shutdown()) })
@@ -1045,7 +1062,7 @@ func TestAppInspectSoloBusyWork_SoloForwardsSnapshotLinksCancelAndReleasesLifecy
 		}
 		resCh := make(chan result, 1)
 		go func() {
-			busy, err := app.InspectSoloBusyWork(context.Background())
+			busy, err := app.InspectLocalBusyWork(context.Background())
 			resCh <- result{busy: busy, err: err}
 		}()
 
@@ -1095,7 +1112,7 @@ func TestAppInspectSoloBusyWork_SoloForwardsSnapshotLinksCancelAndReleasesLifecy
 
 		done := make(chan error, 1)
 		go func() {
-			_, err := app.InspectSoloBusyWork(context.Background())
+			_, err := app.InspectLocalBusyWork(context.Background())
 			done <- err
 		}()
 
@@ -1118,11 +1135,11 @@ func TestAppInspectSoloBusyWork_SoloForwardsSnapshotLinksCancelAndReleasesLifecy
 	})
 }
 
-func TestAppInspectSoloBusyWork_ShutdownInProgress(t *testing.T) {
+func TestAppInspectLocalBusyWork_ShutdownInProgress(t *testing.T) {
 	app := NewApp("")
 	require.NoError(t, app.Shutdown())
 
-	got, err := app.InspectSoloBusyWork(context.Background())
+	got, err := app.InspectLocalBusyWork(context.Background())
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "shutting down")
 	assert.Zero(t, got)

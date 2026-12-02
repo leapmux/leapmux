@@ -7,17 +7,23 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"math"
 	"os"
+	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"time"
+	"weak"
 
 	"connectrpc.com/connect/v2"
+	"github.com/google/uuid"
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
 	"golang.org/x/sync/errgroup"
@@ -28,21 +34,22 @@ import (
 	"github.com/leapmux/leapmux/internal/cli/control"
 	"github.com/leapmux/leapmux/internal/cli/control/resolve"
 	"github.com/leapmux/leapmux/internal/worker/controlenv"
+	"github.com/leapmux/leapmux/sshworker"
 )
 
 // leapmuxStateClassifier maps LeapMux agent, terminal, worker, skill, and
 // health state tokens to their table cell tones.
 func leapmuxStateClassifier(value string) cli.StateTone {
 	switch strings.ToLower(strings.TrimSpace(value)) {
-	case "idle", "ready", "active", "online", "ok", "pass", "running", "completed", "succeeded", "up_to_date":
+	case "idle", "ready", "active", "online", "connected", "ok", "pass", "running", "completed", "succeeded", "up_to_date":
 		return cli.StateToneGreen
-	case "working", "starting", "pending", "paused", "warn", "queued", "dispatching", "outdated", "modified":
+	case "working", "starting", "connecting", "reconnecting", "pending", "paused", "warn", "queued", "dispatching", "outdated", "modified":
 		return cli.StateToneYellow
 	case "waiting_for_user":
 		return cli.StateToneMagenta
 	case "error", "exited", "startup_failed", "failed", "stopped", "interrupted", "offline", "fail", "closed", "canceled", "unmanaged":
 		return cli.StateToneRed
-	case "not_installed", "ended_with_unknown_outcome":
+	case "not_installed", "disconnected", "ended_with_unknown_outcome":
 		return cli.StateToneDim
 	default:
 		return cli.StateToneNone
@@ -80,6 +87,7 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 		newContextCommand(),
 		newSettingsCommand(),
 		newWorkerCommand(),
+		newSshCommand(),
 		newTunnelCommand(),
 		newAdminCommand(),
 		newRPCCommand(),
@@ -91,6 +99,10 @@ func Attach(root *cobra.Command, versionOverride func() string) {
 	flags := root.PersistentFlags()
 	flags.String("hub", "", "hub URL (default: tab socket, else $LEAPMUX_HUB, else context/default credential, else local solo/dev Hub)")
 	_ = root.RegisterFlagCompletionFunc("hub", completeHubFlag)
+	flags.String("ssh", "", "target SSH host (saved host, ~/.ssh/config alias, user@host[:port], or ssh://...; auto-bootstraps remote Worker)")
+	_ = root.RegisterFlagCompletionFunc("ssh", completeSshFlag)
+	flags.String(viaWorkerFlag, "", "SSH gateway Worker (id, unique prefix, or name:<name>) used to manage or reach SSH hosts")
+	_ = root.RegisterFlagCompletionFunc(viaWorkerFlag, completeViaWorkerFlag)
 	cli.AddOutputFlags(root)
 	for _, c := range controlCmds {
 		configureTargetArguments(c)
@@ -222,6 +234,12 @@ func newClient(inv *cli.Invocation) (control.Peer, error) {
 	return c, nil
 }
 
+type resolvedSshEntry struct {
+	target     string
+	hostTarget string
+	workerID   string
+}
+
 // locatedTabCache stores located WorkspaceTab rows and per-session memoized
 // lookup data safely across goroutines and derived sessions (such as
 // session.timed).
@@ -244,6 +262,8 @@ type locatedTabCache struct {
 
 	allWorkersLoaded bool
 	allWorkers       []*leapmuxv1.Worker
+
+	sshResolved []resolvedSshEntry
 }
 
 func newLocatedTabCache() *locatedTabCache {
@@ -264,6 +284,26 @@ type session struct {
 	// located caches the hub's row of each tab that the session resolved,
 	// so a prefix that already listed a tab does not locate it again.
 	located *locatedTabCache
+	// sshWorkerID holds the Worker ID pinned by --ssh, --worker ssh:<target>,
+	// $LEAPMUX_SSH, or context.json ssh when opened for this session.
+	sshWorkerID string
+	// targetIntent holds the unified Worker/SSH target intent parsed at session
+	// open (when targetIntentSet is true).
+	targetIntent    workerTargetIntent
+	targetIntentSet bool
+	// completionReadOnly prevents shell completion sessions from starting SSH
+	// connections or ephemeral Hubs within the 750ms completion timeout.
+	completionReadOnly bool
+	// ephemeral is true when openSessionWith started a temporary in-process
+	// Solo Hub because no persistent Hub was reachable.
+	ephemeral            bool
+	ephemeralWorkspaceID string
+	// owner points to the root session that owns cleanup (set on session.timed()
+	// children so lazy SSH bridge cleanup survives timed.Close()).
+	owner *session
+	// cleanup tears down a temporary CLI SSH bridge or ephemeral Hub on Close.
+	// Derived sessions (session.timed) intentionally leave cleanup nil.
+	cleanup func()
 }
 
 func (s *session) ensureLocatedCache() *locatedTabCache {
@@ -549,13 +589,717 @@ func (s *session) fetchTabDetailsCached(ctx context.Context, tabs []*leapmuxv1.W
 	return out
 }
 
-func openSessionWith(inv *cli.Invocation, limit func(context.Context) (context.Context, context.CancelFunc)) (*session, error) {
-	c, err := newClient(inv)
+const (
+	sshFlag                    = "ssh"
+	viaWorkerFlag              = "via-worker"
+	sshEnvVariable             = "LEAPMUX_SSH"
+	defaultSshBootstrapTimeout = 3 * time.Minute
+)
+
+func changedTrimmedFlag(cmd *cobra.Command, name string) (string, bool) {
+	if cmd == nil {
+		return "", false
+	}
+	f := cmd.Flag(name)
+	if f == nil || !f.Changed {
+		return "", false
+	}
+	return strings.TrimSpace(f.Value.String()), true
+}
+
+func explicitSsh(cmd *cobra.Command) (string, bool) {
+	return changedTrimmedFlag(cmd, sshFlag)
+}
+
+func explicitViaWorker(cmd *cobra.Command) (string, bool) {
+	return changedTrimmedFlag(cmd, viaWorkerFlag)
+}
+
+func explicitWorkerFlag(cmd *cobra.Command) (string, bool) {
+	return changedTrimmedFlag(cmd, workerFlag)
+}
+
+// hasActiveWorkerFilter reports whether a listing/filtering command should
+// restrict results to a specific Worker (explicit --worker or explicit --ssh).
+func (s *session) hasActiveWorkerFilter() bool {
+	intent, err := s.effectiveTargetIntent()
+	if err == nil && intent.isExplicit() {
+		return true
+	}
+	return s.targetIntent.isExplicit() && s.sshWorkerID != ""
+}
+
+// resolveFilterWorker resolves the Worker ID for a listing/filtering command
+// where hasActiveWorkerFilter() is true. Preserves the historical behavior of
+// treating an explicit empty `--worker ""` as "self".
+func (s *session) resolveFilterWorker() (string, error) {
+	return s.resolveWorkerTarget(workerTargetFilter)
+}
+
+func sameSshTarget(a, b string) bool {
+	ta := strings.TrimSpace(a)
+	tb := strings.TrimSpace(b)
+	if ta == "" || tb == "" {
+		return false
+	}
+	if strings.EqualFold(ta, tb) {
+		return true
+	}
+	pa, errA := sshworker.ParseTarget(ta)
+	pb, errB := sshworker.ParseTarget(tb)
+	if errA == nil && errB == nil && pa.Canonical != "" && pb.Canonical != "" {
+		return strings.EqualFold(pa.Canonical, pb.Canonical)
+	}
+	return false
+}
+
+func commandPathSegments(cmd *cobra.Command) []string {
+	if cmd == nil {
+		return nil
+	}
+	fields := strings.Fields(cmd.CommandPath())
+	if len(fields) <= 1 {
+		return nil
+	}
+	return fields[1:]
+}
+
+type temporarySshPolicy uint8
+
+const (
+	temporarySshUnset temporarySshPolicy = iota
+	temporarySshAllow
+	temporarySshRequireWait
+)
+
+type commandSshPolicy struct {
+	sshManagement  bool
+	ambientWorker  bool
+	temporary      temporarySshPolicy
+	temporaryCheck func(*cli.Invocation) (allowed, waitHint bool)
+}
+
+var (
+	commandSshPolicyMu    sync.RWMutex
+	commandSshPolicyStore = map[weak.Pointer[cobra.Command]]commandSshPolicy{}
+)
+
+func withSshPolicy(cmd *cobra.Command, p commandSshPolicy) *cobra.Command {
+	if cmd == nil {
+		return nil
+	}
+	wp := weak.Make(cmd)
+	commandSshPolicyMu.Lock()
+	if _, exists := commandSshPolicyStore[wp]; !exists {
+		runtime.AddCleanup(cmd, cleanupCommandSshPolicy, wp)
+	}
+	commandSshPolicyStore[wp] = p
+	commandSshPolicyMu.Unlock()
+	return cmd
+}
+
+func readCommandSshPolicy(cmd *cobra.Command) (commandSshPolicy, bool) {
+	if cmd == nil {
+		return commandSshPolicy{}, false
+	}
+	wp := weak.Make(cmd)
+	commandSshPolicyMu.RLock()
+	p, ok := commandSshPolicyStore[wp]
+	commandSshPolicyMu.RUnlock()
+	return p, ok
+}
+
+func cleanupCommandSshPolicy(wp weak.Pointer[cobra.Command]) {
+	commandSshPolicyMu.Lock()
+	delete(commandSshPolicyStore, wp)
+	commandSshPolicyMu.Unlock()
+}
+
+func isSshManagementCommand(cmd *cobra.Command) bool {
+	for cur := cmd; cur != nil; cur = cur.Parent() {
+		if p, ok := readCommandSshPolicy(cur); ok && p.sshManagement {
+			return true
+		}
+	}
+	return false
+}
+
+type workerTargetSource uint8
+
+const (
+	targetSourceNone workerTargetSource = iota
+	targetSourceExplicitWorkerFlag
+	targetSourceExplicitWorkerArg
+	targetSourceExplicitSshFlag
+	targetSourceExplicitSshArg
+	targetSourceEnvSsh
+	targetSourceTabWorkerEnv
+	targetSourceTabIDEnv
+	targetSourceContextSsh
+	targetSourceContextWorker
+)
+
+// workerTargetIntent captures the single precedence verdict for how a CLI
+// invocation selects its Worker or SSH host:
+//  1. Explicit --worker (or --worker ssh:<target>)
+//  2. Explicit positional <worker> argument (or ssh:<target>)
+//  3. Explicit --ssh <target>
+//  4. $LEAPMUX_SSH (ambient, overrides tab env)
+//  5. $LEAPMUX_CONTROL_WORKER_ID (tab env)
+//  6. $LEAPMUX_CONTROL_TAB_ID (tab env)
+//  7. context.json ssh / worker
+//  8. None (caller falls back to sole online Worker or placement defaults)
+type workerTargetIntent struct {
+	source workerTargetSource
+	value  string
+}
+
+func (i workerTargetIntent) isSSH() bool {
+	switch i.source {
+	case targetSourceExplicitSshFlag, targetSourceExplicitSshArg, targetSourceEnvSsh, targetSourceContextSsh:
+		return true
+	case targetSourceNone, targetSourceExplicitWorkerFlag, targetSourceExplicitWorkerArg,
+		targetSourceTabWorkerEnv, targetSourceTabIDEnv, targetSourceContextWorker:
+		return false
+	default:
+		return false
+	}
+}
+
+func (i workerTargetIntent) sshTarget() string {
+	if i.isSSH() {
+		return i.value
+	}
+	return ""
+}
+
+func (i workerTargetIntent) isExplicit() bool {
+	switch i.source {
+	case targetSourceExplicitWorkerFlag, targetSourceExplicitWorkerArg,
+		targetSourceExplicitSshFlag, targetSourceExplicitSshArg:
+		return true
+	case targetSourceNone, targetSourceEnvSsh, targetSourceTabWorkerEnv,
+		targetSourceTabIDEnv, targetSourceContextSsh, targetSourceContextWorker:
+		return false
+	default:
+		return false
+	}
+}
+
+func resolveExplicitWorkerOrSshIntent(
+	rawVal, kindLabel, sshVal string,
+	sshChanged bool,
+	sshSource, workerSource workerTargetSource,
+) (workerTargetIntent, error) {
+	if target, isSsh := resolve.StripSshPrefix(rawVal); isSsh {
+		if target == "" {
+			return workerTargetIntent{}, cli.Usagef(`"ssh:" needs an SSH target after the colon`)
+		}
+		if sshChanged && !sameSshTarget(sshVal, target) {
+			return workerTargetIntent{}, cli.Usagef("--ssh %q and %s %q specify different targets", sshVal, kindLabel, rawVal)
+		}
+		return workerTargetIntent{
+			source: sshSource,
+			value:  target,
+		}, nil
+	}
+	if sshChanged {
+		return workerTargetIntent{}, cli.Usagef("--ssh %q and %s %q cannot be combined", sshVal, kindLabel, rawVal)
+	}
+	return workerTargetIntent{
+		source: workerSource,
+		value:  rawVal,
+	}, nil
+}
+
+func loadContextWorkerIntent() workerTargetIntent {
+	ctxCfg, err := control.LoadContext()
+	if err != nil {
+		return workerTargetIntent{}
+	}
+	if target := strings.TrimSpace(ctxCfg.SSH); target != "" {
+		return workerTargetIntent{source: targetSourceContextSsh, value: target}
+	}
+	if rawWorker := strings.TrimSpace(ctxCfg.Worker); rawWorker != "" {
+		if target, isSsh := resolve.StripSshPrefix(rawWorker); isSsh {
+			if target != "" {
+				return workerTargetIntent{source: targetSourceContextSsh, value: target}
+			}
+			return workerTargetIntent{}
+		}
+		return workerTargetIntent{source: targetSourceContextWorker, value: rawWorker}
+	}
+	return workerTargetIntent{}
+}
+
+func positionalArg(inv *cli.Invocation, name string) (string, bool) {
+	if inv == nil || inv.Command == nil || len(inv.Args) == 0 {
+		return "", false
+	}
+	for i, spec := range cli.ParseArgSpecs(inv.Command.Use) {
+		if spec.Name == name {
+			if i < len(inv.Args) {
+				return inv.Args[i], true
+			}
+			return "", false
+		}
+	}
+	return "", false
+}
+
+func extractWorkerTargetIntent(inv *cli.Invocation) (workerTargetIntent, error) {
+	if inv != nil && inv.Command != nil {
+		if isSshManagementCommand(inv.Command) {
+			return workerTargetIntent{}, nil
+		}
+		sshVal, sshChanged := explicitSsh(inv.Command)
+		if sshChanged && sshVal == "" {
+			return workerTargetIntent{}, cli.Usagef("--ssh is empty")
+		}
+		workerVal, workerChanged := explicitWorkerFlag(inv.Command)
+		if workerChanged {
+			return resolveExplicitWorkerOrSshIntent(
+				workerVal, "--worker", sshVal, sshChanged,
+				targetSourceExplicitSshFlag, targetSourceExplicitWorkerFlag,
+			)
+		}
+		if rawPosWorker, ok := positionalArg(inv, "worker"); ok {
+			if posWorker := strings.TrimSpace(rawPosWorker); posWorker != "" {
+				return resolveExplicitWorkerOrSshIntent(
+					posWorker, "worker argument", sshVal, sshChanged,
+					targetSourceExplicitSshArg, targetSourceExplicitWorkerArg,
+				)
+			}
+		}
+		if sshChanged {
+			return workerTargetIntent{
+				source: targetSourceExplicitSshFlag,
+				value:  sshVal,
+			}, nil
+		}
+	}
+	if envSsh := strings.TrimSpace(os.Getenv(sshEnvVariable)); envSsh != "" {
+		return workerTargetIntent{source: targetSourceEnvSsh, value: envSsh}, nil
+	}
+	if envWorkerID := strings.TrimSpace(os.Getenv(controlenv.WorkerIDVariable)); envWorkerID != "" {
+		return workerTargetIntent{source: targetSourceTabWorkerEnv, value: envWorkerID}, nil
+	}
+	if tabID := strings.TrimSpace(os.Getenv(controlenv.TabIDVariable)); tabID != "" {
+		return workerTargetIntent{source: targetSourceTabIDEnv, value: tabID}, nil
+	}
+	return loadContextWorkerIntent(), nil
+}
+
+func (s *session) effectiveTargetIntent() (workerTargetIntent, error) {
+	if s.targetIntentSet {
+		return s.targetIntent, nil
+	}
+	return extractWorkerTargetIntent(s.inv)
+}
+
+func (s *session) isTargetingSsh() bool {
+	if s.sshWorkerID != "" {
+		return true
+	}
+	intent, err := s.effectiveTargetIntent()
+	return err == nil && intent.isSSH()
+}
+
+// isTargetingTabEnvWorker reports whether workerID refers to the calling tab's
+// own local worker (never true when targeting an SSH host or an explicit
+// non-matching worker).
+func (s *session) isTargetingTabEnvWorker(workerID string) bool {
+	if s.isTargetingSsh() {
+		return false
+	}
+	intent, err := s.effectiveTargetIntent()
+	if err != nil {
+		return false
+	}
+	envWorkerID := strings.TrimSpace(os.Getenv(controlenv.WorkerIDVariable))
+	if envWorkerID != "" {
+		return workerID == envWorkerID
+	}
+	return !intent.isExplicit()
+}
+
+// commandUsesAmbientWorker reports whether cmd consumes an ambient Worker
+// default from $LEAPMUX_SSH or context.json (used so an ambient SSH target does
+// not hijack pure Hub-listing commands or tab-scoped mutations).
+func commandUsesAmbientWorker(cmd *cobra.Command) bool {
+	for cur := cmd; cur != nil; cur = cur.Parent() {
+		if p, ok := readCommandSshPolicy(cur); ok && p.ambientWorker {
+			return true
+		}
+	}
+	return false
+}
+
+// commandAllowsTemporarySsh reports whether inv can run with a short-lived SSH
+// bridge or an ephemeral standalone Solo Hub that tears down when the command
+// exits. waitHint is true when adding --wait makes the command eligible.
+func commandAllowsTemporarySsh(inv *cli.Invocation) (allowed bool, waitHint bool) {
+	if inv == nil || inv.Command == nil {
+		return false, false
+	}
+	for cur := inv.Command; cur != nil; cur = cur.Parent() {
+		p, ok := readCommandSshPolicy(cur)
+		if !ok {
+			continue
+		}
+		if p.temporaryCheck != nil {
+			return p.temporaryCheck(inv)
+		}
+		switch p.temporary {
+		case temporarySshUnset:
+		case temporarySshAllow:
+			return true, false
+		case temporarySshRequireWait:
+			if flag := inv.Command.Flags().Lookup("wait"); flag != nil && flag.Value.String() == "true" {
+				return true, false
+			}
+			return false, true
+		}
+	}
+	return false, false
+}
+
+func sshBootstrapTimeout(inv *cli.Invocation) time.Duration {
+	if inv != nil && inv.Command != nil {
+		if f := inv.Command.Flags().Lookup("timeout"); f != nil && f.Changed {
+			if d, err := inv.Command.Flags().GetDuration("timeout"); err == nil && d > 0 {
+				return d
+			}
+		}
+	}
+	return defaultSshBootstrapTimeout
+}
+
+func canFallbackToEphemeralHub(inv *cli.Invocation, clientErr error) bool {
+	if inv == nil || inv.Command == nil || clientErr == nil {
+		return false
+	}
+	if explicitHub(inv.Command) != "" || inTabEnv() {
+		return false
+	}
+	if _, viaChanged := explicitViaWorker(inv.Command); viaChanged {
+		return false
+	}
+	var noHub *control.NoHubError
+	return errors.As(clientErr, &noHub) && noHub.Stored == 0
+}
+
+func wrapCleanupOnce(fn func() error) func() {
+	if fn == nil {
+		return nil
+	}
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			_ = fn()
+		})
+	}
+}
+
+func resolveSshWorkerReadOnlyForPeer(ctx context.Context, peer control.Peer, viaRef string, viaChanged bool, target string) (string, string, error) {
+	entries, gateways, _, err := listManagedSshHosts(ctx, peer, viaRef, viaChanged)
+	if err != nil {
+		return "", "", err
+	}
+	entry, err := resolveManagedSshHost(entries, target)
+	if err != nil {
+		return "", "", err
+	}
+	host := entry.Host
+	workerID := strings.TrimSpace(host.GetWorkerId())
+	if workerID == "" {
+		return "", "", cli.Newf(cli.CodeNotFound, "SSH host %q is not connected", target).
+			WithHint(`connect it with "leapmux ssh connect %s" first`, target)
+	}
+	if host.GetStatus().GetState() != leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED {
+		if len(gateways) > 0 {
+			return "", "", cli.Newf(cli.CodeNotFound, "SSH host %q is not connected (state: %s)", target, sshStateLabel(host.GetStatus().GetState())).
+				WithHint(`connect it with "leapmux ssh connect %s" first`, target)
+		}
+		return "", "", cli.Newf(cli.CodeNotFound, "SSH host %q is not connected", target).
+			WithHint(`connect it with "leapmux ssh bridge %s" or "leapmux ssh connect %s" first`, target, target)
+	}
+	return workerID, cmp.Or(host.GetConfig().GetTarget(), target), nil
+}
+
+func resolveSshTargetForPeer(
+	ctx context.Context,
+	inv *cli.Invocation,
+	peer control.Peer,
+	target string,
+	ephemeral bool,
+) (string, string, func(), error) {
+	var (
+		viaRef     string
+		viaChanged bool
+	)
+	if inv != nil {
+		viaRef, viaChanged = explicitViaWorker(inv.Command)
+	}
+	switch p := peer.(type) {
+	case *control.WorkerIPCClient:
+		// Inside a LeapMux tab, resolve SSH targets read-only from online
+		// gateway Workers without ever starting local SSH or mutating SSH hosts.
+		wid, hostTarget, err := resolveSshWorkerReadOnlyForPeer(ctx, p, viaRef, viaChanged, target)
+		return wid, hostTarget, nil, err
+	case *control.HubClient:
+		gw, existing, workerOnline, hasGateway, err := resolveGatewayForTarget(ctx, p, target, viaRef, viaChanged)
+		if err != nil {
+			return "", "", nil, err
+		}
+		if hasGateway {
+			wid, hostTarget, err := ensureGatewaySshHostForSession(ctx, inv, p, gw, workerOnline, existing, target, ephemeral)
+			return wid, hostTarget, nil, err
+		}
+		return ensureLocalSshForSession(ctx, inv, p, existing, target)
+	default:
+		return "", "", nil, cli.Newf(cli.CodeUnavailable, `"ssh:" worker resolution is unavailable`)
+	}
+}
+
+func ensureGatewaySshHostForSession(
+	ctx context.Context,
+	inv *cli.Invocation,
+	hc *control.HubClient,
+	gw sshGateway,
+	workerOnline map[string]bool,
+	existing *leapmuxv1.SshHost,
+	target string,
+	ephemeral bool,
+) (string, string, error) {
+	var cfg *leapmuxv1.SshHostConfig
+	if !ephemeral && existing != nil {
+		workerID := strings.TrimSpace(existing.GetWorkerId())
+		if existing.GetStatus().GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED && workerID != "" && workerOnline[workerID] {
+			return workerID, cmp.Or(existing.GetConfig().GetTarget(), target), nil
+		}
+		cfg = existing.GetConfig()
+	}
+	if cfg == nil {
+		cfg = &leapmuxv1.SshHostConfig{
+			Target:        target,
+			BinarySource:  leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
+			TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
+			AutoConnect:   false,
+		}
+		if err := sshworker.ValidateConfig(cfg); err != nil {
+			return "", "", cli.Usagef("invalid SSH target %q: %v", target, err)
+		}
+	}
+	host, err := connectOrEnsureGatewaySshHost(ctx, inv, hc, gatewayConnectOptions{
+		gateway:      gw,
+		workerOnline: workerOnline,
+		existing:     existing,
+		config:       cfg,
+		useEnsure:    true,
+		waitOnline:   true,
+		abortedMsg:   "host key not trusted; connection aborted",
+	})
+	if err != nil {
+		return "", "", err
+	}
+	workerID := strings.TrimSpace(host.GetWorkerId())
+	if workerID == "" {
+		return "", "", cli.Newf(cli.CodeUnavailable, "SSH host %q connected without a registered Worker ID", target)
+	}
+	return workerID, cmp.Or(host.GetConfig().GetTarget(), cfg.GetTarget(), target), nil
+}
+
+func ensureLocalSshForSession(
+	ctx context.Context,
+	inv *cli.Invocation,
+	hc *control.HubClient,
+	saved *leapmuxv1.SshHost,
+	target string,
+) (string, string, func(), error) {
+	if saved != nil && saved.GetWorkerId() != "" && saved.GetStatus().GetState() == leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED {
+		return saved.GetWorkerId(), cmp.Or(saved.GetConfig().GetTarget(), target), nil, nil
+	}
+
+	mgr, err := control.NewLocalSshManager(hc, nil)
+	if err != nil {
+		return "", "", nil, err
+	}
+
+	var cfg *leapmuxv1.SshHostConfig
+	if saved != nil && saved.GetConfig() != nil {
+		cfg = saved.GetConfig()
+	} else {
+		cfg = &leapmuxv1.SshHostConfig{
+			Target:        target,
+			BinarySource:  leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
+			TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_AUTO,
+		}
+		if err := sshworker.ValidateConfig(cfg); err != nil {
+			return "", "", nil, cli.Usagef("invalid SSH target %q: %v", target, err)
+		}
+	}
+
+	if cfg.GetTransportMode() == leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_DIRECT {
+		host, cleanupFn, err := connectLocalSshWithPrompt(ctx, inv, mgr, control.LocalConnectOptions{
+			Config:     cfg,
+			WaitOnline: true,
+		}, false)
+		if cleanupFn != nil {
+			_ = cleanupFn()
+		}
+		if err != nil {
+			return "", "", nil, err
+		}
+		return host.GetWorkerId(), cmp.Or(host.GetConfig().GetTarget(), cfg.GetTarget(), target), nil, nil
+	}
+
+	allowed, waitHint := commandAllowsTemporarySsh(inv)
+	if !allowed {
+		cmdName := strings.Join(commandPathSegments(inv.Command), " ")
+		e := cli.Usagef("SSH host %q is not connected and no online SSH-capable gateway Worker is available; %q requires a persistent Worker connection", target, cmdName)
+		if waitHint {
+			e = e.WithHint(`run "leapmux ssh bridge %s" in another terminal, pass --wait, configure --transport direct if the remote host can reach the Hub directly, or start an SSH-enabled Worker`, target)
+		} else {
+			e = e.WithHint(`run "leapmux ssh bridge %s" in another terminal, configure --transport direct if the remote host can reach the Hub directly, or start an SSH-enabled Worker`, target)
+		}
+		return "", "", nil, e
+	}
+
+	host, cleanupFn, err := connectLocalSshWithPrompt(ctx, inv, mgr, control.LocalConnectOptions{
+		Config:     cfg,
+		WaitOnline: true,
+	}, true)
+	if err != nil {
+		if cleanupFn != nil {
+			_ = cleanupFn()
+		}
+		return "", "", nil, err
+	}
+	return host.GetWorkerId(), cmp.Or(host.GetConfig().GetTarget(), cfg.GetTarget(), target), wrapCleanupOnce(cleanupFn), nil
+}
+
+func openEphemeralSshSession(
+	inv *cli.Invocation,
+	intent workerTargetIntent,
+	limit func(context.Context) (context.Context, context.CancelFunc),
+) (*session, error) {
+	allowed, waitHint := commandAllowsTemporarySsh(inv)
+	if !allowed {
+		cmdName := strings.Join(commandPathSegments(inv.Command), " ")
+		e := cli.Newf(cli.CodeUnavailable, "%q requires a running Hub when targeting SSH host %q", cmdName, intent.sshTarget())
+		if waitHint {
+			e = e.WithHint(`run "leapmux up" first, or pass --wait to run in standalone ephemeral SSH mode`)
+		} else {
+			e = e.WithHint(`run "leapmux up" to start a local Hub, or sign in with "leapmux auth login --hub <url>"`)
+		}
+		return nil, e
+	}
+	cfg := &leapmuxv1.SshHostConfig{
+		Target:        intent.sshTarget(),
+		BinarySource:  leapmuxv1.SshBinarySource_SSH_BINARY_SOURCE_AUTO,
+		TransportMode: leapmuxv1.SshTransportMode_SSH_TRANSPORT_MODE_BRIDGE,
+	}
+	if err := sshworker.ValidateConfig(cfg); err != nil {
+		return nil, cli.Usagef("invalid SSH target %q: %v", intent.sshTarget(), err)
+	}
+	bootCtx, bootCancel := context.WithTimeout(inv.Context, sshBootstrapTimeout(inv))
+	defer bootCancel()
+	ephem, err := control.StartEphemeralSshHub(bootCtx)
 	if err != nil {
 		return nil, err
 	}
+	configurePeer(ephem.Client, inv)
+	store := control.NewLocalSshHostStore(filepath.Join(ephem.TmpDir, "ssh-hosts.json"))
+	mgr, err := control.NewLocalSshManager(ephem.Client, store)
+	if err != nil {
+		_ = ephem.Close()
+		return nil, err
+	}
+	mgr.DialPipe = ephem.BridgeDial
+	runID := "ephem-" + strings.ReplaceAll(uuid.NewString(), "-", "")[:12]
+	host, bridgeCleanup, err := connectLocalSshWithPrompt(bootCtx, inv, mgr, control.LocalConnectOptions{
+		Config:         cfg,
+		WaitOnline:     true,
+		EphemeralRunID: runID,
+	}, true)
+	if err != nil {
+		_ = ephem.CloseWithBridge(bridgeCleanup)
+		return nil, err
+	}
+	workerID := strings.TrimSpace(host.GetWorkerId())
+	if workerID == "" {
+		_ = ephem.CloseWithBridge(bridgeCleanup)
+		return nil, cli.Newf(cli.CodeUnavailable, "SSH host %q connected without a registered Worker ID", intent.sshTarget())
+	}
 	ctx, cancel := limit(inv.Context)
-	return &session{inv: inv, c: c, ctx: ctx, cancel: cancel, located: newLocatedTabCache()}, nil
+	sess := &session{
+		inv:                  inv,
+		c:                    ephem.Client,
+		ctx:                  ctx,
+		cancel:               cancel,
+		located:              newLocatedTabCache(),
+		sshWorkerID:          workerID,
+		targetIntent:         intent,
+		targetIntentSet:      true,
+		ephemeral:            true,
+		ephemeralWorkspaceID: ephem.WorkspaceID,
+		cleanup: wrapCleanupOnce(func() error {
+			return ephem.CloseWithBridge(bridgeCleanup)
+		}),
+	}
+	sess.cacheResolvedSsh(intent.sshTarget(), host.GetConfig().GetTarget(), workerID)
+	return sess, nil
+}
+
+func openSessionWith(inv *cli.Invocation, limit func(context.Context) (context.Context, context.CancelFunc)) (*session, error) {
+	intent, err := extractWorkerTargetIntent(inv)
+	if err != nil {
+		return nil, err
+	}
+	needSsh := intent.isSSH() && (intent.isExplicit() || commandUsesAmbientWorker(inv.Command))
+
+	c, clientErr := newClient(inv)
+	if clientErr != nil {
+		if needSsh && canFallbackToEphemeralHub(inv, clientErr) {
+			return openEphemeralSshSession(inv, intent, limit)
+		}
+		return nil, clientErr
+	}
+
+	var (
+		sshWorkerID   string
+		sshHostTarget string
+		cleanup       func()
+	)
+	if needSsh {
+		bootCtx, bootCancel := context.WithTimeout(inv.Context, sshBootstrapTimeout(inv))
+		wid, hostTarget, cl, rErr := resolveSshTargetForPeer(bootCtx, inv, c, intent.sshTarget(), false)
+		bootCancel()
+		if rErr != nil {
+			return nil, rErr
+		}
+		sshWorkerID = wid
+		sshHostTarget = hostTarget
+		cleanup = cl
+	}
+
+	ctx, cancel := limit(inv.Context)
+	sess := &session{
+		inv:             inv,
+		c:               c,
+		ctx:             ctx,
+		cancel:          cancel,
+		located:         newLocatedTabCache(),
+		sshWorkerID:     sshWorkerID,
+		targetIntent:    intent,
+		targetIntentSet: true,
+		cleanup:         cleanup,
+	}
+	if sshWorkerID != "" {
+		sess.cacheResolvedSsh(intent.sshTarget(), sshHostTarget, sshWorkerID)
+	}
+	return sess, nil
 }
 
 // openSession builds the client and a context limited by rpcDeadline.
@@ -572,11 +1316,12 @@ func newCompletionSession(ctx context.Context, cmd *cobra.Command, c control.Pee
 		inv = &cli.Invocation{Command: cmd, Context: ctx}
 	}
 	return &session{
-		inv:     inv,
-		c:       c,
-		ctx:     ctx,
-		cancel:  func() {},
-		located: newLocatedTabCache(),
+		inv:                inv,
+		c:                  c,
+		ctx:                ctx,
+		cancel:             func() {},
+		located:            newLocatedTabCache(),
+		completionReadOnly: true,
 	}
 }
 
@@ -609,8 +1354,14 @@ func openWaitableSession(inv *cli.Invocation, wait bool) (stream, call *session,
 	}, nil
 }
 
-// Close releases the session's context.
-func (s *session) Close() { s.cancel() }
+// Close releases the session's context and tears down any temporary SSH bridge
+// or ephemeral standalone Hub owned by this session.
+func (s *session) Close() {
+	s.cancel()
+	if s.cleanup != nil {
+		s.cleanup()
+	}
+}
 
 // ensureWorkspaceExists confirms that workspaceID exists on the Hub and is
 // readable by the caller.
@@ -657,13 +1408,50 @@ func (s *session) listWorkspaceTabs(tabType leapmuxv1.TabType) ([]*leapmuxv1.Wor
 	return filterTabsByType(tabs, tabType), nil
 }
 
+func (s *session) rootOwner() *session {
+	if s.owner != nil {
+		return s.owner
+	}
+	return s
+}
+
+func (s *session) addCleanup(cl func()) {
+	if cl == nil {
+		return
+	}
+	root := s.rootOwner()
+	prev := root.cleanup
+	root.cleanup = func() {
+		cl()
+		if prev != nil {
+			prev()
+		}
+	}
+}
+
 // timed returns a session that shares this one's client and cache, with a
 // context that rpcDeadline limits. A streaming command resolves its target
 // through it, so the resolution cannot hang while the stream itself runs
 // until the user stops it. The caller closes the returned session.
 func (s *session) timed() *session {
 	ctx, cancel := rpcDeadline(s.ctx)
-	return &session{inv: s.inv, c: s.c, ctx: ctx, cancel: cancel, located: s.ensureLocatedCache()}
+	return &session{
+		inv:                  s.inv,
+		c:                    s.c,
+		ctx:                  ctx,
+		cancel:               cancel,
+		located:              s.ensureLocatedCache(),
+		sshWorkerID:          s.sshWorkerID,
+		targetIntent:         s.targetIntent,
+		targetIntentSet:      s.targetIntentSet,
+		completionReadOnly:   s.completionReadOnly,
+		ephemeral:            s.ephemeral,
+		ephemeralWorkspaceID: s.ephemeralWorkspaceID,
+		owner:                s.rootOwner(),
+		// Deliberately do not copy cleanup: the parent stream session owns
+		// temporary bridge and ephemeral Hub teardown (including any lazy SSH
+		// bridge opened via resolveSshWorker on this timed child).
+	}
 }
 
 // deps returns the resolver's dependencies, with LocateTab answered from the
@@ -697,6 +1485,7 @@ func (s *session) listing() resolve.Listing {
 	l.WorkspacesByIDPrefix = s.listWorkspacesByIDPrefix
 	l.Workers = s.listAllWorkersCached
 	l.WorkersByIDPrefix = s.listWorkersByIDPrefixCached
+	l.ResolveSshWorker = s.resolveSshWorker
 	l.TabTitles = func(ctx context.Context, tabs []*leapmuxv1.WorkspaceTab) map[string]string {
 		details := s.fetchTabDetailsCached(ctx, tabs)
 		titles := make(map[string]string, len(details))
@@ -706,6 +1495,106 @@ func (s *session) listing() resolve.Listing {
 		return titles
 	}
 	return l
+}
+
+func (s *session) cacheResolvedSsh(target, hostTarget, workerID string) {
+	workerID = strings.TrimSpace(workerID)
+	if workerID == "" {
+		return
+	}
+	cache := s.ensureLocatedCache()
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	for i := range cache.sshResolved {
+		e := &cache.sshResolved[i]
+		if e.workerID == workerID && sameSshTarget(e.target, target) {
+			if e.hostTarget == "" && hostTarget != "" {
+				e.hostTarget = strings.TrimSpace(hostTarget)
+			}
+			return
+		}
+	}
+	cache.sshResolved = append(cache.sshResolved, resolvedSshEntry{
+		target:     strings.TrimSpace(target),
+		hostTarget: strings.TrimSpace(hostTarget),
+		workerID:   workerID,
+	})
+}
+
+func (s *session) lookupCachedSshWorker(target string) (string, bool) {
+	cache := s.ensureLocatedCache()
+	cache.mu.Lock()
+	defer cache.mu.Unlock()
+	for _, e := range cache.sshResolved {
+		if sameSshTarget(e.target, target) || (e.hostTarget != "" && sameSshTarget(e.hostTarget, target)) {
+			return e.workerID, true
+		}
+	}
+	return "", false
+}
+
+func (s *session) resolvedSshTargetFor(workerID string) string {
+	workerID = strings.TrimSpace(workerID)
+	if workerID == "" {
+		return ""
+	}
+	cache := s.ensureLocatedCache()
+	cache.mu.Lock()
+	for _, e := range cache.sshResolved {
+		if e.workerID == workerID {
+			target := cmp.Or(e.hostTarget, e.target)
+			cache.mu.Unlock()
+			return target
+		}
+	}
+	cache.mu.Unlock()
+	if s.sshWorkerID == workerID {
+		return s.targetIntent.sshTarget()
+	}
+	return ""
+}
+
+// resolveSshWorker implements resolve.Listing.ResolveSshWorker for ssh:<target>
+// Worker selectors.
+func (s *session) resolveSshWorker(ctx context.Context, target string) (string, error) {
+	if wid, ok := s.lookupCachedSshWorker(target); ok {
+		return wid, nil
+	}
+	if s.sshWorkerID != "" && sameSshTarget(s.targetIntent.sshTarget(), target) {
+		return s.sshWorkerID, nil
+	}
+	if s.completionReadOnly {
+		var (
+			viaRef     string
+			viaChanged bool
+		)
+		if s.inv != nil {
+			viaRef, viaChanged = explicitViaWorker(s.inv.Command)
+		}
+		wid, hostTarget, err := resolveSshWorkerReadOnlyForPeer(ctx, s.c, viaRef, viaChanged, target)
+		if err == nil {
+			s.cacheResolvedSsh(target, hostTarget, wid)
+		}
+		return wid, err
+	}
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	// Derive the lazy SSH bootstrap deadline from the root invocation context so
+	// a 30s per-RPC deadline does not abort a 3-minute SSH bootstrap.
+	baseCtx := ctx
+	if root := s.rootOwner(); root != nil && root.inv != nil && root.inv.Context != nil {
+		baseCtx = root.inv.Context
+	}
+	bootCtx, bootCancel := context.WithTimeout(baseCtx, sshBootstrapTimeout(s.inv))
+	defer bootCancel()
+	wid, hostTarget, cl, err := resolveSshTargetForPeer(bootCtx, s.inv, s.c, target, s.ephemeral)
+	if err != nil {
+		return "", err
+	}
+	s.addCleanup(cl)
+	s.cacheResolvedSsh(target, hostTarget, wid)
+	return wid, nil
 }
 
 // selfTabID returns the calling tab's ID from LEAPMUX_CONTROL_TAB_ID, falling
@@ -1325,54 +2214,210 @@ const workerFlag = "worker"
 // addWorkerFlag registers --worker. The flag accepts every target form, and
 // it defaults to the worker of the tab that runs the command.
 func addWorkerFlag(fs *pflag.FlagSet) {
-	fs.String(workerFlag, "", `worker: an id, a unique id prefix, "name:<name>" or "self"`)
+	fs.String(workerFlag, "", `worker: an id, a unique id prefix, "name:<name>", "ssh:<target>", or "self"`)
 	cli.SetEnvDefault(fs, workerFlag, controlenv.WorkerIDVariable)
 }
 
-// explicitOrTabWorker resolves a worker from the explicit --worker flag,
-// $LEAPMUX_CONTROL_WORKER_ID, or the worker hosting $LEAPMUX_CONTROL_TAB_ID.
-// It returns ("", nil) when none of those sources identifies a worker.
-func (s *session) explicitOrTabWorker() (string, error) {
-	if s.inv != nil && s.inv.Command != nil && s.inv.Changed(workerFlag) {
-		input := s.inv.Command.Flag(workerFlag).Value.String()
-		if strings.TrimSpace(input) == "" {
-			return "", cli.Usagef("--worker is empty")
+type workerTargetMode uint8
+
+const (
+	// workerTargetScope resolves the full precedence chain:
+	// explicit flag/arg -> $LEAPMUX_SSH -> tab env -> context.json -> sole online Worker.
+	workerTargetScope workerTargetMode = iota
+	// workerTargetExplicitOrTab resolves explicit flag/arg, $LEAPMUX_SSH, or tab env,
+	// returning ("", nil) when none of those sources identifies a worker.
+	workerTargetExplicitOrTab
+	// workerTargetFilter resolves an explicit --worker or --ssh filter, preserving
+	// the historical behavior of treating an explicit empty `--worker ""` as "self".
+	workerTargetFilter
+	// workerTargetExplicitStrict requires an explicit --worker or --ssh flag
+	// (never defaulting to tab env, $LEAPMUX_SSH, or context.json).
+	workerTargetExplicitStrict
+	// workerTargetCompletion resolves the full chain read-only (never bootstrapping SSH,
+	// returning ("", nil) when an active SSH host is offline or unknown so completion
+	// never leaks a local sole Worker).
+	workerTargetCompletion
+)
+
+func (s *session) resolveWorkerTarget(mode workerTargetMode) (string, error) {
+	return s.resolveWorkerTargetCtx(s.ctx, mode)
+}
+
+func (s *session) resolveCompletionWorkerFallback(ctx context.Context, intent workerTargetIntent) (string, error) {
+	var (
+		workersLoaded bool
+		cachedWorkers []*leapmuxv1.Worker
+		workersErr    error
+	)
+	loadWorkers := func(lctx context.Context) ([]*leapmuxv1.Worker, error) {
+		if !workersLoaded {
+			cachedWorkers, workersErr = listAllWorkers(lctx, s.c)
+			workersLoaded = true
 		}
-		t, err := s.resolveOne(resolve.KindWorker, input)
+		return cachedWorkers, workersErr
+	}
+	if intent.source == targetSourceContextWorker {
+		listing := s.listing()
+		listing.Workers = loadWorkers
+		// completion falls back to loadWorkers when saved.Worker is stale,
+		// so sharing loadWorkers avoids a second ListWorkers RPC.
+		listing.WorkersByIDPrefix = nil
+		if t, err := resolve.Canonical(ctx, listing, resolve.KindWorker, intent.value); err == nil {
+			return t.ID, nil
+		}
+	}
+	workers, err := loadWorkers(ctx)
+	if err != nil {
+		return "", err
+	}
+	var online []string
+	for _, w := range workers {
+		if w.GetOnline() {
+			online = append(online, w.GetId())
+		}
+	}
+	if len(online) == 1 {
+		return online[0], nil
+	}
+	return "", nil
+}
+
+func (s *session) resolveWorkerTargetCtx(ctx context.Context, mode workerTargetMode) (string, error) {
+	intent, err := s.effectiveTargetIntent()
+	if err != nil {
+		return "", err
+	}
+	switch mode {
+	case workerTargetScope, workerTargetExplicitOrTab, workerTargetFilter, workerTargetExplicitStrict, workerTargetCompletion:
+	default:
+		return "", fmt.Errorf("unknown worker target mode %d", mode)
+	}
+
+	resolveExplicitWorker := func(val string, allowEmptySelf bool) (string, error) {
+		if strings.TrimSpace(val) == "" {
+			if allowEmptySelf {
+				val = resolve.SelfTarget
+			} else {
+				return "", cli.Usagef("--worker is empty")
+			}
+		}
+		t, err := resolve.Canonical(ctx, s.listing(), resolve.KindWorker, val)
 		if err != nil {
 			return "", err
 		}
 		return t.ID, nil
 	}
-	if envWorkerID := strings.TrimSpace(os.Getenv(controlenv.WorkerIDVariable)); envWorkerID != "" {
-		return envWorkerID, nil
+
+	resolveSsh := func(target string) (string, error) {
+		if s.sshWorkerID != "" && (s.targetIntent.sshTarget() == "" || sameSshTarget(s.targetIntent.sshTarget(), target)) {
+			return s.sshWorkerID, nil
+		}
+		if mode == workerTargetCompletion || s.completionReadOnly {
+			var (
+				viaRef     string
+				viaChanged bool
+			)
+			if s.inv != nil {
+				viaRef, viaChanged = explicitViaWorker(s.inv.Command)
+			}
+			wid, hostTarget, rErr := resolveSshWorkerReadOnlyForPeer(ctx, s.c, viaRef, viaChanged, target)
+			if rErr != nil {
+				return "", nil
+			}
+			s.cacheResolvedSsh(target, hostTarget, wid)
+			return wid, nil
+		}
+		return s.resolveSshWorker(ctx, target)
 	}
-	if tabID := strings.TrimSpace(os.Getenv(controlenv.TabIDVariable)); tabID != "" {
-		tab, err := s.deps().LocateTab(s.ctx, leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, tabID)
+
+	resolveTabID := func(tabID string) (string, error) {
+		tab, err := s.deps().LocateTab(ctx, leapmuxv1.TabType_TAB_TYPE_UNSPECIFIED, tabID)
 		if err == nil && tab.GetWorkerId() != "" {
 			return tab.GetWorkerId(), nil
 		}
 		if err != nil && !errors.Is(err, resolve.ErrTabNotLocatable) {
 			return "", err
 		}
+		return "", nil
 	}
-	return "", nil
+
+	// Stage 1: explicit --worker, positional <worker>, or --ssh target.
+	switch intent.source {
+	case targetSourceExplicitWorkerFlag, targetSourceExplicitWorkerArg:
+		return resolveExplicitWorker(intent.value, mode == workerTargetFilter)
+	case targetSourceExplicitSshFlag, targetSourceExplicitSshArg:
+		return resolveSsh(intent.value)
+	default:
+	}
+
+	// Stage 2: modes that resolve only explicit targets.
+	switch mode {
+	case workerTargetExplicitStrict:
+		return "", cli.Usagef("no explicit --worker or --ssh target specified")
+	case workerTargetFilter:
+		if s.sshWorkerID != "" && s.targetIntent.isExplicit() {
+			return s.sshWorkerID, nil
+		}
+		return s.workerScope()
+	default:
+	}
+
+	// Stage 3: ambient $LEAPMUX_SSH and calling-tab environment.
+	fromTabIDFallback := false
+	switch intent.source {
+	case targetSourceEnvSsh:
+		return resolveSsh(intent.value)
+	case targetSourceTabWorkerEnv:
+		return intent.value, nil
+	case targetSourceTabIDEnv:
+		if wid, err := resolveTabID(intent.value); err != nil || wid != "" {
+			return wid, err
+		}
+		if mode == workerTargetExplicitOrTab {
+			return "", nil
+		}
+		intent = loadContextWorkerIntent()
+		fromTabIDFallback = true
+	default:
+	}
+
+	if mode == workerTargetExplicitOrTab {
+		return "", nil
+	}
+
+	// Stage 4: context.json SSH / worker and sole-Worker fallback.
+	if intent.source == targetSourceContextSsh {
+		return resolveSsh(intent.value)
+	}
+	if mode == workerTargetCompletion {
+		return s.resolveCompletionWorkerFallback(ctx, intent)
+	}
+	if intent.source == targetSourceContextWorker {
+		return resolveExplicitWorker(intent.value, false)
+	}
+	if !fromTabIDFallback && s.sshWorkerID != "" {
+		return s.sshWorkerID, nil
+	}
+	return s.autoSelectSoleWorker()
 }
 
 func (s *session) workerScopeCacheKey() string {
 	if s.inv != nil && s.inv.Command != nil && s.inv.Changed(workerFlag) {
-		return "flag:" + s.inv.Command.Flag(workerFlag).Value.String()
+		return "flag:" + s.inv.Command.Flag(workerFlag).Value.String() + "|ssh:" + s.sshWorkerID
 	}
-	return "env:" + strings.TrimSpace(os.Getenv(controlenv.WorkerIDVariable)) +
+	return "ssh:" + s.sshWorkerID +
+		"|envssh:" + strings.TrimSpace(os.Getenv(sshEnvVariable)) +
+		"|env:" + strings.TrimSpace(os.Getenv(controlenv.WorkerIDVariable)) +
 		"|tab:" + strings.TrimSpace(os.Getenv(controlenv.TabIDVariable))
 }
 
 // workerScope resolves the --worker flag of a command that runs on one
 // worker. Resolution order when --worker is omitted:
-//  1. $LEAPMUX_CONTROL_WORKER_ID (inside a LeapMux tab)
-//  2. The Worker of $LEAPMUX_CONTROL_TAB_ID (when inside a tab without a worker id)
-//  3. context.json's saved worker
-//  4. The sole online Worker on the account (when outside a tab)
+//  1. Explicit --ssh or $LEAPMUX_SSH
+//  2. $LEAPMUX_CONTROL_WORKER_ID (inside a LeapMux tab)
+//  3. The Worker of $LEAPMUX_CONTROL_TAB_ID (when inside a tab without a worker id)
+//  4. context.json's saved ssh host or worker
+//  5. The sole online Worker on the account (when outside a tab)
 func (s *session) workerScope() (string, error) {
 	key := s.workerScopeCacheKey()
 	cache := s.ensureLocatedCache()
@@ -1384,7 +2429,7 @@ func (s *session) workerScope() (string, error) {
 	}
 	cache.mu.Unlock()
 
-	id, err := s.resolveWorkerScope()
+	id, err := s.resolveWorkerTarget(workerTargetScope)
 	if s.ctx == nil || s.ctx.Err() == nil {
 		cache.mu.Lock()
 		cache.workerScopeCached = true
@@ -1394,21 +2439,6 @@ func (s *session) workerScope() (string, error) {
 		cache.mu.Unlock()
 	}
 	return id, err
-}
-
-func (s *session) resolveWorkerScope() (string, error) {
-	workerID, err := s.explicitOrTabWorker()
-	if err != nil || workerID != "" {
-		return workerID, err
-	}
-	if ctxCfg, err := control.LoadContext(); err == nil && strings.TrimSpace(ctxCfg.Worker) != "" {
-		t, err := s.resolveOne(resolve.KindWorker, strings.TrimSpace(ctxCfg.Worker))
-		if err != nil {
-			return "", err
-		}
-		return t.ID, nil
-	}
-	return s.autoSelectSoleWorker()
 }
 
 // autoSelectSoleWorker returns the only online Worker when outside a tab, or
@@ -1527,6 +2557,9 @@ func (s *session) loadArchivedSectionIndex() (*sectionIndex, error) {
 // context.json's workspace, else the sole active (non-archived) workspace on
 // the account. Returns "" if no unique default applies.
 func (s *session) defaultWorkspaceID() (string, error) {
+	if s.ephemeral && s.ephemeralWorkspaceID != "" {
+		return s.ephemeralWorkspaceID, nil
+	}
 	if ctxCfg, err := control.LoadContext(); err == nil && ctxCfg.Workspace != "" {
 		ws, err := s.resolveExistingWorkspace(ctxCfg.Workspace)
 		if err != nil {

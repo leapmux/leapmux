@@ -66,7 +66,7 @@ func NewWorkerDeregisterEffects(scopeCache *auth.DelegationScopeCache, n *notifi
 	return &WorkerDeregisterEffects{scopeCache: scopeCache, notifier: n, notifyWorkersChanged: notifyWorkersChanged}
 }
 
-// Apply runs the three effects for one deregistered worker. ownerID is the
+// Apply runs the effects for one deregistered worker. ownerID is the
 // worker's registrant, because the workers-changed notification is
 // addressed to the OWNER, not to the administrator who typed the command.
 //

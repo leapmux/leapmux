@@ -162,6 +162,48 @@ leapmux daemon worker cross-worker-pins remove <worker-id>
 
 Browser pins can be managed under **Preferences → Advanced → Trusted worker keys**.
 
+## SSH hosts and gateways
+
+When an SSH host fails to connect, check whether the error occurred on the **gateway Worker** (the machine running `ssh`, such as your laptop in Solo/Desktop mode or a standalone gateway) or on the **remote SSH host**:
+
+| Symptom or error | Check on which machine | Cause | Fix |
+| --- | --- | --- | --- |
+| **SSH host key changed** | Gateway machine | Remote server's SSH host key differs from `known_hosts` (distinct from **Worker public key changed**). | See [SSH host key changed](#ssh-host-key-changed) below. |
+| `AUTH_FAILED` / password or passphrase prompt rejected | Gateway machine | OpenSSH runs with `BatchMode=yes` and never prompts interactively. | Configure key-based SSH authentication, start `ssh-agent` and run `ssh-add` for passphrase-protected keys, and verify `ssh -o BatchMode=yes <target> true` works on the gateway. |
+| `UNSUPPORTED_PLATFORM` | Remote host | SSH bootstrap supports only `linux/amd64`, `linux/arm64`, and Apple Silicon macOS (`darwin/arm64`). | For Intel macOS (`darwin/amd64`) or Windows hosts, install and register a standalone Worker manually via [Managing Workers](/docs/admin/managing-workers/). |
+| Remote directory mounted `noexec` (`REMOTE_NOEXEC`) | Remote host | Remote data directory cannot execute uploaded or downloaded binaries. | Point **Remote data directory** (`--remote-dir`) at an executable path, or pre-install `leapmux` on remote `PATH` / `~/.local/bin/leapmux` and set **Binary source** to `Existing`. |
+| `ssh` binary not found on gateway | Gateway machine | OpenSSH client (`ssh`) is missing from the gateway Worker's `PATH`. | Install OpenSSH on the gateway host and restart the Worker service so it inherits the updated `PATH`. |
+| **Verify SSH host key** opens with **Trust & connect** disabled (`ProxyJump`) | Gateway machine | The jump/bastion host itself has an unknown key; LeapMux's dialog verifies only the target host handshake. | Run `ssh <bastion>` once on the gateway machine to verify and record the bastion's host key in `known_hosts`, then retry in LeapMux. |
+| **Direct** transport refused (`FailedPrecondition`) or remote Worker stays offline in Direct mode | Hub / Gateway | Direct mode requires a Hub HTTP(S) URL reachable from the remote host (unavailable in Desktop Solo IPC-only mode and unreachable on Solo's default `127.0.0.1`). | Switch **Transport mode** to **Auto** or **SSH bridge**, or configure a reachable `public_url` on a networked Hub. |
+| Identity file rejected on gateway Worker | Gateway machine | Gateway Workers confine custom `--identity` paths to `~/.ssh` (after resolving symlinks). | Move the key inside `~/.ssh` on the gateway machine, or configure `IdentityFile` in `~/.ssh/config`. |
+| Browser shows no online SSH gateway Worker | Workstation or Hub | A browser cannot launch local `ssh` processes. | Enable **Run local Worker on this device** in **LeapMux Desktop**, register a standalone Worker on a machine with your SSH keys, or run `leapmux ssh bridge <host>` from the CLI. |
+| `leapmux ... --ssh <host>` fails instead of using standalone no-Hub mode | Local CLI | Standalone mode activates only when the CLI has **zero stored Hub credentials** on disk and the command supports ephemeral execution. | Start your configured Hub (`leapmux up`), pass `--hub`, or use a clean `LEAPMUX_CONTROL_CONFIG_DIR` for standalone one-shot `--ssh` runs. |
+| Removing an SSH host ended running remote agents | Remote host | **Remove SSH host...** and `leapmux ssh remove` deregister the linked Worker by default, which causes a connected Worker to exit. | Use **Disconnect SSH** (`leapmux ssh disconnect`) to close the bridge while keeping remote tabs alive, or clear **Deregister linked LeapMux Worker** (`--keep-worker`) when removing only the saved record. |
+
+### SSH host key changed
+
+{{< screenshot src="ssh-host-key-changed" alt="LeapMux SSH host key changed refusal dialog showing a danger alert, presented key fingerprint, gateway ssh-keygen -R removal command, and Close button" caption="LeapMux refuses connections when an SSH server's host key changes, with no in-app bypass." >}}
+
+**Symptom**
+**Connect SSH host** or reconnecting a saved SSH host opens **"SSH host key changed"** (or the CLI exits with `permission_denied` and an `ssh-keygen -R` hint).
+
+**Cause**
+OpenSSH on the gateway Worker (or local CLI) received a host key that does not match the entry recorded in `known_hosts` — either because the server was rebuilt/re-keyed or because of an interception attempt. This is separate from **"Worker public key changed"** (which checks LeapMux's 4-word `Noise_NK` Worker pin).
+
+**Fix**
+1. Verify the presented `SHA256:` fingerprint out of band with your server administrator or cloud console.
+2. On the **gateway machine** (the OS user running the gateway Worker, or your workstation in local CLI mode), remove the stale `known_hosts` entry:
+
+   ```bash
+   # Default ~/.ssh/known_hosts
+   ssh-keygen -R <host-entry-shown-in-dialog>
+
+   # Custom UserKnownHostsFile or LEAPMUX_SSH_KNOWN_HOSTS
+   ssh-keygen -f /path/to/known_hosts -R <host-entry-shown-in-dialog>
+   ```
+
+3. Retry connecting in LeapMux and confirm the new fingerprint in **Verify SSH host key**.
+
 ## Reverse proxies, WebSockets, and tunnels
 
 For verified nginx, Caddy, Traefik, HAProxy, and Apache configurations, see [Reverse Proxy](/docs/admin/reverse-proxy/).

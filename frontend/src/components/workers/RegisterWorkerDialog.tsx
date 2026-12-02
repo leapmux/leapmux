@@ -1,13 +1,17 @@
 import type { Component } from 'solid-js'
 import type { ShellKind } from './workerRegistrationCommands'
 import type { PillOptions } from '~/components/common/pillOptions'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
+import type { SshGatewayWorker } from '~/lib/sshGateways'
 import { timestampDate } from '@bufbuild/protobuf/wkt'
+import ArrowRight from 'lucide-solid/icons/arrow-right'
 import Check from 'lucide-solid/icons/check'
 import Copy from 'lucide-solid/icons/copy'
 import Mail from 'lucide-solid/icons/mail'
-import { createMemo, createSignal, onCleanup, onMount, Show } from 'solid-js'
+import Terminal from 'lucide-solid/icons/terminal'
+import { createMemo, createSignal, onCleanup, onMount, Show, untrack } from 'solid-js'
 import { workerClient } from '~/api/clients'
-import { actionsFooter } from '~/components/common/actionsFooter.css'
+import { getCapabilities } from '~/api/platformBridge'
 import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
 import { PillGroup } from '~/components/common/PillGroup'
@@ -16,9 +20,13 @@ import { useAuth } from '~/context/AuthContext'
 import { useCopyButton } from '~/hooks/useCopyButton'
 import { hubOrigin } from '~/lib/hubSite'
 import { getWorkerHubUrl, isEmailEnabled, isSoloMode } from '~/lib/systemInfo'
+import { currentWorkerTrustScope } from '~/lib/workerTrustScope'
+import { workerInfoStore } from '~/stores/workerInfo.store'
 import { errorText } from '~/styles/shared.css'
 import * as styles from './RegisterWorkerDialog.css'
 import { workerRegistrationCommands } from './workerRegistrationCommands'
+import { LocalWorkerOffer } from './WorkerSetupPanel'
+import { onlineBanner } from './WorkerSetupPanel.css'
 
 const shellOptions: PillOptions<ShellKind> = [
   { key: 'posix', label: 'POSIX' },
@@ -27,6 +35,18 @@ const shellOptions: PillOptions<ShellKind> = [
 
 interface RegisterWorkerDialogProps {
   onClose: () => void
+  onConnectSsh?: () => void
+  /** Live worker list so the dialog can announce newly registered Workers. */
+  workers?: readonly Worker[]
+  /** Live online SSH-capable gateway Workers for the return-to-SSH handoff. */
+  sshGatewayWorkers?: readonly SshGatewayWorker[]
+  /**
+   * True when opened from zero-gateway `SshHostDialog`. Surfaces an explicit
+   * "Continue to SSH" button once an SSH-capable gateway Worker comes online.
+   */
+  returnToSsh?: boolean
+  /** Invoked when the user clicks "Continue to SSH" after a gateway comes online. */
+  onContinueToSsh?: () => void
 }
 
 // Cadence (frontend, ms): how often this dialog checks whether the key is
@@ -46,6 +66,27 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
   const [emailSent, setEmailSent] = createSignal(false)
 
   const [shell, setShell] = createSignal<ShellKind>('posix')
+
+  // Capture existing worker IDs once at mount so we announce newly registered
+  // Workers coming online without falsely firing for pre-existing reconnects.
+  const initialWorkerIds = new Set(untrack(() => (props.workers ?? []).map(w => w.id)))
+  const readySshGateway = createMemo(() => props.sshGatewayWorkers?.[0] ?? null)
+  const showSshReady = createMemo(() => Boolean(props.returnToSsh && readySshGateway()))
+  const newlyOnlineWorker = createMemo(() => (props.workers ?? []).find(w => w.online && !initialWorkerIds.has(w.id)) ?? null)
+  const arrivalMessage = createMemo<string | null>(() => {
+    const gw = readySshGateway()
+    if (props.returnToSsh && gw)
+      return `${gw.name} is online and ready for SSH.`
+    const added = newlyOnlineWorker()
+    if (added) {
+      const name = workerInfoStore.workerInfo(added.id)?.name
+      return name
+        ? `${name} is online.`
+        : 'A new Worker is online.'
+    }
+    return null
+  })
+  const trustScope = () => auth.workerTrustScope?.() ?? currentWorkerTrustScope()
 
   const commands = createMemo(() => {
     const k = registrationKey()
@@ -171,15 +212,30 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
   return (
     <Dialog title="Register worker" class={styles.dialog} onClose={props.onClose}>
       <section class={styles.body}>
-        <p>
-          Run the command below on the machine where the worker should run.
-        </p>
-        <p>
-          Closing this dialog asks the Hub to revoke the key.
-          If the Hub cannot be reached, the key expires automatically.
-        </p>
+        <Show when={arrivalMessage()}>
+          {msg => (
+            <div class={onlineBanner} role="status" data-testid="register-worker-online-banner">
+              <Icon icon={Check} size="xs" />
+              <span>{msg()}</span>
+            </div>
+          )}
+        </Show>
 
-        <Show when={registrationKey()} fallback={<Show when={!error()}><p>Generating registration key…</p></Show>}>
+        <Show when={!props.returnToSsh}>
+          <LocalWorkerOffer scope={trustScope} />
+        </Show>
+
+        <div class={styles.intro}>
+          <p class={styles.lead}>
+            Run the command below on the machine where the worker should run.
+          </p>
+          <p class={styles.hint}>
+            Closing this dialog asks the Hub to revoke the key.
+            If the Hub cannot be reached, the key expires automatically.
+          </p>
+        </div>
+
+        <Show when={registrationKey()} fallback={<Show when={!error()}><p class={styles.hint}>Generating registration key…</p></Show>}>
           <div class={styles.shellRow} role="radiogroup" aria-label="Shell">
             <PillGroup
               label="Shell"
@@ -188,21 +244,111 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
               options={shellOptions}
             />
           </div>
-          <Show when={commands()} fallback={<p class={errorText}>The Hub address or registration key cannot form a safe command. Check the Hub configuration or generate a new key.</p>}>
-            <p>1. Register the worker.</p>
-            <pre class={styles.command} data-testid="registration-command">{commands()!.register}</pre>
-            <p>2. After registration succeeds, start the worker.</p>
-            <pre class={styles.command} data-testid="start-command">{commands()!.start}</pre>
-            <p>Keep this dialog open until registration completes.</p>
+          <Show
+            when={commands()}
+            fallback={(
+              <p class={errorText}>
+                The Hub address or registration key cannot form a safe command. Check the Hub configuration or generate a new key.
+              </p>
+            )}
+          >
+            {cmd => (
+              <div class={styles.steps}>
+                <div class={styles.step}>
+                  <div class={styles.stepHeader}>
+                    <p class={styles.stepTitle}>1. Register the worker.</p>
+                    <Tooltip text="Copy the registration command" ariaLabel>
+                      <button
+                        type="button"
+                        class={`outline ${styles.copyButton}${copiedRegister()
+                          ? ` ${styles.copyButtonCopied}`
+                          : ''}`}
+                        data-testid="copy-registration-command"
+                        onClick={() => void copyRegister()}
+                      >
+                        <Icon
+                          icon={copiedRegister()
+                            ? Check
+                            : Copy}
+                          size="xs"
+                        />
+                        <span>
+                          {copiedRegister()
+                            ? 'Copied'
+                            : 'Copy'}
+                        </span>
+                      </button>
+                    </Tooltip>
+                  </div>
+                  <pre class={styles.command} data-testid="registration-command">{cmd().register}</pre>
+                </div>
+
+                <div class={styles.step}>
+                  <div class={styles.stepHeader}>
+                    <p class={styles.stepTitle}>2. After registration succeeds, start the worker.</p>
+                    <Tooltip text="Copy the start command" ariaLabel>
+                      <button
+                        type="button"
+                        class={`outline ${styles.copyButton}${copiedStart()
+                          ? ` ${styles.copyButtonCopied}`
+                          : ''}`}
+                        data-testid="copy-start-command"
+                        onClick={() => void copyStart()}
+                      >
+                        <Icon
+                          icon={copiedStart()
+                            ? Check
+                            : Copy}
+                          size="xs"
+                        />
+                        <span>
+                          {copiedStart()
+                            ? 'Copied'
+                            : 'Copy'}
+                        </span>
+                      </button>
+                    </Tooltip>
+                  </div>
+                  <pre class={styles.command} data-testid="start-command">{cmd().start}</pre>
+                </div>
+
+                <p class={styles.hint}>Keep this dialog open until registration completes.</p>
+              </div>
+            )}
           </Show>
+        </Show>
+
+        <Show when={!props.onConnectSsh && !props.returnToSsh && !getCapabilities().localWorker && !isSoloMode() && (props.sshGatewayWorkers?.length ?? 0) === 0}>
+          <p class={styles.hint} data-testid="register-worker-ssh-hint">
+            Once a worker is online, you can also connect remote machines over SSH.
+          </p>
+        </Show>
+
+        <Show when={emailSent()}>
+          <p class={styles.emailSentNotice} data-testid="email-registration-sent" role="status">
+            <Icon icon={Check} size="xs" />
+            <span>{`Sent to ${auth.user()?.email ?? ''}`}</span>
+          </p>
         </Show>
 
         <Show when={error()}>
           {msg => <p class={errorText}>{msg()}</p>}
         </Show>
       </section>
-      <footer class={actionsFooter}>
-        <button type="button" class="outline" onClick={() => props.onClose()}>Cancel</button>
+      <footer class={styles.footer}>
+        <Show when={props.onConnectSsh}>
+          {onConnectSsh => (
+            <button
+              type="button"
+              class={`outline ${styles.connectSshLink}`}
+              data-testid="register-worker-connect-ssh"
+              onClick={() => onConnectSsh()()}
+            >
+              <Icon icon={Terminal} size="xs" />
+              <span>Connect over SSH instead...</span>
+            </button>
+          )}
+        </Show>
 
         <Show when={registrationKey()}>
           {/* Hide the action when there's no way to send mail: solo mode
@@ -220,62 +366,45 @@ export const RegisterWorkerDialog: Component<RegisterWorkerDialogProps> = (props
             >
               <button
                 type="button"
+                class={`outline ${styles.emailButton}`}
                 data-testid="email-registration-instructions"
                 disabled={!commands() || !canEmail() || emailing() || emailSent()}
                 onClick={() => void handleSendEmail()}
               >
-                <Icon icon={Mail} size="sm" />
-                {' '}
-                <Show
-                  when={emailSent()}
-                  fallback={emailing()
-                    ? 'Sending…'
-                    : 'Send email'}
-                >
-                  <span>{`Sent to ${auth.user()?.email ?? ''}`}</span>
-                </Show>
+                <Icon
+                  icon={emailSent()
+                    ? Check
+                    : Mail}
+                  size="xs"
+                />
+                <span>
+                  {emailSent()
+                    ? 'Sent'
+                    : emailing()
+                      ? 'Sending…'
+                      : 'Send email'}
+                </span>
               </button>
             </Tooltip>
           </Show>
+        </Show>
 
-          <Tooltip text="Copy the registration command" ariaLabel>
-            <button
-              type="button"
-              data-testid="copy-registration-command"
-              disabled={!commands()}
-              onClick={() => void copyRegister()}
-            >
-              <Icon
-                icon={copiedRegister()
-                  ? Check
-                  : Copy}
-                size="sm"
-              />
-              {' '}
-              {copiedRegister()
-                ? 'Copied'
-                : 'Copy registration command'}
-            </button>
-          </Tooltip>
-          <Tooltip text="Copy the start command" ariaLabel>
-            <button
-              type="button"
-              data-testid="copy-start-command"
-              disabled={!commands()}
-              onClick={() => void copyStart()}
-            >
-              <Icon
-                icon={copiedStart()
-                  ? Check
-                  : Copy}
-                size="sm"
-              />
-              {' '}
-              {copiedStart()
-                ? 'Copied'
-                : 'Copy start command'}
-            </button>
-          </Tooltip>
+        <button type="button" class="outline" onClick={() => props.onClose()}>
+          {arrivalMessage()
+            ? 'Close'
+            : 'Cancel'}
+        </button>
+
+        <Show when={showSshReady() && props.onContinueToSsh}>
+          <button
+            type="button"
+            class={styles.continueSshButton}
+            data-testid="register-worker-continue-ssh"
+            onClick={() => props.onContinueToSsh?.()}
+          >
+            <span>Continue to SSH</span>
+            <Icon icon={ArrowRight} size="xs" />
+          </button>
         </Show>
       </footer>
     </Dialog>

@@ -1,6 +1,9 @@
 import type { Component } from 'solid-js'
 import { useNavigate } from '@solidjs/router'
+import ArrowLeft from 'lucide-solid/icons/arrow-left'
+import Globe from 'lucide-solid/icons/globe'
 import { createSignal, Show } from 'solid-js'
+import { Icon } from '~/components/common/Icon'
 import { useAuth } from '~/context/AuthContext'
 import { formatErrorMessage } from '~/lib/errors'
 import { hubOrigin, openHubPage } from '~/lib/hubSite'
@@ -56,25 +59,35 @@ export const ContinueInBrowser: Component<{
 
   return (
     <div class={ceremonyPage.container}>
-      <h1 class={ceremonyPage.title}>Continue in your browser</h1>
-      <p class={ceremonyPage.description}>
-        This step runs on the Hub's own page.
-      </p>
-      <p class={ceremonyPage.description}>{`Hub: ${hubOrigin()}`}</p>
-      <div class={ceremonyPage.actions}>
-        <button type="button" onClick={() => void handleOpen()}>
-          Open in browser
-        </button>
-        <button type="button" onClick={() => void handleCheckAgain()} disabled={checking()}>
-          Check again
-        </button>
+      <div class={ceremonyPage.card}>
+        <div class={ceremonyPage.header}>
+          <h1 class={ceremonyPage.title}>Continue in your browser</h1>
+          <p class={ceremonyPage.hubPill}>
+            <Icon icon={Globe} size="xs" class={ceremonyPage.hubIcon} />
+            <span>{`Hub: ${hubOrigin()}`}</span>
+          </p>
+        </div>
+        <p class={ceremonyPage.description}>
+          This step runs on the Hub's own page.
+        </p>
+        <div class={ceremonyPage.actions}>
+          <button type="button" onClick={() => void handleOpen()}>
+            Open in browser
+          </button>
+          <button type="button" class="outline" onClick={() => void handleCheckAgain()} disabled={checking()}>
+            Check again
+          </button>
+        </div>
+        <Show when={error()}>
+          <p class={ceremonyPage.error}>{error()}</p>
+        </Show>
+        <div class={ceremonyPage.footer}>
+          <button type="button" class={styles.backLink} onClick={() => navigate('/login')}>
+            <Icon icon={ArrowLeft} size="xs" />
+            <span>Back to sign-in</span>
+          </button>
+        </div>
       </div>
-      <Show when={error()}>
-        <p class={ceremonyPage.error}>{error()}</p>
-      </Show>
-      <button type="button" class={styles.backLink} onClick={() => navigate('/login')}>
-        Back to sign-in
-      </button>
     </div>
   )
 }

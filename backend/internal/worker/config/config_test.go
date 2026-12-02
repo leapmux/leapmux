@@ -26,6 +26,7 @@ func TestLoad(t *testing.T) {
 		assert.Equal(t, filepath.Join(home, ".config/leapmux/worker"), cfg.DataDir)
 		assert.Equal(t, sqlitedb.DefaultMaxConns, cfg.DBMaxConns)
 		assert.Equal(t, "info", cfg.LogLevel)
+		assert.True(t, cfg.SshEnabled)
 	})
 
 	t.Run("config file overrides defaults", func(t *testing.T) {
@@ -133,6 +134,42 @@ log_level: "warn"
 		cfg, err := Load([]string{"--data-dir", tmpDir})
 		require.NoError(t, err)
 		assert.Equal(t, tmpDir, cfg.DataDir)
+	})
+}
+
+func TestSshEnabledConfig(t *testing.T) {
+	t.Run("defaults to true", func(t *testing.T) {
+		cfg, err := Load(nil)
+		require.NoError(t, err)
+		assert.True(t, cfg.SshEnabled)
+	})
+
+	t.Run("config file sets false", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "worker.yaml")
+		require.NoError(t, os.WriteFile(path, []byte("ssh_enabled: false\n"), 0o644))
+		cfg, err := Load([]string{"--config", path})
+		require.NoError(t, err)
+		assert.False(t, cfg.SshEnabled)
+	})
+
+	t.Run("env var sets false", func(t *testing.T) {
+		t.Setenv("LEAPMUX_WORKER_SSH_ENABLED", "false")
+		cfg, err := Load(nil)
+		require.NoError(t, err)
+		assert.False(t, cfg.SshEnabled)
+	})
+
+	t.Run("CLI flag sets false", func(t *testing.T) {
+		cfg, err := Load([]string{"--ssh-enabled=false"})
+		require.NoError(t, err)
+		assert.False(t, cfg.SshEnabled)
+	})
+
+	t.Run("CLI flag overrides env var", func(t *testing.T) {
+		t.Setenv("LEAPMUX_WORKER_SSH_ENABLED", "false")
+		cfg, err := Load([]string{"--ssh-enabled=true"})
+		require.NoError(t, err)
+		assert.True(t, cfg.SshEnabled)
 	})
 }
 

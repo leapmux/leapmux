@@ -1,9 +1,15 @@
 import type { TerminalCreationSubmission } from './useTabCreation'
+import type { WorkerRegistry } from '~/context/WorkerRegistryContext'
+import type { Worker } from '~/generated/proto/leapmux/v1/worker_pb'
 import { create } from '@bufbuild/protobuf'
 import { fireEvent, render, screen, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { workerGit, workerTerminal } from '~/api/workerRpc'
+import { tall as tallClass, wide as wideClass } from '~/components/common/Dialog.css'
 import { NewTerminalDialog } from '~/components/shell/NewTerminalDialog'
+import { setupDialog } from '~/components/shell/WorkerCreationDialogShell.css'
+import { WorkerRegistryProvider } from '~/context/WorkerRegistryContext'
 import { WorkerSchema } from '~/generated/proto/leapmux/v1/worker_pb'
 import { createRepoGitStore } from '~/stores/repoGit.store'
 /// <reference types="vitest/globals" />
@@ -273,5 +279,47 @@ describe('NewTerminalDialog git setup', () => {
     expect(workerId).toBe('w-1')
     expect(req.workingDir).toBe('/tmp')
     expect(req.gitSetup).toBeUndefined()
+  })
+})
+
+describe('NewTerminalDialog zero-worker setup', () => {
+  it('shrinks to compact worker setup when zero workers are online and expands on worker arrival', async () => {
+    const [workers, setWorkers] = createSignal<Worker[]>([])
+    const registry: WorkerRegistry = {
+      workers,
+      sshGatewayWorkers: () => [],
+      loaded: () => true,
+      error: () => null,
+      refetch: vi.fn().mockResolvedValue(undefined),
+      openRegisterWorker: vi.fn(),
+      openConnectSsh: vi.fn(),
+    }
+
+    render(withPreferences(() => (
+      <WorkerRegistryProvider registry={registry}>
+        <NewTerminalDialog
+          blockedReason={() => 'Create a workspace first.'}
+          onCreate={submitCreation}
+          onClose={() => {}}
+          repoGitStore={createRepoGitStore()}
+        />
+      </WorkerRegistryProvider>
+    )))
+
+    const dialog = document.querySelector('dialog')!
+    expect(dialog.classList.contains(setupDialog)).toBe(true)
+    expect(dialog.classList.contains(tallClass)).toBe(false)
+    expect(dialog.classList.contains(wideClass)).toBe(false)
+    expect(screen.getByTestId('worker-setup-panel')).toBeInTheDocument()
+    expect(screen.getByTestId('new-tab-blocked-reason')).toHaveTextContent('Create a workspace first.')
+    expect(screen.queryByRole('button', { name: 'Create' })).not.toBeInTheDocument()
+
+    setWorkers([
+      create(WorkerSchema, { id: 'w-1', online: true }),
+    ])
+    expect(await screen.findByRole('button', { name: 'Create' })).toBeInTheDocument()
+    expect(dialog.classList.contains(setupDialog)).toBe(false)
+    expect(dialog.classList.contains(tallClass)).toBe(true)
+    expect(dialog.classList.contains(wideClass)).toBe(true)
   })
 })

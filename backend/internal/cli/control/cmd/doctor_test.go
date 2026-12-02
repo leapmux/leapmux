@@ -527,7 +527,7 @@ func TestDoctor_PostAuthChecksGetFreshDeadlinesAndRunConcurrently(t *testing.T) 
 	for _, raw := range checks {
 		names = append(names, raw.(map[string]any)["name"].(string))
 	}
-	assert.Equal(t, []string{"local-daemons", "connection", "auth", "admin-network", "hub", "worker-pins", "workers"}, names)
+	assert.Equal(t, []string{"local-daemons", "openssh", "connection", "auth", "admin-network", "hub", "worker-pins", "workers"}, names)
 	assert.Equal(t, "0 pinned workers", doctorCheckByName(t, data, "worker-pins")["detail"])
 
 	mu.Lock()
@@ -783,4 +783,113 @@ func TestDoctor_TabIPCChecksWorkerPinsWhenDirectHubConfigured(t *testing.T) {
 	assert.Equal(t, true, data["healthy"])
 	pinsChk := doctorCheckByName(t, data, "worker-pins")
 	assert.Equal(t, "ok", pinsChk["status"])
+}
+
+func TestDoctor_OpenSSHAndConfiguredSshHosts(t *testing.T) {
+	t.Run("reports openssh availability and configured ssh hosts from gateway workers", func(t *testing.T) {
+		gw := newDefaultGateway("gw-doc-1", "Gateway Doctor", true,
+			&leapmuxv1.SshHost{
+				Id:       "ssh-1",
+				WorkerId: "wrk-1",
+				Config:   &leapmuxv1.SshHostConfig{Target: "alice@gpu-box", DisplayName: "GPU Box"},
+				Status:   &leapmuxv1.SshHostStatus{State: leapmuxv1.SshHostState_SSH_HOST_STATE_CONNECTED},
+			},
+			&leapmuxv1.SshHost{
+				Id:     "ssh-2",
+				Config: &leapmuxv1.SshHostConfig{Target: "bob@build-arm"},
+				Status: &leapmuxv1.SshHostStatus{
+					State:        leapmuxv1.SshHostState_SSH_HOST_STATE_ERROR,
+					ErrorMessage: "host key changed",
+				},
+			},
+		)
+		h := startSshGatewayHarness(t, []*fakeGatewayWorker{gw})
+
+		data := runControl(t, "doctor", "--hub", h.url).Data(t)
+		assert.Equal(t, true, data["healthy"])
+		opensshChk := doctorCheckByName(t, data, "openssh")
+		assert.Contains(t, []any{"ok", "info"}, opensshChk["status"])
+
+		sshChk := doctorCheckByName(t, data, "ssh-hosts")
+		assert.Equal(t, "warn", sshChk["status"])
+		assert.Contains(t, sshChk["detail"], "1/2 connected, 1 error")
+
+		hosts, ok := data["ssh_hosts"].([]any)
+		require.True(t, ok)
+		require.Len(t, hosts, 2)
+		assert.Equal(t, "alice@gpu-box", hosts[0].(map[string]any)["target"])
+		assert.Equal(t, "connected", hosts[0].(map[string]any)["state"])
+		assert.Equal(t, "host key changed", hosts[1].(map[string]any)["error"])
+
+		text := runControlText(t, "doctor", "--hub", h.url)
+		require.Equal(t, cli.ExitOK, text.Code, text.Stderr)
+		assert.Contains(t, text.Stdout, "SSH hosts:")
+		assert.Contains(t, text.Stdout, "GPU Box")
+		assert.Contains(t, text.Stdout, "host key changed")
+	})
+
+	t.Run("missing ssh binary reports info without failing health", func(t *testing.T) {
+		isolateCLIEnv(t)
+		t.Setenv("PATH", t.TempDir())
+		h := &doctorTestHub{}
+		srv := startDoctorHubServer(t, h)
+		liveCredentialFor(t, srv.URL)
+
+		data := runControl(t, "doctor", "--hub", srv.URL).Data(t)
+		assert.Equal(t, true, data["healthy"])
+		chk := doctorCheckByName(t, data, "openssh")
+		assert.Equal(t, "info", chk["status"])
+		assert.Contains(t, chk["detail"], "ssh binary not found")
+	})
+}
+
+func TestProbeDoctorWorkers_ProbesOnlineWorkersInParallel(t *testing.T) {
+	h, c := startParallelProbeHarness(t)
+
+	results, gwHosts, gwCount := probeDoctorWorkers(t.Context(), c, h.workers)
+	require.Len(t, results, 4)
+	for _, r := range results {
+		if r.ID == "wrk-offline" {
+			assert.Equal(t, "warn", r.Status)
+			assert.False(t, r.Online)
+			continue
+		}
+		assert.Equal(t, "ok", r.Status, "worker %s probe failed: %s", r.ID, r.Error)
+	}
+	assert.Equal(t, 1, gwCount)
+	require.Len(t, gwHosts, 1)
+	assert.Equal(t, int32(3), h.opens.Load(), "must dial each online worker once and skip offline workers")
+}
+
+func TestDoctor_OpenSSHRunsConcurrentlyWithHubChecks(t *testing.T) {
+	isolateCLIEnv(t)
+
+	sysInfoReached := make(chan struct{})
+	var sysInfoOnce sync.Once
+	origDetect := detectDoctorOpenSSH
+	detectDoctorOpenSSH = func(ctx context.Context) (string, string, bool) {
+		// Blocks until Hub GetSystemInfo starts: proves OpenSSH detection does
+		// not block client setup or the parallel post-auth check group.
+		select {
+		case <-sysInfoReached:
+			return "/usr/bin/ssh", "OpenSSH_9.9", true
+		case <-ctx.Done():
+			return "", "", false
+		}
+	}
+	t.Cleanup(func() { detectDoctorOpenSSH = origDetect })
+
+	h := &doctorTestHub{
+		onGetSystemInfo: func(context.Context) {
+			sysInfoOnce.Do(func() { close(sysInfoReached) })
+		},
+	}
+	srv := startDoctorHubServer(t, h)
+	liveCredentialFor(t, srv.URL)
+
+	data := runControl(t, "doctor", "--hub", srv.URL).Data(t)
+	assert.Equal(t, true, data["healthy"])
+	chk := doctorCheckByName(t, data, "openssh")
+	assert.Equal(t, "ok", chk["status"])
+	assert.Equal(t, "OpenSSH_9.9", chk["detail"])
 }

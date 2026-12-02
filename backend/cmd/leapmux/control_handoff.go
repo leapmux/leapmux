@@ -182,12 +182,15 @@ func (h controlHandoff) actsOnControl(args []string) bool {
 			return false
 		}
 	}
-	return walkControlHandoff(root, args[start:end], true, false)
+	return walkControlHandoff(root, args[start:end], true, false, nil)
 }
 
 // walkControlHandoff walks cmd along args using declarative command metadata
-// (cli.IsLocalOnly and cli.LocalUnlessFlags) at any command depth.
-func walkControlHandoff(cmd *cobra.Command, args []string, isRoot, inHelp bool) bool {
+// (cli.IsLocalOnly and cli.LocalUnlessFlags) at any command depth. Leading
+// persistent flags seen before a conditional subcommand are carried in
+// seenFlags so `leapmux --ssh host skill list` hands off identically to
+// `leapmux skill list --ssh host`.
+func walkControlHandoff(cmd *cobra.Command, args []string, isRoot, inHelp bool, seenFlags []string) bool {
 	flagsOf := cmd
 	sawHelpFlag := false
 	for i := 0; i < len(args); i++ {
@@ -196,9 +199,12 @@ func walkControlHandoff(cmd *cobra.Command, args []string, isRoot, inHelp bool) 
 			return !isRoot
 		}
 		if strings.HasPrefix(a, "-") && a != "-" {
-			consumesNext, known := scanRootFlag(flagsOf, a)
+			consumesNext, known, flagNames := scanRootFlagNames(flagsOf, a)
 			if !known {
 				return true
+			}
+			if len(flagNames) > 0 {
+				seenFlags = append(seenFlags, flagNames...)
 			}
 			if isHelpFlagToken(flagsOf, a) {
 				sawHelpFlag = true
@@ -225,10 +231,10 @@ func walkControlHandoff(cmd *cobra.Command, args []string, isRoot, inHelp bool) 
 				if inHelp {
 					return false
 				}
-				return walkConditionalHandoff(matched, args[i+1:], condFlags)
+				return walkConditionalHandoff(matched, args[i+1:], condFlags, seenFlags)
 			}
 			if hasSubtreeHandoffRules(matched) {
-				return walkControlHandoff(matched, args[i+1:], false, inHelp)
+				return walkControlHandoff(matched, args[i+1:], false, inHelp, seenFlags)
 			}
 			return true
 		}
@@ -259,15 +265,25 @@ func hasSubtreeHandoffRules(cmd *cobra.Command) bool {
 	return false
 }
 
+func anyFlagIn(seen, target []string) bool {
+	for _, name := range seen {
+		if slices.Contains(target, name) {
+			return true
+		}
+	}
+	return false
+}
+
 // walkConditionalHandoff resolves a command marked with
 // cli.MarkLocalUnlessFlags. The invocation stays local unless one of
-// unlessFlags appears before "--" and the resolved (or ambiguous) subcommand is
+// unlessFlags appears before "--" (either as a leading persistent flag in
+// seenFlags or inside rest) and the resolved (or ambiguous) subcommand is
 // not marked local-only via cli.MarkLocalOnly.
-func walkConditionalHandoff(cmd *cobra.Command, rest []string, unlessFlags []string) bool {
+func walkConditionalHandoff(cmd *cobra.Command, rest []string, unlessFlags []string, seenFlags []string) bool {
 	cur := cmd
 	canDescend := cur.HasSubCommands()
 	activeUnless := unlessFlags
-	matchedUnless := false
+	matchedUnless := anyFlagIn(seenFlags, activeUnless)
 	for i := 0; i < len(rest); i++ {
 		tok := rest[i]
 		if tok == "--" {
@@ -296,6 +312,9 @@ func walkConditionalHandoff(cmd *cobra.Command, rest []string, unlessFlags []str
 			}
 			if extra := cli.LocalUnlessFlags(matched); len(extra) > 0 {
 				activeUnless = append(slices.Clone(activeUnless), extra...)
+				if anyFlagIn(seenFlags, extra) {
+					matchedUnless = true
+				}
 			}
 			cur = matched
 			canDescend = cur.HasSubCommands()
@@ -346,7 +365,7 @@ func scanConditionalFlag(cur *cobra.Command, tok string, unlessFlags []string) (
 // scanSubtreeFlag reports whether flag token tok consumes the next argument as
 // its value on cmd or (when cmd is a group) any of its descendants.
 func scanSubtreeFlag(cmd *cobra.Command, tok string) (consumesNext, known bool) {
-	if consumesNext, known = scanRootFlag(cmd, tok); known {
+	if consumesNext, known, _ = scanRootFlagNames(cmd, tok); known {
 		return consumesNext, true
 	}
 	if !cmd.HasSubCommands() {
@@ -428,32 +447,34 @@ func matchSubcommands(parent *cobra.Command, token string) (*cobra.Command, []*c
 	return nil, matches
 }
 
-// scanRootFlag reports whether flag token a consumes the next argument as its
-// value, and whether cmd knows every flag in the token.
-func scanRootFlag(cmd *cobra.Command, a string) (consumesNext, known bool) {
+// scanRootFlagNames reports whether flag token a consumes the next argument as
+// its value, whether cmd knows every flag in the token, and the canonical names
+// of the known flags parsed from token a.
+func scanRootFlagNames(cmd *cobra.Command, a string) (consumesNext, known bool, names []string) {
 	cmd.InitDefaultHelpFlag()
 	if long, ok := strings.CutPrefix(a, "--"); ok {
 		name, _, hasValue := strings.Cut(long, "=")
 		f := lookupCommandFlag(cmd, func(fs *pflag.FlagSet) *pflag.Flag { return fs.Lookup(name) })
 		if f == nil {
-			return false, false
+			return false, false, nil
 		}
-		return !hasValue && f.NoOptDefVal == "", true
+		return !hasValue && f.NoOptDefVal == "", true, []string{f.Name}
 	}
 	cluster := strings.TrimPrefix(a, "-")
 	for i, r := range cluster {
 		if r == '=' {
-			return false, i != 0
+			return false, i != 0, names
 		}
 		f := lookupCommandFlag(cmd, func(fs *pflag.FlagSet) *pflag.Flag { return fs.ShorthandLookup(string(r)) })
 		if f == nil {
-			return false, false
+			return false, false, nil
 		}
+		names = append(names, f.Name)
 		if f.NoOptDefVal == "" {
-			return i+utf8.RuneLen(r) == len(cluster), true
+			return i+utf8.RuneLen(r) == len(cluster), true, names
 		}
 	}
-	return false, true
+	return false, true, names
 }
 
 func lookupCommandFlag(cmd *cobra.Command, lookup func(*pflag.FlagSet) *pflag.Flag) *pflag.Flag {

@@ -9,7 +9,7 @@ weight: 7
      go test ./cmd/leapmux -run TestControlReference_IsCurrent -update-golden
      in backend/. -->
 
-Online commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command); offline commands (`guide`, `context show`, `context clear`) do not contact a Hub and reject `--hub`. See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
+Online commands on this page also take the [flags of every command](/docs/reference/commands/#flags-of-every-command); offline commands (`guide`, `context show`, `context clear`) do not contact a Hub and reject `--hub`, `--ssh`, and `--via-worker` (and `context use` rejects `--via-worker`). See [CLI Guide](/docs/using/cli-guide/) for target selection, output formatting, and authentication.
 
 ## Common arguments and flags
 
@@ -18,7 +18,7 @@ These selectors and flags repeat across commands on this page.
 | Selector / Flag | Description |
 |---|---|
 | `--scope string` | local install scope: user (home directory) or project (current working directory) (one of: user, project; default: user) |
-| `--worker string` | the Worker to inspect or manage skills on: an id, a unique id prefix, "name:&lt;name&gt;" or "self"; omit for local machine |
+| `--worker string` | the Worker to inspect or manage skills on: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self"; omit for local machine |
 
 ## `leapmux auth`
 
@@ -136,7 +136,7 @@ leapmux auth change-password
 
 ## `leapmux context`
 
-Show, set, or clear persistent default hub, worker, workspace, and provider outside a tab.
+Show, set, or clear persistent default hub, worker, SSH host, workspace, and provider outside a tab.
 
 Aliases: `ctx`.
 
@@ -156,7 +156,7 @@ leapmux context show
 
 ### `leapmux context use`
 
-Save persistent default hub, worker, workspace, or provider in context.json.
+Save persistent default hub, worker, SSH host, workspace, or provider in context.json.
 
 Inside a LeapMux tab, hub, worker, and workspace come from the tab environment ($LEAPMUX_CONTROL_SOCK, $LEAPMUX_CONTROL_WORKER_ID, and the workspace derived from $LEAPMUX_CONTROL_TAB_ID), which supersede saved context.json defaults. The saved provider still serves as a fallback in terminal tabs where $LEAPMUX_CONTROL_AGENT_PROVIDER is unset.
 
@@ -174,6 +174,7 @@ leapmux context use [flags]
 
 ```sh
 leapmux context use --worker build-box --workspace "Release 1.4"
+leapmux context use --ssh gpu-box
 leapmux context use --hub https://hub.example.com --provider claude
 ```
 
@@ -189,13 +190,16 @@ leapmux context clear [flags]
 
 | Flag | Description |
 |---|---|
-| `--field string` | clear only this saved default; repeat for more than one (one of: hub, worker, workspace, provider; repeatable) |
+| `--field string` | clear only this saved default; repeat for more than one (one of: hub, worker, ssh, workspace, provider; repeatable) |
 
 ```sh
 leapmux context clear
 
 # Clear only the saved default worker.
 leapmux context clear --field worker
+
+# Clear only the saved default SSH host.
+leapmux context clear --field ssh
 ```
 
 ## `leapmux settings`
@@ -560,7 +564,7 @@ leapmux rpc <procedure> [request] [flags]
 
 | Flag | Description |
 |---|---|
-| `--worker string` | the Worker that serves a Worker procedure: an id, a unique id prefix, "name:&lt;name&gt;" or "self" |
+| `--worker string` | the Worker that serves a Worker procedure: an id, a unique id prefix, "name:&lt;name&gt;", "ssh:&lt;target&gt;", or "self" |
 
 ```sh
 # List the tabs of one workspace.

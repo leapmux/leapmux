@@ -903,10 +903,11 @@ func (m *Manager) RestampSessionGeneration(sessionID string, newGeneration int64
 	}
 }
 
-// UnbindUserAndCleanup atomically unbinds a relay connection and removes the
-// channels affected by that disconnect: channels bound to the connection
-// being unbound, plus — only if no other relay connections remain for the
-// user — channels for that user that were never bound to any relay.
+// UnbindUserAndCleanup atomically unbinds a relay connection and removes only
+// the channels bound to that connection. Unbound channels (ConnID == "") are
+// left intact: ScheduleUnboundExpiry owns reaping channels that never bind
+// before the setup deadline, and the revocation methods own closing unbound
+// channels when a user, session, or bearer credential is revoked.
 //
 // Unbinding and candidate selection share one manager-lock window. Each
 // candidate is revalidated after its in-flight operation finishes, so a
@@ -946,9 +947,7 @@ func (m *Manager) UnbindUserAndCleanup(userID, connID string) []ClosedChannel {
 		func(*Manager) ([]string, func(*channel) bool) {
 			uc, _ = m.unbindLocked(userID, connID)
 			// Only this user's channels can match, so scan the per-user index
-			// rather than every channel in the manager. Unbound channels
-			// (ConnID == "") are indexed at registration too, so scoping the
-			// scan here does not miss the never-bound-channel sweep.
+			// rather than every channel in the manager.
 			candidateIDs := make([]string, 0, len(m.channelsByUser[userID]))
 			for id := range m.channelsByUser[userID] {
 				candidateIDs = append(candidateIDs, id)
@@ -957,7 +956,7 @@ func (m *Manager) UnbindUserAndCleanup(userID, connID string) []ClosedChannel {
 				if !owner.Matches(ch.UserID) {
 					return false
 				}
-				return ch.ConnID == connID || (len(m.userSenders[userID]) == 0 && ch.ConnID == "")
+				return connID != "" && ch.ConnID == connID
 			}
 		},
 	)

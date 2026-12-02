@@ -268,7 +268,7 @@ func TestIsWebSocketUpgrade(t *testing.T) {
 			if tc.upgrade != "" {
 				req.Header.Set("Upgrade", tc.upgrade)
 			}
-			assert.Equal(t, tc.want, isWebSocketUpgrade(req))
+			assert.Equal(t, tc.want, IsWebSocketUpgrade(req))
 		})
 	}
 }

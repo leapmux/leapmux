@@ -62,8 +62,11 @@ func CheckTree(t TestingT, root *cobra.Command, rules TreeRules) {
 	assert.NotZero(t, leaves, "the walk must find the leaves of the tree")
 }
 
-// walkLeaves calls fn for each runnable command of the tree.
+// walkLeaves calls fn for each runnable public command of the tree.
 func walkLeaves(cmd *cobra.Command, fn func(*cobra.Command)) {
+	if cmd.Hidden {
+		return
+	}
 	if cmd.Runnable() && !cmd.HasSubCommands() && cmd.Name() != "help" {
 		fn(cmd)
 	}

@@ -7,6 +7,7 @@ import { AccountPasskeys } from '../account/AccountPasskeys'
 import { AccountPassword } from '../account/AccountPassword'
 import { AccountProfile } from '../account/AccountProfile'
 import { AppRegistrations } from '../account/AppRegistrations'
+import { LocalWorkerSettingRow } from '../desktop/LocalWorkerSettingRow'
 import { AgentSkillsControl } from './AgentSkillsControl'
 import { KeybindingsControl } from './KeybindingsControl'
 import { KeyPinsControl } from './KeyPinsControl'
@@ -105,4 +106,6 @@ export const CUSTOM_EDITORS: Record<CustomEditorId, CustomEditorComponent> = {
   syntaxTheme: SyntaxThemeControl,
   /** Curated LeapMux Agent Skills installed and auto-synced on connected Workers. */
   agentSkills: AgentSkillsControl,
+  /** Opt-in local Worker toggle and status row for Desktop Distributed mode. */
+  desktopLocalWorker: LocalWorkerSettingRow,
 }

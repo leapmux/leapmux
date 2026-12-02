@@ -137,8 +137,10 @@ func runWorkerForeground(ctx context.Context, runtime *lifecycle.Runtime, cfg *w
 		AgentStartupConcurrency: cfg.AgentStartupConcurrency,
 		EncryptionMode:          cfg.EncryptionModeProto(),
 		UseLoginShell:           cfg.UseLoginShell,
+		SshEnabled:              cfg.SshEnabled,
 		ControlCLI:              controlCLIExecutable(),
 		OnDeregister:            func() error { return clearDeletedWorkerState(cfg) },
+		ReconnectWake:           runtime.ReconnectSignal(),
 	})
 	return reregistrationAdvice(err)
 }

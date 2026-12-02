@@ -21,7 +21,7 @@ import (
 )
 
 func newTunnelCommand() *cobra.Command {
-	return cli.SetAliases(cli.Group("tunnel", "Forward TCP ports or connect stdio to a host on a worker over E2EE",
+	return withSshPolicy(cli.SetAliases(cli.Group("tunnel", "Forward TCP ports or connect stdio to a host on a worker over E2EE",
 		cli.NewLeaf(cli.Leaf{
 			Use:              "forward <spec>",
 			Aliases:          []string{"fwd"},
@@ -76,7 +76,7 @@ directly.`,
 			Flags: addWorkerFlag,
 			Run:   runTunnelConnect,
 		}),
-	), "tun")
+	), "tun"), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow})
 }
 
 type tunnelForwardSpec struct {

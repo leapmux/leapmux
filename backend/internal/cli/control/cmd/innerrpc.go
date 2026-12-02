@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect/v2"
+	"golang.org/x/sync/errgroup"
 	"google.golang.org/protobuf/proto"
 
 	"github.com/leapmux/leapmux/channelwire"
@@ -376,4 +377,54 @@ const defaultInnerRPCTimeout = 30 * time.Second
 // rpcDeadline returns a context with the default timeout. Parent cancellation can stop it sooner.
 func rpcDeadline(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, defaultInnerRPCTimeout)
+}
+
+const defaultWorkerProbeLimit = 8
+
+type workerProbeOptions struct {
+	limit        int
+	perWorkerTTL time.Duration
+}
+
+// probeOnlineWorkers probes every online Worker in workers concurrently up to
+// opts.limit (default 8), passing each callback an open workerCall (or openErr
+// when channel setup failed).
+func probeOnlineWorkers(
+	ctx context.Context,
+	peer control.Peer,
+	workers []*leapmuxv1.Worker,
+	opts workerProbeOptions,
+	fn func(probeCtx context.Context, idx int, w *leapmuxv1.Worker, call workerCall, openErr error),
+) {
+	limit := opts.limit
+	if limit <= 0 {
+		limit = defaultWorkerProbeLimit
+	}
+
+	var g errgroup.Group
+	g.SetLimit(limit)
+	for i, wk := range workers {
+		if !wk.GetOnline() {
+			continue
+		}
+		idx := i
+		w := wk
+		g.Go(func() error {
+			probeCtx := ctx
+			var cancel context.CancelFunc
+			if opts.perWorkerTTL > 0 {
+				probeCtx, cancel = context.WithTimeout(ctx, opts.perWorkerTTL)
+				defer cancel()
+			}
+			err := withWorkerChannel(probeCtx, peer, w.GetId(), func(call workerCall) error {
+				fn(probeCtx, idx, w, call, nil)
+				return nil
+			})
+			if err != nil {
+				fn(probeCtx, idx, w, workerCall{}, err)
+			}
+			return nil
+		})
+	}
+	_ = g.Wait()
 }

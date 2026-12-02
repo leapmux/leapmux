@@ -24,14 +24,14 @@ func newContextCommand() *cobra.Command {
 		},
 		Run: runContextShow,
 	})
-	cli.DisallowInheritedFlags(showCmd, "hub")
+	cli.DisallowInheritedFlags(showCmd, "hub", "ssh", "via-worker")
 
 	useCmd := cli.NewLeaf(cli.Leaf{
 		Use:              "use",
-		Short:            "Save persistent default hub, worker, workspace, or provider",
+		Short:            "Save persistent default hub, worker, SSH host, workspace, or provider",
 		Mutates:          true,
 		QuietUnsupported: true,
-		Long: `Save persistent default hub, worker, workspace, or provider in context.json.
+		Long: `Save persistent default hub, worker, SSH host, workspace, or provider in context.json.
 
 Inside a LeapMux tab, hub, worker, and workspace come from the tab environment
 ($LEAPMUX_CONTROL_SOCK, $LEAPMUX_CONTROL_WORKER_ID, and the workspace derived
@@ -40,6 +40,7 @@ The saved provider still serves as a fallback in terminal tabs where
 $LEAPMUX_CONTROL_AGENT_PROVIDER is unset.`,
 		Examples: []cli.Example{
 			{Command: `leapmux context use --worker build-box --workspace "Release 1.4"`},
+			{Command: "leapmux context use --ssh gpu-box"},
 			{Command: "leapmux context use --hub https://hub.example.com --provider claude"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
@@ -47,13 +48,14 @@ $LEAPMUX_CONTROL_AGENT_PROVIDER is unset.`,
 			fs.String("workspace", "", "default workspace id or title")
 			fs.String("provider", "", "default agent provider")
 		},
-		// --hub inherits completion from root; --worker and --workspace receive
-		// scope completions automatically via registerScopeCompletions.
+		// --hub and --ssh inherit completion from root; --worker and --workspace
+		// receive scope completions automatically via registerScopeCompletions.
 		FlagComplete: map[string]cobra.CompletionFunc{
 			"provider": completeProviderFlag,
 		},
 		Run: runContextUse,
 	})
+	cli.DisallowInheritedFlags(useCmd, "via-worker")
 
 	clearCmd := cli.NewLeaf(cli.Leaf{
 		Use:              "clear",
@@ -64,16 +66,17 @@ $LEAPMUX_CONTROL_AGENT_PROVIDER is unset.`,
 		Examples: []cli.Example{
 			{Command: "leapmux context clear"},
 			{Comment: "Clear only the saved default worker.", Command: "leapmux context clear --field worker"},
+			{Comment: "Clear only the saved default SSH host.", Command: "leapmux context clear --field ssh"},
 		},
 		Flags: func(fs *pflag.FlagSet) {
 			fs.StringArray("field", nil, "clear only this saved default; repeat for more than one")
-			cli.SetEnum(fs, "field", "hub", "worker", "workspace", "provider")
+			cli.SetEnum(fs, "field", "hub", "worker", "ssh", "workspace", "provider")
 		},
 		Run: runContextClear,
 	})
-	cli.DisallowInheritedFlags(clearCmd, "hub")
+	cli.DisallowInheritedFlags(clearCmd, "hub", "ssh", "via-worker")
 
-	return cli.SetAliases(cli.Group("context", "Show, set, or clear persistent default hub, worker, workspace, and provider outside a tab",
+	return cli.SetAliases(cli.Group("context", "Show, set, or clear persistent default hub, worker, SSH host, workspace, and provider outside a tab",
 		showCmd,
 		useCmd,
 		clearCmd,
@@ -83,15 +86,17 @@ $LEAPMUX_CONTROL_AGENT_PROVIDER is unset.`,
 type contextShowResult struct {
 	Hub             string `json:"hub,omitempty"`
 	Worker          string `json:"worker,omitempty"`
+	SSH             string `json:"ssh,omitempty"`
 	Workspace       string `json:"workspace,omitempty"`
 	Provider        string `json:"provider,omitempty"`
 	Path            string `json:"path,omitempty"`
 	ActiveTabSocket bool   `json:"active_tab_socket,omitempty"`
 	EnvHub          string `json:"env_hub,omitempty"`
+	EnvSSH          string `json:"env_ssh,omitempty"`
 }
 
 func (r contextShowResult) RenderText(w io.Writer) error {
-	if r.Hub == "" && r.Worker == "" && r.Workspace == "" && r.Provider == "" {
+	if r.Hub == "" && r.Worker == "" && r.SSH == "" && r.Workspace == "" && r.Provider == "" {
 		if _, err := fmt.Fprintln(w, "no saved context defaults"); err != nil {
 			return err
 		}
@@ -106,6 +111,7 @@ func (r contextShowResult) RenderText(w io.Writer) error {
 		for _, kv := range [][2]string{
 			{"hub", r.Hub},
 			{"worker", r.Worker},
+			{"ssh", r.SSH},
 			{"workspace", r.Workspace},
 			{"provider", r.Provider},
 		} {
@@ -115,7 +121,7 @@ func (r contextShowResult) RenderText(w io.Writer) error {
 		}
 	}
 	if r.ActiveTabSocket {
-		if _, err := fmt.Fprintln(w, "note: inside a LeapMux tab ($LEAPMUX_CONTROL_SOCK is set); tab environment supersedes saved hub, worker, and workspace defaults"); err != nil {
+		if _, err := fmt.Fprintln(w, "note: inside a LeapMux tab ($LEAPMUX_CONTROL_SOCK is set); tab environment supersedes saved hub, worker, ssh, and workspace defaults"); err != nil {
 			return err
 		}
 	}
@@ -130,6 +136,11 @@ func (r contextShowResult) RenderText(w io.Writer) error {
 			}
 		}
 	}
+	if r.EnvSSH != "" {
+		if _, err := fmt.Fprintf(w, "note: $LEAPMUX_SSH (%s) supersedes the saved ssh default\n", cli.SanitizeSingleLine(r.EnvSSH)); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -138,6 +149,7 @@ func contextShowResultOf(cfg control.ContextConfig) contextShowResult {
 	return contextShowResult{
 		Hub:       cfg.Hub,
 		Worker:    cfg.Worker,
+		SSH:       cfg.SSH,
 		Workspace: cfg.Workspace,
 		Provider:  cfg.Provider,
 		Path:      path,
@@ -152,14 +164,16 @@ func runContextShow(_ *cli.Invocation) (any, error) {
 	res := contextShowResultOf(cfg)
 	res.ActiveTabSocket = strings.TrimSpace(os.Getenv(controlenv.SocketVariable)) != ""
 	res.EnvHub = strings.TrimSpace(os.Getenv("LEAPMUX_HUB"))
+	res.EnvSSH = strings.TrimSpace(os.Getenv(sshEnvVariable))
 	return res, nil
 }
 
 func runContextUse(inv *cli.Invocation) (any, error) {
 	hubFlag := inv.Command.Flags().Lookup("hub")
 	hubChanged := hubFlag != nil && hubFlag.Changed
-	if !hubChanged && !inv.Changed("worker") && !inv.Changed("workspace") && !inv.Changed("provider") {
-		return nil, cli.Usagef("pass at least one of --hub, --worker, --workspace, or --provider")
+	sshVal, sshChanged := explicitSsh(inv.Command)
+	if !hubChanged && !sshChanged && !inv.Changed("worker") && !inv.Changed("workspace") && !inv.Changed("provider") {
+		return nil, cli.Usagef("pass at least one of --hub, --worker, --ssh, --workspace, or --provider")
 	}
 	cfg, err := control.LoadContext()
 	if err != nil {
@@ -176,12 +190,23 @@ func runContextUse(inv *cli.Invocation) (any, error) {
 		}
 		cfg.Hub = canonicalHub
 	}
+	if sshChanged && inv.Changed("worker") {
+		return nil, cli.Usagef("--ssh and --worker cannot be combined")
+	}
+	if sshChanged {
+		if sshVal == "" {
+			return nil, cli.Usagef("--ssh is empty")
+		}
+		cfg.SSH = sshVal
+		cfg.Worker = ""
+	}
 	if inv.Changed("worker") {
 		v := strings.TrimSpace(stringFlag(inv, "worker"))
 		if v == "" {
 			return nil, cli.Usagef("--worker is empty")
 		}
 		cfg.Worker = v
+		cfg.SSH = ""
 	}
 	if inv.Changed("workspace") {
 		v := strings.TrimSpace(stringFlag(inv, "workspace"))
@@ -221,12 +246,14 @@ func runContextClear(inv *cli.Invocation) (any, error) {
 			cfg.Hub = ""
 		case "worker":
 			cfg.Worker = ""
+		case "ssh":
+			cfg.SSH = ""
 		case "workspace":
 			cfg.Workspace = ""
 		case "provider":
 			cfg.Provider = ""
 		default:
-			return nil, cli.Usagef("unknown --field %q; expected hub, worker, workspace, or provider", f)
+			return nil, cli.Usagef("unknown --field %q; expected hub, worker, ssh, workspace, or provider", f)
 		}
 	}
 	if err := control.SaveContext(cfg); err != nil {

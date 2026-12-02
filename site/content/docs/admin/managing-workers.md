@@ -50,8 +50,6 @@ sequenceDiagram
 
 ## Register a Worker
 
-{{< video-clip src="remote-workers-tunnels" alt="Animated walkthrough of inspecting the online gpu-devbox Worker menu and opening the Register worker dialog with POSIX and PowerShell registration commands" caption="Inspect connected remote Workers in the sidebar and mint copy-ready POSIX or PowerShell registration commands in one dialog." >}}
-
 {{% steps %}}
 
 ### Mint a registration key
@@ -62,7 +60,7 @@ sequenceDiagram
 2. Select **POSIX** (macOS/Linux) or **PowerShell** (Windows) and copy the registration and start commands.
 3. Keep the **Register worker** dialog open until registration completes. Keys live for 5 minutes and auto-extend while the dialog stays open; closing the dialog revokes the key.
 
-When SMTP is configured and the user's email is verified, the dialog also offers **Send email** to deliver the commands to a remote machine (the key still expires if you close the dialog before registering).
+When email (SMTP) is enabled on a Distributed Hub, the dialog also shows **Send email** to deliver the commands to a remote machine (disabled until your email address is verified; the key still expires if you close the dialog before registering).
 
 ### Run the registration command on the Worker host
 
@@ -148,7 +146,7 @@ Deregistering tells the Hub to forget the Worker and terminate every active work
 
 {{< screenshot src="worker-context-menu" alt="LeapMux Workers sidebar context menu for gpu-devbox displaying Name, Version, Built at, OS, and the Deregister action" caption="Open a Worker's context menu in the left sidebar to inspect its version, build time, and OS, or to deregister it (LeapMux Desktop also exposes tunnel controls here)." >}}
 
-- **From the Hub UI:** open the Worker's context menu and select **Deregister...**.
+- **From the Hub UI:** open the Worker's context menu and select **Deregister...** (for SSH-hosted Workers, this action is replaced by **Remove SSH host...**, which deregisters the linked Worker by default unless you clear **Deregister linked LeapMux Worker**).
 - **As an administrator over RPC:**
 
 ```bash
@@ -202,7 +200,7 @@ A Worker never changes its keys while keeping the same Worker ID. Treat every ke
 
 {{< screenshot src="worker-key-mismatch" alt="LeapMux Worker public key changed dialog showing the Worker ID, Expected and Actual four-word fingerprints, and Reject and Accept buttons" caption="If a Hub presents a different public key for a pinned Worker ID, the browser halts the handshake and compares Expected and Actual four-word fingerprints." >}}
 
-Non-browser clients (`leapmux` CLI and cross-worker channels) abort immediately on mismatch and print the exact local pin-removal command; pin commands operate locally without requiring a running Worker. See [CLI Guide](/docs/using/cli-guide/#worker-connections-key-pins-and-tunnels).
+Non-browser clients (`leapmux` CLI and cross-worker channels) abort immediately on mismatch and print the exact local pin-removal command; pin commands operate locally without requiring a running Worker. See [CLI Guide](/docs/using/cli-guide/#worker-connections-key-pins-and-tunnels). For SSH-hosted Workers, OpenSSH host-key verification (`known_hosts`, SHA-256) operates as a separate first layer before this Worker-key check; see [Security & Authentication — SSH hosts and gateways](/docs/admin/security-and-auth/#ssh-hosts-and-gateways).
 
 ## Administrator CLI reference
 
@@ -221,10 +219,10 @@ Administrators manage all Workers and registration keys on a running Hub with `l
 
 ## Tunnels (desktop app)
 
-In **LeapMux Desktop**, right-click any online Worker you own in the sidebar and choose **Add tunnel...** (or **Delete all desktop tunnels...**) to reach TCP services through that Worker's encrypted channel:
+In **LeapMux Desktop**, right-click any online Worker you own in the sidebar and choose **Add tunnel...** (or **Delete all desktop tunnels...** on any Worker that has active desktop tunnels) to reach TCP services through that Worker's encrypted channel:
 
-- **Port forward:** maps a local loopback port to a target address and port reachable from the Worker (`targetAddr` defaults to `127.0.0.1`; `bindPort` defaults to `targetPort`; valid ports are `1`–`65535`).
-- **SOCKS5 proxy:** exposes a local SOCKS5 listener (default `127.0.0.1:1080`) that dials destinations from the Worker's network.
+- **Port forwarding:** maps a local loopback port to a target address and port reachable from the Worker (`targetAddr` defaults to `127.0.0.1`; `bindPort` defaults to `targetPort`; valid ports are `1`–`65535`).
+- **SOCKS5:** exposes a local SOCKS5 listener (default `127.0.0.1:1080`) that dials destinations from the Worker's network.
 
 Security invariants for desktop tunnels:
 
@@ -241,7 +239,40 @@ A process in an agent or terminal tab can open a tunnel with `leapmux tunnel for
 
 The **Workers** section lists each such tunnel under the Worker that it reaches, with the tab that opened it and its target. Right-click the row and choose **Stop...** to end the tunnel. A tunnel from a tab also ends when its command ends or its tab closes.
 
+## SSH-hosted Workers
+
+You can also connect reachable Linux (`amd64`/`arm64`) and Apple Silicon macOS (`arm64`) machines over SSH without installing LeapMux beforehand. An online SSH-capable **gateway Worker** probes the remote platform over OpenSSH, provisions a matching Worker binary into the remote user's data directory, and connects the remote Worker to the Hub through an encrypted SSH bridge (or directly to the Hub's HTTP(S) URL when configured in Direct mode). The Hub never runs OpenSSH and never stores SSH host records or credentials. See [SSH Hosts](/docs/using/ssh-hosts/) for end-user setup steps, transport modes, and host-key verification.
+
+{{< video-clip src="remote-workers-ssh" alt="Animated walkthrough showing an existing outbound Worker in the sidebar, opening Connect SSH host, picking an SSH config alias, verifying its SHA-256 fingerprint, seeing the connected SSH Worker badge appear, and opening a remote terminal running git status" caption="Connect SSH hosts directly from the Workers sidebar alongside standalone outbound Workers." >}}
+
+### Worker SSH gateway capability (`--ssh-enabled`)
+
+Whether a Worker can act as an SSH gateway depends on its Worker kind:
+
+| Worker kind | SSH gateway capability | Configurable? |
+| --- | --- | --- |
+| **Standalone Worker** (`leapmux daemon worker`) | Enabled by default (`true`) | Yes — disable with `--ssh-enabled=false`, `ssh_enabled: false` in `worker.yaml`, or `LEAPMUX_WORKER_SSH_ENABLED=false`. |
+| **Solo / Dev bundled Worker** | Always enabled (`true`) | Fixed at startup (no disable flag). |
+| **Desktop Distributed local Worker** | Always enabled (`true`) | Fixed while the local Worker is turned on. |
+| **SSH-bootstrapped remote Worker** | Always disabled (`false`) | Fixed (`--ssh-enabled=false` is passed on the command line so SSH targets never act as recursive gateways). |
+
+Standalone Workers configured with `--ssh-enabled=false` advertise SSH support as disabled and refuse SSH discovery, probe, and connection RPCs.
+
+### Operator provisioning environment overrides
+
+On any gateway Worker (or the local CLI in zero-gateway mode), operators can control where SSH bootstrap obtains remote binaries and OpenSSH configuration:
+
+| Environment variable | Purpose |
+| --- | --- |
+| `LEAPMUX_SSH_WORKER_BINARY` | Local `leapmux` executable uploaded first after checking its ELF or Mach-O header against the remote platform (useful for air-gapped or custom builds). |
+| `LEAPMUX_RELEASES_URL` | Custom HTTPS releases base URL (default `https://leapmux.dev/releases`; HTTP URLs are always refused). |
+| `LEAPMUX_CHANNEL` | Release index channel: `default`, `stable`, or `prerelease`. |
+| `LEAPMUX_SSH_CONFIG` | Custom OpenSSH config path read instead of `~/.ssh/config`. |
+| `LEAPMUX_SSH_KNOWN_HOSTS` | Custom OpenSSH `UserKnownHostsFile` path used for host-key checks and trust writes. |
+
 ## See also
+
+- [SSH Hosts](/docs/using/ssh-hosts/) — connect remote machines over SSH with zero pre-install.
 
 - [Running LeapMux](/docs/admin/running-leapmux/) — run modes, bundled Workers, and Docker containers.
 - [Starting and Stopping](/docs/admin/starting-and-stopping/) — running Workers as login or boot OS services.

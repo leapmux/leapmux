@@ -1655,3 +1655,166 @@ func TestCancelledConnectionPublishesDisconnectedStateAfterAHandlerReturns(t *te
 		assert.NoError(t, <-causes)
 	})
 }
+
+type trackingBackoff struct {
+	next   time.Duration
+	resets atomic.Int32
+}
+
+func (b *trackingBackoff) Next() time.Duration { return b.next }
+func (b *trackingBackoff) Reset()              { b.resets.Add(1) }
+
+func TestConnectWithReconnect_WakeReconnectInterruptsBackoff(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	c := newTestClient(t, "http://localhost:0", WithClock(clock))
+	testCtx := testutil.DeadlineContext(t)
+
+	reqNew, reqStop := testutil.NewTimerTraps(t, clock, hubRequestedRetryTimerTag)
+	boNew, boStop := testutil.NewTimerTraps(t, clock, hubReconnectTimerTag)
+
+	bo := &trackingBackoff{next: 60 * time.Second}
+	attempts := make(chan int, 4)
+	var count atomic.Int32
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- c.connectWithReconnect(ctx, "tok", func(callCtx context.Context, _ string) error {
+			n := int(count.Add(1))
+			attempts <- n
+			switch n {
+			case 1:
+				// First disconnect requests a 10s Hub retry delay.
+				c.hubRetryDelay.Store(10)
+				return errors.New("hub shutting down")
+			case 2:
+				// Second disconnect falls into 60s exponential backoff.
+				return errors.New("bridge dropped")
+			default:
+				cancel()
+				return context.Canceled
+			}
+		}, bo, time.Hour)
+	}()
+
+	// Attempt 1 parks on hubRequestedRetryTimerTag (10s).
+	assert.Equal(t, 1, requireReceive(t, attempts, "attempt 1 did not run"))
+	assert.Equal(t, 10*time.Second, testutil.WaitForTimer(t, testCtx, reqNew))
+	c.WakeReconnect()
+	reqStop.MustWait(testCtx).MustRelease(testCtx)
+
+	// Attempt 2 fires immediately without advancing clock and resets bo.
+	assert.Equal(t, 2, requireReceive(t, attempts, "attempt 2 did not wake from hubRequestedRetry"))
+	assert.Equal(t, int32(1), bo.resets.Load())
+
+	// Attempt 2 parks on hubReconnectTimerTag (60s).
+	assert.Equal(t, 60*time.Second, testutil.WaitForTimer(t, testCtx, boNew))
+	c.WakeReconnect()
+	boStop.MustWait(testCtx).MustRelease(testCtx)
+
+	// Attempt 3 fires immediately without advancing clock and resets bo again.
+	assert.Equal(t, 3, requireReceive(t, attempts, "attempt 3 did not wake from hubReconnect"))
+	assert.Equal(t, int32(2), bo.resets.Load())
+	require.NoError(t, requireReceive(t, done, "connectWithReconnect did not return"))
+}
+
+func TestConnectWithReconnect_StaleWakeWhileConnectedPreservesRetryDelay(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	c := newTestClient(t, "http://localhost:0", WithClock(clock))
+	testCtx := testutil.DeadlineContext(t)
+
+	reqNew, reqStop := testutil.NewTimerTraps(t, clock, hubRequestedRetryTimerTag)
+	bo := &trackingBackoff{next: 60 * time.Second}
+	attempts := make(chan int, 4)
+	var count atomic.Int32
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- c.connectWithReconnect(ctx, "tok", func(_ context.Context, _ string) error {
+			n := int(count.Add(1))
+			attempts <- n
+			if n == 1 {
+				// Simulate a live connected stream receiving a stale WakeReconnect,
+				// followed by a Hub shutdown with a 10s retry delay.
+				c.streamAdmitted.Store(true)
+				c.WakeReconnect()
+				c.streamAdmitted.Store(false)
+				c.hubRetryDelay.Store(10)
+				return errors.New("hub shutting down")
+			}
+			cancel()
+			return context.Canceled
+		}, bo, time.Hour)
+	}()
+
+	assert.Equal(t, 1, requireReceive(t, attempts, "attempt 1 did not run"))
+	// Stale wake while connected must NOT skip hubRequestedRetryTimerTag.
+	assert.Equal(t, 10*time.Second, testutil.WaitForTimer(t, testCtx, reqNew))
+	testutil.AdvanceAndAwaitStop(t, testCtx, clock, 10*time.Second, reqStop)
+	assert.Equal(t, 2, requireReceive(t, attempts, "attempt 2 did not run after hubRetryDelay"))
+	require.NoError(t, requireReceive(t, done, "connectWithReconnect did not return"))
+}
+
+func TestConnectWithReconnect_WakeReconnectWorksAfterAdmittedStreamDisconnect(t *testing.T) {
+	t.Parallel()
+	clock := testutil.NewQuartzMock(t)
+	c := newTestClient(t, "http://127.0.0.1:1", WithClock(clock))
+	testCtx := testutil.DeadlineContext(t)
+
+	boNew, boStop := testutil.NewTimerTraps(t, clock, hubReconnectTimerTag)
+	dials := make(chan int, 4)
+	var dialCount atomic.Int32
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	c.dialStream = func(context.Context, string) (hubStream, error) {
+		n := int(dialCount.Add(1))
+		dials <- n
+		switch n {
+		case 1:
+			// First connection delivers WorkerIdentity (setting identityReceived=true)
+			// and then disconnects.
+			stream := newFakeHubStream(nil, errors.New("bridge dropped"))
+			stream.messages = []*leapmuxv1.ConnectResponse{
+				{Payload: &leapmuxv1.ConnectResponse_WorkerIdentity{WorkerIdentity: &leapmuxv1.WorkerIdentity{RegisteredBy: "owner"}}},
+			}
+			close(stream.receiveOK)
+			return stream, nil
+		case 2:
+			// Second dial fails immediately, parking in reconnect backoff again.
+			return nil, errors.New("temporary dial failure")
+		default:
+			cancel()
+			return nil, context.Canceled
+		}
+	}
+
+	done := make(chan error, 1)
+	go func() {
+		done <- c.ConnectWithReconnect(ctx, "token")
+	}()
+
+	// First dial connects, receives WorkerIdentity, then disconnects into backoff.
+	assert.Equal(t, 1, requireReceive(t, dials, "dial 1 did not run"))
+	testutil.WaitForTimer(t, testCtx, boNew)
+	assert.False(t, c.streamAdmitted.Load(), "streamAdmitted must be cleared when Connect exits")
+
+	// WakeReconnect must interrupt backoff immediately after an admitted stream drops.
+	c.WakeReconnect()
+	boStop.MustWait(testCtx).MustRelease(testCtx)
+
+	// Dial 2 fails before reaching stream setup and enters backoff again.
+	assert.Equal(t, 2, requireReceive(t, dials, "dial 2 did not wake from backoff"))
+	testutil.WaitForTimer(t, testCtx, boNew)
+	c.WakeReconnect()
+	boStop.MustWait(testCtx).MustRelease(testCtx)
+
+	assert.Equal(t, 3, requireReceive(t, dials, "dial 3 did not wake from backoff after failed dial"))
+	require.NoError(t, requireReceive(t, done, "ConnectWithReconnect did not return"))
+}

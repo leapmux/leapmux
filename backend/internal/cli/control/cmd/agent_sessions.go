@@ -16,7 +16,7 @@ import (
 // list that the same open accepts.
 
 func newAgentSessionsCommand() *cobra.Command {
-	return cli.NewLeaf(cli.Leaf{
+	return withSshPolicy(cli.NewLeaf(cli.Leaf{
 		Use:   "sessions",
 		Short: `List the earlier sessions that "agent open --resume" continues`,
 		Long: `List the earlier sessions of a provider in one directory, newest first: the
@@ -45,7 +45,7 @@ A session's title is empty when the provider stores none.`,
 			"provider": completeProviderFlag,
 		},
 		Run: runAgentSessions,
-	})
+	}), commandSshPolicy{ambientWorker: true, temporary: temporarySshAllow})
 }
 
 // agentSessionRow is one session that `agent open --resume` continues.

@@ -75,8 +75,16 @@ async function addTunnelMockInitScript(page: Page, expectedUserId: string) {
     const win = window as any
     const tunnels: Array<{ expectedUserId: string, info: TunnelInfo }> = []
     let epochNumber = 1
+    let localWorkerEpoch = 1
     let nextCreateFailure: string | TunnelKeyMismatch | undefined
     const currentEpoch = () => `epoch-${epochNumber}`
+    const disabledLocalWorkerStatus = () => ({
+      enabled: false,
+      state: 'disabled',
+      workerId: '',
+      errorMessage: '',
+      resetEpoch: localWorkerEpoch,
+    })
     const harness: DesktopTunnelHarness = {
       creates: [],
       failNextCreate: (failure) => { nextCreateFailure = failure },
@@ -139,14 +147,32 @@ async function addTunnelMockInitScript(page: Page, expectedUserId: string) {
             epochNumber++
           }
           return Promise.resolve()
+        case 'get_local_worker_status':
+        case 'reconcile_local_worker':
+          if (!args?.expectedUserId)
+            return Promise.reject(new Error('missing local worker account'))
+          return Promise.resolve(disabledLocalWorkerStatus())
+        case 'set_local_worker_enabled':
+          return Promise.resolve(disabledLocalWorkerStatus())
+        case 'reset_local_worker':
+          if (args?.resetEpoch === localWorkerEpoch)
+            localWorkerEpoch++
+          return Promise.resolve({ resetEpoch: localWorkerEpoch })
+        case 'inspect_local_busy_work':
+          return Promise.resolve({ agents: [], terminals: [] })
+        case 'check_full_disk_access':
+          return Promise.resolve(true)
         case 'get_runtime_state':
           return Promise.resolve({
             shellMode: 'distributed',
             connected: true,
             hubUrl: window.location.origin,
+            localWorkerRunning: false,
+            localWorkerId: '',
             capabilities: {
               mode: 'tauri-desktop-distributed',
               tunnels: true,
+              localWorker: true,
               appControl: true,
               windowControl: true,
               systemPermissions: true,

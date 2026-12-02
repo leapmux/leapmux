@@ -60,7 +60,11 @@ message Request {
     StartBrowserAuthRequest start_browser_auth = 35;
     CancelBrowserAuthRequest cancel_browser_auth = 36;
     CancelProxyHttpRequest cancel_proxy_http = 37;
-    InspectSoloBusyWorkRequest inspect_solo_busy_work = 38;
+    InspectLocalBusyWorkRequest inspect_local_busy_work = 38;
+    GetLocalWorkerStatusRequest get_local_worker_status = 39;
+    SetLocalWorkerEnabledRequest set_local_worker_enabled = 40;
+    ReconcileLocalWorkerRequest reconcile_local_worker = 41;
+    ResetLocalWorkerRequest reset_local_worker = 42;
   }
 }
 
@@ -128,7 +132,7 @@ message ResetTunnelsRequest {
   string channel_epoch = 1;
 }
 message ShutdownRequest {}
-message InspectSoloBusyWorkRequest {}
+message InspectLocalBusyWorkRequest {}
 message CliPathStatusRequest {}
 
 // CliInstallSymlinkRequest creates the on-PATH symlink for the bundled
@@ -274,13 +278,17 @@ message Response {
     CliInstallSymlinkResponse cli_install_symlink = 21;
     SetDesktopBehaviorResponse set_desktop_behavior = 22;
     StartBrowserAuthResponse start_browser_auth = 23;
-    InspectSoloBusyWorkResponse inspect_solo_busy_work = 24;
+    InspectLocalBusyWorkResponse inspect_local_busy_work = 24;
+    GetLocalWorkerStatusResponse get_local_worker_status = 25;
+    SetLocalWorkerEnabledResponse set_local_worker_enabled = 26;
+    ReconcileLocalWorkerResponse reconcile_local_worker = 27;
+    ResetLocalWorkerResponse reset_local_worker = 28;
   }
 }
 
-// BusyAgentWork describes one local solo-mode agent whose active turn,
-// pending prompt, background task, or child agent would be stopped by quitting
-// or switching mode.
+// BusyAgentWork describes one local Worker agent whose active turn,
+// pending prompt, background task, or child agent would be stopped by quitting,
+// switching mode, stopping the local Worker, or signing out.
 message BusyAgentWork {
   string tab_id = 1;
   string title = 2;
@@ -300,7 +308,7 @@ message BusyTerminalWork {
   int32 total_count = 4;
 }
 
-message InspectSoloBusyWorkResponse {
+message InspectLocalBusyWorkResponse {
   repeated BusyAgentWork agents = 1;
   repeated BusyTerminalWork terminals = 2;
 }
@@ -433,6 +441,8 @@ message SidecarInfo {
   SidecarShellMode shell_mode = 4;
   bool connected = 5;
   string hub_url = 6;
+  bool local_worker_running = 7;
+  string local_worker_id = 8;
 }
 
 // --- Events (Go → Rust) ---
@@ -457,6 +467,9 @@ message Event {
     // (a tunnel stopped with a Worker key mismatch). It carries no tunnel or
     // account data; the webview re-reads the tunnel list to learn what changed.
     TunnelsChangedEvent tunnels_changed = 7;
+    // LocalWorkerStatusChanged notifies the webview that the Distributed
+    // opt-in local Worker changed state.
+    LocalWorkerStatusChangedEvent local_worker_status_changed = 9;
   }
   // The owner at emission time for a relay frame or close. Zero identifies
   // an event unrelated to a relay.
@@ -592,4 +605,63 @@ message TunnelInfo {
   int32 target_port = 7;
   // Set only on a stopped row: the Worker key mismatch that stopped the tunnel.
   TunnelWorkerKeyMismatch key_mismatch = 8;
+}
+
+// --- Desktop Distributed opt-in local Worker ---
+
+enum LocalWorkerState {
+  LOCAL_WORKER_STATE_UNSPECIFIED = 0;
+  LOCAL_WORKER_STATE_DISABLED = 1;
+  LOCAL_WORKER_STATE_STARTING = 2;
+  LOCAL_WORKER_STATE_CONNECTED = 3;
+  LOCAL_WORKER_STATE_RECONNECTING = 4;
+  LOCAL_WORKER_STATE_STOPPING = 5;
+  LOCAL_WORKER_STATE_ERROR = 6;
+}
+
+message LocalWorkerStatus {
+  bool enabled = 1;
+  LocalWorkerState state = 2;
+  string worker_id = 3;
+  string error_message = 4;
+  uint64 reset_epoch = 5;
+}
+
+message GetLocalWorkerStatusRequest {
+  string expected_user_id = 1;
+}
+message GetLocalWorkerStatusResponse {
+  LocalWorkerStatus status = 1;
+}
+
+// User-initiated toggle of the per-account local Worker opt-in. Persists
+// desktop-worker.json and starts or stops the local Worker.
+message SetLocalWorkerEnabledRequest {
+  string expected_user_id = 1;
+  uint64 reset_epoch = 2;
+  bool enabled = 3;
+}
+message SetLocalWorkerEnabledResponse {
+  LocalWorkerStatus status = 1;
+}
+
+// Post-sign-in session-restore reconciliation: never writes desktop-worker.json;
+// starts the local Worker only when persisted opt-in is already enabled.
+message ReconcileLocalWorkerRequest {
+  string expected_user_id = 1;
+  uint64 reset_epoch = 2;
+}
+message ReconcileLocalWorkerResponse {
+  LocalWorkerStatus status = 1;
+}
+
+message ResetLocalWorkerRequest {
+  uint64 reset_epoch = 1;
+}
+message ResetLocalWorkerResponse {
+  uint64 reset_epoch = 1;
+}
+
+message LocalWorkerStatusChangedEvent {
+  LocalWorkerStatus status = 1;
 }

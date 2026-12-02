@@ -10,7 +10,8 @@ import { GitOptions } from '~/components/shell/GitOptions'
 import { GitOptionsLoader } from '~/components/shell/GitOptionsLoader'
 import { ShellSelector } from '~/components/shell/ShellSelector'
 import { TitleInput } from '~/components/shell/TitleInput'
-import { DialogFormFooter, WorkerDialogShell } from '~/components/shell/WorkerDialogShell'
+import { WorkerCreationDialogShell } from '~/components/shell/WorkerCreationDialogShell'
+import { DialogFormFooter } from '~/components/shell/WorkerDialogShell'
 import { WorkerSelector } from '~/components/shell/WorkerSelector'
 import { createDirectoryTreeState } from '~/hooks/createDirectoryTreeState'
 import { createTitleState } from '~/hooks/createTitleState'
@@ -111,12 +112,14 @@ export const NewTerminalDialog: Component<NewTerminalDialogProps> = (props) => {
   })
 
   return (
-    <WorkerDialogShell
+    <WorkerCreationDialogShell
       title="New terminal"
+      worker={worker}
       submitting={submitting.loading()}
       error={error()}
       onSubmit={handleSubmit}
       onClose={() => props.onClose()}
+      setupNotice={<BlockedReasonNotice reason={blockedReason()} />}
       footer={(
         <DialogFormFooter
           submitting={submitting.loading()}
@@ -156,6 +159,6 @@ export const NewTerminalDialog: Component<NewTerminalDialogProps> = (props) => {
           </Show>
         )}
       />
-    </WorkerDialogShell>
+    </WorkerCreationDialogShell>
   )
 }

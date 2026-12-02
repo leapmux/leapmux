@@ -19,6 +19,7 @@ This section covers the day-to-day LeapMux workflow: organizing workspaces and s
   {{< card link="/docs/using/file-browser/" title="File Browser" icon="folder" subtitle="Browse files with live git status, previews, and inline diffs." >}}
   {{< card link="/docs/using/agent-skills/" title="Agent Skills" icon="sparkles" subtitle="Install and auto-sync curated multi-agent SKILL.md playbooks." >}}
   {{< card link="/docs/using/cli-guide/" title="CLI Guide" icon="chip" subtitle="Authenticate, script agents and terminals, stream events, and open tunnels." >}}
+  {{< card link="/docs/using/ssh-hosts/" title="SSH Hosts" icon="server" subtitle="Connect reachable Linux and Apple Silicon macOS machines over SSH with no remote pre-install." >}}
   {{< card link="/docs/using/keyboard-shortcuts/" title="Keyboard Shortcuts" icon="adjustments" subtitle="Default keybindings by context and account-synced remapping." >}}
   {{< card link="/docs/using/settings/" title="Settings & Preferences" icon="adjustments" subtitle="Appearance, fonts, notifications, desktop behavior, and device overrides." >}}
   {{< card link="/docs/using/accounts-and-apps/" title="Accounts & Connected Apps" icon="user" subtitle="Sign in, manage passkeys and recovery, and control authorized apps." >}}

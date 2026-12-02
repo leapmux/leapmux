@@ -1127,6 +1127,8 @@ describe('workerProjectionsEqual', () => {
       { version: '2' },
       { commitHash: 'def' },
       { buildTime: 'u' },
+      { sshHostsEnabled: true },
+      { sshAvailable: true },
     ]) {
       expect(workerProjectionsEqual(
         [

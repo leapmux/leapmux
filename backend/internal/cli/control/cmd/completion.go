@@ -338,62 +338,20 @@ func completeWindows(cmd *cobra.Command, _ cli.ArgSpec, toComplete string) ([]st
 
 func completionWorkerID(ctx context.Context, cmd *cobra.Command, c control.Peer) (string, error) {
 	s := newCompletionSession(ctx, cmd, c)
-	if workerID, err := s.explicitOrTabWorker(); err != nil || workerID != "" {
-		return workerID, err
-	}
-	var (
-		workersLoaded bool
-		cachedWorkers []*leapmuxv1.Worker
-		workersErr    error
-	)
-	loadWorkers := func(ctx context.Context) ([]*leapmuxv1.Worker, error) {
-		if !workersLoaded {
-			cachedWorkers, workersErr = listAllWorkers(ctx, c)
-			workersLoaded = true
-		}
-		return cachedWorkers, workersErr
-	}
-	if saved, err := control.LoadContext(); err == nil && strings.TrimSpace(saved.Worker) != "" {
-		listing := s.listing()
-		listing.Workers = loadWorkers
-		// completionWorkerID falls back to loadWorkers when saved.Worker is
-		// stale, so sharing loadWorkers avoids a second ListWorkers RPC.
-		listing.WorkersByIDPrefix = nil
-		if t, err := resolve.Canonical(ctx, listing, resolve.KindWorker, saved.Worker); err == nil {
-			return t.ID, nil
-		}
-	}
-	workers, err := loadWorkers(ctx)
-	if err != nil {
-		return "", err
-	}
-	var online []string
-	for _, w := range workers {
-		if w.GetOnline() {
-			online = append(online, w.GetId())
-		}
-	}
-	if len(online) == 1 {
-		return online[0], nil
-	}
-	return "", nil
-}
-
-func flagChanged(cmd *cobra.Command, name string) bool {
-	if cmd == nil {
-		return false
-	}
-	f := cmd.Flags().Lookup(name)
-	return f != nil && f.Changed
+	return s.resolveWorkerTargetCtx(ctx, workerTargetCompletion)
 }
 
 func isLocalCompletionWorker(cmd *cobra.Command, c control.Peer, workerID string) bool {
+	intent, err := extractWorkerTargetIntent(&cli.Invocation{Command: cmd})
+	if err != nil || intent.isSSH() {
+		return false
+	}
 	switch client := c.(type) {
 	case *control.WorkerIPCClient:
 		envWorker := strings.TrimSpace(os.Getenv(controlenv.WorkerIDVariable))
 		return envWorker != "" && envWorker == workerID
 	case *control.HubClient:
-		return locallisten.IsLocal(client.HubURL) && !flagChanged(cmd, workerFlag)
+		return locallisten.IsLocal(client.HubURL) && !intent.isExplicit() && intent.source != targetSourceContextWorker
 	default:
 		return false
 	}
@@ -405,7 +363,11 @@ func completionGitDir(cmd *cobra.Command, c control.Peer, workerID string) strin
 			return strings.TrimSpace(f.Value.String())
 		}
 	}
-	if dir := tabWorkingDirForWorker(workerID, flagChanged(cmd, workerFlag)); dir != "" {
+	intent, err := extractWorkerTargetIntent(&cli.Invocation{Command: cmd})
+	if err != nil || intent.isSSH() {
+		return ""
+	}
+	if dir := tabWorkingDirForWorker(workerID, intent.isExplicit()); dir != "" {
 		return dir
 	}
 	if isLocalCompletionWorker(cmd, c, workerID) {

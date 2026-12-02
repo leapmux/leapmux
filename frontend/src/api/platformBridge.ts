@@ -2,12 +2,14 @@ import type { WorkerTrustScope } from '~/context/AuthContext'
 import type { BuildInfo } from '~/lib/buildEnv'
 import type { TrailingDebounced } from '~/lib/debounce'
 import { fromBinary } from '@bufbuild/protobuf'
+import { createSignal } from 'solid-js'
 import { showWarnToastWithLoggedCause } from '~/components/common/Toast'
 import {
   LAUNCH_VISIBILITY_HIDDEN,
   LAUNCH_VISIBILITY_MINIMIZED,
   LAUNCH_VISIBILITY_NORMAL,
   TAURI_EVENT_APP_CONFIRM_QUIT,
+  TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED,
   TAURI_EVENT_SIDECAR_LOG,
   TAURI_IPC_HEADER_HEADERS,
   TAURI_IPC_HEADER_METHOD,
@@ -18,10 +20,15 @@ import {
   WINDOW_MODE_MAXIMIZED,
   WINDOW_MODE_NORMAL,
 } from '~/generated/contracts/desktop'
-import { BrowserAuthKind as ProtoBrowserAuthKind, ProxyHttpResponseSchema, RelayReadResponseSchema } from '~/generated/proto/leapmux/desktop/v1/frame_pb'
+import {
+  BrowserAuthKind as ProtoBrowserAuthKind,
+  ProxyHttpResponseSchema,
+  RelayReadResponseSchema,
+} from '~/generated/proto/leapmux/desktop/v1/frame_pb'
 import { arrayBufferToBase64 } from '~/lib/base64'
 import { formatHlcWire } from '~/lib/crdt/hlc'
 import { trailingDebounce } from '~/lib/debounce'
+import { formatErrorMessage } from '~/lib/errors'
 import { createLogger } from '~/lib/logger'
 import { isMac } from '~/lib/shortcuts/platform'
 import { currentWorkerTrustScope, setWorkerTrustScopeReader } from '~/lib/workerTrustScope'
@@ -31,6 +38,7 @@ export type PlatformMode = 'web' | 'tauri-desktop-solo' | 'tauri-desktop-distrib
 export interface PlatformCapabilities {
   mode: PlatformMode
   tunnels: boolean
+  localWorker: boolean
   appControl: boolean
   windowControl: boolean
   systemPermissions: boolean
@@ -174,6 +182,8 @@ export interface DesktopRuntimeState {
   shellMode: 'launcher' | 'solo' | 'distributed'
   connected: boolean
   hubUrl: string
+  localWorkerRunning: boolean
+  localWorkerId: string
   capabilities: PlatformCapabilities
 }
 
@@ -257,6 +267,24 @@ export interface ListTunnelsResult {
   channelEpoch: string
 }
 
+/** Lifecycle state of Desktop Distributed mode's opt-in local Worker. */
+export type LocalWorkerState
+  = | 'disabled'
+    | 'starting'
+    | 'connected'
+    | 'reconnecting'
+    | 'stopping'
+    | 'error'
+
+/** Snapshot of Desktop Distributed mode's opt-in local Worker and its native reset epoch. */
+export interface LocalWorkerStatus {
+  enabled: boolean
+  state: LocalWorkerState
+  workerId: string
+  errorMessage: string
+  resetEpoch: number
+}
+
 /**
  * One application the desktop machine can open a directory in.
  *
@@ -289,19 +317,19 @@ export interface BusyTerminalWork {
   totalCount: number
 }
 
-export interface SoloBusyWork {
+export interface LocalBusyWork {
   agents: BusyAgentWork[]
   terminals: BusyTerminalWork[]
 }
 
 export interface QuitConfirmEvent {
   promptId: number
-  busyWork: SoloBusyWork
+  busyWork: LocalBusyWork
 }
 
 export type SwitchModeStartResult
   = | { kind: 'proceed', switchId: number }
-    | { kind: 'confirm', promptId: number, busyWork: SoloBusyWork }
+    | { kind: 'confirm', promptId: number, busyWork: LocalBusyWork }
     | { kind: 'blocked' }
 
 function normalizePositiveId(value: unknown): number | null {
@@ -316,7 +344,7 @@ function normalizeStringArray(value: unknown): string[] {
   return value.filter((item): item is string => typeof item === 'string')
 }
 
-function normalizeSoloBusyWork(raw: unknown): SoloBusyWork {
+function normalizeLocalBusyWork(raw: unknown): LocalBusyWork {
   if (typeof raw !== 'object' || raw === null)
     return { agents: [], terminals: [] }
   const record = raw as Record<string, unknown>
@@ -398,7 +426,7 @@ export function parseQuitConfirmEvent(raw: unknown): QuitConfirmEvent | null {
   const rawBusy = record.busyWork as Record<string, unknown>
   if (!Array.isArray(rawBusy.agents) || !Array.isArray(rawBusy.terminals))
     return null
-  const busyWork = normalizeSoloBusyWork(rawBusy)
+  const busyWork = normalizeLocalBusyWork(rawBusy)
   if (busyWork.agents.length === 0 && busyWork.terminals.length === 0)
     return null
   return {
@@ -542,15 +570,127 @@ export function desktopHub(): { kind: 'solo' } | { kind: 'remote', url: string }
   return null
 }
 let runtimeStateFetch: Promise<DesktopRuntimeState> | null = null
+let runtimeStateGen = 0
 let sidecarLogListening = false
+let localWorkerStatusListening = false
+let localWorkerListenerGen = 0
+let localWorkerStatusVersion = 0
+let latestLocalWorkerResetEpoch = 0
+let localWorkerRunningState = false
+const [localWorkerIdSignal, setLocalWorkerIdSignal] = createSignal('')
+const [localWorkerStatusSignal, setLocalWorkerStatusSignal] = createSignal<LocalWorkerStatus | null>(null)
 const mobileUserAgentRegex = /android|iphone|ipad|ipod/i
 const log = createLogger('platformBridge')
 const sidecarLog = createLogger('sidecar')
+
+const LOCAL_WORKER_STATES = new Set<LocalWorkerState>([
+  'disabled',
+  'starting',
+  'connected',
+  'reconnecting',
+  'stopping',
+  'error',
+])
+
+function isLocalWorkerState(value: unknown): value is LocalWorkerState {
+  return typeof value === 'string' && LOCAL_WORKER_STATES.has(value as LocalWorkerState)
+}
+
+function isActiveLocalWorkerState(state: LocalWorkerState): boolean {
+  return state === 'starting' || state === 'connected' || state === 'reconnecting' || state === 'stopping'
+}
+
+function parseLocalWorkerResetEpoch(epoch: unknown): number {
+  if (typeof epoch !== 'number' || !Number.isSafeInteger(epoch) || epoch < 1)
+    throw new Error('Could not read the desktop local Worker session. Try again.')
+  return epoch
+}
+
+function parseLocalWorkerStatus(raw: unknown): LocalWorkerStatus | null {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw))
+    return null
+  const record = raw as Record<string, unknown>
+  if (typeof record.enabled !== 'boolean' || !isLocalWorkerState(record.state))
+    return null
+  if (typeof record.resetEpoch !== 'number' || !Number.isSafeInteger(record.resetEpoch) || record.resetEpoch < 1)
+    return null
+  return {
+    enabled: record.enabled,
+    state: record.state,
+    workerId: typeof record.workerId === 'string'
+      ? record.workerId
+      : '',
+    errorMessage: typeof record.errorMessage === 'string'
+      ? record.errorMessage
+      : '',
+    resetEpoch: record.resetEpoch,
+  }
+}
+
+function applyLocalWorkerStatus(status: LocalWorkerStatus): boolean {
+  if (status.resetEpoch < latestLocalWorkerResetEpoch)
+    return false
+  latestLocalWorkerResetEpoch = status.resetEpoch
+  const active = isActiveLocalWorkerState(status.state)
+  const nextId = active ? status.workerId : ''
+  localWorkerRunningState = active
+  localWorkerStatusVersion++
+  setLocalWorkerIdSignal(nextId)
+  setLocalWorkerStatusSignal(status)
+  if (runtimeStateCache) {
+    runtimeStateCache = {
+      ...runtimeStateCache,
+      localWorkerRunning: active,
+      localWorkerId: nextId,
+    }
+  }
+  return true
+}
+
+function clearLocalWorkerRuntimeState(nextEpoch?: number): void {
+  if (nextEpoch !== undefined && nextEpoch > latestLocalWorkerResetEpoch)
+    latestLocalWorkerResetEpoch = nextEpoch
+  localWorkerRunningState = false
+  localWorkerStatusVersion++
+  setLocalWorkerIdSignal('')
+  setLocalWorkerStatusSignal(null)
+  if (runtimeStateCache) {
+    runtimeStateCache = {
+      ...runtimeStateCache,
+      localWorkerRunning: false,
+      localWorkerId: '',
+    }
+  }
+}
+
+/**
+ * Reactive ID of Desktop Distributed mode's running local Worker, or empty when
+ * disabled, stopped, or running outside Desktop Distributed mode. Updated on
+ * `getRuntimeState()` and every `EVENT_LOCAL_WORKER_STATUS_CHANGED` event.
+ */
+export function localWorkerId(
+  caps: Pick<PlatformCapabilities, 'localWorker'> | undefined = getCapabilities(),
+): string {
+  return caps?.localWorker
+    ? localWorkerIdSignal()
+    : ''
+}
+
+/**
+ * Reactive status of Desktop Distributed mode's local Worker, or `null` before
+ * the first status read or event arrives (and after a reset). Updated on
+ * `getLocalWorkerStatus`, `setLocalWorkerEnabled`, `reconcileLocalWorker`, and
+ * every `EVENT_LOCAL_WORKER_STATUS_CHANGED` event.
+ */
+export function localWorkerStatus(): LocalWorkerStatus | null {
+  return localWorkerStatusSignal()
+}
 
 function caps(mode: PlatformMode, overrides: Partial<Omit<PlatformCapabilities, 'mode'>> = {}): PlatformCapabilities {
   return {
     mode,
     tunnels: false,
+    localWorker: false,
     appControl: false,
     windowControl: false,
     systemPermissions: false,
@@ -624,11 +764,6 @@ async function tauriInvoke<T>(
   return invoke<T>(cmd, args, options)
 }
 
-export function resetPlatformRuntimeState(): void {
-  runtimeStateCache = null
-  runtimeStateFetch = null
-}
-
 export function getCapabilities(): PlatformCapabilities {
   if (runtimeStateCache)
     return runtimeStateCache.capabilities
@@ -662,32 +797,80 @@ function installSidecarLogListener(): void {
   })
 }
 
+function installLocalWorkerStatusListener(): void {
+  if (localWorkerStatusListening || !isTauriApp())
+    return
+  localWorkerStatusListening = true
+  const gen = localWorkerListenerGen
+
+  void loadTauriEvents().then(({ listen }) => {
+    if (gen !== localWorkerListenerGen)
+      return undefined
+    return listen<unknown>(TAURI_EVENT_LOCAL_WORKER_STATUS_CHANGED, (event) => {
+      if (gen !== localWorkerListenerGen)
+        return
+      const status = parseLocalWorkerStatus(event.payload)
+      if (!status)
+        return
+      applyLocalWorkerStatus(status)
+    })
+  }).catch(() => {
+    if (gen === localWorkerListenerGen)
+      localWorkerStatusListening = false
+  })
+}
+
 export async function getRuntimeState(): Promise<DesktopRuntimeState> {
   if (!isTauriApp()) {
     return {
       shellMode: 'distributed',
       connected: true,
       hubUrl: window.location.origin,
+      localWorkerRunning: false,
+      localWorkerId: '',
       capabilities: WEB_CAPABILITIES,
     }
   }
 
   installSidecarLogListener()
+  installLocalWorkerStatusListener()
 
   if (runtimeStateCache)
     return runtimeStateCache
-  runtimeStateFetch ??= tauriInvoke<DesktopRuntimeState>('get_runtime_state')
-    .then((state) => {
-      runtimeStateCache = state
-      runtimeStateFetch = null
-      return state
-    })
+  if (!runtimeStateFetch) {
+    const fetchGen = runtimeStateGen
+    const fetchVersion = localWorkerStatusVersion
+    const pending = tauriInvoke<DesktopRuntimeState>('get_runtime_state')
+      .then((raw) => {
+        const rawId = typeof raw.localWorkerId === 'string'
+          ? raw.localWorkerId
+          : ''
+        const rawRunning = raw.localWorkerRunning ?? Boolean(rawId)
+        const state: DesktopRuntimeState = {
+          ...raw,
+          localWorkerRunning: rawRunning,
+          localWorkerId: rawRunning ? rawId : '',
+        }
+        if (fetchGen !== runtimeStateGen)
+          return state
+        if (localWorkerStatusVersion === fetchVersion) {
+          localWorkerRunningState = state.localWorkerRunning
+          setLocalWorkerIdSignal(state.localWorkerId)
+        }
+        else {
+          state.localWorkerRunning = localWorkerRunningState
+          state.localWorkerId = localWorkerIdSignal()
+        }
+        runtimeStateCache = state
+        return state
+      })
+      .finally(() => {
+        if (runtimeStateFetch === pending)
+          runtimeStateFetch = null
+      })
+    runtimeStateFetch = pending
+  }
   return runtimeStateFetch
-}
-
-export async function refreshRuntimeState(): Promise<DesktopRuntimeState> {
-  resetPlatformRuntimeState()
-  return getRuntimeState()
 }
 
 /** Minimal shape of the Tauri window needed to derive the display mode. */
@@ -1176,61 +1359,33 @@ export function observeWindowMode(onChange: (mode: WindowMode) => void): () => v
 
 type TauriInvoke = typeof import('@tauri-apps/api/core')['invoke']
 
-interface TunnelReset {
+interface PendingSidecarReset<TEpoch> {
   outgoingUserId: string
-  channelEpoch: string | undefined
+  epoch: TEpoch | undefined
   attempt: Promise<void>
   failed: boolean
 }
 
-interface ScopedTunnelReads {
+interface ScopedSidecarReads<TList, TEpoch> {
   scope: WorkerTrustScope
-  inFlight: Promise<ListTunnelsResult> | undefined
-  channelEpoch: string | undefined
+  inFlight: Promise<TList> | undefined
+  epoch: TEpoch | undefined
 }
 
-let scopedTunnelReads: ScopedTunnelReads | undefined
-let pendingTunnelReset: TunnelReset | undefined
-let tunnelResetFailure: unknown | null = null
-const tunnelResetListeners = new Set<(failure: unknown | null) => void>()
-
-function deliverTunnelResetStatus(listener: (failure: unknown | null) => void, failure: unknown | null): void {
-  try {
-    listener(failure)
-  }
-  catch (err) {
-    log.warn('desktop tunnel reset status listener failed', err)
-  }
+interface ScopedSidecarSessionConfig<TList, TEpoch> {
+  isAvailable: () => boolean
+  resolveAvailable?: () => Promise<boolean>
+  unavailableMessage: string
+  accountChangedMessage: string
+  resetRetryMessage: string
+  emptyListing: () => TList
+  readNative: (invoke: TauriInvoke, expectedUserId: string) => Promise<TList>
+  epochOf: (listing: TList) => TEpoch
+  invokeReset: (invoke: TauriInvoke, epoch: TEpoch) => Promise<void>
+  onResetStatusChange?: (failure: unknown | null) => void
 }
 
-function publishTunnelResetFailure(failure: unknown | null): void {
-  tunnelResetFailure = failure
-  for (const listener of tunnelResetListeners)
-    deliverTunnelResetStatus(listener, failure)
-}
-
-function onTunnelResetStatusChange(listener: (failure: unknown | null) => void): () => void {
-  tunnelResetListeners.add(listener)
-  deliverTunnelResetStatus(listener, tunnelResetFailure)
-  return () => tunnelResetListeners.delete(listener)
-}
-
-function setTunnelTrustScope(readScope: () => WorkerTrustScope): () => void {
-  const dispose = setWorkerTrustScopeReader(readScope)
-  return () => {
-    dispose()
-    scopedTunnelReads = undefined
-  }
-}
-
-function requireTunnelAccount(scope: WorkerTrustScope): string {
-  scope.signal.throwIfAborted()
-  if (!scope.userId || scope !== currentWorkerTrustScope())
-    throw new Error('The account changed. Open the tunnel action again.')
-  return scope.userId
-}
-
-async function invokeTunnel<T>(invoke: TauriInvoke, command: string, args: Record<string, unknown>): Promise<T> {
+async function invokeSidecar<T>(invoke: TauriInvoke, command: string, args: Record<string, unknown>): Promise<T> {
   try {
     return await invoke<T>(command, args)
   }
@@ -1241,123 +1396,366 @@ async function invokeTunnel<T>(invoke: TauriInvoke, command: string, args: Recor
   }
 }
 
-async function readNativeTunnels(invoke: TauriInvoke, expectedUserId: string): Promise<ListTunnelsResult> {
-  const result = await invokeTunnel<ListTunnelsResult>(invoke, 'list_tunnels', { expectedUserId })
-  if (!result?.channelEpoch || !Array.isArray(result.tunnels))
-    throw new Error('Could not read the desktop tunnel session. Try again.')
-  return result
-}
+function createScopedSidecarSession<TList, TEpoch>(cfg: ScopedSidecarSessionConfig<TList, TEpoch>) {
+  let scopedReads: ScopedSidecarReads<TList, TEpoch> | undefined
+  let pendingReset: PendingSidecarReset<TEpoch> | undefined
 
-async function readScopedTunnels(invoke: TauriInvoke, scope: WorkerTrustScope): Promise<ListTunnelsResult> {
-  const expectedUserId = requireTunnelAccount(scope)
-  const reads = scopedTunnelReads?.scope === scope
-    ? scopedTunnelReads
-    : (scopedTunnelReads = { scope, inFlight: undefined, channelEpoch: undefined })
-  const precedingRead = reads.inFlight
-  // Native epochs are opaque and native handlers can run in a different order
-  // from dispatch. Finish the preceding native read before taking this snapshot.
-  const read = (async () => {
-    if (precedingRead) {
-      await precedingRead.catch(() => undefined)
-      requireTunnelAccount(scope)
+  function requireAccount(scope: WorkerTrustScope): string {
+    scope.signal.throwIfAborted()
+    if (!scope.userId || scope !== currentWorkerTrustScope())
+      throw new Error(cfg.accountChangedMessage)
+    return scope.userId
+  }
+
+  async function readScoped(invoke: TauriInvoke, scope: WorkerTrustScope): Promise<TList> {
+    const expectedUserId = requireAccount(scope)
+    const reads = scopedReads?.scope === scope
+      ? scopedReads
+      : (scopedReads = { scope, inFlight: undefined, epoch: undefined })
+    const precedingRead = reads.inFlight
+    // Native epochs are opaque and native handlers can run in a different order
+    // from dispatch. Finish the preceding native read before taking this snapshot.
+    const read = (async () => {
+      if (precedingRead) {
+        await precedingRead.catch(() => undefined)
+        requireAccount(scope)
+      }
+      reads.epoch = undefined
+      return cfg.readNative(invoke, expectedUserId)
+    })()
+    reads.inFlight = read
+
+    let result: TList
+    try {
+      result = await read
     }
-    reads.channelEpoch = undefined
-    return readNativeTunnels(invoke, expectedUserId)
-  })()
-  reads.inFlight = read
+    finally {
+      if (reads.inFlight === read)
+        reads.inFlight = undefined
+      requireAccount(scope)
+    }
+    reads.epoch = cfg.epochOf(result)
+    return result
+  }
 
-  let result: ListTunnelsResult
+  async function performReset(reset: PendingSidecarReset<TEpoch>): Promise<void> {
+    try {
+      if (cfg.resolveAvailable && !(await cfg.resolveAvailable())) {
+        if (pendingReset === reset) {
+          pendingReset = undefined
+          cfg.onResetStatusChange?.(null)
+        }
+        return
+      }
+      if (pendingReset !== reset)
+        return
+      const { invoke } = await loadTauriCore()
+      // This read belongs to the retired account. It bypasses the barrier and
+      // contributes only the epoch to the reset. A retry reuses that epoch.
+      reset.epoch ??= cfg.epochOf(await cfg.readNative(invoke, reset.outgoingUserId))
+      if (pendingReset !== reset)
+        return
+      await cfg.invokeReset(invoke, reset.epoch)
+      if (pendingReset === reset) {
+        pendingReset = undefined
+        cfg.onResetStatusChange?.(null)
+      }
+    }
+    catch (cause) {
+      if (pendingReset !== reset)
+        return
+      reset.failed = true
+      const failure = new Error(cfg.resetRetryMessage, { cause })
+      cfg.onResetStatusChange?.(failure)
+      throw failure
+    }
+  }
+
+  async function waitForReset(explicit: boolean): Promise<void> {
+    const reset = pendingReset
+    if (!reset)
+      return
+    if (reset.failed && explicit) {
+      reset.failed = false
+      reset.attempt = performReset(reset)
+    }
+    await reset.attempt
+  }
+
+  async function reset(outgoing: WorkerTrustScope): Promise<void> {
+    if (!cfg.isAvailable() || !outgoing.userId)
+      return
+    // While a reset blocks admission, an intervening identity cannot own a
+    // resource in the successor epoch. Every transition during that wait shares
+    // the original reset and its captured epoch.
+    if (pendingReset) {
+      await waitForReset(false)
+      return
+    }
+    const nextReset: PendingSidecarReset<TEpoch> = {
+      outgoingUserId: outgoing.userId,
+      // An outstanding read can have observed a newer epoch. Take a private
+      // snapshot without waiting for a retired account's list queue.
+      epoch: scopedReads?.scope === outgoing && !scopedReads.inFlight
+        ? scopedReads.epoch
+        : undefined,
+      failed: false,
+      attempt: Promise.resolve(),
+    }
+    scopedReads = undefined
+    pendingReset = nextReset
+    nextReset.attempt = performReset(nextReset)
+    await nextReset.attempt
+  }
+
+  async function list(scope: WorkerTrustScope): Promise<TList> {
+    if (!cfg.isAvailable())
+      return cfg.emptyListing()
+    requireAccount(scope)
+    try {
+      await waitForReset(false)
+      if (cfg.resolveAvailable && !(await cfg.resolveAvailable()))
+        return cfg.emptyListing()
+      requireAccount(scope)
+      const { invoke } = await loadTauriCore()
+      return await readScoped(invoke, scope)
+    }
+    finally {
+      requireAccount(scope)
+    }
+  }
+
+  async function withScopedListing<T>(
+    scope: WorkerTrustScope,
+    action: (invoke: TauriInvoke, listing: TList, expectedUserId: string) => Promise<T>,
+  ): Promise<T> {
+    if (!cfg.isAvailable())
+      throw new Error(cfg.unavailableMessage)
+    requireAccount(scope)
+    try {
+      await waitForReset(true)
+      if (cfg.resolveAvailable && !(await cfg.resolveAvailable()))
+        throw new Error(cfg.unavailableMessage)
+      requireAccount(scope)
+      const { invoke } = await loadTauriCore()
+      const listing = await readScoped(invoke, scope)
+      const expectedUserId = requireAccount(scope)
+      return await action(invoke, listing, expectedUserId)
+    }
+    finally {
+      requireAccount(scope)
+    }
+  }
+
+  function clearState(): void {
+    scopedReads = undefined
+    pendingReset = undefined
+  }
+
+  return {
+    requireAccount,
+    reset,
+    retryReset: () => waitForReset(true),
+    list,
+    withScopedListing,
+    clearReads: () => {
+      scopedReads = undefined
+    },
+    clearState,
+    resetForTests: clearState,
+  }
+}
+
+let tunnelResetFailure: unknown | null = null
+let localWorkerResetFailure: unknown | null = null
+const desktopResetListeners = new Set<(failure: unknown | null) => void>()
+
+function currentDesktopResetFailure(): unknown | null {
+  if (tunnelResetFailure !== null && localWorkerResetFailure !== null) {
+    return new Error(
+      `${formatErrorMessage(tunnelResetFailure, 'Desktop tunnel cleanup did not finish.')} ${formatErrorMessage(localWorkerResetFailure, 'Desktop local Worker cleanup did not finish.')}`,
+    )
+  }
+  return tunnelResetFailure ?? localWorkerResetFailure
+}
+
+function deliverDesktopResetStatus(listener: (failure: unknown | null) => void, failure: unknown | null): void {
   try {
-    result = await read
+    listener(failure)
   }
-  finally {
-    if (reads.inFlight === read)
-      reads.inFlight = undefined
-    requireTunnelAccount(scope)
-  }
-  reads.channelEpoch = result.channelEpoch
-  return result
-}
-
-async function performTunnelReset(reset: TunnelReset): Promise<void> {
-  try {
-    const { invoke } = await loadTauriCore()
-    // This read belongs to the retired account. It bypasses the barrier and
-    // contributes only the epoch to the reset. A retry reuses that epoch.
-    reset.channelEpoch ??= (await readNativeTunnels(invoke, reset.outgoingUserId)).channelEpoch
-    await invokeTunnel<void>(invoke, 'reset_tunnels', { channelEpoch: reset.channelEpoch })
-    pendingTunnelReset = undefined
-    publishTunnelResetFailure(null)
-  }
-  catch (cause) {
-    reset.failed = true
-    const failure = new Error('Retry the tunnel action to finish the desktop tunnel reset.', { cause })
-    publishTunnelResetFailure(failure)
-    throw failure
+  catch (err) {
+    log.warn('desktop reset status listener failed', err)
   }
 }
 
-async function resetTunnels(outgoing: WorkerTrustScope): Promise<void> {
-  if (!isTauriApp() || !outgoing.userId)
+function broadcastDesktopResetStatus(): void {
+  const failure = currentDesktopResetFailure()
+  for (const listener of desktopResetListeners)
+    deliverDesktopResetStatus(listener, failure)
+}
+
+function publishTunnelResetFailure(failure: unknown | null): void {
+  if (tunnelResetFailure === failure)
     return
-  // While a reset blocks admission, an intervening identity cannot own a
-  // tunnel in the successor epoch. Every transition during that wait shares
-  // the original reset and its captured epoch.
-  if (pendingTunnelReset) {
-    await waitForTunnelReset(false)
+  tunnelResetFailure = failure
+  broadcastDesktopResetStatus()
+}
+
+function publishLocalWorkerResetFailure(failure: unknown | null): void {
+  if (localWorkerResetFailure === failure)
     return
-  }
-  const reset: TunnelReset = {
-    outgoingUserId: outgoing.userId,
-    // An outstanding read can have observed a newer epoch. Take a private
-    // snapshot without waiting for a retired account's list queue.
-    channelEpoch: scopedTunnelReads?.scope === outgoing && !scopedTunnelReads.inFlight
-      ? scopedTunnelReads.channelEpoch
-      : undefined,
-    failed: false,
-    attempt: Promise.resolve(),
-  }
-  scopedTunnelReads = undefined
-  pendingTunnelReset = reset
-  reset.attempt = performTunnelReset(reset)
-  await reset.attempt
+  localWorkerResetFailure = failure
+  broadcastDesktopResetStatus()
 }
 
-async function waitForTunnelReset(explicit: boolean): Promise<void> {
-  const reset = pendingTunnelReset
-  if (!reset)
-    return
-  if (reset.failed && explicit) {
-    reset.failed = false
-    reset.attempt = performTunnelReset(reset)
-  }
-  await reset.attempt
+function onDesktopResetStatusChange(listener: (failure: unknown | null) => void): () => void {
+  desktopResetListeners.add(listener)
+  deliverDesktopResetStatus(listener, currentDesktopResetFailure())
+  return () => desktopResetListeners.delete(listener)
 }
 
-async function retryTunnelReset(): Promise<void> {
-  await waitForTunnelReset(true)
+const DISABLED_LOCAL_WORKER_STATUS: LocalWorkerStatus = {
+  enabled: false,
+  state: 'disabled',
+  workerId: '',
+  errorMessage: '',
+  resetEpoch: 0,
 }
 
-async function mutateTunnels<T>(
+const tunnelSession = createScopedSidecarSession<ListTunnelsResult, string>({
+  isAvailable: () => isTauriApp(),
+  unavailableMessage: 'Desktop tunnels are unavailable in this runtime.',
+  accountChangedMessage: 'The account changed. Open the tunnel action again.',
+  resetRetryMessage: 'Retry the tunnel action to finish the desktop tunnel reset.',
+  emptyListing: () => ({ tunnels: [], channelEpoch: '' }),
+  readNative: async (invoke, expectedUserId) => {
+    const result = await invokeSidecar<ListTunnelsResult>(invoke, 'list_tunnels', { expectedUserId })
+    if (!result?.channelEpoch || !Array.isArray(result.tunnels))
+      throw new Error('Could not read the desktop tunnel session. Try again.')
+    return result
+  },
+  epochOf: listing => listing.channelEpoch,
+  invokeReset: async (invoke, channelEpoch) => {
+    await invokeSidecar<void>(invoke, 'reset_tunnels', { channelEpoch })
+  },
+  onResetStatusChange: publishTunnelResetFailure,
+})
+
+const localWorkerSession = createScopedSidecarSession<LocalWorkerStatus, number>({
+  isAvailable: () => isTauriApp() && !isMobileViewport() && (runtimeStateCache === null || runtimeStateCache.capabilities.localWorker),
+  resolveAvailable: async () => {
+    if (!isTauriApp() || isMobileViewport())
+      return false
+    const state = runtimeStateCache ?? await getRuntimeState()
+    return state.capabilities.localWorker
+  },
+  unavailableMessage: 'Desktop local Worker is unavailable in this runtime.',
+  accountChangedMessage: 'The account changed. Open the local Worker action again.',
+  resetRetryMessage: 'Retry desktop cleanup to finish stopping the local Worker.',
+  emptyListing: () => ({ ...DISABLED_LOCAL_WORKER_STATUS }),
+  readNative: async (invoke, expectedUserId) => {
+    const raw = await invokeSidecar<unknown>(invoke, 'get_local_worker_status', { expectedUserId })
+    const status = parseLocalWorkerStatus(raw)
+    if (!status)
+      throw new Error('Could not read the desktop local Worker session. Try again.')
+    return status
+  },
+  epochOf: status => status.resetEpoch,
+  invokeReset: async (invoke, resetEpoch) => {
+    const raw = await invokeSidecar<unknown>(invoke, 'reset_local_worker', {
+      resetEpoch,
+    })
+    const record = typeof raw === 'object' && raw !== null
+      ? raw as Record<string, unknown>
+      : null
+    const nextEpoch = parseLocalWorkerResetEpoch(record?.resetEpoch)
+    clearLocalWorkerRuntimeState(nextEpoch)
+  },
+  onResetStatusChange: publishLocalWorkerResetFailure,
+})
+
+async function mutateLocalWorker(
   scope: WorkerTrustScope,
-  mutate: (invoke: TauriInvoke, listing: ListTunnelsResult) => Promise<T>,
-): Promise<T> {
-  requireTunnelAccount(scope)
-  try {
-    await waitForTunnelReset(true)
-    const { invoke } = await loadTauriCore()
-    const listing = await readScopedTunnels(invoke, scope)
-    requireTunnelAccount(scope)
-    return await mutate(invoke, listing)
+  command: 'set_local_worker_enabled' | 'reconcile_local_worker',
+  extraArgs?: Record<string, unknown>,
+): Promise<LocalWorkerStatus> {
+  installLocalWorkerStatusListener()
+  const versionBefore = localWorkerStatusVersion
+  const status = await localWorkerSession.withScopedListing(scope, async (invoke, listing, expectedUserId) => {
+    const raw = await invokeSidecar<unknown>(invoke, command, {
+      expectedUserId,
+      resetEpoch: listing.resetEpoch,
+      ...extraArgs,
+    })
+    const parsed = parseLocalWorkerStatus(raw)
+    if (!parsed)
+      throw new Error('Could not read the desktop local Worker session. Try again.')
+    return parsed
+  })
+  if (localWorkerStatusVersion === versionBefore)
+    applyLocalWorkerStatus(status)
+  return status
+}
+
+async function retryDesktopReset(): Promise<void> {
+  const results = await Promise.allSettled([
+    tunnelSession.retryReset(),
+    localWorkerSession.retryReset(),
+  ])
+  for (const result of results) {
+    if (result.status === 'rejected')
+      throw result.reason
   }
-  finally {
-    requireTunnelAccount(scope)
+}
+
+function setWorkerTrustScope(readScope: () => WorkerTrustScope): () => void {
+  const dispose = setWorkerTrustScopeReader(readScope)
+  return () => {
+    dispose()
+    tunnelSession.clearReads()
+    localWorkerSession.clearReads()
   }
+}
+
+export function resetPlatformRuntimeState(): void {
+  runtimeStateGen++
+  runtimeStateCache = null
+  runtimeStateFetch = null
+  latestLocalWorkerResetEpoch = 0
+  localWorkerRunningState = false
+  localWorkerStatusVersion++
+  setLocalWorkerIdSignal('')
+  setLocalWorkerStatusSignal(null)
+  localWorkerSession.clearState()
+  publishLocalWorkerResetFailure(null)
+}
+
+export async function refreshRuntimeState(): Promise<DesktopRuntimeState> {
+  resetPlatformRuntimeState()
+  return getRuntimeState()
+}
+
+export function resetDesktopBridgeStateForTests(): void {
+  tunnelSession.resetForTests()
+  localWorkerSession.resetForTests()
+  localWorkerListenerGen++
+  localWorkerStatusListening = false
+  latestLocalWorkerResetEpoch = 0
+  localWorkerRunningState = false
+  setLocalWorkerIdSignal('')
+  setLocalWorkerStatusSignal(null)
+  const hadFailure = tunnelResetFailure !== null || localWorkerResetFailure !== null
+  tunnelResetFailure = null
+  localWorkerResetFailure = null
+  if (hadFailure)
+    broadcastDesktopResetStatus()
 }
 
 export const platformBridge = {
   getCapabilities,
   getRuntimeState,
+  localWorkerId,
+  localWorkerStatus,
   fileSaveOpen,
   fileSaveOpenDialog,
   fileSaveWrite,
@@ -1490,6 +1888,8 @@ export const platformBridge = {
     }
   },
   async checkFullDiskAccess(): Promise<boolean> {
+    if (!isTauriApp() || !getCapabilities().systemPermissions)
+      return true
     return tauriInvoke('check_full_disk_access')
   },
   async openNoticeWindow(): Promise<void> {
@@ -1573,17 +1973,17 @@ export const platformBridge = {
         callback(parsed)
     })
   },
-  setTunnelTrustScope,
-  onTunnelResetStatusChange,
-  resetTunnels,
-  retryTunnelReset,
+  setWorkerTrustScope,
+  onDesktopResetStatusChange,
+  resetTunnels: (outgoing: WorkerTrustScope) => tunnelSession.reset(outgoing),
+  retryDesktopReset,
   createTunnel(config: TunnelConfig, scope: WorkerTrustScope, resolveTrust: () => Promise<string>): Promise<CreateTunnelResult> {
-    return mutateTunnels(scope, async (invoke, { channelEpoch }) => {
+    return tunnelSession.withScopedListing(scope, async (invoke, { channelEpoch }) => {
       const expectedWorkerKeysHex = await resolveTrust()
-      const expectedUserId = requireTunnelAccount(scope)
+      const expectedUserId = tunnelSession.requireAccount(scope)
       if (!expectedWorkerKeysHex)
         throw new Error('Could not read a verified Worker key. Try again.')
-      return invokeTunnel<CreateTunnelResult>(invoke, 'create_tunnel', {
+      return invokeSidecar<CreateTunnelResult>(invoke, 'create_tunnel', {
         config: {
           ...config,
           expectedWorkerKeysHex,
@@ -1594,37 +1994,54 @@ export const platformBridge = {
     })
   },
   deleteTunnel(tunnelId: string, scope: WorkerTrustScope): Promise<void> {
-    return mutateTunnels(scope, async (invoke, { channelEpoch }) => {
-      await invokeTunnel<void>(invoke, 'delete_tunnel', {
+    return tunnelSession.withScopedListing(scope, async (invoke, { channelEpoch }) => {
+      await invokeSidecar<void>(invoke, 'delete_tunnel', {
         tunnelId,
         channelEpoch,
-        expectedUserId: requireTunnelAccount(scope),
+        expectedUserId: tunnelSession.requireAccount(scope),
       })
     })
   },
   deleteTunnels(workerId: string, scope: WorkerTrustScope): Promise<PromiseSettledResult<void>[]> {
-    return mutateTunnels(scope, (invoke, { tunnels, channelEpoch }) => {
-      const expectedUserId = requireTunnelAccount(scope)
+    return tunnelSession.withScopedListing(scope, (invoke, { tunnels, channelEpoch }) => {
+      const expectedUserId = tunnelSession.requireAccount(scope)
       return Promise.allSettled(tunnels
         .filter(tunnel => tunnel.workerId === workerId)
-        .map(tunnel => invokeTunnel<void>(invoke, 'delete_tunnel', {
+        .map(tunnel => invokeSidecar<void>(invoke, 'delete_tunnel', {
           tunnelId: tunnel.id,
           channelEpoch,
           expectedUserId,
         })))
     })
   },
-  async listTunnels(scope: WorkerTrustScope): Promise<ListTunnelsResult> {
+  listTunnels(scope: WorkerTrustScope): Promise<ListTunnelsResult> {
+    return tunnelSession.list(scope)
+  },
+  resetLocalWorker: (outgoing: WorkerTrustScope) => localWorkerSession.reset(outgoing),
+  async getLocalWorkerStatus(scope: WorkerTrustScope): Promise<LocalWorkerStatus> {
+    installLocalWorkerStatusListener()
+    const versionBefore = localWorkerStatusVersion
+    const status = await localWorkerSession.list(scope)
+    if (status.resetEpoch > 0 && localWorkerStatusVersion === versionBefore)
+      applyLocalWorkerStatus(status)
+    return status
+  },
+  setLocalWorkerEnabled(scope: WorkerTrustScope, enabled: boolean): Promise<LocalWorkerStatus> {
+    return mutateLocalWorker(scope, 'set_local_worker_enabled', { enabled })
+  },
+  reconcileLocalWorker(scope: WorkerTrustScope): Promise<LocalWorkerStatus> {
+    return mutateLocalWorker(scope, 'reconcile_local_worker')
+  },
+  async inspectLocalBusyWork(): Promise<LocalBusyWork> {
     if (!isTauriApp())
-      return { tunnels: [], channelEpoch: '' }
-    requireTunnelAccount(scope)
+      return { agents: [], terminals: [] }
     try {
-      await waitForTunnelReset(false)
-      const { invoke } = await loadTauriCore()
-      return await readScopedTunnels(invoke, scope)
+      const raw = await tauriInvoke<unknown>('inspect_local_busy_work')
+      return normalizeLocalBusyWork(raw)
     }
-    finally {
-      requireTunnelAccount(scope)
+    catch (err) {
+      log.warn('inspect_local_busy_work failed', err)
+      return { agents: [], terminals: [] }
     }
   },
   async listExternalApps(refresh = false): Promise<ExternalApp[]> {

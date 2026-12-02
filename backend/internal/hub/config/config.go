@@ -802,8 +802,7 @@ func NewFlags(opts LoadOptions) *Flags {
 		defaults:   make(map[string]interface{}, len(allFlags)),
 	}
 	for _, fd := range allFlags {
-		// Always add to defaults. One assignment, not a four-arm switch: the
-		// value already carries its own type.
+		// Always add to defaults so env vars and config files reach every key.
 		f.defaults[fd.koanfKey] = fd.value
 
 		// Register CLI flag only if allowed.

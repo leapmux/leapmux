@@ -19,8 +19,11 @@ Do not confuse at-rest encryption with end-to-end encryption (E2EE):
 | **Sensitive Hub user data & configuration** (password hashes, user preferences, pending email tokens, session IP/user agent, workspace titles & section names, synced layout state & operation batches, tab publication payloads, OAuth provider configs & client secrets, OAuth app registrations & short-lived auth codes, API/delegation token metadata & scopes, passkey public keys & metadata, Hub settings & setting secrets) | Hub database (`hub.db` or external SQL backend) | **Encrypted** with `XChaCha20-Poly1305` using `encryption.key` and per-row/column additional authenticated data (AAD). Account passwords are also hashed with `Argon2id` before encryption. |
 | **Bearer secrets** (session secrets, Worker auth tokens, registration keys, OAuth authorization codes, API/delegation token secrets, confidential app client secrets) | Hub database (device codes live in Hub memory only) | **One-way `HMAC-SHA256` digest** keyed by the dedicated token pepper inside `encryption.key`. No plaintext secret is stored. |
 | **Routing, lookup, and indexing metadata** (IDs, foreign keys, usernames, emails, display names, timestamps, status ordinals, counters, passkey credential IDs & sign counts, Worker pinned public keys) | Hub database | **Unencrypted** — required for SQL lookups, joins, sorting, uniqueness checks, or public key verification. |
-| **Agent transcripts, terminal output, worktree state** | Worker SQLite (`worker.db`) | Unencrypted local SQLite (mode `0600`) on the Worker host. |
+| **Agent transcripts, terminal output, worktree state, saved SSH host configs** | Worker SQLite (`worker.db`) | Unencrypted local SQLite (mode `0600`) on the Worker host. Saved SSH host rows hold connection metadata and identity file paths only — zero SSH private keys or passphrases. |
 | **Worker private E2EE keys & Hub auth token** | Worker `state.json` (and `pending-registration.json` during registration) | Unencrypted JSON (mode `0600`) — protect as a secret. |
+| **Zero-gateway CLI SSH host records** | Control CLI `<ConfigDir>/ssh-hosts.json` | Unencrypted JSON (mode `0600`, config metadata only — no SSH secrets). |
+| **SSH-bootstrapped remote Worker state** | Remote `~/.local/share/leapmux/ssh-worker/{bin,hubs/<host-key>,ephemeral}/` | Same per-Worker SQLite (`worker.db`) and `state.json` (mode `0600`) on the remote host, isolated per owner and SSH host record; `ephemeral/` is removed on CLI exit. |
+| **OpenSSH host-key trust** | Gateway Worker or local CLI `~/.ssh/known_hosts` (or `LEAPMUX_SSH_KNOWN_HOSTS`) | Standard OpenSSH `known_hosts` file owned by the OS user running `ssh`. |
 
 ### What stays in the browser
 
@@ -169,7 +172,7 @@ flowchart TD
 1. **Hub database:** for SQLite, stop the Hub first (or use a SQLite online-backup tool; if copying live, copy `hub.db-wal` and `hub.db-shm` too). For PostgreSQL, MySQL, or compatible SQL servers, use standard database dump tooling (`pg_dump`, `mysqldump`).
 2. **`encryption.key`:** copy at the same time as the database and encrypt backups at rest.
 3. **Each Worker's `state.json`:** preserves the Worker's ID, Hub auth token, and E2EE private keys across host rebuilds (also keep `pending-registration.json` if a registration is in progress).
-4. **Each Worker's `worker.db` (optional):** preserves local agent transcripts and terminal scrollback.
+4. **Each Worker's `worker.db` (optional):** preserves local agent transcripts, terminal scrollback, and saved SSH host records on gateway Workers. (In zero-gateway CLI setups, back up `<ConfigDir>/ssh-hosts.json` if you want to retain saved CLI SSH entries.)
 
 ### Restore runbook
 

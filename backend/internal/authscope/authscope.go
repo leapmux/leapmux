@@ -466,6 +466,34 @@ func EveryGrantableScope() ScopeSet {
 	return set
 }
 
+// delegationCeiling is the widest grant a process spawned inside a Worker tab
+// or quake terminal may reach -- both on Hub/sibling-Worker delegation bearers
+// (hub/auth.CeilingFor) and on same-Worker local IPC calls (channel.LocalIPCCaller).
+//
+// Keeping one definition in authscope prevents same-Worker local IPC from
+// drifting wider than cross-Worker delegation: an agent acting on untrusted
+// prompts can never administer the Hub, touch account credentials, or invoke
+// SCOPE_WORKER_ADMIN procedures (such as mutating SSH host connections).
+var delegationCeiling = MustNew(
+	leapmuxv1.Scope_SCOPE_WORKSPACE_READ,
+	leapmuxv1.Scope_SCOPE_WORKSPACE_WRITE,
+	leapmuxv1.Scope_SCOPE_WORKER_READ,
+	leapmuxv1.Scope_SCOPE_AGENT_READ,
+	leapmuxv1.Scope_SCOPE_AGENT_WRITE,
+	leapmuxv1.Scope_SCOPE_TERMINAL_READ,
+	leapmuxv1.Scope_SCOPE_TERMINAL_WRITE,
+	leapmuxv1.Scope_SCOPE_FILE_READ,
+	leapmuxv1.Scope_SCOPE_GIT_READ,
+	leapmuxv1.Scope_SCOPE_GIT_WRITE,
+	leapmuxv1.Scope_SCOPE_TUNNEL_OPEN,
+)
+
+// DelegationCeiling returns the scope ceiling enforced on Worker-minted
+// delegation bearers and same-Worker local IPC callers.
+func DelegationCeiling() ScopeSet {
+	return delegationCeiling
+}
+
 // ScopesFromWire reads the grant the Hub announced in a ChannelOpenRequest.
 //
 // An EMPTY list is a refusal, and the second result says so. It means the Hub

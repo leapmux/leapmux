@@ -7,17 +7,20 @@
 import type { MessageInitShape } from '@bufbuild/protobuf'
 import type { BrowserContext, Locator, Page } from '@playwright/test'
 import type { TabPresentationSchema } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
-import type { getTestChannel } from '../tests/e2e/helpers/api'
+import type { SshTestDaemonHandle } from '../tests/e2e/helpers/sshFixture'
 import type { TranscriptNavStep } from './siteFleetScript'
 import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
+import { userInfo } from 'node:os'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
+import { SshHostService } from '../src/generated/proto/leapmux/v1/ssh_pb'
 import { TabInsertion } from '../src/generated/proto/leapmux/v1/tab_creation_pb'
 import { WorkerPrivateService } from '../src/generated/proto/leapmux/v1/worker_private_pb'
 import { assertNever } from '../src/lib/assertNever'
+import { deregisterWorkerViaAPI, getTestChannel, listWorkersViaAPI, mintRegistrationKeyViaAPI } from '../tests/e2e/helpers/api'
 import { RAIL, RAIL_DENSITY, RAIL_MARK } from '../tests/e2e/helpers/chatScrollRail'
 import { compactionIndicator, compactionNoticeRows } from '../tests/e2e/helpers/compaction'
 import { chatScrollContainer, composerEditor, interruptButton, queuePauseButton, visibleOnly } from '../tests/e2e/helpers/ui'
@@ -714,4 +717,188 @@ export async function presentWorkerAsLinuxHost(page: Page, workerName: string): 
     else
       document.addEventListener('DOMContentLoaded', observe, { once: true })
   }, workerName)
+}
+
+/**
+ * Normalize local-fixture presentation details on pages that capture SSH screenshots or clips:
+ * - Rewrites macOS platform labels (`darwin (arm64)` / `darwin/arm64`) to `linux (amd64)` /
+ *   `linux/amd64` inside Worker menus and SshHostDialog's Test connection banner.
+ * - Replaces ephemeral loopback endpoints (`<user>@127.0.0.1:<port>`) in SSH config discovery
+ *   rows and the host-key verification dialog with clean example hostnames (`dev@<alias>.internal`).
+ */
+export async function presentSshMediaFixture(
+  page: Page,
+  opts: {
+    sshAddr: string
+    sshUser: string
+    displayUser: string
+    defaultHost: string
+    workerNames: readonly string[]
+  },
+): Promise<void> {
+  const hostUsername = (() => {
+    try {
+      return userInfo().username
+    }
+    catch {
+      return ''
+    }
+  })()
+  await page.addInitScript(({ sshAddr, sshUser, displayUser, defaultHost, workerNames, hostUsername }) => {
+    const platformParen = /^[a-z0-9]+ \((?:arm64|amd64)\)$/
+    const platformSlash = /\b(?:darwin\/(?:arm64|amd64)|linux\/arm64)\b/g
+    const platformSpace = /\b(?:darwin (?:arm64|amd64)|linux arm64)\b/g
+    const installedWorkerPattern = /leapmux (?!not\b)[^\n]*installed/
+    const rawUserAddr = `${sshUser}@${sshAddr}`
+    const rewriteNode = (node: Text, targetHost: string) => {
+      const value = node.nodeValue ?? ''
+      let next = value
+      if (next.includes(rawUserAddr))
+        next = next.replaceAll(rawUserAddr, `${displayUser}@${targetHost}`)
+      if (next.includes(sshAddr))
+        next = next.replaceAll(sshAddr, targetHost)
+      if (platformParen.test(next) && next !== 'linux (amd64)')
+        next = 'linux (amd64)'
+      next = next.replace(platformSlash, 'linux/amd64')
+      next = next.replace(platformSpace, 'linux amd64')
+      next = next.replace(installedWorkerPattern, 'leapmux not installed (will bootstrap)')
+      if (next.startsWith('Detected agents:') && next.split(',').length > 6)
+        next = 'Detected agents: agy, claude, codex'
+      if (next !== value)
+        node.nodeValue = next
+    }
+    const rewriteWorkerMetaNode = (node: Text, isLinuxRemote: boolean) => {
+      const value = node.nodeValue ?? ''
+      let next = value.replaceAll('0.0.1-dev', '0.4.0')
+      if (isLinuxRemote)
+        next = next.replace(/\b(?:darwin|linux),\s*(?:arm64|amd64)\b/g, 'linux, amd64')
+      if (next !== value)
+        node.nodeValue = next
+    }
+    const rewriteContainer = (root: Element, targetHost: string) => {
+      const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+      for (let node = walker.nextNode(); node; node = walker.nextNode())
+        rewriteNode(node as Text, targetHost)
+    }
+    const rewrite = () => {
+      for (const menu of document.querySelectorAll('menu')) {
+        if (workerNames.some(name => menu.textContent?.includes(name)))
+          rewriteContainer(menu, defaultHost)
+      }
+      for (const item of document.querySelectorAll('[data-testid^="ssh-config-host-"]')) {
+        const testId = item.getAttribute('data-testid') ?? ''
+        const alias = testId.replace(/^ssh-config-host-/, '')
+        rewriteContainer(
+          item,
+          alias
+            ? `${alias}.internal`
+            : defaultHost,
+        )
+      }
+      for (const selector of ['[data-testid="ssh-host-test-result"]', '[data-testid="ssh-host-key-host"]', '[data-testid="ssh-host-key-dialog"]']) {
+        for (const el of document.querySelectorAll(selector))
+          rewriteContainer(el, defaultHost)
+      }
+      for (const trigger of document.querySelectorAll('[data-testid="worker-select-menu-trigger"]')) {
+        const isRemote = workerNames.some(name => trigger.textContent?.includes(name))
+        const walker = document.createTreeWalker(trigger, NodeFilter.SHOW_TEXT)
+        for (let node = walker.nextNode(); node; node = walker.nextNode())
+          rewriteWorkerMetaNode(node as Text, isRemote)
+      }
+      for (const menu of document.querySelectorAll('[data-testid="worker-select-menu"]')) {
+        for (const row of menu.querySelectorAll('[role="menuitemradio"], [role="option"], button, li')) {
+          const isRemote = workerNames.some(name => row.textContent?.includes(name))
+          const walker = document.createTreeWalker(row, NodeFilter.SHOW_TEXT)
+          for (let node = walker.nextNode(); node; node = walker.nextNode())
+            rewriteWorkerMetaNode(node as Text, isRemote)
+        }
+      }
+      if (hostUsername && hostUsername !== displayUser) {
+        for (const rowName of document.querySelectorAll('[data-testid="tree-row-name"]')) {
+          const walker = document.createTreeWalker(rowName, NodeFilter.SHOW_TEXT)
+          for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+            const val = node.nodeValue ?? ''
+            if (val.includes(hostUsername))
+              node.nodeValue = val.replaceAll(hostUsername, displayUser)
+          }
+        }
+      }
+    }
+    const observe = () => {
+      rewrite()
+      new MutationObserver(rewrite).observe(document.body, { childList: true, subtree: true, characterData: true })
+    }
+    if (document.body)
+      observe()
+    else
+      document.addEventListener('DOMContentLoaded', observe, { once: true })
+  }, { ...opts, hostUsername })
+}
+
+/**
+ * Remove every saved SSH host on `gatewayWorkerId`, deregister its linked Hub Worker,
+ * stop detached remote Workers in `sshDaemon.remoteHome`, and clear disposable `known_hosts`
+ * so the next capture pass starts from a clean first-contact state.
+ */
+export async function cleanupSshHostsOnGateway(
+  hubUrl: string,
+  adminToken: string,
+  gatewayWorkerId: string,
+  sshDaemon: SshTestDaemonHandle,
+): Promise<void> {
+  const channel = await getTestChannel(hubUrl, adminToken)
+  const listed = await channel.callWorker(gatewayWorkerId, SshHostService.method.listSshHosts, {})
+  const removedWorkerIds = new Set<string>()
+  for (const host of listed.hosts) {
+    if (host.workerId) {
+      removedWorkerIds.add(host.workerId)
+      await deregisterWorkerViaAPI(hubUrl, adminToken, host.workerId).catch(() => {})
+    }
+    await channel.callWorker(gatewayWorkerId, SshHostService.method.deleteSshHost, {
+      id: host.id,
+      stopRemoteWorker: false,
+    })
+  }
+  if (removedWorkerIds.size > 0) {
+    await waitFor('removed SSH workers gone from Hub list', async () => {
+      const workers = await listWorkersViaAPI(hubUrl, adminToken)
+      return workers.every(w => !removedWorkerIds.has(w.id))
+    }, 15_000)
+  }
+  sshDaemon.stopDetachedWorkers()
+  sshDaemon.resetKnownHosts()
+}
+
+/**
+ * Connect and immediately tear down `alias` once so the override binary stays cached under
+ * `sshDaemon.remoteHome/.local/share/leapmux/ssh-worker/bin/` while `known_hosts` and the
+ * saved SSH host record start clean for the recorded take.
+ */
+export async function warmSshRemoteBinaryCache(
+  hubUrl: string,
+  adminToken: string,
+  gatewayWorkerId: string,
+  sshDaemon: SshTestDaemonHandle,
+  alias: string,
+): Promise<void> {
+  const channel = await getTestChannel(hubUrl, adminToken)
+  const registrationKey = await mintRegistrationKeyViaAPI(hubUrl, adminToken)
+  const resp = await channel.callWorker(gatewayWorkerId, SshHostService.method.createSshHost, {
+    config: { target: alias },
+    connectNow: true,
+    options: {
+      trustHostKey: true,
+      expectedHostKeyFingerprint: sshDaemon.hostKeyFingerprint,
+      waitBootstrapped: true,
+      registrationKey,
+    },
+  })
+  const workerId = resp.host?.workerId
+  if (workerId) {
+    await waitFor('warm-up SSH worker online', async () => {
+      const workers = await listWorkersViaAPI(hubUrl, adminToken)
+      return workers.some(w => w.id === workerId && w.online)
+    }, 30_000)
+  }
+  await cleanupSshHostsOnGateway(hubUrl, adminToken, gatewayWorkerId, sshDaemon)
 }

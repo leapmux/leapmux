@@ -15,7 +15,7 @@ Fixes for installing LeapMux, launching the Desktop app, running background OS s
 Selecting **Solo** in LeapMux Desktop on macOS shows a **Full Disk Access Required** card instead of opening a workspace.
 
 **Cause**
-Solo mode runs a local Worker that browses directories inside your home folder. macOS blocks access to protected folders until you grant Full Disk Access to LeapMux Desktop. Distributed mode connects to a remote Hub and does not require Full Disk Access.
+Solo mode runs a local Worker that browses directories inside your home folder. macOS blocks access to protected folders until you grant Full Disk Access to LeapMux Desktop. Distributed mode connects to a remote Hub and does not require Full Disk Access unless you enable **Run local Worker on this device** in **Preferences → Desktop** (which also needs Full Disk Access to read protected folders on your Mac and displays a reminder banner with an **Open Settings** button when missing).
 
 **Fix**
 Click **Open System Settings** on the card, enable **LeapMux Desktop** under **Privacy & Security → Full Disk Access**, and wait a few seconds. The app detects the permission change and restarts itself. See [Installation](/docs/getting-started/installation/).

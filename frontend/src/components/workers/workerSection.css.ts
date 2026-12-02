@@ -26,6 +26,85 @@ export const statusDisconnected = style({
   background: 'var(--danger)',
 })
 
+export const statusWarning = style({
+  background: 'var(--warning)',
+})
+
+export const chevronSpacer = style({
+  flexShrink: 0,
+  width: '14px',
+})
+
+export const sshBadge = style({
+  flexShrink: 0,
+  padding: '0 var(--space-1)',
+  borderRadius: 'var(--radius-small)',
+  backgroundColor: 'var(--muted)',
+  color: 'var(--muted-foreground)',
+  fontSize: 'var(--text-8)',
+  fontWeight: 'var(--font-medium)',
+  letterSpacing: '0.02em',
+  lineHeight: '1.4',
+})
+
+export const sshSubtitle = style({
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: 'var(--space-2)',
+  paddingLeft: 'calc(var(--space-1) + 14px + var(--space-1))',
+  paddingRight: 'var(--space-2)',
+  paddingBottom: 'var(--space-1)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+  minWidth: 0,
+})
+
+export const sshSubtitleText = style({
+  minWidth: 0,
+  overflow: 'hidden',
+  textOverflow: 'ellipsis',
+  whiteSpace: 'nowrap',
+})
+
+export const sshSubtitleWarning = style({
+  color: 'var(--warning-text)',
+})
+
+export const sshSubtitleError = style({
+  color: 'var(--danger-text)',
+})
+
+export const sshInlineAction = style({
+  flexShrink: 0,
+  padding: '0 var(--space-2)',
+  height: '20px',
+  fontSize: 'var(--text-8)',
+  lineHeight: '1',
+})
+
+export const sshSpinnerSlot = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  justifyContent: 'center',
+})
+
+export const sshRemoveOptions = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-2)',
+  marginTop: 'var(--space-3)',
+})
+
+export const sshRemoveCheckbox = style({
+  display: 'flex',
+  alignItems: 'flex-start',
+  gap: 'var(--space-2)',
+  fontSize: 'var(--text-7)',
+  color: 'var(--foreground)',
+  cursor: 'pointer',
+})
+
 export const tunnelItem = style({
   cursor: 'default',
   paddingLeft: '20px',
@@ -62,4 +141,43 @@ export const tunnelFingerprints = style({
 export const tunnelStoppedActions = style({
   display: 'flex',
   gap: 'var(--space-2)',
+})
+
+export const emptyWrap = style({
+  display: 'flex',
+  flexDirection: 'column',
+  gap: 'var(--space-1)',
+  paddingBottom: 'var(--space-2)',
+})
+
+export const emptyLabel = style({
+  padding: 'var(--space-1) var(--space-3) 0',
+  fontSize: 'var(--text-7)',
+  color: 'var(--faint-foreground)',
+  fontStyle: 'italic',
+})
+
+export const emptyStarting = style({
+  display: 'flex',
+  alignItems: 'center',
+  gap: 'var(--space-2)',
+  padding: 'var(--space-2) var(--space-4)',
+  fontSize: 'var(--text-8)',
+  color: 'var(--muted-foreground)',
+})
+
+export const emptyActions = style({
+  display: 'flex',
+  flexWrap: 'wrap',
+  gap: 'var(--space-1)',
+  paddingInline: 'var(--space-3)',
+})
+
+export const emptyActionButton = style({
+  display: 'inline-flex',
+  alignItems: 'center',
+  gap: 'var(--space-1)',
+  padding: 'var(--space-1) var(--space-2)',
+  fontSize: 'var(--text-8)',
+  lineHeight: 1.25,
 })

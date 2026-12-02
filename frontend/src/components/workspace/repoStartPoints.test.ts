@@ -50,6 +50,8 @@ const WORKERS: Record<string, WorkerInfo> = {
     version: '',
     commitHash: '',
     buildTime: '',
+    sshHostsEnabled: true,
+    sshAvailable: true,
     updatedAt: 0,
   },
   w2: {
@@ -60,6 +62,8 @@ const WORKERS: Record<string, WorkerInfo> = {
     version: '',
     commitHash: '',
     buildTime: '',
+    sshHostsEnabled: false,
+    sshAvailable: false,
     updatedAt: 0,
   },
 }
