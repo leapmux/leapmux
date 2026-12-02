@@ -106,7 +106,10 @@ describe('useAsyncCodeTokens', () => {
 
   afterEach(async () => {
     // The theme is module state, so put the theme of the file back for the next test.
-    await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID))
+    await setSyntaxTheme({
+      pair: syntaxPairFor(DEFAULT_THEME_ID),
+      variant: { id: 'default-light', polarity: 'light' },
+    })
   })
 
   // The generation is folded into `currentKey()`, but `on(deps, fn)` tracks the
@@ -124,7 +127,10 @@ describe('useAsyncCodeTokens', () => {
     expect(requests()).toBe(1)
     expect(getByTestId('state').textContent).toBe('TOKENS')
 
-    await setSyntaxTheme(syntaxPairFor('nord'))
+    await setSyntaxTheme({
+      pair: syntaxPairFor('nord'),
+      variant: { id: 'nord-light', polarity: 'light' },
+    })
     await settleWorkerReplies()
 
     expect(requests()).toBe(2)

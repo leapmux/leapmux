@@ -18,7 +18,10 @@ const SEED = `\`\`\`typescript\n${CODE}\n\`\`\``
 
 afterEach(async () => {
   // The theme is module state, so put the theme of the file back for the next test.
-  await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID))
+  await setSyntaxTheme({
+    pair: syntaxPairFor(DEFAULT_THEME_ID),
+    variant: { id: 'default-light', polarity: 'light' },
+  })
 })
 
 /** Render an editor whose document holds one TypeScript code block, and wait until it is built. */
@@ -64,7 +67,10 @@ describe('MarkdownEditor code highlighting', () => {
     const requests = recordWorkerRequests('lib/highlightWorker.ts')
     const nord = syntaxPairFor('nord')
 
-    await setSyntaxTheme(nord)
+    await setSyntaxTheme({
+      pair: nord,
+      variant: { id: 'nord-light', polarity: 'light' },
+    })
     // The block keeps the colours of the old theme while the worker tokenizes.
     expect(tokenClasses(container)).toEqual(before)
     await settleWorkerReplies()

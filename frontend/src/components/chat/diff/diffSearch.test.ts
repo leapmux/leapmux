@@ -1,4 +1,4 @@
-import type { DiffInput, StructuredPatchHunk } from './diffTypes'
+import type { TextsDiffInput } from './diffTypes'
 import { describe, expect, it } from 'vitest'
 import { DIFF_CONTEXT_LINES, DIFF_DRAWN_LINE_LIMIT } from './diffBuilder'
 import { LINE_DIFF_MAX_EDITS, replacedWholeHunks } from './diffCompute'
@@ -218,23 +218,6 @@ describe('computeDiff', () => {
     })
   })
 
-  it('keeps the hunks of a patch untouched', () => {
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 4,
-        oldLines: 2,
-        newStart: 4,
-        newLines: 2,
-        lines: [' keep', '-let a', '+let b'],
-      },
-    ]
-
-    const diff = computeDiff({ kind: 'hunks', hunks })
-
-    expect(diff.hunks).toBe(hunks)
-    expect(diff.wholeReplacement).toBeNull()
-  })
-
   it('keeps every hunk at a line limit of zero', () => {
     const input = {
       kind: 'texts',
@@ -248,15 +231,7 @@ describe('computeDiff', () => {
     expect(diff.hunks).toEqual(computeDiff({ ...input, drawnLineLimit: Number.POSITIVE_INFINITY }).hunks)
   })
 
-  it('answers an empty patch with no hunks', () => {
-    expect(computeDiff({ kind: 'hunks', hunks: [] })).toEqual({
-      hunks: [],
-      wholeReplacement: null,
-      drawnLineLimit: DIFF_DRAWN_LINE_LIMIT,
-    })
-  })
-
-  it.each<[string, DiffInput]>([
+  it.each<[string, TextsDiffInput]>([
     [
       'two texts',
       { kind: 'texts', oldText: 'a 1\n', newText: 'a 2\n' },
@@ -273,21 +248,6 @@ describe('computeDiff', () => {
     [
       'a created file',
       { kind: 'texts', oldText: '', newText: 'a\n' },
-    ],
-    [
-      'a patch',
-      {
-        kind: 'hunks',
-        hunks: [
-          {
-            oldStart: 1,
-            oldLines: 1,
-            newStart: 1,
-            newLines: 1,
-            lines: ['-a 1', '+a 2'],
-          },
-        ],
-      },
     ],
   ])('carries the line limit of the input for %s, and the default when it states none', (_label, input) => {
     expect(computeDiff(input).drawnLineLimit).toBe(DIFF_DRAWN_LINE_LIMIT)

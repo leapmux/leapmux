@@ -1,9 +1,9 @@
 import type { SyntaxThemePair } from './syntaxThemes'
 import { registerCustomTheme } from '@pierre/diffs'
 import { WorkerPoolManager } from '@pierre/diffs/worker'
-import { ALL_VARIANTS } from '~/styles/themes'
 import { highlightsStatus } from './highlightsEngine'
-import { loadSyntaxTheme } from './syntaxThemes'
+import { canUsePierreWorkerPool } from './pierreConstants'
+import { LOADABLE_SYNTAX_THEMES, loadSyntaxTheme } from './syntaxThemes'
 import { syntaxThemePair } from './syntaxThemeState'
 import { onSyntaxThemeApplied } from './syntaxThemeStore'
 
@@ -15,10 +15,8 @@ function ensureThemesRegistered(): void {
   if (themesRegistered)
     return
   themesRegistered = true
-  const uniqueSyntaxThemes = new Set(ALL_VARIANTS.map(variant => variant.syntax))
-  for (const name of uniqueSyntaxThemes) {
+  for (const name of LOADABLE_SYNTAX_THEMES)
     registerCustomTheme(name, () => loadSyntaxTheme(name), 'zed')
-  }
 }
 
 /**
@@ -27,7 +25,7 @@ function ensureThemesRegistered(): void {
  * No-op before the pool is lazily created; when active, sends
  * `set-render-options` to every worker and clears the pool's AST caches.
  */
-export async function syncPierreWorkerPoolTheme(pair: SyntaxThemePair): Promise<void> {
+async function syncPierreWorkerPoolTheme(pair: SyntaxThemePair): Promise<void> {
   if (poolSingleton === undefined)
     return
   ensureThemesRegistered()
@@ -46,7 +44,7 @@ export async function syncPierreWorkerPoolTheme(pair: SyntaxThemePair): Promise<
  * compilation when SIMD or CSP blocks WASM.
  */
 export function getPierreWorkerPool(): WorkerPoolManager | undefined {
-  if (highlightsStatus() !== 'ready' || typeof Worker === 'undefined')
+  if (highlightsStatus() !== 'ready' || !canUsePierreWorkerPool())
     return undefined
   if (poolSingleton !== undefined)
     return poolSingleton

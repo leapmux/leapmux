@@ -1,4 +1,4 @@
-import type { DiffInput } from '~/components/chat/diff/diffTypes'
+import type { TextsDiffInput } from '~/components/chat/diff/diffTypes'
 import type * as DiffWorkerClient from '~/components/chat/diff/diffWorkerClient'
 import { createSignal } from 'solid-js'
 import { vi } from 'vitest'
@@ -30,7 +30,7 @@ import { diffWithoutSearch } from '~/components/chat/diff/diffCompute'
 
 let held = false
 const [releases, setReleases] = createSignal(0)
-const requested: DiffInput[] = []
+const requested: TextsDiffInput[] = []
 /** The key of each diff that this test received, which the real cache would keep. */
 const received = new Set<string>()
 
@@ -42,7 +42,7 @@ export function holdComputedDiffs(hold: boolean): void {
 }
 
 /** Each input that `requestComputedDiff` received, in order. */
-export function requestedDiffInputs(): readonly DiffInput[] {
+export function requestedDiffInputs(): readonly TextsDiffInput[] {
   return requested
 }
 

@@ -7,7 +7,7 @@ import {
   selectionRangesInContainer,
   serializePierreNodeText,
   SKIPPED_SELECTION_SELECTOR,
-} from './textSelection'
+} from './shadowDomSelection'
 
 /**
  * Format a file quote with path, line range, and selected text in a fenced code block blockquote.
@@ -42,8 +42,12 @@ const TRAILING_NEWLINES_RE = /\n+$/
  * Falls back to plain `selection.toString()` when no container is passed and
  * no range is available.
  */
-export function extractSelectionMarkdown(selection: Selection, container?: Node): string {
-  const ranges = selectionRangesInContainer(selection, container ?? document)
+export function extractSelectionMarkdown(
+  selection: Selection,
+  container?: Node,
+  preResolvedRanges?: readonly Range[],
+): string {
+  const ranges = preResolvedRanges ?? selectionRangesInContainer(selection, container ?? document)
   if (ranges.length === 0) {
     return container
       ? ''
@@ -110,7 +114,7 @@ export function nodeToMarkdown(node: Node): string {
   if (node instanceof Element) {
     if (node.matches(SKIPPED_SELECTION_SELECTOR))
       return ''
-    if (node.hasAttribute('data-line') || node.hasAttribute('data-content') || node.hasAttribute('data-code'))
+    if (isPierreBlockElement(node))
       return serializePierreNodeText(node)
   }
   else if (!(node instanceof DocumentFragment)) {
@@ -223,8 +227,9 @@ export function nodeToMarkdown(node: Node): string {
 export function extractLineRange(
   selection: Selection,
   container?: Node,
+  preResolvedRanges?: readonly Range[],
 ): { startLine: number, endLine: number } | null {
-  const ranges = selectionRangesInContainer(selection, container ?? document)
+  const ranges = preResolvedRanges ?? selectionRangesInContainer(selection, container ?? document)
   if (ranges.length === 0)
     return null
   const first = ranges[0]!
@@ -281,6 +286,14 @@ function findBoundaryLineNumInNode(node: Node, direction: 'first' | 'last'): num
   const own = parseLineNumAttr(node)
   if (own !== null)
     return own
+  if (direction === 'first') {
+    const first = node.querySelector('[data-line-num]')
+    if (first === null)
+      return null
+    const parsed = parseLineNumAttr(first)
+    if (parsed !== null)
+      return parsed
+  }
   const matches = node.querySelectorAll('[data-line-num]')
   if (direction === 'first') {
     for (let i = 0; i < matches.length; i++) {

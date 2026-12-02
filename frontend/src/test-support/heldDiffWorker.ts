@@ -1,4 +1,4 @@
-import type { DiffInput } from '~/components/chat/diff/diffTypes'
+import type { TextsDiffInput } from '~/components/chat/diff/diffTypes'
 import type { DiffRequest } from '~/components/chat/diff/diffWorker'
 import type { CapturingWorker } from '~/test-support/fakeWorker'
 import { expect } from 'vitest'
@@ -40,7 +40,7 @@ function answerRequest(worker: HeldDiffWorker, request: DiffRequest): void {
 }
 
 /** Answer the request for `input` as the real worker would. */
-export function answerHeldDiffRequest(worker: HeldDiffWorker, input: DiffInput): void {
+export function answerHeldDiffRequest(worker: HeldDiffWorker, input: TextsDiffInput): void {
   const request = worker.messages.find(candidate => candidate.input === input)
   if (request === undefined)
     throw new Error('expected a request for the input')

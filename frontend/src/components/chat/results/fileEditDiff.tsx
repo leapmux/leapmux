@@ -16,15 +16,20 @@ import { toolInputPath, toolInputText, toolResultPrompt } from '../toolStyles.cs
 import { SKELETON_LINE_PITCH_PX, SkeletonLines } from '../widgets/ChatRowSkeleton'
 import { fileEditStats, fileEditTitle } from './fileEditDiff.css'
 
+const patchDiff = memoizeByObject(computedPatchDiff)
+
 /**
  * The diff of one file edit, or undefined while the diff worker computes it.
  *
- * Reactive (see requestComputedDiff): the body, and the `+N -M` badge of a title
- * over two sides, read it in a memo. The worker's cache keys on content, so a row
- * that streams new source objects with equal content does not compute again.
+ * Pre-parsed patches answer synchronously from their own hunks. Two-sided
+ * edits read reactively from `requestComputedDiff`, whose content cache avoids
+ * recomputing unchanged source revisions.
  */
 function fileEditComputedDiff(source: FileEditDiff, context: ToolResultRenderContext | undefined): ComputedDiff | undefined {
-  return requestComputedDiff(fileEditDiffInput(source), context?.rowOffscreen)
+  const input = fileEditDiffInput(source)
+  if (input.kind === 'hunks')
+    return patchDiff(input)
+  return requestComputedDiff(input, context?.rowOffscreen)
 }
 
 /**
@@ -114,12 +119,6 @@ export function FileEditDiffTitle(props: { source: FileEditDiff, context?: ToolR
 /** The most skeleton lines a pending diff draws outside a chat row. */
 const DIFF_PENDING_MAX_LINES = 6
 
-/**
- * Memoized `ComputedDiff` wrapper for a pre-parsed patch so repeated reads of
- * the same `PatchDiffInput` object keep referential identity.
- */
-const patchDiff = memoizeByObject(computedPatchDiff)
-
 export function FileEditDiffBody(props: {
   source: FileEditDiff
   /** The diff preference as a getter: the toolbar may flip it mid-row. */
@@ -130,13 +129,9 @@ export function FileEditDiffBody(props: {
   // A patch answers synchronously from its own hunks (`diffWithoutSearch`);
   // two sides wait for the diff worker's line-level patch. Either way, DiffView
   // holds the row until its first FileDiff paint finishes.
-  const diff = createMemo((): ComputedDiff | undefined => {
-    const input = fileEditDiffInput(props.source)
-    return fileEditComputedDiff(props.source, props.context)
-      ?? (input.kind === 'hunks'
-        ? patchDiff(input)
-        : undefined)
-  })
+  const diff = createMemo((): ComputedDiff | undefined =>
+    fileEditComputedDiff(props.source, props.context),
+  )
   const pending = () => diff() === undefined
   const drawsOwnSkeleton = useRenderReadiness(() => props.context, pending)
   // The gap separators reveal unchanged lines from the text that the hunk numbers

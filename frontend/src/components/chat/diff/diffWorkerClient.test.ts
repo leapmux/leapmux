@@ -1,4 +1,4 @@
-import type { DiffInput, StructuredPatchHunk, TextsDiffInput } from './diffTypes'
+import type { TextsDiffInput } from './diffTypes'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { WORKER_COLD_START_ALLOWANCE_MS } from '~/lib/workerClient'
 import {
@@ -38,7 +38,7 @@ function texts(oldText: string, newText: string): TextsDiffInput {
 }
 
 /** `count` distinct pairs of texts, each with one changed line. */
-function distinctTexts(count: number): DiffInput[] {
+function distinctTexts(count: number): TextsDiffInput[] {
   return Array.from({ length: count }, (_, i) => texts(`old ${i}\n`, `new ${i}\n`))
 }
 
@@ -79,7 +79,7 @@ describe('requestComputedDiff', () => {
     const spawned = installHeldDiffWorker()
     const { createMemo, createRoot, requestComputedDiff } = await loadClientWithSolid()
     const created = texts('', 'a\n')
-    const [other] = distinctTexts(1) as [DiffInput]
+    const [other] = distinctTexts(1) as [TextsDiffInput]
 
     await createRoot(async (dispose) => {
       let runs = 0
@@ -202,7 +202,7 @@ describe('requestComputedDiff', () => {
   it('re-runs no consumer whose diff is ready when another diff lands', async () => {
     const spawned = installHeldDiffWorker()
     const { createMemo, createRoot, requestComputedDiff } = await loadClientWithSolid()
-    const [first, second] = distinctTexts(2) as [DiffInput, DiffInput]
+    const [first, second] = distinctTexts(2) as [TextsDiffInput, TextsDiffInput]
 
     await createRoot(async (dispose) => {
       let firstRuns = 0
@@ -267,7 +267,7 @@ describe('requestComputedDiff', () => {
     installHeldDiffWorker()
     const { requestComputedDiff } = await loadClient()
     let oldTextReads = 0
-    const input: DiffInput = {
+    const input: TextsDiffInput = {
       kind: 'texts',
       get oldText() {
         oldTextReads++
@@ -315,7 +315,7 @@ describe('requestComputedDiff', () => {
     const spawned = installHeldDiffWorker()
     const { requestComputedDiff } = await loadClient()
     const chatRow = texts('a 1\nb 1\n', 'a 2\nb 2\n')
-    const viewer: DiffInput = { ...chatRow, drawnLineLimit: Number.POSITIVE_INFINITY }
+    const viewer: TextsDiffInput = { ...chatRow, drawnLineLimit: Number.POSITIVE_INFINITY }
 
     requestComputedDiff(chatRow)
     await settleDiffReplies()
@@ -337,7 +337,7 @@ describe('requestComputedDiff', () => {
     const spawned = installHeldDiffWorker()
     const { requestComputedDiff } = await loadClient()
     const chatRow = texts('a 1\nb 1\n', 'a 2\nb 2\n')
-    const viewer: DiffInput = { ...chatRow, maxLineEdits: 5000 }
+    const viewer: TextsDiffInput = { ...chatRow, maxLineEdits: 5000 }
 
     requestComputedDiff(chatRow)
     await settleDiffReplies()
@@ -371,58 +371,6 @@ describe('requestComputedDiff', () => {
       maxLineEdits: LINE_DIFF_MAX_EDITS,
     })).toEqual(computeDiff(absent))
     expect(worker.messages).toHaveLength(1)
-  })
-
-  it('answers a pre-parsed patch synchronously without posting to the worker', async () => {
-    const spawned = installHeldDiffWorker()
-    const { requestComputedDiff } = await loadClient()
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 1,
-        oldLines: 1,
-        newStart: 1,
-        newLines: 1,
-        lines: ['-let a', '+let b'],
-      },
-    ]
-    const input: DiffInput = { kind: 'hunks', hunks }
-
-    const diff = requestComputedDiff(input)
-    await settleDiffReplies()
-
-    expect(diff?.hunks).toBe(hunks)
-    expect(diff).toEqual(computeDiff(input))
-    expect(spawned.flatMap(worker => worker.messages)).toEqual([])
-  })
-
-  it('answers equal patches in distinct objects synchronously without spawning a worker', async () => {
-    const spawned = installHeldDiffWorker()
-    const { requestComputedDiff } = await loadClient()
-    const patchOf = (): DiffInput => ({
-      kind: 'hunks',
-      hunks: [
-        {
-          oldStart: 1,
-          oldLines: 1,
-          newStart: 1,
-          newLines: 1,
-          lines: ['-let a', '+let b'],
-        },
-        {
-          oldStart: 9,
-          oldLines: 0,
-          newStart: 9,
-          newLines: 1,
-          lines: ['+let c'],
-        },
-      ],
-    })
-    const input = patchOf()
-
-    expect(requestComputedDiff(input)).toEqual(computeDiff(input))
-    expect(requestComputedDiff(patchOf())).toEqual(computeDiff(input))
-    await settleDiffReplies()
-    expect(spawned).toHaveLength(0)
   })
 
   it('posts an urgent diff ahead of the low-priority diffs that wait at the gate', async () => {
@@ -528,7 +476,6 @@ describe('diffTimeBudgetMs', () => {
     const { DIFF_BUDGET_BASE_MS, diffTimeBudgetMs } = await loadClient()
 
     expect(diffTimeBudgetMs(texts('', ''))).toBe(DIFF_BUDGET_BASE_MS)
-    expect(diffTimeBudgetMs({ kind: 'hunks', hunks: [] })).toBe(DIFF_BUDGET_BASE_MS)
   })
 
   it('adds the per-KiB budget for each started KiB of both texts', async () => {
@@ -537,62 +484,14 @@ describe('diffTimeBudgetMs', () => {
     expect(diffTimeBudgetMs(texts('x'.repeat(512), 'y'.repeat(512)))).toBe(DIFF_BUDGET_BASE_MS + DIFF_BUDGET_MS_PER_KIB)
     expect(diffTimeBudgetMs(texts('x'.repeat(512), 'y'.repeat(513)))).toBe(DIFF_BUDGET_BASE_MS + 2 * DIFF_BUDGET_MS_PER_KIB)
   })
-
-  it('counts each line of a patch with its newline', async () => {
-    const { DIFF_BUDGET_BASE_MS, DIFF_BUDGET_MS_PER_KIB, diffTimeBudgetMs } = await loadClient()
-    // Two lines of 511 characters and their newlines make exactly 1 KiB.
-    const line = `+${'x'.repeat(510)}`
-
-    expect(diffTimeBudgetMs({
-      kind: 'hunks',
-      hunks: [
-        {
-          oldStart: 1,
-          oldLines: 0,
-          newStart: 1,
-          newLines: 2,
-          lines: [line, line],
-        },
-      ],
-    })).toBe(DIFF_BUDGET_BASE_MS + DIFF_BUDGET_MS_PER_KIB)
-  })
 })
 
 describe('diffInputKey', () => {
-  /** One patch with `count` added lines of `text`. */
-  function patch(count: number, text: string): DiffInput {
-    return {
-      kind: 'hunks',
-      hunks: [
-        {
-          oldStart: 1,
-          oldLines: 0,
-          newStart: 1,
-          newLines: count,
-          lines: Array.from<string>({ length: count }).fill(`+${text}`),
-        },
-      ],
-    }
-  }
-
   it('keeps two pairs of texts apart when only their split point differs', async () => {
     const { diffInputKey } = await loadClient()
 
     expect(diffInputKey(texts('a\u0000', 'b'))).not.toBe(diffInputKey(texts('a', '\u0000b')))
     expect(diffInputKey(texts('ab', 'c'))).not.toBe(diffInputKey(texts('a', 'bc')))
-  })
-
-  it('gives two patches with equal hunks one key', async () => {
-    const { diffInputKey } = await loadClient()
-
-    expect(diffInputKey(patch(2, 'b'))).toBe(diffInputKey(patch(2, 'b')))
-  })
-
-  it('keeps two patches apart when their lines differ', async () => {
-    const { diffInputKey } = await loadClient()
-
-    expect(diffInputKey(patch(2, 'b'))).not.toBe(diffInputKey(patch(2, 'c')))
-    expect(diffInputKey(patch(2, 'b'))).not.toBe(diffInputKey(patch(3, 'b')))
   })
 
   it('keeps two inputs apart when only their line limit differs', async () => {
@@ -609,10 +508,6 @@ describe('diffInputKey', () => {
       ...texts('a', 'b'),
       drawnLineLimit: Number.POSITIVE_INFINITY,
     })).not.toBe(diffInputKey(texts('a', 'b')))
-    expect(diffInputKey({
-      ...patch(2, 'b'),
-      drawnLineLimit: Number.POSITIVE_INFINITY,
-    })).not.toBe(diffInputKey(patch(2, 'b')))
   })
 
   it('keeps two pairs of texts apart when only their line edit limit differs', async () => {
@@ -647,23 +542,12 @@ describe('diffInputKey', () => {
       ...texts('a', 'b'),
       drawnLineLimit: DIFF_DRAWN_LINE_LIMIT,
     }))
-    expect(diffInputKey(patch(2, 'b'))).toBe(diffInputKey({
-      ...patch(2, 'b'),
-      drawnLineLimit: DIFF_DRAWN_LINE_LIMIT,
-    }))
   })
 
-  it('keeps a patch apart from two texts', async () => {
-    const { diffInputKey } = await loadClient()
-
-    expect(diffInputKey({ kind: 'hunks', hunks: [] })).not.toBe(diffInputKey(texts('', '')))
-  })
-
-  it('holds no copy of the texts or of the patch lines', async () => {
+  it('holds no copy of the texts', async () => {
     const { diffInputKey } = await loadClient()
     const long = 'x'.repeat(100_000)
 
     expect(diffInputKey(texts(long, `${long}y`)).length).toBeLessThan(64)
-    expect(diffInputKey(patch(10, long)).length).toBeLessThan(64)
   })
 })

@@ -101,25 +101,6 @@ describe('replacedWholeHunks', () => {
 })
 
 describe('diffWithoutSearch', () => {
-  it('answers synchronously for a pre-parsed patch without hitting the diff worker', () => {
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 1,
-        oldLines: 0,
-        newStart: 1,
-        newLines: 1,
-        lines: ['+a'],
-      },
-    ]
-    const diff = diffWithoutSearch({ kind: 'hunks', hunks, drawnLineLimit: 12 })
-    expect(diff).toEqual({
-      hunks,
-      wholeReplacement: null,
-      drawnLineLimit: 12,
-    })
-    expect(diff?.hunks).toBe(hunks)
-  })
-
   it('answers undefined for two different texts that both hold lines', () => {
     expect(diffWithoutSearch({ kind: 'texts', oldText: 'a\n', newText: 'b\n' })).toBeUndefined()
   })
@@ -155,10 +136,12 @@ describe('computedPatchDiff', () => {
     expect(diff.drawnLineLimit).toBe(3)
   })
 
-  it('matches computeDiff for a patch input', () => {
-    const input = { kind: 'hunks', hunks } as const
+  it('defaults drawnLineLimit to DIFF_DRAWN_LINE_LIMIT when omitted', () => {
+    const diff = computedPatchDiff({ kind: 'hunks', hunks })
 
-    expect(computedPatchDiff(input)).toEqual(computeDiff(input))
+    expect(diff.hunks).toBe(hunks)
+    expect(diff.wholeReplacement).toBeNull()
+    expect(diff.drawnLineLimit).toBe(DIFF_DRAWN_LINE_LIMIT)
   })
 })
 
@@ -195,23 +178,11 @@ describe('fallbackDiff', () => {
       newText: 'b\n',
       drawnLineLimit: Number.POSITIVE_INFINITY,
     }).drawnLineLimit).toBe(Number.POSITIVE_INFINITY)
-    expect(fallbackDiff({ kind: 'hunks', hunks: [], drawnLineLimit: 0 }).drawnLineLimit).toBe(0)
-  })
-
-  it('keeps the hunks of a patch', () => {
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 1,
-        oldLines: 1,
-        newStart: 1,
-        newLines: 1,
-        lines: ['-a', '+b'],
-      },
-    ]
-
-    const diff = fallbackDiff({ kind: 'hunks', hunks })
-
-    expect(diff.hunks).toBe(hunks)
-    expect(diff.wholeReplacement).toBeNull()
+    expect(fallbackDiff({
+      kind: 'texts',
+      oldText: 'a\n',
+      newText: 'b\n',
+      drawnLineLimit: 0,
+    }).drawnLineLimit).toBe(0)
   })
 })

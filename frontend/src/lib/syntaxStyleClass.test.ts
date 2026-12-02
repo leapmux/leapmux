@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import {
+  _collectSyntaxStylesForTest,
   _resetSyntaxStyleClassesForTest,
   collectNewSyntaxStyles,
-  collectSyntaxStyles,
   ensureSyntaxStyleRules,
   isSyntaxStyleClassName,
   recordSyntaxStyle,
@@ -39,7 +39,7 @@ describe('collectNewSyntaxStyles', () => {
     const first = collectNewSyntaxStyles()
     expect(Object.values(first)).toEqual(['--hls-light:#111'])
 
-    expect(Object.values(collectSyntaxStyles())).toEqual(['--hls-light:#111'])
+    expect(Object.values(_collectSyntaxStylesForTest())).toEqual(['--hls-light:#111'])
     expect(collectNewSyntaxStyles()).toEqual({})
   })
 
@@ -51,7 +51,7 @@ describe('collectNewSyntaxStyles', () => {
     recordSyntaxStyle('--hls-light:#333')
     expect(Object.values(collectNewSyntaxStyles()).sort())
       .toEqual(['--hls-light:#222', '--hls-light:#333'])
-    expect(Object.keys(collectSyntaxStyles())).toHaveLength(3)
+    expect(Object.keys(_collectSyntaxStylesForTest())).toHaveLength(3)
   })
 
   it('is empty once a declaration repeats', () => {
@@ -237,18 +237,18 @@ describe('syntaxStylesUsedBy', () => {
       .toEqual({ [name]: '--hls-light:#abc' })
   })
 
-  it('returns undefined when any referenced class lacks a known declaration', () => {
+  it('returns undefined when any used class lacks a known declaration', () => {
     const known = recordSyntaxStyle('--hls-light:#abc')!
     const unknown = syntaxStyleClassName('--hls-light:#def')
     expect(syntaxStylesUsedBy(`${span(known)}${span(unknown)}`)).toBeUndefined()
   })
 })
 
-describe('collectSyntaxStyles', () => {
+describe('_collectSyntaxStylesForTest', () => {
   it('snapshots every recorded declaration keyed by class name', () => {
     const a = recordSyntaxStyle('--hls-light:#a')!
     const b = recordSyntaxStyle('--hls-light:#b')!
-    expect(collectSyntaxStyles()).toEqual({
+    expect(_collectSyntaxStylesForTest()).toEqual({
       [a]: '--hls-light:#a',
       [b]: '--hls-light:#b',
     })

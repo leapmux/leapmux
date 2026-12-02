@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { createComposedSelectionStub, mountPierreShadow } from '~/test-support/shadowDomQueries'
 import {
   extractLineRange,
   extractSelectionMarkdown,
@@ -7,7 +8,7 @@ import {
   formatFileQuote,
   nodeToMarkdown,
 } from './quoteUtils'
-import { selectionTextInContainer } from './textSelection'
+import { selectionTextInContainer } from './shadowDomSelection'
 
 /** Helper: parse an HTML string into a DocumentFragment for nodeToMarkdown tests. */
 function html(str: string): DocumentFragment {
@@ -259,24 +260,7 @@ describe('extractLineRange and extractSelectionMarkdown', () => {
     window.getSelection()?.removeAllRanges()
   })
 
-  function mountPierreShadow(parent: Element, shadowHtml: string): { host: HTMLElement, shadow: ShadowRoot } {
-    const host = document.createElement('diffs-container')
-    const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
-    shadow.innerHTML = shadowHtml
-    parent.append(host)
-    return { host, shadow }
-  }
-
-  function composedSelection(sr: StaticRange): Selection {
-    return {
-      isCollapsed: true,
-      rangeCount: 0,
-      anchorNode: null,
-      focusNode: null,
-      toString: () => '',
-      getComposedRanges: () => [sr],
-    } as unknown as Selection
-  }
+  const composedSelection = (sr: StaticRange): Selection => createComposedSelectionStub([sr])
 
   it('extracts line ranges across [data-content] endpoints and elision rows without leaking later lines', () => {
     const root = document.createElement('div')

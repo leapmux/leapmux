@@ -49,11 +49,21 @@ export function _resetWarmupForTest(): void {
   scheduled = false
 }
 
-function isLoginPath(): boolean {
+const AUTH_CEREMONY_PREFIXES = [
+  '/login',
+  '/signup',
+  '/setup',
+  '/verify-email',
+  '/elevate',
+  '/recover-account',
+  '/auth',
+] as const
+
+function isAuthCeremonyPath(): boolean {
   if (typeof window === 'undefined')
     return false
   const path = window.location?.pathname ?? ''
-  return path === '/login' || path.startsWith('/login/')
+  return AUTH_CEREMONY_PREFIXES.some(prefix => path === prefix || path.startsWith(`${prefix}/`))
 }
 
 /**
@@ -78,35 +88,42 @@ export function isConstrainedStartupNetwork(): boolean {
 }
 
 function warmUpNow(): void {
+  // If an unauthenticated visitor booted on `/` and AuthGuard redirected to an
+  // auth ceremony route before idle fired, cancel warmup and allow rescheduling
+  // once the user signs in and mounts the authenticated shell.
+  if (isAuthCeremonyPath()) {
+    scheduled = false
+    return
+  }
+
   // Dynamic imports keep the worker bridges and WASM engine off the
   // entry-client modulepreload graph. Results are discarded (markdown) or
-  // cached harmlessly (tokens / pool); calls degrade gracefully where Worker
-  // or WASM is unavailable.
-  void import('./markdownWorkerClient').then(({ renderMarkdownInWorker }) => {
-    void renderMarkdownInWorker(WARMUP_MARKDOWN, syntaxThemePair())
-  })
-  void import('./highlightWorkerClient').then(({ tokenizeAsync }) => {
-    void tokenizeAsync(WARMUP_CODE_LANG, WARMUP_CODE)
-  })
-  void import('./highlightsEngine').then(async ({ ensureHighlightsWasm }) => {
-    if (await ensureHighlightsWasm()) {
-      const { getPierreWorkerPool } = await import('./pierreWorkerPool')
-      void getPierreWorkerPool()?.initialize()
-    }
-  })
-  void sweepArtifacts()
+  // cached harmlessly (tokens / WASM); Pierre's worker pool stays lazy until a
+  // DiffView or ReadResultView mounts so prose-only sessions spawn zero Pierre
+  // workers. Rejections are caught so warmup never surfaces warning toasts
+  // during offline or deploy-skew conditions.
+  void import('./markdownWorkerClient')
+    .then(({ renderMarkdownInWorker }) => renderMarkdownInWorker(WARMUP_MARKDOWN, syntaxThemePair()))
+    .catch(() => {})
+  void import('./highlightWorkerClient')
+    .then(({ tokenizeAsync }) => tokenizeAsync(WARMUP_CODE_LANG, WARMUP_CODE))
+    .catch(() => {})
+  void import('./highlightsEngine')
+    .then(({ ensureHighlightsWasm }) => ensureHighlightsWasm())
+    .catch(() => {})
+  void sweepArtifacts().catch(() => {})
 }
 
 /**
  * Schedule the one-shot warm-up at browser idle. Safe to call from any client
- * entry point; repeat calls, `/login`, and environments without a window are
- * no-ops. Where no worker can start, each warm-up job resolves cleanly.
+ * entry point; repeat calls, auth ceremony routes, and environments without a
+ * window are no-ops. Where no worker can start, each warm-up job resolves cleanly.
  *
  * On a constrained network the warm-up is delayed rather than idle-forced, so
  * worker and WASM fetches do not compete with shell hydration on LTE.
  */
 export function scheduleRenderPipelineWarmup(): void {
-  if (scheduled || typeof window === 'undefined' || isLoginPath())
+  if (scheduled || typeof window === 'undefined' || isAuthCeremonyPath())
     return
   scheduled = true
   if (isConstrainedStartupNetwork()) {

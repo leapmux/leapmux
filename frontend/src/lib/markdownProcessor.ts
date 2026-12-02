@@ -5,13 +5,12 @@ import type { Processor } from 'unified'
 import rehypeStringify from 'rehype-stringify'
 import remarkRehype from 'remark-rehype'
 import { visit } from 'unist-util-visit'
-import { resolveHighlightsLang, tokenizeLines } from './highlightsEngine'
+import { resolveHighlightsLang, tokenizeLines } from './highlightsCore'
 import { isLocalLinkHref, LOCAL_LINK_ATTRIBUTE } from './localLinks'
 import { createMarkdownParser } from './markdownParse'
 import { markdownSourceFallbackHtml } from './markdownSourceFallback'
 import { rehypeBlockRemoteImages } from './rehypeBlockRemoteImages'
-import { recordSyntaxStyle, syntaxStyleDecl } from './syntaxStyleClass'
-import { mergeLineTokens } from './tokenCache'
+import { mergeLineTokens, toCachedTokens } from './tokenLines'
 import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkClicks'
 
 /**
@@ -132,20 +131,17 @@ function rehypeHighlights(themes: { light: Theme, dark: Theme }) {
       const lang = resolveHighlightsLang(rawLang)
 
       try {
-        const rawLines = tokenizeLines(code, lang, themes, { cssVariablePrefix: '--hls-' })
+        const rawLines = tokenizeLines(code, lang, themes)
         if (!rawLines)
           return
-        const mergedLines = mergeLineTokens(rawLines)
+        const cachedLines = toCachedTokens(mergeLineTokens(rawLines))
         const children: ElementContent[] = []
-        for (let i = 0; i < mergedLines.length; i++) {
+        for (let i = 0; i < cachedLines.length; i++) {
           if (i > 0)
             children.push({ type: 'text', value: '\n' })
-          const line = mergedLines[i]!
+          const line = cachedLines[i]!
           for (const token of line) {
-            const className = token.htmlStyle === undefined
-              ? undefined
-              : recordSyntaxStyle(syntaxStyleDecl(token.htmlStyle))
-            if (className === undefined) {
+            if (token.className === undefined) {
               children.push({ type: 'text', value: token.content })
             }
             else {
@@ -153,7 +149,7 @@ function rehypeHighlights(themes: { light: Theme, dark: Theme }) {
                 type: 'element',
                 tagName: 'span',
                 properties: {
-                  className: [className],
+                  className: [token.className],
                 },
                 children: [
                   { type: 'text', value: token.content },

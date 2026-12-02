@@ -15,14 +15,25 @@ import { fnv1a32Hex } from './stringDigest'
 // `ensureSyntaxStyleRules` appends each rule once into a dedicated <style>.
 // ---------------------------------------------------------------------------
 
+const styleDeclCache = new WeakMap<Record<string, string>, string>()
+
 /**
  * Canonical declaration text for a token's `htmlStyle` (`key:value;key:value`).
  * Returns `''` for an unstyled token (no class needed).
+ *
+ * `@pierre/highlights` interns `htmlStyle` objects by scope/style identity, so
+ * memoizing object serialization in a `WeakMap` cuts per-block serialization
+ * from O(tokens) to O(distinct styles).
  */
 export function syntaxStyleDecl(style: string | Record<string, string>): string {
   if (typeof style === 'string')
     return style
-  return Object.entries(style).map(([key, value]) => `${key}:${value}`).join(';')
+  let decl = styleDeclCache.get(style)
+  if (decl === undefined) {
+    decl = Object.entries(style).map(([key, value]) => `${key}:${value}`).join(';')
+    styleDeclCache.set(style, decl)
+  }
+  return decl
 }
 
 /**
@@ -150,8 +161,8 @@ export function syntaxStylesUsedBy(html: string): Record<string, string> | undef
   return styles
 }
 
-/** Snapshot of every declaration recorded in this thread, keyed by class name. */
-export function collectSyntaxStyles(): Record<string, string> {
+/** Test hook: snapshot of every declaration recorded in this thread, keyed by class name. */
+export function _collectSyntaxStylesForTest(): Record<string, string> {
   return Object.fromEntries(declByClassName)
 }
 

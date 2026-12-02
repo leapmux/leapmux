@@ -1,9 +1,41 @@
-import { render } from '@solidjs/testing-library'
-import { describe, expect, it } from 'vitest'
+import { render, waitFor } from '@solidjs/testing-library'
+import { createSignal } from 'solid-js'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { markdownContent } from '~/components/chat/markdownEditor/markdownContent.css'
 import { MarkdownFileView } from '~/components/fileviewer/MarkdownFileView'
+import { TextFileView } from '~/components/fileviewer/TextFileView'
+import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { composedTextContent, queryComposed } from '~/test-support/shadowDomQueries'
 import { splitPaneMarkdown } from './FileViewer.css'
+
+afterEach(() => {
+  vi.restoreAllMocks()
+  resetPierreWorkerPoolForTests()
+})
+
+function selectFirstTextInShadow(container: HTMLElement): () => void {
+  const line = queryComposed(container, '[data-line]')!
+  const walker = document.createTreeWalker(line, NodeFilter.SHOW_TEXT)
+  const textNode = walker.nextNode() as Text
+  const range = document.createRange()
+  range.setStart(textNode, 0)
+  range.setEnd(textNode, textNode.data.length)
+  const selection = window.getSelection()!
+  selection.removeAllRanges()
+  selection.addRange(range)
+  const stub = vi.fn(() => [range])
+  Object.defineProperty(selection, 'getComposedRanges', {
+    configurable: true,
+    value: stub,
+  })
+  document.dispatchEvent(new Event('selectionchange'))
+  return () => {
+    delete (selection as { getComposedRanges?: unknown }).getComposedRanges
+    selection.removeAllRanges()
+    document.dispatchEvent(new Event('selectionchange'))
+  }
+}
 
 function renderFile(text: string, mode: 'render' | 'split') {
   const content = new TextEncoder().encode(text)
@@ -42,5 +74,56 @@ describe('MarkdownFileView', () => {
     expect(headings).toHaveLength(2_000)
     expect(headings[1_999]?.textContent).toBe('Section 1999')
     expect(container.querySelector('pre')).toBeNull()
+  })
+
+  it('holds Pierre re-renders during active text selection in TextFileView and MarkdownFileView split mode', async () => {
+    const encoder = new TextEncoder()
+    const [textContent, setTextContent] = createSignal(encoder.encode('const before = 1\n'))
+    const textView = render(() => (
+      <TextFileView content={textContent()} filePath="sample.ts" totalSize={textContent().length} />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(textView.container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+
+    const clearTextSel = selectFirstTextInShadow(textView.container)
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    setTextContent(encoder.encode('const after = 2\n'))
+    await settleWorkerReplies()
+    expect(composedTextContent(textView.container)).toContain('const before = 1')
+    expect(composedTextContent(textView.container)).not.toContain('const after = 2')
+
+    clearTextSel()
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(composedTextContent(textView.container)).toContain('const after = 2')
+    })
+    textView.unmount()
+
+    const [mdContent, setMdContent] = createSignal(encoder.encode('# Before split\n'))
+    const mdView = render(() => (
+      <MarkdownFileView content={mdContent()} filePath="README.md" totalSize={mdContent().length} mode="split" />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(mdView.container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+
+    const clearMdSel = selectFirstTextInShadow(mdView.container)
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    setMdContent(encoder.encode('# After split\n'))
+    await settleWorkerReplies()
+    expect(composedTextContent(mdView.container.querySelector('diffs-container')!)).toContain('# Before split')
+    expect(composedTextContent(mdView.container.querySelector('diffs-container')!)).not.toContain('# After split')
+
+    clearMdSel()
+    await new Promise(resolve => requestAnimationFrame(resolve))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(composedTextContent(mdView.container.querySelector('diffs-container')!)).toContain('# After split')
+    })
+    mdView.unmount()
   })
 })

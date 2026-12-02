@@ -654,4 +654,17 @@ describe('readCombinedLicenseFiles', () => {
     )
     expect(readCombinedLicenseFiles(join(root, 'empty'), join(root, 'empty'))).toBeNull()
   })
+
+  it('treats stopAt as exclusive and refuses sibling prefix-matching directories', () => {
+    const nodeModules = join(root, 'node_modules')
+    const noLicPkg = join(nodeModules, 'no-license-pkg')
+    const siblingDir = join(root, 'node_modules-extra', 'pkg')
+    mkdirSync(noLicPkg, { recursive: true })
+    mkdirSync(siblingDir, { recursive: true })
+    writeFileSync(join(nodeModules, 'LICENSE'), 'STRAY NODE_MODULES LICENSE')
+    writeFileSync(join(siblingDir, 'LICENSE'), 'SIBLING LICENSE')
+
+    expect(readCombinedLicenseFiles(noLicPkg, nodeModules)).toBeNull()
+    expect(readCombinedLicenseFiles(siblingDir, nodeModules)).toBeNull()
+  })
 })

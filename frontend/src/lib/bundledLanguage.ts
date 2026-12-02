@@ -19,7 +19,7 @@ const NON_BUNDLED = new Set([
  * any lexer engine.
  */
 export function resolveBundledLang(lang: string): Lang | undefined {
-  const key = lang.toLowerCase()
+  const key = lang.trim().toLowerCase()
   if (NON_BUNDLED.has(key) || key in Object.prototype)
     return undefined
   return isSupportedLanguage(key)

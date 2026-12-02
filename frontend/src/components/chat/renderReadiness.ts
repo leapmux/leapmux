@@ -8,10 +8,10 @@ import { createOwnedTimers } from '~/lib/ownedTimers'
 //
 // An asynchronous body can mount before its content exists: a Markdown body
 // renders its HTML in the Markdown worker, an edit diff waits for the diff
-// worker, and a diff view mounts its lines in idle slices. The row that holds
-// such a body must neither reveal nor commit a height until the body draws its
-// final content: a height measured without the content is wrong, and committing
-// it shifts every row below when the content lands.
+// worker, and a Pierre diff view waits for its initial (or replacement) paint.
+// The row that holds such a body must neither reveal nor commit a height until
+// the body draws its final content: a height measured without the content is
+// wrong, and committing it shifts every row below when the content lands.
 //
 // A body reports its pending state to the readiness scope of the row copy that
 // mounts it. The scope answers one question: does this copy still wait for
@@ -20,11 +20,10 @@ import { createOwnedTimers } from '~/lib/ownedTimers'
 // element. ChatView collects the visible copies' scopes in a registry keyed by
 // row id, because the skeleton overlay and the reveal order live outside the rows.
 //
-// A body can also replace content that it shows: a diff view that switches
-// between unified and split keeps the old layout in view while the new one
-// mounts behind it. The copy shows complete content then, so it stays visible,
-// but its height is about to change, so a reader that measures it waits. The
-// body reports that state as `replacing`, apart from `pending`.
+// A body can also replace content that it shows while keeping the previous DOM
+// visible until the replacement mounts. The copy stays visible, but its height
+// is about to change, so a reader that measures it waits. The body reports that
+// state as `replacing`, apart from `pending`.
 // ---------------------------------------------------------------------------
 
 /** Where an asynchronous body reports that it has not drawn its final content yet. */

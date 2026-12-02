@@ -1,4 +1,3 @@
-import type { StructuredPatchHunk } from './diffTypes'
 import type { DiffRequest } from './diffWorker'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { fallbackDiff } from './diffCompute'
@@ -61,26 +60,6 @@ describe('answerDiffRequest', () => {
       name: 'RangeError',
       message: 'Maximum call stack size exceeded',
     }))
-  })
-
-  it('returns the patch hunks cleanly if a hunks request reaches the worker', () => {
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 1,
-        oldLines: 1,
-        newStart: 1,
-        newLines: 1,
-        lines: ['-let a', '+let b'],
-      },
-    ]
-
-    const response = answerDiffRequest({
-      type: 'diff',
-      id: 3,
-      input: { kind: 'hunks', hunks },
-    })
-
-    expect(response.diff).toEqual(computeDiff({ kind: 'hunks', hunks }))
   })
 })
 

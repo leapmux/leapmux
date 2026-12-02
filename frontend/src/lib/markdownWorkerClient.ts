@@ -1,5 +1,6 @@
 import type { MarkdownRenderRequest, MarkdownRenderResponse } from './markdownWorker'
 import type { SyntaxThemePair } from './syntaxThemes'
+import { ensureSyntaxStyleRules } from './syntaxStyleClass'
 import { themeStillCurrent } from './syntaxThemeState'
 import { createWorkerClient } from './workerClient'
 import { createWorkerPriorityGate } from './workerPriorityGate'
@@ -73,10 +74,16 @@ interface RenderLane {
 function createRenderClient() {
   return createWorkerClient<MarkdownRenderRequest, MarkdownRenderResult | null>({
     spawn: () => new Worker(new URL('./markdownWorker.ts', import.meta.url), { type: 'module' }),
-    extract: (data: MarkdownRenderResponse) => ({
-      id: data.id,
-      value: { html: data.html, retryable: data.retryable ?? false, styles: data.styles ?? {} },
-    }),
+    extract: (data: MarkdownRenderResponse) => {
+      const styles = data.styles ?? {}
+      // Inject one-shot worker style deltas at the boundary before any caller
+      // can ignore or discard the reply (such as idle warmup or abandoned renders).
+      ensureSyntaxStyleRules(styles)
+      return {
+        id: data.id,
+        value: { html: data.html, retryable: data.retryable ?? false, styles },
+      }
+    },
     failureValue: null,
   })
 }

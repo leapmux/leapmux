@@ -3,6 +3,7 @@ import type {
   FileDiffMetadata,
   FileDiffOptions,
   FileOptions,
+  HighlighterTypes,
   PostRenderPhase,
 } from '@pierre/diffs'
 import type { WorkerPoolManager } from '@pierre/diffs/worker'
@@ -17,61 +18,127 @@ import {
 } from '@pierre/diffs'
 import { createEffect, onCleanup, untrack } from 'solid-js'
 import { highlightsStatus } from './highlightsEngine'
-import { PIERRE_SURFACE_UNSAFE_CSS } from './pierreUnsafeCss'
+import { PIERRE_DIFF_UNSAFE_CSS, PIERRE_FILE_UNSAFE_CSS } from './pierreUnsafeCss'
 import { getPierreWorkerPool } from './pierreWorkerPool'
 import { syntaxThemePair } from './syntaxThemeState'
 import { syntaxCodePolarity, syntaxThemeGeneration } from './syntaxThemeStore'
+
+export type PierreFileContents = Omit<FileContents, 'cacheKey'> & {
+  cacheKey: string
+}
+
+export type PierreDiffMetadata = Omit<FileDiffMetadata, 'cacheKey'> & {
+  cacheKey: string
+}
+
+export type PierrePostRenderPhase = Exclude<PostRenderPhase, 'unmount'>
 
 interface HighlightConfirmationKey {
   targetKey: string
   themeKey: string
 }
 
+interface RenderSnapshot<TTarget extends { cacheKey: string }, TOptions> {
+  container: HTMLElement
+  target: TTarget
+  targetKey: string
+  themeKey: string
+  options: TOptions
+}
+
+class ManagedPierreFile<LAnnotation = undefined, Caret = undefined> extends File<LAnnotation, Caret> {
+  renderedTarget(): FileContents | undefined {
+    return this.getRenderedFile()
+  }
+
+  hasError(): boolean {
+    return this.errorWrapper != null
+  }
+
+  hasPre(): boolean {
+    return this.pre != null
+  }
+
+  hasLocalHighlightedTokens(): boolean {
+    return this.pre?.querySelector('span[style*="--diffs-token-"]') != null
+  }
+}
+
+class ManagedPierreDiff<LAnnotation = undefined, Caret = undefined> extends FileDiff<LAnnotation, Caret> {
+  renderedTarget(): FileDiffMetadata | undefined {
+    return this.getRenderedDiff()
+  }
+
+  hasError(): boolean {
+    return this.errorWrapper != null
+  }
+
+  hasPre(): boolean {
+    return this.pre != null
+  }
+
+  hasLocalHighlightedTokens(): boolean {
+    return this.pre?.querySelector('span[style*="--diffs-token-"]') != null
+  }
+}
+
 export type PierreFileSurfaceOptions<LAnnotation = undefined, Caret = undefined> = Omit<
   FileOptions<LAnnotation, Caret>,
-  'theme' | 'themeType' | 'unsafeCSS' | 'onPostRender'
+  'theme' | 'themeType' | 'unsafeCSS' | 'onPostRender' | 'preferredHighlighter'
 >
 
 export type PierreDiffSurfaceOptions<LAnnotation = undefined, Caret = undefined> = Omit<
   FileDiffOptions<LAnnotation, Caret>,
-  'theme' | 'themeType' | 'unsafeCSS' | 'onPostRender'
+  'theme' | 'themeType' | 'unsafeCSS' | 'onPostRender' | 'preferredHighlighter'
 >
 
 export interface PierreFileSurfaceParams<LAnnotation = undefined, Caret = undefined> {
   container: Accessor<HTMLElement | undefined>
-  file: Accessor<FileContents | undefined>
+  file: Accessor<PierreFileContents | undefined>
   options: Accessor<PierreFileSurfaceOptions<LAnnotation, Caret>>
   paused?: Accessor<boolean>
   selecting?: Accessor<boolean>
-  onPostRender?: (container: HTMLElement, instance: File<LAnnotation, Caret>, phase: PostRenderPhase) => void
+  onPostRender?: (
+    container: HTMLElement,
+    instance: ManagedPierreFile<LAnnotation, Caret>,
+    phase: PierrePostRenderPhase,
+  ) => void
 }
 
 export interface PierreDiffSurfaceParams<LAnnotation = undefined, Caret = undefined> {
   container: Accessor<HTMLElement | undefined>
-  fileDiff: Accessor<FileDiffMetadata | undefined>
+  fileDiff: Accessor<PierreDiffMetadata | undefined>
   options: Accessor<PierreDiffSurfaceOptions<LAnnotation, Caret>>
   paused?: Accessor<boolean>
   selecting?: Accessor<boolean>
-  onPostRender?: (container: HTMLElement, instance: FileDiff<LAnnotation, Caret>, phase: PostRenderPhase) => void
+  onPostRender?: (
+    container: HTMLElement,
+    instance: ManagedPierreDiff<LAnnotation, Caret>,
+    phase: PierrePostRenderPhase,
+  ) => void
 }
 
 export interface PierreSurfaceHandle<TInstance> {
   instance: () => TInstance | undefined
 }
 
-interface ManagedPierreInstance<TOptions> {
+interface ManagedPierreInstance<TTarget, TOptions> {
   options: TOptions
   setOptions: (options: TOptions | undefined) => void
   setThemeType: (themeType: 'light' | 'dark') => void
   cleanUp: (recycle?: boolean) => void
+  renderedTarget: () => TTarget | undefined
+  hasError: () => boolean
+  hasPre: () => boolean
+  hasLocalHighlightedTokens: () => boolean
 }
 
 interface PierreSurfaceAdapter<
-  TTarget,
+  TTarget extends { cacheKey?: string },
+  TRequiredTarget extends TTarget & { cacheKey: string },
   TOptions extends { theme?: { light: string, dark: string } | string, themeType?: 'light' | 'dark' | 'system', unsafeCSS?: string },
-  TInstance extends ManagedPierreInstance<TOptions>,
+  TInstance extends ManagedPierreInstance<TTarget, TOptions>,
 > {
-  getTargetKey: (target: TTarget) => string
   createInstance: (
     options: TOptions,
     pool: WorkerPoolManager,
@@ -80,40 +147,43 @@ interface PierreSurfaceAdapter<
   renderTarget: (
     instance: TInstance,
     fileContainer: HTMLElement,
-    target: TTarget,
+    target: TRequiredTarget,
     forceRender: boolean,
   ) => boolean
-  isCacheConfirmed: (pool: WorkerPoolManager, target: TTarget, options: TOptions) => boolean
+  unsafeCSS: string
+  isCacheConfirmed: (pool: WorkerPoolManager, target: TRequiredTarget, options: TOptions) => boolean
 }
 
-function fileTargetKey(file: FileContents): string {
-  return file.cacheKey ?? `${file.name}\0${file.lang ?? ''}\0${file.contents.length}`
-}
-
-function diffTargetKey(diff: FileDiffMetadata): string {
-  return diff.cacheKey ?? `${diff.name}\0${diff.prevName ?? ''}\0${diff.hunks.length}`
+function matchesConfirmationKey(
+  key: HighlightConfirmationKey | null,
+  targetKey: string,
+  themeKey: string,
+): boolean {
+  return key !== null && key.targetKey === targetKey && key.themeKey === themeKey
 }
 
 function createPierreSurface<
-  TTarget,
+  TTarget extends { cacheKey?: string },
+  TRequiredTarget extends TTarget & { cacheKey: string },
   TCallerOptions extends Record<string, unknown>,
   TOptions extends TCallerOptions & {
     theme?: { light: string, dark: string } | string
     themeType?: 'light' | 'dark' | 'system'
     unsafeCSS?: string
+    preferredHighlighter?: HighlighterTypes | undefined
     onPostRender?: (fileContainer: HTMLElement, instance: TInstance, phase: PostRenderPhase) => void
   },
-  TInstance extends ManagedPierreInstance<TOptions>,
+  TInstance extends ManagedPierreInstance<TTarget, TOptions>,
 >(
   params: {
     container: Accessor<HTMLElement | undefined>
-    target: Accessor<TTarget | undefined>
+    target: Accessor<TRequiredTarget | undefined>
     options: Accessor<TCallerOptions>
     paused?: Accessor<boolean> | undefined
     selecting?: Accessor<boolean> | undefined
-    onPostRender?: ((container: HTMLElement, instance: TInstance, phase: PostRenderPhase) => void) | undefined
+    onPostRender?: ((container: HTMLElement, instance: TInstance, phase: PierrePostRenderPhase) => void) | undefined
   },
-  adapter: PierreSurfaceAdapter<TTarget, TOptions, TInstance>,
+  adapter: PierreSurfaceAdapter<TTarget, TRequiredTarget, TOptions, TInstance>,
 ): PierreSurfaceHandle<TInstance> {
   let instance: TInstance | undefined
   let pool: WorkerPoolManager | undefined
@@ -122,40 +192,51 @@ function createPierreSurface<
   let pendingOwnerRender = false
   let lastConfirmedHighlighted: HighlightConfirmationKey | null = null
   let pendingConfirmedHighlighted: HighlightConfirmationKey | null = null
-  let latestContainer: HTMLElement | undefined
-  let latestTarget: TTarget | undefined
-  let latestTargetKey = ''
-  let latestThemeKey = ''
-  let latestOptions: TOptions | undefined
+  let snapshot: RenderSnapshot<TRequiredTarget, TOptions> | null = null
 
   const isHeld = (): boolean => (params.paused?.() ?? false) || (params.selecting?.() ?? false)
+
+  function teardownInstance(): void {
+    const prevContainer = snapshot?.container
+    instance?.cleanUp()
+    instance = undefined
+    hasPainted = false
+    pendingOwnerRender = false
+    lastConfirmedHighlighted = null
+    pendingConfirmedHighlighted = null
+    snapshot = null
+    prevContainer?.removeAttribute('data-pierre-highlighted')
+  }
+
+  function isLiveHighlighted(inst: TInstance, active: RenderSnapshot<TRequiredTarget, TOptions>): boolean {
+    if (pool === undefined)
+      return false
+    return pool.isWorkingPool()
+      ? adapter.isCacheConfirmed(pool, active.target, active.options)
+      : inst.hasLocalHighlightedTokens()
+  }
 
   const wrappedOnPostRender = (fileContainer: HTMLElement, inst: TInstance, phase: PostRenderPhase): void => {
     if (disposed || phase === 'unmount')
       return
     hasPainted = true
 
-    const shadow = fileContainer.shadowRoot
-    const hasError = shadow?.querySelector('[data-error-wrapper]') != null
-    const hasPre = shadow?.querySelector('pre') != null
-
-    if (hasError || !hasPre || latestTarget === undefined || latestOptions === undefined) {
+    if (inst.hasError() || !inst.hasPre() || snapshot === null) {
       lastConfirmedHighlighted = null
       pendingConfirmedHighlighted = null
       fileContainer.removeAttribute('data-pierre-highlighted')
     }
     else {
-      const liveConfirmed = pool !== undefined
-        && adapter.isCacheConfirmed(pool, latestTarget, latestOptions)
-      const pendingMatch = pendingConfirmedHighlighted !== null
-        && pendingConfirmedHighlighted.targetKey === latestTargetKey
-        && pendingConfirmedHighlighted.themeKey === latestThemeKey
-      const previousMatch = lastConfirmedHighlighted !== null
-        && lastConfirmedHighlighted.targetKey === latestTargetKey
-        && lastConfirmedHighlighted.themeKey === latestThemeKey
+      const rendered = inst.renderedTarget()
+      const renderedMatchesSnapshot = rendered === undefined || rendered.cacheKey === snapshot.targetKey
+      const liveConfirmed = renderedMatchesSnapshot && isLiveHighlighted(inst, snapshot)
+      const pendingMatch = renderedMatchesSnapshot
+        && matchesConfirmationKey(pendingConfirmedHighlighted, snapshot.targetKey, snapshot.themeKey)
+      const previousMatch = renderedMatchesSnapshot
+        && matchesConfirmationKey(lastConfirmedHighlighted, snapshot.targetKey, snapshot.themeKey)
 
       if (liveConfirmed || pendingMatch) {
-        lastConfirmedHighlighted = { targetKey: latestTargetKey, themeKey: latestThemeKey }
+        lastConfirmedHighlighted = { targetKey: snapshot.targetKey, themeKey: snapshot.themeKey }
         pendingConfirmedHighlighted = null
         fileContainer.setAttribute('data-pierre-highlighted', 'true')
       }
@@ -177,7 +258,7 @@ function createPierreSurface<
   }
 
   function renderCurrent(forceRender: boolean): void {
-    if (disposed || latestContainer === undefined || latestTarget === undefined || latestOptions === undefined)
+    if (disposed || snapshot === null)
       return
     if (pool === undefined) {
       pool = getPierreWorkerPool()
@@ -185,18 +266,18 @@ function createPierreSurface<
         return
     }
     if (instance === undefined) {
-      instance = adapter.createInstance(latestOptions, pool, requestOwnerRender)
-      adapter.renderTarget(instance, latestContainer, latestTarget, forceRender)
+      instance = adapter.createInstance(snapshot.options, pool, requestOwnerRender)
+      adapter.renderTarget(instance, snapshot.container, snapshot.target, forceRender)
       return
     }
-    const optionsChanged = !areOptionsEqual(instance.options, latestOptions)
+    const optionsChanged = !areOptionsEqual(instance.options, snapshot.options)
     if (optionsChanged)
-      instance.setOptions(latestOptions)
-    adapter.renderTarget(instance, latestContainer, latestTarget, forceRender || optionsChanged)
+      instance.setOptions(snapshot.options)
+    adapter.renderTarget(instance, snapshot.container, snapshot.target, forceRender || optionsChanged)
   }
 
   function requestOwnerRender(): void {
-    if (disposed)
+    if (disposed || snapshot === null)
       return
     if (!hasPainted) {
       renderCurrent(true)
@@ -204,15 +285,10 @@ function createPierreSurface<
     }
     if (untrack(isHeld)) {
       pendingOwnerRender = true
-      if (
-        pool !== undefined
-        && latestTarget !== undefined
-        && latestOptions !== undefined
-        && adapter.isCacheConfirmed(pool, latestTarget, latestOptions)
-      ) {
-        pendingConfirmedHighlighted = { targetKey: latestTargetKey, themeKey: latestThemeKey }
+      if (instance !== undefined && isLiveHighlighted(instance, snapshot)) {
+        pendingConfirmedHighlighted = { targetKey: snapshot.targetKey, themeKey: snapshot.themeKey }
       }
-      else {
+      else if (!matchesConfirmationKey(pendingConfirmedHighlighted, snapshot.targetKey, snapshot.themeKey)) {
         pendingConfirmedHighlighted = null
       }
       return
@@ -231,56 +307,66 @@ function createPierreSurface<
     const callerOptions = params.options()
     void syntaxThemeGeneration()
 
-    if (disposed || status !== 'ready' || fileContainer === undefined || target === undefined)
+    if (disposed || status !== 'ready' || fileContainer === undefined || target === undefined) {
+      teardownInstance()
       return
-
-    if (latestContainer !== undefined && latestContainer !== fileContainer) {
-      instance?.cleanUp()
-      instance = undefined
-      hasPainted = false
-      pendingOwnerRender = false
-      lastConfirmedHighlighted = null
-      pendingConfirmedHighlighted = null
     }
+
+    if (snapshot !== null && snapshot.container !== fileContainer)
+      teardownInstance()
 
     const pair = syntaxThemePair()
     const nextTheme = { light: pair.light, dark: pair.dark }
     const nextThemeKey = `${pair.light}\0${pair.dark}`
-    const nextTargetKey = adapter.getTargetKey(target)
+    const nextTargetKey = target.cacheKey
     const nextOptions = {
       ...callerOptions,
       theme: nextTheme,
       themeType: untrack(syntaxCodePolarity),
-      unsafeCSS: PIERRE_SURFACE_UNSAFE_CSS,
+      unsafeCSS: adapter.unsafeCSS,
+      preferredHighlighter: 'highlights',
       onPostRender: wrappedOnPostRender,
     } as TOptions
 
-    const keyChanged = nextTargetKey !== latestTargetKey || nextThemeKey !== latestThemeKey
+    const keyChanged = snapshot === null
+      || nextTargetKey !== snapshot.targetKey
+      || nextThemeKey !== snapshot.themeKey
     if (keyChanged) {
       pendingConfirmedHighlighted = null
-      if (
-        lastConfirmedHighlighted === null
-        || lastConfirmedHighlighted.targetKey !== nextTargetKey
-        || lastConfirmedHighlighted.themeKey !== nextThemeKey
-      ) {
+      if (!matchesConfirmationKey(lastConfirmedHighlighted, nextTargetKey, nextThemeKey)) {
         lastConfirmedHighlighted = null
         fileContainer.removeAttribute('data-pierre-highlighted')
       }
     }
 
-    latestContainer = fileContainer
-    latestTarget = target
-    latestTargetKey = nextTargetKey
-    latestThemeKey = nextThemeKey
-    latestOptions = nextOptions
+    snapshot = {
+      container: fileContainer,
+      target,
+      targetKey: nextTargetKey,
+      themeKey: nextThemeKey,
+      options: nextOptions,
+    }
 
     if (hasPainted && untrack(isHeld)) {
       pendingOwnerRender = true
       return
     }
 
+    // Wait for `syncPierreWorkerPoolTheme` -> `pool.setRenderOptions` ->
+    // `instance.onThemeChange()` when the worker pool's theme has not caught up
+    // to the newly committed syntax pair yet, avoiding a stale render and
+    // cancelled worker dispatch under the old theme.
+    if (
+      hasPainted
+      && instance !== undefined
+      && pool !== undefined
+      && !areThemesEqual(pool.getFileRenderOptions().theme, nextTheme)
+    ) {
+      return
+    }
+
     pendingOwnerRender = false
-    renderCurrent(false)
+    untrack(() => renderCurrent(false))
   })
 
   // Flush any deferred owner render once both pause and selection holds lift.
@@ -289,7 +375,7 @@ function createPierreSurface<
     if (disposed || held || !pendingOwnerRender)
       return
     pendingOwnerRender = false
-    renderCurrent(true)
+    untrack(() => renderCurrent(true))
   })
 
   // Keep light/dark code polarity synchronized without forcing full DOM
@@ -298,18 +384,18 @@ function createPierreSurface<
     const polarity = syntaxCodePolarity()
     if (disposed || instance === undefined)
       return
-    if (latestOptions !== undefined)
-      latestOptions = { ...latestOptions, themeType: polarity }
+    if (snapshot !== null) {
+      snapshot = {
+        ...snapshot,
+        options: { ...snapshot.options, themeType: polarity },
+      }
+    }
     instance.setThemeType(polarity)
   })
 
   onCleanup(() => {
     disposed = true
-    pendingOwnerRender = false
-    lastConfirmedHighlighted = null
-    pendingConfirmedHighlighted = null
-    instance?.cleanUp()
-    instance = undefined
+    teardownInstance()
     pool = undefined
   })
 
@@ -325,12 +411,13 @@ function createPierreSurface<
  */
 export function createPierreFileSurface<LAnnotation = undefined, Caret = undefined>(
   params: PierreFileSurfaceParams<LAnnotation, Caret>,
-): PierreSurfaceHandle<File<LAnnotation, Caret>> {
+): PierreSurfaceHandle<ManagedPierreFile<LAnnotation, Caret>> {
   return createPierreSurface<
     FileContents,
+    PierreFileContents,
     PierreFileSurfaceOptions<LAnnotation, Caret>,
     FileOptions<LAnnotation, Caret>,
-    File<LAnnotation, Caret>
+    ManagedPierreFile<LAnnotation, Caret>
   >(
     {
       container: params.container,
@@ -341,8 +428,8 @@ export function createPierreFileSurface<LAnnotation = undefined, Caret = undefin
       onPostRender: params.onPostRender,
     },
     {
-      getTargetKey: fileTargetKey,
-      createInstance: (options, pool, requestOwnerRender) => new File(options, pool, requestOwnerRender),
+      unsafeCSS: PIERRE_FILE_UNSAFE_CSS,
+      createInstance: (options, pool, requestOwnerRender) => new ManagedPierreFile(options, pool, requestOwnerRender),
       renderTarget: (inst, fileContainer, file, forceRender) => inst.render({ file, fileContainer, forceRender }),
       isCacheConfirmed: (pool, file, options) => {
         const cached = pool.getFileResultCache(file)
@@ -361,12 +448,13 @@ export function createPierreFileSurface<LAnnotation = undefined, Caret = undefin
  */
 export function createPierreDiffSurface<LAnnotation = undefined, Caret = undefined>(
   params: PierreDiffSurfaceParams<LAnnotation, Caret>,
-): PierreSurfaceHandle<FileDiff<LAnnotation, Caret>> {
+): PierreSurfaceHandle<ManagedPierreDiff<LAnnotation, Caret>> {
   return createPierreSurface<
     FileDiffMetadata,
+    PierreDiffMetadata,
     PierreDiffSurfaceOptions<LAnnotation, Caret>,
     FileDiffOptions<LAnnotation, Caret>,
-    FileDiff<LAnnotation, Caret>
+    ManagedPierreDiff<LAnnotation, Caret>
   >(
     {
       container: params.container,
@@ -377,8 +465,8 @@ export function createPierreDiffSurface<LAnnotation = undefined, Caret = undefin
       onPostRender: params.onPostRender,
     },
     {
-      getTargetKey: diffTargetKey,
-      createInstance: (options, pool, requestOwnerRender) => new FileDiff(options, pool, requestOwnerRender),
+      unsafeCSS: PIERRE_DIFF_UNSAFE_CSS,
+      createInstance: (options, pool, requestOwnerRender) => new ManagedPierreDiff(options, pool, requestOwnerRender),
       renderTarget: (inst, fileContainer, fileDiff, forceRender) => inst.render({ fileDiff, fileContainer, forceRender }),
       isCacheConfirmed: (pool, fileDiff, options) => {
         const cached = pool.getDiffResultCache(fileDiff)

@@ -1,5 +1,5 @@
 import type { ComputedDiff } from './diffCompute'
-import type { DiffInput } from './diffTypes'
+import type { TextsDiffInput } from './diffTypes'
 import { fallbackDiff } from './diffCompute'
 import { computeDiff } from './diffSearch'
 
@@ -14,16 +14,13 @@ import { computeDiff } from './diffSearch'
 export interface DiffRequest {
   type: 'diff'
   id: number
-  input: DiffInput
+  input: TextsDiffInput
 }
-
-/** A computed diff posted from the diff worker. */
-export type PostedDiff = ComputedDiff
 
 export interface DiffResponse {
   type: 'diff-result'
   id: number
-  diff: PostedDiff
+  diff: ComputedDiff
 }
 
 /**

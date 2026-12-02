@@ -120,8 +120,9 @@ export const toolResultContentAnsi = style({
   color: 'var(--foreground)',
 })
 
-// Override default <pre> styling inside ANSI tool result
-globalStyle(`${toolResultContentAnsi} pre.highlights`, {
+// Override default <pre> styling inside ANSI tool result (both highlighted
+// `pre.highlights` and the plain `<pre><code>` fallback when WASM is unavailable).
+globalStyle(`${toolResultContentAnsi} pre`, {
   margin: 0,
   padding: 0,
   border: 'none',
@@ -134,7 +135,7 @@ globalStyle(`${toolResultContentAnsi} pre.highlights`, {
   lineHeight: 'inherit',
 })
 
-globalStyle(`${toolResultContentAnsi} pre.highlights code`, {
+globalStyle(`${toolResultContentAnsi} pre code`, {
   padding: 0,
   background: 'none',
   backgroundColor: 'transparent',
@@ -217,32 +218,9 @@ export const commandActionCodeText = style({
   overflowWrap: 'anywhere',
 })
 
-// Override default <pre> styling inside tool input summary (for Bash highlighting)
-globalStyle(`${toolInputSummary} pre.highlights`, {
-  margin: 0,
-  padding: 0,
-  border: 'none',
-  background: 'none',
-  backgroundColor: 'transparent',
-  whiteSpace: 'pre-wrap',
-  wordBreak: 'break-all',
-  fontSize: 'inherit',
-  fontFamily: 'inherit',
-  lineHeight: 'inherit',
-})
-
-globalStyle(`${toolInputSummary} pre.highlights code`, {
-  padding: 0,
-  background: 'none',
-  backgroundColor: 'transparent',
-  fontSize: 'inherit',
-  fontFamily: 'inherit',
-})
-
 // Command summaries sit inline in a tool row or Tooltip. Keep their syntax
 // colours, but show the host surface through instead of painting a second field.
 codeSurface(toolInputSummary, 'transparent', [
-  { suffix: ' pre.highlights span' },
   { suffix: ' span[data-syntax-token]' },
 ])
 

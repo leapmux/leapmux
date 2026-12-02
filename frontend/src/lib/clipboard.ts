@@ -1,4 +1,5 @@
 import { showWarnToastWithLoggedCause } from '~/components/common/Toast'
+import { collectShadowRoots, getSelectionComposedRanges, isShadowRoot } from './shadowDomSelection'
 
 export interface CopyTextOptions {
   /**
@@ -130,22 +131,54 @@ function copyWithTemporaryTextArea(text: string): boolean {
   }
 }
 
+type SavedSelection
+  = | { kind: 'ranges', ranges: Range[] }
+    | {
+      kind: 'composed'
+      startContainer: Node
+      startOffset: number
+      endContainer: Node
+      endOffset: number
+    }
+
 /**
- * The ranges that make up `selection` now, each one cloned.
+ * The ranges or open Shadow DOM endpoints that make up `selection` now.
  *
  * Defensive, and deliberately so: this runs before the `try` below it, and
  * `copyTextToClipboard` promises never to throw. `getRangeAt` raises when the
  * count it was asked about has already changed, which a selection that the user
  * is still dragging can do between two statements.
  */
-function saveSelectionRanges(selection: Selection | null): Range[] {
+function saveSelectionRanges(selection: Selection | null): SavedSelection {
   if (!selection)
-    return []
+    return { kind: 'ranges', ranges: [] }
   try {
-    return Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index).cloneRange())
+    const shadowRoots = collectShadowRoots(document)
+    if (shadowRoots.length > 0) {
+      const composed = getSelectionComposedRanges(selection, shadowRoots)
+      const first = composed?.[0]
+      if (
+        first
+        && !first.collapsed
+        && (isShadowRoot(first.startContainer.getRootNode())
+          || isShadowRoot(first.endContainer.getRootNode()))
+      ) {
+        return {
+          kind: 'composed',
+          startContainer: first.startContainer,
+          startOffset: first.startOffset,
+          endContainer: first.endContainer,
+          endOffset: first.endOffset,
+        }
+      }
+    }
+    return {
+      kind: 'ranges',
+      ranges: Array.from({ length: selection.rangeCount }, (_, index) => selection.getRangeAt(index).cloneRange()),
+    }
   }
   catch {
-    return []
+    return { kind: 'ranges', ranges: [] }
   }
 }
 
@@ -161,15 +194,25 @@ function saveSelectionRanges(selection: Selection | null): Range[] {
 function restoreAfterFallback(
   holder: HTMLTextAreaElement,
   selection: Selection | null,
-  savedRanges: Range[],
+  savedSelection: SavedSelection,
   activeElement: Element | null,
 ): void {
   holder.remove()
   try {
     if (selection) {
-      selection.removeAllRanges()
-      for (const range of savedRanges)
-        selection.addRange(range)
+      if (savedSelection.kind === 'composed' && typeof selection.setBaseAndExtent === 'function') {
+        selection.setBaseAndExtent(
+          savedSelection.startContainer,
+          savedSelection.startOffset,
+          savedSelection.endContainer,
+          savedSelection.endOffset,
+        )
+      }
+      else if (savedSelection.kind === 'ranges') {
+        selection.removeAllRanges()
+        for (const range of savedSelection.ranges)
+          selection.addRange(range)
+      }
     }
     // The focus goes back to whatever held it -- the composer, xterm's helper
     // textarea -- so a copy cannot swallow the next keystroke.

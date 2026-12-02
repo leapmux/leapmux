@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { createComposedSelectionStub, mountPierreShadow } from '~/test-support/shadowDomQueries'
 import { copyTextToClipboard } from './clipboard'
 
 const showWarnToastWithLoggedCause = vi.hoisted(() => vi.fn())
@@ -356,6 +357,37 @@ describe('copyTextToClipboard', () => {
       await expect(copyTextToClipboard('hello', { announceFailure: false })).resolves.toBe(false)
 
       expect(showWarnToastWithLoggedCause).not.toHaveBeenCalled()
+    })
+
+    it('saves and restores an open Shadow DOM selection via setBaseAndExtent across the execCommand fallback', async () => {
+      stubClipboard(undefined)
+      stubExecCommand(false)
+
+      const { shadow } = mountPierreShadow(
+        document.body,
+        '<pre data-file><code data-code><div data-content><div data-line>const secret = 1</div></div></code></pre>',
+      )
+      const textNode = shadow.querySelector('[data-line]')!.firstChild as Text
+
+      const setBaseAndExtent = vi.fn()
+      vi.spyOn(window, 'getSelection').mockReturnValue(createComposedSelectionStub([
+        {
+          startContainer: textNode,
+          startOffset: 6,
+          endContainer: textNode,
+          endOffset: 12,
+          collapsed: false,
+        } as StaticRange,
+      ], {
+        removeAllRanges: vi.fn(),
+        addRange: vi.fn(),
+        setBaseAndExtent,
+      }))
+
+      await expect(copyTextToClipboard('secret', { announceFailure: false })).resolves.toBe(false)
+
+      expect(setBaseAndExtent).toHaveBeenCalledWith(textNode, 6, textNode, 12)
+      vi.restoreAllMocks()
     })
   })
 })

@@ -153,6 +153,10 @@ describe('loadSyntaxTheme', () => {
     const fallback = await loadSyntaxTheme('from-the-future')
     expect(fallback.id).toBe('from-the-future')
     expect(Object.keys(fallback.style.syntax ?? {}).length).toBe(Object.keys(known.style.syntax ?? {}).length)
+    expect(fallback.style['editor.background']).toBe(known.style['editor.background'])
+    expect(fallback.style['editor.foreground']).toBe(known.style['editor.foreground'])
+    for (const [, zedKey] of ANSI_SLOTS)
+      expect(fallback.style[zedKey]).toBe(known.style[zedKey])
 
     for (const name of [
       'constructor',
@@ -163,6 +167,7 @@ describe('loadSyntaxTheme', () => {
       const theme = await loadSyntaxTheme(name)
       expect(theme.id).toBe(name)
       expect(Object.keys(theme.style.syntax ?? {}).length).toBe(Object.keys(known.style.syntax ?? {}).length)
+      expect(theme.style['editor.background']).toBe(known.style['editor.background'])
     }
   })
 

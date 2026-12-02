@@ -21,6 +21,7 @@ describe('classifyStartupUrl', () => {
     expect(classifyStartupUrl('http://localhost/leapmux.v1.SystemService/GetSystemInfo')).toBe('rpc')
     expect(classifyStartupUrl('http://localhost/_build/assets/AuthContext-YaQM1q0h.js')).toBe('critical_modules')
     expect(classifyStartupUrl('http://localhost/_build/assets/highlightWorkerClient-BPYyHIt_.js')).toBe('critical_modules')
+    expect(classifyStartupUrl('http://localhost/_build/assets/pierreSurface-AbCd1234.js')).toBe('critical_modules')
     expect(classifyStartupUrl('http://localhost/_build/assets/pierreWorkerPool-QxYz9876.js')).toBe('critical_modules')
     expect(classifyStartupUrl('http://localhost/_build/assets/entry-client-BQG5vqNI.css')).toBe('other')
   })

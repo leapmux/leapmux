@@ -1,4 +1,5 @@
 import { vi } from 'vitest'
+import { getOrCreate } from '~/lib/getOrCreate'
 
 // ---------------------------------------------------------------------------
 // Stand-in Workers for the unit tests
@@ -77,12 +78,7 @@ export class CapturingWorker<Req> {
   addEventListener(type: string, listener: WorkerEventListener | null): void {
     if (listener == null)
       return
-    let set = this.listeners.get(type)
-    if (set === undefined) {
-      set = new Set()
-      this.listeners.set(type, set)
-    }
-    set.add(listener)
+    getOrCreate(this.listeners, type, () => new Set()).add(listener)
   }
 
   removeEventListener(type: string, listener: WorkerEventListener | null): void {
@@ -225,6 +221,16 @@ function loadHandler({ path, load }: WorkerRoute): Promise<AnswerRequest> {
   return handler
 }
 
+function loadWorkerHandler(route: WorkerRoute): Promise<AnswerRequest> {
+  if (route.path === 'lib/pierreDiffsWorker.ts') {
+    return loadHandler(route).then(async () => {
+      const mod = await import('~/test-support/pierreDiffsWorkerHandler')
+      return mod.createPierreDiffsWorkerHandler() as AnswerRequest
+    })
+  }
+  return loadHandler(route)
+}
+
 /**
  * The answers that a stand-in has not delivered or given to a hold yet (see
  * settleWorkerReplies).
@@ -364,7 +370,7 @@ export class AnsweringWorker extends CapturingWorker<unknown> {
     if (route === undefined)
       throw new Error(`no stand-in Worker answers the worker module ${String(url)}`)
     this.path = route.path
-    this.handler = loadHandler(route)
+    this.handler = loadWorkerHandler(route)
   }
 
   override postMessage(message: unknown, transfer?: Transferable[] | StructuredSerializeOptions): void {
@@ -372,7 +378,11 @@ export class AnsweringWorker extends CapturingWorker<unknown> {
     super.postMessage(message, transfer)
     records.get(this.path)?.push(message)
     const reply = this.answered.then(async () => {
+      if (this.terminated)
+        return
       const handle = await this.handler
+      if (this.terminated)
+        return
       const data = structuredClone(await handle(request as never))
       this.send(() => this.reply(data))
     })

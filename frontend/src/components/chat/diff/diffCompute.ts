@@ -114,16 +114,12 @@ export function computedPatchDiff(input: PatchDiffInput): ComputedDiff {
 }
 
 /**
- * The diff of `input` when it needs no search, or undefined.
+ * The diff of `input` when two texts need no search, or undefined.
  *
- * Pre-parsed patches (`kind: 'hunks'`) already carry their hunks and need no
- * line search (word-level diffs run in `@pierre/diffs`'s worker pool). Two
- * texts whose whole replacement is the minimal diff (one side empty or both
- * equal) also answer synchronously without invoking the diff worker.
+ * Two texts whose whole replacement is the minimal diff (one side empty or both
+ * equal) answer synchronously without invoking the diff worker.
  */
-export function diffWithoutSearch(input: DiffInput): ComputedDiff | undefined {
-  if (input.kind === 'hunks')
-    return computedPatchDiff(input)
+export function diffWithoutSearch(input: TextsDiffInput): ComputedDiff | undefined {
   if (!wholeReplacementIsMinimal(input.oldText, input.newText))
     return undefined
   return {
@@ -145,10 +141,8 @@ export function maxLineEditsOf(input: TextsDiffInput): number {
 
 /**
  * The diff to draw when the worker could not compute one: the whole old text
- * replaced, or the given patch hunks. Linear in the input.
+ * replaced. Linear in the input.
  */
-export function fallbackDiff(input: DiffInput): ComputedDiff {
-  return input.kind === 'texts'
-    ? wholeReplacementDiff(input, 'not-computed')
-    : computedPatchDiff(input)
+export function fallbackDiff(input: TextsDiffInput): ComputedDiff {
+  return wholeReplacementDiff(input, 'not-computed')
 }

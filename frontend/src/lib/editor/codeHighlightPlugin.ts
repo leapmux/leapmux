@@ -42,7 +42,7 @@ export const CODE_HIGHLIGHT_REFRESH = 'code-highlight-refresh'
 
 /**
  * How many times the plugin asks the worker for the tokens of one text before
- * it shows the text plain. A grammar or theme chunk that fails to load, or a
+ * it shows the text plain. A WASM fetch or theme chunk that fails to load, or a
  * worker crash, fails one request, and a later request can succeed. A text that
  * fails each time must not make the plugin ask without end.
  */

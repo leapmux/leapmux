@@ -135,10 +135,10 @@ function liftCommentColor(
  *   `ayu-*`).
  * - Lifts `nord` comments from `#4c566a` to `#616e88` for readable contrast.
  */
-export function harmonizeZedTheme(raw: Theme, name: string): Theme {
+export function harmonizeZedTheme(raw: Theme, name: string, variantName: string = name): Theme {
   const style: ThemeStyle = { ...raw.style }
-  const variant = ALL_VARIANTS.find(v => v.id === name)
-    ?? ALL_VARIANTS.find(v => v.syntax === name)
+  const variant = ALL_VARIANTS.find(v => v.id === variantName)
+    ?? ALL_VARIANTS.find(v => v.syntax === variantName)
 
   if (variant) {
     const bgRaw = variant.palette['--background']
@@ -157,7 +157,7 @@ export function harmonizeZedTheme(raw: Theme, name: string): Theme {
       style[zedKey] = paletteColorToHex(variant.terminal[ansiKey])
   }
 
-  if (name === 'nord' && style.syntax) {
+  if (variantName === 'nord' && style.syntax) {
     style.syntax = {
       ...style.syntax,
       'comment': liftCommentColor(style.syntax.comment, '#616e88'),
@@ -202,14 +202,15 @@ export function loadSyntaxTheme(name: string): Promise<Theme> {
   if (cached)
     return cached
 
-  const loader = Object.hasOwn(LOADERS, name)
-    ? LOADERS[name]!
-    : LOADERS[syntaxPairFor(DEFAULT_THEME_ID).dark]!
+  const resolvedName = isSyntaxThemeName(name)
+    ? name
+    : syntaxPairFor(DEFAULT_THEME_ID).dark
+  const loader = LOADERS[resolvedName]!
 
   const promise: Promise<Theme> = loader()
     .then((mod) => {
       const raw = (mod as { default?: Theme }).default ?? (mod as unknown as Theme)
-      const theme = harmonizeZedTheme(raw, name)
+      const theme = harmonizeZedTheme(raw, name, resolvedName)
       loadedSync.set(name, theme)
       return theme
     })

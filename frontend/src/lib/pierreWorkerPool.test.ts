@@ -13,19 +13,21 @@ import {
 import {
   getPierreWorkerPool,
   resetPierreWorkerPoolForTests,
-  syncPierreWorkerPoolTheme,
 } from './pierreWorkerPool'
 import { syntaxPairFor } from './syntaxThemes'
-import { _resetSyntaxCodePolarityForTests, setSyntaxTheme } from './syntaxThemeStore'
+import { _resetSyntaxThemeForTests, setSyntaxTheme } from './syntaxThemeStore'
 
 describe('pierreWorkerPool', () => {
   afterEach(async () => {
     resetWorkerStandIns()
     resetPierreWorkerPoolForTests()
     _resetHighlightsWasmForTest()
-    _resetSyntaxCodePolarityForTests()
     vi.unstubAllGlobals()
-    await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID))
+    await setSyntaxTheme({
+      pair: syntaxPairFor(DEFAULT_THEME_ID),
+      variant: { id: 'default-light', polarity: 'light' },
+    })
+    _resetSyntaxThemeForTests()
     await settleWorkerReplies()
   })
 
@@ -74,7 +76,10 @@ describe('pierreWorkerPool', () => {
 
     // setSyntaxTheme resolves immediately even while the Pierre worker replies are held.
     const nord = syntaxPairFor('nord')
-    await setSyntaxTheme(nord)
+    await setSyntaxTheme({
+      pair: nord,
+      variant: { id: 'nord-light', polarity: 'light' },
+    })
     await settleWorkerReplies()
 
     expect(requests.some(req => req.type === 'set-render-options')).toBe(true)
@@ -89,8 +94,21 @@ describe('pierreWorkerPool', () => {
     })
   })
 
-  it('treats syncPierreWorkerPoolTheme as a no-op before the pool exists', async () => {
-    await expect(syncPierreWorkerPoolTheme(syntaxPairFor('tokyo-night'))).resolves.toBeUndefined()
+  it('ignores syntax theme updates before the pool exists and uses the latest theme on creation', async () => {
+    const requests = recordWorkerRequests('lib/pierreDiffsWorker.ts')
+    const tokyo = syntaxPairFor('tokyo-night')
+    await setSyntaxTheme({
+      pair: tokyo,
+      variant: { id: 'tokyo-night-light', polarity: 'light' },
+    })
+    await settleWorkerReplies()
+    expect(requests).toEqual([])
+
+    const pool = getPierreWorkerPool()!
+    expect(pool.getFileRenderOptions().theme).toEqual({
+      light: tokyo.light,
+      dark: tokyo.dark,
+    })
   })
 
   it('terminates the pool and unsubscribes theme updates on resetPierreWorkerPoolForTests', async () => {
@@ -102,7 +120,10 @@ describe('pierreWorkerPool', () => {
     resetPierreWorkerPoolForTests()
     const countAfterReset = requests.length
 
-    await setSyntaxTheme(syntaxPairFor('nord'))
+    await setSyntaxTheme({
+      pair: syntaxPairFor('nord'),
+      variant: { id: 'nord-light', polarity: 'light' },
+    })
     await settleWorkerReplies()
     expect(requests.length).toBe(countAfterReset)
 

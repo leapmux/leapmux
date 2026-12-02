@@ -71,8 +71,7 @@ const DELIMITER = new Set([
 ])
 
 // `[ \t>]` (not `[>\s]`): `\s` would also match `\n`, letting the prefix class
-// walk across lines if an exec slice ever spanned one -- same reasoning as
-// FENCE_LANG_RE in markdownProcessor.ts.
+// walk across lines if an exec slice ever spanned one.
 const FENCE_OPENER_RE = /^([ \t>]*)(`{3,}|~{3,})/
 const FENCE_CLOSER_LINE_RE = /^[ \t>]*(`{3,}|~{3,})[ \t]*$/
 

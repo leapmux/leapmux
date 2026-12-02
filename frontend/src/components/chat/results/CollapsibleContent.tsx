@@ -1,7 +1,7 @@
 import type { JSX } from 'solid-js'
 import type { MarkdownRenderContext } from '../renderContext'
-import { createEffect, createMemo, Match, on, Show, Switch, untrack } from 'solid-js'
-import { ensureHighlightsWasm, highlightsStatus } from '~/lib/highlightsEngine'
+import { createMemo, Match, Show, Switch } from 'solid-js'
+import { highlightsStatus, useHighlightsWasm } from '~/lib/highlightsEngine'
 import { cachedInnerHtml } from '~/lib/htmlFragmentCache'
 import { containsAnsi, renderAnsi, stripAnsi } from '~/lib/renderAnsi'
 import { syntaxThemeGeneration } from '~/lib/syntaxThemeStore'
@@ -104,19 +104,7 @@ function LimitedTextBody(props: Omit<CollapsibleContentProps, 'kind'> & { kind: 
     ? stripAnsi(safeText())
     : safeText())
   const pauseSyntax = () => shouldPauseSyntaxHighlighting(props.context)
-  // Trigger async WASM load when ANSI rendering is needed outside premeasure
-  // mode, keeping `highlightsStatus` untracked so a transient `'loading' ->
-  // 'failed'` transition never triggers a reactive retry loop.
-  createEffect(on(
-    () => !props.context?.premeasureMode && isAnsi(),
-    (needed) => {
-      if (!needed)
-        return
-      const status = untrack(highlightsStatus)
-      if (status === 'loading' || status === 'failed')
-        void ensureHighlightsWasm({ respectCooldown: true })
-    },
-  ))
+  useHighlightsWasm(() => !props.context?.premeasureMode && isAnsi())
   // Include the theme generation in the highlight cache key.
   // ANSI rendering stores theme colors in its token classes.
   // Reading the generation also updates each mounted row when the theme changes.

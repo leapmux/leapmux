@@ -6,11 +6,14 @@
  */
 
 /**
- * The elements that hold the text of a colored line: light-DOM inline/Markdown
- * tokens marked with `data-syntax-token` and Pierre Shadow DOM token spans
- * inside a highlighted `<diffs-container>`.
+ * The elements that hold the text of a colored line:
+ * - `[data-syntax-token]` for inline/command/JSON token spans (`AsyncHighlightedCode`)
+ * - `pre.highlights span[class*="hl-"]` for Markdown fenced code blocks and ANSI tool output
+ * - `diffs-container[data-pierre-highlighted="true"] [data-line] span[style*="--diffs-token-"]`
+ *   for Pierre `File` / `FileDiff` Shadow DOM surfaces
  */
-export const SYNTAX_TOKEN_SELECTOR = '[data-syntax-token], diffs-container[data-pierre-highlighted="true"] [data-line] span[style*="--diffs-token-"]'
+export const SYNTAX_TOKEN_SELECTOR
+  = '[data-syntax-token], pre.highlights span[class*="hl-"], diffs-container[data-pierre-highlighted="true"] [data-line] span[style*="--diffs-token-"]'
 
 /** The part of a Playwright page that the wait reads. A Playwright `Page` has this shape. */
 export interface SyntaxColorPage {

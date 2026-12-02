@@ -9,6 +9,7 @@ import { answerDiffRequest } from '~/components/chat/diff/diffWorker'
 import { requestComputedDiff } from '~/components/chat/diff/diffWorkerClient'
 import { tokenizeAsync } from '~/lib/highlightWorkerClient'
 import { renderMarkdownInWorker } from '~/lib/markdownWorkerClient'
+import * as syntaxThemes from '~/lib/syntaxThemes'
 import { syntaxThemePair } from '~/lib/syntaxThemeState'
 import { AnsweringWorker, holdWorkerReplies, installCapturingWorkers, recordWorkerRequests, resetWorkerStandIns, settleWorkerReplies } from './fakeWorker'
 
@@ -216,25 +217,53 @@ describe('AnsweringWorker', () => {
     expect(worker.messages[0]).toBe(first)
   })
 
-  it('answers in post order while the first message waits for a grammar', async () => {
-    const { worker, replies } = answeringWorker(MARKDOWN_WORKER_URL)
-    const syntax = syntaxThemePair()
-
-    worker.postMessage({
-      type: 'render',
-      id: 1,
-      text: '```json\n{"a": 1}\n```',
-      syntax,
+  it('answers in post order while the first message awaits an async theme load', async () => {
+    const origLoad = syntaxThemes.loadSyntaxPair
+    const loadSpy = vi.spyOn(syntaxThemes, 'loadSyntaxPair').mockImplementationOnce(async (pair) => {
+      await new Promise(resolve => setTimeout(resolve, 5))
+      return origLoad(pair)
     })
-    worker.postMessage({
-      type: 'render',
-      id: 2,
-      text: 'no fence',
-      syntax,
-    })
-    await settleWorkerReplies()
+    try {
+      const { worker, replies } = answeringWorker(MARKDOWN_WORKER_URL)
+      const syntax = syntaxThemePair()
 
-    expect(replies.map(reply => (reply as MarkdownRenderResponse).id)).toEqual([1, 2])
+      worker.postMessage({
+        type: 'render',
+        id: 1,
+        text: '```json\n{"a": 1}\n```',
+        syntax,
+      })
+      worker.postMessage({
+        type: 'render',
+        id: 2,
+        text: 'no fence',
+        syntax,
+      })
+      await settleWorkerReplies()
+
+      expect(replies.map(reply => (reply as MarkdownRenderResponse).id)).toEqual([1, 2])
+    }
+    finally {
+      loadSpy.mockRestore()
+    }
+  })
+
+  it('skips executing queued request handlers after terminate()', async () => {
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      const { worker, replies } = answeringWorker(DIFF_WORKER_URL)
+      // Post a request whose handler logs a warning if executed (malformed input
+      // throws inside computeDiff -> caught and logged in answerDiffRequest).
+      worker.postMessage({ type: 'diff', id: 1, input: null })
+      worker.terminate()
+      await settleWorkerReplies()
+
+      expect(replies).toEqual([])
+      expect(warnSpy).not.toHaveBeenCalled()
+    }
+    finally {
+      warnSpy.mockRestore()
+    }
   })
 
   it('answers nothing in the call that posts the message', () => {
@@ -369,19 +398,29 @@ describe('holdWorkerReplies', () => {
   })
 
   it('waits for a reply that the handler still computes before it releases the next one', async () => {
-    const hold = holdWorkerReplies('lib/markdownWorker.ts')
-    const { worker, replies } = answeringWorker(MARKDOWN_WORKER_URL)
-
-    // The fence makes the handler load a grammar first, which takes tasks of its own.
-    worker.postMessage({
-      type: 'render',
-      id: 1,
-      text: '```json\n{"a": 1}\n```',
-      syntax: syntaxThemePair(),
+    const origLoad = syntaxThemes.loadSyntaxPair
+    const loadSpy = vi.spyOn(syntaxThemes, 'loadSyntaxPair').mockImplementationOnce(async (pair) => {
+      await new Promise(resolve => setTimeout(resolve, 5))
+      return origLoad(pair)
     })
-    await hold.releaseNext()
+    try {
+      const hold = holdWorkerReplies('lib/markdownWorker.ts')
+      const { worker, replies } = answeringWorker(MARKDOWN_WORKER_URL)
 
-    expect(replies.map(reply => (reply as MarkdownRenderResponse).id)).toEqual([1])
+      // The spied theme load delays the first render across a macrotask boundary.
+      worker.postMessage({
+        type: 'render',
+        id: 1,
+        text: '```json\n{"a": 1}\n```',
+        syntax: syntaxThemePair(),
+      })
+      await hold.releaseNext()
+
+      expect(replies.map(reply => (reply as MarkdownRenderResponse).id)).toEqual([1])
+    }
+    finally {
+      loadSpy.mockRestore()
+    }
   })
 
   it('rejects a release of the next reply when it holds none', async () => {

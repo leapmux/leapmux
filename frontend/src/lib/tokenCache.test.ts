@@ -190,7 +190,7 @@ describe('mergeLineTokens', () => {
     ])
   })
 
-  it('preserves each line\'s total content (the word-diff walker\'s invariant)', () => {
+  it('preserves each line\'s total content after merging adjacent runs', () => {
     const lines = [
       [
         { content: '  ' },

@@ -180,9 +180,9 @@ describe('requestMarkdownHtml off-thread render path', () => {
   })
 
   it('does NOT cache a transiently-failed (retryable) render, so a later render re-dispatches', async () => {
-    // Unlike a worker CRASH (null -> cached source, no retry), a retryable degrade (a
-    // grammar chunk load failed transiently) must not be cached: a later render should
-    // re-dispatch and pick up the recovered grammar.
+    // Unlike a worker CRASH (null -> cached source, no retry), a retryable degrade
+    // (such as a transient WASM fetch or theme chunk load failure) must not be
+    // cached: a later render should re-dispatch and recover.
     const text = '```rust\nfn main() {}\n```'
     mockWorker.mockResolvedValue({ html: '<pre>degraded</pre>', retryable: true, styles: {} })
     requestMarkdownHtml(text)
@@ -259,7 +259,10 @@ describe('requestMarkdownHtml replies that it does not cache', () => {
 
   afterEach(async () => {
     vi.unstubAllGlobals()
-    await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID))
+    await setSyntaxTheme({
+      pair: syntaxPairFor(DEFAULT_THEME_ID),
+      variant: { id: 'default-light', polarity: 'light' },
+    })
   })
 
   /** Hand each worker call a render that this test answers through the returned list. */
@@ -280,8 +283,14 @@ describe('requestMarkdownHtml replies that it does not cache', () => {
 
   /** Change the syntax theme away and back, which abandons every render in flight. */
   async function leaveThemeAndReturn(): Promise<void> {
-    await setSyntaxTheme(syntaxPairFor('nord'))
-    await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID))
+    await setSyntaxTheme({
+      pair: syntaxPairFor('nord'),
+      variant: { id: 'nord-light', polarity: 'light' },
+    })
+    await setSyntaxTheme({
+      pair: syntaxPairFor(DEFAULT_THEME_ID),
+      variant: { id: 'default-light', polarity: 'light' },
+    })
   }
 
   it('keeps waiting for the newer render of a body when a render that a theme change abandoned lands', async () => {
@@ -322,7 +331,10 @@ describe('requestMarkdownHtml replies that it does not cache', () => {
   it('injects the style rules of a reply that lands under another theme', async () => {
     const answers = holdRenders()
     requestMarkdownHtml('abandoned body with a new token style')
-    await setSyntaxTheme(syntaxPairFor('nord'))
+    await setSyntaxTheme({
+      pair: syntaxPairFor('nord'),
+      variant: { id: 'nord-light', polarity: 'light' },
+    })
 
     answer(answers, 0, {
       html: '<pre>abandoned</pre>',

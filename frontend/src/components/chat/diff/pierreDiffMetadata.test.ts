@@ -71,7 +71,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
 
     const meta = structuredHunksToFileDiffMetadata({
       hunks,
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       filePath: 'src/demo.ts',
       originalFile,
@@ -128,7 +128,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
     for (const originalFile of [undefined, 'line 1\nline 2\n']) {
       const meta = structuredHunksToFileDiffMetadata({
         hunks: [],
-        wholeReplacement: null,
+        unpairedChanges: false,
         truncated: false,
         filePath: 'src/empty.ts',
         ...(originalFile !== undefined
@@ -152,7 +152,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
   it('normalizes oldStart/newStart 1 -> 0 for replacedWholeHunks new and deleted files without corrupting zero-context edits after line 1', async () => {
     const createdMeta = structuredHunksToFileDiffMetadata({
       hunks: replacedWholeHunks('', 'line 1\nline 2\n'),
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       filePath: 'new.ts',
       originalFile: '',
@@ -170,7 +170,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
 
     const deletedMeta = structuredHunksToFileDiffMetadata({
       hunks: replacedWholeHunks('old 1\nold 2\n', ''),
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       filePath: 'gone.ts',
       originalFile: 'old 1\nold 2\n',
@@ -197,7 +197,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
           lines: ['-line2'],
         },
       ],
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       filePath: 'a.ts',
       originalFile: 'line1\nline2\nline3\n',
@@ -225,7 +225,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
           lines: ['+inserted'],
         },
       ],
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       filePath: 'a.ts',
       originalFile: 'line1\nline2\n',
@@ -260,7 +260,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
           lines: ['+const head1 = 1', '+const head2 = 2'],
         },
       ],
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       filePath: 'src/prepended.ts',
       originalFile,
@@ -303,7 +303,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
     expect(rendered.code.additionLines).toHaveLength(4)
   })
 
-  it('falls back to isPartial: true when originalFile is missing, truncated, startLineNumber > 1, originalFile is too short, or interior gaps drift', () => {
+  it('falls back to isPartial: true when originalFile is missing, startLineNumber > 1, originalFile is too short, or interior gaps drift', () => {
     const hunk: StructuredPatchHunk = {
       oldStart: 5,
       oldLines: 2,
@@ -315,22 +315,14 @@ describe('structuredHunksToFileDiffMetadata', () => {
     // Missing originalFile -> partial
     expect(structuredHunksToFileDiffMetadata({
       hunks: [hunk],
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
-    }).isPartial).toBe(true)
-
-    // Truncated diff -> partial
-    expect(structuredHunksToFileDiffMetadata({
-      hunks: [hunk],
-      wholeReplacement: null,
-      truncated: true,
-      originalFile: '1\n2\n3\n4\na\nc\n',
     }).isPartial).toBe(true)
 
     // DiffOriginalContext starting after line 1 -> partial
     expect(structuredHunksToFileDiffMetadata({
       hunks: [hunk],
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       originalFile: {
         startLineNumber: 3,
@@ -341,7 +333,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
     // Short originalFile -> partial
     expect(structuredHunksToFileDiffMetadata({
       hunks: [hunk],
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       originalFile: '1\n2\n',
     }).isPartial).toBe(true)
@@ -366,7 +358,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
     ]
     expect(structuredHunksToFileDiffMetadata({
       hunks: drifted,
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       originalFile: 'a\n2\n3\n4\nx\n',
     }).isPartial).toBe(true)
@@ -399,7 +391,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
     ]
     expect(structuredHunksToFileDiffMetadata({
       hunks: cancellingDrift,
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       originalFile: Array.from({ length: 12 }, (_, i) => `${i + 1}\n`).join(''),
     }).isPartial).toBe(true)
@@ -418,7 +410,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
 
     const normal = structuredHunksToFileDiffMetadata({
       hunks,
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       resolvedLang: 'typescript',
     })
@@ -435,7 +427,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
 
     const whole = structuredHunksToFileDiffMetadata({
       hunks,
-      wholeReplacement: 'too-many-edits',
+      unpairedChanges: true,
       truncated: false,
       resolvedLang: 'typescript',
     })
@@ -473,7 +465,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
     ]
     const ansi = structuredHunksToFileDiffMetadata({
       hunks: ansiHunks,
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       filePath: 'out.log',
       resolvedLang: 'ansi',
@@ -512,7 +504,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
     ]
     const m1 = structuredHunksToFileDiffMetadata({
       hunks,
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       originalFile: 'a\ntail',
     })
@@ -530,7 +522,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
           lines: ['-a', '+c', ' tail'],
         },
       ],
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       originalFile: 'a\ntail',
     })
@@ -549,7 +541,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
     ]
     const outside1 = structuredHunksToFileDiffMetadata({
       hunks: contextHunk,
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       filePath: 'src/ctx.ts',
       originalFile: 'line 1\nline 2\nline 3\nline 4\nline 5\n',
@@ -557,7 +549,7 @@ describe('structuredHunksToFileDiffMetadata', () => {
     })
     const outside2 = structuredHunksToFileDiffMetadata({
       hunks: contextHunk,
-      wholeReplacement: null,
+      unpairedChanges: false,
       truncated: false,
       filePath: 'src/ctx.ts',
       originalFile: 'line 1\nline X\nline 3\nline 4\nline 5\n',
@@ -567,5 +559,98 @@ describe('structuredHunksToFileDiffMetadata', () => {
     expect(outside2.isPartial).toBe(false)
     expect(outside1.hunks).toEqual(outside2.hunks)
     expect(outside1.cacheKey).not.toBe(outside2.cacheKey)
+  })
+
+  it('strips embedded newlines and carriage returns from hunk bodies and originalFile lines before rendering through Pierre', async () => {
+    const meta = structuredHunksToFileDiffMetadata({
+      hunks: [
+        {
+          oldStart: 2,
+          oldLines: 2,
+          newStart: 2,
+          newLines: 2,
+          lines: [
+            ' ctx\r\nembedded',
+            '-old\nline',
+            '+new\rline\nextra',
+          ],
+        },
+      ],
+      unpairedChanges: false,
+      truncated: false,
+      filePath: 'src/embedded.ts',
+      originalFile: {
+        startLineNumber: 1,
+        lines: ['first\r\nline', 'ctx\r\nembedded', 'old\nline'],
+      },
+      resolvedLang: 'typescript',
+    })
+
+    expect(meta.deletionLines.every(line => !line.slice(0, -1).includes('\n') && !line.includes('\r'))).toBe(true)
+    expect(meta.additionLines.every(line => !line.slice(0, -1).includes('\n') && !line.includes('\r'))).toBe(true)
+
+    const rendered = await renderThroughPierre(meta)
+    expect(rendered.code.deletionLines).toHaveLength(3)
+    expect(rendered.code.additionLines).toHaveLength(3)
+  })
+
+  it('sets noEOFCRDeletions without stripping addition newline when appending after an EOF context line', async () => {
+    const meta = structuredHunksToFileDiffMetadata({
+      hunks: [
+        {
+          oldStart: 1,
+          oldLines: 2,
+          newStart: 1,
+          newLines: 3,
+          lines: [' a', ' b', '+c'],
+        },
+      ],
+      unpairedChanges: false,
+      truncated: false,
+      filePath: 'src/append.ts',
+      originalFile: 'a\nb',
+      resolvedLang: 'typescript',
+    })
+
+    expect(meta.hunks[0]?.noEOFCRDeletions).toBe(true)
+    expect(meta.hunks[0]?.noEOFCRAdditions).toBe(false)
+    expect(meta.deletionLines).toEqual(['a\n', 'b'])
+    expect(meta.additionLines).toEqual(['a\n', 'b\n', 'c\n'])
+
+    const rendered = await renderThroughPierre(meta)
+    expect(rendered.code.deletionLines).toHaveLength(2)
+    expect(rendered.code.additionLines).toHaveLength(3)
+  })
+
+  it('keeps pre-cut gaps expandable on truncated diffs without emitting a trailing gap', async () => {
+    const origLines = Array.from({ length: 20 }, (_, i) => `const l${i + 1} = ${i + 1}`)
+    const originalFile = `${origLines.join('\n')}\n`
+    const meta = structuredHunksToFileDiffMetadata({
+      hunks: [
+        {
+          oldStart: 5,
+          oldLines: 2,
+          newStart: 5,
+          newLines: 2,
+          lines: [' const l5 = 5', '-const l6 = 6', '+const l6 = 60'],
+        },
+      ],
+      unpairedChanges: false,
+      truncated: true,
+      filePath: 'src/trunc.ts',
+      originalFile,
+      resolvedLang: 'typescript',
+    })
+
+    expect(meta.isPartial).toBe(false)
+    expect(meta.hunks[0]?.collapsedBefore).toBe(4)
+    expect(meta.deletionLines).toHaveLength(6)
+    expect(meta.additionLines).toHaveLength(6)
+    expect(meta.splitLineCount).toBe(6)
+    expect(meta.unifiedLineCount).toBe(7)
+
+    const rendered = await renderThroughPierre(meta)
+    expect(rendered.code.deletionLines).toHaveLength(6)
+    expect(rendered.code.additionLines).toHaveLength(6)
   })
 })

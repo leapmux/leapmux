@@ -1,6 +1,12 @@
 import { style } from '@vanilla-extract/css'
-import { codeTypography, codeWrap } from '~/styles/codeBlock'
-import { codeSurface } from '../syntaxTokenColors.css'
+import { codeTypography } from '~/styles/codeBlock'
+import {
+  codeSurface,
+  pierreHostVars,
+  plainCodeContent,
+  plainCodeLine,
+  plainCodeLineNumber,
+} from '../syntaxTokenColors.css'
 
 // Code view container (used by ReadResultView for single-file source display).
 // Sets inherited Pierre CSS custom properties for Shadow DOM `<diffs-container>`
@@ -12,34 +18,18 @@ export const codeViewContainer = style({
   border: '1px solid var(--border)',
   marginTop: 'var(--space-1)',
   vars: {
-    '--diffs-font-family': 'var(--font-mono)',
-    '--diffs-header-font-family': 'var(--font-sans)',
-    '--diffs-font-size': 'var(--text-8)',
-    '--diffs-line-height': '1.5',
-    '--diffs-fg-number-override': 'var(--code-muted-foreground)',
+    ...pierreHostVars,
   },
 })
 
-export const codeViewLine = style({
-  ...codeWrap,
-  display: 'flex',
-  padding: '0 var(--space-2)',
-})
+export const codeViewLine = style(plainCodeLine)
 
 export const codeViewLineNumber = style({
-  display: 'inline-block',
-  flexShrink: 0,
-  userSelect: 'none',
-  textAlign: 'right',
+  ...plainCodeLineNumber,
   color: 'var(--faint-foreground)',
-  whiteSpace: 'nowrap',
-  marginRight: 'var(--space-2)',
 })
 
-export const codeViewContent = style({
-  flex: 1,
-  minWidth: 0,
-})
+export const codeViewContent = style(plainCodeContent)
 
 // Shadow DOM host: paints the syntax surface palette; Pierre owns token styles
 // inside `<diffs-container>.shadowRoot`.

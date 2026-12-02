@@ -9,12 +9,12 @@ const highlighterState = vi.hoisted(() => ({
   wasmUnavailable: false,
   themeLoadFails: false,
   tokenizeThrows: false,
-  /** The pair of the isolate each time a request starts to load its themes. */
-  pairsAtThemeLoad: [] as SyntaxThemePair[],
+  /** The syntax theme pair passed to `loadSyntaxPair` for each request. */
+  loadedPairs: [] as SyntaxThemePair[],
 }))
 
-vi.mock('./highlightsEngine', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./highlightsEngine')>()
+vi.mock('./highlightsCore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./highlightsCore')>()
   return {
     ...actual,
     ensureHighlightsWasm: async (options?: { respectCooldown?: boolean }) => {
@@ -35,8 +35,7 @@ vi.mock('./syntaxThemes', async (importOriginal) => {
   return {
     ...actual,
     loadSyntaxPair: async (pair: SyntaxThemePair) => {
-      const themes = await import('./syntaxThemeState')
-      highlighterState.pairsAtThemeLoad.push(themes.syntaxThemePair())
+      highlighterState.loadedPairs.push(pair)
       if (highlighterState.themeLoadFails)
         throw new Error('the theme chunk failed to load')
       return actual.loadSyntaxPair(pair)
@@ -89,7 +88,7 @@ afterEach(() => {
   highlighterState.wasmUnavailable = false
   highlighterState.themeLoadFails = false
   highlighterState.tokenizeThrows = false
-  highlighterState.pairsAtThemeLoad = []
+  highlighterState.loadedPairs = []
   vi.unstubAllGlobals()
   globalThis.onmessage = null
 })
@@ -159,13 +158,14 @@ describe('answerTokenizeRequest', () => {
 })
 
 describe('highlightWorker message handler', () => {
-  it('adopts the pair of a request as the pair of its isolate before the themes load, and posts the reply', async () => {
+  it('tokenizes using the request syntax theme pair without mutating isolate theme state, and posts the reply', async () => {
     const { handle, responses, isolatePair } = await loadWorker()
+    const before = isolatePair()
 
     await handle(tokenizeRequest(11, 'typescript', 'let x', NORD))
 
-    expect(highlighterState.pairsAtThemeLoad).toEqual([NORD])
-    expect(isolatePair()).toEqual(NORD)
+    expect(highlighterState.loadedPairs).toEqual([NORD])
+    expect(isolatePair()).toBe(before)
     expect(responses).toHaveLength(1)
     expect(responses[0]).toMatchObject({ type: 'tokenize-result', id: 11 })
     expect(lineTexts(responses[0]!.tokens!)).toEqual(['let x'])
@@ -188,7 +188,7 @@ describe('highlightWorker message handler', () => {
     await handle({ type: 'render', id: 13, syntax: NORD })
 
     expect(responses).toEqual([])
-    expect(highlighterState.pairsAtThemeLoad).toEqual([])
+    expect(highlighterState.loadedPairs).toEqual([])
     expect(isolatePair()).toBe(before)
   })
 })

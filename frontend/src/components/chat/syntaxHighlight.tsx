@@ -1,59 +1,10 @@
 import type { JSX } from 'solid-js'
 import type { CommandLanguage } from './model/tools/execute'
 import type { MarkdownRenderContext } from './renderContext'
-import type { TokenGate } from './useAsyncCodeTokens'
-import type { CachedToken } from '~/lib/tokenCache'
 import { createMemo, For, Show } from 'solid-js'
 import { isDisplayHeld } from './renderContext'
 import { canHighlightBySize } from './results/collapse'
 import { useAsyncCodeTokens } from './useAsyncCodeTokens'
-
-/** Read premeasure and pause controls for the shared token hook. */
-function tokenGateFromContext(context: MarkdownRenderContext | undefined): TokenGate {
-  return {
-    premeasure: context?.premeasureMode === true,
-    hold: isDisplayHeld(context),
-  }
-}
-
-function TokenizedCode(props: {
-  dataToolOutputPreview?: boolean
-  code: string
-  tokens?: CachedToken[][] | null
-  class?: string
-  dataCommandInputCollapsed?: boolean
-  dataCommandInputOverflowing?: boolean
-  elementRef?: (el: HTMLDivElement) => void
-}): JSX.Element {
-  return (
-    <div
-      ref={el => props.elementRef?.(el)}
-      class={props.class}
-      data-tool-output-preview={props.dataToolOutputPreview ? '' : undefined}
-      data-command-input-collapsed={props.dataCommandInputCollapsed ? '' : undefined}
-      data-command-input-overflowing={props.dataCommandInputOverflowing ? '' : undefined}
-    >
-      <Show when={props.tokens} fallback={props.code}>
-        {lines => (
-          <For each={lines()}>
-            {(line, index) => (
-              <>
-                <For each={line}>
-                  {token => (
-                    <span data-syntax-token class={token.className}>
-                      {token.content}
-                    </span>
-                  )}
-                </For>
-                <Show when={index() < lines().length - 1}>{'\n'}</Show>
-              </>
-            )}
-          </For>
-        )}
-      </Show>
-    </div>
-  )
-}
 
 /**
  * Render code as token spans from the asynchronous token worker.
@@ -87,29 +38,39 @@ function AsyncHighlightedCode(props: {
     lang: () => props.lang,
     code: () => props.code,
     eligible,
-    gate: () => tokenGateFromContext(props.context),
+    gate: () => ({
+      premeasure: props.context?.premeasureMode === true,
+      hold: isDisplayHeld(props.context),
+    }),
     rowOffscreen: () => props.context?.rowOffscreen?.() === true,
   })
   return (
-    <TokenizedCode
-      code={props.code}
-      {...(props.class !== undefined
-        ? { class: props.class }
-        : {})}
-      {...(props.dataCommandInputCollapsed !== undefined
-        ? { dataCommandInputCollapsed: props.dataCommandInputCollapsed }
-        : {})}
-      {...(props.dataCommandInputOverflowing !== undefined
-        ? { dataCommandInputOverflowing: props.dataCommandInputOverflowing }
-        : {})}
-      {...(props.elementRef !== undefined
-        ? { elementRef: props.elementRef }
-        : {})}
-      {...(props.dataToolOutputPreview !== undefined
-        ? { dataToolOutputPreview: props.dataToolOutputPreview }
-        : {})}
-      tokens={tokens()}
-    />
+    <div
+      ref={el => props.elementRef?.(el)}
+      class={props.class}
+      data-tool-output-preview={props.dataToolOutputPreview ? '' : undefined}
+      data-command-input-collapsed={props.dataCommandInputCollapsed ? '' : undefined}
+      data-command-input-overflowing={props.dataCommandInputOverflowing ? '' : undefined}
+    >
+      <Show when={tokens()} fallback={props.code}>
+        {lines => (
+          <For each={lines()}>
+            {(line, index) => (
+              <>
+                <For each={line}>
+                  {token => (
+                    <span data-syntax-token class={token.className}>
+                      {token.content}
+                    </span>
+                  )}
+                </For>
+                <Show when={index() < lines().length - 1}>{'\n'}</Show>
+              </>
+            )}
+          </For>
+        )}
+      </Show>
+    </div>
   )
 }
 

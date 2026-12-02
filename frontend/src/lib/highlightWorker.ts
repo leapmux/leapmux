@@ -1,10 +1,9 @@
 import type { SyntaxThemePair } from './syntaxThemes'
-import type { InternedTokenLines } from './tokenCache'
+import type { InternedTokenLines } from './tokenLines'
 import { resolveBundledLang } from './bundledLanguage'
-import { ensureHighlightsWasm, tokenizeLines } from './highlightsEngine'
+import { ensureHighlightsWasm, tokenizeLines } from './highlightsCore'
 import { loadSyntaxPair } from './syntaxThemes'
-import { setSyntaxThemePair } from './syntaxThemeState'
-import { internTokenLines, mergeLineTokens } from './tokenCache'
+import { internTokenLines, mergeLineTokens } from './tokenLines'
 
 export interface TokenizeRequest {
   type: 'tokenize'
@@ -53,7 +52,7 @@ export async function answerTokenizeRequest(msg: TokenizeRequest): Promise<Token
     if (!(await ensureHighlightsWasm()))
       return plain
     const themes = await loadSyntaxPair(msg.syntax)
-    const rawLines = tokenizeLines(msg.code, lang, themes, { cssVariablePrefix: '--hls-' })
+    const rawLines = tokenizeLines(msg.code, lang, themes)
     if (!rawLines)
       return plain
     // Merge whitespace-only and same-style neighbors before interning to
@@ -70,8 +69,5 @@ globalThis.onmessage = async (e: MessageEvent<TokenizeRequest>) => {
   const msg = e.data
   if (msg.type !== 'tokenize')
     return
-  // Adopt the request's pair before answering so the isolate's theme state
-  // matches the request being processed.
-  setSyntaxThemePair(msg.syntax)
   globalThis.postMessage(await answerTokenizeRequest(msg))
 }

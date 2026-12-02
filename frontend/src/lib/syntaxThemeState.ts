@@ -69,20 +69,3 @@ export function themeStillCurrent(pair: SyntaxThemePair): boolean {
 export function syntaxThemeKey(): string {
   return `${currentPair.light},${currentPair.dark}`
 }
-
-/**
- * The dual-theme `codeToTokens` options every `@pierre/highlights` call site
- * shares: the current pair with `defaultColor: false` and `cssVariablePrefix:
- * '--hls-'`, so tokens carry per-theme `--hls-light` / `--hls-dark` variables.
- */
-export function dualThemeTokenOptions(pair: SyntaxThemePair = currentPair): {
-  themes: { light: string, dark: string }
-  defaultColor: false
-  cssVariablePrefix: '--hls-'
-} {
-  return {
-    themes: { light: pair.light, dark: pair.dark },
-    defaultColor: false,
-    cssVariablePrefix: '--hls-',
-  }
-}

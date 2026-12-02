@@ -1,9 +1,9 @@
 import type { SyntaxThemePair } from './syntaxThemes'
-import { ensureHighlightsWasm, highlightsStatus } from './highlightsEngine'
+import { ensureHighlightsWasm, getHighlightsStatus } from './highlightsCore'
 import { createMarkdownProcessor, renderPlainOrSource, renderWithPlainFallback } from './markdownProcessor'
 import { collectNewSyntaxStyles } from './syntaxStyleClass'
 import { loadSyntaxPair } from './syntaxThemes'
-import { createPairKeyedCache, setSyntaxThemePair } from './syntaxThemeState'
+import { createPairKeyedCache } from './syntaxThemeState'
 
 // ---------------------------------------------------------------------------
 // Markdown render worker
@@ -92,7 +92,7 @@ export async function answerMarkdownRequest(msg: MarkdownRenderRequest): Promise
       // Permanent WASM unavailability (no SIMD or CSP rejection) never recovers,
       // so return `retryable: false` to prevent retry storms. Transient fetch
       // failure (`'failed'`) stays retryable when the body parsed.
-      retryable = highlightsStatus() === 'unavailable'
+      retryable = getHighlightsStatus() === 'unavailable'
         ? false
         : output.parsed
     }
@@ -123,14 +123,8 @@ export async function answerMarkdownRequest(msg: MarkdownRenderRequest): Promise
   }
 }
 
-/**
- * Render one request and post its reply.
- *
- * Adopt the request's pair BEFORE answering so the isolate's theme state
- * matches the request being processed.
- */
+/** Render one request and post its reply. */
 async function renderAndReply(msg: MarkdownRenderRequest): Promise<void> {
-  setSyntaxThemePair(msg.syntax)
   globalThis.postMessage(await answerMarkdownRequest(msg))
 }
 

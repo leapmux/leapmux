@@ -7,11 +7,9 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   _resetHighlightsWasmForTest,
   _setHighlightsWasmAvailableForTest,
-  canUseHighlightsWasm,
   ensureHighlightsWasm,
   ensureHighlightsWasmSync,
   HIGHLIGHTS_RETRY_COOLDOWN_MS,
-  highlightsReady,
   highlightsStatus,
   resolveHighlightsLang,
   tokenizeLines,
@@ -33,6 +31,7 @@ function makeWasmResponse(): Response {
 
 describe('highlightsEngine', () => {
   afterEach(() => {
+    vi.unstubAllGlobals()
     vi.restoreAllMocks()
     vi.useRealTimers()
     _setHighlightsWasmAvailableForTest(null)
@@ -40,9 +39,7 @@ describe('highlightsEngine', () => {
   })
 
   it('initializes synchronously in Node/Vitest and tokenizes dual-theme --hls-* tokens', () => {
-    expect(canUseHighlightsWasm()).toBe(true)
     expect(highlightsStatus()).toBe('ready')
-    expect(highlightsReady()).toBe(true)
 
     const lines = tokenizeLines('const x = 1', 'typescript', THEMES)
     expect(lines).not.toBeNull()
@@ -85,23 +82,18 @@ describe('highlightsEngine', () => {
 
   it('degrades cleanly to null when WASM is forced unavailable and restores Node readiness on reset', () => {
     _setHighlightsWasmAvailableForTest(false)
-    expect(canUseHighlightsWasm()).toBe(false)
     expect(highlightsStatus()).toBe('unavailable')
-    expect(highlightsReady()).toBe(false)
     expect(ensureHighlightsWasmSync()).toBe(false)
     expect(tokenizeLines('const x = 1', 'ts', THEMES)).toBeNull()
 
     _setHighlightsWasmAvailableForTest(null)
-    expect(canUseHighlightsWasm()).toBe(true)
     expect(highlightsStatus()).toBe('ready')
-    expect(highlightsReady()).toBe(true)
     expect(tokenizeLines('const x = 1', 'ts', THEMES)).not.toBeNull()
   })
 
   it('skips sync disk load when skipSyncInit is enabled and shares one in-flight fetch across concurrent calls', async () => {
     _resetHighlightsWasmForTest({ skipSyncInit: true })
     expect(highlightsStatus()).toBe('loading')
-    expect(highlightsReady()).toBe(false)
 
     let resolveFetch!: (res: Response) => void
     const fetchMock = vi.fn(() => new Promise<Response>((resolve) => {
@@ -121,7 +113,6 @@ describe('highlightsEngine', () => {
     resolveFetch(makeWasmResponse())
     expect(await Promise.all([p1, p2])).toEqual([true, true])
     expect(highlightsStatus()).toBe('ready')
-    expect(highlightsReady()).toBe(true)
   })
 
   it('clones Response before compileStreaming so ArrayBuffer fallback succeeds when streaming fails', async () => {
@@ -139,7 +130,6 @@ describe('highlightsEngine', () => {
     expect(cloneSpy).toHaveBeenCalledTimes(1)
     expect(compileSpy).toHaveBeenCalledTimes(1)
     expect(highlightsStatus()).toBe('ready')
-    expect(highlightsReady()).toBe(true)
   })
 
   it('marks HTTP 503 as transient failed, enforces opt-in cooldown, allows immediate worker retry, and recovers after cooldown', async () => {
@@ -156,7 +146,6 @@ describe('highlightsEngine', () => {
     // First attempt fails with HTTP 503 -> transient 'failed' (never 'unavailable').
     expect(await ensureHighlightsWasm({ respectCooldown: true })).toBe(false)
     expect(highlightsStatus()).toBe('failed')
-    expect(highlightsReady()).toBe(false)
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
     // Inside cooldown, UI calls with respectCooldown: true are suppressed.
@@ -177,7 +166,6 @@ describe('highlightsEngine', () => {
     vi.advanceTimersByTime(1)
     expect(await ensureHighlightsWasm({ respectCooldown: true })).toBe(true)
     expect(highlightsStatus()).toBe('ready')
-    expect(highlightsReady()).toBe(true)
     expect(fetchMock).toHaveBeenCalledTimes(3)
   })
 
@@ -191,10 +179,117 @@ describe('highlightsEngine', () => {
 
     expect(await ensureHighlightsWasm()).toBe(false)
     expect(highlightsStatus()).toBe('unavailable')
-    expect(highlightsReady()).toBe(false)
 
     // Subsequent calls return false without fetching again.
     expect(await ensureHighlightsWasm()).toBe(false)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('treats 200 HTML or truncated WASM responses as retryable failures rather than permanent unavailable', async () => {
+    _resetHighlightsWasmForTest({ skipSyncInit: true })
+
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(
+        new Response('<!DOCTYPE html><html>captive portal</html>', {
+          status: 200,
+          headers: { 'content-type': 'text/html' },
+        }),
+      )
+      .mockResolvedValueOnce(
+        new Response(WASM_BYTES.subarray(0, 16), {
+          status: 200,
+          headers: {
+            'content-type': 'application/wasm',
+            'content-length': String(WASM_BYTES.byteLength),
+          },
+        }),
+      )
+      .mockResolvedValueOnce(makeWasmResponse())
+    vi.stubGlobal('fetch', fetchMock)
+
+    expect(await ensureHighlightsWasm()).toBe(false)
+    expect(highlightsStatus()).toBe('failed')
+
+    expect(await ensureHighlightsWasm()).toBe(false)
+    expect(highlightsStatus()).toBe('failed')
+
+    expect(await ensureHighlightsWasm()).toBe(true)
+    expect(highlightsStatus()).toBe('ready')
+    expect(fetchMock).toHaveBeenCalledTimes(3)
+  })
+
+  it('does not wedge inFlightPromise when fetch throws synchronously and ignores stale finally after reset', async () => {
+    _resetHighlightsWasmForTest({ skipSyncInit: true })
+
+    const syncThrowFetch = vi.fn()
+      .mockImplementationOnce(() => {
+        throw new Error('sync fetch failure')
+      })
+      .mockResolvedValueOnce(makeWasmResponse())
+    vi.stubGlobal('fetch', syncThrowFetch)
+
+    expect(await ensureHighlightsWasm()).toBe(false)
+    expect(highlightsStatus()).toBe('failed')
+    expect(await ensureHighlightsWasm()).toBe(true)
+    expect(highlightsStatus()).toBe('ready')
+    expect(syncThrowFetch).toHaveBeenCalledTimes(2)
+
+    // A stale fetch settling after _resetHighlightsWasmForTest must not clear
+    // a newer in-flight promise.
+    _resetHighlightsWasmForTest({ skipSyncInit: true })
+    let rejectFirst!: (err: Error) => void
+    let resolveSecond!: (res: Response) => void
+    const sequencedFetch = vi.fn()
+      .mockImplementationOnce(() => new Promise<Response>((_res, rej) => {
+        rejectFirst = rej
+      }))
+      .mockImplementationOnce(() => new Promise<Response>((res) => {
+        resolveSecond = res
+      }))
+    vi.stubGlobal('fetch', sequencedFetch)
+
+    const stale = ensureHighlightsWasm()
+    _resetHighlightsWasmForTest({ skipSyncInit: true })
+    const freshA = ensureHighlightsWasm()
+    rejectFirst(new Error('stale failed'))
+    await stale
+
+    const freshB = ensureHighlightsWasm()
+    expect(sequencedFetch).toHaveBeenCalledTimes(2)
+    resolveSecond(makeWasmResponse())
+    expect(await Promise.all([freshA, freshB])).toEqual([true, true])
+  })
+
+  it('measures retry cooldown monotonically even when wall-clock Date.now steps backward', async () => {
+    vi.useFakeTimers()
+    _resetHighlightsWasmForTest({ skipSyncInit: true })
+
+    let wallNow = 1_000_000
+    vi.spyOn(Date, 'now').mockImplementation(() => wallNow)
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response('503', { status: 503 }))
+      .mockResolvedValueOnce(makeWasmResponse())
+    vi.stubGlobal('fetch', fetchMock)
+
+    expect(await ensureHighlightsWasm({ respectCooldown: true })).toBe(false)
+    expect(fetchMock).toHaveBeenCalledTimes(1)
+
+    // Wall clock jumps backward by one hour while monotonic time advances past cooldown.
+    wallNow -= 3_600_000
+    vi.advanceTimersByTime(HIGHLIGHTS_RETRY_COOLDOWN_MS)
+
+    expect(await ensureHighlightsWasm({ respectCooldown: true })).toBe(true)
+    expect(fetchMock).toHaveBeenCalledTimes(2)
+  })
+
+  it('cancels the unread cloned response body when WebAssembly.compileStreaming succeeds', async () => {
+    _resetHighlightsWasmForTest({ skipSyncInit: true })
+
+    const response = makeWasmResponse()
+    const cancelSpy = vi.spyOn(ReadableStream.prototype, 'cancel')
+    vi.stubGlobal('fetch', vi.fn(async () => response))
+
+    expect(await ensureHighlightsWasm()).toBe(true)
+    expect(cancelSpy).toHaveBeenCalledTimes(1)
   })
 })

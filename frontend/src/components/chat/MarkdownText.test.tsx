@@ -61,7 +61,10 @@ function recordRenderRequests(): () => string[] {
  * cache.
  */
 async function changeSyntaxTheme(): Promise<void> {
-  await setSyntaxTheme(syntaxPairFor('nord'))
+  await setSyntaxTheme({
+    pair: syntaxPairFor('nord'),
+    variant: { id: 'nord-light', polarity: 'light' },
+  })
 }
 
 beforeEach(() => {
@@ -70,7 +73,10 @@ beforeEach(() => {
 
 afterEach(async () => {
   // The theme is module state, so put the theme of the file back for the next test.
-  await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID))
+  await setSyntaxTheme({
+    pair: syntaxPairFor(DEFAULT_THEME_ID),
+    variant: { id: 'default-light', polarity: 'light' },
+  })
 })
 
 describe('MarkdownText', () => {

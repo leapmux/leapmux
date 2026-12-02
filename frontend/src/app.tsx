@@ -23,7 +23,7 @@ import { useDesktopWindowBehavior } from '~/hooks/useDesktopWindowBehavior'
 import { usePreferencesForIdentity } from '~/hooks/usePreferencesForIdentity'
 import { flushStorageWrites, initStorageCleanup } from '~/lib/browserStorage'
 import { createLogger } from '~/lib/logger'
-import { resolveSyntaxPair, resolveSyntaxVariant, setSyntaxTheme } from '~/lib/syntaxThemeStore'
+import { resolveSyntaxSelection, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { disableTextSubstitutions } from '~/lib/textInputBehavior'
 // Importing this module is what starts the live theme: it builds its store in a
 // root of its own, which paints <html> with the default palette at the OS
@@ -70,45 +70,19 @@ const PreferencesApplier: ParentComponent = (props) => {
 
   // The syntax theme, which CSS alone cannot apply: syntax tokens carry per-theme
   // CSS variables from the active Zed themes, so a change loads the new themes,
-  // drops token caches, updates the Pierre worker pool, and triggers re-renders.
-  //
-  // `data-code-variant` and `data-code-polarity` move with the tokens inside this
-  // effect so surfaces and tokens never disagree during a theme chunk load. A UI
-  // polarity flip keeps the same theme pair, so `setSyntaxTheme` updates polarity
-  // and resolves in a microtask before paint. `syntaxAttrGen` drops stale writes
-  // when a newer preference change resolves first.
-  let syntaxAttrGen = 0
+  // commits `data-code-variant` and `data-code-polarity` atomically inside
+  // `setSyntaxTheme`, drops token caches, updates the Pierre worker pool, and
+  // triggers re-renders.
   createEffect(() => {
-    const pair = resolveSyntaxPair(
-      preferences.syntaxTheme(),
-      preferences.theme(),
-      themeStore.systemMode(),
-    )
-    // Read synchronously so `resolvedMode()` stays a tracked dependency of this
-    // effect; a read inside `.then()` would not subscribe.
-    const variant = resolveSyntaxVariant(
+    const selection = resolveSyntaxSelection(
       preferences.syntaxTheme(),
       preferences.theme(),
       themeStore.systemMode(),
       themeStore.resolvedMode(),
     )
-    const gen = ++syntaxAttrGen
-    void setSyntaxTheme(pair, variant.polarity)
-      .then(() => {
-        if (gen !== syntaxAttrGen)
-          return
-        if (typeof document !== 'undefined') {
-          document.documentElement.setAttribute('data-code-variant', variant.id)
-          // Write polarity beside the variant so CSS surfaces and highlighted
-          // tokens never describe different themes for a frame.
-          document.documentElement.setAttribute('data-code-polarity', variant.polarity)
-        }
-      })
-      .catch((err: unknown) => {
-        if (gen !== syntaxAttrGen)
-          return
-        console.error('[app] the syntax theme failed to load; the code surface keeps the previous one:', err)
-      })
+    void setSyntaxTheme(selection).catch((err: unknown) => {
+      console.error('[app] the syntax theme failed to load; the code surface keeps the previous one:', err)
+    })
   })
 
   return (

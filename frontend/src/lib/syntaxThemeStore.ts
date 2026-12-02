@@ -14,10 +14,17 @@ import { themeStore } from './themeStore'
  * Apply order:
  *   1. Load both halves via `loadSyntaxPair(pair)` so synchronous main-thread
  *      callers (`renderAnsi`) find them in `getLoadedSyntaxTheme()`.
- *   2. Update `setSyntaxThemePair(pair)` and `explicitCodePolarity`.
+ *   2. Update `setSyntaxThemePair(pair)`, `explicitCodePolarity`, and the
+ *      `data-code-variant` / `data-code-polarity` attributes on `<html>`
+ *      atomically so CSS surfaces and syntax tokens never disagree.
  *   3. Run synchronous cache invalidators, bump `generation`, and notify
  *      `appliedListeners` fire-and-forget.
  */
+
+export interface SyntaxThemeSelection {
+  pair: SyntaxThemePair
+  variant: Pick<ThemeVariant, 'id' | 'polarity'>
+}
 
 type Invalidator = () => void
 type AppliedListener = (pair: SyntaxThemePair) => void | Promise<void>
@@ -38,7 +45,7 @@ export function onSyntaxThemeChange(invalidate: Invalidator): () => void {
  *
  * Used by `pierreWorkerPool.ts` so `syntaxThemeStore.ts` never imports
  * `@pierre/diffs/worker`. Invoked fire-and-forget so synchronous throws and
- * async rejections never block `setSyntaxTheme` or `app.tsx` DOM updates.
+ * async rejections never block `setSyntaxTheme` or DOM attribute updates.
  */
 export function onSyntaxThemeApplied(listener: AppliedListener): () => void {
   appliedListeners.add(listener)
@@ -54,20 +61,22 @@ function createSyntaxThemeStore() {
 
   let inFlight: Promise<void> = Promise.resolve()
 
-  async function apply(pair: SyntaxThemePair, polarity?: ResolvedThemeMode): Promise<void> {
-    if (sameSyntaxPair(syntaxThemePair(), pair)) {
-      if (polarity !== undefined)
-        setExplicitCodePolarity(polarity)
-      return
+  async function apply(selection: SyntaxThemeSelection): Promise<void> {
+    const { pair, variant } = selection
+    let pairChanged = false
+    if (!sameSyntaxPair(syntaxThemePair(), pair)) {
+      await loadSyntaxPair(pair)
+      pairChanged = setSyntaxThemePair(pair)
     }
-    await loadSyntaxPair(pair)
-    if (!setSyntaxThemePair(pair)) {
-      if (polarity !== undefined)
-        setExplicitCodePolarity(polarity)
-      return
+    setExplicitCodePolarity(variant.polarity)
+    if (typeof document !== 'undefined') {
+      document.documentElement.setAttribute('data-code-variant', variant.id)
+      // Write polarity beside the variant so CSS surfaces and highlighted
+      // tokens never describe different themes for a frame.
+      document.documentElement.setAttribute('data-code-polarity', variant.polarity)
     }
-    if (polarity !== undefined)
-      setExplicitCodePolarity(polarity)
+    if (!pairChanged)
+      return
     for (const invalidate of invalidators)
       invalidate()
     setGeneration(n => n + 1)
@@ -83,13 +92,17 @@ function createSyntaxThemeStore() {
   return {
     generation,
     syntaxCodePolarity,
-    setSyntaxTheme(pair: SyntaxThemePair, polarity?: ResolvedThemeMode): Promise<void> {
-      const applied = inFlight.then(() => apply(pair, polarity))
+    setSyntaxTheme(selection: SyntaxThemeSelection): Promise<void> {
+      const applied = inFlight.then(() => apply(selection))
       inFlight = applied.catch(() => {})
       return applied
     },
-    _resetSyntaxCodePolarityForTests(): void {
+    _resetSyntaxThemeForTests(): void {
       setExplicitCodePolarity(null)
+      if (typeof document !== 'undefined') {
+        document.documentElement.removeAttribute('data-code-variant')
+        document.documentElement.removeAttribute('data-code-polarity')
+      }
     },
   }
 }
@@ -100,52 +113,33 @@ export const {
   generation: syntaxThemeGeneration,
   syntaxCodePolarity,
   setSyntaxTheme,
-  _resetSyntaxCodePolarityForTests,
+  _resetSyntaxThemeForTests,
 } = syntaxThemeStore
 
 /**
- * Resolve the syntax preference against the UI theme to the pair to tokenize
- * with.
+ * Resolve the syntax preference against the UI theme to both the dual-theme
+ * pair used for tokenization and the single variant worn by code surfaces.
  */
-export function resolveSyntaxPair(
-  pref: TerminalThemeValue,
-  ui: ThemeValue,
-  systemMode: ResolvedThemeMode,
-): SyntaxThemePair {
-  const { following, theme, chosen } = resolveThemeSelection(pref, ui)
-  const pairOf = (): SyntaxThemePair => ({
-    light: resolveVariant(theme, chosen?.light, 'light').syntax,
-    dark: resolveVariant(theme, chosen?.dark, 'dark').syntax,
-  })
-  if (following)
-    return pairOf()
-  const pair = pairOf()
-  if (pref.mode === MATCH_UI)
-    return pair
-  const mode = pref.mode === 'system'
-    ? systemMode
-    : pref.mode
-  const pinned = mode === 'dark'
-    ? pair.dark
-    : pair.light
-  return { light: pinned, dark: pinned }
-}
-
-/**
- * The single variant a code surface wears — its palette, matching the active
- * polarity of the resolved syntax pair.
- */
-export function resolveSyntaxVariant(
+export function resolveSyntaxSelection(
   pref: TerminalThemeValue,
   ui: ThemeValue,
   systemMode: ResolvedThemeMode,
   uiMode: ResolvedThemeMode,
-): ThemeVariant {
+): { pair: SyntaxThemePair, variant: ThemeVariant } {
   const { following, theme, chosen } = resolveThemeSelection(pref, ui)
-  const mode = following || pref.mode === MATCH_UI
+  const lightVariant = resolveVariant(theme, chosen?.light, 'light')
+  const darkVariant = resolveVariant(theme, chosen?.dark, 'dark')
+  const followsUiMode = following || pref.mode === MATCH_UI
+  const activeMode = followsUiMode
     ? uiMode
     : pref.mode === 'system'
       ? systemMode
       : pref.mode
-  return resolveVariant(theme, chosen?.[mode], mode)
+  const variant = activeMode === 'dark'
+    ? darkVariant
+    : lightVariant
+  const pair: SyntaxThemePair = followsUiMode
+    ? { light: lightVariant.syntax, dark: darkVariant.syntax }
+    : { light: variant.syntax, dark: variant.syntax }
+  return { pair, variant }
 }

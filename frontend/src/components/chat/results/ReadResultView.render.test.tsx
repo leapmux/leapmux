@@ -2,22 +2,23 @@ import type { WorkerRequest } from '@pierre/diffs/worker'
 import type { NumberedFileLine } from '../model/readFileResult'
 import { render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   _resetHighlightsWasmForTest,
   _setHighlightsWasmAvailableForTest,
   ensureHighlightsWasm,
 } from '~/lib/highlightsEngine'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
-import { _resetSyntaxCodePolarityForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
+import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
 import { EXPANDED_TEXT_DISPLAY_CHAR_LIMIT, EXPANDED_TEXT_DISPLAY_LINE_LIMIT } from '../safeTextDisplay'
 import { ReadResultView } from './ReadResultView'
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   resetPierreWorkerPoolForTests()
-  _resetSyntaxCodePolarityForTests()
+  _resetSyntaxThemeForTests()
   _resetHighlightsWasmForTest()
 })
 
@@ -103,7 +104,7 @@ describe('ReadResultView', () => {
           { num: null, text: '…' },
         ]}
         filePath="example.ts"
-        premeasureMode
+        context={{ premeasureMode: true }}
       />
     ))
     await settleWorkerReplies()
@@ -151,8 +152,10 @@ describe('ReadResultView', () => {
           { num: 1, text: 'const x = 1' },
         ]}
         filePath="example.ts"
-        syntaxHighlightingPaused={paused()}
-        textSelectionActive={selecting}
+        context={{
+          syntaxHighlightingPaused: paused,
+          textSelectionActive: selecting,
+        }}
       />
     ))
     await settleWorkerReplies()
@@ -184,7 +187,7 @@ describe('ReadResultView', () => {
           { num: 1, text: 'const pausedOnly = 1' },
         ]}
         filePath="example.ts"
-        syntaxHighlightingPaused={paused()}
+        context={{ syntaxHighlightingPaused: paused }}
       />
     ))
     await settleWorkerReplies()
@@ -199,24 +202,6 @@ describe('ReadResultView', () => {
       expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
     })
     expect(fileRequests().length).toBeGreaterThanOrEqual(1)
-  })
-
-  it('never strands an offscreen-mounted row in light DOM when rowOffscreen returns true', async () => {
-    const { container } = render(() => (
-      <ReadResultView
-        lines={[
-          { num: 1, text: 'const visibleLater = 1' },
-        ]}
-        filePath="example.ts"
-        rowOffscreen={() => true}
-      />
-    ))
-    await settleWorkerReplies()
-
-    await waitFor(() => {
-      expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
-    })
-    expect(composedTextContent(container)).toContain('const visibleLater = 1')
   })
 
   it('preserves highlighted tokens and avoids duplicate dispatches when pausing mid-flight or post-highlight', async () => {
@@ -243,8 +228,10 @@ describe('ReadResultView', () => {
           { num: 1, text: 'const deferred = 42' },
         ]}
         filePath="example.ts"
-        syntaxHighlightingPaused={paused()}
-        textSelectionActive={selecting}
+        context={{
+          syntaxHighlightingPaused: paused,
+          textSelectionActive: selecting,
+        }}
       />
     ))
 
@@ -274,9 +261,10 @@ describe('ReadResultView', () => {
     expect(queryAllComposed(container, '[data-line] span[style*="--diffs-token-"]').length).toBeGreaterThan(0)
   })
 
-  it('degrades files exceeding canHighlightBySize to plain text with zero worker highlight requests', async () => {
+  it('highlights files above the light-DOM cap using Pierre default limits', async () => {
     const fileRequests = recordPierreFileRequests()
-    // 250 lines x 100 chars = ~25 KB: above HIGHLIGHT_CHAR_LIMIT (20 KB), under EXPANDED_TEXT_DISPLAY_CHAR_LIMIT (64 KB).
+    // 250 lines x ~100 chars = ~25 KB: above the light-DOM 20 KB cap, under
+    // EXPANDED_TEXT_DISPLAY_CHAR_LIMIT (64 KB), and well inside Pierre's defaults.
     const bigLines: NumberedFileLine[] = Array.from({ length: 250 }, (_, i) => ({
       num: i + 1,
       text: `const line${i} = "${'a'.repeat(80)}"`,
@@ -287,10 +275,11 @@ describe('ReadResultView', () => {
     await settleWorkerReplies()
 
     await waitFor(() => {
-      expect(composedTextContent(container)).toContain('const line0 =')
+      expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
     })
-    expect(fileRequests()).toHaveLength(0)
-    expect(container.querySelector('diffs-container')?.getAttribute('data-pierre-highlighted')).toBeNull()
+    expect(fileRequests()).toHaveLength(1)
+    expect(composedTextContent(container)).toContain('const line0 =')
+    expect(queryAllComposed(container, '[data-line] span[style*="--diffs-token-"]').length).toBeGreaterThan(0)
   })
 
   it('truncates a single oversized line before highlighting or rendering', async () => {
@@ -384,7 +373,10 @@ describe('ReadResultView', () => {
       expect(queryComposed(container, 'style[data-theme-css]')).not.toBeNull()
     })
 
-    await setSyntaxTheme({ light: 'github-light', dark: 'github-dark' }, 'dark')
+    await setSyntaxTheme({
+      pair: { light: 'github-light', dark: 'github-dark' },
+      variant: { id: 'default-dark', polarity: 'dark' },
+    })
     await waitFor(() => {
       expect(queryComposed(container, 'style[data-theme-css]')?.textContent).toContain('color-scheme: dark')
     })
@@ -429,8 +421,10 @@ describe('ReadResultView', () => {
         lines={lines()}
         filePath="example.ts"
         outputPreview={outputPreview()}
-        syntaxHighlightingPaused={paused()}
-        textSelectionActive={selecting}
+        context={{
+          syntaxHighlightingPaused: paused,
+          textSelectionActive: selecting,
+        }}
       />
     ))
     await settleWorkerReplies()
@@ -649,7 +643,7 @@ describe('ReadResultView', () => {
           { num: null, text: '…' },
           { num: null, text: '…' },
         ]}
-        premeasureMode
+        context={{ premeasureMode: true }}
       />
     ))
     const plainRows = [...premeasured.container.firstElementChild!.children] as HTMLElement[]
@@ -694,5 +688,93 @@ describe('ReadResultView', () => {
       expect(queryAllComposed(container, '[data-line-num]')).toHaveLength(lines.length)
     })
     expect(composedTextContent(container)).toContain('z')
+  })
+
+  it('stays in PlainReadBody with data-gutter attributes when Worker is unavailable', () => {
+    vi.stubGlobal('Worker', undefined)
+    const { container } = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 4, text: 'const x = 1' },
+          { num: 5, text: 'const y = 2' },
+        ]}
+        filePath="example.ts"
+      />
+    ))
+
+    expect(container.querySelector('diffs-container')).toBeNull()
+    expect(Array.from(container.querySelectorAll('[data-gutter]')).map(el => el.textContent)).toEqual(['4', '5'])
+    expect(container.textContent).toContain('const x = 1')
+  })
+
+  it('does not overwrite displayed Shadow DOM gutter numbers while a replacement file is still highlighting', async () => {
+    const [lines, setLines] = createSignal<NumberedFileLine[]>([
+      { num: 1, text: 'const first = 1' },
+      { num: 2, text: 'const second = 2' },
+    ])
+    const { container } = render(() => <ReadResultView lines={lines()} filePath="example.ts" outputPreview />)
+    await settleWorkerReplies()
+
+    await waitFor(() => {
+      expect(container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+    })
+    expect(queryAllComposed(container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['1', '2'])
+
+    const held = holdWorkerReplies('lib/pierreDiffsWorker.ts')
+    setLines([
+      { num: 90, text: 'const replacedA = 90' },
+      { num: null, text: '…' },
+      { num: 99, text: 'const replacedB = 99' },
+    ])
+    await Promise.resolve()
+
+    // While the replacement file's worker highlight is in flight, Pierre still
+    // displays the first file's code rows, so their line numbers must remain 1..2.
+    expect(composedTextContent(container)).toContain('const first = 1')
+    expect(queryAllComposed(container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['1', '2'])
+    expect(queryAllComposed(container, '[data-elision-row]')).toHaveLength(0)
+
+    await held.release()
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(composedTextContent(container)).toContain('const replacedB = 99')
+      expect(queryAllComposed(container, '[data-line]').map(el => el.getAttribute('data-line-num'))).toEqual(['90', null, '99'])
+    })
+  })
+
+  it('strips ANSI escapes from `.log` files in PlainReadBody fallback and overlong Pierre lines', async () => {
+    const esc = String.fromCharCode(27)
+    const plain = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: `${esc}[31merror line${esc}[0m` },
+        ]}
+        filePath="run.log"
+        context={{ premeasureMode: true }}
+      />
+    ))
+    expect(plain.container.textContent).toContain('error line')
+    expect(plain.container.textContent).not.toContain(esc)
+    plain.unmount()
+
+    // Overlong `.log` line exceeds Pierre's 1,000-char tokenizeMaxLineLength;
+    // `@pierre/highlights` still strips ANSI escapes rather than displaying raw CSI codes.
+    const bigLine = `${esc}[32m${'ok '.repeat(25_000)}${esc}[0m`
+    const oversized = render(() => (
+      <ReadResultView
+        lines={[
+          { num: 1, text: bigLine },
+        ]}
+        filePath="huge.log"
+      />
+    ))
+    await settleWorkerReplies()
+    await waitFor(() => {
+      expect(oversized.container.querySelector('diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+      expect(queryAllComposed(oversized.container, '[data-line]')).toHaveLength(1)
+    })
+    expect(composedTextContent(oversized.container)).toContain('ok ok')
+    expect(composedTextContent(oversized.container)).not.toContain(esc)
+    oversized.unmount()
   })
 })

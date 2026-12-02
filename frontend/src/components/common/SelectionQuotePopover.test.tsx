@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { flush } from '~/test-support/async'
 import { stubRect } from '~/test-support/clipStub'
 import { pointerEvent } from '~/test-support/pointer'
+import { createComposedSelectionStub, mountPierreShadow } from '~/test-support/shadowDomQueries'
 import { createMockVisualViewport } from '~/test-support/visualViewportStub'
 import { SelectionQuotePopover } from './SelectionQuotePopover'
 
@@ -487,25 +488,22 @@ describe('selection quote popover', () => {
         </SelectionQuotePopover>
       ))
       const slot = container.querySelector('[data-testid="pierre-slot"]')!
-      const host = document.createElement('diffs-container')
-      const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
-      shadow.innerHTML = '<pre data-file><code data-code>'
+      const { host, shadow } = mountPierreShadow(
+        slot,
+        '<pre data-file><code data-code>'
         + '<div data-gutter><div>10</div><div>11</div><div>12</div></div>'
         + '<div data-content>'
         + '<div data-line data-line-num="10">const first = 1</div>'
         + '<div data-line data-line-num="11">\n</div>'
         + '<div data-line data-line-num="12">const third = 3</div>'
-        + '</div></code></pre>'
-      slot.append(host)
+        + '</div></code></pre>',
+      )
 
       const content = shadow.querySelector('[data-content]')!
       const stubWebKitSelection = () => {
-        vi.spyOn(window, 'getSelection').mockReturnValue({
-          isCollapsed: true,
-          rangeCount: 0,
+        vi.spyOn(window, 'getSelection').mockReturnValue(createComposedSelectionStub([], {
           anchorNode: host,
           focusNode: host,
-          toString: () => '',
           removeAllRanges,
           getComposedRanges: (opts?: { shadowRoots?: ShadowRoot[] }) => {
             expect(opts?.shadowRoots).toContain(shadow)
@@ -519,7 +517,7 @@ describe('selection quote popover', () => {
               } as StaticRange,
             ]
           },
-        } as unknown as Selection)
+        }))
       }
 
       // 1. Copy writes newline-preserved text without doubling empty lines or leaking gutter.

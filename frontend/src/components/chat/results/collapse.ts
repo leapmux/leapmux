@@ -28,12 +28,11 @@ export function countLines(text: string): number {
 }
 
 /**
- * Default size caps above which a code surface skips syntax highlighting and
- * renders plain instead: highlighting a huge body wastes a worker round-trip
- * and floods the DOM with token spans. Single-sourced here so every surface
- * (Read view, diff sides, Bash/JSON tool bodies, ANSI output) shares one
- * budget rather than re-declaring 1000/20000 in each file, where the copies
- * could silently drift.
+ * Default size caps above which light-DOM code surfaces skip syntax
+ * highlighting and render plain instead: highlighting a huge body floods the
+ * main thread and DOM with token spans. Single-sourced here for light-DOM
+ * surfaces (Bash/JSON tool bodies and ANSI output); Pierre Shadow DOM views
+ * (`ReadResultView` and `DiffView`) use `@pierre/diffs`'s built-in limits.
  */
 export const HIGHLIGHT_LINE_LIMIT = 1000
 export const HIGHLIGHT_CHAR_LIMIT = 20000
@@ -45,9 +44,9 @@ export interface HighlightSizeLimits {
 }
 
 /**
- * Whether `text` is small enough to syntax-highlight, against the char + line
- * caps (per-surface overridable). Shared by the Bash/JSON tool bodies and the
- * ANSI body so their size gate can't drift.
+ * Whether `text` is small enough to syntax-highlight on a light-DOM surface,
+ * against the char + line caps (per-surface overridable). Shared by the
+ * Bash/JSON tool bodies and the light-DOM ANSI body so their limits never drift.
  */
 export function canHighlightBySize(text: string, limits: HighlightSizeLimits = {}): boolean {
   return text.length <= (limits.maxChars ?? HIGHLIGHT_CHAR_LIMIT)

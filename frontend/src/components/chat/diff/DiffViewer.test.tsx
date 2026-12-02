@@ -1,25 +1,29 @@
 import type { StructuredPatchHunk } from '.'
 import type { MarkdownRenderContext } from '../renderContext'
+import type { ComputedDiff } from './diffCompute'
 import { fireEvent, render, waitFor } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
   _resetHighlightsWasmForTest,
   _setHighlightsWasmAvailableForTest,
   ensureHighlightsWasm,
 } from '~/lib/highlightsEngine'
+import * as realPierreSurface from '~/lib/pierreSurface'
+import { _setPierreSurfaceImporterForTests, _setPierreSurfaceModuleForTests } from '~/lib/pierreSurfaceLoader'
 import { resetPierreWorkerPoolForTests } from '~/lib/pierreWorkerPool'
-import { _resetSyntaxCodePolarityForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
-import { recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { _resetSyntaxThemeForTests, setSyntaxTheme } from '~/lib/syntaxThemeStore'
+import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
 import { composedTextContent, queryAllComposed, queryComposed } from '~/test-support/shadowDomQueries'
-import { computeGapMap, computeSyntheticGapMap, DiffView, groupByHunk, queryDiffChangeElements } from '.'
+import { DiffView, queryDiffChangeElements } from '.'
 import { createRenderReadinessScope } from '../renderReadiness'
 import { DIFF_DRAWN_LINE_LIMIT } from './diffBuilder'
 import { computedPatchDiff, replacedWholeHunks } from './diffCompute'
 
 afterEach(() => {
+  vi.unstubAllGlobals()
   resetPierreWorkerPoolForTests()
-  _resetSyntaxCodePolarityForTests()
+  _resetSyntaxThemeForTests()
   _resetHighlightsWasmForTest()
 })
 
@@ -512,12 +516,18 @@ describe('DiffView', () => {
         expect(queryComposed(container, 'style[data-theme-css]')).not.toBeNull()
       })
 
-      await setSyntaxTheme({ light: 'github-light', dark: 'github-dark' }, 'dark')
+      await setSyntaxTheme({
+        pair: { light: 'github-light', dark: 'github-dark' },
+        variant: { id: 'default-dark', polarity: 'dark' },
+      })
       await waitFor(() => {
         expect(queryComposed(container, 'style[data-theme-css]')?.textContent).toContain('color-scheme: dark')
       })
 
-      await setSyntaxTheme({ light: 'github-light', dark: 'github-dark' }, 'light')
+      await setSyntaxTheme({
+        pair: { light: 'github-light', dark: 'github-dark' },
+        variant: { id: 'default-light', polarity: 'light' },
+      })
       await waitFor(() => {
         expect(queryComposed(container, 'style[data-theme-css]')?.textContent).toContain('color-scheme: light')
       })
@@ -627,172 +637,325 @@ describe('DiffView', () => {
         expect(nonEmptyScope.measurable()).toBe(true)
       })
     })
-  })
-})
 
-describe('computeGapMap', () => {
-  const originalFileLines = Array.from({ length: 10 }, (_, i) => `line ${i + 1}`)
+    it('stays in plain light-DOM fallback without holding readiness when Worker is unavailable', () => {
+      vi.stubGlobal('Worker', undefined)
+      const scope = createRenderReadinessScope()
+      const { container } = render(() => (
+        <DiffView
+          filePath="example.ts"
+          diff={patchDiff(hunks)}
+          view="unified"
+          context={{ readiness: scope }}
+        />
+      ))
 
-  it('computes leading gap before first hunk', () => {
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 4,
-        oldLines: 2,
-        newStart: 4,
-        newLines: 2,
-        lines: [' line 4', '-line 5', '+line 5 modified'],
-      },
-    ]
-    const { gaps, trailing } = computeGapMap(hunks, originalFileLines)
-    expect(gaps.size).toBe(1)
-    expect(gaps.get(0)).toEqual({
-      startLineNumber: 1,
-      newStartLineNumber: 1,
-      lines: ['line 1', 'line 2', 'line 3'],
+      expect(container.querySelector('diffs-container')).toBeNull()
+      expect(container.textContent).toContain('-const before = 1')
+      expect(scope.pending()).toBe(false)
+      expect(scope.measurable()).toBe(true)
     })
-    expect(trailing).toEqual({
-      startLineNumber: 6,
-      newStartLineNumber: 6,
-      lines: [
-        'line 6',
-        'line 7',
-        'line 8',
-        'line 9',
-        'line 10',
-      ],
+
+    it('defers entering Pierre on initial mount while paused or selecting and enters once cleared', async () => {
+      const recorded = recordWorkerRequests('lib/pierreDiffsWorker.ts')
+      const [paused, setPaused] = createSignal(true)
+      const [selecting, setSelecting] = createSignal(true)
+      const { container } = render(() => (
+        <DiffView
+          filePath="example.ts"
+          diff={patchDiff(hunks)}
+          view="unified"
+          context={{
+            syntaxHighlightingPaused: paused,
+            textSelectionActive: selecting,
+          }}
+        />
+      ))
+
+      await settleWorkerReplies()
+      expect(container.querySelector('diffs-container')).toBeNull()
+      expect(recorded).toHaveLength(0)
+
+      setPaused(false)
+      await settleWorkerReplies()
+      expect(container.querySelector('diffs-container')).toBeNull()
+      expect(recorded).toHaveLength(0)
+
+      setSelecting(false)
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(queryComposed(container, 'pre[data-diff]')).not.toBeNull()
+      })
+      expect(recorded.length).toBeGreaterThan(0)
     })
-  })
 
-  it('computes inter-hunk gap', () => {
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 1,
-        oldLines: 2,
-        newStart: 1,
-        newLines: 2,
-        lines: ['-line 1', '+line 1 mod', ' line 2'],
-      },
-      {
-        oldStart: 7,
-        oldLines: 2,
-        newStart: 7,
-        newLines: 2,
-        lines: [' line 7', '-line 8', '+line 8 mod'],
-      },
-    ]
-    const { gaps, trailing } = computeGapMap(hunks, originalFileLines)
-    expect(gaps.has(0)).toBe(false)
-    expect(gaps.get(1)).toEqual({
-      startLineNumber: 3,
-      newStartLineNumber: 3,
-      lines: ['line 3', 'line 4', 'line 5', 'line 6'],
+    it('expands 10 lines per directional step on gaps larger than 10 lines', async () => {
+      const originalFile = Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n')
+      const bigGapHunks: StructuredPatchHunk[] = [
+        {
+          oldStart: 26,
+          oldLines: 1,
+          newStart: 26,
+          newLines: 1,
+          lines: ['-line 26', '+LINE 26'],
+        },
+      ]
+      const { container } = render(() => (
+        <DiffView filePath="example.ts" originalFile={originalFile} diff={patchDiff(bigGapHunks)} view="unified" />
+      ))
+
+      await waitFor(() => {
+        expect(queryAllComposed(container, '[data-expand-button]').length).toBeGreaterThan(0)
+      })
+      fireEvent.click(queryAllComposed(container, '[data-expand-button]')[0]!)
+      await waitFor(() => {
+        expect(composedTextContent(container)).toContain('line 16')
+      })
+      expect(composedTextContent(container)).not.toContain('line 15')
+      expect(queryAllComposed(container, '[data-expand-button]').length).toBeGreaterThan(0)
     })
-    expect(trailing).toEqual({
-      startLineNumber: 9,
-      newStartLineNumber: 9,
-      lines: ['line 9', 'line 10'],
+
+    it('holds readiness pending when diff changes in place until Pierre commits the replacement diff', async () => {
+      const scope = createRenderReadinessScope()
+      const [diff, setDiff] = createSignal(patchDiff(hunks))
+      const { container } = render(() => (
+        <DiffView
+          filePath="example.ts"
+          diff={diff()}
+          view="unified"
+          context={{ readiness: scope }}
+        />
+      ))
+
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(scope.pending()).toBe(false)
+        expect(queryComposed(container, 'diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+      })
+
+      const held = holdWorkerReplies('lib/pierreDiffsWorker.ts')
+      setDiff(patchDiff([
+        {
+          oldStart: 1,
+          oldLines: 1,
+          newStart: 1,
+          newLines: 1,
+          lines: ['-const before = 1', '+const replacedInPlace = 999'],
+        },
+      ]))
+      expect(scope.pending()).toBe(true)
+
+      await held.release()
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(composedTextContent(container)).toContain('const replacedInPlace = 999')
+        expect(scope.pending()).toBe(false)
+      })
     })
-  })
 
-  it('returns no trailing gap when last hunk reaches end of file', () => {
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 9,
-        oldLines: 2,
-        newStart: 9,
-        newLines: 2,
-        lines: [' line 9', '-line 10', '+line 10 mod'],
-      },
-    ]
-    expect(computeGapMap(hunks, originalFileLines).trailing).toBeNull()
-  })
+    it('skips non-diff metadata lines and strips ANSI escapes in PlainDiffBody', () => {
+      const esc = String.fromCharCode(27)
+      const ansiAndMetaHunks: StructuredPatchHunk[] = [
+        {
+          oldStart: 1,
+          oldLines: 2,
+          newStart: 1,
+          newLines: 2,
+          lines: [
+            `-${esc}[31mold red${esc}[0m`,
+            '\\ No newline at end of file',
+            `+${esc}[32mnew green${esc}[0m`,
+            '\\ No newline at end of file',
+            ' tail',
+          ],
+        },
+      ]
+      const { container } = render(() => (
+        <DiffView
+          filePath="out.log"
+          diff={patchDiff(ansiAndMetaHunks)}
+          view="unified"
+          context={{ premeasureMode: true }}
+        />
+      ))
 
-  it('returns empty gaps for empty hunks array', () => {
-    const { gaps, trailing } = computeGapMap([], originalFileLines)
-    expect(gaps.size).toBe(0)
-    expect(trailing).toBeNull()
-  })
+      expect(Array.from(container.querySelectorAll('[data-gutter]')).map(el => el.textContent)).toEqual(['1', '1', '2'])
+      expect(container.textContent).not.toContain('No newline at end of file')
+      expect(container.textContent).not.toContain(esc)
+      expect(container.textContent).toContain('-old red')
+      expect(container.textContent).toContain('+new green')
+    })
 
-  it('handles single hunk spanning entire file', () => {
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 1,
-        oldLines: 10,
-        newStart: 1,
-        newLines: 10,
-        lines: originalFileLines.map(l => ` ${l}`),
-      },
-    ]
-    const { gaps, trailing } = computeGapMap(hunks, originalFileLines)
-    expect(gaps.size).toBe(0)
-    expect(trailing).toBeNull()
-  })
-})
+    it('renders split rows in PlainDiffBody when view is split and preserves visual change order', () => {
+      const splitHunks: StructuredPatchHunk[] = [
+        {
+          oldStart: 1,
+          oldLines: 2,
+          newStart: 1,
+          newLines: 2,
+          lines: ['-old 1', '-old 2', '+new 1', '+new 2'],
+        },
+      ]
+      const { container } = render(() => (
+        <DiffView
+          filePath="example.ts"
+          diff={patchDiff(splitHunks)}
+          view="split"
+          context={{ premeasureMode: true }}
+        />
+      ))
 
-describe('computeSyntheticGapMap', () => {
-  it('computes only inter-hunk gaps without original file content', () => {
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 4,
-        oldLines: 2,
-        newStart: 4,
-        newLines: 2,
-        lines: [' line 4', '-line 5', '+line 5 mod'],
-      },
-      {
-        oldStart: 9,
-        oldLines: 1,
-        newStart: 9,
-        newLines: 1,
-        lines: ['-line 9', '+line 9 mod'],
-      },
-    ]
-    const gaps = computeSyntheticGapMap(hunks)
-    expect(gaps.get(1)).toEqual({ startLineNumber: 6, lineCount: 3 })
-    expect(gaps.size).toBe(1)
-  })
+      expect(container.querySelector('[data-plain-diff-type="split"]')).not.toBeNull()
+      const splitRows = Array.from(container.querySelectorAll('[data-plain-split-row]'))
+      expect(splitRows).toHaveLength(2)
+      expect(splitRows[0]!.textContent).toContain('-old 1')
+      expect(splitRows[0]!.textContent).toContain('+new 1')
+      expect(splitRows[1]!.textContent).toContain('-old 2')
+      expect(splitRows[1]!.textContent).toContain('+new 2')
+      expect(queryDiffChangeElements(container).map(el => el.textContent)).toEqual([
+        '1-old 1',
+        '1+new 1',
+        '2-old 2',
+        '2+new 2',
+      ])
+    })
 
-  it('does not infer outer gaps without original file length', () => {
-    const hunks: StructuredPatchHunk[] = [
-      {
-        oldStart: 2,
-        oldLines: 1,
-        newStart: 2,
-        newLines: 1,
-        lines: ['-line 2', '+line 2 mod'],
-      },
-    ]
-    expect(computeSyntheticGapMap(hunks).size).toBe(0)
-  })
-})
+    it('renders leading, interior, and trailing hunk gap separators in PlainDiffBody and omits bogus leading separator on new files', () => {
+      const originalFile = Array.from({ length: 20 }, (_, i) => `line ${i + 1}`).join('\n')
+      const multiHunks: StructuredPatchHunk[] = [
+        {
+          oldStart: 5,
+          oldLines: 1,
+          newStart: 5,
+          newLines: 1,
+          lines: ['-line 5', '+line 5 edited'],
+        },
+        {
+          oldStart: 14,
+          oldLines: 1,
+          newStart: 14,
+          newLines: 1,
+          lines: ['-line 14', '+line 14 edited'],
+        },
+      ]
 
-describe('groupByHunk', () => {
-  it('groups entries by hunkIndex', () => {
-    const groups = groupByHunk([
-      { hunkIndex: 0, value: 'a' },
-      { hunkIndex: 0, value: 'b' },
-      { hunkIndex: 1, value: 'c' },
-      { hunkIndex: 1, value: 'd' },
-      { hunkIndex: 1, value: 'e' },
-      { hunkIndex: 2, value: 'f' },
-    ])
-    expect(groups).toEqual([
-      [
-        { hunkIndex: 0, value: 'a' },
-        { hunkIndex: 0, value: 'b' },
-      ],
-      [
-        { hunkIndex: 1, value: 'c' },
-        { hunkIndex: 1, value: 'd' },
-        { hunkIndex: 1, value: 'e' },
-      ],
-      [
-        { hunkIndex: 2, value: 'f' },
-      ],
-    ])
-  })
+      for (const view of ['unified', 'split'] as const) {
+        const rendered = render(() => (
+          <DiffView
+            filePath="example.ts"
+            diff={patchDiff(multiHunks)}
+            originalFile={originalFile}
+            view={view}
+            context={{ premeasureMode: true }}
+          />
+        ))
+        const separators = Array.from(
+          rendered.container.querySelectorAll('[data-plain-diff-separator][data-separator]'),
+        )
+        expect(separators.map(el => el.textContent)).toEqual([
+          '4 unmodified lines',
+          '8 unmodified lines',
+          '6 unmodified lines',
+        ])
+        rendered.unmount()
+      }
 
-  it('returns empty array for empty input', () => {
-    expect(groupByHunk([])).toEqual([])
+      const addedOnly = render(() => (
+        <DiffView
+          filePath="new.ts"
+          diff={patchDiff([
+            {
+              oldStart: 1,
+              oldLines: 0,
+              newStart: 1,
+              newLines: 2,
+              lines: ['+first', '+second'],
+            },
+          ])}
+          originalFile=""
+          view="split"
+          context={{ premeasureMode: true }}
+        />
+      ))
+      expect(addedOnly.container.querySelectorAll('[data-plain-diff-separator]')).toHaveLength(0)
+      addedOnly.unmount()
+    })
+
+    it('keeps wholeReplacement deletions and additions unpaired in PlainDiffBody split view', () => {
+      const wholeDiff: ComputedDiff = {
+        hunks: [
+          {
+            oldStart: 1,
+            oldLines: 2,
+            newStart: 1,
+            newLines: 2,
+            lines: ['-old 1', '-old 2', '+new 1', '+new 2'],
+          },
+        ],
+        wholeReplacement: 'too-many-edits',
+        drawnLineLimit: DIFF_DRAWN_LINE_LIMIT,
+      }
+      const { container } = render(() => (
+        <DiffView
+          filePath="example.ts"
+          diff={wholeDiff}
+          view="split"
+          context={{ premeasureMode: true }}
+        />
+      ))
+
+      const splitRows = Array.from(container.querySelectorAll('[data-plain-split-row]'))
+      expect(splitRows).toHaveLength(4)
+      expect(splitRows[0]!.querySelectorAll('[data-plain-diff-change]')).toHaveLength(1)
+      expect(splitRows[0]!.querySelector('[data-plain-diff-change="deletion"]')).not.toBeNull()
+      expect(splitRows[2]!.querySelector('[data-plain-diff-change="addition"]')).not.toBeNull()
+    })
+
+    it('keeps readiness pending while the lazy Pierre surface chunk loads and degrades cleanly on load failure', async () => {
+      _setPierreSurfaceModuleForTests(undefined)
+      let resolveChunk!: (mod: typeof realPierreSurface) => void
+      _setPierreSurfaceImporterForTests(() => new Promise((resolve) => {
+        resolveChunk = resolve
+      }))
+
+      const scope = createRenderReadinessScope()
+      const { container } = render(() => (
+        <DiffView
+          filePath="example.ts"
+          diff={patchDiff(hunks)}
+          view="unified"
+          context={{ readiness: scope }}
+        />
+      ))
+
+      expect(container.querySelector('diffs-container')).toBeNull()
+      expect(scope.pending()).toBe(true)
+
+      resolveChunk(realPierreSurface)
+      await settleWorkerReplies()
+      await waitFor(() => {
+        expect(queryComposed(container, 'diffs-container[data-pierre-highlighted="true"]')).not.toBeNull()
+        expect(scope.pending()).toBe(false)
+      })
+
+      // Chunk failure settles readiness to false and leaves plain fallback readable.
+      _setPierreSurfaceModuleForTests(undefined)
+      _setPierreSurfaceImporterForTests(() => Promise.reject(new Error('offline')))
+      const failedScope = createRenderReadinessScope()
+      const failed = render(() => (
+        <DiffView
+          filePath="example.ts"
+          diff={patchDiff(hunks)}
+          view="unified"
+          context={{ readiness: failedScope }}
+        />
+      ))
+      await waitFor(() => {
+        expect(failedScope.pending()).toBe(false)
+      })
+      expect(failed.container.querySelector('diffs-container')).toBeNull()
+      expect(failed.container.textContent).toContain('+const after = 2')
+      failed.unmount()
+    })
   })
 })

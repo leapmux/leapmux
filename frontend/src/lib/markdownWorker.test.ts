@@ -24,24 +24,22 @@ const workerTestState = vi.hoisted(() => ({
   wasmMode: 'ready' as 'ready' | 'failed' | 'unavailable' | 'throws',
   heldThemeLoad: undefined as HeldThemeLoad | undefined,
   themeLoadFails: false,
-  /** The pair of the isolate each time a render starts WASM init. */
-  pairsAtReady: [] as SyntaxThemePair[],
+  /** The syntax theme pair passed to `loadSyntaxPair` for each request. */
+  loadedPairs: [] as SyntaxThemePair[],
 }))
 
-vi.mock('./highlightsEngine', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./highlightsEngine')>()
+vi.mock('./highlightsCore', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./highlightsCore')>()
   return {
     ...actual,
-    highlightsStatus: () => {
+    getHighlightsStatus: () => {
       if (workerTestState.wasmMode === 'unavailable')
         return 'unavailable' as const
       if (workerTestState.wasmMode === 'failed')
         return 'failed' as const
-      return actual.highlightsStatus()
+      return actual.getHighlightsStatus()
     },
     ensureHighlightsWasm: async (options?: { respectCooldown?: boolean }) => {
-      const themes = await import('./syntaxThemeState')
-      workerTestState.pairsAtReady.push(themes.syntaxThemePair())
       if (workerTestState.wasmMode === 'throws')
         throw new Error('WASM init exploded')
       if (workerTestState.wasmMode === 'failed' || workerTestState.wasmMode === 'unavailable')
@@ -56,6 +54,7 @@ vi.mock('./syntaxThemes', async (importOriginal) => {
   return {
     ...actual,
     loadSyntaxPair: async (pair: SyntaxThemePair) => {
+      workerTestState.loadedPairs.push(pair)
       const held = workerTestState.heldThemeLoad
       if (held !== undefined) {
         held.started()
@@ -104,7 +103,7 @@ describe('markdownWorker', () => {
     workerTestState.wasmMode = 'ready'
     workerTestState.heldThemeLoad = undefined
     workerTestState.themeLoadFails = false
-    workerTestState.pairsAtReady = []
+    workerTestState.loadedPairs = []
     vi.unstubAllGlobals()
     vi.restoreAllMocks()
     globalThis.onmessage = null
@@ -183,7 +182,7 @@ describe('markdownWorker', () => {
   it('renders plain Markdown, retryable, when WASM fetch fails transiently and recovers immediately on retry', async () => {
     vi.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000)
     const { handle, responses } = await loadWorker()
-    const { _resetHighlightsWasmForTest, highlightsStatus } = await import('./highlightsEngine')
+    const { _resetHighlightsWasmForTest, getHighlightsStatus } = await import('./highlightsCore')
     _resetHighlightsWasmForTest({ skipSyncInit: true })
 
     const fetchMock = vi.fn()
@@ -195,14 +194,14 @@ describe('markdownWorker', () => {
     vi.stubGlobal('fetch', fetchMock)
 
     await handle(renderRequest(11, '```ts\nconst x = 1\n```'))
-    expect(highlightsStatus()).toBe('failed')
+    expect(getHighlightsStatus()).toBe('failed')
     expect(responses[0]).toMatchObject({ type: 'render-result', id: 11, retryable: true })
     expect(responses[0]?.html).not.toContain('class="highlights"')
     expect(fetchMock).toHaveBeenCalledTimes(1)
 
     // Retry immediately with zero elapsed time: worker init must bypass the 5s UI cooldown.
     await handle(renderRequest(12, '```ts\nconst x = 1\n```'))
-    expect(highlightsStatus()).toBe('ready')
+    expect(getHighlightsStatus()).toBe('ready')
     expect(responses[1]).toMatchObject({ type: 'render-result', id: 12, retryable: false })
     expect(responses[1]?.html).toContain('class="highlights"')
     expect(fetchMock).toHaveBeenCalledTimes(2)
@@ -311,14 +310,15 @@ describe('markdownWorker', () => {
     expect(error).toHaveBeenCalledOnce()
   })
 
-  it('adopts the pair of a request as the pair of its isolate before WASM init', async () => {
+  it('renders using the request syntax theme pair without mutating isolate theme state', async () => {
     const nord = syntaxPairFor('nord')
     const { handle, responses, isolatePair } = await loadWorker()
+    const before = isolatePair()
 
     await handle(renderRequest(14, '```ts\nconst a = 1\n```', nord))
 
-    expect(workerTestState.pairsAtReady).toEqual([nord])
-    expect(isolatePair()).toEqual(nord)
+    expect(workerTestState.loadedPairs).toEqual([nord])
+    expect(isolatePair()).toBe(before)
     expect(responses).toHaveLength(1)
     expect(responses[0]).toMatchObject({ type: 'render-result', id: 14, retryable: false })
     expect(responses[0]?.html).toContain('class="highlights"')

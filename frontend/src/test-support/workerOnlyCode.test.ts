@@ -152,4 +152,20 @@ describe('the worker bundles', () => {
 
     expect(worker.modules.has('src/components/chat/diff/diffSearch.ts')).toBe(true)
   })
+
+  it.each([
+    'src/lib/markdownWorker.ts',
+    'src/lib/highlightWorker.ts',
+    'src/lib/pierreDiffsWorker.ts',
+  ])('keeps solid-js and UI theme stores out of %s', (entry) => {
+    const worker = closureOf([
+      join(frontendRoot, entry),
+    ])
+    const solidImports = worker.packages.filter(
+      ({ specifier }) => specifier === 'solid-js' || specifier.startsWith('solid-js/'),
+    )
+    expect(solidImports).toEqual([])
+    expect(worker.modules.has('src/lib/themeStore.ts')).toBe(false)
+    expect(worker.modules.has('src/lib/syntaxThemeStore.ts')).toBe(false)
+  })
 })

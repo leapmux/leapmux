@@ -718,13 +718,9 @@ export const FileViewer: Component<{
       : { status: 'ready', diff, versions: loaded.versions }
   }, { status: 'none' }, { equals: sameViewerDiff })
   /**
-   * Where the diff view reports that it has not mounted every line yet. It
-   * mounts its lines in slices of main-thread work (see DiffView), and a scroll
-   * restore before the last line would clamp to a shorter page. The view also
-   * reports here that it replaces its layout: it mounts the layout of a new view
-   * mode (unified or split) behind the one that it shows. The viewer keeps the
-   * old layout in view meanwhile, so the switch shows no loading state, but the
-   * scroll restore waits for the new layout.
+   * Where the diff view reports that Pierre has not painted the current diff
+   * into Shadow DOM yet. A scroll restore before the first paint (or before a
+   * replacement diff commits) would clamp against stale or empty content.
    */
   const diffReadiness = createRenderReadinessScope()
   /**
@@ -805,20 +801,18 @@ export const FileViewer: Component<{
     shownScrollKey = undefined
   }, { defer: true }))
 
-  // Restore saved scroll position or scroll to first diff entry, once the content
-  // of the mode shows: its versions loaded, its diff mounted, and a new diff
-  // layout swapped in.
+  // Restore saved scroll position or scroll to first diff entry, once the
+  // mode's content is ready: versions loaded and Pierre diff painted.
   createEffect(on(
     () => [
       loading(),
       gitModePending(),
-      diffReadiness.replacing(),
       isDiffMode(),
       shownDiff()?.diff.hunks.length ?? 0,
       fileViewModeValue(),
     ] as const,
-    ([fileLoading, gitPending, layoutSwitching, diffMode, hunkCount, _fvMode]) => {
-      if (fileLoading || gitPending || layoutSwitching || !contentRef)
+    ([fileLoading, gitPending, diffMode, hunkCount, _fvMode]) => {
+      if (fileLoading || gitPending || !contentRef)
         return
 
       const key = scrollStorageKey()

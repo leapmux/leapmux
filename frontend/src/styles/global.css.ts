@@ -407,24 +407,24 @@ function codeVars(variant: ThemeVariant): Record<string, string> {
 // The pre-hydration fallback for the CODE palette, the counterpart of the
 // `:root` rule above.
 //
-// `data-code-variant` is written by an effect in `~/app.tsx`, so the first paint
-// does not carry it -- and every `--code-*` token is published ONLY by the loop
-// below. Until that effect runs, `codeSurfaceTheme`'s background and its whole
-// `vars` remap are invalid at computed-value time: a diff row loses its tint (the
-// surrounding `color-mix()` fails as a whole), the hunk separator loses its
-// border, and a code block has no field of its own. Stating Default's light code
-// palette here makes the first paint agree with the `:root` UI palette beside it,
-// exactly as that rule's own comment argues.
+// `data-code-variant` is written asynchronously by `setSyntaxTheme` (triggered
+// by `~/app.tsx`), so the first paint does not carry it -- and every `--code-*`
+// token is published ONLY by the loop below. Until that runs, `codeSurfaceTheme`'s
+// background and its whole `vars` remap are invalid at computed-value time: a
+// diff row loses its tint (the surrounding `color-mix()` fails as a whole), the
+// hunk separator loses its border, and a code block has no field of its own.
+// Stating Default's light code palette here makes the first paint agree with
+// the `:root` UI palette beside it, exactly as that rule's own comment argues.
 //
 // The pre-hydration fallback for the CODE palette.
 //
 // It exists because `data-code-variant` cannot be written at first paint: it is
-// written only after `setSyntaxTheme` resolves, so the SURFACE never repaints
-// ahead of the tokens that land on it (see `~/app.tsx`). Declared as `:root`
-// after the loop, this fallback outranked every variant rule by declaration
-// order alone -- `:root` is a pseudo-class at (0,1,0), the same specificity as
-// `[data-code-variant="X"]`, and both match <html> -- so the code palette
-// stayed Default-light under all thirty variants.
+// written inside `setSyntaxTheme` (`~/lib/syntaxThemeStore.ts`) only after the
+// theme chunks resolve, so the SURFACE never repaints ahead of the tokens that
+// land on it. Declared as `:root` after the loop, this fallback outranked every
+// variant rule by declaration order alone -- `:root` is a pseudo-class at
+// (0,1,0), the same specificity as `[data-code-variant="X"]`, and both match
+// <html> -- so the code palette stayed Default-light under all thirty variants.
 //
 // BOTH POLARITIES, and the dark one is not decoration. `data-code-variant` is
 // written only after `setSyntaxTheme` resolves, and for any of the 29 non-default

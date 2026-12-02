@@ -79,7 +79,10 @@ describe('renderMarkdown syntax theme invalidation', () => {
 
     // Point the store at the OTHER pair, which runs the invalidators.
     const other = syntaxPairFor('nord')
-    await setSyntaxTheme(other)
+    await setSyntaxTheme({
+      pair: other,
+      variant: { id: 'nord-light', polarity: 'light' },
+    })
     // The bump is coalesced through a microtask.
     await new Promise(resolve => queueMicrotask(() => resolve(null)))
     await Promise.resolve()
@@ -87,7 +90,10 @@ describe('renderMarkdown syntax theme invalidation', () => {
     expect(runs).toBeGreaterThan(before)
 
     // Put the module state back for the rest of the file.
-    await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID))
+    await setSyntaxTheme({
+      pair: syntaxPairFor(DEFAULT_THEME_ID),
+      variant: { id: 'default-light', polarity: 'light' },
+    })
     dispose()
     await settleWorkerReplies()
   })

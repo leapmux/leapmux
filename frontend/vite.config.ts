@@ -1,5 +1,6 @@
 import { createRequire } from 'node:module'
 import process from 'node:process'
+import { fileURLToPath } from 'node:url'
 import { solidStart } from '@solidjs/start/config'
 import { vanillaExtractPlugin } from '@vanilla-extract/vite-plugin'
 import { nitro } from 'nitro/vite'
@@ -17,6 +18,17 @@ const require = createRequire(import.meta.url)
 // alias the bare specifier to its resolved path (the package exposes no `./index.js`
 // subpath to import directly).
 const decodeNamedCharacterReferenceNodeBuild = require.resolve('decode-named-character-reference')
+
+// `@pierre/diffs` dynamically imports Shiki (`shiki/*`) and upstream theme
+// catalogs (`@pierre/theming/themes`, `@pierre/highlights/themes/loader`), plus
+// the default `@pierre/highlights` entry (which embeds a 530 KB base64 WASM
+// copy and all upstream themes). LeapMux pins `preferredHighlighter: 'highlights'`,
+// registers every supported theme via `registerCustomTheme(..., 'zed')`, and
+// initializes `@pierre/highlights/core` from the single shared `.wasm` asset.
+// Aliasing those specifiers keeps ~28 MB of dead non-map chunks (~58 MB with
+// sourcemaps) out of `pierreDiffsWorker` and Go's embedded frontend assets.
+const disabledShikiStub = fileURLToPath(new URL('./src/lib/disabledShikiStub.ts', import.meta.url))
+const highlightsCoreEntry = require.resolve('@pierre/highlights/core')
 
 export default defineConfig({
   // 4096 kB: the (app) chunk (the whole one-route SPA) and lazy syntax/diff
@@ -56,11 +68,18 @@ export default defineConfig({
     // through this option under vitest. A second entry in `paths` would need
     // this option in both.
     tsconfigPaths: true,
-    alias: {
+    alias: [
       // See decodeNamedCharacterReferenceNodeBuild above: keep the markdown
       // worker from importing the document-dependent browser build.
-      'decode-named-character-reference': decodeNamedCharacterReferenceNodeBuild,
-    },
+      { find: 'decode-named-character-reference', replacement: decodeNamedCharacterReferenceNodeBuild },
+      // See disabledShikiStub / highlightsCoreEntry above: strip unreachable
+      // Shiki backends, unused theme catalogs, and duplicate base64 WASM from
+      // both client and worker bundles.
+      { find: /^shiki(?:\/.*)?$/, replacement: disabledShikiStub },
+      { find: '@pierre/theming/themes', replacement: disabledShikiStub },
+      { find: '@pierre/highlights/themes/loader', replacement: disabledShikiStub },
+      { find: /^@pierre\/highlights$/, replacement: highlightsCoreEntry },
+    ],
   },
   optimizeDeps: {
     include: [
@@ -68,7 +87,6 @@ export default defineConfig({
       // that the initial dep scan can miss because they live behind lazy routes.
       '@pierre/diffs',
       '@pierre/diffs/worker',
-      '@pierre/highlights',
       '@pierre/highlights/core',
       '@pierre/highlights/themes/github-dark',
       '@pierre/highlights/themes/github-light',

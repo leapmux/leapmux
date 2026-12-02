@@ -3,11 +3,10 @@ import * as syntaxThemes from '~/lib/syntaxThemes'
 import { syntaxPairFor } from '~/lib/syntaxThemes'
 import { setSyntaxThemePair, syntaxThemePair } from '~/lib/syntaxThemeState'
 import {
-  _resetSyntaxCodePolarityForTests,
+  _resetSyntaxThemeForTests,
   onSyntaxThemeApplied,
   onSyntaxThemeChange,
-  resolveSyntaxPair,
-  resolveSyntaxVariant,
+  resolveSyntaxSelection,
   setSyntaxTheme,
   syntaxCodePolarity,
   syntaxThemeGeneration,
@@ -20,69 +19,29 @@ const DEFAULT_PAIR = syntaxPairFor('default')
 afterEach(() => {
   vi.restoreAllMocks()
   setSyntaxThemePair(DEFAULT_PAIR)
-  _resetSyntaxCodePolarityForTests()
+  _resetSyntaxThemeForTests()
   themeStore.applyTheme({ name: 'default', mode: 'light' })
 })
 
-describe('resolveSyntaxPair', () => {
-  it('follows the UI palette under the sentinel', () => {
-    expect(resolveSyntaxPair(MATCH_BOTH, { name: 'catppuccin', mode: 'dark' }, 'dark'))
-      .toEqual(syntaxPairFor('catppuccin'))
+describe('resolveSyntaxSelection', () => {
+  it('follows the UI palette and variant under the sentinel', () => {
+    const dark = resolveSyntaxSelection(MATCH_BOTH, { name: 'catppuccin', mode: 'dark' }, 'light', 'dark')
+    expect(dark.pair).toEqual(syntaxPairFor('catppuccin'))
+    expect(dark.variant.id).toBe('catppuccin-mocha')
+
+    const light = resolveSyntaxSelection(MATCH_BOTH, { name: 'catppuccin', mode: 'light' }, 'dark', 'light')
+    expect(light.pair).toEqual(syntaxPairFor('catppuccin'))
+    expect(light.variant.id).toBe('catppuccin-latte')
   })
 
   it('emits both halves while following so CSS switches polarity without re-tokenizing', () => {
-    const pair = resolveSyntaxPair(MATCH_BOTH, { name: 'nord', mode: 'light' }, 'dark')
+    const { pair } = resolveSyntaxSelection(MATCH_BOTH, { name: 'nord', mode: 'light' }, 'dark', 'light')
     expect(pair.light).not.toBe(pair.dark)
     expect(pair).toEqual(syntaxPairFor('nord'))
   })
 
-  it('keeps its own palette when one is pinned', () => {
-    const pinned = resolveSyntaxPair({ name: 'nord', mode: 'light' }, { name: 'catppuccin', mode: 'light' }, 'light')
-    expect(pinned).toEqual({ light: syntaxPairFor('nord').light, dark: syntaxPairFor('nord').light })
-  })
-
-  it('falls back to the default pair for an unknown palette', () => {
-    expect(resolveSyntaxPair({ name: 'from-the-future', mode: 'dark' }, { name: 'nord', mode: 'dark' }, 'dark'))
-      .toEqual({ light: syntaxPairFor('default').dark, dark: syntaxPairFor('default').dark })
-  })
-
-  it('collapses both halves when the syntax mode is pinned', () => {
-    const pinnedDark = resolveSyntaxPair({ name: 'gruvbox', mode: 'dark' }, { name: 'gruvbox', mode: 'light' }, 'light')
-    expect(pinnedDark).toEqual({ light: syntaxPairFor('gruvbox').dark, dark: syntaxPairFor('gruvbox').dark })
-
-    const pinnedLight = resolveSyntaxPair({ name: 'gruvbox', mode: 'light' }, { name: 'gruvbox', mode: 'dark' }, 'dark')
-    expect(pinnedLight).toEqual({ light: syntaxPairFor('gruvbox').light, dark: syntaxPairFor('gruvbox').light })
-  })
-
-  it('reads the OS through system independently of the app mode', () => {
-    const underDarkOs = resolveSyntaxPair({ name: 'ayu', mode: 'system' }, { name: 'ayu', mode: 'light' }, 'dark')
-    expect(underDarkOs).toEqual({ light: syntaxPairFor('ayu').dark, dark: syntaxPairFor('ayu').dark })
-
-    const underLightOs = resolveSyntaxPair({ name: 'ayu', mode: 'system' }, { name: 'ayu', mode: 'dark' }, 'light')
-    expect(underLightOs).toEqual({ light: syntaxPairFor('ayu').light, dark: syntaxPairFor('ayu').light })
-  })
-
-  it('ignores a stray pinned mode beside the sentinel palette', () => {
-    expect(resolveSyntaxPair({ name: 'match-ui', mode: 'dark' }, { name: 'ayu', mode: 'light' }, 'light'))
-      .toEqual(syntaxPairFor('ayu'))
-  })
-
-  it('reads a stray sentinel mode as following the app', () => {
-    expect(resolveSyntaxPair({ name: 'one', mode: 'match-ui' }, { name: 'nord', mode: 'dark' }, 'dark'))
-      .toEqual(syntaxPairFor('one'))
-  })
-})
-
-describe('resolveSyntaxVariant', () => {
-  it('wears the UI variant under the sentinel', () => {
-    expect(resolveSyntaxVariant(MATCH_BOTH, { name: 'catppuccin', mode: 'dark' }, 'light', 'dark').id)
-      .toBe('catppuccin-mocha')
-    expect(resolveSyntaxVariant(MATCH_BOTH, { name: 'catppuccin', mode: 'light' }, 'dark', 'light').id)
-      .toBe('catppuccin-latte')
-  })
-
   it('carries the UI flavour, not just the UI palette', () => {
-    expect(resolveSyntaxVariant(
+    expect(resolveSyntaxSelection(
       MATCH_BOTH,
       {
         name: 'catppuccin',
@@ -91,18 +50,30 @@ describe('resolveSyntaxVariant', () => {
       },
       'dark',
       'dark',
-    ).id).toBe('catppuccin-macchiato')
+    ).variant.id).toBe('catppuccin-macchiato')
   })
 
-  it('wears the pinned palette at the pinned polarity against the app', () => {
-    expect(resolveSyntaxVariant({ name: 'gruvbox', mode: 'dark' }, { name: 'default', mode: 'light' }, 'light', 'light').id)
-      .toBe('gruvbox-dark-medium')
-    expect(resolveSyntaxVariant({ name: 'gruvbox', mode: 'light' }, { name: 'default', mode: 'dark' }, 'dark', 'dark').id)
-      .toBe('gruvbox-light-medium')
+  it('keeps its own palette and pinned polarity against the app', () => {
+    const pinned = resolveSyntaxSelection({ name: 'nord', mode: 'light' }, { name: 'catppuccin', mode: 'light' }, 'light', 'light')
+    expect(pinned.pair).toEqual({ light: syntaxPairFor('nord').light, dark: syntaxPairFor('nord').light })
+    expect(pinned.variant.id).toBe('nord-light')
+
+    const pinnedDark = resolveSyntaxSelection({ name: 'gruvbox', mode: 'dark' }, { name: 'default', mode: 'light' }, 'light', 'light')
+    expect(pinnedDark.pair).toEqual({ light: syntaxPairFor('gruvbox').dark, dark: syntaxPairFor('gruvbox').dark })
+    expect(pinnedDark.variant.id).toBe('gruvbox-dark-medium')
+
+    const pinnedLight = resolveSyntaxSelection({ name: 'gruvbox', mode: 'light' }, { name: 'default', mode: 'dark' }, 'dark', 'dark')
+    expect(pinnedLight.pair).toEqual({ light: syntaxPairFor('gruvbox').light, dark: syntaxPairFor('gruvbox').light })
+    expect(pinnedLight.variant.id).toBe('gruvbox-light-medium')
+  })
+
+  it('falls back to the default pair for an unknown palette', () => {
+    expect(resolveSyntaxSelection({ name: 'from-the-future', mode: 'dark' }, { name: 'nord', mode: 'dark' }, 'dark', 'dark').pair)
+      .toEqual({ light: syntaxPairFor('default').dark, dark: syntaxPairFor('default').dark })
   })
 
   it('honours a pinned contrast level', () => {
-    expect(resolveSyntaxVariant(
+    expect(resolveSyntaxSelection(
       {
         name: 'gruvbox',
         mode: 'dark',
@@ -111,22 +82,36 @@ describe('resolveSyntaxVariant', () => {
       { name: 'default', mode: 'light' },
       'light',
       'light',
-    ).id).toBe('gruvbox-dark-soft')
+    ).variant.id).toBe('gruvbox-dark-soft')
   })
 
   it('follows the OS on a pinned palette whose mode is system', () => {
-    const pref = { name: 'nord', mode: 'system' } as const
-    expect(resolveSyntaxVariant(pref, { name: 'default', mode: 'light' }, 'dark', 'light').id).toBe('nord-dark')
-    expect(resolveSyntaxVariant(pref, { name: 'default', mode: 'dark' }, 'light', 'dark').id).toBe('nord-light')
+    const pref = { name: 'ayu', mode: 'system' } as const
+    const underDarkOs = resolveSyntaxSelection(pref, { name: 'ayu', mode: 'light' }, 'dark', 'light')
+    expect(underDarkOs.pair).toEqual({ light: syntaxPairFor('ayu').dark, dark: syntaxPairFor('ayu').dark })
+    expect(underDarkOs.variant.id).toBe('ayu-dark')
+
+    const underLightOs = resolveSyntaxSelection(pref, { name: 'ayu', mode: 'dark' }, 'light', 'dark')
+    expect(underLightOs.pair).toEqual({ light: syntaxPairFor('ayu').light, dark: syntaxPairFor('ayu').light })
+    expect(underLightOs.variant.id).toBe('ayu-light')
+
+    const nordPref = { name: 'nord', mode: 'system' } as const
+    expect(resolveSyntaxSelection(nordPref, { name: 'default', mode: 'light' }, 'dark', 'light').variant.id).toBe('nord-dark')
+    expect(resolveSyntaxSelection(nordPref, { name: 'default', mode: 'dark' }, 'light', 'dark').variant.id).toBe('nord-light')
   })
 
-  it('reads a stray half-sentinel the same way as resolveSyntaxPair', () => {
-    expect(resolveSyntaxVariant(
+  it('ignores a stray pinned mode beside the sentinel palette and reads a stray sentinel mode as following the app', () => {
+    expect(resolveSyntaxSelection({ name: 'match-ui', mode: 'dark' }, { name: 'ayu', mode: 'light' }, 'light', 'light').pair)
+      .toEqual(syntaxPairFor('ayu'))
+
+    const halfSentinel = resolveSyntaxSelection(
       { name: 'gruvbox', mode: 'match-ui' },
       { name: 'default', mode: 'dark' },
       'light',
       'dark',
-    ).id).toBe('gruvbox-dark-medium')
+    )
+    expect(halfSentinel.pair).toEqual(syntaxPairFor('gruvbox'))
+    expect(halfSentinel.variant.id).toBe('gruvbox-dark-medium')
   })
 
   it.each([
@@ -155,28 +140,34 @@ describe('resolveSyntaxVariant', () => {
         const uiMode = ui.mode === 'light'
           ? 'light'
           : 'dark'
-        const pair = resolveSyntaxPair(pref, ui, os)
-        const worn = resolveSyntaxVariant(pref, ui, os, uiMode)
-        expect([pair.light, pair.dark], `${worn.id} is outside the pair`).toContain(worn.syntax)
+        const { pair, variant } = resolveSyntaxSelection(pref, ui, os, uiMode)
+        expect([pair.light, pair.dark], `${variant.id} is outside the pair`).toContain(variant.syntax)
       }
     }
   })
 })
 
 describe('setSyntaxTheme, syntaxCodePolarity, and onSyntaxThemeApplied', () => {
-  it('loads the new pair before switching and populates getLoadedSyntaxTheme', async () => {
+  it('loads the new pair before switching, writes DOM attributes atomically, and populates getLoadedSyntaxTheme', async () => {
     const order: string[] = []
     const origLoad = syntaxThemes.loadSyntaxPair
     vi.spyOn(syntaxThemes, 'loadSyntaxPair').mockImplementation(async (pair) => {
       order.push(`load:${pair.light},${pair.dark}`)
       return origLoad(pair)
     })
-    const offChange = onSyntaxThemeChange(() => order.push('invalidated'))
+    const offChange = onSyntaxThemeChange(() => {
+      order.push(`invalidated:${document.documentElement.getAttribute('data-code-variant')}`)
+    })
     try {
-      await setSyntaxTheme({ light: 'ayu-light', dark: 'ayu-dark' }, 'dark')
-      expect(order).toEqual(['load:ayu-light,ayu-dark', 'invalidated'])
+      await setSyntaxTheme({
+        pair: { light: 'ayu-light', dark: 'ayu-dark' },
+        variant: { id: 'ayu-dark', polarity: 'dark' },
+      })
+      expect(order).toEqual(['load:ayu-light,ayu-dark', 'invalidated:ayu-dark'])
       expect(syntaxThemePair()).toEqual({ light: 'ayu-light', dark: 'ayu-dark' })
       expect(syntaxCodePolarity()).toBe('dark')
+      expect(document.documentElement.getAttribute('data-code-variant')).toBe('ayu-dark')
+      expect(document.documentElement.getAttribute('data-code-polarity')).toBe('dark')
       expect(syntaxThemes.getLoadedSyntaxTheme('ayu-light')?.id).toBe('ayu-light')
       expect(syntaxThemes.getLoadedSyntaxTheme('ayu-dark')?.id).toBe('ayu-dark')
     }
@@ -185,7 +176,7 @@ describe('setSyntaxTheme, syntaxCodePolarity, and onSyntaxThemeApplied', () => {
     }
   })
 
-  it('tracks themeStore.resolvedMode() before any explicit polarity is pushed and resets via _resetSyntaxCodePolarityForTests', () => {
+  it('tracks themeStore.resolvedMode() before any explicit polarity is pushed and resets via _resetSyntaxThemeForTests', () => {
     themeStore.applyTheme({ name: 'default', mode: 'dark' })
     expect(syntaxCodePolarity()).toBe('dark')
 
@@ -193,8 +184,11 @@ describe('setSyntaxTheme, syntaxCodePolarity, and onSyntaxThemeApplied', () => {
     expect(syntaxCodePolarity()).toBe('light')
   })
 
-  it('updates syntaxCodePolarity on a polarity-only flip without reloading or bumping generation', async () => {
-    await setSyntaxTheme({ light: 'nord-light', dark: 'nord' }, 'light')
+  it('updates syntaxCodePolarity and DOM attributes on a polarity-only flip without reloading or bumping generation', async () => {
+    await setSyntaxTheme({
+      pair: { light: 'nord-light', dark: 'nord' },
+      variant: { id: 'nord-light', polarity: 'light' },
+    })
     const generation = syntaxThemeGeneration()
     const invalidate = vi.fn()
     const applied = vi.fn()
@@ -203,8 +197,13 @@ describe('setSyntaxTheme, syntaxCodePolarity, and onSyntaxThemeApplied', () => {
     const offApplied = onSyntaxThemeApplied(applied)
 
     try {
-      await setSyntaxTheme({ light: 'nord-light', dark: 'nord' }, 'dark')
+      await setSyntaxTheme({
+        pair: { light: 'nord-light', dark: 'nord' },
+        variant: { id: 'nord-dark', polarity: 'dark' },
+      })
       expect(syntaxCodePolarity()).toBe('dark')
+      expect(document.documentElement.getAttribute('data-code-variant')).toBe('nord-dark')
+      expect(document.documentElement.getAttribute('data-code-polarity')).toBe('dark')
       expect(loadSpy).not.toHaveBeenCalled()
       expect(invalidate).not.toHaveBeenCalled()
       expect(applied).not.toHaveBeenCalled()
@@ -215,9 +214,11 @@ describe('setSyntaxTheme, syntaxCodePolarity, and onSyntaxThemeApplied', () => {
       offApplied()
     }
 
-    _resetSyntaxCodePolarityForTests()
+    _resetSyntaxThemeForTests()
     themeStore.applyTheme({ name: 'default', mode: 'light' })
     expect(syntaxCodePolarity()).toBe('light')
+    expect(document.documentElement.getAttribute('data-code-variant')).toBeNull()
+    expect(document.documentElement.getAttribute('data-code-polarity')).toBeNull()
   })
 
   it('bumps generation and clears registered caches when switching pairs', async () => {
@@ -227,7 +228,10 @@ describe('setSyntaxTheme, syntaxCodePolarity, and onSyntaxThemeApplied', () => {
     const off1 = onSyntaxThemeChange(first)
     const off2 = onSyntaxThemeChange(second)
     try {
-      await setSyntaxTheme({ light: 'solarized-light', dark: 'solarized-dark' })
+      await setSyntaxTheme({
+        pair: { light: 'solarized-light', dark: 'solarized-dark' },
+        variant: { id: 'solarized-light', polarity: 'light' },
+      })
       expect(syntaxThemeGeneration()).not.toBe(before)
       expect(first).toHaveBeenCalledTimes(1)
       expect(second).toHaveBeenCalledTimes(1)
@@ -242,7 +246,10 @@ describe('setSyntaxTheme, syntaxCodePolarity, and onSyntaxThemeApplied', () => {
     const invalidate = vi.fn()
     const unsubscribe = onSyntaxThemeChange(invalidate)
     unsubscribe()
-    await setSyntaxTheme({ light: 'one-light', dark: 'one-dark-pro' })
+    await setSyntaxTheme({
+      pair: { light: 'one-light', dark: 'one-dark-pro' },
+      variant: { id: 'one-light', polarity: 'light' },
+    })
     expect(invalidate).not.toHaveBeenCalled()
   })
 
@@ -261,7 +268,10 @@ describe('setSyntaxTheme, syntaxCodePolarity, and onSyntaxThemeApplied', () => {
 
     try {
       const before = syntaxThemeGeneration()
-      await expect(setSyntaxTheme({ light: 'everforest-light', dark: 'everforest-dark' }))
+      await expect(setSyntaxTheme({
+        pair: { light: 'everforest-light', dark: 'everforest-dark' },
+        variant: { id: 'everforest-light', polarity: 'light' },
+      }))
         .resolves
         .toBeUndefined()
       expect(syntaxThemeGeneration()).toBe(before + 1)
@@ -283,26 +293,53 @@ describe('setSyntaxTheme, syntaxCodePolarity, and onSyntaxThemeApplied', () => {
   })
 
   it('serializes overlapping changes so the last one wins', async () => {
-    const a = setSyntaxTheme({ light: 'github-light', dark: 'github-dark' })
-    const b = setSyntaxTheme({ light: 'gruvbox-light-medium', dark: 'gruvbox-dark-medium' }, 'dark')
+    const a = setSyntaxTheme({
+      pair: { light: 'github-light', dark: 'github-dark' },
+      variant: { id: 'default-light', polarity: 'light' },
+    })
+    const b = setSyntaxTheme({
+      pair: { light: 'gruvbox-light-medium', dark: 'gruvbox-dark-medium' },
+      variant: { id: 'gruvbox-dark-medium', polarity: 'dark' },
+    })
     await Promise.all([a, b])
 
     expect(syntaxThemePair()).toEqual({ light: 'gruvbox-light-medium', dark: 'gruvbox-dark-medium' })
     expect(syntaxCodePolarity()).toBe('dark')
+    expect(document.documentElement.getAttribute('data-code-variant')).toBe('gruvbox-dark-medium')
+    expect(document.documentElement.getAttribute('data-code-polarity')).toBe('dark')
   })
 
-  it('leaves the old pair live when loadSyntaxPair fails and keeps serving later changes', async () => {
-    const before = syntaxThemePair()
-    const loadSpy = vi.spyOn(syntaxThemes, 'loadSyntaxPair')
-      .mockRejectedValueOnce(new Error('chunk load failed'))
+  it('keeps committed pair and DOM attributes consistent when a queued load fails', async () => {
+    const origLoad = syntaxThemes.loadSyntaxPair
+    vi.spyOn(syntaxThemes, 'loadSyntaxPair').mockImplementation(async (pair) => {
+      if (pair.light === 'rose-pine-dawn')
+        throw new Error('chunk load failed')
+      return origLoad(pair)
+    })
 
-    await expect(setSyntaxTheme({ light: 'rose-pine-dawn', dark: 'rose-pine' }))
-      .rejects
-      .toThrow('chunk load failed')
-    expect(syntaxThemePair()).toEqual(before)
+    const first = setSyntaxTheme({
+      pair: { light: 'nord-light', dark: 'nord' },
+      variant: { id: 'nord-dark', polarity: 'dark' },
+    })
+    const second = setSyntaxTheme({
+      pair: { light: 'rose-pine-dawn', dark: 'rose-pine' },
+      variant: { id: 'rose-pine-dawn', polarity: 'light' },
+    })
 
-    loadSpy.mockRestore()
-    await setSyntaxTheme({ light: 'catppuccin-latte', dark: 'catppuccin-mocha' })
+    await expect(first).resolves.toBeUndefined()
+    await expect(second).rejects.toThrow('chunk load failed')
+
+    expect(syntaxThemePair()).toEqual({ light: 'nord-light', dark: 'nord' })
+    expect(syntaxCodePolarity()).toBe('dark')
+    expect(document.documentElement.getAttribute('data-code-variant')).toBe('nord-dark')
+    expect(document.documentElement.getAttribute('data-code-polarity')).toBe('dark')
+
+    vi.restoreAllMocks()
+    await setSyntaxTheme({
+      pair: { light: 'catppuccin-latte', dark: 'catppuccin-mocha' },
+      variant: { id: 'catppuccin-mocha', polarity: 'dark' },
+    })
     expect(syntaxThemePair()).toEqual({ light: 'catppuccin-latte', dark: 'catppuccin-mocha' })
+    expect(document.documentElement.getAttribute('data-code-variant')).toBe('catppuccin-mocha')
   })
 })

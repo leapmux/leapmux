@@ -1,5 +1,5 @@
 import type { ComputedDiff } from './diffCompute'
-import type { DiffInput, StructuredPatchHunk, TextsDiffInput } from './diffTypes'
+import type { StructuredPatchHunk, TextsDiffInput } from './diffTypes'
 import { structuredPatch } from 'diff'
 import { DIFF_CONTEXT_LINES } from './diffBuilder'
 import { diffWithoutSearch, drawnLineLimitOf, maxLineEditsOf, wholeReplacementDiff } from './diffCompute'
@@ -12,7 +12,7 @@ import { isNoNewlineMarker } from './unifiedDiffParser'
 // lines took 2.2 s. The diff worker runs this module (see diffWorkerClient).
 // Nothing on the main thread may import it: jsdiff declares no `sideEffects`,
 // so one import keeps the whole library in the main chunk (see diffCompute).
-// Inline word-level diffing (`word-alt`) runs in `@pierre/diffs`'s worker pool.
+// Inline word-level diffing (`word-alt`) is handled by `@pierre/diffs` during diff layout.
 // ---------------------------------------------------------------------------
 
 /**
@@ -35,19 +35,17 @@ function textHunks(input: TextsDiffInput): StructuredPatchHunk[] | undefined {
   }))
 }
 
-/** Compute what a diff view draws for `input`. */
-export function computeDiff(input: DiffInput): ComputedDiff {
+/** Compute what a diff view draws for two texts (`TextsDiffInput`). */
+export function computeDiff(input: TextsDiffInput): ComputedDiff {
   const known = diffWithoutSearch(input)
   if (known !== undefined)
     return known
-  // `diffWithoutSearch` handles every `PatchDiffInput`, leaving only `TextsDiffInput`.
-  const textsInput = input as TextsDiffInput
-  const hunks = textHunks(textsInput)
+  const hunks = textHunks(input)
   if (hunks === undefined)
-    return wholeReplacementDiff(textsInput, 'too-many-edits')
+    return wholeReplacementDiff(input, 'too-many-edits')
   return {
     hunks,
     wholeReplacement: null,
-    drawnLineLimit: drawnLineLimitOf(textsInput),
+    drawnLineLimit: drawnLineLimitOf(input),
   }
 }

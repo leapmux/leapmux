@@ -1,10 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { sliceScheduler } from '~/lib/idleSlices'
 import { getPierreWorkerPool } from '~/lib/pierreWorkerPool'
 import { syntaxThemePair } from '~/lib/syntaxThemeState'
 import { setSyntaxTheme, syntaxCodePolarity } from '~/lib/syntaxThemeStore'
 import { holdWorkerReplies, recordWorkerRequests } from '~/test-support/fakeWorker'
-import { installControlledSlices, unlimitedSliceScheduler } from '~/test-support/sliceSchedulers'
 
 afterEach(() => {
   document.body.replaceChildren()
@@ -58,16 +56,13 @@ describe('popover test stubs', () => {
 // The global hooks reset this state around each test. Each run below checks the
 // state at its start, then leaves it changed, so the second run proves the reset
 // after a test that changed it:
-// - The app's own scheduler is the default of the module, so the first check
-//   fails unless the setup installs the unlimited one.
 // - A hold or a record that stays refuses a second one for its worker module.
 // - The Pierre worker pool is terminated and recreated cleanly across runs.
 // - Explicit syntax code polarity resets back to the UI theme's polarity.
 describe('per-test state of the setup', () => {
   let firstPool: ReturnType<typeof getPierreWorkerPool> | undefined
 
-  it.each([1, 2])('resets scheduler, worker stand-ins, Pierre worker pool, and syntax polarity (run %i)', async (run) => {
-    expect(sliceScheduler()).toBe(unlimitedSliceScheduler)
+  it.each([1, 2])('resets worker stand-ins, Pierre worker pool, and syntax polarity (run %i)', async (run) => {
     expect(() => holdWorkerReplies('components/chat/diff/diffWorker.ts')).not.toThrow()
     expect(() => recordWorkerRequests('lib/markdownWorker.ts')).not.toThrow()
 
@@ -79,10 +74,14 @@ describe('per-test state of the setup', () => {
       expect(pool).not.toBe(firstPool)
 
     expect(syntaxCodePolarity()).toBe('light')
-    await setSyntaxTheme(syntaxThemePair(), 'dark')
+    expect(document.documentElement.getAttribute('data-code-variant')).toBeNull()
+    expect(document.documentElement.getAttribute('data-code-polarity')).toBeNull()
+    await setSyntaxTheme({
+      pair: syntaxThemePair(),
+      variant: { id: 'default-dark', polarity: 'dark' },
+    })
     expect(syntaxCodePolarity()).toBe('dark')
-
-    installControlledSlices(1)
-    expect(sliceScheduler()).not.toBe(unlimitedSliceScheduler)
+    expect(document.documentElement.getAttribute('data-code-variant')).toBe('default-dark')
+    expect(document.documentElement.getAttribute('data-code-polarity')).toBe('dark')
   })
 })

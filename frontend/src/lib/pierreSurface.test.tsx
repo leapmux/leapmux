@@ -1,10 +1,11 @@
-import type { FileContents, FileDiffMetadata } from '@pierre/diffs'
+import type { PierreDiffMetadata, PierreFileContents } from './pierreSurface'
 import { DIFFS_TAG_NAME } from '@pierre/diffs'
 import { createRoot, createSignal } from 'solid-js'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { DEFAULT_THEME_ID } from '~/styles/themes'
 import {
   holdWorkerReplies,
+  recordWorkerRequests,
   resetWorkerStandIns,
   settleWorkerReplies,
 } from '~/test-support/fakeWorker'
@@ -13,7 +14,7 @@ import { _resetHighlightsWasmForTest } from './highlightsEngine'
 import { createPierreDiffSurface, createPierreFileSurface } from './pierreSurface'
 import { getPierreWorkerPool, resetPierreWorkerPoolForTests } from './pierreWorkerPool'
 import { syntaxPairFor } from './syntaxThemes'
-import { _resetSyntaxCodePolarityForTests, setSyntaxTheme } from './syntaxThemeStore'
+import { _resetSyntaxThemeForTests, setSyntaxTheme } from './syntaxThemeStore'
 
 function createHost(): HTMLElement {
   const host = document.createElement(DIFFS_TAG_NAME)
@@ -21,7 +22,7 @@ function createHost(): HTMLElement {
   return host
 }
 
-function makeFile(overrides: Partial<FileContents> = {}): FileContents {
+function makeFile(overrides: Partial<PierreFileContents> = {}): PierreFileContents {
   return {
     name: 'example.ts',
     contents: 'const greeting = "hello"\nconsole.log(greeting)\n',
@@ -31,7 +32,7 @@ function makeFile(overrides: Partial<FileContents> = {}): FileContents {
   }
 }
 
-function makeDiff(overrides: Pick<FileDiffMetadata, 'cacheKey'> | Record<string, never> = {}): FileDiffMetadata {
+function makeDiff(overrides: Partial<PierreDiffMetadata> = {}): PierreDiffMetadata {
   return {
     name: 'example.ts',
     type: 'change',
@@ -89,9 +90,12 @@ describe('pierreSurface', () => {
     resetWorkerStandIns()
     resetPierreWorkerPoolForTests()
     _resetHighlightsWasmForTest()
-    _resetSyntaxCodePolarityForTests()
     vi.restoreAllMocks()
-    await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID))
+    await setSyntaxTheme({
+      pair: syntaxPairFor(DEFAULT_THEME_ID),
+      variant: { id: 'default-light', polarity: 'light' },
+    })
+    _resetSyntaxThemeForTests()
     await settleWorkerReplies()
   })
 
@@ -119,7 +123,10 @@ describe('pierreSurface', () => {
 
     const rendersBeforeFlip = onPostRender.mock.calls.length
     const setThemeTypeSpy = vi.spyOn(handle.instance()!, 'setThemeType')
-    await setSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID), 'dark')
+    await setSyntaxTheme({
+      pair: syntaxPairFor(DEFAULT_THEME_ID),
+      variant: { id: 'default-dark', polarity: 'dark' },
+    })
     expect(setThemeTypeSpy).toHaveBeenCalledWith('dark')
     expect(onPostRender.mock.calls.length).toBe(rendersBeforeFlip)
 
@@ -145,7 +152,10 @@ describe('pierreSurface', () => {
     })
 
     const hold = holdWorkerReplies('lib/pierreDiffsWorker.ts')
-    await setSyntaxTheme(syntaxPairFor('nord'))
+    await setSyntaxTheme({
+      pair: syntaxPairFor('nord'),
+      variant: { id: 'nord-light', polarity: 'light' },
+    })
     await Promise.resolve()
 
     expect(host.getAttribute('data-pierre-highlighted')).toBeNull()
@@ -363,5 +373,229 @@ describe('pierreSurface', () => {
     // Verify the disposed guard suppresses non-unmount callbacks after disposal.
     secondInstance.options.onPostRender?.(secondHost, secondInstance, 'update')
     expect(onPostRender).toHaveBeenCalledTimes(callsBeforeDispose)
+  })
+
+  it('keeps latched highlight confirmation across repeated deferred owner renders after LRU eviction', async () => {
+    const host = createHost()
+    const [paused, setPaused] = createSignal(true)
+    const file = makeFile({ cacheKey: 'file:repeated-hold-evict:v1' })
+
+    const hold = holdWorkerReplies('lib/pierreDiffsWorker.ts')
+    let handle!: ReturnType<typeof createPierreFileSurface>
+    const dispose = createRoot((d) => {
+      handle = createPierreFileSurface({
+        container: () => host,
+        file: () => file,
+        options: () => ({ disableFileHeader: true, overflow: 'wrap' }),
+        paused,
+      })
+      return d
+    })
+
+    await vi.waitFor(() => {
+      expect(composedTextContent(host)).toContain('const greeting = "hello"')
+    })
+    await hold.release()
+    await settleWorkerReplies()
+    expect(host.getAttribute('data-pierre-highlighted')).toBeNull()
+
+    const pool = getPierreWorkerPool()!
+    expect(pool.evictFileFromCache(file.cacheKey!)).toBe(true)
+
+    // A second deferred owner render while held (e.g., i18n/message refresh after
+    // eviction) must not erase the already-latched confirmation key.
+    handle.instance()!.onMessagesChange()
+
+    setPaused(false)
+    await vi.waitFor(() => {
+      expect(host.getAttribute('data-pierre-highlighted')).toBe('true')
+    })
+
+    dispose()
+  })
+
+  it('cleans up instance, removes data-pierre-highlighted, and does not repaint stale target when target becomes undefined or on dispose', async () => {
+    const host = createHost()
+    const [paused, setPaused] = createSignal(false)
+    const [file, setFile] = createSignal<PierreFileContents | undefined>(makeFile({ cacheKey: 'file:teardown:v1' }))
+    let handle!: ReturnType<typeof createPierreFileSurface>
+    const dispose = createRoot((d) => {
+      handle = createPierreFileSurface({
+        container: () => host,
+        file,
+        options: () => ({ disableFileHeader: true, overflow: 'wrap' }),
+        paused,
+      })
+      return d
+    })
+
+    await settleWorkerReplies()
+    await vi.waitFor(() => {
+      expect(host.getAttribute('data-pierre-highlighted')).toBe('true')
+    })
+
+    const inst = handle.instance()!
+    const cleanUpSpy = vi.spyOn(inst, 'cleanUp')
+
+    setPaused(true)
+    setFile(undefined)
+    expect(cleanUpSpy).toHaveBeenCalledOnce()
+    expect(handle.instance()).toBeUndefined()
+    expect(host.getAttribute('data-pierre-highlighted')).toBeNull()
+
+    // Lifting pause must not repaint the stale cleared target back into host.
+    setPaused(false)
+    await settleWorkerReplies()
+    expect(handle.instance()).toBeUndefined()
+    expect(host.getAttribute('data-pierre-highlighted')).toBeNull()
+
+    // Re-mounting and disposing must also strip data-pierre-highlighted from host.
+    setFile(makeFile({ cacheKey: 'file:teardown:v2' }))
+    await settleWorkerReplies()
+    await vi.waitFor(() => {
+      expect(host.getAttribute('data-pierre-highlighted')).toBe('true')
+    })
+    dispose()
+    expect(host.getAttribute('data-pierre-highlighted')).toBeNull()
+  })
+
+  it('does not track reactive signals read inside onPostRender', async () => {
+    const host = createHost()
+    const [meta, setMeta] = createSignal('initial')
+    let handle!: ReturnType<typeof createPierreFileSurface>
+    const dispose = createRoot((d) => {
+      handle = createPierreFileSurface({
+        container: () => host,
+        file: () => makeFile({ cacheKey: 'file:untrack-postrender:v1' }),
+        options: () => ({ disableFileHeader: true, overflow: 'wrap' }),
+        onPostRender: () => {
+          void meta()
+        },
+      })
+      return d
+    })
+
+    await settleWorkerReplies()
+    await vi.waitFor(() => {
+      expect(host.getAttribute('data-pierre-highlighted')).toBe('true')
+    })
+
+    const renderSpy = vi.spyOn(handle.instance()!, 'render')
+    setMeta('changed')
+    await settleWorkerReplies()
+    expect(renderSpy).not.toHaveBeenCalled()
+
+    dispose()
+  })
+
+  it('dispatches a single render and worker highlight on same-polarity theme switch instead of rendering twice', async () => {
+    const host = createHost()
+    const file = makeFile({ cacheKey: 'file:single-theme-render:v1' })
+    const onPostRender = vi.fn()
+    let handle!: ReturnType<typeof createPierreFileSurface>
+    const dispose = createRoot((d) => {
+      handle = createPierreFileSurface({
+        container: () => host,
+        file: () => file,
+        options: () => ({ disableFileHeader: true, overflow: 'wrap' }),
+        onPostRender,
+      })
+      return d
+    })
+
+    await settleWorkerReplies()
+    await vi.waitFor(() => {
+      expect(host.getAttribute('data-pierre-highlighted')).toBe('true')
+    })
+
+    // Evict cached old-theme AST so any premature render before setRenderOptions
+    // would also dispatch a cancelled worker highlight under the stale theme.
+    getPierreWorkerPool()!.evictFileFromCache(file.cacheKey!)
+    const renderSpy = vi.spyOn(handle.instance()!, 'render')
+    const requests = recordWorkerRequests('lib/pierreDiffsWorker.ts')
+    const hold = holdWorkerReplies('lib/pierreDiffsWorker.ts')
+
+    await setSyntaxTheme({
+      pair: syntaxPairFor('nord'),
+      variant: { id: 'nord-light', polarity: 'light' },
+    })
+    await Promise.resolve()
+    await Promise.resolve()
+    await Promise.resolve()
+
+    // While worker replies are held, no premature render or worker file request
+    // runs under the old theme: only the single post-setRenderOptions render
+    // runs once `pool.setRenderOptions` updates the pool theme.
+    await vi.waitFor(() => {
+      expect(requests.filter(req => req.type === 'set-render-options')).toHaveLength(1)
+      expect(renderSpy).toHaveBeenCalledTimes(1)
+    })
+    expect(requests.filter(req => req.type === 'file')).toHaveLength(0)
+
+    await hold.release()
+    await settleWorkerReplies()
+    await vi.waitFor(() => {
+      expect(host.getAttribute('data-pierre-highlighted')).toBe('true')
+    })
+    expect(requests.filter(req => req.type === 'file')).toHaveLength(1)
+
+    dispose()
+  })
+
+  it('confirms data-pierre-highlighted when the worker pool falls back to local highlighting', async () => {
+    const host = createHost()
+    const pool = getPierreWorkerPool()!
+    vi.spyOn(pool, 'isWorkingPool').mockReturnValue(false)
+
+    const dispose = createRoot((d) => {
+      createPierreFileSurface({
+        container: () => host,
+        file: () => makeFile({ cacheKey: 'file:local-fallback:v1' }),
+        options: () => ({ disableFileHeader: true, overflow: 'wrap' }),
+      })
+      return d
+    })
+
+    await settleWorkerReplies()
+    await vi.waitFor(() => {
+      expect(queryComposed(host, 'span[style*="--diffs-token-"]')).not.toBeNull()
+      expect(host.getAttribute('data-pierre-highlighted')).toBe('true')
+    })
+
+    dispose()
+  })
+
+  it('scopes unsafeCSS so file surfaces omit diff tint overrides and diff surfaces omit elision styles', () => {
+    const fileHost = createHost()
+    const diffHost = createHost()
+    let fileHandle: ReturnType<typeof createPierreFileSurface> | undefined
+    let diffHandle: ReturnType<typeof createPierreDiffSurface> | undefined
+
+    const dispose = createRoot((d) => {
+      fileHandle = createPierreFileSurface({
+        container: () => fileHost,
+        file: () => makeFile({ cacheKey: 'file:scoped-css:v1' }),
+        options: () => ({ disableFileHeader: true, overflow: 'wrap' }),
+      })
+      diffHandle = createPierreDiffSurface({
+        container: () => diffHost,
+        fileDiff: () => makeDiff({ cacheKey: 'diff:scoped-css:v1' }),
+        options: () => ({ disableFileHeader: true, overflow: 'wrap' }),
+      })
+      return d
+    })
+
+    const fileCss = fileHandle!.instance()!.options.unsafeCSS ?? ''
+    const diffCss = diffHandle!.instance()!.options.unsafeCSS ?? ''
+    expect(fileCss).not.toContain('--lm-diffs-bg-deletion')
+    expect(fileCss).not.toContain('--lm-diffs-bg-addition')
+    expect(fileCss).not.toContain('[data-expand-all-button]')
+    expect(fileCss).toContain('[data-elision-row]')
+    expect(diffCss).toContain('--lm-diffs-bg-deletion')
+    expect(diffCss).toContain('--lm-diffs-bg-addition')
+    expect(diffCss).toContain('[data-expand-all-button]')
+    expect(diffCss).not.toContain('[data-elision-row]')
+
+    dispose()
   })
 })

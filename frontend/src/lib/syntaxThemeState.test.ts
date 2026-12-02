@@ -1,7 +1,7 @@
 import type { SyntaxThemePair } from '~/lib/syntaxThemes'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { syntaxPairFor } from '~/lib/syntaxThemes'
-import { createPairKeyedCache, dualThemeTokenOptions, setSyntaxThemePair, syntaxThemeKey, syntaxThemePair } from '~/lib/syntaxThemeState'
+import { createPairKeyedCache, setSyntaxThemePair, syntaxThemeKey, syntaxThemePair } from '~/lib/syntaxThemeState'
 
 const DEFAULT_PAIR = syntaxPairFor('default')
 
@@ -48,37 +48,6 @@ describe('syntaxThemeKey', () => {
     expect(syntaxThemeKey()).not.toBe(before)
     expect(syntaxThemeKey()).toContain('solarized-light')
     expect(syntaxThemeKey()).toContain('solarized-dark')
-  })
-})
-
-describe('dualThemeTokenOptions', () => {
-  it('returns the current pair with defaultColor off and --hls- prefix', () => {
-    setSyntaxThemePair({ light: 'catppuccin-latte', dark: 'catppuccin-mocha' })
-    expect(dualThemeTokenOptions()).toEqual({
-      themes: {
-        light: 'catppuccin-latte',
-        dark: 'catppuccin-mocha',
-      },
-      defaultColor: false,
-      cssVariablePrefix: '--hls-',
-    })
-  })
-
-  it('keeps defaultColor off and --hls- prefix under every pair', () => {
-    for (const pair of [
-      DEFAULT_PAIR,
-      { light: 'nord-light', dark: 'nord' },
-    ]) {
-      setSyntaxThemePair(pair)
-      const opts = dualThemeTokenOptions()
-      expect(opts.defaultColor).toBe(false)
-      expect(opts.cssVariablePrefix).toBe('--hls-')
-    }
-  })
-
-  it('keys the emitted variables on light/dark, never on the theme names', () => {
-    setSyntaxThemePair({ light: 'gruvbox-light-medium', dark: 'gruvbox-dark-medium' })
-    expect(Object.keys(dualThemeTokenOptions().themes).sort()).toEqual(['dark', 'light'])
   })
 })
 

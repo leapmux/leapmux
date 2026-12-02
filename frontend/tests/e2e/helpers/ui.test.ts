@@ -28,6 +28,7 @@ import {
   chatDistanceFromBottom,
   chatScrollContainer,
   chatScrollTop,
+  chatText,
   chooseSettingsOption,
   collapseWorkspaceRow,
   COMPOSER_EDITOR_SELECTOR,
@@ -1278,11 +1279,54 @@ describe('rowOrderProblem', () => {
 })
 
 describe('expectRowsInOrder', () => {
-  it('passes for rows that hold the texts in order', async () => {
-    const rows = opaqueHandle<PlaywrightLocator>({
-      allTextContents: async () => ['first READ', 'then FINAL'],
+  it('passes for rows that hold the texts in order across light DOM and open Shadow DOM', async () => {
+    const textNode = (text: string) => ({ nodeType: 3, textContent: text, childNodes: [] })
+    const elNode = (
+      tagName: string,
+      children: unknown[],
+      opts: { shadowRoot?: unknown, namespaceURI?: string } = {},
+    ) => ({
+      nodeType: 1,
+      tagName,
+      namespaceURI: opts.namespaceURI ?? 'http://www.w3.org/1999/xhtml',
+      shadowRoot: opts.shadowRoot ?? null,
+      childNodes: children,
     })
-    await expect(expectRowsInOrder(rows, ['READ', 'FINAL'])).resolves.toBeUndefined()
+
+    const row1 = elNode('DIV', [
+      textNode('first READ'),
+    ])
+    const row2 = elNode('DIV', [
+      elNode('DIFFS-CONTAINER', [], {
+        shadowRoot: {
+          nodeType: 11,
+          childNodes: [
+            elNode('STYLE', [
+              textNode('.tok { color: red; }'),
+            ]),
+            elNode('PRE', [
+              elNode('DIV', [
+                textNode('then SHADOW_FINAL'),
+              ]),
+            ]),
+          ],
+        },
+      }),
+    ])
+
+    const rows = opaqueHandle<PlaywrightLocator>({
+      allTextContents: async () => ['first READ', ''],
+      evaluateAll: (async (fn: (els: unknown[]) => unknown) => fn([row1, row2])) as unknown as PlaywrightLocator['evaluateAll'],
+    })
+    await expect(expectRowsInOrder(rows, ['READ', 'SHADOW_FINAL'])).resolves.toBeUndefined()
+
+    const page = opaqueHandle<Page>({
+      locator: () => rows,
+    })
+    const combined = await chatText(page)
+    expect(combined).toContain('first READ')
+    expect(combined).toContain('then SHADOW_FINAL')
+    expect(combined).not.toContain('color: red')
   })
 
   it.each([

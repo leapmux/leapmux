@@ -5,17 +5,74 @@ import type {
   Hunk,
   SupportedLanguages,
 } from '@pierre/diffs'
-import type { WholeReplacementReason } from './diffCompute'
+import type { Lang } from '@pierre/highlights/core'
 import type { DiffOriginalContext, StructuredPatchHunk } from './diffTypes'
-import { fnv1a32Hex } from '~/lib/stringDigest'
+import type { PierreDiffMetadata } from '~/lib/pierreSurface'
+import { sanitizePierreLine } from '~/lib/pierreConstants'
+import { dualFnv1a32 } from '~/lib/stringDigest'
+
+export interface NormalizedPlainHunk {
+  deletionStart: number
+  deletionCount: number
+  additionStart: number
+  additionCount: number
+  collapsedBefore: number
+  lines: readonly string[]
+}
+
+export interface PlainDiffGapLayout {
+  hunks: NormalizedPlainHunk[]
+  trailingCollapsed: number
+}
+
+/**
+ * Normalize hunks and compute collapsed unmodified-line separator counts
+ * (leading, inter-hunk, and trailing) using the same boundary rules as
+ * {@link structuredHunksToFileDiffMetadata}, so `PlainDiffBody` matches Pierre's
+ * gap structure in premeasure and fallback modes.
+ */
+export function computePlainDiffGapLayout(
+  hunks: readonly StructuredPatchHunk[],
+  originalFile: string | DiffOriginalContext | undefined,
+  truncated: boolean,
+): PlainDiffGapLayout {
+  const normalized = normalizeHunks(hunks)
+  const orig = normalizeOriginalFile(originalFile)
+  const canUseFull = canUseFullOriginalFile(normalized, orig)
+
+  let lastHunkEnd = 0
+  const built: NormalizedPlainHunk[] = normalized.map((hunk) => {
+    const collapsedBefore = Math.max(
+      getHunkSideStartBoundary(hunk.additionStart, hunk.additionCount) - lastHunkEnd,
+      0,
+    )
+    lastHunkEnd = getHunkSideEndBoundary(hunk.additionStart, hunk.additionCount)
+    return {
+      ...hunk,
+      collapsedBefore,
+    }
+  })
+
+  let trailingCollapsed = 0
+  if (canUseFull && !truncated && normalized.length > 0) {
+    const lastHunk = normalized[normalized.length - 1]!
+    const lastOldEnd = getHunkSideEndBoundary(lastHunk.deletionStart, lastHunk.deletionCount)
+    trailingCollapsed = Math.max(orig.lines.length - lastOldEnd, 0)
+  }
+
+  return {
+    hunks: built,
+    trailingCollapsed,
+  }
+}
 
 export interface StructuredHunksToFileDiffParams {
   hunks: readonly StructuredPatchHunk[]
-  wholeReplacement: WholeReplacementReason | null
+  unpairedChanges?: boolean
   truncated: boolean
   filePath?: string
   originalFile?: string | DiffOriginalContext
-  resolvedLang?: string
+  resolvedLang?: Lang
 }
 
 interface NormalizedOriginalContext {
@@ -128,9 +185,8 @@ function normalizeHunks(hunks: readonly StructuredPatchHunk[]): NormalizedHunk[]
 function canUseFullOriginalFile(
   hunks: readonly NormalizedHunk[],
   orig: NormalizedOriginalContext | undefined,
-  truncated: boolean,
 ): orig is NormalizedOriginalContext {
-  if (truncated || orig === undefined || orig.startLineNumber !== 1 || hunks.length === 0)
+  if (orig === undefined || orig.startLineNumber !== 1 || hunks.length === 0)
     return false
 
   let prevOldEnd = 0
@@ -138,8 +194,8 @@ function canUseFullOriginalFile(
   for (const hunk of hunks) {
     const oldStartB = getHunkSideStartBoundary(hunk.deletionStart, hunk.deletionCount)
     const newStartB = getHunkSideStartBoundary(hunk.additionStart, hunk.additionCount)
-    const oldEndB = oldStartB + hunk.deletionCount
-    const newEndB = newStartB + hunk.additionCount
+    const oldEndB = getHunkSideEndBoundary(hunk.deletionStart, hunk.deletionCount)
+    const newEndB = getHunkSideEndBoundary(hunk.additionStart, hunk.additionCount)
 
     if (oldStartB < prevOldEnd || newStartB < prevNewEnd)
       return false
@@ -156,16 +212,38 @@ function canUseFullOriginalFile(
 }
 
 function formatLine(text: string, stripFinalNewline: boolean): string {
+  const sanitized = sanitizePierreLine(text)
   return stripFinalNewline
-    ? text
-    : `${text}\n`
+    ? sanitized
+    : `${sanitized}\n`
+}
+
+function ensureChangeContent(
+  hunkContent: Array<ContextContent | ChangeContent>,
+  currentContent: ContextContent | ChangeContent | undefined,
+  deletionLineIndex: number,
+  additionLineIndex: number,
+  startNewBlock: boolean,
+): ChangeContent {
+  if (currentContent === undefined || currentContent.type !== 'change' || startNewBlock) {
+    const next: ChangeContent = {
+      type: 'change',
+      deletions: 0,
+      deletionLineIndex,
+      additions: 0,
+      additionLineIndex,
+    }
+    hunkContent.push(next)
+    return next
+  }
+  return currentContent
 }
 
 function computeCacheKey(
   name: string,
   lang: string,
   isPartial: boolean,
-  wholeReplacement: WholeReplacementReason | null,
+  unpairedChanges: boolean,
   hunks: readonly Hunk[],
   deletionLines: readonly string[],
   additionLines: readonly string[],
@@ -177,20 +255,22 @@ function computeCacheKey(
   ).join('|')
   const delContent = deletionLines.map(l => `${l.length}:${l}`).join('')
   const addContent = additionLines.map(l => `${l.length}:${l}`).join('')
+  const delHash = dualFnv1a32(delContent)
+  const addHash = dualFnv1a32(addContent)
   const payload = [
     name,
     lang,
     isPartial ? '1' : '0',
-    wholeReplacement ?? '',
+    unpairedChanges ? '1' : '0',
     hunkSig,
     String(deletionLines.length),
-    fnv1a32Hex(delContent),
+    delHash,
     String(delContent.length),
     String(additionLines.length),
-    fnv1a32Hex(addContent),
+    addHash,
     String(addContent.length),
   ].join('\0')
-  return `lm-diff:${fnv1a32Hex(payload)}:${fnv1a32Hex(delContent)}:${fnv1a32Hex(addContent)}`
+  return `lm-diff:${dualFnv1a32(payload)}:${delHash}:${addHash}`
 }
 
 /**
@@ -199,16 +279,16 @@ function computeCacheKey(
  */
 export function structuredHunksToFileDiffMetadata(
   params: StructuredHunksToFileDiffParams,
-): FileDiffMetadata {
+): PierreDiffMetadata {
   const name = params.filePath ?? 'file'
   const lang = (params.resolvedLang ?? 'text') as SupportedLanguages
   const normalizedHunks = normalizeHunks(params.hunks)
   const orig = normalizeOriginalFile(params.originalFile)
-  const isPartial = !canUseFullOriginalFile(normalizedHunks, orig, params.truncated)
+  const isPartial = !canUseFullOriginalFile(normalizedHunks, orig)
   // Emit deletions and additions as separate unpaired ChangeContent blocks for
   // whole replacements and ANSI `.log` diffs so Pierre skips `word-alt` pairing
   // and inline mark alignment.
-  const keepChangesUnpaired = params.wholeReplacement !== null || params.resolvedLang === 'ansi'
+  const keepChangesUnpaired = params.unpairedChanges === true || params.resolvedLang === 'ansi'
 
   const deletionLines: string[] = []
   const additionLines: string[] = []
@@ -223,11 +303,11 @@ export function structuredHunksToFileDiffMetadata(
     const hunk = normalizedHunks[hunkIndex]!
     const isLastHunk = hunkIndex === normalizedHunks.length - 1
     const oldStartB = getHunkSideStartBoundary(hunk.deletionStart, hunk.deletionCount)
-    const oldEndB = oldStartB + hunk.deletionCount
+    const oldEndB = getHunkSideEndBoundary(hunk.deletionStart, hunk.deletionCount)
 
     if (!isPartial && orig !== undefined) {
       for (let i = prevOldEnd; i < oldStartB; i++) {
-        const lineText = `${orig.lines[i] ?? ''}\n`
+        const lineText = formatLine(orig.lines[i] ?? '', false)
         deletionLines.push(lineText)
         additionLines.push(lineText)
       }
@@ -244,6 +324,7 @@ export function structuredHunksToFileDiffMetadata(
     let noEOFCRAdditions = false
 
     const hunkReachesOrigEof = !isPartial
+      && !params.truncated
       && orig !== undefined
       && isLastHunk
       && orig.hasNoTrailingNewline
@@ -256,11 +337,12 @@ export function structuredHunksToFileDiffMetadata(
       const isLastLineInHunk = lineIdx === hunk.lines.length - 1
 
       if (prefix === ' ') {
-        const stripEof = hunkReachesOrigEof && isLastLineInHunk
-        if (stripEof) {
+        const stripDeletionEof = hunkReachesOrigEof && deletionLines.length + 1 === orig.lines.length
+        const stripAdditionEof = stripDeletionEof && isLastLineInHunk
+        if (stripDeletionEof)
           noEOFCRDeletions = true
+        if (stripAdditionEof)
           noEOFCRAdditions = true
-        }
         if (currentContent === undefined || currentContent.type !== 'context') {
           currentContent = {
             type: 'context',
@@ -270,9 +352,8 @@ export function structuredHunksToFileDiffMetadata(
           }
           hunkContent.push(currentContent)
         }
-        const formatted = formatLine(body, stripEof)
-        deletionLines.push(formatted)
-        additionLines.push(formatted)
+        deletionLines.push(formatLine(body, stripDeletionEof))
+        additionLines.push(formatLine(body, stripAdditionEof))
         currentContent.lines++
       }
       else if (prefix === '-') {
@@ -280,41 +361,29 @@ export function structuredHunksToFileDiffMetadata(
           && deletionLines.length + 1 === orig.lines.length
         if (isLastDeletionAtEof)
           noEOFCRDeletions = true
-        if (
-          currentContent === undefined
-          || currentContent.type !== 'change'
-          || (keepChangesUnpaired && currentContent.additions > 0)
-        ) {
-          currentContent = {
-            type: 'change',
-            deletions: 0,
-            deletionLineIndex: deletionLines.length,
-            additions: 0,
-            additionLineIndex: additionLines.length,
-          }
-          hunkContent.push(currentContent)
-        }
+        const change = ensureChangeContent(
+          hunkContent,
+          currentContent,
+          deletionLines.length,
+          additionLines.length,
+          keepChangesUnpaired && currentContent?.type === 'change' && currentContent.additions > 0,
+        )
+        currentContent = change
         deletionLines.push(formatLine(body, isLastDeletionAtEof))
-        currentContent.deletions++
+        change.deletions++
         hunkDeletionOnlyLines++
       }
       else if (prefix === '+') {
-        if (
-          currentContent === undefined
-          || currentContent.type !== 'change'
-          || (keepChangesUnpaired && currentContent.deletions > 0)
-        ) {
-          currentContent = {
-            type: 'change',
-            deletions: 0,
-            deletionLineIndex: deletionLines.length,
-            additions: 0,
-            additionLineIndex: additionLines.length,
-          }
-          hunkContent.push(currentContent)
-        }
-        additionLines.push(`${body}\n`)
-        currentContent.additions++
+        const change = ensureChangeContent(
+          hunkContent,
+          currentContent,
+          deletionLines.length,
+          additionLines.length,
+          keepChangesUnpaired && currentContent?.type === 'change' && currentContent.deletions > 0,
+        )
+        currentContent = change
+        additionLines.push(formatLine(body, false))
+        change.additions++
         hunkAdditionOnlyLines++
       }
     }
@@ -364,7 +433,9 @@ export function structuredHunksToFileDiffMetadata(
     })
   }
 
-  if (!isPartial && orig !== undefined) {
+  // Truncated diffs keep pre-cut gaps expandable while omitting trailing lines
+  // past the cut so Pierre renders no misleading trailing expand separator.
+  if (!isPartial && !params.truncated && orig !== undefined) {
     for (let i = prevOldEnd; i < orig.lines.length; i++) {
       const stripEof = orig.hasNoTrailingNewline && i === orig.lines.length - 1
       const lineText = formatLine(orig.lines[i] ?? '', stripEof)
@@ -400,7 +471,7 @@ export function structuredHunksToFileDiffMetadata(
     name,
     lang,
     isPartial,
-    params.wholeReplacement,
+    keepChangesUnpaired,
     builtHunks,
     deletionLines,
     additionLines,

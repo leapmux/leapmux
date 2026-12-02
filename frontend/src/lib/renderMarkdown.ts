@@ -55,8 +55,8 @@ const markdownVersion = createCoalescedVersion()
  */
 const inFlight = new Map<string, WorkerDemand>()
 
-// Per-text count of transient-failure retries (a grammar chunk load / highlighter init
-// that failed and may recover). Limits re-dispatch so a genuinely broken grammar
+// Per-text count of transient-failure retries (e.g. WASM fetch or theme chunk
+// load that failed and may recover). Limits re-dispatch so a persistent failure
 // eventually caches its degraded render instead of re-dispatching forever.
 const retryCount = new Map<string, number>()
 const MAX_MARKDOWN_RENDER_RETRIES = 3
@@ -235,10 +235,10 @@ function ensureRender(text: string): WorkerDemand {
     // The entry is released already, so a later request renders the body again.
     if (!themeStillCurrent(dispatchPair))
       return
-    // A transient degrade (a grammar chunk load or the highlighter init failed): the
-    // render is (partly) plain but a retry may recover it, so DON'T cache it. Bump the
-    // version so a re-render re-dispatches -- limited, so a grammar that never loads
-    // still caches its degraded render eventually instead of re-dispatching forever.
+    // A transient degrade (a WASM fetch or theme chunk load failed): the render
+    // is plain, but a retry may recover it, so DON'T cache it. Bump the version
+    // so a re-render re-dispatches -- limited, so a persistent failure still
+    // caches its degraded render eventually instead of re-dispatching forever.
     if (result?.retryable && (retryCount.get(text) ?? 0) < MAX_MARKDOWN_RENDER_RETRIES) {
       // delete+set moves this actively-retrying text to the most-recently-used end BEFORE
       // capping. A bare set() on an existing key keeps its original insertion position, so

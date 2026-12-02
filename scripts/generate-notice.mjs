@@ -12,7 +12,7 @@
 
 import { execSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs'
-import { dirname, join, resolve } from 'node:path'
+import { dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import process from 'node:process'
 
 const ROOT = resolve(import.meta.dirname, '..')
@@ -69,14 +69,25 @@ export const RUST_SPDX_LICENSE_SOURCES = {
 /** Names (case-insensitive) that indicate a license file. */
 const LICENSE_NAMES_RE = /^(?:licen[cs]e|copying|notice|unlicense)(?:[-_. ].+)?$/i
 
+function isStrictlyInside(dir, boundary) {
+  const rel = relative(boundary, dir)
+  return rel !== '' && !rel.startsWith('..') && !isAbsolute(rel)
+}
+
 /**
- * Find license files in `dir`, optionally walking up parent directories
- * until `stopAt` (exclusive). Returns the paths from the first directory
- * containing at least one license file.
+ * Find license files in `dir`. When `stopAt` equals `dir` (the default),
+ * inspects only `dir`. Otherwise walks up parent directories while strictly
+ * inside `stopAt` (`stopAt` itself is exclusive). Returns the paths from the
+ * first directory containing at least one license file.
  */
-function findLicenseFiles(dir, stopAt) {
-  let current = dir
-  while (current.startsWith(stopAt)) {
+function findLicenseFiles(dir, stopAt = dir) {
+  const resolvedDir = resolve(dir)
+  const resolvedStop = resolve(stopAt)
+  const singleDirOnly = resolvedDir === resolvedStop
+  let current = resolvedDir
+  while (singleDirOnly
+    ? current === resolvedDir
+    : isStrictlyInside(current, resolvedStop)) {
     try {
       const matches = []
       for (const entry of readdirSync(current, { withFileTypes: true })) {
@@ -88,6 +99,8 @@ function findLicenseFiles(dir, stopAt) {
         return matches.sort()
     }
     catch { /* directory may not exist or be readable */ }
+    if (singleDirOnly)
+      break
     const parent = dirname(current)
     if (parent === current)
       break
@@ -98,9 +111,10 @@ function findLicenseFiles(dir, stopAt) {
 
 /**
  * Find a single license file in `dir`, optionally walking up parent directories
- * until `stopAt` (exclusive). Returns the file path or null.
+ * while strictly inside `stopAt` (`stopAt` exclusive; when `stopAt` equals
+ * `dir`, inspects only `dir`). Returns the file path or null.
  */
-function findLicenseFile(dir, stopAt) {
+function findLicenseFile(dir, stopAt = dir) {
   return findLicenseFiles(dir, stopAt)[0] ?? null
 }
 

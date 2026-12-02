@@ -1,6 +1,6 @@
 /**
- * Test helpers for querying and reading composed text across light DOM and
- * open Shadow DOM boundaries (such as `@pierre/diffs`'s `<diffs-container>`).
+ * Test helpers for querying, mounting, and reading composed text across light
+ * DOM and open Shadow DOM boundaries (such as `@pierre/diffs`'s `<diffs-container>`).
  */
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
@@ -8,6 +8,42 @@ const SVG_NS = 'http://www.w3.org/2000/svg'
 function isNonVisibleTextElement(el: Element): boolean {
   const tag = el.tagName.toUpperCase()
   return tag === 'STYLE' || tag === 'SCRIPT' || el.namespaceURI === SVG_NS
+}
+
+/**
+ * Mount a synthetic `<diffs-container>` host with open Shadow DOM inside
+ * `parent`, reusing the custom element's existing shadow root when already
+ * attached by `@pierre/diffs`.
+ */
+export function mountPierreShadow(
+  parent: Element,
+  shadowHtml: string,
+): { host: HTMLElement, shadow: ShadowRoot } {
+  const host = document.createElement('diffs-container')
+  const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
+  shadow.innerHTML = shadowHtml
+  parent.append(host)
+  return { host, shadow }
+}
+
+/**
+ * Create a Selection stub whose `getComposedRanges` returns `staticRanges`,
+ * defaulting light-DOM fields to the collapsed/empty shape WebKit reports for
+ * Shadow DOM selections.
+ */
+export function createComposedSelectionStub(
+  staticRanges: StaticRange[],
+  overrides: Partial<Selection> = {},
+): Selection {
+  return {
+    isCollapsed: true,
+    rangeCount: 0,
+    anchorNode: null,
+    focusNode: null,
+    toString: () => '',
+    getComposedRanges: () => staticRanges,
+    ...overrides,
+  } as unknown as Selection
 }
 
 /**
@@ -40,36 +76,29 @@ export function composedTextContent(root: Node): string {
 
 /**
  * Find the first element matching `selector` in `root` or any open descendant
- * `shadowRoot` (including `root.shadowRoot` when `root` is a shadow host).
+ * `shadowRoot` in depth-first composed tree order (matching
+ * `queryAllComposed(root, selector)[0]`).
  */
 export function queryComposed<T extends Element = HTMLElement>(root: ParentNode, selector: string): T | null {
-  const direct = root.querySelector<T>(selector)
-  if (direct !== null)
-    return direct
-
   if (root instanceof Element && root.shadowRoot !== null) {
     const insideOwn = queryComposed<T>(root.shadowRoot, selector)
     if (insideOwn !== null)
       return insideOwn
   }
 
-  const stack: Element[] = Array.from(root.children)
-  for (let i = 0; i < stack.length; i++) {
-    const el = stack[i]!
-    if (el.shadowRoot !== null) {
-      const match = queryComposed<T>(el.shadowRoot, selector)
-      if (match !== null)
-        return match
-    }
-    for (const child of Array.from(el.children))
-      stack.push(child)
+  for (const child of Array.from(root.children)) {
+    if (child.matches(selector))
+      return child as T
+    const insideChild = queryComposed<T>(child, selector)
+    if (insideChild !== null)
+      return insideChild
   }
   return null
 }
 
 /**
  * Collect every element matching `selector` in `root` and all open descendant
- * `shadowRoot`s in tree order.
+ * `shadowRoot`s in depth-first composed tree order.
  */
 export function queryAllComposed<T extends Element = HTMLElement>(root: ParentNode, selector: string): T[] {
   const results: T[] = []

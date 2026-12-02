@@ -87,9 +87,9 @@ export function comparableText(version: VersionRead): string {
 /**
  * The diff input of two versions, with whether a cut stops each one.
  *
- * The viewer mounts one copy of the diff, so the input draws every line: the line
- * limit of a chat row exists because a chat row mounts two copies. The diff then
- * computes the word diffs of every line too.
+ * The viewer renders one diff surface without hidden chat premeasurement, so
+ * the input draws every line (`drawnLineLimit: Infinity`) instead of capping at
+ * `DIFF_DRAWN_LINE_LIMIT`.
  */
 export function compareVersions(oldVersion: VersionRead, newVersion: VersionRead): ComparedVersions {
   return {

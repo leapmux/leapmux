@@ -448,7 +448,24 @@ test.describe('git diff context', () => {
       await expect(visibleText(page, '147 unmodified lines')).toBeVisible()
       const leadingGap = page.locator('[data-separator-wrapper]:visible', { hasText: '97 unmodified lines' })
       await expect(leadingGap).toBeVisible()
-      await leadingGap.locator('[data-expand-button]').click()
+      // Incremental step expands 10 lines first (`expansionLineCount: 10`).
+      await leadingGap.locator('[data-expand-down]').click()
+      await expect(visibleText(page, 'row 088')).toBeVisible()
+      await expect(visibleText(page, 'row 050')).toHaveCount(0)
+
+      // Expand-all sits inline to the right of the unmodified-line count and reveals the rest of the gap in one click.
+      const remainingLeadingGap = page.locator('[data-separator-wrapper]:visible', { hasText: '87 unmodified lines' })
+      const expandAllButton = remainingLeadingGap.locator('[data-expand-all-button]')
+      await expect(expandAllButton).toBeVisible()
+      const [contentBox, expandAllBox] = await Promise.all([
+        remainingLeadingGap.locator('[data-separator-content]').boundingBox(),
+        expandAllButton.boundingBox(),
+      ])
+      expect(contentBox).not.toBeNull()
+      expect(expandAllBox).not.toBeNull()
+      expect(expandAllBox!.x).toBeGreaterThanOrEqual(contentBox!.x + contentBox!.width - 1)
+      expect(Math.abs(expandAllBox!.y - contentBox!.y)).toBeLessThanOrEqual(2)
+      await expandAllButton.click()
 
       await expect(visibleText(page, 'row 050')).toBeVisible()
       await expect(visibleText(page, 'row 001')).toBeVisible()

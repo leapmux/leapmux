@@ -364,7 +364,7 @@ test.describe('Quote and Mention', () => {
     await expect(editor).toContainText(expectedLineText)
   })
 
-  test('text selection quote in chat diff view inserts a blockquote into the editor', async ({ page, leapmuxServer, modelScript }) => {
+  test('quotes a text selection from a chat diff view into the composer editor', async ({ page, leapmuxServer, modelScript }) => {
     const dir = createTestDirectory('leapmux-e2e-diff-quote-')
     try {
       const samplePath = join(dir, 'sample.ts')

@@ -42,7 +42,7 @@ mount(() => <StartClient />, document.getElementById('app')!)
 // removeStaticBootSplash for why); the entry removes it here, after mount.
 removeStaticBootSplash()
 
-// Warm the render workers (WASM engine, first grammar, remark processor) and
-// sweep the persisted render-artifact store once the browser is idle, so the
-// first visible code block doesn't pay the cold-start bill.
+// Warm the render pipeline (`@pierre/highlights` WASM, remark processor, and
+// Pierre worker pool) and sweep persisted render artifacts once idle, so the
+// first visible code block does not pay the cold-start cost.
 scheduleRenderPipelineWarmup()

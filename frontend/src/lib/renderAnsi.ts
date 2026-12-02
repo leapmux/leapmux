@@ -1,8 +1,7 @@
-import { ensureHighlightsWasmSync, highlightsReady, tokenizeLines } from './highlightsEngine'
-import { recordSyntaxStyle, syntaxStyleDecl } from './syntaxStyleClass'
+import { ensureHighlightsWasmSync, highlightsStatus, tokenizeLines } from './highlightsEngine'
 import { getLoadedSyntaxTheme } from './syntaxThemes'
 import { syntaxThemePair } from './syntaxThemeState'
-import { mergeLineTokens } from './tokenCache'
+import { mergeLineTokens, toCachedTokens } from './tokenLines'
 
 const ESC = '\x1B'
 const BEL = '\x07'
@@ -120,7 +119,7 @@ function plainAnsiFallback(sanitized: string): string {
  */
 export function renderAnsi(text: string): string {
   const sanitized = stripUnsupportedAnsiControls(text)
-  const ready = highlightsReady() || ensureHighlightsWasmSync()
+  const ready = highlightsStatus() === 'ready' || ensureHighlightsWasmSync()
   if (!ready)
     return plainAnsiFallback(sanitized)
 
@@ -131,19 +130,16 @@ export function renderAnsi(text: string): string {
     return plainAnsiFallback(sanitized)
 
   try {
-    const rawLines = tokenizeLines(sanitized, 'ansi', { light, dark }, { cssVariablePrefix: '--hls-' })
+    const rawLines = tokenizeLines(sanitized, 'ansi', { light, dark })
     if (!rawLines)
       return plainAnsiFallback(sanitized)
-    const mergedLines = mergeLineTokens(rawLines)
-    const htmlLines = mergedLines.map(line =>
+    const cachedLines = toCachedTokens(mergeLineTokens(rawLines))
+    const htmlLines = cachedLines.map(line =>
       line.map((token) => {
-        const className = token.htmlStyle === undefined
-          ? undefined
-          : recordSyntaxStyle(syntaxStyleDecl(token.htmlStyle))
         const escaped = escapeHtml(token.content)
-        return className === undefined
+        return token.className === undefined
           ? escaped
-          : `<span class="${className}">${escaped}</span>`
+          : `<span class="${token.className}">${escaped}</span>`
       }).join(''),
     )
     return `<pre class="highlights"><code>${htmlLines.join('\n')}</code></pre>`

@@ -9,7 +9,7 @@ import { LOCAL_IMAGE_ATTRIBUTE, LOCAL_IMAGE_CLASS, LOCAL_LINK_ATTRIBUTE } from '
 import { createMarkdownProcessor, plainMarkdownProcessor, renderPlainOrSource, renderWithPlainFallback } from '~/lib/markdownProcessor'
 import { MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE, MARKDOWN_SOURCE_FALLBACK_NOTICE } from '~/lib/markdownSourceFallback'
 import { BLOCKED_IMAGE_CHIP_TEXT } from '~/lib/rehypeBlockRemoteImages'
-import { collectSyntaxStyles } from '~/lib/syntaxStyleClass'
+import { _collectSyntaxStylesForTest } from '~/lib/syntaxStyleClass'
 import { loadSyntaxPair, loadSyntaxTheme, syntaxPairFor } from '~/lib/syntaxThemes'
 import { syntaxThemePair } from '~/lib/syntaxThemeState'
 import { DEFAULT_THEME_ID } from '~/styles/themes'
@@ -345,7 +345,7 @@ describe('createMarkdownProcessor with @pierre/highlights', () => {
       ...html.matchAll(/class="(hl-[0-9a-z-]+)"/g),
     ].map(m => m[1]!)
     expect(classes.length).toBeGreaterThan(0)
-    const styles = collectSyntaxStyles()
+    const styles = _collectSyntaxStylesForTest()
     expect(Object.values(styles).some(decl => decl.includes('--hls-light:'))).toBe(true)
     expect(Object.values(styles).some(decl => decl.includes('--hls-dark:'))).toBe(true)
     // Unknown language renders as one unsplit plain token rather than failing the document.
@@ -381,7 +381,7 @@ describe('createMarkdownProcessor with @pierre/highlights', () => {
     expect(greenClass).toBeDefined()
     const lightHalf = await loadSyntaxTheme(syntaxPairFor(DEFAULT_THEME_ID).light)
     const ansiGreen = lightHalf.style['terminal.ansi.green']!
-    expect(collectSyntaxStyles()[greenClass!]).toContain(ansiGreen)
+    expect(_collectSyntaxStylesForTest()[greenClass!]).toContain(ansiGreen)
   })
 
   it('highlights a mixed-CASE fence by lower-casing the language', async () => {

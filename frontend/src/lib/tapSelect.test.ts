@@ -737,5 +737,158 @@ describe('attachTapSelect', () => {
       composedTouchTap(lineEl, wordIndex)
       expect(setBaseAndExtent).toHaveBeenCalledOnce()
     })
+
+    it('ignores taps on Pierre gutter and no-newline chrome inside open ShadowRoot without lifting user-select', () => {
+      const style = document.createElement('style')
+      style.textContent = '.suppressed { user-select: none; }'
+      document.head.append(style)
+      root.classList.add('suppressed')
+
+      const host = document.createElement('diffs-container')
+      const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
+      shadow.innerHTML = '<pre data-diff><code data-code>'
+        + '<div data-gutter><div data-column-number><span data-line-number-content>42</span></div></div>'
+        + '<div data-content><div data-line>const x = 1</div><div data-no-newline>No newline at end of file</div></div>'
+        + '</code></pre>'
+      root.append(host)
+
+      const gutterSpan = shadow.querySelector('[data-line-number-content]') as HTMLElement
+      const noNewlineEl = shadow.querySelector('[data-no-newline]') as HTMLElement
+      const gutterText = gutterSpan.firstChild as Text
+      layoutOver(gutterText)
+
+      const setBaseAndExtent = vi.fn()
+      vi.spyOn(window, 'getSelection').mockReturnValue({
+        setBaseAndExtent,
+        removeAllRanges: vi.fn(),
+        addRange: vi.fn(),
+      } as unknown as Selection)
+
+      composedTouchTap(gutterSpan, 1)
+      composedTouchTap(gutterSpan, 1)
+      composedTouchTap(noNewlineEl, 1)
+      composedTouchTap(noNewlineEl, 1)
+
+      expect(setBaseAndExtent).not.toHaveBeenCalled()
+      expect(onSelect).not.toHaveBeenCalled()
+      expect(root.style.userSelect).toBe('')
+    })
+
+    it('falls back to Shadow DOM text rects when caretPositionFromPoint is absent (WebKit < 26.2)', () => {
+      const host = document.createElement('diffs-container')
+      const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
+      shadow.innerHTML = '<style>.line { display: block; white-space: pre; }</style>'
+        + '<pre data-diff><code data-code><div data-content>'
+        + '<div class="line" data-line><span>const </span><span>hello_world</span><span> = 42</span></div>'
+        + '</div></code></pre>'
+      root.append(host)
+
+      const spans = Array.from(shadow.querySelectorAll('[data-line] > span')) as HTMLElement[]
+      const t0 = spans[0]!.firstChild as Text // "const " (cols 0..5, y=0..16)
+      const t1 = spans[1]!.firstChild as Text // "hello_world" (cols 6..16, y=0..16)
+      const t2 = spans[2]!.firstChild as Text // " = 42" (wrapped to second visual line y=20..36, cols 0..4)
+
+      const charCoords = new Map<Text, { baseX: number, y: number }>([
+        [
+          t0,
+          { baseX: 0, y: 0 },
+        ],
+        [
+          t1,
+          { baseX: 60, y: 0 },
+        ],
+        [
+          t2,
+          { baseX: 0, y: 20 },
+        ],
+      ])
+      const charWidth = 10
+      const lineHeight = 16
+
+      // Simulate WebKit < 26.2: no caretPositionFromPoint, and caretRangeFromPoint
+      // clamps to the shadow host instead of piercing ShadowRoot.
+      delete (document as unknown as Record<string, unknown>).caretPositionFromPoint
+      document.caretRangeFromPoint = vi.fn(() => {
+        const range = document.createRange()
+        range.setStart(host, 0)
+        range.collapse(true)
+        return range
+      })
+
+      const origGetClientRects = Object.getOwnPropertyDescriptor(Range.prototype, 'getClientRects')
+      Object.defineProperty(Range.prototype, 'getClientRects', {
+        configurable: true,
+        writable: true,
+        value(this: Range) {
+          if (this.startContainer !== this.endContainer || this.startContainer.nodeType !== Node.TEXT_NODE)
+            return [] as unknown as DOMRectList
+          const coords = charCoords.get(this.startContainer as Text)
+          if (!coords || this.endOffset <= this.startOffset)
+            return [] as unknown as DOMRectList
+          const left = coords.baseX + this.startOffset * charWidth
+          const width = (this.endOffset - this.startOffset) * charWidth
+          const rect = {
+            left,
+            right: left + width,
+            top: coords.y,
+            bottom: coords.y + lineHeight,
+            width,
+            height: lineHeight,
+            x: left,
+            y: coords.y,
+            toJSON: () => ({}),
+          } as DOMRect
+          return [rect] as unknown as DOMRectList
+        },
+      })
+
+      try {
+        const setBaseAndExtent = vi.fn()
+        vi.spyOn(window, 'getSelection').mockReturnValue({
+          setBaseAndExtent,
+          removeAllRanges: vi.fn(),
+          addRange: vi.fn(),
+        } as unknown as Selection)
+
+        const tapAt = (target: Element, clientX: number, clientY: number) => {
+          const init: PointerEventInit = {
+            pointerType: 'touch',
+            pointerId: 1,
+            isPrimary: true,
+            button: 0,
+            clientX,
+            clientY,
+            bubbles: true,
+            cancelable: true,
+            composed: true,
+          }
+          target.dispatchEvent(new PointerEvent('pointerdown', init))
+          target.dispatchEvent(new PointerEvent('pointerup', init))
+        }
+
+        // Double-tap on "hello_world" (x=85 falls inside character index 2 of t1).
+        tapAt(spans[1]!, 85, 8)
+        tapAt(spans[1]!, 85, 8)
+        expect(setBaseAndExtent).toHaveBeenLastCalledWith(t1, 0, t1, t1.data.length)
+        expect(onSelect).toHaveBeenLastCalledWith('word')
+
+        // Third tap extends to the full logical line across spans, including wrapped t2.
+        tapAt(spans[1]!, 85, 8)
+        expect(setBaseAndExtent).toHaveBeenLastCalledWith(t0, 0, t2, t2.data.length)
+        expect(onSelect).toHaveBeenLastCalledWith('paragraph')
+
+        // Double-tap on the wrapped second visual line selects "42".
+        vi.advanceTimersByTime(600)
+        tapAt(spans[2]!, 35, 28)
+        tapAt(spans[2]!, 35, 28)
+        expect(setBaseAndExtent).toHaveBeenLastCalledWith(t2, 3, t2, 5)
+      }
+      finally {
+        if (origGetClientRects)
+          Object.defineProperty(Range.prototype, 'getClientRects', origGetClientRects)
+        else
+          delete (Range.prototype as unknown as Record<string, unknown>).getClientRects
+      }
+    })
   })
 })

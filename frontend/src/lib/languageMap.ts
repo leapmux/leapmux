@@ -7,12 +7,13 @@
  * and an unsupported language ID falls back to plain text.
  */
 
+import type { Lang } from '@pierre/highlights/core'
 import { extname } from './paths'
 
 // Exported for tests: an exhaustive `resolveBundledLang` check over every value
 // guards against id typos (e.g. `csharp` vs `c-sharp`) that would otherwise render
 // a recognized extension as plain text with no error.
-export const EXT_TO_LANG: Record<string, string> = {
+export const EXT_TO_LANG: Record<string, Lang> = {
   // TypeScript / JavaScript
   ts: 'typescript',
   mts: 'typescript',
@@ -229,7 +230,7 @@ export const EXT_TO_LANG: Record<string, string> = {
  * Guess the syntax highlighter language identifier from a file path's extension.
  * Returns undefined when the extension is not recognized.
  */
-export function guessLanguage(filePath: string): string | undefined {
+export function guessLanguage(filePath: string): Lang | undefined {
   const ext = extname(filePath)
   // `Object.hasOwn`, not a bare `EXT_TO_LANG[ext]`: the record is a plain object, so a
   // file whose extension shadows an `Object.prototype` member (`x.constructor`,
