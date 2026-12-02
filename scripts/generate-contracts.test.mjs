@@ -303,6 +303,33 @@ describe('checkHeaders / checkRetry', () => {
     )
   })
 
+  it('rejects a contract with no session cookies', () => {
+    const { sessionCookies: _, ...withoutCookies } = HEADERS
+    expectContractError(() => checkHeaders(withoutCookies), 'sessionCookies must be an object')
+  })
+
+  it('rejects a session cookie with no name-table entry instead of emitting nothing', () => {
+    expectContractError(
+      () => checkHeaders({
+        ...HEADERS,
+        sessionCookies: { ...HEADERS.sessionCookies, legacy: 'old-session' },
+      }),
+      'has no SESSION_COOKIE_GO_NAMES entry',
+    )
+  })
+
+  it('rejects a secure cookie that is not the __Host- form of the plain name', () => {
+    for (const secure of ['__Host-other-session', '__Secure-leapmux-session', 'leapmux-session']) {
+      expectContractError(
+        () => checkHeaders({
+          ...HEADERS,
+          sessionCookies: { ...HEADERS.sessionCookies, secure },
+        }),
+        'sessionCookies.secure must be "__Host-" plus sessionCookies.plain',
+      )
+    }
+  })
+
   it('rejects jitter at or above 1 on any policy', () => {
     expectContractError(
       () => checkRetry({
@@ -659,6 +686,17 @@ describe('emitters', () => {
     // This output must remain a constant. desktop/go/frame.go uses the channel
     // limits in the constant expression for maxFrameSize.
     expect(go).not.toContain('var ')
+  })
+
+  it('emits the Hub session-cookie names to Go and TS', () => {
+    expect(HEADERS.sessionCookies).toEqual({
+      plain: 'leapmux-session',
+      secure: '__Host-leapmux-session',
+    })
+    expect(emitGoHeaders(HEADERS)).toMatch(/SessionCookieName += "leapmux-session"/)
+    expect(emitGoHeaders(HEADERS)).toMatch(/SecureSessionCookieName += "__Host-leapmux-session"/)
+    expect(emitTsHeaders(HEADERS)).toContain('export const SESSION_COOKIE_NAME = "leapmux-session" as const')
+    expect(emitTsHeaders(HEADERS)).toContain('export const SECURE_SESSION_COOKIE_NAME = "__Host-leapmux-session" as const')
   })
 
   it('quotes strings as Go and TS both accept', () => {
@@ -3765,11 +3803,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     sshAskpassHelper: 'F_U',
     sshConfig: 'G_T',
   })
-  const cookies = () => ({
-    plain: 'session',
-    secure: '__Host-session',
-  })
-
   // Supply every event when a fixture must pass the tauriEvents coverage check.
   const events = () => ({
     sidecarLog: 's:l',
@@ -3796,7 +3829,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       windowBehavior: behavior(),
       launchVisibility: launch(),
@@ -3808,7 +3840,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
   it('rejects a missing or empty DEV frontend URL', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -3819,7 +3850,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: '',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -3898,7 +3928,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: {
         ...events(),
         sidecarLog: 'same:event',
@@ -3920,7 +3949,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
         binaryHash: 'SAME_X',
       },
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -3937,7 +3965,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
         extra: 'D_W',
       },
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -3948,7 +3975,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: {
         ...events(),
         extra: 'e:x',
@@ -3962,7 +3988,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: {
@@ -3983,7 +4008,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
       expectContractError(() => checkDesktop({
         envVars: envVars(),
         devFrontendUrl: 'http://localhost:4328',
-        sessionCookies: cookies(),
         tauriEvents: events(),
         ipcHeaders: ipcHeaders(),
         windowBehavior: behavior(),
@@ -4002,7 +4026,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: {
@@ -4022,7 +4045,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: {
@@ -4051,7 +4073,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -4068,7 +4089,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -4088,7 +4108,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -4105,7 +4124,6 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expectContractError(() => checkDesktop({
       envVars: envVars(),
       devFrontendUrl: 'http://localhost:4328',
-      sessionCookies: cookies(),
       tauriEvents: events(),
       ipcHeaders: ipcHeaders(),
       windowBehavior: behavior(),
@@ -4153,14 +4171,11 @@ describe('checkWorkerVocab / checkDesktop', () => {
     expect(emitRsDesktop(d)).toContain('pub const ENV_DEV_FRONTEND: &str = "LEAPMUX_HUB_DEV_FRONTEND"')
   })
 
-  it('emits the Hub session-cookie names to Go only', () => {
+  it('emits no Hub session-cookie name, which headers.json owns', () => {
     const d = readContract('desktop')
-    expect(d.sessionCookies).toEqual({
-      plain: 'leapmux-session',
-      secure: '__Host-leapmux-session',
-    })
-    expect(emitGoDesktop(d)).toMatch(/SessionCookieName += "leapmux-session"/)
-    expect(emitGoDesktop(d)).toMatch(/SecureSessionCookieName += "__Host-leapmux-session"/)
+    expect(d.sessionCookies).toBeUndefined()
+    expect(emitGoDesktop(d)).not.toContain('SessionCookieName')
+    // The Rust shell reads no Hub cookie: the sidecar's jar holds the session.
     expect(emitRsDesktop(d)).not.toContain('SESSION_COOKIE_NAME')
     expect(emitRsDesktop(d)).not.toContain('SECURE_SESSION_COOKIE_NAME')
   })

@@ -1,6 +1,10 @@
 {
-  "_readme": "HTTP headers that cross the hub<->client boundary as raw strings. The hub sets these, and the CLI and the browser read them; before this file existed each side carried its own copy of the spelling, pinned by comments and literal-restating tests. Codegen replaces the copies without creating an import edge: the generated constants depend on no internal package of either program.",
+  "_readme": "HTTP headers that cross the hub<->client boundary as raw strings. The hub sets these, and the CLI and the browser read them; before this file existed each side carried its own copy of the spelling, pinned by comments and literal-restating tests. Codegen replaces the copies without creating an import edge: the generated constants depend on no internal package of either program. sessionCookies holds the two spellings of the Hub session cookie: the plain name without TLS and the __Host- name with TLS. The Hub sets it, the desktop sidecar filters its jar by it, and the E2E helpers read it.",
   "elevationRequired": "Leapmux-Elevation-Required",
   "elevationExpiresAt": "Leapmux-Elevation-Expires-At",
-  "credentialRejected": "Leapmux-Credential-Rejected"
+  "credentialRejected": "Leapmux-Credential-Rejected",
+  "sessionCookies": {
+    "plain": "leapmux-session",
+    "secure": "__Host-leapmux-session"
+  }
 }
