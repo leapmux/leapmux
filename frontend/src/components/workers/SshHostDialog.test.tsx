@@ -1497,4 +1497,192 @@ describe('SshHostDialog', () => {
       expect(onClose).toHaveBeenCalledOnce()
     })
   })
+
+  it('clamps binary transfer percentages and never moves the progress bar backward on stale stage updates', async () => {
+    const probing = makeHost({
+      id: 'ssh-clamp',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 1n,
+      stage: SshHostStage.PROBING,
+      progressPercent: -1,
+    })
+    const downloadingIndeterminate = makeHost({
+      id: 'ssh-clamp',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 1n,
+      stage: SshHostStage.DOWNLOADING_BINARY,
+      progressPercent: 0,
+    })
+    const downloading80 = makeHost({
+      id: 'ssh-clamp',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 1n,
+      stage: SshHostStage.DOWNLOADING_BINARY,
+      progressPercent: 80,
+    })
+    const staleChecking = makeHost({
+      id: 'ssh-clamp',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 1n,
+      stage: SshHostStage.CHECKING_BINARY,
+      progressPercent: -1,
+    })
+    const uploadingOverflow = makeHost({
+      id: 'ssh-clamp',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 1n,
+      stage: SshHostStage.UPLOADING_BINARY,
+      progressPercent: 150,
+    })
+    mockCreate.mockImplementationOnce(async () => commitConnect('gw-1', probing, 'rk-clamp'))
+
+    render(() => (
+      <SshHostDialog gatewayWorkers={SINGLE_GATEWAY} onClose={vi.fn()} />
+    ))
+
+    fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+      target: { value: 'gpu-box' },
+    })
+    fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+
+    expect(Number((await screen.findByRole('progressbar')).getAttribute('aria-valuenow'))).toBe(18)
+
+    // DOWNLOADING_BINARY with 0% falls back to 40%.
+    sshHostsStore.upsertHost('gw-1', downloadingIndeterminate)
+    await waitFor(() => {
+      expect(Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'))).toBe(40)
+    })
+
+    // 80% transfer maps to 30 + round(0.8 * 38) = 60%.
+    sshHostsStore.upsertHost('gw-1', downloading80)
+    await waitFor(() => {
+      expect(Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'))).toBe(60)
+    })
+
+    // A stale earlier stage (CHECKING_BINARY -> 28%) must not move the bar backward.
+    sshHostsStore.upsertHost('gw-1', staleChecking)
+    await waitFor(() => {
+      expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Checking remote LeapMux binary...')
+    })
+    expect(Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'))).toBe(60)
+
+    // Overflowing raw percent (>100) clamps to the 68% ceiling of the transfer range.
+    sshHostsStore.upsertHost('gw-1', uploadingOverflow)
+    await waitFor(() => {
+      expect(Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'))).toBe(68)
+    })
+  })
+
+  it('resets progress after a connect error so a retry starts cleanly from PROBING', async () => {
+    const onClose = vi.fn()
+    const starting = makeHost({
+      id: 'ssh-retry',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 1n,
+      stage: SshHostStage.STARTING_WORKER,
+      progressPercent: -1,
+    })
+    const failed = makeHost({
+      id: 'ssh-retry',
+      target: 'gpu-box',
+      state: SshHostState.ERROR,
+      generation: 1n,
+      errorCode: SshErrorCode.TIMEOUT,
+      errorMessage: 'Connection timed out',
+    })
+    const retryProbing = makeHost({
+      id: 'ssh-retry',
+      target: 'gpu-box',
+      state: SshHostState.CONNECTING,
+      generation: 2n,
+      stage: SshHostStage.PROBING,
+      progressPercent: -1,
+    })
+    mockCreate.mockImplementationOnce(async () => commitConnect('gw-1', starting, 'rk-retry-1'))
+    mockUpdate.mockResolvedValueOnce(failed)
+    mockConnect.mockImplementationOnce(async () => commitConnect('gw-1', retryProbing, 'rk-retry-2'))
+
+    render(() => (
+      <SshHostDialog gatewayWorkers={SINGLE_GATEWAY} onClose={onClose} />
+    ))
+
+    fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+      target: { value: 'gpu-box' },
+    })
+    fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+
+    expect(Number((await screen.findByRole('progressbar')).getAttribute('aria-valuenow'))).toBe(76)
+
+    sshHostsStore.upsertHost('gw-1', failed)
+    await waitFor(() => {
+      expect(screen.queryByTestId('ssh-host-progress')).toBeNull()
+      expect(screen.getByTestId('ssh-host-form-error')).toHaveTextContent('Connection timed out')
+    })
+    expect(onClose).not.toHaveBeenCalled()
+
+    // Retrying starts from PROBING (18%), not the prior 76% high-water mark.
+    fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+    expect(Number((await screen.findByRole('progressbar')).getAttribute('aria-valuenow'))).toBe(18)
+  })
+
+  it('calls onClose only once when closed manually during the 100% Connected hold', async () => {
+    vi.useFakeTimers()
+    try {
+      const onClose = vi.fn()
+      const onConnected = vi.fn()
+      const connected = makeHost({
+        id: 'ssh-close-early',
+        target: 'gpu-box',
+        workerId: 'wrk-close-early',
+        state: SshHostState.CONNECTED,
+        generation: 1n,
+        stage: SshHostStage.READY,
+        progressPercent: -1,
+      })
+      mockCreate.mockImplementationOnce(async () => commitConnect('gw-1', connected, 'rk-close-early'))
+      mockGetWorker.mockResolvedValueOnce({
+        worker: create(WorkerSchema, { id: 'wrk-close-early', online: true }),
+      })
+
+      render(() => (
+        <SshHostDialog
+          gatewayWorkers={SINGLE_GATEWAY}
+          workers={[
+            create(WorkerSchema, { id: 'gw-1', online: true }),
+            create(WorkerSchema, { id: 'wrk-close-early', online: true }),
+          ]}
+          onClose={onClose}
+          onConnected={onConnected}
+        />
+      ))
+
+      fireEvent.input(screen.getByTestId('ssh-host-target-input'), {
+        target: { value: 'gpu-box' },
+      })
+      fireEvent.click(screen.getByTestId('ssh-host-save-connect'))
+
+      await vi.waitFor(() => {
+        expect(onConnected).toHaveBeenCalledOnce()
+        expect(screen.getByTestId('ssh-host-progress-stage')).toHaveTextContent('Connected')
+        expect(Number(screen.getByRole('progressbar').getAttribute('aria-valuenow'))).toBe(100)
+      })
+      expect(onClose).not.toHaveBeenCalled()
+
+      // Closing manually cancels the pending auto-close timer.
+      fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+      expect(onClose).toHaveBeenCalledOnce()
+
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(onClose).toHaveBeenCalledOnce()
+    }
+    finally {
+      vi.useRealTimers()
+    }
+  })
 })
