@@ -27,7 +27,7 @@ Open the **New workspace** dialog in one of three ways:
 
 | Field | What it does |
 | --- | --- |
-| **Worker** | Picks the machine that hosts the workspace's first agent. See [Managing Workers](/docs/admin/managing-workers/). |
+| **Worker** | Picks the machine that hosts the workspace's first agent (local, standalone remote, or connected [SSH host](/docs/using/ssh-hosts/) with an **SSH** badge). Offline saved SSH hosts appear under **SAVED SSH HOSTS** with an inline **Connect** button, and **+ Connect SSH host...** at the bottom opens **Connect SSH host** directly. See [Managing Workers](/docs/admin/managing-workers/). |
 | **Agent provider** | Picks the coding-agent CLI (for example, Claude Code or Codex). Use the refresh button to re-query available providers on the Worker. |
 | **Title** | Sets the workspace title. Pre-filled with a random three-word title; click **Generate random name** to pick another, or type your own. |
 | **Working Directory** | Browses the Worker's filesystem or accepts a typed path. Includes a **Go to home directory** button, a hidden-files toggle, a refresh button, and a drive selector on Windows Workers. |

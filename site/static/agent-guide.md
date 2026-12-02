@@ -19,7 +19,7 @@ LeapMux has three roles:
 
 - **Frontend:** The native desktop app or web browser interface.
 - **Hub:** The central coordinator and encrypted relay (default port `4327`). It stores workspaces, layouts, and user accounts, not your code or transcripts.
-- **Worker:** The process on the machine that holds your repositories. It runs coding agents, pseudo-terminal (PTY) shells, git operations, and file browsing, and keeps transcripts in its local SQLite database. Workers open outbound connections to the Hub, so they need zero open inbound ports.
+- **Worker:** The process on the machine that holds your repositories. It runs coding agents, pseudo-terminal (PTY) shells, git operations, and file browsing, and keeps transcripts in its local SQLite database. Standalone Workers open outbound connections to the Hub with zero open inbound ports; a gateway Worker can also bootstrap and supervise remote Workers over SSH (Linux amd64/arm64 and Apple Silicon macOS).
 
 ## Choose a deployment mode
 
@@ -27,9 +27,9 @@ Ask the user where their repositories live and whether other people or devices n
 
 | Mode | Best for | How it runs | Auth & network |
 | --- | --- | --- | --- |
-| **Solo Desktop** | One developer on macOS, Linux, or Windows | Bundled Hub + Worker over local inter-process communication (IPC) | No login on local IPC; no TCP port opened by default |
-| **Solo Daemon** | One developer using a browser, CLI, or persistent local service | `leapmux up` (`leapmux daemon solo start`) / `leapmux down` | Listens on `127.0.0.1:4327`; first browser visit sets the `solo` password |
-| **Distributed (Hub + Workers)** | Remote devboxes behind firewalls or network address translation (NAT), or multiple users | `leapmux daemon hub start` (or Docker `LEAPMUX_MODE=hub`) plus `leapmux daemon worker` on each repo host | Full authentication on Hub; Workers dial out using a registration key |
+| **Solo Desktop** | One developer on macOS, Linux, or Windows (local repos and SSH servers) | Bundled Hub + local Worker over local inter-process communication (IPC); optional SSH hosts via local OpenSSH config | No login on local IPC; no TCP port opened by default |
+| **Solo Daemon** | One developer using a browser, CLI, or persistent local service (local repos and SSH servers) | `leapmux up` (`leapmux daemon solo start`) / `leapmux down`; optional SSH hosts | Listens on `127.0.0.1:4327`; first browser visit sets the `solo` password |
+| **Distributed (Hub + Workers)** | Remote devboxes behind firewalls or network address translation (NAT), browser access from other devices, or multiple users | `leapmux daemon hub start` (or Docker `LEAPMUX_MODE=hub`) plus `leapmux daemon worker` on behind-NAT hosts and/or SSH hosts through a gateway Worker | Full authentication on Hub; Workers dial out using a registration key, or connect through a gateway over SSH |
 
 For an all-in-one container reachable over the network, use `LEAPMUX_MODE=dev` rather than `solo`, because `solo` listens on `127.0.0.1:4327` by default. Place an HTTPS reverse proxy in front of any network-reachable Hub.
 
@@ -37,7 +37,7 @@ For an all-in-one container reachable over the network, use `LEAPMUX_MODE=dev` r
 
 Prerequisites: install at least one supported coding-agent CLI (for example `claude` or `codex`) and confirm that the Worker's shell `PATH` or profile resolves it.
 
-- **Desktop app:** Download from [GitHub Releases](https://github.com/leapmux/leapmux/releases) (`.dmg` on macOS arm64, `.deb` or `.AppImage` on Linux amd64/arm64, `.msi` on Windows amd64). On macOS, grant **Full Disk Access** when prompted in Solo mode. Note that Linux `.AppImage` bundles no `leapmux` CLI; recommend `.deb` or the standalone binary if the user wants the CLI or Agent Skills.
+- **Desktop app:** Download from [GitHub Releases](https://github.com/leapmux/leapmux/releases) (`.dmg` on macOS arm64, `.deb` or `.AppImage` on Linux amd64/arm64, `.msi` on Windows amd64). On macOS, grant **Full Disk Access** when prompted in Solo mode, or when enabling the optional local Worker in Distributed mode. Note that Linux `.AppImage` bundles no `leapmux` CLI; recommend `.deb` or the standalone binary if the user wants the CLI or Agent Skills.
 - **Standalone binary:** Download the `leapmux` release archive for your platform from [GitHub Releases](https://github.com/leapmux/leapmux/releases), extract it, and place `leapmux` on `PATH`. Use `leapmux up` to start solo mode and `leapmux down` to stop it.
 - **Docker:** Pull `ghcr.io/leapmux/leapmux:latest`, set `-e LEAPMUX_MODE=hub` (or `dev` / `worker`), expose `-p 4327:4327` for `hub`/`dev`, and mount a persistent volume at `-v leapmux-data:/data`.
 
@@ -76,5 +76,5 @@ Safety rules:
 
 - **Never invent CLI commands, flags, config keys, or environment variables.**
 - Verify command syntax locally with `leapmux <command> --help`, `leapmux commands <prefix> --json`, or `leapmux guide <topic>`.
-- Fetch the compact documentation index at `https://leapmux.dev/llms-small.txt` (or the full index at `https://leapmux.dev/llms.txt`) and read only the specific `/docs/.../index.md` pages needed for the user's question (for example `/docs/getting-started/concepts/`, `/docs/using/cli-guide/`, `/docs/reference/supported-agents/`, and `/docs/reference/troubleshooting/`).
+- Fetch the compact documentation index at `https://leapmux.dev/llms-small.txt` (or the full index at `https://leapmux.dev/llms.txt`) and read only the specific `/docs/.../index.md` pages needed for the user's question (for example `/docs/getting-started/concepts/`, `/docs/using/ssh-hosts/`, `/docs/using/cli-guide/`, `/docs/reference/supported-agents/`, and `/docs/reference/troubleshooting/`).
 - Give the user direct, actionable steps instead of telling them to read the manual themselves.

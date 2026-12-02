@@ -11,7 +11,7 @@ Short answers to the questions people ask most often about LeapMux. Each answer 
 
 You can run everything locally. Solo mode (`leapmux up` or `leapmux daemon solo start`) runs a Hub and a Worker on `127.0.0.1:4327`. A TCP browser sets the first `solo` password before opening the app, while the Desktop app connects over a local socket and needs no credential. Add another address under **Preferences → Administration → Network access** to reach the same Hub from another machine.
 
-You only need a separate Hub when you want multiple users, remote Workers, or full sign-in. In that case, run a Hub (`leapmux daemon hub start`) and connect one or more standalone Workers (`leapmux daemon worker start`) to it.
+You can also connect reachable Linux (`amd64`/`arm64`) and Apple Silicon macOS (`arm64`) machines directly from Solo mode over SSH with no remote LeapMux install — see [SSH Hosts](/docs/using/ssh-hosts/). You only need a separate Hub when you want multiple users, cross-device layout sync without exposing Solo, full sign-in, or standalone outbound Workers behind NAT (`leapmux daemon hub start` plus `leapmux daemon worker start`).
 
 See [Running LeapMux](/docs/admin/running-leapmux/) for run modes and [Concepts & Topologies](/docs/getting-started/concepts/) for solo vs. distributed deployments.
 
@@ -63,14 +63,14 @@ The selected Worker's shell determines which providers appear in the picker by c
 
 ## Can Workers run behind a NAT or firewall?
 
-Yes. A **Worker always initiates the connection outbound to the Hub**, so it never requires an inbound port. Register the Worker once against your Hub URL (using `https://` for a TLS-fronted Hub), then start it:
+Yes. A **standalone Worker always initiates the connection outbound to the Hub**, so it needs zero open inbound ports. Register the Worker once against your Hub URL (using `https://` for a TLS-fronted Hub), then start it:
 
 ```bash
 leapmux daemon worker register --hub https://hub.example.com --registration-key <key>
 leapmux daemon worker start
 ```
 
-The Worker saves the Hub URL during registration and reconnects automatically after network interruptions. Local Workers can register against a Unix domain socket (`unix:<path>`) or Windows named pipe (`npipe:<name>`). See [Managing Workers](/docs/admin/managing-workers/).
+The Worker saves the Hub URL during registration and reconnects automatically after network interruptions. Local Workers can register against a Unix domain socket (`unix:<path>`) or Windows named pipe (`npipe:<name>`). If your workstation or a gateway Worker can already reach a Linux or Apple Silicon macOS devbox over SSH, you can also attach it with zero remote pre-install via [SSH Hosts](/docs/using/ssh-hosts/). See [Managing Workers](/docs/admin/managing-workers/).
 
 ## Can I use PostgreSQL or MySQL instead of SQLite?
 

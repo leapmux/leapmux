@@ -39,7 +39,7 @@ The [Download page](/download/) links each installer of the newest release direc
    {{< install-command kind="homebrew-desktop" >}}
 
 2. Launch **LeapMux Desktop**. The build is signed with a Developer ID and notarized.
-3. In Solo mode, grant **Full Disk Access** when prompted so LeapMux can browse your home directory. Distributed mode does not require Full Disk Access.
+3. In Solo mode, grant **Full Disk Access** when prompted so LeapMux can browse protected folders. In Distributed mode, LeapMux prompts for Full Disk Access only if you enable **Run local Worker on this device**.
 {{< /tab >}}
 
 {{< tab name="Linux" >}}

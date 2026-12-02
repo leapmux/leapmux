@@ -15,7 +15,7 @@ Use LeapMux when you want to:
 
 - Run multiple coding agents on the same repository without branch or file collisions.
 - Keep agent transcripts, terminal shells, and tiled layouts intact across disconnects and reboots.
-- Drive agents on remote Linux or GPU devboxes behind firewalls and network address translation (NAT) without opening inbound ports.
+- Drive agents on remote Linux or macOS machines over SSH with no remote pre-install, or attach devboxes behind firewalls and network address translation (NAT) with zero open inbound ports.
 - Script or orchestrate agents and terminals from another agent or CI without polling screens.
 
 ## What LeapMux is not
@@ -26,8 +26,8 @@ Use LeapMux when you want to:
 
 ## Choose your path
 
-- **Solo on one machine:** Install the desktop app or standalone binary in [Installation](/docs/getting-started/installation/), then run your first parallel session in [Quick Start](/docs/getting-started/quick-start/).
-- **Remote devboxes behind NAT:** Compare topologies in [Concepts & Topologies](/docs/getting-started/concepts/), then follow [Connect a Remote Devbox Behind NAT](/docs/recipes/remote-devbox/).
+- **Solo on one machine (or reachable SSH machines):** Install the desktop app or standalone binary in [Installation](/docs/getting-started/installation/), run your first parallel session in [Quick Start](/docs/getting-started/quick-start/), and add reachable Linux or Apple Silicon macOS boxes via [SSH Hosts](/docs/using/ssh-hosts/).
+- **Remote devboxes behind NAT (no inbound SSH):** Compare topologies in [Concepts & Topologies](/docs/getting-started/concepts/), then follow [Connect a Remote Devbox Behind NAT](/docs/recipes/remote-devbox/).
 - **Coming from `tmux` or another agent tool:** Map your existing habits in [Migrating to LeapMux](/docs/recipes/migrating/).
 
 ## Or let your coding agent guide you
@@ -42,6 +42,6 @@ Read https://leapmux.dev/agent-guide.md and help me choose the right LeapMux set
 
 - **Getting Started** — [Introduction](/docs/getting-started/introduction/), [Installation](/docs/getting-started/installation/), [Quick Start](/docs/getting-started/quick-start/), and [Concepts & Topologies](/docs/getting-started/concepts/).
 - **Workflow Recipes** — [Run Parallel Coding Agents](/docs/recipes/parallel-agents/), [Get a Second-Opinion Review](/docs/recipes/second-opinion-review/), [Connect a Remote Devbox Behind NAT](/docs/recipes/remote-devbox/), [Automate Agents & Terminals Without Polling](/docs/recipes/cli-automation/), and [Migrating to LeapMux](/docs/recipes/migrating/).
-- **Using LeapMux** — [Workspaces](/docs/using/workspaces/), [Tabs & Layout](/docs/using/tabs-and-layout/), [Coding Agents](/docs/using/coding-agents/), [Transcript Navigation](/docs/using/transcript-navigation/), [Worktrees & Branches](/docs/using/worktrees-and-branches/), [Terminals](/docs/using/terminals/), [File Browser](/docs/using/file-browser/), [CLI Guide](/docs/using/cli-guide/), [Agent Skills](/docs/using/agent-skills/), [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/), [Settings & Preferences](/docs/using/settings/), and [Accounts & Connected Apps](/docs/using/accounts-and-apps/).
+- **Using LeapMux** — [Workspaces](/docs/using/workspaces/), [Coding Agents](/docs/using/coding-agents/), [Transcript Navigation](/docs/using/transcript-navigation/), [Worktrees & Branches](/docs/using/worktrees-and-branches/), [Tabs & Layout](/docs/using/tabs-and-layout/), [Terminals](/docs/using/terminals/), [File Browser](/docs/using/file-browser/), [Agent Skills](/docs/using/agent-skills/), [CLI Guide](/docs/using/cli-guide/), [SSH Hosts](/docs/using/ssh-hosts/), [Keyboard Shortcuts](/docs/using/keyboard-shortcuts/), [Settings & Preferences](/docs/using/settings/), and [Accounts & Connected Apps](/docs/using/accounts-and-apps/).
 - **Administration** — [Production Checklist](/docs/admin/production-checklist/), [Running LeapMux](/docs/admin/running-leapmux/), [Starting and Stopping](/docs/admin/starting-and-stopping/), [Reverse Proxy](/docs/admin/reverse-proxy/), [Configuration Guide](/docs/admin/configuration/), [Configuration Reference](/docs/admin/configuration-reference/), [Managing Workers](/docs/admin/managing-workers/), [Sign-in Providers](/docs/admin/sign-in-providers/), [App Authorization](/docs/admin/app-authorization/), [Encryption & Data](/docs/admin/encryption-and-data/), [Security & Authentication](/docs/admin/security-and-auth/), [Cryptography & Key Architecture](/docs/admin/cryptography/), [Admin CLI](/docs/admin/admin-cli/), and [Recovery](/docs/admin/recover/).
 - **Reference** — [Supported Agents](/docs/reference/supported-agents/), [CLI Reference](/docs/reference/cli-reference/), the topic-split [Control Command Reference](/docs/reference/commands/), the topic-split [Troubleshooting](/docs/reference/troubleshooting/) guides, [FAQ](/docs/reference/faq/), [Glossary](/docs/reference/glossary/), [OAuth API](/docs/reference/oauth-api/), and [Legal](/docs/reference/legal/).

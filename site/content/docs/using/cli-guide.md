@@ -70,13 +70,15 @@ Read-only commands default to `self` inside a tab; mutating commands require an 
 
 ## Targeting remote SSH hosts
 
-Every control command can target a remote Linux or macOS machine over SSH without pre-installing a LeapMux Worker on that machine. See [SSH Hosts](/docs/using/ssh-hosts/) for architecture, host-key verification, and disconnect behavior.
+Worker-scoped control commands can target a reachable Linux (`amd64`/`arm64`) or Apple Silicon macOS (`arm64`) machine over SSH without pre-installing LeapMux on that machine. See [SSH Hosts](/docs/using/ssh-hosts/) for UI setup, architecture, provisioning, and host-key verification.
 
-- **Global flag:** Pass `--ssh <target>` to any command (`leapmux file list /srv/app --ssh gpu-box`, `leapmux git status --dir /srv/app --ssh alice@10.0.0.42`, `leapmux agent open --ssh gpu-box --provider claude --wait`).
-- **Worker selector:** Pass `--worker ssh:<target>` or use `ssh:<target>` as a positional Worker argument (`leapmux worker ping ssh:gpu-box`). Passing both `--ssh` and `--worker` with different targets fails with exit code `2`.
+- **Global flag:** Pass `--ssh <target>` to a Worker-scoped command (`leapmux file list /srv/app --ssh gpu-box`, `leapmux git status --dir /srv/app --ssh alice@10.0.0.42`, `leapmux agent open --ssh gpu-box --provider claude --wait`).
+- **Worker selector:** Pass `--worker ssh:<target>` or use `ssh:<target>` as a positional Worker argument (`leapmux worker ping ssh:gpu-box`). Combining `--ssh` with any non-`ssh:` `--worker` (or with a different `ssh:` target) fails with exit code `2`.
 - **Environment and context defaults:** Set `LEAPMUX_SSH=<target>` in your shell or save a default with `leapmux context use --ssh <target>` (`leapmux context clear --field ssh` clears it). An explicit `--worker` overrides an ambient SSH default.
-- **Standalone mode without a Hub:** When no Hub is running, read commands, `file`, `git`, `worktree`, `tunnel`, `skill`, `worker`, `rpc`, and `--wait` invocations (`agent open --wait`, `terminal open --wait`) start a temporary in-process local Hub, run the command against the remote host, and remove the ephemeral remote Worker state when the command exits.
-- **Inside a managed tab:** Commands inside a tab resolve `--ssh` only against SSH hosts that are already connected. Mutating `leapmux ssh` subcommands are refused inside a tab; only `leapmux ssh list` and `leapmux ssh get` run there.
+- **Host-key trust in scripts:** Only `leapmux ssh connect`, `reconnect`, `test`, and `bridge` accept `--trust-host-key`. Before running general `--ssh <target>` commands non-interactively, verify and record the key once with `leapmux ssh trust <target> --yes`.
+- **Zero-gateway CLI mode (remote Hub with no online SSH gateway):** Your local `leapmux` CLI runs OpenSSH and stores records in `<ConfigDir>/ssh-hosts.json` (`0600`). In this mode, `leapmux ssh connect` and `reconnect` force **Direct** transport under `--transport auto` and reject `--transport bridge` with exit `2`; run `leapmux ssh bridge <target>` to hold a foreground SSH bridge until `Ctrl+C`, and pass `--stop-worker` to `leapmux ssh disconnect`.
+- **Standalone no-Hub mode:** When you invoke a command outside a tab with `--ssh <target>`, no `--hub`, no `--via-worker`, and **zero stored Hub credentials** on disk, LeapMux starts a temporary in-process local Hub (private IPC socket, no TCP port) and removes the ephemeral remote state (`~/.local/share/leapmux/ssh-worker/ephemeral/<run-id>/`) when the command exits. Supported standalone commands are `file` (except `open`/`set`), `git`, `worktree`, `tunnel`, `skill`, `worker list|get|info|ping`, Worker `rpc`, and `--wait` runs (`agent open --wait`, `terminal open --wait`). Commands that require a persistent Hub (`tree`, `workspace *`, `tab *`, `agent list`, `ssh *`, or `agent open` without `--wait`) refuse standalone mode.
+- **Inside a managed tab:** Commands inside a tab resolve `--ssh` only against SSH hosts that are already connected. Only `leapmux ssh list` and `leapmux ssh get` run inside a tab; every other `leapmux ssh` subcommand (including `test` and `config list`) is refused.
 
 ## Output, exit codes, and safety guards
 
@@ -179,8 +181,8 @@ The Worker prepends its linked `leapmux`/`lmx` directory onto `PATH`, and newer 
 Each Worker dials out to your Hub over WebSocket and establishes end-to-end encrypted channels; the CLI and browser verify each Worker's identity using trust-on-first-use (TOFU) key pinning.
 
 - **Managing CLI key pins:** Use `leapmux worker pins list`, `get <worker>`, and `remove <worker>` (stored alongside your Hub credentials). A key mismatch aborts the connection immediately; verify the presented fingerprint against the Worker's startup log over an independent channel before removing a pin.
-- **Desktop app tunnels:** In **LeapMux Desktop**, right-click any online Worker you own in the left sidebar and choose **Add tunnel...** (or **Delete all desktop tunnels...**) to open a loopback **port-forward** (maps a local loopback port to a target host/port reachable from the Worker) or a local **SOCKS5** proxy (default `127.0.0.1:1080`, dialing destinations through the Worker). Desktop tunnels share the browser's trusted Worker key pin and stop immediately if the key changes.
-- **CLI tunnels:** Forward TCP ports or pipe stdio directly over a Worker's encrypted channel:
+- **Desktop app tunnels:** In **LeapMux Desktop**, right-click any online Worker you own in the left sidebar and choose **Add tunnel...** (or **Delete all desktop tunnels...**) to open a loopback **Port forwarding** rule (maps a local loopback port to a target host/port reachable from the Worker) or a local **SOCKS5** proxy (default `127.0.0.1:1080`, dialing destinations through the Worker). Desktop tunnels share the browser's trusted Worker key pin and stop immediately if the key changes.
+- **CLI tunnels (distinct from an SSH bridge):** `leapmux tunnel` forwards your own TCP ports or pipes stdio through an already connected Worker's encrypted channel (whereas `leapmux ssh bridge` carries a remote Worker's Hub connection over OpenSSH). You can even use `leapmux tunnel connect` as an OpenSSH `ProxyCommand` to reach an SSH server on a Worker behind NAT:
 
 ```bash
 # Forward local port 5432 to Postgres on a remote Worker

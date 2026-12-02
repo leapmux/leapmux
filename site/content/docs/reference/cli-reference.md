@@ -176,7 +176,7 @@ Standalone outbound-only Worker (`daemon worker register` once, then `start`/`re
 | `--name` | hostname | Worker display name. |
 | `--data-dir` / `--config` | `~/.config/leapmux/worker` (`worker.yaml`) | Data dir (`state.json`, `worker.db`) and config file. |
 | `--encryption-mode` / `--use-login-shell` / `--log-level` | `post-quantum` / `true` / `info` | E2EE mode, login-shell wrap, log level. |
-| `--ssh-enabled` | `true` (`false` on SSH-bootstrapped remote Workers) | Allow this Worker to supervise OpenSSH connections and serve SSH host management over E2EE. |
+| `--ssh-enabled` | `true` (standalone Workers only) | Allow this standalone Worker to supervise OpenSSH connections and serve SSH host management over E2EE (bundled Solo/Dev and Desktop local Workers always enable SSH; SSH-bootstrapped remote Workers always pass `--ssh-enabled=false`). |
 | `--max-incomplete-chunked` | `0` (`4`) | Max in-flight chunked sequences per channel. |
 | `--max-message-size` | `0` (`16 MiB`) | Max payload size in bytes. |
 | `--agent-startup-timeout` / `--api-timeout` | `5m` / `10s` | Agent startup and JSON-RPC timeouts. |
@@ -234,7 +234,8 @@ Hub modes (`hub`, `solo`, `dev`) read `LEAPMUX_HUB_*`; standalone Workers read `
 | `LEAPMUX_SSH_CONFIG` | Override OpenSSH config path read during SSH host discovery and connections. |
 | `LEAPMUX_SSH_KNOWN_HOSTS` | Override OpenSSH `UserKnownHostsFile` path used for SSH host-key verification and trust. |
 | `LEAPMUX_SSH_WORKER_BINARY` | Local Worker binary path that preempts cached and downloaded binaries during SSH bootstrap. |
-| `LEAPMUX_SSH_RELEASE_INDEX_URL` | Override HTTPS release index URL used to download remote Worker binaries during SSH bootstrap. |
+| `LEAPMUX_RELEASES_URL` | Override HTTPS releases base URL used to download remote Worker binaries during SSH bootstrap (default `https://leapmux.dev/releases`; HTTP URLs are refused). |
+| `LEAPMUX_CHANNEL` | Release channel selected during SSH bootstrap (`default`, `stable`, or `prerelease`). |
 | `LEAPMUX_CONTROL_CONFIG_DIR` | Override credential/context/pin dir (default `$XDG_CONFIG_HOME/leapmux/control`, `%APPDATA%\leapmux\control`, or `~/.config/leapmux/control`). |
 | `XDG_CONFIG_HOME` | POSIX base config dir when `LEAPMUX_CONTROL_CONFIG_DIR` is unset. |
 | `LEAPMUX_CONTROL_NO_PROMPT` | Disable interactive step-up elevation prompts. |
@@ -267,7 +268,7 @@ Missing YAML config files are skipped silently.
 | `hub` | `~/.config/leapmux/hub/hub.yaml` | `~/.config/leapmux/hub` |
 | `worker` | `~/.config/leapmux/worker/worker.yaml` | `~/.config/leapmux/worker` |
 | `dev` | `~/.config/leapmux/dev/dev.yaml` | `~/.config/leapmux/dev` (`hub/`, `worker/`) |
-| `control` | `<ConfigDir>/credentials/<hub-key>.json` (`0600`), `context.json`, `<hub-key>/pins.json` | — |
+| `control` | `<ConfigDir>/credentials/<hub-key>.json` (`0600`), `context.json`, `ssh-hosts.json` (`0600`), `<hub-key>/pins.json` | — |
 
 **Managed files inside `<data-dir>`** (internal schema — use `status --json` in scripts, and see [Managing Workers](/docs/admin/managing-workers/) for backups):
 

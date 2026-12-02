@@ -16,7 +16,7 @@ export const CLIP_MEDIA_NAMES: Readonly<Record<ClipKey, string>> = {
   fleet: 'agent-fleet',
   parallel: 'parallel-worktrees',
   tiling: 'tiling-floating-layout',
-  workers: 'remote-workers-tunnels',
+  workers: 'remote-workers-ssh',
   queue: 'input-queue-steering',
   navigation: 'transcript-navigation',
 }
@@ -46,6 +46,7 @@ export type ScreenshotGroup
     | 'oauth-consent'
     | 'worker-key-mismatch'
     | 'launcher-view'
+    | 'ssh-hosts'
 
 /** Every screenshot base name written by generate-site-media.ts, grouped by capture stage. */
 export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string[]>> = {
@@ -126,6 +127,14 @@ export const SCREENSHOT_GROUPS: Readonly<Record<ScreenshotGroup, readonly string
   'launcher-view': [
     'launcher-view',
   ],
+  'ssh-hosts': [
+    'ssh-host-dialog',
+    'ssh-host-key-verify',
+    'ssh-host-key-changed',
+    'workers-sidebar-ssh',
+    'worker-selector-ssh',
+    'ssh-setup-desktop',
+  ],
 }
 
 const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
@@ -143,6 +152,7 @@ const GROUP_NEEDS_MAIN_WORKSPACE: Readonly<Record<ScreenshotGroup, boolean>> = {
   'oauth-consent': false,
   'worker-key-mismatch': true,
   'launcher-view': false,
+  'ssh-hosts': false,
 }
 
 const SCREENSHOT_TO_GROUP = new Map<string, ScreenshotGroup>()
@@ -188,6 +198,7 @@ export interface MediaSelectionPlan {
   clips: readonly ClipKey[]
   needsMainWorkspace: boolean
   needsQueuePrep: boolean
+  needsSshFixture: boolean
   needsVideoBrowser: boolean
 }
 
@@ -242,6 +253,7 @@ function buildPlan(
     || [...groups].some(group => GROUP_NEEDS_MAIN_WORKSPACE[group])
     || clips.some(key => CLIP_NEEDS_MAIN_WORKSPACE[key])
   const needsQueuePrep = clips.includes('queue') && !groups.has('input-queue')
+  const needsSshFixture = groups.has('ssh-hosts') || clips.includes('workers')
   return {
     mode: 'run',
     isFiltered,
@@ -250,6 +262,7 @@ function buildPlan(
     clips,
     needsMainWorkspace,
     needsQueuePrep,
+    needsSshFixture,
     needsVideoBrowser: clips.length > 0,
   }
 }

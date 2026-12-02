@@ -1,6 +1,6 @@
 import type { ChildProcess } from 'node:child_process'
 import type { DevServerHandle } from './devServer'
-import { execFileSync } from 'node:child_process'
+import { execFileSync, spawn } from 'node:child_process'
 import { chmodSync, existsSync, mkdirSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
 import process from 'node:process'
@@ -11,7 +11,7 @@ import { API_POLL_INTERVAL_MS, getTestChannel } from './api'
 import { cleanupOnFailure, finishCleanup } from './cleanup'
 import { startDevServer, stopDevServer } from './devServer'
 import { stopProcess } from './process'
-import { spawnTestProcess } from './processRegistry'
+import { trackProcess } from './processRegistry'
 import { createTestDirectory } from './runDirectory'
 import { getGlobalState } from './server'
 import { initGitRepo } from './worktree'
@@ -29,6 +29,56 @@ interface ReadyPayload {
   key_path: string
   remote_home: string
   user: string
+}
+
+export interface SshTestDaemonOptions {
+  /** Dedicated work directory that holds the compiled sshtestd, remoteHome, and disposable SSH files. */
+  workDir: string
+  /** Path to the pre-built leapmux binary uploaded by gateway Workers and used to stop detached daemons. */
+  binaryPath: string
+  /** Environment variables forwarded into remote SSH exec sessions (HOME is always replaced with remoteHome). */
+  agentEnv?: Record<string, string>
+  /** SSH username accepted by sshtestd (default: "testuser"). */
+  user?: string
+  /** Concrete Host aliases written into disposable ssh_config (default: ["gpu-box", "staging-box"]). */
+  aliases?: readonly string[]
+  /** When true, each alias gets its own HostKeyAlias (<alias>.internal) so aliases have independent known_hosts entries. */
+  distinctHostKeyAliases?: boolean
+  /** Repository directory name created inside remoteHome (default: "repo"). */
+  repoName?: string
+  /** Optional directory where the child PID registry file lives (defaults to workDir). */
+  trackDir?: string
+  /** When true, writes minimal .zshrc and .bashrc in remoteHome so remote PTY prompts never leak the local machine name. */
+  cleanShellPrompt?: boolean
+}
+
+export interface SshTestDaemonHandle {
+  /** Loopback host:port where sshtestd listens. */
+  addr: string
+  /** SSH username configured in sshtestd. */
+  sshUser: string
+  /** Initial Ed25519 SHA-256 host key fingerprint reported by sshtestd. */
+  hostKeyFingerprint: string
+  /** Path to the disposable OpenSSH config file (never developer ~/.ssh/config). */
+  sshConfigPath: string
+  /** Path to the disposable OpenSSH known_hosts file (never developer ~/.ssh/known_hosts). */
+  knownHostsPath: string
+  /** Remote HOME directory served by sshtestd. */
+  remoteHome: string
+  /** Initialized Git repository inside remoteHome with committed and modified files. */
+  remoteRepoDir: string
+  /** Environment variables to pass to a gateway Worker so it uses this disposable SSH fixture. */
+  workerEnv: Record<string, string>
+  /** Rotate the sshtestd host key via its loopback control endpoint and return the new fingerprint. */
+  rotateHostKey: () => Promise<string>
+  /** Truncate the disposable known_hosts file so subsequent connections trigger first-contact TOFU. */
+  resetKnownHosts: () => void
+  /** Write a disposable OpenSSH config file pointing the given aliases at this sshtestd instance. */
+  writeConfigForAliases: (configPath: string, aliases: readonly string[]) => void
+  /** Stop any detached remote Worker daemons spawned inside remoteHome. */
+  stopDetachedWorkers: () => void
+  /** Stop sshtestd and any detached remote Workers (does not delete workDir). */
+  stop: () => Promise<void>
 }
 
 export interface SshFixtureHandle extends DevServerHandle {
@@ -143,10 +193,18 @@ function stopDetachedRemoteWorkers(binaryPath: string, remoteHome: string): void
   }
 }
 
-function createRemoteGitRepo(remoteHome: string): string {
-  const repoDir = join(remoteHome, 'repo')
+function createRemoteGitRepo(remoteHome: string, repoName = 'repo'): string {
+  const repoDir = join(remoteHome, repoName)
   mkdirSync(repoDir, { recursive: true })
   initGitRepo(repoDir)
+  if (repoName === 'ml-service') {
+    writeFileSync(join(repoDir, 'train.py'), 'def train_epoch(batch_size: int = 64) -> float:\n    return 0.042\n')
+    writeFileSync(join(repoDir, 'config.yaml'), 'model: resnet50\nbatch_size: 64\nprecision: bf16\n')
+    execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'pipe' })
+    execFileSync('git', ['commit', '-m', 'initial training config'], { cwd: repoDir, stdio: 'pipe' })
+    writeFileSync(join(repoDir, 'config.yaml'), 'model: resnet50\nbatch_size: 128\nprecision: bf16\n')
+    return repoDir
+  }
   writeFileSync(join(repoDir, 'README.md'), '# Remote SSH Repo\n\nCommitted baseline.\n')
   writeFileSync(join(repoDir, 'notes.txt'), 'original remote line\n')
   execFileSync('git', ['add', '.'], { cwd: repoDir, stdio: 'pipe' })
@@ -228,23 +286,143 @@ function writeDisposableSshConfig(
   knownHostsPath: string,
   ready: ReadyPayload,
   aliases: readonly string[],
+  distinctHostKeyAliases = false,
 ): void {
   const sep = ready.addr.lastIndexOf(':')
   const host = ready.addr.slice(0, sep)
   const port = ready.addr.slice(sep + 1)
-  const blocks = aliases.map(alias => [
-    `Host ${alias}`,
-    `  HostName ${host}`,
-    `  Port ${port}`,
-    `  User ${ready.user}`,
-    `  IdentityFile "${ready.key_path}"`,
-    '  IdentitiesOnly yes',
-    '  BatchMode yes',
-    '  ControlMaster no',
-    `  UserKnownHostsFile "${knownHostsPath}"`,
-    '',
-  ].join('\n'))
+  const blocks = aliases.map((alias) => {
+    const lines = [
+      `Host ${alias}`,
+      `  HostName ${host}`,
+      `  Port ${port}`,
+      `  User ${ready.user}`,
+      `  IdentityFile "${ready.key_path}"`,
+      '  IdentitiesOnly yes',
+      '  BatchMode yes',
+      '  ControlMaster no',
+      `  UserKnownHostsFile "${knownHostsPath}"`,
+    ]
+    if (distinctHostKeyAliases)
+      lines.push(`  HostKeyAlias ${alias}.internal`)
+    lines.push('')
+    return lines.join('\n')
+  })
   writeFileSync(configPath, blocks.join('\n'), { mode: 0o600 })
+}
+
+/**
+ * Start a standalone in-process OpenSSH test daemon (`sshtestd`) with a
+ * disposable `ssh_config`, `known_hosts`, and isolated `remoteHome` repository.
+ * Shared by both E2E specs (`startSshFixture`) and the site media generator.
+ */
+export async function startSshTestDaemon(options: SshTestDaemonOptions): Promise<SshTestDaemonHandle> {
+  const workDir = options.workDir
+  mkdirSync(workDir, { recursive: true })
+  const remoteHome = join(workDir, 'remote-home')
+  const sshConfigPath = join(workDir, 'ssh_config')
+  const knownHostsPath = join(workDir, 'known_hosts')
+  const keyOutPath = join(workDir, 'id_ed25519')
+  const envFilePath = join(workDir, 'agent-env.json')
+  const aliases = options.aliases ?? ['gpu-box', 'staging-box']
+  const sshUser = options.user ?? 'testuser'
+  const distinctHostKeyAliases = options.distinctHostKeyAliases ?? false
+
+  let sshtestdProc: ChildProcess | undefined
+
+  const stopDetachedWorkers = () => {
+    stopDetachedRemoteWorkers(options.binaryPath, remoteHome)
+  }
+
+  const stop = async () => {
+    try {
+      if (sshtestdProc)
+        await stopProcess(sshtestdProc)
+    }
+    finally {
+      stopDetachedWorkers()
+    }
+  }
+
+  return cleanupOnFailure(async () => {
+    const sshtestdBin = buildSshTestDaemonBinary(workDir)
+    mkdirSync(remoteHome, { recursive: true })
+    const remoteRepoDir = createRemoteGitRepo(remoteHome, options.repoName ?? 'repo')
+    if (options.cleanShellPrompt) {
+      const promptHost = aliases[0] ?? 'devbox'
+      writeFileSync(join(remoteHome, '.zshrc'), `PROMPT='dev@${promptHost} %1~ %# '\nunset RPROMPT\n`, { mode: 0o644 })
+      writeFileSync(join(remoteHome, '.bashrc'), `PS1='dev@${promptHost} \\W $ '\n`, { mode: 0o644 })
+      writeFileSync(join(remoteHome, '.bash_profile'), '[ -f ~/.bashrc ] && . ~/.bashrc\n', { mode: 0o644 })
+    }
+    const resetKnownHosts = () => {
+      writeFileSync(knownHostsPath, '', { mode: 0o600 })
+      if (process.platform !== 'win32')
+        chmodSync(knownHostsPath, 0o600)
+    }
+    resetKnownHosts()
+
+    const forwardedEnv: Record<string, string> = {}
+    for (const [k, v] of Object.entries(options.agentEnv ?? {})) {
+      const upper = k.toUpperCase()
+      if (upper === 'HOME' || upper === 'ZDOTDIR')
+        continue
+      forwardedEnv[k] = v
+    }
+    forwardedEnv.ZDOTDIR = remoteHome
+    writeFileSync(envFilePath, JSON.stringify(forwardedEnv, null, 2), { mode: 0o600 })
+
+    sshtestdProc = spawn(sshtestdBin, [
+      '--remote-home',
+      remoteHome,
+      '--env-file',
+      envFilePath,
+      '--key-out',
+      keyOutPath,
+      '--user',
+      sshUser,
+    ], {
+      stdio: ['ignore', 'pipe', 'pipe'],
+      env: process.env,
+    })
+    trackProcess(options.trackDir ?? workDir, sshtestdProc)
+
+    const ready = await readReadyLine(sshtestdProc)
+    writeDisposableSshConfig(sshConfigPath, knownHostsPath, ready, aliases, distinctHostKeyAliases)
+
+    const rotateHostKey = async (): Promise<string> => {
+      const response = await fetch(`${ready.control_url}/rotate-host-key`, { method: 'POST' })
+      if (!response.ok)
+        throw new Error(`POST /rotate-host-key failed with HTTP ${response.status}: ${await response.text()}`)
+      const body = await response.json() as { host_key_fingerprint?: string }
+      if (!body.host_key_fingerprint)
+        throw new Error('POST /rotate-host-key returned no host_key_fingerprint')
+      return body.host_key_fingerprint
+    }
+
+    const writeConfigForAliases = (configPath: string, nextAliases: readonly string[]): void => {
+      writeDisposableSshConfig(configPath, knownHostsPath, ready, nextAliases, distinctHostKeyAliases)
+    }
+
+    return {
+      addr: ready.addr,
+      sshUser: ready.user,
+      hostKeyFingerprint: ready.host_key_fingerprint,
+      sshConfigPath,
+      knownHostsPath,
+      remoteHome,
+      remoteRepoDir,
+      workerEnv: {
+        LEAPMUX_SSH_WORKER_BINARY: options.binaryPath,
+        LEAPMUX_SSH_CONFIG: sshConfigPath,
+        LEAPMUX_SSH_KNOWN_HOSTS: knownHostsPath,
+      },
+      rotateHostKey,
+      resetKnownHosts,
+      writeConfigForAliases,
+      stopDetachedWorkers,
+      stop,
+    }
+  }, stop)
 }
 
 /**
@@ -258,15 +436,10 @@ function writeDisposableSshConfig(
 export async function startSshFixture(): Promise<SshFixtureHandle> {
   const globalState = getGlobalState()
   const workDir = createTestDirectory('leapmux-ssh-e2e-')
-  const remoteHome = join(workDir, 'remote-home')
-  const sshConfigPath = join(workDir, 'ssh_config')
-  const knownHostsPath = join(workDir, 'known_hosts')
-  const keyOutPath = join(workDir, 'id_ed25519')
-  const envFilePath = join(workDir, 'agent-env.json')
   const alias = 'gpu-box'
   const secondaryAlias = 'staging-box'
 
-  let sshtestdProc: ChildProcess | undefined
+  let daemon: SshTestDaemonHandle | undefined
   let devServer: DevServerHandle | undefined
 
   const cleanup = async () => {
@@ -279,90 +452,43 @@ export async function startSshFixture(): Promise<SshFixtureHandle> {
         devServer
           ? stopDevServer(devServer)
           : Promise.resolve(),
-        sshtestdProc
-          ? stopProcess(sshtestdProc)
+        daemon
+          ? daemon.stop()
           : Promise.resolve(),
       ])
     }
     finally {
-      try {
-        stopDetachedRemoteWorkers(globalState.binaryPath, remoteHome)
-      }
-      finally {
-        rmSync(workDir, { recursive: true, force: true })
-      }
+      rmSync(workDir, { recursive: true, force: true })
     }
   }
 
   return cleanupOnFailure(async () => {
-    const sshtestdBin = buildSshTestDaemonBinary(workDir)
-    mkdirSync(remoteHome, { recursive: true })
-    const remoteRepoDir = createRemoteGitRepo(remoteHome)
-    writeFileSync(knownHostsPath, '', { mode: 0o600 })
-    if (process.platform !== 'win32')
-      chmodSync(knownHostsPath, 0o600)
-
-    const forwardedEnv: Record<string, string> = {}
-    for (const [k, v] of Object.entries(globalState.agentEnv)) {
-      if (k.toUpperCase() === 'HOME')
-        continue
-      forwardedEnv[k] = v
-    }
-    writeFileSync(envFilePath, JSON.stringify(forwardedEnv, null, 2), { mode: 0o600 })
-
-    sshtestdProc = spawnTestProcess(sshtestdBin, [
-      '--remote-home',
-      remoteHome,
-      '--env-file',
-      envFilePath,
-      '--key-out',
-      keyOutPath,
-      '--user',
-      'testuser',
-    ], {
-      stdio: ['ignore', 'pipe', 'pipe'],
-      env: process.env,
+    daemon = await startSshTestDaemon({
+      workDir,
+      trackDir: globalState.tmpDir,
+      binaryPath: globalState.binaryPath,
+      agentEnv: globalState.agentEnv,
+      aliases: [alias, secondaryAlias],
     })
-
-    const ready = await readReadyLine(sshtestdProc)
-    writeDisposableSshConfig(sshConfigPath, knownHostsPath, ready, [alias, secondaryAlias])
 
     devServer = await startDevServer({
       dataDirPrefix: 'leapmux-e2e-ssh-hub',
-      env: {
-        LEAPMUX_SSH_WORKER_BINARY: globalState.binaryPath,
-        LEAPMUX_SSH_CONFIG: sshConfigPath,
-        LEAPMUX_SSH_KNOWN_HOSTS: knownHostsPath,
-      },
+      env: daemon.workerEnv,
     })
     await waitForWorkerSshEnabled(devServer.hubUrl, devServer.adminToken, devServer.workerId)
-
-    const rotateHostKey = async (): Promise<string> => {
-      const response = await fetch(`${ready.control_url}/rotate-host-key`, { method: 'POST' })
-      if (!response.ok)
-        throw new Error(`POST /rotate-host-key failed with HTTP ${response.status}: ${await response.text()}`)
-      const body = await response.json() as { host_key_fingerprint?: string }
-      if (!body.host_key_fingerprint)
-        throw new Error('POST /rotate-host-key returned no host_key_fingerprint')
-      return body.host_key_fingerprint
-    }
-
-    const writeConfigForAliases = (configPath: string, aliases: readonly string[]): void => {
-      writeDisposableSshConfig(configPath, knownHostsPath, ready, aliases)
-    }
 
     return {
       ...devServer,
       alias,
       secondaryAlias,
-      hostKeyFingerprint: ready.host_key_fingerprint,
-      sshConfigPath,
-      knownHostsPath,
-      remoteHome,
-      remoteRepoDir,
-      sshUser: ready.user,
-      rotateHostKey,
-      writeConfigForAliases,
+      hostKeyFingerprint: daemon.hostKeyFingerprint,
+      sshConfigPath: daemon.sshConfigPath,
+      knownHostsPath: daemon.knownHostsPath,
+      remoteHome: daemon.remoteHome,
+      remoteRepoDir: daemon.remoteRepoDir,
+      sshUser: daemon.sshUser,
+      rotateHostKey: daemon.rotateHostKey,
+      writeConfigForAliases: daemon.writeConfigForAliases,
       stop: cleanup,
     }
   }, cleanup)

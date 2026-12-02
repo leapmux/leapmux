@@ -2,7 +2,7 @@
 title: "Settings & Preferences"
 description: "Configure LeapMux in the Preferences dialog: account, apps, themes, fonts, notifications, chat, terminal, desktop app behavior, files, shortcuts, and device overrides."
 type: docs
-weight: 11
+weight: 12
 ---
 
 All personal and device preferences live in the searchable **Preferences** dialog. Open it from the avatar menu (**Preferences...**), the macOS desktop menu bar, or by pressing `⌘,` / `Ctrl+,`. Press `Esc` or click outside the modal to close it.
@@ -77,7 +77,7 @@ These settings control chat display, composer behavior, and Worker-installed Age
 
 Shown in **LeapMux Desktop** only (hidden in web browsers). Five rows are dual-tier, and Distributed mode adds one device-local row for running a local Worker on your workstation:
 
-- **Run local Worker on this device** *(Distributed mode only, device-local, default **Off**)* — runs an embedded local Worker inside LeapMux Desktop for your signed-in account (stored in a per-Hub, per-user isolated data directory). Use it to run local coding agents, terminals, and SSH host connections from your workstation against a remote Hub. You can also turn it on directly from **Connect SSH host**, **Register worker**, **New Workspace**, **New Agent**, or **New Terminal** when no Worker is online. Displays live connection status, prompts for macOS Full Disk Access if missing, and asks for two-click confirmation before stopping active agents or terminal processes when you toggle it off, sign out, switch modes, or quit.
+- **Run local Worker on this device** *(Distributed mode only, device-local, default **Off**)* — runs an embedded local Worker inside LeapMux Desktop for your signed-in account (stored in a per-Hub, per-user isolated data directory) with SSH gateway support always enabled. Use it to run local coding agents, terminals, and [SSH host](/docs/using/ssh-hosts/) connections from your workstation against a remote Hub. You can also turn it on inline from **Connect SSH host** (when no SSH-capable Worker is online), **Register worker** (via **Use this computer instead? → Run local Worker** whenever it is disabled), or **New workspace**, **New agent**, and **New terminal** (when no Worker is online). Turning it off, signing out, switching modes, or quitting stops the local Worker (with two-click confirmation if agents or terminals are active) and disconnects its bridged SSH hosts. On macOS, Desktop prompts for Full Disk Access if needed to browse protected folders.
 - **Tray icon** (Linux/Windows) / **Menu bar icon** (macOS) — default **Off**. Keeps LeapMux accessible when no window is open. On Linux, requires `libayatana-appindicator3`; if unavailable, closing and minimizing keep standard window behavior.
 - **When you close the window** — **Hide to the tray / menu bar** (default) or **Quit LeapMux** (shown when the tray icon is enabled).
 - **When you minimize the window** — **Keep in the taskbar / Dock** (default) or **Hide to the tray / menu bar** (shown when the tray icon is enabled).

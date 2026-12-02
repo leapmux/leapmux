@@ -4,6 +4,7 @@
  */
 
 import type { Browser, BrowserContext, Locator, Page } from '@playwright/test'
+import type { SshTestDaemonHandle } from '../tests/e2e/helpers/sshFixture'
 import type { FixtureRepos } from './siteFixtures'
 import type { ClipRect } from './sitePageHelpers'
 import type { RecorderOutputs } from './siteVideoRecorder'
@@ -21,7 +22,7 @@ import { tabIdSelector } from '../tests/e2e/helpers/tabSelectors'
 import { chatScrollContainer, visibleOnly } from '../tests/e2e/helpers/ui'
 import { waitForAgentStartupViaAPI } from '../tests/e2e/helpers/workerTabs'
 import { FLEET_AGENTS, TRANSCRIPT_NAV_PROMPT_COUNT, TRANSCRIPT_NAV_TURNS, WORKSPACE_TAB_TURNS } from './siteFleetScript'
-import { activeTab, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, hideSiteMediaTooltips, installRegisterWorkerRoutes, lightScrollRail, locatorIsEnabledQuick, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, parseSessionCookie, presentWorkerAsLinuxHost, requireBox, requireTileId, resetLeftSidebarScroll, seedTranscriptNavSteps, sendToTile, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, usePlainBusyText, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady } from './sitePageHelpers'
+import { activeTab, cleanupSshHostsOnGateway, CLIP_VIEWPORT, closeQuakeTerminal, composer, execFileAsync, hideSiteMediaTooltips, lightScrollRail, locatorIsEnabledQuick, MOD_KEY, openFileTabInTile, openQuakeTerminalForDemo, OUT_DIR, parseSessionCookie, presentSshMediaFixture, requireBox, requireTileId, resetLeftSidebarScroll, seedTranscriptNavSteps, sendToTile, settleSyntaxColors, tileAnswered, typeComposerAndSend, unionRects, usePlainBusyText, VIDEOS_OUT_DIR, waitFor, waitForLayoutSaved, waitForTheme, waitForTileAnswer, waitForTranscriptNavRailReady, warmSshRemoteBinaryCache } from './sitePageHelpers'
 import { SiteVideoRecorder } from './siteVideoRecorder'
 
 /**
@@ -633,90 +634,239 @@ export async function captureRemoteWorkersClip(
   videoBrowser: Browser,
   hubUrl: string,
   adminToken: string,
+  gatewayWorkerId: string,
   wsMain: string,
+  sshDaemon: SshTestDaemonHandle,
   runDir: string,
 ): Promise<void> {
   if (!await hasFfmpeg())
     return
+
+  // Pre-warm the remote override binary cache once so both light and dark takes
+  // perform genuine first-contact TOFU verification and Worker registration
+  // without stalling on binary upload.
+  await cleanupSshHostsOnGateway(hubUrl, adminToken, gatewayWorkerId, sshDaemon)
+  await warmSshRemoteBinaryCache(hubUrl, adminToken, gatewayWorkerId, sshDaemon, 'ml-train')
+
   for (const theme of ['light', 'dark'] as const) {
     const workDir = join(runDir, `clip-workers-${theme}`)
     const { ctx, page: p } = await openVideoPage(videoBrowser, hubUrl, adminToken, theme)
+    let openedRemoteTermId: string | undefined
     try {
-      await installRegisterWorkerRoutes(p)
-      await presentWorkerAsLinuxHost(p, 'gpu-devbox')
+      await presentSshMediaFixture(p, {
+        sshAddr: sshDaemon.addr,
+        sshUser: sshDaemon.sshUser,
+        displayUser: 'dev',
+        defaultHost: 'ml-train.internal',
+        workerNames: ['gpu-devbox', 'ml-train'],
+      })
       await p.goto('/', { waitUntil: 'domcontentloaded' })
       const mainRow = p.locator(`[data-testid="workspace-item-${wsMain}"]:visible`).first()
       await mainRow.waitFor({ state: 'visible', timeout: 25_000 })
       if (await mainRow.getAttribute('data-active') !== 'true')
         await mainRow.getByTestId('workspace-title').click()
+
+      const workersHeader = p.locator('[data-testid="section-header-workers"]:visible').first()
+      await workersHeader.waitFor({ state: 'visible', timeout: 15_000 })
+      if (await workersHeader.evaluate(el => el.hasAttribute('data-closed')))
+        await workersHeader.locator('> [role="button"]').click()
       const gpuRow = p.locator('[data-testid="worker-row"]:visible').filter({ hasText: 'gpu-devbox' }).first()
       await gpuRow.waitFor({ state: 'visible', timeout: 20_000 })
 
-      const outputs = clipOutputs('remote-workers-tunnels', theme)
+      const outputs = clipOutputs('remote-workers-ssh', theme)
       // Start the pointer inside the left sidebar above Workers so its first move never sweeps
       // across Tile 0's scroll rail at viewport center (which would flash the Hover Lens).
       const recorder = await startClipRecording(p, outputs, theme, workDir, 300, { x: 140, y: 520 })
-      await recorder.wait(600)
+      await recorder.wait(800)
 
-      // Zoom onto the Workers sidebar and open the gpu-devbox context menu.
+      // Beat 2: Zoom onto the Workers section (showing outbound gpu-devbox online) and click Connect SSH host.
       const gpuBox = await requireBox(gpuRow, 'gpu-devbox row')
       await recorder.zoomToRect(
         {
           x: 0,
-          y: Math.max(0, gpuBox.y - 90),
+          y: Math.max(0, gpuBox.y - 96),
           width: Math.max(360, gpuBox.width + 140),
           height: 300,
         },
-        { padding: 36, maxZoom: 1.75, transitionMs: 450 },
+        { padding: 32, maxZoom: 1.75, transitionMs: 420 },
       )
-      await recorder.hoverLocator(gpuRow)
-      await recorder.clickLocator(gpuRow.locator('[aria-expanded]').first())
-      await p.getByRole('menuitem', { name: 'Deregister...', exact: true }).first().waitFor({ state: 'visible', timeout: 10_000 })
-      // Long enough to read the four facts of the Worker at the top of the menu.
-      await recorder.wait(1600)
-      await p.keyboard.press('Escape')
-      await recorder.wait(400)
+      const connectSshBtn = p.locator('[data-testid="sidebar-connect-ssh"]:visible').first()
+      await recorder.clickLocator(connectSshBtn)
 
-      // Open the Register worker dialog and pan to its title, its POSIX/PowerShell toggle, and
-      // its registration commands (cropping the bottom button row so the commands are large and
-      // legible).
-      await recorder.clickLocator(p.locator('[data-testid="sidebar-register-worker"]:visible').first())
-      const regDialog = p.getByRole('dialog', { name: 'Register worker' })
-      await regDialog.waitFor({ state: 'visible', timeout: 10_000 })
-      await regDialog.getByTestId('registration-command').waitFor({ state: 'visible', timeout: 10_000 })
-      const regDialogBox = await requireBox(regDialog, 'register worker dialog')
+      // Beat 3: Pick ml-train from ~/.ssh/config and click Save & connect.
+      const sshDialog = p.locator('[data-testid="ssh-host-dialog"]').first()
+      await sshDialog.waitFor({ state: 'visible', timeout: 10_000 })
+      const mlAlias = sshDialog.locator('[data-testid="ssh-config-host-ml-train"]').first()
+      await mlAlias.waitFor({ state: 'visible', timeout: 15_000 })
+      const sshDialogBox = await requireBox(sshDialog, 'connect SSH host dialog')
+      await recorder.zoomToRect(sshDialogBox, { padding: 24, maxZoom: 1.45, transitionMs: 420 })
+      await recorder.clickLocator(mlAlias)
+      await recorder.wait(450)
+      await recorder.clickLocator(sshDialog.locator('[data-testid="ssh-host-save-connect"]'))
+
+      // Beat 4: First-contact OpenSSH TOFU verification — dwell on fingerprint, then click Trust & connect.
+      const keyDialog = p.locator('[data-testid="ssh-host-key-dialog"]').first()
+      await keyDialog.waitFor({ state: 'visible', timeout: 20_000 })
+      await keyDialog.locator('[data-testid="ssh-host-key-fingerprint"]').waitFor({ state: 'visible', timeout: 10_000 })
+      const keyDialogBox = await requireBox(keyDialog, 'verify SSH host key dialog')
+      await recorder.zoomToRect(keyDialogBox, { padding: 28, maxZoom: 1.55, transitionMs: 320 })
+      await recorder.wait(1200)
+      await recorder.clickLocator(keyDialog.locator('[data-testid="ssh-host-key-trust"]'))
+
+      // Beat 5: Pan to the Workers sidebar as zero-install bootstrap completes so the viewer watches
+      // ml-train (connected SSH badge) appear alongside outbound gpu-devbox.
+      await sshDialog.waitFor({ state: 'hidden', timeout: 30_000 })
       await recorder.zoomToRect(
         {
-          x: regDialogBox.x + 12,
-          y: regDialogBox.y + 8,
-          width: regDialogBox.width - 24,
-          height: Math.round(regDialogBox.height * 0.68),
+          x: 0,
+          y: Math.max(0, gpuBox.y - 120),
+          width: Math.max(360, gpuBox.width + 140),
+          height: 310,
         },
-        { padding: 20, maxZoom: 1.65, transitionMs: 480 },
+        { padding: 28, maxZoom: 1.75, transitionMs: 420 },
       )
-      await recorder.wait(900)
+      const mlRow = p.locator('[data-testid="worker-row"][data-ssh-host-id]:visible').filter({ hasText: 'ml-train' }).first()
+      await mlRow.waitFor({ state: 'visible', timeout: 25_000 })
+      await mlRow.locator('[data-testid="worker-ssh-badge"]').waitFor({ state: 'visible', timeout: 15_000 })
+      await recorder.wait(1100)
 
-      const psTab = regDialog.getByRole('radio', { name: 'PowerShell' })
-      if (await psTab.isVisible().catch(() => false)) {
-        await recorder.clickLocator(psTab)
-        await recorder.wait(950)
-      }
-      const posixTab = regDialog.getByRole('radio', { name: 'POSIX' })
-      if (await posixTab.isVisible().catch(() => false)) {
-        await recorder.clickLocator(posixTab)
-        await recorder.wait(650)
-      }
+      // Beat 6: Open New terminal, choose ml-train in the Worker selector, open in ml-service, and
+      // run `git status -sb` to prove live execution on the remote SSH Worker.
+      const firstTile = p.locator('[data-testid="tile"]').first()
+      const tabMoreBtn = firstTile.locator(
+        '[data-testid="tab-more-menu"]:visible, [data-testid="collapsed-new-tab-button"]:visible, [data-testid="collapsed-overflow-button"]:visible',
+      ).first()
+      await recorder.zoomOut({ transitionMs: 320 })
+      await recorder.clickLocator(tabMoreBtn)
+      const newTermItem = p.getByRole('menuitem', { name: /New terminal\.\.\./ }).first()
+      await newTermItem.waitFor({ state: 'visible', timeout: 10_000 })
+      await recorder.clickLocator(newTermItem)
 
-      await recorder.clickLocator(regDialog.getByRole('button', { name: 'Close', exact: true }))
-      await regDialog.waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+      const termDialog = p.getByRole('dialog').filter({
+        has: p.getByTestId('worker-select-menu-trigger'),
+      }).first()
+      await termDialog.waitFor({ state: 'visible', timeout: 10_000 })
+      const termDialogBox = await requireBox(termDialog, 'new terminal dialog')
+      await recorder.zoomToRect(termDialogBox, { padding: 24, maxZoom: 1.28, transitionMs: 360 })
+
+      const workerTrigger = termDialog.getByTestId('worker-select-menu-trigger')
+      await recorder.clickLocator(workerTrigger)
+      const mlOption = termDialog.getByTestId('worker-select-menu').getByRole('menuitemradio').filter({ hasText: 'ml-train' }).first()
+      await mlOption.waitFor({ state: 'visible', timeout: 10_000 })
+      await recorder.wait(450)
+      await recorder.clickLocator(mlOption)
+
+      const titleInput = termDialog.getByTestId('title-input')
+      if (await titleInput.isVisible().catch(() => false))
+        await titleInput.fill('ml-train')
+
+      const homeBtn = termDialog.getByTestId('directory-selector-home')
+      await waitFor('ml-train home directory button enabled', async () => {
+        return !(await homeBtn.isDisabled().catch(() => true))
+      }, 15_000, 150)
+      await recorder.clickLocator(homeBtn)
+      const mlServiceDir = termDialog.getByText('ml-service', { exact: true }).first()
+      await mlServiceDir.waitFor({ state: 'visible', timeout: 15_000 })
+      await termDialog.getByText('Loading...').waitFor({ state: 'hidden', timeout: 5_000 }).catch(() => {})
+      await recorder.clickLocator(mlServiceDir)
+      const pathInput = termDialog.getByPlaceholder('Enter path...')
+      await waitFor('ml-service selected as working directory', async () => {
+        const val = await pathInput.inputValue().catch(() => '')
+        if (val.includes('ml-service'))
+          return true
+        await mlServiceDir.click().catch(() => {})
+        return false
+      }, 10_000, 200)
+      await recorder.wait(250)
+
+      await recorder.clickLocator(termDialog.getByRole('button', { name: 'Create', exact: true }))
+      await termDialog.waitFor({ state: 'hidden', timeout: 15_000 })
+
+      const remotePane = firstTile.locator('[data-terminal-id][data-active="true"]').first()
+      await remotePane.waitFor({ state: 'visible', timeout: 15_000 })
+      const remoteTermId = await remotePane.getAttribute('data-terminal-id')
+      if (!remoteTermId)
+        throw new Error('Remote terminal pane missing data-terminal-id')
+      openedRemoteTermId = remoteTermId
+      const remoteXterm = remotePane.locator('.xterm').first()
+      await remoteXterm.waitFor({ state: 'visible', timeout: 15_000 })
+      const readRemoteTerminalText = () => p.evaluate((id) => {
+        const win = window as unknown as { __getTerminalTextById?: (termId: string) => string }
+        if (typeof win.__getTerminalTextById === 'function')
+          return win.__getTerminalTextById(id)
+        return document.querySelector(`[data-terminal-id="${id}"] .xterm-rows`)?.textContent ?? ''
+      }, remoteTermId)
+      let lastRemoteText = ''
+      try {
+        await waitFor('remote ml-train shell prompt ready', async () => {
+          lastRemoteText = await readRemoteTerminalText()
+          return lastRemoteText.includes('dev@ml-train ml-service')
+        }, 20_000, 150)
+      }
+      catch (err) {
+        throw new Error(`Remote ml-train prompt did not appear (termId=${remoteTermId}, text=${JSON.stringify(lastRemoteText.slice(0, 400))})`, { cause: err })
+      }
+      const tileBox = await requireBox(firstTile, 'remote terminal tile')
+      await recorder.zoomToRect(tileBox, { padding: 20, maxZoom: 1.4, transitionMs: 360 })
+      await remoteXterm.click({
+        position: { x: 40, y: 40 },
+      })
+      await remotePane.locator('.xterm-helper-textarea').first().focus()
+      await p.keyboard.type('git status -sb', { delay: 32 })
+      await p.keyboard.press('Enter')
+      let lastStatusText = ''
+      try {
+        await waitFor('remote git status shows config.yaml', async () => {
+          lastStatusText = await readRemoteTerminalText()
+          return lastStatusText.includes('config.yaml')
+        }, 15_000, 150)
+      }
+      catch (err) {
+        throw new Error(`Remote git status did not print config.yaml (text=${JSON.stringify(lastStatusText.slice(0, 400))})`, { cause: err })
+      }
+      await recorder.wait(1350)
+
+      // Beat 7: Pull back to the full workspace before the 1s crossfade back to frame 0.
       await recorder.zoomOut({ transitionMs: 450 })
       await recorder.wait(550)
 
       await finishClipRecording(recorder, outputs)
-      await p.close()
     }
     finally {
-      await ctx.close()
+      if (openedRemoteTermId) {
+        const remoteTab = p.locator(`[data-testid="tab"]${tabIdSelector(openedRemoteTermId)}`).first()
+        if ((await remoteTab.count()) > 0) {
+          const layoutSaved = waitForLayoutSaved(p)
+          const tabClose = remoteTab.locator('[data-testid="tab-close"]').first()
+          await tabClose.evaluate((el: HTMLElement) => el.click())
+          const confirmDialog = p.locator('dialog[open]').first()
+          if (await confirmDialog.waitFor({ state: 'visible', timeout: 3_000 }).then(() => true, () => false)) {
+            const busyBtn = confirmDialog.locator('[data-testid="busy-tab-close-confirm"]')
+            if (await busyBtn.isVisible().catch(() => false)) {
+              await busyBtn.click()
+            }
+            else {
+              // LastTabCloseDialog uses a two-step ConfirmButton: click once to arm, once to confirm.
+              const closeAnyway = confirmDialog.locator('button[data-variant="danger"]').last()
+              await closeAnyway.click()
+              await p.waitForTimeout(100)
+              if (await confirmDialog.isVisible().catch(() => false))
+                await closeAnyway.click()
+            }
+          }
+          await remoteTab.waitFor({ state: 'detached', timeout: 10_000 })
+          await layoutSaved
+        }
+        const retryTab = p.locator('[data-testid="tile"]').first().locator('[data-testid="tab"]').filter({ hasText: 'Retry jitter' }).first()
+        if ((await retryTab.count()) > 0 && (await retryTab.getAttribute('aria-selected')) !== 'true') {
+          const retrySaved = waitForLayoutSaved(p)
+          await retryTab.evaluate((el: HTMLElement) => el.click())
+          await retrySaved
+        }
+      }
+      await p.close().catch(() => {})
+      await ctx.close().catch(() => {})
+      await cleanupSshHostsOnGateway(hubUrl, adminToken, gatewayWorkerId, sshDaemon)
     }
   }
 }

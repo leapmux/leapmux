@@ -94,9 +94,9 @@ scenes:
     caption: "Preview landmarks on the scroll rail, filter and search in the outline, and return with Back."
   - key: "remote"
     label: "Remote machines"
-    clip: "remote-workers-tunnels"
-    alt: "The menu of a remote Linux machine shows its version and platform, and a dialog shows the command that registers another machine"
-    caption: "Each machine that runs agents appears in the sidebar. One command registers the next one."
+    clip: "remote-workers-ssh"
+    alt: "Connect SSH host picks an SSH alias from local SSH config, confirms its host-key fingerprint, connects the remote Linux machine beside an existing remote devbox, and runs git status in a remote terminal"
+    caption: "Connect any SSH machine with nothing pre-installed, or dial out from machines behind NAT."
 
 differences:
   eyebrow: "Why LeapMux"
@@ -105,13 +105,14 @@ differences:
     - key: "relay"
       title: "Your machines, any browser, and a relay that cannot read your traffic"
       body: >-
-        Agents run where your code lives: your laptop, a devbox behind NAT, or a GPU
-        server. Each machine dials out to your relay server, so it needs no open inbound
-        port. A hybrid post-quantum handshake encrypts everything between your screen and
-        that machine, and the relay forwards ciphertext only.
+        Agents run where your code lives: your laptop, an SSH server with nothing
+        pre-installed, or a devbox behind NAT. Connect over SSH from your desktop, or
+        let a remote machine dial out to your relay server with no open inbound port. A
+        hybrid post-quantum handshake encrypts everything between your screen and that
+        machine, and the relay forwards ciphertext only.
       points:
+        - "Connect over SSH with automatic setup, or dial out from behind NAT"
         - "The relay cannot read chats, terminal output, files, or diffs"
-        - "Remote machines open no inbound port"
         - "You host the relay yourself, or run everything on one machine"
       link:
         label: "What the relay can and cannot see"
@@ -283,7 +284,7 @@ comparison:
         - "A git worktree for each task"
     - label: "Remote machines"
       cells:
-        - "Each machine dials out to your own relay, with end-to-end encryption and no open inbound port"
+        - "Zero-install SSH from your machine, or outbound connections to your own relay from behind NAT — both end-to-end encrypted"
         - "SSH to each machine"
         - "SSH, a tunnel, or a relay that the vendor hosts"
     - label: "Where you work"
@@ -328,10 +329,12 @@ faq:
         see](/docs/admin/security-and-auth/#what-the-hub-can-and-cannot-see).
     - question: "Do my remote machines need open inbound ports?"
       answer: >-
-        No. Each machine that runs agents dials out to the relay server over HTTPS and
-        WebSockets. A devbox behind a home router, a corporate firewall, or NAT therefore
-        needs no open inbound port. See [Connect a Remote Devbox Behind
-        NAT](/docs/recipes/remote-devbox/).
+        No. For a devbox behind a home router, a corporate firewall, or NAT, install
+        `leapmux` there and let it dial out to your relay server over HTTPS and
+        WebSockets — no inbound port is required. If you already reach a server over
+        SSH, LeapMux can also connect over SSH with nothing pre-installed on the remote
+        machine. See [SSH Hosts](/docs/using/ssh-hosts/) and [Connect a Remote Devbox
+        Behind NAT](/docs/recipes/remote-devbox/).
     - question: "Does LeapMux work on a phone?"
       answer: >-
         Yes, in the phone browser. LeapMux has a single-column layout for narrow screens,
@@ -339,10 +342,11 @@ faq:
         address.
     - question: "Do I need a server, or can I run everything on one machine?"
       answer: >-
-        One machine is enough. The desktop app runs everything locally with no account,
-        and `leapmux up` does the same as a background service for a browser. Add a relay
-        server only when you want remote machines or several users. See [Concepts &
-        Topologies](/docs/getting-started/concepts/).
+        One machine is enough. The desktop app runs locally with no account, `leapmux
+        up` does the same as a background service for a browser, and both can connect
+        to remote servers over SSH without a relay server. Add a relay server when you
+        want machines behind NAT to dial out, browser access from other devices, or
+        several users. See [Concepts & Topologies](/docs/getting-started/concepts/).
     - question: "What is the current status of LeapMux?"
       answer: >-
         LeapMux is pre-release software under active development. Expect breaking

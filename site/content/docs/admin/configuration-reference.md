@@ -100,7 +100,7 @@ Environment variable prefix: `LEAPMUX_WORKER_`. Each key's CLI flag is `--` foll
 | `log_level` | `--log-level` | `info` | Log level: `debug`, `info`, `warn`, `error`. |
 | `encryption_mode` | `--encryption-mode` | `post-quantum` | E2EE handshake mode: `post-quantum` (`pq`, `post_quantum`, empty, or unrecognized values fail safe to `post-quantum`) or `classic`. See [Cryptography & Key Architecture](/docs/admin/cryptography/). |
 | `use_login_shell` | `--use-login-shell` | `true` | Wrap agent invocation in your login shell. |
-| `ssh_enabled` | `--ssh-enabled` | `true` (`false` on SSH-bootstrapped remote Workers) | Allow this Worker to supervise OpenSSH connections and serve SSH host management over E2EE (`LEAPMUX_WORKER_SSH_ENABLED`). |
+| `ssh_enabled` | `--ssh-enabled` | `true` | Allow this standalone Worker to supervise OpenSSH connections and serve SSH host management over E2EE (`LEAPMUX_WORKER_SSH_ENABLED`). Applies to standalone Workers only; Solo/Dev bundled Workers and Desktop Distributed's local Worker always enable SSH, and SSH-bootstrapped remote Workers always pass `--ssh-enabled=false`. |
 
 ### Timeout and limit options
 

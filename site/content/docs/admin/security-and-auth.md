@@ -58,6 +58,55 @@ Each Worker generates a persistent composite static keypair at registration, and
 
 A Worker never changes keys on the same Worker ID — always reject an unexpected mismatch and verify out of band. For pin stores, fingerprint verification, and tunnel key trust, see [Managing Workers](/docs/admin/managing-workers/#tofu-key-pinning) and [Cryptography & Key Architecture](/docs/admin/cryptography/#pinning-verification-and-audit).
 
+## SSH hosts and gateways
+
+When you attach a remote machine over SSH, an online SSH-capable **gateway Worker** (or the local `leapmux` CLI in zero-gateway mode) runs OpenSSH and spawns a detached remote Worker. The Hub never runs `ssh`, never stores SSH host records, and never sees your `~/.ssh/config` or private keys.
+
+### Two independent TOFU checks
+
+Every SSH-hosted Worker passes two separate trust-on-first-use checks with different verifiers, fingerprint formats, and trust stores:
+
+```mermaid
+sequenceDiagram
+  participant FE as Browser or CLI
+  participant H as Hub
+  participant GW as Gateway Worker
+  participant SSH as Remote sshd
+  participant RW as Remote Worker
+
+  FE->>H: Mint single-use registration key
+  FE->>GW: Connect SSH host over E2EE
+  Note over GW,SSH: Layer 1 - OpenSSH host-key TOFU (known_hosts, SHA-256)
+  GW->>SSH: OpenSSH connect (BatchMode=yes)
+  SSH-->>GW: Server host key (SHA-256)
+  alt Key is unknown
+    GW-->>FE: Show Verify SSH host key dialog
+    FE->>GW: Trust exact displayed fingerprint
+  end
+  GW->>RW: Probe, provision binary, start SSH bridge and remote Worker
+  RW->>H: Register static keys through SSH bridge
+  Note over FE,RW: Layer 2 - Worker Noise_NK TOFU (4-word fingerprint)
+  FE<<->>RW: Hybrid post-quantum Noise_NK handshake (pin on first contact)
+```
+
+| Property | Layer 1: OpenSSH host-key TOFU | Layer 2: Worker `Noise_NK` TOFU |
+| --- | --- | --- |
+| **Protects** | Gateway Worker ↔ remote `sshd` server identity | Browser / CLI ↔ remote Worker identity across the Hub |
+| **Verifier** | OpenSSH on the gateway Worker (or local CLI) | Browser, Desktop, CLI, or sibling Worker |
+| **Fingerprint format** | `SHA256:<base64>` | Four-word fingerprint (for example `amber-cedar-falcon-ridge`) |
+| **Trust store** | OpenSSH `known_hosts` on the gateway (or `LEAPMUX_SSH_KNOWN_HOSTS`) | Browser IndexedDB `leapmux-trust`, CLI `pins.json`, or `cross_worker_pins.json` |
+| **First contact** | Explicit prompt (**Verify SSH host key**); pins the exact displayed fingerprint | Pinned automatically on first verified `Noise_NK` handshake |
+| **Changed key** | Refused (**SSH host key changed**, no bypass); remove on the gateway with `ssh-keygen -R` (`-f <file>` for custom `known_hosts`) after out-of-band verification | Halts (**Worker public key changed** in browser; hard abort in CLI) |
+
+### Gateway trust boundaries and hardening
+
+- **Zero stored SSH secrets:** Saved SSH host rows in the gateway Worker's `worker.db` (and local CLI `ssh-hosts.json`, mode `0600`) store connection metadata and identity file paths only — never private key material or passphrases.
+- **Owner and scope enforcement:** Managing SSH hosts on a gateway Worker requires the Worker's owning account and `SCOPE_WORKER_ADMIN` over an end-to-end encrypted channel. Because a web browser trusts the Hub to serve client code, a compromised Hub acting as the Worker's owner could ask an SSH-enabled gateway Worker to invoke OpenSSH using that Worker's usable credentials or agent forwarding. Disable SSH supervision on standalone Workers that do not need it (`--ssh-enabled=false`); see [Managing Workers — Worker SSH gateway capability](/docs/admin/managing-workers/#worker-ssh-gateway-capability---ssh-enabled).
+- **Option validation and credential delegation:** LeapMux rejects option injection and command-executing OpenSSH directives (`ProxyCommand`, `LocalCommand`, `KnownHostsCommand`) in LeapMux-supplied fields, and restricts custom `--identity` paths on gateway Workers to `~/.ssh` (symlinks resolved before every `ssh` invocation). `--ssh-option` accepts a strict closed allowlist covering transport, keepalive, crypto, authentication, and `GSSAPIDelegateCredentials`. OpenSSH still reads the gateway user's `~/.ssh/config`.
+- **Agent forwarding off by default:** LeapMux passes `ForwardAgent=no` unless **Forward local SSH agent** (`--forward-agent`) is explicitly enabled for a host.
+- **SSH bridge isolation:** The framed SSH bridge exposes only allowlisted Worker connector/channel endpoints, delegation-token endpoints, `/ws/userevents`, and registered Hub RPCs authenticated with `lmx_` bearer tokens. It strips `Cookie`, `Origin`, `Forwarded`, `X-Forwarded-*`, `X-Real-IP`, and response `Set-Cookie`, rejects `Connection: Authorization` smuggling, and never grants Solo local-IPC privileges to bridged connections.
+- **No recursive gateways:** SSH-bootstrapped remote Workers always launch with `--ssh-enabled=false`, and `BridgeProxy` rejects local-IPC upstream endpoints.
+
 ## Solo mode: a reduced threat model
 
 Solo mode collapses the local inter-process communication (IPC) trust boundary on purpose so the desktop app and local CLI work without sign-in:

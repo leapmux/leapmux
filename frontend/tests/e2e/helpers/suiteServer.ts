@@ -70,6 +70,8 @@ interface SuiteServerOptions {
   tmpDir: string
   /** The run root of the launcher (./runRoot.ts), which the model server's instruction-file check reads. */
   runRoot: string
+  /** Optional environment variables merged into the spawned `daemon dev` process. */
+  env?: Record<string, string>
 }
 
 const execFileAsync = promisify(execFile)
@@ -184,6 +186,7 @@ export async function startSuiteServer(options: SuiteServerOptions): Promise<Sta
           ...agentDefaultsEnv(),
           ...mockAgent.env,
           LEAPMUX_WORKER_NAME: 'Local',
+          ...options.env,
         }),
       })
       trackProcess(options.tmpDir, proc)

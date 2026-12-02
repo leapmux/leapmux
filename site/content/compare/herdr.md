@@ -4,7 +4,7 @@ description: "Compare LeapMux with Herdr, the open-source app and terminal multi
 weight: 3
 ---
 
-Herdr is a set of open-source programs for coding agents that run in terminals. The Herdr app is a native desktop app, and Herdr TUI is the terminal multiplexer that came first. LeapMux does a similar job with a different shape: it speaks the protocol of each agent, and you reach your machines through a relay that you host.
+Herdr is a set of open-source programs for coding agents that run in terminals. The Herdr app is a native desktop app, and Herdr TUI is the terminal multiplexer that came first. LeapMux does a similar job with a different shape: it speaks the protocol of each agent, connects directly to SSH hosts with nothing pre-installed, and reaches machines behind NAT through a relay that you host.
 
 The statements about Herdr on this page describe what its site, its documentation, and its repositories said on {{< compare-checked >}}.
 
@@ -12,7 +12,7 @@ The statements about Herdr on this page describe what its site, its documentatio
 
 Herdr runs each agent in a real terminal, and it does not wrap the interface of the agent. It reaches other machines over SSH, with no account and no relay. Its app has no fixed interface: an agent can rewrite its layout, its panels, and its menus.
 
-LeapMux shows one chat interface for every agent, with the diff of each edit and each permission prompt. The machines that run agents dial out to a relay that you host. The relay forwards end-to-end encrypted traffic that it cannot read, and the same interface runs in the desktop app and in any browser.
+LeapMux shows one chat interface for every agent, with the diff of each edit and each permission prompt. In Solo mode it connects to remote servers over SSH with no account and no relay, bootstrapping itself over the SSH link. When a machine sits behind NAT or several devices share access, that machine dials out to a relay that you host, and the relay forwards end-to-end encrypted traffic that it cannot read. The same interface runs in the desktop app and in any browser.
 
 ## How the concepts map
 
@@ -22,7 +22,7 @@ LeapMux shows one chat interface for every agent, with the diff of each edit and
 
 - You want each agent in its own terminal interface, unchanged, and SSH is how you already reach your machines.
 - You want a native app for iPhone, iPad, or Android, with an inbox of every agent and dictation. LeapMux has no native phone app, and its interface works in a phone browser.
-- You want no server to run. Herdr needs no relay and no account.
+- You want plain SSH without running a relay or a remote Worker process. Herdr connects over SSH with no account and no relay; LeapMux runs a remote Worker process on each SSH host (and adds a self-hosted relay for behind-NAT or multi-device access).
 - You want to reshape the client itself, through layouts and mods that an agent writes, or through the plugins of Herdr TUI.
 - You need an open-source license. Herdr uses the Apache 2.0 license, and LeapMux is source-available under FSL-1.1-ALv2.
 
