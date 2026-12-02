@@ -2,15 +2,18 @@ import type { MermaidRenderResult } from '~/lib/mermaidProtocol'
 import { createEffect, createRoot } from 'solid-js'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
-import { defaultDiagramFonts, diagramFonts, onDiagramFontChange, setDiagramFonts } from '~/lib/diagramFontStore'
+import { diagramFonts, diagramFontsKey, diagramFontsStillCurrent, onDiagramFontChange, resolveUiFontStack, setDiagramFonts } from '~/lib/diagramFontStore'
 import { DEFAULT_MONO_FONT_FAMILY } from '~/lib/fontStack'
 import { applyTheme } from '~/lib/themeStore'
-
-const workerCalls: Array<{ source: string, fonts: { sans: string, mono: string }, nowMs: number | undefined }> = []
-let workerImpl: (source: string, fonts: { sans: string, mono: string }, nowMs: number | undefined) => Promise<MermaidRenderResult>
+import { deferred } from '~/test-support/async'
 
 let storeAvailable = true
 const artifactStore = new Map<string, unknown>()
+let getArtifactImpl: (ns: string, source: string) => Promise<unknown> = (ns, source) =>
+  Promise.resolve(artifactStore.get(`${ns}\0${source}`))
+
+const workerCalls: Array<{ source: string, fonts: { sans: string, mono: string }, nowMs: number | undefined }> = []
+let workerImpl: (source: string, fonts: { sans: string, mono: string }, nowMs: number | undefined) => Promise<MermaidRenderResult>
 
 vi.mock('~/lib/mermaidWorkerClient', () => ({
   renderMermaidInWorker: (
@@ -26,7 +29,7 @@ vi.mock('~/lib/mermaidWorkerClient', () => ({
 vi.mock('~/lib/renderArtifactStore', () => ({
   RENDER_ARTIFACT_CACHE_VERSION: 6,
   isArtifactStoreAvailable: () => storeAvailable,
-  getArtifact: (ns: string, source: string) => Promise.resolve(artifactStore.get(`${ns}\0${source}`)),
+  getArtifact: (ns: string, source: string) => getArtifactImpl(ns, source),
   putArtifact: (ns: string, source: string, value: unknown) => {
     artifactStore.set(`${ns}\0${source}`, value)
     return Promise.resolve()
@@ -54,9 +57,13 @@ describe('diagramFontStore', () => {
   })
 
   it('defaults to design-token sans and default mono stacks, combines custom UI fonts, skips no-ops, and supports unsubscribe', () => {
-    expect(diagramFonts()).toEqual(defaultDiagramFonts())
     expect(diagramFonts().sans).toBe(DESIGN_TOKENS.typography.sansStack)
     expect(diagramFonts().mono).toBe(DEFAULT_MONO_FONT_FAMILY)
+    expect(resolveUiFontStack(undefined)).toBeUndefined()
+    expect(resolveUiFontStack('   ')).toBeUndefined()
+    expect(resolveUiFontStack('"Inter"')).toBe(`"Inter", ${DESIGN_TOKENS.typography.sansStack}`)
+    const initial = diagramFonts()
+    expect(diagramFontsStillCurrent(initial)).toBe(true)
 
     const listener = vi.fn()
     const unsub = onDiagramFontChange(listener)
@@ -67,6 +74,9 @@ describe('diagramFontStore', () => {
     setDiagramFonts('"Inter"', DEFAULT_MONO_FONT_FAMILY)
     expect(listener).toHaveBeenCalledTimes(1)
     expect(diagramFonts().sans).toBe(`"Inter", ${DESIGN_TOKENS.typography.sansStack}`)
+    expect(diagramFontsStillCurrent(initial)).toBe(false)
+    expect(diagramFontsStillCurrent(diagramFonts())).toBe(true)
+    expect(diagramFontsKey(diagramFonts())).not.toBe(diagramFontsKey(initial))
 
     setDiagramFonts('"Inter"', DEFAULT_MONO_FONT_FAMILY)
     expect(listener).toHaveBeenCalledTimes(1)
@@ -94,6 +104,7 @@ describe('renderMermaid', () => {
   afterEach(() => {
     mod._resetMermaidCache()
     setDiagramFonts(undefined, DEFAULT_MONO_FONT_FAMILY)
+    getArtifactImpl = (ns, source) => Promise.resolve(artifactStore.get(`${ns}\0${source}`))
   })
 
   it('detects Gantt charts after YAML frontmatter, init directives, and %% single-line comments, and falls back when createdAt is absent or invalid', () => {
@@ -110,12 +121,20 @@ describe('renderMermaid', () => {
       '  Task A :5d',
     ].join('\n')
 
-    const d1 = mod.ganttDateContext(ganttWithHeader, '2026-01-15T12:00:00Z')
-    const d2 = mod.ganttDateContext(ganttWithHeader, '2026-01-16T12:00:00Z')
-    expect(d1.dayKey).toMatch(/^2026-01-15\|-?\d+$/)
-    expect(d2.dayKey).toMatch(/^2026-01-16\|-?\d+$/)
+    const localDay1 = new Date(2026, 0, 15, 12, 0, 0)
+    const localDay2 = new Date(2026, 0, 16, 12, 0, 0)
+    const d1 = mod.ganttDateContext(ganttWithHeader, localDay1.toISOString())
+    const d2 = mod.ganttDateContext(ganttWithHeader, localDay2.toISOString())
+    expect(d1.dayKey).toBe(`2026-01-15|${localDay1.getTimezoneOffset()}`)
+    expect(d2.dayKey).toBe(`2026-01-16|${localDay2.getTimezoneOffset()}`)
     expect(d1.dayKey).not.toBe(d2.dayKey)
-    expect(typeof d1.nowMs).toBe('number')
+    expect(d1.nowMs).toBe(new Date(2026, 0, 15).getTime())
+
+    const emptyOpenGantt = '---\n---\ntitle: Roadmap\n---\ngantt\n  Task A :5d'
+    expect(mod.ganttDateContext(emptyOpenGantt, localDay1.toISOString()).dayKey).toBe(d1.dayKey)
+
+    const nbspFrontmatterGantt = '---\u00A0\ntitle: Roadmap\n---\u00A0\ngantt\n  Task A :5d'
+    expect(mod.ganttDateContext(nbspFrontmatterGantt, localDay1.toISOString()).dayKey).toBe(d1.dayKey)
 
     const fixedNow = new Date(2026, 4, 15, 14, 30, 0)
     vi.useFakeTimers()
@@ -185,10 +204,8 @@ describe('renderMermaid', () => {
     await flushMicrotasks()
     expect(mod.getCachedMermaidSvg(cachedSrc)).toMatchObject({ ok: true, svg: '<svg>cached-old-fonts</svg>' })
 
-    let resolveStale!: (res: MermaidRenderResult) => void
-    workerImpl = () => new Promise<MermaidRenderResult>((resolve) => {
-      resolveStale = resolve
-    })
+    const staleRender = deferred<MermaidRenderResult>()
+    workerImpl = () => staleRender.promise
 
     const src = 'flowchart LR\n  A --> B'
     expect(mod.requestMermaidSvg(src)).toBeUndefined()
@@ -231,7 +248,7 @@ describe('renderMermaid', () => {
     expect(mod.getCachedMermaidSvg(src)).toMatchObject({ ok: true, svg: '<svg>new-fonts</svg>' })
 
     // Resolving the stale pre-font-change reply afterward must neither cache nor overwrite the new-font entry.
-    resolveStale(okResult('<svg>stale-fonts</svg>'))
+    staleRender.resolve(okResult('<svg>stale-fonts</svg>'))
     await flushMicrotasks()
     expect(mod.getCachedMermaidSvg(src)).toMatchObject({ ok: true, svg: '<svg>new-fonts</svg>' })
 
@@ -239,6 +256,22 @@ describe('renderMermaid', () => {
     applyTheme({ name: 'nord', mode: 'dark' })
     applyTheme({ name: 'default', mode: 'light' })
     expect(mod.getCachedMermaidSvg(src)).toMatchObject({ ok: true, svg: '<svg>new-fonts</svg>' })
+  })
+
+  it('does not dispatch a stale-font worker render when a pending IndexedDB lookup misses after a font change', async () => {
+    const idbGate = deferred<unknown>()
+    getArtifactImpl = () => idbGate.promise
+
+    const src = 'flowchart LR\n  IDB --> Miss'
+    expect(mod.requestMermaidSvg(src)).toBeUndefined()
+    expect(workerCalls).toHaveLength(0)
+
+    // Change fonts while the IndexedDB lookup is still pending.
+    setDiagramFonts('"Inter"', DEFAULT_MONO_FONT_FAMILY)
+    idbGate.resolve(undefined)
+    await flushMicrotasks()
+
+    expect(workerCalls).toHaveLength(0)
   })
 
   it('caches non-retryable errors in memory without IndexedDB and retries worker-internal retryable errors up to 3 times', async () => {

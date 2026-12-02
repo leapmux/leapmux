@@ -33,6 +33,17 @@ export function ImageFileView(props: {
     />
   )
 
+  const renderSource = () => (
+    <TextFileView
+      content={props.content}
+      filePath={props.filePath}
+      totalSize={props.totalSize ?? props.content.length}
+      {...(props.onQuote !== undefined
+        ? { onQuote: props.onQuote }
+        : {})}
+    />
+  )
+
   return (
     <Switch>
       <Match when={!isSvg()}>
@@ -51,26 +62,12 @@ export function ImageFileView(props: {
                 </div>
                 <div class={styles.splitDivider} />
                 <div class={styles.splitPane}>
-                  <TextFileView
-                    content={props.content}
-                    filePath={props.filePath}
-                    totalSize={props.totalSize ?? props.content.length}
-                    {...(props.onQuote !== undefined
-                      ? { onQuote: props.onQuote }
-                      : {})}
-                  />
+                  {renderSource()}
                 </div>
               </div>
             </Match>
             <Match when={props.mode === 'source'}>
-              <TextFileView
-                content={props.content}
-                filePath={props.filePath}
-                totalSize={props.totalSize ?? props.content.length}
-                {...(props.onQuote !== undefined
-                  ? { onQuote: props.onQuote }
-                  : {})}
-              />
+              {renderSource()}
             </Match>
           </Switch>
         </div>

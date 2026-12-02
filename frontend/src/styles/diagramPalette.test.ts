@@ -1,16 +1,19 @@
 import { describe, expect, it } from 'vitest'
 import { DESIGN_TOKENS } from '~/generated/contracts/design-tokens'
 import { contrast, mixOklab } from '~/styles/colorMath'
-import { ANSI_SERIES_SLOTS, DIAGRAM_STATIC_VARS, diagramVarsForVariant } from '~/styles/diagramPalette'
+import { ANSI_SERIES_SLOTS, DIAGRAM_ROOT_STATIC_VARS, DIAGRAM_SURFACE_VARS, diagramVarsForVariant } from '~/styles/diagramPalette'
 import { ALL_VARIANTS, paletteColorToHex } from '~/styles/themes'
 
 const HEX_COLOR_RE = /^#[0-9a-f]{6}$/i
 
-const REQUIRED_STATIC_KEYS = [
+const REQUIRED_SURFACE_KEYS = [
   '--pele-bg',
   '--pele-fg',
   '--pele-surface',
   '--pele-surface-alt',
+] as const
+
+const REQUIRED_ROOT_STATIC_KEYS = [
   '--pele-font',
   '--pele-font-mono',
   '--pele-radius',
@@ -38,8 +41,10 @@ const REQUIRED_DERIVED_KEYS = [
 describe('diagramPalette', () => {
   it('declares every static Pele token and eight ANSI series slots', () => {
     expect(ANSI_SERIES_SLOTS).toHaveLength(8)
-    for (const key of REQUIRED_STATIC_KEYS)
-      expect(DIAGRAM_STATIC_VARS[key], `missing static token ${key}`).toBeTruthy()
+    for (const key of REQUIRED_SURFACE_KEYS)
+      expect(DIAGRAM_SURFACE_VARS[key], `missing surface token ${key}`).toBeTruthy()
+    for (const key of REQUIRED_ROOT_STATIC_KEYS)
+      expect(DIAGRAM_ROOT_STATIC_VARS[key], `missing root static token ${key}`).toBeTruthy()
   })
 
   it('meets contrast floors and emits concrete hex values across all 31 variants', () => {
@@ -71,7 +76,9 @@ describe('diagramPalette', () => {
       }
 
       expect(contrast(vars['--pele-accent']!, bg), `${variant.id}: --pele-accent on --background`).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(vars['--pele-accent']!, card), `${variant.id}: --pele-accent on --card`).toBeGreaterThanOrEqual(4.5)
       expect(contrast(vars['--pele-critical']!, bg), `${variant.id}: --pele-critical on --background`).toBeGreaterThanOrEqual(4.5)
+      expect(contrast(vars['--pele-critical']!, card), `${variant.id}: --pele-critical on --card`).toBeGreaterThanOrEqual(4.5)
 
       const expectedError = mixOklab(danger, fg, DESIGN_TOKENS.derivedColors.dangerTextForegroundMixPercent)
       expect(vars['--pele-error'], `${variant.id}: --pele-error`).toBe(expectedError)
@@ -79,6 +86,7 @@ describe('diagramPalette', () => {
       for (let i = 1; i <= 8; i++) {
         const key = `--pele-series-${i}`
         expect(contrast(vars[key]!, bg), `${variant.id}: ${key} on --background`).toBeGreaterThanOrEqual(4.5)
+        expect(contrast(vars[key]!, card), `${variant.id}: ${key} on --card`).toBeGreaterThanOrEqual(4.5)
       }
     }
   })

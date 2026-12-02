@@ -2,30 +2,27 @@ import { getArtifact, isArtifactStoreAvailable, putArtifact, RENDER_ARTIFACT_CAC
 import { syntaxThemeKey } from './syntaxThemeState'
 
 /**
- * A reload warm-start cache for output that carries BAKED syntax colours.
+ * A reload warm-start cache for worker-rendered artifacts whose output carries
+ * baked environment state — tokenized code rows (`tok`, syntax theme), rendered
+ * Markdown bodies (`md`, syntax theme), and laid-out Mermaid SVGs (`mmd`,
+ * diagram font stacks and optional Gantt calendar day).
  *
- * Two of these exist -- the tokenized code rows and the rendered markdown
- * bodies -- and they were written out twice: two namespace builders, two
- * availability-and-size guards, two readers that validate a stored shape before
- * returning it, and two writers. A third consumer would have copied it again.
- *
- * The one rule this exists to make structural is the one both copies had to
- * restate, and that this review had to repair in both: READ THE NAMESPACE AT
+ * The one rule this exists to make structural is: READ THE NAMESPACE AT
  * DISPATCH, AND PASS IT TO THE WRITE. `write` therefore takes an `ns` rather
  * than calling `ns()` itself. A writer runs from a worker reply, by which time
- * the user may have chosen another theme -- and reading the live pair there
- * filed old-theme output under the new theme's namespace, where the next
- * session read it back as valid and painted the abandoned theme's colours for
- * as long as the artifact lived.
+ * the user may have changed theme or fonts — reading the live key there would
+ * file old output under the new key's namespace, where the next session would
+ * read it back as valid and paint stale colours or misaligned diagram layout
+ * for as long as the artifact lived.
  *
  * `read` uses the LIVE namespace, which is correct and is the asymmetry: a read
- * wants the artifacts of the theme showing now. It also RE-CHECKS that
+ * wants the artifacts of the settings showing now. It also RE-CHECKS that
  * namespace when the lookup resolves, and answers a miss when it moved. The
- * store round trip is asynchronous, so the user can choose another theme inside
- * it, and the value that comes back then belongs to a theme nobody is showing.
- * Every consumer feeds that value to a cache keyed on the source alone, so the
- * check has to happen once here rather than as a rule each caller restates --
- * one of the two callers had already forgotten it.
+ * store round trip is asynchronous, so the user can switch theme or fonts
+ * inside it, and the value that comes back then belongs to settings nobody is
+ * showing. Every consumer feeds that value to a cache keyed on the source (and
+ * optional suffix), so the staleness check lives once here rather than in each
+ * caller.
  */
 export interface PersistedArtifact<S, R> {
   /** The namespace for the key that is live NOW (plus optional per-call suffix). Capture at dispatch. */

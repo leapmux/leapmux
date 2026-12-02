@@ -1,7 +1,8 @@
 import type { MermaidRenderRequest, MermaidRenderResponse } from '~/lib/mermaidProtocol'
-import { PeleError, renderAsync } from 'pele/lazy'
+import { forgetTextWidths, PeleError, renderAsync } from 'pele/lazy'
 import { preprocessMermaidSource } from '~/lib/mermaidPreprocess'
 import { sanitizePeleSvg } from '~/lib/mermaidSanitize'
+import { installSerializedWorkerHandler } from '~/lib/workerMessageQueue'
 
 // ---------------------------------------------------------------------------
 // Mermaid diagram render worker
@@ -55,10 +56,33 @@ const MERMAID_SOURCE_LIMIT = 50_000
 const MERMAID_MAX_EDGES = 5_000
 const MERMAID_OUTPUT_LIMIT = 200_000
 
+/**
+ * Tracks the last font stack pair measured by Pele so changing UI or monospace
+ * fonts evicts Pele's unbounded per-font `OffscreenCanvas` and 20k-entry width
+ * caches via `forgetTextWidths()`.
+ */
+let lastMeasuredFontKey = ''
+
 /** Render and sanitize one Mermaid request. Never rejects. */
 export async function answerMermaidRequest(msg: MermaidRenderRequest): Promise<MermaidRenderResponse> {
-  const preprocessed = preprocessMermaidSource(msg.source)
+  if (msg.source.length > MERMAID_SOURCE_LIMIT) {
+    return {
+      type: 'render-mermaid-result',
+      id: msg.id,
+      ok: false,
+      errorCode: 'limit',
+      message: `Diagram source exceeds the ${MERMAID_SOURCE_LIMIT}-character limit.`,
+      retryable: false,
+    }
+  }
+
   try {
+    const preprocessed = preprocessMermaidSource(msg.source)
+    const fontKey = `${msg.fontFamily}\0${msg.fontFamilyMono}`
+    if (lastMeasuredFontKey !== '' && lastMeasuredFontKey !== fontKey)
+      forgetTextWidths()
+    lastMeasuredFontKey = fontKey
+
     const rendered = await renderAsync(preprocessed, {
       images: false,
       imageSchemes: [],
@@ -133,20 +157,8 @@ export async function answerMermaidRequest(msg: MermaidRenderRequest): Promise<M
   }
 }
 
-async function renderAndReply(msg: MermaidRenderRequest): Promise<void> {
-  globalThis.postMessage(await answerMermaidRequest(msg))
-}
-
-/** Serializes incoming worker messages so replies always post in arrival order. */
-let previousReply: Promise<void> = Promise.resolve()
-
-globalThis.onmessage = (e: MessageEvent<MermaidRenderRequest>): Promise<void> | undefined => {
-  const msg = e.data
-  if (msg?.type !== 'render-mermaid')
-    return undefined
-  const reply = previousReply.then(() => renderAndReply(msg))
-  previousReply = reply.catch((error: unknown) => {
-    console.error('[mermaidWorker] a diagram render failed before its reply was posted:', error)
-  })
-  return reply
-}
+installSerializedWorkerHandler<MermaidRenderRequest, MermaidRenderResponse>(
+  'render-mermaid',
+  'mermaidWorker',
+  answerMermaidRequest,
+)

@@ -26,9 +26,9 @@ import { formatBytes } from '~/lib/formatBytes'
 import { MAX_FILE_IMAGE_BYTES } from '~/lib/imageBlocks'
 import { basename, detectFlavor, extname } from '~/lib/paths'
 import { readWorkerFile } from '~/lib/readWorkerFile'
+import { floatingToolbarClearancePx } from '~/styles/tokens'
 import { DiffModeToolbar } from './DiffModeToolbar'
 import * as styles from './FileViewer.css'
-import { TOOLBAR_CLEARANCE_PX } from './FileViewer.css'
 import { HexView } from './HexView'
 import { ImageFileView } from './ImageFileView'
 import { MarkdownFileView } from './MarkdownFileView'
@@ -1042,7 +1042,7 @@ export const FileViewer: Component<{
                   content={content()!}
                   totalSize={totalSize()}
                   topOffset={hasTopChrome()
-                    ? TOOLBAR_CLEARANCE_PX
+                    ? floatingToolbarClearancePx
                     : 0}
                 />
               </Show>

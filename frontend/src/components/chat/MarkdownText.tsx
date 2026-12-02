@@ -1,23 +1,19 @@
 import type { JSX } from 'solid-js'
 import type { MarkdownRenderContext } from './renderContext'
 import type {
-  MarkdownCarouselSegment,
-  MarkdownHtmlSegment,
-  MarkdownMermaidSegment,
   MarkdownSegment,
   RenderedMarkdown,
 } from '~/lib/markdownSegments'
-import { createEffect, createMemo, createSignal, Index, Match, onCleanup, Show, Switch } from 'solid-js'
-import { cachedInnerHtml } from '~/lib/htmlFragmentCache'
+import { createEffect, createMemo, Match, Show, Switch } from 'solid-js'
 import { prefetchMarkdownDocument } from '~/lib/renderMarkdown'
 import { syntaxThemeGeneration } from '~/lib/syntaxThemeStore'
 import { CarouselBlock } from './CarouselBlock'
 import { markdownContent, markdownHtmlSegment } from './markdownEditor/markdownContent.css'
-import { MarkdownHtmlSegmentView, useMarkdownHtmlBehaviors } from './markdownHtmlSegment'
+import { MarkdownHtmlBody } from './markdownHtmlSegment'
 import { useMarkdownLocalLinks } from './markdownLocalLinks'
 import { markdownDocumentForContext, rowCachedMarkdownDocument } from './markdownRendering'
-import { MermaidBlock } from './MermaidBlock'
-import { useRenderReadiness } from './renderReadiness'
+import { MarkdownSegmentList } from './MarkdownSegmentList'
+import { useRenderReadiness, useReplacingReadiness } from './renderReadiness'
 import { SKELETON_LINE_PITCH_PX, SkeletonLines } from './widgets/ChatRowSkeleton'
 
 /** The most skeleton lines that a pending Markdown body shows. */
@@ -43,52 +39,6 @@ function MarkdownPendingSkeleton(props: { text: string }): JSX.Element {
   return <SkeletonLines height={height()} seed="markdown-pending" testId="markdown-pending" />
 }
 
-function FlatMarkdownBody(props: {
-  html: () => string
-  context?: MarkdownRenderContext | undefined
-  class?: string | undefined
-  outputPreview?: boolean | undefined
-  disableLinkTooltips?: boolean | undefined
-  nonInteractive?: boolean | undefined
-}): JSX.Element {
-  const [bodyEl, setBodyEl] = createSignal<HTMLDivElement | undefined>(undefined)
-  const behaviors = useMarkdownHtmlBehaviors({
-    bodyEl,
-    html: () => props.html(),
-    context: () => props.context,
-    disableLinkTooltips: () => props.disableLinkTooltips === true,
-    nonInteractive: () => props.nonInteractive === true,
-  })
-
-  return (
-    <>
-      <div
-        class={props.class ?? markdownContent}
-        data-tool-output-preview={props.outputPreview === true
-          ? ''
-          : undefined}
-        data-local-links-active={behaviors.localLinksActive()
-          ? ''
-          : undefined}
-        ref={(el) => {
-          cachedInnerHtml(() => props.html())(el)
-          setBodyEl(el)
-          onCleanup(() => setBodyEl(prev => (prev === el
-            ? undefined
-            : prev)))
-        }}
-        onClick={behaviors.handleClick}
-        on:keydown={behaviors.handleKeyDown}
-        onPointerOver={behaviors.onPointerOver}
-        onPointerOut={behaviors.onPointerOut}
-        onFocusIn={behaviors.onFocusIn}
-        onFocusOut={behaviors.onFocusOut}
-      />
-      <behaviors.Popover />
-    </>
-  )
-}
-
 function RichMarkdownBody(props: {
   segments: () => readonly MarkdownSegment[]
   context?: MarkdownRenderContext | undefined
@@ -96,11 +46,9 @@ function RichMarkdownBody(props: {
   outputPreview?: boolean | undefined
   disableLinkTooltips?: boolean | undefined
   nonInteractive?: boolean | undefined
-  blockKeyPrefix?: string | undefined
 }): JSX.Element {
   const localLinks = useMarkdownLocalLinks()
-  const localLinksActive = () => Boolean(localLinks?.workerId)
-  const prefix = () => props.blockKeyPrefix ?? ''
+  const localLinksActive = () => Boolean(localLinks?.workerId) && props.nonInteractive !== true
 
   return (
     <div
@@ -112,93 +60,24 @@ function RichMarkdownBody(props: {
         ? ''
         : undefined}
     >
-      <Index each={props.segments()}>
-        {(segment, index) => (
-          <Switch>
-            <Match when={segment().kind === 'html'
-              ? (segment() as MarkdownHtmlSegment)
-              : undefined}
-            >
-              {htmlSeg => (
-                <MarkdownHtmlSegmentView
-                  segment={htmlSeg()}
-                  class={markdownHtmlSegment}
-                  context={props.context}
-                  disableLinkTooltips={props.disableLinkTooltips}
-                  nonInteractive={props.nonInteractive}
-                  blockKeyPrefix={`${prefix()}h:${index}:`}
-                  renderNestedSlot={(slot, key) => (
-                    <Switch>
-                      <Match when={slot().kind === 'mermaid'
-                        ? (slot() as MarkdownMermaidSegment)
-                        : undefined}
-                      >
-                        {mermaidSeg => (
-                          <MermaidBlock
-                            source={mermaidSeg().source}
-                            sourceHtml={mermaidSeg().sourceHtml}
-                            open={mermaidSeg().open}
-                            blockKey={key}
-                            context={props.context}
-                            disableLinkTooltips={props.disableLinkTooltips}
-                            nonInteractive={props.nonInteractive}
-                          />
-                        )}
-                      </Match>
-                      <Match when={slot().kind === 'carousel'
-                        ? (slot() as MarkdownCarouselSegment)
-                        : undefined}
-                      >
-                        {carouselSeg => (
-                          <CarouselBlock
-                            slides={carouselSeg().slides}
-                            open={carouselSeg().open}
-                            blockKey={key}
-                            context={props.context}
-                            disableLinkTooltips={props.disableLinkTooltips}
-                            nonInteractive={props.nonInteractive}
-                          />
-                        )}
-                      </Match>
-                    </Switch>
-                  )}
-                />
-              )}
-            </Match>
-            <Match when={segment().kind === 'mermaid'
-              ? (segment() as MarkdownMermaidSegment)
-              : undefined}
-            >
-              {mermaidSeg => (
-                <MermaidBlock
-                  source={mermaidSeg().source}
-                  sourceHtml={mermaidSeg().sourceHtml}
-                  open={mermaidSeg().open}
-                  blockKey={`${prefix()}m:${index}`}
-                  context={props.context}
-                  disableLinkTooltips={props.disableLinkTooltips}
-                  nonInteractive={props.nonInteractive}
-                />
-              )}
-            </Match>
-            <Match when={segment().kind === 'carousel'
-              ? (segment() as MarkdownCarouselSegment)
-              : undefined}
-            >
-              {carouselSeg => (
-                <CarouselBlock
-                  slides={carouselSeg().slides}
-                  open={carouselSeg().open}
-                  blockKey={`${prefix()}c:${index}`}
-                  context={props.context}
-                  disableLinkTooltips={props.disableLinkTooltips}
-                  nonInteractive={props.nonInteractive}
-                />
-              )}
-            </Match>
-          </Switch>
+      <MarkdownSegmentList
+        segments={props.segments()}
+        blockKeyPrefix={props.context?.blockKeyPrefix ?? ''}
+        htmlSegmentClass={markdownHtmlSegment}
+        context={props.context}
+        disableLinkTooltips={props.disableLinkTooltips}
+        nonInteractive={props.nonInteractive}
+        renderCarousel={(carouselSeg, key) => (
+          <CarouselBlock
+            slides={carouselSeg().slides}
+            open={carouselSeg().open}
+            blockKey={key}
+            context={props.context}
+            disableLinkTooltips={props.disableLinkTooltips}
+            nonInteractive={props.nonInteractive}
+          />
         )}
-      </Index>
+      />
     </div>
   )
 }
@@ -228,29 +107,44 @@ export function MarkdownText(props: {
   disableLinkTooltips?: boolean
   /** Suppress interactive toolbars and link/image activation (used inside hover tooltip peeks). */
   nonInteractive?: boolean
-  /** Prefix disambiguating per-block UI state keys across sibling MarkdownText bodies in one row. */
-  blockKeyPrefix?: string
 }): JSX.Element {
+  // The document this body shows, and the text it renders. markdownDocumentForContext
+  // keeps it while the reader selects or scrolls, and while a theme change renders the
+  // SAME text again, so the body keeps its old colours instead of turning into a skeleton.
+  // When streaming extends `shown.text`, it also serves as a temporary `streamingFallback`
+  // paired with `useReplacingReadiness` so rich blocks stay mounted without committing a
+  // stale shorter row height.
   let shown: { text: string, doc: RenderedMarkdown } | undefined
+  // A memo of its own, so that the lookup, which hashes the whole text, does not run
+  // again at each worker completion that re-runs the memo below. The memo does not see
+  // a later write into the row cache, and it does not need to: every write stores a
+  // document that the shared cache held first, and the memo below reads that cache next.
   const rowCached = createMemo(() => rowCachedMarkdownDocument(props.text, props.context))
-  const doc = createMemo(() => {
+  const docState = createMemo(() => {
     const text = props.text
-    const displayed = shown !== undefined && (
-      shown.text === text || (shown.text !== '' && text.startsWith(shown.text))
-    )
+    const sameText = shown?.text === text
+    const displayed = sameText
+      ? shown?.doc
+      : undefined
+    const streamingFallback = !sameText && shown !== undefined && shown.text !== '' && text.startsWith(shown.text)
       ? shown.doc
       : undefined
     const next = markdownDocumentForContext(text, props.context, {
       displayed,
+      streamingFallback,
       rowCached: rowCached(),
     })
-    if (next !== undefined && next !== displayed)
+    const replacing = streamingFallback !== undefined && next === streamingFallback
+    if (next !== undefined && !replacing)
       shown = { text, doc: next }
-    return next
+    return { doc: next, replacing }
   })
 
+  const doc = createMemo(() => docState().doc)
   const docPending = () => doc() === undefined
+  const docReplacing = () => docState().replacing
   const drawsOwnSkeleton = useRenderReadiness(() => props.context, docPending)
+  useReplacingReadiness(() => props.context, docReplacing)
 
   return (
     <Show
@@ -261,7 +155,7 @@ export function MarkdownText(props: {
     >
       <Switch>
         <Match when={doc()?.kind === 'html'}>
-          <FlatMarkdownBody
+          <MarkdownHtmlBody
             html={() => {
               const current = doc()
               return current?.kind === 'html'
@@ -269,7 +163,7 @@ export function MarkdownText(props: {
                 : ''
             }}
             context={props.context}
-            class={props.class}
+            class={props.class ?? markdownContent}
             outputPreview={props.outputPreview}
             disableLinkTooltips={props.disableLinkTooltips}
             nonInteractive={props.nonInteractive}
@@ -288,7 +182,6 @@ export function MarkdownText(props: {
             outputPreview={props.outputPreview}
             disableLinkTooltips={props.disableLinkTooltips}
             nonInteractive={props.nonInteractive}
-            blockKeyPrefix={props.blockKeyPrefix}
           />
         </Match>
       </Switch>

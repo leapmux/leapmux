@@ -72,65 +72,112 @@ export interface MarkdownRenderContext {
   /** Read a persisted per-block string UI state value (readable in premeasureMode as well). */
   getBlockUiState?: ((blockKey: string) => string | undefined) | undefined
   /** Write a persisted per-block string UI state value (undefined in premeasureMode). */
-  setBlockUiState?: ((blockKey: string, value: string, opts?: { affectsHeight?: boolean }) => void) | undefined
+  setBlockUiState?: ((blockKey: string, value: string) => void) | undefined
+  /** Prefix prepended to per-block UI state keys across sibling Markdown bodies in one row. */
+  blockKeyPrefix?: string | undefined
 }
 
 /**
- * Return a descriptor-forwarding copy of `context` whose `readiness` property is
- * set to `readiness`. Walks the prototype chain up to `Object.prototype` so
- * reactive getters on both plain contexts and `Object.create(baseContext)`
- * overlays remain live without premature evaluation.
+ * Overlay own properties from `overrides` onto a descriptor-forwarding copy of
+ * `base`. Walks `base`'s prototype chain up to `Object.prototype` so reactive
+ * getters on both plain contexts and `Object.create(baseContext)` overlays stay
+ * live without premature evaluation, binds every forwarded read/write to `base`,
+ * preserves `Symbol` keys and non-enumerable own/overlay properties (such as
+ * `createRowBodyContext`'s `getMessageUiState`/`setMessageUiState`), and skips
+ * non-enumerable class prototype members such as `constructor`.
  */
-export function withRenderReadiness(
-  context: MarkdownRenderContext | undefined,
-  readiness: RenderReadiness | undefined,
-): MarkdownRenderContext | undefined {
-  if (context === undefined) {
-    return readiness === undefined
-      ? undefined
-      : { readiness }
-  }
+export function overlayRenderContext<T extends object>(
+  base: T | undefined,
+  overrides: Partial<T>,
+): T {
+  const overlay = {} as T
+  const overrideKeys = new Set<PropertyKey>(Reflect.ownKeys(overrides))
 
-  const overlay: MarkdownRenderContext = {}
-  const seen = new Set<string>(['readiness'])
-  for (
-    let proto: object | null = context;
-    proto !== null && proto !== Object.prototype;
-    proto = Object.getPrototypeOf(proto) as object | null
-  ) {
-    for (const [key, descriptor] of Object.entries(Object.getOwnPropertyDescriptors(proto))) {
-      if (seen.has(key))
-        continue
-      seen.add(key)
-      if (descriptor.get !== undefined || descriptor.set !== undefined) {
+  if (base !== undefined) {
+    const seen = new Set<PropertyKey>(overrideKeys)
+    for (
+      let proto: object | null = base;
+      proto !== null && proto !== Object.prototype;
+      proto = Object.getPrototypeOf(proto) as object | null
+    ) {
+      for (const key of Reflect.ownKeys(proto)) {
+        if (seen.has(key))
+          continue
+        const descriptor = Object.getOwnPropertyDescriptor(proto, key)
+        if (!descriptor)
+          continue
+        const isAccessor = descriptor.get !== undefined || descriptor.set !== undefined
+        const isInheritedClassMember = proto !== base
+          && !descriptor.enumerable
+          && !isAccessor
+          && Object.hasOwn(proto, 'constructor')
+        if (isInheritedClassMember)
+          continue
+        seen.add(key)
+        const canWrite = isAccessor
+          ? descriptor.set !== undefined
+          : descriptor.writable === true
         Object.defineProperty(overlay, key, {
-          ...(descriptor.get !== undefined
-            ? { get: descriptor.get }
+          get: () => Reflect.get(base, key, base),
+          ...(canWrite
+            ? {
+                set: (value: unknown) => {
+                  Reflect.set(base, key, value, base)
+                },
+              }
             : {}),
-          ...(descriptor.set !== undefined
-            ? { set: descriptor.set }
-            : {}),
-          enumerable: true,
-          configurable: true,
-        })
-      }
-      else {
-        Object.defineProperty(overlay, key, {
-          value: descriptor.value,
-          writable: true,
-          enumerable: true,
+          enumerable: descriptor.enumerable || isAccessor,
           configurable: true,
         })
       }
     }
   }
-  Object.defineProperty(overlay, 'readiness', {
-    value: readiness,
-    writable: true,
-    enumerable: true,
-    configurable: true,
-  })
+
+  for (const key of overrideKeys) {
+    const descriptor = Object.getOwnPropertyDescriptor(overrides, key)
+    if (descriptor)
+      Object.defineProperty(overlay, key, descriptor)
+  }
+
   return overlay
+}
+
+/**
+ * Return a descriptor-forwarding copy of `context` whose `readiness` property is
+ * set to `readiness` without evaluating any reactive getter on `context`.
+ */
+export function withRenderReadiness(
+  context: MarkdownRenderContext | undefined,
+  readiness: RenderReadiness | undefined,
+): MarkdownRenderContext | undefined {
+  if (context === undefined && readiness === undefined)
+    return undefined
+  return overlayRenderContext<MarkdownRenderContext>(context, { readiness })
+}
+
+/**
+ * Return a descriptor-forwarding copy of `context` whose `blockKeyPrefix`
+ * composes `scope` onto any outer prefix without evaluating getters on `context`.
+ */
+export function withBlockKeyScope<T extends MarkdownRenderContext>(
+  context: T,
+  scope: string,
+): T
+export function withBlockKeyScope<T extends MarkdownRenderContext>(
+  context: T | undefined,
+  scope: string,
+): T | undefined
+export function withBlockKeyScope<T extends MarkdownRenderContext>(
+  context: T | undefined,
+  scope: string,
+): T | undefined {
+  if (context === undefined || scope === '')
+    return context
+  return overlayRenderContext<T>(context, {
+    get blockKeyPrefix() {
+      return `${context.blockKeyPrefix ?? ''}${scope}`
+    },
+  } as Partial<T>)
 }
 
 /** Return true when a renderer must keep the displayed syntax stable. */

@@ -1,9 +1,9 @@
 import { globalStyle, style } from '@vanilla-extract/css'
+import { controlReset } from '~/styles/shared.css'
+import { floatingToolbarButtonSize, floatingToolbarClearance } from '~/styles/tokens'
 
 /** Class name excluded from Panzoom pointer panning (toolbar controls and interactive overlays). */
 export const PANZOOM_EXCLUDE_CLASS = 'panzoom-exclude'
-
-const toolbarClearance = 'calc(28px + var(--space-2) * 2)'
 
 export const viewport = style({
   position: 'relative',
@@ -19,14 +19,25 @@ export const viewport = style({
   },
 })
 
+/**
+ * Unscaled stage wrapper that owns the asymmetric floating-toolbar clearance
+ * padding so the Panzoom-transformed `surface` inside stays centered on its
+ * true transform origin at every zoom level.
+ */
+export const stage = style({
+  width: '100%',
+  height: '100%',
+  boxSizing: 'border-box',
+  padding: `${floatingToolbarClearance} var(--space-4) var(--space-4)`,
+  overflow: 'hidden',
+})
+
 export const surface = style({
   width: '100%',
   height: '100%',
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
-  boxSizing: 'border-box',
-  padding: `${toolbarClearance} var(--space-4) var(--space-4)`,
 })
 
 /**
@@ -37,13 +48,7 @@ export const surface = style({
  */
 export const surfaceSized = style({})
 
-globalStyle(`${surfaceSized} > *`, {
-  flexShrink: 0,
-  maxWidth: 'none !important',
-  maxHeight: 'none !important',
-})
-
-globalStyle(`${surfaceSized} svg`, {
+globalStyle(`${surfaceSized} > *, ${surfaceSized} svg`, {
   flexShrink: 0,
   maxWidth: 'none !important',
   maxHeight: 'none !important',
@@ -77,40 +82,50 @@ export const toolbar = style({
   },
 })
 
-export const toolbarButton = style({
-  all: 'unset',
-  boxSizing: 'border-box',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  width: '28px',
-  height: '28px',
-  cursor: 'pointer',
-  color: 'var(--muted-foreground)',
-  transition: 'color 0.1s, background-color 0.1s',
-  selectors: {
-    '&:first-child': {
-      borderRadius: 'var(--radius-small) 0 0 var(--radius-small)',
-    },
-    '&:last-child': {
-      borderRadius: '0 var(--radius-small) var(--radius-small) 0',
-    },
-    '&:hover': {
-      color: 'var(--foreground)',
-    },
-    '&:focus-visible': {
-      outline: '2px solid var(--ring, var(--foreground))',
-      outlineOffset: '-2px',
+const toolbarControlBase = style([
+  controlReset,
+  {
+    boxSizing: 'border-box',
+    display: 'flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    height: floatingToolbarButtonSize,
+    cursor: 'pointer',
+    color: 'var(--muted-foreground)',
+    transition: 'color 0.1s, background-color 0.1s',
+    selectors: {
+      '&:last-child': {
+        borderRadius: '0 var(--radius-small) var(--radius-small) 0',
+      },
+      '&:hover': {
+        color: 'var(--foreground)',
+      },
+      '&:focus-visible': {
+        outline: '2px solid var(--ring, var(--foreground))',
+        outlineOffset: '-2px',
+      },
     },
   },
-})
+])
+
+export const toolbarButton = style([
+  toolbarControlBase,
+  {
+    width: floatingToolbarButtonSize,
+    selectors: {
+      '&:first-child': {
+        borderRadius: 'var(--radius-small) 0 0 var(--radius-small)',
+      },
+    },
+  },
+])
 
 export const toolbarLabel = style({
   display: 'flex',
   alignItems: 'center',
   justifyContent: 'center',
   minWidth: '48px',
-  height: '28px',
+  height: floatingToolbarButtonSize,
   paddingInline: 'var(--space-1)',
   fontSize: 'var(--text-8)',
   fontVariantNumeric: 'tabular-nums',
@@ -119,31 +134,13 @@ export const toolbarLabel = style({
   whiteSpace: 'nowrap',
 })
 
-export const toolbarTextButton = style({
-  all: 'unset',
-  boxSizing: 'border-box',
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'center',
-  height: '28px',
-  paddingInline: 'var(--space-2)',
-  cursor: 'pointer',
-  color: 'var(--muted-foreground)',
-  fontSize: 'var(--text-8)',
-  transition: 'color 0.1s, background-color 0.1s',
-  selectors: {
-    '&:last-child': {
-      borderRadius: '0 var(--radius-small) var(--radius-small) 0',
-    },
-    '&:hover': {
-      color: 'var(--foreground)',
-    },
-    '&:focus-visible': {
-      outline: '2px solid var(--ring, var(--foreground))',
-      outlineOffset: '-2px',
-    },
+export const toolbarTextButton = style([
+  toolbarControlBase,
+  {
+    paddingInline: 'var(--space-2)',
+    fontSize: 'var(--text-8)',
   },
-})
+])
 
 export const toolbarDivider = style({
   width: '1px',

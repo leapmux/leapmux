@@ -882,8 +882,8 @@ export const ChatView: Component<ChatViewProps> = (props) => {
       return (blockKey: string) => getBlockUiState(entry.message.id, blockKey)
     },
     get setBlockUiState() {
-      return (blockKey: string, value: string, opts?: { affectsHeight?: boolean }) =>
-        setBlockUiState(entry.message.id, blockKey, value, opts)
+      return (blockKey: string, value: string) =>
+        setBlockUiState(entry.message.id, blockKey, value)
     },
     get getHeightDebug() {
       return () => virt.heightDebugOfId(entry.rowId)

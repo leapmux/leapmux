@@ -8,6 +8,7 @@ import {
   setStorageAccountForTests,
 } from './src/lib/browserStorage'
 import { setCRDTBridge } from './src/lib/crdt'
+import { _resetDiagramFontsForTests } from './src/lib/diagramFontStore'
 import * as pierreSurfaceModule from './src/lib/pierreSurface'
 import { _setPierreSurfaceImporterForTests, _setPierreSurfaceModuleForTests } from './src/lib/pierreSurfaceLoader'
 import { resetPierreWorkerPoolForTests } from './src/lib/pierreWorkerPool'
@@ -112,6 +113,10 @@ afterEach(async () => {
   _setPierreSurfaceImporterForTests(null)
   _setPierreSurfaceModuleForTests(pierreSurfaceModule)
   _resetSyntaxThemeForTests()
+  // Also clears `renderMermaid.ts` caches via its registered reset hook.
+  // Importing `renderMermaid.ts` directly here is impossible because setup runs
+  // before per-file `vi.mock` factories for `mermaidWorkerClient` and `renderArtifactStore`.
+  _resetDiagramFontsForTests()
   // A reply of the stand-in Worker that lands after its test re-runs whatever
   // still reads it: a later test's state, or the render effects of a file whose
   // jsdom is already gone ("document is not defined"). The holds and the

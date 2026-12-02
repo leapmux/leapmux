@@ -1,6 +1,6 @@
-import type { Setter } from 'solid-js'
+import type { Accessor, Setter } from 'solid-js'
 import type { MessageUiKey } from './messageUiKeys'
-import { createSignal } from 'solid-js'
+import { createSignal, getListener, onCleanup, untrack } from 'solid-js'
 import { capMapInsertionOrder } from '~/lib/mapLru'
 
 // ---------------------------------------------------------------------------
@@ -64,6 +64,20 @@ function touchAndCap<V>(map: Map<string, V>, key: string, value: V, protect: Rea
   return capInsertionOrder(map, protect)
 }
 
+function mapWithEntry<K, V>(prev: ReadonlyMap<K, V> | undefined, key: K, value: V): Map<K, V> {
+  const next = new Map(prev ?? [])
+  next.set(key, value)
+  return next
+}
+
+interface BlockStateSlot {
+  map: Accessor<ReadonlyMap<string, string>>
+  setMap: Setter<ReadonlyMap<string, string>>
+  readers: number
+}
+
+const EMPTY_BLOCK_MAP: ReadonlyMap<string, string> = new Map()
+
 export interface MessageUiState {
   /** The user's per-message diff-view override, or undefined to use the global pref. */
   getLocalDiffView: (messageId: string) => 'unified' | 'split' | undefined
@@ -73,7 +87,7 @@ export interface MessageUiState {
   setMessageUiBool: (messageId: string, key: MessageUiKey, value: boolean) => void
   /** A per-block string UI state value (such as Mermaid display mode or Carousel slide index). */
   getBlockUiState: (messageId: string, blockKey: string) => string | undefined
-  setBlockUiState: (messageId: string, blockKey: string, value: string, opts?: { affectsHeight?: boolean }) => void
+  setBlockUiState: (messageId: string, blockKey: string, value: string) => void
   /**
    * A per-message version that bumps on every real height-affecting UI-state
    * change. Read REACTIVELY: ChatView folds it into the virtualizer's per-row
@@ -101,7 +115,9 @@ export interface CreateMessageUiStateOptions {
 export function createMessageUiState(opts: CreateMessageUiStateOptions): MessageUiState {
   const [diffViewOverrides, setDiffViewOverrides] = createSignal<Map<string, 'unified' | 'split'>>(new Map())
   const [messageUiState, setMessageUiState] = createSignal<Map<string, Map<string, boolean>>>(new Map())
-  const [blockUiState, setBlockUiStateMap] = createSignal<Map<string, Map<string, string>>>(new Map())
+  // Per-message signal slots for rich-block UI state so toggling one Mermaid or
+  // Carousel block wakes only that message's readers without cloning a global map.
+  const blockSlots = new Map<string, BlockStateSlot>()
   // Per-id change counter (see getUiVersion). Capped + protected like the state maps
   // so it can't grow without bound; a touched row's version aging out under the cap
   // is harmless (it only affects an OFF-SCREEN measured height, which re-measures on
@@ -121,19 +137,15 @@ export function createMessageUiState(opts: CreateMessageUiStateOptions): Message
   const getUiVersion = (messageId: string): number => uiVersions().get(messageId) ?? 0
 
   /**
-   * The optimistic-set ceremony shared by all setters: skip the clone (and the
-   * consumer notification) when `isUnchanged`, otherwise clone, write the
-   * `buildValue` result at the MRU end + cap, and bump the UI version when
-   * `bumpVersion` is true. Centralizing it keeps the setters from drifting on
-   * the no-op-skip OR the version bump. Closes over `protect` and
-   * `bumpUiVersion`.
+   * The optimistic-set ceremony shared by map-backed setters: skip the clone (and
+   * the consumer notification) when `isUnchanged`, otherwise clone, write the
+   * `buildValue` result at the MRU end + cap, and bump the UI version.
    */
   const setIfChanged = <V>(
     setSignal: Setter<Map<string, V>>,
     messageId: string,
     isUnchanged: (prev: Map<string, V>) => boolean,
     buildValue: (prev: Map<string, V>) => V,
-    bumpVersion = true,
   ) => {
     let changed = false
     setSignal((prev) => {
@@ -143,7 +155,7 @@ export function createMessageUiState(opts: CreateMessageUiStateOptions): Message
       const next = new Map(prev)
       return touchAndCap(next, messageId, buildValue(prev), protect())
     })
-    if (changed && bumpVersion)
+    if (changed)
       bumpUiVersion(messageId)
   }
 
@@ -163,32 +175,45 @@ export function createMessageUiState(opts: CreateMessageUiStateOptions): Message
       setMessageUiState,
       messageId,
       prev => prev.get(messageId)?.get(key) === value,
-      (prev) => {
-        const current = new Map(prev.get(messageId) ?? [])
-        current.set(key, value)
-        return current
-      },
+      prev => mapWithEntry(prev.get(messageId), key, value),
     )
 
-  const getBlockUiState = (messageId: string, blockKey: string): string | undefined =>
-    blockUiState().get(messageId)?.get(blockKey)
-  const setBlockUiState = (
-    messageId: string,
-    blockKey: string,
-    value: string,
-    stateOpts?: { affectsHeight?: boolean },
-  ) =>
-    setIfChanged(
-      setBlockUiStateMap,
-      messageId,
-      prev => prev.get(messageId)?.get(blockKey) === value,
-      (prev) => {
-        const current = new Map(prev.get(messageId) ?? [])
-        current.set(blockKey, value)
-        return current
-      },
-      stateOpts?.affectsHeight !== false,
-    )
+  const getOrCreateBlockSlot = (messageId: string): BlockStateSlot => {
+    let slot = blockSlots.get(messageId)
+    if (slot === undefined) {
+      const [map, setMap] = createSignal<ReadonlyMap<string, string>>(EMPTY_BLOCK_MAP)
+      slot = { map, setMap, readers: 0 }
+      blockSlots.set(messageId, slot)
+    }
+    return slot
+  }
+
+  const forgetBlockSlotIfUnused = (messageId: string, slot: BlockStateSlot): void => {
+    if (slot.readers === 0 && untrack(slot.map).size === 0 && blockSlots.get(messageId) === slot)
+      blockSlots.delete(messageId)
+  }
+
+  const getBlockUiState = (messageId: string, blockKey: string): string | undefined => {
+    if (getListener() === null)
+      return blockSlots.get(messageId)?.map().get(blockKey)
+    const slot = getOrCreateBlockSlot(messageId)
+    slot.readers += 1
+    onCleanup(() => {
+      slot.readers -= 1
+      forgetBlockSlotIfUnused(messageId, slot)
+    })
+    return slot.map().get(blockKey)
+  }
+
+  const setBlockUiState = (messageId: string, blockKey: string, value: string): void => {
+    const slot = getOrCreateBlockSlot(messageId)
+    const prev = untrack(slot.map)
+    if (prev.get(blockKey) === value)
+      return
+    slot.setMap(mapWithEntry(prev, blockKey, value))
+    touchAndCap(blockSlots, messageId, slot, protect())
+    bumpUiVersion(messageId)
+  }
 
   return {
     getLocalDiffView,

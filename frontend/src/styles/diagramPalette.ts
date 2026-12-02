@@ -22,12 +22,23 @@ export const ANSI_SERIES_SLOTS: readonly (keyof AnsiPalette)[] = [
   'brightYellow',
 ] as const
 
-/** Theme-independent Pele CSS custom properties referencing LeapMux tokens. */
-export const DIAGRAM_STATIC_VARS = {
+/**
+ * Palette-indirected Pele surface and foreground tokens repeated on every
+ * theme variant rule so nested `[data-theme]` subtrees re-evaluate them
+ * against the local subtree palette.
+ */
+export const DIAGRAM_SURFACE_VARS = {
   '--pele-bg': 'var(--background)',
   '--pele-fg': 'var(--foreground)',
   '--pele-surface': 'var(--card)',
   '--pele-surface-alt': 'var(--muted)',
+} as const
+
+/**
+ * Variant-independent Pele CSS custom properties referring to root LeapMux
+ * tokens, emitted once on `html`.
+ */
+export const DIAGRAM_ROOT_STATIC_VARS = {
   '--pele-font': 'var(--font-sans)',
   '--pele-font-mono': 'var(--font-mono)',
   '--pele-radius': 'var(--radius-medium)',
@@ -80,11 +91,11 @@ export function diagramVarsForVariant(variant: ThemeVariant): Record<string, str
 
   const muted = ensureContrast(mutedFg, fg, [bg, card], 4.5)
   const border = ensureContrast(input, fg, [bg, card, mutedSurface], 3.0)
-  const accent = ensureContrast(primary, fg, [bg], 4.5)
-  const critical = ensureContrast(danger, fg, [bg], 4.5)
+  const accent = ensureContrast(primary, fg, [bg, card], 4.5)
+  const critical = ensureContrast(danger, fg, [bg, card], 4.5)
   const error = mixOklab(danger, fg, DESIGN_TOKENS.derivedColors.dangerTextForegroundMixPercent)
 
-  const series = ANSI_SERIES_SLOTS.map(slot => ensureContrast(terminal[slot], fg, [bg], 4.5))
+  const series = ANSI_SERIES_SLOTS.map(slot => ensureContrast(terminal[slot], fg, [bg, card], 4.5))
 
   return {
     '--pele-muted': muted,

@@ -11,7 +11,7 @@ import { useCopyButton } from '~/hooks/useCopyButton'
 import { rowDrawsRequest, rowDrawsResult, rowHasRequestRow } from '../model/derivations'
 import { isToolFailureResult, isUnparsedToolResult } from '../model/toolCall'
 import { toolCallStatusOutcome } from '../model/toolCallStatus'
-import { isDisplayHeld } from '../renderContext'
+import { isDisplayHeld, withBlockKeyScope } from '../renderContext'
 import { toolOutcomeLabel } from '../results/toolOutcomeLabel'
 import { ToolMessageLayout } from '../widgets/ToolMessageLayout'
 import { McpContentList } from './genericToolCall'
@@ -51,6 +51,7 @@ export function ToolMessage(props: { row: ToolCallRow, header?: ToolCall | undef
     drawsResult,
     onSummaryOverflow: setSummaryOverflows,
   })
+  const extraContext = createMemo(() => withBlockKeyScope(bodyContext(), 'extra:'))
   // The call the header states. A result row heads itself with its own call, which is
   // already the newest. A request row heads itself with the newest call of its span.
   const headerParts = createMemo((): ToolCallDispatch<ToolKind> => {
@@ -209,12 +210,11 @@ export function ToolMessage(props: { row: ToolCallRow, header?: ToolCall | undef
             items={call().extraContent!}
             indexOffset={resultImages(call()).length}
             title={toolCallDisplayName(call())}
-            blockKeyPrefix="extra:"
             {...(props.context?.images !== undefined
               ? { actions: props.context?.images }
               : {})}
             holdDisplay={() => isDisplayHeld(props.context)}
-            context={bodyContext()}
+            context={extraContext()}
           />
         </Show>
         <Show when={call().images.length > 0}>

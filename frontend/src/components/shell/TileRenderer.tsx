@@ -20,7 +20,6 @@ import type { DialogState } from '~/hooks/createDialogState'
 import type { createLoadingSignal } from '~/hooks/createLoadingSignal'
 import type { ImperativeRef } from '~/lib/imperativeRef'
 import type { PathFlavor } from '~/lib/paths'
-import type { UntrustedLinkConfirm } from '~/lib/untrustedLinks'
 import type { InputRecoveryTarget } from '~/models/agentInputRecovery'
 import type { AgentActivityStore } from '~/stores/agentActivity.store'
 import type { createAgentInputQueueStore } from '~/stores/agentInputQueue.store'
@@ -134,12 +133,6 @@ interface TileRendererOpts {
    * helper are two places a later change can update only one of.
    */
   taskScope: TabTaskScope
-  /**
-   * Asks the user before an untrusted link opens. The shell's own, shared with
-   * the markdown interceptor, so a terminal hyperlink and an agent-written
-   * anchor cannot answer the same risk differently.
-   */
-  confirmLink: UntrustedLinkConfirm
   /** Tab/agent/terminal lifecycle hooks. */
   ops: {
     agentOps: ReturnType<typeof useAgentOperations>
@@ -260,7 +253,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
     workerOnline,
   } = opts.stores
   const { agentOps, termOps } = opts.ops
-  const confirmLink = opts.confirmLink
   const mruEditorDeps = opts.mruEditorDeps
 
   // The title of an agent tab in any workspace, by its id. A message from
@@ -926,7 +918,6 @@ export function createTileRenderer(opts: TileRendererOpts) {
           onInput={termOps.handleTerminalInput}
           onResize={termOps.handleTerminalResize}
           onContentReady={id => metadata.patch(id, { contentReady: true })}
-          confirmLink={confirmLink}
         />
       </div>
     )

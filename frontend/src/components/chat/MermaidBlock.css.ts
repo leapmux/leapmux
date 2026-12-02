@@ -1,46 +1,11 @@
 import { globalStyle, style } from '@vanilla-extract/css'
-import { compactControlHeight } from '~/components/common/CompactControl.css'
+import { MAX_RICH_BLOCK_HEIGHT_PX } from '~/components/chat/richMarkdownCard.css'
 import { LOCAL_LINKS_ACTIVE_ATTRIBUTE } from '~/lib/localLinks'
 import { DIAGRAM_LINK_ATTRIBUTE, DIAGRAM_LOCAL_LINK_ATTRIBUTE } from '~/lib/mermaidProtocol'
 import { overlineProperties } from '~/styles/shared.css'
 
-export const card = style({
-  border: '1px solid var(--border)',
-  borderRadius: 'var(--radius-medium)',
-  backgroundColor: 'var(--card)',
-  marginBlock: 'var(--space-3)',
-  overflow: 'hidden',
-})
-
-export const header = style({
-  display: 'flex',
-  alignItems: 'center',
-  justifyContent: 'space-between',
-  gap: 'var(--space-2)',
-  minHeight: `calc(${compactControlHeight} + var(--space-1) * 2 + 1px)`,
-  padding: 'var(--space-1) var(--space-2)',
-  borderBottom: '1px solid var(--border)',
-  backgroundColor: 'var(--card)',
-  boxSizing: 'border-box',
-})
-
-export const headerLeft = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-2)',
-  minWidth: 0,
-})
-
-export const headerRight = style({
-  display: 'flex',
-  alignItems: 'center',
-  gap: 'var(--space-1)',
-  flexShrink: 0,
-})
-
 export const headerLabel = style({
   ...overlineProperties,
-  color: 'var(--muted-foreground)',
   userSelect: 'none',
 })
 
@@ -49,8 +14,9 @@ export const stage = style({
   justifyContent: 'center',
   alignItems: 'flex-start',
   padding: 'var(--space-3)',
-  maxHeight: '480px',
+  maxHeight: `${MAX_RICH_BLOCK_HEIGHT_PX}px`,
   overflow: 'auto',
+  backgroundColor: 'var(--pele-bg)',
   boxSizing: 'border-box',
 })
 
@@ -79,7 +45,7 @@ export const errorBanner = style({
   padding: 'var(--space-2) var(--space-3)',
   borderBottom: '1px solid var(--border)',
   borderInlineStart: '3px solid var(--danger)',
-  backgroundColor: 'var(--card)',
+  backgroundColor: 'var(--lm-danger-subtle)',
   color: 'var(--danger-text)',
   fontSize: 'var(--text-8)',
   lineHeight: 1.4,

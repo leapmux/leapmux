@@ -1,6 +1,5 @@
 import type { JSX } from 'solid-js'
 import type { MarkdownRenderContext } from './renderContext'
-import type { ZoomMode } from '~/components/common/panZoomMath'
 import type { MermaidRenderResult } from '~/lib/mermaidProtocol'
 import Check from 'lucide-solid/icons/check'
 import Copy from 'lucide-solid/icons/copy'
@@ -19,12 +18,13 @@ import { tooltipPathForLocalLink } from '~/lib/localLinks'
 import { DIAGRAM_LINK_ATTRIBUTE, DIAGRAM_LOCAL_LINK_ATTRIBUTE } from '~/lib/mermaidProtocol'
 import { getCachedMermaidSvg, requestMermaidSvg } from '~/lib/renderMermaid'
 import { activateUntrustedLink, linkLabelFromText } from '~/lib/untrustedLinks'
-import { hasSelectionInside } from './markdownHtmlSegment'
+import { createDelegatedLinkHandlers, localLinkPathOptions } from './markdownHtmlSegment'
 import { createMarkdownLinkTooltip } from './markdownLinkTooltip'
 import { MarkdownLocalLinkProvider, useMarkdownLocalLinks, withMarkdownLocalLinkBeforeActivate } from './markdownLocalLinks'
 import * as styles from './MermaidBlock.css'
-import { downloadMermaidSvg } from './mermaidExport'
+import { downloadMermaidSvg, downloadMermaidSvgMarkup } from './mermaidExport'
 import { useRenderReadiness, useReplacingReadiness } from './renderReadiness'
+import * as cardStyles from './richMarkdownCard.css'
 import { SkeletonLines } from './widgets/ChatRowSkeleton'
 
 type MermaidViewMode = 'diagram' | 'source'
@@ -54,12 +54,61 @@ function findDiagramLinkTarget(
   return undefined
 }
 
+function syncDiagramLinkAttrs(
+  root: HTMLElement,
+  attr: string,
+  active: boolean,
+  isExternal: boolean,
+): void {
+  for (const node of root.querySelectorAll(`[${attr}]`)) {
+    if (active) {
+      node.setAttribute('role', 'link')
+      node.setAttribute('tabindex', '0')
+    }
+    else {
+      node.removeAttribute('role')
+      node.removeAttribute('tabindex')
+    }
+    if (isExternal) {
+      if (active)
+        node.setAttribute('data-diagram-link-active', '')
+      else
+        node.removeAttribute('data-diagram-link-active')
+    }
+  }
+}
+
+function CopySourceButton(props: { copied: boolean, onClick: () => void }): JSX.Element {
+  return (
+    <IconButton
+      icon={props.copied
+        ? Check
+        : Copy}
+      size="sm"
+      title={props.copied
+        ? 'Copied'
+        : 'Copy source'}
+      onClick={props.onClick}
+    />
+  )
+}
+
+function DownloadSvgButton(props: { onClick: () => void }): JSX.Element {
+  return (
+    <IconButton
+      icon={Download}
+      size="sm"
+      title="Download SVG"
+      onClick={props.onClick}
+    />
+  )
+}
+
 interface DiagramStageProps {
   svg: string
   class?: string | undefined
   interactive: boolean
   disableLinkTooltips: boolean
-  isDragging?: (() => boolean) | undefined
   naturalSize?: { w: number, h: number } | undefined
   onSvgMount?: ((el: SVGSVGElement | undefined) => void) | undefined
 }
@@ -72,17 +121,17 @@ interface DiagramStageProps {
 function MermaidSvgStage(props: DiagramStageProps): JSX.Element {
   const localLinks = useMarkdownLocalLinks()
   const confirmLink = useUntrustedLinkConfirm()
-  const localLinksActive = () => Boolean(localLinks?.workerId)
+  const localLinksActive = () => props.interactive && Boolean(localLinks?.workerId)
   const [stageEl, setStageEl] = createSignal<HTMLDivElement | undefined>(undefined)
+  const svg = createMemo(() => props.svg)
 
-  const hasLinks = createMemo(() =>
-    props.svg.includes(DIAGRAM_LINK_ATTRIBUTE)
-    || (localLinksActive() && props.svg.includes(DIAGRAM_LOCAL_LINK_ATTRIBUTE)),
-  )
+  const hasExternalLinks = createMemo(() => svg().includes(DIAGRAM_LINK_ATTRIBUTE))
+  const hasLocalLinks = createMemo(() => svg().includes(DIAGRAM_LOCAL_LINK_ATTRIBUTE))
+  const hasLinks = createMemo(() => hasExternalLinks() || (localLinksActive() && hasLocalLinks()))
 
   const linkTooltip = createMarkdownLinkTooltip({
     bodyEl: stageEl,
-    html: () => props.svg,
+    html: svg,
     enabled: () => props.interactive && !props.disableLinkTooltips,
     hasTargets: hasLinks,
     localActive: localLinksActive,
@@ -92,58 +141,44 @@ function MermaidSvgStage(props: DiagramStageProps): JSX.Element {
       const external = target.getAttribute(DIAGRAM_LINK_ATTRIBUTE)
       if (external)
         return external
-      const localHref = target.getAttribute(DIAGRAM_LOCAL_LINK_ATTRIBUTE)
-      if (!localHref || !localLinks?.workerId)
+      const local = target.getAttribute(DIAGRAM_LOCAL_LINK_ATTRIBUTE)
+      if (!local || !localLinks?.workerId)
         return undefined
-      return tooltipPathForLocalLink(localHref, {
-        baseDir: localLinks.baseDir,
-        workingDir: localLinks.workingDir,
-        homeDir: localLinks.homeDir,
-        flavor: localLinks.flavor,
-      })
+      return tooltipPathForLocalLink(local, localLinkPathOptions(localLinks))
     },
   })
 
-  // Apply natural pixel dimensions when mounted inside PanZoomViewport and sync
-  // link accessibility attributes on sanitized `<g data-diagram-*>` wrappers.
+  // Apply natural pixel dimensions when mounted inside PanZoomViewport, mark
+  // the inline `<svg>` selectable for selection/quote traversal, and sync
+  // interactive link roles/tabindex attributes.
   createEffect(() => {
     const el = stageEl()
-    void props.svg
-    const active = props.interactive
+    void svg()
+    const size = props.naturalSize
+    const interactive = props.interactive
     const localActive = localLinksActive()
-    const natural = props.naturalSize
     if (!el)
       return
 
-    const svgEl = el.querySelector<SVGSVGElement>('svg') ?? undefined
-    props.onSvgMount?.(svgEl)
-    if (svgEl && natural) {
-      svgEl.style.maxWidth = 'none'
-      svgEl.style.width = `${natural.w}px`
-      svgEl.style.height = `${natural.h}px`
+    const svgEl = el.querySelector('svg') as SVGSVGElement | null
+    if (svgEl) {
+      svgEl.setAttribute('data-selectable-svg', '')
+      if (size) {
+        svgEl.style.width = `${size.w}px`
+        svgEl.style.height = `${size.h}px`
+        svgEl.style.maxWidth = 'none'
+      }
     }
+    props.onSvgMount?.(svgEl ?? undefined)
 
-    for (const node of el.querySelectorAll(`[${DIAGRAM_LINK_ATTRIBUTE}]`)) {
-      if (active) {
-        node.setAttribute('role', 'link')
-        node.setAttribute('tabindex', '0')
-      }
-      else {
-        node.removeAttribute('role')
-        node.removeAttribute('tabindex')
-      }
-    }
+    if (hasExternalLinks())
+      syncDiagramLinkAttrs(el, DIAGRAM_LINK_ATTRIBUTE, interactive, true)
+    if (hasLocalLinks())
+      syncDiagramLinkAttrs(el, DIAGRAM_LOCAL_LINK_ATTRIBUTE, localActive, false)
+  })
 
-    for (const node of el.querySelectorAll(`[${DIAGRAM_LOCAL_LINK_ATTRIBUTE}]`)) {
-      if (active && localActive) {
-        node.setAttribute('role', 'link')
-        node.setAttribute('tabindex', '0')
-      }
-      else {
-        node.removeAttribute('role')
-        node.removeAttribute('tabindex')
-      }
-    }
+  onCleanup(() => {
+    props.onSvgMount?.(undefined)
   })
 
   const activateTarget = (target: Element, externalOnly = false) => {
@@ -166,21 +201,12 @@ function MermaidSvgStage(props: DiagramStageProps): JSX.Element {
     }
   }
 
-  const handleClick = (event: MouseEvent) => {
-    if (!props.interactive || !hasLinks())
-      return
-    if (event.button !== 0 || event.defaultPrevented)
-      return
-    if (props.isDragging?.())
-      return
-    const el = stageEl()
-    if (!el || hasSelectionInside(el))
-      return
-    const target = findDiagramLinkTarget(event.target, el, localLinksActive())
-    if (!target)
-      return
-    activateTarget(target)
-  }
+  const { handleClick, handleKeyDown } = createDelegatedLinkHandlers<Element>({
+    rootEl: stageEl,
+    enabled: () => props.interactive && hasLinks(),
+    findTarget: (start, root) => findDiagramLinkTarget(start, root, localLinksActive()),
+    onActivate: target => activateTarget(target),
+  })
 
   const handleAuxClick = (event: MouseEvent) => {
     if (!props.interactive || !hasLinks())
@@ -197,26 +223,6 @@ function MermaidSvgStage(props: DiagramStageProps): JSX.Element {
     activateTarget(target, true)
   }
 
-  const handleKeyDown = (event: KeyboardEvent) => {
-    if (!props.interactive || !hasLinks())
-      return
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey)
-      return
-    if (event.key !== 'Enter' && event.key !== ' ')
-      return
-    if (event.key === ' ' && event.shiftKey)
-      return
-    const el = stageEl()
-    if (!el)
-      return
-    const target = findDiagramLinkTarget(event.target, el, localLinksActive())
-    if (!target)
-      return
-    event.preventDefault()
-    event.stopPropagation()
-    activateTarget(target)
-  }
-
   return (
     <>
       <div
@@ -226,14 +232,11 @@ function MermaidSvgStage(props: DiagramStageProps): JSX.Element {
           ? ''
           : undefined}
         ref={(el) => {
-          cachedInnerHtml(() => props.svg)(el)
+          cachedInnerHtml(svg)(el)
           setStageEl(el)
-          onCleanup(() => {
-            props.onSvgMount?.(undefined)
-            setStageEl(prev => (prev === el
-              ? undefined
-              : prev))
-          })
+          onCleanup(() => setStageEl(prev => (prev === el
+            ? undefined
+            : prev)))
         }}
         onClick={handleClick}
         onAuxClick={handleAuxClick}
@@ -257,7 +260,6 @@ export interface MermaidBlockProps {
   disableLinkTooltips?: boolean | undefined
   nonInteractive?: boolean | undefined
   defer?: (() => boolean) | undefined
-  reportReadiness?: (() => boolean) | undefined
 }
 
 /**
@@ -271,14 +273,16 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
   const isPremeasure = () => props.context?.premeasureMode === true
   const isNonInteractive = () => props.nonInteractive === true
   const isDeferred = () => props.defer?.() === true
+  const open = createMemo(() => props.open)
+  const source = createMemo(() => props.source)
+  const sourceHtml = createMemo(() => props.sourceHtml)
 
   const [localView, setLocalView] = createSignal<MermaidViewMode>('diagram')
   const [expanded, setExpanded] = createSignal(false)
-  const [dialogZoom, setDialogZoom] = createSignal<ZoomMode>('fit')
-  const [dialogDragging, setDialogDragging] = createSignal(false)
   const [hasPainted, setHasPainted] = createSignal(false)
   const [lastPainted, setLastPainted] = createSignal<{ source: string, result: MermaidRenderResult } | undefined>(undefined)
 
+  let cardEl: HTMLDivElement | undefined
   let inlineSvgEl: SVGSVGElement | undefined
   let dialogSvgEl: SVGSVGElement | undefined
 
@@ -291,15 +295,15 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
 
   const setView = (next: MermaidViewMode) => {
     setLocalView(next)
-    props.context?.setBlockUiState?.(props.blockKey, next, { affectsHeight: true })
+    props.context?.setBlockUiState?.(props.blockKey, next)
   }
 
   const renderResult = createMemo<MermaidRenderResult | undefined>(() => {
-    if (props.open)
+    if (open())
       return undefined
     if (isDeferred())
-      return getCachedMermaidSvg(props.source, props.context?.createdAt)
-    return requestMermaidSvg(props.source, {
+      return getCachedMermaidSvg(source(), props.context?.createdAt)
+    return requestMermaidSvg(source(), {
       createdAt: props.context?.createdAt,
       ...(props.context?.rowOffscreen !== undefined
         ? { isLowPriority: props.context.rowOffscreen }
@@ -308,52 +312,61 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
   })
 
   createRenderEffect(() => {
-    if (props.open) {
+    if (open()) {
       setHasPainted(true)
       return
     }
     const next = renderResult()
     if (next !== undefined) {
-      setLastPainted({ source: props.source, result: next })
+      setLastPainted({
+        source: source(),
+        result: next,
+      })
       setHasPainted(true)
     }
   })
 
-  const isWaitingForWorker = () => !props.open && !isDeferred() && renderResult() === undefined
-  const shouldReportReadiness = () => props.reportReadiness?.() !== false
-  const pendingBeforeFirstPaint = () => shouldReportReadiness() && !hasPainted() && isWaitingForWorker()
-  const replacingAfterFirstPaint = () => shouldReportReadiness() && hasPainted() && isWaitingForWorker()
+  const isWaitingForWorker = () => !open() && !isDeferred() && renderResult() === undefined
+  const pendingBeforeFirstPaint = () => !hasPainted() && isWaitingForWorker()
+  const replacingAfterFirstPaint = () => hasPainted() && isWaitingForWorker()
 
   const drawsOwnSkeleton = useRenderReadiness(() => props.context, pendingBeforeFirstPaint)
   useReplacingReadiness(() => props.context, replacingAfterFirstPaint)
 
   const displayResult = createMemo<MermaidRenderResult | undefined>(() => {
-    if (props.open)
+    if (open())
       return undefined
     const live = renderResult()
     if (live !== undefined)
       return live
     const prev = lastPainted()
-    return prev?.source === props.source
+    return prev?.source === source()
       ? prev.result
       : undefined
   })
 
-  const okResult = () => {
+  const okResult = createMemo(() => {
     const res = displayResult()
     return res?.ok ? res : undefined
-  }
+  })
 
-  const errorResult = () => {
+  const errorResult = createMemo(() => {
     const res = displayResult()
     return res && !res.ok
       ? res
       : undefined
-  }
+  })
+
+  // Close the expanded modal if the diagram leaves the rendered `ok` state so
+  // it never auto-reopens unexpectedly when `okResult` recovers later.
+  createEffect(() => {
+    if (!okResult() && expanded())
+      setExpanded(false)
+  })
 
   const { copied, copy } = useCopyButton(() => (isPremeasure()
     ? undefined
-    : props.source))
+    : source()))
 
   const handleDownload = () => {
     const svgEl = dialogSvgEl ?? inlineSvgEl
@@ -362,30 +375,11 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
       return
     }
     const ok = okResult()
-    if (!ok)
-      return
-    const host = document.createElement('div')
-    host.style.position = 'fixed'
-    host.style.left = '-99999px'
-    host.style.visibility = 'hidden'
-    host.innerHTML = ok.svg
-    document.body.appendChild(host)
-    try {
-      const offscreenSvg = host.querySelector<SVGSVGElement>('svg')
-      if (offscreenSvg)
-        downloadMermaidSvg(offscreenSvg)
-    }
-    finally {
-      host.remove()
-    }
+    if (ok)
+      downloadMermaidSvgMarkup(ok.svg, cardEl)
   }
 
-  const openExpanded = () => {
-    setDialogZoom('fit')
-    setDialogDragging(false)
-    setExpanded(true)
-  }
-
+  const openExpanded = () => setExpanded(true)
   const closeExpanded = () => setExpanded(false)
   const dialogLocalLinks = withMarkdownLocalLinkBeforeActivate(localLinks, closeExpanded)
 
@@ -398,102 +392,25 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
     return `Mermaid diagram failed to render${loc}: ${err.message}`
   }
 
-  const renderHeader = () => {
-    if (isNonInteractive())
-      return null
-
-    if (isPremeasure()) {
-      return (
-        <div class={styles.header} aria-hidden="true">
-          <span class={styles.headerLabel}>Mermaid</span>
-        </div>
-      )
-    }
-
-    if (props.open) {
-      return (
-        <div class={styles.header}>
-          <div class={styles.headerLeft}>
-            <span class={styles.headerLabel}>Mermaid</span>
-          </div>
-          <div class={styles.headerRight}>
-            <IconButton
-              icon={copied()
-                ? Check
-                : Copy}
-              size="sm"
-              title={copied()
-                ? 'Copied'
-                : 'Copy source'}
-              onClick={copy}
-            />
-          </div>
-        </div>
-      )
-    }
-
-    const failed = errorResult() !== undefined
-    const ready = okResult() !== undefined
-    return (
-      <div class={styles.header}>
-        <div class={styles.headerLeft}>
-          <PillGroup<MermaidViewMode>
-            small
-            label="Mermaid display"
-            options={[
-              {
-                key: 'diagram',
-                label: 'Diagram',
-                ...(failed
-                  ? { disabledReason: 'Diagram failed to render' }
-                  : {}),
-              },
-              {
-                key: 'source',
-                label: 'Source',
-              },
-            ]}
-            selectedKey={failed
-              ? 'source'
-              : selectedView()}
-            onSelect={setView}
-          />
-        </div>
-        <div class={styles.headerRight}>
-          <IconButton
-            icon={copied()
-              ? Check
-              : Copy}
-            size="sm"
-            title={copied()
-              ? 'Copied'
-              : 'Copy source'}
-            onClick={copy}
-          />
-          <Show when={ready}>
-            <IconButton
-              icon={Download}
-              size="sm"
-              title="Download SVG"
-              onClick={handleDownload}
-            />
-            <IconButton
-              icon={Maximize2}
-              size="sm"
-              title="Expand diagram"
-              onClick={openExpanded}
-            />
-          </Show>
-        </div>
-      </div>
-    )
-  }
+  const pillOptions = createMemo(() => [
+    {
+      key: 'diagram' as const,
+      label: 'Diagram',
+      ...(errorResult() !== undefined
+        ? { disabledReason: 'Diagram failed to render' }
+        : {}),
+    },
+    {
+      key: 'source' as const,
+      label: 'Source',
+    },
+  ] as const)
 
   const renderSourceBlock = () => (
     <div
       class={styles.sourceWrap}
       data-no-code-copy=""
-      ref={cachedInnerHtml(() => props.sourceHtml)}
+      ref={cachedInnerHtml(sourceHtml)}
     />
   )
 
@@ -510,16 +427,53 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
           )
         : null}
     >
-      <div class={styles.card} data-mermaid-card="">
-        {renderHeader()}
+      <div ref={cardEl} class={cardStyles.card} data-mermaid-card="">
+        <Show when={!isNonInteractive()}>
+          <Show
+            when={!isPremeasure()}
+            fallback={(
+              <div class={cardStyles.header} aria-hidden="true" data-selection-skip="">
+                <span class={styles.headerLabel}>Mermaid</span>
+              </div>
+            )}
+          >
+            <div class={cardStyles.header} data-selection-skip="">
+              <div class={cardStyles.headerLeft}>
+                <Show
+                  when={!open()}
+                  fallback={<span class={styles.headerLabel}>Mermaid</span>}
+                >
+                  <PillGroup<MermaidViewMode>
+                    small
+                    label="Mermaid display"
+                    options={pillOptions()}
+                    selectedKey={errorResult() !== undefined
+                      ? 'source'
+                      : selectedView()}
+                    onSelect={setView}
+                  />
+                </Show>
+              </div>
+              <div class={cardStyles.headerRight}>
+                <CopySourceButton copied={copied()} onClick={copy} />
+                <Show when={!open() && okResult() !== undefined}>
+                  <DownloadSvgButton onClick={handleDownload} />
+                  <IconButton
+                    icon={Maximize2}
+                    size="sm"
+                    title="Expand diagram"
+                    onClick={openExpanded}
+                  />
+                </Show>
+              </div>
+            </div>
+          </Show>
+        </Show>
         <Switch fallback={renderSourceBlock()}>
-          <Match when={props.open}>
-            {renderSourceBlock()}
-          </Match>
           <Match when={errorResult()}>
             {err => (
               <>
-                <div class={styles.errorBanner} role="alert">
+                <div class={styles.errorBanner} role="alert" data-selection-skip="">
                   {formatErrorMessage(err())}
                 </div>
                 {renderSourceBlock()}
@@ -551,27 +505,10 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
                   <PanZoomViewport
                     allowTextSelection
                     contentSize={{ w: ok().width, h: ok().height }}
-                    zoom={dialogZoom()}
-                    onZoomChange={setDialogZoom}
-                    onDragStateChange={setDialogDragging}
                     extraActions={(
                       <>
-                        <IconButton
-                          icon={copied()
-                            ? Check
-                            : Copy}
-                          size="sm"
-                          title={copied()
-                            ? 'Copied'
-                            : 'Copy source'}
-                          onClick={copy}
-                        />
-                        <IconButton
-                          icon={Download}
-                          size="sm"
-                          title="Download SVG"
-                          onClick={handleDownload}
-                        />
+                        <CopySourceButton copied={copied()} onClick={copy} />
+                        <DownloadSvgButton onClick={handleDownload} />
                       </>
                     )}
                   >
@@ -580,7 +517,6 @@ export function MermaidBlock(props: MermaidBlockProps): JSX.Element {
                       class={styles.expandedSvgStage}
                       interactive
                       disableLinkTooltips={props.disableLinkTooltips === true}
-                      isDragging={dialogDragging}
                       naturalSize={{ w: ok().width, h: ok().height }}
                       onSvgMount={(el) => { dialogSvgEl = el }}
                     />

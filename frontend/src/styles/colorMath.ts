@@ -45,6 +45,188 @@ export function luminance([r, g, b]: Rgb): number {
   return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
 }
 
+/** Format an 8-bit RGB triple as a lowercase `#rrggbb` hex colour string. */
+export function rgbToHex([r, g, b]: Rgb): string {
+  return `#${[r, g, b].map(c => c.toString(16).padStart(2, '0')).join('')}`
+}
+
+/** Convert one 8-bit sRGB channel (0..255) to linear light (IEC 61966-2-1). */
+export function srgbChannelToLinear(channel: number): number {
+  const s = channel / 255
+  return s <= 0.04045
+    ? s / 12.92
+    : ((s + 0.055) / 1.055) ** 2.4
+}
+
+/** Convert one linear sRGB channel to an 8-bit sRGB byte (IEC 61966-2-1). */
+function linearToSrgbByte(v: number): number {
+  const clamped = Math.min(1, Math.max(0, v))
+  const s = clamped <= 0.0031308
+    ? 12.92 * clamped
+    : 1.055 * (clamped ** (1 / 2.4)) - 0.055
+  return Math.round(s * 255)
+}
+
+/** Convert OKLab coordinates `(L, a, b)` to an 8-bit sRGB triple. */
+function oklabToRgb(L: number, A: number, B: number): Rgb {
+  const l_ = L + 0.3963377774 * A + 0.2158037573 * B
+  const m_ = L - 0.1055613458 * A - 0.0638541728 * B
+  const s_ = L - 0.0894841775 * A - 1.2914855480 * B
+  const l = l_ ** 3
+  const m = m_ ** 3
+  const s = s_ ** 3
+
+  return [
+    linearToSrgbByte(+4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
+    linearToSrgbByte(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
+    linearToSrgbByte(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s),
+  ]
+}
+
+const CSS_NUMBER_RE = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i
+const COLOR_SRGB_FN_RE = /^color\(\s*(srgb|srgb-linear)\s+([^\s/]+)\s+([^\s/]+)\s+([^\s/]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i
+const OKLAB_FN_RE = /^oklab\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i
+const OKLCH_FN_RE = /^oklch\(\s*([^\s/]+)\s+([^\s/]+)\s+([^\s/]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i
+const RGB_SPACE_FN_RE = /^rgba?\(\s*([^\s,/]+)\s+([^\s,/]+)\s+([^\s,/]+)(?:\s*\/\s*([^\s)]+))?\s*\)$/i
+
+function parseCssNumber(token: string): number | undefined {
+  if (!CSS_NUMBER_RE.test(token))
+    return undefined
+  const n = Number(token)
+  return Number.isFinite(n)
+    ? n
+    : undefined
+}
+
+function parseCssChannel(token: string, percentScale: number): number | undefined {
+  if (token.toLowerCase() === 'none')
+    return 0
+  if (token.endsWith('%')) {
+    const n = parseCssNumber(token.slice(0, -1))
+    return n === undefined
+      ? undefined
+      : (n * percentScale) / 100
+  }
+  return parseCssNumber(token)
+}
+
+function parseCssAlpha(token: string | undefined): number | undefined {
+  if (token === undefined)
+    return undefined
+  const raw = parseCssChannel(token, 1)
+  if (raw === undefined)
+    return Number.NaN
+  return Math.min(1, Math.max(0, raw))
+}
+
+function parseCssAngleRadians(token: string): number | undefined {
+  const lower = token.toLowerCase()
+  if (lower === 'none')
+    return 0
+  if (lower.endsWith('deg')) {
+    const n = parseCssNumber(lower.slice(0, -3))
+    return n === undefined
+      ? undefined
+      : (n * Math.PI) / 180
+  }
+  if (lower.endsWith('grad')) {
+    const n = parseCssNumber(lower.slice(0, -4))
+    return n === undefined
+      ? undefined
+      : (n * Math.PI) / 200
+  }
+  if (lower.endsWith('turn')) {
+    const n = parseCssNumber(lower.slice(0, -4))
+    return n === undefined
+      ? undefined
+      : n * 2 * Math.PI
+  }
+  if (lower.endsWith('rad'))
+    return parseCssNumber(lower.slice(0, -3))
+  const deg = parseCssNumber(lower)
+  return deg === undefined
+    ? undefined
+    : (deg * Math.PI) / 180
+}
+
+function formatSrgb(rgb: Rgb, alpha: number | undefined): string {
+  if (alpha === undefined || alpha >= 1)
+    return rgbToHex(rgb)
+  const roundedAlpha = Math.round(alpha * 10000) / 10000
+  return `rgba(${rgb[0]}, ${rgb[1]}, ${rgb[2]}, ${roundedAlpha})`
+}
+
+/**
+ * Convert CSS Color 4 (`color(srgb ...)`, `color(srgb-linear ...)`, `oklab(...)`,
+ * `oklch(...)`) and space-separated `rgb(r g b [/ a])` strings into standalone
+ * SVG 1.1 sRGB `#rrggbb` or comma `rgba(r, g, b, a)` strings.
+ *
+ * Returns `undefined` when `value` is not one of those formats.
+ */
+export function cssColor4ToSrgb(value: string): string | undefined {
+  const trimmed = value.trim()
+
+  const colorMatch = COLOR_SRGB_FN_RE.exec(trimmed)
+  if (colorMatch) {
+    const space = colorMatch[1]!.toLowerCase()
+    const r = parseCssChannel(colorMatch[2]!, 1)
+    const g = parseCssChannel(colorMatch[3]!, 1)
+    const b = parseCssChannel(colorMatch[4]!, 1)
+    const alpha = parseCssAlpha(colorMatch[5])
+    if (r === undefined || g === undefined || b === undefined || Number.isNaN(alpha))
+      return undefined
+    const toByte = space === 'srgb-linear'
+      ? linearToSrgbByte
+      : (c: number) => Math.round(Math.min(1, Math.max(0, c)) * 255)
+    return formatSrgb([
+      toByte(r),
+      toByte(g),
+      toByte(b),
+    ], alpha)
+  }
+
+  const oklabMatch = OKLAB_FN_RE.exec(trimmed)
+  if (oklabMatch) {
+    const L = parseCssChannel(oklabMatch[1]!, 1)
+    const a = parseCssChannel(oklabMatch[2]!, 0.4)
+    const b = parseCssChannel(oklabMatch[3]!, 0.4)
+    const alpha = parseCssAlpha(oklabMatch[4])
+    if (L === undefined || a === undefined || b === undefined || Number.isNaN(alpha))
+      return undefined
+    return formatSrgb(oklabToRgb(L, a, b), alpha)
+  }
+
+  const oklchMatch = OKLCH_FN_RE.exec(trimmed)
+  if (oklchMatch) {
+    const L = parseCssChannel(oklchMatch[1]!, 1)
+    const cRaw = parseCssChannel(oklchMatch[2]!, 0.4)
+    const hueRad = parseCssAngleRadians(oklchMatch[3]!)
+    const alpha = parseCssAlpha(oklchMatch[4])
+    if (L === undefined || cRaw === undefined || hueRad === undefined || Number.isNaN(alpha))
+      return undefined
+    const C = Math.max(0, cRaw)
+    return formatSrgb(oklabToRgb(L, C * Math.cos(hueRad), C * Math.sin(hueRad)), alpha)
+  }
+
+  const rgbMatch = RGB_SPACE_FN_RE.exec(trimmed)
+  if (rgbMatch) {
+    const r = parseCssChannel(rgbMatch[1]!, 255)
+    const g = parseCssChannel(rgbMatch[2]!, 255)
+    const b = parseCssChannel(rgbMatch[3]!, 255)
+    const alpha = parseCssAlpha(rgbMatch[4])
+    if (r === undefined || g === undefined || b === undefined || Number.isNaN(alpha))
+      return undefined
+    const clampByte = (c: number) => Math.round(Math.min(255, Math.max(0, c)))
+    return formatSrgb([
+      clampByte(r),
+      clampByte(g),
+      clampByte(b),
+    ], alpha)
+  }
+
+  return undefined
+}
+
 /**
  * `color-mix(in oklab, a, b <bPercent>%)`, as a six-digit hex string.
  *
@@ -58,23 +240,10 @@ export function mixOklab(a: string, b: string, bPercent: number): string {
   if (!rgbA || !rgbB)
     throw new Error(`cannot mix ${a} and ${b} in oklab`)
 
-  const toLinear = (c: number) => {
-    const s = c / 255
-    return s <= 0.04045
-      ? s / 12.92
-      : ((s + 0.055) / 1.055) ** 2.4
-  }
-  const fromLinear = (v: number) => {
-    const clamped = Math.min(1, Math.max(0, v))
-    const s = clamped <= 0.0031308
-      ? 12.92 * clamped
-      : 1.055 * (clamped ** (1 / 2.4)) - 0.055
-    return Math.round(s * 255)
-  }
   const toOklab = ([r, g, bCh]: Rgb): [number, number, number] => {
-    const lr = toLinear(r)
-    const lg = toLinear(g)
-    const lb = toLinear(bCh)
+    const lr = srgbChannelToLinear(r)
+    const lg = srgbChannelToLinear(g)
+    const lb = srgbChannelToLinear(bCh)
     const l = Math.cbrt(0.4122214708 * lr + 0.5363325363 * lg + 0.0514459929 * lb)
     const m = Math.cbrt(0.2119034982 * lr + 0.6806995451 * lg + 0.1073969566 * lb)
     const s = Math.cbrt(0.0883024619 * lr + 0.2817188376 * lg + 0.6299787005 * lb)
@@ -92,19 +261,7 @@ export function mixOklab(a: string, b: string, bPercent: number): string {
   const A = aa * (1 - t) + ab * t
   const B = ba * (1 - t) + bb * t
 
-  const l_ = L + 0.3963377774 * A + 0.2158037573 * B
-  const m_ = L - 0.1055613458 * A - 0.0638541728 * B
-  const s_ = L - 0.0894841775 * A - 1.2914855480 * B
-  const l = l_ ** 3
-  const m = m_ ** 3
-  const s = s_ ** 3
-
-  const out: Rgb = [
-    fromLinear(+4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s),
-    fromLinear(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s),
-    fromLinear(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s),
-  ]
-  return `#${out.map(c => c.toString(16).padStart(2, '0')).join('')}`
+  return rgbToHex(oklabToRgb(L, A, B))
 }
 
 /** WCAG 2.x contrast ratio, 1 (identical) to 21 (black on white). */

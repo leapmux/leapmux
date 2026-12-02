@@ -16,16 +16,10 @@ import { loadSyntaxPair, loadSyntaxTheme, syntaxPairFor } from '~/lib/syntaxThem
 import { syntaxThemePair } from '~/lib/syntaxThemeState'
 import { DEFAULT_THEME_ID } from '~/styles/themes'
 import { raiseStackOverflowFor } from '~/test-support/markdownParseOverflow'
+import { expectHtmlDoc } from '~/test-support/markdownTestHelpers'
 import { UNTRUSTED_LINK_ATTRIBUTE } from './untrustedLinkAttribute'
 
 type Processor = Parameters<typeof renderWithPlainFallback>[0]
-
-function expectHtmlDoc(output: MarkdownRenderOutput): string {
-  expect(output.document.kind).toBe('html')
-  return output.document.kind === 'html'
-    ? output.document.html
-    : ''
-}
 
 // Every processor exported here must apply the same hardening tail: the
 // highlighted one feeds the worker, and the plain one feeds the failure
@@ -101,6 +95,7 @@ describe('renderWithPlainFallback', () => {
   })
 
   it('shows the escaped source at once when the parse overflows the stack, with no second parse', () => {
+    // The plain processor shares the parser, so a retry would overflow the same way.
     const plain = vi.spyOn(plainMarkdownProcessor, 'processSync')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
@@ -126,6 +121,8 @@ describe('renderWithPlainFallback', () => {
   })
 
   it('shows the escaped source at once when SpiderMonkey reports the overflow, with no second parse', () => {
+    // Firefox throws an InternalError, "too much recursion", where V8 and
+    // JavaScriptCore throw a RangeError.
     const plain = vi.spyOn(plainMarkdownProcessor, 'processSync')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
@@ -174,6 +171,9 @@ describe('renderWithPlainFallback', () => {
   })
 
   it('renders plain Markdown for a RangeError that is not a stack overflow', () => {
+    // The highlighted pipeline can exceed the longest string on a huge body
+    // ("Invalid string length"). The plain processor makes no token spans, so it
+    // can still render the body.
     const plain = vi.spyOn(plainMarkdownProcessor, 'processSync')
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     try {
@@ -197,6 +197,8 @@ describe('renderWithPlainFallback', () => {
     }
   })
 
+  // The overflow test reads the name and the message, so it must not take every
+  // RangeError or InternalError, nor a value that only looks like one, for an overflow.
   it.each([
     [
       'an InternalError that is not an overflow',

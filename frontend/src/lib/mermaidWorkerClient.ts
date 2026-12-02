@@ -1,4 +1,7 @@
+import type { DiagramFontStacks } from '~/lib/diagramFontStore'
 import type { MermaidRenderRequest, MermaidRenderResponse, MermaidRenderResult } from '~/lib/mermaidProtocol'
+import { diagramFontsStillCurrent } from '~/lib/diagramFontStore'
+import { MERMAID_TIMEOUT_OR_CRASH_FAILURE } from '~/lib/mermaidProtocol'
 import { createWorkerClient } from '~/lib/workerClient'
 import { createWorkerPriorityGate } from '~/lib/workerPriorityGate'
 
@@ -13,11 +16,11 @@ import { createWorkerPriorityGate } from '~/lib/workerPriorityGate'
 /** Per-diagram render time budget once the request reaches the front of the worker queue. */
 export const MERMAID_RENDER_BUDGET_MS = 5_000
 
-const TIMEOUT_OR_CRASH_FAILURE: MermaidRenderResult = {
+const STALE_FONT_FAILURE: MermaidRenderResult = {
   ok: false,
-  errorCode: 'timeout-or-crash',
-  message: 'Diagram render timed out or failed.',
-  retryable: false,
+  errorCode: 'unknown',
+  message: 'Diagram fonts changed before render.',
+  retryable: true,
 }
 
 function extractMermaidResult(data: MermaidRenderResponse): { id: number, value: MermaidRenderResult } {
@@ -53,7 +56,7 @@ function extractMermaidResult(data: MermaidRenderResponse): { id: number, value:
 const workerClient = createWorkerClient<MermaidRenderRequest, MermaidRenderResult>({
   spawn: () => new Worker(new URL('./mermaidWorker.ts', import.meta.url), { type: 'module' }),
   extract: extractMermaidResult,
-  failureValue: TIMEOUT_OR_CRASH_FAILURE,
+  failureValue: MERMAID_TIMEOUT_OR_CRASH_FAILURE,
 })
 
 const priorityGate = createWorkerPriorityGate()
@@ -62,16 +65,22 @@ const priorityGate = createWorkerPriorityGate()
  * Render a Mermaid diagram in the dedicated lazy Pele Web Worker.
  * Never rejects: timeouts, crashes, and absent Workers resolve to a non-retryable
  * `{ ok: false, errorCode: 'timeout-or-crash', retryable: false }` result.
+ *
+ * Skips worker dispatch if `fonts` is already superseded by a newer font
+ * preference when the job reaches the front of `priorityGate`, matching
+ * `markdownWorkerClient.ts`'s `themeStillCurrent` guard.
  */
 export function renderMermaidInWorker(
   source: string,
-  fonts: { sans: string, mono: string },
+  fonts: DiagramFontStacks,
   nowMs: number | undefined,
   isLowPriority?: () => boolean,
 ): Promise<MermaidRenderResult> {
   return priorityGate.enqueue(
-    () =>
-      workerClient.request(
+    () => {
+      if (!diagramFontsStillCurrent(fonts))
+        return Promise.resolve(STALE_FONT_FAILURE)
+      return workerClient.request(
         id => ({
           type: 'render-mermaid',
           id,
@@ -83,7 +92,8 @@ export function renderMermaidInWorker(
             : {}),
         }),
         { timeBudgetMs: MERMAID_RENDER_BUDGET_MS },
-      ),
+      )
+    },
     isLowPriority,
   )
 }

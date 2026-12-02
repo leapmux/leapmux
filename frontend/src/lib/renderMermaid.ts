@@ -1,12 +1,16 @@
-import type { DiagramFontStacks } from '~/lib/diagramFontStore'
 import type { MermaidRenderResult } from '~/lib/mermaidProtocol'
 import type { WorkerDemand } from '~/lib/workerDemand'
-import { diagramFonts, onDiagramFontChange } from '~/lib/diagramFontStore'
-import { capMapInsertionOrder, lruGet, lruSet } from '~/lib/mapLru'
-import { MERMAID_RENDER_VERSION } from '~/lib/mermaidProtocol'
+import {
+  _registerDiagramFontResetHookForTests,
+  diagramFonts,
+  diagramFontsKey,
+  diagramFontsStillCurrent,
+  onDiagramFontChange,
+} from '~/lib/diagramFontStore'
+import { createBudgetedLru, lruSet } from '~/lib/mapLru'
+import { findMermaidFrontmatterRange, MERMAID_TIMEOUT_OR_CRASH_FAILURE } from '~/lib/mermaidProtocol'
 import { renderMermaidInWorker } from '~/lib/mermaidWorkerClient'
 import { createPersistedArtifact } from '~/lib/persistedArtifact'
-import { afterLineIndent } from '~/lib/regexp'
 import { fnv1a32Hex } from '~/lib/stringDigest'
 import { createCoalescedVersion, createWorkerDemand } from '~/lib/workerDemand'
 
@@ -33,14 +37,6 @@ interface PersistedMermaidArtifact {
   t: string
 }
 
-const DIRECTIVE_STRIP_RE = /%%\{[\s\S]*?(?:\}%%|$)/g
-const SINGLE_LINE_COMMENT_RE = afterLineIndent(/%%(?!\{)[^\n]+\n?/g)
-const GANTT_HEADER_RE = /^\s*gantt\b/i
-
-function fontKey(fonts: DiagramFontStacks): string {
-  return `${fonts.sans}\0${fonts.mono}`
-}
-
 function isPersistedMermaidArtifact(value: unknown): value is PersistedMermaidArtifact {
   if (value === null || typeof value !== 'object' || Array.isArray(value))
     return false
@@ -61,7 +57,7 @@ function isPersistedMermaidArtifact(value: unknown): value is PersistedMermaidAr
 const mermaidArtifact = createPersistedArtifact<PersistedMermaidArtifact, MermaidRenderResult>({
   prefix: 'mmd',
   maxSourceLength: PERSIST_MAX_SOURCE_LENGTH,
-  namespaceKey: () => `${MERMAID_RENDER_VERSION}|${fnv1a32Hex(fontKey(diagramFonts()))}`,
+  namespaceKey: () => fnv1a32Hex(diagramFontsKey(diagramFonts())),
   isValid: isPersistedMermaidArtifact,
   decode: stored => ({
     ok: true,
@@ -72,9 +68,17 @@ const mermaidArtifact = createPersistedArtifact<PersistedMermaidArtifact, Mermai
   }),
 })
 
-const mermaidCache = new Map<string, MermaidRenderResult>()
+const mermaidCache = createBudgetedLru<string, MermaidRenderResult>({
+  maxEntries: CACHE_MAX_ENTRIES,
+  maxCost: MERMAID_CACHE_MAX_CHARS,
+  cost: (key, result) => key.length + (result.ok ? result.svg.length : result.message.length),
+})
 const inFlight = new Map<string, WorkerDemand>()
 const retryCount = new Map<string, number>()
+// Separate font-change invalidation from worker-completion invalidation so
+// already-rendered diagrams stay subscribed only to font changes and do not
+// re-run `ganttDateContext` whenever an unrelated diagram finishes rendering.
+const fontVersion = createCoalescedVersion()
 const mermaidVersion = createCoalescedVersion()
 
 function clearRenderState(): void {
@@ -85,58 +89,70 @@ function clearRenderState(): void {
 
 onDiagramFontChange(() => {
   clearRenderState()
+  fontVersion.bump()
   mermaidVersion.bump()
 })
+
+_registerDiagramFontResetHookForTests(clearRenderState)
 
 /** Visible for testing: drop all cached Mermaid SVGs and in-flight tracking. */
 export function _resetMermaidCache(): void {
   clearRenderState()
 }
 
-/** Strip leading YAML frontmatter (`---` ... `---`, including uniformly indented markers). */
-function stripLeadingFrontmatter(source: string): string {
-  let indentEnd = 0
-  while (indentEnd < source.length && (source[indentEnd] === ' ' || source[indentEnd] === '\t'))
-    indentEnd++
-  const indent = source.slice(0, indentEnd)
-  if (!source.startsWith('---', indentEnd))
-    return source
-  let pos = indentEnd + 3
-  while (pos < source.length && (source[pos] === ' ' || source[pos] === '\t'))
-    pos++
-  if (source[pos] === '\r' && source[pos + 1] === '\n')
-    pos += 2
-  else if (source[pos] === '\n' || source[pos] === '\r')
-    pos += 1
-  else
-    return source
+/**
+ * Scan past leading YAML frontmatter, whitespace, `%%{...}%%` directives, and
+ * `%%` single-line comments without copying `source`, returning true when the
+ * first non-comment token is the `gantt` diagram header.
+ */
+function hasGanttDiagramHeader(source: string): boolean {
+  const fm = findMermaidFrontmatterRange(source)
+  let pos = fm
+    ? fm.afterEnd
+    : 0
+  const len = source.length
 
-  const closeMarker = `${indent}---`
-  let lineStart = pos
-  while (lineStart <= source.length) {
-    let lineEnd = lineStart
-    while (lineEnd < source.length && source[lineEnd] !== '\n' && source[lineEnd] !== '\r')
-      lineEnd++
-    const line = source.slice(lineStart, lineEnd)
-    if (line.startsWith(closeMarker) && /^[ \t]*$/.test(line.slice(closeMarker.length))) {
-      let after = lineEnd
-      if (source[after] === '\r' && source[after + 1] === '\n')
-        after += 2
-      else if (after < source.length)
-        after += 1
-      return source.slice(after)
+  while (pos < len) {
+    // Skip leading whitespace (including blank lines).
+    while (pos < len && /\s/.test(source[pos]!))
+      pos++
+    if (pos >= len)
+      return false
+
+    // Skip `%%{...}%%` directive (including unclosed EOF directive).
+    if (source.startsWith('%%{', pos)) {
+      const close = source.indexOf('}%%', pos + 3)
+      if (close === -1)
+        return false
+      pos = close + 3
+      continue
     }
-    if (lineEnd >= source.length)
-      break
-    lineStart = source[lineEnd] === '\r' && source[lineEnd + 1] === '\n'
-      ? lineEnd + 2
-      : lineEnd + 1
+
+    // Skip `%%` single-line comment with at least one character after `%%`
+    // (matching Pele's `^\s*%%(?!{)[^\n]+\n?` comment stripper).
+    if (source.startsWith('%%', pos)) {
+      const next = source[pos + 2]
+      if (next === undefined || next === '\n' || next === '\r')
+        return false
+      pos += 3
+      while (pos < len && source[pos] !== '\n' && source[pos] !== '\r')
+        pos++
+      continue
+    }
+
+    break
   }
-  return source
+
+  if (pos + 5 > len)
+    return false
+  if (source.slice(pos, pos + 5).toLowerCase() !== 'gantt')
+    return false
+  const boundary = source[pos + 5]
+  return boundary === undefined || !/\w/.test(boundary)
 }
 
 /**
- * Determine whether `source` is a Gantt chart (after stripping leading YAML
+ * Determine whether `source` is a Gantt chart (after skipping leading YAML
  * frontmatter, `%%{...}%%` directives, and `%%` single-line comments) and
  * derive its deterministic local calendar-day cache suffix and `nowMs`.
  *
@@ -144,10 +160,7 @@ function stripLeadingFrontmatter(source: string): string {
  * diagrams share cache entries across timestamps.
  */
 export function ganttDateContext(source: string, createdAt?: string): { dayKey: string, nowMs: number | undefined } {
-  const withoutHeader = stripLeadingFrontmatter(source)
-    .replace(DIRECTIVE_STRIP_RE, '')
-    .replace(SINGLE_LINE_COMMENT_RE, '')
-  if (!GANTT_HEADER_RE.test(withoutHeader))
+  if (!hasGanttDiagramHeader(source))
     return { dayKey: '', nowMs: undefined }
 
   const parsedMs = createdAt
@@ -173,26 +186,8 @@ function cacheKeyFor(source: string, dayKey: string): string {
     : source
 }
 
-function entryCharLength(key: string, result: MermaidRenderResult): number {
-  return key.length + (result.ok ? result.svg.length : result.message.length)
-}
-
-function mermaidCacheChars(): number {
-  let chars = 0
-  for (const [key, value] of mermaidCache)
-    chars += entryCharLength(key, value)
-  return chars
-}
-
 function cacheMermaidResult(key: string, result: MermaidRenderResult): void {
-  lruSet(mermaidCache, key, result, CACHE_MAX_ENTRIES)
-  let chars = mermaidCacheChars()
-  for (const [cachedKey, cachedVal] of mermaidCache) {
-    if (chars <= MERMAID_CACHE_MAX_CHARS || cachedKey === key)
-      break
-    mermaidCache.delete(cachedKey)
-    chars -= entryCharLength(cachedKey, cachedVal)
-  }
+  mermaidCache.set(key, result)
 }
 
 /**
@@ -201,7 +196,7 @@ function cacheMermaidResult(key: string, result: MermaidRenderResult): void {
  */
 export function getCachedMermaidSvg(source: string, createdAt?: string): MermaidRenderResult | undefined {
   const { dayKey } = ganttDateContext(source, createdAt)
-  return lruGet(mermaidCache, cacheKeyFor(source, dayKey))
+  return mermaidCache.get(cacheKeyFor(source, dayKey))
 }
 
 function ensureRender(
@@ -218,7 +213,6 @@ function ensureRender(
   inFlight.set(cacheKey, render)
 
   const dispatchFonts = diagramFonts()
-  const dispatchFontKey = fontKey(dispatchFonts)
   const dispatchNs = mermaidArtifact.ns(dayKey)
 
   const complete = (result: MermaidRenderResult): void => {
@@ -226,14 +220,12 @@ function ensureRender(
       return
     inFlight.delete(cacheKey)
 
-    if (fontKey(diagramFonts()) !== dispatchFontKey)
+    if (!diagramFontsStillCurrent(dispatchFonts))
       return
 
     if (!result.ok && result.retryable && (retryCount.get(cacheKey) ?? 0) < MAX_MERMAID_RENDER_RETRIES) {
       const next = (retryCount.get(cacheKey) ?? 0) + 1
-      retryCount.delete(cacheKey)
-      retryCount.set(cacheKey, next)
-      capMapInsertionOrder(retryCount, CACHE_MAX_ENTRIES)
+      lruSet(retryCount, cacheKey, next, CACHE_MAX_ENTRIES)
       mermaidVersion.bump()
       return
     }
@@ -246,7 +238,7 @@ function ensureRender(
   const persist = (result: MermaidRenderResult): void => {
     if (!result.ok || result.svg.length > PERSIST_MAX_SVG_LENGTH || source.length > PERSIST_MAX_SOURCE_LENGTH)
       return
-    if (fontKey(diagramFonts()) !== dispatchFontKey)
+    if (!diagramFontsStillCurrent(dispatchFonts))
       return
     mermaidArtifact.write(dispatchNs, source, {
       svg: result.svg,
@@ -257,6 +249,8 @@ function ensureRender(
   }
 
   const dispatchToWorker = (): void => {
+    if (inFlight.get(cacheKey) !== render || !diagramFontsStillCurrent(dispatchFonts))
+      return
     void new Promise<MermaidRenderResult>(resolve =>
       resolve(renderMermaidInWorker(source, dispatchFonts, nowMs, render.isLow)),
     )
@@ -265,12 +259,7 @@ function ensureRender(
         persist(result)
       })
       .catch(() => {
-        complete({
-          ok: false,
-          errorCode: 'timeout-or-crash',
-          message: 'Diagram render timed out or failed.',
-          retryable: false,
-        })
+        complete(MERMAID_TIMEOUT_OR_CRASH_FAILURE)
       })
   }
 
@@ -291,12 +280,7 @@ function ensureRender(
       () => dispatchToWorker(),
     )
     .catch(() => {
-      complete({
-        ok: false,
-        errorCode: 'timeout-or-crash',
-        message: 'Diagram render timed out or failed.',
-        retryable: false,
-      })
+      complete(MERMAID_TIMEOUT_OR_CRASH_FAILURE)
     })
 
   return render
@@ -305,19 +289,24 @@ function ensureRender(
 /**
  * Return the cached Mermaid render result for `source`, or dispatch an async
  * worker render and return `undefined` while it runs. Subscribes reactively
- * to render completions and font-stack changes.
+ * to font-stack changes on cache hits and to render completions on misses.
  */
 export function requestMermaidSvg(
   source: string,
   opts?: { createdAt?: string | undefined, isLowPriority?: () => boolean },
 ): MermaidRenderResult | undefined {
-  mermaidVersion.read()
+  fontVersion.read()
 
   const { dayKey, nowMs } = ganttDateContext(source, opts?.createdAt)
   const cacheKey = cacheKeyFor(source, dayKey)
-  const cached = lruGet(mermaidCache, cacheKey)
+  const cached = mermaidCache.get(cacheKey)
   if (cached !== undefined)
     return cached
+
+  mermaidVersion.read()
+  const cachedAfterVersion = mermaidCache.get(cacheKey)
+  if (cachedAfterVersion !== undefined)
+    return cachedAfterVersion
 
   ensureRender(source, cacheKey, dayKey, nowMs).note(opts?.isLowPriority)
   return undefined

@@ -2,7 +2,8 @@ import type { Code } from 'mdast'
 import { visit } from 'unist-util-visit'
 import { describe, expect, it } from 'vitest'
 import { createMarkdownParser } from '~/lib/markdownParse'
-import { CAROUSEL_MAX_DEPTH, isCodeFenceClosed, splitCarouselSlides } from './remarkCarousel'
+import { CAROUSEL_MAX_DEPTH } from '~/lib/markdownSegments'
+import { isCodeFenceClosed, splitCarouselSlides } from './remarkCarousel'
 
 function firstCodeNode(markdown: string): Code {
   const tree = createMarkdownParser().parse(markdown)
@@ -64,6 +65,31 @@ describe('splitCarouselSlides', () => {
     expect(splitCarouselSlides(body)).toEqual(['Slide One', 'Slide Two'])
     expect(splitCarouselSlides('   \r\n  ')).toEqual([])
   })
+
+  it('ignores slide delimiters inside multi-line HTML comments and raw HTML blocks', () => {
+    const insideComment = [
+      'Before',
+      '<!--',
+      '<!-- slide -->',
+      '-->',
+      'After',
+    ].join('\n')
+    expect(splitCarouselSlides(insideComment)).toEqual([insideComment])
+
+    const insideDiv = [
+      '<div>',
+      '<!-- slide -->',
+      '</div>',
+    ].join('\n')
+    expect(splitCarouselSlides(insideDiv)).toEqual([insideDiv])
+
+    const mixed = [
+      insideComment,
+      '<!-- slide -->',
+      insideDiv,
+    ].join('\n')
+    expect(splitCarouselSlides(mixed)).toEqual([insideComment, insideDiv])
+  })
 })
 
 describe('isCodeFenceClosed', () => {
@@ -119,5 +145,22 @@ describe('isCodeFenceClosed', () => {
 
     const implicitlyClosedList = '- item\n\n  ```mermaid\n  flowchart LR\n\nOutside list'
     expect(isCodeFenceClosed(implicitlyClosedList, firstCodeNode(implicitlyClosedList))).toBe(true)
+
+    // Streaming blockquote fences ending in continuation `>` markers stay open.
+    const openQuoteTrailingGt = '> ```mermaid\n> flowchart LR\n>   A --> B\n>'
+    expect(isCodeFenceClosed(openQuoteTrailingGt, firstCodeNode(openQuoteTrailingGt))).toBe(false)
+
+    const openQuoteTrailingGtSpace = '> ```mermaid\n> flowchart LR\n>   A --> B\n> '
+    expect(isCodeFenceClosed(openQuoteTrailingGtSpace, firstCodeNode(openQuoteTrailingGtSpace))).toBe(false)
+
+    const openNestedQuoteTrailingGt = '> > ```mermaid\n> > A --> B\n> >'
+    expect(isCodeFenceClosed(openNestedQuoteTrailingGt, firstCodeNode(openNestedQuoteTrailingGt))).toBe(false)
+
+    const openEmptyQuoteTrailingGt = '> ```mermaid\n>'
+    expect(isCodeFenceClosed(openEmptyQuoteTrailingGt, firstCodeNode(openEmptyQuoteTrailingGt))).toBe(false)
+
+    // A blank line without `>` exits the blockquote and implicitly closes the fence.
+    const exitedQuoteBlankLine = '> ```mermaid\n> A --> B\n\n'
+    expect(isCodeFenceClosed(exitedQuoteBlankLine, firstCodeNode(exitedQuoteBlankLine))).toBe(true)
   })
 })

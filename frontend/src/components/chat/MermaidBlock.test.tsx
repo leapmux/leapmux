@@ -1,4 +1,3 @@
-import type { MarkdownLocalLinkContextValue } from './markdownLocalLinks'
 import type { UntrustedLinkConfirm } from '~/lib/untrustedLinks'
 import { readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
@@ -15,6 +14,7 @@ import { DEFAULT_MONO_FONT_FAMILY } from '~/lib/fontStack'
 import { DIAGRAM_LINK_ATTRIBUTE, DIAGRAM_LOCAL_LINK_ATTRIBUTE } from '~/lib/mermaidProtocol'
 import { _resetMermaidCache, requestMermaidSvg } from '~/lib/renderMermaid'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
+import { makeLocalLinkContext } from '~/test-support/markdownTestHelpers'
 import { extractStyleCallBlock } from '~/test-support/styleSource'
 import { MarkdownLocalLinkProvider } from './markdownLocalLinks'
 import { MermaidBlock } from './MermaidBlock'
@@ -30,24 +30,11 @@ const FLOWCHART_SOURCE = [
 
 const FLOWCHART_SOURCE_HTML = `<pre class="shiki"><code>${FLOWCHART_SOURCE}</code></pre>`
 
-function makeLocalLinkContext(
-  overrides: Partial<MarkdownLocalLinkContextValue> = {},
-): MarkdownLocalLinkContextValue {
-  return {
-    workerId: 'w-1',
-    baseDir: '/repo/docs',
-    workingDir: '/repo',
-    homeDir: '/home/alice',
-    flavor: 'posix',
-    onActivate: vi.fn(),
-    ...overrides,
-  }
-}
-
 describe('resolveSvgCssVariables', () => {
   it('resolves --pele-* and --_* variables, prepends a viewBox backdrop rect, and strips interactive link attributes', () => {
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
     svg.setAttribute('viewBox', '0 0 200 100')
+    svg.setAttribute('role', 'graphics-document document')
     svg.setAttribute('style', '--pele-bg:#121316;--pele-accent:#3366ff;--_bg:var(--pele-bg);background:var(--_bg)')
 
     const group = document.createElementNS('http://www.w3.org/2000/svg', 'g')
@@ -71,7 +58,8 @@ describe('resolveSvgCssVariables', () => {
 
     try {
       const exported = resolveSvgCssVariables(svg)
-      expect(exported).toContain('xmlns="http://www.w3.org/2000/svg"')
+      expect(exported.match(/xmlns="http:\/\/www\.w3\.org\/2000\/svg"/g)).toHaveLength(1)
+      expect(exported).toContain('role="graphics-document document"')
       expect(exported).toContain('<rect x="0" y="0" width="200" height="100" fill="#121316"')
       expect(exported).toContain('fill="#3366ff"')
       expect(exported).not.toContain('var(--pele-')
@@ -138,12 +126,97 @@ describe('resolveSvgCssVariables', () => {
       svg.remove()
     }
   })
+
+  it('resolves direct color-mix presentation attributes via computed styles even without var()', () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('viewBox', '0 0 100 100')
+    const rect = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+    rect.setAttribute('fill', 'color-mix(in srgb, red 50%, blue)')
+    svg.appendChild(rect)
+    document.body.appendChild(svg)
+
+    const origGetComputedStyle = window.getComputedStyle
+    const spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) => {
+      const style = origGetComputedStyle.call(window, el)
+      if (el === rect) {
+        return {
+          getPropertyValue: (prop: string) => (prop === 'fill'
+            ? 'rgb(128, 0, 128)'
+            : style.getPropertyValue(prop)),
+        } as CSSStyleDeclaration
+      }
+      return style
+    })
+    try {
+      const exported = resolveSvgCssVariables(svg)
+      expect(exported).toContain('fill="rgb(128, 0, 128)"')
+      expect(exported).not.toContain('color-mix(')
+    }
+    finally {
+      spy.mockRestore()
+      svg.remove()
+    }
+  })
+
+  it('converts Chromium CSS Color 4 and space-slash rgb outputs into standalone sRGB colors', () => {
+    const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+    svg.setAttribute('viewBox', '0 0 100 100')
+
+    const halo = document.createElementNS('http://www.w3.org/2000/svg', 'text')
+    halo.setAttribute('stroke', 'color-mix(in srgb, var(--_a) 50%, var(--_bg))')
+
+    const mixBox = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+    mixBox.setAttribute('style', 'fill:color-mix(in oklab, #ff0000 50%, #0000ff)')
+
+    const oklchBox = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+    oklchBox.setAttribute('fill', 'oklch(0.7 0.15 150)')
+    oklchBox.setAttribute('stroke', 'color(srgb 1 0 0 / 0.5)')
+
+    const slashBox = document.createElementNS('http://www.w3.org/2000/svg', 'rect')
+    slashBox.setAttribute('fill', 'rgb(255 0 0 / 50%)')
+
+    svg.append(halo, mixBox, oklchBox, slashBox)
+    document.body.appendChild(svg)
+
+    const origGetComputedStyle = window.getComputedStyle
+    const spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el: Element) => {
+      const style = origGetComputedStyle.call(window, el)
+      if (el === halo) {
+        return {
+          getPropertyValue: (prop: string) => (prop === 'stroke'
+            ? 'color(srgb 0.964706 0.958824 0.947059)'
+            : style.getPropertyValue(prop)),
+        } as CSSStyleDeclaration
+      }
+      if (el === mixBox) {
+        return {
+          getPropertyValue: (prop: string) => (prop === 'fill'
+            ? 'oklab(0.539974 0.0962086 -0.0928316)'
+            : style.getPropertyValue(prop)),
+        } as CSSStyleDeclaration
+      }
+      return style
+    })
+    try {
+      const exported = resolveSvgCssVariables(svg)
+      expect(exported).toContain('stroke="#f6f5f2"')
+      expect(exported).toContain('fill:#8c53a2')
+      expect(exported).toContain('fill="#4cb86a"')
+      expect(exported).toContain('stroke="rgba(255, 0, 0, 0.5)"')
+      expect(exported).toContain('fill="rgba(255, 0, 0, 0.5)"')
+      expect(exported).not.toMatch(/(?:color\(srgb|oklab\(|oklch\()/i)
+    }
+    finally {
+      spy.mockRestore()
+      svg.remove()
+    }
+  })
 })
 
-describe('MermaidBlock.css', () => {
+describe('richMarkdownCard.css', () => {
   it('sizes header minHeight from compactControlHeight so premeasure matches visible PillGroup height', () => {
     const cssSource = readFileSync(
-      join(dirname(fileURLToPath(import.meta.url)), 'MermaidBlock.css.ts'),
+      join(dirname(fileURLToPath(import.meta.url)), 'richMarkdownCard.css.ts'),
       'utf8',
     )
     const block = extractStyleCallBlock(cssSource, 'header')
@@ -316,8 +389,8 @@ describe('MermaidBlock', () => {
         blockKey="m:toggle"
         context={{
           getBlockUiState: () => storedMode(),
-          setBlockUiState: (key, val, opts) => {
-            setBlockUiState(key, val, opts)
+          setBlockUiState: (key, val) => {
+            setBlockUiState(key, val)
             setStoredMode(val)
           },
         }}
@@ -343,12 +416,12 @@ describe('MermaidBlock', () => {
 
     // Toggle Diagram -> Source -> Diagram via PillGroup with persisted block UI state.
     fireEvent.click(screen.getByRole('radio', { name: 'Source' }))
-    expect(setBlockUiState).toHaveBeenCalledWith('m:toggle', 'source', { affectsHeight: true })
+    expect(setBlockUiState).toHaveBeenCalledWith('m:toggle', 'source')
     expect(container.querySelector('[data-no-code-copy] pre')).not.toBeNull()
     expect(container.querySelector('[data-mermaid-block] svg')).toBeNull()
 
     fireEvent.click(screen.getByRole('radio', { name: 'Diagram' }))
-    expect(setBlockUiState).toHaveBeenCalledWith('m:toggle', 'diagram', { affectsHeight: true })
+    expect(setBlockUiState).toHaveBeenCalledWith('m:toggle', 'diagram')
     expect(container.querySelector('[data-mermaid-block] svg')).not.toBeNull()
     expect(container.querySelector('[data-no-code-copy] pre')).toBeNull()
 
@@ -552,6 +625,46 @@ describe('MermaidBlock', () => {
     const dialogLocal = dialog.querySelector(`[${DIAGRAM_LOCAL_LINK_ATTRIBUTE}="./docs/guide.md"]`)!
     fireEvent.click(dialogLocal)
     expect(onLocalActivate).toHaveBeenCalledWith('./docs/guide.md')
+    expect(screen.queryByTestId('mermaid-expand-dialog')).toBeNull()
+  })
+
+  it('resets expanded dialog state when okResult disappears and omits data-local-links-active when nonInteractive', async () => {
+    const localCtx = makeLocalLinkContext()
+    requestMermaidSvg(FLOWCHART_SOURCE)
+    await settleWorkerReplies()
+
+    // WRAPPERS-13: nonInteractive omits data-local-links-active on MermaidSvgStage.
+    const nonInt = render(() => (
+      <MarkdownLocalLinkProvider value={localCtx}>
+        <MermaidBlock
+          source={FLOWCHART_SOURCE}
+          sourceHtml={FLOWCHART_SOURCE_HTML}
+          open={false}
+          blockKey="m:nonint-links"
+          nonInteractive
+        />
+      </MarkdownLocalLinkProvider>
+    ))
+    expect(nonInt.container.querySelector('[data-local-links-active]')).toBeNull()
+    nonInt.unmount()
+
+    // SCAN-16: opening Expand, transitioning to open=true (clearing okResult), and returning to open=false must NOT auto-reopen modal.
+    const [open, setOpen] = createSignal(false)
+    const { container } = render(() => (
+      <MermaidBlock
+        source={FLOWCHART_SOURCE}
+        sourceHtml={FLOWCHART_SOURCE_HTML}
+        open={open()}
+        blockKey="m:reset-expand"
+      />
+    ))
+    fireEvent.click(container.querySelector('button[aria-label="Expand diagram"]')!)
+    expect(screen.getByTestId('mermaid-expand-dialog')).not.toBeNull()
+
+    setOpen(true)
+    expect(screen.queryByTestId('mermaid-expand-dialog')).toBeNull()
+
+    setOpen(false)
     expect(screen.queryByTestId('mermaid-expand-dialog')).toBeNull()
   })
 })

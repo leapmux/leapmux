@@ -71,9 +71,11 @@ describe('zoomIn', () => {
     expect(zoomIn(1.5, 0.5)).toBe(1.75)
   })
 
-  it('caps at 5x', () => {
+  it('caps at 5x and respects fitScale above 5x for numeric scales', () => {
     expect(zoomIn(5)).toBe(5)
     expect(zoomIn(4.9)).toBe(5)
+    expect(zoomIn(6, 8)).toBe(6.25)
+    expect(zoomIn(7.9, 8)).toBe(8)
   })
 })
 
@@ -96,10 +98,11 @@ describe('zoomOut', () => {
     expect(zoomOut(1.5, 0.5)).toBe(1.25)
   })
 
-  it('clamps at 0.25x for standard scales and does not zoom in when fitScale is already below 0.25', () => {
+  it('clamps at 0.25x for standard scales and never zooms in when fitScale is below 0.25', () => {
     expect(zoomOut(0.25)).toBe(0.25)
     expect(zoomOut(0.35)).toBe(0.25)
     expect(zoomOut('fit', 0.1)).toBe(0.1)
+    expect(zoomOut(0.15, 0.1)).toBe(0.1)
   })
 })
 

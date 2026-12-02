@@ -18,6 +18,7 @@ import { deferred, settle } from '~/test-support/async'
 import { classSelector } from '~/test-support/composedClass'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
 import { testImageActions } from '~/test-support/imageActions'
+import { assertIsolatedMermaidCards } from '~/test-support/markdownTestHelpers'
 import { toolCallFixture, toolRow } from '~/test-support/toolCallFixture'
 import { nativeOutputPathsPrecedePreview } from '../../../../tests/e2e/helpers/nativeToolOutputFilePaths'
 import { toolUseHeader, toolUseTitle, toolUseTitleExpanded } from '../toolStyles.css'
@@ -747,20 +748,13 @@ describe('the result side of a paired tool span (ToolMessage)', () => {
         row={toolRow(extraCall, 'result', { request: true })}
         context={{
           getBlockUiState: key => uiState.getBlockUiState('tool-extra', key),
-          setBlockUiState: (key, val, opts) => uiState.setBlockUiState('tool-extra', key, val, opts),
+          setBlockUiState: (key, val) => uiState.setBlockUiState('tool-extra', key, val),
         }}
       />
     ))
     await settleWorkerReplies()
 
-    const cards = container.querySelectorAll('[data-mermaid-card]')
-    expect(cards).toHaveLength(2)
-    const primarySource = Array.from(cards[0]!.querySelectorAll('[role="radio"]'))
-      .find(el => el.textContent === 'Source') as HTMLElement
-    fireEvent.click(primarySource)
-
-    expect(cards[0]!.querySelector('[data-mermaid-block] svg')).toBeNull()
-    expect(cards[1]!.querySelector('[data-mermaid-block] svg')).not.toBeNull()
+    assertIsolatedMermaidCards(container)
   })
 })
 

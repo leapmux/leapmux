@@ -7,64 +7,115 @@
 // test can never observe the DEFERRED state, and the guard it thinks it wrote
 // passes without testing anything.
 //
-// Same shape as `resizeObserverStub`: install it in `beforeAll`, then reveal
-// the element the test cares about.
+// Same shape as `resizeObserverStub`: install it in `beforeAll` or per test,
+// then deliver targeted entries via `triggerIntersectionEntries` or reveal all
+// observed elements via `revealObservedElements`.
 
-interface Observed {
-  observer: ControllableIntersectionObserver
+export interface IntersectionEntryInit {
   target: Element
+  isIntersecting?: boolean
+  intersectionRatio?: number
 }
 
-let observed: Observed[] = []
+let observers: ControllableIntersectionObserver[] = []
+
+function toIntersectionEntry(init: IntersectionEntryInit): IntersectionObserverEntry {
+  const isIntersecting = init.isIntersecting ?? true
+  const intersectionRatio = init.intersectionRatio ?? (isIntersecting ? 1 : 0)
+  return {
+    target: init.target,
+    isIntersecting,
+    intersectionRatio,
+  } as IntersectionObserverEntry
+}
 
 class ControllableIntersectionObserver {
   private callback: IntersectionObserverCallback
+  private observed = new Set<Element>()
 
   constructor(cb: IntersectionObserverCallback) {
     this.callback = cb
+    observers.push(this)
   }
 
   observe(target: Element) {
-    observed.push({ observer: this, target })
+    this.observed.add(target)
   }
 
   unobserve(target: Element) {
-    observed = observed.filter(o => !(o.observer === this && o.target === target))
+    this.observed.delete(target)
   }
 
   disconnect() {
-    observed = observed.filter(o => o.observer !== this)
+    const idx = observers.indexOf(this)
+    if (idx >= 0)
+      observers.splice(idx, 1)
+    this.observed.clear()
   }
 
-  deliver(target: Element) {
-    this.callback(
-      [
-        { target, isIntersecting: true } as IntersectionObserverEntry,
-      ],
-      this as unknown as IntersectionObserver,
-    )
+  takeRecords(): IntersectionObserverEntry[] {
+    return []
+  }
+
+  observes(target: Element): boolean {
+    return this.observed.has(target)
+  }
+
+  observedCount(): number {
+    return this.observed.size
+  }
+
+  observedElements(): Element[] {
+    return [...this.observed]
+  }
+
+  deliver(entries: readonly IntersectionObserverEntry[]) {
+    this.callback([...entries], this as unknown as IntersectionObserver)
   }
 }
 
 /** Replace the global with the stub, and forget every previous observation. */
 export function installControllableIntersectionObserver() {
-  observed = []
+  observers = []
   globalThis.IntersectionObserver = ControllableIntersectionObserver as unknown as typeof IntersectionObserver
 }
 
 /** Remove the stub, so the next file sees the environment it expects. */
 export function removeControllableIntersectionObserver() {
-  observed = []
+  observers = []
   Reflect.deleteProperty(globalThis, 'IntersectionObserver')
 }
 
 /** How many elements are under observation right now. */
 export function intersectionObservedCount(): number {
-  return observed.length
+  let count = 0
+  for (const observer of observers)
+    count += observer.observedCount()
+  return count
 }
 
-/** Report every observed element as visible. */
+/**
+ * Deliver targeted intersection entries to each observer currently observing
+ * those targets. Defaults `isIntersecting` to `true` and `intersectionRatio`
+ * to `1` (or `0` when `isIntersecting` is `false`).
+ */
+export function triggerIntersectionEntries(entries: readonly IntersectionEntryInit[]) {
+  for (const observer of [...observers]) {
+    const matched: IntersectionObserverEntry[] = []
+    for (const entry of entries) {
+      if (observer.observes(entry.target))
+        matched.push(toIntersectionEntry(entry))
+    }
+    if (matched.length > 0)
+      observer.deliver(matched)
+  }
+}
+
+/** Report every observed element as visible (`isIntersecting: true`, `intersectionRatio: 1`). */
 export function revealObservedElements() {
-  for (const { observer, target } of [...observed])
-    observer.deliver(target)
+  for (const observer of [...observers]) {
+    const targets = observer.observedElements()
+    if (targets.length > 0)
+      observer.deliver(targets.map(target => toIntersectionEntry({ target })))
+  }
 }

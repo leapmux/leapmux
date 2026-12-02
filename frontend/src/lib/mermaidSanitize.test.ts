@@ -12,6 +12,7 @@ describe('filterPeleCssValue', () => {
       'var(--pele-font,"맑은 고딕", sans-serif)',
     )
     expect(filterPeleCssValue('calc(10px + 2px)')).toBe('calc(10px + 2px)')
+    expect(filterPeleCssValue('calc(100% - (10px + 20px))')).toBe('calc(100% - (10px + 20px))')
   })
 
   it('rejects foreign custom properties, unsafe CSS functions, CSS escapes, unbalanced parens, and oversized values', () => {
@@ -120,6 +121,24 @@ describe('sanitizePeleSvg', () => {
     )
     expect(nestedTitleOnly).not.toContain('aria-label')
     expect(nestedTitleOnly).not.toContain('<title')
+
+    const multiLineTitle = sanitizePeleSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><title>Line 1\nLine 2\tEnd</title></svg>',
+    )
+    expect(multiLineTitle).toContain('aria-label="Line 1 Line 2 End"')
+
+    const emojiBoundary = sanitizePeleSvg(
+      `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><title>${'A'.repeat(499)}🚀</title></svg>`,
+    )
+    const emojiMatch = /aria-label="([^"]*)"/.exec(emojiBoundary)
+    expect(emojiMatch?.[1]).toBe('A'.repeat(499))
+    // No unpaired UTF-16 surrogate code units.
+    expect(emojiMatch?.[1]).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/)
+
+    const forbiddenTextChars = sanitizePeleSvg(
+      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><text>hi&#x07;bye&#xFFFE;end</text></svg>',
+    )
+    expect(forbiddenTextChars).toContain('<text>hibyeend</text>')
   })
 
   it('converts verified external and local <a> links into <g data-diagram-*> and neutralizes every unsafe or forged link', () => {

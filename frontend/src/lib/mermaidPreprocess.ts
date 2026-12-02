@@ -5,9 +5,12 @@
 //    cScale/venn/xyChart.plotColorPalette) across both `%%{init:...}%%`
 //    directives and YAML frontmatter, while keeping layout options and
 //    node-level `classDef` / `style` / `linkStyle` / `rect` / `box` accents.
-// 2. Normalize quoted Windows drive-letter backslash paths inside `click`
-//    statements (`"C:\repo\app.ts"` -> `"C:/repo/app.ts"`) before Pele's URL
-//    sanitizer strips `\r`, `\n`, and `\t` sequences.
+// 2. Normalize quoted Windows backslash link targets across `click`, `; click`,
+//    `classDiagram` `link`, and C4 `$link="..."` statements (`"C:\repo\app.ts"`
+//    -> `"C:/repo/app.ts"`, `"src\notes\test.ts"` -> `"src/notes/test.ts"`)
+//    before Pele's URL sanitizer strips `\r`, `\n`, and `\t` sequences.
+
+import { createMermaidDirectiveRegex, findMermaidFrontmatterRange } from '~/lib/mermaidProtocol'
 
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
@@ -47,12 +50,13 @@ const SERIES_OVERRIDE_KEYS = new Set([
   'venn8',
 ])
 
-// Matches Mermaid `%%{...}%%` directives (including unclosed EOF `%%{...` forms).
-const DIRECTIVE_RE = /%%\{([\s\S]*?)(?:\}%%|$)/g
 const DIRECTIVE_NAME_RE = /^([a-z]+)/i
-
-// Matches quoted Windows drive-letter backslash paths inside `click` lines.
-const WINDOWS_CLICK_PATH_RE = /^([ \t]*click\b[^\r\n]*?)"([A-Za-z]:\\[^"\r\n]*)"/gm
+const YAML_BLOCK_SCALAR_RE = /^[|>][-+0-9]*\s*(?:#.*)?$/
+const URL_SCHEME_RE = /^[a-z][a-z0-9+.-]*:\/\//i
+const ANY_COLON_SCHEME_RE = /^[a-z][a-z0-9+.-]*:/i
+const WINDOWS_DRIVE_RE = /^[A-Z]:\\/i
+const LINK_STATEMENT_RE = /^([ \t]*(?:click|link)[ \t]+[^\s"'[\](){};]+[ \t]+(?:href[ \t]+)?)"([^"\r\n]*)"/i
+const C4_LINK_PARAM_RE = /(\$link[ \t]*=[ \t]*)"([^"\r\n]*)"/g
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
@@ -134,21 +138,68 @@ function normalizeDirectiveJsonQuotes(raw: string): string {
 }
 
 /**
- * Clone a parsed JSON value while discarding prototype-pollution keys
- * (`__proto__`, `constructor`, `prototype`).
+ * Iteratively clone a parsed JSON value while discarding prototype-pollution
+ * keys (`__proto__`, `constructor`, `prototype`). Uses an explicit stack so
+ * deeply nested directives (e.g. thousands of nested `[` brackets) cannot
+ * throw `RangeError: Maximum call stack size exceeded`.
  */
-function cloneSafeJson(value: unknown): unknown {
-  if (Array.isArray(value))
-    return value.map(cloneSafeJson)
-  if (!isPlainObject(value))
-    return value
-  const out: Record<string, unknown> = Object.create(null) as Record<string, unknown>
-  for (const key of Object.keys(value)) {
-    if (FORBIDDEN_KEYS.has(key))
-      continue
-    out[key] = cloneSafeJson(value[key])
+function cloneSafeJson(root: unknown): unknown {
+  if (!Array.isArray(root) && !isPlainObject(root))
+    return root
+
+  const rootOut: unknown[] | Record<string, unknown> = Array.isArray(root)
+    ? []
+    : Object.create(null) as Record<string, unknown>
+
+  const stack: Array<{ src: unknown[] | Record<string, unknown>, dst: unknown[] | Record<string, unknown> }> = [
+    { src: root, dst: rootOut },
+  ]
+
+  while (stack.length > 0) {
+    const { src, dst } = stack.pop()!
+    if (Array.isArray(src)) {
+      const dstArr = dst as unknown[]
+      for (let i = 0; i < src.length; i++) {
+        const item = src[i]
+        if (Array.isArray(item)) {
+          const nextArr: unknown[] = []
+          dstArr[i] = nextArr
+          stack.push({ src: item, dst: nextArr })
+        }
+        else if (isPlainObject(item)) {
+          const nextObj = Object.create(null) as Record<string, unknown>
+          dstArr[i] = nextObj
+          stack.push({ src: item, dst: nextObj })
+        }
+        else {
+          dstArr[i] = item
+        }
+      }
+    }
+    else {
+      const dstObj = dst as Record<string, unknown>
+      for (const key of Object.keys(src)) {
+        if (FORBIDDEN_KEYS.has(key))
+          continue
+        const item = src[key]
+        if (Array.isArray(item)) {
+          const nextArr: unknown[] = []
+          dstObj[key] = nextArr
+          stack.push({ src: item, dst: nextArr })
+        }
+        else if (isPlainObject(item)) {
+          const nextObj = Object.create(null) as Record<string, unknown>
+          dstObj[key] = nextObj
+          stack.push({ src: item, dst: nextObj })
+        }
+        else {
+          dstObj[key] = item
+        }
+      }
+    }
   }
-  return out
+
+  return rootOut
 }
 
 /**
@@ -199,8 +250,8 @@ function stripDirectives(source: string): string {
   if (!source.includes('%%{'))
     return source
   const eol = detectEol(source)
-  DIRECTIVE_RE.lastIndex = 0
-  return source.replace(DIRECTIVE_RE, (fullMatch, inner: string) => {
+  const directiveRe = createMermaidDirectiveRegex()
+  return source.replace(directiveRe, (fullMatch, inner: string) => {
     const trimmedInner = inner.trimStart()
     const nameMatch = DIRECTIVE_NAME_RE.exec(trimmedInner)
     if (!nameMatch)
@@ -251,26 +302,116 @@ function stripDirectives(source: string): string {
   })
 }
 
+const YAML_SIMPLE_ESCAPES: Readonly<Record<string, string>> = {
+  '0': '\0',
+  'a': '\u0007',
+  'b': '\b',
+  't': '\t',
+  '\t': '\t',
+  'n': '\n',
+  'v': '\v',
+  'f': '\f',
+  'r': '\r',
+  'e': '\u001B',
+  ' ': ' ',
+  '"': '"',
+  '/': '/',
+  '\\': '\\',
+  'N': '\u0085',
+  '_': '\u00A0',
+  'L': '\u2028',
+  'P': '\u2029',
+}
+
+/**
+ * Decode a YAML 1.2 double-quoted scalar body (without surrounding quotes),
+ * supporting `\xNN`, `\uNNNN`, `\UNNNNNNNN`, and standard YAML escapes that
+ * `JSON.parse` rejects so encoded keys like `"pie\x31"` cannot bypass stripping.
+ */
+function decodeYamlDoubleQuoted(inner: string): string {
+  if (!inner.includes('\\'))
+    return inner
+  let out = ''
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner[i]!
+    if (ch !== '\\' || i + 1 >= inner.length) {
+      out += ch
+      continue
+    }
+    const esc = inner[++i]!
+    const simple = YAML_SIMPLE_ESCAPES[esc]
+    if (simple !== undefined) {
+      out += simple
+      continue
+    }
+    if (esc === '\r' || esc === '\n') {
+      if (esc === '\r' && inner[i + 1] === '\n')
+        i++
+      while (i + 1 < inner.length && (inner[i + 1] === ' ' || inner[i + 1] === '\t'))
+        i++
+      continue
+    }
+    if (esc === 'x' || esc === 'u' || esc === 'U') {
+      const hexLen = esc === 'x'
+        ? 2
+        : esc === 'u'
+          ? 4
+          : 8
+      const hex = inner.slice(i + 1, i + 1 + hexLen)
+      if (hex.length === hexLen && /^[0-9a-f]+$/i.test(hex)) {
+        const cp = Number.parseInt(hex, 16)
+        if (esc === 'U') {
+          if (cp <= 0x10FFFF && (cp < 0xD800 || cp > 0xDFFF)) {
+            out += String.fromCodePoint(cp)
+            i += hexLen
+            continue
+          }
+        }
+        else {
+          out += String.fromCharCode(cp)
+          i += hexLen
+          continue
+        }
+      }
+    }
+    out += esc
+  }
+  return out
+}
+
 /** Strip surrounding single or double quotes from a YAML mapping key. */
 function unquoteYamlKey(rawKey: string): string {
   const trimmed = rawKey.trim()
   if (trimmed.length >= 2) {
     const first = trimmed[0]
     const last = trimmed[trimmed.length - 1]
-    if (first === '"' && last === '"') {
-      try {
-        const parsed: unknown = JSON.parse(trimmed)
-        if (typeof parsed === 'string')
-          return parsed
-      }
-      catch {
-        return trimmed.slice(1, -1)
-      }
-    }
+    if (first === '"' && last === '"')
+      return decodeYamlDoubleQuoted(trimmed.slice(1, -1))
     if (first === '\'' && last === '\'')
       return trimmed.slice(1, -1).replace(/''/g, '\'')
   }
   return trimmed
+}
+
+/** Scan a single- or double-quoted YAML key starting at `start`, returning the index past its closing quote. */
+function scanQuotedYamlKeyEnd(text: string, start: number): number {
+  const quote = text[start]!
+  let i = start + 1
+  while (i < text.length) {
+    const ch = text[i]!
+    if (quote === '"' && ch === '\\') {
+      i += 2
+      continue
+    }
+    if (quote === '\'' && ch === '\'' && text[i + 1] === '\'') {
+      i += 2
+      continue
+    }
+    i++
+    if (ch === quote)
+      break
+  }
+  return i
 }
 
 /**
@@ -286,22 +427,7 @@ function parseYamlMappingLine(line: string): { key: string, rawKey: string, rest
 
   const start = i
   if (line[i] === '"' || line[i] === '\'') {
-    const quote = line[i]!
-    i++
-    while (i < line.length) {
-      const ch = line[i]!
-      if (quote === '"' && ch === '\\') {
-        i += 2
-        continue
-      }
-      if (quote === '\'' && ch === '\'' && line[i + 1] === '\'') {
-        i += 2
-        continue
-      }
-      i++
-      if (ch === quote)
-        break
-    }
+    i = scanQuotedYamlKeyEnd(line, start)
     const rawKey = line.slice(start, i)
     while (i < line.length && (line[i] === ' ' || line[i] === '\t'))
       i++
@@ -347,6 +473,7 @@ interface YamlFlowScanState {
   expectTokenStart: boolean
   afterQuotedToken: boolean
   frames: YamlFlowFrame[]
+  openBraceCount: number
 }
 
 function createYamlFlowScanState(insideRootMapping: boolean): YamlFlowScanState {
@@ -359,7 +486,45 @@ function createYamlFlowScanState(insideRootMapping: boolean): YamlFlowScanState 
           { kind: '{', seenColon: false },
         ]
       : [],
+    openBraceCount: insideRootMapping
+      ? 1
+      : 0,
   }
+}
+
+function isYamlCommentStart(text: string, index: number): boolean {
+  return text[index] === '#' && (index === 0 || /\s/.test(text[index - 1]!))
+}
+
+/**
+ * Step quote state for index `i` in `text`. Returns the number of characters
+ * consumed (`1` or `2`) if index `i` is inside or opens a quoted string, or
+ * `0` if index `i` is a normal unquoted character.
+ */
+function stepYamlFlowQuote(state: YamlFlowScanState, text: string, i: number): number {
+  const ch = text[i]!
+  if (state.quote !== null) {
+    if (state.quote === '"' && ch === '\\') {
+      return i + 1 < text.length
+        ? 2
+        : 1
+    }
+    if (state.quote === '\'' && ch === '\'' && text[i + 1] === '\'')
+      return 2
+    if (ch === state.quote) {
+      state.quote = null
+      state.expectTokenStart = false
+      state.afterQuotedToken = true
+    }
+    return 1
+  }
+  if (state.expectTokenStart && (ch === '"' || ch === '\'')) {
+    state.quote = ch
+    state.expectTokenStart = false
+    state.afterQuotedToken = false
+    return 1
+  }
+  return 0
 }
 
 function isFlowColonSeparator(text: string, index: number, afterQuotedToken: boolean): boolean {
@@ -388,6 +553,8 @@ function advanceUnquotedFlowChar(
     return true
   if (state.expectTokenStart && (ch === '{' || ch === '[')) {
     state.frames.push({ kind: ch, seenColon: false })
+    if (ch === '{')
+      state.openBraceCount++
     state.expectTokenStart = true
     state.afterQuotedToken = false
     return true
@@ -401,6 +568,8 @@ function advanceUnquotedFlowChar(
       if (state.frames.length <= minFrameDepth)
         return false
       state.frames.pop()
+      if (expected === '{')
+        state.openBraceCount--
       state.expectTokenStart = false
       state.afterQuotedToken = true
       return true
@@ -442,31 +611,12 @@ function splitFlowEntries(inner: string): string[] | null {
   let start = 0
 
   for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i]!
-    if (state.quote !== null) {
-      if (state.quote === '"' && ch === '\\') {
-        if (i + 1 < inner.length)
-          i++
-        continue
-      }
-      if (state.quote === '\'' && ch === '\'' && inner[i + 1] === '\'') {
-        i++
-        continue
-      }
-      if (ch === state.quote) {
-        state.quote = null
-        state.expectTokenStart = false
-        state.afterQuotedToken = true
-      }
+    const consumed = stepYamlFlowQuote(state, inner, i)
+    if (consumed > 0) {
+      i += consumed - 1
       continue
     }
-    if (state.expectTokenStart && (ch === '"' || ch === '\'')) {
-      state.quote = ch
-      state.expectTokenStart = false
-      state.afterQuotedToken = false
-      continue
-    }
-    if (ch === ',' && state.frames.length === 1) {
+    if (inner[i] === ',' && state.frames.length === 1) {
       entries.push(inner.slice(start, i))
       start = i + 1
     }
@@ -486,24 +636,8 @@ function splitFlowKeyValue(entry: string): { rawKey: string, key: string, value:
   const trimmed = entry.trim()
   if (!trimmed)
     return null
-  let i = 0
   if (trimmed[0] === '"' || trimmed[0] === '\'') {
-    const quote = trimmed[0]
-    i = 1
-    while (i < trimmed.length) {
-      const ch = trimmed[i]!
-      if (quote === '"' && ch === '\\') {
-        i += 2
-        continue
-      }
-      if (quote === '\'' && ch === '\'' && trimmed[i + 1] === '\'') {
-        i += 2
-        continue
-      }
-      i++
-      if (ch === quote)
-        break
-    }
+    let i = scanQuotedYamlKeyEnd(trimmed, 0)
     const rawKey = trimmed.slice(0, i)
     while (i < trimmed.length && /\s/.test(trimmed[i]!))
       i++
@@ -515,7 +649,15 @@ function splitFlowKeyValue(entry: string): { rawKey: string, key: string, value:
       value: trimmed.slice(i + 1).trim(),
     }
   }
-  const colonIdx = trimmed.indexOf(':')
+  // Match Pele's flow separator rule so unquoted keys containing internal colons
+  // (e.g. `a:b: 1`) split only at a YAML flow separator colon.
+  let colonIdx = -1
+  for (let i = 0; i < trimmed.length; i++) {
+    if (trimmed[i] === ':' && isFlowColonSeparator(trimmed, i, false)) {
+      colonIdx = i
+      break
+    }
+  }
   if (colonIdx <= 0)
     return null
   const rawKey = trimmed.slice(0, colonIdx).trim()
@@ -530,91 +672,63 @@ function splitFlowKeyValue(entry: string): { rawKey: string, key: string, value:
 function stripFlowComments(text: string): string {
   if (!text.includes('#'))
     return text
-  let out = ''
+  const parts: string[] = []
+  let segStart = 0
   const state = createYamlFlowScanState(true)
   for (let i = 0; i < text.length; i++) {
-    const ch = text[i]!
-    if (state.quote !== null) {
-      out += ch
-      if (state.quote === '"' && ch === '\\' && i + 1 < text.length) {
-        out += text[++i]!
-        continue
-      }
-      if (state.quote === '\'' && ch === '\'' && text[i + 1] === '\'') {
-        out += text[++i]!
-        continue
-      }
-      if (ch === state.quote) {
-        state.quote = null
-        state.expectTokenStart = false
-        state.afterQuotedToken = true
-      }
+    const consumed = stepYamlFlowQuote(state, text, i)
+    if (consumed > 0) {
+      i += consumed - 1
       continue
     }
-    if (state.expectTokenStart && (ch === '"' || ch === '\'')) {
-      state.quote = ch
-      state.expectTokenStart = false
-      state.afterQuotedToken = false
-      out += ch
-      continue
-    }
-    if (ch === '#' && (i === 0 || /\s/.test(text[i - 1]!))) {
+    if (isYamlCommentStart(text, i)) {
+      parts.push(text.slice(segStart, i))
       while (i < text.length && text[i] !== '\n' && text[i] !== '\r')
         i++
-      if (i < text.length)
-        out += text[i]!
+      segStart = i
       continue
     }
     advanceUnquotedFlowChar(state, text, i, 1)
-    out += ch
   }
-  return out
+  parts.push(text.slice(segStart))
+  return parts.join('')
 }
 
-/** Collapse unquoted line breaks and surrounding horizontal whitespace in a flow value to single spaces. */
+/**
+ * Collapse unquoted line breaks and surrounding horizontal whitespace in a flow
+ * value to single spaces in O(n) time without quadratic rope rescans.
+ */
 function collapseFlowWhitespace(text: string): string {
   if (!text.includes('\n') && !text.includes('\r'))
     return text
-  let out = ''
+  const parts: string[] = []
+  let segStart = 0
   const state = createYamlFlowScanState(false)
   for (let i = 0; i < text.length; i++) {
+    const consumed = stepYamlFlowQuote(state, text, i)
+    if (consumed > 0) {
+      i += consumed - 1
+      continue
+    }
     const ch = text[i]!
-    if (state.quote !== null) {
-      out += ch
-      if (state.quote === '"' && ch === '\\' && i + 1 < text.length) {
-        out += text[++i]!
-        continue
-      }
-      if (state.quote === '\'' && ch === '\'' && text[i + 1] === '\'') {
-        out += text[++i]!
-        continue
-      }
-      if (ch === state.quote) {
-        state.quote = null
-        state.expectTokenStart = false
-        state.afterQuotedToken = true
-      }
-      continue
-    }
-    if (state.expectTokenStart && (ch === '"' || ch === '\'')) {
-      state.quote = ch
-      state.expectTokenStart = false
-      state.afterQuotedToken = false
-      out += ch
-      continue
-    }
     if (ch === '\n' || ch === '\r') {
-      out = out.replace(/[ \t]+$/, '')
+      let segEnd = i
+      while (segEnd > segStart && (text[segEnd - 1] === ' ' || text[segEnd - 1] === '\t'))
+        segEnd--
+      if (segEnd > segStart)
+        parts.push(text.slice(segStart, segEnd))
       while (i + 1 < text.length && (text[i + 1] === ' ' || text[i + 1] === '\t' || text[i + 1] === '\n' || text[i + 1] === '\r'))
         i++
-      if (out.length > 0 && i + 1 < text.length)
-        out += ' '
+      if (parts.length > 0 && i + 1 < text.length)
+        parts.push(' ')
+      segStart = i + 1
       continue
     }
     advanceUnquotedFlowChar(state, text, i)
-    out += ch
   }
-  return out
+  if (segStart < text.length)
+    parts.push(text.slice(segStart))
+  return parts.join('')
 }
 
 type FlowScope = 'root' | 'config' | 'themeVariables' | 'xyChart'
@@ -638,6 +752,28 @@ function childFlowScope(scope: FlowScope, key: string): FlowScope | null {
   return null
 }
 
+function scopeForPath(path: readonly string[]): FlowScope | null {
+  let scope: FlowScope | null = 'root'
+  for (const segment of path) {
+    scope = childFlowScope(scope, segment)
+    if (scope === null)
+      return null
+  }
+  return scope
+}
+
+function isStrippedKeyInScope(scope: FlowScope | null, key: string): boolean {
+  return (scope === 'themeVariables' && SERIES_OVERRIDE_KEYS.has(key))
+    || (scope === 'xyChart' && key === 'plotColorPalette')
+}
+
+interface KeptFlowEntry {
+  readonly rawEntry?: string
+  readonly rawKey?: string
+  readonly rawValue?: string
+  readonly preformatted?: string
+}
+
 /** Clean a YAML inline flow mapping `{ ... }` according to its scope. */
 function cleanFlowMapping(rawFlow: string, scope: FlowScope): { text: string, changed: boolean } {
   const trimmed = rawFlow.trim()
@@ -649,23 +785,20 @@ function cleanFlowMapping(rawFlow: string, scope: FlowScope): { text: string, ch
     return { text: rawFlow, changed: false }
 
   let changed = false
-  const kept: string[] = []
+  const kept: KeptFlowEntry[] = []
 
   for (const entry of entries) {
     if (entry.trim() === '')
       continue
     const parsed = splitFlowKeyValue(entry)
     if (!parsed) {
-      kept.push(collapseFlowWhitespace(entry.trim()))
+      kept.push({
+        rawEntry: entry.trim(),
+      })
       continue
     }
     const { rawKey, key, value } = parsed
-    if (FORBIDDEN_KEYS.has(key)) {
-      changed = true
-      continue
-    }
-    if ((scope === 'xyChart' && key === 'plotColorPalette')
-      || (scope === 'themeVariables' && SERIES_OVERRIDE_KEYS.has(key))) {
+    if (FORBIDDEN_KEYS.has(key) || isStrippedKeyInScope(scope, key)) {
       changed = true
       continue
     }
@@ -675,123 +808,103 @@ function cleanFlowMapping(rawFlow: string, scope: FlowScope): { text: string, ch
       if (sub.changed) {
         changed = true
         if (sub.text !== '{}')
-          kept.push(`${rawKey}: ${sub.text}`)
+          kept.push({ preformatted: `${rawKey}: ${sub.text}` })
         continue
       }
     }
-    const collapsedValue = collapseFlowWhitespace(value)
-    kept.push(collapsedValue === ''
-      ? `${rawKey}:`
-      : `${rawKey}: ${collapsedValue}`)
+    kept.push({ rawKey, rawValue: value })
   }
 
   if (!changed)
     return { text: rawFlow, changed: false }
+
+  const rendered = kept.map((item) => {
+    if (item.preformatted !== undefined)
+      return item.preformatted
+    if (item.rawEntry !== undefined)
+      return collapseFlowWhitespace(item.rawEntry)
+    const collapsedValue = collapseFlowWhitespace(item.rawValue!)
+    return collapsedValue === ''
+      ? `${item.rawKey!}:`
+      : `${item.rawKey!}: ${collapsedValue}`
+  })
   return {
-    text: kept.length === 0
+    text: rendered.length === 0
       ? '{}'
-      : `{ ${kept.join(', ')} }`,
+      : `{ ${rendered.join(', ')} }`,
     changed: true,
   }
 }
 
 /**
- * Find a leading YAML frontmatter block matching Pele's `fn()` rules, including
- * uniformly space/tab-indented `---` delimiters and `\r\n` or `\n` line endings.
+ * Count balanced braces across lines starting at a flow mapping `{`.
+ * Uses precomputed `suffixCloseBraces` so unclosed `{` floods abort in O(1)
+ * instead of rescanning the remaining suffix quadratically, and skips string
+ * accumulation when `collectText` is false.
  */
-function findFrontmatterRange(source: string): { indent: string, bodyStart: number, bodyEnd: number } | null {
-  let indentEnd = 0
-  while (indentEnd < source.length && (source[indentEnd] === ' ' || source[indentEnd] === '\t'))
-    indentEnd++
-  const indent = source.slice(0, indentEnd)
-  if (!source.startsWith('---', indentEnd))
-    return null
-
-  let pos = indentEnd + 3
-  while (pos < source.length && (source[pos] === ' ' || source[pos] === '\t'))
-    pos++
-  if (source[pos] === '\r' && source[pos + 1] === '\n')
-    pos += 2
-  else if (source[pos] === '\n' || source[pos] === '\r')
-    pos += 1
-  else
-    return null
-
-  const bodyStart = pos
-  const closeMarker = `${indent}---`
-  let lineStart = bodyStart
-  while (lineStart <= source.length) {
-    let lineEnd = lineStart
-    while (lineEnd < source.length && source[lineEnd] !== '\n' && source[lineEnd] !== '\r')
-      lineEnd++
-    const line = source.slice(lineStart, lineEnd)
-    if (line.startsWith(closeMarker)) {
-      const trailing = line.slice(closeMarker.length)
-      if (/^[ \t]*$/.test(trailing))
-        return { indent, bodyStart, bodyEnd: lineStart }
-    }
-    if (lineEnd >= source.length)
-      break
-    lineStart = source[lineEnd] === '\r' && source[lineEnd + 1] === '\n'
-      ? lineEnd + 2
-      : lineEnd + 1
-  }
-  return null
-}
-
-/** Count balanced braces across lines starting at a flow mapping `{`. */
 function collectBalancedFlowLines(
   lines: readonly string[],
   startIndex: number,
   initialValue: string,
-): { endIndex: number, flowText: string, trailingComment: string } | null {
+  suffixCloseBraces: Uint32Array,
+  collectText: boolean,
+): { endIndex: number, flowText: string, trailingComment: string, sawCloseBrace: boolean } | null {
   const state = createYamlFlowScanState(false)
-  let acc = ''
+  const chunks: string[] | null = collectText
+    ? []
+    : null
+  let sawCloseBrace = false
 
   for (let idx = startIndex; idx < lines.length; idx++) {
     const chunk = idx === startIndex
       ? initialValue
       : `\n${lines[idx]!}`
+    const remainingAfterLine = idx + 1 < suffixCloseBraces.length
+      ? suffixCloseBraces[idx + 1]!
+      : 0
     for (let i = 0; i < chunk.length; i++) {
-      const ch = chunk[i]!
-      if (state.quote !== null) {
-        if (state.quote === '"' && ch === '\\') {
-          if (i + 1 < chunk.length)
-            i++
-          continue
-        }
-        if (state.quote === '\'' && ch === '\'' && chunk[i + 1] === '\'') {
-          i++
-          continue
-        }
-        if (ch === state.quote) {
-          state.quote = null
-          state.expectTokenStart = false
-          state.afterQuotedToken = true
-        }
+      const consumed = stepYamlFlowQuote(state, chunk, i)
+      if (consumed > 0) {
+        i += consumed - 1
         continue
       }
-      if (ch === '#' && (i === 0 || /\s/.test(chunk[i - 1]!)))
+      if (isYamlCommentStart(chunk, i))
         break
-      if (state.expectTokenStart && (ch === '"' || ch === '\'')) {
-        state.quote = ch
-        state.expectTokenStart = false
-        state.afterQuotedToken = false
-        continue
-      }
+      const ch = chunk[i]!
+      const prevOpenBraces = state.openBraceCount
       if (!advanceUnquotedFlowChar(state, chunk, i))
         return null
+      if (state.openBraceCount < prevOpenBraces)
+        sawCloseBrace = true
       if (ch === '}' && state.frames.length === 0) {
-        const flowText = acc + chunk.slice(0, i + 1)
+        if (chunks !== null)
+          chunks.push(chunk.slice(0, i + 1))
         const trailingComment = chunk.slice(i + 1)
         if (trailingComment.trim() !== '' && !trailingComment.trimStart().startsWith('#'))
           return null
-        return { endIndex: idx, flowText, trailingComment }
+        return {
+          endIndex: idx,
+          flowText: chunks !== null
+            ? chunks.join('')
+            : '',
+          trailingComment,
+          sawCloseBrace: true,
+        }
       }
     }
-    acc += chunk
+    if (state.openBraceCount > remainingAfterLine)
+      return null
+    if (chunks !== null)
+      chunks.push(chunk)
   }
-  return null
+  return sawCloseBrace
+    ? null
+    : {
+        endIndex: -1,
+        flowText: '',
+        trailingComment: '',
+        sawCloseBrace: false,
+      }
 }
 
 /** Write a cleaned flow mapping back across its original line span so line count stays unchanged. */
@@ -822,8 +935,6 @@ function writeCleanedFlowLines(
   }
 }
 
-const YAML_BLOCK_SCALAR_RE = /^[|>][-+0-9]*\s*(?:#.*)?$/
-
 function startsYamlFlowOrQuoted(value: string): boolean {
   const first = value[0]
   return first === '{' || first === '[' || first === '"' || first === '\''
@@ -836,32 +947,13 @@ function isYamlFlowOrQuotedOpen(state: YamlFlowScanState): boolean {
 /** Advance flow-collection/quoted-scalar state across one YAML line, stopping at unquoted `#` comments. */
 function advanceYamlFlowLine(state: YamlFlowScanState, line: string): void {
   for (let i = 0; i < line.length; i++) {
-    const ch = line[i]!
-    if (state.quote !== null) {
-      if (state.quote === '"' && ch === '\\') {
-        if (i + 1 < line.length)
-          i++
-        continue
-      }
-      if (state.quote === '\'' && ch === '\'' && line[i + 1] === '\'') {
-        i++
-        continue
-      }
-      if (ch === state.quote) {
-        state.quote = null
-        state.expectTokenStart = false
-        state.afterQuotedToken = true
-      }
+    const consumed = stepYamlFlowQuote(state, line, i)
+    if (consumed > 0) {
+      i += consumed - 1
       continue
     }
-    if (ch === '#' && (i === 0 || /\s/.test(line[i - 1]!)))
+    if (isYamlCommentStart(line, i))
       break
-    if (state.expectTokenStart && (ch === '"' || ch === '\'')) {
-      state.quote = ch
-      state.expectTokenStart = false
-      state.afterQuotedToken = false
-      continue
-    }
     advanceUnquotedFlowChar(state, line, i)
   }
 }
@@ -870,6 +962,19 @@ type NestedYamlValue
   = | { kind: 'empty' }
     | { kind: 'flowOrQuoted', text: string }
     | { kind: 'scalar', ownerIndent: number, isBlock: boolean }
+
+function classifyYamlMappingValue(rest: string, ownerIndent: number): NestedYamlValue {
+  const val = rest.trim()
+  if (val === '' || val.startsWith('#'))
+    return { kind: 'empty' }
+  if (startsYamlFlowOrQuoted(val))
+    return { kind: 'flowOrQuoted', text: val }
+  return {
+    kind: 'scalar',
+    ownerIndent,
+    isBlock: YAML_BLOCK_SCALAR_RE.test(val),
+  }
+}
 
 /** Classify a nested YAML line under a stripped empty mapping key, matching Pele's `D()` and `K()`. */
 function classifyNestedYamlLine(
@@ -888,38 +993,13 @@ function classifyNestedYamlLine(
     const inlineMapping = parseYamlMappingLine(afterDashTrimmed)
     if (inlineMapping) {
       const inlineKeyIndent = probeIndent + 1 + (afterDashRaw.length - afterDashRaw.trimStart().length)
-      const val = inlineMapping.rest.trim()
-      if (val === '' || val.startsWith('#'))
-        return { kind: 'empty' }
-      if (startsYamlFlowOrQuoted(val))
-        return { kind: 'flowOrQuoted', text: val }
-      return {
-        kind: 'scalar',
-        ownerIndent: inlineKeyIndent,
-        isBlock: YAML_BLOCK_SCALAR_RE.test(val),
-      }
+      return classifyYamlMappingValue(inlineMapping.rest, inlineKeyIndent)
     }
-    if (startsYamlFlowOrQuoted(afterDashTrimmed))
-      return { kind: 'flowOrQuoted', text: afterDashTrimmed }
-    return {
-      kind: 'scalar',
-      ownerIndent: probeIndent,
-      isBlock: YAML_BLOCK_SCALAR_RE.test(afterDashTrimmed),
-    }
+    return classifyYamlMappingValue(afterDashTrimmed, probeIndent)
   }
   const subMapping = parseYamlMappingLine(probeLine)
-  if (subMapping) {
-    const val = subMapping.rest.trim()
-    if (val === '' || val.startsWith('#'))
-      return { kind: 'empty' }
-    if (startsYamlFlowOrQuoted(val))
-      return { kind: 'flowOrQuoted', text: val }
-    return {
-      kind: 'scalar',
-      ownerIndent: probeIndent,
-      isBlock: YAML_BLOCK_SCALAR_RE.test(val),
-    }
-  }
+  if (subMapping)
+    return classifyYamlMappingValue(subMapping.rest, probeIndent)
   if (startsYamlFlowOrQuoted(probeTrimmed))
     return { kind: 'flowOrQuoted', text: probeTrimmed }
   return {
@@ -927,6 +1007,13 @@ function classifyNestedYamlLine(
     ownerIndent: Math.max(lineIndent, probeIndent - 1),
     isBlock: YAML_BLOCK_SCALAR_RE.test(probeTrimmed),
   }
+}
+
+function lineLeadingIndent(line: string): number {
+  let indent = 0
+  while (indent < line.length && (line[indent] === ' ' || line[indent] === '\t'))
+    indent++
+  return indent
 }
 
 /**
@@ -979,9 +1066,7 @@ function blankStrippedYamlEntry(
       probe++
       continue
     }
-    let probeIndent = 0
-    while (probeIndent < probeLine.length && (probeLine[probeIndent] === ' ' || probeLine[probeIndent] === '\t'))
-      probeIndent++
+    const probeIndent = lineLeadingIndent(probeLine)
     if (nestedScalar !== null) {
       if (probeIndent > nestedScalar.ownerIndent) {
         if (!probeTrimmed.startsWith('#') || nestedScalar.isBlock) {
@@ -1025,8 +1110,42 @@ function blankStrippedYamlEntry(
   return lastIdx
 }
 
+/** Skip lines belonging to a non-stripped YAML block scalar (`|` / `>`), returning the last consumed index. */
+function skipNonStrippedBlockScalar(dedentedLines: readonly string[], startIndex: number, lineIndent: number): number {
+  let lastIdx = startIndex
+  let probe = startIndex + 1
+  while (probe < dedentedLines.length) {
+    const probeLine = dedentedLines[probe]!
+    if (probeLine.trim() === '') {
+      probe++
+      continue
+    }
+    if (lineLeadingIndent(probeLine) <= lineIndent)
+      break
+    lastIdx = probe
+    probe++
+  }
+  return lastIdx
+}
+
+/** Skip continuation lines of a non-stripped multi-line quoted scalar or flow collection. */
+function skipNonStrippedFlowOrQuoted(
+  dedentedLines: readonly string[],
+  startIndex: number,
+  restTrimmed: string,
+): number {
+  const flow = createYamlFlowScanState(false)
+  advanceYamlFlowLine(flow, restTrimmed)
+  let lastIdx = startIndex
+  while (isYamlFlowOrQuotedOpen(flow) && lastIdx + 1 < dedentedLines.length) {
+    lastIdx++
+    advanceYamlFlowLine(flow, dedentedLines[lastIdx]!)
+  }
+  return lastIdx
+}
+
 function stripYamlFrontmatter(source: string): string {
-  const range = findFrontmatterRange(source)
+  const range = findMermaidFrontmatterRange(source)
   if (!range)
     return source
 
@@ -1059,10 +1178,63 @@ function stripYamlFrontmatter(source: string): string {
       : text,
   )
 
+  // Precompute suffix `}` counts so unclosed `{` floods abort in O(1).
+  const suffixCloseBraces = new Uint32Array(dedentedLines.length)
+  let runningCloseBraces = 0
+  for (let i = dedentedLines.length - 1; i >= 0; i--) {
+    const line = dedentedLines[i]!
+    for (let j = 0; j < line.length; j++) {
+      if (line[j] === '}')
+        runningCloseBraces++
+    }
+    suffixCloseBraces[i] = runningCloseBraces
+  }
+
   const outLines = lineEntries.map(entry => entry.text)
   const stack: Array<{ indent: number, key: string }> = []
   let changed = false
   let seenContent = false
+  let noCloseBraceFrom = Number.POSITIVE_INFINITY
+
+  const rewriteFlowMappingAt = (
+    startIndex: number,
+    initialValue: string,
+    scope: FlowScope | null,
+    prefix: string,
+  ): number | null => {
+    if (startIndex >= noCloseBraceFrom || suffixCloseBraces[startIndex] === 0)
+      return null
+    const collected = collectBalancedFlowLines(
+      dedentedLines,
+      startIndex,
+      initialValue,
+      suffixCloseBraces,
+      scope !== null,
+    )
+    if (!collected)
+      return null
+    if (collected.endIndex === -1) {
+      if (!collected.sawCloseBrace)
+        noCloseBraceFrom = Math.min(noCloseBraceFrom, startIndex)
+      return null
+    }
+    if (scope !== null) {
+      const cleaned = cleanFlowMapping(collected.flowText, scope)
+      if (cleaned.changed) {
+        changed = true
+        writeCleanedFlowLines(
+          outLines,
+          startIndex,
+          collected.endIndex,
+          prefix,
+          range.indent,
+          cleaned.text,
+          collected.trailingComment,
+        )
+      }
+    }
+    return collected.endIndex
+  }
 
   for (let idx = 0; idx < dedentedLines.length; idx++) {
     const line = dedentedLines[idx]!
@@ -1070,18 +1242,12 @@ function stripYamlFrontmatter(source: string): string {
     if (trimmed === '' || trimmed.startsWith('#'))
       continue
 
-    let lineIndent = 0
-    while (lineIndent < line.length && (line[lineIndent] === ' ' || line[lineIndent] === '\t'))
-      lineIndent++
-
+    const lineIndent = lineLeadingIndent(line)
     while (stack.length > 0 && stack[stack.length - 1]!.indent >= lineIndent)
       stack.pop()
 
     const path = stack.map(entry => entry.key)
-    const inThemeVars = (path.length === 1 && path[0] === 'themeVariables')
-      || (path.length === 2 && path[0] === 'config' && path[1] === 'themeVariables')
-    const inXyChart = (path.length === 2 && path[0] === 'themeVariables' && path[1] === 'xyChart')
-      || (path.length === 3 && path[0] === 'config' && path[1] === 'themeVariables' && path[2] === 'xyChart')
+    const currentScope = scopeForPath(path)
 
     const isFirstContent = !seenContent
     seenContent = true
@@ -1089,36 +1255,17 @@ function stripYamlFrontmatter(source: string): string {
     // Handle root-level flow mappings (`{ ... }`) and next-line flow mappings
     // under `config:`, `themeVariables:`, or `xyChart:`.
     if (trimmed.startsWith('{')) {
-      let standaloneFlowScope: FlowScope | null = null
-      if (isFirstContent && path.length === 0)
-        standaloneFlowScope = 'root'
-      else if (path.length === 1 && path[0] === 'config')
-        standaloneFlowScope = 'config'
-      else if (inThemeVars)
-        standaloneFlowScope = 'themeVariables'
-      else if (inXyChart)
-        standaloneFlowScope = 'xyChart'
-
-      const collected = collectBalancedFlowLines(dedentedLines, idx, line.slice(lineIndent))
-      if (collected) {
-        if (standaloneFlowScope !== null) {
-          const cleaned = cleanFlowMapping(collected.flowText, standaloneFlowScope)
-          if (cleaned.changed) {
-            changed = true
-            const prefixIndent = range.indent + line.slice(0, lineIndent)
-            writeCleanedFlowLines(
-              outLines,
-              idx,
-              collected.endIndex,
-              prefixIndent,
-              range.indent,
-              cleaned.text,
-              collected.trailingComment,
-            )
-          }
-        }
-        idx = collected.endIndex
-      }
+      const standaloneFlowScope: FlowScope | null = path.length === 0
+        ? (isFirstContent ? 'root' : null)
+        : currentScope
+      const endIndex = rewriteFlowMappingAt(
+        idx,
+        line.slice(lineIndent),
+        standaloneFlowScope,
+        range.indent + line.slice(0, lineIndent),
+      )
+      if (endIndex !== null)
+        idx = endIndex
       continue
     }
 
@@ -1129,43 +1276,38 @@ function stripYamlFrontmatter(source: string): string {
     const { key, rawKey, rest } = parsed
     const restTrimmed = rest.trim()
 
-    const isThemeVarsKey = key === 'themeVariables' && (path.length === 0 || (path.length === 1 && path[0] === 'config'))
-    const isConfigKey = key === 'config' && path.length === 0
-
     // Handle inline flow mappings on `config:`, `themeVariables:`, or `xyChart:`.
-    let flowScope: FlowScope | null = null
-    if (isConfigKey && restTrimmed.startsWith('{'))
-      flowScope = 'config'
-    else if (isThemeVarsKey && restTrimmed.startsWith('{'))
-      flowScope = 'themeVariables'
-    else if (inThemeVars && key === 'xyChart' && restTrimmed.startsWith('{'))
-      flowScope = 'xyChart'
-
-    if (flowScope !== null) {
-      const collected = collectBalancedFlowLines(dedentedLines, idx, restTrimmed)
-      if (collected) {
-        const cleaned = cleanFlowMapping(collected.flowText, flowScope)
-        if (cleaned.changed) {
-          changed = true
-          const prefix = `${range.indent}${line.slice(0, lineIndent)}${rawKey}: `
-          writeCleanedFlowLines(
-            outLines,
-            idx,
-            collected.endIndex,
-            prefix,
-            range.indent,
-            cleaned.text,
-            collected.trailingComment,
-          )
-        }
-        idx = collected.endIndex
+    const nestedScope = currentScope !== null
+      ? childFlowScope(currentScope, key)
+      : null
+    if (nestedScope !== null && restTrimmed.startsWith('{')) {
+      const endIndex = rewriteFlowMappingAt(
+        idx,
+        restTrimmed,
+        nestedScope,
+        `${range.indent}${line.slice(0, lineIndent)}${rawKey}: `,
+      )
+      if (endIndex !== null) {
+        idx = endIndex
         continue
       }
     }
 
-    if ((inThemeVars && SERIES_OVERRIDE_KEYS.has(key)) || (inXyChart && key === 'plotColorPalette')) {
+    if (isStrippedKeyInScope(currentScope, key)) {
       changed = true
       idx = blankStrippedYamlEntry(dedentedLines, outLines, idx, lineIndent, restTrimmed)
+      continue
+    }
+
+    // Skip block-scalar bodies (`title: |`) and multi-line quoted/flow scalars
+    // on non-stripped keys so lines inside a diagram title are never misread
+    // as top-level `themeVariables:` / `pie1:` entries.
+    if (YAML_BLOCK_SCALAR_RE.test(restTrimmed)) {
+      idx = skipNonStrippedBlockScalar(dedentedLines, idx, lineIndent)
+      continue
+    }
+    if (startsYamlFlowOrQuoted(restTrimmed)) {
+      idx = skipNonStrippedFlowOrQuoted(dedentedLines, idx, restTrimmed)
       continue
     }
 
@@ -1194,17 +1336,142 @@ export function stripMermaidSeriesOverrides(source: string): string {
   return stripDirectives(stripYamlFrontmatter(source))
 }
 
+function normalizeWindowsLinkTarget(target: string): string {
+  if (!target.includes('\\'))
+    return target
+  if (URL_SCHEME_RE.test(target))
+    return target
+  if (WINDOWS_DRIVE_RE.test(target) || !ANY_COLON_SCHEME_RE.test(target))
+    return target.replace(/\\+/g, '/')
+  return target
+}
+
+/** Split one code line into semicolon-delimited statements outside quoted strings, stopping before `%%` comments. */
+function rewriteWindowsLinksInLine(line: string): string {
+  if (!line.includes('\\'))
+    return line
+  if (/^[ \t]*%%/.test(line))
+    return line
+
+  // Locate unquoted `%%` comment start on this line so comment text stays untouched.
+  let codeEnd = line.length
+  let quote: '"' | '\'' | null = null
+  for (let i = 0; i < line.length; i++) {
+    const ch = line[i]!
+    if (quote !== null) {
+      if (ch === quote)
+        quote = null
+      continue
+    }
+    if (ch === '"' || ch === '\'') {
+      quote = ch
+      continue
+    }
+    if (ch === '%' && line[i + 1] === '%') {
+      codeEnd = i
+      break
+    }
+  }
+
+  const codePart = line.slice(0, codeEnd)
+  const commentPart = line.slice(codeEnd)
+
+  // Split `codePart` by unquoted `;` while preserving separators verbatim.
+  const segments: string[] = []
+  let segStart = 0
+  quote = null
+  for (let i = 0; i < codePart.length; i++) {
+    const ch = codePart[i]!
+    if (quote !== null) {
+      if (ch === quote)
+        quote = null
+      continue
+    }
+    if (ch === '"' || ch === '\'') {
+      quote = ch
+      continue
+    }
+    if (ch === ';') {
+      segments.push(codePart.slice(segStart, i))
+      segStart = i + 1
+    }
+  }
+  segments.push(codePart.slice(segStart))
+
+  let changed = false
+  for (let s = 0; s < segments.length; s++) {
+    let stmt = segments[s]!
+    if (!stmt.includes('\\'))
+      continue
+    const clickMatch = LINK_STATEMENT_RE.exec(stmt)
+    if (clickMatch) {
+      const normalized = normalizeWindowsLinkTarget(clickMatch[2]!)
+      if (normalized !== clickMatch[2]!) {
+        stmt = `${clickMatch[1]!}"${normalized}"${stmt.slice(clickMatch[0].length)}`
+        changed = true
+      }
+    }
+    if (stmt.includes('$link')) {
+      C4_LINK_PARAM_RE.lastIndex = 0
+      const rewrittenC4 = stmt.replace(C4_LINK_PARAM_RE, (full, prefix: string, rawTarget: string) => {
+        const normalized = normalizeWindowsLinkTarget(rawTarget)
+        if (normalized === rawTarget)
+          return full
+        changed = true
+        return `${prefix}"${normalized}"`
+      })
+      stmt = rewrittenC4
+    }
+    segments[s] = stmt
+  }
+
+  return changed
+    ? `${segments.join(';')}${commentPart}`
+    : line
+}
+
 /**
- * Normalize quoted Windows drive-letter backslash paths inside `click`
- * statements (`"C:\repo\app.ts"` -> `"C:/repo/app.ts"`) so Pele's internal URL
- * sanitizer never strips `\r`, `\n`, or `\t` from Windows paths.
+ * Normalize quoted Windows backslash link targets across `click`, `; click`,
+ * `classDiagram` `link`, and C4 `$link="..."` statements (`"C:\repo\app.ts"`
+ * -> `"C:/repo/app.ts"`, `"src\notes\test.ts"` -> `"src/notes/test.ts"`) so
+ * Pele's internal URL sanitizer never strips `\r`, `\n`, or `\t` from Windows
+ * paths, without mutating node labels (`click["..."]`) or tooltips.
  */
 export function normalizeMermaidWindowsClickPaths(source: string): string {
-  if (!source)
+  if (!source || !source.includes('\\'))
     return source
-  WINDOWS_CLICK_PATH_RE.lastIndex = 0
-  return source.replace(WINDOWS_CLICK_PATH_RE, (_match, prefix: string, winPath: string) =>
-    `${prefix}"${winPath.replace(/\\+/g, '/')}"`)
+  const fm = findMermaidFrontmatterRange(source)
+  const prefix = fm
+    ? source.slice(0, fm.afterEnd)
+    : ''
+  const body = fm
+    ? source.slice(fm.afterEnd)
+    : source
+  if (!body.includes('\\'))
+    return source
+
+  let changed = false
+  const out: string[] = []
+  let cursor = 0
+  while (cursor < body.length) {
+    let end = cursor
+    while (end < body.length && body[end] !== '\n' && body[end] !== '\r')
+      end++
+    let eol = ''
+    if (body[end] === '\r' && body[end + 1] === '\n')
+      eol = '\r\n'
+    else if (end < body.length)
+      eol = body[end]!
+    const line = body.slice(cursor, end)
+    const nextLine = rewriteWindowsLinksInLine(line)
+    if (nextLine !== line)
+      changed = true
+    out.push(nextLine, eol)
+    cursor = end + eol.length
+  }
+  return changed
+    ? `${prefix}${out.join('')}`
+    : source
 }
 
 /** Run all pre-render Mermaid source transforms before `pele/lazy` `renderAsync()`. */

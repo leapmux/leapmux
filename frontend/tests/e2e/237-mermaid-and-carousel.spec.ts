@@ -1,17 +1,15 @@
 import type { Page } from '@playwright/test'
-import type { ModelScript } from './helpers/modelScriptFixture'
 import { Buffer } from 'node:buffer'
 import { mkdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect } from '@playwright/test'
 import { test as base } from './fixtures'
 import { createTestDirectory } from './helpers/runDirectory'
+import { sendScriptedMarkdownTurn } from './helpers/scriptedTurn'
 import {
   agentTabs,
   assistantBubbles,
   readAttached,
-  sendMessage,
-  waitForAgentIdle,
 } from './helpers/ui'
 import { waitForAgentStartupViaAPI } from './helpers/workerTabs'
 
@@ -53,6 +51,7 @@ interface PageSecurityMonitors {
   consoleErrors: string[]
   pageErrors: string[]
   readCspViolations: () => Promise<string[]>
+  expectClean: () => Promise<void>
 }
 
 async function installSecurityMonitors(page: Page): Promise<PageSecurityMonitors> {
@@ -80,31 +79,27 @@ async function installSecurityMonitors(page: Page): Promise<PageSecurityMonitors
     })
   })
 
+  const readCspViolations = () =>
+    page.evaluate(() => {
+      const w = window as unknown as { __e2eCspViolations?: string[] }
+      return w.__e2eCspViolations ?? []
+    })
+
   return {
     evilRequests,
     consoleErrors,
     pageErrors,
-    readCspViolations: () =>
-      page.evaluate(() => {
-        const w = window as unknown as { __e2eCspViolations?: string[] }
-        return w.__e2eCspViolations ?? []
-      }),
+    readCspViolations,
+    expectClean: async () => {
+      expect(evilRequests).toEqual([])
+      expect(await readCspViolations()).toEqual([])
+      expect(consoleErrors).toEqual([])
+      expect(pageErrors).toEqual([])
+    },
   }
 }
 
-async function runMarkdownReply(
-  page: Page,
-  modelScript: ModelScript,
-  promptLabel: string,
-  markdownReply: string,
-): Promise<void> {
-  const step = await modelScript.queue({ text: markdownReply })
-  await sendMessage(page, modelScript.prompt(promptLabel))
-  await modelScript.waitForSteps(step + 1)
-  await waitForAgentIdle(page)
-}
-
-test.describe('Mermaid diagrams, Carousel blocks, and PanZoom image viewing', () => {
+test.describe('mermaid diagrams, carousel blocks, and pan-zoom image viewing', () => {
   test('renders Mermaid diagrams with theme palette, source toggle, external/local links, expand pan/zoom + text selection, and zero exfiltration', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace
     const monitors = await installSecurityMonitors(page)
@@ -141,7 +136,7 @@ test.describe('Mermaid diagrams, Carousel blocks, and PanZoom image viewing', ()
       '```',
     ].join('\n')
 
-    await runMarkdownReply(page, modelScript, 'Render Mermaid diagrams.', reply)
+    await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Render Mermaid diagrams.', answer: reply })
 
     const bubble = assistantBubbles(page).filter({ hasText: 'Mermaid verification reply:' }).first()
     const cards = bubble.locator('[data-mermaid-card]')
@@ -239,25 +234,23 @@ test.describe('Mermaid diagrams, Carousel blocks, and PanZoom image viewing', ()
 
     // Clear selection and drag the background viewport to pan.
     await page.evaluate(() => window.getSelection()?.removeAllRanges())
-    const viewportBox = await surface.locator('..').boundingBox()
-    expect(viewportBox).not.toBeNull()
-    const bgX = viewportBox!.x + 24
-    const bgY = viewportBox!.y + viewportBox!.height - 24
+    const stageBox = await expandDialog.locator('[data-panzoom-stage]').boundingBox()
+    expect(stageBox).not.toBeNull()
+    const bgX = stageBox!.x + 24
+    const bgY = stageBox!.y + stageBox!.height - 24
     await page.mouse.move(bgX, bgY)
     await page.mouse.down()
     await page.mouse.move(bgX + 80, bgY - 40, { steps: 6 })
     await page.mouse.up()
 
-    const transformAfterPan = await surface.evaluate(el => (el as HTMLElement).style.transform)
-    expect(transformAfterPan).not.toBe(transformAfterTextDrag)
+    await expect.poll(() =>
+      surface.evaluate(el => (el as HTMLElement).style.transform),
+    ).not.toBe(transformAfterTextDrag)
 
     await expandDialog.getByRole('button', { name: 'Close' }).click()
     await expect(expandDialog).toBeHidden()
 
-    expect(monitors.evilRequests).toEqual([])
-    expect(await monitors.readCspViolations()).toEqual([])
-    expect(monitors.consoleErrors).toEqual([])
-    expect(monitors.pageErrors).toEqual([])
+    await monitors.expectClean()
   })
 
   test('navigates Carousel slides with inert off-screen slides, literal fenced slide comments, local images, nested Mermaid, and expanded full-deck search', async ({ page, authenticatedWorkspace, modelScript }) => {
@@ -286,7 +279,7 @@ test.describe('Mermaid diagrams, Carousel blocks, and PanZoom image viewing', ()
       '````',
     ].join('\n')
 
-    await runMarkdownReply(page, modelScript, 'Render Carousel deck.', reply)
+    await sendScriptedMarkdownTurn(page, modelScript, { prompt: 'Render Carousel deck.', answer: reply })
 
     const bubble = assistantBubbles(page).filter({ hasText: 'Carousel verification reply:' }).first()
     const carousel = bubble.locator('[data-carousel-block]').first()
@@ -335,22 +328,17 @@ test.describe('Mermaid diagrams, Carousel blocks, and PanZoom image viewing', ()
     await expect(slide2).not.toHaveAttribute('inert')
     await expect(slide2.locator('[data-mermaid-block] svg')).toBeVisible()
 
-    expect(monitors.evilRequests).toEqual([])
-    expect(await monitors.readCspViolations()).toEqual([])
-    expect(monitors.consoleErrors).toEqual([])
-    expect(monitors.pageErrors).toEqual([])
+    await monitors.expectClean()
   })
 
   test('renders PNG and SVG files in FileViewer through PanZoomViewport with zoom toolbar and img-isolated SVG', async ({ page, authenticatedWorkspace, modelScript }) => {
     void authenticatedWorkspace
     const monitors = await installSecurityMonitors(page)
 
-    await runMarkdownReply(
-      page,
-      modelScript,
-      'Link image files.',
-      'Open [PNG image](./docs/arch.png) and [SVG image](./docs/icon.svg).',
-    )
+    await sendScriptedMarkdownTurn(page, modelScript, {
+      prompt: 'Link image files.',
+      answer: 'Open [PNG image](./docs/arch.png) and [SVG image](./docs/icon.svg).',
+    })
 
     const bubble = assistantBubbles(page).filter({ hasText: 'PNG image' }).first()
     await bubble.locator('[data-local-link="./docs/arch.png"]').first().click()
@@ -367,12 +355,16 @@ test.describe('Mermaid diagrams, Carousel blocks, and PanZoom image viewing', ()
 
     await viewer.getByRole('button', { name: 'Actual size (100%)' }).click()
     await expect(zoomLabelEl).toHaveText('100%')
+    await expect.poll(() =>
+      surface.evaluate(el => (el as HTMLElement).style.transform),
+    ).toContain('scale(1)')
     const transform100 = await surface.evaluate(el => (el as HTMLElement).style.transform)
 
     await viewer.getByRole('button', { name: 'Zoom in' }).click()
     await expect(zoomLabelEl).toHaveText('125%')
-    const transform125 = await surface.evaluate(el => (el as HTMLElement).style.transform)
-    expect(transform125).not.toBe(transform100)
+    await expect.poll(() =>
+      surface.evaluate(el => (el as HTMLElement).style.transform),
+    ).not.toBe(transform100)
 
     await viewer.getByRole('button', { name: 'Zoom out' }).click()
     await expect(zoomLabelEl).toHaveText('100%')
@@ -391,9 +383,6 @@ test.describe('Mermaid diagrams, Carousel blocks, and PanZoom image viewing', ()
     await expect(svgImg).toHaveAttribute('src', /^blob:/u)
     await expect(svgSurface.locator('svg')).toHaveCount(0)
 
-    expect(monitors.evilRequests).toEqual([])
-    expect(await monitors.readCspViolations()).toEqual([])
-    expect(monitors.consoleErrors).toEqual([])
-    expect(monitors.pageErrors).toEqual([])
+    await monitors.expectClean()
   })
 })

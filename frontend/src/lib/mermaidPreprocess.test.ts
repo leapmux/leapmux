@@ -611,6 +611,92 @@ describe('stripMermaidSeriesOverrides', () => {
     expect(() => stripMermaidSeriesOverrides(malformed)).not.toThrow()
     expect(stripMermaidSeriesOverrides(malformed)).toBe(malformed)
   })
+
+  it('handles deeply nested init JSON without stack overflow', () => {
+    const deep = `%%{init: {"a":${'['.repeat(3_000)}${']'.repeat(3_000)},"themeVariables":{"pie1":"#ff0000"}}}%%\npie\n  "A": 50`
+    const out = stripMermaidSeriesOverrides(deep)
+    expect(out).not.toContain('pie1')
+  })
+
+  it('preserves YAML block scalars and multi-line quoted scalars containing themeVariables/pie1 text', () => {
+    const withBlockTitle = [
+      '---',
+      'title: |',
+      '  themeVariables:',
+      '    pie1: "#ff0000"',
+      '---',
+      'pie',
+      '  "A": 50',
+    ].join('\n')
+    expect(stripMermaidSeriesOverrides(withBlockTitle)).toBe(withBlockTitle)
+
+    const withQuotedTitle = [
+      '---',
+      'title: "Overview',
+      '  themeVariables:',
+      '    pie1: #ff0000"',
+      '---',
+      'pie',
+      '  "A": 50',
+    ].join('\n')
+    expect(stripMermaidSeriesOverrides(withQuotedTitle)).toBe(withQuotedTitle)
+  })
+
+  it('preserves unquoted flow keys containing internal colons alongside stripped keys', () => {
+    const src = [
+      '---',
+      'themeVariables: { a:b: 1, pie1: "#ff0000" }',
+      '---',
+      'pie',
+      '  "A": 50',
+    ].join('\n')
+    const out = stripMermaidSeriesOverrides(src)
+    expect(out).not.toContain('pie1')
+    expect(out).toContain('a:b: 1')
+  })
+
+  it('strips series keys encoded with YAML double-quoted hex and unicode escapes', () => {
+    const src = [
+      '---',
+      'config:',
+      '  themeVariables:',
+      '    "pie\\x31": "#111111"',
+      '    "pie\\U00000032": "#222222"',
+      '    primaryColor: "#abcdef"',
+      '---',
+      'pie',
+      '  "A": 50',
+    ].join('\n')
+    const out = stripMermaidSeriesOverrides(src)
+    expect(out).not.toContain('#111111')
+    expect(out).not.toContain('#222222')
+    expect(out).toContain('primaryColor: "#abcdef"')
+  })
+
+  it('matches Pele frontmatter rules on leading empty ---/--- blocks and non-ASCII trailing whitespace', () => {
+    const doubleOpen = [
+      '---',
+      '---',
+      'config:',
+      '  themeVariables:',
+      '    pie1: "#ffffff"',
+      '---',
+      'pie',
+      '  "A": 50',
+    ].join('\n')
+    expect(stripMermaidSeriesOverrides(doubleOpen)).not.toContain('pie1')
+
+    const nbspClose = [
+      '---\u00A0',
+      'config:',
+      '  themeVariables:',
+      '    pie1: "#ffffff"',
+      '---\u00A0',
+      'pie',
+      '  "A": 50',
+    ].join('\n')
+    expect(stripMermaidSeriesOverrides(nbspClose)).not.toContain('pie1')
+  })
 })
 
 describe('normalizeMermaidWindowsClickPaths', () => {
@@ -618,23 +704,33 @@ describe('normalizeMermaidWindowsClickPaths', () => {
     const src = [
       'flowchart LR',
       '  A["C:\\keep\\node-label.ts"] --> B',
+      '  click["C:\\keep\\click-node.ts"] --> B',
       '  %% click A "C:\\comment\\ignored.ts"',
+      '  click A "https://example.com" "C:\\keep\\tooltip.ts"',
       '  click A "C:\\repo\\app.ts"',
-      '  click B "C:\\notes\\a.md" "Open notes"',
-      '  click C "C:\\tests\\spec.ts"',
+      '  A --> B; click B "C:\\repo\\semicolon.ts"',
+      '  click C "C:\\notes\\a.md" "Open notes"',
       '  click D "C:\\\\repo\\\\app.ts"',
-      '  click E "./docs/guide.md"',
+      '  click E "src\\notes\\test.ts"',
+      '  click F "./docs/guide.md"',
+      '  link MyClass "C:\\repo\\class.ts"',
+      '  Person(p, "User", "Desc", $link="C:\\repo\\c4.ts")',
     ].join('\r\n')
 
     const out = normalizeMermaidWindowsClickPaths(src)
     expect(lineCount(out)).toBe(lineCount(src))
     expect(out).toContain('A["C:\\keep\\node-label.ts"]')
+    expect(out).toContain('click["C:\\keep\\click-node.ts"]')
     expect(out).toContain('%% click A "C:\\comment\\ignored.ts"')
+    expect(out).toContain('click A "https://example.com" "C:\\keep\\tooltip.ts"')
     expect(out).toContain('click A "C:/repo/app.ts"')
-    expect(out).toContain('click B "C:/notes/a.md" "Open notes"')
-    expect(out).toContain('click C "C:/tests/spec.ts"')
+    expect(out).toContain('A --> B; click B "C:/repo/semicolon.ts"')
+    expect(out).toContain('click C "C:/notes/a.md" "Open notes"')
     expect(out).toContain('click D "C:/repo/app.ts"')
-    expect(out).toContain('click E "./docs/guide.md"')
+    expect(out).toContain('click E "src/notes/test.ts"')
+    expect(out).toContain('click F "./docs/guide.md"')
+    expect(out).toContain('link MyClass "C:/repo/class.ts"')
+    expect(out).toContain('Person(p, "User", "Desc", $link="C:/repo/c4.ts")')
   })
 })
 

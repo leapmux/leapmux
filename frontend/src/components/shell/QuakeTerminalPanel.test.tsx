@@ -78,7 +78,6 @@ function mount(over: { entry?: QuakeEntry, detached?: DetachedTerminal[] } = {})
         metadata={metadata as never}
         activeQuakeKeyId={() => entry?.keyId ?? null}
         onClose={onClose}
-        confirmLink={() => Promise.resolve(false)}
         onInput={vi.fn()}
         onResize={vi.fn()}
         onContentReady={vi.fn()}
@@ -210,7 +209,6 @@ describe('QuakeTerminalPanel', () => {
         } as never}
         activeQuakeKeyId={() => KEY}
         onClose={vi.fn()}
-        confirmLink={() => Promise.resolve(false)}
         onInput={vi.fn()}
         onResize={vi.fn()}
         onContentReady={vi.fn()}

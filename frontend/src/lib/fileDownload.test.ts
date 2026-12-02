@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readResp } from '~/test-support/workerRpcMocks'
 
 const readFileImpl = vi.fn()
+const isTauriAppImpl = vi.fn(() => false)
 const fileSaveOpenImpl = vi.fn()
 const fileSaveOpenDialogImpl = vi.fn()
 const fileSaveWriteImpl = vi.fn()
@@ -16,6 +17,7 @@ vi.mock('~/api/workerRpc', () => ({
 
 vi.mock('~/api/platformBridge', () => ({
   desktopHub: () => null,
+  isTauriApp: () => isTauriAppImpl(),
   platformBridge: {
     fileSaveOpen: (...args: unknown[]) => fileSaveOpenImpl(...args),
     fileSaveOpenDialog: (...args: unknown[]) => fileSaveOpenDialogImpl(...args),
@@ -25,7 +27,7 @@ vi.mock('~/api/platformBridge', () => ({
   },
 }))
 
-const { downloadFileFromWorker, saveFileAs, saveFileToDownloads } = await import('~/lib/fileDownload')
+const { downloadFileFromWorker, saveBytesFile, saveFileAs, saveFileToDownloads } = await import('~/lib/fileDownload')
 
 /**
  * Reset every save-stream mock and default the side-effect-free ones
@@ -459,5 +461,97 @@ describe('saveFileAs (dialog-specific)', () => {
     expect(fileSaveWriteImpl).not.toHaveBeenCalled()
     expect(fileSaveCommitImpl).not.toHaveBeenCalled()
     expect(fileSaveAbortImpl).not.toHaveBeenCalled()
+  })
+})
+
+describe('saveBytesFile', () => {
+  let originalCreate: typeof URL.createObjectURL
+  let originalRevoke: typeof URL.revokeObjectURL
+  const createUrlSpy = vi.fn((_blob: Blob) => 'blob:saved-bytes')
+  const revokeUrlSpy = vi.fn()
+  let anchor: AnchorSpy
+
+  beforeEach(() => {
+    resetSaveMocks()
+    isTauriAppImpl.mockReset()
+    isTauriAppImpl.mockReturnValue(false)
+    createUrlSpy.mockClear()
+    revokeUrlSpy.mockClear()
+    originalCreate = URL.createObjectURL
+    originalRevoke = URL.revokeObjectURL
+    URL.createObjectURL = createUrlSpy as unknown as typeof URL.createObjectURL
+    URL.revokeObjectURL = revokeUrlSpy as unknown as typeof URL.revokeObjectURL
+    vi.useFakeTimers()
+    anchor = spyAnchor()
+  })
+
+  afterEach(() => {
+    URL.createObjectURL = originalCreate
+    URL.revokeObjectURL = originalRevoke
+    vi.useRealTimers()
+    anchor.restore()
+  })
+
+  it('triggers a browser blob download and revokes the URL after 1000 ms', async () => {
+    const bytes = new TextEncoder().encode('<svg/>')
+    const savedPath = await saveBytesFile(bytes, 'diagram.svg', 'image/svg+xml;charset=utf-8')
+
+    expect(savedPath).toBeNull()
+    expect(fileSaveOpenImpl).not.toHaveBeenCalled()
+    expect(createUrlSpy).toHaveBeenCalledTimes(1)
+    const blob = createUrlSpy.mock.calls[0]?.[0]
+    expect(blob).toBeInstanceOf(Blob)
+    expect(blob?.type).toBe('image/svg+xml;charset=utf-8')
+    expect(anchor.downloadName.value).toBe('diagram.svg')
+    expect(anchor.clickSpy).toHaveBeenCalledTimes(1)
+
+    vi.advanceTimersByTime(999)
+    expect(revokeUrlSpy).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(1)
+    expect(revokeUrlSpy).toHaveBeenCalledWith('blob:saved-bytes')
+  })
+
+  it('schedules object URL revocation even when anchor click throws', async () => {
+    anchor.clickSpy.mockImplementation(() => {
+      throw new Error('click blocked')
+    })
+
+    await expect(saveBytesFile(new Uint8Array([1, 2]), 'diagram.svg', 'image/svg+xml'))
+      .rejects
+      .toThrow('click blocked')
+
+    vi.advanceTimersByTime(1000)
+    expect(revokeUrlSpy).toHaveBeenCalledWith('blob:saved-bytes')
+  })
+
+  it('writes and commits via platformBridge in the desktop app', async () => {
+    isTauriAppImpl.mockReturnValue(true)
+    fileSaveOpenImpl.mockResolvedValue({ id: 21, path: '/Users/alice/Downloads/diagram.svg' })
+    const bytes = new TextEncoder().encode('<svg/>')
+
+    const savedPath = await saveBytesFile(bytes, 'diagram.svg', 'image/svg+xml;charset=utf-8')
+
+    expect(savedPath).toBe('/Users/alice/Downloads/diagram.svg')
+    expect(fileSaveOpenImpl).toHaveBeenCalledWith('diagram.svg')
+    expect(fileSaveWriteImpl).toHaveBeenCalledTimes(1)
+    expect(fileSaveWriteImpl.mock.calls[0]?.[0]).toBe(21)
+    expect(Array.from(fileSaveWriteImpl.mock.calls[0]?.[1] as Uint8Array)).toEqual(Array.from(bytes))
+    expect(fileSaveCommitImpl).toHaveBeenCalledWith(21)
+    expect(fileSaveAbortImpl).not.toHaveBeenCalled()
+    expect(createUrlSpy).not.toHaveBeenCalled()
+  })
+
+  it('aborts the desktop save handle and rethrows when writing fails', async () => {
+    isTauriAppImpl.mockReturnValue(true)
+    fileSaveOpenImpl.mockResolvedValue({ id: 22, path: '/Users/alice/Downloads/diagram.svg' })
+    fileSaveWriteImpl.mockRejectedValue(new Error('disk full'))
+    fileSaveAbortImpl.mockRejectedValue(new Error('abort failed'))
+
+    await expect(saveBytesFile(new Uint8Array([1, 2, 3]), 'diagram.svg', 'image/svg+xml'))
+      .rejects
+      .toThrow('disk full')
+
+    expect(fileSaveAbortImpl).toHaveBeenCalledWith(22)
+    expect(fileSaveCommitImpl).not.toHaveBeenCalled()
   })
 })

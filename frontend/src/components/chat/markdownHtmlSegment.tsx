@@ -1,13 +1,14 @@
 import type { JSX } from 'solid-js'
+import type { MarkdownLocalLinkContextValue } from './markdownLocalLinks'
 import type { MarkdownRenderContext } from './renderContext'
 import type { LocalMarkdownImageLease } from '~/lib/localMarkdownImages'
 import type {
-  MarkdownCarouselSegment,
   MarkdownHtmlSegment,
-  MarkdownMermaidSegment,
+  MarkdownRichSlot,
 } from '~/lib/markdownSegments'
-import { createEffect, createMemo, createRenderEffect, createSignal, For, onCleanup, Show } from 'solid-js'
+import { createEffect, createMemo, createRenderEffect, createSignal, For, onCleanup, Show, untrack } from 'solid-js'
 import { Portal } from 'solid-js/web'
+import { getOrCreate } from '~/lib/getOrCreate'
 import { applyCachedHtml } from '~/lib/htmlFragmentCache'
 import {
   classifyLocalLinkKind,
@@ -25,6 +26,7 @@ import {
   probeLocalMarkdownImageDimensions,
 } from '~/lib/localMarkdownImages'
 import { RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
+import { shallowEqualArrays } from '~/lib/shallowEqual'
 import { syncMarkdownLinkIcon } from './markdownLinkIcons'
 import { createMarkdownLinkTooltip } from './markdownLinkTooltip'
 import { useMarkdownLocalLinks } from './markdownLocalLinks'
@@ -36,6 +38,18 @@ const NESTED_RICH_BOUNDARY_SELECTOR = `[${RICH_SLOT_ATTRIBUTE}], [data-mermaid-b
 
 export type MarkdownImageHydrationMode = 'full' | 'premeasure' | 'defer'
 
+interface MarkupFeatures {
+  hasLinks: boolean
+  hasImages: boolean
+  hasRemote: boolean
+}
+
+const EMPTY_MARKUP_FEATURES: MarkupFeatures = {
+  hasLinks: false,
+  hasImages: false,
+  hasRemote: false,
+}
+
 /** Return true when a non-collapsed browser text selection starts or ends inside `root`. */
 export function hasSelectionInside(root: Element): boolean {
   const selection = window.getSelection()
@@ -46,8 +60,67 @@ export function hasSelectionInside(root: Element): boolean {
   return anchorInside || focusInside
 }
 
-/** Return the raw local link or image href attribute carried by `el`, if any. */
-export function rawHrefForInteractive(el: Element): string | undefined {
+/** Extract the path-resolution fields carried by a `MarkdownLocalLinkContextValue`. */
+export function localLinkPathOptions(localLinks: MarkdownLocalLinkContextValue) {
+  return {
+    baseDir: localLinks.baseDir,
+    workingDir: localLinks.workingDir,
+    homeDir: localLinks.homeDir,
+    flavor: localLinks.flavor,
+  }
+}
+
+/**
+ * Shared delegated click + keyboard (`Enter` / `Space`) link-activation handler
+ * used by both HTML Markdown bodies and inline Mermaid SVG stages.
+ */
+export function createDelegatedLinkHandlers<T extends Element>(opts: {
+  rootEl: () => HTMLElement | undefined
+  enabled: () => boolean
+  findTarget: (start: EventTarget | null, root: HTMLElement) => T | undefined
+  onActivate: (target: T) => void
+}): {
+  handleClick: (event: MouseEvent) => void
+  handleKeyDown: (event: KeyboardEvent) => void
+} {
+  const handleClick = (event: MouseEvent) => {
+    if (!opts.enabled())
+      return
+    if (event.button !== 0 || event.defaultPrevented)
+      return
+    const el = opts.rootEl()
+    if (!el || hasSelectionInside(el))
+      return
+    const target = opts.findTarget(event.target, el)
+    if (!target)
+      return
+    opts.onActivate(target)
+  }
+
+  const handleKeyDown = (event: KeyboardEvent) => {
+    if (!opts.enabled())
+      return
+    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey)
+      return
+    if (event.key !== 'Enter' && event.key !== ' ')
+      return
+    if (event.key === ' ' && event.shiftKey)
+      return
+    const el = opts.rootEl()
+    if (!el)
+      return
+    const target = opts.findTarget(event.target, el)
+    if (!target)
+      return
+    event.preventDefault()
+    event.stopPropagation()
+    opts.onActivate(target)
+  }
+
+  return { handleClick, handleKeyDown }
+}
+
+function rawHrefForInteractive(el: Element): string | undefined {
   const linkHref = el.getAttribute(LOCAL_LINK_ATTRIBUTE)
   if (linkHref !== null)
     return linkHref
@@ -151,6 +224,19 @@ function renderLocalImageFallback(span: HTMLElement, errorReason?: string): void
   }
 }
 
+function syncImageAttrs(
+  img: HTMLImageElement,
+  alt: string,
+  width: number | undefined,
+  height: number | undefined,
+): void {
+  img.alt = alt
+  if (width !== undefined)
+    img.setAttribute('width', String(width))
+  if (height !== undefined)
+    img.setAttribute('height', String(height))
+}
+
 function renderLocalImageElement(
   span: HTMLElement,
   url: string,
@@ -162,21 +248,13 @@ function renderLocalImageElement(
     ? span.firstElementChild
     : undefined
   if (existingImg && existingImg.getAttribute('src') === url) {
-    existingImg.alt = alt
-    if (width !== undefined)
-      existingImg.setAttribute('width', String(width))
-    if (height !== undefined)
-      existingImg.setAttribute('height', String(height))
+    syncImageAttrs(existingImg, alt, width, height)
     return
   }
   const img = document.createElement('img')
   img.src = url
-  img.alt = alt
   img.draggable = false
-  if (width !== undefined)
-    img.setAttribute('width', String(width))
-  if (height !== undefined)
-    img.setAttribute('height', String(height))
+  syncImageAttrs(img, alt, width, height)
   span.replaceChildren(img)
 }
 
@@ -195,6 +273,7 @@ interface ActiveImageEntry {
   controller: AbortController
   spans: HTMLElement[]
   lease?: LocalMarkdownImageLease | undefined
+  errorReason?: string | undefined
   dims?: { width: number, height: number } | null | undefined
   endReadiness?: (() => void) | undefined
   disposed: boolean
@@ -230,154 +309,21 @@ function disposeImageEntry(entry: ActiveImageEntry): void {
   entry.lease = undefined
 }
 
-export interface MarkdownHtmlBehaviorsOptions {
+function useLocalMarkdownImageHydration(opts: {
   bodyEl: () => HTMLElement | undefined
   html: () => string | undefined
-  context?: (() => MarkdownRenderContext | undefined) | undefined
-  disableLinkTooltips?: (() => boolean) | undefined
-  nonInteractive?: (() => boolean) | undefined
-  imageHydrationMode?: (() => MarkdownImageHydrationMode) | undefined
-  reportImageReadiness?: (() => boolean) | undefined
-}
-
-export interface MarkdownHtmlBehaviors {
+  hasImages: () => boolean
+  localLinks: MarkdownLocalLinkContextValue | undefined
   localLinksActive: () => boolean
-  handleClick: (event: MouseEvent) => void
-  handleKeyDown: (event: KeyboardEvent) => void
-  onPointerOver: (event: PointerEvent) => void
-  onPointerOut: (event: PointerEvent) => void
-  onFocusIn: (event: FocusEvent) => void
-  onFocusOut: (event: FocusEvent) => void
-  Popover: () => JSX.Element
-}
+  isPremeasure: () => boolean
+  hydrationMode: () => MarkdownImageHydrationMode
+  context: () => MarkdownRenderContext | undefined
+}): void {
+  const imageReadiness = useRequestReadiness(opts.context)
 
-/**
- * Shared link-icon, local-link interactivity, delegated link-tooltip, and
- * streaming-safe E2EE local-image hydration behaviors for rendered HTML bodies
- * (both flat `MarkdownText` fast-path bodies and individual `MarkdownHtmlSegment`
- * views inside rich documents and carousel slides).
- */
-export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): MarkdownHtmlBehaviors {
-  const localLinks = useMarkdownLocalLinks()
-  const localLinksActive = () => Boolean(localLinks?.workerId)
-  const isPremeasure = () => opts.context?.()?.premeasureMode === true
-  const isNonInteractive = () => opts.nonInteractive?.() === true
-  const isInteractive = () => localLinksActive() && !isPremeasure() && !isNonInteractive()
-  const hydrationMode = (): MarkdownImageHydrationMode =>
-    opts.imageHydrationMode?.() ?? (isPremeasure()
-      ? 'premeasure'
-      : 'full')
-  const shouldReportImageReadiness = () => opts.reportImageReadiness?.() !== false
-
-  const markupFeatures = createMemo(() => {
-    const h = opts.html()
-    if (!h)
-      return { hasLinks: false, hasImages: false, hasRemote: false }
-    return {
-      hasLinks: h.includes(LOCAL_LINK_ATTRIBUTE),
-      hasImages: h.includes(LOCAL_IMAGE_ATTRIBUTE),
-      hasRemote: h.includes('<a '),
-    }
-  })
-  const hasLocalMarkup = () => {
-    const features = markupFeatures()
-    return features.hasLinks || features.hasImages
-  }
-  const hasTooltipTargets = () => (localLinksActive() && hasLocalMarkup()) || markupFeatures().hasRemote
-
-  const imageReadiness = useRequestReadiness(() => opts.context?.())
-
-  const linkTooltip = createMarkdownLinkTooltip({
-    bodyEl: opts.bodyEl,
-    html: opts.html,
-    enabled: () => opts.disableLinkTooltips?.() !== true && !isPremeasure() && !isNonInteractive(),
-    hasTargets: hasTooltipTargets,
-    localActive: localLinksActive,
-    resolveTarget: (node, el) => {
-      const features = markupFeatures()
-      return findTooltipTarget(node, el, {
-        hasRemote: features.hasRemote,
-        localActive: localLinksActive(),
-        hasLocal: features.hasLinks || features.hasImages,
-      })
-    },
-    isLocalTarget: target => !(target instanceof HTMLAnchorElement),
-    getTooltipText: (target) => {
-      if (target instanceof HTMLAnchorElement)
-        return target.href || target.getAttribute('href') || undefined
-      if (!localLinks || !localLinks.workerId)
-        return undefined
-      const rawHref = rawHrefForInteractive(target)
-      if (!rawHref)
-        return undefined
-      return tooltipPathForLocalLink(rawHref, {
-        baseDir: localLinks.baseDir,
-        workingDir: localLinks.workingDir,
-        homeDir: localLinks.homeDir,
-        flavor: localLinks.flavor,
-      })
-    },
-  })
-
-  // Effect 1a: prepend remote link icons once per rendered HTML body, decoupled
-  // from local-link context and premeasureMode changes.
-  createEffect(() => {
-    const el = opts.bodyEl()
-    const currentHtml = opts.html()
-    if (!el || !currentHtml || !markupFeatures().hasRemote)
-      return
-    for (const anchor of el.querySelectorAll<HTMLAnchorElement>(REMOTE_LINK_SELECTOR)) {
-      if (isInsideNestedRichBlock(anchor, el))
-        continue
-      syncMarkdownLinkIcon(anchor, 'remote')
-    }
-  })
-
-  // Effect 1b: synchronize local link/image interactivity and local link icons.
-  // Separated from async image hydration so `premeasureMode` or link-attribute
-  // changes never tear down active image leases.
-  createEffect(() => {
-    const el = opts.bodyEl()
-    const currentHtml = opts.html()
-    const { hasLinks, hasImages } = markupFeatures()
-    if (!el || !currentHtml || (!hasLinks && !hasImages))
-      return
-
-    const active = localLinksActive() && !isNonInteractive()
-    const flavor = localLinksActive()
-      ? localLinks!.flavor
-      : 'posix'
-    const premeasure = isPremeasure()
-
-    if (hasLinks) {
-      for (const link of el.querySelectorAll<HTMLElement>(`[${LOCAL_LINK_ATTRIBUTE}]`)) {
-        if (isInsideNestedRichBlock(link, el))
-          continue
-        setInteractiveSpanRole(link, active, premeasure)
-        syncMarkdownLinkIcon(
-          link,
-          localLinksActive()
-            ? classifyLocalLinkKind(link.getAttribute(LOCAL_LINK_ATTRIBUTE) ?? '', flavor)
-            : undefined,
-        )
-      }
-    }
-
-    if (hasImages) {
-      for (const span of el.querySelectorAll<HTMLElement>(`[${LOCAL_IMAGE_ATTRIBUTE}]`)) {
-        if (isInsideNestedRichBlock(span, el))
-          continue
-        const clickable = active && !span.closest(`${REMOTE_LINK_SELECTOR}, [${LOCAL_LINK_ATTRIBUTE}]`)
-        setInteractiveSpanRole(span, clickable, premeasure)
-        if (clickable)
-          span.setAttribute(LOCAL_IMAGE_CLICKABLE_ATTRIBUTE, '')
-        else
-          span.removeAttribute(LOCAL_IMAGE_CLICKABLE_ATTRIBUTE)
-      }
-    }
-  })
-
-  // Effect 2: hydrate local Markdown images with streaming-safe lease persistence.
+  // Retaining entries keyed by `(mode, workerId, baseDir, workingDir, homeDir, flavor, rawSrc)`
+  // across `html()` updates keeps in-flight worker ReadFile RPCs alive across streaming
+  // chunks instead of aborting and restarting from byte 0 on every chunk.
   const activeImages = new Map<string, ActiveImageEntry>()
   const disposeAllImages = () => {
     for (const entry of activeImages.values())
@@ -389,17 +335,27 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
   createEffect(() => {
     const el = opts.bodyEl()
     const currentHtml = opts.html()
-    const active = localLinksActive()
-    const premeasure = isPremeasure()
-    const mode = hydrationMode()
-    const reportReadiness = shouldReportImageReadiness()
-    const workerId = active ? localLinks!.workerId : ''
-    const baseDir = active ? localLinks!.baseDir : ''
-    const workingDir = active ? localLinks!.workingDir : ''
-    const homeDir = active ? localLinks!.homeDir : ''
-    const flavor = active ? localLinks!.flavor : 'posix'
+    const active = opts.localLinksActive()
+    const premeasure = opts.isPremeasure()
+    const mode = opts.hydrationMode()
+    const localLinks = opts.localLinks
+    const workerId = active && localLinks
+      ? localLinks.workerId
+      : ''
+    const baseDir = active && localLinks
+      ? localLinks.baseDir
+      : ''
+    const workingDir = active && localLinks
+      ? localLinks.workingDir
+      : ''
+    const homeDir = active && localLinks
+      ? localLinks.homeDir
+      : ''
+    const flavor = active && localLinks
+      ? localLinks.flavor
+      : 'posix'
 
-    if (!el || !currentHtml || !markupFeatures().hasImages) {
+    if (!el || !currentHtml || !opts.hasImages()) {
       if (activeImages.size > 0)
         disposeAllImages()
       return
@@ -424,6 +380,8 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
       return
     }
 
+    // Group spans by full request key so duplicate occurrences and streaming chunks
+    // share one live entry and one in-flight RPC.
     const grouped = new Map<string, { rawSrc: string, spans: HTMLElement[] }>()
     for (const span of spans) {
       const rawSrc = span.getAttribute(LOCAL_IMAGE_ATTRIBUTE) ?? ''
@@ -436,15 +394,10 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
         flavor,
         rawSrc,
       ])
-      let bucket = grouped.get(key)
-      if (!bucket) {
-        bucket = { rawSrc, spans: [] }
-        grouped.set(key, bucket)
-      }
-      bucket.spans.push(span)
+      getOrCreate(grouped, key, () => ({ rawSrc, spans: [] })).spans.push(span)
     }
 
-    // Dispose any prior entries no longer referenced by the current HTML, mode, or context.
+    // Dispose any prior entries no longer used by the current HTML, mode, or context.
     for (const [key, entry] of activeImages) {
       if (!grouped.has(key)) {
         disposeImageEntry(entry)
@@ -458,6 +411,11 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
         existing.spans = keySpans
         if (existing.lease) {
           applyImageLeaseToSpans(keySpans, existing.lease)
+          continue
+        }
+        if (existing.errorReason !== undefined) {
+          for (const span of keySpans)
+            renderLocalImageFallback(span, existing.errorReason)
           continue
         }
         if (existing.dims !== undefined) {
@@ -508,10 +466,13 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
       for (const span of keySpans)
         renderLocalImageFallback(span)
 
-      const endRequest = reportReadiness
-        ? imageReadiness.begin()
-        : undefined
+      const endRequest = imageReadiness.begin()
       entry.endReadiness = endRequest
+      const finishReadiness = () => {
+        if (entry.endReadiness === endRequest)
+          entry.endReadiness = undefined
+        endRequest()
+      }
 
       if (mode === 'premeasure') {
         void probeLocalMarkdownImageDimensions(req, entry.controller.signal)
@@ -524,11 +485,7 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
           .catch(() => {
             // probeLocalMarkdownImageDimensions resolves undefined on error.
           })
-          .finally(() => {
-            if (entry.endReadiness === endRequest)
-              entry.endReadiness = undefined
-            endRequest?.()
-          })
+          .finally(finishReadiness)
       }
       else {
         void acquireLocalMarkdownImage(req, entry.controller.signal)
@@ -542,6 +499,7 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
               applyImageLeaseToSpans(entry.spans, lease)
             }
             else {
+              entry.errorReason = lease.result.reason
               lease.release()
               applyImageLeaseToSpans(entry.spans, lease)
             }
@@ -549,56 +507,181 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
           .catch(() => {
             // acquireLocalMarkdownImage converts failures into `{ kind: 'error' }`.
           })
-          .finally(() => {
-            if (entry.endReadiness === endRequest)
-              entry.endReadiness = undefined
-            endRequest?.()
-          })
+          .finally(finishReadiness)
+      }
+    }
+  })
+}
+
+export interface MarkdownHtmlBehaviorsOptions {
+  bodyEl: () => HTMLElement | undefined
+  html: () => string | undefined
+  context?: (() => MarkdownRenderContext | undefined) | undefined
+  disableLinkTooltips?: (() => boolean) | undefined
+  nonInteractive?: (() => boolean) | undefined
+  imageHydrationMode?: (() => MarkdownImageHydrationMode | undefined) | undefined
+}
+
+export interface MarkdownHtmlBehaviors {
+  localLinksActive: () => boolean
+  handleClick: (event: MouseEvent) => void
+  handleKeyDown: (event: KeyboardEvent) => void
+  onPointerOver: (event: PointerEvent) => void
+  onPointerOut: (event: PointerEvent) => void
+  onFocusIn: (event: FocusEvent) => void
+  onFocusOut: (event: FocusEvent) => void
+  Popover: () => JSX.Element
+}
+
+/**
+ * Shared link-icon, local-link interactivity, delegated link-tooltip, and
+ * streaming-safe E2EE local-image hydration behaviors for rendered HTML bodies
+ * (both flat `MarkdownText` fast-path bodies and individual `MarkdownHtmlSegment`
+ * views inside rich documents and carousel slides).
+ */
+export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): MarkdownHtmlBehaviors {
+  const localLinks = useMarkdownLocalLinks()
+  const isNonInteractive = () => opts.nonInteractive?.() === true
+  const isPremeasure = () => opts.context?.()?.premeasureMode === true
+  const localLinksActive = () => Boolean(localLinks?.workerId) && !isNonInteractive()
+  const isInteractive = () => localLinksActive() && !isPremeasure()
+  const html = createMemo(() => opts.html())
+  const hydrationMode = (): MarkdownImageHydrationMode =>
+    opts.imageHydrationMode?.() ?? (isPremeasure()
+      ? 'premeasure'
+      : 'full')
+
+  const markupFeatures = createMemo<MarkupFeatures>(
+    () => {
+      const h = html()
+      if (!h)
+        return EMPTY_MARKUP_FEATURES
+      return {
+        hasLinks: h.includes(LOCAL_LINK_ATTRIBUTE),
+        hasImages: h.includes(LOCAL_IMAGE_ATTRIBUTE),
+        hasRemote: h.includes('<a '),
+      }
+    },
+    EMPTY_MARKUP_FEATURES,
+    {
+      equals: (a, b) =>
+        a.hasLinks === b.hasLinks && a.hasImages === b.hasImages && a.hasRemote === b.hasRemote,
+    },
+  )
+  const hasLocalMarkup = () => {
+    const features = markupFeatures()
+    return features.hasLinks || features.hasImages
+  }
+  const hasTooltipTargets = () => (localLinksActive() && hasLocalMarkup()) || markupFeatures().hasRemote
+
+  const linkTooltip = createMarkdownLinkTooltip({
+    bodyEl: opts.bodyEl,
+    html,
+    enabled: () => opts.disableLinkTooltips?.() !== true && !isPremeasure() && !isNonInteractive(),
+    hasTargets: hasTooltipTargets,
+    localActive: localLinksActive,
+    resolveTarget: (node, el) => {
+      const features = markupFeatures()
+      return findTooltipTarget(node, el, {
+        hasRemote: features.hasRemote,
+        localActive: localLinksActive(),
+        hasLocal: features.hasLinks || features.hasImages,
+      })
+    },
+    isLocalTarget: target => !(target instanceof HTMLAnchorElement),
+    getTooltipText: (target) => {
+      if (target instanceof HTMLAnchorElement)
+        return target.href || target.getAttribute('href') || undefined
+      if (!localLinks || !localLinks.workerId)
+        return undefined
+      const rawHref = rawHrefForInteractive(target)
+      if (!rawHref)
+        return undefined
+      return tooltipPathForLocalLink(rawHref, localLinkPathOptions(localLinks))
+    },
+  })
+
+  // Effect 1a: prepend remote link icons once per rendered HTML body, decoupled
+  // from local-link context and premeasureMode changes.
+  createEffect(() => {
+    const el = opts.bodyEl()
+    const currentHtml = html()
+    if (!el || !currentHtml || isNonInteractive() || !markupFeatures().hasRemote)
+      return
+    for (const anchor of el.querySelectorAll<HTMLAnchorElement>(REMOTE_LINK_SELECTOR)) {
+      if (isInsideNestedRichBlock(anchor, el))
+        continue
+      syncMarkdownLinkIcon(anchor, 'remote')
+    }
+  })
+
+  // Effect 1b: synchronize local link/image interactivity and local link icons.
+  // Separated from async image hydration so `premeasureMode` or link-attribute
+  // changes never tear down active image leases.
+  createEffect(() => {
+    const el = opts.bodyEl()
+    const currentHtml = html()
+    const { hasLinks, hasImages } = markupFeatures()
+    if (!el || !currentHtml || (!hasLinks && !hasImages))
+      return
+
+    const active = localLinksActive()
+    const flavor = active && localLinks
+      ? localLinks.flavor
+      : 'posix'
+    const premeasure = isPremeasure()
+
+    if (hasLinks) {
+      for (const link of el.querySelectorAll<HTMLElement>(`[${LOCAL_LINK_ATTRIBUTE}]`)) {
+        if (isInsideNestedRichBlock(link, el))
+          continue
+        setInteractiveSpanRole(link, active, premeasure)
+        syncMarkdownLinkIcon(
+          link,
+          active
+            ? classifyLocalLinkKind(link.getAttribute(LOCAL_LINK_ATTRIBUTE) ?? '', flavor)
+            : undefined,
+        )
+      }
+    }
+
+    if (hasImages) {
+      for (const span of el.querySelectorAll<HTMLElement>(`[${LOCAL_IMAGE_ATTRIBUTE}]`)) {
+        if (isInsideNestedRichBlock(span, el))
+          continue
+        const clickable = active && !span.closest(`${REMOTE_LINK_SELECTOR}, [${LOCAL_LINK_ATTRIBUTE}]`)
+        setInteractiveSpanRole(span, clickable, premeasure)
+        if (clickable)
+          span.setAttribute(LOCAL_IMAGE_CLICKABLE_ATTRIBUTE, '')
+        else
+          span.removeAttribute(LOCAL_IMAGE_CLICKABLE_ATTRIBUTE)
       }
     }
   })
 
-  const activateTarget = (target: HTMLElement) => {
-    const rawHref = rawHrefForInteractive(target)
-    if (!rawHref || !localLinks)
-      return
-    linkTooltip.dismiss()
-    localLinks.onActivate(rawHref)
-  }
+  useLocalMarkdownImageHydration({
+    bodyEl: opts.bodyEl,
+    html,
+    hasImages: () => markupFeatures().hasImages,
+    localLinks,
+    localLinksActive,
+    isPremeasure,
+    hydrationMode,
+    context: () => opts.context?.(),
+  })
 
-  const handleClick = (event: MouseEvent) => {
-    if (!isInteractive() || !hasLocalMarkup())
-      return
-    if (event.button !== 0 || event.defaultPrevented)
-      return
-    const el = opts.bodyEl()
-    if (!el || hasSelectionInside(el))
-      return
-    const target = findInteractiveLocalTarget(event.target, el)
-    if (!target)
-      return
-    activateTarget(target)
-  }
-
-  const handleKeyDown = (event: KeyboardEvent) => {
-    if (!isInteractive() || !hasLocalMarkup())
-      return
-    if (event.repeat || event.ctrlKey || event.metaKey || event.altKey)
-      return
-    if (event.key !== 'Enter' && event.key !== ' ')
-      return
-    if (event.key === ' ' && event.shiftKey)
-      return
-    const el = opts.bodyEl()
-    if (!el)
-      return
-    const target = findInteractiveLocalTarget(event.target, el)
-    if (!target)
-      return
-    event.preventDefault()
-    event.stopPropagation()
-    activateTarget(target)
-  }
+  const { handleClick, handleKeyDown } = createDelegatedLinkHandlers<HTMLElement>({
+    rootEl: opts.bodyEl,
+    enabled: () => isInteractive() && hasLocalMarkup(),
+    findTarget: findInteractiveLocalTarget,
+    onActivate: (target) => {
+      const rawHref = rawHrefForInteractive(target)
+      if (!rawHref || !localLinks)
+        return
+      linkTooltip.dismiss()
+      localLinks.onActivate(rawHref)
+    },
+  })
 
   return {
     localLinksActive,
@@ -612,77 +695,61 @@ export function useMarkdownHtmlBehaviors(opts: MarkdownHtmlBehaviorsOptions): Ma
   }
 }
 
-export interface MarkdownHtmlSegmentViewProps {
-  segment: MarkdownHtmlSegment
+export interface MarkdownHtmlBodyProps {
+  html: () => string
   class?: string | undefined
+  outputPreview?: boolean | undefined
   context?: MarkdownRenderContext | undefined
   disableLinkTooltips?: boolean | undefined
   nonInteractive?: boolean | undefined
   imageHydrationMode?: (() => MarkdownImageHydrationMode) | undefined
-  reportImageReadiness?: (() => boolean) | undefined
-  blockKeyPrefix: string
-  renderNestedSlot?: ((slot: () => MarkdownMermaidSegment | MarkdownCarouselSegment, blockKey: string) => JSX.Element) | undefined
+  onHtmlApplied?: ((el: HTMLDivElement, html: string) => void) | undefined
+  onHostCleanup?: (() => void) | undefined
 }
 
 /**
- * Render one `MarkdownHtmlSegment` through the parsed-fragment cache, wiring
- * shared link/image behaviors and synchronously mounting any `nestedSlots`
- * (`mermaid` / `carousel` blocks nested inside `<li>` / `<blockquote>`) into
- * their `<div data-md-rich-slot="i">` anchors via SolidJS `<Portal>`.
+ * Shared HTML Markdown host element wiring parsed-fragment application,
+ * `data-local-links-active`, delegated click/keyboard/tooltip handlers, and
+ * E2EE local-image hydration for both flat fast-path bodies and rich segments.
  */
-export function MarkdownHtmlSegmentView(props: MarkdownHtmlSegmentViewProps): JSX.Element {
+export function MarkdownHtmlBody(props: MarkdownHtmlBodyProps): JSX.Element {
   const [bodyEl, setBodyEl] = createSignal<HTMLDivElement | undefined>(undefined)
-  const [slotElements, setSlotElements] = createSignal<Map<string, HTMLElement>>(new Map())
-
-  const html = () => props.segment.html
+  const html = createMemo(() => props.html())
   const behaviors = useMarkdownHtmlBehaviors({
     bodyEl,
     html,
     context: () => props.context,
     disableLinkTooltips: () => props.disableLinkTooltips === true,
     nonInteractive: () => props.nonInteractive === true,
-    imageHydrationMode: () =>
-      props.imageHydrationMode?.() ?? (props.context?.premeasureMode === true
-        ? 'premeasure'
-        : 'full'),
-    reportImageReadiness: () => props.reportImageReadiness?.() !== false,
+    imageHydrationMode: () => props.imageHydrationMode?.(),
   })
-
-  const nestedSlotIds = createMemo(
-    () => Object.keys(props.segment.nestedSlots ?? {}),
-    [],
-    {
-      equals: (prev, next) =>
-        prev.length === next.length && prev.every((id, index) => id === next[index]),
-    },
-  )
 
   return (
     <>
       <div
         class={props.class}
+        data-tool-output-preview={props.outputPreview === true
+          ? ''
+          : undefined}
+        data-local-links-active={behaviors.localLinksActive()
+          ? ''
+          : undefined}
         ref={(el) => {
           let applied: string | undefined
           createRenderEffect(() => {
-            const next = props.segment.html
+            const next = html()
             if (next === applied)
               return
             applied = next
             applyCachedHtml(el, next)
-            const nextSlots = new Map<string, HTMLElement>()
-            for (const slotEl of el.querySelectorAll<HTMLElement>(`[${RICH_SLOT_ATTRIBUTE}]`)) {
-              const id = slotEl.getAttribute(RICH_SLOT_ATTRIBUTE)
-              if (id !== null && !nextSlots.has(id))
-                nextSlots.set(id, slotEl)
-            }
-            setSlotElements(nextSlots)
+            props.onHtmlApplied?.(el, next)
           })
           setBodyEl(el)
           onCleanup(() => {
             setBodyEl(prev => (prev === el
               ? undefined
               : prev))
-            setSlotElements(new Map())
+            props.onHostCleanup?.()
           })
         }}
         onClick={behaviors.handleClick}
@@ -693,9 +760,69 @@ export function MarkdownHtmlSegmentView(props: MarkdownHtmlSegmentViewProps): JS
         onFocusOut={behaviors.onFocusOut}
       />
       <behaviors.Popover />
+    </>
+  )
+}
+
+export interface MarkdownHtmlSegmentViewProps<TSlot extends MarkdownRichSlot = MarkdownRichSlot> {
+  segment: MarkdownHtmlSegment<TSlot>
+  class?: string | undefined
+  context?: MarkdownRenderContext | undefined
+  disableLinkTooltips?: boolean | undefined
+  nonInteractive?: boolean | undefined
+  imageHydrationMode?: (() => MarkdownImageHydrationMode) | undefined
+  blockKeyPrefix: string
+  renderNestedSlot?: ((slot: () => TSlot, blockKey: string) => JSX.Element) | undefined
+}
+
+/**
+ * Render one `MarkdownHtmlSegment` through the parsed-fragment cache, wiring
+ * shared link/image behaviors and synchronously mounting any `nestedSlots`
+ * (`mermaid` / `carousel` blocks nested inside `<li>` / `<blockquote>`) into
+ * their `<div data-md-rich-slot="i">` anchors via SolidJS `<Portal>`.
+ */
+export function MarkdownHtmlSegmentView<TSlot extends MarkdownRichSlot = MarkdownRichSlot>(
+  props: MarkdownHtmlSegmentViewProps<TSlot>,
+): JSX.Element {
+  const [slotElements, setSlotElements] = createSignal<Map<string, HTMLElement>>(new Map())
+
+  const nestedSlotIds = createMemo(
+    () => Object.keys(props.segment.nestedSlots ?? {}),
+    [],
+    { equals: shallowEqualArrays },
+  )
+
+  return (
+    <>
+      <MarkdownHtmlBody
+        html={() => props.segment.html}
+        class={props.class}
+        context={props.context}
+        disableLinkTooltips={props.disableLinkTooltips}
+        nonInteractive={props.nonInteractive}
+        imageHydrationMode={props.imageHydrationMode}
+        onHtmlApplied={(el, next) => {
+          if (!next.includes(RICH_SLOT_ATTRIBUTE)) {
+            if (untrack(slotElements).size > 0)
+              setSlotElements(new Map())
+            return
+          }
+          const nextSlots = new Map<string, HTMLElement>()
+          for (const slotEl of el.querySelectorAll<HTMLElement>(`[${RICH_SLOT_ATTRIBUTE}]`)) {
+            const id = slotEl.getAttribute(RICH_SLOT_ATTRIBUTE)
+            if (id !== null && !nextSlots.has(id))
+              nextSlots.set(id, slotEl)
+          }
+          setSlotElements(nextSlots)
+        }}
+        onHostCleanup={() => {
+          if (untrack(slotElements).size > 0)
+            setSlotElements(new Map())
+        }}
+      />
       <For each={nestedSlotIds()}>
         {(slotId) => {
-          let lastSlot: MarkdownMermaidSegment | MarkdownCarouselSegment | undefined
+          let lastSlot: TSlot | undefined
           const slotAccessor = () => {
             const current = props.segment.nestedSlots?.[slotId]
             if (current !== undefined)
@@ -703,9 +830,9 @@ export function MarkdownHtmlSegmentView(props: MarkdownHtmlSegmentViewProps): JS
             return lastSlot!
           }
           return (
-            <Show when={slotElements().get(slotId)} keyed>
+            <Show when={slotElements().get(slotId)}>
               {mount => (
-                <Portal mount={mount}>
+                <Portal mount={mount()}>
                   {props.renderNestedSlot?.(slotAccessor, `${props.blockKeyPrefix}n:${slotId}:`)}
                 </Portal>
               )}

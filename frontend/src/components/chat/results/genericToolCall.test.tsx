@@ -1,9 +1,10 @@
 import type { GenericToolResult } from '../model/tools/generic'
-import { fireEvent, render } from '@solidjs/testing-library'
+import { render } from '@solidjs/testing-library'
 import { createSignal } from 'solid-js'
 import { describe, expect, it } from 'vitest'
 import { prettifyJson } from '~/lib/jsonFormat'
 import { settleWorkerReplies } from '~/test-support/fakeWorker'
+import { assertIsolatedMermaidCards } from '~/test-support/markdownTestHelpers'
 import { createMessageUiState } from '../chatMessageUiState'
 import { mcpToolCallDisplayName, parseMcpContentItem, parseMcpToolName } from '../model/mcpToolCall'
 import { genericResultCollapsible, genericResultCopyable, GenericToolBody } from './genericToolCall'
@@ -184,20 +185,13 @@ describe('GenericToolBody', () => {
         status="completed"
         context={{
           getBlockUiState: key => uiState.getBlockUiState('mcp-msg', key),
-          setBlockUiState: (key, val, opts) => uiState.setBlockUiState('mcp-msg', key, val, opts),
+          setBlockUiState: (key, val) => uiState.setBlockUiState('mcp-msg', key, val),
         }}
       />
     ))
     await settleWorkerReplies()
 
-    const cards = container.querySelectorAll('[data-mermaid-card]')
-    expect(cards).toHaveLength(2)
-    const firstSource = Array.from(cards[0]!.querySelectorAll('[role="radio"]'))
-      .find(el => el.textContent === 'Source') as HTMLElement
-    fireEvent.click(firstSource)
-
-    expect(cards[0]!.querySelector('[data-mermaid-block] svg')).toBeNull()
-    expect(cards[1]!.querySelector('[data-mermaid-block] svg')).not.toBeNull()
+    assertIsolatedMermaidCards(container)
   })
 })
 

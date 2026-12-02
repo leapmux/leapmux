@@ -2,61 +2,72 @@
 //
 // Kept strictly worker-only (`workerOnlyCode.test.ts`) because `splitCarouselSlides`
 // parses slide Markdown via `createMarkdownParser` (`remark-parse` + `remark-gfm`)
-// so `<!-- slide -->` lines inside nested fenced or indented code blocks never
-// trigger false slide breaks.
+// so `<!-- slide -->` lines inside fenced/indented code blocks, multi-line HTML
+// comments, raw HTML blocks, or nested containers never trigger false slide breaks.
 
 import type { Code } from 'mdast'
-import { visit } from 'unist-util-visit'
 import { createMarkdownParser } from '~/lib/markdownParse'
 
-/** Maximum carousel nesting depth; a carousel fence inside a slide stays a plain code block. */
-export const CAROUSEL_MAX_DEPTH = 1
-
 const SLIDE_DELIMITER_RE = /^<!--[ \t]*slide[ \t]*-->[ \t]*$/i
+const SLIDE_DELIMITER_SEARCH_RE = /^<!--[ \t]*slide[ \t]*-->[ \t]*\r?$/im
 const OPENING_FENCE_RE = /^[ \t>]*(`{3,}|~{3,})/
+
+/** Singleton parser reused across delimiter-bearing carousels. */
+const carouselSlideParser = createMarkdownParser()
 
 /**
  * Split a `carousel` fenced block's raw body into non-empty Markdown slides.
  *
- * Parses `raw` with the shared Markdown parser first to collect every `code`
- * node's 1-based line range `[start.line, end.line]`, then splits ONLY on
- * column-zero `<!-- slide -->` lines outside those ranges. Empty or
- * whitespace-only slides are omitted.
+ * Fast-paths delimiter-free bodies without invoking the Markdown parser. When a
+ * slide delimiter candidate is present, parses `raw` with `remark-parse` +
+ * `remark-gfm` and splits ONLY on top-level `html` nodes starting at column 1
+ * whose entire value matches `<!-- slide -->`. Empty or whitespace-only slides
+ * are omitted.
  */
 export function splitCarouselSlides(raw: string): string[] {
   if (raw.trim() === '')
     return []
+  if (!SLIDE_DELIMITER_SEARCH_RE.test(raw))
+    return [raw]
 
-  const tree = createMarkdownParser().parse(raw)
-  const codeRanges: Array<[number, number]> = []
-  visit(tree, 'code', (node) => {
-    const startLine = node.position?.start?.line
-    const endLine = node.position?.end?.line
-    if (startLine !== undefined && endLine !== undefined)
-      codeRanges.push([startLine, endLine])
-  })
-
-  const isInsideCode = (lineNumber: number): boolean =>
-    codeRanges.some(([start, end]) => lineNumber >= start && lineNumber <= end)
-
-  const lines = raw.split(/\r?\n/)
+  const tree = carouselSlideParser.parse(raw)
   const slides: string[] = []
-  let current: string[] = []
+  let cursor = 0
 
-  for (let i = 0; i < lines.length; i++) {
-    const line = lines[i]!
-    const lineNumber = i + 1
-    if (!isInsideCode(lineNumber) && SLIDE_DELIMITER_RE.test(line)) {
-      const slide = current.join('\n')
-      if (slide.trim() !== '')
-        slides.push(slide)
-      current = []
+  for (const node of tree.children) {
+    if (node.type !== 'html')
+      continue
+    const start = node.position?.start
+    const end = node.position?.end
+    if (
+      start?.column !== 1
+      || start.offset === undefined
+      || end?.offset === undefined
+      || !SLIDE_DELIMITER_RE.test(node.value)
+    ) {
       continue
     }
-    current.push(line)
+
+    // Trim the single line break immediately preceding this delimiter line.
+    let sliceEnd = start.offset
+    if (sliceEnd > cursor && raw[sliceEnd - 1] === '\n') {
+      sliceEnd -= 1
+      if (sliceEnd > cursor && raw[sliceEnd - 1] === '\r')
+        sliceEnd -= 1
+    }
+    const slide = raw.slice(cursor, sliceEnd)
+    if (slide.trim() !== '')
+      slides.push(slide)
+
+    // Advance past the delimiter line and its trailing line break.
+    cursor = end.offset
+    if (raw[cursor] === '\r' && raw[cursor + 1] === '\n')
+      cursor += 2
+    else if (raw[cursor] === '\n')
+      cursor += 1
   }
 
-  const tail = current.join('\n')
+  const tail = raw.slice(cursor)
   if (tail.trim() !== '')
     slides.push(tail)
 
@@ -74,19 +85,11 @@ export function isCodeFenceClosed(source: string, node: Code): boolean {
   if (startOffset === undefined || endOffset === undefined)
     return true
 
-  // Any trailing non-whitespace content past this node means the fence is already
-  // closed (explicitly or implicitly by the end of a blockquote or list item).
-  if (endOffset < source.trimEnd().length)
-    return true
-
   const slice = source.slice(startOffset, endOffset)
   const lines = slice.split(/\r?\n/)
   const openingMatch = OPENING_FENCE_RE.exec(lines[0] ?? '')
   if (!openingMatch)
     return true
-
-  if (lines.length < 2)
-    return false
 
   const fence = openingMatch[1]!
   const fenceChar = fence[0]!
@@ -97,9 +100,37 @@ export function isCodeFenceClosed(source: string, node: Code): boolean {
   const valueLineCount = node.value === ''
     ? 0
     : node.value.split(/\r?\n/).length
-  if (lines.length < valueLineCount + 2)
+  if (lines.length >= Math.max(2, valueLineCount + 2)) {
+    const closingRe = new RegExp(`^[ \\t>]*${fenceChar}{${openingLen},}[ \\t]*$`)
+    if (closingRe.test(lines[lines.length - 1]!))
+      return true
+  }
+
+  // Without an explicit closing fence, check whether trailing text past
+  // `endOffset` implicitly closed the fence (such as exiting a blockquote or
+  // list item) or only carries streaming container continuations (`>` / spaces).
+  const tail = source.slice(endOffset)
+  if (tail === '')
     return false
 
-  const closingRe = new RegExp(`^[ \\t>]*${fenceChar}{${openingLen},}[ \\t]*$`)
-  return closingRe.test(lines[lines.length - 1]!)
+  const lineStart = startOffset === 0
+    ? 0
+    : source.lastIndexOf('\n', startOffset - 1) + 1
+  const inBlockquote = source.slice(lineStart, startOffset).includes('>')
+  if (!inBlockquote)
+    return !/^[ \t\r\n]*$/.test(tail)
+
+  if (/[^ \t>\r\n]/.test(tail))
+    return true
+
+  const afterBreak = !slice.endsWith('\n') && /^\r?\n/.test(tail)
+    ? tail.replace(/^\r?\n/, '')
+    : tail
+  const tailLines = afterBreak.split(/\r?\n/)
+  const trailingContinuationOnly = tailLines.every((line, i) =>
+    i === tailLines.length - 1
+      ? /^[ \t>]*$/.test(line)
+      : /^[ \t]*>[ \t>]*$/.test(line),
+  )
+  return !trailingContinuationOnly
 }

@@ -77,3 +77,88 @@ export function lruSet<K, V>(
   map.set(key, value)
   capMapInsertionOrder(map, max, opts)
 }
+
+export interface BudgetedLruOptions<K, V> {
+  /** Maximum number of retained entries. */
+  maxEntries: number
+  /** Maximum combined cost of all retained entries. */
+  maxCost: number
+  /** Non-negative cost of one entry, computed once per write and tracked in O(1). */
+  cost: (key: K, value: V) => number
+}
+
+export interface BudgetedLru<K, V> {
+  /** Read and re-front `key` to the MRU end, or return `undefined` on a miss. */
+  get: (key: K) => V | undefined
+  /** Report whether `key` is cached without changing LRU order. */
+  has: (key: K) => boolean
+  /**
+   * Insert or update `key` at the MRU end and evict oldest entries until both
+   * `maxEntries` and `maxCost` hold. Never evicts `key` itself, even when its
+   * own cost exceeds `maxCost`, so a caller waiting on a freshly written entry
+   * never misses immediately after completion.
+   */
+  set: (key: K, value: V) => void
+  /** Drop every entry and reset `totalCost` to zero. */
+  clear: () => void
+  /** Current number of retained entries. */
+  readonly size: number
+  /** Current combined cost of all retained entries. */
+  readonly totalCost: number
+}
+
+/**
+ * Create an LRU cache capped by both entry count and an O(1) running cost
+ * budget (such as UTF-16 character length). Shared by the Markdown and Mermaid
+ * render caches so dual-limit eviction and self-protection stay in one place.
+ */
+export function createBudgetedLru<K, V>(opts: BudgetedLruOptions<K, V>): BudgetedLru<K, V> {
+  const entries = new Map<K, { value: V, cost: number }>()
+  let totalCost = 0
+
+  const safeCost = (key: K, value: V): number => {
+    const raw = opts.cost(key, value)
+    return Number.isFinite(raw) && raw > 0
+      ? raw
+      : 0
+  }
+
+  return {
+    get(key: K): V | undefined {
+      const entry = lruGet(entries, key)
+      return entry === undefined
+        ? undefined
+        : entry.value
+    },
+    has(key: K): boolean {
+      return entries.has(key)
+    },
+    set(key: K, value: V): void {
+      const existing = entries.get(key)
+      if (existing !== undefined) {
+        totalCost -= existing.cost
+        entries.delete(key)
+      }
+      const entryCost = safeCost(key, value)
+      entries.set(key, { value, cost: entryCost })
+      totalCost += entryCost
+
+      for (const [cachedKey, cachedEntry] of entries) {
+        if ((entries.size <= opts.maxEntries && totalCost <= opts.maxCost) || cachedKey === key)
+          break
+        entries.delete(cachedKey)
+        totalCost -= cachedEntry.cost
+      }
+    },
+    clear(): void {
+      entries.clear()
+      totalCost = 0
+    },
+    get size(): number {
+      return entries.size
+    },
+    get totalCost(): number {
+      return totalCost
+    },
+  }
+}

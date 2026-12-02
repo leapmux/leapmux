@@ -3,8 +3,9 @@
 // Runs inside `mermaidWorker.ts` with zero DOM globals required. Enforces:
 // - Strict XML-subset syntax (rejects comments, CDATA, DOCTYPE, PIs, unquoted
 //   or single-quoted attributes, duplicate attributes, bare `&`, mismatched tags).
-// - Root `<title>` promotion to `aria-label` (max 500 chars) and removal of all
-//   `<title>`, `<desc>`, `id`, `aria-labelledby`, and `aria-describedby`.
+// - Root `<title>` promotion to `aria-label` (max 500 UTF-16 units without
+//   splitting surrogate pairs) and removal of all `<title>`, `<desc>`, `id`,
+//   `aria-labelledby`, and `aria-describedby`.
 // - Conversion of every `<a>` into an inert `<g>` carrying verified
 //   `data-diagram-link` (lowercase http/https) or `data-diagram-local-link`
 //   (`isLocalLinkHref`) attributes, stripping forged input link attributes.
@@ -148,6 +149,17 @@ const SVG_ATTRS = new Set([
   'color',
 ])
 
+const POLY_EXTRA_ATTRS = new Set(['points'])
+const TEXT_EXTRA_ATTRS = new Set([
+  'x',
+  'y',
+  'dx',
+  'dy',
+  'textLength',
+  'lengthAdjust',
+  'xml:space',
+])
+
 const TAG_EXTRA_ATTRS: Readonly<Record<string, ReadonlySet<string>>> = {
   g: new Set(['data-id']),
   rect: new Set([
@@ -161,73 +173,12 @@ const TAG_EXTRA_ATTRS: Readonly<Record<string, ReadonlySet<string>>> = {
   circle: new Set(['cx', 'cy', 'r']),
   ellipse: new Set(['cx', 'cy', 'rx', 'ry']),
   line: new Set(['x1', 'y1', 'x2', 'y2']),
-  polyline: new Set(['points']),
-  polygon: new Set(['points']),
+  polyline: POLY_EXTRA_ATTRS,
+  polygon: POLY_EXTRA_ATTRS,
   path: new Set(['d']),
-  text: new Set([
-    'x',
-    'y',
-    'dx',
-    'dy',
-    'textLength',
-    'lengthAdjust',
-    'xml:space',
-  ]),
-  tspan: new Set([
-    'x',
-    'y',
-    'dx',
-    'dy',
-    'textLength',
-    'lengthAdjust',
-    'xml:space',
-  ]),
+  text: TEXT_EXTRA_ATTRS,
+  tspan: TEXT_EXTRA_ATTRS,
 }
-
-const CSS_VALUED_ATTRS = new Set([
-  'fill-opacity',
-  'fill-rule',
-  'stroke-width',
-  'stroke-dasharray',
-  'stroke-dashoffset',
-  'stroke-linecap',
-  'stroke-linejoin',
-  'stroke-opacity',
-  'opacity',
-  'color',
-  'font-size',
-  'font-family',
-  'font-weight',
-  'font-style',
-  'text-decoration',
-  'letter-spacing',
-  'word-spacing',
-  'text-anchor',
-  'dominant-baseline',
-  'baseline-shift',
-  'vector-effect',
-  'shape-rendering',
-  'paint-order',
-])
-
-const NUMERIC_LENGTH_ATTRS = new Set([
-  'x',
-  'y',
-  'x1',
-  'y1',
-  'x2',
-  'y2',
-  'cx',
-  'cy',
-  'r',
-  'rx',
-  'ry',
-  'width',
-  'height',
-  'dx',
-  'dy',
-  'textLength',
-])
 
 const NUMBER_OR_LENGTH_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:px|em|rem|%)?$/
 const VIEWBOX_RE = /^[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:[\s,]+[+-]?(?:\d+(?:\.\d+)?|\.\d+)){3}$/
@@ -277,14 +228,67 @@ function hasControlChar(value: string): boolean {
   return false
 }
 
-function stripControlChars(value: string): string {
+/**
+ * Truncate `value` to at most `maxUnits` UTF-16 code units without splitting
+ * a surrogate pair (avoiding a trailing lone high surrogate in XML output).
+ */
+function truncateUtf16Safe(value: string, maxUnits: number): string {
+  if (value.length <= maxUnits)
+    return value
+  let end = maxUnits
+  const lastCode = value.charCodeAt(end - 1)
+  if (lastCode >= 0xD800 && lastCode <= 0xDBFF)
+    end--
+  return value.slice(0, end)
+}
+
+/**
+ * Clean a `<title>` text string for promotion to `aria-label`: collapse
+ * horizontal/vertical whitespace (`\t`, `\n`, `\r`) to single spaces, strip
+ * other control characters, trim, and cap safely at `MAX_ARIA_LABEL_LENGTH`.
+ */
+function sanitizeTitleForAriaLabel(raw: string): string {
   let out = ''
+  let pendingSpace = false
+  for (let i = 0; i < raw.length; i++) {
+    const code = raw.charCodeAt(i)
+    if (code === 0x09 || code === 0x0A || code === 0x0D || code === 0x20) {
+      if (out.length > 0)
+        pendingSpace = true
+      continue
+    }
+    if (code <= 0x1F || code === 0x7F || code === 0xFFFE || code === 0xFFFF)
+      continue
+    if (pendingSpace) {
+      out += ' '
+      pendingSpace = false
+    }
+    out += raw[i]!
+  }
+  return truncateUtf16Safe(out, MAX_ARIA_LABEL_LENGTH)
+}
+
+/**
+ * Strip characters forbidden in XML 1.0 text nodes (`U+0000..U+0008`, `U+000B`,
+ * `U+000C`, `U+000E..U+001F`, `U+FFFE`, `U+FFFF`) while preserving valid XML
+ * whitespace (`\t`, `\n`, `\r`) and printable Unicode text.
+ */
+function stripXmlForbiddenTextChars(value: string): string {
+  let out = ''
+  let lastClean = 0
   for (let i = 0; i < value.length; i++) {
     const code = value.charCodeAt(i)
-    if (code > 0x1F && code !== 0x7F)
-      out += value[i]!
+    const forbidden = (code < 0x20 && code !== 0x09 && code !== 0x0A && code !== 0x0D)
+      || code === 0xFFFE
+      || code === 0xFFFF
+    if (forbidden) {
+      out += value.slice(lastClean, i)
+      lastClean = i + 1
+    }
   }
-  return out
+  if (lastClean === 0)
+    return value
+  return out + value.slice(lastClean)
 }
 
 function escapeXml(value: string): string {
@@ -293,6 +297,16 @@ function escapeXml(value: string): string {
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
+}
+
+function decodeNumericCodePoint(digits: string, radix: 10 | 16, entity: string): string {
+  const cp = Number.parseInt(digits, radix)
+  if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) {
+    throw new Error(`Malformed XML: invalid ${radix === 16
+      ? 'hex'
+      : 'numeric'} character reference &${entity};`)
+  }
+  return String.fromCodePoint(cp)
 }
 
 /** Decode strict XML entities; throws on bare `&` or invalid numeric references. */
@@ -312,36 +326,22 @@ function decodeXmlEntities(raw: string): string {
     if (semi === -1)
       throw new Error('Malformed XML: bare ampersand')
     const entity = raw.slice(amp + 1, semi)
-    if (entity === 'amp') {
+    if (entity === 'amp')
       out += '&'
-    }
-    else if (entity === 'lt') {
+    else if (entity === 'lt')
       out += '<'
-    }
-    else if (entity === 'gt') {
+    else if (entity === 'gt')
       out += '>'
-    }
-    else if (entity === 'quot') {
+    else if (entity === 'quot')
       out += '"'
-    }
-    else if (entity === 'apos') {
+    else if (entity === 'apos')
       out += '\''
-    }
-    else if (/^#\d+$/.test(entity)) {
-      const cp = Number.parseInt(entity.slice(1), 10)
-      if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
-        throw new Error(`Malformed XML: invalid numeric character reference &${entity};`)
-      out += String.fromCodePoint(cp)
-    }
-    else if (/^#x[0-9a-fA-F]+$/.test(entity)) {
-      const cp = Number.parseInt(entity.slice(2), 16)
-      if (!Number.isFinite(cp) || cp <= 0 || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF))
-        throw new Error(`Malformed XML: invalid hex character reference &${entity};`)
-      out += String.fromCodePoint(cp)
-    }
-    else {
+    else if (/^#\d+$/.test(entity))
+      out += decodeNumericCodePoint(entity.slice(1), 10, entity)
+    else if (/^#x[0-9a-fA-F]+$/.test(entity))
+      out += decodeNumericCodePoint(entity.slice(2), 16, entity)
+    else
       throw new Error(`Malformed XML: unknown entity &${entity};`)
-    }
     i = semi + 1
   }
   return out
@@ -505,12 +505,14 @@ function parseStrictXml(input: string): XmlElementNode {
 }
 
 /**
- * Validate a single CSS value for Pele SVG output.
+ * Validate a single CSS value for Pele SVG output using forward CSS
+ * `<function-token>` scanning.
  *
  * Permits Unicode font names (e.g. `"맑은 고딕"`), safe color/calc/var CSS
- * functions, and `var(--_*)` / `var(--pele-*)` custom-property references while
- * rejecting unsafe functions, unbalanced parentheses, control characters, CSS
- * escapes, and over-long values.
+ * functions, parenthesized arithmetic sub-expressions inside `calc(...)`, and
+ * `var(--_*)` / `var(--pele-*)` custom-property reads while rejecting unsafe
+ * functions, unbalanced parentheses, control characters, CSS escapes, and
+ * over-long values.
  */
 export function filterPeleCssValue(value: string): string | undefined {
   const trimmed = value.trim()
@@ -523,36 +525,34 @@ export function filterPeleCssValue(value: string): string | undefined {
   if (!CSS_VALUE_CHARS_RE.test(trimmed))
     return undefined
 
-  // Track parentheses and quotes; inspect every CSS function invocation outside quotes.
-  let parenDepth = 0
+  const fnStack: string[] = []
   let quote: '"' | '\'' | null = null
-  for (let i = 0; i < trimmed.length; i++) {
+  let i = 0
+  while (i < trimmed.length) {
     const ch = trimmed[i]!
     if (quote !== null) {
       if (ch === quote)
         quote = null
+      i++
       continue
     }
     if (ch === '"' || ch === '\'') {
       quote = ch
+      i++
       continue
     }
-    if (ch === '(') {
-      parenDepth++
-      // Walk backward over whitespace and identifier characters to inspect the function name.
-      let fnEnd = i
-      while (fnEnd > 0 && /\s/.test(trimmed[fnEnd - 1]!))
-        fnEnd--
-      let fnStart = fnEnd
-      while (fnStart > 0 && /[\w-]/.test(trimmed[fnStart - 1]!))
-        fnStart--
-      const fnName = trimmed.slice(fnStart, fnEnd).toLowerCase()
-      if (!fnName) {
-        // Parenthesised sub-expressions inside calc(...) are valid; top-level bare `(...)` is rejected.
-        if (parenDepth === 1)
-          return undefined
-      }
-      else {
+    // CSS `<ident-token>` immediately followed by `(` forms a `<function-token>`
+    // with zero intervening whitespace. A bare `-` operator (e.g. `100% - (10px)`)
+    // is never an identifier start.
+    const isIdentStart = /[a-z_]/i.test(ch)
+      || (ch === '-' && i + 1 < trimmed.length && /[a-z_-]/i.test(trimmed[i + 1]!))
+    if (isIdentStart) {
+      const identStart = i
+      i++
+      while (i < trimmed.length && /[\w-]/.test(trimmed[i]!))
+        i++
+      if (trimmed[i] === '(') {
+        const fnName = trimmed.slice(identStart, i).toLowerCase()
         if (!ALLOWED_CSS_FUNCTIONS.has(fnName))
           return undefined
         if (fnName === 'var') {
@@ -565,23 +565,36 @@ export function filterPeleCssValue(value: string): string | undefined {
           const varName = trimmed.slice(argPos, argEnd)
           if (!ALLOWED_VAR_NAME_RE.test(varName))
             return undefined
-          // Ensure varName is immediately followed by optional whitespace then `,` or `)`.
           let afterVar = argEnd
           while (afterVar < trimmed.length && /\s/.test(trimmed[afterVar]!))
             afterVar++
           if (trimmed[afterVar] !== ',' && trimmed[afterVar] !== ')')
             return undefined
         }
+        fnStack.push(fnName)
+        i++ // consume '('
       }
+      continue
     }
-    else if (ch === ')') {
-      parenDepth--
-      if (parenDepth < 0)
+    if (ch === '(') {
+      // Bare parenthesized sub-expressions are valid only inside `calc(...)`.
+      if (!fnStack.includes('calc'))
         return undefined
+      fnStack.push('')
+      i++
+      continue
     }
+    if (ch === ')') {
+      if (fnStack.length === 0)
+        return undefined
+      fnStack.pop()
+      i++
+      continue
+    }
+    i++
   }
 
-  if (quote !== null || parenDepth !== 0)
+  if (quote !== null || fnStack.length !== 0)
     return undefined
 
   return trimmed
@@ -645,18 +658,111 @@ function classifyDiagramLinkHref(rawHref: string): [string, string] | undefined 
     return undefined
   if (LOWERCASE_HTTP_RE.test(trimmed)) {
     try {
-      const url = new URL(trimmed)
-      if (url.protocol === 'http:' || url.protocol === 'https:')
-        return [DIAGRAM_LINK_ATTRIBUTE, trimmed]
+      // `LOWERCASE_HTTP_RE` already verified lowercase `http://` or `https://`.
+      void new URL(trimmed)
+      return [DIAGRAM_LINK_ATTRIBUTE, trimmed]
     }
     catch {
       return undefined
     }
-    return undefined
   }
   if (isLocalLinkHref(trimmed))
     return [DIAGRAM_LOCAL_LINK_ATTRIBUTE, trimmed]
   return undefined
+}
+
+type AttributeValidator = (rawVal: string) => string | undefined
+
+function validateTrimmedRegex(re: RegExp): AttributeValidator {
+  return (rawVal) => {
+    const trimmed = rawVal.trim()
+    return re.test(trimmed)
+      ? trimmed
+      : undefined
+  }
+}
+
+function validateExactSet(...allowed: readonly string[]): AttributeValidator {
+  const set = new Set(allowed)
+  return rawVal => (set.has(rawVal)
+    ? rawVal
+    : undefined)
+}
+
+const validateNumericLength: AttributeValidator = validateTrimmedRegex(NUMBER_OR_LENGTH_RE)
+
+const validateRadiusLength: AttributeValidator = (rawVal) => {
+  const trimmed = rawVal.trim()
+  return NUMBER_OR_LENGTH_RE.test(trimmed)
+    ? trimmed
+    : filterPeleCssValue(trimmed)
+}
+
+const validateSafeToken: AttributeValidator = validateTrimmedRegex(SAFE_TOKEN_RE)
+
+const ATTRIBUTE_VALIDATORS: Readonly<Record<string, AttributeValidator>> = {
+  'style': rawVal => filterPeleStyle(rawVal) || undefined,
+  'fill': filterPaintValue,
+  'stroke': filterPaintValue,
+  'xmlns': validateExactSet('http://www.w3.org/2000/svg'),
+  'xml:space': validateExactSet('preserve', 'default'),
+  'viewBox': validateTrimmedRegex(VIEWBOX_RE),
+  'points': validateTrimmedRegex(POINTS_RE),
+  'd': rawVal => (PATH_D_RE.test(rawVal)
+    ? rawVal
+    : undefined),
+  'transform': rawVal => (TRANSFORM_FN_RE.test(rawVal)
+    ? rawVal.trim()
+    : undefined),
+  'class': validateTrimmedRegex(CLASS_RE),
+  'preserveAspectRatio': validateTrimmedRegex(PRESERVE_ASPECT_RE),
+  'aria-hidden': validateExactSet('true', 'false'),
+  'lengthAdjust': validateExactSet('spacing', 'spacingAndGlyphs'),
+  // Control characters were already rejected before reaching ATTRIBUTE_VALIDATORS.
+  'aria-label': rawVal => truncateUtf16Safe(rawVal.trim(), MAX_ARIA_LABEL_LENGTH) || undefined,
+  'role': validateSafeToken,
+  'aria-roledescription': validateSafeToken,
+  'data-icon': validateSafeToken,
+  'data-id': validateSafeToken,
+  'x': validateNumericLength,
+  'y': validateNumericLength,
+  'x1': validateNumericLength,
+  'y1': validateNumericLength,
+  'x2': validateNumericLength,
+  'y2': validateNumericLength,
+  'cx': validateNumericLength,
+  'cy': validateNumericLength,
+  'r': validateNumericLength,
+  'rx': validateRadiusLength,
+  'ry': validateRadiusLength,
+  'width': validateNumericLength,
+  'height': validateNumericLength,
+  'dx': validateNumericLength,
+  'dy': validateNumericLength,
+  'textLength': validateNumericLength,
+  'fill-opacity': filterPeleCssValue,
+  'fill-rule': filterPeleCssValue,
+  'stroke-width': filterPeleCssValue,
+  'stroke-dasharray': filterPeleCssValue,
+  'stroke-dashoffset': filterPeleCssValue,
+  'stroke-linecap': filterPeleCssValue,
+  'stroke-linejoin': filterPeleCssValue,
+  'stroke-opacity': filterPeleCssValue,
+  'opacity': filterPeleCssValue,
+  'color': filterPeleCssValue,
+  'font-size': filterPeleCssValue,
+  'font-family': filterPeleCssValue,
+  'font-weight': filterPeleCssValue,
+  'font-style': filterPeleCssValue,
+  'text-decoration': filterPeleCssValue,
+  'letter-spacing': filterPeleCssValue,
+  'word-spacing': filterPeleCssValue,
+  'text-anchor': filterPeleCssValue,
+  'dominant-baseline': filterPeleCssValue,
+  'baseline-shift': filterPeleCssValue,
+  'vector-effect': filterPeleCssValue,
+  'shape-rendering': filterPeleCssValue,
+  'paint-order': filterPeleCssValue,
 }
 
 function isAttrAllowedForTag(tag: string, attr: string): boolean {
@@ -675,84 +781,10 @@ function sanitizeAttribute(tag: string, attr: string, rawVal: string): string | 
     return undefined
   if (hasControlChar(rawVal))
     return undefined
-
-  if (attr === 'style') {
-    const filtered = filterPeleStyle(rawVal)
-    return filtered || undefined
-  }
-  if (attr === 'fill' || attr === 'stroke')
-    return filterPaintValue(rawVal)
-  if (attr === 'xmlns') {
-    return rawVal === 'http://www.w3.org/2000/svg'
-      ? rawVal
-      : undefined
-  }
-  if (attr === 'xml:space') {
-    return rawVal === 'preserve' || rawVal === 'default'
-      ? rawVal
-      : undefined
-  }
-  if (attr === 'viewBox') {
-    return VIEWBOX_RE.test(rawVal.trim())
-      ? rawVal.trim()
-      : undefined
-  }
-  if (attr === 'points') {
-    return POINTS_RE.test(rawVal.trim())
-      ? rawVal.trim()
-      : undefined
-  }
-  if (attr === 'd') {
-    return PATH_D_RE.test(rawVal)
-      ? rawVal
-      : undefined
-  }
-  if (attr === 'transform') {
-    return TRANSFORM_FN_RE.test(rawVal)
-      ? rawVal.trim()
-      : undefined
-  }
-  if (attr === 'class') {
-    return CLASS_RE.test(rawVal.trim())
-      ? rawVal.trim()
-      : undefined
-  }
-  if (attr === 'preserveAspectRatio') {
-    return PRESERVE_ASPECT_RE.test(rawVal.trim())
-      ? rawVal.trim()
-      : undefined
-  }
-  if (attr === 'aria-hidden') {
-    return rawVal === 'true' || rawVal === 'false'
-      ? rawVal
-      : undefined
-  }
-  if (attr === 'lengthAdjust') {
-    return rawVal === 'spacing' || rawVal === 'spacingAndGlyphs'
-      ? rawVal
-      : undefined
-  }
-  if (attr === 'aria-label') {
-    const cleaned = stripControlChars(rawVal).trim().slice(0, MAX_ARIA_LABEL_LENGTH)
-    return cleaned || undefined
-  }
-  if (attr === 'role' || attr === 'aria-roledescription' || attr === 'data-icon' || attr === 'data-id') {
-    return SAFE_TOKEN_RE.test(rawVal.trim())
-      ? rawVal.trim()
-      : undefined
-  }
-  if (NUMERIC_LENGTH_ATTRS.has(attr)) {
-    const trimmed = rawVal.trim()
-    if (NUMBER_OR_LENGTH_RE.test(trimmed))
-      return trimmed
-    if (attr === 'rx' || attr === 'ry')
-      return filterPeleCssValue(trimmed)
-    return undefined
-  }
-  if (CSS_VALUED_ATTRS.has(attr))
-    return filterPeleCssValue(rawVal)
-
-  return undefined
+  const validator = Object.hasOwn(ATTRIBUTE_VALIDATORS, attr)
+    ? ATTRIBUTE_VALIDATORS[attr]
+    : undefined
+  return validator?.(rawVal)
 }
 
 function sanitizeElement(node: XmlElementNode, isRoot: boolean): XmlElementNode | null {
@@ -785,7 +817,7 @@ function sanitizeElement(node: XmlElementNode, isRoot: boolean): XmlElementNode 
       (child): child is XmlElementNode => child.kind === 'element' && child.tag === 'title',
     )
     if (directTitle) {
-      const label = stripControlChars(extractTextContent(directTitle)).trim().slice(0, MAX_ARIA_LABEL_LENGTH)
+      const label = sanitizeTitleForAriaLabel(extractTextContent(directTitle))
       if (label)
         cleanAttrs.set('aria-label', label)
     }
@@ -794,7 +826,10 @@ function sanitizeElement(node: XmlElementNode, isRoot: boolean): XmlElementNode 
   const cleanChildren: XmlNode[] = []
   for (const child of node.children) {
     if (child.kind === 'text') {
-      cleanChildren.push(child)
+      cleanChildren.push({
+        kind: 'text',
+        value: stripXmlForbiddenTextChars(child.value),
+      })
     }
     else {
       const sanitizedChild = sanitizeElement(child, false)
@@ -814,25 +849,25 @@ function sanitizeElement(node: XmlElementNode, isRoot: boolean): XmlElementNode 
 function serializeXmlNode(node: XmlNode): string {
   if (node.kind === 'text')
     return escapeXml(node.value)
-  let attrStr = ''
-  for (const [name, value] of node.attrs)
-    attrStr += ` ${name}="${escapeXml(value)}"`
+  let out = `<${node.tag}`
+  for (const [attr, val] of node.attrs)
+    out += ` ${attr}="${escapeXml(val)}"`
   if (node.children.length === 0)
-    return `<${node.tag}${attrStr}/>`
-  let inner = ''
+    return `${out}/>`
+  out += '>'
   for (const child of node.children)
-    inner += serializeXmlNode(child)
-  return `<${node.tag}${attrStr}>${inner}</${node.tag}>`
+    out += serializeXmlNode(child)
+  return `${out}</${node.tag}>`
 }
 
 /**
- * Parse, validate, and sanitize a Pele-rendered SVG string into a standalone,
- * safe XML SVG string. Throws on malformed XML or non-`<svg>` root input.
+ * Parse and strictly sanitize a Pele-rendered SVG string.
+ * Throws if `rawSvg` violates the strict XML subset.
  */
-export function sanitizePeleSvg(svg: string): string {
-  const parsed = parseStrictXml(svg)
+export function sanitizePeleSvg(rawSvg: string): string {
+  const parsed = parseStrictXml(rawSvg)
   const sanitized = sanitizeElement(parsed, true)
   if (!sanitized)
-    throw new Error('Sanitizer rejected root <svg> element')
+    throw new Error('Malformed XML: root <svg> element was rejected')
   return serializeXmlNode(sanitized)
 }

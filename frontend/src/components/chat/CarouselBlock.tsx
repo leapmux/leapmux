@@ -1,11 +1,10 @@
-import type { JSX } from 'solid-js'
+import type { Accessor, JSX } from 'solid-js'
 import type { MarkdownImageHydrationMode } from './markdownHtmlSegment'
 import type { MarkdownRenderContext } from './renderContext'
+import type { RenderReadinessScope } from './renderReadiness'
 import type {
   MarkdownCarouselSlide,
-  MarkdownHtmlSegment,
-  MarkdownMermaidSegment,
-  MarkdownSegment,
+  MarkdownSlideSegment,
 } from '~/lib/markdownSegments'
 import ChevronLeft from 'lucide-solid/icons/chevron-left'
 import ChevronRight from 'lucide-solid/icons/chevron-right'
@@ -17,7 +16,6 @@ import {
   createMemo,
   createRenderEffect,
   createSignal,
-  For,
   Index,
   Match,
   on,
@@ -32,22 +30,23 @@ import { Dialog } from '~/components/common/Dialog'
 import { Icon } from '~/components/common/Icon'
 import { IconButton, IconButtonState } from '~/components/common/IconButton'
 import { Tooltip } from '~/components/common/Tooltip'
+import { createOwnedTimers } from '~/lib/ownedTimers'
 import { prefersReducedMotion } from '~/lib/prefersReducedMotion'
 import { createRafResizeObserver } from '~/lib/resizeObserver'
 import * as styles from './CarouselBlock.css'
-import { markdownContent } from './markdownEditor/markdownContent.css'
-import { MarkdownHtmlSegmentView } from './markdownHtmlSegment'
+import { markdownContent, markdownHtmlSegment } from './markdownEditor/markdownContent.css'
 import { MarkdownLocalLinkProvider, useMarkdownLocalLinks, withMarkdownLocalLinkBeforeActivate } from './markdownLocalLinks'
-import { MermaidBlock } from './MermaidBlock'
-import { withRenderReadiness } from './renderContext'
+import { MarkdownSegmentList } from './MarkdownSegmentList'
+import { overlayRenderContext } from './renderContext'
 import { createRenderReadinessScope, useRenderReadiness, useReplacingReadiness } from './renderReadiness'
+import * as cardStyles from './richMarkdownCard.css'
 
-const MAX_SLIDE_HEIGHT_PX = 480
 const MAX_DOT_INDICATORS = 12
 const INTERSECTION_THRESHOLD = 0.55
 const SCROLL_SETTLE_INITIAL_MS = 500
 const SCROLL_SETTLE_DEBOUNCE_MS = 150
 const SCROLL_SETTLE_CEILING_MS = 2_500
+const DIALOG_INITIAL_HYDRATED_SLIDES = 3
 
 function clampSlideIndex(index: number, slideCount: number): number {
   if (slideCount <= 0)
@@ -90,7 +89,7 @@ function extractHtmlText(html: string): string {
   return template.content.textContent ?? ''
 }
 
-function collectSegmentSearchText(segment: MarkdownSegment, parts: string[]): void {
+function collectSegmentSearchText(segment: MarkdownSlideSegment, parts: string[]): void {
   if (segment.kind === 'html') {
     const text = extractHtmlText(segment.html)
     if (text)
@@ -101,15 +100,8 @@ function collectSegmentSearchText(segment: MarkdownSegment, parts: string[]): vo
     }
     return
   }
-  if (segment.kind === 'mermaid') {
-    if (segment.source)
-      parts.push(segment.source)
-    return
-  }
-  for (const slide of segment.slides) {
-    for (const child of slide.segments)
-      collectSegmentSearchText(child, parts)
-  }
+  if (segment.source)
+    parts.push(segment.source)
 }
 
 function extractSlideSearchText(slide: MarkdownCarouselSlide): string {
@@ -119,83 +111,394 @@ function extractSlideSearchText(slide: MarkdownCarouselSlide): string {
   return parts.join('\n').toLowerCase()
 }
 
-interface CarouselSlideSegmentsProps {
-  segments: readonly MarkdownSegment[]
-  blockKeyPrefix: string
-  context?: MarkdownRenderContext | undefined
-  disableLinkTooltips?: boolean | undefined
-  nonInteractive?: boolean | undefined
-  imageHydrationMode?: (() => MarkdownImageHydrationMode) | undefined
-  reportImageReadiness?: (() => boolean) | undefined
-  mermaidDefer?: (() => boolean) | undefined
-  reportMermaidReadiness?: (() => boolean) | undefined
+interface CarouselHeightLatch {
+  hasParentReadiness: boolean
+  initialSettled: Accessor<boolean>
+  initialSlideReadiness: RenderReadinessScope | undefined
+  collapseInactive: Accessor<boolean>
+  explicitTrackHeight: Accessor<string | undefined>
+  registerSlideInner: (index: number, el: HTMLElement) => void
 }
 
-function CarouselSlideSegments(props: CarouselSlideSegmentsProps): JSX.Element {
-  return (
-    <Index each={props.segments}>
-      {(segment, segIdx) => (
-        <Switch>
-          <Match when={segment().kind === 'html'
-            ? (segment() as MarkdownHtmlSegment)
-            : undefined}
-          >
-            {htmlSeg => (
-              <MarkdownHtmlSegmentView
-                segment={htmlSeg()}
-                context={props.context}
-                disableLinkTooltips={props.disableLinkTooltips}
-                nonInteractive={props.nonInteractive}
-                imageHydrationMode={props.imageHydrationMode}
-                reportImageReadiness={props.reportImageReadiness}
-                blockKeyPrefix={`${props.blockKeyPrefix}h:${segIdx}:`}
-                renderNestedSlot={(slot, nestedKey) => (
-                  <Switch>
-                    <Match when={slot().kind === 'mermaid'
-                      ? (slot() as MarkdownMermaidSegment)
-                      : undefined}
-                    >
-                      {mermaidSeg => (
-                        <MermaidBlock
-                          source={mermaidSeg().source}
-                          sourceHtml={mermaidSeg().sourceHtml}
-                          open={mermaidSeg().open}
-                          blockKey={nestedKey}
-                          context={props.context}
-                          disableLinkTooltips={props.disableLinkTooltips}
-                          nonInteractive={props.nonInteractive}
-                          defer={props.mermaidDefer}
-                          reportReadiness={props.reportMermaidReadiness}
-                        />
-                      )}
-                    </Match>
-                  </Switch>
-                )}
-              />
-            )}
-          </Match>
-          <Match when={segment().kind === 'mermaid'
-            ? (segment() as MarkdownMermaidSegment)
-            : undefined}
-          >
-            {mermaidSeg => (
-              <MermaidBlock
-                source={mermaidSeg().source}
-                sourceHtml={mermaidSeg().sourceHtml}
-                open={mermaidSeg().open}
-                blockKey={`${props.blockKeyPrefix}m:${segIdx}`}
-                context={props.context}
-                disableLinkTooltips={props.disableLinkTooltips}
-                nonInteractive={props.nonInteractive}
-                defer={props.mermaidDefer}
-                reportReadiness={props.reportMermaidReadiness}
-              />
-            )}
-          </Match>
-        </Switch>
-      )}
-    </Index>
-  )
+/**
+ * Own the adaptive active-slide height measurement and initial-slide readiness
+ * latch so only Slide `initialActiveIndex` holds the parent chat row's initial
+ * reveal while off-screen slides collapse to `height: 0` until it settles.
+ */
+function createCarouselHeightLatch(opts: {
+  context: Accessor<MarkdownRenderContext | undefined>
+  isPremeasure: Accessor<boolean>
+  initialActiveIndex: number
+  activeIndex: Accessor<number>
+}): CarouselHeightLatch {
+  const hasParentReadiness = untrack(() => opts.context()?.readiness !== undefined)
+  const [initialSettled, setInitialSettled] = createSignal(!hasParentReadiness)
+  const initialSlideReadiness = hasParentReadiness
+    ? createRenderReadinessScope()
+    : undefined
+
+  if (initialSlideReadiness) {
+    useRenderReadiness(opts.context, () => !initialSettled() && initialSlideReadiness.pending())
+    useReplacingReadiness(opts.context, initialSlideReadiness.replacing)
+  }
+
+  const [trackHeight, setTrackHeight] = createSignal<number | undefined>(undefined)
+  const slideInnerEls = new Map<number, HTMLElement>()
+  const [innerRefsVersion, setInnerRefsVersion] = createSignal(0)
+
+  const activeSlideInnerEl = createMemo(() => {
+    innerRefsVersion()
+    return slideInnerEls.get(opts.activeIndex())
+  })
+
+  const applyMeasuredHeight = (rawHeight: number) => {
+    if (rawHeight > 0)
+      setTrackHeight(Math.min(Math.ceil(rawHeight), cardStyles.MAX_RICH_BLOCK_HEIGHT_PX))
+    else
+      setTrackHeight(undefined)
+  }
+
+  const collapseInactive = () => opts.isPremeasure() || !initialSettled()
+
+  const latchInitialSettled = () => {
+    if (untrack(initialSettled))
+      return
+    batch(() => {
+      if (!untrack(opts.isPremeasure)) {
+        const innerEl = untrack(activeSlideInnerEl)
+        applyMeasuredHeight(innerEl
+          ? measureInnerHeight(innerEl)
+          : 0)
+      }
+      setInitialSettled(true)
+    })
+  }
+
+  if (initialSlideReadiness) {
+    let sawInitialPending = false
+    let disposed = false
+    onCleanup(() => {
+      disposed = true
+    })
+
+    createEffect(() => {
+      if (initialSettled())
+        return
+      if (opts.activeIndex() !== opts.initialActiveIndex) {
+        latchInitialSettled()
+        return
+      }
+      const isPending = initialSlideReadiness.pending()
+      if (isPending)
+        sawInitialPending = true
+      else if (sawInitialPending)
+        latchInitialSettled()
+    })
+
+    onMount(() => {
+      queueMicrotask(() => {
+        if (disposed || untrack(initialSettled))
+          return
+        if (!initialSlideReadiness.pending())
+          latchInitialSettled()
+      })
+    })
+  }
+
+  // Track the active slide's inner content wrapper height separately from track width.
+  // Skip observer allocation entirely while inactive slides are collapsed (premeasure or
+  // before `initialSettled` latches) so no dead ResizeObserver or duplicate read runs.
+  createEffect(() => {
+    if (collapseInactive())
+      return
+    const innerEl = activeSlideInnerEl()
+    if (!innerEl) {
+      setTrackHeight(undefined)
+      return
+    }
+    applyMeasuredHeight(measureInnerHeight(innerEl))
+
+    const ro = createRafResizeObserver((entries) => {
+      if (untrack(collapseInactive))
+        return
+      const entry = entries.find(item => item.target === innerEl)
+      if (!entry)
+        return
+      applyMeasuredHeight(measureObserverHeight(entry, innerEl))
+    })
+    ro?.observe(innerEl)
+    onCleanup(() => ro?.disconnect())
+  })
+
+  const explicitTrackHeight = () =>
+    !collapseInactive() && trackHeight() !== undefined
+      ? `${trackHeight()}px`
+      : undefined
+
+  const registerSlideInner = (index: number, el: HTMLElement) => {
+    slideInnerEls.set(index, el)
+    setInnerRefsVersion(v => v + 1)
+    onCleanup(() => {
+      if (slideInnerEls.get(index) === el) {
+        slideInnerEls.delete(index)
+        setInnerRefsVersion(v => v + 1)
+      }
+    })
+  }
+
+  return {
+    hasParentReadiness,
+    initialSettled,
+    initialSlideReadiness,
+    collapseInactive,
+    explicitTrackHeight,
+    registerSlideInner,
+  }
+}
+
+interface CarouselScrollSync {
+  attachTrack: (el: HTMLDivElement) => void
+  registerSlideOuter: (index: number, el: HTMLElement) => void
+  goToSlide: (rawIndex: number) => void
+  syncExternalIndex: (targetIndex: number) => void
+}
+
+/**
+ * Own programmatic scroll-target locking, remount `scrollLeft` restoration,
+ * container resize snapping, and incremental `IntersectionObserver` tracking
+ * for native horizontal swipes.
+ */
+function createCarouselScrollSync(opts: {
+  slideCount: Accessor<number>
+  activeIndex: Accessor<number>
+  isPremeasure: Accessor<boolean>
+  commitActiveIndex: (nextIndex: number) => void
+}): CarouselScrollSync {
+  const timers = createOwnedTimers()
+  const [trackEl, setTrackEl] = createSignal<HTMLDivElement | undefined>(undefined)
+  const slideOuterEls = new Map<number, HTMLElement>()
+  const slideElementIndex = new WeakMap<Element, number>()
+
+  let slideObserver: IntersectionObserver | undefined
+  let ioWritesEnabled = false
+  let lastTrackWidth = 0
+  let pendingTargetIndex: number | null = null
+  let cancelSettleTimer: (() => void) | undefined
+  let cancelCeilingTimer: (() => void) | undefined
+
+  const clearScrollTimers = () => {
+    cancelSettleTimer?.()
+    cancelSettleTimer = undefined
+    cancelCeilingTimer?.()
+    cancelCeilingTimer = undefined
+  }
+
+  const restoreForWidth = (el: HTMLDivElement, width: number) => {
+    if (width <= 0)
+      return
+    if (ioWritesEnabled && width === lastTrackWidth)
+      return
+    lastTrackWidth = width
+    pendingTargetIndex = null
+    clearScrollTimers()
+    el.scrollLeft = untrack(opts.activeIndex) * width
+    ioWritesEnabled = true
+  }
+
+  const reconcileFromScrollLeft = () => {
+    const el = untrack(trackEl)
+    const count = opts.slideCount()
+    if (!el || count <= 0 || el.clientWidth <= 0)
+      return
+    const settledIndex = clampSlideIndex(Math.round(el.scrollLeft / el.clientWidth), count)
+    if (settledIndex !== untrack(opts.activeIndex))
+      opts.commitActiveIndex(settledIndex)
+  }
+
+  const releasePendingScrollLock = (reconcile: boolean) => {
+    if (pendingTargetIndex === null)
+      return
+    pendingTargetIndex = null
+    clearScrollTimers()
+    if (reconcile)
+      reconcileFromScrollLeft()
+  }
+
+  onCleanup(() => {
+    pendingTargetIndex = null
+    clearScrollTimers()
+  })
+
+  const goToSlide = (rawIndex: number) => {
+    const count = opts.slideCount()
+    if (count <= 0)
+      return
+    const target = clampSlideIndex(rawIndex, count)
+    clearScrollTimers()
+    const previous = untrack(opts.activeIndex)
+    opts.commitActiveIndex(target)
+
+    const el = untrack(trackEl)
+    if (!el || el.clientWidth <= 0) {
+      pendingTargetIndex = null
+      return
+    }
+
+    const targetLeft = target * el.clientWidth
+    if (target === previous && el.scrollLeft === targetLeft) {
+      pendingTargetIndex = null
+      return
+    }
+
+    if (typeof el.scrollTo !== 'function') {
+      pendingTargetIndex = null
+      el.scrollLeft = targetLeft
+      return
+    }
+
+    pendingTargetIndex = target
+    cancelSettleTimer = timers.after(SCROLL_SETTLE_INITIAL_MS, () => {
+      cancelSettleTimer = undefined
+      releasePendingScrollLock(true)
+    })
+    cancelCeilingTimer = timers.after(SCROLL_SETTLE_CEILING_MS, () => {
+      cancelCeilingTimer = undefined
+      releasePendingScrollLock(true)
+    })
+
+    el.scrollTo({
+      left: targetLeft,
+      behavior: prefersReducedMotion()
+        ? 'auto'
+        : 'smooth',
+    })
+  }
+
+  const syncExternalIndex = (targetIndex: number) => {
+    pendingTargetIndex = null
+    clearScrollTimers()
+    const el = untrack(trackEl)
+    if (!el || el.clientWidth <= 0)
+      return
+    lastTrackWidth = el.clientWidth
+    el.scrollLeft = clampSlideIndex(targetIndex, opts.slideCount()) * el.clientWidth
+    ioWritesEnabled = true
+  }
+
+  const handleTrackScroll = () => {
+    if (pendingTargetIndex === null)
+      return
+    cancelSettleTimer?.()
+    cancelSettleTimer = timers.after(SCROLL_SETTLE_DEBOUNCE_MS, () => {
+      cancelSettleTimer = undefined
+      releasePendingScrollLock(true)
+    })
+  }
+
+  const handleTrackScrollEnd = () => {
+    if (pendingTargetIndex !== null)
+      releasePendingScrollLock(true)
+  }
+
+  // Restore scrollLeft on mount / first non-zero width / container resize BEFORE enabling IO writes.
+  createEffect(() => {
+    const el = trackEl()
+    if (!el || opts.isPremeasure())
+      return
+
+    if (el.clientWidth > 0)
+      restoreForWidth(el, el.clientWidth)
+    else if (untrack(opts.activeIndex) === 0)
+      ioWritesEnabled = true
+
+    const widthObserver = createRafResizeObserver(() => {
+      restoreForWidth(el, el.clientWidth)
+    })
+    widthObserver?.observe(el)
+    onCleanup(() => widthObserver?.disconnect())
+  })
+
+  // One persistent IntersectionObserver per mounted track; individual slides
+  // call `observe`/`unobserve` incrementally as they mount or unmount.
+  createEffect(() => {
+    const el = trackEl()
+    if (!el || opts.isPremeasure() || typeof IntersectionObserver === 'undefined')
+      return
+
+    if (!ioWritesEnabled && el.clientWidth > 0)
+      restoreForWidth(el, el.clientWidth)
+
+    const observer = new IntersectionObserver((entries) => {
+      if (!ioWritesEnabled)
+        return
+      let bestIndex: number | undefined
+      let bestRatio = 0
+      for (const entry of entries) {
+        if (!entry.isIntersecting || entry.intersectionRatio < INTERSECTION_THRESHOLD)
+          continue
+        const idx = slideElementIndex.get(entry.target)
+        if (idx === undefined)
+          continue
+        if (pendingTargetIndex !== null) {
+          if (idx === pendingTargetIndex) {
+            releasePendingScrollLock(false)
+            return
+          }
+          continue
+        }
+        if (entry.intersectionRatio > bestRatio) {
+          bestRatio = entry.intersectionRatio
+          bestIndex = idx
+        }
+      }
+      if (pendingTargetIndex === null && bestIndex !== undefined && bestIndex !== untrack(opts.activeIndex))
+        opts.commitActiveIndex(bestIndex)
+    }, {
+      root: el,
+      threshold: INTERSECTION_THRESHOLD,
+    })
+
+    slideObserver = observer
+    for (const slideEl of slideOuterEls.values())
+      observer.observe(slideEl)
+
+    onCleanup(() => {
+      if (slideObserver === observer)
+        slideObserver = undefined
+      observer.disconnect()
+    })
+  })
+
+  const attachTrack = (el: HTMLDivElement) => {
+    setTrackEl(el)
+    el.addEventListener('scroll', handleTrackScroll, { passive: true })
+    el.addEventListener('scrollend', handleTrackScrollEnd)
+    onCleanup(() => {
+      el.removeEventListener('scroll', handleTrackScroll)
+      el.removeEventListener('scrollend', handleTrackScrollEnd)
+      setTrackEl(prev => (prev === el
+        ? undefined
+        : prev))
+    })
+  }
+
+  const registerSlideOuter = (index: number, el: HTMLElement) => {
+    slideOuterEls.set(index, el)
+    slideElementIndex.set(el, index)
+    slideObserver?.observe(el)
+    onCleanup(() => {
+      slideObserver?.unobserve(el)
+      if (slideOuterEls.get(index) === el)
+        slideOuterEls.delete(index)
+    })
+  }
+
+  return {
+    attachTrack,
+    registerSlideOuter,
+    goToSlide,
+    syncExternalIndex,
+  }
 }
 
 interface CarouselExpandedDialogProps {
@@ -211,22 +514,89 @@ function CarouselExpandedDialog(props: CarouselExpandedDialogProps): JSX.Element
   const localLinks = useMarkdownLocalLinks()
   const localLinksActive = () => Boolean(localLinks?.workerId)
   const [searchQuery, setSearchQuery] = createSignal('')
+  const [listEl, setListEl] = createSignal<HTMLDivElement | undefined>(undefined)
+  const [hydratedSlides, setHydratedSlides] = createSignal<ReadonlySet<number>>(
+    new Set(Array.from({ length: DIALOG_INITIAL_HYDRATED_SLIDES }, (_, i) => i)),
+  )
 
-  const dialogContext = createMemo(() => withRenderReadiness(props.context, undefined))
+  // Strip parent row readiness and override `rowOffscreen` to `false` so
+  // foreground modal diagrams always render at high priority.
+  const dialogContext = createMemo(() =>
+    overlayRenderContext<MarkdownRenderContext>(props.context, {
+      readiness: undefined,
+      rowOffscreen: () => false,
+    }),
+  )
 
-  const searchIndex = createMemo(() => props.slides.map(extractSlideSearchText))
-
-  const matchingIndices = createMemo<number[]>(() => {
-    const query = searchQuery().trim().toLowerCase()
-    const indexed = searchIndex()
-    if (!query)
-      return indexed.map((_, idx) => idx)
-    const matched: number[] = []
-    for (let i = 0; i < indexed.length; i++) {
-      if (indexed[i]!.includes(query))
-        matched.push(i)
+  // Lazily parse HTML search text only when a non-empty query is entered, and
+  // cache by `props.slides` reference so subsequent keystrokes never re-parse.
+  let cachedSlides: readonly MarkdownCarouselSlide[] | undefined
+  let cachedSearchTexts: string[] | undefined
+  const getSearchTexts = (): readonly string[] => {
+    if (cachedSlides !== props.slides || cachedSearchTexts === undefined) {
+      cachedSlides = props.slides
+      cachedSearchTexts = props.slides.map(extractSlideSearchText)
     }
-    return matched
+    return cachedSearchTexts
+  }
+
+  const normalizedQuery = createMemo(() => searchQuery().trim().toLowerCase())
+  const matchFlags = createMemo<readonly boolean[]>(() => {
+    const query = normalizedQuery()
+    if (!query)
+      return props.slides.map(() => true)
+    const texts = getSearchTexts()
+    return texts.map(text => text.includes(query))
+  })
+
+  const matchCount = createMemo(() => {
+    let count = 0
+    for (const matched of matchFlags()) {
+      if (matched)
+        count += 1
+    }
+    return count
+  })
+
+  const dialogCardEls = new Map<number, HTMLElement>()
+  const dialogCardIndex = new WeakMap<Element, number>()
+  let dialogObserver: IntersectionObserver | undefined
+
+  createEffect(() => {
+    const root = listEl()
+    if (!root || typeof IntersectionObserver === 'undefined')
+      return
+    const observer = new IntersectionObserver((entries) => {
+      let added: number[] | undefined
+      for (const entry of entries) {
+        if (!entry.isIntersecting)
+          continue
+        const idx = dialogCardIndex.get(entry.target)
+        if (idx === undefined || untrack(hydratedSlides).has(idx))
+          continue
+        added ??= []
+        added.push(idx)
+      }
+      if (added) {
+        setHydratedSlides((prev) => {
+          const next = new Set(prev)
+          for (const idx of added!)
+            next.add(idx)
+          return next
+        })
+      }
+    }, {
+      root,
+      rootMargin: '200px 0px',
+    })
+    dialogObserver = observer
+    for (const card of dialogCardEls.values())
+      observer.observe(card)
+    onCleanup(() => {
+      if (dialogObserver === observer)
+        dialogObserver = undefined
+      observer.disconnect()
+    })
   })
 
   return (
@@ -248,29 +618,43 @@ function CarouselExpandedDialog(props: CarouselExpandedDialogProps): JSX.Element
               />
             </div>
             <span class={styles.searchCount} aria-live="polite">
-              {`${matchingIndices().length} of ${props.slides.length} slides`}
+              {`${matchCount()} of ${props.slides.length} slides`}
             </span>
           </div>
 
           <div
+            ref={el => setListEl(el)}
             class={`${styles.expandedList} ${markdownContent}`}
             data-local-links-active={localLinksActive()
               ? ''
               : undefined}
           >
-            <Show
-              when={matchingIndices().length > 0}
-              fallback={(
-                <div class={styles.emptySearchState}>
-                  No slides match your search.
-                </div>
-              )}
-            >
-              <For each={matchingIndices()}>
-                {slideIndex => (
+            <Show when={matchCount() === 0}>
+              <div class={styles.emptySearchState}>
+                No slides match your search.
+              </div>
+            </Show>
+            <Index each={props.slides}>
+              {(slide, slideIndex) => {
+                const isMatch = createMemo(() => matchFlags()[slideIndex] === true)
+                const shouldHydrate = createMemo(
+                  () => hydratedSlides().has(slideIndex) || (normalizedQuery() !== '' && isMatch()),
+                )
+                return (
                   <section
                     class={styles.expandedSlideCard}
                     aria-label={`Slide ${slideIndex + 1} of ${props.slides.length}`}
+                    hidden={!isMatch()}
+                    ref={(el) => {
+                      dialogCardEls.set(slideIndex, el)
+                      dialogCardIndex.set(el, slideIndex)
+                      dialogObserver?.observe(el)
+                      onCleanup(() => {
+                        dialogObserver?.unobserve(el)
+                        if (dialogCardEls.get(slideIndex) === el)
+                          dialogCardEls.delete(slideIndex)
+                      })
+                    }}
                   >
                     <div class={styles.expandedSlideHeader}>
                       <span class={styles.expandedSlideTitle}>
@@ -284,22 +668,22 @@ function CarouselExpandedDialog(props: CarouselExpandedDialogProps): JSX.Element
                         Go to slide
                       </button>
                     </div>
-                    <div class={styles.expandedSlideBody}>
-                      <CarouselSlideSegments
-                        segments={props.slides[slideIndex]!.segments}
+                    <div class={styles.slideBody}>
+                      <MarkdownSegmentList
+                        segments={slide().segments}
                         blockKeyPrefix={`${props.blockKey}:s${slideIndex}:`}
                         context={dialogContext()}
                         disableLinkTooltips={props.disableLinkTooltips}
-                        imageHydrationMode={() => 'full'}
-                        reportImageReadiness={() => false}
-                        mermaidDefer={() => false}
-                        reportMermaidReadiness={() => false}
+                        imageHydrationMode={() => shouldHydrate()
+                          ? 'full'
+                          : 'defer'}
+                        mermaidDefer={() => !shouldHydrate()}
                       />
                     </div>
                   </section>
-                )}
-              </For>
-            </Show>
+                )
+              }}
+            </Index>
           </div>
         </div>
       </Dialog>
@@ -325,318 +709,57 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
     clampSlideIndex(parseStoredSlideIndex(props.context?.getBlockUiState?.(props.blockKey)), props.slides.length),
   )
   const [localIndex, setLocalIndex] = createSignal(initialActiveIndex)
-
-  createRenderEffect(on(
-    () => props.context?.getBlockUiState?.(props.blockKey),
-    (stored) => {
-      if (stored !== undefined)
-        setLocalIndex(parseStoredSlideIndex(stored))
-    },
-    { defer: true },
-  ))
-
   const activeIndex = createMemo(() => clampSlideIndex(localIndex(), props.slides.length))
 
   const commitActiveIndex = (nextIndex: number) => {
     const clamped = clampSlideIndex(nextIndex, props.slides.length)
     setLocalIndex(clamped)
-    props.context?.setBlockUiState?.(props.blockKey, String(clamped), { affectsHeight: true })
+    props.context?.setBlockUiState?.(props.blockKey, String(clamped))
   }
 
-  // Adaptive active-slide height & readiness latch (Decision 5).
-  const hasParentReadiness = untrack(() => props.context?.readiness !== undefined)
-  const [initialSettled, setInitialSettled] = createSignal(!hasParentReadiness)
-  const initialSlideReadiness = hasParentReadiness
-    ? createRenderReadinessScope()
-    : undefined
+  const heightLatch = createCarouselHeightLatch({
+    context: () => props.context,
+    isPremeasure,
+    initialActiveIndex,
+    activeIndex,
+  })
 
-  if (initialSlideReadiness) {
-    useRenderReadiness(() => props.context, () => !initialSettled() && initialSlideReadiness.pending())
-    useReplacingReadiness(() => props.context, initialSlideReadiness.replacing)
-  }
+  const scrollSync = createCarouselScrollSync({
+    slideCount: () => props.slides.length,
+    activeIndex,
+    isPremeasure,
+    commitActiveIndex,
+  })
+
+  createRenderEffect(on(
+    () => [
+      props.blockKey,
+      props.context?.getBlockUiState?.(props.blockKey),
+    ] as const,
+    ([, stored]) => {
+      if (stored === undefined)
+        return
+      const parsed = parseStoredSlideIndex(stored)
+      if (parsed === untrack(localIndex))
+        return
+      setLocalIndex(parsed)
+      scrollSync.syncExternalIndex(parsed)
+    },
+    { defer: true },
+  ))
 
   const initialSlideContext = createMemo(() =>
-    hasParentReadiness
-      ? withRenderReadiness(props.context, initialSlideReadiness)
-      : withRenderReadiness(props.context, undefined),
+    overlayRenderContext<MarkdownRenderContext>(props.context, {
+      readiness: heightLatch.initialSlideReadiness,
+    }),
   )
-  const otherSlideContext = createMemo(() => withRenderReadiness(props.context, undefined))
+  const otherSlideContext = createMemo(() =>
+    overlayRenderContext<MarkdownRenderContext>(props.context, {
+      readiness: undefined,
+    }),
+  )
 
-  const [trackEl, setTrackEl] = createSignal<HTMLDivElement | undefined>(undefined)
-  const [trackHeight, setTrackHeight] = createSignal<number | undefined>(undefined)
   const [expanded, setExpanded] = createSignal(false)
-
-  const slideInnerEls = new Map<number, HTMLElement>()
-  const [innerRefsVersion, setInnerRefsVersion] = createSignal(0)
-  const slideOuterEls = new Map<number, HTMLElement>()
-  const slideElementIndex = new WeakMap<Element, number>()
-  const [outerRefsVersion, setOuterRefsVersion] = createSignal(0)
-
-  const activeSlideInnerEl = createMemo(() => {
-    innerRefsVersion()
-    return slideInnerEls.get(activeIndex())
-  })
-
-  const applyMeasuredHeight = (rawHeight: number) => {
-    if (rawHeight > 0)
-      setTrackHeight(Math.min(Math.ceil(rawHeight), MAX_SLIDE_HEIGHT_PX))
-    else
-      setTrackHeight(undefined)
-  }
-
-  const collapseInactive = () => isPremeasure() || !initialSettled()
-
-  const latchInitialSettled = () => {
-    if (untrack(initialSettled))
-      return
-    batch(() => {
-      if (!untrack(isPremeasure)) {
-        const innerEl = untrack(activeSlideInnerEl)
-        applyMeasuredHeight(innerEl
-          ? measureInnerHeight(innerEl)
-          : 0)
-      }
-      setInitialSettled(true)
-    })
-  }
-
-  if (initialSlideReadiness) {
-    let sawInitialPending = false
-    let disposed = false
-    onCleanup(() => {
-      disposed = true
-    })
-
-    createEffect(() => {
-      if (initialSettled())
-        return
-      if (activeIndex() !== initialActiveIndex) {
-        latchInitialSettled()
-        return
-      }
-      const isPending = initialSlideReadiness.pending()
-      if (isPending)
-        sawInitialPending = true
-      else if (sawInitialPending)
-        latchInitialSettled()
-    })
-
-    onMount(() => {
-      queueMicrotask(() => {
-        if (disposed || untrack(initialSettled))
-          return
-        if (!initialSlideReadiness.pending())
-          latchInitialSettled()
-      })
-    })
-  }
-
-  // Track the active slide's inner content wrapper height separately from track width.
-  createEffect(() => {
-    const innerEl = activeSlideInnerEl()
-    const collapsed = collapseInactive()
-    if (!innerEl) {
-      if (!collapsed)
-        setTrackHeight(undefined)
-      return
-    }
-    if (!collapsed)
-      applyMeasuredHeight(measureInnerHeight(innerEl))
-
-    const ro = createRafResizeObserver((entries) => {
-      if (untrack(collapseInactive))
-        return
-      const entry = entries.find(item => item.target === innerEl)
-      if (!entry)
-        return
-      applyMeasuredHeight(measureObserverHeight(entry, innerEl))
-    })
-    ro?.observe(innerEl)
-    onCleanup(() => ro?.disconnect())
-  })
-
-  // Programmatic scroll-target lock & remount scrollLeft restoration.
-  let ioWritesEnabled = false
-  let lastTrackWidth = 0
-  let pendingTargetIndex: number | null = null
-  let settleTimer: ReturnType<typeof setTimeout> | undefined
-  let ceilingTimer: ReturnType<typeof setTimeout> | undefined
-
-  const clearScrollTimers = () => {
-    if (settleTimer !== undefined) {
-      clearTimeout(settleTimer)
-      settleTimer = undefined
-    }
-    if (ceilingTimer !== undefined) {
-      clearTimeout(ceilingTimer)
-      ceilingTimer = undefined
-    }
-  }
-
-  const reconcileFromScrollLeft = () => {
-    const el = untrack(trackEl)
-    const count = props.slides.length
-    if (!el || count <= 0 || el.clientWidth <= 0)
-      return
-    const settledIndex = clampSlideIndex(Math.round(el.scrollLeft / el.clientWidth), count)
-    if (settledIndex !== untrack(activeIndex))
-      commitActiveIndex(settledIndex)
-  }
-
-  const releasePendingScrollLock = (reconcile: boolean) => {
-    if (pendingTargetIndex === null)
-      return
-    pendingTargetIndex = null
-    clearScrollTimers()
-    if (reconcile)
-      reconcileFromScrollLeft()
-  }
-
-  onCleanup(() => {
-    pendingTargetIndex = null
-    clearScrollTimers()
-  })
-
-  const goToSlide = (rawIndex: number) => {
-    const count = props.slides.length
-    if (count <= 0)
-      return
-    const target = clampSlideIndex(rawIndex, count)
-    clearScrollTimers()
-    const previous = untrack(activeIndex)
-    commitActiveIndex(target)
-
-    const el = untrack(trackEl)
-    if (!el || el.clientWidth <= 0) {
-      pendingTargetIndex = null
-      return
-    }
-
-    const targetLeft = target * el.clientWidth
-    if (target === previous && el.scrollLeft === targetLeft) {
-      pendingTargetIndex = null
-      return
-    }
-
-    if (typeof el.scrollTo !== 'function') {
-      pendingTargetIndex = null
-      el.scrollLeft = targetLeft
-      return
-    }
-
-    pendingTargetIndex = target
-    settleTimer = setTimeout(() => {
-      settleTimer = undefined
-      releasePendingScrollLock(true)
-    }, SCROLL_SETTLE_INITIAL_MS)
-    ceilingTimer = setTimeout(() => {
-      ceilingTimer = undefined
-      releasePendingScrollLock(true)
-    }, SCROLL_SETTLE_CEILING_MS)
-
-    el.scrollTo({
-      left: targetLeft,
-      behavior: prefersReducedMotion()
-        ? 'auto'
-        : 'smooth',
-    })
-  }
-
-  const handleTrackScroll = () => {
-    if (pendingTargetIndex === null)
-      return
-    if (settleTimer !== undefined)
-      clearTimeout(settleTimer)
-    settleTimer = setTimeout(() => {
-      settleTimer = undefined
-      releasePendingScrollLock(true)
-    }, SCROLL_SETTLE_DEBOUNCE_MS)
-  }
-
-  const handleTrackScrollEnd = () => {
-    if (pendingTargetIndex !== null)
-      releasePendingScrollLock(true)
-  }
-
-  // Restore scrollLeft on mount / first non-zero width / container resize BEFORE enabling IO writes.
-  createEffect(() => {
-    const el = trackEl()
-    if (!el || isPremeasure())
-      return
-
-    const restoreForWidth = (width: number) => {
-      if (width <= 0)
-        return
-      if (ioWritesEnabled && width === lastTrackWidth)
-        return
-      lastTrackWidth = width
-      pendingTargetIndex = null
-      clearScrollTimers()
-      el.scrollLeft = untrack(activeIndex) * width
-      ioWritesEnabled = true
-    }
-
-    if (el.clientWidth > 0)
-      restoreForWidth(el.clientWidth)
-    else if (untrack(activeIndex) === 0)
-      ioWritesEnabled = true
-
-    const widthObserver = createRafResizeObserver(() => {
-      restoreForWidth(el.clientWidth)
-    })
-    widthObserver?.observe(el)
-    onCleanup(() => widthObserver?.disconnect())
-  })
-
-  // Observe visible slides for native horizontal swipe / scroll updates.
-  createEffect(() => {
-    const el = trackEl()
-    outerRefsVersion()
-    if (!el || isPremeasure() || typeof IntersectionObserver === 'undefined')
-      return
-
-    // Ensure persisted activeIndex > 0 restores scrollLeft synchronously before IO begins observing.
-    if (!ioWritesEnabled && el.clientWidth > 0) {
-      lastTrackWidth = el.clientWidth
-      el.scrollLeft = untrack(activeIndex) * el.clientWidth
-      ioWritesEnabled = true
-    }
-
-    const observer = new IntersectionObserver((entries) => {
-      if (!ioWritesEnabled)
-        return
-      let bestIndex: number | undefined
-      let bestRatio = 0
-      for (const entry of entries) {
-        if (!entry.isIntersecting || entry.intersectionRatio < INTERSECTION_THRESHOLD)
-          continue
-        const idx = slideElementIndex.get(entry.target)
-        if (idx === undefined)
-          continue
-        if (pendingTargetIndex !== null) {
-          if (idx === pendingTargetIndex) {
-            releasePendingScrollLock(false)
-            return
-          }
-          continue
-        }
-        if (entry.intersectionRatio > bestRatio) {
-          bestRatio = entry.intersectionRatio
-          bestIndex = idx
-        }
-      }
-      if (pendingTargetIndex === null && bestIndex !== undefined && bestIndex !== untrack(activeIndex))
-        commitActiveIndex(bestIndex)
-    }, {
-      root: el,
-      threshold: INTERSECTION_THRESHOLD,
-    })
-
-    for (const slideEl of slideOuterEls.values())
-      observer.observe(slideEl)
-
-    onCleanup(() => observer.disconnect())
-  })
 
   const handleChromeKeyDown = (event: KeyboardEvent) => {
     if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
@@ -646,19 +769,19 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
       return
     if (event.key === 'ArrowLeft') {
       event.preventDefault()
-      goToSlide(activeIndex() - 1)
+      scrollSync.goToSlide(activeIndex() - 1)
     }
     else if (event.key === 'ArrowRight') {
       event.preventDefault()
-      goToSlide(activeIndex() + 1)
+      scrollSync.goToSlide(activeIndex() + 1)
     }
     else if (event.key === 'Home') {
       event.preventDefault()
-      goToSlide(0)
+      scrollSync.goToSlide(0)
     }
     else if (event.key === 'End') {
       event.preventDefault()
-      goToSlide(count - 1)
+      scrollSync.goToSlide(count - 1)
     }
   }
 
@@ -667,140 +790,123 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
       ? '0 / 0'
       : `${activeIndex() + 1} / ${props.slides.length}`
 
-  const explicitTrackHeight = () =>
-    !collapseInactive() && trackHeight() !== undefined
-      ? `${trackHeight()}px`
-      : undefined
-
   const openExpanded = () => setExpanded(true)
   const closeExpanded = () => setExpanded(false)
   const dialogLocalLinks = withMarkdownLocalLinkBeforeActivate(localLinks, closeExpanded)
   const handleJumpFromDialog = (slideIndex: number) => {
     closeExpanded()
-    goToSlide(slideIndex)
-  }
-
-  const renderHeader = () => {
-    if (isNonInteractive())
-      return null
-
-    if (isPremeasure()) {
-      return (
-        <div class={styles.header} aria-hidden="true">
-          <span class={styles.counter}>{counterLabel()}</span>
-        </div>
-      )
-    }
-
-    return (
-      <div class={styles.header} onKeyDown={handleChromeKeyDown}>
-        <div class={styles.headerLeft}>
-          <span class={styles.counter} aria-live="polite">{counterLabel()}</span>
-          <Show when={props.slides.length > 0 && props.slides.length <= MAX_DOT_INDICATORS}>
-            <div class={styles.dots} role="group" aria-label="Slide navigation">
-              <Index each={props.slides}>
-                {(_, index) => (
-                  <Tooltip text={`Slide ${index + 1} of ${props.slides.length}`}>
-                    <button
-                      type="button"
-                      class={styles.dot}
-                      classList={{ [styles.dotActive]: index === activeIndex() }}
-                      aria-label={`Go to slide ${index + 1}`}
-                      aria-current={index === activeIndex()
-                        ? 'true'
-                        : undefined}
-                      onClick={() => goToSlide(index)}
-                    />
-                  </Tooltip>
-                )}
-              </Index>
-            </div>
-          </Show>
-        </div>
-        <div class={styles.headerRight}>
-          <IconButton
-            icon={ChevronLeft}
-            size="sm"
-            title="Previous slide"
-            state={props.slides.length === 0 || activeIndex() <= 0
-              ? IconButtonState.Disabled
-              : IconButtonState.Enabled}
-            onClick={() => goToSlide(activeIndex() - 1)}
-          />
-          <IconButton
-            icon={ChevronRight}
-            size="sm"
-            title="Next slide"
-            state={props.slides.length === 0 || activeIndex() >= props.slides.length - 1
-              ? IconButtonState.Disabled
-              : IconButtonState.Enabled}
-            onClick={() => goToSlide(activeIndex() + 1)}
-          />
-          <IconButton
-            icon={Maximize2}
-            size="sm"
-            title="Expand slides"
-            state={props.slides.length === 0
-              ? IconButtonState.Disabled
-              : IconButtonState.Enabled}
-            onClick={openExpanded}
-          />
-        </div>
-      </div>
-    )
+    scrollSync.goToSlide(slideIndex)
   }
 
   return (
     <div
-      class={styles.card}
+      class={cardStyles.card}
       role="region"
       aria-roledescription="carousel"
       aria-label="Slide carousel"
       data-carousel-block=""
     >
-      {renderHeader()}
+      <Show when={!isNonInteractive()}>
+        <Show
+          when={!isPremeasure()}
+          fallback={(
+            <div class={cardStyles.header} aria-hidden="true" data-selection-skip="">
+              <span class={styles.counter}>{counterLabel()}</span>
+            </div>
+          )}
+        >
+          <div class={cardStyles.header} data-selection-skip="" onKeyDown={handleChromeKeyDown}>
+            <div class={cardStyles.headerLeft}>
+              <span class={styles.counter} aria-live="polite">{counterLabel()}</span>
+              <Show when={props.slides.length > 0 && props.slides.length <= MAX_DOT_INDICATORS}>
+                <div class={styles.dots} role="group" aria-label="Slide navigation">
+                  <Index each={props.slides}>
+                    {(_, index) => (
+                      <Tooltip text={`Slide ${index + 1} of ${props.slides.length}`}>
+                        <button
+                          type="button"
+                          class={styles.dot}
+                          classList={{ [styles.dotActive]: index === activeIndex() }}
+                          aria-label={`Go to slide ${index + 1}`}
+                          aria-current={index === activeIndex()
+                            ? 'true'
+                            : undefined}
+                          onClick={() => scrollSync.goToSlide(index)}
+                        />
+                      </Tooltip>
+                    )}
+                  </Index>
+                </div>
+              </Show>
+            </div>
+            <div class={cardStyles.headerRight}>
+              <IconButton
+                icon={ChevronLeft}
+                size="sm"
+                title="Previous slide"
+                state={props.slides.length === 0 || activeIndex() <= 0
+                  ? IconButtonState.Disabled
+                  : IconButtonState.Enabled}
+                onClick={() => scrollSync.goToSlide(activeIndex() - 1)}
+              />
+              <IconButton
+                icon={ChevronRight}
+                size="sm"
+                title="Next slide"
+                state={props.slides.length === 0 || activeIndex() >= props.slides.length - 1
+                  ? IconButtonState.Disabled
+                  : IconButtonState.Enabled}
+                onClick={() => scrollSync.goToSlide(activeIndex() + 1)}
+              />
+              <IconButton
+                icon={Maximize2}
+                size="sm"
+                title="Expand slides"
+                state={props.slides.length === 0
+                  ? IconButtonState.Disabled
+                  : IconButtonState.Enabled}
+                onClick={openExpanded}
+              />
+            </div>
+          </div>
+        </Show>
+      </Show>
       <div
         class={styles.track}
         data-carousel-track=""
         style={{
-          height: explicitTrackHeight(),
+          height: heightLatch.explicitTrackHeight(),
         }}
-        ref={(el) => {
-          setTrackEl(el)
-          el.addEventListener('scroll', handleTrackScroll, { passive: true })
-          el.addEventListener('scrollend', handleTrackScrollEnd)
-          onCleanup(() => {
-            el.removeEventListener('scroll', handleTrackScroll)
-            el.removeEventListener('scrollend', handleTrackScrollEnd)
-            setTrackEl(prev => (prev === el
-              ? undefined
-              : prev))
-          })
-        }}
+        ref={scrollSync.attachTrack}
       >
         <Index each={props.slides}>
           {(slide, index) => {
-            const isInactive = () => isPremeasure() || index !== activeIndex()
-            const isCollapsed = () => collapseInactive() && index !== activeIndex()
+            const mountedBeforeSettle = !untrack(heightLatch.initialSettled)
+            const usesInitialReadiness = heightLatch.hasParentReadiness
+              && index === initialActiveIndex
+              && mountedBeforeSettle
             const slideContext = () =>
-              hasParentReadiness && index === initialActiveIndex
+              usesInitialReadiness
                 ? initialSlideContext()
                 : otherSlideContext()
-            const imageHydrationMode = (): MarkdownImageHydrationMode => {
+            const isActive = createMemo(() => index === activeIndex())
+            const isInactive = createMemo(() => isPremeasure() || !isActive())
+            const isCollapsed = createMemo(() => heightLatch.collapseInactive() && !isActive())
+            const imageHydrationMode = createMemo<MarkdownImageHydrationMode>(() => {
               if (isPremeasure()) {
-                return index === activeIndex()
+                return isActive()
                   ? 'premeasure'
                   : 'defer'
               }
               return Math.abs(index - activeIndex()) <= 1
                 ? 'full'
                 : 'defer'
-            }
-            const reportReadiness = () => !initialSettled() && index === initialActiveIndex
-            const mermaidDefer = () =>
+            })
+            const mermaidDefer = createMemo(() =>
               isPremeasure()
-                ? index !== activeIndex()
-                : Math.abs(index - activeIndex()) > 1
+                ? !isActive()
+                : Math.abs(index - activeIndex()) > 1,
+            )
 
             return (
               <div
@@ -816,9 +922,7 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
                   : undefined}
                 data-carousel-slide={String(index)}
                 ref={(el) => {
-                  slideOuterEls.set(index, el)
-                  slideElementIndex.set(el, index)
-                  setOuterRefsVersion(v => v + 1)
+                  scrollSync.registerSlideOuter(index, el)
                   createRenderEffect(() => {
                     const inactive = isInactive()
                     el.inert = inactive
@@ -827,39 +931,22 @@ function CarouselDeck(props: CarouselBlockProps): JSX.Element {
                     else
                       el.removeAttribute('inert')
                   })
-                  onCleanup(() => {
-                    if (slideOuterEls.get(index) === el) {
-                      slideOuterEls.delete(index)
-                      setOuterRefsVersion(v => v + 1)
-                    }
-                  })
                 }}
               >
                 <div
                   class={styles.slideInner}
                   data-carousel-slide-inner={String(index)}
-                  ref={(el) => {
-                    slideInnerEls.set(index, el)
-                    setInnerRefsVersion(v => v + 1)
-                    onCleanup(() => {
-                      if (slideInnerEls.get(index) === el) {
-                        slideInnerEls.delete(index)
-                        setInnerRefsVersion(v => v + 1)
-                      }
-                    })
-                  }}
+                  ref={el => heightLatch.registerSlideInner(index, el)}
                 >
                   <div class={styles.slideBody}>
-                    <CarouselSlideSegments
+                    <MarkdownSegmentList
                       segments={slide().segments}
                       blockKeyPrefix={`${props.blockKey}:s${index}:`}
                       context={slideContext()}
                       disableLinkTooltips={props.disableLinkTooltips}
                       nonInteractive={props.nonInteractive}
                       imageHydrationMode={imageHydrationMode}
-                      reportImageReadiness={reportReadiness}
                       mermaidDefer={mermaidDefer}
-                      reportMermaidReadiness={reportReadiness}
                     />
                   </div>
                 </div>
@@ -899,9 +986,10 @@ export function CarouselBlock(props: CarouselBlockProps): JSX.Element {
         {null}
       </Match>
       <Match when={!props.open && props.slides.length === 1}>
-        <CarouselSlideSegments
+        <MarkdownSegmentList
           segments={props.slides[0]!.segments}
           blockKeyPrefix={`${props.blockKey}:s0:`}
+          htmlSegmentClass={markdownHtmlSegment}
           context={props.context}
           disableLinkTooltips={props.disableLinkTooltips}
           nonInteractive={props.nonInteractive}

@@ -3,15 +3,19 @@ import { PeleError } from 'pele/lazy'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import * as sanitizeMod from '~/lib/mermaidSanitize'
 import { answerMermaidRequest, MERMAID_LINK_SCHEMES } from '~/lib/mermaidWorker'
+import { deferred, settle } from '~/test-support/async'
 
 const renderAsyncMock = vi.hoisted(() => vi.fn())
+const forgetTextWidthsMock = vi.hoisted(() => vi.fn())
 
 vi.mock('pele/lazy', async (importOriginal) => {
   const actual = await importOriginal<typeof import('pele/lazy')>()
   renderAsyncMock.mockImplementation((...args: Parameters<typeof actual.renderAsync>) => actual.renderAsync(...args))
+  forgetTextWidthsMock.mockImplementation(() => actual.forgetTextWidths())
   return {
     ...actual,
     renderAsync: renderAsyncMock,
+    forgetTextWidths: forgetTextWidthsMock,
   }
 })
 
@@ -245,18 +249,39 @@ describe('mermaidWorker', () => {
     expect(renderAsyncMock.mock.calls[1]?.[1]).not.toHaveProperty('now')
   })
 
+  it('enforces the source size limit before preprocessing and evicts Pele text-width caches on font changes', async () => {
+    const oversized = await answerMermaidRequest(makeRequest('A'.repeat(50_001)))
+    expect(oversized).toMatchObject({
+      type: 'render-mermaid-result',
+      id: 1,
+      ok: false,
+      errorCode: 'limit',
+      retryable: false,
+    })
+    expect(renderAsyncMock).not.toHaveBeenCalled()
+
+    forgetTextWidthsMock.mockClear()
+    const first = await answerMermaidRequest(makeRequest('flowchart LR\n  A --> B'))
+    expect(first.ok).toBe(true)
+    const callsAfterSame = forgetTextWidthsMock.mock.calls.length
+    const secondSame = await answerMermaidRequest(makeRequest('flowchart LR\n  A --> B'))
+    expect(secondSame.ok).toBe(true)
+    expect(forgetTextWidthsMock).toHaveBeenCalledTimes(callsAfterSame)
+
+    const thirdDifferent = await answerMermaidRequest({
+      ...makeRequest('flowchart LR\n  A --> B'),
+      fontFamily: '"IBM Plex Sans", sans-serif',
+    })
+    expect(thirdDifferent.ok).toBe(true)
+    expect(forgetTextWidthsMock).toHaveBeenCalledTimes(callsAfterSame + 1)
+  })
+
   // The client times the request at the front of its queue (see createWorkerClient),
   // so a later request must not start or reply while an earlier render waits.
   it('answers concurrent globalThis.onmessage requests in arrival order while the first render waits', async () => {
     const { handle, responses } = await loadWorker()
-    let started: () => void = () => {}
-    const firstWaits = new Promise<void>((resolve) => {
-      started = resolve
-    })
-    let release: () => void = () => {}
-    const released = new Promise<void>((resolve) => {
-      release = resolve
-    })
+    const firstWaits = deferred<void>()
+    const released = deferred<void>()
 
     const realRenderAsync = renderAsyncMock.getMockImplementation()
     if (!realRenderAsync)
@@ -264,8 +289,8 @@ describe('mermaidWorker', () => {
 
     renderAsyncMock
       .mockImplementationOnce(async (...args) => {
-        started()
-        await released
+        firstWaits.resolve()
+        await released.promise
         return realRenderAsync(...args)
       })
       .mockImplementationOnce(() => Promise.resolve({
@@ -277,20 +302,20 @@ describe('mermaidWorker', () => {
 
     try {
       const first = handle(makeRequest('flowchart LR\n  A[First] --> B', undefined, 1))
-      await firstWaits
+      await firstWaits.promise
       const second = handle(makeRequest('flowchart LR\n  C[Second] --> D', undefined, 2))
 
       // The second render resolves in microtasks if it starts immediately. One
       // macrotask drains all microtasks, so an unserialized worker posts id 2 here.
-      await new Promise(resolve => setTimeout(resolve, 0))
+      await settle()
       expect(responses).toEqual([])
       expect(renderAsyncMock).toHaveBeenCalledTimes(1)
 
-      release()
+      released.resolve()
       await Promise.all([first, second])
     }
     finally {
-      release()
+      released.resolve()
     }
 
     expect(responses.map(r => r.id)).toEqual([1, 2])

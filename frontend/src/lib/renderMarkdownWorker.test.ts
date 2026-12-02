@@ -29,17 +29,11 @@ const { readInjectedSyntaxRules } = await import('~/lib/syntaxStyleClass.testkit
 const { syntaxPairFor } = await import('~/lib/syntaxThemes')
 const { setSyntaxTheme } = await import('~/lib/syntaxThemeStore')
 const { DEFAULT_THEME_ID } = await import('~/styles/themes')
+const { expectHtmlDoc } = await import('~/test-support/markdownTestHelpers')
 
 type RenderResult = Awaited<ReturnType<typeof renderMarkdownInWorker>>
 
 const mockWorker = vi.mocked(renderMarkdownInWorker)
-
-function expectHtmlDoc(doc: RenderedMarkdown | undefined): string {
-  expect(doc?.kind).toBe('html')
-  return doc?.kind === 'html'
-    ? doc.html
-    : ''
-}
 
 /** Flush the worker `.then` microtask plus the coalesced version-bump microtask. */
 async function flushMicrotasks() {

@@ -1,23 +1,16 @@
-import type { RenderedMarkdown } from './markdownSegments'
 import type { MarkdownRenderRequest, MarkdownRenderResponse } from './markdownWorker'
 import type { SyntaxThemePair } from './syntaxThemes'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { raiseStackOverflowFor } from '~/test-support/markdownParseOverflow'
+import { expectHtmlDoc } from '~/test-support/markdownTestHelpers'
 import { MARKDOWN_SOURCE_FALLBACK_ATTRIBUTE } from './markdownSourceFallback'
 import { syntaxPairFor } from './syntaxThemes'
 import { syntaxThemePair } from './syntaxThemeState'
 
 const require = createRequire(import.meta.url)
 const WASM_BYTES = readFileSync(require.resolve('@pierre/highlights/highlights.wasm'))
-
-function expectHtmlDoc(doc: RenderedMarkdown | undefined): string {
-  expect(doc?.kind).toBe('html')
-  return doc?.kind === 'html'
-    ? doc.html
-    : ''
-}
 
 // A body whose processing raises the RangeError of a stack overflow (see the test).
 const OVERFLOWING_SOURCE = '> overflowing <b>deep</b>'

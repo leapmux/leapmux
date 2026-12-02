@@ -1,7 +1,7 @@
 import type { RenderedMarkdown } from './markdownSegments'
 import type { MarkdownRenderResult } from './markdownWorkerClient'
 import type { WorkerDemand } from './workerDemand'
-import { capMapInsertionOrder, lruGet, lruSet } from '~/lib/mapLru'
+import { createBudgetedLru, lruSet } from '~/lib/mapLru'
 import {
   collectRenderedMarkdownHtml,
   isValidRenderedMarkdown,
@@ -39,7 +39,11 @@ const CACHE_MAX_SIZE = 1024
  */
 export const MARKDOWN_CACHE_MAX_CHARS = 32 * 1024 * 1024
 
-const markdownCache = new Map<string, RenderedMarkdown>()
+const markdownCache = createBudgetedLru<string, RenderedMarkdown>({
+  maxEntries: CACHE_MAX_SIZE,
+  maxCost: MARKDOWN_CACHE_MAX_CHARS,
+  cost: (text, doc) => text.length + renderedMarkdownCharLength(doc),
+})
 
 const EMPTY_RENDERED_MARKDOWN: RenderedMarkdown = plainRenderedMarkdown('')
 
@@ -159,40 +163,31 @@ export function _getMarkdownCacheSize(): number {
   return markdownCache.size
 }
 
-/** The characters that the cached entries hold together (see MARKDOWN_CACHE_MAX_CHARS). */
-function markdownCacheChars(): number {
-  let chars = 0
-  for (const [text, doc] of markdownCache)
-    chars += text.length + renderedMarkdownCharLength(doc)
-  return chars
-}
-
 /** Visible for testing: the characters that the cached entries hold together. */
 export function _getMarkdownCacheChars(): number {
-  return markdownCacheChars()
+  return markdownCache.totalCost
 }
 
 /**
  * Cache `doc` as the final render of `text`, at the most-recently-used end. Then
  * evict the least-recently-used entries until the cache keeps both of its limits.
+ *
+ * It never evicts the entry that it just wrote, even when that entry alone holds
+ * more than MARKDOWN_CACHE_MAX_CHARS. A consumer waits for it and reads it after
+ * the version bump. A miss there would dispatch the body again, and again after
+ * each reply.
  */
 function cacheMarkdownDocument(text: string, doc: RenderedMarkdown): void {
-  lruSet(markdownCache, text, doc, CACHE_MAX_SIZE)
-  let chars = markdownCacheChars()
-  for (const [cachedText, cachedDoc] of markdownCache) {
-    if (chars <= MARKDOWN_CACHE_MAX_CHARS || cachedText === text)
-      break
-    markdownCache.delete(cachedText)
-    chars -= cachedText.length + renderedMarkdownCharLength(cachedDoc)
-  }
+  markdownCache.set(text, doc)
 }
 
 /**
  * Return completed rendered Markdown from the shared cache without subscribing to
- * worker-completion invalidations or dispatching a render.
+ * worker-completion invalidations or dispatching a render. Selection-preserving
+ * chat renders use this to keep already-displayed DOM stable.
  */
 export function getCachedMarkdownDocument(text: string): RenderedMarkdown | undefined {
-  return lruGet(markdownCache, text) // hit re-fronts to MRU end
+  return markdownCache.get(text) // hit re-fronts to MRU end
 }
 
 /**
@@ -243,20 +238,15 @@ function ensureRender(text: string): WorkerDemand {
     // so a re-render re-dispatches -- limited, so a persistent failure still
     // caches its degraded render eventually instead of re-dispatching forever.
     if (result?.retryable && (retryCount.get(text) ?? 0) < MAX_MARKDOWN_RENDER_RETRIES) {
-      // delete+set moves this actively-retrying text to the most-recently-used end BEFORE
-      // capping. A bare set() on an existing key keeps its original insertion position, so
-      // capMapInsertionOrder could evict the very entry still bouncing through the retry
-      // loop -- resetting its count and re-granting the full budget. Moving it to MRU means
-      // the cap evicts a genuinely idle entry instead, keeping the retry bound meaningful.
+      // `lruSet` moves this actively-retrying text to the most-recently-used end
+      // before enforcing the cap. A bare set() on an existing key keeps its
+      // original insertion position and could evict the entry still bouncing
+      // through the retry loop, resetting its count and re-granting the full
+      // budget. Capping the map also stops a degraded text whose consumer later
+      // unmounts from leaking forever; evicting the oldest idle entry at worst
+      // grants it the full retry budget again on a later re-render.
       const next = (retryCount.get(text) ?? 0) + 1
-      retryCount.delete(text)
-      retryCount.set(text, next)
-      // Cap the map: entries are otherwise removed only on the final path below, so a
-      // text that degrades retryably and whose reactive consumer then unmounts (scrolled
-      // away before the version bump re-dispatches) would leak forever -- unlike the
-      // LRU cache. Evicting the insertion-order-oldest entry at worst resets a long-idle
-      // text's retry count, which just grants it the full budget again on a later re-render.
-      capMapInsertionOrder(retryCount, CACHE_MAX_SIZE)
+      lruSet(retryCount, text, next, CACHE_MAX_SIZE)
       markdownVersion.bump()
       return
     }
@@ -269,6 +259,16 @@ function ensureRender(text: string): WorkerDemand {
     cacheMarkdownDocument(text, result?.document ?? plainRenderedMarkdown(markdownSourceFallbackHtml(text)))
     markdownVersion.bump()
   }
+  // Persist only a CLEAN highlighted render for the reload warm-start: a retryable
+  // degrade or a crash (null) is not a durable result. The rendered length is checked
+  // HERE rather than inside the shared helper: each persisted artifact with a
+  // large rendered value (such as rendered Markdown here or rendered SVG in
+  // `renderMermaid.ts`) caps its own value size apart from its source key.
+  //
+  // Store the declaration of every token-style class that the document uses, not
+  // the reply's own: a reply carries only the declarations that its worker minted
+  // for the first time. A render whose dictionary this thread cannot complete is
+  // not persisted, because a reload could not colour its tokens.
   const persist = (result: MarkdownRenderResult | null): void => {
     if (result === null || result.retryable || renderedMarkdownCharLength(result.document) > PERSIST_MAX_HTML_LENGTH)
       return
@@ -340,7 +340,7 @@ export function requestMarkdownDocument(text: string, isLowPriority?: () => bool
   // registered, including on the cache-hit path.
   markdownVersion.read()
 
-  const cached = lruGet(markdownCache, text) // hit re-fronts to MRU end
+  const cached = markdownCache.get(text) // hit re-fronts to MRU end
   if (cached !== undefined)
     return cached
 

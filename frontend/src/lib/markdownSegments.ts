@@ -12,6 +12,9 @@
 /** Attribute marking a worker-emitted nested rich-block portal placeholder `<div>`. */
 export const RICH_SLOT_ATTRIBUTE = 'data-md-rich-slot'
 
+/** Maximum carousel nesting depth; a carousel fence inside a slide stays a plain code block. */
+export const CAROUSEL_MAX_DEPTH = 1
+
 export interface MarkdownMermaidSegment {
   kind: 'mermaid'
   source: string
@@ -19,21 +22,28 @@ export interface MarkdownMermaidSegment {
   open: boolean
 }
 
+export type MarkdownRichSlot = MarkdownMermaidSegment | MarkdownCarouselSegment
+
+export interface MarkdownHtmlSegment<TSlot extends MarkdownRichSlot = MarkdownRichSlot> {
+  kind: 'html'
+  html: string
+  /** Present only when a mermaid/carousel block sits inside a non-root container (e.g. listItem, blockquote). */
+  nestedSlots?: Readonly<Record<string, TSlot>>
+}
+
+/** Segments permitted inside a carousel slide (nested carousels are excluded at compile time). */
+export type MarkdownSlideSegment
+  = | MarkdownHtmlSegment<MarkdownMermaidSegment>
+    | MarkdownMermaidSegment
+
 export interface MarkdownCarouselSlide {
-  segments: readonly MarkdownSegment[]
+  segments: readonly MarkdownSlideSegment[]
 }
 
 export interface MarkdownCarouselSegment {
   kind: 'carousel'
   slides: readonly MarkdownCarouselSlide[]
   open: boolean
-}
-
-export interface MarkdownHtmlSegment {
-  kind: 'html'
-  html: string
-  /** Present only when a mermaid/carousel block sits inside a non-root container (e.g. listItem, blockquote). */
-  nestedSlots?: Readonly<Record<string, MarkdownMermaidSegment | MarkdownCarouselSegment>>
 }
 
 export type MarkdownSegment
@@ -45,7 +55,6 @@ export type RenderedMarkdown
   = | { kind: 'html', html: string }
     | { kind: 'rich', segments: readonly MarkdownSegment[] }
 
-const MAX_CAROUSEL_DEPTH = 1
 const FORBIDDEN_SLOT_KEYS = new Set(['__proto__', 'constructor', 'prototype'])
 
 /** Wrap a plain flat HTML string into the fast-path `RenderedMarkdown` union variant. */
@@ -145,7 +154,7 @@ function isValidCarouselSegment(
 ): value is MarkdownCarouselSegment {
   if (!isPlainRecord(value) || value.kind !== 'carousel')
     return false
-  if (carouselDepth >= MAX_CAROUSEL_DEPTH)
+  if (carouselDepth >= CAROUSEL_MAX_DEPTH)
     return false
   if (typeof value.open !== 'boolean' || !Array.isArray(value.slides))
     return false

@@ -8,8 +8,12 @@
  * and rect hit-testing resolve composed ranges here.
  */
 
-/** Elements inside a selection fragment that carry chrome rather than copyable text. */
-export const SKIPPED_SELECTION_SELECTOR = 'style, script, svg, [data-gutter], [data-separator], [data-no-newline], [aria-hidden="true"]'
+/**
+ * Elements inside a selection fragment that carry chrome or hidden content
+ * rather than copyable text. Inline Mermaid diagrams opt in to text selection
+ * via `data-selectable-svg` on their `<svg>` root while icon SVGs stay skipped.
+ */
+export const SKIPPED_SELECTION_SELECTOR = 'style, script, svg:not([data-selectable-svg]), [data-gutter], [data-separator], [data-no-newline], [aria-hidden="true"], [data-selection-skip], [inert]'
 
 const BLOCK_TEXT_TAGS = new Set([
   'ADDRESS',

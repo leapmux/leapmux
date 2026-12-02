@@ -3,6 +3,7 @@ import type { ToolKindRenderer } from './renderer'
 import Vote from 'lucide-solid/icons/vote'
 import { Show } from 'solid-js'
 import { pluralize } from '~/lib/plural'
+import { withBlockKeyScope } from '../../renderContext'
 import { CollapsibleContent } from '../CollapsibleContent'
 import { questionBodyMarkdown } from '../questionBody'
 import { proseMeta } from './proseResult'
@@ -44,6 +45,7 @@ export const questionRenderer: ToolKindRenderer<'question'> = {
   },
   request(call, view) {
     const markdown = questionBodyMarkdown(call.request.questions)
+    const reqContext = withBlockKeyScope(view.context, 'q-req:')
     return (
       <Show when={markdown}>
         {text => (
@@ -51,9 +53,8 @@ export const questionRenderer: ToolKindRenderer<'question'> = {
             kind="markdown-tool-result"
             text={text()}
             isCollapsed={false}
-            blockKeyPrefix="q-req:"
-            {...(view.context !== undefined
-              ? { context: view.context }
+            {...(reqContext !== undefined
+              ? { context: reqContext }
               : {})}
           />
         )}
@@ -62,6 +63,7 @@ export const questionRenderer: ToolKindRenderer<'question'> = {
   },
   result(call, view) {
     const text = resultMarkdown(call.result)
+    const resContext = withBlockKeyScope(view.context, 'q-res:')
     return (
       <Show when={text}>
         {answers => (
@@ -70,9 +72,8 @@ export const questionRenderer: ToolKindRenderer<'question'> = {
             kind="markdown-tool-result"
             text={answers()}
             isCollapsed={false}
-            blockKeyPrefix="q-res:"
-            {...(view.context !== undefined
-              ? { context: view.context }
+            {...(resContext !== undefined
+              ? { context: resContext }
               : {})}
           />
         )}

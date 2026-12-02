@@ -5,6 +5,7 @@ import { createMarkdownProcessor, renderPlainOrSource, renderWithPlainFallback }
 import { collectNewSyntaxStyles } from './syntaxStyleClass'
 import { loadSyntaxPair } from './syntaxThemes'
 import { createPairKeyedCache } from './syntaxThemeState'
+import { installSerializedWorkerHandler } from './workerMessageQueue'
 
 // ---------------------------------------------------------------------------
 // Markdown render worker
@@ -125,33 +126,8 @@ export async function answerMarkdownRequest(msg: MarkdownRenderRequest): Promise
   }
 }
 
-/** Render one request and post its reply. */
-async function renderAndReply(msg: MarkdownRenderRequest): Promise<void> {
-  globalThis.postMessage(await answerMarkdownRequest(msg))
-}
-
-/**
- * Settles once the request that arrived last is finished, whether its reply was
- * posted or not. Each request starts only then, so this worker renders one
- * request at a time and answers in arrival order.
- *
- * The client depends on that order. It charges its time budget to the request at
- * the front of its queue (see `createWorkerClient`), so a request must not wait
- * for a theme or WASM load while a later one parses. If it did, the later parse
- * would use up the budget of the earlier request, and the client would fail the
- * earlier request in its place.
- */
-let previousReply: Promise<void> = Promise.resolve()
-
-globalThis.onmessage = (e: MessageEvent<MarkdownRenderRequest>): Promise<void> | undefined => {
-  const msg = e.data
-  if (msg.type !== 'render')
-    return undefined
-  const reply = previousReply.then(() => renderAndReply(msg))
-  // A rejection leaves this request without a reply, but must not stop the
-  // requests behind it.
-  previousReply = reply.catch((error: unknown) => {
-    console.error('[markdownWorker] a render failed before its reply was posted:', error)
-  })
-  return reply
-}
+installSerializedWorkerHandler<MarkdownRenderRequest, MarkdownRenderResponse>(
+  'render',
+  'markdownWorker',
+  answerMarkdownRequest,
+)

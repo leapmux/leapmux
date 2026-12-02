@@ -27,7 +27,7 @@ import {
 } from '~/generated/contracts/design-tokens'
 import { DEFAULT_MONO_FONT_FAMILY } from '~/lib/fontStack'
 import { blendedCodeTint, blendedTint, CODE_BLOCK_TINT_PERCENT, CODE_CARD_TINT_PERCENT, opaqueCodeTint } from '~/styles/codePalette'
-import { DIAGRAM_STATIC_VARS, diagramVarsForVariant } from '~/styles/diagramPalette'
+import { DIAGRAM_ROOT_STATIC_VARS, DIAGRAM_SURFACE_VARS, diagramVarsForVariant } from '~/styles/diagramPalette'
 import { DIFF_TINT } from '~/styles/diffTint'
 import { declareAppLayers } from '~/styles/layers'
 import { ALL_VARIANTS, DARK_VARIANTS, LIGHT_VARIANTS, resolveVariant } from '~/styles/themes'
@@ -289,7 +289,8 @@ globalStyle('html', {
     ...LIGHT_ELEVATION_VARS,
 
     // Pele diagram tokens derived for the default light palette.
-    ...DIAGRAM_STATIC_VARS,
+    ...DIAGRAM_ROOT_STATIC_VARS,
+    ...DIAGRAM_SURFACE_VARS,
     ...diagramVarsForVariant(resolveVariant(defaultTheme, undefined, 'light')),
 
     // Crisp fast transition curve shared with the documentation site.
@@ -350,7 +351,7 @@ for (const variant of LIGHT_VARIANTS) {
         ...variant.palette,
         ...DERIVED_COLOR_VARS,
         ...LIGHT_ELEVATION_VARS,
-        ...DIAGRAM_STATIC_VARS,
+        ...DIAGRAM_SURFACE_VARS,
         ...diagramVarsForVariant(variant),
       },
     },
@@ -365,7 +366,7 @@ for (const variant of DARK_VARIANTS) {
         ...variant.palette,
         ...DERIVED_COLOR_VARS,
         ...DARK_ELEVATION_VARS,
-        ...DIAGRAM_STATIC_VARS,
+        ...DIAGRAM_SURFACE_VARS,
         ...diagramVarsForVariant(variant),
       },
     },

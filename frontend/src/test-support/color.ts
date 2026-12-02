@@ -9,7 +9,7 @@
 // tell two fills apart. Each one's doc comment states when to reach for it.
 
 import type { Rgb } from '~/styles/colorMath'
-import { parseColor } from '~/styles/colorMath'
+import { parseColor, rgbToHex, srgbChannelToLinear } from '~/styles/colorMath'
 
 /**
  * `color-mix(in srgb, fg <pct>, bg)`, as a hex string.
@@ -26,7 +26,11 @@ export function mixOver(fg: string, pct: string, bg: string): string {
   ]
   if (!f || !b)
     throw new Error(`cannot mix ${fg} over ${bg}`)
-  return `#${f.map((c, i) => Math.round(c * p + b[i]! * (1 - p)).toString(16).padStart(2, '0')).join('')}`
+  return rgbToHex([
+    Math.round(f[0] * p + b[0] * (1 - p)),
+    Math.round(f[1] * p + b[1] * (1 - p)),
+    Math.round(f[2] * p + b[2] * (1 - p)),
+  ])
 }
 
 /**
@@ -55,16 +59,10 @@ export function colorDistance(a: string, b: string): number {
 
 /** One colour in CIE Lab, D65. */
 function toLab([r, g, b]: Rgb): [number, number, number] {
-  const linear = (v: number) => {
-    const s = v / 255
-    return s <= 0.04045
-      ? s / 12.92
-      : ((s + 0.055) / 1.055) ** 2.4
-  }
   const [lr, lg, lb] = [
-    linear(r),
-    linear(g),
-    linear(b),
+    srgbChannelToLinear(r),
+    srgbChannelToLinear(g),
+    srgbChannelToLinear(b),
   ]
   // sRGB to XYZ, then normalised by the D65 white point.
   const x = (lr * 0.4124 + lg * 0.3576 + lb * 0.1805) / 0.95047

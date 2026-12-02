@@ -103,7 +103,7 @@ export function agentRunStatesOutcome(run: AgentRun): boolean {
 }
 
 /** Render an agent's status, identifying fields, and formatted report or launch prompt. */
-export function AgentResultBody(props: { source: AgentRun, context?: ToolResultRenderContext, blockKeyPrefix?: string }): JSX.Element {
+export function AgentResultBody(props: { source: AgentRun, context?: ToolResultRenderContext }): JSX.Element {
   const collapsed = useCollapsedFlag({
     text: () => props.source.body,
     expanded: () => getToolResultExpanded(props.context),
@@ -131,9 +131,6 @@ export function AgentResultBody(props: { source: AgentRun, context?: ToolResultR
           isCollapsed={collapsed()}
           {...(props.context !== undefined
             ? { context: props.context }
-            : {})}
-          {...(props.blockKeyPrefix !== undefined
-            ? { blockKeyPrefix: props.blockKeyPrefix }
             : {})}
         />
       </Show>

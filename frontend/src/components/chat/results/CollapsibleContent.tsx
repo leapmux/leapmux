@@ -51,8 +51,6 @@ export interface CollapsibleContentProps {
    * the worker in every mode; see markdownDocumentForContext.
    */
   context?: MarkdownRenderContext
-  /** Prefix disambiguating per-block UI state keys across sibling Markdown bodies in one row. */
-  blockKeyPrefix?: string
 }
 
 /** The kinds that limit their display text; see limitTextForDisplay. */
@@ -80,9 +78,6 @@ export function CollapsibleContent(props: CollapsibleContentProps): JSX.Element 
           class={`${toolResultContent}${collapsedClassFor(props.isCollapsed)}`}
           outputPreview={props.outputPreview === true}
           context={props.context}
-          {...(props.blockKeyPrefix !== undefined
-            ? { blockKeyPrefix: props.blockKeyPrefix }
-            : {})}
         />
       </Match>
       <Match when={props.kind !== 'markdown-tool-result'

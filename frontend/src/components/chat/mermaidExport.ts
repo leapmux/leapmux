@@ -1,6 +1,9 @@
+import { saveBytesFile } from '~/lib/fileDownload'
 import { DIAGRAM_LINK_ATTRIBUTE, DIAGRAM_LOCAL_LINK_ATTRIBUTE } from '~/lib/mermaidProtocol'
+import { cssColor4ToSrgb, rgbToHex } from '~/styles/colorMath'
 
 const SVG_NS = 'http://www.w3.org/2000/svg'
+const XMLNS_NS = 'http://www.w3.org/2000/xmlns/'
 const COLOR_PROPS = new Set([
   'fill',
   'stroke',
@@ -9,17 +12,68 @@ const COLOR_PROPS = new Set([
   'background',
   'background-color',
 ])
+const LIVE_COMPUTED_COLOR_FN_RE = /(?:color-mix|light-dark|hwb)\(/i
+const CSS_COLOR4_FN_RE = /(?:oklab|oklch|lab|lch|color)\(/i
+const RGB_SPACE_RE = /^rgba?\(\s*[^\s,/)]+\s+[^\s,/)]+\s+[^\s,/)]+(?:\s*\/\s*[^\s)]+)?\s*\)$/i
 const MAX_VAR_RESOLVE_DEPTH = 8
 
+let colorProbeCtx: CanvasRenderingContext2D | null | undefined
+
 /**
- * Find the matching closing parenthesis index for `openIdx` (`(`) while
- * respecting nested parentheses and quoted strings.
+ * Fallback sRGB rasterization for CSS Color 4 formats not handled directly by
+ * `cssColor4ToSrgb` (such as `lab()`, `lch()`, and `color(display-p3 ...)`).
+ * Returns `undefined` when Canvas 2D is unavailable or `value` is not a valid color.
  */
-function findMatchingParen(input: string, openIdx: number): number {
+function canvasColorToSrgb(value: string): string | undefined {
+  if (colorProbeCtx === undefined) {
+    try {
+      const canvas = document.createElement('canvas')
+      canvas.width = 1
+      canvas.height = 1
+      colorProbeCtx = canvas.getContext('2d', { willReadFrequently: true })
+    }
+    catch {
+      colorProbeCtx = null
+    }
+  }
+  const ctx = colorProbeCtx
+  if (!ctx)
+    return undefined
+
+  try {
+    ctx.fillStyle = '#010203'
+    ctx.fillStyle = value
+    if (ctx.fillStyle === '#010203')
+      return undefined
+    ctx.clearRect(0, 0, 1, 1)
+    ctx.fillRect(0, 0, 1, 1)
+    const [r, g, b, a] = ctx.getImageData(0, 0, 1, 1).data
+    if (r === undefined || g === undefined || b === undefined || a === undefined)
+      return undefined
+    if (a === 255)
+      return rgbToHex([r, g, b])
+    const alpha = Math.round((a / 255) * 10000) / 10000
+    return `rgba(${r}, ${g}, ${b}, ${alpha})`
+  }
+  catch {
+    return undefined
+  }
+}
+
+/**
+ * Scan a CSS value/expression while tracking nested parentheses and quoted
+ * strings (with backslash escapes). Invokes `onChar(ch, index, depth)` on
+ * every unquoted character; returning `true` stops the scan early.
+ */
+function scanCssTokens(
+  input: string,
+  start: number,
+  onChar: (ch: string, index: number, depth: number) => boolean | void,
+): void {
   let depth = 0
   let quote: '"' | '\'' | null = null
-  for (let i = openIdx; i < input.length; i++) {
-    const ch = input[i]
+  for (let i = start; i < input.length; i++) {
+    const ch = input[i]!
     if (quote !== null) {
       if (ch === '\\') {
         i++
@@ -33,52 +87,47 @@ function findMatchingParen(input: string, openIdx: number): number {
       quote = ch
       continue
     }
-    if (ch === '(') {
+    if (ch === '(')
       depth++
-    }
-    else if (ch === ')') {
+    else if (ch === ')')
       depth--
-      if (depth === 0)
-        return i
-    }
+    if (onChar(ch, i, depth) === true)
+      return
   }
-  return -1
+}
+
+/** Find the matching closing parenthesis index for `openIdx` (`(`). */
+function findMatchingParen(input: string, openIdx: number): number {
+  let match = -1
+  scanCssTokens(input, openIdx, (ch, index, depth) => {
+    if (ch === ')' && depth === 0) {
+      match = index
+      return true
+    }
+    return false
+  })
+  return match
 }
 
 /** Split `var(--name, fallback)` inner args at the first top-level comma. */
 function splitVarArgs(inner: string): { name: string, fallback: string | undefined } {
-  let depth = 0
-  let quote: '"' | '\'' | null = null
-  for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i]
-    if (quote !== null) {
-      if (ch === '\\') {
-        i++
-        continue
-      }
-      if (ch === quote)
-        quote = null
-      continue
+  let commaIdx = -1
+  scanCssTokens(inner, 0, (ch, index, depth) => {
+    if (ch === ',' && depth === 0) {
+      commaIdx = index
+      return true
     }
-    if (ch === '"' || ch === '\'') {
-      quote = ch
-    }
-    else if (ch === '(') {
-      depth++
-    }
-    else if (ch === ')') {
-      depth--
-    }
-    else if (ch === ',' && depth === 0) {
-      return {
-        name: inner.slice(0, i).trim(),
-        fallback: inner.slice(i + 1).trim(),
-      }
+    return false
+  })
+  if (commaIdx === -1) {
+    return {
+      name: inner.trim(),
+      fallback: undefined,
     }
   }
   return {
-    name: inner.trim(),
-    fallback: undefined,
+    name: inner.slice(0, commaIdx).trim(),
+    fallback: inner.slice(commaIdx + 1).trim(),
   }
 }
 
@@ -123,8 +172,6 @@ function resolveCssVarExpressions(
 function splitStyleDeclarations(styleText: string): Array<{ prop: string, val: string }> {
   const decls: Array<{ prop: string, val: string }> = []
   let start = 0
-  let depth = 0
-  let quote: '"' | '\'' | null = null
 
   const pushSlice = (end: number) => {
     const raw = styleText.slice(start, end).trim()
@@ -139,33 +186,36 @@ function splitStyleDeclarations(styleText: string): Array<{ prop: string, val: s
       decls.push({ prop, val })
   }
 
-  for (let i = 0; i < styleText.length; i++) {
-    const ch = styleText[i]
-    if (quote !== null) {
-      if (ch === '\\') {
-        i++
-        continue
-      }
-      if (ch === quote)
-        quote = null
-      continue
+  scanCssTokens(styleText, 0, (ch, index, depth) => {
+    if (ch === ';' && depth === 0) {
+      pushSlice(index)
+      start = index + 1
     }
-    if (ch === '"' || ch === '\'') {
-      quote = ch
-    }
-    else if (ch === '(') {
-      depth++
-    }
-    else if (ch === ')') {
-      depth--
-    }
-    else if (ch === ';' && depth === 0) {
-      pushSlice(i)
-      start = i + 1
-    }
-  }
+  })
   pushSlice(styleText.length)
   return decls
+}
+
+function resolveCssPropertyValue(
+  propLower: string,
+  rawVal: string,
+  elComputed: CSSStyleDeclaration,
+  rootComputed: CSSStyleDeclaration,
+): string {
+  let resolved = resolveCssVarExpressions(rawVal, elComputed, rootComputed)
+  if (!COLOR_PROPS.has(propLower))
+    return resolved
+  if (LIVE_COMPUTED_COLOR_FN_RE.test(resolved)) {
+    const computedProp = propLower === 'background'
+      ? 'background-color'
+      : propLower
+    const liveProp = elComputed.getPropertyValue(computedProp).trim()
+    if (liveProp && !liveProp.includes('var(') && !LIVE_COMPUTED_COLOR_FN_RE.test(liveProp))
+      resolved = liveProp
+  }
+  if (CSS_COLOR4_FN_RE.test(resolved) || RGB_SPACE_RE.test(resolved))
+    resolved = cssColor4ToSrgb(resolved) ?? canvasColorToSrgb(resolved) ?? resolved
+  return resolved
 }
 
 function parseViewBox(svgEl: SVGSVGElement): { x: number, y: number, w: number, h: number } | null {
@@ -190,9 +240,10 @@ function parseViewBox(svgEl: SVGSVGElement): { x: number, y: number, w: number, 
 
 /**
  * Serialize `svgEl` into a standalone XML SVG string. Resolves every `--pele-*`
- * and `--_*` CSS custom property in inline styles and presentation attributes
- * to concrete computed values, strips interactive diagram-link attributes, and
- * prepends a `viewBox`-sized backdrop `<rect>` so dark-theme exports stay
+ * and `--_*` CSS custom property and browser-computed color function in inline
+ * styles and presentation attributes to concrete computed values, strips
+ * interactive diagram-link attributes while preserving the root `<svg>` role,
+ * and prepends a `viewBox`-sized backdrop `<rect>` so dark-theme exports stay
  * legible in external viewers.
  */
 export function resolveSvgCssVariables(svgEl: SVGSVGElement): string {
@@ -218,7 +269,10 @@ export function resolveSvgCssVariables(svgEl: SVGSVGElement): string {
 
     cloneEl.removeAttribute(DIAGRAM_LINK_ATTRIBUTE)
     cloneEl.removeAttribute(DIAGRAM_LOCAL_LINK_ATTRIBUTE)
-    cloneEl.removeAttribute('role')
+    // Preserve document-level accessibility role on the root `<svg>`; strip
+    // interactive `role="link"` / `tabindex` only from inner diagram wrappers.
+    if (i > 0)
+      cloneEl.removeAttribute('role')
     cloneEl.removeAttribute('tabindex')
 
     const styleAttr = cloneEl.getAttribute('style')
@@ -228,12 +282,7 @@ export function resolveSvgCssVariables(svgEl: SVGSVGElement): string {
         // Drop private Pele custom-property definitions once resolved into real properties.
         if (prop.startsWith('--'))
           continue
-        let resolvedVal = resolveCssVarExpressions(val, elComputed, rootComputed)
-        if (COLOR_PROPS.has(prop.toLowerCase()) && resolvedVal.includes('color-mix(')) {
-          const liveProp = elComputed.getPropertyValue(prop).trim()
-          if (liveProp && !liveProp.includes('var(') && !liveProp.includes('color-mix('))
-            resolvedVal = liveProp
-        }
+        const resolvedVal = resolveCssPropertyValue(prop.toLowerCase(), val, elComputed, rootComputed)
         if (resolvedVal)
           resolvedDecls.push(`${prop}:${resolvedVal}`)
       }
@@ -245,20 +294,14 @@ export function resolveSvgCssVariables(svgEl: SVGSVGElement): string {
 
     for (const { name, value: attrVal } of Array.from(cloneEl.attributes)) {
       const lowerName = name.toLowerCase()
-      if (
-        lowerName === 'style'
-        || lowerName.startsWith('aria-')
-        || lowerName.startsWith('data-')
-        || !attrVal.includes('var(')
-      ) {
+      if (lowerName === 'style' || lowerName.startsWith('aria-') || lowerName.startsWith('data-'))
         continue
-      }
-      let resolved = resolveCssVarExpressions(attrVal, elComputed, rootComputed)
-      if (COLOR_PROPS.has(lowerName) && resolved.includes('color-mix(')) {
-        const liveProp = elComputed.getPropertyValue(lowerName).trim()
-        if (liveProp && !liveProp.includes('var(') && !liveProp.includes('color-mix('))
-          resolved = liveProp
-      }
+      const needsVar = attrVal.includes('var(')
+      const needsComputedColor = COLOR_PROPS.has(lowerName)
+        && (LIVE_COMPUTED_COLOR_FN_RE.test(attrVal) || CSS_COLOR4_FN_RE.test(attrVal) || RGB_SPACE_RE.test(attrVal))
+      if (!needsVar && !needsComputedColor)
+        continue
+      const resolved = resolveCssPropertyValue(lowerName, attrVal, elComputed, rootComputed)
       if (resolved)
         cloneEl.setAttribute(name, resolved)
       else
@@ -266,11 +309,18 @@ export function resolveSvgCssVariables(svgEl: SVGSVGElement): string {
     }
   }
 
-  if (!clone.getAttribute('xmlns'))
-    clone.setAttribute('xmlns', SVG_NS)
+  // Use the XMLNS namespace when setting `xmlns` on DOM-created SVGs so strict
+  // XML serializers (such as jsdom/w3c-xmlserializer) never emit duplicate
+  // `xmlns` attributes.
+  if (!clone.hasAttribute('xmlns'))
+    clone.setAttributeNS(XMLNS_NS, 'xmlns', SVG_NS)
 
-  const resolvedBg = resolveCssVarExpressions('var(--pele-bg, var(--card, #ffffff))', rootComputed, rootComputed).trim()
-    || '#ffffff'
+  const resolvedBg = resolveCssPropertyValue(
+    'background-color',
+    'var(--pele-bg, var(--card, #ffffff))',
+    rootComputed,
+    rootComputed,
+  ).trim() || '#ffffff'
   const box = parseViewBox(clone)
   if (box) {
     const backdrop = document.createElementNS(SVG_NS, 'rect')
@@ -285,17 +335,40 @@ export function resolveSvgCssVariables(svgEl: SVGSVGElement): string {
   return new XMLSerializer().serializeToString(clone)
 }
 
-/** Trigger a browser download of `svgEl` as a standalone resolved `.svg` file. */
+/**
+ * Trigger a download/save of `svgEl` as a standalone resolved `.svg` file.
+ * Routes through `platformBridge.fileSave*` in the Tauri desktop app and
+ * safe Blob download (with 1-second revocation delay) in browsers.
+ */
 export function downloadMermaidSvg(svgEl: SVGSVGElement, filename = 'diagram.svg'): void {
   const svgString = resolveSvgCssVariables(svgEl)
-  const blob = new Blob([svgString], { type: 'image/svg+xml;charset=utf-8' })
-  const url = URL.createObjectURL(blob)
-  const link = document.createElement('a')
-  link.href = url
-  link.download = filename
-  link.rel = 'noopener'
-  document.body.appendChild(link)
-  link.click()
-  link.remove()
-  setTimeout(() => URL.revokeObjectURL(url), 0)
+  const bytes = new TextEncoder().encode(svgString)
+  void saveBytesFile(bytes, filename, 'image/svg+xml;charset=utf-8').catch(() => {})
+}
+
+/**
+ * Stage serialized sanitized SVG markup off-screen inside `hostParent` (so
+ * subtree `[data-theme]` custom properties inherit cleanly) and download the
+ * resolved `.svg` file. Used when downloading while the diagram card is in
+ * Source view and no live `<svg>` is mounted.
+ */
+export function downloadMermaidSvgMarkup(
+  svgMarkup: string,
+  hostParent: HTMLElement | undefined,
+  filename = 'diagram.svg',
+): void {
+  const host = document.createElement('div')
+  host.style.position = 'fixed'
+  host.style.left = '-99999px'
+  host.style.visibility = 'hidden'
+  host.innerHTML = svgMarkup
+  ;(hostParent ?? document.body).appendChild(host)
+  try {
+    const offscreenSvg = host.querySelector<SVGSVGElement>('svg')
+    if (offscreenSvg)
+      downloadMermaidSvg(offscreenSvg, filename)
+  }
+  finally {
+    host.remove()
+  }
 }

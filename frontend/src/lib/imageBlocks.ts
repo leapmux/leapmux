@@ -173,10 +173,11 @@ export function parseImageBlock(block: ContentBlock): ImageBlockSource | null {
  * MIME types LeapMux renders inline.
  *
  * The list defines supported image formats alongside the shared size limit.
- * PanZoomImage supplies a blob URL to an img element.
- * That element prevents SVG scripts and external resource loads.
- *
- * Both transcript previews and the file viewer use PanZoomImage for SVG images.
+ * Inline transcript previews (`ImageResultView`) render through `<img>` with
+ * `data:` URLs, while the image tab (`ChatImageViewer`) and file viewer
+ * (`ImageFileView`) render through `PanZoomImage` with blob URLs on an `<img>`.
+ * Because every path uses `<img>` rather than inline `<svg>`, browsers disable
+ * SVG scripts and external resource loads.
  *
  * The raster-header decoder cannot determine SVG dimensions.
  * An SVG without supplied dimensions needs measurement after loading, which can adjust the scroll position.

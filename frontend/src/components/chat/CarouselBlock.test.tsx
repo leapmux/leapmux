@@ -1,4 +1,3 @@
-import type { MarkdownLocalLinkContextValue } from './markdownLocalLinks'
 import type { MarkdownRenderContext } from './renderContext'
 import type { LocalMarkdownImageLease } from '~/lib/localMarkdownImages'
 import type { MarkdownCarouselSlide } from '~/lib/markdownSegments'
@@ -18,9 +17,17 @@ import { RICH_SLOT_ATTRIBUTE } from '~/lib/markdownSegments'
 import * as reducedMotion from '~/lib/prefersReducedMotion'
 import { _resetMermaidCache } from '~/lib/renderMermaid'
 import { holdWorkerReplies, recordWorkerRequests, settleWorkerReplies } from '~/test-support/fakeWorker'
+import {
+  installControllableIntersectionObserver,
+  removeControllableIntersectionObserver,
+  triggerIntersectionEntries,
+} from '~/test-support/intersectionObserverStub'
+import { makeLocalLinkContext } from '~/test-support/markdownTestHelpers'
 import { stubBoundingRect } from '~/test-support/pointer'
+import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
 import { CarouselBlock } from './CarouselBlock'
 import * as carouselStyles from './CarouselBlock.css'
+import { markdownHtmlSegment } from './markdownEditor/markdownContent.css'
 import { MarkdownLocalLinkProvider } from './markdownLocalLinks'
 import { createRenderReadinessScope } from './renderReadiness'
 
@@ -49,131 +56,6 @@ function mermaidSlide(source: string): MarkdownCarouselSlide {
   }
 }
 
-function makeLocalLinkContext(
-  overrides: Partial<MarkdownLocalLinkContextValue> = {},
-): MarkdownLocalLinkContextValue {
-  return {
-    workerId: 'w-1',
-    baseDir: '/repo/docs',
-    workingDir: '/repo',
-    homeDir: '/home/alice',
-    flavor: 'posix',
-    onActivate: vi.fn(),
-    ...overrides,
-  }
-}
-
-interface FakeResizeObserverRecord {
-  callback: ResizeObserverCallback
-  targets: Set<Element>
-  trigger: (target: Element, height: number, width?: number) => void
-}
-
-function installFakeResizeObserver(): FakeResizeObserverRecord[] {
-  const records: FakeResizeObserverRecord[] = []
-  class FakeResizeObserver {
-    private readonly record: FakeResizeObserverRecord
-    constructor(callback: ResizeObserverCallback) {
-      const targets = new Set<Element>()
-      this.record = {
-        callback,
-        targets,
-        trigger: (target, height, width = 400) => {
-          if (!targets.has(target))
-            return
-          const entry = {
-            target,
-            contentRect: {
-              x: 0,
-              y: 0,
-              width,
-              height,
-              top: 0,
-              right: width,
-              bottom: height,
-              left: 0,
-              toJSON: () => ({}),
-            } as DOMRectReadOnly,
-            borderBoxSize: [
-              { blockSize: height, inlineSize: width },
-            ],
-            contentBoxSize: [
-              { blockSize: height, inlineSize: width },
-            ],
-            devicePixelContentBoxSize: [],
-          } as unknown as ResizeObserverEntry
-          callback([entry], this as unknown as ResizeObserver)
-        },
-      }
-      records.push(this.record)
-    }
-
-    observe(target: Element) {
-      this.record.targets.add(target)
-    }
-
-    unobserve(target: Element) {
-      this.record.targets.delete(target)
-    }
-
-    disconnect() {
-      this.record.targets.clear()
-    }
-  }
-  vi.stubGlobal('ResizeObserver', FakeResizeObserver)
-  vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
-    cb(0)
-    return 1
-  })
-  vi.stubGlobal('cancelAnimationFrame', () => {})
-  return records
-}
-
-interface FakeIntersectionObserverRecord {
-  callback: IntersectionObserverCallback
-  targets: Set<Element>
-  emit: (entries: Array<{ target: Element, isIntersecting: boolean, intersectionRatio: number }>) => void
-}
-
-function installFakeIntersectionObserver(): FakeIntersectionObserverRecord[] {
-  const records: FakeIntersectionObserverRecord[] = []
-  class FakeIntersectionObserver {
-    private readonly record: FakeIntersectionObserverRecord
-    constructor(callback: IntersectionObserverCallback) {
-      const targets = new Set<Element>()
-      this.record = {
-        callback,
-        targets,
-        emit: (entries) => {
-          callback(
-            entries as unknown as IntersectionObserverEntry[],
-            this as unknown as IntersectionObserver,
-          )
-        },
-      }
-      records.push(this.record)
-    }
-
-    observe(target: Element) {
-      this.record.targets.add(target)
-    }
-
-    unobserve(target: Element) {
-      this.record.targets.delete(target)
-    }
-
-    disconnect() {
-      this.record.targets.clear()
-    }
-
-    takeRecords() {
-      return []
-    }
-  }
-  vi.stubGlobal('IntersectionObserver', FakeIntersectionObserver)
-  return records
-}
-
 function stubClientWidth(el: HTMLElement, getWidth: () => number): void {
   Object.defineProperty(el, 'clientWidth', {
     configurable: true,
@@ -182,7 +64,10 @@ function stubClientWidth(el: HTMLElement, getWidth: () => number): void {
 }
 
 describe('CarouselBlock', () => {
+  let originalResizeObserver: typeof ResizeObserver
+
   beforeEach(() => {
+    originalResizeObserver = globalThis.ResizeObserver
     _resetMermaidCache()
     vi.spyOn(reducedMotion, 'prefersReducedMotion').mockReturnValue(false)
   })
@@ -190,7 +75,9 @@ describe('CarouselBlock', () => {
   afterEach(() => {
     dismissActiveTooltip()
     vi.useRealTimers()
+    removeControllableIntersectionObserver()
     vi.unstubAllGlobals()
+    globalThis.ResizeObserver = originalResizeObserver
     vi.restoreAllMocks()
   })
 
@@ -215,7 +102,7 @@ describe('CarouselBlock', () => {
     singleDone.unmount()
 
     // Open streaming 0-slide -> 1-slide -> 2-slide resizes cleanly via inner-wrapper ResizeObserver.
-    const observers = installFakeResizeObserver()
+    installControllableResizeObserver()
     const [slides, setSlides] = createSignal<MarkdownCarouselSlide[]>([])
     const streaming = render(() => (
       <CarouselBlock slides={slides()} open={true} blockKey="c:stream" />
@@ -234,8 +121,8 @@ describe('CarouselBlock', () => {
     expect(slide0.getAttribute('aria-hidden')).toBeNull()
 
     const inner0 = streaming.container.querySelector('[data-carousel-slide-inner="0"]') as HTMLElement
-    for (const ro of observers)
-      ro.trigger(inner0, 145)
+    stubBoundingRect(inner0, 400, 145)
+    triggerResizeObserverForSync(inner0)
     expect(track.style.height).toBe('145px')
 
     setSlides([
@@ -246,8 +133,8 @@ describe('CarouselBlock', () => {
     const slide1 = streaming.container.querySelector('[data-carousel-slide="1"]') as HTMLElement
     expect(slide1.inert).toBe(true)
     expect(slide1.getAttribute('aria-hidden')).toBe('true')
-    for (const ro of observers)
-      ro.trigger(inner0, 210)
+    stubBoundingRect(inner0, 400, 210)
+    triggerResizeObserverForSync(inner0)
     expect(track.style.height).toBe('210px')
   })
 
@@ -282,7 +169,7 @@ describe('CarouselBlock', () => {
 
     fireEvent.click(container.querySelector('button[aria-label="Next slide"]')!)
     expect(container.textContent).toContain('2 / 3')
-    expect(setBlockUiState).toHaveBeenCalledWith('c:nav', '1', { affectsHeight: true })
+    expect(setBlockUiState).toHaveBeenCalledWith('c:nav', '1')
     expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 400, behavior: 'smooth' })
     expect(scrollIntoViewSpy).not.toHaveBeenCalled()
     expect((container.querySelector('[data-carousel-slide="0"]') as HTMLElement).inert).toBe(true)
@@ -290,7 +177,7 @@ describe('CarouselBlock', () => {
 
     fireEvent.click(container.querySelector('button[aria-label="Previous slide"]')!)
     expect(container.textContent).toContain('1 / 3')
-    expect(setBlockUiState).toHaveBeenLastCalledWith('c:nav', '0', { affectsHeight: true })
+    expect(setBlockUiState).toHaveBeenLastCalledWith('c:nav', '0')
     expect(scrollToSpy).toHaveBeenLastCalledWith({ left: 0, behavior: 'smooth' })
     expect(scrollIntoViewSpy).not.toHaveBeenCalled()
     expect((container.querySelector('[data-carousel-slide="0"]') as HTMLElement).inert).toBe(false)
@@ -337,8 +224,8 @@ describe('CarouselBlock', () => {
 
   it('restores scrollLeft on virtualized remount before enabling IntersectionObserver writes, holds scroll lock with debounced settle and ceiling, reconciles interrupted scrolls, and cancels stale timers', () => {
     vi.useFakeTimers()
-    const resizeObservers = installFakeResizeObserver()
-    const intersectionObservers = installFakeIntersectionObserver()
+    installControllableResizeObserver()
+    installControllableIntersectionObserver()
     const setBlockUiState = vi.fn()
     let width = 0
 
@@ -370,22 +257,22 @@ describe('CarouselBlock', () => {
     const slide1 = container.querySelector('[data-carousel-slide="1"]') as HTMLElement
 
     // Before first non-zero width restoration, premature IO for slide 0 must NOT clobber persisted index 2.
-    const io = intersectionObservers.at(-1)!
-    io.emit([
+    triggerIntersectionEntries([
       { target: slide0, isIntersecting: true, intersectionRatio: 0.9 },
     ])
     expect(container.textContent).toContain('3 / 4')
 
     // First non-zero width restores scrollLeft = 2 * 400 = 800 and enables IO writes.
     width = 400
-    for (const ro of resizeObservers)
-      ro.trigger(track, 200, 400)
+    stubBoundingRect(track, 400, 200)
+    triggerResizeObserverForSync(track)
+    vi.advanceTimersToNextFrame()
     expect(track.scrollLeft).toBe(800)
 
     // Jump from slide 2 -> slide 0 (programmatic lock held across intermediate slide 1).
     fireEvent.click(container.querySelector('button[aria-label="Go to slide 1"]')!)
     expect(container.textContent).toContain('1 / 4')
-    io.emit([
+    triggerIntersectionEntries([
       { target: slide1, isIntersecting: true, intersectionRatio: 0.85 },
     ])
     expect(container.textContent).toContain('1 / 4')
@@ -396,7 +283,7 @@ describe('CarouselBlock', () => {
       track.dispatchEvent(new Event('scroll'))
     }
     // Still locked at 1000ms: intermediate slide 1 intersection is still ignored.
-    io.emit([
+    triggerIntersectionEntries([
       { target: slide1, isIntersecting: true, intersectionRatio: 0.85 },
     ])
     expect(container.textContent).toContain('1 / 4')
@@ -406,7 +293,7 @@ describe('CarouselBlock', () => {
     vi.advanceTimersByTime(150)
     expect(container.textContent).toContain('2 / 4')
     expect(slide1.inert).toBe(false)
-    expect(setBlockUiState).toHaveBeenLastCalledWith('c:remount', '1', { affectsHeight: true })
+    expect(setBlockUiState).toHaveBeenLastCalledWith('c:remount', '1')
 
     // Consecutive jumps cancel prior timers, and ceiling releases at 2500ms even if scroll keeps firing.
     fireEvent.click(container.querySelector('button[aria-label="Go to slide 4"]')!)
@@ -435,7 +322,7 @@ describe('CarouselBlock', () => {
   })
 
   it('locks active-slide height immediately in standalone views, collapses inactive slides until initialSettled on chat rows, handles async Slide 0 readiness, resizes deferred slides, and permanently latches initialSettled', async () => {
-    const resizeObservers = installFakeResizeObserver()
+    installControllableResizeObserver()
 
     // 1. Standalone view (no readiness): initialSettled starts true, height locks immediately (capped at 480px).
     const standalone = render(() => (
@@ -452,8 +339,8 @@ describe('CarouselBlock', () => {
     const stTrack = standalone.container.querySelector('[data-carousel-track]') as HTMLElement
     const stSlide1 = standalone.container.querySelector('[data-carousel-slide="1"]') as HTMLElement
     expect(stSlide1.classList.contains(carouselStyles.slideCollapsed)).toBe(false)
-    for (const ro of resizeObservers)
-      ro.trigger(stInner0, 620)
+    stubBoundingRect(stInner0, 400, 620)
+    triggerResizeObserverForSync(stInner0)
     expect(stTrack.style.height).toBe('480px')
     standalone.unmount()
 
@@ -577,8 +464,8 @@ describe('CarouselBlock', () => {
 
       // Navigating to deferred slide 2 and resizing its inner wrapper updates trackHeight.
       fireEvent.click(asyncRow.container.querySelector('button[aria-label="Go to slide 3"]')!)
-      for (const ro of resizeObservers)
-        ro.trigger(inner2, 310)
+      stubBoundingRect(inner2, 400, 310)
+      triggerResizeObserverForSync(inner2)
       expect(track.style.height).toBe('310px')
       asyncRow.unmount()
     }
@@ -742,16 +629,19 @@ describe('CarouselBlock', () => {
 
       expect(dialog.textContent).toContain('3 of 3 slides')
       const searchInput = dialog.querySelector('input[placeholder="Search slides…"]') as HTMLInputElement
+      const slide2CardBefore = dialog.querySelector('section[aria-label="Slide 2 of 3"]')
 
-      // Matches HTML slide text.
+      // Matches HTML slide text via `hidden` filtering without unmounting/remounting slide cards.
       fireEvent.input(searchInput, {
         target: { value: 'Beta details' },
       })
       expect(dialog.textContent).toContain('1 of 3 slides')
-      expect(dialog.querySelectorAll('section[aria-label^="Slide "]')).toHaveLength(1)
-      expect(dialog.textContent).toContain('Beta details')
-      expect(dialog.textContent).not.toContain('Alpha overview')
-      expect(dialog.textContent).not.toContain('Slide 3 / 3')
+      const visibleAfterBeta = dialog.querySelectorAll('section[aria-label^="Slide "]:not([hidden])')
+      expect(visibleAfterBeta).toHaveLength(1)
+      expect(visibleAfterBeta[0]).toBe(slide2CardBefore)
+      expect(visibleAfterBeta[0]?.textContent).toContain('Beta details')
+      expect(dialog.querySelector('section[aria-label="Slide 1 of 3"]')?.hasAttribute('hidden')).toBe(true)
+      expect(dialog.querySelector('section[aria-label="Slide 3 of 3"]')?.hasAttribute('hidden')).toBe(true)
 
       // Matches Mermaid source keyword.
       fireEvent.input(searchInput, {
@@ -780,6 +670,81 @@ describe('CarouselBlock', () => {
       fireEvent.click(localLink)
       expect(onLocalActivate).toHaveBeenCalledWith('./guide.md')
       expect(screen.queryByTestId('carousel-expand-dialog')).toBeNull()
+    }
+    finally {
+      dispose()
+    }
+  })
+
+  it('syncs track scrollLeft on external getBlockUiState updates, shows Mermaid skeletons on non-initial slides, overrides rowOffscreen in Expand dialog, and styles unwrapped single slides', async () => {
+    // 1. RIPPLE-7: finished 1-slide CarouselBlock wraps HTML with markdownHtmlSegment class.
+    const single = render(() => (
+      <CarouselBlock
+        slides={[
+          htmlSlide('<p>Only slide</p>'),
+        ]}
+        open={false}
+        blockKey="c:single-class"
+      />
+    ))
+    expect(single.container.querySelector(`.${markdownHtmlSegment}`)).not.toBeNull()
+    single.unmount()
+
+    // 2. TRAPS-13: external getBlockUiState update syncs trackEl.scrollLeft.
+    const [stored, setStored] = createSignal<string | undefined>('0')
+    const syncView = render(() => (
+      <CarouselBlock
+        slides={[
+          htmlSlide('<p>S0</p>'),
+          htmlSlide('<p>S1</p>'),
+          htmlSlide('<p>S2</p>'),
+        ]}
+        open={false}
+        blockKey="c:ext-sync"
+        context={{
+          getBlockUiState: () => stored(),
+        }}
+      />
+    ))
+    const track = syncView.container.querySelector('[data-carousel-track]') as HTMLElement
+    Object.defineProperty(track, 'clientWidth', { configurable: true, value: 400 })
+    setStored('2')
+    expect(track.scrollLeft).toBe(800)
+    syncView.unmount()
+
+    // 3. WRAPPERS-2 + WRAPPERS-3: non-initial slide draws its own Mermaid skeleton (not blank),
+    // and Expand dialog overrides rowOffscreen to false so modal diagrams do not get deprioritized.
+    const hold = holdWorkerReplies('lib/mermaidWorker.ts')
+    const { readiness, dispose } = createRoot(disposeRoot => ({
+      readiness: createRenderReadinessScope(),
+      dispose: disposeRoot,
+    }))
+    try {
+      const view = render(() => (
+        <CarouselBlock
+          slides={[
+            htmlSlide('<p>Slide 0</p>'),
+            mermaidSlide('flowchart LR\n  SlowA --> SlowB'),
+          ]}
+          open={false}
+          blockKey="c:skel-dialog"
+          context={{
+            readiness,
+            rowOffscreen: () => true,
+          }}
+        />
+      ))
+      await Promise.resolve()
+      // Slide 1 (non-initial) has no parent readiness scope, so it shows its own pending skeleton!
+      expect(view.container.querySelector('[data-carousel-slide="1"] [data-testid="mermaid-pending"]')).not.toBeNull()
+
+      // Expand dialog overrides rowOffscreen so it is never throttled by background row offscreen state.
+      fireEvent.click(view.container.querySelector('button[aria-label="Expand slides"]')!)
+      const dialog = screen.getByTestId('carousel-expand-dialog')
+      expect(dialog.querySelector('[data-testid="mermaid-pending"]')).not.toBeNull()
+      await hold.release()
+      expect(dialog.querySelector('[data-mermaid-block] svg')).not.toBeNull()
+      view.unmount()
     }
     finally {
       dispose()

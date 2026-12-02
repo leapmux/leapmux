@@ -224,7 +224,7 @@ export interface MessageBubbleHost {
   /** Stable per-block string UI state getter for rich markdown blocks. */
   getBlockUiState?: ((blockKey: string) => string | undefined) | undefined
   /** Stable per-block string UI state setter for rich markdown blocks. */
-  setBlockUiState?: ((blockKey: string, value: string, opts?: { affectsHeight?: boolean }) => void) | undefined
+  setBlockUiState?: ((blockKey: string, value: string) => void) | undefined
   /** Debug: this row's measured DOM height, for the raw-JSON surface. */
   getHeightDebug?: (() => { measured?: number }) | undefined
   /** Per-row/content-version cache for pure renderer derivations shared across hidden + visible mounts. */

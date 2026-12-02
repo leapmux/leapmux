@@ -22,7 +22,7 @@ import { useDesktopLocalWorker } from '~/hooks/useDesktopLocalWorker'
 import { useDesktopWindowBehavior } from '~/hooks/useDesktopWindowBehavior'
 import { usePreferencesForIdentity } from '~/hooks/usePreferencesForIdentity'
 import { flushStorageWrites, initStorageCleanup } from '~/lib/browserStorage'
-import { setDiagramFonts } from '~/lib/diagramFontStore'
+import { resolveUiFontStack, setDiagramFonts } from '~/lib/diagramFontStore'
 import { createLogger } from '~/lib/logger'
 import { resolveSyntaxSelection, setSyntaxTheme } from '~/lib/syntaxThemeStore'
 import { disableTextSubstitutions } from '~/lib/textInputBehavior'
@@ -74,8 +74,34 @@ const PreferencesApplier: ParentComponent = (props) => {
     applyTheme(preferences.theme())
   })
 
+  const resolvedUiFont = () => resolveUiFontStack(preferences.uiFontFamily())
+
+  // Write `--ui-font-family` and `--mono-font-family` onto `<html>` alongside
+  // `applyTheme` so `--font-sans`, `--font-mono`, `--pele-font`, and
+  // `--pele-font-mono` (declared on `html` in `~/styles/global.css.ts`)
+  // compute against the live user font preferences across `AppShell`, portaled
+  // dialogs, and SVG export hosts, matching Pele's `OffscreenCanvas` metrics.
   createEffect(() => {
-    setDiagramFonts(preferences.uiFontFamily(), preferences.monoFontFamily())
+    const uiFont = preferences.uiFontFamily()
+    const monoFont = preferences.monoFontFamily()
+    const uiStack = resolveUiFontStack(uiFont)
+    if (typeof document !== 'undefined') {
+      const rootStyle = document.documentElement.style
+      if (uiStack)
+        rootStyle.setProperty('--ui-font-family', uiStack)
+      else
+        rootStyle.removeProperty('--ui-font-family')
+      rootStyle.setProperty('--mono-font-family', monoFont)
+    }
+    setDiagramFonts(uiFont, monoFont)
+  })
+
+  onCleanup(() => {
+    if (typeof document === 'undefined')
+      return
+    const rootStyle = document.documentElement.style
+    rootStyle.removeProperty('--ui-font-family')
+    rootStyle.removeProperty('--mono-font-family')
   })
 
   // The syntax theme, which CSS alone cannot apply: syntax tokens carry per-theme
@@ -98,7 +124,7 @@ const PreferencesApplier: ParentComponent = (props) => {
   return (
     <div style={{
       'height': '100%',
-      'font-family': preferences.uiFontFamily(),
+      'font-family': resolvedUiFont(),
     }}
     >
       {props.children}

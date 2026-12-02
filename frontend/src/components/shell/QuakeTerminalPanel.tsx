@@ -1,5 +1,4 @@
 import type { Component } from 'solid-js'
-import type { UntrustedLinkConfirm } from '~/lib/untrustedLinks'
 import type { QuakeKey, QuakeTerminalStore } from '~/stores/quakeTerminal.store'
 import type { TerminalTab } from '~/stores/tab.types'
 import type { TabMetadataStore } from '~/stores/tabMetadata.store'
@@ -35,8 +34,6 @@ export interface QuakeTerminalPanelProps {
   tabEditing?: () => boolean
   /** See TerminalViewProps.isWorkerStreamOnline. */
   isWorkerStreamOnline: (workerId: string) => boolean
-  /** See TerminalViewProps.confirmLink. A quake terminal's links raise the same dialog. */
-  confirmLink: UntrustedLinkConfirm
 }
 
 /**
@@ -205,7 +202,6 @@ export const QuakeTerminalPanel: Component<QuakeTerminalPanelProps> = (props) =>
               {...(props.tabEditing !== undefined
                 ? { tabEditing: props.tabEditing }
                 : {})}
-              confirmLink={props.confirmLink}
               getLastOffset={id => props.metadata.get(id)?.lastOffset}
               onInput={props.onInput}
               onResize={props.onResize}

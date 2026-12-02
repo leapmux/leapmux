@@ -1,7 +1,6 @@
 import type { JSX } from 'solid-js'
 import type { ChatImageResolution } from './chatImageResolve'
 import type { MessageContextResolver } from './messageContextResolver'
-import type { ZoomMode } from '~/components/common/panZoomMath'
 import { createEffect, createMemo, createSignal, Match, on, onCleanup, Switch } from 'solid-js'
 import { PanZoomImage } from '~/components/common/PanZoomImage'
 import * as styles from '~/components/fileviewer/FileViewer.css'
@@ -33,7 +32,6 @@ export function ChatImageViewer(props: {
   messages: MessageContextResolver | undefined
 }): JSX.Element {
   const [resolution, setResolution] = createSignal<ChatImageResolution>({ status: 'pending' })
-  const [zoom, setZoom] = createSignal<ZoomMode>('fit')
 
   // The tile passes each prop through a getter over the whole image tab, so a
   // patch of the tab notifies every prop, even one whose value it kept. A memo
@@ -101,8 +99,6 @@ export function ChatImageViewer(props: {
             content={decoded().content}
             mimeType={decoded().mimeType}
             name={imageDescription() || props.title || 'Image'}
-            zoom={zoom()}
-            onZoomChange={setZoom}
           />
         )}
       </Match>

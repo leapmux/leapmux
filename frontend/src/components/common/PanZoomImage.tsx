@@ -24,16 +24,7 @@ export interface PanZoomImageProps {
  * creation/revocation, natural-dimension tracking, and checkerboard backdrop.
  */
 export function PanZoomImage(props: PanZoomImageProps): JSX.Element {
-  const [internalZoom, setInternalZoom] = createSignal<ZoomMode>('fit')
   const [naturalSize, setNaturalSize] = createSignal<Size2D | null>(null)
-
-  const activeZoom = () => props.zoom ?? internalZoom()
-  const handleZoomChange = (mode: ZoomMode) => {
-    if (props.onZoomChange)
-      props.onZoomChange(mode)
-    else
-      setInternalZoom(mode)
-  }
 
   const blobUrl = createMemo<string>((prev) => {
     if (prev !== undefined)
@@ -62,8 +53,8 @@ export function PanZoomImage(props: PanZoomImageProps): JSX.Element {
   return (
     <PanZoomViewport
       contentSize={naturalSize()}
-      zoom={activeZoom()}
-      onZoomChange={handleZoomChange}
+      zoom={props.zoom}
+      onZoomChange={props.onZoomChange}
     >
       <img
         src={blobUrl()}

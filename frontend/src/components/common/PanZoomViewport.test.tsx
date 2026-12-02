@@ -5,9 +5,11 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import * as reducedMotion from '~/lib/prefersReducedMotion'
 import { pngBytes } from '~/test-support/imageBytes'
 import { pointerEvent, stubBoundingRect } from '~/test-support/pointer'
+import { installControllableResizeObserver, triggerResizeObserverForSync } from '~/test-support/resizeObserverStub'
 import { PanZoomImage } from './PanZoomImage'
 import { PanZoomViewport } from './PanZoomViewport'
 import * as styles from './PanZoomViewport.css'
+import * as tooltipModule from './Tooltip'
 
 /** Flush two animation frames so Panzoom's rAF transform writes settle. */
 async function flushAnimationFrames(): Promise<void> {
@@ -30,38 +32,12 @@ function parseTransform(el: HTMLElement): { scale: number, x: number, y: number 
   }
 }
 
-/** Stub a controllable ResizeObserver so resize callbacks can be fired on demand. */
-function installControlledResizeObserver() {
-  const callbacks: Array<{ el: Element, cb: ResizeObserverCallback }> = []
-  class FakeResizeObserver {
-    private cb: ResizeObserverCallback
-    constructor(cb: ResizeObserverCallback) {
-      this.cb = cb
-    }
-
-    observe(el: Element) {
-      callbacks.push({ el, cb: this.cb })
-    }
-
-    unobserve() {}
-    disconnect() {}
-  }
-  vi.stubGlobal('ResizeObserver', FakeResizeObserver)
-  return {
-    emit(el: Element, width: number, height: number) {
-      for (const entry of callbacks) {
-        if (entry.el === el) {
-          entry.cb([
-            {
-              target: el,
-              contentRect: new DOMRectReadOnly(0, 0, width, height),
-            } as ResizeObserverEntry,
-          ], {} as ResizeObserver)
-        }
-      }
-    },
-  }
+function emitResize(el: HTMLElement, width: number, height: number): void {
+  stubBoundingRect(el, width, height)
+  triggerResizeObserverForSync(el)
 }
+
+const originalResizeObserver = globalThis.ResizeObserver
 
 describe('PanZoomViewport', () => {
   beforeEach(() => {
@@ -70,6 +46,7 @@ describe('PanZoomViewport', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    globalThis.ResizeObserver = originalResizeObserver
     vi.restoreAllMocks()
   })
 
@@ -111,7 +88,7 @@ describe('PanZoomViewport', () => {
   })
 
   it('fits large content below 0.25 without clipping, recenters on resize, and toggles surfaceSized only when contentSize is non-null', async () => {
-    const ro = installControlledResizeObserver()
+    installControllableResizeObserver()
     const [contentSize, setContentSize] = createSignal<Size2D | null>({ w: 2000, h: 1000 })
     const [zoom, setZoom] = createSignal<ZoomMode>('fit')
     const { container } = render(() => (
@@ -128,7 +105,7 @@ describe('PanZoomViewport', () => {
     const surface = container.querySelector('[data-panzoom-surface]') as HTMLElement
     expect(surface.classList.contains(styles.surfaceSized)).toBe(true)
 
-    ro.emit(viewport, 432, 460)
+    emitResize(viewport, 432, 460)
     await flushAnimationFrames()
 
     expect(container.querySelector('[data-testid="panzoom-label"]')?.textContent).toBe('20%')
@@ -142,7 +119,7 @@ describe('PanZoomViewport', () => {
     expect(beforeResize.y).not.toBe(0)
 
     // Resizing viewport recenters to (0, 0) and recomputes fitScale.
-    ro.emit(viewport, 832, 460)
+    emitResize(viewport, 832, 460)
     await flushAnimationFrames()
     expect(container.querySelector('[data-testid="panzoom-label"]')?.textContent).toBe('40%')
     const afterResize = parseTransform(surface)
@@ -208,17 +185,20 @@ describe('PanZoomViewport', () => {
     })
     await flushAnimationFrames()
     const afterZeroRect = parseTransform(surface)
+    const expectedAfterZeroRect = Math.exp(50 * 0.0025)
     expect(Number.isFinite(afterZeroRect.scale)).toBe(true)
     expect(Number.isFinite(afterZeroRect.x)).toBe(true)
     expect(Number.isFinite(afterZeroRect.y)).toBe(true)
-    expect(afterZeroRect.scale).toBeCloseTo(1.5, 4)
-    expect(untrack(zoom)).toBeCloseTo(1.5, 4)
+    expect(afterZeroRect.scale).toBeCloseTo(expectedAfterZeroRect, 4)
+    expect(untrack(zoom)).toBeCloseTo(expectedAfterZeroRect, 4)
     expect(panzoomZoomCount).toBe(1)
     expect(surface.style.transition).toBe('none')
 
     // Stubbed non-zero rect: Meta+wheel zooms toward focal point and preserves focal pan without re-zooming.
     panzoomZoomCount = 0
+    const stage = container.querySelector('[data-panzoom-stage]') as HTMLElement
     stubBoundingRect(viewport, 500, 400)
+    stubBoundingRect(stage, 500, 400)
     stubBoundingRect(surface, 500, 400)
     fireEvent.wheel(viewport, {
       metaKey: true,
@@ -229,7 +209,7 @@ describe('PanZoomViewport', () => {
     await flushAnimationFrames()
     surface.removeEventListener('panzoomzoom', countPanzoomZoom)
     const afterFocal = parseTransform(surface)
-    expect(afterFocal.scale).toBeGreaterThan(1.5)
+    expect(afterFocal.scale).toBeGreaterThan(expectedAfterZeroRect)
     expect(afterFocal.x).not.toBe(0)
     expect(untrack(zoom)).toBeCloseTo(afterFocal.scale, 4)
     expect(panzoomZoomCount).toBe(1)
@@ -276,8 +256,10 @@ describe('PanZoomViewport', () => {
     ))
 
     const viewport = container.firstElementChild as HTMLElement
+    const stage = container.querySelector('[data-panzoom-stage]') as HTMLElement
     const surface = container.querySelector('[data-panzoom-surface]') as HTMLElement
     stubBoundingRect(viewport, 500, 400)
+    stubBoundingRect(stage, 500, 400)
     stubBoundingRect(surface, 500, 400)
     await flushAnimationFrames()
 
@@ -393,7 +375,6 @@ describe('PanZoomViewport', () => {
   })
 
   it('tracks drag threshold, suppresses only trailing pointer clicks after >4px drag, handles pointerleave/buttons===0 teardown, and never swallows keyboard or toolbar clicks', async () => {
-    const onDragStateChange = vi.fn()
     const onTargetClick = vi.fn()
     const onZoomChange = vi.fn()
     const { container } = render(() => (
@@ -401,7 +382,6 @@ describe('PanZoomViewport', () => {
         contentSize={{ w: 200, h: 200 }}
         zoom="actual"
         onZoomChange={onZoomChange}
-        onDragStateChange={onDragStateChange}
       >
         <div data-testid="clickable" onClick={onTargetClick}>Link node</div>
       </PanZoomViewport>
@@ -411,20 +391,17 @@ describe('PanZoomViewport', () => {
     const zoomInBtn = container.querySelector('button[aria-label="Zoom in"]') as HTMLButtonElement
     await flushAnimationFrames()
 
-    // Small movement <= 4px does NOT suppress click or report drag.
+    // Small movement <= 4px does NOT suppress click.
     target.dispatchEvent(pointerEvent('pointerdown', { x: 10, y: 10, button: 0, buttons: 1 }))
     document.dispatchEvent(pointerEvent('pointermove', { x: 13, y: 12, buttons: 1 }))
     document.dispatchEvent(pointerEvent('pointerup', { x: 13, y: 12, buttons: 0 }))
     target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
-    expect(onDragStateChange).not.toHaveBeenCalled()
     expect(onTargetClick).toHaveBeenCalledTimes(1)
 
     // Drag > 4px suppresses trailing pointer click (detail: 1).
     target.dispatchEvent(pointerEvent('pointerdown', { x: 10, y: 10, button: 0, buttons: 1 }))
     document.dispatchEvent(pointerEvent('pointermove', { x: 30, y: 10, buttons: 1 }))
-    expect(onDragStateChange).toHaveBeenLastCalledWith(true)
     document.dispatchEvent(pointerEvent('pointerup', { x: 30, y: 10, buttons: 0 }))
-    expect(onDragStateChange).toHaveBeenLastCalledWith(false)
     target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
     expect(onTargetClick).toHaveBeenCalledTimes(1)
 
@@ -433,7 +410,6 @@ describe('PanZoomViewport', () => {
     target.dispatchEvent(pointerEvent('pointerdown', { x: 10, y: 10, button: 0, buttons: 1 }))
     document.dispatchEvent(pointerEvent('pointermove', { x: 40, y: 10, buttons: 1 }))
     document.dispatchEvent(pointerEvent('pointerleave', { x: 40, y: 10, buttons: 0 }))
-    expect(onDragStateChange).toHaveBeenLastCalledWith(false)
 
     // Keyboard click (detail === 0) on a non-excluded child inside the surface succeeds independently of .panzoom-exclude.
     target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 0 }))
@@ -449,15 +425,15 @@ describe('PanZoomViewport', () => {
     target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
     expect(onTargetClick).toHaveBeenCalledTimes(3)
 
-    // Mouse button released outside window: pointermove with buttons === 0 invokes shared teardown.
+    // Mouse button released outside window: pointermove with buttons === 0 invokes shared teardown and suppresses trailing click.
     target.dispatchEvent(pointerEvent('pointerdown', { x: 10, y: 10, button: 0, buttons: 1 }))
     document.dispatchEvent(pointerEvent('pointermove', { x: 50, y: 10, buttons: 1 }))
-    expect(onDragStateChange).toHaveBeenLastCalledWith(true)
     document.dispatchEvent(pointerEvent('pointermove', { x: 55, y: 10, buttons: 0 }))
-    expect(onDragStateChange).toHaveBeenLastCalledWith(false)
+    target.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, detail: 1 }))
+    expect(onTargetClick).toHaveBeenCalledTimes(3)
   })
 
-  it('calls resetStyle and removes document listeners on unmount', async () => {
+  it('calls resetStyle and removes active document listeners on unmount', async () => {
     const removeDocListener = vi.spyOn(document, 'removeEventListener')
     const { container, unmount } = render(() => (
       <PanZoomViewport contentSize={{ w: 100, h: 100 }} zoom="fit" onZoomChange={() => {}}>
@@ -468,6 +444,14 @@ describe('PanZoomViewport', () => {
     await flushAnimationFrames()
     expect(surface.style.touchAction).toBe('none')
 
+    // Start an active pointer session so document listeners are attached before unmount.
+    surface.dispatchEvent(pointerEvent('pointerdown', {
+      pointerId: 1,
+      x: 10,
+      y: 10,
+      button: 0,
+      buttons: 1,
+    }))
     unmount()
     expect(surface.style.touchAction).toBe('')
     expect(removeDocListener).toHaveBeenCalledWith('pointermove', expect.any(Function))
@@ -490,11 +474,12 @@ describe('PanZoomImage', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+    globalThis.ResizeObserver = originalResizeObserver
     vi.restoreAllMocks()
   })
 
   it('sizes from onLoad natural dimensions, resets naturalSize and clears prior fitScale when swapping from a large PNG to a percentage-sized SVG, and revokes blob URLs', async () => {
-    const ro = installControlledResizeObserver()
+    installControllableResizeObserver()
     const [source, setSource] = createSignal<{ bytes: Uint8Array, mime: string }>({
       bytes: new Uint8Array(pngBytes(2000, 1000)),
       mime: 'image/png',
@@ -506,7 +491,7 @@ describe('PanZoomImage', () => {
     const viewport = container.firstElementChild as HTMLElement
     const surface = container.querySelector('[data-panzoom-surface]') as HTMLElement
     const img = container.querySelector('img') as HTMLImageElement
-    ro.emit(viewport, 432, 460)
+    emitResize(viewport, 432, 460)
 
     // Simulate large PNG load.
     Object.defineProperty(img, 'naturalWidth', {
@@ -551,5 +536,235 @@ describe('PanZoomImage', () => {
 
     unmount()
     expect(revokeObjectUrlSpy).toHaveBeenCalledWith('blob:panzoom-img-2')
+  })
+
+  it('updates internal zoom when onZoomChange is provided without a controlled zoom prop', async () => {
+    const onZoomChange = vi.fn()
+    const { container } = render(() => (
+      <PanZoomImage
+        content={new Uint8Array(pngBytes(200, 100))}
+        mimeType="image/png"
+        name="uncontrolled"
+        onZoomChange={onZoomChange}
+      />
+    ))
+    await flushAnimationFrames()
+
+    fireEvent.click(container.querySelector('button[aria-label="Zoom in"]')!)
+    expect(onZoomChange).toHaveBeenCalledWith(1.25)
+    expect(container.querySelector('[data-testid="panzoom-label"]')?.textContent).toBe('125%')
+  })
+})
+
+describe('PanZoomViewport interaction invariants', () => {
+  beforeEach(() => {
+    vi.spyOn(reducedMotion, 'prefersReducedMotion').mockReturnValue(false)
+  })
+
+  afterEach(() => {
+    vi.unstubAllGlobals()
+    globalThis.ResizeObserver = originalResizeObserver
+    vi.restoreAllMocks()
+  })
+
+  it('keeps discrete mouse wheel zoom gradual, normalizes deltaMode, and snaps without animation on initial mount', async () => {
+    const [zoom, setZoom] = createSignal<ZoomMode>('actual')
+    const { container } = render(() => (
+      <PanZoomViewport contentSize={{ w: 400, h: 200 }} zoom={zoom()} onZoomChange={setZoom}>
+        <div>Content</div>
+      </PanZoomViewport>
+    ))
+    const viewport = container.firstElementChild as HTMLElement
+    const surface = container.querySelector('[data-panzoom-surface]') as HTMLElement
+    await flushAnimationFrames()
+
+    // Initial mount in `'actual'` snaps without transition animation.
+    expect(surface.style.transition).toBe('none')
+
+    // Single discrete wheel notch down (deltaY = +100) must not collapse straight to ZOOM_MIN (0.25).
+    fireEvent.wheel(viewport, { ctrlKey: true, deltaY: 100, deltaMode: 0 })
+    await flushAnimationFrames()
+    const afterNotch = parseTransform(surface).scale
+    expect(afterNotch).toBeGreaterThan(0.6)
+    expect(afterNotch).toBeLessThan(0.95)
+
+    // Line-mode wheel notch (deltaMode = 1, deltaY = -3) zooms noticeably via line normalization.
+    fireEvent.wheel(viewport, { ctrlKey: true, deltaY: -3, deltaMode: 1 })
+    await flushAnimationFrames()
+    expect(parseTransform(surface).scale).toBeGreaterThan(afterNotch * 1.08)
+  })
+
+  it('does not preventDefault or stopPropagation on pointerdown and attaches document pointer listeners only while active', async () => {
+    const addDocListener = vi.spyOn(document, 'addEventListener')
+    const removeDocListener = vi.spyOn(document, 'removeEventListener')
+    const childPointerDown = vi.fn()
+    const { container } = render(() => (
+      <PanZoomViewport contentSize={{ w: 300, h: 200 }} zoom="actual" onZoomChange={() => {}}>
+        <div data-testid="child" onPointerDown={childPointerDown}>Target</div>
+      </PanZoomViewport>
+    ))
+    await flushAnimationFrames()
+
+    // Idle viewport registers no permanent document pointermove listener.
+    expect(addDocListener.mock.calls.some(([type]) => type === 'pointermove')).toBe(false)
+
+    const child = container.querySelector('[data-testid="child"]') as HTMLElement
+    const down = pointerEvent('pointerdown', {
+      pointerId: 1,
+      x: 20,
+      y: 20,
+      button: 0,
+      buttons: 1,
+    })
+    child.dispatchEvent(down)
+    expect(down.defaultPrevented).toBe(false)
+    expect(childPointerDown).toHaveBeenCalledTimes(1)
+    expect(addDocListener.mock.calls.some(([type]) => type === 'pointermove')).toBe(true)
+
+    document.dispatchEvent(pointerEvent('pointerup', {
+      pointerId: 1,
+      x: 20,
+      y: 20,
+      button: 0,
+      buttons: 0,
+    }))
+    expect(removeDocListener.mock.calls.some(([type]) => type === 'pointermove')).toBe(true)
+  })
+
+  it('releases all tracked touch pointers on pointerleave, clamps extreme panning inside the viewport, and ignores resize in actual mode', async () => {
+    installControllableResizeObserver()
+    const [zoom, setZoom] = createSignal<ZoomMode>('actual')
+    const { container } = render(() => (
+      <PanZoomViewport contentSize={{ w: 400, h: 200 }} zoom={zoom()} onZoomChange={setZoom}>
+        <div data-testid="stage-child">Content</div>
+      </PanZoomViewport>
+    ))
+    const viewport = container.firstElementChild as HTMLElement
+    const surface = container.querySelector('[data-panzoom-surface]') as HTMLElement
+    const stage = container.querySelector('[data-panzoom-stage]') as HTMLElement
+    expect(stage).not.toBeNull()
+    expect(stage?.contains(surface)).toBe(true)
+
+    emitResize(viewport, 432, 460)
+    await flushAnimationFrames()
+
+    // Two-finger gesture cut short by pointerleave must clear BOTH pointers in Panzoom.
+    surface.dispatchEvent(pointerEvent('pointerdown', {
+      pointerId: 1,
+      pointerType: 'touch',
+      x: 100,
+      y: 100,
+    }))
+    surface.dispatchEvent(pointerEvent('pointerdown', {
+      pointerId: 2,
+      pointerType: 'touch',
+      isPrimary: false,
+      x: 160,
+      y: 100,
+    }))
+    document.dispatchEvent(pointerEvent('pointerleave', {
+      pointerId: 1,
+      pointerType: 'touch',
+      x: 100,
+      y: 100,
+    }))
+
+    // Subsequent single-finger drag must pan without pinching (scale stays 1).
+    surface.dispatchEvent(pointerEvent('pointerdown', {
+      pointerId: 3,
+      pointerType: 'touch',
+      x: 100,
+      y: 100,
+    }))
+    document.dispatchEvent(pointerEvent('pointermove', {
+      pointerId: 3,
+      pointerType: 'touch',
+      x: 150,
+      y: 100,
+    }))
+    document.dispatchEvent(pointerEvent('pointerup', {
+      pointerId: 3,
+      pointerType: 'touch',
+      x: 150,
+      y: 100,
+    }))
+    await flushAnimationFrames()
+    expect(parseTransform(surface).scale).toBeCloseTo(1, 4)
+
+    // Extreme wheel pan is clamped so the 400x200 content stays reachable inside the 432x460 viewport.
+    fireEvent.wheel(viewport, { deltaX: 50_000, deltaY: 50_000 })
+    await flushAnimationFrames()
+    const clamped = parseTransform(surface)
+    expect(Math.abs(clamped.x)).toBeLessThan(1000)
+    expect(Math.abs(clamped.y)).toBeLessThan(1000)
+
+    // Resizing while in `'actual'` mode must NOT re-fire panzoomzoom.
+    let zoomEvents = 0
+    const onZoom = () => {
+      zoomEvents += 1
+    }
+    surface.addEventListener('panzoomzoom', onZoom)
+    emitResize(viewport, 700, 500)
+    await flushAnimationFrames()
+    surface.removeEventListener('panzoomzoom', onZoom)
+    expect(zoomEvents).toBe(0)
+  })
+
+  it('dismisses any active anchored tooltip when panning or zooming', async () => {
+    const dismissSpy = vi.spyOn(tooltipModule, 'dismissActiveTooltip')
+    const { container } = render(() => (
+      <PanZoomViewport contentSize={{ w: 300, h: 200 }}>
+        <div>Content</div>
+      </PanZoomViewport>
+    ))
+    const viewport = container.firstElementChild as HTMLElement
+    const surface = container.querySelector('[data-panzoom-surface]') as HTMLElement
+    await flushAnimationFrames()
+
+    fireEvent.wheel(viewport, { deltaX: 10, deltaY: 10 })
+    expect(dismissSpy).toHaveBeenCalledTimes(1)
+
+    fireEvent.keyDown(viewport, { key: 'ArrowRight' })
+    expect(dismissSpy).toHaveBeenCalledTimes(2)
+
+    surface.dispatchEvent(pointerEvent('pointerdown', {
+      pointerId: 1,
+      x: 10,
+      y: 10,
+      button: 0,
+      buttons: 1,
+    }))
+    document.dispatchEvent(pointerEvent('pointermove', {
+      pointerId: 1,
+      x: 30,
+      y: 10,
+      buttons: 1,
+    }))
+    document.dispatchEvent(pointerEvent('pointerup', {
+      pointerId: 1,
+      x: 30,
+      y: 10,
+      buttons: 0,
+    }))
+    expect(dismissSpy).toHaveBeenCalledTimes(3)
+  })
+
+  it('reads computed stage padding for fit-scale math instead of hardcoding default pixel literals', async () => {
+    installControllableResizeObserver()
+    const { container } = render(() => (
+      <PanZoomViewport contentSize={{ w: 1000, h: 1000 }} zoom="fit">
+        <div>Content</div>
+      </PanZoomViewport>
+    ))
+    const viewport = container.firstElementChild as HTMLElement
+    const stage = container.querySelector('[data-panzoom-stage]') as HTMLElement
+    const surface = container.querySelector('[data-panzoom-surface]') as HTMLElement
+    stage.style.padding = '80px 40px 20px 40px'
+
+    emitResize(viewport, 580, 600)
+    await flushAnimationFrames()
+
+    expect(container.querySelector('[data-testid="panzoom-label"]')?.textContent).toBe('50%')
+    expect(parseTransform(surface).scale).toBeCloseTo(0.5, 4)
   })
 })
